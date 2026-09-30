@@ -92,9 +92,11 @@ async function openVideo(videoId) {
   applySettings();
   const player = $("#videoPlayer");
   if (state.video.has_media) {
-    const source = `/media/${state.video.id}`;
-    if (player.getAttribute("src") !== source) {
+    const mediaKey = state.video.media_key;
+    const source = `/media/${state.video.id}?v=${encodeURIComponent(mediaKey)}`;
+    if (player.dataset.mediaKey !== mediaKey) {
       player.src = source;
+      player.dataset.mediaKey = mediaKey;
       player.load();
     }
     player.hidden = false;
@@ -102,6 +104,7 @@ async function openVideo(videoId) {
   } else {
     player.pause();
     player.removeAttribute("src");
+    delete player.dataset.mediaKey;
     player.load();
     player.hidden = true;
     $("#playerPlaceholder").hidden = false;

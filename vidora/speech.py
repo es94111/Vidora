@@ -109,8 +109,14 @@ def transcribe_video(video_path, duration_ms=0, language=""):
                 text = str(item.get("text", "")).strip()
                 if not text:
                     continue
-                relative_start = max(0.0, float(item.get("start", 0)))
-                relative_end = max(relative_start + 0.05, float(item.get("end", relative_start + 1)))
+                clip_duration = end - start
+                relative_start = min(clip_duration, max(0.0, float(item.get("start", 0))))
+                relative_end = min(
+                    clip_duration,
+                    max(relative_start + 0.05, float(item.get("end", relative_start + 1))),
+                )
+                if relative_end <= relative_start:
+                    continue
                 segments.append({
                     "start_ms": int((start + relative_start) * 1000),
                     "end_ms": int((start + relative_end) * 1000),

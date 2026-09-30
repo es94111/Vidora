@@ -51,7 +51,10 @@ class VidoraHandler(BaseHTTPRequestHandler):
         if length < 0 or length > limit:
             raise ValueError("Request body is too large.")
         raw = self.rfile.read(length)
-        return json.loads(raw.decode("utf-8")) if raw else {}
+        payload = json.loads(raw.decode("utf-8")) if raw else {}
+        if not isinstance(payload, dict):
+            raise ValueError("JSON request body must be an object.")
+        return payload
 
     def _video(self, video_id, with_segments=False):
         if not VIDEO_ID.fullmatch(video_id):
@@ -196,7 +199,10 @@ class VidoraHandler(BaseHTTPRequestHandler):
         video = self._video(video_id)
         if not video:
             return self._error(404, "找不到這部影片。")
-        length = int(self.headers.get("Content-Length", "0"))
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return self._error(400, "上傳要求缺少有效的 Content-Length。")
         max_upload = int(os.environ.get("VIDORA_MAX_UPLOAD_BYTES", str(4 * 1024**3)))
         if length <= 0:
             return self._error(400, "影片檔案是空的。")
@@ -324,6 +330,8 @@ class VidoraHandler(BaseHTTPRequestHandler):
             media_storage().download_to(video["media_key"], media_path)
             language = query.get("language", [""])[0][:20]
             segments = speech.transcribe_video(media_path, video["duration_ms"], language)
+            if not segments:
+                return self._error(422, "沒有偵測到可轉錄的語音；現有字幕保持不變。")
             saved = store.replace_segments(video_id, segments)
             return self._json(200, {"count": len(saved), "segments": saved})
         except Exception as error:
