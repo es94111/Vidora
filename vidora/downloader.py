@@ -55,7 +55,7 @@ def download_video(url, output_dir, max_bytes):
 
     options = {
         "outtmpl": str(output_dir / "%(id)s.%(ext)s"),
-        "format": "best[ext=mp4]/best[ext=webm]/best",
+        "format": "bv*+ba/b",
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,

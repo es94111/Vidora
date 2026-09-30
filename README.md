@@ -15,7 +15,7 @@ Vidora is a private, transcript-first video learning workspace. The v1 release i
 
 ## Run locally
 
-Requirements: Python 3.10 or newer. FFmpeg and ffprobe are needed only for automatic transcription. AWS credentials and `boto3` are needed only when S3 storage is configured. URL video import uses `yt-dlp`, installed with `requirements.txt`. YouTube imports also require Deno 2.3 or newer on your `PATH`; install it using the [official instructions](https://docs.deno.com/runtime/getting_started/installation/). The Docker image includes Deno.
+Requirements: Python 3.10 or newer. FFmpeg and ffprobe are needed for automatic transcription; FFmpeg is also used to merge separate video and audio streams during URL imports. AWS credentials and `boto3` are needed only when S3 storage is configured. URL video import uses `yt-dlp`, installed with `requirements.txt`. YouTube imports also require Deno 2.3 or newer on your `PATH`; install it using the [official instructions](https://docs.deno.com/runtime/getting_started/installation/). The Docker image includes Deno and FFmpeg.
 
 ```sh
 python -m venv .venv
@@ -36,7 +36,7 @@ docker build -t vidora:latest .
 docker run --name vidora -p 8000:8000 -v vidora-data:/data vidora:latest
 ```
 
-Open <http://127.0.0.1:8000>. Add `-e OPENAI_API_KEY=...` to enable AI features. FFmpeg is included in the image for automatic transcription. As with the local run, Vidora has no user authentication; keep it on a trusted network or put it behind an authenticated reverse proxy.
+Open <http://127.0.0.1:8000>. Add `-e OPENAI_API_KEY=...` to enable AI features. FFmpeg is included in the image for automatic transcription and merging separate video and audio streams during URL imports. As with the local run, Vidora has no user authentication; keep it on a trusted network or put it behind an authenticated reverse proxy.
 
 ### Publish to Docker Hub with GitHub Actions
 
