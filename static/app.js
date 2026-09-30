@@ -71,6 +71,7 @@ function renderVideoNav() {
     const title = document.createElement("span");
     title.className = "nav-video-title";
     title.textContent = video.title;
+    button.title = video.title;
     button.append(thumb, title);
     button.addEventListener("click", () => openVideo(video.id));
     nav.append(button);

@@ -210,6 +210,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
         if not content_type.startswith(("video/", "application/octet-stream")):
             return self._error(415, "請上傳影片檔案。")
         store.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        old_media_key = video.get("media_key")
         fd, temporary_path = tempfile.mkstemp(prefix="vidora-upload-", dir=store.DATA_DIR)
         received = 0
         try:
@@ -222,11 +223,23 @@ class VidoraHandler(BaseHTTPRequestHandler):
                     received += len(chunk)
             key = f"{video_id}/{os.urandom(8).hex()}{extension}"
             media_key = media_storage().save(key, temporary_path, content_type_for(filename))
-            updated = store.update_video(video_id, {
-                "filename": filename,
-                "media_key": media_key,
-                "media_type": content_type_for(filename),
-            })
+            try:
+                updated = store.update_video(video_id, {
+                    "filename": filename,
+                    "media_key": media_key,
+                    "media_type": content_type_for(filename),
+                })
+            except Exception:
+                media_storage().delete(media_key)
+                raise
+            if updated is None:
+                media_storage().delete(media_key)
+                return self._error(404, "找不到這部影片。")
+            if old_media_key and old_media_key != media_key:
+                try:
+                    media_storage().delete(old_media_key)
+                except Exception as error:
+                    print(f"Unable to remove replaced media object: {error}")
             return self._json(201, {"video": updated})
         except Exception as error:
             try:
@@ -240,24 +253,35 @@ class VidoraHandler(BaseHTTPRequestHandler):
         if not video or not video.get("media_key"):
             return self._error(404, "找不到影片檔案。")
         range_header = self.headers.get("Range", "")
-        start, end = 0, None
-        partial = False
-        match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header)
-        if range_header and not match:
-            self.send_response(416)
-            self.end_headers()
-            return
-        if match:
-            start = int(match.group(1) or 0)
-            end = int(match.group(2)) if match.group(2) else None
-            partial = True
         try:
-            stream, size = media_storage().open_range(video["media_key"], start, end)
-            if start >= size or (end is not None and end < start):
+            storage = media_storage()
+            size = storage.size(video["media_key"])
+            start, end = 0, None
+            partial = bool(range_header)
+            if range_header:
+                match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header)
+                if not match or (not match.group(1) and not match.group(2)):
+                    self._range_not_satisfiable(size)
+                    return
+                first, last = match.groups()
+                if not first:
+                    suffix_length = int(last)
+                    if suffix_length <= 0 or size <= 0:
+                        self._range_not_satisfiable(size)
+                        return
+                    start = max(0, size - suffix_length)
+                    end = size - 1
+                else:
+                    start = int(first)
+                    end = int(last) if last else size - 1
+                if size <= 0 or start >= size or end < start:
+                    self._range_not_satisfiable(size)
+                    return
+                end = min(end, size - 1)
+            stream, size = storage.open_range(video["media_key"], start, end, size)
+            if start >= size:
                 stream.close()
-                self.send_response(416)
-                self.send_header("Content-Range", f"bytes */{size}")
-                self.end_headers()
+                self._range_not_satisfiable(size)
                 return
             actual_end = min(end if end is not None else size - 1, size - 1)
             length = actual_end - start + 1
@@ -282,6 +306,12 @@ class VidoraHandler(BaseHTTPRequestHandler):
             print(f"Unable to stream media: {error}")
             if not self.wfile.closed:
                 self._error(500, "無法讀取影片檔案。")
+
+    def _range_not_satisfiable(self, size):
+        self.send_response(416)
+        self.send_header("Content-Range", f"bytes */{size}")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _transcribe(self, video_id, query):
         video = self._video(video_id)
