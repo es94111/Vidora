@@ -138,6 +138,11 @@ async function createVideo() {
 
 async function uploadVideo(file) {
   if (!state.video || !file) return;
+  if (state.video.media_key && activeSegments().length &&
+      !window.confirm("替換影片會清除目前的字幕與翻譯。要繼續嗎？")) {
+    $("#videoFileInput").value = "";
+    return;
+  }
   const button = $("#uploadVideoButton");
   button.disabled = true;
   button.textContent = "正在上傳…";

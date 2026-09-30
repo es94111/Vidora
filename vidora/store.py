@@ -136,6 +136,23 @@ def update_video(video_id, values):
     return get_video(video_id)
 
 
+def replace_media(video_id, filename, media_key, media_type):
+    with connect() as db:
+        row = db.execute(
+            "SELECT media_key FROM videos WHERE id = ?", (video_id,)
+        ).fetchone()
+        if row is None:
+            return None, None
+        previous_key = row["media_key"]
+        if previous_key and previous_key != media_key:
+            db.execute("DELETE FROM transcript_segments WHERE video_id = ?", (video_id,))
+        db.execute(
+            "UPDATE videos SET filename = ?, media_key = ?, media_type = ? WHERE id = ?",
+            (filename, media_key, media_type, video_id),
+        )
+    return get_video(video_id), previous_key
+
+
 def update_settings(video_id, settings):
     current = get_video(video_id)
     if current is None:

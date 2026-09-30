@@ -216,7 +216,6 @@ class VidoraHandler(BaseHTTPRequestHandler):
         if not content_type.startswith(("video/", "application/octet-stream")):
             return self._error(415, "請上傳影片檔案。")
         store.DATA_DIR.mkdir(parents=True, exist_ok=True)
-        old_media_key = video.get("media_key")
         fd, temporary_path = tempfile.mkstemp(prefix="vidora-upload-", dir=store.DATA_DIR)
         received = 0
         try:
@@ -230,11 +229,9 @@ class VidoraHandler(BaseHTTPRequestHandler):
             key = f"{video_id}/{os.urandom(8).hex()}{extension}"
             media_key = media_storage().save(key, temporary_path, content_type_for(filename))
             try:
-                updated = store.update_video(video_id, {
-                    "filename": filename,
-                    "media_key": media_key,
-                    "media_type": content_type_for(filename),
-                })
+                updated, old_media_key = store.replace_media(
+                    video_id, filename, media_key, content_type_for(filename)
+                )
             except Exception:
                 media_storage().delete(media_key)
                 raise
@@ -259,6 +256,8 @@ class VidoraHandler(BaseHTTPRequestHandler):
         if not video or not video.get("media_key"):
             return self._error(404, "找不到影片檔案。")
         range_header = self.headers.get("Range", "")
+        stream = None
+        headers_sent = False
         try:
             storage = media_storage()
             size = storage.size(video["media_key"])
@@ -286,7 +285,6 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 end = min(end, size - 1)
             stream, size = storage.open_range(video["media_key"], start, end, size)
             if start >= size:
-                stream.close()
                 self._range_not_satisfiable(size)
                 return
             actual_end = min(end if end is not None else size - 1, size - 1)
@@ -298,6 +296,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
             if partial:
                 self.send_header("Content-Range", f"bytes {start}-{actual_end}/{size}")
             self.end_headers()
+            headers_sent = True
             remaining = length
             while remaining:
                 chunk = stream.read(min(1024 * 1024, remaining))
@@ -305,13 +304,18 @@ class VidoraHandler(BaseHTTPRequestHandler):
                     break
                 self.wfile.write(chunk)
                 remaining -= len(chunk)
-            stream.close()
         except (BrokenPipeError, ConnectionResetError):
             return
         except Exception as error:
             print(f"Unable to stream media: {error}")
-            if not self.wfile.closed:
+            if not headers_sent and not self.wfile.closed:
                 self._error(500, "無法讀取影片檔案。")
+        finally:
+            if stream is not None:
+                try:
+                    stream.close()
+                except Exception as error:
+                    print(f"Unable to close media stream: {error}")
 
     def _range_not_satisfiable(self, size):
         self.send_response(416)
@@ -393,17 +397,6 @@ class VidoraHandler(BaseHTTPRequestHandler):
 
 
 def main():
-    env_file = Path(".env")
-    if env_file.is_file():
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            value = line.strip()
-            if not value or value.startswith("#") or "=" not in value:
-                continue
-            name, setting = value.split("=", 1)
-            name = name.strip()
-            setting = setting.strip().strip("\"'")
-            if name and name.replace("_", "").isalnum():
-                os.environ.setdefault(name, setting)
     store.initialize()
     host = os.environ.get("VIDORA_HOST", "127.0.0.1")
     port = int(os.environ.get("VIDORA_PORT", "8000"))
