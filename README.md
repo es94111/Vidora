@@ -26,6 +26,26 @@ python run.py
 
 Open <http://127.0.0.1:8000>. The app binds to localhost by default and stores its SQLite database and media under `./data`.
 
+## Run with Docker
+
+Build and start Vidora with a named volume so the database and locally stored videos remain available when the container is replaced:
+
+```sh
+docker build -t vidora:latest .
+docker run --name vidora -p 8000:8000 -v vidora-data:/data vidora:latest
+```
+
+Open <http://127.0.0.1:8000>. Add `-e OPENAI_API_KEY=...` to enable AI features. FFmpeg is included in the image for automatic transcription. As with the local run, Vidora has no user authentication; keep it on a trusted network or put it behind an authenticated reverse proxy.
+
+### Publish to Docker Hub with GitHub Actions
+
+Create a Docker Hub repository named `vidora`, then add these repository secrets in **Settings → Secrets and variables → Actions**:
+
+- `DOCKERHUB_USERNAME`: your Docker Hub username
+- `DOCKERHUB_TOKEN`: a Docker Hub access token with read and write permissions
+
+The workflow in `.github/workflows/docker-publish.yml` builds and publishes `YOUR_DOCKERHUB_USERNAME/vidora:latest` when code is pushed to `main`. Pushing a Git tag such as `v1.0.0` also publishes an image with that tag. Docker Hub credentials are stored as GitHub Actions secrets and should not be committed to the repository.
+
 To enable AI features, set `OPENAI_API_KEY` in the environment or `.env`. You can change the OpenAI-compatible base URL, chat model, and transcription model with `OPENAI_BASE_URL`, `VIDORA_CHAT_MODEL`, and `VIDORA_TRANSCRIPTION_MODEL`. Automatic transcription requires FFmpeg and sends only detected speech clips to the configured transcription service. Translation and generated answers send transcript text to the configured chat service.
 
 To store videos in S3, set `VIDORA_S3_BUCKET` and `AWS_REGION`. Credentials are loaded through the standard AWS SDK credential chain. Keep the bucket private and configure its lifecycle and access policy for your deployment.
