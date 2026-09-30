@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f7f5">
+  <title>Vidora — 影片學習工作區</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="Vidora 首頁">
+        <span class="brand-mark">v</span>
+        <span class="brand-word">vidora</span>
+      </a>
+      <div class="workspace-label">PERSONAL WORKSPACE</div>
+      <button class="new-video-button" id="newVideoButton" type="button">
+        <span aria-hidden="true">＋</span> 新增學習影片
+      </button>
+      <div class="sidebar-heading">你的影片 <span id="videoCount">0</span></div>
+      <nav class="video-nav" id="videoList" aria-label="影片清單"></nav>
+      <div class="sidebar-bottom">
+        <div class="version-mark"><span class="online-dot"></span> VIDORA V1</div>
+        <p>以字幕理解影片<br>畫面檢索列入 v2</p>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <div id="emptyState" class="empty-state">
+        <div class="empty-illustration" aria-hidden="true">
+          <div class="illustration-frame"><span class="play-triangle"></span><span class="frame-line line-one"></span><span class="frame-line line-two"></span></div>
+          <span class="sparkle sparkle-one">✳</span><span class="sparkle sparkle-two">✦</span>
+        </div>
+        <p class="eyebrow">LEARN AT YOUR OWN PACE</p>
+        <h1>把影片變成<br><em>自己的知識庫。</em></h1>
+        <p class="empty-copy">匯入一部影片和字幕，就能搜尋重點、雙語閱讀，<br class="desktop-only">向影片提問並直接回到相關時間。</p>
+        <button class="primary-button" id="emptyCreateButton" type="button">建立第一部影片 <span>→</span></button>
+        <div class="empty-footnote">v1 使用逐字稿檢索 · 視覺理解將於 v2 加入</div>
+      </div>
+
+      <section id="studyView" class="study-view" hidden>
+        <header class="topbar">
+          <div class="breadcrumb"><span>我的學習庫</span><b>/</b><strong id="breadcrumbTitle">影片</strong></div>
+          <div class="topbar-actions">
+            <div class="status-chip"><span></span> 已儲存在此工作區</div>
+            <button class="icon-button danger-hover" id="deleteVideoButton" type="button" aria-label="刪除影片" title="刪除影片">⌫</button>
+          </div>
+        </header>
+
+        <div class="study-content">
+          <section class="video-heading">
+            <div>
+              <div class="video-kicker"><span class="kicker-dot"></span> VIDEO STUDY</div>
+              <h1 id="videoTitle">影片標題</h1>
+              <p id="videoMeta">上傳影片與字幕，開始建立你的學習筆記</p>
+            </div>
+            <div class="heading-actions">
+              <button class="outline-button" id="uploadVideoButton" type="button"><span>↑</span> 上傳影片</button>
+              <input id="videoFileInput" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.webm,.mkv,.avi,.mpg" hidden>
+            </div>
+          </section>
+
+          <div class="study-grid">
+            <div class="study-column">
+              <section class="player-card card">
+                <div class="player-wrap" id="playerWrap">
+                  <video id="videoPlayer" controls playsinline preload="metadata" hidden></video>
+                  <div class="player-placeholder" id="playerPlaceholder">
+                    <div class="placeholder-icon">▶</div>
+                    <strong>先上傳想學習的影片</strong>
+                    <span>影片會保存在你的 Vidora 工作區</span>
+                    <button class="small-primary" id="placeholderUploadButton" type="button">選擇影片</button>
+                  </div>
+                  <div class="caption-overlay" id="captionOverlay" hidden>
+                    <span id="captionSource"></span>
+                    <span id="captionTranslation"></span>
+                  </div>
+                </div>
+                <div class="player-toolbar">
+                  <div class="toolbar-title"><span class="film-icon">▣</span> 播放與字幕</div>
+                  <button class="text-button" id="captionSettingsButton" type="button">字幕樣式 <span>↗</span></button>
+                </div>
+              </section>
+
+              <section class="transcript-card card">
+                <div class="section-header transcript-header">
+                  <div>
+                    <div class="section-eyebrow">YOUR NOTES, IN SYNC</div>
+                    <h2>影片逐字稿 <span class="count-pill" id="segmentCount">0</span></h2>
+                  </div>
+                  <div class="transcript-tools">
+                    <label class="search-box"><span>⌕</span><input id="transcriptSearch" type="search" placeholder="搜尋字幕" aria-label="搜尋字幕"></label>
+                    <button class="icon-button" id="exportButton" type="button" title="匯出字幕" aria-label="匯出字幕">↓</button>
+                    <div class="export-menu" id="exportMenu" hidden>
+                      <a href="#" data-format="vtt">雙語 WebVTT</a><a href="#" data-format="srt">雙語 SRT</a><a href="#" data-format="json">字幕 JSON</a>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="transcriptEmpty" class="transcript-empty">
+                  <div class="document-icon">▤</div>
+                  <strong>匯入字幕，開始和影片一起學習</strong>
+                  <span>支援 SRT、WebVTT、JSON 與純文字</span>
+                  <div class="empty-actions">
+                    <button class="outline-button" id="importTranscriptButton" type="button">匯入字幕</button>
+                    <button class="text-button" id="transcribeButton" type="button" title="需要 FFmpeg 與 AI API 金鑰">自動轉錄 <span>✳</span></button>
+                  </div>
+                </div>
+                <input id="transcriptFileInput" type="file" accept=".srt,.vtt,.txt,.json,text/vtt,text/plain,application/json" hidden>
+                <div class="transcript-list" id="transcriptList"></div>
+                <div class="transcript-footer" id="transcriptFooter" hidden>
+                  <span>字幕時間會對應影片原始時間軸</span>
+                  <button class="text-button" id="translateButton" type="button">翻譯成繁體中文 <span>→</span></button>
+                </div>
+              </section>
+
+              <section class="import-card card">
+                <div class="import-icon">✳</div>
+                <div class="import-copy"><strong>讓字幕更符合你的專業</strong><span>管理專有名詞對照，讓 AI 翻譯在整支影片保持一致。</span></div>
+                <button class="text-button" id="glossaryToggleButton" type="button">管理術語 <span>＋</span></button>
+                <div class="glossary-panel" id="glossaryPanel" hidden>
+                  <div class="glossary-inputs"><input id="glossarySource" type="text" placeholder="原文，例如 transformer"><span>→</span><input id="glossaryTarget" type="text" placeholder="繁中，例如 轉換器"><button id="addGlossaryButton" type="button">加入</button></div>
+                  <div id="glossaryList" class="glossary-list"></div>
+                </div>
+              </section>
+            </div>
+
+            <aside class="assistant-column">
+              <section class="assistant-card card">
+                <div class="assistant-heading">
+                  <div class="assistant-orb"><span>✳</span></div>
+                  <div><div class="section-eyebrow">ASK YOUR VIDEO</div><h2>影片學習助理</h2></div>
+                  <span class="ai-badge">AI</span>
+                </div>
+                <p class="assistant-intro">根據影片逐字稿整理重點。每個回答都能回到對應時間。</p>
+                <div class="suggestion-label">你可以問</div>
+                <div class="suggestion-chips">
+                  <button type="button" data-question="這段影片的核心觀念是什麼？">核心觀念是什麼？</button>
+                  <button type="button" data-question="請整理影片提到的重點。">整理重點</button>
+                </div>
+                <div class="chat-messages" id="chatMessages" aria-live="polite">
+                  <div class="assistant-welcome"><span>✳</span><p>準備好時，直接問我關於影片的內容。</p></div>
+                </div>
+                <form class="ask-form" id="askForm">
+                  <textarea id="questionInput" rows="2" placeholder="問一個關於影片的問題…" aria-label="問題內容"></textarea>
+                  <div class="ask-bottom"><span>只根據已匯入的字幕回答</span><button type="submit" aria-label="送出問題">↑</button></div>
+                </form>
+                <div class="privacy-note"><span>⌁</span> 回答只會引用目前這部影片的字幕</div>
+              </section>
+
+              <section class="settings-card card" id="settingsCard">
+                <button class="settings-toggle" id="settingsToggle" type="button" aria-expanded="false"><span class="settings-icon">☷</span><span><strong>播放偏好</strong><small>調整字幕顯示方式</small></span><b>⌄</b></button>
+                <div class="settings-body" id="settingsBody" hidden>
+                  <label class="setting-label">字幕大小 <span id="fontSizeLabel">22 px</span><input type="range" id="fontSizeInput" min="14" max="40" value="22"></label>
+                  <div class="color-row"><label>文字顏色<input type="color" id="fontColorInput" value="#ffffff"></label><label>背景顏色<input type="color" id="backgroundColorInput" value="#111827"></label></div>
+                  <label class="setting-label">背景透明度 <span id="opacityLabel">78%</span><input type="range" id="opacityInput" min="0" max="100" value="78"></label>
+                  <label class="setting-label">字幕位置<select id="positionInput"><option value="bottom">底部</option><option value="middle">中央</option><option value="top">頂部</option></select></label>
+                </div>
+              </section>
+            </aside>
+          </div>
+        </div>
+      </section>
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    </main>
+  </div>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
