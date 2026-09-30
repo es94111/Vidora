@@ -15,7 +15,7 @@ Vidora is a private, transcript-first video learning workspace. The v1 release i
 
 ## Run locally
 
-Requirements: Python 3.10 or newer. FFmpeg and ffprobe are needed only for automatic transcription. AWS credentials and `boto3` are needed only when S3 storage is configured. URL video import uses `yt-dlp`, installed with `requirements.txt`.
+Requirements: Python 3.10 or newer. FFmpeg and ffprobe are needed only for automatic transcription. AWS credentials and `boto3` are needed only when S3 storage is configured. URL video import uses `yt-dlp`, installed with `requirements.txt`. YouTube imports also require Deno 2.3 or newer on your `PATH`; install it using the [official instructions](https://docs.deno.com/runtime/getting_started/installation/). The Docker image includes Deno.
 
 ```sh
 python -m venv .venv
