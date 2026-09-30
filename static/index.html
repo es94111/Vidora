@@ -36,6 +36,7 @@
         <h1>把影片變成<br><em>自己的知識庫。</em></h1>
         <p class="empty-copy">匯入一部影片和字幕，就能搜尋重點、雙語閱讀，<br class="desktop-only">向影片提問並直接回到相關時間。</p>
         <button class="primary-button" id="emptyCreateButton" type="button">建立第一部影片 <span>→</span></button>
+        <button class="text-button empty-url-import" id="emptyUrlImportButton" type="button">或貼上影片網址匯入 <span>↗</span></button>
         <div class="empty-footnote">v1 使用逐字稿檢索 · 視覺理解將於 v2 加入</div>
       </div>
 
@@ -56,6 +57,7 @@
               <p id="videoMeta">上傳影片與字幕，開始建立你的學習筆記</p>
             </div>
             <div class="heading-actions">
+              <button class="outline-button" id="importVideoUrlButton" type="button"><span>↗</span> 網址匯入</button>
               <button class="outline-button" id="uploadVideoButton" type="button"><span>↑</span> 上傳影片</button>
               <input id="videoFileInput" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.webm,.mkv,.avi,.mpg" hidden>
             </div>
@@ -165,6 +167,19 @@
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
     </main>
   </div>
+  <dialog class="url-import-dialog" id="videoUrlDialog">
+    <form id="videoUrlForm">
+      <h2>從網址匯入影片</h2>
+      <p>貼上公開影片頁面的網址，Vidora 會下載並新增到你的影片庫。</p>
+      <label for="videoUrlInput">影片網址</label>
+      <input id="videoUrlInput" type="url" maxlength="2048" placeholder="https://…" autocomplete="url" required>
+      <div class="url-import-status" id="urlImportStatus" role="status" hidden></div>
+      <div class="url-dialog-actions">
+        <button class="outline-button" id="cancelUrlImportButton" type="button">取消</button>
+        <button class="small-primary" id="submitUrlImportButton" type="submit">下載並匯入</button>
+      </div>
+    </form>
+  </dialog>
   <script src="/static/app.js" defer></script>
 </body>
 </html>

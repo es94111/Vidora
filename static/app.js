@@ -163,6 +163,44 @@ async function uploadVideo(file) {
   }
 }
 
+function showUrlImportDialog() {
+  const dialog = $("#videoUrlDialog");
+  $("#videoUrlInput").value = "";
+  $("#urlImportStatus").hidden = true;
+  $("#urlImportStatus").textContent = "";
+  $("#submitUrlImportButton").disabled = false;
+  $("#submitUrlImportButton").textContent = "下載並匯入";
+  $("#cancelUrlImportButton").disabled = false;
+  dialog.showModal();
+  $("#videoUrlInput").focus();
+}
+
+async function importVideoFromUrl(url) {
+  const submit = $("#submitUrlImportButton");
+  const cancel = $("#cancelUrlImportButton");
+  const status = $("#urlImportStatus");
+  submit.disabled = true;
+  cancel.disabled = true;
+  submit.textContent = "下載中…";
+  status.textContent = "正在取得影片並下載到你的影片庫，請保持此頁面開啟。";
+  status.hidden = false;
+  try {
+    const result = await request("/api/videos/import-url", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    $("#videoUrlDialog").close();
+    await refreshVideos(result.video.id);
+    notify("影片已從網址匯入");
+  } catch (error) {
+    status.textContent = error.message;
+    submit.disabled = false;
+    cancel.disabled = false;
+    submit.textContent = "重試匯入";
+  }
+}
+
 async function importTranscript(file) {
   if (!state.video || !file) return;
   try {
@@ -466,6 +504,16 @@ function wireEvents() {
   $("#newVideoButton").addEventListener("click", createVideo);
   $("#emptyCreateButton").addEventListener("click", createVideo);
   $("#uploadVideoButton").addEventListener("click", () => $("#videoFileInput").click());
+  $("#importVideoUrlButton").addEventListener("click", showUrlImportDialog);
+  $("#emptyUrlImportButton").addEventListener("click", showUrlImportDialog);
+  $("#cancelUrlImportButton").addEventListener("click", () => $("#videoUrlDialog").close());
+  $("#videoUrlDialog").addEventListener("cancel", (event) => {
+    if ($("#submitUrlImportButton").disabled) event.preventDefault();
+  });
+  $("#videoUrlForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    importVideoFromUrl($("#videoUrlInput").value.trim());
+  });
   $("#placeholderUploadButton").addEventListener("click", () => $("#videoFileInput").click());
   $("#videoFileInput").addEventListener("change", (event) => uploadVideo(event.target.files[0]));
   $("#importTranscriptButton").addEventListener("click", () => $("#transcriptFileInput").click());

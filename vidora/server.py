@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import ai, captions, rag, speech, store
+from .downloader import DownloadSizeLimitError, download_video
 from .storage import build_storage, content_type_for
 
 
@@ -26,6 +27,11 @@ def media_storage():
         if storage_instance is None:
             storage_instance = build_storage()
         return storage_instance
+
+
+def _safe_filename(value):
+    filename = re.sub(r"[^\w.-]+", "_", str(value), flags=re.UNICODE).strip("._")[:120]
+    return filename or "video"
 
 
 class VidoraHandler(BaseHTTPRequestHandler):
@@ -113,6 +119,8 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 body = self._body()
                 video = store.create_video(body.get("title", ""))
                 return self._json(201, {"video": video})
+            if path == "/api/videos/import-url":
+                return self._import_video_url()
             match = re.fullmatch(r"/api/videos/([^/]+)/transcript", path)
             if match:
                 video = self._video(match.group(1))
@@ -250,6 +258,47 @@ class VidoraHandler(BaseHTTPRequestHandler):
             except OSError:
                 pass
             return self._error(500, error)
+
+    def _import_video_url(self):
+        body = self._body()
+        url = str(body.get("url", "")).strip()
+        if not url:
+            return self._error(400, "請貼上影片網址。")
+        if len(url) > 2048:
+            return self._error(400, "影片網址不能超過 2048 個字元。")
+        max_upload = int(os.environ.get("VIDORA_MAX_UPLOAD_BYTES", str(4 * 1024**3)))
+        store.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        try:
+            with tempfile.TemporaryDirectory(prefix="vidora-url-", dir=store.DATA_DIR) as temp_dir:
+                title, duration_ms, media_path = download_video(url, temp_dir, max_upload)
+                filename = f"{_safe_filename(title)}{media_path.suffix.lower()}"
+                media_type = content_type_for(filename)
+                video = store.create_video(title or "網路影片")
+                key = f"{video['id']}/{os.urandom(8).hex()}{media_path.suffix.lower()}"
+                saved_key = None
+                try:
+                    saved_key = media_storage().save(key, str(media_path), media_type)
+                    updated, _ = store.replace_media(video["id"], filename, saved_key, media_type)
+                    if updated is None:
+                        raise RuntimeError("無法建立影片資料。")
+                    updated = store.update_video(video["id"], {"duration_ms": duration_ms})
+                    return self._json(201, {"video": updated})
+                except Exception:
+                    if saved_key:
+                        try:
+                            media_storage().delete(saved_key)
+                        except Exception as cleanup_error:
+                            print(f"Unable to remove failed URL import: {cleanup_error}")
+                    store.delete_video(video["id"])
+                    raise
+        except ValueError as error:
+            return self._error(400, error)
+        except DownloadSizeLimitError as error:
+            return self._error(413, error)
+        except ImportError as error:
+            return self._error(503, error)
+        except Exception as error:
+            return self._error(422, f"無法下載這部影片：{error}")
 
     def _serve_media(self, video_id):
         video = self._video(video_id)
