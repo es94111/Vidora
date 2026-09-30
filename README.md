@@ -5,6 +5,7 @@ Vidora is a private, transcript-first video learning workspace. The v1 release i
 ## What is included
 
 - Upload and play a video with byte-range seeking. Media stays on local disk by default, or can be stored in S3.
+- Import a video by pasting a public video page URL supported by yt-dlp; Vidora downloads it into the workspace and adds it to the video library.
 - Import SRT, WebVTT, JSON, or plain-text transcripts. JSON can contain bilingual segments with their original millisecond timecodes.
 - Run local FFmpeg silence detection before sending speech-only audio clips to an OpenAI-compatible transcription API. Original clip offsets are restored on the transcript.
 - Translate captions to Taiwan Traditional Chinese in context batches, using a per-video glossary to keep technical terms consistent.
@@ -14,7 +15,7 @@ Vidora is a private, transcript-first video learning workspace. The v1 release i
 
 ## Run locally
 
-Requirements: Python 3.10 or newer. FFmpeg and ffprobe are needed only for automatic transcription. AWS credentials and `boto3` are needed only when S3 storage is configured.
+Requirements: Python 3.10 or newer. FFmpeg and ffprobe are needed only for automatic transcription. AWS credentials and `boto3` are needed only when S3 storage is configured. URL video import uses `yt-dlp`, installed with `requirements.txt`.
 
 ```sh
 python -m venv .venv
