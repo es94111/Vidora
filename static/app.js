@@ -1,10 +1,10 @@
 const $ = (selector) => document.querySelector(selector);
 const state = {
-  videos: [], folders: [], activeFolders: [], video: null, currentFolderId: null, archived: false, search: "",
+  videos: [], folders: [], activeFolders: [], archivedFolders: [], video: null, currentFolderId: null, archived: false, search: "",
   config: {}, session: {}, toastTimer: null, saveTimer: null, progressTimer: null,
   currentJob: null, jobPolling: false, refreshedJobIds: new Set(),
   chatHistory: [],
-  readingDocuments: [], activeReadingKind: "", editingSegmentId: null,
+  readingDocuments: [], activeReadingKind: "", editingSegmentId: null, uploadTargetId: null,
 };
 
 async function request(path, options = {}) {
@@ -86,13 +86,14 @@ function activeSegments() {
 async function refreshVideos(preferredId = state.video?.id, options = {}) {
   if (options.saveProgress !== false) persistPlaybackProgress();
   const archived = state.archived ? "1" : "0";
-  const [folderPayload, videoPayload, activeFolderPayload] = await Promise.all([
-    request(`/api/folders?archived=${archived}`),
+  const [activeFolderPayload, archivedFolderPayload, videoPayload] = await Promise.all([
+    request("/api/folders?archived=0"),
+    request("/api/folders?archived=1"),
     request(`/api/videos?archived=${archived}`),
-    state.archived ? request("/api/folders?archived=0") : Promise.resolve(null),
   ]);
-  state.folders = folderPayload.folders || [];
-  state.activeFolders = activeFolderPayload?.folders || state.folders;
+  state.activeFolders = activeFolderPayload.folders || [];
+  state.archivedFolders = archivedFolderPayload.folders || [];
+  state.folders = state.archived ? state.archivedFolders : state.activeFolders;
   state.videos = videoPayload.videos || [];
   populateFolderSelect();
   if (!state.folders.some((folder) => folder.id === state.currentFolderId)) {
@@ -116,9 +117,8 @@ async function refreshVideos(preferredId = state.video?.id, options = {}) {
 }
 
 function populateFolderSelect() {
-  const select = $("#urlImportFolderSelect");
-  if (!select) return;
-  [select, $("#moveVideoFolderSelect")].forEach((target) => {
+  const selects = [$("#urlImportFolderSelect"), $("#uploadFolderSelect"), $("#moveVideoFolderSelect")].filter(Boolean);
+  selects.forEach((target) => {
     target.replaceChildren();
     state.activeFolders.filter((folder) => !folder.archived).forEach((folder) => {
       const option = document.createElement("option");
@@ -127,9 +127,16 @@ function populateFolderSelect() {
       target.append(option);
     });
   });
-  if (state.currentFolderId) select.value = state.currentFolderId;
+  $("#urlImportFolderSelect").value = activeFolderId(state.currentFolderId) || "";
+  $("#uploadFolderSelect").value = activeFolderId(state.currentFolderId) || "";
   if (state.video?.folder_id) $("#moveVideoFolderSelect").value = state.video.folder_id;
   $(".move-video-action").hidden = state.archived || !state.activeFolders.length;
+}
+
+function activeFolderId(preferredId = state.currentFolderId) {
+  return state.activeFolders.find((folder) => folder.id === preferredId)?.id
+    || state.activeFolders[0]?.id
+    || null;
 }
 
 async function createFolder() {
@@ -247,6 +254,8 @@ function renderFolderNav() {
   $("#activeFolderTab").setAttribute("aria-selected", String(!state.archived));
   $("#archivedFolderTab").classList.toggle("active", state.archived);
   $("#archivedFolderTab").setAttribute("aria-selected", String(state.archived));
+  $("#activeFolderCount").textContent = String(state.activeFolders.length);
+  $("#archivedFolderCount").textContent = String(state.archivedFolders.length);
   $("#newFolderButton").hidden = state.archived;
 }
 
@@ -268,8 +277,10 @@ function renderVideoNav() {
     button.title = video.title;
     const details = document.createElement("span");
     details.className = "nav-video-details";
-    if (video.favorite) details.textContent = "★";
-    if (video.last_played_ms > 0) details.title = `上次播放 ${formatTime(video.last_played_ms)}`;
+    const extension = video.filename?.includes(".") ? video.filename.split(".").pop().toUpperCase() : "";
+    const lastPlayed = video.last_played_ms > 0 ? `上次 ${formatTime(video.last_played_ms)}` : formatFileSize(video.media_size_bytes);
+    details.textContent = `${video.favorite ? "★ · " : ""}${lastPlayed}${extension ? ` · ${extension}` : ""}`;
+    details.title = [formatDuration(video.duration_ms), formatFileSize(video.media_size_bytes), video.last_played_ms > 0 ? `上次播放 ${formatTime(video.last_played_ms)}` : ""].filter(Boolean).join(" · ");
     button.append(thumb, title, details);
     button.addEventListener("click", () => openVideo(video.id));
     nav.append(button);
@@ -288,6 +299,11 @@ async function openVideo(videoId) {
   state.video = payload.video;
   document.body.classList.remove("library-open");
   $("#mobileLibraryButton").setAttribute("aria-expanded", "false");
+  $("#studyView").classList.add("assistant-collapsed");
+  $("#askAiToggleButton").setAttribute("aria-expanded", "false");
+  $("#askAiToggleButton").title = "開啟 Ask AI";
+  $("#videoActionsMenu").hidden = true;
+  $("#moreActionsButton").setAttribute("aria-expanded", "false");
   state.chatHistory = [];
   state.currentJob = null;
   renderProcessingStatus(null);
@@ -297,6 +313,8 @@ async function openVideo(videoId) {
   $("#studyView").hidden = false;
   $("#breadcrumbTitle").textContent = state.video.title;
   $("#videoTitle").textContent = state.video.title;
+  $("#sourceLink").hidden = !state.video.source_url;
+  $("#sourceLink").href = state.video.source_url || "#";
   renderVideoMeta();
   $("#favoriteButton").textContent = state.video.favorite ? "★" : "☆";
   $("#favoriteButton").setAttribute("aria-pressed", String(state.video.favorite));
@@ -319,7 +337,7 @@ async function openVideo(videoId) {
   renderGlossary();
   applySettings();
   $("#transcriptSearch").value = "";
-  $("#askFramePreview").hidden = true;
+  $("#askFrameAttachment").hidden = true;
   $("#googleSearchInput").disabled = !state.config.google_search_available;
   $("#googleSearchInput").title = state.config.google_search_available ? "" : "請先設定 Google Custom Search API";
   $("#includeFrameInput").disabled = !state.config.ai_available || !state.video.has_media;
@@ -362,71 +380,99 @@ async function openVideo(videoId) {
   } catch (_) { /* Video viewing remains available if job status cannot be loaded. */ }
 }
 
-async function createVideo() {
-  const title = window.prompt("這部影片要叫什麼名字？", "新的學習影片");
-  if (!title?.trim()) return;
-  try {
-    const result = await request("/api/videos", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title, folder_id: state.currentFolderId }),
-    });
-    await refreshVideos(result.video.id);
-    notify("影片已建立；可再上傳影片或匯入公開網址");
-  } catch (error) {
-    notify(error.message);
-  }
+async function createVideo(title, folderId = state.currentFolderId) {
+  const result = await request("/api/videos", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title, folder_id: folderId }),
+  });
+  return result.video;
 }
 
 async function uploadVideo(file) {
-  if (!state.video || !file) return;
+  if (!file) return;
   const maxBytes = Number(state.config.max_upload_bytes || 2 * 1024 ** 3);
   if (file.size > maxBytes) {
-    notify(`檔案超過上傳上限（${Math.floor(maxBytes / 1024 ** 3)} GB）`);
-    $("#videoFileInput").value = "";
-    return;
-  }
-  if (state.video.media_key && activeSegments().length &&
-      !window.confirm("替換影片會清除目前的字幕與翻譯。要繼續嗎？")) {
-    $("#videoFileInput").value = "";
+    $("#uploadStatus").hidden = false;
+    $("#uploadStatus").textContent = `檔案超過上傳上限（${Math.floor(maxBytes / 1024 ** 3)} GB），請選擇較小的影片。`;
+    $("#uploadVideoButton").disabled = true;
     return;
   }
   const button = $("#uploadVideoButton");
   button.disabled = true;
-  button.textContent = "正在上傳…";
+  $("#cancelUrlImportButton").disabled = true;
+  $("#closeAddVideoButton").disabled = true;
+  $("#uploadStatus").hidden = false;
+  $("#uploadStatus").textContent = "準備影片…";
   try {
+    if (!state.uploadTargetId) {
+      const title = file.name.replace(/\.[^.]+$/, "").trim() || file.name;
+      const video = await createVideo(title, activeFolderId($("#uploadFolderSelect").value));
+      state.uploadTargetId = video.id;
+      await refreshVideos(video.id, { saveProgress: false });
+    } else if (state.video?.id !== state.uploadTargetId) {
+      await refreshVideos(state.uploadTargetId, { saveProgress: false });
+    }
     const query = new URLSearchParams({ filename: file.name });
     if (state.config.ai_available) {
       query.set("auto_process", "1");
       query.set("language", $("#transcriptionLanguageSelect").value);
     }
     const result = await uploadRequest(
-      `/api/videos/${state.video.id}/media?${query.toString()}`,
+      `/api/videos/${state.uploadTargetId}/media?${query.toString()}`,
       file,
-      (progress) => { button.textContent = `正在上傳 ${progress}%…`; },
+      (progress) => {
+        button.textContent = `正在上傳 ${progress}%…`;
+        $("#uploadStatus").textContent = `影片上傳中：${progress}%`;
+      },
     );
+    $("#videoUrlDialog").close();
+    state.uploadTargetId = null;
     notify(result.job ? "影片已上傳，背景轉錄／翻譯／摘要已開始" : "影片已上傳；目前只儲存影片，AI 處理尚未啟用");
     await refreshVideos(state.video.id, { saveProgress: false });
   } catch (error) {
-    notify(error.message);
+    $("#uploadStatus").textContent = error.message;
+    $("#uploadStatus").hidden = false;
   } finally {
     button.disabled = false;
-    button.innerHTML = "<span>↑</span> 上傳影片";
-    $("#videoFileInput").value = "";
+    button.textContent = "上傳並開始處理";
+    $("#cancelUrlImportButton").disabled = false;
+    $("#closeAddVideoButton").disabled = false;
     renderProcessingStatus(state.currentJob);
   }
 }
 
-function showUrlImportDialog() {
+function switchAddVideoTab(tab) {
+  const onUrl = tab === "url";
+  $("#urlImportTab").setAttribute("aria-selected", String(onUrl));
+  $("#fileUploadTab").setAttribute("aria-selected", String(!onUrl));
+  $("#urlImportPanel").hidden = !onUrl;
+  $("#fileUploadPanel").hidden = onUrl;
+  if (onUrl) $("#videoUrlInput").focus();
+  else $("#chooseUploadFileButton").focus();
+}
+
+function showUrlImportDialog(initialTab = "url", targetVideoId = null) {
   const dialog = $("#videoUrlDialog");
+  state.uploadTargetId = targetVideoId;
+  $("#videoUrlForm").reset();
+  $("#fileUploadForm").reset();
+  const destinationFolderId = activeFolderId(state.currentFolderId) || "";
+  $("#urlImportFolderSelect").value = destinationFolderId;
+  $("#uploadFolderSelect").value = destinationFolderId;
+  $("#selectedFileName").textContent = "MP4、MOV、WebM 等格式";
+  $("#uploadStatus").hidden = true;
+  $("#uploadStatus").textContent = "";
+  $("#uploadVideoButton").disabled = true;
   $("#videoUrlInput").value = "";
   $("#urlImportStatus").hidden = true;
   $("#urlImportStatus").textContent = "";
   $("#submitUrlImportButton").disabled = false;
-  $("#submitUrlImportButton").textContent = "下載並匯入";
+  $("#submitUrlImportButton").textContent = "開始處理";
   $("#cancelUrlImportButton").disabled = false;
+  $("#closeAddVideoButton").disabled = false;
   dialog.showModal();
-  $("#videoUrlInput").focus();
+  switchAddVideoTab(initialTab);
 }
 
 async function importVideoFromUrl(url) {
@@ -443,7 +489,7 @@ async function importVideoFromUrl(url) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        url, folder_id: $("#urlImportFolderSelect").value || state.currentFolderId,
+        url, folder_id: activeFolderId($("#urlImportFolderSelect").value),
         language: $("#transcriptionLanguageSelect").value,
       }),
     });
@@ -605,6 +651,7 @@ function applySettings() {
   $("#positionInput").value = settings.position || "bottom";
   $("#captionModeSelect").value = settings.caption_mode || "bilingual";
   $("#captionFormatButton").textContent = (settings.caption_format || "vtt").toUpperCase();
+  syncCaptionModeButtons();
   const overlay = $("#captionOverlay");
   overlay.classList.remove("position-top", "position-middle");
   if (settings.position === "top") overlay.classList.add("position-top");
@@ -910,7 +957,7 @@ function captureFrame() {
   canvas.width = Math.max(1, Math.round(player.videoWidth * scale));
   canvas.height = Math.max(1, Math.round(player.videoHeight * scale));
   canvas.getContext("2d").drawImage(player, 0, 0, canvas.width, canvas.height);
-  canvas.hidden = false;
+  $("#askFrameAttachment").hidden = false;
   return canvas.toDataURL("image/jpeg", 0.7);
 }
 
@@ -955,7 +1002,6 @@ function renderProcessingStatus(job) {
   $("#refetchVideoButton").disabled = !state.video?.source_url || active;
   $("#embedCaptionsButton").disabled = !state.video?.has_media || !activeSegments().length || active;
   $("#deleteVideoButton").disabled = active;
-  $("#uploadVideoButton").disabled = active;
 }
 
 async function refreshProcessingStatus() {
@@ -1034,6 +1080,78 @@ function cycleCaptionMode() {
   saveSettings();
 }
 
+function syncCaptionModeButtons() {
+  document.querySelectorAll("[data-caption-mode]").forEach((button) => {
+    const selected = button.dataset.captionMode === $("#captionModeSelect").value;
+    button.setAttribute("aria-pressed", String(selected));
+  });
+}
+
+function toggleAskAiPanel(open = null) {
+  const studyView = $("#studyView");
+  const shouldOpen = open === null ? studyView.classList.contains("assistant-collapsed") : Boolean(open);
+  if (shouldOpen) studyView.classList.remove("theater-mode");
+  studyView.classList.toggle("assistant-collapsed", !shouldOpen);
+  document.body.classList.toggle("ask-ai-open", shouldOpen);
+  $("#askAiToggleButton").setAttribute("aria-expanded", String(shouldOpen));
+  $("#askAiToggleButton").title = shouldOpen ? "關閉 Ask AI" : "開啟 Ask AI";
+  if (shouldOpen) $("#questionInput").focus({ preventScroll: true });
+}
+
+function toggleSidebar() {
+  if (window.matchMedia("(max-width: 860px)").matches) {
+    const expanded = document.body.classList.toggle("library-open");
+    $("#mobileLibraryButton").setAttribute("aria-expanded", String(expanded));
+    return;
+  }
+  const collapsed = document.body.classList.toggle("sidebar-collapsed");
+  $("#sidebarToggleButton").setAttribute("aria-expanded", String(!collapsed));
+  $("#sidebarToggleButton").setAttribute("aria-label", collapsed ? "展開媒體庫" : "收合媒體庫");
+  $("#sidebarToggleButton").title = collapsed ? "展開媒體庫" : "收合媒體庫";
+}
+
+function clearChatHistory() {
+  state.chatHistory = [];
+  const messages = $("#chatMessages");
+  messages.replaceChildren();
+  const welcome = document.createElement("div");
+  welcome.className = "assistant-welcome";
+  const icon = document.createElement("span");
+  icon.textContent = "✳";
+  const copy = document.createElement("p");
+  copy.textContent = activeSegments().length ? "對話已清除。你可以重新詢問影片內容。" : "對話已清除。匯入字幕後，就可以開始詢問影片內容。";
+  welcome.append(icon, copy);
+  messages.append(welcome);
+  $("#questionInput").value = "";
+}
+
+function bindPanelResize(handle, onResize, reverseKeyboard = false) {
+  let activePointer = null;
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    activePointer = event.pointerId;
+    handle.setPointerCapture(activePointer);
+    document.body.classList.add("resizing-panel");
+  });
+  handle.addEventListener("pointermove", (event) => {
+    if (event.pointerId === activePointer) onResize(event.clientX);
+  });
+  const finish = (event) => {
+    if (event.pointerId !== activePointer) return;
+    activePointer = null;
+    document.body.classList.remove("resizing-panel");
+  };
+  handle.addEventListener("pointerup", finish);
+  handle.addEventListener("pointercancel", finish);
+  handle.addEventListener("keydown", (event) => {
+    if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    event.preventDefault();
+    const direction = event.key === "ArrowRight" ? 1 : -1;
+    onResize(handle.getBoundingClientRect().left + direction * (reverseKeyboard ? -24 : 24));
+  });
+}
+
 function changeVideoByOffset(offset) {
   const videos = visibleLibraryVideos();
   const index = videos.findIndex((video) => video.id === state.video?.id);
@@ -1047,10 +1165,10 @@ function handleShortcuts(event) {
   const typing = target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
   const key = event.key.toLowerCase();
   if ((event.metaKey || event.ctrlKey) && key === "b") {
-    event.preventDefault(); document.body.classList.toggle("sidebar-collapsed"); return;
+    event.preventDefault(); toggleSidebar(); return;
   }
   if ((event.metaKey || event.ctrlKey) && key === "i") {
-    event.preventDefault(); $(".assistant-column").classList.toggle("assistant-collapsed"); return;
+    event.preventDefault(); toggleAskAiPanel(); return;
   }
   if (typing) return;
   const player = $("#videoPlayer");
@@ -1077,21 +1195,47 @@ function handleShortcuts(event) {
 }
 
 function wireEvents() {
-  $("#newVideoButton").addEventListener("click", createVideo);
-  $("#emptyCreateButton").addEventListener("click", createVideo);
-  $("#uploadVideoButton").addEventListener("click", () => $("#videoFileInput").click());
-  $("#importVideoUrlButton").addEventListener("click", showUrlImportDialog);
-  $("#emptyUrlImportButton").addEventListener("click", showUrlImportDialog);
-  $("#cancelUrlImportButton").addEventListener("click", () => $("#videoUrlDialog").close());
+  $("#newVideoButton").addEventListener("click", () => showUrlImportDialog());
+  $("#emptyCreateButton").addEventListener("click", () => showUrlImportDialog());
+  $("#emptyUrlImportButton").addEventListener("click", () => showUrlImportDialog());
+  $("#urlImportTab").addEventListener("click", () => switchAddVideoTab("url"));
+  $("#fileUploadTab").addEventListener("click", () => switchAddVideoTab("file"));
+  $("#chooseUploadFileButton").addEventListener("click", () => $("#videoFileInput").click());
+  $("#videoFileInput").addEventListener("change", (event) => {
+    const file = event.target.files[0];
+    $("#selectedFileName").textContent = file ? `${file.name} · ${formatFileSize(file.size)}` : "MP4、MOV、WebM 等格式";
+    const maxBytes = Number(state.config.max_upload_bytes || 2 * 1024 ** 3);
+    const tooLarge = file && file.size > maxBytes;
+    $("#uploadVideoButton").disabled = !file || tooLarge;
+    $("#uploadStatus").hidden = !tooLarge;
+    $("#uploadStatus").textContent = tooLarge ? `檔案超過上傳上限（${Math.floor(maxBytes / 1024 ** 3)} GB），請選擇較小的影片。` : "";
+  });
+  $("#transcriptionLanguageSelect").addEventListener("change", (event) => {
+    $("#processingLanguageSelect").value = event.target.value;
+  });
+  $("#processingLanguageSelect").addEventListener("change", (event) => {
+    $("#transcriptionLanguageSelect").value = event.target.value;
+  });
+  $("#fileUploadForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    uploadVideo($("#videoFileInput").files[0]);
+  });
+  $("#cancelUrlImportButton").addEventListener("click", () => {
+    state.uploadTargetId = null;
+    $("#videoUrlDialog").close();
+  });
+  $("#closeAddVideoButton").addEventListener("click", () => {
+    state.uploadTargetId = null;
+    $("#videoUrlDialog").close();
+  });
   $("#videoUrlDialog").addEventListener("cancel", (event) => {
-    if ($("#submitUrlImportButton").disabled) event.preventDefault();
+    if ($("#cancelUrlImportButton").disabled) event.preventDefault();
   });
   $("#videoUrlForm").addEventListener("submit", (event) => {
     event.preventDefault();
     importVideoFromUrl($("#videoUrlInput").value.trim());
   });
-  $("#placeholderUploadButton").addEventListener("click", () => $("#videoFileInput").click());
-  $("#videoFileInput").addEventListener("change", (event) => uploadVideo(event.target.files[0]));
+  $("#placeholderUploadButton").addEventListener("click", () => showUrlImportDialog("file", state.video?.id || null));
   $("#importTranscriptButton").addEventListener("click", () => $("#transcriptFileInput").click());
   $("#transcriptFileInput").addEventListener("change", (event) => importTranscript(event.target.files[0]));
   $("#transcribeButton").addEventListener("click", runTranscription);
@@ -1124,6 +1268,7 @@ function wireEvents() {
     } catch (_) { /* Playback should remain usable if metadata could not be saved. */ }
   });
   $("#captionSettingsButton").addEventListener("click", () => {
+    toggleAskAiPanel(true);
     $("#settingsBody").hidden = false;
     $("#settingsToggle").setAttribute("aria-expanded", "true");
     $("#settingsCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -1142,7 +1287,11 @@ function wireEvents() {
     });
     $(selector).addEventListener("change", saveSettings);
   });
-  $("#captionModeSelect").addEventListener("change", saveSettings);
+  $("#captionModeSelect").addEventListener("change", () => { saveSettings(); syncCaptionModeButtons(); });
+  document.querySelectorAll("[data-caption-mode]").forEach((button) => button.addEventListener("click", () => {
+    $("#captionModeSelect").value = button.dataset.captionMode;
+    saveSettings();
+  }));
   $("#captionFormatButton").addEventListener("click", () => {
     if (!state.video) return;
     const next = state.video.settings.caption_format === "ass" ? "vtt" : "ass";
@@ -1152,6 +1301,13 @@ function wireEvents() {
     downloadExport(next);
   });
   $("#favoriteButton").addEventListener("click", toggleFavorite);
+  $("#askAiToggleButton").addEventListener("click", () => toggleAskAiPanel());
+  $("#closeAskAiButton").addEventListener("click", () => toggleAskAiPanel(false));
+  $("#clearChatButton").addEventListener("click", clearChatHistory);
+  $("#removeFrameButton").addEventListener("click", () => {
+    $("#includeFrameInput").checked = false;
+    $("#askFrameAttachment").hidden = true;
+  });
   $("#newFolderButton").addEventListener("click", createFolder);
   $("#activeFolderTab").addEventListener("click", async () => {
     if (!state.archived) return;
@@ -1172,6 +1328,19 @@ function wireEvents() {
     const expanded = document.body.classList.toggle("library-open");
     $("#mobileLibraryButton").setAttribute("aria-expanded", String(expanded));
   });
+  $("#sidebarToggleButton").addEventListener("click", toggleSidebar);
+  bindPanelResize($("#sidebarResizeHandle"), (clientX) => {
+    if (document.body.classList.contains("sidebar-collapsed") || window.matchMedia("(max-width: 860px)").matches) return;
+    const width = Math.max(250, Math.min(420, clientX));
+    $("#appShell").style.setProperty("--sidebar-width", `${width}px`);
+    $("#sidebarResizeHandle").setAttribute("aria-valuenow", String(Math.round(width)));
+  });
+  bindPanelResize($("#assistantResizeHandle"), (clientX) => {
+    const maxWidth = Math.min(620, window.innerWidth * 0.48);
+    const width = Math.max(320, Math.min(maxWidth, window.innerWidth - clientX));
+    $("#appShell").style.setProperty("--assistant-width", `${width}px`);
+    $("#assistantResizeHandle").setAttribute("aria-valuenow", String(Math.round(width)));
+  }, true);
   $("#moreActionsButton").addEventListener("click", () => {
     const menu = $("#videoActionsMenu");
     menu.hidden = !menu.hidden;
@@ -1222,6 +1391,7 @@ function wireEvents() {
   });
   $("#openShortcutsButton").addEventListener("click", () => $("#shortcutsDialog").showModal());
   $("#readingButton").addEventListener("click", openReading);
+  $("#readingButton").title = "閱讀摘要與逐字稿";
   $("#readingGenerateButton").addEventListener("click", generateReading);
   $("#closeReadingButton").addEventListener("click", () => $("#readingDialog").close());
   $("#closeShortcutsButton").addEventListener("click", () => $("#shortcutsDialog").close());
@@ -1244,11 +1414,16 @@ function wireEvents() {
   });
   document.addEventListener("keydown", handleShortcuts);
   document.addEventListener("click", (event) => {
+    if (document.body.classList.contains("ask-ai-open")
+      && window.matchMedia("(max-width: 960px)").matches
+      && !event.target.closest(".assistant-column, #askAiToggleButton")) {
+      toggleAskAiPanel(false);
+    }
     if (document.body.classList.contains("library-open") && !event.target.closest(".sidebar, #mobileLibraryButton")) {
       document.body.classList.remove("library-open");
       $("#mobileLibraryButton").setAttribute("aria-expanded", "false");
     }
-    if (!event.target.closest(".video-title-row, .video-actions-menu")) {
+    if (!event.target.closest(".actions-menu-wrap, .video-actions-menu")) {
       $("#videoActionsMenu").hidden = true;
       $("#moreActionsButton").setAttribute("aria-expanded", "false");
     }
