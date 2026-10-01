@@ -1,0 +1,62 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "wide-tracking",
+        "value": "*",
+        "files": [
+          "static/index.html"
+        ],
+        "createdAt": "2026-10-01T09:18:37.716Z",
+        "reason": "Agent: the remaining wide tracking is limited to existing short uppercase eyebrow labels."
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "static/app.css"
+        ],
+        "createdAt": "2026-10-01T09:18:37.780Z",
+        "reason": "Agent: .play-triangle borders draw the play icon, not an accent on a card."
+      },
+      {
+        "rule": "border-accent-on-rounded",
+        "value": "*",
+        "files": [
+          "static/app.css"
+        ],
+        "createdAt": "2026-10-01T09:18:37.839Z",
+        "reason": "Agent: .play-triangle borders form a geometric icon; no rounded card is accented."
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "static/index.html"
+        ],
+        "createdAt": "2026-10-01T12:06:32.082Z",
+        "reason": "Agent: the player card and media viewport intentionally use full-bleed sizing; interior padding would shrink the canvas and disrupt the video aspect ratio."
+      },
+      {
+        "rule": "clipped-overflow-container",
+        "value": "*",
+        "files": [
+          "static/index.html"
+        ],
+        "createdAt": "2026-10-01T12:06:32.145Z",
+        "reason": "Agent: the app shell is a fixed-height workspace with independent content scrolling; clipping at the viewport boundary prevents page-level overflow, while dialogs render outside the shell."
+      },
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "static/index.html"
+        ],
+        "createdAt": "2026-10-01T12:06:32.206Z",
+        "reason": "Agent: the scan sees the legacy illustration shadow even though the illustration is hidden in the dark workspace and its frame shadow is explicitly removed."
+      }
+    ]
+  }
+}
