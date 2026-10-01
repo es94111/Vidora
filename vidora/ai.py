@@ -12,6 +12,10 @@ def _api_key():
     return key
 
 
+def has_api_key():
+    return bool(os.environ.get("OPENAI_API_KEY", "").strip())
+
+
 def _base_url():
     return os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
 
@@ -97,3 +101,51 @@ def translate_batch(segments, glossary, preceding_context=""):
     if len(by_id) != len(segments) or any(index not in by_id for index in range(len(segments))):
         raise RuntimeError("翻譯服務未依序回傳所有字幕，請稍後重試。")
     return [by_id[index] for index in range(len(segments))]
+
+
+def generate_reading_assets(segments):
+    if not segments:
+        raise ValueError("請先匯入或轉錄字幕，再產生閱讀內容。")
+    lines = []
+    for item in segments:
+        start = max(0, int(item.get("start_ms", 0))) // 1000
+        minutes, seconds = divmod(start, 60)
+        hours, minutes = divmod(minutes, 60)
+        timestamp = f"{hours:02}:{minutes:02}:{seconds:02}"
+        original = str(item.get("source_text", "")).strip()
+        translated = str(item.get("translated_text", "")).strip()
+        if original or translated:
+            lines.append(f"[{timestamp}] {original}" + (f" / {translated}" if translated else ""))
+    transcript = "\n".join(lines)
+    if len(transcript) > 72000:
+        transcript = transcript[:52000] + "\n[中段字幕略]...\n" + transcript[-20000:]
+    raw = complete([
+        {
+            "role": "system",
+            "content": (
+                "你是影片學習編輯。根據提供的逐字稿產生可讀、忠於原文的閱讀材料。"
+                "不可補造逐字稿沒有支持的事實。完整總結須有核心結論、章節重點、"
+                "關鍵引述與行動項目。原文版本使用逐字稿主要語言，中文版本使用台灣繁體中文。"
+                "只回傳 JSON 物件。"
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                "產生以下六個字串欄位：intro_original（一段原文簡介）、"
+                "intro_zh（一段繁中簡介）、summary_original（原文精簡總結）、"
+                "summary_zh（繁中精簡總結）、summary_full_original（含核心結論、章節重點、"
+                "關鍵引述、行動項目的原文完整總結）、summary_full_zh（相同結構的繁中完整總結）。"
+                "每個欄位都必須有內容。\n\n逐字稿：\n" + transcript
+            ),
+        },
+    ], json_mode=True)
+    payload = json.loads(raw)
+    required = (
+        "intro_original", "intro_zh", "summary_original", "summary_zh",
+        "summary_full_original", "summary_full_zh",
+    )
+    result = {key: str(payload.get(key, "")).strip() for key in required}
+    if any(not value for value in result.values()):
+        raise RuntimeError("摘要服務未回傳完整閱讀內容，請稍後重試。")
+    return result
