@@ -5,13 +5,19 @@ Vidora is a private, transcript-first video learning workspace. The v1 release i
 ## What is included
 
 - Upload and play a video with byte-range seeking. Media stays on local disk by default, or can be stored in S3.
-- Import a video by pasting a public video page URL supported by yt-dlp; Vidora downloads it into the workspace and adds it to the video library.
+- Organize videos into named folders, search the library, archive or restore folders, mark favorites, and resume from the last saved playback position.
+- Import a video by pasting a public video page URL supported by yt-dlp; Vidora downloads it into the video library in a persistent background job.
+- Replace a source URL import by fetching it again, download the original video, or download a ZIP bundle with summaries and transcript exports.
 - Import SRT, WebVTT, JSON, or plain-text transcripts. JSON can contain bilingual segments with their original millisecond timecodes.
 - Run local FFmpeg silence detection before sending speech-only audio clips to an OpenAI-compatible transcription API. Original clip offsets are restored on the transcript.
+- Choose a transcription language, correct original or translated text inline, and regenerate summaries after transcript changes.
+- When an AI API key is configured, video uploads and URL imports start background transcription, translation, and summary generation. Jobs continue after the page closes, and their progress and errors are saved in SQLite.
 - Translate captions to Taiwan Traditional Chinese in context batches, using a per-video glossary to keep technical terms consistent.
-- Play original and translated subtitle lines, customize subtitle size, color, background, opacity, and position, and export bilingual VTT/SRT or segment JSON.
-- Retrieve transcript passages for questions and show timestamped sources. An OpenAI-compatible chat model can draft answers; without a key, Vidora displays the matching transcript excerpts.
-- Save videos, transcripts, and playback settings in SQLite.
+- Play original, translated, or bilingual captions; customize size, color, background, opacity, and position; export ASS, VTT, SRT, or JSON; and create a video copy with captions embedded.
+- Retrieve transcript passages for questions and show timestamped sources. When AI is configured, Ask AI can also include the current video frame and optional Google Custom Search results.
+- Generate two introductions and four summaries (original and Traditional Chinese), and read or copy any of nine summary/transcript views.
+- Use playback and navigation keyboard shortcuts; save videos, transcripts, folders, settings, summaries, favorites, and playback progress in SQLite.
+- Optionally require Google sign-in and restrict access to an administrator-maintained email allowlist.
 
 ## Run locally
 
@@ -33,10 +39,10 @@ Build and start Vidora with a named volume so the database and locally stored vi
 
 ```sh
 docker build -t vidora:latest .
-docker run --name vidora -p 8000:8000 -v vidora-data:/data vidora:latest
+docker run --name vidora --env-file .env -p 8000:8000 -v vidora-data:/data vidora:latest
 ```
 
-Open <http://127.0.0.1:8000>. Add `-e OPENAI_API_KEY=...` to enable AI features. FFmpeg is included in the image for automatic transcription and merging separate video and audio streams during URL imports. As with the local run, Vidora has no user authentication; keep it on a trusted network or put it behind an authenticated reverse proxy.
+Open <http://127.0.0.1:8000>. Add `-e OPENAI_API_KEY=...` to enable AI features. FFmpeg is included in the image for automatic transcription, duration checks, caption embedding, and merging separate video and audio streams during URL imports. Google sign-in is optional; keep the service on a trusted network when it is disabled.
 
 ### Publish to Docker Hub with GitHub Actions
 
@@ -47,7 +53,11 @@ Create a Docker Hub repository named `vidora`, then add these repository secrets
 
 The workflow in `.github/workflows/docker-publish.yml` builds and publishes `YOUR_DOCKERHUB_USERNAME/vidora:latest` when code is pushed to `main`. Pushing a Git tag such as `v1.0.0` also publishes an image with that tag. Docker Hub credentials are stored as GitHub Actions secrets and should not be committed to the repository.
 
-To enable AI features, set `OPENAI_API_KEY` in the environment or `.env`. You can change the OpenAI-compatible base URL, chat model, and transcription model with `OPENAI_BASE_URL`, `VIDORA_CHAT_MODEL`, and `VIDORA_TRANSCRIPTION_MODEL`. Automatic transcription requires FFmpeg and sends only detected speech clips to the configured transcription service. Translation and generated answers send transcript text to the configured chat service.
+To enable AI features, set `OPENAI_API_KEY` in the environment or `.env`. You can change the OpenAI-compatible base URL, chat model, and transcription model with `OPENAI_BASE_URL`, `VIDORA_CHAT_MODEL`, and `VIDORA_TRANSCRIPTION_MODEL`. Automatic transcription requires FFmpeg and sends only detected speech clips to the configured transcription service. Translation, generated summaries, and generated answers send transcript text to the configured chat service. Ask AI sends a still image only when the user leaves “附上目前畫面” enabled and asks a question. Google Search context is optional and requires a Custom Search API key and search engine ID.
+
+To require restricted Google sign-in, configure all five values in `.env`: `VIDORA_GOOGLE_CLIENT_ID`, `VIDORA_GOOGLE_CLIENT_SECRET`, `VIDORA_GOOGLE_REDIRECT_URI`, `VIDORA_SESSION_SECRET` (at least 32 characters), and `VIDORA_AUTH_ALLOWED_EMAILS` (comma-separated addresses). Generate a session secret with `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'`. Register the redirect URI in the Google OAuth client. For a public deployment, use an HTTPS redirect URI and set `VIDORA_PUBLIC_ORIGIN` to the service origin if a reverse proxy's forwarded host or protocol differs. Startup rejects incomplete OAuth configuration. When OAuth settings are empty, Vidora remains unauthenticated for local use. Local `run.py` loads `.env` without replacing values already set in the process environment; Docker reads the same file through `--env-file`.
+
+Uploads and URL imports are limited to 2 GB and 3 hours by default. Adjust `VIDORA_MAX_UPLOAD_BYTES` and `VIDORA_MAX_DURATION_SECONDS` only when the deployment has enough storage and processing capacity. Duration validation requires `ffprobe`.
 
 To store videos in S3, set `VIDORA_S3_BUCKET` and `AWS_REGION`. Credentials are loaded through the standard AWS SDK credential chain. Keep the bucket private and configure its lifecycle and access policy for your deployment.
 
@@ -58,10 +68,16 @@ Useful settings:
 | `VIDORA_HOST` | `127.0.0.1` | HTTP bind address |
 | `VIDORA_PORT` | `8000` | HTTP port |
 | `VIDORA_DATA_DIR` | `./data` | SQLite and local media directory |
-| `VIDORA_MAX_UPLOAD_BYTES` | `4294967296` | Maximum upload size |
+| `VIDORA_MAX_UPLOAD_BYTES` | `2147483648` | Maximum upload size (2 GB) |
+| `VIDORA_MAX_DURATION_SECONDS` | `10800` | Maximum video duration (3 hours) |
 | `VIDORA_S3_BUCKET` | empty | Set to enable S3 media storage |
+| `VIDORA_GOOGLE_CLIENT_ID` | empty | Set with the other OAuth values to require Google sign-in |
+| `VIDORA_AUTH_ALLOWED_EMAILS` | empty | Comma-separated sign-in allowlist |
+| `GOOGLE_SEARCH_API_KEY` | empty | Enables optional Google Search context |
 
-Vidora currently has no user authentication. Keep it on a trusted local network or add an authenticated reverse proxy before sharing it with other users.
+Without complete OAuth settings, Vidora has no user authentication. Keep it on a trusted local network or put it behind an authenticated reverse proxy before sharing it.
+
+Background processing appears below the video details. If a job fails, the error remains visible and the action menu offers a retry. Jobs interrupted by a server restart are marked failed with a retry message. Without an AI key, URL imports still download in the background; processing can be started later after a key is configured.
 
 ## Transcript JSON shape
 

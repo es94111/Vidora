@@ -109,6 +109,8 @@ def format_timestamp(ms, srt=False):
 
 
 def export_captions(segments, fmt="vtt", language="bilingual"):
+    if fmt.lower() == "ass":
+        return export_ass(segments, language)
     srt = fmt.lower() == "srt"
     separator = " --> "
     cues = []
@@ -128,3 +130,44 @@ def export_captions(segments, fmt="vtt", language="bilingual"):
     if srt:
         return "\n\n".join(cues) + "\n"
     return "WEBVTT\n\n" + "\n\n".join(cues) + "\n"
+
+
+def export_ass(segments, language="bilingual"):
+    def ass_time(milliseconds):
+        centiseconds = max(0, int(milliseconds)) // 10
+        hours, remainder = divmod(centiseconds, 360_000)
+        minutes, remainder = divmod(remainder, 6_000)
+        seconds, centiseconds = divmod(remainder, 100)
+        return f"{hours}:{minutes:02}:{seconds:02}.{centiseconds:02}"
+
+    lines = [
+        "[Script Info]",
+        "ScriptType: v4.00+",
+        "WrapStyle: 2",
+        "ScaledBorderAndShadow: yes",
+        "PlayResX: 1920",
+        "PlayResY: 1080",
+        "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+        "Style: Default,Arial,42,&H00FFFFFF,&H000000FF,&H00000000,&H88000000,0,0,0,0,100,100,0,0,1,2,0,2,60,60,55,1",
+        "",
+        "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+    for segment in segments:
+        source = str(segment.get("source_text", "")).strip()
+        translated = str(segment.get("translated_text", "")).strip()
+        if language == "original":
+            content = source
+        elif language == "translated":
+            content = translated or source
+        else:
+            content = "\\N".join(text for text in (source, translated) if text)
+        content = content.replace("{", "\\{").replace("}", "\\}").replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\N")
+        if not content:
+            continue
+        start = ass_time(segment.get("start_ms", 0))
+        end = ass_time(segment.get("end_ms", 0))
+        lines.append(f"Dialogue: 0,{start},{end},Default,,0,0,0,,{content}")
+    return "\n".join(lines) + "\n"

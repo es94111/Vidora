@@ -8,7 +8,18 @@
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-  <div class="app-shell">
+  <section class="auth-gate" id="authGate" hidden aria-labelledby="authTitle">
+    <div class="auth-card card">
+      <span class="brand-mark">v</span>
+      <p class="eyebrow">PRIVATE VIDEO LIBRARY</p>
+      <h1 id="authTitle">Vidora 私人影片庫</h1>
+      <p id="authMessage">請使用管理員已授權的 Google 帳號登入。</p>
+      <a class="primary-button auth-login" id="googleLoginButton" href="/auth/google">使用 Google 登入 <span>→</span></a>
+    </div>
+  </section>
+  <div class="app-shell" id="appShell" hidden>
+    <button class="mobile-library-button" id="mobileLibraryButton" type="button" aria-label="開啟影片庫" aria-expanded="false">☰</button>
+    <div class="global-session" id="globalSession" hidden><span class="session-email" id="sessionEmail"></span><button class="text-button" id="logoutButton" type="button">登出</button></div>
     <aside class="sidebar">
       <a class="brand" href="/" aria-label="Vidora 首頁">
         <span class="brand-mark">v</span>
@@ -18,11 +29,21 @@
       <button class="new-video-button" id="newVideoButton" type="button">
         <span aria-hidden="true">＋</span> 新增學習影片
       </button>
+      <div class="library-controls">
+        <label class="search-box"><span>⌕</span><input id="librarySearch" type="search" placeholder="搜尋資料夾與影片" aria-label="搜尋資料夾與影片"></label>
+        <button class="icon-button" id="refreshLibraryButton" type="button" aria-label="重新載入" title="重新載入">↻</button>
+      </div>
+      <div class="folder-tabs" role="tablist" aria-label="資料夾狀態">
+        <button id="activeFolderTab" class="folder-tab active" type="button" role="tab" aria-selected="true">使用中</button>
+        <button id="archivedFolderTab" class="folder-tab" type="button" role="tab" aria-selected="false">已封存</button>
+      </div>
+      <div class="sidebar-heading folder-heading">資料夾 <button id="newFolderButton" type="button" aria-label="新增資料夾" title="新增資料夾">＋</button></div>
+      <nav class="folder-nav" id="folderList" aria-label="資料夾清單"></nav>
       <div class="sidebar-heading">你的影片 <span id="videoCount">0</span></div>
       <nav class="video-nav" id="videoList" aria-label="影片清單"></nav>
       <div class="sidebar-bottom">
         <div class="version-mark"><span class="online-dot"></span> VIDORA V1</div>
-        <p>以字幕理解影片<br>畫面檢索列入 v2</p>
+        <p>逐字稿搜尋 · 單張畫面提問<br>雙語字幕與 AI 摘要</p>
       </div>
     </aside>
 
@@ -37,7 +58,7 @@
         <p class="empty-copy">匯入一部影片和字幕，就能搜尋重點、雙語閱讀，<br class="desktop-only">向影片提問並直接回到相關時間。</p>
         <button class="primary-button" id="emptyCreateButton" type="button">建立第一部影片 <span>→</span></button>
         <button class="text-button empty-url-import" id="emptyUrlImportButton" type="button">或貼上影片網址匯入 <span>↗</span></button>
-        <div class="empty-footnote">v1 使用逐字稿檢索 · 視覺理解將於 v2 加入</div>
+        <div class="empty-footnote">逐字稿檢索 · 可附上目前畫面與 Google 搜尋</div>
       </div>
 
       <section id="studyView" class="study-view" hidden>
@@ -45,7 +66,6 @@
           <div class="breadcrumb"><span>我的學習庫</span><b>/</b><strong id="breadcrumbTitle">影片</strong></div>
           <div class="topbar-actions">
             <div class="status-chip"><span></span> 已儲存在此工作區</div>
-            <button class="icon-button danger-hover" id="deleteVideoButton" type="button" aria-label="刪除影片" title="刪除影片">⌫</button>
           </div>
         </header>
 
@@ -53,10 +73,30 @@
           <section class="video-heading">
             <div>
               <div class="video-kicker"><span class="kicker-dot"></span> VIDEO STUDY</div>
-              <h1 id="videoTitle">影片標題</h1>
+              <div class="video-title-row"><h1 id="videoTitle">影片標題</h1><button class="favorite-button" id="favoriteButton" type="button" aria-label="加入我的最愛" title="加入我的最愛">☆</button><button class="icon-button" id="moreActionsButton" type="button" aria-label="更多動作" aria-expanded="false">•••</button></div>
               <p id="videoMeta">上傳影片與字幕，開始建立你的學習筆記</p>
+              <div class="processing-notice" id="processingNotice" hidden role="status" aria-live="polite">
+                <span id="processingStep"></span><progress id="processingProgress" max="100" value="0"></progress>
+                <span id="processingError"></span>
+              </div>
+              <div class="video-actions-menu" id="videoActionsMenu" hidden>
+                <button type="button" id="renameVideoButton">重新命名影片</button>
+                <label class="move-video-action">移至資料夾<select id="moveVideoFolderSelect" aria-label="將影片移至資料夾"></select></label>
+                <button type="button" id="refetchVideoButton">重新取得影片</button>
+                <a id="openSourceLink" href="#" target="_blank" rel="noopener noreferrer">開啟原始網址</a>
+                <a id="downloadVideoLink" href="#">下載目前影片</a>
+                <a id="downloadBundleLink" href="#">下載摘要、簡介與逐字稿</a>
+                <button type="button" id="generateSummaryButton">生成／更新完整總結</button>
+                <button type="button" id="transcribeFromMenuButton">重新轉錄語音</button>
+                <button type="button" id="processVideoButton">重新執行轉錄、翻譯與摘要</button>
+                <button type="button" id="editTranscriptButton">校正字幕</button>
+                <button type="button" id="embedCaptionsButton">建立內嵌字幕副本</button>
+                <button type="button" id="openShortcutsButton">快速鍵說明</button>
+                <button type="button" id="deleteVideoButton" class="menu-danger">刪除影片</button>
+              </div>
             </div>
             <div class="heading-actions">
+              <label class="language-select-label heading-language">語音語言 <select id="transcriptionLanguageSelect" aria-label="語音轉錄語言"><option value="">自動偵測</option><option value="en">英文</option><option value="zh">中文</option><option value="ja">日文</option><option value="ko">韓文</option><option value="fr">法文</option><option value="de">德文</option><option value="es">西班牙文</option><option value="pt">葡萄牙文</option><option value="it">義大利文</option><option value="ru">俄文</option><option value="vi">越南文</option><option value="th">泰文</option></select></label>
               <button class="outline-button" id="importVideoUrlButton" type="button"><span>↗</span> 網址匯入</button>
               <button class="outline-button" id="uploadVideoButton" type="button"><span>↑</span> 上傳影片</button>
               <input id="videoFileInput" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.webm,.mkv,.avi,.mpg" hidden>
@@ -81,7 +121,14 @@
                 </div>
                 <div class="player-toolbar">
                   <div class="toolbar-title"><span class="film-icon">▣</span> 播放與字幕</div>
-                  <button class="text-button" id="captionSettingsButton" type="button">字幕樣式 <span>↗</span></button>
+                  <div class="player-toolbar-actions">
+                    <label class="caption-mode-control">字幕
+                      <select id="captionModeSelect" aria-label="字幕模式"><option value="none">無</option><option value="translated">中文</option><option value="bilingual">雙語</option></select>
+                    </label>
+                    <button class="text-button" id="captionFormatButton" type="button" title="切換字幕格式">VTT</button>
+                    <button class="text-button" id="readingButton" type="button">摘要／逐字稿 <span>↗</span></button>
+                    <button class="text-button" id="captionSettingsButton" type="button">字幕樣式 <span>↗</span></button>
+                  </div>
                 </div>
               </section>
 
@@ -140,15 +187,24 @@
                 <div class="suggestion-chips">
                   <button type="button" data-question="這段影片的核心觀念是什麼？">核心觀念是什麼？</button>
                   <button type="button" data-question="請整理影片提到的重點。">整理重點</button>
+                  <button type="button" data-question="請列出這部影片的關鍵概念與術語。">關鍵概念</button>
+                  <button type="button" data-question="目前播放到這裡，這一段在講什麼？">目前片段</button>
                 </div>
                 <div class="chat-messages" id="chatMessages" aria-live="polite">
                   <div class="assistant-welcome"><span>✳</span><p>準備好時，直接問我關於影片的內容。</p></div>
                 </div>
                 <form class="ask-form" id="askForm">
                   <textarea id="questionInput" rows="2" placeholder="問一個關於影片的問題…" aria-label="問題內容"></textarea>
-                  <div class="ask-bottom"><span>只根據已匯入的字幕回答</span><button type="submit" aria-label="送出問題">↑</button></div>
+                  <div class="ask-context-controls">
+                    <label><input id="includeFrameInput" type="checkbox" checked> 附上目前畫面</label>
+                    <button type="button" id="refreshFrameButton">擷取畫面</button>
+                    <label><input id="googleSearchInput" type="checkbox"> Google 搜尋</label>
+                    <span id="askTimeBadge">00:00</span>
+                  </div>
+                  <canvas id="askFramePreview" class="ask-frame-preview" width="640" height="360" aria-label="目前影片畫面預覽" hidden></canvas>
+                  <div class="ask-bottom"><span>影片字幕是主要回答來源</span><button type="submit" aria-label="送出問題">↑</button></div>
                 </form>
-                <div class="privacy-note"><span>⌁</span> 回答只會引用目前這部影片的字幕</div>
+                <div class="privacy-note"><span>⌁</span> 問題送出時會附上所選上下文</div>
               </section>
 
               <section class="settings-card card" id="settingsCard">
@@ -173,6 +229,8 @@
       <p>貼上公開影片頁面的網址，Vidora 會下載並新增到你的影片庫。</p>
       <label for="videoUrlInput">影片網址</label>
       <input id="videoUrlInput" type="url" maxlength="2048" placeholder="https://…" autocomplete="url" required>
+      <label for="urlImportFolderSelect">儲存到資料夾</label>
+      <select id="urlImportFolderSelect"></select>
       <div class="url-import-status" id="urlImportStatus" role="status" hidden></div>
       <div class="url-dialog-actions">
         <button class="outline-button" id="cancelUrlImportButton" type="button">取消</button>
@@ -180,7 +238,24 @@
       </div>
     </form>
   </dialog>
-  <span class="app-version" aria-label="Vidora 版本 1.1.3">v1.1.3</span>
+  <dialog class="reading-dialog" id="readingDialog" aria-labelledby="readingTitle">
+    <div class="reading-dialog-header">
+      <div><h2 id="readingTitle">摘要與逐字稿</h2><p id="readingSubtitle"></p></div>
+      <button class="icon-button" id="closeReadingButton" type="button" aria-label="關閉閱讀視窗">×</button>
+    </div>
+    <div class="reading-dialog-actions"><button class="outline-button" id="copyReadingButton" type="button" disabled>複製內容</button><button class="small-primary" id="readingGenerateButton" type="button">生成摘要</button></div>
+    <nav class="reading-tabs" id="readingTabs" aria-label="摘要與逐字稿類型" role="tablist"></nav>
+    <article class="reading-content" id="readingContent" aria-live="polite"></article>
+  </dialog>
+  <dialog class="shortcuts-dialog" id="shortcutsDialog" aria-labelledby="shortcutsTitle">
+    <div class="reading-dialog-header"><div><h2 id="shortcutsTitle">快速鍵說明</h2><p>播放、字幕與影片導覽</p></div><button class="icon-button" id="closeShortcutsButton" type="button" aria-label="關閉快速鍵說明">×</button></div>
+    <div class="shortcut-groups">
+      <section><h3>播放與進度</h3><p><kbd>Space</kbd> 播放／暫停</p><p><kbd>←</kbd> <kbd>→</kbd> 快退／快進 5 秒</p><p><kbd>0</kbd>–<kbd>9</kbd> 跳至 0%–90%</p><p><kbd>&lt;</kbd> <kbd>&gt;</kbd> 調整速度</p><p><kbd>F</kbd> 全螢幕 · <kbd>T</kbd> 劇院 · <kbd>M</kbd> 靜音</p></section>
+      <section><h3>影片與字幕</h3><p><kbd>P</kbd> 上一部 · <kbd>N</kbd> 下一部</p><p><kbd>C</kbd> 切換字幕模式 · <kbd>R</kbd> 重新載入字幕</p></section>
+      <section><h3>介面與問答</h3><p><kbd>⌘B</kbd> 收合側邊欄 · <kbd>⌘I</kbd> 開啟／收合 Ask AI</p><p><kbd>?</kbd> 顯示快速鍵 · <kbd>Esc</kbd> 關閉視窗</p><p>Ask AI：<kbd>Enter</kbd> 送出 · <kbd>Shift+Enter</kbd> 換行</p></section>
+    </div>
+  </dialog>
+  <span class="app-version" aria-label="Vidora 版本 1.2.0">v1.2.0</span>
   <script src="/static/app.js" defer></script>
 </body>
 </html>
