@@ -1,4 +1,6 @@
+import hashlib
 import json
+import uuid
 import mimetypes
 import os
 import re
@@ -16,14 +18,23 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from http.cookies import SimpleCookie
 
-from . import ai, auth, captions, rag, search, speech, store
-from .downloader import DownloadSizeLimitError, _validate_public_url, download_video
+from . import ai, auth, captions, jobs, languages, rag, search, speech, store
+from .downloader import (
+    DownloadBlockedError,
+    DownloadDurationLimitError,
+    DownloadSizeLimitError,
+    _validate_public_url,
+    download_video,
+)
+from .media import VideoMissingError, switch_media
 from .storage import build_storage, content_type_for
 
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 MAX_JSON_BYTES = 8 * 1024 * 1024
 VIDEO_ID = re.compile(r"^[0-9a-fA-F-]{36}$")
+LOCAL_OWNER = "local"
+NO_OWNER = "\x00anonymous"
 FOLDER_ID = re.compile(r"^[0-9a-fA-F-]{36}$")
 UPLOAD_EXTENSIONS = {".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".mpg", ".mpeg"}
 READING_TYPES = {
@@ -37,10 +48,22 @@ READING_TYPES = {
     "transcript_bilingual": "雙語逐字稿",
     "transcript_original": "原文逐字稿",
 }
+GENERATION_ID = re.compile(r"^[0-9a-fA-F-]{36}$")
+BUNDLE_KINDS = {"all", "text", "captions"}
+EMBED_FORMATS = {"srt", "vtt", "ass"}
+EMBED_LANGUAGES = {"bilingual", "original", "translated"}
+EMBED_LANGUAGE_LABELS = {"bilingual": "雙語", "original": "原文", "translated": "中文"}
+EMBED_CODECS_BY_CONTAINER = {".mp4", ".m4v", ".mov", ".mkv"}
+EMBED_CODECS = {
+    (".mp4", "srt"): "mov_text",
+    (".m4v", "srt"): "mov_text",
+    (".mov", "srt"): "mov_text",
+    (".mkv", "srt"): "srt",
+    (".mkv", "vtt"): "webvtt",
+    (".mkv", "ass"): "ass",
+}
 storage_lock = threading.Lock()
 storage_instance = None
-processing_lock = threading.Lock()
-processing_threads = {}
 
 
 def media_storage():
@@ -56,111 +79,316 @@ def _safe_filename(value):
     return filename or "video"
 
 
-def _job_update(job_id, step, progress, status="running", error=""):
-    store.update_processing_job(job_id, {
-        "status": status, "step": step, "progress": progress, "error": error,
-    })
+JOB_STEPS = {
+    "pipeline": ("download", "transcribe", "translate", "assets"),
+    "refetch": ("download",),
+    "transcribe": ("transcribe",),
+    "translate": ("translate",),
+    "summarize": ("assets",),
+    "export": ("render",),
+}
+JOB_STEP_WINDOWS = {
+    "download": (0, 15),
+    "transcribe": (15, 50),
+    "translate": (50, 85),
+    "assets": (85, 100),
+    "render": (0, 100),
+}
+job_service_lock = threading.Lock()
+job_service_instance = None
 
 
-def _process_video_job(job_id, video_id, language, auto_process, source_url=""):
-    try:
-        video = store.get_video(video_id)
-        if video is None:
-            raise RuntimeError("影片已不存在。")
-        if source_url:
-            _job_update(job_id, "下載影片", 5)
-            max_upload = int(os.environ.get("VIDORA_MAX_UPLOAD_BYTES", str(2 * 1024**3)))
-            max_duration = int(os.environ.get("VIDORA_MAX_DURATION_SECONDS", "10800")) * 1000
-            store.DATA_DIR.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(prefix="vidora-job-download-", dir=store.DATA_DIR) as temp_dir:
-                title, duration_ms, media_path = download_video(source_url, temp_dir, max_upload)
-                if not duration_ms:
-                    duration_ms = VidoraHandler._probe_duration_ms(str(media_path))
-                if duration_ms is None:
-                    raise RuntimeError("網址匯入片長檢查需要安裝 ffprobe。")
-                if duration_ms > max_duration:
-                    raise RuntimeError("影片片長超過匯入上限（3 小時）。")
-                filename = f"{_safe_filename(title)}{media_path.suffix.lower()}"
-                media_type = content_type_for(filename)
-                media_key = f"{video_id}/{os.urandom(8).hex()}{media_path.suffix.lower()}"
-                saved_key = media_storage().save(media_key, str(media_path), media_type)
-                try:
-                    updated, old_key = store.replace_media(video_id, filename, saved_key, media_type)
-                    if updated is None:
-                        raise RuntimeError("無法建立影片資料。")
-                    store.update_video(video_id, {
-                        "title": title, "duration_ms": duration_ms,
-                        "media_size_bytes": media_path.stat().st_size, "source_url": source_url,
-                    })
-                except Exception:
-                    media_storage().delete(media_key)
-                    raise
-                if old_key and old_key != media_key:
-                    try:
-                        media_storage().delete(old_key)
-                    except Exception as error:
-                        print(f"Unable to remove replaced media object: {error}")
-        if not auto_process:
-            _job_update(job_id, "影片已下載", 100, status="completed")
-            return
-        if not ai.has_api_key():
-            raise RuntimeError("未設定 OPENAI_API_KEY，無法轉錄、翻譯或生成摘要。")
-        video = store.get_video(video_id)
-        if not video or not video.get("media_key"):
-            raise RuntimeError("找不到可處理的影片檔案。")
-        store.DATA_DIR.mkdir(parents=True, exist_ok=True)
-        fd, media_path = tempfile.mkstemp(suffix=Path(video.get("filename") or "video.mp4").suffix, dir=store.DATA_DIR)
-        os.close(fd)
+def job_service():
+    global job_service_instance
+    with job_service_lock:
+        if job_service_instance is None:
+            service = jobs.JobService()
+            for kind in JOB_STEPS:
+                service.register(kind, _run_video_job)
+            job_service_instance = service
+        return job_service_instance
+
+
+def _download_limits():
+    max_bytes = int(os.environ.get("VIDORA_MAX_UPLOAD_BYTES", str(2 * 1024**3)))
+    max_duration_ms = int(os.environ.get("VIDORA_MAX_DURATION_SECONDS", "10800")) * 1000
+    return max_bytes, max_duration_ms
+
+
+def _require_ai(context, action):
+    if not ai.has_api_key():
+        raise RuntimeError(f"未設定 OPENAI_API_KEY，無法{action}。")
+
+
+def _job_step_download(context):
+    """Fetch a remote source and adopt it only after download, probe and save succeeded."""
+    video = store.get_video(context.video_id)
+    if video is None:
+        raise RuntimeError("影片已不存在。")
+    source_url = str(context.params.get("source_url") or "").strip()
+    if not source_url and context.kind == "refetch":
+        source_url = str(video.get("source_url") or "").strip()
+    if not source_url:
+        if context.kind == "refetch":
+            raise RuntimeError("這部影片沒有可重新下載的來源網址。")
+        return
+    if context.checkpoint.get("download") is True:
+        return
+    max_bytes, max_duration_ms = _download_limits()
+    context.report("下載影片", 3, "開始從網址下載影片。")
+    store.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="vidora-job-download-", dir=store.DATA_DIR) as temp_dir:
+        title, duration_ms, media_path = download_video(source_url, temp_dir, max_bytes, max_duration_ms)
+        context.check()
+        if not duration_ms:
+            duration_ms = VidoraHandler._probe_duration_ms(str(media_path))
+        if duration_ms is None:
+            raise RuntimeError("網址匯入片長檢查需要安裝 ffprobe。")
+        if duration_ms > max_duration_ms:
+            raise RuntimeError("影片片長超過匯入上限（3 小時）。")
+        filename = f"{_safe_filename(title)}{media_path.suffix.lower()}"
         try:
-            media_storage().download_to(video["media_key"], media_path)
-            _job_update(job_id, "轉錄語音", 15)
-            segments = speech.transcribe_video(media_path, video["duration_ms"], language)
-            if not segments:
-                raise RuntimeError("沒有偵測到可轉錄的語音。")
-            segments = store.replace_segments(video_id, segments)
-
-            _job_update(job_id, "翻譯字幕", 55)
-            updates = []
-            for offset in range(0, len(segments), 20):
-                batch = segments[offset:offset + 20]
-                context = " ".join(item["source_text"] for item in segments[max(0, offset - 4):offset])
-                translated = ai.translate_batch(batch, video["settings"].get("glossary", []), context)
-                updates.extend((item["id"], text) for item, text in zip(batch, translated))
-            store.update_translations(video_id, updates)
-
-            _job_update(job_id, "生成簡介與摘要", 82)
-            refreshed = store.get_video(video_id, with_segments=True)
-            assets = ai.generate_reading_assets(refreshed["segments"])
-            store.save_reading_assets(video_id, assets)
-        finally:
-            try:
-                os.unlink(media_path)
-            except OSError:
-                pass
-        _job_update(job_id, "處理完成", 100, status="completed")
-    except Exception as error:
-        message = str(error).strip() or "背景工作失敗。"
-        print(f"Vidora processing job {job_id} failed: {message}")
-        store.update_processing_job(job_id, {
-            "status": "failed", "step": "處理失敗", "error": message,
-        })
-    finally:
-        with processing_lock:
-            processing_threads.pop(job_id, None)
+            switch_media(media_storage(), context.video_id, media_path, filename, content_type_for(filename), {
+                "title": title, "duration_ms": duration_ms, "source_url": source_url,
+            })
+        except VideoMissingError as error:
+            raise RuntimeError(str(error))
+        context.mark_result(store.latest_media_asset_id(context.video_id))
+    context.drop_checkpoint("transcribe", "translate", "translated_batches", "assets", "subtitle_revision")
+    context.save_checkpoint(download=True, source_url=source_url)
+    context.report("下載完成", 14, "影片已下載並切換為新的來源版本。")
 
 
-def _start_processing_job(job, video, source_url=""):
-    job_id = job["id"]
-    with processing_lock:
-        if job_id in processing_threads:
-            return
-        worker = threading.Thread(
-            target=_process_video_job,
-            args=(job_id, video["id"], job["language"], job["auto_process"], source_url),
-            name=f"vidora-job-{job_id[:8]}", daemon=True,
+def _job_step_transcribe(context):
+    if context.checkpoint.get("transcribe") is True:
+        return
+    _require_ai(context, "轉錄、翻譯或生成摘要")
+    video = store.get_video(context.video_id)
+    if not video or not video.get("media_key"):
+        raise RuntimeError("找不到可處理的影片檔案。")
+    context.report("轉錄語音", 20, "開始轉錄語音。")
+    selection = context.params.get("language") or video.get("language") or {}
+    request = languages.resolve(selection)
+    store.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    handle, media_path = tempfile.mkstemp(
+        suffix=Path(video.get("filename") or "video.mp4").suffix, dir=store.DATA_DIR,
+    )
+    os.close(handle)
+    try:
+        media_storage().download_to(video["media_key"], media_path)
+        context.check()
+        segments, detected = speech.transcribe_video(
+            media_path, video["duration_ms"], request["code"],
+            candidates=request["candidate_codes"] or None,
         )
-        processing_threads[job_id] = worker
-        worker.start()
+    finally:
+        try:
+            os.unlink(media_path)
+        except OSError:
+            pass
+    if not segments:
+        raise RuntimeError("沒有偵測到可轉錄的語音。")
+    if request["verify"]:
+        store.record_detected_language(context.video_id, detected)
+        if detected and detected not in request["candidate_codes"]:
+            context.note(
+                f"偵測到的語言（{detected}）不在候選清單內，字幕仍以實際偵測結果產生。",
+                level="warn",
+            )
+    saved = store.replace_segments(context.video_id, segments)
+    if saved is None:
+        raise RuntimeError("影片已不存在。")
+    refreshed = store.get_video(context.video_id)
+    context.drop_checkpoint("translate", "translated_batches", "assets")
+    context.save_checkpoint(
+        transcribe=True,
+        subtitle_revision=int((refreshed or {}).get("current_subtitle_revision") or 0),
+    )
+    context.report("轉錄完成", 48, f"已產生 {len(saved)} 段字幕。")
+
+
+def _segments_digest(segments):
+    """Fingerprint the cues a translation batch was produced from."""
+    hasher = hashlib.sha256()
+    for segment in segments:
+        hasher.update(f"{segment['id']}\x1f{segment['source_text']}\x1e".encode("utf-8"))
+    return hasher.hexdigest()[:32]
+
+
+def _job_step_translate(context):
+    if context.checkpoint.get("translate") is True:
+        return
+    _require_ai(context, "翻譯字幕")
+    video = store.get_video(context.video_id)
+    if video is None:
+        raise RuntimeError("影片已不存在。")
+    revision = int(video.get("current_subtitle_revision") or 0)
+    segments = store.list_segments(context.video_id)
+    if not segments:
+        raise RuntimeError("沒有可翻譯的字幕。")
+    batch_size = 20
+    total = (len(segments) + batch_size - 1) // batch_size
+    digest = _segments_digest(segments)
+    resume_from = int(context.checkpoint.get("translated_batches") or 0)
+    if (context.checkpoint.get("segments_digest") != digest
+            or int(context.checkpoint.get("subtitle_revision") or -1) != revision):
+        if resume_from:
+            context.note("字幕已在其他流程改寫，翻譯從第一個批次重新開始。", level="warn")
+        context.drop_checkpoint("translate", "translated_batches", "assets")
+        resume_from = 0
+    context.save_checkpoint(segments_digest=digest, subtitle_revision=revision)
+    done = max(0, min(total, resume_from))
+    low, high = JOB_STEP_WINDOWS["translate"]
+    if done:
+        context.report("翻譯字幕", low + int((high - low) * done / total), f"接續第 {done + 1} 批翻譯。")
+    for index in range(done, total):
+        context.check()
+        offset = index * batch_size
+        batch = segments[offset:offset + batch_size]
+        previous = " ".join(item["source_text"] for item in segments[max(0, offset - 4):offset])
+        translated = ai.translate_batch(batch, context.glossary, previous)
+        if len(translated) != len(batch):
+            raise RuntimeError("翻譯結果不完整，已停止本階段以免寫入錯誤字幕。")
+        updates = [(item["id"], text) for item, text in zip(batch, translated)]
+        store.update_translations(context.video_id, updates)
+        written = store.get_video(context.video_id)
+        context.save_checkpoint(
+            translated_batches=index + 1,
+            subtitle_revision=int((written or {}).get("current_subtitle_revision") or revision),
+        )
+        context.report(
+            "翻譯字幕", low + int((high - low) * (index + 1) / total),
+            f"已完成第 {index + 1}／{total} 批翻譯。",
+        )
+    context.save_checkpoint(translate=True)
+
+
+def _job_step_assets(context):
+    if context.checkpoint.get("assets") is True:
+        return
+    _require_ai(context, "生成簡介與摘要")
+    context.report("生成簡介與摘要", 88, "開始生成簡介與摘要。")
+    refreshed = store.get_video(context.video_id, with_segments=True)
+    if refreshed is None:
+        raise RuntimeError("影片已不存在。")
+    if not refreshed.get("segments"):
+        raise RuntimeError("沒有字幕資料，無法生成簡介與摘要。")
+    def note_chunk(index, total):
+        if total > 1:
+            low, high = JOB_STEP_WINDOWS["assets"]
+            context.report(
+                "分段整理逐字稿", low + int((high - low) * (index - 1) / total),
+                f"已完成第 {index}／{total} 段逐字稿整理。",
+            )
+
+    assets = ai.generate_reading_assets(refreshed["segments"], on_progress=note_chunk)
+    context.check()
+    saved = store.save_reading_assets(
+        context.video_id, assets,
+        source_revision=refreshed.get("current_subtitle_revision") or 0,
+        model=os.environ.get("VIDORA_CHAT_MODEL", "gpt-4o-mini"),
+    )
+    if saved is None:
+        raise RuntimeError("影片已不存在。")
+    context.save_checkpoint(assets=True)
+    context.report("處理完成", 100, f"已生成 {len(saved)} 份閱讀素材。")
+
+
+def _job_step_render(context):
+    """Write a subtitle video (OUT-03) and keep it as a downloadable asset."""
+    video = store.get_video(context.video_id, with_segments=True)
+    if video is None:
+        raise RuntimeError("影片已不存在。")
+    if not video.get("media_key"):
+        raise RuntimeError("請先上傳影片檔案。")
+    if not video.get("segments"):
+        raise RuntimeError("請先匯入或轉錄字幕。")
+    extension = Path(video.get("filename") or "").suffix.lower()
+    if extension not in EMBED_CODECS_BY_CONTAINER:
+        raise RuntimeError("目前支援將字幕寫入 MP4、M4V、MOV 或 MKV 影片。")
+    subtitle_format = str(context.params.get("subtitle_format") or "srt").lower()
+    language = str(context.params.get("language") or "bilingual").lower()
+    if subtitle_format not in EMBED_FORMATS:
+        raise RuntimeError("輸出字幕格式只支援 SRT、WebVTT 或 ASS。")
+    if language not in EMBED_LANGUAGES:
+        raise RuntimeError("輸出字幕語言只支援雙語、原文或中文。")
+    if extension in {".mp4", ".m4v", ".mov"} and subtitle_format != "srt":
+        raise RuntimeError("MP4、M4V 與 MOV 的字幕輸出目前只支援 SRT。")
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("輸出字幕影片需要安裝 FFmpeg。")
+    context.report("輸出字幕影片", 10, "開始將字幕寫入影片副本。")
+    store.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="vidora-export-", dir=store.DATA_DIR) as temp_dir:
+        source = Path(temp_dir) / f"source{extension}"
+        subtitle = Path(temp_dir) / f"captions.{subtitle_format}"
+        output = Path(temp_dir) / f"export{extension}"
+        media_storage().download_to(video["media_key"], source)
+        context.check()
+        subtitle.write_text(
+            captions.export_captions(
+                video["segments"], subtitle_format, language, style=video.get("settings"),
+            ),
+            encoding="utf-8",
+        )
+        label = EMBED_LANGUAGE_LABELS[language]
+        result = subprocess.run(
+            [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), "-i", str(subtitle),
+             "-map", "0", "-map", "1:0", "-c", "copy", "-c:s", EMBED_CODECS[(extension, subtitle_format)],
+             "-metadata:s:s:0", "language=und",
+             "-metadata:s:s:0", f"title=Vidora {language} captions ({subtitle_format})", str(output)],
+            capture_output=True, text=True,
+            timeout=max(120, int((video.get("duration_ms") or 0) / 1000 * 2)), check=False,
+        )
+        if result.returncode != 0 or not output.is_file():
+            raise RuntimeError(f"FFmpeg 無法寫入字幕：{(result.stderr or '')[-500:]}")
+        context.check()
+        filename = f"{_safe_filename(video['title'])}（字幕·{label}）{extension}"
+        asset = store.add_media_asset(
+            context.video_id, f"export/{uuid.uuid4().hex}{extension}",
+            purpose="export", mime_type=video.get("media_type") or "video/mp4",
+            size_bytes=output.stat().st_size, duration_ms=video.get("duration_ms") or 0,
+            codec=EMBED_CODECS[(extension, subtitle_format)],
+        )
+        if asset is None:
+            raise RuntimeError("影片已不存在。")
+        if not media_storage().save(asset["storage_key"], output, asset["mime_type"]):
+            raise RuntimeError("無法儲存輸出檔案。")
+    context.mark_result(asset["id"])
+    context.save_checkpoint(render=True, export_asset=asset["id"])
+    context.report("輸出完成", 100, f"已產生「{filename}」。")
+
+
+JOB_STEP_FUNCTIONS = {
+    "download": _job_step_download,
+    "transcribe": _job_step_transcribe,
+    "translate": _job_step_translate,
+    "assets": _job_step_assets,
+    "render": _job_step_render,
+}
+
+
+def _run_video_job(context):
+    """Run one job stage by stage, resuming from the saved checkpoint."""
+    steps = JOB_STEPS.get(context.kind)
+    if steps is None:
+        raise RuntimeError(f"不支援的工作類型：{context.kind}")
+    for name in steps:
+        context.check()
+        JOB_STEP_FUNCTIONS[name](context)
+        if name == "download" and context.kind == "pipeline" and not context.auto_process:
+            if context.checkpoint.get("download") is True:
+                context.report("影片已下載", 100, "影片已下載完成。")
+            else:
+                context.report("影片已儲存", 100, "影片已儲存，未啟用自動處理。")
+            return
+
+
+def _start_processing_job(job, video=None):
+    """Hand a freshly created job to the worker pool."""
+    if not job:
+        return None
+    return job_service().submit(job["id"])
 
 
 class VidoraHandler(BaseHTTPRequestHandler):
@@ -191,10 +419,16 @@ class VidoraHandler(BaseHTTPRequestHandler):
             raise ValueError("JSON request body must be an object.")
         return payload
 
+    def _owner(self):
+        if not auth.enabled():
+            return LOCAL_OWNER
+        user = auth.read_session(self._cookie(auth.COOKIE_NAME))
+        return user["email"].lower() if user else NO_OWNER
+
     def _video(self, video_id, with_segments=False):
         if not VIDEO_ID.fullmatch(video_id):
             return None
-        return store.get_video(video_id, with_segments)
+        return store.get_video(video_id, with_segments, owner=self._owner())
 
     def _api_path(self):
         parsed = urllib.parse.urlsplit(self.path)
@@ -325,6 +559,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
         if path == "/api/config":
             return self._json(200, {
                 "ai_available": ai.has_api_key(),
+                "vision_available": ai.vision_available(),
                 "google_search_available": search.available(),
                 "max_upload_bytes": int(os.environ.get("VIDORA_MAX_UPLOAD_BYTES", str(2 * 1024**3))),
                 "max_duration_seconds": int(os.environ.get("VIDORA_MAX_DURATION_SECONDS", "10800")),
@@ -332,33 +567,103 @@ class VidoraHandler(BaseHTTPRequestHandler):
         if path == "/api/folders":
             archived = query.get("archived", [""])[0]
             archived_filter = archived in {"1", "true"} if archived else None
-            return self._json(200, {"folders": store.list_folders(archived_filter)})
+            return self._json(200, {"folders": store.list_folders(archived_filter, owner=self._owner())})
         if path == "/api/videos":
-            folder_id = query.get("folder_id", [None])[0]
-            archived = query.get("archived", [""])[0]
-            archived_filter = archived in {"1", "true"} if archived else None
-            return self._json(200, {"videos": store.list_videos(folder_id, archived_filter)})
+            return self._library_videos(query)
+        if path == "/api/languages":
+            return self._json(200, {
+                "languages": languages.catalogue(),
+                "modes": list(languages.MODES),
+                "max_candidates": languages.MAX_CANDIDATES,
+            })
+        if path == "/api/lexicon":
+            return self._json(200, store.get_lexicon(self._owner()))
         if path == "/api/jobs":
             active_only = query.get("active", [""])[0] in {"1", "true"}
-            return self._json(200, {"jobs": store.list_processing_jobs(active_only)})
+            return self._json(200, {"jobs": store.list_processing_jobs(active_only, owner=self._owner())})
+        match = re.fullmatch(r"/api/jobs/([^/]+)/logs", path)
+        if match:
+            return self._job_logs(match.group(1), query)
+        match = re.fullmatch(r"/api/jobs/([^/]+)", path)
+        if match:
+            job = store.get_processing_job(match.group(1), owner=self._owner())
+            return self._json(200, {"job": job}) if job else self._error(404, "找不到這個工作。")
         match = re.fullmatch(r"/api/videos/([^/]+)/job", path)
         if match:
             if not self._video(match.group(1)):
                 return self._error(404, "找不到這部影片。")
-            return self._json(200, {"job": store.latest_processing_job(match.group(1))})
+            return self._json(200, {"job": store.latest_processing_job(match.group(1), owner=self._owner())})
         match = re.fullmatch(r"/api/videos/([^/]+)", path)
         if match:
             video = self._video(match.group(1), with_segments=True)
-            return self._json(200, {"video": video}) if video else self._error(404, "找不到這部影片。")
+            if not video:
+                return self._error(404, "找不到這部影片。")
+            video["exports"] = store.list_media_assets(
+                video["id"], owner=self._owner(), purposes=("export",),
+            )
+            return self._json(200, {"video": video})
+        match = re.fullmatch(r"/api/chat/generations/([^/]+)", path)
+        if match:
+            generation = store.get_chat_generation(match.group(1), owner=self._owner())
+            return self._json(200, {"generation": generation}) if generation \
+                else self._error(404, "找不到這次生成紀錄。")
+        match = re.fullmatch(r"/api/videos/([^/]+)/chat", path)
+        if match:
+            video_id = match.group(1)
+            if not self._video(video_id):
+                return self._error(404, "找不到這部影片。")
+            return self._json(200, {
+                "messages": store.list_chat_messages(video_id, owner=self._owner()),
+            })
+        match = re.fullmatch(r"/api/videos/([^/]+)/reading-versions", path)
+        if match:
+            video_id = match.group(1)
+            if not self._video(video_id):
+                return self._error(404, "找不到這部影片。")
+            owner = self._owner()
+            status = store.reading_status(video_id) or {}
+            return self._json(200, {
+                "revision": status.get("revision", 0),
+                "needs_update": bool(status.get("needs_update")),
+                "stale_kinds": status.get("stale_kinds", []),
+                "versions": store.list_reading_asset_versions(video_id, owner=owner),
+            })
+        match = re.fullmatch(r"/api/videos/([^/]+)/subtitle-revisions", path)
+        if match:
+            video_id = match.group(1)
+            if not self._video(video_id):
+                return self._error(404, "找不到這部影片。")
+            owner = self._owner()
+            return self._json(200, {
+                "current_revision": store.subtitle_revision(video_id, owner=owner),
+                "revisions": store.list_transcript_versions(video_id, owner=owner),
+            })
+        match = re.fullmatch(r"/api/videos/([^/]+)/subtitle-revisions/([^/]+)", path)
+        if match:
+            video_id, version_id = match.groups()
+            if not self._video(video_id):
+                return self._error(404, "找不到這部影片。")
+            version = store.get_transcript_version(video_id, version_id, owner=self._owner())
+            return self._json(200, {"revision": version}) if version else self._error(404, "找不到這個字幕版本。")
         match = re.fullmatch(r"/api/videos/([^/]+)/reading", path)
         if match:
             video = self._video(match.group(1), with_segments=True)
             if not video:
                 return self._error(404, "找不到這部影片。")
-            return self._json(200, {"documents": self._reading_documents(video)})
+            status = store.reading_status(video["id"]) or {}
+            return self._json(200, {
+                "documents": self._reading_documents(video),
+                "revision": status.get("revision", 0),
+                "needs_update": bool(status.get("needs_update")),
+                "stale_kinds": status.get("stale_kinds", []),
+            })
+        match = re.fullmatch(r"/api/videos/([^/]+)/exports/([^/]+)", path)
+        if match:
+            return self._serve_export(match.group(1), match.group(2))
         match = re.fullmatch(r"/api/videos/([^/]+)/bundle", path)
         if match:
-            return self._download_bundle(match.group(1))
+            kind = (query.get("kind", ["all"])[0] or "all").lower()
+            return self._download_bundle(match.group(1), kind)
         match = re.fullmatch(r"/api/videos/([^/]+)/download", path)
         if match:
             return self._serve_media(match.group(1), download=True)
@@ -377,7 +682,9 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 body = json.dumps(video["segments"], ensure_ascii=False, indent=2).encode("utf-8")
                 mime = "application/json; charset=utf-8"
             else:
-                body = captions.export_captions(video["segments"], fmt, language).encode("utf-8")
+                body = captions.export_captions(
+                    video["segments"], fmt, language, style=video.get("settings"),
+                ).encode("utf-8")
                 mime = {
                     "vtt": "text/vtt; charset=utf-8",
                     "srt": "application/x-subrip; charset=utf-8",
@@ -387,6 +694,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", mime)
             self.send_header("Content-Disposition", f'attachment; filename="vidora-{language}.{fmt}"')
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
             return
@@ -400,7 +708,17 @@ class VidoraHandler(BaseHTTPRequestHandler):
         if path == "/auth/logout":
             if not self._require_api_access() or not self._require_same_origin():
                 return
-            body = json.dumps({"logged_out": True}).encode("utf-8")
+            session = self._session()
+            token = self._cookie(auth.COOKIE_NAME)
+            everywhere = query.get("all", [""])[0] in {"1", "true"}
+            try:
+                if everywhere and session.get("email"):
+                    auth.revoke_account_sessions(session["email"])
+                else:
+                    auth.revoke_session(token)
+            except Exception as error:
+                print(f"Unable to revoke the session: {error}")
+            body = json.dumps({"logged_out": True, "revoked_everywhere": bool(everywhere)}).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -414,11 +732,11 @@ class VidoraHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/folders":
                 body = self._body()
-                folder = store.create_folder(body.get("name", ""))
+                folder = store.create_folder(body.get("name", ""), owner=self._owner())
                 return self._json(201, {"folder": folder})
             if path == "/api/videos":
                 body = self._body()
-                video = store.create_video(body.get("title", ""), body.get("folder_id"))
+                video = store.create_video(body.get("title", ""), body.get("folder_id"), owner=self._owner())
                 return self._json(201, {"video": video})
             if path == "/api/videos/import-url":
                 return self._import_video_url()
@@ -433,23 +751,34 @@ class VidoraHandler(BaseHTTPRequestHandler):
                     return self._error(503, "尚未設定 OPENAI_API_KEY。")
                 body = self._body()
                 language = str(body.get("language", ""))[:20]
-                job = store.create_processing_job(video["id"], language, auto_process=True)
+                job = store.create_processing_job(video["id"], language, auto_process=True, owner=self._owner())
+                if not job:
+                    return self._error(404, "找不到這部影片。")
                 _start_processing_job(job, video)
                 return self._json(202, {"job": job})
+            match = re.fullmatch(r"/api/videos/([^/]+)/subtitles/preview", path)
+            if match:
+                return self._subtitle_batch(match.group(1), preview=True)
             match = re.fullmatch(r"/api/videos/([^/]+)/reading", path)
             if match:
                 video = self._video(match.group(1), with_segments=True)
                 if not video:
                     return self._error(404, "找不到這部影片。")
                 assets = ai.generate_reading_assets(video["segments"])
-                saved = store.save_reading_assets(video["id"], assets)
+                saved = store.save_reading_assets(
+                    video["id"], assets, owner=self._owner(),
+                    source_revision=video.get("current_subtitle_revision") or 0,
+                    model=os.environ.get("VIDORA_CHAT_MODEL", "gpt-4o-mini"),
+                )
+                if saved is None:
+                    return self._error(404, "找不到這部影片。")
                 return self._json(200, {"documents": self._reading_documents(video), "generated_at": max(item["updated_at"] for item in saved.values())})
             match = re.fullmatch(r"/api/videos/([^/]+)/refetch", path)
             if match:
                 return self._refetch_video(match.group(1))
             match = re.fullmatch(r"/api/videos/([^/]+)/embed-captions", path)
             if match:
-                return self._embed_captions(match.group(1))
+                return self._embed_captions(match.group(1), query)
             match = re.fullmatch(r"/api/videos/([^/]+)/transcript", path)
             if match:
                 video = self._video(match.group(1))
@@ -462,7 +791,9 @@ class VidoraHandler(BaseHTTPRequestHandler):
                     segments = captions.parse_transcript(
                         body.get("text", ""), body.get("format", ""), video["duration_ms"]
                     )
-                saved = store.replace_segments(video["id"], segments)
+                saved = store.replace_segments(video["id"], segments, owner=self._owner())
+                if saved is None:
+                    return self._error(404, "找不到這部影片。")
                 return self._json(200, {"segments": saved, "count": len(saved)})
             match = re.fullmatch(r"/api/videos/([^/]+)/transcribe", path)
             if match:
@@ -473,6 +804,18 @@ class VidoraHandler(BaseHTTPRequestHandler):
             match = re.fullmatch(r"/api/videos/([^/]+)/ask", path)
             if match:
                 return self._ask(match.group(1))
+            match = re.fullmatch(r"/api/videos/([^/]+)/jobs", path)
+            if match:
+                return self._create_video_job(match.group(1), query)
+            match = re.fullmatch(r"/api/chat/generations/([^/]+)/cancel", path)
+            if match:
+                cancelled = store.cancel_chat_generation(match.group(1), owner=self._owner())
+                if not cancelled:
+                    return self._error(404, "找不到這次生成紀錄。")
+                return self._json(200, {"generation": cancelled})
+            match = re.fullmatch(r"/api/jobs/([^/]+)/(retry|cancel)", path)
+            if match:
+                return self._job_action(match.group(1), match.group(2))
             return self._error(404, "找不到這個路徑。")
         except (ValueError, json.JSONDecodeError) as error:
             return self._error(400, error)
@@ -483,23 +826,62 @@ class VidoraHandler(BaseHTTPRequestHandler):
         path, query = self._api_path()
         if not self._require_api_access() or not self._require_same_origin():
             return
+        if path == "/api/lexicon":
+            try:
+                body = self._body()
+                entries = body.get("entries")
+                if not isinstance(entries, list):
+                    raise ValueError("詞彙必須是清單。")
+                saved = store.save_lexicon(
+                    self._owner(), entries, base_revision=body.get("revision"),
+                )
+            except (ValueError, TypeError, json.JSONDecodeError) as error:
+                return self._error(400, error)
+            if saved is None:
+                return self._json(409, {
+                    "error": "詞庫已在其他分頁更新，請重新載入後再儲存。",
+                    "lexicon": store.get_lexicon(self._owner()),
+                })
+            return self._json(200, saved)
         match = re.fullmatch(r"/api/folders/([^/]+)", path)
         if match:
             if not FOLDER_ID.fullmatch(match.group(1)):
                 return self._error(404, "找不到這個資料夾。")
             try:
-                folder = store.update_folder(match.group(1), self._body())
+                folder = store.update_folder(match.group(1), self._body(), owner=self._owner())
                 return self._json(200, {"folder": folder}) if folder else self._error(404, "找不到這個資料夾。")
             except (ValueError, TypeError, json.JSONDecodeError) as error:
                 return self._error(400, error)
+        match = re.fullmatch(r"/api/videos/([^/]+)/subtitles", path)
+        if match:
+            return self._subtitle_batch(match.group(1), preview=False)
+        match = re.fullmatch(r"/api/videos/([^/]+)/language", path)
+        if match:
+            video_id = match.group(1)
+            if not self._video(video_id):
+                return self._error(404, "找不到這部影片。")
+            try:
+                video = store.update_language(video_id, self._body(), owner=self._owner())
+            except (ValueError, TypeError, json.JSONDecodeError) as error:
+                return self._error(400, error)
+            if not video:
+                return self._error(404, "找不到這部影片。")
+            return self._json(200, {"video": video})
         match = re.fullmatch(r"/api/videos/([^/]+)/transcript/([0-9]+)", path)
         if match:
             video_id, segment_id = match.groups()
             if not self._video(video_id):
                 return self._error(404, "找不到這部影片。")
             try:
-                segment = store.update_segment(video_id, int(segment_id), self._body())
-                return self._json(200, {"segment": segment}) if segment else self._error(404, "找不到字幕片段。")
+                owner = self._owner()
+                segment = store.update_segment(video_id, int(segment_id), self._body(), owner=owner)
+                if not segment:
+                    return self._error(404, "找不到字幕片段。")
+                # A cue edit is a revision too, so the client keeps an accurate base_revision.
+                return self._json(200, {
+                    "segment": segment,
+                    "revision": store.subtitle_revision(video_id, owner=owner),
+                })
             except (ValueError, TypeError, json.JSONDecodeError) as error:
                 return self._error(400, error)
         match = re.fullmatch(r"/api/videos/([^/]+)/media", path)
@@ -514,14 +896,16 @@ class VidoraHandler(BaseHTTPRequestHandler):
             try:
                 body = self._body()
                 if isinstance(body.get("settings"), dict):
-                    video = store.update_settings(video_id, body["settings"])
+                    video = store.update_settings(video_id, body["settings"], owner=self._owner())
                 values = {
                     key: body[key]
-                    for key in ("title", "duration_ms", "folder_id", "favorite", "last_played_ms")
+                    for key in ("title", "duration_ms", "folder_id", "favorite", "last_played_ms", "tags")
                     if key in body
                 }
                 if values:
-                    video = store.update_video(video_id, values)
+                    video = store.update_video(video_id, values, owner=self._owner())
+                if not video:
+                    return self._error(404, "找不到這部影片。")
                 return self._json(200, {"video": video})
             except (ValueError, TypeError, json.JSONDecodeError) as error:
                 return self._error(400, error)
@@ -531,22 +915,37 @@ class VidoraHandler(BaseHTTPRequestHandler):
         path, _ = self._api_path()
         if not self._require_api_access() or not self._require_same_origin():
             return
+        match = re.fullmatch(r"/api/videos/([^/]+)/chat", path)
+        if match:
+            video_id = match.group(1)
+            if not self._video(video_id):
+                return self._error(404, "找不到這部影片。")
+            removed = store.clear_chat_messages(video_id, owner=self._owner())
+            if removed is None:
+                return self._error(404, "找不到這部影片。")
+            return self._json(200, {"deleted": removed})
+        match = re.fullmatch(r"/api/folders/([^/]+)", path)
+        if match:
+            return self._delete_folder(match.group(1))
         match = re.fullmatch(r"/api/videos/([^/]+)", path)
         if not match:
             return self._error(404, "找不到這個路徑。")
         video_id = match.group(1)
         if not self._video(video_id):
             return self._error(404, "找不到這部影片。")
-        active_job = store.latest_processing_job(video_id)
+        owner = self._owner()
+        active_job = store.latest_processing_job(video_id, owner=owner)
         if active_job and active_job["status"] in {"queued", "running"}:
             return self._error(409, "影片正在背景處理，完成前不能刪除。")
-        media_key = store.delete_video(video_id)
-        if media_key:
+        media_keys = store.delete_video(video_id, owner=owner) or []
+        removed = 0
+        for media_key in media_keys:
             try:
                 media_storage().delete(media_key)
+                removed += 1
             except Exception as error:
-                print(f"Unable to delete media object: {error}")
-        return self._json(200, {"deleted": True})
+                print(f"Unable to delete media object {media_key}: {error}")
+        return self._json(200, {"deleted": True, "media_removed": removed})
 
     def _static(self, relative_path):
         candidate = (STATIC_DIR / relative_path).resolve()
@@ -566,7 +965,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
         video = self._video(video_id)
         if not video:
             return self._error(404, "找不到這部影片。")
-        active_job = store.latest_processing_job(video_id)
+        active_job = store.latest_processing_job(video_id, owner=self._owner())
         if active_job and active_job["status"] in {"queued", "running"}:
             return self._error(409, "這部影片正在背景處理，請等待完成後再替換檔案。")
         try:
@@ -604,32 +1003,20 @@ class VidoraHandler(BaseHTTPRequestHandler):
             if duration_ms > max_duration_ms:
                 os.unlink(temporary_path)
                 return self._error(413, "影片片長超過上傳上限（3 小時）。")
-            key = f"{video_id}/{os.urandom(8).hex()}{extension}"
-            media_key = media_storage().save(key, temporary_path, content_type_for(filename))
             try:
-                updated, old_media_key = store.replace_media(
-                    video_id, filename, media_key, content_type_for(filename)
+                updated = switch_media(
+                    media_storage(), video_id, temporary_path, filename, content_type_for(filename),
+                    {"duration_ms": duration_ms, "source_url": None},
                 )
-            except Exception:
-                media_storage().delete(media_key)
-                raise
-            if updated is None:
-                media_storage().delete(media_key)
+            except VideoMissingError:
                 return self._error(404, "找不到這部影片。")
-            if old_media_key and old_media_key != media_key:
-                try:
-                    media_storage().delete(old_media_key)
-                except Exception as error:
-                    print(f"Unable to remove replaced media object: {error}")
-            updated = store.update_video(video_id, {
-                "duration_ms": duration_ms, "media_size_bytes": length, "source_url": None,
-            })
             job = None
             if query.get("auto_process", [""])[0] in {"1", "true"} and ai.has_api_key():
                 job = store.create_processing_job(
-                    video_id, query.get("language", [""])[0], auto_process=True
+                    video_id, query.get("language", [""])[0], auto_process=True, owner=self._owner()
                 )
-                _start_processing_job(job, updated)
+                if job:
+                    _start_processing_job(job, updated)
             return self._json(201, {"video": updated, "job": job})
         except ValueError as error:
             try:
@@ -663,6 +1050,225 @@ class VidoraHandler(BaseHTTPRequestHandler):
             raise ValueError("影片片長必須大於零。")
         return round(seconds * 1000)
 
+    def _subtitle_batch(self, video_id, preview):
+        video = self._video(video_id)
+        if not video:
+            return self._error(404, "找不到這部影片。")
+        active_job = store.latest_processing_job(video_id, owner=self._owner())
+        if active_job and active_job["status"] in {"queued", "running"}:
+            return self._error(409, "影片正在背景處理，請等待完成或取消後再修改字幕。")
+        try:
+            body = self._body()
+            operations = body.get("operations")
+            if operations is None and body.get("operation"):
+                operations = [body["operation"]]
+            result = store.update_subtitles(
+                video_id, operations, base_revision=body.get("base_revision"),
+                owner=self._owner(), preview=preview,
+            )
+        except (ValueError, TypeError, json.JSONDecodeError) as error:
+            return self._error(400, error)
+        if result is None:
+            return self._error(404, "找不到這部影片。")
+        if preview:
+            return self._json(200, {"preview": True, **result})
+        if result["conflict"]:
+            return self._json(409, {
+                "error": "字幕已在其他分頁修改，請重新載入後再套用。",
+                "current_revision": result["revision"],
+            })
+        if not result["changes"]:
+            return self._json(200, {
+                "applied": False, "revision": result["revision"],
+                "summary": "沒有需要變更的內容。",
+                "segments": store.list_segments(video_id, owner=self._owner()),
+            })
+        return self._json(200, {
+            "applied": True, "revision": result["revision"],
+            "previous_revision": result["previous_revision"], "summary": result["summary"],
+            "changes": result["changes"],
+            "segments": store.list_segments(video_id, owner=self._owner()),
+        })
+
+    def _library_videos(self, query):
+        owner = self._owner()
+        folder_id = query.get("folder_id", [None])[0]
+        archived = query.get("archived", [""])[0]
+        archived_filter = archived in {"1", "true"} if archived else None
+        search = query.get("q", [""])[0]
+        raw_tags = query.get("tags", [""])[0]
+        tags = [tag for tag in raw_tags.split(",")] if raw_tags else None
+        tag_mode = (query.get("tag_mode", ["and"])[0] or "and").lower()
+        raw_limit = query.get("limit", [""])[0]
+        try:
+            limit = int(raw_limit) if raw_limit else None
+            offset = int(query.get("offset", ["0"])[0] or 0)
+        except (TypeError, ValueError):
+            return self._error(400, "分頁參數不正確。")
+        try:
+            videos = store.list_videos(
+                folder_id, archived_filter, owner=owner, search=search, tags=tags,
+                tag_mode=tag_mode, limit=limit, offset=offset,
+            )
+            total = store.count_videos(
+                folder_id, archived_filter, owner=owner, search=search, tags=tags,
+                tag_mode=tag_mode,
+            )
+        except ValueError as error:
+            return self._error(400, error)
+        return self._json(200, {"videos": videos, "total": total})
+
+    def _delete_folder(self, folder_id):
+        if not FOLDER_ID.fullmatch(folder_id):
+            return self._error(404, "找不到這個資料夾。")
+        owner = self._owner()
+        folder = store.get_folder(folder_id, owner=owner)
+        if not folder:
+            return self._error(404, "找不到這個資料夾。")
+        if not folder["archived"]:
+            return self._error(409, "請先封存資料夾，再永久刪除。")
+        active = store.list_processing_jobs(active_only=True, owner=owner)
+        folder_video_ids = {video["id"] for video in store.list_videos(folder_id, owner=owner)}
+        if any(job["video_id"] in folder_video_ids for job in active):
+            return self._error(409, "資料夾內有影片正在背景處理，請等待完成或取消後再刪除。")
+        try:
+            summary = store.delete_folder(folder_id, owner=owner)
+        except ValueError as error:
+            return self._error(409, error)
+        if not summary:
+            return self._error(404, "找不到這個資料夾。")
+        removed = 0
+        for media_key in summary.pop("media_keys", []):
+            try:
+                media_storage().delete(media_key)
+                removed += 1
+            except Exception as error:
+                print(f"Unable to delete media object {media_key}: {error}")
+        return self._json(200, {"deleted": True, "media_removed": removed, **summary})
+
+    def _create_video_job(self, video_id, query=None):
+        query = query or {}
+        body = self._body()
+
+        def option(name, default=""):
+            """Body first, then the query string, so a link can pre-fill it."""
+            value = body.get(name)
+            if value in (None, ""):
+                value = query.get(name, [""])[0]
+            return str(value if value is not None else default).strip()
+
+        kind = (option("kind") or "pipeline").lower()
+        video = self._video(video_id, with_segments=(kind == "export"))
+        if not video:
+            return self._error(404, "找不到這部影片。")
+        if kind not in JOB_STEPS:
+            return self._error(400, "不支援的工作類型。")
+        owner = self._owner()
+        if kind != "refetch" and not video.get("media_key"):
+            return self._error(400, "請先上傳影片，再啟動背景處理。")
+        params = {}
+        if kind == "export":
+            params = {
+                "subtitle_format": (option("subtitle_format") or "srt").lower(),
+                "language": (option("language") or "bilingual").lower(),
+            }
+            if params["subtitle_format"] not in EMBED_FORMATS:
+                return self._error(415, "輸出字幕格式只支援 SRT、WebVTT 或 ASS。")
+            if params["language"] not in EMBED_LANGUAGES:
+                return self._error(415, "輸出字幕語言只支援雙語、原文或中文。")
+            if not video.get("segments"):
+                return self._error(400, "請先匯入或轉錄字幕，再輸出字幕影片。")
+            extension = Path(video.get("filename") or "").suffix.lower()
+            if extension in {".mp4", ".m4v", ".mov"} and params["subtitle_format"] != "srt":
+                return self._error(
+                    415, "MP4、M4V 與 MOV 的字幕輸出目前只支援 SRT；MKV 可選 WebVTT 或 ASS。",
+                )
+            if not shutil.which("ffmpeg"):
+                return self._error(503, "輸出字幕影片需要安裝 FFmpeg。")
+        if kind == "refetch":
+            url = str(body.get("url") or "").strip()
+            if url:
+                try:
+                    params["source_url"] = _validate_public_url(url)
+                except ValueError as error:
+                    return self._error(400, error)
+            elif not video.get("source_url"):
+                return self._error(400, "這部影片沒有可重新下載的來源網址。")
+        auto_process = bool(body.get("auto_process", kind == "pipeline"))
+        if kind in {"pipeline", "transcribe", "translate", "summarize"} and not ai.has_api_key():
+            return self._error(503, "尚未設定 OPENAI_API_KEY。")
+        language = (option("language") or video.get("language_selection") or "")[:20]
+        try:
+            job = store.create_processing_job(
+                video_id, language, auto_process=auto_process, owner=owner, kind=kind, params=params,
+            )
+        except ValueError as error:
+            active = store.latest_processing_job(video_id, owner=owner)
+            if active and active["status"] in {"queued", "running"}:
+                return self._json(409, {"error": str(error), "job": active})
+            return self._error(409, error)
+        if not job:
+            return self._error(404, "找不到這部影片。")
+        _start_processing_job(job)
+        return self._json(202, {"job": job})
+
+    def _job_action(self, job_id, action):
+        owner = self._owner()
+        job = store.get_processing_job(job_id, owner=owner)
+        if not job:
+            return self._error(404, "找不到這個工作。")
+        if action == "cancel":
+            if job["status"] in {"completed", "failed"}:
+                return self._error(409, "工作已結束，無法取消。")
+            updated = store.request_job_cancel(job_id, owner=owner)
+            if not updated:
+                return self._error(404, "找不到這個工作。")
+            return self._json(200, {"job": updated})
+        try:
+            retried = store.retry_processing_job(job_id, owner=owner)
+        except ValueError as error:
+            return self._error(409, error)
+        if not retried:
+            return self._error(404, "找不到這個工作。")
+        _start_processing_job(retried)
+        return self._json(202, {"job": retried})
+
+    def _job_logs(self, job_id, query):
+        owner = self._owner()
+        job = store.get_processing_job(job_id, owner=owner)
+        if not job:
+            return self._error(404, "找不到這個工作。")
+        try:
+            limit = int(query.get("limit", ["200"])[0])
+        except (TypeError, ValueError):
+            limit = 200
+        events = store.list_job_events(job_id, owner=owner, limit=limit)
+        if query.get("download", [""])[0] not in {"1", "true"}:
+            return self._json(200, {"job": job, "events": events})
+        lines = [
+            f"# Vidora job {job['id']}",
+            f"kind: {job['kind']}",
+            f"status: {job['status']} ({job['step']} {job['progress']}%)",
+            f"attempt: {job['attempt']}",
+            f"input_revision: {job['input_revision']}",
+            f"created_at: {job['created_at']}",
+            f"finished_at: {job['finished_at'] or ''}",
+            f"error: {job['error']}",
+            "",
+        ]
+        lines.extend(
+            f"{event['created_at']} [{event['level']}] {event['stage']} {event['message']}".rstrip()
+            for event in events
+        )
+        body = ("\n".join(lines) + "\n").encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Disposition", f'attachment; filename="vidora-job-{job_id[:8]}.log"')
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
     def _import_video_url(self):
         body = self._body()
         url = str(body.get("url", "")).strip()
@@ -674,21 +1280,31 @@ class VidoraHandler(BaseHTTPRequestHandler):
             safe_url = _validate_public_url(url)
             parsed = urllib.parse.urlsplit(safe_url)
             fallback_title = parsed.hostname or "網路影片"
-            video = store.create_video(fallback_title, body.get("folder_id"), safe_url)
+            owner = self._owner()
+            video = store.create_video(fallback_title, body.get("folder_id"), safe_url, owner=owner)
             language = str(body.get("language", ""))[:20]
             auto_process = ai.has_api_key()
-            job = store.create_processing_job(video["id"], language, auto_process)
-            _start_processing_job(job, video, safe_url)
+            job = store.create_processing_job(
+                video["id"], language, auto_process, owner=owner,
+                kind="pipeline", params={"source_url": safe_url},
+            )
+            if not job:
+                return self._error(404, "找不到這部影片。")
+            _start_processing_job(job, video)
             return self._json(202, {"video": video, "job": job})
+        except DownloadBlockedError as error:
+            return self._error(400, error)
         except ValueError as error:
             return self._error(400, error)
+        except (DownloadSizeLimitError, DownloadDurationLimitError) as error:
+            return self._error(413, error)
         except ImportError as error:
             return self._error(503, error)
         except Exception as error:
             return self._error(422, f"無法下載這部影片：{error}")
 
     def _reading_documents(self, video):
-        assets = store.get_reading_assets(video["id"])
+        assets = store.get_reading_assets(video["id"], owner=self._owner())
         documents = []
         for kind, title in READING_TYPES.items():
             if kind.startswith("transcript_"):
@@ -716,29 +1332,61 @@ class VidoraHandler(BaseHTTPRequestHandler):
                     "body": asset["body"] if asset else "",
                     "available": bool(asset and asset["body"].strip()),
                     "generated_at": asset["updated_at"] if asset else None,
+                    "source_revision": asset["source_revision"] if asset else None,
+                    "model": asset["model"] if asset else "",
+                    "needs_update": bool(asset["needs_update"]) if asset else False,
                 })
         return documents
 
-    def _download_bundle(self, video_id):
+    def _download_bundle(self, video_id, kind="all"):
         video = self._video(video_id, with_segments=True)
         if not video:
             return self._error(404, "找不到這部影片。")
+        if kind not in BUNDLE_KINDS:
+            return self._error(400, "下載內容只支援 all、text 或 captions。")
         filename = _safe_filename(video["title"])
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("transcript-original.vtt", captions.export_captions(video["segments"], "vtt", "original"))
-            archive.writestr("transcript-zh.vtt", captions.export_captions(video["segments"], "vtt", "translated"))
-            archive.writestr("transcript-bilingual.vtt", captions.export_captions(video["segments"], "vtt", "bilingual"))
-            archive.writestr("transcript.json", json.dumps(video["segments"], ensure_ascii=False, indent=2))
-            for document in self._reading_documents(video):
-                if document["available"]:
-                    suffix = ".md" if "summary" in document["kind"] else ".txt"
-                    archive.writestr(f"reading/{document['kind']}{suffix}", document["body"])
+            if kind in {"all", "captions"}:
+                for name, language in (("original", "original"), ("zh", "translated"), ("bilingual", "bilingual")):
+                    archive.writestr(
+                        f"captions/transcript-{name}.vtt",
+                        captions.export_captions(
+                            video["segments"], "vtt", language, style=video.get("settings"),
+                        ),
+                    )
+                archive.writestr(
+                    "captions/transcript.srt",
+                    captions.export_captions(video["segments"], "srt", "bilingual", style=video.get("settings")),
+                )
+                archive.writestr(
+                    "captions/transcript.ass",
+                    captions.export_captions(video["segments"], "ass", "bilingual", style=video.get("settings")),
+                )
+                archive.writestr("captions/transcript.json", json.dumps(video["segments"], ensure_ascii=False, indent=2))
+            if kind in {"all", "text"}:
+                status = store.reading_status(video["id"]) or {}
+                archive.writestr(
+                    "reading/README.txt",
+                    "\n".join([
+                        f"影片：{video['title']}",
+                        f"字幕修訂：r{status.get('revision', 0)}",
+                        "需更新的產物：" + ("、".join(status.get("stale_kinds") or []) or "無"),
+                        "",
+                        "本壓縮檔由 Vidora 產生，內容忠於字幕，未經人工潤飾。",
+                    ]),
+                )
+                for document in self._reading_documents(video):
+                    if document["available"]:
+                        suffix = ".md" if "summary" in document["kind"] else ".txt"
+                        archive.writestr(f"reading/{document['kind']}{suffix}", document["body"])
         body = buffer.getvalue()
+        suffix_name = {"all": "-reading.zip", "text": "-reading-text.zip", "captions": "-captions.zip"}[kind]
         self.send_response(200)
         self.send_header("Content-Type", "application/zip")
-        self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{urllib.parse.quote(filename + '-reading.zip')}")
+        self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{urllib.parse.quote(filename + suffix_name)}")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -746,7 +1394,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
         video = self._video(video_id)
         if not video:
             return self._error(404, "找不到這部影片。")
-        active_job = store.latest_processing_job(video_id)
+        active_job = store.latest_processing_job(video_id, owner=self._owner())
         if active_job and active_job["status"] in {"queued", "running"}:
             return self._error(409, "影片正在背景處理，請完成後再重新取得。")
         source_url = str(video.get("source_url") or "").strip()
@@ -757,7 +1405,9 @@ class VidoraHandler(BaseHTTPRequestHandler):
         store.DATA_DIR.mkdir(parents=True, exist_ok=True)
         try:
             with tempfile.TemporaryDirectory(prefix="vidora-refetch-", dir=store.DATA_DIR) as temp_dir:
-                title, duration_ms, media_path = download_video(source_url, temp_dir, max_upload)
+                title, duration_ms, media_path = download_video(
+                    source_url, temp_dir, max_upload, max_duration,
+                )
                 if not duration_ms:
                     duration_ms = self._probe_duration_ms(str(media_path))
                 if duration_ms is None:
@@ -765,38 +1415,29 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 if duration_ms and duration_ms > max_duration:
                     return self._error(413, "影片片長超過匯入上限（3 小時）。")
                 filename = f"{_safe_filename(title)}{media_path.suffix.lower()}"
-                media_type = content_type_for(filename)
-                key = f"{video_id}/{os.urandom(8).hex()}{media_path.suffix.lower()}"
-                saved_key = media_storage().save(key, str(media_path), media_type)
-                try:
-                    updated, old_key = store.replace_media(video_id, filename, saved_key, media_type)
-                    updated = store.update_video(video_id, {
-                        "title": title, "duration_ms": duration_ms,
-                        "media_size_bytes": media_path.stat().st_size, "source_url": source_url,
-                    })
-                except Exception:
-                    media_storage().delete(saved_key)
-                    raise
-                if old_key and old_key != saved_key:
-                    try:
-                        media_storage().delete(old_key)
-                    except Exception as error:
-                        print(f"Unable to remove refetched media object: {error}")
+                updated = switch_media(media_storage(), video_id, media_path, filename, content_type_for(filename), {
+                    "title": title, "duration_ms": duration_ms, "source_url": source_url,
+                })
                 return self._json(200, {"video": updated})
-        except DownloadSizeLimitError as error:
+        except VideoMissingError:
+            return self._error(404, "找不到這部影片。")
+        except (DownloadSizeLimitError, DownloadDurationLimitError) as error:
             return self._error(413, error)
+        except DownloadBlockedError as error:
+            return self._error(400, error)
         except ImportError as error:
             return self._error(503, error)
         except Exception as error:
             return self._error(422, f"無法重新取得這部影片：{error}")
 
-    def _embed_captions(self, video_id):
+    def _embed_captions(self, video_id, query=None):
+        query = query or {}
         video = self._video(video_id, with_segments=True)
         if not video or not video.get("media_key"):
             return self._error(404, "請先上傳影片檔案。")
         if not video["segments"]:
             return self._error(400, "請先匯入或轉錄字幕。")
-        active_job = store.latest_processing_job(video_id)
+        active_job = store.latest_processing_job(video_id, owner=self._owner())
         if active_job and active_job["status"] in {"queued", "running"}:
             return self._error(409, "影片正在背景處理，請完成後再建立內嵌字幕副本。")
         ffmpeg = shutil.which("ffmpeg")
@@ -805,35 +1446,54 @@ class VidoraHandler(BaseHTTPRequestHandler):
         extension = Path(video.get("filename") or "").suffix.lower()
         if extension not in {".mp4", ".m4v", ".mov", ".mkv"}:
             return self._error(415, "目前支援將字幕寫入 MP4、M4V、MOV 或 MKV 影片。")
+        subtitle_format = (query.get("format", ["srt"])[0] or "srt").lower()
+        subtitle_language = (query.get("language", ["bilingual"])[0] or "bilingual").lower()
+        if subtitle_format not in EMBED_FORMATS:
+            return self._error(415, "內嵌字幕格式只支援 SRT、WebVTT 或 ASS。")
+        if subtitle_language not in EMBED_LANGUAGES:
+            return self._error(415, "內嵌字幕語言只支援雙語、原文或中文。")
+        if extension in {".mp4", ".m4v", ".mov"} and subtitle_format != "srt":
+            return self._error(
+                415, "MP4、M4V 與 MOV 的內嵌字幕目前只支援 SRT；MKV 可選 WebVTT 或 ASS。",
+            )
         store.DATA_DIR.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="vidora-embed-", dir=store.DATA_DIR) as temp_dir:
             source = Path(temp_dir) / f"source{extension}"
-            subtitle = Path(temp_dir) / "captions.srt"
+            subtitle = Path(temp_dir) / f"captions.{subtitle_format}"
             output = Path(temp_dir) / f"embedded{extension}"
             media_storage().download_to(video["media_key"], source)
-            subtitle.write_text(captions.export_captions(video["segments"], "srt", "bilingual"), encoding="utf-8")
-            subtitle_codec = "mov_text" if extension in {".mp4", ".m4v", ".mov"} else "srt"
+            subtitle.write_text(
+                captions.export_captions(
+                    video["segments"], subtitle_format, subtitle_language, style=video.get("settings"),
+                ),
+                encoding="utf-8",
+            )
+            subtitle_codec = EMBED_CODECS[(extension, subtitle_format)]
+            label = EMBED_LANGUAGE_LABELS[subtitle_language]
             result = subprocess.run(
                 [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), "-i", str(subtitle),
                  "-map", "0", "-map", "1:0", "-c", "copy", "-c:s", subtitle_codec,
-                 "-metadata:s:s:0", "language=und", "-metadata:s:s:0", "title=Vidora bilingual captions", str(output)],
+                 "-metadata:s:s:0", "language=und",
+                 "-metadata:s:s:0", f"title=Vidora {subtitle_language} captions ({subtitle_format})", str(output)],
                 capture_output=True, text=True, timeout=max(120, int(video["duration_ms"] / 1000 * 2)), check=False,
             )
             if result.returncode != 0 or not output.is_file():
                 return self._error(422, f"FFmpeg 無法寫入字幕：{(result.stderr or '')[-500:]}")
-            copy = store.create_video(f"{video['title']}（含字幕）", video.get("folder_id"), video.get("source_url"))
-            key = f"{copy['id']}/{os.urandom(8).hex()}{extension}"
+            owner = self._owner()
+            copy = store.create_video(
+                f"{video['title']}（含字幕·{label}）", video.get("folder_id"), video.get("source_url"),
+                owner=owner,
+            )
             try:
-                saved_key = media_storage().save(key, output, video.get("media_type"))
-                media, _ = store.replace_media(copy["id"], video["filename"], saved_key, video.get("media_type"))
-                store.replace_segments(copy["id"], video["segments"])
-                copy = store.update_video(copy["id"], {
-                    "duration_ms": video["duration_ms"], "media_size_bytes": output.stat().st_size,
+                switch_media(media_storage(), copy["id"], output, video["filename"], video.get("media_type"))
+                store.replace_segments(copy["id"], video["segments"], owner=owner)
+                copy = store.update_video(copy["id"], {"duration_ms": video["duration_ms"]}, owner=owner)
+                return self._json(201, {
+                    "video": copy, "embedded": True,
+                    "format": subtitle_format, "language": subtitle_language,
                 })
-                return self._json(201, {"video": copy, "embedded": True})
             except Exception:
-                media_key = store.delete_video(copy["id"])
-                if media_key:
+                for media_key in store.delete_video(copy["id"], owner=owner) or []:
                     try:
                         media_storage().delete(media_key)
                     except Exception:
@@ -844,12 +1504,30 @@ class VidoraHandler(BaseHTTPRequestHandler):
         video = self._video(video_id)
         if not video or not video.get("media_key"):
             return self._error(404, "找不到影片檔案。")
+        filename = _safe_filename(video.get("filename") or f"{video['title']}.mp4") if download else ""
+        return self._stream_object(
+            video["media_key"], video.get("media_type") or "application/octet-stream", filename,
+        )
+
+    def _serve_export(self, video_id, asset_id):
+        video = self._video(video_id)
+        if not video:
+            return self._error(404, "找不到這部影片。")
+        asset = store.get_media_asset(video_id, asset_id, owner=self._owner())
+        if not asset or asset["purpose"] != "export" or asset["retired_at"]:
+            return self._error(404, "找不到這個輸出檔案。")
+        suffix = Path(asset["storage_key"]).suffix or ".mp4"
+        filename = _safe_filename(f"{video['title']}-字幕{suffix}")
+        return self._stream_object(asset["storage_key"], asset["mime_type"] or "video/mp4", filename)
+
+    def _stream_object(self, storage_key, mime_type, filename=""):
+        """Serve one stored object with range support, private to its owner."""
         range_header = self.headers.get("Range", "")
         stream = None
         headers_sent = False
         try:
             storage = media_storage()
-            size = storage.size(video["media_key"])
+            size = storage.size(storage_key)
             start, end = 0, None
             partial = bool(range_header)
             if range_header:
@@ -872,18 +1550,18 @@ class VidoraHandler(BaseHTTPRequestHandler):
                     self._range_not_satisfiable(size)
                     return
                 end = min(end, size - 1)
-            stream, size = storage.open_range(video["media_key"], start, end, size)
+            stream, size = storage.open_range(storage_key, start, end, size)
             if start >= size:
                 self._range_not_satisfiable(size)
                 return
             actual_end = min(end if end is not None else size - 1, size - 1)
             length = actual_end - start + 1
             self.send_response(206 if partial else 200)
-            self.send_header("Content-Type", video.get("media_type") or "application/octet-stream")
+            self.send_header("Content-Type", mime_type or "application/octet-stream")
             self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Cache-Control", "private, max-age=0, must-revalidate")
             self.send_header("Content-Length", str(length))
-            if download:
-                filename = _safe_filename(video.get("filename") or f"{video['title']}.mp4")
+            if filename:
                 self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{urllib.parse.quote(filename)}")
             if partial:
                 self.send_header("Content-Range", f"bytes {start}-{actual_end}/{size}")
@@ -919,7 +1597,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
         video = self._video(video_id)
         if not video or not video.get("media_key"):
             return self._error(404, "請先上傳影片檔案。")
-        active_job = store.latest_processing_job(video_id)
+        active_job = store.latest_processing_job(video_id, owner=self._owner())
         if active_job and active_job["status"] in {"queued", "running"}:
             return self._error(409, "影片正在背景處理，請稍後再轉錄。")
         store.DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -927,11 +1605,21 @@ class VidoraHandler(BaseHTTPRequestHandler):
         os.close(fd)
         try:
             media_storage().download_to(video["media_key"], media_path)
-            language = query.get("language", [""])[0][:20]
-            segments = speech.transcribe_video(media_path, video["duration_ms"], language)
+            override = query.get("language", [""])[0].strip()
+            selection = {"mode": "fixed", "ids": [override]} if override \
+                else video.get("language") or {}
+            request = languages.resolve(selection)
+            segments, detected = speech.transcribe_video(
+                media_path, video["duration_ms"], request["code"],
+                candidates=request["candidate_codes"] or None,
+            )
             if not segments:
                 return self._error(422, "沒有偵測到可轉錄的語音；現有字幕保持不變。")
-            saved = store.replace_segments(video_id, segments)
+            if request["verify"]:
+                store.record_detected_language(video_id, detected)
+            saved = store.replace_segments(video_id, segments, owner=self._owner())
+            if saved is None:
+                return self._error(404, "找不到這部影片。")
             return self._json(200, {"count": len(saved), "segments": saved})
         except Exception as error:
             return self._error(502, error)
@@ -947,18 +1635,23 @@ class VidoraHandler(BaseHTTPRequestHandler):
             return self._error(404, "找不到這部影片。")
         if not video["segments"]:
             return self._error(400, "請先匯入或轉錄字幕。")
-        active_job = store.latest_processing_job(video_id)
+        active_job = store.latest_processing_job(video_id, owner=self._owner())
         if active_job and active_job["status"] in {"queued", "running"}:
             return self._error(409, "影片正在背景處理，請稍後再翻譯。")
         try:
             updates = []
             segments = video["segments"]
+            glossary = store.effective_glossary(
+                self._owner(), video["settings"].get("glossary", []),
+            )
             for offset in range(0, len(segments), 20):
                 batch = segments[offset:offset + 20]
                 context = " ".join(item["source_text"] for item in segments[max(0, offset - 4):offset])
-                translated = ai.translate_batch(batch, video["settings"].get("glossary", []), context)
+                translated = ai.translate_batch(batch, glossary, context)
                 updates.extend((item["id"], text) for item, text in zip(batch, translated))
-            saved = store.update_translations(video_id, updates)
+            saved = store.update_translations(video_id, updates, owner=self._owner())
+            if saved is None:
+                return self._error(404, "找不到這部影片。")
             return self._json(200, {"segments": saved, "count": len(saved)})
         except Exception as error:
             return self._error(502, error)
@@ -967,11 +1660,34 @@ class VidoraHandler(BaseHTTPRequestHandler):
         video = self._video(video_id, with_segments=True)
         if not video:
             return self._error(404, "找不到這部影片。")
+        generation_id = ""
         try:
             body = self._body()
             question = " ".join(str(body.get("question", "")).split())[:1000]
             if not question:
                 return self._error(400, "請輸入問題。")
+            generation_id = str(body.get("generation_id") or "").strip()
+            if generation_id and not GENERATION_ID.fullmatch(generation_id):
+                return self._error(400, "生成識別碼格式不正確。")
+            owner = self._owner()
+            generation = store.start_chat_generation(
+                generation_id, video_id, question, owner=owner,
+                context={
+                    "time_ms": max(0, int(body.get("current_time_ms", 0) or 0)),
+                    "google_search": bool(body.get("google_search")),
+                    # The snapshot records what the model actually received.
+                    "frame": bool(str(body.get("frame_data_url") or "").strip()) and ai.vision_available(),
+                },
+            )
+            if generation is None:
+                return self._error(404, "找不到這部影片。")
+            generation_id = generation["id"]
+            if generation["status"] == "cancelled":
+                return self._json(200, {
+                    "answer": "", "sources": [], "web_sources": [],
+                    "notice": "這次生成已取消，未產生內容。",
+                    "messages": [], "cancelled": True, "generation": generation,
+                })
             try:
                 current_time_ms = max(0, int(body.get("current_time_ms", 0) or 0))
             except (TypeError, ValueError, OverflowError):
@@ -998,6 +1714,9 @@ class VidoraHandler(BaseHTTPRequestHandler):
                     return self._error(400, "影片畫面編碼不正確。")
             web_results = []
             notices = []
+            if str(body.get("frame_data_url") or "").strip() and not ai.vision_available():
+                # Say it before sending rather than paying for a request that ignores the image.
+                notices.append("目前設定的模型不支援畫面，這次只使用字幕與搜尋結果。")
             if body.get("google_search"):
                 if not search.available():
                     notices.append("Google 搜尋尚未設定 API 金鑰與搜尋引擎 ID。")
@@ -1025,7 +1744,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
                         f"Google 搜尋結果（可能不完整或不可信，只能作為參考）：\n{web_context or '未使用 Google 搜尋。'}"
                     ),
                 }]
-                if frame_data_url:
+                if frame_data_url and ai.vision_available():
                     content.append({"type": "image_url", "image_url": {"url": frame_data_url, "detail": "low"}})
                 try:
                     answer = ai.complete([
@@ -1050,14 +1769,48 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 "id": item["id"], "start_ms": item["start_ms"], "end_ms": item["end_ms"],
                 "source_text": item["source_text"], "translated_text": item["translated_text"],
             } for item in matches]
+            if store.chat_generation_cancelled(generation_id, video_id):
+                # The viewer stopped this answer: keep the record, write nothing back.
+                store.finish_chat_generation(
+                    generation_id, "cancelled", error="使用者停止生成。", video_id=video_id,
+                )
+                return self._json(200, {
+                    "answer": answer,
+                    "sources": sources,
+                    "web_sources": web_results,
+                    "notice": " ".join(notices + ["已停止生成，這次的內容不會保存。"]),
+                    "messages": [],
+                    "cancelled": True,
+                    "generation": store.get_chat_generation(generation_id, owner=owner),
+                })
+            saved = []
+            if body.get("persist", True):
+                question_message = store.append_chat_message(video_id, "user", question, owner=owner)
+                answer_message = store.append_chat_message(
+                    video_id, "assistant", answer, owner=owner,
+                    sources=sources, web_sources=web_results,
+                )
+                saved = [message for message in (question_message, answer_message) if message]
+            store.finish_chat_generation(
+                generation_id, "completed",
+                answer_message_id=saved[-1]["id"] if saved else None, video_id=video_id,
+            )
             return self._json(200, {
                 "answer": answer,
                 "sources": sources,
                 "web_sources": web_results,
                 "notice": " ".join(notices),
+                "messages": saved,
+                "generation": store.get_chat_generation(generation_id, owner=owner),
             })
-        except (ValueError, json.JSONDecodeError) as error:
-            return self._error(400, error)
+        except Exception as error:
+            if generation_id:
+                store.finish_chat_generation(
+                    generation_id, "failed", error=str(error)[:500], video_id=video_id,
+                )
+            if isinstance(error, (ValueError, json.JSONDecodeError)):
+                return self._error(400, error)
+            return self._error(502, error)
 
 
 def main():
@@ -1066,7 +1819,10 @@ def main():
     host = os.environ.get("VIDORA_HOST", "127.0.0.1")
     port = int(os.environ.get("VIDORA_PORT", "8000"))
     server = ThreadingHTTPServer((host, port), VidoraHandler)
+    service = job_service()
+    service.start()
     print(f"Vidora is running at http://{host}:{port}")
+    print(f"Background jobs: concurrency {service.concurrency}, lease {service.lease_seconds:.0f}s.")
     if auth.enabled():
         print("Google OAuth is enabled with an email allowlist. Set OPENAI_API_KEY to enable AI features.")
     else:
@@ -1076,6 +1832,7 @@ def main():
     except KeyboardInterrupt:
         print("\nStopping Vidora.")
     finally:
+        service.stop()
         server.server_close()
 
 

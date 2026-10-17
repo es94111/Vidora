@@ -35,6 +35,11 @@
         <label class="search-box"><span>⌕</span><input id="librarySearch" type="search" placeholder="搜尋資料夾與影片" aria-label="搜尋資料夾與影片"></label>
         <button class="icon-button" id="refreshLibraryButton" type="button" aria-label="重新載入" title="重新載入">↻</button>
       </div>
+      <div class="tag-filter-bar" id="tagFilterBar" hidden>
+        <span class="tag-filter-label">標籤篩選</span>
+        <span class="tag-filter-chips" id="activeTagList"></span>
+        <button class="text-button" id="clearTagFilterButton" type="button">清除</button>
+      </div>
       <div class="folder-tabs" role="tablist" aria-label="資料夾狀態">
         <button id="activeFolderTab" class="folder-tab active" type="button" role="tab" aria-selected="true">使用中 <span id="activeFolderCount">0</span></button>
         <button id="archivedFolderTab" class="folder-tab" type="button" role="tab" aria-selected="false">已封存 <span id="archivedFolderCount">0</span></button>
@@ -44,7 +49,12 @@
       <div class="sidebar-heading">你的影片 <span id="videoCount">0</span></div>
       <nav class="video-nav" id="videoList" aria-label="影片清單"></nav>
       <div class="sidebar-bottom">
-        <div class="global-session" id="globalSession" hidden><span class="session-email" id="sessionEmail"></span><button class="text-button" id="logoutButton" type="button">登出</button></div>
+        <div class="sidebar-actions">
+          <button class="text-button" id="openJobCenterButton" type="button" data-open-job-center>處理工作</button>
+          <span class="job-center-badge" id="activeJobBadge" hidden></span>
+          <button class="text-button" id="openLexiconButton" type="button">校正詞彙</button>
+        </div>
+        <div class="global-session" id="globalSession" hidden><span class="session-email" id="sessionEmail"></span><button class="text-button" id="logoutButton" type="button">登出</button><button class="text-button" id="logoutEverywhereButton" type="button" title="讓所有裝置的登入失效">登出所有裝置</button></div>
         <div class="version-mark"><span class="online-dot"></span> VIDORA V1</div>
         <p>逐字稿搜尋 · 單張畫面提問<br>雙語字幕與 AI 摘要</p>
       </div>
@@ -72,6 +82,12 @@
             <h1 id="videoTitle">影片標題</h1>
             <span class="sr-only" id="breadcrumbTitle">影片</span>
             <p id="videoMeta">上傳影片與字幕，開始建立你的學習筆記</p>
+            <div class="tag-editor" id="tagEditor" hidden>
+              <span class="tag-chips" id="videoTagList"></span>
+              <input class="tag-input" id="tagInput" type="text" list="tagSuggestions" maxlength="40"
+                     placeholder="新增標籤…" aria-label="新增標籤，按 Enter 或逗號確認">
+              <datalist id="tagSuggestions"></datalist>
+            </div>
             <div class="processing-notice" id="processingNotice" hidden role="status" aria-live="polite">
               <span id="processingStep"></span><progress id="processingProgress" max="100" value="0"></progress>
               <span id="processingError"></span>
@@ -90,19 +106,30 @@
             <div class="actions-menu-wrap">
               <button class="icon-button" id="moreActionsButton" type="button" aria-label="更多動作" aria-expanded="false" title="更多動作">•••</button>
               <div class="video-actions-menu" id="videoActionsMenu" hidden>
-                <label class="processing-language-action" for="processingLanguageSelect">語音轉錄語言<select id="processingLanguageSelect" aria-label="重新處理時使用的語音語言"><option value="">自動偵測</option><option value="en">英文</option><option value="zh">中文</option><option value="ja">日文</option><option value="ko">韓文</option><option value="fr">法文</option><option value="de">德文</option><option value="es">西班牙文</option><option value="pt">葡萄牙文</option><option value="it">義大利文</option><option value="ru">俄文</option><option value="vi">越南文</option><option value="th">泰文</option></select></label>
+                <label class="processing-language-action" for="processingLanguageMode">語音語言模式<select id="processingLanguageMode" aria-label="語音語言模式"><option value="auto">自動偵測</option><option value="fixed">指定單一語言</option><option value="candidates">候選語言</option></select></label>
+                <label class="processing-language-action" for="processingLanguageSelect">語言<select id="processingLanguageSelect" aria-label="語音語言"></select></label>
+                <div class="processing-language-action" id="languageCandidateRow" hidden>
+                  <span>候選語言</span>
+                  <span class="tag-chips" id="languageCandidateList"></span>
+                  <button type="button" class="text-button" id="addLanguageCandidateButton">加入此語言</button>
+                </div>
+                <p class="processing-language-note" id="languageDetectionNote" hidden></p>
                 <button type="button" id="renameVideoButton">重新命名影片</button>
                 <label class="move-video-action">移至資料夾<select id="moveVideoFolderSelect" aria-label="將影片移至資料夾"></select></label>
                 <button type="button" id="captionSettingsButton">調整字幕樣式</button>
                 <button type="button" id="refetchVideoButton">重新取得影片</button>
                 <a id="openSourceLink" href="#" target="_blank" rel="noopener noreferrer">開啟原始網址</a>
                 <a id="downloadVideoLink" href="#">下載目前影片</a>
-                <a id="downloadBundleLink" href="#">下載摘要、簡介與逐字稿</a>
+                <a id="downloadBundleLink" href="#">下載摘要、簡介與逐字稿（含字幕）</a>
+                <a id="downloadTextBundleLink" href="#">只下載文字 ZIP</a>
+                <a id="downloadCaptionsBundleLink" href="#">只下載字幕 ZIP</a>
                 <button type="button" id="generateSummaryButton">生成／更新完整總結</button>
                 <button type="button" id="transcribeFromMenuButton">重新轉錄語音</button>
                 <button type="button" id="processVideoButton">重新執行轉錄、翻譯與摘要</button>
                 <button type="button" id="editTranscriptButton">校正字幕</button>
                 <button type="button" id="embedCaptionsButton">建立內嵌字幕副本</button>
+                <button type="button" id="exportCaptionsJobButton">背景輸出字幕影片</button>
+                <button type="button" id="openJobCenterFromMenuButton" data-open-job-center>處理工作與日誌</button>
                 <button type="button" id="openShortcutsButton">快速鍵說明</button>
                 <button type="button" id="deleteVideoButton" class="menu-danger">刪除影片</button>
               </div>
@@ -138,6 +165,8 @@
                   </div>
                   <div class="transcript-tools">
                     <label class="search-box"><span>⌕</span><input id="transcriptSearch" type="search" placeholder="搜尋字幕" aria-label="搜尋字幕"></label>
+                    <button class="icon-button toolbar-text-button" id="batchEditButton" type="button" title="批次校正字幕">批次校正</button>
+                    <button class="icon-button toolbar-text-button" id="subtitleRevisionButton" type="button" title="檢視字幕版本">版本</button>
                     <button class="icon-button" id="exportButton" type="button" title="匯出字幕" aria-label="匯出字幕">↓</button>
                     <div class="export-menu" id="exportMenu" hidden>
                       <a href="#" data-format="vtt">雙語 WebVTT</a><a href="#" data-format="srt">雙語 SRT</a><a href="#" data-format="json">字幕 JSON</a>
@@ -206,7 +235,7 @@
                     <canvas id="askFramePreview" class="ask-frame-preview" width="640" height="360" aria-label="目前影片畫面預覽"></canvas>
                     <button type="button" id="removeFrameButton" aria-label="移除畫面附件" title="移除畫面附件">×</button>
                   </div>
-                  <div class="ask-bottom"><span>影片字幕是主要回答來源</span><button type="submit" aria-label="送出問題">↑</button></div>
+                  <div class="ask-bottom"><span>影片字幕是主要回答來源</span><button type="button" class="stop-generation-button" id="stopGenerationButton" hidden aria-label="停止生成">■ 停止</button><button type="submit" aria-label="送出問題">↑</button></div>
                 </form>
                 <div class="privacy-note"><span>⌁</span> 問題送出時會附上所選上下文</div>
               </section>
@@ -237,7 +266,7 @@
       <button id="fileUploadTab" type="button" role="tab" aria-selected="false" aria-controls="fileUploadPanel">上傳檔案</button>
     </div>
     <label class="language-select-label add-video-language" for="transcriptionLanguageSelect">影片語言
-      <select id="transcriptionLanguageSelect" aria-label="語音轉錄語言"><option value="">自動偵測</option><option value="en">英文</option><option value="zh">中文</option><option value="ja">日文</option><option value="ko">韓文</option><option value="fr">法文</option><option value="de">德文</option><option value="es">西班牙文</option><option value="pt">葡萄牙文</option><option value="it">義大利文</option><option value="ru">俄文</option><option value="vi">越南文</option><option value="th">泰文</option></select>
+      <select id="transcriptionLanguageSelect" aria-label="語音轉錄語言"></select>
     </label>
     <section class="add-video-panel" id="urlImportPanel" role="tabpanel" aria-labelledby="urlImportTab">
       <form id="videoUrlForm">
@@ -269,10 +298,100 @@
       <div><h2 id="readingTitle">摘要與逐字稿</h2><p id="readingSubtitle"></p></div>
       <button class="icon-button" id="closeReadingButton" type="button" aria-label="關閉閱讀視窗">×</button>
     </div>
+    <p class="reading-status" id="readingStatus" hidden></p>
+    <div class="reading-versions" id="readingVersions" hidden>
+      <span>保留的舊版本</span>
+      <span class="tag-chips" id="readingVersionList"></span>
+    </div>
     <div class="reading-dialog-actions"><button class="outline-button" id="copyReadingButton" type="button" disabled>複製內容</button><button class="small-primary" id="readingGenerateButton" type="button">生成摘要</button></div>
     <nav class="reading-tabs" id="readingTabs" aria-label="摘要與逐字稿類型" role="tablist"></nav>
     <article class="reading-content" id="readingContent" aria-live="polite"></article>
   </dialog>
+  <dialog class="batch-dialog" id="batchEditDialog" aria-labelledby="batchEditTitle">
+    <div class="reading-dialog-header">
+      <div><h2 id="batchEditTitle">批次校正字幕</h2><p>以文字或正規表示式取代，或合併、重新計時與刪除片段</p></div>
+      <button class="icon-button" id="closeBatchEditButton" type="button" aria-label="關閉批次校正">×</button>
+    </div>
+    <form class="batch-form" id="batchEditForm">
+      <div class="batch-grid">
+        <label for="batchFind">搜尋<input id="batchFind" type="text" placeholder="Vidora" autocomplete="off"></label>
+        <label for="batchReplace">取代為<input id="batchReplace" type="text" placeholder="維多拉" autocomplete="off"></label>
+        <label for="batchField">範圍<select id="batchField"><option value="both">原文與翻譯</option><option value="source_text">只改原文</option><option value="translated_text">只改中文</option></select></label>
+        <label for="batchLimit">取代次數上限<input id="batchLimit" type="number" min="0" max="5000" step="1" value="0"></label>
+      </div>
+      <div class="batch-options">
+        <label><input id="batchCaseSensitive" type="checkbox"> 區分大小寫</label>
+        <label><input id="batchRegex" type="checkbox"> 使用正規表示式</label>
+      </div>
+      <p class="batch-status" id="batchEditStatus"></p>
+      <div class="job-center-list" id="batchPreviewList" role="list"></div>
+      <div class="folder-dialog-actions">
+        <button class="outline-button" type="button" id="previewBatchEditButton">預覽</button>
+        <button class="primary-button" type="submit" id="applyBatchEditButton">套用並建立新版本</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="batch-dialog" id="revisionDialog" aria-labelledby="revisionTitle">
+    <div class="reading-dialog-header">
+      <div><h2 id="revisionTitle">字幕版本</h2><p>每次取代、翻譯或人工修改前的字幕都會保留</p></div>
+      <button class="icon-button" id="closeRevisionButton" type="button" aria-label="關閉字幕版本">×</button>
+    </div>
+    <p class="folder-dialog-scope" id="revisionCurrent"></p>
+    <div class="job-center-list" id="revisionList" role="list"></div>
+  </dialog>
+
+  <dialog class="lexicon-dialog" id="lexiconDialog" aria-labelledby="lexiconTitle">
+    <div class="reading-dialog-header">
+      <div><h2 id="lexiconTitle">校正詞彙</h2><p>帳號共用的術語對照，翻譯時優先採用這裡的譯名</p></div>
+      <button class="icon-button" id="closeLexiconButton" type="button" aria-label="關閉校正詞彙">×</button>
+    </div>
+    <form class="lexicon-form" id="lexiconForm">
+      <div class="lexicon-add">
+        <label for="lexiconSource">原文<input id="lexiconSource" type="text" maxlength="120" placeholder="Vidora" autocomplete="off"></label>
+        <label for="lexiconTarget">譯名<input id="lexiconTarget" type="text" maxlength="120" placeholder="維多拉" autocomplete="off"></label>
+        <button class="outline-button" id="addLexiconButton" type="button">新增</button>
+      </div>
+      <p class="lexicon-status" id="lexiconStatus"></p>
+      <div class="lexicon-list" id="lexiconList" role="list"></div>
+      <div class="folder-dialog-actions">
+        <button class="primary-button" type="submit" id="saveLexiconButton">儲存詞庫</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="folder-dialog" id="folderDialog" aria-labelledby="folderDialogTitle">
+    <div class="reading-dialog-header">
+      <div><h2 id="folderDialogTitle">管理資料夾</h2><p id="folderDialogMeta"></p></div>
+      <button class="icon-button" id="closeFolderDialogButton" type="button" aria-label="關閉資料夾管理">×</button>
+    </div>
+    <form class="folder-dialog-form" id="folderForm">
+      <label class="folder-dialog-field" for="folderNameInput">資料夾名稱
+        <input id="folderNameInput" type="text" maxlength="120" required autocomplete="off">
+      </label>
+      <p class="folder-dialog-scope" id="folderDialogScope"></p>
+      <p class="folder-dialog-error" id="folderDialogError" hidden role="alert"></p>
+      <div class="folder-dialog-actions">
+        <button class="primary-button" type="submit" id="folderSaveButton">儲存名稱</button>
+        <button class="text-button" type="button" id="folderArchiveButton">封存</button>
+        <button class="text-button" type="button" id="folderRestoreButton">還原</button>
+        <button class="text-button folder-dialog-danger" type="button" id="folderDeleteButton">永久刪除</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="job-dialog" id="jobCenterDialog" aria-labelledby="jobCenterTitle">
+    <div class="reading-dialog-header">
+      <div><h2 id="jobCenterTitle">處理工作</h2><p>匯入、轉錄、翻譯、摘要與輸出的執行狀態</p></div>
+      <div class="job-dialog-header-actions">
+        <button class="icon-button" id="refreshJobsButton" type="button" aria-label="重新載入工作" title="重新載入">↻</button>
+        <button class="icon-button" id="closeJobCenterButton" type="button" aria-label="關閉處理工作">×</button>
+      </div>
+    </div>
+    <p class="job-dialog-note" id="jobCenterNote">工作會在頁面關閉後繼續執行；重新啟動服務後會從上一個完成的階段接續。</p>
+    <div class="job-center-list" id="jobCenterList" role="list"></div>
+  </dialog>
+
   <dialog class="shortcuts-dialog" id="shortcutsDialog" aria-labelledby="shortcutsTitle">
     <div class="reading-dialog-header"><div><h2 id="shortcutsTitle">快速鍵說明</h2><p>播放、字幕與影片導覽</p></div><button class="icon-button" id="closeShortcutsButton" type="button" aria-label="關閉快速鍵說明">×</button></div>
     <div class="shortcut-groups">
@@ -281,7 +400,7 @@
       <section><h3>介面與問答</h3><p><kbd>⌘B</kbd> 收合側邊欄 · <kbd>⌘I</kbd> 開啟／收合 Ask AI</p><p><kbd>?</kbd> 顯示快速鍵 · <kbd>Esc</kbd> 關閉視窗</p><p>Ask AI：<kbd>Enter</kbd> 送出 · <kbd>Shift+Enter</kbd> 換行</p></section>
     </div>
   </dialog>
-  <span class="app-version" aria-label="Vidora 版本 1.3.2">v1.3.2</span>
+  <span class="app-version" aria-label="Vidora 版本 1.4.0">v1.4.0</span>
   <script src="/static/app.js" defer></script>
 </body>
 </html>

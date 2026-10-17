@@ -11,13 +11,19 @@ Vidora is a private, transcript-first video learning workspace. The v1 release i
 - Import SRT, WebVTT, JSON, or plain-text transcripts. JSON can contain bilingual segments with their original millisecond timecodes.
 - Run local FFmpeg silence detection before sending speech-only audio clips to an OpenAI-compatible transcription API. Original clip offsets are restored on the transcript.
 - Choose a transcription language, correct original or translated text inline, and regenerate summaries after transcript changes.
-- When an AI API key is configured, video uploads and URL imports start background transcription, translation, and summary generation. Jobs continue after the page closes, and their progress and errors are saved in SQLite.
+- Correct subtitles in batches: search and replace across the original text, the translation or both, as literal text (the default) or a regular expression, with a case-sensitivity switch and a replacement limit. **批次校正** previews the result before anything is written, then saves it as one new revision; **版本** lists the kept revisions so an earlier subtitle set can be read back and compared. Cue ids stay stable, and a save based on a stale revision answers `409` so two tabs cannot overwrite each other.
+- When an AI API key is configured, video uploads and URL imports start background transcription, translation, and summary generation. Jobs continue after the page closes, survive a server restart by resuming from the last finished stage, can be cancelled or retried, and keep progress, logs, and errors in SQLite.
 - Translate captions to Taiwan Traditional Chinese in context batches, using a per-video glossary to keep technical terms consistent.
-- Play original, translated, or bilingual captions; customize size, color, background, opacity, and position; export ASS, VTT, SRT, or JSON; and create a video copy with captions embedded.
-- Retrieve transcript passages for questions and show timestamped sources. When AI is configured, Ask AI can also include the current video frame and optional Google Custom Search results.
-- Generate two introductions and four summaries (original and Traditional Chinese), and read or copy any of nine summary/transcript views.
+- Play original, translated, or bilingual captions; customize size, color, background, opacity, and position; export ASS, VTT, SRT, or JSON; and create a video copy with captions embedded. The embedded copy follows the current caption mode: SRT for MP4, M4V and MOV, and SRT, WebVTT or ASS for MKV, with the chosen language and format written into the subtitle track metadata. Exported and burned-in ASS captions reuse the size, colours, position and background box chosen in the caption settings instead of one fixed style.
+- Retrieve transcript passages for questions and show timestamped sources. Each video keeps its own saved conversation, so reopening a video restores its questions and answers, clearing the conversation deletes it on the server, and another account never sees it. Every question records the playback time, Google-search and frame choices it was asked with, so the answer can be traced back to its context. While an answer is being generated the viewer can stop it (the stop button, or `Esc` in the question box): the server marks that generation cancelled, writes nothing back, and a cancelled identifier can never be revived, so a stopped or cleared answer does not reappear. A question belongs to the video it was asked on: if the viewer switches videos or clears the conversation while an answer is still being generated, the late answer is dropped instead of appearing in the other video or being sent as context with the next question. When AI is configured, Ask AI can also include the current video frame and optional Google Custom Search results.
+- Generate two introductions and four summaries (original and Traditional Chinese), and read or copy any of nine summary/transcript views. Each generated product records the subtitle revision it came from, so every editing path (inline cue save, batch correction, re-import, re-translation, source switch) keeps the last readable version and marks it as needing a refresh instead of silently deleting it; the reading window lists the kept copies so an older version can be read back for comparison.
+- Download the reading material as a text ZIP, the captions as a captions ZIP (WebVTT, SRT, ASS and JSON), or both together; every bundle starts with a README that names the subtitle revision and any product that needs a refresh. A caption video can also be rendered as a tracked background job (**背景輸出字幕影片**): the job centre shows its progress and offers the finished file for download, and the video's own media is left untouched. Format and container are checked before queueing, so an MP4 never accepts a WebVTT or ASS track it cannot hold. Long recordings are summarised part by part and then merged, so every minute of the transcript contributes: nothing is cut off, and the job reports which part is being summarised.
 - Use playback and navigation keyboard shortcuts; save videos, transcripts, folders, settings, summaries, favorites, and playback progress in SQLite.
-- Optionally require Google sign-in and restrict access to an administrator-maintained email allowlist.
+- Rename videos and folders, give a video its own tags, filter the library by tag, and search a video by its own title or file name. The library remembers the last video, folder and archive tab in the browser, so a page reload returns to where you were; a `#video=<id>` link takes priority over that memory.
+- Choose the spoken language per video: automatic detection, one fixed language, or up to four candidates. Thirty-two languages are listed with their region variants, and a region variant sends the shared provider code. Candidate mode still lets the provider detect the language and then reports the detected language next to the selection, flagging a result that falls outside the candidates instead of pretending the restriction was honoured.
+- Manage an account-wide glossary of term translations with a revision check, so two tabs cannot silently overwrite each other. The account glossary and each video's own terms are merged for translation, with the video's wording winning.
+- Optionally require Google sign-in and restrict access to an administrator-maintained email allowlist. Data is scoped to its owner, so one account cannot read, change, or delete another account's videos, folders, jobs, logs or glossary.
+- Keep previous subtitle revisions and reading-asset versions, so replacing a source, re-transcribing, translating, or editing captions does not destroy the earlier result.
 
 ## Run locally
 
@@ -32,6 +38,38 @@ python run.py
 ```
 
 Open <http://127.0.0.1:8000>. The app binds to localhost by default and stores its SQLite database and media under `./data`.
+
+## Tests
+
+The test suite uses only the standard library and needs no network access; it creates a throwaway database per test and stubs the AI, storage, and download providers. The frontend tests additionally need Node on the `PATH` and skip themselves if it is missing. SQLite must be built with the JSON functions (the official Python images provide them), which the tag filter uses.
+
+```sh
+python3 -m unittest discover -s tests -t .
+```
+
+| Module | Covers |
+| --- | --- |
+| `tests/test_media_switch.py` | Replacing a source keeps or discards stored objects correctly |
+| `tests/test_migrations.py` | Fresh databases and upgrades from a v0 database |
+| `tests/test_subtitle_versions.py` | Subtitle and reading-asset revision snapshots |
+| `tests/test_owner_isolation.py` | Owner scoping across videos, folders, subtitles, assets and jobs |
+| `tests/test_jobs.py` | Leases, heartbeats, reclaim, cancel, retry and job logs |
+| `tests/test_job_routes.py` | The job HTTP endpoints and stage-by-stage resumption |
+| `tests/test_downloader.py` | Import address policy, redirect validation and size limits |
+| `tests/test_library.py` | Tags, search, paging, folder summaries and folder deletion |
+| `tests/test_lexicon.py` | The account glossary, revision conflicts and job snapshots |
+| `tests/test_frontend_contract.py` | Page, script and server route wiring |
+| `tests/test_frontend_runtime.py` | Runs `tests/frontend/harness.mjs` (needs Node) against a DOM stub |
+| `tests/test_languages.py` | The language catalogue, selection rules and detection reporting |
+| `tests/test_embed_captions.py` | Embedded caption copies, format and language selection |
+| `tests/test_summaries.py` | Transcript lines, part splitting and chunked summary generation |
+| `tests/test_captions.py` | ASS styling from the caption settings, VTT/SRT output |
+| `tests/test_subtitle_editing.py` | Batch operations, revisions, conflicts and the editing API |
+| `tests/test_reading_exports.py` | Reading product provenance and the split downloads |
+| `tests/test_chat.py` | Saved conversations, generation records, cancellation, vision capability and question persistence |
+| `tests/test_sessions.py` | Session revocation, log-out scopes, media cleanup and private headers |
+| `tests/test_exports.py` | Media assets, export jobs, rendering and owner-scoped downloads |
+| `tests/test_review_fixes.py` | Reading-product consistency, cue revisions, generation scoping, download headers |
 
 ## Run with Docker
 
@@ -53,11 +91,17 @@ Create a Docker Hub repository named `vidora`, then add these repository secrets
 
 The workflow in `.github/workflows/docker-publish.yml` builds and publishes `YOUR_DOCKERHUB_USERNAME/vidora:latest` when code is pushed to `main`. Pushing a Git tag such as `v1.0.0` also publishes an image with that tag. Docker Hub credentials are stored as GitHub Actions secrets and should not be committed to the repository.
 
-To enable AI features, set `OPENAI_API_KEY` in the environment or `.env`. You can change the OpenAI-compatible base URL, chat model, and transcription model with `OPENAI_BASE_URL`, `VIDORA_CHAT_MODEL`, and `VIDORA_TRANSCRIPTION_MODEL`. Automatic transcription requires FFmpeg and sends only detected speech clips to the configured transcription service. Translation, generated summaries, and generated answers send transcript text to the configured chat service. Ask AI sends a still image only when the user leaves “附上目前畫面” enabled and asks a question. Google Search context is optional and requires a Custom Search API key and search engine ID.
+To enable AI features, set `OPENAI_API_KEY` in the environment or `.env`. You can change the OpenAI-compatible base URL, chat model, and transcription model with `OPENAI_BASE_URL`, `VIDORA_CHAT_MODEL`, and `VIDORA_TRANSCRIPTION_MODEL`. Automatic transcription requires FFmpeg and sends only detected speech clips to the configured transcription service. Translation, generated summaries, and generated answers send transcript text to the configured chat service. Ask AI sends a still image only when the user leaves “附上目前畫面” enabled and asks a question. Set `VIDORA_VISION_MODEL=none` when the configured model cannot see images: the checkbox is disabled, the request says so before sending, and the frame is dropped instead of being sent to a provider that would ignore it. The saved question records whether a frame was actually used. Google Search context is optional and requires a Custom Search API key and search engine ID.
+
+Signing out revokes the session on the server straight away: the cookie stops working even if it was copied, and **登出所有裝置** invalidates every session of the account that was issued before that moment. Records are pruned once the session would have expired anyway, and only a SHA-256 fingerprint of the cookie is stored, never the token itself. Media responses are marked `Cache-Control: private` so a shared cache cannot keep another account's video.
 
 To require restricted Google sign-in, configure all five values in `.env`: `VIDORA_GOOGLE_CLIENT_ID`, `VIDORA_GOOGLE_CLIENT_SECRET`, `VIDORA_GOOGLE_REDIRECT_URI`, `VIDORA_SESSION_SECRET` (at least 32 characters), and `VIDORA_AUTH_ALLOWED_EMAILS` (comma-separated addresses). Generate a session secret with `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'`. Register the redirect URI in the Google OAuth client. For a public deployment, use an HTTPS redirect URI and set `VIDORA_PUBLIC_ORIGIN` to the service origin if a reverse proxy's forwarded host or protocol differs. Startup rejects incomplete OAuth configuration. When OAuth settings are empty, Vidora remains unauthenticated for local use. Local `run.py` loads `.env` without replacing values already set in the process environment; Docker reads the same file through `--env-file`.
 
 Uploads and URL imports are limited to 2 GB and 3 hours by default. Adjust `VIDORA_MAX_UPLOAD_BYTES` and `VIDORA_MAX_DURATION_SECONDS` only when the deployment has enough storage and processing capacity. Duration validation requires `ffprobe`.
+
+A URL import is only accepted when the address, every redirect hop and the connected peer resolve to a globally routable address, so loopback, private, link-local and metadata addresses cannot be reached through Vidora. A download is refused before it starts when the reported duration or file size is over the limit, and it is aborted while downloading when the transferred size exceeds it. The downloader is handed the validated final address of a redirect chain. Vidora cannot pin the socket that `yt-dlp` opens for a site it extracts by itself, so keep imports limited to sources you trust.
+
+Long work runs in a bounded background worker pool (`VIDORA_JOB_CONCURRENCY`, default 2). A worker claims a job with an execution lease (`VIDORA_JOB_LEASE_SECONDS`, default 120), heartbeats it while running, and saves a checkpoint after every finished stage. When the process stops or a lease expires, the job returns to the queue and continues from the last checkpoint instead of starting over. Use `POST /api/jobs/{id}/cancel` to stop a job: a queued job stops at once, and a running job stops at the next stage boundary and never writes back the remaining stages. `POST /api/jobs/{id}/retry` queues a new attempt that reuses the original inputs and the finished stages. `GET /api/jobs/{id}/logs` returns the diagnostic log with credentials, cookies and signed URLs removed.
 
 To store videos in S3, set `VIDORA_S3_BUCKET` and `AWS_REGION`. Credentials are loaded through the standard AWS SDK credential chain. Keep the bucket private and configure its lifecycle and access policy for your deployment.
 
@@ -70,6 +114,12 @@ Useful settings:
 | `VIDORA_DATA_DIR` | `./data` | SQLite and local media directory |
 | `VIDORA_MAX_UPLOAD_BYTES` | `2147483648` | Maximum upload size (2 GB) |
 | `VIDORA_MAX_DURATION_SECONDS` | `10800` | Maximum video duration (3 hours) |
+| `VIDORA_JOB_CONCURRENCY` | `2` | Number of background job workers |
+| `VIDORA_JOB_LEASE_SECONDS` | `120` | Execution lease and reclaim window |
+| `VIDORA_MIGRATION_OWNER` | `local` | Owner given to data created before owner isolation |
+| `VIDORA_VISION_MODEL` | the chat model | Set to `none` for a text-only model so frames are refused up front |
+
+The account glossary is edited from **校正詞彙** in the sidebar. Each save sends the revision it was based on; if another tab saved first, the request answers `409` with the current glossary and the editor reloads instead of overwriting. An empty save clears the glossary, and the revision keeps counting up so an old tab can never win.
 | `VIDORA_S3_BUCKET` | empty | Set to enable S3 media storage |
 | `VIDORA_GOOGLE_CLIENT_ID` | empty | Set with the other OAuth values to require Google sign-in |
 | `VIDORA_AUTH_ALLOWED_EMAILS` | empty | Comma-separated sign-in allowlist |
@@ -77,7 +127,13 @@ Useful settings:
 
 Without complete OAuth settings, Vidora has no user authentication. Keep it on a trusted local network or put it behind an authenticated reverse proxy before sharing it.
 
-Background processing appears below the video details. If a job fails, the error remains visible and the action menu offers a retry. Jobs interrupted by a server restart are marked failed with a retry message. Without an AI key, URL imports still download in the background; processing can be started later after a key is configured.
+Background processing appears below the video details. If a job fails, the error remains visible and the action menu can process the video again. A job interrupted by a server restart is picked back up and continues from its last finished stage. Without an AI key, URL imports still download in the background; processing can be started later after a key is configured.
+
+Deleting a video removes every stored object it owns, including sources that were replaced earlier, so local disk and S3 do not collect orphans.
+
+`POST /api/videos/{id}/jobs` queues one background job (`kind` is `pipeline`, `transcribe`, `translate`, `summarize` or `refetch`) and answers `202` with the job record, including the input revision the job works from. Submitting a second job while one is active answers `409` together with the running job. Every job response keeps the existing fields. With authentication enabled, videos, folders, jobs and job logs are only visible to their owner, and data created before owner isolation belongs to `VIDORA_MIGRATION_OWNER`.
+
+Before an upgrade the database is copied to `VIDORA_DATA_DIR/backups/vidora-v<version>-<timestamp>.sqlite3`, so a schema change can be rolled back by restoring that file.
 
 ## Transcript JSON shape
 

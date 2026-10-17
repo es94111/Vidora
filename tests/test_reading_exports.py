@@ -1,0 +1,131 @@
+import io
+import unittest
+import zipfile
+
+from vidora import server, store
+
+from .helpers import ApiTestCase
+
+API_OWNER = server.LOCAL_OWNER
+SEGMENTS = [
+    {"start_ms": 0, "end_ms": 1000, "source_text": "line 0", "translated_text": "第 0 行"},
+    {"start_ms": 1000, "end_ms": 2000, "source_text": "line 1", "translated_text": "第 1 行"},
+]
+
+
+class ReadingProvenanceTests(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.video = store.create_video("影片", owner=API_OWNER)
+        store.replace_segments(self.video["id"], SEGMENTS, owner=API_OWNER)
+        store.save_reading_assets(
+            self.video["id"], {"intro_zh": "簡介"}, owner=API_OWNER,
+            source_revision=1, model="test-model",
+        )
+
+    def test_an_asset_records_the_revision_it_came_from(self):
+        assets = store.get_reading_assets(self.video["id"], owner=API_OWNER)
+        self.assertEqual(assets["intro_zh"]["source_revision"], 1)
+        self.assertEqual(assets["intro_zh"]["model"], "test-model")
+        self.assertFalse(assets["intro_zh"]["needs_update"])
+
+    def test_an_edit_marks_the_asset_as_needing_a_refresh(self):
+        store.update_subtitles(self.video["id"], [{"type": "delete", "id": 1}], owner=API_OWNER)
+        status = store.reading_status(self.video["id"])
+        self.assertEqual(status["revision"], 2)
+        self.assertTrue(status["needs_update"])
+        self.assertIn("intro_zh", status["stale_kinds"])
+
+    def test_an_asset_without_an_origin_asks_for_a_refresh(self):
+        other = store.create_video("舊影片", owner=API_OWNER)
+        store.replace_segments(other["id"], SEGMENTS, owner=API_OWNER)
+        with store.connect() as db:
+            db.execute(
+                "INSERT INTO reading_assets(video_id, kind, body, updated_at) VALUES (?, 'intro_zh', '舊的', ?)",
+                (other["id"], store._now()),
+            )
+        assets = store.get_reading_assets(other["id"], owner=API_OWNER)
+        self.assertEqual(assets["intro_zh"]["source_revision"], 0)
+        self.assertTrue(assets["intro_zh"]["needs_update"], "an asset of unknown origin must be refreshed")
+        self.assertTrue(store.reading_status(other["id"])["needs_update"])
+
+    def test_the_reading_route_reports_the_revision(self):
+        status, payload = self.request("GET", f"/api/videos/{self.video['id']}/reading")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["revision"], 1)
+        self.assertFalse(payload["needs_update"])
+        document = [item for item in payload["documents"] if item["kind"] == "intro_zh"][0]
+        self.assertEqual(document["source_revision"], 1)
+        self.assertEqual(document["model"], "test-model")
+        self.assertFalse(document["needs_update"])
+
+    def test_the_route_flags_stale_products_after_an_edit(self):
+        store.update_subtitles(self.video["id"], [{"type": "delete", "id": 1}], owner=API_OWNER)
+        status, payload = self.request("GET", f"/api/videos/{self.video['id']}/reading")
+        self.assertTrue(payload["needs_update"])
+        self.assertEqual(payload["stale_kinds"], ["intro_zh"])
+
+    def test_a_missing_video_has_no_status(self):
+        self.assertIsNone(store.reading_status("0" * 36))
+
+
+class BundleTests(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.video = store.create_video("課程影片", owner=API_OWNER)
+        store.replace_segments(self.video["id"], SEGMENTS, owner=API_OWNER)
+        store.save_reading_assets(
+            self.video["id"], {"intro_zh": "簡介", "summary_full_zh": "完整總結"}, owner=API_OWNER,
+        )
+
+    def archive_of(self, query=""):
+        status, content_type, body = self.get_bytes(f"/api/videos/{self.video['id']}/bundle{query}")
+        self.assertEqual(status, 200)
+        self.assertIn("application/zip", content_type)
+        return zipfile.ZipFile(io.BytesIO(body))
+
+    def names(self, query=""):
+        with self.archive_of(query) as archive:
+            return archive.namelist()
+
+    def test_the_combined_bundle_has_captions_and_text(self):
+        names = self.names()
+        self.assertIn("captions/transcript-original.vtt", names)
+        self.assertIn("captions/transcript-zh.vtt", names)
+        self.assertIn("captions/transcript-bilingual.vtt", names)
+        self.assertIn("captions/transcript.srt", names)
+        self.assertIn("captions/transcript.ass", names)
+        self.assertIn("captions/transcript.json", names)
+        self.assertIn("reading/intro_zh.txt", names)
+        self.assertIn("reading/summary_full_zh.md", names)
+        self.assertIn("reading/README.txt", names)
+
+    def test_the_captions_bundle_leaves_the_text_out(self):
+        names = self.names("?kind=captions")
+        self.assertIn("captions/transcript.ass", names)
+        self.assertNotIn("reading/intro_zh.txt", names)
+        self.assertNotIn("reading/README.txt", names)
+
+    def test_the_text_bundle_leaves_the_captions_out(self):
+        names = self.names("?kind=text")
+        self.assertIn("reading/intro_zh.txt", names)
+        self.assertNotIn("captions/transcript.json", names)
+
+    def test_the_readme_names_the_revision_and_stale_products(self):
+        store.update_subtitles(self.video["id"], [{"type": "delete", "id": 1}], owner=API_OWNER)
+        with self.archive_of("?kind=text") as archive:
+            readme = archive.read("reading/README.txt").decode("utf-8")
+            names = archive.namelist()
+        self.assertIn("字幕修訂：r2", readme)
+        self.assertIn("intro_zh", readme)
+        self.assertIn("reading/README.txt", names)
+
+    def test_an_unknown_kind_is_rejected(self):
+        status, payload = self.request("GET", f"/api/videos/{self.video['id']}/bundle?kind=video")
+        self.assertEqual(status, 400)
+        self.assertIn("all、text 或 captions", payload["error"])
+
+    def test_a_foreign_video_bundle_is_not_found(self):
+        other = store.create_video("別人的", owner="bob@example.com")
+        status, _ = self.request("GET", f"/api/videos/{other['id']}/bundle")
+        self.assertEqual(status, 404)

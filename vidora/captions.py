@@ -108,9 +108,64 @@ def format_timestamp(ms, srt=False):
     return f"{hours:02}:{minutes:02}:{seconds:02}{separator}{millis:03}"
 
 
-def export_captions(segments, fmt="vtt", language="bilingual"):
+ASS_FONT_SCALE = 1.9
+ASS_POSITION_ALIGNMENT = {"bottom": 2, "middle": 5, "top": 8}
+
+
+def _ass_color(value, fallback="#ffffff"):
+    """``#rrggbb`` to ASS ``&HAABBGGRR`` (fully opaque)."""
+    text = str(value or "").strip()
+    if len(text) == 4 and text.startswith("#"):
+        text = "#" + "".join(character * 2 for character in text[1:])
+    if len(text) != 7 or not text.startswith("#"):
+        text = fallback
+    try:
+        red, green, blue = (int(text[index:index + 2], 16) for index in (1, 3, 5))
+    except ValueError:
+        text = fallback
+        red, green, blue = (int(text[index:index + 2], 16) for index in (1, 3, 5))
+    return f"&H00{blue:02X}{green:02X}{red:02X}"
+
+
+def _ass_background(value, opacity):
+    """The caption box as ``&HAABBGGRR``; ASS alpha 00 is opaque."""
+    base = _ass_color(value, "#111827")
+    try:
+        percent = min(100.0, max(0.0, float(opacity)))
+    except (TypeError, ValueError):
+        percent = 78.0
+    alpha = int(round((100.0 - percent) / 100.0 * 255))
+    return "&H" + f"{alpha:02X}" + base[4:]
+
+
+def ass_style(settings=None):
+    """Map the player's caption settings onto an ASS style line.
+
+    The exported and burned-in captions use the same size, colours, position and
+    background box the viewer picked, instead of one fixed look.
+    """
+    settings = settings or {}
+    try:
+        font_size = int(float(settings.get("font_size", 22)))
+    except (TypeError, ValueError):
+        font_size = 22
+    font_size = min(48, max(12, font_size))
+    position = str(settings.get("position", "bottom")).lower()
+    return {
+        "Fontname": "Arial",
+        "Fontsize": int(round(font_size * ASS_FONT_SCALE)),
+        "PrimaryColour": _ass_color(settings.get("font_color"), "#ffffff"),
+        "BackColour": _ass_background(settings.get("background_color"), settings.get("background_opacity", 78)),
+        "BorderStyle": 3,
+        "Outline": 1,
+        "Shadow": 0,
+        "Alignment": ASS_POSITION_ALIGNMENT.get(position, 2),
+    }
+
+
+def export_captions(segments, fmt="vtt", language="bilingual", style=None):
     if fmt.lower() == "ass":
-        return export_ass(segments, language)
+        return export_ass(segments, language, style)
     srt = fmt.lower() == "srt"
     separator = " --> "
     cues = []
@@ -132,7 +187,29 @@ def export_captions(segments, fmt="vtt", language="bilingual"):
     return "WEBVTT\n\n" + "\n\n".join(cues) + "\n"
 
 
-def export_ass(segments, language="bilingual"):
+def _ass_style_line(style):
+    return ",".join(str(style[key]) for key in (
+        "Name", "Fontname", "Fontsize", "PrimaryColour", "SecondaryColour", "OutlineColour",
+        "BackColour", "Bold", "Italic", "Underline", "StrikeOut", "ScaleX", "ScaleY", "Spacing",
+        "Angle", "BorderStyle", "Outline", "Shadow", "Alignment", "MarginL", "MarginR", "MarginV",
+        "Encoding",
+    ))
+
+
+def _style_defaults(style):
+    defaults = {
+        "Name": "Default",
+        "SecondaryColour": "&H000000FF",
+        "OutlineColour": "&H00000000",
+        "Bold": 0, "Italic": 0, "Underline": 0, "StrikeOut": 0,
+        "ScaleX": 100, "ScaleY": 100, "Spacing": 0, "Angle": 0,
+        "MarginL": 60, "MarginR": 60, "MarginV": 55, "Encoding": 1,
+    }
+    defaults.update(style or {})
+    return defaults
+
+
+def export_ass(segments, language="bilingual", style=None):
     def ass_time(milliseconds):
         centiseconds = max(0, int(milliseconds)) // 10
         hours, remainder = divmod(centiseconds, 360_000)
@@ -150,7 +227,7 @@ def export_ass(segments, language="bilingual"):
         "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        "Style: Default,Arial,42,&H00FFFFFF,&H000000FF,&H00000000,&H88000000,0,0,0,0,100,100,0,0,1,2,0,2,60,60,55,1",
+        "Style: " + _ass_style_line({**_style_defaults(None), **ass_style(style)}),
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",

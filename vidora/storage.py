@@ -3,15 +3,16 @@ import os
 import shutil
 from pathlib import Path
 
-from .store import DATA_DIR
+from . import store
 
 
 class LocalMediaStorage:
-    def __init__(self):
-        self.root = DATA_DIR / "media"
+    def __init__(self, root=None):
+        self.root = Path(root) if root is not None else store.DATA_DIR / "media"
         self.root.mkdir(parents=True, exist_ok=True)
 
     def save(self, key, source_path, content_type):
+        """Move the source file into storage. The source no longer exists afterwards."""
         destination = self._path(key)
         destination.parent.mkdir(parents=True, exist_ok=True)
         os.replace(source_path, destination)
