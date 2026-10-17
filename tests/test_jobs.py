@@ -465,6 +465,18 @@ class ServiceExecutionTests(JobTestCase):
         self.assertFalse(service.started)
         self.assertEqual(service._threads, [])
 
+    def test_a_cancelled_job_that_then_fails_is_reported_as_cancelled(self):
+        def handler(context):
+            store.request_job_cancel(context.job_id, owner=OWNER)
+            raise RuntimeError("轉錄服務沒有回應。")
+
+        job = self.make_job()
+        finished = self.make_service(handler).run_job(job["id"])
+        self.assertEqual(finished["status"], "cancelled")
+        self.assertEqual(finished["error"], "使用者取消工作。")
+        warnings = [event for event in store.list_job_events(job["id"]) if event["level"] == "warn"]
+        self.assertTrue(any("轉錄服務沒有回應" in event["message"] for event in warnings))
+
     def test_a_handler_that_ignores_cancellation_is_still_closed_out(self):
         def handler(context):
             context.report("轉錄語音", 20)

@@ -11,13 +11,14 @@ Vidora is a private, transcript-first video learning workspace. The v1 release i
 - Import SRT, WebVTT, JSON, or plain-text transcripts. JSON can contain bilingual segments with their original millisecond timecodes.
 - Run local FFmpeg silence detection before sending speech-only audio clips to an OpenAI-compatible transcription API. Original clip offsets are restored on the transcript.
 - Choose a transcription language, correct original or translated text inline, and regenerate summaries after transcript changes.
-- When an AI API key is configured, video uploads and URL imports start background transcription, translation, and summary generation. Jobs continue after the page closes, and their progress and errors are saved in SQLite.
+- When an AI API key is configured, video uploads and URL imports start background transcription, translation, and summary generation. Jobs continue after the page closes, survive a server restart by resuming from the last finished stage, can be cancelled or retried, and keep progress, logs, and errors in SQLite.
 - Translate captions to Taiwan Traditional Chinese in context batches, using a per-video glossary to keep technical terms consistent.
 - Play original, translated, or bilingual captions; customize size, color, background, opacity, and position; export ASS, VTT, SRT, or JSON; and create a video copy with captions embedded.
 - Retrieve transcript passages for questions and show timestamped sources. When AI is configured, Ask AI can also include the current video frame and optional Google Custom Search results.
 - Generate two introductions and four summaries (original and Traditional Chinese), and read or copy any of nine summary/transcript views.
 - Use playback and navigation keyboard shortcuts; save videos, transcripts, folders, settings, summaries, favorites, and playback progress in SQLite.
-- Optionally require Google sign-in and restrict access to an administrator-maintained email allowlist.
+- Optionally require Google sign-in and restrict access to an administrator-maintained email allowlist. Data is scoped to its owner, so one account cannot read, change, or delete another account's videos, folders, jobs, or logs.
+- Keep previous subtitle revisions and reading-asset versions, so replacing a source, re-transcribing, translating, or editing captions does not destroy the earlier result.
 
 ## Run locally
 
@@ -32,6 +33,24 @@ python run.py
 ```
 
 Open <http://127.0.0.1:8000>. The app binds to localhost by default and stores its SQLite database and media under `./data`.
+
+## Tests
+
+The test suite uses only the standard library and needs no network access; it creates a throwaway database per test and stubs the AI, storage, and download providers.
+
+```sh
+python3 -m unittest discover -s tests -t .
+```
+
+| Module | Covers |
+| --- | --- |
+| `tests/test_media_switch.py` | Replacing a source keeps or discards stored objects correctly |
+| `tests/test_migrations.py` | Fresh databases and upgrades from a v0 database |
+| `tests/test_subtitle_versions.py` | Subtitle and reading-asset revision snapshots |
+| `tests/test_owner_isolation.py` | Owner scoping across videos, folders, subtitles, assets and jobs |
+| `tests/test_jobs.py` | Leases, heartbeats, reclaim, cancel, retry and job logs |
+| `tests/test_job_routes.py` | The job HTTP endpoints and stage-by-stage resumption |
+| `tests/test_downloader.py` | Import address policy, redirect validation and size limits |
 
 ## Run with Docker
 
@@ -84,7 +103,7 @@ Useful settings:
 
 Without complete OAuth settings, Vidora has no user authentication. Keep it on a trusted local network or put it behind an authenticated reverse proxy before sharing it.
 
-Background processing appears below the video details. If a job fails, the error remains visible and the action menu offers a retry. A job interrupted by a server restart is picked back up and continues from its last finished stage. Without an AI key, URL imports still download in the background; processing can be started later after a key is configured.
+Background processing appears below the video details. If a job fails, the error remains visible and the action menu can process the video again. A job interrupted by a server restart is picked back up and continues from its last finished stage. Without an AI key, URL imports still download in the background; processing can be started later after a key is configured.
 
 `POST /api/videos/{id}/jobs` queues one background job (`kind` is `pipeline`, `transcribe`, `translate`, `summarize` or `refetch`) and answers `202` with the job record, including the input revision the job works from. Submitting a second job while one is active answers `409` together with the running job. Every job response keeps the existing fields. With authentication enabled, videos, folders, jobs and job logs are only visible to their owner, and data created before owner isolation belongs to `VIDORA_MIGRATION_OWNER`.
 

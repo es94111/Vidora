@@ -287,9 +287,15 @@ class JobService:
             store.add_job_event(job_id, "執行權已失效，停止寫回結果。", level="warn")
         except Exception as error:
             message = redact(str(error).strip() or "背景工作失敗。")[:2000]
-            finished = store.finish_processing_job(job_id, self.lease_owner, "failed", "處理失敗", message)
-            store.add_job_event(job_id, message, level="error")
-            self.logger(f"Vidora processing job {job_id} failed: {message}")
+            if store.job_cancel_requested(job_id):
+                finished = store.finish_processing_job(
+                    job_id, self.lease_owner, "cancelled", "已取消", "使用者取消工作。",
+                )
+                store.add_job_event(job_id, f"已取消；停止前的訊息：{message}", level="warn")
+            else:
+                finished = store.finish_processing_job(job_id, self.lease_owner, "failed", "處理失敗", message)
+                store.add_job_event(job_id, message, level="error")
+                self.logger(f"Vidora processing job {job_id} failed: {message}")
         finally:
             context._lease_lost = True
             context.heartbeat_stop.set()
