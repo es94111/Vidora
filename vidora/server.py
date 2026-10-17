@@ -14,11 +14,12 @@ import io
 import base64
 import html
 import hmac
+from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from http.cookies import SimpleCookie
 
-from . import VERSION, ai, auth, captions, jobs, languages, rag, search, speech, store
+from . import VERSION, ai, auth, captions, jobs, languages, rag, search, speech, store, subtitle_layout
 from . import build_commit
 from .downloader import (
     DownloadBlockedError,
@@ -131,6 +132,363 @@ def _require_transcription(context, action):
         raise RuntimeError(f"未設定 {ai.TRANSCRIPTION_KEY_HINT}，無法{action}。")
 
 
+class _SubtitleLayoutStaleError(RuntimeError):
+    """Raised when an approved layout no longer describes the live subtitles."""
+
+    def __init__(self):
+        super().__init__("字幕排版已過期，請重新預覽並套用。")
+
+
+class _SubtitleLayoutSelectionError(ValueError):
+    """Raised for an unsupported explicit subtitle-layout selection."""
+
+
+
+def _normalise_layout_selection(value):
+    """Return the explicit layout selector, preserving legacy empty calls."""
+    value = str(value or "").strip().lower()
+    if not value:
+        return ""
+    if value != "active":
+        raise _SubtitleLayoutSelectionError("字幕排版選項只支援 active。")
+    return value
+
+
+def _validate_layout_current(video_id, owner, layout):
+    """Reject a saved layout unless its revision and content hash are live."""
+    if not isinstance(layout, dict):
+        raise _SubtitleLayoutStaleError()
+    expected_revision = layout.get("base_subtitle_revision")
+    expected_hash = str(layout.get("content_hash") or "")
+    try:
+        expected_revision = int(expected_revision)
+    except (TypeError, ValueError):
+        raise _SubtitleLayoutStaleError() from None
+    current_revision = store.subtitle_revision(video_id, owner=owner)
+    if current_revision is None:
+        raise _SubtitleLayoutStaleError()
+    with store.connect() as db:
+        current_hash = store._subtitle_content_hash(db, video_id)
+    if expected_revision != int(current_revision) or not expected_hash or expected_hash != current_hash:
+        raise _SubtitleLayoutStaleError()
+    return layout
+
+
+def _resolve_job_layout_params(video, owner, selection):
+    """Pin an explicit layout choice in a background job's serializable params."""
+    selected = _normalise_layout_selection(selection)
+    params = {"layout": selected}
+    if selected == "active":
+        active = store.get_active_subtitle_layout(video["id"], owner=owner)
+        params["layout_snapshot"] = (
+            _validate_layout_current(video["id"], owner, active)
+            if active is not None else None
+        )
+    return params
+
+
+def _resolve_active_layout(video, owner, selection=""):
+    """Resolve ``layout=active`` without changing the default legacy export."""
+    selection = _normalise_layout_selection(selection)
+    if not selection:
+        return None
+    layout = store.get_active_subtitle_layout(video["id"], owner=owner)
+    if layout is None:
+        return None
+    return _validate_layout_current(video["id"], owner, layout)
+
+
+def _pinned_job_layout(context, video, owner):
+    """Load a job's immutable layout snapshot and reject it if subtitles changed."""
+    params = context.params or {}
+    if _normalise_layout_selection(params.get("layout")) != "active":
+        return None
+    layout = params.get("layout_snapshot")
+    if layout is None:
+        # ``layout=active`` was explicitly requested when no active layout
+        # existed.  Keep that decision pinned instead of using a newer layout
+        # that may be activated before a retry starts.
+        return None
+    return _validate_layout_current(video["id"], owner, layout)
+
+
+def _subtitle_layout_hash(video_id, owner):
+    """Return the live subtitle hash after the caller has checked ownership."""
+    with store.connect() as db:
+        return store._subtitle_content_hash(db, video_id)
+
+
+def _layout_api_row(row):
+    """Expose stored row fields plus convenient collection aliases."""
+    if row is None:
+        return None
+    result = dict(row)
+    payload = result.get("layout_json")
+    if isinstance(payload, dict):
+        result.setdefault("layout", payload)
+        candidates = payload.get("layouts") or payload.get("layout_results") or payload.get("results")
+        if isinstance(candidates, list):
+            result.setdefault("layouts", candidates)
+    return result
+
+
+def _layout_policy_mapping(value):
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ValueError("policy 必須是 JSON 物件。")
+    return dict(value)
+
+
+def _layout_control_for_segment(value, segment, index):
+    """Select a per-cue control while never treating cue text as a control."""
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        return value
+    if "start" in value or "end" in value:
+        return [dict(value)]
+    language_keys = {"source", "translated", "all", "default", "*"}
+    if language_keys.intersection(value):
+        return value
+    for key in (segment.get("id"), segment.get("ordinal"), index):
+        if key is not None and str(key) in value:
+            return value[str(key)]
+    return value.get("default", value.get("all", value.get("*")))
+
+
+def _layout_options_for_segment(body, segment, index):
+    options = {}
+    manual = _layout_control_for_segment(body.get("manual_breaks"), segment, index)
+    if isinstance(manual, Mapping):
+        options["source_manual_breaks"] = manual.get("source", manual.get("all", manual.get("default")))
+        options["translated_manual_breaks"] = manual.get("translated", manual.get("all", manual.get("default")))
+    elif manual is not None:
+        options["manual_breaks"] = manual
+    locked = _layout_control_for_segment(body.get("locked_ranges"), segment, index)
+    if isinstance(locked, Mapping):
+        options["source_locked_ranges"] = locked.get("source", locked.get("all", locked.get("default")))
+        options["translated_locked_ranges"] = locked.get("translated", locked.get("all", locked.get("default")))
+    elif locked is not None:
+        options["locked_ranges"] = locked
+    language_mode = body.get("language_mode")
+    if isinstance(language_mode, Mapping):
+        if language_mode.get("source") is not None:
+            options["source_language"] = str(language_mode["source"])
+        if language_mode.get("translated") is not None:
+            options["translated_language"] = str(language_mode["translated"])
+    return options
+
+
+def _layout_candidate_items(value):
+    if not isinstance(value, Mapping):
+        return []
+    for key in ("layouts", "layout_results", "results", "cues", "segments", "items"):
+        items = value.get(key)
+        if isinstance(items, list):
+            return items
+    if any(key in value for key in ("cue_id", "id", "ordinal")):
+        return [value]
+    return []
+
+
+def _layout_selection(body, layout=None):
+    """Return explicit cue identities, or ``None`` for the whole transcript."""
+    if "segment_ids" in body:
+        raw = body.get("segment_ids")
+        if not isinstance(raw, list) or not raw:
+            raise ValueError("segment_ids 必須是非空清單。")
+        return [(item, None) for item in raw]
+    if "segment_id" in body:
+        return [(body.get("segment_id"), None)]
+    if "segments" in body:
+        raw = body.get("segments")
+        if not isinstance(raw, list) or not raw:
+            raise ValueError("segments 必須是非空清單。")
+        selected = []
+        for item in raw:
+            if isinstance(item, Mapping):
+                cue_id = item.get("id", item.get("cue_id"))
+                ordinal = item.get("ordinal")
+                if cue_id is None and ordinal is None:
+                    raise ValueError("segments 選取項目必須提供 id 或 ordinal。")
+                selected.append((cue_id, ordinal))
+            else:
+                selected.append((item, None))
+        return selected
+    items = _layout_candidate_items(layout)
+    if items:
+        selected = []
+        for item in items:
+            if not isinstance(item, Mapping):
+                continue
+            cue_id = item.get("cue_id", item.get("id"))
+            ordinal = item.get("ordinal")
+            if cue_id is not None or ordinal is not None:
+                selected.append((cue_id, ordinal))
+        return selected or None
+    return None
+
+
+def _selected_live_layout_segments(live_segments, body, layout=None):
+    selection = _layout_selection(body, layout)
+    if selection is None:
+        return list(live_segments), None
+    selected = []
+    for live in live_segments:
+        for cue_id, ordinal in selection:
+            id_match = cue_id is not None and str(live.get("id")) == str(cue_id)
+            ordinal_match = ordinal is not None and str(live.get("ordinal")) == str(ordinal)
+            if id_match or ordinal_match:
+                selected.append(live)
+                break
+    if len(selected) != len(selection):
+        raise ValueError("找不到一個或多個指定的字幕片段。")
+    return selected, selection
+
+
+def _layout_collection(video_id, live_segments, selected_segments, body, revision, content_hash):
+    policy_mapping = _layout_policy_mapping(body.get("policy"))
+    policy = subtitle_layout.LayoutPolicy.from_mapping(policy_mapping)
+    layouts = []
+    warnings = []
+    reasons = []
+    for index, segment in enumerate(selected_segments):
+        result = subtitle_layout.layout_segment(
+            segment, policy=policy, **_layout_options_for_segment(body, segment, index),
+        )
+        data = result.as_dict()
+        data["id"] = segment.get("id")
+        data["ordinal"] = segment.get("ordinal")
+        # The server's live cue is authoritative for identity and timing.
+        data["start_ms"] = segment.get("start_ms")
+        data["end_ms"] = segment.get("end_ms")
+        if not data.get("content_preserved") or not data.get("timing_preserved"):
+            raise ValueError("排版結果未保留原字幕內容或時間。")
+        layouts.append(data)
+        for warning in data.get("warnings", []):
+            warning = dict(warning)
+            warning.setdefault("cue_id", segment.get("id"))
+            warnings.append(warning)
+            reasons.append({
+                "cue_id": segment.get("id"),
+                "code": warning.get("code"),
+                "message": warning.get("message"),
+            })
+    return {
+        "policy_version": subtitle_layout.POLICY_VERSION,
+        "base_subtitle_revision": int(revision),
+        "content_hash": content_hash,
+        "layout_policy": policy_mapping,
+        "layouts": layouts,
+        "warnings": warnings,
+        "reasons": reasons,
+        "content_preserved": True,
+        "timing_preserved": True,
+        "selected_segment_ids": [item.get("id") for item in selected_segments],
+        "selected_ordinals": [item.get("ordinal") for item in selected_segments],
+    }
+
+
+def _layout_store_controls(body):
+    manual = body.get("manual_breaks")
+    locked = body.get("locked_ranges")
+    return (
+        list(manual) if isinstance(manual, list) else [],
+        list(locked) if isinstance(locked, list) else [],
+    )
+
+
+def _layout_expected_values(body, layout=None):
+    expected_revision = body.get("base_subtitle_revision")
+    expected_hash = body.get("content_hash")
+    if isinstance(layout, Mapping):
+        if expected_revision is None:
+            expected_revision = layout.get("base_subtitle_revision")
+        if expected_hash is None:
+            expected_hash = layout.get("content_hash")
+    if expected_revision is not None:
+        try:
+            expected_revision = int(expected_revision)
+        except (TypeError, ValueError):
+            raise ValueError("base_subtitle_revision 必須是整數。") from None
+    if expected_hash is not None:
+        expected_hash = str(expected_hash)
+    return expected_revision, expected_hash
+
+
+def _layout_response(row, *, source="live", applied=None, restored=None):
+    payload = {"layout": _layout_api_row(row), "source": source}
+    if applied is not None:
+        payload["applied"] = bool(applied)
+    if restored is not None:
+        payload["restored"] = bool(restored)
+    if row:
+        payload.update({
+            "layout_revision": row.get("layout_revision"),
+            "base_subtitle_revision": row.get("base_subtitle_revision"),
+            "content_hash": row.get("content_hash"),
+            "policy_version": row.get("policy_version"),
+            "warnings": row.get("warnings", []),
+            "reasons": row.get("reasons", []),
+            "content_preserved": True,
+            "timing_preserved": True,
+        })
+    return payload
+
+
+def _layout_candidate_from_body(body):
+    """Read a preview/result payload without trusting its cue content."""
+    candidate = None
+    for key in ("layout", "result", "preview"):
+        if key in body and body.get(key) is not None:
+            candidate = body.get(key)
+            break
+    if isinstance(candidate, Mapping):
+        # Responses from this API wrap stored rows as {layout: row, ...}.
+        if isinstance(candidate.get("layout"), Mapping) and any(
+            key in candidate for key in ("source", "applied", "restored", "layout_revision")
+        ):
+            candidate = candidate["layout"]
+        elif isinstance(candidate.get("preview"), Mapping):
+            candidate = candidate["preview"]
+    return candidate
+
+
+def _layout_effective_body(body, candidate):
+    """Merge controls from a preview collection into an apply request."""
+    effective = dict(body)
+    if not isinstance(candidate, Mapping):
+        return effective
+    aliases = {
+        "layout_policy": "policy",
+        "manual_breaks": "manual_breaks",
+        "locked_ranges": "locked_ranges",
+        "language_mode": "language_mode",
+        "layout_context": "layout_context",
+    }
+    for source, target in aliases.items():
+        if effective.get(target) is None and candidate.get(source) is not None:
+            effective[target] = candidate.get(source)
+    return effective
+
+
+def _layout_store_control(value):
+    """Keep the persistence API's list-shaped control fields JSON-safe."""
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    return []
+
+
+def _layout_conflict_response(handler, result, message="字幕排版已過期，請重新預覽並套用。"):
+    payload = {"error": message}
+    if isinstance(result, Mapping):
+        payload.update(dict(result))
+    return handler._json(409, payload)
+
+
 def _embed_problem(video, subtitle_format, subtitle_language):
     """``(status, message)`` for a caption copy that cannot be rendered."""
     if not video.get("segments"):
@@ -147,7 +505,8 @@ def _embed_problem(video, subtitle_format, subtitle_language):
     return None
 
 
-def _render_embedded_copy(video, temp_dir, extension, subtitle_format, subtitle_language, check=None):
+def _render_embedded_copy(video, temp_dir, extension, subtitle_format, subtitle_language, check=None,
+                          layout=None):
     """Render one subtitle video copy inside ``temp_dir`` and return its path.
 
     Shared by the synchronous route and the background embed job so both write
@@ -165,6 +524,7 @@ def _render_embedded_copy(video, temp_dir, extension, subtitle_format, subtitle_
     subtitle.write_text(
         captions.export_captions(
             video["segments"], subtitle_format, subtitle_language, style=video.get("settings"),
+            layout=layout,
         ),
         encoding="utf-8",
     )
@@ -464,6 +824,8 @@ def _job_step_render(context):
         raise RuntimeError("目前支援將字幕寫入 MP4、M4V、MOV 或 MKV 影片。")
     subtitle_format = str(context.params.get("subtitle_format") or "srt").lower()
     language = str(context.params.get("language") or "bilingual").lower()
+    owner = (context.job or {}).get("owner") or ""
+    layout = _pinned_job_layout(context, video, owner)
     if subtitle_format not in EMBED_FORMATS:
         raise RuntimeError("輸出字幕格式只支援 SRT、WebVTT 或 ASS。")
     if language not in EMBED_LANGUAGES:
@@ -484,6 +846,7 @@ def _job_step_render(context):
         subtitle.write_text(
             captions.export_captions(
                 video["segments"], subtitle_format, language, style=video.get("settings"),
+                layout=layout,
             ),
             encoding="utf-8",
         )
@@ -535,6 +898,7 @@ def _job_step_embed(context):
     if problem:
         raise RuntimeError(problem[1])
     owner = (context.job or {}).get("owner") or ""
+    layout = _pinned_job_layout(context, video, owner)
     label = EMBED_LANGUAGE_LABELS[language]
     extension = Path(video.get("filename") or "").suffix.lower()
     copy_id = context.checkpoint.get("embed_video")
@@ -555,6 +919,7 @@ def _job_step_embed(context):
         with tempfile.TemporaryDirectory(prefix="vidora-embed-", dir=store.DATA_DIR) as temp_dir:
             output = _render_embedded_copy(
                 video, temp_dir, extension, subtitle_format, language, check=context.check,
+                layout=layout,
             )
             switch_media(
                 media_storage(), copy_id, output, video["filename"], video.get("media_type"),
@@ -816,6 +1181,30 @@ class VidoraHandler(BaseHTTPRequestHandler):
         if match:
             job = store.get_processing_job(match.group(1), owner=self._owner())
             return self._json(200, {"job": job}) if job else self._error(404, "找不到這個工作。")
+        match = re.fullmatch(r"/api/videos/([^/]+)/subtitle-layouts(?:/(active))?", path)
+        if match:
+            video_id, active_suffix = match.groups()
+            if not self._video(video_id):
+                return self._error(404, "找不到這部影片。")
+            owner = self._owner()
+            current_revision = store.subtitle_revision(video_id, owner=owner)
+            content_hash = _subtitle_layout_hash(video_id, owner)
+            active = store.get_active_subtitle_layout(video_id, owner=owner)
+            if active_suffix:
+                return self._json(200, {
+                    "current_revision": current_revision,
+                    "content_hash": content_hash,
+                    "active": _layout_api_row(active),
+                })
+            return self._json(200, {
+                "current_revision": current_revision,
+                "content_hash": content_hash,
+                "active": _layout_api_row(active),
+                "layouts": [
+                    _layout_api_row(row)
+                    for row in store.list_subtitle_layouts(video_id, owner=owner)
+                ],
+            })
         match = re.fullmatch(r"/api/videos/([^/]+)/job", path)
         if match:
             if not self._video(match.group(1)):
@@ -873,6 +1262,15 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 return self._error(404, "找不到這部影片。")
             version = store.get_transcript_version(video_id, version_id, owner=self._owner())
             return self._json(200, {"revision": version}) if version else self._error(404, "找不到這個字幕版本。")
+        match = re.fullmatch(r"/api/videos/([^/]+)/subtitle-layout/(active|history)", path)
+        if match:
+            video_id, action = match.groups()
+            if not self._video(video_id):
+                return self._error(404, "找不到這部影片。")
+            owner = self._owner()
+            if action == "active":
+                return self._json(200, {"layout": store.get_active_subtitle_layout(video_id, owner=owner)})
+            return self._json(200, {"layouts": store.list_subtitle_layouts(video_id, owner=owner)})
         match = re.fullmatch(r"/api/videos/([^/]+)/reading", path)
         if match:
             video = self._video(match.group(1), with_segments=True)
@@ -891,7 +1289,8 @@ class VidoraHandler(BaseHTTPRequestHandler):
         match = re.fullmatch(r"/api/videos/([^/]+)/bundle", path)
         if match:
             kind = (query.get("kind", ["all"])[0] or "all").lower()
-            return self._download_bundle(match.group(1), kind)
+            layout = query.get("layout", [""])[0]
+            return self._download_bundle(match.group(1), kind, layout)
         match = re.fullmatch(r"/api/videos/([^/]+)/download", path)
         if match:
             return self._serve_media(match.group(1), download=True)
@@ -906,12 +1305,23 @@ class VidoraHandler(BaseHTTPRequestHandler):
             language = query.get("language", ["bilingual"])[0]
             if language not in {"bilingual", "original", "translated"}:
                 language = "bilingual"
+            layout = None
+            if fmt != "json":
+                try:
+                    layout = _resolve_active_layout(
+                        video, self._owner(), query.get("layout", [""])[0],
+                    )
+                except _SubtitleLayoutSelectionError as error:
+                    return self._error(400, error)
+                except _SubtitleLayoutStaleError as error:
+                    return self._error(409, error)
             if fmt == "json":
                 body = json.dumps(video["segments"], ensure_ascii=False, indent=2).encode("utf-8")
                 mime = "application/json; charset=utf-8"
             else:
                 body = captions.export_captions(
                     video["segments"], fmt, language, style=video.get("settings"),
+                    layout=layout,
                 ).encode("utf-8")
                 mime = {
                     "vtt": "text/vtt; charset=utf-8",
@@ -968,6 +1378,14 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 return self._json(201, {"video": video})
             if path == "/api/videos/import-url":
                 return self._import_video_url()
+            match = re.fullmatch(r"/api/videos/([^/]+)/subtitle-layouts/(preview|apply|restore)", path)
+            if match:
+                video_id, action = match.groups()
+                if action == "preview":
+                    return self._subtitle_layout_preview(video_id)
+                if action == "apply":
+                    return self._subtitle_layout_apply(video_id)
+                return self._subtitle_layout_restore(video_id)
             match = re.fullmatch(r"/api/videos/([^/]+)/process", path)
             if match:
                 video = self._video(match.group(1))
@@ -996,6 +1414,14 @@ class VidoraHandler(BaseHTTPRequestHandler):
             match = re.fullmatch(r"/api/videos/([^/]+)/subtitles/preview", path)
             if match:
                 return self._subtitle_batch(match.group(1), preview=True)
+            match = re.fullmatch(r"/api/videos/([^/]+)/subtitle-layout/(preview|apply|restore)", path)
+            if match:
+                video_id, action = match.group(1), match.group(2)
+                if action == "preview":
+                    return self._subtitle_layout_preview(video_id)
+                if action == "apply":
+                    return self._subtitle_layout_apply(video_id)
+                return self._subtitle_layout_restore(video_id)
             match = re.fullmatch(r"/api/videos/([^/]+)/reading", path)
             if match:
                 video = self._video(match.group(1), with_segments=True)
@@ -1310,6 +1736,154 @@ class VidoraHandler(BaseHTTPRequestHandler):
             raise ValueError("影片片長必須大於零。")
         return round(seconds * 1000)
 
+    def _subtitle_layout_snapshot(self, video_id, body):
+        """Build a layout preview from the server's live subtitle rows."""
+        video = self._video(video_id, with_segments=True)
+        if not video:
+            return None, self._error(404, "找不到這部影片。")
+        owner = self._owner()
+        revision = int(video.get("current_subtitle_revision") or 0)
+        content_hash = _subtitle_layout_hash(video_id, owner)
+        expected_revision, expected_hash = _layout_expected_values(body)
+        if expected_revision is not None and expected_revision != revision:
+            return None, _layout_conflict_response(
+                self, {
+                    "conflict": True,
+                    "reason": "subtitle_revision",
+                    "current_revision": revision,
+                    "current_content_hash": content_hash,
+                    "expected_revision": expected_revision,
+                    "expected_content_hash": expected_hash,
+                },
+            )
+        if expected_hash is not None and expected_hash != content_hash:
+            return None, _layout_conflict_response(
+                self, {
+                    "conflict": True,
+                    "reason": "content_hash",
+                    "current_revision": revision,
+                    "current_content_hash": content_hash,
+                    "expected_revision": expected_revision,
+                    "expected_content_hash": expected_hash,
+                },
+            )
+        selected, _ = _selected_live_layout_segments(video.get("segments", []), body)
+        collection = _layout_collection(
+            video_id, video.get("segments", []), selected, body, revision, content_hash,
+        )
+        return {
+            "preview": collection,
+            "layout": collection,
+            "layouts": collection["layouts"],
+            "current_revision": revision,
+            "base_subtitle_revision": revision,
+            "content_hash": content_hash,
+            "policy_version": collection["policy_version"],
+            "source": [item.get("source") for item in collection["layouts"]],
+            "translated": [item.get("translated") for item in collection["layouts"]],
+            "source_lines": [item.get("source_lines", []) for item in collection["layouts"]],
+            "translated_lines": [item.get("translated_lines", []) for item in collection["layouts"]],
+            "source_breaks": [item.get("source_breaks", []) for item in collection["layouts"]],
+            "translated_breaks": [item.get("translated_breaks", []) for item in collection["layouts"]],
+            "warnings": collection["warnings"],
+            "reasons": collection["reasons"],
+            "content_preserved": True,
+            "timing_preserved": True,
+        }, None
+
+    def _subtitle_layout_preview(self, video_id):
+        try:
+            body = self._body()
+            payload, error_response = self._subtitle_layout_snapshot(video_id, body)
+            if error_response is not None:
+                return error_response
+            return self._json(200, payload)
+        except (ValueError, TypeError, json.JSONDecodeError) as error:
+            return self._error(400, error)
+
+    def _subtitle_layout_apply(self, video_id):
+        body = self._body()
+        video = self._video(video_id, with_segments=True)
+        if not video:
+            return self._error(404, "找不到這部影片。")
+        owner = self._owner()
+        layout_id = body.get("layout_id")
+        layout_revision = body.get("layout_revision")
+        candidate = _layout_candidate_from_body(body)
+        if layout_id is None and layout_revision is None and isinstance(candidate, Mapping):
+            # A stored row can be sent back directly, but an arbitrary result
+            # still gets recomputed from the live rows below.
+            if candidate.get("id") and candidate.get("layout_json"):
+                layout_id = candidate.get("id")
+        if layout_id is not None or layout_revision is not None:
+            expected_revision, expected_hash = _layout_expected_values(body, candidate)
+            result = store.apply_subtitle_layout(
+                video_id, owner=owner, layout_id=layout_id, layout_revision=layout_revision,
+                base_subtitle_revision=expected_revision, content_hash=expected_hash,
+            )
+            if result is None:
+                return self._error(404, "找不到指定的字幕排版。")
+            if result.get("conflict"):
+                return _layout_conflict_response(self, result)
+            return self._json(200, _layout_response(result, source="saved", applied=True))
+
+        effective = _layout_effective_body(body, candidate)
+        expected_revision, expected_hash = _layout_expected_values(body, candidate)
+        revision = int(video.get("current_subtitle_revision") or 0)
+        content_hash = _subtitle_layout_hash(video_id, owner)
+        # Generate again at apply time.  Preview lines, source text, and timing
+        # are never trusted as persisted data; only controls and cue identities
+        # are accepted from the request.
+        selected, _ = _selected_live_layout_segments(
+            video.get("segments", []), effective, candidate,
+        )
+        collection = _layout_collection(
+            video_id, video.get("segments", []), selected, effective, revision, content_hash,
+        )
+        manual_breaks, locked_ranges = _layout_store_controls(effective)
+        result = store.apply_subtitle_layout(
+            video_id, collection, owner=owner,
+            base_subtitle_revision=expected_revision if expected_revision is not None else revision,
+            content_hash=expected_hash if expected_hash is not None else content_hash,
+            policy=collection["layout_policy"],
+            policy_version=collection["policy_version"],
+            manual_breaks=manual_breaks,
+            locked_ranges=locked_ranges,
+            warnings=collection["warnings"],
+            reasons=collection["reasons"],
+            layout_context={
+                "language_mode": effective.get("language_mode"),
+                "selected_segment_ids": collection["selected_segment_ids"],
+                "selected_ordinals": collection["selected_ordinals"],
+            },
+        )
+        if result is None:
+            return self._error(404, "找不到這部影片。")
+        if result.get("conflict"):
+            return _layout_conflict_response(self, result)
+        return self._json(200, _layout_response(result, source="live", applied=True))
+
+    def _subtitle_layout_restore(self, video_id):
+        body = self._body()
+        video = self._video(video_id)
+        if not video:
+            return self._error(404, "找不到這部影片。")
+        layout_id = body.get("layout_id")
+        layout_revision = body.get("layout_revision")
+        if layout_id is None and layout_revision is None:
+            raise ValueError("layout_id 或 layout_revision 至少需要一個。")
+        owner = self._owner()
+        expected_revision, expected_hash = _layout_expected_values(body)
+        result = store.restore_subtitle_layout(
+            video_id, owner=owner, layout_id=layout_id, layout_revision=layout_revision,
+            base_subtitle_revision=expected_revision, content_hash=expected_hash,
+        )
+        if result is None:
+            return self._error(404, "找不到指定的字幕排版。")
+        if result.get("conflict"):
+            return _layout_conflict_response(self, result, "字幕排版已過期，無法回復。")
+        return self._json(200, _layout_response(result, source="restore", restored=True))
+
     def _subtitle_batch(self, video_id, preview):
         video = self._video(video_id)
         if not video:
@@ -1437,6 +2011,12 @@ class VidoraHandler(BaseHTTPRequestHandler):
             problem = _embed_problem(video, params["subtitle_format"], params["language"])
             if problem:
                 return self._error(*problem)
+            try:
+                params.update(_resolve_job_layout_params(video, owner, option("layout")))
+            except _SubtitleLayoutSelectionError as error:
+                return self._error(400, error)
+            except _SubtitleLayoutStaleError as error:
+                return self._error(409, error)
             if not shutil.which("ffmpeg"):
                 return self._error(503, "輸出字幕影片需要安裝 FFmpeg。")
         if kind == "refetch":
@@ -1612,12 +2192,18 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 })
         return documents
 
-    def _download_bundle(self, video_id, kind="all"):
+    def _download_bundle(self, video_id, kind="all", layout_selection=""):
         video = self._video(video_id, with_segments=True)
         if not video:
             return self._error(404, "找不到這部影片。")
         if kind not in BUNDLE_KINDS:
             return self._error(400, "下載內容只支援 all、text 或 captions。")
+        try:
+            layout = _resolve_active_layout(video, self._owner(), layout_selection)
+        except _SubtitleLayoutSelectionError as error:
+            return self._error(400, error)
+        except _SubtitleLayoutStaleError as error:
+            return self._error(409, error)
         filename = _safe_filename(video["title"])
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -1627,15 +2213,22 @@ class VidoraHandler(BaseHTTPRequestHandler):
                         f"captions/transcript-{name}.vtt",
                         captions.export_captions(
                             video["segments"], "vtt", language, style=video.get("settings"),
+                            layout=layout,
                         ),
                     )
                 archive.writestr(
                     "captions/transcript.srt",
-                    captions.export_captions(video["segments"], "srt", "bilingual", style=video.get("settings")),
+                    captions.export_captions(
+                        video["segments"], "srt", "bilingual", style=video.get("settings"),
+                        layout=layout,
+                    ),
                 )
                 archive.writestr(
                     "captions/transcript.ass",
-                    captions.export_captions(video["segments"], "ass", "bilingual", style=video.get("settings")),
+                    captions.export_captions(
+                        video["segments"], "ass", "bilingual", style=video.get("settings"),
+                        layout=layout,
+                    ),
                 )
                 archive.writestr("captions/transcript.json", json.dumps(video["segments"], ensure_ascii=False, indent=2))
             if kind in {"all", "text"}:
@@ -1718,6 +2311,14 @@ class VidoraHandler(BaseHTTPRequestHandler):
         problem = _embed_problem(video, subtitle_format, subtitle_language)
         if problem:
             return self._error(*problem)
+        try:
+            layout = _resolve_active_layout(
+                video, self._owner(), query.get("layout", [""])[0],
+            )
+        except _SubtitleLayoutSelectionError as error:
+            return self._error(400, error)
+        except _SubtitleLayoutStaleError as error:
+            return self._error(409, error)
         if not shutil.which("ffmpeg"):
             return self._error(503, "寫入字幕需要安裝 FFmpeg。")
         label = EMBED_LANGUAGE_LABELS[subtitle_language]
@@ -1726,6 +2327,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
             try:
                 output = _render_embedded_copy(
                     video, temp_dir, extension, subtitle_format, subtitle_language,
+                    layout=layout,
                 )
             except RuntimeError as error:
                 return self._error(422, error)

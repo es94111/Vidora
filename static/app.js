@@ -14,6 +14,10 @@ const state = {
   promptHistory: [], promptIndex: -1, promptDraft: "",
   readingDocuments: [], activeReadingKind: "", activeReadingBody: "", editingSegmentId: null, uploadTargetId: null,
   captionOutputMode: "embed",
+  activeSubtitleLayout: null, subtitleLayoutHistory: [], subtitleLayoutDraft: null,
+  subtitleLayoutPreview: null, subtitleLayoutContentHash: "", subtitleLayoutBaseRevision: null,
+  subtitleLayoutActiveRevision: null, subtitleLayoutRequestToken: 0,
+  subtitleLayoutSelectedCue: null, subtitleLayoutDialogVideoId: null,
 };
 
 const AI_KEY_HINT = "請先設定 AI 服務金鑰（VIDORA_CHAT_API_KEY 或 OPENAI_API_KEY）";
@@ -22,8 +26,17 @@ const TRANSCRIPTION_KEY_HINT = "請先設定轉錄服務金鑰（VIDORA_TRANSCRI
 async function request(path, options = {}) {
   const response = await fetch(path, options);
   const type = response.headers.get("content-type") || "";
-  const payload = type.includes("application/json") ? await response.json() : {};
-  if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+  let payload = {};
+  if (type.includes("application/json")) {
+    try { payload = await response.json(); } catch (_) { payload = {}; }
+  }
+  if (!response.ok) {
+    const error = new Error(payload.error || payload.message || `Request failed (${response.status})`);
+    error.status = response.status;
+    error.payload = payload;
+    error.response = response;
+    throw error;
+  }
   return payload;
 }
 
@@ -167,6 +180,176 @@ function renderVideoMeta() {
 
 function activeSegments() {
   return state.video?.segments || [];
+}
+
+function clearSubtitleLayoutPreview() {
+  state.subtitleLayoutDraft = null;
+  state.subtitleLayoutPreview = null;
+  const preview = $("#subtitleLayoutPreview");
+  const summary = $("#subtitleLayoutSummary");
+  if (preview) preview.replaceChildren();
+  if (summary) {
+    summary.hidden = true;
+    summary.textContent = "";
+  }
+}
+
+function clearSubtitleLayoutState() {
+  state.activeSubtitleLayout = null;
+  state.subtitleLayoutHistory = [];
+  state.subtitleLayoutContentHash = "";
+  state.subtitleLayoutBaseRevision = null;
+  state.subtitleLayoutActiveRevision = null;
+  state.subtitleLayoutSelectedCue = null;
+  clearSubtitleLayoutPreview();
+}
+
+function subtitleLayoutItems(value) {
+  if (!value || typeof value !== "object") return [];
+  const candidates = [
+    value.layouts,
+    value.layout_results,
+    value.results,
+    value.cues,
+    value.segments,
+    value.items,
+    value.layout_json?.layouts,
+    value.layout_json?.layout_results,
+    value.layout?.layouts,
+    value.layout?.layout_results,
+  ];
+  for (const candidate of candidates) {
+    if (Array.isArray(candidate)) return candidate;
+  }
+  if (value.cue_id != null || value.id != null || value.ordinal != null) return [value];
+  return [];
+}
+
+function normaliseSubtitleLayoutPayload(payload) {
+  const source = payload && typeof payload === "object" ? payload : {};
+  const nested = source.preview && typeof source.preview === "object" ? source.preview : null;
+  const active = source.active || source.layout?.active || nested?.active || null;
+  const layouts = Array.isArray(source.layouts) ? source.layouts
+    : Array.isArray(nested?.layouts) ? nested.layouts
+      : subtitleLayoutItems(source);
+  return {
+    currentRevision: source.current_revision ?? nested?.current_revision ?? source.base_subtitle_revision ?? null,
+    contentHash: source.content_hash || nested?.content_hash || "",
+    active,
+    layouts,
+    warnings: source.warnings || nested?.warnings || [],
+    reasons: source.reasons || nested?.reasons || [],
+    preview: source.preview || (Array.isArray(layouts) ? { ...source, layouts } : null),
+  };
+}
+
+function subtitleLayoutCueFor(segment, index, layout = state.activeSubtitleLayout) {
+  const items = subtitleLayoutItems(layout);
+  if (!items.length) return null;
+  const id = segment?.id ?? segment?.cue_id;
+  const ordinal = segment?.ordinal;
+  let match = items.find((item) => item && id != null
+    && String(item.id ?? item.cue_id ?? "") === String(id));
+  if (!match && ordinal != null) {
+    match = items.find((item) => item && item.ordinal != null
+      && String(item.ordinal) === String(ordinal));
+  }
+  if (!match && items[index]) match = items[index];
+  return match || null;
+}
+
+function explicitSubtitleLines(cue, language) {
+  if (!cue || typeof cue !== "object") return [];
+  const direct = language === "source" ? cue.source_lines : cue.translated_lines;
+  const nested = cue[language]?.lines;
+  const lines = Array.isArray(direct) ? direct : nested;
+  return Array.isArray(lines) ? lines.map((line) => String(line ?? "")) : [];
+}
+
+function currentSubtitleLayoutRevision() {
+  return state.video?.current_subtitle_revision ?? state.subtitleLayoutBaseRevision ?? 0;
+}
+
+function subtitleLayoutBaseBody() {
+  const body = {
+    base_subtitle_revision: currentSubtitleLayoutRevision(),
+  };
+  if (state.subtitleLayoutContentHash) body.content_hash = state.subtitleLayoutContentHash;
+  return body;
+}
+
+function subtitleLayoutIsCurrent(layout) {
+  if (!layout) return false;
+  const revision = Number(layout.base_subtitle_revision);
+  if (Number.isFinite(revision) && state.subtitleLayoutBaseRevision != null
+      && revision !== Number(state.subtitleLayoutBaseRevision)) return false;
+  if (layout.content_hash && state.subtitleLayoutContentHash
+      && layout.content_hash !== state.subtitleLayoutContentHash) return false;
+  return true;
+}
+
+function renderSubtitleLayoutPreview(payload) {
+  const preview = $("#subtitleLayoutPreview");
+  const summary = $("#subtitleLayoutSummary");
+  if (!preview || !summary) return;
+  preview.replaceChildren();
+  const normalised = normaliseSubtitleLayoutPayload(payload);
+  const rows = subtitleLayoutItems(normalised.preview || payload);
+  const warnings = [...normalised.warnings, ...normalised.reasons];
+  summary.hidden = false;
+  summary.textContent = `${rows.length} 個字幕片段 · ${warnings.length ? `有 ${warnings.length} 個閱讀提示，仍保留完整內容` : "未發現排版警告"}`;
+  rows.forEach((cue, index) => {
+    const item = document.createElement("div");
+    item.className = "subtitle-layout-preview-item";
+    item.setAttribute("role", "listitem");
+    const title = document.createElement("strong");
+    title.textContent = `字幕 ${cue.ordinal ?? index + 1}`;
+    item.append(title);
+    [["原文", explicitSubtitleLines(cue, "source")], ["繁中", explicitSubtitleLines(cue, "translated")]].forEach(([label, lines]) => {
+      if (!lines.length) return;
+      const text = document.createElement("pre");
+      text.textContent = `${label}：${lines.join("\n")}`;
+      item.append(text);
+    });
+    preview.append(item);
+  });
+}
+async function loadSubtitleLayouts(videoId, token = state.subtitleLayoutRequestToken) {
+  const base = `/api/videos/${videoId}/subtitle-layouts`;
+  try {
+    const [collectionPayload, activePayload] = await Promise.all([
+      request(base),
+      request(`${base}/active`),
+    ]);
+    if (token !== state.subtitleLayoutRequestToken || state.video?.id !== videoId) return;
+    const collection = normaliseSubtitleLayoutPayload(collectionPayload);
+    const activeResult = normaliseSubtitleLayoutPayload(activePayload);
+    state.subtitleLayoutBaseRevision = collection.currentRevision ?? activeResult.currentRevision
+      ?? state.video?.current_subtitle_revision ?? 0;
+    state.subtitleLayoutContentHash = collection.contentHash || activeResult.contentHash || "";
+    state.subtitleLayoutHistory = collection.layouts || [];
+    const candidate = activeResult.active || collection.active;
+    state.activeSubtitleLayout = subtitleLayoutIsCurrent(candidate) ? candidate : null;
+    state.subtitleLayoutActiveRevision = state.activeSubtitleLayout?.layout_revision ?? null;
+    renderCurrentCaption();
+  } catch (error) {
+    if (token !== state.subtitleLayoutRequestToken || state.video?.id !== videoId) return;
+    // Layout support is additive; a legacy server must not make the player unusable.
+    state.activeSubtitleLayout = null;
+    state.subtitleLayoutHistory = [];
+    state.subtitleLayoutContentHash = "";
+    state.subtitleLayoutBaseRevision = state.video?.current_subtitle_revision ?? 0;
+    state.subtitleLayoutActiveRevision = null;
+    renderCurrentCaption();
+    if (error.status !== 404) notify(`字幕排版載入失敗：${error.message}`);
+  }
+}
+
+async function refreshSubtitleLayoutsAfterMutation(videoId) {
+  if (!state.video || state.video.id !== videoId) return;
+  state.subtitleLayoutRequestToken += 1;
+  clearSubtitleLayoutState();
+  await loadSubtitleLayouts(videoId, state.subtitleLayoutRequestToken);
 }
 
 async function refreshVideos(preferredId = state.video?.id, options = {}) {
@@ -534,6 +717,7 @@ async function openVideo(videoId) {
   seekAcceleration.count = 0;
   const payload = await request(`/api/videos/${videoId}`);
   state.video = payload.video;
+  await loadSubtitleLayouts(videoId);
   document.body.classList.remove("library-open");
   $("#mobileLibraryButton").setAttribute("aria-expanded", "false");
   $("#studyView").classList.add("assistant-collapsed");
@@ -626,12 +810,109 @@ async function openVideo(videoId) {
   } catch (_) { /* Video viewing remains available if job status cannot be loaded. */ }
 }
 
-/** Refresh only what R promises: subtitles, style and the video's own metadata.
- *
- * G11: this must not go through ``openVideo``, which collapses the AI panel,
- * reloads the conversation and clears the unsent draft. Playback continues, the
- * search text and the current cue editor stay where they were.
- */
+function subtitleLayoutFormPayload() {
+  const value = (id, fallback) => {
+    const input = $(id);
+    return input?.value === "" ? fallback : input?.value;
+  };
+  const maxWidth = Number(value("#subtitleLayoutMaxWidth", 640));
+  const maxLines = Number(value("#subtitleLayoutMaxLines", 2));
+  const maxTotalLines = Number(value("#subtitleLayoutMaxTotalLines", 4));
+  return {
+    policy: {
+      max_width: Number.isFinite(maxWidth) ? maxWidth : 640,
+      max_lines: Number.isFinite(maxLines) ? maxLines : 2,
+      max_total_lines: Number.isFinite(maxTotalLines) ? maxTotalLines : 4,
+      keep_manual_breaks: Boolean($("#subtitleLayoutKeepManual")?.checked),
+      protect_format_tags: Boolean($("#subtitleLayoutProtectTags")?.checked),
+    },
+    language_mode: $("#subtitleLayoutMode")?.value || "bilingual",
+    ...subtitleLayoutBaseBody(),
+  };
+}
+
+async function previewSubtitleLayout() {
+  if (!state.video) return;
+  const status = $("#subtitleLayoutStatus");
+  try {
+    if (status) status.textContent = "正在計算符合閱讀習慣的換行…";
+    const payload = await request(`/api/videos/${state.video.id}/subtitle-layouts/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(subtitleLayoutFormPayload()),
+    });
+    const normalised = normaliseSubtitleLayoutPayload(payload);
+    state.subtitleLayoutPreview = payload;
+    state.subtitleLayoutDraft = subtitleLayoutFormPayload();
+    state.subtitleLayoutContentHash = normalised.contentHash || state.subtitleLayoutContentHash;
+    state.subtitleLayoutBaseRevision = normalised.currentRevision ?? state.subtitleLayoutBaseRevision;
+    renderSubtitleLayoutPreview(payload);
+    if (status) status.textContent = "預覽完成；確認後按「套用排版」。";
+  } catch (error) {
+    if (status) status.textContent = error.message;
+    notify(error.message);
+  }
+}
+
+async function applySubtitleLayout(event) {
+  event?.preventDefault();
+  if (!state.video) return;
+  if (!state.subtitleLayoutPreview) return notify("請先預覽字幕排版。");
+  const status = $("#subtitleLayoutStatus");
+  try {
+    if (status) status.textContent = "正在套用排版…";
+    const preview = state.subtitleLayoutPreview;
+    const previewMeta = normaliseSubtitleLayoutPayload(preview);
+    const body = { ...subtitleLayoutFormPayload(), layout: preview };
+    if (previewMeta.currentRevision != null) body.base_subtitle_revision = previewMeta.currentRevision;
+    if (previewMeta.contentHash) body.content_hash = previewMeta.contentHash;
+    const payload = await request(`/api/videos/${state.video.id}/subtitle-layouts/apply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    await refreshSubtitleLayoutsAfterMutation(state.video.id);
+    renderSubtitleLayoutPreview(payload);
+    if (status) status.textContent = "已套用；字幕文字與時間軸未變更。";
+    notify("智慧換行已套用");
+  } catch (error) {
+    if (status) status.textContent = error.message;
+    notify(error.message);
+  }
+}
+
+async function restoreSubtitleLayout(layout = state.activeSubtitleLayout) {
+  if (!state.video || !layout) return notify("目前沒有可回復的字幕排版");
+  const status = $("#subtitleLayoutStatus");
+  try {
+    if (status) status.textContent = "正在回復字幕排版…";
+    const body = {
+      ...subtitleLayoutBaseBody(),
+      layout_id: layout.id,
+      layout_revision: layout.layout_revision,
+    };
+    const payload = await request(`/api/videos/${state.video.id}/subtitle-layouts/restore`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    await refreshSubtitleLayoutsAfterMutation(state.video.id);
+    renderSubtitleLayoutPreview(payload);
+    if (status) status.textContent = "已建立回復排版的新版本。";
+    notify("已回復上一個字幕排版版本");
+  } catch (error) {
+    if (status) status.textContent = error.message;
+    notify(error.message);
+  }
+}
+
+function openSubtitleLayoutDialog() {
+  if (!state.video) return notify("請先選擇影片");
+  state.subtitleLayoutDialogVideoId = state.video.id;
+  clearSubtitleLayoutPreview();
+  $("#subtitleLayoutStatus").textContent = "先按預覽，系統不會修改字幕原文或時間。";
+  openDialogById("#subtitleLayoutDialog", $("#subtitleLayoutButton"));
+}
 async function reloadSubtitles() {
   if (!state.video) return;
   const videoId = state.video.id;
@@ -1186,22 +1467,68 @@ function hexToRgba(hex, alpha) {
   return `rgba(${(number >> 16) & 255},${(number >> 8) & 255},${number & 255},${alpha})`;
 }
 
+function _subtitleLayoutRows() {
+  const layout = state.activeSubtitleLayout;
+  if (!layout) return [];
+  const rows = layout.layouts || layout.layout?.layouts || layout.layout_json?.layouts || [];
+  return Array.isArray(rows) ? rows : [];
+}
+
+function _subtitleLayoutRowForSegment(segment, index) {
+  const rows = _subtitleLayoutRows();
+  return rows.find((row) => row && row.id != null && String(row.id) === String(segment.id))
+    || rows.find((row) => row && row.cue_id != null && String(row.cue_id) === String(segment.id))
+    || rows.find((row) => row && row.ordinal != null && String(row.ordinal) === String(segment.ordinal))
+    || (rows.length === activeSegments().length ? rows[index] : null);
+}
+
+function _subtitleLayoutLines(row, language, fallback) {
+  if (!row) return fallback ? [fallback] : [];
+  const detail = row[language] || {};
+  const lines = detail.raw_lines || detail.lines || row[`${language}_raw_lines`] || row[`${language}_lines`];
+  return Array.isArray(lines) ? lines.map((line) => String(line)) : (fallback ? [fallback] : []);
+}
+
+function _renderCaptionLines(element, lines, approved) {
+  element.replaceChildren();
+  element.classList.toggle("approved-layout-lines", approved);
+  if (!approved) {
+    element.textContent = lines.join("\n");
+    return;
+  }
+  lines.forEach((line) => {
+    const node = document.createElement("span");
+    node.className = "caption-line";
+    node.textContent = line;
+    element.append(node);
+  });
+}
+
 function renderCurrentCaption() {
   const player = $("#videoPlayer");
   if (player.hidden || !state.video) return;
   const milliseconds = player.currentTime * 1000;
-  const segment = activeSegments().find((item) => milliseconds >= item.start_ms && milliseconds <= item.end_ms);
+  const segments = activeSegments();
+  const segmentIndex = segments.findIndex((item) => milliseconds >= item.start_ms && milliseconds <= item.end_ms);
+  const segment = segmentIndex < 0 ? null : segments[segmentIndex];
   const overlay = $("#captionOverlay");
   const mode = state.video.settings?.caption_mode || "bilingual";
   if (mode === "none" || !segment || (!segment.source_text && !segment.translated_text)) {
     overlay.hidden = true;
     return;
   }
-  const source = $("#captionSource");
-  source.textContent = mode === "translated" ? (segment.translated_text || segment.source_text) : segment.source_text;
-  source.hidden = !source.textContent;
-  $("#captionTranslation").textContent = segment.translated_text;
-  $("#captionTranslation").hidden = mode !== "bilingual" || !segment.translated_text || !segment.source_text;
+  const row = _subtitleLayoutRowForSegment(segment, segmentIndex);
+  const approved = Boolean(row);
+  const sourceText = mode === "translated" ? (segment.translated_text || segment.source_text) : segment.source_text;
+  const sourceLines = mode === "translated"
+    ? _subtitleLayoutLines(row, "translated", sourceText)
+    : _subtitleLayoutLines(row, "source", sourceText);
+  _renderCaptionLines($("#captionSource"), sourceLines, approved);
+  $("#captionSource").hidden = !sourceLines.join("");
+  const translation = $("#captionTranslation");
+  const translationLines = _subtitleLayoutLines(row, "translated", segment.translated_text);
+  _renderCaptionLines(translation, translationLines, approved);
+  translation.hidden = mode !== "bilingual" || !translationLines.join("") || !segment.source_text;
   overlay.hidden = false;
 }
 
@@ -3398,6 +3725,11 @@ function wireEvents() {
   });
   $("#batchEditButton").addEventListener("click", () => openBatchEdit());
   $("#subtitleRevisionButton").addEventListener("click", () => openRevisions());
+  $("#subtitleLayoutButton").addEventListener("click", openSubtitleLayoutDialog);
+  $("#closeSubtitleLayoutButton").addEventListener("click", () => closeDialogById("#subtitleLayoutDialog"));
+  $("#previewSubtitleLayoutButton").addEventListener("click", previewSubtitleLayout);
+  $("#restoreSubtitleLayoutButton").addEventListener("click", restoreSubtitleLayout);
+  $("#subtitleLayoutForm").addEventListener("submit", applySubtitleLayout);
   $("#closeBatchEditButton").addEventListener("click", () => closeDialogById("#batchEditDialog"));
   $("#closeRevisionButton").addEventListener("click", () => closeDialogById("#revisionDialog"));
   $("#previewBatchEditButton").addEventListener("click", () => previewBatchEdit());

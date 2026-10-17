@@ -74,6 +74,9 @@ python3 -m unittest discover -s tests -t .
 | `tests/test_sessions.py` | Session revocation, log-out scopes, media cleanup and private headers |
 | `tests/test_exports.py` | Media assets, export jobs, rendering and owner-scoped downloads |
 | `tests/test_review_fixes.py` | Reading-product consistency, cue revisions, generation scoping, download headers |
+| `tests/test_subtitle_layout.py` | Unicode-safe, language-aware subtitle line breaking and reading warnings |
+| `tests/test_subtitle_layout_api.py` | Subtitle layout preview, apply, restore and conflict contracts |
+| `tests/test_subtitle_layout_store.py` | Layout revisions, deduplication, active history and owner isolation |
 
 ## Run with Docker
 
