@@ -60,12 +60,15 @@ class SubtitleArchiveTests(VersionTestCase):
         )
         self.assertEqual(self.revision(), 2)
 
-    def test_replacing_segments_archives_reading_assets(self):
+    def test_replacing_segments_keeps_and_flags_reading_assets(self):
         store.replace_segments(self.video_id, segments("one"))
         store.save_reading_assets(self.video_id, {"summary": "old summary"})
         store.replace_segments(self.video_id, segments("two"))
 
-        self.assertEqual(store.get_reading_assets(self.video_id), {})
+        kept = store.get_reading_assets(self.video_id)["summary"]
+        self.assertEqual(kept["body"], "old summary", "the reader keeps the last version")
+        self.assertTrue(kept["needs_update"], "and is told it came from older subtitles")
+        self.assertTrue(store.reading_status(self.video_id)["needs_update"])
         archived = store.list_reading_asset_versions(self.video_id)
         self.assertEqual(len(archived), 1)
         self.assertEqual(archived[0]["kind"], "summary")
@@ -95,12 +98,14 @@ class SubtitleArchiveTests(VersionTestCase):
         self.assertEqual(archived["segments"][0]["translated_text"], "第一版")
         self.assertEqual(store.list_segments(self.video_id)[0]["translated_text"], "第二版")
 
-    def test_translation_clears_stale_reading_assets(self):
+    def test_translation_keeps_stale_reading_assets_with_a_flag(self):
         saved = store.replace_segments(self.video_id, segments("one"))
         store.save_reading_assets(self.video_id, {"summary": "stale"})
         store.update_translations(self.video_id, [(saved[0]["id"], "一")])
 
-        self.assertEqual(store.get_reading_assets(self.video_id), {})
+        kept = store.get_reading_assets(self.video_id)["summary"]
+        self.assertEqual(kept["body"], "stale")
+        self.assertTrue(kept["needs_update"])
         self.assertEqual(len(store.list_reading_asset_versions(self.video_id)), 1)
 
     def test_missing_video_is_ignored(self):
@@ -142,11 +147,13 @@ class SegmentEditTests(VersionTestCase):
         newest = store.get_transcript_version(self.video_id, versions[0]["id"])
         self.assertEqual(newest["segments"][0]["source_text"], "uno")
 
-    def test_edit_clears_reading_assets_but_keeps_a_copy(self):
+    def test_edit_keeps_a_readable_copy_and_flags_it(self):
         store.save_reading_assets(self.video_id, {"summary": "s"})
         store.update_segment(self.video_id, self.saved[0]["id"], {"source_text": "uno"})
 
-        self.assertEqual(store.get_reading_assets(self.video_id), {})
+        kept = store.get_reading_assets(self.video_id)["summary"]
+        self.assertEqual(kept["body"], "s", "the same edit keeps the products in both editors")
+        self.assertTrue(kept["needs_update"])
         self.assertEqual(len(store.list_reading_asset_versions(self.video_id)), 1)
 
     def test_unknown_segment_changes_nothing(self):
@@ -227,7 +234,7 @@ class SourceSwitchTests(VersionTestCase):
         self.assertEqual(video["last_played_ms"], 0)
         self.assertEqual(self.source_version(), 2)
         self.assertEqual(store.list_segments(self.video_id), [])
-        self.assertEqual(store.get_reading_assets(self.video_id), {})
+        self.assertTrue(store.get_reading_assets(self.video_id)["summary"]["needs_update"])
 
         versions = self.versions()
         self.assertEqual(len(versions), 1)

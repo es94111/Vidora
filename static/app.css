@@ -604,3 +604,8 @@ button.tag-chip.active,.tag-chip.active{border-color:#7ba484;background:#e2efe4;
   .stop-generation-button{border-color:#754743;background:#321d1d;color:#ffd4d0}
   .stop-generation-button:hover{background:#3d2320}
 }
+.reading-versions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 8px;padding:6px 8px;border:1px solid #dfe5de;border-radius:7px;background:#f8faf8;color:#4c584f;font-size:11px}
+.reading-versions[hidden]{display:none}
+@media(prefers-color-scheme:dark){
+  .reading-versions{border-color:#334245;background:#111a1c;color:#b5c3c4}
+}

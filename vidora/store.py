@@ -547,7 +547,9 @@ def replace_media(video_id, filename, media_key, media_type):
             _archive_subtitles(db, video_id, "source-switch")
             _archive_reading_assets(db, video_id)
             db.execute("DELETE FROM transcript_segments WHERE video_id = ?", (video_id,))
-            db.execute("DELETE FROM reading_assets WHERE video_id = ?", (video_id,))
+            # The live subtitles are gone, so the revision moves on and any reading
+            # product generated from them is flagged as needing a refresh.
+            _bump_subtitle_revision(db, video_id)
             db.execute(
                 "UPDATE media_assets SET retired_at = ? WHERE video_id = ? AND retired_at IS NULL",
                 (_now(), video_id),
@@ -637,7 +639,6 @@ def replace_segments(video_id, segments, owner=None):
         _archive_subtitles(db, video_id, "replace")
         _archive_reading_assets(db, video_id)
         db.execute("DELETE FROM transcript_segments WHERE video_id = ?", (video_id,))
-        db.execute("DELETE FROM reading_assets WHERE video_id = ?", (video_id,))
         db.executemany(
             "INSERT INTO transcript_segments(video_id, ordinal, start_ms, end_ms, source_text, translated_text) "
             "VALUES (?, ?, ?, ?, ?, ?)",
@@ -861,11 +862,14 @@ def start_chat_generation(generation_id, video_id, question, owner=None, context
         if context_row is None or (owner is not None and context_row["owner"] != owner):
             return None
         db.execute(
-            # A stopped generation stays stopped: reusing its id cannot revive it.
+            # A stopped generation stays stopped, and a foreign identifier is never
+            # taken over: the update only applies to this owner's video.
             "INSERT INTO chat_generations(id, video_id, owner, question, status, context_json, "
             "created_at, updated_at) VALUES (?, ?, ?, ?, 'running', ?, ?, ?) "
             "ON CONFLICT(id) DO UPDATE SET status = 'running', error = '', updated_at = excluded.updated_at "
-            "WHERE chat_generations.status != 'cancelled'",
+            "WHERE chat_generations.status != 'cancelled' "
+            "AND chat_generations.owner = excluded.owner "
+            "AND chat_generations.video_id = excluded.video_id",
             (generation_id, video_id, context_row["owner"], text,
              json.dumps(context or {}, ensure_ascii=False), now, now),
         )
@@ -874,14 +878,24 @@ def start_chat_generation(generation_id, video_id, question, owner=None, context
             "(SELECT id FROM chat_generations WHERE video_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)",
             (video_id, video_id, MAX_CHAT_GENERATIONS),
         )
-    return get_chat_generation(generation_id)
+    # A conflicting identifier that belongs to someone else leaves the row alone,
+    # so this call must confirm the row it reads back is the one it asked for.
+    return get_chat_generation(generation_id, owner=context_row["owner"], video_id=video_id)
 
 
-def get_chat_generation(generation_id, owner=None):
-    scope, scope_args = _scoped("owner", owner)
+def get_chat_generation(generation_id, owner=None, video_id=None):
+    clauses = []
+    args = [generation_id]
+    if owner is not None:
+        clauses.append("owner = ?")
+        args.append(owner)
+    if video_id is not None:
+        clauses.append("video_id = ?")
+        args.append(video_id)
+    where = f" AND {' AND '.join(clauses)}" if clauses else ""
     with connect() as db:
         row = db.execute(
-            f"SELECT * FROM chat_generations WHERE id = ?{scope}", (generation_id, *scope_args)
+            f"SELECT * FROM chat_generations WHERE id = ?{where}", args
         ).fetchone()
     return _decode_generation(row) if row else None
 
@@ -898,15 +912,19 @@ def list_chat_generations(video_id, owner=None, limit=20):
     return [_decode_generation(row) for row in reversed(rows)]
 
 
-def finish_chat_generation(generation_id, status, error="", answer_message_id=None):
+def finish_chat_generation(generation_id, status, error="", answer_message_id=None, video_id=None):
     if status not in CHAT_GENERATION_STATUSES or status == "running":
         raise ValueError("生成狀態不正確。")
     now = _now()
+    guard = " AND video_id = ?" if video_id is not None else ""
+    args = [status, str(error or "")[:1000], answer_message_id, now, now, generation_id]
+    if video_id is not None:
+        args.append(video_id)
     with connect() as db:
         cursor = db.execute(
             "UPDATE chat_generations SET status = ?, error = ?, answer_message_id = ?, "
-            "updated_at = ?, finished_at = ? WHERE id = ? AND status = 'running'",
-            (status, str(error or "")[:1000], answer_message_id, now, now, generation_id),
+            f"updated_at = ?, finished_at = ? WHERE id = ? AND status = 'running'{guard}",
+            args,
         )
         if cursor.rowcount == 0:
             row = db.execute(
@@ -938,11 +956,13 @@ def cancel_chat_generation(generation_id, owner=None):
     return _decode_generation(row)
 
 
-def chat_generation_cancelled(generation_id):
+def chat_generation_cancelled(generation_id, video_id=None):
     """True once someone stopped this generation, so nothing may be written back."""
+    guard = " AND video_id = ?" if video_id is not None else ""
+    args = [generation_id, video_id] if video_id is not None else [generation_id]
     with connect() as db:
         row = db.execute(
-            "SELECT status FROM chat_generations WHERE id = ?", (generation_id,)
+            f"SELECT status FROM chat_generations WHERE id = ?{guard}", args
         ).fetchone()
     return bool(row and row["status"] == "cancelled")
 
@@ -983,7 +1003,6 @@ def update_translations(video_id, translations, owner=None):
         if translated is not None:
             _archive_subtitles(db, video_id, "retranslate")
         _archive_reading_assets(db, video_id)
-        db.execute("DELETE FROM reading_assets WHERE video_id = ?", (video_id,))
         db.executemany(
             "UPDATE transcript_segments SET translated_text = ? WHERE id = ? AND video_id = ?",
             [(str(text)[:10000], segment_id, video_id) for segment_id, text in translations],
@@ -1014,7 +1033,6 @@ def update_segment(video_id, segment_id, values, owner=None):
         translated = str(updates.get("translated_text", ""))[:10000] if "translated_text" in updates else None
         _archive_subtitles(db, video_id, "edit", coalesce_seconds=SEGMENT_EDIT_COALESCE_SECONDS)
         _archive_reading_assets(db, video_id)
-        db.execute("DELETE FROM reading_assets WHERE video_id = ?", (video_id,))
         _bump_subtitle_revision(db, video_id)
         db.execute(
             "UPDATE transcript_segments SET start_ms = ?, end_ms = ?, "

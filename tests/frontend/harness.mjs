@@ -176,6 +176,13 @@ function jsonPayloadFor(url, method = "GET") {
       ],
     };
   }
+  if (path.endsWith("/reading-versions")) {
+    return {
+      revision: 3, needs_update: true, stale_kinds: ["intro_zh"],
+      versions: [{ kind: "intro_zh", version: 1, body: "舊的簡介", status: "superseded",
+                   created_at: new Date().toISOString() }],
+    };
+  }
   if (path.endsWith("/reading")) {
     return {
       revision: 3, needs_update: true, stale_kinds: ["intro_zh"],
@@ -562,6 +569,16 @@ assert.equal(
   evaluate("state.chatHistory.length"), historyBeforeLateAnswer,
   "a stopped answer must not enter the conversation",
 );
+
+// --- kept reading copies are reachable -------------------------------------
+await context.openReading();
+await flush(4);
+assert.equal(evaluate("state.readingVersions.length"), 1, "kept copies must be listed");
+assert.equal(byId("readingVersions").hidden, false, "the kept-copy row must show");
+assert.equal(byId("readingVersionList").children.length, 1, "each kept copy becomes a chip");
+byId("readingVersionList").children[0].dispatch("click");
+await flush(2);
+assert.equal(byId("readingContent").textContent, "舊的簡介", "a kept copy must be readable");
 
 // --- asking back through the conversation ----------------------------------
 evaluate("state.chatHistory = [{ role: 'user', content: '第一個問題', sources: [], web_sources: [] }," +

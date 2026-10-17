@@ -6,7 +6,7 @@ const state = {
   currentJob: null, jobPolling: false, refreshedJobIds: new Set(),
   jobs: [], jobCenterTimer: null, jobBadgeTimer: null, folderDialogId: null,
   lexicon: { entries: [], revision: 0, limit: 0, max_source_length: 0},
-  readingStatus: { revision: 0, needs_update: false, stale_kinds: []},
+  readingStatus: { revision: 0, needs_update: false, stale_kinds: []}, readingVersions: [],
   languages: [], languageMaxCandidates: 4, subtitleRevisions: [],
   chatHistory: [], chatToken: 0, activeGenerationId: null,
   promptHistory: [], promptIndex: -1, promptDraft: "",
@@ -831,6 +831,9 @@ function renderTranscript() {
           if (position >= 0) state.video.segments[position] = result.segment;
           state.editingSegmentId = null;
           renderTranscript();
+          if (typeof result.revision === "number") {
+            state.video = { ...state.video, current_subtitle_revision: result.revision };
+          }
           notify("字幕校正已儲存");
         } catch (error) { notify(error.message); save.disabled = false; }
       });
@@ -1192,20 +1195,52 @@ const READING_KINDS = [
 
 async function openReading() {
   if (!state.video) return;
+  const videoId = state.video.id;
   $("#readingTitle").textContent = `${state.video.title}｜摘要與逐字稿`;
   $("#readingSubtitle").textContent = "九種閱讀內容，可複製或下載成套資料。";
   $("#readingContent").textContent = "載入中…";
   $("#readingDialog").showModal();
   try {
-    const result = await request(`/api/videos/${state.video.id}/reading`);
+    const result = await request(`/api/videos/${videoId}/reading`);
     state.readingDocuments = result.documents || [];
     state.readingStatus = {
       revision: result.revision ?? 0,
       needs_update: Boolean(result.needs_update),
       stale_kinds: result.stale_kinds || [],
     };
+    state.readingVersions = [];
+    request(`/api/videos/${videoId}/reading-versions`)
+      .then((versions) => {
+        if (state.video?.id !== videoId) return;
+        state.readingVersions = versions.versions || [];
+        renderReadingVersions();
+      })
+      .catch(() => { /* the kept copies are optional */ });
     renderReading();
   } catch (error) { $("#readingContent").textContent = error.message; }
+}
+
+function renderReadingVersions() {
+  const box = $("#readingVersions");
+  const list = $("#readingVersionList");
+  if (!box || !list) return;
+  const versions = state.readingVersions || [];
+  box.hidden = !versions.length;
+  list.replaceChildren();
+  versions.slice(0, 12).forEach((version) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "tag-chip";
+    chip.textContent = `${version.kind} r${version.version}（${formatRelativeDate(version.created_at)}）`;
+    chip.title = "載入這個保留版本，只供對照";
+    chip.addEventListener("click", () => {
+      const documentItem = state.readingDocuments.find((item) => item.kind === version.kind);
+      state.activeReadingKind = version.kind;
+      renderReading(version.body);
+      notify(documentItem ? `已載入 r${version.version} 的舊版本內容` : "已載入舊版本內容");
+    });
+    list.append(chip);
+  });
 }
 
 function renderReadingStatus() {
@@ -1223,7 +1258,7 @@ function renderReadingStatus() {
   note.textContent = `目前字幕修訂 r${status.revision}，以下內容是在較舊字幕上產生的，建議重新生成：${names.join("、")}`;
 }
 
-function renderReading() {
+function renderReading(overrideBody = null) {
   const nav = $("#readingTabs");
   nav.replaceChildren();
   const documents = new Map(state.readingDocuments.map((item) => [item.kind, item]));
@@ -1244,11 +1279,14 @@ function renderReading() {
     nav.append(tab);
   });
   const active = documents.get(state.activeReadingKind);
-  $("#readingContent").textContent = active?.body || "目前沒有可顯示的內容。請先匯入字幕，或使用「生成摘要」。";
+  $("#readingContent").textContent = overrideBody
+    || active?.body
+    || "目前沒有可顯示的內容。請先匯入字幕，或使用「生成摘要」。";
   $("#copyReadingButton").disabled = !active?.available;
   $("#readingGenerateButton").disabled = !activeSegments().length || !state.config.ai_available;
   $("#readingGenerateButton").title = state.config.ai_available ? "依字幕生成六種簡介與摘要" : "請先設定 OPENAI_API_KEY";
   renderReadingStatus();
+  renderReadingVersions();
 }
 
 async function generateReading() {

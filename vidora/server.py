@@ -615,6 +615,19 @@ class VidoraHandler(BaseHTTPRequestHandler):
             return self._json(200, {
                 "messages": store.list_chat_messages(video_id, owner=self._owner()),
             })
+        match = re.fullmatch(r"/api/videos/([^/]+)/reading-versions", path)
+        if match:
+            video_id = match.group(1)
+            if not self._video(video_id):
+                return self._error(404, "找不到這部影片。")
+            owner = self._owner()
+            status = store.reading_status(video_id) or {}
+            return self._json(200, {
+                "revision": status.get("revision", 0),
+                "needs_update": bool(status.get("needs_update")),
+                "stale_kinds": status.get("stale_kinds", []),
+                "versions": store.list_reading_asset_versions(video_id, owner=owner),
+            })
         match = re.fullmatch(r"/api/videos/([^/]+)/subtitle-revisions", path)
         if match:
             video_id = match.group(1)
@@ -681,6 +694,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", mime)
             self.send_header("Content-Disposition", f'attachment; filename="vidora-{language}.{fmt}"')
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
             return
@@ -859,8 +873,15 @@ class VidoraHandler(BaseHTTPRequestHandler):
             if not self._video(video_id):
                 return self._error(404, "找不到這部影片。")
             try:
-                segment = store.update_segment(video_id, int(segment_id), self._body(), owner=self._owner())
-                return self._json(200, {"segment": segment}) if segment else self._error(404, "找不到字幕片段。")
+                owner = self._owner()
+                segment = store.update_segment(video_id, int(segment_id), self._body(), owner=owner)
+                if not segment:
+                    return self._error(404, "找不到字幕片段。")
+                # A cue edit is a revision too, so the client keeps an accurate base_revision.
+                return self._json(200, {
+                    "segment": segment,
+                    "revision": store.subtitle_revision(video_id, owner=owner),
+                })
             except (ValueError, TypeError, json.JSONDecodeError) as error:
                 return self._error(400, error)
         match = re.fullmatch(r"/api/videos/([^/]+)/media", path)
@@ -1365,6 +1386,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/zip")
         self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{urllib.parse.quote(filename + suffix_name)}")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -1747,9 +1769,11 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 "id": item["id"], "start_ms": item["start_ms"], "end_ms": item["end_ms"],
                 "source_text": item["source_text"], "translated_text": item["translated_text"],
             } for item in matches]
-            if store.chat_generation_cancelled(generation_id):
+            if store.chat_generation_cancelled(generation_id, video_id):
                 # The viewer stopped this answer: keep the record, write nothing back.
-                store.finish_chat_generation(generation_id, "cancelled", error="使用者停止生成。")
+                store.finish_chat_generation(
+                    generation_id, "cancelled", error="使用者停止生成。", video_id=video_id,
+                )
                 return self._json(200, {
                     "answer": answer,
                     "sources": sources,
@@ -1769,7 +1793,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 saved = [message for message in (question_message, answer_message) if message]
             store.finish_chat_generation(
                 generation_id, "completed",
-                answer_message_id=saved[-1]["id"] if saved else None,
+                answer_message_id=saved[-1]["id"] if saved else None, video_id=video_id,
             )
             return self._json(200, {
                 "answer": answer,
@@ -1781,7 +1805,9 @@ class VidoraHandler(BaseHTTPRequestHandler):
             })
         except Exception as error:
             if generation_id:
-                store.finish_chat_generation(generation_id, "failed", error=str(error)[:500])
+                store.finish_chat_generation(
+                    generation_id, "failed", error=str(error)[:500], video_id=video_id,
+                )
             if isinstance(error, (ValueError, json.JSONDecodeError)):
                 return self._error(400, error)
             return self._error(502, error)
