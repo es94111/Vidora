@@ -18,6 +18,7 @@ from http.cookies import SimpleCookie
 
 from . import ai, auth, captions, rag, search, speech, store
 from .downloader import DownloadSizeLimitError, _validate_public_url, download_video
+from .media import VideoMissingError, switch_media
 from .storage import build_storage, content_type_for
 
 
@@ -81,25 +82,12 @@ def _process_video_job(job_id, video_id, language, auto_process, source_url=""):
                 if duration_ms > max_duration:
                     raise RuntimeError("影片片長超過匯入上限（3 小時）。")
                 filename = f"{_safe_filename(title)}{media_path.suffix.lower()}"
-                media_type = content_type_for(filename)
-                media_key = f"{video_id}/{os.urandom(8).hex()}{media_path.suffix.lower()}"
-                saved_key = media_storage().save(media_key, str(media_path), media_type)
                 try:
-                    updated, old_key = store.replace_media(video_id, filename, saved_key, media_type)
-                    if updated is None:
-                        raise RuntimeError("無法建立影片資料。")
-                    store.update_video(video_id, {
-                        "title": title, "duration_ms": duration_ms,
-                        "media_size_bytes": media_path.stat().st_size, "source_url": source_url,
+                    switch_media(media_storage(), video_id, media_path, filename, content_type_for(filename), {
+                        "title": title, "duration_ms": duration_ms, "source_url": source_url,
                     })
-                except Exception:
-                    media_storage().delete(media_key)
-                    raise
-                if old_key and old_key != media_key:
-                    try:
-                        media_storage().delete(old_key)
-                    except Exception as error:
-                        print(f"Unable to remove replaced media object: {error}")
+                except VideoMissingError as error:
+                    raise RuntimeError(str(error))
         if not auto_process:
             _job_update(job_id, "影片已下載", 100, status="completed")
             return
@@ -604,26 +592,13 @@ class VidoraHandler(BaseHTTPRequestHandler):
             if duration_ms > max_duration_ms:
                 os.unlink(temporary_path)
                 return self._error(413, "影片片長超過上傳上限（3 小時）。")
-            key = f"{video_id}/{os.urandom(8).hex()}{extension}"
-            media_key = media_storage().save(key, temporary_path, content_type_for(filename))
             try:
-                updated, old_media_key = store.replace_media(
-                    video_id, filename, media_key, content_type_for(filename)
+                updated = switch_media(
+                    media_storage(), video_id, temporary_path, filename, content_type_for(filename),
+                    {"duration_ms": duration_ms, "source_url": None},
                 )
-            except Exception:
-                media_storage().delete(media_key)
-                raise
-            if updated is None:
-                media_storage().delete(media_key)
+            except VideoMissingError:
                 return self._error(404, "找不到這部影片。")
-            if old_media_key and old_media_key != media_key:
-                try:
-                    media_storage().delete(old_media_key)
-                except Exception as error:
-                    print(f"Unable to remove replaced media object: {error}")
-            updated = store.update_video(video_id, {
-                "duration_ms": duration_ms, "media_size_bytes": length, "source_url": None,
-            })
             job = None
             if query.get("auto_process", [""])[0] in {"1", "true"} and ai.has_api_key():
                 job = store.create_processing_job(
@@ -765,24 +740,12 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 if duration_ms and duration_ms > max_duration:
                     return self._error(413, "影片片長超過匯入上限（3 小時）。")
                 filename = f"{_safe_filename(title)}{media_path.suffix.lower()}"
-                media_type = content_type_for(filename)
-                key = f"{video_id}/{os.urandom(8).hex()}{media_path.suffix.lower()}"
-                saved_key = media_storage().save(key, str(media_path), media_type)
-                try:
-                    updated, old_key = store.replace_media(video_id, filename, saved_key, media_type)
-                    updated = store.update_video(video_id, {
-                        "title": title, "duration_ms": duration_ms,
-                        "media_size_bytes": media_path.stat().st_size, "source_url": source_url,
-                    })
-                except Exception:
-                    media_storage().delete(saved_key)
-                    raise
-                if old_key and old_key != saved_key:
-                    try:
-                        media_storage().delete(old_key)
-                    except Exception as error:
-                        print(f"Unable to remove refetched media object: {error}")
+                updated = switch_media(media_storage(), video_id, media_path, filename, content_type_for(filename), {
+                    "title": title, "duration_ms": duration_ms, "source_url": source_url,
+                })
                 return self._json(200, {"video": updated})
+        except VideoMissingError:
+            return self._error(404, "找不到這部影片。")
         except DownloadSizeLimitError as error:
             return self._error(413, error)
         except ImportError as error:
@@ -822,14 +785,10 @@ class VidoraHandler(BaseHTTPRequestHandler):
             if result.returncode != 0 or not output.is_file():
                 return self._error(422, f"FFmpeg 無法寫入字幕：{(result.stderr or '')[-500:]}")
             copy = store.create_video(f"{video['title']}（含字幕）", video.get("folder_id"), video.get("source_url"))
-            key = f"{copy['id']}/{os.urandom(8).hex()}{extension}"
             try:
-                saved_key = media_storage().save(key, output, video.get("media_type"))
-                media, _ = store.replace_media(copy["id"], video["filename"], saved_key, video.get("media_type"))
+                switch_media(media_storage(), copy["id"], output, video["filename"], video.get("media_type"))
                 store.replace_segments(copy["id"], video["segments"])
-                copy = store.update_video(copy["id"], {
-                    "duration_ms": video["duration_ms"], "media_size_bytes": output.stat().st_size,
-                })
+                copy = store.update_video(copy["id"], {"duration_ms": video["duration_ms"]})
                 return self._json(201, {"video": copy, "embedded": True})
             except Exception:
                 media_key = store.delete_video(copy["id"])
