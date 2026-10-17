@@ -4,7 +4,7 @@ from unittest import mock
 
 import vidora
 
-from vidora import ai, rag, server, store
+from vidora import ai, captions, rag, server, store
 
 from .helpers import ApiTestCase, StoreTestCase
 
@@ -336,6 +336,18 @@ class VisionCapabilityTests(ApiTestCase):
         status, payload = self.request("GET", "/api/config")
         self.assertEqual(status, 200)
         self.assertIn("vision_available", payload)
+
+    def test_the_config_carries_the_caption_style_schema(self):
+        """G07: the page builds its style controls from the server's schema."""
+        status, payload = self.request("GET", "/api/config")
+        schema = payload["caption_style"]
+        self.assertEqual(schema["groups"], list(captions.CAPTION_STYLE_GROUPS))
+        keys = [field["key"] for field in schema["fields"]]
+        for key in ("font_family", "font_color", "caption_alignment", "scale_x", "encoding"):
+            self.assertIn(key, keys)
+        for field in schema["fields"]:
+            if field["type"] == "int":
+                self.assertLess(field["min"], field["max"])
 
     def test_the_config_names_the_running_build(self):
         """G01: the page, the service information and a release tag must agree."""

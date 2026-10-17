@@ -777,6 +777,9 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 "google_search_available": search.available(),
                 "max_upload_bytes": int(os.environ.get("VIDORA_MAX_UPLOAD_BYTES", str(2 * 1024**3))),
                 "max_duration_seconds": int(os.environ.get("VIDORA_MAX_DURATION_SECONDS", "10800")),
+                # The interface builds its style controls from this schema, so
+                # its bounds are the ones the server enforces (G07).
+                "caption_style": captions.style_schema(),
             })
         if path == "/api/folders":
             archived = query.get("archived", [""])[0]

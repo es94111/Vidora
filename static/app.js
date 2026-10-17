@@ -949,22 +949,152 @@ function seekTo(milliseconds) {
   player.play().catch(() => {});
 }
 
+const CAPTION_STYLE_GROUP_LABELS = {
+  text: "文字", colour: "顏色", outline: "描邊與陰影",
+  placement: "位置與邊距", scale: "縮放與間距", advanced: "進階",
+};
+// The bounds the interface shows come from the server schema, so a value the
+// page accepts is a value the server keeps (G07).
+const FALLBACK_CAPTION_STYLE_SCHEMA = {
+  groups: ["text", "colour", "outline", "placement", "scale", "advanced"],
+  fields: [
+    { group: "text", key: "font_family", type: "text", default: "Arial", max_length: 64, label: "字型" },
+    { group: "text", key: "font_size", type: "int", default: 22, min: 12, max: 48, label: "字級" },
+    { group: "text", key: "bold", type: "bool", default: false, label: "粗體" },
+    { group: "colour", key: "font_color", type: "colour", default: "#ffffff", label: "主要顏色" },
+    { group: "colour", key: "background_color", type: "colour", default: "#111827", label: "背景顏色" },
+    { group: "colour", key: "background_opacity", type: "int", default: 78, min: 0, max: 100, label: "背景透明度", suffix: "%" },
+    { group: "outline", key: "border_style", type: "choice", default: "box", choices: [["box", "背景方框"], ["outline", "文字描邊"]], label: "邊框樣式" },
+    { group: "outline", key: "outline_width", type: "int", default: 1, min: 0, max: 6, label: "描邊寬度" },
+    { group: "placement", key: "caption_alignment", type: "int", default: 2, min: 1, max: 9, label: "九宮格位置" },
+    { group: "scale", key: "scale_x", type: "int", default: 100, min: 10, max: 200, label: "水平縮放", suffix: "%" },
+    { group: "scale", key: "rotation", type: "int", default: 0, min: -180, max: 180, label: "旋轉" },
+    { group: "advanced", key: "inline_font_scale", type: "bool", default: false, label: "允許文字內的 {\\fs} 覆寫字級" },
+  ],
+};
+
+function captionStyleSchema() {
+  const schema = state.config.caption_style;
+  return schema?.fields?.length ? schema : FALLBACK_CAPTION_STYLE_SCHEMA;
+}
+
+function captionStyleControlId(key) {
+  return `captionStyle_${key}`;
+}
+
+function captionStyleInput(key) {
+  return $(`#${captionStyleControlId(key)}`);
+}
+
+/** Build the whole style panel from the schema; nothing here is hand-written. */
+function renderCaptionStylePanel() {
+  const panel = $("#captionStylePanel");
+  if (!panel) return;
+  const schema = captionStyleSchema();
+  const existing = panel.children.length;
+  if (existing) { /* rebuilt below on every config change */ }
+  panel.replaceChildren();
+  schema.groups.forEach((group) => {
+    const fields = schema.fields.filter((field) => field.group === group);
+    if (!fields.length) return;
+    const section = document.createElement("div");
+    section.className = "caption-style-group";
+    const heading = document.createElement("div");
+    heading.className = "caption-style-group-title";
+    heading.textContent = CAPTION_STYLE_GROUP_LABELS[group] || group;
+    section.append(heading);
+    const grid = document.createElement("div");
+    grid.className = "caption-style-grid";
+    fields.forEach((field) => grid.append(captionStyleControl(field)));
+    section.append(grid);
+    panel.append(section);
+  });
+}
+
+function captionStyleControl(field) {
+  const label = document.createElement("label");
+  label.className = `setting-label caption-style-field ${field.type}`;
+  label.setAttribute("for", captionStyleControlId(field.key));
+  const caption = document.createElement("span");
+  caption.textContent = field.label;
+  const value = document.createElement("span");
+  value.className = "caption-style-value";
+  value.id = `${captionStyleControlId(field.key)}Value`;
+  label.append(caption, value);
+  if (field.type === "bool") {
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.id = captionStyleControlId(field.key);
+    label.append(input);
+    return label;
+  }
+  if (field.type === "choice") {
+    const select = document.createElement("select");
+    select.id = captionStyleControlId(field.key);
+    (field.choices || []).forEach(([optionValue, optionLabel]) => {
+      const option = document.createElement("option");
+      option.value = optionValue;
+      option.textContent = optionLabel;
+      select.append(option);
+    });
+    label.append(select);
+    return label;
+  }
+  const input = document.createElement("input");
+  input.id = captionStyleControlId(field.key);
+  if (field.type === "colour") {
+    input.type = "color";
+  } else if (field.type === "int") {
+    input.type = "range";
+    input.min = String(field.min ?? 0);
+    input.max = String(field.max ?? 100);
+    input.step = "1";
+  } else {
+    input.type = "text";
+    if (field.max_length) input.maxLength = field.max_length;
+  }
+  label.append(input);
+  return label;
+}
+
 /** The size, colour and outline both playback and the exported files start from.
  *
  * Keeping one source means a change of style is not silently different between
  * what the viewer sees and what the ASS/VTT export contains (G06、G07).
  */
 function captionStyle(settings = state.video?.settings || {}) {
-  const fontSize = Number(settings.font_size || 22);
-  const opacity = Number(settings.background_opacity ?? 78);
+  const schema = captionStyleSchema();
+  // Every value runs through the schema, so the preview cannot show a number the
+  // export would refuse (G07).
+  const values = {};
+  schema.fields.forEach((field) => {
+    const raw = settings[field.key];
+    if (field.type === "int") {
+      const parsed = Number(raw);
+      values[field.key] = Number.isFinite(parsed)
+        ? Math.max(field.min ?? 0, Math.min(field.max ?? 100, Math.round(parsed)))
+        : field.default;
+    } else if (field.type === "bool") {
+      values[field.key] = raw === undefined ? field.default : Boolean(raw);
+    } else if (field.type === "choice") {
+      const choices = (field.choices || []).map(([value]) => value);
+      values[field.key] = choices.includes(raw) ? raw : field.default;
+    } else {
+      values[field.key] = String(raw ?? field.default);
+    }
+  });
+  const alignment = values.caption_alignment || 2;
   return {
-    fontSize,
-    fontColor: settings.font_color || "#ffffff",
-    background: hexToRgba(settings.background_color || "#111827", opacity / 100),
-    position: settings.position || "bottom",
-    borderStyle: settings.border_style === "outline" ? "outline" : "box",
-    outline: Math.max(0, Math.min(6, Number(settings.outline_width ?? 1))),
-    shadow: Math.max(0, Math.min(6, Number(settings.shadow_depth ?? 0))),
+    values,
+    fontSize: values.font_size,
+    fontColor: values.font_color,
+    background: hexToRgba(values.background_color, (values.background_opacity ?? 78) / 100),
+    position: alignment >= 7 ? "top" : alignment >= 4 ? "middle" : "bottom",
+    horizontal: (alignment - 1) % 3,
+    alignment,
+    borderStyle: values.border_style,
+    outline: values.outline_width,
+    shadow: values.shadow_depth,
     format: settings.caption_format === "ass" ? "ass" : "vtt",
   };
 }
@@ -986,40 +1116,46 @@ function applySettings() {
   const settings = state.video?.settings || {};
   const style = captionStyle(settings);
   const presentation = captionPresentation();
-  const fontSize = style.fontSize;
-  const opacity = Number(settings.background_opacity ?? 78);
-  $("#fontSizeInput").value = fontSize;
-  $("#fontSizeLabel").textContent = `${fontSize} px`;
-  $("#fontColorInput").value = style.fontColor;
-  $("#backgroundColorInput").value = settings.background_color || "#111827";
-  $("#opacityInput").value = opacity;
-  $("#opacityLabel").textContent = `${opacity}%`;
-  $("#positionInput").value = style.position;
-  $("#borderStyleInput").value = style.borderStyle;
-  $("#outlineWidthInput").value = style.outline;
-  $("#outlineLabel").textContent = String(style.outline);
-  $("#shadowDepthInput").value = style.shadow;
-  $("#shadowLabel").textContent = String(style.shadow);
+  captionStyleSchema().fields.forEach((field) => {
+    const input = captionStyleInput(field.key);
+    if (!input) return;
+    const value = style.values[field.key];
+    if (field.type === "bool") input.checked = Boolean(value);
+    else input.value = String(value);
+    const readout = $(`#${captionStyleControlId(field.key)}Value`);
+    if (readout) readout.textContent = captionStyleReadout(field, value);
+  });
   $("#captionModeSelect").value = settings.caption_mode || "bilingual";
   $("#captionFormatButton").textContent = style.format.toUpperCase();
   syncCaptionModeButtons();
   const overlay = $("#captionOverlay");
-  overlay.classList.remove("position-top", "position-middle");
+  overlay.classList.remove("position-top", "position-middle", "align-left", "align-right");
   if (style.position === "top") overlay.classList.add("position-top");
   if (style.position === "middle") overlay.classList.add("position-middle");
-  // The chosen outline/box look is a CSS class, with the numbers inline so the
-  // outline width and shadow depth the user picked are used exactly (G07).
+  if (style.horizontal === 0) overlay.classList.add("align-left");
+  if (style.horizontal === 2) overlay.classList.add("align-right");
+  // The chosen outline/box look is a CSS class, and the numbers the user picked
+  // are applied inline so playback and the file agree (G07).
   overlay.classList.toggle("caption-outline", style.borderStyle === "outline");
   ["#captionSource", "#captionTranslation"].forEach((selector) => {
     const line = $(selector);
     line.style.fontSize = `${style.fontSize}px`;
+    line.style.fontFamily = style.values.font_family;
+    line.style.fontWeight = style.values.bold ? "700" : "400";
+    line.style.fontStyle = style.values.italic ? "italic" : "normal";
     line.style.color = style.fontColor;
     line.style.backgroundColor = style.borderStyle === "outline" ? "transparent" : style.background;
-    // The same outline and shadow the ASS export writes into its style line.
     line.style.textShadow = style.outline || style.shadow
       ? `${style.outline}px ${style.shadow}px ${Math.max(1, style.outline)}px #000`
       : "none";
     line.style.padding = style.borderStyle === "outline" ? "0" : "";
+    line.style.letterSpacing = `${style.values.spacing}px`;
+    // Scale and rotation are one transform, matching ScaleX/ScaleY/Angle.
+    line.style.transform = `scale(${style.values.scale_x / 100}, ${style.values.scale_y / 100}) rotate(${style.values.rotation}deg)`;
+    line.style.textDecoration = [
+      style.values.underline ? "underline" : "",
+      style.values.strikeout ? "line-through" : "",
+    ].filter(Boolean).join(" ") || "none";
   });
   const formatNote = $("#captionFormatNote");
   if (formatNote) {
@@ -1056,21 +1192,42 @@ function renderCurrentCaption() {
   overlay.hidden = false;
 }
 
+function captionStyleReadout(field, value) {
+  if (field.type === "bool") return value ? "開" : "關";
+  if (field.type === "choice") {
+    const match = (field.choices || []).find(([option]) => option === value);
+    return match ? match[1] : "";
+  }
+  if (field.type === "text") return "";
+  return `${value}${field.suffix || ""}`;
+}
+
 function settingsFromForm() {
-  // The outline/shadow group is stored with the rest, so playback and export
-  // always read the same values (G07).
+  // Every control the schema produced is read back, so a new style field is
+  // edited, saved and exported without another code path (G07).
+  const values = {};
+  captionStyleSchema().fields.forEach((field) => {
+    const input = captionStyleInput(field.key);
+    if (!input) return;
+    values[field.key] = field.type === "bool" ? Boolean(input.checked)
+      : field.type === "int" ? Number(input.value)
+      : String(input.value);
+  });
   return {
-    font_size: Number($("#fontSizeInput").value),
-    font_color: $("#fontColorInput").value,
-    background_color: $("#backgroundColorInput").value,
-    background_opacity: Number($("#opacityInput").value),
-    position: $("#positionInput").value,
+    ...values,
     caption_mode: $("#captionModeSelect").value,
     caption_format: state.video?.settings?.caption_format || "vtt",
-    border_style: $("#borderStyleInput").value,
-    outline_width: Number($("#outlineWidthInput").value),
-    shadow_depth: Number($("#shadowDepthInput").value),
   };
+}
+
+/** Back to the schema defaults without touching anything else (G07). */
+async function resetCaptionStyle() {
+  if (!state.video) return;
+  if (!window.confirm("把字幕樣式重設為預設值？字幕文字不會改變。")) return;
+  const defaults = {};
+  captionStyleSchema().fields.forEach((field) => { defaults[field.key] = field.default; });
+  await updateVideo({ settings: { ...state.video.settings, ...defaults } }, "字幕樣式已重設為預設值");
+  applySettings();
 }
 
 function saveSettings() {
@@ -3074,17 +3231,28 @@ function wireEvents() {
     button.setAttribute("aria-expanded", String(!expanded));
     $("#settingsBody").hidden = expanded;
   });
-  ["#fontSizeInput", "#fontColorInput", "#backgroundColorInput", "#opacityInput", "#positionInput",
-    "#borderStyleInput", "#outlineWidthInput", "#shadowDepthInput"].forEach((selector) => {
-    $(selector).addEventListener("input", () => {
-      if (selector === "#fontSizeInput") $("#fontSizeLabel").textContent = `${$(selector).value} px`;
-      if (selector === "#opacityInput") $("#opacityLabel").textContent = `${$(selector).value}%`;
-      if (selector === "#outlineWidthInput") $("#outlineLabel").textContent = String($(selector).value);
-      if (selector === "#shadowDepthInput") $("#shadowLabel").textContent = String($(selector).value);
-      saveSettings();
-    });
-    $(selector).addEventListener("change", saveSettings);
-  });
+  // One delegated handler covers every control the schema creates, including
+  // any field added later (G07).
+  const stylePanel = $("#captionStylePanel");
+  const reactToStyleInput = (event) => {
+    const control = event.target;
+    if (!control?.id?.startsWith("captionStyle_")) return;
+    const key = control.id.slice("captionStyle_".length);
+    const field = captionStyleSchema().fields.find((item) => item.key === key);
+    if (field) {
+      const readout = $(`#${control.id}Value`);
+      if (readout) {
+        readout.textContent = captionStyleReadout(
+          field, field.type === "bool" ? control.checked
+            : field.type === "int" ? Number(control.value) : control.value,
+        );
+      }
+    }
+    saveSettings();
+  };
+  stylePanel.addEventListener("input", reactToStyleInput);
+  stylePanel.addEventListener("change", reactToStyleInput);
+  $("#resetCaptionStyleButton").addEventListener("click", resetCaptionStyle);
   $("#captionModeSelect").addEventListener("change", () => { saveSettings(); syncCaptionModeButtons(); });
   document.querySelectorAll("[data-caption-mode]").forEach((button) => button.addEventListener("click", () => {
     $("#captionModeSelect").value = button.dataset.captionMode;
@@ -3482,6 +3650,8 @@ async function bootstrap() {
     } catch (_) { /* the built-in short list keeps the pickers usable */ }
     renderLanguageOptions();
     renderLanguagePicker("import", state.importLanguage);
+    // The style controls come from the schema the server just sent (G07).
+    renderCaptionStylePanel();
     renderBuildInfo();
     $("#appShell").hidden = false;
     $("#authGate").hidden = true;

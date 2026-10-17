@@ -188,6 +188,36 @@ function jsonPayloadFor(url, method = "GET") {
   if (path.endsWith("/api/config")) {
     return {
       version: "9.9.9", build_commit: "abc1234",
+      caption_style: {
+        groups: ["text", "colour", "outline", "placement", "scale", "advanced"],
+        fields: [
+          { group: "text", key: "font_family", type: "text", default: "Arial", max_length: 64, label: "字型" },
+          { group: "text", key: "font_size", type: "int", default: 22, min: 12, max: 48, label: "字級" },
+          { group: "text", key: "bold", type: "bool", default: false, label: "粗體" },
+          { group: "text", key: "italic", type: "bool", default: false, label: "斜體" },
+          { group: "text", key: "underline", type: "bool", default: false, label: "底線" },
+          { group: "text", key: "strikeout", type: "bool", default: false, label: "刪除線" },
+          { group: "colour", key: "font_color", type: "colour", default: "#ffffff", label: "主要顏色" },
+          { group: "colour", key: "secondary_color", type: "colour", default: "#0000ff", label: "次要顏色" },
+          { group: "colour", key: "outline_color", type: "colour", default: "#000000", label: "描邊顏色" },
+          { group: "colour", key: "background_color", type: "colour", default: "#111827", label: "背景顏色" },
+          { group: "colour", key: "background_opacity", type: "int", default: 78, min: 0, max: 100, suffix: "%", label: "背景透明度" },
+          { group: "outline", key: "border_style", type: "choice", default: "box", choices: [["box", "背景方框"], ["outline", "文字描邊"]], label: "邊框樣式" },
+          { group: "outline", key: "outline_width", type: "int", default: 1, min: 0, max: 6, label: "描邊寬度" },
+          { group: "outline", key: "shadow_depth", type: "int", default: 0, min: 0, max: 6, label: "陰影深度" },
+          { group: "placement", key: "caption_alignment", type: "int", default: 2, min: 1, max: 9, label: "九宮格位置" },
+          { group: "placement", key: "margin_l", type: "int", default: 60, min: 0, max: 400, label: "左邊距" },
+          { group: "placement", key: "margin_r", type: "int", default: 60, min: 0, max: 400, label: "右邊距" },
+          { group: "placement", key: "margin_v", type: "int", default: 55, min: 0, max: 400, label: "垂直邊距" },
+          { group: "scale", key: "scale_x", type: "int", default: 100, min: 10, max: 200, suffix: "%", label: "水平縮放" },
+          { group: "scale", key: "scale_y", type: "int", default: 100, min: 10, max: 200, suffix: "%", label: "垂直縮放" },
+          { group: "scale", key: "spacing", type: "int", default: 0, min: -20, max: 40, label: "字元間距" },
+          { group: "scale", key: "rotation", type: "int", default: 0, min: -180, max: 180, label: "旋轉" },
+          { group: "advanced", key: "style_name", type: "text", default: "Default", max_length: 32, label: "樣式名稱" },
+          { group: "advanced", key: "encoding", type: "int", default: 1, min: 0, max: 255, label: "編碼" },
+          { group: "advanced", key: "inline_font_scale", type: "bool", default: false, label: "允許文字內的 {\\fs} 覆寫字級" },
+        ],
+      },
       ai_available: true, transcription_available: true, vision_available: false,
       google_search_available: false,
       max_upload_bytes: 2147483648, max_duration_seconds: 10800,
@@ -1234,21 +1264,53 @@ await flush(3);
 assert.equal(byId("captionFormatButton").textContent, "VTT", "the button switches back");
 assert.ok(byId("captionFormatNote").textContent.includes("WebVTT"), "the VTT presentation is described too");
 
-// The outline/shadow group is one source for playback and the exported file (G07).
-evaluate("state.video.settings = { ...state.video.settings, border_style: 'outline', outline_width: 3, shadow_depth: 2 }");
+// --- one validated style schema drives playback and the export (G07) --------
+const styleSchema = evaluate("captionStyleSchema()");
+assert.ok(styleSchema.fields.length >= 20, "the server schema must reach the page");
+context.renderCaptionStylePanel();
+const panel = byId("captionStylePanel");
+assert.equal(panel.children.length, styleSchema.groups.length, "every group gets a section");
+const control = (key) => byId(`captionStyle_${key}`);
+assert.ok(control("font_family") && control("caption_alignment") && control("encoding"),
+  "fields from every group exist as controls");
+
+evaluate(`state.video.settings = { ...state.video.settings, border_style: 'outline', outline_width: 3,
+  shadow_depth: 2, caption_alignment: 7, scale_x: 120, rotation: 15, spacing: 2, bold: true }`);
 context.applySettings();
 assert.equal(overlay.classList.contains("caption-outline"), true, "outline mode marks the overlay");
-assert.equal(overlay.classList.contains("position-middle"), false, "the position class is managed too");
-assert.equal(byId("outlineWidthInput").value, 3, "the outline width comes back to the form");
-assert.equal(byId("shadowDepthInput").value, 2, "the shadow depth comes back to the form");
+assert.equal(overlay.classList.contains("position-top"), true, "the nine-grid row sets the vertical place");
+assert.equal(overlay.classList.contains("position-middle"), false, "only one vertical class is set");
+assert.equal(control("outline_width").value, "3", "the outline width comes back to the panel");
+assert.equal(control("shadow_depth").value, "2", "the shadow depth comes back to the panel");
+assert.equal(control("caption_alignment").value, "7", "the nine-grid value comes back");
+assert.equal(control("bold").checked, true, "a boolean style comes back");
 assert.ok(byId("captionSource").style.textShadow.includes("3px"), "the outline reaches the overlay");
-byId("outlineWidthInput").value = "5";
-byId("shadowDepthInput").value = "1";
-byId("borderStyleInput").value = "box";
+assert.ok(byId("captionSource").style.transform.includes("rotate(15deg)"), "rotation reaches the overlay");
+assert.ok(byId("captionSource").style.letterSpacing === "2px", "spacing reaches the overlay");
+
+control("outline_width").value = "5";
+control("shadow_depth").value = "1";
+control("border_style").value = "box";
+control("font_family").value = "Noto Sans TC";
+control("encoding").value = "134";
+control("inline_font_scale").checked = true;
 const payload = evaluate("JSON.stringify(settingsFromForm())");
-assert.ok(payload.includes('"outline_width":5'), `the outline width must be saved: ${payload}`);
-assert.ok(payload.includes('"shadow_depth":1'), `the shadow depth must be saved: ${payload}`);
-assert.ok(payload.includes('"border_style":"box"'), `the border style must be saved: ${payload}`);
+for (const expected of ['"outline_width":5', '"shadow_depth":1', '"border_style":"box"',
+  '"font_family":"Noto Sans TC"', '"encoding":134', '"inline_font_scale":true']) {
+  assert.ok(payload.includes(expected), `${expected} must be saved: ${payload}`);
+}
+
+// A value outside the schema bounds is clamped before it is previewed.
+evaluate("state.video.settings = { ...state.video.settings, scale_x: 900, rotation: -400 }");
+context.applySettings();
+assert.equal(control("scale_x").value, "200", "the schema upper bound is enforced in the page");
+assert.equal(control("rotation").value, "-180", "the schema lower bound is enforced in the page");
+
+requests.length = 0;
+byId("resetCaptionStyleButton").dispatch("click");
+await flush(3);
+const resetCall = requests.find((url) => /\/api\/videos\/[0-9a-z-]+$/.test(url.split("?")[0]));
+assert.ok(resetCall, `resetting the style must save it: ${JSON.stringify(requests)}`);
 
 assert.ok(!source.includes("innerHTML"), "transcript and model text must never become markup");
 

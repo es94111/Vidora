@@ -146,6 +146,77 @@ DEFAULT_OUTLINE = 1
 DEFAULT_SHADOW = 0
 BORDER_STYLES = {"outline": 1, "box": 3}
 
+# One validated style schema, shared by the stored settings, the ASS export and
+# the interface. Every field names the ASS column it feeds so a value can never
+# be accepted in one place and ignored in another (G07).
+#   group: the six parameter groups the plan lists
+#   key:   the settings key, and the id suffix of the control that edits it
+#   ass:   the ASS style column, or "" when the field shapes another column
+CAPTION_STYLE_SCHEMA = (
+    {"group": "text", "key": "font_family", "type": "text", "default": "Arial",
+     "max_length": 64, "ass": "Fontname", "label": "字型"},
+    # 12-48 keeps the previously stored range, and scales to 23-91 in ASS.
+    {"group": "text", "key": "font_size", "type": "int", "default": 22, "min": 12, "max": 48,
+     "ass": "Fontsize", "label": "字級", "scale": ASS_FONT_SCALE},
+    {"group": "text", "key": "bold", "type": "bool", "default": False, "ass": "Bold", "label": "粗體"},
+    {"group": "text", "key": "italic", "type": "bool", "default": False, "ass": "Italic", "label": "斜體"},
+    {"group": "text", "key": "underline", "type": "bool", "default": False, "ass": "Underline", "label": "底線"},
+    {"group": "text", "key": "strikeout", "type": "bool", "default": False, "ass": "StrikeOut", "label": "刪除線"},
+    {"group": "colour", "key": "font_color", "type": "colour", "default": "#ffffff",
+     "ass": "PrimaryColour", "label": "主要顏色"},
+    {"group": "colour", "key": "secondary_color", "type": "colour", "default": "#0000ff",
+     "ass": "SecondaryColour", "label": "次要顏色"},
+    {"group": "colour", "key": "outline_color", "type": "colour", "default": "#000000",
+     "ass": "OutlineColour", "label": "描邊顏色"},
+    {"group": "colour", "key": "background_color", "type": "colour", "default": "#111827",
+     "ass": "BackColour", "label": "背景顏色"},
+    {"group": "colour", "key": "background_opacity", "type": "int", "default": 78, "min": 0, "max": 100,
+     "ass": "BackColour", "label": "背景透明度", "suffix": "%"},
+    {"group": "outline", "key": "border_style", "type": "choice", "default": "box",
+     "choices": [("box", "背景方框"), ("outline", "文字描邊")], "ass": "BorderStyle", "label": "邊框樣式"},
+    {"group": "outline", "key": "outline_width", "type": "int", "default": DEFAULT_OUTLINE,
+     "min": 0, "max": MAX_OUTLINE, "ass": "Outline", "label": "描邊寬度"},
+    {"group": "outline", "key": "shadow_depth", "type": "int", "default": DEFAULT_SHADOW,
+     "min": 0, "max": MAX_SHADOW, "ass": "Shadow", "label": "陰影深度"},
+    {"group": "placement", "key": "caption_alignment", "type": "int", "default": 2, "min": 1, "max": 9,
+     "ass": "Alignment", "label": "九宮格位置"},
+    {"group": "placement", "key": "margin_l", "type": "int", "default": 60, "min": 0, "max": 400,
+     "ass": "MarginL", "label": "左邊距"},
+    {"group": "placement", "key": "margin_r", "type": "int", "default": 60, "min": 0, "max": 400,
+     "ass": "MarginR", "label": "右邊距"},
+    {"group": "placement", "key": "margin_v", "type": "int", "default": 55, "min": 0, "max": 400,
+     "ass": "MarginV", "label": "垂直邊距"},
+    {"group": "scale", "key": "scale_x", "type": "int", "default": 100, "min": 10, "max": 200,
+     "ass": "ScaleX", "label": "水平縮放", "suffix": "%"},
+    {"group": "scale", "key": "scale_y", "type": "int", "default": 100, "min": 10, "max": 200,
+     "ass": "ScaleY", "label": "垂直縮放", "suffix": "%"},
+    {"group": "scale", "key": "spacing", "type": "int", "default": 0, "min": -20, "max": 40,
+     "ass": "Spacing", "label": "字元間距"},
+    {"group": "scale", "key": "rotation", "type": "int", "default": 0, "min": -180, "max": 180,
+     "ass": "Angle", "label": "旋轉"},
+    {"group": "advanced", "key": "style_name", "type": "text", "default": "Default", "max_length": 32,
+     "ass": "Name", "label": "樣式名稱"},
+    {"group": "advanced", "key": "encoding", "type": "int", "default": 1, "min": 0, "max": 255,
+     "ass": "Encoding", "label": "編碼"},
+    {"group": "advanced", "key": "inline_font_scale", "type": "bool", "default": False, "ass": "",
+     "label": "允許文字內的 {\\fs} 覆寫字級"},
+)
+CAPTION_STYLE_GROUPS = ("text", "colour", "outline", "placement", "scale", "advanced")
+# Braces start an ASS override block, so an authored "{" must not become one.
+# A lone backslash is harmless outside those blocks and is left as written.
+ASS_CHARACTER_ESCAPES = str.maketrans({"{": "\\{", "}": "\\}"})
+
+
+def style_schema():
+    """The style schema for the interface, so its controls match this server."""
+    return {
+        "groups": list(CAPTION_STYLE_GROUPS),
+        "fields": [
+            {key: value for key, value in field.items() if key != "scale"}
+            for field in CAPTION_STYLE_SCHEMA
+        ],
+    }
+
 
 def bounded_int(value, default, low, high):
     try:
@@ -154,36 +225,116 @@ def bounded_int(value, default, low, high):
         return default
 
 
+def bounded_bool(value):
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return bool(value)
+
+
+_COLOUR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+
+
+def bounded_colour(value, default):
+    text = str(value or "").strip()
+    return text.lower() if _COLOUR.fullmatch(text) else default
+
+
+def bounded_text(value, default, limit):
+    text = " ".join(str(value if value is not None else "").split())[:limit]
+    return text or default
+
+
+def clean_caption_style(settings):
+    """Validate every style field, in the order the schema lists them.
+
+    Bounds are enforced here rather than in the interface, so a value that the
+    server accepted is exactly the value the ASS file receives.
+    """
+    settings = settings or {}
+    style = {}
+    for field in CAPTION_STYLE_SCHEMA:
+        key, default = field["key"], field["default"]
+        if field["type"] == "int":
+            style[key] = bounded_int(settings.get(key), default, field["min"], field["max"])
+        elif field["type"] == "bool":
+            style[key] = bounded_bool(settings.get(key, default))
+        elif field["type"] == "colour":
+            style[key] = bounded_colour(settings.get(key), default)
+        elif field["type"] == "choice":
+            choices = [value for value, _ in field["choices"]]
+            chosen = str(settings.get(key) or "").strip().lower()
+            style[key] = chosen if chosen in choices else default
+        else:
+            style[key] = bounded_text(settings.get(key), default, field.get("max_length", 64))
+    # A video saved before the nine-grid existed keeps its top/middle/bottom
+    # choice; from then on the alignment is the value that is stored.
+    style["caption_alignment"] = alignment_from_settings(settings)
+    style["position"] = alignment_position(style["caption_alignment"])
+    return style
+
+
+POSITION_ALIGNMENT_DEFAULT = {"bottom": 2, "middle": 5, "top": 8}
+
+
+def alignment_from_settings(settings):
+    """The stored nine-grid alignment, or the legacy position choice."""
+    settings = settings or {}
+    fallback = POSITION_ALIGNMENT_DEFAULT.get(
+        str(settings.get("position") or "").strip().lower(), 2,
+    )
+    raw = settings.get("caption_alignment")
+    if raw in (None, ""):
+        return fallback
+    return bounded_int(raw, fallback, 1, 9)
+
+
 def border_style_value(value):
     """``1`` (outline and shadow) or ``3`` (opaque box); ``3`` is the default."""
     return BORDER_STYLES.get(str(value or "").strip().lower(), 3)
 
 
-def ass_style(settings=None):
-    """Map the player's caption settings onto an ASS style line.
+# ASS alignment 1-3 sit at the bottom, 4-6 in the middle and 7-9 at the top.
+CAPTION_ALIGNMENT_POSITION = {
+    1: "bottom", 2: "bottom", 3: "bottom",
+    4: "middle", 5: "middle", 6: "middle",
+    7: "top", 8: "top", 9: "top",
+}
 
-    The exported and burned-in captions use the same size, colours, position and
-    background box the viewer picked, instead of one fixed look.
+
+def alignment_position(alignment):
+    return CAPTION_ALIGNMENT_POSITION.get(bounded_int(alignment, 2, 1, 9), "bottom")
+
+
+def ass_style(settings=None):
+    """Map the stored caption style onto the ASS style columns.
+
+    Every field of :data:`CAPTION_STYLE_SCHEMA` that names an ASS column is
+    taken from the validated value, so the exported file, a burned-in copy and
+    the on-screen presentation all start from the same numbers (G07).
     """
-    settings = settings or {}
-    try:
-        font_size = int(float(settings.get("font_size", 22)))
-    except (TypeError, ValueError):
-        font_size = 22
-    font_size = min(48, max(12, font_size))
-    position = str(settings.get("position", "bottom")).lower()
-    return {
-        "Fontname": "Arial",
-        "Fontsize": int(round(font_size * ASS_FONT_SCALE)),
-        "PrimaryColour": _ass_color(settings.get("font_color"), "#ffffff"),
-        "BackColour": _ass_background(settings.get("background_color"), settings.get("background_opacity", 78)),
-        # G07: the outline/shadow group is shared with the on-screen presentation,
-        # so a downloaded ASS file matches what the viewer tuned.
-        "BorderStyle": border_style_value(settings.get("border_style")),
-        "Outline": bounded_int(settings.get("outline_width"), 1, 0, MAX_OUTLINE),
-        "Shadow": bounded_int(settings.get("shadow_depth"), 0, 0, MAX_SHADOW),
-        "Alignment": ASS_POSITION_ALIGNMENT.get(position, 2),
-    }
+    style = clean_caption_style(settings)
+    result = {}
+    for field in CAPTION_STYLE_SCHEMA:
+        column = field.get("ass")
+        if not column:
+            continue
+        value = style[field["key"]]
+        if field["type"] == "bool":
+            # ASS uses -1 for "on" and 0 for "off".
+            result[column] = -1 if value else 0
+        elif field["type"] == "colour":
+            result[column] = _ass_color(value, field["default"])
+        elif field["key"] == "border_style":
+            result[column] = border_style_value(value)
+        elif field["key"] == "background_opacity":
+            continue  # applied with the background colour below
+        elif field.get("scale"):
+            result[column] = int(round(value * field["scale"]))
+        else:
+            result[column] = value
+    # The background box is the one column that needs two settings at once.
+    result["BackColour"] = _ass_background(style["background_color"], style["background_opacity"])
+    return result
 
 
 def export_captions(segments, fmt="vtt", language="bilingual", style=None):
@@ -240,6 +391,7 @@ def export_ass(segments, language="bilingual", style=None):
         seconds, centiseconds = divmod(remainder, 100)
         return f"{hours}:{minutes:02}:{seconds:02}.{centiseconds:02}"
 
+    style_settings = clean_caption_style(style)
     lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
@@ -250,7 +402,7 @@ def export_ass(segments, language="bilingual", style=None):
         "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        "Style: " + _ass_style_line({**_style_defaults(None), **ass_style(style)}),
+        "Style: " + _ass_style_line({**_style_defaults(None), **ass_style(style_settings)}),
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -264,10 +416,18 @@ def export_ass(segments, language="bilingual", style=None):
             content = translated or source
         else:
             content = "\\N".join(text for text in (source, translated) if text)
-        content = content.replace("{", "\\{").replace("}", "\\}").replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\N")
+        if style_settings.get("inline_font_scale"):
+            # The author's {\fs} tags stay live, so an inline size override is
+            # honoured; only the other braces are escaped.
+            content = content.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\N")
+        else:
+            content = content.translate(ASS_CHARACTER_ESCAPES)
+            content = content.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\N")
         if not content:
             continue
         start = ass_time(segment.get("start_ms", 0))
         end = ass_time(segment.get("end_ms", 0))
-        lines.append(f"Dialogue: 0,{start},{end},Default,,0,0,0,,{content}")
+        lines.append(
+            f"Dialogue: 0,{start},{end},{style_settings['style_name']},,0,0,0,,{content}"
+        )
     return "\n".join(lines) + "\n"

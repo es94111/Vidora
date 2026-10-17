@@ -244,14 +244,11 @@
               <section class="settings-card card" id="settingsCard">
                 <button class="settings-toggle" id="settingsToggle" type="button" aria-expanded="false"><span class="settings-icon">☷</span><span><strong>播放偏好</strong><small>調整字幕顯示方式</small></span><b>⌄</b></button>
                 <div class="settings-body" id="settingsBody" hidden>
-                  <label class="setting-label">字幕大小 <span id="fontSizeLabel">22 px</span><input type="range" id="fontSizeInput" min="14" max="40" value="22"></label>
-                  <div class="color-row"><label>文字顏色<input type="color" id="fontColorInput" value="#ffffff"></label><label>背景顏色<input type="color" id="backgroundColorInput" value="#111827"></label></div>
-                  <label class="setting-label">背景透明度 <span id="opacityLabel">78%</span><input type="range" id="opacityInput" min="0" max="100" value="78"></label>
-                  <label class="setting-label">字幕位置<select id="positionInput"><option value="bottom">底部</option><option value="middle">中央</option><option value="top">頂部</option></select></label>
-                  <label class="setting-label">字幕外觀<select id="borderStyleInput"><option value="box">背景方框</option><option value="outline">文字描邊</option></select></label>
-                  <label class="setting-label">描邊寬度 <span id="outlineLabel">1</span><input type="range" id="outlineWidthInput" min="0" max="6" step="1" value="1"></label>
-                  <label class="setting-label">陰影深度 <span id="shadowLabel">0</span><input type="range" id="shadowDepthInput" min="0" max="6" step="1" value="0"></label>
+                  <div class="caption-style-groups" id="captionStylePanel"></div>
                   <p class="settings-note" id="captionFormatNote"></p>
+                  <div class="caption-style-actions">
+                    <button class="text-button" type="button" id="resetCaptionStyleButton">重設為預設樣式</button>
+                  </div>
                 </div>
               </section>
             </aside>

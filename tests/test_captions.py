@@ -166,6 +166,155 @@ class PlainCaptionTests(unittest.TestCase):
         self.assertEqual(plain, styled)
 
 
+class StyleSchemaTests(unittest.TestCase):
+    """G07: 六組 ASS 參數共用一份經驗證的 schema。"""
+
+    def test_every_group_from_the_plan_has_fields(self):
+        groups = {field["group"] for field in captions.CAPTION_STYLE_SCHEMA}
+        self.assertEqual(groups, set(captions.CAPTION_STYLE_GROUPS))
+        self.assertEqual(
+            captions.CAPTION_STYLE_GROUPS,
+            ("text", "colour", "outline", "placement", "scale", "advanced"),
+        )
+
+    def test_every_field_declares_what_it_feeds(self):
+        for field in captions.CAPTION_STYLE_SCHEMA:
+            self.assertTrue(field["key"])
+            self.assertTrue(field["label"])
+            self.assertIn(field["type"], {"int", "bool", "colour", "choice", "text"})
+            if field["type"] == "int":
+                self.assertLess(field["min"], field["max"])
+                self.assertLessEqual(field["min"], field["default"])
+                self.assertLessEqual(field["default"], field["max"])
+            if field["type"] == "choice":
+                self.assertIn(field["default"], [value for value, _ in field["choices"]])
+
+    def test_the_schema_the_page_receives_has_no_server_only_details(self):
+        schema = captions.style_schema()
+        self.assertEqual(schema["groups"], list(captions.CAPTION_STYLE_GROUPS))
+        self.assertNotIn("scale", schema["fields"][0], "the font scale stays on the server")
+        self.assertEqual(len(schema["fields"]), len(captions.CAPTION_STYLE_SCHEMA))
+
+    def test_an_empty_style_is_filled_with_the_defaults(self):
+        style = captions.clean_caption_style({})
+        for field in captions.CAPTION_STYLE_SCHEMA:
+            self.assertEqual(style[field["key"]], field["default"])
+
+    def test_every_field_is_bounded_or_coerced(self):
+        noisy = {
+            "font_family": "  Times   New Roman  ",
+            "font_size": "99",
+            "bold": "yes",
+            "italic": 0,
+            "font_color": "not-a-colour",
+            "secondary_color": "#0F0",
+            "background_opacity": "200",
+            "border_style": "GLOW",
+            "outline_width": -5,
+            "shadow_depth": 99,
+            "caption_alignment": "12",
+            "margin_l": -1,
+            "scale_x": "abc",
+            "rotation": "400",
+            "style_name": "",
+            "encoding": "300",
+            "inline_font_scale": "on",
+        }
+        style = captions.clean_caption_style(noisy)
+        self.assertEqual(style["font_family"], "Times New Roman", "a text field is normalised")
+        self.assertEqual(style["font_size"], 48)
+        self.assertTrue(style["bold"])
+        self.assertFalse(style["italic"])
+        self.assertEqual(style["font_color"], "#ffffff", "a broken colour falls back")
+        self.assertEqual(style["secondary_color"], "#0f0")
+        self.assertEqual(style["background_opacity"], 100)
+        self.assertEqual(style["border_style"], "box")
+        self.assertEqual(style["outline_width"], 0)
+        self.assertEqual(style["shadow_depth"], captions.MAX_SHADOW)
+        self.assertEqual(style["caption_alignment"], 9)
+        self.assertEqual(style["margin_l"], 0)
+        self.assertEqual(style["scale_x"], 100)
+        self.assertEqual(style["rotation"], 180)
+        self.assertEqual(style["style_name"], "Default")
+        self.assertEqual(style["encoding"], 255)
+        self.assertTrue(style["inline_font_scale"])
+
+    def test_the_alignment_sets_the_playback_row(self):
+        self.assertEqual(captions.clean_caption_style({"caption_alignment": 1})["position"], "bottom")
+        self.assertEqual(captions.clean_caption_style({"caption_alignment": 5})["position"], "middle")
+        self.assertEqual(captions.clean_caption_style({"caption_alignment": 9})["position"], "top")
+
+    def test_a_video_saved_before_the_grid_keeps_its_position(self):
+        style = captions.clean_caption_style({"position": "middle"})
+        self.assertEqual(style["caption_alignment"], 5, "the legacy choice must survive")
+        self.assertEqual(style["position"], "middle")
+
+
+class FullAssStyleTests(unittest.TestCase):
+    """每一組參數都要真的進入 ASS 樣式列。"""
+
+    def test_the_text_group_reaches_the_columns(self):
+        style = captions.ass_style({
+            "font_family": "Noto Sans TC", "font_size": 30, "bold": True,
+            "italic": True, "underline": True, "strikeout": True,
+        })
+        self.assertEqual(style["Fontname"], "Noto Sans TC")
+        self.assertEqual(style["Fontsize"], 57)
+        self.assertEqual(
+            (style["Bold"], style["Italic"], style["Underline"], style["StrikeOut"]),
+            (-1, -1, -1, -1),
+            "ASS writes -1 for an enabled style flag",
+        )
+        off = captions.ass_style({})
+        self.assertEqual((off["Bold"], off["Italic"]), (0, 0))
+
+    def test_the_colour_group_carries_four_colours_and_alpha(self):
+        style = captions.ass_style({
+            "font_color": "#ff0000", "secondary_color": "#00ff00",
+            "outline_color": "#0000ff", "background_color": "#ffffff", "background_opacity": 50,
+        })
+        self.assertEqual(style["PrimaryColour"], "&H000000FF")
+        self.assertEqual(style["SecondaryColour"], "&H0000FF00")
+        self.assertEqual(style["OutlineColour"], "&H00FF0000")
+        self.assertEqual(style["BackColour"][:4], "&H80", "50% opacity is alpha 128")
+        self.assertEqual(style["BackColour"][4:], "FFFFFF")
+
+    def test_the_placement_group_reaches_alignment_and_margins(self):
+        style = captions.ass_style({"caption_alignment": 7, "margin_l": 10, "margin_r": 20, "margin_v": 30})
+        self.assertEqual(style["Alignment"], 7)
+        self.assertEqual((style["MarginL"], style["MarginR"], style["MarginV"]), (10, 20, 30))
+
+    def test_the_scale_group_reaches_its_columns(self):
+        style = captions.ass_style({"scale_x": 120, "scale_y": 80, "spacing": 3, "rotation": -15})
+        self.assertEqual((style["ScaleX"], style["ScaleY"]), (120, 80))
+        self.assertEqual(style["Spacing"], 3)
+        self.assertEqual(style["Angle"], -15)
+
+    def test_the_advanced_group_names_the_style_and_encoding(self):
+        style = captions.ass_style({"style_name": "My Captions", "encoding": 134})
+        self.assertEqual(style["Name"], "My Captions")
+        self.assertEqual(style["Encoding"], 134)
+        text = captions.export_ass(SEGMENTS, "bilingual", {"style_name": "My Captions", "encoding": 134})
+        self.assertEqual(field(text, "Name"), "My Captions")
+        self.assertEqual(field(text, "Encoding"), "134")
+
+    def test_inline_font_size_overrides_are_escaped_by_default(self):
+        segments = [{"start_ms": 0, "end_ms": 1000, "source_text": r"a{\fs20}b", "translated_text": ""}]
+        dialogue = captions.export_ass(segments, "original", {}).splitlines()[-1]
+        self.assertIn(r"a\{\fs20\}b", dialogue, "an authored override must not change the look")
+
+    def test_the_switch_lets_an_override_through(self):
+        segments = [{"start_ms": 0, "end_ms": 1000, "source_text": r"a{\fs20}b", "translated_text": ""}]
+        dialogue = captions.export_ass(segments, "original", {"inline_font_scale": True}).splitlines()[-1]
+        self.assertIn(r"a{\fs20}b", dialogue)
+        self.assertNotIn(r"\{", dialogue, "the override is live in that mode")
+
+    def test_the_switch_never_touches_the_stored_text(self):
+        segments = [{"start_ms": 0, "end_ms": 1000, "source_text": r"a{\fs20}b", "translated_text": ""}]
+        captions.export_ass(segments, "original", {"inline_font_scale": True})
+        self.assertEqual(segments[0]["source_text"], r"a{\fs20}b")
+
+
 class CaptionSettingsTests(StoreTestCase):
     """G07: 播放與匯出共用的描邊／陰影設定會被驗證並保存。"""
 
@@ -198,6 +347,35 @@ class CaptionSettingsTests(StoreTestCase):
     def test_an_unknown_border_style_falls_back(self):
         saved = store.update_settings(self.video["id"], {"border_style": "neon"})
         self.assertEqual(saved["settings"]["border_style"], "box")
+
+    def test_every_schema_field_round_trips_through_the_store(self):
+        wanted = {
+            "font_family": "Noto Sans TC", "font_size": 40, "bold": True, "italic": True,
+            "underline": True, "strikeout": True, "font_color": "#112233",
+            "secondary_color": "#334455", "outline_color": "#556677",
+            "background_color": "#778899", "background_opacity": 40,
+            "border_style": "outline", "outline_width": 4, "shadow_depth": 3,
+            "caption_alignment": 9, "margin_l": 5, "margin_r": 6, "margin_v": 7,
+            "scale_x": 150, "scale_y": 50, "spacing": 5, "rotation": -30,
+            "style_name": "Lecture", "encoding": 134, "inline_font_scale": True,
+        }
+        saved = store.update_settings(self.video["id"], wanted)["settings"]
+        for key, value in wanted.items():
+            self.assertEqual(saved[key], value, key)
+        self.assertEqual(saved["position"], "top", "the playback row follows the grid")
+
+    def test_a_new_style_field_cannot_be_filled_beyond_its_bounds(self):
+        saved = store.update_settings(self.video["id"], {
+            "scale_x": 10_000, "spacing": -900, "margin_v": 5_000, "encoding": 9_000,
+            "caption_alignment": 0, "shadow_depth": 900, "font_color": "chartreuse",
+        })["settings"]
+        self.assertEqual(saved["scale_x"], 200)
+        self.assertEqual(saved["spacing"], -20)
+        self.assertEqual(saved["margin_v"], 400)
+        self.assertEqual(saved["encoding"], 255)
+        self.assertEqual(saved["caption_alignment"], 1)
+        self.assertEqual(saved["shadow_depth"], captions.MAX_SHADOW)
+        self.assertEqual(saved["font_color"], "#ffffff")
 
     def test_the_saved_style_reaches_the_export(self):
         store.update_settings(self.video["id"], {
