@@ -267,7 +267,15 @@ def _job_step_assets(context):
         raise RuntimeError("影片已不存在。")
     if not refreshed.get("segments"):
         raise RuntimeError("沒有字幕資料，無法生成簡介與摘要。")
-    assets = ai.generate_reading_assets(refreshed["segments"])
+    def note_chunk(index, total):
+        if total > 1:
+            low, high = JOB_STEP_WINDOWS["assets"]
+            context.report(
+                "分段整理逐字稿", low + int((high - low) * (index - 1) / total),
+                f"已完成第 {index}／{total} 段逐字稿整理。",
+            )
+
+    assets = ai.generate_reading_assets(refreshed["segments"], on_progress=note_chunk)
     context.check()
     saved = store.save_reading_assets(context.video_id, assets)
     if saved is None:

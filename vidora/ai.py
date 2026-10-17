@@ -103,9 +103,13 @@ def translate_batch(segments, glossary, preceding_context=""):
     return [by_id[index] for index in range(len(segments))]
 
 
-def generate_reading_assets(segments):
-    if not segments:
-        raise ValueError("請先匯入或轉錄字幕，再產生閱讀內容。")
+TRANSCRIPT_BUDGET = 60000
+CHUNK_BUDGET = 48000
+CHUNK_MIN_SHARE = 0.25
+
+
+def transcript_lines(segments):
+    """Turn segments into ``[hh:mm:ss] original / translation`` lines."""
     lines = []
     for item in segments:
         start = max(0, int(item.get("start_ms", 0))) // 1000
@@ -116,9 +120,102 @@ def generate_reading_assets(segments):
         translated = str(item.get("translated_text", "")).strip()
         if original or translated:
             lines.append(f"[{timestamp}] {original}" + (f" / {translated}" if translated else ""))
+    return lines
+
+
+def split_transcript(lines, budget=CHUNK_BUDGET):
+    """Split transcript lines on boundaries so no chunk exceeds the budget.
+
+    Every line ends up in exactly one chunk: long transcripts are summarised in
+    parts instead of being cut, and the last part is folded into the previous one
+    when it would only carry a sliver of the recording.
+    """
+    chunks = []
+    current = []
+    current_size = 0
+    for line in lines:
+        size = len(line) + 1
+        if current and current_size + size > budget:
+            chunks.append(current)
+            current = []
+            current_size = 0
+        current.append(line)
+        current_size += size
+    if current:
+        chunks.append(current)
+    if len(chunks) > 1:
+        tail_size = sum(len(line) + 1 for line in chunks[-1])
+        previous_size = sum(len(line) + 1 for line in chunks[-2])
+        if tail_size < budget * CHUNK_MIN_SHARE and previous_size + tail_size <= budget:
+            chunks[-2].extend(chunks.pop())
+    return chunks
+
+
+def summarise_chunks(chunks, on_progress=None):
+    """Reduce each part to its key points and quotes so the final pass sees all of it."""
+    summaries = []
+    total = len(chunks)
+    for index, chunk in enumerate(chunks, start=1):
+        if on_progress:
+            on_progress(index, total)
+        try:
+            raw = complete([
+                {
+                    "role": "system",
+                    "content": (
+                        "你是影片學習編輯。以下是一段逐字稿分段，請只根據內容整理重點。"
+                        "不可補造沒有出現的事實，並保留可回查的時間標記。只回傳 JSON 物件。"
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        "回傳兩個欄位：points（3 到 8 條重點字串，每條含時間標記）與 "
+                        "quotes（最多 5 條，物件陣列，欄位 time 與 text，text 須為逐字稿原文）。"
+                        f"\n\n分段 {index}／{total}：\n" + "\n".join(chunk)
+                    ),
+                },
+            ], json_mode=True)
+            payload = json.loads(raw)
+        except Exception as error:
+            raise RuntimeError(f"第 {index}／{total} 段摘要失敗：{error}") from error
+        points = [str(item).strip() for item in payload.get("points") or [] if str(item).strip()]
+        quotes = []
+        for item in payload.get("quotes") or []:
+            if not isinstance(item, dict):
+                continue
+            text = str(item.get("text", "")).strip()
+            if text:
+                quotes.append({"time": str(item.get("time", "")).strip(), "text": text})
+        if not points and not quotes:
+            raise RuntimeError(f"第 {index}／{total} 段摘要沒有回傳可用的重點。")
+        summaries.append({"index": index, "points": points, "quotes": quotes})
+    return summaries
+
+
+def render_chunk_summaries(summaries):
+    blocks = []
+    for summary in summaries:
+        lines = [f"[分段 {summary['index']}／{len(summaries)}]"]
+        lines.extend(f"- {point}" for point in summary["points"])
+        lines.extend(
+            f"- 引述 {quote['time']}：{quote['text']}" for quote in summary["quotes"]
+        )
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def generate_reading_assets(segments, on_progress=None):
+    if not segments:
+        raise ValueError("請先匯入或轉錄字幕，再產生閱讀內容。")
+    lines = transcript_lines(segments)
     transcript = "\n".join(lines)
-    if len(transcript) > 72000:
-        transcript = transcript[:52000] + "\n[中段字幕略]...\n" + transcript[-20000:]
+    if len(transcript) > TRANSCRIPT_BUDGET:
+        # Long recordings are summarised part by part and then merged, so every
+        # minute of the transcript contributes instead of being cut off.
+        chunks = split_transcript(lines)
+        summaries = summarise_chunks(chunks, on_progress=on_progress)
+        transcript = render_chunk_summaries(summaries)
     raw = complete([
         {
             "role": "system",
@@ -136,7 +233,7 @@ def generate_reading_assets(segments):
                 "intro_zh（一段繁中簡介）、summary_original（原文精簡總結）、"
                 "summary_zh（繁中精簡總結）、summary_full_original（含核心結論、章節重點、"
                 "關鍵引述、行動項目的原文完整總結）、summary_full_zh（相同結構的繁中完整總結）。"
-                "每個欄位都必須有內容。\n\n逐字稿：\n" + transcript
+                "每個欄位都必須有內容。\n\n逐字稿或分段摘要：\n" + transcript
             ),
         },
     ], json_mode=True)
