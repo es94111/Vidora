@@ -89,7 +89,16 @@ Create a Docker Hub repository named `vidora`, then add these repository secrets
 - `DOCKERHUB_USERNAME`: your Docker Hub username
 - `DOCKERHUB_TOKEN`: a Docker Hub access token with read and write permissions
 
-The workflow in `.github/workflows/docker-publish.yml` builds and publishes `YOUR_DOCKERHUB_USERNAME/vidora:latest` when code is pushed to `main`. Pushing a Git tag such as `v1.0.0` also publishes an image with that tag. Docker Hub credentials are stored as GitHub Actions secrets and should not be committed to the repository.
+The workflow in `.github/workflows/docker-publish.yml` builds and publishes `YOUR_DOCKERHUB_USERNAME/vidora:latest` when code is pushed to `main`. Pushing a Git tag such as `v1.0.0` also publishes an image with that tag. Each run publishes a multi-architecture image manifest covering `linux/amd64` and `linux/arm64`, so the same tag works on Intel/AMD hosts and on ARM64 hosts such as Apple Silicon and ARM servers. Docker Hub credentials are stored as GitHub Actions secrets and should not be committed to the repository.
+
+To build the same multi-architecture image locally, create a builder that supports both platforms and push the result straight to a registry:
+
+```sh
+docker buildx create --use --name vidora-builder
+docker buildx build --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAME/vidora:latest --push .
+```
+
+Keep using `docker build -t vidora:latest .` for a single-architecture image matching the machine you build on.
 
 To enable AI features, set `OPENAI_API_KEY` in the environment or `.env`. You can change the OpenAI-compatible base URL, chat model, and transcription model with `OPENAI_BASE_URL`, `VIDORA_CHAT_MODEL`, and `VIDORA_TRANSCRIPTION_MODEL`. Automatic transcription requires FFmpeg and sends only detected speech clips to the configured transcription service. Translation, generated summaries, and generated answers send transcript text to the configured chat service. Ask AI sends a still image only when the user leaves “附上目前畫面” enabled and asks a question. Set `VIDORA_VISION_MODEL=none` when the configured model cannot see images: the checkbox is disabled, the request says so before sending, and the frame is dropped instead of being sent to a provider that would ignore it. The saved question records whether a frame was actually used. Google Search context is optional and requires a Custom Search API key and search engine ID.
 
