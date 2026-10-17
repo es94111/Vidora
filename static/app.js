@@ -2376,9 +2376,9 @@ function wireEvents() {
       event.preventDefault(); $("#askForm").requestSubmit();
     }
   });
-  $("#logoutButton").addEventListener("click", async () => {
-    try { await request("/auth/logout", { method: "POST" }); window.location.reload(); }
-    catch (error) { notify(error.message); }
+  $("#logoutButton").addEventListener("click", () => signOut(false));
+  $("#logoutEverywhereButton").addEventListener("click", () => {
+    if (window.confirm("登出所有裝置？目前在其他瀏覽器開啟的 Vidora 也需要重新登入。")) signOut(true);
   });
   document.addEventListener("keydown", handleShortcuts);
   document.addEventListener("click", (event) => {
@@ -2441,6 +2441,15 @@ function wireEvents() {
       notify(error.message);
     }
   });
+}
+
+async function signOut(everywhere) {
+  try {
+    await request(`/auth/logout${everywhere ? "?all=1" : ""}`, { method: "POST" });
+    window.location.reload();
+  } catch (error) {
+    notify(error.message);
+  }
 }
 
 async function openVideoFromHash() {

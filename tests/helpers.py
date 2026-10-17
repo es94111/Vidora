@@ -1,3 +1,4 @@
+import io
 import json
 import shutil
 import tempfile
@@ -35,7 +36,10 @@ class FakeStorage:
         Path(destination).write_bytes(self.objects[key])
 
     def open_range(self, key, start, end, size=None):
-        raise NotImplementedError
+        payload = self.objects[key]
+        size = len(payload) if size is None else size
+        last = size - 1 if end is None else end
+        return io.BytesIO(payload[start:last + 1]), size
 
     def delete(self, key):
         self.deleted.append(key)

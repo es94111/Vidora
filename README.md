@@ -67,6 +67,7 @@ python3 -m unittest discover -s tests -t .
 | `tests/test_subtitle_editing.py` | Batch operations, revisions, conflicts and the editing API |
 | `tests/test_reading_exports.py` | Reading product provenance and the split downloads |
 | `tests/test_chat.py` | Saved conversations per video and question persistence |
+| `tests/test_sessions.py` | Session revocation, log-out scopes and private media headers |
 
 ## Run with Docker
 
@@ -89,6 +90,8 @@ Create a Docker Hub repository named `vidora`, then add these repository secrets
 The workflow in `.github/workflows/docker-publish.yml` builds and publishes `YOUR_DOCKERHUB_USERNAME/vidora:latest` when code is pushed to `main`. Pushing a Git tag such as `v1.0.0` also publishes an image with that tag. Docker Hub credentials are stored as GitHub Actions secrets and should not be committed to the repository.
 
 To enable AI features, set `OPENAI_API_KEY` in the environment or `.env`. You can change the OpenAI-compatible base URL, chat model, and transcription model with `OPENAI_BASE_URL`, `VIDORA_CHAT_MODEL`, and `VIDORA_TRANSCRIPTION_MODEL`. Automatic transcription requires FFmpeg and sends only detected speech clips to the configured transcription service. Translation, generated summaries, and generated answers send transcript text to the configured chat service. Ask AI sends a still image only when the user leaves “附上目前畫面” enabled and asks a question. Google Search context is optional and requires a Custom Search API key and search engine ID.
+
+Signing out revokes the session on the server straight away: the cookie stops working even if it was copied, and **登出所有裝置** invalidates every session of the account that was issued before that moment. Records are pruned once the session would have expired anyway, and only a SHA-256 fingerprint of the cookie is stored, never the token itself. Media responses are marked `Cache-Control: private` so a shared cache cannot keep another account's video.
 
 To require restricted Google sign-in, configure all five values in `.env`: `VIDORA_GOOGLE_CLIENT_ID`, `VIDORA_GOOGLE_CLIENT_SECRET`, `VIDORA_GOOGLE_REDIRECT_URI`, `VIDORA_SESSION_SECRET` (at least 32 characters), and `VIDORA_AUTH_ALLOWED_EMAILS` (comma-separated addresses). Generate a session secret with `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'`. Register the redirect URI in the Google OAuth client. For a public deployment, use an HTTPS redirect URI and set `VIDORA_PUBLIC_ORIGIN` to the service origin if a reverse proxy's forwarded host or protocol differs. Startup rejects incomplete OAuth configuration. When OAuth settings are empty, Vidora remains unauthenticated for local use. Local `run.py` loads `.env` without replacing values already set in the process environment; Docker reads the same file through `--env-file`.
 

@@ -702,6 +702,68 @@ def update_subtitles(video_id, operations, base_revision=None, owner=None, previ
         return result
 
 
+def revoke_session(fingerprint, email="", expires_at=""):
+    """Remember a signed-out session so its cookie stops working immediately."""
+    fingerprint = str(fingerprint or "").strip()
+    if not fingerprint:
+        raise ValueError("缺少 session 指紋。")
+    now = _now()
+    with connect() as db:
+        db.execute(
+            "INSERT INTO revoked_sessions(fingerprint, email, expires_at, revoked_at) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT(fingerprint) DO UPDATE SET revoked_at = excluded.revoked_at",
+            # An empty expiry means "no known end": such a record is never pruned.
+            (fingerprint, str(email or "").lower()[:200], str(expires_at or ""), now),
+        )
+        db.execute("DELETE FROM revoked_sessions WHERE expires_at != '' AND expires_at < ?", (now,))
+    return True
+
+
+def revoke_account_sessions(email, before=None):
+    """Invalidate every session issued before now for one account."""
+    email = str(email or "").strip().lower()
+    if not email:
+        raise ValueError("缺少帳號。")
+    moment = int(before if before is not None else _now_timestamp())
+    with connect() as db:
+        db.execute(
+            "INSERT INTO revoked_accounts(email, revoked_before, revoked_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(email) DO UPDATE SET revoked_before = excluded.revoked_before, "
+            "revoked_at = excluded.revoked_at",
+            (email, moment, _now()),
+        )
+    return moment
+
+
+def session_revocation(fingerprint, email="", issued_at=0):
+    """Whether a session was revoked by signing out, individually or account wide."""
+    fingerprint = str(fingerprint or "").strip()
+    email = str(email or "").strip().lower()
+    with connect() as db:
+        if fingerprint and db.execute(
+            "SELECT 1 FROM revoked_sessions WHERE fingerprint = ?", (fingerprint,)
+        ).fetchone() is not None:
+            return True
+        if not email:
+            return False
+        row = db.execute(
+            "SELECT revoked_before FROM revoked_accounts WHERE email = ?", (email,)
+        ).fetchone()
+    if row is None:
+        return False
+    try:
+        issued = int(issued_at or 0)
+    except (TypeError, ValueError):
+        issued = 0
+    # A session issued in the same second as the account-wide sign-out is treated
+    # as revoked too, so "sign out everywhere" cannot be beaten by a fast login.
+    return issued <= int(row["revoked_before"] or 0)
+
+
+def _now_timestamp():
+    return int(datetime.now(timezone.utc).timestamp())
+
+
 MAX_CHAT_MESSAGES = 500
 MAX_CHAT_MESSAGE_CHARS = 8000
 CHAT_ROLES = ("user", "assistant")

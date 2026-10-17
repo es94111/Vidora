@@ -382,6 +382,29 @@ def _chat_messages(db, owner):
     db.execute("CREATE INDEX IF NOT EXISTS idx_chat_video ON chat_messages(video_id, created_at)")
 
 
+def _session_revocation(db, owner):
+    """已登出的 session 與整帳號撤銷時間（ACC）。"""
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS revoked_sessions (
+            fingerprint TEXT PRIMARY KEY,
+            email TEXT NOT NULL DEFAULT '',
+            expires_at TEXT NOT NULL,
+            revoked_at TEXT NOT NULL
+        )
+        """
+    )
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS revoked_accounts (
+            email TEXT PRIMARY KEY,
+            revoked_before INTEGER NOT NULL,
+            revoked_at TEXT NOT NULL
+        )
+        """
+    )
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -390,6 +413,7 @@ MIGRATIONS = (
     (5, "language_selection", _language_selection),
     (6, "reading_provenance", _reading_provenance),
     (7, "chat_messages", _chat_messages),
+    (8, "session_revocation", _session_revocation),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

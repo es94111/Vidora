@@ -609,7 +609,17 @@ class VidoraHandler(BaseHTTPRequestHandler):
         if path == "/auth/logout":
             if not self._require_api_access() or not self._require_same_origin():
                 return
-            body = json.dumps({"logged_out": True}).encode("utf-8")
+            session = self._session()
+            token = self._cookie(auth.COOKIE_NAME)
+            everywhere = query.get("all", [""])[0] in {"1", "true"}
+            try:
+                if everywhere and session.get("email"):
+                    auth.revoke_account_sessions(session["email"])
+                else:
+                    auth.revoke_session(token)
+            except Exception as error:
+                print(f"Unable to revoke the session: {error}")
+            body = json.dumps({"logged_out": True, "revoked_everywhere": bool(everywhere)}).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -1390,6 +1400,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
             self.send_response(206 if partial else 200)
             self.send_header("Content-Type", video.get("media_type") or "application/octet-stream")
             self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Cache-Control", "private, max-age=0, must-revalidate")
             self.send_header("Content-Length", str(length))
             if download:
                 filename = _safe_filename(video.get("filename") or f"{video['title']}.mp4")

@@ -7,6 +7,9 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+from datetime import datetime, timezone
+
+from . import store
 
 
 COOKIE_NAME = "vidora_session"
@@ -74,6 +77,7 @@ def create_session(email, subject):
     payload = {
         "email": email.lower(),
         "sub": subject,
+        "iat": int(time.time()),
         "exp": int(time.time()) + SESSION_TTL_SECONDS,
         "jti": uuid.uuid4().hex,
     }
@@ -82,6 +86,11 @@ def create_session(email, subject):
         config["session_secret"].encode("utf-8"), encoded.encode("ascii"), hashlib.sha256
     ).digest()
     return f"{encoded}.{_b64(signature)}"
+
+
+def fingerprint(token):
+    """A stable, non-reversible handle for one session cookie."""
+    return hashlib.sha256(str(token or "").encode("ascii", "ignore")).hexdigest()
 
 
 def read_session(token):
@@ -101,9 +110,39 @@ def read_session(token):
         email = str(payload.get("email", "")).lower()
         if email not in config["allowed_emails"] or not payload.get("sub"):
             return None
+        if store.session_revocation(fingerprint(token), email, payload.get("iat", 0)):
+            # Signed out, or every session of this account was revoked after it was issued.
+            return None
         return {"email": email, "sub": payload["sub"], "expires_at": payload["exp"]}
     except (ValueError, TypeError, KeyError, json.JSONDecodeError):
         return None
+
+
+def revoke_session(token):
+    """Make one session cookie stop working; safe to call twice."""
+    if not token or "." not in token:
+        return False
+    payload = _payload_without_verifying(token)
+    expires = payload.get("exp", int(time.time()) + SESSION_TTL_SECONDS)
+    try:
+        expires_at = datetime.fromtimestamp(int(expires), timezone.utc).isoformat()
+    except (TypeError, ValueError, OverflowError, OSError):
+        expires_at = ""
+    return store.revoke_session(fingerprint(token), str(payload.get("email", "")).lower(), expires_at)
+
+
+def revoke_account_sessions(email):
+    """Sign every browser of one account out, not just this one."""
+    return store.revoke_account_sessions(str(email or "").lower())
+
+
+def _payload_without_verifying(token):
+    try:
+        encoded = token.split(".", 1)[0]
+        payload = json.loads(_unb64(encoded))
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
 
 
 def new_state():
