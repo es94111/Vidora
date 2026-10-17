@@ -1,6 +1,7 @@
 import json
 import re
 import unicodedata
+from collections.abc import Mapping
 
 
 TIMECODE = re.compile(
@@ -350,15 +351,166 @@ def ass_style(settings=None):
     return result
 
 
-def export_captions(segments, fmt="vtt", language="bilingual", style=None):
+_MISSING_LAYOUT_VALUE = object()
+
+
+def _layout_value(value, key, default=None):
+    if isinstance(value, Mapping):
+        return value.get(key, default)
+    return getattr(value, key, default)
+
+
+def _layout_lines(value):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, (list, tuple)):
+        return [str(item) for item in value]
+    return None
+
+
+def _layout_candidates(layout):
+    """Normalise one approved result, a stored row, or an ordered collection."""
+    if layout is None:
+        return []
+    if isinstance(layout, Mapping):
+        nested = layout.get("layout_json")
+        if isinstance(nested, Mapping):
+            nested_candidates = _layout_candidates(nested)
+            if nested_candidates and not any(
+                _layout_lines_for(layout, language) is not None
+                for language in ("source", "translated")
+            ):
+                return nested_candidates
+        for key in ("layouts", "layout_results", "results", "cues", "segments", "items"):
+            value = layout.get(key)
+            if isinstance(value, (list, tuple)):
+                return list(value)
+        # A mapping keyed by cue id is a convenient persisted/JSON form.  Do
+        # not mistake the nested ``source``/``translated`` mappings for it.
+        if not any(key in layout for key in (
+            "source_lines", "translated_lines", "source", "translated",
+            "layout_json", "source_text", "translated_text",
+        )):
+            values = [value for value in layout.values() if isinstance(value, Mapping)]
+            if values and len(values) == len(layout):
+                return values
+        return [layout]
+    if isinstance(layout, (list, tuple)):
+        return list(layout)
+    return [layout]
+
+
+def _layout_lines_for(value, language):
+    """Return exact approved fragments, never rebuilding them from grapheme indexes."""
+    detail = _layout_value(value, language, _MISSING_LAYOUT_VALUE)
+    raw = _MISSING_LAYOUT_VALUE
+    lines = _MISSING_LAYOUT_VALUE
+    if detail is not _MISSING_LAYOUT_VALUE:
+        raw = _layout_value(detail, "raw_lines", _MISSING_LAYOUT_VALUE)
+        lines = _layout_value(detail, "lines", _MISSING_LAYOUT_VALUE)
+    # Persisted rows retain exact fragments inside layout_json; prefer those
+    # over trimmed denormalized display lines after a database round-trip.
+    if raw is _MISSING_LAYOUT_VALUE:
+        nested = _layout_value(value, "layout_json", _MISSING_LAYOUT_VALUE)
+        if isinstance(nested, Mapping) and nested is not value:
+            nested_detail = _layout_value(nested, language, _MISSING_LAYOUT_VALUE)
+            if nested_detail is not _MISSING_LAYOUT_VALUE:
+                raw = _layout_value(nested_detail, "raw_lines", _MISSING_LAYOUT_VALUE)
+                if lines is _MISSING_LAYOUT_VALUE:
+                    lines = _layout_value(nested_detail, "lines", _MISSING_LAYOUT_VALUE)
+    if raw is _MISSING_LAYOUT_VALUE:
+        raw = _layout_value(value, f"{language}_raw_lines", _MISSING_LAYOUT_VALUE)
+    if lines is _MISSING_LAYOUT_VALUE:
+        lines = _layout_value(value, f"{language}_lines", _MISSING_LAYOUT_VALUE)
+    if raw is not _MISSING_LAYOUT_VALUE:
+        raw_lines = _layout_lines(raw)
+        if raw_lines is not None and (raw_lines or lines is _MISSING_LAYOUT_VALUE):
+            return raw_lines
+    if lines is not _MISSING_LAYOUT_VALUE:
+        return _layout_lines(lines)
+    nested = _layout_value(value, "layout_json", _MISSING_LAYOUT_VALUE)
+    if isinstance(nested, Mapping) and nested is not value:
+        return _layout_lines_for(nested, language)
+    return None
+
+
+def _layout_identity(value):
+    cue_id = _layout_value(value, "cue_id")
+    if cue_id is None:
+        cue_id = _layout_value(value, "id")
+    ordinal = _layout_value(value, "ordinal")
+    return cue_id, ordinal
+
+
+def _select_layout_for_segment(layout, segment, index):
+    candidates = _layout_candidates(layout)
+    if not candidates:
+        return None
+    segment_id = _layout_value(segment, "id")
+    if segment_id is None:
+        segment_id = _layout_value(segment, "cue_id")
+    segment_ordinal = _layout_value(segment, "ordinal")
+    if segment_id is not None:
+        for candidate in candidates:
+            candidate_id, _ = _layout_identity(candidate)
+            if candidate_id is not None and str(candidate_id) == str(segment_id):
+                return candidate
+    if segment_ordinal is not None:
+        for candidate in candidates:
+            _, candidate_ordinal = _layout_identity(candidate)
+            if candidate_ordinal is not None and str(candidate_ordinal) == str(segment_ordinal):
+                return candidate
+    unkeyed = [candidate for candidate in candidates if _layout_identity(candidate) == (None, None)]
+    if len(candidates) == 1 and index == 0:
+        return candidates[0]
+    if len(unkeyed) == len(candidates) and index < len(candidates):
+        return candidates[index]
+    return None
+
+
+def _approved_segment_texts(segment, layout, index):
+    """Return ``(source, translated, matched)`` for an approved cue layout."""
+    candidate = _select_layout_for_segment(layout, segment, index)
+    if candidate is None:
+        return None, None, False
+    values = {}
+    for language in ("source", "translated"):
+        lines = _layout_lines_for(candidate, language)
+        if lines is None:
+            original_key = f"{language}_text"
+            values[language] = str(_layout_value(segment, original_key, "") or "").strip()
+        else:
+            values[language] = "\n".join(lines)
+    return values["source"], values["translated"], True
+
+
+def _coalesce_layout(layout=None, approved_layout=None, layout_result=None):
+    return layout if layout is not None else (
+        approved_layout if approved_layout is not None else layout_result
+    )
+
+
+def export_captions(segments, fmt="vtt", language="bilingual", style=None,
+                    layout=None, approved_layout=None, layout_result=None):
+    approved = _coalesce_layout(layout, approved_layout, layout_result)
     if fmt.lower() == "ass":
-        return export_ass(segments, language, style)
+        return export_ass(
+            segments, language, style, layout=approved,
+        )
     srt = fmt.lower() == "srt"
     separator = " --> "
     cues = []
     for index, segment in enumerate(segments, start=1):
-        source = segment["source_text"].strip()
-        translated = segment["translated_text"].strip()
+        if approved is None:
+            source = segment["source_text"].strip()
+            translated = segment["translated_text"].strip()
+        else:
+            source, translated, matched = _approved_segment_texts(segment, approved, index - 1)
+            if not matched:
+                source = segment["source_text"].strip()
+                translated = segment["translated_text"].strip()
         if language == "original":
             content = source
         elif language == "translated":
@@ -573,7 +725,9 @@ def wrap_caption_text(text, max_width, font_px, spacing_px=0, protect_tags=False
     return "\n".join(lines)
 
 
-def export_ass(segments, language="bilingual", style=None):
+def export_ass(segments, language="bilingual", style=None,
+               layout=None, approved_layout=None, layout_result=None):
+    approved = _coalesce_layout(layout, approved_layout, layout_result)
     def ass_time(milliseconds):
         centiseconds = max(0, int(milliseconds)) // 10
         hours, remainder = divmod(centiseconds, 360_000)
@@ -609,16 +763,25 @@ def export_ass(segments, language="bilingual", style=None):
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
-    for segment in segments:
-        source = str(segment.get("source_text", "")).strip()
-        translated = str(segment.get("translated_text", "")).strip()
+    for index, segment in enumerate(segments):
+        if approved is None:
+            source = str(segment.get("source_text", "")).strip()
+            translated = str(segment.get("translated_text", "")).strip()
+        else:
+            source, translated, matched = _approved_segment_texts(segment, approved, index)
+            if not matched:
+                source = str(segment.get("source_text", "")).strip()
+                translated = str(segment.get("translated_text", "")).strip()
         if language == "original":
             parts = [source]
         elif language == "translated":
             parts = [translated or source]
         else:
             parts = [source, translated]
-        content = "\n".join(wrapped(text) for text in parts if text)
+        if approved is None:
+            content = "\n".join(wrapped(text) for text in parts if text)
+        else:
+            content = "\n".join(text for text in parts if text)
         if not inline_tags:
             # With inline sizes on, the author's {\fs} tags stay live.
             content = content.translate(ASS_CHARACTER_ESCAPES)

@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest import mock
 
 from vidora import jobs, server, store
+from vidora.subtitle_layout import layout_segment
 
 from .helpers import ApiTestCase, StoreTestCase, quiet
 
@@ -165,6 +166,55 @@ class ExportJobTests(ApiTestCase):
             status, payload = self.queue()
         self.assertEqual(status, 503)
         self.assertIn("FFmpeg", payload["error"])
+
+    def test_active_layout_is_pinned_in_export_job(self):
+        layout = layout_segment(store.list_segments(self.video["id"], owner=API_OWNER)[0], {"max_width": 120})
+        store.apply_subtitle_layout(
+            self.video["id"], layout, owner=API_OWNER,
+            base_subtitle_revision=store.subtitle_revision(self.video["id"], owner=API_OWNER),
+        )
+        status, payload = self.queue("&layout=active")
+        self.assertEqual(status, 202, payload)
+        self.assertEqual(payload["job"]["params"]["layout"], "active")
+        self.assertTrue(payload["job"]["params"]["layout_snapshot"])
+
+    def test_retry_keeps_the_original_layout_snapshot_after_active_layout_changes(self):
+        first_layout = layout_segment(
+            store.list_segments(self.video["id"], owner=API_OWNER)[0], {"max_width": 120},
+        )
+        first = store.apply_subtitle_layout(
+            self.video["id"], first_layout, owner=API_OWNER,
+            base_subtitle_revision=store.subtitle_revision(self.video["id"], owner=API_OWNER),
+        )
+        status, payload = self.queue("&layout=active")
+        self.assertEqual(status, 202, payload)
+        original_snapshot = payload["job"]["params"]["layout_snapshot"]
+        failed = store.update_processing_job(
+            payload["job"]["id"], {"status": "failed", "error": "test failure"},
+        )
+        self.assertEqual(failed["status"], "failed")
+        second_layout = dict(first_layout.as_dict())
+        second_layout["source_lines"] = ["replacement layout"]
+        store.apply_subtitle_layout(
+            self.video["id"], second_layout, owner=API_OWNER,
+            base_subtitle_revision=store.subtitle_revision(self.video["id"], owner=API_OWNER),
+        )
+        retried = store.retry_processing_job(payload["job"]["id"], owner=API_OWNER)
+        self.assertEqual(retried["params"]["layout_snapshot"], original_snapshot)
+
+    def test_stale_active_layout_is_rejected_before_export_queueing(self):
+        layout = layout_segment(store.list_segments(self.video["id"], owner=API_OWNER)[0], {"max_width": 120})
+        store.apply_subtitle_layout(
+            self.video["id"], layout, owner=API_OWNER,
+            base_subtitle_revision=store.subtitle_revision(self.video["id"], owner=API_OWNER),
+        )
+        store.update_segment(
+            self.video["id"], store.list_segments(self.video["id"], owner=API_OWNER)[0]["id"],
+            {"source_text": "changed"}, owner=API_OWNER,
+        )
+        status, payload = self.queue("&layout=active")
+        self.assertEqual(status, 409)
+        self.assertEqual(store.list_processing_jobs(owner=API_OWNER), [])
 
     def test_a_video_without_captions_cannot_be_exported(self):
         bare = store.create_video("空的", owner=API_OWNER)

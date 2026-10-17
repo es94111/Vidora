@@ -118,6 +118,7 @@
                 <button type="button" id="renameVideoButton">重新命名影片</button>
                 <label class="move-video-action">移至資料夾<select id="moveVideoFolderSelect" aria-label="將影片移至資料夾"></select></label>
                 <button type="button" id="captionSettingsButton">調整字幕樣式</button>
+                <button type="button" id="subtitleLayoutButton">智慧換行</button>
                 <button type="button" id="refetchVideoButton">重新取得影片</button>
                 <a id="openSourceLink" href="#" target="_blank" rel="noopener noreferrer">開啟原始網址</a>
                 <a id="downloadVideoLink" href="#">下載目前影片</a>
@@ -347,6 +348,33 @@
       <div class="folder-dialog-actions">
         <button class="outline-button" type="button" id="previewBatchEditButton">預覽</button>
         <button class="primary-button" type="submit" id="applyBatchEditButton">套用並建立新版本</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="batch-dialog subtitle-layout-dialog" id="subtitleLayoutDialog" aria-labelledby="subtitleLayoutTitle">
+    <div class="reading-dialog-header">
+      <div><h2 id="subtitleLayoutTitle">智慧換行與斷行</h2><p>保留字幕原文與時間，只調整同一則字幕內的顯示行。</p></div>
+      <button class="icon-button" id="closeSubtitleLayoutButton" type="button" aria-label="關閉智慧換行">×</button>
+    </div>
+    <form class="batch-form" id="subtitleLayoutForm">
+      <div class="subtitle-layout-grid">
+        <label for="subtitleLayoutMaxWidth">可用寬度<input id="subtitleLayoutMaxWidth" type="number" min="80" max="4000" step="1" value="640"></label>
+        <label for="subtitleLayoutMaxLines">每語最多行數<input id="subtitleLayoutMaxLines" type="number" min="1" max="6" step="1" value="2"></label>
+        <label for="subtitleLayoutMaxTotalLines">雙語最多總行數<input id="subtitleLayoutMaxTotalLines" type="number" min="1" max="8" step="1" value="4"></label>
+        <label for="subtitleLayoutMode">排版語言<select id="subtitleLayoutMode"><option value="bilingual">原文＋繁中</option><option value="original">只排原文</option><option value="translated">只排繁中</option></select></label>
+      </div>
+      <div class="subtitle-layout-options">
+        <label><input id="subtitleLayoutKeepManual" type="checkbox" checked> 保留人工換行</label>
+        <label><input id="subtitleLayoutProtectTags" type="checkbox" checked> 保護格式標籤與完整詞組</label>
+      </div>
+      <p class="batch-status" id="subtitleLayoutStatus" role="status" aria-live="polite"></p>
+      <div class="subtitle-layout-summary" id="subtitleLayoutSummary" hidden></div>
+      <div class="subtitle-layout-preview" id="subtitleLayoutPreview" role="list"></div>
+      <div class="folder-dialog-actions">
+        <button class="outline-button" type="button" id="previewSubtitleLayoutButton">預覽</button>
+        <button class="outline-button" type="button" id="restoreSubtitleLayoutButton">回復上一版</button>
+        <button class="primary-button" type="submit" id="applySubtitleLayoutButton">套用排版</button>
       </div>
     </form>
   </dialog>

@@ -31,6 +31,23 @@ def field(text, name):
     return dict(zip(columns, style_line(text)))[name]
 
 
+class ApprovedLayoutExportTests(unittest.TestCase):
+    def test_persisted_layout_prefers_exact_raw_fragments(self):
+        layout = {
+            "layout_json": {
+                "source": {"raw_lines": [" a "]},
+                "translated": {"raw_lines": ["譯文"]},
+            },
+            "source_lines": ["a"],
+            "translated_lines": ["譯文"],
+        }
+        output = captions.export_captions(
+            [{"start_ms": 0, "end_ms": 1000, "source_text": " a ", "translated_text": "譯文"}],
+            fmt="srt", layout=layout,
+        )
+        self.assertIn("\n a \n譯文", output)
+
+
 class AssStyleTests(unittest.TestCase):
     def test_the_default_style_matches_the_player_defaults(self):
         style = captions.ass_style({})
@@ -253,6 +270,38 @@ class AssWrapTests(unittest.TestCase):
         for fmt in ("srt", "vtt"):
             text = captions.export_captions(segments, fmt, "original")
             self.assertIn(LONG_CJK, text, fmt)
+
+
+class ApprovedLayoutExportTests(unittest.TestCase):
+    def test_approved_layout_uses_exact_fragments_for_all_text_formats(self):
+        segments = [{
+            "id": "cue-1", "start_ms": 0, "end_ms": 1000,
+            "source_text": "自然語言處理很重要", "translated_text": "Natural language processing matters",
+        }]
+        layout = {
+            "cue_id": "cue-1",
+            "source": {"lines": ["自然語言", "處理很重要"], "grapheme_breaks": [4]},
+            "translated": {"lines": ["Natural language", "processing matters"], "grapheme_breaks": [15]},
+        }
+        srt = captions.export_captions(segments, "srt", "bilingual", layout=layout)
+        vtt = captions.export_captions(segments, "vtt", "bilingual", approved_layout=layout)
+        ass = captions.export_captions(segments, "ass", "bilingual", layout_result=layout)
+        expected = "自然語言\n處理很重要\nNatural language\nprocessing matters"
+        self.assertIn(expected, srt)
+        self.assertIn(expected, vtt)
+        self.assertIn(r"自然語言\N處理很重要\NNatural language\Nprocessing matters", ass)
+
+    def test_approved_layout_prefers_raw_lines_over_grapheme_indexes(self):
+        segments = [{"start_ms": 0, "end_ms": 1000, "source_text": "a😀b", "translated_text": ""}]
+        layout = {"source": {"raw_lines": ["a😀", "b"], "grapheme_breaks": [2]}}
+        text = captions.export_captions(segments, "srt", "original", layout=layout)
+        self.assertIn("a😀\nb", text)
+
+    def test_without_a_layout_srt_and_vtt_remain_legacy(self):
+        segment = [{"start_ms": 0, "end_ms": 1000, "source_text": "first\nsecond", "translated_text": ""}]
+        for fmt in ("srt", "vtt"):
+            text = captions.export_captions(segment, fmt, "original")
+            self.assertIn("first\nsecond", text)
 
 
 class PlainCaptionTests(unittest.TestCase):

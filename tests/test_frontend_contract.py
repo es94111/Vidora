@@ -76,6 +76,20 @@ def server_routes():
         routes.add(normalise_path(re.sub(r"\([^)]*\)", "{}", pattern)))
     for literal in SERVER_LITERAL.findall(source):
         routes.add(normalise_path(literal))
+    # Regex alternation groups represent concrete route suffixes. Keep the
+    # canonical plural action paths explicit so template calls are checked.
+    for route in tuple(routes):
+        if route == "/api/videos/{}/subtitle-layouts/{}":
+            routes.update({
+                "/api/videos/{}/subtitle-layouts/preview",
+                "/api/videos/{}/subtitle-layouts/apply",
+                "/api/videos/{}/subtitle-layouts/restore",
+            })
+        elif route == "/api/videos/{}/subtitle-layouts{})":
+            routes.update({
+                "/api/videos/{}/subtitle-layouts",
+                "/api/videos/{}/subtitle-layouts/active",
+            })
     return routes
 
 

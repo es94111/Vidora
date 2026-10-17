@@ -3,6 +3,7 @@ import unittest
 import zipfile
 
 from vidora import server, store
+from vidora.subtitle_layout import layout_segment
 
 from .helpers import ApiTestCase
 
@@ -129,3 +130,50 @@ class BundleTests(ApiTestCase):
         other = store.create_video("別人的", owner="bob@example.com")
         status, _ = self.request("GET", f"/api/videos/{other['id']}/bundle")
         self.assertEqual(status, 404)
+
+    def test_active_layout_is_shared_by_bundle_caption_formats(self):
+        layout = layout_segment(store.list_segments(self.video["id"], owner=API_OWNER)[0], {"max_width": 120})
+        saved = store.apply_subtitle_layout(
+            self.video["id"], layout, owner=API_OWNER,
+            base_subtitle_revision=store.subtitle_revision(self.video["id"], owner=API_OWNER),
+        )
+        with self.archive_of("?layout=active&kind=captions") as archive:
+            srt = archive.read("captions/transcript.srt").decode("utf-8")
+            vtt = archive.read("captions/transcript-bilingual.vtt").decode("utf-8")
+            ass = archive.read("captions/transcript.ass").decode("utf-8")
+        self.assertIn("line 0\n第 0 行", srt)
+        self.assertIn("line 0\n第 0 行", vtt)
+        self.assertIn(r"line 0\N第 0 行", ass)
+
+    def test_active_layout_without_a_saved_layout_is_byte_for_byte_legacy(self):
+        for fmt in ("srt", "vtt", "ass"):
+            legacy_status, legacy_type, legacy = self.get_bytes(
+                f"/api/videos/{self.video['id']}/captions?format={fmt}",
+            )
+            selected_status, selected_type, selected = self.get_bytes(
+                f"/api/videos/{self.video['id']}/captions?format={fmt}&layout=active",
+            )
+            self.assertEqual((legacy_status, legacy_type), (200, selected_type))
+            self.assertEqual(selected_status, 200)
+            self.assertEqual(selected, legacy, fmt)
+
+    def test_invalid_and_stale_layout_selectors_are_rejected(self):
+        status, payload = self.request(
+            "GET", f"/api/videos/{self.video['id']}/captions?layout=preview",
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("active", payload["error"])
+        layout = layout_segment(store.list_segments(self.video["id"], owner=API_OWNER)[0], {"max_width": 120})
+        store.apply_subtitle_layout(
+            self.video["id"], layout, owner=API_OWNER,
+            base_subtitle_revision=store.subtitle_revision(self.video["id"], owner=API_OWNER),
+        )
+        store.update_segment(
+            self.video["id"], store.list_segments(self.video["id"], owner=API_OWNER)[0]["id"],
+            {"source_text": "changed"}, owner=API_OWNER,
+        )
+        status, payload = self.request(
+            "GET", f"/api/videos/{self.video['id']}/captions?layout=active",
+        )
+        self.assertEqual(status, 409)
+        self.assertIn("過期", payload["error"])

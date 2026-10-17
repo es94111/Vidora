@@ -491,6 +491,51 @@ def _chat_generations(db, owner):
     )
 
 
+def _subtitle_layouts(db, owner):
+    """字幕顯示排版的獨立修訂；排版永遠不改寫原始字幕。"""
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS subtitle_layouts (
+            id TEXT PRIMARY KEY,
+            video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+            owner TEXT NOT NULL,
+            layout_revision INTEGER NOT NULL,
+            policy_version TEXT NOT NULL DEFAULT '',
+            layout_policy TEXT NOT NULL DEFAULT '{}',
+            base_subtitle_revision INTEGER NOT NULL DEFAULT 0,
+            content_hash TEXT NOT NULL DEFAULT '',
+            manual_breaks TEXT NOT NULL DEFAULT '[]',
+            locked_ranges TEXT NOT NULL DEFAULT '[]',
+            warnings TEXT NOT NULL DEFAULT '[]',
+            reasons TEXT NOT NULL DEFAULT '[]',
+            layout_context TEXT NOT NULL DEFAULT '{}',
+            source_lines TEXT NOT NULL DEFAULT '[]',
+            translated_lines TEXT NOT NULL DEFAULT '[]',
+            source_breaks TEXT NOT NULL DEFAULT '[]',
+            translated_breaks TEXT NOT NULL DEFAULT '[]',
+            layout_json TEXT NOT NULL DEFAULT '{}',
+            active INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            restored_from TEXT,
+            UNIQUE(video_id, layout_revision)
+        )
+        """
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_subtitle_layouts_video_revision "
+        "ON subtitle_layouts(video_id, layout_revision DESC)"
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_subtitle_layouts_owner_video "
+        "ON subtitle_layouts(owner, video_id, layout_revision DESC)"
+    )
+    db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_subtitle_layouts_one_active "
+        "ON subtitle_layouts(video_id) WHERE active = 1"
+    )
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -503,6 +548,7 @@ MIGRATIONS = (
     (9, "chat_generations", _chat_generations),
     (10, "correction_lexicon", _correction_lexicon),
     (11, "caption_alignment", _caption_alignment),
+    (12, "subtitle_layouts", _subtitle_layouts),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

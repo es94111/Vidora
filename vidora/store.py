@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -421,7 +422,7 @@ def update_video(video_id, values, owner=None):
 
 def _video_context(db, video_id):
     return db.execute(
-        "SELECT owner, media_key, current_source_version, current_subtitle_revision "
+        "SELECT id AS video_id, owner, media_key, current_source_version, current_subtitle_revision "
         "FROM videos WHERE id = ?",
         (video_id,),
     ).fetchone()
@@ -1101,6 +1102,536 @@ def _loads(value, fallback):
     except (TypeError, ValueError):
         return fallback
     return fallback if parsed is None else parsed
+
+
+def _json_safe(value):
+    if hasattr(value, "as_dict") and callable(value.as_dict):
+        return _json_safe(value.as_dict())
+    if hasattr(value, "__dataclass_fields__"):
+        return {
+            name: _json_safe(getattr(value, name))
+            for name in value.__dataclass_fields__
+            if name != "measure_width"
+        }
+    if isinstance(value, dict):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_json_safe(item) for item in value]
+    if callable(value):
+        return None
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    return str(value)
+
+
+def _canonical_json(value):
+    return json.dumps(_json_safe(value), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _subtitle_snapshot(db, video_id):
+    rows = db.execute(
+        "SELECT id, ordinal, start_ms, end_ms, source_text, translated_text "
+        "FROM transcript_segments WHERE video_id = ? ORDER BY ordinal, id",
+        (video_id,),
+    ).fetchall()
+    return [
+        {
+            "ordinal": int(row["ordinal"]),
+            "start_ms": int(row["start_ms"]),
+            "end_ms": int(row["end_ms"]),
+            "source_text": row["source_text"] or "",
+            "translated_text": row["translated_text"] or "",
+        }
+        for row in rows
+    ]
+
+
+def _subtitle_content_hash(db, video_id):
+    payload = _canonical_json(_subtitle_snapshot(db, video_id)).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+class SubtitleLayoutConflict(Exception):
+    """Raised when a saved layout no longer matches the live subtitles."""
+
+    def __init__(self, message="字幕內容已變更，請重新預覽排版。", *, reason="stale"):
+        super().__init__(message)
+        self.reason = reason
+
+
+def _layout_conflict_result(context, current_hash, reason, *, expected_revision=None,
+                            expected_hash=None):
+    return {
+        "conflict": True,
+        "reason": reason,
+        "current_revision": int(context["current_subtitle_revision"] or 0),
+        "current_content_hash": current_hash,
+        "expected_revision": expected_revision,
+        "expected_content_hash": expected_hash,
+    }
+
+
+def _decode_layout(row):
+    if row is None:
+        return None
+    layout = dict(row)
+    for key, fallback in (
+        ("layout_policy", {}), ("manual_breaks", []), ("locked_ranges", []),
+        ("warnings", []), ("reasons", []), ("layout_context", {}),
+        ("source_lines", []), ("translated_lines", []), ("source_breaks", []),
+        ("translated_breaks", []), ("layout_json", {}),
+    ):
+        layout[key] = _loads(layout[key], fallback)
+    layout["active"] = bool(layout.get("active"))
+    layout["layout_revision"] = int(layout.get("layout_revision") or 0)
+    layout["base_subtitle_revision"] = int(layout.get("base_subtitle_revision") or 0)
+    return layout
+
+
+def _layout_payload(layout, *, policy=None, manual_breaks=None, locked_ranges=None,
+                    warnings=None, reasons=None, layout_context=None):
+    if hasattr(layout, "as_dict"):
+        payload = layout.as_dict()
+    elif isinstance(layout, dict):
+        payload = dict(layout)
+    else:
+        raise TypeError("layout 必須是 dict 或提供 as_dict() 的排版結果。")
+    payload = _json_safe(payload)
+    payload.setdefault("source_lines", payload.get("source", {}).get("lines", []))
+    payload.setdefault("translated_lines", payload.get("translated", {}).get("lines", []))
+    payload.setdefault("source_breaks", payload.get("source", {}).get("grapheme_breaks", []))
+    payload.setdefault("translated_breaks", payload.get("translated", {}).get("grapheme_breaks", []))
+    payload["warnings"] = list(warnings if warnings is not None else payload.get("warnings", []))
+    payload["policy_version"] = str(payload.get("policy_version") or "subtitle-layout-v1")
+    return {
+        "layout": payload,
+        "policy": policy if policy is not None else payload.get("layout_policy", {}),
+        "manual_breaks": list(manual_breaks if manual_breaks is not None else payload.get("manual_breaks", [])),
+        "locked_ranges": list(locked_ranges if locked_ranges is not None else payload.get("locked_ranges", [])),
+        "warnings": payload["warnings"],
+        "reasons": list(reasons if reasons is not None else payload.get("reasons", [])),
+        "layout_context": layout_context if layout_context is not None else payload.get("layout_context", {}),
+    }
+
+
+def _layout_insert_values(payload, context, revision, content_hash, now, active, restored_from=None):
+    data = payload["layout"]
+    return (
+        str(uuid.uuid4()), context["video_id"], context["owner"], revision,
+        data.get("policy_version", "subtitle-layout-v1"),
+        _canonical_json(payload["policy"]), int(context["current_subtitle_revision"] or 0), content_hash,
+        _canonical_json(payload["manual_breaks"]), _canonical_json(payload["locked_ranges"]),
+        _canonical_json(payload["warnings"]), _canonical_json(payload["reasons"]),
+        _canonical_json(payload["layout_context"]), _canonical_json(data.get("source_lines", [])),
+        _canonical_json(data.get("translated_lines", [])), _canonical_json(data.get("source_breaks", [])),
+        _canonical_json(data.get("translated_breaks", [])), _canonical_json(data), int(bool(active)),
+        now, now, restored_from,
+    )
+
+
+def _layout_expected_context(layout, base_subtitle_revision, content_hash):
+    """Get the caller's optimistic-concurrency values without mutating layout."""
+    if not isinstance(layout, dict):
+        return base_subtitle_revision, content_hash
+    metadata = layout.get("layout_context")
+    if not isinstance(metadata, dict):
+        metadata = {}
+    if base_subtitle_revision is None:
+        base_subtitle_revision = layout.get("base_subtitle_revision", metadata.get("subtitle_revision"))
+    if content_hash is None:
+        content_hash = layout.get("content_hash", metadata.get("content_hash"))
+    if base_subtitle_revision is not None:
+        try:
+            base_subtitle_revision = int(base_subtitle_revision)
+        except (TypeError, ValueError):
+            raise ValueError("base_subtitle_revision 必須是整數。")
+    if content_hash is not None:
+        content_hash = str(content_hash)
+    return base_subtitle_revision, content_hash
+
+
+def _layout_reference(layout=None, layout_id=None, layout_revision=None):
+    """Normalise the accepted saved-layout reference forms."""
+    if layout_id is None and layout_revision is None:
+        if isinstance(layout, int):
+            layout_revision = layout
+        elif isinstance(layout, str):
+            layout_id = layout
+        elif isinstance(layout, dict) and layout.get("id") and (
+            "layout_json" in layout or "layout_revision" in layout
+        ):
+            layout_id = layout["id"]
+    return layout_id, layout_revision
+
+
+def _select_subtitle_layout(db, video_id, owner, layout_id=None, layout_revision=None,
+                             active=False):
+    clauses = ["video_id = ?", "owner = ?"]
+    params = [video_id, owner]
+    if layout_id is not None:
+        clauses.append("id = ?")
+        params.append(str(layout_id))
+    elif layout_revision is not None:
+        try:
+            revision = int(layout_revision)
+        except (TypeError, ValueError):
+            raise ValueError("layout_revision 必須是整數。")
+        clauses.append("layout_revision = ?")
+        params.append(revision)
+    elif active:
+        clauses.append("active = 1")
+    order = " ORDER BY layout_revision DESC LIMIT 1" if layout_id is None and layout_revision is None else ""
+    return db.execute(
+        "SELECT * FROM subtitle_layouts WHERE " + " AND ".join(clauses) + order,
+        params,
+    ).fetchone()
+
+
+def _set_active_subtitle_layout(db, video_id, layout_id, now):
+    db.execute(
+        "UPDATE subtitle_layouts SET active = 0, updated_at = ? "
+        "WHERE video_id = ? AND active = 1",
+        (now, video_id),
+    )
+    db.execute(
+        "UPDATE subtitle_layouts SET active = 1, updated_at = ? "
+        "WHERE id = ? AND video_id = ?",
+        (now, layout_id, video_id),
+    )
+
+
+def _layout_row_payload(row):
+    return _layout_payload(
+        _loads(row["layout_json"], {}),
+        policy=_loads(row["layout_policy"], {}),
+        manual_breaks=_loads(row["manual_breaks"], []),
+        locked_ranges=_loads(row["locked_ranges"], []),
+        warnings=_loads(row["warnings"], []),
+        reasons=_loads(row["reasons"], []),
+        layout_context=_loads(row["layout_context"], {}),
+    )
+
+
+def _layout_compare_values(payload):
+    data = payload["layout"]
+    return {
+        "policy_version": str(data.get("policy_version") or "subtitle-layout-v1"),
+        "layout_policy": _canonical_json(payload["policy"]),
+        "manual_breaks": _canonical_json(payload["manual_breaks"]),
+        "locked_ranges": _canonical_json(payload["locked_ranges"]),
+        "warnings": _canonical_json(payload["warnings"]),
+        "reasons": _canonical_json(payload["reasons"]),
+        "layout_context": _canonical_json(payload["layout_context"]),
+        "source_lines": _canonical_json(data.get("source_lines", [])),
+        "translated_lines": _canonical_json(data.get("translated_lines", [])),
+        "source_breaks": _canonical_json(data.get("source_breaks", [])),
+        "translated_breaks": _canonical_json(data.get("translated_breaks", [])),
+        "layout_json": _canonical_json(data),
+    }
+
+
+def _layout_row_matches(row, values):
+    return all((row[key] or ("{}" if key in {"layout_policy", "layout_context", "layout_json"}
+                              else "[]")) == value for key, value in values.items())
+
+
+def _prepare_layout_payload(payload, current_revision, current_hash, policy_version=None):
+    data = payload["layout"]
+    if policy_version is not None:
+        data["policy_version"] = str(policy_version)
+    data["policy_version"] = str(data.get("policy_version") or "subtitle-layout-v1")
+    data["base_subtitle_revision"] = int(current_revision)
+    data["content_hash"] = current_hash
+    data["layout_policy"] = payload["policy"]
+    data["manual_breaks"] = payload["manual_breaks"]
+    data["locked_ranges"] = payload["locked_ranges"]
+    data["warnings"] = payload["warnings"]
+    data["reasons"] = payload["reasons"]
+    data["layout_context"] = payload["layout_context"]
+    return payload
+
+
+def _persist_subtitle_layout(db, video_id, context, current_hash, payload, *, activate=True,
+                             deduplicate=True, restored_from=None):
+    current_revision = int(context["current_subtitle_revision"] or 0)
+    payload = _prepare_layout_payload(payload, current_revision, current_hash)
+    values = _layout_compare_values(payload)
+    if deduplicate:
+        rows = db.execute(
+            "SELECT * FROM subtitle_layouts WHERE video_id = ? AND owner = ? "
+            "AND base_subtitle_revision = ? AND content_hash = ? AND policy_version = ? "
+            "ORDER BY layout_revision DESC",
+            (video_id, context["owner"], current_revision, current_hash, values["policy_version"]),
+        ).fetchall()
+        for row in rows:
+            if not _layout_row_matches(row, values):
+                continue
+            now = _now()
+            if activate:
+                _set_active_subtitle_layout(db, video_id, row["id"], now)
+            refreshed = db.execute(
+                "SELECT * FROM subtitle_layouts WHERE id = ?", (row["id"],)
+            ).fetchone()
+            result = _decode_layout(refreshed)
+            result.update({
+                "deduplicated": True,
+                "created": False,
+                "applied": bool(refreshed["active"]),
+            })
+            return result
+
+    if activate:
+        db.execute(
+            "UPDATE subtitle_layouts SET active = 0, updated_at = ? "
+            "WHERE video_id = ? AND active = 1",
+            (_now(), video_id),
+        )
+    revision = int(db.execute(
+        "SELECT COALESCE(MAX(layout_revision), 0) + 1 FROM subtitle_layouts WHERE video_id = ?",
+        (video_id,),
+    ).fetchone()[0])
+    now = _now()
+    context = dict(context)
+    context["video_id"] = video_id
+    values_to_insert = _layout_insert_values(
+        payload, context, revision, current_hash, now, activate, restored_from,
+    )
+    db.execute(
+        "INSERT INTO subtitle_layouts("
+        "id, video_id, owner, layout_revision, policy_version, layout_policy, "
+        "base_subtitle_revision, content_hash, manual_breaks, locked_ranges, warnings, reasons, "
+        "layout_context, source_lines, translated_lines, source_breaks, translated_breaks, "
+        "layout_json, active, created_at, updated_at, restored_from"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        values_to_insert,
+    )
+    row = db.execute(
+        "SELECT * FROM subtitle_layouts WHERE id = ?", (values_to_insert[0],)
+    ).fetchone()
+    result = _decode_layout(row)
+    result.update({
+        "deduplicated": False,
+        "created": True,
+        "applied": bool(row["active"]),
+    })
+    return result
+
+
+def save_subtitle_layout(video_id, layout, owner=None, base_subtitle_revision=None,
+                         content_hash=None, policy=None, policy_version=None,
+                         manual_breaks=None, locked_ranges=None, warnings=None,
+                         reasons=None, layout_context=None, activate=True,
+                         deduplicate=True, restored_from=None):
+    """Persist a content-preserving layout for the video's current subtitles.
+
+    The supplied revision/hash are optimistic-concurrency guards.  A stale
+    caller receives a ``conflict`` result and no row or active-state change.
+    """
+    payload = _layout_payload(
+        layout, policy=policy, manual_breaks=manual_breaks,
+        locked_ranges=locked_ranges, warnings=warnings, reasons=reasons,
+        layout_context=layout_context,
+    )
+    expected_revision, expected_hash = _layout_expected_context(
+        layout, base_subtitle_revision, content_hash,
+    )
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        context = _owned_context(db, video_id, owner)
+        if context is None:
+            return None
+        current_revision = int(context["current_subtitle_revision"] or 0)
+        current_hash = _subtitle_content_hash(db, video_id)
+        if expected_revision is not None and expected_revision != current_revision:
+            return _layout_conflict_result(
+                context, current_hash, "subtitle_revision",
+                expected_revision=expected_revision, expected_hash=expected_hash,
+            )
+        if expected_hash is not None and expected_hash != current_hash:
+            return _layout_conflict_result(
+                context, current_hash, "content_hash",
+                expected_revision=expected_revision, expected_hash=expected_hash,
+            )
+        if policy_version is not None:
+            payload["layout"]["policy_version"] = str(policy_version)
+        return _persist_subtitle_layout(
+            db, video_id, context, current_hash, payload,
+            activate=bool(activate), deduplicate=bool(deduplicate),
+            restored_from=restored_from,
+        )
+
+
+def create_subtitle_layout(*args, **kwargs):
+    """Compatibility name for callers that model persistence as creation."""
+    return save_subtitle_layout(*args, **kwargs)
+
+
+def get_subtitle_layout(video_id, layout_id=None, owner=None, layout_revision=None):
+    """Return one saved layout, scoped by video owner, or ``None``."""
+    layout_id, layout_revision = _layout_reference(
+        layout_id, layout_id=layout_id, layout_revision=layout_revision,
+    )
+    with connect() as db:
+        context = _owned_context(db, video_id, owner)
+        if context is None:
+            return None
+        row = _select_subtitle_layout(
+            db, video_id, context["owner"], layout_id, layout_revision,
+        )
+    return _decode_layout(row)
+
+
+def list_subtitle_layouts(video_id, owner=None, active_only=False, limit=None):
+    """List layout history newest first without exposing foreign-owner rows."""
+    with connect() as db:
+        context = _owned_context(db, video_id, owner)
+        if context is None:
+            return []
+        query = (
+            "SELECT * FROM subtitle_layouts WHERE video_id = ? AND owner = ? "
+            + ("AND active = 1 " if active_only else "")
+            + "ORDER BY layout_revision DESC"
+        )
+        params = [video_id, context["owner"]]
+        if limit is not None:
+            query += " LIMIT ?"
+            params.append(max(1, min(1000, int(limit))))
+        rows = db.execute(query, params).fetchall()
+    return [_decode_layout(row) for row in rows]
+
+
+def get_active_subtitle_layout(video_id, owner=None):
+    """Return the active layout for a video, or ``None`` when none is applied."""
+    with connect() as db:
+        context = _owned_context(db, video_id, owner)
+        if context is None:
+            return None
+        row = _select_subtitle_layout(db, video_id, context["owner"], active=True)
+    return _decode_layout(row)
+
+
+def _apply_saved_subtitle_layout(video_id, owner, layout_id=None, layout_revision=None,
+                                 base_subtitle_revision=None, content_hash=None):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        context = _owned_context(db, video_id, owner)
+        if context is None:
+            return None
+        current_revision = int(context["current_subtitle_revision"] or 0)
+        current_hash = _subtitle_content_hash(db, video_id)
+        row = _select_subtitle_layout(
+            db, video_id, context["owner"], layout_id, layout_revision,
+        )
+        if row is None:
+            return None
+        expected_revision, expected_hash = _layout_expected_context(
+            None, base_subtitle_revision, content_hash,
+        )
+        target_revision = int(row["base_subtitle_revision"] or 0)
+        target_hash = row["content_hash"] or ""
+        if expected_revision is not None and expected_revision != current_revision:
+            return _layout_conflict_result(
+                context, current_hash, "subtitle_revision",
+                expected_revision=expected_revision, expected_hash=expected_hash,
+            )
+        if expected_hash is not None and expected_hash != current_hash:
+            return _layout_conflict_result(
+                context, current_hash, "content_hash",
+                expected_revision=expected_revision, expected_hash=expected_hash,
+            )
+        if target_revision != current_revision or target_hash != current_hash:
+            return _layout_conflict_result(
+                context, current_hash, "layout_stale",
+                expected_revision=target_revision, expected_hash=target_hash,
+            )
+        now = _now()
+        _set_active_subtitle_layout(db, video_id, row["id"], now)
+        refreshed = db.execute(
+            "SELECT * FROM subtitle_layouts WHERE id = ?", (row["id"],)
+        ).fetchone()
+    result = _decode_layout(refreshed)
+    result.update({"deduplicated": True, "created": False, "applied": True})
+    return result
+
+
+def apply_subtitle_layout(video_id, layout=None, owner=None, base_subtitle_revision=None,
+                          content_hash=None, policy=None, policy_version=None,
+                          manual_breaks=None, locked_ranges=None, warnings=None,
+                          reasons=None, layout_context=None, layout_id=None,
+                          layout_revision=None, deduplicate=True):
+    """Apply a preview layout, or activate a previously saved layout reference."""
+    reference_id, reference_revision = _layout_reference(
+        layout, layout_id=layout_id, layout_revision=layout_revision,
+    )
+    if reference_id is not None or reference_revision is not None:
+        return _apply_saved_subtitle_layout(
+            video_id, owner, reference_id, reference_revision,
+            base_subtitle_revision, content_hash,
+        )
+    if layout is None:
+        raise ValueError("缺少字幕排版結果。")
+    return save_subtitle_layout(
+        video_id, layout, owner=owner,
+        base_subtitle_revision=base_subtitle_revision,
+        content_hash=content_hash, policy=policy, policy_version=policy_version,
+        manual_breaks=manual_breaks, locked_ranges=locked_ranges,
+        warnings=warnings, reasons=reasons, layout_context=layout_context,
+        activate=True, deduplicate=deduplicate,
+    )
+
+
+def restore_subtitle_layout(video_id, layout_id=None, owner=None, layout_revision=None,
+                            base_subtitle_revision=None, content_hash=None):
+    """Restore a saved layout as a new layout revision without touching subtitles."""
+    layout_id, layout_revision = _layout_reference(
+        layout_id, layout_id=layout_id, layout_revision=layout_revision,
+    )
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        context = _owned_context(db, video_id, owner)
+        if context is None:
+            return None
+        current_revision = int(context["current_subtitle_revision"] or 0)
+        current_hash = _subtitle_content_hash(db, video_id)
+        target = _select_subtitle_layout(
+            db, video_id, context["owner"], layout_id, layout_revision,
+        )
+        if target is None:
+            return None
+        expected_revision, expected_hash = _layout_expected_context(
+            None, base_subtitle_revision, content_hash,
+        )
+        if expected_revision is not None and expected_revision != current_revision:
+            return _layout_conflict_result(
+                context, current_hash, "subtitle_revision",
+                expected_revision=expected_revision, expected_hash=expected_hash,
+            )
+        if expected_hash is not None and expected_hash != current_hash:
+            return _layout_conflict_result(
+                context, current_hash, "content_hash",
+                expected_revision=expected_revision, expected_hash=expected_hash,
+            )
+        target_revision = int(target["base_subtitle_revision"] or 0)
+        target_hash = target["content_hash"] or ""
+        if target_revision != current_revision or target_hash != current_hash:
+            return _layout_conflict_result(
+                context, current_hash, "layout_stale",
+                expected_revision=target_revision, expected_hash=target_hash,
+            )
+        payload = _layout_row_payload(target)
+        return _persist_subtitle_layout(
+            db, video_id, context, current_hash, payload,
+            activate=True, deduplicate=False, restored_from=target["id"],
+        )
+
+
+# Short aliases make the persistence layer convenient for server code while
+# keeping the explicit subtitle-prefixed API as the documented contract.
+get_active_layout = get_active_subtitle_layout
+list_layouts = list_subtitle_layouts
+save_layout = save_subtitle_layout
+apply_layout = apply_subtitle_layout
+restore_layout = restore_subtitle_layout
 
 
 def _decode_job(row):

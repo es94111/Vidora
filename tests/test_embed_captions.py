@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 from vidora import jobs, server, store
+from vidora.subtitle_layout import layout_segment
 
 from .helpers import ApiTestCase, quiet
 
@@ -117,6 +118,32 @@ class EmbedCaptionTests(ApiTestCase):
             status, payload = self.embed()
         self.assertEqual(status, 503)
         self.assertIn("FFmpeg", payload["error"])
+
+    def test_active_layout_is_used_by_synchronous_embedding(self):
+        layout = layout_segment(store.list_segments(self.video["id"], owner=OWNER)[0], {"max_width": 120})
+        store.apply_subtitle_layout(
+            self.video["id"], layout, owner=OWNER,
+            base_subtitle_revision=store.subtitle_revision(self.video["id"], owner=OWNER),
+        )
+        original = server.captions.export_captions
+        with mock.patch.object(server.captions, "export_captions", side_effect=original) as export:
+            status, payload = self.embed("?layout=active")
+        self.assertEqual(status, 201, payload)
+        self.assertTrue(export.call_args.kwargs["layout"])
+
+    def test_stale_active_layout_is_rejected_before_ffmpeg(self):
+        layout = layout_segment(store.list_segments(self.video["id"], owner=OWNER)[0], {"max_width": 120})
+        store.apply_subtitle_layout(
+            self.video["id"], layout, owner=OWNER,
+            base_subtitle_revision=store.subtitle_revision(self.video["id"], owner=OWNER),
+        )
+        store.update_segment(
+            self.video["id"], store.list_segments(self.video["id"], owner=OWNER)[0]["id"],
+            {"source_text": "changed"}, owner=OWNER,
+        )
+        status, payload = self.embed("?layout=active")
+        self.assertEqual(status, 409)
+        self.assertEqual(self.commands, [])
 
 
 class EmbedJobTests(ApiTestCase):
@@ -242,3 +269,52 @@ class EmbedJobTests(ApiTestCase):
             status, payload = self.queue()
         self.assertEqual(status, 503)
         self.assertIn("FFmpeg", payload["error"])
+
+    def test_active_layout_is_pinned_in_background_embed_job(self):
+        layout = layout_segment(store.list_segments(self.video["id"], owner=OWNER)[0], {"max_width": 120})
+        store.apply_subtitle_layout(
+            self.video["id"], layout, owner=OWNER,
+            base_subtitle_revision=store.subtitle_revision(self.video["id"], owner=OWNER),
+        )
+        status, payload = self.queue("&layout=active")
+        self.assertEqual(status, 202, payload)
+        self.assertEqual(payload["job"]["params"]["layout"], "active")
+        self.assertTrue(payload["job"]["params"]["layout_snapshot"])
+
+    def test_retry_keeps_the_original_layout_snapshot_after_active_layout_changes(self):
+        first_layout = layout_segment(
+            store.list_segments(self.video["id"], owner=OWNER)[0], {"max_width": 120},
+        )
+        store.apply_subtitle_layout(
+            self.video["id"], first_layout, owner=OWNER,
+            base_subtitle_revision=store.subtitle_revision(self.video["id"], owner=OWNER),
+        )
+        status, payload = self.queue("&layout=active")
+        self.assertEqual(status, 202, payload)
+        original_snapshot = payload["job"]["params"]["layout_snapshot"]
+        failed = store.update_processing_job(
+            payload["job"]["id"], {"status": "failed", "error": "test failure"},
+        )
+        self.assertEqual(failed["status"], "failed")
+        second_layout = dict(first_layout.as_dict())
+        second_layout["source_lines"] = ["replacement layout"]
+        store.apply_subtitle_layout(
+            self.video["id"], second_layout, owner=OWNER,
+            base_subtitle_revision=store.subtitle_revision(self.video["id"], owner=OWNER),
+        )
+        retried = store.retry_processing_job(payload["job"]["id"], owner=OWNER)
+        self.assertEqual(retried["params"]["layout_snapshot"], original_snapshot)
+
+    def test_stale_active_layout_is_rejected_before_background_queueing(self):
+        layout = layout_segment(store.list_segments(self.video["id"], owner=OWNER)[0], {"max_width": 120})
+        store.apply_subtitle_layout(
+            self.video["id"], layout, owner=OWNER,
+            base_subtitle_revision=store.subtitle_revision(self.video["id"], owner=OWNER),
+        )
+        store.update_segment(
+            self.video["id"], store.list_segments(self.video["id"], owner=OWNER)[0]["id"],
+            {"source_text": "changed"}, owner=OWNER,
+        )
+        status, payload = self.queue("&layout=active")
+        self.assertEqual(status, 409)
+        self.assertEqual(store.list_processing_jobs(owner=OWNER), [])
