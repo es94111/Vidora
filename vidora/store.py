@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import languages, migrations, subtitles
+from . import captions, corrections, languages, migrations, subtitles
 
 
 DATA_DIR = Path(os.environ.get("VIDORA_DATA_DIR", "./data")).resolve()
@@ -16,12 +16,10 @@ SEGMENT_EDIT_COALESCE_SECONDS = 600
 MAX_TAGS = 20
 MAX_TAG_LENGTH = 40
 TAG_MODES = ("and", "or")
+# The caption style comes from one schema, so a new field is added in one place
+# and is validated, stored, exported and edited consistently (G07).
 DEFAULT_SETTINGS = {
-    "font_size": 22,
-    "font_color": "#ffffff",
-    "background_color": "#111827",
-    "background_opacity": 78,
-    "position": "bottom",
+    **captions.clean_caption_style({}),
     "caption_mode": "bilingual",
     "caption_format": "vtt",
     "glossary": [],
@@ -584,12 +582,9 @@ def update_settings(video_id, settings, owner=None):
         return None
     merged = dict(current["settings"])
     merged.update(settings)
-    merged["font_size"] = min(48, max(12, int(merged.get("font_size", 22))))
-    merged["background_opacity"] = min(
-        100, max(0, int(merged.get("background_opacity", 78)))
-    )
-    if merged.get("position") not in {"top", "middle", "bottom"}:
-        merged["position"] = "bottom"
+    # Every style field is validated by the shared schema, so the stored value is
+    # exactly the value the player and the ASS export receive (G07).
+    merged.update(captions.clean_caption_style(merged))
     if merged.get("caption_mode") not in {"none", "translated", "bilingual"}:
         merged["caption_mode"] = "bilingual"
     if merged.get("caption_format") not in {"ass", "vtt"}:
@@ -1237,8 +1232,117 @@ def effective_glossary(owner, video_glossary=None):
     return [merged[key] for key in sorted(merged)]
 
 
+def get_correction_lexicon(owner):
+    """The account's transcription correction rules plus the write revision."""
+    with connect() as db:
+        rows = db.execute(
+            "SELECT source, target, note FROM correction_lexicon WHERE owner = ? "
+            "ORDER BY source ASC",
+            (owner or "",),
+        ).fetchall()
+        state = db.execute(
+            "SELECT revision FROM correction_lexicon_state WHERE owner = ?", (owner or "",)
+        ).fetchone()
+    return {
+        "entries": [{"source": row["source"], "target": row["target"], "note": row["note"]} for row in rows],
+        "revision": int(state["revision"]) if state else 0,
+        "limit": corrections.MAX_RULES,
+        "max_field_length": corrections.MAX_FIELD_LENGTH,
+    }
+
+
+def save_correction_lexicon(owner, entries, base_revision=None):
+    """Replace the correction rules, refusing a write based on a stale revision.
+
+    Unlike the translation glossary the source is compared case-sensitively, so
+    ``cat`` and ``Cat`` are two different rules and both are kept.
+    """
+    owner = owner or ""
+    cleaned = corrections.clean_rules(entries)
+    now = _now()
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        state = db.execute(
+            "SELECT revision FROM correction_lexicon_state WHERE owner = ?", (owner,)
+        ).fetchone()
+        current = int(state["revision"]) if state else 0
+        if base_revision is not None and int(base_revision) != current:
+            return None
+        revision = current + 1
+        db.execute(
+            "INSERT INTO correction_lexicon_state(owner, revision, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(owner) DO UPDATE SET revision = excluded.revision, updated_at = excluded.updated_at",
+            (owner, revision, now),
+        )
+        db.execute("DELETE FROM correction_lexicon WHERE owner = ?", (owner,))
+        db.executemany(
+            "INSERT INTO correction_lexicon(id, owner, source, target, note, revision, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (str(uuid.uuid4()), owner, item["source"], item["target"], item["note"], revision, now, now)
+                for item in cleaned
+            ],
+        )
+    return get_correction_lexicon(owner)
+
+
+def correction_snapshot(owner):
+    """Pin the rules a new job must use, with the revision they came from."""
+    lexicon = get_correction_lexicon(owner)
+    return {"revision": lexicon["revision"], "rules": lexicon["entries"]}
+
+
+def resolve_corrections(owner, snapshot=None):
+    """The rule list a running job must apply.
+
+    A job always uses the snapshot taken when it was created, so retrying an old
+    job reproduces the same output even after the account rules changed.
+    """
+    if isinstance(snapshot, dict) and isinstance(snapshot.get("rules"), list):
+        return corrections.clean_rules(snapshot["rules"])
+    return corrections.clean_rules(get_correction_lexicon(owner)["entries"])
+
+
+def apply_correction_rules(video_id, rules, owner=None):
+    """Correct the live cues once, keeping the uncorrected text as a version.
+
+    Returns ``{"changed", "revision", "summary", "matches"}``, or None when the
+    video is missing or belongs to someone else. When nothing matches, no
+    revision is created so an unrelated rule book cannot churn the history.
+    """
+    cleaned = corrections.clean_rules(rules)
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        context = _owned_context(db, video_id, owner)
+        if context is None:
+            return None
+        current = int(context["current_subtitle_revision"] or 0)
+        if not cleaned:
+            return {"changed": 0, "revision": current, "summary": corrections.summarise({}, 0), "matches": {}}
+        rows = db.execute(
+            "SELECT id, ordinal, start_ms, end_ms, source_text, translated_text "
+            "FROM transcript_segments WHERE video_id = ? ORDER BY ordinal",
+            (video_id,),
+        ).fetchall()
+        cues, totals, changed = corrections.apply_to_segments([dict(row) for row in rows], cleaned)
+        if not changed:
+            return {"changed": 0, "revision": current, "summary": corrections.summarise(totals, 0), "matches": {}}
+        _archive_subtitles(db, video_id, "transcription_correction")
+        _archive_reading_assets(db, video_id)
+        # Cue ids stay the same, so anything referencing a cue keeps working.
+        db.executemany(
+            "UPDATE transcript_segments SET source_text = ?, translated_text = ? WHERE id = ?",
+            [(cue["source_text"], cue["translated_text"], cue["id"]) for cue in cues],
+        )
+        _bump_subtitle_revision(db, video_id)
+        return {
+            "changed": changed, "revision": current + 1, "matches": totals,
+            "summary": corrections.summarise(totals, changed),
+        }
+
+
 def create_processing_job(video_id, language="", auto_process=False, owner=None,
-                          kind="pipeline", params=None, glossary=None,
+                          kind="pipeline", params=None, glossary=None, corrections=None,
                           input_revision=None, attempt=0, checkpoint=None):
     job_id = str(uuid.uuid4())
     now = _now()
@@ -1262,6 +1366,11 @@ def create_processing_job(video_id, language="", auto_process=False, owner=None,
         ).fetchone()
         if active:
             raise ValueError("這部影片已在處理中。")
+        # A retry passes its original params back in, so an existing snapshot is
+        # reused instead of being replaced by the account's current rules.
+        payload = dict(params or {})
+        if corrections is not None:
+            payload.setdefault("corrections", corrections)
         try:
             db.execute(
                 "INSERT INTO processing_jobs(id, video_id, owner, kind, status, step, progress, "
@@ -1271,7 +1380,7 @@ def create_processing_job(video_id, language="", auto_process=False, owner=None,
                 (
                     job_id, video_id, context["owner"], str(kind or "pipeline")[:40],
                     str(language or "")[:20], int(bool(auto_process)), int(input_revision or 0),
-                    json.dumps(params or {}, ensure_ascii=False),
+                    json.dumps(payload, ensure_ascii=False),
                     json.dumps(list(glossary or []), ensure_ascii=False),
                     max(0, int(attempt or 0)),
                     json.dumps(checkpoint or {}, ensure_ascii=False), now, now,

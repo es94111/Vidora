@@ -40,6 +40,47 @@ def retrieve(question, segments, limit=6):
     return [segment for _, segment in scored[:limit]]
 
 
+def nearby(segments, time_ms, limit=3, radius_ms=20000):
+    """The cues around one playback moment, nearest first (G10).
+
+    A question is usually about what is on screen, which a keyword search alone
+    cannot express, so the surrounding cues are added to the context too.
+    """
+    try:
+        moment = max(0, int(time_ms))
+    except (TypeError, ValueError):
+        return []
+    if not segments or limit <= 0:
+        return []
+    scored = []
+    for segment in segments:
+        start = int(segment.get("start_ms") or 0)
+        end = int(segment.get("end_ms") or start)
+        if start <= moment <= end:
+            distance = 0
+        elif start > moment:
+            distance = start - moment
+        else:
+            distance = moment - end
+        if distance <= radius_ms:
+            scored.append((distance, start, segment))
+    scored.sort(key=lambda item: (item[0], item[1]))
+    return [segment for _, _, segment in scored[:limit]]
+
+
+def merge_context(primary, extra):
+    """Retrieved cues first, then the nearby ones, each cue appearing once."""
+    merged = []
+    seen = set()
+    for segment in list(primary) + list(extra):
+        key = segment.get("id", id(segment))
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(segment)
+    return merged
+
+
 def timestamp(ms):
     seconds = max(0, int(ms)) // 1000
     hours, seconds = divmod(seconds, 3600)

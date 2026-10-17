@@ -1,11 +1,12 @@
 import subprocess
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from vidora import server, store
+from vidora import jobs, server, store
 
-from .helpers import ApiTestCase
+from .helpers import ApiTestCase, quiet
 
 OWNER = server.LOCAL_OWNER
 SEGMENTS = [
@@ -114,5 +115,130 @@ class EmbedCaptionTests(ApiTestCase):
     def test_missing_ffmpeg_is_reported(self):
         with mock.patch.object(server.shutil, "which", return_value=None):
             status, payload = self.embed()
+        self.assertEqual(status, 503)
+        self.assertIn("FFmpeg", payload["error"])
+
+
+class EmbedJobTests(ApiTestCase):
+    """G09: 建立字幕副本改由背景工作執行，而不是長時間的同步請求。"""
+
+    def setUp(self):
+        super().setUp()
+        self.video = store.create_video("影片", owner=OWNER)
+        store.update_video(
+            self.video["id"],
+            {"media_key": "local/media.mp4", "filename": "v.mkv", "media_type": "video/x-matroska",
+             "duration_ms": 2000},
+            owner=OWNER,
+        )
+        store.replace_segments(self.video["id"], SEGMENTS, owner=OWNER)
+        self.storage.objects["local/media.mp4"] = b"video-bytes"
+        self.commands = []
+        patcher = mock.patch.object(server.shutil, "which", return_value="/usr/bin/ffmpeg")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(server.subprocess, "run", side_effect=self.fake_ffmpeg)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def fake_ffmpeg(self, command, **kwargs):
+        self.commands.append(command)
+        Path(command[-1]).write_bytes(b"embedded-video")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def make_service(self):
+        service = server.job_service()
+        service.logger = quiet  # an expected failure must not spam the test output
+        service.start(adopt_queued=False)
+        self.addCleanup(service.stop)
+        return service
+
+    def wait(self, job_id):
+        for _ in range(200):
+            job = store.get_processing_job(job_id, owner=OWNER)
+            if job and job["status"] not in {"queued", "running"}:
+                return job
+            time.sleep(0.05)
+        return store.get_processing_job(job_id, owner=OWNER)
+
+    def queue(self, query=""):
+        status, payload = self.request(
+            "POST", f"/api/videos/{self.video['id']}/jobs?kind=embed{query}", {},
+        )
+        return status, payload
+
+    def test_the_copy_is_built_by_a_background_job(self):
+        self.make_service()
+        status, payload = self.queue("&subtitle_format=ass&language=translated")
+        self.assertEqual(status, 202, payload)
+        self.assertEqual(payload["job"]["kind"], "embed")
+        self.assertEqual(payload["job"]["params"]["subtitle_format"], "ass")
+        finished = self.wait(payload["job"]["id"])
+        self.assertEqual(finished["status"], "completed", finished["error"])
+        copy_id = finished["checkpoint"]["embed_video"]
+        self.assertTrue(copy_id)
+        copy = store.get_video(copy_id, with_segments=True, owner=OWNER)
+        self.assertEqual(copy["title"], "影片（含字幕·中文）")
+        self.assertEqual(copy["media_size_bytes"], len(b"embedded-video"))
+        self.assertEqual(copy["segments"][0]["source_text"], "hello")
+        self.assertEqual(copy["duration_ms"], 2000, "the copy keeps the source duration")
+        # The original video is untouched.
+        original = store.get_video(self.video["id"], owner=OWNER)
+        self.assertEqual(original["media_key"], "local/media.mp4")
+        self.assertEqual(self.commands[-1][self.commands[-1].index("-c:s") + 1], "ass")
+
+    def test_a_failed_render_leaves_no_empty_copy(self):
+        def failing_ffmpeg(command, **kwargs):
+            return subprocess.CompletedProcess(command, 1, "", "boom")
+
+        with mock.patch.object(server.subprocess, "run", side_effect=failing_ffmpeg):
+            self.make_service()
+            _, payload = self.queue()
+            finished = self.wait(payload["job"]["id"])
+        self.assertEqual(finished["status"], "failed")
+        self.assertIn("FFmpeg", finished["error"])
+        titles = [video["title"] for video in store.list_videos(owner=OWNER)]
+        self.assertNotIn("影片（含字幕·雙語）", titles, "a failed job must not leave an empty video")
+
+    def test_a_lost_lease_still_removes_the_half_built_copy(self):
+        """A step that cannot write its checkpoint must not leak an empty video."""
+        status, payload = self.queue()
+        self.assertEqual(status, 202, payload)
+        service = jobs.JobService(
+            concurrency=1, handlers={"embed": server._run_video_job}, logger=quiet,
+        )
+        self.addCleanup(service.stop)
+        with mock.patch.object(store, "save_job_checkpoint", return_value=None), \
+                mock.patch.object(server, "print", quiet, create=True):
+            service.run_job(payload["job"]["id"])
+        titles = [video["title"] for video in store.list_videos(owner=OWNER)]
+        self.assertNotIn(
+            "影片（含字幕·雙語）", titles,
+            "a lease loss during the copy must not leave an empty video",
+        )
+
+    def test_an_impossible_copy_is_refused_before_queueing(self):
+        video = store.create_video("MP4 影片", owner=OWNER)
+        store.update_video(
+            video["id"],
+            {"media_key": "local/media.mp4", "filename": "v.mp4", "media_type": "video/mp4"},
+            owner=OWNER,
+        )
+        store.replace_segments(video["id"], SEGMENTS, owner=OWNER)
+        status, payload = self.request(
+            "POST", f"/api/videos/{video['id']}/jobs?kind=embed&subtitle_format=ass", {},
+        )
+        self.assertEqual(status, 415)
+        self.assertIn("SRT", payload["error"])
+        status, payload = self.request(
+            "POST", f"/api/videos/{video['id']}/jobs?kind=embed&language=klingon", {},
+        )
+        self.assertEqual(status, 415)
+        self.assertEqual(self.commands, [])
+        self.assertEqual(store.list_processing_jobs(owner=OWNER), [])
+
+    def test_missing_ffmpeg_is_reported_before_queueing(self):
+        with mock.patch.object(server.shutil, "which", return_value=None):
+            status, payload = self.queue()
         self.assertEqual(status, 503)
         self.assertIn("FFmpeg", payload["error"])

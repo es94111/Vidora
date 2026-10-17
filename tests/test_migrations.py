@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import sqlite3
@@ -6,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from vidora import migrations, store
+from vidora import captions, migrations, store
 
 LEGACY_SCHEMA = """
 CREATE TABLE folders (
@@ -364,8 +365,45 @@ class VersionTwoUpgradeTests(MigrationTestCase):
         folders = {folder["id"]: folder for folder in store.list_folders()}
         self.assertTrue(folders["f1"]["updated_at"])
         self.assertIn("lexicon", {row["name"] for row in self.query("SELECT name FROM sqlite_master WHERE type = 'table'")})
+        tables = {row["name"] for row in self.query("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        self.assertIn("lexicon", tables)
+        # G05 adds the transcription correction rule book next to the glossary.
+        self.assertIn("correction_lexicon", tables)
+        self.assertIn("correction_lexicon_state", tables)
+        self.assertEqual(store.get_correction_lexicon("alice@example.com")["entries"], [])
         backups = sorted((self.data_dir / "backups").glob("vidora-v2-*.sqlite3"))
         self.assertEqual(len(backups), 1, "each pre-upgrade version must be backed up")
+
+    def test_a_legacy_caption_position_becomes_a_grid_alignment(self):
+        """G07: 舊的 position 必須換算成 caption_alignment，不能被預設值蓋掉。"""
+        self.seed_legacy()
+        self.upgrade_to(10)
+        with sqlite3.connect(self.db_path) as connection:
+            connection.execute(
+                "UPDATE videos SET settings_json = ? WHERE id = 'v1'",
+                ('{"position": "top", "font_size": 30}',),
+            )
+            connection.execute(
+                "UPDATE videos SET settings_json = ? WHERE id = 'v2'",
+                ('{"position": "middle", "font_size": 30}',),
+            )
+            connection.commit()
+        before = json.loads(self.query("SELECT settings_json FROM videos WHERE id = 'v1'")[0]["settings_json"])
+        self.assertNotIn("caption_alignment", before, "v10 does not know about the grid yet")
+
+        store.initialize()
+
+        for video_id, position, alignment in (("v1", "top", 8), ("v2", "middle", 5)):
+            video = store.get_video(video_id)
+            self.assertEqual(video["settings"]["caption_alignment"], alignment, video_id)
+            self.assertEqual(video["settings"]["position"], position, video_id)
+            self.assertEqual(video["settings"]["font_size"], 30, "the rest of the style is kept")
+            self.assertEqual(captions.ass_style(video["settings"])["Alignment"], alignment)
+            # Saving an unrelated field must not rewrite the placement.
+            store.update_settings(video_id, {"font_size": 32})
+            after = store.get_video(video_id)["settings"]
+            self.assertEqual(after["position"], position, "a later save must keep the placement")
+            self.assertEqual(after["caption_alignment"], alignment)
 
     def test_the_new_columns_are_usable_after_the_upgrade(self):
         self.seed_legacy()

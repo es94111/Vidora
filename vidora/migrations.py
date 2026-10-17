@@ -331,6 +331,67 @@ def _account_lexicon(db, owner):
     )
 
 
+def _correction_lexicon(db, owner):
+    """轉錄校正詞庫：辨識錯字的字面替換規則（G05）。
+
+    這張表刻意與翻譯術語的 ``lexicon`` 分開：術語是「原文 → 譯名」的對照，
+    校正詞庫是「辨識結果 → 正確寫法」的確定性規則，套用時機也不同。
+    來源字串大小寫有別，因此唯一索引不分大小寫正規化。
+    """
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS correction_lexicon (
+            id TEXT PRIMARY KEY,
+            owner TEXT NOT NULL,
+            source TEXT NOT NULL,
+            target TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            revision INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    db.execute("CREATE INDEX IF NOT EXISTS idx_correction_lexicon_owner ON correction_lexicon(owner, source)")
+    db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_correction_lexicon_owner_source "
+        "ON correction_lexicon(owner, source)"
+    )
+    # The revision lives outside the rows so clearing the rules cannot rewind it.
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS correction_lexicon_state (
+            owner TEXT PRIMARY KEY,
+            revision INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+
+
+def _caption_alignment(db, owner):
+    """把舊的 position（上／中／下）換算成九宮格對齊值（G07）。
+
+    舊資料只存 position，新的樣式以 caption_alignment 為準。升級時換算一次，
+    之後讀取、播放與匯出都使用同一個值；若不換算，讀取時填入的預設值會讓
+    原本的「上／中」位置在下一次儲存時被改寫成「下」。
+    """
+    positions = {"bottom": 2, "middle": 5, "top": 8}
+    for video_id, raw in db.execute("SELECT id, settings_json FROM videos").fetchall():
+        try:
+            settings = json.loads(raw or "{}")
+        except ValueError:
+            continue
+        if not isinstance(settings, dict) or settings.get("caption_alignment") not in (None, ""):
+            continue
+        position = str(settings.get("position") or "").strip().lower()
+        settings["caption_alignment"] = positions.get(position, 2)
+        db.execute(
+            "UPDATE videos SET settings_json = ? WHERE id = ?",
+            (json.dumps(settings, ensure_ascii=False), video_id),
+        )
+
+
 def _language_selection(db, owner):
     """語音語言的模式、候選清單與實際偵測結果（IN-03、IN-04）。"""
     _add_columns(db, "videos", {
@@ -440,6 +501,8 @@ MIGRATIONS = (
     (7, "chat_messages", _chat_messages),
     (8, "session_revocation", _session_revocation),
     (9, "chat_generations", _chat_generations),
+    (10, "correction_lexicon", _correction_lexicon),
+    (11, "caption_alignment", _caption_alignment),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

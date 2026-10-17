@@ -2,7 +2,9 @@ import os
 import unittest
 from unittest import mock
 
-from vidora import ai, server, store
+import vidora
+
+from vidora import ai, captions, rag, server, store
 
 from .helpers import ApiTestCase, StoreTestCase
 
@@ -335,6 +337,27 @@ class VisionCapabilityTests(ApiTestCase):
         self.assertEqual(status, 200)
         self.assertIn("vision_available", payload)
 
+    def test_the_config_carries_the_caption_style_schema(self):
+        """G07: the page builds its style controls from the server's schema."""
+        status, payload = self.request("GET", "/api/config")
+        schema = payload["caption_style"]
+        self.assertEqual(schema["groups"], list(captions.CAPTION_STYLE_GROUPS))
+        keys = [field["key"] for field in schema["fields"]]
+        for key in ("font_family", "font_color", "caption_alignment", "scale_x", "encoding"):
+            self.assertIn(key, keys)
+        for field in schema["fields"]:
+            if field["type"] == "int":
+                self.assertLess(field["min"], field["max"])
+
+    def test_the_config_names_the_running_build(self):
+        """G01: the page, the service information and a release tag must agree."""
+        status, payload = self.request("GET", "/api/config")
+        self.assertEqual(payload["version"], vidora.VERSION)
+        self.assertEqual(payload["build_commit"], "", "no commit is recorded unless the image sets one")
+        with mock.patch.dict(os.environ, {"VIDORA_BUILD_COMMIT": "a" * 60}):
+            _, tagged = self.request("GET", "/api/config")
+        self.assertEqual(tagged["build_commit"], "a" * 40, "a git hash is cut to a readable length")
+
     def test_a_disabled_vision_model_is_reported(self):
         with mock.patch.dict(os.environ, {"VIDORA_VISION_MODEL": "none"}):
             status, payload = self.request("GET", "/api/config")
@@ -367,3 +390,128 @@ class VisionCapabilityTests(ApiTestCase):
     def test_vision_needs_an_api_key_at_all(self):
         with mock.patch.object(server.ai, "has_api_key", return_value=False):
             self.assertFalse(ai.vision_available())
+
+
+class AskContextTests(ApiTestCase):
+    """G10: 送出問題時使用使用者看見的固定快照、時間與摘要版本。"""
+
+    def setUp(self):
+        super().setUp()
+        self.video = store.create_video("影片", owner=API_OWNER)
+        store.replace_segments(self.video["id"], [
+            {"start_ms": 0, "end_ms": 1000, "source_text": "開場介紹", "translated_text": "開場介紹"},
+            {"start_ms": 30000, "end_ms": 31000, "source_text": "畫面上的這一段", "translated_text": "畫面上的這一段"},
+            {"start_ms": 60000, "end_ms": 61000, "source_text": "結尾", "translated_text": "結尾"},
+        ], owner=API_OWNER)
+        self.prompts = []
+        patcher = mock.patch.object(
+            server.ai, "complete", side_effect=lambda messages: self.prompts.append(messages) or "回答",
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def ask(self, **extra):
+        payload = {"question": "這一段在說什麼？"}
+        payload.update(extra)
+        return self.request("POST", f"/api/videos/{self.video['id']}/ask", payload)
+
+    def prompt_text(self):
+        content = self.prompts[-1][-1]["content"]
+        return content[0]["text"]
+
+    def test_the_snapshot_time_is_the_one_recorded_and_sent(self):
+        status, payload = self.ask(snapshot_time_ms=30000, current_time_ms=45000)
+        self.assertEqual(status, 200, payload)
+        generation = store.get_chat_generation(payload["generation"]["id"], owner=API_OWNER)
+        self.assertEqual(generation["context"]["time_ms"], 30000)
+        self.assertEqual(generation["context"]["snapshot_time_ms"], 30000)
+        self.assertIn("00:00:30", self.prompt_text(), "the snapshot moment must be named in the prompt")
+
+    def test_the_cues_around_the_snapshot_join_the_context(self):
+        self.ask(snapshot_time_ms=30000)
+        self.assertIn("畫面上的這一段", self.prompt_text())
+
+    def test_the_context_has_a_length_limit(self):
+        with mock.patch.object(server, "MAX_ASK_CONTEXT_CHARS", 40):
+            status, payload = self.ask(snapshot_time_ms=30000)
+        self.assertEqual(status, 200)
+        self.assertIn("字元", payload["notice"] or "")
+
+    def test_a_fresh_summary_is_used_and_its_revision_recorded(self):
+        store.save_reading_assets(
+            self.video["id"], {"summary_full_original": "這是完整總結"},
+            owner=API_OWNER, source_revision=store.subtitle_revision(self.video["id"], owner=API_OWNER),
+        )
+        status, payload = self.ask(snapshot_time_ms=0)
+        self.assertEqual(status, 200, payload)
+        self.assertIn("這是完整總結", self.prompt_text())
+        generation = store.get_chat_generation(payload["generation"]["id"], owner=API_OWNER)
+        self.assertEqual(generation["context"]["summary_revision"], 1)
+        self.assertEqual(generation["context"]["summary_kind"], "summary_full_original")
+
+    def test_a_stale_summary_is_refused_and_reported(self):
+        store.save_reading_assets(
+            self.video["id"], {"summary_full_original": "舊的總結"},
+            owner=API_OWNER, source_revision=1,
+        )
+        store.replace_segments(self.video["id"], [
+            {"start_ms": 0, "end_ms": 1000, "source_text": "改過的字幕", "translated_text": "改過的字幕"},
+        ], owner=API_OWNER)
+        status, payload = self.ask(snapshot_time_ms=0)
+        self.assertEqual(status, 200, payload)
+        self.assertNotIn("舊的總結", self.prompt_text(), "a stale summary must never be sent")
+        self.assertIn("較舊的字幕", payload["notice"] or "")
+        generation = store.get_chat_generation(payload["generation"]["id"], owner=API_OWNER)
+        self.assertEqual(generation["context"]["summary_revision"], 0)
+        self.assertEqual(generation["context"]["summary_kind"], "")
+
+    def test_a_missing_summary_is_simply_absent(self):
+        status, payload = self.ask(snapshot_time_ms=0)
+        self.assertEqual(status, 200, payload)
+        self.assertNotIn("影片原文摘要", self.prompt_text())
+        self.assertNotIn("較舊的字幕", payload["notice"] or "")
+
+    def test_another_owner_summary_is_never_used(self):
+        other = store.create_video("別人的影片", owner="bob@example.com")
+        store.replace_segments(other["id"], [
+            {"start_ms": 0, "end_ms": 1000, "source_text": "別人的字幕", "translated_text": ""},
+        ], owner="bob@example.com")
+        store.save_reading_assets(
+            other["id"], {"summary_full_original": "別人的總結"},
+            owner="bob@example.com", source_revision=1,
+        )
+        self.ask(snapshot_time_ms=0)
+        self.assertNotIn("別人的總結", self.prompt_text())
+
+
+class NearbyContextTests(unittest.TestCase):
+    """A question about "this part" needs the cues around the snapshot."""
+
+    def setUp(self):
+        # One short cue every ten seconds, so a gap always exists between them.
+        self.segments = [
+            {"id": index, "start_ms": index * 10000, "end_ms": index * 10000 + 900,
+             "source_text": f"line {index}", "translated_text": ""}
+            for index in range(4)
+        ]
+
+    def test_the_nearest_cue_comes_first(self):
+        # 15s sits between cue 1 (ends 10.9s) and cue 2 (starts 20s).
+        found = rag.nearby(self.segments, 15000, limit=2)
+        self.assertEqual([item["id"] for item in found], [1, 2])
+
+    def test_a_cue_covering_the_moment_counts_as_distance_zero(self):
+        # The covering cue first, then the ones inside the default radius (20s).
+        found = rag.nearby(self.segments, 500, limit=3)
+        self.assertEqual([item["id"] for item in found], [0, 1, 2])
+
+    def test_far_cues_are_left_out(self):
+        self.assertEqual(rag.nearby(self.segments, 15000, limit=3, radius_ms=1000), [])
+
+    def test_merging_keeps_one_copy_of_each_cue(self):
+        retrieved = [self.segments[0], self.segments[1]]
+        merged = rag.merge_context(retrieved, [self.segments[1], self.segments[2]])
+        self.assertEqual([item["id"] for item in merged], [0, 1, 2])
+
+    def test_a_nonsense_time_is_ignored(self):
+        self.assertEqual(rag.nearby(self.segments, "later", limit=3), [])

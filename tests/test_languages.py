@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 from vidora import languages, server, store
 
@@ -215,3 +216,90 @@ class LanguageRouteTests(ApiTestCase):
         status, payload = self.request("GET", "/api/videos")
         listed = [item for item in payload["videos"] if item["id"] == video["id"]][0]
         self.assertEqual(listed["language"]["labels"], ["韓文"])
+
+
+class ImportSelectionTests(ApiTestCase):
+    """G03: 匯入、上傳與重新轉錄共用同一個 `{mode, ids}` 語言選擇。"""
+
+    def setUp(self):
+        super().setUp()
+        self.storage.objects["local/media.mp4"] = b"video-bytes"
+        self.video = store.create_video("測試影片", owner=API_OWNER)
+        store.update_video(self.video["id"], {
+            "media_key": "local/media.mp4", "filename": "v.mp4", "duration_ms": 1000,
+        })
+
+    def test_an_imported_video_keeps_the_selection_it_was_imported_with(self):
+        with mock.patch.object(server, "_validate_public_url", side_effect=lambda url: url):
+            status, payload = self.request("POST", "/api/videos/import-url", {
+                "url": "https://example.test/v.mp4",
+                "language_selection": {"mode": "candidates", "ids": ["ja", "ko"]},
+            })
+        self.assertEqual(status, 202)
+        video = store.get_video(payload["video"]["id"], owner=API_OWNER)
+        self.assertEqual(video["language"]["mode"], "candidates")
+        self.assertEqual(video["language"]["ids"], ["ja", "ko"])
+        self.assertEqual(payload["job"]["params"]["language"]["mode"], "candidates")
+        self.assertEqual(payload["job"]["language"], "ja,ko")
+
+    def test_the_legacy_language_string_still_forces_one_language(self):
+        with mock.patch.object(server, "_validate_public_url", side_effect=lambda url: url):
+            status, payload = self.request("POST", "/api/videos/import-url", {
+                "url": "https://example.test/v.mp4", "language": "es-MX",
+            })
+        self.assertEqual(status, 202)
+        video = store.get_video(payload["video"]["id"], owner=API_OWNER)
+        self.assertEqual(video["language"]["ids"], ["es-MX"], "the region id must survive the conversion")
+        self.assertEqual(payload["job"]["params"]["language"], {"mode": "fixed", "ids": ["es-MX"]})
+
+    def test_an_unknown_language_is_refused_before_anything_is_created(self):
+        with mock.patch.object(server, "_validate_public_url", side_effect=lambda url: url):
+            status, payload = self.request("POST", "/api/videos/import-url", {
+                "url": "https://example.test/v.mp4", "language_selection": {"mode": "fixed", "ids": ["xx"]},
+            })
+        self.assertEqual(status, 400)
+        self.assertIn("語言", payload["error"])
+
+    def test_a_transcription_job_pins_its_language_selection(self):
+        status, payload = self.request("POST", f"/api/videos/{self.video['id']}/jobs", {
+            "kind": "transcribe", "language_selection": {"mode": "fixed", "ids": ["ja"]},
+        })
+        self.assertEqual(status, 202)
+        self.assertEqual(payload["job"]["params"]["language"], {"mode": "fixed", "ids": ["ja"]})
+        self.assertEqual(payload["job"]["language"], "ja")
+        # The video setting is separate: a one-off job must not silently change it.
+        self.assertEqual(
+            store.get_video(self.video["id"], owner=API_OWNER)["language"]["mode"], "auto",
+        )
+
+    def test_a_job_without_a_selection_uses_the_video_setting(self):
+        store.update_language(self.video["id"], {"mode": "fixed", "ids": ["ko"]}, owner=API_OWNER)
+        status, payload = self.request("POST", f"/api/videos/{self.video['id']}/jobs", {"kind": "transcribe"})
+        self.assertEqual(status, 202)
+        self.assertNotIn("language", payload["job"]["params"])
+        self.assertEqual(payload["job"]["language"], "ko")
+
+    def test_a_bad_job_selection_answers_400(self):
+        status, payload = self.request("POST", f"/api/videos/{self.video['id']}/jobs", {
+            "kind": "transcribe", "language_selection": {"mode": "candidates", "ids": ["ja"]},
+        })
+        self.assertEqual(status, 400)
+        self.assertIn("至少需要兩種", payload["error"])
+
+    def test_a_non_transcription_job_ignores_the_selection(self):
+        store.replace_segments(self.video["id"], [{"start_ms": 0, "end_ms": 500, "source_text": "a"}])
+        status, payload = self.request("POST", f"/api/videos/{self.video['id']}/jobs", {
+            "kind": "translate", "language_selection": {"mode": "fixed", "ids": ["ja"]},
+        })
+        self.assertEqual(status, 202)
+        self.assertNotIn("language", payload["job"]["params"])
+
+    def test_the_processing_route_accepts_the_shared_selection(self):
+        status, payload = self.request("POST", f"/api/videos/{self.video['id']}/process", {
+            "language_selection": {"mode": "fixed", "ids": ["fr"]},
+        })
+        self.assertEqual(status, 202)
+        self.assertEqual(payload["job"]["params"]["language"], {"mode": "fixed", "ids": ["fr"]})
+        self.assertEqual(
+            store.get_video(self.video["id"], owner=API_OWNER)["language"]["ids"], ["fr"],
+        )

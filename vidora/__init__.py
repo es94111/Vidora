@@ -3,6 +3,15 @@
 import os
 from pathlib import Path
 
+# One place to read the running version, so the page footer, the service
+# information and a release tag can be compared without guessing (G01).
+VERSION = "1.6.0"
+
+
+def build_commit():
+    """The commit this checkout was built from, when the image records it."""
+    return os.environ.get("VIDORA_BUILD_COMMIT", "").strip()[:40]
+
 
 def _load_environment():
     env_file = Path(__file__).resolve().parent.parent / ".env"

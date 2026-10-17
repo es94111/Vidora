@@ -13,15 +13,22 @@ const listeners = new Map();
 const requests = [];
 let timers = [];
 
+/** The text of one node; an element already sums up its own children. */
+const nodeText = (node) => {
+  if (typeof node === "string") return node;
+  if (!node || typeof node !== "object") return "";
+  return typeof node.textContent === "string" ? node.textContent : "";
+};
+
 class HTMLElementStub {}
 
 function makeElement(id) {
-  return Object.assign(new HTMLElementStub(), {
+  let ownText = "";
+  const element = Object.assign(new HTMLElementStub(), {
     id,
     hidden: false,
     disabled: false,
     open: false,
-    textContent: "",
     value: "",
     title: "",
     href: "",
@@ -31,13 +38,34 @@ function makeElement(id) {
     currentTime: 0,
     duration: 120,
     playbackRate: 1,
+    readyState: 4,
+    videoWidth: 640,
+    videoHeight: 360,
+    width: 0,
+    height: 0,
     files: [],
     children: [],
     dataset: {},
-    style: {},
-    classList: {
-      add() {}, remove() {}, toggle() {}, contains() { return false; },
+    style: {
+      values: {},
+      setProperty(name, value) { this.values[name] = String(value); },
+      getPropertyValue(name) { return this.values[name] || ""; },
+      removeProperty(name) { delete this.values[name]; },
     },
+    classList: (() => {
+      const names = new Set();
+      return {
+        add(...values) { values.forEach((value) => names.add(value)); },
+        remove(...values) { values.forEach((value) => names.delete(value)); },
+        toggle(value, force) {
+          const on = force === undefined ? !names.has(value) : Boolean(force);
+          if (on) names.add(value); else names.delete(value);
+          return on;
+        },
+        contains(value) { return names.has(value); },
+        values() { return [...names]; },
+      };
+    })(),
     listeners: {},
     setAttribute(name, value) { this[name] = String(value); },
     getAttribute(name) { return this[name] ?? null; },
@@ -49,13 +77,14 @@ function makeElement(id) {
     append(...nodes) { this.children.push(...nodes); },
     appendChild(node) { this.children.push(node); return node; },
     prepend(...nodes) { this.children.unshift(...nodes); },
-    replaceChildren(...nodes) { this.children = [...nodes]; },
+    replaceChildren(...nodes) { this.children = [...nodes]; ownText = ""; },
     remove() {},
     replaceWith() {},
     closest() { return null; },
     querySelector() { return null; },
     querySelectorAll() { return []; },
-    focus() {}, blur() {}, select() {}, click() {}, scrollIntoView() {},
+    focusCount: 0,
+    focus() { this.focusCount += 1; }, blur() {}, select() {}, click() {}, scrollIntoView() {},
     requestSubmit() {},
     showModal() { this.open = true; },
     close() { this.open = false; },
@@ -63,8 +92,19 @@ function makeElement(id) {
     pause() { this.paused = true; },
     load() {},
     requestFullscreen() { return Promise.resolve(); },
+    // Enough of a canvas for the frame snapshot to be captured and previewed.
+    getContext() { return { drawImage() {} }; },
+    toDataURL() { return "data:image/jpeg;base64,AAAA"; },
     getBoundingClientRect() { return { width: 320, height: 180, left: 0, top: 0 }; },
   });
+  // Reading textContent back must reflect what was rendered, so a test can
+  // assert on a node tree the same way a browser would show it.
+  Object.defineProperty(element, "textContent", {
+    get() { return ownText + element.children.map(nodeText).join(""); },
+    set(value) { ownText = String(value ?? ""); element.children = []; },
+    configurable: true,
+  });
+  return element;
 }
 
 function byId(id) {
@@ -77,6 +117,8 @@ function listen(key, handler) {
   listeners.get(key).push(handler);
 }
 
+const selectorElements = new Map();
+
 const documentStub = {
   body: makeElement("body"),
   documentElement: makeElement("html"),
@@ -84,6 +126,16 @@ const documentStub = {
   hidden: false,
   querySelector(selector) {
     if (typeof selector === "string" && selector.startsWith("#")) return byId(selector.slice(1));
+    // Enough attribute support for the "is a dialog open?" check.
+    if (selector === "dialog[open]") {
+      for (const element of elements.values()) if (element.open) return element;
+      return null;
+    }
+    // Class selectors are cached so a test can read back what the page wrote.
+    if (typeof selector === "string") {
+      if (!selectorElements.has(selector)) selectorElements.set(selector, makeElement(selector));
+      return selectorElements.get(selector);
+    }
     return makeElement(String(selector));
   },
   querySelectorAll() { return []; },
@@ -135,6 +187,37 @@ function jsonPayloadFor(url, method = "GET") {
   if (path.endsWith("/api/session")) return { authenticated: true, auth_enabled: false, email: "" };
   if (path.endsWith("/api/config")) {
     return {
+      version: "9.9.9", build_commit: "abc1234",
+      caption_style: {
+        groups: ["text", "colour", "outline", "placement", "scale", "advanced"],
+        fields: [
+          { group: "text", key: "font_family", type: "text", default: "Arial", max_length: 64, label: "字型" },
+          { group: "text", key: "font_size", type: "int", default: 22, min: 12, max: 48, label: "字級" },
+          { group: "text", key: "bold", type: "bool", default: false, label: "粗體" },
+          { group: "text", key: "italic", type: "bool", default: false, label: "斜體" },
+          { group: "text", key: "underline", type: "bool", default: false, label: "底線" },
+          { group: "text", key: "strikeout", type: "bool", default: false, label: "刪除線" },
+          { group: "colour", key: "font_color", type: "colour", default: "#ffffff", label: "主要顏色" },
+          { group: "colour", key: "secondary_color", type: "colour", default: "#0000ff", label: "次要顏色" },
+          { group: "colour", key: "outline_color", type: "colour", default: "#000000", label: "描邊顏色" },
+          { group: "colour", key: "background_color", type: "colour", default: "#111827", label: "背景顏色" },
+          { group: "colour", key: "background_opacity", type: "int", default: 78, min: 0, max: 100, suffix: "%", label: "背景透明度" },
+          { group: "outline", key: "border_style", type: "choice", default: "box", choices: [["box", "背景方框"], ["outline", "文字描邊"]], label: "邊框樣式" },
+          { group: "outline", key: "outline_width", type: "int", default: 1, min: 0, max: 6, label: "描邊寬度" },
+          { group: "outline", key: "shadow_depth", type: "int", default: 0, min: 0, max: 6, label: "陰影深度" },
+          { group: "placement", key: "caption_alignment", type: "int", default: 2, min: 1, max: 9, label: "九宮格位置" },
+          { group: "placement", key: "margin_l", type: "int", default: 60, min: 0, max: 400, label: "左邊距" },
+          { group: "placement", key: "margin_r", type: "int", default: 60, min: 0, max: 400, label: "右邊距" },
+          { group: "placement", key: "margin_v", type: "int", default: 55, min: 0, max: 400, label: "垂直邊距" },
+          { group: "scale", key: "scale_x", type: "int", default: 100, min: 10, max: 200, suffix: "%", label: "水平縮放" },
+          { group: "scale", key: "scale_y", type: "int", default: 100, min: 10, max: 200, suffix: "%", label: "垂直縮放" },
+          { group: "scale", key: "spacing", type: "int", default: 0, min: -20, max: 40, label: "字元間距" },
+          { group: "scale", key: "rotation", type: "int", default: 0, min: -180, max: 180, label: "旋轉" },
+          { group: "advanced", key: "style_name", type: "text", default: "Default", max_length: 32, label: "樣式名稱" },
+          { group: "advanced", key: "encoding", type: "int", default: 1, min: 0, max: 255, label: "編碼" },
+          { group: "advanced", key: "inline_font_scale", type: "bool", default: false, label: "允許文字內的 {\\fs} 覆寫字級" },
+        ],
+      },
       ai_available: true, transcription_available: true, vision_available: false,
       google_search_available: false,
       max_upload_bytes: 2147483648, max_duration_seconds: 10800,
@@ -229,6 +312,12 @@ function jsonPayloadFor(url, method = "GET") {
   if (path.endsWith("/api/lexicon")) {
     return { entries: [{ source: "Vidora", target: "維多拉", note: "" }], revision: 1, limit: 500, max_source_length: 120 };
   }
+  if (path.endsWith("/api/correction-lexicon")) {
+    return {
+      entries: [{ source: "Vidora", target: "維多拉", note: "" }],
+      revision: 3, limit: 200, max_field_length: 120,
+    };
+  }
   return {};
 }
 
@@ -321,6 +410,10 @@ const runPendingTimers = () => {
 await flush();
 assert.ok(requests.some((url) => url.includes("/api/session")), "the session must load on startup");
 assert.ok(requests.some((url) => url.includes("/api/videos")), "the library must load on startup");
+
+// --- the page and the service information agree on the build (G01) ----------
+assert.equal(evaluate("state.config.version"), "9.9.9", "the service information must carry the version");
+assert.equal(evaluate("state.config.build_commit"), "abc1234", "the build commit must be readable");
 
 // --- player shortcuts -------------------------------------------------------
 const player = byId("videoPlayer");
@@ -505,18 +598,52 @@ evaluate("state.video = " + JSON.stringify({
   settings: { ...DEFAULT_SETTINGS, caption_format: "ass", caption_mode: "bilingual" },
   segments: first.segments,
 }));
+context.openCaptionOutput("export");
+assert.equal(byId("captionOutputDialog").open, true, "choosing an output opens the dialog");
+assert.equal(
+  byId("captionOutputFormat").children.length, 3,
+  "an MKV can carry every caption format the exporter supports",
+);
+assert.equal(byId("captionOutputFormat").value, "ass", "the requested presentation is preselected");
+assert.equal(byId("captionOutputLanguage").value, "bilingual", "the caption mode seeds the language");
 requests.length = 0;
-await context.startCaptionExport();
+await context.submitCaptionOutput();
 const exportCall = requests.find((url) => url.includes("kind=export"));
 assert.ok(exportCall, `queueing an export must call the API: ${JSON.stringify(requests)}`);
 assert.ok(exportCall.includes("subtitle_format=ass"), "an MKV may carry ASS output");
-assert.ok(exportCall.includes("language=bilingual"), "the caption mode decides the language");
+assert.ok(exportCall.includes("language=bilingual"), "the chosen language is used");
+assert.equal(byId("captionOutputDialog").open, false, "the dialog closes once the job is queued");
 
-evaluate("state.video = { ...state.video, filename: 'v.mp4' }");
+// An MP4 cannot hold anything but SRT, and the dialog says so before queueing.
+evaluate("state.video = { ...state.video, filename: 'v.mp4', settings: { ...state.video.settings, caption_format: 'ass' } }");
+context.openCaptionOutput("export");
+assert.equal(byId("captionOutputFormat").children.length, 1, "only SRT is offered for an MP4");
+assert.ok(byId("captionOutputFormat").disabled === false, "the remaining choice is still selectable");
+assert.ok(byId("captionOutputNote").textContent.includes("不支援寫入字幕") === false,
+  "a supported container must not be reported as unsupported");
+assert.ok(byId("captionOutputNote").textContent.includes("只能輸出 SRT"),
+  `the ASS downgrade is stated before the job starts: ${byId("captionOutputNote").textContent}`);
 requests.length = 0;
-await context.startCaptionExport();
+await context.submitCaptionOutput();
 const mp4Call = requests.find((url) => url.includes("kind=export"));
 assert.ok(mp4Call.includes("subtitle_format=srt"), "an MP4 output falls back to SRT");
+
+// A container that cannot carry captions at all is refused up front.
+evaluate("state.video = { ...state.video, filename: 'v.webm' }");
+context.openCaptionOutput("embed");
+assert.equal(byId("captionOutputFormat").children.length, 0, "no format is offered for an unsupported container");
+assert.equal(byId("captionOutputSubmit").disabled, true, "an impossible output cannot be submitted");
+assert.ok(byId("captionOutputNote").textContent.includes("不支援寫入字幕"),
+  "the unsupported container is named");
+byId("captionOutputDialog").close();
+
+// A caption mode of "none" must not silently decide the output language.
+evaluate("state.video = { ...state.video, filename: 'v.mkv', settings: { ...state.video.settings, caption_mode: 'none' } }");
+context.openCaptionOutput("embed");
+assert.equal(byId("captionOutputLanguage").value, "original", "the language is still chosen explicitly");
+assert.ok(byId("captionOutputNote").textContent.includes("只影響輸出檔"),
+  "the dialog explains that the display setting is separate");
+byId("captionOutputDialog").close();
 
 // A finished export job must offer its artifact for download.
 evaluate("state.jobs = [{ id: 'export-job', video_id: '11111111-1111-4111-8111-111111111111'," +
@@ -672,6 +799,530 @@ evaluate("state.lexicon.revision = 1");
 await context.saveLexicon();
 const save = requests.find((url) => url.endsWith("/api/lexicon"));
 assert.ok(save, `saving the lexicon must call the API: ${JSON.stringify(requests)}`);
+
+// --- the transcription correction rule book (G05) ---------------------------
+requests.length = 0;
+byId("correctionLexiconDialog").open = false;
+context.renderBuildInfo();
+const footer = documentStub.querySelector(".app-version");
+assert.equal(footer.textContent, "v9.9.9", "the footer version must come from the service");
+assert.ok(footer.title.includes("abc1234"), "the footer must expose the build commit");
+assert.equal(footer["aria-label"], "Vidora 版本 9.9.9，建置 abc1234", "the footer must name both version and build");
+await context.openCorrectionLexicon();
+assert.equal(byId("correctionLexiconDialog").open, true, "the rule book dialog must open");
+const ruleCall = requests.find((url) => url.endsWith("/api/correction-lexicon"));
+assert.ok(ruleCall, `the rule book must load from its own endpoint: ${JSON.stringify(requests)}`);
+assert.equal(evaluate("state.correctionLexicon.entries.length"), 1, "stored rules must come back");
+assert.equal(byId("correctionLexiconList").children.length, 1, "each rule becomes one row");
+assert.equal(evaluate("state.correctionLexicon.dirty"), false, "a freshly loaded rule book is not dirty");
+
+byId("correctionSource").value = "  OpenAI  ";
+byId("correctionTarget").value = " OpenAI 公司 ";
+context.addCorrectionRule();
+assert.equal(evaluate("state.correctionLexicon.entries.length"), 2, "a new rule must be added");
+assert.equal(evaluate("state.correctionLexicon.dirty"), true, "an unsaved rule marks the draft dirty");
+assert.equal(byId("discardCorrectionDraftButton").hidden, false, "an unsaved draft can be discarded");
+assert.equal(byId("correctionSource").value, "", "the input must be cleared after adding");
+
+byId("correctionSource").value = "vidora";
+byId("correctionTarget").value = "維多拉二世";
+context.addCorrectionRule();
+assert.equal(
+  evaluate("state.correctionLexicon.entries.length"), 3,
+  "a different case is a different rule, so it is added instead of replacing",
+);
+assert.equal(
+  evaluate("state.correctionLexicon.entries.find((rule) => rule.source === 'Vidora').target"),
+  "維多拉",
+  "the original rule keeps its own value",
+);
+byId("correctionSource").value = "  OpenAI  ";
+byId("correctionTarget").value = "OpenAI 研究院";
+context.addCorrectionRule();
+assert.equal(
+  evaluate("state.correctionLexicon.entries.length"), 3,
+  "an identical source replaces the rule instead of duplicating it",
+);
+assert.equal(
+  evaluate("state.correctionLexicon.entries.find((rule) => rule.source === 'OpenAI').target"),
+  "OpenAI 研究院",
+  "a repeated source updates the target",
+);
+
+requests.length = 0;
+evaluate("state.correctionLexicon.revision = 3");
+await context.saveCorrectionLexicon();
+const ruleSave = requests.find((url) => url.endsWith("/api/correction-lexicon"));
+assert.ok(ruleSave, `saving the rules must call the API: ${JSON.stringify(requests)}`);
+assert.equal(evaluate("state.correctionLexicon.dirty"), false, "a saved rule book is clean again");
+
+// A failed save keeps the local draft instead of silently dropping it.
+requests.length = 0;
+const realFetch = sandbox.fetch;
+sandbox.fetch = async (url, options = {}) => {
+  requests.push(String(url));
+  if (String(url).endsWith("/api/correction-lexicon") && (options.method || "GET") === "PUT") {
+    return {
+      ok: false, status: 409,
+      headers: { get: () => "application/json" },
+      json: async () => ({ error: "校正詞庫已在其他分頁更新，請重新載入後再儲存。" }),
+      text: async () => "{}",
+    };
+  }
+  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
+};
+byId("correctionSource").value = "草稿規則";
+byId("correctionTarget").value = "草稿內容";
+context.addCorrectionRule();
+const draftCount = evaluate("state.correctionLexicon.entries.length");
+await context.saveCorrectionLexicon();
+assert.equal(evaluate("state.correctionLexicon.dirty"), true, "a refused save must keep the draft");
+assert.equal(evaluate("state.correctionLexicon.entries.length"), draftCount, "the draft must not be dropped");
+assert.ok(byId("correctionLexiconStatus").textContent.includes("草稿仍保留"), "the user must be told the draft is kept");
+sandbox.fetch = realFetch;
+await context.discardCorrectionDraft();
+assert.equal(evaluate("state.correctionLexicon.dirty"), false, "discarding reloads the remote rules");
+assert.equal(evaluate("state.correctionLexicon.entries.length"), 1, "discarding drops the local draft");
+
+// --- per-cue merge and delete, and stripping a literal \N (G04) --------------
+evaluate(`state.video = ${JSON.stringify({
+  ...VIDEOS[0], has_media: true, current_subtitle_revision: 2,
+  segments: [
+    { id: 11, ordinal: 0, start_ms: 0, end_ms: 500, source_text: "第一段", translated_text: "" },
+    { id: 12, ordinal: 1, start_ms: 500, end_ms: 900, source_text: "第二段\\N續", translated_text: "" },
+  ],
+})}`);
+evaluate("state.editingSegmentId = 12");
+context.renderTranscript();
+const editorActions = byId("transcriptList").children[1].children[1].children[2].children[2];
+const mergePrevious = editorActions.children.find((child) => child.textContent === "合併上一段");
+const mergeNext = editorActions.children.find((child) => child.textContent === "合併下一段");
+const deleteCue = editorActions.children.find((child) => child.textContent === "刪除本段");
+assert.ok(mergePrevious && mergeNext && deleteCue, "a cue editor must offer merge and delete");
+
+requests.length = 0;
+mergePrevious.dispatch("click");
+await flush(3);
+assert.ok(
+  requests.some((url) => url.endsWith("/subtitles")),
+  `merging must use the subtitle batch endpoint: ${JSON.stringify(requests)}`,
+);
+// The response the API returns must replace the cue list, drop the editor and
+// keep the new revision — the stub answers with one merged cue.
+assert.equal(evaluate("state.video.segments.length"), 1, "the merged cue list must be adopted");
+assert.equal(evaluate("state.video.segment_count"), 1, "the count follows the cue list");
+assert.equal(
+  evaluate("state.video.current_subtitle_revision"), 2,
+  "the revision the API reported is kept",
+);
+assert.equal(evaluate("state.editingSegmentId"), null, "the editor must close after a merge");
+assert.ok(
+  byId("toast").textContent.includes("已合併上一段"),
+  `the user must be told what happened: ${byId("toast").textContent}`,
+);
+
+byId("batchStripLineBreaks").checked = true;
+byId("batchFind").value = "";
+byId("batchRegex").checked = false;
+const stripOps = evaluate("JSON.stringify(batchOperations())");
+assert.equal(
+  stripOps,
+  JSON.stringify([{ type: "replace", find: "\\N", replace: "", field: "both", case_sensitive: true }]),
+  "stripping a literal backslash-N must be a plain literal replacement",
+);
+byId("batchStripLineBreaks").checked = false;
+
+// --- one language contract for import, upload and re-transcription (G03) ----
+evaluate("state.importLanguage = { mode: 'auto', ids: [] }");
+byId("importLanguageMode").value = "candidates";
+context.renderLanguagePicker("import", { mode: "candidates", ids: [] });
+assert.equal(byId("importLanguageCandidateRow").hidden, false, "candidate mode shows the candidate list");
+assert.ok(
+  byId("importLanguageNote").textContent.includes("供應商自動偵測"),
+  "candidate mode must explain that the provider still detects",
+);
+byId("transcriptionLanguageSelect").value = "ja";
+context.addImportLanguageCandidate();
+byId("transcriptionLanguageSelect").value = "ko";
+context.addImportLanguageCandidate();
+assert.equal(evaluate("state.importLanguage.ids.length"), 2, "the import picker collects its candidates");
+assert.equal(byId("importLanguageCandidateList").children.length, 2, "each candidate becomes a chip");
+
+let refused = null;
+try { context.validateLanguageSelection({ mode: "candidates", ids: ["ja"] }); }
+catch (error) { refused = error.message; }
+assert.ok(refused && refused.includes("至少需要兩種"), `one candidate must be refused: ${refused}`);
+assert.equal(
+  JSON.stringify(context.validateLanguageSelection({ mode: "auto", ids: ["ja"] })),
+  JSON.stringify({ mode: "auto", ids: [] }),
+  "automatic detection never carries a language",
+);
+
+requests.length = 0;
+const bodies = [];
+const captureFetch = sandbox.fetch;
+sandbox.fetch = async (url, options = {}) => {
+  requests.push(String(url));
+  if (options.body) bodies.push({ url: String(url), body: String(options.body) });
+  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
+};
+await context.importVideoFromUrl("https://example.test/v.mp4");
+const importBody = bodies.find((item) => item.url.endsWith("/api/videos/import-url"));
+assert.ok(importBody, `importing must reach the API: ${JSON.stringify(requests)}`);
+assert.ok(
+  importBody.body.includes('"language_selection":{"mode":"candidates","ids":["ja","ko"]}'),
+  `the import must send the shared selection: ${importBody.body}`,
+);
+evaluate("state.importLanguage = { mode: 'auto', ids: [] }");
+byId("importLanguageMode").value = "auto";
+
+// --- long operations go through the shared job service (G09) ----------------
+evaluate(`state.video = ${JSON.stringify({
+  ...VIDEOS[0], has_media: true, current_subtitle_revision: 1,
+  language: { mode: "auto", ids: [] },
+  segments: [{ id: 1, start_ms: 0, end_ms: 500, source_text: "hello", translated_text: "你好" }],
+})}`);
+requests.length = 0;
+bodies.length = 0;
+await context.runTranscription();
+assert.ok(
+  requests.some((url) => url.includes("/api/videos/") && url.includes("kind=transcribe")),
+  `transcribing must queue a job: ${JSON.stringify(requests)}`,
+);
+assert.ok(
+  bodies.some((item) => item.body.includes('"language_selection":{"mode":"auto","ids":[]}')),
+  "a transcription job must pin the language selection it was started with",
+);
+requests.length = 0;
+await context.runTranslation();
+assert.ok(
+  requests.some((url) => url.includes("kind=translate")),
+  `translating must queue a job: ${JSON.stringify(requests)}`,
+);
+requests.length = 0;
+await context.generateReading();
+assert.ok(
+  requests.some((url) => url.includes("kind=summarize")),
+  `generating reading assets must queue a job: ${JSON.stringify(requests)}`,
+);
+sandbox.fetch = captureFetch;
+
+// --- R refreshes subtitles without resetting the workspace (G11) ------------
+evaluate(`state.video = ${JSON.stringify({
+  ...VIDEOS[0], has_media: true, current_subtitle_revision: 4,
+  settings: { ...DEFAULT_SETTINGS },
+  segments: [{ id: 7, ordinal: 0, start_ms: 0, end_ms: 500, source_text: "舊字幕", translated_text: "" }],
+})}`);
+evaluate("state.chatHistory = [{ role: 'user', content: '還沒送出的問題', sources: [] }]");
+evaluate("state.chatToken = 5");
+byId("questionInput").value = "打到一半的草稿";
+byId("transcriptSearch").value = "舊";
+byId("chatMessages").children = [{ placeholder: true }];
+// A dialog owns the keyboard: nothing behind it may play, seek or switch videos.
+for (const element of elements.values()) if (element.open) element.open = false;
+context.openDialogById("#videoUrlDialog");
+const stuckAt = evaluate("state.video.id");
+fireKey("n");
+fireKey(" ");
+assert.equal(evaluate("state.video.id"), stuckAt, "a dialog must block video switching");
+assert.equal(byId("videoPlayer").paused, true, "a dialog must block playback keys");
+context.closeDialogById("#videoUrlDialog");
+assert.equal(documentStub.querySelector("dialog[open]"), null, "closing empties the open-dialog state");
+
+// Closing returns focus to the control that opened the dialog.
+const opener = byId("shortcutsDialogOpenProbe");
+context.openDialogById("#shortcutsDialog", opener);
+context.closeDialogById("#shortcutsDialog");
+assert.ok(opener.focusCount >= 1, "focus must come back to the opener");
+
+requests.length = 0;
+fireKey("r");
+await flush(3);
+assert.ok(
+  requests.some((url) => /\/api\/videos\/[0-9a-z-]+$/.test(url.split("?")[0])),
+  `R must re-read the video: ${JSON.stringify(requests)}`,
+);
+assert.ok(
+  !requests.some((url) => url.endsWith("/chat")),
+  `R must not reload the conversation: ${JSON.stringify(requests)}`,
+);
+assert.equal(byId("questionInput").value, "打到一半的草稿", "R must keep the unsent draft");
+assert.equal(evaluate("state.chatHistory.length"), 1, "R must keep the conversation");
+assert.equal(byId("transcriptSearch").value, "舊", "R must keep the transcript search");
+assert.ok(byId("transcriptList").children.length >= 1, "R must still render the transcript");
+
+// --- a caption copy is a background job too (G09) ---------------------------
+evaluate(`state.video = ${JSON.stringify({
+  ...VIDEOS[0], has_media: true, filename: "v.mp4", current_subtitle_revision: 2,
+  settings: { ...DEFAULT_SETTINGS, caption_format: "ass", caption_mode: "translated" },
+  segments: [{ id: 1, start_ms: 0, end_ms: 500, source_text: "hello", translated_text: "你好" }],
+})}`);
+context.openCaptionOutput("embed");
+assert.equal(
+  byId("captionOutputSubtitle").textContent.includes("原影片不會被修改"), true,
+  "the copy dialog explains what it produces",
+);
+requests.length = 0;
+await context.submitCaptionOutput();
+const embedCall = requests.find((url) => url.includes("kind=embed"));
+assert.ok(embedCall, `a caption copy must queue a job: ${JSON.stringify(requests)}`);
+assert.ok(embedCall.includes("subtitle_format=srt"), "an MP4 copy falls back to SRT");
+assert.ok(embedCall.includes("language=translated"), "the caption mode seeds the language");
+
+requests.length = 0;
+evaluate("state.jobs = [{ id: 'embed-job', video_id: '11111111-1111-4111-8111-111111111111'," +
+         " kind: 'embed', status: 'completed', step: '輸出完成', progress: 100, attempt: 1," +
+         " error: '', result_asset_id: null, checkpoint: { embed_video: 'copy-1' }," +
+         " created_at: new Date().toISOString() }]");
+context.renderJobs();
+const copyActions = byId("jobCenterList").children[0].children[2];
+const openCopy = copyActions.children.find((child) => child.textContent === "開啟字幕副本");
+assert.ok(openCopy, "a finished caption copy must be reachable from the job centre");
+openCopy.dispatch("click");
+await flush(3);
+assert.ok(
+  requests.some((url) => url.includes("/api/videos/copy-1")),
+  `opening the copy must load it: ${JSON.stringify(requests)}`,
+);
+
+// --- Markdown reading views (G08) -------------------------------------------
+/** Every element tag in a rendered node tree, for structure assertions. */
+const tagsOf = (node) => {
+  if (!node || typeof node !== "object") return [];
+  // Elements are made with their tag as the id, so the tag reads back as "<p>".
+  const tag = String(node.id || "");
+  const children = Array.isArray(node.children) ? node.children : [];
+  return [tag, ...children.flatMap(tagsOf)].filter(Boolean);
+};
+
+const markdownSource = [
+  "# 完整總結",
+  "",
+  "第一段**重點**與 `code`。",
+  "",
+  "- 項目一",
+  "- 項目二",
+  "",
+  "1. 第一步",
+  "2. 第二步",
+  "",
+  "> 引用重點",
+  "",
+  "```python",
+  "print('hi')",
+  "```",
+  "",
+  "[安全連結](https://example.test/a) 與 [危險連結](javascript:alert(1))",
+].join("\n");
+context.renderReadingBody(byId("readingContent"), markdownSource, "summary_full_zh");
+const reading = byId("readingContent");
+assert.equal(reading.children[0].id, "<h3>", "a level-1 title becomes an h3 inside the dialog");
+assert.equal(reading.children[0].textContent, "完整總結", "the heading text must render");
+const paragraph = reading.children[1];
+assert.equal(paragraph.id, "<p>", "body text becomes a paragraph");
+const emphasis = paragraph.children.find((child) => child.textContent === "重點");
+assert.ok(
+  ["<em>", "<strong>"].includes(emphasis.id),
+  `emphasis must become an inline element: ${emphasis && emphasis.id}`,
+);
+assert.equal(
+  paragraph.children.find((child) => child.textContent === "code").id, "<code>",
+  "backticks render as inline code",
+);
+const lists = reading.children.filter((child) => ["<ul>", "<ol>"].includes(child.id));
+assert.equal(lists.length, 2, "both list kinds must render as lists");
+assert.equal(lists[0].children.length, 2, "each bullet becomes an item");
+assert.equal(lists[1].id, "<ol>", "an ordered list stays ordered");
+const quote = reading.children.find((child) => child.id === "<blockquote>");
+assert.ok(quote, "a quote must render as a blockquote");
+assert.equal(quote.textContent, "引用重點", "the quote keeps its text");
+const pre = reading.children.find((child) => child.id === "<pre>");
+assert.ok(pre, "a fenced block must render as pre");
+assert.equal(pre.textContent, "print('hi')", "the code block keeps its body");
+assert.equal(
+  tagsOf(reading).filter((tag) => tag === "<a>").length, 1,
+  "only an absolute http(s) address becomes a link",
+);
+assert.ok(
+  reading.textContent.includes("javascript:alert(1)"),
+  "a dangerous address stays visible as text",
+);
+
+// Copy must round-trip the original text, not the rendered layout.
+evaluate("state.readingDocuments = [{ kind: 'summary_full_zh', title: '中文完整總結', body: " +
+  JSON.stringify(markdownSource) + ", available: true }]");
+evaluate("state.activeReadingKind = 'summary_full_zh'");
+context.renderReading();
+assert.equal(evaluate("state.activeReadingBody"), markdownSource, "copy keeps the raw Markdown");
+assert.ok(reading.textContent.includes("第一段"), "the rendered view still shows the content");
+
+// A transcript view keeps its own line breaks and never becomes a list.
+context.renderReadingBody(
+  byId("readingContent"),
+  "[00:00] 第一句\n第一句翻譯\n\n[00:05] - 這不是清單",
+  "transcript_bilingual",
+);
+assert.equal(
+  tagsOf(reading).filter((tag) => tag === "<ul>").length, 0,
+  "a transcript line starting with a dash must not become a list",
+);
+assert.equal(
+  tagsOf(reading).filter((tag) => tag === "<br>").length, 1,
+  "a line break inside one cue must survive",
+);
+assert.equal(
+  tagsOf(reading).filter((tag) => tag === "<p>").length, 2,
+  "each transcript entry stays its own paragraph",
+);
+assert.ok(reading.textContent.includes("- 這不是清單"), "the transcript text stays as written");
+
+// An empty product keeps its own message instead of rendering nothing.
+context.renderReadingBody(byId("readingContent"), "   ", "summary_zh");
+assert.ok(reading.textContent.includes("沒有可顯示的內容"), "an empty product must say so");
+
+// --- the Ask AI context stays on the moment it was captured (G10) -----------
+const askBodies = [];
+sandbox.fetch = async (url, options = {}) => {
+  requests.push(String(url));
+  if (String(url).includes("/ask") && options.body) askBodies.push(JSON.parse(String(options.body)));
+  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
+};
+evaluate(`state.video = ${JSON.stringify({
+  ...VIDEOS[0], has_media: true, current_subtitle_revision: 2,
+  segments: [{ id: 1, start_ms: 0, end_ms: 500, source_text: "hello", translated_text: "你好" }],
+})}`);
+const askPlayer = byId("videoPlayer");
+askPlayer.hidden = false;
+askPlayer.currentTime = 30;
+evaluate("state.chatToken = 0; state.askSnapshot = null");
+byId("includeFrameInput").checked = true;
+byId("includeFrameInput").disabled = false;
+context.updateAskTimeBadge();
+assert.equal(byId("askTimeBadge").textContent, "00:00:30", "with no snapshot the badge follows playback");
+assert.equal(byId("askTimeBadge").disabled, true, "there is nothing to jump back to yet");
+
+context.captureFrame();
+assert.equal(evaluate("state.askSnapshot.timeMs"), 30000, "the snapshot keeps the moment it was taken");
+assert.equal(byId("askTimeBadge").textContent, "擷取 00:00:30", "the badge shows the snapshot moment");
+assert.equal(byId("askTimeBadge").disabled, false, "a snapshot can be jumped back to");
+assert.equal(byId("askFrameAttachment").hidden, false, "the captured frame is previewed");
+
+// Playback moves on, but the context must not.
+askPlayer.currentTime = 45;
+context.updateAskTimeBadge();
+assert.equal(byId("askTimeBadge").textContent, "擷取 00:00:30", "playback must not move a snapshot");
+byId("askTimeBadge").dispatch("click");
+assert.equal(askPlayer.currentTime, 30, "the badge jumps back to the captured moment");
+
+askBodies.length = 0;
+await context.askQuestion("這一段在說什麼？");
+assert.equal(askBodies.length, 1, "the question must reach the API");
+assert.equal(askBodies[0].snapshot_time_ms, 30000, "the question uses the snapshot time, not the playhead");
+assert.equal(askBodies[0].frame_data_url, "data:image/jpeg;base64,AAAA", "the snapshot image is what gets sent");
+assert.ok(!("current_time_ms" in askBodies[0]), "the live playhead must not be sent as the context time");
+
+// Removing the picture goes back to following playback, and sends no image.
+context.clearAskSnapshot();
+assert.equal(evaluate("state.askSnapshot"), null, "removing the frame drops the snapshot");
+assert.equal(byId("askFrameAttachment").hidden, true, "the preview hides again");
+assert.equal(byId("includeFrameInput").checked, false, "removing the frame unchecks the attachment");
+assert.equal(byId("askTimeBadge").disabled, true, "without a snapshot there is nothing to jump back to");
+askBodies.length = 0;
+await context.askQuestion("不看畫面，只問字幕？");
+assert.equal(askBodies[0].frame_data_url, "", "no picture means no image is sent");
+assert.equal(askBodies[0].snapshot_time_ms, 30000, "the context time is the live playhead again");
+
+// A snapshot belongs to one video, so switching videos must not carry it over.
+byId("includeFrameInput").checked = true;
+context.captureFrame();
+assert.ok(evaluate("state.askSnapshot"), "a fresh snapshot exists");
+await context.openVideo(VIDEOS[1].id);
+assert.equal(evaluate("state.askSnapshot"), null, "switching videos clears the old snapshot");
+assert.equal(byId("askFrameAttachment").hidden, true, "the old preview must not linger");
+sandbox.fetch = captureFetch;
+
+// --- the playback format is not the download format (G06) -------------------
+evaluate(`state.video = ${JSON.stringify({
+  ...VIDEOS[0], has_media: true, settings: { ...DEFAULT_SETTINGS },
+  segments: [{ id: 1, start_ms: 0, end_ms: 90000, source_text: "hello", translated_text: "你好" }],
+})}`);
+const formatPlayer = byId("videoPlayer");
+formatPlayer.hidden = false;
+formatPlayer.currentTime = 12;
+formatPlayer.paused = false;
+formatPlayer.muted = false;
+formatPlayer.playbackRate = 1.25;
+context.applySettings();
+requests.length = 0;
+byId("captionFormatButton").dispatch("click");
+await flush(3);
+assert.equal(byId("captionFormatButton").textContent, "ASS", "the button switches the presentation");
+assert.equal(formatPlayer.currentTime, 12, "switching must not move the playhead");
+assert.equal(formatPlayer.paused, false, "switching must not pause playback");
+assert.equal(formatPlayer.muted, false, "switching must not change the volume");
+assert.equal(formatPlayer.playbackRate, 1.25, "switching must not change the speed");
+assert.ok(
+  !requests.some((url) => url.includes("/captions")),
+  `switching the presentation must not download anything: ${JSON.stringify(requests)}`,
+);
+assert.equal(
+  evaluate("state.video.settings.caption_format"), "ass", "the presentation choice is remembered",
+);
+const overlay = byId("captionOverlay");
+assert.ok(byId("captionFormatNote").textContent.includes("近似"), "the ASS presentation is described honestly");
+byId("captionFormatButton").dispatch("click");
+await flush(3);
+assert.equal(byId("captionFormatButton").textContent, "VTT", "the button switches back");
+assert.ok(byId("captionFormatNote").textContent.includes("WebVTT"), "the VTT presentation is described too");
+
+// --- one validated style schema drives playback and the export (G07) --------
+const styleSchema = evaluate("captionStyleSchema()");
+assert.ok(styleSchema.fields.length >= 20, "the server schema must reach the page");
+context.renderCaptionStylePanel();
+const panel = byId("captionStylePanel");
+assert.equal(panel.children.length, styleSchema.groups.length, "every group gets a section");
+const control = (key) => byId(`captionStyle_${key}`);
+assert.ok(control("font_family") && control("caption_alignment") && control("encoding"),
+  "fields from every group exist as controls");
+
+evaluate(`state.video.settings = { ...state.video.settings, border_style: 'outline', outline_width: 3,
+  shadow_depth: 2, caption_alignment: 7, scale_x: 120, rotation: 15, spacing: 2, bold: true }`);
+context.applySettings();
+assert.equal(overlay.classList.contains("caption-outline"), true, "outline mode marks the overlay");
+assert.equal(overlay.classList.contains("position-top"), true, "the nine-grid row sets the vertical place");
+assert.equal(overlay.classList.contains("position-middle"), false, "only one vertical class is set");
+assert.equal(control("outline_width").value, "3", "the outline width comes back to the panel");
+assert.equal(control("shadow_depth").value, "2", "the shadow depth comes back to the panel");
+assert.equal(control("caption_alignment").value, "7", "the nine-grid value comes back");
+assert.equal(control("bold").checked, true, "a boolean style comes back");
+assert.ok(byId("captionSource").style.textShadow.includes("3px"), "the outline reaches the overlay");
+assert.ok(byId("captionSource").style.transform.includes("rotate(15deg)"), "rotation reaches the overlay");
+assert.ok(byId("captionSource").style.letterSpacing === "2px", "spacing reaches the overlay");
+
+control("outline_width").value = "5";
+control("shadow_depth").value = "1";
+control("border_style").value = "box";
+control("font_family").value = "Noto Sans TC";
+control("encoding").value = "134";
+control("inline_font_scale").checked = true;
+const payload = evaluate("JSON.stringify(settingsFromForm())");
+for (const expected of ['"outline_width":5', '"shadow_depth":1', '"border_style":"box"',
+  '"font_family":"Noto Sans TC"', '"encoding":134', '"inline_font_scale":true']) {
+  assert.ok(payload.includes(expected), `${expected} must be saved: ${payload}`);
+}
+
+// A value outside the schema bounds is clamped before it is previewed.
+evaluate("state.video.settings = { ...state.video.settings, scale_x: 900, rotation: -400 }");
+context.applySettings();
+assert.equal(control("scale_x").value, "200", "the schema upper bound is enforced in the page");
+assert.equal(control("rotation").value, "-180", "the schema lower bound is enforced in the page");
+
+requests.length = 0;
+byId("resetCaptionStyleButton").dispatch("click");
+await flush(3);
+const resetCall = requests.find((url) => /\/api\/videos\/[0-9a-z-]+$/.test(url.split("?")[0]));
+assert.ok(resetCall, `resetting the style must save it: ${JSON.stringify(requests)}`);
+
 assert.ok(!source.includes("innerHTML"), "transcript and model text must never become markup");
 
 process.stdout.write("FRONTEND_HARNESS_OK\n");
