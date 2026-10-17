@@ -513,6 +513,32 @@ def translate_batch(segments, glossary, preceding_context=""):
         f"- {term['source']} → {term['target']}" for term in glossary if term.get("source") and term.get("target")
     ) or "（未提供）"
     items = [{"id": index, "text": segment["source_text"]} for index, segment in enumerate(segments)]
+    raw, returned = _request_translations(items, dictionary, preceding_context)
+    by_id = dict(returned)
+    expected = range(len(segments))
+    missing = [index for index in expected if index not in by_id]
+    unexpected = sorted(set(by_id) - set(expected))
+    if missing or unexpected:
+        returned_ids = [index for index, _ in returned]
+        summary = f"預期 {len(segments)} 筆，收到 {len(returned)} 筆"
+        if missing:
+            summary += f"；缺少 id：{_id_list(missing)}"
+        if unexpected:
+            summary += f"；多餘 id：{_id_list(unexpected)}"
+        recovered = {}
+        if missing and not unexpected and len(by_id) == len(returned):
+            recovered = _recover_short_reply(items, returned, missing, dictionary, preceding_context)
+        if any(index not in by_id and index not in recovered for index in expected):
+            raise TranslationFormatError(
+                f"翻譯服務未依序回傳所有字幕（{summary}），請稍後重試。",
+                _translation_detail(len(segments), returned_ids, raw),
+            )
+        by_id.update(recovered)
+    return [by_id[index] for index in expected]
+
+
+def _request_translations(items, dictionary, preceding_context):
+    """Ask the model to translate ``items``; return the raw reply and its ``(id, text)`` pairs."""
     prompt = (
         "將影片逐字稿翻譯成台灣繁體中文。保留人名、產品名、程式碼和語氣；依術語表統一用詞。"
         "只回傳 JSON：{\"translations\":[{\"id\":0,\"text\":\"...\"}]}。"
@@ -534,24 +560,37 @@ def translate_batch(segments, glossary, preceding_context=""):
     except (ValueError, TypeError, AttributeError) as error:
         raise TranslationFormatError(
             f"翻譯服務回傳的內容無法解析（{type(error).__name__}：{error}），請稍後重試。",
-            _translation_detail(len(segments), [], raw),
+            _translation_detail(len(items), [], raw),
         ) from error
-    by_id = dict(returned)
-    expected = range(len(segments))
-    missing = [index for index in expected if index not in by_id]
-    unexpected = sorted(set(by_id) - set(expected))
-    if missing or unexpected:
-        returned_ids = [index for index, _ in returned]
-        summary = f"預期 {len(segments)} 筆，收到 {len(returned)} 筆"
-        if missing:
-            summary += f"；缺少 id：{_id_list(missing)}"
-        if unexpected:
-            summary += f"；多餘 id：{_id_list(unexpected)}"
-        raise TranslationFormatError(
-            f"翻譯服務未依序回傳所有字幕（{summary}），請稍後重試。",
-            _translation_detail(len(segments), returned_ids, raw),
-        )
-    return [by_id[index] for index in expected]
+    return raw, returned
+
+
+def _recover_short_reply(items, returned, missing, dictionary, preceding_context):
+    """Re-request the subtitles a short reply left out; return whatever was recovered.
+
+    The reply stopped early, so its last item may be cut off as well and is asked for again,
+    but only in the first round and only alongside the missing ids. The original ids are kept,
+    and ids that were not asked for are ignored.
+    """
+    needed = set(missing)
+    wanted = set(needed)
+    if returned:
+        wanted.add(returned[-1][0])
+    recovered = {}
+    for _ in range(TRANSLATION_RETRY_LIMIT):
+        pending = [item for item in items if item["id"] in wanted]
+        try:
+            _, extra = _request_translations(pending, dictionary, preceding_context)
+        except TranslationFormatError:
+            break
+        for index, text in extra:
+            if index in wanted and text:
+                recovered[index] = text
+                needed.discard(index)
+        if not needed:
+            break
+        wanted = set(needed)
+    return recovered
 
 
 class TranslationFormatError(RuntimeError):
@@ -564,6 +603,7 @@ class TranslationFormatError(RuntimeError):
 
 TRANSLATION_RAW_LIMIT = 8000
 TRANSLATION_ID_LIMIT = 20
+TRANSLATION_RETRY_LIMIT = 2
 
 
 def _id_list(ids):
