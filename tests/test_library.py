@@ -429,6 +429,25 @@ class LibraryRouteTests(ApiTestCase):
             body = error.read()
             return error.code, body.decode("utf-8", "replace")
 
+    def test_the_page_and_its_assets_are_served(self):
+        status, content_type, body = self.get_text("/")
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", content_type)
+        self.assertIn('id="jobCenterDialog"', body)
+        self.assertIn('id="tagEditor"', body)
+        status, content_type, body = self.get_text("/static/app.js")
+        self.assertEqual(status, 200)
+        self.assertIn("javascript", content_type)
+        self.assertIn("openJobCenter", body)
+        status, content_type, body = self.get_text("/static/app.css")
+        self.assertEqual(status, 200)
+        self.assertIn("text/css", content_type)
+        self.assertIn(".job-row", body)
+
+    def test_a_missing_static_file_is_not_found(self):
+        status, _, _ = self.get_text("/static/nope.js")
+        self.assertEqual(status, 404)
+
     def test_the_json_log_view_stays_json(self):
         job = store.create_processing_job(self.first["id"], owner=OWNER)
         status, payload = self.request("GET", f"/api/jobs/{job['id']}/logs")

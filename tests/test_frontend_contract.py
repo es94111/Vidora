@@ -1,0 +1,243 @@
+"""Static contract checks between the page, the script and the server routes.
+
+There is no browser in this environment, so these tests keep the wiring honest:
+every element the script touches must exist in the page, every API path the
+script calls must be served, and the page must be free of duplicate ids.
+"""
+import re
+import unittest
+from html.parser import HTMLParser
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+INDEX = ROOT / "static" / "index.html"
+SCRIPT = ROOT / "static" / "app.js"
+STYLE = ROOT / "static" / "app.css"
+SERVER = ROOT / "vidora" / "server.py"
+
+ID_SELECTOR = re.compile(r"""[$]\(\s*["']#([A-Za-z0-9_-]+)["']\s*\)""")
+DATA_SELECTOR = re.compile(r"""querySelectorAll\(\s*["']\[([a-z-]+)\]""")
+HTML_ID = re.compile(r"""\bid=["']([A-Za-z0-9_-]+)["']""")
+HTML_DIALOG = re.compile(r"""<dialog[^>]*\bid=["']([A-Za-z0-9_-]+)["']""")
+PATH_PREFIXES = ("/api/", "/media/", "/auth/", "/static/")
+SERVER_ROUTE = re.compile(r"""re\.fullmatch\(r["'](/[^"']+)["']""")
+SERVER_LITERAL = re.compile(r"""path\s*(?:==|\.startswith\()\s*["'](/[^"']*)["']""")
+
+
+def script_ids():
+    return set(ID_SELECTOR.findall(SCRIPT.read_text(encoding="utf-8")))
+
+
+def page_ids():
+    return HTML_ID.findall(INDEX.read_text(encoding="utf-8"))
+
+
+def replace_interpolations(text):
+    """Replace every ``${...}`` (including nested braces) with ``{}``."""
+    output = []
+    index = 0
+    while index < len(text):
+        if text.startswith("${", index):
+            depth = 1
+            index += 2
+            while index < len(text) and depth:
+                if text[index] == "{":
+                    depth += 1
+                elif text[index] == "}":
+                    depth -= 1
+                index += 1
+            output.append("{}")
+            continue
+        output.append(text[index])
+        index += 1
+    return "".join(output)
+
+
+def normalise_path(path):
+    """Turn a script path and a server route into the same placeholder form."""
+    path = replace_interpolations(path)
+    path = path.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+    # An interpolation glued to a word is a query suffix, not another path segment.
+    if path.endswith("{}") and not path[:-2].endswith("/"):
+        path = path[:-2]
+    return path or "/"
+
+
+def server_routes():
+    source = SERVER.read_text(encoding="utf-8")
+    routes = set()
+    for pattern in SERVER_ROUTE.findall(source):
+        routes.add(normalise_path(re.sub(r"\([^)]*\)", "{}", pattern)))
+    for literal in SERVER_LITERAL.findall(source):
+        routes.add(normalise_path(literal))
+    return routes
+
+
+def iter_string_literals(source):
+    """Yield every quoted JavaScript literal, including nested template expressions.
+
+    A template literal may contain ``${...}`` expressions that hold further
+    literals, so the scan keeps a stack of open quotes and braces instead of
+    guessing where the outer literal ends.
+    """
+    index = 0
+    length = len(source)
+    while index < length:
+        char = source[index]
+        if char == "/" and index + 1 < length and source[index + 1] == "/":
+            index = source.find("\n", index)
+            if index < 0:
+                return
+            continue
+        if char not in "\"'`":
+            index += 1
+            continue
+        stack = [char]
+        start = index + 1
+        index += 1
+        while index < length and stack:
+            current = source[index]
+            if stack[-1] in "\"'`" and current == "\\":
+                index += 2
+                continue
+            if stack[-1] == "`" and current == "$" and index + 1 < length and source[index + 1] == "{":
+                stack.append("{")
+                index += 2
+                continue
+            if current == "}" and stack[-1] == "{":
+                stack.pop()
+                index += 1
+                continue
+            if current in "\"'`":
+                if stack[-1] == current:
+                    stack.pop()
+                else:
+                    stack.append(current)
+                index += 1
+                continue
+            index += 1
+        literal = source[start:index - 1]
+        if literal.startswith(PATH_PREFIXES):
+            yield literal
+
+
+def script_paths():
+    return {normalise_path(path) for path in iter_string_literals(SCRIPT.read_text(encoding="utf-8"))}
+
+
+VOID_ELEMENTS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+                  "meta", "param", "source", "track", "wbr"}
+
+
+class TagBalanceParser(HTMLParser):
+    """Reports tags that are closed in the wrong order or never closed."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack = []
+        self.problems = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in VOID_ELEMENTS:
+            self.stack.append((tag, self.getpos()[0]))
+
+    def handle_endtag(self, tag):
+        if tag in VOID_ELEMENTS:
+            return
+        if not self.stack:
+            self.problems.append(f"</{tag}> without an opening tag at line {self.getpos()[0]}")
+            return
+        opened, line = self.stack.pop()
+        if opened != tag:
+            self.problems.append(f"</{tag}> at line {self.getpos()[0]} closes <{opened}> from line {line}")
+
+
+class MarkupIntegrityTests(unittest.TestCase):
+    def test_the_page_tags_are_balanced(self):
+        parser = TagBalanceParser()
+        parser.feed(INDEX.read_text(encoding="utf-8"))
+        parser.close()
+        self.assertEqual(parser.problems, [])
+        self.assertEqual([tag for tag, _ in parser.stack], [], "unclosed elements remain")
+
+    def test_the_stylesheet_braces_are_balanced(self):
+        css = STYLE.read_text(encoding="utf-8")
+        self.assertEqual(css.count("{"), css.count("}"))
+        self.assertEqual(css.count("/*"), css.count("*/"))
+
+    def test_the_page_declares_the_library_additions(self):
+        page = INDEX.read_text(encoding="utf-8")
+        for hook in ("tagEditor", "tagFilterBar", "folderDialog", "jobCenterDialog", "activeJobBadge"):
+            self.assertIn(f'id="{hook}"', page, hook)
+
+
+class PageContractTests(unittest.TestCase):
+    def test_the_page_has_no_duplicate_element_ids(self):
+        ids = page_ids()
+        duplicates = {value for value in ids if ids.count(value) > 1}
+        self.assertEqual(duplicates, set())
+
+    def test_every_element_the_script_touches_exists_in_the_page(self):
+        missing = sorted(script_ids() - set(page_ids()))
+        self.assertEqual(missing, [], f"app.js references elements the page does not define: {missing}")
+
+    def test_every_data_attribute_hook_exists_in_the_page(self):
+        script = SCRIPT.read_text(encoding="utf-8")
+        hooks = set(DATA_SELECTOR.findall(script))
+        page = INDEX.read_text(encoding="utf-8")
+        missing = sorted(hook for hook in hooks if not re.search(rf"\b{re.escape(hook)}\b", page))
+        self.assertEqual(missing, [], f"app.js queries data attributes the page never sets: {missing}")
+
+    def test_every_dialog_in_the_page_is_wired_by_the_script(self):
+        dialogs = set(HTML_DIALOG.findall(INDEX.read_text(encoding="utf-8")))
+        self.assertIn("showModal", SCRIPT.read_text(encoding="utf-8"))
+        missing = sorted(dialogs - script_ids())
+        self.assertEqual(missing, [], f"dialogs that the script never opens or closes: {missing}")
+
+    def test_the_page_loads_the_script_and_stylesheet(self):
+        page = INDEX.read_text(encoding="utf-8")
+        self.assertIn("/static/app.js", page)
+        self.assertIn("/static/app.css", page)
+        self.assertTrue(STYLE.read_text(encoding="utf-8").strip())
+
+
+class ApiContractTests(unittest.TestCase):
+    def test_every_api_path_the_script_calls_is_served(self):
+        routes = server_routes()
+        unknown = sorted(path for path in script_paths() if path not in routes)
+        self.assertEqual(unknown, [], f"app.js calls paths the server does not route: {unknown}")
+
+    def test_the_new_library_and_job_paths_are_both_sides_of_the_contract(self):
+        script = SCRIPT.read_text(encoding="utf-8")
+        routes = server_routes()
+        self.assertIn("/api/jobs", routes)
+        self.assertIn("/api/jobs/{}/logs", routes)
+        self.assertIn("/api/jobs/{}/{}", routes)
+        self.assertIn("/api/folders/{}", routes)
+        self.assertIn("/api/videos", routes)
+        self.assertIn("/api/videos/{}/jobs", routes)
+        self.assertIn("logs?download=1", script)
+        self.assertIn('"cancel"', script)
+        self.assertIn('"retry"', script)
+
+    def test_the_script_never_builds_a_tag_query_by_hand(self):
+        script = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("new URLSearchParams", script)
+        self.assertIn('params.set("tags"', script)
+        self.assertIn('params.set("q"', script)
+
+
+class ScriptSafetyTests(unittest.TestCase):
+    def test_the_script_does_not_use_the_unsafe_html_sinks(self):
+        script = SCRIPT.read_text(encoding="utf-8")
+        for sink in ("innerHTML", "outerHTML", "document.write", "insertAdjacentHTML", "eval("):
+            self.assertNotIn(sink, script, f"{sink} would let transcript or model text become markup")
+
+    def test_the_script_inserts_user_text_as_text_not_markup(self):
+        script = SCRIPT.read_text(encoding="utf-8")
+        self.assertGreaterEqual(script.count("textContent ="), 10)
+        self.assertIn("encodeURIComponent", script)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -101,6 +101,14 @@ class ApiTestCase(StoreTestCase):
         self.httpd.server_close()
         self.thread.join(timeout=5)
 
+    def get_text(self, path):
+        request = urllib.request.Request(self.base_url + path, method="GET")
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.status, response.headers.get("Content-Type", ""), response.read().decode("utf-8")
+        except urllib.error.HTTPError as error:
+            return error.code, error.headers.get("Content-Type", ""), error.read().decode("utf-8", "replace")
+
     def request(self, method, path, payload=None):
         data = None if payload is None else json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(

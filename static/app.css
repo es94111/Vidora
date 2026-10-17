@@ -466,3 +466,73 @@ body.resizing-panel,body.resizing-panel *{cursor:col-resize!important;user-selec
   .global-session .session-email{max-width:190px}
   .app-version{right:10px;bottom:10px}
 }
+
+/* Library tags, folder details and the job centre (M2) */
+.folder-meta{display:block;overflow:hidden;color:#6c786f;font-size:10px;line-height:1.3;text-overflow:ellipsis;white-space:nowrap}
+.folder-row{flex-wrap:wrap}
+.folder-select{flex:1 1 auto}
+.tag-filter-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:6px 0 2px;padding:6px 7px;border:1px solid #dfe5de;border-radius:7px;background:#f6f9f6}
+.tag-filter-label{color:#4c584f;font-size:10px;font-weight:600;letter-spacing:.04em}
+.tag-filter-chips{display:flex;flex-wrap:wrap;gap:4px}
+.tag-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border:1px solid #cfdcd2;border-radius:999px;background:#eef4ee;color:#33513c;font-size:10px;line-height:1.6}
+button.tag-chip{cursor:pointer}
+button.tag-chip.active,.tag-chip.active{border-color:#7ba484;background:#e2efe4;color:#274b34}
+.tag-remove{padding:0;border:0;background:none;color:#5d6b61;font-size:11px;line-height:1;cursor:pointer}
+.tag-editor{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-top:6px}
+.tag-editor[hidden]{display:none}
+.tag-chips{display:flex;flex-wrap:wrap;gap:4px}
+.tag-input{width:130px;height:24px;padding:0 8px;border:1px dashed #cfd8d0;border-radius:999px;background:#fff;color:#303831;font-size:11px}
+.tag-input:focus{border-style:solid;border-color:#79a181;outline:none;box-shadow:0 0 0 3px #edf4ee}
+.sidebar-actions{display:flex;align-items:center;gap:8px;margin:6px 0 2px}
+.job-center-badge{padding:1px 7px;border-radius:999px;background:#e6f0e8;color:#2f5b3d;font-size:10px;font-variant-numeric:tabular-nums}
+.folder-dialog,.job-dialog{width:min(560px,calc(100% - 28px));max-height:min(84vh,820px);padding:20px;border:1px solid #dfe5df;border-radius:12px;background:#fff;color:#282d2a;box-shadow:0 18px 55px #15241935}
+.folder-dialog::backdrop,.job-dialog::backdrop{background:#1b271f80;backdrop-filter:blur(2px)}
+.folder-dialog-form{display:flex;flex-direction:column;gap:10px;margin-top:14px}
+.folder-dialog-field{display:flex;flex-direction:column;gap:5px;color:#4c584f;font-size:11px;font-weight:600}
+.folder-dialog-field input{height:38px;padding:0 10px;border:1px solid #dfe5de;border-radius:7px;color:#303831;font-size:13px}
+.folder-dialog-field input:focus{border-color:#79a181;outline:none;box-shadow:0 0 0 3px #edf4ee}
+.folder-dialog-scope,.job-dialog-note{margin:0;padding:8px 10px;border-radius:6px;background:#f2f6f2;color:#3c5842;font-size:11px;line-height:1.6}
+.folder-dialog-error{margin:0;padding:8px 10px;border-radius:6px;background:#fff4f2;color:#8a3b33;font-size:11px}
+.folder-dialog-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.folder-dialog-danger{color:#8a3b33}
+.job-dialog-header-actions{display:flex;gap:6px}
+.job-center-list{display:flex;flex-direction:column;gap:8px;max-height:52vh;margin-top:12px;overflow-y:auto}
+.job-center-empty{margin:0;padding:14px;border:1px dashed #dfe5de;border-radius:8px;color:#65716a;font-size:12px;text-align:center}
+.job-row{padding:10px 11px;border:1px solid #e4e9e4;border-radius:8px;background:#fbfcfb}
+.job-row.running{border-color:#bcd9c4;background:#f5faf6}
+.job-row.failed{border-color:#eccfc9;background:#fff9f8}
+.job-row.cancelled{border-color:#e2dfcb;background:#fdfcf6}
+.job-row-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.job-row-title{overflow:hidden;color:#2c352e;font-size:12px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
+.job-row-status{color:#54615a;font-size:10px;white-space:nowrap}
+.job-row-detail{margin:4px 0 0;color:#65716a;font-size:11px;line-height:1.55}
+.job-row-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px}
+.job-row-actions .text-button{padding:0;font-size:11px}
+
+@media(prefers-color-scheme:dark){
+  .folder-meta{color:#8d9b9d}
+  .tag-filter-bar{border-color:#334245;background:#111a1c}
+  .tag-filter-label{color:#b5c3c4}
+  .tag-chip{border-color:#3a4a4c;background:#16292b;color:#cfecee}
+  button.tag-chip.active,.tag-chip.active{border-color:#168c91;background:#15383a;color:#f0ffff}
+  .tag-remove{color:#a9b8b9}
+  .tag-input{border-color:#3a4a4c;background:#0b1113;color:#e5eeee}
+  .tag-input:focus{border-color:#168c91;box-shadow:0 0 0 3px #14383a}
+  .job-center-badge{background:#16383a;color:#cfecee}
+  .folder-dialog,.job-dialog{border:1px solid #364648;border-radius:12px;background:#121a1c;color:#e7eeee;box-shadow:none}
+  .folder-dialog::backdrop,.job-dialog::backdrop{background:#020708b8}
+  .folder-dialog-field{color:#c0cccc}
+  .folder-dialog-field input{border-color:#354346;background:#0b1113;color:#e5eeee}
+  .folder-dialog-scope,.job-dialog-note{background:#132e30;color:#cfe7e8}
+  .folder-dialog-error{background:#321d1d;color:#ffd4d0}
+  .folder-dialog-danger{color:#ffd0ca}
+  .job-center-empty{border-color:#334245;color:#9fb0b1}
+  .job-row{border-color:#2b3a3c;background:#0f1618}
+  .job-row.running{border-color:#295355;background:#132e30}
+  .job-row.failed{border-color:#5a3a35;background:#221614}
+  .job-row.cancelled{border-color:#4f4a34;background:#1d1c14}
+  .job-row-title{color:#e3ecec}
+  .job-row-status,.job-row-detail{color:#9fb0b1}
+}
+.tag-label{padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
+.tag-label:hover{text-decoration:underline}

@@ -1,8 +1,10 @@
 const $ = (selector) => document.querySelector(selector);
 const state = {
   videos: [], folders: [], activeFolders: [], archivedFolders: [], video: null, currentFolderId: null, archived: false, search: "",
+  tags: [], libraryTotal: 0, refreshToken: 0, searchTimer: null,
   config: {}, session: {}, toastTimer: null, saveTimer: null, progressTimer: null,
   currentJob: null, jobPolling: false, refreshedJobIds: new Set(),
+  jobs: [], jobCenterTimer: null, jobBadgeTimer: null, folderDialogId: null,
   chatHistory: [],
   readingDocuments: [], activeReadingKind: "", editingSegmentId: null, uploadTargetId: null,
 };
@@ -71,6 +73,56 @@ function formatFileSize(bytes) {
   return `${Math.max(1, Math.round(value / 1024))} KB`;
 }
 
+function formatRelativeDate(value) {
+  if (!value) return "";
+  const then = new Date(value);
+  if (Number.isNaN(then.getTime())) return "";
+  const minutes = Math.round((Date.now() - then.getTime()) / 60000);
+  if (minutes < 1) return "剛剛";
+  if (minutes < 60) return `${minutes} 分鐘前`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} 小時前`;
+  const days = Math.round(hours / 24);
+  if (days < 30) return `${days} 天前`;
+  return then.toLocaleDateString();
+}
+
+function videoTags(video) {
+  return Array.isArray(video?.tags) ? video.tags : [];
+}
+
+function allKnownTags() {
+  const seen = new Map();
+  state.videos.forEach((video) => {
+    videoTags(video).forEach((tag) => {
+      const key = tag.toLocaleLowerCase();
+      if (!seen.has(key)) seen.set(key, tag);
+    });
+  });
+  return [...seen.values()].sort((left, right) => left.localeCompare(right, "zh-Hant"));
+}
+
+function libraryFilterActive() {
+  return Boolean(state.search.trim()) || state.tags.length > 0;
+}
+
+function libraryRequestParams() {
+  const params = new URLSearchParams({ archived: state.archived ? "1" : "0" });
+  const search = state.search.trim();
+  if (search) params.set("q", search);
+  if (state.tags.length) params.set("tags", state.tags.join(","));
+  return params;
+}
+
+function setButtonLabel(button, text, icon = "") {
+  button.replaceChildren(document.createTextNode(text));
+  if (icon) {
+    const mark = document.createElement("span");
+    mark.textContent = icon;
+    button.append(" ", mark);
+  }
+}
+
 function renderVideoMeta() {
   if (!state.video) return;
   const details = state.video.has_media
@@ -85,22 +137,25 @@ function activeSegments() {
 
 async function refreshVideos(preferredId = state.video?.id, options = {}) {
   if (options.saveProgress !== false) persistPlaybackProgress();
-  const archived = state.archived ? "1" : "0";
+  const token = ++state.refreshToken;
   const [activeFolderPayload, archivedFolderPayload, videoPayload] = await Promise.all([
     request("/api/folders?archived=0"),
     request("/api/folders?archived=1"),
-    request(`/api/videos?archived=${archived}`),
+    request(`/api/videos?${libraryRequestParams()}`),
   ]);
+  if (token !== state.refreshToken) return;  // a newer refresh already rendered
   state.activeFolders = activeFolderPayload.folders || [];
   state.archivedFolders = archivedFolderPayload.folders || [];
   state.folders = state.archived ? state.archivedFolders : state.activeFolders;
   state.videos = videoPayload.videos || [];
+  state.libraryTotal = videoPayload.total ?? state.videos.length;
   populateFolderSelect();
+  renderFolderNav();
+  renderVideoNav();
+  renderTagFilter();
   if (!state.folders.some((folder) => folder.id === state.currentFolderId)) {
     state.currentFolderId = state.folders[0]?.id || null;
   }
-  renderFolderNav();
-  renderVideoNav();
   const visibleVideos = visibleLibraryVideos();
   const nextId = preferredId && visibleVideos.some((video) => video.id === preferredId)
     ? preferredId
@@ -153,50 +208,171 @@ async function createFolder() {
   } catch (error) { notify(error.message); }
 }
 
-async function manageFolder(folder) {
-  if (state.archived) {
-    if (!window.confirm(`還原「${folder.name}」及其中的影片？`)) return;
-    try {
-      await request(`/api/folders/${folder.id}`, {
-        method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ archived: false }),
-      });
-      state.archived = false;
-      state.currentFolderId = folder.id;
-      await refreshVideos();
-      notify("資料夾已還原");
-    } catch (error) { notify(error.message); }
-    return;
-  }
-  const action = window.prompt(`管理「${folder.name}」：輸入新名稱，或輸入「封存」`, folder.name);
-  if (action === null || !action.trim()) return;
-  try {
-    if (action.trim() === "封存") {
-      if (!window.confirm(`封存「${folder.name}」？資料夾中的影片會移至已封存清單。`)) return;
-      await request(`/api/folders/${folder.id}`, {
-        method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ archived: true }),
-      });
-      state.currentFolderId = null;
-      await refreshVideos();
-      notify("資料夾已封存");
-      return;
-    }
-    await request(`/api/folders/${folder.id}`, {
-      method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: action.trim() }),
+function renderVideoTags() {
+  const editor = $("#tagEditor");
+  const list = $("#videoTagList");
+  const tags = videoTags(state.video);
+  editor.hidden = !state.video;
+  list.replaceChildren();
+  tags.forEach((tag) => {
+    const chip = document.createElement("span");
+    chip.className = "tag-chip";
+    const label = document.createElement("button");
+    label.type = "button";
+    label.className = "tag-label";
+    label.textContent = tag;
+    label.title = "以此標籤篩選媒體庫";
+    label.addEventListener("click", () => toggleTagFilter(tag));
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "tag-remove";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", `移除標籤 ${tag}`);
+    remove.addEventListener("click", () => saveVideoTags(tags.filter((item) => item !== tag)));
+    chip.append(label, remove);
+    list.append(chip);
+  });
+  const suggestions = $("#tagSuggestions");
+  suggestions.replaceChildren();
+  allKnownTags()
+    .filter((tag) => !tags.includes(tag))
+    .forEach((tag) => {
+      const option = document.createElement("option");
+      option.value = tag;
+      suggestions.append(option);
     });
-    await refreshVideos();
-    notify("資料夾名稱已更新");
+}
+
+function renderTagFilter() {
+  const bar = $("#tagFilterBar");
+  const list = $("#activeTagList");
+  bar.hidden = !state.tags.length;
+  list.replaceChildren();
+  state.tags.forEach((tag) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "tag-chip active";
+    chip.textContent = `${tag} ×`;
+    chip.setAttribute("aria-label", `取消標籤篩選 ${tag}`);
+    chip.addEventListener("click", () => toggleTagFilter(tag));
+    list.append(chip);
+  });
+}
+
+async function toggleTagFilter(tag) {
+  const key = tag.toLocaleLowerCase();
+  const existing = state.tags.some((item) => item.toLocaleLowerCase() === key);
+  state.tags = existing
+    ? state.tags.filter((item) => item.toLocaleLowerCase() !== key)
+    : [...state.tags, tag];
+  await refreshVideos(undefined, { saveProgress: false });
+}
+
+async function saveVideoTags(tags) {
+  if (!state.video) return;
+  try {
+    const payload = await request(`/api/videos/${state.video.id}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tags }),
+    });
+    const index = state.videos.findIndex((video) => video.id === state.video.id);
+    if (index >= 0) state.videos[index] = { ...state.videos[index], tags: payload.video.tags };
+    state.video = { ...state.video, tags: payload.video.tags };
+    renderVideoTags();
+    renderVideoNav();
+    if (libraryFilterActive()) {
+      // A tag edit can move the video in or out of the active filter.
+      await refreshVideos(state.video.id, { saveProgress: false });
+    }
   } catch (error) { notify(error.message); }
 }
 
+async function commitTagInput() {
+  const input = $("#tagInput");
+  const value = " ".join(input.value.split()).slice(0, 40);
+  input.value = "";
+  if (!value || !state.video) return;
+  const tags = videoTags(state.video);
+  if (tags.some((tag) => tag.toLocaleLowerCase() === value.toLocaleLowerCase())) return;
+  await saveVideoTags([...tags, value]);
+}
+
+function folderScopeText(folder) {
+  const videos = state.videos.filter((video) => video.folder_id === folder.id);
+  const playable = videos.filter((video) => video.has_media).length;
+  return [
+    `${videos.length} 部影片`,
+    playable ? `其中 ${playable} 部有媒體檔案` : "沒有媒體檔案",
+    folder.total_duration_ms ? `總時長 ${formatDuration(folder.total_duration_ms)}` : "",
+    folder.media_size_bytes ? `媒體大小 ${formatFileSize(folder.media_size_bytes)}` : "",
+  ].filter(Boolean).join(" · ");
+}
+
+function openFolderDialog(folder) {
+  state.folderDialogId = folder.id;
+  const dialog = $("#folderDialog");
+  const archived = Boolean(folder.archived);
+  $("#folderDialogTitle").textContent = folder.name;
+  $("#folderDialogMeta").textContent = archived ? "已封存資料夾" : "使用中的資料夾";
+  $("#folderNameInput").value = folder.name;
+  $("#folderDialogScope").textContent = folderScopeText(folder);
+  $("#folderDialogError").hidden = true;
+  $("#folderRestoreButton").hidden = !archived;
+  $("#folderArchiveButton").hidden = archived;
+  $("#folderDeleteButton").hidden = !archived;
+  $("#folderSaveButton").hidden = archived;
+  $("#folderNameInput").disabled = archived;
+  dialog.showModal();
+  if (!archived) $("#folderNameInput").select();
+}
+
+function folderDialogError(message) {
+  const box = $("#folderDialogError");
+  box.textContent = message;
+  box.hidden = !message;
+}
+
+function currentFolderDialogFolder() {
+  return [...state.activeFolders, ...state.archivedFolders]
+    .find((folder) => folder.id === state.folderDialogId) || null;
+}
+
+async function updateFolder(folderId, values, message, apply) {
+  try {
+    await request(`/api/folders/${folderId}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(values),
+    });
+    if (apply) apply();
+    $("#folderDialog").close();
+    await refreshVideos();
+    notify(message);
+    return true;
+  } catch (error) {
+    folderDialogError(error.message);
+    return false;
+  }
+}
+
+async function deleteFolder(folder) {
+  const scope = folderScopeText(folder);
+  if (!window.confirm(`永久刪除「${folder.name}」？\n\n刪除範圍：${scope}，以及這些影片的字幕版本、閱讀素材與工作紀錄。磁碟或 S3 中的媒體檔案會一併清除，無法復原。`)) return;
+  try {
+    const result = await request(`/api/folders/${folder.id}`, { method: "DELETE" });
+    $("#folderDialog").close();
+    if (state.currentFolderId === folder.id) state.currentFolderId = null;
+    await refreshVideos();
+    notify(`已刪除「${result.name}」與 ${result.video_count} 部影片`);
+  } catch (error) {
+    folderDialogError(error.message);
+  }
+}
+
 function visibleLibraryVideos() {
-  const query = state.search.trim().toLocaleLowerCase();
-  return state.videos.filter((video) => {
-    if (query) return `${video.title} ${video.filename || ""} ${video.folder_name || ""}`.toLocaleLowerCase().includes(query);
-    return !state.currentFolderId || video.folder_id === state.currentFolderId;
-  });
+  // Searching and tag filtering happen on the server, which matches a video's own
+  // title and file name; a parent folder name never makes a video match.
+  if (libraryFilterActive()) return state.videos;
+  return state.videos.filter((video) => !state.currentFolderId || video.folder_id === state.currentFolderId);
 }
 
 function renderFolderNav() {
@@ -217,7 +393,22 @@ function renderFolderNav() {
     const count = document.createElement("span");
     count.className = "folder-count";
     count.textContent = String(folder.video_count || 0);
-    select.append(name, count);
+    const summary = document.createElement("span");
+    summary.className = "folder-meta";
+    const parts = [`${folder.video_count || 0} 部`];
+    if (folder.total_duration_ms) parts.push(formatDuration(folder.total_duration_ms));
+    if (folder.media_size_bytes) parts.push(formatFileSize(folder.media_size_bytes));
+    const updated = formatRelativeDate(folder.updated_at);
+    if (updated) parts.push(`更新 ${updated}`);
+    summary.textContent = parts.join(" · ");
+    summary.title = [
+      `${folder.video_count || 0} 部影片`,
+      folder.playable_count ? `可播放 ${folder.playable_count} 部` : "",
+      folder.total_duration_ms ? `總時長 ${formatDuration(folder.total_duration_ms)}` : "",
+      folder.media_size_bytes ? `媒體大小 ${formatFileSize(folder.media_size_bytes)}` : "",
+      folder.updated_at ? `更新時間 ${new Date(folder.updated_at).toLocaleString()}` : "",
+    ].filter(Boolean).join(" · ");
+    select.append(name, count, summary);
     select.addEventListener("click", () => {
       state.currentFolderId = folder.id;
       renderFolderNav();
@@ -239,7 +430,7 @@ function renderFolderNav() {
     actions.title = state.archived ? "還原資料夾" : "重新命名或封存資料夾";
     actions.addEventListener("click", (event) => {
       event.stopPropagation();
-      manageFolder(folder);
+      openFolderDialog(folder);
     });
     row.append(select, actions);
     nav.append(row);
@@ -279,8 +470,15 @@ function renderVideoNav() {
     details.className = "nav-video-details";
     const extension = video.filename?.includes(".") ? video.filename.split(".").pop().toUpperCase() : "";
     const lastPlayed = video.last_played_ms > 0 ? `上次 ${formatTime(video.last_played_ms)}` : formatFileSize(video.media_size_bytes);
-    details.textContent = `${video.favorite ? "★ · " : ""}${lastPlayed}${extension ? ` · ${extension}` : ""}`;
-    details.title = [formatDuration(video.duration_ms), formatFileSize(video.media_size_bytes), video.last_played_ms > 0 ? `上次播放 ${formatTime(video.last_played_ms)}` : ""].filter(Boolean).join(" · ");
+    const tags = videoTags(video);
+    const tagHint = tags.length ? `#${tags.slice(0, 2).join(" #")}${tags.length > 2 ? ` +${tags.length - 2}` : ""}` : "";
+    details.textContent = `${video.favorite ? "★ · " : ""}${lastPlayed}${extension ? ` · ${extension}` : ""}${tagHint ? ` · ${tagHint}` : ""}`;
+    details.title = [
+      formatDuration(video.duration_ms),
+      formatFileSize(video.media_size_bytes),
+      video.last_played_ms > 0 ? `上次播放 ${formatTime(video.last_played_ms)}` : "",
+      tags.length ? `標籤：${tags.join("、")}` : "",
+    ].filter(Boolean).join(" · ");
     button.append(thumb, title, details);
     button.addEventListener("click", () => openVideo(video.id));
     nav.append(button);
@@ -288,13 +486,15 @@ function renderVideoNav() {
   if (!videos.length) {
     const empty = document.createElement("p");
     empty.className = "library-empty-note";
-    empty.textContent = state.search ? "沒有符合的影片" : "資料夾內沒有影片";
+    empty.textContent = libraryFilterActive() ? "沒有符合的影片" : "資料夾內沒有影片";
     nav.append(empty);
   }
 }
 
 async function openVideo(videoId) {
   if (state.video && state.video.id !== videoId) persistPlaybackProgress();
+  seekAcceleration.key = "";
+  seekAcceleration.count = 0;
   const payload = await request(`/api/videos/${videoId}`);
   state.video = payload.video;
   document.body.classList.remove("library-open");
@@ -316,6 +516,10 @@ async function openVideo(videoId) {
   $("#sourceLink").hidden = !state.video.source_url;
   $("#sourceLink").href = state.video.source_url || "#";
   renderVideoMeta();
+  renderVideoTags();
+  if (window.location.hash !== `#video=${state.video.id}`) {
+    window.history.replaceState(null, "", `#video=${state.video.id}`);
+  }
   $("#favoriteButton").textContent = state.video.favorite ? "★" : "☆";
   $("#favoriteButton").setAttribute("aria-pressed", String(state.video.favorite));
   $("#favoriteButton").title = state.video.favorite ? "移除我的最愛" : "加入我的最愛";
@@ -773,7 +977,11 @@ async function runTranscription(button = $("#transcribeButton")) {
   } finally {
     if (button) {
       button.disabled = false;
-      button.innerHTML = button.id === "transcribeFromMenuButton" ? "重新轉錄語音" : "自動轉錄 <span>✳</span>";
+      setButtonLabel(
+        button,
+        button.id === "transcribeFromMenuButton" ? "重新轉錄語音" : "自動轉錄",
+        button.id === "transcribeFromMenuButton" ? "" : "✳",
+      );
     }
   }
 }
@@ -791,7 +999,7 @@ async function runTranslation() {
     notify(error.message);
   } finally {
     button.disabled = false;
-    button.innerHTML = "翻譯成繁體中文 <span>→</span>";
+    setButtonLabel(button, "翻譯成繁體中文", "→");
   }
 }
 
@@ -979,6 +1187,156 @@ async function updateVideo(values, successMessage = "已儲存") {
   } catch (error) { notify(error.message); throw error; }
 }
 
+const JOB_KIND_LABELS = {
+  pipeline: "匯入與處理",
+  transcribe: "轉錄",
+  translate: "翻譯",
+  summarize: "簡介與摘要",
+  refetch: "重新取得影片",
+};
+const JOB_STATUS_LABELS = {
+  queued: "排隊中",
+  running: "處理中",
+  completed: "已完成",
+  failed: "失敗",
+  cancelled: "已取消",
+};
+
+function jobKindLabel(kind) {
+  return JOB_KIND_LABELS[kind] || kind || "工作";
+}
+
+function jobStatusLabel(status) {
+  return JOB_STATUS_LABELS[status] || status || "未知";
+}
+
+async function openJobCenter() {
+  $("#jobCenterDialog").showModal();
+  await refreshJobs();
+  clearInterval(state.jobCenterTimer);
+  state.jobCenterTimer = setInterval(refreshJobs, 3000);
+}
+
+function closeJobCenter() {
+  clearInterval(state.jobCenterTimer);
+  state.jobCenterTimer = null;
+  $("#jobCenterDialog").close();
+}
+
+async function refreshJobs() {
+  try {
+    const payload = await request("/api/jobs");
+    state.jobs = payload.jobs || [];
+  } catch (error) {
+    $("#jobCenterNote").textContent = `無法載入工作：${error.message}`;
+    return;
+  }
+  renderJobs();
+  updateJobBadge();
+}
+
+async function refreshJobBadge() {
+  try {
+    const payload = await request("/api/jobs?active=1");
+    updateJobBadge(payload.jobs || []);
+  } catch (_) { /* the badge is optional */ }
+}
+
+function updateJobBadge(activeJobs = null) {
+  const active = (activeJobs || state.jobs).filter((job) => ["queued", "running"].includes(job.status));
+  const badge = $("#activeJobBadge");
+  badge.hidden = !active.length;
+  badge.textContent = active.length ? `${active.length} 進行中` : "";
+}
+
+function renderJobs() {
+  const list = $("#jobCenterList");
+  list.replaceChildren();
+  $("#jobCenterNote").textContent = state.config.ai_available
+    ? "工作會在頁面關閉後繼續執行；重新啟動服務後會從上一個完成的階段接續。"
+    : "尚未設定 OPENAI_API_KEY，轉錄、翻譯與摘要工作不會啟動；網址匯入仍可在背景下載。";
+  if (!state.jobs.length) {
+    const empty = document.createElement("p");
+    empty.className = "job-center-empty";
+    empty.textContent = "目前沒有工作紀錄。";
+    list.append(empty);
+    return;
+  }
+  state.jobs.forEach((job) => {
+    const row = document.createElement("article");
+    row.className = `job-row ${job.status}`;
+    row.setAttribute("role", "listitem");
+
+    const head = document.createElement("div");
+    head.className = "job-row-head";
+    const title = document.createElement("span");
+    title.className = "job-row-title";
+    title.textContent = job.video_title || "（影片已刪除）";
+    const status = document.createElement("span");
+    status.className = "job-row-status";
+    status.textContent = `${jobStatusLabel(job.status)} · ${jobKindLabel(job.kind)}`;
+    head.append(title, status);
+
+    const detail = document.createElement("p");
+    detail.className = "job-row-detail";
+    detail.textContent = [
+      job.step,
+      `${job.progress}%`,
+      job.attempt > 1 ? `第 ${job.attempt} 次執行` : "",
+      formatRelativeDate(job.created_at),
+      job.error || "",
+    ].filter(Boolean).join(" · ");
+
+    const actions = document.createElement("div");
+    actions.className = "job-row-actions";
+    if (job.video_title) {
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "text-button";
+      open.textContent = "開啟影片";
+      open.addEventListener("click", () => {
+        closeJobCenter();
+        openVideo(job.video_id).catch((error) => notify(error.message));
+      });
+      actions.append(open);
+    }
+    const log = document.createElement("a");
+    log.className = "text-button";
+    log.href = `/api/jobs/${job.id}/logs?download=1`;
+    log.textContent = "下載日誌";
+    actions.append(log);
+    if (["queued", "running"].includes(job.status)) {
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "text-button";
+      cancel.textContent = "取消";
+      cancel.addEventListener("click", () => jobAction(job.id, "cancel"));
+      actions.append(cancel);
+    }
+    if (["failed", "cancelled"].includes(job.status)) {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "text-button";
+      retry.textContent = "重試";
+      retry.addEventListener("click", () => jobAction(job.id, "retry"));
+      actions.append(retry);
+    }
+    row.append(head, detail, actions);
+    list.append(row);
+  });
+}
+
+async function jobAction(jobId, action) {
+  try {
+    await request(`/api/jobs/${jobId}/${action}`, { method: "POST" });
+    notify(action === "cancel" ? "已送出取消要求；工作會在下一個階段邊界停止" : "已重新排入工作");
+    await refreshJobs();
+    if (state.video) await refreshProcessingStatus();
+  } catch (error) {
+    notify(error.message);
+  }
+}
+
 function renderProcessingStatus(job) {
   const notice = $("#processingNotice");
   const active = Boolean(job && ["queued", "running"].includes(job.status));
@@ -1161,6 +1519,31 @@ function changeVideoByOffset(offset) {
   if (next) openVideo(next.id).catch((error) => notify(error.message));
 }
 
+const SEEK_STEPS = [5, 10, 20, 40];
+const SEEK_ACCELERATION_MS = 1200;
+const seekAcceleration = { key: "", count: 0, at: 0 };
+
+function seekStep(key) {
+  const now = Date.now();
+  if (seekAcceleration.key !== key || now - seekAcceleration.at > SEEK_ACCELERATION_MS) {
+    seekAcceleration.count = 0;
+  }
+  seekAcceleration.key = key;
+  seekAcceleration.at = now;
+  const step = SEEK_STEPS[Math.min(seekAcceleration.count, SEEK_STEPS.length - 1)];
+  seekAcceleration.count += 1;
+  return step;
+}
+
+function changePlaybackRate(delta) {
+  const player = $("#videoPlayer");
+  if (player.hidden) return;
+  const rate = Math.min(3, Math.max(0.25, Math.round((player.playbackRate + delta) * 100) / 100));
+  if (rate === player.playbackRate) return;
+  player.playbackRate = rate;
+  notify(`播放速度 ${rate}×`);
+}
+
 function handleShortcuts(event) {
   if (event.isComposing || event.defaultPrevented || $("#authGate").hidden === false) return;
   const target = event.target;
@@ -1176,7 +1559,12 @@ function handleShortcuts(event) {
   const player = $("#videoPlayer");
   if (event.code === "Space" && !player.hidden) { event.preventDefault(); player.paused ? player.play().catch(() => {}) : player.pause(); return; }
   if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && !player.hidden) {
-    event.preventDefault(); player.currentTime = Math.max(0, player.currentTime + (event.key === "ArrowRight" ? 5 : -5)); return;
+    event.preventDefault();
+    const step = seekStep(event.key);
+    const target = player.currentTime + (event.key === "ArrowRight" ? step : -step);
+    const limit = Number.isFinite(player.duration) ? player.duration : target;
+    player.currentTime = Math.min(limit, Math.max(0, target));
+    return;
   }
   if (/^[0-9]$/.test(event.key) && !player.hidden && Number.isFinite(player.duration)) {
     player.currentTime = player.duration * Number(event.key) / 10; return;
@@ -1192,8 +1580,8 @@ function handleShortcuts(event) {
     return;
   }
   if (key === "t") { $("#studyView").classList.toggle("theater-mode"); return; }
-  if (key === "<" || key === ",") player.playbackRate = Math.max(0.25, player.playbackRate - 0.25);
-  if (key === ">" || key === ".") player.playbackRate = Math.min(3, player.playbackRate + 0.25);
+  if (key === "<" || key === ",") { event.preventDefault(); changePlaybackRate(-0.25); return; }
+  if (key === ">" || key === ".") { event.preventDefault(); changePlaybackRate(0.25); return; }
 }
 
 function wireEvents() {
@@ -1391,6 +1779,74 @@ function wireEvents() {
       notify("已建立內嵌字幕副本");
     } catch (error) { notify(error.message); }
   });
+  $("#librarySearch").addEventListener("input", (event) => {
+    state.search = event.target.value;
+    clearTimeout(state.searchTimer);
+    state.searchTimer = setTimeout(() => {
+      refreshVideos(undefined, { saveProgress: false }).catch((error) => notify(error.message));
+    }, 220);
+  });
+  $("#librarySearch").addEventListener("search", () => {
+    clearTimeout(state.searchTimer);
+    refreshVideos(undefined, { saveProgress: false }).catch((error) => notify(error.message));
+  });
+  $("#clearTagFilterButton").addEventListener("click", () => {
+    state.tags = [];
+    refreshVideos(undefined, { saveProgress: false }).catch((error) => notify(error.message));
+  });
+  $("#tagInput").addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Enter" || event.key === ",") {
+      event.preventDefault();
+      commitTagInput();
+    } else if (event.key === "Backspace" && !event.target.value) {
+      const tags = videoTags(state.video);
+      if (tags.length) saveVideoTags(tags.slice(0, -1));
+    }
+  });
+  $("#tagInput").addEventListener("blur", () => {
+    if ($("#tagInput").value.trim()) commitTagInput();
+  });
+  document.querySelectorAll("[data-open-job-center]").forEach((button) => {
+    button.addEventListener("click", () => openJobCenter());
+  });
+  $("#refreshJobsButton").addEventListener("click", () => refreshJobs());
+  $("#closeJobCenterButton").addEventListener("click", closeJobCenter);
+  $("#jobCenterDialog").addEventListener("close", () => {
+    clearInterval(state.jobCenterTimer);
+    state.jobCenterTimer = null;
+  });
+  $("#closeFolderDialogButton").addEventListener("click", () => $("#folderDialog").close());
+  $("#folderForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const folder = currentFolderDialogFolder();
+    if (!folder) return folderDialogError("找不到這個資料夾。");
+    const name = " ".join($("#folderNameInput").value.split());
+    if (!name) return folderDialogError("請輸入資料夾名稱。");
+    if (name === folder.name) return $("#folderDialog").close();
+    updateFolder(folder.id, { name }, "資料夾名稱已更新");
+  });
+  $("#folderArchiveButton").addEventListener("click", () => {
+    const folder = currentFolderDialogFolder();
+    if (!folder) return folderDialogError("找不到這個資料夾。");
+    if (!window.confirm(`封存「${folder.name}」？資料夾中的影片會移到已封存清單。`)) return;
+    updateFolder(folder.id, { archived: true }, "資料夾已封存", () => {
+      state.archived = true;
+      state.currentFolderId = null;
+    });
+  });
+  $("#folderRestoreButton").addEventListener("click", () => {
+    const folder = currentFolderDialogFolder();
+    if (!folder) return folderDialogError("找不到這個資料夾。");
+    updateFolder(folder.id, { archived: false }, "資料夾已還原", () => {
+      state.archived = false;
+      state.currentFolderId = folder.id;
+    });
+  });
+  $("#folderDeleteButton").addEventListener("click", () => {
+    const folder = currentFolderDialogFolder();
+    if (folder) deleteFolder(folder);
+  });
   $("#openShortcutsButton").addEventListener("click", () => $("#shortcutsDialog").showModal());
   $("#readingButton").addEventListener("click", openReading);
   $("#readingButton").title = "閱讀摘要與逐字稿";
@@ -1477,6 +1933,30 @@ function wireEvents() {
   });
 }
 
+async function openVideoFromHash() {
+  const match = /^#video=([0-9a-fA-F-]{36})$/.exec(window.location.hash);
+  if (!match) return false;
+  try {
+    const payload = await request(`/api/videos/${match[1]}`);
+    const video = payload.video;
+    state.archived = Boolean(video.folder_archived);
+    state.currentFolderId = video.folder_id || null;
+    await refreshVideos(video.id);
+    return true;
+  } catch (_) {
+    // Unknown, deleted or someone else's video: say nothing about which one it is.
+    notify("找不到連結中的影片，可能已被刪除或不在你的媒體庫");
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    return false;
+  }
+}
+
+window.addEventListener("hashchange", () => {
+  const match = /^#video=([0-9a-fA-F-]{36})$/.exec(window.location.hash);
+  if (!match || match[1] === state.video?.id) return;
+  openVideo(match[1]).catch((error) => notify(error.message));
+});
+
 wireEvents();
 async function bootstrap() {
   try {
@@ -1494,10 +1974,13 @@ async function bootstrap() {
     $("#sessionEmail").textContent = state.session.email || "";
     const authError = new URLSearchParams(window.location.search).get("auth_error");
     if (authError) notify(authError === "cancelled" ? "已取消 Google 登入" : "Google 登入未完成");
-    await refreshVideos();
+    if (!await openVideoFromHash()) await refreshVideos();
     clearInterval(state.processingTimer);
     state.processingTimer = setInterval(refreshProcessingStatus, 2500);
     refreshProcessingStatus();
+    clearInterval(state.jobBadgeTimer);
+    state.jobBadgeTimer = setInterval(refreshJobBadge, 10000);
+    refreshJobBadge();
   } catch (error) {
     $("#authGate").hidden = false;
     $("#appShell").hidden = true;

@@ -1,0 +1,324 @@
+/**
+ * Runs static/app.js against a minimal DOM stub so the library and player logic
+ * can be exercised without a browser. Prints FRONTEND_HARNESS_OK on success.
+ */
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { createContext, runInContext } from "node:vm";
+
+const source = readFileSync(new URL("../../static/app.js", import.meta.url), "utf8");
+
+const elements = new Map();
+const listeners = new Map();
+const requests = [];
+let timers = [];
+
+class HTMLElementStub {}
+
+function makeElement(id) {
+  return Object.assign(new HTMLElementStub(), {
+    id,
+    hidden: false,
+    disabled: false,
+    open: false,
+    textContent: "",
+    value: "",
+    title: "",
+    href: "",
+    src: "",
+    muted: false,
+    paused: true,
+    currentTime: 0,
+    duration: 120,
+    playbackRate: 1,
+    files: [],
+    children: [],
+    dataset: {},
+    style: {},
+    classList: {
+      add() {}, remove() {}, toggle() {}, contains() { return false; },
+    },
+    listeners: {},
+    setAttribute(name, value) { this[name] = String(value); },
+    getAttribute(name) { return this[name] ?? null; },
+    removeAttribute(name) { delete this[name]; },
+    hasAttribute() { return false; },
+    addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
+    removeEventListener() {},
+    dispatch(type, event) { (this.listeners[type] || []).forEach((handler) => handler(event)); },
+    append(...nodes) { this.children.push(...nodes); },
+    appendChild(node) { this.children.push(node); return node; },
+    prepend(...nodes) { this.children.unshift(...nodes); },
+    replaceChildren(...nodes) { this.children = [...nodes]; },
+    remove() {},
+    replaceWith() {},
+    closest() { return null; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    focus() {}, blur() {}, select() {}, click() {}, scrollIntoView() {},
+    requestSubmit() {},
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    play() { this.paused = false; return Promise.resolve(); },
+    pause() { this.paused = true; },
+    load() {},
+    requestFullscreen() { return Promise.resolve(); },
+    getBoundingClientRect() { return { width: 320, height: 180, left: 0, top: 0 }; },
+  });
+}
+
+function byId(id) {
+  if (!elements.has(id)) elements.set(id, makeElement(id));
+  return elements.get(id);
+}
+
+function listen(key, handler) {
+  if (!listeners.has(key)) listeners.set(key, []);
+  listeners.get(key).push(handler);
+}
+
+const documentStub = {
+  body: makeElement("body"),
+  documentElement: makeElement("html"),
+  fullscreenElement: null,
+  hidden: false,
+  querySelector(selector) {
+    if (typeof selector === "string" && selector.startsWith("#")) return byId(selector.slice(1));
+    return makeElement(String(selector));
+  },
+  querySelectorAll() { return []; },
+  createElement(tag) { return makeElement(`<${tag}>`); },
+  createTextNode(text) { return { nodeType: 3, textContent: text }; },
+  addEventListener(type, handler) { listen(type, handler); },
+  removeEventListener() {},
+  exitFullscreen() { return Promise.resolve(); },
+};
+
+function fakeResponse(payload) {
+  return {
+    ok: true,
+    status: 200,
+    headers: { get: () => "application/json" },
+    json: async () => payload,
+    text: async () => JSON.stringify(payload),
+  };
+}
+
+const FOLDER = {
+  id: "f1", name: "課程", archived: false, video_count: 2, total_duration_ms: 90000,
+  media_size_bytes: 2048, playable_count: 1, updated_at: new Date().toISOString(),
+};
+
+const DEFAULT_SETTINGS = {
+  font_size: 22, font_color: "#ffffff", background_color: "#111827", background_opacity: 78,
+  position: "bottom", caption_mode: "bilingual", caption_format: "vtt", glossary: [],
+};
+
+function video(id, title, overrides = {}) {
+  return {
+    id, title, folder_id: "f1", folder_name: "課程", folder_archived: false,
+    filename: `${id}.mp4`, media_key: `${id}/file.mp4`, media_type: "video/mp4",
+    media_size_bytes: 1024, duration_ms: 45000, favorite: 0, last_played_ms: 0,
+    source_url: null, has_media: true, segment_count: 0, segments: [],
+    tags: [], settings: { ...DEFAULT_SETTINGS },
+    ...overrides,
+  };
+}
+
+const VIDEOS = [
+  video("11111111-1111-4111-8111-111111111111", "深度學習導論", { tags: ["ml"] }),
+  video("22222222-2222-4222-8222-222222222222", "烹飪基礎", { has_media: false, media_key: null }),
+];
+
+function jsonPayloadFor(url) {
+  const path = url.split("?")[0];
+  if (path.endsWith("/api/session")) return { authenticated: true, auth_enabled: false, email: "" };
+  if (path.endsWith("/api/config")) {
+    return { ai_available: false, google_search_available: false, max_upload_bytes: 2147483648, max_duration_seconds: 10800 };
+  }
+  if (path.endsWith("/api/folders")) return { folders: [FOLDER] };
+  if (path.endsWith("/api/videos")) return { videos: VIDEOS, total: VIDEOS.length };
+  if (/\/api\/videos\/[0-9a-z-]+$/.test(path)) {
+    const wanted = VIDEOS.find((item) => path.endsWith(item.id)) || VIDEOS[0];
+    return { video: wanted };
+  }
+  if (/\/api\/videos\/[0-9a-z-]+\/job$/.test(path)) return { job: null };
+  if (path.endsWith("/api/jobs")) return { jobs: [] };
+  return {};
+}
+
+const windowStub = {
+  location: { hash: "", pathname: "/", search: "" },
+  history: { replaceState() {} },
+  matchMedia: () => ({ matches: false }),
+  addEventListener(type, handler) { listen(`window:${type}`, handler); },
+  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  confirm: () => true,
+  prompt: () => null,
+  requestAnimationFrame: (callback) => setTimeout(callback, 0),
+};
+
+const sandbox = {
+  document: documentStub,
+  window: windowStub,
+  location: windowStub.location,
+  history: windowStub.history,
+  navigator: { clipboard: { writeText: async () => {} }, userAgent: "node", languages: ["zh-TW"] },
+  localStorage: windowStub.localStorage,
+  matchMedia: windowStub.matchMedia,
+  fetch: async (url) => {
+    requests.push(String(url));
+    return fakeResponse(jsonPayloadFor(String(url)));
+  },
+  // The debounce runs immediately so the wiring can be asserted without waiting.
+  setTimeout: (callback) => { timers.push(callback); return timers.length; },
+  clearTimeout: () => {},
+  setInterval: () => 0,
+  clearInterval: () => {},
+  HTMLElement: HTMLElementStub,
+  Event: class Event {},
+  CustomEvent: class CustomEvent {},
+  Node: HTMLElementStub,
+  XMLHttpRequest: class XMLHttpRequest {
+    open() {} setRequestHeader() {} send() {} addEventListener() {}
+  },
+  getComputedStyle: () => ({ getPropertyValue: () => "" }),
+  performance: { now: () => 0 },
+  Image: class Image {},
+  screen: { width: 1440, height: 900 },
+  console,
+  URLSearchParams,
+  Date, Math, JSON, Number, String, Boolean, Array, Object, Map, Set, Promise,
+  Error, RegExp, Intl, isNaN, parseInt, parseFloat, encodeURIComponent, decodeURIComponent,
+};
+sandbox.globalThis = sandbox;
+sandbox.self = sandbox;
+
+const context = createContext(sandbox);
+runInContext(source, context, { filename: "app.js" });
+
+const flush = async (rounds = 6) => {
+  for (let index = 0; index < rounds; index += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+};
+
+const fireKey = (key, options = {}) => {
+  const event = {
+    key,
+    code: options.code || key,
+    target: options.target || documentStub.body,
+    metaKey: false,
+    ctrlKey: false,
+    isComposing: false,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+  };
+  (listeners.get("keydown") || []).forEach((handler) => handler(event));
+  return event;
+};
+
+const runPendingTimers = () => {
+  const pending = timers;
+  timers = [];
+  pending.forEach((callback) => callback());
+};
+
+await flush();
+assert.ok(requests.some((url) => url.includes("/api/session")), "the session must load on startup");
+assert.ok(requests.some((url) => url.includes("/api/videos")), "the library must load on startup");
+
+// --- player shortcuts -------------------------------------------------------
+const player = byId("videoPlayer");
+player.hidden = false;
+byId("authGate").hidden = true;
+
+player.duration = 3600;
+player.currentTime = 30;
+for (let index = 0; index < 5; index += 1) fireKey("ArrowRight");
+assert.equal(player.currentTime, 30 + 5 + 10 + 20 + 40 + 40, "held arrow keys must accelerate");
+
+player.currentTime = 5;
+fireKey("ArrowLeft");
+fireKey("ArrowLeft");
+assert.equal(player.currentTime, 0, "rewinding must stop at zero and must accelerate");
+
+player.currentTime = 30;
+fireKey("ArrowRight");
+assert.equal(player.currentTime, 35, "a pause must reset the seek step to 5 seconds");
+
+fireKey(">");
+fireKey(">");
+assert.equal(player.playbackRate, 1.5, "> must speed playback up");
+for (let index = 0; index < 20; index += 1) fireKey(">");
+assert.equal(player.playbackRate, 3, "playback speed must stay capped");
+for (let index = 0; index < 40; index += 1) fireKey("<");
+assert.equal(player.playbackRate, 0.25, "the slowest playback speed is a quarter");
+
+player.duration = 100;
+player.currentTime = 0;
+fireKey("7");
+assert.equal(player.currentTime, 70, "digits must jump to the matching position");
+player.paused = false;
+fireKey(" ", { code: "Space" });
+assert.equal(player.paused, true, "space must pause");
+fireKey(" ", { code: "Space" });
+assert.equal(player.paused, false, "space must resume");
+
+const typingTarget = Object.assign(new HTMLElementStub(), { tagName: "INPUT", isContentEditable: false });
+const before = player.currentTime;
+const typed = fireKey("ArrowRight", { target: typingTarget });
+assert.equal(player.currentTime, before, "arrow keys inside a text field must not seek");
+assert.equal(typed.defaultPrevented, false, "typing must not be swallowed");
+
+// --- library search and tag filters ----------------------------------------
+requests.length = 0;
+byId("librarySearch").value = "深度";
+byId("librarySearch").dispatch("input", { target: byId("librarySearch") });
+runPendingTimers();
+await flush();
+assert.ok(
+  requests.some((url) => url.includes("/api/videos") && url.includes("q=%E6%B7%B1%E5%BA%A6")),
+  `the search box must reach the server: ${JSON.stringify(requests)}`,
+);
+
+requests.length = 0;
+await context.toggleTagFilter("ml");
+await flush();
+assert.ok(
+  requests.some((url) => url.includes("tags=ml")),
+  `a tag filter must reach the server: ${JSON.stringify(requests)}`,
+);
+
+// --- folder and job dialogs ------------------------------------------------
+byId("librarySearch").value = "";
+await context.refreshVideos(undefined, { saveProgress: false });
+context.updateJobBadge([{ status: "running" }, { status: "completed" }]);
+assert.equal(byId("activeJobBadge").hidden, false, "an active job must raise the library badge");
+assert.equal(byId("activeJobBadge").textContent, "1 進行中", "the badge must count only active jobs");
+context.updateJobBadge([]);
+assert.equal(byId("activeJobBadge").hidden, true, "the badge must hide when nothing runs");
+
+const folder = {
+  id: "f1", name: "課程", archived: false, video_count: 2, total_duration_ms: 90000,
+  media_size_bytes: 2048, playable_count: 1, updated_at: new Date().toISOString(),
+};
+context.openFolderDialog(folder);
+assert.equal(byId("folderDialog").open, true, "the folder dialog must open");
+assert.equal(byId("folderNameInput").value, "課程", "the dialog must show the folder name");
+assert.equal(byId("folderArchiveButton").hidden, false, "an active folder can be archived");
+assert.equal(byId("folderDeleteButton").hidden, true, "an active folder cannot be deleted yet");
+context.openFolderDialog({ ...folder, archived: true });
+assert.equal(byId("folderRestoreButton").hidden, false, "an archived folder can be restored");
+assert.equal(byId("folderDeleteButton").hidden, false, "an archived folder can be deleted");
+assert.ok(byId("folderDialogScope").textContent.includes("2 部影片"), "the delete scope must be shown");
+
+context.openJobCenter();
+await flush();
+assert.equal(byId("jobCenterDialog").open, true, "the job centre must open");
+context.closeJobCenter();
+assert.equal(byId("jobCenterDialog").open, false, "the job centre must close");
+
+assert.ok(!source.includes("innerHTML"), "transcript and model text must never become markup");
+
+process.stdout.write("FRONTEND_HARNESS_OK\n");

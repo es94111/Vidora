@@ -35,6 +35,11 @@
         <label class="search-box"><span>⌕</span><input id="librarySearch" type="search" placeholder="搜尋資料夾與影片" aria-label="搜尋資料夾與影片"></label>
         <button class="icon-button" id="refreshLibraryButton" type="button" aria-label="重新載入" title="重新載入">↻</button>
       </div>
+      <div class="tag-filter-bar" id="tagFilterBar" hidden>
+        <span class="tag-filter-label">標籤篩選</span>
+        <span class="tag-filter-chips" id="activeTagList"></span>
+        <button class="text-button" id="clearTagFilterButton" type="button">清除</button>
+      </div>
       <div class="folder-tabs" role="tablist" aria-label="資料夾狀態">
         <button id="activeFolderTab" class="folder-tab active" type="button" role="tab" aria-selected="true">使用中 <span id="activeFolderCount">0</span></button>
         <button id="archivedFolderTab" class="folder-tab" type="button" role="tab" aria-selected="false">已封存 <span id="archivedFolderCount">0</span></button>
@@ -44,6 +49,10 @@
       <div class="sidebar-heading">你的影片 <span id="videoCount">0</span></div>
       <nav class="video-nav" id="videoList" aria-label="影片清單"></nav>
       <div class="sidebar-bottom">
+        <div class="sidebar-actions">
+          <button class="text-button" id="openJobCenterButton" type="button" data-open-job-center>處理工作</button>
+          <span class="job-center-badge" id="activeJobBadge" hidden></span>
+        </div>
         <div class="global-session" id="globalSession" hidden><span class="session-email" id="sessionEmail"></span><button class="text-button" id="logoutButton" type="button">登出</button></div>
         <div class="version-mark"><span class="online-dot"></span> VIDORA V1</div>
         <p>逐字稿搜尋 · 單張畫面提問<br>雙語字幕與 AI 摘要</p>
@@ -72,6 +81,12 @@
             <h1 id="videoTitle">影片標題</h1>
             <span class="sr-only" id="breadcrumbTitle">影片</span>
             <p id="videoMeta">上傳影片與字幕，開始建立你的學習筆記</p>
+            <div class="tag-editor" id="tagEditor" hidden>
+              <span class="tag-chips" id="videoTagList"></span>
+              <input class="tag-input" id="tagInput" type="text" list="tagSuggestions" maxlength="40"
+                     placeholder="新增標籤…" aria-label="新增標籤，按 Enter 或逗號確認">
+              <datalist id="tagSuggestions"></datalist>
+            </div>
             <div class="processing-notice" id="processingNotice" hidden role="status" aria-live="polite">
               <span id="processingStep"></span><progress id="processingProgress" max="100" value="0"></progress>
               <span id="processingError"></span>
@@ -103,6 +118,7 @@
                 <button type="button" id="processVideoButton">重新執行轉錄、翻譯與摘要</button>
                 <button type="button" id="editTranscriptButton">校正字幕</button>
                 <button type="button" id="embedCaptionsButton">建立內嵌字幕副本</button>
+                <button type="button" id="openJobCenterFromMenuButton" data-open-job-center>處理工作與日誌</button>
                 <button type="button" id="openShortcutsButton">快速鍵說明</button>
                 <button type="button" id="deleteVideoButton" class="menu-danger">刪除影片</button>
               </div>
@@ -273,6 +289,38 @@
     <nav class="reading-tabs" id="readingTabs" aria-label="摘要與逐字稿類型" role="tablist"></nav>
     <article class="reading-content" id="readingContent" aria-live="polite"></article>
   </dialog>
+  <dialog class="folder-dialog" id="folderDialog" aria-labelledby="folderDialogTitle">
+    <div class="reading-dialog-header">
+      <div><h2 id="folderDialogTitle">管理資料夾</h2><p id="folderDialogMeta"></p></div>
+      <button class="icon-button" id="closeFolderDialogButton" type="button" aria-label="關閉資料夾管理">×</button>
+    </div>
+    <form class="folder-dialog-form" id="folderForm">
+      <label class="folder-dialog-field" for="folderNameInput">資料夾名稱
+        <input id="folderNameInput" type="text" maxlength="120" required autocomplete="off">
+      </label>
+      <p class="folder-dialog-scope" id="folderDialogScope"></p>
+      <p class="folder-dialog-error" id="folderDialogError" hidden role="alert"></p>
+      <div class="folder-dialog-actions">
+        <button class="primary-button" type="submit" id="folderSaveButton">儲存名稱</button>
+        <button class="text-button" type="button" id="folderArchiveButton">封存</button>
+        <button class="text-button" type="button" id="folderRestoreButton">還原</button>
+        <button class="text-button folder-dialog-danger" type="button" id="folderDeleteButton">永久刪除</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="job-dialog" id="jobCenterDialog" aria-labelledby="jobCenterTitle">
+    <div class="reading-dialog-header">
+      <div><h2 id="jobCenterTitle">處理工作</h2><p>匯入、轉錄、翻譯、摘要與輸出的執行狀態</p></div>
+      <div class="job-dialog-header-actions">
+        <button class="icon-button" id="refreshJobsButton" type="button" aria-label="重新載入工作" title="重新載入">↻</button>
+        <button class="icon-button" id="closeJobCenterButton" type="button" aria-label="關閉處理工作">×</button>
+      </div>
+    </div>
+    <p class="job-dialog-note" id="jobCenterNote">工作會在頁面關閉後繼續執行；重新啟動服務後會從上一個完成的階段接續。</p>
+    <div class="job-center-list" id="jobCenterList" role="list"></div>
+  </dialog>
+
   <dialog class="shortcuts-dialog" id="shortcutsDialog" aria-labelledby="shortcutsTitle">
     <div class="reading-dialog-header"><div><h2 id="shortcutsTitle">快速鍵說明</h2><p>播放、字幕與影片導覽</p></div><button class="icon-button" id="closeShortcutsButton" type="button" aria-label="關閉快速鍵說明">×</button></div>
     <div class="shortcut-groups">
