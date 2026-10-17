@@ -9,10 +9,17 @@ import collections
 import os
 import socket
 import threading
+import traceback
 import uuid
 
 from . import store
 from .store import redact
+
+ERROR_DETAIL_STAGE = "錯誤詳細資料"
+ERROR_DETAIL_LEVEL = "detail"
+ERROR_DETAIL_MESSAGE_LIMIT = 1500
+ERROR_DETAIL_EXTRA_LIMIT = 9000
+ERROR_DETAIL_TRACE_LIMIT = 4000
 
 
 class JobCancelled(Exception):
@@ -21,6 +28,23 @@ class JobCancelled(Exception):
 
 class JobLeaseLost(Exception):
     """Another worker took over; this worker must stop writing."""
+
+
+def _error_detail(error):
+    """Full failure report: type and message, optional ``detail``, traceback tail.
+
+    The store keeps only the head of an oversized event, so each part is capped
+    here to keep the traceback's end (the actual failure site) within budget.
+    """
+    lines = [f"{type(error).__name__}: {str(error).strip()}"[:ERROR_DETAIL_MESSAGE_LIMIT]]
+    extra = str(getattr(error, "detail", "") or "").strip()
+    if extra:
+        lines.append(extra[:ERROR_DETAIL_EXTRA_LIMIT])
+    trace = "".join(traceback.format_exception(type(error), error, error.__traceback__)).strip()
+    if len(trace) > ERROR_DETAIL_TRACE_LIMIT:
+        trace = "…" + trace[-ERROR_DETAIL_TRACE_LIMIT:]
+    lines.append(f"Traceback：\n{trace}")
+    return "\n\n".join(lines)
 
 
 def _int_env(name, default, minimum=1):
@@ -295,6 +319,10 @@ class JobService:
             else:
                 finished = store.finish_processing_job(job_id, self.lease_owner, "failed", "處理失敗", message)
                 store.add_job_event(job_id, message, level="error")
+                store.add_job_event(
+                    job_id, _error_detail(error), level=ERROR_DETAIL_LEVEL,
+                    stage=ERROR_DETAIL_STAGE, max_bytes=store.MAX_JOB_DETAIL_BYTES,
+                )
                 self.logger(f"Vidora processing job {job_id} failed: {message}")
         finally:
             context._lease_lost = True

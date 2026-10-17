@@ -1457,6 +1457,7 @@ def list_processing_jobs(active_only=False, owner=None):
 
 
 MAX_JOB_EVENT_BYTES = 2000
+MAX_JOB_DETAIL_BYTES = 16000
 LEASE_SECONDS = 120
 SECRET_PATTERNS = (
     (re.compile(r"(?i)\b(sk-[a-z0-9][a-z0-9._-]{6,})"), "[已隱藏金鑰]"),
@@ -1481,13 +1482,13 @@ def redact(text):
     return value
 
 
-def add_job_event(job_id, message, level="info", stage=""):
+def add_job_event(job_id, message, level="info", stage="", max_bytes=MAX_JOB_EVENT_BYTES):
     """Append one diagnostic line to a job log."""
     text = redact(str(message or "").strip())
     if not text:
         return None
-    if len(text.encode("utf-8")) > MAX_JOB_EVENT_BYTES:
-        text = text.encode("utf-8")[:MAX_JOB_EVENT_BYTES].decode("utf-8", "ignore")
+    if len(text.encode("utf-8")) > max_bytes:
+        text = text.encode("utf-8")[:max_bytes].decode("utf-8", "ignore")
     created_at = _now()
     with connect() as db:
         if db.execute("SELECT 1 FROM processing_jobs WHERE id = ?", (job_id,)).fetchone() is None:

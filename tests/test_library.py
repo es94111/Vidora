@@ -413,6 +413,22 @@ class LibraryRouteTests(ApiTestCase):
         self.assertIn("開始轉錄。", body)
         self.assertIn("kind: pipeline", body)
 
+    def test_a_downloaded_log_includes_the_full_error_detail(self):
+        job = store.create_processing_job(self.first["id"], owner=OWNER)
+        store.add_job_event(job["id"], "翻譯服務未依序回傳所有字幕。", level="error")
+        store.add_job_event(
+            job["id"],
+            "TranslationFormatError: 缺少 id：3\n\nTraceback：\nline one\nline two",
+            level="detail",
+            stage="錯誤詳細資料",
+            max_bytes=store.MAX_JOB_DETAIL_BYTES,
+        )
+        status, body = self.download(f"/api/jobs/{job['id']}/logs?download=1")
+        self.assertEqual(status, 200)
+        self.assertIn("[error]", body)
+        self.assertIn("[detail] 錯誤詳細資料 TranslationFormatError: 缺少 id：3", body)
+        self.assertIn("Traceback：\nline one\nline two", body)
+
     def test_a_foreign_job_log_is_not_downloadable(self):
         job = store.create_processing_job(self.first["id"], owner=OWNER)
         with store.connect() as db:
