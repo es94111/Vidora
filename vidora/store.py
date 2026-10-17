@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import corrections, languages, migrations, subtitles
+from . import captions, corrections, languages, migrations, subtitles
 
 
 DATA_DIR = Path(os.environ.get("VIDORA_DATA_DIR", "./data")).resolve()
@@ -24,6 +24,10 @@ DEFAULT_SETTINGS = {
     "position": "bottom",
     "caption_mode": "bilingual",
     "caption_format": "vtt",
+    # G07: the outline/shadow group, shared by playback and the exported files.
+    "border_style": "box",
+    "outline_width": captions.DEFAULT_OUTLINE,
+    "shadow_depth": captions.DEFAULT_SHADOW,
     "glossary": [],
 }
 
@@ -594,6 +598,10 @@ def update_settings(video_id, settings, owner=None):
         merged["caption_mode"] = "bilingual"
     if merged.get("caption_format") not in {"ass", "vtt"}:
         merged["caption_format"] = "vtt"
+    if merged.get("border_style") not in captions.BORDER_STYLES:
+        merged["border_style"] = DEFAULT_SETTINGS["border_style"]
+    for key, limit in (("outline_width", captions.MAX_OUTLINE), ("shadow_depth", captions.MAX_SHADOW)):
+        merged[key] = captions.bounded_int(merged.get(key), DEFAULT_SETTINGS[key], 0, limit)
     for key in ("font_color", "background_color"):
         value = str(merged.get(key, ""))
         if not value.startswith("#") or len(value) not in (4, 7):

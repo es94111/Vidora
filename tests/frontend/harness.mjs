@@ -52,9 +52,20 @@ function makeElement(id) {
       getPropertyValue(name) { return this.values[name] || ""; },
       removeProperty(name) { delete this.values[name]; },
     },
-    classList: {
-      add() {}, remove() {}, toggle() {}, contains() { return false; },
-    },
+    classList: (() => {
+      const names = new Set();
+      return {
+        add(...values) { values.forEach((value) => names.add(value)); },
+        remove(...values) { values.forEach((value) => names.delete(value)); },
+        toggle(value, force) {
+          const on = force === undefined ? !names.has(value) : Boolean(force);
+          if (on) names.add(value); else names.delete(value);
+          return on;
+        },
+        contains(value) { return names.has(value); },
+        values() { return [...names]; },
+      };
+    })(),
     listeners: {},
     setAttribute(name, value) { this[name] = String(value); },
     getAttribute(name) { return this[name] ?? null; },
@@ -72,7 +83,8 @@ function makeElement(id) {
     closest() { return null; },
     querySelector() { return null; },
     querySelectorAll() { return []; },
-    focus() {}, blur() {}, select() {}, click() {}, scrollIntoView() {},
+    focusCount: 0,
+    focus() { this.focusCount += 1; }, blur() {}, select() {}, click() {}, scrollIntoView() {},
     requestSubmit() {},
     showModal() { this.open = true; },
     close() { this.open = false; },
@@ -114,6 +126,11 @@ const documentStub = {
   hidden: false,
   querySelector(selector) {
     if (typeof selector === "string" && selector.startsWith("#")) return byId(selector.slice(1));
+    // Enough attribute support for the "is a dialog open?" check.
+    if (selector === "dialog[open]") {
+      for (const element of elements.values()) if (element.open) return element;
+      return null;
+    }
     // Class selectors are cached so a test can read back what the page wrote.
     if (typeof selector === "string") {
       if (!selectorElements.has(selector)) selectorElements.set(selector, makeElement(selector));
@@ -551,18 +568,52 @@ evaluate("state.video = " + JSON.stringify({
   settings: { ...DEFAULT_SETTINGS, caption_format: "ass", caption_mode: "bilingual" },
   segments: first.segments,
 }));
+context.openCaptionOutput("export");
+assert.equal(byId("captionOutputDialog").open, true, "choosing an output opens the dialog");
+assert.equal(
+  byId("captionOutputFormat").children.length, 3,
+  "an MKV can carry every caption format the exporter supports",
+);
+assert.equal(byId("captionOutputFormat").value, "ass", "the requested presentation is preselected");
+assert.equal(byId("captionOutputLanguage").value, "bilingual", "the caption mode seeds the language");
 requests.length = 0;
-await context.startCaptionExport();
+await context.submitCaptionOutput();
 const exportCall = requests.find((url) => url.includes("kind=export"));
 assert.ok(exportCall, `queueing an export must call the API: ${JSON.stringify(requests)}`);
 assert.ok(exportCall.includes("subtitle_format=ass"), "an MKV may carry ASS output");
-assert.ok(exportCall.includes("language=bilingual"), "the caption mode decides the language");
+assert.ok(exportCall.includes("language=bilingual"), "the chosen language is used");
+assert.equal(byId("captionOutputDialog").open, false, "the dialog closes once the job is queued");
 
-evaluate("state.video = { ...state.video, filename: 'v.mp4' }");
+// An MP4 cannot hold anything but SRT, and the dialog says so before queueing.
+evaluate("state.video = { ...state.video, filename: 'v.mp4', settings: { ...state.video.settings, caption_format: 'ass' } }");
+context.openCaptionOutput("export");
+assert.equal(byId("captionOutputFormat").children.length, 1, "only SRT is offered for an MP4");
+assert.ok(byId("captionOutputFormat").disabled === false, "the remaining choice is still selectable");
+assert.ok(byId("captionOutputNote").textContent.includes("不支援寫入字幕") === false,
+  "a supported container must not be reported as unsupported");
+assert.ok(byId("captionOutputNote").textContent.includes("只能輸出 SRT"),
+  `the ASS downgrade is stated before the job starts: ${byId("captionOutputNote").textContent}`);
 requests.length = 0;
-await context.startCaptionExport();
+await context.submitCaptionOutput();
 const mp4Call = requests.find((url) => url.includes("kind=export"));
 assert.ok(mp4Call.includes("subtitle_format=srt"), "an MP4 output falls back to SRT");
+
+// A container that cannot carry captions at all is refused up front.
+evaluate("state.video = { ...state.video, filename: 'v.webm' }");
+context.openCaptionOutput("embed");
+assert.equal(byId("captionOutputFormat").children.length, 0, "no format is offered for an unsupported container");
+assert.equal(byId("captionOutputSubmit").disabled, true, "an impossible output cannot be submitted");
+assert.ok(byId("captionOutputNote").textContent.includes("不支援寫入字幕"),
+  "the unsupported container is named");
+byId("captionOutputDialog").close();
+
+// A caption mode of "none" must not silently decide the output language.
+evaluate("state.video = { ...state.video, filename: 'v.mkv', settings: { ...state.video.settings, caption_mode: 'none' } }");
+context.openCaptionOutput("embed");
+assert.equal(byId("captionOutputLanguage").value, "original", "the language is still chosen explicitly");
+assert.ok(byId("captionOutputNote").textContent.includes("只影響輸出檔"),
+  "the dialog explains that the display setting is separate");
+byId("captionOutputDialog").close();
 
 // A finished export job must offer its artifact for download.
 evaluate("state.jobs = [{ id: 'export-job', video_id: '11111111-1111-4111-8111-111111111111'," +
@@ -926,6 +977,23 @@ evaluate("state.chatToken = 5");
 byId("questionInput").value = "打到一半的草稿";
 byId("transcriptSearch").value = "舊";
 byId("chatMessages").children = [{ placeholder: true }];
+// A dialog owns the keyboard: nothing behind it may play, seek or switch videos.
+for (const element of elements.values()) if (element.open) element.open = false;
+context.openDialogById("#videoUrlDialog");
+const stuckAt = evaluate("state.video.id");
+fireKey("n");
+fireKey(" ");
+assert.equal(evaluate("state.video.id"), stuckAt, "a dialog must block video switching");
+assert.equal(byId("videoPlayer").paused, true, "a dialog must block playback keys");
+context.closeDialogById("#videoUrlDialog");
+assert.equal(documentStub.querySelector("dialog[open]"), null, "closing empties the open-dialog state");
+
+// Closing returns focus to the control that opened the dialog.
+const opener = byId("shortcutsDialogOpenProbe");
+context.openDialogById("#shortcutsDialog", opener);
+context.closeDialogById("#shortcutsDialog");
+assert.ok(opener.focusCount >= 1, "focus must come back to the opener");
+
 requests.length = 0;
 fireKey("r");
 await flush(3);
@@ -948,12 +1016,17 @@ evaluate(`state.video = ${JSON.stringify({
   settings: { ...DEFAULT_SETTINGS, caption_format: "ass", caption_mode: "translated" },
   segments: [{ id: 1, start_ms: 0, end_ms: 500, source_text: "hello", translated_text: "你好" }],
 })}`);
+context.openCaptionOutput("embed");
+assert.equal(
+  byId("captionOutputSubtitle").textContent.includes("原影片不會被修改"), true,
+  "the copy dialog explains what it produces",
+);
 requests.length = 0;
-await context.startEmbedCaptionsJob();
+await context.submitCaptionOutput();
 const embedCall = requests.find((url) => url.includes("kind=embed"));
 assert.ok(embedCall, `a caption copy must queue a job: ${JSON.stringify(requests)}`);
 assert.ok(embedCall.includes("subtitle_format=srt"), "an MP4 copy falls back to SRT");
-assert.ok(embedCall.includes("language=translated"), "the caption mode decides the language");
+assert.ok(embedCall.includes("language=translated"), "the caption mode seeds the language");
 
 requests.length = 0;
 evaluate("state.jobs = [{ id: 'embed-job', video_id: '11111111-1111-4111-8111-111111111111'," +
@@ -1126,6 +1199,56 @@ await context.openVideo(VIDEOS[1].id);
 assert.equal(evaluate("state.askSnapshot"), null, "switching videos clears the old snapshot");
 assert.equal(byId("askFrameAttachment").hidden, true, "the old preview must not linger");
 sandbox.fetch = captureFetch;
+
+// --- the playback format is not the download format (G06) -------------------
+evaluate(`state.video = ${JSON.stringify({
+  ...VIDEOS[0], has_media: true, settings: { ...DEFAULT_SETTINGS },
+  segments: [{ id: 1, start_ms: 0, end_ms: 90000, source_text: "hello", translated_text: "你好" }],
+})}`);
+const formatPlayer = byId("videoPlayer");
+formatPlayer.hidden = false;
+formatPlayer.currentTime = 12;
+formatPlayer.paused = false;
+formatPlayer.muted = false;
+formatPlayer.playbackRate = 1.25;
+context.applySettings();
+requests.length = 0;
+byId("captionFormatButton").dispatch("click");
+await flush(3);
+assert.equal(byId("captionFormatButton").textContent, "ASS", "the button switches the presentation");
+assert.equal(formatPlayer.currentTime, 12, "switching must not move the playhead");
+assert.equal(formatPlayer.paused, false, "switching must not pause playback");
+assert.equal(formatPlayer.muted, false, "switching must not change the volume");
+assert.equal(formatPlayer.playbackRate, 1.25, "switching must not change the speed");
+assert.ok(
+  !requests.some((url) => url.includes("/captions")),
+  `switching the presentation must not download anything: ${JSON.stringify(requests)}`,
+);
+assert.equal(
+  evaluate("state.video.settings.caption_format"), "ass", "the presentation choice is remembered",
+);
+const overlay = byId("captionOverlay");
+assert.ok(byId("captionFormatNote").textContent.includes("近似"), "the ASS presentation is described honestly");
+byId("captionFormatButton").dispatch("click");
+await flush(3);
+assert.equal(byId("captionFormatButton").textContent, "VTT", "the button switches back");
+assert.ok(byId("captionFormatNote").textContent.includes("WebVTT"), "the VTT presentation is described too");
+
+// The outline/shadow group is one source for playback and the exported file (G07).
+evaluate("state.video.settings = { ...state.video.settings, border_style: 'outline', outline_width: 3, shadow_depth: 2 }");
+context.applySettings();
+assert.equal(overlay.classList.contains("caption-outline"), true, "outline mode marks the overlay");
+assert.equal(overlay.classList.contains("position-middle"), false, "the position class is managed too");
+assert.equal(byId("outlineWidthInput").value, 3, "the outline width comes back to the form");
+assert.equal(byId("shadowDepthInput").value, 2, "the shadow depth comes back to the form");
+assert.ok(byId("captionSource").style.textShadow.includes("3px"), "the outline reaches the overlay");
+byId("outlineWidthInput").value = "5";
+byId("shadowDepthInput").value = "1";
+byId("borderStyleInput").value = "box";
+const payload = evaluate("JSON.stringify(settingsFromForm())");
+assert.ok(payload.includes('"outline_width":5'), `the outline width must be saved: ${payload}`);
+assert.ok(payload.includes('"shadow_depth":1'), `the shadow depth must be saved: ${payload}`);
+assert.ok(payload.includes('"border_style":"box"'), `the border style must be saved: ${payload}`);
 
 assert.ok(!source.includes("innerHTML"), "transcript and model text must never become markup");
 

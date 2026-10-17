@@ -101,7 +101,7 @@
               <button type="button" class="caption-mode-button" data-caption-mode="bilingual" aria-pressed="true">雙語</button>
               <select id="captionModeSelect" class="sr-only" aria-label="字幕模式"><option value="none">無字幕</option><option value="translated">中文</option><option value="bilingual">雙語</option></select>
             </div>
-            <button class="icon-button format-button" id="captionFormatButton" type="button" title="切換字幕格式">VTT</button>
+            <button class="icon-button format-button" id="captionFormatButton" type="button" title="切換畫面字幕呈現（不影響下載格式）">VTT</button>
             <button class="icon-button toolbar-text-button" id="readingButton" type="button" title="閱讀摘要與逐字稿">閱讀</button>
             <button class="icon-button toolbar-text-button" id="askAiToggleButton" type="button" aria-expanded="false" title="開啟 Ask AI">Ask AI</button>
             <div class="actions-menu-wrap">
@@ -170,7 +170,7 @@
                     <button class="icon-button toolbar-text-button" id="subtitleRevisionButton" type="button" title="檢視字幕版本">版本</button>
                     <button class="icon-button" id="exportButton" type="button" title="匯出字幕" aria-label="匯出字幕">↓</button>
                     <div class="export-menu" id="exportMenu" hidden>
-                      <a href="#" data-format="vtt">雙語 WebVTT</a><a href="#" data-format="srt">雙語 SRT</a><a href="#" data-format="json">字幕 JSON</a>
+                      <a href="#" data-format="vtt">雙語 WebVTT</a><a href="#" data-format="srt">雙語 SRT</a><a href="#" data-format="ass">雙語 ASS</a><a href="#" data-format="json">字幕 JSON</a>
                     </div>
                   </div>
                 </div>
@@ -248,6 +248,10 @@
                   <div class="color-row"><label>文字顏色<input type="color" id="fontColorInput" value="#ffffff"></label><label>背景顏色<input type="color" id="backgroundColorInput" value="#111827"></label></div>
                   <label class="setting-label">背景透明度 <span id="opacityLabel">78%</span><input type="range" id="opacityInput" min="0" max="100" value="78"></label>
                   <label class="setting-label">字幕位置<select id="positionInput"><option value="bottom">底部</option><option value="middle">中央</option><option value="top">頂部</option></select></label>
+                  <label class="setting-label">字幕外觀<select id="borderStyleInput"><option value="box">背景方框</option><option value="outline">文字描邊</option></select></label>
+                  <label class="setting-label">描邊寬度 <span id="outlineLabel">1</span><input type="range" id="outlineWidthInput" min="0" max="6" step="1" value="1"></label>
+                  <label class="setting-label">陰影深度 <span id="shadowLabel">0</span><input type="range" id="shadowDepthInput" min="0" max="6" step="1" value="0"></label>
+                  <p class="settings-note" id="captionFormatNote"></p>
                 </div>
               </section>
             </aside>
@@ -346,6 +350,24 @@
       <div class="folder-dialog-actions">
         <button class="outline-button" type="button" id="previewBatchEditButton">預覽</button>
         <button class="primary-button" type="submit" id="applyBatchEditButton">套用並建立新版本</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="batch-dialog" id="captionOutputDialog" aria-labelledby="captionOutputTitle">
+    <div class="reading-dialog-header">
+      <div><h2 id="captionOutputTitle">輸出字幕影片</h2><p id="captionOutputSubtitle"></p></div>
+      <button class="icon-button" id="closeCaptionOutputButton" type="button" aria-label="關閉字幕輸出設定">×</button>
+    </div>
+    <form class="batch-form" id="captionOutputForm">
+      <div class="batch-grid">
+        <label for="captionOutputLanguage">輸出語言<select id="captionOutputLanguage"><option value="original">原文</option><option value="translated">中文</option><option value="bilingual">雙語</option></select></label>
+        <label for="captionOutputFormat">輸出格式<select id="captionOutputFormat"></select></label>
+      </div>
+      <p class="batch-status" id="captionOutputNote"></p>
+      <div class="folder-dialog-actions">
+        <button class="outline-button" type="button" id="cancelCaptionOutputButton">取消</button>
+        <button class="primary-button" type="submit" id="captionOutputSubmit">開始輸出</button>
       </div>
     </form>
   </dialog>

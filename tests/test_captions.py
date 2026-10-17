@@ -1,6 +1,8 @@
 import unittest
 
-from vidora import captions
+from vidora import captions, store
+
+from .helpers import StoreTestCase
 
 SEGMENTS = [
     {"start_ms": 0, "end_ms": 1500, "source_text": "hello {world}", "translated_text": "你好"},
@@ -63,6 +65,35 @@ class AssStyleTests(unittest.TestCase):
         self.assertEqual(captions.ass_style({"position": "middle"})["Alignment"], 5)
         self.assertEqual(captions.ass_style({"position": "top"})["Alignment"], 8)
         self.assertEqual(captions.ass_style({"position": "everywhere"})["Alignment"], 2)
+
+    def test_the_outline_and_shadow_group_comes_from_the_player(self):
+        """G07: the outline/shadow group is shared by playback and the export."""
+        style = captions.ass_style({"border_style": "outline", "outline_width": 3, "shadow_depth": 2})
+        self.assertEqual(style["BorderStyle"], 1, "outline mode is BorderStyle 1")
+        self.assertEqual(style["Outline"], 3)
+        self.assertEqual(style["Shadow"], 2)
+        box = captions.ass_style({"border_style": "box", "outline_width": 2, "shadow_depth": 1})
+        self.assertEqual(box["BorderStyle"], 3, "a background box is BorderStyle 3")
+        self.assertEqual(box["Outline"], 2)
+        self.assertEqual(box["Shadow"], 1)
+
+    def test_the_defaults_keep_the_previous_background_box(self):
+        style = captions.ass_style({})
+        self.assertEqual(style["BorderStyle"], 3)
+        self.assertEqual(style["Outline"], captions.DEFAULT_OUTLINE)
+        self.assertEqual(style["Shadow"], captions.DEFAULT_SHADOW)
+
+    def test_out_of_range_values_are_bounded_on_both_sides(self):
+        style = captions.ass_style({"outline_width": 99, "shadow_depth": -4})
+        self.assertEqual(style["Outline"], captions.MAX_OUTLINE)
+        self.assertEqual(style["Shadow"], 0)
+        broken = captions.ass_style({"outline_width": "wide", "shadow_depth": None})
+        self.assertEqual(broken["Outline"], captions.DEFAULT_OUTLINE)
+        self.assertEqual(broken["Shadow"], captions.DEFAULT_SHADOW)
+
+    def test_an_unknown_border_style_falls_back_to_the_box(self):
+        self.assertEqual(captions.ass_style({"border_style": "glow"})["BorderStyle"], 3)
+        self.assertEqual(captions.border_style_value("OUTLINE"), 1)
 
     def test_the_style_line_is_written_into_the_file(self):
         text = captions.export_ass(SEGMENTS, "bilingual", SETTINGS)
@@ -133,3 +164,46 @@ class PlainCaptionTests(unittest.TestCase):
         plain = captions.export_captions(SEGMENTS, "vtt", "bilingual")
         styled = captions.export_captions(SEGMENTS, "vtt", "bilingual", style=SETTINGS)
         self.assertEqual(plain, styled)
+
+
+class CaptionSettingsTests(StoreTestCase):
+    """G07: 播放與匯出共用的描邊／陰影設定會被驗證並保存。"""
+
+    def setUp(self):
+        super().setUp()
+        self.video = store.create_video("影片")
+
+    def test_a_new_video_starts_from_the_shared_defaults(self):
+        settings = store.get_video(self.video["id"])["settings"]
+        self.assertEqual(settings["border_style"], "box")
+        self.assertEqual(settings["outline_width"], captions.DEFAULT_OUTLINE)
+        self.assertEqual(settings["shadow_depth"], captions.DEFAULT_SHADOW)
+
+    def test_the_outline_group_round_trips(self):
+        saved = store.update_settings(
+            self.video["id"], {"border_style": "outline", "outline_width": 4, "shadow_depth": 3},
+        )
+        self.assertEqual(saved["settings"]["border_style"], "outline")
+        self.assertEqual(saved["settings"]["outline_width"], 4)
+        self.assertEqual(saved["settings"]["shadow_depth"], 3)
+
+    def test_values_outside_the_range_are_clamped(self):
+        saved = store.update_settings(self.video["id"], {"outline_width": 99, "shadow_depth": -2})
+        self.assertEqual(saved["settings"]["outline_width"], captions.MAX_OUTLINE)
+        self.assertEqual(saved["settings"]["shadow_depth"], 0)
+        saved = store.update_settings(self.video["id"], {"outline_width": "wide", "shadow_depth": None})
+        self.assertEqual(saved["settings"]["outline_width"], captions.DEFAULT_OUTLINE)
+        self.assertEqual(saved["settings"]["shadow_depth"], captions.DEFAULT_SHADOW)
+
+    def test_an_unknown_border_style_falls_back(self):
+        saved = store.update_settings(self.video["id"], {"border_style": "neon"})
+        self.assertEqual(saved["settings"]["border_style"], "box")
+
+    def test_the_saved_style_reaches_the_export(self):
+        store.update_settings(self.video["id"], {
+            "border_style": "outline", "outline_width": 2, "shadow_depth": 1,
+        })
+        style = captions.ass_style(store.get_video(self.video["id"])["settings"])
+        self.assertEqual(style["BorderStyle"], 1)
+        self.assertEqual(style["Outline"], 2)
+        self.assertEqual(style["Shadow"], 1)

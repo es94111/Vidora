@@ -13,6 +13,7 @@ const state = {
   chatHistory: [], chatToken: 0, activeGenerationId: null, askSnapshot: null,
   promptHistory: [], promptIndex: -1, promptDraft: "",
   readingDocuments: [], activeReadingKind: "", activeReadingBody: "", editingSegmentId: null, uploadTargetId: null,
+  captionOutputMode: "embed",
 };
 
 const AI_KEY_HINT = "請先設定 AI 服務金鑰（VIDORA_CHAT_API_KEY 或 OPENAI_API_KEY）";
@@ -44,6 +45,35 @@ function uploadRequest(path, file, onProgress) {
     xhr.addEventListener("abort", () => reject(new Error("上傳已取消。")));
     xhr.send(file);
   });
+}
+
+/** Open a dialog and remember what to focus when it closes (G13). */
+const DIALOG_OPENERS = new Map();
+
+function openDialog(dialog, opener) {
+  if (!dialog) return;
+  DIALOG_OPENERS.set(dialog, opener || (typeof document.activeElement !== "undefined" ? document.activeElement : null));
+  if (!dialog.open) dialog.showModal();
+}
+
+function closeDialog(dialog) {
+  if (!dialog) return;
+  const opener = DIALOG_OPENERS.get(dialog);
+  DIALOG_OPENERS.delete(dialog);
+  if (dialog.open) dialog.close();
+  if (opener && typeof opener.focus === "function") opener.focus();
+}
+
+function openDialogById(id, opener) {
+  return openDialog($(id), opener);
+}
+
+function closeDialogById(id) {
+  return closeDialog($(id));
+}
+
+function anyDialogOpen() {
+  return typeof document.querySelector === "function" && document.querySelector("dialog[open]") !== null;
 }
 
 function notify(message) {
@@ -919,30 +949,83 @@ function seekTo(milliseconds) {
   player.play().catch(() => {});
 }
 
+/** The size, colour and outline both playback and the exported files start from.
+ *
+ * Keeping one source means a change of style is not silently different between
+ * what the viewer sees and what the ASS/VTT export contains (G06、G07).
+ */
+function captionStyle(settings = state.video?.settings || {}) {
+  const fontSize = Number(settings.font_size || 22);
+  const opacity = Number(settings.background_opacity ?? 78);
+  return {
+    fontSize,
+    fontColor: settings.font_color || "#ffffff",
+    background: hexToRgba(settings.background_color || "#111827", opacity / 100),
+    position: settings.position || "bottom",
+    borderStyle: settings.border_style === "outline" ? "outline" : "box",
+    outline: Math.max(0, Math.min(6, Number(settings.outline_width ?? 1))),
+    shadow: Math.max(0, Math.min(6, Number(settings.shadow_depth ?? 0))),
+    format: settings.caption_format === "ass" ? "ass" : "vtt",
+  };
+}
+
+/** How the browser can present the chosen format, told honestly (G06). */
+function captionPresentation() {
+  const style = captionStyle();
+  if (style.format === "ass") {
+    return {
+      format: "ass",
+      approximate: true,
+      note: "畫面以近似 ASS 外框呈現；下載的 ASS 檔保留完整樣式（字型、邊距、縮放仍由播放器決定）。",
+    };
+  }
+  return { format: "vtt", approximate: false, note: "畫面以 WebVTT 樣式呈現。" };
+}
+
 function applySettings() {
   const settings = state.video?.settings || {};
-  const fontSize = Number(settings.font_size || 22);
+  const style = captionStyle(settings);
+  const presentation = captionPresentation();
+  const fontSize = style.fontSize;
   const opacity = Number(settings.background_opacity ?? 78);
   $("#fontSizeInput").value = fontSize;
   $("#fontSizeLabel").textContent = `${fontSize} px`;
-  $("#fontColorInput").value = settings.font_color || "#ffffff";
+  $("#fontColorInput").value = style.fontColor;
   $("#backgroundColorInput").value = settings.background_color || "#111827";
   $("#opacityInput").value = opacity;
   $("#opacityLabel").textContent = `${opacity}%`;
-  $("#positionInput").value = settings.position || "bottom";
+  $("#positionInput").value = style.position;
+  $("#borderStyleInput").value = style.borderStyle;
+  $("#outlineWidthInput").value = style.outline;
+  $("#outlineLabel").textContent = String(style.outline);
+  $("#shadowDepthInput").value = style.shadow;
+  $("#shadowLabel").textContent = String(style.shadow);
   $("#captionModeSelect").value = settings.caption_mode || "bilingual";
-  $("#captionFormatButton").textContent = (settings.caption_format || "vtt").toUpperCase();
+  $("#captionFormatButton").textContent = style.format.toUpperCase();
   syncCaptionModeButtons();
   const overlay = $("#captionOverlay");
   overlay.classList.remove("position-top", "position-middle");
-  if (settings.position === "top") overlay.classList.add("position-top");
-  if (settings.position === "middle") overlay.classList.add("position-middle");
+  if (style.position === "top") overlay.classList.add("position-top");
+  if (style.position === "middle") overlay.classList.add("position-middle");
+  // The chosen outline/box look is a CSS class, with the numbers inline so the
+  // outline width and shadow depth the user picked are used exactly (G07).
+  overlay.classList.toggle("caption-outline", style.borderStyle === "outline");
   ["#captionSource", "#captionTranslation"].forEach((selector) => {
     const line = $(selector);
-    line.style.fontSize = `${fontSize}px`;
-    line.style.color = settings.font_color || "#ffffff";
-    line.style.backgroundColor = hexToRgba(settings.background_color || "#111827", opacity / 100);
+    line.style.fontSize = `${style.fontSize}px`;
+    line.style.color = style.fontColor;
+    line.style.backgroundColor = style.borderStyle === "outline" ? "transparent" : style.background;
+    // The same outline and shadow the ASS export writes into its style line.
+    line.style.textShadow = style.outline || style.shadow
+      ? `${style.outline}px ${style.shadow}px ${Math.max(1, style.outline)}px #000`
+      : "none";
+    line.style.padding = style.borderStyle === "outline" ? "0" : "";
   });
+  const formatNote = $("#captionFormatNote");
+  if (formatNote) {
+    formatNote.textContent = presentation.note;
+    formatNote.hidden = false;
+  }
   renderCurrentCaption();
 }
 
@@ -974,6 +1057,8 @@ function renderCurrentCaption() {
 }
 
 function settingsFromForm() {
+  // The outline/shadow group is stored with the rest, so playback and export
+  // always read the same values (G07).
   return {
     font_size: Number($("#fontSizeInput").value),
     font_color: $("#fontColorInput").value,
@@ -982,6 +1067,9 @@ function settingsFromForm() {
     position: $("#positionInput").value,
     caption_mode: $("#captionModeSelect").value,
     caption_format: state.video?.settings?.caption_format || "vtt",
+    border_style: $("#borderStyleInput").value,
+    outline_width: Number($("#outlineWidthInput").value),
+    shadow_depth: Number($("#shadowDepthInput").value),
   };
 }
 
@@ -1428,7 +1516,7 @@ async function openReading() {
   $("#readingTitle").textContent = `${state.video.title}｜摘要與逐字稿`;
   $("#readingSubtitle").textContent = "九種閱讀內容，可複製或下載成套資料。";
   $("#readingContent").textContent = "載入中…";
-  if (!$("#readingDialog").open) $("#readingDialog").showModal();
+  openDialogById("#readingDialog", $("#readingButton"));
   try {
     const result = await request(`/api/videos/${videoId}/reading`);
     state.readingDocuments = result.documents || [];
@@ -1715,7 +1803,7 @@ function openBatchEdit() {
   if (!state.video) return notify("請先開啟影片");
   $("#batchPreviewList").replaceChildren();
   batchStatus(`目前字幕修訂 r${state.video.current_subtitle_revision ?? 0}；套用後會保留舊版本。`);
-  $("#batchEditDialog").showModal();
+  openDialogById("#batchEditDialog", $("#batchEditButton"));
   $("#batchFind").focus();
 }
 
@@ -1812,7 +1900,7 @@ async function openRevisions() {
   if (!state.video) return notify("請先開啟影片");
   $("#revisionList").replaceChildren();
   $("#revisionCurrent").textContent = `目前修訂 r${state.video.current_subtitle_revision ?? 0}`;
-  $("#revisionDialog").showModal();
+  openDialogById("#revisionDialog", $("#subtitleRevisionButton"));
   try {
     const payload = await request(`/api/videos/${state.video.id}/subtitle-revisions`);
     state.subtitleRevisions = payload.revisions || [];
@@ -1864,7 +1952,7 @@ async function viewRevision(revision) {
     const payload = await request(`/api/videos/${state.video.id}/subtitle-revisions/${revision.id}`);
     const version = payload.revision;
     if (!version) return notify("找不到這個字幕版本");
-    $("#revisionDialog").close();
+    closeDialogById("#revisionDialog");
     openBatchEdit();
     renderBatchPreview(
       { segments: version.segments, summary: "" },
@@ -2078,7 +2166,7 @@ function lexiconEntries() {
 }
 
 async function openLexicon() {
-  $("#lexiconDialog").showModal();
+  openDialogById("#lexiconDialog", $("#openLexiconButton"));
   $("#lexiconStatus").textContent = "載入中…";
   try {
     state.lexicon = await request("/api/lexicon");
@@ -2175,7 +2263,7 @@ function sortCorrectionRules() {
 }
 
 async function openCorrectionLexicon() {
-  $("#correctionLexiconDialog").showModal();
+  openDialogById("#correctionLexiconDialog", $("#openCorrectionLexiconButton"));
   $("#discardCorrectionDraftButton").hidden = true;
   $("#correctionLexiconStatus").textContent = "載入中…";
   try {
@@ -2300,7 +2388,7 @@ function closeCorrectionLexicon() {
   if (state.correctionLexicon.dirty
     && !window.confirm("轉錄校正詞庫有未儲存的變更，要放棄嗎？")) return;
   state.correctionLexicon.dirty = false;
-  $("#correctionLexiconDialog").close();
+  closeDialogById("#correctionLexiconDialog");
 }
 
 const JOB_KIND_LABELS = {
@@ -2329,7 +2417,7 @@ function jobStatusLabel(status) {
 }
 
 async function openJobCenter() {
-  $("#jobCenterDialog").showModal();
+  openDialogById("#jobCenterDialog", $("#openJobCenterButton"));
   await refreshJobs();
   clearInterval(state.jobCenterTimer);
   state.jobCenterTimer = setInterval(refreshJobs, 3000);
@@ -2338,7 +2426,7 @@ async function openJobCenter() {
 function closeJobCenter() {
   clearInterval(state.jobCenterTimer);
   state.jobCenterTimer = null;
-  $("#jobCenterDialog").close();
+  closeDialogById("#jobCenterDialog");
 }
 
 async function refreshJobs() {
@@ -2532,46 +2620,114 @@ async function refreshProcessingStatus() {
   finally { state.jobPolling = false; }
 }
 
-async function startCaptionExport() {
+/** Which caption formats the current container can actually hold (G12). */
+const CAPTION_FORMAT_LABELS = { srt: "SRT", vtt: "WebVTT", ass: "ASS" };
+const CAPTION_LANGUAGE_LABELS = { original: "原文", translated: "中文", bilingual: "雙語" };
+const CAPTION_CONTAINER_FORMATS = {
+  ".mp4": ["srt"], ".m4v": ["srt"], ".mov": ["srt"], ".mkv": ["srt", "vtt", "ass"],
+};
+const CAPTION_OUTPUT_MODES = {
+  embed: {
+    title: "建立內嵌字幕副本",
+    subtitle: "輸出成一部新的字幕影片，原影片不會被修改。",
+    submit: "建立副本",
+  },
+  export: {
+    title: "背景輸出字幕影片",
+    subtitle: "把字幕寫進影片副本並在背景處理，成品可在「處理工作」下載。",
+    submit: "開始輸出",
+  },
+};
+
+function captionFormatSupport() {
+  const extension = `.${(state.video?.filename || "").split(".").pop().toLowerCase()}`;
+  return { extension, formats: CAPTION_CONTAINER_FORMATS[extension] || [] };
+}
+
+function captionLanguageDefault() {
+  const mode = state.video?.settings?.caption_mode || "bilingual";
+  if (mode === "translated") return "translated";
+  if (mode === "none") return "original";
+  return "bilingual";
+}
+
+function openCaptionOutput(mode = "embed") {
   if (!state.video?.has_media) return notify("請先上傳影片");
   if (!activeSegments().length) return notify("請先匯入或轉錄字幕");
-  const container = (state.video.filename || "").split(".").pop().toLowerCase();
-  const requested = state.video.settings?.caption_format === "ass" ? "ass" : "srt";
-  const format = container === "mkv" ? requested : "srt";
-  const mode = state.video.settings?.caption_mode || "bilingual";
-  const language = mode === "translated" ? "translated" : mode === "none" ? "original" : "bilingual";
-  const label = { bilingual: "雙語", original: "原文", translated: "中文" }[language];
+  state.captionOutputMode = CAPTION_OUTPUT_MODES[mode] ? mode : "embed";
+  const config = CAPTION_OUTPUT_MODES[state.captionOutputMode];
+  const support = captionFormatSupport();
+  $("#captionOutputTitle").textContent = config.title;
+  $("#captionOutputSubtitle").textContent = config.subtitle;
+  $("#captionOutputSubmit").textContent = config.submit;
+  $("#captionOutputLanguage").value = captionLanguageDefault();
+  const formatSelect = $("#captionOutputFormat");
+  formatSelect.replaceChildren();
+  support.formats.forEach((value) => {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = CAPTION_FORMAT_LABELS[value] || value;
+    formatSelect.append(option);
+  });
+  const preferred = state.video.settings?.caption_format === "ass" ? "ass" : "srt";
+  // Always land on a format the container can actually hold.
+  formatSelect.value = support.formats.includes(preferred) ? preferred : (support.formats[0] || "");
+  formatSelect.disabled = !support.formats.length;
+  $("#captionOutputSubmit").disabled = !support.formats.length;
+  renderCaptionOutputNote();
+  openDialogById("#captionOutputDialog", state.captionOutputMode === "export" ? $("#exportCaptionsJobButton") : $("#embedCaptionsButton"));
+}
+
+function renderCaptionOutputNote() {
+  const support = captionFormatSupport();
+  const parts = [];
+  if (!support.formats.length) {
+    parts.push(`目前容器（${support.extension || "未知"}）不支援寫入字幕，支援 MP4、M4V、MOV 與 MKV。`);
+  } else {
+    parts.push("支援容器：MKV 可選 SRT、WebVTT、ASS；MP4、M4V 與 MOV 只支援 SRT。");
+    const chosen = $("#captionOutputFormat").value;
+    if (chosen && !support.formats.includes(chosen)) {
+      parts.push(`${CAPTION_FORMAT_LABELS[chosen] || chosen} 不適用於這個容器，會改用 ${CAPTION_FORMAT_LABELS[support.formats[0]]}。`);
+    } else if (support.formats.length === 1) {
+      parts.push("這個容器只能輸出 SRT，ASS 樣式不會保留。");
+    }
+  }
+  if (state.video?.settings?.caption_mode === "none") {
+    parts.push("畫面字幕目前設為「無」，這裡的語言選擇只影響輸出檔。");
+  }
+  parts.push(state.captionOutputMode === "export"
+    ? "影片本身不會被修改。"
+    : "原影片會保留，副本是媒體庫中的另一部影片。");
+  $("#captionOutputNote").textContent = parts.join(" ");
+}
+
+async function queueCaptionOutput(mode, format, language) {
+  const support = captionFormatSupport();
+  if (!support.formats.includes(format)) {
+    notify(`這個影片容器只能輸出 ${support.formats.map((item) => CAPTION_FORMAT_LABELS[item]).join("、") || "不支援寫入字幕"}`);
+    return null;
+  }
+  const label = CAPTION_LANGUAGE_LABELS[language] || language;
   try {
-    const result = await request(
-      `/api/videos/${state.video.id}/jobs?kind=export&subtitle_format=${format}&language=${language}`,
-      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) },
+    const job = await startVideoJob(
+      mode === "export" ? "export" : "embed", {},
+      `&subtitle_format=${format}&language=${language}`,
     );
-    notify(`已排入背景輸出（${label}${format.toUpperCase()}）；可在「處理工作」下載成品`);
-    await refreshProcessingStatus();
-    state.currentJob = result.job;
-    renderProcessingStatus(result.job);
+    notify(mode === "export"
+      ? `已排入背景輸出（${label}${CAPTION_FORMAT_LABELS[format]}）；可在「處理工作」下載成品`
+      : `已在背景建立${label}字幕副本；完成後可在「處理工作」開啟`);
+    return job;
   } catch (error) {
     notify(error.message);
+    return null;
   }
 }
 
-/** Queue the caption video copy (OUT-04) as a background job instead of a
- *  long synchronous request, so the copy survives closing the page. */
-async function startEmbedCaptionsJob() {
-  if (!state.video?.has_media) return notify("請先上傳影片");
-  if (!activeSegments().length) return notify("請先匯入或轉錄字幕");
-  const mode = state.video.settings?.caption_mode || "bilingual";
-  const language = mode === "translated" ? "translated" : mode === "none" ? "original" : "bilingual";
-  const requested = state.video.settings?.caption_format === "ass" ? "ass" : "srt";
-  const container = (state.video.filename || "").split(".").pop().toLowerCase();
-  const format = container === "mkv" ? requested : "srt";
-  const label = { bilingual: "雙語", original: "原文", translated: "中文" }[language];
-  const downgrade = format === requested ? "" : `（${container.toUpperCase()} 只能放 SRT，ASS 樣式不會保留）`;
-  if (!window.confirm(`用背景工作建立一部含${label}${format.toUpperCase()}字幕的影片副本？原影片會保留。${downgrade}`)) return;
-  try {
-    await startVideoJob("embed", {}, `&subtitle_format=${format}&language=${language}`);
-    notify(`已在背景建立${label}字幕副本；完成後可在「處理工作」開啟`);
-  } catch (error) { notify(error.message); }
+async function submitCaptionOutput() {
+  const format = $("#captionOutputFormat").value;
+  const language = $("#captionOutputLanguage").value;
+  await queueCaptionOutput(state.captionOutputMode || "embed", format, language);
+  closeDialogById("#captionOutputDialog");
 }
 
 async function startVideoProcessing() {
@@ -2784,6 +2940,9 @@ function handleShortcuts(event) {
     event.preventDefault(); toggleAskAiPanel(); return;
   }
   if (typing) return;
+  // A dialog owns the keyboard: it must not also play, seek or switch videos
+  // behind the window the user is working in (G13).
+  if (anyDialogOpen() && event.key !== "Escape") return;
   const player = $("#videoPlayer");
   if (event.code === "Space" && !player.hidden) { event.preventDefault(); player.paused ? player.play().catch(() => {}) : player.pause(); return; }
   if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && !player.hidden) {
@@ -2797,7 +2956,7 @@ function handleShortcuts(event) {
   if (/^[0-9]$/.test(event.key) && !player.hidden && Number.isFinite(player.duration)) {
     player.currentTime = player.duration * Number(event.key) / 10; return;
   }
-  if (event.key === "?" ) { $("#shortcutsDialog").showModal(); return; }
+  if (event.key === "?" ) { openDialogById("#shortcutsDialog", $("#openShortcutsButton")); return; }
   if (key === "p") return changeVideoByOffset(-1);
   if (key === "n") return changeVideoByOffset(1);
   if (key === "c") return cycleCaptionMode();
@@ -2915,10 +3074,13 @@ function wireEvents() {
     button.setAttribute("aria-expanded", String(!expanded));
     $("#settingsBody").hidden = expanded;
   });
-  ["#fontSizeInput", "#fontColorInput", "#backgroundColorInput", "#opacityInput", "#positionInput"].forEach((selector) => {
+  ["#fontSizeInput", "#fontColorInput", "#backgroundColorInput", "#opacityInput", "#positionInput",
+    "#borderStyleInput", "#outlineWidthInput", "#shadowDepthInput"].forEach((selector) => {
     $(selector).addEventListener("input", () => {
       if (selector === "#fontSizeInput") $("#fontSizeLabel").textContent = `${$(selector).value} px`;
       if (selector === "#opacityInput") $("#opacityLabel").textContent = `${$(selector).value}%`;
+      if (selector === "#outlineWidthInput") $("#outlineLabel").textContent = String($(selector).value);
+      if (selector === "#shadowDepthInput") $("#shadowLabel").textContent = String($(selector).value);
       saveSettings();
     });
     $(selector).addEventListener("change", saveSettings);
@@ -2930,11 +3092,14 @@ function wireEvents() {
   }));
   $("#captionFormatButton").addEventListener("click", () => {
     if (!state.video) return;
+    // Presentation only: it must not download a file, touch the playhead, the
+    // paused state or the volume (G06).
     const next = state.video.settings.caption_format === "ass" ? "vtt" : "ass";
     state.video.settings = { ...state.video.settings, caption_format: next };
     $("#captionFormatButton").textContent = next.toUpperCase();
+    applySettings();
     saveSettings();
-    downloadExport(next);
+    notify(captionPresentation().note);
   });
   $("#favoriteButton").addEventListener("click", toggleFavorite);
   $("#askAiToggleButton").addEventListener("click", () => toggleAskAiPanel());
@@ -3018,7 +3183,7 @@ function wireEvents() {
     renderTranscript();
     $("#transcriptList").scrollIntoView({ behavior: "smooth", block: "start" });
   });
-  $("#embedCaptionsButton").addEventListener("click", () => startEmbedCaptionsJob());
+  $("#embedCaptionsButton").addEventListener("click", () => openCaptionOutput("embed"));
   $("#librarySearch").addEventListener("input", (event) => {
     state.search = event.target.value;
     clearTimeout(state.searchTimer);
@@ -3052,8 +3217,8 @@ function wireEvents() {
   });
   $("#batchEditButton").addEventListener("click", () => openBatchEdit());
   $("#subtitleRevisionButton").addEventListener("click", () => openRevisions());
-  $("#closeBatchEditButton").addEventListener("click", () => $("#batchEditDialog").close());
-  $("#closeRevisionButton").addEventListener("click", () => $("#revisionDialog").close());
+  $("#closeBatchEditButton").addEventListener("click", () => closeDialogById("#batchEditDialog"));
+  $("#closeRevisionButton").addEventListener("click", () => closeDialogById("#revisionDialog"));
   $("#previewBatchEditButton").addEventListener("click", () => previewBatchEdit());
   $("#batchEditForm").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -3065,9 +3230,16 @@ function wireEvents() {
       previewBatchEdit();
     }
   });
-  $("#exportCaptionsJobButton").addEventListener("click", () => startCaptionExport());
+  $("#exportCaptionsJobButton").addEventListener("click", () => openCaptionOutput("export"));
+  $("#closeCaptionOutputButton").addEventListener("click", () => closeDialogById("#captionOutputDialog"));
+  $("#cancelCaptionOutputButton").addEventListener("click", () => closeDialogById("#captionOutputDialog"));
+  $("#captionOutputFormat").addEventListener("change", renderCaptionOutputNote);
+  $("#captionOutputForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    submitCaptionOutput();
+  });
   $("#openLexiconButton").addEventListener("click", () => openLexicon());
-  $("#closeLexiconButton").addEventListener("click", () => $("#lexiconDialog").close());
+  $("#closeLexiconButton").addEventListener("click", () => closeDialogById("#lexiconDialog"));
   $("#addLexiconButton").addEventListener("click", addLexiconEntry);
   $("#lexiconTarget").addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
@@ -3108,7 +3280,7 @@ function wireEvents() {
     clearInterval(state.jobCenterTimer);
     state.jobCenterTimer = null;
   });
-  $("#closeFolderDialogButton").addEventListener("click", () => $("#folderDialog").close());
+  $("#closeFolderDialogButton").addEventListener("click", () => closeDialogById("#folderDialog"));
   $("#folderForm").addEventListener("submit", (event) => {
     event.preventDefault();
     const folder = currentFolderDialogFolder();
@@ -3140,12 +3312,12 @@ function wireEvents() {
     const folder = currentFolderDialogFolder();
     if (folder) deleteFolder(folder);
   });
-  $("#openShortcutsButton").addEventListener("click", () => $("#shortcutsDialog").showModal());
+  $("#openShortcutsButton").addEventListener("click", () => openDialogById("#shortcutsDialog", $("#openShortcutsButton")));
   $("#readingButton").addEventListener("click", openReading);
   $("#readingButton").title = "閱讀摘要與逐字稿";
   $("#readingGenerateButton").addEventListener("click", generateReading);
-  $("#closeReadingButton").addEventListener("click", () => $("#readingDialog").close());
-  $("#closeShortcutsButton").addEventListener("click", () => $("#shortcutsDialog").close());
+  $("#closeReadingButton").addEventListener("click", () => closeDialogById("#readingDialog"));
+  $("#closeShortcutsButton").addEventListener("click", () => closeDialogById("#shortcutsDialog"));
   $("#copyReadingButton").addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(state.activeReadingBody || $("#readingContent").textContent);

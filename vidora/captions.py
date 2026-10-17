@@ -138,6 +138,27 @@ def _ass_background(value, opacity):
     return "&H" + f"{alpha:02X}" + base[4:]
 
 
+# The outline/shadow group is bounded on both sides so a stored value can never
+# produce a file the player refuses to draw (G07).
+MAX_OUTLINE = 6
+MAX_SHADOW = 6
+DEFAULT_OUTLINE = 1
+DEFAULT_SHADOW = 0
+BORDER_STYLES = {"outline": 1, "box": 3}
+
+
+def bounded_int(value, default, low, high):
+    try:
+        return max(low, min(high, int(float(value))))
+    except (TypeError, ValueError):
+        return default
+
+
+def border_style_value(value):
+    """``1`` (outline and shadow) or ``3`` (opaque box); ``3`` is the default."""
+    return BORDER_STYLES.get(str(value or "").strip().lower(), 3)
+
+
 def ass_style(settings=None):
     """Map the player's caption settings onto an ASS style line.
 
@@ -156,9 +177,11 @@ def ass_style(settings=None):
         "Fontsize": int(round(font_size * ASS_FONT_SCALE)),
         "PrimaryColour": _ass_color(settings.get("font_color"), "#ffffff"),
         "BackColour": _ass_background(settings.get("background_color"), settings.get("background_opacity", 78)),
-        "BorderStyle": 3,
-        "Outline": 1,
-        "Shadow": 0,
+        # G07: the outline/shadow group is shared with the on-screen presentation,
+        # so a downloaded ASS file matches what the viewer tuned.
+        "BorderStyle": border_style_value(settings.get("border_style")),
+        "Outline": bounded_int(settings.get("outline_width"), 1, 0, MAX_OUTLINE),
+        "Shadow": bounded_int(settings.get("shadow_depth"), 0, 0, MAX_SHADOW),
         "Alignment": ASS_POSITION_ALIGNMENT.get(position, 2),
     }
 

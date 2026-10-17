@@ -19,6 +19,8 @@ ID_SELECTOR = re.compile(r"""[$]\(\s*["']#([A-Za-z0-9_-]+)["']\s*\)""")
 DATA_SELECTOR = re.compile(r"""querySelectorAll\(\s*["']\[([a-z-]+)\]""")
 HTML_ID = re.compile(r"""\bid=["']([A-Za-z0-9_-]+)["']""")
 HTML_DIALOG = re.compile(r"""<dialog[^>]*\bid=["']([A-Za-z0-9_-]+)["']""")
+# Dialogs opened through the shared helper name their id as a string.
+DIALOG_HELPER = re.compile(r"""(?:open|close)DialogById\(\s*["']#([A-Za-z0-9_-]+)["']""")
 PATH_PREFIXES = ("/api/", "/media/", "/auth/", "/static/")
 SERVER_ROUTE = re.compile(r"""re\.fullmatch\(r["'](/[^"']+)["']""")
 SERVER_LITERAL = re.compile(r"""path\s*(?:==|\.startswith\()\s*["'](/[^"']*)["']""")
@@ -30,6 +32,10 @@ def script_ids():
 
 def page_ids():
     return HTML_ID.findall(INDEX.read_text(encoding="utf-8"))
+
+
+def dialog_helper_ids():
+    return set(DIALOG_HELPER.findall(SCRIPT.read_text(encoding="utf-8")))
 
 
 def replace_interpolations(text):
@@ -191,7 +197,8 @@ class PageContractTests(unittest.TestCase):
     def test_every_dialog_in_the_page_is_wired_by_the_script(self):
         dialogs = set(HTML_DIALOG.findall(INDEX.read_text(encoding="utf-8")))
         self.assertIn("showModal", SCRIPT.read_text(encoding="utf-8"))
-        missing = sorted(dialogs - script_ids())
+        referenced = script_ids() | dialog_helper_ids()
+        missing = sorted(dialogs - referenced)
         self.assertEqual(missing, [], f"dialogs that the script never opens or closes: {missing}")
 
     def test_the_page_loads_the_script_and_stylesheet(self):
