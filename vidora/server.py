@@ -520,6 +520,23 @@ class VidoraHandler(BaseHTTPRequestHandler):
         if match:
             video = self._video(match.group(1), with_segments=True)
             return self._json(200, {"video": video}) if video else self._error(404, "找不到這部影片。")
+        match = re.fullmatch(r"/api/videos/([^/]+)/subtitle-revisions", path)
+        if match:
+            video_id = match.group(1)
+            if not self._video(video_id):
+                return self._error(404, "找不到這部影片。")
+            owner = self._owner()
+            return self._json(200, {
+                "current_revision": store.subtitle_revision(video_id, owner=owner),
+                "revisions": store.list_transcript_versions(video_id, owner=owner),
+            })
+        match = re.fullmatch(r"/api/videos/([^/]+)/subtitle-revisions/([^/]+)", path)
+        if match:
+            video_id, version_id = match.groups()
+            if not self._video(video_id):
+                return self._error(404, "找不到這部影片。")
+            version = store.get_transcript_version(video_id, version_id, owner=self._owner())
+            return self._json(200, {"revision": version}) if version else self._error(404, "找不到這個字幕版本。")
         match = re.fullmatch(r"/api/videos/([^/]+)/reading", path)
         if match:
             video = self._video(match.group(1), with_segments=True)
@@ -610,6 +627,9 @@ class VidoraHandler(BaseHTTPRequestHandler):
                     return self._error(404, "找不到這部影片。")
                 _start_processing_job(job, video)
                 return self._json(202, {"job": job})
+            match = re.fullmatch(r"/api/videos/([^/]+)/subtitles/preview", path)
+            if match:
+                return self._subtitle_batch(match.group(1), preview=True)
             match = re.fullmatch(r"/api/videos/([^/]+)/reading", path)
             if match:
                 video = self._video(match.group(1), with_segments=True)
@@ -693,6 +713,9 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 return self._json(200, {"folder": folder}) if folder else self._error(404, "找不到這個資料夾。")
             except (ValueError, TypeError, json.JSONDecodeError) as error:
                 return self._error(400, error)
+        match = re.fullmatch(r"/api/videos/([^/]+)/subtitles", path)
+        if match:
+            return self._subtitle_batch(match.group(1), preview=False)
         match = re.fullmatch(r"/api/videos/([^/]+)/language", path)
         if match:
             video_id = match.group(1)
@@ -869,6 +892,46 @@ class VidoraHandler(BaseHTTPRequestHandler):
         if seconds <= 0:
             raise ValueError("影片片長必須大於零。")
         return round(seconds * 1000)
+
+    def _subtitle_batch(self, video_id, preview):
+        video = self._video(video_id)
+        if not video:
+            return self._error(404, "找不到這部影片。")
+        active_job = store.latest_processing_job(video_id, owner=self._owner())
+        if active_job and active_job["status"] in {"queued", "running"}:
+            return self._error(409, "影片正在背景處理，請等待完成或取消後再修改字幕。")
+        try:
+            body = self._body()
+            operations = body.get("operations")
+            if operations is None and body.get("operation"):
+                operations = [body["operation"]]
+            result = store.update_subtitles(
+                video_id, operations, base_revision=body.get("base_revision"),
+                owner=self._owner(), preview=preview,
+            )
+        except (ValueError, TypeError, json.JSONDecodeError) as error:
+            return self._error(400, error)
+        if result is None:
+            return self._error(404, "找不到這部影片。")
+        if preview:
+            return self._json(200, {"preview": True, **result})
+        if result["conflict"]:
+            return self._json(409, {
+                "error": "字幕已在其他分頁修改，請重新載入後再套用。",
+                "current_revision": result["revision"],
+            })
+        if not result["changes"]:
+            return self._json(200, {
+                "applied": False, "revision": result["revision"],
+                "summary": "沒有需要變更的內容。",
+                "segments": store.list_segments(video_id, owner=self._owner()),
+            })
+        return self._json(200, {
+            "applied": True, "revision": result["revision"],
+            "previous_revision": result["previous_revision"], "summary": result["summary"],
+            "changes": result["changes"],
+            "segments": store.list_segments(video_id, owner=self._owner()),
+        })
 
     def _library_videos(self, query):
         owner = self._owner()

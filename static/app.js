@@ -6,7 +6,7 @@ const state = {
   currentJob: null, jobPolling: false, refreshedJobIds: new Set(),
   jobs: [], jobCenterTimer: null, jobBadgeTimer: null, folderDialogId: null,
   lexicon: { entries: [], revision: 0, limit: 0, max_source_length: 0},
-  languages: [], languageMaxCandidates: 4,
+  languages: [], languageMaxCandidates: 4, subtitleRevisions: [],
   chatHistory: [], chatToken: 0,
   readingDocuments: [], activeReadingKind: "", editingSegmentId: null, uploadTargetId: null,
 };
@@ -1199,6 +1199,184 @@ async function updateVideo(values, successMessage = "已儲存") {
 }
 
 const LEXICON_SOURCE_LIMIT = 120;
+const REVISION_KIND_LABELS = {
+  legacy: "升級前字幕", archived: "被取代的字幕", manual_batch: "批次校正前",
+  replace: "重新匯入前", retranslate: "重新翻譯前", segment_edit: "手動修改前",
+  migration: "遷移時保留",
+};
+
+function batchOperations() {
+  const find = $("#batchFind").value;
+  const operations = [{
+    type: "replace",
+    find,
+    replace: $("#batchReplace").value,
+    field: $("#batchField").value,
+    case_sensitive: $("#batchCaseSensitive").checked,
+    regex: $("#batchRegex").checked,
+  }];
+  const limit = Number($("#batchLimit").value || 0);
+  if (limit > 0) operations[0].limit = limit;
+  return operations;
+}
+
+function batchStatus(message) {
+  $("#batchEditStatus").textContent = message;
+}
+
+function renderBatchPreview(result, title) {
+  const list = $("#batchPreviewList");
+  list.replaceChildren();
+  const heading = document.createElement("p");
+  heading.className = "batch-preview-heading";
+  heading.textContent = title;
+  list.append(heading);
+  (result?.segments || []).slice(0, 20).forEach((segment) => {
+    const row = document.createElement("div");
+    row.className = "batch-preview-row";
+    const time = document.createElement("span");
+    time.className = "batch-preview-time";
+    time.textContent = formatTime(segment.start_ms);
+    const text = document.createElement("span");
+    text.className = "batch-preview-text";
+    text.textContent = [segment.source_text, segment.translated_text].filter(Boolean).join(" / ") || "（空白字幕）";
+    row.append(time, text);
+    list.append(row);
+  });
+  if (!(result?.segments || []).length) {
+    const empty = document.createElement("p");
+    empty.className = "job-center-empty";
+    empty.textContent = "這個版本沒有字幕內容。";
+    list.append(empty);
+  }
+}
+
+function openBatchEdit() {
+  if (!state.video) return notify("請先開啟影片");
+  $("#batchPreviewList").replaceChildren();
+  batchStatus(`目前字幕修訂 r${state.video.current_subtitle_revision ?? 0}；套用後會保留舊版本。`);
+  $("#batchEditDialog").showModal();
+  $("#batchFind").focus();
+}
+
+async function previewBatchEdit() {
+  if (!state.video) return;
+  if (!$("#batchFind").value) return batchStatus("請先輸入要搜尋的文字。");
+  try {
+    const result = await request(`/api/videos/${state.video.id}/subtitles/preview`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        operations: batchOperations(),
+        base_revision: state.video.current_subtitle_revision ?? 0,
+      }),
+    });
+    renderBatchPreview(result, result.summary || "沒有需要變更的內容。");
+    batchStatus(result.conflict
+      ? `字幕已被其他分頁更新（目前 r${result.revision}），套用前請重新載入。`
+      : `預覽完成：${result.summary || "沒有需要變更的內容。"}`);
+  } catch (error) {
+    batchStatus(error.message);
+  }
+}
+
+async function applyBatchEdit() {
+  if (!state.video) return;
+  if (!$("#batchFind").value) return batchStatus("請先輸入要搜尋的文字。");
+  try {
+    const result = await request(`/api/videos/${state.video.id}/subtitles`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        operations: batchOperations(),
+        base_revision: state.video.current_subtitle_revision ?? 0,
+      }),
+    });
+    if (!result.applied) {
+      batchStatus("沒有需要變更的內容。");
+      return;
+    }
+    state.video = {
+      ...state.video,
+      segments: result.segments,
+      segment_count: result.segments.length,
+      current_subtitle_revision: result.revision,
+    };
+    renderTranscript();
+    renderVideoMeta();
+    renderBatchPreview(result, `已套用：${result.summary}`);
+    batchStatus(`已建立修訂 r${result.revision}，舊版本仍保留在「版本」清單。`);
+    notify(`批次校正完成：${result.summary}`);
+  } catch (error) {
+    batchStatus(error.message);
+  }
+}
+
+async function openRevisions() {
+  if (!state.video) return notify("請先開啟影片");
+  $("#revisionList").replaceChildren();
+  $("#revisionCurrent").textContent = `目前修訂 r${state.video.current_subtitle_revision ?? 0}`;
+  $("#revisionDialog").showModal();
+  try {
+    const payload = await request(`/api/videos/${state.video.id}/subtitle-revisions`);
+    state.subtitleRevisions = payload.revisions || [];
+    $("#revisionCurrent").textContent = `目前修訂 r${payload.current_revision ?? 0}，共保留 ${state.subtitleRevisions.length} 個版本`;
+    renderRevisions();
+  } catch (error) {
+    $("#revisionCurrent").textContent = error.message;
+  }
+}
+
+function renderRevisions() {
+  const list = $("#revisionList");
+  list.replaceChildren();
+  if (!state.subtitleRevisions.length) {
+    const empty = document.createElement("p");
+    empty.className = "job-center-empty";
+    empty.textContent = "還沒有保留的字幕版本。";
+    list.append(empty);
+    return;
+  }
+  state.subtitleRevisions.forEach((revision) => {
+    const row = document.createElement("article");
+    row.className = "job-row";
+    row.setAttribute("role", "listitem");
+    const head = document.createElement("div");
+    head.className = "job-row-head";
+    const title = document.createElement("span");
+    title.className = "job-row-title";
+    title.textContent = `r${revision.revision} · ${REVISION_KIND_LABELS[revision.kind] || revision.kind}`;
+    const meta = document.createElement("span");
+    meta.className = "job-row-status";
+    meta.textContent = `${revision.segment_count} 段 · ${formatRelativeDate(revision.created_at)}`;
+    head.append(title, meta);
+    const actions = document.createElement("div");
+    actions.className = "job-row-actions";
+    const view = document.createElement("button");
+    view.type = "button";
+    view.className = "text-button";
+    view.textContent = "檢視內容";
+    view.addEventListener("click", () => viewRevision(revision));
+    actions.append(view);
+    row.append(head, actions);
+    list.append(row);
+  });
+}
+
+async function viewRevision(revision) {
+  try {
+    const payload = await request(`/api/videos/${state.video.id}/subtitle-revisions/${revision.id}`);
+    const version = payload.revision;
+    if (!version) return notify("找不到這個字幕版本");
+    $("#revisionDialog").close();
+    openBatchEdit();
+    renderBatchPreview(
+      { segments: version.segments, summary: "" },
+      `r${version.revision} · ${REVISION_KIND_LABELS[version.kind] || version.kind}（唯讀）`,
+    );
+    batchStatus("這是保留的舊版本內容，僅供對照；要回復請用批次校正重新套用。");
+  } catch (error) {
+    notify(error.message);
+  }
+}
 const FALLBACK_LANGUAGES = [
   { id: "en", code: "en", label: "英文" },
   { id: "zh", code: "zh", label: "中文" },
@@ -2051,6 +2229,21 @@ function wireEvents() {
   });
   document.querySelectorAll("[data-open-job-center]").forEach((button) => {
     button.addEventListener("click", () => openJobCenter());
+  });
+  $("#batchEditButton").addEventListener("click", () => openBatchEdit());
+  $("#subtitleRevisionButton").addEventListener("click", () => openRevisions());
+  $("#closeBatchEditButton").addEventListener("click", () => $("#batchEditDialog").close());
+  $("#closeRevisionButton").addEventListener("click", () => $("#revisionDialog").close());
+  $("#previewBatchEditButton").addEventListener("click", () => previewBatchEdit());
+  $("#batchEditForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    applyBatchEdit();
+  });
+  $("#batchFind").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      previewBatchEdit();
+    }
   });
   $("#openLexiconButton").addEventListener("click", () => openLexicon());
   $("#closeLexiconButton").addEventListener("click", () => $("#lexiconDialog").close());

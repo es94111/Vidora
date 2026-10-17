@@ -11,6 +11,7 @@ Vidora is a private, transcript-first video learning workspace. The v1 release i
 - Import SRT, WebVTT, JSON, or plain-text transcripts. JSON can contain bilingual segments with their original millisecond timecodes.
 - Run local FFmpeg silence detection before sending speech-only audio clips to an OpenAI-compatible transcription API. Original clip offsets are restored on the transcript.
 - Choose a transcription language, correct original or translated text inline, and regenerate summaries after transcript changes.
+- Correct subtitles in batches: search and replace across the original text, the translation or both, as literal text (the default) or a regular expression, with a case-sensitivity switch and a replacement limit. **批次校正** previews the result before anything is written, then saves it as one new revision; **版本** lists the kept revisions so an earlier subtitle set can be read back and compared. Cue ids stay stable, and a save based on a stale revision answers `409` so two tabs cannot overwrite each other.
 - When an AI API key is configured, video uploads and URL imports start background transcription, translation, and summary generation. Jobs continue after the page closes, survive a server restart by resuming from the last finished stage, can be cancelled or retried, and keep progress, logs, and errors in SQLite.
 - Translate captions to Taiwan Traditional Chinese in context batches, using a per-video glossary to keep technical terms consistent.
 - Play original, translated, or bilingual captions; customize size, color, background, opacity, and position; export ASS, VTT, SRT, or JSON; and create a video copy with captions embedded. The embedded copy follows the current caption mode: SRT for MP4, M4V and MOV, and SRT, WebVTT or ASS for MKV, with the chosen language and format written into the subtitle track metadata. Exported and burned-in ASS captions reuse the size, colours, position and background box chosen in the caption settings instead of one fixed style.
@@ -62,6 +63,7 @@ python3 -m unittest discover -s tests -t .
 | `tests/test_embed_captions.py` | Embedded caption copies, format and language selection |
 | `tests/test_summaries.py` | Transcript lines, part splitting and chunked summary generation |
 | `tests/test_captions.py` | ASS styling from the caption settings, VTT/SRT output |
+| `tests/test_subtitle_editing.py` | Batch operations, revisions, conflicts and the editing API |
 
 ## Run with Docker
 

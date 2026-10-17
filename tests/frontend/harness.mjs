@@ -144,6 +144,37 @@ function jsonPayloadFor(url) {
   }
   if (/\/api\/videos\/[0-9a-z-]+\/job$/.test(path)) return { job: null };
   if (path.endsWith("/api/jobs")) return { jobs: [] };
+  if (path.endsWith("/subtitles/preview")) {
+    return {
+      preview: true, conflict: false, revision: 1, previous_revision: 1,
+      summary: "取代文字 1 次、共取代 2 處",
+      changes: [{ type: "replace", fields: ["source_text"], replacements: 2, cues: 1 }],
+      segments: [{ id: 1, ordinal: 0, start_ms: 0, end_ms: 500, source_text: "維多拉", translated_text: "你好" }],
+    };
+  }
+  if (/\/subtitle-revisions\/[a-z0-9-]+$/.test(path)) {
+    return {
+      revision: {
+        kind: "manual_batch", revision: 1, reason: "manual_batch",
+        created_at: new Date().toISOString(),
+        segments: [{ ordinal: 0, start_ms: 0, end_ms: 500, source_text: "line 0", translated_text: "第 0 行" }],
+      },
+    };
+  }
+  if (path.endsWith("/subtitles")) {
+    return {
+      applied: true, revision: 2, previous_revision: 1,
+      summary: "取代文字 1 次、共取代 2 處",
+      changes: [{ type: "replace", fields: ["source_text"], replacements: 2, cues: 1 }],
+      segments: [{ id: 1, ordinal: 0, start_ms: 0, end_ms: 500, source_text: "台詞 0", translated_text: "第 0 行" }],
+    };
+  }
+  if (path.endsWith("/subtitle-revisions")) {
+    return {
+      current_revision: 1,
+      revisions: [{ id: "version-1", kind: "manual_batch", revision: 1, segment_count: 2, created_at: new Date().toISOString() }],
+    };
+  }
   if (path.endsWith("/api/languages")) {
     return {
       languages: [
@@ -401,6 +432,38 @@ assert.equal(
   evaluate("$('#chatMessages').children.length"), renderedBefore,
   "an answer for the previous video must not be rendered in the new one",
 );
+
+// --- batch subtitle editing and revisions ----------------------------------
+const subtitleVideo = { ...VIDEOS[0], current_subtitle_revision: 1, segments: first.segments };
+evaluate(`state.video = ${JSON.stringify(subtitleVideo)}`);
+context.openBatchEdit();
+assert.equal(byId("batchEditDialog").open, true, "the batch dialog must open");
+assert.ok(byId("batchEditStatus").textContent.includes("r1"), "the current revision must be shown");
+
+byId("batchFind").value = "line";
+byId("batchReplace").value = "台詞";
+requests.length = 0;
+await context.previewBatchEdit();
+const previewCall = requests.find((url) => url.includes("/subtitles/preview"));
+assert.ok(previewCall, `preview must call the API: ${JSON.stringify(requests)}`);
+assert.ok(byId("batchEditStatus").textContent.includes("取代文字"), "the summary must be shown");
+assert.equal(byId("batchPreviewList").children.length >= 2, true, "preview rows must render");
+
+requests.length = 0;
+await context.applyBatchEdit();
+const applyCall = requests.find((url) => url.endsWith("/subtitles"));
+assert.ok(applyCall, `applying must call the API: ${JSON.stringify(requests)}`);
+assert.equal(evaluate("state.video.current_subtitle_revision"), 2, "the new revision must be tracked");
+assert.ok(byId("batchEditStatus").textContent.includes("r2"), "the applied revision must be reported");
+
+requests.length = 0;
+await context.openRevisions();
+assert.equal(byId("revisionDialog").open, true, "the revision dialog must open");
+assert.equal(evaluate("state.subtitleRevisions.length"), 1, "revisions must be listed");
+assert.ok(byId("revisionCurrent").textContent.includes("共保留 1 個版本"));
+await context.viewRevision({ id: "version-1", kind: "manual_batch", revision: 1, segment_count: 2 });
+assert.equal(byId("revisionDialog").open, false, "viewing a revision closes the version list");
+assert.ok(byId("batchPreviewList").children.length >= 2, "the kept revision must be shown read-only");
 
 // --- account lexicon -------------------------------------------------------
 context.openLexicon();

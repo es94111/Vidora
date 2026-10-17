@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import languages, migrations
+from . import languages, migrations, subtitles
 
 
 DATA_DIR = Path(os.environ.get("VIDORA_DATA_DIR", "./data")).resolve()
@@ -644,6 +644,70 @@ def replace_segments(video_id, segments, owner=None):
         )
         _bump_subtitle_revision(db, video_id)
     return list_segments(video_id)
+
+
+def update_subtitles(video_id, operations, base_revision=None, owner=None, preview=False):
+    """Apply cue operations as one revision.
+
+    Returns ``{"segments", "changes", "revision", "previous_revision", "conflict",
+    "summary"}``, or None when the video is missing or belongs to someone else.
+    A stale ``base_revision`` is reported with ``conflict`` instead of writing.
+    """
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        context = _owned_context(db, video_id, owner)
+        if context is None:
+            return None
+        current = int(context["current_subtitle_revision"] or 0)
+        conflict = base_revision is not None and int(base_revision) != current
+        if conflict and not preview:
+            # A stale revision must not be applied; the caller reloads first.
+            return {
+                "segments": [], "changes": [], "summary": "", "previous_revision": current,
+                "revision": current, "conflict": True,
+            }
+        rows = db.execute(
+            "SELECT id, ordinal, start_ms, end_ms, source_text, translated_text "
+            "FROM transcript_segments WHERE video_id = ? ORDER BY ordinal",
+            (video_id,),
+        ).fetchall()
+        cues, changes = subtitles.apply_operations([dict(row) for row in rows], operations)
+        result = {
+            "segments": cues,
+            "changes": changes,
+            "summary": subtitles.summarise(changes),
+            "previous_revision": current,
+            "revision": current,
+            "conflict": conflict,
+        }
+        if preview or conflict or not changes:
+            return result
+        _archive_subtitles(db, video_id, "manual_batch")
+        _archive_reading_assets(db, video_id)
+        db.execute("DELETE FROM transcript_segments WHERE video_id = ?", (video_id,))
+        # Cue ids are kept so a client (or another tab) can still address them.
+        db.executemany(
+            "INSERT INTO transcript_segments(id, video_id, ordinal, start_ms, end_ms, source_text, translated_text) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                (cue.get("id"), video_id, index, cue["start_ms"], cue["end_ms"],
+                 cue["source_text"], cue["translated_text"])
+                for index, cue in enumerate(cues)
+            ],
+        )
+        db.execute("DELETE FROM reading_assets WHERE video_id = ?", (video_id,))
+        _bump_subtitle_revision(db, video_id)
+        result["revision"] = current + 1
+        return result
+
+
+def subtitle_revision(video_id, owner=None):
+    """The live subtitle revision, or None when the video is not visible."""
+    with connect() as db:
+        context = _owned_context(db, video_id, owner)
+    if context is None:
+        return None
+    return int(context["current_subtitle_revision"] or 0)
 
 
 def update_translations(video_id, translations, owner=None):

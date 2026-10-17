@@ -162,6 +162,8 @@
                   </div>
                   <div class="transcript-tools">
                     <label class="search-box"><span>⌕</span><input id="transcriptSearch" type="search" placeholder="搜尋字幕" aria-label="搜尋字幕"></label>
+                    <button class="icon-button toolbar-text-button" id="batchEditButton" type="button" title="批次校正字幕">批次校正</button>
+                    <button class="icon-button toolbar-text-button" id="subtitleRevisionButton" type="button" title="檢視字幕版本">版本</button>
                     <button class="icon-button" id="exportButton" type="button" title="匯出字幕" aria-label="匯出字幕">↓</button>
                     <div class="export-menu" id="exportMenu" hidden>
                       <a href="#" data-format="vtt">雙語 WebVTT</a><a href="#" data-format="srt">雙語 SRT</a><a href="#" data-format="json">字幕 JSON</a>
@@ -297,6 +299,40 @@
     <nav class="reading-tabs" id="readingTabs" aria-label="摘要與逐字稿類型" role="tablist"></nav>
     <article class="reading-content" id="readingContent" aria-live="polite"></article>
   </dialog>
+  <dialog class="batch-dialog" id="batchEditDialog" aria-labelledby="batchEditTitle">
+    <div class="reading-dialog-header">
+      <div><h2 id="batchEditTitle">批次校正字幕</h2><p>以文字或正規表示式取代，或合併、重新計時與刪除片段</p></div>
+      <button class="icon-button" id="closeBatchEditButton" type="button" aria-label="關閉批次校正">×</button>
+    </div>
+    <form class="batch-form" id="batchEditForm">
+      <div class="batch-grid">
+        <label for="batchFind">搜尋<input id="batchFind" type="text" placeholder="Vidora" autocomplete="off"></label>
+        <label for="batchReplace">取代為<input id="batchReplace" type="text" placeholder="維多拉" autocomplete="off"></label>
+        <label for="batchField">範圍<select id="batchField"><option value="both">原文與翻譯</option><option value="source_text">只改原文</option><option value="translated_text">只改中文</option></select></label>
+        <label for="batchLimit">取代次數上限<input id="batchLimit" type="number" min="0" max="5000" step="1" value="0"></label>
+      </div>
+      <div class="batch-options">
+        <label><input id="batchCaseSensitive" type="checkbox"> 區分大小寫</label>
+        <label><input id="batchRegex" type="checkbox"> 使用正規表示式</label>
+      </div>
+      <p class="batch-status" id="batchEditStatus"></p>
+      <div class="job-center-list" id="batchPreviewList" role="list"></div>
+      <div class="folder-dialog-actions">
+        <button class="outline-button" type="button" id="previewBatchEditButton">預覽</button>
+        <button class="primary-button" type="submit" id="applyBatchEditButton">套用並建立新版本</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="batch-dialog" id="revisionDialog" aria-labelledby="revisionTitle">
+    <div class="reading-dialog-header">
+      <div><h2 id="revisionTitle">字幕版本</h2><p>每次取代、翻譯或人工修改前的字幕都會保留</p></div>
+      <button class="icon-button" id="closeRevisionButton" type="button" aria-label="關閉字幕版本">×</button>
+    </div>
+    <p class="folder-dialog-scope" id="revisionCurrent"></p>
+    <div class="job-center-list" id="revisionList" role="list"></div>
+  </dialog>
+
   <dialog class="lexicon-dialog" id="lexiconDialog" aria-labelledby="lexiconTitle">
     <div class="reading-dialog-header">
       <div><h2 id="lexiconTitle">校正詞彙</h2><p>帳號共用的術語對照，翻譯時優先採用這裡的譯名</p></div>

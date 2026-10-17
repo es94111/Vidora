@@ -567,3 +567,28 @@ button.tag-chip.active,.tag-chip.active{border-color:#7ba484;background:#e2efe4;
 @media(prefers-color-scheme:dark){
   .processing-language-note{background:#132e30;color:#cfe7e8}
 }
+.batch-dialog{width:min(680px,calc(100% - 28px));max-height:min(86vh,840px);padding:20px;border:1px solid #dfe5df;border-radius:12px;background:#fff;color:#282d2a;box-shadow:0 18px 55px #15241935}
+.batch-dialog::backdrop{background:#1b271f80;backdrop-filter:blur(2px)}
+.batch-form{display:flex;flex-direction:column;gap:10px;margin-top:14px}
+.batch-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.batch-grid label{display:flex;flex-direction:column;gap:4px;color:#4c584f;font-size:11px;font-weight:600}
+.batch-grid input,.batch-grid select{height:34px;padding:0 9px;border:1px solid #dfe5de;border-radius:7px;color:#303831;font-size:12px}
+.batch-grid input:focus,.batch-grid select:focus{border-color:#79a181;outline:none;box-shadow:0 0 0 3px #edf4ee}
+.batch-options{display:flex;flex-wrap:wrap;gap:14px;color:#4c584f;font-size:11px}
+.batch-options label{display:inline-flex;align-items:center;gap:5px}
+.batch-status{margin:0;color:#4c584f;font-size:11px;line-height:1.6}
+.batch-preview-heading{margin:0 0 2px;color:#3c5842;font-size:11px;font-weight:600}
+.batch-preview-row{display:grid;grid-template-columns:58px 1fr;gap:8px;padding:5px 9px;border:1px solid #e4e9e4;border-radius:7px;background:#fbfcfb;font-size:12px}
+.batch-preview-time{color:#6c786f;font-variant-numeric:tabular-nums}
+.batch-preview-text{color:#2c352e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:600px){.batch-grid{grid-template-columns:1fr}}
+@media(prefers-color-scheme:dark){
+  .batch-dialog{border:1px solid #364648;border-radius:12px;background:#121a1c;color:#e7eeee;box-shadow:none}
+  .batch-dialog::backdrop{background:#020708b8}
+  .batch-grid label,.batch-options,.batch-status{color:#b5c3c4}
+  .batch-grid input,.batch-grid select{border-color:#354346;background:#0b1113;color:#e5eeee}
+  .batch-preview-heading{color:#cfe7e8}
+  .batch-preview-row{border-color:#2b3a3c;background:#0f1618}
+  .batch-preview-time{color:#9fb0b1}
+  .batch-preview-text{color:#e3ecec}
+}
