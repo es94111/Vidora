@@ -259,7 +259,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .player-placeholder>span{color:#adbbbd;font-size:11px}
 .placeholder-icon{border-color:#547174;color:#4bd1d4}
 .small-primary{min-height:36px;padding:9px 14px;border-radius:7px;font-size:12px}
-.caption-overlay span{border-radius:4px;background:rgba(6,12,14,.82);font-size:22px;line-height:1.45}
+.caption-overlay span{border-radius:4px;background:rgba(6,12,14,.82);font-size:22px;line-height:1.45;word-break:normal;overflow-wrap:anywhere;line-break:strict;text-wrap:balance}
 .caption-overlay.caption-outline span{background:transparent;padding:0;text-shadow:1px 1px 2px #000}
 .settings-note{margin:0;font-size:9px;line-height:1.6;color:#8b938c}
 .caption-style-groups{display:flex;flex-direction:column;gap:12px}

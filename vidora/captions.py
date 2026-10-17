@@ -1,5 +1,6 @@
 import json
 import re
+import unicodedata
 
 
 TIMECODE = re.compile(
@@ -395,6 +396,183 @@ def _style_defaults(style):
     return defaults
 
 
+ASS_PLAY_RES_X = 1920
+LINE_START_FORBIDDEN = frozenset(
+    "，。、．；：？！）］｝〕〉》」』】〙〗〞’”…‥・ーゝゞ々"
+    "ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮ,.;:?!)]}%›»"
+)
+LINE_END_FORBIDDEN = frozenset("（［｛〔〈《「『【〘〖‘“([{‹«")
+_ASS_TAG = re.compile(r"\{[^}]*\}")
+
+
+class _Token:
+    """An unbreakable run: one CJK character, or a word with its trailing space."""
+
+    __slots__ = ("text", "width", "wide", "space", "space_width", "first", "last", "split")
+
+    def __init__(self, wide):
+        self.text = ""
+        self.width = 0.0
+        self.wide = wide
+        self.space = ""
+        self.space_width = 0.0
+        self.first = ""
+        self.last = ""
+        self.split = False
+
+
+def _is_wide(char):
+    return unicodedata.east_asian_width(char) in ("W", "F")
+
+
+def _breaks_by_character(char):
+    # Hangul is full width but, like Latin text, is wrapped between words.
+    return _is_wide(char) and not "\uac00" <= char <= "\ud7a3"
+
+
+def _glyph_em(char):
+    if unicodedata.combining(char):
+        return 0.0
+    if _is_wide(char):
+        return 1.0
+    if char.isspace() or char in ".,:;!|'`":
+        return 0.3
+    return 0.55
+
+
+def _tokenize(text, font_px, spacing_px, max_width, protect_tags):
+    tokens = []
+    pending = ""
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if protect_tags and char == "{":
+            match = _ASS_TAG.match(text, index)
+            if match:
+                index = match.end()
+                if tokens and not tokens[-1].wide and not tokens[-1].space:
+                    tokens[-1].text += match.group()
+                else:
+                    pending += match.group()
+                continue
+        index += 1
+        advance = _glyph_em(char) * font_px + spacing_px
+        if char.isspace():
+            if not tokens:
+                tokens.append(_Token(False))
+                tokens[0].text, pending = pending, ""
+            tokens[-1].space += char
+            tokens[-1].space_width += advance
+            continue
+        wide = _breaks_by_character(char)
+        joins = bool(tokens) and not wide and not tokens[-1].wide and not tokens[-1].space
+        if joins and tokens[-1].width + advance > max_width:
+            # A single word wider than a line has to be cut somewhere.
+            tokens[-1].split = True
+            joins = False
+        if not joins:
+            tokens.append(_Token(wide))
+            tokens[-1].text, pending = pending, ""
+        token = tokens[-1]
+        token.text += char
+        token.width += advance
+        token.first = token.first or char
+        token.last = char
+    if pending:
+        if tokens:
+            tokens[-1].text += pending
+        else:
+            tokens.append(_Token(False))
+            tokens[0].text = pending
+    return tokens
+
+
+def _line_width(tokens):
+    return sum(token.width for token in tokens) + sum(token.space_width for token in tokens[:-1])
+
+
+def _break_allowed(left, right):
+    if left.split:
+        return True
+    if right.first in LINE_START_FORBIDDEN or left.last in LINE_END_FORBIDDEN:
+        return False
+    return bool(left.space) or left.wide or right.wide
+
+
+def _fill(tokens, limit):
+    """Greedy fill; returns the token indexes at which a new line starts."""
+    cuts = []
+    start = 0
+    while start < len(tokens):
+        width = tokens[start].width
+        end = start + 1
+        while end < len(tokens):
+            extended = width + tokens[end - 1].space_width + tokens[end].width
+            if extended > limit:
+                break
+            width = extended
+            end += 1
+        if end >= len(tokens):
+            break
+        cut = next(
+            (c for c in range(end, start, -1) if _break_allowed(tokens[c - 1], tokens[c])),
+            end,
+        )
+        cuts.append(cut)
+        start = cut
+    return cuts
+
+
+def _balanced_cuts(tokens, max_width):
+    """Fewest lines first, then the narrowest width that still gives that many."""
+    best = _fill(tokens, max_width)
+    if not best:
+        return best
+    low = max(token.width for token in tokens)
+    high = max_width
+    for _ in range(20):
+        if high - low < 1:
+            break
+        middle = (low + high) / 2
+        trial = _fill(tokens, middle)
+        legal = all(_break_allowed(tokens[c - 1], tokens[c]) for c in trial)
+        if len(trial) <= len(best) and legal:
+            best, high = trial, middle
+        else:
+            low = middle
+    return best
+
+
+def _join_tokens(tokens):
+    return "".join(token.text + token.space for token in tokens[:-1]) + tokens[-1].text
+
+
+def _wrap_paragraph(paragraph, max_width, font_px, spacing_px, protect_tags):
+    tokens = _tokenize(paragraph.strip(), font_px, spacing_px, max_width, protect_tags)
+    if not tokens or _line_width(tokens) <= max_width:
+        return [paragraph]
+    bounds = [0, *_balanced_cuts(tokens, max_width), len(tokens)]
+    return [_join_tokens(tokens[a:b]) for a, b in zip(bounds, bounds[1:])]
+
+
+def wrap_caption_text(text, max_width, font_px, spacing_px=0, protect_tags=False):
+    """Break ``text`` into lines no wider than ``max_width`` pixels.
+
+    ASS is exported with ``WrapStyle: 2`` so the player never wraps for us; the
+    breaks are chosen here instead. Text that already fits, and any line break
+    the author typed, is left untouched. CJK text breaks between characters but
+    never before closing punctuation or after opening brackets, Latin text
+    breaks at spaces, and the lines of a long caption are evened out. With
+    ``protect_tags`` the ``{...}`` override blocks count as zero width and are
+    never split.
+    """
+    paragraphs = str(text).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    lines = []
+    for paragraph in paragraphs:
+        lines.extend(_wrap_paragraph(paragraph, max_width, font_px, spacing_px, protect_tags))
+    return "\n".join(lines)
+
+
 def export_ass(segments, language="bilingual", style=None):
     def ass_time(milliseconds):
         centiseconds = max(0, int(milliseconds)) // 10
@@ -404,17 +582,29 @@ def export_ass(segments, language="bilingual", style=None):
         return f"{hours}:{minutes:02}:{seconds:02}.{centiseconds:02}"
 
     style_settings = clean_caption_style(style)
+    style_columns = {**_style_defaults(None), **ass_style(style_settings)}
+    inline_tags = bool(style_settings.get("inline_font_scale"))
+    # WrapStyle 2 never wraps on its own, so the lines are broken here to fit
+    # the frame width left between the margins.
+    wrap_width = max(1, ASS_PLAY_RES_X - int(style_columns["MarginL"]) - int(style_columns["MarginR"]))
+    wrap_font_px = max(1.0, int(style_columns["Fontsize"]) * int(style_columns["ScaleX"]) / 100)
+    wrap_spacing_px = int(style_columns["Spacing"])
+
+    def wrapped(text):
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        return wrap_caption_text(text, wrap_width, wrap_font_px, wrap_spacing_px, protect_tags=inline_tags)
+
     lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
         "WrapStyle: 2",
         "ScaledBorderAndShadow: yes",
-        "PlayResX: 1920",
+        f"PlayResX: {ASS_PLAY_RES_X}",
         "PlayResY: 1080",
         "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        "Style: " + _ass_style_line({**_style_defaults(None), **ass_style(style_settings)}),
+        "Style: " + _ass_style_line(style_columns),
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -423,18 +613,16 @@ def export_ass(segments, language="bilingual", style=None):
         source = str(segment.get("source_text", "")).strip()
         translated = str(segment.get("translated_text", "")).strip()
         if language == "original":
-            content = source
+            parts = [source]
         elif language == "translated":
-            content = translated or source
+            parts = [translated or source]
         else:
-            content = "\\N".join(text for text in (source, translated) if text)
-        if style_settings.get("inline_font_scale"):
-            # The author's {\fs} tags stay live, so an inline size override is
-            # honoured; only the other braces are escaped.
-            content = content.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\N")
-        else:
+            parts = [source, translated]
+        content = "\n".join(wrapped(text) for text in parts if text)
+        if not inline_tags:
+            # With inline sizes on, the author's {\fs} tags stay live.
             content = content.translate(ASS_CHARACTER_ESCAPES)
-            content = content.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\N")
+        content = content.replace("\n", "\\N")
         if not content:
             continue
         start = ass_time(segment.get("start_ms", 0))
