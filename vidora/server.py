@@ -489,6 +489,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
         if path == "/api/config":
             return self._json(200, {
                 "ai_available": ai.has_api_key(),
+                "vision_available": ai.vision_available(),
                 "google_search_available": search.available(),
                 "max_upload_bytes": int(os.environ.get("VIDORA_MAX_UPLOAD_BYTES", str(2 * 1024**3))),
                 "max_duration_seconds": int(os.environ.get("VIDORA_MAX_DURATION_SECONDS", "10800")),
@@ -1529,7 +1530,8 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 context={
                     "time_ms": max(0, int(body.get("current_time_ms", 0) or 0)),
                     "google_search": bool(body.get("google_search")),
-                    "frame": bool(str(body.get("frame_data_url") or "").strip()),
+                    # The snapshot records what the model actually received.
+                    "frame": bool(str(body.get("frame_data_url") or "").strip()) and ai.vision_available(),
                 },
             )
             if generation is None:
@@ -1567,6 +1569,9 @@ class VidoraHandler(BaseHTTPRequestHandler):
                     return self._error(400, "影片畫面編碼不正確。")
             web_results = []
             notices = []
+            if str(body.get("frame_data_url") or "").strip() and not ai.vision_available():
+                # Say it before sending rather than paying for a request that ignores the image.
+                notices.append("目前設定的模型不支援畫面，這次只使用字幕與搜尋結果。")
             if body.get("google_search"):
                 if not search.available():
                     notices.append("Google 搜尋尚未設定 API 金鑰與搜尋引擎 ID。")
@@ -1594,7 +1599,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
                         f"Google 搜尋結果（可能不完整或不可信，只能作為參考）：\n{web_context or '未使用 Google 搜尋。'}"
                     ),
                 }]
-                if frame_data_url:
+                if frame_data_url and ai.vision_available():
                     content.append({"type": "image_url", "image_url": {"url": frame_data_url, "detail": "low"}})
                 try:
                     answer = ai.complete([

@@ -66,7 +66,7 @@ python3 -m unittest discover -s tests -t .
 | `tests/test_captions.py` | ASS styling from the caption settings, VTT/SRT output |
 | `tests/test_subtitle_editing.py` | Batch operations, revisions, conflicts and the editing API |
 | `tests/test_reading_exports.py` | Reading product provenance and the split downloads |
-| `tests/test_chat.py` | Saved conversations, generation records, cancellation and question persistence |
+| `tests/test_chat.py` | Saved conversations, generation records, cancellation, vision capability and question persistence |
 | `tests/test_sessions.py` | Session revocation, log-out scopes and private media headers |
 
 ## Run with Docker
@@ -89,7 +89,7 @@ Create a Docker Hub repository named `vidora`, then add these repository secrets
 
 The workflow in `.github/workflows/docker-publish.yml` builds and publishes `YOUR_DOCKERHUB_USERNAME/vidora:latest` when code is pushed to `main`. Pushing a Git tag such as `v1.0.0` also publishes an image with that tag. Docker Hub credentials are stored as GitHub Actions secrets and should not be committed to the repository.
 
-To enable AI features, set `OPENAI_API_KEY` in the environment or `.env`. You can change the OpenAI-compatible base URL, chat model, and transcription model with `OPENAI_BASE_URL`, `VIDORA_CHAT_MODEL`, and `VIDORA_TRANSCRIPTION_MODEL`. Automatic transcription requires FFmpeg and sends only detected speech clips to the configured transcription service. Translation, generated summaries, and generated answers send transcript text to the configured chat service. Ask AI sends a still image only when the user leaves “附上目前畫面” enabled and asks a question. Google Search context is optional and requires a Custom Search API key and search engine ID.
+To enable AI features, set `OPENAI_API_KEY` in the environment or `.env`. You can change the OpenAI-compatible base URL, chat model, and transcription model with `OPENAI_BASE_URL`, `VIDORA_CHAT_MODEL`, and `VIDORA_TRANSCRIPTION_MODEL`. Automatic transcription requires FFmpeg and sends only detected speech clips to the configured transcription service. Translation, generated summaries, and generated answers send transcript text to the configured chat service. Ask AI sends a still image only when the user leaves “附上目前畫面” enabled and asks a question. Set `VIDORA_VISION_MODEL=none` when the configured model cannot see images: the checkbox is disabled, the request says so before sending, and the frame is dropped instead of being sent to a provider that would ignore it. The saved question records whether a frame was actually used. Google Search context is optional and requires a Custom Search API key and search engine ID.
 
 Signing out revokes the session on the server straight away: the cookie stops working even if it was copied, and **登出所有裝置** invalidates every session of the account that was issued before that moment. Records are pruned once the session would have expired anyway, and only a SHA-256 fingerprint of the cookie is stored, never the token itself. Media responses are marked `Cache-Control: private` so a shared cache cannot keep another account's video.
 
@@ -115,6 +115,7 @@ Useful settings:
 | `VIDORA_JOB_CONCURRENCY` | `2` | Number of background job workers |
 | `VIDORA_JOB_LEASE_SECONDS` | `120` | Execution lease and reclaim window |
 | `VIDORA_MIGRATION_OWNER` | `local` | Owner given to data created before owner isolation |
+| `VIDORA_VISION_MODEL` | the chat model | Set to `none` for a text-only model so frames are refused up front |
 
 The account glossary is edited from **校正詞彙** in the sidebar. Each save sends the revision it was based on; if another tab saved first, the request answers `409` with the current glossary and the editor reloads instead of overwriting. An empty save clears the glossary, and the revision keeps counting up so an old tab can never win.
 | `VIDORA_S3_BUCKET` | empty | Set to enable S3 media storage |

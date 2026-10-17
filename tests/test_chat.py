@@ -1,6 +1,8 @@
+import os
 import unittest
+from unittest import mock
 
-from vidora import server, store
+from vidora import ai, server, store
 
 from .helpers import ApiTestCase, StoreTestCase
 
@@ -315,3 +317,53 @@ class GenerationRouteTests(ApiTestCase):
         self.assertEqual(status, 404)
         status, _ = self.request("POST", f"/api/chat/generations/{generation['id']}/cancel")
         self.assertEqual(status, 404)
+
+
+class VisionCapabilityTests(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.video = store.create_video("影片", owner=API_OWNER)
+        store.replace_segments(
+            self.video["id"],
+            [{"start_ms": 0, "end_ms": 1000, "source_text": "字幕內容", "translated_text": "字幕內容"}],
+            owner=API_OWNER,
+        )
+        self.storage.objects["local/media.mp4"] = b"video-bytes"
+
+    def test_the_config_reports_whether_frames_are_supported(self):
+        status, payload = self.request("GET", "/api/config")
+        self.assertEqual(status, 200)
+        self.assertIn("vision_available", payload)
+
+    def test_a_disabled_vision_model_is_reported(self):
+        with mock.patch.dict(os.environ, {"VIDORA_VISION_MODEL": "none"}):
+            status, payload = self.request("GET", "/api/config")
+        self.assertFalse(payload["vision_available"])
+
+    def test_a_text_only_deployment_says_so_and_ignores_the_frame(self):
+        frame = "data:image/png;base64," + "A" * 40
+        with mock.patch.dict(os.environ, {"VIDORA_VISION_MODEL": "off"}):
+            status, payload = self.request(
+                "POST", f"/api/videos/{self.video['id']}/ask",
+                {"question": "字幕在說什麼？", "frame_data_url": frame},
+            )
+        self.assertEqual(status, 200, payload)
+        self.assertIn("不支援畫面", payload["notice"])
+        generation = store.get_chat_generation(payload["generation"]["id"], owner=API_OWNER)
+        self.assertFalse(generation["context"]["frame"], "the dropped frame must not be claimed as used")
+
+    def test_a_vision_capable_deployment_keeps_the_frame(self):
+        frame = "data:image/png;base64," + "A" * 40
+        with mock.patch.dict(os.environ, {"VIDORA_VISION_MODEL": "gpt-4o-mini"}):
+            status, payload = self.request(
+                "POST", f"/api/videos/{self.video['id']}/ask",
+                {"question": "畫面裡有什麼？", "frame_data_url": frame},
+            )
+        self.assertEqual(status, 200, payload)
+        self.assertNotIn("不支援畫面", payload["notice"])
+        generation = store.get_chat_generation(payload["generation"]["id"], owner=API_OWNER)
+        self.assertTrue(generation["context"]["frame"])
+
+    def test_vision_needs_an_api_key_at_all(self):
+        with mock.patch.object(server.ai, "has_api_key", return_value=False):
+            self.assertFalse(ai.vision_available())

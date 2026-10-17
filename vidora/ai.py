@@ -12,6 +12,20 @@ def _api_key():
     return key
 
 
+VISION_DISABLED_VALUES = {"none", "off", "false", "0", "no"}
+
+
+def vision_available():
+    """Whether the configured provider can look at a frame at all.
+
+    A deployment that only has a text model can say so, so the viewer is told
+    before sending instead of paying for a request that ignores the image.
+    """
+    if not has_api_key():
+        return False
+    return os.environ.get("VIDORA_VISION_MODEL", "").strip().lower() not in VISION_DISABLED_VALUES
+
+
 def has_api_key():
     return bool(os.environ.get("OPENAI_API_KEY", "").strip())
 

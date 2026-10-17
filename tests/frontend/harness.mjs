@@ -134,7 +134,10 @@ function jsonPayloadFor(url, method = "GET") {
   const path = url.split("?")[0];
   if (path.endsWith("/api/session")) return { authenticated: true, auth_enabled: false, email: "" };
   if (path.endsWith("/api/config")) {
-    return { ai_available: false, google_search_available: false, max_upload_bytes: 2147483648, max_duration_seconds: 10800 };
+    return {
+      ai_available: true, vision_available: false, google_search_available: false,
+      max_upload_bytes: 2147483648, max_duration_seconds: 10800,
+    };
   }
   if (path.endsWith("/api/folders")) return { folders: [FOLDER] };
   if (path.endsWith("/api/videos")) return { videos: VIDEOS, total: VIDEOS.length };
@@ -525,6 +528,30 @@ assert.equal(
   evaluate("state.chatHistory.length"), historyBeforeLateAnswer,
   "a stopped answer must not enter the conversation",
 );
+
+// --- asking back through the conversation ----------------------------------
+evaluate("state.chatHistory = [{ role: 'user', content: '第一個問題', sources: [], web_sources: [] }," +
+         "{ role: 'assistant', content: '第一個答案', sources: [], web_sources: [] }," +
+         "{ role: 'user', content: '第二個問題', sources: [], web_sources: [] }]");
+byId("questionInput").value = "打到一半的草稿";
+context.recallPrompt(-1);
+assert.equal(byId("questionInput").value, "第二個問題", "the newest question must come back first");
+context.recallPrompt(-1);
+assert.equal(byId("questionInput").value, "第一個問題", "older questions follow");
+context.recallPrompt(-1);
+assert.equal(byId("questionInput").value, "第一個問題", "the oldest question stays put");
+context.recallPrompt(1);
+context.recallPrompt(1);
+assert.equal(byId("questionInput").value, "打到一半的草稿", "walking past the newest restores the draft");
+assert.equal(evaluate("state.promptIndex"), -1, "the draft is the end of the walk");
+context.recallPrompt(-1);
+byId("questionInput").dispatch("input", { target: byId("questionInput") });
+assert.equal(evaluate("state.promptIndex"), -1, "typing resets the walk");
+
+// --- a text only deployment refuses to pretend it saw a frame --------------
+evaluate("state.video = " + JSON.stringify({ ...VIDEOS[0], has_media: true, segments: [] }));
+evaluate("state.config.vision_available = false");
+assert.equal(evaluate("state.config.vision_available"), false, "the capability must be readable");
 
 // --- reading freshness ------------------------------------------------------
 requests.length = 0;

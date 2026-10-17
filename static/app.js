@@ -9,6 +9,7 @@ const state = {
   readingStatus: { revision: 0, needs_update: false, stale_kinds: []},
   languages: [], languageMaxCandidates: 4, subtitleRevisions: [],
   chatHistory: [], chatToken: 0, activeGenerationId: null,
+  promptHistory: [], promptIndex: -1, promptDraft: "",
   readingDocuments: [], activeReadingKind: "", editingSegmentId: null, uploadTargetId: null,
 };
 
@@ -557,9 +558,16 @@ async function openVideo(videoId) {
   applySettings();
   $("#transcriptSearch").value = "";
   $("#askFrameAttachment").hidden = true;
+  state.promptIndex = -1;
+  state.promptDraft = "";
   $("#googleSearchInput").disabled = !state.config.google_search_available;
   $("#googleSearchInput").title = state.config.google_search_available ? "" : "請先設定 Google Custom Search API";
-  $("#includeFrameInput").disabled = !state.config.ai_available || !state.video.has_media;
+  const vision = Boolean(state.config.vision_available);
+  $("#includeFrameInput").disabled = !vision || !state.video.has_media;
+  $("#includeFrameInput").title = vision ? "" : "目前設定的模型不支援畫面";
+  if (!vision) $("#includeFrameInput").checked = false;
+  $("#refreshFrameButton").disabled = !vision || !state.video.has_media;
+  $("#refreshFrameButton").title = vision ? "" : "目前設定的模型不支援畫面";
   updateAskTimeBadge();
   const player = $("#videoPlayer");
   if (state.video.has_media) {
@@ -1111,6 +1119,31 @@ async function askQuestion(question) {
       setGenerating(false);
     }
   }
+}
+
+function promptHistory() {
+  return (state.chatHistory || [])
+    .filter((message) => message.role === "user" && message.content)
+    .map((message) => message.content);
+}
+
+function recallPrompt(direction) {
+  const input = $("#questionInput");
+  const history = promptHistory();
+  if (!history.length) return;
+  if (state.promptIndex === -1) state.promptDraft = input.value;
+  let index = state.promptIndex === -1
+    ? (direction < 0 ? history.length - 1 : history.length)
+    : state.promptIndex + direction;
+  if (index < 0) index = 0;
+  if (index >= history.length) {
+    state.promptIndex = -1;
+    input.value = state.promptDraft;
+    return;
+  }
+  state.promptIndex = index;
+  input.value = history[index];
+  if (input.setSelectionRange) input.setSelectionRange(input.value.length, input.value.length);
 }
 
 function newGenerationId() {
@@ -2463,8 +2496,21 @@ function wireEvents() {
     if (event.key === "Escape" && !event.isComposing) {
       event.preventDefault();
       if (state.activeGenerationId) stopGeneration();
-      else { $("#questionInput").value = ""; }
+      else { $("#questionInput").value = ""; state.promptIndex = -1; }
+      return;
     }
+    if (event.key === "ArrowUp" && !event.shiftKey) {
+      event.preventDefault();
+      recallPrompt(-1);
+      return;
+    }
+    if (event.key === "ArrowDown" && !event.shiftKey) {
+      event.preventDefault();
+      recallPrompt(1);
+    }
+  });
+  $("#questionInput").addEventListener("input", () => {
+    if (state.promptIndex !== -1) state.promptIndex = -1;
   });
   $("#stopGenerationButton").addEventListener("click", () => stopGeneration());
   $("#logoutButton").addEventListener("click", () => signOut(false));
