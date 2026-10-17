@@ -74,7 +74,9 @@
 .ask-context-controls label{display:flex;align-items:center;gap:4px}
 .ask-context-controls input{accent-color:#356d53}
 .ask-context-controls button{padding:3px 6px;border:1px solid #dbe4dc;border-radius:5px;background:#fff;color:#355f43;font-size:11px}
-.ask-context-controls #askTimeBadge{margin-left:auto;color:#3d5843;font-variant-numeric:tabular-nums}
+.ask-context-controls #askTimeBadge{margin-left:auto;padding:2px 7px;border:1px solid transparent;border-radius:999px;background:none;color:#3d5843;font:inherit;font-size:11px;font-variant-numeric:tabular-nums}
+.ask-context-controls #askTimeBadge:not(:disabled){border-color:#bcd0c0;background:#eef4ef;cursor:pointer}
+.ask-context-controls #askTimeBadge:disabled{color:#6f7b72}
 .ask-frame-preview{display:block;width:100%;max-height:150px;margin:7px auto 2px;object-fit:contain;background:#1d241f;border-radius:5px}
 .reading-dialog,.shortcuts-dialog{width:min(900px,calc(100% - 28px));max-height:min(84vh,900px);padding:20px;border:1px solid #dfe5df;border-radius:12px;background:#fff;color:#282d2a;box-shadow:0 18px 55px #15241935}
 .reading-dialog::backdrop,.shortcuts-dialog::backdrop{background:#1b271f80;backdrop-filter:blur(2px)}
@@ -86,7 +88,20 @@
 .reading-tab{flex:none;padding:7px 9px;border:1px solid #dfe5df;border-radius:6px;background:#fff;color:#455147;font-size:11px}
 .reading-tab.active{border-color:#9db8a1;background:#edf4ee;color:#2e5c3c}
 .reading-tab:disabled{color:#727b73;background:#f5f6f4}
-.reading-content{min-height:220px;max-height:52vh;overflow:auto;padding:16px 3px;color:#354038;font-size:13px;line-height:1.8;white-space:pre-wrap}
+.reading-content{min-height:220px;max-height:52vh;overflow:auto;padding:16px 3px;color:#354038;font-size:13px;line-height:1.8}
+.reading-content p{margin:0 0 10px}
+.reading-content h3,.reading-content h4,.reading-content h5,.reading-content h6{margin:16px 0 7px;line-height:1.4}
+.reading-content h3{font-size:16px}
+.reading-content h4{font-size:14px}
+.reading-content h5,.reading-content h6{font-size:13px}
+.reading-content ul,.reading-content ol{margin:0 0 10px;padding-left:22px}
+.reading-content li{margin:0 0 4px;padding-left:calc(var(--list-indent,0) * 14px)}
+.reading-content blockquote{margin:0 0 10px;padding:6px 12px;border-left:3px solid #b9c9bb;background:#f4f7f3;color:#43503f}
+.reading-content pre{margin:0 0 10px;padding:10px 12px;overflow-x:auto;border:1px solid #e2e8e2;border-radius:7px;background:#f6f8f5;font-size:12px;line-height:1.6}
+.reading-content code{padding:1px 4px;border-radius:4px;background:#eef2ed;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.reading-content pre code{padding:0;background:none}
+.reading-content hr{margin:14px 0;border:0;border-top:1px solid #dfe5df}
+.reading-content a{color:#2f6a3c;text-decoration:underline}
 .shortcut-groups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:16px}
 .shortcut-groups section{padding:12px;border:1px solid #e5e9e4;border-radius:8px;background:#fafbf9}
 .shortcut-groups h3{margin:0 0 10px;font-size:12px}
@@ -308,6 +323,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .ask-context-controls{gap:9px;color:#bdc9ca;font-size:11px}
 .ask-context-controls button{border-color:#344548;background:#121a1c;color:#8ee0e2;font-size:11px}
 .ask-context-controls #askTimeBadge{color:#c4d4d5}
+  .ask-context-controls #askTimeBadge:not(:disabled){border-color:#2f5a4d;background:#132427;color:#d9eeee}
 .ask-bottom{border-color:#2a3739}
 .ask-bottom span{color:#b3c1c2}
 .ask-bottom button{background:#0c7f84;color:#f1ffff}
@@ -344,6 +360,12 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .reading-tab.active{border-color:#168c91;background:#15383a;color:#f0ffff}
 .reading-tab:disabled{background:#151d1f;color:#849395}
 .reading-content{color:#dce6e7;font-size:14px;line-height:1.75}
+.reading-content blockquote{border-left-color:#2f5a4d;background:#132427;color:#cfe0e0}
+.reading-content pre{border-color:#2b3a3c;background:#0f1618}
+.reading-content code{background:#18292b}
+.reading-content pre code{background:none}
+.reading-content hr{border-top-color:#2b3a3c}
+.reading-content a{color:#8ee6e8}
 .shortcut-groups{grid-template-columns:repeat(2,minmax(0,1fr))}
 .shortcut-groups section{border-color:#303e40;background:#0e1517}
 .shortcut-groups h3{color:#e8f0f0;font-size:13px}

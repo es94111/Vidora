@@ -13,15 +13,22 @@ const listeners = new Map();
 const requests = [];
 let timers = [];
 
+/** The text of one node; an element already sums up its own children. */
+const nodeText = (node) => {
+  if (typeof node === "string") return node;
+  if (!node || typeof node !== "object") return "";
+  return typeof node.textContent === "string" ? node.textContent : "";
+};
+
 class HTMLElementStub {}
 
 function makeElement(id) {
-  return Object.assign(new HTMLElementStub(), {
+  let ownText = "";
+  const element = Object.assign(new HTMLElementStub(), {
     id,
     hidden: false,
     disabled: false,
     open: false,
-    textContent: "",
     value: "",
     title: "",
     href: "",
@@ -31,10 +38,20 @@ function makeElement(id) {
     currentTime: 0,
     duration: 120,
     playbackRate: 1,
+    readyState: 4,
+    videoWidth: 640,
+    videoHeight: 360,
+    width: 0,
+    height: 0,
     files: [],
     children: [],
     dataset: {},
-    style: {},
+    style: {
+      values: {},
+      setProperty(name, value) { this.values[name] = String(value); },
+      getPropertyValue(name) { return this.values[name] || ""; },
+      removeProperty(name) { delete this.values[name]; },
+    },
     classList: {
       add() {}, remove() {}, toggle() {}, contains() { return false; },
     },
@@ -49,7 +66,7 @@ function makeElement(id) {
     append(...nodes) { this.children.push(...nodes); },
     appendChild(node) { this.children.push(node); return node; },
     prepend(...nodes) { this.children.unshift(...nodes); },
-    replaceChildren(...nodes) { this.children = [...nodes]; },
+    replaceChildren(...nodes) { this.children = [...nodes]; ownText = ""; },
     remove() {},
     replaceWith() {},
     closest() { return null; },
@@ -63,8 +80,19 @@ function makeElement(id) {
     pause() { this.paused = true; },
     load() {},
     requestFullscreen() { return Promise.resolve(); },
+    // Enough of a canvas for the frame snapshot to be captured and previewed.
+    getContext() { return { drawImage() {} }; },
+    toDataURL() { return "data:image/jpeg;base64,AAAA"; },
     getBoundingClientRect() { return { width: 320, height: 180, left: 0, top: 0 }; },
   });
+  // Reading textContent back must reflect what was rendered, so a test can
+  // assert on a node tree the same way a browser would show it.
+  Object.defineProperty(element, "textContent", {
+    get() { return ownText + element.children.map(nodeText).join(""); },
+    set(value) { ownText = String(value ?? ""); element.children = []; },
+    configurable: true,
+  });
+  return element;
 }
 
 function byId(id) {
@@ -942,6 +970,162 @@ assert.ok(
   requests.some((url) => url.includes("/api/videos/copy-1")),
   `opening the copy must load it: ${JSON.stringify(requests)}`,
 );
+
+// --- Markdown reading views (G08) -------------------------------------------
+/** Every element tag in a rendered node tree, for structure assertions. */
+const tagsOf = (node) => {
+  if (!node || typeof node !== "object") return [];
+  // Elements are made with their tag as the id, so the tag reads back as "<p>".
+  const tag = String(node.id || "");
+  const children = Array.isArray(node.children) ? node.children : [];
+  return [tag, ...children.flatMap(tagsOf)].filter(Boolean);
+};
+
+const markdownSource = [
+  "# 完整總結",
+  "",
+  "第一段**重點**與 `code`。",
+  "",
+  "- 項目一",
+  "- 項目二",
+  "",
+  "1. 第一步",
+  "2. 第二步",
+  "",
+  "> 引用重點",
+  "",
+  "```python",
+  "print('hi')",
+  "```",
+  "",
+  "[安全連結](https://example.test/a) 與 [危險連結](javascript:alert(1))",
+].join("\n");
+context.renderReadingBody(byId("readingContent"), markdownSource, "summary_full_zh");
+const reading = byId("readingContent");
+assert.equal(reading.children[0].id, "<h3>", "a level-1 title becomes an h3 inside the dialog");
+assert.equal(reading.children[0].textContent, "完整總結", "the heading text must render");
+const paragraph = reading.children[1];
+assert.equal(paragraph.id, "<p>", "body text becomes a paragraph");
+const emphasis = paragraph.children.find((child) => child.textContent === "重點");
+assert.ok(
+  ["<em>", "<strong>"].includes(emphasis.id),
+  `emphasis must become an inline element: ${emphasis && emphasis.id}`,
+);
+assert.equal(
+  paragraph.children.find((child) => child.textContent === "code").id, "<code>",
+  "backticks render as inline code",
+);
+const lists = reading.children.filter((child) => ["<ul>", "<ol>"].includes(child.id));
+assert.equal(lists.length, 2, "both list kinds must render as lists");
+assert.equal(lists[0].children.length, 2, "each bullet becomes an item");
+assert.equal(lists[1].id, "<ol>", "an ordered list stays ordered");
+const quote = reading.children.find((child) => child.id === "<blockquote>");
+assert.ok(quote, "a quote must render as a blockquote");
+assert.equal(quote.textContent, "引用重點", "the quote keeps its text");
+const pre = reading.children.find((child) => child.id === "<pre>");
+assert.ok(pre, "a fenced block must render as pre");
+assert.equal(pre.textContent, "print('hi')", "the code block keeps its body");
+assert.equal(
+  tagsOf(reading).filter((tag) => tag === "<a>").length, 1,
+  "only an absolute http(s) address becomes a link",
+);
+assert.ok(
+  reading.textContent.includes("javascript:alert(1)"),
+  "a dangerous address stays visible as text",
+);
+
+// Copy must round-trip the original text, not the rendered layout.
+evaluate("state.readingDocuments = [{ kind: 'summary_full_zh', title: '中文完整總結', body: " +
+  JSON.stringify(markdownSource) + ", available: true }]");
+evaluate("state.activeReadingKind = 'summary_full_zh'");
+context.renderReading();
+assert.equal(evaluate("state.activeReadingBody"), markdownSource, "copy keeps the raw Markdown");
+assert.ok(reading.textContent.includes("第一段"), "the rendered view still shows the content");
+
+// A transcript view keeps its own line breaks and never becomes a list.
+context.renderReadingBody(
+  byId("readingContent"),
+  "[00:00] 第一句\n第一句翻譯\n\n[00:05] - 這不是清單",
+  "transcript_bilingual",
+);
+assert.equal(
+  tagsOf(reading).filter((tag) => tag === "<ul>").length, 0,
+  "a transcript line starting with a dash must not become a list",
+);
+assert.equal(
+  tagsOf(reading).filter((tag) => tag === "<br>").length, 1,
+  "a line break inside one cue must survive",
+);
+assert.equal(
+  tagsOf(reading).filter((tag) => tag === "<p>").length, 2,
+  "each transcript entry stays its own paragraph",
+);
+assert.ok(reading.textContent.includes("- 這不是清單"), "the transcript text stays as written");
+
+// An empty product keeps its own message instead of rendering nothing.
+context.renderReadingBody(byId("readingContent"), "   ", "summary_zh");
+assert.ok(reading.textContent.includes("沒有可顯示的內容"), "an empty product must say so");
+
+// --- the Ask AI context stays on the moment it was captured (G10) -----------
+const askBodies = [];
+sandbox.fetch = async (url, options = {}) => {
+  requests.push(String(url));
+  if (String(url).includes("/ask") && options.body) askBodies.push(JSON.parse(String(options.body)));
+  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
+};
+evaluate(`state.video = ${JSON.stringify({
+  ...VIDEOS[0], has_media: true, current_subtitle_revision: 2,
+  segments: [{ id: 1, start_ms: 0, end_ms: 500, source_text: "hello", translated_text: "你好" }],
+})}`);
+const askPlayer = byId("videoPlayer");
+askPlayer.hidden = false;
+askPlayer.currentTime = 30;
+evaluate("state.chatToken = 0; state.askSnapshot = null");
+byId("includeFrameInput").checked = true;
+byId("includeFrameInput").disabled = false;
+context.updateAskTimeBadge();
+assert.equal(byId("askTimeBadge").textContent, "00:00:30", "with no snapshot the badge follows playback");
+assert.equal(byId("askTimeBadge").disabled, true, "there is nothing to jump back to yet");
+
+context.captureFrame();
+assert.equal(evaluate("state.askSnapshot.timeMs"), 30000, "the snapshot keeps the moment it was taken");
+assert.equal(byId("askTimeBadge").textContent, "擷取 00:00:30", "the badge shows the snapshot moment");
+assert.equal(byId("askTimeBadge").disabled, false, "a snapshot can be jumped back to");
+assert.equal(byId("askFrameAttachment").hidden, false, "the captured frame is previewed");
+
+// Playback moves on, but the context must not.
+askPlayer.currentTime = 45;
+context.updateAskTimeBadge();
+assert.equal(byId("askTimeBadge").textContent, "擷取 00:00:30", "playback must not move a snapshot");
+byId("askTimeBadge").dispatch("click");
+assert.equal(askPlayer.currentTime, 30, "the badge jumps back to the captured moment");
+
+askBodies.length = 0;
+await context.askQuestion("這一段在說什麼？");
+assert.equal(askBodies.length, 1, "the question must reach the API");
+assert.equal(askBodies[0].snapshot_time_ms, 30000, "the question uses the snapshot time, not the playhead");
+assert.equal(askBodies[0].frame_data_url, "data:image/jpeg;base64,AAAA", "the snapshot image is what gets sent");
+assert.ok(!("current_time_ms" in askBodies[0]), "the live playhead must not be sent as the context time");
+
+// Removing the picture goes back to following playback, and sends no image.
+context.clearAskSnapshot();
+assert.equal(evaluate("state.askSnapshot"), null, "removing the frame drops the snapshot");
+assert.equal(byId("askFrameAttachment").hidden, true, "the preview hides again");
+assert.equal(byId("includeFrameInput").checked, false, "removing the frame unchecks the attachment");
+assert.equal(byId("askTimeBadge").disabled, true, "without a snapshot there is nothing to jump back to");
+askBodies.length = 0;
+await context.askQuestion("不看畫面，只問字幕？");
+assert.equal(askBodies[0].frame_data_url, "", "no picture means no image is sent");
+assert.equal(askBodies[0].snapshot_time_ms, 30000, "the context time is the live playhead again");
+
+// A snapshot belongs to one video, so switching videos must not carry it over.
+byId("includeFrameInput").checked = true;
+context.captureFrame();
+assert.ok(evaluate("state.askSnapshot"), "a fresh snapshot exists");
+await context.openVideo(VIDEOS[1].id);
+assert.equal(evaluate("state.askSnapshot"), null, "switching videos clears the old snapshot");
+assert.equal(byId("askFrameAttachment").hidden, true, "the old preview must not linger");
+sandbox.fetch = captureFetch;
 
 assert.ok(!source.includes("innerHTML"), "transcript and model text must never become markup");
 

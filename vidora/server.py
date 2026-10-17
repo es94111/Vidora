@@ -33,6 +33,9 @@ from .storage import build_storage, content_type_for
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 MAX_JSON_BYTES = 8 * 1024 * 1024
+# The summary and the retrieved cues share one budget so a long video cannot
+# push the whole transcript into a single request (G10).
+MAX_ASK_CONTEXT_CHARS = 12000
 VIDEO_ID = re.compile(r"^[0-9a-fA-F-]{36}$")
 LOCAL_OWNER = "local"
 NO_OWNER = "\x00anonymous"
@@ -187,6 +190,32 @@ def _discard_video(video_id, owner):
             media_storage().delete(media_key)
         except Exception as error:
             print(f"Unable to delete media object {media_key}: {error}")
+
+
+# A summary is only usable as context while it still describes the live subtitles.
+ASK_SUMMARY_KINDS = ("summary_full_original", "summary_original", "intro_original")
+
+
+def _ask_summary(video, owner):
+    """The summary of the *current* subtitles, plus whether a stale one exists.
+
+    A stale summary would answer from text the user already corrected, so it is
+    refused and the caller says so instead of sending it as if it were current.
+    """
+    assets = store.get_reading_assets(video["id"], owner=owner)
+    revision = int(video.get("current_subtitle_revision") or 0)
+    stale_revision = 0
+    for kind in ASK_SUMMARY_KINDS:
+        asset = assets.get(kind)
+        body = str((asset or {}).get("body") or "").strip()
+        if not body:
+            continue
+        asset_revision = int(asset.get("source_revision") or 0)
+        if asset_revision == revision:
+            return {"body": body, "revision": revision, "kind": kind, "stale": False, "stale_revision": 0}
+        stale_revision = asset_revision
+    return {"body": "", "revision": 0, "kind": "", "stale": bool(stale_revision),
+            "stale_revision": stale_revision}
 
 
 def _selection_payload(body, query=None):
@@ -1882,10 +1911,23 @@ class VidoraHandler(BaseHTTPRequestHandler):
             if generation_id and not GENERATION_ID.fullmatch(generation_id):
                 return self._error(400, "生成識別碼格式不正確。")
             owner = self._owner()
+            try:
+                # The viewer sends the moment the picture was taken, so a question
+                # asked later still refers to what they saw (G10).
+                snapshot_time_ms = max(0, int(
+                    body.get("snapshot_time_ms") if body.get("snapshot_time_ms") is not None
+                    else body.get("current_time_ms", 0) or 0
+                ))
+            except (TypeError, ValueError, OverflowError):
+                return self._error(400, "目前播放時間格式不正確。")
+            summary_context = _ask_summary(video, owner)
             generation = store.start_chat_generation(
                 generation_id, video_id, question, owner=owner,
                 context={
-                    "time_ms": max(0, int(body.get("current_time_ms", 0) or 0)),
+                    "time_ms": snapshot_time_ms,
+                    "snapshot_time_ms": snapshot_time_ms,
+                    "summary_revision": summary_context["revision"],
+                    "summary_kind": summary_context["kind"],
                     "google_search": bool(body.get("google_search")),
                     # The snapshot records what the model actually received.
                     "frame": bool(str(body.get("frame_data_url") or "").strip()) and ai.vision_available(),
@@ -1900,10 +1942,6 @@ class VidoraHandler(BaseHTTPRequestHandler):
                     "notice": "這次生成已取消，未產生內容。",
                     "messages": [], "cancelled": True, "generation": generation,
                 })
-            try:
-                current_time_ms = max(0, int(body.get("current_time_ms", 0) or 0))
-            except (TypeError, ValueError, OverflowError):
-                return self._error(400, "目前播放時間格式不正確。")
             history_payload = body.get("history", [])
             history = []
             if isinstance(history_payload, list):
@@ -1913,7 +1951,12 @@ class VidoraHandler(BaseHTTPRequestHandler):
                     content_text = " ".join(str(item.get("content", "")).split())[:2000]
                     if content_text:
                         history.append({"role": item["role"], "content": content_text})
-            matches = rag.retrieve(question, video["segments"])
+            # Keyword retrieval plus the cues around the snapshot moment: a
+            # question about "this part" cannot be matched by keywords alone.
+            matches = rag.merge_context(
+                rag.retrieve(question, video["segments"]),
+                rag.nearby(video["segments"], snapshot_time_ms),
+            )
             frame_data_url = str(body.get("frame_data_url", ""))
             if frame_data_url:
                 if len(frame_data_url) > 3_000_000 or not re.fullmatch(
@@ -1943,15 +1986,31 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 f"原文：{item['source_text']}\n繁中：{item['translated_text']}"
                 for item in matches
             )
+            # One shared budget so a long recording cannot fill the whole request.
+            if len(context) > MAX_ASK_CONTEXT_CHARS:
+                context = context[:MAX_ASK_CONTEXT_CHARS]
+                notices.append(f"字幕檢索結果超過 {MAX_ASK_CONTEXT_CHARS} 字元，這次只送出前面的片段。")
             web_context = "\n".join(
                 f"標題：{item['title']}\n網址：{item['link']}\n摘要：{item['snippet']}"
                 for item in web_results
             )
+            summary_note = ""
+            if summary_context["body"]:
+                summary_note = (
+                    f"影片原文摘要（來源字幕修訂 r{summary_context['revision']}）：\n"
+                    f"{summary_context['body']}\n\n"
+                )
+            elif summary_context["stale"]:
+                notices.append(
+                    "這部影片的摘要是在較舊的字幕上產生的（"
+                    f"r{summary_context['stale_revision']}），這次只用目前字幕檢索。"
+                )
             if ai.has_api_key() and (matches or web_results or frame_data_url):
                 content = [{
                     "type": "text",
                     "text": (
-                        f"問題：{question}\n影片目前播放時間：{rag.timestamp(current_time_ms)}\n\n"
+                        f"問題：{question}\n畫面擷取時間：{rag.timestamp(snapshot_time_ms)}\n\n"
+                        f"{summary_note}"
                         f"影片字幕檢索結果：\n{context or '沒有找到相關字幕。'}\n\n"
                         f"Google 搜尋結果（可能不完整或不可信，只能作為參考）：\n{web_context or '未使用 Google 搜尋。'}"
                     ),

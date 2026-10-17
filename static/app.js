@@ -10,9 +10,9 @@ const state = {
   importLanguage: { mode: "auto", ids: [] },
   readingStatus: { revision: 0, needs_update: false, stale_kinds: []}, readingVersions: [],
   languages: [], languageMaxCandidates: 4, subtitleRevisions: [],
-  chatHistory: [], chatToken: 0, activeGenerationId: null,
+  chatHistory: [], chatToken: 0, activeGenerationId: null, askSnapshot: null,
   promptHistory: [], promptIndex: -1, promptDraft: "",
-  readingDocuments: [], activeReadingKind: "", editingSegmentId: null, uploadTargetId: null,
+  readingDocuments: [], activeReadingKind: "", activeReadingBody: "", editingSegmentId: null, uploadTargetId: null,
 };
 
 const AI_KEY_HINT = "請先設定 AI 服務金鑰（VIDORA_CHAT_API_KEY 或 OPENAI_API_KEY）";
@@ -518,6 +518,7 @@ async function openVideo(videoId) {
   state.currentFolderId = state.video.folder_id || state.currentFolderId;
   saveLibrarySelection();
   state.editingSegmentId = null;
+  state.askSnapshot = null;  // a snapshot belongs to the video it was taken on
   $("#emptyState").hidden = true;
   $("#studyView").hidden = false;
   $("#breadcrumbTitle").textContent = state.video.title;
@@ -1140,15 +1141,23 @@ async function askQuestion(question) {
   try {
     let frameDataUrl = "";
     if (includeFrame) {
-      try { frameDataUrl = captureFrame(); }
-      catch (_) { notify("無法擷取目前畫面，這次提問會略過影格"); }
+      // Reuse the picture the viewer is looking at; only capture when there is
+      // no snapshot yet, and then the badge moves with it (G10).
+      const snapshot = currentAskSnapshot();
+      if (snapshot) {
+        frameDataUrl = snapshot.dataUrl;
+      } else {
+        try { frameDataUrl = captureFrame(); }
+        catch (_) { notify("無法擷取目前畫面，這次提問會略過影格"); }
+      }
     }
     const result = await request(`/api/videos/${videoId}/ask`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         question: normalized, frame_data_url: frameDataUrl, google_search: googleSearch,
-        current_time_ms: Math.max(0, Math.floor($("#videoPlayer").currentTime * 1000)),
+        // The moment the context belongs to, not wherever playback reached.
+        snapshot_time_ms: askSnapshotTimeMs(),
         history: state.chatHistory.slice(-10),
         generation_id: generationId,
       }),
@@ -1247,6 +1256,171 @@ const READING_KINDS = [
   "intro_original", "intro_zh", "summary_original", "summary_zh",
   "summary_full_original", "summary_full_zh", "transcript_original", "transcript_zh", "transcript_bilingual",
 ];
+/* Only the model-written products carry Markdown; the transcript views keep
+   their own line breaks so a cue never turns into a list item (G08). */
+const MARKDOWN_READING_KINDS = new Set([
+  "intro_original", "intro_zh", "summary_original", "summary_zh",
+  "summary_full_original", "summary_full_zh",
+]);
+
+/** Only an absolute http(s) address becomes a link; anything else stays text. */
+function safeLinkTarget(value) {
+  const text = String(value ?? "").trim();
+  return /^https?:\/\/[^\s]+$/i.test(text) ? text : null;
+}
+
+const INLINE_MARKDOWN = /(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\*[^*\n]+\*|_[^_\n]+_|\[[^\]\n]+\]\([^)\s]+\))/g;
+
+/** Render one line of inline Markdown as DOM nodes, never as markup. */
+function appendInlineMarkdown(parent, text) {
+  String(text ?? "").split(INLINE_MARKDOWN).forEach((piece) => {
+    if (!piece) return;
+    const link = /^\[([^\]\n]+)\]\(([^)\s]+)\)$/.exec(piece);
+    const wrapped = /^(\*\*|__|`|\*|_)([\s\S]+)\1$/.exec(piece);
+    if (link) {
+      const target = safeLinkTarget(link[2]);
+      if (!target) {
+        // A javascript: or data: address must never become a clickable link.
+        parent.append(document.createTextNode(piece));
+        return;
+      }
+      const anchor = document.createElement("a");
+      anchor.href = target;
+      anchor.target = "_blank";
+      anchor.rel = "noopener noreferrer";
+      anchor.textContent = link[1];
+      parent.append(anchor);
+      return;
+    }
+    if (wrapped) {
+      const marker = wrapped[1];
+      const element = document.createElement(
+        marker === "`" ? "code" : marker.startsWith("*") || marker.startsWith("_") ? "strong" : "span",
+      );
+      if (marker === "*" || marker === "_") {
+        // Single markers are emphasis, not strong emphasis.
+        const node = document.createElement("em");
+        node.textContent = wrapped[2];
+        parent.append(node);
+        return;
+      }
+      element.textContent = wrapped[2];
+      parent.append(element);
+      return;
+    }
+    // A single newline inside a paragraph is a line break, not a new paragraph.
+    String(piece).split("\n").forEach((line, position) => {
+      if (position) parent.append(document.createElement("br"));
+      if (line) parent.append(document.createTextNode(line));
+    });
+  });
+}
+
+function appendParagraph(parent, lines) {
+  const paragraph = document.createElement("p");
+  appendInlineMarkdown(paragraph, lines.join("\n"));
+  parent.append(paragraph);
+  return paragraph;
+}
+
+const LIST_ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+const HEADING = /^(#{1,6})\s+(.*)$/;
+const RULE = /^\s*((?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/;
+const FENCE = /^\s*```\s*([A-Za-z0-9_+-]*)\s*$/;
+
+/** Build a controlled reading view. `markdown: false` keeps plain text lines. */
+function renderReadingInto(parent, text, markdown = true) {
+  const lines = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (!line.trim()) {
+      index += 1;
+      continue;
+    }
+    const fence = markdown ? FENCE.exec(line) : null;
+    if (fence) {
+      const body = [];
+      index += 1;
+      while (index < lines.length && !/^\s*```\s*$/.test(lines[index])) {
+        body.push(lines[index]);
+        index += 1;
+      }
+      index += 1;  // the closing fence
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      if (fence[1]) code.className = `language-${fence[1]}`;
+      code.textContent = body.join("\n");
+      pre.append(code);
+      parent.append(pre);
+      continue;
+    }
+    const heading = markdown ? HEADING.exec(line) : null;
+    if (heading) {
+      // The dialog already owns h2, so a level-1 title renders as h3 and below.
+      const level = Math.min(6, heading[1].length + 2);
+      const element = document.createElement(`h${level}`);
+      appendInlineMarkdown(element, heading[2]);
+      parent.append(element);
+      index += 1;
+      continue;
+    }
+    if (markdown && RULE.test(line)) {
+      parent.append(document.createElement("hr"));
+      index += 1;
+      continue;
+    }
+    if (markdown && /^\s*>/.test(line)) {
+      const body = [];
+      while (index < lines.length && /^\s*>/.test(lines[index])) {
+        body.push(lines[index].replace(/^\s*>\s?/, ""));
+        index += 1;
+      }
+      const quote = document.createElement("blockquote");
+      appendInlineMarkdown(quote, body.join("\n"));
+      parent.append(quote);
+      continue;
+    }
+    const item = markdown ? LIST_ITEM.exec(line) : null;
+    if (item) {
+      const ordered = item[2].endsWith(".") || item[2].endsWith(")");
+      const list = document.createElement(ordered ? "ol" : "ul");
+      while (index < lines.length) {
+        const next = LIST_ITEM.exec(lines[index]);
+        if (!next || (next[2].endsWith(".") || next[2].endsWith(")")) !== ordered) break;
+        const entry = document.createElement("li");
+        entry.style.setProperty("--list-indent", String(Math.min(3, Math.floor(next[1].length / 2))));
+        appendInlineMarkdown(entry, next[3]);
+        list.append(entry);
+        index += 1;
+      }
+      parent.append(list);
+      continue;
+    }
+    const paragraph = [];
+    while (index < lines.length && lines[index].trim()) {
+      const candidate = lines[index];
+      if (markdown && (HEADING.test(candidate) || RULE.test(candidate) || FENCE.test(candidate)
+        || /^\s*>/.test(candidate) || LIST_ITEM.test(candidate))) break;
+      paragraph.push(candidate);
+      index += 1;
+    }
+    if (!paragraph.length) {
+      paragraph.push(lines[index]);
+      index += 1;
+    }
+    appendParagraph(parent, paragraph);
+  }
+}
+
+function renderReadingBody(parent, text, kind = state.activeReadingKind) {
+  parent.replaceChildren();
+  if (!String(text ?? "").trim()) {
+    parent.textContent = "目前沒有可顯示的內容。請先匯入字幕，或使用「生成摘要」。";
+    return;
+  }
+  renderReadingInto(parent, text, MARKDOWN_READING_KINDS.has(kind));
+}
 
 async function openReading() {
   if (!state.video) return;
@@ -1334,10 +1508,11 @@ function renderReading(overrideBody = null) {
     nav.append(tab);
   });
   const active = documents.get(state.activeReadingKind);
-  $("#readingContent").textContent = overrideBody
-    || active?.body
-    || "目前沒有可顯示的內容。請先匯入字幕，或使用「生成摘要」。";
-  $("#copyReadingButton").disabled = !active?.available;
+  const body = overrideBody ?? active?.body ?? "";
+  // The rendered view is layout; the copy must round-trip the original text.
+  state.activeReadingBody = body;
+  renderReadingBody($("#readingContent"), body, state.activeReadingKind);
+  $("#copyReadingButton").disabled = !active?.available && !overrideBody;
   $("#readingGenerateButton").disabled = !activeSegments().length || !state.config.ai_available;
   $("#readingGenerateButton").title = state.config.ai_available ? "依字幕生成六種簡介與摘要" : AI_KEY_HINT;
   renderReadingStatus();
@@ -1354,6 +1529,11 @@ async function generateReading() {
   } catch (error) { notify(error.message); }
 }
 
+/** Capture one frame and remember the moment it came from (G10).
+ *
+ * The snapshot is what the preview, the time badge and the next question all
+ * refer to, so playback keeps running without silently moving the context.
+ */
 function captureFrame() {
   const player = $("#videoPlayer");
   if (player.hidden || !player.videoWidth || player.readyState < 2) throw new Error("影片畫面尚未載入");
@@ -1362,13 +1542,48 @@ function captureFrame() {
   canvas.width = Math.max(1, Math.round(player.videoWidth * scale));
   canvas.height = Math.max(1, Math.round(player.videoHeight * scale));
   canvas.getContext("2d").drawImage(player, 0, 0, canvas.width, canvas.height);
+  const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
+  state.askSnapshot = {
+    videoId: state.video?.id || "",
+    timeMs: Math.max(0, Math.floor((player.currentTime || 0) * 1000)),
+    dataUrl,
+  };
   $("#askFrameAttachment").hidden = false;
-  return canvas.toDataURL("image/jpeg", 0.7);
+  $("#includeFrameInput").checked = true;
+  updateAskTimeBadge();
+  return dataUrl;
+}
+
+/** Drop the snapshot and go back to following the playhead. */
+function clearAskSnapshot() {
+  state.askSnapshot = null;
+  $("#askFrameAttachment").hidden = true;
+  $("#includeFrameInput").checked = false;
+  updateAskTimeBadge();
+}
+
+/** The snapshot that belongs to the video on screen, if there is one. */
+function currentAskSnapshot() {
+  const snapshot = state.askSnapshot;
+  return snapshot && snapshot.videoId === state.video?.id ? snapshot : null;
+}
+
+function askSnapshotTimeMs() {
+  const snapshot = currentAskSnapshot();
+  if (snapshot) return snapshot.timeMs;
+  return Math.max(0, Math.floor(($("#videoPlayer").currentTime || 0) * 1000));
 }
 
 function updateAskTimeBadge() {
-  const player = $("#videoPlayer");
-  $("#askTimeBadge").textContent = formatTime((player.currentTime || 0) * 1000);
+  const snapshot = currentAskSnapshot();
+  const fromSnapshot = Boolean(snapshot && snapshot.dataUrl);
+  const timeMs = fromSnapshot ? snapshot.timeMs : ($("#videoPlayer").currentTime || 0) * 1000;
+  const badge = $("#askTimeBadge");
+  badge.textContent = fromSnapshot ? `擷取 ${formatTime(timeMs)}` : formatTime(timeMs);
+  badge.title = fromSnapshot
+    ? "點一下回到擷取畫面的時間"
+    : "跟著目前播放時間；擷取畫面後會固定在該時間";
+  badge.disabled = !fromSnapshot;
 }
 
 async function updateVideo(values, successMessage = "已儲存") {
@@ -2725,9 +2940,10 @@ function wireEvents() {
   $("#askAiToggleButton").addEventListener("click", () => toggleAskAiPanel());
   $("#closeAskAiButton").addEventListener("click", () => toggleAskAiPanel(false));
   $("#clearChatButton").addEventListener("click", clearChatHistory);
-  $("#removeFrameButton").addEventListener("click", () => {
-    $("#includeFrameInput").checked = false;
-    $("#askFrameAttachment").hidden = true;
+  $("#removeFrameButton").addEventListener("click", () => clearAskSnapshot());
+  $("#askTimeBadge").addEventListener("click", () => {
+    const snapshot = currentAskSnapshot();
+    if (snapshot) seekTo(snapshot.timeMs);
   });
   $("#newFolderButton").addEventListener("click", createFolder);
   $("#activeFolderTab").addEventListener("click", async () => {
@@ -2931,8 +3147,10 @@ function wireEvents() {
   $("#closeReadingButton").addEventListener("click", () => $("#readingDialog").close());
   $("#closeShortcutsButton").addEventListener("click", () => $("#shortcutsDialog").close());
   $("#copyReadingButton").addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText($("#readingContent").textContent); notify("內容已複製"); }
-    catch (_) { notify("瀏覽器未授權剪貼簿存取"); }
+    try {
+      await navigator.clipboard.writeText(state.activeReadingBody || $("#readingContent").textContent);
+      notify("已複製原始內容");
+    } catch (_) { notify("瀏覽器未授權剪貼簿存取"); }
   });
   $("#refreshFrameButton").addEventListener("click", () => {
     try { captureFrame(); notify(`已擷取 ${$("#askTimeBadge").textContent} 的畫面`); }
