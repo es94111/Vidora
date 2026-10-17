@@ -1834,6 +1834,13 @@ function renderJobs() {
       });
       actions.append(open);
     }
+    if (job.result_asset_id && job.video_id) {
+      const output = document.createElement("a");
+      output.className = "text-button";
+      output.href = `/api/videos/${job.video_id}/exports/${job.result_asset_id}`;
+      output.textContent = "下載輸出檔";
+      actions.append(output);
+    }
     const log = document.createElement("a");
     log.className = "text-button";
     log.href = `/api/jobs/${job.id}/logs?download=1`;
@@ -1918,6 +1925,29 @@ async function refreshProcessingStatus() {
     }
   } catch (_) { /* Polling errors should not interrupt playback. */ }
   finally { state.jobPolling = false; }
+}
+
+async function startCaptionExport() {
+  if (!state.video?.has_media) return notify("請先上傳影片");
+  if (!activeSegments().length) return notify("請先匯入或轉錄字幕");
+  const container = (state.video.filename || "").split(".").pop().toLowerCase();
+  const requested = state.video.settings?.caption_format === "ass" ? "ass" : "srt";
+  const format = container === "mkv" ? requested : "srt";
+  const mode = state.video.settings?.caption_mode || "bilingual";
+  const language = mode === "translated" ? "translated" : mode === "none" ? "original" : "bilingual";
+  const label = { bilingual: "雙語", original: "原文", translated: "中文" }[language];
+  try {
+    const result = await request(
+      `/api/videos/${state.video.id}/jobs?kind=export&subtitle_format=${format}&language=${language}`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) },
+    );
+    notify(`已排入背景輸出（${label}${format.toUpperCase()}）；可在「處理工作」下載成品`);
+    await refreshProcessingStatus();
+    state.currentJob = result.job;
+    renderProcessingStatus(result.job);
+  } catch (error) {
+    notify(error.message);
+  }
 }
 
 async function startVideoProcessing() {
@@ -2423,6 +2453,7 @@ function wireEvents() {
       previewBatchEdit();
     }
   });
+  $("#exportCaptionsJobButton").addEventListener("click", () => startCaptionExport());
   $("#openLexiconButton").addEventListener("click", () => openLexicon());
   $("#closeLexiconButton").addEventListener("click", () => $("#lexiconDialog").close());
   $("#addLexiconButton").addEventListener("click", addLexiconEntry);

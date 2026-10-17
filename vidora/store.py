@@ -93,6 +93,7 @@ def _decode_video(row, with_segments=False):
     if not isinstance(video["tags"], list):
         video["tags"] = []
     video["has_media"] = bool(video.get("media_key"))
+    video["exports"] = []
     video["favorite"] = bool(video.get("favorite", 0))
     video["folder_archived"] = bool(video.get("folder_archived", 0))
     if with_segments:
@@ -1610,6 +1611,59 @@ def retry_processing_job(job_id, owner=None):
     if job:
         add_job_event(job["id"], f"由工作 {job_id} 重試，沿用原輸入與已完成階段。", stage="等待處理")
     return job
+
+
+def add_media_asset(video_id, storage_key, owner=None, purpose="export", mime_type="",
+                    size_bytes=0, duration_ms=0, codec="", checksum=""):
+    """Record one stored object as an asset of a video, without touching its media."""
+    storage_key = str(storage_key or "").strip()
+    if not storage_key:
+        raise ValueError("缺少儲存鍵。")
+    asset_id = str(uuid.uuid4())
+    with connect() as db:
+        context = _video_context(db, video_id)
+        if context is None or (owner is not None and context["owner"] != owner):
+            return None
+        db.execute(
+            "INSERT INTO media_assets(id, video_id, owner, storage_key, purpose, source_version, "
+            "mime_type, size_bytes, duration_ms, codec, checksum, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                asset_id, video_id, context["owner"], storage_key, str(purpose or "export")[:40],
+                int(context["current_source_version"] or 1), str(mime_type or "")[:120],
+                max(0, int(size_bytes or 0)), max(0, int(duration_ms or 0)),
+                str(codec or "")[:60], str(checksum or "")[:120], _now(),
+            ),
+        )
+    return get_media_asset(video_id, asset_id)
+
+
+def get_media_asset(video_id, asset_id, owner=None):
+    with connect() as db:
+        if not _owns(db, video_id, owner):
+            return None
+        row = db.execute(
+            "SELECT * FROM media_assets WHERE video_id = ? AND id = ?", (video_id, asset_id)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def list_media_assets(video_id, owner=None, purposes=None):
+    with connect() as db:
+        if not _owns(db, video_id, owner):
+            return []
+        clauses = ["video_id = ?"]
+        args = [video_id]
+        if purposes:
+            placeholders = ", ".join("?" for _ in purposes)
+            clauses.append(f"purpose IN ({placeholders})")
+            args.extend(purposes)
+        rows = db.execute(
+            f"SELECT * FROM media_assets WHERE {' AND '.join(clauses)} "
+            "ORDER BY created_at DESC, rowid DESC",
+            args,
+        ).fetchall()
+    return [dict(row) for row in rows]
 
 
 def latest_media_asset_id(video_id):

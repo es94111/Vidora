@@ -1,5 +1,6 @@
 import hashlib
 import json
+import uuid
 import mimetypes
 import os
 import re
@@ -52,6 +53,7 @@ BUNDLE_KINDS = {"all", "text", "captions"}
 EMBED_FORMATS = {"srt", "vtt", "ass"}
 EMBED_LANGUAGES = {"bilingual", "original", "translated"}
 EMBED_LANGUAGE_LABELS = {"bilingual": "雙語", "original": "原文", "translated": "中文"}
+EMBED_CODECS_BY_CONTAINER = {".mp4", ".m4v", ".mov", ".mkv"}
 EMBED_CODECS = {
     (".mp4", "srt"): "mov_text",
     (".m4v", "srt"): "mov_text",
@@ -83,12 +85,14 @@ JOB_STEPS = {
     "transcribe": ("transcribe",),
     "translate": ("translate",),
     "summarize": ("assets",),
+    "export": ("render",),
 }
 JOB_STEP_WINDOWS = {
     "download": (0, 15),
     "transcribe": (15, 50),
     "translate": (50, 85),
     "assets": (85, 100),
+    "render": (0, 100),
 }
 job_service_lock = threading.Lock()
 job_service_instance = None
@@ -290,11 +294,77 @@ def _job_step_assets(context):
     context.report("處理完成", 100, f"已生成 {len(saved)} 份閱讀素材。")
 
 
+def _job_step_render(context):
+    """Write a subtitle video (OUT-03) and keep it as a downloadable asset."""
+    video = store.get_video(context.video_id, with_segments=True)
+    if video is None:
+        raise RuntimeError("影片已不存在。")
+    if not video.get("media_key"):
+        raise RuntimeError("請先上傳影片檔案。")
+    if not video.get("segments"):
+        raise RuntimeError("請先匯入或轉錄字幕。")
+    extension = Path(video.get("filename") or "").suffix.lower()
+    if extension not in EMBED_CODECS_BY_CONTAINER:
+        raise RuntimeError("目前支援將字幕寫入 MP4、M4V、MOV 或 MKV 影片。")
+    subtitle_format = str(context.params.get("subtitle_format") or "srt").lower()
+    language = str(context.params.get("language") or "bilingual").lower()
+    if subtitle_format not in EMBED_FORMATS:
+        raise RuntimeError("輸出字幕格式只支援 SRT、WebVTT 或 ASS。")
+    if language not in EMBED_LANGUAGES:
+        raise RuntimeError("輸出字幕語言只支援雙語、原文或中文。")
+    if extension in {".mp4", ".m4v", ".mov"} and subtitle_format != "srt":
+        raise RuntimeError("MP4、M4V 與 MOV 的字幕輸出目前只支援 SRT。")
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("輸出字幕影片需要安裝 FFmpeg。")
+    context.report("輸出字幕影片", 10, "開始將字幕寫入影片副本。")
+    store.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="vidora-export-", dir=store.DATA_DIR) as temp_dir:
+        source = Path(temp_dir) / f"source{extension}"
+        subtitle = Path(temp_dir) / f"captions.{subtitle_format}"
+        output = Path(temp_dir) / f"export{extension}"
+        media_storage().download_to(video["media_key"], source)
+        context.check()
+        subtitle.write_text(
+            captions.export_captions(
+                video["segments"], subtitle_format, language, style=video.get("settings"),
+            ),
+            encoding="utf-8",
+        )
+        label = EMBED_LANGUAGE_LABELS[language]
+        result = subprocess.run(
+            [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), "-i", str(subtitle),
+             "-map", "0", "-map", "1:0", "-c", "copy", "-c:s", EMBED_CODECS[(extension, subtitle_format)],
+             "-metadata:s:s:0", "language=und",
+             "-metadata:s:s:0", f"title=Vidora {language} captions ({subtitle_format})", str(output)],
+            capture_output=True, text=True,
+            timeout=max(120, int((video.get("duration_ms") or 0) / 1000 * 2)), check=False,
+        )
+        if result.returncode != 0 or not output.is_file():
+            raise RuntimeError(f"FFmpeg 無法寫入字幕：{(result.stderr or '')[-500:]}")
+        context.check()
+        filename = f"{_safe_filename(video['title'])}（字幕·{label}）{extension}"
+        asset = store.add_media_asset(
+            context.video_id, f"export/{uuid.uuid4().hex}{extension}",
+            purpose="export", mime_type=video.get("media_type") or "video/mp4",
+            size_bytes=output.stat().st_size, duration_ms=video.get("duration_ms") or 0,
+            codec=EMBED_CODECS[(extension, subtitle_format)],
+        )
+        if asset is None:
+            raise RuntimeError("影片已不存在。")
+        if not media_storage().save(asset["storage_key"], output, asset["mime_type"]):
+            raise RuntimeError("無法儲存輸出檔案。")
+    context.mark_result(asset["id"])
+    context.save_checkpoint(render=True, export_asset=asset["id"])
+    context.report("輸出完成", 100, f"已產生「{filename}」。")
+
+
 JOB_STEP_FUNCTIONS = {
     "download": _job_step_download,
     "transcribe": _job_step_transcribe,
     "translate": _job_step_translate,
     "assets": _job_step_assets,
+    "render": _job_step_render,
 }
 
 
@@ -526,7 +596,12 @@ class VidoraHandler(BaseHTTPRequestHandler):
         match = re.fullmatch(r"/api/videos/([^/]+)", path)
         if match:
             video = self._video(match.group(1), with_segments=True)
-            return self._json(200, {"video": video}) if video else self._error(404, "找不到這部影片。")
+            if not video:
+                return self._error(404, "找不到這部影片。")
+            video["exports"] = store.list_media_assets(
+                video["id"], owner=self._owner(), purposes=("export",),
+            )
+            return self._json(200, {"video": video})
         match = re.fullmatch(r"/api/chat/generations/([^/]+)", path)
         if match:
             generation = store.get_chat_generation(match.group(1), owner=self._owner())
@@ -569,6 +644,9 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 "needs_update": bool(status.get("needs_update")),
                 "stale_kinds": status.get("stale_kinds", []),
             })
+        match = re.fullmatch(r"/api/videos/([^/]+)/exports/([^/]+)", path)
+        if match:
+            return self._serve_export(match.group(1), match.group(2))
         match = re.fullmatch(r"/api/videos/([^/]+)/bundle", path)
         if match:
             kind = (query.get("kind", ["all"])[0] or "all").lower()
@@ -714,7 +792,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 return self._ask(match.group(1))
             match = re.fullmatch(r"/api/videos/([^/]+)/jobs", path)
             if match:
-                return self._create_video_job(match.group(1))
+                return self._create_video_job(match.group(1), query)
             match = re.fullmatch(r"/api/chat/generations/([^/]+)/cancel", path)
             if match:
                 cancelled = store.cancel_chat_generation(match.group(1), owner=self._owner())
@@ -1047,18 +1125,45 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 print(f"Unable to delete media object {media_key}: {error}")
         return self._json(200, {"deleted": True, "media_removed": removed, **summary})
 
-    def _create_video_job(self, video_id):
-        video = self._video(video_id)
+    def _create_video_job(self, video_id, query=None):
+        query = query or {}
+        body = self._body()
+
+        def option(name, default=""):
+            """Body first, then the query string, so a link can pre-fill it."""
+            value = body.get(name)
+            if value in (None, ""):
+                value = query.get(name, [""])[0]
+            return str(value if value is not None else default).strip()
+
+        kind = (option("kind") or "pipeline").lower()
+        video = self._video(video_id, with_segments=(kind == "export"))
         if not video:
             return self._error(404, "找不到這部影片。")
-        body = self._body()
-        kind = str(body.get("kind") or "pipeline").strip().lower()
         if kind not in JOB_STEPS:
             return self._error(400, "不支援的工作類型。")
         owner = self._owner()
         if kind != "refetch" and not video.get("media_key"):
             return self._error(400, "請先上傳影片，再啟動背景處理。")
         params = {}
+        if kind == "export":
+            params = {
+                "subtitle_format": (option("subtitle_format") or "srt").lower(),
+                "language": (option("language") or "bilingual").lower(),
+            }
+            if params["subtitle_format"] not in EMBED_FORMATS:
+                return self._error(415, "輸出字幕格式只支援 SRT、WebVTT 或 ASS。")
+            if params["language"] not in EMBED_LANGUAGES:
+                return self._error(415, "輸出字幕語言只支援雙語、原文或中文。")
+            if not video.get("segments"):
+                return self._error(400, "請先匯入或轉錄字幕，再輸出字幕影片。")
+            extension = Path(video.get("filename") or "").suffix.lower()
+            if extension in {".mp4", ".m4v", ".mov"} and params["subtitle_format"] != "srt":
+                return self._error(
+                    415, "MP4、M4V 與 MOV 的字幕輸出目前只支援 SRT；MKV 可選 WebVTT 或 ASS。",
+                )
+            if not shutil.which("ffmpeg"):
+                return self._error(503, "輸出字幕影片需要安裝 FFmpeg。")
         if kind == "refetch":
             url = str(body.get("url") or "").strip()
             if url:
@@ -1071,7 +1176,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
         auto_process = bool(body.get("auto_process", kind == "pipeline"))
         if kind in {"pipeline", "transcribe", "translate", "summarize"} and not ai.has_api_key():
             return self._error(503, "尚未設定 OPENAI_API_KEY。")
-        language = str(body.get("language") or video.get("language_selection") or "")[:20]
+        language = (option("language") or video.get("language_selection") or "")[:20]
         try:
             job = store.create_processing_job(
                 video_id, language, auto_process=auto_process, owner=owner, kind=kind, params=params,
@@ -1377,12 +1482,30 @@ class VidoraHandler(BaseHTTPRequestHandler):
         video = self._video(video_id)
         if not video or not video.get("media_key"):
             return self._error(404, "找不到影片檔案。")
+        filename = _safe_filename(video.get("filename") or f"{video['title']}.mp4") if download else ""
+        return self._stream_object(
+            video["media_key"], video.get("media_type") or "application/octet-stream", filename,
+        )
+
+    def _serve_export(self, video_id, asset_id):
+        video = self._video(video_id)
+        if not video:
+            return self._error(404, "找不到這部影片。")
+        asset = store.get_media_asset(video_id, asset_id, owner=self._owner())
+        if not asset or asset["purpose"] != "export" or asset["retired_at"]:
+            return self._error(404, "找不到這個輸出檔案。")
+        suffix = Path(asset["storage_key"]).suffix or ".mp4"
+        filename = _safe_filename(f"{video['title']}-字幕{suffix}")
+        return self._stream_object(asset["storage_key"], asset["mime_type"] or "video/mp4", filename)
+
+    def _stream_object(self, storage_key, mime_type, filename=""):
+        """Serve one stored object with range support, private to its owner."""
         range_header = self.headers.get("Range", "")
         stream = None
         headers_sent = False
         try:
             storage = media_storage()
-            size = storage.size(video["media_key"])
+            size = storage.size(storage_key)
             start, end = 0, None
             partial = bool(range_header)
             if range_header:
@@ -1405,19 +1528,18 @@ class VidoraHandler(BaseHTTPRequestHandler):
                     self._range_not_satisfiable(size)
                     return
                 end = min(end, size - 1)
-            stream, size = storage.open_range(video["media_key"], start, end, size)
+            stream, size = storage.open_range(storage_key, start, end, size)
             if start >= size:
                 self._range_not_satisfiable(size)
                 return
             actual_end = min(end if end is not None else size - 1, size - 1)
             length = actual_end - start + 1
             self.send_response(206 if partial else 200)
-            self.send_header("Content-Type", video.get("media_type") or "application/octet-stream")
+            self.send_header("Content-Type", mime_type or "application/octet-stream")
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Cache-Control", "private, max-age=0, must-revalidate")
             self.send_header("Content-Length", str(length))
-            if download:
-                filename = _safe_filename(video.get("filename") or f"{video['title']}.mp4")
+            if filename:
                 self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{urllib.parse.quote(filename)}")
             if partial:
                 self.send_header("Content-Range", f"bytes {start}-{actual_end}/{size}")

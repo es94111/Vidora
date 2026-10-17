@@ -187,6 +187,11 @@ function jsonPayloadFor(url, method = "GET") {
       ],
     };
   }
+  if (path.includes("/jobs?") && path.includes("kind=export")) {
+    return { job: { id: "export-job", video_id: "11111111-1111-4111-8111-111111111111", kind: "export",
+                    status: "queued", step: "等待處理", progress: 0, attempt: 0, error: "",
+                    result_asset_id: null, cancel_requested: false, params: { subtitle_format: "srt", language: "bilingual" } } };
+  }
   if (path.endsWith("/subtitles")) {
     return {
       applied: true, revision: 2, previous_revision: 1,
@@ -485,6 +490,35 @@ await context.openVideo(VIDEOS[0].id);
 const stored = JSON.parse(windowStub.localStorage.getItem("vidora:library-selection") || "{}");
 assert.equal(stored.videoId, VIDEOS[0].id, "opening a video must remember it");
 assert.equal(typeof stored.archived, "boolean", "the archived tab must be remembered too");
+
+// --- background caption export ---------------------------------------------
+evaluate("state.video = " + JSON.stringify({
+  ...VIDEOS[0], has_media: true, filename: "v.mkv", current_subtitle_revision: 1,
+  settings: { ...DEFAULT_SETTINGS, caption_format: "ass", caption_mode: "bilingual" },
+  segments: first.segments,
+}));
+requests.length = 0;
+await context.startCaptionExport();
+const exportCall = requests.find((url) => url.includes("kind=export"));
+assert.ok(exportCall, `queueing an export must call the API: ${JSON.stringify(requests)}`);
+assert.ok(exportCall.includes("subtitle_format=ass"), "an MKV may carry ASS output");
+assert.ok(exportCall.includes("language=bilingual"), "the caption mode decides the language");
+
+evaluate("state.video = { ...state.video, filename: 'v.mp4' }");
+requests.length = 0;
+await context.startCaptionExport();
+const mp4Call = requests.find((url) => url.includes("kind=export"));
+assert.ok(mp4Call.includes("subtitle_format=srt"), "an MP4 output falls back to SRT");
+
+// A finished export job must offer its artifact for download.
+evaluate("state.jobs = [{ id: 'export-job', video_id: '11111111-1111-4111-8111-111111111111'," +
+         " kind: 'export', status: 'completed', step: '輸出完成', progress: 100, attempt: 1," +
+         " error: '', result_asset_id: 'asset-1', created_at: new Date().toISOString() }]");
+context.renderJobs();
+const downloadLink = byId("jobCenterList").children[0].children[2].children[0];
+assert.equal(downloadLink.href, "/api/videos/11111111-1111-4111-8111-111111111111/exports/asset-1",
+             "a finished export must link to its file");
+assert.equal(downloadLink.textContent, "下載輸出檔");
 
 // --- saved conversations ----------------------------------------------------
 const chatVideo = { ...VIDEOS[0], segments: first.segments };
