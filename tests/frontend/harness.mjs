@@ -218,7 +218,12 @@ const windowStub = {
   history: { replaceState() {} },
   matchMedia: () => ({ matches: false }),
   addEventListener(type, handler) { listen(`window:${type}`, handler); },
-  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  localStorage: {
+    store: new Map(),
+    getItem(key) { return this.store.has(key) ? this.store.get(key) : null; },
+    setItem(key, value) { this.store.set(key, String(value)); },
+    removeItem(key) { this.store.delete(key); },
+  },
   confirm: () => true,
   prompt: () => null,
   requestAnimationFrame: (callback) => setTimeout(callback, 0),
@@ -416,7 +421,7 @@ assert.ok(byId("languageDetectionNote").textContent.includes("英文"), "the not
 
 // --- a late answer must not leak into another video ------------------------
 const deferred = [];
-sandbox.fetch = async (url) => {
+sandbox.fetch = async (url, options = {}) => {
   requests.push(String(url));
   if (String(url).includes("/ask")) {
     return {
@@ -453,6 +458,27 @@ assert.equal(
   evaluate("$('#chatMessages').children.length"), renderedBefore,
   "an answer for the previous video must not be rendered in the new one",
 );
+
+// --- library selection is restored between visits ---------------------------
+const restoreVideo = VIDEOS[1];
+windowStub.localStorage.setItem("vidora:library-selection", JSON.stringify({
+  videoId: restoreVideo.id, folderId: "f1", archived: false,
+}));
+requests.length = 0;
+assert.equal(await context.restoreLibrarySelection(), true, "a saved selection must be restored");
+assert.ok(
+  requests.some((url) => url.includes(restoreVideo.id)),
+  `the saved video must be reopened: ${JSON.stringify(requests)}`,
+);
+assert.equal(evaluate("state.currentFolderId"), "f1", "the saved folder must come back");
+
+windowStub.localStorage.removeItem("vidora:library-selection");
+assert.equal(await context.restoreLibrarySelection(), false, "nothing saved means nothing to restore");
+
+await context.openVideo(VIDEOS[0].id);
+const stored = JSON.parse(windowStub.localStorage.getItem("vidora:library-selection") || "{}");
+assert.equal(stored.videoId, VIDEOS[0].id, "opening a video must remember it");
+assert.equal(typeof stored.archived, "boolean", "the archived tab must be remembered too");
 
 // --- saved conversations ----------------------------------------------------
 const chatVideo = { ...VIDEOS[0], segments: first.segments };

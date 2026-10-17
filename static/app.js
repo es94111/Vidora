@@ -418,8 +418,10 @@ function renderFolderNav() {
     select.append(name, count, summary);
     select.addEventListener("click", () => {
       state.currentFolderId = folder.id;
+      state.archived = false;
       renderFolderNav();
       renderVideoNav();
+      saveLibrarySelection();
       const next = visibleLibraryVideos()[0];
       if (next) openVideo(next.id).catch((error) => notify(error.message));
       else {
@@ -516,6 +518,7 @@ async function openVideo(videoId) {
   state.currentJob = null;
   renderProcessingStatus(null);
   state.currentFolderId = state.video.folder_id || state.currentFolderId;
+  saveLibrarySelection();
   state.editingSegmentId = null;
   $("#emptyState").hidden = true;
   $("#studyView").hidden = false;
@@ -1226,6 +1229,46 @@ async function updateVideo(values, successMessage = "已儲存") {
 }
 
 const LEXICON_SOURCE_LIMIT = 120;
+const LIBRARY_SELECTION_KEY = "vidora:library-selection";
+
+function readLibrarySelection() {
+  try {
+    const raw = window.localStorage.getItem(LIBRARY_SELECTION_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (!parsed || typeof parsed !== "object") return null;
+    return {
+      videoId: typeof parsed.videoId === "string" ? parsed.videoId : "",
+      folderId: typeof parsed.folderId === "string" ? parsed.folderId : "",
+      archived: Boolean(parsed.archived),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+function saveLibrarySelection() {
+  try {
+    window.localStorage.setItem(LIBRARY_SELECTION_KEY, JSON.stringify({
+      videoId: state.video?.id || "",
+      folderId: state.currentFolderId || "",
+      archived: Boolean(state.archived),
+    }));
+  } catch (_) { /* private mode must not break the library */ }
+}
+
+async function restoreLibrarySelection() {
+  const saved = readLibrarySelection();
+  if (!saved) return false;
+  state.archived = saved.archived;
+  state.currentFolderId = saved.folderId || null;
+  try {
+    await refreshVideos(saved.videoId || undefined);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 const REVISION_KIND_LABELS = {
   legacy: "升級前字幕", archived: "被取代的字幕", manual_batch: "批次校正前",
   replace: "重新匯入前", retranslate: "重新翻譯前", segment_edit: "手動修改前",
@@ -2351,6 +2394,7 @@ function wireEvents() {
     updateFolder(folder.id, { archived: false }, "資料夾已還原", () => {
       state.archived = false;
       state.currentFolderId = folder.id;
+      saveLibrarySelection();
     });
   });
   $("#folderDeleteButton").addEventListener("click", () => {
@@ -2499,7 +2543,7 @@ async function bootstrap() {
     $("#sessionEmail").textContent = state.session.email || "";
     const authError = new URLSearchParams(window.location.search).get("auth_error");
     if (authError) notify(authError === "cancelled" ? "已取消 Google 登入" : "Google 登入未完成");
-    if (!await openVideoFromHash()) await refreshVideos();
+    if (!await openVideoFromHash() && !await restoreLibrarySelection()) await refreshVideos();
     clearInterval(state.processingTimer);
     state.processingTimer = setInterval(refreshProcessingStatus, 2500);
     refreshProcessingStatus();
