@@ -154,7 +154,7 @@ BORDER_STYLES = {"outline": 1, "box": 3}
 #   ass:   the ASS style column, or "" when the field shapes another column
 CAPTION_STYLE_SCHEMA = (
     {"group": "text", "key": "font_family", "type": "text", "default": "Arial",
-     "max_length": 64, "ass": "Fontname", "label": "字型"},
+     "max_length": 64, "ass": "Fontname", "safe_name": True, "label": "字型"},
     # 12-48 keeps the previously stored range, and scales to 23-91 in ASS.
     {"group": "text", "key": "font_size", "type": "int", "default": 22, "min": 12, "max": 48,
      "ass": "Fontsize", "label": "字級", "scale": ASS_FONT_SCALE},
@@ -195,7 +195,7 @@ CAPTION_STYLE_SCHEMA = (
     {"group": "scale", "key": "rotation", "type": "int", "default": 0, "min": -180, "max": 180,
      "ass": "Angle", "label": "旋轉"},
     {"group": "advanced", "key": "style_name", "type": "text", "default": "Default", "max_length": 32,
-     "ass": "Name", "label": "樣式名稱"},
+     "ass": "Name", "safe_name": True, "label": "樣式名稱"},
     {"group": "advanced", "key": "encoding", "type": "int", "default": 1, "min": 0, "max": 255,
      "ass": "Encoding", "label": "編碼"},
     {"group": "advanced", "key": "inline_font_scale", "type": "bool", "default": False, "ass": "",
@@ -244,6 +244,16 @@ def bounded_text(value, default, limit):
     return text or default
 
 
+# A comma would add a column to the ASS style line, and braces would open an
+# override block, so the two name fields cannot contain them.
+ASS_NAME_FORBIDDEN = str.maketrans({",": "", "{": "", "}": "", "\\": ""})
+
+
+def bounded_name(value, default, limit):
+    text = bounded_text(value, default, limit).translate(ASS_NAME_FORBIDDEN)
+    return text.strip() or default
+
+
 def clean_caption_style(settings):
     """Validate every style field, in the order the schema lists them.
 
@@ -264,6 +274,8 @@ def clean_caption_style(settings):
             choices = [value for value, _ in field["choices"]]
             chosen = str(settings.get(key) or "").strip().lower()
             style[key] = chosen if chosen in choices else default
+        elif field.get("safe_name"):
+            style[key] = bounded_name(settings.get(key), default, field.get("max_length", 64))
         else:
             style[key] = bounded_text(settings.get(key), default, field.get("max_length", 64))
     # A video saved before the nine-grid existed keeps its top/middle/bottom

@@ -978,6 +978,15 @@ function captionStyleSchema() {
   return schema?.fields?.length ? schema : FALLBACK_CAPTION_STYLE_SCHEMA;
 }
 
+// ASS names one font, so a Latin face would drop its CJK glyphs; the overlay
+// keeps a CJK-safe fallback stack after the chosen family (G07).
+const CAPTION_FALLBACK_FONTS = '"PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
+
+function captionFontStack(family) {
+  const chosen = String(family || "").trim().replace(/["',]/g, "");
+  return chosen ? `"${chosen}", ${CAPTION_FALLBACK_FONTS}` : CAPTION_FALLBACK_FONTS;
+}
+
 function captionStyleControlId(key) {
   return `captionStyle_${key}`;
 }
@@ -1140,7 +1149,7 @@ function applySettings() {
   ["#captionSource", "#captionTranslation"].forEach((selector) => {
     const line = $(selector);
     line.style.fontSize = `${style.fontSize}px`;
-    line.style.fontFamily = style.values.font_family;
+    line.style.fontFamily = captionFontStack(style.values.font_family);
     line.style.fontWeight = style.values.bold ? "700" : "400";
     line.style.fontStyle = style.values.italic ? "italic" : "normal";
     line.style.color = style.fontColor;

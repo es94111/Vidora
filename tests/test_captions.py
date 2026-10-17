@@ -239,6 +239,19 @@ class StyleSchemaTests(unittest.TestCase):
         self.assertEqual(style["encoding"], 255)
         self.assertTrue(style["inline_font_scale"])
 
+    def test_a_name_field_cannot_break_the_style_line(self):
+        """A comma would add a column, so the two name fields drop it."""
+        style = captions.clean_caption_style({"font_family": "Arial, Bold", "style_name": "My,Style"})
+        self.assertEqual(style["font_family"], "Arial Bold")
+        self.assertEqual(style["style_name"], "MyStyle")
+        style = captions.clean_caption_style({"font_family": "{pos}name", "style_name": "\\N"})
+        self.assertEqual(style["font_family"], "posname")
+        self.assertEqual(style["style_name"], "N")
+        self.assertEqual(captions.clean_caption_style({"font_family": ",,,"})["font_family"], "Arial")
+        text = captions.export_ass(SEGMENTS, "bilingual", {"font_family": "Arial, Bold"})
+        self.assertEqual(field(text, "Fontname"), "Arial Bold")
+        self.assertEqual(len(style_line(text)), 23, "the line still has exactly its own columns")
+
     def test_the_alignment_sets_the_playback_row(self):
         self.assertEqual(captions.clean_caption_style({"caption_alignment": 1})["position"], "bottom")
         self.assertEqual(captions.clean_caption_style({"caption_alignment": 5})["position"], "middle")
