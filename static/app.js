@@ -7,7 +7,7 @@ const state = {
   jobs: [], jobCenterTimer: null, jobBadgeTimer: null, folderDialogId: null,
   lexicon: { entries: [], revision: 0, limit: 0, max_source_length: 0},
   languages: [], languageMaxCandidates: 4,
-  chatHistory: [],
+  chatHistory: [], chatToken: 0,
   readingDocuments: [], activeReadingKind: "", editingSegmentId: null, uploadTargetId: null,
 };
 
@@ -511,6 +511,7 @@ async function openVideo(videoId) {
   $("#videoActionsMenu").hidden = true;
   $("#moreActionsButton").setAttribute("aria-expanded", "false");
   state.chatHistory = [];
+  state.chatToken += 1;  // a late answer must never land in another video's panel
   state.currentJob = null;
   renderProcessingStatus(null);
   state.currentFolderId = state.video.folder_id || state.currentFolderId;
@@ -1064,6 +1065,8 @@ async function askQuestion(question) {
   const includeFrame = $("#includeFrameInput").checked && !$("#includeFrameInput").disabled;
   const googleSearch = $("#googleSearchInput").checked && !$("#googleSearchInput").disabled;
   if (!activeSegments().length && !includeFrame && !googleSearch) return notify("請先匯入字幕或完成語音轉錄");
+  const videoId = state.video.id;
+  const token = ++state.chatToken;
   addChatMessage("user", normalized);
   const pending = addChatMessage("assistant", googleSearch ? "正在搜尋影片字幕與網路資料…" : "正在搜尋影片字幕…");
   try {
@@ -1072,7 +1075,7 @@ async function askQuestion(question) {
       try { frameDataUrl = captureFrame(); }
       catch (_) { notify("無法擷取目前畫面，這次提問會略過影格"); }
     }
-    const result = await request(`/api/videos/${state.video.id}/ask`, {
+    const result = await request(`/api/videos/${videoId}/ask`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1082,11 +1085,13 @@ async function askQuestion(question) {
       }),
     });
     pending.remove();
+    if (token !== state.chatToken || state.video?.id !== videoId) return;
     addChatMessage("assistant", result.answer, { notice: result.notice, sources: result.sources, webSources: result.web_sources });
     state.chatHistory.push({ role: "user", content: normalized }, { role: "assistant", content: result.answer });
     state.chatHistory = state.chatHistory.slice(-10);
   } catch (error) {
     pending.remove();
+    if (token !== state.chatToken || state.video?.id !== videoId) return;
     addChatMessage("assistant", error.message);
   }
 }
@@ -1681,6 +1686,7 @@ function toggleSidebar() {
 
 function clearChatHistory() {
   state.chatHistory = [];
+  state.chatToken += 1;
   const messages = $("#chatMessages");
   messages.replaceChildren();
   const welcome = document.createElement("div");

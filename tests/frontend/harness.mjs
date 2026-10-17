@@ -362,6 +362,46 @@ assert.equal(byId("languageCandidateList").children.length, 2, "candidate chips 
 assert.equal(byId("languageDetectionNote").hidden, false, "a detected mismatch must be shown");
 assert.ok(byId("languageDetectionNote").textContent.includes("英文"), "the note names the detected language");
 
+// --- a late answer must not leak into another video ------------------------
+const deferred = [];
+sandbox.fetch = async (url) => {
+  requests.push(String(url));
+  if (String(url).includes("/ask")) {
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => "application/json" },
+      json: () => new Promise((resolve) => deferred.push(() => resolve({ answer: "舊影片的答案" }))),
+      text: async () => "{}",
+    };
+  }
+  return fakeResponse(jsonPayloadFor(String(url)));
+};
+
+const first = { ...VIDEOS[0], segments: [{ id: 1, start_ms: 0, end_ms: 500, source_text: "hello", translated_text: "你好" }] };
+const second = { ...VIDEOS[1], segments: [] };
+evaluate(`state.video = ${JSON.stringify(first)}`);
+evaluate("state.chatToken = 0");
+const askPromise = context.askQuestion("這是第一部影片的問題");
+await flush(2);
+assert.equal(deferred.length, 1, "the answer must still be in flight");
+
+// The viewer moves to another video while the answer is on its way.
+evaluate(`state.video = ${JSON.stringify(second)}`);
+evaluate("state.chatHistory = []; state.chatToken += 1;");
+const renderedBefore = evaluate("$('#chatMessages').children.length");
+deferred.shift()();
+await askPromise;
+await flush(2);
+assert.equal(
+  evaluate("state.chatHistory.length"), 0,
+  "an answer for the previous video must not enter the new video's history",
+);
+assert.equal(
+  evaluate("$('#chatMessages').children.length"), renderedBefore,
+  "an answer for the previous video must not be rendered in the new one",
+);
+
 // --- account lexicon -------------------------------------------------------
 context.openLexicon();
 await flush();
