@@ -907,8 +907,19 @@ assert.ok(
   requests.some((url) => url.endsWith("/subtitles")),
   `merging must use the subtitle batch endpoint: ${JSON.stringify(requests)}`,
 );
-const mergeBody = evaluate("state.video.current_subtitle_revision");
-assert.equal(mergeBody, 2, "the harness stub keeps the revision the API reported");
+// The response the API returns must replace the cue list, drop the editor and
+// keep the new revision — the stub answers with one merged cue.
+assert.equal(evaluate("state.video.segments.length"), 1, "the merged cue list must be adopted");
+assert.equal(evaluate("state.video.segment_count"), 1, "the count follows the cue list");
+assert.equal(
+  evaluate("state.video.current_subtitle_revision"), 2,
+  "the revision the API reported is kept",
+);
+assert.equal(evaluate("state.editingSegmentId"), null, "the editor must close after a merge");
+assert.ok(
+  byId("toast").textContent.includes("已合併上一段"),
+  `the user must be told what happened: ${byId("toast").textContent}`,
+);
 
 byId("batchStripLineBreaks").checked = true;
 byId("batchFind").value = "";

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from vidora import server, store
+from vidora import jobs, server, store
 
 from .helpers import ApiTestCase, quiet
 
@@ -199,6 +199,23 @@ class EmbedJobTests(ApiTestCase):
         self.assertIn("FFmpeg", finished["error"])
         titles = [video["title"] for video in store.list_videos(owner=OWNER)]
         self.assertNotIn("影片（含字幕·雙語）", titles, "a failed job must not leave an empty video")
+
+    def test_a_lost_lease_still_removes_the_half_built_copy(self):
+        """A step that cannot write its checkpoint must not leak an empty video."""
+        status, payload = self.queue()
+        self.assertEqual(status, 202, payload)
+        service = jobs.JobService(
+            concurrency=1, handlers={"embed": server._run_video_job}, logger=quiet,
+        )
+        self.addCleanup(service.stop)
+        with mock.patch.object(store, "save_job_checkpoint", return_value=None), \
+                mock.patch.object(server, "print", quiet, create=True):
+            service.run_job(payload["job"]["id"])
+        titles = [video["title"] for video in store.list_videos(owner=OWNER)]
+        self.assertNotIn(
+            "影片（含字幕·雙語）", titles,
+            "a lease loss during the copy must not leave an empty video",
+        )
 
     def test_an_impossible_copy_is_refused_before_queueing(self):
         video = store.create_video("MP4 影片", owner=OWNER)

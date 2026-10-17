@@ -1115,7 +1115,7 @@ function captionPresentation() {
     return {
       format: "ass",
       approximate: true,
-      note: "畫面以近似 ASS 外框呈現；下載的 ASS 檔保留完整樣式（字型、邊距、縮放仍由播放器決定）。",
+      note: "畫面以套用後的樣式呈現並近似 ASS 外框；垂直邊距與 ASS 專屬欄位以輸出檔為準。",
     };
   }
   return { format: "vtt", approximate: false, note: "畫面以 WebVTT 樣式呈現。" };
@@ -1146,6 +1146,10 @@ function applySettings() {
   // The chosen outline/box look is a CSS class, and the numbers the user picked
   // are applied inline so playback and the file agree (G07).
   overlay.classList.toggle("caption-outline", style.borderStyle === "outline");
+  // Left and right margins shift the text column; ASS units are on a 1920-wide
+  // canvas, so they map to a percentage of the player width (G07).
+  overlay.style.paddingLeft = `${(style.values.margin_l / 1920 * 100).toFixed(2)}%`;
+  overlay.style.paddingRight = `${(style.values.margin_r / 1920 * 100).toFixed(2)}%`;
   ["#captionSource", "#captionTranslation"].forEach((selector) => {
     const line = $(selector);
     line.style.fontSize = `${style.fontSize}px`;

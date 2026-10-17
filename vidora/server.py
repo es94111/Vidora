@@ -538,18 +538,20 @@ def _job_step_embed(context):
     label = EMBED_LANGUAGE_LABELS[language]
     extension = Path(video.get("filename") or "").suffix.lower()
     copy_id = context.checkpoint.get("embed_video")
-    if not copy_id:
-        copy = store.create_video(
-            f"{video['title']}（含字幕·{label}）", video.get("folder_id"), video.get("source_url"),
-            owner=owner,
-        )
-        if copy is None:
-            raise RuntimeError("無法建立字幕副本影片。")
-        copy_id = copy["id"]
-        context.save_checkpoint(embed_video=copy_id)
-    context.report("輸出字幕影片", 10, f"開始建立「{label}」字幕副本。")
     store.DATA_DIR.mkdir(parents=True, exist_ok=True)
     try:
+        if not copy_id:
+            copy = store.create_video(
+                f"{video['title']}（含字幕·{label}）", video.get("folder_id"), video.get("source_url"),
+                owner=owner,
+            )
+            if copy is None:
+                raise RuntimeError("無法建立字幕副本影片。")
+            copy_id = copy["id"]
+            # Remembered before the render so a retry reuses this copy instead of
+            # leaving a second empty video behind.
+            context.save_checkpoint(embed_video=copy_id)
+        context.report("輸出字幕影片", 10, f"開始建立「{label}」字幕副本。")
         with tempfile.TemporaryDirectory(prefix="vidora-embed-", dir=store.DATA_DIR) as temp_dir:
             output = _render_embedded_copy(
                 video, temp_dir, extension, subtitle_format, language, check=context.check,
@@ -562,9 +564,16 @@ def _job_step_embed(context):
             store.update_video(copy_id, {"duration_ms": video.get("duration_ms") or 0}, owner=owner)
     except Exception:
         # Nothing usable was produced, so the copy must not linger in the library.
-        context.save_checkpoint(embed_video=None)
+        # Deleting does not need the lease, and the checkpoint write is best
+        # effort: a cancelled or lease-lost step may not be able to write at all.
         _discard_video(copy_id, owner)
+        try:
+            context.save_checkpoint(embed_video=None)
+        except Exception as error:
+            print(f"Vidora job {context.job_id} could not clear its embed checkpoint: {error}")
         raise
+    # The copy is complete here, so a lease loss from now on leaves a usable
+    # video and the checkpoint stops a retry from rendering it twice.
     context.save_checkpoint(embed=True, embed_video=copy_id)
     context.report("輸出完成", 100, f"已建立「{label}」字幕副本影片，可在工作紀錄開啟。")
 

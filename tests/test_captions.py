@@ -257,7 +257,9 @@ class StyleSchemaTests(unittest.TestCase):
         self.assertEqual(captions.clean_caption_style({"caption_alignment": 5})["position"], "middle")
         self.assertEqual(captions.clean_caption_style({"caption_alignment": 9})["position"], "top")
 
-    def test_a_video_saved_before_the_grid_keeps_its_position(self):
+    def test_the_cleaner_falls_back_to_a_legacy_position(self):
+        # The stored data is migrated once (see the migration tests); this keeps
+        # the cleaner honest if it ever receives a raw legacy mapping.
         style = captions.clean_caption_style({"position": "middle"})
         self.assertEqual(style["caption_alignment"], 5, "the legacy choice must survive")
         self.assertEqual(style["position"], "middle")
