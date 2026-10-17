@@ -547,7 +547,9 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 body = json.dumps(video["segments"], ensure_ascii=False, indent=2).encode("utf-8")
                 mime = "application/json; charset=utf-8"
             else:
-                body = captions.export_captions(video["segments"], fmt, language).encode("utf-8")
+                body = captions.export_captions(
+                    video["segments"], fmt, language, style=video.get("settings"),
+                ).encode("utf-8")
                 mime = {
                     "vtt": "text/vtt; charset=utf-8",
                     "srt": "application/x-subrip; charset=utf-8",
@@ -1093,9 +1095,13 @@ class VidoraHandler(BaseHTTPRequestHandler):
         filename = _safe_filename(video["title"])
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("transcript-original.vtt", captions.export_captions(video["segments"], "vtt", "original"))
-            archive.writestr("transcript-zh.vtt", captions.export_captions(video["segments"], "vtt", "translated"))
-            archive.writestr("transcript-bilingual.vtt", captions.export_captions(video["segments"], "vtt", "bilingual"))
+            for name, language in (("original", "original"), ("zh", "translated"), ("bilingual", "bilingual")):
+                archive.writestr(
+                    f"transcript-{name}.vtt",
+                    captions.export_captions(
+                        video["segments"], "vtt", language, style=video.get("settings"),
+                    ),
+                )
             archive.writestr("transcript.json", json.dumps(video["segments"], ensure_ascii=False, indent=2))
             for document in self._reading_documents(video):
                 if document["available"]:
@@ -1182,7 +1188,9 @@ class VidoraHandler(BaseHTTPRequestHandler):
             output = Path(temp_dir) / f"embedded{extension}"
             media_storage().download_to(video["media_key"], source)
             subtitle.write_text(
-                captions.export_captions(video["segments"], subtitle_format, subtitle_language),
+                captions.export_captions(
+                    video["segments"], subtitle_format, subtitle_language, style=video.get("settings"),
+                ),
                 encoding="utf-8",
             )
             subtitle_codec = EMBED_CODECS[(extension, subtitle_format)]
