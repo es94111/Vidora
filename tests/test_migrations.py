@@ -364,6 +364,12 @@ class VersionTwoUpgradeTests(MigrationTestCase):
         folders = {folder["id"]: folder for folder in store.list_folders()}
         self.assertTrue(folders["f1"]["updated_at"])
         self.assertIn("lexicon", {row["name"] for row in self.query("SELECT name FROM sqlite_master WHERE type = 'table'")})
+        tables = {row["name"] for row in self.query("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        self.assertIn("lexicon", tables)
+        # G05 adds the transcription correction rule book next to the glossary.
+        self.assertIn("correction_lexicon", tables)
+        self.assertIn("correction_lexicon_state", tables)
+        self.assertEqual(store.get_correction_lexicon("alice@example.com")["entries"], [])
         backups = sorted((self.data_dir / "backups").glob("vidora-v2-*.sqlite3"))
         self.assertEqual(len(backups), 1, "each pre-upgrade version must be backed up")
 

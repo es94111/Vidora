@@ -77,6 +77,8 @@ function listen(key, handler) {
   listeners.get(key).push(handler);
 }
 
+const selectorElements = new Map();
+
 const documentStub = {
   body: makeElement("body"),
   documentElement: makeElement("html"),
@@ -84,6 +86,11 @@ const documentStub = {
   hidden: false,
   querySelector(selector) {
     if (typeof selector === "string" && selector.startsWith("#")) return byId(selector.slice(1));
+    // Class selectors are cached so a test can read back what the page wrote.
+    if (typeof selector === "string") {
+      if (!selectorElements.has(selector)) selectorElements.set(selector, makeElement(selector));
+      return selectorElements.get(selector);
+    }
     return makeElement(String(selector));
   },
   querySelectorAll() { return []; },
@@ -135,6 +142,7 @@ function jsonPayloadFor(url, method = "GET") {
   if (path.endsWith("/api/session")) return { authenticated: true, auth_enabled: false, email: "" };
   if (path.endsWith("/api/config")) {
     return {
+      version: "9.9.9", build_commit: "abc1234",
       ai_available: true, transcription_available: true, vision_available: false,
       google_search_available: false,
       max_upload_bytes: 2147483648, max_duration_seconds: 10800,
@@ -229,6 +237,12 @@ function jsonPayloadFor(url, method = "GET") {
   if (path.endsWith("/api/lexicon")) {
     return { entries: [{ source: "Vidora", target: "維多拉", note: "" }], revision: 1, limit: 500, max_source_length: 120 };
   }
+  if (path.endsWith("/api/correction-lexicon")) {
+    return {
+      entries: [{ source: "Vidora", target: "維多拉", note: "" }],
+      revision: 3, limit: 200, max_field_length: 120,
+    };
+  }
   return {};
 }
 
@@ -321,6 +335,10 @@ const runPendingTimers = () => {
 await flush();
 assert.ok(requests.some((url) => url.includes("/api/session")), "the session must load on startup");
 assert.ok(requests.some((url) => url.includes("/api/videos")), "the library must load on startup");
+
+// --- the page and the service information agree on the build (G01) ----------
+assert.equal(evaluate("state.config.version"), "9.9.9", "the service information must carry the version");
+assert.equal(evaluate("state.config.build_commit"), "abc1234", "the build commit must be readable");
 
 // --- player shortcuts -------------------------------------------------------
 const player = byId("videoPlayer");
@@ -672,6 +690,259 @@ evaluate("state.lexicon.revision = 1");
 await context.saveLexicon();
 const save = requests.find((url) => url.endsWith("/api/lexicon"));
 assert.ok(save, `saving the lexicon must call the API: ${JSON.stringify(requests)}`);
+
+// --- the transcription correction rule book (G05) ---------------------------
+requests.length = 0;
+byId("correctionLexiconDialog").open = false;
+context.renderBuildInfo();
+const footer = documentStub.querySelector(".app-version");
+assert.equal(footer.textContent, "v9.9.9", "the footer version must come from the service");
+assert.ok(footer.title.includes("abc1234"), "the footer must expose the build commit");
+assert.equal(footer["aria-label"], "Vidora 版本 9.9.9，建置 abc1234", "the footer must name both version and build");
+await context.openCorrectionLexicon();
+assert.equal(byId("correctionLexiconDialog").open, true, "the rule book dialog must open");
+const ruleCall = requests.find((url) => url.endsWith("/api/correction-lexicon"));
+assert.ok(ruleCall, `the rule book must load from its own endpoint: ${JSON.stringify(requests)}`);
+assert.equal(evaluate("state.correctionLexicon.entries.length"), 1, "stored rules must come back");
+assert.equal(byId("correctionLexiconList").children.length, 1, "each rule becomes one row");
+assert.equal(evaluate("state.correctionLexicon.dirty"), false, "a freshly loaded rule book is not dirty");
+
+byId("correctionSource").value = "  OpenAI  ";
+byId("correctionTarget").value = " OpenAI 公司 ";
+context.addCorrectionRule();
+assert.equal(evaluate("state.correctionLexicon.entries.length"), 2, "a new rule must be added");
+assert.equal(evaluate("state.correctionLexicon.dirty"), true, "an unsaved rule marks the draft dirty");
+assert.equal(byId("discardCorrectionDraftButton").hidden, false, "an unsaved draft can be discarded");
+assert.equal(byId("correctionSource").value, "", "the input must be cleared after adding");
+
+byId("correctionSource").value = "vidora";
+byId("correctionTarget").value = "維多拉二世";
+context.addCorrectionRule();
+assert.equal(
+  evaluate("state.correctionLexicon.entries.length"), 3,
+  "a different case is a different rule, so it is added instead of replacing",
+);
+assert.equal(
+  evaluate("state.correctionLexicon.entries.find((rule) => rule.source === 'Vidora').target"),
+  "維多拉",
+  "the original rule keeps its own value",
+);
+byId("correctionSource").value = "  OpenAI  ";
+byId("correctionTarget").value = "OpenAI 研究院";
+context.addCorrectionRule();
+assert.equal(
+  evaluate("state.correctionLexicon.entries.length"), 3,
+  "an identical source replaces the rule instead of duplicating it",
+);
+assert.equal(
+  evaluate("state.correctionLexicon.entries.find((rule) => rule.source === 'OpenAI').target"),
+  "OpenAI 研究院",
+  "a repeated source updates the target",
+);
+
+requests.length = 0;
+evaluate("state.correctionLexicon.revision = 3");
+await context.saveCorrectionLexicon();
+const ruleSave = requests.find((url) => url.endsWith("/api/correction-lexicon"));
+assert.ok(ruleSave, `saving the rules must call the API: ${JSON.stringify(requests)}`);
+assert.equal(evaluate("state.correctionLexicon.dirty"), false, "a saved rule book is clean again");
+
+// A failed save keeps the local draft instead of silently dropping it.
+requests.length = 0;
+const realFetch = sandbox.fetch;
+sandbox.fetch = async (url, options = {}) => {
+  requests.push(String(url));
+  if (String(url).endsWith("/api/correction-lexicon") && (options.method || "GET") === "PUT") {
+    return {
+      ok: false, status: 409,
+      headers: { get: () => "application/json" },
+      json: async () => ({ error: "校正詞庫已在其他分頁更新，請重新載入後再儲存。" }),
+      text: async () => "{}",
+    };
+  }
+  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
+};
+byId("correctionSource").value = "草稿規則";
+byId("correctionTarget").value = "草稿內容";
+context.addCorrectionRule();
+const draftCount = evaluate("state.correctionLexicon.entries.length");
+await context.saveCorrectionLexicon();
+assert.equal(evaluate("state.correctionLexicon.dirty"), true, "a refused save must keep the draft");
+assert.equal(evaluate("state.correctionLexicon.entries.length"), draftCount, "the draft must not be dropped");
+assert.ok(byId("correctionLexiconStatus").textContent.includes("草稿仍保留"), "the user must be told the draft is kept");
+sandbox.fetch = realFetch;
+await context.discardCorrectionDraft();
+assert.equal(evaluate("state.correctionLexicon.dirty"), false, "discarding reloads the remote rules");
+assert.equal(evaluate("state.correctionLexicon.entries.length"), 1, "discarding drops the local draft");
+
+// --- per-cue merge and delete, and stripping a literal \N (G04) --------------
+evaluate(`state.video = ${JSON.stringify({
+  ...VIDEOS[0], has_media: true, current_subtitle_revision: 2,
+  segments: [
+    { id: 11, ordinal: 0, start_ms: 0, end_ms: 500, source_text: "第一段", translated_text: "" },
+    { id: 12, ordinal: 1, start_ms: 500, end_ms: 900, source_text: "第二段\\N續", translated_text: "" },
+  ],
+})}`);
+evaluate("state.editingSegmentId = 12");
+context.renderTranscript();
+const editorActions = byId("transcriptList").children[1].children[1].children[2].children[2];
+const mergePrevious = editorActions.children.find((child) => child.textContent === "合併上一段");
+const mergeNext = editorActions.children.find((child) => child.textContent === "合併下一段");
+const deleteCue = editorActions.children.find((child) => child.textContent === "刪除本段");
+assert.ok(mergePrevious && mergeNext && deleteCue, "a cue editor must offer merge and delete");
+
+requests.length = 0;
+mergePrevious.dispatch("click");
+await flush(3);
+assert.ok(
+  requests.some((url) => url.endsWith("/subtitles")),
+  `merging must use the subtitle batch endpoint: ${JSON.stringify(requests)}`,
+);
+const mergeBody = evaluate("state.video.current_subtitle_revision");
+assert.equal(mergeBody, 2, "the harness stub keeps the revision the API reported");
+
+byId("batchStripLineBreaks").checked = true;
+byId("batchFind").value = "";
+byId("batchRegex").checked = false;
+const stripOps = evaluate("JSON.stringify(batchOperations())");
+assert.equal(
+  stripOps,
+  JSON.stringify([{ type: "replace", find: "\\N", replace: "", field: "both", case_sensitive: true }]),
+  "stripping a literal backslash-N must be a plain literal replacement",
+);
+byId("batchStripLineBreaks").checked = false;
+
+// --- one language contract for import, upload and re-transcription (G03) ----
+evaluate("state.importLanguage = { mode: 'auto', ids: [] }");
+byId("importLanguageMode").value = "candidates";
+context.renderLanguagePicker("import", { mode: "candidates", ids: [] });
+assert.equal(byId("importLanguageCandidateRow").hidden, false, "candidate mode shows the candidate list");
+assert.ok(
+  byId("importLanguageNote").textContent.includes("供應商自動偵測"),
+  "candidate mode must explain that the provider still detects",
+);
+byId("transcriptionLanguageSelect").value = "ja";
+context.addImportLanguageCandidate();
+byId("transcriptionLanguageSelect").value = "ko";
+context.addImportLanguageCandidate();
+assert.equal(evaluate("state.importLanguage.ids.length"), 2, "the import picker collects its candidates");
+assert.equal(byId("importLanguageCandidateList").children.length, 2, "each candidate becomes a chip");
+
+let refused = null;
+try { context.validateLanguageSelection({ mode: "candidates", ids: ["ja"] }); }
+catch (error) { refused = error.message; }
+assert.ok(refused && refused.includes("至少需要兩種"), `one candidate must be refused: ${refused}`);
+assert.equal(
+  JSON.stringify(context.validateLanguageSelection({ mode: "auto", ids: ["ja"] })),
+  JSON.stringify({ mode: "auto", ids: [] }),
+  "automatic detection never carries a language",
+);
+
+requests.length = 0;
+const bodies = [];
+const captureFetch = sandbox.fetch;
+sandbox.fetch = async (url, options = {}) => {
+  requests.push(String(url));
+  if (options.body) bodies.push({ url: String(url), body: String(options.body) });
+  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
+};
+await context.importVideoFromUrl("https://example.test/v.mp4");
+const importBody = bodies.find((item) => item.url.endsWith("/api/videos/import-url"));
+assert.ok(importBody, `importing must reach the API: ${JSON.stringify(requests)}`);
+assert.ok(
+  importBody.body.includes('"language_selection":{"mode":"candidates","ids":["ja","ko"]}'),
+  `the import must send the shared selection: ${importBody.body}`,
+);
+evaluate("state.importLanguage = { mode: 'auto', ids: [] }");
+byId("importLanguageMode").value = "auto";
+
+// --- long operations go through the shared job service (G09) ----------------
+evaluate(`state.video = ${JSON.stringify({
+  ...VIDEOS[0], has_media: true, current_subtitle_revision: 1,
+  language: { mode: "auto", ids: [] },
+  segments: [{ id: 1, start_ms: 0, end_ms: 500, source_text: "hello", translated_text: "你好" }],
+})}`);
+requests.length = 0;
+bodies.length = 0;
+await context.runTranscription();
+assert.ok(
+  requests.some((url) => url.includes("/api/videos/") && url.includes("kind=transcribe")),
+  `transcribing must queue a job: ${JSON.stringify(requests)}`,
+);
+assert.ok(
+  bodies.some((item) => item.body.includes('"language_selection":{"mode":"auto","ids":[]}')),
+  "a transcription job must pin the language selection it was started with",
+);
+requests.length = 0;
+await context.runTranslation();
+assert.ok(
+  requests.some((url) => url.includes("kind=translate")),
+  `translating must queue a job: ${JSON.stringify(requests)}`,
+);
+requests.length = 0;
+await context.generateReading();
+assert.ok(
+  requests.some((url) => url.includes("kind=summarize")),
+  `generating reading assets must queue a job: ${JSON.stringify(requests)}`,
+);
+sandbox.fetch = captureFetch;
+
+// --- R refreshes subtitles without resetting the workspace (G11) ------------
+evaluate(`state.video = ${JSON.stringify({
+  ...VIDEOS[0], has_media: true, current_subtitle_revision: 4,
+  settings: { ...DEFAULT_SETTINGS },
+  segments: [{ id: 7, ordinal: 0, start_ms: 0, end_ms: 500, source_text: "舊字幕", translated_text: "" }],
+})}`);
+evaluate("state.chatHistory = [{ role: 'user', content: '還沒送出的問題', sources: [] }]");
+evaluate("state.chatToken = 5");
+byId("questionInput").value = "打到一半的草稿";
+byId("transcriptSearch").value = "舊";
+byId("chatMessages").children = [{ placeholder: true }];
+requests.length = 0;
+fireKey("r");
+await flush(3);
+assert.ok(
+  requests.some((url) => /\/api\/videos\/[0-9a-z-]+$/.test(url.split("?")[0])),
+  `R must re-read the video: ${JSON.stringify(requests)}`,
+);
+assert.ok(
+  !requests.some((url) => url.endsWith("/chat")),
+  `R must not reload the conversation: ${JSON.stringify(requests)}`,
+);
+assert.equal(byId("questionInput").value, "打到一半的草稿", "R must keep the unsent draft");
+assert.equal(evaluate("state.chatHistory.length"), 1, "R must keep the conversation");
+assert.equal(byId("transcriptSearch").value, "舊", "R must keep the transcript search");
+assert.ok(byId("transcriptList").children.length >= 1, "R must still render the transcript");
+
+// --- a caption copy is a background job too (G09) ---------------------------
+evaluate(`state.video = ${JSON.stringify({
+  ...VIDEOS[0], has_media: true, filename: "v.mp4", current_subtitle_revision: 2,
+  settings: { ...DEFAULT_SETTINGS, caption_format: "ass", caption_mode: "translated" },
+  segments: [{ id: 1, start_ms: 0, end_ms: 500, source_text: "hello", translated_text: "你好" }],
+})}`);
+requests.length = 0;
+await context.startEmbedCaptionsJob();
+const embedCall = requests.find((url) => url.includes("kind=embed"));
+assert.ok(embedCall, `a caption copy must queue a job: ${JSON.stringify(requests)}`);
+assert.ok(embedCall.includes("subtitle_format=srt"), "an MP4 copy falls back to SRT");
+assert.ok(embedCall.includes("language=translated"), "the caption mode decides the language");
+
+requests.length = 0;
+evaluate("state.jobs = [{ id: 'embed-job', video_id: '11111111-1111-4111-8111-111111111111'," +
+         " kind: 'embed', status: 'completed', step: '輸出完成', progress: 100, attempt: 1," +
+         " error: '', result_asset_id: null, checkpoint: { embed_video: 'copy-1' }," +
+         " created_at: new Date().toISOString() }]");
+context.renderJobs();
+const copyActions = byId("jobCenterList").children[0].children[2];
+const openCopy = copyActions.children.find((child) => child.textContent === "開啟字幕副本");
+assert.ok(openCopy, "a finished caption copy must be reachable from the job centre");
+openCopy.dispatch("click");
+await flush(3);
+assert.ok(
+  requests.some((url) => url.includes("/api/videos/copy-1")),
+  `opening the copy must load it: ${JSON.stringify(requests)}`,
+);
+
 assert.ok(!source.includes("innerHTML"), "transcript and model text must never become markup");
 
 process.stdout.write("FRONTEND_HARNESS_OK\n");

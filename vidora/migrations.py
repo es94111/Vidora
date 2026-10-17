@@ -331,6 +331,44 @@ def _account_lexicon(db, owner):
     )
 
 
+def _correction_lexicon(db, owner):
+    """轉錄校正詞庫：辨識錯字的字面替換規則（G05）。
+
+    這張表刻意與翻譯術語的 ``lexicon`` 分開：術語是「原文 → 譯名」的對照，
+    校正詞庫是「辨識結果 → 正確寫法」的確定性規則，套用時機也不同。
+    來源字串大小寫有別，因此唯一索引不分大小寫正規化。
+    """
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS correction_lexicon (
+            id TEXT PRIMARY KEY,
+            owner TEXT NOT NULL,
+            source TEXT NOT NULL,
+            target TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            revision INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    db.execute("CREATE INDEX IF NOT EXISTS idx_correction_lexicon_owner ON correction_lexicon(owner, source)")
+    db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_correction_lexicon_owner_source "
+        "ON correction_lexicon(owner, source)"
+    )
+    # The revision lives outside the rows so clearing the rules cannot rewind it.
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS correction_lexicon_state (
+            owner TEXT PRIMARY KEY,
+            revision INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+
+
 def _language_selection(db, owner):
     """語音語言的模式、候選清單與實際偵測結果（IN-03、IN-04）。"""
     _add_columns(db, "videos", {
@@ -440,6 +478,7 @@ MIGRATIONS = (
     (7, "chat_messages", _chat_messages),
     (8, "session_revocation", _session_revocation),
     (9, "chat_generations", _chat_generations),
+    (10, "correction_lexicon", _correction_lexicon),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

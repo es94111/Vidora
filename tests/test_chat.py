@@ -2,6 +2,8 @@ import os
 import unittest
 from unittest import mock
 
+import vidora
+
 from vidora import ai, server, store
 
 from .helpers import ApiTestCase, StoreTestCase
@@ -334,6 +336,15 @@ class VisionCapabilityTests(ApiTestCase):
         status, payload = self.request("GET", "/api/config")
         self.assertEqual(status, 200)
         self.assertIn("vision_available", payload)
+
+    def test_the_config_names_the_running_build(self):
+        """G01: the page, the service information and a release tag must agree."""
+        status, payload = self.request("GET", "/api/config")
+        self.assertEqual(payload["version"], vidora.VERSION)
+        self.assertEqual(payload["build_commit"], "", "no commit is recorded unless the image sets one")
+        with mock.patch.dict(os.environ, {"VIDORA_BUILD_COMMIT": "a" * 60}):
+            _, tagged = self.request("GET", "/api/config")
+        self.assertEqual(tagged["build_commit"], "a" * 40, "a git hash is cut to a readable length")
 
     def test_a_disabled_vision_model_is_reported(self):
         with mock.patch.dict(os.environ, {"VIDORA_VISION_MODEL": "none"}):

@@ -6,6 +6,8 @@ const state = {
   currentJob: null, jobPolling: false, refreshedJobIds: new Set(),
   jobs: [], jobCenterTimer: null, jobBadgeTimer: null, folderDialogId: null,
   lexicon: { entries: [], revision: 0, limit: 0, max_source_length: 0},
+  correctionLexicon: { entries: [], revision: 0, limit: 0, max_field_length: 0, dirty: false},
+  importLanguage: { mode: "auto", ids: [] },
   readingStatus: { revision: 0, needs_update: false, stale_kinds: []}, readingVersions: [],
   languages: [], languageMaxCandidates: 4, subtitleRevisions: [],
   chatHistory: [], chatToken: 0, activeGenerationId: null,
@@ -123,15 +125,6 @@ function libraryRequestParams() {
 
 function collapseSpaces(value) {
   return String(value ?? "").trim().replace(/\s+/g, " ");
-}
-
-function setButtonLabel(button, text, icon = "") {
-  button.replaceChildren(document.createTextNode(text));
-  if (icon) {
-    const mark = document.createElement("span");
-    mark.textContent = icon;
-    button.append(" ", mark);
-  }
 }
 
 function renderVideoMeta() {
@@ -602,6 +595,32 @@ async function openVideo(videoId) {
   } catch (_) { /* Video viewing remains available if job status cannot be loaded. */ }
 }
 
+/** Refresh only what R promises: subtitles, style and the video's own metadata.
+ *
+ * G11: this must not go through ``openVideo``, which collapses the AI panel,
+ * reloads the conversation and clears the unsent draft. Playback continues, the
+ * search text and the current cue editor stay where they were.
+ */
+async function reloadSubtitles() {
+  if (!state.video) return;
+  const videoId = state.video.id;
+  try {
+    const payload = await request(`/api/videos/${videoId}`);
+    if (state.video?.id !== videoId) return;
+    state.video = { ...state.video, ...payload.video };
+    renderTranscript();
+    renderVideoMeta();
+    renderGlossary();
+    applySettings();
+    renderLanguageSelection();
+    $("#favoriteButton").textContent = state.video.favorite ? "★" : "☆";
+    $("#favoriteButton").setAttribute("aria-pressed", String(state.video.favorite));
+    notify(`已重新載入字幕（修訂 r${state.video.current_subtitle_revision ?? 0}），播放與對話不會被重設`);
+  } catch (error) {
+    notify(error.message);
+  }
+}
+
 async function createVideo(title, folderId = state.currentFolderId) {
   const result = await request("/api/videos", {
     method: "POST",
@@ -621,6 +640,10 @@ async function uploadVideo(file) {
     return;
   }
   const button = $("#uploadVideoButton");
+  const autoProcess = Boolean(state.config.ai_available && state.config.transcription_available);
+  // Validate before the target video is created so a bad selection leaves no trace.
+  const selection = autoProcess ? checkedLanguageSelection("import") : null;
+  if (autoProcess && !selection) return;
   button.disabled = true;
   $("#cancelUrlImportButton").disabled = true;
   $("#closeAddVideoButton").disabled = true;
@@ -636,9 +659,9 @@ async function uploadVideo(file) {
       await refreshVideos(state.uploadTargetId, { saveProgress: false });
     }
     const query = new URLSearchParams({ filename: file.name });
-    if (state.config.ai_available && state.config.transcription_available) {
+    if (autoProcess) {
       query.set("auto_process", "1");
-      query.set("language", $("#transcriptionLanguageSelect").value);
+      query.set("language_selection", JSON.stringify(selection));
     }
     const result = await uploadRequest(
       `/api/videos/${state.uploadTargetId}/media?${query.toString()}`,
@@ -693,6 +716,9 @@ function showUrlImportDialog(initialTab = "url", targetVideoId = null) {
   $("#submitUrlImportButton").textContent = "開始處理";
   $("#cancelUrlImportButton").disabled = false;
   $("#closeAddVideoButton").disabled = false;
+  // A new import starts from automatic detection, not from the last video.
+  state.importLanguage = { mode: "auto", ids: [] };
+  renderLanguagePicker("import", state.importLanguage);
   dialog.showModal();
   switchAddVideoTab(initialTab);
 }
@@ -701,6 +727,8 @@ async function importVideoFromUrl(url) {
   const submit = $("#submitUrlImportButton");
   const cancel = $("#cancelUrlImportButton");
   const status = $("#urlImportStatus");
+  const selection = checkedLanguageSelection("import");
+  if (!selection) return;
   submit.disabled = true;
   cancel.disabled = true;
   submit.textContent = "下載中…";
@@ -712,7 +740,7 @@ async function importVideoFromUrl(url) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         url, folder_id: activeFolderId($("#urlImportFolderSelect").value),
-        language: $("#transcriptionLanguageSelect").value,
+        language_selection: selection,
       }),
     });
     $("#videoUrlDialog").close();
@@ -821,6 +849,33 @@ function renderTranscript() {
       save.className = "small-primary";
       save.textContent = "儲存校正";
       actions.append(save);
+      // Merging and deleting reuse the existing batch endpoint: the cue ids and
+      // the source cue of a merge stay attached, and the edit creates one revision.
+      const position = segments.findIndex((item) => item.id === segment.id);
+      const previous = position > 0 ? segments[position - 1] : null;
+      const following = position >= 0 && position + 1 < segments.length ? segments[position + 1] : null;
+      const cueAction = (label, handler, enabled = true) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "text-button";
+        button.textContent = label;
+        button.disabled = !enabled;
+        button.addEventListener("click", handler);
+        actions.append(button);
+        return button;
+      };
+      cueAction("合併上一段", () => {
+        if (!previous) return;
+        applyCueOperations([{ type: "merge", ids: [previous.id, segment.id] }], "已合併上一段");
+      }, Boolean(previous));
+      cueAction("合併下一段", () => {
+        if (!following) return;
+        applyCueOperations([{ type: "merge", ids: [segment.id, following.id] }], "已合併下一段");
+      }, Boolean(following));
+      cueAction("刪除本段", () => {
+        if (!window.confirm("刪除這一段字幕？會建立新修訂，舊版本仍保留。")) return;
+        applyCueOperations([{ type: "delete", id: segment.id }], "已刪除本段");
+      });
       editor.append(sourceInput, translationInput, actions);
       editor.addEventListener("submit", async (event) => {
         event.preventDefault();
@@ -985,41 +1040,38 @@ async function updateGlossary(removeIndex = -1, addTerm = null) {
   }
 }
 
+/** Queue one background job through the shared job service (G09). */
+async function startVideoJob(kind, body = {}, query = "") {
+  const result = await request(`/api/videos/${state.video.id}/jobs?kind=${kind}${query}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  state.currentJob = result.job;
+  renderProcessingStatus(state.currentJob);
+  refreshJobBadge();
+  return result.job;
+}
+
 async function runTranscription(button = $("#transcribeButton")) {
   if (!state.video?.has_media) return notify("請先上傳影片");
-  if (button) { button.disabled = true; button.textContent = "分析語音中…"; }
+  if (!state.config.transcription_available) return notify(TRANSCRIPTION_KEY_HINT);
+  const selection = checkedLanguageSelection("video");
+  if (!selection) return;
   try {
-    const result = await request(`/api/videos/${state.video.id}/transcribe`, { method: "POST" });
-    notify(`轉錄完成，共 ${result.count} 個語音片段`);
-    await refreshVideos(state.video.id);
+    await startVideoJob("transcribe", { language_selection: selection });
+    notify("已在背景開始轉錄；完成後字幕會自動更新，可關閉頁面稍後回來");
   } catch (error) {
     notify(error.message);
-  } finally {
-    if (button) {
-      button.disabled = false;
-      setButtonLabel(
-        button,
-        button.id === "transcribeFromMenuButton" ? "重新轉錄語音" : "自動轉錄",
-        button.id === "transcribeFromMenuButton" ? "" : "✳",
-      );
-    }
   }
 }
 
 async function runTranslation() {
   if (!state.video || !activeSegments().length) return;
-  const button = $("#translateButton");
-  button.disabled = true;
-  button.textContent = "翻譯中…";
+  if (!state.config.ai_available) return notify(AI_KEY_HINT);
   try {
-    const result = await request(`/api/videos/${state.video.id}/translate`, { method: "POST" });
-    notify(`已翻譯 ${result.count} 個字幕片段`);
-    await refreshVideos(state.video.id);
+    await startVideoJob("translate");
+    notify("已在背景開始翻譯；可在「處理工作」查看進度");
   } catch (error) {
     notify(error.message);
-  } finally {
-    button.disabled = false;
-    setButtonLabel(button, "翻譯成繁體中文", "→");
   }
 }
 
@@ -1202,7 +1254,7 @@ async function openReading() {
   $("#readingTitle").textContent = `${state.video.title}｜摘要與逐字稿`;
   $("#readingSubtitle").textContent = "九種閱讀內容，可複製或下載成套資料。";
   $("#readingContent").textContent = "載入中…";
-  $("#readingDialog").showModal();
+  if (!$("#readingDialog").open) $("#readingDialog").showModal();
   try {
     const result = await request(`/api/videos/${videoId}/reading`);
     state.readingDocuments = result.documents || [];
@@ -1294,21 +1346,12 @@ function renderReading(overrideBody = null) {
 
 async function generateReading() {
   if (!state.video) return;
-  const button = $("#readingGenerateButton");
-  button.disabled = true;
-  button.textContent = "正在生成…";
+  if (!activeSegments().length) return notify("請先匯入或轉錄字幕");
+  if (!state.config.ai_available) return notify(AI_KEY_HINT);
   try {
-    const result = await request(`/api/videos/${state.video.id}/reading`, { method: "POST" });
-    state.readingDocuments = result.documents || [];
-    state.activeReadingKind = "summary_full_zh";
-    const status = await request(`/api/videos/${state.video.id}/reading`).catch(() => null);
-    state.readingStatus = status
-      ? { revision: status.revision ?? 0, needs_update: Boolean(status.needs_update), stale_kinds: status.stale_kinds || [] }
-      : { revision: 0, needs_update: false, stale_kinds: [] };
-    renderReading();
-    notify("簡介與摘要已更新");
+    await startVideoJob("summarize");
+    notify("已在背景生成簡介與摘要；完成後「閱讀」會顯示最新內容");
   } catch (error) { notify(error.message); }
-  finally { button.textContent = "生成摘要"; renderReading(); }
 }
 
 function captureFrame() {
@@ -1383,23 +1426,42 @@ async function restoreLibrarySelection() {
 }
 
 const REVISION_KIND_LABELS = {
-  legacy: "升級前字幕", archived: "被取代的字幕", manual_batch: "批次校正前",
-  replace: "重新匯入前", retranslate: "重新翻譯前", segment_edit: "手動修改前",
-  migration: "遷移時保留",
+  legacy: "升級前字幕", archived: "被取代的字幕",
+  manual_batch: "批次校正前", replace: "重新匯入前", retranslate: "重新翻譯前",
+  edit: "手動修改前", "source-switch": "更換來源前",
+  transcription_correction: "轉錄校正前", migration: "遷移時保留",
 };
 
+/** The reason is more specific than the kind, so it wins when both exist. */
+function revisionLabel(revision) {
+  return REVISION_KIND_LABELS[revision?.reason]
+    || REVISION_KIND_LABELS[revision?.kind]
+    || revision?.kind || revision?.revision || "字幕版本";
+}
+
 function batchOperations() {
+  const operations = [];
   const find = $("#batchFind").value;
-  const operations = [{
-    type: "replace",
-    find,
-    replace: $("#batchReplace").value,
-    field: $("#batchField").value,
-    case_sensitive: $("#batchCaseSensitive").checked,
-    regex: $("#batchRegex").checked,
-  }];
-  const limit = Number($("#batchLimit").value || 0);
-  if (limit > 0) operations[0].limit = limit;
+  const field = $("#batchField").value || "both";
+  if (find || $("#batchRegex").checked) {
+    operations.push({
+      type: "replace",
+      find,
+      replace: $("#batchReplace").value,
+      field,
+      case_sensitive: $("#batchCaseSensitive").checked,
+      regex: $("#batchRegex").checked,
+    });
+    const limit = Number($("#batchLimit").value || 0);
+    if (limit > 0) operations[0].limit = limit;
+  }
+  if ($("#batchStripLineBreaks").checked) {
+    // Some subtitle files keep the literal two-character "\N" instead of a line
+    // break; removing it is a plain literal replacement, never a regex.
+    operations.push({
+      type: "replace", find: "\\N", replace: "", field, case_sensitive: true,
+    });
+  }
   return operations;
 }
 
@@ -1442,9 +1504,15 @@ function openBatchEdit() {
   $("#batchFind").focus();
 }
 
+function batchRequired() {
+  if (batchOperations().length) return true;
+  batchStatus("請先輸入要搜尋的文字，或勾選「移除字面 \\N」。");
+  return false;
+}
+
 async function previewBatchEdit() {
   if (!state.video) return;
-  if (!$("#batchFind").value) return batchStatus("請先輸入要搜尋的文字。");
+  if (!batchRequired()) return;
   try {
     const result = await request(`/api/videos/${state.video.id}/subtitles/preview`, {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -1464,7 +1532,7 @@ async function previewBatchEdit() {
 
 async function applyBatchEdit() {
   if (!state.video) return;
-  if (!$("#batchFind").value) return batchStatus("請先輸入要搜尋的文字。");
+  if (!batchRequired()) return;
   try {
     const result = await request(`/api/videos/${state.video.id}/subtitles`, {
       method: "PUT", headers: { "Content-Type": "application/json" },
@@ -1490,6 +1558,38 @@ async function applyBatchEdit() {
     notify(`批次校正完成：${result.summary}`);
   } catch (error) {
     batchStatus(error.message);
+  }
+}
+
+/** One cue edit (merge or delete) as its own subtitle revision. */
+async function applyCueOperations(operations, description) {
+  if (!state.video) return null;
+  try {
+    const result = await request(`/api/videos/${state.video.id}/subtitles`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        operations, base_revision: state.video.current_subtitle_revision ?? 0,
+      }),
+    });
+    if (!result.applied) {
+      notify("沒有需要變更的內容");
+      return result;
+    }
+    state.video = {
+      ...state.video,
+      segments: result.segments,
+      segment_count: result.segments.length,
+      current_subtitle_revision: result.revision,
+    };
+    // The edited cue can be gone after a merge or a delete.
+    state.editingSegmentId = null;
+    renderTranscript();
+    renderVideoMeta();
+    notify(`${description}：${result.summary}（修訂 r${result.revision}，可從「版本」對照）`);
+    return result;
+  } catch (error) {
+    notify(error.message);
+    return null;
   }
 }
 
@@ -1526,7 +1626,7 @@ function renderRevisions() {
     head.className = "job-row-head";
     const title = document.createElement("span");
     title.className = "job-row-title";
-    title.textContent = `r${revision.revision} · ${REVISION_KIND_LABELS[revision.kind] || revision.kind}`;
+    title.textContent = `r${revision.revision} · ${revisionLabel(revision)}`;
     const meta = document.createElement("span");
     meta.className = "job-row-status";
     meta.textContent = `${revision.segment_count} 段 · ${formatRelativeDate(revision.created_at)}`;
@@ -1553,7 +1653,7 @@ async function viewRevision(revision) {
     openBatchEdit();
     renderBatchPreview(
       { segments: version.segments, summary: "" },
-      `r${version.revision} · ${REVISION_KIND_LABELS[version.kind] || version.kind}（唯讀）`,
+      `r${version.revision} · ${revisionLabel(version)}（唯讀）`,
     );
     batchStatus("這是保留的舊版本內容，僅供對照；要回復請用批次校正重新套用。");
   } catch (error) {
@@ -1580,9 +1680,29 @@ function languageLabel(languageId) {
   return languageEntry(languageId)?.label || String(languageId || "");
 }
 
+/* Two pickers share one catalogue and one `{mode, ids}` contract: the one in
+   the add-video dialog (before a video exists) and the one in the video menu. */
+const LANGUAGE_PICKERS = {
+  import: {
+    mode: "#importLanguageMode", select: "#transcriptionLanguageSelect",
+    candidateRow: "#importLanguageCandidateRow", candidateList: "#importLanguageCandidateList",
+    note: "#importLanguageNote",
+    hint: "候選模式會請供應商自動偵測，再核對結果是否落在候選清單內。",
+  },
+  video: {
+    mode: "#processingLanguageMode", select: "#processingLanguageSelect",
+    candidateRow: "#languageCandidateRow", candidateList: "#languageCandidateList",
+    note: "#languageDetectionNote", hint: "",
+  },
+};
+
+function languagePicker(kind) {
+  return LANGUAGE_PICKERS[kind] || LANGUAGE_PICKERS.video;
+}
+
 function renderLanguageOptions() {
-  ["#transcriptionLanguageSelect", "#processingLanguageSelect"].forEach((selector) => {
-    const select = $(selector);
+  Object.values(LANGUAGE_PICKERS).forEach((picker) => {
+    const select = $(picker.select);
     if (!select) return;
     const previous = select.value;
     select.replaceChildren();
@@ -1596,18 +1716,20 @@ function renderLanguageOptions() {
   });
 }
 
-function renderLanguageSelection() {
-  const selection = state.video?.language || { mode: "auto", ids: [], detected: "", mismatch: false };
+function renderLanguagePicker(kind, selection = {}) {
+  const picker = languagePicker(kind);
   const ids = Array.isArray(selection.ids) ? selection.ids : [];
   const mode = ["auto", "fixed", "candidates"].includes(selection.mode) ? selection.mode : "auto";
-  const modeSelect = $("#processingLanguageMode");
+  const modeSelect = $(picker.mode);
   if (modeSelect) modeSelect.value = mode;
-  const languageSelect = $("#processingLanguageSelect");
-  if (languageSelect && ids.length) languageSelect.value = ids[0];
-  if (languageSelect) languageSelect.disabled = mode === "auto";
-  const candidateRow = $("#languageCandidateRow");
+  const languageSelect = $(picker.select);
+  if (languageSelect) {
+    if (ids.length) languageSelect.value = ids[0];
+    languageSelect.disabled = mode === "auto";
+  }
+  const candidateRow = $(picker.candidateRow);
   if (candidateRow) candidateRow.hidden = mode !== "candidates";
-  const candidateList = $("#languageCandidateList");
+  const candidateList = $(picker.candidateList);
   if (candidateList) {
     candidateList.replaceChildren();
     ids.forEach((languageId) => {
@@ -1620,25 +1742,87 @@ function renderLanguageSelection() {
       remove.className = "tag-remove";
       remove.textContent = "×";
       remove.setAttribute("aria-label", `移除候選語言 ${languageLabel(languageId)}`);
-      remove.addEventListener("click", () => {
-        const next = ids.filter((item) => item !== languageId);
-        saveLanguageSelection(next.length ? next : null);
-      });
+      remove.addEventListener("click", () => chooseLanguageCandidate(kind, languageId));
       chip.append(label, remove);
       candidateList.append(chip);
     });
   }
-  const note = $("#languageDetectionNote");
+  const note = $(picker.note);
   if (note) {
     const parts = [];
-    if (selection.detected) {
-      parts.push(`上次偵測結果：${selection.detected_label || selection.detected}`);
-    }
-    if (selection.mismatch) {
-      parts.push("偵測結果不在候選語言內，字幕以實際偵測結果為準。");
-    }
-    if (parts.length) note.textContent = parts.join(" · ");
-    note.hidden = !parts.length;
+    if (selection.detected) parts.push(`上次偵測結果：${selection.detected_label || selection.detected}`);
+    if (selection.mismatch) parts.push("偵測結果不在候選語言內，字幕以實際偵測結果為準。");
+    if (mode === "candidates") parts.push(picker.hint);
+    note.textContent = parts.filter(Boolean).join(" · ");
+    note.hidden = !note.textContent;
+  }
+}
+
+/** The current `{mode, ids}` value of one picker, ready for the API. */
+function languageSelectionFrom(kind) {
+  const picker = languagePicker(kind);
+  const mode = $(picker.mode)?.value || "auto";
+  if (mode === "fixed") {
+    const chosen = $(picker.select)?.value;
+    return { mode: "fixed", ids: chosen ? [chosen] : [] };
+  }
+  if (mode === "candidates") {
+    const current = kind === "import" ? state.importLanguage : state.video?.language || {};
+    return { mode: "candidates", ids: [...(current.ids || [])] };
+  }
+  return { mode: "auto", ids: [] };
+}
+
+function addImportLanguageCandidate() {
+  const chosen = $("#transcriptionLanguageSelect")?.value;
+  if (!chosen) return;
+  const ids = state.importLanguage.ids || [];
+  if (ids.includes(chosen)) return notify(`${languageLabel(chosen)}已在候選清單中`);
+  if (ids.length >= (state.languageMaxCandidates || 4)) {
+    return notify(`候選語言最多 ${state.languageMaxCandidates || 4} 種`);
+  }
+  state.importLanguage = { mode: "candidates", ids: [...ids, chosen] };
+  $("#importLanguageMode").value = "candidates";
+  renderLanguagePicker("import", state.importLanguage);
+}
+
+function chooseLanguageCandidate(kind, languageId) {
+  if (kind === "import") {
+    state.importLanguage = {
+      mode: "candidates",
+      ids: (state.importLanguage.ids || []).filter((item) => item !== languageId),
+    };
+    renderLanguagePicker(kind, state.importLanguage);
+    return;
+  }
+  const ids = (state.video?.language?.ids || []).filter((item) => item !== languageId);
+  saveLanguageSelection(ids.length ? ids : null);
+}
+
+function renderLanguageSelection() {
+  renderLanguagePicker("video", state.video?.language || {});
+}
+
+/** The same rules the server applies, so a bad selection never leaves the page. */
+function validateLanguageSelection(selection, maxCandidates = null) {
+  const limit = maxCandidates || state.languageMaxCandidates || 4;
+  if (selection.mode === "auto") return { mode: "auto", ids: [] };
+  if (selection.mode === "fixed") {
+    if (selection.ids.length !== 1) throw new Error("指定單一語言時必須選擇一種語言。");
+    return selection;
+  }
+  if (selection.ids.length < 2) throw new Error("候選語言至少需要兩種。");
+  if (selection.ids.length > limit) throw new Error(`候選語言最多 ${limit} 種。`);
+  return selection;
+}
+
+/** A validated `{mode, ids}` for one picker, or null after telling the user why. */
+function checkedLanguageSelection(kind) {
+  try {
+    return validateLanguageSelection(languageSelectionFrom(kind));
+  } catch (error) {
+    notify(error.message);
+    return null;
   }
 }
 
@@ -1674,7 +1858,6 @@ function addLanguageCandidate() {
   }
   saveLanguageSelection([...current, chosen]);
 }
-
 function lexiconEntries() {
   return state.lexicon.entries || [];
 }
@@ -1752,7 +1935,7 @@ async function saveLexicon() {
       body: JSON.stringify({ entries: lexiconEntries(), revision: state.lexicon.revision ?? 0 }),
     });
     renderLexicon(`詞庫已儲存，共 ${lexiconEntries().length} 筆。`);
-    notify("校正詞彙已儲存");
+    notify("翻譯術語已儲存");
   } catch (error) {
     notify(error.message);
     try {
@@ -1762,12 +1945,157 @@ async function saveLexicon() {
   }
 }
 
+const CORRECTION_FIELD_LIMIT = 120;
+
+function correctionRules() {
+  return state.correctionLexicon.entries || [];
+}
+
+function sortCorrectionRules() {
+  // The server orders the same way (SQLite binary collation), so a draft and a
+  // reloaded copy always read in the same order.
+  state.correctionLexicon.entries.sort((left, right) => (
+    left.source < right.source ? -1 : left.source > right.source ? 1 : 0
+  ));
+}
+
+async function openCorrectionLexicon() {
+  $("#correctionLexiconDialog").showModal();
+  $("#discardCorrectionDraftButton").hidden = true;
+  $("#correctionLexiconStatus").textContent = "載入中…";
+  try {
+    state.correctionLexicon = { ...(await request("/api/correction-lexicon")), dirty: false };
+    renderCorrectionLexicon("詞庫載入完成。");
+  } catch (error) {
+    $("#correctionLexiconStatus").textContent = `無法載入轉錄校正詞庫：${error.message}`;
+  }
+}
+
+function renderCorrectionLexicon(message = "") {
+  const list = $("#correctionLexiconList");
+  list.replaceChildren();
+  correctionRules().forEach((rule, index) => {
+    const row = document.createElement("div");
+    row.className = "lexicon-row";
+    row.setAttribute("role", "listitem");
+    const source = document.createElement("button");
+    source.type = "button";
+    source.className = "lexicon-source correction-rule-edit";
+    source.textContent = rule.source;
+    source.title = "載入到上方欄位修改";
+    source.addEventListener("click", () => {
+      $("#correctionSource").value = rule.source;
+      $("#correctionTarget").value = rule.target;
+      $("#correctionSource").focus();
+      setCorrectionStatus(`正在編輯「${rule.source}」，按「新增」會用新內容取代。`);
+    });
+    const arrow = document.createElement("span");
+    arrow.className = "correction-rule-arrow";
+    arrow.textContent = "→";
+    const target = document.createElement("span");
+    target.className = "lexicon-target";
+    target.textContent = rule.target;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "tag-remove";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", `移除規則 ${rule.source}`);
+    remove.addEventListener("click", () => {
+      state.correctionLexicon.entries.splice(index, 1);
+      state.correctionLexicon.dirty = true;
+      $("#discardCorrectionDraftButton").hidden = false;
+      renderCorrectionLexicon(`已移除「${rule.source}」，記得儲存。`);
+    });
+    row.append(source, arrow, target, remove);
+    list.append(row);
+  });
+  if (!correctionRules().length) {
+    const empty = document.createElement("p");
+    empty.className = "job-center-empty";
+    empty.textContent = "還沒有校正規則；新增後只影響之後的轉錄工作。";
+    list.append(empty);
+  }
+  const limit = state.correctionLexicon.limit || 200;
+  const fieldLimit = state.correctionLexicon.max_field_length || CORRECTION_FIELD_LIMIT;
+  setCorrectionStatus(message || `共 ${correctionRules().length}／${limit} 組，每個欄位最多 ${fieldLimit} 個字元。`
+    + "比對分辨英文大小寫、英數底線需完整符合、長詞優先，且只替換一次不連鎖。");
+}
+
+function setCorrectionStatus(message) {
+  $("#correctionLexiconStatus").textContent = message;
+}
+
+function addCorrectionRule() {
+  const source = collapseSpaces($("#correctionSource").value).slice(0, CORRECTION_FIELD_LIMIT);
+  const target = collapseSpaces($("#correctionTarget").value).slice(0, CORRECTION_FIELD_LIMIT);
+  if (!source || !target) return notify("請輸入辨識原文與校正後的寫法");
+  const rules = correctionRules();
+  // Case matters, so only an identical source replaces an existing rule.
+  const existing = rules.findIndex((rule) => rule.source === source);
+  if (existing < 0 && rules.length >= (state.correctionLexicon.limit || 200)) {
+    return notify("校正詞庫已達數量上限");
+  }
+  if (existing >= 0) {
+    rules[existing] = { ...rules[existing], target };
+  } else {
+    rules.push({ source, target, note: "" });
+  }
+  sortCorrectionRules();
+  state.correctionLexicon.dirty = true;
+  $("#discardCorrectionDraftButton").hidden = false;
+  $("#correctionSource").value = "";
+  $("#correctionTarget").value = "";
+  renderCorrectionLexicon(existing >= 0 ? `已更新「${source}」，記得儲存。` : `已新增「${source}」，記得儲存。`);
+}
+
+async function saveCorrectionLexicon() {
+  try {
+    const saved = await request("/api/correction-lexicon", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        entries: correctionRules(), revision: state.correctionLexicon.revision ?? 0,
+      }),
+    });
+    state.correctionLexicon = { ...saved, dirty: false };
+    $("#discardCorrectionDraftButton").hidden = true;
+    renderCorrectionLexicon(`規則已儲存，共 ${correctionRules().length} 組；之後開始的轉錄工作會使用這個版本。`);
+    notify("轉錄校正詞庫已儲存");
+  } catch (error) {
+    // Keep the draft: the other tab's rules are readable, but nothing is lost.
+    state.correctionLexicon.dirty = true;
+    $("#discardCorrectionDraftButton").hidden = false;
+    setCorrectionStatus(`儲存失敗：${error.message} 你的草稿仍保留在畫面上；可先「放棄未儲存的變更」重新載入遠端版本。`);
+    notify(error.message);
+  }
+}
+
+async function discardCorrectionDraft() {
+  $("#correctionSource").value = "";
+  $("#correctionTarget").value = "";
+  try {
+    state.correctionLexicon = { ...(await request("/api/correction-lexicon")), dirty: false };
+    $("#discardCorrectionDraftButton").hidden = true;
+    renderCorrectionLexicon("已重新載入遠端版本。");
+  } catch (error) {
+    setCorrectionStatus(`無法載入遠端版本：${error.message}`);
+  }
+}
+
+function closeCorrectionLexicon() {
+  if (state.correctionLexicon.dirty
+    && !window.confirm("轉錄校正詞庫有未儲存的變更，要放棄嗎？")) return;
+  state.correctionLexicon.dirty = false;
+  $("#correctionLexiconDialog").close();
+}
+
 const JOB_KIND_LABELS = {
   pipeline: "匯入與處理",
   transcribe: "轉錄",
   translate: "翻譯",
   summarize: "簡介與摘要",
   refetch: "重新取得影片",
+  export: "輸出字幕影片",
+  embed: "字幕副本影片",
 };
 const JOB_STATUS_LABELS = {
   queued: "排隊中",
@@ -1885,6 +2213,19 @@ function renderJobs() {
       output.textContent = "下載輸出檔";
       actions.append(output);
     }
+    const copyId = job.checkpoint?.embed_video;
+    if (job.kind === "embed" && copyId) {
+      // A caption copy is a video of its own, so it is opened, not downloaded.
+      const copy = document.createElement("button");
+      copy.type = "button";
+      copy.className = "text-button";
+      copy.textContent = "開啟字幕副本";
+      copy.addEventListener("click", () => {
+        closeJobCenter();
+        openVideo(copyId).catch((error) => notify(error.message));
+      });
+      actions.append(copy);
+    }
     const log = document.createElement("a");
     log.className = "text-button";
     log.href = `/api/jobs/${job.id}/logs?download=1`;
@@ -1969,6 +2310,8 @@ async function refreshProcessingStatus() {
     if (changedToTerminal && !state.refreshedJobIds.has(state.currentJob.id)) {
       state.refreshedJobIds.add(state.currentJob.id);
       await refreshVideos(videoId, { saveProgress: false });
+      // An open reading dialog would otherwise keep showing the previous assets.
+      if ($("#readingDialog").open && state.video?.id === videoId) await openReading();
     }
   } catch (_) { /* Polling errors should not interrupt playback. */ }
   finally { state.jobPolling = false; }
@@ -1997,15 +2340,36 @@ async function startCaptionExport() {
   }
 }
 
+/** Queue the caption video copy (OUT-04) as a background job instead of a
+ *  long synchronous request, so the copy survives closing the page. */
+async function startEmbedCaptionsJob() {
+  if (!state.video?.has_media) return notify("請先上傳影片");
+  if (!activeSegments().length) return notify("請先匯入或轉錄字幕");
+  const mode = state.video.settings?.caption_mode || "bilingual";
+  const language = mode === "translated" ? "translated" : mode === "none" ? "original" : "bilingual";
+  const requested = state.video.settings?.caption_format === "ass" ? "ass" : "srt";
+  const container = (state.video.filename || "").split(".").pop().toLowerCase();
+  const format = container === "mkv" ? requested : "srt";
+  const label = { bilingual: "雙語", original: "原文", translated: "中文" }[language];
+  const downgrade = format === requested ? "" : `（${container.toUpperCase()} 只能放 SRT，ASS 樣式不會保留）`;
+  if (!window.confirm(`用背景工作建立一部含${label}${format.toUpperCase()}字幕的影片副本？原影片會保留。${downgrade}`)) return;
+  try {
+    await startVideoJob("embed", {}, `&subtitle_format=${format}&language=${language}`);
+    notify(`已在背景建立${label}字幕副本；完成後可在「處理工作」開啟`);
+  } catch (error) { notify(error.message); }
+}
+
 async function startVideoProcessing() {
   if (!state.video?.has_media) return notify("請先上傳影片");
   if (!state.config.transcription_available) return notify(TRANSCRIPTION_KEY_HINT);
   if (!state.config.ai_available) return notify(AI_KEY_HINT);
   if (activeSegments().length && !window.confirm("重新處理會以新的轉錄取代現有字幕，再翻譯並產生摘要。要繼續嗎？")) return;
+  const selection = checkedLanguageSelection("video");
+  if (!selection) return;
   try {
     const result = await request(`/api/videos/${state.video.id}/process`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ language: $("#transcriptionLanguageSelect").value }),
+      body: JSON.stringify({ language_selection: selection }),
     });
     state.currentJob = result.job;
     renderProcessingStatus(state.currentJob);
@@ -2222,7 +2586,7 @@ function handleShortcuts(event) {
   if (key === "p") return changeVideoByOffset(-1);
   if (key === "n") return changeVideoByOffset(1);
   if (key === "c") return cycleCaptionMode();
-  if (key === "r" && state.video) return openVideo(state.video.id).catch((error) => notify(error.message));
+  if (key === "r" && state.video) return reloadSubtitles();
   if (key === "m" && !player.hidden) { player.muted = !player.muted; return; }
   if (key === "f" && !player.hidden) {
     if (document.fullscreenElement) document.exitFullscreen?.(); else $("#playerWrap").requestFullscreen?.();
@@ -2249,14 +2613,15 @@ function wireEvents() {
     $("#uploadStatus").hidden = !tooLarge;
     $("#uploadStatus").textContent = tooLarge ? `檔案超過上傳上限（${Math.floor(maxBytes / 1024 ** 3)} GB），請選擇較小的影片。` : "";
   });
-  $("#transcriptionLanguageSelect").addEventListener("change", (event) => {
-    const select = $("#processingLanguageSelect");
-    if (select) select.value = event.target.value;
-    if (state.video) saveLanguageSelection();
+  $("#transcriptionLanguageSelect").addEventListener("change", () => {
+    state.importLanguage = languageSelectionFrom("import");
   });
-  $("#processingLanguageSelect").addEventListener("change", (event) => {
-    const select = $("#transcriptionLanguageSelect");
-    if (select) select.value = event.target.value;
+  $("#importLanguageMode").addEventListener("change", () => {
+    state.importLanguage = languageSelectionFrom("import");
+    renderLanguagePicker("import", state.importLanguage);
+  });
+  $("#addImportLanguageCandidateButton").addEventListener("click", addImportLanguageCandidate);
+  $("#processingLanguageSelect").addEventListener("change", () => {
     if (state.video && $("#processingLanguageMode").value === "fixed") saveLanguageSelection();
   });
   $("#processingLanguageMode").addEventListener("change", (event) => {
@@ -2437,24 +2802,7 @@ function wireEvents() {
     renderTranscript();
     $("#transcriptList").scrollIntoView({ behavior: "smooth", block: "start" });
   });
-  $("#embedCaptionsButton").addEventListener("click", async () => {
-    if (!state.video || !state.video.has_media) return notify("請先上傳影片");
-    const mode = state.video.settings?.caption_mode || "bilingual";
-    const language = mode === "translated" ? "translated" : mode === "none" ? "original" : "bilingual";
-    const format = state.video.settings?.caption_format === "ass" ? "ass" : "srt";
-    const container = (state.video.filename || "").split(".").pop().toLowerCase();
-    const usable = container === "mkv" ? format : "srt";
-    const label = { bilingual: "雙語", original: "原文", translated: "中文" }[language];
-    if (!window.confirm(`建立一部含${label}${usable.toUpperCase()}字幕的影片副本？需要 FFmpeg，原影片會保留。`)) return;
-    try {
-      const result = await request(
-        `/api/videos/${state.video.id}/embed-captions?format=${usable}&language=${language}`,
-        { method: "POST" },
-      );
-      await refreshVideos(result.video.id);
-      notify(`已建立內嵌${label}字幕副本`);
-    } catch (error) { notify(error.message); }
-  });
+  $("#embedCaptionsButton").addEventListener("click", () => startEmbedCaptionsJob());
   $("#librarySearch").addEventListener("input", (event) => {
     state.search = event.target.value;
     clearTimeout(state.searchTimer);
@@ -2514,6 +2862,29 @@ function wireEvents() {
   $("#lexiconForm").addEventListener("submit", (event) => {
     event.preventDefault();
     saveLexicon();
+  });
+  $("#openCorrectionLexiconButton").addEventListener("click", () => openCorrectionLexicon());
+  $("#closeCorrectionLexiconButton").addEventListener("click", closeCorrectionLexicon);
+  $("#addCorrectionRuleButton").addEventListener("click", addCorrectionRule);
+  $("#discardCorrectionDraftButton").addEventListener("click", discardCorrectionDraft);
+  ["#correctionSource", "#correctionTarget"].forEach((selector) => {
+    $(selector).addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        addCorrectionRule();
+      }
+    });
+  });
+  $("#correctionLexiconForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    saveCorrectionLexicon();
+  });
+  $("#correctionLexiconDialog").addEventListener("cancel", (event) => {
+    if (state.correctionLexicon.dirty && !window.confirm("轉錄校正詞庫有未儲存的變更，要放棄嗎？")) {
+      event.preventDefault();
+    } else {
+      state.correctionLexicon.dirty = false;
+    }
   });
   $("#refreshJobsButton").addEventListener("click", () => refreshJobs());
   $("#closeJobCenterButton").addEventListener("click", closeJobCenter);
@@ -2693,6 +3064,18 @@ window.addEventListener("hashchange", () => {
 });
 
 wireEvents();
+/** Keep the page, the service information and the running build in agreement (G01). */
+function renderBuildInfo() {
+  const version = state.config.version || "";
+  const commit = state.config.build_commit || "";
+  const footer = $(".app-version");
+  if (footer && version) {
+    footer.textContent = `v${version}`;
+    footer.setAttribute("aria-label", `Vidora 版本 ${version}${commit ? `，建置 ${commit}` : ""}`);
+  }
+  if (footer) footer.title = commit ? `建置 ${commit}` : "未提供建置 commit";
+}
+
 async function bootstrap() {
   try {
     state.session = await request("/api/session");
@@ -2708,6 +3091,8 @@ async function bootstrap() {
       state.languageMaxCandidates = catalogue.max_candidates || 4;
     } catch (_) { /* the built-in short list keeps the pickers usable */ }
     renderLanguageOptions();
+    renderLanguagePicker("import", state.importLanguage);
+    renderBuildInfo();
     $("#appShell").hidden = false;
     $("#authGate").hidden = true;
     $("#appShell").classList.toggle("authenticated", Boolean(state.session.auth_enabled));

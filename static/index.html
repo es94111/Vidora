@@ -52,7 +52,8 @@
         <div class="sidebar-actions">
           <button class="text-button" id="openJobCenterButton" type="button" data-open-job-center>處理工作</button>
           <span class="job-center-badge" id="activeJobBadge" hidden></span>
-          <button class="text-button" id="openLexiconButton" type="button">校正詞彙</button>
+          <button class="text-button" id="openLexiconButton" type="button">翻譯術語</button>
+          <button class="text-button" id="openCorrectionLexiconButton" type="button">轉錄校正詞庫</button>
         </div>
         <div class="global-session" id="globalSession" hidden><span class="session-email" id="sessionEmail"></span><button class="text-button" id="logoutButton" type="button">登出</button><button class="text-button" id="logoutEverywhereButton" type="button" title="讓所有裝置的登入失效">登出所有裝置</button></div>
         <div class="version-mark"><span class="online-dot"></span> VIDORA V1</div>
@@ -265,9 +266,24 @@
       <button id="urlImportTab" type="button" role="tab" aria-selected="true" aria-controls="urlImportPanel">影片網址</button>
       <button id="fileUploadTab" type="button" role="tab" aria-selected="false" aria-controls="fileUploadPanel">上傳檔案</button>
     </div>
-    <label class="language-select-label add-video-language" for="transcriptionLanguageSelect">影片語言
-      <select id="transcriptionLanguageSelect" aria-label="語音轉錄語言"></select>
-    </label>
+    <div class="add-video-language">
+      <label class="language-select-label" for="importLanguageMode">影片語言
+        <select id="importLanguageMode" aria-label="語音語言模式">
+          <option value="auto">自動偵測</option>
+          <option value="fixed">指定單一語言</option>
+          <option value="candidates">候選語言</option>
+        </select>
+      </label>
+      <label class="language-select-label" for="transcriptionLanguageSelect">語言
+        <select id="transcriptionLanguageSelect" aria-label="語音轉錄語言"></select>
+      </label>
+      <div class="processing-language-action" id="importLanguageCandidateRow" hidden>
+        <span>候選語言</span>
+        <span class="tag-chips" id="importLanguageCandidateList"></span>
+        <button type="button" class="text-button" id="addImportLanguageCandidateButton">加入此語言</button>
+      </div>
+      <p class="processing-language-note" id="importLanguageNote">候選模式會請供應商自動偵測，再核對結果是否落在候選清單內。</p>
+    </div>
     <section class="add-video-panel" id="urlImportPanel" role="tabpanel" aria-labelledby="urlImportTab">
       <form id="videoUrlForm">
         <label for="videoUrlInput">影片網址</label>
@@ -322,7 +338,9 @@
       <div class="batch-options">
         <label><input id="batchCaseSensitive" type="checkbox"> 區分大小寫</label>
         <label><input id="batchRegex" type="checkbox"> 使用正規表示式</label>
+        <label><input id="batchStripLineBreaks" type="checkbox"> 移除字面 \N</label>
       </div>
+      <p class="batch-hint" id="batchEditHint">逐句編輯器的每一段都可合併上一段／下一段或刪除，合併會保留來源片段。</p>
       <p class="batch-status" id="batchEditStatus"></p>
       <div class="job-center-list" id="batchPreviewList" role="list"></div>
       <div class="folder-dialog-actions">
@@ -343,8 +361,8 @@
 
   <dialog class="lexicon-dialog" id="lexiconDialog" aria-labelledby="lexiconTitle">
     <div class="reading-dialog-header">
-      <div><h2 id="lexiconTitle">校正詞彙</h2><p>帳號共用的術語對照，翻譯時優先採用這裡的譯名</p></div>
-      <button class="icon-button" id="closeLexiconButton" type="button" aria-label="關閉校正詞彙">×</button>
+      <div><h2 id="lexiconTitle">翻譯術語</h2><p>帳號共用的術語對照，翻譯時優先採用這裡的譯名</p></div>
+      <button class="icon-button" id="closeLexiconButton" type="button" aria-label="關閉翻譯術語">×</button>
     </div>
     <form class="lexicon-form" id="lexiconForm">
       <div class="lexicon-add">
@@ -356,6 +374,26 @@
       <div class="lexicon-list" id="lexiconList" role="list"></div>
       <div class="folder-dialog-actions">
         <button class="primary-button" type="submit" id="saveLexiconButton">儲存詞庫</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="lexicon-dialog" id="correctionLexiconDialog" aria-labelledby="correctionLexiconTitle">
+    <div class="reading-dialog-header">
+      <div><h2 id="correctionLexiconTitle">轉錄校正詞庫</h2><p>修正辨識出的原文錯字，轉錄完成後、翻譯之前套用；只影響之後的新工作</p></div>
+      <button class="icon-button" id="closeCorrectionLexiconButton" type="button" aria-label="關閉轉錄校正詞庫">×</button>
+    </div>
+    <form class="lexicon-form" id="correctionLexiconForm">
+      <div class="lexicon-add">
+        <label for="correctionSource">辨識原文<input id="correctionSource" type="text" maxlength="120" placeholder="Vidora" autocomplete="off"></label>
+        <label for="correctionTarget">校正為<input id="correctionTarget" type="text" maxlength="120" placeholder="維多拉" autocomplete="off"></label>
+        <button class="outline-button" id="addCorrectionRuleButton" type="button">新增</button>
+      </div>
+      <p class="lexicon-status" id="correctionLexiconStatus"></p>
+      <div class="lexicon-list" id="correctionLexiconList" role="list"></div>
+      <div class="folder-dialog-actions">
+        <button class="text-button" type="button" id="discardCorrectionDraftButton" hidden>放棄未儲存的變更</button>
+        <button class="primary-button" type="submit" id="saveCorrectionLexiconButton">儲存規則</button>
       </div>
     </form>
   </dialog>
@@ -395,9 +433,9 @@
   <dialog class="shortcuts-dialog" id="shortcutsDialog" aria-labelledby="shortcutsTitle">
     <div class="reading-dialog-header"><div><h2 id="shortcutsTitle">快速鍵說明</h2><p>播放、字幕與影片導覽</p></div><button class="icon-button" id="closeShortcutsButton" type="button" aria-label="關閉快速鍵說明">×</button></div>
     <div class="shortcut-groups">
-      <section><h3>播放與進度</h3><p><kbd>Space</kbd> 播放／暫停</p><p><kbd>←</kbd> <kbd>→</kbd> 快退／快進 5 秒</p><p><kbd>0</kbd>–<kbd>9</kbd> 跳至 0%–90%</p><p><kbd>&lt;</kbd> <kbd>&gt;</kbd> 調整速度</p><p><kbd>F</kbd> 全螢幕 · <kbd>T</kbd> 劇院 · <kbd>M</kbd> 靜音</p></section>
-      <section><h3>影片與字幕</h3><p><kbd>P</kbd> 上一部 · <kbd>N</kbd> 下一部</p><p><kbd>C</kbd> 切換字幕模式 · <kbd>R</kbd> 重新載入字幕</p></section>
-      <section><h3>介面與問答</h3><p><kbd>⌘B</kbd> 收合側邊欄 · <kbd>⌘I</kbd> 開啟／收合 Ask AI</p><p><kbd>?</kbd> 顯示快速鍵 · <kbd>Esc</kbd> 關閉視窗</p><p>Ask AI：<kbd>Enter</kbd> 送出 · <kbd>Shift+Enter</kbd> 換行</p></section>
+      <section><h3>播放與進度</h3><p><kbd>Space</kbd> 播放／暫停</p><p><kbd>←</kbd> <kbd>→</kbd> 快退／快進 5 秒，連按會加速到 10／20／40 秒</p><p><kbd>0</kbd>–<kbd>9</kbd> 跳至 0%–90%</p><p><kbd>&lt;</kbd> <kbd>&gt;</kbd> 調整速度</p><p><kbd>F</kbd> 全螢幕 · <kbd>T</kbd> 劇院 · <kbd>M</kbd> 靜音</p></section>
+      <section><h3>影片與字幕</h3><p><kbd>P</kbd> 上一部 · <kbd>N</kbd> 下一部</p><p><kbd>C</kbd> 切換字幕模式 · <kbd>R</kbd> 只重新載入字幕與樣式</p></section>
+      <section><h3>介面與問答</h3><p><kbd>⌘B</kbd> 收合側邊欄 · <kbd>⌘I</kbd> 開啟／收合 Ask AI</p><p><kbd>?</kbd> 顯示快速鍵 · <kbd>Esc</kbd> 關閉視窗</p><p>Ask AI：<kbd>Enter</kbd> 送出 · <kbd>Shift+Enter</kbd> 換行 · <kbd>↑</kbd> <kbd>↓</kbd> 切換之前的提問 · <kbd>Esc</kbd> 停止生成或清除草稿</p><p>中文輸入組字時不會觸發送出、歷史或播放快捷鍵。</p></section>
     </div>
   </dialog>
   <span class="app-version" aria-label="Vidora 版本 1.5.0">v1.5.0</span>

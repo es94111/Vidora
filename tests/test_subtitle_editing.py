@@ -99,6 +99,34 @@ class OperationTests(unittest.TestCase):
         self.assertEqual([cue["ordinal"] for cue in updated], [0, 1])
         self.assertEqual(changes[0]["id"], 3)
 
+    def test_a_literal_backslash_n_can_be_removed(self):
+        """G04: the batch window offers "移除字面 \\N" as its own literal step."""
+        segments = [
+            {"id": 1, "ordinal": 0, "start_ms": 0, "end_ms": 900,
+             "source_text": "first\\Nsecond", "translated_text": "第一\\N第二"},
+            {"id": 2, "ordinal": 1, "start_ms": 1000, "end_ms": 1900,
+             "source_text": "clean", "translated_text": ""},
+        ]
+        updated, changes = subtitles.apply_operations(segments, [
+            {"type": "replace", "find": "\\N", "replace": "", "field": "both", "case_sensitive": True},
+        ])
+        self.assertEqual(updated[0]["source_text"], "firstsecond")
+        self.assertEqual(updated[0]["translated_text"], "第一第二")
+        self.assertEqual(updated[1]["source_text"], "clean")
+        self.assertEqual(changes[0]["replacements"], 2)
+        self.assertEqual(changes[0]["cues"], 1)
+
+    def test_removing_the_line_break_never_touches_a_real_newline(self):
+        segments = [
+            {"id": 1, "ordinal": 0, "start_ms": 0, "end_ms": 900,
+             "source_text": "first\nsecond", "translated_text": ""},
+        ]
+        updated, changes = subtitles.apply_operations(segments, [
+            {"type": "replace", "find": "\\N", "replace": "", "case_sensitive": True},
+        ])
+        self.assertEqual(changes, [], "a real newline must not be reported as a change")
+        self.assertEqual(updated[0]["source_text"], "first\nsecond")
+
     def test_neighbouring_cues_can_be_merged(self):
         updated, changes = subtitles.apply_operations(self.segments, [
             {"type": "merge", "ids": [1, 2]},
