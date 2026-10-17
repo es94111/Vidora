@@ -171,6 +171,13 @@ class MarkupIntegrityTests(unittest.TestCase):
         self.assertEqual(css.count("{"), css.count("}"))
         self.assertEqual(css.count("/*"), css.count("*/"))
 
+    def test_the_caption_overlay_wraps_cjk_text_without_overflow(self):
+        css = STYLE.read_text(encoding="utf-8")
+        rules = re.findall(r"\.caption-overlay span\{([^}]*)\}", css)
+        self.assertTrue(rules)
+        for declaration in ("overflow-wrap:anywhere", "line-break:strict", "text-wrap:balance"):
+            self.assertIn(declaration, rules[-1], declaration)
+
     def test_the_page_declares_the_library_additions(self):
         page = INDEX.read_text(encoding="utf-8")
         for hook in ("tagEditor", "tagFilterBar", "folderDialog", "jobCenterDialog", "activeJobBadge"):

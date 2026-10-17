@@ -143,6 +143,118 @@ class AssEventTests(unittest.TestCase):
         self.assertEqual([line for line in text.splitlines() if line.startswith("Dialogue: ")], [])
 
 
+LONG_CJK = "這是一段很長的中文字幕，用來測試換行是否會在適當的位置斷開，並且不會把標點符號留在行首。"
+LONG_LATIN = "This is a rather long English caption that should break at spaces and never in the middle of a word"
+CLOSING_PUNCTUATION = "，。、！？；：）」』】》"
+OPENING_PUNCTUATION = "（「『【《"
+
+
+def ass_text_lines(text, index=0):
+    dialogues = [line for line in text.splitlines() if line.startswith("Dialogue: ")]
+    return dialogues[index].split(",", 9)[9].split(r"\N")
+
+
+def export_one(text, style=None, mode="original"):
+    segments = [{"start_ms": 0, "end_ms": 1000, "source_text": text, "translated_text": ""}]
+    return captions.export_ass(segments, mode, style or {})
+
+
+class AssWrapTests(unittest.TestCase):
+    def test_a_short_line_is_left_alone(self):
+        self.assertEqual(ass_text_lines(export_one("你好，世界")), ["你好，世界"])
+        self.assertEqual(captions.wrap_caption_text("你好，世界", 1800, 42), "你好，世界")
+
+    def test_a_long_cjk_line_is_broken_to_fit_the_frame(self):
+        lines = ass_text_lines(export_one(LONG_CJK))
+        self.assertGreater(len(lines), 1)
+        for line in lines:
+            self.assertLessEqual(len(line) * 42, 1800, line)
+
+    def test_breaking_never_drops_or_adds_characters(self):
+        self.assertEqual("".join(ass_text_lines(export_one(LONG_CJK))), LONG_CJK)
+        wrapped = captions.wrap_caption_text(LONG_LATIN, 600, 42)
+        self.assertEqual(" ".join(wrapped.split()), LONG_LATIN)
+
+    def test_closing_punctuation_never_starts_a_line(self):
+        for width in (300, 420, 600, 840, 1200):
+            wrapped = captions.wrap_caption_text(LONG_CJK, width, 42)
+            for line in wrapped.split("\n"):
+                self.assertNotIn(line[0], CLOSING_PUNCTUATION, f"{width}: {line}")
+
+    def test_opening_brackets_never_end_a_line(self):
+        text = "他說（這是一個需要被完整保留在同一行的括號內容，不能被拆開）然後就離開了現場，沒有再回來"
+        for width in (300, 420, 600, 840):
+            wrapped = captions.wrap_caption_text(text, width, 42)
+            for line in wrapped.split("\n"):
+                self.assertNotIn(line[-1], OPENING_PUNCTUATION, f"{width}: {line}")
+
+    def test_latin_text_breaks_at_spaces(self):
+        wrapped = captions.wrap_caption_text(LONG_LATIN, 600, 42)
+        lines = wrapped.split("\n")
+        self.assertGreater(len(lines), 1)
+        words = set(LONG_LATIN.split())
+        for line in lines:
+            self.assertTrue(set(line.split()) <= words, line)
+
+    def test_a_word_longer_than_the_frame_is_split_instead_of_overflowing(self):
+        lines = captions.wrap_caption_text("A" * 120, 600, 42).split("\n")
+        self.assertGreater(len(lines), 1)
+        self.assertEqual("".join(lines), "A" * 120)
+
+    def test_authored_line_breaks_are_kept(self):
+        self.assertEqual(captions.wrap_caption_text("a\nb", 600, 42), "a\nb")
+        self.assertEqual(ass_text_lines(export_one("第一行\n第二行")), ["第一行", "第二行"])
+
+    def test_a_leading_override_tag_does_not_count_towards_the_width(self):
+        wrapped = captions.wrap_caption_text("{\\an8}" + LONG_CJK, 600, 42, protect_tags=True)
+        first = wrapped.split("\n")[0]
+        self.assertTrue(first.startswith("{\\an8}"))
+        self.assertEqual(wrapped.replace("\n", ""), "{\\an8}" + LONG_CJK)
+
+    def test_braces_are_still_escaped_after_wrapping(self):
+        lines = ass_text_lines(export_one("{\\pos(1,1)}" + LONG_CJK))
+        self.assertTrue(lines[0].startswith(r"\{\pos(1,1)\}"))
+        self.assertEqual(len([l for l in export_one("{x}" + LONG_CJK).splitlines() if l.startswith("Dialogue: ")]), 1)
+
+    def test_a_live_override_survives_wrapping_when_the_switch_is_on(self):
+        text = export_one("{\\fs20}" + LONG_CJK, {"inline_font_scale": True})
+        lines = ass_text_lines(text)
+        self.assertTrue(lines[0].startswith("{\\fs20}"))
+        self.assertNotIn(r"\{", "".join(lines))
+
+    def test_a_bigger_font_needs_at_least_as_many_lines(self):
+        normal = ass_text_lines(export_one(LONG_CJK, {}))
+        large = ass_text_lines(export_one(LONG_CJK, {"font_size": 48}))
+        self.assertGreaterEqual(len(large), len(normal))
+        self.assertGreater(len(large), 1)
+
+    def test_wider_margins_need_at_least_as_many_lines(self):
+        normal = ass_text_lines(export_one(LONG_CJK, {}))
+        narrow = ass_text_lines(export_one(LONG_CJK, {"margin_l": 400, "margin_r": 400, "font_size": 48}))
+        self.assertGreaterEqual(len(narrow), len(normal))
+
+    def test_each_language_of_a_bilingual_cue_is_wrapped_on_its_own(self):
+        segments = [{"start_ms": 0, "end_ms": 1000, "source_text": LONG_LATIN, "translated_text": LONG_CJK}]
+        lines = ass_text_lines(captions.export_ass(segments, "bilingual", {"font_size": 48}))
+        source_lines = [line for line in lines if line and line[0].isascii()]
+        translated_lines = [line for line in lines if line and not line[0].isascii()]
+        self.assertGreater(len(source_lines), 1)
+        self.assertGreater(len(translated_lines), 1)
+        self.assertEqual(" ".join(source_lines), LONG_LATIN)
+        self.assertEqual("".join(translated_lines), LONG_CJK)
+
+    def test_the_wrap_style_header_is_unchanged_and_matches_the_frame(self):
+        text = export_one("x")
+        self.assertIn("WrapStyle: 2", text)
+        self.assertIn(f"PlayResX: {captions.ASS_PLAY_RES_X}", text)
+
+    def test_srt_and_vtt_are_not_wrapped(self):
+        segments = [{"start_ms": 0, "end_ms": 1000, "source_text": LONG_CJK, "translated_text": ""}]
+        for fmt in ("srt", "vtt"):
+            text = captions.export_captions(segments, fmt, "original")
+            self.assertIn(LONG_CJK, text, fmt)
+
+
 class PlainCaptionTests(unittest.TestCase):
     def test_vtt_keeps_its_header_and_cues(self):
         text = captions.export_captions(SEGMENTS, "vtt", "bilingual")
