@@ -525,6 +525,14 @@ class VidoraHandler(BaseHTTPRequestHandler):
         if match:
             video = self._video(match.group(1), with_segments=True)
             return self._json(200, {"video": video}) if video else self._error(404, "找不到這部影片。")
+        match = re.fullmatch(r"/api/videos/([^/]+)/chat", path)
+        if match:
+            video_id = match.group(1)
+            if not self._video(video_id):
+                return self._error(404, "找不到這部影片。")
+            return self._json(200, {
+                "messages": store.list_chat_messages(video_id, owner=self._owner()),
+            })
         match = re.fullmatch(r"/api/videos/([^/]+)/subtitle-revisions", path)
         if match:
             video_id = match.group(1)
@@ -785,6 +793,15 @@ class VidoraHandler(BaseHTTPRequestHandler):
         path, _ = self._api_path()
         if not self._require_api_access() or not self._require_same_origin():
             return
+        match = re.fullmatch(r"/api/videos/([^/]+)/chat", path)
+        if match:
+            video_id = match.group(1)
+            if not self._video(video_id):
+                return self._error(404, "找不到這部影片。")
+            removed = store.clear_chat_messages(video_id, owner=self._owner())
+            if removed is None:
+                return self._error(404, "找不到這部影片。")
+            return self._json(200, {"deleted": removed})
         match = re.fullmatch(r"/api/folders/([^/]+)", path)
         if match:
             return self._delete_folder(match.group(1))
@@ -1557,11 +1574,21 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 "id": item["id"], "start_ms": item["start_ms"], "end_ms": item["end_ms"],
                 "source_text": item["source_text"], "translated_text": item["translated_text"],
             } for item in matches]
+            saved = []
+            if body.get("persist", True):
+                owner = self._owner()
+                question_message = store.append_chat_message(video_id, "user", question, owner=owner)
+                answer_message = store.append_chat_message(
+                    video_id, "assistant", answer, owner=owner,
+                    sources=sources, web_sources=web_results,
+                )
+                saved = [message for message in (question_message, answer_message) if message]
             return self._json(200, {
                 "answer": answer,
                 "sources": sources,
                 "web_sources": web_results,
                 "notice": " ".join(notices),
+                "messages": saved,
             })
         except (ValueError, json.JSONDecodeError) as error:
             return self._error(400, error)

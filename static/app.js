@@ -577,15 +577,7 @@ async function openVideo(videoId) {
     player.hidden = true;
     $("#playerPlaceholder").hidden = false;
   }
-  $("#chatMessages").replaceChildren();
-  const welcome = document.createElement("div");
-  welcome.className = "assistant-welcome";
-  const icon = document.createElement("span");
-  icon.textContent = "✳";
-  const copy = document.createElement("p");
-  copy.textContent = activeSegments().length ? "這部影片的字幕已就緒，試著問一個問題。" : "匯入字幕後，就可以開始詢問影片內容。";
-  welcome.append(icon, copy);
-  $("#chatMessages").append(welcome);
+  await loadChatHistory(videoId);
   try {
     const jobPayload = await request(`/api/videos/${videoId}/job`);
     if (state.video?.id === videoId) {
@@ -1090,8 +1082,15 @@ async function askQuestion(question) {
     pending.remove();
     if (token !== state.chatToken || state.video?.id !== videoId) return;
     addChatMessage("assistant", result.answer, { notice: result.notice, sources: result.sources, webSources: result.web_sources });
-    state.chatHistory.push({ role: "user", content: normalized }, { role: "assistant", content: result.answer });
-    state.chatHistory = state.chatHistory.slice(-10);
+    const saved = result.messages || [];
+    if (saved.length) {
+      (state.chatHistory || []).push(...saved);
+    } else {
+      (state.chatHistory || []).push(
+        { role: "user", content: normalized, sources: [], web_sources: [] },
+        { role: "assistant", content: result.answer, sources: result.sources || [], web_sources: result.web_sources || [] },
+      );
+    }
   } catch (error) {
     pending.remove();
     if (token !== state.chatToken || state.video?.id !== videoId) return;
@@ -1890,20 +1889,55 @@ function toggleSidebar() {
   $("#sidebarToggleButton").title = collapsed ? "展開媒體庫" : "收合媒體庫";
 }
 
-function clearChatHistory() {
-  state.chatHistory = [];
-  state.chatToken += 1;
-  const messages = $("#chatMessages");
-  messages.replaceChildren();
+function renderChatPlaceholder(text) {
+  $("#chatMessages").replaceChildren();
   const welcome = document.createElement("div");
   welcome.className = "assistant-welcome";
   const icon = document.createElement("span");
   icon.textContent = "✳";
   const copy = document.createElement("p");
-  copy.textContent = activeSegments().length ? "對話已清除。你可以重新詢問影片內容。" : "對話已清除。匯入字幕後，就可以開始詢問影片內容。";
+  copy.textContent = text;
   welcome.append(icon, copy);
-  messages.append(welcome);
+  $("#chatMessages").append(welcome);
+}
+
+async function loadChatHistory(videoId) {
+  try {
+    const payload = await request(`/api/videos/${videoId}/chat`);
+    if (state.video?.id !== videoId) return;
+    state.chatHistory = payload.messages || [];
+  } catch (_) {
+    state.chatHistory = [];
+  }
+  if (state.video?.id !== videoId) return;
+  if (!state.chatHistory.length) {
+    renderChatPlaceholder(activeSegments().length
+      ? "這部影片的字幕已就緒，試著問一個問題。"
+      : "匯入字幕後，就可以開始詢問影片內容。");
+    return;
+  }
+  $("#chatMessages").replaceChildren();
+  state.chatHistory.forEach((message) => {
+    addChatMessage(message.role, message.content, {
+      sources: message.sources, webSources: message.web_sources,
+    });
+  });
+}
+
+async function clearChatHistory() {
+  const videoId = state.video?.id;
+  state.chatHistory = [];
+  state.chatToken += 1;
+  renderChatPlaceholder(activeSegments().length
+    ? "對話已清除。你可以重新詢問影片內容。"
+    : "對話已清除。匯入字幕後，就可以開始詢問影片內容。");
   $("#questionInput").value = "";
+  if (!videoId) return;
+  try {
+    await request(`/api/videos/${videoId}/chat`, { method: "DELETE" });
+  } catch (error) {
+    notify(error.message);
+  }
 }
 
 function bindPanelResize(handle, onResize, reverseKeyboard = false) {

@@ -363,6 +363,25 @@ def _reading_provenance(db, owner):
     )
 
 
+def _chat_messages(db, owner):
+    """每個影片自己的問答紀錄（AI、對話持久化）。"""
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS chat_messages (
+            id TEXT PRIMARY KEY,
+            video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+            owner TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            sources_json TEXT NOT NULL DEFAULT '[]',
+            web_sources_json TEXT NOT NULL DEFAULT '[]',
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    db.execute("CREATE INDEX IF NOT EXISTS idx_chat_video ON chat_messages(video_id, created_at)")
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -370,6 +389,7 @@ MIGRATIONS = (
     (4, "account_lexicon", _account_lexicon),
     (5, "language_selection", _language_selection),
     (6, "reading_provenance", _reading_provenance),
+    (7, "chat_messages", _chat_messages),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

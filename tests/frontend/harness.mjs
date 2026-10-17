@@ -130,7 +130,7 @@ const VIDEOS = [
   video("22222222-2222-4222-8222-222222222222", "烹飪基礎", { has_media: false, media_key: null }),
 ];
 
-function jsonPayloadFor(url) {
+function jsonPayloadFor(url, method = "GET") {
   const path = url.split("?")[0];
   if (path.endsWith("/api/session")) return { authenticated: true, auth_enabled: false, email: "" };
   if (path.endsWith("/api/config")) {
@@ -159,6 +159,15 @@ function jsonPayloadFor(url) {
         created_at: new Date().toISOString(),
         segments: [{ ordinal: 0, start_ms: 0, end_ms: 500, source_text: "line 0", translated_text: "第 0 行" }],
       },
+    };
+  }
+  if (path.endsWith("/chat") && method === "DELETE") return { deleted: 2 };
+  if (path.endsWith("/chat")) {
+    return {
+      messages: [
+        { id: "m1", role: "user", content: "舊問題", sources: [], web_sources: [], created_at: new Date().toISOString() },
+        { id: "m2", role: "assistant", content: "舊答案", sources: [], web_sources: [], created_at: new Date().toISOString() },
+      ],
     };
   }
   if (path.endsWith("/reading")) {
@@ -223,10 +232,11 @@ const sandbox = {
   navigator: { clipboard: { writeText: async () => {} }, userAgent: "node", languages: ["zh-TW"] },
   localStorage: windowStub.localStorage,
   matchMedia: windowStub.matchMedia,
-  fetch: async (url) => {
+  fetch: async (url, options = {}) => {
     requests.push(String(url));
-    return fakeResponse(jsonPayloadFor(String(url)));
+    return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
   },
+
   // The debounce runs immediately so the wiring can be asserted without waiting.
   setTimeout: (callback) => { timers.push(callback); return timers.length; },
   clearTimeout: () => {},
@@ -443,6 +453,22 @@ assert.equal(
   evaluate("$('#chatMessages').children.length"), renderedBefore,
   "an answer for the previous video must not be rendered in the new one",
 );
+
+// --- saved conversations ----------------------------------------------------
+const chatVideo = { ...VIDEOS[0], segments: first.segments };
+evaluate(`state.video = ${JSON.stringify(chatVideo)}`);
+evaluate("state.chatToken = 0");
+await context.loadChatHistory(chatVideo.id);
+assert.equal(evaluate("state.chatHistory.length"), 2, "the saved conversation must load with the video");
+assert.equal(evaluate("state.chatHistory[0].content"), "舊問題", "the oldest message comes first");
+assert.equal(byId("chatMessages").children.length, 2, "two saved turns must render");
+
+requests.length = 0;
+await context.clearChatHistory();
+const clearCall = requests.find((url) => url.includes("/chat"));
+assert.ok(clearCall, `clearing must call the API: ${JSON.stringify(requests)}`);
+assert.equal(evaluate("state.chatHistory.length"), 0, "clearing must empty the list");
+assert.equal(byId("chatMessages").children.length, 1, "clearing leaves only the placeholder");
 
 // --- reading freshness ------------------------------------------------------
 requests.length = 0;

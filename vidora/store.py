@@ -702,6 +702,71 @@ def update_subtitles(video_id, operations, base_revision=None, owner=None, previ
         return result
 
 
+MAX_CHAT_MESSAGES = 500
+MAX_CHAT_MESSAGE_CHARS = 8000
+CHAT_ROLES = ("user", "assistant")
+
+
+def _decode_chat(row):
+    return {
+        "id": row["id"],
+        "role": row["role"],
+        "content": row["content"],
+        "sources": _loads(row["sources_json"], []),
+        "web_sources": _loads(row["web_sources_json"], []),
+        "created_at": row["created_at"],
+    }
+
+
+def list_chat_messages(video_id, owner=None, limit=MAX_CHAT_MESSAGES):
+    """The saved conversation of one video, oldest first."""
+    with connect() as db:
+        if not _owns(db, video_id, owner):
+            return []
+        rows = db.execute(
+            "SELECT * FROM chat_messages WHERE video_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+            (video_id, max(1, min(MAX_CHAT_MESSAGES, int(limit or MAX_CHAT_MESSAGES)))),
+        ).fetchall()
+    return [_decode_chat(row) for row in reversed(rows)]
+
+
+def append_chat_message(video_id, role, content, owner=None, sources=None, web_sources=None):
+    """Store one question or answer; the owner is taken from the video row."""
+    role = str(role or "").strip().lower()
+    if role not in CHAT_ROLES:
+        raise ValueError("對話角色不正確。")
+    text = str(content if content is not None else "").strip()[:MAX_CHAT_MESSAGE_CHARS]
+    if not text:
+        raise ValueError("對話內容不能空白。")
+    message_id = str(uuid.uuid4())
+    now = _now()
+    with connect() as db:
+        context = _video_context(db, video_id)
+        if context is None or (owner is not None and context["owner"] != owner):
+            return None
+        db.execute(
+            "INSERT INTO chat_messages(id, video_id, owner, role, content, sources_json, "
+            "web_sources_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                message_id, video_id, context["owner"], role, text,
+                json.dumps(list(sources or []), ensure_ascii=False),
+                json.dumps(list(web_sources or []), ensure_ascii=False), now,
+            ),
+        )
+    return {"id": message_id, "role": role, "content": text,
+            "sources": list(sources or []), "web_sources": list(web_sources or []),
+            "created_at": now}
+
+
+def clear_chat_messages(video_id, owner=None):
+    """Drop a video's conversation; returns how many messages were removed."""
+    with connect() as db:
+        if not _owns(db, video_id, owner):
+            return None
+        cursor = db.execute("DELETE FROM chat_messages WHERE video_id = ?", (video_id,))
+    return cursor.rowcount
+
+
 def reading_status(video_id):
     """Which reading assets no longer match the live subtitle revision."""
     with connect() as db:
