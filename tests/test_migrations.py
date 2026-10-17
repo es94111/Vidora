@@ -1,0 +1,320 @@
+import os
+import shutil
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from vidora import migrations, store
+
+LEGACY_SCHEMA = """
+CREATE TABLE folders (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    archived INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE videos (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    filename TEXT,
+    media_size_bytes INTEGER NOT NULL DEFAULT 0,
+    media_key TEXT,
+    media_type TEXT,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    settings_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    folder_id TEXT REFERENCES folders(id),
+    favorite INTEGER NOT NULL DEFAULT 0,
+    last_played_ms INTEGER NOT NULL DEFAULT 0,
+    source_url TEXT
+);
+CREATE TABLE transcript_segments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL,
+    source_text TEXT NOT NULL,
+    translated_text TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_segments_video_time ON transcript_segments(video_id, start_ms);
+CREATE TABLE reading_assets (
+    video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    body TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(video_id, kind)
+);
+CREATE TABLE processing_jobs (
+    id TEXT PRIMARY KEY,
+    video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+    status TEXT NOT NULL,
+    step TEXT NOT NULL,
+    progress INTEGER NOT NULL DEFAULT 0,
+    language TEXT NOT NULL DEFAULT '',
+    auto_process INTEGER NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE INDEX idx_processing_jobs_video_created ON processing_jobs(video_id, created_at DESC);
+"""
+
+STAMP = "2026-01-01T00:00:00+00:00"
+
+
+class MigrationTestCase(unittest.TestCase):
+    """Points the store at an empty temp directory without initializing it."""
+
+    def setUp(self):
+        self.data_dir = Path(tempfile.mkdtemp(prefix="vidora-migration-")).resolve()
+        self.addCleanup(shutil.rmtree, self.data_dir, ignore_errors=True)
+        self.db_path = self.data_dir / "vidora.sqlite3"
+        patcher = mock.patch.multiple(store, DATA_DIR=self.data_dir, DB_PATH=self.db_path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("VIDORA_MIGRATION_OWNER", None)
+
+    def backups(self):
+        return sorted(path.name for path in (self.data_dir / "backups").glob("*.sqlite3"))
+
+    def query(self, sql, params=()):
+        connection = sqlite3.connect(self.db_path)
+        connection.row_factory = sqlite3.Row
+        try:
+            return [dict(row) for row in connection.execute(sql, params).fetchall()]
+        finally:
+            connection.close()
+
+    def build_legacy(self, with_columns=True):
+        connection = sqlite3.connect(self.db_path)
+        try:
+            schema = LEGACY_SCHEMA
+            if not with_columns:
+                schema = schema.replace(
+                    ",\n    folder_id TEXT REFERENCES folders(id),\n    favorite INTEGER NOT NULL DEFAULT 0,"
+                    "\n    last_played_ms INTEGER NOT NULL DEFAULT 0,\n    source_url TEXT",
+                    "",
+                ).replace("    media_size_bytes INTEGER NOT NULL DEFAULT 0,\n", "")
+            connection.executescript(schema)
+            connection.commit()
+        finally:
+            connection.close()
+
+    def seed_legacy(self):
+        self.build_legacy()
+        connection = sqlite3.connect(self.db_path)
+        try:
+            connection.execute("INSERT INTO folders(id, name, created_at) VALUES ('f1', '課程', ?)", (STAMP,))
+            connection.execute(
+                "INSERT INTO videos(id, title, filename, media_key, media_type, settings_json, created_at, folder_id) "
+                "VALUES ('v1', '有媒體', 'a.mp4', 'v1/a.mp4', 'video/mp4', '{}', ?, 'f1')",
+                (STAMP,),
+            )
+            connection.execute(
+                "INSERT INTO videos(id, title, settings_json, created_at, folder_id) "
+                "VALUES ('v2', '無媒體', '{}', ?, 'f1')",
+                (STAMP,),
+            )
+            connection.executemany(
+                "INSERT INTO transcript_segments(video_id, ordinal, start_ms, end_ms, source_text, translated_text) "
+                "VALUES ('v1', ?, ?, ?, ?, ?)",
+                [(0, 0, 1000, "hello", "你好"), (1, 1000, 2000, "world", "世界")],
+            )
+            connection.execute(
+                "INSERT INTO reading_assets(video_id, kind, body, updated_at) VALUES ('v1', 'summary', '摘要', ?)",
+                (STAMP,),
+            )
+            connection.executemany(
+                "INSERT INTO processing_jobs(id, video_id, status, step, created_at, updated_at) "
+                "VALUES (?, 'v1', ?, '處理中', ?, ?)",
+                [("j-done", "completed", STAMP, STAMP), ("j-run", "running", STAMP, STAMP)],
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+
+class FreshDatabaseTests(MigrationTestCase):
+    def test_initialize_reaches_latest_version(self):
+        store.initialize()
+        connection = sqlite3.connect(self.db_path)
+        try:
+            self.assertEqual(migrations.current_version(connection), migrations.LATEST_VERSION)
+        finally:
+            connection.close()
+
+    def test_fresh_database_is_not_backed_up(self):
+        store.initialize()
+        self.assertEqual(self.backups(), [])
+
+    def test_initialize_is_idempotent(self):
+        store.initialize()
+        folder = store.create_folder("保留")
+        store.initialize()
+        self.assertEqual([item["id"] for item in store.list_folders()], [folder["id"]])
+        self.assertEqual(self.backups(), [])
+
+    def test_upgrade_reports_applied_versions(self):
+        connection = sqlite3.connect(self.db_path, isolation_level=None)
+        try:
+            applied = migrations.upgrade(connection, self.data_dir / "backups", "local")
+            again = migrations.upgrade(connection, self.data_dir / "backups", "local")
+        finally:
+            connection.close()
+        self.assertEqual(applied, [version for version, _, _ in migrations.MIGRATIONS])
+        self.assertEqual(again, [])
+
+    def test_database_from_newer_code_is_rejected(self):
+        store.initialize()
+        connection = sqlite3.connect(self.db_path, isolation_level=None)
+        try:
+            connection.execute(
+                "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, 'future', ?)",
+                (migrations.LATEST_VERSION + 1, STAMP),
+            )
+            with self.assertRaises(migrations.MigrationError):
+                migrations.upgrade(connection, self.data_dir / "backups", "local")
+        finally:
+            connection.close()
+
+
+class LegacyUpgradeTests(MigrationTestCase):
+    def test_upgrade_preserves_existing_data(self):
+        self.seed_legacy()
+        store.initialize()
+        self.assertEqual([row["name"] for row in store.list_folders()], ["課程"])
+        self.assertEqual({row["id"] for row in store.list_videos()}, {"v1", "v2"})
+        self.assertEqual(
+            [(row["source_text"], row["translated_text"]) for row in store.list_segments("v1")],
+            [("hello", "你好"), ("world", "世界")],
+        )
+        self.assertEqual(store.get_reading_assets("v1")["summary"]["body"], "摘要")
+
+    def test_legacy_database_is_backed_up_before_upgrade(self):
+        self.seed_legacy()
+        store.initialize()
+        names = self.backups()
+        self.assertEqual(len(names), 1)
+        self.assertTrue(names[0].startswith("vidora-v0-"))
+        backup = sqlite3.connect(self.data_dir / "backups" / names[0])
+        try:
+            tables = {row[0] for row in backup.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            count = backup.execute("SELECT COUNT(*) FROM transcript_segments").fetchone()[0]
+        finally:
+            backup.close()
+        self.assertNotIn("schema_migrations", tables)
+        self.assertEqual(count, 2)
+
+    def test_legacy_rows_get_default_owner(self):
+        self.seed_legacy()
+        store.initialize()
+        self.assertEqual({row["owner"] for row in self.query("SELECT owner FROM videos")}, {"local"})
+        self.assertEqual({row["owner"] for row in self.query("SELECT owner FROM folders")}, {"local"})
+        self.assertEqual({row["owner"] for row in self.query("SELECT owner FROM processing_jobs")}, {"local"})
+
+    def test_legacy_rows_use_migration_owner_from_environment(self):
+        self.seed_legacy()
+        with mock.patch.dict(os.environ, {"VIDORA_MIGRATION_OWNER": "  Owner@Example.com "}):
+            store.initialize()
+        self.assertEqual({row["owner"] for row in self.query("SELECT owner FROM videos")}, {"owner@example.com"})
+        self.assertEqual({row["owner"] for row in self.query("SELECT owner FROM media_assets")}, {"owner@example.com"})
+        self.assertEqual(
+            {row["owner"] for row in self.query("SELECT owner FROM transcript_versions")}, {"owner@example.com"}
+        )
+
+    def test_existing_media_becomes_source_asset(self):
+        self.seed_legacy()
+        store.initialize()
+        assets = self.query("SELECT video_id, storage_key, purpose, source_version, mime_type FROM media_assets")
+        self.assertEqual(
+            assets,
+            [
+                {
+                    "video_id": "v1",
+                    "storage_key": "v1/a.mp4",
+                    "purpose": "source",
+                    "source_version": 1,
+                    "mime_type": "video/mp4",
+                }
+            ],
+        )
+        video = self.query("SELECT current_source_version, current_subtitle_revision FROM videos WHERE id = 'v1'")[0]
+        self.assertEqual(video["current_source_version"], 1)
+
+    def test_existing_subtitles_become_legacy_version(self):
+        self.seed_legacy()
+        store.initialize()
+        versions = store.list_transcript_versions("v1")
+        self.assertEqual(len(versions), 1)
+        self.assertEqual(versions[0]["kind"], "legacy")
+        self.assertEqual(versions[0]["revision"], 1)
+        self.assertEqual(versions[0]["segment_count"], 2)
+        detail = store.get_transcript_version("v1", versions[0]["id"])
+        self.assertEqual([item["source_text"] for item in detail["segments"]], ["hello", "world"])
+        self.assertEqual(self.query("SELECT current_subtitle_revision AS r FROM videos WHERE id = 'v1'")[0]["r"], 1)
+        self.assertEqual(store.list_transcript_versions("v2"), [])
+
+    def test_interrupted_jobs_are_failed_and_history_kept(self):
+        self.seed_legacy()
+        store.initialize()
+        statuses = {row["id"]: row["status"] for row in self.query("SELECT id, status FROM processing_jobs")}
+        self.assertEqual(statuses, {"j-done": "completed", "j-run": "failed"})
+
+    def test_first_change_after_upgrade_does_not_duplicate_legacy_snapshot(self):
+        self.seed_legacy()
+        store.initialize()
+        store.replace_segments("v1", [{"start_ms": 0, "end_ms": 500, "source_text": "new"}])
+        versions = store.list_transcript_versions("v1")
+        self.assertEqual([item["kind"] for item in versions], ["legacy"])
+        store.replace_segments("v1", [{"start_ms": 0, "end_ms": 500, "source_text": "newer"}])
+        self.assertEqual([item["kind"] for item in store.list_transcript_versions("v1")], ["archived", "legacy"])
+
+    def test_old_schema_without_video_columns_is_repaired(self):
+        self.build_legacy(with_columns=False)
+        connection = sqlite3.connect(self.db_path)
+        try:
+            connection.execute(
+                "INSERT INTO videos(id, title, settings_json, created_at) VALUES ('v1', '舊影片', '{}', ?)", (STAMP,)
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        store.initialize()
+        video = store.get_video("v1")
+        self.assertEqual(video["media_size_bytes"], 0)
+        self.assertIsNotNone(video["folder_id"])
+        self.assertEqual(store.get_folder(video["folder_id"])["name"], "未分類")
+
+    def test_failed_migration_rolls_back(self):
+        self.seed_legacy()
+
+        def broken(db, owner):
+            db.execute("CREATE TABLE half_done(id INTEGER)")
+            raise RuntimeError("boom")
+
+        real_latest = migrations.LATEST_VERSION
+        patched = migrations.MIGRATIONS + ((99, "broken", broken),)
+        connection = sqlite3.connect(self.db_path, isolation_level=None)
+        try:
+            with mock.patch.object(migrations, "MIGRATIONS", patched), mock.patch.object(
+                migrations, "LATEST_VERSION", 99
+            ):
+                with self.assertRaises(migrations.MigrationError):
+                    migrations.upgrade(connection, self.data_dir / "backups", "local")
+            tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            version = migrations.current_version(connection)
+        finally:
+            connection.close()
+        self.assertNotIn("half_done", tables)
+        self.assertEqual(version, real_latest)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,352 @@
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+class MigrationError(RuntimeError):
+    pass
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _add_columns(db, table, columns):
+    existing = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+    for name, declaration in columns.items():
+        if name not in existing:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
+
+
+_BASELINE_TABLES = (
+    """
+    CREATE TABLE IF NOT EXISTS folders (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        archived INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS videos (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        filename TEXT,
+        media_size_bytes INTEGER NOT NULL DEFAULT 0,
+        media_key TEXT,
+        media_type TEXT,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        settings_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        folder_id TEXT REFERENCES folders(id),
+        favorite INTEGER NOT NULL DEFAULT 0,
+        last_played_ms INTEGER NOT NULL DEFAULT 0,
+        source_url TEXT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS transcript_segments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+        ordinal INTEGER NOT NULL,
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER NOT NULL,
+        source_text TEXT NOT NULL,
+        translated_text TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_segments_video_time ON transcript_segments(video_id, start_ms)",
+    """
+    CREATE TABLE IF NOT EXISTS reading_assets (
+        video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        body TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(video_id, kind)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS processing_jobs (
+        id TEXT PRIMARY KEY,
+        video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+        status TEXT NOT NULL,
+        step TEXT NOT NULL,
+        progress INTEGER NOT NULL DEFAULT 0,
+        language TEXT NOT NULL DEFAULT '',
+        auto_process INTEGER NOT NULL DEFAULT 0,
+        error TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        finished_at TEXT
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_processing_jobs_video_created
+        ON processing_jobs(video_id, created_at DESC)
+    """,
+)
+
+
+def _baseline(db, owner):
+    for statement in _BASELINE_TABLES:
+        db.execute(statement)
+    _add_columns(db, "videos", {
+        "folder_id": "TEXT REFERENCES folders(id)",
+        "media_size_bytes": "INTEGER NOT NULL DEFAULT 0",
+        "favorite": "INTEGER NOT NULL DEFAULT 0",
+        "last_played_ms": "INTEGER NOT NULL DEFAULT 0",
+        "source_url": "TEXT",
+    })
+    if db.execute("SELECT 1 FROM videos WHERE folder_id IS NULL LIMIT 1").fetchone():
+        folder = db.execute(
+            "SELECT id FROM folders WHERE name = ? ORDER BY created_at LIMIT 1", ("未分類",)
+        ).fetchone()
+        folder_id = folder[0] if folder else str(uuid.uuid4())
+        if not folder:
+            db.execute(
+                "INSERT INTO folders(id, name, created_at) VALUES (?, ?, ?)",
+                (folder_id, "未分類", _now()),
+            )
+        db.execute("UPDATE videos SET folder_id = ? WHERE folder_id IS NULL", (folder_id,))
+
+
+_VERSIONING_TABLES = (
+    """
+    CREATE TABLE IF NOT EXISTS media_assets (
+        id TEXT PRIMARY KEY,
+        video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+        owner TEXT NOT NULL,
+        storage_key TEXT NOT NULL,
+        purpose TEXT NOT NULL DEFAULT 'source',
+        source_version INTEGER NOT NULL DEFAULT 1,
+        mime_type TEXT NOT NULL DEFAULT '',
+        size_bytes INTEGER NOT NULL DEFAULT 0,
+        checksum TEXT NOT NULL DEFAULT '',
+        codec TEXT NOT NULL DEFAULT '',
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        retired_at TEXT
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_media_assets_video ON media_assets(video_id, source_version)",
+    """
+    CREATE TABLE IF NOT EXISTS transcript_versions (
+        id TEXT PRIMARY KEY,
+        video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+        owner TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 0,
+        source_version INTEGER NOT NULL DEFAULT 1,
+        language TEXT NOT NULL DEFAULT '',
+        provider TEXT NOT NULL DEFAULT '',
+        model TEXT NOT NULL DEFAULT '',
+        source_asset_id TEXT,
+        reason TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_transcript_versions_video ON transcript_versions(video_id, created_at)",
+    """
+    CREATE TABLE IF NOT EXISTS transcript_version_segments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        version_id TEXT NOT NULL REFERENCES transcript_versions(id) ON DELETE CASCADE,
+        ordinal INTEGER NOT NULL,
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER NOT NULL,
+        source_text TEXT NOT NULL,
+        translated_text TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_version_segments ON transcript_version_segments(version_id, ordinal)",
+    """
+    CREATE TABLE IF NOT EXISTS reading_asset_versions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+        owner TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        body TEXT NOT NULL,
+        status TEXT NOT NULL,
+        source_revision INTEGER NOT NULL DEFAULT 0,
+        model TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        UNIQUE(video_id, kind, version)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS job_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        job_id TEXT NOT NULL REFERENCES processing_jobs(id) ON DELETE CASCADE,
+        level TEXT NOT NULL DEFAULT 'info',
+        stage TEXT NOT NULL DEFAULT '',
+        message TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_job_events_job ON job_events(job_id, id)",
+)
+
+
+def _owner_and_versioning(db, owner):
+    _add_columns(db, "folders", {
+        "owner": "TEXT NOT NULL DEFAULT ''",
+        "updated_at": "TEXT NOT NULL DEFAULT ''",
+        "revision": "INTEGER NOT NULL DEFAULT 1",
+    })
+    _add_columns(db, "videos", {
+        "owner": "TEXT NOT NULL DEFAULT ''",
+        "language_selection": "TEXT NOT NULL DEFAULT ''",
+        "current_source_version": "INTEGER NOT NULL DEFAULT 1",
+        "current_subtitle_revision": "INTEGER NOT NULL DEFAULT 0",
+    })
+    _add_columns(db, "processing_jobs", {
+        "kind": "TEXT NOT NULL DEFAULT 'pipeline'",
+        "owner": "TEXT NOT NULL DEFAULT ''",
+        "input_revision": "INTEGER NOT NULL DEFAULT 0",
+        "params_json": "TEXT NOT NULL DEFAULT '{}'",
+        "glossary_json": "TEXT NOT NULL DEFAULT '[]'",
+        "attempt": "INTEGER NOT NULL DEFAULT 0",
+        "lease_owner": "TEXT NOT NULL DEFAULT ''",
+        "lease_expires_at": "TEXT",
+        "checkpoint_json": "TEXT NOT NULL DEFAULT '{}'",
+        "cancel_requested": "INTEGER NOT NULL DEFAULT 0",
+        "result_asset_id": "TEXT",
+    })
+    for statement in _VERSIONING_TABLES:
+        db.execute(statement)
+
+    db.execute("UPDATE folders SET owner = ?, updated_at = created_at", (owner,))
+    db.execute("UPDATE videos SET owner = ?", (owner,))
+
+    asset_ids = {}
+    media = db.execute(
+        "SELECT id, media_key, media_type, media_size_bytes, duration_ms, created_at "
+        "FROM videos WHERE media_key IS NOT NULL AND media_key != ''"
+    ).fetchall()
+    for video in media:
+        asset_id = str(uuid.uuid4())
+        asset_ids[video[0]] = asset_id
+        db.execute(
+            "INSERT INTO media_assets(id, video_id, owner, storage_key, purpose, source_version, "
+            "mime_type, size_bytes, duration_ms, created_at) VALUES (?, ?, ?, ?, 'source', 1, ?, ?, ?, ?)",
+            (asset_id, video[0], owner, video[1], video[2] or "", video[3], video[4], video[5]),
+        )
+
+    # 舊字幕沒有原始 STT 紀錄，標記為 legacy 版本，不宣稱可重建原始辨識結果。
+    subtitled = db.execute(
+        "SELECT DISTINCT video_id FROM transcript_segments"
+    ).fetchall()
+    now = _now()
+    for row in subtitled:
+        video_id = row[0]
+        version_id = str(uuid.uuid4())
+        db.execute(
+            "INSERT INTO transcript_versions(id, video_id, owner, kind, revision, source_version, "
+            "source_asset_id, reason, created_at) VALUES (?, ?, ?, 'legacy', 1, 1, ?, 'migration', ?)",
+            (version_id, video_id, owner, asset_ids.get(video_id), now),
+        )
+        db.execute(
+            "INSERT INTO transcript_version_segments(version_id, ordinal, start_ms, end_ms, "
+            "source_text, translated_text) SELECT ?, ordinal, start_ms, end_ms, source_text, "
+            "translated_text FROM transcript_segments WHERE video_id = ? ORDER BY ordinal, id",
+            (version_id, video_id),
+        )
+        db.execute("UPDATE videos SET current_subtitle_revision = 1 WHERE id = ?", (video_id,))
+
+    # 升級在離線時進行，舊版留下的進行中工作不可能仍在執行，且無 checkpoint 可續跑。
+    db.execute(
+        "UPDATE processing_jobs SET status = 'failed', step = '伺服器重新啟動，工作已中斷', "
+        "error = '伺服器重新啟動時，背景工作尚未完成。可從影片動作選單重新處理。', "
+        "updated_at = ?, finished_at = ? WHERE status IN ('queued', 'running')",
+        (now, now),
+    )
+    db.execute(
+        "UPDATE processing_jobs SET owner = "
+        "(SELECT v.owner FROM videos v WHERE v.id = processing_jobs.video_id)"
+    )
+
+    db.execute("CREATE INDEX IF NOT EXISTS idx_folders_owner ON folders(owner, name)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_videos_owner ON videos(owner, created_at)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_processing_jobs_owner ON processing_jobs(owner, created_at)")
+    db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_processing_jobs_one_active "
+        "ON processing_jobs(video_id) WHERE status IN ('queued', 'running')"
+    )
+
+
+MIGRATIONS = (
+    (1, "baseline", _baseline),
+    (2, "owner_and_versioning", _owner_and_versioning),
+)
+LATEST_VERSION = MIGRATIONS[-1][0]
+
+
+def current_version(db):
+    exists = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+    ).fetchone()
+    if exists is None:
+        return 0
+    return db.execute("SELECT COALESCE(MAX(version), 0) FROM schema_migrations").fetchone()[0]
+
+
+def _has_user_tables(db):
+    return db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1"
+    ).fetchone() is not None
+
+
+def _backup(connection, backup_dir, version):
+    backup_dir = Path(backup_dir)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    target = backup_dir / f"vidora-v{version}-{stamp}.sqlite3"
+    try:
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        destination = sqlite3.connect(target)
+        try:
+            connection.backup(destination)
+        finally:
+            destination.close()
+    except Exception as error:
+        target.unlink(missing_ok=True)
+        raise MigrationError(f"升級前備份資料庫失敗，已停止升級：{error}") from error
+    return target
+
+
+def upgrade(connection, backup_dir, owner):
+    """依序套用尚未執行的 migration，回傳本次套用的版本號。"""
+    current = current_version(connection)
+    if current > LATEST_VERSION:
+        raise MigrationError(
+            f"資料庫版本 v{current} 比程式支援的 v{LATEST_VERSION} 新，請先升級 Vidora。"
+        )
+    if current == LATEST_VERSION:
+        return []
+    backup = _backup(connection, backup_dir, current) if _has_user_tables(connection) else None
+    applied = []
+    for version, name, step in MIGRATIONS:
+        if version <= current:
+            continue
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS schema_migrations ("
+                "version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)"
+            )
+            if current_version(connection) >= version:
+                connection.execute("ROLLBACK")
+                continue
+            step(connection, owner)
+            connection.execute(
+                "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)",
+                (version, name, _now()),
+            )
+            connection.execute("COMMIT")
+        except Exception as error:
+            if connection.in_transaction:
+                connection.execute("ROLLBACK")
+            hint = f" 升級前備份：{backup}" if backup else ""
+            raise MigrationError(f"資料庫升級到 v{version}（{name}）失敗：{error}。{hint}") from error
+        applied.append(version)
+    return applied

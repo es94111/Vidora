@@ -3,12 +3,15 @@ import os
 import sqlite3
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from . import migrations
 
 
 DATA_DIR = Path(os.environ.get("VIDORA_DATA_DIR", "./data")).resolve()
 DB_PATH = DATA_DIR / "vidora.sqlite3"
+SEGMENT_EDIT_COALESCE_SECONDS = 600
 DEFAULT_SETTINGS = {
     "font_size": 22,
     "font_color": "#ffffff",
@@ -41,99 +44,41 @@ def connect():
         connection.close()
 
 
+def migration_owner():
+    return os.environ.get("VIDORA_MIGRATION_OWNER", "").strip().lower() or "local"
+
+
 def initialize():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(DB_PATH, timeout=15, isolation_level=None)
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        migrations.upgrade(connection, DATA_DIR / "backups", migration_owner())
+    finally:
+        connection.close()
     with connect() as db:
-        db.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS folders (
-                id TEXT PRIMARY KEY,
-                name TEXT NOT NULL,
-                archived INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS videos (
-                id TEXT PRIMARY KEY,
-                title TEXT NOT NULL,
-                filename TEXT,
-                media_size_bytes INTEGER NOT NULL DEFAULT 0,
-                media_key TEXT,
-                media_type TEXT,
-                duration_ms INTEGER NOT NULL DEFAULT 0,
-                settings_json TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                folder_id TEXT REFERENCES folders(id),
-                favorite INTEGER NOT NULL DEFAULT 0,
-                last_played_ms INTEGER NOT NULL DEFAULT 0,
-                source_url TEXT
-            );
-            CREATE TABLE IF NOT EXISTS transcript_segments (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
-                ordinal INTEGER NOT NULL,
-                start_ms INTEGER NOT NULL,
-                end_ms INTEGER NOT NULL,
-                source_text TEXT NOT NULL,
-                translated_text TEXT NOT NULL DEFAULT ''
-            );
-            CREATE INDEX IF NOT EXISTS idx_segments_video_time
-                ON transcript_segments(video_id, start_ms);
-            CREATE TABLE IF NOT EXISTS reading_assets (
-                video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
-                kind TEXT NOT NULL,
-                body TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                PRIMARY KEY(video_id, kind)
-            );
-            CREATE TABLE IF NOT EXISTS processing_jobs (
-                id TEXT PRIMARY KEY,
-                video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
-                status TEXT NOT NULL,
-                step TEXT NOT NULL,
-                progress INTEGER NOT NULL DEFAULT 0,
-                language TEXT NOT NULL DEFAULT '',
-                auto_process INTEGER NOT NULL DEFAULT 0,
-                error TEXT NOT NULL DEFAULT '',
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                finished_at TEXT
-            );
-            CREATE INDEX IF NOT EXISTS idx_processing_jobs_video_created
-                ON processing_jobs(video_id, created_at DESC);
-            """
-        )
-        # Migrate databases created by the single-list v1 schema.
-        columns = {row["name"] for row in db.execute("PRAGMA table_info(videos)")}
-        migrations = {
-            "folder_id": "TEXT REFERENCES folders(id)",
-            "media_size_bytes": "INTEGER NOT NULL DEFAULT 0",
-            "favorite": "INTEGER NOT NULL DEFAULT 0",
-            "last_played_ms": "INTEGER NOT NULL DEFAULT 0",
-            "source_url": "TEXT",
-        }
-        for name, declaration in migrations.items():
-            if name not in columns:
-                db.execute(f"ALTER TABLE videos ADD COLUMN {name} {declaration}")
-        unassigned = db.execute(
-            "SELECT 1 FROM videos WHERE folder_id IS NULL LIMIT 1"
-        ).fetchone()
-        if unassigned:
-            folder = db.execute(
-                "SELECT id FROM folders WHERE name = ? ORDER BY created_at LIMIT 1",
-                ("未分類",),
-            ).fetchone()
-            folder_id = folder["id"] if folder else str(uuid.uuid4())
-            if not folder:
-                db.execute(
-                    "INSERT INTO folders(id, name, created_at) VALUES (?, ?, ?)",
-                    (folder_id, "未分類", _now()),
-                )
-            db.execute("UPDATE videos SET folder_id = ? WHERE folder_id IS NULL", (folder_id,))
         db.execute(
             "UPDATE processing_jobs SET status = 'failed', step = '伺服器重新啟動，工作已中斷', "
             "error = '伺服器重新啟動時，背景工作尚未完成。可從影片動作選單重新處理。', "
             "updated_at = ?, finished_at = ? WHERE status IN ('queued', 'running')",
             (_now(), _now()),
         )
+
+
+def _scoped(column, owner):
+    """SQL fragment limiting a query to one owner; ``owner=None`` means unscoped."""
+    if owner is None:
+        return "", ()
+    return f" AND {column} = ?", (owner,)
+
+
+def _owns(db, video_id, owner):
+    if owner is None:
+        return True
+    return db.execute(
+        "SELECT 1 FROM videos WHERE id = ? AND owner = ?", (video_id, owner)
+    ).fetchone() is not None
 
 
 def _decode_video(row, with_segments=False):
@@ -149,9 +94,12 @@ def _decode_video(row, with_segments=False):
     return video
 
 
-def list_videos(folder_id=None, archived=None):
+def list_videos(folder_id=None, archived=None, owner=None):
     clauses = []
     params = []
+    if owner is not None:
+        clauses.append("v.owner = ?")
+        params.append(owner)
     if folder_id is not None:
         clauses.append("v.folder_id = ?")
         params.append(folder_id)
@@ -177,20 +125,28 @@ def list_videos(folder_id=None, archived=None):
         return result
 
 
-def get_video(video_id, with_segments=False):
+def get_video(video_id, with_segments=False, owner=None):
+    scope, scope_params = _scoped("v.owner", owner)
     with connect() as db:
         row = db.execute(
             "SELECT v.*, f.name AS folder_name, f.archived AS folder_archived "
-            "FROM videos v LEFT JOIN folders f ON f.id = v.folder_id WHERE v.id = ?",
-            (video_id,),
+            f"FROM videos v LEFT JOIN folders f ON f.id = v.folder_id WHERE v.id = ?{scope}",
+            (video_id, *scope_params),
         ).fetchone()
     return _decode_video(row, with_segments)
 
 
-def list_folders(archived=None):
+def list_folders(archived=None, owner=None):
+    clauses = []
+    params = []
+    if owner is not None:
+        clauses.append("f.owner = ?")
+        params.append(owner)
+    if archived is not None:
+        clauses.append("f.archived = ?")
+        params.append(int(bool(archived)))
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     with connect() as db:
-        where = "WHERE archived = ?" if archived is not None else ""
-        params = (int(bool(archived)),) if archived is not None else ()
         rows = db.execute(
             f"SELECT f.*, COUNT(v.id) AS video_count FROM folders f "
             f"LEFT JOIN videos v ON v.folder_id = f.id {where} "
@@ -200,9 +156,12 @@ def list_folders(archived=None):
     return [dict(row) | {"archived": bool(row["archived"])} for row in rows]
 
 
-def get_folder(folder_id):
+def get_folder(folder_id, owner=None):
+    scope, scope_params = _scoped("owner", owner)
     with connect() as db:
-        row = db.execute("SELECT * FROM folders WHERE id = ?", (folder_id,)).fetchone()
+        row = db.execute(
+            f"SELECT * FROM folders WHERE id = ?{scope}", (folder_id, *scope_params)
+        ).fetchone()
     if row is None:
         return None
     folder = dict(row)
@@ -210,25 +169,28 @@ def get_folder(folder_id):
     return folder
 
 
-def create_folder(name):
+def create_folder(name, owner=None):
     name = " ".join(str(name or "").split())[:120]
     if not name:
         raise ValueError("請輸入資料夾名稱。")
+    owner = owner or ""
     folder_id = str(uuid.uuid4())
     with connect() as db:
         duplicate = db.execute(
-            "SELECT 1 FROM folders WHERE lower(name) = lower(?)", (name,)
+            "SELECT 1 FROM folders WHERE lower(name) = lower(?) AND owner = ?",
+            (name, owner),
         ).fetchone()
         if duplicate:
             raise ValueError("已有同名資料夾。")
+        now = _now()
         db.execute(
-            "INSERT INTO folders(id, name, created_at) VALUES (?, ?, ?)",
-            (folder_id, name, _now()),
+            "INSERT INTO folders(id, name, created_at, owner, updated_at) VALUES (?, ?, ?, ?, ?)",
+            (folder_id, name, now, owner, now),
         )
     return get_folder(folder_id)
 
 
-def update_folder(folder_id, values):
+def update_folder(folder_id, values, owner=None):
     updates = {}
     if "name" in values:
         name = " ".join(str(values["name"] or "").split())[:120]
@@ -239,60 +201,69 @@ def update_folder(folder_id, values):
         if values["archived"] not in (True, False, 0, 1):
             raise ValueError("archived 必須是布林值。")
         updates["archived"] = int(bool(values["archived"]))
-    if not updates:
-        return get_folder(folder_id)
-    if "name" in updates:
-        with connect() as db:
+    scope, scope_params = _scoped("owner", owner)
+    with connect() as db:
+        current = db.execute(
+            f"SELECT owner FROM folders WHERE id = ?{scope}", (folder_id, *scope_params)
+        ).fetchone()
+        if current is None:
+            return None
+        if not updates:
+            return get_folder(folder_id)
+        if "name" in updates:
             duplicate = db.execute(
-                "SELECT 1 FROM folders WHERE lower(name) = lower(?) AND id != ?",
-                (updates["name"], folder_id),
+                "SELECT 1 FROM folders WHERE lower(name) = lower(?) AND id != ? AND owner = ?",
+                (updates["name"], folder_id, current["owner"]),
             ).fetchone()
             if duplicate:
                 raise ValueError("已有同名資料夾。")
-    columns = ", ".join(f"{key} = ?" for key in updates)
-    with connect() as db:
-        cursor = db.execute(
-            f"UPDATE folders SET {columns} WHERE id = ?",
-            (*updates.values(), folder_id),
+        columns = ", ".join(f"{key} = ?" for key in updates)
+        db.execute(
+            f"UPDATE folders SET {columns}, updated_at = ? WHERE id = ?",
+            (*updates.values(), _now(), folder_id),
         )
-        if cursor.rowcount == 0:
-            return None
     return get_folder(folder_id)
 
 
-def create_video(title, folder_id=None, source_url=None):
+def create_video(title, folder_id=None, source_url=None, owner=None):
     title = " ".join(str(title or "").split())[:160]
     if not title:
         raise ValueError("請輸入影片名稱。")
+    owner = owner or ""
     video_id = str(uuid.uuid4())
     with connect() as db:
         if folder_id is None:
             folder = db.execute(
-                "SELECT id FROM folders WHERE archived = 0 ORDER BY created_at LIMIT 1"
+                "SELECT id FROM folders WHERE archived = 0 AND owner = ? "
+                "ORDER BY created_at LIMIT 1",
+                (owner,),
             ).fetchone()
             if folder is None:
                 folder_id = str(uuid.uuid4())
+                now = _now()
                 db.execute(
-                    "INSERT INTO folders(id, name, created_at) VALUES (?, ?, ?)",
-                    (folder_id, "未分類", _now()),
+                    "INSERT INTO folders(id, name, created_at, owner, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (folder_id, "未分類", now, owner, now),
                 )
             else:
                 folder_id = folder["id"]
         else:
             folder = db.execute(
-                "SELECT id FROM folders WHERE id = ? AND archived = 0", (folder_id,)
+                "SELECT id FROM folders WHERE id = ? AND archived = 0 AND owner = ?",
+                (folder_id, owner),
             ).fetchone()
             if folder is None:
                 raise ValueError("找不到使用中的資料夾。")
         db.execute(
-            "INSERT INTO videos(id, title, settings_json, created_at, folder_id, source_url) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (video_id, title, json.dumps(DEFAULT_SETTINGS), _now(), folder_id, source_url),
+            "INSERT INTO videos(id, title, settings_json, created_at, folder_id, source_url, owner) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (video_id, title, json.dumps(DEFAULT_SETTINGS), _now(), folder_id, source_url, owner),
         )
     return get_video(video_id)
 
 
-def update_video(video_id, values):
+def update_video(video_id, values, owner=None):
     allowed = {
         "title", "filename", "media_size_bytes", "media_key", "media_type", "duration_ms",
         "folder_id", "favorite", "last_played_ms", "source_url",
@@ -312,47 +283,186 @@ def update_video(video_id, values):
         if updates["favorite"] not in (True, False, 0, 1):
             raise ValueError("favorite 必須是布林值。")
         updates["favorite"] = int(bool(updates["favorite"]))
-    if "folder_id" in updates:
-        with connect() as db:
-            folder = db.execute(
-                "SELECT id FROM folders WHERE id = ? AND archived = 0",
-                (updates["folder_id"],),
-            ).fetchone()
-        if folder is None:
-            raise ValueError("找不到使用中的資料夾。")
-    if not updates:
-        return get_video(video_id)
-    columns = ", ".join(f"{key} = ?" for key in updates)
+    scope, scope_params = _scoped("owner", owner)
     with connect() as db:
-        cursor = db.execute(
-            f"UPDATE videos SET {columns} WHERE id = ?",
-            (*updates.values(), video_id),
-        )
-        if cursor.rowcount == 0:
+        current = db.execute(
+            f"SELECT owner FROM videos WHERE id = ?{scope}", (video_id, *scope_params)
+        ).fetchone()
+        if current is None:
             return None
+        if "folder_id" in updates:
+            folder = db.execute(
+                "SELECT id FROM folders WHERE id = ? AND archived = 0 AND owner = ?",
+                (updates["folder_id"], current["owner"]),
+            ).fetchone()
+            if folder is None:
+                raise ValueError("找不到使用中的資料夾。")
+        if updates:
+            columns = ", ".join(f"{key} = ?" for key in updates)
+            db.execute(
+                f"UPDATE videos SET {columns} WHERE id = ?",
+                (*updates.values(), video_id),
+            )
     return get_video(video_id)
+
+
+def _video_context(db, video_id):
+    return db.execute(
+        "SELECT owner, media_key, current_source_version, current_subtitle_revision "
+        "FROM videos WHERE id = ?",
+        (video_id,),
+    ).fetchone()
+
+
+def _owned_context(db, video_id, owner):
+    context = _video_context(db, video_id)
+    if context is None or (owner is not None and context["owner"] != owner):
+        return None
+    return context
+
+
+def _archive_subtitles(db, video_id, reason, coalesce_seconds=0):
+    """Keep a snapshot of the live subtitles before they are overwritten.
+
+    A video that was migrated already holds a snapshot for its current revision,
+    and rapid manual edits can be folded into the snapshot taken just before.
+    """
+    context = _video_context(db, video_id)
+    if context is None:
+        return None
+    revision = context["current_subtitle_revision"]
+    has_segments = db.execute(
+        "SELECT 1 FROM transcript_segments WHERE video_id = ? LIMIT 1", (video_id,)
+    ).fetchone()
+    if has_segments is None:
+        return None
+    already = db.execute(
+        "SELECT 1 FROM transcript_versions WHERE video_id = ? AND revision = ?",
+        (video_id, revision),
+    ).fetchone()
+    if already is not None:
+        return None
+    if coalesce_seconds > 0:
+        cutoff = (datetime.now(timezone.utc) - timedelta(seconds=coalesce_seconds)).isoformat()
+        recent = db.execute(
+            "SELECT 1 FROM transcript_versions WHERE video_id = ? AND created_at >= ?",
+            (video_id, cutoff),
+        ).fetchone()
+        if recent is not None:
+            return None
+    source_version = context["current_source_version"]
+    asset = db.execute(
+        "SELECT id FROM media_assets WHERE video_id = ? AND source_version = ? "
+        "ORDER BY created_at DESC LIMIT 1",
+        (video_id, source_version),
+    ).fetchone()
+    version_id = str(uuid.uuid4())
+    db.execute(
+        "INSERT INTO transcript_versions(id, video_id, owner, kind, revision, source_version, "
+        "source_asset_id, reason, created_at) VALUES (?, ?, ?, 'archived', ?, ?, ?, ?, ?)",
+        (
+            version_id,
+            video_id,
+            context["owner"],
+            revision,
+            source_version,
+            asset["id"] if asset else None,
+            str(reason)[:80],
+            _now(),
+        ),
+    )
+    db.execute(
+        "INSERT INTO transcript_version_segments(version_id, ordinal, start_ms, end_ms, source_text, translated_text) "
+        "SELECT ?, ordinal, start_ms, end_ms, source_text, translated_text "
+        "FROM transcript_segments WHERE video_id = ? ORDER BY ordinal",
+        (version_id, video_id),
+    )
+    return version_id
+
+
+def _archive_reading_assets(db, video_id, kinds=None):
+    context = _video_context(db, video_id)
+    if context is None:
+        return
+    query = "SELECT kind, body FROM reading_assets WHERE video_id = ?"
+    params = [video_id]
+    if kinds is not None:
+        kinds = list(kinds)
+        if not kinds:
+            return
+        query += f" AND kind IN ({', '.join('?' for _ in kinds)})"
+        params.extend(kinds)
+    created = _now()
+    for row in db.execute(query, params).fetchall():
+        version = db.execute(
+            "SELECT COALESCE(MAX(version), 0) + 1 FROM reading_asset_versions WHERE video_id = ? AND kind = ?",
+            (video_id, row["kind"]),
+        ).fetchone()[0]
+        db.execute(
+            "INSERT INTO reading_asset_versions(video_id, owner, kind, version, body, status, "
+            "source_revision, created_at) VALUES (?, ?, ?, ?, ?, 'superseded', ?, ?)",
+            (
+                video_id,
+                context["owner"],
+                row["kind"],
+                version,
+                row["body"],
+                context["current_subtitle_revision"],
+                created,
+            ),
+        )
+
+
+def _bump_subtitle_revision(db, video_id):
+    db.execute(
+        "UPDATE videos SET current_subtitle_revision = current_subtitle_revision + 1 WHERE id = ?",
+        (video_id,),
+    )
 
 
 def replace_media(video_id, filename, media_key, media_type):
     with connect() as db:
-        row = db.execute(
-            "SELECT media_key FROM videos WHERE id = ?", (video_id,)
-        ).fetchone()
-        if row is None:
+        context = _video_context(db, video_id)
+        if context is None:
             return None, None
-        previous_key = row["media_key"]
-        if previous_key and previous_key != media_key:
+        previous_key = context["media_key"]
+        source_version = context["current_source_version"]
+        switching = bool(previous_key) and previous_key != media_key
+        if switching:
+            _archive_subtitles(db, video_id, "source-switch")
+            _archive_reading_assets(db, video_id)
             db.execute("DELETE FROM transcript_segments WHERE video_id = ?", (video_id,))
             db.execute("DELETE FROM reading_assets WHERE video_id = ?", (video_id,))
+            db.execute(
+                "UPDATE media_assets SET retired_at = ? WHERE video_id = ? AND retired_at IS NULL",
+                (_now(), video_id),
+            )
+            source_version += 1
+            _bump_subtitle_revision(db, video_id)
+        if previous_key != media_key:
+            db.execute(
+                "INSERT INTO media_assets(id, video_id, owner, storage_key, purpose, source_version, mime_type, created_at) "
+                "VALUES (?, ?, ?, ?, 'source', ?, ?, ?)",
+                (
+                    str(uuid.uuid4()),
+                    video_id,
+                    context["owner"],
+                    media_key,
+                    source_version,
+                    media_type,
+                    _now(),
+                ),
+            )
         db.execute(
-            "UPDATE videos SET filename = ?, media_key = ?, media_type = ?, last_played_ms = 0 WHERE id = ?",
-            (filename, media_key, media_type, video_id),
+            "UPDATE videos SET filename = ?, media_key = ?, media_type = ?, last_played_ms = 0, "
+            "current_source_version = ? WHERE id = ?",
+            (filename, media_key, media_type, source_version, video_id),
         )
     return get_video(video_id), previous_key
 
 
-def update_settings(video_id, settings):
-    current = get_video(video_id)
+def update_settings(video_id, settings, owner=None):
+    current = get_video(video_id, owner=owner)
     if current is None:
         return None
     merged = dict(current["settings"])
@@ -385,8 +495,10 @@ def update_settings(video_id, settings):
     return get_video(video_id)
 
 
-def list_segments(video_id):
+def list_segments(video_id, owner=None):
     with connect() as db:
+        if not _owns(db, video_id, owner):
+            return []
         rows = db.execute(
             "SELECT id, ordinal, start_ms, end_ms, source_text, translated_text "
             "FROM transcript_segments WHERE video_id = ? ORDER BY ordinal",
@@ -395,7 +507,7 @@ def list_segments(video_id):
     return [dict(row) for row in rows]
 
 
-def replace_segments(video_id, segments):
+def replace_segments(video_id, segments, owner=None):
     normalized = []
     for index, item in enumerate(segments):
         start = max(0, int(item.get("start_ms", 0)))
@@ -405,9 +517,10 @@ def replace_segments(video_id, segments):
         if source or translated:
             normalized.append((video_id, index, start, end, source[:10000], translated[:10000]))
     with connect() as db:
-        exists = db.execute("SELECT 1 FROM videos WHERE id = ?", (video_id,)).fetchone()
-        if exists is None:
+        if _owned_context(db, video_id, owner) is None:
             return None
+        _archive_subtitles(db, video_id, "replace")
+        _archive_reading_assets(db, video_id)
         db.execute("DELETE FROM transcript_segments WHERE video_id = ?", (video_id,))
         db.execute("DELETE FROM reading_assets WHERE video_id = ?", (video_id,))
         db.executemany(
@@ -415,27 +528,38 @@ def replace_segments(video_id, segments):
             "VALUES (?, ?, ?, ?, ?, ?)",
             normalized,
         )
+        _bump_subtitle_revision(db, video_id)
     return list_segments(video_id)
 
 
-def update_translations(video_id, translations):
+def update_translations(video_id, translations, owner=None):
     with connect() as db:
+        if _owned_context(db, video_id, owner) is None:
+            return None
+        translated = db.execute(
+            "SELECT 1 FROM transcript_segments WHERE video_id = ? AND translated_text != '' LIMIT 1",
+            (video_id,),
+        ).fetchone()
+        if translated is not None:
+            _archive_subtitles(db, video_id, "retranslate")
+        _archive_reading_assets(db, video_id)
         db.execute("DELETE FROM reading_assets WHERE video_id = ?", (video_id,))
         db.executemany(
             "UPDATE transcript_segments SET translated_text = ? WHERE id = ? AND video_id = ?",
             [(str(text)[:10000], segment_id, video_id) for segment_id, text in translations],
         )
+        _bump_subtitle_revision(db, video_id)
     return list_segments(video_id)
 
 
-def update_segment(video_id, segment_id, values):
+def update_segment(video_id, segment_id, values, owner=None):
     allowed = {"start_ms", "end_ms", "source_text", "translated_text"}
     updates = {key: values[key] for key in allowed if key in values}
     if not updates:
         return None
-    current = None
     with connect() as db:
-        db.execute("DELETE FROM reading_assets WHERE video_id = ?", (video_id,))
+        if not _owns(db, video_id, owner):
+            return None
         current = db.execute(
             "SELECT start_ms, end_ms FROM transcript_segments WHERE id = ? AND video_id = ?",
             (segment_id, video_id),
@@ -448,6 +572,10 @@ def update_segment(video_id, segment_id, values):
             raise ValueError("字幕片段不可超過一小時。")
         source = str(updates.get("source_text", ""))[:10000] if "source_text" in updates else None
         translated = str(updates.get("translated_text", ""))[:10000] if "translated_text" in updates else None
+        _archive_subtitles(db, video_id, "edit", coalesce_seconds=SEGMENT_EDIT_COALESCE_SECONDS)
+        _archive_reading_assets(db, video_id)
+        db.execute("DELETE FROM reading_assets WHERE video_id = ?", (video_id,))
+        _bump_subtitle_revision(db, video_id)
         db.execute(
             "UPDATE transcript_segments SET start_ms = ?, end_ms = ?, "
             "source_text = COALESCE(?, source_text), translated_text = COALESCE(?, translated_text) "
@@ -462,8 +590,10 @@ def update_segment(video_id, segment_id, values):
     return dict(row)
 
 
-def get_reading_assets(video_id):
+def get_reading_assets(video_id, owner=None):
     with connect() as db:
+        if not _owns(db, video_id, owner):
+            return {}
         rows = db.execute(
             "SELECT kind, body, updated_at FROM reading_assets WHERE video_id = ?",
             (video_id,),
@@ -479,21 +609,27 @@ def _decode_job(row):
     return job
 
 
-def create_processing_job(video_id, language="", auto_process=False):
+def create_processing_job(video_id, language="", auto_process=False, owner=None):
     job_id = str(uuid.uuid4())
     now = _now()
     with connect() as db:
+        context = _owned_context(db, video_id, owner)
+        if context is None:
+            return None
         active = db.execute(
             "SELECT id FROM processing_jobs WHERE video_id = ? AND status IN ('queued', 'running')",
             (video_id,),
         ).fetchone()
         if active:
             raise ValueError("這部影片已在處理中。")
-        db.execute(
-            "INSERT INTO processing_jobs(id, video_id, status, step, progress, language, auto_process, created_at, updated_at) "
-            "VALUES (?, ?, 'queued', '等待處理', 0, ?, ?, ?, ?)",
-            (job_id, video_id, str(language or "")[:20], int(bool(auto_process)), now, now),
-        )
+        try:
+            db.execute(
+                "INSERT INTO processing_jobs(id, video_id, owner, status, step, progress, language, auto_process, created_at, updated_at) "
+                "VALUES (?, ?, ?, 'queued', '等待處理', 0, ?, ?, ?, ?)",
+                (job_id, video_id, context["owner"], str(language or "")[:20], int(bool(auto_process)), now, now),
+            )
+        except sqlite3.IntegrityError:
+            raise ValueError("這部影片已在處理中。") from None
     return get_processing_job(job_id)
 
 
@@ -522,36 +658,60 @@ def update_processing_job(job_id, values):
     return _decode_job(row)
 
 
-def get_processing_job(job_id):
-    with connect() as db:
-        row = db.execute("SELECT * FROM processing_jobs WHERE id = ?", (job_id,)).fetchone()
-    return _decode_job(row)
-
-
-def latest_processing_job(video_id):
+def get_processing_job(job_id, owner=None):
+    scope, scope_args = _scoped("owner", owner)
     with connect() as db:
         row = db.execute(
-            "SELECT * FROM processing_jobs WHERE video_id = ? ORDER BY created_at DESC LIMIT 1",
-            (video_id,),
+            f"SELECT * FROM processing_jobs WHERE id = ?{scope}", (job_id, *scope_args)
         ).fetchone()
     return _decode_job(row)
 
 
-def list_processing_jobs(active_only=False):
-    where = "WHERE j.status IN ('queued', 'running')" if active_only else ""
+def latest_processing_job(video_id, owner=None):
+    scope, scope_args = _scoped("owner", owner)
+    with connect() as db:
+        row = db.execute(
+            f"SELECT * FROM processing_jobs WHERE video_id = ?{scope} "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (video_id, *scope_args),
+        ).fetchone()
+    return _decode_job(row)
+
+
+def list_processing_jobs(active_only=False, owner=None):
+    clauses = []
+    args = []
+    if active_only:
+        clauses.append("j.status IN ('queued', 'running')")
+    if owner is not None:
+        clauses.append("j.owner = ?")
+        args.append(owner)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     with connect() as db:
         rows = db.execute(
             f"SELECT j.*, v.title AS video_title FROM processing_jobs j "
             f"JOIN videos v ON v.id = j.video_id {where} ORDER BY j.created_at DESC",
+            args,
         ).fetchall()
     return [_decode_job(row) for row in rows]
 
 
-def save_reading_assets(video_id, assets):
+def save_reading_assets(video_id, assets, owner=None):
     updated = _now()
     with connect() as db:
-        if db.execute("SELECT 1 FROM videos WHERE id = ?", (video_id,)).fetchone() is None:
+        if _owned_context(db, video_id, owner) is None:
             return None
+        existing = {
+            row["kind"]: row["body"]
+            for row in db.execute(
+                "SELECT kind, body FROM reading_assets WHERE video_id = ?", (video_id,)
+            ).fetchall()
+        }
+        changed = [
+            kind for kind, body in assets.items()
+            if kind in existing and existing[kind] != str(body)
+        ]
+        _archive_reading_assets(db, video_id, changed)
         db.executemany(
             "INSERT INTO reading_assets(video_id, kind, body, updated_at) VALUES (?, ?, ?, ?) "
             "ON CONFLICT(video_id, kind) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at",
@@ -560,9 +720,59 @@ def save_reading_assets(video_id, assets):
     return get_reading_assets(video_id)
 
 
-def delete_video(video_id):
+def list_transcript_versions(video_id, owner=None):
     with connect() as db:
-        row = db.execute("SELECT media_key FROM videos WHERE id = ?", (video_id,)).fetchone()
+        if not _owns(db, video_id, owner):
+            return []
+        rows = db.execute(
+            "SELECT v.id, v.kind, v.revision, v.source_version, v.reason, v.language, v.provider, "
+            "v.model, v.created_at, "
+            "(SELECT COUNT(*) FROM transcript_version_segments s WHERE s.version_id = v.id) AS segment_count "
+            "FROM transcript_versions v WHERE v.video_id = ? ORDER BY v.created_at DESC, v.rowid DESC",
+            (video_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_transcript_version(video_id, version_id, owner=None):
+    with connect() as db:
+        if not _owns(db, video_id, owner):
+            return None
+        row = db.execute(
+            "SELECT id, kind, revision, source_version, reason, language, provider, model, created_at "
+            "FROM transcript_versions WHERE video_id = ? AND id = ?",
+            (video_id, version_id),
+        ).fetchone()
+        if row is None:
+            return None
+        segments = db.execute(
+            "SELECT ordinal, start_ms, end_ms, source_text, translated_text "
+            "FROM transcript_version_segments WHERE version_id = ? ORDER BY ordinal",
+            (version_id,),
+        ).fetchall()
+    version = dict(row)
+    version["segments"] = [dict(segment) for segment in segments]
+    return version
+
+
+def list_reading_asset_versions(video_id, owner=None):
+    with connect() as db:
+        if not _owns(db, video_id, owner):
+            return []
+        rows = db.execute(
+            "SELECT kind, version, body, status, source_revision, model, created_at "
+            "FROM reading_asset_versions WHERE video_id = ? ORDER BY kind, version DESC",
+            (video_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def delete_video(video_id, owner=None):
+    scope, scope_args = _scoped("owner", owner)
+    with connect() as db:
+        row = db.execute(
+            f"SELECT media_key FROM videos WHERE id = ?{scope}", (video_id, *scope_args)
+        ).fetchone()
         if row is None:
             return None
         media_key = row["media_key"]
