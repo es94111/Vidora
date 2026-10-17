@@ -3,7 +3,9 @@
 The chat provider answers questions, translates and summarises; the
 transcription provider turns audio into subtitles. Each one resolves its own
 key and base URL, and transcription keeps reusing the chat settings until it
-is given credentials of its own, so a single key still configures both.
+is given credentials of its own, so a single key still configures both. Gemini
+answers on two addresses: the chat features use its OpenAI-compatible layer
+under /openai, while speech-to-text uses the native Files API and interactions.
 """
 import json
 import os
@@ -23,10 +25,46 @@ SPEECH_ENV = {
     "VIDORA_TRANSCRIPTION_BASE_URL": "https://speech.example/v1/",
     "VIDORA_TRANSCRIPTION_MODEL": "speech-model",
 }
+GEMINI_ENV = {
+    "OPENAI_API_KEY": "gemini-key",
+    "OPENAI_BASE_URL": "https://generativelanguage.googleapis.com/v1beta",
+}
+GEMINI_FILE = {
+    "name": "files/abc",
+    "uri": "https://generativelanguage.googleapis.com/v1beta/files/abc",
+    "state": "ACTIVE",
+}
 
 
 def chat_response(content="ok"):
     return {"choices": [{"message": {"content": content}}]}
+
+
+def header(request, name):
+    """A request header whatever capitalisation urllib stored it under."""
+    for key, value in {**request.headers, **request.unredirected_hdrs}.items():
+        if key.lower() == name.lower():
+            return value
+    return None
+
+
+def word(text, start, end):
+    return {
+        "type": "word_info",
+        "text": text,
+        "start_offset": f"{start}s",
+        "end_offset": f"{end}s",
+    }
+
+
+def interaction_response(text, words=()):
+    return {
+        "output_text": text,
+        "steps": [{
+            "type": "model_output",
+            "content": [{"type": "text", "text": text, "annotations": list(words)}],
+        }],
+    }
 
 
 class ProviderResolutionTests(unittest.TestCase):
@@ -111,6 +149,208 @@ class RequestRoutingTests(unittest.TestCase):
             with self.assertRaises(RuntimeError) as chat_error:
                 ai.complete([{"role": "user", "content": "hi"}])
             self.assertIn("VIDORA_CHAT_API_KEY", str(chat_error.exception))
+
+
+class GeminiProviderTests(unittest.TestCase):
+    """Gemini chat runs on the compatible layer, transcription on the native API."""
+
+    def test_a_native_gemini_address_is_pointed_at_the_openai_layer(self):
+        with mock.patch.dict(os.environ, GEMINI_ENV, clear=True):
+            provider = ai.chat_provider()
+        self.assertEqual(
+            provider["base_url"], "https://generativelanguage.googleapis.com/v1beta/openai"
+        )
+        self.assertEqual(
+            provider["model"], "gemini-3.8-flash",
+            "the compatible layer only answers Gemini model names",
+        )
+
+    def test_an_address_that_already_names_the_openai_layer_is_kept(self):
+        with mock.patch.dict(os.environ, dict(
+            GEMINI_ENV, OPENAI_BASE_URL="https://generativelanguage.googleapis.com/v1beta/openai/",
+        ), clear=True):
+            self.assertEqual(
+                ai.chat_provider()["base_url"],
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+            )
+
+    def test_a_gemini_address_transcribes_with_the_gemini_model(self):
+        with mock.patch.dict(os.environ, GEMINI_ENV, clear=True):
+            self.assertEqual(ai.transcription_provider()["model"], "gemini-3.5-transcribe")
+
+    def test_a_second_provider_keeps_gemini_off_the_audio(self):
+        with mock.patch.dict(os.environ, dict(
+            GEMINI_ENV,
+            VIDORA_TRANSCRIPTION_API_KEY="speech-key",
+            VIDORA_TRANSCRIPTION_BASE_URL="https://speech.example/v1",
+        ), clear=True):
+            provider = ai.transcription_provider()
+        self.assertEqual(provider["base_url"], "https://speech.example/v1")
+        self.assertEqual(provider["model"], ai.DEFAULT_TRANSCRIPTION_MODEL)
+
+    def test_the_language_hint_becomes_a_bcp_47_code(self):
+        self.assertEqual(ai.gemini_language_code("zh"), "cmn-Hans-CN")
+        self.assertEqual(ai.gemini_language_code("nb"), "nb-NO")
+        self.assertEqual(ai.gemini_language_code("pt-BR"), "pt-BR", "a tag is left alone")
+        self.assertEqual(ai.gemini_language_code(""), "")
+
+
+class GeminiTranscriptionTests(unittest.TestCase):
+    """One clip is uploaded through the Files API, then read by an interaction."""
+
+    def setUp(self):
+        self.audio = tempfile.NamedTemporaryFile(suffix=".wav")
+        self.addCleanup(self.audio.close)
+
+    def transcribe(self, response, language="", env=None):
+        with mock.patch.dict(os.environ, env or GEMINI_ENV, clear=True), \
+                mock.patch.object(ai, "_gemini_upload", return_value=dict(GEMINI_FILE)) as upload, \
+                mock.patch.object(ai, "_gemini_delete") as delete, \
+                mock.patch.object(ai, "_gemini_request", return_value=response) as request:
+            transcript = ai.transcribe_audio(self.audio.name, language)
+        return transcript, upload, delete, request
+
+    def test_the_clip_is_uploaded_and_read_back_by_the_transcribe_model(self):
+        words = [
+            word("你好", 0.1, 0.4), word("世界", 0.5, 0.9),
+            word("Hello", 3.1, 3.4), word("there", 3.5, 3.8),
+        ]
+        transcript, upload, delete, request = self.transcribe(
+            interaction_response("你好世界 Hello there", words), "zh",
+        )
+        self.assertEqual(upload.call_args.args[1], "gemini-key")
+        self.assertEqual(upload.call_args.args[2], self.audio.name)
+        url, api_key, payload = request.call_args.args
+        self.assertEqual(url, "https://generativelanguage.googleapis.com/v1beta/interactions")
+        self.assertEqual(api_key, "gemini-key")
+        self.assertEqual(payload["model"], "gemini-3.5-transcribe")
+        self.assertEqual(payload["input"], [{
+            "type": "audio",
+            "uri": GEMINI_FILE["uri"],
+            "mime_type": "audio/wav",
+        }])
+        self.assertEqual(payload["generation_config"]["transcription_config"], {
+            "mode": {"type": "verbatim", "timestamp_granularities": ["word"]},
+            "language_codes": ["cmn-Hans-CN"],
+        })
+        self.assertEqual(delete.call_args.args[2], "files/abc")
+        self.assertEqual(
+            [segment["text"] for segment in transcript["segments"]],
+            ["你好世界", "Hello there"],
+            "a pause starts a new cue and CJK words lose the space between them",
+        )
+        self.assertEqual(transcript["segments"][0], {"start": 0.1, "end": 0.9, "text": "你好世界"})
+        self.assertEqual(transcript["segments"][1]["start"], 3.1)
+        self.assertEqual(transcript["text"], "你好世界 Hello there")
+        self.assertEqual(transcript["language"], "", "the interaction reports no detection")
+
+    def test_detection_is_asked_for_when_no_language_is_forced(self):
+        _, _, _, request = self.transcribe(interaction_response("hola"))
+        _, _, payload = request.call_args.args
+        self.assertEqual(
+            payload["generation_config"]["transcription_config"],
+            {"mode": {"type": "verbatim", "timestamp_granularities": ["word"]}},
+        )
+
+    def test_a_general_gemini_model_is_asked_with_a_prompt(self):
+        transcript, _, _, request = self.transcribe(
+            interaction_response("逐字稿"),
+            env=dict(GEMINI_ENV, VIDORA_TRANSCRIPTION_MODEL="gemini-3.1-flash-lite"),
+        )
+        _, _, payload = request.call_args.args
+        self.assertNotIn("generation_config", payload)
+        self.assertEqual(payload["input"][0]["type"], "text")
+        self.assertEqual(payload["input"][1]["uri"], GEMINI_FILE["uri"])
+        self.assertEqual(transcript["text"], "逐字稿")
+        self.assertEqual(transcript["segments"], [], "plain text leaves the clip as one cue")
+
+    def test_the_upload_uses_the_resumable_files_api(self):
+        replies = [
+            ({"X-Goog-Upload-URL": "https://upload.example/session"}, b""),
+            ({}, json.dumps({"file": dict(GEMINI_FILE)}).encode("utf-8")),
+        ]
+        with mock.patch.object(ai, "_open", side_effect=replies) as opened:
+            file = ai._gemini_upload(
+                "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-key", self.audio.name,
+            )
+        self.assertEqual(file["uri"], GEMINI_FILE["uri"])
+        start = opened.call_args_list[0].args[0]
+        self.assertEqual(
+            start.full_url, "https://generativelanguage.googleapis.com/upload/v1beta/files"
+        )
+        self.assertEqual(header(start, "X-Goog-Upload-Protocol"), "resumable")
+        self.assertEqual(header(start, "X-Goog-Upload-Command"), "start")
+        self.assertEqual(header(start, "X-Goog-Upload-Header-Content-Type"), "audio/wav")
+        self.assertEqual(header(start, "x-goog-api-key"), "gemini-key")
+        finalize = opened.call_args_list[1].args[0]
+        self.assertEqual(finalize.full_url, "https://upload.example/session")
+        self.assertEqual(header(finalize, "X-Goog-Upload-Command"), "upload, finalize")
+        self.assertEqual(header(finalize, "X-Goog-Upload-Offset"), "0")
+
+    def test_a_failed_cleanup_never_breaks_a_finished_transcript(self):
+        with mock.patch.object(ai, "_open", side_effect=RuntimeError("boom")):
+            self.assertIsNone(ai._gemini_delete(
+                "https://generativelanguage.googleapis.com/v1beta", "gemini-key", "files/abc",
+            ))
+            self.assertIsNone(ai._gemini_delete(
+                "https://generativelanguage.googleapis.com/v1beta", "gemini-key", "",
+            ))
+
+    def test_a_clip_is_removed_when_the_upload_cannot_be_verified(self):
+        replies = [
+            ({"X-Goog-Upload-URL": "https://upload.example/session"}, b""),
+            ({}, json.dumps({"file": dict(GEMINI_FILE, state="PROCESSING")}).encode("utf-8")),
+            RuntimeError("AI 服務回應 404: "),
+            ({}, b"{}"),
+        ]
+        with mock.patch.object(ai, "_open", side_effect=replies) as opened, \
+                mock.patch.object(ai.time, "sleep"):
+            with self.assertRaises(RuntimeError):
+                ai._gemini_upload(
+                    "https://generativelanguage.googleapis.com/v1beta", "gemini-key", self.audio.name,
+                )
+        cleanup = opened.call_args_list[3].args[0]
+        self.assertEqual(cleanup.method, "DELETE")
+        self.assertEqual(
+            cleanup.full_url, "https://generativelanguage.googleapis.com/v1beta/files/abc"
+        )
+
+    def test_a_junk_upload_answer_is_reported_instead_of_crashing(self):
+        replies = [
+            ({"X-Goog-Upload-URL": "https://upload.example/session"}, b""),
+            ({}, b"<html>gateway said no</html>"),
+        ]
+        with mock.patch.object(ai, "_open", side_effect=replies):
+            with self.assertRaises(RuntimeError) as error:
+                ai._gemini_upload(
+                    "https://generativelanguage.googleapis.com/v1beta", "gemini-key", self.audio.name,
+                )
+        self.assertIn("Gemini Files API 回應無法解析", str(error.exception))
+
+    def test_a_long_run_of_speech_is_split_into_cue_sized_segments(self):
+        words = [word(f"w{index}", index * 0.5, index * 0.5 + 0.4) for index in range(30)]
+        transcript = ai._gemini_transcript(interaction_response(" ".join(item["text"] for item in words), words))
+        segments = transcript["segments"]
+        self.assertGreater(len(segments), 1)
+        for segment in segments:
+            self.assertLessEqual(segment["end"] - segment["start"], ai.GEMINI_SEGMENT_MAX_SECONDS)
+        self.assertEqual(
+            " ".join(segment["text"] for segment in segments),
+            " ".join(item["text"] for item in words),
+            "no word is dropped when a cue is closed",
+        )
+
+    def test_the_outputs_envelope_is_understood_as_well(self):
+        transcript = ai._gemini_transcript({
+            "outputs": [{"type": "text", "text": "hi", "annotations": [word("hi", 0, 0.5)]}],
+        })
+        self.assertEqual(transcript["text"], "hi")
+        self.assertEqual(transcript["segments"], [{"start": 0.0, "end": 0.5, "text": "hi"}])
+
+    def test_an_empty_interaction_is_rejected(self):
+        with self.assertRaises(RuntimeError) as error:
+            ai._gemini_transcript({"steps": []})
+        self.assertIn("沒有回傳文字", str(error.exception))
 
 
 if __name__ == "__main__":

@@ -1,8 +1,12 @@
 import json
 import os
+import re
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
 
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
@@ -11,6 +15,78 @@ DEFAULT_TRANSCRIPTION_MODEL = "whisper-1"
 
 CHAT_KEY_HINT = "VIDORA_CHAT_API_KEY 或 OPENAI_API_KEY"
 TRANSCRIPTION_KEY_HINT = "VIDORA_TRANSCRIPTION_API_KEY 或 OPENAI_API_KEY"
+
+# Gemini answers chat on an OpenAI-compatible layer under /openai, but it has no
+# /audio/transcriptions endpoint. A Gemini address is therefore split in two: the
+# compatible layer keeps serving the chat features, and speech-to-text goes to
+# the native API, where the Files API uploads a clip and one interaction returns
+# the transcript.
+GEMINI_HOST = "generativelanguage.googleapis.com"
+GEMINI_OPENAI_SUFFIX = "/openai"
+GEMINI_BASE_VERSION = "v1beta"
+GEMINI_CHAT_MODEL = "gemini-3.8-flash"
+GEMINI_TRANSCRIPTION_MODEL = "gemini-3.5-transcribe"
+GEMINI_TIMEOUT = 300
+GEMINI_FILE_WAIT_SECONDS = 15
+GEMINI_SEGMENT_GAP_SECONDS = 0.8
+GEMINI_SEGMENT_MAX_SECONDS = 8.0
+GEMINI_SEGMENT_MAX_CHARS = 80
+
+GEMINI_AUDIO_TYPES = {
+    ".wav": "audio/wav",
+    ".mp3": "audio/mp3",
+    ".aiff": "audio/aiff",
+    ".aac": "audio/aac",
+    ".ogg": "audio/ogg",
+    ".flac": "audio/flac",
+    ".m4a": "audio/m4a",
+    ".opus": "audio/opus",
+    ".webm": "audio/webm",
+}
+
+# The catalogue in languages.py hands speech-to-text an ISO 639-1 code, while the
+# transcribe model expects BCP-47.
+GEMINI_LANGUAGE_CODES = {
+    "ar": "ar-EG",
+    "cs": "cs-CZ",
+    "da": "da-DK",
+    "de": "de-DE",
+    "el": "el-GR",
+    "en": "en-US",
+    "es": "es-ES",
+    "fi": "fi-FI",
+    "fr": "fr-FR",
+    "he": "he-IL",
+    "hi": "hi-IN",
+    "hu": "hu-HU",
+    "id": "id-ID",
+    "it": "it-IT",
+    "ja": "ja-JP",
+    "ko": "ko-KR",
+    "ms": "ms-MY",
+    "nb": "nb-NO",
+    "nl": "nl-NL",
+    "no": "nb-NO",
+    "pl": "pl-PL",
+    "pt": "pt-PT",
+    "ro": "ro-RO",
+    "ru": "ru-RU",
+    "sv": "sv-SE",
+    "th": "th-TH",
+    "tl": "fil-PH",
+    "tr": "tr-TR",
+    "uk": "uk-UA",
+    "vi": "vi-VN",
+    "zh": "cmn-Hans-CN",
+}
+
+# Word annotations are joined back into subtitle text: CJK words take no space in
+# between, and punctuation stays attached to the word it follows or precedes.
+_CJK_CHAR = re.compile(r"[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]")
+_PUNCTUATION_BEFORE = re.compile(r"^[,.;:!?%…—–、。，；：！？）】」』)\]}]")
+_PUNCTUATION_AFTER = re.compile(r"[(\[{（「『【]$")
+_OFFSET_SECONDS = re.compile(r"\s*([0-9]+(?:\.[0-9]+)?)\s*s?\s*")
+_VERSION_SEGMENT = re.compile(r"v[0-9]+[a-z]*")
 
 
 def _setting(name, *fallbacks):
@@ -22,12 +98,48 @@ def _setting(name, *fallbacks):
     return ""
 
 
+def _is_gemini(base_url):
+    """Whether an address points at the Gemini API instead of OpenAI."""
+    host = urllib.parse.urlsplit(str(base_url or "")).hostname or ""
+    return host == GEMINI_HOST or host.endswith("." + GEMINI_HOST)
+
+
+def _openai_base_url(base_url):
+    """The OpenAI-compatible root of a provider.
+
+    Gemini serves one under ``/openai``, so a native Gemini address is pointed at
+    that layer; without it every chat request would answer 404.
+    """
+    base = str(base_url or "").rstrip("/")
+    if not base or not _is_gemini(base):
+        return base
+    parts = urllib.parse.urlsplit(base)
+    path = parts.path.rstrip("/")
+    if path.endswith(GEMINI_OPENAI_SUFFIX):
+        return base
+    path = path or f"/{GEMINI_BASE_VERSION}"
+    return urllib.parse.urlunsplit(
+        (parts.scheme, parts.netloc, path + GEMINI_OPENAI_SUFFIX, parts.query, "")
+    )
+
+
+def _default_transcription_model(base_url):
+    """Gemini transcribes with a model of its own instead of ``whisper-1``."""
+    return GEMINI_TRANSCRIPTION_MODEL if _is_gemini(base_url) else DEFAULT_TRANSCRIPTION_MODEL
+
+
+def _default_chat_model(base_url):
+    """Gemini only answers its own model names on the compatible layer."""
+    return GEMINI_CHAT_MODEL if _is_gemini(base_url) else DEFAULT_CHAT_MODEL
+
+
 def chat_provider():
     """Endpoint, key and model used to translate, summarise and answer questions."""
+    base_url = _openai_base_url(_setting("VIDORA_CHAT_BASE_URL", "OPENAI_BASE_URL")) or DEFAULT_BASE_URL
     return {
         "api_key": _setting("VIDORA_CHAT_API_KEY", "OPENAI_API_KEY"),
-        "base_url": _setting("VIDORA_CHAT_BASE_URL", "OPENAI_BASE_URL").rstrip("/") or DEFAULT_BASE_URL,
-        "model": _setting("VIDORA_CHAT_MODEL") or DEFAULT_CHAT_MODEL,
+        "base_url": base_url,
+        "model": _setting("VIDORA_CHAT_MODEL") or _default_chat_model(base_url),
     }
 
 
@@ -35,13 +147,15 @@ def transcription_provider():
     """Endpoint, key and model used for speech-to-text.
 
     Transcription follows the chat provider until it is pointed somewhere else:
-    give it its own key or base URL to send audio to a second service.
+    give it its own key or base URL to send audio to a second service. A Gemini
+    address is transcribed by ``gemini-3.5-transcribe`` unless a model is chosen.
     """
     chat = chat_provider()
+    base_url = _setting("VIDORA_TRANSCRIPTION_BASE_URL").rstrip("/") or chat["base_url"]
     return {
         "api_key": _setting("VIDORA_TRANSCRIPTION_API_KEY") or chat["api_key"],
-        "base_url": _setting("VIDORA_TRANSCRIPTION_BASE_URL").rstrip("/") or chat["base_url"],
-        "model": _setting("VIDORA_TRANSCRIPTION_MODEL") or DEFAULT_TRANSCRIPTION_MODEL,
+        "base_url": base_url,
+        "model": _setting("VIDORA_TRANSCRIPTION_MODEL") or _default_transcription_model(base_url),
     }
 
 
@@ -79,6 +193,17 @@ def _key_for(provider, hint):
     return provider["api_key"]
 
 
+def _open(request, timeout=120):
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.headers, response.read()
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode("utf-8", "replace")[:800]
+        raise RuntimeError(f"AI 服務回應 {error.code}: {detail}") from error
+    except urllib.error.URLError as error:
+        raise RuntimeError(f"無法連線至 AI 服務：{error.reason}") from error
+
+
 def _request(url, data, api_key, content_type="application/json", timeout=120):
     request = urllib.request.Request(
         url,
@@ -86,14 +211,27 @@ def _request(url, data, api_key, content_type="application/json", timeout=120):
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": content_type},
         method="POST",
     )
+    _, body = _open(request, timeout=timeout)
+    return json.loads(body.decode("utf-8"))
+
+
+def _json_body(body, message):
+    """Decode a response body, so junk is reported as an error and not a traceback."""
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", "replace")[:800]
-        raise RuntimeError(f"AI 服務回應 {error.code}: {detail}") from error
-    except urllib.error.URLError as error:
-        raise RuntimeError(f"無法連線至 AI 服務：{error.reason}") from error
+        return json.loads(body.decode("utf-8") or "{}")
+    except ValueError as error:
+        raise RuntimeError(f"{message}：{error}") from error
+
+
+def _gemini_request(url, api_key, payload=None, timeout=GEMINI_TIMEOUT):
+    """Call the native Gemini API, which authenticates with a key header."""
+    headers = {"x-goog-api-key": api_key}
+    data = None
+    if payload is not None:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    _, body = _open(urllib.request.Request(url, data=data, headers=headers, method="POST"), timeout=timeout)
+    return _json_body(body, "Gemini API 回應無法解析") if body.strip() else {}
 
 
 def complete(messages, json_mode=False):
@@ -115,6 +253,9 @@ def complete(messages, json_mode=False):
 
 def transcribe_audio(audio_path, language=""):
     provider = transcription_provider()
+    _key_for(provider, TRANSCRIPTION_KEY_HINT)
+    if _is_gemini(provider["base_url"]):
+        return _gemini_transcribe(provider, audio_path, language)
     boundary = "----Vidora" + uuid.uuid4().hex
     fields = {
         "model": provider["model"],
@@ -136,9 +277,234 @@ def transcribe_audio(audio_path, language=""):
     return _request(
         f"{provider['base_url']}/audio/transcriptions",
         bytes(body),
-        _key_for(provider, TRANSCRIPTION_KEY_HINT),
+        provider["api_key"],
         content_type=f"multipart/form-data; boundary={boundary}",
     )
+
+
+def gemini_language_code(language):
+    """The BCP-47 code the transcribe model expects for a provider language code."""
+    value = str(language or "").strip()
+    if not value:
+        return ""
+    if "-" in value:
+        return value
+    return GEMINI_LANGUAGE_CODES.get(value.lower(), value)
+
+
+def _gemini_audio_type(audio_path):
+    """The MIME type of a clip; Vidora prepares WAV unless told otherwise."""
+    return GEMINI_AUDIO_TYPES.get(Path(audio_path).suffix.lower(), "audio/wav")
+
+
+def _gemini_roots(base_url):
+    """The native Gemini roots behind an address that may carry /openai."""
+    parts = urllib.parse.urlsplit(str(base_url or "").rstrip("/"))
+    path = parts.path.rstrip("/")
+    if path.endswith(GEMINI_OPENAI_SUFFIX):
+        path = path[: -len(GEMINI_OPENAI_SUFFIX)]
+    version = path.rsplit("/", 1)[-1] if path else ""
+    if not _VERSION_SEGMENT.fullmatch(version):
+        version = GEMINI_BASE_VERSION
+    origin = urllib.parse.urlunsplit((parts.scheme, parts.netloc, "", "", ""))
+    return {"api": f"{origin}{path or '/' + version}", "upload": f"{origin}/upload/{version}"}
+
+
+def _gemini_upload(base_url, api_key, audio_path):
+    """Send one clip through the Files API and return its metadata."""
+    roots = _gemini_roots(base_url)
+    audio_type = _gemini_audio_type(audio_path)
+    with open(audio_path, "rb") as audio_file:
+        audio = audio_file.read()
+    start = urllib.request.Request(
+        f"{roots['upload']}/files",
+        data=json.dumps({"file": {"display_name": Path(audio_path).name}}).encode("utf-8"),
+        headers={
+            "x-goog-api-key": api_key,
+            "Content-Type": "application/json",
+            "X-Goog-Upload-Protocol": "resumable",
+            "X-Goog-Upload-Command": "start",
+            "X-Goog-Upload-Header-Content-Length": str(len(audio)),
+            "X-Goog-Upload-Header-Content-Type": audio_type,
+        },
+        method="POST",
+    )
+    headers, _ = _open(start, timeout=GEMINI_TIMEOUT)
+    upload_url = headers.get("X-Goog-Upload-URL") or headers.get("x-goog-upload-url")
+    if not upload_url:
+        raise RuntimeError("Gemini Files API 沒有回傳上傳網址。")
+    finalize = urllib.request.Request(
+        upload_url,
+        data=audio,
+        headers={
+            "Content-Length": str(len(audio)),
+            "X-Goog-Upload-Offset": "0",
+            "X-Goog-Upload-Command": "upload, finalize",
+        },
+        method="POST",
+    )
+    _, body = _open(finalize, timeout=GEMINI_TIMEOUT)
+    file = _json_body(body, "Gemini Files API 回應無法解析").get("file") or {}
+    if not file.get("uri"):
+        raise RuntimeError("Gemini Files API 沒有回傳檔案網址。")
+    try:
+        return _gemini_wait_ready(api_key, file, roots)
+    except Exception:
+        # The clip is stored server side by now, so it has to be removed here:
+        # nobody else knows its name when the readiness check fails.
+        _gemini_delete(base_url, api_key, file.get("name"))
+        raise
+
+
+def _gemini_wait_ready(api_key, file, roots):
+    """Short clips arrive ACTIVE; give a longer one a moment instead of failing."""
+    deadline = time.monotonic() + GEMINI_FILE_WAIT_SECONDS
+    while str(file.get("state") or "").upper() == "PROCESSING" and time.monotonic() < deadline:
+        time.sleep(1)
+        _, body = _open(
+            urllib.request.Request(
+                f"{roots['api']}/{file['name']}",
+                headers={"x-goog-api-key": api_key},
+                method="GET",
+            ),
+            timeout=GEMINI_TIMEOUT,
+        )
+        file = _json_body(body, "Gemini Files API 回應無法解析") or file
+    return file
+
+
+def _gemini_delete(base_url, api_key, name):
+    """Drop the uploaded clip; the Files API would expire it after 48 hours."""
+    if not name:
+        return
+    try:
+        _open(
+            urllib.request.Request(
+                f"{_gemini_roots(base_url)['api']}/{name}",
+                headers={"x-goog-api-key": api_key},
+                method="DELETE",
+            ),
+            timeout=60,
+        )
+    except Exception:
+        pass
+
+
+def _gemini_transcribe(provider, audio_path, language=""):
+    """Transcribe one clip with the native Gemini API.
+
+    The clip is uploaded first because the transcribe model reads it from a file
+    URI, and the uploaded file is removed again once the transcript is in.
+    """
+    api_key = provider["api_key"]
+    base_url = provider["base_url"]
+    file = _gemini_upload(base_url, api_key, audio_path)
+    try:
+        payload = {
+            "model": provider["model"],
+            "input": [{"type": "audio", "uri": file["uri"], "mime_type": _gemini_audio_type(audio_path)}],
+        }
+        if "transcribe" in provider["model"].lower():
+            transcription = {"mode": {"type": "verbatim", "timestamp_granularities": ["word"]}}
+            code = gemini_language_code(language)
+            if code:
+                transcription["language_codes"] = [code]
+            payload["generation_config"] = {"transcription_config": transcription}
+        else:
+            # A general Gemini model reads audio through a prompt and answers with
+            # plain text, so the clip becomes a single subtitle.
+            payload["input"].insert(0, {"type": "text", "text": "逐字轉錄這段音訊，只回傳逐字稿文字。"})
+        response = _gemini_request(f"{_gemini_roots(base_url)['api']}/interactions", api_key, payload)
+        return _gemini_transcript(response)
+    finally:
+        _gemini_delete(base_url, api_key, file.get("name"))
+
+
+def _gemini_transcript(response):
+    """Shape an interaction like the verbose JSON an OpenAI endpoint returns."""
+    blocks = [block for block in response.get("outputs") or [] if isinstance(block, dict)]
+    for step in response.get("steps") or []:
+        contents = step.get("content") if isinstance(step, dict) else None
+        blocks.extend(block for block in contents or [] if isinstance(block, dict))
+    text = str(response.get("output_text") or "").strip()
+    if not text:
+        text = " ".join(
+            str(block.get("text") or "").strip()
+            for block in blocks
+            if str(block.get("type") or "") == "text"
+        ).strip()
+    words = [
+        annotation
+        for block in blocks
+        for annotation in block.get("annotations") or []
+        if isinstance(annotation, dict) and annotation.get("type") == "word_info"
+    ]
+    segments = _gemini_segments(words)
+    if not text and not segments:
+        raise RuntimeError("Gemini 轉錄服務沒有回傳文字，請稍後重試。")
+    # The interaction does not report the detected language, so detection is left
+    # to the caller instead of being invented here.
+    return {"text": text, "language": "", "segments": segments}
+
+
+def _gemini_segments(words):
+    """Group word annotations into cue-sized segments."""
+    segments = []
+    cue = {"parts": [], "start": None, "end": None}
+    for word in words:
+        text = str(word.get("text") or "").strip()
+        if not text:
+            continue
+        start = _offset_seconds(word.get("start_offset"))
+        end = _offset_seconds(word.get("end_offset"))
+        if cue["parts"] and _cue_is_full(cue, start, end):
+            segments.append(_cue(cue))
+            cue = {"parts": [], "start": None, "end": None}
+        cue["parts"].append(text)
+        if cue["start"] is None and start is not None:
+            cue["start"] = start
+        if end is not None:
+            cue["end"] = end
+    if cue["parts"]:
+        segments.append(_cue(cue))
+    return segments
+
+
+def _cue_is_full(cue, start, end):
+    """Whether a cue ends before the word that is about to be added to it."""
+    if cue["end"] is not None and start is not None and start - cue["end"] > GEMINI_SEGMENT_GAP_SECONDS:
+        return True
+    if cue["start"] is not None and end is not None and end - cue["start"] >= GEMINI_SEGMENT_MAX_SECONDS:
+        return True
+    return len(_join_words(cue["parts"])) >= GEMINI_SEGMENT_MAX_CHARS
+
+
+def _cue(cue):
+    start = cue["start"] if cue["start"] is not None else 0.0
+    end = cue["end"] if cue["end"] is not None else start
+    return {"start": round(start, 3), "end": round(max(end, start), 3), "text": _join_words(cue["parts"])}
+
+
+def _join_words(parts):
+    """Join word annotations into one string, without spaces inside CJK text."""
+    text = ""
+    for part in parts:
+        if text and not _takes_no_space(text, part):
+            text += " "
+        text += part
+    return text
+
+
+def _takes_no_space(text, part):
+    if _PUNCTUATION_AFTER.search(text) or _PUNCTUATION_BEFORE.match(part):
+        return True
+    return bool(_CJK_CHAR.search(text[-1]) and _CJK_CHAR.search(part[0]))
+
+
+def _offset_seconds(value):
+    """An interaction offset such as ``"0.450s"`` as seconds, or None."""
+    match = _OFFSET_SECONDS.fullmatch(str(value or ""))
+    return float(match.group(1)) if match else None
 
 
 def translate_batch(segments, glossary, preceding_context=""):
