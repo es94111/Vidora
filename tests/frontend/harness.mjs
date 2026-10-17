@@ -135,7 +135,8 @@ function jsonPayloadFor(url, method = "GET") {
   if (path.endsWith("/api/session")) return { authenticated: true, auth_enabled: false, email: "" };
   if (path.endsWith("/api/config")) {
     return {
-      ai_available: true, vision_available: false, google_search_available: false,
+      ai_available: true, transcription_available: true, vision_available: false,
+      google_search_available: false,
       max_upload_bytes: 2147483648, max_duration_seconds: 10800,
     };
   }

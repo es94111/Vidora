@@ -49,6 +49,16 @@ class JobCreationRouteTests(JobApiTestCase):
             status, payload = self.request("POST", f"/api/videos/{self.video['id']}/jobs", {"kind": "pipeline"})
         self.assertEqual(status, 503)
         self.assertIn("OPENAI_API_KEY", payload["error"])
+        self.assertIn("VIDORA_CHAT_API_KEY", payload["error"])
+
+    def test_a_transcription_job_needs_the_speech_provider(self):
+        with mock.patch.object(server.ai, "has_transcription_key", return_value=False):
+            status, payload = self.request("POST", f"/api/videos/{self.video['id']}/jobs", {"kind": "transcribe"})
+            self.assertEqual(status, 503)
+            self.assertIn("VIDORA_TRANSCRIPTION_API_KEY", payload["error"])
+            # The chat provider is configured, so translation still works.
+            status, payload = self.request("POST", f"/api/videos/{self.video['id']}/jobs", {"kind": "translate"})
+            self.assertEqual(status, 202)
 
     def test_refetch_needs_a_source_url(self):
         status, payload = self.request("POST", f"/api/videos/{self.video['id']}/jobs", {"kind": "refetch"})
@@ -171,6 +181,9 @@ class PipelineHandlerTests(StoreTestCase):
         super().setUp()
         self.storage = FakeStorage()
         patcher = mock.patch.object(server, "storage_instance", self.storage)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(server.ai, "has_transcription_key", return_value=True)
         patcher.start()
         self.addCleanup(patcher.stop)
 
