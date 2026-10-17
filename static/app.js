@@ -2004,11 +2004,21 @@ function wireEvents() {
     $("#transcriptList").scrollIntoView({ behavior: "smooth", block: "start" });
   });
   $("#embedCaptionsButton").addEventListener("click", async () => {
-    if (!state.video || !window.confirm("建立一部含雙語字幕的影片副本？需要 FFmpeg，原影片會保留。")) return;
+    if (!state.video || !state.video.has_media) return notify("請先上傳影片");
+    const mode = state.video.settings?.caption_mode || "bilingual";
+    const language = mode === "translated" ? "translated" : mode === "none" ? "original" : "bilingual";
+    const format = state.video.settings?.caption_format === "ass" ? "ass" : "srt";
+    const container = (state.video.filename || "").split(".").pop().toLowerCase();
+    const usable = container === "mkv" ? format : "srt";
+    const label = { bilingual: "雙語", original: "原文", translated: "中文" }[language];
+    if (!window.confirm(`建立一部含${label}${usable.toUpperCase()}字幕的影片副本？需要 FFmpeg，原影片會保留。`)) return;
     try {
-      const result = await request(`/api/videos/${state.video.id}/embed-captions`, { method: "POST" });
+      const result = await request(
+        `/api/videos/${state.video.id}/embed-captions?format=${usable}&language=${language}`,
+        { method: "POST" },
+      );
       await refreshVideos(result.video.id);
-      notify("已建立內嵌字幕副本");
+      notify(`已建立內嵌${label}字幕副本`);
     } catch (error) { notify(error.message); }
   });
   $("#librarySearch").addEventListener("input", (event) => {

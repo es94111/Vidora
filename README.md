@@ -13,7 +13,7 @@ Vidora is a private, transcript-first video learning workspace. The v1 release i
 - Choose a transcription language, correct original or translated text inline, and regenerate summaries after transcript changes.
 - When an AI API key is configured, video uploads and URL imports start background transcription, translation, and summary generation. Jobs continue after the page closes, survive a server restart by resuming from the last finished stage, can be cancelled or retried, and keep progress, logs, and errors in SQLite.
 - Translate captions to Taiwan Traditional Chinese in context batches, using a per-video glossary to keep technical terms consistent.
-- Play original, translated, or bilingual captions; customize size, color, background, opacity, and position; export ASS, VTT, SRT, or JSON; and create a video copy with captions embedded.
+- Play original, translated, or bilingual captions; customize size, color, background, opacity, and position; export ASS, VTT, SRT, or JSON; and create a video copy with captions embedded. The embedded copy follows the current caption mode: SRT for MP4, M4V and MOV, and SRT, WebVTT or ASS for MKV, with the chosen language and format written into the subtitle track metadata.
 - Retrieve transcript passages for questions and show timestamped sources. A question belongs to the video it was asked on: if the viewer switches videos or clears the conversation while an answer is still being generated, the late answer is dropped instead of appearing in the other video or being sent as context with the next question. When AI is configured, Ask AI can also include the current video frame and optional Google Custom Search results.
 - Generate two introductions and four summaries (original and Traditional Chinese), and read or copy any of nine summary/transcript views.
 - Use playback and navigation keyboard shortcuts; save videos, transcripts, folders, settings, summaries, favorites, and playback progress in SQLite.
@@ -59,6 +59,7 @@ python3 -m unittest discover -s tests -t .
 | `tests/test_frontend_contract.py` | Page, script and server route wiring |
 | `tests/test_frontend_runtime.py` | Runs `tests/frontend/harness.mjs` (needs Node) against a DOM stub |
 | `tests/test_languages.py` | The language catalogue, selection rules and detection reporting |
+| `tests/test_embed_captions.py` | Embedded caption copies, format and language selection |
 
 ## Run with Docker
 

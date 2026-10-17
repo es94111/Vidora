@@ -47,6 +47,17 @@ READING_TYPES = {
     "transcript_bilingual": "雙語逐字稿",
     "transcript_original": "原文逐字稿",
 }
+EMBED_FORMATS = {"srt", "vtt", "ass"}
+EMBED_LANGUAGES = {"bilingual", "original", "translated"}
+EMBED_LANGUAGE_LABELS = {"bilingual": "雙語", "original": "原文", "translated": "中文"}
+EMBED_CODECS = {
+    (".mp4", "srt"): "mov_text",
+    (".m4v", "srt"): "mov_text",
+    (".mov", "srt"): "mov_text",
+    (".mkv", "srt"): "srt",
+    (".mkv", "vtt"): "webvtt",
+    (".mkv", "ass"): "ass",
+}
 storage_lock = threading.Lock()
 storage_instance = None
 
@@ -604,7 +615,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 return self._refetch_video(match.group(1))
             match = re.fullmatch(r"/api/videos/([^/]+)/embed-captions", path)
             if match:
-                return self._embed_captions(match.group(1))
+                return self._embed_captions(match.group(1), query)
             match = re.fullmatch(r"/api/videos/([^/]+)/transcript", path)
             if match:
                 video = self._video(match.group(1))
@@ -1130,7 +1141,8 @@ class VidoraHandler(BaseHTTPRequestHandler):
         except Exception as error:
             return self._error(422, f"無法重新取得這部影片：{error}")
 
-    def _embed_captions(self, video_id):
+    def _embed_captions(self, video_id, query=None):
+        query = query or {}
         video = self._video(video_id, with_segments=True)
         if not video or not video.get("media_key"):
             return self._error(404, "請先上傳影片檔案。")
@@ -1145,31 +1157,50 @@ class VidoraHandler(BaseHTTPRequestHandler):
         extension = Path(video.get("filename") or "").suffix.lower()
         if extension not in {".mp4", ".m4v", ".mov", ".mkv"}:
             return self._error(415, "目前支援將字幕寫入 MP4、M4V、MOV 或 MKV 影片。")
+        subtitle_format = (query.get("format", ["srt"])[0] or "srt").lower()
+        subtitle_language = (query.get("language", ["bilingual"])[0] or "bilingual").lower()
+        if subtitle_format not in EMBED_FORMATS:
+            return self._error(415, "內嵌字幕格式只支援 SRT、WebVTT 或 ASS。")
+        if subtitle_language not in EMBED_LANGUAGES:
+            return self._error(415, "內嵌字幕語言只支援雙語、原文或中文。")
+        if extension in {".mp4", ".m4v", ".mov"} and subtitle_format != "srt":
+            return self._error(
+                415, "MP4、M4V 與 MOV 的內嵌字幕目前只支援 SRT；MKV 可選 WebVTT 或 ASS。",
+            )
         store.DATA_DIR.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="vidora-embed-", dir=store.DATA_DIR) as temp_dir:
             source = Path(temp_dir) / f"source{extension}"
-            subtitle = Path(temp_dir) / "captions.srt"
+            subtitle = Path(temp_dir) / f"captions.{subtitle_format}"
             output = Path(temp_dir) / f"embedded{extension}"
             media_storage().download_to(video["media_key"], source)
-            subtitle.write_text(captions.export_captions(video["segments"], "srt", "bilingual"), encoding="utf-8")
-            subtitle_codec = "mov_text" if extension in {".mp4", ".m4v", ".mov"} else "srt"
+            subtitle.write_text(
+                captions.export_captions(video["segments"], subtitle_format, subtitle_language),
+                encoding="utf-8",
+            )
+            subtitle_codec = EMBED_CODECS[(extension, subtitle_format)]
+            label = EMBED_LANGUAGE_LABELS[subtitle_language]
             result = subprocess.run(
                 [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), "-i", str(subtitle),
                  "-map", "0", "-map", "1:0", "-c", "copy", "-c:s", subtitle_codec,
-                 "-metadata:s:s:0", "language=und", "-metadata:s:s:0", "title=Vidora bilingual captions", str(output)],
+                 "-metadata:s:s:0", "language=und",
+                 "-metadata:s:s:0", f"title=Vidora {subtitle_language} captions ({subtitle_format})", str(output)],
                 capture_output=True, text=True, timeout=max(120, int(video["duration_ms"] / 1000 * 2)), check=False,
             )
             if result.returncode != 0 or not output.is_file():
                 return self._error(422, f"FFmpeg 無法寫入字幕：{(result.stderr or '')[-500:]}")
             owner = self._owner()
             copy = store.create_video(
-                f"{video['title']}（含字幕）", video.get("folder_id"), video.get("source_url"), owner=owner
+                f"{video['title']}（含字幕·{label}）", video.get("folder_id"), video.get("source_url"),
+                owner=owner,
             )
             try:
                 switch_media(media_storage(), copy["id"], output, video["filename"], video.get("media_type"))
                 store.replace_segments(copy["id"], video["segments"], owner=owner)
                 copy = store.update_video(copy["id"], {"duration_ms": video["duration_ms"]}, owner=owner)
-                return self._json(201, {"video": copy, "embedded": True})
+                return self._json(201, {
+                    "video": copy, "embedded": True,
+                    "format": subtitle_format, "language": subtitle_language,
+                })
             except Exception:
                 media_key = store.delete_video(copy["id"], owner=owner)
                 if media_key:
