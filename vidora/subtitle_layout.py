@@ -354,6 +354,7 @@ class SubtitleLayoutResult:
     warnings: tuple[LayoutWarning, ...]
     policy_version: str = POLICY_VERSION
     cue_id: Any = None
+    language_mode: str = "bilingual"
 
     @property
     def source_lines(self) -> tuple[str, ...]:
@@ -394,7 +395,9 @@ class SubtitleLayoutResult:
 
     @property
     def content_preserved(self) -> bool:
-        return self.source.text == self.source_text and self.translated.text == self.translated_text
+        source_preserved = self.language_mode == "translated" or self.source.text == self.source_text
+        translated_preserved = self.language_mode == "original" or self.translated.text == self.translated_text
+        return source_preserved and translated_preserved
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -414,6 +417,7 @@ class SubtitleLayoutResult:
             "total_lines": self.total_lines,
             "warnings": [item.as_dict() for item in self.warnings],
             "policy_version": self.policy_version,
+            "language_mode": self.language_mode,
             "timing_preserved": self.timing_preserved,
             "content_preserved": self.content_preserved,
         }
@@ -1095,6 +1099,21 @@ def _coerce_text(value: Any) -> str:
     return "" if value is None else str(value)
 
 
+def normalize_language_mode(value: Any) -> dict[str, Any]:
+    """Normalize scalar or legacy mapping language selections."""
+    mode = value
+    if isinstance(value, Mapping):
+        mode = value.get("mode", value.get("language_mode", "bilingual"))
+    mode = str(mode or "bilingual").strip().lower()
+    if mode not in {"bilingual", "original", "translated"}:
+        mode = "bilingual"
+    return {
+        "mode": mode,
+        "source_enabled": mode in {"bilingual", "original"},
+        "translated_enabled": mode in {"bilingual", "translated"},
+    }
+
+
 # ---------------------------------------------------------------------------
 # Public layout functions
 
@@ -1354,6 +1373,7 @@ def layout_subtitle(
     source_locked_ranges: Iterable[Any] | None = None,
     translated_locked_ranges: Iterable[Any] | None = None,
     manual_breaks: Iterable[int] | None = None,
+    language_mode: Any = "bilingual",
     source_manual_breaks: Iterable[int] | None = None,
     translated_manual_breaks: Iterable[int] | None = None,
 ) -> SubtitleLayoutResult:
@@ -1382,9 +1402,10 @@ def layout_subtitle(
         source_value = _coerce_text(source_text)
         translated_value = _coerce_text(translated_text)
     chosen = _coerce_policy(policy)
+    language = normalize_language_mode(language_mode)
     cue_id = segment.get("id", segment.get("cue_id")) if isinstance(source_text, Mapping) else None
     source_layout = layout_text(
-        source_value,
+        source_value if language["source_enabled"] else "",
         policy=chosen,
         language=source_language,
         protected_terms=source_protected_terms or protected_terms,
@@ -1395,7 +1416,7 @@ def layout_subtitle(
         manual_breaks=source_manual_breaks or manual_breaks,
     )
     translated_layout = layout_text(
-        translated_value,
+        translated_value if language["translated_enabled"] else "",
         policy=chosen,
         language=translated_language or (_language_name(None, translated_value, chosen.protect_format_tags) if translated_value else None),
         protected_terms=translated_protected_terms or protected_terms,
@@ -1460,6 +1481,7 @@ def layout_subtitle(
         total_lines=total_lines,
         warnings=tuple(warnings),
         cue_id=cue_id,
+        language_mode=language["mode"],
     )
 
 
