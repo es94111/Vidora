@@ -1,10 +1,15 @@
+import json
 import shutil
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from vidora import store
+from vidora import server, store
 
 
 class FakeStorage:
@@ -56,3 +61,59 @@ class StoreTestCase(unittest.TestCase):
         path = self.data_dir / name
         path.write_bytes(content)
         return path
+
+
+def quiet(*args, **kwargs):
+    return None
+
+
+class ApiTestCase(StoreTestCase):
+    """Runs each test against a fresh database and a loopback HTTP handler."""
+
+    def setUp(self):
+        super().setUp()
+        self.storage = FakeStorage()
+        patcher = mock.patch.object(server, "storage_instance", self.storage)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(server, "job_service_instance", None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(server.ai, "has_api_key", return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(server.VidoraHandler, "log_message", quiet)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.VidoraHandler)
+        self.thread = threading.Thread(
+            target=self.httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True,
+        )
+        self.thread.start()
+        self.addCleanup(self.shutdown)
+        self.base_url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+
+    def shutdown(self):
+        service = server.job_service_instance
+        if service is not None:
+            service.stop()
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(timeout=5)
+
+    def request(self, method, path, payload=None):
+        data = None if payload is None else json.dumps(payload).encode("utf-8")
+        request = urllib.request.Request(
+            self.base_url + path, data=data, method=method,
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                body = response.read()
+                return response.status, json.loads(body) if body else {}
+        except urllib.error.HTTPError as error:
+            body = error.read()
+            try:
+                return error.code, json.loads(body) if body else {}
+            except ValueError:
+                return error.code, {"raw": body.decode("utf-8", "replace")}

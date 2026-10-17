@@ -461,10 +461,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
             archived_filter = archived in {"1", "true"} if archived else None
             return self._json(200, {"folders": store.list_folders(archived_filter, owner=self._owner())})
         if path == "/api/videos":
-            folder_id = query.get("folder_id", [None])[0]
-            archived = query.get("archived", [""])[0]
-            archived_filter = archived in {"1", "true"} if archived else None
-            return self._json(200, {"videos": store.list_videos(folder_id, archived_filter, owner=self._owner())})
+            return self._library_videos(query)
         if path == "/api/jobs":
             active_only = query.get("active", [""])[0] in {"1", "true"}
             return self._json(200, {"jobs": store.list_processing_jobs(active_only, owner=self._owner())})
@@ -663,7 +660,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
                     video = store.update_settings(video_id, body["settings"], owner=self._owner())
                 values = {
                     key: body[key]
-                    for key in ("title", "duration_ms", "folder_id", "favorite", "last_played_ms")
+                    for key in ("title", "duration_ms", "folder_id", "favorite", "last_played_ms", "tags")
                     if key in body
                 }
                 if values:
@@ -679,6 +676,9 @@ class VidoraHandler(BaseHTTPRequestHandler):
         path, _ = self._api_path()
         if not self._require_api_access() or not self._require_same_origin():
             return
+        match = re.fullmatch(r"/api/folders/([^/]+)", path)
+        if match:
+            return self._delete_folder(match.group(1))
         match = re.fullmatch(r"/api/videos/([^/]+)", path)
         if not match:
             return self._error(404, "找不到這個路徑。")
@@ -800,6 +800,62 @@ class VidoraHandler(BaseHTTPRequestHandler):
             raise ValueError("影片片長必須大於零。")
         return round(seconds * 1000)
 
+    def _library_videos(self, query):
+        owner = self._owner()
+        folder_id = query.get("folder_id", [None])[0]
+        archived = query.get("archived", [""])[0]
+        archived_filter = archived in {"1", "true"} if archived else None
+        search = query.get("q", [""])[0]
+        raw_tags = query.get("tags", [""])[0]
+        tags = [tag for tag in raw_tags.split(",")] if raw_tags else None
+        tag_mode = (query.get("tag_mode", ["and"])[0] or "and").lower()
+        raw_limit = query.get("limit", [""])[0]
+        try:
+            limit = int(raw_limit) if raw_limit else None
+            offset = int(query.get("offset", ["0"])[0] or 0)
+        except (TypeError, ValueError):
+            return self._error(400, "分頁參數不正確。")
+        try:
+            videos = store.list_videos(
+                folder_id, archived_filter, owner=owner, search=search, tags=tags,
+                tag_mode=tag_mode, limit=limit, offset=offset,
+            )
+            total = store.count_videos(
+                folder_id, archived_filter, owner=owner, search=search, tags=tags,
+                tag_mode=tag_mode,
+            )
+        except ValueError as error:
+            return self._error(400, error)
+        return self._json(200, {"videos": videos, "total": total})
+
+    def _delete_folder(self, folder_id):
+        if not FOLDER_ID.fullmatch(folder_id):
+            return self._error(404, "找不到這個資料夾。")
+        owner = self._owner()
+        folder = store.get_folder(folder_id, owner=owner)
+        if not folder:
+            return self._error(404, "找不到這個資料夾。")
+        if not folder["archived"]:
+            return self._error(409, "請先封存資料夾，再永久刪除。")
+        active = store.list_processing_jobs(active_only=True, owner=owner)
+        folder_video_ids = {video["id"] for video in store.list_videos(folder_id, owner=owner)}
+        if any(job["video_id"] in folder_video_ids for job in active):
+            return self._error(409, "資料夾內有影片正在背景處理，請等待完成或取消後再刪除。")
+        try:
+            summary = store.delete_folder(folder_id, owner=owner)
+        except ValueError as error:
+            return self._error(409, error)
+        if not summary:
+            return self._error(404, "找不到這個資料夾。")
+        removed = 0
+        for media_key in summary.pop("media_keys", []):
+            try:
+                media_storage().delete(media_key)
+                removed += 1
+            except Exception as error:
+                print(f"Unable to delete media object {media_key}: {error}")
+        return self._json(200, {"deleted": True, "media_removed": removed, **summary})
+
     def _create_video_job(self, video_id):
         video = self._video(video_id)
         if not video:
@@ -869,10 +925,32 @@ class VidoraHandler(BaseHTTPRequestHandler):
             limit = int(query.get("limit", ["200"])[0])
         except (TypeError, ValueError):
             limit = 200
-        return self._json(200, {
-            "job": job,
-            "events": store.list_job_events(job_id, owner=owner, limit=limit),
-        })
+        events = store.list_job_events(job_id, owner=owner, limit=limit)
+        if query.get("download", [""])[0] not in {"1", "true"}:
+            return self._json(200, {"job": job, "events": events})
+        lines = [
+            f"# Vidora job {job['id']}",
+            f"kind: {job['kind']}",
+            f"status: {job['status']} ({job['step']} {job['progress']}%)",
+            f"attempt: {job['attempt']}",
+            f"input_revision: {job['input_revision']}",
+            f"created_at: {job['created_at']}",
+            f"finished_at: {job['finished_at'] or ''}",
+            f"error: {job['error']}",
+            "",
+        ]
+        lines.extend(
+            f"{event['created_at']} [{event['level']}] {event['stage']} {event['message']}".rstrip()
+            for event in events
+        )
+        body = ("\n".join(lines) + "\n").encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Disposition", f'attachment; filename="vidora-job-{job_id[:8]}.log"')
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
 
     def _import_video_url(self):
         body = self._body()

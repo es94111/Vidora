@@ -13,6 +13,9 @@ from . import migrations
 DATA_DIR = Path(os.environ.get("VIDORA_DATA_DIR", "./data")).resolve()
 DB_PATH = DATA_DIR / "vidora.sqlite3"
 SEGMENT_EDIT_COALESCE_SECONDS = 600
+MAX_TAGS = 20
+MAX_TAG_LENGTH = 40
+TAG_MODES = ("and", "or")
 DEFAULT_SETTINGS = {
     "font_size": 22,
     "font_color": "#ffffff",
@@ -81,6 +84,9 @@ def _decode_video(row, with_segments=False):
         return None
     video = dict(row)
     video["settings"] = {**DEFAULT_SETTINGS, **json.loads(video.pop("settings_json"))}
+    video["tags"] = _loads(video.pop("tags_json", "[]"), [])
+    if not isinstance(video["tags"], list):
+        video["tags"] = []
     video["has_media"] = bool(video.get("media_key"))
     video["favorite"] = bool(video.get("favorite", 0))
     video["folder_archived"] = bool(video.get("folder_archived", 0))
@@ -89,7 +95,8 @@ def _decode_video(row, with_segments=False):
     return video
 
 
-def list_videos(folder_id=None, archived=None, owner=None):
+def _library_filters(folder_id=None, archived=None, owner=None, search=None, tags=None, tag_mode="and"):
+    """Shared WHERE clause for the video list and its count."""
     clauses = []
     params = []
     if owner is not None:
@@ -101,23 +108,59 @@ def list_videos(folder_id=None, archived=None, owner=None):
     if archived is not None:
         clauses.append("COALESCE(f.archived, 0) = ?")
         params.append(int(bool(archived)))
+    query = " ".join(str(search or "").split())[:120]
+    if query:
+        pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        clauses.append(
+            "(v.title LIKE ? ESCAPE '\\' OR COALESCE(v.filename, '') LIKE ? ESCAPE '\\')"
+        )
+        params.extend([pattern, pattern])
+    wanted = clean_tags(tags)
+    if wanted:
+        if tag_mode not in TAG_MODES:
+            raise ValueError("標籤篩選模式不正確。")
+        tests = [
+            "EXISTS (SELECT 1 FROM json_each(v.tags_json) jt WHERE lower(jt.value) = lower(?))"
+        ]
+        if tag_mode == "or":
+            tests[0] = (
+                "EXISTS (SELECT 1 FROM json_each(v.tags_json) jt WHERE lower(jt.value) IN ("
+                + ", ".join("lower(?)" for _ in wanted) + "))"
+            )
+            params.extend(wanted)
+        else:
+            params.extend(wanted)
+            tests *= len(wanted)
+        clauses.append("(" + " AND ".join(tests) + ")")
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    return where, params
+
+
+def count_videos(folder_id=None, archived=None, owner=None, search=None, tags=None, tag_mode="and"):
+    where, params = _library_filters(folder_id, archived, owner, search, tags, tag_mode)
     with connect() as db:
-        rows = db.execute(
-            f"SELECT v.*, f.name AS folder_name, f.archived AS folder_archived "
-            f"FROM videos v LEFT JOIN folders f ON f.id = v.folder_id {where} "
-            "ORDER BY v.favorite DESC, v.last_played_ms DESC, v.created_at DESC",
+        return db.execute(
+            f"SELECT COUNT(*) FROM videos v LEFT JOIN folders f ON f.id = v.folder_id {where}",
             params,
-        ).fetchall()
-        result = []
-        for row in rows:
-            video = _decode_video(row)
-            video["segment_count"] = db.execute(
-                "SELECT COUNT(*) FROM transcript_segments WHERE video_id = ?",
-                (video["id"],),
-            ).fetchone()[0]
-            result.append(video)
-        return result
+        ).fetchone()[0]
+
+
+def list_videos(folder_id=None, archived=None, owner=None, search=None, tags=None,
+                tag_mode="and", limit=None, offset=0):
+    """Videos in a scope, newest first. Search matches a video's own name, not its folder."""
+    where, params = _library_filters(folder_id, archived, owner, search, tags, tag_mode)
+    sql = (
+        "SELECT v.*, f.name AS folder_name, f.archived AS folder_archived, "
+        "(SELECT COUNT(*) FROM transcript_segments s WHERE s.video_id = v.id) AS segment_count "
+        "FROM videos v LEFT JOIN folders f ON f.id = v.folder_id "
+        f"{where} ORDER BY v.favorite DESC, v.last_played_ms DESC, v.created_at DESC, v.rowid DESC"
+    )
+    if limit is not None:
+        sql += " LIMIT ? OFFSET ?"
+        params = [*params, max(1, min(1000, int(limit))), max(0, int(offset or 0))]
+    with connect() as db:
+        rows = db.execute(sql, params).fetchall()
+    return [_decode_video(row) for row in rows]
 
 
 def get_video(video_id, with_segments=False, owner=None):
@@ -143,19 +186,84 @@ def list_folders(archived=None, owner=None):
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     with connect() as db:
         rows = db.execute(
-            f"SELECT f.*, COUNT(v.id) AS video_count FROM folders f "
-            f"LEFT JOIN videos v ON v.folder_id = f.id {where} "
+            f"{FOLDER_SUMMARY_SQL} {where} "
             "GROUP BY f.id ORDER BY f.archived ASC, f.name COLLATE NOCASE ASC",
             params,
         ).fetchall()
     return [dict(row) | {"archived": bool(row["archived"])} for row in rows]
 
 
-def get_folder(folder_id, owner=None):
+def _touch_folder(db, folder_id):
+    if folder_id is None:
+        return
+    db.execute(
+        "UPDATE folders SET updated_at = ?, revision = revision + 1 WHERE id = ?",
+        (_now(), folder_id),
+    )
+
+
+def delete_folder(folder_id, owner=None):
+    """Delete an archived folder and everything inside it.
+
+    Returns a summary of the removed scope, including the media keys the caller
+    must delete from storage, or None when the folder is missing or foreign.
+    """
     scope, scope_params = _scoped("owner", owner)
     with connect() as db:
-        row = db.execute(
+        folder = db.execute(
             f"SELECT * FROM folders WHERE id = ?{scope}", (folder_id, *scope_params)
+        ).fetchone()
+        if folder is None:
+            return None
+        if not folder["archived"]:
+            raise ValueError("請先封存資料夾，再永久刪除。")
+        video_ids = [
+            row["id"] for row in db.execute(
+                "SELECT id FROM videos WHERE folder_id = ?", (folder_id,)
+            ).fetchall()
+        ]
+        placeholders = ", ".join("?" for _ in video_ids) or "NULL"
+        counts = {"video_count": len(video_ids)}
+        for key, table in (
+            ("segment_count", "transcript_segments"),
+            ("version_count", "transcript_versions"),
+            ("reading_asset_count", "reading_assets"),
+            ("reading_asset_version_count", "reading_asset_versions"),
+            ("job_count", "processing_jobs"),
+        ):
+            counts[key] = db.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE video_id IN ({placeholders})", video_ids,
+            ).fetchone()[0]
+        media_keys = []
+        if video_ids:
+            placeholders = ", ".join("?" for _ in video_ids)
+            media_keys = [
+                row[0] for row in db.execute(
+                    f"SELECT storage_key FROM media_assets WHERE video_id IN ({placeholders}) "
+                    f"UNION SELECT media_key FROM videos WHERE id IN ({placeholders})",
+                    (*video_ids, *video_ids),
+                ).fetchall()
+                if row[0]
+            ]
+        db.execute("DELETE FROM videos WHERE folder_id = ?", (folder_id,))
+        db.execute("DELETE FROM folders WHERE id = ?", (folder_id,))
+    return {"folder_id": folder_id, "name": folder["name"], "media_keys": media_keys, **counts}
+
+
+FOLDER_SUMMARY_SQL = (
+    "SELECT f.*, COUNT(v.id) AS video_count, "
+    "COALESCE(SUM(v.duration_ms), 0) AS total_duration_ms, "
+    "COALESCE(SUM(v.media_size_bytes), 0) AS media_size_bytes, "
+    "COALESCE(SUM(CASE WHEN v.media_key IS NOT NULL AND v.media_key != '' THEN 1 ELSE 0 END), 0) "
+    "AS playable_count FROM folders f LEFT JOIN videos v ON v.folder_id = f.id "
+)
+
+
+def get_folder(folder_id, owner=None):
+    scope, scope_params = _scoped("f.owner", owner)
+    with connect() as db:
+        row = db.execute(
+            f"{FOLDER_SUMMARY_SQL} WHERE f.id = ?{scope} GROUP BY f.id", (folder_id, *scope_params)
         ).fetchone()
     if row is None:
         return None
@@ -255,6 +363,7 @@ def create_video(title, folder_id=None, source_url=None, owner=None):
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (video_id, title, json.dumps(DEFAULT_SETTINGS), _now(), folder_id, source_url, owner),
         )
+        _touch_folder(db, folder_id)
     return get_video(video_id)
 
 
@@ -264,6 +373,8 @@ def update_video(video_id, values, owner=None):
         "folder_id", "favorite", "last_played_ms", "source_url",
     }
     updates = {key: value for key, value in values.items() if key in allowed}
+    if "tags" in values:
+        updates["tags_json"] = json.dumps(clean_tags(values["tags"]), ensure_ascii=False)
     if "title" in updates:
         updates["title"] = " ".join(str(updates["title"] or "").split())[:160]
         if not updates["title"]:
@@ -281,7 +392,7 @@ def update_video(video_id, values, owner=None):
     scope, scope_params = _scoped("owner", owner)
     with connect() as db:
         current = db.execute(
-            f"SELECT owner FROM videos WHERE id = ?{scope}", (video_id, *scope_params)
+            f"SELECT owner, folder_id FROM videos WHERE id = ?{scope}", (video_id, *scope_params)
         ).fetchone()
         if current is None:
             return None
@@ -298,6 +409,9 @@ def update_video(video_id, values, owner=None):
                 f"UPDATE videos SET {columns} WHERE id = ?",
                 (*updates.values(), video_id),
             )
+            _touch_folder(db, updates.get("folder_id", current["folder_id"]))
+            if updates.get("folder_id") and updates["folder_id"] != current["folder_id"]:
+                _touch_folder(db, current["folder_id"])
     return get_video(video_id)
 
 
@@ -594,6 +708,32 @@ def get_reading_assets(video_id, owner=None):
             (video_id,),
         ).fetchall()
     return {row["kind"]: {"body": row["body"], "updated_at": row["updated_at"]} for row in rows}
+
+
+def clean_tags(value):
+    """Normalise a tag list: trimmed strings, de-duplicated case-insensitively.
+
+    A wrong type is an error rather than silently dropping every tag, because
+    clearing a filter and clearing a video's tags must never be confused.
+    """
+    if value is None:
+        return []
+    if isinstance(value, str) or not isinstance(value, (list, tuple, set)):
+        raise ValueError("標籤必須是清單。")
+    tags = []
+    seen = set()
+    for item in value:
+        tag = " ".join(str(item if item is not None else "").split())[:MAX_TAG_LENGTH]
+        if not tag:
+            continue
+        key = tag.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        tags.append(tag)
+        if len(tags) >= MAX_TAGS:
+            break
+    return tags
 
 
 def _loads(value, fallback):
@@ -1110,5 +1250,10 @@ def delete_video(video_id, owner=None):
         if row is None:
             return None
         media_key = row["media_key"]
+        folder = db.execute(
+            "SELECT folder_id FROM videos WHERE id = ?", (video_id,)
+        ).fetchone()
         db.execute("DELETE FROM videos WHERE id = ?", (video_id,))
+        if folder:
+            _touch_folder(db, folder["folder_id"])
     return media_key

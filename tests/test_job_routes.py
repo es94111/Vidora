@@ -1,77 +1,27 @@
 import json
 import threading
 import unittest
-import urllib.error
-import urllib.request
-from http.server import ThreadingHTTPServer
 from unittest import mock
 
 from vidora import jobs, server, store
 
-from .helpers import FakeStorage, StoreTestCase
+from .helpers import ApiTestCase, FakeStorage, StoreTestCase, quiet
 
 OWNER = "local"
 OTHER_OWNER = "someone@example.com"
 
 
-def quiet(*args, **kwargs):
-    return None
-
-
-class ApiTestCase(StoreTestCase):
-    """Drives the real HTTP handler on a loopback socket."""
+class JobApiTestCase(ApiTestCase):
+    """The job routes are driven with one video that already holds media."""
 
     def setUp(self):
         super().setUp()
-        self.storage = FakeStorage()
-        for name, value in (
-            ("storage_instance", self.storage),
-            ("job_service_instance", None),
-            ("ai_has_api_key", True),
-        ):
-            if name == "ai_has_api_key":
-                patcher = mock.patch.object(server.ai, "has_api_key", return_value=True)
-            else:
-                patcher = mock.patch.object(server, name, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        log_patcher = mock.patch.object(server.VidoraHandler, "log_message", quiet)
-        log_patcher.start()
-        self.addCleanup(log_patcher.stop)
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.VidoraHandler)
-        self.thread = threading.Thread(
-            target=self.httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True,
-        )
-        self.thread.start()
-        self.addCleanup(self._shutdown)
-        self.base_url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         self.storage.objects["local/media.mp4"] = b"video-bytes"
         self.video = store.create_video("測試影片", owner=OWNER)
         store.update_video(
-            self.video["id"], {"media_key": "local/media.mp4", "filename": "v.mp4", "duration_ms": 1000},
+            self.video["id"],
+            {"media_key": "local/media.mp4", "filename": "v.mp4", "duration_ms": 1000},
         )
-
-    def _shutdown(self):
-        service = server.job_service_instance
-        if service is not None:
-            service.stop()
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
-
-    def request(self, method, path, payload=None):
-        data = None if payload is None else json.dumps(payload).encode("utf-8")
-        request = urllib.request.Request(
-            self.base_url + path, data=data, method=method,
-            headers={"Content-Type": "application/json"},
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=10) as response:
-                body = response.read()
-                return response.status, json.loads(body) if body else {}
-        except urllib.error.HTTPError as error:
-            body = error.read()
-            return error.code, json.loads(body) if body else {}
 
     def make_job(self, kind="pipeline", **kwargs):
         return store.create_processing_job(
@@ -79,7 +29,7 @@ class ApiTestCase(StoreTestCase):
         )
 
 
-class JobCreationRouteTests(ApiTestCase):
+class JobCreationRouteTests(JobApiTestCase):
     def test_a_new_job_is_accepted_with_202_and_its_input_revision(self):
         store.replace_segments(self.video["id"], [{"start_ms": 0, "end_ms": 500, "source_text": "a"}])
         status, payload = self.request("POST", f"/api/videos/{self.video['id']}/jobs", {"kind": "translate"})
@@ -132,7 +82,7 @@ class JobCreationRouteTests(ApiTestCase):
         self.assertEqual(payload["jobs"][0]["video_title"], "測試影片")
 
 
-class JobReadAndLogRouteTests(ApiTestCase):
+class JobReadAndLogRouteTests(JobApiTestCase):
     def test_a_job_can_be_read_by_id(self):
         job = self.make_job()
         status, payload = self.request("GET", f"/api/jobs/{job['id']}")
@@ -174,7 +124,7 @@ class JobReadAndLogRouteTests(ApiTestCase):
         self.assertNotIn("leakme", json.dumps(payload))
 
 
-class JobActionRouteTests(ApiTestCase):
+class JobActionRouteTests(JobApiTestCase):
     def test_cancel_is_idempotent_and_keeps_the_job(self):
         job = self.make_job()
         status, payload = self.request("POST", f"/api/jobs/{job['id']}/cancel")

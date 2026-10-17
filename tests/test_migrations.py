@@ -316,5 +316,64 @@ class LegacyUpgradeTests(MigrationTestCase):
         self.assertEqual(version, real_latest)
 
 
+class VersionTwoUpgradeTests(MigrationTestCase):
+    """A database that was already upgraded to v2 gains the library columns."""
+
+    def upgrade_to(self, version):
+        connection = sqlite3.connect(self.db_path, isolation_level=None)
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS schema_migrations ("
+                "version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)"
+            )
+            for number, name, step in migrations.MIGRATIONS:
+                if number > version:
+                    break
+                connection.execute("BEGIN IMMEDIATE")
+                step(connection, "local")
+                connection.execute(
+                    "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)",
+                    (number, name, STAMP),
+                )
+                connection.execute("COMMIT")
+        finally:
+            connection.close()
+
+    def test_upgrading_from_v2_adds_tags_and_folder_metadata(self):
+        self.seed_legacy()
+        self.upgrade_to(2)
+        self.assertEqual(self.query("SELECT MAX(version) AS v FROM schema_migrations")[0]["v"], 2)
+        self.assertNotIn(
+            "tags_json", {row["name"] for row in self.query("SELECT name FROM pragma_table_info('videos')")},
+        )
+
+        store.initialize()
+
+        columns = {row["name"] for row in self.query("SELECT name FROM pragma_table_info('videos')")}
+        self.assertIn("tags_json", columns)
+        indexes = {row["name"] for row in self.query("SELECT name FROM sqlite_master WHERE type = 'index'")}
+        self.assertIn("idx_videos_folder_created", indexes)
+        self.assertEqual(self.query("SELECT MAX(version) AS v FROM schema_migrations")[0]["v"], 3)
+        self.assertEqual(store.get_video("v1")["tags"], [])
+        self.assertEqual(store.get_video("v1")["title"], "有媒體")
+        self.assertEqual(store.get_video("v1")["media_key"], "v1/a.mp4")
+        folders = {folder["id"]: folder for folder in store.list_folders()}
+        self.assertTrue(folders["f1"]["updated_at"])
+        backups = sorted((self.data_dir / "backups").glob("vidora-v2-*.sqlite3"))
+        self.assertEqual(len(backups), 1, "each pre-upgrade version must be backed up")
+
+    def test_the_new_columns_are_usable_after_the_upgrade(self):
+        self.seed_legacy()
+        self.upgrade_to(2)
+        store.initialize()
+        video = store.update_video("v1", {"tags": ["升級後", "標籤"]})
+        self.assertEqual(video["tags"], ["升級後", "標籤"])
+        self.assertEqual(
+            [item["id"] for item in store.list_videos(tags=["標籤"])], ["v1"],
+        )
+        self.assertEqual(store.get_folder("f1")["video_count"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

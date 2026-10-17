@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -275,9 +276,33 @@ def _owner_and_versioning(db, owner):
     )
 
 
+def _library_metadata(db, owner):
+    """自訂標籤與資料夾彙總資訊（LIB-01、LIB-04）。"""
+    _add_columns(db, "videos", {"tags_json": "TEXT NOT NULL DEFAULT '[]'"})
+    _add_columns(db, "folders", {"updated_at": "TEXT NOT NULL DEFAULT ''", "revision": "INTEGER NOT NULL DEFAULT 1"})
+
+    rows = db.execute("SELECT id, tags_json FROM videos").fetchall()
+    for video_id, raw in rows:
+        try:
+            parsed = json.loads(raw or "[]")
+        except ValueError:
+            parsed = []
+        if not isinstance(parsed, list):
+            parsed = []
+        db.execute("UPDATE videos SET tags_json = ? WHERE id = ?", (json.dumps(parsed, ensure_ascii=False), video_id))
+
+    db.execute("UPDATE folders SET updated_at = created_at WHERE updated_at = ''")
+    db.execute(
+        "UPDATE folders SET updated_at = COALESCE("
+        "(SELECT MAX(v.created_at) FROM videos v WHERE v.folder_id = folders.id), updated_at)"
+    )
+    db.execute("CREATE INDEX IF NOT EXISTS idx_videos_folder_created ON videos(folder_id, created_at DESC)")
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
+    (3, "library_metadata", _library_metadata),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 
