@@ -52,6 +52,7 @@
         <div class="sidebar-actions">
           <button class="text-button" id="openJobCenterButton" type="button" data-open-job-center>處理工作</button>
           <span class="job-center-badge" id="activeJobBadge" hidden></span>
+          <button class="text-button" id="openLexiconButton" type="button">校正詞彙</button>
         </div>
         <div class="global-session" id="globalSession" hidden><span class="session-email" id="sessionEmail"></span><button class="text-button" id="logoutButton" type="button">登出</button></div>
         <div class="version-mark"><span class="online-dot"></span> VIDORA V1</div>
@@ -289,6 +290,25 @@
     <nav class="reading-tabs" id="readingTabs" aria-label="摘要與逐字稿類型" role="tablist"></nav>
     <article class="reading-content" id="readingContent" aria-live="polite"></article>
   </dialog>
+  <dialog class="lexicon-dialog" id="lexiconDialog" aria-labelledby="lexiconTitle">
+    <div class="reading-dialog-header">
+      <div><h2 id="lexiconTitle">校正詞彙</h2><p>帳號共用的術語對照，翻譯時優先採用這裡的譯名</p></div>
+      <button class="icon-button" id="closeLexiconButton" type="button" aria-label="關閉校正詞彙">×</button>
+    </div>
+    <form class="lexicon-form" id="lexiconForm">
+      <div class="lexicon-add">
+        <label for="lexiconSource">原文<input id="lexiconSource" type="text" maxlength="120" placeholder="Vidora" autocomplete="off"></label>
+        <label for="lexiconTarget">譯名<input id="lexiconTarget" type="text" maxlength="120" placeholder="維多拉" autocomplete="off"></label>
+        <button class="outline-button" id="addLexiconButton" type="button">新增</button>
+      </div>
+      <p class="lexicon-status" id="lexiconStatus"></p>
+      <div class="lexicon-list" id="lexiconList" role="list"></div>
+      <div class="folder-dialog-actions">
+        <button class="primary-button" type="submit" id="saveLexiconButton">儲存詞庫</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog class="folder-dialog" id="folderDialog" aria-labelledby="folderDialogTitle">
     <div class="reading-dialog-header">
       <div><h2 id="folderDialogTitle">管理資料夾</h2><p id="folderDialogMeta"></p></div>

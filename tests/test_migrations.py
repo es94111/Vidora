@@ -354,12 +354,16 @@ class VersionTwoUpgradeTests(MigrationTestCase):
         self.assertIn("tags_json", columns)
         indexes = {row["name"] for row in self.query("SELECT name FROM sqlite_master WHERE type = 'index'")}
         self.assertIn("idx_videos_folder_created", indexes)
-        self.assertEqual(self.query("SELECT MAX(version) AS v FROM schema_migrations")[0]["v"], 3)
+        self.assertEqual(
+            self.query("SELECT MAX(version) AS v FROM schema_migrations")[0]["v"],
+            migrations.LATEST_VERSION,
+        )
         self.assertEqual(store.get_video("v1")["tags"], [])
         self.assertEqual(store.get_video("v1")["title"], "有媒體")
         self.assertEqual(store.get_video("v1")["media_key"], "v1/a.mp4")
         folders = {folder["id"]: folder for folder in store.list_folders()}
         self.assertTrue(folders["f1"]["updated_at"])
+        self.assertIn("lexicon", {row["name"] for row in self.query("SELECT name FROM sqlite_master WHERE type = 'table'")})
         backups = sorted((self.data_dir / "backups").glob("vidora-v2-*.sqlite3"))
         self.assertEqual(len(backups), 1, "each pre-upgrade version must be backed up")
 

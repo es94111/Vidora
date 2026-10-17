@@ -144,6 +144,9 @@ function jsonPayloadFor(url) {
   }
   if (/\/api\/videos\/[0-9a-z-]+\/job$/.test(path)) return { job: null };
   if (path.endsWith("/api/jobs")) return { jobs: [] };
+  if (path.endsWith("/api/lexicon")) {
+    return { entries: [{ source: "Vidora", target: "維多拉", note: "" }], revision: 1, limit: 500, max_source_length: 120 };
+  }
   return {};
 }
 
@@ -196,6 +199,9 @@ sandbox.self = sandbox;
 
 const context = createContext(sandbox);
 runInContext(source, context, { filename: "app.js" });
+
+// `const state` lives in the global lexical scope, so it is read back by evaluation.
+const evaluate = (expression) => runInContext(expression, context);
 
 const flush = async (rounds = 6) => {
   for (let index = 0; index < rounds; index += 1) {
@@ -319,6 +325,33 @@ assert.equal(byId("jobCenterDialog").open, true, "the job centre must open");
 context.closeJobCenter();
 assert.equal(byId("jobCenterDialog").open, false, "the job centre must close");
 
+// --- account lexicon -------------------------------------------------------
+context.openLexicon();
+await flush();
+assert.equal(byId("lexiconDialog").open, true, "the lexicon dialog must open");
+assert.equal(evaluate("state.lexicon.revision"), 1, "the lexicon revision must be tracked for conflicts");
+assert.ok(byId("lexiconList").children.length >= 1, "existing terms must be listed");
+byId("lexiconSource").value = "  OpenAI  ";
+byId("lexiconTarget").value = "OpenAI";
+context.addLexiconEntry();
+assert.equal(evaluate("state.lexicon.entries.length"), 2, "a new term must be added");
+assert.equal(evaluate("state.lexicon.entries[0].source"), "OpenAI", "terms must be trimmed and sorted");
+assert.equal(byId("lexiconSource").value, "", "the input must be cleared after adding");
+byId("lexiconSource").value = "vidora";
+byId("lexiconTarget").value = "維多拉二世";
+context.addLexiconEntry();
+assert.equal(evaluate("state.lexicon.entries.length"), 2, "a repeated source must update, not duplicate");
+assert.equal(
+  evaluate("state.lexicon.entries.find((entry) => entry.source === 'Vidora').target"),
+  "維多拉二世",
+  "a repeated source must replace its translation",
+);
+
+requests.length = 0;
+evaluate("state.lexicon.revision = 1");
+await context.saveLexicon();
+const save = requests.find((url) => url.endsWith("/api/lexicon"));
+assert.ok(save, `saving the lexicon must call the API: ${JSON.stringify(requests)}`);
 assert.ok(!source.includes("innerHTML"), "transcript and model text must never become markup");
 
 process.stdout.write("FRONTEND_HARNESS_OK\n");

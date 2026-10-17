@@ -536,3 +536,29 @@ button.tag-chip.active,.tag-chip.active{border-color:#7ba484;background:#e2efe4;
 }
 .tag-label{padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
 .tag-label:hover{text-decoration:underline}
+.lexicon-dialog{width:min(620px,calc(100% - 28px));max-height:min(84vh,820px);padding:20px;border:1px solid #dfe5df;border-radius:12px;background:#fff;color:#282d2a;box-shadow:0 18px 55px #15241935}
+.lexicon-dialog::backdrop{background:#1b271f80;backdrop-filter:blur(2px)}
+.lexicon-form{display:flex;flex-direction:column;gap:10px;margin-top:14px}
+.lexicon-add{display:grid;grid-template-columns:1fr 1fr auto;align-items:end;gap:8px}
+.lexicon-add label{display:flex;flex-direction:column;gap:4px;color:#4c584f;font-size:11px;font-weight:600}
+.lexicon-add input{height:34px;padding:0 9px;border:1px solid #dfe5de;border-radius:7px;color:#303831;font-size:12px}
+.lexicon-add input:focus{border-color:#79a181;outline:none;box-shadow:0 0 0 3px #edf4ee}
+.lexicon-status{margin:0;color:#4c584f;font-size:11px}
+.lexicon-list{display:flex;flex-direction:column;gap:5px;max-height:44vh;overflow-y:auto}
+.lexicon-row{display:grid;grid-template-columns:1fr 1fr auto;align-items:center;gap:8px;padding:6px 9px;border:1px solid #e4e9e4;border-radius:7px;background:#fbfcfb;font-size:12px}
+.lexicon-source{color:#2c352e;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lexicon-target{color:#3c5842;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+@media(max-width:600px){
+  .lexicon-add{grid-template-columns:1fr}
+  .lexicon-row{grid-template-columns:1fr auto}
+}
+@media(prefers-color-scheme:dark){
+  .lexicon-dialog{border:1px solid #364648;border-radius:12px;background:#121a1c;color:#e7eeee;box-shadow:none}
+  .lexicon-dialog::backdrop{background:#020708b8}
+  .lexicon-add label,.lexicon-status{color:#b5c3c4}
+  .lexicon-add input{border-color:#354346;background:#0b1113;color:#e5eeee}
+  .lexicon-row{border-color:#2b3a3c;background:#0f1618}
+  .lexicon-source{color:#e3ecec}
+  .lexicon-target{color:#cfe7e8}
+}

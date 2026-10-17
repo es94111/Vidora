@@ -17,7 +17,9 @@ Vidora is a private, transcript-first video learning workspace. The v1 release i
 - Retrieve transcript passages for questions and show timestamped sources. When AI is configured, Ask AI can also include the current video frame and optional Google Custom Search results.
 - Generate two introductions and four summaries (original and Traditional Chinese), and read or copy any of nine summary/transcript views.
 - Use playback and navigation keyboard shortcuts; save videos, transcripts, folders, settings, summaries, favorites, and playback progress in SQLite.
-- Optionally require Google sign-in and restrict access to an administrator-maintained email allowlist. Data is scoped to its owner, so one account cannot read, change, or delete another account's videos, folders, jobs, or logs.
+- Rename videos and folders, give a video its own tags, filter the library by tag, and search a video by its own title or file name.
+- Manage an account-wide glossary of term translations with a revision check, so two tabs cannot silently overwrite each other. The account glossary and each video's own terms are merged for translation, with the video's wording winning.
+- Optionally require Google sign-in and restrict access to an administrator-maintained email allowlist. Data is scoped to its owner, so one account cannot read, change, or delete another account's videos, folders, jobs, logs or glossary.
 - Keep previous subtitle revisions and reading-asset versions, so replacing a source, re-transcribing, translating, or editing captions does not destroy the earlier result.
 
 ## Run locally
@@ -36,7 +38,7 @@ Open <http://127.0.0.1:8000>. The app binds to localhost by default and stores i
 
 ## Tests
 
-The test suite uses only the standard library and needs no network access; it creates a throwaway database per test and stubs the AI, storage, and download providers.
+The test suite uses only the standard library and needs no network access; it creates a throwaway database per test and stubs the AI, storage, and download providers. The frontend tests additionally need Node on the `PATH` and skip themselves if it is missing. SQLite must be built with the JSON functions (the official Python images provide them), which the tag filter uses.
 
 ```sh
 python3 -m unittest discover -s tests -t .
@@ -51,6 +53,10 @@ python3 -m unittest discover -s tests -t .
 | `tests/test_jobs.py` | Leases, heartbeats, reclaim, cancel, retry and job logs |
 | `tests/test_job_routes.py` | The job HTTP endpoints and stage-by-stage resumption |
 | `tests/test_downloader.py` | Import address policy, redirect validation and size limits |
+| `tests/test_library.py` | Tags, search, paging, folder summaries and folder deletion |
+| `tests/test_lexicon.py` | The account glossary, revision conflicts and job snapshots |
+| `tests/test_frontend_contract.py` | Page, script and server route wiring |
+| `tests/test_frontend_runtime.py` | Runs `tests/frontend/harness.mjs` (needs Node) against a DOM stub |
 
 ## Run with Docker
 
@@ -96,6 +102,8 @@ Useful settings:
 | `VIDORA_JOB_CONCURRENCY` | `2` | Number of background job workers |
 | `VIDORA_JOB_LEASE_SECONDS` | `120` | Execution lease and reclaim window |
 | `VIDORA_MIGRATION_OWNER` | `local` | Owner given to data created before owner isolation |
+
+The account glossary is edited from **校正詞彙** in the sidebar. Each save sends the revision it was based on; if another tab saved first, the request answers `409` with the current glossary and the editor reloads instead of overwriting. An empty save clears the glossary, and the revision keeps counting up so an old tab can never win.
 | `VIDORA_S3_BUCKET` | empty | Set to enable S3 media storage |
 | `VIDORA_GOOGLE_CLIENT_ID` | empty | Set with the other OAuth values to require Google sign-in |
 | `VIDORA_AUTH_ALLOWED_EMAILS` | empty | Comma-separated sign-in allowlist |

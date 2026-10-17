@@ -462,6 +462,8 @@ class VidoraHandler(BaseHTTPRequestHandler):
             return self._json(200, {"folders": store.list_folders(archived_filter, owner=self._owner())})
         if path == "/api/videos":
             return self._library_videos(query)
+        if path == "/api/lexicon":
+            return self._json(200, store.get_lexicon(self._owner()))
         if path == "/api/jobs":
             active_only = query.get("active", [""])[0] in {"1", "true"}
             return self._json(200, {"jobs": store.list_processing_jobs(active_only, owner=self._owner())})
@@ -626,6 +628,23 @@ class VidoraHandler(BaseHTTPRequestHandler):
         path, query = self._api_path()
         if not self._require_api_access() or not self._require_same_origin():
             return
+        if path == "/api/lexicon":
+            try:
+                body = self._body()
+                entries = body.get("entries")
+                if not isinstance(entries, list):
+                    raise ValueError("詞彙必須是清單。")
+                saved = store.save_lexicon(
+                    self._owner(), entries, base_revision=body.get("revision"),
+                )
+            except (ValueError, TypeError, json.JSONDecodeError) as error:
+                return self._error(400, error)
+            if saved is None:
+                return self._json(409, {
+                    "error": "詞庫已在其他分頁更新，請重新載入後再儲存。",
+                    "lexicon": store.get_lexicon(self._owner()),
+                })
+            return self._json(200, saved)
         match = re.fullmatch(r"/api/folders/([^/]+)", path)
         if match:
             if not FOLDER_ID.fullmatch(match.group(1)):
@@ -1245,10 +1264,13 @@ class VidoraHandler(BaseHTTPRequestHandler):
         try:
             updates = []
             segments = video["segments"]
+            glossary = store.effective_glossary(
+                self._owner(), video["settings"].get("glossary", []),
+            )
             for offset in range(0, len(segments), 20):
                 batch = segments[offset:offset + 20]
                 context = " ".join(item["source_text"] for item in segments[max(0, offset - 4):offset])
-                translated = ai.translate_batch(batch, video["settings"].get("glossary", []), context)
+                translated = ai.translate_batch(batch, glossary, context)
                 updates.extend((item["id"], text) for item, text in zip(batch, translated))
             saved = store.update_translations(video_id, updates, owner=self._owner())
             if saved is None:

@@ -267,7 +267,10 @@ class RetryTests(JobTestCase):
         store.claim_processing_job(job["id"], WORKER_A, 60)
         store.finish_processing_job(job["id"], WORKER_A, "failed", error="boom")
         retried = store.retry_processing_job(job["id"], owner=OWNER)
-        self.assertEqual(retried["glossary"], [{"source": "Vidora", "target": "維多拉"}])
+        self.assertEqual(
+            [(item["source"], item["target"]) for item in retried["glossary"]],
+            [("Vidora", "維多拉")],
+        )
 
     def test_retry_is_refused_for_a_finished_or_active_job(self):
         job = self.make_job()
@@ -294,7 +297,9 @@ class JobSnapshotTests(JobTestCase):
         job = self.make_job(language="ja")
         self.assertEqual(job["language"], "ja")
         self.assertEqual(job["input_revision"], 0)
-        self.assertEqual(job["glossary"], [{"source": "TT", "target": "TT"}])
+        self.assertEqual(
+            [(item["source"], item["target"]) for item in job["glossary"]], [("TT", "TT")],
+        )
         self.assertEqual(job["kind"], "pipeline")
         self.assertEqual(job["params"], {})
         self.assertFalse(job["cancel_requested"])

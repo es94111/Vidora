@@ -5,6 +5,7 @@ const state = {
   config: {}, session: {}, toastTimer: null, saveTimer: null, progressTimer: null,
   currentJob: null, jobPolling: false, refreshedJobIds: new Set(),
   jobs: [], jobCenterTimer: null, jobBadgeTimer: null, folderDialogId: null,
+  lexicon: { entries: [], revision: 0, limit: 0, max_source_length: 0},
   chatHistory: [],
   readingDocuments: [], activeReadingKind: "", editingSegmentId: null, uploadTargetId: null,
 };
@@ -112,6 +113,10 @@ function libraryRequestParams() {
   if (search) params.set("q", search);
   if (state.tags.length) params.set("tags", state.tags.join(","));
   return params;
+}
+
+function collapseSpaces(value) {
+  return String(value ?? "").trim().replace(/\s+/g, " ");
 }
 
 function setButtonLabel(button, text, icon = "") {
@@ -289,7 +294,7 @@ async function saveVideoTags(tags) {
 
 async function commitTagInput() {
   const input = $("#tagInput");
-  const value = " ".join(input.value.split()).slice(0, 40);
+  const value = collapseSpaces(input.value).slice(0, 40);
   input.value = "";
   if (!value || !state.video) return;
   const tags = videoTags(state.video);
@@ -1187,6 +1192,95 @@ async function updateVideo(values, successMessage = "已儲存") {
   } catch (error) { notify(error.message); throw error; }
 }
 
+const LEXICON_SOURCE_LIMIT = 120;
+
+function lexiconEntries() {
+  return state.lexicon.entries || [];
+}
+
+async function openLexicon() {
+  $("#lexiconDialog").showModal();
+  $("#lexiconStatus").textContent = "載入中…";
+  try {
+    state.lexicon = await request("/api/lexicon");
+    renderLexicon("詞庫載入完成。");
+  } catch (error) {
+    $("#lexiconStatus").textContent = `無法載入詞庫：${error.message}`;
+  }
+}
+
+function renderLexicon(message = "") {
+  const list = $("#lexiconList");
+  list.replaceChildren();
+  lexiconEntries().forEach((entry, index) => {
+    const row = document.createElement("div");
+    row.className = "lexicon-row";
+    row.setAttribute("role", "listitem");
+    const source = document.createElement("span");
+    source.className = "lexicon-source";
+    source.textContent = entry.source;
+    const target = document.createElement("span");
+    target.className = "lexicon-target";
+    target.textContent = entry.target;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "tag-remove";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", `移除詞彙 ${entry.source}`);
+    remove.addEventListener("click", () => {
+      state.lexicon.entries.splice(index, 1);
+      renderLexicon(`已移除「${entry.source}」，記得儲存。`);
+    });
+    row.append(source, target, remove);
+    list.append(row);
+  });
+  if (!lexiconEntries().length) {
+    const empty = document.createElement("p");
+    empty.className = "job-center-empty";
+    empty.textContent = "詞庫還是空的，新增術語後翻譯會優先採用。";
+    list.append(empty);
+  }
+  const limit = state.lexicon.limit || 500;
+  const sourceLimit = state.lexicon.max_source_length || LEXICON_SOURCE_LIMIT;
+  $("#lexiconStatus").textContent = message || `共 ${lexiconEntries().length}／${limit} 筆，原文最多 ${sourceLimit} 個字元。`;
+}
+
+function addLexiconEntry() {
+  const source = collapseSpaces($("#lexiconSource").value).slice(0, LEXICON_SOURCE_LIMIT);
+  const target = collapseSpaces($("#lexiconTarget").value).slice(0, LEXICON_SOURCE_LIMIT);
+  if (!source || !target) return notify("請輸入原文與對應譯名");
+  const entries = lexiconEntries();
+  if (entries.length >= (state.lexicon.limit || 500)) return notify("詞庫已達數量上限");
+  const existing = entries.findIndex((entry) => entry.source.toLocaleLowerCase() === source.toLocaleLowerCase());
+  if (existing >= 0) {
+    // Keep the wording the account already uses and only change the translation.
+    entries[existing] = { ...entries[existing], target };
+  } else {
+    entries.push({ source, target, note: "" });
+  }
+  entries.sort((left, right) => left.source.localeCompare(right.source, "zh-Hant"));
+  $("#lexiconSource").value = "";
+  $("#lexiconTarget").value = "";
+  renderLexicon(existing >= 0 ? `已更新「${source}」，記得儲存。` : `已新增「${source}」，記得儲存。`);
+}
+
+async function saveLexicon() {
+  try {
+    state.lexicon = await request("/api/lexicon", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ entries: lexiconEntries(), revision: state.lexicon.revision ?? 0 }),
+    });
+    renderLexicon(`詞庫已儲存，共 ${lexiconEntries().length} 筆。`);
+    notify("校正詞彙已儲存");
+  } catch (error) {
+    notify(error.message);
+    try {
+      state.lexicon = await request("/api/lexicon");
+      renderLexicon("詞庫已被其他分頁更新，已重新載入。");
+    } catch (_) { /* keep the local copy visible */ }
+  }
+}
+
 const JOB_KIND_LABELS = {
   pipeline: "匯入與處理",
   transcribe: "轉錄",
@@ -1810,6 +1904,19 @@ function wireEvents() {
   document.querySelectorAll("[data-open-job-center]").forEach((button) => {
     button.addEventListener("click", () => openJobCenter());
   });
+  $("#openLexiconButton").addEventListener("click", () => openLexicon());
+  $("#closeLexiconButton").addEventListener("click", () => $("#lexiconDialog").close());
+  $("#addLexiconButton").addEventListener("click", addLexiconEntry);
+  $("#lexiconTarget").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      addLexiconEntry();
+    }
+  });
+  $("#lexiconForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    saveLexicon();
+  });
   $("#refreshJobsButton").addEventListener("click", () => refreshJobs());
   $("#closeJobCenterButton").addEventListener("click", closeJobCenter);
   $("#jobCenterDialog").addEventListener("close", () => {
@@ -1821,7 +1928,7 @@ function wireEvents() {
     event.preventDefault();
     const folder = currentFolderDialogFolder();
     if (!folder) return folderDialogError("找不到這個資料夾。");
-    const name = " ".join($("#folderNameInput").value.split());
+    const name = collapseSpaces($("#folderNameInput").value);
     if (!name) return folderDialogError("請輸入資料夾名稱。");
     if (name === folder.name) return $("#folderDialog").close();
     updateFolder(folder.id, { name }, "資料夾名稱已更新");

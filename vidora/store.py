@@ -761,6 +761,89 @@ ACTIVE_JOB_STATUSES = ("queued", "running")
 JOB_STATUSES = ("queued", "running", "completed", "failed", "cancelled")
 
 
+MAX_LEXICON_ENTRIES = 500
+MAX_LEXICON_SOURCE = 120
+
+
+def clean_lexicon(entries):
+    """Normalise glossary entries: trimmed, 120-character source, first wins."""
+    cleaned = []
+    seen = set()
+    for item in entries if isinstance(entries, (list, tuple)) else []:
+        if not isinstance(item, dict):
+            continue
+        source = " ".join(str(item.get("source") or "").split())[:MAX_LEXICON_SOURCE]
+        target = " ".join(str(item.get("target") or "").split())[:MAX_LEXICON_SOURCE]
+        note = " ".join(str(item.get("note") or "").split())[:160]
+        if not source or not target:
+            continue
+        key = source.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append({"source": source, "target": target, "note": note})
+        if len(cleaned) >= MAX_LEXICON_ENTRIES:
+            break
+    return cleaned
+
+
+def get_lexicon(owner):
+    """The account glossary plus the revision used for conflict checks."""
+    with connect() as db:
+        rows = db.execute(
+            "SELECT source, target, note, revision FROM lexicon WHERE owner = ? "
+            "ORDER BY source COLLATE NOCASE ASC",
+            (owner or "",),
+        ).fetchall()
+        state = db.execute(
+            "SELECT revision FROM lexicon_state WHERE owner = ?", (owner or "",)
+        ).fetchone()
+    entries = [{"source": row["source"], "target": row["target"], "note": row["note"]} for row in rows]
+    return {"entries": entries, "revision": int(state["revision"]) if state else 0,
+            "limit": MAX_LEXICON_ENTRIES, "max_source_length": MAX_LEXICON_SOURCE}
+
+
+def save_lexicon(owner, entries, base_revision=None):
+    """Replace an account glossary, refusing a write based on a stale revision."""
+    owner = owner or ""
+    cleaned = clean_lexicon(entries)
+    now = _now()
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        state = db.execute(
+            "SELECT revision FROM lexicon_state WHERE owner = ?", (owner,)
+        ).fetchone()
+        current = int(state["revision"]) if state else 0
+        if base_revision is not None and int(base_revision) != current:
+            return None
+        revision = current + 1
+        db.execute(
+            "INSERT INTO lexicon_state(owner, revision, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(owner) DO UPDATE SET revision = excluded.revision, updated_at = excluded.updated_at",
+            (owner, revision, now),
+        )
+        db.execute("DELETE FROM lexicon WHERE owner = ?", (owner,))
+        db.executemany(
+            "INSERT INTO lexicon(id, owner, source, target, note, revision, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (str(uuid.uuid4()), owner, item["source"], item["target"], item["note"], revision, now, now)
+                for item in cleaned
+            ],
+        )
+    return get_lexicon(owner)
+
+
+def effective_glossary(owner, video_glossary=None):
+    """The account glossary with the video's own terms taking precedence."""
+    merged = {item["source"].casefold(): dict(item) for item in get_lexicon(owner)["entries"]}
+    for item in clean_lexicon(video_glossary):
+        merged[item["source"].casefold()] = {
+            "source": item["source"], "target": item["target"], "note": item.get("note", ""),
+        }
+    return [merged[key] for key in sorted(merged)]
+
+
 def create_processing_job(video_id, language="", auto_process=False, owner=None,
                           kind="pipeline", params=None, glossary=None,
                           input_revision=None, attempt=0, checkpoint=None):
@@ -777,7 +860,9 @@ def create_processing_job(video_id, language="", auto_process=False, owner=None,
                 "SELECT settings_json FROM videos WHERE id = ?", (video_id,)
             ).fetchone()
             settings = _loads(video["settings_json"], {}) if video else {}
-            glossary = settings.get("glossary") or []
+            glossary = effective_glossary(
+                context["owner"], settings.get("glossary") or [],
+            )
         active = db.execute(
             "SELECT id FROM processing_jobs WHERE video_id = ? AND status IN ('queued', 'running')",
             (video_id,),

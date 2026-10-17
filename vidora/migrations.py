@@ -299,10 +299,43 @@ def _library_metadata(db, owner):
     db.execute("CREATE INDEX IF NOT EXISTS idx_videos_folder_created ON videos(folder_id, created_at DESC)")
 
 
+def _account_lexicon(db, owner):
+    """帳號層級的自訂校正詞彙（LEX）。"""
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS lexicon (
+            id TEXT PRIMARY KEY,
+            owner TEXT NOT NULL,
+            source TEXT NOT NULL,
+            target TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            revision INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    db.execute("CREATE INDEX IF NOT EXISTS idx_lexicon_owner ON lexicon(owner, source)")
+    db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_lexicon_owner_source ON lexicon(owner, lower(source))"
+    )
+    # The revision lives outside the rows so clearing a glossary cannot rewind it.
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS lexicon_state (
+            owner TEXT PRIMARY KEY,
+            revision INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
     (3, "library_metadata", _library_metadata),
+    (4, "account_lexicon", _account_lexicon),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 
