@@ -105,6 +105,16 @@ class SubtitleLayoutTests(unittest.TestCase):
         self.assertEqual(result.display_lines, ("原文",))
         self.assertEqual(result.translated.lines, ())
 
+    def test_language_mode_disables_the_other_language(self):
+        segment = {"source_text": "原文內容", "translated_text": "translated content"}
+        original = layout_segment(segment, language_mode="original")
+        translated = layout_segment(segment, language_mode="translated")
+        self.assertEqual(original.language_mode, "original")
+        self.assertTrue(original.source_lines)
+        self.assertEqual(original.translated_lines, ())
+        self.assertEqual(translated.source_lines, ())
+        self.assertTrue(translated.translated_lines)
+
     def test_layout_segment_does_not_mutate_input_mapping(self):
         segment = {"start_ms": 0, "end_ms": 1000, "source_text": "hello", "translated_text": "你好"}
         original = dict(segment)

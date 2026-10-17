@@ -64,6 +64,30 @@ class SubtitleLayoutApiTests(ApiTestCase):
         self.assertEqual(store.list_subtitle_layouts(self.video_id, owner=OWNER), [])
         self.assertEqual(store.subtitle_revision(self.video_id, owner=OWNER), revision)
 
+    def test_scalar_language_mode_only_layouts_selected_language(self):
+        revision = store.subtitle_revision(self.video_id, owner=OWNER)
+        status, payload = self.request(
+            "POST", self.path + "/preview", {
+                "language_mode": "original",
+                "base_subtitle_revision": revision,
+            },
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["language_mode"], "original")
+        self.assertTrue(payload["layouts"][0]["source_lines"])
+        self.assertEqual(payload["layouts"][0]["translated_lines"], [])
+
+        status, payload = self.request(
+            "POST", self.path + "/preview", {
+                "language_mode": "translated",
+                "base_subtitle_revision": revision,
+            },
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["language_mode"], "translated")
+        self.assertEqual(payload["layouts"][0]["source_lines"], [])
+        self.assertTrue(payload["layouts"][0]["translated_lines"])
+
     def test_apply_list_active_and_restore_preserve_subtitles(self):
         segments_before = store.list_segments(self.video_id, owner=OWNER)
         revision = store.subtitle_revision(self.video_id, owner=OWNER)

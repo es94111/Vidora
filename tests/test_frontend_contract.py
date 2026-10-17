@@ -173,6 +173,13 @@ class TagBalanceParser(HTMLParser):
 
 
 class MarkupIntegrityTests(unittest.TestCase):
+    def test_subtitle_layout_contract_includes_language_mode_and_previous_restore(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('language_mode:', source)
+        self.assertIn('function previousSubtitleLayout()', source)
+        self.assertIn('languageMode !== "translated"', source)
+        self.assertIn('languageMode !== "original"', source)
+
     def test_the_page_tags_are_balanced(self):
         parser = TagBalanceParser()
         parser.feed(INDEX.read_text(encoding="utf-8"))

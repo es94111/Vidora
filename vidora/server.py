@@ -271,12 +271,14 @@ def _layout_options_for_segment(body, segment, index):
         options["translated_locked_ranges"] = locked.get("translated", locked.get("all", locked.get("default")))
     elif locked is not None:
         options["locked_ranges"] = locked
-    language_mode = body.get("language_mode")
-    if isinstance(language_mode, Mapping):
-        if language_mode.get("source") is not None:
-            options["source_language"] = str(language_mode["source"])
-        if language_mode.get("translated") is not None:
-            options["translated_language"] = str(language_mode["translated"])
+    language_mode = subtitle_layout.normalize_language_mode(body.get("language_mode", "bilingual"))
+    options["language_mode"] = language_mode["mode"]
+    raw_language_mode = body.get("language_mode")
+    if isinstance(raw_language_mode, Mapping):
+        if raw_language_mode.get("source") is not None:
+            options["source_language"] = str(raw_language_mode["source"])
+        if raw_language_mode.get("translated") is not None:
+            options["translated_language"] = str(raw_language_mode["translated"])
     return options
 
 
@@ -350,6 +352,7 @@ def _selected_live_layout_segments(live_segments, body, layout=None):
 def _layout_collection(video_id, live_segments, selected_segments, body, revision, content_hash):
     policy_mapping = _layout_policy_mapping(body.get("policy"))
     policy = subtitle_layout.LayoutPolicy.from_mapping(policy_mapping)
+    language_mode = subtitle_layout.normalize_language_mode(body.get("language_mode", "bilingual"))["mode"]
     layouts = []
     warnings = []
     reasons = []
@@ -380,6 +383,7 @@ def _layout_collection(video_id, live_segments, selected_segments, body, revisio
         "base_subtitle_revision": int(revision),
         "content_hash": content_hash,
         "layout_policy": policy_mapping,
+        "language_mode": language_mode,
         "layouts": layouts,
         "warnings": warnings,
         "reasons": reasons,
@@ -429,6 +433,7 @@ def _layout_response(row, *, source="live", applied=None, restored=None):
             "base_subtitle_revision": row.get("base_subtitle_revision"),
             "content_hash": row.get("content_hash"),
             "policy_version": row.get("policy_version"),
+            "language_mode": (row.get("layout_context") or {}).get("language_mode", "bilingual"),
             "warnings": row.get("warnings", []),
             "reasons": row.get("reasons", []),
             "content_preserved": True,
@@ -1785,6 +1790,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
             "translated_lines": [item.get("translated_lines", []) for item in collection["layouts"]],
             "source_breaks": [item.get("source_breaks", []) for item in collection["layouts"]],
             "translated_breaks": [item.get("translated_breaks", []) for item in collection["layouts"]],
+            "language_mode": collection["language_mode"],
             "warnings": collection["warnings"],
             "reasons": collection["reasons"],
             "content_preserved": True,

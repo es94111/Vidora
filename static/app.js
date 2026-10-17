@@ -296,8 +296,9 @@ function renderSubtitleLayoutPreview(payload) {
   const normalised = normaliseSubtitleLayoutPayload(payload);
   const rows = subtitleLayoutItems(normalised.preview || payload);
   const warnings = [...normalised.warnings, ...normalised.reasons];
+  const languageMode = normalised.preview?.language_mode || payload?.language_mode || "bilingual";
   summary.hidden = false;
-  summary.textContent = `${rows.length} 個字幕片段 · ${warnings.length ? `有 ${warnings.length} 個閱讀提示，仍保留完整內容` : "未發現排版警告"}`;
+  summary.textContent = `${rows.length} 個字幕片段 · ${languageMode === "original" ? "原文" : languageMode === "translated" ? "繁中" : "雙語"} · ${warnings.length ? `有 ${warnings.length} 個閱讀提示，仍保留完整內容` : "未發現排版警告"}`;
   rows.forEach((cue, index) => {
     const item = document.createElement("div");
     item.className = "subtitle-layout-preview-item";
@@ -305,7 +306,11 @@ function renderSubtitleLayoutPreview(payload) {
     const title = document.createElement("strong");
     title.textContent = `字幕 ${cue.ordinal ?? index + 1}`;
     item.append(title);
-    [["原文", explicitSubtitleLines(cue, "source")], ["繁中", explicitSubtitleLines(cue, "translated")]].forEach(([label, lines]) => {
+    const languageMode = normalised.preview?.language_mode || payload?.language_mode || "bilingual";
+    const sections = [];
+    if (languageMode !== "translated") sections.push(["原文", explicitSubtitleLines(cue, "source")]);
+    if (languageMode !== "original") sections.push(["繁中", explicitSubtitleLines(cue, "translated")]);
+    sections.forEach(([label, lines]) => {
       if (!lines.length) return;
       const text = document.createElement("pre");
       text.textContent = `${label}：${lines.join("\n")}`;
@@ -881,7 +886,16 @@ async function applySubtitleLayout(event) {
   }
 }
 
-async function restoreSubtitleLayout(layout = state.activeSubtitleLayout) {
+function previousSubtitleLayout() {
+  const activeRevision = Number(state.activeSubtitleLayout?.layout_revision);
+  return state.subtitleLayoutHistory
+    .filter((item) => item && subtitleLayoutIsCurrent(item)
+      && Number.isFinite(Number(item.layout_revision))
+      && (!Number.isFinite(activeRevision) || Number(item.layout_revision) < activeRevision))
+    .sort((left, right) => Number(right.layout_revision) - Number(left.layout_revision))[0] || null;
+}
+
+async function restoreSubtitleLayout(layout = previousSubtitleLayout()) {
   if (!state.video || !layout) return notify("目前沒有可回復的字幕排版");
   const status = $("#subtitleLayoutStatus");
   try {
