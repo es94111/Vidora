@@ -117,7 +117,12 @@ def _download_limits():
 
 def _require_ai(context, action):
     if not ai.has_api_key():
-        raise RuntimeError(f"未設定 OPENAI_API_KEY，無法{action}。")
+        raise RuntimeError(f"未設定 {ai.CHAT_KEY_HINT}，無法{action}。")
+
+
+def _require_transcription(context, action):
+    if not ai.has_transcription_key():
+        raise RuntimeError(f"未設定 {ai.TRANSCRIPTION_KEY_HINT}，無法{action}。")
 
 
 def _job_step_download(context):
@@ -162,7 +167,7 @@ def _job_step_download(context):
 def _job_step_transcribe(context):
     if context.checkpoint.get("transcribe") is True:
         return
-    _require_ai(context, "轉錄、翻譯或生成摘要")
+    _require_transcription(context, "轉錄語音")
     video = store.get_video(context.video_id)
     if not video or not video.get("media_key"):
         raise RuntimeError("找不到可處理的影片檔案。")
@@ -286,7 +291,7 @@ def _job_step_assets(context):
     saved = store.save_reading_assets(
         context.video_id, assets,
         source_revision=refreshed.get("current_subtitle_revision") or 0,
-        model=os.environ.get("VIDORA_CHAT_MODEL", "gpt-4o-mini"),
+        model=ai.chat_model(),
     )
     if saved is None:
         raise RuntimeError("影片已不存在。")
@@ -560,6 +565,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
             return self._json(200, {
                 "ai_available": ai.has_api_key(),
                 "vision_available": ai.vision_available(),
+                "transcription_available": ai.has_transcription_key(),
                 "google_search_available": search.available(),
                 "max_upload_bytes": int(os.environ.get("VIDORA_MAX_UPLOAD_BYTES", str(2 * 1024**3))),
                 "max_duration_seconds": int(os.environ.get("VIDORA_MAX_DURATION_SECONDS", "10800")),
@@ -747,8 +753,10 @@ class VidoraHandler(BaseHTTPRequestHandler):
                     return self._error(404, "找不到這部影片。")
                 if not video.get("media_key"):
                     return self._error(400, "請先上傳影片，再啟動自動處理。")
+                if not ai.has_transcription_key():
+                    return self._error(503, f"尚未設定 {ai.TRANSCRIPTION_KEY_HINT}。")
                 if not ai.has_api_key():
-                    return self._error(503, "尚未設定 OPENAI_API_KEY。")
+                    return self._error(503, f"尚未設定 {ai.CHAT_KEY_HINT}。")
                 body = self._body()
                 language = str(body.get("language", ""))[:20]
                 job = store.create_processing_job(video["id"], language, auto_process=True, owner=self._owner())
@@ -768,7 +776,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 saved = store.save_reading_assets(
                     video["id"], assets, owner=self._owner(),
                     source_revision=video.get("current_subtitle_revision") or 0,
-                    model=os.environ.get("VIDORA_CHAT_MODEL", "gpt-4o-mini"),
+                    model=ai.chat_model(),
                 )
                 if saved is None:
                     return self._error(404, "找不到這部影片。")
@@ -1011,7 +1019,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
             except VideoMissingError:
                 return self._error(404, "找不到這部影片。")
             job = None
-            if query.get("auto_process", [""])[0] in {"1", "true"} and ai.has_api_key():
+            if query.get("auto_process", [""])[0] in {"1", "true"} and ai.has_transcription_key() and ai.has_api_key():
                 job = store.create_processing_job(
                     video_id, query.get("language", [""])[0], auto_process=True, owner=self._owner()
                 )
@@ -1195,8 +1203,10 @@ class VidoraHandler(BaseHTTPRequestHandler):
             elif not video.get("source_url"):
                 return self._error(400, "這部影片沒有可重新下載的來源網址。")
         auto_process = bool(body.get("auto_process", kind == "pipeline"))
-        if kind in {"pipeline", "transcribe", "translate", "summarize"} and not ai.has_api_key():
-            return self._error(503, "尚未設定 OPENAI_API_KEY。")
+        if kind in {"pipeline", "transcribe"} and not ai.has_transcription_key():
+            return self._error(503, f"尚未設定 {ai.TRANSCRIPTION_KEY_HINT}。")
+        if kind in {"pipeline", "translate", "summarize"} and not ai.has_api_key():
+            return self._error(503, f"尚未設定 {ai.CHAT_KEY_HINT}。")
         language = (option("language") or video.get("language_selection") or "")[:20]
         try:
             job = store.create_processing_job(
@@ -1283,7 +1293,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
             owner = self._owner()
             video = store.create_video(fallback_title, body.get("folder_id"), safe_url, owner=owner)
             language = str(body.get("language", ""))[:20]
-            auto_process = ai.has_api_key()
+            auto_process = ai.has_transcription_key() and ai.has_api_key()
             job = store.create_processing_job(
                 video["id"], language, auto_process, owner=owner,
                 kind="pipeline", params={"source_url": safe_url},
@@ -1597,6 +1607,8 @@ class VidoraHandler(BaseHTTPRequestHandler):
         video = self._video(video_id)
         if not video or not video.get("media_key"):
             return self._error(404, "請先上傳影片檔案。")
+        if not ai.has_transcription_key():
+            return self._error(503, f"尚未設定 {ai.TRANSCRIPTION_KEY_HINT}。")
         active_job = store.latest_processing_job(video_id, owner=self._owner())
         if active_job and active_job["status"] in {"queued", "running"}:
             return self._error(409, "影片正在背景處理，請稍後再轉錄。")
@@ -1824,9 +1836,9 @@ def main():
     print(f"Vidora is running at http://{host}:{port}")
     print(f"Background jobs: concurrency {service.concurrency}, lease {service.lease_seconds:.0f}s.")
     if auth.enabled():
-        print("Google OAuth is enabled with an email allowlist. Set OPENAI_API_KEY to enable AI features.")
+        print(f"Google OAuth is enabled with an email allowlist. Set {ai.CHAT_KEY_HINT} to enable AI features.")
     else:
-        print("Authentication is disabled; keep this instance on a trusted network. Set OPENAI_API_KEY to enable AI features.")
+        print(f"Authentication is disabled; keep this instance on a trusted network. Set {ai.CHAT_KEY_HINT} to enable AI features.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

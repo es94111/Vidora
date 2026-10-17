@@ -5,11 +5,48 @@ import urllib.request
 import uuid
 
 
-def _api_key():
-    key = os.environ.get("OPENAI_API_KEY", "").strip()
-    if not key:
-        raise RuntimeError("尚未設定 OPENAI_API_KEY。")
-    return key
+DEFAULT_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_CHAT_MODEL = "gpt-4o-mini"
+DEFAULT_TRANSCRIPTION_MODEL = "whisper-1"
+
+CHAT_KEY_HINT = "VIDORA_CHAT_API_KEY 或 OPENAI_API_KEY"
+TRANSCRIPTION_KEY_HINT = "VIDORA_TRANSCRIPTION_API_KEY 或 OPENAI_API_KEY"
+
+
+def _setting(name, *fallbacks):
+    """First non-empty value among the names, so the legacy keys keep working."""
+    for candidate in (name, *fallbacks):
+        value = os.environ.get(candidate, "").strip()
+        if value:
+            return value
+    return ""
+
+
+def chat_provider():
+    """Endpoint, key and model used to translate, summarise and answer questions."""
+    return {
+        "api_key": _setting("VIDORA_CHAT_API_KEY", "OPENAI_API_KEY"),
+        "base_url": _setting("VIDORA_CHAT_BASE_URL", "OPENAI_BASE_URL").rstrip("/") or DEFAULT_BASE_URL,
+        "model": _setting("VIDORA_CHAT_MODEL") or DEFAULT_CHAT_MODEL,
+    }
+
+
+def transcription_provider():
+    """Endpoint, key and model used for speech-to-text.
+
+    Transcription follows the chat provider until it is pointed somewhere else:
+    give it its own key or base URL to send audio to a second service.
+    """
+    chat = chat_provider()
+    return {
+        "api_key": _setting("VIDORA_TRANSCRIPTION_API_KEY") or chat["api_key"],
+        "base_url": _setting("VIDORA_TRANSCRIPTION_BASE_URL").rstrip("/") or chat["base_url"],
+        "model": _setting("VIDORA_TRANSCRIPTION_MODEL") or DEFAULT_TRANSCRIPTION_MODEL,
+    }
+
+
+def chat_model():
+    return chat_provider()["model"]
 
 
 VISION_DISABLED_VALUES = {"none", "off", "false", "0", "no"}
@@ -27,18 +64,26 @@ def vision_available():
 
 
 def has_api_key():
-    return bool(os.environ.get("OPENAI_API_KEY", "").strip())
+    """Whether translation, summaries and Ask AI have a provider key."""
+    return bool(chat_provider()["api_key"])
 
 
-def _base_url():
-    return os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+def has_transcription_key():
+    """Whether speech-to-text has a key of its own or through the chat provider."""
+    return bool(transcription_provider()["api_key"])
 
 
-def _request(url, data, content_type="application/json", timeout=120):
+def _key_for(provider, hint):
+    if not provider["api_key"]:
+        raise RuntimeError(f"尚未設定 {hint}。")
+    return provider["api_key"]
+
+
+def _request(url, data, api_key, content_type="application/json", timeout=120):
     request = urllib.request.Request(
         url,
         data=data,
-        headers={"Authorization": f"Bearer {_api_key()}", "Content-Type": content_type},
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": content_type},
         method="POST",
     )
     try:
@@ -52,24 +97,27 @@ def _request(url, data, content_type="application/json", timeout=120):
 
 
 def complete(messages, json_mode=False):
+    provider = chat_provider()
     payload = {
-        "model": os.environ.get("VIDORA_CHAT_MODEL", "gpt-4o-mini"),
+        "model": provider["model"],
         "messages": messages,
         "temperature": 0.2,
     }
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
     response = _request(
-        f"{_base_url()}/chat/completions",
+        f"{provider['base_url']}/chat/completions",
         json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        _key_for(provider, CHAT_KEY_HINT),
     )
     return response["choices"][0]["message"]["content"]
 
 
 def transcribe_audio(audio_path, language=""):
+    provider = transcription_provider()
     boundary = "----Vidora" + uuid.uuid4().hex
     fields = {
-        "model": os.environ.get("VIDORA_TRANSCRIPTION_MODEL", "whisper-1"),
+        "model": provider["model"],
         "response_format": "verbose_json",
         "timestamp_granularities[]": "segment",
     }
@@ -86,8 +134,9 @@ def transcribe_audio(audio_path, language=""):
         body.extend(audio_file.read())
     body.extend(f"\r\n--{boundary}--\r\n".encode())
     return _request(
-        f"{_base_url()}/audio/transcriptions",
+        f"{provider['base_url']}/audio/transcriptions",
         bytes(body),
+        _key_for(provider, TRANSCRIPTION_KEY_HINT),
         content_type=f"multipart/form-data; boundary={boundary}",
     )
 

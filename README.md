@@ -100,7 +100,7 @@ docker buildx build --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAM
 
 Keep using `docker build -t vidora:latest .` for a single-architecture image matching the machine you build on.
 
-To enable AI features, set `OPENAI_API_KEY` in the environment or `.env`. You can change the OpenAI-compatible base URL, chat model, and transcription model with `OPENAI_BASE_URL`, `VIDORA_CHAT_MODEL`, and `VIDORA_TRANSCRIPTION_MODEL`. Automatic transcription requires FFmpeg and sends only detected speech clips to the configured transcription service. Translation, generated summaries, and generated answers send transcript text to the configured chat service. Ask AI sends a still image only when the user leaves “附上目前畫面” enabled and asks a question. Set `VIDORA_VISION_MODEL=none` when the configured model cannot see images: the checkbox is disabled, the request says so before sending, and the frame is dropped instead of being sent to a provider that would ignore it. The saved question records whether a frame was actually used. Google Search context is optional and requires a Custom Search API key and search engine ID.
+AI features need an API key in the environment or `.env`. Chat features — translation, generated summaries and Ask AI — use the chat provider (`VIDORA_CHAT_API_KEY`, `VIDORA_CHAT_BASE_URL`, `VIDORA_CHAT_MODEL`); automatic transcription uses the speech-to-text provider (`VIDORA_TRANSCRIPTION_API_KEY`, `VIDORA_TRANSCRIPTION_BASE_URL`, `VIDORA_TRANSCRIPTION_MODEL`). Both are OpenAI-compatible endpoints that fall back to `OPENAI_API_KEY` and `OPENAI_BASE_URL`, and transcription keeps reusing the chat settings until you give it a key or base URL of its own, so a single key still configures both while a second provider can take the audio. Transcription requires FFmpeg and sends only detected speech clips; translation, summaries and generated answers send transcript text to the chat provider. Ask AI sends a still image only when the user leaves “附上目前畫面” enabled and asks a question. Set `VIDORA_VISION_MODEL=none` when the configured model cannot see images: the checkbox is disabled, the request says so before sending, and the frame is dropped instead of being sent to a provider that would ignore it. The saved question records whether a frame was actually used. Google Search context is optional and requires a Custom Search API key and search engine ID.
 
 Signing out revokes the session on the server straight away: the cookie stops working even if it was copied, and **登出所有裝置** invalidates every session of the account that was issued before that moment. Records are pruned once the session would have expired anyway, and only a SHA-256 fingerprint of the cookie is stored, never the token itself. Media responses are marked `Cache-Control: private` so a shared cache cannot keep another account's video.
 
@@ -127,6 +127,12 @@ Useful settings:
 | `VIDORA_JOB_LEASE_SECONDS` | `120` | Execution lease and reclaim window |
 | `VIDORA_MIGRATION_OWNER` | `local` | Owner given to data created before owner isolation |
 | `VIDORA_VISION_MODEL` | the chat model | Set to `none` for a text-only model so frames are refused up front |
+| `VIDORA_CHAT_API_KEY` | `OPENAI_API_KEY` | Chat provider key for translation, summaries and Ask AI |
+| `VIDORA_CHAT_BASE_URL` | `OPENAI_BASE_URL` | Chat provider base URL |
+| `VIDORA_CHAT_MODEL` | `gpt-4o-mini` | Chat model |
+| `VIDORA_TRANSCRIPTION_API_KEY` | the chat key | Speech-to-text key; set it with a base URL to use a second provider |
+| `VIDORA_TRANSCRIPTION_BASE_URL` | the chat base URL | Speech-to-text base URL |
+| `VIDORA_TRANSCRIPTION_MODEL` | `whisper-1` | Speech-to-text model |
 
 The account glossary is edited from **校正詞彙** in the sidebar. Each save sends the revision it was based on; if another tab saved first, the request answers `409` with the current glossary and the editor reloads instead of overwriting. An empty save clears the glossary, and the revision keeps counting up so an old tab can never win.
 | `VIDORA_S3_BUCKET` | empty | Set to enable S3 media storage |

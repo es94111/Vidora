@@ -13,6 +13,9 @@ const state = {
   readingDocuments: [], activeReadingKind: "", editingSegmentId: null, uploadTargetId: null,
 };
 
+const AI_KEY_HINT = "請先設定 AI 服務金鑰（VIDORA_CHAT_API_KEY 或 OPENAI_API_KEY）";
+const TRANSCRIPTION_KEY_HINT = "請先設定轉錄服務金鑰（VIDORA_TRANSCRIPTION_API_KEY 或 OPENAI_API_KEY）";
+
 async function request(path, options = {}) {
   const response = await fetch(path, options);
   const type = response.headers.get("content-type") || "";
@@ -633,7 +636,7 @@ async function uploadVideo(file) {
       await refreshVideos(state.uploadTargetId, { saveProgress: false });
     }
     const query = new URLSearchParams({ filename: file.name });
-    if (state.config.ai_available) {
+    if (state.config.ai_available && state.config.transcription_available) {
       query.set("auto_process", "1");
       query.set("language", $("#transcriptionLanguageSelect").value);
     }
@@ -1284,7 +1287,7 @@ function renderReading(overrideBody = null) {
     || "目前沒有可顯示的內容。請先匯入字幕，或使用「生成摘要」。";
   $("#copyReadingButton").disabled = !active?.available;
   $("#readingGenerateButton").disabled = !activeSegments().length || !state.config.ai_available;
-  $("#readingGenerateButton").title = state.config.ai_available ? "依字幕生成六種簡介與摘要" : "請先設定 OPENAI_API_KEY";
+  $("#readingGenerateButton").title = state.config.ai_available ? "依字幕生成六種簡介與摘要" : AI_KEY_HINT;
   renderReadingStatus();
   renderReadingVersions();
 }
@@ -1824,9 +1827,12 @@ function updateJobBadge(activeJobs = null) {
 function renderJobs() {
   const list = $("#jobCenterList");
   list.replaceChildren();
-  $("#jobCenterNote").textContent = state.config.ai_available
-    ? "工作會在頁面關閉後繼續執行；重新啟動服務後會從上一個完成的階段接續。"
-    : "尚未設定 OPENAI_API_KEY，轉錄、翻譯與摘要工作不會啟動；網址匯入仍可在背景下載。";
+  const missing = [];
+  if (!state.config.transcription_available) missing.push("轉錄");
+  if (!state.config.ai_available) missing.push("翻譯與摘要");
+  $("#jobCenterNote").textContent = missing.length
+    ? `尚未設定 ${missing.join("、")}所需的服務金鑰，這些工作不會啟動；網址匯入仍可在背景下載。`
+    : "工作會在頁面關閉後繼續執行；重新啟動服務後會從上一個完成的階段接續。";
   if (!state.jobs.length) {
     const empty = document.createElement("p");
     empty.className = "job-center-empty";
@@ -1926,16 +1932,19 @@ function renderProcessingStatus(job) {
   $("#processingStep").textContent = job ? `${job.step} · ${job.progress}%` : "";
   $("#processingProgress").value = Number(job?.progress || 0);
   $("#processingError").textContent = job?.error || "";
-  $("#processVideoButton").disabled = !state.video?.has_media || !state.config.ai_available || active;
-  $("#processVideoButton").title = !state.config.ai_available
-    ? "請先設定 OPENAI_API_KEY"
-    : active ? "背景工作處理中" : "背景執行轉錄、翻譯與摘要，可離開頁面稍後查看";
   const aiUnavailable = !state.config.ai_available;
-  $("#transcribeFromMenuButton").disabled = !state.video?.has_media || active || aiUnavailable;
-  $("#transcribeButton").disabled = !state.video?.has_media || active || aiUnavailable;
-  $("#transcribeButton").title = aiUnavailable ? "請先設定 OPENAI_API_KEY" : "需要 FFmpeg 與 AI API 金鑰";
+  const transcriptionUnavailable = !state.config.transcription_available;
+  $("#processVideoButton").disabled = !state.video?.has_media || aiUnavailable || transcriptionUnavailable || active;
+  $("#processVideoButton").title = transcriptionUnavailable
+    ? TRANSCRIPTION_KEY_HINT
+    : aiUnavailable
+      ? AI_KEY_HINT
+      : active ? "背景工作處理中" : "背景執行轉錄、翻譯與摘要，可離開頁面稍後查看";
+  $("#transcribeFromMenuButton").disabled = !state.video?.has_media || active || transcriptionUnavailable;
+  $("#transcribeButton").disabled = !state.video?.has_media || active || transcriptionUnavailable;
+  $("#transcribeButton").title = transcriptionUnavailable ? TRANSCRIPTION_KEY_HINT : "需要 FFmpeg 與轉錄服務金鑰";
   $("#translateButton").disabled = !activeSegments().length || active || aiUnavailable;
-  $("#translateButton").title = aiUnavailable ? "請先設定 OPENAI_API_KEY" : "";
+  $("#translateButton").title = aiUnavailable ? AI_KEY_HINT : "";
   $("#generateSummaryButton").disabled = !state.config.ai_available || !activeSegments().length;
   $("#refetchVideoButton").disabled = !state.video?.source_url || active;
   $("#embedCaptionsButton").disabled = !state.video?.has_media || !activeSegments().length || active;
@@ -1990,7 +1999,8 @@ async function startCaptionExport() {
 
 async function startVideoProcessing() {
   if (!state.video?.has_media) return notify("請先上傳影片");
-  if (!state.config.ai_available) return notify("請先設定 OPENAI_API_KEY");
+  if (!state.config.transcription_available) return notify(TRANSCRIPTION_KEY_HINT);
+  if (!state.config.ai_available) return notify(AI_KEY_HINT);
   if (activeSegments().length && !window.confirm("重新處理會以新的轉錄取代現有字幕，再翻譯並產生摘要。要繼續嗎？")) return;
   try {
     const result = await request(`/api/videos/${state.video.id}/process`, {
