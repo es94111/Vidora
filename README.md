@@ -127,6 +127,8 @@ Without complete OAuth settings, Vidora has no user authentication. Keep it on a
 
 Background processing appears below the video details. If a job fails, the error remains visible and the action menu can process the video again. A job interrupted by a server restart is picked back up and continues from its last finished stage. Without an AI key, URL imports still download in the background; processing can be started later after a key is configured.
 
+Deleting a video removes every stored object it owns, including sources that were replaced earlier, so local disk and S3 do not collect orphans.
+
 `POST /api/videos/{id}/jobs` queues one background job (`kind` is `pipeline`, `transcribe`, `translate`, `summarize` or `refetch`) and answers `202` with the job record, including the input revision the job works from. Submitting a second job while one is active answers `409` together with the running job. Every job response keeps the existing fields. With authentication enabled, videos, folders, jobs and job logs are only visible to their owner, and data created before owner isolation belongs to `VIDORA_MIGRATION_OWNER`.
 
 Before an upgrade the database is copied to `VIDORA_DATA_DIR/backups/vidora-v<version>-<timestamp>.sqlite3`, so a schema change can be rolled back by restoring that file.

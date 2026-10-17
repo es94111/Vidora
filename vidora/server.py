@@ -838,13 +838,15 @@ class VidoraHandler(BaseHTTPRequestHandler):
         active_job = store.latest_processing_job(video_id, owner=owner)
         if active_job and active_job["status"] in {"queued", "running"}:
             return self._error(409, "影片正在背景處理，完成前不能刪除。")
-        media_key = store.delete_video(video_id, owner=owner)
-        if media_key:
+        media_keys = store.delete_video(video_id, owner=owner) or []
+        removed = 0
+        for media_key in media_keys:
             try:
                 media_storage().delete(media_key)
+                removed += 1
             except Exception as error:
-                print(f"Unable to delete media object: {error}")
-        return self._json(200, {"deleted": True})
+                print(f"Unable to delete media object {media_key}: {error}")
+        return self._json(200, {"deleted": True, "media_removed": removed})
 
     def _static(self, relative_path):
         candidate = (STATIC_DIR / relative_path).resolve()
@@ -1364,8 +1366,7 @@ class VidoraHandler(BaseHTTPRequestHandler):
                     "format": subtitle_format, "language": subtitle_language,
                 })
             except Exception:
-                media_key = store.delete_video(copy["id"], owner=owner)
-                if media_key:
+                for media_key in store.delete_video(copy["id"], owner=owner) or []:
                     try:
                         media_storage().delete(media_key)
                     except Exception:

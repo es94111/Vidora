@@ -140,3 +140,36 @@ class LogoutRouteTests(ApiTestCase):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen(request, timeout=10)
         self.assertEqual(caught.exception.code, 404)
+
+
+class VideoDeleteCleanupTests(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.video = store.create_video("影片", owner=server.LOCAL_OWNER)
+        self.storage.objects["local/current.mp4"] = b"current"
+        self.storage.objects["local/retired.mp4"] = b"retired"
+        store.update_video(
+            self.video["id"],
+            {"media_key": "local/current.mp4", "filename": "v.mp4", "media_type": "video/mp4"},
+            owner=server.LOCAL_OWNER,
+        )
+        with store.connect() as db:
+            db.execute(
+                "INSERT INTO media_assets(id, video_id, owner, storage_key, purpose, source_version, created_at, retired_at) "
+                "VALUES ('asset-old', ?, ?, 'local/retired.mp4', 'source', 0, ?, ?)",
+                (self.video["id"], server.LOCAL_OWNER, store._now(), store._now()),
+            )
+
+    def test_deleting_a_video_removes_every_media_object(self):
+        status, payload = self.request("DELETE", f"/api/videos/{self.video['id']}")
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["media_removed"], 2, "the retired source must be cleaned up too")
+        self.assertNotIn("local/current.mp4", self.storage.objects)
+        self.assertNotIn("local/retired.mp4", self.storage.objects)
+        self.assertEqual(store.list_videos(owner=server.LOCAL_OWNER), [])
+
+    def test_a_video_without_media_reports_nothing_removed(self):
+        bare = store.create_video("空的", owner=server.LOCAL_OWNER)
+        status, payload = self.request("DELETE", f"/api/videos/{bare['id']}")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["media_removed"], 0)

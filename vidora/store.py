@@ -1711,18 +1711,25 @@ def list_reading_asset_versions(video_id, owner=None):
 
 
 def delete_video(video_id, owner=None):
+    """Delete a video and return every stored media key the caller must remove.
+
+    Replaced sources leave retired assets behind, so removing only the current
+    key would leak objects on disk or in S3.
+    """
     scope, scope_args = _scoped("owner", owner)
     with connect() as db:
         row = db.execute(
-            f"SELECT media_key FROM videos WHERE id = ?{scope}", (video_id, *scope_args)
+            f"SELECT media_key, folder_id FROM videos WHERE id = ?{scope}", (video_id, *scope_args)
         ).fetchone()
         if row is None:
             return None
-        media_key = row["media_key"]
-        folder = db.execute(
-            "SELECT folder_id FROM videos WHERE id = ?", (video_id,)
-        ).fetchone()
+        keys = [
+            item[0] for item in db.execute(
+                "SELECT storage_key FROM media_assets WHERE video_id = ? UNION SELECT ?",
+                (video_id, row["media_key"]),
+            ).fetchall()
+            if item[0]
+        ]
         db.execute("DELETE FROM videos WHERE id = ?", (video_id,))
-        if folder:
-            _touch_folder(db, folder["folder_id"])
-    return media_key
+        _touch_folder(db, row["folder_id"])
+    return keys

@@ -85,9 +85,9 @@ class VideoVisibilityTests(OwnerTestCase):
         self.assertIsNone(store.delete_video(self.bob_video, owner=ALICE))
         self.assertIsNotNone(store.get_video(self.bob_video))
 
-    def test_delete_video_by_owner_returns_media_key(self):
+    def test_delete_video_by_owner_returns_the_media_keys_to_remove(self):
         self.assertEqual(
-            store.delete_video(self.alice_video, owner=ALICE), f"{ALICE}/key"
+            store.delete_video(self.alice_video, owner=ALICE), [f"{ALICE}/key"]
         )
         self.assertIsNone(store.get_video(self.alice_video))
         self.assertIsNotNone(store.get_video(self.bob_video))
