@@ -419,5 +419,96 @@ class TranslateBatchTests(unittest.TestCase):
         self.assertLess(len(error.exception.detail), ai.TRANSLATION_RAW_LIMIT + 500)
 
 
+class ShortReplyRecoveryTests(unittest.TestCase):
+    SEGMENTS = [{"source_text": f"line {index}"} for index in range(4)]
+
+    @staticmethod
+    def reply(*pairs):
+        return json.dumps({"translations": [{"id": index, "text": text} for index, text in pairs]})
+
+    @staticmethod
+    def requested_ids(call):
+        prompt = call.args[0][1]["content"]
+        return [item["id"] for item in json.loads(prompt.split("待翻譯片段：\n")[1])]
+
+    def translate(self, replies, segments=None):
+        with mock.patch.object(ai, "complete", side_effect=replies) as complete:
+            result = ai.translate_batch(segments or self.SEGMENTS, [])
+        return result, complete
+
+    def test_missing_and_truncated_subtitles_are_requested_again(self):
+        first = self.reply((0, "零"), (1, "一"), (2, "二..."))
+        retry = self.reply((2, "二"), (3, "三"))
+        result, complete = self.translate([first, retry])
+        self.assertEqual(result, ["零", "一", "二", "三"])
+        self.assertEqual(complete.call_count, 2)
+        self.assertEqual(self.requested_ids(complete.call_args_list[1]), [2, 3])
+
+    def test_the_truncated_text_is_kept_when_the_retry_leaves_it_out(self):
+        first = self.reply((0, "零"), (1, "一"), (2, "二"))
+        retry = self.reply((3, "三"))
+        result, complete = self.translate([first, retry])
+        self.assertEqual(result, ["零", "一", "二", "三"])
+        self.assertEqual(complete.call_count, 2)
+
+    def test_a_partial_retry_is_followed_by_another_round(self):
+        first = self.reply((0, "零"))
+        second = self.reply((1, "一"), (2, "二"))
+        third = self.reply((3, "三"))
+        result, complete = self.translate([first, second, third])
+        self.assertEqual(result, ["零", "一", "二", "三"])
+        self.assertEqual(complete.call_count, 3)
+        self.assertEqual(self.requested_ids(complete.call_args_list[1]), [0, 1, 2, 3])
+        self.assertEqual(self.requested_ids(complete.call_args_list[2]), [3])
+
+    def test_a_retry_cannot_fill_ids_it_was_not_asked_for(self):
+        first = self.reply((0, "零"), (1, "一"), (2, "二"))
+        retry = self.reply((0, "別人的"), (3, "三"))
+        result, _ = self.translate([first, retry])
+        self.assertEqual(result, ["零", "一", "二", "三"])
+
+    def test_a_blank_retry_text_does_not_count(self):
+        first = self.reply((0, "零"), (1, "一"), (2, "二"))
+        with mock.patch.object(ai, "complete", side_effect=[first] + [self.reply((3, "  "))] * ai.TRANSLATION_RETRY_LIMIT):
+            with self.assertRaises(ai.TranslationFormatError) as error:
+                ai.translate_batch(self.SEGMENTS, [])
+        self.assertIn("缺少 id：3", str(error.exception))
+
+    def test_giving_up_reports_the_first_reply(self):
+        first = self.reply((0, "零"), (1, "一"), (2, "二"))
+        with mock.patch.object(ai, "complete", return_value=first) as complete:
+            with self.assertRaises(ai.TranslationFormatError) as error:
+                ai.translate_batch(self.SEGMENTS, [])
+        self.assertEqual(complete.call_count, 1 + ai.TRANSLATION_RETRY_LIMIT)
+        self.assertIn("預期 4 筆，收到 3 筆；缺少 id：3", str(error.exception))
+        self.assertIn("收到的 id（依回傳順序）：0, 1, 2", error.exception.detail)
+        self.assertIn(first, error.exception.detail)
+
+    def test_an_unparseable_retry_stops_retrying_and_reports_the_first_reply(self):
+        first = self.reply((0, "零"), (1, "一"), (2, "二"))
+        with mock.patch.object(ai, "complete", side_effect=[first, "not json"]) as complete:
+            with self.assertRaises(ai.TranslationFormatError) as error:
+                ai.translate_batch(self.SEGMENTS, [])
+        self.assertEqual(complete.call_count, 2)
+        self.assertIn("未依序回傳所有字幕", str(error.exception))
+        self.assertIn(first, error.exception.detail)
+
+    def test_duplicated_or_unexpected_ids_are_not_retried(self):
+        for reply in (
+            self.reply((0, "零"), (0, "零"), (1, "一"), (2, "二")),
+            self.reply((0, "零"), (1, "一"), (2, "二"), (9, "多餘")),
+        ):
+            with self.subTest(reply=reply), mock.patch.object(ai, "complete", return_value=reply) as complete:
+                with self.assertRaises(ai.TranslationFormatError):
+                    ai.translate_batch(self.SEGMENTS, [])
+                self.assertEqual(complete.call_count, 1)
+
+    def test_a_complete_reply_makes_a_single_request(self):
+        reply = self.reply((0, "零"), (1, "一"), (2, "二"), (3, "三"))
+        result, complete = self.translate([reply])
+        self.assertEqual(result, ["零", "一", "二", "三"])
+        self.assertEqual(complete.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
