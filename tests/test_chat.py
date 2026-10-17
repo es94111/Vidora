@@ -154,3 +154,164 @@ class AskPersistenceTests(ApiTestCase):
         saved = store.list_chat_messages(self.video["id"], owner=API_OWNER)[1]
         self.assertTrue(saved["sources"])
         self.assertEqual(saved["sources"][0]["source_text"], "Vidora 會保留字幕")
+
+class GenerationStoreTests(StoreTestCase):
+    def setUp(self):
+        super().setUp()
+        self.video = store.create_video("影片", owner=OWNER)
+        self.other = store.create_video("別人的", owner=OTHER_OWNER)
+
+    def test_a_question_registers_a_running_generation(self):
+        generation = store.start_chat_generation("", self.video["id"], "問題", owner=OWNER,
+                                                context={"time_ms": 1500, "frame": True})
+        self.assertEqual(generation["status"], "running")
+        self.assertEqual(generation["question"], "問題")
+        self.assertEqual(generation["context"]["time_ms"], 1500)
+        self.assertTrue(generation["context"]["frame"])
+        self.assertTrue(generation["id"])
+
+    def test_the_client_can_choose_the_identifier(self):
+        generation = store.start_chat_generation("11111111-1111-4111-8111-111111111111",
+                                                self.video["id"], "問題", owner=OWNER)
+        self.assertEqual(generation["id"], "11111111-1111-4111-8111-111111111111")
+        self.assertEqual(
+            store.get_chat_generation("11111111-1111-4111-8111-111111111111", owner=OWNER)["question"],
+            "問題",
+        )
+
+    def test_an_empty_question_is_rejected(self):
+        with self.assertRaises(ValueError):
+            store.start_chat_generation("", self.video["id"], "   ", owner=OWNER)
+
+    def test_a_foreign_or_unknown_video_cannot_start_a_generation(self):
+        self.assertIsNone(store.start_chat_generation("", self.video["id"], "問題", owner=OTHER_OWNER))
+        self.assertIsNone(store.start_chat_generation("", "0" * 36, "問題", owner=OWNER))
+
+    def test_cancelling_a_running_generation_is_immediate_and_idempotent(self):
+        generation = store.start_chat_generation("", self.video["id"], "問題", owner=OWNER)
+        cancelled = store.cancel_chat_generation(generation["id"], owner=OWNER)
+        self.assertEqual(cancelled["status"], "cancelled")
+        self.assertTrue(cancelled["finished_at"])
+        self.assertTrue(store.chat_generation_cancelled(generation["id"]))
+        again = store.cancel_chat_generation(generation["id"], owner=OWNER)
+        self.assertEqual(again["status"], "cancelled")
+
+    def test_a_finished_generation_keeps_its_result(self):
+        generation = store.start_chat_generation("", self.video["id"], "問題", owner=OWNER)
+        store.finish_chat_generation(generation["id"], "completed", answer_message_id="msg-1")
+        unchanged = store.cancel_chat_generation(generation["id"], owner=OWNER)
+        self.assertEqual(unchanged["status"], "completed")
+        self.assertEqual(unchanged["answer_message_id"], "msg-1")
+        self.assertFalse(store.chat_generation_cancelled(generation["id"]))
+
+    def test_finishing_only_applies_to_a_running_generation(self):
+        generation = store.start_chat_generation("", self.video["id"], "問題", owner=OWNER)
+        store.finish_chat_generation(generation["id"], "completed")
+        store.finish_chat_generation(generation["id"], "failed", error="late")
+        self.assertEqual(store.get_chat_generation(generation["id"])["status"], "completed")
+
+    def test_an_invalid_final_status_is_rejected(self):
+        generation = store.start_chat_generation("", self.video["id"], "問題", owner=OWNER)
+        with self.assertRaises(ValueError):
+            store.finish_chat_generation(generation["id"], "running")
+        with self.assertRaises(ValueError):
+            store.finish_chat_generation(generation["id"], "paused")
+
+    def test_another_owner_cannot_see_or_cancel_it(self):
+        generation = store.start_chat_generation("", self.video["id"], "問題", owner=OWNER)
+        self.assertIsNone(store.get_chat_generation(generation["id"], owner=OTHER_OWNER))
+        self.assertIsNone(store.cancel_chat_generation(generation["id"], owner=OTHER_OWNER))
+        self.assertFalse(store.chat_generation_cancelled(generation["id"]))
+
+    def test_history_is_listed_oldest_first_and_limited(self):
+        for index in range(3):
+            store.start_chat_generation("", self.video["id"], f"問題 {index}", owner=OWNER)
+        listed = store.list_chat_generations(self.video["id"], owner=OWNER)
+        self.assertEqual([item["question"] for item in listed], ["問題 0", "問題 1", "問題 2"])
+        self.assertEqual(len(store.list_chat_generations(self.video["id"], owner=OWNER, limit=2)), 2)
+        self.assertEqual(store.list_chat_generations(self.video["id"], owner=OTHER_OWNER), [])
+
+    def test_only_the_most_recent_generations_are_kept(self):
+        original = store.MAX_CHAT_GENERATIONS
+        store.MAX_CHAT_GENERATIONS = 5
+        self.addCleanup(setattr, store, "MAX_CHAT_GENERATIONS", original)
+        for index in range(8):
+            store.start_chat_generation("", self.video["id"], f"問題 {index}", owner=OWNER)
+        listed = store.list_chat_generations(self.video["id"], owner=OWNER, limit=100)
+        self.assertEqual(len(listed), 5)
+        self.assertEqual(listed[-1]["question"], "問題 7")
+
+    def test_deleting_a_video_removes_its_generations(self):
+        store.start_chat_generation("", self.video["id"], "問題", owner=OWNER)
+        store.delete_video(self.video["id"], owner=OWNER)
+        self.assertEqual(store.list_chat_generations(self.video["id"], owner=OWNER), [])
+
+
+class GenerationRouteTests(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.video = store.create_video("影片", owner=API_OWNER)
+        store.replace_segments(
+            self.video["id"],
+            [{"start_ms": 0, "end_ms": 1000, "source_text": "字幕內容", "translated_text": "字幕內容"}],
+            owner=API_OWNER,
+        )
+
+    def ask(self, **extra):
+        payload = {"question": "字幕在說什麼？", "current_time_ms": 2500}
+        payload.update(extra)
+        return self.request("POST", f"/api/videos/{self.video['id']}/ask", payload)
+
+    def test_a_generation_is_recorded_and_can_be_read_back(self):
+        status, payload = self.ask()
+        self.assertEqual(status, 200, payload)
+        generation = payload["generation"]
+        self.assertEqual(generation["status"], "completed")
+        self.assertEqual(generation["context"]["time_ms"], 2500)
+        self.assertEqual(len(payload["messages"]), 2)
+        self.assertEqual(generation["answer_message_id"], payload["messages"][1]["id"])
+        status, fetched = self.request("GET", f"/api/chat/generations/{generation['id']}")
+        self.assertEqual(status, 200)
+        self.assertEqual(fetched["generation"]["question"], "字幕在說什麼？")
+
+    def test_a_client_identifier_is_honoured(self):
+        identifier = "22222222-2222-4222-8222-222222222222"
+        status, payload = self.ask(generation_id=identifier)
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["generation"]["id"], identifier)
+
+    def test_a_bad_identifier_is_rejected(self):
+        status, payload = self.ask(generation_id="not-a-uuid")
+        self.assertEqual(status, 400)
+        self.assertIn("識別碼", payload["error"])
+
+    def test_a_cancelled_generation_saves_nothing(self):
+        identifier = "33333333-3333-4333-8333-333333333333"
+        store.start_chat_generation(identifier, self.video["id"], "字幕在說什麼？", owner=API_OWNER)
+        status, cancelled = self.request("POST", f"/api/chat/generations/{identifier}/cancel")
+        self.assertEqual(status, 200)
+        self.assertEqual(cancelled["generation"]["status"], "cancelled")
+        status, payload = self.ask(generation_id=identifier)
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(payload["cancelled"])
+        self.assertEqual(payload["messages"], [], "a stopped answer must not be written back")
+        self.assertEqual(store.list_chat_messages(self.video["id"], owner=API_OWNER), [])
+        self.assertIn("取消", payload["notice"])
+        self.assertTrue(store.chat_generation_cancelled(identifier))
+        self.assertEqual(
+            store.get_chat_generation(identifier, owner=API_OWNER)["status"], "cancelled",
+        )
+
+    def test_cancelling_an_unknown_generation_is_not_found(self):
+        status, _ = self.request("POST", f"/api/chat/generations/{'0' * 36}/cancel")
+        self.assertEqual(status, 404)
+        status, _ = self.request("GET", f"/api/chat/generations/{'0' * 36}")
+        self.assertEqual(status, 404)
+
+    def test_a_foreign_generation_is_invisible(self):
+        other = store.create_video("別人的", owner="bob@example.com")
+        generation = store.start_chat_generation("", other["id"], "別人的問題", owner="bob@example.com")
+        status, _ = self.request("GET", f"/api/chat/generations/{generation['id']}")
+        self.assertEqual(status, 404)
+        status, _ = self.request("POST", f"/api/chat/generations/{generation['id']}/cancel")
+        self.assertEqual(status, 404)

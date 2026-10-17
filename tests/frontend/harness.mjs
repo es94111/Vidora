@@ -162,6 +162,9 @@ function jsonPayloadFor(url, method = "GET") {
     };
   }
   if (path.endsWith("/chat") && method === "DELETE") return { deleted: 2 };
+  if (path.endsWith("/cancel") && path.includes("/chat/generations/")) {
+    return { generation: { id: path.split("/")[4], status: "cancelled" } };
+  }
   if (path.endsWith("/chat")) {
     return {
       messages: [
@@ -495,6 +498,33 @@ const clearCall = requests.find((url) => url.includes("/chat"));
 assert.ok(clearCall, `clearing must call the API: ${JSON.stringify(requests)}`);
 assert.equal(evaluate("state.chatHistory.length"), 0, "clearing must empty the list");
 assert.equal(byId("chatMessages").children.length, 1, "clearing leaves only the placeholder");
+
+// --- stopping a running answer ---------------------------------------------
+const generationVideo = { ...VIDEOS[0], segments: first.segments };
+evaluate(`state.video = ${JSON.stringify(generationVideo)}`);
+evaluate("state.chatToken = 0; state.activeGenerationId = null");
+const pendingAsk = context.askQuestion("還在生成嗎？");
+await flush(2);
+const running = evaluate("state.activeGenerationId");
+assert.ok(running, "a question must register a generation the viewer can stop");
+assert.equal(byId("stopGenerationButton").hidden, false, "the stop control appears while generating");
+
+requests.length = 0;
+await context.stopGeneration();
+const cancelCall = requests.find((url) => url.includes("/chat/generations/") && url.endsWith("/cancel"));
+assert.ok(cancelCall, `stopping must call the cancel API: ${JSON.stringify(requests)}`);
+assert.equal(evaluate("state.activeGenerationId"), null, "the generation must be forgotten once stopped");
+assert.equal(byId("stopGenerationButton").hidden, true, "the stop control hides again");
+
+// The answer still arrives, but a stopped generation must not be rendered or saved.
+const historyBeforeLateAnswer = evaluate("state.chatHistory.length");
+while (deferred.length) deferred.shift()();
+await pendingAsk;
+await flush(2);
+assert.equal(
+  evaluate("state.chatHistory.length"), historyBeforeLateAnswer,
+  "a stopped answer must not enter the conversation",
+);
 
 // --- reading freshness ------------------------------------------------------
 requests.length = 0;

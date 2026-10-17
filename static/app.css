@@ -597,3 +597,10 @@ button.tag-chip.active,.tag-chip.active{border-color:#7ba484;background:#e2efe4;
 @media(prefers-color-scheme:dark){
   .reading-status{border-color:#4f4a34;background:#1d1c14;color:#f0ecc9}
 }
+.stop-generation-button{margin-right:6px;padding:6px 10px;border:1px solid #d8c6c2;border-radius:7px;background:#fff7f6;color:#8a3b33;font-size:11px}
+.stop-generation-button:hover{background:#fbeeec}
+.stop-generation-button[hidden]{display:none}
+@media(prefers-color-scheme:dark){
+  .stop-generation-button{border-color:#754743;background:#321d1d;color:#ffd4d0}
+  .stop-generation-button:hover{background:#3d2320}
+}

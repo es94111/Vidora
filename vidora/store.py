@@ -766,7 +766,9 @@ def _now_timestamp():
 
 MAX_CHAT_MESSAGES = 500
 MAX_CHAT_MESSAGE_CHARS = 8000
+MAX_CHAT_GENERATIONS = 200
 CHAT_ROLES = ("user", "assistant")
+CHAT_GENERATION_STATUSES = ("running", "completed", "cancelled", "failed")
 
 
 def _decode_chat(row):
@@ -827,6 +829,121 @@ def clear_chat_messages(video_id, owner=None):
             return None
         cursor = db.execute("DELETE FROM chat_messages WHERE video_id = ?", (video_id,))
     return cursor.rowcount
+
+
+def _decode_generation(row):
+    return {
+        "id": row["id"],
+        "video_id": row["video_id"],
+        "question": row["question"],
+        "status": row["status"],
+        "error": row["error"],
+        "answer_message_id": row["answer_message_id"],
+        "context": _loads(row["context_json"], {}),
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+        "finished_at": row["finished_at"],
+    }
+
+
+def start_chat_generation(generation_id, video_id, question, owner=None, context=None):
+    """Register one question so it can be cancelled and looked up afterwards."""
+    generation_id = str(generation_id or "").strip()
+    if not generation_id:
+        generation_id = str(uuid.uuid4())
+    text = str(question or "").strip()[:1000]
+    if not text:
+        raise ValueError("請輸入問題。")
+    now = _now()
+    with connect() as db:
+        context_row = _video_context(db, video_id)
+        if context_row is None or (owner is not None and context_row["owner"] != owner):
+            return None
+        db.execute(
+            # A stopped generation stays stopped: reusing its id cannot revive it.
+            "INSERT INTO chat_generations(id, video_id, owner, question, status, context_json, "
+            "created_at, updated_at) VALUES (?, ?, ?, ?, 'running', ?, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET status = 'running', error = '', updated_at = excluded.updated_at "
+            "WHERE chat_generations.status != 'cancelled'",
+            (generation_id, video_id, context_row["owner"], text,
+             json.dumps(context or {}, ensure_ascii=False), now, now),
+        )
+        db.execute(
+            "DELETE FROM chat_generations WHERE video_id = ? AND id NOT IN "
+            "(SELECT id FROM chat_generations WHERE video_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)",
+            (video_id, video_id, MAX_CHAT_GENERATIONS),
+        )
+    return get_chat_generation(generation_id)
+
+
+def get_chat_generation(generation_id, owner=None):
+    scope, scope_args = _scoped("owner", owner)
+    with connect() as db:
+        row = db.execute(
+            f"SELECT * FROM chat_generations WHERE id = ?{scope}", (generation_id, *scope_args)
+        ).fetchone()
+    return _decode_generation(row) if row else None
+
+
+def list_chat_generations(video_id, owner=None, limit=20):
+    with connect() as db:
+        if not _owns(db, video_id, owner):
+            return []
+        rows = db.execute(
+            "SELECT * FROM chat_generations WHERE video_id = ? "
+            "ORDER BY created_at DESC, rowid DESC LIMIT ?",
+            (video_id, max(1, min(MAX_CHAT_GENERATIONS, int(limit or 20)))),
+        ).fetchall()
+    return [_decode_generation(row) for row in reversed(rows)]
+
+
+def finish_chat_generation(generation_id, status, error="", answer_message_id=None):
+    if status not in CHAT_GENERATION_STATUSES or status == "running":
+        raise ValueError("生成狀態不正確。")
+    now = _now()
+    with connect() as db:
+        cursor = db.execute(
+            "UPDATE chat_generations SET status = ?, error = ?, answer_message_id = ?, "
+            "updated_at = ?, finished_at = ? WHERE id = ? AND status = 'running'",
+            (status, str(error or "")[:1000], answer_message_id, now, now, generation_id),
+        )
+        if cursor.rowcount == 0:
+            row = db.execute(
+                "SELECT * FROM chat_generations WHERE id = ?", (generation_id,)
+            ).fetchone()
+            return _decode_generation(row) if row else None
+        row = db.execute("SELECT * FROM chat_generations WHERE id = ?", (generation_id,)).fetchone()
+    return _decode_generation(row)
+
+
+def cancel_chat_generation(generation_id, owner=None):
+    """Ask a running answer to be dropped; a finished one keeps its result."""
+    scope, scope_args = _scoped("owner", owner)
+    now = _now()
+    with connect() as db:
+        row = db.execute(
+            f"SELECT * FROM chat_generations WHERE id = ?{scope}", (generation_id, *scope_args)
+        ).fetchone()
+        if row is None:
+            return None
+        if row["status"] != "running":
+            return _decode_generation(row)
+        db.execute(
+            "UPDATE chat_generations SET status = 'cancelled', error = '使用者停止生成。', "
+            "updated_at = ?, finished_at = ? WHERE id = ?",
+            (now, now, generation_id),
+        )
+        row = db.execute("SELECT * FROM chat_generations WHERE id = ?", (generation_id,)).fetchone()
+    return _decode_generation(row)
+
+
+def chat_generation_cancelled(generation_id):
+    """True once someone stopped this generation, so nothing may be written back."""
+    with connect() as db:
+        row = db.execute(
+            "SELECT status FROM chat_generations WHERE id = ?", (generation_id,)
+        ).fetchone()
+    return bool(row and row["status"] == "cancelled")
 
 
 def reading_status(video_id):

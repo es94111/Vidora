@@ -8,7 +8,7 @@ const state = {
   lexicon: { entries: [], revision: 0, limit: 0, max_source_length: 0},
   readingStatus: { revision: 0, needs_update: false, stale_kinds: []},
   languages: [], languageMaxCandidates: 4, subtitleRevisions: [],
-  chatHistory: [], chatToken: 0,
+  chatHistory: [], chatToken: 0, activeGenerationId: null,
   readingDocuments: [], activeReadingKind: "", editingSegmentId: null, uploadTargetId: null,
 };
 
@@ -502,6 +502,7 @@ function renderVideoNav() {
 
 async function openVideo(videoId) {
   if (state.video && state.video.id !== videoId) persistPlaybackProgress();
+  if (state.activeGenerationId && state.video?.id !== videoId) await stopGeneration();
   seekAcceleration.key = "";
   seekAcceleration.count = 0;
   const payload = await request(`/api/videos/${videoId}`);
@@ -1065,6 +1066,9 @@ async function askQuestion(question) {
   if (!activeSegments().length && !includeFrame && !googleSearch) return notify("請先匯入字幕或完成語音轉錄");
   const videoId = state.video.id;
   const token = ++state.chatToken;
+  const generationId = newGenerationId();
+  state.activeGenerationId = generationId;
+  setGenerating(true);
   addChatMessage("user", normalized);
   const pending = addChatMessage("assistant", googleSearch ? "正在搜尋影片字幕與網路資料…" : "正在搜尋影片字幕…");
   try {
@@ -1080,11 +1084,14 @@ async function askQuestion(question) {
         question: normalized, frame_data_url: frameDataUrl, google_search: googleSearch,
         current_time_ms: Math.max(0, Math.floor($("#videoPlayer").currentTime * 1000)),
         history: state.chatHistory.slice(-10),
+        generation_id: generationId,
       }),
     });
     pending.remove();
     if (token !== state.chatToken || state.video?.id !== videoId) return;
-    addChatMessage("assistant", result.answer, { notice: result.notice, sources: result.sources, webSources: result.web_sources });
+    addChatMessage("assistant", result.answer || "（沒有內容）", {
+      notice: result.notice, sources: result.sources, webSources: result.web_sources,
+    });
     const saved = result.messages || [];
     if (saved.length) {
       (state.chatHistory || []).push(...saved);
@@ -1097,7 +1104,39 @@ async function askQuestion(question) {
   } catch (error) {
     pending.remove();
     if (token !== state.chatToken || state.video?.id !== videoId) return;
-    addChatMessage("assistant", error.message);
+    addChatMessage("assistant", error.message, { notice: "這次詢問沒有完成，請再試一次。" });
+  } finally {
+    if (state.activeGenerationId === generationId) {
+      state.activeGenerationId = null;
+      setGenerating(false);
+    }
+  }
+}
+
+function newGenerationId() {
+  try {
+    if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+  } catch (_) { /* fall through to a manual identifier */ }
+  const hex = () => Math.floor(Math.random() * 0x10000).toString(16).padStart(4, "0");
+  return `${hex()}${hex()}-${hex()}-4${hex().slice(1)}-a${hex().slice(1)}-${hex()}${hex()}${hex()}`;
+}
+
+function setGenerating(active) {
+  const button = $("#stopGenerationButton");
+  if (button) button.hidden = !active;
+}
+
+async function stopGeneration() {
+  const generationId = state.activeGenerationId;
+  if (!generationId) return;
+  state.activeGenerationId = null;
+  setGenerating(false);
+  state.chatToken += 1;  // the running answer must not be rendered any more
+  try {
+    await request(`/api/chat/generations/${generationId}/cancel`, { method: "POST" });
+    notify("已停止生成，這次的內容不會保存");
+  } catch (error) {
+    notify(error.message);
   }
 }
 
@@ -1969,6 +2008,7 @@ async function loadChatHistory(videoId) {
 
 async function clearChatHistory() {
   const videoId = state.video?.id;
+  if (state.activeGenerationId) await stopGeneration();
   state.chatHistory = [];
   state.chatToken += 1;
   renderChatPlaceholder(activeSegments().length
@@ -2418,8 +2458,15 @@ function wireEvents() {
   $("#questionInput").addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault(); $("#askForm").requestSubmit();
+      return;
+    }
+    if (event.key === "Escape" && !event.isComposing) {
+      event.preventDefault();
+      if (state.activeGenerationId) stopGeneration();
+      else { $("#questionInput").value = ""; }
     }
   });
+  $("#stopGenerationButton").addEventListener("click", () => stopGeneration());
   $("#logoutButton").addEventListener("click", () => signOut(false));
   $("#logoutEverywhereButton").addEventListener("click", () => {
     if (window.confirm("登出所有裝置？目前在其他瀏覽器開啟的 Vidora 也需要重新登入。")) signOut(true);

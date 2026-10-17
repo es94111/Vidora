@@ -47,6 +47,7 @@ READING_TYPES = {
     "transcript_bilingual": "雙語逐字稿",
     "transcript_original": "原文逐字稿",
 }
+GENERATION_ID = re.compile(r"^[0-9a-fA-F-]{36}$")
 BUNDLE_KINDS = {"all", "text", "captions"}
 EMBED_FORMATS = {"srt", "vtt", "ass"}
 EMBED_LANGUAGES = {"bilingual", "original", "translated"}
@@ -525,6 +526,11 @@ class VidoraHandler(BaseHTTPRequestHandler):
         if match:
             video = self._video(match.group(1), with_segments=True)
             return self._json(200, {"video": video}) if video else self._error(404, "找不到這部影片。")
+        match = re.fullmatch(r"/api/chat/generations/([^/]+)", path)
+        if match:
+            generation = store.get_chat_generation(match.group(1), owner=self._owner())
+            return self._json(200, {"generation": generation}) if generation \
+                else self._error(404, "找不到這次生成紀錄。")
         match = re.fullmatch(r"/api/videos/([^/]+)/chat", path)
         if match:
             video_id = match.group(1)
@@ -708,6 +714,12 @@ class VidoraHandler(BaseHTTPRequestHandler):
             match = re.fullmatch(r"/api/videos/([^/]+)/jobs", path)
             if match:
                 return self._create_video_job(match.group(1))
+            match = re.fullmatch(r"/api/chat/generations/([^/]+)/cancel", path)
+            if match:
+                cancelled = store.cancel_chat_generation(match.group(1), owner=self._owner())
+                if not cancelled:
+                    return self._error(404, "找不到這次生成紀錄。")
+                return self._json(200, {"generation": cancelled})
             match = re.fullmatch(r"/api/jobs/([^/]+)/(retry|cancel)", path)
             if match:
                 return self._job_action(match.group(1), match.group(2))
@@ -1502,11 +1514,33 @@ class VidoraHandler(BaseHTTPRequestHandler):
         video = self._video(video_id, with_segments=True)
         if not video:
             return self._error(404, "找不到這部影片。")
+        generation_id = ""
         try:
             body = self._body()
             question = " ".join(str(body.get("question", "")).split())[:1000]
             if not question:
                 return self._error(400, "請輸入問題。")
+            generation_id = str(body.get("generation_id") or "").strip()
+            if generation_id and not GENERATION_ID.fullmatch(generation_id):
+                return self._error(400, "生成識別碼格式不正確。")
+            owner = self._owner()
+            generation = store.start_chat_generation(
+                generation_id, video_id, question, owner=owner,
+                context={
+                    "time_ms": max(0, int(body.get("current_time_ms", 0) or 0)),
+                    "google_search": bool(body.get("google_search")),
+                    "frame": bool(str(body.get("frame_data_url") or "").strip()),
+                },
+            )
+            if generation is None:
+                return self._error(404, "找不到這部影片。")
+            generation_id = generation["id"]
+            if generation["status"] == "cancelled":
+                return self._json(200, {
+                    "answer": "", "sources": [], "web_sources": [],
+                    "notice": "這次生成已取消，未產生內容。",
+                    "messages": [], "cancelled": True, "generation": generation,
+                })
             try:
                 current_time_ms = max(0, int(body.get("current_time_ms", 0) or 0))
             except (TypeError, ValueError, OverflowError):
@@ -1585,24 +1619,44 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 "id": item["id"], "start_ms": item["start_ms"], "end_ms": item["end_ms"],
                 "source_text": item["source_text"], "translated_text": item["translated_text"],
             } for item in matches]
+            if store.chat_generation_cancelled(generation_id):
+                # The viewer stopped this answer: keep the record, write nothing back.
+                store.finish_chat_generation(generation_id, "cancelled", error="使用者停止生成。")
+                return self._json(200, {
+                    "answer": answer,
+                    "sources": sources,
+                    "web_sources": web_results,
+                    "notice": " ".join(notices + ["已停止生成，這次的內容不會保存。"]),
+                    "messages": [],
+                    "cancelled": True,
+                    "generation": store.get_chat_generation(generation_id, owner=owner),
+                })
             saved = []
             if body.get("persist", True):
-                owner = self._owner()
                 question_message = store.append_chat_message(video_id, "user", question, owner=owner)
                 answer_message = store.append_chat_message(
                     video_id, "assistant", answer, owner=owner,
                     sources=sources, web_sources=web_results,
                 )
                 saved = [message for message in (question_message, answer_message) if message]
+            store.finish_chat_generation(
+                generation_id, "completed",
+                answer_message_id=saved[-1]["id"] if saved else None,
+            )
             return self._json(200, {
                 "answer": answer,
                 "sources": sources,
                 "web_sources": web_results,
                 "notice": " ".join(notices),
                 "messages": saved,
+                "generation": store.get_chat_generation(generation_id, owner=owner),
             })
-        except (ValueError, json.JSONDecodeError) as error:
-            return self._error(400, error)
+        except Exception as error:
+            if generation_id:
+                store.finish_chat_generation(generation_id, "failed", error=str(error)[:500])
+            if isinstance(error, (ValueError, json.JSONDecodeError)):
+                return self._error(400, error)
+            return self._error(502, error)
 
 
 def main():

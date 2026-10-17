@@ -405,6 +405,31 @@ def _session_revocation(db, owner):
     )
 
 
+def _chat_generations(db, owner):
+    """每次提問的生成紀錄與當下快照，讓取消與事後追查都有依據（M5）。"""
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS chat_generations (
+            id TEXT PRIMARY KEY,
+            video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+            owner TEXT NOT NULL,
+            question TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'running',
+            error TEXT NOT NULL DEFAULT '',
+            answer_message_id TEXT,
+            context_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            finished_at TEXT
+        )
+        """
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_chat_generations_video "
+        "ON chat_generations(video_id, created_at)"
+    )
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -414,6 +439,7 @@ MIGRATIONS = (
     (6, "reading_provenance", _reading_provenance),
     (7, "chat_messages", _chat_messages),
     (8, "session_revocation", _session_revocation),
+    (9, "chat_generations", _chat_generations),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 
