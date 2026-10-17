@@ -59,6 +59,8 @@ To require restricted Google sign-in, configure all five values in `.env`: `VIDO
 
 Uploads and URL imports are limited to 2 GB and 3 hours by default. Adjust `VIDORA_MAX_UPLOAD_BYTES` and `VIDORA_MAX_DURATION_SECONDS` only when the deployment has enough storage and processing capacity. Duration validation requires `ffprobe`.
 
+Long work runs in a bounded background worker pool (`VIDORA_JOB_CONCURRENCY`, default 2). A worker claims a job with an execution lease (`VIDORA_JOB_LEASE_SECONDS`, default 120), heartbeats it while running, and saves a checkpoint after every finished stage. When the process stops or a lease expires, the job returns to the queue and continues from the last checkpoint instead of starting over. Use `POST /api/jobs/{id}/cancel` to stop a job: a queued job stops at once, and a running job stops at the next stage boundary and never writes back the remaining stages. `POST /api/jobs/{id}/retry` queues a new attempt that reuses the original inputs and the finished stages. `GET /api/jobs/{id}/logs` returns the diagnostic log with credentials, cookies and signed URLs removed.
+
 To store videos in S3, set `VIDORA_S3_BUCKET` and `AWS_REGION`. Credentials are loaded through the standard AWS SDK credential chain. Keep the bucket private and configure its lifecycle and access policy for your deployment.
 
 Useful settings:
@@ -70,6 +72,9 @@ Useful settings:
 | `VIDORA_DATA_DIR` | `./data` | SQLite and local media directory |
 | `VIDORA_MAX_UPLOAD_BYTES` | `2147483648` | Maximum upload size (2 GB) |
 | `VIDORA_MAX_DURATION_SECONDS` | `10800` | Maximum video duration (3 hours) |
+| `VIDORA_JOB_CONCURRENCY` | `2` | Number of background job workers |
+| `VIDORA_JOB_LEASE_SECONDS` | `120` | Execution lease and reclaim window |
+| `VIDORA_MIGRATION_OWNER` | `local` | Owner given to data created before owner isolation |
 | `VIDORA_S3_BUCKET` | empty | Set to enable S3 media storage |
 | `VIDORA_GOOGLE_CLIENT_ID` | empty | Set with the other OAuth values to require Google sign-in |
 | `VIDORA_AUTH_ALLOWED_EMAILS` | empty | Comma-separated sign-in allowlist |
@@ -77,7 +82,11 @@ Useful settings:
 
 Without complete OAuth settings, Vidora has no user authentication. Keep it on a trusted local network or put it behind an authenticated reverse proxy before sharing it.
 
-Background processing appears below the video details. If a job fails, the error remains visible and the action menu offers a retry. Jobs interrupted by a server restart are marked failed with a retry message. Without an AI key, URL imports still download in the background; processing can be started later after a key is configured.
+Background processing appears below the video details. If a job fails, the error remains visible and the action menu offers a retry. A job interrupted by a server restart is picked back up and continues from its last finished stage. Without an AI key, URL imports still download in the background; processing can be started later after a key is configured.
+
+`POST /api/videos/{id}/jobs` queues one background job (`kind` is `pipeline`, `transcribe`, `translate`, `summarize` or `refetch`) and answers `202` with the job record, including the input revision the job works from. Submitting a second job while one is active answers `409` together with the running job. Every job response keeps the existing fields. With authentication enabled, videos, folders, jobs and job logs are only visible to their owner, and data created before owner isolation belongs to `VIDORA_MIGRATION_OWNER`.
+
+Before an upgrade the database is copied to `VIDORA_DATA_DIR/backups/vidora-v<version>-<timestamp>.sqlite3`, so a schema change can be rolled back by restoring that file.
 
 ## Transcript JSON shape
 

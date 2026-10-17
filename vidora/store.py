@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -49,6 +50,7 @@ def migration_owner():
 
 
 def initialize():
+    """Create or upgrade the database. Interrupted jobs are recovered by the job service."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DB_PATH, timeout=15, isolation_level=None)
     try:
@@ -57,13 +59,6 @@ def initialize():
         migrations.upgrade(connection, DATA_DIR / "backups", migration_owner())
     finally:
         connection.close()
-    with connect() as db:
-        db.execute(
-            "UPDATE processing_jobs SET status = 'failed', step = '伺服器重新啟動，工作已中斷', "
-            "error = '伺服器重新啟動時，背景工作尚未完成。可從影片動作選單重新處理。', "
-            "updated_at = ?, finished_at = ? WHERE status IN ('queued', 'running')",
-            (_now(), _now()),
-        )
 
 
 def _scoped(column, owner):
@@ -601,21 +596,48 @@ def get_reading_assets(video_id, owner=None):
     return {row["kind"]: {"body": row["body"], "updated_at": row["updated_at"]} for row in rows}
 
 
+def _loads(value, fallback):
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError):
+        return fallback
+    return fallback if parsed is None else parsed
+
+
 def _decode_job(row):
     if row is None:
         return None
     job = dict(row)
     job["auto_process"] = bool(job["auto_process"])
+    job["cancel_requested"] = bool(job.get("cancel_requested", 0))
+    job["kind"] = str(job.get("kind") or "pipeline")
+    job["params"] = _loads(job.get("params_json"), {})
+    job["glossary"] = _loads(job.get("glossary_json"), [])
+    job["checkpoint"] = _loads(job.get("checkpoint_json"), {})
     return job
 
 
-def create_processing_job(video_id, language="", auto_process=False, owner=None):
+ACTIVE_JOB_STATUSES = ("queued", "running")
+JOB_STATUSES = ("queued", "running", "completed", "failed", "cancelled")
+
+
+def create_processing_job(video_id, language="", auto_process=False, owner=None,
+                          kind="pipeline", params=None, glossary=None,
+                          input_revision=None, attempt=0, checkpoint=None):
     job_id = str(uuid.uuid4())
     now = _now()
     with connect() as db:
         context = _owned_context(db, video_id, owner)
         if context is None:
             return None
+        if input_revision is None:
+            input_revision = context["current_subtitle_revision"]
+        if glossary is None:
+            video = db.execute(
+                "SELECT settings_json FROM videos WHERE id = ?", (video_id,)
+            ).fetchone()
+            settings = _loads(video["settings_json"], {}) if video else {}
+            glossary = settings.get("glossary") or []
         active = db.execute(
             "SELECT id FROM processing_jobs WHERE video_id = ? AND status IN ('queued', 'running')",
             (video_id,),
@@ -624,19 +646,30 @@ def create_processing_job(video_id, language="", auto_process=False, owner=None)
             raise ValueError("這部影片已在處理中。")
         try:
             db.execute(
-                "INSERT INTO processing_jobs(id, video_id, owner, status, step, progress, language, auto_process, created_at, updated_at) "
-                "VALUES (?, ?, ?, 'queued', '等待處理', 0, ?, ?, ?, ?)",
-                (job_id, video_id, context["owner"], str(language or "")[:20], int(bool(auto_process)), now, now),
+                "INSERT INTO processing_jobs(id, video_id, owner, kind, status, step, progress, "
+                "language, auto_process, input_revision, params_json, glossary_json, attempt, "
+                "checkpoint_json, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, 'queued', '等待處理', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    job_id, video_id, context["owner"], str(kind or "pipeline")[:40],
+                    str(language or "")[:20], int(bool(auto_process)), int(input_revision or 0),
+                    json.dumps(params or {}, ensure_ascii=False),
+                    json.dumps(list(glossary or []), ensure_ascii=False),
+                    max(0, int(attempt or 0)),
+                    json.dumps(checkpoint or {}, ensure_ascii=False), now, now,
+                ),
             )
         except sqlite3.IntegrityError:
             raise ValueError("這部影片已在處理中。") from None
-    return get_processing_job(job_id)
+    job = get_processing_job(job_id)
+    add_job_event(job_id, "工作已排入佇列。", stage=str(job.get("step") or ""))
+    return job
 
 
 def update_processing_job(job_id, values):
     allowed = {"status", "step", "progress", "error"}
     updates = {key: values[key] for key in allowed if key in values}
-    if "status" in updates and updates["status"] not in {"queued", "running", "completed", "failed"}:
+    if "status" in updates and updates["status"] not in JOB_STATUSES:
         raise ValueError("工作狀態不正確。")
     if "step" in updates:
         updates["step"] = str(updates["step"])[:200]
@@ -649,7 +682,7 @@ def update_processing_job(job_id, values):
     with connect() as db:
         cursor = db.execute(
             f"UPDATE processing_jobs SET {columns}, finished_at = CASE "
-            "WHEN ? IN ('completed', 'failed') THEN ? ELSE finished_at END WHERE id = ?",
+            "WHEN ? IN ('completed', 'failed', 'cancelled') THEN ? ELSE finished_at END WHERE id = ?",
             (*updates.values(), updates.get("status", ""), _now(), job_id),
         )
         if cursor.rowcount == 0:
@@ -694,6 +727,307 @@ def list_processing_jobs(active_only=False, owner=None):
             args,
         ).fetchall()
     return [_decode_job(row) for row in rows]
+
+
+MAX_JOB_EVENT_BYTES = 2000
+LEASE_SECONDS = 120
+SECRET_PATTERNS = (
+    (re.compile(r"(?i)\b(sk-[a-z0-9][a-z0-9._-]{6,})"), "[已隱藏金鑰]"),
+    (re.compile(r"(?i)\b(bearer)\s+[a-z0-9._~+/=-]{8,}"), r"\1 [已隱藏]"),
+    (re.compile(r"(?i)\b(authorization|x-api-key|api[-_]?key|access[-_]?token|refresh[-_]?token|"
+                r"client[-_]?secret|password|passwd|secret|signature)\b(\s*[:=]\s*)([^\s,;&\"']+)"),
+     r"\1\2[已隱藏]"),
+    (re.compile(r"(?i)\b(set-cookie|cookie)\b\s*:\s*[^\n\r]+"), r"\1: [已隱藏]"),
+    (re.compile(r"(?i)([?&](?:key|token|sig|signature|api_key|access_token|password|expires)=)[^&\s]+"),
+     r"\1[已隱藏]"),
+    (re.compile(r"(?i)\b(OPENAI_API_KEY|GOOGLE_CLIENT_SECRET|VIDORA_[A-Z_]*(?:KEY|SECRET|TOKEN))\b"
+                r"(\s*[:=]\s*)([^\s,;]+)"), r"\1\2[已隱藏]"),
+    (re.compile(r"(?i)(https?://)[^/\s:@]+:[^/\s@]+@"), r"\1[已隱藏]@"),
+)
+
+
+def redact(text):
+    """Strip credentials, cookies and signed query parameters from a log line."""
+    value = str(text if text is not None else "")
+    for pattern, replacement in SECRET_PATTERNS:
+        value = pattern.sub(replacement, value)
+    return value
+
+
+def add_job_event(job_id, message, level="info", stage=""):
+    """Append one diagnostic line to a job log."""
+    text = redact(str(message or "").strip())
+    if not text:
+        return None
+    if len(text.encode("utf-8")) > MAX_JOB_EVENT_BYTES:
+        text = text.encode("utf-8")[:MAX_JOB_EVENT_BYTES].decode("utf-8", "ignore")
+    created_at = _now()
+    with connect() as db:
+        if db.execute("SELECT 1 FROM processing_jobs WHERE id = ?", (job_id,)).fetchone() is None:
+            return None
+        cursor = db.execute(
+            "INSERT INTO job_events(job_id, level, stage, message, created_at) VALUES (?, ?, ?, ?, ?)",
+            (job_id, str(level or "info")[:20], str(stage or "")[:120], text, created_at),
+        )
+        event_id = cursor.lastrowid
+    return {"id": event_id, "job_id": job_id, "level": level, "stage": stage,
+            "message": text, "created_at": created_at}
+
+
+def list_job_events(job_id, owner=None, limit=200):
+    clauses = []
+    args = [job_id]
+    if owner is not None:
+        clauses.append("j.owner = ?")
+        args.append(owner)
+    where = f" AND {' AND '.join(clauses)}" if clauses else ""
+    args.append(max(1, min(1000, int(limit))))
+    with connect() as db:
+        rows = db.execute(
+            "SELECT e.id, e.job_id, e.level, e.stage, e.message, e.created_at "
+            "FROM job_events e JOIN processing_jobs j ON j.id = e.job_id "
+            f"WHERE e.job_id = ?{where} ORDER BY e.id DESC LIMIT ?",
+            args,
+        ).fetchall()
+    return [dict(row) for row in reversed(rows)]
+
+
+def lease_expiry(seconds=None):
+    seconds = LEASE_SECONDS if seconds is None else float(seconds)
+    return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
+
+
+def claim_processing_job(job_id, lease_owner, lease_seconds=None):
+    """Take the execution lease on a queued job. Only one worker can win.
+
+    ``attempt`` counts how often this job row has been started, so a job that is
+    reclaimed after a crash reports attempt 2 and resumes from its checkpoint.
+    """
+    now = _now()
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        cursor = db.execute(
+            "UPDATE processing_jobs SET status = 'running', lease_owner = ?, lease_expires_at = ?, "
+            "attempt = attempt + 1, updated_at = ?, error = '' "
+            "WHERE id = ? AND status = 'queued'",
+            (lease_owner, lease_expiry(lease_seconds), now, job_id),
+        )
+        if cursor.rowcount == 0:
+            return None
+        row = db.execute("SELECT * FROM processing_jobs WHERE id = ?", (job_id,)).fetchone()
+    return _decode_job(row)
+
+
+def heartbeat_processing_job(job_id, lease_owner, lease_seconds=None):
+    """Extend the lease. Returns False once another worker owns the job."""
+    with connect() as db:
+        cursor = db.execute(
+            "UPDATE processing_jobs SET lease_expires_at = ?, updated_at = ? "
+            "WHERE id = ? AND status = 'running' AND lease_owner = ?",
+            (lease_expiry(lease_seconds), _now(), job_id, lease_owner),
+        )
+    return cursor.rowcount > 0
+
+
+def update_leased_job(job_id, lease_owner, values):
+    """Update a running job only while this worker still holds the lease."""
+    allowed = {"step", "progress", "checkpoint_json", "result_asset_id"}
+    updates = {key: values[key] for key in allowed if key in values}
+    if not updates:
+        return None
+    if "step" in updates:
+        updates["step"] = str(updates["step"])[:200]
+    if "progress" in updates:
+        updates["progress"] = min(100, max(0, int(updates["progress"])))
+    updates["updated_at"] = _now()
+    columns = ", ".join(f"{key} = ?" for key in updates)
+    with connect() as db:
+        cursor = db.execute(
+            f"UPDATE processing_jobs SET {columns} "
+            "WHERE id = ? AND status = 'running' AND lease_owner = ?",
+            (*updates.values(), job_id, lease_owner),
+        )
+        if cursor.rowcount == 0:
+            return None
+        row = db.execute("SELECT * FROM processing_jobs WHERE id = ?", (job_id,)).fetchone()
+    return _decode_job(row)
+
+
+def finish_processing_job(job_id, lease_owner, status, step="", error=""):
+    """Close a job held under a lease. A stale worker cannot overwrite a newer result."""
+    if status not in {"completed", "failed", "cancelled"}:
+        raise ValueError("工作狀態不正確。")
+    now = _now()
+    with connect() as db:
+        cursor = db.execute(
+            "UPDATE processing_jobs SET status = ?, step = ?, error = ?, lease_owner = '', "
+            "lease_expires_at = NULL, updated_at = ?, finished_at = ? "
+            "WHERE id = ? AND status = 'running' AND lease_owner = ?",
+            (status, str(step or "")[:200], str(error or "")[:2000], now, now, job_id, lease_owner),
+        )
+        if cursor.rowcount == 0:
+            return None
+        row = db.execute("SELECT * FROM processing_jobs WHERE id = ?", (job_id,)).fetchone()
+    return _decode_job(row)
+
+
+def release_processing_job(job_id, lease_owner, step=""):
+    """Hand a job back to the queue so a reclaiming worker can resume it."""
+    with connect() as db:
+        cursor = db.execute(
+            "UPDATE processing_jobs SET status = 'queued', lease_owner = '', lease_expires_at = NULL, "
+            "step = ?, updated_at = ? WHERE id = ? AND status = 'running' AND lease_owner = ?",
+            (str(step or "")[:200], _now(), job_id, lease_owner),
+        )
+    return cursor.rowcount > 0
+
+
+def reclaim_expired_jobs():
+    """Return abandoned jobs to the queue; the caller resubmits the returned ids."""
+    now = _now()
+    with connect() as db:
+        rows = db.execute(
+            "SELECT id FROM processing_jobs WHERE status = 'running' "
+            "AND (lease_owner = '' OR lease_expires_at IS NULL OR lease_expires_at < ?)",
+            (now,),
+        ).fetchall()
+    return requeue_jobs([row["id"] for row in rows])
+
+
+def running_job_leases():
+    """Execution leases that are currently held, as ``(job_id, lease_owner)``."""
+    with connect() as db:
+        rows = db.execute(
+            "SELECT id, lease_owner FROM processing_jobs WHERE status = 'running'"
+        ).fetchall()
+    return [(row["id"], row["lease_owner"] or "") for row in rows]
+
+
+def requeue_jobs(job_ids, reason="執行權已失效，工作重新排入佇列。"):
+    ids = [job_id for job_id in dict.fromkeys(job_ids) if job_id]
+    if not ids:
+        return []
+    now = _now()
+    with connect() as db:
+        placeholders = ", ".join("?" for _ in ids)
+        rows = db.execute(
+            f"SELECT id FROM processing_jobs WHERE status = 'running' AND id IN ({placeholders})",
+            ids,
+        ).fetchall()
+        live = [row["id"] for row in rows]
+        if not live:
+            return []
+        db.executemany(
+            "UPDATE processing_jobs SET status = 'queued', lease_owner = '', lease_expires_at = NULL, "
+            "step = '等待接續處理', updated_at = ? WHERE id = ?",
+            [(now, job_id) for job_id in live],
+        )
+        db.executemany(
+            "INSERT INTO job_events(job_id, level, stage, message, created_at) VALUES (?, 'warn', ?, ?, ?)",
+            [(job_id, "等待接續處理", reason, now) for job_id in live],
+        )
+    return live
+
+
+def queued_job_ids():
+    with connect() as db:
+        rows = db.execute(
+            "SELECT id FROM processing_jobs WHERE status = 'queued' ORDER BY created_at, rowid"
+        ).fetchall()
+    return [row["id"] for row in rows]
+
+
+def job_cancel_requested(job_id):
+    with connect() as db:
+        row = db.execute(
+            "SELECT cancel_requested FROM processing_jobs WHERE id = ?", (job_id,)
+        ).fetchone()
+    return bool(row and row["cancel_requested"])
+
+
+def request_job_cancel(job_id, owner=None):
+    """Ask a job to stop. Queued jobs stop at once; running jobs stop at the next checkpoint."""
+    scope, scope_args = _scoped("owner", owner)
+    now = _now()
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            f"SELECT * FROM processing_jobs WHERE id = ?{scope}", (job_id, *scope_args)
+        ).fetchone()
+        if row is None:
+            return None
+        if row["status"] == "queued":
+            db.execute(
+                "UPDATE processing_jobs SET status = 'cancelled', cancel_requested = 1, step = '已取消', "
+                "lease_owner = '', lease_expires_at = NULL, updated_at = ?, finished_at = ? WHERE id = ?",
+                (now, now, job_id),
+            )
+            message = "工作已取消。"
+        elif row["status"] == "running":
+            db.execute(
+                "UPDATE processing_jobs SET cancel_requested = 1, step = '正在取消', updated_at = ? WHERE id = ?",
+                (now, job_id),
+            )
+            message = "已收到取消要求，將在下一個檢查點停止。"
+        else:
+            return _decode_job(row)
+        db.execute(
+            "INSERT INTO job_events(job_id, level, stage, message, created_at) VALUES (?, 'info', ?, ?, ?)",
+            (job_id, "", message, now),
+        )
+        row = db.execute("SELECT * FROM processing_jobs WHERE id = ?", (job_id,)).fetchone()
+    return _decode_job(row)
+
+
+def retry_processing_job(job_id, owner=None):
+    """Queue a fresh attempt that reuses the original inputs of a finished job."""
+    scope, scope_args = _scoped("owner", owner)
+    with connect() as db:
+        row = db.execute(
+            f"SELECT * FROM processing_jobs WHERE id = ?{scope}", (job_id, *scope_args)
+        ).fetchone()
+        if row is None:
+            return None
+        if row["status"] not in {"failed", "cancelled"}:
+            raise ValueError("只有失敗或已取消的工作可以重試。")
+        active = db.execute(
+            "SELECT 1 FROM processing_jobs WHERE video_id = ? AND status IN ('queued', 'running')",
+            (row["video_id"],),
+        ).fetchone()
+        if active:
+            raise ValueError("這部影片已在處理中。")
+    job = create_processing_job(
+        row["video_id"],
+        row["language"],
+        auto_process=bool(row["auto_process"]),
+        owner=owner,
+        kind=row["kind"],
+        params=_loads(row["params_json"], {}),
+        glossary=_loads(row["glossary_json"], []),
+        input_revision=row["input_revision"],
+        attempt=0,
+        checkpoint=_loads(row["checkpoint_json"], {}),
+    )
+    if job:
+        add_job_event(job["id"], f"由工作 {job_id} 重試，沿用原輸入與已完成階段。", stage="等待處理")
+    return job
+
+
+def latest_media_asset_id(video_id):
+    """The newest asset of a video, so a job row can point at what it produced."""
+    with connect() as db:
+        row = db.execute(
+            "SELECT id FROM media_assets WHERE video_id = ? AND retired_at IS NULL "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (video_id,),
+        ).fetchone()
+    return row["id"] if row else None
+
+
+def save_job_checkpoint(job_id, lease_owner, checkpoint):
+    return update_leased_job(job_id, lease_owner, {
+        "checkpoint_json": json.dumps(checkpoint or {}, ensure_ascii=False),
+    })
 
 
 def save_reading_assets(video_id, assets, owner=None):

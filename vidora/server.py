@@ -1,3 +1,4 @@
+import hashlib
 import json
 import mimetypes
 import os
@@ -16,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from http.cookies import SimpleCookie
 
-from . import ai, auth, captions, rag, search, speech, store
+from . import ai, auth, captions, jobs, rag, search, speech, store
 from .downloader import DownloadSizeLimitError, _validate_public_url, download_video
 from .media import VideoMissingError, switch_media
 from .storage import build_storage, content_type_for
@@ -42,8 +43,6 @@ READING_TYPES = {
 }
 storage_lock = threading.Lock()
 storage_instance = None
-processing_lock = threading.Lock()
-processing_threads = {}
 
 
 def media_storage():
@@ -59,98 +58,224 @@ def _safe_filename(value):
     return filename or "video"
 
 
-def _job_update(job_id, step, progress, status="running", error=""):
-    store.update_processing_job(job_id, {
-        "status": status, "step": step, "progress": progress, "error": error,
-    })
+JOB_STEPS = {
+    "pipeline": ("download", "transcribe", "translate", "assets"),
+    "refetch": ("download",),
+    "transcribe": ("transcribe",),
+    "translate": ("translate",),
+    "summarize": ("assets",),
+}
+JOB_STEP_WINDOWS = {
+    "download": (0, 15),
+    "transcribe": (15, 50),
+    "translate": (50, 85),
+    "assets": (85, 100),
+}
+job_service_lock = threading.Lock()
+job_service_instance = None
 
 
-def _process_video_job(job_id, video_id, language, auto_process, source_url=""):
-    try:
-        video = store.get_video(video_id)
-        if video is None:
-            raise RuntimeError("影片已不存在。")
-        if source_url:
-            _job_update(job_id, "下載影片", 5)
-            max_upload = int(os.environ.get("VIDORA_MAX_UPLOAD_BYTES", str(2 * 1024**3)))
-            max_duration = int(os.environ.get("VIDORA_MAX_DURATION_SECONDS", "10800")) * 1000
-            store.DATA_DIR.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(prefix="vidora-job-download-", dir=store.DATA_DIR) as temp_dir:
-                title, duration_ms, media_path = download_video(source_url, temp_dir, max_upload)
-                if not duration_ms:
-                    duration_ms = VidoraHandler._probe_duration_ms(str(media_path))
-                if duration_ms is None:
-                    raise RuntimeError("網址匯入片長檢查需要安裝 ffprobe。")
-                if duration_ms > max_duration:
-                    raise RuntimeError("影片片長超過匯入上限（3 小時）。")
-                filename = f"{_safe_filename(title)}{media_path.suffix.lower()}"
-                try:
-                    switch_media(media_storage(), video_id, media_path, filename, content_type_for(filename), {
-                        "title": title, "duration_ms": duration_ms, "source_url": source_url,
-                    })
-                except VideoMissingError as error:
-                    raise RuntimeError(str(error))
-        if not auto_process:
-            _job_update(job_id, "影片已下載", 100, status="completed")
-            return
-        if not ai.has_api_key():
-            raise RuntimeError("未設定 OPENAI_API_KEY，無法轉錄、翻譯或生成摘要。")
-        video = store.get_video(video_id)
-        if not video or not video.get("media_key"):
-            raise RuntimeError("找不到可處理的影片檔案。")
-        store.DATA_DIR.mkdir(parents=True, exist_ok=True)
-        fd, media_path = tempfile.mkstemp(suffix=Path(video.get("filename") or "video.mp4").suffix, dir=store.DATA_DIR)
-        os.close(fd)
+def job_service():
+    global job_service_instance
+    with job_service_lock:
+        if job_service_instance is None:
+            service = jobs.JobService()
+            for kind in JOB_STEPS:
+                service.register(kind, _run_video_job)
+            job_service_instance = service
+        return job_service_instance
+
+
+def _download_limits():
+    max_bytes = int(os.environ.get("VIDORA_MAX_UPLOAD_BYTES", str(2 * 1024**3)))
+    max_duration_ms = int(os.environ.get("VIDORA_MAX_DURATION_SECONDS", "10800")) * 1000
+    return max_bytes, max_duration_ms
+
+
+def _require_ai(context, action):
+    if not ai.has_api_key():
+        raise RuntimeError(f"未設定 OPENAI_API_KEY，無法{action}。")
+
+
+def _job_step_download(context):
+    """Fetch a remote source and adopt it only after download, probe and save succeeded."""
+    video = store.get_video(context.video_id)
+    if video is None:
+        raise RuntimeError("影片已不存在。")
+    source_url = str(context.params.get("source_url") or "").strip()
+    if not source_url and context.kind == "refetch":
+        source_url = str(video.get("source_url") or "").strip()
+    if not source_url:
+        if context.kind == "refetch":
+            raise RuntimeError("這部影片沒有可重新下載的來源網址。")
+        return
+    if context.checkpoint.get("download") is True:
+        return
+    max_bytes, max_duration_ms = _download_limits()
+    context.report("下載影片", 3, "開始從網址下載影片。")
+    store.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="vidora-job-download-", dir=store.DATA_DIR) as temp_dir:
+        title, duration_ms, media_path = download_video(source_url, temp_dir, max_bytes)
+        context.check()
+        if not duration_ms:
+            duration_ms = VidoraHandler._probe_duration_ms(str(media_path))
+        if duration_ms is None:
+            raise RuntimeError("網址匯入片長檢查需要安裝 ffprobe。")
+        if duration_ms > max_duration_ms:
+            raise RuntimeError("影片片長超過匯入上限（3 小時）。")
+        filename = f"{_safe_filename(title)}{media_path.suffix.lower()}"
         try:
-            media_storage().download_to(video["media_key"], media_path)
-            _job_update(job_id, "轉錄語音", 15)
-            segments = speech.transcribe_video(media_path, video["duration_ms"], language)
-            if not segments:
-                raise RuntimeError("沒有偵測到可轉錄的語音。")
-            segments = store.replace_segments(video_id, segments)
+            switch_media(media_storage(), context.video_id, media_path, filename, content_type_for(filename), {
+                "title": title, "duration_ms": duration_ms, "source_url": source_url,
+            })
+        except VideoMissingError as error:
+            raise RuntimeError(str(error))
+        context.mark_result(store.latest_media_asset_id(context.video_id))
+    context.drop_checkpoint("transcribe", "translate", "translated_batches", "assets", "subtitle_revision")
+    context.save_checkpoint(download=True, source_url=source_url)
+    context.report("下載完成", 14, "影片已下載並切換為新的來源版本。")
 
-            _job_update(job_id, "翻譯字幕", 55)
-            updates = []
-            for offset in range(0, len(segments), 20):
-                batch = segments[offset:offset + 20]
-                context = " ".join(item["source_text"] for item in segments[max(0, offset - 4):offset])
-                translated = ai.translate_batch(batch, video["settings"].get("glossary", []), context)
-                updates.extend((item["id"], text) for item, text in zip(batch, translated))
-            store.update_translations(video_id, updates)
 
-            _job_update(job_id, "生成簡介與摘要", 82)
-            refreshed = store.get_video(video_id, with_segments=True)
-            assets = ai.generate_reading_assets(refreshed["segments"])
-            store.save_reading_assets(video_id, assets)
-        finally:
-            try:
-                os.unlink(media_path)
-            except OSError:
-                pass
-        _job_update(job_id, "處理完成", 100, status="completed")
-    except Exception as error:
-        message = str(error).strip() or "背景工作失敗。"
-        print(f"Vidora processing job {job_id} failed: {message}")
-        store.update_processing_job(job_id, {
-            "status": "failed", "step": "處理失敗", "error": message,
-        })
+def _job_step_transcribe(context):
+    if context.checkpoint.get("transcribe") is True:
+        return
+    _require_ai(context, "轉錄、翻譯或生成摘要")
+    video = store.get_video(context.video_id)
+    if not video or not video.get("media_key"):
+        raise RuntimeError("找不到可處理的影片檔案。")
+    context.report("轉錄語音", 20, "開始轉錄語音。")
+    store.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    handle, media_path = tempfile.mkstemp(
+        suffix=Path(video.get("filename") or "video.mp4").suffix, dir=store.DATA_DIR,
+    )
+    os.close(handle)
+    try:
+        media_storage().download_to(video["media_key"], media_path)
+        context.check()
+        segments = speech.transcribe_video(media_path, video["duration_ms"], context.language)
     finally:
-        with processing_lock:
-            processing_threads.pop(job_id, None)
+        try:
+            os.unlink(media_path)
+        except OSError:
+            pass
+    if not segments:
+        raise RuntimeError("沒有偵測到可轉錄的語音。")
+    saved = store.replace_segments(context.video_id, segments)
+    if saved is None:
+        raise RuntimeError("影片已不存在。")
+    refreshed = store.get_video(context.video_id)
+    context.drop_checkpoint("translate", "translated_batches", "assets")
+    context.save_checkpoint(
+        transcribe=True,
+        subtitle_revision=int((refreshed or {}).get("current_subtitle_revision") or 0),
+    )
+    context.report("轉錄完成", 48, f"已產生 {len(saved)} 段字幕。")
 
 
-def _start_processing_job(job, video, source_url=""):
-    job_id = job["id"]
-    with processing_lock:
-        if job_id in processing_threads:
-            return
-        worker = threading.Thread(
-            target=_process_video_job,
-            args=(job_id, video["id"], job["language"], job["auto_process"], source_url),
-            name=f"vidora-job-{job_id[:8]}", daemon=True,
+def _segments_digest(segments):
+    """Fingerprint the cues a translation batch was produced from."""
+    hasher = hashlib.sha256()
+    for segment in segments:
+        hasher.update(f"{segment['id']}\x1f{segment['source_text']}\x1e".encode("utf-8"))
+    return hasher.hexdigest()[:32]
+
+
+def _job_step_translate(context):
+    if context.checkpoint.get("translate") is True:
+        return
+    _require_ai(context, "翻譯字幕")
+    video = store.get_video(context.video_id)
+    if video is None:
+        raise RuntimeError("影片已不存在。")
+    revision = int(video.get("current_subtitle_revision") or 0)
+    segments = store.list_segments(context.video_id)
+    if not segments:
+        raise RuntimeError("沒有可翻譯的字幕。")
+    batch_size = 20
+    total = (len(segments) + batch_size - 1) // batch_size
+    digest = _segments_digest(segments)
+    resume_from = int(context.checkpoint.get("translated_batches") or 0)
+    if (context.checkpoint.get("segments_digest") != digest
+            or int(context.checkpoint.get("subtitle_revision") or -1) != revision):
+        if resume_from:
+            context.note("字幕已在其他流程改寫，翻譯從第一個批次重新開始。", level="warn")
+        context.drop_checkpoint("translate", "translated_batches", "assets")
+        resume_from = 0
+    context.save_checkpoint(segments_digest=digest, subtitle_revision=revision)
+    done = max(0, min(total, resume_from))
+    low, high = JOB_STEP_WINDOWS["translate"]
+    if done:
+        context.report("翻譯字幕", low + int((high - low) * done / total), f"接續第 {done + 1} 批翻譯。")
+    for index in range(done, total):
+        context.check()
+        offset = index * batch_size
+        batch = segments[offset:offset + batch_size]
+        previous = " ".join(item["source_text"] for item in segments[max(0, offset - 4):offset])
+        translated = ai.translate_batch(batch, context.glossary, previous)
+        if len(translated) != len(batch):
+            raise RuntimeError("翻譯結果不完整，已停止本階段以免寫入錯誤字幕。")
+        updates = [(item["id"], text) for item, text in zip(batch, translated)]
+        store.update_translations(context.video_id, updates)
+        written = store.get_video(context.video_id)
+        context.save_checkpoint(
+            translated_batches=index + 1,
+            subtitle_revision=int((written or {}).get("current_subtitle_revision") or revision),
         )
-        processing_threads[job_id] = worker
-        worker.start()
+        context.report(
+            "翻譯字幕", low + int((high - low) * (index + 1) / total),
+            f"已完成第 {index + 1}／{total} 批翻譯。",
+        )
+    context.save_checkpoint(translate=True)
+
+
+def _job_step_assets(context):
+    if context.checkpoint.get("assets") is True:
+        return
+    _require_ai(context, "生成簡介與摘要")
+    context.report("生成簡介與摘要", 88, "開始生成簡介與摘要。")
+    refreshed = store.get_video(context.video_id, with_segments=True)
+    if refreshed is None:
+        raise RuntimeError("影片已不存在。")
+    if not refreshed.get("segments"):
+        raise RuntimeError("沒有字幕資料，無法生成簡介與摘要。")
+    assets = ai.generate_reading_assets(refreshed["segments"])
+    context.check()
+    saved = store.save_reading_assets(context.video_id, assets)
+    if saved is None:
+        raise RuntimeError("影片已不存在。")
+    context.save_checkpoint(assets=True)
+    context.report("處理完成", 100, f"已生成 {len(saved)} 份閱讀素材。")
+
+
+JOB_STEP_FUNCTIONS = {
+    "download": _job_step_download,
+    "transcribe": _job_step_transcribe,
+    "translate": _job_step_translate,
+    "assets": _job_step_assets,
+}
+
+
+def _run_video_job(context):
+    """Run one job stage by stage, resuming from the saved checkpoint."""
+    steps = JOB_STEPS.get(context.kind)
+    if steps is None:
+        raise RuntimeError(f"不支援的工作類型：{context.kind}")
+    for name in steps:
+        context.check()
+        JOB_STEP_FUNCTIONS[name](context)
+        if name == "download" and context.kind == "pipeline" and not context.auto_process:
+            if context.checkpoint.get("download") is True:
+                context.report("影片已下載", 100, "影片已下載完成。")
+            else:
+                context.report("影片已儲存", 100, "影片已儲存，未啟用自動處理。")
+            return
+
+
+def _start_processing_job(job, video=None):
+    """Hand a freshly created job to the worker pool."""
+    if not job:
+        return None
+    return job_service().submit(job["id"])
 
 
 class VidoraHandler(BaseHTTPRequestHandler):
@@ -337,6 +462,13 @@ class VidoraHandler(BaseHTTPRequestHandler):
         if path == "/api/jobs":
             active_only = query.get("active", [""])[0] in {"1", "true"}
             return self._json(200, {"jobs": store.list_processing_jobs(active_only, owner=self._owner())})
+        match = re.fullmatch(r"/api/jobs/([^/]+)/logs", path)
+        if match:
+            return self._job_logs(match.group(1), query)
+        match = re.fullmatch(r"/api/jobs/([^/]+)", path)
+        if match:
+            job = store.get_processing_job(match.group(1), owner=self._owner())
+            return self._json(200, {"job": job}) if job else self._error(404, "找不到這個工作。")
         match = re.fullmatch(r"/api/videos/([^/]+)/job", path)
         if match:
             if not self._video(match.group(1)):
@@ -475,6 +607,12 @@ class VidoraHandler(BaseHTTPRequestHandler):
             match = re.fullmatch(r"/api/videos/([^/]+)/ask", path)
             if match:
                 return self._ask(match.group(1))
+            match = re.fullmatch(r"/api/videos/([^/]+)/jobs", path)
+            if match:
+                return self._create_video_job(match.group(1))
+            match = re.fullmatch(r"/api/jobs/([^/]+)/(retry|cancel)", path)
+            if match:
+                return self._job_action(match.group(1), match.group(2))
             return self._error(404, "找不到這個路徑。")
         except (ValueError, json.JSONDecodeError) as error:
             return self._error(400, error)
@@ -656,6 +794,80 @@ class VidoraHandler(BaseHTTPRequestHandler):
             raise ValueError("影片片長必須大於零。")
         return round(seconds * 1000)
 
+    def _create_video_job(self, video_id):
+        video = self._video(video_id)
+        if not video:
+            return self._error(404, "找不到這部影片。")
+        body = self._body()
+        kind = str(body.get("kind") or "pipeline").strip().lower()
+        if kind not in JOB_STEPS:
+            return self._error(400, "不支援的工作類型。")
+        owner = self._owner()
+        if kind != "refetch" and not video.get("media_key"):
+            return self._error(400, "請先上傳影片，再啟動背景處理。")
+        params = {}
+        if kind == "refetch":
+            url = str(body.get("url") or "").strip()
+            if url:
+                try:
+                    params["source_url"] = _validate_public_url(url)
+                except ValueError as error:
+                    return self._error(400, error)
+            elif not video.get("source_url"):
+                return self._error(400, "這部影片沒有可重新下載的來源網址。")
+        auto_process = bool(body.get("auto_process", kind == "pipeline"))
+        if kind in {"pipeline", "transcribe", "translate", "summarize"} and not ai.has_api_key():
+            return self._error(503, "尚未設定 OPENAI_API_KEY。")
+        language = str(body.get("language") or video.get("language_selection") or "")[:20]
+        try:
+            job = store.create_processing_job(
+                video_id, language, auto_process=auto_process, owner=owner, kind=kind, params=params,
+            )
+        except ValueError as error:
+            active = store.latest_processing_job(video_id, owner=owner)
+            if active and active["status"] in {"queued", "running"}:
+                return self._json(409, {"error": str(error), "job": active})
+            return self._error(409, error)
+        if not job:
+            return self._error(404, "找不到這部影片。")
+        _start_processing_job(job)
+        return self._json(202, {"job": job})
+
+    def _job_action(self, job_id, action):
+        owner = self._owner()
+        job = store.get_processing_job(job_id, owner=owner)
+        if not job:
+            return self._error(404, "找不到這個工作。")
+        if action == "cancel":
+            if job["status"] in {"completed", "failed"}:
+                return self._error(409, "工作已結束，無法取消。")
+            updated = store.request_job_cancel(job_id, owner=owner)
+            if not updated:
+                return self._error(404, "找不到這個工作。")
+            return self._json(200, {"job": updated})
+        try:
+            retried = store.retry_processing_job(job_id, owner=owner)
+        except ValueError as error:
+            return self._error(409, error)
+        if not retried:
+            return self._error(404, "找不到這個工作。")
+        _start_processing_job(retried)
+        return self._json(202, {"job": retried})
+
+    def _job_logs(self, job_id, query):
+        owner = self._owner()
+        job = store.get_processing_job(job_id, owner=owner)
+        if not job:
+            return self._error(404, "找不到這個工作。")
+        try:
+            limit = int(query.get("limit", ["200"])[0])
+        except (TypeError, ValueError):
+            limit = 200
+        return self._json(200, {
+            "job": job,
+            "events": store.list_job_events(job_id, owner=owner, limit=limit),
+        })
+
     def _import_video_url(self):
         body = self._body()
         url = str(body.get("url", "")).strip()
@@ -671,10 +883,13 @@ class VidoraHandler(BaseHTTPRequestHandler):
             video = store.create_video(fallback_title, body.get("folder_id"), safe_url, owner=owner)
             language = str(body.get("language", ""))[:20]
             auto_process = ai.has_api_key()
-            job = store.create_processing_job(video["id"], language, auto_process, owner=owner)
+            job = store.create_processing_job(
+                video["id"], language, auto_process, owner=owner,
+                kind="pipeline", params={"source_url": safe_url},
+            )
             if not job:
                 return self._error(404, "找不到這部影片。")
-            _start_processing_job(job, video, safe_url)
+            _start_processing_job(job, video)
             return self._json(202, {"video": video, "job": job})
         except ValueError as error:
             return self._error(400, error)
@@ -1053,7 +1268,10 @@ def main():
     host = os.environ.get("VIDORA_HOST", "127.0.0.1")
     port = int(os.environ.get("VIDORA_PORT", "8000"))
     server = ThreadingHTTPServer((host, port), VidoraHandler)
+    service = job_service()
+    service.start()
     print(f"Vidora is running at http://{host}:{port}")
+    print(f"Background jobs: concurrency {service.concurrency}, lease {service.lease_seconds:.0f}s.")
     if auth.enabled():
         print("Google OAuth is enabled with an email allowlist. Set OPENAI_API_KEY to enable AI features.")
     else:
@@ -1063,6 +1281,7 @@ def main():
     except KeyboardInterrupt:
         print("\nStopping Vidora.")
     finally:
+        service.stop()
         server.server_close()
 
 

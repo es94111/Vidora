@@ -985,6 +985,7 @@ function renderProcessingStatus(job) {
   notice.hidden = !job;
   notice.classList.toggle("failed", job?.status === "failed");
   notice.classList.toggle("completed", job?.status === "completed");
+  notice.classList.toggle("cancelled", job?.status === "cancelled");
   $("#processingStep").textContent = job ? `${job.step} · ${job.progress}%` : "";
   $("#processingProgress").value = Number(job?.progress || 0);
   $("#processingError").textContent = job?.error || "";
@@ -1014,7 +1015,8 @@ async function refreshProcessingStatus() {
     const previous = state.currentJob;
     state.currentJob = payload.job;
     renderProcessingStatus(state.currentJob);
-    const terminal = state.currentJob && ["completed", "failed"].includes(state.currentJob.status);
+    const terminal = state.currentJob
+      && ["completed", "failed", "cancelled"].includes(state.currentJob.status);
     const changedToTerminal = terminal && (
       previous?.id !== state.currentJob.id || ["queued", "running"].includes(previous?.status)
     );
