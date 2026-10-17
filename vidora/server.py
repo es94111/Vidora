@@ -18,7 +18,13 @@ from pathlib import Path
 from http.cookies import SimpleCookie
 
 from . import ai, auth, captions, jobs, rag, search, speech, store
-from .downloader import DownloadSizeLimitError, _validate_public_url, download_video
+from .downloader import (
+    DownloadBlockedError,
+    DownloadDurationLimitError,
+    DownloadSizeLimitError,
+    _validate_public_url,
+    download_video,
+)
 from .media import VideoMissingError, switch_media
 from .storage import build_storage, content_type_for
 
@@ -115,7 +121,7 @@ def _job_step_download(context):
     context.report("下載影片", 3, "開始從網址下載影片。")
     store.DATA_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="vidora-job-download-", dir=store.DATA_DIR) as temp_dir:
-        title, duration_ms, media_path = download_video(source_url, temp_dir, max_bytes)
+        title, duration_ms, media_path = download_video(source_url, temp_dir, max_bytes, max_duration_ms)
         context.check()
         if not duration_ms:
             duration_ms = VidoraHandler._probe_duration_ms(str(media_path))
@@ -891,8 +897,12 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 return self._error(404, "找不到這部影片。")
             _start_processing_job(job, video)
             return self._json(202, {"video": video, "job": job})
+        except DownloadBlockedError as error:
+            return self._error(400, error)
         except ValueError as error:
             return self._error(400, error)
+        except (DownloadSizeLimitError, DownloadDurationLimitError) as error:
+            return self._error(413, error)
         except ImportError as error:
             return self._error(503, error)
         except Exception as error:
@@ -968,7 +978,9 @@ class VidoraHandler(BaseHTTPRequestHandler):
         store.DATA_DIR.mkdir(parents=True, exist_ok=True)
         try:
             with tempfile.TemporaryDirectory(prefix="vidora-refetch-", dir=store.DATA_DIR) as temp_dir:
-                title, duration_ms, media_path = download_video(source_url, temp_dir, max_upload)
+                title, duration_ms, media_path = download_video(
+                    source_url, temp_dir, max_upload, max_duration,
+                )
                 if not duration_ms:
                     duration_ms = self._probe_duration_ms(str(media_path))
                 if duration_ms is None:
@@ -982,8 +994,10 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 return self._json(200, {"video": updated})
         except VideoMissingError:
             return self._error(404, "找不到這部影片。")
-        except DownloadSizeLimitError as error:
+        except (DownloadSizeLimitError, DownloadDurationLimitError) as error:
             return self._error(413, error)
+        except DownloadBlockedError as error:
+            return self._error(400, error)
         except ImportError as error:
             return self._error(503, error)
         except Exception as error:

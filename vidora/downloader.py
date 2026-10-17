@@ -1,14 +1,51 @@
+import http.client
 import ipaddress
 import socket
+import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 
 VIDEO_EXTENSIONS = {".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".mpg", ".mpeg"}
+REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+MAX_REDIRECTS = 5
+USER_AGENT = "Vidora/1.0 (+video import)"
+BLOCKED_MESSAGE = "無法匯入本機或內部網路網址。"
+SIZE_LIMIT_MESSAGE = "影片超過匯入上限。"
+DURATION_LIMIT_MESSAGE = "影片片長超過匯入上限。"
 
 
 class DownloadSizeLimitError(RuntimeError):
     pass
+
+
+class DownloadDurationLimitError(RuntimeError):
+    pass
+
+
+class DownloadBlockedError(ValueError):
+    """The request targeted a private, loopback or otherwise non-public address."""
+
+
+def _is_public_address(address):
+    """True only for globally routable addresses, so local hosts are never fetched."""
+    try:
+        parsed = ipaddress.ip_address(str(address).split("%", 1)[0])
+    except (TypeError, ValueError):
+        return False
+    if (parsed.is_private or parsed.is_loopback or parsed.is_link_local
+            or parsed.is_reserved or parsed.is_multicast or parsed.is_unspecified):
+        return False
+    return parsed.is_global
+
+
+def _resolve_host(hostname, port):
+    try:
+        infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except OSError as error:
+        raise ValueError("無法連線到這個影片網址。") from error
+    return {info[4][0] for info in infos}
 
 
 def _validate_public_url(url):
@@ -24,23 +61,129 @@ def _validate_public_url(url):
         raise ValueError("影片網址的連接埠不正確。")
     hostname = hostname.rstrip(".").lower()
     if hostname == "localhost" or hostname.endswith((".localhost", ".local", ".internal")):
-        raise ValueError("無法匯入本機或內部網路網址。")
-    try:
-        addresses = {item[4][0].split("%", 1)[0] for item in socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)}
-    except OSError as error:
-        raise ValueError("無法連線到這個影片網址。") from error
-    if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
-        raise ValueError("無法匯入本機或內部網路網址。")
+        raise ValueError(BLOCKED_MESSAGE)
+    addresses = _resolve_host(hostname, port)
+    if not addresses or any(not _is_public_address(address) for address in addresses):
+        raise ValueError(BLOCKED_MESSAGE)
     return urllib.parse.urlunsplit(parsed)
 
 
-def download_video(url, output_dir, max_bytes):
+class _GuardedConnection:
+    """Refuse to talk to a peer whose address is not publicly routable.
+
+    Checking the connected peer instead of the resolved name closes the gap
+    between validating a hostname and connecting to it.
+    """
+
+    def connect(self):
+        super().connect()
+        try:
+            peer = self.sock.getpeername()[0]
+        except OSError as error:
+            self.close()
+            raise DownloadBlockedError(BLOCKED_MESSAGE) from error
+        if not _is_public_address(peer):
+            self.close()
+            raise DownloadBlockedError(BLOCKED_MESSAGE)
+
+
+class _GuardedHTTPConnection(_GuardedConnection, http.client.HTTPConnection):
+    pass
+
+
+class _GuardedHTTPSConnection(_GuardedConnection, http.client.HTTPSConnection):
+    pass
+
+
+class _GuardedHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, request):
+        return self.do_open(_GuardedHTTPConnection, request)
+
+
+class _GuardedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, request):
+        return self.do_open(_GuardedHTTPSConnection, request, context=self._context)
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Hand redirects back to the caller so every hop can be validated."""
+
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        return None
+
+
+def build_opener():
+    return urllib.request.build_opener(
+        _NoRedirectHandler(), _GuardedHTTPHandler(), _GuardedHTTPSHandler(),
+    )
+
+
+def _location_target(current_url, headers):
+    location = headers.get("Location") if headers else None
+    if not location:
+        raise ValueError("影片網址的重新導向缺少目標。")
+    return _validate_public_url(urllib.parse.urljoin(current_url, location))
+
+
+def _follow_public_url(url, max_redirects=MAX_REDIRECTS, opener=None):
+    """Validate the start URL and every redirect hop, then return the final target.
+
+    Redirects are resolved here instead of inside the downloader, so a chain that
+    ends at a private, internal or rebinding address is rejected before any media
+    request is made. The caller hands the validated target to the downloader.
+    """
+    target = _validate_public_url(url)
+    opener = opener or build_opener()
+    for _ in range(max_redirects + 1):
+        request = urllib.request.Request(target, method="GET", headers={
+            "Range": "bytes=0-0",
+            "User-Agent": USER_AGENT,
+            "Accept": "*/*",
+        })
+        try:
+            with opener.open(request, timeout=20):
+                return target
+        except urllib.error.HTTPError as error:
+            try:
+                if error.code not in REDIRECT_STATUSES:
+                    raise ValueError(f"無法連線到這個影片網址（HTTP {error.code}）。") from error
+                target = _location_target(target, error.headers)
+            finally:
+                error.close()
+            continue
+        except urllib.error.URLError as error:
+            if isinstance(error.reason, DownloadBlockedError):
+                raise error.reason from None
+            raise ValueError(f"無法連線到這個影片網址：{error.reason}") from error
+    raise ValueError("影片網址重新導向次數過多。")
+
+
+def _limit_filter(max_bytes, max_duration_ms):
+    """Skip a video before downloading when its size or duration is already known."""
+    def check(info, *, incomplete=False):
+        try:
+            duration = float(info.get("duration") or 0)
+        except (TypeError, ValueError):
+            duration = 0
+        if max_duration_ms and duration * 1000 > max_duration_ms:
+            return DURATION_LIMIT_MESSAGE
+        try:
+            size = float(info.get("filesize") or info.get("filesize_approx") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        if max_bytes and size > max_bytes:
+            return SIZE_LIMIT_MESSAGE
+        return None
+    return check
+
+
+def download_video(url, output_dir, max_bytes, max_duration_ms=None):
     try:
         import yt_dlp
     except ImportError as error:
         raise ImportError("網址匯入需要 yt-dlp；請重新安裝 requirements.txt。") from error
 
-    safe_url = _validate_public_url(url)
+    safe_url = _follow_public_url(url)
     output_dir = Path(output_dir)
     exceeded_limit = False
 
@@ -51,7 +194,7 @@ def download_video(url, output_dir, max_bytes):
         received = progress.get("total_bytes") or progress.get("total_bytes_estimate") or progress.get("downloaded_bytes") or 0
         if received > max_bytes:
             exceeded_limit = True
-            raise DownloadSizeLimitError("影片超過匯入上限。")
+            raise DownloadSizeLimitError(SIZE_LIMIT_MESSAGE)
 
     options = {
         "outtmpl": str(output_dir / "%(id)s.%(ext)s"),
@@ -65,6 +208,7 @@ def download_video(url, output_dir, max_bytes):
         "fragment_retries": 2,
         "max_filesize": max_bytes,
         "progress_hooks": [check_size],
+        "match_filter": _limit_filter(max_bytes, max_duration_ms),
     }
     try:
         with yt_dlp.YoutubeDL(options) as downloader:
@@ -72,9 +216,14 @@ def download_video(url, output_dir, max_bytes):
             if not info:
                 raise ValueError("找不到可下載的影片。")
     except Exception as error:
-        message = str(error).lower()
-        if exceeded_limit or isinstance(error, DownloadSizeLimitError) or "max-filesize" in message or "maximum file size" in message:
-            raise DownloadSizeLimitError("影片超過匯入上限。") from error
+        message = str(error)
+        lowered = message.lower()
+        if exceeded_limit or isinstance(error, DownloadSizeLimitError) or "max-filesize" in lowered or "maximum file size" in lowered:
+            raise DownloadSizeLimitError(SIZE_LIMIT_MESSAGE) from error
+        if isinstance(error, DownloadDurationLimitError) or DURATION_LIMIT_MESSAGE in message:
+            raise DownloadDurationLimitError(DURATION_LIMIT_MESSAGE) from error
+        if isinstance(error, ValueError):
+            raise
         raise
 
     candidates = [
@@ -85,11 +234,13 @@ def download_video(url, output_dir, max_bytes):
         raise ValueError("網址沒有提供可播放的影片檔案。")
     media_path = max(candidates, key=lambda path: path.stat().st_size)
     if media_path.stat().st_size > max_bytes:
-        raise DownloadSizeLimitError("影片超過匯入上限。")
+        raise DownloadSizeLimitError(SIZE_LIMIT_MESSAGE)
 
     title = " ".join(str(info.get("title") or "網路影片").split())[:160]
     try:
         duration_ms = max(0, round(float(info.get("duration") or 0) * 1000))
     except (TypeError, ValueError, OverflowError):
         duration_ms = 0
+    if max_duration_ms and duration_ms > max_duration_ms:
+        raise DownloadDurationLimitError(DURATION_LIMIT_MESSAGE)
     return title, duration_ms, media_path
