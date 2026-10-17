@@ -592,3 +592,8 @@ button.tag-chip.active,.tag-chip.active{border-color:#7ba484;background:#e2efe4;
   .batch-preview-time{color:#9fb0b1}
   .batch-preview-text{color:#e3ecec}
 }
+.reading-status{margin:0 0 8px;padding:7px 9px;border:1px solid #e7dfc8;border-radius:7px;background:#fdfaf0;color:#6b5f27;font-size:11px;line-height:1.6}
+.reading-status[hidden]{display:none}
+@media(prefers-color-scheme:dark){
+  .reading-status{border-color:#4f4a34;background:#1d1c14;color:#f0ecc9}
+}

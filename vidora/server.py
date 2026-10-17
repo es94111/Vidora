@@ -47,6 +47,7 @@ READING_TYPES = {
     "transcript_bilingual": "雙語逐字稿",
     "transcript_original": "原文逐字稿",
 }
+BUNDLE_KINDS = {"all", "text", "captions"}
 EMBED_FORMATS = {"srt", "vtt", "ass"}
 EMBED_LANGUAGES = {"bilingual", "original", "translated"}
 EMBED_LANGUAGE_LABELS = {"bilingual": "雙語", "original": "原文", "translated": "中文"}
@@ -277,7 +278,11 @@ def _job_step_assets(context):
 
     assets = ai.generate_reading_assets(refreshed["segments"], on_progress=note_chunk)
     context.check()
-    saved = store.save_reading_assets(context.video_id, assets)
+    saved = store.save_reading_assets(
+        context.video_id, assets,
+        source_revision=refreshed.get("current_subtitle_revision") or 0,
+        model=os.environ.get("VIDORA_CHAT_MODEL", "gpt-4o-mini"),
+    )
     if saved is None:
         raise RuntimeError("影片已不存在。")
     context.save_checkpoint(assets=True)
@@ -542,10 +547,17 @@ class VidoraHandler(BaseHTTPRequestHandler):
             video = self._video(match.group(1), with_segments=True)
             if not video:
                 return self._error(404, "找不到這部影片。")
-            return self._json(200, {"documents": self._reading_documents(video)})
+            status = store.reading_status(video["id"]) or {}
+            return self._json(200, {
+                "documents": self._reading_documents(video),
+                "revision": status.get("revision", 0),
+                "needs_update": bool(status.get("needs_update")),
+                "stale_kinds": status.get("stale_kinds", []),
+            })
         match = re.fullmatch(r"/api/videos/([^/]+)/bundle", path)
         if match:
-            return self._download_bundle(match.group(1))
+            kind = (query.get("kind", ["all"])[0] or "all").lower()
+            return self._download_bundle(match.group(1), kind)
         match = re.fullmatch(r"/api/videos/([^/]+)/download", path)
         if match:
             return self._serve_media(match.group(1), download=True)
@@ -636,7 +648,11 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 if not video:
                     return self._error(404, "找不到這部影片。")
                 assets = ai.generate_reading_assets(video["segments"])
-                saved = store.save_reading_assets(video["id"], assets, owner=self._owner())
+                saved = store.save_reading_assets(
+                    video["id"], assets, owner=self._owner(),
+                    source_revision=video.get("current_subtitle_revision") or 0,
+                    model=os.environ.get("VIDORA_CHAT_MODEL", "gpt-4o-mini"),
+                )
                 if saved is None:
                     return self._error(404, "找不到這部影片。")
                 return self._json(200, {"documents": self._reading_documents(video), "generated_at": max(item["updated_at"] for item in saved.values())})
@@ -1148,32 +1164,59 @@ class VidoraHandler(BaseHTTPRequestHandler):
                     "body": asset["body"] if asset else "",
                     "available": bool(asset and asset["body"].strip()),
                     "generated_at": asset["updated_at"] if asset else None,
+                    "source_revision": asset["source_revision"] if asset else None,
+                    "model": asset["model"] if asset else "",
+                    "needs_update": bool(asset["needs_update"]) if asset else False,
                 })
         return documents
 
-    def _download_bundle(self, video_id):
+    def _download_bundle(self, video_id, kind="all"):
         video = self._video(video_id, with_segments=True)
         if not video:
             return self._error(404, "找不到這部影片。")
+        if kind not in BUNDLE_KINDS:
+            return self._error(400, "下載內容只支援 all、text 或 captions。")
         filename = _safe_filename(video["title"])
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            for name, language in (("original", "original"), ("zh", "translated"), ("bilingual", "bilingual")):
+            if kind in {"all", "captions"}:
+                for name, language in (("original", "original"), ("zh", "translated"), ("bilingual", "bilingual")):
+                    archive.writestr(
+                        f"captions/transcript-{name}.vtt",
+                        captions.export_captions(
+                            video["segments"], "vtt", language, style=video.get("settings"),
+                        ),
+                    )
                 archive.writestr(
-                    f"transcript-{name}.vtt",
-                    captions.export_captions(
-                        video["segments"], "vtt", language, style=video.get("settings"),
-                    ),
+                    "captions/transcript.srt",
+                    captions.export_captions(video["segments"], "srt", "bilingual", style=video.get("settings")),
                 )
-            archive.writestr("transcript.json", json.dumps(video["segments"], ensure_ascii=False, indent=2))
-            for document in self._reading_documents(video):
-                if document["available"]:
-                    suffix = ".md" if "summary" in document["kind"] else ".txt"
-                    archive.writestr(f"reading/{document['kind']}{suffix}", document["body"])
+                archive.writestr(
+                    "captions/transcript.ass",
+                    captions.export_captions(video["segments"], "ass", "bilingual", style=video.get("settings")),
+                )
+                archive.writestr("captions/transcript.json", json.dumps(video["segments"], ensure_ascii=False, indent=2))
+            if kind in {"all", "text"}:
+                status = store.reading_status(video["id"]) or {}
+                archive.writestr(
+                    "reading/README.txt",
+                    "\n".join([
+                        f"影片：{video['title']}",
+                        f"字幕修訂：r{status.get('revision', 0)}",
+                        "需更新的產物：" + ("、".join(status.get("stale_kinds") or []) or "無"),
+                        "",
+                        "本壓縮檔由 Vidora 產生，內容忠於字幕，未經人工潤飾。",
+                    ]),
+                )
+                for document in self._reading_documents(video):
+                    if document["available"]:
+                        suffix = ".md" if "summary" in document["kind"] else ".txt"
+                        archive.writestr(f"reading/{document['kind']}{suffix}", document["body"])
         body = buffer.getvalue()
+        suffix_name = {"all": "-reading.zip", "text": "-reading-text.zip", "captions": "-captions.zip"}[kind]
         self.send_response(200)
         self.send_header("Content-Type", "application/zip")
-        self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{urllib.parse.quote(filename + '-reading.zip')}")
+        self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{urllib.parse.quote(filename + suffix_name)}")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

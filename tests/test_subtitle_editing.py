@@ -195,10 +195,13 @@ class SubtitleStoreTests(StoreTestCase):
         self.assertEqual(len(store.list_segments(self.video["id"])), 3)
         self.assertEqual(store.subtitle_revision(self.video["id"], owner=OWNER), 1)
 
-    def test_reading_assets_are_cleared_because_translations_moved(self):
+    def test_reading_assets_are_kept_but_flagged_for_refresh(self):
         store.save_reading_assets(self.video["id"], {"intro_zh": "簡介"}, owner=OWNER)
         store.update_subtitles(self.video["id"], [{"type": "delete", "id": 1}], owner=OWNER)
-        self.assertEqual(store.get_reading_assets(self.video["id"], owner=OWNER), {})
+        assets = store.get_reading_assets(self.video["id"], owner=OWNER)
+        self.assertEqual(assets["intro_zh"]["body"], "簡介")
+        self.assertTrue(assets["intro_zh"]["needs_update"])
+        self.assertTrue(store.reading_status(self.video["id"])["needs_update"])
 
     def test_an_empty_change_list_does_not_create_a_revision(self):
         result = store.update_subtitles(

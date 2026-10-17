@@ -6,6 +6,7 @@ const state = {
   currentJob: null, jobPolling: false, refreshedJobIds: new Set(),
   jobs: [], jobCenterTimer: null, jobBadgeTimer: null, folderDialogId: null,
   lexicon: { entries: [], revision: 0, limit: 0, max_source_length: 0},
+  readingStatus: { revision: 0, needs_update: false, stale_kinds: []},
   languages: [], languageMaxCandidates: 4, subtitleRevisions: [],
   chatHistory: [], chatToken: 0,
   readingDocuments: [], activeReadingKind: "", editingSegmentId: null, uploadTargetId: null,
@@ -533,7 +534,9 @@ async function openVideo(videoId) {
   $("#favoriteButton").title = state.video.favorite ? "移除我的最愛" : "加入我的最愛";
   $("#downloadVideoLink").href = `/api/videos/${state.video.id}/download`;
   $("#downloadVideoLink").hidden = !state.video.has_media;
-  $("#downloadBundleLink").href = `/api/videos/${state.video.id}/bundle`;
+  $("#downloadBundleLink").href = `/api/videos/${state.video.id}/bundle?kind=all`;
+  $("#downloadTextBundleLink").href = `/api/videos/${state.video.id}/bundle?kind=text`;
+  $("#downloadCaptionsBundleLink").href = `/api/videos/${state.video.id}/bundle?kind=captions`;
   $("#openSourceLink").hidden = !state.video.source_url;
   $("#openSourceLink").href = state.video.source_url || "#";
   $("#refetchVideoButton").disabled = !state.video.source_url;
@@ -1122,8 +1125,28 @@ async function openReading() {
   try {
     const result = await request(`/api/videos/${state.video.id}/reading`);
     state.readingDocuments = result.documents || [];
+    state.readingStatus = {
+      revision: result.revision ?? 0,
+      needs_update: Boolean(result.needs_update),
+      stale_kinds: result.stale_kinds || [],
+    };
     renderReading();
   } catch (error) { $("#readingContent").textContent = error.message; }
+}
+
+function renderReadingStatus() {
+  const note = $("#readingStatus");
+  if (!note) return;
+  const status = state.readingStatus || {};
+  if (!status.needs_update) {
+    note.hidden = true;
+    note.textContent = "";
+    return;
+  }
+  const names = (status.stale_kinds || [])
+    .map((kind) => state.readingDocuments.find((item) => item.kind === kind)?.title || kind);
+  note.hidden = false;
+  note.textContent = `目前字幕修訂 r${status.revision}，以下內容是在較舊字幕上產生的，建議重新生成：${names.join("、")}`;
 }
 
 function renderReading() {
@@ -1151,6 +1174,7 @@ function renderReading() {
   $("#copyReadingButton").disabled = !active?.available;
   $("#readingGenerateButton").disabled = !activeSegments().length || !state.config.ai_available;
   $("#readingGenerateButton").title = state.config.ai_available ? "依字幕生成六種簡介與摘要" : "請先設定 OPENAI_API_KEY";
+  renderReadingStatus();
 }
 
 async function generateReading() {
@@ -1162,6 +1186,10 @@ async function generateReading() {
     const result = await request(`/api/videos/${state.video.id}/reading`, { method: "POST" });
     state.readingDocuments = result.documents || [];
     state.activeReadingKind = "summary_full_zh";
+    const status = await request(`/api/videos/${state.video.id}/reading`).catch(() => null);
+    state.readingStatus = status
+      ? { revision: status.revision ?? 0, needs_update: Boolean(status.needs_update), stale_kinds: status.stale_kinds || [] }
+      : { revision: 0, needs_update: false, stale_kinds: [] };
     renderReading();
     notify("簡介與摘要已更新");
   } catch (error) { notify(error.message); }

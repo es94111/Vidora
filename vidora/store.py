@@ -683,6 +683,8 @@ def update_subtitles(video_id, operations, base_revision=None, owner=None, previ
         if preview or conflict or not changes:
             return result
         _archive_subtitles(db, video_id, "manual_batch")
+        # Reading products are snapshotted and then flagged as stale by the
+        # revision bump, so the viewer keeps them until they ask for a refresh.
         _archive_reading_assets(db, video_id)
         db.execute("DELETE FROM transcript_segments WHERE video_id = ?", (video_id,))
         # Cue ids are kept so a client (or another tab) can still address them.
@@ -695,10 +697,25 @@ def update_subtitles(video_id, operations, base_revision=None, owner=None, previ
                 for index, cue in enumerate(cues)
             ],
         )
-        db.execute("DELETE FROM reading_assets WHERE video_id = ?", (video_id,))
         _bump_subtitle_revision(db, video_id)
         result["revision"] = current + 1
         return result
+
+
+def reading_status(video_id):
+    """Which reading assets no longer match the live subtitle revision."""
+    with connect() as db:
+        context = _video_context(db, video_id)
+        if context is None:
+            return None
+        revision = int(context["current_subtitle_revision"] or 0)
+        rows = db.execute(
+            "SELECT kind, source_revision FROM reading_assets WHERE video_id = ?", (video_id,),
+        ).fetchall()
+    stale = sorted(
+        row["kind"] for row in rows if int(row["source_revision"] or 0) != revision
+    )
+    return {"revision": revision, "needs_update": bool(stale), "stale_kinds": stale}
 
 
 def subtitle_revision(video_id, owner=None):
@@ -769,14 +786,29 @@ def update_segment(video_id, segment_id, values, owner=None):
 
 
 def get_reading_assets(video_id, owner=None):
+    """Reading assets plus whether each one still matches the live subtitles."""
     with connect() as db:
         if not _owns(db, video_id, owner):
             return {}
+        context = _video_context(db, video_id)
+        if context is None:
+            return {}
+        revision = context["current_subtitle_revision"]
         rows = db.execute(
-            "SELECT kind, body, updated_at FROM reading_assets WHERE video_id = ?",
+            "SELECT kind, body, updated_at, source_revision, model "
+            "FROM reading_assets WHERE video_id = ?",
             (video_id,),
         ).fetchall()
-    return {row["kind"]: {"body": row["body"], "updated_at": row["updated_at"]} for row in rows}
+    return {
+        row["kind"]: {
+            "body": row["body"],
+            "updated_at": row["updated_at"],
+            "source_revision": int(row["source_revision"] or 0),
+            "model": row["model"] or "",
+            "needs_update": int(row["source_revision"] or 0) != int(revision or 0),
+        }
+        for row in rows
+    }
 
 
 def clean_tags(value):
@@ -1353,11 +1385,15 @@ def save_job_checkpoint(job_id, lease_owner, checkpoint):
     })
 
 
-def save_reading_assets(video_id, assets, owner=None):
+def save_reading_assets(video_id, assets, owner=None, source_revision=None, model=""):
     updated = _now()
     with connect() as db:
-        if _owned_context(db, video_id, owner) is None:
+        context = _owned_context(db, video_id, owner)
+        if context is None:
             return None
+        if source_revision is None:
+            source_revision = context["current_subtitle_revision"]
+        source_revision = max(0, int(source_revision or 0))
         existing = {
             row["kind"]: row["body"]
             for row in db.execute(
@@ -1370,9 +1406,15 @@ def save_reading_assets(video_id, assets, owner=None):
         ]
         _archive_reading_assets(db, video_id, changed)
         db.executemany(
-            "INSERT INTO reading_assets(video_id, kind, body, updated_at) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(video_id, kind) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at",
-            [(video_id, kind, str(body), updated) for kind, body in assets.items()],
+            "INSERT INTO reading_assets(video_id, kind, body, updated_at, source_revision, model) "
+            "VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(video_id, kind) DO UPDATE SET body = excluded.body, "
+            "updated_at = excluded.updated_at, source_revision = excluded.source_revision, "
+            "model = excluded.model",
+            [
+                (video_id, kind, str(body), updated, source_revision, str(model or "")[:120])
+                for kind, body in assets.items()
+            ],
         )
     return get_reading_assets(video_id)
 

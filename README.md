@@ -16,7 +16,8 @@ Vidora is a private, transcript-first video learning workspace. The v1 release i
 - Translate captions to Taiwan Traditional Chinese in context batches, using a per-video glossary to keep technical terms consistent.
 - Play original, translated, or bilingual captions; customize size, color, background, opacity, and position; export ASS, VTT, SRT, or JSON; and create a video copy with captions embedded. The embedded copy follows the current caption mode: SRT for MP4, M4V and MOV, and SRT, WebVTT or ASS for MKV, with the chosen language and format written into the subtitle track metadata. Exported and burned-in ASS captions reuse the size, colours, position and background box chosen in the caption settings instead of one fixed style.
 - Retrieve transcript passages for questions and show timestamped sources. A question belongs to the video it was asked on: if the viewer switches videos or clears the conversation while an answer is still being generated, the late answer is dropped instead of appearing in the other video or being sent as context with the next question. When AI is configured, Ask AI can also include the current video frame and optional Google Custom Search results.
-- Generate two introductions and four summaries (original and Traditional Chinese), and read or copy any of nine summary/transcript views. Long recordings are summarised part by part and then merged, so every minute of the transcript contributes: nothing is cut off, and the job reports which part is being summarised.
+- Generate two introductions and four summaries (original and Traditional Chinese), and read or copy any of nine summary/transcript views. Each generated product records the subtitle revision it came from, so an edit marks the affected products as needing a refresh instead of silently deleting them.
+- Download the reading material as a text ZIP, the captions as a captions ZIP (WebVTT, SRT, ASS and JSON), or both together; every bundle starts with a README that names the subtitle revision and any product that needs a refresh. Long recordings are summarised part by part and then merged, so every minute of the transcript contributes: nothing is cut off, and the job reports which part is being summarised.
 - Use playback and navigation keyboard shortcuts; save videos, transcripts, folders, settings, summaries, favorites, and playback progress in SQLite.
 - Rename videos and folders, give a video its own tags, filter the library by tag, and search a video by its own title or file name.
 - Choose the spoken language per video: automatic detection, one fixed language, or up to four candidates. Thirty-two languages are listed with their region variants, and a region variant sends the shared provider code. Candidate mode still lets the provider detect the language and then reports the detected language next to the selection, flagging a result that falls outside the candidates instead of pretending the restriction was honoured.
@@ -64,6 +65,7 @@ python3 -m unittest discover -s tests -t .
 | `tests/test_summaries.py` | Transcript lines, part splitting and chunked summary generation |
 | `tests/test_captions.py` | ASS styling from the caption settings, VTT/SRT output |
 | `tests/test_subtitle_editing.py` | Batch operations, revisions, conflicts and the editing API |
+| `tests/test_reading_exports.py` | Reading product provenance and the split downloads |
 
 ## Run with Docker
 

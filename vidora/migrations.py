@@ -350,12 +350,26 @@ def _language_selection(db, owner):
         )
 
 
+def _reading_provenance(db, owner):
+    """閱讀素材的來源修訂與模型，用來提示產物是否需要更新（READ-04）。"""
+    _add_columns(db, "reading_assets", {
+        "source_revision": "INTEGER NOT NULL DEFAULT 0",
+        "model": "TEXT NOT NULL DEFAULT ''",
+    })
+    # Assets written before this version have no recorded origin; leave them at 0
+    # so they show up as needing a refresh instead of pretending to be current.
+    db.execute(
+        "UPDATE reading_assets SET source_revision = 0 WHERE source_revision = 0"
+    )
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
     (3, "library_metadata", _library_metadata),
     (4, "account_lexicon", _account_lexicon),
     (5, "language_selection", _language_selection),
+    (6, "reading_provenance", _reading_provenance),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

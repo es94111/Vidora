@@ -101,6 +101,14 @@ class ApiTestCase(StoreTestCase):
         self.httpd.server_close()
         self.thread.join(timeout=5)
 
+    def get_bytes(self, path):
+        request = urllib.request.Request(self.base_url + path, method="GET")
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.status, response.headers.get("Content-Type", ""), response.read()
+        except urllib.error.HTTPError as error:
+            return error.code, error.headers.get("Content-Type", ""), error.read()
+
     def get_text(self, path):
         request = urllib.request.Request(self.base_url + path, method="GET")
         try:

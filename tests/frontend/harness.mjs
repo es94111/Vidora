@@ -161,6 +161,17 @@ function jsonPayloadFor(url) {
       },
     };
   }
+  if (path.endsWith("/reading")) {
+    return {
+      revision: 3, needs_update: true, stale_kinds: ["intro_zh"],
+      documents: [
+        { kind: "intro_zh", title: "中文簡介", body: "舊的簡介", available: true,
+          generated_at: new Date().toISOString(), source_revision: 1, model: "m", needs_update: true },
+        { kind: "summary_full_zh", title: "中文完整總結", body: "總結", available: true,
+          generated_at: new Date().toISOString(), source_revision: 3, model: "m", needs_update: false },
+      ],
+    };
+  }
   if (path.endsWith("/subtitles")) {
     return {
       applied: true, revision: 2, previous_revision: 1,
@@ -432,6 +443,14 @@ assert.equal(
   evaluate("$('#chatMessages').children.length"), renderedBefore,
   "an answer for the previous video must not be rendered in the new one",
 );
+
+// --- reading freshness ------------------------------------------------------
+requests.length = 0;
+await context.openReading();
+assert.equal(byId("readingDialog").open, true, "the reading dialog must open");
+assert.equal(byId("readingStatus").hidden, false, "stale products must be announced");
+assert.ok(byId("readingStatus").textContent.includes("r3"), "the current revision must be named");
+assert.ok(byId("readingStatus").textContent.includes("中文簡介"), "the stale product must be named");
 
 // --- batch subtitle editing and revisions ----------------------------------
 const subtitleVideo = { ...VIDEOS[0], current_subtitle_revision: 1, segments: first.segments };
