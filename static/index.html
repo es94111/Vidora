@@ -106,7 +106,14 @@
             <div class="actions-menu-wrap">
               <button class="icon-button" id="moreActionsButton" type="button" aria-label="更多動作" aria-expanded="false" title="更多動作">•••</button>
               <div class="video-actions-menu" id="videoActionsMenu" hidden>
-                <label class="processing-language-action" for="processingLanguageSelect">語音轉錄語言<select id="processingLanguageSelect" aria-label="重新處理時使用的語音語言"><option value="">自動偵測</option><option value="en">英文</option><option value="zh">中文</option><option value="ja">日文</option><option value="ko">韓文</option><option value="fr">法文</option><option value="de">德文</option><option value="es">西班牙文</option><option value="pt">葡萄牙文</option><option value="it">義大利文</option><option value="ru">俄文</option><option value="vi">越南文</option><option value="th">泰文</option></select></label>
+                <label class="processing-language-action" for="processingLanguageMode">語音語言模式<select id="processingLanguageMode" aria-label="語音語言模式"><option value="auto">自動偵測</option><option value="fixed">指定單一語言</option><option value="candidates">候選語言</option></select></label>
+                <label class="processing-language-action" for="processingLanguageSelect">語言<select id="processingLanguageSelect" aria-label="語音語言"></select></label>
+                <div class="processing-language-action" id="languageCandidateRow" hidden>
+                  <span>候選語言</span>
+                  <span class="tag-chips" id="languageCandidateList"></span>
+                  <button type="button" class="text-button" id="addLanguageCandidateButton">加入此語言</button>
+                </div>
+                <p class="processing-language-note" id="languageDetectionNote" hidden></p>
                 <button type="button" id="renameVideoButton">重新命名影片</button>
                 <label class="move-video-action">移至資料夾<select id="moveVideoFolderSelect" aria-label="將影片移至資料夾"></select></label>
                 <button type="button" id="captionSettingsButton">調整字幕樣式</button>
@@ -254,7 +261,7 @@
       <button id="fileUploadTab" type="button" role="tab" aria-selected="false" aria-controls="fileUploadPanel">上傳檔案</button>
     </div>
     <label class="language-select-label add-video-language" for="transcriptionLanguageSelect">影片語言
-      <select id="transcriptionLanguageSelect" aria-label="語音轉錄語言"><option value="">自動偵測</option><option value="en">英文</option><option value="zh">中文</option><option value="ja">日文</option><option value="ko">韓文</option><option value="fr">法文</option><option value="de">德文</option><option value="es">西班牙文</option><option value="pt">葡萄牙文</option><option value="it">義大利文</option><option value="ru">俄文</option><option value="vi">越南文</option><option value="th">泰文</option></select>
+      <select id="transcriptionLanguageSelect" aria-label="語音轉錄語言"></select>
     </label>
     <section class="add-video-panel" id="urlImportPanel" role="tabpanel" aria-labelledby="urlImportTab">
       <form id="videoUrlForm">

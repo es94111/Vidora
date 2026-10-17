@@ -6,6 +6,7 @@ const state = {
   currentJob: null, jobPolling: false, refreshedJobIds: new Set(),
   jobs: [], jobCenterTimer: null, jobBadgeTimer: null, folderDialogId: null,
   lexicon: { entries: [], revision: 0, limit: 0, max_source_length: 0},
+  languages: [], languageMaxCandidates: 4,
   chatHistory: [],
   readingDocuments: [], activeReadingKind: "", editingSegmentId: null, uploadTargetId: null,
 };
@@ -522,6 +523,7 @@ async function openVideo(videoId) {
   $("#sourceLink").href = state.video.source_url || "#";
   renderVideoMeta();
   renderVideoTags();
+  renderLanguageSelection();
   if (window.location.hash !== `#video=${state.video.id}`) {
     window.history.replaceState(null, "", `#video=${state.video.id}`);
   }
@@ -973,8 +975,7 @@ async function runTranscription(button = $("#transcribeButton")) {
   if (!state.video?.has_media) return notify("請先上傳影片");
   if (button) { button.disabled = true; button.textContent = "分析語音中…"; }
   try {
-    const language = $("#transcriptionLanguageSelect").value;
-    const result = await request(`/api/videos/${state.video.id}/transcribe${language ? `?language=${encodeURIComponent(language)}` : ""}`, { method: "POST" });
+    const result = await request(`/api/videos/${state.video.id}/transcribe`, { method: "POST" });
     notify(`轉錄完成，共 ${result.count} 個語音片段`);
     await refreshVideos(state.video.id);
   } catch (error) {
@@ -1193,6 +1194,120 @@ async function updateVideo(values, successMessage = "已儲存") {
 }
 
 const LEXICON_SOURCE_LIMIT = 120;
+const FALLBACK_LANGUAGES = [
+  { id: "en", code: "en", label: "英文" },
+  { id: "zh", code: "zh", label: "中文" },
+  { id: "ja", code: "ja", label: "日文" },
+  { id: "ko", code: "ko", label: "韓文" },
+];
+
+function languageCatalogue() {
+  return state.languages.length ? state.languages : FALLBACK_LANGUAGES;
+}
+
+function languageEntry(languageId) {
+  const wanted = String(languageId || "").toLocaleLowerCase();
+  return languageCatalogue().find((entry) => entry.id.toLocaleLowerCase() === wanted) || null;
+}
+
+function languageLabel(languageId) {
+  return languageEntry(languageId)?.label || String(languageId || "");
+}
+
+function renderLanguageOptions() {
+  ["#transcriptionLanguageSelect", "#processingLanguageSelect"].forEach((selector) => {
+    const select = $(selector);
+    if (!select) return;
+    const previous = select.value;
+    select.replaceChildren();
+    languageCatalogue().forEach((entry) => {
+      const option = document.createElement("option");
+      option.value = entry.id;
+      option.textContent = entry.code === entry.id ? entry.label : `${entry.label} · ${entry.code}`;
+      select.append(option);
+    });
+    if (previous && languageEntry(previous)) select.value = previous;
+  });
+}
+
+function renderLanguageSelection() {
+  const selection = state.video?.language || { mode: "auto", ids: [], detected: "", mismatch: false };
+  const ids = Array.isArray(selection.ids) ? selection.ids : [];
+  const mode = ["auto", "fixed", "candidates"].includes(selection.mode) ? selection.mode : "auto";
+  const modeSelect = $("#processingLanguageMode");
+  if (modeSelect) modeSelect.value = mode;
+  const languageSelect = $("#processingLanguageSelect");
+  if (languageSelect && ids.length) languageSelect.value = ids[0];
+  if (languageSelect) languageSelect.disabled = mode === "auto";
+  const candidateRow = $("#languageCandidateRow");
+  if (candidateRow) candidateRow.hidden = mode !== "candidates";
+  const candidateList = $("#languageCandidateList");
+  if (candidateList) {
+    candidateList.replaceChildren();
+    ids.forEach((languageId) => {
+      const chip = document.createElement("span");
+      chip.className = "tag-chip";
+      const label = document.createElement("span");
+      label.textContent = languageLabel(languageId);
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "tag-remove";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", `移除候選語言 ${languageLabel(languageId)}`);
+      remove.addEventListener("click", () => {
+        const next = ids.filter((item) => item !== languageId);
+        saveLanguageSelection(next.length ? next : null);
+      });
+      chip.append(label, remove);
+      candidateList.append(chip);
+    });
+  }
+  const note = $("#languageDetectionNote");
+  if (note) {
+    const parts = [];
+    if (selection.detected) {
+      parts.push(`上次偵測結果：${selection.detected_label || selection.detected}`);
+    }
+    if (selection.mismatch) {
+      parts.push("偵測結果不在候選語言內，字幕以實際偵測結果為準。");
+    }
+    if (parts.length) note.textContent = parts.join(" · ");
+    note.hidden = !parts.length;
+  }
+}
+
+async function saveLanguageSelection(candidates = null) {
+  if (!state.video) return;
+  const mode = $("#processingLanguageMode")?.value || "auto";
+  let ids = [];
+  if (mode === "fixed") ids = [$("#processingLanguageSelect")?.value].filter(Boolean);
+  else if (mode === "candidates") ids = candidates ?? (state.video.language?.ids || []);
+  try {
+    const payload = await request(`/api/videos/${state.video.id}/language`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode, ids }),
+    });
+    state.video = { ...state.video, language: payload.video.language };
+    renderLanguageSelection();
+    notify(mode === "auto" ? "已改為自動偵測語言"
+      : mode === "fixed" ? `已指定${languageLabel(ids[0])}`
+      : `已設定 ${ids.length} 種候選語言`);
+  } catch (error) {
+    notify(error.message);
+    renderLanguageSelection();
+  }
+}
+
+function addLanguageCandidate() {
+  const current = state.video?.language?.ids || [];
+  const chosen = $("#processingLanguageSelect")?.value;
+  if (!chosen) return;
+  if (current.includes(chosen)) return notify(`${languageLabel(chosen)}已在候選清單中`);
+  if (current.length >= (state.languageMaxCandidates || 4)) {
+    return notify(`候選語言最多 ${state.languageMaxCandidates || 4} 種`);
+  }
+  saveLanguageSelection([...current, chosen]);
+}
 
 function lexiconEntries() {
   return state.lexicon.entries || [];
@@ -1695,11 +1810,28 @@ function wireEvents() {
     $("#uploadStatus").textContent = tooLarge ? `檔案超過上傳上限（${Math.floor(maxBytes / 1024 ** 3)} GB），請選擇較小的影片。` : "";
   });
   $("#transcriptionLanguageSelect").addEventListener("change", (event) => {
-    $("#processingLanguageSelect").value = event.target.value;
+    const select = $("#processingLanguageSelect");
+    if (select) select.value = event.target.value;
+    if (state.video) saveLanguageSelection();
   });
   $("#processingLanguageSelect").addEventListener("change", (event) => {
-    $("#transcriptionLanguageSelect").value = event.target.value;
+    const select = $("#transcriptionLanguageSelect");
+    if (select) select.value = event.target.value;
+    if (state.video && $("#processingLanguageMode").value === "fixed") saveLanguageSelection();
   });
+  $("#processingLanguageMode").addEventListener("change", (event) => {
+    if (event.target.value === "candidates") {
+      const current = state.video?.language?.ids || [];
+      if (current.length < 2) {
+        const fallback = [$("#processingLanguageSelect").value, "en"].filter(
+          (value, index, list) => value && list.indexOf(value) === index,
+        );
+        return saveLanguageSelection(fallback.slice(0, 2));
+      }
+    }
+    saveLanguageSelection();
+  });
+  $("#addLanguageCandidateButton").addEventListener("click", addLanguageCandidate);
   $("#fileUploadForm").addEventListener("submit", (event) => {
     event.preventDefault();
     uploadVideo($("#videoFileInput").files[0]);
@@ -2074,6 +2206,12 @@ async function bootstrap() {
       return;
     }
     state.config = await request("/api/config");
+    try {
+      const catalogue = await request("/api/languages");
+      state.languages = catalogue.languages || [];
+      state.languageMaxCandidates = catalogue.max_candidates || 4;
+    } catch (_) { /* the built-in short list keeps the pickers usable */ }
+    renderLanguageOptions();
     $("#appShell").hidden = false;
     $("#authGate").hidden = true;
     $("#appShell").classList.toggle("authenticated", Boolean(state.session.auth_enabled));

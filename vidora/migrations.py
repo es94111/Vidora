@@ -331,11 +331,31 @@ def _account_lexicon(db, owner):
     )
 
 
+def _language_selection(db, owner):
+    """語音語言的模式、候選清單與實際偵測結果（IN-03、IN-04）。"""
+    _add_columns(db, "videos", {
+        "language_mode": "TEXT NOT NULL DEFAULT 'auto'",
+        "language_ids_json": "TEXT NOT NULL DEFAULT '[]'",
+        "detected_language": "TEXT NOT NULL DEFAULT ''",
+    })
+    rows = db.execute("SELECT id, language_selection FROM videos").fetchall()
+    for video_id, legacy in rows:
+        value = str(legacy or "").strip()
+        if not value or value == "auto":
+            continue
+        # A previous single choice becomes a fixed selection.
+        db.execute(
+            "UPDATE videos SET language_mode = 'fixed', language_ids_json = ? WHERE id = ?",
+            (json.dumps([value]), video_id),
+        )
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
     (3, "library_metadata", _library_metadata),
     (4, "account_lexicon", _account_lexicon),
+    (5, "language_selection", _language_selection),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

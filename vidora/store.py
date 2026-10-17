@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import migrations
+from . import languages, migrations
 
 
 DATA_DIR = Path(os.environ.get("VIDORA_DATA_DIR", "./data")).resolve()
@@ -84,6 +84,11 @@ def _decode_video(row, with_segments=False):
         return None
     video = dict(row)
     video["settings"] = {**DEFAULT_SETTINGS, **json.loads(video.pop("settings_json"))}
+    video["language"] = languages.describe(
+        {"mode": video.get("language_mode") or languages.DEFAULT_MODE,
+         "ids": _loads(video.get("language_ids_json"), [])},
+        detected=video.get("detected_language") or "",
+    )
     video["tags"] = _loads(video.pop("tags_json", "[]"), [])
     if not isinstance(video["tags"], list):
         video["tags"] = []
@@ -785,6 +790,35 @@ def clean_lexicon(entries):
         if len(cleaned) >= MAX_LEXICON_ENTRIES:
             break
     return cleaned
+
+
+def update_language(video_id, selection=None, mode=None, ids=None, owner=None):
+    """Save a validated language selection; raises ValueError for a bad one."""
+    normalised = languages.normalise(selection, mode, ids)
+    scope, scope_params = _scoped("owner", owner)
+    with connect() as db:
+        current = db.execute(
+            f"SELECT id FROM videos WHERE id = ?{scope}", (video_id, *scope_params)
+        ).fetchone()
+        if current is None:
+            return None
+        db.execute(
+            "UPDATE videos SET language_mode = ?, language_ids_json = ?, "
+            "language_selection = ? WHERE id = ?",
+            (normalised["mode"], json.dumps(normalised["ids"], ensure_ascii=False),
+             languages.summary(normalised), video_id),
+        )
+    return get_video(video_id)
+
+
+def record_detected_language(video_id, code):
+    """Remember what the provider actually detected, so the UI can be honest."""
+    detected = str(code or "").strip().lower()[:20]
+    if not detected:
+        return None
+    with connect() as db:
+        db.execute("UPDATE videos SET detected_language = ? WHERE id = ?", (detected, video_id))
+    return detected
 
 
 def get_lexicon(owner):

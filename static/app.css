@@ -562,3 +562,8 @@ button.tag-chip.active,.tag-chip.active{border-color:#7ba484;background:#e2efe4;
   .lexicon-source{color:#e3ecec}
   .lexicon-target{color:#cfe7e8}
 }
+.processing-language-note{margin:4px 0 0;padding:6px 8px;border-radius:6px;background:#f2f6f2;color:#3c5842;font-size:11px;line-height:1.55}
+.processing-language-note[hidden]{display:none}
+@media(prefers-color-scheme:dark){
+  .processing-language-note{background:#132e30;color:#cfe7e8}
+}

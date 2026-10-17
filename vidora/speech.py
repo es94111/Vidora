@@ -82,13 +82,21 @@ def _speech_ranges(path, duration):
     return chunks
 
 
-def transcribe_video(video_path, duration_ms=0, language=""):
+def transcribe_video(video_path, duration_ms=0, language="", candidates=None):
+    """Transcribe speech clips.
+
+    ``language`` forces one provider language; ``candidates`` instead asks the
+    provider to detect the language and reports what it detected, so the caller
+    can verify it against the candidate list instead of assuming it was honoured.
+    Returns ``(segments, detected_language)``.
+    """
     duration = _duration_seconds(video_path, duration_ms)
     ranges = _speech_ranges(video_path, duration)
     if not ranges:
-        return []
+        return [], ""
     ffmpeg = shutil.which("ffmpeg")
     segments = []
+    detections = []
     with tempfile.TemporaryDirectory(prefix="vidora-speech-") as temp_dir:
         for index, (start, end) in enumerate(ranges):
             audio_path = Path(temp_dir) / f"speech-{index:05}.wav"
@@ -101,7 +109,10 @@ def transcribe_video(video_path, duration_ms=0, language=""):
             )
             if result.returncode:
                 raise RuntimeError(f"FFmpeg 音訊切片失敗：{result.stderr[-500:]}")
-            transcription = transcribe_audio(audio_path, language)
+            transcription = transcribe_audio(audio_path, language if not candidates else "")
+            detected = str(transcription.get("language") or "").strip().lower()
+            if detected and detected not in detections:
+                detections.append(detected)
             clip_segments = transcription.get("segments") or []
             if not clip_segments and transcription.get("text", "").strip():
                 clip_segments = [{"start": 0, "end": end - start, "text": transcription["text"]}]
@@ -124,4 +135,4 @@ def transcribe_video(video_path, duration_ms=0, language=""):
                     "translated_text": "",
                 })
     segments.sort(key=lambda item: item["start_ms"])
-    return segments
+    return segments, (detections[0] if detections else "")

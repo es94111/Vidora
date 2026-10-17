@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from http.cookies import SimpleCookie
 
-from . import ai, auth, captions, jobs, rag, search, speech, store
+from . import ai, auth, captions, jobs, languages, rag, search, speech, store
 from .downloader import (
     DownloadBlockedError,
     DownloadDurationLimitError,
@@ -150,6 +150,8 @@ def _job_step_transcribe(context):
     if not video or not video.get("media_key"):
         raise RuntimeError("找不到可處理的影片檔案。")
     context.report("轉錄語音", 20, "開始轉錄語音。")
+    selection = context.params.get("language") or video.get("language") or {}
+    request = languages.resolve(selection)
     store.DATA_DIR.mkdir(parents=True, exist_ok=True)
     handle, media_path = tempfile.mkstemp(
         suffix=Path(video.get("filename") or "video.mp4").suffix, dir=store.DATA_DIR,
@@ -158,7 +160,10 @@ def _job_step_transcribe(context):
     try:
         media_storage().download_to(video["media_key"], media_path)
         context.check()
-        segments = speech.transcribe_video(media_path, video["duration_ms"], context.language)
+        segments, detected = speech.transcribe_video(
+            media_path, video["duration_ms"], request["code"],
+            candidates=request["candidate_codes"] or None,
+        )
     finally:
         try:
             os.unlink(media_path)
@@ -166,6 +171,13 @@ def _job_step_transcribe(context):
             pass
     if not segments:
         raise RuntimeError("沒有偵測到可轉錄的語音。")
+    if request["verify"]:
+        store.record_detected_language(context.video_id, detected)
+        if detected and detected not in request["candidate_codes"]:
+            context.note(
+                f"偵測到的語言（{detected}）不在候選清單內，字幕仍以實際偵測結果產生。",
+                level="warn",
+            )
     saved = store.replace_segments(context.video_id, segments)
     if saved is None:
         raise RuntimeError("影片已不存在。")
@@ -462,6 +474,12 @@ class VidoraHandler(BaseHTTPRequestHandler):
             return self._json(200, {"folders": store.list_folders(archived_filter, owner=self._owner())})
         if path == "/api/videos":
             return self._library_videos(query)
+        if path == "/api/languages":
+            return self._json(200, {
+                "languages": languages.catalogue(),
+                "modes": list(languages.MODES),
+                "max_candidates": languages.MAX_CANDIDATES,
+            })
         if path == "/api/lexicon":
             return self._json(200, store.get_lexicon(self._owner()))
         if path == "/api/jobs":
@@ -654,6 +672,18 @@ class VidoraHandler(BaseHTTPRequestHandler):
                 return self._json(200, {"folder": folder}) if folder else self._error(404, "找不到這個資料夾。")
             except (ValueError, TypeError, json.JSONDecodeError) as error:
                 return self._error(400, error)
+        match = re.fullmatch(r"/api/videos/([^/]+)/language", path)
+        if match:
+            video_id = match.group(1)
+            if not self._video(video_id):
+                return self._error(404, "找不到這部影片。")
+            try:
+                video = store.update_language(video_id, self._body(), owner=self._owner())
+            except (ValueError, TypeError, json.JSONDecodeError) as error:
+                return self._error(400, error)
+            if not video:
+                return self._error(404, "找不到這部影片。")
+            return self._json(200, {"video": video})
         match = re.fullmatch(r"/api/videos/([^/]+)/transcript/([0-9]+)", path)
         if match:
             video_id, segment_id = match.groups()
@@ -1236,10 +1266,18 @@ class VidoraHandler(BaseHTTPRequestHandler):
         os.close(fd)
         try:
             media_storage().download_to(video["media_key"], media_path)
-            language = query.get("language", [""])[0][:20]
-            segments = speech.transcribe_video(media_path, video["duration_ms"], language)
+            override = query.get("language", [""])[0].strip()
+            selection = {"mode": "fixed", "ids": [override]} if override \
+                else video.get("language") or {}
+            request = languages.resolve(selection)
+            segments, detected = speech.transcribe_video(
+                media_path, video["duration_ms"], request["code"],
+                candidates=request["candidate_codes"] or None,
+            )
             if not segments:
                 return self._error(422, "沒有偵測到可轉錄的語音；現有字幕保持不變。")
+            if request["verify"]:
+                store.record_detected_language(video_id, detected)
             saved = store.replace_segments(video_id, segments, owner=self._owner())
             if saved is None:
                 return self._error(404, "找不到這部影片。")

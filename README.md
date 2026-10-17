@@ -18,6 +18,7 @@ Vidora is a private, transcript-first video learning workspace. The v1 release i
 - Generate two introductions and four summaries (original and Traditional Chinese), and read or copy any of nine summary/transcript views.
 - Use playback and navigation keyboard shortcuts; save videos, transcripts, folders, settings, summaries, favorites, and playback progress in SQLite.
 - Rename videos and folders, give a video its own tags, filter the library by tag, and search a video by its own title or file name.
+- Choose the spoken language per video: automatic detection, one fixed language, or up to four candidates. Thirty-two languages are listed with their region variants, and a region variant sends the shared provider code. Candidate mode still lets the provider detect the language and then reports the detected language next to the selection, flagging a result that falls outside the candidates instead of pretending the restriction was honoured.
 - Manage an account-wide glossary of term translations with a revision check, so two tabs cannot silently overwrite each other. The account glossary and each video's own terms are merged for translation, with the video's wording winning.
 - Optionally require Google sign-in and restrict access to an administrator-maintained email allowlist. Data is scoped to its owner, so one account cannot read, change, or delete another account's videos, folders, jobs, logs or glossary.
 - Keep previous subtitle revisions and reading-asset versions, so replacing a source, re-transcribing, translating, or editing captions does not destroy the earlier result.
@@ -57,6 +58,7 @@ python3 -m unittest discover -s tests -t .
 | `tests/test_lexicon.py` | The account glossary, revision conflicts and job snapshots |
 | `tests/test_frontend_contract.py` | Page, script and server route wiring |
 | `tests/test_frontend_runtime.py` | Runs `tests/frontend/harness.mjs` (needs Node) against a DOM stub |
+| `tests/test_languages.py` | The language catalogue, selection rules and detection reporting |
 
 ## Run with Docker
 

@@ -240,7 +240,8 @@ class PipelineHandlerTests(StoreTestCase):
         ]
         service = self.make_service()
         with mock.patch.object(server.ai, "has_api_key", return_value=True), \
-                mock.patch.object(server.speech, "transcribe_video", return_value=segments) as transcribe, \
+                mock.patch.object(server.speech, "transcribe_video",
+                                  return_value=(segments, "en")) as transcribe, \
                 mock.patch.object(server.ai, "translate_batch", side_effect=self.fake_translate) as translate, \
                 mock.patch.object(server.ai, "generate_reading_assets", return_value={"intro_zh": "簡介"}):
             finished = service.run_job(job["id"])
@@ -259,6 +260,72 @@ class PipelineHandlerTests(StoreTestCase):
             [segment["translated_text"] for segment in segments], ["譯:hello", "譯:world"],
         )
         self.assertEqual(store.get_reading_assets(video["id"])["intro_zh"]["body"], "簡介")
+
+    def make_media_video_with_media(self):
+        self.storage.objects["local/media.mp4"] = b"video-bytes"
+        video = store.create_video("影片", owner=OWNER)
+        store.update_video(video["id"], {
+            "media_key": "local/media.mp4", "filename": "v.mp4", "duration_ms": 1000,
+        })
+        return video
+
+    def run_with_transcriber(self, video, transcribe_result):
+        job = store.create_processing_job(video["id"], auto_process=True, owner=OWNER)
+        service = self.make_service()
+        with mock.patch.object(server.ai, "has_api_key", return_value=True), \
+                mock.patch.object(server.speech, "transcribe_video",
+                                  return_value=transcribe_result) as transcribe, \
+                mock.patch.object(server.ai, "translate_batch", side_effect=self.fake_translate), \
+                mock.patch.object(server.ai, "generate_reading_assets", return_value={"intro_zh": "簡介"}):
+            finished = service.run_job(job["id"])
+        return job, finished, transcribe
+
+    def test_a_fixed_language_reaches_the_transcriber(self):
+        video = self.make_media_video_with_media()
+        store.update_language(video["id"], {"mode": "fixed", "ids": ["es-MX"]}, owner=OWNER)
+        _, finished, transcribe = self.run_with_transcriber(video, ([], ""))
+        self.assertEqual(transcribe.call_args.args[2], "es", "the provider must receive the base code")
+        self.assertIsNone(transcribe.call_args.kwargs["candidates"])
+        self.assertEqual(finished["status"], "failed")
+        self.assertIn("沒有偵測到可轉錄的語音", finished["error"])
+
+    def test_candidate_languages_are_verified_against_the_detected_one(self):
+        video = self.make_media_video_with_media()
+        store.update_language(video["id"], {"mode": "candidates", "ids": ["ja", "ko"]}, owner=OWNER)
+        segments = [{"start_ms": 0, "end_ms": 500, "source_text": "こんにちは"}]
+        job, finished, transcribe = self.run_with_transcriber(video, (segments, "ja"))
+        self.assertEqual(transcribe.call_args.args[2], "", "candidate mode must let the provider detect")
+        self.assertEqual(transcribe.call_args.kwargs["candidates"], ["ja", "ko"])
+        self.assertEqual(finished["status"], "completed")
+        stored = store.get_video(video["id"], owner=OWNER)
+        self.assertEqual(stored["language"]["detected"], "ja")
+        self.assertFalse(stored["language"]["mismatch"])
+        self.assertFalse(any(
+            "不在候選清單" in event["message"] for event in store.list_job_events(job["id"])
+        ))
+
+    def test_a_detected_language_outside_the_candidates_is_flagged(self):
+        video = self.make_media_video_with_media()
+        store.update_language(video["id"], {"mode": "candidates", "ids": ["ja", "ko"]}, owner=OWNER)
+        segments = [{"start_ms": 0, "end_ms": 500, "source_text": "hello"}]
+        job, finished, _ = self.run_with_transcriber(video, (segments, "en"))
+        self.assertEqual(finished["status"], "completed")
+        stored = store.get_video(video["id"], owner=OWNER)
+        self.assertEqual(stored["language"]["detected"], "en")
+        self.assertTrue(stored["language"]["mismatch"], "a mismatch must not be hidden")
+        self.assertTrue(any(
+            "不在候選清單" in event["message"] for event in store.list_job_events(job["id"])
+        ))
+
+    def test_the_job_snapshots_the_language_selection(self):
+        video = store.create_video("影片", owner=OWNER)
+        store.update_language(video["id"], {"mode": "candidates", "ids": ["ja", "ko"]}, owner=OWNER)
+        job = store.create_processing_job(
+            video["id"], owner=OWNER, kind="pipeline",
+            params={"language": {"mode": "fixed", "ids": ["en"]}},
+        )
+        store.update_language(video["id"], {"mode": "auto", "ids": []}, owner=OWNER)
+        self.assertEqual(job["params"]["language"], {"mode": "fixed", "ids": ["en"]})
 
     def fake_translate(self, batch, glossary, context):
         return [f"譯:{item['source_text']}" for item in batch]
@@ -374,9 +441,9 @@ class PipelineHandlerTests(StoreTestCase):
         job = store.create_processing_job(video["id"], auto_process=True, owner=OWNER)
         service = self.make_service()
 
-        def cancel_after_transcribe(path, duration_ms, language):
+        def cancel_after_transcribe(path, duration_ms, language, candidates=None):
             store.request_job_cancel(job["id"], owner=OWNER)
-            return [{"start_ms": 0, "end_ms": 500, "source_text": "hello"}]
+            return [{"start_ms": 0, "end_ms": 500, "source_text": "hello"}], ""
 
         with mock.patch.object(server.ai, "has_api_key", return_value=True), \
                 mock.patch.object(server.speech, "transcribe_video", side_effect=cancel_after_transcribe), \

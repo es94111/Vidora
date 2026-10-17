@@ -144,6 +144,18 @@ function jsonPayloadFor(url) {
   }
   if (/\/api\/videos\/[0-9a-z-]+\/job$/.test(path)) return { job: null };
   if (path.endsWith("/api/jobs")) return { jobs: [] };
+  if (path.endsWith("/api/languages")) {
+    return {
+      languages: [
+        { id: "en", code: "en", label: "英文", label_en: "English" },
+        { id: "ja", code: "ja", label: "日文", label_en: "Japanese" },
+        { id: "ko", code: "ko", label: "韓文", label_en: "Korean" },
+        { id: "es-MX", code: "es", label: "西班牙文（墨西哥）", label_en: "Spanish (Mexico)" },
+      ],
+      modes: ["auto", "fixed", "candidates"],
+      max_candidates: 4,
+    };
+  }
   if (path.endsWith("/api/lexicon")) {
     return { entries: [{ source: "Vidora", target: "維多拉", note: "" }], revision: 1, limit: 500, max_source_length: 120 };
   }
@@ -324,6 +336,31 @@ await flush();
 assert.equal(byId("jobCenterDialog").open, true, "the job centre must open");
 context.closeJobCenter();
 assert.equal(byId("jobCenterDialog").open, false, "the job centre must close");
+
+// --- language selection ----------------------------------------------------
+assert.ok(evaluate("state.languages.length") >= 4, "the language catalogue must load");
+assert.equal(byId("processingLanguageSelect").children.length, 4, "the picker lists the catalogue");
+assert.equal(byId("transcriptionLanguageSelect").children.length, 4, "both pickers share one catalogue");
+
+evaluate("state.video = { id: '11111111-1111-4111-8111-111111111111', title: '深度學習導論', language: { mode: 'auto', ids: [], detected: '', mismatch: false } }");
+context.renderLanguageSelection();
+assert.equal(byId("processingLanguageMode").value, "auto", "a new video starts on automatic detection");
+assert.equal(byId("processingLanguageSelect").disabled, true, "the language picker is idle in auto mode");
+assert.equal(byId("languageCandidateRow").hidden, true, "candidates only show in candidate mode");
+
+byId("processingLanguageMode").value = "fixed";
+byId("processingLanguageSelect").value = "ja";
+requests.length = 0;
+await context.saveLanguageSelection();
+const fixed = requests.find((url) => url.includes("/language"));
+assert.ok(fixed, `a fixed language must be saved: ${JSON.stringify(requests)}`);
+
+evaluate("state.video.language = { mode: 'candidates', ids: ['ja', 'ko'], detected: 'en', mismatch: true, detected_label: '英文' }");
+context.renderLanguageSelection();
+assert.equal(byId("languageCandidateRow").hidden, false, "candidate mode shows the candidate list");
+assert.equal(byId("languageCandidateList").children.length, 2, "candidate chips must render");
+assert.equal(byId("languageDetectionNote").hidden, false, "a detected mismatch must be shown");
+assert.ok(byId("languageDetectionNote").textContent.includes("英文"), "the note names the detected language");
 
 // --- account lexicon -------------------------------------------------------
 context.openLexicon();
