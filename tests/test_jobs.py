@@ -389,6 +389,56 @@ class ServiceExecutionTests(JobTestCase):
         self.assertEqual(len(logged), 1)
         self.assertNotIn("leakme", logged[0])
 
+    def test_a_failing_job_records_the_full_error_detail(self):
+        class DetailedError(RuntimeError):
+            detail = "收到的 id：0, 2\n原始回應：api_key=leakme"
+
+        def handler(context):
+            raise DetailedError("翻譯服務未依序回傳所有字幕")
+
+        job = self.make_job()
+        finished = self.make_service(handler).run_job(job["id"])
+        self.assertEqual(finished["status"], "failed")
+        details = [
+            event for event in store.list_job_events(job["id"])
+            if event["stage"] == jobs.ERROR_DETAIL_STAGE
+        ]
+        self.assertEqual(len(details), 1)
+        self.assertEqual(details[0]["level"], jobs.ERROR_DETAIL_LEVEL)
+        message = details[0]["message"]
+        self.assertIn("DetailedError: 翻譯服務未依序回傳所有字幕", message)
+        self.assertIn("收到的 id：0, 2", message)
+        self.assertIn("Traceback", message)
+        self.assertIn("handler", message)
+        self.assertNotIn("leakme", message)
+
+    def test_the_error_detail_is_larger_than_a_normal_event_but_still_capped(self):
+        class HugeError(RuntimeError):
+            detail = "x" * 20000
+
+        def handler(context):
+            raise HugeError("太長")
+
+        job = self.make_job()
+        self.make_service(handler).run_job(job["id"])
+        message = next(
+            event["message"] for event in store.list_job_events(job["id"])
+            if event["stage"] == jobs.ERROR_DETAIL_STAGE
+        )
+        self.assertGreater(len(message.encode("utf-8")), store.MAX_JOB_EVENT_BYTES)
+        self.assertLessEqual(len(message.encode("utf-8")), store.MAX_JOB_DETAIL_BYTES)
+        self.assertIn("HugeError: 太長", message)
+
+    def test_a_cancelled_job_has_no_error_detail_event(self):
+        def handler(context):
+            store.request_job_cancel(context.job_id, owner=OWNER)
+            raise RuntimeError("轉錄服務沒有回應。")
+
+        job = self.make_job()
+        self.make_service(handler).run_job(job["id"])
+        stages = [event["stage"] for event in store.list_job_events(job["id"])]
+        self.assertNotIn(jobs.ERROR_DETAIL_STAGE, stages)
+
     def test_cancelled_jobs_stop_between_stages(self):
         def handler(context):
             context.report("下載影片", 5)
@@ -507,6 +557,13 @@ class ServiceExecutionTests(JobTestCase):
         longest = store.list_job_events(job["id"])[-1]["message"]
         self.assertLessEqual(len(longest.encode("utf-8")), store.MAX_JOB_EVENT_BYTES)
         self.assertIsNone(store.add_job_event("0" * 36, "no such job"))
+
+    def test_an_event_can_opt_into_a_larger_cap(self):
+        job = self.make_job()
+        store.add_job_event(job["id"], "y" * 5000, max_bytes=store.MAX_JOB_DETAIL_BYTES)
+        longest = store.list_job_events(job["id"])[-1]["message"]
+        self.assertGreater(len(longest.encode("utf-8")), store.MAX_JOB_EVENT_BYTES)
+        self.assertLessEqual(len(longest.encode("utf-8")), store.MAX_JOB_DETAIL_BYTES)
 
     def test_unknown_event_level_is_still_stored(self):
         job = self.make_job()

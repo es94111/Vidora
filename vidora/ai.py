@@ -1,3 +1,4 @@
+import collections
 import json
 import os
 import re
@@ -524,12 +525,66 @@ def translate_batch(segments, glossary, preceding_context=""):
         {"role": "system", "content": "你是熟悉台灣用語的專業影片字幕譯者。"},
         {"role": "user", "content": prompt},
     ], json_mode=True)
-    payload = json.loads(raw)
-    translated = payload.get("translations", [])
-    by_id = {int(item["id"]): str(item["text"]).strip() for item in translated if "id" in item and "text" in item}
-    if len(by_id) != len(segments) or any(index not in by_id for index in range(len(segments))):
-        raise RuntimeError("翻譯服務未依序回傳所有字幕，請稍後重試。")
-    return [by_id[index] for index in range(len(segments))]
+    try:
+        translated = json.loads(raw).get("translations", [])
+        returned = [
+            (int(item["id"]), str(item["text"]).strip())
+            for item in translated if "id" in item and "text" in item
+        ]
+    except (ValueError, TypeError, AttributeError) as error:
+        raise TranslationFormatError(
+            f"翻譯服務回傳的內容無法解析（{type(error).__name__}：{error}），請稍後重試。",
+            _translation_detail(len(segments), [], raw),
+        ) from error
+    by_id = dict(returned)
+    expected = range(len(segments))
+    missing = [index for index in expected if index not in by_id]
+    unexpected = sorted(set(by_id) - set(expected))
+    if missing or unexpected:
+        returned_ids = [index for index, _ in returned]
+        summary = f"預期 {len(segments)} 筆，收到 {len(returned)} 筆"
+        if missing:
+            summary += f"；缺少 id：{_id_list(missing)}"
+        if unexpected:
+            summary += f"；多餘 id：{_id_list(unexpected)}"
+        raise TranslationFormatError(
+            f"翻譯服務未依序回傳所有字幕（{summary}），請稍後重試。",
+            _translation_detail(len(segments), returned_ids, raw),
+        )
+    return [by_id[index] for index in expected]
+
+
+class TranslationFormatError(RuntimeError):
+    """The translation reply did not cover every subtitle; ``detail`` has the evidence."""
+
+    def __init__(self, message, detail=""):
+        super().__init__(message)
+        self.detail = detail
+
+
+TRANSLATION_RAW_LIMIT = 8000
+TRANSLATION_ID_LIMIT = 20
+
+
+def _id_list(ids):
+    shown = ", ".join(str(index) for index in ids[:TRANSLATION_ID_LIMIT])
+    return shown + (f" …等共 {len(ids)} 筆" if len(ids) > TRANSLATION_ID_LIMIT else "")
+
+
+def _translation_detail(expected_count, returned_ids, raw):
+    text = str(raw or "")
+    counts = collections.Counter(returned_ids)
+    duplicated = sorted(index for index, count in counts.items() if count > 1)
+    lines = [
+        f"預期字幕數：{expected_count}（id 0–{expected_count - 1}）" if expected_count else "預期字幕數：0",
+        f"收到的 id（依回傳順序）：{_id_list(returned_ids) or '（無）'}",
+        f"重複的 id：{_id_list(duplicated) if duplicated else '（無）'}",
+    ]
+    clipped = text[:TRANSLATION_RAW_LIMIT]
+    suffix = f"，已截斷，共 {len(text)} 字元" if len(text) > len(clipped) else ""
+    lines.append(f"翻譯服務原始回應（{len(clipped)} 字元{suffix}）：")
+    lines.append(clipped or "（空白）")
+    return "\n".join(lines)
 
 
 TRANSCRIPT_BUDGET = 60000

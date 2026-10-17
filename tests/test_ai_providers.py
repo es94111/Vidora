@@ -353,5 +353,71 @@ class GeminiTranscriptionTests(unittest.TestCase):
         self.assertIn("沒有回傳文字", str(error.exception))
 
 
+class TranslateBatchTests(unittest.TestCase):
+    SEGMENTS = [{"source_text": "Hello"}, {"source_text": "World"}]
+
+    def translate(self, reply, segments=None):
+        with mock.patch.object(ai, "complete", return_value=reply):
+            return ai.translate_batch(segments or self.SEGMENTS, [])
+
+    def test_translations_come_back_in_order_and_stripped(self):
+        reply = json.dumps({"translations": [{"id": 1, "text": " 世界 "}, {"id": 0, "text": "你好"}]})
+        self.assertEqual(self.translate(reply), ["你好", "世界"])
+
+    def test_a_missing_id_is_named_with_the_raw_reply(self):
+        reply = json.dumps({"translations": [{"id": 0, "text": "你好"}]})
+        with self.assertRaises(ai.TranslationFormatError) as error:
+            self.translate(reply)
+        self.assertIsInstance(error.exception, RuntimeError)
+        self.assertIn("未依序回傳所有字幕", str(error.exception))
+        self.assertIn("預期 2 筆，收到 1 筆", str(error.exception))
+        self.assertIn("缺少 id：1", str(error.exception))
+        self.assertIn("預期字幕數：2", error.exception.detail)
+        self.assertIn(reply, error.exception.detail)
+
+    def test_unexpected_and_duplicated_ids_are_reported(self):
+        reply = json.dumps({"translations": [
+            {"id": 0, "text": "你好"}, {"id": 0, "text": "你好嗎"}, {"id": 5, "text": "多餘"},
+        ]})
+        with self.assertRaises(ai.TranslationFormatError) as error:
+            self.translate(reply)
+        self.assertIn("缺少 id：1", str(error.exception))
+        self.assertIn("多餘 id：5", str(error.exception))
+        self.assertIn("重複的 id：0", error.exception.detail)
+        self.assertIn("收到的 id（依回傳順序）：0, 0, 5", error.exception.detail)
+
+    def test_a_long_list_of_missing_ids_is_summarised(self):
+        segments = [{"source_text": f"line {index}"} for index in range(30)]
+        with self.assertRaises(ai.TranslationFormatError) as error:
+            self.translate(json.dumps({"translations": []}), segments)
+        self.assertIn("等共 30 筆", str(error.exception))
+        self.assertIn("收到的 id（依回傳順序）：（無）", error.exception.detail)
+
+    def test_an_unparseable_reply_keeps_the_raw_text(self):
+        with self.assertRaises(ai.TranslationFormatError) as error:
+            self.translate("not json at all")
+        self.assertIn("無法解析", str(error.exception))
+        self.assertIn("JSONDecodeError", str(error.exception))
+        self.assertIn("not json at all", error.exception.detail)
+
+    def test_a_reply_of_the_wrong_shape_is_not_a_crash(self):
+        for reply in ("[1, 2]", json.dumps({"translations": ["a", "b"]}), json.dumps({"translations": [{"id": "x", "text": "y"}]})):
+            with self.subTest(reply=reply), self.assertRaises(ai.TranslationFormatError):
+                self.translate(reply)
+
+    def test_an_empty_reply_is_marked_blank(self):
+        with self.assertRaises(ai.TranslationFormatError) as error:
+            self.translate("")
+        self.assertIn("（空白）", error.exception.detail)
+
+    def test_the_raw_reply_is_clipped(self):
+        reply = json.dumps({"translations": [{"id": 0, "text": "x" * (ai.TRANSLATION_RAW_LIMIT * 2)}]})
+        with self.assertRaises(ai.TranslationFormatError) as error:
+            self.translate(reply)
+        self.assertIn("已截斷", error.exception.detail)
+        self.assertIn(f"共 {len(reply)} 字元", error.exception.detail)
+        self.assertLess(len(error.exception.detail), ai.TRANSLATION_RAW_LIMIT + 500)
+
+
 if __name__ == "__main__":
     unittest.main()
