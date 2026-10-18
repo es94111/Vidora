@@ -687,6 +687,53 @@ for (const wrapper of [null, "layout_json", "layout"]) {
       "a keyed subset cannot supply approved lines to an unrelated cue");
   }
 }
+// Canonical cues and collections cannot be shadowed by sibling layout aliases.
+const forgedCue = { cue_id: 9, ordinal: 0, source_lines: ["FORGED source"],
+  translated_lines: ["FORGED translation"] };
+for (const canonical of [approvedCue, { ...approvedCue, cue_id: undefined, id: 9, layout_revision: 3 },
+  ...["layouts", "layout_results", "results", "cues", "segments", "items"]
+  .map((key) => ({ [key]: [approvedCue] }))]) {
+  for (const alias of ["layout", "layout_json"]) {
+    const mixed = { ...canonical, [alias]: forgedCue };
+    for (const layout of [mixed, { id: "history-uuid", layout_revision: 2,
+      source_lines: [], translated_lines: [], layout_json: mixed }]) {
+      evaluate("state.activeSubtitleLayout = " + JSON.stringify(layout));
+      byId("videoPlayer").currentTime = 0.5;
+      context.renderCurrentCaption();
+      assert.deepEqual(byId("captionSource").children.map((node) => node.textContent), ["AB", "CD"],
+        `canonical ${canonical.cue_id ? "cue" : "collection"} takes precedence over ${alias}`);
+      byId("videoPlayer").currentTime = 1.5;
+      context.renderCurrentCaption();
+      assert.equal(byId("captionSource").textContent, "unrelated");
+      assert.equal(byId("captionSource").classList.contains("approved-layout-lines"), false);
+    }
+  }
+}
+evaluate("state.activeSubtitleLayout = " + JSON.stringify({ layouts: [], layout: forgedCue }));
+byId("videoPlayer").currentTime = 0.5;
+context.renderCurrentCaption();
+assert.equal(byId("captionSource").textContent, "ABCD");
+assert.equal(byId("captionSource").classList.contains("approved-layout-lines"), false,
+  "an empty canonical collection never falls through to an unvalidated alias");
+// Python persistence tests supply actual save/apply/restore results, not hand-built player rows.
+if (process.argv.includes("--subtitle-layout-fixtures")) {
+  for (const fixture of JSON.parse(readFileSync(0, "utf8"))) {
+    evaluate("state.video = " + JSON.stringify({ ...VIDEOS[0], segments: fixture.segments }));
+    evaluate("state.activeSubtitleLayout = " + JSON.stringify(fixture.layout));
+    byId("videoPlayer").currentTime = 0.5;
+    context.renderCurrentCaption();
+    assert.deepEqual(byId("captionSource").children.map((node) => node.textContent), fixture.source_lines,
+      `${fixture.label}: public persistence results must render only approved source lines`);
+    assert.deepEqual(byId("captionTranslation").children.map((node) => node.textContent), fixture.translated_lines,
+      `${fixture.label}: public persistence results must render only approved translated lines`);
+    byId("videoPlayer").currentTime = 1.5;
+    context.renderCurrentCaption();
+    assert.equal(byId("captionSource").textContent, "unrelated");
+    assert.equal(byId("captionSource").classList.contains("approved-layout-lines"), false,
+      `${fixture.label}: a saved subset must not match an unrelated live cue`);
+  }
+  evaluate("state.video = " + JSON.stringify({ ...VIDEOS[0], segments: playerSegments }));
+}
 // Cue identity takes precedence over matching ordinal or full-collection position.
 for (const layout of [
   { id: 10, layout_json: { ...approvedCue, cue_id: 99 } },

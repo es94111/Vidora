@@ -207,19 +207,26 @@ function clearSubtitleLayoutState() {
 function subtitleLayoutItems(value) {
   if (!value || typeof value !== "object") return [];
   if (Array.isArray(value)) return value;
+  for (const key of ["layouts", "layout_results", "results", "cues", "segments", "items"]) {
+    if (Array.isArray(value[key])) return value[key];
+  }
+  // History rows carry summary lines and a revision UUID, not a standalone cue.
+  const history = value.layout_revision != null && value.cue_id == null
+    && value.source_text == null && value.translated_text == null
+    && ("layout_json" in value || "layout" in value);
+  const cue = value.cue_id != null || value.source_text != null || value.translated_text != null
+    || Array.isArray(value.source_lines) || Array.isArray(value.translated_lines)
+    || (value.source && typeof value.source === "object")
+    || (value.translated && typeof value.translated === "object");
+  if (cue && !history) return [value];
   for (const nested of [value.layout_json, value.layout]) {
     if (nested && typeof nested === "object" && nested !== value) {
       const items = subtitleLayoutItems(nested);
       if (items.length) return items;
     }
   }
-  for (const key of ["layouts", "layout_results", "results", "cues", "segments", "items"]) {
-    if (Array.isArray(value[key])) return value[key];
-  }
-  // A saved history row's UUID identifies the revision, not a subtitle cue.
   if ("layout_json" in value || "layout" in value) return [];
-  if (value.cue_id != null || value.id != null || value.ordinal != null
-      || Array.isArray(value.source_lines) || Array.isArray(value.translated_lines)) return [value];
+  if (value.id != null || value.ordinal != null) return [value];
   return [];
 }
 

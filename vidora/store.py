@@ -1648,6 +1648,9 @@ def _validate_subtitle_layout_payload(db, video_id, payload, *, recover_legacy_b
             {str(item["id"]): item["manual_breaks"] for item in canonical_items}
             if collection else canonical_items[0]["manual_breaks"]
         )
+    # Only reconstructed cues are authoritative; a sibling layout alias was
+    # never validated and must not survive beside the canonical representation.
+    data.pop("layout", None)
     if collection:
         for key in ("layouts", "layout_results", "results", "cues", "segments", "items"):
             data.pop(key, None)
@@ -1992,7 +1995,14 @@ def _apply_saved_subtitle_layout(video_id, owner, layout_id=None, layout_revisio
                 context, current_hash, "layout_stale",
                 expected_revision=target_revision, expected_hash=target_hash,
             )
-        _validate_subtitle_layout_payload(db, video_id, _layout_row_payload(row))
+        payload = _layout_row_payload(row)
+        _validate_subtitle_layout_payload(db, video_id, payload)
+        _prepare_layout_payload(payload, current_revision, current_hash)
+        values = _layout_compare_values(payload)
+        if not _layout_row_matches(row, values):
+            assignments = ", ".join(f"{key} = ?" for key in values)
+            db.execute(f"UPDATE subtitle_layouts SET {assignments} WHERE id = ?",
+                       (*values.values(), row["id"]))
         now = _now()
         _set_active_subtitle_layout(db, video_id, row["id"], now)
         refreshed = db.execute(

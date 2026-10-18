@@ -287,6 +287,10 @@ class SubtitlePersistenceContracts(StoreTestCase):
             nested = payload if target == "collection" else payload["layouts"][0]
             nested["layout_json"] = {"source_lines": ["forged"], "translated_lines": []}
             invalid.append(("nested layout_json " + target, payload))
+        payload = copy.deepcopy(self.payload)
+        payload["layout"] = copy.deepcopy(payload["layouts"][0])
+        payload["layouts"][0]["source_lines"] = ["forged"]
+        invalid.append(("invalid canonical cue with valid sibling alias", payload))
         for function in (store.save_subtitle_layout, store.apply_subtitle_layout):
             for label, payload in invalid:
                 with self.subTest(function=function.__name__, field=label):
@@ -308,6 +312,43 @@ class SubtitlePersistenceContracts(StoreTestCase):
             with self.assertRaises(ValueError):
                 function(self.video_id, layout_id=second["id"], owner=OWNER)
             self.assertEqual(self.state(), before)
+
+    def test_canonical_layout_strips_unvalidated_alias_on_save_apply_and_restore(self):
+        for key in (None, "wrapped-cues", "layouts", "layout_results", "results", "cues", "segments", "items"):
+            with self.subTest(representation=key or "standalone"):
+                canonical = copy.deepcopy(self.payload if key else self.payload["layouts"][0])
+                if key == "wrapped-cues":
+                    canonical["layouts"] = [{"layout": item} for item in canonical["layouts"]]
+                elif key and key != "layouts":
+                    canonical[key] = canonical.pop("layouts")
+                canonical["metadata"] = {"review_note": "preserve supported metadata"}
+                canonical["layout"] = {"cue_id": self.rows[0]["id"],
+                                       "source_lines": ["FORGED source"]}
+                saved = store.save_subtitle_layout(self.video_id, canonical, owner=OWNER,
+                                                   activate=False, deduplicate=False)
+                self.assertNotIn("layout", saved["layout_json"])
+                self.assertEqual(saved["layout_json"]["metadata"], canonical["metadata"])
+                for function in (store.apply_subtitle_layout, store.restore_subtitle_layout):
+                    # Simulate a mixed-shape row persisted before this fix.
+                    contaminated = copy.deepcopy(saved["layout_json"])
+                    contaminated["layout"] = canonical["layout"]
+                    with store.connect() as db:
+                        db.execute("UPDATE subtitle_layouts SET layout_json = ? WHERE id = ?",
+                                   (json.dumps(contaminated), saved["id"]))
+                    before_count = len(store.list_subtitle_layouts(self.video_id, owner=OWNER))
+                    result = function(self.video_id, layout_id=saved["id"], owner=OWNER)
+                    self.assertNotIn("layout", result["layout_json"])
+                    self.assertEqual(result["layout_json"]["metadata"], canonical["metadata"])
+                    self.assertEqual(store.list_segments(self.video_id, owner=OWNER), self.rows)
+                    if function is store.apply_subtitle_layout:
+                        self.assertEqual(result["id"], saved["id"])
+                        self.assertEqual(result["layout_revision"], saved["layout_revision"])
+                        self.assertNotIn("layout", store.get_subtitle_layout(
+                            self.video_id, saved["id"], owner=OWNER)["layout_json"])
+                    else:
+                        self.assertEqual(result["restored_from"], saved["id"])
+                    self.assertEqual(len(store.list_subtitle_layouts(self.video_id, owner=OWNER)),
+                                     before_count + int(function is store.restore_subtitle_layout))
 
     def test_player_language_settings_preserve_legacy_explicit_choices(self):
         for mode in MODES:
