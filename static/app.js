@@ -206,22 +206,27 @@ function clearSubtitleLayoutState() {
 
 function subtitleLayoutItems(value) {
   if (!value || typeof value !== "object") return [];
-  const candidates = [
-    value.layouts,
-    value.layout_results,
-    value.results,
-    value.cues,
-    value.segments,
-    value.items,
-    value.layout_json?.layouts,
-    value.layout_json?.layout_results,
-    value.layout?.layouts,
-    value.layout?.layout_results,
-  ];
-  for (const candidate of candidates) {
-    if (Array.isArray(candidate)) return candidate;
+  if (Array.isArray(value)) return value;
+  for (const key of ["layouts", "layout_results", "results", "cues", "segments", "items"]) {
+    if (Array.isArray(value[key])) return value[key];
   }
-  if (value.cue_id != null || value.id != null || value.ordinal != null) return [value];
+  // History rows carry summary lines and a revision UUID, not a standalone cue.
+  const history = value.layout_revision != null && value.cue_id == null
+    && value.source_text == null && value.translated_text == null
+    && ("layout_json" in value || "layout" in value);
+  const cue = value.cue_id != null || value.source_text != null || value.translated_text != null
+    || Array.isArray(value.source_lines) || Array.isArray(value.translated_lines)
+    || (value.source && typeof value.source === "object")
+    || (value.translated && typeof value.translated === "object");
+  if (cue && !history) return [value];
+  for (const nested of [value.layout_json, value.layout]) {
+    if (nested && typeof nested === "object" && nested !== value) {
+      const items = subtitleLayoutItems(nested);
+      if (items.length) return items;
+    }
+  }
+  if ("layout_json" in value || "layout" in value) return [];
+  if (value.id != null || value.ordinal != null) return [value];
   return [];
 }
 
@@ -243,18 +248,71 @@ function normaliseSubtitleLayoutPayload(payload) {
   };
 }
 
+function canonicalCaptionLanguage(value) {
+  if (value && typeof value === "object") {
+    return canonicalCaptionLanguage(value.mode ?? value.language_mode);
+  }
+  const mode = String(value ?? "").trim().toLowerCase();
+  return ["original", "translated", "bilingual"].includes(mode) ? mode : null;
+}
+
+function subtitleLayoutLanguageMode(value) {
+  if (!value || typeof value !== "object") return null;
+  const candidates = [
+    value.language_mode,
+    value.layout_context?.language_mode,
+    value.layout_json?.language_mode,
+    value.layout?.language_mode,
+    value.metadata?.language_mode,
+    value.layout_json?.layout_context?.language_mode,
+    value.layout?.layout_context?.language_mode,
+  ];
+  for (const candidate of candidates) {
+    const mode = canonicalCaptionLanguage(candidate);
+    if (mode) return mode;
+  }
+  return null;
+}
+
+function activeCaptionLanguageDefault() {
+  return subtitleLayoutLanguageMode(state.activeSubtitleLayout) || "bilingual";
+}
+
+function playerCaptionMode() {
+  const settings = state.video?.settings || {};
+  if (settings.caption_mode === "none") return "none";
+  return canonicalCaptionLanguage(settings.caption_language_override) || activeCaptionLanguageDefault();
+}
+
+function playerCaptionSelection() {
+  const settings = state.video?.settings || {};
+  return settings.caption_mode === "none" ? "none"
+    : canonicalCaptionLanguage(settings.caption_language_override) || "auto";
+}
+
+function selectPlayerCaptionMode(mode) {
+  if (!state.video) return;
+  state.video.settings = { ...state.video.settings,
+    caption_language_override: canonicalCaptionLanguage(mode) };
+  $("#captionModeSelect").value = mode;
+  saveSettings();
+  syncCaptionModeButtons();
+}
+
 function subtitleLayoutCueFor(segment, index, layout = state.activeSubtitleLayout) {
   const items = subtitleLayoutItems(layout);
   if (!items.length) return null;
   const id = segment?.id ?? segment?.cue_id;
   const ordinal = segment?.ordinal;
   let match = items.find((item) => item && id != null
-    && String(item.id ?? item.cue_id ?? "") === String(id));
+    && String(item.cue_id ?? item.id ?? "") === String(id));
   if (!match && ordinal != null) {
     match = items.find((item) => item && item.ordinal != null
+      && (id == null || (item.cue_id == null && item.id == null))
       && String(item.ordinal) === String(ordinal));
   }
-  if (!match && items[index]) match = items[index];
+  if (!match && items[index] && items.every((item) => item
+      && item.id == null && item.cue_id == null && item.ordinal == null)) match = items[index];
   return match || null;
 }
 
@@ -336,6 +394,8 @@ async function loadSubtitleLayouts(videoId, token = state.subtitleLayoutRequestT
     const candidate = activeResult.active || collection.active;
     state.activeSubtitleLayout = subtitleLayoutIsCurrent(candidate) ? candidate : null;
     state.subtitleLayoutActiveRevision = state.activeSubtitleLayout?.layout_revision ?? null;
+    $("#captionModeSelect").value = playerCaptionSelection();
+    syncCaptionModeButtons();
     renderCurrentCaption();
   } catch (error) {
     if (token !== state.subtitleLayoutRequestToken || state.video?.id !== videoId) return;
@@ -345,6 +405,8 @@ async function loadSubtitleLayouts(videoId, token = state.subtitleLayoutRequestT
     state.subtitleLayoutContentHash = "";
     state.subtitleLayoutBaseRevision = state.video?.current_subtitle_revision ?? 0;
     state.subtitleLayoutActiveRevision = null;
+    $("#captionModeSelect").value = playerCaptionSelection();
+    syncCaptionModeButtons();
     renderCurrentCaption();
     if (error.status !== 404) notify(`字幕排版載入失敗：${error.message}`);
   }
@@ -1429,7 +1491,7 @@ function applySettings() {
     const readout = $(`#${captionStyleControlId(field.key)}Value`);
     if (readout) readout.textContent = captionStyleReadout(field, value);
   });
-  $("#captionModeSelect").value = settings.caption_mode || "bilingual";
+  $("#captionModeSelect").value = playerCaptionSelection();
   $("#captionFormatButton").textContent = style.format.toUpperCase();
   syncCaptionModeButtons();
   const overlay = $("#captionOverlay");
@@ -1482,25 +1544,18 @@ function hexToRgba(hex, alpha) {
 }
 
 function _subtitleLayoutRows() {
-  const layout = state.activeSubtitleLayout;
-  if (!layout) return [];
-  const rows = layout.layouts || layout.layout?.layouts || layout.layout_json?.layouts || [];
-  return Array.isArray(rows) ? rows : [];
+  return subtitleLayoutItems(state.activeSubtitleLayout);
 }
 
 function _subtitleLayoutRowForSegment(segment, index) {
-  const rows = _subtitleLayoutRows();
-  return rows.find((row) => row && row.id != null && String(row.id) === String(segment.id))
-    || rows.find((row) => row && row.cue_id != null && String(row.cue_id) === String(segment.id))
-    || rows.find((row) => row && row.ordinal != null && String(row.ordinal) === String(segment.ordinal))
-    || (rows.length === activeSegments().length ? rows[index] : null);
+  return subtitleLayoutCueFor(segment, index);
 }
 
 function _subtitleLayoutLines(row, language, fallback) {
   if (!row) return fallback ? [fallback] : [];
   const detail = row[language] || {};
   const lines = detail.raw_lines || detail.lines || row[`${language}_raw_lines`] || row[`${language}_lines`];
-  return Array.isArray(lines) ? lines.map((line) => String(line)) : (fallback ? [fallback] : []);
+  return Array.isArray(lines) && lines.length ? lines.map((line) => String(line)) : (fallback ? [fallback] : []);
 }
 
 function _renderCaptionLines(element, lines, approved) {
@@ -1526,7 +1581,7 @@ function renderCurrentCaption() {
   const segmentIndex = segments.findIndex((item) => milliseconds >= item.start_ms && milliseconds <= item.end_ms);
   const segment = segmentIndex < 0 ? null : segments[segmentIndex];
   const overlay = $("#captionOverlay");
-  const mode = state.video.settings?.caption_mode || "bilingual";
+  const mode = playerCaptionMode();
   if (mode === "none" || !segment || (!segment.source_text && !segment.translated_text)) {
     overlay.hidden = true;
     return;
@@ -1542,8 +1597,8 @@ function renderCurrentCaption() {
   const translation = $("#captionTranslation");
   const translationLines = _subtitleLayoutLines(row, "translated", segment.translated_text);
   _renderCaptionLines(translation, translationLines, approved);
-  translation.hidden = mode !== "bilingual" || !translationLines.join("") || !segment.source_text;
-  overlay.hidden = false;
+  translation.hidden = mode !== "bilingual" || !translationLines.join("");
+  overlay.hidden = $("#captionSource").hidden && translation.hidden;
 }
 
 function captionStyleReadout(field, value) {
@@ -1842,10 +1897,9 @@ async function stopGeneration() {
 function downloadExport(format) {
   if (!state.video) return;
   const link = document.createElement("a");
-  const mode = state.video.settings?.caption_mode || "bilingual";
-  const language = mode === "none" ? "bilingual" : mode === "translated" ? "translated" : "bilingual";
+  const language = activeCaptionLanguageDefault();
   link.href = `/api/videos/${state.video.id}/captions?format=${encodeURIComponent(format)}&language=${language}`;
-  link.download = `vidora-bilingual.${format}`;
+  link.download = `vidora-${language}.${format}`;
   document.body.append(link);
   link.click();
   link.remove();
@@ -3156,10 +3210,7 @@ function captionFormatSupport() {
 }
 
 function captionLanguageDefault() {
-  const mode = state.video?.settings?.caption_mode || "bilingual";
-  if (mode === "translated") return "translated";
-  if (mode === "none") return "original";
-  return "bilingual";
+  return activeCaptionLanguageDefault();
 }
 
 function openCaptionOutput(mode = "embed") {
@@ -3292,10 +3343,9 @@ function persistPlaybackProgress() {
 }
 
 function cycleCaptionMode() {
-  const modes = ["none", "translated", "bilingual"];
+  const modes = ["auto", "none", "original", "translated", "bilingual"];
   const select = $("#captionModeSelect");
-  select.value = modes[(modes.indexOf(select.value) + 1) % modes.length];
-  saveSettings();
+  selectPlayerCaptionMode(modes[(modes.indexOf(select.value) + 1) % modes.length]);
 }
 
 function syncCaptionModeButtons() {
@@ -3607,10 +3657,9 @@ function wireEvents() {
   stylePanel.addEventListener("input", reactToStyleInput);
   stylePanel.addEventListener("change", reactToStyleInput);
   $("#resetCaptionStyleButton").addEventListener("click", resetCaptionStyle);
-  $("#captionModeSelect").addEventListener("change", () => { saveSettings(); syncCaptionModeButtons(); });
+  $("#captionModeSelect").addEventListener("change", () => selectPlayerCaptionMode($("#captionModeSelect").value));
   document.querySelectorAll("[data-caption-mode]").forEach((button) => button.addEventListener("click", () => {
-    $("#captionModeSelect").value = button.dataset.captionMode;
-    saveSettings();
+    selectPlayerCaptionMode(button.dataset.captionMode);
   }));
   $("#captionFormatButton").addEventListener("click", () => {
     if (!state.video) return;
@@ -3742,7 +3791,7 @@ function wireEvents() {
   $("#subtitleLayoutButton").addEventListener("click", openSubtitleLayoutDialog);
   $("#closeSubtitleLayoutButton").addEventListener("click", () => closeDialogById("#subtitleLayoutDialog"));
   $("#previewSubtitleLayoutButton").addEventListener("click", previewSubtitleLayout);
-  $("#restoreSubtitleLayoutButton").addEventListener("click", restoreSubtitleLayout);
+  $("#restoreSubtitleLayoutButton").addEventListener("click", () => restoreSubtitleLayout());
   $("#subtitleLayoutForm").addEventListener("submit", applySubtitleLayout);
   $("#closeBatchEditButton").addEventListener("click", () => closeDialogById("#batchEditDialog"));
   $("#closeRevisionButton").addEventListener("click", () => closeDialogById("#revisionDialog"));

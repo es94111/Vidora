@@ -177,8 +177,21 @@ class MarkupIntegrityTests(unittest.TestCase):
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertIn('language_mode:', source)
         self.assertIn('function previousSubtitleLayout()', source)
+        self.assertIn('function activeCaptionLanguageDefault()', source)
+        self.assertIn('function subtitleLayoutLanguageMode(value)', source)
+        self.assertIn('return activeCaptionLanguageDefault();', source)
+        self.assertIn('const language = activeCaptionLanguageDefault();', source)
         self.assertIn('languageMode !== "translated"', source)
         self.assertIn('languageMode !== "original"', source)
+
+    def test_player_none_does_not_drive_output_language(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        start = source.index('function captionLanguageDefault()')
+        end = source.index('\n}\n', start) + 2
+        self.assertNotIn('caption_mode', source[start:end])
+        start = source.index('function downloadExport(format)')
+        end = source.index('\n}\n', start) + 2
+        self.assertNotIn('caption_mode', source[start:end])
 
     def test_the_page_tags_are_balanced(self):
         parser = TagBalanceParser()

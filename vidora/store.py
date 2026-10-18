@@ -4,11 +4,12 @@ import os
 import re
 import sqlite3
 import uuid
+from collections.abc import Mapping
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import captions, corrections, languages, migrations, subtitles
+from . import captions, corrections, languages, migrations, subtitle_layout, subtitles
 
 
 DATA_DIR = Path(os.environ.get("VIDORA_DATA_DIR", "./data")).resolve()
@@ -61,6 +62,7 @@ def initialize():
         migrations.upgrade(connection, DATA_DIR / "backups", migration_owner())
     finally:
         connection.close()
+    _upgrade_subtitle_layout_hashes()
 
 
 def _scoped(column, owner):
@@ -82,7 +84,13 @@ def _decode_video(row, with_segments=False):
     if row is None:
         return None
     video = dict(row)
-    video["settings"] = {**DEFAULT_SETTINGS, **json.loads(video.pop("settings_json"))}
+    saved_settings = json.loads(video.pop("settings_json"))
+    if "caption_language_override" not in saved_settings:
+        legacy_mode = saved_settings.get("caption_mode")
+        saved_settings["caption_language_override"] = (
+            legacy_mode if legacy_mode in {"original", "translated"} else None
+        )
+    video["settings"] = {**DEFAULT_SETTINGS, **saved_settings}
     video["language"] = languages.describe(
         {"mode": video.get("language_mode") or languages.DEFAULT_MODE,
          "ids": _loads(video.get("language_ids_json"), [])},
@@ -583,11 +591,18 @@ def update_settings(video_id, settings, owner=None):
         return None
     merged = dict(current["settings"])
     merged.update(settings)
+    if "caption_mode" in settings and "caption_language_override" not in settings:
+        requested_mode = settings["caption_mode"]
+        merged["caption_language_override"] = (
+            requested_mode if requested_mode in {"original", "translated", "bilingual"} else None
+        )
     # Every style field is validated by the shared schema, so the stored value is
     # exactly the value the player and the ASS export receive (G07).
     merged.update(captions.clean_caption_style(merged))
-    if merged.get("caption_mode") not in {"none", "translated", "bilingual"}:
+    if merged.get("caption_mode") not in {"auto", "none", "original", "translated", "bilingual"}:
         merged["caption_mode"] = "bilingual"
+    if merged.get("caption_language_override") not in {None, "original", "translated", "bilingual"}:
+        merged["caption_language_override"] = None
     if merged.get("caption_format") not in {"ass", "vtt"}:
         merged["caption_format"] = "vtt"
     for key in ("font_color", "background_color"):
@@ -1136,6 +1151,7 @@ def _subtitle_snapshot(db, video_id):
     ).fetchall()
     return [
         {
+            "cue_id": int(row["id"]),
             "ordinal": int(row["ordinal"]),
             "start_ms": int(row["start_ms"]),
             "end_ms": int(row["end_ms"]),
@@ -1146,9 +1162,49 @@ def _subtitle_snapshot(db, video_id):
     ]
 
 
-def _subtitle_content_hash(db, video_id):
-    payload = _canonical_json(_subtitle_snapshot(db, video_id)).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
+def _subtitle_content_hash(db, video_id, *, include_identity=True):
+    snapshot = _subtitle_snapshot(db, video_id)
+    if not include_identity:
+        snapshot = [{key: value for key, value in cue.items() if key != "cue_id"}
+                    for cue in snapshot]
+    return hashlib.sha256(_canonical_json(snapshot).encode("utf-8")).hexdigest()
+
+
+def _subtitle_layout_hash_matches(db, video_id, layout):
+    expected = layout.get("content_hash")
+    if expected == _subtitle_content_hash(db, video_id):
+        return True
+    if expected != _subtitle_content_hash(db, video_id, include_identity=False):
+        return False
+    # Pre-1.8.2 hashes omitted cue ids. Accept only reconstructable layouts,
+    # including their saved identities, never a text-only hash on its own.
+    try:
+        _validate_subtitle_layout_payload(
+            db, video_id, _layout_row_payload(layout), recover_legacy_breaks=True,
+        )
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return False
+    return True
+
+
+def _upgrade_subtitle_layout_hashes():
+    """Keep valid pre-1.8.2 layout history usable with identity-aware hashes."""
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        for row in db.execute("SELECT * FROM subtitle_layouts").fetchall():
+            current_hash = _subtitle_content_hash(db, row["video_id"])
+            if row["content_hash"] == current_hash:
+                continue
+            layout = _decode_layout(row)
+            if not _subtitle_layout_hash_matches(db, row["video_id"], layout):
+                continue
+            payload = _layout_row_payload(row)
+            _validate_subtitle_layout_payload(db, row["video_id"], payload, recover_legacy_breaks=True)
+            _prepare_layout_payload(payload, row["base_subtitle_revision"], current_hash)
+            values = _layout_compare_values(payload)
+            assignments = ", ".join(f"{key} = ?" for key in values)
+            db.execute(f"UPDATE subtitle_layouts SET {assignments}, content_hash = ? WHERE id = ?",
+                       (*values.values(), current_hash, row["id"]))
 
 
 class SubtitleLayoutConflict(Exception):
@@ -1190,8 +1246,9 @@ def _decode_layout(row):
 
 def _layout_payload(layout, *, policy=None, manual_breaks=None, locked_ranges=None,
                     warnings=None, reasons=None, layout_context=None):
-    if hasattr(layout, "as_dict"):
-        payload = layout.as_dict()
+    layout_object = layout if hasattr(layout, "as_dict") else None
+    if layout_object is not None:
+        payload = layout_object.as_dict()
     elif isinstance(layout, dict):
         payload = dict(layout)
     else:
@@ -1203,15 +1260,404 @@ def _layout_payload(layout, *, policy=None, manual_breaks=None, locked_ranges=No
     payload.setdefault("translated_breaks", payload.get("translated", {}).get("grapheme_breaks", []))
     payload["warnings"] = list(warnings if warnings is not None else payload.get("warnings", []))
     payload["policy_version"] = str(payload.get("policy_version") or "subtitle-layout-v1")
+    inferred_policy = payload.get("layout_policy", {})
+    if policy is None and not inferred_policy and layout_object is not None:
+        source_layout = getattr(layout_object, "source", None)
+        max_width = getattr(source_layout, "max_width", None)
+        if max_width is not None:
+            inferred_policy = {"max_width": max_width}
     return {
         "layout": payload,
-        "policy": policy if policy is not None else payload.get("layout_policy", {}),
-        "manual_breaks": list(manual_breaks if manual_breaks is not None else payload.get("manual_breaks", [])),
-        "locked_ranges": list(locked_ranges if locked_ranges is not None else payload.get("locked_ranges", [])),
+        "policy": policy if policy is not None else inferred_policy,
+        "manual_breaks": _json_safe(manual_breaks if manual_breaks is not None else payload.get("manual_breaks", [])),
+        "locked_ranges": _json_safe(locked_ranges if locked_ranges is not None else payload.get("locked_ranges", [])),
         "warnings": payload["warnings"],
         "reasons": list(reasons if reasons is not None else payload.get("reasons", [])),
         "layout_context": layout_context if layout_context is not None else payload.get("layout_context", {}),
     }
+
+
+_LAYOUT_MISSING = object()
+
+
+def _layout_candidate_items(data):
+    """Return persisted layout items without treating nested language data as cues."""
+    if not isinstance(data, Mapping):
+        raise ValueError("layout 必須是 JSON 物件。")
+    for key in ("layouts", "layout_results", "results", "cues", "segments", "items"):
+        value = data.get(key)
+        if isinstance(value, (list, tuple)):
+            return list(value), True
+    return [data], False
+
+
+def _layout_value(item, key, default=_LAYOUT_MISSING):
+    if not isinstance(item, Mapping):
+        return default
+    return item.get(key, default)
+
+
+def _layout_language_value(item, language, key):
+    value = _layout_value(item, f"{language}_{key}")
+    if value is not _LAYOUT_MISSING:
+        return value
+    detail = _layout_value(item, language)
+    if isinstance(detail, Mapping) and key in detail:
+        return detail[key]
+    return _LAYOUT_MISSING
+
+
+def _layout_item_mapping(item):
+    if not isinstance(item, Mapping):
+        raise ValueError("字幕排版項目必須是 JSON 物件。")
+    if "layout_json" in item:
+        raise ValueError("字幕排版項目不可包含另一份 layout_json。")
+    nested = item.get("layout")
+    if isinstance(nested, Mapping) and not any(
+        key in item for key in (
+            "cue_id", "id", "ordinal", "source_text", "translated_text",
+            "source_lines", "translated_lines", "source", "translated",
+        )
+    ):
+        return nested
+    return item
+
+
+def _layout_int(value, field):
+    if isinstance(value, bool):
+        raise ValueError(f"{field} 必須是整數。")
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{field} 必須是整數。") from None
+    if isinstance(value, float) and value != parsed:
+        raise ValueError(f"{field} 必須是整數。")
+    return parsed
+
+
+def _layout_identity(item):
+    item = _layout_item_mapping(item)
+    cue_id = item.get("cue_id", _LAYOUT_MISSING)
+    item_id = item.get("id", _LAYOUT_MISSING)
+    if cue_id is not _LAYOUT_MISSING and item_id is not _LAYOUT_MISSING:
+        if cue_id is not None and item_id is not None and str(cue_id) != str(item_id):
+            raise ValueError("字幕排版項目的 cue id 不一致。")
+    identity = cue_id if cue_id is not _LAYOUT_MISSING else item_id
+    ordinal = item.get("ordinal", _LAYOUT_MISSING)
+    return identity, ordinal
+
+
+def _layout_control_for_segment(value, segment, index):
+    """Select a manual-break/locked-range control for one live cue."""
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        return value
+    if "start" in value or "end" in value:
+        return [dict(value)]
+    if {"source", "translated", "all", "default", "*"}.intersection(value):
+        return value
+    for key in (segment.get("id"), segment.get("ordinal"), index):
+        if key is None:
+            continue
+        if key in value:
+            return value[key]
+        if str(key) in value:
+            return value[str(key)]
+    return value.get("default", value.get("all", value.get("*")))
+
+
+def _layout_options_for_validation(payload, data, segment, index, item):
+    manual = _layout_control_for_segment(payload["manual_breaks"] or item.get("manual_breaks"), segment, index)
+    locked = _layout_control_for_segment(payload["locked_ranges"] or item.get("locked_ranges"), segment, index)
+    protection = item.get("layout_options") or {}
+    if not isinstance(protection, Mapping):
+        raise ValueError("layout_options 必須是 JSON 物件。")
+    options = {key: protection[key] for key in (
+        "source_protected_terms", "translated_protected_terms", "terms", "phrases",
+        "source_names", "translated_names",
+    ) if key in protection}
+    if isinstance(manual, Mapping):
+        options["source_manual_breaks"] = manual.get(
+            "source", manual.get("all", manual.get("default", manual.get("*")))
+        )
+        options["translated_manual_breaks"] = manual.get(
+            "translated", manual.get("all", manual.get("default", manual.get("*")))
+        )
+    elif manual is not None:
+        options["manual_breaks"] = manual
+    if isinstance(locked, Mapping):
+        options["source_locked_ranges"] = locked.get(
+            "source", locked.get("all", locked.get("default", locked.get("*")))
+        )
+        options["translated_locked_ranges"] = locked.get(
+            "translated", locked.get("all", locked.get("default", locked.get("*")))
+        )
+    elif locked is not None:
+        options["locked_ranges"] = locked
+    context = payload["layout_context"]
+    context_mode = context.get("language_mode") if isinstance(context, Mapping) else None
+    modes = [subtitle_layout.normalize_language_mode(value)["mode"]
+             for value in (item.get("language_mode"), data.get("language_mode"), context_mode)
+             if value is not None]
+    if len(set(modes)) > 1:
+        raise ValueError("字幕排版的語言模式不一致。")
+    options["language_mode"] = modes[0] if modes else "bilingual"
+    for language in ("source", "translated"):
+        detail = item.get(language)
+        if isinstance(detail, Mapping) and detail.get("language"):
+            options[f"{language}_language"] = detail["language"]
+    return options
+
+
+def _layout_policy_for_validation(payload, items):
+    policy = payload["policy"]
+    if isinstance(policy, Mapping):
+        mapping = dict(policy)
+    elif isinstance(policy, subtitle_layout.LayoutPolicy):
+        return policy
+    elif policy:
+        mapping = _json_safe(policy)
+        if not isinstance(mapping, Mapping):
+            raise ValueError("layout policy 必須是 JSON 物件。")
+        mapping = dict(mapping)
+    else:
+        mapping = {}
+    if not mapping:
+        widths = []
+        for raw_item in items:
+            item = _layout_item_mapping(raw_item)
+            for language in ("source", "translated"):
+                detail = item.get(language)
+                if isinstance(detail, Mapping) and detail.get("max_width") is not None:
+                    widths.append(detail["max_width"])
+        if widths and all(value == widths[0] for value in widths):
+            mapping["max_width"] = widths[0]
+    try:
+        return subtitle_layout.LayoutPolicy.from_mapping(mapping)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"無法重建字幕排版規則：{error}") from error
+
+
+def _layout_metadata(data, context, key):
+    value = data.get(key, _LAYOUT_MISSING) if isinstance(data, Mapping) else _LAYOUT_MISSING
+    if value is _LAYOUT_MISSING and isinstance(context, Mapping):
+        value = context.get(key, _LAYOUT_MISSING)
+    return value
+
+
+def _layout_selected_rows(live_rows, data, context, items, collection):
+    by_id = {str(row["id"]): row for row in live_rows}
+    by_ordinal = {str(row["ordinal"]): row for row in live_rows}
+    selected_ids = _layout_metadata(data, context, "selected_segment_ids")
+    selected_ordinals = _layout_metadata(data, context, "selected_ordinals")
+    if selected_ids is not _LAYOUT_MISSING and not isinstance(selected_ids, (list, tuple)):
+        raise ValueError("selected_segment_ids 必須是清單。")
+    if selected_ordinals is not _LAYOUT_MISSING and not isinstance(selected_ordinals, (list, tuple)):
+        raise ValueError("selected_ordinals 必須是清單。")
+    if selected_ids is not _LAYOUT_MISSING and selected_ordinals is not _LAYOUT_MISSING:
+        if len(selected_ids) != len(selected_ordinals):
+            raise ValueError("字幕排版選取資訊數量不一致。")
+    if selected_ids is not _LAYOUT_MISSING:
+        rows = []
+        for index, cue_id in enumerate(selected_ids):
+            row = by_id.get(str(cue_id))
+            if row is None:
+                raise ValueError("字幕排版包含不存在的 cue id。")
+            if selected_ordinals is not _LAYOUT_MISSING and row["ordinal"] != _layout_int(
+                selected_ordinals[index], "selected_ordinals"
+            ):
+                raise ValueError("字幕排版的 cue id 與 ordinal 不一致。")
+            rows.append(row)
+        return rows
+    if selected_ordinals is not _LAYOUT_MISSING:
+        rows = []
+        for ordinal in selected_ordinals:
+            row = by_ordinal.get(str(_layout_int(ordinal, "selected_ordinals")))
+            if row is None:
+                raise ValueError("字幕排版包含不存在的 ordinal。")
+            rows.append(row)
+        return rows
+
+    identities = []
+    for raw_item in items:
+        identity, ordinal = _layout_identity(raw_item)
+        identities.append((identity, ordinal))
+    has_identity = any(identity is not _LAYOUT_MISSING and identity is not None for identity, _ in identities)
+    has_ordinal = any(ordinal is not _LAYOUT_MISSING and ordinal is not None for _, ordinal in identities)
+    if not has_identity and not has_ordinal:
+        if len(items) == len(live_rows):
+            return list(live_rows)
+        if len(items) == 1 and len(live_rows) == 1:
+            return list(live_rows)
+        raise ValueError("字幕排版無法對應目前的字幕片段。")
+    rows = []
+    for identity, ordinal in identities:
+        row = None
+        if identity is not _LAYOUT_MISSING and identity is not None:
+            row = by_id.get(str(identity))
+        if row is None and ordinal is not _LAYOUT_MISSING and ordinal is not None:
+            row = by_ordinal.get(str(_layout_int(ordinal, "ordinal")))
+        if row is None:
+            raise ValueError("字幕排版包含不存在的字幕片段。")
+        if identity is not _LAYOUT_MISSING and identity is not None and str(row["id"]) != str(identity):
+            raise ValueError("字幕排版的 cue id 不一致。")
+        if ordinal is not _LAYOUT_MISSING and ordinal is not None and row["ordinal"] != _layout_int(ordinal, "ordinal"):
+            raise ValueError("字幕排版的 ordinal 不一致。")
+        rows.append(row)
+    if len({row["id"] for row in rows}) != len(rows):
+        raise ValueError("字幕排版包含重複的字幕片段。")
+    return rows
+
+
+def _layout_lines_for_validation(item, language):
+    value = _layout_language_value(item, language, "lines")
+    if value is _LAYOUT_MISSING:
+        raise ValueError(f"字幕排版缺少 {language}_lines。")
+    if not isinstance(value, (list, tuple)):
+        raise ValueError(f"{language}_lines 必須是清單。")
+    return list(value)
+
+
+def _layout_breaks_for_validation(item, language):
+    value = _layout_language_value(item, language, "grapheme_breaks")
+    if value is _LAYOUT_MISSING:
+        value = _layout_value(item, f"{language}_breaks")
+    if value is _LAYOUT_MISSING:
+        return None
+    if not isinstance(value, (list, tuple)):
+        raise ValueError(f"{language}_breaks 必須是清單。")
+    return [_layout_int(break_value, f"{language}_breaks") for break_value in value]
+
+
+def _layout_validate_item(item, row, result):
+    item = _layout_item_mapping(item)
+    identity, ordinal = _layout_identity(item)
+    if identity is not _LAYOUT_MISSING and identity is not None and str(identity) != str(row["id"]):
+        raise ValueError("字幕排版的 cue id 與目前字幕不一致。")
+    if ordinal is not _LAYOUT_MISSING and ordinal is not None and _layout_int(ordinal, "ordinal") != row["ordinal"]:
+        raise ValueError("字幕排版的 ordinal 與目前字幕不一致。")
+    expected_values = {
+        "source_text": row["source_text"] or "",
+        "translated_text": row["translated_text"] or "",
+        "start_ms": row["start_ms"],
+        "end_ms": row["end_ms"],
+    }
+    for key, expected in expected_values.items():
+        value = item.get(key, _LAYOUT_MISSING)
+        if value is _LAYOUT_MISSING:
+            detail = item.get("source" if key == "source_text" else "translated" if key == "translated_text" else "")
+            if isinstance(detail, Mapping) and key.endswith("_text"):
+                value = detail.get("text", _LAYOUT_MISSING)
+        if value is not _LAYOUT_MISSING and ("text" in key and str(value) != expected or "text" not in key and _layout_int(value, key) != expected):
+            raise ValueError("字幕排版的字幕內容或時間與目前字幕不一致。")
+        if value is _LAYOUT_MISSING:
+            raise ValueError("字幕排版缺少字幕內容或時間。")
+    for language, actual in (("source", result.source_lines), ("translated", result.translated_lines)):
+        if _layout_lines_for_validation(item, language) != list(actual):
+            raise ValueError("字幕排版顯示行與目前排版規則不一致。")
+        canonical = getattr(result, language).as_dict()
+        detail = item.get(language)
+        if isinstance(detail, Mapping):
+            for key in ("text", "lines", "raw_lines", "grapheme_breaks"):
+                if key in detail and detail[key] != canonical[key]:
+                    raise ValueError("字幕排版的巢狀語言資料與重建結果不一致。")
+        for key in ("raw_lines", "grapheme_breaks"):
+            alias = f"{language}_{key}"
+            if alias in item and item[alias] != canonical[key]:
+                raise ValueError("字幕排版的語言資料與重建結果不一致。")
+        breaks = _layout_breaks_for_validation(item, language)
+        expected_breaks = list(getattr(result, f"{language}_breaks"))
+        if breaks is not None and breaks != expected_breaks:
+            raise ValueError("字幕排版斷點與目前排版規則不一致。")
+        if f"{language}_breaks" in item and item[f"{language}_breaks"] != expected_breaks:
+            raise ValueError("字幕排版斷點與目前排版規則不一致。")
+    for key, expected in (("content_preserved", result.content_preserved), ("timing_preserved", result.timing_preserved)):
+        if key in item and bool(item[key]) is not bool(expected):
+            raise ValueError("字幕排版未保留字幕內容或時間。")
+
+
+def _legacy_layout_break_options(item, options):
+    """Recover lost v1.8.1 controls, still requiring exact canonical reconstruction."""
+    recovered = {key: value for key, value in options.items() if key != "manual_breaks"}
+    for language in ("source", "translated"):
+        detail = item.get(language)
+        breaks = _layout_breaks_for_validation(item, language)
+        if not isinstance(detail, Mapping) or not isinstance(detail.get("raw_lines"), list) or breaks is None:
+            raise ValueError("舊版字幕排版缺少可驗證的原始行或斷點。")
+        recovered[f"{language}_manual_breaks"] = breaks
+    return recovered
+
+
+def _validate_subtitle_layout_payload(db, video_id, payload, *, recover_legacy_breaks=False):
+    """Reject layout data that cannot be rebuilt from the current live cues."""
+    data = payload["layout"]
+    if "layout_json" in data:
+        raise ValueError("請提供排版結果或使用已保存排版的 id，不可巢狀包含 layout_json。")
+    items, collection = _layout_candidate_items(data)
+    if not items:
+        raise ValueError("字幕排版至少需要一個字幕片段。")
+    context = payload["layout_context"] if isinstance(payload["layout_context"], Mapping) else {}
+    live_rows = [dict(row) for row in db.execute(
+        "SELECT id, ordinal, start_ms, end_ms, source_text, translated_text "
+        "FROM transcript_segments WHERE video_id = ? ORDER BY ordinal, id",
+        (video_id,),
+    ).fetchall()]
+    if not live_rows:
+        raise ValueError("目前沒有可供字幕排版的字幕片段。")
+    rows = _layout_selected_rows(live_rows, data, context, items, collection)
+    if len(rows) != len(items):
+        raise ValueError("字幕排版的 cue 數量與目前字幕不一致。")
+    if len({row["id"] for row in rows}) != len(rows):
+        raise ValueError("字幕排版包含重複的字幕片段。")
+    if collection and [row["ordinal"] for row in rows] != sorted(row["ordinal"] for row in rows):
+        raise ValueError("字幕排版的字幕順序與目前字幕不一致。")
+    policy = _layout_policy_for_validation(payload, items)
+    policy_version = str(data.get("policy_version") or "subtitle-layout-v1")
+    if policy_version != subtitle_layout.POLICY_VERSION:
+        raise ValueError("不支援的字幕排版版本。")
+    canonical_items = []
+    modes = set()
+    recovered_controls = False
+    for index, (raw_item, row) in enumerate(zip(items, rows)):
+        item = _layout_item_mapping(raw_item)
+        options = _layout_options_for_validation(payload, data, row, index, item)
+        try:
+            item_policy = policy
+            if not payload["policy"] and item.get("layout_policy"):
+                item_policy = subtitle_layout.LayoutPolicy.from_mapping(item["layout_policy"])
+            result = subtitle_layout.layout_segment(row, policy=item_policy, **options)
+            _layout_validate_item(item, row, result)
+        except (TypeError, ValueError) as error:
+            if not recover_legacy_breaks or "layout_options" in item:
+                raise ValueError(f"無法重建字幕排版：{error}") from error
+            # Only identity/hash-checked legacy rows reach this fallback. New
+            # save/apply payloads must supply their real reconstruction controls.
+            options = _legacy_layout_break_options(item, options)
+            result = subtitle_layout.layout_segment(row, policy=item_policy, **options)
+            _layout_validate_item(item, row, result)
+            recovered_controls = True
+        canonical_items.append({**result.as_dict(), "id": row["id"], "ordinal": row["ordinal"]})
+        modes.add(result.language_mode)
+    if len(modes) != 1:
+        raise ValueError("同一份字幕排版必須使用一致的語言模式。")
+    mode = modes.pop()
+    payload["layout_context"] = {**context, "language_mode": mode}
+    if recovered_controls:
+        payload["manual_breaks"] = (
+            {str(item["id"]): item["manual_breaks"] for item in canonical_items}
+            if collection else canonical_items[0]["manual_breaks"]
+        )
+    # Only reconstructed cues are authoritative; a sibling layout alias was
+    # never validated and must not survive beside the canonical representation.
+    data.pop("layout", None)
+    if collection:
+        for key in ("layouts", "layout_results", "results", "cues", "segments", "items"):
+            data.pop(key, None)
+        data["layouts"] = canonical_items
+    else:
+        data.update(canonical_items[0])
+    data["language_mode"] = mode
 
 
 def _layout_insert_values(payload, context, revision, content_hash, now, active, restored_from=None):
@@ -1301,14 +1747,18 @@ def _set_active_subtitle_layout(db, video_id, layout_id, now):
 
 
 def _layout_row_payload(row):
+    def decoded(key, default):
+        value = row[key]
+        return value if isinstance(value, (dict, list)) else _loads(value, default)
+
     return _layout_payload(
-        _loads(row["layout_json"], {}),
-        policy=_loads(row["layout_policy"], {}),
-        manual_breaks=_loads(row["manual_breaks"], []),
-        locked_ranges=_loads(row["locked_ranges"], []),
-        warnings=_loads(row["warnings"], []),
-        reasons=_loads(row["reasons"], []),
-        layout_context=_loads(row["layout_context"], {}),
+        decoded("layout_json", {}),
+        policy=decoded("layout_policy", {}),
+        manual_breaks=decoded("manual_breaks", []),
+        locked_ranges=decoded("locked_ranges", []),
+        warnings=decoded("warnings", []),
+        reasons=decoded("reasons", []),
+        layout_context=decoded("layout_context", {}),
     )
 
 
@@ -1353,6 +1803,7 @@ def _prepare_layout_payload(payload, current_revision, current_hash, policy_vers
 
 def _persist_subtitle_layout(db, video_id, context, current_hash, payload, *, activate=True,
                              deduplicate=True, restored_from=None):
+    _validate_subtitle_layout_payload(db, video_id, payload)
     current_revision = int(context["current_subtitle_revision"] or 0)
     payload = _prepare_layout_payload(payload, current_revision, current_hash)
     values = _layout_compare_values(payload)
@@ -1544,6 +1995,14 @@ def _apply_saved_subtitle_layout(video_id, owner, layout_id=None, layout_revisio
                 context, current_hash, "layout_stale",
                 expected_revision=target_revision, expected_hash=target_hash,
             )
+        payload = _layout_row_payload(row)
+        _validate_subtitle_layout_payload(db, video_id, payload)
+        _prepare_layout_payload(payload, current_revision, current_hash)
+        values = _layout_compare_values(payload)
+        if not _layout_row_matches(row, values):
+            assignments = ", ".join(f"{key} = ?" for key in values)
+            db.execute(f"UPDATE subtitle_layouts SET {assignments} WHERE id = ?",
+                       (*values.values(), row["id"]))
         now = _now()
         _set_active_subtitle_layout(db, video_id, row["id"], now)
         refreshed = db.execute(
