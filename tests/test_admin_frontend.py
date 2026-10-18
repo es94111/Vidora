@@ -11,6 +11,7 @@ from .test_frontend_contract import TagBalanceParser
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = ROOT / "static" / "admin.html"
 SCRIPT = ROOT / "static" / "admin.js"
+OPERATIONS = ROOT / "static" / "admin-operations.js"
 STYLE = ROOT / "static" / "admin.css"
 HARNESS = ROOT / "tests" / "frontend" / "admin_harness.mjs"
 
@@ -29,6 +30,7 @@ class AdminFrontendContractTests(unittest.TestCase):
     def setUpClass(cls):
         cls.page = PAGE.read_text(encoding="utf-8")
         cls.script = SCRIPT.read_text(encoding="utf-8")
+        cls.operations = OPERATIONS.read_text(encoding="utf-8")
         cls.markup = AdminMarkup()
         cls.markup.feed(cls.page)
 
@@ -40,7 +42,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertEqual(parser.stack, [])
         ids = [attrs["id"] for _, attrs in self.markup.tags if "id" in attrs]
         self.assertEqual(len(ids), len(set(ids)))
-        referenced = set(re.findall(r'\$\("#([\w-]+)"\)', self.script))
+        referenced = set(re.findall(r'\$\("#([\w-]+)"\)', self.script + self.operations))
         self.assertEqual(referenced - set(ids), set())
 
     def test_landmarks_dialogs_and_navigation_are_labelled(self):
@@ -54,7 +56,12 @@ class AdminFrontendContractTests(unittest.TestCase):
         for dialog in dialogs:
             self.assertIn("aria-labelledby", dialog)
         sections = {attrs["data-section"] for _, attrs in self.markup.tags if "data-section" in attrs}
-        self.assertEqual(sections, {"overview", "users", "services", "keys", "usage", "errors", "audit", "jobs", "health", "retention"})
+        self.assertEqual(sections, {
+            "overview", "users", "roles", "jobs", "services", "keys", "usage", "costs",
+            "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit",
+            "health", "retention",
+        })
+        self.assertIn('src="/static/admin-operations.js"', self.page)
         self.assertIn('class="skip-link"', self.page)
         self.assertIn('lang="zh-Hant"', self.page)
 
@@ -77,20 +84,22 @@ class AdminFrontendContractTests(unittest.TestCase):
         index = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
         app = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
         self.assertRegex(index, r'<a[^>]+id="adminNavLink"[^>]+href="/admin"[^>]+hidden')
-        self.assertIn('$("#adminNavLink").hidden = !state.session.authenticated || state.session.is_admin !== true;', app)
-        self.assertIn('if (!session.authenticated || session.is_admin !== true)', self.script)
+        self.assertIn('$("#adminNavLink").hidden = !state.session.authenticated || !state.session.admin_role;', app)
+        self.assertIn('if (!session.authenticated || !session.admin_role || !Array.isArray(session.admin_capabilities))', self.script)
         self.assertIn('href="/auth/google"', self.page)
         self.assertIn('href="/"', self.page)
 
     def test_api_rendering_and_secret_handling_do_not_use_html_or_browser_storage(self):
-        self.assertNotRegex(self.script, r"\b(?:innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage)\b")
-        self.assertNotIn("document.write", self.script)
+        for script in (self.script, self.operations):
+            self.assertNotRegex(script, r"\b(?:innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage)\b")
+            self.assertNotIn("document.write", script)
         self.assertIn('credentials: "same-origin"', self.script)
         self.assertIn('cache: "no-store"', self.script)
         self.assertIn('requestOptions.headers["Content-Type"] = "application/json"', self.script)
         self.assertIn('type: "password"', self.script)
         self.assertIn('autoComplete: "new-password"', self.script)
         self.assertNotRegex(self.script, r"key\??\.secret\b")
+        self.assertNotRegex(self.operations, r"webhook_url_configured.*\.value|settings\.webhook_url\b")
         self.assertIn('field.type === "password" ? Boolean(field.value)', self.script)
 
 

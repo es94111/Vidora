@@ -15,7 +15,7 @@ import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from . import store
+from . import access, store
 
 
 class AdminError(ValueError):
@@ -25,7 +25,7 @@ class AdminError(ValueError):
 
 
 def admin_emails():
-    return {value.strip().lower() for value in os.environ.get("VIDORA_ADMIN_EMAILS", "").split(",") if value.strip()}
+    return access.emails("admin")
 
 
 def is_admin(email):
@@ -40,7 +40,7 @@ def _available():
 
 
 def account_allowed(email, environment_emails=()):
-    if is_admin(email):
+    if access.role(email):
         return True
     row = None
     if _available():
@@ -52,7 +52,7 @@ def account_allowed(email, environment_emails=()):
 
 
 def sync_users():
-    emails = admin_emails() | {
+    emails = access.staff_emails() | {
         value.strip().lower() for value in os.environ.get("VIDORA_AUTH_ALLOWED_EMAILS", "").split(",") if value.strip()
     }
     now = store._now()
@@ -140,17 +140,26 @@ def list_users(query):
             "admin_users u", clauses, args, query, order="u.created_at DESC, u.email")
     for item in result["items"]:
         item["is_admin"] = is_admin(item["email"])
+        item["admin_role"] = access.role(item["email"])
         item["enabled"] = account_allowed(item["email"], {
             e.strip().lower() for e in os.environ.get("VIDORA_AUTH_ALLOWED_EMAILS", "").split(",")
         })
     return result
 
 
+def _check_user_target(actor, email):
+    if access.role(actor) == "operator" and access.role(email):
+        raise AdminError(403, "營運角色只能管理一般使用者；部署角色由環境設定管理。")
+
+
 def save_user(actor, payload, email=None):
+    if any(name in payload for name in ("role", "admin_role", "is_admin", "capabilities")):
+        raise AdminError(400, "管理角色只能由部署環境設定，不能透過 API 指定。")
     creating = email is None
     email = _text(payload.get("email", "") if creating else email, "電子郵件", 254).lower()
     if not re.fullmatch(r"[^\s@/]+@[^\s@/]+\.[^\s@/]+", email):
         raise AdminError(400, "電子郵件格式不正確。")
+    _check_user_target(actor, email)
     sync_users()
     with store.connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -165,8 +174,8 @@ def save_user(actor, payload, email=None):
         limit = payload.get("monthly_limit", old.get("monthly_limit"))
         if limit is not None:
             limit = _integer(limit, "每月配額")
-        if not enabled and is_admin(email):
-            raise AdminError(409, "管理員由 VIDORA_ADMIN_EMAILS 管理，不能在後台停用。")
+        if not enabled and access.role(email):
+            raise AdminError(409, "管理角色由部署環境管理，不能在後台停用；請先移除環境角色授權。")
         now = store._now()
         db.execute(
             "INSERT INTO admin_users(email, display_name, enabled, monthly_limit, created_at, updated_at) "
@@ -186,6 +195,7 @@ def save_user(actor, payload, email=None):
 
 
 def revoke_user(actor, email):
+    _check_user_target(actor, email)
     with store.connect() as db:
         if not db.execute("SELECT 1 FROM admin_users WHERE email = ?", (email,)).fetchone():
             raise AdminError(404, "找不到使用者。")
@@ -645,16 +655,22 @@ def cleanup(actor="system", force=True):
     return {"deleted": deleted, "last_cleanup_at": now.isoformat()}
 
 
+def maintenance_tick():
+    from . import alerts, backups
+    for name, action in (("retention", lambda: cleanup(force=False)), ("alerts", alerts.tick), ("backups", backups.tick)):
+        try:
+            action()
+        except Exception:
+            print(f"Vidora {name} maintenance failed; it will retry on the next tick.")
+
+
 def start_maintenance():
     stop = threading.Event()
 
     def run():
         while not stop.is_set():
-            try:
-                cleanup(force=False)
-            except Exception:
-                print("Vidora administration maintenance failed; it will retry in one hour.")
-            stop.wait(3600)
+            maintenance_tick()
+            stop.wait(60)
 
     thread = threading.Thread(target=run, name="vidora-admin-maintenance", daemon=True)
     thread.start()

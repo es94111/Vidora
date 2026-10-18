@@ -25,7 +25,7 @@ Vidora is a private, transcript-first video learning workspace. The v1 release i
 - Manage an account-wide glossary of term translations with a revision check, so two tabs cannot silently overwrite each other. The account glossary and each video's own terms are merged for translation, with the video's wording winning.
 - Queue every long operation through the same background job service: transcription, translation, summary generation and caption rendering each create a job that continues after the page closes, resumes from the last finished stage, and can be cancelled or retried from **處理工作**. The viewer no longer waits on a long synchronous request, and a second click cannot queue the same work twice.
 - Optionally require Google sign-in and restrict access to an administrator-maintained email allowlist. Normal user APIs remain owner-scoped; explicitly configured administrators have separate, permission-guarded operational APIs.
-- Open **管理後台** (`/admin`) for user access and monthly quotas, AI providers and encrypted keys, request/error history, administrator audit, cross-user job monitoring/cancel/retry, local health checks, CSV exports, log retention, and a 30-day overview.
+- Open **管理後台** (`/admin`) for role-scoped operations: users, AI providers and encrypted keys, request/error history, alerting, backups, cost estimates and budgets, quality analytics, administrator audit, cross-user jobs, health checks, CSV exports, retention, and a 30-day overview. Roles come only from deployment environment variables.
 - Keep previous subtitle revisions and reading-asset versions, so replacing a source, re-transcribing, translating, or editing captions does not destroy the earlier result.
 
 ## Run locally
@@ -76,6 +76,12 @@ python3 -m unittest discover -s tests -t .
 | `tests/test_admin.py` | Administrator permissions, admission, encrypted keys, managed services, exports, retention and cross-user job controls |
 | `tests/test_admin_usage.py` | Concurrent monthly quotas, UTC rollover, token capture, telemetry failures and HTTP/job attribution |
 | `tests/test_admin_frontend.py` | Administrator navigation, permission gates, safe rendering, forms, pagination and stale-request protection |
+| `tests/test_admin_roles.py` | Environment-managed roles, per-request revalidation, capability gates and staff protection |
+| `tests/test_admin_alerts.py` | Persistent alert aggregation, acknowledgement, delivery leases and signed webhook payloads |
+| `tests/test_admin_backups.py` | Snapshot consistency guards, archive validation and retention, download streaming and offline restore |
+| `tests/test_admin_costs.py` | Price snapshots, per-request estimates, durable monthly aggregates, budgets and redaction |
+| `tests/test_admin_quality.py` | UTC date bounds, request-weighted success rates, sampling and latency percentiles |
+| `tests/test_admin_operations.py` | HTTP integration for the new routes, roles/redaction, guards, backup streaming and server lifecycle |
 | `tests/test_exports.py` | Media assets, export jobs, rendering and owner-scoped downloads |
 | `tests/test_review_fixes.py` | Reading-product consistency, cue revisions, generation scoping, download headers |
 | `tests/test_subtitle_layout.py` | Unicode-safe, language-aware subtitle line breaking and reading warnings |
@@ -178,10 +184,11 @@ Before an upgrade the database is copied to `VIDORA_DATA_DIR/backups/vidora-v<ve
 
 ## 管理員後台
 
-完成 Google OAuth 設定後，以 `VIDORA_ADMIN_EMAILS` 指定管理員 Google 帳號，登入後從側欄 **管理後台** 或 `/admin` 進入。一般使用者、未登入者與本機免登入模式都不能存取 `/api/admin/*`。管理員角色只讀取部署環境，後台不能授予管理員權限；修改環境名單後重新啟動服務。管理員不必重複列於 `VIDORA_AUTH_ALLOWED_EMAILS`。
+完成 Google OAuth 設定後，以 `VIDORA_ADMIN_EMAILS`、`VIDORA_OPERATOR_EMAILS`、`VIDORA_VIEWER_EMAILS` 指派管理員、操作員與檢視者 Google 帳號，登入後從側欄 **管理後台** 或 `/admin` 進入。一般使用者、未登入者與本機免登入模式都不能存取 `/api/admin/*`。角色只讀取部署環境，且每次請求重新驗證；後台不能授予或變更角色，要求變更角色的請求會直接拒絕。同一帳號同時列於多個名單時依管理員 → 操作員 → 檢視者順序取最高權限；角色名單中的帳號不必重複列於 `VIDORA_AUTH_ALLOWED_EMAILS`。修改環境名單後重新啟動服務。
 
 ### 功能與權限
 
+- **角色範圍**：管理員擁有全部功能；操作員可讀取報表、管理一般使用者與背景工作、處理服務錯誤、確認告警，但不能讀取或修改金鑰、服務設定、備份、價格、預算、設定與 CSV 匯出。檢視者只能讀取報表，且使用者、操作者、訊息與告警內容會遮罩。環境指定的工作人員帳號不可從後台停用，操作員也不能修改其他工作人員。
 - **總覽**：最近 30 個 UTC 日的請求／錯誤趨勢、成功率、已回報 token 數、使用者與執行中工作。未回報的 token 保持未知，不推算金額。
 - **使用者**：新增 Google 登入白名單、顯示名稱、停用／恢復、撤銷所有裝置工作階段、每月配額。停用立即使現有登入失效，但保留影片資料；環境指定的管理員不可從後台停用。移除環境一般使用者會取消其環境授權；資料庫明確新增的使用者仍以後台設定為準。
 - **AI 服務與金鑰**：管理 chat（翻譯、摘要、問答）與 transcription（語音轉錄）兩種服務，設定 HTTPS API 網址、模型、綁定金鑰、啟停與每類唯一預設。相容 OpenAI；Gemini 網址沿用既有原生轉錄支援。連線測試只讀取 `/models`，不送出推論，不保證模型支援所有功能。
@@ -189,7 +196,11 @@ Before an upgrade the database is copied to `VIDORA_DATA_DIR/backups/vidora-v<ve
 - **服務錯誤／操作稽核**：彙整 AI、背景工作及伺服器錯誤，可標記已處理；設定修改、撤銷登入、工作操作、匯出與清理都有管理員與時間紀錄。後台錯誤訊息只含分類與狀態，不保存原始請求或供應商回應。既有工作詳細日誌可能含字幕診斷內容，只限授權的使用者／管理員查看。
 - **背景工作**：跨使用者查看狀態及日誌、取消等待／執行中工作、重試失敗或已取消工作。取消在安全檢查點停止，不保證能中止已送出的供應商請求；重試沿用原輸入與完成階段。列表／操作回應不提供原始 params、詞庫或 checkpoint。
 - **健康狀態**：SQLite 快速完整性檢查、資料磁碟容量、FFmpeg／FFprobe、登入／加密／AI 設定與媒體儲存類型。這些是本機／設定檢查，不代表遠端 S3 或 AI 可連線。
-- **匯出與保留**：使用紀錄、錯誤、稽核可依條件匯出 UTF-8 BOM CSV，每次最多最近 10,000 筆，並防護試算表公式注入。日期篩選包含起訖 UTC 日期。使用與錯誤預設保留 90 天、稽核 365 天；可調整為 7–3650 天（稽核至少 30 天），手動清理或由服務每天清理一次（每小時檢查）。保留政策不刪除影片、既有工作日誌或每月配額計數，請另行規劃資料庫／媒體備份與儲存政策。
+- **告警中心**：持續保存的服務錯誤率、工作卡住、配額與預算警示，可個別確認；恢復後自動標記已解決。管理員可選擇啟用 HTTPS Webhook 推送到自建端點，不寄送電子郵件。
+- **備份與還原**：預設備份關閉，啟用後每天在指定 UTC 時間建立 SQLite 與本機媒體的壓縮快照，可手動建立、驗證、下載與刪除。正式還原只能在停止服務後用離線 CLI 執行，後台不提供線上還原。
+- **AI 成本與預算**：管理員可為精確的服務／模型組合設定每百萬 token 的輸入與輸出美元價格，取得依實際 token 計算的每筆估算與 UTC 月彙總；可設定全域或每位使用者的月預算警示。這是估算，不是供應商帳單。
+- **服務品質**：以保留的請求紀錄呈現各服務／模型的成功失敗數、成功率與延遲 P95；超過取樣上限時只取最新紀錄並明確標示。
+- **匯出與保留**：使用紀錄、錯誤、稽核可依條件匯出 UTF-8 BOM CSV，每次最多最近 10,000 筆，並防護試算表公式注入。日期篩選包含起訖 UTC 日期。使用與錯誤預設保留 90 天、稽核 365 天；可調整為 7–3650 天（稽核至少 30 天），手動清理或由服務每天清理一次（每小時檢查）。保留政策不刪除影片、既有工作日誌、每月配額計數或成本帳本，請另行規劃資料庫／媒體備份與儲存政策。
 
 ### 金鑰加密與服務切換
 
@@ -210,6 +221,34 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 每位使用者預設不限量，可設定非負整數；`0` 表示禁止新 AI 推論。每次 `complete` 或音訊片段轉錄在送出前以 SQLite 交易原子預扣一次，並行請求不會超額；供應商失敗仍算一次，超額拒絕與尚未設定金鑰則不計。一次影片轉錄、翻譯、分段摘要、格式補問可能產生多次請求；Gemini 的上傳、輪詢、清理屬於同一片段推論的輔助操作，不另外計次。DNS／連線拒絕前未送出資料的安全重試不額外計次。不使用估算金額或 token 限額。
 
 配額月份以 UTC 月份區分，自動進入新月份；清理紀錄不會重設配額。達到上限後同步 API 回應 `429`，背景工作標示失敗並可在調高配額／下個月後重試。已預扣並開始的請求不會因調低配額而中斷；伺服器中斷或紀錄寫回失敗時已預扣的次數保留，未完成的使用紀錄不代表供應商成功或失敗；不擅自替其他 worker 判定結果，紀錄到保留期限後一併清理。
+
+### 告警與 Webhook
+
+告警保存在 SQLite，不是只存在瀏覽器的工作階段：服務錯誤率超過門檻且有足夠樣本、工作執行過久、每月請求配額接近上限、估算 AI 支出達到預算門檻時各建立一筆；相同條件在冷卻時間內不重複建立提醒，恢復後自動標記解決。操作員與管理員可確認告警，重複確認不會產生重複稽核紀錄。Webhook 預設關閉，只在管理員設定 HTTPS 網址後推送；網址為寫入專用，讀取設定只回報是否已設定，不會回傳網址，留白提交則保留原網址。
+
+Webhook 內容刻意最小化，只含告警識別碼、類型、嚴重度、發生時間與次數；不會包含使用者、影片、提示詞、供應商回應或金鑰。設定 `VIDORA_ALERT_WEBHOOK_SECRET` 後，每次請求附上 `X-Vidora-Timestamp`（UTC Unix 秒）與 `X-Vidora-Signature: sha256=<HMAC-SHA256(timestamp + "." + 原始 JSON bytes)>`，並帶 `Idempotency-Key`。傳送為 at-least-once，接收端必須依 Idempotency-Key 去重。Vidora 只連線解析後的公開 DNS／IP，固定實際連線位址以防 DNS 重綁，不快取、不跟隨重導、不經代理、不讀回應內容，單次逾時 5 秒，每個告警最多嘗試 5 次、每輪最多送出 10 則。Webhook 是額外通知管道；告警本身仍在後台可見。
+
+### 備份與還原
+
+備份預設關閉，必須由管理員在後台啟用。啟用後每天在指定 UTC 時間（`HH:MM`）建立一次快照，可保留 1–50 份、單檔上限 1 MiB–20 GiB；也可手動建立、驗證、下載與刪除。每日建立有耐久 claim，同一天重啟或重試不會重複建立；程序崩潰留下的未完成檔案會在後續檢查中標為失敗並清理。下載與刪除會序列化，避免串流中的檔案被保留政策刪除；下載期間持有快照內容。
+
+快照包含 SQLite 一致性副本與 `VIDORA_DATA_DIR/media` 中已登記的媒體檔。**只有當 Vidora 服務持有伺服器鎖，且所有資料庫／媒體寫入都經過共用活動鎖時，快照才保證一致**；直接修改資料庫或媒體目錄、或同時執行另一個未協調的寫入者，可能得到不一致的內容。備份不含加密主金鑰、環境變數或登入工作階段密鑰，這些必須另外安全保存；只還原 SQLite 無法恢復已加密的 AI 金鑰。使用 S3 媒體時，Vidora 不會為了備份而連線 S3，媒體必須由部署端另行備份。
+
+還原只支援離線 CLI，後台不提供線上還原。先停止所有 Vidora 程序，再執行：
+
+```sh
+python -m vidora.restore ARCHIVE --confirm RESTORE --acknowledge-separate-secrets
+```
+
+CLI 會驗證壓縮檔完整性、SHA-256、schema 版本與 SQLite `quick_check`，保留可回滾的舊資料庫目錄及 WAL／SHM。執行中的服務持有伺服器鎖時會拒絕還原。若上次還原中斷，會留下 `.restore-pending` 紀錄並拒絕自動重試，需依訊息手動完成或回滾。還原後請以相同的主金鑰與環境設定啟動，否則已儲存的金鑰無法解密。
+
+### AI 成本估算、預算與品質
+
+管理員可為精確的 `service_id` 與 `model` 組合設定輸入、輸出價格（美元／每百萬 token，最多 6 位小數、上限 1e9）。每次請求在預扣配額的同一交易中保存當下價格快照，完成後以實際回報 token 計算；每筆合併估算四捨五入（half-up）到微美元，月彙總以整數文字保存以避免 SQLite 溢位。**這是估算，不是供應商帳單**；未回報 token、逾時或沒有價格的請求標為未知或待定，未知不等於 0。安裝成本 schema 時，保留中的舊紀錄會標為未知，不會用今天的價格追溯計算；已清理的歷史紀錄無法恢復。成本帳本與月彙總不受使用紀錄保留政策刪除，以維持冪等與月報表。
+
+預算可設全域或每位使用者的 UTC 月上限與警示百分比（預設 80%），只會產生 warning 等級告警，永遠不會阻擋推論；硬性限制仍只有「每月請求次數配額」。當月有未知或待定請求時，報表會標示覆蓋不完整（`coverage_incomplete`），預算判斷可能偏低。價格與預算只有管理員能修改，非管理員回應會移除原始預算設定，檢視者的 owner 電子郵件會遮罩。
+
+服務品質報表使用保留的 `ai_usage`：UTC 日期 `start` 含、`end` 不含，預設最近 30 天、最多 93 天，允許未來日期。成功率為成功數 ÷ 已完成嘗試數（0–1 的小數），只計 `success`／`error`；延遲只用有效的非負整數毫秒，P95 採 nearest-rank。超過 100,000 筆時只取最新樣本並標示 `sampled`，最多呈現 500 個服務／模型／類型群組；已刪除或超過保留期限的紀錄不在報表內。
 
 ## Transcript JSON shape
 

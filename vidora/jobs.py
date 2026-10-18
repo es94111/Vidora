@@ -12,7 +12,7 @@ import threading
 import traceback
 import uuid
 
-from . import admin, store, usage
+from . import admin, backups, store, usage
 from .store import redact
 
 ERROR_DETAIL_STAGE = "錯誤詳細資料"
@@ -302,6 +302,7 @@ class JobService:
             except Exception as error:
                 self.logger(f"Vidora job {job_id} crashed: {redact(error)}")
 
+    @backups.mutation_guard()
     def run_job(self, job_id):
         """Claim and run one job. Returns the final job row, or None if not claimable."""
         job = store.claim_processing_job(job_id, self.lease_owner, self.lease_seconds)
@@ -358,7 +359,7 @@ class JobService:
         finally:
             context._lease_lost = True
             context.heartbeat_stop.set()
-            heartbeat.join(timeout=2.0)
+            heartbeat.join()
         return finished
 
     def _heartbeat(self, context):

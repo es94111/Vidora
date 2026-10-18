@@ -6,7 +6,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from . import admin, store
+from . import admin, costs, store
 
 
 _context = contextvars.ContextVar("vidora_ai_context", default=None)
@@ -33,7 +33,7 @@ def capture_tokens(response):
     values = []
     for names in fields:
         value = next((usage[name] for name in names if name in usage), None)
-        values.append(value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None)
+        values.append(value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 9223372036854775807 else None)
     _tokens.set(tuple(values))
 
 
@@ -47,7 +47,7 @@ def _reserve(provider, kind, ctx):
         user = db.execute("SELECT enabled, monthly_limit FROM admin_users WHERE email = ?", (ctx["owner"],)).fetchone()
         used = db.execute("SELECT requests FROM ai_monthly_usage WHERE owner = ? AND month = ?", (ctx["owner"], month)).fetchone()
         count = used[0] if used else 0
-        if user and not user["enabled"] and not admin.is_admin(ctx["owner"]):
+        if user and not user["enabled"] and not admin.access.role(ctx["owner"]):
             blocked = admin.AdminError(403, "此帳號已停用，無法使用 AI 服務。")
         elif user and user["monthly_limit"] is not None and count >= user["monthly_limit"]:
             blocked = admin.AdminError(429, "已達本月 AI 請求配額，請聯絡管理員或等待下個月（UTC）重置。")
@@ -61,6 +61,7 @@ def _reserve(provider, kind, ctx):
              "blocked" if blocked else "running", str(blocked) if blocked else "", now),
         )
         if not blocked:
+            costs.reserve(db, usage_id, ctx["owner"], month, provider.get("service_id", "env-" + kind), provider["model"])
             db.execute(
                 "INSERT INTO ai_monthly_usage(owner, month, requests) VALUES (?, ?, 1) "
                 "ON CONFLICT(owner, month) DO UPDATE SET requests = requests + 1", (ctx["owner"], month),
@@ -105,6 +106,8 @@ def call(provider, kind, callback):
         message = safe_error(error) if error else ""
         try:
             with store.connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                costs.finalize(db, usage_id, input_tokens, output_tokens)
                 db.execute(
                     "UPDATE ai_usage SET status = ?, duration_ms = ?, input_tokens = ?, output_tokens = ?, error = ?, finished_at = ? WHERE id = ?",
                     ("error" if error else "success", elapsed, input_tokens, output_tokens, message, store._now(), usage_id),

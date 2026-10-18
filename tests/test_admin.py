@@ -196,8 +196,10 @@ class AdminPermissionTests(AdminApiTestCase):
         status, body = self.api("POST", "/api/admin/users", {
             "email": OTHER, "display_name": "新增使用者", "is_admin": True, "role": "admin",
         })
-        self.assertEqual(status, 201, body)
+        self.assertEqual(status, 400, body)
         self.assertFalse(admin.is_admin(OTHER))
+        status, _ = self.api("POST", "/api/admin/users", {"email": OTHER})
+        self.assertEqual(status, 201)
         self.assertFalse(self.api("GET", "/api/session", email=OTHER)[1]["is_admin"])
         self.assertEqual(self.api("GET", "/api/admin/users", email=OTHER)[0], 403)
         status, listing = self.api("GET", "/api/admin/users?q=bob")

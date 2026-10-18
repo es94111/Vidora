@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from . import store
+from . import backups, store
 
 
 class VideoMissingError(LookupError):
@@ -15,6 +15,7 @@ def _discard(storage, key):
         print(f"Unable to remove media object {key}: {error}")
 
 
+@backups.mutation_guard()
 def switch_media(storage, video_id, source_path, filename, media_type, values=None):
     """Save a new media file for a video and switch the record over to it.
 
