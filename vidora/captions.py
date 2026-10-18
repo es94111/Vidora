@@ -9,6 +9,11 @@ TIMECODE = re.compile(
     r"(?:(\d{1,2}):)?(\d{1,2}):(\d{2})[,.](\d{1,3})"
 )
 
+# Shown wherever Chinese is requested but no translation exists. The source
+# text is never substituted for it, so a translated file cannot look complete
+# while it still contains untranslated cues.
+MISSING_TRANSLATION = "（尚未翻譯）"
+
 
 def _time_ms(hours, minutes, seconds, fraction):
     millis = int((fraction + "000")[:3])
@@ -513,9 +518,11 @@ def export_captions(segments, fmt="vtt", language="bilingual", style=None,
         if language == "original":
             content = source
         elif language == "translated":
-            content = translated or source
+            content = translated or (MISSING_TRANSLATION if source else "")
         else:
-            content = "\n".join(text for text in (source, translated) if text)
+            content = "\n".join(text for text in (
+                source, translated or (MISSING_TRANSLATION if source else ""),
+            ) if text)
         if not content:
             continue
         times = f"{format_timestamp(segment['start_ms'], srt)}{separator}{format_timestamp(segment['end_ms'], srt)}"
@@ -771,12 +778,13 @@ def export_ass(segments, language="bilingual", style=None,
             if not matched:
                 source = str(segment.get("source_text", "")).strip()
                 translated = str(segment.get("translated_text", "")).strip()
+        missing = MISSING_TRANSLATION if source else ""
         if language == "original":
             parts = [source]
         elif language == "translated":
-            parts = [translated or source]
+            parts = [translated or missing]
         else:
-            parts = [source, translated]
+            parts = [source, translated or missing]
         if approved is None:
             content = "\n".join(wrapped(text) for text in parts if text)
         else:

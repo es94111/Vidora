@@ -144,8 +144,9 @@ def apply_text(text, rules):
 def apply_to_segments(segments, rules):
     """Correct the original text of every cue.
 
-    Only ``source_text`` is corrected: translation runs afterwards and the
-    translation, when it already exists, is not a transcription result.
+    Only ``source_text`` is corrected. A translation that already exists is
+    cleared when its cue changes, because it no longer describes the corrected
+    source and must be produced again.
     """
     normalised = clean_rules(rules)
     if not normalised:
@@ -159,6 +160,7 @@ def apply_to_segments(segments, rules):
         text, counts = apply_text(original, normalised)
         if text != original:
             updated["source_text"] = text
+            updated["translated_text"] = ""
             changed_cues += 1
             for key, value in counts.items():
                 totals[key] = totals.get(key, 0) + value

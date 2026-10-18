@@ -93,6 +93,41 @@ class OperationTests(unittest.TestCase):
         self.assertEqual(updated[1]["translated_text"], "新的翻譯")
         self.assertEqual(changes[0]["fields"], ["source_text", "translated_text"])
 
+    def test_a_source_rewrite_clears_the_outdated_translation(self):
+        updated, changes = subtitles.apply_operations(self.segments, [
+            {"type": "set_text", "id": 2, "source_text": "新的原文"},
+        ])
+        self.assertEqual(updated[1]["source_text"], "新的原文")
+        self.assertEqual(updated[1]["translated_text"], "", "an old translation must not describe a new source")
+        self.assertEqual(changes[0]["fields"], ["source_text", "translated_text"])
+        self.assertEqual(updated[0]["translated_text"], "Vidora 很棒", "other cues stay untouched")
+
+    def test_a_source_rewrite_with_a_new_translation_keeps_the_pair(self):
+        updated, changes = subtitles.apply_operations(self.segments, [
+            {"type": "set_text", "id": 2, "source_text": "新的原文", "translated_text": "新的翻譯"},
+        ])
+        self.assertEqual(updated[1]["translated_text"], "新的翻譯")
+        self.assertEqual(changes[0]["fields"], ["source_text", "translated_text"])
+
+    def test_a_source_only_replacement_clears_translations(self):
+        updated, changes = subtitles.apply_operations(self.segments, [
+            {"type": "replace", "find": "vidora", "replace": "維多拉", "field": "source_text"},
+        ])
+        self.assertEqual(updated[0]["source_text"], "維多拉 rocks")
+        self.assertEqual(updated[0]["translated_text"], "")
+        self.assertEqual(updated[1]["translated_text"], "")
+        self.assertEqual(updated[2]["translated_text"], "", "a cue without a translation stays empty")
+        self.assertEqual(changes[0]["translations_cleared"], 2)
+        self.assertIn("translated_text", changes[0]["fields"])
+
+    def test_a_both_field_replacement_keeps_the_matching_translation(self):
+        updated, changes = subtitles.apply_operations(self.segments, [
+            {"type": "replace", "find": "vidora", "replace": "維多拉"},
+        ])
+        self.assertEqual(updated[0]["translated_text"], "維多拉 很棒")
+        self.assertEqual(updated[1]["translated_text"], "", "an unaffected translation is stale once its source changed")
+        self.assertEqual(changes[0]["translations_cleared"], 1)
+
     def test_deleting_the_last_cue_keeps_the_ordinals_dense(self):
         updated, changes = subtitles.apply_operations(self.segments, [{"type": "delete", "id": 3}])
         self.assertEqual([cue["id"] for cue in updated], [1, 2])
@@ -135,6 +170,19 @@ class OperationTests(unittest.TestCase):
         self.assertEqual(updated[0]["source_text"], "Vidora rocks\nsecond VIDORA line")
         self.assertEqual((updated[0]["start_ms"], updated[0]["end_ms"]), (0, 1900))
         self.assertEqual(changes[0]["merged"], [1, 2])
+
+    def test_merging_keeps_translations_only_when_all_are_complete(self):
+        updated, _ = subtitles.apply_operations(self.segments, [{"type": "merge", "ids": [1, 2]}])
+        self.assertEqual(updated[0]["translated_text"], "Vidora 很棒\n第二行")
+        partial, _ = subtitles.apply_operations(self.segments, [{"type": "merge", "ids": [2, 3]}])
+        self.assertEqual(partial[1]["translated_text"], "", "a partial translation cannot match the merged source")
+        orphaned = [
+            {"id": 1, "ordinal": 0, "start_ms": 0, "end_ms": 900, "source_text": "", "translated_text": "只有翻譯"},
+            {"id": 2, "ordinal": 1, "start_ms": 1000, "end_ms": 1900, "source_text": "second", "translated_text": "第二"},
+        ]
+        orphan_merge, _ = subtitles.apply_operations(orphaned, [{"type": "merge", "ids": [1, 2]}])
+        self.assertEqual(orphan_merge[0]["translated_text"], "",
+                         "a translation cannot survive when part of the merged source is missing")
 
     def test_only_adjacent_or_distinct_cues_can_be_merged(self):
         with self.assertRaises(subtitles.SubtitleOperationError):
@@ -194,6 +242,56 @@ class SubtitleStoreTests(StoreTestCase):
         self.assertEqual(
             [segment["source_text"] for segment in store.list_segments(self.video["id"])],
             ["台詞 0", "台詞 1", "台詞 2"],
+        )
+
+    def test_editing_a_source_clears_its_translation(self):
+        segment = store.list_segments(self.video["id"], owner=OWNER)[0]
+        store.update_segment(self.video["id"], segment["id"], {"source_text": "new source"}, owner=OWNER)
+        saved = store.list_segments(self.video["id"], owner=OWNER)[0]
+        self.assertEqual(saved["source_text"], "new source")
+        self.assertEqual(saved["translated_text"], "", "a stale translation must be cleared with its source")
+
+    def test_the_echoed_translation_does_not_survive_a_source_edit(self):
+        """The client sends both fields, so an unchanged translation means "not edited"."""
+        segment = store.list_segments(self.video["id"], owner=OWNER)[0]
+        store.update_segment(self.video["id"], segment["id"], {
+            "source_text": "new source",
+            "translated_text": segment["translated_text"],
+        }, owner=OWNER)
+        saved = store.list_segments(self.video["id"], owner=OWNER)[0]
+        self.assertEqual(saved["translated_text"], "")
+
+    def test_a_new_translation_saved_with_a_new_source_is_kept(self):
+        segment = store.list_segments(self.video["id"], owner=OWNER)[0]
+        store.update_segment(self.video["id"], segment["id"], {
+            "source_text": "new source",
+            "translated_text": "新的翻譯",
+        }, owner=OWNER)
+        saved = store.list_segments(self.video["id"], owner=OWNER)[0]
+        self.assertEqual(saved["translated_text"], "新的翻譯")
+
+    def test_translations_are_rejected_when_the_source_changed_meanwhile(self):
+        segments = store.list_segments(self.video["id"], owner=OWNER)
+        translations = [(segment["id"], f"翻譯 {index}") for index, segment in enumerate(segments)]
+        expected = {segment["id"]: segment["source_text"] for segment in segments}
+        expected[segments[1]["id"]] = "過期的原文"
+        with self.assertRaises(ValueError):
+            store.update_translations(self.video["id"], translations, owner=OWNER, expected_sources=expected)
+        kept = store.list_segments(self.video["id"], owner=OWNER)
+        self.assertEqual(
+            [segment["translated_text"] for segment in kept],
+            [segment["translated_text"] for segment in segments],
+        )
+        self.assertEqual(store.subtitle_revision(self.video["id"], owner=OWNER), 1)
+
+    def test_translations_are_saved_when_the_sources_still_match(self):
+        segments = store.list_segments(self.video["id"], owner=OWNER)
+        translations = [(segment["id"], f"翻譯 {index}") for index, segment in enumerate(segments)]
+        expected = {segment["id"]: segment["source_text"] for segment in segments}
+        store.update_translations(self.video["id"], translations, owner=OWNER, expected_sources=expected)
+        self.assertEqual(
+            [segment["translated_text"] for segment in store.list_segments(self.video["id"], owner=OWNER)],
+            ["翻譯 0", "翻譯 1", "翻譯 2"],
         )
 
     def test_the_previous_revision_is_kept_for_comparison(self):

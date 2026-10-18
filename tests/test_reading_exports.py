@@ -66,6 +66,23 @@ class ReadingProvenanceTests(ApiTestCase):
         self.assertTrue(payload["needs_update"])
         self.assertEqual(payload["stale_kinds"], ["intro_zh"])
 
+    def test_the_chinese_transcript_marks_a_cue_without_a_translation(self):
+        store.replace_segments(self.video["id"], [
+            {"start_ms": 0, "end_ms": 1000, "source_text": "original only", "translated_text": ""},
+            {"start_ms": 1000, "end_ms": 2000, "source_text": "translated", "translated_text": "已翻譯"},
+        ], owner=API_OWNER)
+        status, payload = self.request("GET", f"/api/videos/{self.video['id']}/reading")
+        self.assertEqual(status, 200)
+        documents = {item["kind"]: item for item in payload["documents"]}
+        chinese = documents["transcript_zh"]["body"]
+        self.assertIn("（尚未翻譯）", chinese)
+        self.assertNotIn("original only", chinese, "the source must never stand in for a missing Chinese line")
+        self.assertIn("已翻譯", chinese)
+        bilingual = documents["transcript_bilingual"]["body"]
+        self.assertIn("original only", bilingual)
+        self.assertIn("（尚未翻譯）", bilingual)
+        self.assertIn("original only", documents["transcript_original"]["body"])
+
     def test_a_missing_video_has_no_status(self):
         self.assertIsNone(store.reading_status("0" * 36))
 

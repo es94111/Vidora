@@ -1011,10 +1011,22 @@ def subtitle_revision(video_id, owner=None):
     return int(context["current_subtitle_revision"] or 0)
 
 
-def update_translations(video_id, translations, owner=None):
+def update_translations(video_id, translations, owner=None, expected_sources=None):
     with connect() as db:
         if _owned_context(db, video_id, owner) is None:
             return None
+        if expected_sources:
+            rows = db.execute(
+                "SELECT id, source_text FROM transcript_segments WHERE video_id = ?",
+                (video_id,),
+            ).fetchall()
+            actual = {row["id"]: row["source_text"] for row in rows}
+            stale = [
+                segment_id for segment_id, source in expected_sources.items()
+                if actual.get(segment_id) != source
+            ]
+            if stale:
+                raise ValueError("字幕原文已在翻譯期間變更，請重新翻譯。")
         translated = db.execute(
             "SELECT 1 FROM transcript_segments WHERE video_id = ? AND translated_text != '' LIMIT 1",
             (video_id,),
@@ -1039,7 +1051,8 @@ def update_segment(video_id, segment_id, values, owner=None):
         if not _owns(db, video_id, owner):
             return None
         current = db.execute(
-            "SELECT start_ms, end_ms FROM transcript_segments WHERE id = ? AND video_id = ?",
+            "SELECT start_ms, end_ms, source_text, translated_text "
+            "FROM transcript_segments WHERE id = ? AND video_id = ?",
             (segment_id, video_id),
         ).fetchone()
         if current is None:
@@ -1050,6 +1063,11 @@ def update_segment(video_id, segment_id, values, owner=None):
             raise ValueError("字幕片段不可超過一小時。")
         source = str(updates.get("source_text", ""))[:10000] if "source_text" in updates else None
         translated = str(updates.get("translated_text", ""))[:10000] if "translated_text" in updates else None
+        if source is not None and source != (current["source_text"] or ""):
+            # The client echoes the unchanged translation alongside the new
+            # source. Only an explicitly different translation is kept.
+            if "translated_text" not in updates or translated == (current["translated_text"] or ""):
+                translated = ""
         _archive_subtitles(db, video_id, "edit", coalesce_seconds=SEGMENT_EDIT_COALESCE_SECONDS)
         _archive_reading_assets(db, video_id)
         _bump_subtitle_revision(db, video_id)

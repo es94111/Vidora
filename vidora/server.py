@@ -833,7 +833,8 @@ def _job_step_translate(context):
         if len(translated) != len(batch):
             raise RuntimeError("翻譯結果不完整，已停止本階段以免寫入錯誤字幕。")
         updates = [(item["id"], text) for item, text in zip(batch, translated)]
-        store.update_translations(context.video_id, updates)
+        expected_sources = {item["id"]: item["source_text"] for item in batch}
+        store.update_translations(context.video_id, updates, expected_sources=expected_sources)
         written = store.get_video(context.video_id)
         context.save_checkpoint(
             translated_batches=index + 1,
@@ -2302,9 +2303,11 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
                     if language == "original":
                         text = source
                     elif language == "zh":
-                        text = translated
+                        text = translated or (captions.MISSING_TRANSLATION if source else "")
                     else:
-                        text = "\n".join(item for item in (source, translated) if item)
+                        text = "\n".join(item for item in (
+                            source, translated or (captions.MISSING_TRANSLATION if source else ""),
+                        ) if item)
                     if text:
                         lines.append(f"[{captions.format_timestamp(segment['start_ms'])}] {text}")
                 documents.append({
@@ -2651,7 +2654,10 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
                 context = " ".join(item["source_text"] for item in segments[max(0, offset - 4):offset])
                 translated = ai.translate_batch(batch, glossary, context)
                 updates.extend((item["id"], text) for item, text in zip(batch, translated))
-            saved = store.update_translations(video_id, updates, owner=self._owner())
+            expected_sources = {item["id"]: item["source_text"] for item in segments}
+            saved = store.update_translations(
+                video_id, updates, owner=self._owner(), expected_sources=expected_sources,
+            )
             if saved is None:
                 return self._error(404, "找不到這部影片。")
             return self._json(200, {"segments": saved, "count": len(saved)})

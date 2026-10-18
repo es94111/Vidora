@@ -129,6 +129,13 @@ def apply_operations(segments, operations):
                     if value != before.get(field, 0):
                         updated[field] = value
                         changed_fields.append(field)
+            # A translation only describes the source it was produced from.
+            # Editing the source without also supplying a new translation is
+            # therefore a request to retranslate, not to keep the old text.
+            if ("source_text" in changed_fields and "translated_text" not in changed_fields
+                    and updated.get("translated_text")):
+                updated["translated_text"] = ""
+                changed_fields.append("translated_text")
             if updated.get("end_ms", 0) <= updated.get("start_ms", 0):
                 raise SubtitleOperationError("字幕片段的結束時間必須大於開始時間。")
             cues[index] = updated
@@ -153,10 +160,13 @@ def apply_operations(segments, operations):
                 raise SubtitleOperationError("取代次數上限不能是負數。")
             remaining = min(requested, MAX_MATCHES) if requested else MAX_MATCHES
             replacement_count = 0
+            cleared_translations = 0
             touched = []
             for index, cue in enumerate(cues):
                 updated = dict(cue)
                 cue_touched = False
+                source_changed = False
+                translation_changed = False
                 for field in fields:
                     if remaining <= 0:
                         break
@@ -166,6 +176,13 @@ def apply_operations(segments, operations):
                         replacement_count += count
                         remaining -= count
                         cue_touched = True
+                        if field == "source_text":
+                            source_changed = True
+                        else:
+                            translation_changed = True
+                if source_changed and not translation_changed and updated.get("translated_text"):
+                    updated["translated_text"] = ""
+                    cleared_translations += 1
                 if cue_touched:
                     cues[index] = updated
                     touched.append(cue.get("id"))
@@ -173,9 +190,13 @@ def apply_operations(segments, operations):
                     break
             if not replacement_count:
                 continue  # nothing matched: an empty edit must not create a revision
+            changed_fields = list(fields)
+            if cleared_translations and "translated_text" not in changed_fields:
+                changed_fields.append("translated_text")
             changes.append({
-                "type": kind, "fields": list(fields),
+                "type": kind, "fields": changed_fields,
                 "replacements": replacement_count, "cues": len(touched),
+                "translations_cleared": cleared_translations,
             })
             continue
 
@@ -201,9 +222,15 @@ def apply_operations(segments, operations):
             merged["start_ms"] = min(cue.get("start_ms", 0) for cue in group)
             merged["end_ms"] = max(cue.get("end_ms", merged["start_ms"]) for cue in group)
             separator = "\n"
-            for field in FIELDS:
-                texts = [cue.get(field, "").strip() for cue in group if cue.get(field, "").strip()]
-                merged[field] = separator.join(texts)[:10000]
+            source_texts = [cue.get("source_text", "").strip() for cue in group]
+            translated_texts = [cue.get("translated_text", "").strip() for cue in group]
+            merged["source_text"] = separator.join(text for text in source_texts if text)[:10000]
+            # Keep the translations only when every merged cue has both
+            # languages; a partial pair would no longer match the merged source.
+            merged["translated_text"] = (
+                separator.join(translated_texts)[:10000]
+                if all(source_texts) and all(translated_texts) else ""
+            )
             cues[first] = merged
             for index in reversed(positions[1:]):
                 cues.pop(index)

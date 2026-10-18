@@ -670,3 +670,6 @@ button.tag-chip.active,.tag-chip.active{border-color:#7ba484;background:#e2efe4;
 @media(prefers-color-scheme:dark){
   .reading-versions{border-color:#334245;background:#111a1c;color:#b5c3c4}
 }
+
+.transcript-copy p.missing-translation{font-style:italic;color:#a8844f}
+@media(prefers-color-scheme:dark){.transcript-copy p.missing-translation{color:#d6b985}}

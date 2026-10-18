@@ -139,7 +139,9 @@ class AssEventTests(unittest.TestCase):
         self.assertNotIn("你好", original)
         translated = captions.export_ass(SEGMENTS, "translated")
         self.assertIn("你好", translated)
-        self.assertIn("second line", translated, "a missing translation falls back to the original")
+        self.assertIn(captions.MISSING_TRANSLATION, translated)
+        self.assertNotIn("second line", translated,
+                         "the original must never stand in for a completed Chinese translation")
 
     def test_times_use_ass_centiseconds(self):
         text = captions.export_ass([
@@ -316,10 +318,26 @@ class PlainCaptionTests(unittest.TestCase):
         self.assertTrue(text.startswith("1\n00:00:00,000 --> 00:00:01,500"))
         self.assertIn("\n2\n", text)
 
-    def test_translated_only_falls_back_to_the_original(self):
+    def test_translated_only_marks_missing_translations(self):
         text = captions.export_captions(SEGMENTS, "vtt", "translated")
-        self.assertIn("second line", text)
+        self.assertIn(captions.MISSING_TRANSLATION, text)
+        self.assertNotIn("second line", text)
         self.assertEqual(text.count("-->"), len(SEGMENTS))
+
+    def test_bilingual_marks_a_missing_translation_under_its_source(self):
+        text = captions.export_captions(SEGMENTS, "vtt", "bilingual")
+        self.assertIn(f"second line\n{captions.MISSING_TRANSLATION}", text)
+
+    def test_original_only_never_adds_a_translation_marker(self):
+        text = captions.export_captions(SEGMENTS, "srt", "original")
+        self.assertNotIn(captions.MISSING_TRANSLATION, text)
+
+    def test_a_cue_without_any_text_is_omitted_instead_of_becoming_a_marker(self):
+        text = captions.export_captions([
+            {"start_ms": 0, "end_ms": 1000, "source_text": "", "translated_text": ""},
+        ], "vtt", "translated")
+        self.assertNotIn(captions.MISSING_TRANSLATION, text)
+        self.assertNotIn("-->", text)
 
     def test_the_style_argument_is_ignored_for_text_formats(self):
         plain = captions.export_captions(SEGMENTS, "vtt", "bilingual")

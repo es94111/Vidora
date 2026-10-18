@@ -22,6 +22,7 @@ const state = {
 
 const AI_KEY_HINT = "請先設定 AI 服務金鑰（VIDORA_CHAT_API_KEY 或 OPENAI_API_KEY）";
 const TRANSCRIPTION_KEY_HINT = "請先設定轉錄服務金鑰（VIDORA_TRANSCRIPTION_API_KEY 或 OPENAI_API_KEY）";
+const MISSING_TRANSLATION = "（尚未翻譯）";
 
 async function request(path, options = {}) {
   const response = await fetch(path, options);
@@ -1205,10 +1206,11 @@ function renderTranscript() {
     const original = document.createElement("p");
     appendHighlighted(original, segment.source_text, query);
     copy.append(original);
-    if (segment.translated_text) {
+    const translationText = segment.translated_text || (segment.source_text ? MISSING_TRANSLATION : "");
+    if (translationText) {
       const translation = document.createElement("p");
-      translation.className = "translation";
-      appendHighlighted(translation, segment.translated_text, query);
+      translation.className = segment.translated_text ? "translation" : "translation missing-translation";
+      appendHighlighted(translation, translationText, query);
       copy.append(translation);
     }
     const edit = document.createElement("button");
@@ -1268,6 +1270,7 @@ function renderTranscript() {
       editor.addEventListener("submit", async (event) => {
         event.preventDefault();
         save.disabled = true;
+        const sourceWasEdited = sourceInput.value !== segment.source_text;
         try {
           const result = await request(`/api/videos/${state.video.id}/transcript/${segment.id}`, {
             method: "PUT", headers: { "Content-Type": "application/json" },
@@ -1280,7 +1283,10 @@ function renderTranscript() {
           if (typeof result.revision === "number") {
             state.video = { ...state.video, current_subtitle_revision: result.revision };
           }
-          notify("字幕校正已儲存");
+          const translationCleared = Boolean(segment.translated_text) && !result.segment.translated_text;
+          notify(sourceWasEdited && translationCleared
+            ? "字幕校正已儲存；原文已變更，舊中文已清除，請重新翻譯"
+            : "字幕校正已儲存");
         } catch (error) { notify(error.message); save.disabled = false; }
       });
       copy.append(editor);
@@ -1588,14 +1594,16 @@ function renderCurrentCaption() {
   }
   const row = _subtitleLayoutRowForSegment(segment, segmentIndex);
   const approved = Boolean(row);
-  const sourceText = mode === "translated" ? (segment.translated_text || segment.source_text) : segment.source_text;
+  const missing = segment.source_text ? MISSING_TRANSLATION : "";
+  const translatedText = segment.translated_text || missing;
+  const sourceText = mode === "translated" ? translatedText : segment.source_text;
   const sourceLines = mode === "translated"
     ? _subtitleLayoutLines(row, "translated", sourceText)
     : _subtitleLayoutLines(row, "source", sourceText);
   _renderCaptionLines($("#captionSource"), sourceLines, approved);
   $("#captionSource").hidden = !sourceLines.join("");
   const translation = $("#captionTranslation");
-  const translationLines = _subtitleLayoutLines(row, "translated", segment.translated_text);
+  const translationLines = _subtitleLayoutLines(row, "translated", translatedText);
   _renderCaptionLines(translation, translationLines, approved);
   translation.hidden = mode !== "bilingual" || !translationLines.join("");
   overlay.hidden = $("#captionSource").hidden && translation.hidden;
