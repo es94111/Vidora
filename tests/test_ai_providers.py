@@ -7,10 +7,14 @@ is given credentials of its own, so a single key still configures both. Gemini
 answers on two addresses: the chat features use its OpenAI-compatible layer
 under /openai, while speech-to-text uses the native Files API and interactions.
 """
+import io
 import json
 import os
+import socket
 import tempfile
 import unittest
+import urllib.error
+import urllib.request
 from unittest import mock
 
 from vidora import ai
@@ -508,6 +512,80 @@ class ShortReplyRecoveryTests(unittest.TestCase):
         result, complete = self.translate([reply])
         self.assertEqual(result, ["零", "一", "二", "三"])
         self.assertEqual(complete.call_count, 1)
+
+
+class OpenRetryTests(unittest.TestCase):
+    """A lookup that failed before any byte left the machine is safe to repeat."""
+
+    URL = "https://generativelanguage.googleapis.com/upload/v1beta/files"
+
+    @staticmethod
+    def dns_failure():
+        return urllib.error.URLError(socket.gaierror(-3, "Temporary failure in name resolution"))
+
+    @staticmethod
+    def success():
+        response = mock.MagicMock()
+        response.headers = {"x-goog-upload-url": "https://upload.example/session"}
+        response.read.return_value = b"ok"
+        context = mock.MagicMock()
+        context.__enter__.return_value = response
+        return context
+
+    def open_with(self, outcomes, **kwargs):
+        request = urllib.request.Request(self.URL)
+        with mock.patch.object(ai.urllib.request, "urlopen", side_effect=outcomes) as urlopen, \
+                mock.patch.object(ai.time, "sleep") as sleep:
+            try:
+                result = ai._open(request, **kwargs)
+                error = None
+            except RuntimeError as exc:
+                result, error = None, exc
+        return result, error, urlopen, sleep
+
+    def test_a_transient_dns_failure_is_retried(self):
+        result, error, urlopen, sleep = self.open_with([self.dns_failure(), self.success()])
+        self.assertIsNone(error)
+        self.assertEqual(result[1], b"ok")
+        self.assertEqual(urlopen.call_count, 2)
+        sleep.assert_called_once_with(ai.NETWORK_RETRY_DELAYS[0])
+
+    def test_a_persistent_dns_failure_gives_up_with_a_hint(self):
+        outcomes = [self.dns_failure() for _ in range(len(ai.NETWORK_RETRY_DELAYS) + 1)]
+        _, error, urlopen, sleep = self.open_with(outcomes)
+        self.assertEqual(urlopen.call_count, len(ai.NETWORK_RETRY_DELAYS) + 1)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], list(ai.NETWORK_RETRY_DELAYS))
+        message = str(error)
+        self.assertIn("無法連線至 AI 服務", message)
+        self.assertIn("generativelanguage.googleapis.com", message)
+        self.assertIn("DNS", message)
+
+    def test_a_refused_connection_is_retried(self):
+        refused = urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+        result, error, urlopen, _ = self.open_with([refused, self.success()])
+        self.assertIsNone(error)
+        self.assertEqual(urlopen.call_count, 2)
+
+    def test_an_http_error_is_not_retried(self):
+        failure = urllib.error.HTTPError(self.URL, 503, "unavailable", {}, io.BytesIO(b"busy"))
+        _, error, urlopen, sleep = self.open_with([failure, self.success()])
+        self.assertEqual(urlopen.call_count, 1)
+        sleep.assert_not_called()
+        self.assertTrue(str(error).startswith("AI 服務回應 503"))
+
+    def test_a_timeout_is_not_retried(self):
+        timeout = urllib.error.URLError(TimeoutError("timed out"))
+        _, error, urlopen, sleep = self.open_with([timeout, self.success()])
+        self.assertEqual(urlopen.call_count, 1)
+        sleep.assert_not_called()
+        self.assertIn("無法連線至 AI 服務", str(error))
+        self.assertNotIn("DNS", str(error))
+
+    def test_retry_can_be_switched_off(self):
+        _, error, urlopen, sleep = self.open_with([self.dns_failure(), self.success()], retry=False)
+        self.assertEqual(urlopen.call_count, 1)
+        sleep.assert_not_called()
+        self.assertIn("無法連線至 AI 服務", str(error))
 
 
 if __name__ == "__main__":

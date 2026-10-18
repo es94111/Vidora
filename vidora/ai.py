@@ -2,6 +2,7 @@ import collections
 import json
 import os
 import re
+import socket
 import time
 import urllib.error
 import urllib.parse
@@ -28,6 +29,7 @@ GEMINI_BASE_VERSION = "v1beta"
 GEMINI_CHAT_MODEL = "gemini-3.8-flash"
 GEMINI_TRANSCRIPTION_MODEL = "gemini-3.5-transcribe"
 GEMINI_TIMEOUT = 300
+NETWORK_RETRY_DELAYS = (2, 5)
 GEMINI_FILE_WAIT_SECONDS = 15
 GEMINI_SEGMENT_GAP_SECONDS = 0.8
 GEMINI_SEGMENT_MAX_SECONDS = 8.0
@@ -194,15 +196,33 @@ def _key_for(provider, hint):
     return provider["api_key"]
 
 
-def _open(request, timeout=120):
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.headers, response.read()
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", "replace")[:800]
-        raise RuntimeError(f"AI 服務回應 {error.code}: {detail}") from error
-    except urllib.error.URLError as error:
-        raise RuntimeError(f"無法連線至 AI 服務：{error.reason}") from error
+def _never_sent(reason):
+    """True for failures that happen before any byte leaves, so a retry cannot repeat a call."""
+    return isinstance(reason, (socket.gaierror, ConnectionRefusedError))
+
+
+def _connection_message(request, reason):
+    message = f"無法連線至 AI 服務：{reason}"
+    if isinstance(reason, socket.gaierror):
+        host = urllib.parse.urlsplit(request.full_url).hostname
+        message += f"（無法解析 {host}，請檢查伺服器或容器的 DNS 與對外網路設定）"
+    return message
+
+
+def _open(request, timeout=120, retry=True):
+    delays = iter(NETWORK_RETRY_DELAYS if retry else ())
+    while True:
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return response.headers, response.read()
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode("utf-8", "replace")[:800]
+            raise RuntimeError(f"AI 服務回應 {error.code}: {detail}") from error
+        except urllib.error.URLError as error:
+            delay = next(delays, None)
+            if delay is None or not _never_sent(error.reason):
+                raise RuntimeError(_connection_message(request, error.reason)) from error
+            time.sleep(delay)
 
 
 def _request(url, data, api_key, content_type="application/json", timeout=120):
@@ -386,6 +406,7 @@ def _gemini_delete(base_url, api_key, name):
                 method="DELETE",
             ),
             timeout=60,
+            retry=False,
         )
     except Exception:
         pass
