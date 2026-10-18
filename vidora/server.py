@@ -168,22 +168,80 @@ def _validate_layout_current(video_id, owner, layout):
     if current_revision is None:
         raise _SubtitleLayoutStaleError()
     with store.connect() as db:
-        current_hash = store._subtitle_content_hash(db, video_id)
-    if expected_revision != int(current_revision) or not expected_hash or expected_hash != current_hash:
+        hash_matches = store._subtitle_layout_hash_matches(db, video_id, layout)
+    if expected_revision != int(current_revision) or not expected_hash or not hash_matches:
         raise _SubtitleLayoutStaleError()
     return layout
 
 
-def _resolve_job_layout_params(video, owner, selection):
-    """Pin an explicit layout choice in a background job's serializable params."""
+def _layout_language_mode(layout):
+    """Read the canonical scalar mode from a saved or preview layout."""
+    if not isinstance(layout, Mapping):
+        return "bilingual"
+    candidates = [
+        layout.get("language_mode"),
+        (layout.get("layout_context") or {}).get("language_mode")
+        if isinstance(layout.get("layout_context"), Mapping) else None,
+        (layout.get("layout_json") or {}).get("language_mode")
+        if isinstance(layout.get("layout_json"), Mapping) else None,
+        (layout.get("layout") or {}).get("language_mode")
+        if isinstance(layout.get("layout"), Mapping) else None,
+    ]
+    for value in candidates:
+        if value is not None:
+            return subtitle_layout.normalize_language_mode(value)["mode"]
+    return "bilingual"
+
+
+def _explicit_caption_language(value):
+    """Validate a scalar output-language override, if one was supplied."""
+    if value in (None, ""):
+        return None
+    mode = subtitle_layout.normalize_language_mode(value)["mode"]
+    raw = value.get("mode", value.get("language_mode")) if isinstance(value, Mapping) else value
+    if str(raw or "").strip().lower() not in EMBED_LANGUAGES:
+        raise ValueError("字幕語言只支援雙語、原文或中文。")
+    return mode
+
+
+def _active_layout_for_language(video, owner):
+    """Return a current active layout for default-mode resolution, if usable."""
+    active = store.get_active_subtitle_layout(video["id"], owner=owner)
+    if active is None:
+        return None
+    try:
+        return _validate_layout_current(video["id"], owner, active)
+    except _SubtitleLayoutStaleError:
+        # A stale layout is not an output default; explicit layout=active still
+        # reports the conflict through _resolve_active_layout below.
+        return None
+
+
+def _resolve_effective_language_mode(video, owner, explicit=None, layout=None):
+    """Resolve explicit -> selected layout -> active layout -> bilingual."""
+    requested = _explicit_caption_language(explicit)
+    if requested is not None:
+        return requested
+    if layout is not None:
+        return _layout_language_mode(layout)
+    active = _active_layout_for_language(video, owner)
+    return _layout_language_mode(active) if active is not None else "bilingual"
+
+
+def _resolve_job_layout_params(video, owner, selection, explicit_language=None):
+    """Pin layout and effective language in a background job's serializable params."""
     selected = _normalise_layout_selection(selection)
     params = {"layout": selected}
+    active = None
     if selected == "active":
         active = store.get_active_subtitle_layout(video["id"], owner=owner)
         params["layout_snapshot"] = (
             _validate_layout_current(video["id"], owner, active)
             if active is not None else None
         )
+    params["language"] = _resolve_effective_language_mode(
+        video, owner, explicit_language, layout=active,
+    )
     return params
 
 
@@ -383,6 +441,8 @@ def _layout_collection(video_id, live_segments, selected_segments, body, revisio
         "base_subtitle_revision": int(revision),
         "content_hash": content_hash,
         "layout_policy": policy_mapping,
+        "manual_breaks": _layout_store_control(body.get("manual_breaks")),
+        "locked_ranges": _layout_store_control(body.get("locked_ranges")),
         "language_mode": language_mode,
         "layouts": layouts,
         "warnings": warnings,
@@ -395,11 +455,9 @@ def _layout_collection(video_id, live_segments, selected_segments, body, revisio
 
 
 def _layout_store_controls(body):
-    manual = body.get("manual_breaks")
-    locked = body.get("locked_ranges")
     return (
-        list(manual) if isinstance(manual, list) else [],
-        list(locked) if isinstance(locked, list) else [],
+        _layout_store_control(body.get("manual_breaks")),
+        _layout_store_control(body.get("locked_ranges")),
     )
 
 
@@ -479,7 +537,9 @@ def _layout_effective_body(body, candidate):
 
 
 def _layout_store_control(value):
-    """Keep the persistence API's list-shaped control fields JSON-safe."""
+    """Preserve per-language and per-cue controls through persistence."""
+    if isinstance(value, Mapping):
+        return dict(value)
     if value is None:
         return []
     if isinstance(value, (list, tuple)):
@@ -1307,19 +1367,25 @@ class VidoraHandler(BaseHTTPRequestHandler):
             fmt = query.get("format", ["vtt"])[0].lower()
             if fmt not in {"ass", "vtt", "srt", "json"}:
                 return self._error(400, "支援的字幕格式為 ASS、VTT、SRT 或 JSON。")
-            language = query.get("language", ["bilingual"])[0]
-            if language not in {"bilingual", "original", "translated"}:
-                language = "bilingual"
+            raw_language = query.get("language", [None])[0]
             layout = None
+            owner = self._owner()
             if fmt != "json":
                 try:
                     layout = _resolve_active_layout(
-                        video, self._owner(), query.get("layout", [""])[0],
+                        video, owner, query.get("layout", [""])[0],
+                    )
+                    language = _resolve_effective_language_mode(
+                        video, owner, raw_language, layout=layout,
                     )
                 except _SubtitleLayoutSelectionError as error:
                     return self._error(400, error)
                 except _SubtitleLayoutStaleError as error:
                     return self._error(409, error)
+                except ValueError as error:
+                    return self._error(400, error)
+            else:
+                language = "bilingual"
             if fmt == "json":
                 body = json.dumps(video["segments"], ensure_ascii=False, indent=2).encode("utf-8")
                 mime = "application/json; charset=utf-8"
@@ -1772,6 +1838,9 @@ class VidoraHandler(BaseHTTPRequestHandler):
                     "expected_content_hash": expected_hash,
                 },
             )
+        body = dict(body)
+        if body.get("language_mode") is None:
+            body["language_mode"] = _resolve_effective_language_mode(video, owner)
         selected, _ = _selected_live_layout_segments(video.get("segments", []), body)
         collection = _layout_collection(
             video_id, video.get("segments", []), selected, body, revision, content_hash,
@@ -1834,6 +1903,8 @@ class VidoraHandler(BaseHTTPRequestHandler):
             return self._json(200, _layout_response(result, source="saved", applied=True))
 
         effective = _layout_effective_body(body, candidate)
+        if effective.get("language_mode") is None:
+            effective["language_mode"] = _resolve_effective_language_mode(video, owner)
         expected_revision, expected_hash = _layout_expected_values(body, candidate)
         revision = int(video.get("current_subtitle_revision") or 0)
         content_hash = _subtitle_layout_hash(video_id, owner)
@@ -2010,19 +2081,22 @@ class VidoraHandler(BaseHTTPRequestHandler):
         if kind in {"export", "embed"}:
             # Both write captions into a video, so they accept and check the same
             # choices; a downgrade is reported before anything is queued.
-            params = {
-                "subtitle_format": (option("subtitle_format") or "srt").lower(),
-                "language": (option("language") or "bilingual").lower(),
-            }
-            problem = _embed_problem(video, params["subtitle_format"], params["language"])
-            if problem:
-                return self._error(*problem)
+            subtitle_format = (option("subtitle_format") or "srt").lower()
+            raw_language = option("language") or None
             try:
-                params.update(_resolve_job_layout_params(video, owner, option("layout")))
+                params = _resolve_job_layout_params(
+                    video, owner, option("layout"), explicit_language=raw_language,
+                )
             except _SubtitleLayoutSelectionError as error:
                 return self._error(400, error)
             except _SubtitleLayoutStaleError as error:
                 return self._error(409, error)
+            except ValueError as error:
+                return self._error(415, error)
+            params["subtitle_format"] = subtitle_format
+            problem = _embed_problem(video, subtitle_format, params["language"])
+            if problem:
+                return self._error(*problem)
             if not shutil.which("ffmpeg"):
                 return self._error(503, "輸出字幕影片需要安裝 FFmpeg。")
         if kind == "refetch":
@@ -2214,26 +2288,36 @@ class VidoraHandler(BaseHTTPRequestHandler):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             if kind in {"all", "captions"}:
+                # The bundle is a fixed set of complete language/format variants.
+                # A single-language approved layout is safe only for its own
+                # language; the other variants fall back to live cue text rather
+                # than emitting an empty or misleading language track.
+                active_mode = _layout_language_mode(layout) if layout is not None else None
+                def bundle_layout(language):
+                    if layout is None or active_mode in {"bilingual", language}:
+                        return layout
+                    return None
+
                 for name, language in (("original", "original"), ("zh", "translated"), ("bilingual", "bilingual")):
                     archive.writestr(
                         f"captions/transcript-{name}.vtt",
                         captions.export_captions(
                             video["segments"], "vtt", language, style=video.get("settings"),
-                            layout=layout,
+                            layout=bundle_layout(language),
                         ),
                     )
                 archive.writestr(
                     "captions/transcript.srt",
                     captions.export_captions(
                         video["segments"], "srt", "bilingual", style=video.get("settings"),
-                        layout=layout,
+                        layout=bundle_layout("bilingual"),
                     ),
                 )
                 archive.writestr(
                     "captions/transcript.ass",
                     captions.export_captions(
                         video["segments"], "ass", "bilingual", style=video.get("settings"),
-                        layout=layout,
+                        layout=bundle_layout("bilingual"),
                     ),
                 )
                 archive.writestr("captions/transcript.json", json.dumps(video["segments"], ensure_ascii=False, indent=2))
@@ -2313,18 +2397,23 @@ class VidoraHandler(BaseHTTPRequestHandler):
             return self._error(409, "影片正在背景處理，請完成後再建立內嵌字幕副本。")
         extension = Path(video.get("filename") or "").suffix.lower()
         subtitle_format = (query.get("format", ["srt"])[0] or "srt").lower()
-        subtitle_language = (query.get("language", ["bilingual"])[0] or "bilingual").lower()
-        problem = _embed_problem(video, subtitle_format, subtitle_language)
-        if problem:
-            return self._error(*problem)
+        raw_language = query.get("language", [None])[0]
         try:
             layout = _resolve_active_layout(
                 video, self._owner(), query.get("layout", [""])[0],
+            )
+            subtitle_language = _resolve_effective_language_mode(
+                video, self._owner(), raw_language, layout=layout,
             )
         except _SubtitleLayoutSelectionError as error:
             return self._error(400, error)
         except _SubtitleLayoutStaleError as error:
             return self._error(409, error)
+        except ValueError as error:
+            return self._error(415, error)
+        problem = _embed_problem(video, subtitle_format, subtitle_language)
+        if problem:
+            return self._error(*problem)
         if not shutil.which("ffmpeg"):
             return self._error(503, "寫入字幕需要安裝 FFmpeg。")
         label = EMBED_LANGUAGE_LABELS[subtitle_language]

@@ -355,6 +355,10 @@ class SubtitleLayoutResult:
     policy_version: str = POLICY_VERSION
     cue_id: Any = None
     language_mode: str = "bilingual"
+    layout_policy: Mapping[str, Any] = field(default_factory=dict)
+    layout_options: Mapping[str, Any] = field(default_factory=dict)
+    manual_breaks: Any = None
+    locked_ranges: Any = None
 
     @property
     def source_lines(self) -> tuple[str, ...]:
@@ -402,6 +406,10 @@ class SubtitleLayoutResult:
     def as_dict(self) -> dict[str, Any]:
         return {
             "cue_id": self.cue_id,
+            "layout_policy": dict(self.layout_policy),
+            "layout_options": dict(self.layout_options),
+            "manual_breaks": self.manual_breaks or [],
+            "locked_ranges": self.locked_ranges or [],
             "source_text": self.source_text,
             "translated_text": self.translated_text,
             "start_ms": self.start_ms,
@@ -1402,16 +1410,25 @@ def layout_subtitle(
         source_value = _coerce_text(source_text)
         translated_value = _coerce_text(translated_text)
     chosen = _coerce_policy(policy)
+    protection_options = {
+        "source_protected_terms": source_protected_terms or protected_terms,
+        "translated_protected_terms": translated_protected_terms or protected_terms,
+        "terms": terms, "phrases": phrases,
+        "source_names": source_names or names,
+        "translated_names": translated_names or names,
+    }
+    protection_options = {key: _normalise_terms(value)
+                          for key, value in protection_options.items() if value}
     language = normalize_language_mode(language_mode)
     cue_id = segment.get("id", segment.get("cue_id")) if isinstance(source_text, Mapping) else None
     source_layout = layout_text(
         source_value if language["source_enabled"] else "",
         policy=chosen,
         language=source_language,
-        protected_terms=source_protected_terms or protected_terms,
-        terms=terms,
-        phrases=phrases,
-        names=source_names or names,
+        protected_terms=protection_options.get("source_protected_terms"),
+        terms=protection_options.get("terms"),
+        phrases=protection_options.get("phrases"),
+        names=protection_options.get("source_names"),
         locked_ranges=source_locked_ranges or locked_ranges,
         manual_breaks=source_manual_breaks or manual_breaks,
     )
@@ -1419,10 +1436,10 @@ def layout_subtitle(
         translated_value if language["translated_enabled"] else "",
         policy=chosen,
         language=translated_language or (_language_name(None, translated_value, chosen.protect_format_tags) if translated_value else None),
-        protected_terms=translated_protected_terms or protected_terms,
-        terms=terms,
-        phrases=phrases,
-        names=translated_names or names,
+        protected_terms=protection_options.get("translated_protected_terms"),
+        terms=protection_options.get("terms"),
+        phrases=protection_options.get("phrases"),
+        names=protection_options.get("translated_names"),
         locked_ranges=translated_locked_ranges,
         manual_breaks=translated_manual_breaks,
     )
@@ -1482,6 +1499,15 @@ def layout_subtitle(
         warnings=tuple(warnings),
         cue_id=cue_id,
         language_mode=language["mode"],
+        layout_policy={key: getattr(chosen, key) for key in chosen.__dataclass_fields__
+                       if key != "measure_width"},
+        layout_options=protection_options,
+        manual_breaks=({"source": source_manual_breaks or manual_breaks,
+                        "translated": translated_manual_breaks}
+                       if source_manual_breaks or manual_breaks or translated_manual_breaks else None),
+        locked_ranges=({"source": source_locked_ranges or locked_ranges,
+                        "translated": translated_locked_ranges}
+                       if source_locked_ranges or locked_ranges or translated_locked_ranges else None),
     )
 
 

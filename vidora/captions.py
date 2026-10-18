@@ -378,10 +378,7 @@ def _layout_candidates(layout):
         nested = layout.get("layout_json")
         if isinstance(nested, Mapping):
             nested_candidates = _layout_candidates(nested)
-            if nested_candidates and not any(
-                _layout_lines_for(layout, language) is not None
-                for language in ("source", "translated")
-            ):
+            if nested_candidates:
                 return nested_candidates
         for key in ("layouts", "layout_results", "results", "cues", "segments", "items"):
             value = layout.get(key)
@@ -463,7 +460,7 @@ def _select_layout_for_segment(layout, segment, index):
             if candidate_ordinal is not None and str(candidate_ordinal) == str(segment_ordinal):
                 return candidate
     unkeyed = [candidate for candidate in candidates if _layout_identity(candidate) == (None, None)]
-    if len(candidates) == 1 and index == 0:
+    if len(candidates) == 1 and index == 0 and segment_id is None and segment_ordinal is None:
         return candidates[0]
     if len(unkeyed) == len(candidates) and index < len(candidates):
         return candidates[index]
@@ -478,7 +475,9 @@ def _approved_segment_texts(segment, layout, index):
     values = {}
     for language in ("source", "translated"):
         lines = _layout_lines_for(candidate, language)
-        if lines is None:
+        if not lines:
+            # A single-language layout has no approved lines for the other
+            # field. Explicit overrides must still retain that live cue text.
             original_key = f"{language}_text"
             values[language] = str(_layout_value(segment, original_key, "") or "").strip()
         else:

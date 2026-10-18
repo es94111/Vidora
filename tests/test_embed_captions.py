@@ -296,8 +296,9 @@ class EmbedJobTests(ApiTestCase):
             payload["job"]["id"], {"status": "failed", "error": "test failure"},
         )
         self.assertEqual(failed["status"], "failed")
-        second_layout = dict(first_layout.as_dict())
-        second_layout["source_lines"] = ["replacement layout"]
+        second_layout = layout_segment(
+            store.list_segments(self.video["id"], owner=OWNER)[0], {"max_width": 240},
+        )
         store.apply_subtitle_layout(
             self.video["id"], second_layout, owner=OWNER,
             base_subtitle_revision=store.subtitle_revision(self.video["id"], owner=OWNER),

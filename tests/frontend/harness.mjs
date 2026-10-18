@@ -592,12 +592,49 @@ const stored = JSON.parse(windowStub.localStorage.getItem("vidora:library-select
 assert.equal(stored.videoId, VIDEOS[0].id, "opening a video must remember it");
 assert.equal(typeof stored.archived, "boolean", "the archived tab must be remembered too");
 
+// --- player language defaults and explicit overrides ------------------------
+evaluate("state.video = " + JSON.stringify({
+  ...VIDEOS[0], settings: { ...DEFAULT_SETTINGS },
+  segments: [{ id: 9, ordinal: 0, start_ms: 0, end_ms: 1000,
+    source_text: "source phrase", translated_text: "譯文測試" }],
+}));
+byId("videoPlayer").hidden = false;
+byId("videoPlayer").currentTime = 0.5;
+for (const mode of ["bilingual", "original", "translated"]) {
+  evaluate(`state.activeSubtitleLayout = ${JSON.stringify({ language_mode: mode, layouts: [{
+    cue_id: 9, source_lines: mode === "translated" ? [] : ["source", " phrase"],
+    translated_lines: mode === "original" ? [] : ["譯文", "測試"],
+  }] })}`);
+  context.renderCurrentCaption();
+  assert.equal(context.playerCaptionMode(), mode);
+  assert.equal(byId("captionSource").textContent, mode === "translated" ? "譯文測試" : "source phrase");
+  assert.equal(byId("captionTranslation").hidden, mode !== "bilingual");
+  for (const override of ["bilingual", "original", "translated"]) {
+    context.selectPlayerCaptionMode(override);
+    assert.equal(context.playerCaptionMode(), override);
+    assert.ok(byId("captionSource").textContent);
+    assert.equal(context.activeCaptionLanguageDefault(), mode, "player override never changes output default");
+  }
+  context.selectPlayerCaptionMode("none");
+  assert.equal(byId("captionOverlay").hidden, true);
+  assert.equal(context.activeCaptionLanguageDefault(), mode);
+  context.selectPlayerCaptionMode("auto");
+  assert.equal(context.playerCaptionMode(), mode);
+}
+evaluate("state.activeSubtitleLayout = null");
+assert.equal(context.playerCaptionMode(), "bilingual");
+evaluate("state.activeSubtitleLayout = { layouts: [{ cue_id: 10, source_lines: ['another cue'] }] }");
+assert.equal(context.subtitleLayoutCueFor({ id: 9, ordinal: 0 }, 0), null,
+  "a keyed subset layout must not be applied by position to another cue");
+evaluate("state.activeSubtitleLayout = null");
+
 // --- background caption export ---------------------------------------------
 evaluate("state.video = " + JSON.stringify({
   ...VIDEOS[0], has_media: true, filename: "v.mkv", current_subtitle_revision: 1,
-  settings: { ...DEFAULT_SETTINGS, caption_format: "ass", caption_mode: "bilingual" },
+  settings: { ...DEFAULT_SETTINGS, caption_format: "ass", caption_mode: "none" },
   segments: first.segments,
 }));
+evaluate("state.activeSubtitleLayout = { language_mode: 'original' }");
 context.openCaptionOutput("export");
 assert.equal(byId("captionOutputDialog").open, true, "choosing an output opens the dialog");
 assert.equal(
@@ -605,13 +642,13 @@ assert.equal(
   "an MKV can carry every caption format the exporter supports",
 );
 assert.equal(byId("captionOutputFormat").value, "ass", "the requested presentation is preselected");
-assert.equal(byId("captionOutputLanguage").value, "bilingual", "the caption mode seeds the language");
+assert.equal(byId("captionOutputLanguage").value, "original", "the active layout seeds the output language");
 requests.length = 0;
 await context.submitCaptionOutput();
 const exportCall = requests.find((url) => url.includes("kind=export"));
 assert.ok(exportCall, `queueing an export must call the API: ${JSON.stringify(requests)}`);
 assert.ok(exportCall.includes("subtitle_format=ass"), "an MKV may carry ASS output");
-assert.ok(exportCall.includes("language=bilingual"), "the chosen language is used");
+assert.ok(exportCall.includes("language=original"), "the active layout language is used");
 assert.equal(byId("captionOutputDialog").open, false, "the dialog closes once the job is queued");
 
 // An MP4 cannot hold anything but SRT, and the dialog says so before queueing.
@@ -637,12 +674,21 @@ assert.ok(byId("captionOutputNote").textContent.includes("不支援寫入字幕"
   "the unsupported container is named");
 byId("captionOutputDialog").close();
 
-// A caption mode of "none" must not silently decide the output language.
+// Player caption mode "none" only hides the overlay; output keeps the active layout default.
 evaluate("state.video = { ...state.video, filename: 'v.mkv', settings: { ...state.video.settings, caption_mode: 'none' } }");
 context.openCaptionOutput("embed");
-assert.equal(byId("captionOutputLanguage").value, "original", "the language is still chosen explicitly");
+assert.equal(byId("captionOutputLanguage").value, "original", "player none does not alter the active output language");
 assert.ok(byId("captionOutputNote").textContent.includes("只影響輸出檔"),
   "the dialog explains that the display setting is separate");
+byId("captionOutputDialog").close();
+
+evaluate("state.activeSubtitleLayout = { layout_context: { language_mode: 'translated' } }");
+context.openCaptionOutput("embed");
+assert.equal(byId("captionOutputLanguage").value, "translated", "nested active layout mode is supported");
+byId("captionOutputDialog").close();
+evaluate("state.activeSubtitleLayout = null");
+context.openCaptionOutput("embed");
+assert.equal(byId("captionOutputLanguage").value, "bilingual", "no active layout falls back to bilingual");
 byId("captionOutputDialog").close();
 
 // A finished export job must offer its artifact for download.
@@ -1067,7 +1113,7 @@ await context.submitCaptionOutput();
 const embedCall = requests.find((url) => url.includes("kind=embed"));
 assert.ok(embedCall, `a caption copy must queue a job: ${JSON.stringify(requests)}`);
 assert.ok(embedCall.includes("subtitle_format=srt"), "an MP4 copy falls back to SRT");
-assert.ok(embedCall.includes("language=translated"), "the caption mode seeds the language");
+assert.ok(embedCall.includes("language=bilingual"), "player caption mode does not seed the output language");
 
 requests.length = 0;
 evaluate("state.jobs = [{ id: 'embed-job', video_id: '11111111-1111-4111-8111-111111111111'," +
