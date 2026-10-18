@@ -1,0 +1,747 @@
+"""Administrator accounts, provider configuration and redacted operational records."""
+import base64
+import csv
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from . import store
+
+
+class AdminError(ValueError):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def admin_emails():
+    return {value.strip().lower() for value in os.environ.get("VIDORA_ADMIN_EMAILS", "").split(",") if value.strip()}
+
+
+def is_admin(email):
+    return bool(email and str(email).lower() in admin_emails())
+
+
+def _available():
+    if not store.DB_PATH.is_file():
+        return False
+    with store.connect() as db:
+        return db.execute("SELECT 1 FROM sqlite_master WHERE name = 'admin_users'").fetchone() is not None
+
+
+def account_allowed(email, environment_emails=()):
+    if is_admin(email):
+        return True
+    row = None
+    if _available():
+        with store.connect() as db:
+            row = db.execute("SELECT enabled, source FROM admin_users WHERE email = ?", (email,)).fetchone()
+    if row and not row["enabled"]:
+        return False
+    return email in environment_emails or bool(row and row["source"] == "database")
+
+
+def sync_users():
+    emails = admin_emails() | {
+        value.strip().lower() for value in os.environ.get("VIDORA_AUTH_ALLOWED_EMAILS", "").split(",") if value.strip()
+    }
+    now = store._now()
+    with store.connect() as db:
+        db.executemany(
+            "INSERT INTO admin_users(email, source, created_at, updated_at) VALUES (?, 'environment', ?, ?) "
+            "ON CONFLICT(email) DO NOTHING", [(email, now, now) for email in emails],
+        )
+
+
+def record_login(email):
+    sync_users()
+    with store.connect() as db:
+        db.execute("UPDATE admin_users SET last_login_at = ? WHERE email = ?", (store._now(), email))
+
+
+def _audit(db, actor, action, target, detail=""):
+    db.execute(
+        "INSERT INTO admin_audit(id, actor, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (str(uuid.uuid4()), actor, action, str(target)[:320], store.redact(detail)[:2000], store._now()),
+    )
+
+
+def audit(actor, action, target, detail=""):
+    with store.connect() as db:
+        _audit(db, actor, action, target, detail)
+
+
+def _text(value, label, maximum=160, required=True):
+    if not isinstance(value, str) or any(ord(char) < 32 for char in value):
+        raise AdminError(400, f"{label}格式不正確。")
+    value = value.strip()
+    if (required and not value) or len(value) > maximum:
+        raise AdminError(400, f"{label}不可空白且最多 {maximum} 個字元。" if required else f"{label}最多 {maximum} 個字元。")
+    return value
+
+
+def _integer(value, label, minimum=0, maximum=1_000_000_000):
+    if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
+        raise AdminError(400, f"{label}必須是 {minimum}–{maximum} 的整數。")
+    return value
+
+
+def _boolean(value, label):
+    if not isinstance(value, bool):
+        raise AdminError(400, f"{label}必須是布林值。")
+    return int(value)
+
+
+def _page(query, maximum=100):
+    try:
+        limit = max(1, min(maximum, int(query.get("limit", "25"))))
+        offset = max(0, int(query.get("offset", "0")))
+    except (ValueError, TypeError):
+        raise AdminError(400, "分頁參數不正確。") from None
+    return limit, offset
+
+
+def _list(db, select, source, clauses, args, query, order="created_at DESC, id DESC", maximum=100):
+    limit, offset = _page(query, maximum)
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    total = db.execute(f"SELECT COUNT(*) FROM {source}{where}", args).fetchone()[0]
+    rows = db.execute(
+        f"SELECT {select} FROM {source}{where} ORDER BY {order} LIMIT ? OFFSET ?", (*args, limit, offset)
+    ).fetchall()
+    return {"items": [dict(row) for row in rows], "total": total, "limit": limit, "offset": offset}
+
+
+def _like(value):
+    return "%" + str(value)[:160].replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def list_users(query):
+    sync_users()
+    clauses, args = [], []
+    if query.get("q"):
+        clauses.append("(email LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\')")
+        args.extend([_like(query["q"])] * 2)
+    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    with store.connect() as db:
+        result = _list(db,
+            "u.*, (SELECT COUNT(*) FROM videos v WHERE v.owner = u.email) AS video_count, "
+            "COALESCE((SELECT requests FROM ai_monthly_usage m WHERE m.owner = u.email AND m.month = '"
+            + month + "'), 0) AS month_used",
+            "admin_users u", clauses, args, query, order="u.created_at DESC, u.email")
+    for item in result["items"]:
+        item["is_admin"] = is_admin(item["email"])
+        item["enabled"] = account_allowed(item["email"], {
+            e.strip().lower() for e in os.environ.get("VIDORA_AUTH_ALLOWED_EMAILS", "").split(",")
+        })
+    return result
+
+
+def save_user(actor, payload, email=None):
+    creating = email is None
+    email = _text(payload.get("email", "") if creating else email, "電子郵件", 254).lower()
+    if not re.fullmatch(r"[^\s@/]+@[^\s@/]+\.[^\s@/]+", email):
+        raise AdminError(400, "電子郵件格式不正確。")
+    sync_users()
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        old = db.execute("SELECT * FROM admin_users WHERE email = ?", (email,)).fetchone()
+        if creating and old:
+            raise AdminError(409, "此使用者已存在。")
+        if not creating and not old:
+            raise AdminError(404, "找不到使用者。")
+        old = dict(old or {})
+        name = _text(payload.get("display_name", old.get("display_name", "")), "顯示名稱", 120, False)
+        enabled = _boolean(payload.get("enabled", bool(old.get("enabled", True))), "帳號狀態")
+        limit = payload.get("monthly_limit", old.get("monthly_limit"))
+        if limit is not None:
+            limit = _integer(limit, "每月配額")
+        if not enabled and is_admin(email):
+            raise AdminError(409, "管理員由 VIDORA_ADMIN_EMAILS 管理，不能在後台停用。")
+        now = store._now()
+        db.execute(
+            "INSERT INTO admin_users(email, display_name, enabled, monthly_limit, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(email) DO UPDATE SET display_name = excluded.display_name, "
+            "enabled = excluded.enabled, monthly_limit = excluded.monthly_limit, updated_at = excluded.updated_at",
+            (email, name, enabled, limit, now, now),
+        )
+        if not enabled:
+            db.execute(
+                "INSERT INTO revoked_accounts(email, revoked_before, revoked_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(email) DO UPDATE SET revoked_before = excluded.revoked_before, revoked_at = excluded.revoked_at",
+                (email, int(time.time()), now),
+            )
+        _audit(db, actor, "user.create" if creating else "user.update", email,
+               json.dumps({"enabled": bool(enabled), "monthly_limit": limit}, ensure_ascii=False))
+    return {"email": email, "display_name": name, "enabled": bool(enabled), "monthly_limit": limit}
+
+
+def revoke_user(actor, email):
+    with store.connect() as db:
+        if not db.execute("SELECT 1 FROM admin_users WHERE email = ?", (email,)).fetchone():
+            raise AdminError(404, "找不到使用者。")
+        now = store._now()
+        db.execute(
+            "INSERT INTO revoked_accounts(email, revoked_before, revoked_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(email) DO UPDATE SET revoked_before = excluded.revoked_before, revoked_at = excluded.revoked_at",
+            (email, int(time.time()), now),
+        )
+        _audit(db, actor, "user.revoke_sessions", email)
+    return {"revoked": True}
+
+
+def _cipher():
+    raw = os.environ.get("VIDORA_KEY_ENCRYPTION_KEY", "").strip()
+    try:
+        key = base64.b64decode(raw + "=" * (-len(raw) % 4), altchars=b"-_", validate=True)
+        if len(key) != 32:
+            raise ValueError()
+    except (ValueError, TypeError):
+        raise AdminError(503, "請設定 VIDORA_KEY_ENCRYPTION_KEY：32 bytes 隨機值的 URL-safe Base64，並妥善備份。") from None
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    except ImportError:
+        raise AdminError(503, "伺服器尚未安裝金鑰加密依賴，請安裝 requirements.txt。") from None
+    return AESGCM(key)
+
+
+def _encrypt(secret, key_id):
+    nonce = os.urandom(12)
+    return base64.urlsafe_b64encode(nonce + _cipher().encrypt(nonce, secret.encode(), key_id.encode())).decode()
+
+
+def _decrypt(ciphertext, key_id):
+    cipher = _cipher()
+    try:
+        packed = base64.urlsafe_b64decode(ciphertext)
+        return cipher.decrypt(packed[:12], packed[12:], key_id.encode()).decode()
+    except Exception:
+        raise AdminError(503, "無法解密 AI 金鑰，請確認 VIDORA_KEY_ENCRYPTION_KEY 與建立金鑰時相同。") from None
+
+
+def _env_providers():
+    from . import ai
+    chat = ai.environment_chat_provider()
+    speech = ai.environment_transcription_provider()
+    return {"chat": chat, "transcription": speech}
+
+
+def _key_value(key_id):
+    if key_id.startswith("environment:"):
+        provider = _env_providers().get(key_id.split(":", 1)[1], {})
+        return provider.get("api_key", "")
+    with store.connect() as db:
+        row = db.execute("SELECT * FROM ai_keys WHERE id = ?", (key_id,)).fetchone()
+    return _decrypt(row["ciphertext"], row["id"]) if row and row["enabled"] else ""
+
+
+def credential_redactor():
+    """Read credentials once for a failure report, without retaining a global cache."""
+    secrets = {provider["api_key"] for provider in _env_providers().values() if provider["api_key"]}
+    if _available():
+        with store.connect() as db:
+            rows = db.execute("SELECT id, ciphertext FROM ai_keys").fetchall()
+        for row in rows:
+            try:
+                secrets.add(_decrypt(row["ciphertext"], row["id"]))
+            except AdminError:
+                continue
+    secrets = sorted((secret for secret in secrets if secret), key=len, reverse=True)
+
+    def redact(value):
+        text = str(value if value is not None else "")
+        for secret in secrets:
+            text = text.replace(secret, "[已隱藏金鑰]")
+        return store.redact(text)
+
+    return redact
+
+
+def _public_key(row):
+    item = dict(row)
+    item.pop("ciphertext", None)
+    item.update(masked="••••••••", enabled=bool(item["enabled"]), source="database", read_only=False)
+    return item
+
+
+def list_keys(query):
+    with store.connect() as db:
+        rows = db.execute(
+            "SELECT k.*, (SELECT COUNT(*) FROM ai_services s WHERE s.key_id = k.id) AS service_count "
+            "FROM ai_keys k ORDER BY k.created_at DESC"
+        ).fetchall()
+        refs = {row[0]: row[1] for row in db.execute("SELECT key_id, COUNT(*) FROM ai_services GROUP BY key_id")}
+    items = [_public_key(row) for row in rows]
+    for kind, provider in _env_providers().items():
+        key_id = f"environment:{kind}"
+        items.append({"id": key_id, "name": "環境變數 / " + kind, "masked": "已設定" if provider["api_key"] else "未設定",
+                      "fingerprint": "", "enabled": bool(provider["api_key"]), "source": "environment", "read_only": True,
+                      "created_at": "", "updated_at": "", "last_used_at": None, "service_count": refs.get(key_id, 0)})
+    return _slice(items, query)
+
+
+def _slice(items, query):
+    if query.get("q"):
+        text = query["q"].lower()[:160]
+        items = [item for item in items if text in str(item.get("name", "")).lower()]
+    limit, offset = _page(query)
+    return {"items": items[offset:offset + limit], "total": len(items), "limit": limit, "offset": offset}
+
+
+def save_key(actor, payload, key_id=None):
+    creating = key_id is None
+    key_id = key_id or str(uuid.uuid4())
+    if key_id.startswith("environment:"):
+        raise AdminError(409, "環境變數金鑰只能在部署設定修改。")
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        old = db.execute("SELECT * FROM ai_keys WHERE id = ?", (key_id,)).fetchone()
+        if not creating and old is None:
+            raise AdminError(404, "找不到金鑰。")
+        old = dict(old or {})
+        name = _text(payload.get("name", old.get("name", "")), "金鑰名稱", 120)
+        enabled = _boolean(payload.get("enabled", bool(old.get("enabled", True))), "金鑰狀態")
+        secret = payload.get("secret", "")
+        if not isinstance(secret, str):
+            raise AdminError(400, "金鑰格式不正確。")
+        secret = secret.strip()
+        if secret:
+            secret = _text(secret, "金鑰", 4096)
+            ciphertext = _encrypt(secret, key_id)
+            fingerprint = hashlib.sha256(secret.encode()).hexdigest()[:16]
+        elif creating:
+            raise AdminError(400, "請輸入新的 AI 金鑰。")
+        else:
+            ciphertext, fingerprint = old["ciphertext"], old["fingerprint"]
+        now = store._now()
+        db.execute(
+            "INSERT INTO ai_keys(id, name, ciphertext, fingerprint, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET name = excluded.name, ciphertext = excluded.ciphertext, "
+            "fingerprint = excluded.fingerprint, enabled = excluded.enabled, updated_at = excluded.updated_at",
+            (key_id, name, ciphertext, fingerprint, enabled, now, now),
+        )
+        _audit(db, actor, "key.create" if creating else "key.update", key_id,
+               json.dumps({"enabled": bool(enabled), "rotated": bool(secret)}))
+        row = db.execute("SELECT * FROM ai_keys WHERE id = ?", (key_id,)).fetchone()
+    return _public_key(row)
+
+
+def delete_key(actor, key_id):
+    if key_id.startswith("environment:"):
+        raise AdminError(409, "環境變數金鑰無法從後台刪除。")
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM ai_services WHERE key_id = ?", (key_id,)).fetchone():
+            raise AdminError(409, "仍有 AI 服務使用此金鑰，請先修改服務綁定。")
+        if not db.execute("DELETE FROM ai_keys WHERE id = ?", (key_id,)).rowcount:
+            raise AdminError(404, "找不到金鑰。")
+        _audit(db, actor, "key.delete", key_id)
+    return {"deleted": True}
+
+
+def _base_url(value):
+    value = _text(value, "API 網址", 1000).rstrip("/")
+    try:
+        parts = urllib.parse.urlsplit(value)
+        valid = bool(parts.hostname and parts.port != 0)
+    except ValueError:
+        valid = False
+    if not valid or parts.scheme != "https" or parts.username or parts.password or parts.query or parts.fragment:
+        raise AdminError(400, "API 網址必須是 HTTPS，不可含帳密、查詢參數或片段。")
+    return value
+
+
+def _service_key_exists(db, key_id):
+    if key_id in {"environment:chat", "environment:transcription"}:
+        return
+    if not db.execute("SELECT 1 FROM ai_keys WHERE id = ?", (key_id,)).fetchone():
+        raise AdminError(400, "請選擇存在的 AI 金鑰。")
+
+
+def list_services(query):
+    with store.connect() as db:
+        rows = db.execute("SELECT * FROM ai_services ORDER BY kind, is_default DESC, created_at DESC").fetchall()
+        keys = {}
+        for row in db.execute("SELECT id, enabled, ciphertext FROM ai_keys"):
+            try:
+                keys[row["id"]] = bool(row["enabled"] and _decrypt(row["ciphertext"], row["id"]))
+            except AdminError:
+                keys[row["id"]] = False
+    providers = _env_providers()
+    items = []
+    kinds = {row["kind"] for row in rows}
+    for row in rows:
+        item = dict(row)
+        key_id = item["key_id"]
+        available = bool(providers.get(key_id.split(":", 1)[-1], {}).get("api_key")) if key_id.startswith("environment:") else keys.get(key_id, False)
+        item.update(source="database", read_only=False, enabled=bool(item["enabled"]), is_default=bool(item["is_default"]),
+                    key_available=available, effective=bool(item["is_default"] and item["enabled"] and available))
+        items.append(item)
+    for kind, provider in providers.items():
+        items.append({"id": "env-" + kind, "name": "環境預設 / " + kind, "kind": kind,
+                      "base_url": _safe_endpoint(provider["base_url"]), "model": provider["model"],
+                      "key_id": "environment:" + kind, "enabled": bool(provider["api_key"]), "is_default": kind not in kinds,
+                      "source": "environment", "read_only": True, "key_available": bool(provider["api_key"]),
+                      "effective": kind not in kinds and bool(provider["api_key"])})
+    return _slice(items, query)
+
+
+def _safe_endpoint(value):
+    try:
+        parts = urllib.parse.urlsplit(value)
+        host = parts.hostname or ""
+        if ":" in host:
+            host = f"[{host}]"
+        if parts.port:
+            host += f":{parts.port}"
+        return urllib.parse.urlunsplit((parts.scheme, host, parts.path, "", ""))
+    except ValueError:
+        return "設定格式錯誤"
+
+
+def save_service(actor, payload, service_id=None):
+    creating = service_id is None
+    service_id = service_id or str(uuid.uuid4())
+    if service_id.startswith("env-"):
+        raise AdminError(409, "請新增自訂服務覆蓋環境預設，環境變數只能在部署設定修改。")
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        old = db.execute("SELECT * FROM ai_services WHERE id = ?", (service_id,)).fetchone()
+        if not creating and old is None:
+            raise AdminError(404, "找不到 AI 服務。")
+        old = dict(old or {})
+        kind = payload.get("kind", old.get("kind", "chat"))
+        if kind not in {"chat", "transcription"}:
+            raise AdminError(400, "服務類型只支援 chat 或 transcription。")
+        if old and old["kind"] != kind:
+            raise AdminError(400, "既有服務不可更改類型，請新增服務。")
+        name = _text(payload.get("name", old.get("name", "")), "服務名稱", 120)
+        base_url = _base_url(payload.get("base_url", old.get("base_url", "")))
+        model = _text(payload.get("model", old.get("model", "")), "模型名稱", 160)
+        key_id = _text(payload.get("key_id", old.get("key_id", "")), "綁定金鑰", 100)
+        _service_key_exists(db, key_id)
+        enabled = _boolean(payload.get("enabled", bool(old.get("enabled", True))), "服務狀態")
+        has_default = db.execute("SELECT 1 FROM ai_services WHERE kind = ? AND is_default = 1", (kind,)).fetchone()
+        default = _boolean(payload.get("is_default", bool(old.get("is_default", not has_default))), "預設服務")
+        if default:
+            db.execute("UPDATE ai_services SET is_default = 0 WHERE kind = ?", (kind,))
+        now = store._now()
+        db.execute(
+            "INSERT INTO ai_services(id, name, kind, base_url, model, key_id, enabled, is_default, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, "
+            "base_url = excluded.base_url, model = excluded.model, key_id = excluded.key_id, "
+            "enabled = excluded.enabled, is_default = excluded.is_default, updated_at = excluded.updated_at",
+            (service_id, name, kind, base_url, model, key_id, enabled, default, now, now),
+        )
+        _audit(db, actor, "service.create" if creating else "service.update", service_id,
+               json.dumps({"kind": kind, "enabled": bool(enabled), "is_default": bool(default), "key_id": key_id}))
+    return {"id": service_id, "name": name, "kind": kind}
+
+
+def delete_service(actor, service_id):
+    if service_id.startswith("env-"):
+        raise AdminError(409, "環境預設服務無法刪除。")
+    with store.connect() as db:
+        if not db.execute("DELETE FROM ai_services WHERE id = ?", (service_id,)).rowcount:
+            raise AdminError(404, "找不到 AI 服務。")
+        _audit(db, actor, "service.delete", service_id)
+    return {"deleted": True}
+
+
+def managed_provider(kind):
+    if not _available():
+        return None
+    with store.connect() as db:
+        row = db.execute("SELECT * FROM ai_services WHERE kind = ? ORDER BY is_default DESC, created_at DESC LIMIT 1", (kind,)).fetchone()
+    if row is None:
+        return None
+    key = _key_value(row["key_id"]) if row["enabled"] and row["is_default"] else ""
+    return {"base_url": row["base_url"], "model": row["model"], "api_key": key,
+            "service_id": row["id"], "service_name": row["name"], "key_id": row["key_id"]}
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def test_service(actor, service_id):
+    if service_id.startswith("env-"):
+        kind = service_id[4:]
+        provider = _env_providers().get(kind)
+        if provider is None:
+            raise AdminError(404, "找不到 AI 服務。")
+        base_url, key = _base_url(provider["base_url"]), provider["api_key"]
+    else:
+        with store.connect() as db:
+            row = db.execute("SELECT * FROM ai_services WHERE id = ?", (service_id,)).fetchone()
+        if row is None:
+            raise AdminError(404, "找不到 AI 服務。")
+        base_url, key = row["base_url"], _key_value(row["key_id"])
+    if not key:
+        raise AdminError(409, "此服務尚無可用金鑰。")
+    from . import ai
+    url = ai._openai_base_url(base_url) + "/models"
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"})
+    start = time.monotonic()
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(request, timeout=15) as response:
+            if response.status != 200:
+                raise AdminError(502, "供應商未通過模型清單連線檢查。")
+            if len(response.read(1_048_577)) > 1_048_576:
+                raise AdminError(502, "供應商模型清單回應過大。")
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        if isinstance(error, urllib.error.HTTPError):
+            error.close()
+        audit(actor, "service.test_failed", service_id)
+        raise AdminError(502, "無法讀取供應商模型清單，請檢查網址、金鑰與伺服器網路；未送出推論請求。") from None
+    elapsed = int((time.monotonic() - start) * 1000)
+    audit(actor, "service.test", service_id)
+    return {"ok": True, "message": "模型清單連線成功；未測試推論能力。", "latency_ms": elapsed}
+
+
+def record_error(source, message, owner="", operation="", service_id="", job_id="", video_id="", db=None):
+    values = (str(uuid.uuid4()), str(owner)[:254], source, str(operation)[:200], service_id, job_id, video_id,
+              store.redact(message)[:2000], store._now())
+    sql = "INSERT INTO service_errors(id, owner, source, operation, service_id, job_id, video_id, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    if db is not None:
+        db.execute(sql, values)
+    else:
+        with store.connect() as connection:
+            connection.execute(sql, values)
+    return values[0]
+
+
+def _filters(kind, query):
+    columns = {
+        "usage": {"owner", "kind", "status"}, "errors": {"owner", "source"}, "audit": set(),
+        "jobs": {"owner", "status"},
+    }[kind]
+    clauses, args = [], []
+    prefix = "j." if kind == "jobs" else ""
+    for name in sorted(columns):
+        if query.get(name):
+            clauses.append(f"{prefix}{name} = ?")
+            args.append(str(query[name])[:254])
+    if kind == "errors" and query.get("resolved", "") != "":
+        if query["resolved"] not in {"0", "1", "true", "false"}:
+            raise AdminError(400, "錯誤處理狀態不正確。")
+        clauses.append("resolved = ?")
+        args.append(int(query["resolved"] in {"1", "true"}))
+    dates = {}
+    for name, comparator in (("from", ">="), ("to", "<")):
+        if query.get(name):
+            value = str(query[name])
+            try:
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                    raise ValueError()
+                stamp = datetime.strptime(value, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                dates[name] = stamp
+                if name == "to":
+                    stamp += timedelta(days=1)
+            except (ValueError, OverflowError):
+                raise AdminError(400, "日期請使用 YYYY-MM-DD（UTC）。") from None
+            clauses.append(f"{prefix}created_at {comparator} ?")
+            args.append(stamp.isoformat())
+    if dates.get("from") and dates.get("to") and dates["from"] > dates["to"]:
+        raise AdminError(400, "開始日期不可晚於結束日期。")
+    if query.get("q"):
+        fields = {
+            "usage": ["owner", "model", "operation", "service_name", "id"],
+            "errors": ["message", "operation", "owner", "id"],
+            "audit": ["actor", "action", "target", "detail"],
+            "jobs": ["j.owner", "j.id", "v.title", "j.kind"],
+        }[kind]
+        clauses.append("(" + " OR ".join(f"{field} LIKE ? ESCAPE '\\'" for field in fields) + ")")
+        args.extend([_like(query["q"])] * len(fields))
+    return clauses, args
+
+
+LOG_TABLES = {"usage": "ai_usage", "errors": "service_errors", "audit": "admin_audit"}
+JOB_COLUMNS = "j.id, j.video_id, j.owner, v.title AS video_title, j.kind, j.status, j.step, j.progress, j.attempt, j.error, j.created_at, j.updated_at"
+
+
+def list_records(kind, query, maximum=100):
+    clauses, args = _filters(kind, query)
+    with store.connect() as db:
+        if kind == "jobs":
+            result = _list(db, JOB_COLUMNS, "processing_jobs j JOIN videos v ON v.id = j.video_id", clauses, args,
+                           query, "j.created_at DESC, j.id DESC", maximum)
+        else:
+            result = _list(db, "*", LOG_TABLES[kind], clauses, args, query, maximum=maximum)
+    for item in result["items"]:
+        for field in ("message", "error", "detail"):
+            if field in item:
+                item[field] = store.redact(item[field])
+    return result
+
+
+def resolve_error(actor, error_id, resolved):
+    resolved = _boolean(resolved, "處理狀態")
+    with store.connect() as db:
+        if not db.execute("UPDATE service_errors SET resolved = ? WHERE id = ?", (resolved, error_id)).rowcount:
+            raise AdminError(404, "找不到錯誤紀錄。")
+        _audit(db, actor, "error.resolve" if resolved else "error.reopen", error_id)
+    return {"resolved": bool(resolved)}
+
+
+def job_logs(job_id, query):
+    limit, offset = _page(query)
+    try:
+        after = max(0, int(query.get("after", 0)))
+    except (ValueError, TypeError):
+        raise AdminError(400, "日誌游標不正確。") from None
+    with store.connect() as db:
+        if not db.execute("SELECT 1 FROM processing_jobs WHERE id = ?", (job_id,)).fetchone():
+            raise AdminError(404, "找不到工作。")
+        result = _list(db, "id, level, stage, message, created_at", "job_events",
+                       ["job_id = ?", "id > ?"], [job_id, after], {"limit": limit, "offset": offset}, "id ASC")
+    redact = credential_redactor()
+    for row in result["items"]:
+        row["message"] = redact(row["message"])
+    return result
+
+
+def retention():
+    with store.connect() as db:
+        row = dict(db.execute("SELECT usage_days, error_days, audit_days, last_cleanup_at FROM admin_settings WHERE id = 1").fetchone())
+    return {**row, "minimum_audit_days": 30}
+
+
+def save_retention(actor, payload):
+    old = retention()
+    values = [_integer(payload.get(name, old[name]), name, 30 if name == "audit_days" else 7, 3650)
+              for name in ("usage_days", "error_days", "audit_days")]
+    with store.connect() as db:
+        db.execute("UPDATE admin_settings SET usage_days = ?, error_days = ?, audit_days = ? WHERE id = 1", values)
+        _audit(db, actor, "retention.update", "settings", json.dumps(dict(zip(("usage_days", "error_days", "audit_days"), values))))
+    return retention()
+
+
+def cleanup(actor="system", force=True):
+    now = datetime.now(timezone.utc)
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        policy = dict(db.execute("SELECT * FROM admin_settings WHERE id = 1").fetchone())
+        if not force and policy["last_cleanup_at"] and policy["last_cleanup_at"] > (now - timedelta(hours=24)).isoformat():
+            return {"deleted": {"usage": 0, "errors": 0, "audit": 0}, "skipped": True}
+        deleted = {}
+        for kind, column in (("usage", "usage_days"), ("errors", "error_days"), ("audit", "audit_days")):
+            cutoff = (now - timedelta(days=policy[column])).isoformat()
+            # Incomplete calls expire too, without guessing their remote outcome.
+            # Separate monthly counters are never pruned.
+            deleted[kind] = db.execute(f"DELETE FROM {LOG_TABLES[kind]} WHERE created_at < ?", (cutoff,)).rowcount
+        db.execute("UPDATE admin_settings SET last_cleanup_at = ? WHERE id = 1", (now.isoformat(),))
+        _audit(db, actor, "retention.cleanup", "logs", json.dumps(deleted))
+    return {"deleted": deleted, "last_cleanup_at": now.isoformat()}
+
+
+def start_maintenance():
+    stop = threading.Event()
+
+    def run():
+        while not stop.is_set():
+            try:
+                cleanup(force=False)
+            except Exception:
+                print("Vidora administration maintenance failed; it will retry in one hour.")
+            stop.wait(3600)
+
+    thread = threading.Thread(target=run, name="vidora-admin-maintenance", daemon=True)
+    thread.start()
+    return stop, thread
+
+
+def overview():
+    sync_users()
+    now = datetime.now(timezone.utc)
+    start = (now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=29)).isoformat()
+    with store.connect() as db:
+        users = db.execute("SELECT COUNT(*) FROM admin_users").fetchone()[0]
+        enabled = sum(account_allowed(row["email"], {
+            e.strip().lower() for e in os.environ.get("VIDORA_AUTH_ALLOWED_EMAILS", "").split(",")
+        }) for row in db.execute("SELECT email FROM admin_users").fetchall())
+        row = db.execute(
+            "SELECT COUNT(*) AS requests, SUM(status = 'success') AS successes, "
+            "SUM(status IN ('success', 'error')) AS finished, COALESCE(SUM(input_tokens), 0) AS input_tokens, "
+            "COALESCE(SUM(output_tokens), 0) AS output_tokens FROM ai_usage WHERE created_at >= ?", (start,)
+        ).fetchone()
+        errors = db.execute("SELECT COUNT(*) FROM service_errors WHERE created_at >= ?", (start,)).fetchone()[0]
+        active = db.execute("SELECT COUNT(*) FROM processing_jobs WHERE status IN ('queued', 'running')").fetchone()[0]
+        requests = {r["day"]: r["requests"] for r in db.execute(
+            "SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS requests FROM ai_usage WHERE created_at >= ? GROUP BY day", (start,))}
+        failures = {r["day"]: r["errors"] for r in db.execute(
+            "SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS errors FROM service_errors WHERE created_at >= ? GROUP BY day", (start,))}
+    trend = []
+    for index in range(29, -1, -1):
+        day = (now - timedelta(days=index)).date().isoformat()
+        trend.append({"day": day, "requests": requests.get(day, 0), "errors": failures.get(day, 0)})
+    stats = {"users": users, "enabled_users": enabled, "requests": row["requests"], "errors": errors,
+             "success_rate": round(100 * (row["successes"] or 0) / row["finished"], 1) if row["finished"] else None,
+             "input_tokens": row["input_tokens"], "output_tokens": row["output_tokens"], "active_jobs": active}
+    return {"period_days": 30, "stats": stats, "trend": trend, "services": list_services({"limit": "100"})["items"]}
+
+
+def health():
+    from . import ai, auth
+    checks = []
+    with store.connect() as db:
+        okay = db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+    checks.append({"name": "SQLite", "status": "ok" if okay else "error", "detail": "資料庫快速完整性檢查"})
+    disk = shutil.disk_usage(store.DATA_DIR)
+    checks.append({"name": "儲存空間", "status": "ok" if disk.free > 1024 ** 3 else "warning",
+                   "detail": "資料目錄所在磁碟；不包含遠端 S3 容量。"})
+    for name, command in (("FFmpeg", "ffmpeg"), ("FFprobe", "ffprobe")):
+        checks.append({"name": name, "status": "ok" if shutil.which(command) else "warning", "detail": "可用" if shutil.which(command) else "未安裝或不在 PATH"})
+    checks.append({"name": "Google 登入 / 管理員", "status": "ok" if auth.enabled() and admin_emails() else "warning",
+                   "detail": "管理員僅由 VIDORA_ADMIN_EMAILS 指定。"})
+    try:
+        _cipher()
+        cipher_ok = True
+    except AdminError:
+        cipher_ok = False
+    checks.append({"name": "AI 金鑰加密", "status": "ok" if cipher_ok else "warning", "detail": "AES-256-GCM 已設定" if cipher_ok else "請設定 VIDORA_KEY_ENCRYPTION_KEY 與加密依賴"})
+    for kind, resolver in (("對話服務", ai.chat_provider), ("轉錄服務", ai.transcription_provider)):
+        try:
+            ready = bool(resolver()["api_key"])
+        except AdminError:
+            ready = False
+        checks.append({"name": kind, "status": "ok" if ready else "warning", "detail": "設定可用（未連線測試）" if ready else "未設定、已停用或金鑰無法解密"})
+    checks.append({"name": "媒體儲存", "status": "ok", "detail": "S3（僅設定，未測試連線）" if os.environ.get("VIDORA_S3_BUCKET") else "本機資料目錄"})
+    status = "error" if any(c["status"] == "error" for c in checks) else "warning" if any(c["status"] == "warning" for c in checks) else "ok"
+    return {"status": status, "checks": checks,
+            "storage": {"total_bytes": disk.total, "free_bytes": disk.free, "database_bytes": store.DB_PATH.stat().st_size}, "checked_at": store._now()}
+
+
+def export_csv(actor, kind, query):
+    if kind not in LOG_TABLES:
+        raise AdminError(404, "不支援此匯出類型。")
+    result = list_records(kind, {**query, "limit": "10000", "offset": "0"}, maximum=10000)
+    fields = {
+        "usage": ["id", "owner", "service_name", "kind", "model", "operation", "status", "input_tokens", "output_tokens", "duration_ms", "video_id", "job_id", "error", "created_at"],
+        "errors": ["id", "owner", "source", "operation", "service_id", "job_id", "video_id", "message", "resolved", "created_at"],
+        "audit": ["id", "actor", "action", "target", "detail", "created_at"],
+    }[kind]
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(fields)
+    for row in result["items"]:
+        values = []
+        for field in fields:
+            value = row.get(field)
+            value = "" if value is None else str(value)
+            if value.lstrip().startswith(("=", "+", "-", "@")) or value.startswith(("\t", "\r", "\n")):
+                value = "'" + value
+            values.append(value)
+        writer.writerow(values)
+    audit(actor, "logs.export", kind, f"rows={len(result['items'])}; max=10000")
+    return ("\ufeff" + output.getvalue()).encode("utf-8"), result["total"]

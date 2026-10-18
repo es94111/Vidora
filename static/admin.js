@@ -1,0 +1,1258 @@
+"use strict";
+
+const $ = (selector) => document.querySelector(selector);
+const SECTIONS = {
+  overview: { title: "總覽", eyebrow: "WORKSPACE AT A GLANCE", description: "掌握使用者、AI 請求與背景工作的實際狀態。所有數據來自此工作區。" },
+  users: { title: "使用者管理", eyebrow: "PEOPLE & ACCESS", description: "管理登入授權與每月 AI 請求額度。停用帳號不會刪除既有影片與檔案。", create: "新增使用者" },
+  services: { title: "AI 服務管理", eyebrow: "YOUR AI INFRASTRUCTURE", description: "管理對話與語音轉錄服務，為每種類型選擇一個預設服務。", create: "新增 AI 服務" },
+  keys: { title: "AI 金鑰管理", eyebrow: "SECRETS, KEPT SECRET", description: "集中管理加密金鑰與服務綁定。只顯示遮罩與指紋，不提供金鑰回讀。", create: "新增 AI 金鑰" },
+  usage: { title: "AI 使用紀錄", eyebrow: "REQUESTS & UTILIZATION", description: "追蹤請求結果、模型、耗時與可取得的 Token 數量，不記錄提示詞或模型回答。", export: true },
+  errors: { title: "服務錯誤紀錄", eyebrow: "ISSUES TO INVESTIGATE", description: "集中檢查 AI、背景工作與 HTTP 錯誤；確認排除後可標記為已處理。", export: true },
+  audit: { title: "管理稽核紀錄", eyebrow: "AN ACCOUNTABLE WORKSPACE", description: "檢視管理員操作的執行者、時間與變更摘要。稽核紀錄唯讀，匯出操作亦會被記錄。", export: true },
+  jobs: { title: "處理工作", eyebrow: "CROSS-WORKSPACE OPERATIONS", description: "檢視所有使用者的背景工作與處理日誌，可取消進行中的工作或重試失敗的工作。" },
+  health: { title: "系統健康", eyebrow: "LOCAL SYSTEM READINESS", description: "檢查本機設定、儲存空間與必要相依項目。此處不是外部 AI 服務的即時健康探測。" },
+  retention: { title: "資料保留政策", eyebrow: "KEEP ONLY WHAT YOU NEED", description: "設定紀錄保留期限，讓系統定期維護；必要時也可手動執行清理。" },
+};
+const LIST_SECTIONS = new Set(["users", "services", "keys", "usage", "errors", "audit", "jobs"]);
+const FILTERS = {
+  users: [{ key: "q", label: "搜尋使用者", placeholder: "電子郵件或顯示名稱", type: "search" }],
+  services: [], keys: [],
+  usage: [
+    { key: "q", label: "搜尋紀錄", placeholder: "模型、操作或紀錄關鍵字", type: "search" },
+    { key: "owner", label: "使用者", placeholder: "電子郵件", type: "text" },
+    { key: "kind", label: "服務類型", choices: [["", "所有類型"], ["chat", "對話"], ["transcription", "語音轉錄"]] },
+    { key: "status", label: "請求狀態", choices: [["", "所有狀態"], ["running", "進行中"], ["success", "成功"], ["error", "失敗"], ["blocked", "已阻擋"]] },
+    { key: "from", label: "起始日期（UTC）", type: "date" }, { key: "to", label: "結束日期（UTC）", type: "date" },
+  ],
+  errors: [
+    { key: "q", label: "搜尋錯誤", placeholder: "錯誤摘要或操作關鍵字", type: "search" },
+    { key: "owner", label: "使用者", placeholder: "電子郵件", type: "text" },
+    { key: "source", label: "錯誤來源", choices: [["", "所有來源"], ["ai", "AI 請求"], ["job", "背景工作"], ["http", "HTTP"]] },
+    { key: "resolved", label: "處理狀態", choices: [["", "所有狀態"], ["0", "待處理"], ["1", "已處理"]] },
+    { key: "from", label: "起始日期（UTC）", type: "date" }, { key: "to", label: "結束日期（UTC）", type: "date" },
+  ],
+  audit: [
+    { key: "q", label: "搜尋稽核紀錄", placeholder: "執行者、操作或對象", type: "search" },
+    { key: "from", label: "起始日期（UTC）", type: "date" }, { key: "to", label: "結束日期（UTC）", type: "date" },
+  ],
+  jobs: [
+    { key: "q", label: "搜尋工作", placeholder: "影片標題、工作 ID 或錯誤", type: "search" },
+    { key: "owner", label: "使用者", placeholder: "電子郵件", type: "text" },
+    { key: "status", label: "工作狀態", choices: [["", "所有狀態"], ["queued", "排隊中"], ["running", "進行中"], ["completed", "已完成"], ["failed", "失敗"], ["cancelled", "已取消"]] },
+  ],
+};
+const adminState = {
+  authorized: false, session: null, active: "overview", generation: 0, controller: null,
+  pages: Object.fromEntries([...LIST_SECTIONS].map((section) => [section, { filters: {}, limit: 25, offset: 0 }])),
+  editor: null, editorBusy: false, confirm: null, detailGeneration: 0,
+  retentionDirty: false, retentionBusy: false, toastTimer: null, pending: new Set(), dialogOpeners: new Map(),
+};
+
+function element(tag, className = "", text = null) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== null && text !== undefined) node.textContent = String(text);
+  return node;
+}
+
+function button(label, handler, className = "button text small") {
+  const node = element("button", className, label);
+  node.type = "button";
+  node.addEventListener("click", handler);
+  return node;
+}
+
+function number(value) {
+  return value === null || value === undefined || value === "" || !Number.isFinite(Number(value))
+    ? "—" : Number(value).toLocaleString("zh-TW");
+}
+
+function utcDate(value) {
+  if (!value) return "—";
+  let raw = String(value).replace(" ", "T");
+  if (/^\d{4}-\d{2}-\d{2}T/.test(raw) && !/(Z|[+-]\d{2}:?\d{2})$/i.test(raw)) raw += "Z";
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return "時間未提供";
+  return new Intl.DateTimeFormat("zh-TW", {
+    timeZone: "UTC", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  }).format(date);
+}
+
+function bytes(value) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
+  const amount = Math.max(0, Number(value));
+  for (const [size, unit] of [[1024 ** 4, "TB"], [1024 ** 3, "GB"], [1024 ** 2, "MB"], [1024, "KB"]]) {
+    if (amount >= size) return `${(amount / size).toFixed(1)} ${unit}`;
+  }
+  return `${number(amount)} B`;
+}
+
+function duration(value) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
+  return Number(value) >= 1000 ? `${(Number(value) / 1000).toFixed(2)} 秒` : `${number(value)} 毫秒`;
+}
+
+function kindLabel(value) {
+  return ({ chat: "對話", transcription: "語音轉錄", process: "完整處理", translate: "翻譯", summary: "摘要", transcribe: "語音轉錄", download: "影片下載", embed_captions: "內嵌字幕", export_captions: "字幕輸出" })[value] || value || "—";
+}
+
+function sourceLabel(value) {
+  return ({ environment: "環境設定", database: "後台設定", ai: "AI 請求", job: "背景工作", http: "HTTP" })[value] || value || "—";
+}
+
+function badge(text, tone = "muted") {
+  return element("span", `badge ${tone}`, text);
+}
+
+function statusBadge(status) {
+  const labels = {
+    running: ["進行中", "teal"], success: ["成功", "ok"], error: ["失敗", "error"], blocked: ["已阻擋", "warning"],
+    queued: ["排隊中", "warning"], completed: ["已完成", "ok"], failed: ["失敗", "error"], cancelled: ["已取消", "muted"],
+    ok: ["正常", "ok"], warning: ["需要留意", "warning"],
+  };
+  return badge(...(labels[status] || [status || "未知", "muted"]));
+}
+
+function cellLines(primary, secondary, mono = false) {
+  const node = element("div");
+  node.append(element("span", mono ? "cell-mono" : "cell-primary", primary || "—"));
+  if (secondary !== null && secondary !== undefined && secondary !== "") node.append(element("span", "cell-secondary", secondary));
+  return node;
+}
+
+function notify(message, isError = false) {
+  const toast = $("#toast");
+  toast.textContent = message;
+  toast.className = isError ? "toast error" : "toast";
+  toast.hidden = false;
+  clearTimeout(adminState.toastTimer);
+  adminState.toastTimer = setTimeout(() => { toast.hidden = true; }, 5500);
+}
+
+function showNotice(message) {
+  $("#pageNotice").textContent = message;
+  $("#pageNotice").hidden = !message;
+}
+
+function showDialog(dialog) {
+  adminState.dialogOpeners.set(dialog, document.activeElement);
+  if (!dialog.open) dialog.showModal();
+}
+
+function closeDialog(dialog) {
+  const opener = adminState.dialogOpeners.get(dialog);
+  adminState.dialogOpeners.delete(dialog);
+  if (dialog.open) dialog.close();
+  if (opener?.isConnected && typeof opener.focus === "function") opener.focus();
+}
+
+function settleConfirmation(accepted) {
+  const resolve = adminState.confirm;
+  adminState.confirm = null;
+  closeDialog($("#confirmDialog"));
+  if (resolve) resolve(accepted);
+}
+
+function askConfirm(title, message, label = "確認", destructive = true) {
+  if (adminState.confirm) return Promise.resolve(false);
+  $("#confirmTitle").textContent = title;
+  $("#confirmMessage").textContent = message;
+  $("#confirmProceedButton").textContent = label;
+  $("#confirmProceedButton").className = destructive ? "button danger" : "button primary";
+  return new Promise((resolve) => {
+    adminState.confirm = resolve;
+    showDialog($("#confirmDialog"));
+    $("#confirmCancelButton").focus();
+  });
+}
+
+function closeEditor() {
+  if (adminState.editorBusy) return;
+  adminState.editor = null;
+  [...$("#editorForm").elements].filter((field) => field.type === "password").forEach((field) => { field.value = ""; });
+  $("#editorFields").replaceChildren();
+  $("#editorError").textContent = "";
+  $("#editorError").hidden = true;
+  closeDialog($("#editorDialog"));
+}
+
+function formSnapshot(form) {
+  return JSON.stringify([...form.elements].filter((field) => field.name && !field.disabled).map((field) => [
+    field.name, field.type === "checkbox" ? field.checked : field.type === "password" ? Boolean(field.value) : field.value,
+  ]));
+}
+
+function editorDirty() {
+  return Boolean(adminState.editor && formSnapshot($("#editorForm")) !== adminState.editor.baseline);
+}
+
+async function requestCloseEditor() {
+  if (adminState.editorBusy) return false;
+  if (editorDirty() && !await askConfirm("放棄尚未儲存的變更？", "這些變更尚未送出，離開後需要重新輸入。新輸入的金鑰也會被清除。", "放棄變更")) return false;
+  closeEditor();
+  return true;
+}
+
+function closeDetail() {
+  adminState.detailGeneration += 1;
+  closeDialog($("#detailDialog"));
+  $("#detailContent").replaceChildren();
+}
+
+function setAuthGate(message, title = "需要管理員權限") {
+  adminState.authorized = false;
+  adminState.generation += 1;
+  adminState.controller?.abort();
+  adminState.retentionDirty = false;
+  adminState.retentionBusy = false;
+  adminState.editorBusy = false;
+  settleConfirmation(false);
+  closeEditor();
+  closeDetail();
+  closeNavigation();
+  $("#adminShell").hidden = true;
+  $("#pageContent").replaceChildren();
+  $("#authGate").hidden = false;
+  $("#authGate").setAttribute("aria-busy", "false");
+  $("#authTitle").textContent = title;
+  $("#authMessage").textContent = message;
+  $("#authActions").hidden = false;
+  $("#authActions").querySelector("a").focus();
+}
+
+async function api(path, options = {}) {
+  const requestOptions = { method: options.method || "GET", credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } };
+  if (options.signal) requestOptions.signal = options.signal;
+  if (!["GET", "HEAD"].includes(requestOptions.method)) requestOptions.headers["Content-Type"] = "application/json";
+  if (options.body !== undefined) {
+    requestOptions.body = JSON.stringify(options.body);
+  }
+  let response;
+  try { response = await fetch(path, requestOptions); }
+  catch (error) {
+    if (error.name === "AbortError") throw error;
+    throw new Error("無法連線到 Vidora，請檢查網路後重試。");
+  }
+  let payload = null;
+  const isJSON = (response.headers.get("content-type") || "").includes("application/json");
+  if (isJSON) {
+    try { payload = await response.json(); } catch (_) { /* The HTTP status remains authoritative. */ }
+  }
+  if (response.status === 401 || response.status === 403) {
+    setAuthGate(response.status === 401 ? "登入已失效，請重新使用 Google 帳號登入，再進入管理員後台。" : "只有 VIDORA_ADMIN_EMAILS 指定的管理員可以存取此頁，無法在前台自行提升權限。");
+  }
+  if (!response.ok) {
+    const error = new Error(typeof payload?.error === "string" ? payload.error : `操作失敗（HTTP ${response.status}），請重新整理後重試。`);
+    error.status = response.status;
+    throw error;
+  }
+  if (response.status === 204) return {};
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("伺服器回傳的資料格式不正確，請重新整理後重試。");
+  return payload;
+}
+
+function currentHash() {
+  const name = window.location.hash.replace(/^#/, "");
+  return Object.hasOwn(SECTIONS, name) ? name : "overview";
+}
+
+function closeNavigation() {
+  $("#mainContent").inert = false;
+  $("#adminSidebar").inert = window.matchMedia("(max-width: 760px)").matches;
+  document.body.classList.remove("nav-open");
+  $("#navScrim").hidden = true;
+  $("#openNavButton").setAttribute("aria-expanded", "false");
+}
+
+async function allowDiscardRetention() {
+  if (adminState.retentionBusy) return false;
+  if (!adminState.retentionDirty) return true;
+  const accepted = await askConfirm("放棄尚未儲存的保留政策？", "目前輸入的保留天數尚未儲存，離開或重新整理後將捨棄這些變更。", "放棄變更");
+  if (accepted) adminState.retentionDirty = false;
+  return accepted;
+}
+
+async function navigate(section, fromHistory = false) {
+  if (!adminState.authorized || !Object.hasOwn(SECTIONS, section)) return;
+  if (section === adminState.active && !fromHistory) { closeNavigation(); return; }
+  if (adminState.editor && !await requestCloseEditor() || !await allowDiscardRetention()) {
+    if (fromHistory) window.history.replaceState(null, "", `#${adminState.active}`);
+    return;
+  }
+  if (!adminState.authorized) return;
+  closeDetail();
+  closeNavigation();
+  adminState.active = section;
+  if (!fromHistory) window.history.pushState(null, "", `#${section}`);
+  updateHeading();
+  await loadSection();
+  if (adminState.active === section && adminState.authorized) $("#pageTitle").focus();
+}
+
+function updateHeading() {
+  const section = SECTIONS[adminState.active];
+  document.title = `Vidora — ${section.title} · 管理員後台`;
+  $("#pageTitle").textContent = section.title;
+  $("#breadcrumbSection").textContent = section.title;
+  $("#sectionEyebrow").textContent = section.eyebrow;
+  $("#pageDescription").textContent = section.description;
+  $("#createButton").hidden = !section.create;
+  $("#createButton").textContent = section.create || "新增";
+  document.querySelectorAll("[data-section]").forEach((link) => {
+    if (link.dataset.section === adminState.active) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+}
+
+function loading(message = "正在載入資料…") {
+  const node = element("div", "loading-state");
+  const spinner = element("span", "spinner");
+  spinner.setAttribute("aria-hidden", "true");
+  node.append(spinner, element("p", "", message));
+  return node;
+}
+
+function emptyState(title = "目前沒有符合條件的紀錄", message = "試著調整篩選條件，或稍後重新整理。") {
+  const node = element("div", "empty-state");
+  const symbol = element("span", "empty-symbol", "◫");
+  symbol.setAttribute("aria-hidden", "true");
+  node.append(symbol, element("h2", "", title), element("p", "", message));
+  return node;
+}
+
+function failureState(message) {
+  const node = element("div", "failure-state panel");
+  node.append(element("h2", "", "暫時無法載入"), element("p", "", message), button("再試一次", () => loadSection(), "button secondary"));
+  return node;
+}
+
+function queryFor(section, pagination = true) {
+  const params = new URLSearchParams();
+  const page = adminState.pages[section];
+  for (const { key } of FILTERS[section] || []) {
+    const value = String(page.filters[key] ?? "").trim();
+    if (value) params.set(key, value);
+  }
+  if (pagination) { params.set("limit", String(page.limit)); params.set("offset", String(page.offset)); }
+  return params.toString();
+}
+
+function listPayload(payload) {
+  if (!Array.isArray(payload.items) || !Number.isInteger(payload.total) || payload.total < 0
+    || !Number.isInteger(payload.limit) || payload.limit <= 0 || !Number.isInteger(payload.offset) || payload.offset < 0) {
+    throw new Error("清單資料格式不正確，請重新整理後重試。");
+  }
+  return payload;
+}
+
+async function loadSection() {
+  if (!adminState.authorized) return;
+  const section = adminState.active;
+  const generation = ++adminState.generation;
+  adminState.controller?.abort();
+  const controller = new AbortController();
+  adminState.controller = controller;
+  $("#refreshButton").disabled = true;
+  $("#pageContent").setAttribute("aria-busy", "true");
+  $("#pageContent").replaceChildren(loading());
+  $("#pageStatus").textContent = "正在載入資料";
+  $("#updatedAt").textContent = "";
+  showNotice("");
+  try {
+    const query = LIST_SECTIONS.has(section) ? `?${queryFor(section)}` : "";
+    const data = await api(`/api/admin/${section}${query}`, { signal: controller.signal });
+    if (!adminState.authorized || generation !== adminState.generation || section !== adminState.active) return;
+    let content;
+    if (LIST_SECTIONS.has(section)) {
+      listPayload(data);
+      if (data.total > 0 && data.offset >= data.total) {
+        adminState.pages[section].offset = Math.floor((data.total - 1) / data.limit) * data.limit;
+        return loadSection();
+      }
+      content = renderList(section, data);
+    } else if (section === "overview") content = renderOverview(data);
+    else if (section === "health") content = renderHealth(data);
+    else content = renderRetention(data);
+    $("#pageContent").replaceChildren(content);
+    $("#updatedAt").textContent = `更新於 ${utcDate(new Date().toISOString())} UTC`;
+    $("#pageStatus").textContent = `${SECTIONS[section].title}已載入${LIST_SECTIONS.has(section) ? `，共 ${number(data.total)} 筆` : ""}`;
+  } catch (error) {
+    if (error.name === "AbortError" || !adminState.authorized || generation !== adminState.generation) return;
+    $("#pageContent").replaceChildren(failureState(error.message));
+    $("#pageStatus").textContent = "載入失敗";
+  } finally {
+    if (generation === adminState.generation) {
+      $("#pageContent").setAttribute("aria-busy", "false");
+      $("#refreshButton").disabled = false;
+    }
+  }
+}
+
+function panelHeading(title, description, action) {
+  const heading = element("div", "panel-heading");
+  const copy = element("div");
+  copy.append(element("h2", "", title));
+  if (description) copy.append(element("p", "", description));
+  heading.append(copy);
+  if (action) heading.append(action);
+  return heading;
+}
+
+function table(headers, rows, caption) {
+  const wrap = element("div", "table-scroll");
+  wrap.tabIndex = 0;
+  wrap.setAttribute("role", "region");
+  wrap.setAttribute("aria-label", `${caption}，可水平捲動`);
+  const node = element("table", "data-table");
+  node.append(element("caption", "sr-only", caption));
+  const head = element("thead");
+  const headRow = element("tr");
+  headers.forEach((title) => {
+    const th = element("th", "", title);
+    th.scope = "col";
+    headRow.append(th);
+  });
+  head.append(headRow);
+  const body = element("tbody");
+  rows.forEach((cells) => {
+    const tr = element("tr");
+    cells.forEach((value) => {
+      const td = element("td");
+      if (value && typeof value === "object") td.append(value);
+      else td.textContent = value === null || value === undefined || value === "" ? "—" : String(value);
+      tr.append(td);
+    });
+    body.append(tr);
+  });
+  node.append(head, body);
+  wrap.append(node);
+  return wrap;
+}
+
+function sectionLink(section, label, className = "button text small") {
+  const link = element("a", className, label);
+  link.href = `#${section}`;
+  link.addEventListener("click", (event) => { event.preventDefault(); navigate(section); });
+  return link;
+}
+
+function renderOverview(data) {
+  if (!data.stats || !Array.isArray(data.trend) || !Array.isArray(data.services)) throw new Error("總覽資料格式不正確。");
+  const root = element("div");
+  const stats = data.stats;
+  const metrics = element("div", "metrics-grid");
+  const period = `${number(data.period_days)} 天`;
+  [
+    ["AI 請求", number(stats.requests), `近 ${period} · 包含所有請求狀態`, ""],
+    ["服務錯誤", number(stats.errors), `近 ${period} · 待追蹤與已處理`, "warning"],
+    ["AI 請求成功率", stats.success_rate === null || stats.success_rate === undefined ? "—" : `${number(stats.success_rate)}%`, `近 ${period} · 伺服器彙總`, ""],
+    ["進行中的工作", number(stats.active_jobs), "跨使用者 · 排隊與執行中", ""],
+  ].forEach(([label, value, caption, tone]) => {
+    const card = element("div", `metric ${tone}`);
+    const labelNode = element("p", "metric-label");
+    labelNode.append(element("span", "metric-dot"), document.createTextNode(label));
+    card.append(labelNode, element("strong", "metric-value", value), element("p", "metric-caption", caption));
+    metrics.append(card);
+  });
+  root.append(metrics);
+  const grid = element("div", "overview-grid");
+  const trend = element("section", "panel");
+  trend.append(panelHeading("AI 請求趨勢", `近 ${period} · 每日請求與錯誤數`), renderTrend(data.trend));
+  const resources = element("section", "panel");
+  resources.append(panelHeading("工作區資源", "真實用量，不推估 API 費用"));
+  const meta = element("div", "overview-meta");
+  const dl = element("dl");
+  [["使用者總數", stats.users], ["啟用中的使用者", stats.enabled_users], ["輸入 Token", stats.input_tokens], ["輸出 Token", stats.output_tokens]].forEach(([label, value]) => {
+    const row = element("div");
+    row.append(element("dt", "", label), element("dd", "", number(value)));
+    dl.append(row);
+  });
+  meta.append(dl, element("p", "inline-note", "Token 僅計入供應商有回報的數據；未提供以「—」表示。不換算或推估實際帳單金額。"));
+  const links = element("div", "quick-links");
+  links.append(sectionLink("usage", "查看使用紀錄 →"), sectionLink("errors", "檢查錯誤 →"));
+  meta.append(links);
+  resources.append(meta);
+  grid.append(trend, resources);
+  root.append(grid);
+  const services = element("section", "panel");
+  services.append(panelHeading("AI 服務配置", "有效的預設服務決定目前可使用的能力", sectionLink("services", "管理服務 →")));
+  if (!data.services.length) services.append(emptyState("尚未設定 AI 服務", "請前往 AI 服務管理新增服務，或檢查部署環境設定。"));
+  else services.append(table(["服務", "類型 / 模型", "設定來源", "目前狀態"], data.services.map((service) => [
+    cellLines(service.name, service.base_url), cellLines(kindLabel(service.kind), service.model), sourceLabel(service.source), serviceState(service),
+  ]), "AI 服務配置"));
+  root.append(services);
+  return root;
+}
+
+function renderTrend(items) {
+  if (!items.length) return emptyState("尚無每日用量數據", "開始使用 AI 服務後，實際的請求趨勢將顯示於此。 ");
+  const wrap = element("div", "chart-wrap");
+  const legend = element("div", "chart-legend");
+  for (const [label, tone] of [["請求", ""], ["錯誤", "error"]]) {
+    const labelNode = element("span");
+    labelNode.append(element("i", `legend-dot ${tone}`), document.createTextNode(label));
+    legend.append(labelNode);
+  }
+  const maximum = Math.max(1, ...items.flatMap((item) => [Number(item.requests) || 0, Number(item.errors) || 0]));
+  const chart = element("div", "trend-chart");
+  chart.setAttribute("aria-hidden", "true");
+  items.forEach((item) => {
+    const column = element("div", "trend-column");
+    column.title = `${item.day} UTC：${number(item.requests)} 次請求、${number(item.errors)} 個錯誤`;
+    for (const [key, tone] of [["requests", ""], ["errors", "error"]]) {
+      const bar = element("span", `trend-bar ${tone}`);
+      bar.style.height = `${Math.max(0, Math.min(100, Number(item[key]) / maximum * 100))}%`;
+      column.append(bar);
+    }
+    chart.append(column);
+  });
+  const axis = element("div", "chart-axis");
+  const dates = [items[0].day, items[Math.floor((items.length - 1) / 2)].day, items[items.length - 1].day];
+  dates.forEach((day) => axis.append(element("span", "", `${day} UTC`)));
+  const details = element("details", "chart-data");
+  details.append(element("summary", "", "查看每日數據表"), table(["日期（UTC）", "請求數", "錯誤數"], items.map((item) => [item.day, number(item.requests), number(item.errors)]), "每日 AI 請求與錯誤"));
+  wrap.append(legend, chart, axis, element("p", "chart-summary", `每日最高 ${number(Math.max(...items.map((item) => Number(item.requests) || 0)))} 次請求；完整數值可展開下方表格。`), details);
+  return wrap;
+}
+
+function serviceState(service) {
+  const wrap = element("div", "badge-stack");
+  if (service.effective) wrap.append(badge("目前生效", "ok"));
+  else if (!service.enabled) wrap.append(badge("已停用"));
+  else if (!service.key_available) wrap.append(badge("金鑰不可用", "warning"));
+  else wrap.append(badge("待命"));
+  if (service.is_default) wrap.append(badge("預設", "teal"));
+  return wrap;
+}
+
+function renderFilters(section) {
+  if (!FILTERS[section].length) return null;
+  const form = element("form", "filter-bar");
+  form.setAttribute("aria-label", `${SECTIONS[section].title}篩選`);
+  const controls = {};
+  FILTERS[section].forEach((spec) => {
+    const field = element("label", `filter-field${spec.type === "search" ? " search" : ""}`, spec.label);
+    const input = spec.choices ? element("select") : element("input");
+    input.name = spec.key;
+    if (spec.choices) spec.choices.forEach(([value, label]) => {
+      const option = element("option", "", label);
+      option.value = value;
+      input.append(option);
+    });
+    else { input.type = spec.type; input.maxLength = 200; input.placeholder = spec.placeholder || ""; }
+    input.value = adminState.pages[section].filters[spec.key] || "";
+    controls[spec.key] = input;
+    field.append(input);
+    form.append(field);
+  });
+  const error = element("p", "filter-validation");
+  error.setAttribute("role", "alert");
+  error.hidden = true;
+  const actions = element("div", "filter-actions");
+  const apply = element("button", "button secondary", "套用篩選");
+  apply.type = "submit";
+  actions.append(apply, button("重設", () => {
+    adminState.pages[section].filters = {};
+    adminState.pages[section].offset = 0;
+    loadSection();
+  }, "button text"));
+  form.append(actions, error);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const values = Object.fromEntries(Object.entries(controls).map(([key, input]) => [key, input.value.trim()]));
+    if (values.from && values.to && values.from > values.to) {
+      error.textContent = "起始日期不能晚於結束日期。日期範圍以 UTC 計算，包含起訖兩日。";
+      error.hidden = false;
+      controls.from.focus();
+      return;
+    }
+    adminState.pages[section].filters = values;
+    adminState.pages[section].offset = 0;
+    loadSection();
+  });
+  return form;
+}
+
+function renderList(section, data) {
+  const root = element("div");
+  const notes = {
+    users: "管理員身分僅由 VIDORA_ADMIN_EMAILS 設定，無法在此授予或移除，也不能停用環境管理員。額度按 UTC 月份計算；留白代表不限次數，0 代表禁止新 AI 請求。",
+    services: "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。連線測試只讀取 models，不發出計費推論請求。",
+    keys: "新增金鑰需要部署設定 VIDORA_KEY_ENCRYPTION_KEY，後端以 AES-GCM 加密儲存。環境金鑰只能檢視狀態；使用中的金鑰無法刪除，請先解除服務綁定。",
+    usage: "僅儲存請求中繼資料，不包含提示詞、模型回答、圖片或音訊。Token 未回報時顯示「—」，不推估實際帳單費用。日期為含起訖兩日的 UTC 日期。",
+    errors: "顯示經遮蔽的錯誤摘要，不提供原始追蹤堆疊。標記已處理只更新追蹤狀態，不會重新執行原工作。日期範圍包含起訖兩日（UTC）。",
+    audit: "此清單唯讀；管理員操作與 CSV 匯出會留下紀錄。日期範圍包含起訖兩日（UTC）。",
+    jobs: "這是跨使用者的工作清單，僅提供工作與影片中繼資料，不顯示私人逐字稿。取消與重試會影響工作擁有者；重試可能再次使用其 AI 請求額度。",
+  };
+  root.append(element("p", "inline-note", notes[section]));
+  const panel = element("section", "panel");
+  const filters = renderFilters(section);
+  if (filters) panel.append(filters);
+  const toolbar = element("div", "list-toolbar");
+  const first = data.total ? data.offset + 1 : 0;
+  const last = data.offset + data.items.length;
+  toolbar.append(element("p", "list-summary", `共 ${number(data.total)} 筆${data.total ? ` · 顯示 ${number(first)}–${number(last)} 筆` : ""}`));
+  if (SECTIONS[section].export) {
+    const link = element("a", "button secondary small", "↓ 匯出 CSV");
+    const query = queryFor(section, false);
+    link.href = `/api/admin/export/${section}${query ? `?${query}` : ""}`;
+    link.setAttribute("download", "");
+    toolbar.append(link);
+  }
+  panel.append(toolbar);
+  if (SECTIONS[section].export) panel.append(element("p", "export-note", "匯出已套用的篩選條件，最多 10,000 筆。日期與時間使用 UTC；檔案可能包含個人資料，請妥善保管。"));
+  if (!data.items.length) panel.append(emptyState(section === "keys" ? "尚無可管理的金鑰" : "目前沒有符合條件的紀錄", section === "users" ? "使用「新增使用者」授權帳號，或調整搜尋關鍵字。" : "試著調整篩選條件，或稍後重新整理。"));
+  else {
+    const { headers, rows } = listRows(section, data.items);
+    panel.append(table(headers, rows, SECTIONS[section].title));
+  }
+  panel.append(renderPagination(section, data));
+  root.append(panel);
+  return root;
+}
+
+function renderPagination(section, data) {
+  const node = element("div", "pagination");
+  const sizeLabel = element("label", "page-size", "每頁");
+  const size = element("select");
+  size.setAttribute("aria-label", `${SECTIONS[section].title}每頁筆數`);
+  [25, 50, 100].forEach((value) => {
+    const option = element("option", "", `${value} 筆`);
+    option.value = String(value);
+    size.append(option);
+  });
+  size.value = String(adminState.pages[section].limit);
+  size.addEventListener("change", () => {
+    adminState.pages[section].limit = Number(size.value);
+    adminState.pages[section].offset = 0;
+    loadSection();
+  });
+  sizeLabel.append(size);
+  const controls = element("div", "pagination-buttons");
+  const previous = button("← 上一頁", () => {
+    adminState.pages[section].offset = Math.max(0, data.offset - data.limit);
+    loadSection();
+  }, "button secondary small");
+  previous.disabled = data.offset === 0;
+  const next = button("下一頁 →", () => {
+    adminState.pages[section].offset = data.offset + data.limit;
+    loadSection();
+  }, "button secondary small");
+  next.disabled = data.offset + data.items.length >= data.total;
+  controls.append(previous, element("span", "", `${Math.floor(data.offset / data.limit) + 1} / ${Math.max(1, Math.ceil(data.total / data.limit))} 頁`), next);
+  node.append(sizeLabel, controls);
+  return node;
+}
+
+function actionGroup(...actions) {
+  const node = element("div", "row-actions");
+  node.append(...actions.filter(Boolean));
+  return node;
+}
+
+function quotaCell(user) {
+  const node = element("div");
+  const unlimited = user.monthly_limit === null || user.monthly_limit === undefined;
+  node.append(element("span", "quota-label", `${number(user.month_used)} / ${unlimited ? "不限" : number(user.monthly_limit)}`));
+  if (!unlimited && Number.isFinite(Number(user.month_used))) {
+    const track = element("div", "quota-track");
+    const exceeded = Number(user.month_used) >= Number(user.monthly_limit);
+    const fill = element("div", `quota-fill${exceeded ? " exceeded" : ""}`);
+    const percentage = Number(user.monthly_limit) === 0 ? 100 : Math.min(100, Number(user.month_used) / Number(user.monthly_limit) * 100);
+    fill.style.width = `${Math.max(0, percentage)}%`;
+    track.setAttribute("aria-hidden", "true");
+    track.append(fill);
+    node.append(track);
+  }
+  node.append(element("span", "cell-secondary", "UTC 本月 · 請求次數"));
+  return node;
+}
+
+function listRows(section, items) {
+  if (section === "users") return {
+    headers: ["使用者", "存取權限", "每月 AI 額度", "影片", "最近登入（UTC）", "操作"],
+    rows: items.map((user) => {
+      const identity = cellLines(user.display_name || user.email, user.email);
+      identity.append(element("span", "cell-secondary", sourceLabel(user.source)));
+      const access = element("div", "badge-stack");
+      access.append(badge(user.enabled ? "已啟用" : "已停用", user.enabled ? "ok" : "muted"));
+      if (user.is_admin) access.append(badge("環境管理員", "teal"));
+      return [identity, access, quotaCell(user), number(user.video_count), utcDate(user.last_login_at), actionGroup(
+        button("編輯", () => openUserEditor(user)),
+        button("撤銷登入", (event) => runAction(event.currentTarget, {
+          title: "撤銷此使用者的所有登入？", message: `${user.email} 的所有裝置將需要重新登入。此操作不會刪除帳號、影片或檔案。${user.email === adminState.session?.email ? "\n這也包含你目前的管理員工作階段。" : ""}`,
+          path: `/api/admin/users/${encodeURIComponent(user.email)}/revoke-sessions`, success: "已撤銷此帳號的所有登入。",
+          after: user.email === adminState.session?.email ? () => setAuthGate("你已撤銷目前帳號的所有登入，請重新登入。") : null,
+        }), "button text small subtle-danger"),
+      )];
+    }),
+  };
+  if (section === "services") return {
+    headers: ["服務 / 端點", "類型 / 模型", "金鑰綁定", "目前狀態", "來源", "操作"],
+    rows: items.map((service) => [
+      cellLines(service.name, service.base_url), cellLines(kindLabel(service.kind), service.model),
+      cellLines(service.key_id || "未綁定", service.key_available ? "金鑰可用" : "金鑰未設定或已停用", true),
+      serviceState(service), badge(service.read_only ? "環境 · 唯讀" : sourceLabel(service.source), service.read_only ? "muted" : "teal"),
+      actionGroup(
+        button(service.read_only ? "建立自訂設定" : "編輯", () => openServiceEditor(service, Boolean(service.read_only))),
+        button("測試連線", (event) => testService(service, event.currentTarget)),
+        !service.read_only && button("刪除", (event) => runAction(event.currentTarget, {
+          title: "刪除這個 AI 服務？", message: `將移除「${service.name}」的後台設定，保留既有紀錄及金鑰。若同類型已無後台服務，可恢復使用環境服務；否則須確認仍有啟用中的預設服務。`,
+          path: `/api/admin/services/${encodeURIComponent(service.id)}`, method: "DELETE", success: "已刪除 AI 服務，請確認預設服務狀態。",
+        }), "button text small subtle-danger"),
+      ),
+    ]),
+  };
+  if (section === "keys") return {
+    headers: ["金鑰名稱", "遮罩 / 指紋", "狀態", "服務綁定", "最後使用（UTC）", "操作"],
+    rows: items.map((key) => [
+      cellLines(key.name, key.read_only ? "環境設定 · 唯讀" : "AES-GCM 加密儲存"), cellLines(key.masked || "僅顯示狀態", key.fingerprint ? `指紋 ${key.fingerprint}` : "未提供指紋", true),
+      badge(key.enabled ? "已啟用" : "已停用 / 未設定", key.enabled ? "ok" : "muted"), number(key.service_count), utcDate(key.last_used_at),
+      key.read_only ? element("span", "cell-secondary", "請於部署環境變更") : actionGroup(
+        button("編輯 / 輪替", () => openKeyEditor(key)),
+        button("刪除", (event) => runAction(event.currentTarget, {
+          title: "永久刪除這把 AI 金鑰？", message: `將刪除「${key.name}」的加密金鑰。刪除後無法還原；使用中的金鑰須先解除服務綁定。`,
+          path: `/api/admin/keys/${encodeURIComponent(key.id)}`, method: "DELETE", success: "已刪除 AI 金鑰。",
+        }), "button text small subtle-danger"),
+      ),
+    ]),
+  };
+  if (section === "usage") return {
+    headers: ["使用者 / 時間（UTC）", "服務 / 模型", "操作", "結果", "Token（輸入 / 輸出）", "耗時", "詳情"],
+    rows: items.map((row) => [
+      cellLines(row.owner, utcDate(row.created_at)), cellLines(row.service_name || row.service_id || "未指定服務", `${kindLabel(row.kind)} · ${row.model || "未提供模型"}`),
+      row.operation, statusBadge(row.status), `${number(row.input_tokens)} / ${number(row.output_tokens)}`, duration(row.duration_ms),
+      button("檢視", () => showRecord("AI 請求詳情", usageFields(row))),
+    ]),
+  };
+  if (section === "errors") return {
+    headers: ["錯誤摘要", "來源 / 操作", "使用者", "處理狀態", "發生時間（UTC）", "操作"],
+    rows: items.map((row) => [
+      element("span", "cell-summary", row.message || "未提供摘要"), cellLines(sourceLabel(row.source), row.operation), row.owner || "—", badge(row.resolved ? "已處理" : "待處理", row.resolved ? "ok" : "warning"), utcDate(row.created_at),
+      actionGroup(button("詳情", () => showRecord("服務錯誤詳情", errorFields(row))), button(row.resolved ? "重新開啟" : "標記已處理", (event) => runAction(event.currentTarget, {
+        path: `/api/admin/errors/${encodeURIComponent(row.id)}`, method: "PUT", body: { resolved: !row.resolved }, success: row.resolved ? "已重新開啟此錯誤。" : "已標記為已處理。",
+      }))),
+    ]),
+  };
+  if (section === "audit") return {
+    headers: ["執行者", "操作", "對象", "摘要", "時間（UTC）", "詳情"],
+    rows: items.map((row) => [
+      row.actor || "—", row.action, element("span", "cell-mono", row.target || "—"), element("span", "cell-summary", detailText(row.detail)), utcDate(row.created_at),
+      button("檢視", () => showRecord("管理操作詳情", [["紀錄 ID", row.id], ["執行者", row.actor], ["操作", row.action], ["對象", row.target], ["時間（UTC）", utcDate(row.created_at)], ["變更摘要", detailText(row.detail), true]])),
+    ]),
+  };
+  return {
+    headers: ["影片 / 擁有者", "工作", "狀態 / 進度", "嘗試次數", "更新時間（UTC）", "操作"],
+    rows: items.map((job) => {
+      const progress = element("div");
+      progress.append(statusBadge(job.status));
+      if (job.progress !== null && job.progress !== undefined && Number.isFinite(Number(job.progress))) {
+        const percent = Math.max(0, Math.min(100, Number(job.progress)));
+        progress.append(element("span", "cell-secondary", `${number(percent)}%${job.step ? ` · ${job.step}` : ""}`));
+        const track = element("div", "job-progress");
+        track.setAttribute("aria-hidden", "true");
+        const fill = element("div", "job-progress-fill");
+        fill.style.width = `${percent}%`;
+        track.append(fill);
+        progress.append(track);
+      }
+      return [cellLines(job.video_title || "未提供影片標題", job.owner), cellLines(kindLabel(job.kind), job.id, true), progress, number(job.attempt), utcDate(job.updated_at), actionGroup(
+        button("詳情 / 日誌", () => showJob(job)),
+        ["queued", "running"].includes(job.status) && button("取消", (event) => runAction(event.currentTarget, {
+          title: "取消這個使用者的工作？", message: `擁有者：${job.owner}\n影片：${job.video_title || job.video_id}\n工作將停止繼續處理；已完成的步驟與既有檔案不會被刪除。已送出的 AI 請求可能仍會完成。`,
+          path: `/api/admin/jobs/${encodeURIComponent(job.id)}/cancel`, success: "已送出取消工作要求。",
+        }), "button text small subtle-danger"),
+        ["failed", "cancelled"].includes(job.status) && button("重試", (event) => runAction(event.currentTarget, {
+          title: "以原擁有者的身分重試工作？", message: `擁有者：${job.owner}\n影片：${job.video_title || job.video_id}\n重試可能再次送出 AI 請求並計入該使用者的每月額度。`,
+          path: `/api/admin/jobs/${encodeURIComponent(job.id)}/retry`, success: "已將工作加入重試佇列。",
+        })),
+      )];
+    }),
+  };
+}
+
+function detailText(value) {
+  if (value === null || value === undefined || value === "") return "—";
+  return typeof value === "object" ? JSON.stringify(value, null, 2) : String(value);
+}
+
+function usageFields(row) {
+  return [["紀錄 ID", row.id], ["使用者", row.owner], ["服務", row.service_name || row.service_id], ["服務類型", kindLabel(row.kind)], ["模型", row.model], ["操作", row.operation], ["結果", row.status], ["耗時", duration(row.duration_ms)], ["輸入 Token", number(row.input_tokens)], ["輸出 Token", number(row.output_tokens)], ["影片 ID", row.video_id], ["工作 ID", row.job_id], ["時間（UTC）", utcDate(row.created_at)], ["錯誤摘要", row.error, true]];
+}
+
+function errorFields(row) {
+  return [["紀錄 ID", row.id], ["使用者", row.owner], ["來源", sourceLabel(row.source)], ["操作", row.operation], ["服務 ID", row.service_id], ["工作 ID", row.job_id], ["影片 ID", row.video_id], ["狀態", row.resolved ? "已處理" : "待處理"], ["時間（UTC）", utcDate(row.created_at)], ["錯誤摘要", row.message, true]];
+}
+
+function fieldDetails(fields) {
+  const dl = element("dl", "detail-fields");
+  fields.forEach(([label, value, wide]) => {
+    const row = element("div", wide ? "wide" : "");
+    row.append(element("dt", "", label), element("dd", "", value === null || value === undefined || value === "" ? "—" : String(value)));
+    dl.append(row);
+  });
+  return dl;
+}
+
+function showRecord(title, fields) {
+  adminState.detailGeneration += 1;
+  $("#detailTitle").textContent = title;
+  $("#detailContent").replaceChildren(fieldDetails(fields));
+  showDialog($("#detailDialog"));
+}
+
+async function runAction(trigger, options) {
+  const key = options.path;
+  if (!adminState.authorized || adminState.pending.has(key)) return;
+  const origin = adminState.active;
+  adminState.pending.add(key);
+  trigger.disabled = true;
+  try {
+    if (options.title && !await askConfirm(options.title, options.message, options.method === "DELETE" ? "確認刪除" : "確認執行")) return;
+    if (!adminState.authorized) return;
+    const result = await api(options.path, { method: options.method || "POST", ...(options.body === undefined ? {} : { body: options.body }) });
+    if (!adminState.authorized) return;
+    notify(typeof options.success === "function" ? options.success(result) : options.success || "操作已完成。");
+    if (options.after) options.after(result);
+    if (adminState.authorized && adminState.active === origin) await loadSection();
+  } catch (error) {
+    if (adminState.authorized) {
+      if (adminState.active === origin) showNotice(error.message);
+      else notify(error.message, true);
+    }
+  } finally {
+    adminState.pending.delete(key);
+    trigger.disabled = false;
+  }
+}
+
+async function testService(service, trigger) {
+  const key = `test:${service.id}`;
+  if (adminState.pending.has(key)) return;
+  adminState.pending.add(key);
+  trigger.disabled = true;
+  showRecord("服務連線測試", [["服務", service.name], ["測試方式", "僅 GET models，不發出推論請求。"]]);
+  const generation = adminState.detailGeneration;
+  const output = element("div");
+  output.append(loading("正在讀取模型清單，檢查端點連線…"));
+  $("#detailContent").append(output);
+  try {
+    const result = await api(`/api/admin/services/${encodeURIComponent(service.id)}/test`, { method: "POST" });
+    if (generation !== adminState.detailGeneration || !adminState.authorized) return;
+    output.replaceChildren(element("p", `test-result${result.ok ? "" : " error"}`, `${result.ok ? "連線成功" : "連線未成功"}\n${result.message || ""}\n耗時：${duration(result.latency_ms)}\n這是連線測試，不代表實際推論品質或即時外部服務健康。`));
+  } catch (error) {
+    if (generation === adminState.detailGeneration && adminState.authorized) output.replaceChildren(element("p", "test-result error", error.message));
+  } finally { adminState.pending.delete(key); trigger.disabled = false; }
+}
+
+async function showJob(job) {
+  showRecord("背景工作詳情與日誌", [["工作 ID", job.id], ["影片 ID", job.video_id], ["影片標題", job.video_title], ["擁有者", job.owner], ["工作類型", kindLabel(job.kind)], ["狀態", job.status], ["處理步驟", job.step], ["嘗試次數", number(job.attempt)], ["建立時間（UTC）", utcDate(job.created_at)], ["更新時間（UTC）", utcDate(job.updated_at)], ["錯誤摘要", job.error, true]]);
+  const generation = adminState.detailGeneration;
+  const heading = element("div", "logs-heading");
+  heading.append(element("h3", "", "工作日誌"));
+  const region = element("div");
+  region.setAttribute("aria-live", "polite");
+  const items = [];
+  let after = 0;
+  let total = null;
+  let busy = false;
+  const refresh = button("重新載入日誌", () => { items.length = 0; after = 0; fetchLogs(); }, "button text small");
+  heading.append(refresh);
+  $("#detailContent").append(heading, region);
+  async function fetchLogs() {
+    if (busy || generation !== adminState.detailGeneration || !adminState.authorized) return;
+    busy = true;
+    refresh.disabled = true;
+    region.replaceChildren(loading("正在載入工作日誌…"));
+    try {
+      const data = listPayload(await api(`/api/admin/jobs/${encodeURIComponent(job.id)}/logs?after=${encodeURIComponent(after)}&limit=100`));
+      if (generation !== adminState.detailGeneration || !adminState.authorized) return;
+      items.push(...data.items);
+      total = data.total;
+      if (data.items.length) after = data.items[data.items.length - 1].id;
+      region.replaceChildren();
+      if (!items.length) { region.append(element("p", "inline-note", "此工作目前沒有日誌。")); return; }
+      const list = element("ol", "log-list");
+      items.forEach((row) => {
+        const li = element("li");
+        li.append(element("span", "log-meta", `${utcDate(row.created_at)} UTC · ${row.level || "info"}${row.stage ? ` · ${row.stage}` : ""}`), document.createTextNode(row.message || "—"));
+        list.append(li);
+      });
+      const pagination = element("div", "logs-pagination");
+      const more = button("載入較後的日誌", fetchLogs, "button secondary small");
+      more.disabled = data.items.length < data.limit;
+      pagination.append(element("span", "", `已載入 ${number(items.length)} 筆 · 伺服器回報 ${number(total)} 筆`), more);
+      region.append(list, pagination);
+    } catch (error) {
+      if (generation === adminState.detailGeneration && adminState.authorized) {
+        region.replaceChildren(element("p", "form-error", error.message), button("重試載入日誌", fetchLogs, "button secondary small"));
+      }
+    } finally { busy = false; refresh.disabled = false; }
+  }
+  await fetchLogs();
+}
+
+function inputField(name, label, value = "", options = {}) {
+  const node = element("div", "form-field");
+  const id = `editor-${name}`;
+  const labelNode = element("label", "", label);
+  labelNode.htmlFor = id;
+  const input = options.choices ? element("select") : element("input");
+  input.id = id;
+  input.name = name;
+  if (options.choices) options.choices.forEach(([key, text]) => {
+    const option = element("option", "", text);
+    option.value = key;
+    input.append(option);
+  });
+  else input.type = options.type || "text";
+  input.value = value ?? "";
+  for (const key of ["required", "maxLength", "min", "max", "step", "placeholder", "disabled"]) {
+    if (options[key] !== undefined) input[key] = options[key];
+  }
+  if (options.autoComplete) input.autocomplete = options.autoComplete;
+  node.append(labelNode, input);
+  if (options.help) {
+    const help = element("p", "field-help", options.help);
+    help.id = `${id}-help`;
+    input.setAttribute("aria-describedby", help.id);
+    node.append(help);
+  }
+  return { node, input };
+}
+
+function checkboxField(name, label, checked, disabled = false) {
+  const node = element("label", "check-field");
+  const input = element("input");
+  input.type = "checkbox";
+  input.name = name;
+  input.checked = Boolean(checked);
+  input.disabled = disabled;
+  node.append(input, document.createTextNode(label));
+  return { node, input };
+}
+
+function showEditor(title, description, fields, submit) {
+  $("#editorTitle").textContent = title;
+  $("#editorDescription").textContent = description;
+  $("#editorFields").replaceChildren(...fields);
+  $("#editorError").hidden = true;
+  $("#editorError").textContent = "";
+  $("#editorSaveButton").textContent = "儲存變更";
+  adminState.editor = { submit, baseline: formSnapshot($("#editorForm")), origin: adminState.active };
+  showDialog($("#editorDialog"));
+}
+
+function parseQuota(input) {
+  if (!input.value.trim()) return null;
+  const value = Number(input.value);
+  if (!Number.isSafeInteger(value) || value < 0 || value > 1_000_000_000) throw new Error("每月 AI 請求額度須為 0–1,000,000,000 的整數，或留白表示不限次數。");
+  return value;
+}
+
+function openUserEditor(user = null) {
+  const email = inputField("email", "Google 帳號電子郵件", user?.email || "", { type: "email", required: true, disabled: Boolean(user), maxLength: 254, autoComplete: "off" });
+  const name = inputField("display_name", "顯示名稱", user?.display_name || "", { maxLength: 120, autoComplete: "off" });
+  const limit = inputField("monthly_limit", "每月 AI 請求額度", user?.monthly_limit ?? "", { type: "number", min: 0, max: 1_000_000_000, step: 1, placeholder: "不限次數", help: "留白＝不限次數；0＝禁止新 AI 請求。依 UTC 月份計算，清理紀錄不會重設用量。" });
+  const enabled = checkboxField("enabled", user?.is_admin ? "環境管理員必須維持啟用（唯讀）" : "允許此帳號登入", user?.is_admin || (user ? user.enabled : true), Boolean(user?.is_admin));
+  const role = element("p", "inline-note", user?.is_admin ? "身分：管理員（由 VIDORA_ADMIN_EMAILS 指定，無法在此變更）。" : "身分：一般使用者。管理員只能透過 VIDORA_ADMIN_EMAILS 設定，無法在此提升權限。");
+  showEditor(user ? "編輯使用者" : "新增使用者", "停用只會撤銷存取權限，不會刪除使用者的既有影片與檔案。每月額度僅計算 AI 請求次數，不代表帳單金額。", [email.node, name.node, limit.node, enabled.node, role], async () => {
+    const body = { display_name: name.input.value.trim(), enabled: Boolean(enabled.input.checked), monthly_limit: parseQuota(limit.input) };
+    if (!user) body.email = email.input.value.trim();
+    if (user && !user.is_admin && user.enabled && !body.enabled && !await askConfirm("停用此使用者？", `${user.email} 將無法繼續使用工作區。既有影片與檔案仍會保留，可隨時重新啟用帳號。`, "確認停用")) return false;
+    await api(user ? `/api/admin/users/${encodeURIComponent(user.email)}` : "/api/admin/users", { method: user ? "PUT" : "POST", body });
+    return true;
+  });
+}
+
+function openKeyEditor(key = null) {
+  if (key?.read_only) return;
+  const name = inputField("name", "金鑰名稱", key?.name || "", { required: true, maxLength: 120, placeholder: "例如：團隊對話服務", autoComplete: "off" });
+  const secret = inputField("secret", key ? "新金鑰（留白則保留原金鑰）" : "API 金鑰", "", { type: "password", required: !key, autoComplete: "new-password", maxLength: 4096, help: "僅用於這次寫入，不會回讀、顯示或儲存於瀏覽器。關閉此視窗即清除輸入。" });
+  secret.input.setAttribute("spellcheck", "false");
+  secret.input.setAttribute("autocapitalize", "none");
+  const enabled = checkboxField("enabled", "啟用金鑰", key ? key.enabled : true);
+  const note = element("p", "inline-note", "後端以 AES-GCM 加密儲存；須先設定部署環境 VIDORA_KEY_ENCRYPTION_KEY。輪替或停用金鑰會影響所有綁定此金鑰的服務。");
+  showEditor(key ? "編輯 / 輪替 AI 金鑰" : "新增 AI 金鑰", "金鑰內容不會被 API 回傳。請在金鑰供應商管理介面另行妥善備份。", [name.node, secret.node, enabled.node, note], async () => {
+    if (key && (secret.input.value.trim() || key.enabled && !enabled.input.checked) && !await askConfirm("變更服務使用中的金鑰？", `「${key.name}」目前綁定 ${number(key.service_count)} 個服務。輪替或停用後，這些服務的後續請求將立即受到影響。`, "確認變更", false)) return false;
+    const body = { name: name.input.value.trim(), enabled: enabled.input.checked };
+    if (secret.input.value.trim()) body.secret = secret.input.value.trim();
+    await api(key ? `/api/admin/keys/${encodeURIComponent(key.id)}` : "/api/admin/keys", { method: key ? "PUT" : "POST", body });
+    secret.input.value = "";
+    return true;
+  });
+}
+
+async function allKeys() {
+  const items = [];
+  let offset = 0;
+  while (true) {
+    const data = listPayload(await api(`/api/admin/keys?limit=100&offset=${offset}`));
+    items.push(...data.items);
+    if (data.offset + data.items.length >= data.total) return items;
+    if (!data.items.length || data.offset < offset) throw new Error("金鑰清單分頁資料不正確，請稍後重試。");
+    offset = data.offset + data.items.length;
+  }
+}
+
+async function openServiceEditor(service = null, clone = false) {
+  const origin = adminState.active;
+  const generation = adminState.generation;
+  $("#createButton").disabled = true;
+  let keys;
+  try { keys = await allKeys(); }
+  catch (error) { if (adminState.authorized && adminState.active === origin) showNotice(error.message); return; }
+  finally { $("#createButton").disabled = false; }
+  if (!adminState.authorized || adminState.active !== origin || generation !== adminState.generation || adminState.editor) return;
+  const editing = service && !clone && !service.read_only;
+  const name = inputField("name", "服務名稱", service ? `${service.name}${clone ? "（自訂）" : ""}` : "", { required: true, maxLength: 120, placeholder: "例如：主要對話服務" });
+  const kind = inputField("kind", "服務類型", service?.kind || "chat", { choices: [["chat", "對話"], ["transcription", "語音轉錄"]], disabled: Boolean(editing), help: editing ? "既有服務無法更改類型；如需不同類型，請新增服務。" : "" });
+  const url = inputField("base_url", "相容 API 端點", service?.base_url || "", { type: "url", required: true, maxLength: 1000, placeholder: "https://api.example.com/v1", help: "僅支援 HTTPS。不要把金鑰放在網址、帳號密碼或查詢參數內。" });
+  const model = inputField("model", "模型名稱", service?.model || "", { required: true, maxLength: 160, placeholder: "輸入供應商提供的模型 ID" });
+  const choices = [["", "選擇金鑰（不顯示內容）"], ...keys.map((key) => [key.id, `${key.name} · ${key.read_only ? "環境" : "後台"}${key.enabled ? "" : " · 已停用 / 未設定"}`])];
+  if (service?.key_id && !keys.some((key) => key.id === service.key_id)) choices.push([service.key_id, `${service.key_id} · 目前綁定（不可用）`]);
+  const key = inputField("key_id", "綁定 API 金鑰", service?.key_id || "", { required: true, choices, help: "下拉清單只包含金鑰名稱與狀態，不會讀取金鑰內容。請先在 AI 金鑰管理新增或設定環境金鑰。" });
+  const enabled = checkboxField("enabled", "啟用服務", service ? service.enabled : true);
+  const isDefault = checkboxField("is_default", "設為此類型的預設服務", service ? service.is_default : false);
+  const note = element("p", "inline-note warning", "同一類型只會保留一個預設服務。已有後台設定、但未啟用預設服務時，該能力會停用，不會自動回退到環境設定。環境服務本身無法編輯或刪除。");
+  showEditor(editing ? "編輯 AI 服務" : clone ? "建立自訂服務設定" : "新增 AI 服務", "先綁定金鑰、指定模型，再選擇是否設為預設。儲存後可執行不含推論的連線測試。", [name.node, kind.node, url.node, model.node, key.node, enabled.node, isDefault.node, note], async () => {
+    let parsed;
+    try { parsed = new URL(url.input.value.trim()); } catch (_) { throw new Error("請輸入有效的 HTTPS API 端點。"); }
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash) throw new Error("端點僅支援 HTTPS，且不可包含帳號密碼、查詢參數或片段，請勿將金鑰放入網址。");
+    if ((!editing || isDefault.input.checked || service?.is_default) && !await askConfirm("確認 AI 服務設定？", `類型：${kindLabel(kind.input.value)}\n${isDefault.input.checked && enabled.input.checked ? "此服務將成為該類型的預設服務，取代原本的預設選擇。" : "此變更可能使該類型沒有啟用中的預設服務，並停用對應 AI 能力；不會自動回退到環境服務。"}`, "確認儲存", false)) return false;
+    await api(editing ? `/api/admin/services/${encodeURIComponent(service.id)}` : "/api/admin/services", {
+      method: editing ? "PUT" : "POST", body: { name: name.input.value.trim(), kind: kind.input.value, base_url: url.input.value.trim(), model: model.input.value.trim(), key_id: key.input.value, enabled: enabled.input.checked, is_default: isDefault.input.checked },
+    });
+    return true;
+  });
+}
+
+async function saveEditor(event) {
+  event.preventDefault();
+  const editor = adminState.editor;
+  if (!editor || adminState.editorBusy || !adminState.authorized || !$("#editorForm").reportValidity()) return;
+  adminState.editorBusy = true;
+  const editable = [...$("#editorForm").elements].filter((field) => field.name && !field.disabled);
+  editable.forEach((field) => { field.disabled = true; });
+  $("#editorForm").setAttribute("aria-busy", "true");
+  $("#editorError").hidden = true;
+  $("#editorSaveButton").disabled = true;
+  $("#editorSaveButton").textContent = "正在儲存…";
+  $("#editorCancelButton").disabled = true;
+  $("#editorCloseButton").disabled = true;
+  try {
+    const saved = await editor.submit();
+    if (!saved || !adminState.authorized || adminState.editor !== editor) return;
+    adminState.editorBusy = false;
+    closeEditor();
+    notify("變更已儲存。");
+    if (adminState.active === editor.origin) await loadSection();
+  } catch (error) {
+    if (adminState.authorized && adminState.editor === editor) {
+      $("#editorError").textContent = error.message;
+      $("#editorError").hidden = false;
+    }
+  } finally {
+    adminState.editorBusy = false;
+    editable.forEach((field) => { field.disabled = false; });
+    $("#editorForm").setAttribute("aria-busy", "false");
+    $("#editorSaveButton").disabled = false;
+    $("#editorSaveButton").textContent = "儲存變更";
+    $("#editorCancelButton").disabled = false;
+    $("#editorCloseButton").disabled = false;
+  }
+}
+
+function renderHealth(data) {
+  if (!Array.isArray(data.checks) || !data.storage) throw new Error("系統健康資料格式不正確。");
+  const root = element("div");
+  const summary = element("section", "panel health-summary");
+  summary.append(element("span", `health-orb${data.status === "ok" ? "" : " warning"}`, data.status === "ok" ? "✓" : "!"));
+  const copy = element("div");
+  copy.append(element("h2", "", data.status === "ok" ? "本機系統檢查正常" : "有設定或資源需要留意"), element("p", "", `檢查時間：${utcDate(data.checked_at)} UTC · 僅檢查本機狀態，不會執行外部推論。`));
+  summary.append(copy);
+  root.append(summary);
+  const storage = element("div", "storage-grid");
+  [["儲存空間總計", data.storage.total_bytes, "部署所在磁碟"], ["可用空間", data.storage.free_bytes, "剩餘容量"], ["SQLite 資料庫", data.storage.database_bytes, "目前資料庫檔案大小"]].forEach(([title, value, description]) => {
+    const card = element("section", "panel storage-card");
+    card.append(element("h3", "", title), element("strong", "", bytes(value)), element("p", "", description));
+    storage.append(card);
+  });
+  root.append(storage);
+  const panel = element("section", "panel");
+  panel.append(panelHeading("檢查項目", "外部 AI 端點如需驗證，請至 AI 服務執行連線測試", sectionLink("services", "AI 服務 →")));
+  const checks = element("div", "health-checks");
+  data.checks.forEach((check) => {
+    const row = element("div", "health-check");
+    const content = element("div");
+    content.append(element("h3", "", check.name), element("p", "", check.detail));
+    row.append(content, statusBadge(check.status));
+    checks.append(row);
+  });
+  panel.append(data.checks.length ? checks : emptyState("尚無檢查結果", "請稍後重新整理。"));
+  root.append(panel);
+  return root;
+}
+
+function renderRetention(data) {
+  for (const key of ["usage_days", "error_days", "audit_days"]) if (!Number.isInteger(data[key])) throw new Error("資料保留政策格式不正確。");
+  adminState.retentionDirty = false;
+  const root = element("div", "retention-layout");
+  const panel = element("section", "panel");
+  panel.append(panelHeading("紀錄保留期限", "期限以天計算；超過期限的紀錄會在維護時清理"));
+  const form = element("form", "retention-form");
+  const fields = element("div", "form-fields");
+  const controls = {};
+  const minAudit = Math.max(30, Number(data.minimum_audit_days) || 30);
+  [["usage_days", "AI 使用紀錄", 7, "7–3,650 天；不會清除每月請求額度計數器。"], ["error_days", "服務錯誤紀錄", 7, "7–3,650 天，包含已處理與未處理的錯誤。"], ["audit_days", "管理稽核紀錄", minAudit, `至少保留 ${number(minAudit)} 天，最多 3,650 天。`]].forEach(([key, label, minimum, help]) => {
+    const field = inputField(key, `${label}（天）`, data[key], { type: "number", min: minimum, max: 3650, step: 1, required: true, help });
+    field.input.id = `retention-${key}`;
+    field.node.querySelector("label").htmlFor = field.input.id;
+    controls[key] = field.input;
+    fields.append(field.node);
+  });
+  const error = element("p", "form-error");
+  error.hidden = true;
+  error.setAttribute("role", "alert");
+  const actions = element("div", "form-actions");
+  const dirty = element("span", "dirty-label", "有尚未儲存的變更");
+  dirty.hidden = true;
+  const save = element("button", "button primary", "儲存政策");
+  save.type = "submit";
+  save.disabled = true;
+  actions.append(dirty, save);
+  form.append(fields, error, actions);
+  const baseline = () => Object.entries(controls).some(([key, input]) => input.value !== String(data[key]));
+  form.addEventListener("input", () => {
+    adminState.retentionDirty = baseline();
+    dirty.hidden = !adminState.retentionDirty;
+    save.disabled = !adminState.retentionDirty;
+    error.hidden = true;
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (adminState.retentionBusy || !form.reportValidity()) return;
+    const body = Object.fromEntries(Object.entries(controls).map(([key, input]) => [key, Number(input.value)]));
+    if (Object.values(body).some((value) => !Number.isInteger(value))) return;
+    adminState.retentionBusy = true;
+    Object.values(controls).forEach((input) => { input.disabled = true; });
+    form.setAttribute("aria-busy", "true");
+    save.disabled = true;
+    try {
+      if (!await askConfirm("套用新的紀錄保留政策？", "縮短保留期限後，超過期限的紀錄可能在下一次自動維護被永久刪除。這不影響使用者影片、檔案與每月 AI 額度計數。", "確認套用", false)) return;
+      if (!adminState.authorized) return;
+      await api("/api/admin/retention", { method: "PUT", body });
+      adminState.retentionDirty = false;
+      notify("資料保留政策已儲存。");
+      if (adminState.active === "retention") await loadSection();
+    } catch (failure) {
+      if (adminState.authorized) { error.textContent = failure.message; error.hidden = false; }
+    } finally {
+      adminState.retentionBusy = false;
+      Object.values(controls).forEach((input) => { input.disabled = false; });
+      form.setAttribute("aria-busy", "false");
+      save.disabled = !adminState.retentionDirty;
+    }
+  });
+  panel.append(form);
+  const note = element("section", "panel");
+  note.append(panelHeading("維護與清理", "自動維護會定期套用已儲存的政策"));
+  const content = element("div", "retention-note");
+  content.append(element("p", "", `上次清理：${data.last_cleanup_at ? `${utcDate(data.last_cleanup_at)} UTC` : "尚未執行或未提供"}`));
+  const list = element("ul");
+  ["手動清理使用伺服器上已儲存的期限，不使用未儲存的欄位值。", "清理後無法還原紀錄，請先依需求匯出 CSV。", "保留使用者、影片、檔案與每月 AI 額度計數，不會因清理而重新取得額度。"].forEach((text) => list.append(element("li", "", text)));
+  const cleanup = button("立即清理過期紀錄", async (event) => {
+    if (adminState.retentionBusy) return;
+    if (adminState.retentionDirty) { notify("請先儲存政策，或重新整理並放棄變更後再執行清理。", true); return; }
+    adminState.retentionBusy = true;
+    Object.values(controls).forEach((input) => { input.disabled = true; });
+    try {
+      await runAction(event.currentTarget, {
+        title: "永久清理過期紀錄？", message: `將依已儲存的政策刪除：\nAI 使用紀錄：${number(data.usage_days)} 天以前\n服務錯誤紀錄：${number(data.error_days)} 天以前\n管理稽核紀錄：${number(data.audit_days)} 天以前\n\n此操作無法還原，不影響影片、檔案或每月 AI 額度。`,
+        path: "/api/admin/retention/cleanup", success: (result) => `清理完成：使用 ${number(result.deleted?.usage)} 筆、錯誤 ${number(result.deleted?.errors)} 筆、稽核 ${number(result.deleted?.audit)} 筆。`,
+      });
+    } finally {
+      adminState.retentionBusy = false;
+      Object.values(controls).forEach((input) => { input.disabled = false; });
+    }
+  }, "button danger");
+  content.append(list, cleanup);
+  note.append(content);
+  root.append(panel, note);
+  return root;
+}
+
+async function bootstrap() {
+  $("#retryAuthButton").disabled = true;
+  $("#authGate").setAttribute("aria-busy", "true");
+  try {
+    const session = await api("/api/session");
+    adminState.session = session;
+    if (!session.authenticated || session.is_admin !== true) {
+      setAuthGate(session.authenticated ? "目前的帳號不是管理員。請以 VIDORA_ADMIN_EMAILS 指定的 Google 帳號登入，或返回影片工作區。" : "請使用 VIDORA_ADMIN_EMAILS 指定的 Google 帳號登入。此後台需要管理員權限。");
+      return;
+    }
+    adminState.authorized = true;
+    adminState.active = currentHash();
+    $("#adminEmail").textContent = session.email || "已驗證管理員";
+    $("#authGate").hidden = true;
+    $("#authGate").setAttribute("aria-busy", "false");
+    $("#adminShell").hidden = false;
+    closeNavigation();
+    updateHeading();
+    await loadSection();
+  } catch (error) {
+    setAuthGate(error.message, "無法驗證管理員權限");
+  } finally { $("#retryAuthButton").disabled = false; }
+}
+
+document.querySelectorAll("[data-section]").forEach((link) => link.addEventListener("click", (event) => {
+  event.preventDefault();
+  navigate(link.dataset.section);
+}));
+$("#refreshButton").addEventListener("click", async () => { if (await allowDiscardRetention()) await loadSection(); });
+$("#createButton").addEventListener("click", () => {
+  if (!adminState.authorized || adminState.editor) return;
+  if (adminState.active === "users") openUserEditor();
+  else if (adminState.active === "keys") openKeyEditor();
+  else if (adminState.active === "services") openServiceEditor();
+});
+$("#retryAuthButton").addEventListener("click", bootstrap);
+$("#openNavButton").addEventListener("click", () => {
+  $("#adminSidebar").inert = false;
+  $("#mainContent").inert = true;
+  document.body.classList.add("nav-open");
+  $("#navScrim").hidden = false;
+  $("#openNavButton").setAttribute("aria-expanded", "true");
+  $("#closeNavButton").focus();
+});
+$("#closeNavButton").addEventListener("click", () => { closeNavigation(); $("#openNavButton").focus(); });
+$("#navScrim").addEventListener("click", closeNavigation);
+$("#editorForm").addEventListener("submit", saveEditor);
+$("#editorCloseButton").addEventListener("click", requestCloseEditor);
+$("#editorCancelButton").addEventListener("click", requestCloseEditor);
+$("#editorDialog").addEventListener("cancel", (event) => { event.preventDefault(); requestCloseEditor(); });
+$("#confirmCancelButton").addEventListener("click", () => settleConfirmation(false));
+$("#confirmProceedButton").addEventListener("click", () => settleConfirmation(true));
+$("#confirmDialog").addEventListener("cancel", (event) => { event.preventDefault(); settleConfirmation(false); });
+$("#detailCloseButton").addEventListener("click", closeDetail);
+$("#detailDoneButton").addEventListener("click", closeDetail);
+$("#detailDialog").addEventListener("cancel", (event) => { event.preventDefault(); closeDetail(); });
+document.addEventListener("keydown", (event) => {
+  if (!document.body.classList.contains("nav-open")) return;
+  if (event.key === "Escape") { closeNavigation(); $("#openNavButton").focus(); }
+  if (event.key === "Tab") {
+    const links = [...$("#adminSidebar").querySelectorAll("a[href], button:not(:disabled)")];
+    const first = links[0];
+    const last = links[links.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  }
+});
+window.matchMedia("(max-width: 760px)").addEventListener("change", closeNavigation);
+window.addEventListener("hashchange", () => navigate(currentHash(), true));
+window.addEventListener("beforeunload", (event) => {
+  if (adminState.retentionDirty || adminState.retentionBusy || adminState.editorBusy || editorDirty()) { event.preventDefault(); event.returnValue = ""; }
+});
+bootstrap();

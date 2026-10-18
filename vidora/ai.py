@@ -10,6 +10,8 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+from . import admin, usage
+
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_CHAT_MODEL = "gpt-4o-mini"
@@ -136,8 +138,8 @@ def _default_chat_model(base_url):
     return GEMINI_CHAT_MODEL if _is_gemini(base_url) else DEFAULT_CHAT_MODEL
 
 
-def chat_provider():
-    """Endpoint, key and model used to translate, summarise and answer questions."""
+def environment_chat_provider():
+    """Legacy environment settings, without persisted administrator overrides."""
     base_url = _openai_base_url(_setting("VIDORA_CHAT_BASE_URL", "OPENAI_BASE_URL")) or DEFAULT_BASE_URL
     return {
         "api_key": _setting("VIDORA_CHAT_API_KEY", "OPENAI_API_KEY"),
@@ -146,20 +148,37 @@ def chat_provider():
     }
 
 
-def transcription_provider():
+def environment_transcription_provider():
     """Endpoint, key and model used for speech-to-text.
 
     Transcription follows the chat provider until it is pointed somewhere else:
     give it its own key or base URL to send audio to a second service. A Gemini
     address is transcribed by ``gemini-3.5-transcribe`` unless a model is chosen.
     """
-    chat = chat_provider()
+    chat = environment_chat_provider()
     base_url = _setting("VIDORA_TRANSCRIPTION_BASE_URL").rstrip("/") or chat["base_url"]
     return {
         "api_key": _setting("VIDORA_TRANSCRIPTION_API_KEY") or chat["api_key"],
         "base_url": base_url,
         "model": _setting("VIDORA_TRANSCRIPTION_MODEL") or _default_transcription_model(base_url),
     }
+
+
+def chat_provider():
+    provider = admin.managed_provider("chat")
+    if provider is None:
+        return environment_chat_provider()
+    provider["base_url"] = _openai_base_url(provider["base_url"])
+    return provider
+
+
+def transcription_provider():
+    provider = admin.managed_provider("transcription")
+    if provider is not None:
+        return provider
+    # Preserve the existing environment-only fallback, but never send a managed
+    # chat credential to an unrelated environment transcription endpoint.
+    return environment_transcription_provider()
 
 
 def chat_model():
@@ -182,12 +201,18 @@ def vision_available():
 
 def has_api_key():
     """Whether translation, summaries and Ask AI have a provider key."""
-    return bool(chat_provider()["api_key"])
+    try:
+        return bool(chat_provider()["api_key"])
+    except admin.AdminError:
+        return False
 
 
 def has_transcription_key():
     """Whether speech-to-text has a key of its own or through the chat provider."""
-    return bool(transcription_provider()["api_key"])
+    try:
+        return bool(transcription_provider()["api_key"])
+    except admin.AdminError:
+        return False
 
 
 def _key_for(provider, hint):
@@ -216,8 +241,8 @@ def _open(request, timeout=120, retry=True):
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return response.headers, response.read()
         except urllib.error.HTTPError as error:
-            detail = error.read().decode("utf-8", "replace")[:800]
-            raise RuntimeError(f"AI 服務回應 {error.code}: {detail}") from error
+            error.close()
+            raise RuntimeError(f"AI 服務回應 {error.code}；供應商回應內容未保存。") from error
         except urllib.error.URLError as error:
             delay = next(delays, None)
             if delay is None or not _never_sent(error.reason):
@@ -233,7 +258,9 @@ def _request(url, data, api_key, content_type="application/json", timeout=120):
         method="POST",
     )
     _, body = _open(request, timeout=timeout)
-    return json.loads(body.decode("utf-8"))
+    response = json.loads(body.decode("utf-8"))
+    usage.capture_tokens(response)
+    return response
 
 
 def _json_body(body, message):
@@ -252,7 +279,9 @@ def _gemini_request(url, api_key, payload=None, timeout=GEMINI_TIMEOUT):
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         headers["Content-Type"] = "application/json"
     _, body = _open(urllib.request.Request(url, data=data, headers=headers, method="POST"), timeout=timeout)
-    return _json_body(body, "Gemini API 回應無法解析") if body.strip() else {}
+    response = _json_body(body, "Gemini API 回應無法解析") if body.strip() else {}
+    usage.capture_tokens(response)
+    return response
 
 
 def complete(messages, json_mode=False):
@@ -264,16 +293,24 @@ def complete(messages, json_mode=False):
     }
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
-    response = _request(
-        f"{provider['base_url']}/chat/completions",
-        json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        _key_for(provider, CHAT_KEY_HINT),
-    )
-    return response["choices"][0]["message"]["content"]
+    def send():
+        response = _request(
+            f"{provider['base_url']}/chat/completions",
+            json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            _key_for(provider, CHAT_KEY_HINT),
+        )
+        usage.capture_tokens(response)
+        return response["choices"][0]["message"]["content"]
+
+    return usage.call(provider, "chat", send)
 
 
 def transcribe_audio(audio_path, language=""):
     provider = transcription_provider()
+    return usage.call(provider, "transcription", lambda: _transcribe_audio(provider, audio_path, language))
+
+
+def _transcribe_audio(provider, audio_path, language):
     _key_for(provider, TRANSCRIPTION_KEY_HINT)
     if _is_gemini(provider["base_url"]):
         return _gemini_transcribe(provider, audio_path, language)
@@ -722,6 +759,8 @@ def summarise_chunks(chunks, on_progress=None):
                 },
             ], json_mode=True)
             payload = json.loads(raw)
+        except admin.AdminError:
+            raise
         except Exception as error:
             raise RuntimeError(f"第 {index}／{total} 段摘要失敗：{error}") from error
         points = [str(item).strip() for item in payload.get("points") or [] if str(item).strip()]

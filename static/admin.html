@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1012">
+  <meta name="referrer" content="same-origin">
+  <title>Vidora — 管理員後台</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/admin.css">
+  <script src="/static/admin.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#mainContent">跳至主要內容</a>
+  <section class="auth-gate" id="authGate" aria-labelledby="authTitle" aria-busy="true">
+    <div class="auth-card">
+      <span class="brand-mark" aria-hidden="true">v</span>
+      <p class="eyebrow">VIDORA ADMINISTRATION</p>
+      <h1 id="authTitle">正在驗證管理員權限</h1>
+      <p id="authMessage" role="status">正在確認登入狀態，請稍候。</p>
+      <div class="auth-actions" id="authActions" hidden>
+        <a class="button primary" href="/auth/google">使用 Google 登入</a>
+        <a class="button secondary" href="/">返回影片工作區</a>
+        <button class="button text" id="retryAuthButton" type="button">重新驗證</button>
+      </div>
+      <noscript><p>管理員後台需要 JavaScript。請啟用後重新整理，或<a href="/">返回工作區</a>。</p></noscript>
+    </div>
+  </section>
+
+  <div class="admin-shell" id="adminShell" hidden>
+    <button class="nav-scrim" id="navScrim" type="button" aria-label="關閉管理選單" hidden></button>
+    <aside class="sidebar" id="adminSidebar">
+      <div class="brand-row">
+        <a class="brand" href="/" aria-label="Vidora 影片工作區"><span class="brand-mark" aria-hidden="true">v</span><span>vidora<span class="brand-admin">ADMIN</span></span></a>
+        <button class="icon-button mobile-close" id="closeNavButton" type="button" aria-label="關閉管理選單">×</button>
+      </div>
+      <p class="workspace-label">管理控制台</p>
+      <nav id="adminNav" aria-label="管理員功能">
+        <p class="nav-group">工作區</p>
+        <a class="nav-item" href="#overview" data-section="overview"><span class="nav-icon" aria-hidden="true">◫</span>總覽<span class="nav-arrow" aria-hidden="true">↗</span></a>
+        <a class="nav-item" href="#users" data-section="users"><span class="nav-icon" aria-hidden="true">◎</span>使用者管理</a>
+        <a class="nav-item" href="#jobs" data-section="jobs"><span class="nav-icon" aria-hidden="true">↻</span>處理工作</a>
+        <p class="nav-group">AI 平台</p>
+        <a class="nav-item" href="#services" data-section="services"><span class="nav-icon" aria-hidden="true">✳</span>AI 服務</a>
+        <a class="nav-item" href="#keys" data-section="keys"><span class="nav-icon" aria-hidden="true">⚿</span>AI 金鑰</a>
+        <a class="nav-item" href="#usage" data-section="usage"><span class="nav-icon" aria-hidden="true">▥</span>AI 使用紀錄</a>
+        <p class="nav-group">營運與治理</p>
+        <a class="nav-item" href="#errors" data-section="errors"><span class="nav-icon" aria-hidden="true">!</span>服務錯誤</a>
+        <a class="nav-item" href="#audit" data-section="audit"><span class="nav-icon" aria-hidden="true">≡</span>管理稽核</a>
+        <a class="nav-item" href="#health" data-section="health"><span class="nav-icon" aria-hidden="true">♡</span>系統健康</a>
+        <a class="nav-item" href="#retention" data-section="retention"><span class="nav-icon" aria-hidden="true">◷</span>資料保留</a>
+      </nav>
+      <div class="sidebar-footer">
+        <div class="admin-identity"><span class="identity-dot" aria-hidden="true"></span><div><strong>管理員工作階段</strong><span id="adminEmail"></span></div></div>
+        <a class="back-link" href="/">← 返回影片工作區</a>
+        <p>權限由環境設定授予<br>所有管理操作均由伺服器驗證</p>
+      </div>
+    </aside>
+
+    <main class="main-content" id="mainContent" tabindex="-1">
+      <header class="topbar">
+        <div class="breadcrumb"><button class="icon-button mobile-menu" id="openNavButton" type="button" aria-label="開啟管理選單" aria-controls="adminSidebar" aria-expanded="false">☰</button><span>VIDORA</span><span class="breadcrumb-divider" aria-hidden="true">/</span><span id="breadcrumbSection">管理控制台</span></div>
+        <span class="admin-badge"><span aria-hidden="true">◆</span> 管理員專用</span>
+      </header>
+      <div class="page-wrap">
+        <div class="page-heading">
+          <div><p class="eyebrow" id="sectionEyebrow">CONTROL CENTER</p><h1 id="pageTitle" tabindex="-1">總覽</h1><p class="page-description" id="pageDescription"></p></div>
+          <div class="page-actions"><button class="button secondary" id="refreshButton" type="button"><span aria-hidden="true">↻</span> 重新整理</button><button class="button primary" id="createButton" type="button" hidden>新增</button></div>
+        </div>
+        <p class="page-notice" id="pageNotice" role="alert" hidden></p>
+        <section class="page-content" id="pageContent" aria-labelledby="pageTitle" aria-busy="false"></section>
+        <footer class="page-footer"><span>Vidora 管理控制台 · 紀錄時間與日期篩選皆為 UTC</span><span id="updatedAt"></span></footer>
+      </div>
+      <p class="sr-only" id="pageStatus" role="status" aria-live="polite"></p>
+    </main>
+  </div>
+
+  <dialog class="admin-dialog" id="editorDialog" aria-labelledby="editorTitle" aria-describedby="editorDescription">
+    <form id="editorForm">
+      <div class="dialog-heading"><div><p class="eyebrow">MANAGE WORKSPACE</p><h2 id="editorTitle"></h2></div><button class="icon-button" id="editorCloseButton" type="button" aria-label="關閉編輯視窗">×</button></div>
+      <p class="dialog-description" id="editorDescription"></p>
+      <div id="editorFields" class="form-fields"></div>
+      <p class="form-error" id="editorError" role="alert" hidden></p>
+      <div class="dialog-footer"><span class="form-hint">變更儲存後才會生效</span><button class="button secondary" id="editorCancelButton" type="button">取消</button><button class="button primary" id="editorSaveButton" type="submit">儲存變更</button></div>
+    </form>
+  </dialog>
+
+  <dialog class="confirm-dialog" id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
+    <div class="confirm-symbol" aria-hidden="true">!</div><h2 id="confirmTitle">確認操作</h2><p id="confirmMessage"></p>
+    <div class="dialog-footer"><button class="button secondary" id="confirmCancelButton" type="button">取消</button><button class="button danger" id="confirmProceedButton" type="button">確認</button></div>
+  </dialog>
+
+  <dialog class="detail-dialog" id="detailDialog" aria-labelledby="detailTitle">
+    <div class="dialog-heading"><div><p class="eyebrow">RECORD DETAILS</p><h2 id="detailTitle">紀錄詳情</h2></div><button class="icon-button" id="detailCloseButton" type="button" aria-label="關閉紀錄詳情">×</button></div>
+    <div id="detailContent"></div>
+    <div class="dialog-footer"><button class="button secondary" id="detailDoneButton" type="button">關閉</button></div>
+  </dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

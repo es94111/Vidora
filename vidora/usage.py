@@ -1,0 +1,117 @@
+"""Request-local attribution and atomic monthly inference quotas."""
+import contextvars
+import time
+import urllib.error
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+
+from . import admin, store
+
+
+_context = contextvars.ContextVar("vidora_ai_context", default=None)
+_tokens = contextvars.ContextVar("vidora_ai_tokens", default=None)
+
+
+@contextmanager
+def context(owner, operation="", video_id="", job_id=""):
+    token = _context.set({"owner": owner, "operation": operation[:200], "video_id": video_id, "job_id": job_id})
+    try:
+        yield
+    finally:
+        _context.reset(token)
+
+
+def capture_tokens(response):
+    if not isinstance(response, dict):
+        return
+    usage = response.get("usage") or response.get("usage_metadata") or response.get("usageMetadata")
+    if not isinstance(usage, dict):
+        return
+    fields = (("prompt_tokens", "input_tokens", "promptTokenCount", "total_input_tokens"),
+              ("completion_tokens", "output_tokens", "candidatesTokenCount", "total_output_tokens"))
+    values = []
+    for names in fields:
+        value = next((usage[name] for name in names if name in usage), None)
+        values.append(value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None)
+    _tokens.set(tuple(values))
+
+
+def _reserve(provider, kind, ctx):
+    usage_id = str(uuid.uuid4())
+    blocked = None
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        now = store._now()
+        month = datetime.fromisoformat(now).astimezone(timezone.utc).strftime("%Y-%m")
+        user = db.execute("SELECT enabled, monthly_limit FROM admin_users WHERE email = ?", (ctx["owner"],)).fetchone()
+        used = db.execute("SELECT requests FROM ai_monthly_usage WHERE owner = ? AND month = ?", (ctx["owner"], month)).fetchone()
+        count = used[0] if used else 0
+        if user and not user["enabled"] and not admin.is_admin(ctx["owner"]):
+            blocked = admin.AdminError(403, "此帳號已停用，無法使用 AI 服務。")
+        elif user and user["monthly_limit"] is not None and count >= user["monthly_limit"]:
+            blocked = admin.AdminError(429, "已達本月 AI 請求配額，請聯絡管理員或等待下個月（UTC）重置。")
+        elif not provider.get("api_key"):
+            blocked = admin.AdminError(503, "AI 服務尚未設定金鑰，或服務／金鑰已停用。")
+        db.execute(
+            "INSERT INTO ai_usage(id, owner, service_id, service_name, kind, model, operation, video_id, job_id, status, error, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (usage_id, ctx["owner"], provider.get("service_id", "env-" + kind), provider.get("service_name", "環境預設 / " + kind),
+             kind, provider["model"], ctx["operation"] or kind, ctx["video_id"], ctx["job_id"],
+             "blocked" if blocked else "running", str(blocked) if blocked else "", now),
+        )
+        if not blocked:
+            db.execute(
+                "INSERT INTO ai_monthly_usage(owner, month, requests) VALUES (?, ?, 1) "
+                "ON CONFLICT(owner, month) DO UPDATE SET requests = requests + 1", (ctx["owner"], month),
+            )
+            if provider.get("key_id"):
+                db.execute("UPDATE ai_keys SET last_used_at = ? WHERE id = ?", (now, provider["key_id"]))
+    if blocked:
+        raise blocked
+    return usage_id
+
+
+def safe_error(error):
+    current = error
+    while current is not None:
+        if isinstance(current, urllib.error.HTTPError):
+            return f"AI 供應商回應 HTTP {current.code}；未保存供應商回應內容。"
+        current = current.__cause__
+    if isinstance(error, admin.AdminError):
+        return str(error)
+    return f"AI 請求失敗（{type(error).__name__}）；未保存請求或回應內容。"
+
+
+def call(provider, kind, callback):
+    ctx = _context.get()
+    if ctx is None:
+        return callback()
+    usage_id = _reserve(provider, kind, ctx)
+    token = _tokens.set((None, None))
+    start = time.monotonic()
+    error = None
+    try:
+        result = callback()
+        capture_tokens(result)
+        return result
+    except Exception as exc:
+        error = exc
+        raise
+    finally:
+        elapsed = int((time.monotonic() - start) * 1000)
+        input_tokens, output_tokens = _tokens.get()
+        _tokens.reset(token)
+        message = safe_error(error) if error else ""
+        try:
+            with store.connect() as db:
+                db.execute(
+                    "UPDATE ai_usage SET status = ?, duration_ms = ?, input_tokens = ?, output_tokens = ?, error = ?, finished_at = ? WHERE id = ?",
+                    ("error" if error else "success", elapsed, input_tokens, output_tokens, message, store._now(), usage_id),
+                )
+                if error:
+                    admin.record_error("ai", message, **{k: ctx[k] for k in ("owner", "operation", "job_id", "video_id")},
+                                       service_id=provider.get("service_id", "env-" + kind), db=db)
+        except Exception:
+            # Never repeat an already-sent inference because telemetry failed.
+            print("Vidora AI usage finalization failed; the reserved request remains charged.")

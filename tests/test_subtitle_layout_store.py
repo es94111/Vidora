@@ -164,7 +164,7 @@ class SubtitleLayoutStoreTests(StoreTestCase):
 class SubtitleLayoutMigrationTests(StoreTestCase):
     def test_latest_schema_contains_layout_table_and_constraints(self):
         with store.connect() as db:
-            self.assertEqual(db.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0], 12)
+            self.assertGreaterEqual(db.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0], 12)
             columns = {
                 row["name"]
                 for row in db.execute("PRAGMA table_info(subtitle_layouts)").fetchall()

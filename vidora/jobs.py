@@ -12,7 +12,7 @@ import threading
 import traceback
 import uuid
 
-from . import store
+from . import admin, store, usage
 from .store import redact
 
 ERROR_DETAIL_STAGE = "錯誤詳細資料"
@@ -66,8 +66,29 @@ def _lease_owner_alive(lease_owner):
         return False
     if parts[0] != socket.gethostname():
         return True  # another host may still be working; wait for the lease to expire
+    pid = int(parts[1])
+    if os.name == "nt":
+        # os.kill(pid, 0) sends a console event on Windows instead of probing.
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        kernel.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return ctypes.get_last_error() == 5  # access denied: conservatively alive
+        try:
+            code = wintypes.DWORD()
+            return not kernel.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value == 259
+        finally:
+            kernel.CloseHandle(handle)
     try:
-        os.kill(int(parts[1]), 0)
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
     except (OSError, ValueError):
         return False
     return True
@@ -295,7 +316,8 @@ class JobService:
             handler = self.handlers.get(context.kind)
             if handler is None:
                 raise RuntimeError(f"不支援的工作類型：{context.kind}")
-            handler(context)
+            with usage.context(job["owner"], context.kind, context.video_id, job_id):
+                handler(context)
             context.check()
             finished = store.finish_processing_job(
                 job_id, self.lease_owner, "completed", context.step or "處理完成",
@@ -310,7 +332,11 @@ class JobService:
             finished = None
             store.add_job_event(job_id, "執行權已失效，停止寫回結果。", level="warn")
         except Exception as error:
-            message = redact(str(error).strip() or "背景工作失敗。")[:2000]
+            try:
+                redact_failure = admin.credential_redactor()
+            except Exception:
+                redact_failure = lambda value: "無法安全產生錯誤詳細資料；請檢查資料庫與金鑰加密設定。"
+            message = redact_failure(str(error).strip() or "背景工作失敗。")[:2000]
             if store.job_cancel_requested(job_id):
                 finished = store.finish_processing_job(
                     job_id, self.lease_owner, "cancelled", "已取消", "使用者取消工作。",
@@ -320,9 +346,14 @@ class JobService:
                 finished = store.finish_processing_job(job_id, self.lease_owner, "failed", "處理失敗", message)
                 store.add_job_event(job_id, message, level="error")
                 store.add_job_event(
-                    job_id, _error_detail(error), level=ERROR_DETAIL_LEVEL,
+                    job_id, redact_failure(_error_detail(error)), level=ERROR_DETAIL_LEVEL,
                     stage=ERROR_DETAIL_STAGE, max_bytes=store.MAX_JOB_DETAIL_BYTES,
                 )
+                try:
+                    admin.record_error("job", f"背景工作失敗（{type(error).__name__}）；詳細資料請查看該工作的日誌。",
+                                       owner=job["owner"], operation=context.kind, job_id=job_id, video_id=context.video_id)
+                except Exception:
+                    self.logger(f"Vidora job {job_id}: unable to record service error.")
                 self.logger(f"Vidora processing job {job_id} failed: {message}")
         finally:
             context._lease_lost = True

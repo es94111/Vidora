@@ -536,6 +536,64 @@ def _subtitle_layouts(db, owner):
     )
 
 
+def _administration(db, owner):
+    statements = (
+        """CREATE TABLE admin_users (
+            email TEXT PRIMARY KEY, display_name TEXT NOT NULL DEFAULT '',
+            enabled INTEGER NOT NULL DEFAULT 1, source TEXT NOT NULL DEFAULT 'database',
+            monthly_limit INTEGER CHECK(monthly_limit IS NULL OR monthly_limit >= 0),
+            last_login_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        )""",
+        """CREATE TABLE ai_keys (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, ciphertext TEXT NOT NULL,
+            fingerprint TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, last_used_at TEXT
+        )""",
+        """CREATE TABLE ai_services (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL
+                CHECK(kind IN ('chat', 'transcription')),
+            base_url TEXT NOT NULL, model TEXT NOT NULL, key_id TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1, is_default INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        )""",
+        "CREATE UNIQUE INDEX idx_ai_default ON ai_services(kind) WHERE is_default = 1",
+        """CREATE TABLE ai_usage (
+            id TEXT PRIMARY KEY, owner TEXT NOT NULL, service_id TEXT NOT NULL DEFAULT '',
+            service_name TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, model TEXT NOT NULL,
+            operation TEXT NOT NULL DEFAULT '', video_id TEXT NOT NULL DEFAULT '',
+            job_id TEXT NOT NULL DEFAULT '', status TEXT NOT NULL,
+            input_tokens INTEGER, output_tokens INTEGER, duration_ms INTEGER NOT NULL DEFAULT 0,
+            error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, finished_at TEXT
+        )""",
+        "CREATE INDEX idx_ai_usage_owner_time ON ai_usage(owner, created_at)",
+        "CREATE INDEX idx_ai_usage_time ON ai_usage(created_at)",
+        """CREATE TABLE ai_monthly_usage (
+            owner TEXT NOT NULL, month TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(owner, month)
+        )""",
+        """CREATE TABLE service_errors (
+            id TEXT PRIMARY KEY, owner TEXT NOT NULL DEFAULT '', source TEXT NOT NULL,
+            operation TEXT NOT NULL DEFAULT '', service_id TEXT NOT NULL DEFAULT '',
+            job_id TEXT NOT NULL DEFAULT '', video_id TEXT NOT NULL DEFAULT '',
+            message TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+        )""",
+        "CREATE INDEX idx_service_errors_time ON service_errors(created_at)",
+        """CREATE TABLE admin_audit (
+            id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL,
+            target TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+        )""",
+        "CREATE INDEX idx_admin_audit_time ON admin_audit(created_at)",
+        """CREATE TABLE admin_settings (
+            id INTEGER PRIMARY KEY CHECK(id = 1), usage_days INTEGER NOT NULL DEFAULT 90,
+            error_days INTEGER NOT NULL DEFAULT 90, audit_days INTEGER NOT NULL DEFAULT 365,
+            last_cleanup_at TEXT NOT NULL DEFAULT ''
+        )""",
+        "INSERT INTO admin_settings(id) VALUES (1)",
+    )
+    for statement in statements:
+        db.execute(statement)
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -549,6 +607,7 @@ MIGRATIONS = (
     (10, "correction_lexicon", _correction_lexicon),
     (11, "caption_alignment", _caption_alignment),
     (12, "subtitle_layouts", _subtitle_layouts),
+    (13, "administration", _administration),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

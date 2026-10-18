@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest import mock
 
-from vidora import ai
+from vidora import admin, ai
 
 FIELDS = ("intro_original", "intro_zh", "summary_original", "summary_zh",
           "summary_full_original", "summary_full_zh")
@@ -176,6 +176,15 @@ class LongTranscriptTests(unittest.TestCase):
                 ai.generate_reading_assets(segments(200, text_size=400))
         self.assertIn("2／", str(caught.exception))
         self.assertIn("模型逾時", str(caught.exception))
+
+    def test_administrator_denials_keep_their_http_status(self):
+        for status in (403, 429, 503):
+            with self.subTest(status=status):
+                denial = admin.AdminError(status, "AI 請求已拒絕")
+                with mock.patch.object(ai, "complete", side_effect=denial):
+                    with self.assertRaises(admin.AdminError) as caught:
+                        ai.generate_reading_assets(segments(200, text_size=400))
+                self.assertIs(caught.exception, denial)
 
     def test_a_part_without_usable_content_is_an_error(self):
         def fake_complete(messages, json_mode=False):

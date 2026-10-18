@@ -4,8 +4,9 @@ import socket
 import threading
 import time
 import unittest
+from unittest import mock
 
-from vidora import jobs, store
+from vidora import admin, jobs, store
 
 from .helpers import StoreTestCase
 
@@ -411,6 +412,47 @@ class ServiceExecutionTests(JobTestCase):
         self.assertIn("Traceback", message)
         self.assertIn("handler", message)
         self.assertNotIn("leakme", message)
+
+    def test_failure_reports_hide_arbitrary_saved_and_environment_keys(self):
+        import secrets
+
+        saved_secret = "saved-provider-credential-9382c7"
+        environment_secret = "environment-provider-credential-9213ac"
+        with mock.patch.dict(os.environ, {
+            "VIDORA_KEY_ENCRYPTION_KEY": secrets.token_urlsafe(32),
+            "VIDORA_CHAT_API_KEY": environment_secret,
+        }):
+            admin.save_key("admin@example.test", {"name": "測試金鑰", "secret": saved_secret})
+
+            class DetailedError(RuntimeError):
+                detail = f"供應商診斷：{saved_secret} / {environment_secret}"
+
+            def handler(context):
+                raise DetailedError(f"推論失敗：{saved_secret} / {environment_secret}")
+
+            logged = []
+            job = self.make_job()
+            finished = self.make_service(handler, log=logged.append).run_job(job["id"])
+            report = "\n".join([finished["error"], *logged, *[
+                event["message"] for event in store.list_job_events(job["id"])
+            ]])
+            self.assertEqual(finished["status"], "failed")
+            self.assertIn("DetailedError", report)
+            for secret in (saved_secret, environment_secret):
+                self.assertNotIn(secret, report)
+            with store.connect() as db:
+                self.assertNotIn(saved_secret, str(db.execute("SELECT * FROM ai_keys").fetchone()[:]))
+
+    def test_failure_reports_fail_closed_if_credential_loading_fails(self):
+        def handler(context):
+            raise RuntimeError("sensitive-provider-diagnostic")
+
+        job = self.make_job()
+        with mock.patch.object(admin, "credential_redactor", side_effect=OSError("unavailable")):
+            finished = self.make_service(handler).run_job(job["id"])
+        self.assertEqual(finished["status"], "failed")
+        self.assertNotIn("sensitive-provider-diagnostic", finished["error"])
+        self.assertNotIn("sensitive-provider-diagnostic", str(store.list_job_events(job["id"])))
 
     def test_the_error_detail_is_larger_than_a_normal_event_but_still_capped(self):
         class HugeError(RuntimeError):
