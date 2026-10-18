@@ -19,8 +19,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from http.cookies import SimpleCookie
 
-from . import VERSION, ai, auth, captions, jobs, languages, rag, search, speech, store, subtitle_layout
+from . import VERSION, admin, ai, auth, captions, jobs, languages, rag, search, speech, store, subtitle_layout, usage
 from . import build_commit
+from .admin_routes import AdminRoutes
 from .downloader import (
     DownloadBlockedError,
     DownloadDurationLimitError,
@@ -1025,7 +1026,8 @@ def _run_video_job(context):
         raise RuntimeError(f"不支援的工作類型：{context.kind}")
     for name in steps:
         context.check()
-        JOB_STEP_FUNCTIONS[name](context)
+        with usage.context(context.job["owner"], name, context.video_id, context.job_id):
+            JOB_STEP_FUNCTIONS[name](context)
         if name == "download" and context.kind == "pipeline" and not context.auto_process:
             if context.checkpoint.get("download") is True:
                 context.report("影片已下載", 100, "影片已下載完成。")
@@ -1041,7 +1043,17 @@ def _start_processing_job(job, video=None):
     return job_service().submit(job["id"])
 
 
-class VidoraHandler(BaseHTTPRequestHandler):
+def _ai_request_context(method):
+    def dispatch(handler):
+        path, _ = handler._api_path()
+        match = re.match(r"/api/videos/([^/]+)/([^/]+)", path)
+        video_id, operation = match.groups() if match else ("", path[:200])
+        with usage.context(handler._owner(), operation, video_id):
+            return method(handler)
+    return dispatch
+
+
+class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
     server_version = "Vidora/1.0"
 
     def log_message(self, format_string, *args):
@@ -1057,6 +1069,15 @@ class VidoraHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _error(self, status, message):
+        if isinstance(message, admin.AdminError):
+            status = message.status
+        if status >= 500:
+            try:
+                path, _ = self._api_path()
+                admin.record_error("http", f"HTTP {status}（{type(message).__name__}）；未保存要求或回應內容。",
+                                   owner=self._owner(), operation=self.command + " " + path[:180])
+            except Exception:
+                pass
         self._json(status, {"error": str(message)})
 
     def _body(self, limit=MAX_JSON_BYTES):
@@ -1122,12 +1143,13 @@ class VidoraHandler(BaseHTTPRequestHandler):
 
     def _session(self):
         if not auth.enabled():
-            return {"auth_enabled": False, "authenticated": True, "email": ""}
+            return {"auth_enabled": False, "authenticated": True, "email": "", "is_admin": False}
         user = auth.read_session(self._cookie(auth.COOKIE_NAME))
         return {
             "auth_enabled": True,
             "authenticated": user is not None,
             "email": user["email"] if user else "",
+            "is_admin": bool(user and admin.is_admin(user["email"])),
             "google_search_available": search.available(),
             "ai_available": ai.has_api_key(),
         }
@@ -1196,6 +1218,10 @@ class VidoraHandler(BaseHTTPRequestHandler):
         path, query = self._api_path()
         if path == "/":
             return self._static("index.html")
+        if path in {"/admin", "/admin/"}:
+            return self._static("admin.html")
+        if path.startswith("/api/admin/") or path == "/api/admin":
+            return self._admin_api("GET", path, query)
         if path.startswith("/static/"):
             return self._static(path[len("/static/"):])
         if path == "/auth/google":
@@ -1412,8 +1438,11 @@ class VidoraHandler(BaseHTTPRequestHandler):
             return self._serve_media(match.group(1), download=query.get("download", [""])[0] == "1")
         return self._error(404, "找不到這個路徑。")
 
+    @_ai_request_context
     def do_POST(self):
         path, query = self._api_path()
+        if path.startswith("/api/admin/") or path == "/api/admin":
+            return self._admin_api("POST", path, query)
         if path == "/auth/logout":
             if not self._require_api_access() or not self._require_same_origin():
                 return
@@ -1556,8 +1585,11 @@ class VidoraHandler(BaseHTTPRequestHandler):
         except Exception as error:
             return self._error(500, error)
 
+    @_ai_request_context
     def do_PUT(self):
         path, query = self._api_path()
+        if path.startswith("/api/admin/") or path == "/api/admin":
+            return self._admin_api("PUT", path, query)
         if not self._require_api_access() or not self._require_same_origin():
             return
         if path == "/api/lexicon":
@@ -1663,7 +1695,9 @@ class VidoraHandler(BaseHTTPRequestHandler):
         return self._error(404, "找不到這個路徑。")
 
     def do_DELETE(self):
-        path, _ = self._api_path()
+        path, query = self._api_path()
+        if path.startswith("/api/admin/") or path == "/api/admin":
+            return self._admin_api("DELETE", path, query)
         if not self._require_api_access() or not self._require_same_origin():
             return
         match = re.fullmatch(r"/api/videos/([^/]+)/chat", path)
@@ -2737,6 +2771,8 @@ class VidoraHandler(BaseHTTPRequestHandler):
                         {"role": "user", "content": content},
                     ])
                 except Exception as error:
+                    if isinstance(error, admin.AdminError) and error.status in {403, 429}:
+                        raise
                     answer = rag.answer_from_context(question, matches)
                     notices.append(f"AI 回答暫時不可用，已改用字幕檢索結果：{error}")
             else:
@@ -2796,11 +2832,13 @@ class VidoraHandler(BaseHTTPRequestHandler):
 def main():
     auth.validate_config()
     store.initialize()
+    admin.sync_users()
     host = os.environ.get("VIDORA_HOST", "127.0.0.1")
     port = int(os.environ.get("VIDORA_PORT", "8000"))
     server = ThreadingHTTPServer((host, port), VidoraHandler)
     service = job_service()
     service.start()
+    maintenance_stop, maintenance_thread = admin.start_maintenance()
     print(f"Vidora is running at http://{host}:{port}")
     print(f"Background jobs: concurrency {service.concurrency}, lease {service.lease_seconds:.0f}s.")
     if auth.enabled():
@@ -2812,6 +2850,8 @@ def main():
     except KeyboardInterrupt:
         print("\nStopping Vidora.")
     finally:
+        maintenance_stop.set()
+        maintenance_thread.join(timeout=2)
         service.stop()
         server.server_close()
 

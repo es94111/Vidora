@@ -24,7 +24,8 @@ Vidora is a private, transcript-first video learning workspace. The v1 release i
 - Choose the spoken language per video: automatic detection, one fixed language, or up to four candidates. Thirty-two languages are listed with their region variants, and a region variant sends the shared provider code. Candidate mode still lets the provider detect the language and then reports the detected language next to the selection, flagging a result that falls outside the candidates instead of pretending the restriction was honoured. The same picker and the same `{mode, ids}` payload are used before importing (the add-video dialog), when uploading a file, when re-transcribing, and when re-running the whole pipeline, so the choice never has to be made twice; an import records the selection on the video, and a one-off job pins it without changing the video's own setting.
 - Manage an account-wide glossary of term translations with a revision check, so two tabs cannot silently overwrite each other. The account glossary and each video's own terms are merged for translation, with the video's wording winning.
 - Queue every long operation through the same background job service: transcription, translation, summary generation and caption rendering each create a job that continues after the page closes, resumes from the last finished stage, and can be cancelled or retried from **處理工作**. The viewer no longer waits on a long synchronous request, and a second click cannot queue the same work twice.
-- Optionally require Google sign-in and restrict access to an administrator-maintained email allowlist. Data is scoped to its owner, so one account cannot read, change, or delete another account's videos, folders, jobs, logs or glossary.
+- Optionally require Google sign-in and restrict access to an administrator-maintained email allowlist. Normal user APIs remain owner-scoped; explicitly configured administrators have separate, permission-guarded operational APIs.
+- Open **管理後台** (`/admin`) for user access and monthly quotas, AI providers and encrypted keys, request/error history, administrator audit, cross-user job monitoring/cancel/retry, local health checks, CSV exports, log retention, and a 30-day overview.
 - Keep previous subtitle revisions and reading-asset versions, so replacing a source, re-transcribing, translating, or editing captions does not destroy the earlier result.
 
 ## Run locally
@@ -43,7 +44,7 @@ Open <http://127.0.0.1:8000>. The app binds to localhost by default and stores i
 
 ## Tests
 
-The test suite uses only the standard library and needs no network access; it creates a throwaway database per test and stubs the AI, storage, and download providers. The frontend tests additionally need Node on the `PATH` and skip themselves if it is missing. SQLite must be built with the JSON functions (the official Python images provide them), which the tag filter uses.
+The test runner uses the standard library; install `requirements.txt` first for the saved-key encryption tests. Tests need no network access; they create a throwaway database per test and stub the AI, storage, and download providers. The frontend tests additionally need Node on the `PATH` and skip themselves if it is missing. SQLite must be built with the JSON functions (the official Python images provide them), which the tag filter uses.
 
 ```sh
 python3 -m unittest discover -s tests -t .
@@ -72,6 +73,9 @@ python3 -m unittest discover -s tests -t .
 | `tests/test_reading_exports.py` | Reading product provenance and the split downloads |
 | `tests/test_chat.py` | Saved conversations, generation records, cancellation, vision capability, question persistence and the Ask AI context (snapshot time, summary revision, nearby cues) |
 | `tests/test_sessions.py` | Session revocation, log-out scopes, media cleanup and private headers |
+| `tests/test_admin.py` | Administrator permissions, admission, encrypted keys, managed services, exports, retention and cross-user job controls |
+| `tests/test_admin_usage.py` | Concurrent monthly quotas, UTC rollover, token capture, telemetry failures and HTTP/job attribution |
+| `tests/test_admin_frontend.py` | Administrator navigation, permission gates, safe rendering, forms, pagination and stale-request protection |
 | `tests/test_exports.py` | Media assets, export jobs, rendering and owner-scoped downloads |
 | `tests/test_review_fixes.py` | Reading-product consistency, cue revisions, generation scoping, download headers |
 | `tests/test_subtitle_layout.py` | Unicode-safe, language-aware subtitle line breaking and reading warnings |
@@ -111,7 +115,7 @@ AI features need an API key in the environment or `.env`. Chat features — tran
 
 Signing out revokes the session on the server straight away: the cookie stops working even if it was copied, and **登出所有裝置** invalidates every session of the account that was issued before that moment. Records are pruned once the session would have expired anyway, and only a SHA-256 fingerprint of the cookie is stored, never the token itself. Media responses are marked `Cache-Control: private` so a shared cache cannot keep another account's video.
 
-To require restricted Google sign-in, configure all five values in `.env`: `VIDORA_GOOGLE_CLIENT_ID`, `VIDORA_GOOGLE_CLIENT_SECRET`, `VIDORA_GOOGLE_REDIRECT_URI`, `VIDORA_SESSION_SECRET` (at least 32 characters), and `VIDORA_AUTH_ALLOWED_EMAILS` (comma-separated addresses). Generate a session secret with `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'`. Register the redirect URI in the Google OAuth client. For a public deployment, use an HTTPS redirect URI and set `VIDORA_PUBLIC_ORIGIN` to the service origin if a reverse proxy's forwarded host or protocol differs. Startup rejects incomplete OAuth configuration. When OAuth settings are empty, Vidora remains unauthenticated for local use. Local `run.py` loads `.env` without replacing values already set in the process environment; Docker reads the same file through `--env-file`.
+To require restricted Google sign-in, configure `VIDORA_GOOGLE_CLIENT_ID`, `VIDORA_GOOGLE_CLIENT_SECRET`, `VIDORA_GOOGLE_REDIRECT_URI`, `VIDORA_SESSION_SECRET` (at least 32 characters), and at least one address in `VIDORA_AUTH_ALLOWED_EMAILS` or `VIDORA_ADMIN_EMAILS` (comma-separated addresses). Generate a session secret with `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'`. Register the redirect URI in the Google OAuth client. For a public deployment, use an HTTPS redirect URI and set `VIDORA_PUBLIC_ORIGIN` to the service origin if a reverse proxy's forwarded host or protocol differs. Startup rejects incomplete OAuth configuration. When OAuth settings are empty, Vidora remains unauthenticated for local use. Local `run.py` loads `.env` without replacing values already set in the process environment; Docker reads the same file through `--env-file`.
 
 Uploads and URL imports are limited to 2 GB and 3 hours by default. Adjust `VIDORA_MAX_UPLOAD_BYTES` and `VIDORA_MAX_DURATION_SECONDS` only when the deployment has enough storage and processing capacity. Duration validation requires `ffprobe`.
 
@@ -148,7 +152,7 @@ The account glossary is edited from **翻譯術語** in the sidebar, and the tra
 | `VIDORA_AUTH_ALLOWED_EMAILS` | empty | Comma-separated sign-in allowlist |
 | `GOOGLE_SEARCH_API_KEY` | empty | Enables optional Google Search context |
 
-Without complete OAuth settings, Vidora has no user authentication. Keep it on a trusted local network or put it behind an authenticated reverse proxy before sharing it.
+With all OAuth fields, the session secret, and both email allowlists empty, Vidora has no user authentication. Partially configured authentication fails startup instead of falling back to local mode. Keep unauthenticated deployments on a trusted local network or behind an authenticated reverse proxy before sharing them.
 
 Background processing appears below the video details. If a job fails, the error remains visible and the action menu can process the video again. A job interrupted by a server restart is picked back up and continues from its last finished stage. Without an AI key, URL imports still download in the background; processing can be started later after a key is configured.
 
@@ -171,6 +175,41 @@ Language is chosen with one payload everywhere — import, upload, re-transcript
 `GET /api/config` reports the running `version` and `build_commit` next to the capability flags (`ai_available`, `transcription_available`, `vision_available`, `google_search_available`) and the upload limits, so the page footer, the service information and a release tag can be compared without guessing. The Docker image records the commit that built it (`BUILD_COMMIT`, exported as `VIDORA_BUILD_COMMIT`), and an empty value simply means no commit was recorded.
 
 Before an upgrade the database is copied to `VIDORA_DATA_DIR/backups/vidora-v<version>-<timestamp>.sqlite3`, so a schema change can be rolled back by restoring that file.
+
+## 管理員後台
+
+完成 Google OAuth 設定後，以 `VIDORA_ADMIN_EMAILS` 指定管理員 Google 帳號，登入後從側欄 **管理後台** 或 `/admin` 進入。一般使用者、未登入者與本機免登入模式都不能存取 `/api/admin/*`。管理員角色只讀取部署環境，後台不能授予管理員權限；修改環境名單後重新啟動服務。管理員不必重複列於 `VIDORA_AUTH_ALLOWED_EMAILS`。
+
+### 功能與權限
+
+- **總覽**：最近 30 個 UTC 日的請求／錯誤趨勢、成功率、已回報 token 數、使用者與執行中工作。未回報的 token 保持未知，不推算金額。
+- **使用者**：新增 Google 登入白名單、顯示名稱、停用／恢復、撤銷所有裝置工作階段、每月配額。停用立即使現有登入失效，但保留影片資料；環境指定的管理員不可從後台停用。移除環境一般使用者會取消其環境授權；資料庫明確新增的使用者仍以後台設定為準。
+- **AI 服務與金鑰**：管理 chat（翻譯、摘要、問答）與 transcription（語音轉錄）兩種服務，設定 HTTPS API 網址、模型、綁定金鑰、啟停與每類唯一預設。相容 OpenAI；Gemini 網址沿用既有原生轉錄支援。連線測試只讀取 `/models`，不送出推論，不保證模型支援所有功能。
+- **AI 使用紀錄**：記錄使用者、服務、模型、操作、影片／工作識別碼、時間、耗時、狀態與供應商回報 token；不保存提示詞、回答或媒體內容。
+- **服務錯誤／操作稽核**：彙整 AI、背景工作及伺服器錯誤，可標記已處理；設定修改、撤銷登入、工作操作、匯出與清理都有管理員與時間紀錄。後台錯誤訊息只含分類與狀態，不保存原始請求或供應商回應。既有工作詳細日誌可能含字幕診斷內容，只限授權的使用者／管理員查看。
+- **背景工作**：跨使用者查看狀態及日誌、取消等待／執行中工作、重試失敗或已取消工作。取消在安全檢查點停止，不保證能中止已送出的供應商請求；重試沿用原輸入與完成階段。列表／操作回應不提供原始 params、詞庫或 checkpoint。
+- **健康狀態**：SQLite 快速完整性檢查、資料磁碟容量、FFmpeg／FFprobe、登入／加密／AI 設定與媒體儲存類型。這些是本機／設定檢查，不代表遠端 S3 或 AI 可連線。
+- **匯出與保留**：使用紀錄、錯誤、稽核可依條件匯出 UTF-8 BOM CSV，每次最多最近 10,000 筆，並防護試算表公式注入。日期篩選包含起訖 UTC 日期。使用與錯誤預設保留 90 天、稽核 365 天；可調整為 7–3650 天（稽核至少 30 天），手動清理或由服務每天清理一次（每小時檢查）。保留政策不刪除影片、既有工作日誌或每月配額計數，請另行規劃資料庫／媒體備份與儲存政策。
+
+### 金鑰加密與服務切換
+
+先安裝 `requirements.txt`，以以下指令產生 32 bytes 隨機主金鑰，設定至 `VIDORA_KEY_ENCRYPTION_KEY`，再重新啟動服務：
+
+```sh
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+後台輸入的 API 金鑰以 AES-256-GCM 加密後存入 SQLite，每筆使用獨立 nonce 與識別碼驗證；API 只回傳遮罩與不可逆指紋，不能讀回明文。編輯留白保留原金鑰，輸入新值即可輪替；被服務引用的金鑰不能刪除。環境金鑰僅顯示已設定／未設定，不能由後台讀取、編輯或刪除。不設定加密主金鑰仍可使用原有環境 AI 設定。
+
+**主金鑰必須與資料庫分開安全保存及備份，不要提交至 Git。** 遺失或直接更換主金鑰會使既有儲存金鑰無法解密，需要重新輸入 API 金鑰；不能只還原 SQLite 就恢復服務。主金鑰不是登入工作階段密鑰，不要重用 `VIDORA_SESSION_SECRET`。
+
+沒有自訂服務的類型沿用既有環境設定；某類新增自訂服務後，只使用該類的自訂預設。停用預設服務、停用其金鑰、取消預設或無法解密時會停止該類 AI 功能，**不會偷偷退回環境金鑰**。刪除該類全部自訂服務才會恢復環境預設；chat 與 transcription 分開設定，自訂 chat 不會暗中把金鑰送到環境 transcription 網址。新增／切換網址會向該供應商傳送所綁定的金鑰及推論資料，請只設定信任的服務，部署端應限制對外網路與私人網段存取。
+
+### 每月配額與計數
+
+每位使用者預設不限量，可設定非負整數；`0` 表示禁止新 AI 推論。每次 `complete` 或音訊片段轉錄在送出前以 SQLite 交易原子預扣一次，並行請求不會超額；供應商失敗仍算一次，超額拒絕與尚未設定金鑰則不計。一次影片轉錄、翻譯、分段摘要、格式補問可能產生多次請求；Gemini 的上傳、輪詢、清理屬於同一片段推論的輔助操作，不另外計次。DNS／連線拒絕前未送出資料的安全重試不額外計次。不使用估算金額或 token 限額。
+
+配額月份以 UTC 月份區分，自動進入新月份；清理紀錄不會重設配額。達到上限後同步 API 回應 `429`，背景工作標示失敗並可在調高配額／下個月後重試。已預扣並開始的請求不會因調低配額而中斷；伺服器中斷或紀錄寫回失敗時已預扣的次數保留，未完成的使用紀錄不代表供應商成功或失敗；不擅自替其他 worker 判定結果，紀錄到保留期限後一併清理。
 
 ## Transcript JSON shape
 

@@ -9,7 +9,7 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 
-from . import store
+from . import admin, store
 
 
 COOKIE_NAME = "vidora_session"
@@ -28,7 +28,7 @@ def _config():
             value.strip().lower()
             for value in os.environ.get("VIDORA_AUTH_ALLOWED_EMAILS", "").split(",")
             if value.strip()
-        },
+        } | admin.admin_emails(),
     }
 
 
@@ -44,7 +44,7 @@ def validate_config():
         raise RuntimeError(
             "Google 登入設定不完整。請設定 VIDORA_GOOGLE_CLIENT_ID、"
             "VIDORA_GOOGLE_CLIENT_SECRET、VIDORA_GOOGLE_REDIRECT_URI、"
-            "VIDORA_SESSION_SECRET 及 VIDORA_AUTH_ALLOWED_EMAILS。"
+            "VIDORA_SESSION_SECRET 及 VIDORA_AUTH_ALLOWED_EMAILS 或 VIDORA_ADMIN_EMAILS。"
         )
     if len(config["session_secret"]) < 32:
         raise RuntimeError("VIDORA_SESSION_SECRET 至少需要 32 個字元。")
@@ -108,7 +108,7 @@ def read_session(token):
         if int(payload.get("exp", 0)) <= int(time.time()):
             return None
         email = str(payload.get("email", "")).lower()
-        if email not in config["allowed_emails"] or not payload.get("sub"):
+        if not payload.get("sub") or not admin.account_allowed(email, config["allowed_emails"]):
             return None
         if store.session_revocation(fingerprint(token), email, payload.get("iat", 0)):
             # Signed out, or every session of this account was revoked after it was issued.
@@ -192,6 +192,7 @@ def exchange_code(code):
     email = str(identity.get("email", "")).strip().lower()
     if not email or identity.get("email_verified") is not True or not identity.get("sub"):
         raise ValueError("無法驗證 Google 帳號的電子郵件地址。")
-    if email not in config["allowed_emails"]:
-        raise PermissionError("此 Google 帳號尚未由管理員加入 Vidora。")
+    if not admin.account_allowed(email, config["allowed_emails"]):
+        raise PermissionError("此 Google 帳號尚未由管理員加入 Vidora，或已被停用。")
+    admin.record_login(email)
     return create_session(email, str(identity["sub"]))

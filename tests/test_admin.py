@@ -1,0 +1,920 @@
+"""Administration storage and loopback HTTP contracts; no external services are used."""
+import base64
+import csv
+import hashlib
+import io
+import json
+import os
+import time
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from vidora import admin, ai, auth, server, store
+
+from .helpers import ApiTestCase, StoreTestCase
+
+
+ADMIN = "admin@example.com"
+OWNER = "alice@example.com"
+OTHER = "bob@example.com"
+MASTER_BYTES = bytes(range(32))
+MASTER_KEY = base64.urlsafe_b64encode(MASTER_BYTES).decode("ascii")
+PROVIDER_ENV = {
+    "OPENAI_API_KEY": "legacy-test-key",
+    "OPENAI_BASE_URL": "https://legacy.example/v1",
+    "VIDORA_CHAT_API_KEY": "environment-chat-key",
+    "VIDORA_CHAT_BASE_URL": "https://chat.example/v1",
+    "VIDORA_CHAT_MODEL": "chat-model",
+    "VIDORA_TRANSCRIPTION_API_KEY": "environment-speech-key",
+    "VIDORA_TRANSCRIPTION_BASE_URL": "https://speech.example/v1",
+    "VIDORA_TRANSCRIPTION_MODEL": "speech-model",
+}
+AUTH_ENV = {
+    "VIDORA_GOOGLE_CLIENT_ID": "test-google-client",
+    "VIDORA_GOOGLE_CLIENT_SECRET": "test-google-secret",
+    "VIDORA_GOOGLE_REDIRECT_URI": "http://localhost/auth/callback",
+    "VIDORA_SESSION_SECRET": "administration-test-session-secret-0123456789",
+    "VIDORA_AUTH_ALLOWED_EMAILS": OWNER,
+    "VIDORA_ADMIN_EMAILS": ADMIN,
+    "VIDORA_KEY_ENCRYPTION_KEY": MASTER_KEY,
+}
+
+
+class AdminEnvironmentMixin:
+    def setUp(self):
+        environment = {
+            name: value for name, value in os.environ.items()
+            if not name.startswith(("VIDORA_", "OPENAI_", "GOOGLE_"))
+        }
+        environment.update(PROVIDER_ENV)
+        environment.update(AUTH_ENV)
+        patcher = mock.patch.dict(os.environ, environment, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # Keep the existing database helper, but put every fixture under the checkout.
+        with mock.patch("tests.helpers.tempfile.mkdtemp", side_effect=self._fixture_directory):
+            super().setUp()
+        patcher = mock.patch.object(ai, "_open", side_effect=AssertionError("Unexpected external AI request"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def _fixture_directory(**_kwargs):
+        directory = Path(__file__).resolve().parents[1] / (".admin-test-" + uuid.uuid4().hex)
+        directory.mkdir()
+        return str(directory)
+
+    def db_rows(self, sql, parameters=()):
+        with store.connect() as db:
+            return [dict(row) for row in db.execute(sql, parameters).fetchall()]
+
+    def assert_admin_error(self, status, function, *args, **kwargs):
+        with self.assertRaises(admin.AdminError) as caught:
+            function(*args, **kwargs)
+        self.assertEqual(caught.exception.status, status)
+        return caught.exception
+
+    def make_key(self, name="測試金鑰", secret="test-provider-secret-0123456789"):
+        return admin.save_key(ADMIN, {"name": name, "secret": secret})
+
+    def make_service(self, name="測試服務", kind="chat", key_id="environment:chat", **values):
+        payload = {"name": name, "kind": kind, "base_url": "https://managed.example/v1",
+                   "model": "managed-model", "key_id": key_id}
+        payload.update(values)
+        return admin.save_service(ADMIN, payload)
+
+    def seed_usage(self, **values):
+        row = {
+            "id": str(uuid.uuid4()), "owner": OWNER, "service_id": "env-chat",
+            "service_name": "測試服務", "kind": "chat", "model": "test-model",
+            "operation": "ask", "video_id": "", "job_id": "", "status": "success",
+            "input_tokens": None, "output_tokens": None, "duration_ms": 12, "error": "",
+            "created_at": store._now(), "finished_at": store._now(),
+        }
+        row.update(values)
+        with store.connect() as db:
+            db.execute(
+                "INSERT INTO ai_usage (" + ", ".join(row) + ") VALUES (" + ", ".join("?" for _ in row) + ")",
+                tuple(row.values()),
+            )
+        return row["id"]
+
+
+class AdminStoreTestCase(AdminEnvironmentMixin, StoreTestCase):
+    pass
+
+
+class AdminApiTestCase(AdminEnvironmentMixin, ApiTestCase):
+    def raw_request(self, method, path, payload=None, email=ADMIN, headers=None, raw=None):
+        request_headers = {"Content-Type": "application/json", "Origin": self.base_url,
+                           "Sec-Fetch-Site": "same-origin"}
+        if email is not None:
+            token = auth.create_session(email, "google-subject-" + email)
+            request_headers["Cookie"] = auth.COOKIE_NAME + "=" + token
+        request_headers.update(headers or {})
+        request_headers = {name: value for name, value in request_headers.items() if value is not None}
+        data = raw if raw is not None else (None if payload is None else json.dumps(payload).encode("utf-8"))
+        request = urllib.request.Request(self.base_url + path, data=data, headers=request_headers, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.status, response.headers, response.read()
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, error.headers, error.read()
+
+    def api(self, method, path, payload=None, **kwargs):
+        status, _headers, body = self.raw_request(method, path, payload, **kwargs)
+        return status, json.loads(body) if body else {}
+
+    @staticmethod
+    def user_path(email):
+        return "/api/admin/users/" + urllib.parse.quote(email, safe="")
+
+
+class AdminPermissionTests(AdminApiTestCase):
+    def test_every_read_endpoint_requires_an_authenticated_administrator(self):
+        paths = ["overview", "users", "services", "keys", "usage", "errors", "audit", "jobs",
+                 "health", "retention", "jobs/missing/logs", "export/usage", "export/errors", "export/audit"]
+        for email, expected in ((None, 401), (OWNER, 403)):
+            for suffix in paths:
+                with self.subTest(email=email, endpoint=suffix):
+                    status, body = self.api("GET", "/api/admin/" + suffix, email=email)
+                    self.assertEqual(status, expected, body)
+
+    def test_mutations_are_denied_before_any_database_change(self):
+        operations = [
+            ("POST", "/api/admin/users", {"email": OTHER}),
+            ("PUT", self.user_path(OWNER), {"enabled": False}),
+            ("DELETE", "/api/admin/keys/nonexistent", {}),
+            ("POST", "/api/admin/retention/cleanup", {}),
+        ]
+        for email, expected in ((None, 401), (OWNER, 403)):
+            for method, path, payload in operations:
+                with self.subTest(email=email, method=method):
+                    self.assertEqual(self.api(method, path, payload, email=email)[0], expected)
+        self.assertEqual(self.db_rows("SELECT * FROM admin_audit"), [])
+        self.assertEqual(self.db_rows("SELECT * FROM admin_users"), [])
+
+    def test_local_no_auth_mode_never_grants_administration(self):
+        with mock.patch.dict(os.environ, {"VIDORA_GOOGLE_CLIENT_ID": "", "VIDORA_ADMIN_EMAILS": "local," + ADMIN}):
+            status, session = self.api("GET", "/api/session")
+            self.assertEqual(status, 200)
+            self.assertFalse(session["auth_enabled"])
+            self.assertTrue(session["authenticated"])
+            self.assertFalse(session["is_admin"])
+            for method, path in (("GET", "/api/admin/overview"), ("POST", "/api/admin/retention/cleanup")):
+                with self.subTest(method=method):
+                    self.assertEqual(self.api(method, path, {})[0], 401)
+
+    def test_session_admin_flag_comes_only_from_the_current_environment(self):
+        for email, authenticated, administrator in ((None, False, False), (OWNER, True, False), (ADMIN, True, True)):
+            with self.subTest(email=email):
+                status, session = self.api("GET", "/api/session", email=email)
+                self.assertEqual(status, 200)
+                self.assertEqual(session["authenticated"], authenticated)
+                self.assertEqual(session["is_admin"], administrator)
+        with mock.patch.dict(os.environ, {"VIDORA_ADMIN_EMAILS": "  ADMIN@EXAMPLE.COM , " + OWNER.upper()}):
+            self.assertTrue(self.api("GET", "/api/session", email=OWNER)[1]["is_admin"])
+        with mock.patch.dict(os.environ, {"VIDORA_ADMIN_EMAILS": "", "VIDORA_AUTH_ALLOWED_EMAILS": ADMIN}):
+            self.assertFalse(self.api("GET", "/api/session")[1]["is_admin"])
+            self.assertEqual(self.api("GET", "/api/admin/overview")[0], 403)
+
+    def test_a_tampered_cookie_does_not_reach_the_admin_router(self):
+        token = auth.create_session(ADMIN, "google-subject")
+        damaged = token.split(".", 1)[0] + ".AAAA"
+        status, _body = self.api("GET", "/api/admin/overview", headers={"Cookie": auth.COOKIE_NAME + "=" + damaged})
+        self.assertEqual(status, 401)
+
+    def test_client_role_fields_do_not_elevate_a_database_user(self):
+        status, body = self.api("POST", "/api/admin/users", {
+            "email": OTHER, "display_name": "新增使用者", "is_admin": True, "role": "admin",
+        })
+        self.assertEqual(status, 201, body)
+        self.assertFalse(admin.is_admin(OTHER))
+        self.assertFalse(self.api("GET", "/api/session", email=OTHER)[1]["is_admin"])
+        self.assertEqual(self.api("GET", "/api/admin/users", email=OTHER)[0], 403)
+        status, listing = self.api("GET", "/api/admin/users?q=bob")
+        self.assertEqual(status, 200)
+        self.assertFalse(listing["items"][0]["is_admin"])
+
+    def test_every_mutation_checks_origin_and_fetch_site(self):
+        for method in ("POST", "PUT", "DELETE"):
+            for headers in ({"Origin": "https://foreign.example"}, {"Sec-Fetch-Site": "cross-site"},
+                            {"Sec-Fetch-Site": "same-site"}):
+                with self.subTest(method=method, headers=headers):
+                    status, body = self.api(method, "/api/admin/keys/nonexistent", {}, headers=headers)
+                    self.assertEqual(status, 403, body)
+        self.assertEqual(self.db_rows("SELECT * FROM admin_audit"), [])
+
+    def test_only_json_objects_within_the_body_limit_are_accepted(self):
+        for content_type in ("text/plain", "application/x-www-form-urlencoded", ""):
+            with self.subTest(content_type=content_type):
+                status, _body = self.api("POST", "/api/admin/users", {"email": OTHER},
+                                         headers={"Content-Type": content_type})
+                self.assertEqual(status, 415)
+        for raw in (b"{", b"[]", b"null", b'"string"', b'{"email":"' + b"x" * 65536 + b'"}'):
+            with self.subTest(raw_size=len(raw)):
+                self.assertEqual(self.api("POST", "/api/admin/users", raw=raw)[0], 400)
+        status, body = self.api("POST", "/api/admin/users", {"email": OTHER},
+                                headers={"Content-Type": "application/json; charset=utf-8"})
+        self.assertEqual(status, 201, body)
+
+    def test_admin_lists_use_bounded_pagination_and_do_not_cache_responses(self):
+        for suffix in ("users", "services", "keys", "usage", "errors", "audit", "jobs"):
+            with self.subTest(endpoint=suffix):
+                status, headers, raw = self.raw_request("GET", "/api/admin/" + suffix + "?limit=1000&offset=0")
+                self.assertEqual(status, 200, raw)
+                body = json.loads(raw)
+                self.assertEqual(set(body), {"items", "total", "limit", "offset"})
+                self.assertEqual((body["limit"], body["offset"]), (100, 0))
+                self.assertEqual(headers.get("Cache-Control"), "no-store")
+                self.assertEqual(self.api("GET", "/api/admin/" + suffix + "?limit=invalid")[0], 400)
+        self.assertEqual(self.api("GET", "/api/admin/not-an-endpoint")[0], 404)
+
+
+class AdminUserTests(AdminApiTestCase):
+    def test_database_admission_disable_and_reenable_revoke_existing_sessions(self):
+        outsider = auth.create_session(OTHER, "google-subject")
+        self.assertIsNone(auth.read_session(outsider))
+        status, body = self.api("POST", "/api/admin/users", {
+            "email": "BOB@EXAMPLE.COM", "display_name": "測試帳號", "monthly_limit": 8,
+        })
+        self.assertEqual(status, 201, body)
+        self.assertEqual(body["user"], {"email": OTHER, "display_name": "測試帳號", "enabled": True, "monthly_limit": 8})
+        issued = int(time.time()) - 10
+        with mock.patch.object(auth.time, "time", return_value=issued):
+            first = auth.create_session(OTHER, "first-browser")
+            second = auth.create_session(OTHER, "second-browser")
+        self.assertIsNotNone(auth.read_session(first))
+        cookie = {"Cookie": auth.COOKIE_NAME + "=" + first}
+        self.assertEqual(self.api("GET", "/api/videos", email=None, headers=cookie)[0], 200)
+        status, body = self.api("PUT", self.user_path(OTHER), {"enabled": False})
+        self.assertEqual(status, 200, body)
+        self.assertFalse(body["user"]["enabled"])
+        self.assertIsNone(auth.read_session(first))
+        self.assertIsNone(auth.read_session(second))
+        self.assertEqual(self.api("GET", "/api/videos", email=None, headers=cookie)[0], 401)
+        self.assertEqual(self.api("PUT", self.user_path(OTHER), {"enabled": True})[0], 200)
+        self.assertIsNone(auth.read_session(first), "reenabling must not revive old browser cookies")
+        with mock.patch.object(auth.time, "time", return_value=int(time.time()) + 2):
+            fresh = auth.create_session(OTHER, "new-browser")
+        self.assertIsNotNone(auth.read_session(fresh))
+        actions = {row["action"] for row in self.db_rows("SELECT action FROM admin_audit WHERE target = ?", (OTHER,))}
+        self.assertEqual(actions, {"user.create", "user.update"})
+
+    def test_environment_user_disable_overrides_allowlist_but_admin_cannot_be_disabled(self):
+        status, body = self.api("PUT", self.user_path(OWNER), {"enabled": False})
+        self.assertEqual(status, 200, body)
+        self.assertFalse(admin.account_allowed(OWNER, auth.allowed_emails()))
+        self.assertEqual(self.api("GET", "/api/session", email=OWNER)[1]["authenticated"], False)
+        status, _body = self.api("PUT", self.user_path(ADMIN), {"enabled": False})
+        self.assertEqual(status, 409)
+        self.assertTrue(admin.account_allowed(ADMIN))
+        self.assertEqual(self.api("GET", "/api/admin/overview")[0], 200)
+
+    def test_revoking_sessions_is_audited_and_does_not_revoke_another_user(self):
+        admin.save_user(ADMIN, {"email": OTHER})
+        with mock.patch.object(auth.time, "time", return_value=int(time.time()) - 10):
+            first = auth.create_session(OTHER, "first")
+            second = auth.create_session(OTHER, "second")
+            untouched = auth.create_session(OWNER, "other-user")
+        status, body = self.api("POST", self.user_path(OTHER) + "/revoke-sessions", {})
+        self.assertEqual((status, body), (200, {"revoked": True}))
+        self.assertIsNone(auth.read_session(first))
+        self.assertIsNone(auth.read_session(second))
+        self.assertIsNotNone(auth.read_session(untouched))
+        rows = self.db_rows("SELECT actor, target FROM admin_audit WHERE action = 'user.revoke_sessions'")
+        self.assertEqual(rows, [{"actor": ADMIN, "target": OTHER}])
+        self.assertEqual(self.api("POST", self.user_path("missing@example.com") + "/revoke-sessions", {})[0], 404)
+
+    def test_invalid_users_limits_and_booleans_are_rejected_without_partial_writes(self):
+        payloads = [
+            {"email": "not-an-email"}, {"email": "../user@example.com"}, {"email": None},
+            {"email": OTHER, "enabled": "true"}, {"email": OTHER, "enabled": 1},
+            {"email": OTHER, "monthly_limit": -1}, {"email": OTHER, "monthly_limit": True},
+            {"email": OTHER, "monthly_limit": 1.5}, {"email": OTHER, "monthly_limit": "10"},
+            {"email": OTHER, "display_name": "line\nbreak"},
+        ]
+        for payload in payloads:
+            with self.subTest(payload=payload):
+                self.assertEqual(self.api("POST", "/api/admin/users", payload)[0], 400)
+        self.assertEqual(self.db_rows("SELECT * FROM admin_users WHERE email = ?", (OTHER,)), [])
+        self.assertEqual(self.db_rows("SELECT * FROM admin_audit"), [])
+        self.assertEqual(self.api("POST", "/api/admin/users", {"email": OTHER})[0], 201)
+        self.assertEqual(self.api("POST", "/api/admin/users", {"email": OTHER})[0], 409)
+        self.assertEqual(self.api("PUT", self.user_path("unknown@example.com"), {})[0], 404)
+        self.assertIsNone(self.api("PUT", self.user_path(OTHER), {"monthly_limit": None})[1]["user"]["monthly_limit"])
+
+    def test_user_search_pagination_video_counts_and_unlimited_defaults(self):
+        admin.save_user(ADMIN, {"email": OTHER, "display_name": "literal_100%"})
+        store.create_video("一", owner=OTHER)
+        store.create_video("二", owner=OTHER)
+        store.create_video("別人的", owner=OWNER)
+        query = urllib.parse.urlencode({"q": "_100%", "limit": 1})
+        status, result = self.api("GET", "/api/admin/users?" + query)
+        self.assertEqual(status, 200)
+        self.assertEqual((result["total"], len(result["items"])), (1, 1))
+        user = result["items"][0]
+        self.assertEqual((user["email"], user["video_count"], user["month_used"]), (OTHER, 2, 0))
+        self.assertIsNone(user["monthly_limit"])
+        self.assertEqual(self.api("GET", "/api/admin/users?" + query + "&offset=1")[1]["items"], [])
+
+
+class AdminAdmissionStoreTests(AdminStoreTestCase):
+    def test_google_login_admits_a_database_user_and_records_login(self):
+        admin.save_user(ADMIN, {"email": OTHER})
+        token_response = mock.MagicMock()
+        token_response.__enter__.return_value.read.return_value = json.dumps({"access_token": "google-token"}).encode()
+        identity_response = mock.MagicMock()
+        identity_response.__enter__.return_value.read.return_value = json.dumps({
+            "email": OTHER.upper(), "email_verified": True, "sub": "verified-google-subject",
+        }).encode()
+        with mock.patch.object(auth.urllib.request, "urlopen", side_effect=[token_response, identity_response]) as request:
+            cookie = auth.exchange_code("authorization-code")
+        self.assertEqual(auth.read_session(cookie)["email"], OTHER)
+        self.assertEqual(request.call_count, 2)
+        self.assertTrue(self.db_rows("SELECT last_login_at FROM admin_users WHERE email = ?", (OTHER,))[0]["last_login_at"])
+
+    def test_database_admission_does_not_bypass_google_identity_verification(self):
+        admin.save_user(ADMIN, {"email": OTHER})
+        for identity, error in (({"email": OTHER, "email_verified": False, "sub": "subject"}, ValueError),
+                                ({"email": OTHER, "email_verified": True}, ValueError),
+                                ({"email": "unknown@example.com", "email_verified": True, "sub": "subject"}, PermissionError)):
+            with self.subTest(identity=identity):
+                responses = []
+                for body in ({"access_token": "google-token"}, identity):
+                    response = mock.MagicMock()
+                    response.__enter__.return_value.read.return_value = json.dumps(body).encode()
+                    responses.append(response)
+                with mock.patch.object(auth.urllib.request, "urlopen", side_effect=responses):
+                    with self.assertRaises(error):
+                        auth.exchange_code("authorization-code")
+        self.assertIsNone(self.db_rows("SELECT last_login_at FROM admin_users WHERE email = ?", (OTHER,))[0]["last_login_at"])
+
+    def test_removed_environment_admission_does_not_become_a_database_grant(self):
+        admin.sync_users()
+        self.assertTrue(admin.account_allowed(OWNER, {OWNER}))
+        with mock.patch.dict(os.environ, {"VIDORA_AUTH_ALLOWED_EMAILS": ""}):
+            self.assertFalse(admin.account_allowed(OWNER, auth.allowed_emails()))
+        admin.save_user(ADMIN, {"email": OTHER})
+        self.assertTrue(admin.account_allowed(OTHER, ()))
+
+
+class AdminKeyTests(AdminStoreTestCase):
+    def test_aes_gcm_ciphertext_is_authenticated_and_public_records_never_contain_the_secret(self):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        secret = "provider-key-not-to-be-exposed-0123456789"
+        key = self.make_key(secret=secret)
+        stored = self.db_rows("SELECT * FROM ai_keys WHERE id = ?", (key["id"],))[0]
+        self.assertNotIn(secret, json.dumps(stored))
+        self.assertNotIn(secret.encode(), store.DB_PATH.read_bytes())
+        packed = base64.urlsafe_b64decode(stored["ciphertext"])
+        clear = AESGCM(MASTER_BYTES).decrypt(packed[:12], packed[12:], key["id"].encode()).decode()
+        self.assertEqual(clear, secret)
+        self.assertEqual(key["fingerprint"], hashlib.sha256(secret.encode()).hexdigest()[:16])
+        self.assertNotIn("ciphertext", key)
+        for result in (key, admin.list_keys({}), admin.list_records("audit", {})):
+            self.assertNotIn(secret, json.dumps(result))
+        self.assertEqual(admin._key_value(key["id"]), secret)
+
+    def test_rotation_changes_fingerprint_and_ciphertext_while_metadata_updates_preserve_secret(self):
+        key = self.make_key(secret="old-provider-key-0123456789")
+        original = self.db_rows("SELECT ciphertext FROM ai_keys WHERE id = ?", (key["id"],))[0]["ciphertext"]
+        renamed = admin.save_key(ADMIN, {"name": "重新命名", "secret": ""}, key["id"])
+        self.assertEqual(renamed["fingerprint"], key["fingerprint"])
+        self.assertEqual(self.db_rows("SELECT ciphertext FROM ai_keys WHERE id = ?", (key["id"],))[0]["ciphertext"], original)
+        rotated = admin.save_key(ADMIN, {"secret": "new-provider-key-0123456789"}, key["id"])
+        self.assertNotEqual(rotated["fingerprint"], key["fingerprint"])
+        self.assertNotEqual(self.db_rows("SELECT ciphertext FROM ai_keys WHERE id = ?", (key["id"],))[0]["ciphertext"], original)
+        self.assertEqual(admin._key_value(key["id"]), "new-provider-key-0123456789")
+        details = [json.loads(row["detail"]) for row in self.db_rows("SELECT detail FROM admin_audit WHERE action = 'key.update'")]
+        self.assertEqual([detail["rotated"] for detail in details], [False, True])
+
+    def test_disabled_keys_are_not_used_and_reenabling_restores_the_binding(self):
+        key = self.make_key()
+        self.make_service(key_id=key["id"])
+        self.assertTrue(ai.has_api_key())
+        admin.save_key(ADMIN, {"enabled": False}, key["id"])
+        self.assertEqual(ai.chat_provider()["api_key"], "")
+        self.assertFalse(ai.has_api_key())
+        self.assertFalse(next(item for item in admin.list_services({})["items"] if item["source"] == "database")["effective"])
+        admin.save_key(ADMIN, {"enabled": True}, key["id"])
+        self.assertTrue(ai.has_api_key())
+
+    def test_missing_malformed_and_wrong_master_keys_fail_closed_without_losing_ciphertext(self):
+        key = self.make_key()
+        self.make_service(key_id=key["id"])
+        original = self.db_rows("SELECT ciphertext FROM ai_keys WHERE id = ?", (key["id"],))[0]["ciphertext"]
+        invalid = ("", "not-base64!", base64.urlsafe_b64encode(b"too-short").decode(),
+                   base64.urlsafe_b64encode(b"x" * 32).decode())
+        for master in invalid:
+            with self.subTest(master=master), mock.patch.dict(os.environ, {"VIDORA_KEY_ENCRYPTION_KEY": master}):
+                self.assert_admin_error(503, admin.managed_provider, "chat")
+                self.assertFalse(ai.has_api_key())
+                self.assertEqual(admin.list_keys({})["total"], 3)
+                service = next(item for item in admin.list_services({})["items"] if item["source"] == "database")
+                self.assertFalse(service["key_available"])
+                self.assertFalse(service["effective"])
+                if master != invalid[-1]:
+                    self.assert_admin_error(503, self.make_key, name="不能建立")
+        self.assertEqual(self.db_rows("SELECT ciphertext FROM ai_keys WHERE id = ?", (key["id"],))[0]["ciphertext"], original)
+        self.assertTrue(ai.has_api_key())
+
+    def test_unpadded_urlsafe_master_key_can_read_and_write_padded_key_ciphertexts(self):
+        key = self.make_key(secret="padded-master-secret-0123456789")
+        with mock.patch.dict(os.environ, {"VIDORA_KEY_ENCRYPTION_KEY": MASTER_KEY.rstrip("=")}):
+            self.assertEqual(admin._key_value(key["id"]), "padded-master-secret-0123456789")
+            second = self.make_key(name="unpadded", secret="unpadded-master-secret-0123456789")
+        self.assertEqual(admin._key_value(second["id"]), "unpadded-master-secret-0123456789")
+
+    def test_tampering_with_ciphertext_or_its_key_identity_is_rejected(self):
+        key = self.make_key()
+        original = self.db_rows("SELECT ciphertext FROM ai_keys WHERE id = ?", (key["id"],))[0]["ciphertext"]
+        packed = bytearray(base64.urlsafe_b64decode(original))
+        packed[-1] ^= 1
+        self.assert_admin_error(503, admin._decrypt, base64.urlsafe_b64encode(packed).decode(), key["id"])
+        self.assert_admin_error(503, admin._decrypt, original, str(uuid.uuid4()))
+
+    def test_referenced_keys_cannot_be_deleted_and_environment_keys_are_readonly(self):
+        key = self.make_key()
+        service = self.make_service(key_id=key["id"])
+        self.assert_admin_error(409, admin.delete_key, ADMIN, key["id"])
+        for key_id in ("environment:chat", "environment:transcription"):
+            self.assert_admin_error(409, admin.delete_key, ADMIN, key_id)
+            self.assert_admin_error(409, admin.save_key, ADMIN, {"secret": "replacement"}, key_id)
+        environment = [item for item in admin.list_keys({})["items"] if item["source"] == "environment"]
+        self.assertTrue(all(item["read_only"] for item in environment))
+        admin.delete_service(ADMIN, service["id"])
+        self.assertEqual(admin.delete_key(ADMIN, key["id"]), {"deleted": True})
+        self.assert_admin_error(404, admin.delete_key, ADMIN, key["id"])
+
+    def test_invalid_key_inputs_do_not_leave_rows_or_audit_entries(self):
+        for payload in ({"name": "missing secret"}, {"name": "", "secret": "key"},
+                        {"name": "key", "secret": None}, {"name": "key", "secret": "line\nbreak"},
+                        {"name": "key", "secret": "x" * 4097}, {"name": "key", "secret": "value", "enabled": 1}):
+            with self.subTest(payload=payload):
+                self.assert_admin_error(400, admin.save_key, ADMIN, payload)
+        self.assertEqual(self.db_rows("SELECT * FROM ai_keys"), [])
+        self.assertEqual(self.db_rows("SELECT * FROM admin_audit"), [])
+
+
+class AdminServiceTests(AdminStoreTestCase):
+    def test_default_switching_is_atomic_per_kind_and_does_not_change_transcription(self):
+        first = self.make_service(name="first")
+        second = self.make_service(name="second", model="second-model")
+        speech = self.make_service(name="speech", kind="transcription", key_id="environment:transcription")
+        self.assertEqual(ai.chat_provider()["service_id"], first["id"])
+        admin.save_service(ADMIN, {"is_default": True}, second["id"])
+        self.assertEqual(ai.chat_provider()["service_id"], second["id"])
+        self.assertEqual(ai.chat_provider()["model"], "second-model")
+        self.assertEqual(ai.transcription_provider()["service_id"], speech["id"])
+        defaults = self.db_rows("SELECT kind, COUNT(*) AS n FROM ai_services WHERE is_default = 1 GROUP BY kind ORDER BY kind")
+        self.assertEqual(defaults, [{"kind": "chat", "n": 1}, {"kind": "transcription", "n": 1}])
+
+    def test_disabled_default_never_falls_back_to_another_service_or_environment(self):
+        first = self.make_service(name="disabled default")
+        self.make_service(name="available alternative")
+        admin.save_service(ADMIN, {"enabled": False}, first["id"])
+        provider = ai.chat_provider()
+        self.assertEqual(provider["service_id"], first["id"])
+        self.assertEqual(provider["api_key"], "")
+        self.assertFalse(ai.has_api_key())
+        self.assertTrue(ai.has_transcription_key())
+        effective = [item for item in admin.list_services({})["items"] if item["kind"] == "chat" and item["effective"]]
+        self.assertEqual(effective, [])
+
+    def test_a_kind_with_custom_rows_but_no_default_fails_closed(self):
+        service = self.make_service(is_default=False)
+        self.assertEqual(ai.chat_provider()["service_id"], service["id"])
+        self.assertFalse(ai.has_api_key())
+        self.assertTrue(ai.has_transcription_key())
+        admin.delete_service(ADMIN, service["id"])
+        self.assertEqual(ai.chat_provider(), ai.environment_chat_provider())
+        self.assertTrue(ai.has_api_key())
+
+    def test_environment_fallback_is_independent_by_kind_and_legacy_settings_still_work(self):
+        self.assertEqual(ai.chat_provider(), ai.environment_chat_provider())
+        self.assertEqual(ai.transcription_provider(), ai.environment_transcription_provider())
+        key = self.make_key(secret="managed-chat-key-0123456789")
+        self.make_service(key_id=key["id"])
+        self.assertEqual(ai.transcription_provider()["api_key"], PROVIDER_ENV["VIDORA_TRANSCRIPTION_API_KEY"])
+        self.assertNotEqual(ai.chat_provider()["api_key"], ai.transcription_provider()["api_key"])
+        with store.connect() as db:
+            db.execute("DELETE FROM ai_services")
+        overrides = {name: "" for name in PROVIDER_ENV if name.startswith("VIDORA_")}
+        with mock.patch.dict(os.environ, overrides):
+            self.assertEqual(ai.chat_provider(), {"api_key": "legacy-test-key", "base_url": "https://legacy.example/v1", "model": ai.DEFAULT_CHAT_MODEL})
+            self.assertEqual(ai.transcription_provider(), {"api_key": "legacy-test-key", "base_url": "https://legacy.example/v1", "model": ai.DEFAULT_TRANSCRIPTION_MODEL})
+
+    def test_legacy_gemini_endpoint_keeps_compatible_chat_and_native_speech_models(self):
+        overrides = {name: "" for name in PROVIDER_ENV if name.startswith("VIDORA_")}
+        overrides["OPENAI_BASE_URL"] = "https://generativelanguage.googleapis.com/v1beta"
+        with mock.patch.dict(os.environ, overrides):
+            self.assertEqual(ai.chat_provider()["base_url"], "https://generativelanguage.googleapis.com/v1beta/openai")
+            self.assertEqual(ai.chat_provider()["model"], ai.GEMINI_CHAT_MODEL)
+            self.assertEqual(ai.transcription_provider()["model"], ai.GEMINI_TRANSCRIPTION_MODEL)
+
+    def test_service_validation_rejects_unsafe_or_invalid_configuration(self):
+        changes = [
+            {"base_url": "http://plain.example/v1"}, {"base_url": "https://user:password@example.com/v1"},
+            {"base_url": "https://example.com/v1?key=value"}, {"base_url": "https://example.com/v1#fragment"},
+            {"base_url": "https:///v1"}, {"base_url": "https://example.com:0/v1"},
+            {"base_url": "https://example.com:not-a-port/v1"}, {"kind": "embedding"},
+            {"key_id": "missing-key"}, {"model": ""}, {"enabled": "false"}, {"is_default": 1},
+        ]
+        for change in changes:
+            with self.subTest(change=change):
+                self.assert_admin_error(400, self.make_service, **change)
+        self.assertEqual(self.db_rows("SELECT * FROM ai_services"), [])
+        self.assertEqual(self.db_rows("SELECT * FROM admin_audit"), [])
+        service = self.make_service()
+        self.assert_admin_error(400, admin.save_service, ADMIN, {"kind": "transcription"}, service["id"])
+        self.assert_admin_error(404, admin.save_service, ADMIN, {}, "unknown")
+        self.assert_admin_error(404, admin.delete_service, ADMIN, "unknown")
+
+    def test_environment_services_are_visible_but_not_editable_or_deletable(self):
+        items = admin.list_services({})["items"]
+        self.assertEqual({item["id"] for item in items}, {"env-chat", "env-transcription"})
+        self.assertTrue(all(item["read_only"] and item["effective"] for item in items))
+        for service_id in ("env-chat", "env-transcription"):
+            self.assert_admin_error(409, admin.save_service, ADMIN, {"name": "replacement"}, service_id)
+            self.assert_admin_error(409, admin.delete_service, ADMIN, service_id)
+
+    def test_connectivity_test_uses_get_models_with_no_inference_or_quota_reservation(self):
+        service = self.make_service()
+        response = mock.MagicMock()
+        response.__enter__.return_value.status = 200
+        response.__enter__.return_value.read.return_value = b'{"data": [{"id": "test-model"}]}'
+        opener = mock.Mock()
+        opener.open.return_value = response
+        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener) as build:
+            result = admin.test_service(ADMIN, service["id"])
+        self.assertTrue(result["ok"])
+        self.assertGreaterEqual(result["latency_ms"], 0)
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.get_method(), "GET")
+        self.assertEqual(request.full_url, "https://managed.example/v1/models")
+        self.assertIsNone(request.data)
+        self.assertEqual(request.get_header("Authorization"), "Bearer " + PROVIDER_ENV["VIDORA_CHAT_API_KEY"])
+        self.assertEqual(opener.open.call_args.kwargs, {"timeout": 15})
+        redirect_handler = build.call_args.args[0]
+        if isinstance(redirect_handler, type):
+            redirect_handler = redirect_handler()
+        self.assertIsInstance(redirect_handler, admin._NoRedirect)
+        self.assertIsNone(redirect_handler.redirect_request(request, None, 302, "Found", {}, "https://foreign.example"))
+        self.assertEqual(self.db_rows("SELECT * FROM ai_usage"), [])
+        self.assertEqual(self.db_rows("SELECT * FROM ai_monthly_usage"), [])
+        self.assertEqual(self.db_rows("SELECT action FROM admin_audit WHERE action = 'service.test'"), [{"action": "service.test"}])
+
+    def test_models_test_reports_sanitized_network_failures_and_audits_them(self):
+        service = self.make_service()
+        opener = mock.Mock()
+        opener.open.side_effect = urllib.error.URLError("private response with credentials")
+        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener):
+            error = self.assert_admin_error(502, admin.test_service, ADMIN, service["id"])
+        self.assertNotIn("private response", str(error))
+        self.assertEqual(self.db_rows("SELECT action FROM admin_audit WHERE action = 'service.test_failed'"), [{"action": "service.test_failed"}])
+        self.assertEqual(self.db_rows("SELECT * FROM ai_monthly_usage"), [])
+
+    def test_models_test_rejects_oversized_responses_missing_keys_and_unknown_services(self):
+        service = self.make_service()
+        response = mock.MagicMock()
+        response.__enter__.return_value.status = 200
+        response.__enter__.return_value.read.return_value = b"x" * 1_048_577
+        opener = mock.Mock()
+        opener.open.return_value = response
+        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener):
+            self.assert_admin_error(502, admin.test_service, ADMIN, service["id"])
+        response.__enter__.return_value.read.assert_called_once_with(1_048_577)
+        key = self.make_key()
+        admin.save_key(ADMIN, {"enabled": False}, key["id"])
+        disabled = self.make_service(name="missing key", key_id=key["id"])
+        self.assert_admin_error(409, admin.test_service, ADMIN, disabled["id"])
+        self.assert_admin_error(404, admin.test_service, ADMIN, "unknown")
+        self.assert_admin_error(404, admin.test_service, ADMIN, "env-unknown")
+
+
+class AdminResourceRouteTests(AdminApiTestCase):
+    def test_key_and_service_crud_keep_secrets_out_of_http_responses_and_audits(self):
+        secret = "http-key-secret-that-must-not-appear-0123456789"
+        status, key_result = self.api("POST", "/api/admin/keys", {"name": "HTTP 金鑰", "secret": secret})
+        self.assertEqual(status, 201, key_result)
+        key = key_result["key"]
+        self.assertNotIn("ciphertext", key)
+        self.assertNotIn(secret, json.dumps(key_result))
+        status, service_result = self.api("POST", "/api/admin/services", {
+            "name": "HTTP 服務", "kind": "chat", "model": "http-model", "base_url": "https://managed.example/v1",
+            "key_id": key["id"], "enabled": True, "is_default": True,
+        })
+        self.assertEqual(status, 201, service_result)
+        service_id = service_result["service"]["id"]
+        self.assertEqual(self.api("DELETE", "/api/admin/keys/" + key["id"], {})[0], 409)
+        status, rotated = self.api("PUT", "/api/admin/keys/" + key["id"], {"secret": "replacement-http-key-0123456789"})
+        self.assertEqual(status, 200)
+        self.assertNotEqual(rotated["key"]["fingerprint"], key["fingerprint"])
+        self.assertEqual(self.api("PUT", "/api/admin/services/" + service_id, {"enabled": False})[0], 200)
+        for suffix in ("keys", "services", "audit"):
+            result = self.api("GET", "/api/admin/" + suffix)[1]
+            self.assertNotIn(secret, json.dumps(result))
+            self.assertNotIn("replacement-http-key-0123456789", json.dumps(result))
+        self.assertEqual(self.api("DELETE", "/api/admin/services/" + service_id, {})[0], 200)
+        self.assertEqual(self.api("DELETE", "/api/admin/keys/" + key["id"], {})[0], 200)
+        for method in ("PUT", "DELETE"):
+            identifier = urllib.parse.quote("environment:chat", safe="")
+            self.assertEqual(self.api(method, "/api/admin/keys/" + identifier, {})[0], 409)
+            self.assertEqual(self.api(method, "/api/admin/services/env-chat", {})[0], 409)
+
+    def test_error_filtering_resolution_reopening_and_audit(self):
+        wanted = admin.record_error("ai", "provider failed sk-test-1234567890 https://example.com/x?token=hidden-value",
+                                    owner=OWNER, operation="ask", service_id="service-one")
+        admin.record_error("job", "other failure", owner=OTHER, operation="translate")
+        status, result = self.api("GET", "/api/admin/errors?source=ai&resolved=false&owner=" + OWNER)
+        self.assertEqual(status, 200)
+        self.assertEqual([item["id"] for item in result["items"]], [wanted])
+        encoded = json.dumps(result)
+        self.assertNotIn("sk-test-1234567890", encoded)
+        self.assertNotIn("hidden-value", encoded)
+        status, body = self.api("PUT", "/api/admin/errors/" + wanted, {"resolved": True})
+        self.assertEqual((status, body), (200, {"resolved": True}))
+        self.assertEqual(self.api("GET", "/api/admin/errors?resolved=0&source=ai")[1]["total"], 0)
+        self.assertEqual(self.api("GET", "/api/admin/errors?resolved=true")[1]["total"], 1)
+        self.assertEqual(self.api("PUT", "/api/admin/errors/" + wanted, {"resolved": False})[0], 200)
+        actions = [row["action"] for row in self.db_rows("SELECT action FROM admin_audit WHERE target = ? ORDER BY rowid", (wanted,))]
+        self.assertEqual(actions, ["error.resolve", "error.reopen"])
+        self.assertEqual(self.api("PUT", "/api/admin/errors/missing", {"resolved": True})[0], 404)
+        self.assertEqual(self.api("PUT", "/api/admin/errors/" + wanted, {"resolved": "true"})[0], 400)
+        self.assertEqual(self.api("GET", "/api/admin/errors?resolved=invalid")[0], 400)
+
+    def test_export_http_headers_bom_filters_and_audit(self):
+        self.seed_usage(owner=OWNER, operation="=HYPERLINK(\"https://example.com\")")
+        self.seed_usage(owner=OTHER)
+        status, headers, body = self.raw_request("GET", "/api/admin/export/usage?owner=" + OWNER)
+        self.assertEqual(status, 200)
+        self.assertTrue(body.startswith(b"\xef\xbb\xbf"))
+        self.assertEqual(headers.get("Content-Type"), "text/csv; charset=utf-8")
+        self.assertIn('filename="vidora-usage.csv"', headers.get("Content-Disposition"))
+        self.assertEqual(headers.get("Cache-Control"), "no-store")
+        self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(headers.get("X-Total-Count"), "1")
+        self.assertEqual(headers.get("X-Export-Limit"), "10000")
+        rows = list(csv.DictReader(io.StringIO(body.decode("utf-8-sig"))))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["owner"], OWNER)
+        self.assertTrue(rows[0]["operation"].startswith("'="))
+        self.assertEqual(self.db_rows("SELECT actor, target FROM admin_audit WHERE action = 'logs.export'"), [{"actor": ADMIN, "target": "usage"}])
+
+    def test_retention_api_preserves_bounds_and_runs_cleanup(self):
+        status, policy = self.api("GET", "/api/admin/retention")
+        self.assertEqual(status, 200)
+        self.assertEqual(policy["minimum_audit_days"], 30)
+        status, policy = self.api("PUT", "/api/admin/retention", {"usage_days": 7, "error_days": 7, "audit_days": 30})
+        self.assertEqual(status, 200)
+        self.assertEqual((policy["usage_days"], policy["error_days"], policy["audit_days"]), (7, 7, 30))
+        self.assertEqual(self.api("PUT", "/api/admin/retention", {"audit_days": 29})[0], 400)
+        self.assertEqual(self.api("POST", "/api/admin/retention/cleanup", {})[0], 200)
+        self.assertTrue(self.api("GET", "/api/admin/retention")[1]["last_cleanup_at"])
+
+    def test_health_uses_local_checks_and_resolvers_without_network_calls(self):
+        disk = SimpleNamespace(total=10 * 1024 ** 3, used=2 * 1024 ** 3, free=8 * 1024 ** 3)
+        with mock.patch.object(admin.shutil, "disk_usage", return_value=disk), \
+                mock.patch.object(admin.shutil, "which", return_value="available-command"), \
+                mock.patch.object(ai, "chat_provider", return_value={"api_key": "configured"}), \
+                mock.patch.object(ai, "transcription_provider", return_value={"api_key": "configured"}):
+            status, health = self.api("GET", "/api/admin/health")
+        self.assertEqual(status, 200, health)
+        self.assertEqual(health["status"], "ok")
+        self.assertTrue(all(item["status"] == "ok" for item in health["checks"]))
+        self.assertEqual(health["storage"]["free_bytes"], disk.free)
+        self.assertGreater(health["storage"]["database_bytes"], 0)
+        self.assertNotIn(MASTER_KEY, json.dumps(health))
+        ai._open.assert_not_called()
+
+    def test_health_reports_missing_tools_unavailable_providers_and_bad_master_key(self):
+        disk = SimpleNamespace(total=1024 ** 3, used=1024 ** 3 - 1, free=1)
+        with mock.patch.object(admin.shutil, "disk_usage", return_value=disk), \
+                mock.patch.object(admin.shutil, "which", return_value=None), \
+                mock.patch.object(ai, "chat_provider", side_effect=admin.AdminError(503, "cannot decrypt")), \
+                mock.patch.object(ai, "transcription_provider", return_value={"api_key": ""}), \
+                mock.patch.dict(os.environ, {"VIDORA_KEY_ENCRYPTION_KEY": ""}):
+            status, health = self.api("GET", "/api/admin/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(health["status"], "warning")
+        checks = {item["name"]: item["status"] for item in health["checks"]}
+        for name in ("儲存空間", "FFmpeg", "FFprobe", "AI 金鑰加密", "對話服務", "轉錄服務"):
+            self.assertEqual(checks[name], "warning", name)
+        self.assertEqual(checks["SQLite"], "ok")
+        ai._open.assert_not_called()
+
+
+class AdminRecordsStoreTests(AdminStoreTestCase):
+    def test_usage_filters_are_composable_utc_inclusive_dates_and_literal_search(self):
+        expected = self.seed_usage(created_at="2026-02-02T23:59:59+00:00", operation="literal_100%", status="error")
+        self.seed_usage(created_at="2026-02-03T00:00:00+00:00", operation="literal_100%", status="error")
+        self.seed_usage(owner=OTHER, created_at="2026-02-02T12:00:00+00:00", operation="literal_100%", status="error")
+        self.seed_usage(created_at="2026-02-02T12:00:00+00:00", operation="literalX100X", status="error")
+        self.seed_usage(created_at="2026-02-02T12:00:00+00:00", operation="literal_100%", status="success")
+        query = {"owner": OWNER, "kind": "chat", "status": "error", "from": "2026-02-02", "to": "2026-02-02", "q": "_100%"}
+        result = admin.list_records("usage", query)
+        self.assertEqual([item["id"] for item in result["items"]], [expected])
+        self.assertEqual(result["total"], 1)
+        exported, total = admin.export_csv(ADMIN, "usage", query)
+        self.assertEqual(total, 1)
+        self.assertEqual([row["id"] for row in csv.DictReader(io.StringIO(exported.decode("utf-8-sig")))], [expected])
+
+    def test_invalid_dates_and_pagination_fail_explicitly(self):
+        for kind in ("usage", "errors", "audit", "jobs"):
+            for query in ({"from": "2026-02-30"}, {"to": "2026-1-01"}, {"from": "2026-03-02", "to": "2026-03-01"},
+                          {"to": "9999-12-31"}, {"offset": "invalid"}):
+                with self.subTest(kind=kind, query=query):
+                    self.assert_admin_error(400, admin.list_records, kind, query)
+        result = admin.list_records("usage", {"limit": "0", "offset": "-1"})
+        self.assertEqual((result["limit"], result["offset"]), (1, 0))
+
+    def test_export_neutralizes_spreadsheet_formulas_in_all_export_types(self):
+        values = ("=2+2", "+SUM(1,1)", "-1+2", "@SUM(1,1)", "  =2+2", "\tvalue", "\rvalue", "\nvalue")
+        for value in values:
+            self.seed_usage(operation=value)
+            admin.record_error("ai", value, owner=OWNER)
+            admin.audit(ADMIN, "test.record", value, "一般文字")
+        for kind, field in (("usage", "operation"), ("errors", "message"), ("audit", "target")):
+            with self.subTest(kind=kind):
+                raw, total = admin.export_csv(ADMIN, kind, {"q": "test.record"} if kind == "audit" else {})
+                self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))
+                rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))))
+                self.assertEqual(total, len(values))
+                self.assertCountEqual([row[field] for row in rows], ["'" + value for value in values])
+        self.assert_admin_error(404, admin.export_csv, ADMIN, "users", {})
+
+    def test_export_caps_rows_at_ten_thousand_but_reports_filtered_total(self):
+        timestamp = "2026-01-01T00:00:00+00:00"
+        with store.connect() as db:
+            db.executemany(
+                "INSERT INTO ai_usage(id, owner, kind, model, status, created_at) VALUES (?, ?, 'chat', 'test-model', 'success', ?)",
+                [(f"usage-{index:05d}", OWNER, timestamp) for index in range(10003)],
+            )
+        self.seed_usage(owner=OTHER, created_at=timestamp)
+        raw, total = admin.export_csv(ADMIN, "usage", {"owner": OWNER, "limit": "1", "offset": "99999"})
+        rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))))
+        self.assertEqual(total, 10003)
+        self.assertEqual(len(rows), 10000)
+        self.assertEqual(len({row["id"] for row in rows}), 10000)
+        self.assertTrue(all(row["owner"] == OWNER for row in rows))
+        self.assertIn("rows=10000", self.db_rows("SELECT detail FROM admin_audit WHERE action = 'logs.export'")[0]["detail"])
+
+    def test_retention_validation_is_atomic_and_enforces_inclusive_bounds(self):
+        original = admin.retention()
+        for name, minimum in (("usage_days", 7), ("error_days", 7), ("audit_days", 30)):
+            for value in (minimum - 1, 3651, True, "30", 30.5, None):
+                with self.subTest(name=name, value=value):
+                    self.assert_admin_error(400, admin.save_retention, ADMIN, {name: value})
+                    self.assertEqual(admin.retention(), original)
+        low = admin.save_retention(ADMIN, {"usage_days": 7, "error_days": 7, "audit_days": 30})
+        self.assertEqual((low["usage_days"], low["error_days"], low["audit_days"]), (7, 7, 30))
+        high = admin.save_retention(ADMIN, {"usage_days": 3650, "error_days": 3650, "audit_days": 3650})
+        self.assertEqual((high["usage_days"], high["error_days"], high["audit_days"]), (3650, 3650, 3650))
+        self.assertEqual(len(self.db_rows("SELECT * FROM admin_audit WHERE action = 'retention.update'")), 2)
+
+    def test_cleanup_expires_old_incomplete_logs_but_preserves_recent_calls_and_durable_counters(self):
+        admin.save_retention(ADMIN, {"usage_days": 7, "error_days": 7, "audit_days": 30})
+        old = (datetime.now(timezone.utc) - timedelta(days=400)).isoformat()
+        finished = self.seed_usage(created_at=old)
+        old_running = self.seed_usage(created_at=old, status="running", finished_at=None)
+        running = self.seed_usage(status="running", finished_at=None)
+        current = self.seed_usage()
+        old_error = admin.record_error("ai", "old failure", owner=OWNER)
+        current_error = admin.record_error("ai", "current failure", owner=OWNER)
+        admin.audit(ADMIN, "old.audit", "record")
+        with store.connect() as db:
+            db.execute("UPDATE service_errors SET created_at = ? WHERE id = ?", (old, old_error))
+            db.execute("UPDATE admin_audit SET created_at = ? WHERE action = 'old.audit'", (old,))
+            db.execute("INSERT INTO ai_monthly_usage(owner, month, requests) VALUES (?, '2020-01', 17)", (OWNER,))
+        result = admin.cleanup(ADMIN)
+        self.assertEqual(result["deleted"], {"usage": 2, "errors": 1, "audit": 1})
+        self.assertEqual({row["id"] for row in self.db_rows("SELECT id FROM ai_usage")}, {running, current})
+        for expired in (finished, old_running):
+            self.assertNotIn(expired, {row["id"] for row in self.db_rows("SELECT id FROM ai_usage")})
+        recent = self.db_rows("SELECT status, finished_at FROM ai_usage WHERE id = ?", (running,))[0]
+        self.assertEqual(recent, {"status": "running", "finished_at": None})
+        self.assertEqual(self.db_rows("SELECT id FROM service_errors"), [{"id": current_error}])
+        self.assertEqual(self.db_rows("SELECT requests FROM ai_monthly_usage"), [{"requests": 17}])
+        self.assertTrue(admin.retention()["last_cleanup_at"])
+        self.assertTrue(admin.cleanup(force=False)["skipped"])
+        self.assertEqual(len(self.db_rows("SELECT * FROM admin_audit WHERE action = 'retention.cleanup'")), 1)
+
+    def test_overview_aggregates_cross_user_usage_failures_tokens_and_active_jobs(self):
+        self.seed_usage(owner=OWNER, input_tokens=10, output_tokens=5)
+        self.seed_usage(owner=OTHER, status="error", input_tokens=3, output_tokens=1)
+        self.seed_usage(status="blocked")
+        self.seed_usage(created_at=(datetime.now(timezone.utc) - timedelta(days=31)).isoformat(), input_tokens=999)
+        admin.record_error("ai", "failure", owner=OWNER)
+        for owner in (OWNER, OTHER):
+            video = store.create_video("工作影片", owner=owner)
+            store.create_processing_job(video["id"], owner=owner, kind="translate")
+        result = admin.overview()
+        self.assertEqual(result["period_days"], 30)
+        self.assertEqual(len(result["trend"]), 30)
+        self.assertEqual(len({item["day"] for item in result["trend"]}), 30)
+        stats = result["stats"]
+        self.assertEqual((stats["requests"], stats["errors"], stats["active_jobs"]), (3, 1, 2))
+        self.assertEqual((stats["input_tokens"], stats["output_tokens"]), (13, 6))
+        self.assertEqual(stats["success_rate"], 50.0)
+        self.assertEqual(sum(item["requests"] for item in result["trend"]), 3)
+        self.assertEqual(sum(item["errors"] for item in result["trend"]), 1)
+        self.assertEqual(admin.overview()["stats"]["users"], 2)
+
+    def test_overview_has_no_success_rate_when_no_inference_has_finished(self):
+        self.assertIsNone(admin.overview()["stats"]["success_rate"])
+        self.seed_usage(status="blocked")
+        self.assertIsNone(admin.overview()["stats"]["success_rate"])
+
+
+class AdminJobRouteTests(AdminApiTestCase):
+    def make_private_job(self, owner=OTHER):
+        video = store.create_video("跨帳號影片", owner=owner)
+        return store.create_processing_job(
+            video["id"], owner=owner, kind="translate", params={"private": "private-params-content"},
+            glossary=[{"source": "private-glossary-content", "target": "翻譯"}],
+            checkpoint={"private": "private-checkpoint-content"},
+        )
+
+    def assert_public_job(self, job):
+        for field in ("params", "params_json", "glossary", "glossary_json", "checkpoint", "checkpoint_json", "corrections"):
+            self.assertNotIn(field, job)
+        serialized = json.dumps(job)
+        for value in ("private-params-content", "private-glossary-content", "private-checkpoint-content"):
+            self.assertNotIn(value, serialized)
+
+    def test_admin_can_list_other_users_jobs_but_only_with_public_metadata(self):
+        wanted = self.make_private_job()
+        self.make_private_job(owner=OWNER)
+        status, listing = self.api("GET", "/api/admin/jobs?owner=" + OTHER + "&status=queued")
+        self.assertEqual(status, 200)
+        self.assertEqual(listing["total"], 1)
+        self.assertEqual(listing["items"][0]["id"], wanted["id"])
+        self.assertEqual(listing["items"][0]["video_title"], "跨帳號影片")
+        self.assert_public_job(listing["items"][0])
+        self.assertEqual(self.api("GET", "/api/jobs/" + wanted["id"], email=OWNER)[0], 404)
+        self.assertEqual(self.api("GET", "/api/admin/jobs", email=OWNER)[0], 403)
+
+    def test_admin_cancel_and_retry_preserve_owner_without_disclosing_private_inputs(self):
+        job = self.make_private_job()
+        status, result = self.api("POST", "/api/admin/jobs/" + job["id"] + "/cancel", {})
+        self.assertEqual(status, 200, result)
+        self.assertEqual((result["job"]["owner"], result["job"]["status"]), (OTHER, "cancelled"))
+        self.assert_public_job(result["job"])
+        self.assertEqual(self.api("POST", "/api/admin/jobs/" + job["id"] + "/cancel", {})[0], 409)
+        with mock.patch.object(server, "_start_processing_job") as start:
+            status, result = self.api("POST", "/api/admin/jobs/" + job["id"] + "/retry", {})
+        self.assertEqual(status, 202, result)
+        retried = result["job"]
+        self.assertNotEqual(retried["id"], job["id"])
+        self.assertEqual((retried["owner"], retried["status"]), (OTHER, "queued"))
+        self.assert_public_job(retried)
+        saved = store.get_processing_job(retried["id"], owner=OTHER)
+        self.assertEqual(saved["params"], job["params"])
+        self.assertEqual(saved["glossary"], job["glossary"])
+        self.assertEqual(saved["checkpoint"], job["checkpoint"])
+        self.assertEqual(start.call_args.args[0]["id"], retried["id"])
+        actions = {row["action"] for row in self.db_rows("SELECT action FROM admin_audit WHERE target = ?", (job["id"],))}
+        self.assertEqual(actions, {"job.cancel", "job.retry"})
+
+    def test_running_cancel_sets_cooperative_flag_and_final_job_retry_rules_are_enforced(self):
+        job = self.make_private_job()
+        worker = "test-admin-worker"
+        store.claim_processing_job(job["id"], worker, 60)
+        status, body = self.api("POST", "/api/admin/jobs/" + job["id"] + "/cancel", {})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["job"]["status"], "running")
+        self.assertTrue(store.job_cancel_requested(job["id"]))
+        self.assertEqual(self.api("POST", "/api/admin/jobs/" + job["id"] + "/retry", {})[0], 409)
+        store.finish_processing_job(job["id"], worker, "completed")
+        self.assertEqual(self.api("POST", "/api/admin/jobs/" + job["id"] + "/retry", {})[0], 409)
+        for action in ("retry", "cancel"):
+            self.assertEqual(self.api("POST", "/api/admin/jobs/unknown/" + action, {})[0], 404)
+            self.assertEqual(self.api("POST", "/api/admin/jobs/" + job["id"] + "/" + action, {}, email=OWNER)[0], 403)
+
+    def test_admin_job_logs_are_ordered_paginated_redacted_and_cross_user_access_is_checked(self):
+        job = self.make_private_job()
+        first = store.add_job_event(job["id"], "first stage", stage="translate")
+        second = store.add_job_event(job["id"], "failed https://example.com/v?token=private-token", level="error", stage="translate")
+        status, logs = self.api("GET", "/api/admin/jobs/" + job["id"] + "/logs?after=" + str(first["id"]) + "&limit=1")
+        self.assertEqual(status, 200, logs)
+        self.assertEqual(logs["total"], 1)
+        self.assertEqual([item["id"] for item in logs["items"]], [second["id"]])
+        self.assertNotIn("private-token", json.dumps(logs))
+        self.assertEqual(logs["items"][0]["stage"], "translate")
+        self.assertEqual(logs["items"][0]["level"], "error")
+        self.assertEqual(self.api("GET", "/api/admin/jobs/" + job["id"] + "/logs?after=invalid")[0], 400)
+        self.assertEqual(self.api("GET", "/api/admin/jobs/unknown/logs")[0], 404)
+        self.assertEqual(self.api("GET", "/api/admin/jobs/" + job["id"] + "/logs", email=OWNER)[0], 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

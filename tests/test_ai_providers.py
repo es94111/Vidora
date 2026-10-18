@@ -15,6 +15,7 @@ import tempfile
 import unittest
 import urllib.error
 import urllib.request
+from pathlib import Path
 from unittest import mock
 
 from vidora import ai
@@ -133,10 +134,12 @@ class RequestRoutingTests(unittest.TestCase):
         self.assertEqual(kwargs, {})
 
     def test_transcription_goes_to_the_speech_provider(self):
-        with tempfile.NamedTemporaryFile(suffix=".wav") as audio, \
+        with tempfile.TemporaryDirectory() as directory, \
                 mock.patch.dict(os.environ, dict(CHAT_ENV, **SPEECH_ENV), clear=True), \
                 mock.patch.object(ai, "_request", return_value={"segments": []}) as request:
-            ai.transcribe_audio(audio.name, "zh")
+            audio = Path(directory) / "speech.wav"
+            audio.write_bytes(b"")
+            ai.transcribe_audio(str(audio), "zh")
         args, kwargs = request.call_args
         self.assertEqual(args[0], "https://speech.example/v1/audio/transcriptions")
         self.assertEqual(args[2], "speech-key")
@@ -203,15 +206,17 @@ class GeminiTranscriptionTests(unittest.TestCase):
     """One clip is uploaded through the Files API, then read by an interaction."""
 
     def setUp(self):
-        self.audio = tempfile.NamedTemporaryFile(suffix=".wav")
-        self.addCleanup(self.audio.close)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.audio = Path(directory.name) / "speech.wav"
+        self.audio.write_bytes(b"")
 
     def transcribe(self, response, language="", env=None):
         with mock.patch.dict(os.environ, env or GEMINI_ENV, clear=True), \
                 mock.patch.object(ai, "_gemini_upload", return_value=dict(GEMINI_FILE)) as upload, \
                 mock.patch.object(ai, "_gemini_delete") as delete, \
                 mock.patch.object(ai, "_gemini_request", return_value=response) as request:
-            transcript = ai.transcribe_audio(self.audio.name, language)
+            transcript = ai.transcribe_audio(str(self.audio), language)
         return transcript, upload, delete, request
 
     def test_the_clip_is_uploaded_and_read_back_by_the_transcribe_model(self):
@@ -223,7 +228,7 @@ class GeminiTranscriptionTests(unittest.TestCase):
             interaction_response("你好世界 Hello there", words), "zh",
         )
         self.assertEqual(upload.call_args.args[1], "gemini-key")
-        self.assertEqual(upload.call_args.args[2], self.audio.name)
+        self.assertEqual(upload.call_args.args[2], str(self.audio))
         url, api_key, payload = request.call_args.args
         self.assertEqual(url, "https://generativelanguage.googleapis.com/v1beta/interactions")
         self.assertEqual(api_key, "gemini-key")
@@ -275,7 +280,7 @@ class GeminiTranscriptionTests(unittest.TestCase):
         ]
         with mock.patch.object(ai, "_open", side_effect=replies) as opened:
             file = ai._gemini_upload(
-                "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-key", self.audio.name,
+                "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-key", str(self.audio),
             )
         self.assertEqual(file["uri"], GEMINI_FILE["uri"])
         start = opened.call_args_list[0].args[0]
@@ -311,7 +316,7 @@ class GeminiTranscriptionTests(unittest.TestCase):
                 mock.patch.object(ai.time, "sleep"):
             with self.assertRaises(RuntimeError):
                 ai._gemini_upload(
-                    "https://generativelanguage.googleapis.com/v1beta", "gemini-key", self.audio.name,
+                    "https://generativelanguage.googleapis.com/v1beta", "gemini-key", str(self.audio),
                 )
         cleanup = opened.call_args_list[3].args[0]
         self.assertEqual(cleanup.method, "DELETE")
@@ -327,7 +332,7 @@ class GeminiTranscriptionTests(unittest.TestCase):
         with mock.patch.object(ai, "_open", side_effect=replies):
             with self.assertRaises(RuntimeError) as error:
                 ai._gemini_upload(
-                    "https://generativelanguage.googleapis.com/v1beta", "gemini-key", self.audio.name,
+                    "https://generativelanguage.googleapis.com/v1beta", "gemini-key", str(self.audio),
                 )
         self.assertIn("Gemini Files API 回應無法解析", str(error.exception))
 
