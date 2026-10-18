@@ -1179,7 +1179,9 @@ def _subtitle_layout_hash_matches(db, video_id, layout):
     # Pre-1.8.2 hashes omitted cue ids. Accept only reconstructable layouts,
     # including their saved identities, never a text-only hash on its own.
     try:
-        _validate_subtitle_layout_payload(db, video_id, _layout_row_payload(layout))
+        _validate_subtitle_layout_payload(
+            db, video_id, _layout_row_payload(layout), recover_legacy_breaks=True,
+        )
     except (ValueError, TypeError, KeyError, AttributeError):
         return False
     return True
@@ -1197,7 +1199,7 @@ def _upgrade_subtitle_layout_hashes():
             if not _subtitle_layout_hash_matches(db, row["video_id"], layout):
                 continue
             payload = _layout_row_payload(row)
-            _validate_subtitle_layout_payload(db, row["video_id"], payload)
+            _validate_subtitle_layout_payload(db, row["video_id"], payload, recover_legacy_breaks=True)
             _prepare_layout_payload(payload, row["base_subtitle_revision"], current_hash)
             values = _layout_compare_values(payload)
             assignments = ", ".join(f"{key} = ?" for key in values)
@@ -1575,7 +1577,19 @@ def _layout_validate_item(item, row, result):
             raise ValueError("字幕排版未保留字幕內容或時間。")
 
 
-def _validate_subtitle_layout_payload(db, video_id, payload):
+def _legacy_layout_break_options(item, options):
+    """Recover lost v1.8.1 controls, still requiring exact canonical reconstruction."""
+    recovered = {key: value for key, value in options.items() if key != "manual_breaks"}
+    for language in ("source", "translated"):
+        detail = item.get(language)
+        breaks = _layout_breaks_for_validation(item, language)
+        if not isinstance(detail, Mapping) or not isinstance(detail.get("raw_lines"), list) or breaks is None:
+            raise ValueError("舊版字幕排版缺少可驗證的原始行或斷點。")
+        recovered[f"{language}_manual_breaks"] = breaks
+    return recovered
+
+
+def _validate_subtitle_layout_payload(db, video_id, payload, *, recover_legacy_breaks=False):
     """Reject layout data that cannot be rebuilt from the current live cues."""
     data = payload["layout"]
     if "layout_json" in data:
@@ -1604,6 +1618,7 @@ def _validate_subtitle_layout_payload(db, video_id, payload):
         raise ValueError("不支援的字幕排版版本。")
     canonical_items = []
     modes = set()
+    recovered_controls = False
     for index, (raw_item, row) in enumerate(zip(items, rows)):
         item = _layout_item_mapping(raw_item)
         options = _layout_options_for_validation(payload, data, row, index, item)
@@ -1612,15 +1627,27 @@ def _validate_subtitle_layout_payload(db, video_id, payload):
             if not payload["policy"] and item.get("layout_policy"):
                 item_policy = subtitle_layout.LayoutPolicy.from_mapping(item["layout_policy"])
             result = subtitle_layout.layout_segment(row, policy=item_policy, **options)
+            _layout_validate_item(item, row, result)
         except (TypeError, ValueError) as error:
-            raise ValueError(f"無法重建字幕排版：{error}") from error
-        _layout_validate_item(item, row, result)
+            if not recover_legacy_breaks or "layout_options" in item:
+                raise ValueError(f"無法重建字幕排版：{error}") from error
+            # Only identity/hash-checked legacy rows reach this fallback. New
+            # save/apply payloads must supply their real reconstruction controls.
+            options = _legacy_layout_break_options(item, options)
+            result = subtitle_layout.layout_segment(row, policy=item_policy, **options)
+            _layout_validate_item(item, row, result)
+            recovered_controls = True
         canonical_items.append({**result.as_dict(), "id": row["id"], "ordinal": row["ordinal"]})
         modes.add(result.language_mode)
     if len(modes) != 1:
         raise ValueError("同一份字幕排版必須使用一致的語言模式。")
     mode = modes.pop()
     payload["layout_context"] = {**context, "language_mode": mode}
+    if recovered_controls:
+        payload["manual_breaks"] = (
+            {str(item["id"]): item["manual_breaks"] for item in canonical_items}
+            if collection else canonical_items[0]["manual_breaks"]
+        )
     if collection:
         for key in ("layouts", "layout_results", "results", "cues", "segments", "items"):
             data.pop(key, None)

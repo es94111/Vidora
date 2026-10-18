@@ -206,22 +206,20 @@ function clearSubtitleLayoutState() {
 
 function subtitleLayoutItems(value) {
   if (!value || typeof value !== "object") return [];
-  const candidates = [
-    value.layouts,
-    value.layout_results,
-    value.results,
-    value.cues,
-    value.segments,
-    value.items,
-    value.layout_json?.layouts,
-    value.layout_json?.layout_results,
-    value.layout?.layouts,
-    value.layout?.layout_results,
-  ];
-  for (const candidate of candidates) {
-    if (Array.isArray(candidate)) return candidate;
+  if (Array.isArray(value)) return value;
+  for (const nested of [value.layout_json, value.layout]) {
+    if (nested && typeof nested === "object" && nested !== value) {
+      const items = subtitleLayoutItems(nested);
+      if (items.length) return items;
+    }
   }
-  if (value.cue_id != null || value.id != null || value.ordinal != null) return [value];
+  for (const key of ["layouts", "layout_results", "results", "cues", "segments", "items"]) {
+    if (Array.isArray(value[key])) return value[key];
+  }
+  // A saved history row's UUID identifies the revision, not a subtitle cue.
+  if ("layout_json" in value || "layout" in value) return [];
+  if (value.cue_id != null || value.id != null || value.ordinal != null
+      || Array.isArray(value.source_lines) || Array.isArray(value.translated_lines)) return [value];
   return [];
 }
 
@@ -300,9 +298,10 @@ function subtitleLayoutCueFor(segment, index, layout = state.activeSubtitleLayou
   const id = segment?.id ?? segment?.cue_id;
   const ordinal = segment?.ordinal;
   let match = items.find((item) => item && id != null
-    && String(item.id ?? item.cue_id ?? "") === String(id));
+    && String(item.cue_id ?? item.id ?? "") === String(id));
   if (!match && ordinal != null) {
     match = items.find((item) => item && item.ordinal != null
+      && (id == null || (item.cue_id == null && item.id == null))
       && String(item.ordinal) === String(ordinal));
   }
   if (!match && items[index] && items.every((item) => item
@@ -1538,18 +1537,11 @@ function hexToRgba(hex, alpha) {
 }
 
 function _subtitleLayoutRows() {
-  const layout = state.activeSubtitleLayout;
-  if (!layout) return [];
-  const rows = layout.layouts || layout.layout?.layouts || layout.layout_json?.layouts || [];
-  return Array.isArray(rows) ? rows : [];
+  return subtitleLayoutItems(state.activeSubtitleLayout);
 }
 
 function _subtitleLayoutRowForSegment(segment, index) {
-  const rows = _subtitleLayoutRows();
-  return rows.find((row) => row && row.id != null && String(row.id) === String(segment.id))
-    || rows.find((row) => row && row.cue_id != null && String(row.cue_id) === String(segment.id))
-    || rows.find((row) => row && row.ordinal != null && String(row.ordinal) === String(segment.ordinal))
-    || (rows.length === activeSegments().length ? rows[index] : null);
+  return subtitleLayoutCueFor(segment, index);
 }
 
 function _subtitleLayoutLines(row, language, fallback) {
@@ -1598,8 +1590,8 @@ function renderCurrentCaption() {
   const translation = $("#captionTranslation");
   const translationLines = _subtitleLayoutLines(row, "translated", segment.translated_text);
   _renderCaptionLines(translation, translationLines, approved);
-  translation.hidden = mode !== "bilingual" || !translationLines.join("") || !segment.source_text;
-  overlay.hidden = false;
+  translation.hidden = mode !== "bilingual" || !translationLines.join("");
+  overlay.hidden = $("#captionSource").hidden && translation.hidden;
 }
 
 function captionStyleReadout(field, value) {
@@ -3792,7 +3784,7 @@ function wireEvents() {
   $("#subtitleLayoutButton").addEventListener("click", openSubtitleLayoutDialog);
   $("#closeSubtitleLayoutButton").addEventListener("click", () => closeDialogById("#subtitleLayoutDialog"));
   $("#previewSubtitleLayoutButton").addEventListener("click", previewSubtitleLayout);
-  $("#restoreSubtitleLayoutButton").addEventListener("click", restoreSubtitleLayout);
+  $("#restoreSubtitleLayoutButton").addEventListener("click", () => restoreSubtitleLayout());
   $("#subtitleLayoutForm").addEventListener("submit", applySubtitleLayout);
   $("#closeBatchEditButton").addEventListener("click", () => closeDialogById("#batchEditDialog"));
   $("#closeRevisionButton").addEventListener("click", () => closeDialogById("#revisionDialog"));

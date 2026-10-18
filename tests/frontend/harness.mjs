@@ -628,6 +628,124 @@ assert.equal(context.subtitleLayoutCueFor({ id: 9, ordinal: 0 }, 0), null,
   "a keyed subset layout must not be applied by position to another cue");
 evaluate("state.activeSubtitleLayout = null");
 
+// Incomplete bilingual cues still display whichever language exists.
+for (const sourceOnly of [false, true]) {
+  const segment = { id: 9, ordinal: 0, start_ms: 0, end_ms: 1000,
+    source_text: sourceOnly ? "ABCD" : "", translated_text: sourceOnly ? "" : "甲乙丙丁" };
+  for (const approved of [false, true]) {
+    for (const mode of ["bilingual", "original", "translated", "none"]) {
+      evaluate("state.video = " + JSON.stringify({ ...VIDEOS[0], segments: [segment],
+        settings: { ...DEFAULT_SETTINGS, caption_mode: mode === "none" ? "none" : "bilingual",
+          caption_language_override: mode === "none" ? null : mode } }));
+      evaluate("state.activeSubtitleLayout = " + JSON.stringify(approved ? {
+        language_mode: mode === "none" ? "bilingual" : mode,
+        layouts: [{ cue_id: 9, source: { raw_lines: sourceOnly ? ["AB", "CD"] : [] },
+          translated: { raw_lines: sourceOnly ? [] : ["甲乙", "丙丁"] } }],
+      } : null));
+      context.renderCurrentCaption();
+      const visible = mode !== "none" && (sourceOnly || mode !== "original");
+      assert.equal(byId("captionOverlay").hidden, !visible,
+        `incomplete cue visibility: sourceOnly=${sourceOnly}, approved=${approved}, mode=${mode}`);
+      if (!visible) continue;
+      if (sourceOnly || mode === "translated") {
+        assert.equal(byId("captionSource").hidden, false);
+        assert.equal(byId("captionSource").textContent, sourceOnly ? "ABCD" : "甲乙丙丁");
+        assert.equal(byId("captionTranslation").hidden, true);
+      } else {
+        assert.equal(byId("captionSource").hidden, true);
+        assert.equal(byId("captionTranslation").hidden, false);
+        assert.equal(byId("captionTranslation").textContent, "甲乙丙丁");
+      }
+    }
+  }
+}
+
+// Saved standalone results and collection aliases share cue-aware matching.
+const approvedCue = { cue_id: 9, ordinal: 0, source_text: "ABCD", translated_text: "甲乙丙丁",
+  start_ms: 0, end_ms: 1000, source: { raw_lines: ["AB", "CD"], lines: ["ABCD"] },
+  translated: { raw_lines: ["甲乙", "丙丁"] } };
+const playerSegments = [
+  { id: 9, ordinal: 0, start_ms: 0, end_ms: 1000, source_text: "ABCD", translated_text: "甲乙丙丁" },
+  { id: 10, ordinal: 1, start_ms: 1001, end_ms: 2000, source_text: "unrelated", translated_text: "其他" },
+];
+evaluate("state.video = " + JSON.stringify({ ...VIDEOS[0], segments: playerSegments }));
+for (const wrapper of [null, "layout_json", "layout"]) {
+  for (const key of [null, "layouts", "layout_results", "results", "cues", "segments", "items"]) {
+    const layout = key ? { [key]: [approvedCue] } : approvedCue;
+    evaluate("state.activeSubtitleLayout = " + JSON.stringify(wrapper
+      ? { id: "saved-history-uuid", layout_revision: 3, [wrapper]: layout } : layout));
+    byId("videoPlayer").currentTime = 0.5;
+    context.renderCurrentCaption();
+    assert.equal(byId("captionSource").classList.contains("approved-layout-lines"), true);
+    assert.deepEqual(byId("captionSource").children.map((node) => node.textContent), ["AB", "CD"],
+      `approved raw lines survive ${wrapper || "direct"}/${key || "standalone"}`);
+    assert.equal(context._subtitleLayoutRows().length, 1);
+    byId("videoPlayer").currentTime = 1.5;
+    context.renderCurrentCaption();
+    assert.equal(byId("captionSource").textContent, "unrelated");
+    assert.equal(byId("captionSource").classList.contains("approved-layout-lines"), false,
+      "a keyed subset cannot supply approved lines to an unrelated cue");
+  }
+}
+// Cue identity takes precedence over matching ordinal or full-collection position.
+for (const layout of [
+  { id: 10, layout_json: { ...approvedCue, cue_id: 99 } },
+  { id: 10, layout: { ...approvedCue, cue_id: 99 } },
+  { layouts: [{ ...approvedCue, cue_id: 99 }, { ...approvedCue, cue_id: 98, ordinal: 1 }] },
+  { id: 9, layout_json: {} },
+]) {
+  evaluate("state.activeSubtitleLayout = " + JSON.stringify(layout));
+  byId("videoPlayer").currentTime = 0.5;
+  context.renderCurrentCaption();
+  assert.equal(byId("captionSource").classList.contains("approved-layout-lines"), false,
+    "neither a mismatched cue ID nor a saved history UUID identifies the live cue");
+  assert.equal(byId("captionSource").textContent, "ABCD");
+}
+for (const cue of [{ ordinal: 0, source_lines: ["AB", "CD"] }, { source_lines: ["AB", "CD"] }]) {
+  evaluate("state.activeSubtitleLayout = " + JSON.stringify({ layouts: [cue] }));
+  context.renderCurrentCaption();
+  assert.deepEqual(byId("captionSource").children.map((node) => node.textContent), ["AB", "CD"],
+    "ordinal-only and unkeyed collection layouts remain supported");
+}
+byId("videoPlayer").currentTime = 0.5;
+evaluate("state.activeSubtitleLayout = null");
+
+// Exercise the real restore listener with a click Event, not a direct function call.
+const restoreHistory = [
+  { id: "old", layout_revision: 1 },
+  { id: "future", layout_revision: 5 },
+  { id: "previous", layout_revision: 3 },
+  { id: "stale", layout_revision: 99, base_subtitle_revision: 6 },
+  { id: "wrong-hash", layout_revision: 98, content_hash: "stale-hash" },
+  { id: "active", layout_revision: 4 },
+].map((item) => ({ base_subtitle_revision: 7, content_hash: "current-hash", ...item }));
+evaluate("state.video.current_subtitle_revision = 7; state.subtitleLayoutBaseRevision = 7; "
+  + "state.subtitleLayoutContentHash = 'current-hash'; state.subtitleLayoutHistory = "
+  + JSON.stringify(restoreHistory) + "; state.activeSubtitleLayout = state.subtitleLayoutHistory[5]");
+const restoreRequests = [];
+const previousFetch = sandbox.fetch;
+sandbox.fetch = async (url, options = {}) => {
+  if (String(url).includes("/subtitle-layouts")) {
+    if (options.method === "POST") restoreRequests.push({ url: String(url), body: JSON.parse(options.body) });
+    return fakeResponse({ current_revision: 7, content_hash: "current-hash", layouts: restoreHistory,
+      active: restoreHistory[2] });
+  }
+  return previousFetch(url, options);
+};
+try {
+  const clickHandlers = byId("restoreSubtitleLayoutButton").listeners.click;
+  assert.equal(clickHandlers.length, 1, "the actual restore click handler must be registered once");
+  await clickHandlers[0]({ type: "click", target: byId("restoreSubtitleLayoutButton") });
+  assert.equal(restoreRequests.length, 1);
+  assert.ok(restoreRequests[0].url.endsWith("/subtitle-layouts/restore"));
+  assert.deepEqual(restoreRequests[0].body, {
+    base_subtitle_revision: 7, content_hash: "current-hash", layout_id: "previous", layout_revision: 3,
+  }, "restore posts the immediately preceding current history row, not the click event");
+} finally {
+  sandbox.fetch = previousFetch;
+  evaluate("state.activeSubtitleLayout = null; state.subtitleLayoutHistory = []");
+}
+
 // --- background caption export ---------------------------------------------
 evaluate("state.video = " + JSON.stringify({
   ...VIDEOS[0], has_media: true, filename: "v.mkv", current_subtitle_revision: 1,

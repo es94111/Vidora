@@ -362,6 +362,119 @@ class SubtitlePersistenceContracts(StoreTestCase):
         with store.connect() as db:
             self.assertFalse(store._subtitle_layout_hash_matches(db, self.video_id, self.saved))
 
+    def legacy_manual_layout(self, controls, *, collection=False, mode="bilingual"):
+        store.replace_segments(self.video_id, [{
+            "start_ms": 0, "end_ms": 2000,
+            "source_text": "甲乙丙丁戊己", "translated_text": "一二三四五六",
+        }], owner=OWNER)
+        row = store.list_segments(self.video_id, owner=OWNER)[0]
+        result = layout_segment(row, {"max_width": 2000}, language_mode=mode,
+                                source_manual_breaks=controls.get("source"),
+                                translated_manual_breaks=controls.get("translated"))
+        item = {**result.as_dict(), "ordinal": row["ordinal"]}
+        saved = store.apply_subtitle_layout(
+            self.video_id, {"layouts": [item], "layout_policy": {"max_width": 2000}}
+            if collection else item, owner=OWNER,
+        )
+        legacy = copy.deepcopy(saved["layout_json"])
+        for cue in legacy.get("layouts", [legacy]):
+            for key in ("layout_policy", "layout_options", "manual_breaks", "locked_ranges"):
+                cue.pop(key, None)
+        if collection:
+            legacy.update(selected_segment_ids=[row["id"]], selected_ordinals=[row["ordinal"]])
+        else:
+            legacy.pop("id", None)
+            legacy.pop("ordinal", None)
+        # v1.8.1 direct persistence turned language maps into key lists;
+        # the HTTP collection path dropped those maps altogether.
+        legacy_controls = [] if collection else list(controls)
+        legacy.update(layout_policy={"max_width": 2000}, manual_breaks=legacy_controls,
+                      locked_ranges=[])
+        with store.connect() as db:
+            old_hash = store._subtitle_content_hash(db, self.video_id, include_identity=False)
+            legacy["content_hash"] = old_hash
+            db.execute("UPDATE subtitle_layouts SET content_hash = ?, layout_json = ?, "
+                       "manual_breaks = ? WHERE id = ?",
+                       (old_hash, json.dumps(legacy), json.dumps(legacy_controls), saved["id"]))
+        return store.get_subtitle_layout(self.video_id, saved["id"], owner=OWNER), result
+
+    def test_legacy_language_manual_controls_upgrade_apply_and_restore(self):
+        cases = [(mode, controls) for mode in MODES
+                 for controls in ({"source": [2]}, {"translated": [3]},
+                                  {"source": [2], "translated": [3]})]
+        for collection in (False, True):
+            for mode, controls in cases:
+                with self.subTest(collection=collection, mode=mode, controls=controls):
+                    legacy, result = self.legacy_manual_layout(controls, collection=collection, mode=mode)
+                    before_rows = store.list_segments(self.video_id, owner=OWNER)
+                    history_count = len(store.list_subtitle_layouts(self.video_id, owner=OWNER))
+                    with store.connect() as db:
+                        self.assertTrue(store._subtitle_layout_hash_matches(db, self.video_id, legacy))
+                    video = store.get_video(self.video_id, owner=OWNER)
+                    self.assertEqual(server._active_layout_for_language(video, OWNER)["id"], legacy["id"])
+                    store.initialize()
+                    upgraded = store.get_active_subtitle_layout(self.video_id, owner=OWNER)
+                    self.assertEqual(upgraded["id"], legacy["id"])
+                    self.assertEqual(len(store.list_subtitle_layouts(self.video_id, owner=OWNER)), history_count)
+                    with store.connect() as db:
+                        self.assertEqual(upgraded["content_hash"], store._subtitle_content_hash(db, self.video_id))
+                    applied = store.apply_subtitle_layout(self.video_id, layout_id=legacy["id"], owner=OWNER)
+                    self.assertFalse(applied.get("conflict"), applied)
+                    self.assertEqual(len(store.list_subtitle_layouts(self.video_id, owner=OWNER)), history_count)
+                    restored = store.restore_subtitle_layout(self.video_id, legacy["id"], owner=OWNER)
+                    self.assertEqual(restored["restored_from"], legacy["id"])
+                    self.assertGreater(restored["layout_revision"], upgraded["layout_revision"])
+                    self.assertEqual(len(store.list_subtitle_layouts(self.video_id, owner=OWNER)), history_count + 1)
+                    for saved in (applied, restored):
+                        self.assertFalse(saved.get("conflict"), saved)
+                        cue = saved["layout_json"].get("layouts", [saved["layout_json"]])[0]
+                        self.assertEqual(cue["source"]["raw_lines"], list(result.source.raw_lines))
+                        self.assertEqual(cue["translated"]["raw_lines"], list(result.translated.raw_lines))
+                    if controls.get("source") and mode != "translated":
+                        self.assertEqual(result.source.raw_lines, ("甲乙", "丙丁戊己"))
+                    if controls.get("translated") and mode != "original":
+                        self.assertEqual(result.translated.raw_lines, ("一二三", "四五六"))
+                    self.assertEqual(store.list_segments(self.video_id, owner=OWNER), before_rows)
+
+    def test_legacy_manual_recovery_rejects_forgery_without_writes(self):
+        for field, value in (("cue_id", 99999), ("ordinal", 99999), ("source_text", "forged"),
+                             ("translated_text", "forged"), ("start_ms", 1), ("end_ms", 1999),
+                             ("source_lines", ["forged"]), ("translated_lines", ["forged"]),
+                             ("raw_lines", ["forged"]), ("source_breaks", [1]), ("count", [])):
+            with self.subTest(field=field):
+                legacy, _ = self.legacy_manual_layout({"source": [2], "translated": [3]}, collection=True)
+                forged = copy.deepcopy(legacy["layout_json"])
+                if field == "raw_lines":
+                    forged["layouts"][0]["source"][field] = value
+                elif field == "count":
+                    forged["selected_segment_ids"] = [forged["layouts"][0]["id"]]
+                    forged["layouts"] = value
+                else:
+                    forged["layouts"][0][field] = value
+                with store.connect() as db:
+                    db.execute("UPDATE subtitle_layouts SET layout_json = ? WHERE id = ?",
+                               (json.dumps(forged), legacy["id"]))
+                invalid = store.get_subtitle_layout(self.video_id, legacy["id"], owner=OWNER)
+                before = self.state()
+                with store.connect() as db:
+                    self.assertFalse(store._subtitle_layout_hash_matches(db, self.video_id, invalid))
+                store.initialize()
+                self.assertEqual(self.state(), before)
+                for function in (store.apply_subtitle_layout, store.restore_subtitle_layout):
+                    self.assertTrue(function(self.video_id, layout_id=legacy["id"], owner=OWNER)["conflict"])
+                    self.assertEqual(self.state(), before)
+
+    def test_new_payloads_cannot_infer_missing_manual_controls(self):
+        legacy, _ = self.legacy_manual_layout({"source": [2]})
+        payload = copy.deepcopy(legacy["layout_json"])
+        for key in ("content_hash", "base_subtitle_revision", "manual_breaks"):
+            payload.pop(key, None)
+        for function in (store.save_subtitle_layout, store.apply_subtitle_layout):
+            before = self.state()
+            with self.assertRaises(ValueError):
+                function(self.video_id, payload, owner=OWNER)
+            self.assertEqual(self.state(), before)
+
     def test_hash_includes_cue_identity_and_upgrades_valid_legacy_layouts(self):
         with store.connect() as db:
             old_hash = store._subtitle_content_hash(db, self.video_id, include_identity=False)
