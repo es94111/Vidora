@@ -3,7 +3,7 @@ import os
 import shutil
 from pathlib import Path
 
-from . import store
+from . import backups, store
 
 
 class LocalMediaStorage:
@@ -11,6 +11,7 @@ class LocalMediaStorage:
         self.root = Path(root) if root is not None else store.DATA_DIR / "media"
         self.root.mkdir(parents=True, exist_ok=True)
 
+    @backups.mutation_guard()
     def save(self, key, source_path, content_type):
         """Move the source file into storage. The source no longer exists afterwards."""
         destination = self._path(key)
@@ -37,6 +38,7 @@ class LocalMediaStorage:
     def download_to(self, key, destination):
         shutil.copyfile(self._path(key), destination)
 
+    @backups.mutation_guard()
     def delete(self, key):
         try:
             self._path(key).unlink(missing_ok=True)

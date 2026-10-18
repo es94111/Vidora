@@ -594,6 +594,13 @@ def _administration(db, owner):
         db.execute(statement)
 
 
+def _operations(db, owner):
+    from . import alerts, backups, costs
+    costs.install_schema(db)
+    alerts.install_schema(db)
+    backups.install_schema(db)
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -608,6 +615,7 @@ MIGRATIONS = (
     (11, "caption_alignment", _caption_alignment),
     (12, "subtitle_layouts", _subtitle_layouts),
     (13, "administration", _administration),
+    (14, "operations", _operations),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

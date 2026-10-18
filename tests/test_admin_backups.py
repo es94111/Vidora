@@ -1,0 +1,316 @@
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import uuid
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest import mock
+
+from vidora import admin, backups, restore, store
+
+
+class BackupTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(dir=Path.cwd())
+        self.root = Path(self.temp.name)
+        self.patches = [mock.patch.object(store, "DATA_DIR", self.root),
+                        mock.patch.object(store, "DB_PATH", self.root / "vidora.sqlite3"),
+                        mock.patch.dict(os.environ, {"VIDORA_S3_BUCKET": ""})]
+        for patch in self.patches:
+            patch.start()
+        store.initialize()
+        with store.connect() as db:
+            backups.install_schema(db)
+            db.execute("CREATE TABLE backup_test(value TEXT)")
+            db.execute("INSERT INTO backup_test VALUES('original')")
+        (self.root / "media").mkdir()
+        (self.root / "media" / "sample.bin").write_bytes(b"media" * 2000)
+        (self.root / "master.key").write_text("master-secret")
+        (self.root / ".env").write_text("session-secret")
+
+    def tearDown(self):
+        for patch in reversed(self.patches):
+            patch.stop()
+        self.temp.cleanup()
+
+    def backup(self):
+        return backups.create_backup("admin@example.test")
+
+    def archive(self, row):
+        return self.root / "admin-backups" / (row["id"] + ".zip")
+
+    def test_roundtrip_secrets_audit_and_validation(self):
+        row = self.backup()
+        self.assertEqual(row["status"], "complete")
+        self.assertEqual(backups.validate_backup("admin", row["id"])["status"], "complete")
+        with zipfile.ZipFile(self.archive(row)) as archive:
+            self.assertEqual(set(archive.namelist()), {"manifest.json", "database.sqlite3", "media/sample.bin"})
+            self.assertNotIn(b"master-secret", archive.read("manifest.json"))
+        with store.connect() as db:
+            db.execute("UPDATE backup_test SET value='changed'")
+        (self.root / "media" / "sample.bin").write_bytes(b"changed")
+        result = restore.restore_archive(self.archive(row), confirm=True, acknowledge_separate_secrets=True)
+        self.assertEqual((self.root / "media" / "sample.bin").read_bytes(), b"media" * 2000)
+        self.assertTrue((self.root / result["rollback_directory"] / "vidora.sqlite3").is_file())
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT value FROM backup_test").fetchone()[0], "original")
+            self.assertTrue(db.execute("SELECT count(*) FROM admin_audit WHERE action='backup.create'").fetchone()[0])
+        self.assertEqual((self.root / "master.key").read_text(), "master-secret")
+
+    def test_settings_atomic_and_disabled(self):
+        self.assertIsNone(backups.tick())
+        original = backups.get_settings()
+        for payload in ({"enabled": True, "retain_count": 0}, {"daily_utc": "25:30"}, {"max_archive_bytes": True}, {"path": "bad"}, {"enabled": 1}, {"daily_utc": "x" * 100000}):
+            with self.assertRaises(admin.AdminError):
+                backups.save_settings("admin", payload)
+            self.assertEqual(backups.get_settings(), original)
+        backups.save_settings("admin", {"retain_count": 2})
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM admin_audit WHERE action='backup.settings'").fetchone()[0], 1)
+
+    def test_schedule_restart_claim_and_retention(self):
+        backups.save_settings("admin", {"enabled": True, "daily_utc": "00:00", "retain_count": 2})
+        first = backups.tick()
+        self.assertEqual(first["status"], "complete")
+        self.assertIsNone(backups.tick())
+        with store.connect() as db:
+            backups.install_schema(db)
+        self.assertIsNone(backups.tick())
+        self.backup()
+        self.backup()
+        self.assertEqual(backups.list_backups()["total"], 2)
+        self.assertFalse(self.archive(first).exists())
+
+    def test_pagination_aliases_use_exact_offsets(self):
+        with store.connect() as db:
+            for created in range(5):
+                db.execute("INSERT INTO admin_backups(id,status,created_at,storage_mode) VALUES(?,'failed',?,'local')",
+                           (str(uuid.uuid4()), created))
+        page = backups.list_backups({"page": "2", "page_size": "2"})
+        self.assertEqual([row["created_at"] for row in page["items"]], [2, 1])
+        self.assertEqual((page["page"], page["offset"], page["limit"]), (2, 2, 2))
+        offset = backups.list_backups({"offset": "1", "limit": "2", "page": "ignored"})
+        self.assertEqual([row["created_at"] for row in offset["items"]], [3, 2])
+        self.assertEqual((offset["page"], offset["offset"], offset["page_size"]), (1, 1, 2))
+        for values in ({"page": "0"}, {"offset": "-1"}, {"limit": "101"}, {"page": "invalid"}):
+            with self.assertRaises(admin.AdminError):
+                backups.list_backups(values)
+
+    def test_interrupted_claim_cleanup(self):
+        identifier = str(uuid.uuid4())
+        with store.connect() as db:
+            db.execute("INSERT INTO admin_backups(id,status,created_at,storage_mode,claim_until) VALUES(?,'running',0,'local',99999999999)", (identifier,))
+        partial = self.root / "admin-backups" / ".partial-old"
+        partial.mkdir(parents=True)
+        (partial / "secret").write_text("partial")
+        backups.tick()
+        self.assertEqual(backups._registered(identifier)["status"], "failed")
+        self.assertFalse(partial.exists())
+
+    def test_failure_cleanup_and_safe_error(self):
+        with mock.patch.object(backups, "_write_archive", side_effect=OSError("private path secret")):
+            with self.assertRaises(OSError):
+                self.backup()
+        row = backups.list_backups()["items"][0]
+        self.assertEqual(row["status"], "failed")
+        self.assertNotIn("private", row["error"])
+        self.assertEqual(list((self.root / "admin-backups").glob("*.zip")), [])
+        self.assertEqual(list((self.root / "admin-backups").glob(".partial-*")), [])
+
+    def test_tampering_invalid_and_download_refused(self):
+        row = self.backup()
+        with self.archive(row).open("ab") as stream:
+            stream.write(b"tamper")
+        self.assertEqual(backups.validate_backup("admin", row["id"])["status"], "invalid")
+        with self.assertRaises(admin.AdminError), backups.download_backup(row["id"]):
+            pass
+
+    def test_unregistered_and_traversal_ids(self):
+        for identifier in ("../master.key", str(uuid.uuid4())):
+            with self.assertRaises(admin.AdminError), backups.download_backup(identifier):
+                pass
+        row = self.backup()
+        self.assertEqual(backups.delete_backup("admin", row["id"]), {"deleted": True})
+        self.assertFalse(self.archive(row).exists())
+
+    def test_malicious_archives_do_not_touch_original(self):
+        row = self.backup()
+        for name, symlink in (("../outside", False), ("media/link", True), ("C:/outside", False), ("media/CON", False)):
+            bad = self.root / "bad.zip"
+            shutil.copyfile(self.archive(row), bad)
+            with zipfile.ZipFile(bad, "a") as archive:
+                info = zipfile.ZipInfo(name)
+                if symlink:
+                    info.create_system = 3
+                    info.external_attr = 0o120777 << 16
+                archive.writestr(info, "oops")
+            with self.assertRaises(ValueError):
+                restore.restore_archive(bad, confirm=True, acknowledge_separate_secrets=True)
+            self.assertFalse((self.root / "outside").exists())
+            with store.connect() as db:
+                self.assertEqual(db.execute("SELECT value FROM backup_test").fetchone()[0], "original")
+
+    def test_server_lock_same_thread_and_size_guard(self):
+        row = self.backup()
+        with backups.server_guard():
+            with self.assertRaises(admin.AdminError):
+                restore.restore_archive(self.archive(row), confirm=True, acknowledge_separate_secrets=True)
+        backups.save_settings("admin", {"max_archive_bytes": 1024**2})
+        (self.root / "media" / "large.bin").write_bytes(b"X" * (2 * 1024**2))
+        with self.assertRaisesRegex(ValueError, "size limit"):
+            self.backup()
+        self.assertTrue(self.archive(row).exists())
+
+    def test_symlink_metadata_rejected_without_host_privilege(self):
+        fake = mock.Mock(st_mode=0o120777, st_file_attributes=0)
+        original = Path.lstat
+        def lstat(path, *args, **kwargs):
+            if path.name == "sample.bin":
+                return fake
+            return original(path, *args, **kwargs)
+        with mock.patch.object(Path, "lstat", lstat):
+            with self.assertRaisesRegex(ValueError, "Symlink"):
+                self.backup()
+
+    def test_failed_daily_claim_is_not_retried_after_restart(self):
+        backups.save_settings("admin", {"enabled": True, "daily_utc": "00:00"})
+        with mock.patch.object(backups, "_write_archive", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                backups.tick()
+        with store.connect() as db:
+            backups.install_schema(db)
+        self.assertIsNone(backups.tick())
+        self.assertEqual(backups.list_backups()["items"][0]["status"], "failed")
+
+    def test_invalid_schema_and_database_quick_check_rejected(self):
+        row = self.backup()
+        bad = self.root / "bad.zip"
+        for corrupt_database in (False, True):
+            with zipfile.ZipFile(self.archive(row)) as source, zipfile.ZipFile(bad, "w") as target:
+                manifest = json.loads(source.read("manifest.json"))
+                manifest["schema_version"] = 99999
+                for name in source.namelist():
+                    if name == "manifest.json":
+                        continue
+                    value = source.read(name)
+                    if name == "database.sqlite3" and corrupt_database:
+                        import hashlib
+                        value = b"not a database"
+                        manifest["files"][name] = {"size": len(value), "sha256": hashlib.sha256(value).hexdigest()}
+                    target.writestr(name, value)
+                target.writestr("manifest.json", json.dumps(manifest))
+            with self.assertRaises((ValueError, sqlite3.Error)):
+                restore.restore_archive(bad, confirm=True, acknowledge_separate_secrets=True)
+
+    def test_internal_checksum_failure(self):
+        row = self.backup()
+        bad = self.root / "bad.zip"
+        with zipfile.ZipFile(self.archive(row)) as source, zipfile.ZipFile(bad, "w") as target:
+            for name in source.namelist():
+                value = source.read(name)
+                target.writestr(name, b"X" * len(value) if name.startswith("media/") else value)
+        with self.assertRaises(ValueError):
+            restore.restore_archive(bad, confirm=True, acknowledge_separate_secrets=True)
+
+    def test_missing_referenced_media(self):
+        with store.connect() as db:
+            db.execute("INSERT INTO videos(id,title,settings_json,created_at,media_key,owner) VALUES('v','test','{}','now','missing','local')")
+        with self.assertRaisesRegex(ValueError, "missing local media"):
+            self.backup()
+
+    def test_s3_notice_no_network_or_media(self):
+        with mock.patch.dict(os.environ, {"VIDORA_S3_BUCKET": "external-bucket"}):
+            self.assertIn("external backup", backups.get_settings()["media_notice"])
+            row = self.backup()
+            with zipfile.ZipFile(self.archive(row)) as archive:
+                self.assertEqual(set(archive.namelist()), {"database.sqlite3", "manifest.json"})
+
+    def test_symlink_rejected(self):
+        link = self.root / "media" / "linked"
+        try:
+            link.symlink_to(self.root / "master.key")
+        except OSError:
+            self.skipTest("Host cannot create symlinks")
+        with self.assertRaisesRegex(ValueError, "Symlink"):
+            self.backup()
+
+    def test_server_lock_refuses_restore_cross_process(self):
+        row = self.backup()
+        with backups.server_guard():
+            env = {**os.environ, "VIDORA_DATA_DIR": str(self.root)}
+            proc = subprocess.run([sys.executable, "-m", "vidora.restore", str(self.archive(row)), "--confirm", "RESTORE", "--acknowledge-separate-secrets"], env=env, capture_output=True, text=True, timeout=15)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("running", proc.stderr)
+
+    def test_restore_confirmation_and_rollback(self):
+        row = self.backup()
+        with self.assertRaises(ValueError):
+            restore.restore_archive(self.archive(row))
+        original = os.replace
+        failed = False
+        def replace(source, target):
+            nonlocal failed
+            if Path(source).name == "media" and ".restore-stage-" in str(source) and not failed:
+                failed = True
+                raise OSError("injected install failure")
+            return original(source, target)
+        with mock.patch.object(restore.os, "replace", side_effect=replace):
+            with self.assertRaises(OSError):
+                restore.restore_archive(self.archive(row), confirm=True, acknowledge_separate_secrets=True)
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT value FROM backup_test").fetchone()[0], "original")
+        self.assertEqual((self.root / "media" / "sample.bin").read_bytes(), b"media" * 2000)
+        self.assertFalse((self.root / ".restore-pending").exists())
+
+    def test_shared_guard_concurrent_heartbeat_and_exclusive_barrier(self):
+        with backups.mutation_guard():
+            with backups.mutation_guard():
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    def heartbeat():
+                        with backups.mutation_guard(), store.connect() as db:
+                            return db.execute("SELECT 1").fetchone()[0]
+                    self.assertEqual(pool.submit(heartbeat).result(timeout=5), 1)
+        with backups._activity(exclusive=True):
+            with backups.mutation_guard():
+                pass
+
+    def test_snapshot_waits_for_mutation_and_concurrent_backups(self):
+        entered, release = threading.Event(), threading.Event()
+        def writer():
+            with backups.mutation_guard():
+                entered.set()
+                release.wait(10)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            active = pool.submit(writer)
+            self.assertTrue(entered.wait(3))
+            future = pool.submit(self.backup)
+            try:
+                self.assertFalse(future.done())
+            finally:
+                release.set()
+            active.result(timeout=5)
+            self.assertEqual(future.result(timeout=10)["status"], "complete")
+            rows = list(pool.map(lambda _: self.backup(), range(2)))
+        self.assertEqual(len({r["id"] for r in rows}), 2)
+
+    def test_download_holds_retention_lock(self):
+        row = self.backup()
+        with backups.download_backup(row["id"]) as (path, filename):
+            self.assertTrue(path.is_file())
+            self.assertTrue(filename.endswith(".zip"))
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(backups.delete_backup, "admin", row["id"])
+                with self.assertRaises(admin.AdminError):
+                    future.result(timeout=5)
+        self.assertTrue(path.is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -15,11 +15,12 @@ import base64
 import html
 import hmac
 from collections.abc import Mapping
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from http.cookies import SimpleCookie
 
-from . import VERSION, admin, ai, auth, captions, jobs, languages, rag, search, speech, store, subtitle_layout, usage
+from . import VERSION, admin, ai, auth, backups, captions, jobs, languages, rag, search, speech, store, subtitle_layout, usage
 from . import build_commit
 from .admin_routes import AdminRoutes
 from .downloader import (
@@ -1053,6 +1054,17 @@ def _ai_request_context(method):
     return dispatch
 
 
+def _mutation_request(method):
+    def dispatch(handler):
+        path, _ = handler._api_path()
+        # Backup operations acquire operations -> snapshot locks, never the reverse.
+        if path.rstrip("/") == "/api/admin/backups" or path.startswith("/api/admin/backups/"):
+            return method(handler)
+        with backups.mutation_guard():
+            return method(handler)
+    return dispatch
+
+
 class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
     server_version = "Vidora/1.0"
 
@@ -1143,13 +1155,16 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
 
     def _session(self):
         if not auth.enabled():
-            return {"auth_enabled": False, "authenticated": True, "email": "", "is_admin": False}
+            return {"auth_enabled": False, "authenticated": True, "email": "", "is_admin": False,
+                    "admin_role": "", "admin_capabilities": []}
         user = auth.read_session(self._cookie(auth.COOKIE_NAME))
         return {
             "auth_enabled": True,
             "authenticated": user is not None,
             "email": user["email"] if user else "",
             "is_admin": bool(user and admin.is_admin(user["email"])),
+            "admin_role": admin.access.role(user["email"]) if user else "",
+            "admin_capabilities": admin.access.capabilities(user["email"]) if user else [],
             "google_search_available": search.available(),
             "ai_available": ai.has_api_key(),
         }
@@ -1438,6 +1453,7 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
             return self._serve_media(match.group(1), download=query.get("download", [""])[0] == "1")
         return self._error(404, "找不到這個路徑。")
 
+    @_mutation_request
     @_ai_request_context
     def do_POST(self):
         path, query = self._api_path()
@@ -1585,6 +1601,7 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
         except Exception as error:
             return self._error(500, error)
 
+    @_mutation_request
     @_ai_request_context
     def do_PUT(self):
         path, query = self._api_path()
@@ -1694,6 +1711,7 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
                 return self._error(400, error)
         return self._error(404, "找不到這個路徑。")
 
+    @_mutation_request
     def do_DELETE(self):
         path, query = self._api_path()
         if path.startswith("/api/admin/") or path == "/api/admin":
@@ -2829,31 +2847,47 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
             return self._error(502, error)
 
 
+class VidoraHTTPServer(ThreadingHTTPServer):
+    # Drain active requests before releasing the server/restore lifecycle lock.
+    daemon_threads = False
+    block_on_close = True
+
+
 def main():
+    with backups.server_guard():
+        _serve()
+
+
+def _serve():
     auth.validate_config()
     store.initialize()
     admin.sync_users()
     host = os.environ.get("VIDORA_HOST", "127.0.0.1")
     port = int(os.environ.get("VIDORA_PORT", "8000"))
-    server = ThreadingHTTPServer((host, port), VidoraHandler)
-    service = job_service()
-    service.start()
-    maintenance_stop, maintenance_thread = admin.start_maintenance()
-    print(f"Vidora is running at http://{host}:{port}")
-    print(f"Background jobs: concurrency {service.concurrency}, lease {service.lease_seconds:.0f}s.")
-    if auth.enabled():
-        print(f"Google OAuth is enabled with an email allowlist. Set {ai.CHAT_KEY_HINT} to enable AI features.")
-    else:
-        print(f"Authentication is disabled; keep this instance on a trusted network. Set {ai.CHAT_KEY_HINT} to enable AI features.")
+    server = VidoraHTTPServer((host, port), VidoraHandler)
+    service = maintenance_stop = maintenance_thread = None
     try:
+        service = job_service()
+        service.start()
+        maintenance_stop, maintenance_thread = admin.start_maintenance()
+        print(f"Vidora is running at http://{host}:{port}")
+        print(f"Background jobs: concurrency {service.concurrency}, lease {service.lease_seconds:.0f}s.")
+        if auth.enabled():
+            print(f"Google OAuth is enabled with an email allowlist. Set {ai.CHAT_KEY_HINT} to enable AI features.")
+        else:
+            print(f"Authentication is disabled; keep this instance on a trusted network. Set {ai.CHAT_KEY_HINT} to enable AI features.")
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nStopping Vidora.")
     finally:
-        maintenance_stop.set()
-        maintenance_thread.join(timeout=2)
-        service.stop()
-        server.server_close()
+        if maintenance_stop is not None:
+            maintenance_stop.set()
+        with ExitStack() as shutdown:
+            if maintenance_thread is not None:
+                shutdown.callback(maintenance_thread.join)
+            if service is not None:
+                shutdown.callback(service.stop, timeout=None)
+            shutdown.callback(server.server_close)
 
 
 if __name__ == "__main__":

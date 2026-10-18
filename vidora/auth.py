@@ -9,7 +9,7 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 
-from . import admin, store
+from . import access, admin, store
 
 
 COOKIE_NAME = "vidora_session"
@@ -28,7 +28,7 @@ def _config():
             value.strip().lower()
             for value in os.environ.get("VIDORA_AUTH_ALLOWED_EMAILS", "").split(",")
             if value.strip()
-        } | admin.admin_emails(),
+        } | access.staff_emails(),
     }
 
 
@@ -44,7 +44,7 @@ def validate_config():
         raise RuntimeError(
             "Google 登入設定不完整。請設定 VIDORA_GOOGLE_CLIENT_ID、"
             "VIDORA_GOOGLE_CLIENT_SECRET、VIDORA_GOOGLE_REDIRECT_URI、"
-            "VIDORA_SESSION_SECRET 及 VIDORA_AUTH_ALLOWED_EMAILS 或 VIDORA_ADMIN_EMAILS。"
+            "VIDORA_SESSION_SECRET 及 VIDORA_AUTH_ALLOWED_EMAILS 或管理角色電子郵件設定。"
         )
     if len(config["session_secret"]) < 32:
         raise RuntimeError("VIDORA_SESSION_SECRET 至少需要 32 個字元。")

@@ -12,11 +12,29 @@ const SECTIONS = {
   jobs: { title: "處理工作", eyebrow: "CROSS-WORKSPACE OPERATIONS", description: "檢視所有使用者的背景工作與處理日誌，可取消進行中的工作或重試失敗的工作。" },
   health: { title: "系統健康", eyebrow: "LOCAL SYSTEM READINESS", description: "檢查本機設定、儲存空間與必要相依項目。此處不是外部 AI 服務的即時健康探測。" },
   retention: { title: "資料保留政策", eyebrow: "KEEP ONLY WHAT YOU NEED", description: "設定紀錄保留期限，讓系統定期維護；必要時也可手動執行清理。" },
+  roles: { title: "管理角色", eyebrow: "LEAST PRIVILEGE BY DESIGN", description: "管理角色僅能由部署環境授予。每次 API 都重新驗證權限，無法在網頁自行升級。" },
+  alerts: { title: "異常通知", eyebrow: "KNOW BEFORE IT ESCALATES", description: "集中追蹤失敗率、卡住工作、請求配額及預算警示；可啟用自訂 HTTPS Webhook。" },
+  backups: { title: "備份與復原", eyebrow: "RECOVERY WITH CONFIDENCE", description: "排程資料庫與本機媒體備份，驗證完整性與下載。還原只能在停機後使用指令執行。", create: "立即備份" },
+  costs: { title: "AI 成本報表", eyebrow: "ESTIMATES, NOT INVOICES", description: "依請求當下單價與供應商回報 Token 估算 USD。未知成本不當作零，預算只告警、不阻擋。" },
+  quality: { title: "服務品質分析", eyebrow: "MEASURE WHAT MATTERS", description: "比較各服務／模型的成功率、平均與 P95 延遲。排除尚未完成及被配額阻擋的請求。" },
+  pricing: { title: "模型單價", eyebrow: "TRANSPARENT TOKEN PRICING", description: "手動設定服務／模型每百萬輸入與輸出 Token 的 USD 單價。變更不會追溯重算歷史請求。", create: "新增模型單價" },
+  budgets: { title: "月預算", eyebrow: "WARN, NEVER BLOCK", description: "設定全站與每使用者的 UTC 月預算及警示比例；僅供估算警示，不取代原有請求次數配額。" },
 };
-const LIST_SECTIONS = new Set(["users", "services", "keys", "usage", "errors", "audit", "jobs"]);
+const SECTION_CAPABILITIES = { retention: "settings.read", pricing: "pricing.read", budgets: "budgets.read", roles: "users.read" };
+const ROLE_LABELS = { admin: "完整管理員", operator: "營運管理", viewer: "唯讀檢視" };
+function can(capability) { return adminState.session?.admin_capabilities?.includes(capability) === true; }
+function canView(section) { return can(SECTION_CAPABILITIES[section] || `${section}.read`); }
+function canManageUser(user) { return can("users.write") && (adminState.session?.admin_role === "admin" || !user.admin_role && !user.is_admin); }
+const LIST_SECTIONS = new Set(["users", "services", "keys", "usage", "errors", "audit", "jobs", "alerts", "backups", "pricing"]);
 const FILTERS = {
   users: [{ key: "q", label: "搜尋使用者", placeholder: "電子郵件或顯示名稱", type: "search" }],
-  services: [], keys: [],
+  services: [], keys: [], backups: [], pricing: [],
+  alerts: [{ key: "acknowledged", label: "確認狀態", choices: [["", "全部通知"], ["0", "待確認"], ["1", "已確認"]] }, { key: "active", label: "條件狀態", choices: [["", "全部條件"], ["1", "異常中"], ["0", "已恢復"]] }],
+  costs: [{ key: "month", label: "UTC 月份", type: "month" }],
+  quality: [
+    { key: "start", label: "起始日期（UTC，含）", type: "date" }, { key: "end", label: "結束日期（UTC，不含）", type: "date" },
+    { key: "service_id", label: "服務 ID", type: "text" }, { key: "model", label: "模型", type: "text" },
+  ],
   usage: [
     { key: "q", label: "搜尋紀錄", placeholder: "模型、操作或紀錄關鍵字", type: "search" },
     { key: "owner", label: "使用者", placeholder: "電子郵件", type: "text" },
@@ -43,7 +61,7 @@ const FILTERS = {
 };
 const adminState = {
   authorized: false, session: null, active: "overview", generation: 0, controller: null,
-  pages: Object.fromEntries([...LIST_SECTIONS].map((section) => [section, { filters: {}, limit: 25, offset: 0 }])),
+  pages: Object.fromEntries([...LIST_SECTIONS, "costs", "quality"].map((section) => [section, { filters: {}, limit: 25, offset: 0 }])),
   editor: null, editorBusy: false, confirm: null, detailGeneration: 0,
   retentionDirty: false, retentionBusy: false, toastTimer: null, pending: new Set(), dialogOpeners: new Map(),
 };
@@ -240,7 +258,7 @@ async function api(path, options = {}) {
     try { payload = await response.json(); } catch (_) { /* The HTTP status remains authoritative. */ }
   }
   if (response.status === 401 || response.status === 403) {
-    setAuthGate(response.status === 401 ? "登入已失效，請重新使用 Google 帳號登入，再進入管理員後台。" : "只有 VIDORA_ADMIN_EMAILS 指定的管理員可以存取此頁，無法在前台自行提升權限。");
+    setAuthGate(response.status === 401 ? "登入已失效，請重新使用 Google 帳號登入，再進入管理員後台。" : "目前角色無權執行此操作，或部署授權已變更。請重新驗證權限；無法在前台自行提升權限。");
   }
   if (!response.ok) {
     const error = new Error(typeof payload?.error === "string" ? payload.error : `操作失敗（HTTP ${response.status}），請重新整理後重試。`);
@@ -254,7 +272,7 @@ async function api(path, options = {}) {
 
 function currentHash() {
   const name = window.location.hash.replace(/^#/, "");
-  return Object.hasOwn(SECTIONS, name) ? name : "overview";
+  return Object.hasOwn(SECTIONS, name) && canView(name) ? name : "overview";
 }
 
 function closeNavigation() {
@@ -274,7 +292,7 @@ async function allowDiscardRetention() {
 }
 
 async function navigate(section, fromHistory = false) {
-  if (!adminState.authorized || !Object.hasOwn(SECTIONS, section)) return;
+  if (!adminState.authorized || !Object.hasOwn(SECTIONS, section) || !canView(section)) return;
   if (section === adminState.active && !fromHistory) { closeNavigation(); return; }
   if (adminState.editor && !await requestCloseEditor() || !await allowDiscardRetention()) {
     if (fromHistory) window.history.replaceState(null, "", `#${adminState.active}`);
@@ -297,7 +315,7 @@ function updateHeading() {
   $("#breadcrumbSection").textContent = section.title;
   $("#sectionEyebrow").textContent = section.eyebrow;
   $("#pageDescription").textContent = section.description;
-  $("#createButton").hidden = !section.create;
+  $("#createButton").hidden = !section.create || !can(`${adminState.active}.write`);
   $("#createButton").textContent = section.create || "新增";
   document.querySelectorAll("[data-section]").forEach((link) => {
     if (link.dataset.section === adminState.active) link.setAttribute("aria-current", "page");
@@ -360,8 +378,8 @@ async function loadSection() {
   $("#updatedAt").textContent = "";
   showNotice("");
   try {
-    const query = LIST_SECTIONS.has(section) ? `?${queryFor(section)}` : "";
-    const data = await api(`/api/admin/${section}${query}`, { signal: controller.signal });
+    const query = adminState.pages[section] ? `?${queryFor(section, LIST_SECTIONS.has(section))}` : "";
+    const data = section === "roles" ? {} : await api(`/api/admin/${section}${query}`, { signal: controller.signal });
     if (!adminState.authorized || generation !== adminState.generation || section !== adminState.active) return;
     let content;
     if (LIST_SECTIONS.has(section)) {
@@ -370,8 +388,10 @@ async function loadSection() {
         adminState.pages[section].offset = Math.floor((data.total - 1) / data.limit) * data.limit;
         return loadSection();
       }
-      content = renderList(section, data);
-    } else if (section === "overview") content = renderOverview(data);
+      content = ["alerts", "backups", "pricing"].includes(section) ? renderOperationList(section, data) : renderList(section, data);
+    } else if (["costs", "quality", "budgets"].includes(section)) content = renderOperationReport(section, data);
+    else if (section === "overview") content = renderOverview(data);
+    else if (section === "roles") content = renderRoles();
     else if (section === "health") content = renderHealth(data);
     else content = renderRetention(data);
     $("#pageContent").replaceChildren(content);
@@ -561,6 +581,12 @@ function renderFilters(section) {
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const values = Object.fromEntries(Object.entries(controls).map(([key, input]) => [key, input.value.trim()]));
+    if (values.start && values.end && values.start >= values.end) {
+      error.textContent = "品質分析起日須早於不含當日的結束日期，最多 93 天。";
+      error.hidden = false;
+      controls.start.focus();
+      return;
+    }
     if (values.from && values.to && values.from > values.to) {
       error.textContent = "起始日期不能晚於結束日期。日期範圍以 UTC 計算，包含起訖兩日。";
       error.hidden = false;
@@ -577,7 +603,7 @@ function renderFilters(section) {
 function renderList(section, data) {
   const root = element("div");
   const notes = {
-    users: "管理員身分僅由 VIDORA_ADMIN_EMAILS 設定，無法在此授予或移除，也不能停用環境管理員。額度按 UTC 月份計算；留白代表不限次數，0 代表禁止新 AI 請求。",
+    users: "管理角色由部署環境授權，無法在此授予或移除；營運僅可編輯一般使用者，唯讀角色顯示遮蔽紀錄。額度按 UTC 月份計算；留白代表不限次數，0 代表禁止新 AI 請求。",
     services: "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。連線測試只讀取 models，不發出計費推論請求。",
     keys: "新增金鑰需要部署設定 VIDORA_KEY_ENCRYPTION_KEY，後端以 AES-GCM 加密儲存。環境金鑰只能檢視狀態；使用中的金鑰無法刪除，請先解除服務綁定。",
     usage: "僅儲存請求中繼資料，不包含提示詞、模型回答、圖片或音訊。Token 未回報時顯示「—」，不推估實際帳單費用。日期為含起訖兩日的 UTC 日期。",
@@ -593,7 +619,7 @@ function renderList(section, data) {
   const first = data.total ? data.offset + 1 : 0;
   const last = data.offset + data.items.length;
   toolbar.append(element("p", "list-summary", `共 ${number(data.total)} 筆${data.total ? ` · 顯示 ${number(first)}–${number(last)} 筆` : ""}`));
-  if (SECTIONS[section].export) {
+  if (SECTIONS[section].export && can("exports.read")) {
     const link = element("a", "button secondary small", "↓ 匯出 CSV");
     const query = queryFor(section, false);
     link.href = `/api/admin/export/${section}${query ? `?${query}` : ""}`;
@@ -601,7 +627,7 @@ function renderList(section, data) {
     toolbar.append(link);
   }
   panel.append(toolbar);
-  if (SECTIONS[section].export) panel.append(element("p", "export-note", "匯出已套用的篩選條件，最多 10,000 筆。日期與時間使用 UTC；檔案可能包含個人資料，請妥善保管。"));
+  if (SECTIONS[section].export && can("exports.read")) panel.append(element("p", "export-note", "匯出已套用的篩選條件，最多 10,000 筆。日期與時間使用 UTC；檔案可能包含個人資料，請妥善保管。"));
   if (!data.items.length) panel.append(emptyState(section === "keys" ? "尚無可管理的金鑰" : "目前沒有符合條件的紀錄", section === "users" ? "使用「新增使用者」授權帳號，或調整搜尋關鍵字。" : "試著調整篩選條件，或稍後重新整理。"));
   else {
     const { headers, rows } = listRows(section, data.items);
@@ -677,15 +703,15 @@ function listRows(section, items) {
       identity.append(element("span", "cell-secondary", sourceLabel(user.source)));
       const access = element("div", "badge-stack");
       access.append(badge(user.enabled ? "已啟用" : "已停用", user.enabled ? "ok" : "muted"));
-      if (user.is_admin) access.append(badge("環境管理員", "teal"));
-      return [identity, access, quotaCell(user), number(user.video_count), utcDate(user.last_login_at), actionGroup(
+      if (user.admin_role || user.is_admin) access.append(badge(ROLE_LABELS[user.admin_role] || "完整管理員", "teal"));
+      return [identity, access, quotaCell(user), number(user.video_count), utcDate(user.last_login_at), canManageUser(user) ? actionGroup(
         button("編輯", () => openUserEditor(user)),
         button("撤銷登入", (event) => runAction(event.currentTarget, {
           title: "撤銷此使用者的所有登入？", message: `${user.email} 的所有裝置將需要重新登入。此操作不會刪除帳號、影片或檔案。${user.email === adminState.session?.email ? "\n這也包含你目前的管理員工作階段。" : ""}`,
           path: `/api/admin/users/${encodeURIComponent(user.email)}/revoke-sessions`, success: "已撤銷此帳號的所有登入。",
           after: user.email === adminState.session?.email ? () => setAuthGate("你已撤銷目前帳號的所有登入，請重新登入。") : null,
         }), "button text small subtle-danger"),
-      )];
+      ) : element("span", "cell-secondary", "唯讀")];
     }),
   };
   if (section === "services") return {
@@ -694,14 +720,14 @@ function listRows(section, items) {
       cellLines(service.name, service.base_url), cellLines(kindLabel(service.kind), service.model),
       cellLines(service.key_id || "未綁定", service.key_available ? "金鑰可用" : "金鑰未設定或已停用", true),
       serviceState(service), badge(service.read_only ? "環境 · 唯讀" : sourceLabel(service.source), service.read_only ? "muted" : "teal"),
-      actionGroup(
+      can("services.write") ? actionGroup(
         button(service.read_only ? "建立自訂設定" : "編輯", () => openServiceEditor(service, Boolean(service.read_only))),
         button("測試連線", (event) => testService(service, event.currentTarget)),
         !service.read_only && button("刪除", (event) => runAction(event.currentTarget, {
           title: "刪除這個 AI 服務？", message: `將移除「${service.name}」的後台設定，保留既有紀錄及金鑰。若同類型已無後台服務，可恢復使用環境服務；否則須確認仍有啟用中的預設服務。`,
           path: `/api/admin/services/${encodeURIComponent(service.id)}`, method: "DELETE", success: "已刪除 AI 服務，請確認預設服務狀態。",
         }), "button text small subtle-danger"),
-      ),
+      ) : element("span", "cell-secondary", "唯讀"),
     ]),
   };
   if (section === "keys") return {
@@ -730,7 +756,7 @@ function listRows(section, items) {
     headers: ["錯誤摘要", "來源 / 操作", "使用者", "處理狀態", "發生時間（UTC）", "操作"],
     rows: items.map((row) => [
       element("span", "cell-summary", row.message || "未提供摘要"), cellLines(sourceLabel(row.source), row.operation), row.owner || "—", badge(row.resolved ? "已處理" : "待處理", row.resolved ? "ok" : "warning"), utcDate(row.created_at),
-      actionGroup(button("詳情", () => showRecord("服務錯誤詳情", errorFields(row))), button(row.resolved ? "重新開啟" : "標記已處理", (event) => runAction(event.currentTarget, {
+      actionGroup(button("詳情", () => showRecord("服務錯誤詳情", errorFields(row))), can("errors.write") && button(row.resolved ? "重新開啟" : "標記已處理", (event) => runAction(event.currentTarget, {
         path: `/api/admin/errors/${encodeURIComponent(row.id)}`, method: "PUT", body: { resolved: !row.resolved }, success: row.resolved ? "已重新開啟此錯誤。" : "已標記為已處理。",
       }))),
     ]),
@@ -759,11 +785,11 @@ function listRows(section, items) {
       }
       return [cellLines(job.video_title || "未提供影片標題", job.owner), cellLines(kindLabel(job.kind), job.id, true), progress, number(job.attempt), utcDate(job.updated_at), actionGroup(
         button("詳情 / 日誌", () => showJob(job)),
-        ["queued", "running"].includes(job.status) && button("取消", (event) => runAction(event.currentTarget, {
+        can("jobs.write") && ["queued", "running"].includes(job.status) && button("取消", (event) => runAction(event.currentTarget, {
           title: "取消這個使用者的工作？", message: `擁有者：${job.owner}\n影片：${job.video_title || job.video_id}\n工作將停止繼續處理；已完成的步驟與既有檔案不會被刪除。已送出的 AI 請求可能仍會完成。`,
           path: `/api/admin/jobs/${encodeURIComponent(job.id)}/cancel`, success: "已送出取消工作要求。",
         }), "button text small subtle-danger"),
-        ["failed", "cancelled"].includes(job.status) && button("重試", (event) => runAction(event.currentTarget, {
+        can("jobs.write") && ["failed", "cancelled"].includes(job.status) && button("重試", (event) => runAction(event.currentTarget, {
           title: "以原擁有者的身分重試工作？", message: `擁有者：${job.owner}\n影片：${job.video_title || job.video_id}\n重試可能再次送出 AI 請求並計入該使用者的每月額度。`,
           path: `/api/admin/jobs/${encodeURIComponent(job.id)}/retry`, success: "已將工作加入重試佇列。",
         })),
@@ -955,8 +981,9 @@ function openUserEditor(user = null) {
   const email = inputField("email", "Google 帳號電子郵件", user?.email || "", { type: "email", required: true, disabled: Boolean(user), maxLength: 254, autoComplete: "off" });
   const name = inputField("display_name", "顯示名稱", user?.display_name || "", { maxLength: 120, autoComplete: "off" });
   const limit = inputField("monthly_limit", "每月 AI 請求額度", user?.monthly_limit ?? "", { type: "number", min: 0, max: 1_000_000_000, step: 1, placeholder: "不限次數", help: "留白＝不限次數；0＝禁止新 AI 請求。依 UTC 月份計算，清理紀錄不會重設用量。" });
-  const enabled = checkboxField("enabled", user?.is_admin ? "環境管理員必須維持啟用（唯讀）" : "允許此帳號登入", user?.is_admin || (user ? user.enabled : true), Boolean(user?.is_admin));
-  const role = element("p", "inline-note", user?.is_admin ? "身分：管理員（由 VIDORA_ADMIN_EMAILS 指定，無法在此變更）。" : "身分：一般使用者。管理員只能透過 VIDORA_ADMIN_EMAILS 設定，無法在此提升權限。");
+  const staff = Boolean(user?.admin_role || user?.is_admin);
+  const enabled = checkboxField("enabled", staff ? "部署角色必須維持啟用（唯讀）" : "允許此帳號登入", staff || (user ? user.enabled : true), staff);
+  const role = element("p", "inline-note", staff ? `身分：${ROLE_LABELS[user.admin_role] || "完整管理員"}（由部署環境指定，無法在此變更）。` : "身分：一般使用者。管理角色只能透過部署環境設定，無法在此提升權限。");
   showEditor(user ? "編輯使用者" : "新增使用者", "停用只會撤銷存取權限，不會刪除使用者的既有影片與檔案。每月額度僅計算 AI 請求次數，不代表帳單金額。", [email.node, name.node, limit.node, enabled.node, role], async () => {
     const body = { display_name: name.input.value.trim(), enabled: Boolean(enabled.input.checked), monthly_limit: parseQuota(limit.input) };
     if (!user) body.email = email.input.value.trim();
@@ -1183,19 +1210,32 @@ function renderRetention(data) {
   return root;
 }
 
+function renderRoles() {
+  const root = element("section", "panel");
+  root.append(panelHeading("部署授權與權限範圍", "目前角色：" + (ROLE_LABELS[adminState.session?.admin_role] || "未授權")));
+  root.append(table(["角色", "環境變數", "權限範圍"], [
+    ["完整管理員", "VIDORA_ADMIN_EMAILS", "全部功能，包括金鑰、系統設定、備份、單價、預算與 CSV 匯出。"],
+    ["營運管理", "VIDORA_OPERATOR_EMAILS", "檢視報表；管理一般使用者、工作、錯誤及確認告警。不得修改部署角色、金鑰或系統設定，不能匯出 CSV。"],
+    ["唯讀檢視", "VIDORA_VIEWER_EMAILS", "檢視報表與遮蔽紀錄；不得修改資料、確認告警、取得金鑰或匯出 CSV。"],
+  ], "管理角色權限矩陣"));
+  root.append(element("p", "inline-note", "使用逗號分隔 Google 電子郵件；重複授權依完整管理員 → 營運 → 唯讀優先。修改部署環境並重啟後，每個 API 即時重新判斷角色。角色移除不等於刪除帳號；一般使用者授權仍依允許清單與帳號狀態判斷。"));
+  return root;
+}
+
 async function bootstrap() {
   $("#retryAuthButton").disabled = true;
   $("#authGate").setAttribute("aria-busy", "true");
   try {
     const session = await api("/api/session");
     adminState.session = session;
-    if (!session.authenticated || session.is_admin !== true) {
-      setAuthGate(session.authenticated ? "目前的帳號不是管理員。請以 VIDORA_ADMIN_EMAILS 指定的 Google 帳號登入，或返回影片工作區。" : "請使用 VIDORA_ADMIN_EMAILS 指定的 Google 帳號登入。此後台需要管理員權限。");
+    if (!session.authenticated || !session.admin_role || !Array.isArray(session.admin_capabilities)) {
+      setAuthGate(session.authenticated ? "目前帳號未獲部署者授予管理角色，請返回工作區或聯絡部署者。" : "請使用部署者授權的 Google 帳號登入。此後台需要管理角色。");
       return;
     }
     adminState.authorized = true;
     adminState.active = currentHash();
-    $("#adminEmail").textContent = session.email || "已驗證管理員";
+    $("#adminEmail").textContent = `${ROLE_LABELS[session.admin_role] || "管理角色"} · ${session.email || "已驗證"}`;
+    document.querySelectorAll("[data-section]").forEach((link) => { link.hidden = !canView(link.dataset.section); });
     $("#authGate").hidden = true;
     $("#authGate").setAttribute("aria-busy", "false");
     $("#adminShell").hidden = false;
@@ -1217,6 +1257,8 @@ $("#createButton").addEventListener("click", () => {
   if (adminState.active === "users") openUserEditor();
   else if (adminState.active === "keys") openKeyEditor();
   else if (adminState.active === "services") openServiceEditor();
+  else if (adminState.active === "pricing" && can("pricing.write")) openPricingEditor();
+  else if (adminState.active === "backups" && can("backups.write")) createBackup();
 });
 $("#retryAuthButton").addEventListener("click", bootstrap);
 $("#openNavButton").addEventListener("click", () => {

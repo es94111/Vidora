@@ -27,7 +27,11 @@ if (typeof WebSocket !== "function") {
 
 const stamp = "2026-06-15T12:30:00Z";
 const malicious = '<img src=x onerror="window.__injected=true">';
-const admin = { authenticated: true, is_admin: true, email: "admin@example.test" };
+const READ_CAPABILITIES = ["overview.read", "users.read", "services.read", "usage.read", "errors.read", "audit.read", "jobs.read", "health.read", "alerts.read", "costs.read", "quality.read"];
+const adminCapabilities = [...READ_CAPABILITIES, "users.write", "jobs.write", "errors.write", "alerts.ack", "logs.read", "exports.read", "services.write", "keys.read", "keys.write", "settings.read", "settings.write", "backups.read", "backups.write", "pricing.read", "pricing.write", "budgets.read", "budgets.write"];
+const admin = { authenticated: true, admin_role: "admin", admin_capabilities: adminCapabilities, email: "admin@example.test" };
+const operator = { authenticated: true, admin_role: "operator", admin_capabilities: [...READ_CAPABILITIES, "users.write", "jobs.write", "errors.write", "alerts.ack", "logs.read"], email: "operator@example.test" };
+const viewer = { authenticated: true, admin_role: "viewer", admin_capabilities: [...READ_CAPABILITIES], email: "viewer@example.test" };
 const users = [
   { email: "admin@example.test", display_name: "部署管理員", enabled: true, is_admin: true, source: "environment", monthly_limit: null, month_used: 2, video_count: 1, last_login_at: stamp, created_at: stamp },
   { email: "user+tag@example.test", display_name: malicious, enabled: true, is_admin: false, source: "database", monthly_limit: 10, month_used: 3, video_count: 2, last_login_at: stamp, created_at: stamp },
@@ -52,6 +56,46 @@ const jobs = [
 const logs = Array.from({ length: 102 }, (_, index) => ({ id: index + 1, level: "info", stage: "process", message: `日誌 ${index + 1}`, created_at: stamp }));
 let retention = { usage_days: 90, error_days: 90, audit_days: 365, minimum_audit_days: 30, last_cleanup_at: "" };
 const health = { status: "ok", checked_at: stamp, checks: [{ name: "SQLite", status: "ok", detail: "本機設定正常" }], storage: { total_bytes: 1024 ** 3, free_bytes: 1024 ** 2, database_bytes: 2048 } };
+let alertSettings = {
+  enabled: true, failure_enabled: true, failure_lookback_minutes: 60, failure_threshold_percent: 20, failure_min_samples: 10,
+  stuck_enabled: true, stuck_minutes: 30, quota_enabled: true, quota_percent: 80, budget_enabled: true, cooldown_minutes: 60,
+  webhook_enabled: false, webhook_url_configured: true, webhook_secret_ready: false,
+};
+const alerts = [{
+  id: "alert-1", kind: "failure", severity: "warning", title: "AI 失敗率超過門檻", message: malicious, active: true,
+  occurrences: 3, created_at: stamp, updated_at: stamp, acknowledged_at: null, acknowledged_by: "",
+  webhook_state: "disabled", attempts: 0, next_attempt_at: null, delivered_at: null, delivery_error: "", metadata: { window_minutes: 60 },
+}, {
+  id: "alert-2", kind: "stuck", severity: "critical", title: "工作停滯過久", message: "有工作需要人工檢查。", active: true,
+  occurrences: 1, created_at: stamp, updated_at: stamp, acknowledged_at: null, acknowledged_by: "",
+  webhook_state: "disabled", attempts: 0, next_attempt_at: null, delivered_at: null, delivery_error: "", metadata: { job_id: "job-1" },
+}];
+let backupSettings = {
+  enabled: false, daily_utc: "03:00", retain_count: 7, max_archive_bytes: 2 * 1024 ** 3, storage_mode: "local",
+  consistency: "快照一致性取決於所有寫入活動整合。", media_notice: "包含 DATA_DIR/media；S3 物件需另行備份。",
+  restore_guidance: "停止伺服器後使用離線還原 CLI。",
+};
+const backups = [{
+  id: "backup-1", status: "complete", created_at: 1781526600, finished_at: 1781526660, size_bytes: 2048,
+  sha256: "a".repeat(64), storage_mode: "local", error: "", claim_until: null,
+}];
+const pricing = [{ id: "price-1", service_id: "service-1", model: "test-model", input_usd_per_million: "0.150000", output_usd_per_million: "0.600000", updated_at: stamp }];
+let budgets = { currency: "USD", global_usd: "10.000000", per_owner_usd: { "user+tag@example.test": "2.500000" }, warn_percent: "80.000000", enforcement: "warn_only" };
+const costs = {
+  month: "2026-06", currency: "USD", source: "estimate_not_provider_bill", rounding: "half_up_per_request_microdollar",
+  totals: {
+    known: 20, unknown: 2, pending: 1, requests: 23, estimated_usd: "1.234567", estimate_complete: false,
+    budget: { budget_usd: "10.000000", threshold_usd: "8.000000", reached: false, exceeded: false, enforcement: "warn_only", coverage_incomplete: true },
+  },
+  owners: [{ owner: "user+tag@example.test", requests: 23, known: 20, unknown: 2, pending: 1, estimated_usd: "1.234567", estimate_complete: false, coverage_incomplete: true, budget: { budget_usd: "2.500000", threshold_usd: "2.000000", reached: false, exceeded: false, enforcement: "warn_only", coverage_incomplete: true } }],
+  budgets, coverage: "已清理或未定價的歷史請求無法估算。",
+};
+const quality = {
+  items: [{ service_id: "service-1", service_name: "主要對話", model: "test-model", kind: "chat", successes: 9, failures: 1, invalid_durations: 1, completed_attempts: 10, success_rate: 0.9, latency_samples: 8, average_ms: 1200, p95_ms: 1800 }],
+  start: "2026-05-17", end: "2026-06-15", timezone: "UTC", matched_records: 12, sampled_records: 12, sample_limit: 100000, sampled: false,
+  group_limit: 500, omitted_completed_attempts: 0, excluded: { running: 1, blocked: 1, other_status: 0, invalid_duration: 1 },
+  oldest_retained_at: "2026-03-01T00:00:00Z", coverage: "只涵蓋保留中的紀錄。", p95_method: "nearest_rank", success_rate_unit: "fraction",
+};
 const requests = [];
 let session = { ...admin };
 let fault = null;
@@ -78,6 +122,75 @@ function fixture(path, url, method, body) {
     return retention;
   }
   if (path === "/api/admin/retention/cleanup") return { deleted: { usage: 2, errors: 1, audit: 0 } };
+  if (path === "/api/admin/alerts/settings") {
+    if (method === "PUT") {
+      Object.assign(alertSettings, body);
+      if (body.webhook_url === "") alertSettings.webhook_url_configured = false;
+      else if (body.webhook_url) alertSettings.webhook_url_configured = true;
+    }
+    return alertSettings;
+  }
+  if (path === "/api/admin/backups/settings") {
+    if (method === "PUT") Object.assign(backupSettings, body);
+    return backupSettings;
+  }
+  if (path === "/api/admin/budgets") {
+    if (method === "PUT") budgets = { ...body };
+    return budgets;
+  }
+  if (path === "/api/admin/costs") return costs;
+  if (path === "/api/admin/quality") return quality;
+  if (path === "/api/admin/alerts" && method === "GET") {
+    let items = alerts;
+    if (url.searchParams.has("acknowledged")) items = items.filter((row) => Boolean(row.acknowledged_at) === (url.searchParams.get("acknowledged") === "1"));
+    if (url.searchParams.has("active")) items = items.filter((row) => row.active === (url.searchParams.get("active") === "1"));
+    return listed(items, url);
+  }
+  if (/^\/api\/admin\/alerts\/[^/]+$/.test(path) && method === "PUT") {
+    const alert = alerts.find((row) => row.id === decodeURIComponent(path.split("/").at(-1)));
+    if (alert && body?.acknowledged) Object.assign(alert, { acknowledged_at: stamp, acknowledged_by: session.email });
+    return { alert };
+  }
+  if (path === "/api/admin/backups") {
+    if (method === "POST") {
+      const backup = { ...backups[0], id: "backup-created", status: "complete", created_at: 1781527000, finished_at: 1781527060 };
+      backups.unshift(backup);
+      return { backup };
+    }
+    return listed(backups, url);
+  }
+  if (/^\/api\/admin\/backups\/[^/]+\/validate$/.test(path) && method === "POST") {
+    const backup = backups.find((row) => row.id === decodeURIComponent(path.split("/")[4]));
+    if (backup) backup.status = "complete";
+    return { backup };
+  }
+  if (/^\/api\/admin\/backups\/[^/]+\/download$/.test(path)) {
+    return { download: true };
+  }
+  if (/^\/api\/admin\/backups\/[^/]+$/.test(path) && method === "DELETE") {
+    const index = backups.findIndex((row) => row.id === decodeURIComponent(path.split("/").at(-1)));
+    if (index >= 0) backups.splice(index, 1);
+    return { deleted: true };
+  }
+  if (path === "/api/admin/pricing") {
+    if (method === "POST") {
+      const price = { ...pricing[0], id: "price-created", ...body, updated_at: stamp };
+      pricing.unshift(price);
+      return { price };
+    }
+    return listed(pricing, url);
+  }
+  if (/^\/api\/admin\/pricing\/[^/]+$/.test(path)) {
+    const index = pricing.findIndex((row) => row.id === decodeURIComponent(path.split("/").at(-1)));
+    if (method === "PUT" && index >= 0) {
+      pricing[index] = { ...pricing[index], ...body, updated_at: stamp };
+      return { price: pricing[index] };
+    }
+    if (method === "DELETE") {
+      if (index >= 0) pricing.splice(index, 1);
+      return { deleted: true };
+    }
+  }
   if (/\/services\/[^/]+\/test$/.test(path)) return { ok: true, message: "測試連線完成", latency_ms: 123 };
   if (/\/jobs\/[^/]+\/logs$/.test(path)) {
     const after = Number(url.searchParams.get("after") || 0);
@@ -115,7 +228,7 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://127.0.0.1");
     const path = url.pathname;
-    const assets = { "/admin": ["admin.html", "text/html; charset=utf-8"], "/static/admin.js": ["admin.js", "text/javascript; charset=utf-8"], "/static/admin.css": ["admin.css", "text/css; charset=utf-8"], "/static/favicon.svg": ["favicon.svg", "image/svg+xml"] };
+    const assets = { "/admin": ["admin.html", "text/html; charset=utf-8"], "/static/admin.js": ["admin.js", "text/javascript; charset=utf-8"], "/static/admin-operations.js": ["admin-operations.js", "text/javascript; charset=utf-8"], "/static/admin.css": ["admin.css", "text/css; charset=utf-8"], "/static/favicon.svg": ["favicon.svg", "image/svg+xml"] };
     if (assets[path]) {
       res.writeHead(200, { "Content-Type": assets[path][1] });
       res.end(readFileSync(join(ROOT, "static", assets[path][0])));
@@ -241,14 +354,18 @@ try {
   await cdp.send("Runtime.enable");
   await cdp.send("Page.enable");
 
-  for (const denied of [{ authenticated: false, is_admin: false }, { authenticated: true, is_admin: false }, { authenticated: true, is_admin: "true" }]) {
-    session = denied;
+  for (const denied of [
+    { session: { authenticated: false }, message: /請使用部署者授權的 Google 帳號登入/ },
+    { session: { authenticated: true, email: "nobody@example.test" }, message: /未獲部署者授予管理角色/ },
+    { session: { authenticated: true, email: "nobody@example.test", admin_role: "admin", admin_capabilities: "all" }, message: /未獲部署者授予管理角色/ },
+  ]) {
+    session = denied.session;
     const start = requests.length;
     await reload();
     assert.equal(await cdp.evaluate('document.querySelector("#adminShell").hidden'), true);
     assert.equal(await cdp.evaluate('document.querySelector("#authGate").hidden'), false);
     assert.equal(requests.slice(start).some((row) => row.path.startsWith("/api/admin/")), false, "denied session does not request administrator data");
-    assert.match(await text("#authMessage"), /VIDORA_ADMIN_EMAILS/);
+    assert.match(await text("#authMessage"), denied.message);
   }
   session = { ...admin };
   await reload();
@@ -257,7 +374,7 @@ try {
   assert.equal(await cdp.evaluate('document.querySelectorAll(".trend-column").length'), 2);
   assert.match(await text(".chart-data"), /2026-06-14.*12.*1/);
 
-  for (const section of ["users", "services", "keys", "usage", "errors", "audit", "jobs", "health", "retention"]) {
+  for (const section of ["users", "roles", "jobs", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "retention"]) {
     await cdp.evaluate(`navigate(${JSON.stringify(section)})`);
     assert.equal(await cdp.evaluate('document.querySelector("#pageContent").getAttribute("aria-busy")'), "false");
     assert.equal(await cdp.evaluate('document.querySelector(".failure-state") !== null'), false, `${section} renders`);
@@ -265,6 +382,120 @@ try {
     assert.equal(await cdp.evaluate('window.__injected === true'), false);
     assert.equal(await cdp.evaluate('document.querySelector("#pageContent img") !== null'), false, "untrusted API strings remain text");
   }
+
+  await cdp.evaluate("navigate('alerts')");
+  assert.match(await text("#pageContent"), /AI 失敗率超過門檻/);
+  assert.match(await text("#pageContent"), /發生 3 次/);
+  await clickText("詳情");
+  assert.match(await text("#detailContent"), /window_minutes/);
+  await cdp.evaluate("closeDetail()");
+  await clickText("確認");
+  await waitFor("adminState.pending.size === 0");
+  assert.deepEqual(lastMutation("/api/admin/alerts/alert-1").body, { acknowledged: true });
+
+  await waitFor('document.querySelector("#pageContent").getAttribute("aria-busy") === "false"');
+  await clickText("通知設定");
+  await waitFor('document.querySelector("#editorDialog").open');
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-webhook_url").value'), "", "write-only webhook URL is never prefilled");
+  assert.match(await cdp.evaluate('document.querySelector("#editor-webhook_url").placeholder'), /已設定/);
+  await submitEditor({ webhook_enabled: false });
+  await editorClosed();
+  const omittedUrl = lastMutation("/api/admin/alerts/settings");
+  assert.equal(Object.hasOwn(omittedUrl.body, "webhook_url"), false, "blank webhook field preserves the stored URL");
+  await clickText("通知設定");
+  await waitFor('document.querySelector("#editorDialog").open');
+  await submitEditor({ webhook_enabled: false, clear_webhook_url: true });
+  await editorClosed();
+  assert.equal(lastMutation("/api/admin/alerts/settings").body.webhook_url, "");
+  await clickText("通知設定");
+  await waitFor('document.querySelector("#editorDialog").open');
+  const beforeInvalidWebhook = requests.length;
+  await submitEditor({ webhook_enabled: true, clear_webhook_url: false });
+  await waitFor('!document.querySelector("#editorError").hidden && !adminState.editorBusy');
+  assert.match(await text("#editorError"), /請先設定公開 HTTPS URL/);
+  assert.equal(requests.length, beforeInvalidWebhook);
+  await cdp.evaluate("closeEditor()");
+
+  await cdp.evaluate("navigate('backups')");
+  assert.match(await text("#pageContent"), /2026\/06\/15/);
+  assert.doesNotMatch(await text("#pageContent"), /Invalid Date|1970-01-01|NaN/);
+  assert.match(await text("#pageContent"), /SQLite＋本機媒體/);
+  assert.equal(await cdp.evaluate('document.querySelector(\'a[download][href*="/download"]\').getAttribute("href")'), "/api/admin/backups/backup-1/download");
+  await cdp.evaluate('document.querySelector("#createButton").click()');
+  await confirm();
+  await waitFor("adminState.pending.size === 0");
+  assert.deepEqual(lastMutation("/api/admin/backups").body, {});
+  await clickText("驗證");
+  await waitFor("adminState.pending.size === 0");
+  assert.equal(lastMutation("/api/admin/backups/backup-created/validate").method, "POST");
+  await clickText("刪除");
+  await confirm();
+  await waitFor("adminState.pending.size === 0");
+  assert.equal(lastMutation("/api/admin/backups/backup-created").method, "DELETE");
+  await clickText("備份設定");
+  await waitFor('document.querySelector("#editorDialog").open');
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-max_archive_gib").value'), "2");
+  await submitEditor({ enabled: true, daily_utc: "04:05", retain_count: "5", max_archive_gib: "1" });
+  await editorClosed();
+  assert.deepEqual(lastMutation("/api/admin/backups/settings").body, {
+    enabled: true, daily_utc: "04:05", retain_count: 5, max_archive_bytes: 1024 ** 3,
+  });
+
+  await cdp.evaluate("navigate('pricing')");
+  assert.match(await text("#pageContent"), /US\$ 0\.150000/);
+  await cdp.evaluate('document.querySelector("#createButton").click()');
+  await waitFor('document.querySelector("#editorDialog").open');
+  await submitEditor({ service_id: "service-2", model: "priced-model", input_usd_per_million: "0.25", output_usd_per_million: "1.5" });
+  await editorClosed();
+  assert.deepEqual(lastMutation("/api/admin/pricing").body, { service_id: "service-2", model: "priced-model", input_usd_per_million: "0.25", output_usd_per_million: "1.5" });
+  await clickText("編輯");
+  await waitFor('document.querySelector("#editorDialog").open');
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-service_id").disabled'), true);
+  await submitEditor({ input_usd_per_million: "0.3", output_usd_per_million: "1.75" });
+  await editorClosed();
+  assert.deepEqual(lastMutation("/api/admin/pricing/price-created").body, { service_id: "service-2", model: "priced-model", input_usd_per_million: "0.3", output_usd_per_million: "1.75" });
+  await clickText("刪除");
+  await confirm();
+  await waitFor("adminState.pending.size === 0");
+  assert.equal(lastMutation("/api/admin/pricing/price-created").method, "DELETE");
+
+  await cdp.evaluate("navigate('budgets')");
+  assert.match(await text("#pageContent"), /US\$ 10\.000000/);
+  await clickText("編輯預算");
+  await waitFor('document.querySelector("#editorDialog").open');
+  await submitEditor({ global_usd: "20.5", warn_percent: "75", per_owner_usd: "user+tag@example.test=5\nother@example.test=3.25" });
+  await editorClosed();
+  assert.deepEqual(lastMutation("/api/admin/budgets").body, {
+    currency: "USD", global_usd: "20.5", per_owner_usd: { "user+tag@example.test": "5", "other@example.test": "3.25" }, warn_percent: "75", enforcement: "warn_only",
+  });
+
+  await cdp.evaluate("navigate('costs')");
+  assert.match(await text("#pageContent"), /US\$ 1\.234567/);
+  assert.match(await text("#pageContent"), /不完整/);
+  assert.match(await text("#pageContent"), /僅警示/);
+  await cdp.evaluate("navigate('quality')");
+  assert.match(await text("#pageContent"), /90\.0%/);
+  assert.match(await text("#pageContent"), /結束（不含）/);
+  assert.match(await text("#pageContent"), /nearest_rank/);
+
+  session = operator;
+  await reload();
+  const operatorNav = await cdp.evaluate("Object.fromEntries([...document.querySelectorAll('[data-section]')].map(link => [link.dataset.section, link.hidden]))");
+  for (const hidden of ["backups", "pricing", "budgets", "keys", "retention"]) assert.equal(operatorNav[hidden], true, `operator cannot open ${hidden}`);
+  for (const visible of ["overview", "users", "roles", "alerts", "costs", "quality"]) assert.equal(operatorNav[visible], false, `operator can open ${visible}`);
+  await cdp.evaluate("navigate('alerts')");
+  assert.equal(await cdp.evaluate('[...document.querySelectorAll("tbody button")].some(node => node.textContent.trim() === "確認")'), true, "operators may acknowledge alerts");
+
+  session = viewer;
+  await reload();
+  await cdp.evaluate("navigate('alerts')");
+  assert.equal(await cdp.evaluate('[...document.querySelectorAll("tbody button")].some(node => node.textContent.trim() === "確認")'), false, "viewers cannot acknowledge alerts");
+  await cdp.evaluate("navigate('usage')");
+  assert.equal(await cdp.evaluate('document.querySelector("a[download]") !== null'), false, "viewers cannot export CSV");
+  await cdp.evaluate("navigate('users')");
+  assert.equal(await cdp.evaluate('[...document.querySelectorAll("tbody button")].length'), 0, "viewers cannot mutate users");
+  session = admin;
+  await reload();
 
   await cdp.evaluate("navigate('usage')");
   assert.match(await text("tbody tr:first-child"), /— \/ —/);

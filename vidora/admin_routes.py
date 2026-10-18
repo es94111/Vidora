@@ -3,7 +3,7 @@ import json
 import re
 import urllib.parse
 
-from . import admin, auth, store
+from . import access, admin, alerts, auth, backups, costs, quality, store
 
 
 class AdminRoutes:
@@ -11,8 +11,12 @@ class AdminRoutes:
         user = auth.read_session(self._cookie(auth.COOKIE_NAME)) if auth.enabled() else None
         if not user:
             return self._error(401, "管理後台需要使用已授權的 Google 帳號登入；本機免登入模式不開放後台。")
-        if not admin.is_admin(user["email"]):
-            return self._error(403, "此帳號不是管理員。請由部署者設定 VIDORA_ADMIN_EMAILS。")
+        suffix = path[len("/api/admin/"):].rstrip("/")
+        capability = access.endpoint_capability(method, suffix)
+        if not access.role(user["email"]):
+            return self._error(403, "此帳號未獲授權管理角色，請聯絡部署者。")
+        if capability and not access.can(user["email"], capability):
+            return self._error(403, "目前管理角色無權執行此操作。")
         if method != "GET":
             if not self._require_same_origin():
                 return
@@ -20,6 +24,8 @@ class AdminRoutes:
                 return self._error(403, "跨來源修改要求已拒絕。")
             if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
                 return self._error(415, "後台修改操作只接受 application/json。")
+        if not capability:
+            return self._error(404, "找不到後台路徑。")
         query = {key: values[0] for key, values in raw_query.items()}
         actor = user["email"]
         suffix = path[len("/api/admin/"):].rstrip("/")
@@ -37,16 +43,37 @@ class AdminRoutes:
 
     def _admin_get(self, suffix, query, actor):
         single = {"overview": admin.overview, "health": admin.health, "retention": admin.retention}
-        lists = {"users": admin.list_users, "services": admin.list_services, "keys": admin.list_keys}
+        single.update({"alerts/settings": alerts.get_settings, "backups/settings": backups.get_settings, "budgets": costs.get_budgets})
+        lists = {"users": admin.list_users, "services": admin.list_services, "keys": admin.list_keys,
+                 "alerts": alerts.list_alerts, "backups": backups.list_backups, "pricing": costs.list_pricing}
         if suffix in single:
-            return self._json(200, single[suffix]())
+            result = single[suffix]()
+            if suffix == "overview":
+                result["services"] = access.public_services({"items": result.get("services", [])}, actor)["items"]
+            return self._json(200, result)
         if suffix in lists:
-            return self._json(200, lists[suffix](query))
+            result = lists[suffix](query)
+            if suffix == "services":
+                result = access.public_services(result, actor)
+            return self._json(200, access.redact_records(result, suffix, actor))
         if suffix in {"usage", "errors", "audit", "jobs"}:
-            return self._json(200, admin.list_records(suffix, query))
+            return self._json(200, access.redact_records(admin.list_records(suffix, query), suffix, actor))
+        if suffix == "costs":
+            result = costs.report(query)
+            if access.role(actor) == "viewer":
+                for owner in result["owners"]:
+                    owner["owner"] = access.masked_email(owner["owner"])
+            if access.role(actor) != "admin":
+                result.pop("budgets", None)
+            return self._json(200, result)
+        if suffix == "quality":
+            return self._json(200, quality.report(query))
+        match = re.fullmatch(r"backups/([^/]+)/download", suffix)
+        if match:
+            return self._admin_download_backup(actor, match[1])
         match = re.fullmatch(r"jobs/([^/]+)/logs", suffix)
         if match:
-            return self._json(200, admin.job_logs(match[1], query))
+            return self._json(200, access.redact_records(admin.job_logs(match[1], query), "logs", actor))
         match = re.fullmatch(r"export/(usage|errors|audit)", suffix)
         if match:
             body, total = admin.export_csv(actor, match[1], query)
@@ -63,7 +90,44 @@ class AdminRoutes:
             return
         raise admin.AdminError(404, "找不到後台路徑。")
 
+    def _admin_download_backup(self, actor, backup_id):
+        with backups.download_backup(backup_id) as (path, filename):
+            admin.audit(actor, "backup.download", backup_id)
+            with path.open("rb") as stream:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+                self.send_header("Content-Length", str(path.stat().st_size))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                try:
+                    while chunk := stream.read(256 * 1024):
+                        self.wfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    self.close_connection = True
+
     def _admin_write(self, method, suffix, payload, actor):
+        if method == "PUT" and suffix in {"alerts/settings", "backups/settings", "budgets"}:
+            function = {"alerts/settings": alerts.save_settings, "backups/settings": backups.save_settings,
+                        "budgets": costs.save_budgets}[suffix]
+            return self._json(200, function(actor, payload))
+        if method == "POST" and suffix == "backups":
+            return self._json(201, {"backup": backups.create_backup(actor)})
+        if method == "POST" and suffix == "pricing":
+            return self._json(201, {"price": costs.save_pricing(actor, payload)})
+        match = re.fullmatch(r"(alerts|pricing|backups)/([^/]+)(/validate)?", suffix)
+        if match:
+            resource, identifier, action = match.groups()
+            if method == "PUT" and resource == "alerts" and not action:
+                return self._json(200, {"alert": alerts.acknowledge(actor, identifier, payload)})
+            if method == "PUT" and resource == "pricing" and not action:
+                return self._json(200, {"price": costs.save_pricing(actor, payload, identifier)})
+            if method == "DELETE" and resource in {"backups", "pricing"} and not action:
+                function = backups.delete_backup if resource == "backups" else costs.delete_pricing
+                return self._json(200, function(actor, identifier))
+            if method == "POST" and resource == "backups" and action:
+                return self._json(200, {"backup": backups.validate_backup(actor, identifier)})
         if method == "POST" and suffix in {"users", "services", "keys"}:
             singular, function = {"users": ("user", admin.save_user), "services": ("service", admin.save_service), "keys": ("key", admin.save_key)}[suffix]
             return self._json(201, {singular: function(actor, payload)})

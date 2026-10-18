@@ -34,18 +34,20 @@ def _now():
 
 @contextmanager
 def connect():
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DB_PATH, timeout=15)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    try:
-        yield connection
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        connection.close()
+    from .backups import mutation_guard
+    with mutation_guard():
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(DB_PATH, timeout=15)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
 
 
 def migration_owner():
@@ -54,6 +56,12 @@ def migration_owner():
 
 def initialize():
     """Create or upgrade the database. Interrupted jobs are recovered by the job service."""
+    from .backups import mutation_guard
+    with mutation_guard():
+        _initialize()
+
+
+def _initialize():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DB_PATH, timeout=15, isolation_level=None)
     try:

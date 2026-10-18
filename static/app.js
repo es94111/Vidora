@@ -4045,7 +4045,7 @@ function renderBuildInfo() {
 async function bootstrap() {
   try {
     state.session = await request("/api/session");
-    $("#adminNavLink").hidden = !state.session.authenticated || state.session.is_admin !== true;
+    $("#adminNavLink").hidden = !state.session.authenticated || !state.session.admin_role;
     if (!state.session.authenticated) {
       $("#authGate").hidden = false;
       $("#appShell").hidden = true;
