@@ -628,7 +628,7 @@ assert.equal(context.subtitleLayoutCueFor({ id: 9, ordinal: 0 }, 0), null,
   "a keyed subset layout must not be applied by position to another cue");
 evaluate("state.activeSubtitleLayout = null");
 
-// Incomplete bilingual cues still display whichever language exists.
+// A cue missing one language must never show the other as if it were that language.
 for (const sourceOnly of [false, true]) {
   const segment = { id: 9, ordinal: 0, start_ms: 0, end_ms: 1000,
     source_text: sourceOnly ? "ABCD" : "", translated_text: sourceOnly ? "" : "甲乙丙丁" };
@@ -643,18 +643,34 @@ for (const sourceOnly of [false, true]) {
           translated: { raw_lines: sourceOnly ? [] : ["甲乙", "丙丁"] } }],
       } : null));
       context.renderCurrentCaption();
-      const visible = mode !== "none" && (sourceOnly || mode !== "original");
-      assert.equal(byId("captionOverlay").hidden, !visible,
-        `incomplete cue visibility: sourceOnly=${sourceOnly}, approved=${approved}, mode=${mode}`);
+      const label = `incomplete cue: sourceOnly=${sourceOnly}, approved=${approved}, mode=${mode}`;
+      const visible = sourceOnly ? mode !== "none" : mode === "bilingual" || mode === "translated";
+      assert.equal(byId("captionOverlay").hidden, !visible, label);
       if (!visible) continue;
-      if (sourceOnly || mode === "translated") {
-        assert.equal(byId("captionSource").hidden, false);
-        assert.equal(byId("captionSource").textContent, sourceOnly ? "ABCD" : "甲乙丙丁");
-        assert.equal(byId("captionTranslation").hidden, true);
+      if (sourceOnly) {
+        assert.equal(byId("captionSource").hidden, false, label);
+        if (mode === "translated") {
+          assert.equal(byId("captionSource").textContent, "（尚未翻譯）",
+            `${label}: translated mode must mark the missing translation, never show the source`);
+          assert.ok(!byId("captionSource").textContent.includes("ABCD"), label);
+        } else {
+          assert.equal(byId("captionSource").textContent, "ABCD", label);
+        }
+        if (mode === "bilingual") {
+          assert.equal(byId("captionTranslation").hidden, false, label);
+          assert.equal(byId("captionTranslation").textContent, "（尚未翻譯）",
+            `${label}: the bilingual translation line must mark the gap`);
+        } else {
+          assert.equal(byId("captionTranslation").hidden, true, label);
+        }
+      } else if (mode === "bilingual") {
+        assert.equal(byId("captionSource").hidden, true, label);
+        assert.equal(byId("captionTranslation").hidden, false, label);
+        assert.equal(byId("captionTranslation").textContent, "甲乙丙丁", label);
       } else {
-        assert.equal(byId("captionSource").hidden, true);
-        assert.equal(byId("captionTranslation").hidden, false);
-        assert.equal(byId("captionTranslation").textContent, "甲乙丙丁");
+        assert.equal(byId("captionSource").hidden, false, label);
+        assert.equal(byId("captionSource").textContent, "甲乙丙丁", label);
+        assert.equal(byId("captionTranslation").hidden, true, label);
       }
     }
   }
@@ -1105,7 +1121,13 @@ evaluate(`state.video = ${JSON.stringify({
 })}`);
 evaluate("state.editingSegmentId = 12");
 context.renderTranscript();
-const editorActions = byId("transcriptList").children[1].children[1].children[2].children[2];
+const firstCopy = byId("transcriptList").children[0].children[1];
+const marked = firstCopy.children.find((child) => child.className === "translation missing-translation");
+assert.ok(marked, "a cue without a translation must be marked in the transcript");
+assert.equal(marked.textContent, "（尚未翻譯）", "the transcript must never present the source as the translation");
+assert.ok(!marked.textContent.includes("第一段"), "the missing-translation marker replaces the source");
+const editorActions = byId("transcriptList").children[1].children[1]
+  .children.find((child) => child.className === "transcript-editor").children[2];
 const mergePrevious = editorActions.children.find((child) => child.textContent === "合併上一段");
 const mergeNext = editorActions.children.find((child) => child.textContent === "合併下一段");
 const deleteCue = editorActions.children.find((child) => child.textContent === "刪除本段");

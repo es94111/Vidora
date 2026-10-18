@@ -104,7 +104,7 @@ class ApplyTextTests(unittest.TestCase):
 
 
 class ApplyToSegmentsTests(unittest.TestCase):
-    def test_only_the_original_text_is_corrected(self):
+    def test_a_corrected_source_clears_its_outdated_translation(self):
         segments = [
             {"id": 1, "source_text": "Vidora", "translated_text": "Vidora"},
             {"id": 2, "source_text": "其他", "translated_text": "其他"},
@@ -113,9 +113,12 @@ class ApplyToSegmentsTests(unittest.TestCase):
         self.assertEqual(changed, 1)
         self.assertEqual(totals, {"Vidora": 1})
         self.assertEqual(corrected[0]["source_text"], "維多拉")
-        self.assertEqual(corrected[0]["translated_text"], "Vidora", "translation is not a transcription")
+        self.assertEqual(corrected[0]["translated_text"], "",
+                         "the old translation no longer matches the corrected source")
         self.assertEqual(corrected[1]["source_text"], "其他")
+        self.assertEqual(corrected[1]["translated_text"], "其他")
         self.assertEqual(segments[0]["source_text"], "Vidora", "the input must not be mutated")
+        self.assertEqual(segments[0]["translated_text"], "Vidora", "the input must not be mutated")
 
     def test_reports_when_nothing_matched(self):
         corrected, totals, changed = corrections.apply_to_segments(

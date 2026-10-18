@@ -460,6 +460,22 @@ class ShortReplyRecoveryTests(unittest.TestCase):
         self.assertEqual(result, ["零", "一", "二", "三"])
         self.assertEqual(complete.call_count, 2)
 
+    def test_a_blank_initial_translation_is_requested_again(self):
+        first = self.reply((0, "零"), (1, "一"), (2, "  "), (3, "三"))
+        retry = self.reply((2, "二"))
+        result, complete = self.translate([first, retry])
+        self.assertEqual(result, ["零", "一", "二", "三"])
+        self.assertEqual(complete.call_count, 2)
+        self.assertEqual(self.requested_ids(complete.call_args_list[1]), [2, 3])
+
+    def test_a_blank_translation_that_stays_blank_is_reported(self):
+        first = self.reply((0, "零"), (1, "一"), (2, "  "), (3, "三"))
+        with mock.patch.object(ai, "complete", return_value=first):
+            with self.assertRaises(ai.TranslationFormatError) as error:
+                ai.translate_batch(self.SEGMENTS, [])
+        self.assertIn("空白譯文 id：2", str(error.exception))
+        self.assertIn("空白譯文的 id：2", error.exception.detail)
+
     def test_a_partial_retry_is_followed_by_another_round(self):
         first = self.reply((0, "零"))
         second = self.reply((1, "一"), (2, "二"))

@@ -574,22 +574,27 @@ def translate_batch(segments, glossary, preceding_context=""):
     raw, returned = _request_translations(items, dictionary, preceding_context)
     by_id = dict(returned)
     expected = range(len(segments))
-    missing = [index for index in expected if index not in by_id]
+    blank = [index for index in expected if index in by_id and not by_id[index]]
+    # A blank translation is as unusable as a missing one; the cue must never
+    # be written as if its original were the Chinese result.
+    missing = [index for index in expected if not by_id.get(index)]
     unexpected = sorted(set(by_id) - set(expected))
     if missing or unexpected:
         returned_ids = [index for index, _ in returned]
         summary = f"預期 {len(segments)} 筆，收到 {len(returned)} 筆"
         if missing:
             summary += f"；缺少 id：{_id_list(missing)}"
+        if blank:
+            summary += f"；空白譯文 id：{_id_list(blank)}"
         if unexpected:
             summary += f"；多餘 id：{_id_list(unexpected)}"
         recovered = {}
         if missing and not unexpected and len(by_id) == len(returned):
             recovered = _recover_short_reply(items, returned, missing, dictionary, preceding_context)
-        if any(index not in by_id and index not in recovered for index in expected):
+        if any(not by_id.get(index) and index not in recovered for index in expected):
             raise TranslationFormatError(
                 f"翻譯服務未依序回傳所有字幕（{summary}），請稍後重試。",
-                _translation_detail(len(segments), returned_ids, raw),
+                _translation_detail(len(segments), returned_ids, raw, blank),
             )
         by_id.update(recovered)
     return [by_id[index] for index in expected]
@@ -669,7 +674,7 @@ def _id_list(ids):
     return shown + (f" …等共 {len(ids)} 筆" if len(ids) > TRANSLATION_ID_LIMIT else "")
 
 
-def _translation_detail(expected_count, returned_ids, raw):
+def _translation_detail(expected_count, returned_ids, raw, blank_ids=()):
     text = str(raw or "")
     counts = collections.Counter(returned_ids)
     duplicated = sorted(index for index, count in counts.items() if count > 1)
@@ -677,6 +682,7 @@ def _translation_detail(expected_count, returned_ids, raw):
         f"預期字幕數：{expected_count}（id 0–{expected_count - 1}）" if expected_count else "預期字幕數：0",
         f"收到的 id（依回傳順序）：{_id_list(returned_ids) or '（無）'}",
         f"重複的 id：{_id_list(duplicated) if duplicated else '（無）'}",
+        f"空白譯文的 id：{_id_list(blank_ids) if blank_ids else '（無）'}",
     ]
     clipped = text[:TRANSLATION_RAW_LIMIT]
     suffix = f"，已截斷，共 {len(text)} 字元" if len(text) > len(clipped) else ""
