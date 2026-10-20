@@ -1,10 +1,11 @@
+import json
 import os
 import unittest
 from unittest import mock
 
 import vidora
 
-from vidora import ai, captions, rag, server, store
+from vidora import ai, budget as budget_module, captions, rag, search, server, store
 
 from .helpers import ApiTestCase, StoreTestCase
 
@@ -521,3 +522,257 @@ class NearbyContextTests(unittest.TestCase):
 
     def test_a_nonsense_time_is_ignored(self):
         self.assertEqual(rag.nearby(self.segments, "later", limit=3), [])
+
+
+class AskMetadataTests(ApiTestCase):
+    """AAI-02／AAI-05：每次提問都留下可追溯的脈絡、模型與用量。"""
+
+    def setUp(self):
+        super().setUp()
+        self.video = store.create_video("影片", owner=API_OWNER)
+        store.replace_segments(self.video["id"], [
+            {"start_ms": 0, "end_ms": 1000, "source_text": "開場介紹", "translated_text": "開場介紹"},
+            {"start_ms": 30000, "end_ms": 31000, "source_text": "畫面上的這一段", "translated_text": "畫面上的這一段"},
+        ], owner=API_OWNER)
+        self.prompts = []
+        patcher = mock.patch.object(
+            server.ai, "complete", side_effect=lambda messages: self.prompts.append(messages) or "回答",
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def ask(self, **extra):
+        payload = {"question": "這一段在說什麼？"}
+        payload.update(extra)
+        return self.request("POST", f"/api/videos/{self.video['id']}/ask", payload)
+
+    def test_the_answer_names_the_model_and_the_usage(self):
+        with mock.patch.object(server.usage, "last_usage", return_value={
+            "input_tokens": 120, "output_tokens": 45, "total_tokens": 165,
+        }), mock.patch.object(server.usage, "last_request_metadata", return_value={
+            "usage_id": "usage-1", "provider": "測試服務", "model": "test-model",
+        }):
+            status, payload = self.ask(snapshot_time_ms=30000)
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["model"]["model_id"], "test-model")
+        self.assertEqual(payload["model"]["provider"], "測試服務")
+        self.assertEqual(payload["usage"]["input_tokens"], 120)
+        self.assertEqual(payload["usage"]["total_tokens"], 165)
+        self.assertEqual(payload["usage_id"], "usage-1")
+
+    def test_the_usage_survives_a_reload(self):
+        with mock.patch.object(server.usage, "last_usage", return_value={"input_tokens": 7}), \
+             mock.patch.object(server.usage, "last_request_metadata", return_value={"model": "m"}):
+            self.ask()
+        status, payload = self.request("GET", f"/api/videos/{self.video['id']}/chat")
+        self.assertEqual(status, 200, payload)
+        answer = [message for message in payload["messages"] if message["role"] == "assistant"][0]
+        self.assertEqual(answer["metadata"]["usage"]["input_tokens"], 7)
+        self.assertEqual(answer["metadata"]["model"]["model_id"], "m")
+
+    def test_a_provider_that_reports_nothing_invents_no_count(self):
+        with mock.patch.object(server.usage, "last_usage", return_value={}), \
+             mock.patch.object(server.usage, "last_request_metadata", return_value={"model": "m"}):
+            status, payload = self.ask()
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["usage"], {})
+
+    def test_the_question_keeps_its_line_breaks(self):
+        self.ask(question="第一行\n第二行\n    縮排的程式碼")
+        text = self.prompts[-1][-1]["content"][0]["text"]
+        self.assertIn("第一行\n第二行\n    縮排的程式碼", text)
+
+    def test_a_too_long_question_is_refused_with_a_readable_message(self):
+        status, payload = self.ask(question="長" * (server.MAX_ASK_QUESTION_CHARS + 10))
+        self.assertEqual(status, 400, payload)
+        self.assertIn("太長", payload["error"])
+        self.assertEqual(self.prompts, [], "a refused question must not reach the model")
+
+    def test_the_context_of_the_question_is_saved(self):
+        status, payload = self.ask(snapshot_time_ms=30000)
+        self.assertEqual(status, 200, payload)
+        question = [message for message in payload["messages"] if message["role"] == "user"][0]
+        self.assertEqual(question["context"]["snapshot_time_ms"], 30000)
+        self.assertIn("subtitle_revision", question["context"])
+        self.assertIn("source_ids", question["context"])
+
+    def test_the_citations_point_at_the_cues_and_the_web_results(self):
+        status, payload = self.ask(snapshot_time_ms=30000)
+        self.assertEqual(status, 200, payload)
+        kinds = {citation["kind"] for citation in payload["citations"]}
+        self.assertEqual(kinds, {"video"})
+        for citation in payload["citations"]:
+            self.assertTrue(citation["source_id"].startswith("cue-"))
+            self.assertIn("start_ms", citation)
+            self.assertIn("subtitle_revision", citation)
+
+    def test_a_bad_frame_never_leaves_a_running_generation(self):
+        status, payload = self.ask(frame_data_url="data:image/jpeg;base64,!!!not-base64!!!")
+        self.assertEqual(status, 400, payload)
+        generations = store.list_chat_generations(self.video["id"], owner=API_OWNER)
+        self.assertEqual([generation["status"] for generation in generations], ["failed"])
+
+
+class AskBudgetTests(unittest.TestCase):
+    """AAI-07：一次請求共用一個預算，超過的部分要說清楚。"""
+
+    def test_a_part_that_does_not_fit_is_shortened_first(self):
+        budget = budget_module.Budget(total=2000)
+        budget.add("question", "問題", required=True)
+        budget.add("web", "網路" * 2000)
+        kept = budget.allocate()
+        self.assertIn("question", kept)
+        self.assertIn("web", kept, "a part with room left is shortened, not thrown away")
+        self.assertLess(len(kept["web"]), len("網路" * 2000))
+        self.assertEqual(budget.dropped[0]["reason"], "shortened")
+
+    def test_a_part_with_no_room_is_left_out(self):
+        budget = budget_module.Budget(total=2000)
+        budget.add("question", "問" * 1300, required=True)
+        budget.add("web", "網路" * 2000)
+        kept = budget.allocate()
+        self.assertNotIn("web", kept)
+        self.assertEqual(budget.dropped[0]["reason"], "omitted")
+
+    def test_the_parts_are_given_up_in_a_fixed_order(self):
+        budget = budget_module.Budget(total=2000)
+        budget.add("question", "問題", required=True)
+        budget.add("cues", "字幕" * 60, required=True)
+        budget.add("web", "網" * 2000)
+        budget.add("history", "歷" * 2000)
+        budget.add("summary", "摘" * 2000)
+        kept = budget.allocate()
+        self.assertIn("question", kept)
+        self.assertIn("cues", kept, "the cues stay as long as there is room")
+        self.assertIn("summary", kept, "the summary outranks the web results")
+        self.assertNotIn("web", kept, "the web results are the first to go")
+        self.assertNotIn("history", kept)
+        self.assertEqual(
+            [item["part"] for item in budget.dropped],
+            ["web", "history", "summary"],
+        )
+
+    def test_the_cues_are_never_given_up(self):
+        budget = budget_module.Budget(total=2000)
+        budget.add("question", "問題", required=True)
+        budget.add("cues", "字幕" * 600, required=True)
+        budget.add("web", "網" * 4000)
+        budget.allocate()
+        self.assertIn("cues", budget.kept)
+        self.assertNotIn("web", budget.kept)
+
+    def test_the_whole_request_never_grows_past_the_budget(self):
+        budget = budget_module.Budget(total=2000)
+        budget.add("question", "問題", required=True)
+        budget.add("cues", "字幕" * 4000, required=True)
+        budget.add("web", "網" * 4000)
+        budget.add("summary", "摘" * 4000)
+        kept = budget.allocate()
+        self.assertLessEqual(budget.used_tokens(), budget.context_limit)
+        self.assertLessEqual(len(kept["cues"]), budget.context_limit * budget_module.CHARS_PER_TOKEN)
+
+    def test_what_was_dropped_is_reported(self):
+        budget = budget_module.Budget(total=2000)
+        budget.add("question", "問" * 1300, required=True)
+        budget.add("web", "網路" * 2000)
+        budget.allocate()
+        report = budget.report()
+        self.assertIn("網路搜尋結果", report)
+        self.assertIn("略過", report)
+
+    def test_a_request_that_fits_says_nothing(self):
+        budget = budget_module.Budget(total=8000)
+        budget.add("question", "問題", required=True)
+        budget.add("cues", "字幕片段", required=True)
+        budget.allocate()
+        self.assertEqual(budget.report(), "")
+
+    def test_the_budget_comes_from_the_environment(self):
+        with mock.patch.dict(os.environ, {"VIDORA_ASK_BUDGET_TOKENS": "12000"}):
+            self.assertEqual(budget_module.budget_tokens(), 12000)
+
+    def test_an_absurd_budget_still_leaves_room_for_the_answer(self):
+        with mock.patch.dict(os.environ, {"VIDORA_ASK_BUDGET_TOKENS": "10"}):
+            self.assertGreaterEqual(budget_module.budget_tokens(), 2000)
+
+
+class SearchAdapterTests(unittest.TestCase):
+    """AAI-06：搜尋結果有統一格式，供應商可以更換。"""
+
+    def setUp(self):
+        self.environ = mock.patch.dict(os.environ, {}, clear=False)
+        self.environ.start()
+        self.addCleanup(self.environ.stop)
+        os.environ.pop("GOOGLE_SEARCH_API_KEY", None)
+        os.environ.pop("GOOGLE_SEARCH_ENGINE_ID", None)
+        os.environ.pop("BRAVE_SEARCH_API_KEY", None)
+        os.environ.pop("VIDORA_SEARCH_PROVIDER", None)
+
+    def test_a_deployment_without_a_key_reports_the_search_as_unavailable(self):
+        status = search.status()
+        self.assertFalse(status["available"])
+        self.assertIn("未啟用", status["notice"])
+
+    def test_the_old_provider_reports_its_retirement_date(self):
+        os.environ["GOOGLE_SEARCH_API_KEY"] = "key"
+        os.environ["GOOGLE_SEARCH_ENGINE_ID"] = "engine"
+        status = search.status()
+        self.assertTrue(status["available"])
+        self.assertEqual(status["provider"], "google")
+        self.assertEqual(status["retirement"], "2027-01-01")
+
+    def test_another_provider_can_be_chosen(self):
+        os.environ["VIDORA_SEARCH_PROVIDER"] = "brave"
+        os.environ["BRAVE_SEARCH_API_KEY"] = "key"
+        status = search.status()
+        self.assertTrue(status["available"])
+        self.assertEqual(status["provider"], "brave")
+        self.assertEqual(status["retirement"], "")
+
+    def test_the_results_carry_the_shared_fields(self):
+        os.environ["GOOGLE_SEARCH_API_KEY"] = "key"
+        os.environ["GOOGLE_SEARCH_ENGINE_ID"] = "engine"
+        payload = {"items": [
+            {"title": "標題", "link": "https://example.com/a", "snippet": "摘要"},
+            {"title": "壞連結", "link": "javascript:alert(1)", "snippet": "不該出現"},
+        ]}
+        with mock.patch.object(search.urllib.request, "urlopen", return_value=_FakeResponse(payload)):
+            results = search.search("查詢", limit=5)
+        self.assertEqual(len(results), 1)
+        for field in search.RESULT_FIELDS:
+            self.assertIn(field, results[0])
+        self.assertEqual(results[0]["provider"], "google_custom_search")
+        self.assertTrue(results[0]["retrieved_at"])
+
+    def test_a_rate_limited_provider_says_so(self):
+        os.environ["GOOGLE_SEARCH_API_KEY"] = "key"
+        os.environ["GOOGLE_SEARCH_ENGINE_ID"] = "engine"
+        error = __import__("urllib.error", fromlist=["HTTPError"]).HTTPError(
+            "https://example.com", 429, "Too Many Requests", {}, None,
+        )
+        with mock.patch.object(search.urllib.request, "urlopen", side_effect=error):
+            with self.assertRaises(search.SearchError) as caught:
+                search.search("查詢")
+        self.assertIn("流量", str(caught.exception))
+
+    def test_a_search_without_a_key_never_reaches_the_network(self):
+        with mock.patch.object(search.urllib.request, "urlopen") as urlopen:
+            with self.assertRaises(search.SearchUnavailable):
+                search.search("查詢")
+        urlopen.assert_not_called()
+
+
+class _FakeResponse:
+    """A minimal stand-in for the object urlopen returns."""
+
+    def __init__(self, payload):
+        self._body = json.dumps(payload).encode("utf-8")
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False

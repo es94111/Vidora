@@ -11,6 +11,31 @@ from . import admin, costs, store
 
 _context = contextvars.ContextVar("vidora_ai_context", default=None)
 _tokens = contextvars.ContextVar("vidora_ai_tokens", default=None)
+# The full usage of the last request, so the Ask AI panel can show what a
+# single question cost. The fields are the ones every provider reports, and
+# a provider that does not report one leaves it out rather than reporting 0.
+_details = contextvars.ContextVar("vidora_ai_details", default=None)
+# What the last finished request reported, kept after the call returns so the
+# Ask AI panel can show it. A request that reported nothing leaves it empty
+# instead of filling it with zeros.
+_last_usage = contextvars.ContextVar("vidora_ai_last_usage", default=None)
+_last_metadata = contextvars.ContextVar("vidora_ai_last_metadata", default=None)
+
+# The provider fields, in the order they are read. Every provider names the
+# same things differently, so each group lists the names that mean the same
+# thing. The first name that is present wins.
+_USAGE_FIELDS = (
+    ("input_tokens", ("prompt_tokens", "input_tokens", "promptTokenCount", "total_input_tokens")),
+    ("output_tokens", ("completion_tokens", "output_tokens", "candidatesTokenCount", "total_output_tokens")),
+    ("cached_read_tokens", ("cached_tokens", "cache_read_input_tokens", "cachedContentTokenCount")),
+    ("cache_write_tokens", ("cache_creation_input_tokens", "cache_write_tokens")),
+    ("reasoning_tokens", ("reasoning_tokens", "thoughts_token_count")),
+    ("total_tokens", ("total_tokens", "totalTokenCount")),
+)
+
+# The usage id and the model name travel with the request, so a saved answer
+# can say which model wrote it.
+_request_metadata = contextvars.ContextVar("vidora_ai_metadata", default=None)
 
 
 @contextmanager
@@ -23,11 +48,31 @@ def context(owner, operation="", video_id="", job_id=""):
 
 
 def capture_tokens(response):
+    """Read the token counts a provider reported and keep them for the caller.
+
+    Only the fields the provider actually reported are kept. A missing count
+    stays missing, so the interface can say "not reported" instead of showing
+    a zero that was never measured.
+
+    A response without any usage block leaves the counts alone: the caller
+    often normalises the provider's answer afterwards, and that normalisation
+    must not erase the counts the provider already reported.
+    """
     if not isinstance(response, dict):
         return
     usage = response.get("usage") or response.get("usage_metadata") or response.get("usageMetadata")
     if not isinstance(usage, dict):
         return
+    details = {}
+    for name, candidates in _USAGE_FIELDS:
+        for candidate in candidates:
+            if candidate not in usage:
+                continue
+            value = usage[candidate]
+            if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 9223372036854775807:
+                details[name] = value
+            break
+    _details.set(details)
     fields = (("prompt_tokens", "input_tokens", "promptTokenCount", "total_input_tokens"),
               ("completion_tokens", "output_tokens", "candidatesTokenCount", "total_output_tokens"))
     values = []
@@ -35,6 +80,22 @@ def capture_tokens(response):
         value = next((usage[name] for name in names if name in usage), None)
         values.append(value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 9223372036854775807 else None)
     _tokens.set(tuple(values))
+
+
+def last_usage():
+    """The usage of the request that just finished, in the shared shape."""
+    details = dict(_last_usage.get() or {})
+    if "total_tokens" not in details:
+        input_tokens = details.get("input_tokens")
+        output_tokens = details.get("output_tokens")
+        if isinstance(input_tokens, int) and isinstance(output_tokens, int):
+            details["total_tokens"] = input_tokens + output_tokens
+    return details
+
+
+def last_request_metadata():
+    """The provider and model of the request that just finished."""
+    return dict(_last_metadata.get() or {})
 
 
 def _reserve(provider, kind, ctx):
@@ -90,6 +151,13 @@ def call(provider, kind, callback):
         return callback()
     usage_id = _reserve(provider, kind, ctx)
     token = _tokens.set((None, None))
+    detail_token = _details.set({})
+    metadata_token = _request_metadata.set({
+        "usage_id": usage_id,
+        "provider": provider.get("service_name") or provider.get("service_id") or ("env-" + kind),
+        "service_id": provider.get("service_id", "env-" + kind),
+        "model": provider.get("model", ""),
+    })
     start = time.monotonic()
     error = None
     try:
@@ -103,6 +171,15 @@ def call(provider, kind, callback):
         elapsed = int((time.monotonic() - start) * 1000)
         input_tokens, output_tokens = _tokens.get()
         _tokens.reset(token)
+        _last_usage.set(dict(_details.get() or {}))
+        _last_metadata.set({
+            "usage_id": usage_id,
+            "provider": provider.get("service_name") or provider.get("service_id") or ("env-" + kind),
+            "service_id": provider.get("service_id", "env-" + kind),
+            "model": provider.get("model", ""),
+        })
+        _details.reset(detail_token)
+        _request_metadata.reset(metadata_token)
         message = safe_error(error) if error else ""
         try:
             with store.connect() as db:

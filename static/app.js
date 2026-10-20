@@ -12,6 +12,7 @@ const state = {
   readingStatus: { revision: 0, needs_update: false, stale_kinds: []}, readingVersions: [],
   languages: [], languageMaxCandidates: 4, subtitleRevisions: [],
   chatHistory: [], chatToken: 0, activeGenerationId: null, askSnapshot: null,
+  askFixedTimeMs: null, askFixedTimeVideoId: "",
   promptHistory: [], promptIndex: -1, promptDraft: "",
   readingDocuments: [], activeReadingKind: "", activeReadingBody: "", editingSegmentId: null,
   editingTranslationCueId: null, splittingTranslationCueId: null, uploadTargetId: null,
@@ -820,6 +821,8 @@ async function openVideo(videoId) {
   saveLibrarySelection();
   state.editingSegmentId = null;
   state.askSnapshot = null;  // a snapshot belongs to the video it was taken on
+  state.askFixedTimeMs = null;  // and so does the moment it fixed
+  state.askFixedTimeVideoId = "";
   $("#emptyState").hidden = true;
   $("#studyView").hidden = false;
   $("#breadcrumbTitle").textContent = state.video.title;
@@ -858,12 +861,17 @@ async function openVideo(videoId) {
   $("#askFrameAttachment").hidden = true;
   state.promptIndex = -1;
   state.promptDraft = "";
+  const searchStatus = state.config.search || {};
   const googleSearchAvailable = Boolean(state.config.google_search_available);
   $("#googleSearchInput").disabled = !googleSearchAvailable;
-  $("#googleSearchInput").title = googleSearchAvailable ? "" : "請先設定 Google Custom Search API 金鑰與搜尋引擎 ID";
+  $("#googleSearchInput").title = googleSearchAvailable
+    ? `使用${searchStatus.label || "網路"}搜尋`
+    : "目前未啟用網路搜尋";
   const googleSearchStatus = $("#googleSearchStatus");
   googleSearchStatus.hidden = googleSearchAvailable;
-  googleSearchStatus.textContent = googleSearchAvailable ? "" : "網路搜尋未啟用。管理員需設定 GOOGLE_SEARCH_API_KEY 與 GOOGLE_SEARCH_ENGINE_ID，然後重啟服務。";
+  googleSearchStatus.textContent = googleSearchAvailable
+    ? ""
+    : (searchStatus.notice || "網路搜尋未啟用。管理員需設定搜尋服務金鑰，然後重啟服務。");
   const vision = Boolean(state.config.vision_available);
   $("#includeFrameInput").disabled = !vision || !state.video.has_media;
   $("#includeFrameInput").title = vision ? "" : "目前設定的模型不支援畫面";
@@ -2263,22 +2271,148 @@ async function applyTranslationPreview() {
   }
 }
 
+/** What the model used for one answer, in the words of the interface. */
+function chatUsageLine(metadata = {}) {
+  const usage = metadata?.usage || {};
+  const model = metadata?.model || {};
+  const parts = [];
+  if (model.model_id) parts.push(model.model_id);
+  const input = usage.input_tokens;
+  const output = usage.output_tokens;
+  const total = usage.total_tokens;
+  if (Number.isInteger(input) || Number.isInteger(output) || Number.isInteger(total)) {
+    const tokens = [];
+    if (Number.isInteger(input)) tokens.push(`輸入 ${input}`);
+    if (Number.isInteger(output)) tokens.push(`輸出 ${output}`);
+    if (Number.isInteger(total) && !Number.isInteger(input) && !Number.isInteger(output)) {
+      tokens.push(`共 ${total}`);
+    }
+    parts.push(`${tokens.join("・")} token`);
+  } else {
+    // The provider did not report a count, so none is invented.
+    parts.push("用量未提供");
+  }
+  return parts.join(" · ");
+}
+
+/** The context a question was asked in, so a saved turn stays traceable. */
+function chatContextLine(context = {}) {
+  const parts = [];
+  if (Number.isInteger(context.snapshot_time_ms)) {
+    parts.push(`擷取時間 ${formatTime(context.snapshot_time_ms)}`);
+  }
+  if (context.frame_attachment) parts.push("附上畫面");
+  if (context.search_used) parts.push("使用網路搜尋");
+  else if (context.search_requested) parts.push("搜尋未取得結果");
+  if (Number.isInteger(context.subtitle_revision)) {
+    parts.push(`字幕 r${context.subtitle_revision}`);
+  }
+  if (Number.isInteger(context.summary_revision) && context.summary_revision > 0) {
+    parts.push(`摘要 r${context.summary_revision}`);
+  }
+  return parts.join(" · ");
+}
+
+/** Copy one answer, as plain text and as rich text when the browser allows it. */
+async function copyChatMessage(message) {
+  const source = message?.dataset?.markdown ?? "";
+  const body = message?.querySelector(".chat-answer") || message;
+  const plain = source || body?.textContent || "";
+  const rich = htmlOf(body);
+  try {
+    if (rich && navigator.clipboard?.write && window.ClipboardItem) {
+      await navigator.clipboard.write([
+        new window.ClipboardItem({
+          "text/plain": new Blob([plain], { type: "text/plain" }),
+          "text/html": new Blob([rich], { type: "text/html" }),
+        }),
+      ]);
+    } else if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(plain);
+    } else {
+      throw new Error("no clipboard");
+    }
+    const button = message?.querySelector(".chat-copy-button");
+    if (button) {
+      button.textContent = "已複製";
+      setTimeout(() => { button.textContent = "複製"; }, 1500);
+    }
+    notify("已複製這則回答");
+  } catch (_) {
+    // A browser that refuses the clipboard, or a target without a rich text
+    // editor, still gets the plain text.
+    try {
+      await navigator.clipboard.writeText(plain);
+      notify("已複製這則回答（純文字）");
+    } catch (__) {
+      notify("瀏覽器未授權剪貼簿存取，請手動選取文字複製");
+    }
+  }
+}
+
+function updateAskPanelDensity() {
+  // A long conversation needs the room more than the introduction does, so
+  // the introduction and the suggestions step aside once there is a real
+  // exchange to read.
+  const hasExchange = Boolean($("#chatMessages").querySelector(".chat-message"));
+  document.body.classList.toggle("ask-ai-compact", hasExchange);
+}
+
 function addChatMessage(role, content, options = {}) {
   const message = document.createElement("div");
   message.className = `chat-message ${role}`;
-  message.textContent = content;
+  if (role === "assistant") {
+    // The answer keeps its Markdown, so a copy leaves with the same structure.
+    message.dataset.markdown = String(content ?? "");
+    const body = document.createElement("div");
+    body.className = "chat-answer";
+    renderReadingInto(body, content, true, { timestamps: true });
+    message.append(body);
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "chat-copy-button";
+    copy.textContent = "複製";
+    copy.setAttribute("aria-label", "複製這則回答");
+    copy.addEventListener("click", () => copyChatMessage(message));
+    message.append(copy);
+  } else {
+    message.textContent = content;
+  }
   $("#chatMessages").append(message);
+  const context = options.context || {};
+  const contextText = chatContextLine(context);
+  if (contextText) {
+    const line = document.createElement("div");
+    line.className = "chat-context";
+    line.textContent = contextText;
+    message.append(line);
+    if (context.frame_thumbnail) {
+      const thumb = document.createElement("img");
+      thumb.className = "chat-frame-thumbnail";
+      thumb.src = context.frame_thumbnail;
+      thumb.alt = "提問當下的影片畫面";
+      message.append(thumb);
+    }
+  }
   if (options.notice) {
     const notice = document.createElement("div");
     notice.className = "chat-notice";
     notice.textContent = options.notice;
     message.append(notice);
   }
+  if (options.retry) {
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "chat-retry-button";
+    retry.textContent = "重試這個問題";
+    retry.addEventListener("click", () => askQuestion(options.retry));
+    message.append(retry);
+  }
   if (options.sources?.length) {
     const sources = document.createElement("div");
     sources.className = "source-list";
     const label = document.createElement("span");
-    label.textContent = "相關影片片段";
+    label.textContent = "參考片段";
     label.className = "source-list-label";
     sources.append(label);
     options.sources.forEach((source) => {
@@ -2295,26 +2429,40 @@ function addChatMessage(role, content, options = {}) {
     const sources = document.createElement("div");
     sources.className = "source-list web-source-list";
     const label = document.createElement("span");
-    label.textContent = "Google 搜尋資料";
+    label.textContent = "外部搜尋資料";
     sources.append(label);
     options.webSources.forEach((source) => {
       const link = document.createElement("a");
       link.className = "source-link";
-      link.href = source.link;
+      link.href = source.url || source.link;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
-      link.textContent = source.title || source.link;
+      link.textContent = source.title || source.url || source.link;
       sources.append(link);
     });
     message.append(sources);
   }
+  const usageText = chatUsageLine(options.metadata);
+  if (usageText) {
+    const usage = document.createElement("div");
+    usage.className = "chat-usage";
+    usage.textContent = usageText;
+    message.append(usage);
+  }
   $("#chatMessages").scrollTop = $("#chatMessages").scrollHeight;
+  updateAskPanelDensity();
   return message;
 }
 
 async function askQuestion(question) {
-  const normalized = question.trim();
+  const normalized = String(question ?? "").trim();
   if (!normalized || !state.video) return;
+  // One generation per video at a time. A second question waits instead of
+  // overwriting the running one, so two answers never race for the same slot.
+  if (state.activeGenerationId) {
+    notify("上一個問題還在生成中，請先等待或按「停止」。");
+    return false;
+  }
   const includeFrame = $("#includeFrameInput").checked && !$("#includeFrameInput").disabled;
   const googleSearch = $("#googleSearchInput").checked && !$("#googleSearchInput").disabled;
   if (!activeSegments().length && !includeFrame && !googleSearch) return notify("請先匯入字幕或完成語音轉錄");
@@ -2323,10 +2471,11 @@ async function askQuestion(question) {
   const generationId = newGenerationId();
   state.activeGenerationId = generationId;
   setGenerating(true);
-  addChatMessage("user", normalized);
+  const questionMessage = addChatMessage("user", normalized);
   const pending = addChatMessage("assistant", googleSearch ? "正在搜尋影片字幕與網路資料…" : "正在搜尋影片字幕…");
+  pending.classList.add("pending");
+  let frameDataUrl = "";
   try {
-    let frameDataUrl = "";
     if (includeFrame) {
       // Reuse the picture the viewer is looking at; only capture when there is
       // no snapshot yet, and then the badge moves with it (G10).
@@ -2350,9 +2499,10 @@ async function askQuestion(question) {
       }),
     });
     pending.remove();
-    if (token !== state.chatToken || state.video?.id !== videoId) return;
-    addChatMessage("assistant", result.answer || "（沒有內容）", {
+    if (token !== state.chatToken || state.video?.id !== videoId) return false;
+    const answerMessage = addChatMessage("assistant", result.answer || "（沒有內容）", {
       notice: result.notice, sources: result.sources, webSources: result.web_sources,
+      metadata: { model: result.model, usage: result.usage },
     });
     const saved = result.messages || [];
     if (saved.length) {
@@ -2363,10 +2513,17 @@ async function askQuestion(question) {
         { role: "assistant", content: result.answer, sources: result.sources || [], web_sources: result.web_sources || [] },
       );
     }
+    return true;
   } catch (error) {
     pending.remove();
-    if (token !== state.chatToken || state.video?.id !== videoId) return;
-    addChatMessage("assistant", error.message, { notice: "這次詢問沒有完成，請再試一次。" });
+    if (token !== state.chatToken || state.video?.id !== videoId) return false;
+    // The question stays on screen, so a failure can be tried again without
+    // typing it a second time.
+    addChatMessage("assistant", error.message, {
+      notice: "這次詢問沒有完成，請再試一次。",
+      retry: normalized,
+    });
+    return false;
   } finally {
     if (state.activeGenerationId === generationId) {
       state.activeGenerationId = null;
@@ -2379,6 +2536,22 @@ function promptHistory() {
   return (state.chatHistory || [])
     .filter((message) => message.role === "user" && message.content)
     .map((message) => message.content);
+}
+
+/** Whether an arrow key may walk through the question history.
+
+ * A question that is several lines long keeps the arrow keys for the caret:
+ * the history is only reached when the caret sits on the first or the last
+ * line, which is where a walk through the questions belongs.
+ */
+function caretCanMove(input) {
+  const text = String(input?.value ?? "");
+  if (!text.includes("\n")) return true;
+  const caret = Number.isInteger(input.selectionStart) ? input.selectionStart : text.length;
+  const before = text.slice(0, caret);
+  const lines = before.split("\n");
+  if (lines.length <= 1) return true;
+  return false;
 }
 
 function recallPrompt(direction) {
@@ -2411,6 +2584,15 @@ function newGenerationId() {
 function setGenerating(active) {
   const button = $("#stopGenerationButton");
   if (button) button.hidden = !active;
+  // The form, the enter key and the suggestion chips share one guard, so a
+  // second question cannot be started while one is running.
+  const input = $("#questionInput");
+  if (input) input.disabled = Boolean(active);
+  const submit = $("#askForm button[type=submit]");
+  if (submit) submit.disabled = Boolean(active);
+  document.querySelectorAll("[data-question]").forEach((chip) => {
+    chip.disabled = Boolean(active);
+  });
 }
 
 async function stopGeneration() {
@@ -2419,9 +2601,15 @@ async function stopGeneration() {
   state.activeGenerationId = null;
   setGenerating(false);
   state.chatToken += 1;  // the running answer must not be rendered any more
+  // The pending answer leaves the panel at once, so the panel is usable again
+  // without waiting for the server.
+  const pending = $("#chatMessages").querySelector(".chat-message.pending");
+  if (pending) pending.remove();
   try {
     await request(`/api/chat/generations/${generationId}/cancel`, { method: "POST" });
-    notify("已停止生成，這次的內容不會保存");
+    // The stop ends what this panel shows and saves; the provider may still be
+    // working, so the note says so instead of claiming the cost was avoided.
+    notify("已停止生成，這次的內容不會保存。供應商可能仍在處理這次請求。");
   } catch (error) {
     notify(error.message);
   }
@@ -2455,10 +2643,111 @@ function safeLinkTarget(value) {
   return /^https?:\/\/[^\s]+$/i.test(text) ? text : null;
 }
 
+/* --- Ask AI answers ------------------------------------------------------- */
+
+/* A moment in the answer text becomes a button that seeks the video. The
+   pattern refuses a number that is part of a larger one, so "1.20" or a
+   "12:34:56" inside a code block is never mistaken for a timestamp. */
+const INLINE_TIMESTAMP = /(?<![\d:.])((?:\d{1,2}:)?\d{1,2}:\d{2})(?![\d:])/g;
+
+/** Whether a moment is inside the video, so a button never seeks nowhere. */
+function timestampWithinVideo(milliseconds) {
+  const duration = Number(state.video?.duration_ms || 0);
+  if (!duration) return true;
+  return milliseconds >= 0 && milliseconds <= duration;
+}
+
+/** Turn "01:14" or "1:02:03" into the milliseconds it names. */
+function parseTimestamp(text) {
+  const parts = String(text ?? "").split(":").map((part) => Number(part));
+  if (parts.some((part) => !Number.isInteger(part) || part < 0)) return null;
+  if (parts.length === 2) return (parts[0] * 60 + parts[1]) * 1000;
+  if (parts.length === 3) return (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000;
+  return null;
+}
+
+/** Add a seek button for a moment written in the text of an answer. */
+function appendTimestampNode(parent, text) {
+  const milliseconds = parseTimestamp(text);
+  if (milliseconds === null || !timestampWithinVideo(milliseconds)) {
+    parent.append(document.createTextNode(text));
+    return;
+  }
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "inline-timestamp";
+  button.textContent = text;
+  button.title = `跳到 ${formatTime(milliseconds)}`;
+  button.setAttribute("aria-label", `跳到影片的 ${text}`);
+  button.addEventListener("click", () => seekTo(milliseconds));
+  parent.append(button);
+}
+
+/** Write text into a node, turning the moments in it into seek buttons. */
+function appendTextWithTimestamps(parent, text) {
+  const source = String(text ?? "");
+  let index = 0;
+  INLINE_TIMESTAMP.lastIndex = 0;
+  let match = INLINE_TIMESTAMP.exec(source);
+  while (match) {
+    if (match.index > index) parent.append(document.createTextNode(source.slice(index, match.index)));
+    appendTimestampNode(parent, match[1]);
+    index = match.index + match[1].length;
+    match = INLINE_TIMESTAMP.exec(source);
+  }
+  if (index < source.length) parent.append(document.createTextNode(source.slice(index)));
+}
+
+/** Render the plain text of an answer, with the moments in it turned into buttons. */
+function appendPlainText(parent, text) {
+  String(text ?? "").split("\n").forEach((line, position) => {
+    if (position) parent.append(document.createElement("br"));
+    if (line) appendTextWithTimestamps(parent, line);
+  });
+}
+
+/** The plain text of an answer, used when it is copied somewhere else. */
+function plainTextOf(markdown) {
+  return String(markdown ?? "");
+}
+
+/** The HTML of an answer, for a rich text target.
+
+ * The nodes are walked and written out by hand: the answer is never read back
+ * as markup, so nothing the model wrote can become executable on the way to
+ * the clipboard.
+ */
+function htmlOf(container) {
+  if (!container) return "";
+  const escape = (text) => String(text ?? "")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const walk = (node) => {
+    if (!node) return "";
+    if (node.nodeType === 3) return escape(node.textContent);
+    const tag = String(node.tagName || "").toLowerCase();
+    if (!tag) return escape(node.textContent);
+    if (tag === "button") {
+      // A seek button becomes a plain piece of text: the moment it names is
+      // still readable, but it does not act like a control in the target.
+      return escape(node.textContent);
+    }
+    const inner = (node.children || []).map(walk).join("");
+    if (tag === "br") return "<br>";
+    if (tag === "hr") return "<hr>";
+    if (tag === "a") {
+      const href = safeLinkTarget(node.getAttribute("href"));
+      return href ? `<a href="${escape(href)}">${inner}</a>` : inner;
+    }
+    return `<${tag}>${inner}</${tag}>`;
+  };
+  return (container.children || []).map(walk).join("");
+}
+
 const INLINE_MARKDOWN = /(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\*[^*\n]+\*|_[^_\n]+_|\[[^\]\n]+\]\([^)\s]+\))/g;
 
 /** Render one line of inline Markdown as DOM nodes, never as markup. */
-function appendInlineMarkdown(parent, text) {
+function appendInlineMarkdown(parent, text, options = {}) {
+  const timestamps = Boolean(options.timestamps);
   String(text ?? "").split(INLINE_MARKDOWN).forEach((piece) => {
     if (!piece) return;
     const link = /^\[([^\]\n]+)\]\(([^)\s]+)\)$/.exec(piece);
@@ -2490,6 +2779,7 @@ function appendInlineMarkdown(parent, text) {
         parent.append(node);
         return;
       }
+      // Code keeps its text as it is: a timestamp inside code is not a moment.
       element.textContent = wrapped[2];
       parent.append(element);
       return;
@@ -2497,14 +2787,16 @@ function appendInlineMarkdown(parent, text) {
     // A single newline inside a paragraph is a line break, not a new paragraph.
     String(piece).split("\n").forEach((line, position) => {
       if (position) parent.append(document.createElement("br"));
-      if (line) parent.append(document.createTextNode(line));
+      if (!line) return;
+      if (timestamps) appendTextWithTimestamps(parent, line);
+      else parent.append(document.createTextNode(line));
     });
   });
 }
 
-function appendParagraph(parent, lines) {
+function appendParagraph(parent, lines, options = {}) {
   const paragraph = document.createElement("p");
-  appendInlineMarkdown(paragraph, lines.join("\n"));
+  appendInlineMarkdown(paragraph, lines.join("\n"), { timestamps: Boolean(options.timestamps) });
   parent.append(paragraph);
   return paragraph;
 }
@@ -2515,7 +2807,9 @@ const RULE = /^\s*((?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/;
 const FENCE = /^\s*```\s*([A-Za-z0-9_+-]*)\s*$/;
 
 /** Build a controlled reading view. `markdown: false` keeps plain text lines. */
-function renderReadingInto(parent, text, markdown = true) {
+function renderReadingInto(parent, text, markdown = true, options = {}) {
+  const timestamps = Boolean(options.timestamps);
+  const inline = (target, value) => appendInlineMarkdown(target, value, { timestamps });
   const lines = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");
   let index = 0;
   while (index < lines.length) {
@@ -2546,7 +2840,7 @@ function renderReadingInto(parent, text, markdown = true) {
       // The dialog already owns h2, so a level-1 title renders as h3 and below.
       const level = Math.min(6, heading[1].length + 2);
       const element = document.createElement(`h${level}`);
-      appendInlineMarkdown(element, heading[2]);
+      inline(element, heading[2]);
       parent.append(element);
       index += 1;
       continue;
@@ -2563,7 +2857,7 @@ function renderReadingInto(parent, text, markdown = true) {
         index += 1;
       }
       const quote = document.createElement("blockquote");
-      appendInlineMarkdown(quote, body.join("\n"));
+      inline(quote, body.join("\n"));
       parent.append(quote);
       continue;
     }
@@ -2576,7 +2870,7 @@ function renderReadingInto(parent, text, markdown = true) {
         if (!next || (next[2].endsWith(".") || next[2].endsWith(")")) !== ordered) break;
         const entry = document.createElement("li");
         entry.style.setProperty("--list-indent", String(Math.min(3, Math.floor(next[1].length / 2))));
-        appendInlineMarkdown(entry, next[3]);
+        inline(entry, next[3]);
         list.append(entry);
         index += 1;
       }
@@ -2595,7 +2889,7 @@ function renderReadingInto(parent, text, markdown = true) {
       paragraph.push(lines[index]);
       index += 1;
     }
-    appendParagraph(parent, paragraph);
+    appendParagraph(parent, paragraph, { timestamps });
   }
 }
 
@@ -2743,11 +3037,17 @@ function captureFrame() {
   canvas.height = Math.max(1, Math.round(player.videoHeight * scale));
   canvas.getContext("2d").drawImage(player, 0, 0, canvas.width, canvas.height);
   const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
+  const timeMs = Math.max(0, Math.floor((player.currentTime || 0) * 1000));
   state.askSnapshot = {
     videoId: state.video?.id || "",
-    timeMs: Math.max(0, Math.floor((player.currentTime || 0) * 1000)),
+    timeMs,
     dataUrl,
   };
+  // The moment the frame came from is fixed on its own. Removing the picture
+  // later does not move the time, so the question still refers to what the
+  // viewer was looking at.
+  state.askFixedTimeMs = timeMs;
+  state.askFixedTimeVideoId = state.video?.id || "";
   $("#askFrameAttachment").hidden = false;
   $("#includeFrameInput").checked = true;
   updateAskTimeBadge();
@@ -2768,22 +3068,38 @@ function currentAskSnapshot() {
   return snapshot && snapshot.videoId === state.video?.id ? snapshot : null;
 }
 
+/** The moment the question refers to, fixed or taken from the playhead. */
+function askFixedTime() {
+  const videoId = state.askFixedTimeVideoId;
+  if (!videoId || videoId !== state.video?.id) return null;
+  const timeMs = Number(state.askFixedTimeMs);
+  return Number.isFinite(timeMs) && timeMs >= 0 ? timeMs : null;
+}
+
+/** Let the context follow the playhead again. */
+function clearAskFixedTime() {
+  state.askFixedTimeMs = null;
+  state.askFixedTimeVideoId = "";
+  updateAskTimeBadge();
+}
+
 function askSnapshotTimeMs() {
-  const snapshot = currentAskSnapshot();
-  if (snapshot) return snapshot.timeMs;
+  const fixed = askFixedTime();
+  if (fixed !== null) return fixed;
   return Math.max(0, Math.floor(($("#videoPlayer").currentTime || 0) * 1000));
 }
 
 function updateAskTimeBadge() {
-  const snapshot = currentAskSnapshot();
-  const fromSnapshot = Boolean(snapshot && snapshot.dataUrl);
-  const timeMs = fromSnapshot ? snapshot.timeMs : ($("#videoPlayer").currentTime || 0) * 1000;
+  const fixed = askFixedTime();
+  const timeMs = fixed !== null ? fixed : ($("#videoPlayer").currentTime || 0) * 1000;
   const badge = $("#askTimeBadge");
-  badge.textContent = fromSnapshot ? `擷取 ${formatTime(timeMs)}` : formatTime(timeMs);
-  badge.title = fromSnapshot
-    ? "點一下回到擷取畫面的時間"
+  badge.textContent = fixed !== null ? `固定 ${formatTime(timeMs)}` : formatTime(timeMs);
+  badge.title = fixed !== null
+    ? "點一下回到固定的時間"
     : "跟著目前播放時間；擷取畫面後會固定在該時間";
-  badge.disabled = !fromSnapshot;
+  badge.disabled = fixed === null;
+  const reset = $("#askResetTimeButton");
+  if (reset) reset.hidden = fixed === null;
 }
 
 async function updateVideo(values, successMessage = "已儲存") {
@@ -3937,7 +4253,13 @@ function toggleAskAiPanel(open = null) {
   document.body.classList.toggle("ask-ai-open", shouldOpen);
   $("#askAiToggleButton").setAttribute("aria-expanded", String(shouldOpen));
   $("#askAiToggleButton").title = shouldOpen ? "關閉 Ask AI" : "開啟 Ask AI";
-  if (shouldOpen) $("#questionInput").focus({ preventScroll: true });
+  if (shouldOpen) {
+    $("#questionInput").focus({ preventScroll: true });
+  } else {
+    // Closing the panel puts the focus back where the panel was opened, so a
+    // keyboard user is never left in the middle of a hidden area.
+    $("#askAiToggleButton").focus({ preventScroll: true });
+  }
 }
 
 function toggleSidebar() {
@@ -3952,7 +4274,7 @@ function toggleSidebar() {
   $("#sidebarToggleButton").title = collapsed ? "展開媒體庫" : "收合媒體庫";
 }
 
-function renderChatPlaceholder(text) {
+function renderChatPlaceholder(text, options = {}) {
   $("#chatMessages").replaceChildren();
   const welcome = document.createElement("div");
   welcome.className = "assistant-welcome";
@@ -3961,18 +4283,34 @@ function renderChatPlaceholder(text) {
   const copy = document.createElement("p");
   copy.textContent = text;
   welcome.append(icon, copy);
+  if (options.retry) {
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "chat-retry-button";
+    retry.textContent = "重新載入";
+    retry.addEventListener("click", () => loadChatHistory(state.video?.id));
+    welcome.append(retry);
+  }
   $("#chatMessages").append(welcome);
+  updateAskPanelDensity();
 }
 
 async function loadChatHistory(videoId) {
+  let loaded = true;
   try {
     const payload = await request(`/api/videos/${videoId}/chat`);
     if (state.video?.id !== videoId) return;
     state.chatHistory = payload.messages || [];
   } catch (_) {
+    // A failed load is not an empty conversation, and it must not look like one.
+    loaded = false;
     state.chatHistory = [];
   }
   if (state.video?.id !== videoId) return;
+  if (!loaded) {
+    renderChatPlaceholder("這次對話載入失敗，請再試一次。", { retry: true });
+    return;
+  }
   if (!state.chatHistory.length) {
     renderChatPlaceholder(activeSegments().length
       ? "這部影片的字幕已就緒，試著問一個問題。"
@@ -3983,6 +4321,7 @@ async function loadChatHistory(videoId) {
   state.chatHistory.forEach((message) => {
     addChatMessage(message.role, message.content, {
       sources: message.sources, webSources: message.web_sources,
+      context: message.context, metadata: message.metadata,
     });
   });
 }
@@ -3990,18 +4329,21 @@ async function loadChatHistory(videoId) {
 async function clearChatHistory() {
   const videoId = state.video?.id;
   if (state.activeGenerationId) await stopGeneration();
+  if (!videoId) return;
+  // The server clears first. Only when it says so does the panel empty, so a
+  // failed delete never looks like a conversation that is really gone.
+  try {
+    await request(`/api/videos/${videoId}/chat`, { method: "DELETE" });
+  } catch (error) {
+    notify(`清除失敗，這些對話仍然存在：${error.message}`);
+    return;
+  }
   state.chatHistory = [];
   state.chatToken += 1;
   renderChatPlaceholder(activeSegments().length
     ? "對話已清除。你可以重新詢問影片內容。"
     : "對話已清除。匯入字幕後，就可以開始詢問影片內容。");
   $("#questionInput").value = "";
-  if (!videoId) return;
-  try {
-    await request(`/api/videos/${videoId}/chat`, { method: "DELETE" });
-  } catch (error) {
-    notify(error.message);
-  }
 }
 
 function bindPanelResize(handle, onResize, reverseKeyboard = false) {
@@ -4259,9 +4601,10 @@ function wireEvents() {
   $("#clearChatButton").addEventListener("click", clearChatHistory);
   $("#removeFrameButton").addEventListener("click", () => clearAskSnapshot());
   $("#askTimeBadge").addEventListener("click", () => {
-    const snapshot = currentAskSnapshot();
-    if (snapshot) seekTo(snapshot.timeMs);
+    const fixed = askFixedTime();
+    if (fixed !== null) seekTo(fixed);
   });
+  $("#askResetTimeButton").addEventListener("click", () => clearAskFixedTime());
   $("#newFolderButton").addEventListener("click", createFolder);
   $("#activeFolderTab").addEventListener("click", async () => {
     if (!state.archived) return;
@@ -4293,7 +4636,12 @@ function wireEvents() {
     const maxWidth = Math.min(620, window.innerWidth * 0.48);
     const width = Math.max(320, Math.min(maxWidth, window.innerWidth - clientX));
     $("#appShell").style.setProperty("--assistant-width", `${width}px`);
-    $("#assistantResizeHandle").setAttribute("aria-valuenow", String(Math.round(width)));
+    const handle = $("#assistantResizeHandle");
+    // The separator says how far it may go, so a screen reader hears the
+    // same limits the pointer does.
+    handle.setAttribute("aria-valuemin", "320");
+    handle.setAttribute("aria-valuemax", String(Math.round(maxWidth)));
+    handle.setAttribute("aria-valuenow", String(Math.round(width)));
   }, true);
   $("#moreActionsButton").addEventListener("click", () => {
     const menu = $("#videoActionsMenu");
@@ -4489,22 +4837,31 @@ function wireEvents() {
     catch (error) { notify(error.message); }
   });
   $("#questionInput").addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    const input = $("#questionInput");
+    // While a Chinese input method is composing, every key belongs to it. The
+    // arrow keys move the caret inside the composition, and the enter key
+    // confirms the candidate, so none of them may reach the panel.
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault(); $("#askForm").requestSubmit();
       return;
     }
-    if (event.key === "Escape" && !event.isComposing) {
+    if (event.key === "Escape") {
       event.preventDefault();
       if (state.activeGenerationId) stopGeneration();
       else { $("#questionInput").value = ""; state.promptIndex = -1; }
       return;
     }
-    if (event.key === "ArrowUp" && !event.shiftKey) {
+    // The arrow keys walk back through earlier questions, but only when the
+    // caret is not moving through a multi-line text of its own.
+    if (event.key === "ArrowUp" && !event.shiftKey && !event.altKey && !event.ctrlKey
+      && !event.metaKey && caretCanMove(input)) {
       event.preventDefault();
       recallPrompt(-1);
       return;
     }
-    if (event.key === "ArrowDown" && !event.shiftKey) {
+    if (event.key === "ArrowDown" && !event.shiftKey && !event.altKey && !event.ctrlKey
+      && !event.metaKey && caretCanMove(input)) {
       event.preventDefault();
       recallPrompt(1);
     }

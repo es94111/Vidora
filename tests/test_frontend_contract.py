@@ -276,6 +276,69 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn('params.set("q"', script)
 
 
+class AskAiContractTests(unittest.TestCase):
+    """The Ask AI panel has to keep its promise to the viewer."""
+
+    def setUp(self):
+        self.page = INDEX.read_text(encoding="utf-8")
+        self.script = SCRIPT.read_text(encoding="utf-8")
+        self.css = STYLE.read_text(encoding="utf-8")
+
+    def test_the_page_carries_the_ask_ai_controls(self):
+        for hook in ("askForm", "questionInput", "askTimeBadge", "askResetTimeButton",
+                     "includeFrameInput", "googleSearchInput", "stopGenerationButton"):
+            self.assertIn(f'id="{hook}"', self.page, hook)
+
+    def test_the_reset_button_is_wired_to_the_fixed_time(self):
+        self.assertIn("askResetTimeButton", self.script)
+        self.assertIn("clearAskFixedTime", self.script)
+
+    def test_the_answer_is_rendered_as_markdown_without_markup_injection(self):
+        self.assertIn("renderReadingInto", self.script)
+        self.assertIn("appendInlineMarkdown", self.script)
+        self.assertIn("function copyChatMessage", self.script)
+        self.assertIn("function htmlOf", self.script)
+
+    def test_a_moment_in_the_answer_becomes_a_button(self):
+        self.assertIn("appendTimestampNode", self.script)
+        self.assertIn("inline-timestamp", self.script)
+        self.assertIn("timestampWithinVideo", self.script)
+
+    def test_the_answer_shows_the_model_and_the_usage(self):
+        self.assertIn("function chatUsageLine", self.script)
+        self.assertIn("function chatContextLine", self.script)
+
+    def test_only_one_generation_runs_at_a_time(self):
+        self.assertIn("state.activeGenerationId", self.script)
+        self.assertIn("function setGenerating", self.script)
+        self.assertIn('input.disabled = Boolean(active)', self.script)
+        self.assertIn('submit.disabled = Boolean(active)', self.script)
+        self.assertIn('chip.disabled = Boolean(active)', self.script)
+
+    def test_a_failed_question_can_be_asked_again(self):
+        self.assertIn("renderChatPlaceholder", self.script)
+        self.assertIn("retry", self.script)
+
+    def test_the_body_text_of_the_chat_is_readable(self):
+        rules = re.findall(r"\.chat-message\.assistant\{([^}]*)\}", self.css)
+        self.assertTrue(rules, "the assistant message needs a readable colour")
+        self.assertIn("#2f3a32", self.css, "the light theme body text must be dark enough to read")
+        self.assertIn("#e4eeee", self.css, "the dark theme body text must be light enough to read")
+
+    def test_the_dark_theme_gives_every_chat_text_its_own_colour(self):
+        dark = self.css[self.css.find("--surface:#12191b"):]
+        self.assertTrue(dark, "the dark theme must exist")
+        for selector in (".chat-message", ".chat-context", ".chat-usage", ".chat-notice"):
+            self.assertRegex(dark, re.escape(selector) + r"\{[^}]*color:", selector)
+
+    def test_the_chat_text_is_not_tiny(self):
+        for selector in (r"\.chat-message", r"\.chat-notice", r"\.source-link"):
+            found = re.findall(selector + r"\{[^}]*font-size:(\d+)px", self.css)
+            self.assertTrue(found, selector)
+            for size in found:
+                self.assertGreaterEqual(int(size), 12, f"{selector} is too small to read")
+
+
 class ScriptSafetyTests(unittest.TestCase):
     def test_the_script_does_not_use_the_unsafe_html_sinks(self):
         script = SCRIPT.read_text(encoding="utf-8")

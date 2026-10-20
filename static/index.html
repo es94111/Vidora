@@ -216,7 +216,7 @@
             </div>
 
             <aside class="assistant-column">
-              <div class="assistant-resize-handle" id="assistantResizeHandle" role="separator" aria-label="調整 Ask AI 面板寬度" aria-orientation="vertical" tabindex="0"></div>
+              <div class="assistant-resize-handle" id="assistantResizeHandle" role="separator" aria-label="調整 Ask AI 面板寬度" aria-orientation="vertical" aria-valuemin="320" aria-valuemax="620" aria-valuenow="380" tabindex="0"></div>
               <section class="assistant-card card">
                 <div class="assistant-heading">
                   <div class="assistant-orb"><span>✳</span></div>
@@ -225,13 +225,13 @@
                   <button class="icon-button assistant-clear" id="clearChatButton" type="button" aria-label="清除聊天記錄" title="清除聊天記錄">清除</button>
                   <button class="icon-button assistant-close" id="closeAskAiButton" type="button" aria-label="關閉 Ask AI 面板" title="關閉 Ask AI 面板">×</button>
                 </div>
-                <p class="assistant-intro">根據影片逐字稿整理重點。每個回答都能回到對應時間。</p>
+                <p class="assistant-intro">根據影片逐字稿整理重點。每個回答都能回到對應時間。點選下方建議會直接送出問題。</p>
                 <div class="suggestion-label">你可以問</div>
                 <div class="suggestion-chips">
-                  <button type="button" data-question="這段影片的核心觀念是什麼？">核心觀念是什麼？</button>
-                  <button type="button" data-question="請整理影片提到的重點。">整理重點</button>
-                  <button type="button" data-question="請列出這部影片的關鍵概念與術語。">關鍵概念</button>
-                  <button type="button" data-question="目前播放到這裡，這一段在講什麼？">目前片段</button>
+                  <button type="button" data-question="這段影片的核心觀念是什麼？">核心觀念</button>
+                  <button type="button" data-question="目前播放到這裡，這一段在講什麼？">目前畫面</button>
+                  <button type="button" data-question="請依照影片順序列出關鍵步驟。">關鍵步驟</button>
+                  <button type="button" data-question="依影片原文摘要列出常見問題與答案。">摘要 FAQ</button>
                 </div>
                 <div class="chat-messages" id="chatMessages" aria-live="polite">
                   <div class="assistant-welcome"><span>✳</span><p>準備好時，直接問我關於影片的內容。</p></div>
@@ -241,8 +241,9 @@
                   <div class="ask-context-controls">
                     <label><input id="includeFrameInput" type="checkbox" checked> 附上目前畫面</label>
                     <button type="button" id="refreshFrameButton">擷取畫面</button>
-                    <label><input id="googleSearchInput" type="checkbox" aria-describedby="googleSearchStatus"> Google 搜尋</label>
+                    <label><input id="googleSearchInput" type="checkbox" aria-describedby="googleSearchStatus"> 網路搜尋</label>
                     <button type="button" id="askTimeBadge" class="ask-time-badge" disabled title="跟著目前播放時間；擷取畫面後會固定在該時間">00:00</button>
+                    <button type="button" id="askResetTimeButton" class="ask-time-badge" hidden title="回到目前播放時間">跟隨播放</button>
                   </div>
                   <p class="google-search-status" id="googleSearchStatus" role="status"></p>
                   <div class="ask-frame-attachment" id="askFrameAttachment" hidden>

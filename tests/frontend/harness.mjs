@@ -22,6 +22,22 @@ const nodeText = (node) => {
 
 class HTMLElementStub {}
 
+/** The nodes under one element that match a class or an id selector. */
+function queryWithin(root, selector) {
+  const wanted = String(selector || "").replace(/^\./, "");
+  const isClass = Boolean(selector) && selector.startsWith(".");
+  const found = [];
+  const walk = (node) => {
+    (node?.children || []).forEach((child) => {
+      const classes = String(child.className || "").split(/\s+/);
+      if (isClass ? classes.includes(wanted) : child.id === wanted) found.push(child);
+      walk(child);
+    });
+  };
+  walk(root);
+  return found;
+}
+
 function makeElement(id) {
   let ownText = "";
   const element = Object.assign(new HTMLElementStub(), {
@@ -81,8 +97,8 @@ function makeElement(id) {
     remove() {},
     replaceWith() {},
     closest() { return null; },
-    querySelector() { return null; },
-    querySelectorAll() { return []; },
+    querySelector(selector) { return queryWithin(element, selector)[0] || null; },
+    querySelectorAll(selector) { return queryWithin(element, selector); },
     focusCount: 0,
     focus() { this.focusCount += 1; }, blur() {}, select() {}, click() {}, scrollIntoView() {},
     requestSubmit() {},
@@ -1492,7 +1508,7 @@ evaluate(`state.video = ${JSON.stringify({
 const askPlayer = byId("videoPlayer");
 askPlayer.hidden = false;
 askPlayer.currentTime = 30;
-evaluate("state.chatToken = 0; state.askSnapshot = null");
+evaluate("state.chatToken = 0; state.askSnapshot = null; state.askFixedTimeMs = null; state.askFixedTimeVideoId = ''");
 byId("includeFrameInput").checked = true;
 byId("includeFrameInput").disabled = false;
 context.updateAskTimeBadge();
@@ -1501,16 +1517,16 @@ assert.equal(byId("askTimeBadge").disabled, true, "there is nothing to jump back
 
 context.captureFrame();
 assert.equal(evaluate("state.askSnapshot.timeMs"), 30000, "the snapshot keeps the moment it was taken");
-assert.equal(byId("askTimeBadge").textContent, "擷取 00:00:30", "the badge shows the snapshot moment");
-assert.equal(byId("askTimeBadge").disabled, false, "a snapshot can be jumped back to");
+assert.equal(byId("askTimeBadge").textContent, "固定 00:00:30", "the badge shows the fixed moment");
+assert.equal(byId("askTimeBadge").disabled, false, "a fixed moment can be jumped back to");
 assert.equal(byId("askFrameAttachment").hidden, false, "the captured frame is previewed");
 
 // Playback moves on, but the context must not.
 askPlayer.currentTime = 45;
 context.updateAskTimeBadge();
-assert.equal(byId("askTimeBadge").textContent, "擷取 00:00:30", "playback must not move a snapshot");
+assert.equal(byId("askTimeBadge").textContent, "固定 00:00:30", "playback must not move a fixed moment");
 byId("askTimeBadge").dispatch("click");
-assert.equal(askPlayer.currentTime, 30, "the badge jumps back to the captured moment");
+assert.equal(askPlayer.currentTime, 30, "the badge jumps back to the fixed moment");
 
 askBodies.length = 0;
 await context.askQuestion("這一段在說什麼？");
@@ -1519,15 +1535,27 @@ assert.equal(askBodies[0].snapshot_time_ms, 30000, "the question uses the snapsh
 assert.equal(askBodies[0].frame_data_url, "data:image/jpeg;base64,AAAA", "the snapshot image is what gets sent");
 assert.ok(!("current_time_ms" in askBodies[0]), "the live playhead must not be sent as the context time");
 
-// Removing the picture goes back to following playback, and sends no image.
+// Removing the picture drops the image, but the fixed moment stays: the two
+// are separate states, and losing the picture must not silently move the
+// context to somewhere else.
 context.clearAskSnapshot();
 assert.equal(evaluate("state.askSnapshot"), null, "removing the frame drops the snapshot");
 assert.equal(byId("askFrameAttachment").hidden, true, "the preview hides again");
 assert.equal(byId("includeFrameInput").checked, false, "removing the frame unchecks the attachment");
-assert.equal(byId("askTimeBadge").disabled, true, "without a snapshot there is nothing to jump back to");
+assert.equal(byId("askTimeBadge").textContent, "固定 00:00:30", "the fixed moment survives the frame");
+assert.equal(byId("askTimeBadge").disabled, false, "the fixed moment can still be jumped back to");
+assert.equal(byId("askResetTimeButton").hidden, false, "the fixed moment can be released");
 askBodies.length = 0;
 await context.askQuestion("不看畫面，只問字幕？");
 assert.equal(askBodies[0].frame_data_url, "", "no picture means no image is sent");
+assert.equal(askBodies[0].snapshot_time_ms, 30000, "the fixed moment is still the context");
+
+// Releasing the fixed moment returns the context to the playhead.
+askPlayer.currentTime = 45;
+context.clearAskFixedTime();
+assert.equal(byId("askTimeBadge").textContent, "00:00:45", "without a fixed moment the badge follows playback");
+assert.equal(byId("askTimeBadge").disabled, true, "there is nothing to jump back to any more");
+assert.equal(byId("askResetTimeButton").hidden, true, "the release button hides again");
 assert.equal(askBodies[0].snapshot_time_ms, 30000, "the context time is the live playhead again");
 
 // A snapshot belongs to one video, so switching videos must not carry it over.
@@ -1621,6 +1649,199 @@ byId("resetCaptionStyleButton").dispatch("click");
 await flush(3);
 const resetCall = requests.find((url) => /\/api\/videos\/[0-9a-z-]+$/.test(url.split("?")[0]));
 assert.ok(resetCall, `resetting the style must save it: ${JSON.stringify(requests)}`);
+
+// --- an answer is structured, and its moments jump to the video -------------
+const answerVideo = { ...VIDEOS[0], has_media: true, duration_ms: 600000 };
+evaluate(`state.video = ${JSON.stringify(answerVideo)}`);
+evaluate("state.chatToken = 0; state.activeGenerationId = null");
+const answerBox = byId("chatMessages");
+answerBox.replaceChildren();
+
+const markdownAnswer = [
+  "## 重點",
+  "",
+  "**重要**的一段說明。",
+  "",
+  "- 第一項",
+  "- 第二項",
+  "",
+  "這個概念在 01:14 出現，程式碼是 `if (x == 1) return;`。",
+  "",
+  "---",
+  "",
+  "[外部連結](https://example.com/page)",
+].join("\n");
+const answerNode = context.addChatMessage("assistant", markdownAnswer, {
+  metadata: { model: { provider: "測試服務", model_id: "test-model-1" },
+               usage: { input_tokens: 120, output_tokens: 45, total_tokens: 165 } },
+});
+assert.equal(answerNode.className, "chat-message assistant", "the answer is an assistant turn");
+const answerText = answerNode.textContent;
+assert.ok(answerText.includes("重點"), "the heading keeps its text");
+assert.ok(!answerText.includes("**"), "the bold markers are not shown as text");
+assert.ok(!answerText.includes("##"), "the heading markers are not shown as text");
+assert.ok(answerText.includes("第一項"), "the list items keep their text");
+assert.ok(answerText.includes("if (x == 1) return;"), "the inline code keeps its text");
+assert.ok(answerText.includes("外部連結"), "the link keeps its text");
+
+// A moment in the text becomes a button, a moment inside code does not.
+const stampButtons = answerNode.querySelectorAll(".inline-timestamp");
+assert.equal(stampButtons.length, 1, `only a real moment becomes a button: ${answerNode.querySelectorAll(".inline-timestamp").length}`);
+assert.equal(stampButtons[0].textContent, "01:14", "the button names the moment");
+const seekBefore = byId("videoPlayer").currentTime;
+stampButtons[0].dispatch("click");
+assert.equal(byId("videoPlayer").currentTime, 74, "the button seeks to the moment it names");
+
+// A moment beyond the length of the video is not a button.
+const longAnswer = context.addChatMessage("assistant", "在 99:99 這個時間點。", {});
+assert.equal(longAnswer.querySelectorAll(".inline-timestamp").length, 0,
+             "a moment outside the video must not become a button");
+
+// The answer can be copied, and the copy keeps the Markdown.
+const clipboardWrites = [];
+sandbox.navigator.clipboard.writeText = async (text) => { clipboardWrites.push(text); };
+sandbox.navigator.clipboard.write = null;
+sandbox.window.ClipboardItem = undefined;
+answerNode.querySelector(".chat-copy-button").dispatch("click");
+await flush(2);
+assert.equal(clipboardWrites.length, 1, "the copy button writes to the clipboard");
+assert.ok(clipboardWrites[0].includes("**重要**"), "the copy keeps the original Markdown");
+
+// The model and the usage of one answer are shown.
+const usageText = answerNode.children[answerNode.children.length - 1].textContent;
+assert.ok(usageText.includes("test-model-1"), `the model is named: ${usageText}`);
+assert.ok(usageText.includes("120"), `the input count is shown: ${usageText}`);
+assert.ok(usageText.includes("45"), `the output count is shown: ${usageText}`);
+
+// A provider that reported no count is not given a fake zero.
+const noUsage = context.addChatMessage("assistant", "沒有用量資料。", { metadata: { model: { model_id: "m" } } });
+const noUsageText = noUsage.children[noUsage.children.length - 1].textContent;
+assert.ok(noUsageText.includes("未提供"), `a missing count is named as missing: ${noUsageText}`);
+
+// --- one question at a time ------------------------------------------------
+const guardVideo = { ...VIDEOS[0], has_media: true, segments: first.segments };
+evaluate(`state.video = ${JSON.stringify(guardVideo)}`);
+evaluate("state.chatToken = 0; state.activeGenerationId = null");
+const deferredAsk = [];
+sandbox.fetch = async (url, options = {}) => {
+  requests.push(String(url));
+  if (String(url).includes("/ask")) {
+    return new Promise((resolve) => { deferredAsk.push(() => resolve(fakeResponse({
+      answer: "回答", sources: [], web_sources: [], messages: [],
+    }))); });
+  }
+  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
+};
+const firstAsk = context.askQuestion("第一個問題");
+await flush(2);
+assert.ok(evaluate("state.activeGenerationId"), "the first question registers a generation");
+assert.equal(byId("questionInput").disabled, true, "the input is locked while a question runs");
+assert.equal(byId("stopGenerationButton").hidden, false, "the stop control is available");
+
+const secondAsk = await context.askQuestion("第二個問題");
+assert.equal(secondAsk, false, "a second question is refused while one runs");
+assert.equal(deferredAsk.length, 1, "only one request is made");
+assert.equal(evaluate("state.chatToken"), 1, "the refused question does not start a second generation");
+
+deferredAsk.shift()();
+await firstAsk;
+await flush(2);
+assert.equal(byId("questionInput").disabled, false, "the input is free again after the answer");
+assert.equal(byId("stopGenerationButton").hidden, true, "the stop control hides again");
+
+// --- a failed question keeps its text and can be tried again ----------------
+sandbox.fetch = async (url, options = {}) => {
+  requests.push(String(url));
+  if (String(url).includes("/ask")) {
+    return { ok: false, status: 500, headers: { get: () => "application/json" },
+             json: async () => ({ error: "問答服務暫時無法使用" }) };
+  }
+  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
+};
+evaluate("state.chatToken = 0; state.activeGenerationId = null");
+await context.askQuestion("會失敗的問題");
+const failedTurn = byId("chatMessages").children[byId("chatMessages").children.length - 1];
+assert.ok(failedTurn.textContent.includes("問答服務暫時無法使用"), "the failure is shown");
+assert.ok(failedTurn.textContent.includes("重試這個問題"), "the failed turn can be tried again");
+sandbox.fetch = async (url, options = {}) => {
+  requests.push(String(url));
+  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
+};
+
+// --- the context of a question is shown with the question ------------------
+const contextTurn = context.addChatMessage("user", "這是問題", {
+  context: { snapshot_time_ms: 20000, frame_attachment: true, search_used: true,
+             subtitle_revision: 3, summary_revision: 3, frame_thumbnail: "data:image/jpeg;base64,AAAA" },
+});
+const contextText = contextTurn.textContent;
+assert.ok(contextText.includes("00:00:20"), `the moment is named: ${contextText}`);
+assert.ok(contextText.includes("附上畫面"), "the frame is named");
+assert.ok(contextText.includes("網路搜尋"), "the search is named");
+assert.ok(contextText.includes("r3"), "the subtitle revision is named");
+
+// --- a conversation that cannot be loaded says so --------------------------
+sandbox.fetch = async (url, options = {}) => {
+  requests.push(String(url));
+  if (String(url).includes("/chat") && (options.method || "GET") === "GET") {
+    return { ok: false, status: 500, headers: { get: () => "application/json" },
+             json: async () => ({ error: "無法載入對話" }) };
+  }
+  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
+};
+evaluate(`state.video = ${JSON.stringify(guardVideo)}`);
+await context.loadChatHistory(guardVideo.id);
+assert.ok(byId("chatMessages").textContent.includes("載入失敗"), "a failed load is not an empty conversation");
+sandbox.fetch = async (url, options = {}) => {
+  requests.push(String(url));
+  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
+};
+
+// --- a clear that fails keeps the conversation ------------------------------
+sandbox.fetch = async (url, options = {}) => {
+  requests.push(String(url));
+  if (String(url).includes("/chat") && options.method === "DELETE") {
+    return { ok: false, status: 500, headers: { get: () => "application/json" },
+             json: async () => ({ error: "清除失敗" }) };
+  }
+  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
+};
+evaluate("state.chatHistory = [{ role: 'user', content: '還在的問題', sources: [], web_sources: [] }]");
+await context.clearChatHistory();
+assert.equal(evaluate("state.chatHistory.length"), 1, "a failed clear keeps the conversation");
+sandbox.fetch = async (url, options = {}) => {
+  requests.push(String(url));
+  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
+};
+
+// --- the panel gives the focus back when it closes -------------------------
+const focusLog = [];
+const byIdElement = (id) => byId(id);
+byId("askAiToggleButton").focus = () => { focusLog.push("toggle"); };
+byId("questionInput").focus = () => { focusLog.push("input"); };
+context.toggleAskAiPanel(true);
+assert.ok(focusLog.includes("input"), "opening the panel focuses the question field");
+focusLog.length = 0;
+context.toggleAskAiPanel(false);
+assert.ok(focusLog.includes("toggle"), "closing the panel returns the focus to its entry");
+
+// --- a long conversation makes room for the answers -------------------------
+const body = byId("chatMessages");
+const hadExchange = body.querySelector(".chat-message");
+assert.ok(!hadExchange, "the panel starts without an exchange");
+context.addChatMessage("user", "第一個問題", {});
+assert.ok(context.document.body.classList.contains("ask-ai-compact"),
+           "the introduction steps aside once there is an exchange");
+context.renderChatPlaceholder("準備好時，直接問我關於影片的內容。", {});
+assert.ok(!context.document.body.classList.contains("ask-ai-compact"),
+           "an empty conversation brings the introduction back");
+
+// --- the separator says how far it may go -----------------------------------
+const page = readFileSync(new URL("../../static/index.html", import.meta.url), "utf8");
+const handleMarkup = page.match(/<[^>]*id="assistantResizeHandle"[^>]*>/);
+assert.ok(handleMarkup, "the panel separator is in the page");
+assert.match(handleMarkup[0], /aria-valuemin="\d+"/, "the separator has a lower limit");
+assert.match(handleMarkup[0], /aria-valuemax="\d+"/, "the separator has an upper limit");
+assert.match(handleMarkup[0], /aria-valuenow="\d+"/, "the separator names its current width");
 
 assert.ok(!source.includes("innerHTML"), "transcript and model text must never become markup");
 

@@ -954,6 +954,11 @@ def _decode_chat(row):
         "content": row["content"],
         "sources": _loads(row["sources_json"], []),
         "web_sources": _loads(row["web_sources_json"], []),
+        # The context of the turn and the model that wrote it. Old rows carry
+        # empty objects, so the interface can say "not recorded" instead of
+        # inventing a picture or a timestamp.
+        "context": _loads(row["context_json"], {}),
+        "metadata": _loads(row["metadata_json"], {}),
         "created_at": row["created_at"],
     }
 
@@ -970,7 +975,8 @@ def list_chat_messages(video_id, owner=None, limit=MAX_CHAT_MESSAGES):
     return [_decode_chat(row) for row in reversed(rows)]
 
 
-def append_chat_message(video_id, role, content, owner=None, sources=None, web_sources=None):
+def append_chat_message(video_id, role, content, owner=None, sources=None, web_sources=None,
+                        context=None, metadata=None):
     """Store one question or answer; the owner is taken from the video row."""
     role = str(role or "").strip().lower()
     if role not in CHAT_ROLES:
@@ -981,20 +987,26 @@ def append_chat_message(video_id, role, content, owner=None, sources=None, web_s
     message_id = str(uuid.uuid4())
     now = _now()
     with connect() as db:
-        context = _video_context(db, video_id)
-        if context is None or (owner is not None and context["owner"] != owner):
+        video = _video_context(db, video_id)
+        if video is None or (owner is not None and video["owner"] != owner):
             return None
         db.execute(
             "INSERT INTO chat_messages(id, video_id, owner, role, content, sources_json, "
-            "web_sources_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "web_sources_json, context_json, metadata_json, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                message_id, video_id, context["owner"], role, text,
+                message_id, video_id, video["owner"], role, text,
                 json.dumps(list(sources or []), ensure_ascii=False),
-                json.dumps(list(web_sources or []), ensure_ascii=False), now,
+                json.dumps(list(web_sources or []), ensure_ascii=False),
+                json.dumps(_json_safe(context if isinstance(context, dict) else {}), ensure_ascii=False),
+                json.dumps(_json_safe(metadata if isinstance(metadata, dict) else {}), ensure_ascii=False),
+                now,
             ),
         )
     return {"id": message_id, "role": role, "content": text,
             "sources": list(sources or []), "web_sources": list(web_sources or []),
+            "context": context if isinstance(context, dict) else {},
+            "metadata": metadata if isinstance(metadata, dict) else {},
             "created_at": now}
 
 
