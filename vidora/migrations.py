@@ -601,6 +601,13 @@ def _operations(db, owner):
     backups.install_schema(db)
 
 
+def _ai_service_protocol(db, owner):
+    _add_columns(db, "ai_services", {
+        "protocol": "TEXT NOT NULL DEFAULT 'auto' "
+                    "CHECK(protocol IN ('auto', 'openai', 'gemini', 'openai_compatible'))",
+    })
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -616,6 +623,7 @@ MIGRATIONS = (
     (12, "subtitle_layouts", _subtitle_layouts),
     (13, "administration", _administration),
     (14, "operations", _operations),
+    (15, "ai_service_protocol", _ai_service_protocol),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

@@ -399,6 +399,7 @@ def list_services(query):
     for kind, provider in providers.items():
         items.append({"id": "env-" + kind, "name": "環境預設 / " + kind, "kind": kind,
                       "base_url": _safe_endpoint(provider["base_url"]), "model": provider["model"],
+                      "protocol": provider.get("protocol", "auto"),
                       "key_id": "environment:" + kind, "enabled": bool(provider["api_key"]), "is_default": kind not in kinds,
                       "source": "environment", "read_only": True, "key_available": bool(provider["api_key"]),
                       "effective": kind not in kinds and bool(provider["api_key"])})
@@ -439,6 +440,10 @@ def save_service(actor, payload, service_id=None):
         model = _text(payload.get("model", old.get("model", "")), "模型名稱", 160)
         key_id = _text(payload.get("key_id", old.get("key_id", "")), "綁定金鑰", 100)
         _service_key_exists(db, key_id)
+        from . import ai
+        protocol = payload.get("protocol", old.get("protocol", "auto"))
+        if not isinstance(protocol, str) or protocol not in ai.PROTOCOLS:
+            raise AdminError(400, "API 格式不正確。")
         enabled = _boolean(payload.get("enabled", bool(old.get("enabled", True))), "服務狀態")
         has_default = db.execute("SELECT 1 FROM ai_services WHERE kind = ? AND is_default = 1", (kind,)).fetchone()
         default = _boolean(payload.get("is_default", bool(old.get("is_default", not has_default))), "預設服務")
@@ -446,14 +451,15 @@ def save_service(actor, payload, service_id=None):
             db.execute("UPDATE ai_services SET is_default = 0 WHERE kind = ?", (kind,))
         now = store._now()
         db.execute(
-            "INSERT INTO ai_services(id, name, kind, base_url, model, key_id, enabled, is_default, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, "
-            "base_url = excluded.base_url, model = excluded.model, key_id = excluded.key_id, "
+            "INSERT INTO ai_services(id, name, kind, base_url, model, protocol, key_id, enabled, is_default, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, "
+            "base_url = excluded.base_url, model = excluded.model, protocol = excluded.protocol, key_id = excluded.key_id, "
             "enabled = excluded.enabled, is_default = excluded.is_default, updated_at = excluded.updated_at",
-            (service_id, name, kind, base_url, model, key_id, enabled, default, now, now),
+            (service_id, name, kind, base_url, model, protocol, key_id, enabled, default, now, now),
         )
         _audit(db, actor, "service.create" if creating else "service.update", service_id,
-               json.dumps({"kind": kind, "enabled": bool(enabled), "is_default": bool(default), "key_id": key_id}))
+               json.dumps({"kind": kind, "protocol": protocol, "enabled": bool(enabled),
+                           "is_default": bool(default), "key_id": key_id}))
     return {"id": service_id, "name": name, "kind": kind}
 
 
@@ -475,7 +481,7 @@ def managed_provider(kind):
     if row is None:
         return None
     key = _key_value(row["key_id"]) if row["enabled"] and row["is_default"] else ""
-    return {"base_url": row["base_url"], "model": row["model"], "api_key": key,
+    return {"base_url": row["base_url"], "model": row["model"], "api_key": key, "protocol": row["protocol"],
             "service_id": row["id"], "service_name": row["name"], "key_id": row["key_id"]}
 
 
@@ -491,17 +497,23 @@ def test_service(actor, service_id):
         if provider is None:
             raise AdminError(404, "找不到 AI 服務。")
         base_url, key = _base_url(provider["base_url"]), provider["api_key"]
+        protocol = provider.get("protocol", "auto")
     else:
         with store.connect() as db:
             row = db.execute("SELECT * FROM ai_services WHERE id = ?", (service_id,)).fetchone()
         if row is None:
             raise AdminError(404, "找不到 AI 服務。")
-        base_url, key = row["base_url"], _key_value(row["key_id"])
+        base_url, key, protocol = row["base_url"], _key_value(row["key_id"]), row["protocol"]
     if not key:
         raise AdminError(409, "此服務尚無可用金鑰。")
     from . import ai
-    url = ai._openai_base_url(base_url) + "/models"
-    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"})
+    if ai.resolve_protocol(base_url, protocol) == "gemini":
+        url = ai._gemini_roots(base_url)["api"] + "/models"
+        headers = {"x-goog-api-key": key}
+    else:
+        url = ai._openai_base_url(base_url, protocol) + "/models"
+        headers = {"Authorization": f"Bearer {key}"}
+    request = urllib.request.Request(url, headers=headers)
     start = time.monotonic()
     try:
         with urllib.request.build_opener(_NoRedirect).open(request, timeout=15) as response:

@@ -119,6 +119,12 @@ function sourceLabel(value) {
   return ({ environment: "環境設定", database: "後台設定", ai: "AI 請求", job: "背景工作", http: "HTTP" })[value] || value || "—";
 }
 
+const PROTOCOL_CHOICES = [["auto", "自動偵測"], ["openai", "OpenAI"], ["gemini", "Gemini"], ["openai_compatible", "OpenAI 相容"]];
+
+function protocolLabel(value) {
+  return Object.fromEntries(PROTOCOL_CHOICES)[value || "auto"] || value;
+}
+
 function badge(text, tone = "muted") {
   return element("span", `badge ${tone}`, text);
 }
@@ -499,7 +505,7 @@ function renderOverview(data) {
   services.append(panelHeading("AI 服務配置", "有效的預設服務決定目前可使用的能力", sectionLink("services", "管理服務 →")));
   if (!data.services.length) services.append(emptyState("尚未設定 AI 服務", "請前往 AI 服務管理新增服務，或檢查部署環境設定。"));
   else services.append(table(["服務", "類型 / 模型", "設定來源", "目前狀態"], data.services.map((service) => [
-    cellLines(service.name, service.base_url), cellLines(kindLabel(service.kind), service.model), sourceLabel(service.source), serviceState(service),
+    cellLines(service.name, service.base_url), cellLines(kindLabel(service.kind), `${service.model} · ${protocolLabel(service.protocol)}`), sourceLabel(service.source), serviceState(service),
   ]), "AI 服務配置"));
   root.append(services);
   return root;
@@ -717,7 +723,7 @@ function listRows(section, items) {
   if (section === "services") return {
     headers: ["服務 / 端點", "類型 / 模型", "金鑰綁定", "目前狀態", "來源", "操作"],
     rows: items.map((service) => [
-      cellLines(service.name, service.base_url), cellLines(kindLabel(service.kind), service.model),
+      cellLines(service.name, service.base_url), cellLines(kindLabel(service.kind), `${service.model} · ${protocolLabel(service.protocol)}`),
       cellLines(service.key_id || "未綁定", service.key_available ? "金鑰可用" : "金鑰未設定或已停用", true),
       serviceState(service), badge(service.read_only ? "環境 · 唯讀" : sourceLabel(service.source), service.read_only ? "muted" : "teal"),
       can("services.write") ? actionGroup(
@@ -1035,7 +1041,8 @@ async function openServiceEditor(service = null, clone = false) {
   const editing = service && !clone && !service.read_only;
   const name = inputField("name", "服務名稱", service ? `${service.name}${clone ? "（自訂）" : ""}` : "", { required: true, maxLength: 120, placeholder: "例如：主要對話服務" });
   const kind = inputField("kind", "服務類型", service?.kind || "chat", { choices: [["chat", "對話"], ["transcription", "語音轉錄"]], disabled: Boolean(editing), help: editing ? "既有服務無法更改類型；如需不同類型，請新增服務。" : "" });
-  const url = inputField("base_url", "相容 API 端點", service?.base_url || "", { type: "url", required: true, maxLength: 1000, placeholder: "https://api.example.com/v1", help: "僅支援 HTTPS。不要把金鑰放在網址、帳號密碼或查詢參數內。" });
+  const url = inputField("base_url", "API 端點", service?.base_url || "", { type: "url", required: true, maxLength: 1000, placeholder: "https://api.example.com/v1", help: "僅支援 HTTPS。不要把金鑰放在網址、帳號密碼或查詢參數內。" });
+  const protocol = inputField("protocol", "API 格式", service?.protocol || "auto", { choices: PROTOCOL_CHOICES, help: "自動偵測會依端點網址判斷。若金鑰回應 401 / 403，請改選與供應商相符的格式（OpenAI、Gemini 或 OpenAI 相容）。" });
   const model = inputField("model", "模型名稱", service?.model || "", { required: true, maxLength: 160, placeholder: "輸入供應商提供的模型 ID" });
   const choices = [["", "選擇金鑰（不顯示內容）"], ...keys.map((key) => [key.id, `${key.name} · ${key.read_only ? "環境" : "後台"}${key.enabled ? "" : " · 已停用 / 未設定"}`])];
   if (service?.key_id && !keys.some((key) => key.id === service.key_id)) choices.push([service.key_id, `${service.key_id} · 目前綁定（不可用）`]);
@@ -1043,13 +1050,13 @@ async function openServiceEditor(service = null, clone = false) {
   const enabled = checkboxField("enabled", "啟用服務", service ? service.enabled : true);
   const isDefault = checkboxField("is_default", "設為此類型的預設服務", service ? service.is_default : false);
   const note = element("p", "inline-note warning", "同一類型只會保留一個預設服務。已有後台設定、但未啟用預設服務時，該能力會停用，不會自動回退到環境設定。環境服務本身無法編輯或刪除。");
-  showEditor(editing ? "編輯 AI 服務" : clone ? "建立自訂服務設定" : "新增 AI 服務", "先綁定金鑰、指定模型，再選擇是否設為預設。儲存後可執行不含推論的連線測試。", [name.node, kind.node, url.node, model.node, key.node, enabled.node, isDefault.node, note], async () => {
+  showEditor(editing ? "編輯 AI 服務" : clone ? "建立自訂服務設定" : "新增 AI 服務", "先綁定金鑰、指定模型，再選擇是否設為預設。儲存後可執行不含推論的連線測試。", [name.node, kind.node, url.node, protocol.node, model.node, key.node, enabled.node, isDefault.node, note], async () => {
     let parsed;
     try { parsed = new URL(url.input.value.trim()); } catch (_) { throw new Error("請輸入有效的 HTTPS API 端點。"); }
     if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash) throw new Error("端點僅支援 HTTPS，且不可包含帳號密碼、查詢參數或片段，請勿將金鑰放入網址。");
     if ((!editing || isDefault.input.checked || service?.is_default) && !await askConfirm("確認 AI 服務設定？", `類型：${kindLabel(kind.input.value)}\n${isDefault.input.checked && enabled.input.checked ? "此服務將成為該類型的預設服務，取代原本的預設選擇。" : "此變更可能使該類型沒有啟用中的預設服務，並停用對應 AI 能力；不會自動回退到環境服務。"}`, "確認儲存", false)) return false;
     await api(editing ? `/api/admin/services/${encodeURIComponent(service.id)}` : "/api/admin/services", {
-      method: editing ? "PUT" : "POST", body: { name: name.input.value.trim(), kind: kind.input.value, base_url: url.input.value.trim(), model: model.input.value.trim(), key_id: key.input.value, enabled: enabled.input.checked, is_default: isDefault.input.checked },
+      method: editing ? "PUT" : "POST", body: { name: name.input.value.trim(), kind: kind.input.value, base_url: url.input.value.trim(), protocol: protocol.input.value, model: model.input.value.trim(), key_id: key.input.value, enabled: enabled.input.checked, is_default: isDefault.input.checked },
     });
     return true;
   });

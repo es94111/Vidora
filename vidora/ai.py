@@ -93,6 +93,11 @@ _PUNCTUATION_AFTER = re.compile(r"[(\[{（「『【]$")
 _OFFSET_SECONDS = re.compile(r"\s*([0-9]+(?:\.[0-9]+)?)\s*s?\s*")
 _VERSION_SEGMENT = re.compile(r"v[0-9]+[a-z]*")
 
+# How a service is spoken to. ``auto`` guesses from the host; the other values
+# are explicit, so a gateway or proxy is not misread because of its address.
+PROTOCOLS = ("auto", "openai", "gemini", "openai_compatible")
+AUTH_FAILURE_HINT = "請確認 API Key 有效且屬於此端點，並在 AI 服務設定中選擇正確的 API 格式。"
+
 
 def _setting(name, *fallbacks):
     """First non-empty value among the names, so the legacy keys keep working."""
@@ -109,14 +114,34 @@ def _is_gemini(base_url):
     return host == GEMINI_HOST or host.endswith("." + GEMINI_HOST)
 
 
-def _openai_base_url(base_url):
+def normalize_protocol(value):
+    """A known protocol name, with anything else read as ``auto``."""
+    value = str(value or "").strip().lower()
+    return value if value in PROTOCOLS else "auto"
+
+
+def resolve_protocol(base_url, protocol="auto"):
+    """``gemini`` or ``openai``: the wire format a provider is called with.
+
+    OpenAI and OpenAI-compatible services share one format. Only ``auto`` looks
+    at the address.
+    """
+    protocol = normalize_protocol(protocol)
+    if protocol == "gemini":
+        return "gemini"
+    if protocol in ("openai", "openai_compatible"):
+        return "openai"
+    return "gemini" if _is_gemini(base_url) else "openai"
+
+
+def _openai_base_url(base_url, protocol="auto"):
     """The OpenAI-compatible root of a provider.
 
-    Gemini serves one under ``/openai``, so a native Gemini address is pointed at
-    that layer; without it every chat request would answer 404.
+    Gemini serves one under ``/openai``, so a Gemini service is pointed at that
+    layer; without it every chat request would answer 404.
     """
     base = str(base_url or "").rstrip("/")
-    if not base or not _is_gemini(base):
+    if not base or resolve_protocol(base, protocol) != "gemini":
         return base
     parts = urllib.parse.urlsplit(base)
     path = parts.path.rstrip("/")
@@ -128,24 +153,30 @@ def _openai_base_url(base_url):
     )
 
 
-def _default_transcription_model(base_url):
+def _default_transcription_model(base_url, protocol="auto"):
     """Gemini transcribes with a model of its own instead of ``whisper-1``."""
-    return GEMINI_TRANSCRIPTION_MODEL if _is_gemini(base_url) else DEFAULT_TRANSCRIPTION_MODEL
+    if resolve_protocol(base_url, protocol) == "gemini":
+        return GEMINI_TRANSCRIPTION_MODEL
+    return DEFAULT_TRANSCRIPTION_MODEL
 
 
-def _default_chat_model(base_url):
+def _default_chat_model(base_url, protocol="auto"):
     """Gemini only answers its own model names on the compatible layer."""
-    return GEMINI_CHAT_MODEL if _is_gemini(base_url) else DEFAULT_CHAT_MODEL
+    return GEMINI_CHAT_MODEL if resolve_protocol(base_url, protocol) == "gemini" else DEFAULT_CHAT_MODEL
 
 
 def environment_chat_provider():
     """Legacy environment settings, without persisted administrator overrides."""
-    base_url = _openai_base_url(_setting("VIDORA_CHAT_BASE_URL", "OPENAI_BASE_URL")) or DEFAULT_BASE_URL
-    return {
+    protocol = normalize_protocol(_setting("VIDORA_CHAT_PROTOCOL"))
+    base_url = _openai_base_url(_setting("VIDORA_CHAT_BASE_URL", "OPENAI_BASE_URL"), protocol) or DEFAULT_BASE_URL
+    provider = {
         "api_key": _setting("VIDORA_CHAT_API_KEY", "OPENAI_API_KEY"),
         "base_url": base_url,
-        "model": _setting("VIDORA_CHAT_MODEL") or _default_chat_model(base_url),
+        "model": _setting("VIDORA_CHAT_MODEL") or _default_chat_model(base_url, protocol),
     }
+    if protocol != "auto":
+        provider["protocol"] = protocol
+    return provider
 
 
 def environment_transcription_provider():
@@ -156,19 +187,26 @@ def environment_transcription_provider():
     address is transcribed by ``gemini-3.5-transcribe`` unless a model is chosen.
     """
     chat = environment_chat_provider()
-    base_url = _setting("VIDORA_TRANSCRIPTION_BASE_URL").rstrip("/") or chat["base_url"]
-    return {
+    own_base_url = _setting("VIDORA_TRANSCRIPTION_BASE_URL").rstrip("/")
+    base_url = own_base_url or chat["base_url"]
+    protocol = normalize_protocol(_setting("VIDORA_TRANSCRIPTION_PROTOCOL"))
+    if protocol == "auto" and not own_base_url:
+        protocol = chat.get("protocol", "auto")
+    provider = {
         "api_key": _setting("VIDORA_TRANSCRIPTION_API_KEY") or chat["api_key"],
         "base_url": base_url,
-        "model": _setting("VIDORA_TRANSCRIPTION_MODEL") or _default_transcription_model(base_url),
+        "model": _setting("VIDORA_TRANSCRIPTION_MODEL") or _default_transcription_model(base_url, protocol),
     }
+    if protocol != "auto":
+        provider["protocol"] = protocol
+    return provider
 
 
 def chat_provider():
     provider = admin.managed_provider("chat")
     if provider is None:
         return environment_chat_provider()
-    provider["base_url"] = _openai_base_url(provider["base_url"])
+    provider["base_url"] = _openai_base_url(provider["base_url"], provider.get("protocol", "auto"))
     return provider
 
 
@@ -242,7 +280,10 @@ def _open(request, timeout=120, retry=True):
                 return response.headers, response.read()
         except urllib.error.HTTPError as error:
             error.close()
-            raise RuntimeError(f"AI 服務回應 {error.code}；供應商回應內容未保存。") from error
+            message = f"AI 服務回應 {error.code}；供應商回應內容未保存。"
+            if error.code in (401, 403):
+                message += AUTH_FAILURE_HINT
+            raise RuntimeError(message) from error
         except urllib.error.URLError as error:
             delay = next(delays, None)
             if delay is None or not _never_sent(error.reason):
@@ -312,7 +353,7 @@ def transcribe_audio(audio_path, language=""):
 
 def _transcribe_audio(provider, audio_path, language):
     _key_for(provider, TRANSCRIPTION_KEY_HINT)
-    if _is_gemini(provider["base_url"]):
+    if resolve_protocol(provider["base_url"], provider.get("protocol", "auto")) == "gemini":
         return _gemini_transcribe(provider, audio_path, language)
     boundary = "----Vidora" + uuid.uuid4().hex
     fields = {

@@ -75,6 +75,9 @@ class AdminEnvironmentMixin:
         with store.connect() as db:
             return [dict(row) for row in db.execute(sql, parameters).fetchall()]
 
+    def listed_protocols(self):
+        return {item["id"]: item["protocol"] for item in admin.list_services({})["items"]}
+
     def assert_admin_error(self, status, function, *args, **kwargs):
         with self.assertRaises(admin.AdminError) as caught:
             function(*args, **kwargs)
@@ -574,6 +577,89 @@ class AdminServiceTests(AdminStoreTestCase):
         self.assertEqual(self.db_rows("SELECT * FROM ai_usage"), [])
         self.assertEqual(self.db_rows("SELECT * FROM ai_monthly_usage"), [])
         self.assertEqual(self.db_rows("SELECT action FROM admin_audit WHERE action = 'service.test'"), [{"action": "service.test"}])
+
+    def test_service_protocol_defaults_to_auto_and_is_persisted_audited_and_kept_on_update(self):
+        default = self.make_service(name="default protocol")
+        self.assertEqual(self.listed_protocols()[default["id"]], "auto")
+        service = self.make_service(name="compatible", protocol="openai_compatible")
+        self.assertEqual(self.listed_protocols()[service["id"]], "openai_compatible")
+        self.assertEqual(self.db_rows("SELECT protocol FROM ai_services WHERE id = ?", (service["id"],)), [{"protocol": "openai_compatible"}])
+        admin.save_service(ADMIN, {"name": "renamed"}, service["id"])
+        self.assertEqual(self.listed_protocols()[service["id"]], "openai_compatible")
+        admin.save_service(ADMIN, {"protocol": "gemini"}, service["id"])
+        self.assertEqual(self.listed_protocols()[service["id"]], "gemini")
+        details = [json.loads(row["detail"]) for row in self.db_rows("SELECT detail FROM admin_audit WHERE target = ? ORDER BY created_at, id", (service["id"],))]
+        self.assertEqual([detail["protocol"] for detail in details], ["openai_compatible", "openai_compatible", "gemini"])
+
+    def test_service_protocol_rejects_unknown_values_without_writing_anything(self):
+        for value in ("grpc", "", "GEMINI-NATIVE", 1, None, ["gemini"]):
+            with self.subTest(value=value):
+                error = self.assert_admin_error(400, self.make_service, protocol=value)
+                self.assertEqual(str(error), "API 格式不正確。")
+        service = self.make_service(name="valid", protocol="openai")
+        self.assert_admin_error(400, admin.save_service, ADMIN, {"protocol": "grpc"}, service["id"])
+        self.assertEqual(self.db_rows("SELECT protocol FROM ai_services"), [{"protocol": "openai"}])
+        self.assertEqual(len(self.db_rows("SELECT id FROM admin_audit")), 1)
+
+    def test_managed_protocol_overrides_host_detection_for_chat_and_transcription(self):
+        cases = {
+            "gemini": "https://managed.example/v1/openai",
+            "openai": "https://managed.example/v1",
+            "openai_compatible": "https://managed.example/v1",
+            "auto": "https://managed.example/v1",
+        }
+        for protocol, expected in cases.items():
+            with self.subTest(protocol=protocol):
+                with store.connect() as db:
+                    db.execute("DELETE FROM ai_services")
+                self.make_service(protocol=protocol)
+                self.make_service(kind="transcription", key_id="environment:transcription", protocol=protocol)
+                provider = ai.chat_provider()
+                self.assertEqual(provider["protocol"], protocol)
+                self.assertEqual(provider["base_url"], expected)
+                speech = ai.transcription_provider()
+                self.assertEqual(speech["protocol"], protocol)
+                self.assertEqual(speech["base_url"], "https://managed.example/v1")
+
+    def test_gemini_host_with_openai_compatible_protocol_keeps_openai_base_url(self):
+        service = self.make_service(base_url="https://generativelanguage.googleapis.com/v1beta", protocol="openai_compatible")
+        self.assertEqual(self.listed_protocols()[service["id"]], "openai_compatible")
+        self.assertEqual(ai.chat_provider()["base_url"], "https://generativelanguage.googleapis.com/v1beta")
+
+    def test_environment_services_expose_their_protocol(self):
+        items = {item["id"]: item for item in admin.list_services({})["items"]}
+        self.assertEqual(items["env-chat"]["protocol"], "auto")
+        self.assertEqual(items["env-transcription"]["protocol"], "auto")
+        with mock.patch.dict(os.environ, {"VIDORA_CHAT_PROTOCOL": "gemini", "VIDORA_TRANSCRIPTION_PROTOCOL": "openai_compatible"}):
+            items = {item["id"]: item for item in admin.list_services({})["items"]}
+        self.assertEqual(items["env-chat"]["protocol"], "gemini")
+        self.assertEqual(items["env-transcription"]["protocol"], "openai_compatible")
+
+    def _run_connectivity_test(self, service_id):
+        response = mock.MagicMock()
+        response.__enter__.return_value.status = 200
+        response.__enter__.return_value.read.return_value = b'{"models": []}'
+        opener = mock.Mock()
+        opener.open.return_value = response
+        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener):
+            result = admin.test_service(ADMIN, service_id)
+        self.assertTrue(result["ok"])
+        return opener.open.call_args.args[0]
+
+    def test_connectivity_test_uses_native_gemini_models_and_key_header_for_gemini_protocol(self):
+        service = self.make_service(base_url="https://proxy.example/v1beta", protocol="gemini")
+        request = self._run_connectivity_test(service["id"])
+        self.assertEqual(request.get_method(), "GET")
+        self.assertEqual(request.full_url, "https://proxy.example/v1beta/models")
+        self.assertEqual(request.get_header("X-goog-api-key"), PROVIDER_ENV["VIDORA_CHAT_API_KEY"])
+        self.assertIsNone(request.get_header("Authorization"))
+
+    def test_connectivity_test_uses_bearer_auth_for_openai_compatible_protocol_on_gemini_host(self):
+        service = self.make_service(base_url="https://generativelanguage.googleapis.com/v1beta", protocol="openai_compatible")
+        request = self._run_connectivity_test(service["id"])
+        self.assertEqual(request.full_url, "https://generativelanguage.googleapis.com/v1beta/models")
+        self.assertEqual(request.get_header("Authorization"), "Bearer " + PROVIDER_ENV["VIDORA_CHAT_API_KEY"])
+        self.assertIsNone(request.get_header("X-goog-api-key"))
 
     def test_models_test_reports_sanitized_network_failures_and_audits_them(self):
         service = self.make_service()

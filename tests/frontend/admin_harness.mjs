@@ -596,16 +596,21 @@ try {
   await editorClosed();
   assert.equal(lastMutation("/api/admin/services").body.kind, "transcription");
   assert.equal(Object.hasOwn(lastMutation("/api/admin/services").body, "read_only"), false);
+  assert.equal(lastMutation("/api/admin/services").body.protocol, "auto", "protocol defaults to auto");
   keyPaging = false;
   await clickText("編輯");
   await waitFor('document.querySelector("#editorDialog").open');
   assert.equal(await cdp.evaluate('document.querySelector("#editor-kind").disabled'), true, "managed service kind cannot change");
   assert.equal(await cdp.evaluate('document.querySelector("#editor-base_url").maxLength'), 1000);
   assert.equal(await cdp.evaluate('document.querySelector("#editor-model").maxLength'), 160);
+  assert.deepEqual(
+    await cdp.evaluate('Array.from(document.querySelector("#editor-protocol").options, (option) => option.value)'),
+    ["auto", "openai", "gemini", "openai_compatible"],
+  );
   await cdp.evaluate("closeEditor()");
   await cdp.evaluate("openServiceEditor()");
   await waitFor('document.querySelector("#editorDialog").open');
-  await submitEditor({ name: "備用服務", base_url: "https://backup.example.test/v1", model: "backup-model", key_id: "key-1", is_default: false });
+  await submitEditor({ name: "備用服務", base_url: "https://backup.example.test/v1", protocol: "gemini", model: "backup-model", key_id: "key-1", is_default: false });
   await waitFor('document.querySelector("#confirmDialog").open');
   assert.match(await text("#confirmMessage"), /沒有啟用中的預設服務/);
   await confirm(false);

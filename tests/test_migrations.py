@@ -416,6 +416,42 @@ class VersionTwoUpgradeTests(MigrationTestCase):
         )
         self.assertEqual(store.get_folder("f1")["video_count"], 2)
 
+    def test_existing_ai_services_default_to_auto_protocol(self):
+        """v15 加上 API 格式欄位：舊服務維持自動偵測，且不接受未知格式。"""
+        self.seed_legacy()
+        self.upgrade_to(14)
+        columns = {row["name"] for row in self.query("SELECT name FROM pragma_table_info('ai_services')")}
+        self.assertNotIn("protocol", columns)
+        insert = (
+            "INSERT INTO ai_services(id, name, kind, base_url, model, key_id, created_at, updated_at"
+            "{extra}) VALUES (?, ?, 'chat', 'https://old.example/v1', 'm', 'k1', ?, ?{marks})"
+        )
+        with sqlite3.connect(self.db_path) as connection:
+            connection.execute(insert.format(extra="", marks=""), ("svc-old", "舊服務", STAMP, STAMP))
+            connection.commit()
+
+        store.initialize()
+
+        columns = {row["name"] for row in self.query("SELECT name FROM pragma_table_info('ai_services')")}
+        self.assertIn("protocol", columns)
+        self.assertEqual(
+            self.query("SELECT protocol FROM ai_services WHERE id = 'svc-old'")[0]["protocol"], "auto",
+        )
+        with sqlite3.connect(self.db_path) as connection:
+            connection.execute(
+                insert.format(extra=", protocol", marks=", ?"),
+                ("svc-new", "新服務", STAMP, STAMP, "openai_compatible"),
+            )
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute(
+                    insert.format(extra=", protocol", marks=", ?"),
+                    ("svc-bad", "壞服務", STAMP, STAMP, "grpc"),
+                )
+        self.assertEqual(
+            self.query("SELECT protocol FROM ai_services WHERE id = 'svc-new'")[0]["protocol"],
+            "openai_compatible",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
