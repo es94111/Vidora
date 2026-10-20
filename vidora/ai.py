@@ -4,6 +4,7 @@ import os
 import re
 import socket
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -34,8 +35,10 @@ GEMINI_TIMEOUT = 300
 NETWORK_RETRY_DELAYS = (2, 5)
 GEMINI_FILE_WAIT_SECONDS = 15
 GEMINI_SEGMENT_GAP_SECONDS = 0.8
-GEMINI_SEGMENT_MAX_SECONDS = 8.0
-GEMINI_SEGMENT_MAX_CHARS = 80
+GEMINI_SEGMENT_MAX_SECONDS = 6.0
+GEMINI_SEGMENT_TARGET_WIDTH = 60
+GEMINI_SEGMENT_MAX_WIDTH = 80
+GEMINI_SEGMENT_BREAKS = frozenset(".,;:!?…，、；：？！。")
 
 GEMINI_AUDIO_TYPES = {
     ".wav": "audio/wav",
@@ -548,7 +551,7 @@ def _gemini_transcript(response):
 
 
 def _gemini_segments(words):
-    """Group word annotations into cue-sized segments."""
+    """Group word annotations into readable cues with natural break points."""
     segments = []
     cue = {"parts": [], "start": None, "end": None}
     for word in words:
@@ -571,12 +574,24 @@ def _gemini_segments(words):
 
 
 def _cue_is_full(cue, start, end):
-    """Whether a cue ends before the word that is about to be added to it."""
+    """Whether to close the cue before adding the next annotated word."""
     if cue["end"] is not None and start is not None and start - cue["end"] > GEMINI_SEGMENT_GAP_SECONDS:
         return True
     if cue["start"] is not None and end is not None and end - cue["start"] >= GEMINI_SEGMENT_MAX_SECONDS:
         return True
-    return len(_join_words(cue["parts"])) >= GEMINI_SEGMENT_MAX_CHARS
+    text = _join_words(cue["parts"])
+    width = _display_width(text)
+    if width >= GEMINI_SEGMENT_MAX_WIDTH:
+        return True
+    return width >= GEMINI_SEGMENT_TARGET_WIDTH and text.rstrip()[-1:] in GEMINI_SEGMENT_BREAKS
+
+
+def _display_width(text):
+    """Estimate subtitle width so full-width scripts get a shorter text budget."""
+    return sum(
+        2 if unicodedata.east_asian_width(character) in {"F", "W"} else 1
+        for character in text
+    )
 
 
 def _cue(cue):
