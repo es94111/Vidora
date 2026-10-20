@@ -13,6 +13,9 @@ TIMECODE = re.compile(
 # text is never substituted for it, so a translated file cannot look complete
 # while it still contains untranslated cues.
 MISSING_TRANSLATION = "（尚未翻譯）"
+_SOURCE_CJK_CHAR = re.compile(r"[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af]")
+_SOURCE_PUNCTUATION_BEFORE = re.compile(r"^[,.;:!?%…—–、。，；：！？）】」』)\]}]")
+_SOURCE_PUNCTUATION_AFTER = re.compile(r"[(\[{（「『【]$")
 
 
 def _time_ms(hours, minutes, seconds, fraction):
@@ -510,26 +513,114 @@ def _coalesce_layout(layout=None, approved_layout=None, layout_result=None):
     )
 
 
+def _source_ends_with_cjk(text):
+    for character in reversed(text):
+        if _SOURCE_CJK_CHAR.search(character):
+            return True
+        if not _SOURCE_PUNCTUATION_BEFORE.match(character):
+            return False
+    return False
+
+
+def _join_source_words(words):
+    text = ""
+    for word in words:
+        if text and not (
+            _SOURCE_PUNCTUATION_AFTER.search(text)
+            or _SOURCE_PUNCTUATION_BEFORE.match(word)
+            or (_source_ends_with_cjk(text) and _SOURCE_CJK_CHAR.search(word[0]))
+        ):
+            text += " "
+        text += word
+    return text
+
+
+def _source_text_for_word_ranges(segment, ranges):
+    word_timings = segment.get("word_timings")
+    if not ranges or not isinstance(word_timings, list):
+        return None
+    intervals = []
+    for item in ranges:
+        try:
+            word_start = int(item["word_start"])
+            word_end = int(item["word_end"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if word_start < 0 or word_end < word_start or word_end >= len(word_timings):
+            return None
+        intervals.append((word_start, word_end))
+    intervals.sort()
+    merged = []
+    for word_start, word_end in intervals:
+        if merged and word_start <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], word_end))
+        else:
+            merged.append((word_start, word_end))
+    words = []
+    for word_start, word_end in merged:
+        for item in word_timings[word_start:word_end + 1]:
+            if not isinstance(item, dict):
+                return None
+            word = str(item.get("text") or "").strip()
+            if not word:
+                return None
+            words.append(word)
+    text = _join_source_words(words)
+    return text or None
+
+
 def _independent_translation_records(segments, translation_cues, language):
     if not translation_cues:
         return None
     by_id = {str(segment.get("id")): segment for segment in segments if segment.get("id") is not None}
     represented = set()
-    records = []
+    cue_sources = []
+    fallback_source_keys = set()
     for cue in translation_cues:
-        source_ids = [str(value) for value in cue.get("source_segment_ids", [])]
+        raw_source_ids = cue.get("source_segment_ids")
+        source_ids = [str(value) for value in raw_source_ids] if isinstance(raw_source_ids, list) else []
         sources = [by_id[source_id] for source_id in source_ids if source_id in by_id]
         if not sources:
             sources = [segment for segment in segments
                        if int(segment.get("start_ms", 0)) < int(cue["end_ms"])
                        and int(segment.get("end_ms", 0)) > int(cue["start_ms"])]
         represented.update(str(source.get("id")) for source in sources if source.get("id") is not None)
-        source_text = "\n".join(str(source.get("source_text", "")).strip() for source in sources
-                                 if str(source.get("source_text", "")).strip())
+        ranges_by_id = {}
+        raw_ranges = cue.get("source_word_ranges")
+        if isinstance(raw_ranges, list):
+            for item in raw_ranges:
+                if isinstance(item, dict) and item.get("segment_id") is not None:
+                    ranges_by_id.setdefault(str(item["segment_id"]), []).append(item)
+        resolved_sources = []
+        for source in sources:
+            source_id = source.get("id")
+            key = ("segment", str(source_id)) if source_id is not None else ("object", id(source))
+            source_text = str(source.get("source_text", "")).strip()
+            matched_text = _source_text_for_word_ranges(
+                source, ranges_by_id.get(str(source_id), []) if source_id is not None else [],
+            )
+            if not matched_text:
+                fallback_source_keys.add(key)
+            resolved_sources.append((key, source_text, matched_text))
+        cue_sources.append((cue, resolved_sources))
+
+    fallback_sources_emitted = set()
+    records = []
+    for cue, sources in cue_sources:
         translated_text = str(cue.get("text", "")).strip()
         if language == "translated":
             text = translated_text
         else:
+            source_parts = []
+            for key, source_text, matched_text in sources:
+                if key in fallback_source_keys:
+                    if key not in fallback_sources_emitted:
+                        if source_text:
+                            source_parts.append(source_text)
+                        fallback_sources_emitted.add(key)
+                elif matched_text:
+                    source_parts.append(matched_text)
+            source_text = "\n".join(source_parts)
             text = "\n".join(part for part in (source_text, translated_text) if part)
         if text:
             records.append((int(cue["start_ms"]), int(cue["end_ms"]), text))

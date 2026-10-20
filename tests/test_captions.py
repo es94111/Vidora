@@ -48,6 +48,99 @@ class ApprovedLayoutExportTests(unittest.TestCase):
         self.assertIn("\n a \n譯文", output)
 
 
+class IndependentTranslationExportTests(unittest.TestCase):
+    def test_source_word_joining_respects_cjk_punctuation_and_hangul(self):
+        self.assertEqual(captions._join_source_words(["你好，", "世界"]), "你好，世界")
+        self.assertEqual(captions._join_source_words(["안녕", "하세요"]), "안녕하세요")
+
+    def test_bilingual_export_uses_each_cues_word_mapping(self):
+        segments = [{
+            "id": "source-a", "start_ms": 0, "end_ms": 4000,
+            "source_text": "I really enjoy this.",
+            "word_timings": [
+                {"text": "I"}, {"text": "really"}, {"text": "enjoy"}, {"text": "this."},
+            ],
+        }]
+        translation_cues = [{
+            "start_ms": 0, "end_ms": 1800, "text": "我真的",
+            "source_segment_ids": ["source-a"],
+            "source_word_ranges": [{"segment_id": "source-a", "word_start": 0, "word_end": 1}],
+        }, {
+            "start_ms": 2200, "end_ms": 4000, "text": "喜歡這個。",
+            "source_segment_ids": ["source-a"],
+            "source_word_ranges": [{"segment_id": "source-a", "word_start": 2, "word_end": 3}],
+        }]
+
+        output = captions.export_captions(segments, fmt="vtt", translation_cues=translation_cues)
+
+        self.assertIn("\nI really\n我真的", output)
+        self.assertIn("\nenjoy this.\n喜歡這個。", output)
+        self.assertNotIn("I really enjoy this.", output)
+
+    def test_multiple_word_ranges_are_combined_in_source_order(self):
+        segments = [{
+            "id": "source-a", "start_ms": 0, "end_ms": 2000,
+            "source_text": "I really enjoy this.",
+            "word_timings": [
+                {"text": "I"}, {"text": "really"}, {"text": "enjoy"}, {"text": "this."},
+            ],
+        }]
+        translation_cues = [{
+            "start_ms": 0, "end_ms": 2000, "text": "我享受這個。",
+            "source_segment_ids": ["source-a"],
+            "source_word_ranges": [
+                {"segment_id": "source-a", "word_start": 0, "word_end": 0},
+                {"segment_id": "source-a", "word_start": 2, "word_end": 3},
+            ],
+        }]
+
+        output = captions.export_captions(segments, fmt="vtt", translation_cues=translation_cues)
+
+        self.assertIn("\nI enjoy this.\n我享受這個。", output)
+        self.assertNotIn("I really enjoy this.", output)
+
+    def test_missing_word_mapping_emits_source_text_only_once(self):
+        segments = [{
+            "id": "source-a", "start_ms": 0, "end_ms": 2000,
+            "source_text": "complete source sentence",
+        }]
+        translation_cues = [{
+            "start_ms": 0, "end_ms": 1000, "text": "第一段",
+            "source_segment_ids": ["source-a"],
+        }, {
+            "start_ms": 1000, "end_ms": 2000, "text": "第二段",
+            "source_segment_ids": ["source-a"],
+        }]
+
+        output = captions.export_captions(segments, fmt="vtt", translation_cues=translation_cues)
+
+        self.assertEqual(output.count("complete source sentence"), 1)
+        self.assertIn("\ncomplete source sentence\n第一段", output)
+        self.assertIn("\n第二段", output)
+
+    def test_one_unmapped_cue_uses_a_single_coarse_source_instead_of_mixing_alignments(self):
+        segments = [{
+            "id": "source-a", "start_ms": 0, "end_ms": 2000,
+            "source_text": "I really enjoy this.",
+            "word_timings": [
+                {"text": "I"}, {"text": "really"}, {"text": "enjoy"}, {"text": "this."},
+            ],
+        }]
+        translation_cues = [{
+            "start_ms": 0, "end_ms": 1000, "text": "第一段",
+            "source_segment_ids": ["source-a"],
+            "source_word_ranges": [{"segment_id": "source-a", "word_start": 2, "word_end": 3}],
+        }, {
+            "start_ms": 1000, "end_ms": 2000, "text": "第二段",
+            "source_segment_ids": ["source-a"],
+        }]
+
+        output = captions.export_captions(segments, fmt="vtt", translation_cues=translation_cues)
+
+        self.assertEqual(output.count("I really enjoy this."), 1)
+        self.assertNotIn("\nenjoy this.\n", output)
+
+
 class AssStyleTests(unittest.TestCase):
     def test_the_default_style_matches_the_player_defaults(self):
         style = captions.ass_style({})

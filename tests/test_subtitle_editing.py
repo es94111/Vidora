@@ -377,6 +377,16 @@ class TranslationCueStoreTests(StoreTestCase):
             "segment_id": self.segments[0]["id"], "word_start": 0, "word_end": 3,
         }])
 
+    def test_fractional_seconds_word_timings_are_preserved(self):
+        segments = store.replace_segments(self.video["id"], [{
+            "start_ms": 0, "end_ms": 1000, "source_text": "fractional",
+            "word_timings": [{"text": "fractional", "start": 0.125, "end": 0.375}],
+        }], owner=OWNER)
+
+        self.assertEqual(segments[0]["word_timings"], [{
+            "text": "fractional", "start_ms": 125, "end_ms": 375,
+        }])
+
     def test_word_aligned_split_preserves_source_ranges_and_timing(self):
         split = store.split_translation_cue(self.video["id"], self.cue["id"], {
             "first_text": "第一句", "second_text": "第二句", "word_boundary": 2,
