@@ -449,6 +449,27 @@ class GeminiTranscriptionTests(unittest.TestCase):
             "no word is dropped when a cue is closed",
         )
 
+    def test_readable_cues_close_at_a_natural_boundary_after_the_target_width(self):
+        phrase = "This subtitle should stay readable until the natural sentence boundary."
+        tokens = phrase.split() + ["Another", "sentence", "follows."]
+        words = [word(token, index * 0.25, index * 0.25 + 0.2) for index, token in enumerate(tokens)]
+
+        segments = ai._gemini_transcript(interaction_response(" ".join(tokens), words))["segments"]
+
+        self.assertEqual([segment["text"] for segment in segments], [
+            phrase,
+            "Another sentence follows.",
+        ])
+
+    def test_full_width_text_uses_a_shorter_reading_width_budget(self):
+        phrase = "字幕需要自然切分以利閱讀" * 3 + "。"
+        tokens = list(phrase) + list("後續內容。")
+        words = [word(token, index * 0.1, index * 0.1 + 0.08) for index, token in enumerate(tokens)]
+
+        segments = ai._gemini_transcript(interaction_response(phrase + "後續內容。", words))["segments"]
+
+        self.assertEqual([segment["text"] for segment in segments], [phrase, "後續內容。"])
+
     def test_the_outputs_envelope_is_understood_as_well(self):
         transcript = ai._gemini_transcript({
             "outputs": [{"type": "text", "text": "hi", "annotations": [word("hi", 0, 0.5)]}],
