@@ -644,6 +644,19 @@ def _independent_translation_cues(db, owner):
         )
 
 
+def _translation_previews(db, owner):
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS translation_previews ("
+        "id TEXT PRIMARY KEY, video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE, "
+        "owner TEXT NOT NULL, base_revision INTEGER NOT NULL, source_digest TEXT NOT NULL, "
+        "items_json TEXT NOT NULL, cues_json TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL)"
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_translation_previews_video_owner "
+        "ON translation_previews(video_id, owner, expires_at)"
+    )
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -661,6 +674,7 @@ MIGRATIONS = (
     (14, "operations", _operations),
     (15, "ai_service_protocol", _ai_service_protocol),
     (16, "independent_translation_cues", _independent_translation_cues),
+    (17, "translation_previews", _translation_previews),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

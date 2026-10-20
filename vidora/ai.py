@@ -1,4 +1,5 @@
 import collections
+import ast
 import json
 import os
 import re
@@ -991,6 +992,132 @@ def render_chunk_summaries(summaries):
     return "\n\n".join(blocks)
 
 
+FULL_SUMMARY_SECTIONS = {
+    "conclusion": ("core_conclusion", "core conclusion", "conclusion", "核心結論"),
+    "chapters": ("chapter_highlights", "chapter highlights", "chapter points", "章節重點"),
+    "quotes": ("key_quotes", "key quotes", "quotes", "關鍵引述"),
+    "actions": ("action_items", "action items", "actions", "行動項目"),
+}
+FULL_SUMMARY_HEADINGS = {
+    "conclusion": {"coreconclusion", "conclusion", "核心結論"},
+    "chapters": {"chapterhighlights", "chapterpoints", "章節重點"},
+    "quotes": {"keyquotes", "quotes", "關鍵引述"},
+    "actions": {"actionitems", "actions", "行動項目"},
+}
+_SUMMARY_HEADING = re.compile(r"(?m)^\s*(?:#{1,6}\s+(.+?)\s*#*|\*\*(.+?)\*\*)\s*$")
+
+
+def _summary_key(value):
+    return re.sub(r"[^a-z0-9\u3400-\u9fff]+", "", str(value).casefold())
+
+
+def _summary_value(payload, section):
+    wanted = {_summary_key(alias) for alias in FULL_SUMMARY_SECTIONS[section]}
+    for key, value in payload.items():
+        if _summary_key(key) in wanted:
+            return value
+    return None
+
+
+def _summary_items(value, section):
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value.strip()] if value.strip() else []
+    if not isinstance(value, list):
+        raise ValueError("完整總結的章節內容格式不正確。")
+    items = []
+    for item in value:
+        if isinstance(item, str) and item.strip():
+            items.append(item.strip())
+        elif section == "quotes" and isinstance(item, dict):
+            text = str(item.get("text") or "").strip()
+            timecode = str(item.get("time") or "").strip()
+            if text:
+                items.append(f"{timecode}：{text}" if timecode else text)
+        else:
+            raise ValueError("完整總結的章節項目格式不正確。")
+    return items
+
+
+def _render_structured_summary(payload, kind):
+    values = {section: _summary_value(payload, section)
+              for section in FULL_SUMMARY_SECTIONS}
+    conclusion = values["conclusion"]
+    if not isinstance(conclusion, str) or not conclusion.strip():
+        raise ValueError("完整總結缺少核心結論。")
+    chapters = _summary_items(values["chapters"], "chapters")
+    quotes = _summary_items(values["quotes"], "quotes")
+    actions = _summary_items(values["actions"], "actions")
+    if not chapters or not actions:
+        raise ValueError("完整總結缺少章節重點或行動項目。")
+    if kind.endswith("_zh"):
+        headings = ("核心結論", "章節重點", "關鍵引述", "行動項目")
+        missing_quote = "未提供可核對的直接引述。"
+        missing_action = "未提供行動項目。"
+    else:
+        headings = ("Core conclusion", "Chapter highlights", "Key quotes", "Action items")
+        missing_quote = "No verifiable direct quote was provided."
+        missing_action = "No action items were provided."
+    sections = [
+        f"## {headings[0]}\n\n{conclusion.strip()}",
+        f"## {headings[1]}\n\n" + "\n".join(f"- {item}" for item in chapters),
+        f"## {headings[2]}\n\n" + ("\n".join(f"- {item}" for item in quotes) if quotes else missing_quote),
+        f"## {headings[3]}\n\n" + ("\n".join(f"- {item}" for item in actions) if actions else missing_action),
+    ]
+    return "\n\n".join(sections)
+
+
+def _complete_summary_markdown(value, kind, allow_legacy=False):
+    if isinstance(value, dict):
+        value = _render_structured_summary(value, kind)
+    elif isinstance(value, str):
+        text = value.strip()
+        if allow_legacy and text.startswith("{") and len(text) <= 200_000:
+            try:
+                legacy = ast.literal_eval(text)
+            except (SyntaxError, ValueError):
+                legacy = None
+            if isinstance(legacy, dict):
+                text = _render_structured_summary(legacy, kind)
+        matches = list(_SUMMARY_HEADING.finditer(text))
+        seen = set()
+        empty_sections = set()
+        for index, match in enumerate(matches):
+            heading = _summary_key(match.group(1) or match.group(2))
+            section = next((
+                name for name, aliases in FULL_SUMMARY_HEADINGS.items()
+                if heading in {_summary_key(alias) for alias in aliases}
+            ), None)
+            if section is None:
+                continue
+            seen.add(section)
+            end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+            if not text[match.end():end].strip():
+                empty_sections.add(section)
+        if not text or seen != set(FULL_SUMMARY_SECTIONS) or empty_sections:
+            raise ValueError("完整總結必須包含核心結論、章節重點、關鍵引述及行動項目。")
+        return text
+    else:
+        raise ValueError("完整總結必須是 Markdown 文字或可辨識的摘要物件。")
+    return value
+
+
+def normalize_reading_asset(kind, value, allow_legacy=False):
+    """Return one validated reading asset body, or ``None`` if its shape is invalid.
+
+    Complete summaries accept a documented section object and normalize it to
+    Markdown. Legacy Python dictionary representations are parsed as literals
+    only when explicitly requested by a read path; they are never evaluated.
+    """
+    if kind in {"summary_full_original", "summary_full_zh"}:
+        try:
+            return _complete_summary_markdown(value, kind, allow_legacy=allow_legacy)
+        except (ValueError, TypeError):
+            return None
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
 def generate_reading_assets(segments, on_progress=None):
     if not segments:
         raise ValueError("請先匯入或轉錄字幕，再產生閱讀內容。")
@@ -1015,11 +1142,13 @@ def generate_reading_assets(segments, on_progress=None):
         {
             "role": "user",
             "content": (
-                "產生以下六個字串欄位：intro_original（一段原文簡介）、"
-                "intro_zh（一段繁中簡介）、summary_original（原文精簡總結）、"
-                "summary_zh（繁中精簡總結）、summary_full_original（含核心結論、章節重點、"
-                "關鍵引述、行動項目的原文完整總結）、summary_full_zh（相同結構的繁中完整總結）。"
-                "每個欄位都必須有內容。\n\n逐字稿或分段摘要：\n" + transcript
+                "產生以下六個欄位：intro_original（一段原文簡介）、intro_zh（一段繁中簡介）、"
+                "summary_original（原文精簡總結）、summary_zh（繁中精簡總結），以上四欄必須是非空字串。"
+                "summary_full_original 與 summary_full_zh 也必須是 Markdown 字串，並各自以四個二級標題分節："
+                "Core conclusion／核心結論、Chapter highlights／章節重點、Key quotes／關鍵引述、"
+                "Action items／行動項目；章節重點與行動項目使用清單。不可回傳巢狀 JSON 物件作為完整總結，"
+                "不可補造逐字稿沒有支持的事實。若沒有可核對的引述，明確寫出沒有提供引述。"
+                "六欄都必須有內容，只回傳 JSON 物件。\n\n逐字稿或分段摘要：\n" + transcript
             ),
         },
     ], json_mode=True)
@@ -1028,7 +1157,10 @@ def generate_reading_assets(segments, on_progress=None):
         "intro_original", "intro_zh", "summary_original", "summary_zh",
         "summary_full_original", "summary_full_zh",
     )
-    result = {key: str(payload.get(key, "")).strip() for key in required}
-    if any(not value for value in result.values()):
-        raise RuntimeError("摘要服務未回傳完整閱讀內容，請稍後重試。")
+    result = {}
+    for key in required:
+        value = normalize_reading_asset(key, payload.get(key))
+        if value is None:
+            raise RuntimeError(f"摘要服務回傳的「{key}」格式不正確或內容不完整，請稍後重試。")
+        result[key] = value
     return result

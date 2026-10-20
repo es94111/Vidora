@@ -8,8 +8,22 @@ FIELDS = ("intro_original", "intro_zh", "summary_original", "summary_zh",
           "summary_full_original", "summary_full_zh")
 
 
+def full_summary(language):
+    if language == "zh":
+        return ("## 核心結論\n\n核心結論內容\n\n"
+                "## 章節重點\n\n- 章節重點內容\n\n"
+                "## 關鍵引述\n\n- 可核對引述\n\n"
+                "## 行動項目\n\n- 行動內容")
+    return ("## Core conclusion\n\nCore conclusion text\n\n"
+            "## Chapter highlights\n\n- Chapter highlight\n\n"
+            "## Key quotes\n\n- Verifiable quote\n\n"
+            "## Action items\n\n- Action item")
+
+
 def complete_payload(**overrides):
     payload = {key: f"{key} 內容" for key in FIELDS}
+    payload["summary_full_original"] = full_summary("original")
+    payload["summary_full_zh"] = full_summary("zh")
     payload.update(overrides)
     return json.dumps(payload, ensure_ascii=False)
 
@@ -90,7 +104,46 @@ class ShortTranscriptTests(unittest.TestCase):
         with mock.patch.object(ai, "complete", return_value=json.dumps({"intro_zh": "只有一個"})):
             with self.assertRaises(RuntimeError) as caught:
                 ai.generate_reading_assets(segments(2))
-        self.assertIn("完整閱讀內容", str(caught.exception))
+        self.assertIn("格式不正確", str(caught.exception))
+
+    def test_structured_complete_summaries_become_markdown(self):
+        payload = complete_payload()
+        body = json.loads(payload)
+        body["summary_full_zh"] = {
+            "core_conclusion": "用演化概念尋找較短路線。",
+            "chapter_highlights": ["選擇較佳路線", "以交叉與突變探索"],
+            "key_quotes": [{"time": "00:01:02", "text": "自然界善於最佳化。"}],
+            "action_items": ["實作一個小型模擬"],
+        }
+        with mock.patch.object(ai, "complete", return_value=json.dumps(body, ensure_ascii=False)):
+            result = ai.generate_reading_assets(segments(3))
+        self.assertIn("## 核心結論", result["summary_full_zh"])
+        self.assertIn("- 00:01:02：自然界善於最佳化。", result["summary_full_zh"])
+        self.assertIn("- 實作一個小型模擬", result["summary_full_zh"])
+
+    def test_legacy_python_dictionary_summary_is_read_as_markdown(self):
+        legacy = repr({
+            "core_conclusion": "以演化方式搜尋最佳路線。",
+            "chapter_highlights": ["選擇", "交叉與突變"],
+            "key_quotes": "自然界善於最佳化。",
+            "action_items": ["執行模擬"],
+        })
+        normalized = ai.normalize_reading_asset("summary_full_zh", legacy, allow_legacy=True)
+        self.assertIn("## 核心結論", normalized)
+        self.assertIn("- 自然界善於最佳化。", normalized)
+
+    def test_invalid_summary_shapes_are_rejected_instead_of_stringified(self):
+        for invalid in ({"chapter_highlights": ["少了結論"]}, ["清單"], None, "一般段落"):
+            with self.subTest(invalid=invalid):
+                payload = json.loads(complete_payload())
+                payload["summary_full_zh"] = invalid
+                with mock.patch.object(ai, "complete", return_value=json.dumps(payload, ensure_ascii=False)):
+                    with self.assertRaises(RuntimeError):
+                        ai.generate_reading_assets(segments(2))
+
+    def test_legacy_summary_parser_does_not_execute_code(self):
+        body = "__import__('pathlib').Path('/tmp/vidora-summary-probe').touch()"
+        self.assertIsNone(ai.normalize_reading_asset("summary_full_zh", body, allow_legacy=True))
 
     def test_no_segments_is_rejected(self):
         with self.assertRaises(ValueError):

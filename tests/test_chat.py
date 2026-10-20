@@ -438,13 +438,19 @@ class AskContextTests(ApiTestCase):
         self.assertIn("字元", payload["notice"] or "")
 
     def test_a_fresh_summary_is_used_and_its_revision_recorded(self):
+        complete_summary = (
+            "## Core conclusion\n\n這是完整總結\n\n"
+            "## Chapter highlights\n\n- 主要重點\n\n"
+            "## Key quotes\n\n- 可核對引述\n\n"
+            "## Action items\n\n- 後續行動"
+        )
         store.save_reading_assets(
-            self.video["id"], {"summary_full_original": "這是完整總結"},
+            self.video["id"], {"summary_full_original": complete_summary},
             owner=API_OWNER, source_revision=store.subtitle_revision(self.video["id"], owner=API_OWNER),
         )
         status, payload = self.ask(snapshot_time_ms=0)
         self.assertEqual(status, 200, payload)
-        self.assertIn("這是完整總結", self.prompt_text())
+        self.assertIn(complete_summary, self.prompt_text())
         generation = store.get_chat_generation(payload["generation"]["id"], owner=API_OWNER)
         self.assertEqual(generation["context"]["summary_revision"], 1)
         self.assertEqual(generation["context"]["summary_kind"], "summary_full_original")

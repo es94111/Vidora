@@ -91,6 +91,7 @@ JOB_STEPS = {
     "refetch": ("download",),
     "transcribe": ("transcribe",),
     "translate": ("translate",),
+    "translate_preview": ("translate_preview",),
     "summarize": ("assets",),
     "export": ("render",),
     "embed": ("embed",),
@@ -634,10 +635,15 @@ def _ask_summary(video, owner):
     stale_revision = 0
     for kind in ASK_SUMMARY_KINDS:
         asset = assets.get(kind)
-        body = str((asset or {}).get("body") or "").strip()
-        if not body:
+        raw_body = (asset or {}).get("body")
+        if not raw_body:
             continue
         asset_revision = int(asset.get("source_revision") or 0)
+        body = ai.normalize_reading_asset(kind, raw_body, allow_legacy=True)
+        if not body:
+            if asset_revision != revision:
+                stale_revision = asset_revision
+            continue
         if asset_revision == revision:
             return {"body": body, "revision": revision, "kind": kind, "stale": False, "stale_revision": 0}
         stale_revision = asset_revision
@@ -851,6 +857,57 @@ def _job_step_translate(context):
     context.save_checkpoint(translate=True)
 
 
+def _job_step_translate_preview(context):
+    """Generate a full translation candidate without touching live subtitle data."""
+    previous_preview_id = context.checkpoint.get("translation_preview_id")
+    if previous_preview_id:
+        existing = store.get_translation_preview(
+            context.video_id, previous_preview_id, owner=context.job["owner"],
+        )
+        if existing and not existing["stale"]:
+            return
+        if existing and existing["stale"]:
+            raise RuntimeError("字幕修訂已變更，請重新啟動候選翻譯；沒有字幕被覆蓋。")
+        context.drop_checkpoint("translation_preview_id", "base_subtitle_revision")
+    _require_ai(context, "產生候選字幕翻譯")
+    video = store.get_video(context.video_id, with_segments=True)
+    if video is None:
+        raise RuntimeError("影片已不存在。")
+    revision = int(video.get("current_subtitle_revision") or 0)
+    segments = video.get("segments") or []
+    if not segments:
+        raise RuntimeError("沒有可翻譯的字幕。")
+    digest = _segments_digest(segments)
+    batch_size = 20
+    total = (len(segments) + batch_size - 1) // batch_size
+    updates = []
+    translation_cues = []
+    context.report("產生候選翻譯", 1, "開始產生候選譯文；目前字幕不會變更。")
+    for index in range(total):
+        context.check()
+        offset = index * batch_size
+        batch = segments[offset:offset + batch_size]
+        previous = " ".join(item["source_text"] for item in segments[max(0, offset - 4):offset])
+        translated = ai.translate_cue_batch(batch, context.glossary, previous)
+        if len(translated) != len(batch):
+            raise RuntimeError("翻譯結果不完整，候選譯文未套用。")
+        updates.extend((item["id"], result["text"]) for item, result in zip(batch, translated))
+        translation_cues.extend(cue for result in translated for cue in result["cues"])
+        context.report(
+            "產生候選翻譯", int(85 * (index + 1) / total),
+            f"已完成第 {index + 1}／{total} 批；目前字幕仍保持不變。",
+        )
+    context.check()
+    preview = store.save_translation_preview(
+        context.video_id, updates, translation_cues, owner=context.job["owner"],
+        base_revision=revision, source_digest=digest,
+    )
+    if preview is None:
+        raise RuntimeError("影片已不存在，候選譯文未儲存。")
+    context.save_checkpoint(translation_preview_id=preview["id"], base_subtitle_revision=revision)
+    context.report("候選翻譯已就緒", 100, "請檢視候選譯文，再決定是否套用。")
+
+
 def _job_step_assets(context):
     if context.checkpoint.get("assets") is True:
         return
@@ -1019,6 +1076,7 @@ JOB_STEP_FUNCTIONS = {
     "download": _job_step_download,
     "transcribe": _job_step_transcribe,
     "translate": _job_step_translate,
+    "translate_preview": _job_step_translate_preview,
     "assets": _job_step_assets,
     "render": _job_step_render,
     "embed": _job_step_embed,
@@ -1316,6 +1374,14 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
                     for row in store.list_subtitle_layouts(video_id, owner=owner)
                 ],
             })
+        match = re.fullmatch(r"/api/videos/([^/]+)/translation-previews/([^/]+)", path)
+        if match:
+            video_id, preview_id = match.groups()
+            if not self._video(video_id):
+                return self._error(404, "找不到這部影片。")
+            preview = store.get_translation_preview(video_id, preview_id, owner=self._owner())
+            return self._json(200, {"preview": preview}) if preview \
+                else self._error(404, "找不到這份候選翻譯；它可能已過期。")
         match = re.fullmatch(r"/api/videos/([^/]+)/job", path)
         if match:
             if not self._video(match.group(1)):
@@ -1354,7 +1420,7 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
                 "revision": status.get("revision", 0),
                 "needs_update": bool(status.get("needs_update")),
                 "stale_kinds": status.get("stale_kinds", []),
-                "versions": store.list_reading_asset_versions(video_id, owner=owner),
+                "versions": self._reading_versions(video_id, owner),
             })
         match = re.fullmatch(r"/api/videos/([^/]+)/subtitle-revisions", path)
         if match:
@@ -1388,11 +1454,13 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
             if not video:
                 return self._error(404, "找不到這部影片。")
             status = store.reading_status(video["id"]) or {}
+            documents = self._reading_documents(video)
             return self._json(200, {
-                "documents": self._reading_documents(video),
+                "documents": documents,
                 "revision": status.get("revision", 0),
                 "needs_update": bool(status.get("needs_update")),
                 "stale_kinds": status.get("stale_kinds", []),
+                "invalid_format_kinds": [item["kind"] for item in documents if item.get("format_error")],
             })
         match = re.fullmatch(r"/api/videos/([^/]+)/exports/([^/]+)", path)
         if match:
@@ -1511,6 +1579,36 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
                 if action == "apply":
                     return self._subtitle_layout_apply(video_id)
                 return self._subtitle_layout_restore(video_id)
+            match = re.fullmatch(r"/api/videos/([^/]+)/translation-previews/([^/]+)/apply", path)
+            if match:
+                video_id, preview_id = match.groups()
+                if not self._video(video_id):
+                    return self._error(404, "找不到這部影片。")
+                owner = self._owner()
+                preview = store.get_translation_preview(video_id, preview_id, owner=owner)
+                if not preview:
+                    return self._error(404, "找不到這份候選翻譯；它可能已過期。")
+                if preview["stale"]:
+                    return self._error(409, "字幕修訂已變更，候選譯文沒有套用。")
+                items = preview["items"]
+                updates = [(item["id"], item["candidate_text"]) for item in items]
+                expected_sources = {int(item["id"]): item["source_text"] for item in items}
+                try:
+                    saved = store.update_translations(
+                        video_id, updates, owner=owner, expected_sources=expected_sources,
+                        translation_cues=preview["translation_cues"],
+                        expected_revision=preview["base_revision"],
+                    )
+                except ValueError as error:
+                    return self._error(409, error)
+                if saved is None:
+                    return self._error(404, "找不到這部影片。")
+                return self._json(200, {
+                    "segments": saved,
+                    "translation_cues": store.list_translation_cues(video_id, owner=owner),
+                    "revision": store.subtitle_revision(video_id, owner=owner),
+                    "count": len(saved), "applied_preview_id": preview_id,
+                })
             match = re.fullmatch(r"/api/videos/([^/]+)/process", path)
             if match:
                 video = self._video(match.group(1))
@@ -2234,7 +2332,7 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
         auto_process = bool(body.get("auto_process", kind == "pipeline"))
         if kind in {"pipeline", "transcribe"} and not ai.has_transcription_key():
             return self._error(503, f"尚未設定 {ai.TRANSCRIPTION_KEY_HINT}。")
-        if kind in {"pipeline", "translate", "summarize"} and not ai.has_api_key():
+        if kind in {"pipeline", "translate", "translate_preview", "summarize"} and not ai.has_api_key():
             return self._error(503, f"尚未設定 {ai.CHAT_KEY_HINT}。")
         language = (option("language") or video.get("language_selection") or "")[:20]
         snapshot = store.correction_snapshot(owner) if kind in {"pipeline", "transcribe"} else None
@@ -2386,16 +2484,32 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
                 })
             else:
                 asset = assets.get(kind)
+                raw_body = asset.get("body") if asset else ""
+                body = ai.normalize_reading_asset(kind, raw_body, allow_legacy=True)
+                format_error = bool(raw_body and body is None)
                 documents.append({
                     "kind": kind, "title": title,
-                    "body": asset["body"] if asset else "",
-                    "available": bool(asset and asset["body"].strip()),
+                    "body": body or "",
+                    "available": bool(body),
                     "generated_at": asset["updated_at"] if asset else None,
                     "source_revision": asset["source_revision"] if asset else None,
                     "model": asset["model"] if asset else "",
                     "needs_update": bool(asset["needs_update"]) if asset else False,
+                    "format_valid": bool(body) or not raw_body,
+                    "format_version": 1 if body and kind in {"summary_full_original", "summary_full_zh"} else None,
+                    "format_error": format_error,
                 })
         return documents
+
+    def _reading_versions(self, video_id, owner):
+        versions = store.list_reading_asset_versions(video_id, owner=owner)
+        for version in versions:
+            kind = version.get("kind")
+            if kind in {"summary_full_original", "summary_full_zh"}:
+                body = ai.normalize_reading_asset(kind, version.get("body"), allow_legacy=True)
+                version["body"] = body or ""
+                version["format_error"] = body is None
+        return versions
 
     def _download_bundle(self, video_id, kind="all", layout_selection=""):
         video = self._video(video_id, with_segments=True)
@@ -2452,17 +2566,20 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
                 }, ensure_ascii=False, indent=2))
             if kind in {"all", "text"}:
                 status = store.reading_status(video["id"]) or {}
+                documents = self._reading_documents(video)
+                invalid = [item["kind"] for item in documents if item.get("format_error")]
                 archive.writestr(
                     "reading/README.txt",
                     "\n".join([
                         f"影片：{video['title']}",
                         f"字幕修訂：r{status.get('revision', 0)}",
                         "需更新的產物：" + ("、".join(status.get("stale_kinds") or []) or "無"),
+                        "格式待修復的產物：" + ("、".join(invalid) or "無"),
                         "",
                         "本壓縮檔由 Vidora 產生，內容忠於字幕，未經人工潤飾。",
                     ]),
                 )
-                for document in self._reading_documents(video):
+                for document in documents:
                     if document["available"]:
                         suffix = ".md" if "summary" in document["kind"] else ".txt"
                         archive.writestr(f"reading/{document['kind']}{suffix}", document["body"])
