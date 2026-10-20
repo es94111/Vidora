@@ -2674,10 +2674,13 @@ async function applyBatchEdit() {
     state.video = {
       ...state.video,
       segments: result.segments,
+      translation_cues: Array.isArray(result.translation_cues)
+        ? result.translation_cues : state.video.translation_cues,
       segment_count: result.segments.length,
       current_subtitle_revision: result.revision,
     };
     renderTranscript();
+    renderCurrentCaption();
     renderVideoMeta();
     renderBatchPreview(result, `已套用：${result.summary}`);
     batchStatus(`已建立修訂 r${result.revision}，舊版本仍保留在「版本」清單。`);
@@ -2704,12 +2707,15 @@ async function applyCueOperations(operations, description) {
     state.video = {
       ...state.video,
       segments: result.segments,
+      translation_cues: Array.isArray(result.translation_cues)
+        ? result.translation_cues : state.video.translation_cues,
       segment_count: result.segments.length,
       current_subtitle_revision: result.revision,
     };
     // The edited cue can be gone after a merge or a delete.
     state.editingSegmentId = null;
     renderTranscript();
+    renderCurrentCaption();
     renderVideoMeta();
     notify(`${description}：${result.summary}（修訂 r${result.revision}，可從「版本」對照）`);
     return result;

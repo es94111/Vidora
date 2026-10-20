@@ -649,14 +649,12 @@ def _normalized_word_timings(value, start_ms, end_ms):
             continue
         text = str(item.get("text") or "").strip()
         try:
-            start = int(item.get("start_ms", item.get("start", 0)))
-            end = int(item.get("end_ms", item.get("end", 0)))
-        except (TypeError, ValueError):
+            start = (int(float(item["start_ms"])) if item.get("start_ms") is not None
+                     else int(round(float(item.get("start", 0)) * 1000)))
+            end = (int(float(item["end_ms"])) if item.get("end_ms") is not None
+                   else int(round(float(item.get("end", 0)) * 1000)))
+        except (TypeError, ValueError, OverflowError):
             continue
-        if "start_ms" not in item:
-            start = int(start * 1000)
-        if "end_ms" not in item:
-            end = int(end * 1000)
         start = max(start_ms, start)
         end = min(end_ms, end)
         if text and end > start:

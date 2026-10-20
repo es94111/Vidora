@@ -289,6 +289,8 @@ function jsonPayloadFor(url, method = "GET") {
       summary: "取代文字 1 次、共取代 2 處",
       changes: [{ type: "replace", fields: ["source_text"], replacements: 2, cues: 1 }],
       segments: [{ id: 1, ordinal: 0, start_ms: 0, end_ms: 500, source_text: "台詞 0", translated_text: "第 0 行" }],
+      translation_cues: [{ id: "cue-updated", start_ms: 0, end_ms: 500, text: "最新譯文",
+        source_segment_ids: [1], source_word_ranges: [] }],
     };
   }
   if (path.endsWith("/subtitle-revisions")) {
@@ -970,6 +972,9 @@ assert.ok(byId("readingStatus").textContent.includes("中文簡介"), "the stale
 // --- batch subtitle editing and revisions ----------------------------------
 const subtitleVideo = { ...VIDEOS[0], current_subtitle_revision: 1, segments: first.segments };
 evaluate(`state.video = ${JSON.stringify(subtitleVideo)}`);
+byId("videoPlayer").hidden = false;
+byId("videoPlayer").currentTime = 0.25;
+context.selectPlayerCaptionMode("bilingual");
 context.openBatchEdit();
 assert.equal(byId("batchEditDialog").open, true, "the batch dialog must open");
 assert.ok(byId("batchEditStatus").textContent.includes("r1"), "the current revision must be shown");
@@ -988,6 +993,10 @@ await context.applyBatchEdit();
 const applyCall = requests.find((url) => url.endsWith("/subtitles"));
 assert.ok(applyCall, `applying must call the API: ${JSON.stringify(requests)}`);
 assert.equal(evaluate("state.video.current_subtitle_revision"), 2, "the new revision must be tracked");
+assert.equal(evaluate("state.video.translation_cues[0].text"), "最新譯文",
+  "the returned translation cues must replace the stale list");
+assert.equal(byId("captionTranslation").textContent, "最新譯文",
+  "the live player caption must use the updated translation cue");
 assert.ok(byId("batchEditStatus").textContent.includes("r2"), "the applied revision must be reported");
 
 requests.length = 0;
@@ -1148,6 +1157,10 @@ assert.equal(
   evaluate("state.video.current_subtitle_revision"), 2,
   "the revision the API reported is kept",
 );
+assert.equal(evaluate("state.video.translation_cues[0].text"), "最新譯文",
+  "a cue operation must adopt the updated translation cues");
+assert.equal(byId("captionTranslation").textContent, "最新譯文",
+  "the player must refresh after a cue operation");
 assert.equal(evaluate("state.editingSegmentId"), null, "the editor must close after a merge");
 assert.ok(
   byId("toast").textContent.includes("已合併上一段"),
