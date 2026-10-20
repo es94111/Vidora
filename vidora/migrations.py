@@ -657,6 +657,18 @@ def _translation_previews(db, owner):
     )
 
 
+def _ask_message_metadata(db, owner):
+    """每則問答訊息帶著提問當下的脈絡：時間、畫面、引用、模型與用量。
+
+    舊訊息沒有這些資料，欄位保持 NULL 而不是補上假值，讓介面可以誠實
+    地顯示「未記錄」，而不是捏造一張圖或一個時間。
+    """
+    _add_columns(db, "chat_messages", {
+        "context_json": "TEXT NOT NULL DEFAULT '{}'",
+        "metadata_json": "TEXT NOT NULL DEFAULT '{}'",
+    })
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -675,6 +687,7 @@ MIGRATIONS = (
     (15, "ai_service_protocol", _ai_service_protocol),
     (16, "independent_translation_cues", _independent_translation_cues),
     (17, "translation_previews", _translation_previews),
+    (18, "ask_message_metadata", _ask_message_metadata),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 
