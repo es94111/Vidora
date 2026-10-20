@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from vidora import server, store, subtitles
@@ -348,11 +349,136 @@ class SubtitleStoreTests(StoreTestCase):
         self.assertEqual(store.subtitle_revision(self.video["id"]), 1)
 
 
+class TranslationCueStoreTests(StoreTestCase):
+    def setUp(self):
+        super().setUp()
+        self.video = store.create_video("影片", owner=OWNER)
+        self.segments = store.replace_segments(self.video["id"], [{
+            "id": "source-a", "start_ms": 0, "end_ms": 4000,
+            "source_text": "one two three four",
+            "word_timings": [
+                {"text": "one", "start_ms": 0, "end_ms": 800},
+                {"text": "two", "start_ms": 1000, "end_ms": 1800},
+                {"text": "three", "start_ms": 2200, "end_ms": 3000},
+                {"text": "four", "start_ms": 3200, "end_ms": 4000},
+            ],
+        }], owner=OWNER, translation_cues=[{
+            "start_ms": 0, "end_ms": 4000, "text": "第一句第二句",
+            "source_segment_ids": ["source-a"],
+            "source_word_ranges": [{
+                "segment_id": "source-a", "word_start": 0, "word_end": 3,
+            }],
+        }])
+        self.cue = store.list_translation_cues(self.video["id"], owner=OWNER)[0]
+
+    def test_import_remaps_source_and_word_range_ids(self):
+        self.assertEqual(self.cue["source_segment_ids"], [self.segments[0]["id"]])
+        self.assertEqual(self.cue["source_word_ranges"], [{
+            "segment_id": self.segments[0]["id"], "word_start": 0, "word_end": 3,
+        }])
+
+    def test_word_aligned_split_preserves_source_ranges_and_timing(self):
+        split = store.split_translation_cue(self.video["id"], self.cue["id"], {
+            "first_text": "第一句", "second_text": "第二句", "word_boundary": 2,
+        }, owner=OWNER)
+        self.assertEqual([(item["start_ms"], item["end_ms"]) for item in split], [(0, 1800), (2200, 4000)])
+        self.assertEqual([item["text"] for item in split], ["第一句", "第二句"])
+        self.assertEqual([item["source_word_ranges"] for item in split], [
+            [{"segment_id": self.segments[0]["id"], "word_start": 0, "word_end": 1}],
+            [{"segment_id": self.segments[0]["id"], "word_start": 2, "word_end": 3}],
+        ])
+        self.assertEqual(store.subtitle_revision(self.video["id"], owner=OWNER), 2)
+
+    def test_translation_cues_reject_unmapped_sources_without_replacing_data(self):
+        with self.assertRaisesRegex(ValueError, "來源無法對應"):
+            store.replace_segments(self.video["id"], [{
+                "id": "source-b", "start_ms": 0, "end_ms": 1000,
+                "source_text": "replacement",
+            }], owner=OWNER, translation_cues=[{
+                "start_ms": 0, "end_ms": 1000, "text": "不應保存",
+                "source_segment_ids": ["missing"],
+            }])
+        self.assertEqual(store.list_segments(self.video["id"], owner=OWNER)[0]["source_text"], "one two three four")
+        self.assertEqual(store.list_translation_cues(self.video["id"], owner=OWNER)[0]["text"], "第一句第二句")
+        self.assertEqual(store.subtitle_revision(self.video["id"], owner=OWNER), 1)
+
+    def test_translation_cue_edits_validate_the_source_time_range(self):
+        with self.assertRaisesRegex(ValueError, "位於來源字幕範圍"):
+            store.update_translation_cue(self.video["id"], self.cue["id"], {
+                "start_ms": 0, "end_ms": 4001,
+            }, owner=OWNER)
+        saved = store.update_translation_cue(self.video["id"], self.cue["id"], {
+            "start_ms": 100, "end_ms": 3900, "text": "已校對",
+        }, owner=OWNER)
+        self.assertEqual((saved["start_ms"], saved["end_ms"], saved["text"]), (100, 3900, "已校對"))
+        self.assertEqual(store.subtitle_revision(self.video["id"], owner=OWNER), 2)
+
+
 class SubtitleRouteTests(ApiTestCase):
     def setUp(self):
         super().setUp()
         self.video = store.create_video("影片", owner=API_OWNER)
         store.replace_segments(self.video["id"], cues(), owner=API_OWNER)
+
+    def add_translation_cues(self):
+        segments = store.list_segments(self.video["id"], owner=API_OWNER)
+        store.replace_segments(self.video["id"], segments, owner=API_OWNER, translation_cues=[
+            {"start_ms": 0, "end_ms": 400, "text": "甲", "source_segment_ids": [segments[0]["id"]]},
+            {"start_ms": 401, "end_ms": 900, "text": "乙", "source_segment_ids": [segments[0]["id"]]},
+        ])
+        return store.list_translation_cues(self.video["id"], owner=API_OWNER)
+
+    def test_translation_cue_edit_split_and_merge_routes_preserve_mappings(self):
+        cue_a, cue_b = self.add_translation_cues()
+        status, payload = self.request(
+            "PUT", f"/api/videos/{self.video['id']}/translation-cues/{cue_a['id']}",
+            {"start_ms": 0, "end_ms": 400, "text": "更新甲"},
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["translation_cue"]["text"], "更新甲")
+        self.assertEqual(payload["translation_cue"]["source_segment_ids"], cue_a["source_segment_ids"])
+        self.assertEqual(payload["revision"], 3)
+
+        status, payload = self.request(
+            "POST", f"/api/videos/{self.video['id']}/translation-cues/{cue_a['id']}/split",
+            {"split_at_ms": 200, "first_text": "甲一", "second_text": "甲二"},
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertEqual([cue["text"] for cue in payload["translation_cues"]], ["甲一", "甲二", "乙"])
+        self.assertTrue(all(cue["source_segment_ids"] == cue_a["source_segment_ids"]
+                            for cue in payload["translation_cues"][:2]))
+        self.assertEqual(payload["revision"], 4)
+
+        first, second = payload["translation_cues"][:2]
+        status, payload = self.request(
+            "POST", f"/api/videos/{self.video['id']}/translation-cues/merge",
+            {"cue_ids": [first["id"], second["id"]]},
+        )
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["translation_cue"]["text"], "甲一甲二")
+        self.assertEqual(payload["translation_cue"]["source_segment_ids"], cue_a["source_segment_ids"])
+        self.assertEqual(payload["translation_cues"][1]["id"], cue_b["id"])
+        self.assertEqual(payload["revision"], 5)
+
+    def test_translation_cue_json_export_and_import_round_trip(self):
+        cues_before = self.add_translation_cues()
+        status, _, exported = self.get_text(f"/api/videos/{self.video['id']}/captions?format=json")
+        self.assertEqual(status, 200)
+        payload = json.loads(exported)
+        self.assertEqual(payload["schema_version"], 2)
+        self.assertEqual([cue["text"] for cue in payload["translation_cues"]], ["甲", "乙"])
+
+        status, imported = self.request(
+            "POST", f"/api/videos/{self.video['id']}/transcript",
+            {"text": exported, "format": "json"},
+        )
+        self.assertEqual(status, 200, imported)
+        self.assertEqual([cue["text"] for cue in imported["translation_cues"]], ["甲", "乙"])
+        self.assertEqual(
+            [cue["source_segment_ids"] for cue in imported["translation_cues"]],
+            [[segment["id"]] for segment in imported["segments"][:1]] * 2,
+        )
+        self.assertEqual(len(cues_before), len(imported["translation_cues"]))
 
     def test_a_preview_reports_the_changes_without_saving(self):
         status, payload = self.request(

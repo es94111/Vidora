@@ -190,6 +190,13 @@
                 </div>
                 <input id="transcriptFileInput" type="file" accept=".srt,.vtt,.txt,.json,text/vtt,text/plain,application/json" hidden>
                 <div class="transcript-list" id="transcriptList"></div>
+                <section class="translation-cues-section" id="translationCuesSection" hidden aria-labelledby="translationCuesHeading">
+                  <div class="translation-cues-heading">
+                    <h3 id="translationCuesHeading">譯文字幕 <span class="count-pill" id="translationCueCount">0</span></h3>
+                    <span>時間與分段可獨立於原文調整</span>
+                  </div>
+                  <div class="translation-cue-list" id="translationCueList"></div>
+                </section>
                 <div class="transcript-footer" id="transcriptFooter" hidden>
                   <span>字幕時間會對應影片原始時間軸</span>
                   <button class="text-button" id="translateButton" type="button">翻譯成繁體中文 <span>→</span></button>

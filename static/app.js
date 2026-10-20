@@ -12,7 +12,8 @@ const state = {
   languages: [], languageMaxCandidates: 4, subtitleRevisions: [],
   chatHistory: [], chatToken: 0, activeGenerationId: null, askSnapshot: null,
   promptHistory: [], promptIndex: -1, promptDraft: "",
-  readingDocuments: [], activeReadingKind: "", activeReadingBody: "", editingSegmentId: null, uploadTargetId: null,
+  readingDocuments: [], activeReadingKind: "", activeReadingBody: "", editingSegmentId: null,
+  editingTranslationCueId: null, splittingTranslationCueId: null, uploadTargetId: null,
   captionOutputMode: "embed",
   activeSubtitleLayout: null, subtitleLayoutHistory: [], subtitleLayoutDraft: null,
   subtitleLayoutPreview: null, subtitleLayoutContentHash: "", subtitleLayoutBaseRevision: null,
@@ -181,6 +182,21 @@ function renderVideoMeta() {
 
 function activeSegments() {
   return state.video?.segments || [];
+}
+
+function activeTranslationCues() {
+  return Array.isArray(state.video?.translation_cues) ? state.video.translation_cues : [];
+}
+
+function setTranslationCues(cues, revision = null) {
+  if (!state.video || !Array.isArray(cues)) return;
+  state.video = {
+    ...state.video,
+    translation_cues: cues,
+    ...(typeof revision === "number" ? { current_subtitle_revision: revision } : {}),
+  };
+  renderTranscript();
+  renderCurrentCaption();
 }
 
 function clearSubtitleLayoutPreview() {
@@ -1182,11 +1198,227 @@ function appendHighlighted(parent, text, query) {
   parent.append(document.createTextNode(source.slice(cursor)));
 }
 
+function subtitleCueMutation(path, body, message) {
+  const videoId = state.video?.id;
+  if (!videoId) return Promise.resolve();
+  return request(path.replace(":videoId", encodeURIComponent(videoId)), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then((result) => {
+    if (state.video?.id !== videoId) return;
+    setTranslationCues(result.translation_cues || [], result.revision);
+    notify(message);
+  }).catch((error) => notify(error.message));
+}
+
+function translationSplitIndex(text) {
+  const value = String(text || "");
+  const middle = Math.floor(value.length / 2);
+  const punctuation = /[，。！？；：、,.!?;:\s]/g;
+  let nearest = -1;
+  let distance = Infinity;
+  for (const match of value.matchAll(punctuation)) {
+    const index = match.index + 1;
+    if (index <= 0 || index >= value.length) continue;
+    const nextDistance = Math.abs(index - middle);
+    if (nextDistance < distance) { nearest = index; distance = nextDistance; }
+  }
+  return nearest > 0 ? nearest : Math.max(1, Math.min(value.length - 1, middle));
+}
+
+function renderTranslationCues(query = "") {
+  const section = $("#translationCuesSection");
+  const list = $("#translationCueList");
+  const cues = activeTranslationCues();
+  const segments = activeSegments();
+  const sourceById = new Map(segments.map((segment) => [String(segment.id), segment]));
+  const needle = query.toLocaleLowerCase();
+  const matches = cues.filter((cue) => {
+    if (!needle) return true;
+    const sourceText = (cue.source_segment_ids || []).map((id) => sourceById.get(String(id))?.source_text || "").join(" ");
+    return `${cue.text} ${sourceText}`.toLocaleLowerCase().includes(needle);
+  });
+  section.hidden = cues.length === 0;
+  $("#translationCueCount").textContent = cues.length;
+  list.replaceChildren();
+  matches.forEach((cue, cueIndex) => {
+    const row = document.createElement("article");
+    row.className = "translation-cue-row";
+    const seek = document.createElement("button");
+    seek.type = "button";
+    seek.className = "translation-cue-time";
+    seek.textContent = `${formatTime(cue.start_ms)}–${formatTime(cue.end_ms)}`;
+    seek.title = "跳到譯文字幕起始時間";
+    seek.addEventListener("click", () => seekTo(cue.start_ms));
+    const copy = document.createElement("div");
+    copy.className = "translation-cue-copy";
+    appendHighlighted(copy, cue.text, query);
+
+    const sources = document.createElement("div");
+    sources.className = "translation-cue-sources";
+    (cue.source_segment_ids || []).forEach((sourceId) => {
+      const source = sourceById.get(String(sourceId));
+      const link = document.createElement("button");
+      link.type = "button";
+      link.className = "translation-cue-source";
+      const excerpt = source?.source_text || `原文片段 ${sourceId}`;
+      const range = (cue.source_word_ranges || []).find((item) => String(item.segment_id) === String(sourceId));
+      link.textContent = `${formatTime(source?.start_ms ?? cue.start_ms)} · ${excerpt.slice(0, 26)}${excerpt.length > 26 ? "…" : ""}${range ? `（詞 ${range.word_start + 1}–${range.word_end + 1}）` : ""}`;
+      link.title = source?.source_text || "來源字幕已不存在";
+      link.disabled = !source;
+      if (source) link.addEventListener("click", () => seekTo(source.start_ms));
+      sources.append(link);
+    });
+    if (!sources.childElementCount) {
+      const unmapped = document.createElement("span");
+      unmapped.textContent = "無來源映射";
+      sources.append(unmapped);
+    }
+    copy.append(sources);
+
+    const actions = document.createElement("div");
+    actions.className = "translation-cue-actions";
+    const addAction = (label, handler, disabled = false) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "text-button";
+      button.textContent = label;
+      button.disabled = disabled;
+      button.addEventListener("click", handler);
+      actions.append(button);
+      return button;
+    };
+    const editing = state.editingTranslationCueId === cue.id;
+    addAction(editing ? "取消編輯" : "編輯譯文／時間", () => {
+      state.editingTranslationCueId = editing ? null : cue.id;
+      state.splittingTranslationCueId = null;
+      renderTranscript();
+    });
+    const previous = cueIndex > 0 ? matches[cueIndex - 1] : null;
+    const following = cueIndex + 1 < matches.length ? matches[cueIndex + 1] : null;
+    addAction("合併上一段", () => subtitleCueMutation(
+      "/api/videos/:videoId/translation-cues/merge", { cue_ids: [previous.id, cue.id] }, "已合併譯文字幕",
+    ), !previous || Boolean(query));
+    addAction("合併下一段", () => subtitleCueMutation(
+      "/api/videos/:videoId/translation-cues/merge", { cue_ids: [cue.id, following.id] }, "已合併譯文字幕",
+    ), !following || Boolean(query));
+    const canSplit = (cue.source_segment_ids || []).length === 1
+      && String(cue.text || "").length >= 2 && cue.end_ms - cue.start_ms >= 2;
+    const splitting = state.splittingTranslationCueId === cue.id;
+    addAction(splitting ? "取消拆分" : "拆分譯文", () => {
+      state.splittingTranslationCueId = splitting ? null : cue.id;
+      state.editingTranslationCueId = null;
+      renderTranscript();
+    }, !canSplit || Boolean(query));
+    copy.append(actions);
+
+    if (editing) {
+      const form = document.createElement("form");
+      form.className = "translation-cue-editor";
+      const timeInput = (labelText, value) => {
+        const label = document.createElement("label");
+        label.textContent = labelText;
+        const input = document.createElement("input");
+        input.type = "number";
+        input.min = "0";
+        input.step = "0.001";
+        input.value = (Number(value) / 1000).toFixed(3);
+        label.append(input);
+        return { label, input };
+      };
+      const start = timeInput("開始時間（秒）", cue.start_ms);
+      const end = timeInput("結束時間（秒）", cue.end_ms);
+      const textLabel = document.createElement("label");
+      textLabel.textContent = "譯文內容";
+      const text = document.createElement("textarea");
+      text.required = true;
+      text.value = cue.text;
+      textLabel.append(text);
+      const formActions = document.createElement("div");
+      formActions.className = "translation-cue-editor-actions";
+      const save = document.createElement("button");
+      save.type = "submit";
+      save.className = "small-primary";
+      save.textContent = "儲存譯文";
+      formActions.append(save);
+      form.append(start.label, end.label, textLabel, formActions);
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const startMs = Math.round(Number(start.input.value) * 1000);
+        const endMs = Math.round(Number(end.input.value) * 1000);
+        if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+          notify("請輸入有效的譯文起訖時間（秒）。");
+          return;
+        }
+        save.disabled = true;
+        const videoId = state.video?.id;
+        try {
+          const result = await request(`/api/videos/${videoId}/translation-cues/${cue.id}`, {
+            method: "PUT", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ start_ms: startMs, end_ms: endMs, text: text.value }),
+          });
+          if (state.video?.id !== videoId) return;
+          state.editingTranslationCueId = null;
+          setTranslationCues(result.translation_cues || [], result.revision);
+          notify("譯文字幕已儲存");
+        } catch (error) { notify(error.message); save.disabled = false; }
+      });
+      copy.append(form);
+    }
+
+    if (splitting) {
+      const form = document.createElement("form");
+      form.className = "translation-cue-editor translation-cue-split-editor";
+      const splitIndex = translationSplitIndex(cue.text);
+      const first = document.createElement("textarea");
+      first.required = true;
+      first.setAttribute("aria-label", "拆分後第一段譯文");
+      first.value = cue.text.slice(0, splitIndex);
+      const second = document.createElement("textarea");
+      second.required = true;
+      second.setAttribute("aria-label", "拆分後第二段譯文");
+      second.value = cue.text.slice(splitIndex);
+      const boundary = document.createElement("input");
+      boundary.type = "number";
+      boundary.min = String((cue.start_ms + 1) / 1000);
+      boundary.max = String((cue.end_ms - 1) / 1000);
+      boundary.step = "0.001";
+      boundary.value = ((cue.start_ms + cue.end_ms) / 2000).toFixed(3);
+      boundary.setAttribute("aria-label", "兩段譯文的時間分界（秒）");
+      const formActions = document.createElement("div");
+      formActions.className = "translation-cue-editor-actions";
+      const submit = document.createElement("button");
+      submit.type = "submit";
+      submit.className = "small-primary";
+      submit.textContent = "確認拆分";
+      formActions.append(submit);
+      form.append(first, second, boundary, formActions);
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const splitAt = Math.round(Number(boundary.value) * 1000);
+        if (!Number.isFinite(splitAt) || splitAt <= cue.start_ms || splitAt >= cue.end_ms) {
+          notify("分割時間必須位於譯文片段的起訖時間之間。");
+          return;
+        }
+        submit.disabled = true;
+        subtitleCueMutation(`/api/videos/:videoId/translation-cues/${cue.id}/split`, {
+          first_text: first.value, second_text: second.value, split_at_ms: splitAt,
+        }, "已拆分譯文字幕").finally(() => { submit.disabled = false; });
+        state.splittingTranslationCueId = null;
+      });
+      copy.append(form);
+    }
+    row.append(seek, copy);
+    list.append(row);
+  });
+  return matches.length;
+}
+
 function renderTranscript() {
   const segments = activeSegments();
+  const translationCues = activeTranslationCues();
   const query = $("#transcriptSearch").value.trim();
   const filtered = query
-    ? segments.filter((item) => `${item.source_text} ${item.translated_text}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+    ? segments.filter((item) => `${item.source_text} ${translationCues.length ? "" : item.translated_text}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
     : segments;
   $("#segmentCount").textContent = segments.length;
   $("#transcriptEmpty").hidden = segments.length > 0;
@@ -1206,7 +1438,9 @@ function renderTranscript() {
     const original = document.createElement("p");
     appendHighlighted(original, segment.source_text, query);
     copy.append(original);
-    const translationText = segment.translated_text || (segment.source_text ? MISSING_TRANSLATION : "");
+    const translationText = translationCues.length
+      ? ""
+      : segment.translated_text || (segment.source_text ? MISSING_TRANSLATION : "");
     if (translationText) {
       const translation = document.createElement("p");
       translation.className = segment.translated_text ? "translation" : "translation missing-translation";
@@ -1228,10 +1462,12 @@ function renderTranscript() {
       const sourceInput = document.createElement("textarea");
       sourceInput.value = segment.source_text;
       sourceInput.setAttribute("aria-label", "原文字幕");
-      const translationInput = document.createElement("textarea");
-      translationInput.value = segment.translated_text;
-      translationInput.setAttribute("aria-label", "繁體中文翻譯");
-      translationInput.placeholder = "繁體中文翻譯（選填）";
+      const translationInput = translationCues.length ? null : document.createElement("textarea");
+      if (translationInput) {
+        translationInput.value = segment.translated_text;
+        translationInput.setAttribute("aria-label", "繁體中文翻譯");
+        translationInput.placeholder = "繁體中文翻譯（選填）";
+      }
       const actions = document.createElement("div");
       actions.className = "transcript-editor-actions";
       const save = document.createElement("button");
@@ -1266,26 +1502,34 @@ function renderTranscript() {
         if (!window.confirm("刪除這一段字幕？會建立新修訂，舊版本仍保留。")) return;
         applyCueOperations([{ type: "delete", id: segment.id }], "已刪除本段");
       });
-      editor.append(sourceInput, translationInput, actions);
+      editor.append(sourceInput);
+      if (translationInput) editor.append(translationInput);
+      editor.append(actions);
       editor.addEventListener("submit", async (event) => {
         event.preventDefault();
         save.disabled = true;
         const sourceWasEdited = sourceInput.value !== segment.source_text;
+        const hadTranslation = Boolean(segment.translated_text)
+          || translationCues.some((cue) => (cue.source_segment_ids || []).some((id) => String(id) === String(segment.id)));
+        const body = { source_text: sourceInput.value };
+        if (translationInput) body.translated_text = translationInput.value;
+        const videoId = state.video.id;
         try {
-          const result = await request(`/api/videos/${state.video.id}/transcript/${segment.id}`, {
+          const result = await request(`/api/videos/${videoId}/transcript/${segment.id}`, {
             method: "PUT", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ source_text: sourceInput.value, translated_text: translationInput.value }),
+            body: JSON.stringify(body),
           });
+          if (state.video?.id !== videoId) return;
           const position = state.video.segments.findIndex((item) => item.id === segment.id);
           if (position >= 0) state.video.segments[position] = result.segment;
+          if (Array.isArray(result.translation_cues)) state.video.translation_cues = result.translation_cues;
+          if (typeof result.revision === "number") state.video.current_subtitle_revision = result.revision;
           state.editingSegmentId = null;
           renderTranscript();
-          if (typeof result.revision === "number") {
-            state.video = { ...state.video, current_subtitle_revision: result.revision };
-          }
-          const translationCleared = Boolean(segment.translated_text) && !result.segment.translated_text;
+          renderCurrentCaption();
+          const translationCleared = hadTranslation && !result.segment.translated_text;
           notify(sourceWasEdited && translationCleared
-            ? "字幕校正已儲存；原文已變更，舊中文已清除，請重新翻譯"
+            ? "字幕校正已儲存；原文已變更，舊譯文已清除，請重新翻譯"
             : "字幕校正已儲存");
         } catch (error) { notify(error.message); save.disabled = false; }
       });
@@ -1294,7 +1538,8 @@ function renderTranscript() {
     row.append(seek, copy);
     list.append(row);
   });
-  if (query && !filtered.length) {
+  const matchingCueCount = renderTranslationCues(query);
+  if (query && !filtered.length && !matchingCueCount) {
     const empty = document.createElement("div");
     empty.className = "transcript-empty";
     empty.textContent = "沒有符合的字幕";
@@ -1586,25 +1831,30 @@ function renderCurrentCaption() {
   const segments = activeSegments();
   const segmentIndex = segments.findIndex((item) => milliseconds >= item.start_ms && milliseconds <= item.end_ms);
   const segment = segmentIndex < 0 ? null : segments[segmentIndex];
+  const cues = activeTranslationCues();
+  const translationCue = cues.find((cue) => milliseconds >= cue.start_ms && milliseconds < cue.end_ms)
+    || (milliseconds === state.video.duration_ms ? cues.find((cue) => milliseconds === cue.end_ms) : null);
   const overlay = $("#captionOverlay");
   const mode = playerCaptionMode();
-  if (mode === "none" || !segment || (!segment.source_text && !segment.translated_text)) {
+  const legacyText = cues.length ? "" : segment?.translated_text || "";
+  const translatedText = translationCue?.text || legacyText
+    || (!cues.length && segment?.source_text ? MISSING_TRANSLATION : "");
+  const sourceText = segment?.source_text || "";
+  if (mode === "none" || (!sourceText && !translatedText)) {
     overlay.hidden = true;
     return;
   }
-  const row = _subtitleLayoutRowForSegment(segment, segmentIndex);
-  const approved = Boolean(row);
-  const missing = segment.source_text ? MISSING_TRANSLATION : "";
-  const translatedText = segment.translated_text || missing;
-  const sourceText = mode === "translated" ? translatedText : segment.source_text;
+  const row = segment ? _subtitleLayoutRowForSegment(segment, segmentIndex) : null;
   const sourceLines = mode === "translated"
-    ? _subtitleLayoutLines(row, "translated", sourceText)
+    ? (translatedText ? [translatedText] : [])
     : _subtitleLayoutLines(row, "source", sourceText);
-  _renderCaptionLines($("#captionSource"), sourceLines, approved);
+  _renderCaptionLines($("#captionSource"), sourceLines, mode !== "translated" && Boolean(row));
   $("#captionSource").hidden = !sourceLines.join("");
   const translation = $("#captionTranslation");
-  const translationLines = _subtitleLayoutLines(row, "translated", translatedText);
-  _renderCaptionLines(translation, translationLines, approved);
+  const translationLines = translationCue
+    ? [translationCue.text]
+    : _subtitleLayoutLines(row, "translated", translatedText);
+  _renderCaptionLines(translation, translationLines, !translationCue && Boolean(row));
   translation.hidden = mode !== "bilingual" || !translationLines.join("");
   overlay.hidden = $("#captionSource").hidden && translation.hidden;
 }

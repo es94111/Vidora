@@ -62,6 +62,7 @@ def replace_interpolations(text):
 def normalise_path(path):
     """Turn a script path and a server route into the same placeholder form."""
     path = replace_interpolations(path)
+    path = re.sub(r":videoId\b", "{}", path)
     path = path.split("?", 1)[0].split("#", 1)[0].rstrip("/")
     # An interpolation glued to a word is a query suffix, not another path segment.
     if path.endswith("{}") and not path[:-2].endswith("/"):

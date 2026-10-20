@@ -255,7 +255,7 @@ class PipelineHandlerTests(StoreTestCase):
         with mock.patch.object(server.ai, "has_api_key", return_value=True), \
                 mock.patch.object(server.speech, "transcribe_video",
                                   return_value=(segments, "en")) as transcribe, \
-                mock.patch.object(server.ai, "translate_batch", side_effect=self.fake_translate) as translate, \
+                mock.patch.object(server.ai, "translate_cue_batch", side_effect=self.fake_translate) as translate, \
                 mock.patch.object(server.ai, "generate_reading_assets", return_value={"intro_zh": "簡介"}):
             finished = service.run_job(job["id"])
         self.assertEqual(transcribe.call_count, 1)
@@ -288,7 +288,7 @@ class PipelineHandlerTests(StoreTestCase):
         with mock.patch.object(server.ai, "has_api_key", return_value=True), \
                 mock.patch.object(server.speech, "transcribe_video",
                                   return_value=transcribe_result) as transcribe, \
-                mock.patch.object(server.ai, "translate_batch", side_effect=self.fake_translate), \
+                mock.patch.object(server.ai, "translate_cue_batch", side_effect=self.fake_translate), \
                 mock.patch.object(server.ai, "generate_reading_assets", return_value={"intro_zh": "簡介"}):
             finished = service.run_job(job["id"])
         return job, finished, transcribe
@@ -340,8 +340,27 @@ class PipelineHandlerTests(StoreTestCase):
         store.update_language(video["id"], {"mode": "auto", "ids": []}, owner=OWNER)
         self.assertEqual(job["params"]["language"], {"mode": "fixed", "ids": ["en"]})
 
+    @staticmethod
+    def translation_results(batch):
+        results = []
+        for item in batch:
+            text = f"譯:{item['source_text']}"
+            segment_id = int(item["id"])
+            results.append({
+                "id": segment_id,
+                "text": text,
+                "cues": [{
+                    "text": text,
+                    "start_ms": int(item["start_ms"]),
+                    "end_ms": int(item["end_ms"]),
+                    "source_segment_ids": [segment_id],
+                    "source_word_ranges": [],
+                }],
+            })
+        return results
+
     def fake_translate(self, batch, glossary, context):
-        return [f"譯:{item['source_text']}" for item in batch]
+        return self.translation_results(batch)
 
     def make_media_video(self, cues):
         self.storage.objects["local/media.mp4"] = b"video-bytes"
@@ -374,7 +393,7 @@ class PipelineHandlerTests(StoreTestCase):
         service = self.make_service()
         with mock.patch.object(server.ai, "has_api_key", return_value=True), \
                 mock.patch.object(server.speech, "transcribe_video") as transcribe, \
-                mock.patch.object(server.ai, "translate_batch", side_effect=translate_side_effect) as translate, \
+                mock.patch.object(server.ai, "translate_cue_batch", side_effect=translate_side_effect) as translate, \
                 mock.patch.object(server.ai, "generate_reading_assets", return_value={"intro_zh": "簡介"}):
             finished = service.run_job(job_id)
         transcribe.assert_not_called()
@@ -386,7 +405,7 @@ class PipelineHandlerTests(StoreTestCase):
             calls.append(len(batch))
             if len(calls) > 1:
                 raise RuntimeError("模型暫時無法使用。")
-            return [f"譯:{item['source_text']}" for item in batch]
+            return PipelineHandlerTests.translation_results(batch)
         return translate
 
     def test_an_interrupted_attempt_resumes_from_the_saved_batch(self):
@@ -398,7 +417,7 @@ class PipelineHandlerTests(StoreTestCase):
             if len(calls) > 1:
                 store.requeue_jobs([job["id"]])  # the worker stopped mid-job
                 raise jobs.JobLeaseLost("worker vanished")
-            return [f"譯:{item['source_text']}" for item in batch]
+            return self.translation_results(batch)
 
         interrupted, _ = self.run_translate_attempt(job["id"], vanish_on_the_second_batch)
         self.assertIsNone(interrupted)
@@ -460,7 +479,7 @@ class PipelineHandlerTests(StoreTestCase):
 
         with mock.patch.object(server.ai, "has_api_key", return_value=True), \
                 mock.patch.object(server.speech, "transcribe_video", side_effect=cancel_after_transcribe), \
-                mock.patch.object(server.ai, "translate_batch") as translate:
+                mock.patch.object(server.ai, "translate_cue_batch") as translate:
             finished = service.run_job(job["id"])
         translate.assert_not_called()
         self.assertEqual(finished["status"], "cancelled")

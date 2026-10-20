@@ -128,11 +128,39 @@ def transcribe_video(video_path, duration_ms=0, language="", candidates=None):
                 )
                 if relative_end <= relative_start:
                     continue
-                segments.append({
+                segment = {
                     "start_ms": int((start + relative_start) * 1000),
                     "end_ms": int((start + relative_end) * 1000),
                     "source_text": text,
                     "translated_text": "",
-                })
+                }
+                word_timings = item.get("words")
+                if not word_timings and transcription.get("words"):
+                    word_timings = []
+                    for word in transcription["words"]:
+                        try:
+                            word_start = float(word["start"])
+                            word_end = float(word["end"])
+                        except (KeyError, TypeError, ValueError):
+                            continue
+                        if word_start < relative_end and word_end > relative_start:
+                            word_timings.append(word)
+                normalized_words = []
+                for word in word_timings or []:
+                    word_text = str(word.get("text") or "").strip()
+                    try:
+                        word_start = min(clip_duration, max(0.0, float(word["start"])))
+                        word_end = min(clip_duration, max(word_start, float(word["end"])))
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    if word_text and word_end > word_start:
+                        normalized_words.append({
+                            "text": word_text,
+                            "start_ms": int((start + word_start) * 1000),
+                            "end_ms": int((start + word_end) * 1000),
+                        })
+                if normalized_words:
+                    segment["word_timings"] = normalized_words
+                segments.append(segment)
     segments.sort(key=lambda item: item["start_ms"])
     return segments, (detections[0] if detections else "")
