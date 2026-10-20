@@ -1166,11 +1166,86 @@ def subtitle_revision(video_id, owner=None):
     return int(context["current_subtitle_revision"] or 0)
 
 
-def update_translations(video_id, translations, owner=None, expected_sources=None, translation_cues=None):
+def _translation_source_digest(rows):
+    hasher = hashlib.sha256()
+    for row in rows:
+        hasher.update(f"{int(row['id'])}\x1f{row['source_text']}\x1e".encode("utf-8"))
+    return hasher.hexdigest()[:32]
+
+
+def save_translation_preview(video_id, translations, translation_cues, owner, base_revision,
+                             source_digest, ttl_seconds=86400):
+    """Persist a non-destructive translation candidate against one subtitle revision."""
+    preview_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc)
+    created_at = now.isoformat()
+    expires_at = (now + timedelta(seconds=max(60, int(ttl_seconds)))).isoformat()
+    updates = {int(segment_id): str(text or "").strip()[:10000] for segment_id, text in translations}
+    if not updates or any(not text for text in updates.values()):
+        raise ValueError("候選譯文不完整，沒有儲存。")
+    with connect() as db:
+        context = _owned_context(db, video_id, owner)
+        if context is None:
+            return None
+        if int(context["current_subtitle_revision"] or 0) != int(base_revision):
+            raise ValueError("字幕已在翻譯期間變更，候選結果未儲存。")
+        rows = db.execute(
+            "SELECT id, start_ms, end_ms, source_text, translated_text FROM transcript_segments "
+            "WHERE video_id = ? ORDER BY ordinal, id", (video_id,),
+        ).fetchall()
+        current = {int(row["id"]): row for row in rows}
+        if set(current) != set(updates) or _translation_source_digest(rows) != str(source_digest):
+            raise ValueError("字幕內容已在翻譯期間變更，候選結果未儲存。")
+        items = [{
+            "id": int(row["id"]), "start_ms": int(row["start_ms"]), "end_ms": int(row["end_ms"]),
+            "source_text": row["source_text"], "current_text": row["translated_text"],
+            "candidate_text": updates[int(row["id"])],
+        } for row in rows]
+        cues = list(translation_cues or [])
+        db.execute("DELETE FROM translation_previews WHERE expires_at <= ?", (created_at,))
+        db.execute(
+            "INSERT INTO translation_previews(id, video_id, owner, base_revision, source_digest, "
+            "items_json, cues_json, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (preview_id, video_id, context["owner"], int(base_revision), str(source_digest),
+             json.dumps(items, ensure_ascii=False), json.dumps(cues, ensure_ascii=False), created_at, expires_at),
+        )
+    return get_translation_preview(video_id, preview_id, owner=owner)
+
+
+def get_translation_preview(video_id, preview_id, owner=None):
+    """Return an owner's candidate and whether its source revision is still current."""
+    with connect() as db:
+        context = _owned_context(db, video_id, owner)
+        if context is None:
+            return None
+        row = db.execute(
+            "SELECT * FROM translation_previews WHERE id = ? AND video_id = ? AND owner = ?",
+            (preview_id, video_id, context["owner"]),
+        ).fetchone()
+        if row is None:
+            return None
+        now = _now()
+        if row["expires_at"] <= now:
+            db.execute("DELETE FROM translation_previews WHERE id = ?", (preview_id,))
+            return None
+        return {
+            "id": row["id"], "video_id": row["video_id"], "base_revision": int(row["base_revision"]),
+            "source_digest": row["source_digest"], "items": _loads(row["items_json"], []),
+            "translation_cues": _loads(row["cues_json"], []), "created_at": row["created_at"],
+            "expires_at": row["expires_at"],
+            "stale": int(context["current_subtitle_revision"] or 0) != int(row["base_revision"]),
+        }
+
+
+def update_translations(video_id, translations, owner=None, expected_sources=None,
+                        translation_cues=None, expected_revision=None):
     cue_rows = list(translation_cues or [])
     with connect() as db:
-        if _owned_context(db, video_id, owner) is None:
+        context = _owned_context(db, video_id, owner)
+        if context is None:
             return None
+        if expected_revision is not None and int(context["current_subtitle_revision"] or 0) != int(expected_revision):
+            raise ValueError("字幕修訂已變更，請重新檢視候選譯文後再套用。")
         translations = [(int(segment_id), str(text).strip()[:10000]) for segment_id, text in translations]
         translation_ids = {segment_id for segment_id, _ in translations}
         rows = db.execute(

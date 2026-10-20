@@ -3,7 +3,8 @@ const state = {
   videos: [], folders: [], activeFolders: [], archivedFolders: [], video: null, currentFolderId: null, archived: false, search: "",
   tags: [], libraryTotal: 0, refreshToken: 0, searchTimer: null,
   config: {}, session: {}, toastTimer: null, saveTimer: null, progressTimer: null,
-  currentJob: null, jobPolling: false, refreshedJobIds: new Set(),
+  currentJob: null, jobPolling: false, refreshedJobIds: new Set(), openedTranslationPreviewIds: new Set(),
+  translationPreview: null,
   jobs: [], jobCenterTimer: null, jobBadgeTimer: null, folderDialogId: null,
   lexicon: { entries: [], revision: 0, limit: 0, max_source_length: 0},
   correctionLexicon: { entries: [], revision: 0, limit: 0, max_field_length: 0, dirty: false},
@@ -20,6 +21,8 @@ const state = {
   subtitleLayoutActiveRevision: null, subtitleLayoutRequestToken: 0,
   subtitleLayoutSelectedCue: null, subtitleLayoutDialogVideoId: null,
 };
+let nativeCaptionTrackUrl = "";
+let nativeCaptionTrackSignature = "";
 
 const AI_KEY_HINT = "請先設定 AI 服務金鑰（VIDORA_CHAT_API_KEY 或 OPENAI_API_KEY）";
 const TRANSCRIPTION_KEY_HINT = "請先設定轉錄服務金鑰（VIDORA_TRANSCRIPTION_API_KEY 或 OPENAI_API_KEY）";
@@ -855,8 +858,12 @@ async function openVideo(videoId) {
   $("#askFrameAttachment").hidden = true;
   state.promptIndex = -1;
   state.promptDraft = "";
-  $("#googleSearchInput").disabled = !state.config.google_search_available;
-  $("#googleSearchInput").title = state.config.google_search_available ? "" : "請先設定 Google Custom Search API";
+  const googleSearchAvailable = Boolean(state.config.google_search_available);
+  $("#googleSearchInput").disabled = !googleSearchAvailable;
+  $("#googleSearchInput").title = googleSearchAvailable ? "" : "請先設定 Google Custom Search API 金鑰與搜尋引擎 ID";
+  const googleSearchStatus = $("#googleSearchStatus");
+  googleSearchStatus.hidden = googleSearchAvailable;
+  googleSearchStatus.textContent = googleSearchAvailable ? "" : "網路搜尋未啟用。管理員需設定 GOOGLE_SEARCH_API_KEY 與 GOOGLE_SEARCH_ENGINE_ID，然後重啟服務。";
   const vision = Boolean(state.config.vision_available);
   $("#includeFrameInput").disabled = !vision || !state.video.has_media;
   $("#includeFrameInput").title = vision ? "" : "目前設定的模型不支援畫面";
@@ -1723,10 +1730,145 @@ function captionPresentation() {
     return {
       format: "ass",
       approximate: true,
-      note: "畫面以套用後的樣式呈現並近似 ASS 外框；垂直邊距與 ASS 專屬欄位以輸出檔為準。",
+      note: "ASS 目前由 Vidora 樣式層近似呈現；複雜特效及部分進階欄位仍以輸出的 ASS 檔為準。",
     };
   }
-  return { format: "vtt", approximate: false, note: "畫面以 WebVTT 樣式呈現。" };
+  return { format: "vtt", approximate: false, note: "畫面使用原生 WebVTT 字幕軌；瀏覽器會依 cue 時間呈現字幕。" };
+}
+
+function nativeVttEscape(value) {
+  return String(value ?? "").replace(/\0/g, "").replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function nativeVttTime(milliseconds) {
+  const value = Math.max(0, Number(milliseconds) || 0) / 1000;
+  const hours = Math.floor(value / 3600);
+  const minutes = Math.floor((value % 3600) / 60);
+  const seconds = (value % 60).toFixed(3).padStart(6, "0");
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${seconds}`;
+}
+
+function nativeVttCueSettings(style) {
+  const alignment = style.alignment;
+  const left = Math.max(0, Math.min(20, style.values.margin_l / 1920 * 100));
+  const right = Math.max(0, Math.min(20, style.values.margin_r / 1920 * 100));
+  const vertical = Math.max(0, Math.min(20, style.values.margin_v / 1080 * 100));
+  const row = alignment >= 7 ? "top" : alignment >= 4 ? "middle" : "bottom";
+  const column = (alignment - 1) % 3;
+  const line = row === "top" ? vertical : row === "middle" ? 50 : 100 - vertical;
+  const position = column === 0 ? left : column === 1 ? 50 : 100 - right;
+  const align = column === 0 ? "start" : column === 1 ? "center" : "end";
+  const size = Math.max(30, 100 - left - right);
+  return `line:${line.toFixed(2)}% position:${position.toFixed(2)}% align:${align} size:${size.toFixed(2)}%`;
+}
+
+function nativeVttCaptionPayload(style) {
+  const segments = activeSegments();
+  const translationCues = activeTranslationCues();
+  const mode = playerCaptionMode();
+  if (!segments.length || mode === "none") return "WEBVTT\n\n";
+  const boundaries = new Set();
+  if (mode !== "translated") {
+    segments.forEach((item) => { boundaries.add(Number(item.start_ms)); boundaries.add(Number(item.end_ms)); });
+  }
+  if (mode !== "original") {
+    if (translationCues.length) {
+      translationCues.forEach((item) => { boundaries.add(Number(item.start_ms)); boundaries.add(Number(item.end_ms)); });
+    } else {
+      segments.forEach((item) => { boundaries.add(Number(item.start_ms)); boundaries.add(Number(item.end_ms)); });
+    }
+  }
+  const times = [...boundaries].filter(Number.isFinite).sort((left, right) => left - right);
+  const cues = [];
+  for (let index = 0; index + 1 < times.length; index += 1) {
+    const start = times[index];
+    const end = times[index + 1];
+    if (end <= start) continue;
+    const at = start + (end - start) / 2;
+    const segmentIndex = segments.findIndex((item) => at >= item.start_ms && at < item.end_ms);
+    const segment = segmentIndex < 0 ? null : segments[segmentIndex];
+    const translationCue = translationCues.find((item) => at >= item.start_ms && at < item.end_ms);
+    const translatedText = translationCue?.text || (!translationCues.length ? segment?.translated_text : "")
+      || (segment?.source_text && mode !== "original" ? MISSING_TRANSLATION : "");
+    const row = segment ? _subtitleLayoutRowForSegment(segment, segmentIndex) : null;
+    const sourceLines = mode === "translated" ? [] : _subtitleLayoutLines(row, "source", segment?.source_text || "");
+    const translationLines = mode === "original" ? [] : translationCue
+      ? [translationCue.text]
+      : _subtitleLayoutLines(row, "translated", translatedText);
+    const parts = [];
+    if (sourceLines.join("")) parts.push(`<c.source>${nativeVttEscape(sourceLines.join("\n"))}</c>`);
+    if (translationLines.join("")) parts.push(`<c.translation>${nativeVttEscape(translationLines.join("\n"))}</c>`);
+    if (parts.length) cues.push({ start, end, text: parts.join("\n") });
+  }
+  const settings = nativeVttCueSettings(style);
+  return `WEBVTT\n\n${cues.map((cue, index) => (
+    `${index + 1}\n${nativeVttTime(cue.start)} --> ${nativeVttTime(cue.end)} ${settings}\n${cue.text}`
+  )).join("\n\n")}\n`;
+}
+
+function ensureNativeCaptionStyle(style, player) {
+  const element = $("#nativeCaptionStyle");
+  if (!element) return;
+  const rect = player.getBoundingClientRect?.() || {};
+  const scale = player.videoWidth > 0 && rect.width > 0 ? rect.width / player.videoWidth : 1;
+  const size = Math.max(12, style.fontSize * 1.9 * scale);
+  const primary = /^#[0-9a-f]{3,6}$/i.test(style.fontColor) ? style.fontColor : "#ffffff";
+  const outline = /^#[0-9a-f]{3,6}$/i.test(style.values.outline_color) ? style.values.outline_color : "#000000";
+  const fill = style.borderStyle === "outline" ? "transparent" : style.background;
+  const stroke = Math.min(12, style.outline);
+  const shadow = Math.min(12, style.shadow * 2);
+  const effects = [];
+  if (stroke) {
+    for (const [x, y] of [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]]) {
+      effects.push(`${x * stroke}px ${y * stroke}px 0 ${outline}`);
+    }
+  }
+  if (shadow) effects.push(`0 ${shadow}px ${shadow}px ${outline}`);
+  element.textContent = `#videoPlayer::cue{font-family:${captionFontStack(style.values.font_family)};font-size:${size.toFixed(2)}px;font-weight:${style.values.bold ? 700 : 400};font-style:${style.values.italic ? "italic" : "normal"};color:${primary};background-color:${fill};text-shadow:${effects.join(",") || "none"};text-decoration:${[style.values.underline ? "underline" : "", style.values.strikeout ? "line-through" : ""].filter(Boolean).join(" ") || "none"};letter-spacing:${style.values.spacing}px}#videoPlayer::cue(.source){color:${primary}}#videoPlayer::cue(.translation){color:${primary}}`;
+}
+
+function clearNativeCaptionTrack() {
+  const element = $("#nativeCaptionTrack");
+  if (element?.track) element.track.mode = "disabled";
+  if (element?.removeAttribute) element.removeAttribute("src");
+  if (nativeCaptionTrackUrl && typeof URL !== "undefined" && URL.revokeObjectURL) {
+    URL.revokeObjectURL(nativeCaptionTrackUrl);
+  }
+  nativeCaptionTrackUrl = "";
+  nativeCaptionTrackSignature = "";
+}
+
+function syncNativeVttTrack() {
+  const element = $("#nativeCaptionTrack");
+  const player = $("#videoPlayer");
+  const style = captionStyle();
+  if (!element?.track || !state.video || player.hidden || style.format !== "vtt") {
+    if (nativeCaptionTrackUrl) clearNativeCaptionTrack();
+    return false;
+  }
+  if (typeof Blob === "undefined" || typeof URL === "undefined" || !URL.createObjectURL) return false;
+  const signature = JSON.stringify({
+    video: state.video.id, revision: state.video.current_subtitle_revision || 0,
+    mode: playerCaptionMode(), settings: style.values,
+    layout: state.activeSubtitleLayout?.id || state.subtitleLayoutActiveRevision || null,
+    segments: activeSegments().length, translations: activeTranslationCues().length,
+    player_size: [player.videoWidth, player.videoHeight, player.clientWidth, player.clientHeight],
+  });
+  if (signature === nativeCaptionTrackSignature) {
+    element.track.mode = playerCaptionMode() === "none" ? "disabled" : "showing";
+    return true;
+  }
+  ensureNativeCaptionStyle(style, player);
+  const nextUrl = URL.createObjectURL(new Blob([nativeVttCaptionPayload(style)], { type: "text/vtt;charset=utf-8" }));
+  const previousUrl = nativeCaptionTrackUrl;
+  element.track.mode = "disabled";
+  element.src = nextUrl;
+  nativeCaptionTrackUrl = nextUrl;
+  nativeCaptionTrackSignature = signature;
+  element.track.mode = playerCaptionMode() === "none" ? "disabled" : "showing";
+  if (previousUrl) window.setTimeout(() => URL.revokeObjectURL(previousUrl), 1500);
+  return true;
 }
 
 function applySettings() {
@@ -1756,18 +1898,29 @@ function applySettings() {
   overlay.classList.toggle("caption-outline", style.borderStyle === "outline");
   // Left and right margins shift the text column; ASS units are on a 1920-wide
   // canvas, so they map to a percentage of the player width (G07).
-  overlay.style.paddingLeft = `${(style.values.margin_l / 1920 * 100).toFixed(2)}%`;
-  overlay.style.paddingRight = `${(style.values.margin_r / 1920 * 100).toFixed(2)}%`;
+  const player = $("#videoPlayer");
+  const playerRect = player.getBoundingClientRect?.() || {};
+  const horizontalScale = player.videoWidth > 0 && playerRect.width > 0 ? playerRect.width / player.videoWidth : 1;
+  const verticalScale = player.videoHeight > 0 && playerRect.height > 0 ? playerRect.height / player.videoHeight : 1;
+  const displayedFontSize = style.fontSize * 1.9 * horizontalScale;
+  const verticalMargin = style.values.margin_v * verticalScale;
+  overlay.style.left = `${(style.values.margin_l / (player.videoWidth || 1920) * 100).toFixed(2)}%`;
+  overlay.style.right = `${(style.values.margin_r / (player.videoWidth || 1920) * 100).toFixed(2)}%`;
+  overlay.style.top = style.position === "top" ? `${verticalMargin}px` : style.position === "middle" ? "50%" : "auto";
+  overlay.style.bottom = style.position === "bottom" ? `${verticalMargin}px` : "auto";
+  overlay.style.transform = style.position === "middle" ? "translateY(-50%)" : "none";
   ["#captionSource", "#captionTranslation"].forEach((selector) => {
     const line = $(selector);
-    line.style.fontSize = `${style.fontSize}px`;
+    line.style.fontSize = `${displayedFontSize}px`;
     line.style.fontFamily = captionFontStack(style.values.font_family);
     line.style.fontWeight = style.values.bold ? "700" : "400";
     line.style.fontStyle = style.values.italic ? "italic" : "normal";
     line.style.color = style.fontColor;
     line.style.backgroundColor = style.borderStyle === "outline" ? "transparent" : style.background;
-    line.style.textShadow = style.outline || style.shadow
-      ? `${style.outline}px ${style.shadow}px ${Math.max(1, style.outline)}px #000`
+    line.style.webkitTextStroke = style.outline && style.borderStyle === "outline"
+      ? `${style.outline * horizontalScale}px ${style.values.outline_color}` : "0 transparent";
+    line.style.textShadow = style.shadow
+      ? `0 ${style.shadow * verticalScale}px ${Math.max(1, style.shadow * verticalScale)}px ${style.values.outline_color}`
       : "none";
     line.style.padding = style.borderStyle === "outline" ? "0" : "";
     line.style.letterSpacing = `${style.values.spacing}px`;
@@ -1813,20 +1966,67 @@ function _renderCaptionLines(element, lines, approved) {
   element.replaceChildren();
   element.classList.toggle("approved-layout-lines", approved);
   if (!approved) {
-    element.textContent = lines.join("\n");
+    appendAssCaptionText(element, lines.join("\n"));
     return;
   }
   lines.forEach((line) => {
     const node = document.createElement("span");
     node.className = "caption-line";
-    node.textContent = line;
+    appendAssCaptionText(node, line);
     element.append(node);
   });
 }
 
+function appendAssCaptionText(parent, text) {
+  const raw = String(text ?? "");
+  const style = captionStyle();
+  const pattern = style.format === "ass" && style.values.inline_font_scale
+    ? /\{\\fs(\d+(?:\.\d+)?)\}/g : null;
+  if (!pattern) {
+    parent.append(document.createTextNode(raw));
+    return;
+  }
+  const player = $("#videoPlayer");
+  const rect = player.getBoundingClientRect?.() || {};
+  const scale = player.videoWidth > 0 && rect.width > 0 ? rect.width / player.videoWidth : 1;
+  let cursor = 0;
+  let size = null;
+  for (const match of raw.matchAll(pattern)) {
+    if (match.index > cursor) {
+      if (size == null) parent.append(document.createTextNode(raw.slice(cursor, match.index)));
+      else {
+        const span = document.createElement("span");
+        span.style.fontSize = `${Number(size) * 1.9 * scale}px`;
+        span.textContent = raw.slice(cursor, match.index);
+        parent.append(span);
+      }
+    }
+    size = match[1];
+    cursor = match.index + match[0].length;
+  }
+  if (cursor < raw.length) {
+    if (size == null) parent.append(document.createTextNode(raw.slice(cursor)));
+    else {
+      const span = document.createElement("span");
+      span.style.fontSize = `${Number(size) * 1.9 * scale}px`;
+      span.textContent = raw.slice(cursor);
+      parent.append(span);
+    }
+  }
+}
+
 function renderCurrentCaption() {
   const player = $("#videoPlayer");
-  if (player.hidden || !state.video) return;
+  const overlay = $("#captionOverlay");
+  if (player.hidden || !state.video) {
+    clearNativeCaptionTrack();
+    overlay.hidden = true;
+    return;
+  }
+  if (syncNativeVttTrack()) {
+    overlay.hidden = true;
+    return;
+  }
   const milliseconds = player.currentTime * 1000;
   const segments = activeSegments();
   const segmentIndex = segments.findIndex((item) => milliseconds >= item.start_ms && milliseconds <= item.end_ms);
@@ -1834,7 +2034,6 @@ function renderCurrentCaption() {
   const cues = activeTranslationCues();
   const translationCue = cues.find((cue) => milliseconds >= cue.start_ms && milliseconds < cue.end_ms)
     || (milliseconds === state.video.duration_ms ? cues.find((cue) => milliseconds === cue.end_ms) : null);
-  const overlay = $("#captionOverlay");
   const mode = playerCaptionMode();
   const legacyText = cues.length ? "" : segment?.translated_text || "";
   const translatedText = translationCue?.text || legacyText
@@ -1981,10 +2180,86 @@ async function runTranslation() {
   if (!state.video || !activeSegments().length) return;
   if (!state.config.ai_available) return notify(AI_KEY_HINT);
   try {
-    await startVideoJob("translate");
-    notify("已在背景開始翻譯；可在「處理工作」查看進度");
+    await startVideoJob("translate_preview");
+    notify("已在背景產生候選翻譯；完成後可逐段比較，再選擇是否套用");
   } catch (error) {
     notify(error.message);
+  }
+}
+
+function renderTranslationPreview(preview) {
+  state.translationPreview = preview;
+  const list = $("#translationPreviewList");
+  list.replaceChildren();
+  (preview.items || []).forEach((item) => {
+    const row = document.createElement("div");
+    row.className = "translation-preview-row";
+    row.setAttribute("role", "listitem");
+    const time = document.createElement("div");
+    time.className = "translation-preview-time";
+    time.textContent = `${formatTime(item.start_ms)} – ${formatTime(item.end_ms)}`;
+    row.append(time);
+    const columns = document.createElement("div");
+    columns.className = "translation-preview-columns";
+    [
+      ["原文", item.source_text],
+      ["目前譯文", item.current_text || "（目前沒有譯文）"],
+      ["候選譯文", item.candidate_text],
+    ].forEach(([label, text]) => {
+      const column = document.createElement("div");
+      column.className = "translation-preview-column";
+      const heading = document.createElement("strong");
+      heading.textContent = label;
+      const content = document.createElement("p");
+      content.textContent = text || "（空白）";
+      column.append(heading, content);
+      columns.append(column);
+    });
+    row.append(columns);
+    list.append(row);
+  });
+  const status = $("#translationPreviewStatus");
+  status.textContent = preview.stale
+    ? `這份候選是根據字幕修訂 r${preview.base_revision} 產生；目前字幕已更新，為保護新修改，不能套用。`
+    : `候選根據字幕修訂 r${preview.base_revision} 產生，共 ${preview.items?.length || 0} 段。檢視完成後可套用，套用會保留目前字幕版本。`;
+  $("#applyTranslationPreviewButton").disabled = Boolean(preview.stale) || !(preview.items || []).length;
+  openDialogById("#translationPreviewDialog", $("#translateButton"));
+}
+
+async function openTranslationPreview(videoId, previewId, force = false) {
+  const key = `${videoId}:${previewId}`;
+  if ((!force && state.openedTranslationPreviewIds.has(key)) || state.video?.id !== videoId) return;
+  state.openedTranslationPreviewIds.add(key);
+  try {
+    const result = await request(`/api/videos/${videoId}/translation-previews/${previewId}`);
+    if (state.video?.id !== videoId) return;
+    renderTranslationPreview(result.preview);
+  } catch (error) {
+    state.openedTranslationPreviewIds.delete(key);
+    notify(`候選翻譯無法載入：${error.message}`);
+  }
+}
+
+async function applyTranslationPreview() {
+  const preview = state.translationPreview;
+  if (!preview || preview.stale || state.video?.id !== preview.video_id) return;
+  const button = $("#applyTranslationPreviewButton");
+  button.disabled = true;
+  $("#translationPreviewStatus").textContent = "正在檢查字幕修訂並套用候選譯文…";
+  try {
+    await request(`/api/videos/${preview.video_id}/translation-previews/${preview.id}/apply`, { method: "POST" });
+    closeDialogById("#translationPreviewDialog");
+    state.translationPreview = null;
+    await refreshVideos(preview.video_id, { saveProgress: false });
+    notify("候選譯文已套用，原字幕已保留為可回復版本");
+  } catch (error) {
+    $("#translationPreviewStatus").textContent = error.message;
+    try {
+      const result = await request(`/api/videos/${preview.video_id}/translation-previews/${preview.id}`);
+      renderTranslationPreview(result.preview);
+    } catch (_) { /* Keep the actionable apply error in the open dialog. */ }
+  } finally {
+    if (state.translationPreview && !state.translationPreview.stale) button.disabled = false;
   }
 }
 
@@ -2347,6 +2622,7 @@ async function openReading() {
       revision: result.revision ?? 0,
       needs_update: Boolean(result.needs_update),
       stale_kinds: result.stale_kinds || [],
+      invalid_format_kinds: result.invalid_format_kinds || [],
     };
     state.readingVersions = [];
     request(`/api/videos/${videoId}/reading-versions`)
@@ -2365,9 +2641,10 @@ function renderReadingVersions() {
   const list = $("#readingVersionList");
   if (!box || !list) return;
   const versions = state.readingVersions || [];
-  box.hidden = !versions.length;
+  const readableVersions = versions.filter((version) => !version.format_error);
+  box.hidden = !readableVersions.length;
   list.replaceChildren();
-  versions.slice(0, 12).forEach((version) => {
+  readableVersions.slice(0, 12).forEach((version) => {
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "tag-chip";
@@ -2387,15 +2664,27 @@ function renderReadingStatus() {
   const note = $("#readingStatus");
   if (!note) return;
   const status = state.readingStatus || {};
-  if (!status.needs_update) {
+  const invalidKinds = status.invalid_format_kinds?.length
+    ? status.invalid_format_kinds
+    : (state.readingDocuments || []).filter((item) => item.format_error).map((item) => item.kind);
+  if (!status.needs_update && !invalidKinds.length) {
     note.hidden = true;
     note.textContent = "";
     return;
   }
   const names = (status.stale_kinds || [])
     .map((kind) => state.readingDocuments.find((item) => item.kind === kind)?.title || kind);
+  const invalidNames = invalidKinds
+    .map((kind) => state.readingDocuments.find((item) => item.kind === kind)?.title || kind);
+  const messages = [];
+  if (status.needs_update) {
+    messages.push(`目前字幕修訂 r${status.revision}，以下內容是在較舊字幕上產生的，建議重新生成：${names.join("、")}`);
+  }
+  if (invalidNames.length) {
+    messages.push(`以下完整總結格式不正確，已從閱讀與匯出中排除；請重新生成：${invalidNames.join("、")}`);
+  }
   note.hidden = false;
-  note.textContent = `目前字幕修訂 r${status.revision}，以下內容是在較舊字幕上產生的，建議重新生成：${names.join("、")}`;
+  note.textContent = messages.join(" ");
 }
 
 function renderReading(overrideBody = null) {
@@ -3224,6 +3513,7 @@ const JOB_KIND_LABELS = {
   pipeline: "匯入與處理",
   transcribe: "轉錄",
   translate: "翻譯",
+  translate_preview: "候選翻譯",
   summarize: "簡介與摘要",
   refetch: "重新取得影片",
   export: "輸出字幕影片",
@@ -3358,6 +3648,21 @@ function renderJobs() {
       });
       actions.append(copy);
     }
+    const previewId = job.kind === "translate_preview" ? job.checkpoint?.translation_preview_id : null;
+    if (previewId && job.status === "completed") {
+      const review = document.createElement("button");
+      review.type = "button";
+      review.className = "text-button";
+      review.textContent = "檢視候選譯文";
+      review.addEventListener("click", async () => {
+        closeJobCenter();
+        try {
+          await openVideo(job.video_id);
+          await openTranslationPreview(job.video_id, previewId, true);
+        } catch (error) { notify(error.message); }
+      });
+      actions.append(review);
+    }
     const log = document.createElement("a");
     log.className = "text-button";
     log.href = `/api/jobs/${job.id}/logs?download=1`;
@@ -3444,6 +3749,11 @@ async function refreshProcessingStatus() {
       await refreshVideos(videoId, { saveProgress: false });
       // An open reading dialog would otherwise keep showing the previous assets.
       if ($("#readingDialog").open && state.video?.id === videoId) await openReading();
+      const previewId = state.currentJob.kind === "translate_preview"
+        ? state.currentJob.checkpoint?.translation_preview_id : null;
+      if (state.currentJob.status === "completed" && previewId) {
+        await openTranslationPreview(videoId, previewId);
+      }
     }
   } catch (_) { /* Polling errors should not interrupt playback. */ }
   finally { state.jobPolling = false; }
@@ -3797,6 +4107,11 @@ function handleShortcuts(event) {
 }
 
 function wireEvents() {
+  window.addEventListener("resize", () => {
+    if (!state.video) return;
+    nativeCaptionTrackSignature = "";
+    applySettings();
+  });
   $("#newVideoButton").addEventListener("click", () => showUrlImportDialog());
   $("#emptyCreateButton").addEventListener("click", () => showUrlImportDialog());
   $("#emptyUrlImportButton").addEventListener("click", () => showUrlImportDialog());
@@ -3878,6 +4193,8 @@ function wireEvents() {
       if (resumeMs > 0 && resumeMs < durationMs - 1000) event.target.currentTime = resumeMs / 1000;
     }
     updateAskTimeBadge();
+    nativeCaptionTrackSignature = "";
+    applySettings();
     if (Math.abs(durationMs - (state.video.duration_ms || 0)) < 100) return;
     state.video.duration_ms = durationMs;
     renderVideoMeta();
@@ -4071,6 +4388,9 @@ function wireEvents() {
     }
   });
   $("#exportCaptionsJobButton").addEventListener("click", () => openCaptionOutput("export"));
+  $("#closeTranslationPreviewButton").addEventListener("click", () => closeDialogById("#translationPreviewDialog"));
+  $("#cancelTranslationPreviewButton").addEventListener("click", () => closeDialogById("#translationPreviewDialog"));
+  $("#applyTranslationPreviewButton").addEventListener("click", applyTranslationPreview);
   $("#closeCaptionOutputButton").addEventListener("click", () => closeDialogById("#captionOutputDialog"));
   $("#cancelCaptionOutputButton").addEventListener("click", () => closeDialogById("#captionOutputDialog"));
   $("#captionOutputFormat").addEventListener("change", renderCaptionOutputNote);

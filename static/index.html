@@ -7,6 +7,7 @@
   <title>Vidora — 影片學習工作區</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/app.css">
+  <style id="nativeCaptionStyle"></style>
 </head>
 <body>
   <section class="auth-gate" id="authGate" hidden aria-labelledby="authTitle">
@@ -148,7 +149,7 @@
             <div class="study-column">
               <section class="player-card card">
                 <div class="player-wrap" id="playerWrap">
-                  <video id="videoPlayer" controls playsinline preload="metadata" hidden></video>
+                  <video id="videoPlayer" controls playsinline preload="metadata" hidden><track id="nativeCaptionTrack" kind="subtitles" srclang="zh-Hant" label="Vidora 字幕"></video>
                   <div class="player-placeholder" id="playerPlaceholder">
                     <div class="placeholder-icon">▶</div>
                     <strong>先上傳想學習的影片</strong>
@@ -199,7 +200,7 @@
                 </section>
                 <div class="transcript-footer" id="transcriptFooter" hidden>
                   <span>字幕時間會對應影片原始時間軸</span>
-                  <button class="text-button" id="translateButton" type="button">翻譯成繁體中文 <span>→</span></button>
+                  <button class="text-button" id="translateButton" type="button" title="先產生候選譯文供逐段比較">重新翻譯（先比較） <span>→</span></button>
                 </div>
               </section>
 
@@ -240,9 +241,10 @@
                   <div class="ask-context-controls">
                     <label><input id="includeFrameInput" type="checkbox" checked> 附上目前畫面</label>
                     <button type="button" id="refreshFrameButton">擷取畫面</button>
-                    <label><input id="googleSearchInput" type="checkbox"> Google 搜尋</label>
+                    <label><input id="googleSearchInput" type="checkbox" aria-describedby="googleSearchStatus"> Google 搜尋</label>
                     <button type="button" id="askTimeBadge" class="ask-time-badge" disabled title="跟著目前播放時間；擷取畫面後會固定在該時間">00:00</button>
                   </div>
+                  <p class="google-search-status" id="googleSearchStatus" role="status"></p>
                   <div class="ask-frame-attachment" id="askFrameAttachment" hidden>
                     <canvas id="askFramePreview" class="ask-frame-preview" width="640" height="360" aria-label="目前影片畫面預覽"></canvas>
                     <button type="button" id="removeFrameButton" aria-label="移除畫面附件" title="移除畫面附件">×</button>
@@ -405,6 +407,19 @@
         <button class="primary-button" type="submit" id="captionOutputSubmit">開始輸出</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog class="batch-dialog translation-preview-dialog" id="translationPreviewDialog" aria-labelledby="translationPreviewTitle">
+    <div class="reading-dialog-header">
+      <div><h2 id="translationPreviewTitle">候選字幕翻譯</h2><p>逐段比較原文、目前譯文與候選譯文；只有按下套用才會建立新字幕版本。</p></div>
+      <button class="icon-button" id="closeTranslationPreviewButton" type="button" aria-label="關閉候選翻譯">×</button>
+    </div>
+    <p class="batch-status" id="translationPreviewStatus" role="status" aria-live="polite"></p>
+    <div class="translation-preview-list" id="translationPreviewList" role="list"></div>
+    <div class="folder-dialog-actions">
+      <button class="outline-button" type="button" id="cancelTranslationPreviewButton">保留目前字幕</button>
+      <button class="primary-button" type="button" id="applyTranslationPreviewButton">套用候選並建立新版本</button>
+    </div>
   </dialog>
 
   <dialog class="batch-dialog" id="revisionDialog" aria-labelledby="revisionTitle">

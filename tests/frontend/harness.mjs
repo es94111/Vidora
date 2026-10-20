@@ -625,6 +625,44 @@ for (const mode of ["bilingual", "original", "translated"]) {
 }
 evaluate("state.activeSubtitleLayout = null");
 assert.equal(context.playerCaptionMode(), "bilingual");
+// WebVTT playback serializes independent translation cue boundaries into a
+// native track and keeps the configured playback position untouched.
+const nativeTrack = byId("nativeCaptionTrack");
+nativeTrack.track = { mode: "disabled" };
+sandbox.Blob = Blob;
+sandbox.URL = URL;
+evaluate("state.video = " + JSON.stringify({ ...VIDEOS[0], current_subtitle_revision: 7,
+  segments: [
+    { id: 31, ordinal: 0, start_ms: 0, end_ms: 1000, source_text: "First source.", translated_text: "完整譯文" },
+    { id: 32, ordinal: 1, start_ms: 1000, end_ms: 2000, source_text: "Second source.", translated_text: "第二句" },
+  ],
+  translation_cues: [{ id: 41, start_ms: 250, end_ms: 750, text: "第一段譯文", source_segment_ids: [31] }],
+  settings: { ...DEFAULT_SETTINGS, caption_format: "vtt", caption_language_override: "bilingual" },
+}));
+const nativePayload = context.nativeVttCaptionPayload(context.captionStyle());
+assert.ok(nativePayload.startsWith("WEBVTT\n"), "the VTT mode builds a proper WebVTT resource");
+assert.ok(nativePayload.includes("00:00:00.250 --> 00:00:00.750"), "translation timing boundaries are retained");
+assert.ok(nativePayload.includes("<c.source>First source.</c>"), "source text is placed in a VTT cue class");
+assert.ok(nativePayload.includes("<c.translation>第一段譯文</c>"), "independent translation cues stay separately timed");
+assert.ok(nativePayload.includes("尚未翻譯"), "a missing independent translation is not filled with stale text");
+byId("videoPlayer").currentTime = 2.5;
+byId("videoPlayer").paused = false;
+assert.equal(context.syncNativeVttTrack(), true, "WebVTT mode attaches a native browser track");
+assert.equal(nativeTrack.track.mode, "showing", "the native cue track is enabled");
+assert.match(nativeTrack.src, /^blob:/, "track content stays local in a generated Blob URL");
+assert.equal(byId("videoPlayer").currentTime, 2.5, "changing to native cues does not seek");
+assert.equal(byId("videoPlayer").paused, false, "changing to native cues does not pause playback");
+byId("videoPlayer").paused = true;
+evaluate("state.video.settings.caption_format = 'ass'");
+assert.equal(context.syncNativeVttTrack(), false, "ASS mode disables the native VTT path");
+assert.equal(nativeTrack.track.mode, "disabled", "switching formats does not leave an active VTT track behind");
+context.clearNativeCaptionTrack();
+runPendingTimers();
+nativeTrack.track = null;
+delete sandbox.Blob;
+delete sandbox.URL;
+byId("videoPlayer").currentTime = 0.5;
+byId("videoPlayer").paused = true;
 evaluate("state.activeSubtitleLayout = { layouts: [{ cue_id: 10, source_lines: ['another cue'] }] }");
 assert.equal(context.subtitleLayoutCueFor({ id: 9, ordinal: 0 }, 0), null,
   "a keyed subset layout must not be applied by position to another cue");
@@ -1242,9 +1280,23 @@ assert.ok(
 requests.length = 0;
 await context.runTranslation();
 assert.ok(
-  requests.some((url) => url.includes("kind=translate")),
-  `translating must queue a job: ${JSON.stringify(requests)}`,
+  requests.some((url) => url.includes("kind=translate_preview")),
+  `retranslation must queue a non-destructive candidate job: ${JSON.stringify(requests)}`,
 );
+const candidatePreview = {
+  id: "candidate-1", video_id: VIDEOS[0].id, base_revision: 4, stale: false,
+  items: [{ id: 1, start_ms: 12000, end_ms: 14500, source_text: "The source line.",
+    current_text: "目前譯文", candidate_text: "候選譯文" }],
+};
+context.renderTranslationPreview(candidatePreview);
+assert.equal(byId("translationPreviewDialog").open, true, "a completed candidate opens a protected review dialog");
+assert.equal(byId("translationPreviewList").children.length, 1, "every candidate cue becomes a comparison row");
+assert.ok(byId("translationPreviewList").textContent.includes("目前譯文"), "the current translation is shown beside the candidate");
+assert.ok(byId("translationPreviewList").textContent.includes("候選譯文"), "candidate content is rendered as text");
+assert.equal(byId("applyTranslationPreviewButton").disabled, false, "a current candidate may be applied");
+context.renderTranslationPreview({ ...candidatePreview, stale: true });
+assert.equal(byId("applyTranslationPreviewButton").disabled, true, "a stale candidate cannot overwrite newer subtitles");
+context.closeDialogById("#translationPreviewDialog");
 requests.length = 0;
 await context.generateReading();
 assert.ok(
@@ -1541,7 +1593,8 @@ assert.equal(control("outline_width").value, "3", "the outline width comes back 
 assert.equal(control("shadow_depth").value, "2", "the shadow depth comes back to the panel");
 assert.equal(control("caption_alignment").value, "7", "the nine-grid value comes back");
 assert.equal(control("bold").checked, true, "a boolean style comes back");
-assert.ok(byId("captionSource").style.textShadow.includes("3px"), "the outline reaches the overlay");
+assert.match(byId("captionSource").style.webkitTextStroke, /^[1-9]\d*(?:\.\d+)?px /,
+  "the scaled outline reaches the caption line");
 assert.ok(byId("captionSource").style.transform.includes("rotate(15deg)"), "rotation reaches the overlay");
 assert.ok(byId("captionSource").style.letterSpacing === "2px", "spacing reaches the overlay");
 

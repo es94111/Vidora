@@ -66,6 +66,43 @@ class ReadingProvenanceTests(ApiTestCase):
         self.assertTrue(payload["needs_update"])
         self.assertEqual(payload["stale_kinds"], ["intro_zh"])
 
+    def test_legacy_structured_summary_is_rendered_for_reading_and_ask_ai(self):
+        legacy = {
+            "core_conclusion": "演化概念可用來搜尋較短路線。",
+            "chapter_highlights": ["定義適應度", "選擇、交叉與突變"],
+            "key_quotes": ["自然界善於最佳化。"],
+            "action_items": ["測試不同的突變方法"],
+        }
+        store.save_reading_assets(
+            self.video["id"], {"summary_full_original": repr(legacy)},
+            owner=API_OWNER, source_revision=store.subtitle_revision(self.video["id"], owner=API_OWNER),
+        )
+        status, payload = self.request("GET", f"/api/videos/{self.video['id']}/reading")
+        self.assertEqual(status, 200)
+        document = next(item for item in payload["documents"] if item["kind"] == "summary_full_original")
+        self.assertTrue(document["available"])
+        self.assertEqual(document["format_version"], 1)
+        self.assertIn("## Core conclusion", document["body"])
+        self.assertNotIn("core_conclusion", document["body"])
+        self.assertEqual(payload["invalid_format_kinds"], [])
+
+        summary = server._ask_summary(
+            store.get_video(self.video["id"], with_segments=True), owner=API_OWNER,
+        )
+        self.assertIn("## Core conclusion", summary["body"])
+
+    def test_unrecognized_complete_summary_is_marked_invalid(self):
+        store.save_reading_assets(
+            self.video["id"], {"summary_full_zh": "{not a summary object"},
+            owner=API_OWNER, source_revision=store.subtitle_revision(self.video["id"], owner=API_OWNER),
+        )
+        status, payload = self.request("GET", f"/api/videos/{self.video['id']}/reading")
+        self.assertEqual(status, 200)
+        document = next(item for item in payload["documents"] if item["kind"] == "summary_full_zh")
+        self.assertFalse(document["available"])
+        self.assertTrue(document["format_error"])
+        self.assertIn("summary_full_zh", payload["invalid_format_kinds"])
+
     def test_the_chinese_transcript_marks_a_cue_without_a_translation(self):
         store.replace_segments(self.video["id"], [
             {"start_ms": 0, "end_ms": 1000, "source_text": "original only", "translated_text": ""},
@@ -93,7 +130,15 @@ class BundleTests(ApiTestCase):
         self.video = store.create_video("課程影片", owner=API_OWNER)
         store.replace_segments(self.video["id"], SEGMENTS, owner=API_OWNER)
         store.save_reading_assets(
-            self.video["id"], {"intro_zh": "簡介", "summary_full_zh": "完整總結"}, owner=API_OWNER,
+            self.video["id"], {
+                "intro_zh": "簡介",
+                "summary_full_zh": (
+                    "## 核心結論\n\n完整總結\n\n"
+                    "## 章節重點\n\n- 章節\n\n"
+                    "## 關鍵引述\n\n- 引述\n\n"
+                    "## 行動項目\n\n- 行動"
+                ),
+            }, owner=API_OWNER,
         )
 
     def archive_of(self, query=""):

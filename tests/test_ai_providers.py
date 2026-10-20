@@ -105,10 +105,12 @@ class ProviderResolutionTests(unittest.TestCase):
                                   "model": "speech-model"})
 
     def test_transcription_alone_is_enough_for_speech_to_text(self):
-        with mock.patch.dict(os.environ, SPEECH_ENV, clear=True):
+        empty_chat = {"api_key": "", "base_url": ai.DEFAULT_BASE_URL, "model": ai.DEFAULT_CHAT_MODEL}
+        with mock.patch.dict(os.environ, SPEECH_ENV, clear=True), \
+             mock.patch.object(ai, "chat_provider", return_value=empty_chat):
             self.assertTrue(ai.has_transcription_key())
             self.assertFalse(ai.has_api_key(), "chat features need their own key")
-        self.assertFalse(ai.vision_available(), "no chat model can look at a frame")
+            self.assertFalse(ai.vision_available(), "no chat model can look at a frame")
 
     def test_blank_values_fall_back_to_the_defaults(self):
         with mock.patch.dict(os.environ, {
