@@ -202,6 +202,106 @@ class GeminiProviderTests(unittest.TestCase):
         self.assertEqual(ai.gemini_language_code(""), "")
 
 
+class ProtocolTests(unittest.TestCase):
+    """An explicit API format wins over whatever the host name suggests."""
+
+    def test_unknown_values_fall_back_to_auto(self):
+        self.assertEqual(ai.normalize_protocol(" Gemini "), "gemini")
+        self.assertEqual(ai.normalize_protocol("OPENAI_COMPATIBLE"), "openai_compatible")
+        for value in ("", None, "anthropic", 7):
+            self.assertEqual(ai.normalize_protocol(value), "auto")
+
+    def test_auto_follows_the_host_and_explicit_values_ignore_it(self):
+        gemini = "https://generativelanguage.googleapis.com/v1beta"
+        gateway = "https://gateway.example/v1"
+        self.assertEqual(ai.resolve_protocol(gemini), "gemini")
+        self.assertEqual(ai.resolve_protocol(gateway), "openai")
+        self.assertEqual(ai.resolve_protocol(gemini, "openai_compatible"), "openai")
+        self.assertEqual(ai.resolve_protocol(gemini, "openai"), "openai")
+        self.assertEqual(ai.resolve_protocol(gateway, "gemini"), "gemini")
+
+    def test_a_gemini_host_can_be_forced_to_stay_openai_style(self):
+        env = dict(GEMINI_ENV, VIDORA_CHAT_PROTOCOL="openai_compatible")
+        with mock.patch.dict(os.environ, env, clear=True):
+            provider = ai.chat_provider()
+        self.assertEqual(provider["base_url"], "https://generativelanguage.googleapis.com/v1beta")
+        self.assertEqual(provider["protocol"], "openai_compatible")
+        self.assertEqual(provider["model"], ai.DEFAULT_CHAT_MODEL)
+
+    def test_a_proxy_can_be_declared_gemini_without_the_google_host(self):
+        env = {
+            "VIDORA_CHAT_API_KEY": "proxy-key",
+            "VIDORA_CHAT_BASE_URL": "https://proxy.example/v1beta",
+            "VIDORA_CHAT_PROTOCOL": "gemini",
+        }
+        with mock.patch.dict(os.environ, env, clear=True):
+            chat = ai.chat_provider()
+            speech = ai.transcription_provider()
+        self.assertEqual(chat["base_url"], "https://proxy.example/v1beta/openai")
+        self.assertEqual(speech["protocol"], "gemini", "speech reuses the chat provider's format")
+        self.assertEqual(speech["model"], "gemini-3.5-transcribe")
+
+    def test_the_speech_format_is_its_own_once_it_has_its_own_address(self):
+        env = dict(
+            GEMINI_ENV,
+            VIDORA_CHAT_PROTOCOL="gemini",
+            VIDORA_TRANSCRIPTION_API_KEY="speech-key",
+            VIDORA_TRANSCRIPTION_BASE_URL="https://speech.example/v1",
+        )
+        with mock.patch.dict(os.environ, env, clear=True):
+            speech = ai.transcription_provider()
+        self.assertNotIn("protocol", speech)
+        self.assertEqual(speech["model"], ai.DEFAULT_TRANSCRIPTION_MODEL)
+
+    def test_the_speech_format_can_be_set_on_its_own(self):
+        env = dict(SPEECH_ENV, VIDORA_TRANSCRIPTION_PROTOCOL="gemini")
+        with mock.patch.dict(os.environ, env, clear=True):
+            speech = ai.transcription_provider()
+        self.assertEqual(speech["protocol"], "gemini")
+        self.assertEqual(speech["model"], "speech-model")
+
+    def test_auto_is_not_written_into_the_provider(self):
+        with mock.patch.dict(os.environ, dict(CHAT_ENV, VIDORA_CHAT_PROTOCOL="auto"), clear=True):
+            self.assertNotIn("protocol", ai.chat_provider())
+
+    def test_a_gemini_format_on_an_unknown_host_uses_the_native_upload(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        audio = Path(directory.name) / "speech.wav"
+        audio.write_bytes(b"")
+        env = {
+            "VIDORA_CHAT_API_KEY": "proxy-key",
+            "VIDORA_CHAT_BASE_URL": "https://proxy.example/v1beta",
+            "VIDORA_CHAT_PROTOCOL": "gemini",
+        }
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(ai, "_gemini_upload", return_value=dict(GEMINI_FILE)) as upload, \
+                mock.patch.object(ai, "_gemini_delete"), \
+                mock.patch.object(ai, "_gemini_request", return_value=interaction_response("hi")) as gemini, \
+                mock.patch.object(ai, "_request") as openai:
+            ai.transcribe_audio(str(audio))
+        upload.assert_called_once()
+        self.assertEqual(upload.call_args.args[0], "https://proxy.example/v1beta/openai")
+        self.assertEqual(gemini.call_args.args[0], "https://proxy.example/v1beta/interactions")
+        openai.assert_not_called()
+
+    def test_a_gemini_host_forced_to_openai_uses_the_audio_endpoint(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        audio = Path(directory.name) / "speech.wav"
+        audio.write_bytes(b"")
+        env = dict(GEMINI_ENV, VIDORA_CHAT_PROTOCOL="openai")
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(ai, "_gemini_upload") as upload, \
+                mock.patch.object(ai, "_request", return_value={"segments": []}) as openai:
+            ai.transcribe_audio(str(audio), "zh")
+        upload.assert_not_called()
+        self.assertEqual(
+            openai.call_args.args[0],
+            "https://generativelanguage.googleapis.com/v1beta/audio/transcriptions",
+        )
+
+
 class GeminiTranscriptionTests(unittest.TestCase):
     """One clip is uploaded through the Files API, then read by an interaction."""
 
@@ -593,6 +693,20 @@ class OpenRetryTests(unittest.TestCase):
         self.assertEqual(urlopen.call_count, 1)
         sleep.assert_not_called()
         self.assertTrue(str(error).startswith("AI 服務回應 503"))
+        self.assertNotIn(ai.AUTH_FAILURE_HINT, str(error))
+
+    def test_an_authentication_failure_points_at_the_api_format(self):
+        for code in (401, 403):
+            with self.subTest(code=code):
+                failure = urllib.error.HTTPError(
+                    self.URL, code, "denied", {}, io.BytesIO(b"secret-provider-body")
+                )
+                _, error, urlopen, _ = self.open_with([failure])
+                self.assertEqual(urlopen.call_count, 1)
+                message = str(error)
+                self.assertTrue(message.startswith(f"AI 服務回應 {code}"))
+                self.assertIn(ai.AUTH_FAILURE_HINT, message)
+                self.assertNotIn("secret-provider-body", message)
 
     def test_a_timeout_is_not_retried(self):
         timeout = urllib.error.URLError(TimeoutError("timed out"))
