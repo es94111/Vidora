@@ -591,7 +591,7 @@ def _render_embedded_copy(video, temp_dir, extension, subtitle_format, subtitle_
     subtitle.write_text(
         captions.export_captions(
             video["segments"], subtitle_format, subtitle_language, style=video.get("settings"),
-            layout=layout,
+            layout=layout, translation_cues=video.get("translation_cues"),
         ),
         encoding="utf-8",
     )
@@ -829,12 +829,16 @@ def _job_step_translate(context):
         offset = index * batch_size
         batch = segments[offset:offset + batch_size]
         previous = " ".join(item["source_text"] for item in segments[max(0, offset - 4):offset])
-        translated = ai.translate_batch(batch, context.glossary, previous)
+        translated = ai.translate_cue_batch(batch, context.glossary, previous)
         if len(translated) != len(batch):
             raise RuntimeError("翻譯結果不完整，已停止本階段以免寫入錯誤字幕。")
-        updates = [(item["id"], text) for item, text in zip(batch, translated)]
+        updates = [(item["id"], result["text"]) for item, result in zip(batch, translated)]
+        translation_cues = [cue for result in translated for cue in result["cues"]]
         expected_sources = {item["id"]: item["source_text"] for item in batch}
-        store.update_translations(context.video_id, updates, expected_sources=expected_sources)
+        store.update_translations(
+            context.video_id, updates, expected_sources=expected_sources,
+            translation_cues=translation_cues,
+        )
         written = store.get_video(context.video_id)
         context.save_checkpoint(
             translated_batches=index + 1,
@@ -914,7 +918,7 @@ def _job_step_render(context):
         subtitle.write_text(
             captions.export_captions(
                 video["segments"], subtitle_format, language, style=video.get("settings"),
-                layout=layout,
+                layout=layout, translation_cues=video.get("translation_cues"),
             ),
             encoding="utf-8",
         )
@@ -1429,12 +1433,16 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
             else:
                 language = "bilingual"
             if fmt == "json":
-                body = json.dumps(video["segments"], ensure_ascii=False, indent=2).encode("utf-8")
+                body = json.dumps({
+                    "schema_version": 2,
+                    "segments": video["segments"],
+                    "translation_cues": video.get("translation_cues", []),
+                }, ensure_ascii=False, indent=2).encode("utf-8")
                 mime = "application/json; charset=utf-8"
             else:
                 body = captions.export_captions(
                     video["segments"], fmt, language, style=video.get("settings"),
-                    layout=layout,
+                    layout=layout, translation_cues=video.get("translation_cues"),
                 ).encode("utf-8")
                 mime = {
                     "vtt": "text/vtt; charset=utf-8",
@@ -1559,22 +1567,65 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
             match = re.fullmatch(r"/api/videos/([^/]+)/embed-captions", path)
             if match:
                 return self._embed_captions(match.group(1), query)
+            match = re.fullmatch(r"/api/videos/([^/]+)/translation-cues/merge", path)
+            if match:
+                video_id = match.group(1)
+                if not self._video(video_id):
+                    return self._error(404, "找不到這部影片。")
+                body = self._body()
+                saved = store.merge_translation_cues(
+                    video_id, body.get("cue_ids", []), owner=self._owner(),
+                )
+                if not saved:
+                    return self._error(404, "找不到譯文片段。")
+                return self._json(200, {
+                    "translation_cue": saved,
+                    "translation_cues": store.list_translation_cues(video_id, owner=self._owner()),
+                    "revision": store.subtitle_revision(video_id, owner=self._owner()),
+                })
+            match = re.fullmatch(r"/api/videos/([^/]+)/translation-cues/([0-9]+)/split", path)
+            if match:
+                video_id, cue_id = match.groups()
+                if not self._video(video_id):
+                    return self._error(404, "找不到這部影片。")
+                saved = store.split_translation_cue(
+                    video_id, int(cue_id), self._body(), owner=self._owner(),
+                )
+                if saved is None:
+                    return self._error(404, "找不到譯文片段。")
+                return self._json(200, {
+                    "translation_cues": store.list_translation_cues(video_id, owner=self._owner()),
+                    "revision": store.subtitle_revision(video_id, owner=self._owner()),
+                })
             match = re.fullmatch(r"/api/videos/([^/]+)/transcript", path)
             if match:
                 video = self._video(match.group(1))
                 if not video:
                     return self._error(404, "找不到這部影片。")
                 body = self._body()
+                translation_cues = body.get("translation_cues")
                 if "segments" in body:
                     segments = body["segments"]
                 else:
+                    transcript_text = body.get("text", "")
                     segments = captions.parse_transcript(
-                        body.get("text", ""), body.get("format", ""), video["duration_ms"]
+                        transcript_text, body.get("format", ""), video["duration_ms"]
                     )
-                saved = store.replace_segments(video["id"], segments, owner=self._owner())
+                    try:
+                        imported = json.loads(str(transcript_text).lstrip("\ufeff \t\r\n"))
+                    except (TypeError, json.JSONDecodeError):
+                        imported = None
+                    if translation_cues is None and isinstance(imported, dict):
+                        translation_cues = imported.get("translation_cues")
+                saved = store.replace_segments(
+                    video["id"], segments, owner=self._owner(), translation_cues=translation_cues,
+                )
                 if saved is None:
                     return self._error(404, "找不到這部影片。")
-                return self._json(200, {"segments": saved, "count": len(saved)})
+                return self._json(200, {
+                    "segments": saved, "translation_cues": store.list_translation_cues(video["id"], owner=self._owner()),
+                    "count": len(saved),
+                })
             match = re.fullmatch(r"/api/videos/([^/]+)/transcribe", path)
             if match:
                 return self._transcribe(match.group(1), query)
@@ -1668,6 +1719,22 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
             if not video:
                 return self._error(404, "找不到這部影片。")
             return self._json(200, {"video": video})
+        match = re.fullmatch(r"/api/videos/([^/]+)/translation-cues/([0-9]+)", path)
+        if match:
+            video_id, cue_id = match.groups()
+            if not self._video(video_id):
+                return self._error(404, "找不到這部影片。")
+            try:
+                cue = store.update_translation_cue(
+                    video_id, int(cue_id), self._body(), owner=self._owner(),
+                )
+                return self._json(200, {
+                    "translation_cue": cue,
+                    "translation_cues": store.list_translation_cues(video_id, owner=self._owner()),
+                    "revision": store.subtitle_revision(video_id, owner=self._owner()),
+                }) if cue else self._error(404, "找不到譯文片段。")
+            except (ValueError, TypeError, json.JSONDecodeError) as error:
+                return self._error(400, error)
         match = re.fullmatch(r"/api/videos/([^/]+)/transcript/([0-9]+)", path)
         if match:
             video_id, segment_id = match.groups()
@@ -1681,6 +1748,7 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
                 # A cue edit is a revision too, so the client keeps an accurate base_revision.
                 return self._json(200, {
                     "segment": segment,
+                    "translation_cues": store.list_translation_cues(video_id, owner=owner),
                     "revision": store.subtitle_revision(video_id, owner=owner),
                 })
             except (ValueError, TypeError, json.JSONDecodeError) as error:
@@ -2046,12 +2114,14 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
                 "applied": False, "revision": result["revision"],
                 "summary": "沒有需要變更的內容。",
                 "segments": store.list_segments(video_id, owner=self._owner()),
+                "translation_cues": store.list_translation_cues(video_id, owner=self._owner()),
             })
         return self._json(200, {
             "applied": True, "revision": result["revision"],
             "previous_revision": result["previous_revision"], "summary": result["summary"],
             "changes": result["changes"],
             "segments": store.list_segments(video_id, owner=self._owner()),
+            "translation_cues": store.list_translation_cues(video_id, owner=self._owner()),
         })
 
     def _library_videos(self, query):
@@ -2358,24 +2428,28 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
                         f"captions/transcript-{name}.vtt",
                         captions.export_captions(
                             video["segments"], "vtt", language, style=video.get("settings"),
-                            layout=bundle_layout(language),
+                            layout=bundle_layout(language), translation_cues=video.get("translation_cues"),
                         ),
                     )
                 archive.writestr(
                     "captions/transcript.srt",
                     captions.export_captions(
                         video["segments"], "srt", "bilingual", style=video.get("settings"),
-                        layout=bundle_layout("bilingual"),
+                        layout=bundle_layout("bilingual"), translation_cues=video.get("translation_cues"),
                     ),
                 )
                 archive.writestr(
                     "captions/transcript.ass",
                     captions.export_captions(
                         video["segments"], "ass", "bilingual", style=video.get("settings"),
-                        layout=bundle_layout("bilingual"),
+                        layout=bundle_layout("bilingual"), translation_cues=video.get("translation_cues"),
                     ),
                 )
-                archive.writestr("captions/transcript.json", json.dumps(video["segments"], ensure_ascii=False, indent=2))
+                archive.writestr("captions/transcript.json", json.dumps({
+                    "schema_version": 2,
+                    "segments": video["segments"],
+                    "translation_cues": video.get("translation_cues", []),
+                }, ensure_ascii=False, indent=2))
             if kind in {"all", "text"}:
                 status = store.reading_status(video["id"]) or {}
                 archive.writestr(
@@ -2645,6 +2719,7 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
             return self._error(409, "影片正在背景處理，請稍後再翻譯。")
         try:
             updates = []
+            translation_cues = []
             segments = video["segments"]
             glossary = store.effective_glossary(
                 self._owner(), video["settings"].get("glossary", []),
@@ -2652,15 +2727,22 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
             for offset in range(0, len(segments), 20):
                 batch = segments[offset:offset + 20]
                 context = " ".join(item["source_text"] for item in segments[max(0, offset - 4):offset])
-                translated = ai.translate_batch(batch, glossary, context)
-                updates.extend((item["id"], text) for item, text in zip(batch, translated))
+                translated = ai.translate_cue_batch(batch, glossary, context)
+                updates.extend((result["id"], result["text"]) for result in translated)
+                translation_cues.extend(cue for result in translated for cue in result["cues"])
             expected_sources = {item["id"]: item["source_text"] for item in segments}
             saved = store.update_translations(
                 video_id, updates, owner=self._owner(), expected_sources=expected_sources,
+                translation_cues=translation_cues,
             )
             if saved is None:
                 return self._error(404, "找不到這部影片。")
-            return self._json(200, {"segments": saved, "count": len(saved)})
+            return self._json(200, {
+                "segments": saved,
+                "translation_cues": store.list_translation_cues(video_id, owner=self._owner()),
+                "revision": store.subtitle_revision(video_id, owner=self._owner()),
+                "count": len(saved),
+            })
         except Exception as error:
             return self._error(502, error)
 

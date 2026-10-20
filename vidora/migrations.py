@@ -608,6 +608,42 @@ def _ai_service_protocol(db, owner):
     })
 
 
+def _independent_translation_cues(db, owner):
+    _add_columns(db, "transcript_segments", {
+        "word_timings_json": "TEXT NOT NULL DEFAULT '[]'",
+    })
+    _add_columns(db, "transcript_version_segments", {
+        "word_timings_json": "TEXT NOT NULL DEFAULT '[]'",
+    })
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS translation_cues ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE, "
+        "ordinal INTEGER NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, "
+        "text TEXT NOT NULL, source_segment_ids_json TEXT NOT NULL DEFAULT '[]', "
+        "source_word_ranges_json TEXT NOT NULL DEFAULT '[]')"
+    )
+    db.execute("CREATE INDEX IF NOT EXISTS idx_translation_cues_video_time ON translation_cues(video_id, start_ms)")
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS transcript_version_translation_cues ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "version_id TEXT NOT NULL REFERENCES transcript_versions(id) ON DELETE CASCADE, "
+        "ordinal INTEGER NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, "
+        "text TEXT NOT NULL, source_segment_ids_json TEXT NOT NULL DEFAULT '[]', "
+        "source_word_ranges_json TEXT NOT NULL DEFAULT '[]')"
+    )
+    rows = db.execute(
+        "SELECT id, video_id, ordinal, start_ms, end_ms, translated_text "
+        "FROM transcript_segments WHERE translated_text != '' ORDER BY video_id, ordinal"
+    ).fetchall()
+    for segment_id, video_id, ordinal, start_ms, end_ms, translated_text in rows:
+        db.execute(
+            "INSERT INTO translation_cues(video_id, ordinal, start_ms, end_ms, text, source_segment_ids_json) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (video_id, ordinal, start_ms, end_ms, translated_text, json.dumps([segment_id])),
+        )
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -624,6 +660,7 @@ MIGRATIONS = (
     (13, "administration", _administration),
     (14, "operations", _operations),
     (15, "ai_service_protocol", _ai_service_protocol),
+    (16, "independent_translation_cues", _independent_translation_cues),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

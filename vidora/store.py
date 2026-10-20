@@ -113,6 +113,7 @@ def _decode_video(row, with_segments=False):
     video["folder_archived"] = bool(video.get("folder_archived", 0))
     if with_segments:
         video["segments"] = list_segments(video["id"])
+        video["translation_cues"] = list_translation_cues(video["id"])
     return video
 
 
@@ -502,9 +503,17 @@ def _archive_subtitles(db, video_id, reason, coalesce_seconds=0):
         ),
     )
     db.execute(
-        "INSERT INTO transcript_version_segments(version_id, ordinal, start_ms, end_ms, source_text, translated_text) "
-        "SELECT ?, ordinal, start_ms, end_ms, source_text, translated_text "
+        "INSERT INTO transcript_version_segments(version_id, ordinal, start_ms, end_ms, source_text, "
+        "translated_text, word_timings_json) "
+        "SELECT ?, ordinal, start_ms, end_ms, source_text, translated_text, word_timings_json "
         "FROM transcript_segments WHERE video_id = ? ORDER BY ordinal",
+        (version_id, video_id),
+    )
+    db.execute(
+        "INSERT INTO transcript_version_translation_cues(version_id, ordinal, start_ms, end_ms, text, "
+        "source_segment_ids_json, source_word_ranges_json) "
+        "SELECT ?, ordinal, start_ms, end_ms, text, source_segment_ids_json, source_word_ranges_json "
+        "FROM translation_cues WHERE video_id = ? ORDER BY ordinal",
         (version_id, video_id),
     )
     return version_id
@@ -631,38 +640,182 @@ def update_settings(video_id, settings, owner=None):
     return get_video(video_id)
 
 
+def _normalized_word_timings(value, start_ms, end_ms):
+    if not isinstance(value, list):
+        return []
+    words = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text") or "").strip()
+        try:
+            start = int(item.get("start_ms", item.get("start", 0)))
+            end = int(item.get("end_ms", item.get("end", 0)))
+        except (TypeError, ValueError):
+            continue
+        if "start_ms" not in item:
+            start = int(start * 1000)
+        if "end_ms" not in item:
+            end = int(end * 1000)
+        start = max(start_ms, start)
+        end = min(end_ms, end)
+        if text and end > start:
+            words.append({"text": text[:500], "start_ms": start, "end_ms": end})
+    words.sort(key=lambda word: (word["start_ms"], word["end_ms"]))
+    return words
+
+
 def list_segments(video_id, owner=None):
     with connect() as db:
         if not _owns(db, video_id, owner):
             return []
         rows = db.execute(
-            "SELECT id, ordinal, start_ms, end_ms, source_text, translated_text "
+            "SELECT id, ordinal, start_ms, end_ms, source_text, translated_text, word_timings_json "
             "FROM transcript_segments WHERE video_id = ? ORDER BY ordinal",
             (video_id,),
         ).fetchall()
-    return [dict(row) for row in rows]
+    segments = []
+    for row in rows:
+        segment = dict(row)
+        segment["word_timings"] = _loads(segment.pop("word_timings_json", "[]"), [])
+        segments.append(segment)
+    return segments
 
 
-def replace_segments(video_id, segments, owner=None):
+def list_translation_cues(video_id, owner=None):
+    with connect() as db:
+        if not _owns(db, video_id, owner):
+            return []
+        rows = db.execute(
+            "SELECT id, ordinal, start_ms, end_ms, text, source_segment_ids_json, source_word_ranges_json "
+            "FROM translation_cues WHERE video_id = ? ORDER BY ordinal, id",
+            (video_id,),
+        ).fetchall()
+    cues = []
+    for row in rows:
+        cue = dict(row)
+        cue["source_segment_ids"] = _loads(cue.pop("source_segment_ids_json", "[]"), [])
+        cue["source_word_ranges"] = _loads(cue.pop("source_word_ranges_json", "[]"), [])
+        cues.append(cue)
+    return cues
+
+
+def _insert_translation_cue(db, video_id, ordinal, cue):
+    db.execute(
+        "INSERT INTO translation_cues(video_id, ordinal, start_ms, end_ms, text, "
+        "source_segment_ids_json, source_word_ranges_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (video_id, ordinal, cue["start_ms"], cue["end_ms"], cue["text"],
+         json.dumps(cue.get("source_segment_ids", [])),
+         json.dumps(cue.get("source_word_ranges", []))),
+    )
+
+
+def _normalize_translation_cue_ordinals(db, video_id):
+    rows = db.execute(
+        "SELECT id FROM translation_cues WHERE video_id = ? ORDER BY start_ms, end_ms, id",
+        (video_id,),
+    ).fetchall()
+    db.executemany(
+        "UPDATE translation_cues SET ordinal = ? WHERE id = ?",
+        [(ordinal, row["id"]) for ordinal, row in enumerate(rows)],
+    )
+
+
+def replace_segments(video_id, segments, owner=None, translation_cues=None):
     normalized = []
     for index, item in enumerate(segments):
         start = max(0, int(item.get("start_ms", 0)))
         end = max(start + 1, int(item.get("end_ms", start + 1)))
         source = str(item.get("source_text", item.get("original_text", item.get("text", "")))).strip()
         translated = str(item.get("translated_text", item.get("translation", ""))).strip()
+        words = _normalized_word_timings(item.get("word_timings", item.get("words")), start, end)
         if source or translated:
-            normalized.append((video_id, index, start, end, source[:10000], translated[:10000]))
+            normalized.append({
+                "ordinal": index, "start_ms": start, "end_ms": end,
+                "source_text": source[:10000], "translated_text": translated[:10000],
+                "word_timings": json.dumps(words, ensure_ascii=False),
+                "external_id": str(item["id"]) if item.get("id") is not None else None,
+            })
     with connect() as db:
         if _owned_context(db, video_id, owner) is None:
             return None
         _archive_subtitles(db, video_id, "replace")
         _archive_reading_assets(db, video_id)
+        db.execute("DELETE FROM translation_cues WHERE video_id = ?", (video_id,))
         db.execute("DELETE FROM transcript_segments WHERE video_id = ?", (video_id,))
-        db.executemany(
-            "INSERT INTO transcript_segments(video_id, ordinal, start_ms, end_ms, source_text, translated_text) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            normalized,
-        )
+        source_id_map = {}
+        source_info = {}
+        source_id_by_ordinal = {}
+        for segment in normalized:
+            cursor = db.execute(
+                "INSERT INTO transcript_segments(video_id, ordinal, start_ms, end_ms, source_text, "
+                "translated_text, word_timings_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (video_id, segment["ordinal"], segment["start_ms"], segment["end_ms"],
+                 segment["source_text"], segment["translated_text"], segment["word_timings"]),
+            )
+            segment_id = int(cursor.lastrowid)
+            if segment["external_id"] is not None:
+                source_id_map[segment["external_id"]] = segment_id
+            source_id_by_ordinal[segment["ordinal"]] = segment_id
+            source_info[segment_id] = segment
+        cue_ordinal = 0
+        if translation_cues is None:
+            cue_records = []
+            for item in normalized:
+                if not item["translated_text"]:
+                    continue
+                source_id = source_id_map.get(item["external_id"])
+                if source_id is None:
+                    source_id = source_id_by_ordinal[item["ordinal"]]
+                internal_source_ids = True
+                cue_records.append({
+                    "start_ms": item["start_ms"], "end_ms": item["end_ms"],
+                    "text": item["translated_text"], "source_segment_ids": [source_id],
+                    "_internal_source_ids": internal_source_ids,
+                })
+        else:
+            cue_records = translation_cues
+            if not isinstance(cue_records, list):
+                raise ValueError("譯文片段必須是清單。")
+        for cue in cue_records:
+            if not isinstance(cue, dict):
+                raise ValueError("譯文片段格式無效。")
+            original_ids = cue.get("source_segment_ids", [])
+            if not isinstance(original_ids, list) or not original_ids:
+                raise ValueError("譯文片段必須保留至少一個原文來源。")
+            if cue.get("_internal_source_ids"):
+                source_ids = list(dict.fromkeys(int(value) for value in original_ids))
+            else:
+                source_ids = list(dict.fromkeys(source_id_map.get(str(value)) for value in original_ids))
+            if any(value is None for value in source_ids):
+                raise ValueError("譯文片段的原文來源無法對應匯入的字幕。")
+            source_rows = [source_info[value] for value in source_ids]
+            start = max(0, int(cue.get("start_ms", min(row["start_ms"] for row in source_rows))))
+            end = max(start + 1, int(cue.get("end_ms", max(row["end_ms"] for row in source_rows))))
+            if start < min(row["start_ms"] for row in source_rows) \
+                    or end > max(row["end_ms"] for row in source_rows):
+                raise ValueError("譯文片段時間必須位於來源字幕範圍內。")
+            text = str(cue.get("text") or "").strip()[:10000]
+            if not text:
+                continue
+            ranges = []
+            for item in cue.get("source_word_ranges", []):
+                if not isinstance(item, dict):
+                    continue
+                mapped_id = source_id_map.get(str(item.get("segment_id")))
+                if mapped_id is None or mapped_id not in source_ids:
+                    raise ValueError("譯文詞序映射的原文來源無效。")
+                ranges.append({
+                    "segment_id": mapped_id,
+                    "word_start": int(item.get("word_start", 0)),
+                    "word_end": int(item.get("word_end", -1)),
+                })
+            _insert_translation_cue(db, video_id, cue_ordinal, {
+                "start_ms": start, "end_ms": end, "text": text,
+                "source_segment_ids": source_ids, "source_word_ranges": ranges,
+            })
+            cue_ordinal += 1
+        _normalize_translation_cue_ordinals(db, video_id)
         _bump_subtitle_revision(db, video_id)
     return list_segments(video_id)
 
@@ -707,17 +860,21 @@ def update_subtitles(video_id, operations, base_revision=None, owner=None, previ
         # Reading products are snapshotted and then flagged as stale by the
         # revision bump, so the viewer keeps them until they ask for a refresh.
         _archive_reading_assets(db, video_id)
+        db.execute("DELETE FROM translation_cues WHERE video_id = ?", (video_id,))
         db.execute("DELETE FROM transcript_segments WHERE video_id = ?", (video_id,))
         # Cue ids are kept so a client (or another tab) can still address them.
-        db.executemany(
-            "INSERT INTO transcript_segments(id, video_id, ordinal, start_ms, end_ms, source_text, translated_text) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            [
+        for index, cue in enumerate(cues):
+            db.execute(
+                "INSERT INTO transcript_segments(id, video_id, ordinal, start_ms, end_ms, source_text, "
+                "translated_text, word_timings_json) VALUES (?, ?, ?, ?, ?, ?, ?, '[]')",
                 (cue.get("id"), video_id, index, cue["start_ms"], cue["end_ms"],
-                 cue["source_text"], cue["translated_text"])
-                for index, cue in enumerate(cues)
-            ],
-        )
+                 cue["source_text"], cue["translated_text"]),
+            )
+            if cue["translated_text"]:
+                _insert_translation_cue(db, video_id, index, {
+                    "start_ms": cue["start_ms"], "end_ms": cue["end_ms"],
+                    "text": cue["translated_text"], "source_segment_ids": [cue.get("id")],
+                })
         _bump_subtitle_revision(db, video_id)
         result["revision"] = current + 1
         return result
@@ -1011,22 +1168,35 @@ def subtitle_revision(video_id, owner=None):
     return int(context["current_subtitle_revision"] or 0)
 
 
-def update_translations(video_id, translations, owner=None, expected_sources=None):
+def update_translations(video_id, translations, owner=None, expected_sources=None, translation_cues=None):
+    cue_rows = list(translation_cues or [])
     with connect() as db:
         if _owned_context(db, video_id, owner) is None:
             return None
+        translations = [(int(segment_id), str(text).strip()[:10000]) for segment_id, text in translations]
+        translation_ids = {segment_id for segment_id, _ in translations}
+        rows = db.execute(
+            "SELECT id, start_ms, end_ms, source_text, word_timings_json FROM transcript_segments "
+            "WHERE video_id = ?",
+            (video_id,),
+        ).fetchall()
+        actual = {int(row["id"]): row for row in rows}
         if expected_sources:
-            rows = db.execute(
-                "SELECT id, source_text FROM transcript_segments WHERE video_id = ?",
-                (video_id,),
-            ).fetchall()
-            actual = {row["id"]: row["source_text"] for row in rows}
             stale = [
-                segment_id for segment_id, source in expected_sources.items()
-                if actual.get(segment_id) != source
+                int(segment_id) for segment_id, source in expected_sources.items()
+                if int(segment_id) not in actual or actual[int(segment_id)]["source_text"] != source
             ]
             if stale:
                 raise ValueError("字幕原文已在翻譯期間變更，請重新翻譯。")
+        if any(segment_id not in actual for segment_id in translation_ids):
+            raise ValueError("字幕片段已變更，請重新翻譯。")
+        old_cues = db.execute(
+            "SELECT id, source_segment_ids_json FROM translation_cues WHERE video_id = ?", (video_id,)
+        ).fetchall()
+        for cue in old_cues:
+            sources = set(_loads(cue["source_segment_ids_json"], []))
+            if sources & translation_ids and not sources.issubset(translation_ids):
+                raise ValueError("重新翻譯前，請先選取這段譯文對應的所有原文字幕。")
         translated = db.execute(
             "SELECT 1 FROM transcript_segments WHERE video_id = ? AND translated_text != '' LIMIT 1",
             (video_id,),
@@ -1036,8 +1206,43 @@ def update_translations(video_id, translations, owner=None, expected_sources=Non
         _archive_reading_assets(db, video_id)
         db.executemany(
             "UPDATE transcript_segments SET translated_text = ? WHERE id = ? AND video_id = ?",
-            [(str(text)[:10000], segment_id, video_id) for segment_id, text in translations],
+            [(text, segment_id, video_id) for segment_id, text in translations],
         )
+        for cue in old_cues:
+            sources = set(_loads(cue["source_segment_ids_json"], []))
+            if sources & translation_ids:
+                db.execute("DELETE FROM translation_cues WHERE id = ?", (cue["id"],))
+        if translation_cues is None:
+            cue_rows = [
+                {"text": text, "start_ms": actual[segment_id]["start_ms"],
+                 "end_ms": actual[segment_id]["end_ms"], "source_segment_ids": [segment_id]}
+                for segment_id, text in translations if text
+            ]
+        for cue in cue_rows:
+            if not isinstance(cue, dict):
+                continue
+            source_ids = [int(value) for value in cue.get("source_segment_ids", [])]
+            if not source_ids or not set(source_ids).issubset(translation_ids):
+                raise ValueError("譯文片段的原文來源無效。")
+            source_rows = [actual[value] for value in source_ids]
+            start = max(0, int(cue.get("start_ms", min(row["start_ms"] for row in source_rows))))
+            end = max(start + 1, int(cue.get("end_ms", max(row["end_ms"] for row in source_rows))))
+            lower = min(int(row["start_ms"]) for row in source_rows)
+            upper = max(int(row["end_ms"]) for row in source_rows)
+            if start < lower or end > upper:
+                raise ValueError("譯文片段時間必須位於來源字幕範圍內。")
+            text = str(cue.get("text") or "").strip()[:10000]
+            if not text:
+                continue
+            ranges = cue.get("source_word_ranges", [])
+            if not isinstance(ranges, list):
+                ranges = []
+            db.execute(
+                "INSERT INTO translation_cues(video_id, ordinal, start_ms, end_ms, text, "
+                "source_segment_ids_json, source_word_ranges_json) VALUES (?, 0, ?, ?, ?, ?, ?)",
+                (video_id, start, end, text, json.dumps(source_ids), json.dumps(ranges)),
+            )
+        _normalize_translation_cue_ordinals(db, video_id)
         _bump_subtitle_revision(db, video_id)
     return list_segments(video_id)
 
@@ -1063,7 +1268,10 @@ def update_segment(video_id, segment_id, values, owner=None):
             raise ValueError("字幕片段不可超過一小時。")
         source = str(updates.get("source_text", ""))[:10000] if "source_text" in updates else None
         translated = str(updates.get("translated_text", ""))[:10000] if "translated_text" in updates else None
-        if source is not None and source != (current["source_text"] or ""):
+        source_changed = source is not None and source != (current["source_text"] or "")
+        time_changed = start != current["start_ms"] or end != current["end_ms"]
+        translation_changed = translated is not None and translated != (current["translated_text"] or "")
+        if source_changed:
             # The client echoes the unchanged translation alongside the new
             # source. Only an explicitly different translation is kept.
             if "translated_text" not in updates or translated == (current["translated_text"] or ""):
@@ -1073,16 +1281,215 @@ def update_segment(video_id, segment_id, values, owner=None):
         _bump_subtitle_revision(db, video_id)
         db.execute(
             "UPDATE transcript_segments SET start_ms = ?, end_ms = ?, "
-            "source_text = COALESCE(?, source_text), translated_text = COALESCE(?, translated_text) "
+            "source_text = COALESCE(?, source_text), translated_text = COALESCE(?, translated_text), "
+            "word_timings_json = CASE WHEN ? OR ? THEN '[]' ELSE word_timings_json END "
             "WHERE id = ? AND video_id = ?",
-            (start, end, source, translated, segment_id, video_id),
+            (start, end, source, translated, int(source_changed), int(time_changed), segment_id, video_id),
         )
+        if source_changed or time_changed or translation_changed:
+            for cue in db.execute(
+                "SELECT id, source_segment_ids_json FROM translation_cues WHERE video_id = ?", (video_id,)
+            ).fetchall():
+                if segment_id in _loads(cue["source_segment_ids_json"], []):
+                    db.execute("DELETE FROM translation_cues WHERE id = ?", (cue["id"],))
+            new_text = translated if translated is not None else current["translated_text"]
+            if new_text:
+                _insert_translation_cue(db, video_id, 0, {
+                    "start_ms": start, "end_ms": end, "text": new_text,
+                    "source_segment_ids": [segment_id],
+                })
+                _normalize_translation_cue_ordinals(db, video_id)
         row = db.execute(
-            "SELECT id, ordinal, start_ms, end_ms, source_text, translated_text "
+            "SELECT id, ordinal, start_ms, end_ms, source_text, translated_text, word_timings_json "
             "FROM transcript_segments WHERE id = ? AND video_id = ?",
             (segment_id, video_id),
         ).fetchone()
-    return dict(row)
+    result = dict(row)
+    result["word_timings"] = _loads(result.pop("word_timings_json", "[]"), [])
+    return result
+
+
+def _decode_translation_cue(row):
+    if row is None:
+        return None
+    cue = dict(row)
+    cue["source_segment_ids"] = _loads(cue.pop("source_segment_ids_json", "[]"), [])
+    cue["source_word_ranges"] = _loads(cue.pop("source_word_ranges_json", "[]"), [])
+    return cue
+
+
+def _refresh_segment_translation_text(db, video_id, source_ids):
+    rows = db.execute(
+        "SELECT id FROM transcript_segments WHERE video_id = ?", (video_id,)
+    ).fetchall()
+    cues = db.execute(
+        "SELECT text, source_segment_ids_json FROM translation_cues WHERE video_id = ? ORDER BY ordinal, id",
+        (video_id,),
+    ).fetchall()
+    for segment_id in source_ids:
+        texts = [
+            cue["text"] for cue in cues
+            if segment_id in _loads(cue["source_segment_ids_json"], [])
+        ]
+        db.execute(
+            "UPDATE transcript_segments SET translated_text = ? WHERE video_id = ? AND id = ?",
+            ("".join(texts)[:10000], video_id, segment_id),
+        )
+
+
+def update_translation_cue(video_id, cue_id, values, owner=None):
+    allowed = {"start_ms", "end_ms", "text"}
+    updates = {key: values[key] for key in allowed if key in values}
+    if not updates:
+        return None
+    with connect() as db:
+        context = _owned_context(db, video_id, owner)
+        if context is None:
+            return None
+        row = db.execute(
+            "SELECT * FROM translation_cues WHERE id = ? AND video_id = ?", (cue_id, video_id)
+        ).fetchone()
+        if row is None:
+            return None
+        source_ids = _loads(row["source_segment_ids_json"], [])
+        source_rows = [
+            db.execute("SELECT start_ms, end_ms FROM transcript_segments WHERE id = ? AND video_id = ?",
+                       (source_id, video_id)).fetchone()
+            for source_id in source_ids
+        ]
+        if not source_rows or any(source is None for source in source_rows):
+            raise ValueError("譯文片段的原文來源已不存在，請重新翻譯。")
+        start = max(0, int(updates.get("start_ms", row["start_ms"])))
+        end = max(start + 1, int(updates.get("end_ms", row["end_ms"])))
+        if end - start > 3_600_000:
+            raise ValueError("譯文片段不可超過一小時。")
+        if start < min(source["start_ms"] for source in source_rows) \
+                or end > max(source["end_ms"] for source in source_rows):
+            raise ValueError("譯文片段時間必須位於來源字幕範圍內。")
+        text = str(updates.get("text", row["text"])).strip()[:10000]
+        if not text:
+            raise ValueError("譯文片段不可空白。")
+        _archive_subtitles(db, video_id, "translation_edit", coalesce_seconds=SEGMENT_EDIT_COALESCE_SECONDS)
+        _archive_reading_assets(db, video_id)
+        db.execute(
+            "UPDATE translation_cues SET start_ms = ?, end_ms = ?, text = ? WHERE id = ?",
+            (start, end, text, cue_id),
+        )
+        _normalize_translation_cue_ordinals(db, video_id)
+        _refresh_segment_translation_text(db, video_id, source_ids)
+        _bump_subtitle_revision(db, video_id)
+        saved = db.execute("SELECT * FROM translation_cues WHERE id = ?", (cue_id,)).fetchone()
+    return _decode_translation_cue(saved)
+
+
+def merge_translation_cues(video_id, cue_ids, owner=None):
+    ids = [int(value) for value in cue_ids]
+    if len(ids) < 2 or len(set(ids)) != len(ids):
+        raise ValueError("請選取至少兩個不同的譯文片段。")
+    with connect() as db:
+        if _owned_context(db, video_id, owner) is None:
+            return None
+        placeholders = ",".join("?" for _ in ids)
+        rows = db.execute(
+            f"SELECT * FROM translation_cues WHERE video_id = ? AND id IN ({placeholders}) ORDER BY ordinal, id",
+            (video_id, *ids),
+        ).fetchall()
+        if len(rows) != len(ids):
+            return None
+        ordinals = [int(row["ordinal"]) for row in rows]
+        if ordinals != list(range(ordinals[0], ordinals[0] + len(ordinals))):
+            raise ValueError("只能合併相鄰的譯文片段。")
+        source_ids = list(dict.fromkeys(
+            source_id for row in rows for source_id in _loads(row["source_segment_ids_json"], [])
+        ))
+        ranges = [
+            word_range for row in rows for word_range in _loads(row["source_word_ranges_json"], [])
+        ]
+        text = "".join(str(row["text"]) for row in rows)[:10000]
+        start, end = min(row["start_ms"] for row in rows), max(row["end_ms"] for row in rows)
+        _archive_subtitles(db, video_id, "translation_merge")
+        _archive_reading_assets(db, video_id)
+        db.execute(f"DELETE FROM translation_cues WHERE id IN ({placeholders})", ids)
+        _insert_translation_cue(db, video_id, ordinals[0], {
+            "start_ms": start, "end_ms": end, "text": text,
+            "source_segment_ids": source_ids, "source_word_ranges": ranges,
+        })
+        _normalize_translation_cue_ordinals(db, video_id)
+        _refresh_segment_translation_text(db, video_id, source_ids)
+        _bump_subtitle_revision(db, video_id)
+        saved = db.execute(
+            "SELECT * FROM translation_cues WHERE video_id = ? ORDER BY id DESC LIMIT 1", (video_id,)
+        ).fetchone()
+    return _decode_translation_cue(saved)
+
+
+def split_translation_cue(video_id, cue_id, values, owner=None):
+    first_text = str(values.get("first_text") or "").strip()[:10000]
+    second_text = str(values.get("second_text") or "").strip()[:10000]
+    if not first_text or not second_text:
+        raise ValueError("拆分後的兩段譯文都必須有文字。")
+    with connect() as db:
+        if _owned_context(db, video_id, owner) is None:
+            return None
+        row = db.execute(
+            "SELECT * FROM translation_cues WHERE id = ? AND video_id = ?", (cue_id, video_id)
+        ).fetchone()
+        if row is None:
+            return None
+        source_ids = _loads(row["source_segment_ids_json"], [])
+        if len(source_ids) != 1:
+            raise ValueError("目前只能拆分映射到單一原文字幕的譯文片段。")
+        segment = db.execute(
+            "SELECT start_ms, end_ms, word_timings_json FROM transcript_segments "
+            "WHERE id = ? AND video_id = ?", (source_ids[0], video_id),
+        ).fetchone()
+        if segment is None:
+            raise ValueError("譯文片段的原文來源已不存在。")
+        source_ranges = _loads(row["source_word_ranges_json"], [])
+        range_for_segment = next((item for item in source_ranges
+                                  if int(item.get("segment_id", -1)) == int(source_ids[0])), None)
+        word_timings = _loads(segment["word_timings_json"], [])
+        boundary = values.get("word_boundary")
+        if range_for_segment and word_timings and boundary is not None:
+            boundary = int(boundary)
+            word_start = int(range_for_segment["word_start"])
+            word_end = int(range_for_segment["word_end"])
+            if not word_start < boundary <= word_end:
+                raise ValueError(f"分割詞序必須介於 {word_start + 1} 到 {word_end}。")
+            first_end = int(word_timings[boundary - 1]["end_ms"])
+            second_start = int(word_timings[boundary]["start_ms"])
+            first_start = int(word_timings[word_start]["start_ms"])
+            second_end = int(word_timings[word_end]["end_ms"])
+            first_range = {"segment_id": source_ids[0], "word_start": word_start, "word_end": boundary - 1}
+            second_range = {"segment_id": source_ids[0], "word_start": boundary, "word_end": word_end}
+        else:
+            split_at = int(values.get("split_at_ms", 0))
+            if not int(row["start_ms"]) < split_at < int(row["end_ms"]):
+                raise ValueError("分割時間必須在譯文片段的起訖時間之間。")
+            first_start, first_end = int(row["start_ms"]), split_at
+            second_start, second_end = split_at + 1, int(row["end_ms"])
+            first_range = second_range = None
+        _archive_subtitles(db, video_id, "translation_split")
+        _archive_reading_assets(db, video_id)
+        db.execute("DELETE FROM translation_cues WHERE id = ?", (cue_id,))
+        cue_range_first = [first_range] if first_range else []
+        cue_range_second = [second_range] if second_range else []
+        _insert_translation_cue(db, video_id, row["ordinal"], {
+            "start_ms": first_start, "end_ms": first_end, "text": first_text,
+            "source_segment_ids": source_ids, "source_word_ranges": cue_range_first,
+        })
+        _insert_translation_cue(db, video_id, int(row["ordinal"]) + 1, {
+            "start_ms": second_start, "end_ms": second_end, "text": second_text,
+            "source_segment_ids": source_ids, "source_word_ranges": cue_range_second,
+        })
+        _normalize_translation_cue_ordinals(db, video_id)
+        _refresh_segment_translation_text(db, video_id, source_ids)
+        _bump_subtitle_revision(db, video_id)
+        saved = db.execute(
+            "SELECT * FROM translation_cues WHERE video_id = ? AND source_segment_ids_json = ? "
+            "ORDER BY id DESC LIMIT 2", (video_id, json.dumps(source_ids)),
+        ).fetchall()
+    return [_decode_translation_cue(item) for item in reversed(saved)]
 
 
 def get_reading_assets(video_id, owner=None):
@@ -2345,11 +2752,23 @@ def apply_correction_rules(video_id, rules, owner=None):
             return {"changed": 0, "revision": current, "summary": corrections.summarise(totals, 0), "matches": {}}
         _archive_subtitles(db, video_id, "transcription_correction")
         _archive_reading_assets(db, video_id)
-        # Cue ids stay the same, so anything referencing a cue keeps working.
-        db.executemany(
-            "UPDATE transcript_segments SET source_text = ?, translated_text = ? WHERE id = ?",
-            [(cue["source_text"], cue["translated_text"], cue["id"]) for cue in cues],
-        )
+        # Corrections can shift word boundaries, so retain text but clear stale word timings
+        # and re-anchor any existing translation as one conservative cue per source segment.
+        db.execute("DELETE FROM translation_cues WHERE video_id = ?", (video_id,))
+        for index, cue in enumerate(cues):
+            db.execute(
+                "UPDATE transcript_segments SET source_text = ?, translated_text = ?, "
+                "word_timings_json = '[]' WHERE id = ?",
+                (cue["source_text"], cue["translated_text"], cue["id"]),
+            )
+            if cue["translated_text"]:
+                segment = db.execute(
+                    "SELECT start_ms, end_ms FROM transcript_segments WHERE id = ?", (cue["id"],)
+                ).fetchone()
+                _insert_translation_cue(db, video_id, index, {
+                    "start_ms": segment["start_ms"], "end_ms": segment["end_ms"],
+                    "text": cue["translated_text"], "source_segment_ids": [cue["id"]],
+                })
         _bump_subtitle_revision(db, video_id)
         return {
             "changed": changed, "revision": current + 1, "matches": totals,
@@ -2868,7 +3287,8 @@ def list_transcript_versions(video_id, owner=None):
         rows = db.execute(
             "SELECT v.id, v.kind, v.revision, v.source_version, v.reason, v.language, v.provider, "
             "v.model, v.created_at, "
-            "(SELECT COUNT(*) FROM transcript_version_segments s WHERE s.version_id = v.id) AS segment_count "
+            "(SELECT COUNT(*) FROM transcript_version_segments s WHERE s.version_id = v.id) AS segment_count, "
+            "(SELECT COUNT(*) FROM transcript_version_translation_cues c WHERE c.version_id = v.id) AS translation_cue_count "
             "FROM transcript_versions v WHERE v.video_id = ? ORDER BY v.created_at DESC, v.rowid DESC",
             (video_id,),
         ).fetchall()
@@ -2887,12 +3307,27 @@ def get_transcript_version(video_id, version_id, owner=None):
         if row is None:
             return None
         segments = db.execute(
-            "SELECT ordinal, start_ms, end_ms, source_text, translated_text "
+            "SELECT ordinal, start_ms, end_ms, source_text, translated_text, word_timings_json "
             "FROM transcript_version_segments WHERE version_id = ? ORDER BY ordinal",
             (version_id,),
         ).fetchall()
+        translation_cues = db.execute(
+            "SELECT ordinal, start_ms, end_ms, text, source_segment_ids_json, source_word_ranges_json "
+            "FROM transcript_version_translation_cues WHERE version_id = ? ORDER BY ordinal",
+            (version_id,),
+        ).fetchall()
     version = dict(row)
-    version["segments"] = [dict(segment) for segment in segments]
+    version["segments"] = []
+    for segment in segments:
+        item = dict(segment)
+        item["word_timings"] = _loads(item.pop("word_timings_json", "[]"), [])
+        version["segments"].append(item)
+    version["translation_cues"] = []
+    for cue in translation_cues:
+        item = dict(cue)
+        item["source_segment_ids"] = _loads(item.pop("source_segment_ids_json", "[]"), [])
+        item["source_word_ranges"] = _loads(item.pop("source_word_ranges_json", "[]"), [])
+        version["translation_cues"].append(item)
     return version
 
 

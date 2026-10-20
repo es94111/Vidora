@@ -35,9 +35,9 @@ GEMINI_TIMEOUT = 300
 NETWORK_RETRY_DELAYS = (2, 5)
 GEMINI_FILE_WAIT_SECONDS = 15
 GEMINI_SEGMENT_GAP_SECONDS = 0.8
-GEMINI_SEGMENT_MAX_SECONDS = 6.0
-GEMINI_SEGMENT_TARGET_WIDTH = 60
-GEMINI_SEGMENT_MAX_WIDTH = 80
+GEMINI_SEGMENT_MAX_SECONDS = 5.0
+GEMINI_SEGMENT_TARGET_WIDTH = 52
+GEMINI_SEGMENT_MAX_WIDTH = 68
 GEMINI_SEGMENT_BREAKS = frozenset(".,;:!?…，、；：？！。")
 
 GEMINI_AUDIO_TYPES = {
@@ -553,17 +553,19 @@ def _gemini_transcript(response):
 def _gemini_segments(words):
     """Group word annotations into readable cues with natural break points."""
     segments = []
-    cue = {"parts": [], "start": None, "end": None}
+    cue = {"parts": [], "words": [], "start": None, "end": None}
     for word in words:
         text = str(word.get("text") or "").strip()
         if not text:
             continue
         start = _offset_seconds(word.get("start_offset"))
         end = _offset_seconds(word.get("end_offset"))
-        if cue["parts"] and _cue_is_full(cue, start, end):
+        if cue["parts"] and _cue_is_full(cue, start, end, text):
             segments.append(_cue(cue))
-            cue = {"parts": [], "start": None, "end": None}
+            cue = {"parts": [], "words": [], "start": None, "end": None}
         cue["parts"].append(text)
+        if start is not None and end is not None and end >= start:
+            cue["words"].append({"text": text, "start": start, "end": end})
         if cue["start"] is None and start is not None:
             cue["start"] = start
         if end is not None:
@@ -573,7 +575,7 @@ def _gemini_segments(words):
     return segments
 
 
-def _cue_is_full(cue, start, end):
+def _cue_is_full(cue, start, end, next_text=""):
     """Whether to close the cue before adding the next annotated word."""
     if cue["end"] is not None and start is not None and start - cue["end"] > GEMINI_SEGMENT_GAP_SECONDS:
         return True
@@ -581,8 +583,13 @@ def _cue_is_full(cue, start, end):
         return True
     text = _join_words(cue["parts"])
     width = _display_width(text)
-    if width >= GEMINI_SEGMENT_MAX_WIDTH:
+    next_is_punctuation = bool(_PUNCTUATION_BEFORE.match(next_text))
+    if width >= GEMINI_SEGMENT_MAX_WIDTH and not next_is_punctuation:
         return True
+    if next_text and not next_is_punctuation:
+        next_width = _display_width(_join_words(cue["parts"] + [next_text]))
+        if next_width > GEMINI_SEGMENT_MAX_WIDTH:
+            return True
     return width >= GEMINI_SEGMENT_TARGET_WIDTH and text.rstrip()[-1:] in GEMINI_SEGMENT_BREAKS
 
 
@@ -597,7 +604,13 @@ def _display_width(text):
 def _cue(cue):
     start = cue["start"] if cue["start"] is not None else 0.0
     end = cue["end"] if cue["end"] is not None else start
-    return {"start": round(start, 3), "end": round(max(end, start), 3), "text": _join_words(cue["parts"])}
+    result = {"start": round(start, 3), "end": round(max(end, start), 3), "text": _join_words(cue["parts"])}
+    if cue.get("words"):
+        result["words"] = [
+            {"text": word["text"], "start": round(word["start"], 3), "end": round(word["end"], 3)}
+            for word in cue["words"]
+        ]
+    return result
 
 
 def _join_words(parts):
@@ -656,12 +669,139 @@ def translate_batch(segments, glossary, preceding_context=""):
     return [by_id[index] for index in expected]
 
 
+def translate_cue_batch(segments, glossary, preceding_context=""):
+    """Translate source cues into target-language cues with validated source-time mappings."""
+    dictionary = "\n".join(
+        f"- {term['source']} → {term['target']}" for term in glossary if term.get("source") and term.get("target")
+    ) or "（未提供）"
+    items = []
+    source_by_id = {}
+    for segment in segments:
+        segment_id = int(segment["id"])
+        words = segment.get("word_timings") or []
+        source_by_id[segment_id] = segment
+        items.append({
+            "id": segment_id,
+            "text": segment["source_text"],
+            "words": [
+                {"index": index, "text": word.get("text", ""),
+                 "start_ms": word.get("start_ms"), "end_ms": word.get("end_ms")}
+                for index, word in enumerate(words)
+            ],
+        })
+    prompt = (
+        "將影片字幕翻譯成台灣繁體中文。保留人名、產品名、程式碼和語氣；依術語表統一用詞。"
+        "只回傳 JSON：{\"translations\":[{\"id\":1,\"text\":\"完整譯文\","
+        "\"fragments\":[{\"text\":\"譯文片段\",\"word_start\":0,\"word_end\":3}]}]}。"
+        "每個輸入 id 必須剛好回傳一次。只翻譯該 id，不要合併不同 id。"
+        "每個 id 都有自己的字幕時間；前文僅用於判斷語境，不是待翻譯內容。"
+        "使用簡潔自然的字幕語句，避免解釋或冗詞，通常以約 20 個中文字為目標；仍須保留重要資訊。"
+        "只有輸入 words 非空時才可回傳 fragments，且須按原文詞序把整段 words 完整、連續、不重疊地分配到 fragments；"
+        "word_start/word_end 是該 cue 的 words 陣列索引，兩端皆包含。每個 fragment 的文字須完整保留對應原文內容。"
+        "輸入沒有 words 時，省略 fragments，不得自行估計詞級時間或拆段。\n"
+        f"術語表：\n{dictionary}\n"
+        f"前文（用於語境）：\n{preceding_context[-1200:]}\n"
+        f"待翻譯片段：\n{json.dumps(items, ensure_ascii=False)}"
+    )
+    raw = complete([
+        {"role": "system", "content": "你是熟悉台灣用語的專業影片字幕譯者。"},
+        {"role": "user", "content": prompt},
+    ], json_mode=True)
+    try:
+        entries = json.loads(raw).get("translations", [])
+        by_id = {}
+        for item in entries:
+            if not isinstance(item, dict) or "id" not in item:
+                continue
+            segment_id = int(item["id"])
+            if segment_id in by_id:
+                raise ValueError(f"duplicate id {segment_id}")
+            by_id[segment_id] = item
+    except (ValueError, TypeError, AttributeError) as error:
+        raise TranslationFormatError(
+            f"翻譯服務回傳的內容無法解析（{type(error).__name__}：{error}），請稍後重試。",
+            _translation_detail(len(items), [], raw),
+        ) from error
+    expected = set(source_by_id)
+    if set(by_id) != expected:
+        missing = sorted(expected - set(by_id))
+        unexpected = sorted(set(by_id) - expected)
+        raise TranslationFormatError(
+            "翻譯服務未依序回傳所有字幕，請稍後重試。",
+            _translation_detail(len(items), sorted(by_id), raw, missing),
+        )
+    results = []
+    for segment_id, segment in source_by_id.items():
+        entry = by_id[segment_id]
+        fragments = entry.get("fragments")
+        text = str(entry.get("text") or "").strip()
+        normalized_fragments = []
+        words = segment.get("word_timings") or []
+        valid_ranges = []
+        if words and isinstance(fragments, list) and fragments:
+            for fragment in fragments:
+                try:
+                    fragment_text = str(fragment.get("text") or "").strip()
+                    word_start = int(fragment["word_start"])
+                    word_end = int(fragment["word_end"])
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    valid_ranges = []
+                    break
+                if (not fragment_text or word_start < 0 or word_end < word_start
+                        or word_end >= len(words)):
+                    valid_ranges = []
+                    break
+                valid_ranges.append((word_start, word_end, fragment_text))
+            if valid_ranges and valid_ranges[0][0] == 0 and valid_ranges[-1][1] == len(words) - 1:
+                if all(valid_ranges[index][1] + 1 == valid_ranges[index + 1][0]
+                       for index in range(len(valid_ranges) - 1)):
+                    for word_start, word_end, fragment_text in valid_ranges:
+                        first, last = words[word_start], words[word_end]
+                        start = max(int(segment["start_ms"]), int(first["start_ms"]))
+                        end = min(int(segment["end_ms"]), int(last["end_ms"]))
+                        if end <= start:
+                            normalized_fragments = []
+                            break
+                        normalized_fragments.append({
+                            "text": fragment_text,
+                            "start_ms": start,
+                            "end_ms": end,
+                            "source_segment_ids": [segment_id],
+                            "source_word_ranges": [{
+                                "segment_id": segment_id,
+                                "word_start": word_start,
+                                "word_end": word_end,
+                            }],
+                        })
+        if normalized_fragments:
+            text = _join_words([fragment["text"] for fragment in normalized_fragments])
+        if not text:
+            raise TranslationFormatError(
+                f"翻譯服務回傳空白字幕 id：{segment_id}，請稍後重試。",
+                _translation_detail(len(items), [key for key, value in by_id.items() if value.get("text")], raw,
+                                   [segment_id]),
+            )
+        if not normalized_fragments:
+            normalized_fragments = [{
+                "text": text,
+                "start_ms": int(segment["start_ms"]),
+                "end_ms": int(segment["end_ms"]),
+                "source_segment_ids": [segment_id],
+                "source_word_ranges": [],
+            }]
+        results.append({"id": segment_id, "text": text, "cues": normalized_fragments})
+    return results
+
+
 def _request_translations(items, dictionary, preceding_context):
     """Ask the model to translate ``items``; return the raw reply and its ``(id, text)`` pairs."""
     prompt = (
         "將影片逐字稿翻譯成台灣繁體中文。保留人名、產品名、程式碼和語氣；依術語表統一用詞。"
         "只回傳 JSON：{\"translations\":[{\"id\":0,\"text\":\"...\"}]}。"
-        "每一個輸入 id 必須剛好回傳一次，不要合併字幕。\n"
+        "每一個輸入 id 必須剛好回傳一次，不要合併字幕。"
+        "每個 id 都有自己的字幕時間，只翻譯該 id 的原文；不得補完原文沒有的後續句子，或把前後 id 的意思挪到這一段。"
+        "前文僅供判斷人名、指涉和用詞，不是待翻譯內容。若原文是不完整語句，只翻譯該片段，不自行補完。"
+        "使用簡潔自然的字幕語句，避免解釋或冗詞，通常以約 20 個中文字為目標；仍須保留該段的重要資訊。\n"
         f"術語表：\n{dictionary}\n"
         f"前文（用於語境）：\n{preceding_context[-1200:]}\n"
         f"待翻譯片段：\n{json.dumps(items, ensure_ascii=False)}"

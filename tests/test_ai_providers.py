@@ -348,7 +348,13 @@ class GeminiTranscriptionTests(unittest.TestCase):
             ["你好世界", "Hello there"],
             "a pause starts a new cue and CJK words lose the space between them",
         )
-        self.assertEqual(transcript["segments"][0], {"start": 0.1, "end": 0.9, "text": "你好世界"})
+        self.assertEqual(transcript["segments"][0], {
+            "start": 0.1, "end": 0.9, "text": "你好世界",
+            "words": [
+                {"text": "你好", "start": 0.1, "end": 0.4},
+                {"text": "世界", "start": 0.5, "end": 0.9},
+            ],
+        })
         self.assertEqual(transcript["segments"][1]["start"], 3.1)
         self.assertEqual(transcript["text"], "你好世界 Hello there")
         self.assertEqual(transcript["language"], "", "the interaction reports no detection")
@@ -443,6 +449,7 @@ class GeminiTranscriptionTests(unittest.TestCase):
         self.assertGreater(len(segments), 1)
         for segment in segments:
             self.assertLessEqual(segment["end"] - segment["start"], ai.GEMINI_SEGMENT_MAX_SECONDS)
+            self.assertLessEqual(ai._display_width(segment["text"]), ai.GEMINI_SEGMENT_MAX_WIDTH)
         self.assertEqual(
             " ".join(segment["text"] for segment in segments),
             " ".join(item["text"] for item in words),
@@ -450,7 +457,7 @@ class GeminiTranscriptionTests(unittest.TestCase):
         )
 
     def test_readable_cues_close_at_a_natural_boundary_after_the_target_width(self):
-        phrase = "This subtitle should stay readable until the natural sentence boundary."
+        phrase = "This subtitle should stay readable at the sentence boundary."
         tokens = phrase.split() + ["Another", "sentence", "follows."]
         words = [word(token, index * 0.25, index * 0.25 + 0.2) for index, token in enumerate(tokens)]
 
@@ -462,7 +469,7 @@ class GeminiTranscriptionTests(unittest.TestCase):
         ])
 
     def test_full_width_text_uses_a_shorter_reading_width_budget(self):
-        phrase = "字幕需要自然切分以利閱讀" * 3 + "。"
+        phrase = "字幕需要自然切分以利閱讀" * 2 + "清晰。"
         tokens = list(phrase) + list("後續內容。")
         words = [word(token, index * 0.1, index * 0.1 + 0.08) for index, token in enumerate(tokens)]
 
@@ -470,12 +477,25 @@ class GeminiTranscriptionTests(unittest.TestCase):
 
         self.assertEqual([segment["text"] for segment in segments], [phrase, "後續內容。"])
 
+    def test_punctuation_stays_with_the_cue_at_the_width_limit(self):
+        phrase = "字幕" * 17
+        tokens = list(phrase + "。後續。")
+        words = [word(token, index * 0.1, index * 0.1 + 0.08) for index, token in enumerate(tokens)]
+
+        segments = ai._gemini_transcript(interaction_response("".join(tokens), words))["segments"]
+
+        self.assertTrue(segments[0]["text"].endswith("。"))
+        self.assertLessEqual(ai._display_width(segments[0]["text"]), ai.GEMINI_SEGMENT_MAX_WIDTH + 2)
+
     def test_the_outputs_envelope_is_understood_as_well(self):
         transcript = ai._gemini_transcript({
             "outputs": [{"type": "text", "text": "hi", "annotations": [word("hi", 0, 0.5)]}],
         })
         self.assertEqual(transcript["text"], "hi")
-        self.assertEqual(transcript["segments"], [{"start": 0.0, "end": 0.5, "text": "hi"}])
+        self.assertEqual(transcript["segments"], [{
+            "start": 0.0, "end": 0.5, "text": "hi",
+            "words": [{"text": "hi", "start": 0.0, "end": 0.5}],
+        }])
 
     def test_an_empty_interaction_is_rejected(self):
         with self.assertRaises(RuntimeError) as error:
@@ -493,6 +513,17 @@ class TranslateBatchTests(unittest.TestCase):
     def test_translations_come_back_in_order_and_stripped(self):
         reply = json.dumps({"translations": [{"id": 1, "text": " 世界 "}, {"id": 0, "text": "你好"}]})
         self.assertEqual(self.translate(reply), ["你好", "世界"])
+
+    def test_prompt_keeps_each_translation_within_its_timed_caption(self):
+        reply = json.dumps({"translations": [{"id": 0, "text": "第一段"}, {"id": 1, "text": "第二段"}]})
+        segments = [{"source_text": "A sentence fragment"}, {"source_text": "the sentence continues"}]
+        with mock.patch.object(ai, "complete", return_value=reply) as complete:
+            ai.translate_batch(segments, [], preceding_context="Earlier context")
+        prompt = complete.call_args.args[0][1]["content"]
+        self.assertIn("每個 id 都有自己的字幕時間，只翻譯該 id 的原文", prompt)
+        self.assertIn("前文僅供判斷人名、指涉和用詞", prompt)
+        self.assertIn("若原文是不完整語句，只翻譯該片段，不自行補完", prompt)
+        self.assertIn("通常以約 20 個中文字為目標", prompt)
 
     def test_a_missing_id_is_named_with_the_raw_reply(self):
         reply = json.dumps({"translations": [{"id": 0, "text": "你好"}]})

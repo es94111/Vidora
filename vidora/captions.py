@@ -40,12 +40,16 @@ def parse_transcript(text, media_format="", duration_ms=0):
                 start = int(float(item.get("start", 0)) * 1000)
             if end is None:
                 end = int(float(item.get("end", float(start) / 1000 + 2)) * 1000)
-            segments.append({
+            segment = {
                 "start_ms": int(start),
                 "end_ms": int(end),
                 "source_text": str(item.get("source_text", item.get("original_text", item.get("text", "")))),
                 "translated_text": str(item.get("translated_text", item.get("translation", ""))),
-            })
+            }
+            for key in ("id", "ordinal", "word_timings"):
+                if key in item:
+                    segment[key] = item[key]
+            segments.append(segment)
         return _normalize(segments)
 
     cues = []
@@ -95,12 +99,22 @@ def _normalize(segments):
         source = str(item.get("source_text", "")).strip()
         translated = str(item.get("translated_text", "")).strip()
         if source or translated:
-            result.append({
+            segment = {
                 "start_ms": start,
                 "end_ms": end,
                 "source_text": source,
                 "translated_text": translated,
-            })
+            }
+            if item.get("id") is not None:
+                segment["id"] = item["id"]
+            if item.get("ordinal") is not None:
+                try:
+                    segment["ordinal"] = int(item["ordinal"])
+                except (TypeError, ValueError):
+                    pass
+            if isinstance(item.get("word_timings"), list):
+                segment["word_timings"] = item["word_timings"]
+            result.append(segment)
     if not result:
         raise ValueError("字幕檔沒有可匯入的文字片段。")
     return result
@@ -496,36 +510,84 @@ def _coalesce_layout(layout=None, approved_layout=None, layout_result=None):
     )
 
 
+def _independent_translation_records(segments, translation_cues, language):
+    if not translation_cues:
+        return None
+    by_id = {str(segment.get("id")): segment for segment in segments if segment.get("id") is not None}
+    represented = set()
+    records = []
+    for cue in translation_cues:
+        source_ids = [str(value) for value in cue.get("source_segment_ids", [])]
+        sources = [by_id[source_id] for source_id in source_ids if source_id in by_id]
+        if not sources:
+            sources = [segment for segment in segments
+                       if int(segment.get("start_ms", 0)) < int(cue["end_ms"])
+                       and int(segment.get("end_ms", 0)) > int(cue["start_ms"])]
+        represented.update(str(source.get("id")) for source in sources if source.get("id") is not None)
+        source_text = "\n".join(str(source.get("source_text", "")).strip() for source in sources
+                                 if str(source.get("source_text", "")).strip())
+        translated_text = str(cue.get("text", "")).strip()
+        if language == "translated":
+            text = translated_text
+        else:
+            text = "\n".join(part for part in (source_text, translated_text) if part)
+        if text:
+            records.append((int(cue["start_ms"]), int(cue["end_ms"]), text))
+    if language != "translated":
+        for segment in segments:
+            segment_id = str(segment.get("id")) if segment.get("id") is not None else None
+            if segment_id not in represented:
+                source = str(segment.get("source_text", "")).strip()
+                translated = str(segment.get("translated_text", "")).strip() or MISSING_TRANSLATION
+                text = source if language == "original" else "\n".join(part for part in (source, translated) if part)
+                if text:
+                    records.append((int(segment["start_ms"]), int(segment["end_ms"]), text))
+    elif len(represented) < len(segments):
+        for segment in segments:
+            segment_id = str(segment.get("id")) if segment.get("id") is not None else None
+            if segment_id is not None and segment_id not in represented:
+                source = str(segment.get("source_text", "")).strip()
+                if source:
+                    records.append((int(segment["start_ms"]), int(segment["end_ms"]), MISSING_TRANSLATION))
+    return sorted(records, key=lambda record: (record[0], record[1]))
+
+
 def export_captions(segments, fmt="vtt", language="bilingual", style=None,
-                    layout=None, approved_layout=None, layout_result=None):
+                    layout=None, approved_layout=None, layout_result=None, translation_cues=None):
     approved = _coalesce_layout(layout, approved_layout, layout_result)
     if fmt.lower() == "ass":
         return export_ass(
-            segments, language, style, layout=approved,
+            segments, language, style, layout=approved, translation_cues=translation_cues,
         )
     srt = fmt.lower() == "srt"
     separator = " --> "
+    independent = _independent_translation_records(segments, translation_cues, language)
     cues = []
-    for index, segment in enumerate(segments, start=1):
-        if approved is None:
-            source = segment["source_text"].strip()
-            translated = segment["translated_text"].strip()
-        else:
-            source, translated, matched = _approved_segment_texts(segment, approved, index - 1)
-            if not matched:
-                source = segment["source_text"].strip()
-                translated = segment["translated_text"].strip()
-        if language == "original":
-            content = source
-        elif language == "translated":
-            content = translated or (MISSING_TRANSLATION if source else "")
-        else:
-            content = "\n".join(text for text in (
-                source, translated or (MISSING_TRANSLATION if source else ""),
-            ) if text)
-        if not content:
-            continue
-        times = f"{format_timestamp(segment['start_ms'], srt)}{separator}{format_timestamp(segment['end_ms'], srt)}"
+    if independent is not None and language != "original" and approved is None:
+        records = independent
+    else:
+        records = []
+        for index, segment in enumerate(segments):
+            if approved is None:
+                source = str(segment.get("source_text", "")).strip()
+                translated = str(segment.get("translated_text", "")).strip()
+            else:
+                source, translated, matched = _approved_segment_texts(segment, approved, index)
+                if not matched:
+                    source = str(segment.get("source_text", "")).strip()
+                    translated = str(segment.get("translated_text", "")).strip()
+            if language == "original":
+                content = source
+            elif language == "translated":
+                content = translated or (MISSING_TRANSLATION if source else "")
+            else:
+                content = "\n".join(text for text in (
+                    source, translated or (MISSING_TRANSLATION if source else ""),
+                ) if text)
+            if content:
+                records.append((int(segment["start_ms"]), int(segment["end_ms"]), content))
+    for index, (start_ms, end_ms, content) in enumerate(records, start=1):
+        times = f"{format_timestamp(start_ms, srt)}{separator}{format_timestamp(end_ms, srt)}"
         cues.append(f"{index if srt else ''}\n{times}\n{content}".strip())
     if srt:
         return "\n\n".join(cues) + "\n"
@@ -732,7 +794,7 @@ def wrap_caption_text(text, max_width, font_px, spacing_px=0, protect_tags=False
 
 
 def export_ass(segments, language="bilingual", style=None,
-               layout=None, approved_layout=None, layout_result=None):
+               layout=None, approved_layout=None, layout_result=None, translation_cues=None):
     approved = _coalesce_layout(layout, approved_layout, layout_result)
     def ass_time(milliseconds):
         centiseconds = max(0, int(milliseconds)) // 10
@@ -769,34 +831,43 @@ def export_ass(segments, language="bilingual", style=None,
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
-    for index, segment in enumerate(segments):
-        if approved is None:
-            source = str(segment.get("source_text", "")).strip()
-            translated = str(segment.get("translated_text", "")).strip()
-        else:
-            source, translated, matched = _approved_segment_texts(segment, approved, index)
-            if not matched:
+    independent = _independent_translation_records(segments, translation_cues, language)
+    if independent is not None and language != "original" and approved is None:
+        records = independent
+    else:
+        records = []
+        for index, segment in enumerate(segments):
+            if approved is None:
                 source = str(segment.get("source_text", "")).strip()
                 translated = str(segment.get("translated_text", "")).strip()
-        missing = MISSING_TRANSLATION if source else ""
-        if language == "original":
-            parts = [source]
-        elif language == "translated":
-            parts = [translated or missing]
-        else:
-            parts = [source, translated or missing]
-        if approved is None:
-            content = "\n".join(wrapped(text) for text in parts if text)
-        else:
+            else:
+                source, translated, matched = _approved_segment_texts(segment, approved, index)
+                if not matched:
+                    source = str(segment.get("source_text", "")).strip()
+                    translated = str(segment.get("translated_text", "")).strip()
+            missing = MISSING_TRANSLATION if source else ""
+            if language == "original":
+                parts = [source]
+            elif language == "translated":
+                parts = [translated or missing]
+            else:
+                parts = [source, translated or missing]
             content = "\n".join(text for text in parts if text)
+            if content:
+                records.append((int(segment.get("start_ms", 0)), int(segment.get("end_ms", 0)), content))
+    for start_ms, end_ms, raw_content in records:
+        if approved is None:
+            content = "\n".join(wrapped(text) for text in raw_content.split("\n") if text)
+        else:
+            content = raw_content
         if not inline_tags:
             # With inline sizes on, the author's {\fs} tags stay live.
             content = content.translate(ASS_CHARACTER_ESCAPES)
         content = content.replace("\n", "\\N")
         if not content:
             continue
-        start = ass_time(segment.get("start_ms", 0))
-        end = ass_time(segment.get("end_ms", 0))
+        start = ass_time(start_ms)
+        end = ass_time(end_ms)
         lines.append(
             f"Dialogue: 0,{start},{end},{style_settings['style_name']},,0,0,0,,{content}"
         )
