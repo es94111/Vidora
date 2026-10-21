@@ -629,6 +629,67 @@ def test_service(actor, service_id):
 
 
 MODEL_LIST_LIMIT = 500
+SERVICE_MODEL_KINDS = frozenset({"chat", "transcription"})
+_MODEL_SEPARATOR = re.compile(r"[^a-z0-9]+")
+_MODEL_CHAT_FAMILIES = (
+    "gpt", "chatgpt", "gemini", "gemma", "learnlm", "claude", "command", "aya", "llama",
+    "mistral", "mixtral", "ministral", "magistral", "pixtral", "codestral", "devstral",
+    "qwen", "deepseek", "grok", "sonar", "phi", "yi", "glm", "chatglm", "minimax", "kimi",
+    "moonshot", "ernie", "doubao", "spark", "hunyuan", "baichuan", "internlm", "jamba",
+    "dbrx", "nemotron", "mercury", "granite", "olmo", "solar", "hermes", "wizardlm",
+    "vicuna", "zephyr", "openchat", "falcon", "mpt", "rwkv", "nova", "titan", "llava",
+    "internvl", "qwq", "minicpm",
+)
+_MODEL_CHAT_TOKENS = frozenset({
+    "chat", "instruct", "reasoner", "thinking", "coder", "codex", "vision", "vl", "omni",
+    "audio", "assistant",
+})
+_MODEL_TRANSCRIPTION_PREFIXES = (
+    "whisper", "transcribe", "transcription", "asr", "stt", "paraformer", "sensevoice",
+    "funasr", "wav2vec", "chirp", "scribe", "recognition", "voxtral",
+)
+_MODEL_UNSUPPORTED_PREFIXES = (
+    "embed", "bge", "gte", "voyage", "moderation", "guard", "shield", "safety", "rerank",
+    "ocr", "tts", "eleven", "chatterbox", "cosyvoice", "orpheus", "kokoro", "zonos",
+    "vibevoice", "sonic", "image", "imagen", "imgen", "dall", "flux", "sdxl", "seedream",
+    "seededit", "recraft", "ideogram", "kolors", "midjourney", "wanx", "video", "veo",
+    "sora", "kling", "seedance", "runway", "hailuo", "pika", "realtime", "live", "bidi",
+)
+_MODEL_UNSUPPORTED_PHRASES = (
+    "nano-banana", "gemini-omni", "native-audio", "native_audio", "text-to-speech",
+    "text_to_speech", "deep-research", "computer-use", "stable-diffusion",
+)
+_MODEL_O_PATTERN = re.compile(r"^o[1-9]\d*$")
+_MODEL_UNSUPPORTED_METHODS = frozenset({"embedcontent", "predict", "predictlongrunning", "bidigeneratecontent"})
+
+
+def _model_role(identifier, methods=()):
+    """Classify a model as ``chat``, ``transcription``, ``other`` or ``unsupported``.
+
+    Only names and provider metadata are used, so an unfamiliar model stays in
+    ``other`` and the administrator decides instead of the picker guessing.
+    """
+    value = str(identifier or "").casefold()
+    tokens = [token for token in _MODEL_SEPARATOR.split(value) if token]
+    method_set = {str(method).casefold() for method in methods if isinstance(method, str)}
+    if (method_set & _MODEL_UNSUPPORTED_METHODS
+            or any(token.startswith(prefix) for token in tokens for prefix in ("realtime", "live", "bidi"))):
+        return "unsupported"
+    if any(token.startswith(prefix) for token in tokens for prefix in _MODEL_TRANSCRIPTION_PREFIXES):
+        return "transcription"
+    if ("speech" in tokens and tokens.index("speech") + 1 < len(tokens)
+            and tokens[tokens.index("speech") + 1].isdigit()):
+        return "unsupported"
+    if (any(token.startswith(prefix) for token in tokens for prefix in _MODEL_UNSUPPORTED_PREFIXES)
+            or any(phrase in value for phrase in _MODEL_UNSUPPORTED_PHRASES)):
+        return "unsupported"
+    if (any(token.startswith(family) for token in tokens for family in _MODEL_CHAT_FAMILIES)
+            or any(_MODEL_O_PATTERN.fullmatch(token) for token in tokens)
+            or set(tokens) & _MODEL_CHAT_TOKENS):
+        return "chat"
+    if "generatecontent" in method_set:
+        return "chat"
+    return "other"
 
 
 def _parse_models(payload, wire_protocol):
@@ -670,17 +731,30 @@ def _parse_models(payload, wire_protocol):
         label = label.strip() if isinstance(label, str) else ""
         if not label or len(label) > 200 or any(ord(char) < 32 for char in label):
             label = identifier
-        models.setdefault(identifier, {"id": identifier, "label": label, "methods": methods})
+        models.setdefault(identifier, {"id": identifier, "label": label, "methods": methods,
+                                       "role": _model_role(identifier, methods)})
     return sorted(models.values(), key=lambda model: (model["label"].casefold(), model["id"].casefold()))
 
 
+def _public_model(model):
+    return {"id": model["id"], "label": model["label"], "methods": model["methods"]}
+
+
 def list_models(actor, payload):
-    """Read a provider's model catalogue using a saved or one-off key."""
+    """Read a provider's model catalogue using a saved or one-off key.
+
+    ``kind`` selects the service the catalogue is for, so a chat service never
+    offers speech-to-text models and a transcription service never offers chat
+    models. Unknown models stay selectable under ``other``.
+    """
     from . import ai
     base_url = _base_url(payload.get("base_url", ""))
     protocol = payload.get("protocol", "auto")
     if not isinstance(protocol, str) or protocol not in ai.PROTOCOLS:
         raise AdminError(400, "API 格式不正確。")
+    kind = payload.get("kind")
+    if not isinstance(kind, str) or kind not in SERVICE_MODEL_KINDS:
+        raise AdminError(400, "服務類型只支援 chat 或 transcription。")
     secret = payload.get("secret")
     if secret is not None and not isinstance(secret, str):
         raise AdminError(400, "金鑰格式不正確。")
@@ -722,11 +796,20 @@ def list_models(actor, payload):
         audit(actor, "service.models_failed", target)
         raise AdminError(502, f"無法讀取供應商模型清單{detail}，請檢查網址、金鑰與伺服器網路。") from None
     elapsed = int((time.monotonic() - start) * 1000)
+    recommended = [model for model in models if model["role"] == kind]
+    other = [model for model in models if model["role"] == "other"]
+    filtered = len(models) - len(recommended) - len(other)
+    truncated = len(recommended) + len(other) > MODEL_LIST_LIMIT
     audit(actor, "service.models", target, json.dumps({
-        "count": len(models), "protocol": wire_protocol, "temporary_key": bool(secret),
+        "kind": kind, "count": len(recommended), "other": len(other), "filtered": filtered,
+        "protocol": wire_protocol, "temporary_key": bool(secret),
     }))
-    return {"models": models[:MODEL_LIST_LIMIT], "total": len(models),
-            "truncated": len(models) > MODEL_LIST_LIMIT, "latency_ms": elapsed}
+    displayed = recommended[:MODEL_LIST_LIMIT]
+    remaining = MODEL_LIST_LIMIT - len(displayed)
+    return {"kind": kind, "models": [_public_model(model) for model in displayed],
+            "other": [_public_model(model) for model in other[:max(remaining, 0)]],
+            "total": len(recommended), "other_total": len(other), "filtered": filtered,
+            "truncated": truncated, "latency_ms": elapsed}
 
 
 def record_error(source, message, owner="", operation="", service_id="", job_id="", video_id="", db=None):

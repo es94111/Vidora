@@ -759,11 +759,12 @@ class AdminServiceTests(AdminStoreTestCase):
         secret = "catalogue-secret-0123456789"
         key = self.make_key(secret=secret)
         opener = _model_catalogue_opener({"data": [
-            {"id": "zeta-model"}, {"id": "alpha-model", "display_name": "Alpha"}, {"id": "alpha-model"},
+            {"id": "gpt-6-luna"}, {"id": "gpt-6-astra", "display_name": "Astra"}, {"id": "gpt-6-astra"},
         ]})
         with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener) as build:
             result = admin.list_models(ADMIN, {
-                "base_url": "https://managed.example/v1", "protocol": "auto", "key_id": key["id"],
+                "base_url": "https://managed.example/v1", "protocol": "auto", "kind": "chat",
+                "key_id": key["id"],
             })
         request = opener.open.call_args.args[0]
         self.assertEqual(request.get_method(), "GET")
@@ -775,37 +776,80 @@ class AdminServiceTests(AdminStoreTestCase):
         if isinstance(redirect_handler, type):
             redirect_handler = redirect_handler()
         self.assertIsInstance(redirect_handler, admin._NoRedirect)
-        self.assertEqual([model["id"] for model in result["models"]], ["alpha-model", "zeta-model"])
-        self.assertEqual(result["models"][0]["label"], "Alpha")
-        self.assertEqual((result["total"], result["truncated"]), (2, False))
+        self.assertEqual(result["kind"], "chat")
+        self.assertEqual([model["id"] for model in result["models"]], ["gpt-6-astra", "gpt-6-luna"])
+        self.assertEqual(result["models"][0]["label"], "Astra")
+        self.assertEqual(result["other"], [])
+        self.assertEqual((result["total"], result["other_total"], result["filtered"]), (2, 0, 0))
+        self.assertFalse(result["truncated"])
         self.assertGreaterEqual(result["latency_ms"], 0)
         audit = self.db_rows("SELECT target, detail FROM admin_audit WHERE action = 'service.models'")
         self.assertEqual(audit[0]["target"], key["id"])
+        detail = json.loads(audit[0]["detail"])
+        self.assertEqual((detail["kind"], detail["count"], detail["other"], detail["filtered"]), ("chat", 2, 0, 0))
         self.assertNotIn(secret, json.dumps(audit))
+
+    def test_model_catalogue_filters_known_roles_by_service_kind_and_keeps_unknown_models(self):
+        body = {"data": [
+            {"id": "gpt-6-astra"},
+            {"id": "gpt-transcribe"},
+            {"id": "gemini-3.5-transcribe"},
+            {"id": "gemini-3.8-flash"},
+            {"id": "gemini-3.5-transcribe-live"},
+            {"id": "gemini-3.8-flash-tts"},
+            {"id": "text-embedding-3-large"},
+            {"id": "gpt-image-1"},
+            {"id": "custom-internal-model"},
+        ]}
+        for kind, expected, other_expected, filtered in (
+            ("chat", ["gemini-3.8-flash", "gpt-6-astra"], ["custom-internal-model"], 6),
+            ("transcription", ["gemini-3.5-transcribe", "gpt-transcribe"],
+             ["custom-internal-model"], 6),
+        ):
+            with self.subTest(kind=kind):
+                opener = _model_catalogue_opener(body)
+                with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener):
+                    result = admin.list_models(ADMIN, {
+                        "base_url": "https://managed.example/v1", "kind": kind,
+                        "key_id": "environment:chat",
+                    })
+                self.assertEqual(result["kind"], kind)
+                self.assertEqual([model["id"] for model in result["models"]], expected)
+                self.assertEqual([model["id"] for model in result["other"]], other_expected)
+                self.assertEqual((result["total"], result["other_total"], result["filtered"]),
+                                 (len(expected), 1, filtered))
 
     def test_model_catalogue_reads_native_gemini_models_with_a_temporary_key(self):
         secret = "temporary-gemini-key-0123456789"
         opener = _model_catalogue_opener({"models": [
-            {"name": "models/gemini-2.5-pro", "displayName": "Gemini 2.5 Pro",
+            {"name": "models/gemini-3.5-transcribe", "displayName": "Gemini 3.5 Transcribe",
+             "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-3.8-flash", "displayName": "Gemini 3.8 Flash",
              "supportedGenerationMethods": ["generateContent"]},
             {"name": "models/embedding-001", "displayName": "Embedding 001",
              "supportedGenerationMethods": ["embedContent"]},
         ]})
         with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener):
             result = admin.list_models(ADMIN, {
-                "base_url": "https://proxy.example/v1beta", "protocol": "gemini", "secret": secret,
+                "base_url": "https://proxy.example/v1beta", "protocol": "gemini", "kind": "transcription",
+                "secret": secret,
             })
         request = opener.open.call_args.args[0]
         self.assertEqual(request.full_url, "https://proxy.example/v1beta/models")
         self.assertEqual(request.get_header("X-goog-api-key"), secret)
         self.assertIsNone(request.get_header("Authorization"))
-        self.assertEqual([model["id"] for model in result["models"]], ["embedding-001", "gemini-2.5-pro"])
-        self.assertEqual(result["models"][1]["label"], "Gemini 2.5 Pro")
-        self.assertEqual(result["models"][1]["methods"], ["generateContent"])
+        self.assertEqual([model["id"] for model in result["models"]], ["gemini-3.5-transcribe"])
+        self.assertEqual(result["models"][0]["label"], "Gemini 3.5 Transcribe")
+        self.assertEqual(result["models"][0]["methods"], ["generateContent"])
+        self.assertEqual(result["other"], [])
+        self.assertEqual((result["total"], result["filtered"]), (1, 2))
         self.assertEqual(self.db_rows("SELECT COUNT(*) AS n FROM ai_keys")[0]["n"], 0)
         audit = self.db_rows("SELECT target, detail FROM admin_audit")
         self.assertEqual(audit[0]["target"], "https://proxy.example/v1beta")
-        self.assertTrue(json.loads(audit[0]["detail"])["temporary_key"])
+        detail = json.loads(audit[0]["detail"])
+        self.assertTrue(detail["temporary_key"])
+        self.assertEqual((detail["kind"], detail["count"], detail["other"], detail["filtered"]),
+                         ("transcription", 1, 0, 2))
         for row in audit:
             self.assertNotIn(secret, json.dumps(row))
 
@@ -815,28 +859,84 @@ class AdminServiceTests(AdminStoreTestCase):
         opener = _model_catalogue_opener({"data": entries})
         with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener):
             result = admin.list_models(ADMIN, {
-                "base_url": "https://managed.example/v1", "key_id": "environment:chat",
+                "base_url": "https://managed.example/v1", "kind": "chat", "key_id": "environment:chat",
             })
-        self.assertEqual(len(result["models"]), admin.MODEL_LIST_LIMIT)
-        self.assertEqual(result["total"], 505)
+        self.assertEqual(result["models"], [])
+        self.assertEqual(len(result["other"]), admin.MODEL_LIST_LIMIT)
+        self.assertEqual((result["total"], result["other_total"]), (0, 505))
         self.assertTrue(result["truncated"])
-        self.assertEqual(result["models"][0], {"id": "model-000", "label": "model-000", "methods": []})
-        self.assertEqual(result["models"][-1]["id"], "model-499")
+        self.assertEqual(result["other"][0], {"id": "model-000", "label": "model-000", "methods": []})
+        self.assertEqual(result["other"][-1]["id"], "model-499")
 
     def test_model_catalogue_parser_accepts_common_provider_shapes_and_filters_unsafe_ids(self):
         parsed = admin._parse_models(["zeta", {"id": "alpha"}, {"model": "beta"}, {"id": ""}], "openai")
         self.assertEqual([model["id"] for model in parsed], ["alpha", "beta", "zeta"])
+        self.assertEqual(parsed[0]["role"], "other")
         gemini = admin._parse_models({"models": [{
             "name": "models/gemini-test", "displayName": "Gemini Test",
             "supportedGenerationMethods": ["generateContent"],
         }]}, "gemini")
-        self.assertEqual(gemini, [{"id": "gemini-test", "label": "Gemini Test", "methods": ["generateContent"]}])
+        self.assertEqual(gemini, [{"id": "gemini-test", "label": "Gemini Test",
+                                   "methods": ["generateContent"], "role": "chat"}])
         self.assertEqual(admin._parse_models([{"id": "x" * 161}, {"id": "bad\nid"}, {"id": 3}], "openai"), [])
         self.assert_admin_error(502, admin._parse_models, {"unexpected": []}, "openai")
 
+    def test_model_role_classifies_chat_transcription_unsupported_and_unknown_models(self):
+        cases = {
+            "gpt-6-astra": "chat",
+            "gpt-6.1-sol": "chat",
+            "chatgpt-4o-latest": "chat",
+            "o3-mini": "chat",
+            "gemini-3.8-flash": "chat",
+            "gemini-4-argon": "chat",
+            "gemma-3-27b-it": "chat",
+            "claude-sonnet-4-5": "chat",
+            "llama-3.3-70b-versatile": "chat",
+            "mistral-large-latest": "chat",
+            "qwen2.5-72b-instruct": "chat",
+            "qwen2.5-omni-7b": "chat",
+            "qwq-32b": "chat",
+            "minicpm-v": "chat",
+            "deepseek-reasoner": "chat",
+            "grok-4": "chat",
+            "gpt-4o-audio-preview": "chat",
+            "whisper-1": "transcription",
+            "gpt-transcribe": "transcription",
+            "gpt-4o-mini-transcribe": "transcription",
+            "gemini-3.5-transcribe": "transcription",
+            "qwen-audio-asr": "transcription",
+            "scribe_v1": "transcription",
+            "chirp_2": "transcription",
+            "voxtral-mini-latest": "transcription",
+            "gemini-3.5-transcribe-live": "unsupported",
+            "gemini-3.8-live": "unsupported",
+            "gemini-2.5-flash-native-audio-preview": "unsupported",
+            "gpt-realtime": "unsupported",
+            "gpt-4o-mini-tts": "unsupported",
+            "gemini-3.8-flash-tts": "unsupported",
+            "minimax/speech-02-hd": "unsupported",
+            "gemini-3.1-flash-image": "unsupported",
+            "gemini-nano-banana-2.1": "unsupported",
+            "gpt-image-1": "unsupported",
+            "dall-e-3": "unsupported",
+            "veo-3.1": "unsupported",
+            "gemini-omni-flash": "unsupported",
+            "text-embedding-3-large": "unsupported",
+            "omni-moderation-latest": "unsupported",
+            "llama-guard-4-12b": "unsupported",
+            "custom-internal-model": "other",
+            "babbage-002": "other",
+        }
+        for identifier, expected in cases.items():
+            with self.subTest(identifier=identifier):
+                self.assertEqual(admin._model_role(identifier), expected)
+        self.assertEqual(admin._model_role("custom-embedding-model", ["embedContent"]), "unsupported")
+        self.assertEqual(admin._model_role("custom-provider-model", ["generateContent"]), "chat")
+        self.assertEqual(admin._model_role("custom-provider-model", ["bidiGenerateContent"]), "unsupported")
+
     def test_model_catalogue_failures_are_sanitized_and_audited(self):
         key = self.make_key(secret="catalogue-failure-secret-0123456789")
-        payload = {"base_url": "https://managed.example/v1", "key_id": key["id"]}
+        payload = {"base_url": "https://managed.example/v1", "kind": "chat", "key_id": key["id"]}
         unauthorized = urllib.error.HTTPError(
             "https://managed.example/v1/models", 401, "Unauthorized", {}, io.BytesIO(b"private provider body"))
         opener = mock.Mock()
@@ -863,21 +963,24 @@ class AdminServiceTests(AdminStoreTestCase):
         for row in self.db_rows("SELECT target, detail FROM admin_audit"):
             self.assertNotIn("catalogue-failure-secret", json.dumps(row))
 
-    def test_model_catalogue_validates_endpoint_protocol_and_key_before_network_access(self):
+    def test_model_catalogue_validates_endpoint_protocol_kind_and_key_before_network_access(self):
         endpoint = "https://managed.example/v1"
         for payload in (
             {"base_url": endpoint},
-            {"base_url": endpoint, "secret": "   "},
-            {"base_url": endpoint, "secret": 123},
-            {"base_url": endpoint, "key_id": "missing-key"},
-            {"base_url": endpoint, "protocol": "grpc", "key_id": "environment:chat"},
-            {"base_url": "http://plain.example/v1", "key_id": "environment:chat"},
+            {"base_url": endpoint, "kind": "video"},
+            {"base_url": endpoint, "kind": "chat"},
+            {"base_url": endpoint, "kind": "chat", "secret": "   "},
+            {"base_url": endpoint, "kind": "chat", "secret": 123},
+            {"base_url": endpoint, "kind": "chat", "key_id": "missing-key"},
+            {"base_url": endpoint, "kind": "chat", "protocol": "grpc", "key_id": "environment:chat"},
+            {"base_url": "http://plain.example/v1", "kind": "chat", "key_id": "environment:chat"},
         ):
             with self.subTest(payload=payload):
                 self.assert_admin_error(400, admin.list_models, ADMIN, payload)
         key = self.make_key()
         admin.save_key(ADMIN, {"enabled": False}, key["id"])
-        self.assert_admin_error(409, admin.list_models, ADMIN, {"base_url": endpoint, "key_id": key["id"]})
+        self.assert_admin_error(409, admin.list_models, ADMIN,
+                                {"base_url": endpoint, "kind": "chat", "key_id": key["id"]})
         self.assertEqual(self.db_rows(
             "SELECT COUNT(*) AS n FROM admin_audit WHERE action LIKE 'service.models%'")[0]["n"], 0)
 
@@ -917,13 +1020,16 @@ class AdminResourceRouteTests(AdminApiTestCase):
         status, key_result = self.api("POST", "/api/admin/keys", {"name": "模型金鑰", "secret": secret})
         self.assertEqual(status, 201, key_result)
         key = key_result["key"]
-        opener = _model_catalogue_opener({"data": [{"id": "route-model", "name": "Route Model"}]})
+        opener = _model_catalogue_opener({"data": [{"id": "gpt-route-model", "name": "Route Model"}]})
         with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener):
             status, result = self.api("POST", "/api/admin/services/models", {
-                "base_url": "https://managed.example/v1", "protocol": "auto", "key_id": key["id"],
+                "base_url": "https://managed.example/v1", "protocol": "auto", "kind": "chat",
+                "key_id": key["id"],
             })
         self.assertEqual(status, 200, result)
-        self.assertEqual([model["id"] for model in result["models"]], ["route-model"])
+        self.assertEqual(result["kind"], "chat")
+        self.assertEqual([model["id"] for model in result["models"]], ["gpt-route-model"])
+        self.assertEqual(result["other"], [])
         self.assertNotIn(secret, json.dumps(result))
         request = opener.open.call_args.args[0]
         self.assertEqual(request.full_url, "https://managed.example/v1/models")

@@ -194,11 +194,10 @@ function fixture(path, url, method, body) {
   if (/\/services\/[^/]+\/test$/.test(path)) return { ok: true, message: "測試連線完成", latency_ms: 123 };
   if (path === "/api/admin/services/models" && method === "POST") {
     return {
-      models: [
-        { id: "picked-model", label: "Picked Model", methods: ["generateContent"] },
-        { id: "other-model", label: "Other Model", methods: [] },
-      ],
-      total: 2, truncated: false, latency_ms: 12,
+      kind: body?.kind,
+      models: [{ id: "picked-model", label: "Picked Model", methods: ["generateContent"] }],
+      other: [{ id: "other-model", label: "Other Model", methods: [] }],
+      total: 1, other_total: 1, filtered: 2, truncated: false, latency_ms: 12,
     };
   }
   if (/\/jobs\/[^/]+\/logs$/.test(path)) {
@@ -603,10 +602,13 @@ try {
   await waitFor('!document.querySelector("#editor-model-options").disabled', "model catalogue is populated");
   const catalogueRequest = requests.slice(catalogueStart).find((row) => row.path === "/api/admin/services/models");
   assert.equal(catalogueRequest.method, "POST");
-  assert.deepEqual(catalogueRequest.body, { base_url: "https://managed.example.test/v1", protocol: "auto", key_id: "key-1" });
+  assert.deepEqual(catalogueRequest.body, { base_url: "https://managed.example.test/v1", protocol: "auto", kind: "transcription", key_id: "key-1" });
   assert.equal(catalogueRequest.headers["content-type"], "application/json");
   assert.equal(await cdp.evaluate('document.querySelector("#editor-model-options").options.length'), 3);
-  assert.match(await text(".model-status"), /已讀取 2 個模型/);
+  assert.equal(await cdp.evaluate('JSON.stringify([...document.querySelectorAll("#editor-model-options optgroup")].map((group) => group.label))'), JSON.stringify(["適用於語音轉錄", "其他模型（用途未確認，請自行判斷）"]), "model options are grouped by suitability");
+  assert.match(await text(".model-status"), /已讀取 1 個適用於語音轉錄的模型/);
+  assert.match(await text(".model-status"), /另有 1 個用途未確認的模型/);
+  assert.match(await text(".model-status"), /已隱藏 2 個不相容此服務的模型/);
   await cdp.evaluate(`(() => { const select = document.querySelector("#editor-model-options"); select.value = "picked-model"; select.dispatchEvent(new Event("change")); })()`);
   assert.equal(await cdp.evaluate('document.querySelector("#editor-model").value'), "picked-model");
   await cdp.evaluate('document.querySelector("#editor-secret").value = "temporary-key-not-stored"');
@@ -617,8 +619,22 @@ try {
   await waitFor('!document.querySelector("#editor-model-options").disabled', "temporary-key model catalogue is populated");
   const temporaryRequest = requests.slice(temporaryStart).find((row) => row.path === "/api/admin/services/models");
   assert.equal(temporaryRequest.body.secret, "temporary-key-not-stored");
+  assert.equal(temporaryRequest.body.kind, "transcription");
   assert.equal(await cdp.evaluate('document.body.textContent.includes("temporary-key-not-stored")'), false);
   assert.equal(await cdp.evaluate('document.querySelector("#editor-model-options").value'), "picked-model");
+  await cdp.evaluate(`(() => { const select = document.querySelector("#editor-kind"); select.value = "chat"; select.dispatchEvent(new Event("change")); })()`);
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-model-options").disabled'), true);
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-model-options").options.length'), 1);
+  assert.match(await text(".model-status"), /服務類型已變更/);
+  const chatCatalogueStart = requests.length;
+  await clickEditorButton("讀取可用模型");
+  await waitRequest((row, index) => index >= chatCatalogueStart && row.path === "/api/admin/services/models");
+  await waitFor('!document.querySelector("#editor-model-options").disabled', "chat model catalogue is populated");
+  const chatRequest = requests.slice(chatCatalogueStart).find((row) => row.path === "/api/admin/services/models");
+  assert.equal(chatRequest.body.kind, "chat", "the picker re-reads models for the selected service kind");
+  assert.match(await text(".model-status"), /適用於對話的模型/);
+  assert.equal(await cdp.evaluate('JSON.stringify([...document.querySelectorAll("#editor-model-options optgroup")].map((group) => group.label))'), JSON.stringify(["適用於對話", "其他模型（用途未確認，請自行判斷）"]));
+  await cdp.evaluate(`(() => { const select = document.querySelector("#editor-kind"); select.value = "transcription"; select.dispatchEvent(new Event("change")); })()`);
   await cdp.evaluate(`(() => { const input = document.querySelector("#editor-base_url"); input.value = "https://changed.example.test/v1"; input.dispatchEvent(new Event("input")); })()`);
   assert.equal(await cdp.evaluate('document.querySelector("#editor-model-options").disabled'), true);
   assert.equal(await cdp.evaluate('document.querySelector("#editor-model-options").options.length'), 1);
