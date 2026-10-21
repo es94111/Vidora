@@ -44,7 +44,7 @@ Open <http://127.0.0.1:8000>. The app binds to localhost by default and stores i
 
 ## Tests
 
-The test runner uses the standard library; install `requirements.txt` first for the saved-key encryption tests. Tests need no network access; they create a throwaway database per test and stub the AI, storage, and download providers. The frontend tests additionally need Node on the `PATH` and skip themselves if it is missing. SQLite must be built with the JSON functions (the official Python images provide them), which the tag filter uses.
+The test runner uses the standard library; install `requirements.txt` first for the saved-key encryption tests. Tests need no network access; they create a throwaway database per test and stub the AI, storage, and download providers. The frontend tests additionally need Node on the `PATH` and skip themselves if it is missing. The optional administrator smoke test runs in an installed Chromium browser and skips itself when none can start; set `VIDORA_TEST_BROWSER` to a browser binary to choose one explicitly. SQLite must be built with the JSON functions (the official Python images provide them), which the tag filter uses.
 
 ```sh
 python3 -m unittest discover -s tests -t .
