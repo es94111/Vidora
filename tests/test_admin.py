@@ -706,6 +706,19 @@ class AdminServiceTests(AdminStoreTestCase):
         self.assertIn(ai.AUTH_FAILURE_HINT, str(failure))
         self.assertNotIn("secret body", str(failure))
 
+    def test_gemini_models_400_suggests_a_matching_api_key_without_exposing_the_body(self):
+        service = self.make_service(
+            base_url="https://generativelanguage.googleapis.com/v1beta", protocol="auto")
+        opener = mock.Mock()
+        opener.open.side_effect = urllib.error.HTTPError(
+            "https://generativelanguage.googleapis.com/v1beta/models", 400, "Bad Request", {},
+            io.BytesIO(b"private provider response"))
+        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener):
+            error = self.assert_admin_error(502, admin.test_service, ADMIN, service["id"])
+        self.assertIn("Google Gemini", str(error))
+        self.assertIn("Gemini API 金鑰", str(error))
+        self.assertNotIn("private provider response", str(error))
+
     def test_models_test_reports_sanitized_network_failures_and_audits_them(self):
         service = self.make_service()
         opener = mock.Mock()
