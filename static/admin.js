@@ -1095,7 +1095,7 @@ async function openServiceEditor(service = null, clone = false) {
   const choices = [["", "選擇金鑰（不顯示內容）"], ...keys.map((key) => [key.id, `${key.name} · ${key.read_only ? "環境" : "後台"}${key.enabled ? "" : " · 已停用 / 未設定"}`])];
   if (service?.key_id && !keys.some((key) => key.id === service.key_id)) choices.push([service.key_id, `${service.key_id} · 目前綁定（不可用）`]);
   const key = inputField("key_id", "綁定 API 金鑰", service?.key_id || "", { required: true, choices, help: "下拉清單只包含金鑰名稱與狀態，不會讀取金鑰內容。請先在 AI 金鑰管理新增或設定環境金鑰。" });
-  const model = inputField("model", "模型名稱", service?.model || "", { required: true, maxLength: 160, placeholder: "輸入或選擇供應商提供的模型 ID", help: "可直接輸入模型 ID，或按下方「讀取可用模型」從供應商清單選擇。" });
+  const model = inputField("model", "模型名稱", service?.model || "", { required: true, maxLength: 160, placeholder: "輸入或選擇供應商提供的模型 ID", help: "可直接輸入模型 ID，或按下方「讀取可用模型」從供應商清單選擇；清單會依服務類型過濾，用途未確認的模型會列在「其他模型」。" });
   const modelPicker = element("div", "form-field");
   const modelPickerLabel = element("label", "", "供應商模型清單");
   modelPickerLabel.htmlFor = "editor-model-options";
@@ -1161,37 +1161,57 @@ async function openServiceEditor(service = null, clone = false) {
     try {
       const result = await api("/api/admin/services/models", {
         method: "POST",
-        body: { base_url: baseUrl, protocol: protocol.input.value, key_id: keyId, ...(secret ? { secret } : {}) },
+        body: { base_url: baseUrl, protocol: protocol.input.value, kind: kind.input.value, key_id: keyId, ...(secret ? { secret } : {}) },
       });
       if (generation !== modelGeneration || !adminState.authorized || !model.input.isConnected) return;
       if (!Array.isArray(result.models)) throw new Error("伺服器回傳的模型清單格式不正確。");
-      const models = result.models.filter((item) => item && typeof item.id === "string" && item.id);
+      const clean = (items) => items.filter((item) => item && typeof item.id === "string" && item.id);
+      const recommended = clean(result.models);
+      const other = Array.isArray(result.other) ? clean(result.other) : [];
+      const models = [...recommended, ...other];
+      const total = Number.isInteger(result.total) && result.total >= 0 ? result.total : recommended.length;
+      const otherTotal = Number.isInteger(result.other_total) && result.other_total >= 0 ? result.other_total : other.length;
+      const filtered = Number.isInteger(result.filtered) && result.filtered > 0 ? result.filtered : 0;
       modelSelect.replaceChildren();
       if (!models.length) {
-        const empty = element("option", "", "供應商未回傳可用模型");
+        const empty = element("option", "", "沒有適用於此服務的模型");
         empty.value = "";
         modelSelect.append(empty);
-        setModelStatus("供應商未回傳可用模型；請確認 API 格式、端點與金鑰權限。", true);
+        if (filtered) setModelStatus(`供應商回傳的 ${number(filtered)} 個模型都不適用於${kindLabel(kind.input.value)}（已隱藏）。請確認服務類型，或直接輸入模型 ID。`, true);
+        else setModelStatus("供應商未回傳可用模型；請確認 API 格式、端點與金鑰權限。", true);
         return;
       }
       const placeholder = element("option", "", "選擇讀取到的模型");
       placeholder.value = "";
       modelSelect.append(placeholder);
-      models.forEach((item) => {
-        const text = typeof item.label === "string" && item.label && item.label !== item.id ? `${item.label}（${item.id}）` : item.id;
-        const option = element("option", "", text);
-        option.value = item.id;
-        modelSelect.append(option);
-      });
+      const appendGroup = (label, items) => {
+        if (!items.length) return;
+        const group = element("optgroup");
+        group.label = label;
+        items.forEach((item) => {
+          const text = typeof item.label === "string" && item.label && item.label !== item.id ? `${item.label}（${item.id}）` : item.id;
+          const option = element("option", "", text);
+          option.value = item.id;
+          group.append(option);
+        });
+        modelSelect.append(group);
+      };
+      appendGroup(kind.input.value === "transcription" ? "適用於語音轉錄" : "適用於對話", recommended);
+      appendGroup("其他模型（用途未確認，請自行判斷）", other);
       modelSelect.disabled = false;
       const current = model.input.value.trim();
       if (models.some((item) => item.id === current)) modelSelect.value = current;
-      else if (!current && models.length === 1) {
-        model.input.value = models[0].id;
-        modelSelect.value = models[0].id;
+      else if (!current && recommended.length === 1) {
+        model.input.value = recommended[0].id;
+        modelSelect.value = recommended[0].id;
       }
-      const total = Number.isInteger(result.total) && result.total >= 0 ? result.total : models.length;
-      setModelStatus(`已讀取 ${number(total)} 個模型${result.truncated ? `，僅顯示前 ${number(models.length)} 個` : ""}。請從選單選擇，或直接編輯模型名稱。`);
+      let message = recommended.length
+        ? `已讀取 ${number(total)} 個適用於${kindLabel(kind.input.value)}的模型`
+        : `未找到明確標示為${kindLabel(kind.input.value)}的模型`;
+      if (otherTotal) message += `${recommended.length ? "，" : "；"}另有 ${number(otherTotal)} 個用途未確認的模型，請自行判斷`;
+      if (filtered) message += `；已隱藏 ${number(filtered)} 個不相容此服務的模型`;
+      if (result.truncated) message += `，僅顯示前 ${number(models.length)} 個`;
+      setModelStatus(`${message}。請從選單選擇，或直接編輯模型名稱。`);
     } catch (error) {
       if (generation === modelGeneration && adminState.authorized && model.input.isConnected) setModelStatus(error.message, true);
     } finally {
@@ -1209,6 +1229,7 @@ async function openServiceEditor(service = null, clone = false) {
   });
   url.input.addEventListener("input", () => resetModelOptions());
   protocol.input.addEventListener("change", () => resetModelOptions());
+  kind.input.addEventListener("change", () => resetModelOptions("服務類型已變更，請重新讀取模型清單。"));
   key.input.addEventListener("change", () => resetModelOptions("金鑰已變更，請重新讀取模型清單。"));
   const enabled = checkboxField("enabled", "啟用服務", service ? service.enabled : true);
   const isDefault = checkboxField("is_default", "設為此類型的預設服務", service ? service.is_default : false);
