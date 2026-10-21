@@ -606,6 +606,8 @@ def test_service(actor, service_id):
             detail = f"（供應商回應 {error.code}）"
             if error.code in (401, 403):
                 detail += ai.AUTH_FAILURE_HINT
+            elif error.code == 400 and ai.resolve_protocol(base_url, protocol) == "gemini":
+                detail += "；若使用 Google Gemini，請確認金鑰是 Gemini API 金鑰，而非其他供應商的金鑰"
             error.close()
         elif isinstance(error, urllib.error.URLError) and isinstance(error.reason, socket.gaierror):
             detail = "（無法解析供應商主機名稱）"
