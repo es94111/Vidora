@@ -16,6 +16,7 @@ echo "🚀 啟動新容器..."
 docker run -d \
   --name vidora \
   --platform linux/amd64 \
+  --add-host=host.docker.internal:host-gateway \
   -p 8000:8000 \
   -v "$SCRIPT_DIR/data:/data" \
   --env-file "$SCRIPT_DIR/.env" \

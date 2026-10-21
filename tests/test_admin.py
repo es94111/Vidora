@@ -528,10 +528,15 @@ class AdminServiceTests(AdminStoreTestCase):
 
     def test_service_validation_rejects_unsafe_or_invalid_configuration(self):
         changes = [
-            {"base_url": "http://plain.example/v1"}, {"base_url": "https://user:password@example.com/v1"},
+            {"base_url": "http://plain.example/v1"}, {"base_url": "http://10.0.0.5:8317/v1"}, {"base_url": "https://user:password@example.com/v1"},
             {"base_url": "https://example.com/v1?key=value"}, {"base_url": "https://example.com/v1#fragment"},
             {"base_url": "https:///v1"}, {"base_url": "https://example.com:0/v1"},
-            {"base_url": "https://example.com:not-a-port/v1"}, {"kind": "embedding"},
+            {"base_url": "https://example.com:not-a-port/v1"},
+            {"base_url": "http://127.0.0.1:8317/v1?key=secret"},
+            {"base_url": "http://127.0.0.1.evil.com/v1"}, {"base_url": "http://0177.0.0.1:8317/v1"},
+            {"base_url": "http://%31%32%37.0.0.1:8317/v1"},
+            {"base_url": "http://127.0.0.1\\@evil.com:8317/v1"},
+            {"base_url": "https://ho st/v1"}, {"kind": "embedding"},
             {"key_id": "missing-key"}, {"model": ""}, {"enabled": "false"}, {"is_default": 1},
         ]
         for change in changes:
@@ -543,6 +548,22 @@ class AdminServiceTests(AdminStoreTestCase):
         self.assert_admin_error(400, admin.save_service, ADMIN, {"kind": "transcription"}, service["id"])
         self.assert_admin_error(404, admin.save_service, ADMIN, {}, "unknown")
         self.assert_admin_error(404, admin.delete_service, ADMIN, "unknown")
+
+    def test_service_validation_allows_http_only_for_loopback_and_host_gateway(self):
+        endpoints = (
+            "http://127.0.0.1:8317/v1",
+            "http://localhost:8317/v1",
+            "http://api.localhost:8317/v1",
+            "http://[::1]:8317/v1",
+            "http://[::1]/v1",
+            "http://[::ffff:127.0.0.1]:8317/v1",
+            "http://host.docker.internal:8317/v1",
+        )
+        for endpoint in endpoints:
+            with self.subTest(endpoint=endpoint):
+                self.assertEqual(admin._base_url(endpoint), endpoint)
+        self.make_service(base_url="http://127.0.0.1:8317/v1")
+        self.assertEqual(self.db_rows("SELECT base_url FROM ai_services")[0]["base_url"], "http://127.0.0.1:8317/v1")
 
     def test_environment_services_are_visible_but_not_editable_or_deletable(self):
         items = admin.list_services({})["items"]

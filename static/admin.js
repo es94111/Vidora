@@ -125,6 +125,55 @@ function protocolLabel(value) {
   return Object.fromEntries(PROTOCOL_CHOICES)[value || "auto"] || value;
 }
 
+const LOCAL_ENDPOINT_HOSTS = new Set(["localhost", "host.docker.internal"]);
+const DNS_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
+
+function localEndpointHost(host, normalizedHost) {
+  if (!/^[\x00-\x7f]+$/.test(host)) return false;
+  const lowerHost = host.toLowerCase();
+  const ipv4 = /^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$/.exec(lowerHost);
+  if (ipv4) return Number(ipv4[1]) === 127 && ipv4.slice(1).every((part) => Number(part) <= 255);
+  if (normalizedHost === "[::1]") return true;
+  const mappedIpv4 = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/i.exec(normalizedHost);
+  if (mappedIpv4) return (parseInt(mappedIpv4[1], 16) >> 8) === 127;
+  if (lowerHost.length > 253 || !DNS_NAME_PATTERN.test(lowerHost) || lowerHost.split(".").some((label) => label.length > 63)) return false;
+  return LOCAL_ENDPOINT_HOSTS.has(lowerHost) || (lowerHost.length > 10 && lowerHost.endsWith(".localhost"));
+}
+
+function validateApiEndpoint(value) {
+  let parsed;
+  try { parsed = new URL(value); } catch (_) { throw new Error("請輸入有效的 HTTPS API 端點。"); }
+  const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/([^/?#]*)/.exec(value);
+  if (!match) throw new Error("請輸入有效的 HTTPS API 端點。");
+  const scheme = match[1].toLowerCase();
+  const authority = match[2];
+  const unsafeMessage = "端點不可包含帳號密碼、查詢參數或片段，請勿將金鑰放入網址。";
+  if (parsed.username || parsed.password || authority.includes("@") || /[%\\\\]/.test(authority)
+      || value.includes("?") || value.includes("#")) throw new Error(unsafeMessage);
+  let host;
+  let port = "";
+  if (authority.startsWith("[")) {
+    const end = authority.indexOf("]");
+    if (end < 0) throw new Error("請輸入有效的 HTTPS API 端點。");
+    host = authority.slice(1, end);
+    const remainder = authority.slice(end + 1);
+    if (remainder && !remainder.startsWith(":")) throw new Error("請輸入有效的 HTTPS API 端點。");
+    port = remainder ? remainder.slice(1) : "";
+  } else {
+    const colon = authority.indexOf(":");
+    host = colon < 0 ? authority : authority.slice(0, colon);
+    port = colon < 0 ? "" : authority.slice(colon + 1);
+    if (port.includes(":") || host.includes("[") || host.includes("]")) throw new Error("請輸入有效的 HTTPS API 端點。");
+  }
+  if (!host || (port && (!/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535))) {
+    throw new Error("請輸入有效的 HTTPS API 端點。");
+  }
+  if (scheme !== "https" && scheme !== "http") throw new Error("端點僅支援 HTTPS。");
+  if (scheme === "http" && !localEndpointHost(host, parsed.hostname.toLowerCase())) {
+    throw new Error("端點僅支援 HTTPS；HTTP 僅限本機端點（localhost、127.x.x.x、::1、*.localhost、host.docker.internal）。");
+  }
+}
+
 function badge(text, tone = "muted") {
   return element("span", `badge ${tone}`, text);
 }
@@ -1041,7 +1090,7 @@ async function openServiceEditor(service = null, clone = false) {
   const editing = service && !clone && !service.read_only;
   const name = inputField("name", "服務名稱", service ? `${service.name}${clone ? "（自訂）" : ""}` : "", { required: true, maxLength: 120, placeholder: "例如：主要對話服務" });
   const kind = inputField("kind", "服務類型", service?.kind || "chat", { choices: [["chat", "對話"], ["transcription", "語音轉錄"]], disabled: Boolean(editing), help: editing ? "既有服務無法更改類型；如需不同類型，請新增服務。" : "" });
-  const url = inputField("base_url", "API 端點", service?.base_url || "", { type: "url", required: true, maxLength: 1000, placeholder: "https://api.example.com/v1", help: "僅支援 HTTPS。不要把金鑰放在網址、帳號密碼或查詢參數內。" });
+  const url = inputField("base_url", "API 端點", service?.base_url || "", { type: "url", required: true, maxLength: 1000, placeholder: "https://api.example.com/v1", help: "公開端點僅支援 HTTPS；HTTP 僅限 localhost、127.x.x.x、::1、::ffff:127.x.x.x、*.localhost 或 host.docker.internal。不要把金鑰放在網址、帳號密碼或查詢參數內。" });
   const protocol = inputField("protocol", "API 格式", service?.protocol || "auto", { choices: PROTOCOL_CHOICES, help: "自動偵測會依端點網址判斷。若金鑰回應 401 / 403，請改選與供應商相符的格式（OpenAI、Gemini 或 OpenAI 相容）。" });
   const model = inputField("model", "模型名稱", service?.model || "", { required: true, maxLength: 160, placeholder: "輸入供應商提供的模型 ID" });
   const choices = [["", "選擇金鑰（不顯示內容）"], ...keys.map((key) => [key.id, `${key.name} · ${key.read_only ? "環境" : "後台"}${key.enabled ? "" : " · 已停用 / 未設定"}`])];
@@ -1051,9 +1100,7 @@ async function openServiceEditor(service = null, clone = false) {
   const isDefault = checkboxField("is_default", "設為此類型的預設服務", service ? service.is_default : false);
   const note = element("p", "inline-note warning", "同一類型只會保留一個預設服務。已有後台設定、但未啟用預設服務時，該能力會停用，不會自動回退到環境設定。環境服務本身無法編輯或刪除。");
   showEditor(editing ? "編輯 AI 服務" : clone ? "建立自訂服務設定" : "新增 AI 服務", "先綁定金鑰、指定模型，再選擇是否設為預設。儲存後可執行不含推論的連線測試。", [name.node, kind.node, url.node, protocol.node, model.node, key.node, enabled.node, isDefault.node, note], async () => {
-    let parsed;
-    try { parsed = new URL(url.input.value.trim()); } catch (_) { throw new Error("請輸入有效的 HTTPS API 端點。"); }
-    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash) throw new Error("端點僅支援 HTTPS，且不可包含帳號密碼、查詢參數或片段，請勿將金鑰放入網址。");
+    validateApiEndpoint(url.input.value.trim());
     if ((!editing || isDefault.input.checked || service?.is_default) && !await askConfirm("確認 AI 服務設定？", `類型：${kindLabel(kind.input.value)}\n${isDefault.input.checked && enabled.input.checked ? "此服務將成為該類型的預設服務，取代原本的預設選擇。" : "此變更可能使該類型沒有啟用中的預設服務，並停用對應 AI 能力；不會自動回退到環境服務。"}`, "確認儲存", false)) return false;
     await api(editing ? `/api/admin/services/${encodeURIComponent(service.id)}` : "/api/admin/services", {
       method: editing ? "PUT" : "POST", body: { name: name.input.value.trim(), kind: kind.input.value, base_url: url.input.value.trim(), protocol: protocol.input.value, model: model.input.value.trim(), key_id: key.input.value, enabled: enabled.input.checked, is_default: isDefault.input.checked },

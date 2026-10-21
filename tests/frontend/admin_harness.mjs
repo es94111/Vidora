@@ -591,9 +591,16 @@ try {
   await waitFor('!document.querySelector("#editorError").hidden && !adminState.editorBusy');
   assert.match(await text("#editorError"), /僅支援 HTTPS/);
   assert.equal(requests.length, beforeUnsafeEndpoint, "HTTP endpoints are rejected before sending key bindings");
-  await submitEditor({ base_url: "https://voice.example.test/v1", name: "自訂轉錄", key_id: "key-1" });
+  for (const base_url of ["http://0177.0.0.1:8317/v1", "http://127.1:8317/v1", "http://10.0.0.5:8317/v1"]) {
+    await submitEditor({ base_url });
+    await waitFor('!document.querySelector("#editorError").hidden && !adminState.editorBusy');
+    assert.match(await text("#editorError"), /僅支援 HTTPS/);
+    assert.equal(requests.length, beforeUnsafeEndpoint, `${base_url} is rejected before sending key bindings`);
+  }
+  await submitEditor({ base_url: "http://127.0.0.1:8317/v1", name: "自訂轉錄", key_id: "key-1" });
   await confirm();
   await editorClosed();
+  assert.equal(lastMutation("/api/admin/services").body.base_url, "http://127.0.0.1:8317/v1", "loopback HTTP endpoints are saved");
   assert.equal(lastMutation("/api/admin/services").body.kind, "transcription");
   assert.equal(Object.hasOwn(lastMutation("/api/admin/services").body, "read_only"), false);
   assert.equal(lastMutation("/api/admin/services").body.protocol, "auto", "protocol defaults to auto");
