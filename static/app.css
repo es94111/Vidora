@@ -778,3 +778,38 @@ body.ask-ai-compact .assistant-card{padding-top:11px}
   .ask-context-controls{gap:7px}
   .ask-bottom span{font-size:11px}
 }
+
+/* 字幕編輯對話框：逐句校正原文與譯文 */
+.subtitle-editor-dialog{width:min(780px,calc(100% - 28px));max-height:min(88vh,880px);flex-direction:column;gap:0}
+/* An author `display` would beat the UA's `dialog:not([open]){display:none}`,
+   so the flex layout is only applied while the dialog is open. */
+.subtitle-editor-dialog[open]{display:flex}
+.subtitle-editor-dialog .reading-dialog-header{align-items:flex-start}
+.subtitle-editor-dialog .reading-dialog-header h2{display:flex;align-items:center;gap:2px}
+.subtitle-editor-tools{position:static;flex-wrap:wrap;margin:12px 0 0}
+.subtitle-editor-tools .search-box{flex:1;min-width:150px}
+.subtitle-editor-tools .search-box input{width:100%}
+.subtitle-editor-tools>.icon-button{height:30px;width:auto;min-width:30px}
+.subtitle-editor-dialog .transcript-list{max-height:44vh;margin:12px 0 0;padding:0;overflow:auto}
+.subtitle-editor-dialog .transcript-row{grid-template-columns:52px 1fr}
+.subtitle-editor-dialog .transcript-empty{min-height:150px}
+.subtitle-editor-dialog .transcript-footer{margin-top:0}
+.subtitle-editor-dialog .translation-cues-section{margin-top:14px}
+/* The export formats open inside the menu itself: a floating submenu would
+   hang off the right edge of the viewport, where the menu is anchored. */
+.video-actions-menu .export-menu-wrap{position:static}
+.video-actions-menu .export-menu{position:static;inset:auto;width:100%;min-width:0;margin:2px 0 4px 12px;padding:2px 0 2px 10px;border:0;border-left:2px solid var(--line);border-radius:0;background:transparent;box-shadow:none}
+.video-actions-menu .export-menu a{font-size:11px;padding:7px 9px}
+@media(max-width:600px){
+  .subtitle-editor-dialog .transcript-list{max-height:38vh}
+}
+@media(prefers-color-scheme:dark){
+  .subtitle-editor-tools .search-box{background:#0b1113;border-color:#2b3a3c}
+  .subtitle-editor-tools .search-box input{color:#e5eeee}
+  .subtitle-editor-tools>.icon-button{background:#141c1e;color:#cfe7e8}
+  .subtitle-editor-dialog .transcript-row{border-top-color:#222c2e}
+  .subtitle-editor-dialog .transcript-row:hover{background:#141c1e}
+  .video-actions-menu .export-menu{border-left-color:#334345}
+  .video-actions-menu .export-menu a{color:#d4dfdf}
+  .video-actions-menu .export-menu a:hover{background:#1e2d2f}
+}

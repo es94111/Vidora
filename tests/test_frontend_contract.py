@@ -218,6 +218,15 @@ class MarkupIntegrityTests(unittest.TestCase):
         for hook in ("tagEditor", "tagFilterBar", "folderDialog", "jobCenterDialog", "activeJobBadge"):
             self.assertIn(f'id="{hook}"', page, hook)
 
+    def test_a_closed_dialog_is_never_given_a_display(self):
+        """A `display` on a dialog beats the UA's `dialog:not([open]){display:none}`."""
+        css = STYLE.read_text(encoding="utf-8")
+        page = INDEX.read_text(encoding="utf-8")
+        for classes in re.findall(r'<dialog[^>]*class="([^"]*)"', page):
+            for name in classes.split():
+                for declaration in re.findall(rf"\.{re.escape(name)}\{{([^}}]*)\}}", css):
+                    self.assertNotIn("display:", declaration, f".{name} would reveal a closed dialog")
+
 
 class PageContractTests(unittest.TestCase):
     def test_the_page_has_no_duplicate_element_ids(self):

@@ -1221,6 +1221,40 @@ assert.ok(
   `the user must be told what happened: ${byId("toast").textContent}`,
 );
 
+// --- the cue editor lives in its own dialog, not on the page (M3) -----------
+const editorPage = readFileSync(new URL("../../static/index.html", import.meta.url), "utf8");
+assert.ok(
+  !/<section[^>]*class="[^"]*transcript-card/.test(editorPage),
+  "the transcript card must no longer sit on the page",
+);
+assert.ok(
+  editorPage.includes('id="subtitleEditorDialog"'),
+  "the subtitle editor must be a dialog",
+);
+for (const hook of [
+  "transcriptSearch", "transcriptList", "transcriptEmpty", "transcriptFooter",
+  "transcriptFileInput", "importTranscriptButton", "transcribeButton", "translateButton",
+  "segmentCount", "translationCuesSection", "translationCueCount", "translationCueList",
+  "batchEditButton", "subtitleRevisionButton", "exportMenu",
+  "subtitleEditorButton", "importTranscriptMenuButton", "translateMenuButton",
+  "batchEditMenuButton", "subtitleRevisionMenuButton", "exportMenuButton",
+]) {
+  assert.ok(editorPage.includes(`id="${hook}"`), `the page must keep the ${hook} control`);
+}
+assert.ok(
+  !editorPage.includes('id="transcript-card"'),
+  "the removed card must not leave a stray element behind",
+);
+
+context.openSubtitleEditor();
+assert.equal(byId("subtitleEditorDialog").open, true, "the subtitle editor must open");
+assert.equal(byId("transcriptSearch").value, "", "opening the editor clears the search");
+assert.equal(evaluate("state.editingSegmentId"), null, "opening the editor clears the cue being edited");
+assert.ok(byId("transcriptList").children.length >= 1, "the editor must list the cues");
+assert.equal(byId("segmentCount").textContent, "1", "the editor shows the cue count");
+context.closeDialogById("#subtitleEditorDialog");
+assert.equal(byId("subtitleEditorDialog").open, false, "the subtitle editor must close");
+
 byId("batchStripLineBreaks").checked = true;
 byId("batchFind").value = "";
 byId("batchRegex").checked = false;

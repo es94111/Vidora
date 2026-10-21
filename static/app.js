@@ -4,7 +4,7 @@ const state = {
   tags: [], libraryTotal: 0, refreshToken: 0, searchTimer: null,
   config: {}, session: {}, toastTimer: null, saveTimer: null, progressTimer: null,
   currentJob: null, jobPolling: false, refreshedJobIds: new Set(), openedTranslationPreviewIds: new Set(),
-  translationPreview: null,
+  translationPreview: null, translationPreviewOpener: null,
   jobs: [], jobCenterTimer: null, jobBadgeTimer: null, folderDialogId: null,
   lexicon: { entries: [], revision: 0, limit: 0, max_source_length: 0},
   correctionLexicon: { entries: [], revision: 0, limit: 0, max_field_length: 0, dirty: false},
@@ -813,6 +813,8 @@ async function openVideo(videoId) {
   $("#askAiToggleButton").title = "開啟 Ask AI";
   $("#videoActionsMenu").hidden = true;
   $("#moreActionsButton").setAttribute("aria-expanded", "false");
+  $("#exportMenu").hidden = true;
+  $("#exportMenuButton").setAttribute("aria-expanded", "false");
   state.chatHistory = [];
   state.chatToken += 1;  // a late answer must never land in another video's panel
   state.currentJob = null;
@@ -820,6 +822,8 @@ async function openVideo(videoId) {
   state.currentFolderId = state.video.folder_id || state.currentFolderId;
   saveLibrarySelection();
   state.editingSegmentId = null;
+  state.editingTranslationCueId = null;
+  state.splittingTranslationCueId = null;
   state.askSnapshot = null;  // a snapshot belongs to the video it was taken on
   state.askFixedTimeMs = null;  // and so does the moment it fixed
   state.askFixedTimeVideoId = "";
@@ -2184,11 +2188,12 @@ async function runTranscription(button = $("#transcribeButton")) {
   }
 }
 
-async function runTranslation() {
+async function runTranslation(opener = $("#translateButton")) {
   if (!state.video || !activeSegments().length) return;
   if (!state.config.ai_available) return notify(AI_KEY_HINT);
   try {
     await startVideoJob("translate_preview");
+    state.translationPreviewOpener = opener;
     notify("已在背景產生候選翻譯；完成後可逐段比較，再選擇是否套用");
   } catch (error) {
     notify(error.message);
@@ -2231,7 +2236,7 @@ function renderTranslationPreview(preview) {
     ? `這份候選是根據字幕修訂 r${preview.base_revision} 產生；目前字幕已更新，為保護新修改，不能套用。`
     : `候選根據字幕修訂 r${preview.base_revision} 產生，共 ${preview.items?.length || 0} 段。檢視完成後可套用，套用會保留目前字幕版本。`;
   $("#applyTranslationPreviewButton").disabled = Boolean(preview.stale) || !(preview.items || []).length;
-  openDialogById("#translationPreviewDialog", $("#translateButton"));
+  openDialogById("#translationPreviewDialog", state.translationPreviewOpener || $("#translateButton"));
 }
 
 async function openTranslationPreview(videoId, previewId, force = false) {
@@ -3227,11 +3232,21 @@ function renderBatchPreview(result, title) {
   }
 }
 
-function openBatchEdit() {
+function openSubtitleEditor(opener = $("#subtitleEditorButton")) {
+  if (!state.video) return notify("請先開啟影片");
+  state.editingSegmentId = null;
+  state.editingTranslationCueId = null;
+  state.splittingTranslationCueId = null;
+  $("#transcriptSearch").value = "";
+  renderTranscript();
+  openDialogById("#subtitleEditorDialog", opener);
+}
+
+function openBatchEdit(opener = $("#batchEditButton")) {
   if (!state.video) return notify("請先開啟影片");
   $("#batchPreviewList").replaceChildren();
   batchStatus(`目前字幕修訂 r${state.video.current_subtitle_revision ?? 0}；套用後會保留舊版本。`);
-  openDialogById("#batchEditDialog", $("#batchEditButton"));
+  openDialogById("#batchEditDialog", opener);
   $("#batchFind").focus();
 }
 
@@ -3330,11 +3345,11 @@ async function applyCueOperations(operations, description) {
   }
 }
 
-async function openRevisions() {
+async function openRevisions(opener = $("#subtitleRevisionButton")) {
   if (!state.video) return notify("請先開啟影片");
   $("#revisionList").replaceChildren();
   $("#revisionCurrent").textContent = `目前修訂 r${state.video.current_subtitle_revision ?? 0}`;
-  openDialogById("#revisionDialog", $("#subtitleRevisionButton"));
+  openDialogById("#revisionDialog", opener);
   try {
     const payload = await request(`/api/videos/${state.video.id}/subtitle-revisions`);
     state.subtitleRevisions = payload.revisions || [];
@@ -4039,6 +4054,12 @@ function renderProcessingStatus(job) {
   $("#transcribeButton").title = transcriptionUnavailable ? TRANSCRIPTION_KEY_HINT : "需要 FFmpeg 與轉錄服務金鑰";
   $("#translateButton").disabled = !activeSegments().length || active || aiUnavailable;
   $("#translateButton").title = aiUnavailable ? AI_KEY_HINT : "";
+  $("#translateMenuButton").disabled = !activeSegments().length || active || aiUnavailable;
+  $("#translateMenuButton").title = aiUnavailable ? AI_KEY_HINT : "";
+  $("#importTranscriptMenuButton").disabled = !state.video || active;
+  $("#batchEditMenuButton").disabled = !activeSegments().length || active;
+  $("#subtitleRevisionMenuButton").disabled = !state.video || active;
+  $("#exportMenuButton").disabled = !state.video;
   $("#generateSummaryButton").disabled = !state.config.ai_available || !activeSegments().length;
   $("#refetchVideoButton").disabled = !state.video?.source_url || active;
   $("#embedCaptionsButton").disabled = !state.video?.has_media || !activeSegments().length || active;
@@ -4679,9 +4700,26 @@ function wireEvents() {
   $("#generateSummaryButton").addEventListener("click", () => openReading().then(generateReading));
   $("#editTranscriptButton").addEventListener("click", () => {
     if (!activeSegments().length) { $("#importTranscriptButton").click(); return; }
+    openSubtitleEditor($("#editTranscriptButton"));
     state.editingSegmentId = activeSegments()[0].id;
     renderTranscript();
     $("#transcriptList").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  $("#subtitleEditorButton").addEventListener("click", () => openSubtitleEditor($("#subtitleEditorButton")));
+  $("#closeSubtitleEditorButton").addEventListener("click", () => closeDialogById("#subtitleEditorDialog"));
+  $("#importTranscriptMenuButton").addEventListener("click", () => {
+    if (!state.video) return notify("請先開啟影片");
+    openSubtitleEditor($("#importTranscriptMenuButton"));
+    $("#transcriptFileInput").click();
+  });
+  $("#translateMenuButton").addEventListener("click", () => runTranslation($("#translateMenuButton")));
+  $("#batchEditMenuButton").addEventListener("click", () => openBatchEdit($("#batchEditMenuButton")));
+  $("#subtitleRevisionMenuButton").addEventListener("click", () => openRevisions($("#subtitleRevisionMenuButton")));
+  $("#exportMenuButton").addEventListener("click", (event) => {
+    event.stopPropagation();
+    const menu = $("#exportMenu");
+    menu.hidden = !menu.hidden;
+    $("#exportMenuButton").setAttribute("aria-expanded", String(!menu.hidden));
   });
   $("#embedCaptionsButton").addEventListener("click", () => openCaptionOutput("embed"));
   $("#librarySearch").addEventListener("input", (event) => {
@@ -4911,18 +4949,21 @@ function wireEvents() {
   document.querySelectorAll("[data-question]").forEach((button) => {
     button.addEventListener("click", () => askQuestion(button.dataset.question));
   });
-  $("#exportButton").addEventListener("click", () => {
-    $("#exportMenu").hidden = !$("#exportMenu").hidden;
-  });
   $("#exportMenu").querySelectorAll("[data-format]").forEach((link) => {
     link.addEventListener("click", (event) => {
       event.preventDefault();
       $("#exportMenu").hidden = true;
+      $("#exportMenuButton").setAttribute("aria-expanded", "false");
+      $("#videoActionsMenu").hidden = true;
+      $("#moreActionsButton").setAttribute("aria-expanded", "false");
       downloadExport(link.dataset.format);
     });
   });
   document.addEventListener("click", (event) => {
-    if (!event.target.closest(".transcript-tools")) $("#exportMenu").hidden = true;
+    if (!event.target.closest(".export-menu-wrap")) {
+      $("#exportMenu").hidden = true;
+      $("#exportMenuButton").setAttribute("aria-expanded", "false");
+    }
   });
   $("#deleteVideoButton").addEventListener("click", async () => {
     if (!state.video || !window.confirm(`要刪除「${state.video.title}」與它的字幕嗎？`)) return;
