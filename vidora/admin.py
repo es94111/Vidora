@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import threading
 import time
 import urllib.error
@@ -587,7 +588,7 @@ def test_service(actor, service_id):
         url = ai._gemini_roots(base_url)["api"] + "/models"
         headers = {"x-goog-api-key": key}
     else:
-        url = ai._openai_base_url(base_url, protocol) + "/models"
+        url = ai.reachable_url(ai._openai_base_url(base_url, protocol) + "/models")
         headers = {"Authorization": f"Bearer {key}"}
     request = urllib.request.Request(url, headers=headers)
     start = time.monotonic()
@@ -597,11 +598,21 @@ def test_service(actor, service_id):
                 raise AdminError(502, "供應商未通過模型清單連線檢查。")
             if len(response.read(1_048_577)) > 1_048_576:
                 raise AdminError(502, "供應商模型清單回應過大。")
+    except AdminError:
+        raise
     except (urllib.error.URLError, OSError, ValueError) as error:
+        detail = ""
         if isinstance(error, urllib.error.HTTPError):
+            detail = f"（供應商回應 {error.code}）"
+            if error.code in (401, 403):
+                detail += ai.AUTH_FAILURE_HINT
             error.close()
+        elif isinstance(error, urllib.error.URLError) and isinstance(error.reason, socket.gaierror):
+            detail = "（無法解析供應商主機名稱）"
+        elif isinstance(error, urllib.error.URLError) and isinstance(error.reason, ConnectionRefusedError):
+            detail = "（連線被拒絕）"
         audit(actor, "service.test_failed", service_id)
-        raise AdminError(502, "無法讀取供應商模型清單，請檢查網址、金鑰與伺服器網路；未送出推論請求。") from None
+        raise AdminError(502, f"無法讀取供應商模型清單{detail}，請檢查網址、金鑰與伺服器網路；未送出推論請求。") from None
     elapsed = int((time.monotonic() - start) * 1000)
     audit(actor, "service.test", service_id)
     return {"ok": True, "message": "模型清單連線成功；未測試推論能力。", "latency_ms": elapsed}

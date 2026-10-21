@@ -204,6 +204,43 @@ class GeminiProviderTests(unittest.TestCase):
         self.assertEqual(ai.gemini_language_code(""), "")
 
 
+class ContainerEndpointTests(unittest.TestCase):
+    """A loopback provider is on the Docker host, not inside the container."""
+
+    def test_loopback_endpoints_use_the_docker_host_alias_in_a_container(self):
+        with mock.patch.object(ai, "_in_container", return_value=True):
+            self.assertEqual(ai.reachable_url("http://127.0.0.1:8317/v1/models"),
+                             "http://host.docker.internal:8317/v1/models")
+            self.assertEqual(ai.reachable_url("http://localhost:8317/v1"),
+                             "http://host.docker.internal:8317/v1")
+            self.assertEqual(ai.reachable_url("http://[::1]:8317/v1"),
+                             "http://host.docker.internal:8317/v1")
+            self.assertEqual(ai.reachable_url("http://api.localhost:8317/v1"),
+                             "http://host.docker.internal:8317/v1")
+            self.assertEqual(ai.reachable_url("http://127.0.0.1/v1"),
+                             "http://host.docker.internal/v1")
+
+    def test_non_loopback_endpoints_are_left_alone_in_a_container(self):
+        with mock.patch.object(ai, "_in_container", return_value=True):
+            for value in ("https://api.openai.com/v1", "http://host.docker.internal:8317/v1", ""):
+                self.assertEqual(ai.reachable_url(value), value)
+
+    def test_endpoints_are_untouched_outside_a_container(self):
+        with mock.patch.object(ai, "_in_container", return_value=False):
+            self.assertEqual(ai.reachable_url("http://127.0.0.1:8317/v1"), "http://127.0.0.1:8317/v1")
+
+    def test_container_requests_go_to_the_docker_host_alias(self):
+        with mock.patch.dict(os.environ, {
+            "VIDORA_CHAT_API_KEY": "chat-key",
+            "VIDORA_CHAT_BASE_URL": "http://127.0.0.1:8317/v1",
+            "VIDORA_CHAT_MODEL": "chat-model",
+        }, clear=True), mock.patch.object(ai, "_in_container", return_value=True), \
+                mock.patch.object(ai, "_open", return_value=({}, json.dumps(chat_response()).encode())) as opened:
+            self.assertEqual(ai.complete([{"role": "user", "content": "hi"}]), "ok")
+        self.assertEqual(opened.call_args.args[0].full_url,
+                         "http://host.docker.internal:8317/v1/chat/completions")
+
+
 class ProtocolTests(unittest.TestCase):
     """An explicit API format wins over whatever the host name suggests."""
 

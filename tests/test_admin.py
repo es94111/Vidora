@@ -682,6 +682,30 @@ class AdminServiceTests(AdminStoreTestCase):
         self.assertEqual(request.get_header("Authorization"), "Bearer " + PROVIDER_ENV["VIDORA_CHAT_API_KEY"])
         self.assertIsNone(request.get_header("X-goog-api-key"))
 
+    def test_connectivity_test_points_loopback_services_at_the_docker_host(self):
+        service = self.make_service(base_url="http://127.0.0.1:8317/v1")
+        with mock.patch.object(ai, "_in_container", return_value=True):
+            request = self._run_connectivity_test(service["id"])
+        self.assertEqual(request.full_url, "http://host.docker.internal:8317/v1/models")
+
+    def test_environment_connectivity_test_points_loopback_services_at_the_docker_host(self):
+        with mock.patch.dict(os.environ, {"VIDORA_CHAT_BASE_URL": "http://127.0.0.1:8317/v1"}), \
+                mock.patch.object(ai, "_in_container", return_value=True):
+            request = self._run_connectivity_test("env-chat")
+        self.assertEqual(request.full_url, "http://host.docker.internal:8317/v1/models")
+
+    def test_models_test_reports_the_status_without_the_provider_body(self):
+        service = self.make_service()
+        unauthorized = urllib.error.HTTPError(
+            "https://managed.example/v1/models", 401, "Unauthorized", {}, io.BytesIO(b"secret body"))
+        opener = mock.Mock()
+        opener.open.side_effect = unauthorized
+        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener):
+            failure = self.assert_admin_error(502, admin.test_service, ADMIN, service["id"])
+        self.assertIn("401", str(failure))
+        self.assertIn(ai.AUTH_FAILURE_HINT, str(failure))
+        self.assertNotIn("secret body", str(failure))
+
     def test_models_test_reports_sanitized_network_failures_and_audits_them(self):
         service = self.make_service()
         opener = mock.Mock()
