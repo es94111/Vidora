@@ -133,6 +133,17 @@
                 <button type="button" id="transcribeFromMenuButton">重新轉錄語音</button>
                 <button type="button" id="processVideoButton">重新執行轉錄、翻譯與摘要</button>
                 <button type="button" id="editTranscriptButton">校正字幕</button>
+                <button type="button" id="subtitleEditorButton">字幕編輯</button>
+                <button type="button" id="importTranscriptMenuButton">匯入字幕</button>
+                <button type="button" id="translateMenuButton">重新翻譯（先比較）</button>
+                <button type="button" id="batchEditMenuButton">批次校正字幕</button>
+                <button type="button" id="subtitleRevisionMenuButton">字幕版本</button>
+                <div class="export-menu-wrap">
+                  <button type="button" id="exportMenuButton" aria-expanded="false" aria-haspopup="true">匯出字幕</button>
+                  <div class="export-menu" id="exportMenu" hidden>
+                    <a href="#" data-format="vtt">雙語 WebVTT</a><a href="#" data-format="srt">雙語 SRT</a><a href="#" data-format="ass">雙語 ASS</a><a href="#" data-format="json">字幕 JSON</a>
+                  </div>
+                </div>
                 <button type="button" id="embedCaptionsButton">建立內嵌字幕副本</button>
                 <button type="button" id="exportCaptionsJobButton">背景輸出字幕影片</button>
                 <button type="button" id="openJobCenterFromMenuButton" data-open-job-center>處理工作與日誌</button>
@@ -160,47 +171,6 @@
                     <span id="captionSource"></span>
                     <span id="captionTranslation"></span>
                   </div>
-                </div>
-              </section>
-
-              <section class="transcript-card card">
-                <div class="section-header transcript-header">
-                  <div>
-                    <div class="section-eyebrow">YOUR NOTES, IN SYNC</div>
-                    <h2>影片逐字稿 <span class="count-pill" id="segmentCount">0</span></h2>
-                  </div>
-                  <div class="transcript-tools">
-                    <label class="search-box"><span>⌕</span><input id="transcriptSearch" type="search" placeholder="搜尋字幕" aria-label="搜尋字幕"></label>
-                    <button class="icon-button toolbar-text-button" id="batchEditButton" type="button" title="批次校正字幕">批次校正</button>
-                    <button class="icon-button toolbar-text-button" id="subtitleRevisionButton" type="button" title="檢視字幕版本">版本</button>
-                    <button class="icon-button" id="exportButton" type="button" title="匯出字幕" aria-label="匯出字幕">↓</button>
-                    <div class="export-menu" id="exportMenu" hidden>
-                      <a href="#" data-format="vtt">雙語 WebVTT</a><a href="#" data-format="srt">雙語 SRT</a><a href="#" data-format="ass">雙語 ASS</a><a href="#" data-format="json">字幕 JSON</a>
-                    </div>
-                  </div>
-                </div>
-
-                <div id="transcriptEmpty" class="transcript-empty">
-                  <div class="document-icon">▤</div>
-                  <strong>匯入字幕，開始和影片一起學習</strong>
-                  <span>支援 SRT、WebVTT、JSON 與純文字</span>
-                  <div class="empty-actions">
-                    <button class="outline-button" id="importTranscriptButton" type="button">匯入字幕</button>
-                    <button class="text-button" id="transcribeButton" type="button" title="需要 FFmpeg 與 AI API 金鑰">自動轉錄 <span>✳</span></button>
-                  </div>
-                </div>
-                <input id="transcriptFileInput" type="file" accept=".srt,.vtt,.txt,.json,text/vtt,text/plain,application/json" hidden>
-                <div class="transcript-list" id="transcriptList"></div>
-                <section class="translation-cues-section" id="translationCuesSection" hidden aria-labelledby="translationCuesHeading">
-                  <div class="translation-cues-heading">
-                    <h3 id="translationCuesHeading">譯文字幕 <span class="count-pill" id="translationCueCount">0</span></h3>
-                    <span>時間與分段可獨立於原文調整</span>
-                  </div>
-                  <div class="translation-cue-list" id="translationCueList"></div>
-                </section>
-                <div class="transcript-footer" id="transcriptFooter" hidden>
-                  <span>字幕時間會對應影片原始時間軸</span>
-                  <button class="text-button" id="translateButton" type="button" title="先產生候選譯文供逐段比較">重新翻譯（先比較） <span>→</span></button>
                 </div>
               </section>
 
@@ -337,6 +307,39 @@
     <div class="reading-dialog-actions"><button class="outline-button" id="copyReadingButton" type="button" disabled>複製內容</button><button class="small-primary" id="readingGenerateButton" type="button">生成摘要</button></div>
     <nav class="reading-tabs" id="readingTabs" aria-label="摘要與逐字稿類型" role="tablist"></nav>
     <article class="reading-content" id="readingContent" aria-live="polite"></article>
+  </dialog>
+  <dialog class="batch-dialog subtitle-editor-dialog" id="subtitleEditorDialog" aria-labelledby="subtitleEditorTitle">
+    <div class="reading-dialog-header">
+      <div><h2 id="subtitleEditorTitle">字幕編輯 <span class="count-pill" id="segmentCount">0</span></h2><p>逐句校正原文與譯文，或合併、刪除與拆分字幕片段</p></div>
+      <button class="icon-button" id="closeSubtitleEditorButton" type="button" aria-label="關閉字幕編輯">×</button>
+    </div>
+    <div class="transcript-tools subtitle-editor-tools">
+      <label class="search-box"><span>⌕</span><input id="transcriptSearch" type="search" placeholder="搜尋字幕" aria-label="搜尋字幕"></label>
+      <button class="icon-button toolbar-text-button" id="batchEditButton" type="button" title="批次校正字幕">批次校正</button>
+      <button class="icon-button toolbar-text-button" id="subtitleRevisionButton" type="button" title="檢視字幕版本">版本</button>
+    </div>
+    <div id="transcriptEmpty" class="transcript-empty">
+      <div class="document-icon">▤</div>
+      <strong>匯入字幕，開始和影片一起學習</strong>
+      <span>支援 SRT、WebVTT、JSON 與純文字</span>
+      <div class="empty-actions">
+        <button class="outline-button" id="importTranscriptButton" type="button">匯入字幕</button>
+        <button class="text-button" id="transcribeButton" type="button" title="需要 FFmpeg 與 AI API 金鑰">自動轉錄 <span>✳</span></button>
+      </div>
+    </div>
+    <input id="transcriptFileInput" type="file" accept=".srt,.vtt,.txt,.json,text/vtt,text/plain,application/json" hidden>
+    <div class="transcript-list" id="transcriptList"></div>
+    <section class="translation-cues-section" id="translationCuesSection" hidden aria-labelledby="translationCuesHeading">
+      <div class="translation-cues-heading">
+        <h3 id="translationCuesHeading">譯文字幕 <span class="count-pill" id="translationCueCount">0</span></h3>
+        <span>時間與分段可獨立於原文調整</span>
+      </div>
+      <div class="translation-cue-list" id="translationCueList"></div>
+    </section>
+    <div class="transcript-footer" id="transcriptFooter" hidden>
+      <span>字幕時間會對應影片原始時間軸</span>
+      <button class="text-button" id="translateButton" type="button" title="先產生候選譯文供逐段比較">重新翻譯（先比較） <span>→</span></button>
+    </div>
   </dialog>
   <dialog class="batch-dialog" id="batchEditDialog" aria-labelledby="batchEditTitle">
     <div class="reading-dialog-header">
