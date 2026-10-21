@@ -1,6 +1,6 @@
 /** Exercises the real administrator page in an installed Chromium browser, without npm dependencies. */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
@@ -8,14 +8,22 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+// Packaging can leave a launcher behind that only starts when a snap or flatpak
+// runtime is present, so each candidate must answer --version before it is used.
+function runs(path) {
+  if (!existsSync(path)) return false;
+  const probe = spawnSync(path, ["--version"], { timeout: 15000, stdio: "ignore" });
+  return probe.status === 0;
+}
 const browser = [
   process.env.VIDORA_TEST_BROWSER,
   process.env.PROGRAMFILES && join(process.env.PROGRAMFILES, "Google", "Chrome", "Application", "chrome.exe"),
   process.env["PROGRAMFILES(X86)"] && join(process.env["PROGRAMFILES(X86)"], "Microsoft", "Edge", "Application", "msedge.exe"),
   process.env.PROGRAMFILES && join(process.env.PROGRAMFILES, "Microsoft", "Edge", "Application", "msedge.exe"),
-  "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome",
+  "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable",
+  "/usr/bin/microsoft-edge", "/snap/bin/chromium",
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-].find((path) => path && existsSync(path));
+].find((path) => path && runs(path));
 if (!browser) {
   console.log("ADMIN_BROWSER_UNAVAILABLE: set VIDORA_TEST_BROWSER to an installed Chromium browser");
   process.exit(0);
@@ -342,21 +350,27 @@ async function editorClosed() {
 }
 
 try {
-  processHandle = spawn(browser, ["--headless=new", "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-sync", "--disable-component-update", "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], {
+  processHandle = spawn(browser, ["--headless=new", "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-sync", "--disable-component-update", "--no-first-run", "--no-default-browser-check", "--no-sandbox", "--disable-dev-shm-usage", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], {
     stdio: ["ignore", "ignore", "pipe"],
     env: { ...process.env, TEMP: profile, TMP: profile, TMPDIR: profile },
   });
-  const endpoint = await new Promise((resolve, reject) => {
-    let output = "";
-    const timeout = setTimeout(() => reject(new Error(`Browser start timed out: ${output.slice(-1000)}`)), 20000);
-    processHandle.once("error", (error) => { clearTimeout(timeout); reject(error); });
-    processHandle.once("exit", (code) => { clearTimeout(timeout); reject(new Error(`Browser exited ${code}: ${output.slice(-1000)}`)); });
-    processHandle.stderr.on("data", (chunk) => {
-      output += chunk;
-      const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(output);
-      if (match) { clearTimeout(timeout); resolve(match[1]); }
+  let endpoint;
+  try {
+    endpoint = await new Promise((resolve, reject) => {
+      let output = "";
+      const timeout = setTimeout(() => reject(new Error(`Browser start timed out: ${output.slice(-1000)}`)), 20000);
+      processHandle.once("error", (error) => { clearTimeout(timeout); reject(error); });
+      processHandle.once("exit", (code) => { clearTimeout(timeout); reject(new Error(`Browser exited ${code}: ${output.slice(-1000)}`)); });
+      processHandle.stderr.on("data", (chunk) => {
+        output += chunk;
+        const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(output);
+        if (match) { clearTimeout(timeout); resolve(match[1]); }
+      });
     });
-  });
+  } catch (error) {
+    console.log(`ADMIN_BROWSER_UNAVAILABLE: ${browser} could not start: ${error.message}`);
+    process.exit(0);
+  }
   const debuggerBase = endpoint.replace(/^ws:/, "http:").split("/devtools/")[0];
   const targets = await (await fetch(`${debuggerBase}/json/list`)).json();
   const page = targets.find((target) => target.type === "page");

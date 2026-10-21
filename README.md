@@ -44,7 +44,7 @@ Open <http://127.0.0.1:8000>. The app binds to localhost by default and stores i
 
 ## Tests
 
-The test runner uses the standard library; install `requirements.txt` first for the saved-key encryption tests. Tests need no network access; they create a throwaway database per test and stub the AI, storage, and download providers. The frontend tests additionally need Node on the `PATH` and skip themselves if it is missing. SQLite must be built with the JSON functions (the official Python images provide them), which the tag filter uses.
+The test runner uses the standard library; install `requirements.txt` first for the saved-key encryption tests. Tests need no network access; they create a throwaway database per test and stub the AI, storage, and download providers. The frontend tests additionally need Node on the `PATH` and skip themselves if it is missing. The optional administrator smoke test runs in an installed Chromium browser and skips itself when none can start; set `VIDORA_TEST_BROWSER` to a browser binary to choose one explicitly. SQLite must be built with the JSON functions (the official Python images provide them), which the tag filter uses.
 
 ```sh
 python3 -m unittest discover -s tests -t .
@@ -87,6 +87,35 @@ python3 -m unittest discover -s tests -t .
 | `tests/test_subtitle_layout.py` | Unicode-safe, language-aware subtitle line breaking and reading warnings |
 | `tests/test_subtitle_layout_api.py` | Subtitle layout preview, apply, restore and conflict contracts |
 | `tests/test_subtitle_layout_store.py` | Layout revisions, deduplication, active history and owner isolation |
+
+## Security automation
+
+The repository runs these checks automatically:
+
+| Workflow | Trigger | Checks |
+| --- | --- | --- |
+| `.github/workflows/ci.yml` | Pull requests and pushes to `main` | Installs `requirements.txt` and runs the full test suite on Python 3.12, with Node 24 for the frontend harness. |
+| `.github/workflows/security.yml` | Pull requests, pushes to `main`, and a weekly schedule | `pip-audit` for runtime dependencies, Gitleaks over the full Git history, Semgrep Python rules, and zizmor for the workflow files. |
+| `.github/workflows/container-security.yml` | `Dockerfile` or `requirements.txt` changes, pushes to `main`, and a weekly schedule | Builds the image and scans its OS and Python packages with Trivy. |
+
+Each scan writes a report to the workflow run summary and uploads it as an artifact for 30 days. Jobs fail on findings that meet their configured thresholds (HIGH/CRITICAL for Trivy, ERROR for Semgrep), so a required check blocks a vulnerable change.
+
+Dependabot is configured in `.github/dependabot.yml` with grouped weekly updates for pip packages, GitHub Actions, and the Docker base image. Dependabot alerts and automated security fixes are enabled on the repository, so security updates are proposed as soon as an advisory is published; merge them after the CI and security checks pass.
+
+GitHub-native code scanning, dependency review, and secret scanning require GitHub Code Security on private repositories. The workflows above use tools that run without that license. Enable Code Security as well if you want findings in the Security tab, SARIF uploads, and push protection. Gitleaks Action is free for personal accounts; organizations need a free `GITLEAKS_LICENSE` secret.
+
+For effective gates, require the CI and security jobs on `main` in **Settings → Branches** and keep the default branch protected.
+
+Run the same checks locally:
+
+```sh
+python3 -m pip install -r requirements-dev.txt
+pip-audit -r requirements.txt --strict
+semgrep scan --config p/python --severity ERROR
+gitleaks detect --source . --config .gitleaks.toml
+docker build -t vidora:scan .
+docker run --rm aquasec/trivy:0.76.1 image --severity HIGH,CRITICAL --ignore-unfixed vidora:scan
+```
 
 ## Run with Docker
 
