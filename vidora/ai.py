@@ -1,5 +1,6 @@
 import collections
 import ast
+import ipaddress
 import json
 import os
 import re
@@ -101,6 +102,63 @@ _VERSION_SEGMENT = re.compile(r"v[0-9]+[a-z]*")
 # are explicit, so a gateway or proxy is not misread because of its address.
 PROTOCOLS = ("auto", "openai", "gemini", "openai_compatible")
 AUTH_FAILURE_HINT = "請確認 API Key 有效且屬於此端點，並在 AI 服務設定中選擇正確的 API 格式。"
+
+# Inside a container loopback is the container itself, so a local AI service on
+# the machine that runs Docker is only reachable through the host gateway. The
+# deploy scripts map that gateway to this name.
+DOCKER_HOST_ALIAS = "host.docker.internal"
+_LOCAL_HOST_SUFFIX = ".localhost"
+_CONTAINER_MARKERS = ("docker", "containerd", "kubepods", "podman", "lxc")
+
+
+def _in_container():
+    """Whether Vidora itself runs in a container rather than on the host."""
+    if Path("/.dockerenv").exists():
+        return True
+    for name in ("/proc/self/cgroup", "/proc/1/cgroup"):
+        try:
+            cgroup = Path(name).read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if any(marker in cgroup for marker in _CONTAINER_MARKERS):
+            return True
+    return False
+
+
+def _loopback_host(host):
+    """Whether a host name or address resolves to this machine only."""
+    host = str(host or "").lower()
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(_LOCAL_HOST_SUFFIX):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    mapped = getattr(address, "ipv4_mapped", None)
+    return address.is_loopback or bool(mapped is not None and mapped.is_loopback)
+
+
+def reachable_url(value):
+    """Send loopback addresses to the Docker host when Vidora is containerised.
+
+    A service configured as ``http://127.0.0.1:<port>/v1`` points at the
+    container itself once Vidora is deployed in Docker, which makes every AI
+    call fail although the provider runs fine on the host. Rewriting the host
+    keeps the saved setting meaningful on the host and in the container.
+    """
+    text = str(value or "")
+    if not text or not _in_container():
+        return text
+    try:
+        parts = urllib.parse.urlsplit(text)
+    except ValueError:
+        return text
+    if not _loopback_host(parts.hostname):
+        return text
+    netloc = DOCKER_HOST_ALIAS + (f":{parts.port}" if parts.port else "")
+    return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
 
 def _setting(name, *fallbacks):
@@ -297,7 +355,7 @@ def _open(request, timeout=120, retry=True):
 
 def _request(url, data, api_key, content_type="application/json", timeout=120):
     request = urllib.request.Request(
-        url,
+        reachable_url(url),
         data=data,
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": content_type},
         method="POST",
@@ -402,7 +460,7 @@ def _gemini_audio_type(audio_path):
 
 def _gemini_roots(base_url):
     """The native Gemini roots behind an address that may carry /openai."""
-    parts = urllib.parse.urlsplit(str(base_url or "").rstrip("/"))
+    parts = urllib.parse.urlsplit(str(reachable_url(base_url)).rstrip("/"))
     path = parts.path.rstrip("/")
     if path.endswith(GEMINI_OPENAI_SUFFIX):
         path = path[: -len(GEMINI_OPENAI_SUFFIX)]

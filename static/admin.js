@@ -1090,7 +1090,7 @@ async function openServiceEditor(service = null, clone = false) {
   const editing = service && !clone && !service.read_only;
   const name = inputField("name", "服務名稱", service ? `${service.name}${clone ? "（自訂）" : ""}` : "", { required: true, maxLength: 120, placeholder: "例如：主要對話服務" });
   const kind = inputField("kind", "服務類型", service?.kind || "chat", { choices: [["chat", "對話"], ["transcription", "語音轉錄"]], disabled: Boolean(editing), help: editing ? "既有服務無法更改類型；如需不同類型，請新增服務。" : "" });
-  const url = inputField("base_url", "API 端點", service?.base_url || "", { type: "url", required: true, maxLength: 1000, placeholder: "https://api.example.com/v1", help: "公開端點僅支援 HTTPS；HTTP 僅限 localhost、127.x.x.x、::1、::ffff:127.x.x.x、*.localhost 或 host.docker.internal。不要把金鑰放在網址、帳號密碼或查詢參數內。" });
+  const url = inputField("base_url", "API 端點", service?.base_url || "", { type: "url", required: true, maxLength: 1000, placeholder: "https://api.example.com/v1", help: "公開端點僅支援 HTTPS；HTTP 僅限 localhost、127.x.x.x、::1、::ffff:127.x.x.x、*.localhost 或 host.docker.internal。Vidora 在 Docker 內執行時，這些本機位址會自動改走 Docker 主機。不要把金鑰放在網址、帳號密碼或查詢參數內。" });
   const protocol = inputField("protocol", "API 格式", service?.protocol || "auto", { choices: PROTOCOL_CHOICES, help: "自動偵測會依端點網址判斷。若金鑰回應 401 / 403，請改選與供應商相符的格式（OpenAI、Gemini 或 OpenAI 相容）。" });
   const model = inputField("model", "模型名稱", service?.model || "", { required: true, maxLength: 160, placeholder: "輸入供應商提供的模型 ID" });
   const choices = [["", "選擇金鑰（不顯示內容）"], ...keys.map((key) => [key.id, `${key.name} · ${key.read_only ? "環境" : "後台"}${key.enabled ? "" : " · 已停用 / 未設定"}`])];
