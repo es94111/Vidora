@@ -350,21 +350,27 @@ async function editorClosed() {
 }
 
 try {
-  processHandle = spawn(browser, ["--headless=new", "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-sync", "--disable-component-update", "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], {
+  processHandle = spawn(browser, ["--headless=new", "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-sync", "--disable-component-update", "--no-first-run", "--no-default-browser-check", "--no-sandbox", "--disable-dev-shm-usage", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], {
     stdio: ["ignore", "ignore", "pipe"],
     env: { ...process.env, TEMP: profile, TMP: profile, TMPDIR: profile },
   });
-  const endpoint = await new Promise((resolve, reject) => {
-    let output = "";
-    const timeout = setTimeout(() => reject(new Error(`Browser start timed out: ${output.slice(-1000)}`)), 20000);
-    processHandle.once("error", (error) => { clearTimeout(timeout); reject(error); });
-    processHandle.once("exit", (code) => { clearTimeout(timeout); reject(new Error(`Browser exited ${code}: ${output.slice(-1000)}`)); });
-    processHandle.stderr.on("data", (chunk) => {
-      output += chunk;
-      const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(output);
-      if (match) { clearTimeout(timeout); resolve(match[1]); }
+  let endpoint;
+  try {
+    endpoint = await new Promise((resolve, reject) => {
+      let output = "";
+      const timeout = setTimeout(() => reject(new Error(`Browser start timed out: ${output.slice(-1000)}`)), 20000);
+      processHandle.once("error", (error) => { clearTimeout(timeout); reject(error); });
+      processHandle.once("exit", (code) => { clearTimeout(timeout); reject(new Error(`Browser exited ${code}: ${output.slice(-1000)}`)); });
+      processHandle.stderr.on("data", (chunk) => {
+        output += chunk;
+        const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(output);
+        if (match) { clearTimeout(timeout); resolve(match[1]); }
+      });
     });
-  });
+  } catch (error) {
+    console.log(`ADMIN_BROWSER_UNAVAILABLE: ${browser} could not start: ${error.message}`);
+    process.exit(0);
+  }
   const debuggerBase = endpoint.replace(/^ws:/, "http:").split("/devtools/")[0];
   const targets = await (await fetch(`${debuggerBase}/json/list`)).json();
   const page = targets.find((target) => target.type === "page");
