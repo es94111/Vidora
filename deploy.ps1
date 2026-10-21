@@ -29,6 +29,7 @@ $dockerArgs = @(
     'run', '-d',
     '--name', 'vidora',
     '--platform', 'linux/amd64',
+    '--add-host=host.docker.internal:host-gateway',
     '--restart', 'unless-stopped',
     '-p', '8000:8000',
     '-v', "$ScriptDir\data:/data"

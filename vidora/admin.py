@@ -3,6 +3,7 @@ import base64
 import csv
 import hashlib
 import io
+import ipaddress
 import json
 import os
 import re
@@ -358,15 +359,90 @@ def delete_key(actor, key_id):
     return {"deleted": True}
 
 
+LOCAL_ENDPOINT_HOSTS = frozenset({"localhost", "host.docker.internal"})
+LOCAL_ENDPOINT_SUFFIX = ".localhost"
+_IPV6_LOOPBACK = ipaddress.ip_address("::1")
+_DNS_NAME_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$")
+_PORT_RE = re.compile(r"[0-9]+")
+
+
+def _local_endpoint_host(host):
+    """回報主機名稱是否為正規的本機端點（僅接受 loopback 與 Docker host gateway）。"""
+    if not host or not host.isascii():
+        return False
+    host = host.lower()
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is not None:
+        if address.version == 6:
+            if address == _IPV6_LOOPBACK:
+                return True
+            mapped = getattr(address, "ipv4_mapped", None)
+            return bool(mapped is not None and mapped.is_loopback)
+        return address.is_loopback
+    if not _DNS_NAME_RE.fullmatch(host) or len(host) > 253 or any(len(label) > 63 for label in host.split(".")):
+        return False
+    if host in LOCAL_ENDPOINT_HOSTS:
+        return True
+    return len(host) > len(LOCAL_ENDPOINT_SUFFIX) and host.endswith(LOCAL_ENDPOINT_SUFFIX)
+
+
+def _split_endpoint_authority(authority):
+    """把原始網址權限部分拆成 (主機, 埠)，格式不合法時回傳 None。"""
+    if (not authority or "\\" in authority or "%" in authority or "@" in authority
+            or re.search(r"[\s\x00-\x20\x7f]", authority)):
+        return None
+    port_text = ""
+    if authority.startswith("["):
+        end = authority.find("]")
+        if end < 0:
+            return None
+        host = authority[1:end]
+        remainder = authority[end + 1:]
+        if remainder:
+            if not remainder.startswith(":"):
+                return None
+            port_text = remainder[1:]
+        try:
+            if ipaddress.ip_address(host).version != 6:
+                return None
+        except ValueError:
+            return None
+    else:
+        host, separator, port_text = authority.partition(":")
+        if "[" in host or "]" in host or (separator and ":" in port_text):
+            return None
+    if not host:
+        return None
+    port = None
+    if port_text:
+        if not _PORT_RE.fullmatch(port_text):
+            return None
+        port = int(port_text)
+        if not 1 <= port <= 65535:
+            return None
+    return host, port
+
+
 def _base_url(value):
     value = _text(value, "API 網址", 1000).rstrip("/")
     try:
         parts = urllib.parse.urlsplit(value)
-        valid = bool(parts.hostname and parts.port != 0)
     except ValueError:
-        valid = False
-    if not valid or parts.scheme != "https" or parts.username or parts.password or parts.query or parts.fragment:
-        raise AdminError(400, "API 網址必須是 HTTPS，不可含帳密、查詢參數或片段。")
+        raise AdminError(400, "API 網址格式不正確。")
+    if (parts.username is not None or parts.password is not None or parts.query or parts.fragment
+            or "?" in value or "#" in value):
+        raise AdminError(400, "API 網址不可含帳密、查詢參數或片段，請勿將金鑰放入網址。")
+    authority = _split_endpoint_authority(parts.netloc)
+    if authority is None:
+        raise AdminError(400, "API 網址格式不正確。")
+    host, _port = authority
+    if parts.scheme not in {"http", "https"}:
+        raise AdminError(400, "API 網址僅支援 HTTPS。")
+    if parts.scheme == "http" and not _local_endpoint_host(host):
+        raise AdminError(400, "API 網址僅支援 HTTPS；HTTP 僅限本機端點（localhost、127.x.x.x、::1、*.localhost、host.docker.internal）。")
     return value
 
 
