@@ -553,6 +553,22 @@ class TranslateBatchTests(unittest.TestCase):
         reply = json.dumps({"translations": [{"id": 1, "text": " 世界 "}, {"id": 0, "text": "你好"}]})
         self.assertEqual(self.translate(reply), ["你好", "世界"])
 
+    def test_a_code_fenced_reply_is_parsed(self):
+        reply = "```json\n" + json.dumps(
+            {"translations": [{"id": 0, "text": "你好"}, {"id": 1, "text": "世界"}]}
+        ) + "\n```"
+        self.assertEqual(self.translate(reply), ["你好", "世界"])
+
+    def test_an_invisible_prefix_is_ignored(self):
+        payload = json.dumps({"translations": [{"id": 0, "text": "你好"}, {"id": 1, "text": "世界"}]})
+        for prefix, suffix in (("\ufeff", ""), ("\u200b", ""), ("\u2060", "\u200b")):
+            with self.subTest(prefix=repr(prefix), suffix=repr(suffix)):
+                self.assertEqual(self.translate(prefix + payload + suffix), ["你好", "世界"])
+
+    def test_prose_around_the_object_is_ignored(self):
+        payload = json.dumps({"translations": [{"id": 0, "text": "你好"}, {"id": 1, "text": "世界"}]})
+        self.assertEqual(self.translate(f"以下是翻譯結果：\n{payload}\n希望有幫助。"), ["你好", "世界"])
+
     def test_prompt_keeps_each_translation_within_its_timed_caption(self):
         reply = json.dumps({"translations": [{"id": 0, "text": "第一段"}, {"id": 1, "text": "第二段"}]})
         segments = [{"source_text": "A sentence fragment"}, {"source_text": "the sentence continues"}]
@@ -617,6 +633,66 @@ class TranslateBatchTests(unittest.TestCase):
         self.assertIn("已截斷", error.exception.detail)
         self.assertIn(f"共 {len(reply)} 字元", error.exception.detail)
         self.assertLess(len(error.exception.detail), ai.TRANSLATION_RAW_LIMIT + 500)
+
+
+class TranslateCueBatchTests(unittest.TestCase):
+    SEGMENTS = [
+        {"id": 513, "source_text": "Hello", "start_ms": 0, "end_ms": 1000, "word_timings": []},
+        {"id": 514, "source_text": "World", "start_ms": 1000, "end_ms": 2000, "word_timings": []},
+    ]
+
+    @staticmethod
+    def reply(prefix="", suffix=""):
+        payload = json.dumps({"translations": [
+            {"id": 513, "text": "你好"}, {"id": 514, "text": "世界"},
+        ]})
+        return prefix + payload + suffix
+
+    def translate(self, raw, segments=None):
+        with mock.patch.object(ai, "complete", return_value=raw):
+            return ai.translate_cue_batch(segments or self.SEGMENTS, [])
+
+    def test_a_fenced_reply_is_parsed(self):
+        result = self.translate(self.reply("```json\n", "\n```"))
+        self.assertEqual([item["text"] for item in result], ["你好", "世界"])
+
+    def test_an_invisible_prefix_is_ignored(self):
+        result = self.translate(self.reply("\u200b"))
+        self.assertEqual([item["text"] for item in result], ["你好", "世界"])
+
+    def test_the_detail_names_the_actual_cue_ids(self):
+        with self.assertRaises(ai.TranslationFormatError) as error:
+            self.translate("not json")
+        self.assertIn("預期字幕數：2（id 513, 514）", error.exception.detail)
+
+    def test_missing_ids_are_reported_as_missing_not_blank(self):
+        reply = json.dumps({"translations": [{"id": 513, "text": "你好"}]})
+        with self.assertRaises(ai.TranslationFormatError) as error:
+            self.translate(reply)
+        self.assertIn("缺少的 id：514", error.exception.detail)
+        self.assertIn("空白譯文的 id：（無）", error.exception.detail)
+
+    def test_word_fragments_map_back_to_source_times(self):
+        segments = [{
+            "id": 513, "source_text": "Hello world", "start_ms": 100, "end_ms": 1100,
+            "word_timings": [
+                {"text": "Hello", "start_ms": 100, "end_ms": 500},
+                {"text": "world", "start_ms": 500, "end_ms": 1100},
+            ],
+        }]
+        reply = json.dumps({"translations": [{
+            "id": 513, "text": "你好 世界",
+            "fragments": [
+                {"text": "你好", "word_start": 0, "word_end": 0},
+                {"text": "世界", "word_start": 1, "word_end": 1},
+            ],
+        }]})
+        result = self.translate(reply, segments)[0]
+        self.assertEqual(result["text"], "你好世界")
+        self.assertEqual(
+            [(cue["start_ms"], cue["end_ms"]) for cue in result["cues"]],
+            [(100, 500), (500, 1100)],
+        )
 
 
 class ShortReplyRecoveryTests(unittest.TestCase):

@@ -374,6 +374,33 @@ def _json_body(body, message):
         raise RuntimeError(f"{message}：{error}") from error
 
 
+# Chat models sometimes wrap their JSON in a code fence or prefix it with a
+# zero-width character; both make ``json.loads`` fail on an otherwise valid reply.
+_JSON_INVISIBLE = "\ufeff\u200b\u200c\u200d\u2060"
+
+
+def _parse_json_reply(raw):
+    """Decode a model reply, tolerating code fences, invisible prefixes and surrounding prose."""
+    text = str(raw or "").strip(_JSON_INVISIBLE + " \t\r\n")
+    if text.startswith("```"):
+        newline = text.find("\n")
+        text = text[newline + 1:] if newline != -1 else text[3:]
+        text = text.rstrip()
+        if text.endswith("```"):
+            text = text[:-3]
+        text = text.strip(_JSON_INVISIBLE + " \t\r\n")
+    try:
+        return json.loads(text)
+    except ValueError:
+        start, end = text.find("{"), text.rfind("}")
+        if 0 <= start < end:
+            try:
+                return json.loads(text[start:end + 1])
+            except ValueError:
+                pass
+        raise
+
+
 def _gemini_request(url, api_key, payload=None, timeout=GEMINI_TIMEOUT):
     """Call the native Gemini API, which authenticates with a key header."""
     headers = {"x-goog-api-key": api_key}
@@ -722,7 +749,7 @@ def translate_batch(segments, glossary, preceding_context=""):
         if any(not by_id.get(index) and index not in recovered for index in expected):
             raise TranslationFormatError(
                 f"翻譯服務未依序回傳所有字幕（{summary}），請稍後重試。",
-                _translation_detail(len(segments), returned_ids, raw, blank),
+                _translation_detail(expected, returned_ids, raw, blank, missing),
             )
         by_id.update(recovered)
     return [by_id[index] for index in expected]
@@ -767,7 +794,7 @@ def translate_cue_batch(segments, glossary, preceding_context=""):
         {"role": "user", "content": prompt},
     ], json_mode=True)
     try:
-        entries = json.loads(raw).get("translations", [])
+        entries = _parse_json_reply(raw).get("translations", [])
         by_id = {}
         for item in entries:
             if not isinstance(item, dict) or "id" not in item:
@@ -779,15 +806,14 @@ def translate_cue_batch(segments, glossary, preceding_context=""):
     except (ValueError, TypeError, AttributeError) as error:
         raise TranslationFormatError(
             f"翻譯服務回傳的內容無法解析（{type(error).__name__}：{error}），請稍後重試。",
-            _translation_detail(len(items), [], raw),
+            _translation_detail(sorted(source_by_id), [], raw),
         ) from error
     expected = set(source_by_id)
     if set(by_id) != expected:
         missing = sorted(expected - set(by_id))
-        unexpected = sorted(set(by_id) - expected)
         raise TranslationFormatError(
             "翻譯服務未依序回傳所有字幕，請稍後重試。",
-            _translation_detail(len(items), sorted(by_id), raw, missing),
+            _translation_detail(sorted(expected), sorted(by_id), raw, missing_ids=missing),
         )
     results = []
     for segment_id, segment in source_by_id.items():
@@ -837,8 +863,11 @@ def translate_cue_batch(segments, glossary, preceding_context=""):
         if not text:
             raise TranslationFormatError(
                 f"翻譯服務回傳空白字幕 id：{segment_id}，請稍後重試。",
-                _translation_detail(len(items), [key for key, value in by_id.items() if value.get("text")], raw,
-                                   [segment_id]),
+                _translation_detail(
+                    sorted(source_by_id),
+                    [key for key, value in by_id.items() if value.get("text")],
+                    raw, [segment_id],
+                ),
             )
         if not normalized_fragments:
             normalized_fragments = [{
@@ -870,7 +899,7 @@ def _request_translations(items, dictionary, preceding_context):
         {"role": "user", "content": prompt},
     ], json_mode=True)
     try:
-        translated = json.loads(raw).get("translations", [])
+        translated = _parse_json_reply(raw).get("translations", [])
         returned = [
             (int(item["id"]), str(item["text"]).strip())
             for item in translated if "id" in item and "text" in item
@@ -878,7 +907,7 @@ def _request_translations(items, dictionary, preceding_context):
     except (ValueError, TypeError, AttributeError) as error:
         raise TranslationFormatError(
             f"翻譯服務回傳的內容無法解析（{type(error).__name__}：{error}），請稍後重試。",
-            _translation_detail(len(items), [], raw),
+            _translation_detail([item["id"] for item in items], [], raw),
         ) from error
     return raw, returned
 
@@ -929,16 +958,19 @@ def _id_list(ids):
     return shown + (f" …等共 {len(ids)} 筆" if len(ids) > TRANSLATION_ID_LIMIT else "")
 
 
-def _translation_detail(expected_count, returned_ids, raw, blank_ids=()):
+def _translation_detail(expected_ids, returned_ids, raw, blank_ids=(), missing_ids=None):
     text = str(raw or "")
+    expected = list(expected_ids)
     counts = collections.Counter(returned_ids)
     duplicated = sorted(index for index, count in counts.items() if count > 1)
     lines = [
-        f"預期字幕數：{expected_count}（id 0–{expected_count - 1}）" if expected_count else "預期字幕數：0",
+        f"預期字幕數：{len(expected)}（id {_id_list(expected)}）" if expected else "預期字幕數：0",
         f"收到的 id（依回傳順序）：{_id_list(returned_ids) or '（無）'}",
         f"重複的 id：{_id_list(duplicated) if duplicated else '（無）'}",
-        f"空白譯文的 id：{_id_list(blank_ids) if blank_ids else '（無）'}",
     ]
+    if missing_ids is not None:
+        lines.append(f"缺少的 id：{_id_list(sorted(missing_ids)) or '（無）'}")
+    lines.append(f"空白譯文的 id：{_id_list(blank_ids) if blank_ids else '（無）'}")
     clipped = text[:TRANSLATION_RAW_LIMIT]
     suffix = f"，已截斷，共 {len(text)} 字元" if len(text) > len(clipped) else ""
     lines.append(f"翻譯服務原始回應（{len(clipped)} 字元{suffix}）：")
@@ -1019,7 +1051,7 @@ def summarise_chunks(chunks, on_progress=None):
                     ),
                 },
             ], json_mode=True)
-            payload = json.loads(raw)
+            payload = _parse_json_reply(raw)
         except admin.AdminError:
             raise
         except Exception as error:
@@ -1210,7 +1242,7 @@ def generate_reading_assets(segments, on_progress=None):
             ),
         },
     ], json_mode=True)
-    payload = json.loads(raw)
+    payload = _parse_json_reply(raw)
     required = (
         "intro_original", "intro_zh", "summary_original", "summary_zh",
         "summary_full_original", "summary_full_zh",
