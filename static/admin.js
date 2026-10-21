@@ -659,7 +659,7 @@ function renderList(section, data) {
   const root = element("div");
   const notes = {
     users: "管理角色由部署環境授權，無法在此授予或移除；營運僅可編輯一般使用者，唯讀角色顯示遮蔽紀錄。額度按 UTC 月份計算；留白代表不限次數，0 代表禁止新 AI 請求。",
-    services: "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。連線測試只讀取 models，不發出計費推論請求。",
+    services: "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。讀取模型清單與連線測試只讀取 models，不發出計費推論請求。",
     keys: "新增金鑰需要部署設定 VIDORA_KEY_ENCRYPTION_KEY，後端以 AES-GCM 加密儲存。環境金鑰只能檢視狀態；使用中的金鑰無法刪除，請先解除服務綁定。",
     usage: "僅儲存請求中繼資料，不包含提示詞、模型回答、圖片或音訊。Token 未回報時顯示「—」，不推估實際帳單費用。日期為含起訖兩日的 UTC 日期。",
     errors: "顯示經遮蔽的錯誤摘要，不提供原始追蹤堆疊。標記已處理只更新追蹤狀態，不會重新執行原工作。日期範圍包含起訖兩日（UTC）。",
@@ -1092,14 +1092,128 @@ async function openServiceEditor(service = null, clone = false) {
   const kind = inputField("kind", "服務類型", service?.kind || "chat", { choices: [["chat", "對話"], ["transcription", "語音轉錄"]], disabled: Boolean(editing), help: editing ? "既有服務無法更改類型；如需不同類型，請新增服務。" : "" });
   const url = inputField("base_url", "API 端點", service?.base_url || "", { type: "url", required: true, maxLength: 1000, placeholder: "https://api.example.com/v1", help: "公開端點僅支援 HTTPS；HTTP 僅限 localhost、127.x.x.x、::1、::ffff:127.x.x.x、*.localhost 或 host.docker.internal。Vidora 在 Docker 內執行時，這些本機位址會自動改走 Docker 主機。不要把金鑰放在網址、帳號密碼或查詢參數內。" });
   const protocol = inputField("protocol", "API 格式", service?.protocol || "auto", { choices: PROTOCOL_CHOICES, help: "自動偵測會依端點網址判斷。若金鑰回應 401 / 403，請改選與供應商相符的格式（OpenAI、Gemini 或 OpenAI 相容）。" });
-  const model = inputField("model", "模型名稱", service?.model || "", { required: true, maxLength: 160, placeholder: "輸入供應商提供的模型 ID" });
   const choices = [["", "選擇金鑰（不顯示內容）"], ...keys.map((key) => [key.id, `${key.name} · ${key.read_only ? "環境" : "後台"}${key.enabled ? "" : " · 已停用 / 未設定"}`])];
   if (service?.key_id && !keys.some((key) => key.id === service.key_id)) choices.push([service.key_id, `${service.key_id} · 目前綁定（不可用）`]);
   const key = inputField("key_id", "綁定 API 金鑰", service?.key_id || "", { required: true, choices, help: "下拉清單只包含金鑰名稱與狀態，不會讀取金鑰內容。請先在 AI 金鑰管理新增或設定環境金鑰。" });
+  const model = inputField("model", "模型名稱", service?.model || "", { required: true, maxLength: 160, placeholder: "輸入或選擇供應商提供的模型 ID", help: "可直接輸入模型 ID，或按下方「讀取可用模型」從供應商清單選擇。" });
+  const modelPicker = element("div", "form-field");
+  const modelPickerLabel = element("label", "", "供應商模型清單");
+  modelPickerLabel.htmlFor = "editor-model-options";
+  const modelSelect = element("select");
+  modelSelect.id = "editor-model-options";
+  modelSelect.disabled = true;
+  const modelPlaceholder = element("option", "", "請先讀取模型清單");
+  modelPlaceholder.value = "";
+  modelSelect.append(modelPlaceholder);
+  const fetchModelsButton = button("讀取可用模型", () => { void loadModels(); }, "button secondary small");
+  const modelPickerActions = element("div", "model-picker-actions");
+  modelPickerActions.append(modelSelect, fetchModelsButton);
+  const temporaryKey = inputField("secret", "臨時 API Key（選填）", "", { type: "password", autoComplete: "new-password", maxLength: 4096, help: "留白時使用上方綁定金鑰。填寫時只隨本次讀取送出，不會儲存或寫入稽核；儲存服務仍需綁定已建立的金鑰。" });
+  temporaryKey.input.removeAttribute("name");
+  temporaryKey.input.setAttribute("spellcheck", "false");
+  temporaryKey.input.setAttribute("autocapitalize", "none");
+  const modelStatus = element("p", "field-help model-status", "尚未讀取模型清單。");
+  modelStatus.setAttribute("role", "status");
+  modelStatus.setAttribute("aria-live", "polite");
+  modelPicker.append(modelPickerLabel, modelPickerActions, temporaryKey.node, modelStatus);
+  let modelGeneration = 0;
+
+  function setModelStatus(message, isError = false) {
+    const className = isError ? "field-help model-status error" : "field-help model-status";
+    if (modelStatus.textContent !== message) modelStatus.textContent = message;
+    if (modelStatus.className !== className) modelStatus.className = className;
+  }
+
+  function resetModelOptions(message = "端點或 API 格式已變更，請重新讀取模型清單。") {
+    modelGeneration += 1;
+    modelSelect.replaceChildren();
+    const option = element("option", "", "請先讀取模型清單");
+    option.value = "";
+    modelSelect.append(option);
+    modelSelect.disabled = true;
+    fetchModelsButton.disabled = false;
+    fetchModelsButton.textContent = "讀取可用模型";
+    setModelStatus(message);
+  }
+
+  async function loadModels() {
+    if (adminState.editorBusy || !adminState.authorized) return;
+    const generation = ++modelGeneration;
+    const baseUrl = url.input.value.trim();
+    try {
+      validateApiEndpoint(baseUrl);
+    } catch (error) {
+      setModelStatus(error.message, true);
+      url.input.focus();
+      return;
+    }
+    const secret = temporaryKey.input.value.trim();
+    const keyId = key.input.value;
+    if (!secret && !keyId) {
+      setModelStatus("請先選擇綁定金鑰，或輸入臨時 API Key。", true);
+      key.input.focus();
+      return;
+    }
+    fetchModelsButton.disabled = true;
+    fetchModelsButton.textContent = "讀取中…";
+    modelSelect.disabled = true;
+    setModelStatus("正在向供應商讀取模型清單…");
+    try {
+      const result = await api("/api/admin/services/models", {
+        method: "POST",
+        body: { base_url: baseUrl, protocol: protocol.input.value, key_id: keyId, ...(secret ? { secret } : {}) },
+      });
+      if (generation !== modelGeneration || !adminState.authorized || !model.input.isConnected) return;
+      if (!Array.isArray(result.models)) throw new Error("伺服器回傳的模型清單格式不正確。");
+      const models = result.models.filter((item) => item && typeof item.id === "string" && item.id);
+      modelSelect.replaceChildren();
+      if (!models.length) {
+        const empty = element("option", "", "供應商未回傳可用模型");
+        empty.value = "";
+        modelSelect.append(empty);
+        setModelStatus("供應商未回傳可用模型；請確認 API 格式、端點與金鑰權限。", true);
+        return;
+      }
+      const placeholder = element("option", "", "選擇讀取到的模型");
+      placeholder.value = "";
+      modelSelect.append(placeholder);
+      models.forEach((item) => {
+        const text = typeof item.label === "string" && item.label && item.label !== item.id ? `${item.label}（${item.id}）` : item.id;
+        const option = element("option", "", text);
+        option.value = item.id;
+        modelSelect.append(option);
+      });
+      modelSelect.disabled = false;
+      const current = model.input.value.trim();
+      if (models.some((item) => item.id === current)) modelSelect.value = current;
+      else if (!current && models.length === 1) {
+        model.input.value = models[0].id;
+        modelSelect.value = models[0].id;
+      }
+      const total = Number.isInteger(result.total) && result.total >= 0 ? result.total : models.length;
+      setModelStatus(`已讀取 ${number(total)} 個模型${result.truncated ? `，僅顯示前 ${number(models.length)} 個` : ""}。請從選單選擇，或直接編輯模型名稱。`);
+    } catch (error) {
+      if (generation === modelGeneration && adminState.authorized && model.input.isConnected) setModelStatus(error.message, true);
+    } finally {
+      if (generation === modelGeneration && model.input.isConnected) {
+        fetchModelsButton.disabled = false;
+        fetchModelsButton.textContent = "讀取可用模型";
+      }
+    }
+  }
+
+  modelSelect.addEventListener("change", () => {
+    if (!modelSelect.value) return;
+    model.input.value = modelSelect.value;
+    model.input.focus();
+  });
+  url.input.addEventListener("input", () => resetModelOptions());
+  protocol.input.addEventListener("change", () => resetModelOptions());
+  key.input.addEventListener("change", () => resetModelOptions("金鑰已變更，請重新讀取模型清單。"));
   const enabled = checkboxField("enabled", "啟用服務", service ? service.enabled : true);
   const isDefault = checkboxField("is_default", "設為此類型的預設服務", service ? service.is_default : false);
   const note = element("p", "inline-note warning", "同一類型只會保留一個預設服務。已有後台設定、但未啟用預設服務時，該能力會停用，不會自動回退到環境設定。環境服務本身無法編輯或刪除。");
-  showEditor(editing ? "編輯 AI 服務" : clone ? "建立自訂服務設定" : "新增 AI 服務", "先綁定金鑰、指定模型，再選擇是否設為預設。儲存後可執行不含推論的連線測試。", [name.node, kind.node, url.node, protocol.node, model.node, key.node, enabled.node, isDefault.node, note], async () => {
+  showEditor(editing ? "編輯 AI 服務" : clone ? "建立自訂服務設定" : "新增 AI 服務", "先綁定金鑰、指定模型，再選擇是否設為預設。儲存後可執行不含推論的連線測試。", [name.node, kind.node, url.node, protocol.node, key.node, model.node, modelPicker, enabled.node, isDefault.node, note], async () => {
     validateApiEndpoint(url.input.value.trim());
     if ((!editing || isDefault.input.checked || service?.is_default) && !await askConfirm("確認 AI 服務設定？", `類型：${kindLabel(kind.input.value)}\n${isDefault.input.checked && enabled.input.checked ? "此服務將成為該類型的預設服務，取代原本的預設選擇。" : "此變更可能使該類型沒有啟用中的預設服務，並停用對應 AI 能力；不會自動回退到環境服務。"}`, "確認儲存", false)) return false;
     await api(editing ? `/api/admin/services/${encodeURIComponent(service.id)}` : "/api/admin/services", {

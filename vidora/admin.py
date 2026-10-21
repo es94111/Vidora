@@ -567,6 +567,31 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _models_endpoint(base_url, protocol, key):
+    from . import ai
+    if ai.resolve_protocol(base_url, protocol) == "gemini":
+        return ai._gemini_roots(base_url)["api"] + "/models", {"x-goog-api-key": key}
+    return (ai.reachable_url(ai._openai_base_url(base_url, protocol) + "/models"),
+            {"Authorization": "Bearer " + key})
+
+
+def _provider_failure_detail(error, base_url, protocol):
+    from . import ai
+    detail = ""
+    if isinstance(error, urllib.error.HTTPError):
+        detail = f"（供應商回應 {error.code}）"
+        if error.code in (401, 403):
+            detail += ai.AUTH_FAILURE_HINT
+        elif error.code == 400 and ai.resolve_protocol(base_url, protocol) == "gemini":
+            detail += "；若使用 Google Gemini，請確認金鑰是 Gemini API 金鑰，而非其他供應商的金鑰"
+        error.close()
+    elif isinstance(error, urllib.error.URLError) and isinstance(error.reason, socket.gaierror):
+        detail = "（無法解析供應商主機名稱）"
+    elif isinstance(error, urllib.error.URLError) and isinstance(error.reason, ConnectionRefusedError):
+        detail = "（連線被拒絕）"
+    return detail
+
+
 def test_service(actor, service_id):
     if service_id.startswith("env-"):
         kind = service_id[4:]
@@ -583,13 +608,7 @@ def test_service(actor, service_id):
         base_url, key, protocol = row["base_url"], _key_value(row["key_id"]), row["protocol"]
     if not key:
         raise AdminError(409, "此服務尚無可用金鑰。")
-    from . import ai
-    if ai.resolve_protocol(base_url, protocol) == "gemini":
-        url = ai._gemini_roots(base_url)["api"] + "/models"
-        headers = {"x-goog-api-key": key}
-    else:
-        url = ai.reachable_url(ai._openai_base_url(base_url, protocol) + "/models")
-        headers = {"Authorization": f"Bearer {key}"}
+    url, headers = _models_endpoint(base_url, protocol, key)
     request = urllib.request.Request(url, headers=headers)
     start = time.monotonic()
     try:
@@ -601,23 +620,113 @@ def test_service(actor, service_id):
     except AdminError:
         raise
     except (urllib.error.URLError, OSError, ValueError) as error:
-        detail = ""
-        if isinstance(error, urllib.error.HTTPError):
-            detail = f"（供應商回應 {error.code}）"
-            if error.code in (401, 403):
-                detail += ai.AUTH_FAILURE_HINT
-            elif error.code == 400 and ai.resolve_protocol(base_url, protocol) == "gemini":
-                detail += "；若使用 Google Gemini，請確認金鑰是 Gemini API 金鑰，而非其他供應商的金鑰"
-            error.close()
-        elif isinstance(error, urllib.error.URLError) and isinstance(error.reason, socket.gaierror):
-            detail = "（無法解析供應商主機名稱）"
-        elif isinstance(error, urllib.error.URLError) and isinstance(error.reason, ConnectionRefusedError):
-            detail = "（連線被拒絕）"
+        detail = _provider_failure_detail(error, base_url, protocol)
         audit(actor, "service.test_failed", service_id)
         raise AdminError(502, f"無法讀取供應商模型清單{detail}，請檢查網址、金鑰與伺服器網路；未送出推論請求。") from None
     elapsed = int((time.monotonic() - start) * 1000)
     audit(actor, "service.test", service_id)
     return {"ok": True, "message": "模型清單連線成功；未測試推論能力。", "latency_ms": elapsed}
+
+
+MODEL_LIST_LIMIT = 500
+
+
+def _parse_models(payload, wire_protocol):
+    if isinstance(payload, list):
+        candidates = payload
+    elif isinstance(payload, dict):
+        candidates = payload.get("data")
+        if not isinstance(candidates, list):
+            candidates = payload.get("models")
+    else:
+        candidates = None
+    if not isinstance(candidates, list):
+        raise AdminError(502, "供應商模型清單格式無法解析。")
+    models = {}
+    for item in candidates:
+        identifier = label = ""
+        methods = []
+        if isinstance(item, str):
+            identifier = item
+        elif isinstance(item, dict):
+            if wire_protocol == "gemini":
+                identifier = item.get("name") or item.get("id") or ""
+                label = item.get("displayName") or item.get("display_name") or ""
+            else:
+                identifier = item.get("id") or item.get("name") or item.get("model") or ""
+                label = item.get("display_name") or item.get("displayName") or ""
+            raw_methods = item.get("supportedGenerationMethods") or item.get("methods")
+            if isinstance(raw_methods, list):
+                methods = [value.strip()[:40] for value in raw_methods
+                           if isinstance(value, str) and value.strip()][:16]
+        if not isinstance(identifier, str):
+            continue
+        identifier = identifier.strip()
+        if wire_protocol == "gemini" and identifier.startswith("models/"):
+            identifier = identifier[len("models/"):]
+        if (not identifier or len(identifier) > 160
+                or any(ord(char) < 32 for char in identifier)):
+            continue
+        label = label.strip() if isinstance(label, str) else ""
+        if not label or len(label) > 200 or any(ord(char) < 32 for char in label):
+            label = identifier
+        models.setdefault(identifier, {"id": identifier, "label": label, "methods": methods})
+    return sorted(models.values(), key=lambda model: (model["label"].casefold(), model["id"].casefold()))
+
+
+def list_models(actor, payload):
+    """Read a provider's model catalogue using a saved or one-off key."""
+    from . import ai
+    base_url = _base_url(payload.get("base_url", ""))
+    protocol = payload.get("protocol", "auto")
+    if not isinstance(protocol, str) or protocol not in ai.PROTOCOLS:
+        raise AdminError(400, "API 格式不正確。")
+    secret = payload.get("secret")
+    if secret is not None and not isinstance(secret, str):
+        raise AdminError(400, "金鑰格式不正確。")
+    secret = (secret or "").strip()
+    if secret:
+        key = _text(secret, "金鑰", 4096)
+        target = _safe_endpoint(base_url)
+    else:
+        key_id = _text(payload.get("key_id", ""), "綁定金鑰", 100, required=False)
+        if not key_id:
+            raise AdminError(400, "請選擇 AI 金鑰，或輸入臨時 API Key 以讀取模型清單。")
+        with store.connect() as db:
+            _service_key_exists(db, key_id)
+        key = _key_value(key_id)
+        target = key_id
+    if not key:
+        raise AdminError(409, "此服務尚無可用金鑰。")
+    wire_protocol = ai.resolve_protocol(base_url, protocol)
+    url, headers = _models_endpoint(base_url, protocol, key)
+    request = urllib.request.Request(url, headers=headers)
+    start = time.monotonic()
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(request, timeout=15) as response:
+            if response.status != 200:
+                raise AdminError(502, "供應商未通過模型清單連線檢查。")
+            body = response.read(1_048_577)
+            if len(body) > 1_048_576:
+                raise AdminError(502, "供應商模型清單回應過大。")
+        try:
+            data = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise AdminError(502, "供應商模型清單格式無法解析。") from None
+        models = _parse_models(data, wire_protocol)
+    except AdminError:
+        audit(actor, "service.models_failed", target)
+        raise
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        detail = _provider_failure_detail(error, base_url, protocol)
+        audit(actor, "service.models_failed", target)
+        raise AdminError(502, f"無法讀取供應商模型清單{detail}，請檢查網址、金鑰與伺服器網路。") from None
+    elapsed = int((time.monotonic() - start) * 1000)
+    audit(actor, "service.models", target, json.dumps({
+        "count": len(models), "protocol": wire_protocol, "temporary_key": bool(secret),
+    }))
+    return {"models": models[:MODEL_LIST_LIMIT], "total": len(models),
+            "truncated": len(models) > MODEL_LIST_LIMIT, "latency_ms": elapsed}
 
 
 def record_error(source, message, owner="", operation="", service_id="", job_id="", video_id="", db=None):

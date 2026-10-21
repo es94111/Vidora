@@ -42,6 +42,7 @@ class AdministrationRoleStoreTests(AdminStoreTestCase):
     def test_every_endpoint_is_default_deny_and_capabilities_are_separate(self):
         self.assertIsNone(access.endpoint_capability("POST", "future-dangerous-operation"))
         self.assertEqual(access.endpoint_capability("GET", "jobs/x/logs"), "jobs.read")
+        self.assertEqual(access.endpoint_capability("POST", "services/models"), "services.write")
         with mock.patch.dict(os.environ, ROLES):
             for operation in ("users.write", "jobs.write", "alerts.ack"):
                 self.assertTrue(access.can(OPERATOR, operation))
@@ -82,6 +83,7 @@ class AdministrationRoleApiTests(AdminApiTestCase):
             self.assertEqual(status, 403, path)
         status, _ = self.api("PUT", self.user_path(OWNER), {"monthly_limit": 9}, email=VIEWER)
         self.assertEqual(status, 403)
+        self.assertEqual(self.api("POST", "/api/admin/services/models", {}, email=VIEWER)[0], 403)
 
     def test_operator_can_manage_only_ordinary_users_and_operational_errors(self):
         status, data = self.api("PUT", self.user_path(OWNER), {"monthly_limit": 9}, email=OPERATOR)
@@ -97,6 +99,7 @@ class AdministrationRoleApiTests(AdminApiTestCase):
         for path in ("keys", "retention", "export/usage", "backups", "budgets"):
             self.assertEqual(self.api("GET", "/api/admin/" + path, email=OPERATOR)[0], 403)
         self.assertEqual(self.api("POST", "/api/admin/services", {}, email=OPERATOR)[0], 403)
+        self.assertEqual(self.api("POST", "/api/admin/services/models", {}, email=OPERATOR)[0], 403)
         services = self.api("GET", "/api/admin/services", email=OPERATOR)[1]
         self.assertNotIn("base_url", json.dumps(services))
         self.assertNotIn("key_id", json.dumps(services))
