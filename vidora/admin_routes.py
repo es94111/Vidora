@@ -152,6 +152,8 @@ class AdminRoutes:
         match = re.fullmatch(r"services/([^/]+)/test", suffix)
         if method == "POST" and match:
             return self._json(200, admin.test_service(actor, match[1]))
+        if method == "POST" and suffix == "services/models":
+            return self._json(200, admin.list_models(actor, payload))
         match = re.fullmatch(r"jobs/([^/]+)/(retry|cancel)", suffix)
         if method == "POST" and match:
             job_id, action = match.groups()

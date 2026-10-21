@@ -61,6 +61,8 @@ def endpoint_capability(method, suffix):
             return suffix + ".write"
         if suffix == "retention/cleanup":
             return "settings.write"
+        if suffix == "services/models":
+            return "services.write"
         for resource, pattern in (("users", r"users/[^/]+/revoke-sessions"), ("services", r"services/[^/]+/test"), ("jobs", r"jobs/[^/]+/(retry|cancel)"), ("backups", r"backups/[^/]+/validate")):
             if re.fullmatch(pattern, suffix):
                 return resource + ".write"

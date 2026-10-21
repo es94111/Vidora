@@ -47,6 +47,15 @@ AUTH_ENV = {
 }
 
 
+def _model_catalogue_opener(body):
+    response = mock.MagicMock()
+    response.__enter__.return_value.status = 200
+    response.__enter__.return_value.read.return_value = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
+    opener = mock.Mock()
+    opener.open.return_value = response
+    return opener
+
+
 class AdminEnvironmentMixin:
     def setUp(self):
         environment = {
@@ -746,6 +755,132 @@ class AdminServiceTests(AdminStoreTestCase):
         self.assert_admin_error(404, admin.test_service, ADMIN, "unknown")
         self.assert_admin_error(404, admin.test_service, ADMIN, "env-unknown")
 
+    def test_model_catalogue_reads_saved_openai_models_and_audits_without_the_secret(self):
+        secret = "catalogue-secret-0123456789"
+        key = self.make_key(secret=secret)
+        opener = _model_catalogue_opener({"data": [
+            {"id": "zeta-model"}, {"id": "alpha-model", "display_name": "Alpha"}, {"id": "alpha-model"},
+        ]})
+        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener) as build:
+            result = admin.list_models(ADMIN, {
+                "base_url": "https://managed.example/v1", "protocol": "auto", "key_id": key["id"],
+            })
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.get_method(), "GET")
+        self.assertEqual(request.full_url, "https://managed.example/v1/models")
+        self.assertEqual(request.get_header("Authorization"), "Bearer " + secret)
+        self.assertIsNone(request.get_header("X-goog-api-key"))
+        self.assertEqual(opener.open.call_args.kwargs, {"timeout": 15})
+        redirect_handler = build.call_args.args[0]
+        if isinstance(redirect_handler, type):
+            redirect_handler = redirect_handler()
+        self.assertIsInstance(redirect_handler, admin._NoRedirect)
+        self.assertEqual([model["id"] for model in result["models"]], ["alpha-model", "zeta-model"])
+        self.assertEqual(result["models"][0]["label"], "Alpha")
+        self.assertEqual((result["total"], result["truncated"]), (2, False))
+        self.assertGreaterEqual(result["latency_ms"], 0)
+        audit = self.db_rows("SELECT target, detail FROM admin_audit WHERE action = 'service.models'")
+        self.assertEqual(audit[0]["target"], key["id"])
+        self.assertNotIn(secret, json.dumps(audit))
+
+    def test_model_catalogue_reads_native_gemini_models_with_a_temporary_key(self):
+        secret = "temporary-gemini-key-0123456789"
+        opener = _model_catalogue_opener({"models": [
+            {"name": "models/gemini-2.5-pro", "displayName": "Gemini 2.5 Pro",
+             "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/embedding-001", "displayName": "Embedding 001",
+             "supportedGenerationMethods": ["embedContent"]},
+        ]})
+        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener):
+            result = admin.list_models(ADMIN, {
+                "base_url": "https://proxy.example/v1beta", "protocol": "gemini", "secret": secret,
+            })
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.full_url, "https://proxy.example/v1beta/models")
+        self.assertEqual(request.get_header("X-goog-api-key"), secret)
+        self.assertIsNone(request.get_header("Authorization"))
+        self.assertEqual([model["id"] for model in result["models"]], ["embedding-001", "gemini-2.5-pro"])
+        self.assertEqual(result["models"][1]["label"], "Gemini 2.5 Pro")
+        self.assertEqual(result["models"][1]["methods"], ["generateContent"])
+        self.assertEqual(self.db_rows("SELECT COUNT(*) AS n FROM ai_keys")[0]["n"], 0)
+        audit = self.db_rows("SELECT target, detail FROM admin_audit")
+        self.assertEqual(audit[0]["target"], "https://proxy.example/v1beta")
+        self.assertTrue(json.loads(audit[0]["detail"])["temporary_key"])
+        for row in audit:
+            self.assertNotIn(secret, json.dumps(row))
+
+    def test_model_catalogue_deduplicates_sorts_and_caps_the_response(self):
+        entries = [{"id": f"model-{index:03d}"} for index in range(505)]
+        entries.append({"id": "model-000", "display_name": "duplicate"})
+        opener = _model_catalogue_opener({"data": entries})
+        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener):
+            result = admin.list_models(ADMIN, {
+                "base_url": "https://managed.example/v1", "key_id": "environment:chat",
+            })
+        self.assertEqual(len(result["models"]), admin.MODEL_LIST_LIMIT)
+        self.assertEqual(result["total"], 505)
+        self.assertTrue(result["truncated"])
+        self.assertEqual(result["models"][0], {"id": "model-000", "label": "model-000", "methods": []})
+        self.assertEqual(result["models"][-1]["id"], "model-499")
+
+    def test_model_catalogue_parser_accepts_common_provider_shapes_and_filters_unsafe_ids(self):
+        parsed = admin._parse_models(["zeta", {"id": "alpha"}, {"model": "beta"}, {"id": ""}], "openai")
+        self.assertEqual([model["id"] for model in parsed], ["alpha", "beta", "zeta"])
+        gemini = admin._parse_models({"models": [{
+            "name": "models/gemini-test", "displayName": "Gemini Test",
+            "supportedGenerationMethods": ["generateContent"],
+        }]}, "gemini")
+        self.assertEqual(gemini, [{"id": "gemini-test", "label": "Gemini Test", "methods": ["generateContent"]}])
+        self.assertEqual(admin._parse_models([{"id": "x" * 161}, {"id": "bad\nid"}, {"id": 3}], "openai"), [])
+        self.assert_admin_error(502, admin._parse_models, {"unexpected": []}, "openai")
+
+    def test_model_catalogue_failures_are_sanitized_and_audited(self):
+        key = self.make_key(secret="catalogue-failure-secret-0123456789")
+        payload = {"base_url": "https://managed.example/v1", "key_id": key["id"]}
+        unauthorized = urllib.error.HTTPError(
+            "https://managed.example/v1/models", 401, "Unauthorized", {}, io.BytesIO(b"private provider body"))
+        opener = mock.Mock()
+        opener.open.side_effect = unauthorized
+        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener):
+            failure = self.assert_admin_error(502, admin.list_models, ADMIN, payload)
+        self.assertIn("401", str(failure))
+        self.assertIn(ai.AUTH_FAILURE_HINT, str(failure))
+        self.assertNotIn("private provider body", str(failure))
+        self.assertEqual(self.db_rows(
+            "SELECT COUNT(*) AS n FROM admin_audit WHERE action = 'service.models_failed'")[0]["n"], 1)
+        for body, message in (
+            (b"not-json", "供應商模型清單格式無法解析。"),
+            ({"unexpected": []}, "供應商模型清單格式無法解析。"),
+            (b"x" * 1_048_577, "供應商模型清單回應過大。"),
+        ):
+            with self.subTest(body=str(body)[:20]):
+                opener = _model_catalogue_opener(body)
+                with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener):
+                    failure = self.assert_admin_error(502, admin.list_models, ADMIN, payload)
+                self.assertEqual(str(failure), message)
+        self.assertEqual(self.db_rows(
+            "SELECT COUNT(*) AS n FROM admin_audit WHERE action = 'service.models_failed'")[0]["n"], 4)
+        for row in self.db_rows("SELECT target, detail FROM admin_audit"):
+            self.assertNotIn("catalogue-failure-secret", json.dumps(row))
+
+    def test_model_catalogue_validates_endpoint_protocol_and_key_before_network_access(self):
+        endpoint = "https://managed.example/v1"
+        for payload in (
+            {"base_url": endpoint},
+            {"base_url": endpoint, "secret": "   "},
+            {"base_url": endpoint, "secret": 123},
+            {"base_url": endpoint, "key_id": "missing-key"},
+            {"base_url": endpoint, "protocol": "grpc", "key_id": "environment:chat"},
+            {"base_url": "http://plain.example/v1", "key_id": "environment:chat"},
+        ):
+            with self.subTest(payload=payload):
+                self.assert_admin_error(400, admin.list_models, ADMIN, payload)
+        key = self.make_key()
+        admin.save_key(ADMIN, {"enabled": False}, key["id"])
+        self.assert_admin_error(409, admin.list_models, ADMIN, {"base_url": endpoint, "key_id": key["id"]})
+        self.assertEqual(self.db_rows(
+            "SELECT COUNT(*) AS n FROM admin_audit WHERE action LIKE 'service.models%'")[0]["n"], 0)
+
 
 class AdminResourceRouteTests(AdminApiTestCase):
     def test_key_and_service_crud_keep_secrets_out_of_http_responses_and_audits(self):
@@ -776,6 +911,23 @@ class AdminResourceRouteTests(AdminApiTestCase):
             identifier = urllib.parse.quote("environment:chat", safe="")
             self.assertEqual(self.api(method, "/api/admin/keys/" + identifier, {})[0], 409)
             self.assertEqual(self.api(method, "/api/admin/services/env-chat", {})[0], 409)
+
+    def test_service_model_catalogue_route_returns_models_and_keeps_the_key_out_of_the_response(self):
+        secret = "route-catalogue-secret-0123456789"
+        status, key_result = self.api("POST", "/api/admin/keys", {"name": "模型金鑰", "secret": secret})
+        self.assertEqual(status, 201, key_result)
+        key = key_result["key"]
+        opener = _model_catalogue_opener({"data": [{"id": "route-model", "name": "Route Model"}]})
+        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener):
+            status, result = self.api("POST", "/api/admin/services/models", {
+                "base_url": "https://managed.example/v1", "protocol": "auto", "key_id": key["id"],
+            })
+        self.assertEqual(status, 200, result)
+        self.assertEqual([model["id"] for model in result["models"]], ["route-model"])
+        self.assertNotIn(secret, json.dumps(result))
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.full_url, "https://managed.example/v1/models")
+        self.assertEqual(request.get_header("Authorization"), "Bearer " + secret)
 
     def test_error_filtering_resolution_reopening_and_audit(self):
         wanted = admin.record_error("ai", "provider failed sk-test-1234567890 https://example.com/x?token=hidden-value",

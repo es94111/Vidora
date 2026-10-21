@@ -192,6 +192,15 @@ function fixture(path, url, method, body) {
     }
   }
   if (/\/services\/[^/]+\/test$/.test(path)) return { ok: true, message: "測試連線完成", latency_ms: 123 };
+  if (path === "/api/admin/services/models" && method === "POST") {
+    return {
+      models: [
+        { id: "picked-model", label: "Picked Model", methods: ["generateContent"] },
+        { id: "other-model", label: "Other Model", methods: [] },
+      ],
+      total: 2, truncated: false, latency_ms: 12,
+    };
+  }
   if (/\/jobs\/[^/]+\/logs$/.test(path)) {
     const after = Number(url.searchParams.get("after") || 0);
     return listed(logs.filter((row) => row.id > after), url);
@@ -324,6 +333,10 @@ async function confirm(accepted = true) {
 }
 async function submitEditor(values) {
   await cdp.evaluate(`(() => { const form = document.querySelector("#editorForm"); for (const [key, value] of Object.entries(${JSON.stringify(values)})) { const input = form.elements.namedItem(key); if (input.type === "checkbox") input.checked = value; else input.value = value; } form.requestSubmit(); })()`);
+}
+async function clickEditorButton(label) {
+  const found = await cdp.evaluate(`(() => { const button = [...document.querySelectorAll("#editorDialog button")].find(node => node.textContent.trim() === ${JSON.stringify(label)}); if (!button) return false; button.click(); return true; })()`);
+  assert.equal(found, true, `button ${label} exists in editor`);
 }
 async function editorClosed() {
   await waitFor('!document.querySelector("#editorDialog").open && !document.querySelector("#refreshButton").disabled', "editor saves and list refreshes");
@@ -583,6 +596,33 @@ try {
   assert.equal(await text("#editorTitle"), "建立自訂服務設定");
   assert.equal(await cdp.evaluate('document.querySelector("#editor-key_id").options.length'), keys.length + 104);
   assert.equal(requests.slice(keyRequestStart).filter((row) => row.path === "/api/admin/keys").length, 2, "service key selector loads all metadata pages");
+  await cdp.evaluate(`(() => { const form = document.querySelector("#editorForm"); form.elements.namedItem("base_url").value = "https://managed.example.test/v1"; form.elements.namedItem("key_id").value = "key-1"; })()`);
+  const catalogueStart = requests.length;
+  await clickEditorButton("讀取可用模型");
+  await waitRequest((row, index) => index >= catalogueStart && row.path === "/api/admin/services/models");
+  await waitFor('!document.querySelector("#editor-model-options").disabled', "model catalogue is populated");
+  const catalogueRequest = requests.slice(catalogueStart).find((row) => row.path === "/api/admin/services/models");
+  assert.equal(catalogueRequest.method, "POST");
+  assert.deepEqual(catalogueRequest.body, { base_url: "https://managed.example.test/v1", protocol: "auto", key_id: "key-1" });
+  assert.equal(catalogueRequest.headers["content-type"], "application/json");
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-model-options").options.length'), 3);
+  assert.match(await text(".model-status"), /已讀取 2 個模型/);
+  await cdp.evaluate(`(() => { const select = document.querySelector("#editor-model-options"); select.value = "picked-model"; select.dispatchEvent(new Event("change")); })()`);
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-model").value'), "picked-model");
+  await cdp.evaluate('document.querySelector("#editor-secret").value = "temporary-key-not-stored"');
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-secret").name'), "", "temporary key never becomes a saved form field");
+  const temporaryStart = requests.length;
+  await clickEditorButton("讀取可用模型");
+  await waitRequest((row, index) => index >= temporaryStart && row.path === "/api/admin/services/models");
+  await waitFor('!document.querySelector("#editor-model-options").disabled', "temporary-key model catalogue is populated");
+  const temporaryRequest = requests.slice(temporaryStart).find((row) => row.path === "/api/admin/services/models");
+  assert.equal(temporaryRequest.body.secret, "temporary-key-not-stored");
+  assert.equal(await cdp.evaluate('document.body.textContent.includes("temporary-key-not-stored")'), false);
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-model-options").value'), "picked-model");
+  await cdp.evaluate(`(() => { const input = document.querySelector("#editor-base_url"); input.value = "https://changed.example.test/v1"; input.dispatchEvent(new Event("input")); })()`);
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-model-options").disabled'), true);
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-model-options").options.length'), 1);
+  assert.match(await text(".model-status"), /重新讀取模型清單/);
   await submitEditor({ base_url: "https://secret@example.test/v1?key=not-allowed" });
   await waitFor('!document.querySelector("#editorError").hidden');
   assert.match(await text("#editorError"), /不可包含帳號密碼/);
