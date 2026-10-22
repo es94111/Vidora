@@ -1002,11 +1002,13 @@ def maintenance_tick():
 
 
 def start_maintenance():
+    from . import pricing_catalog
     stop = threading.Event()
 
     def run():
         while not stop.is_set():
             maintenance_tick()
+            pricing_catalog.tick()
             stop.wait(60)
 
     thread = threading.Thread(target=run, name="vidora-admin-maintenance", daemon=True)

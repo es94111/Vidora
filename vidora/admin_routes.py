@@ -3,7 +3,7 @@ import json
 import re
 import urllib.parse
 
-from . import access, admin, alerts, auth, backups, costs, quality, store
+from . import access, admin, alerts, auth, backups, costs, pricing_catalog, quality, store
 
 
 class AdminRoutes:
@@ -56,6 +56,8 @@ class AdminRoutes:
             if suffix == "services":
                 result = access.public_services(result, actor)
             return self._json(200, access.redact_records(result, suffix, actor))
+        if suffix == "pricing/catalog":
+            return self._json(200, pricing_catalog.list_catalog(query))
         if suffix in {"usage", "errors", "audit", "jobs"}:
             return self._json(200, access.redact_records(admin.list_records(suffix, query), suffix, actor))
         if suffix == "costs":
@@ -116,6 +118,11 @@ class AdminRoutes:
             return self._json(201, {"backup": backups.create_backup(actor)})
         if method == "POST" and suffix == "pricing":
             return self._json(201, {"price": costs.save_pricing(actor, payload)})
+        if method == "POST" and suffix == "pricing/sync":
+            result = pricing_catalog.sync(force=True)
+            admin.audit(actor, "pricing.sync", "catalog",
+                        f"status={result['status']} rows={result['row_count']}")
+            return self._json(200, {"sync": result})
         match = re.fullmatch(r"(alerts|pricing|backups)/([^/]+)(/validate)?", suffix)
         if match:
             resource, identifier, action = match.groups()

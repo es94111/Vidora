@@ -679,6 +679,12 @@ def _video_title_translation(db, owner):
     _add_columns(db, "videos", {"translated_title": "TEXT NOT NULL DEFAULT ''"})
 
 
+def _pricing_catalog(db, owner):
+    """Synced upstream prices are a fallback; manual ai_pricing rows keep precedence."""
+    from . import pricing_catalog
+    pricing_catalog.install_schema(db)
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -700,6 +706,7 @@ MIGRATIONS = (
     (18, "ask_message_metadata", _ask_message_metadata),
     (19, "usage_video_index", _usage_video_index),
     (20, "video_title_translation", _video_title_translation),
+    (21, "pricing_catalog", _pricing_catalog),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

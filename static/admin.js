@@ -17,7 +17,7 @@ const SECTIONS = {
   backups: { title: "備份與復原", eyebrow: "RECOVERY WITH CONFIDENCE", description: "排程資料庫與本機媒體備份，驗證完整性與下載。還原只能在停機後使用指令執行。", create: "立即備份" },
   costs: { title: "AI 成本報表", eyebrow: "ESTIMATES, NOT INVOICES", description: "依請求當下單價與供應商回報 Token 估算 USD。未知成本不當作零，預算只告警、不阻擋。" },
   quality: { title: "服務品質分析", eyebrow: "MEASURE WHAT MATTERS", description: "比較各服務／模型的成功率、平均與 P95 延遲。排除尚未完成及被配額阻擋的請求。" },
-  pricing: { title: "模型單價", eyebrow: "TRANSPARENT TOKEN PRICING", description: "手動設定服務／模型每百萬輸入與輸出 Token 的 USD 單價。變更不會追溯重算歷史請求。", create: "新增模型單價" },
+  pricing: { title: "模型單價", eyebrow: "TRANSPARENT TOKEN PRICING", description: "手動單價優先；未匹配時使用自動同步的 TokenUsageInsights 價格目錄。變更不會追溯重算歷史請求。", create: "新增模型單價" },
   budgets: { title: "月預算", eyebrow: "WARN, NEVER BLOCK", description: "設定全站與每使用者的 UTC 月預算及警示比例；僅供估算警示，不取代原有請求次數配額。" },
 };
 const SECTION_CAPABILITIES = { retention: "settings.read", pricing: "pricing.read", budgets: "budgets.read", roles: "users.read" };
