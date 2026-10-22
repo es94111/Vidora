@@ -13,6 +13,12 @@ from .ai import transcribe_audio
 SILENCE_START = re.compile(r"silence_start:\s*([0-9.]+)")
 SILENCE_END = re.compile(r"silence_end:\s*([0-9.]+)")
 DEFAULT_CLIP_WORKERS = 4
+DEFAULT_CLIP_SECONDS = 120
+MIN_CLIP_SECONDS = 10
+MAX_CLIP_SECONDS = 240
+# A pause shorter than this is cheaper to send than to spend another request on.
+BRIDGE_SECONDS = 1.5
+MIN_SPEECH_SECONDS = 0.28
 
 
 def _duration_seconds(path, fallback_ms=0):
@@ -68,21 +74,52 @@ def _speech_ranges(path, duration):
     for silence_start, silence_end in silence_ranges:
         silence_start = min(duration, max(cursor, silence_start))
         silence_end = min(duration, max(silence_start, silence_end))
-        if silence_start - cursor >= 0.28:
+        if silence_start - cursor >= MIN_SPEECH_SECONDS:
             speech.append((cursor, silence_start))
         cursor = silence_end
-    if duration - cursor >= 0.28:
+    if duration - cursor >= MIN_SPEECH_SECONDS:
         speech.append((cursor, duration))
+
+    return _clip_ranges(speech, _clip_seconds())
+
+
+def _clip_ranges(speech, limit):
+    """Group speech runs into provider requests of at most ``limit`` seconds.
+
+    Long pauses are dropped, but short ones stay inside the clip: every extra
+    boundary costs a whole provider round trip for only a second of audio.
+    """
+    grouped = []
+    for start, end in speech:
+        if grouped and start - grouped[-1][1] <= BRIDGE_SECONDS:
+            grouped[-1][1] = max(grouped[-1][1], end)
+        else:
+            grouped.append([start, end])
 
     # Keep each API request small and carry the exact source offset forward.
     chunks = []
-    for start, end in speech:
-        while end - start > 45:
-            chunks.append((start, start + 45))
-            start += 45
-        if end - start >= 0.28:
+    for start, end in grouped:
+        while end - start > limit:
+            chunks.append((start, start + limit))
+            start += limit
+        if end - start >= MIN_SPEECH_SECONDS:
             chunks.append((start, end))
     return chunks
+
+
+def _clip_seconds():
+    """How much speech one provider request may carry.
+
+    Longer clips mean fewer requests, which is most of a long transcription's
+    wall time, but the request also has to stay inside the provider's upload and
+    output limits, so this is capped and can be lowered for a strict service.
+    """
+    raw = os.environ.get("VIDORA_TRANSCRIPTION_CLIP_SECONDS", "").strip()
+    try:
+        requested = int(raw)
+    except ValueError:
+        requested = DEFAULT_CLIP_SECONDS
+    return max(MIN_CLIP_SECONDS, min(requested, MAX_CLIP_SECONDS))
 
 
 def _clip_workers(clip_count):
@@ -192,10 +229,11 @@ def transcribe_video(video_path, duration_ms=0, language="", candidates=None, on
     every clip, so a long recording shows real movement instead of a frozen
     stage percentage. Returns ``(segments, detected_language)``.
 
-    A one-hour recording becomes roughly eighty clips; sending them one by one
-    leaves the provider idle between requests. Each task therefore runs on its
-    own copy of the caller's context, keeping provider usage attributed to the
-    owner and job while the clips overlap.
+    A one-hour conversation used to become hundreds of clips, one per pause;
+    short pauses now stay inside a clip, so an hour is nearer thirty requests
+    and the provider spends its time on speech instead of round trips. Each
+    task runs on its own copy of the caller's context, keeping provider usage
+    attributed to the owner and job while the clips overlap.
     """
     duration = _duration_seconds(video_path, duration_ms)
     ranges = _speech_ranges(video_path, duration)

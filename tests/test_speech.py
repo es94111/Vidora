@@ -15,13 +15,13 @@ class TranscriptionProgressTests(unittest.TestCase):
             "segments": [{"start": 0, "end": 1, "text": "hello"}],
             "language": "en",
         }
-        with mock.patch.object(speech, "_duration_seconds", return_value=90.0), \
-                mock.patch.object(speech, "_speech_ranges", return_value=[(0.0, 45.0), (45.0, 90.0)]), \
+        with mock.patch.object(speech, "_duration_seconds", return_value=105.0), \
+                mock.patch.object(speech, "_speech_ranges", return_value=[(0.0, 45.0), (60.0, 105.0)]), \
                 mock.patch.object(speech.shutil, "which", return_value="/usr/bin/ffmpeg"), \
                 mock.patch.object(speech.subprocess, "run", return_value=mock.Mock(returncode=0, stderr="")), \
                 mock.patch.object(speech, "transcribe_audio", return_value=transcription):
             segments, detected = speech.transcribe_video(
-                "video.mp4", 90000, "en",
+                "video.mp4", 105000, "en",
                 on_progress=lambda done, total: seen.append((done, total)),
             )
         self.assertEqual(seen, [(0, 2), (1, 2), (2, 2)])
@@ -45,14 +45,14 @@ class TranscriptionProgressTests(unittest.TestCase):
 
 class TranscriptionConcurrencyTests(unittest.TestCase):
     def _transcribe(self, clip_count, concurrency, transcribe):
-        ranges = [(index * 45.0, (index + 1) * 45.0) for index in range(clip_count)]
+        ranges = [(index * 60.0, index * 60.0 + 30.0) for index in range(clip_count)]
         with mock.patch.dict(os.environ, {"VIDORA_TRANSCRIPTION_CONCURRENCY": str(concurrency)}), \
-                mock.patch.object(speech, "_duration_seconds", return_value=clip_count * 45.0), \
+                mock.patch.object(speech, "_duration_seconds", return_value=clip_count * 60.0), \
                 mock.patch.object(speech, "_speech_ranges", return_value=ranges), \
                 mock.patch.object(speech.shutil, "which", return_value="/usr/bin/ffmpeg"), \
                 mock.patch.object(speech.subprocess, "run", return_value=mock.Mock(returncode=0, stderr="")), \
                 mock.patch.object(speech, "transcribe_audio", side_effect=transcribe):
-            return speech.transcribe_video("video.mp4", clip_count * 45000, "en")
+            return speech.transcribe_video("video.mp4", clip_count * 60000, "en")
 
     def test_clips_are_sent_to_the_provider_in_parallel(self):
         barrier = threading.Barrier(4, timeout=5)
@@ -123,6 +123,44 @@ class TranscriptionConcurrencyTests(unittest.TestCase):
             self.assertEqual(speech._clip_workers(3), 3)
         with mock.patch.dict(os.environ, {"VIDORA_TRANSCRIPTION_CONCURRENCY": "0"}):
             self.assertEqual(speech._clip_workers(3), 1)
+
+
+
+class ClipPackingTests(unittest.TestCase):
+    def test_pauses_shorter_than_the_bridge_stay_in_one_request(self):
+        clips = speech._clip_ranges([(0.0, 10.0), (11.0, 20.0), (21.0, 30.0)], 120)
+        self.assertEqual(clips, [(0.0, 30.0)])
+
+    def test_long_pauses_start_a_new_request(self):
+        clips = speech._clip_ranges([(0.0, 10.0), (11.0, 20.0), (23.0, 30.0)], 120)
+        self.assertEqual(clips, [(0.0, 20.0), (23.0, 30.0)])
+
+    def test_a_long_run_is_split_at_the_limit(self):
+        clips = speech._clip_ranges([(0.0, 300.0)], 120)
+        self.assertEqual(clips, [(0.0, 120.0), (120.0, 240.0), (240.0, 300.0)])
+
+    def test_conversational_pauses_no_longer_cost_one_request_each(self):
+        runs = []
+        cursor = 0.0
+        while cursor < 1800:
+            runs.append((cursor, cursor + 8.0))
+            cursor += 8.8
+        clips = speech._clip_ranges(runs, 120)
+        self.assertLessEqual(len(clips), 16)
+        self.assertGreater(len(runs), 180)
+
+    def test_the_clip_length_is_configurable_and_clamped(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("VIDORA_TRANSCRIPTION_CLIP_SECONDS", None)
+            self.assertEqual(speech._clip_seconds(), speech.DEFAULT_CLIP_SECONDS)
+        with mock.patch.dict(os.environ, {"VIDORA_TRANSCRIPTION_CLIP_SECONDS": "not-a-number"}):
+            self.assertEqual(speech._clip_seconds(), speech.DEFAULT_CLIP_SECONDS)
+        with mock.patch.dict(os.environ, {"VIDORA_TRANSCRIPTION_CLIP_SECONDS": "45"}):
+            self.assertEqual(speech._clip_seconds(), 45)
+        with mock.patch.dict(os.environ, {"VIDORA_TRANSCRIPTION_CLIP_SECONDS": "1"}):
+            self.assertEqual(speech._clip_seconds(), speech.MIN_CLIP_SECONDS)
+        with mock.patch.dict(os.environ, {"VIDORA_TRANSCRIPTION_CLIP_SECONDS": "9999"}):
+            self.assertEqual(speech._clip_seconds(), speech.MAX_CLIP_SECONDS)
 
 
 if __name__ == "__main__":

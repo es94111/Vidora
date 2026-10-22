@@ -667,8 +667,8 @@ def _gemini_transcribe(provider, audio_path, language="", roots=None):
     """Transcribe one clip with the native Gemini API.
 
     The clip travels inline as base64, so a single request does the whole job and
-    a proxy without the Files API still works. Speech clips are at most 45
-    seconds of 16 kHz mono WAV, far below any request size limit.
+    a proxy without the Files API still works. A speech clip is at most
+    a few minutes of 16 kHz mono WAV, well below the inline request limit.
     """
     api_key = provider["api_key"]
     payload = {
