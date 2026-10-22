@@ -23,7 +23,7 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-from . import VERSION, admin, migrations, store
+from . import admin, app_version, migrations, store
 
 CHUNK = 1024 * 1024
 MAX_FILES = 100000
@@ -312,7 +312,7 @@ def _write_archive(path, snapshot, media, mode, limit):
                     digest.update(chunk)
                     target.write(chunk)
             entries[name] = {"size": size, "sha256": digest.hexdigest()}
-        manifest = {"format": 1, "app_version": VERSION, "schema_version": schema, "storage_mode": mode,
+        manifest = {"format": 1, "app_version": app_version(), "schema_version": schema, "storage_mode": mode,
                     "secrets": "External encryption key/environment/session secrets required separately", "files": entries}
         archive.writestr("manifest.json", json.dumps(manifest))
     if path.stat().st_size > limit:

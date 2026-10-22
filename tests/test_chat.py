@@ -358,6 +358,9 @@ class VisionCapabilityTests(ApiTestCase):
         with mock.patch.dict(os.environ, {"VIDORA_BUILD_COMMIT": "a" * 60}):
             _, tagged = self.request("GET", "/api/config")
         self.assertEqual(tagged["build_commit"], "a" * 40, "a git hash is cut to a readable length")
+        with mock.patch.dict(os.environ, {"VIDORA_VERSION": "1.24.5"}):
+            _, released = self.request("GET", "/api/config")
+        self.assertEqual(released["version"], "1.24.5", "CI-provided release versions reach the web app")
 
     def test_a_disabled_vision_model_is_reported(self):
         with mock.patch.dict(os.environ, {"VIDORA_VISION_MODEL": "none"}):

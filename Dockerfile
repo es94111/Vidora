@@ -5,7 +5,8 @@ FROM python:3.12-slim
 
 COPY --from=deno /deno /usr/local/bin/deno
 
-# The commit is recorded so /api/config can name the running build (G01).
+# CI embeds the release tag as the app version and the source revision for diagnostics.
+ARG BUILD_VERSION=""
 ARG BUILD_COMMIT=""
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -13,6 +14,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     VIDORA_HOST=0.0.0.0 \
     VIDORA_PORT=8000 \
     VIDORA_DATA_DIR=/data \
+    VIDORA_VERSION=${BUILD_VERSION} \
     VIDORA_BUILD_COMMIT=${BUILD_COMMIT}
 
 WORKDIR /app

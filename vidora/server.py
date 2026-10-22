@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from http.cookies import SimpleCookie
 
-from . import VERSION, admin, ai, auth, backups, budget, captions, jobs, languages, rag, search, speech, store, subtitle_layout, usage
+from . import app_version, admin, ai, auth, backups, budget, captions, jobs, languages, rag, search, speech, store, subtitle_layout, usage
 from . import build_commit
 from .admin_routes import AdminRoutes
 from .downloader import (
@@ -1453,7 +1453,7 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
             return
         if path == "/api/config":
             return self._json(200, {
-                "version": VERSION,
+                "version": app_version(),
                 "build_commit": build_commit(),
                 "ai_available": ai.has_api_key(),
                 "vision_available": ai.vision_available(),

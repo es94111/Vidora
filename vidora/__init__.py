@@ -5,7 +5,12 @@ from pathlib import Path
 
 # One place to read the running version, so the page footer, the service
 # information and a release tag can be compared without guessing (G01).
-VERSION = "1.24.3"
+VERSION = "1.24.5"
+
+
+def app_version():
+    """Return the version embedded by CI, or the local development fallback."""
+    return os.environ.get("VIDORA_VERSION", "").strip() or VERSION
 
 
 def build_commit():
