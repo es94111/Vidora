@@ -1822,8 +1822,8 @@ function nativeVttCaptionPayload(style) {
       ? [translationCue.text]
       : _subtitleLayoutLines(row, "translated", translatedText);
     const parts = [];
-    if (sourceLines.join("")) parts.push(`<c.source>${nativeVttEscape(sourceLines.join("\n"))}</c>`);
     if (translationLines.join("")) parts.push(`<c.translation>${nativeVttEscape(translationLines.join("\n"))}</c>`);
+    if (sourceLines.join("")) parts.push(`<c.source>${nativeVttEscape(sourceLines.join("\n"))}</c>`);
     if (parts.length) cues.push({ start, end, text: parts.join("\n") });
   }
   const settings = nativeVttCueSettings(style);

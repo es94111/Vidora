@@ -208,6 +208,23 @@ class MarkupIntegrityTests(unittest.TestCase):
         self.assertEqual(css.count("{"), css.count("}"))
         self.assertEqual(css.count("/*"), css.count("*/"))
 
+    def test_the_caption_overlay_stacks_the_translation_above_the_original(self):
+        page = INDEX.read_text(encoding="utf-8")
+        self.assertLess(
+            page.index('id="captionTranslation"'),
+            page.index('id="captionSource"'),
+            "the translation must be the first caption line",
+        )
+        script = SCRIPT.read_text(encoding="utf-8")
+        start = script.index("function nativeVttCaptionPayload(")
+        end = script.index("\n}\n", start) + 2
+        body = script[start:end]
+        self.assertLess(
+            body.index("<c.translation>"),
+            body.index("<c.source>"),
+            "native VTT cues must render the translation first",
+        )
+
     def test_the_caption_overlay_wraps_cjk_text_without_overflow(self):
         css = STYLE.read_text(encoding="utf-8")
         rules = re.findall(r"\.caption-overlay span\{([^}]*)\}", css)

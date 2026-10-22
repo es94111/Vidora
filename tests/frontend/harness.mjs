@@ -669,6 +669,11 @@ assert.ok(nativePayload.startsWith("WEBVTT\n"), "the VTT mode builds a proper We
 assert.ok(nativePayload.includes("00:00:00.250 --> 00:00:00.750"), "translation timing boundaries are retained");
 assert.ok(nativePayload.includes("<c.source>First source.</c>"), "source text is placed in a VTT cue class");
 assert.ok(nativePayload.includes("<c.translation>第一段譯文</c>"), "independent translation cues stay separately timed");
+const bilingualCue = nativePayload.split("\n\n").find((block) => block.includes("第一段譯文"));
+assert.ok(
+  bilingualCue.indexOf("<c.translation>") < bilingualCue.indexOf("<c.source>"),
+  "the translation line is stacked above the original inside a native VTT cue",
+);
 assert.ok(nativePayload.includes("尚未翻譯"), "a missing independent translation is not filled with stale text");
 byId("videoPlayer").currentTime = 2.5;
 byId("videoPlayer").paused = false;
