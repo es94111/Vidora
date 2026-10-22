@@ -1021,6 +1021,48 @@ assert.equal(downloadLink.href, "/api/videos/11111111-1111-4111-8111-11111111111
              "a finished export must link to its file");
 assert.equal(downloadLink.textContent, "下載輸出檔");
 
+// A running job must show how long it has actually been running, as MM:SS.
+const runningJob = {
+  id: "running-job",
+  video_id: "11111111-1111-4111-8111-111111111111",
+  kind: "transcribe", status: "running", step: "轉錄語音", progress: 40, attempt: 1,
+  error: "", created_at: "2024-01-01T00:00:00Z", started_at: "2024-01-01T00:00:00Z",
+};
+assert.equal(context.jobElapsedText(runningJob, Date.parse("2024-01-01T00:01:23Z")), "已執行 01:23",
+              "a running job reports elapsed time as MM:SS");
+assert.equal(context.jobElapsedText({ ...runningJob, status: "queued", started_at: "" },
+                                    Date.parse("2024-01-01T00:01:23Z")), "已等待 01:23",
+              "a job still waiting for a worker reports waiting time");
+assert.equal(context.jobElapsedText({
+  ...runningJob, status: "completed", finished_at: "2024-01-01T00:02:30Z",
+}, Date.parse("2024-01-01T09:00:00Z")), "耗時 02:30",
+              "a finished job freezes at its total run time");
+assert.equal(context.formatElapsed(90 * 60 * 1000), "90:00", "long jobs keep counting past 59 minutes");
+
+evaluate("state.jobs = [{ id: 'running-job', video_id: '11111111-1111-4111-8111-111111111111'," +
+         " kind: 'transcribe', status: 'running', step: '轉錄語音', progress: 40, attempt: 1," +
+         " error: '', created_at: new Date(Date.now() - 120000).toISOString()," +
+         " started_at: new Date(Date.now() - 83000).toISOString() }]");
+context.renderJobs();
+const runningDetail = byId("jobCenterList").children[0].children[1].textContent;
+assert.match(runningDetail, /已執行 01:2\d/,
+             `a running job must show elapsed MM:SS from its start: ${runningDetail}`);
+assert.ok(!runningDetail.includes("分鐘前"), "elapsed time must replace the relative 'minutes ago' label");
+
+// The same label must appear in the notice above the player, and tick forward.
+evaluate("state.currentJob = { ...state.jobs[0], id: 'notice-job', status: 'queued', started_at: ''," +
+         " created_at: new Date(Date.now() - 5000).toISOString() }");
+context.renderProcessingStatus(evaluate("state.currentJob"));
+assert.match(byId("processingStep").textContent, /已等待 00:0\d/,
+             "the processing notice shows the same elapsed clock");
+const beforeTick = byId("processingStep").textContent;
+context.tickElapsedLabels();
+assert.match(byId("jobCenterList").children[0].children[1].textContent, /已執行 01:2\d/,
+             "the one-second ticker must keep the elapsed label in MM:SS");
+assert.match(byId("processingStep").textContent, /已等待 00:0\d/,
+             `the ticker also updates the notice above the player: ${beforeTick}`);
+evaluate("state.currentJob = null");
+
 // --- saved conversations ----------------------------------------------------
 const chatVideo = { ...VIDEOS[0], segments: first.segments };
 evaluate(`state.video = ${JSON.stringify(chatVideo)}`);

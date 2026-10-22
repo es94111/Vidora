@@ -327,6 +327,25 @@ class LegacyUpgradeTests(MigrationTestCase):
         self.assertEqual(version, real_latest)
 
 
+class JobExecutionStartUpgradeTests(MigrationTestCase):
+    """Older jobs gain a start timestamp so the UI can show an MM:SS run time."""
+
+    def test_upgrade_adds_the_started_at_column_without_inventing_start_times(self):
+        self.seed_legacy()
+        self.assertNotIn(
+            "started_at",
+            {row["name"] for row in self.query("SELECT name FROM pragma_table_info('processing_jobs')")},
+        )
+
+        store.initialize()
+
+        columns = {row["name"] for row in self.query("SELECT name FROM pragma_table_info('processing_jobs')")}
+        self.assertIn("started_at", columns)
+        self.assertIsNone(
+            self.query("SELECT started_at FROM processing_jobs WHERE id = 'j-run'")[0]["started_at"],
+        )
+
+
 class VersionTwoUpgradeTests(MigrationTestCase):
     """A database that was already upgraded to v2 gains the library columns."""
 

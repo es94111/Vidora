@@ -3071,9 +3071,9 @@ def claim_processing_job(job_id, lease_owner, lease_seconds=None):
         db.execute("BEGIN IMMEDIATE")
         cursor = db.execute(
             "UPDATE processing_jobs SET status = 'running', lease_owner = ?, lease_expires_at = ?, "
-            "attempt = attempt + 1, updated_at = ?, error = '' "
+            "attempt = attempt + 1, started_at = COALESCE(started_at, ?), updated_at = ?, error = '' "
             "WHERE id = ? AND status = 'queued'",
-            (lease_owner, lease_expiry(lease_seconds), now, job_id),
+            (lease_owner, lease_expiry(lease_seconds), now, now, job_id),
         )
         if cursor.rowcount == 0:
             return None

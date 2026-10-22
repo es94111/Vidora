@@ -685,6 +685,11 @@ def _pricing_catalog(db, owner):
     pricing_catalog.install_schema(db)
 
 
+def _job_execution_start(db, owner):
+    """Record when a worker first started a job so the UI can show elapsing run time."""
+    _add_columns(db, "processing_jobs", {"started_at": "TEXT"})
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -707,6 +712,7 @@ MIGRATIONS = (
     (19, "usage_video_index", _usage_video_index),
     (20, "video_title_translation", _video_title_translation),
     (21, "pricing_catalog", _pricing_catalog),
+    (22, "job_execution_start", _job_execution_start),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 
