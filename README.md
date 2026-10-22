@@ -187,7 +187,7 @@ Google 搜尋為選用。若要啟用，請在部署環境（或 `.env`）中同
 | `VIDORA_TRANSCRIPTION_PROTOCOL` | 對話協定，否則 `auto` | 語音轉文字 API 格式；值與 `VIDORA_CHAT_PROTOCOL` 相同，`auto` 會在缺少 `/audio/transcriptions` 時於 Gemini 的 `/v1beta/interactions` 重試 |
 | `VIDORA_TRANSCRIPTION_MODEL` | 供應商預設 | 語音轉文字模型（`whisper-1`，或 Gemini 使用 `gemini-3.5-transcribe`）；Gemini 名稱也會在代理伺服器後方選擇原生 API |
 | `VIDORA_TRANSCRIPTION_CONCURRENCY` | `4` | 同一部影片可同時送出的語音片段數；長影片會平行轉錄，供應商限制併發時設為 `1` |
-| `VIDORA_TRANSCRIPTION_CLIP_SECONDS` | `120` | 單次轉錄請求最多涵蓋的秒數（10–240）；調高可減少請求次數，但每次上傳與回應也更大 |
+| `VIDORA_TRANSCRIPTION_CLIP_SECONDS` | `240` | 單次轉錄請求最多涵蓋的秒數（10–240）；調高可減少請求次數，但每次上傳與回應也更大 |
 | `GOOGLE_SEARCH_API_KEY` | 空 | Google 自訂搜尋 API 金鑰；與引擎 ID 搭配時啟用網頁上下文 |
 | `GOOGLE_SEARCH_ENGINE_ID` | 空 | 需與 API 金鑰搭配的 Google 可程式化搜尋引擎 ID |
 

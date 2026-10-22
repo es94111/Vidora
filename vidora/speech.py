@@ -13,7 +13,7 @@ from .ai import transcribe_audio
 SILENCE_START = re.compile(r"silence_start:\s*([0-9.]+)")
 SILENCE_END = re.compile(r"silence_end:\s*([0-9.]+)")
 DEFAULT_CLIP_WORKERS = 4
-DEFAULT_CLIP_SECONDS = 120
+DEFAULT_CLIP_SECONDS = 240
 MIN_CLIP_SECONDS = 10
 MAX_CLIP_SECONDS = 240
 # A pause shorter than this is cheaper to send than to spend another request on.

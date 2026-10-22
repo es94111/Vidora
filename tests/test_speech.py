@@ -152,7 +152,7 @@ class ClipPackingTests(unittest.TestCase):
     def test_the_clip_length_is_configurable_and_clamped(self):
         with mock.patch.dict(os.environ):
             os.environ.pop("VIDORA_TRANSCRIPTION_CLIP_SECONDS", None)
-            self.assertEqual(speech._clip_seconds(), speech.DEFAULT_CLIP_SECONDS)
+            self.assertEqual(speech._clip_seconds(), 240)
         with mock.patch.dict(os.environ, {"VIDORA_TRANSCRIPTION_CLIP_SECONDS": "not-a-number"}):
             self.assertEqual(speech._clip_seconds(), speech.DEFAULT_CLIP_SECONDS)
         with mock.patch.dict(os.environ, {"VIDORA_TRANSCRIPTION_CLIP_SECONDS": "45"}):
