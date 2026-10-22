@@ -1035,6 +1035,23 @@ class AdminResourceRouteTests(AdminApiTestCase):
         self.assertEqual(request.full_url, "https://managed.example/v1/models")
         self.assertEqual(request.get_header("Authorization"), "Bearer " + secret)
 
+    def test_usage_group_route_returns_video_groups_and_rejects_unknown_grouping(self):
+        video = store.create_video("HTTP 分組影片", owner=OWNER)["id"]
+        self.seed_usage(video_id=video)
+        self.seed_usage(video_id=video, status="error")
+        self.seed_usage()
+        status, result = self.api("GET", "/api/admin/usage?group=video")
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["grouped_by"], "video")
+        self.assertEqual((result["total"], result["events"]), (2, 3))
+        groups = {item["video_id"]: item for item in result["items"]}
+        self.assertEqual((groups[video]["events"], groups[video]["successes"], groups[video]["errors"]), (2, 1, 1))
+        self.assertEqual(groups[video]["video_title"], "HTTP 分組影片")
+        self.assertEqual(self.api("GET", "/api/admin/usage?group=owner")[0], 400)
+        status, events = self.api("GET", "/api/admin/usage?video_id=" + video + "&limit=1")
+        self.assertEqual((status, events["total"], len(events["items"])), (200, 2, 1))
+        self.assertEqual(events["items"][0]["video_id"], video)
+
     def test_error_filtering_resolution_reopening_and_audit(self):
         wanted = admin.record_error("ai", "provider failed sk-test-1234567890 https://example.com/x?token=hidden-value",
                                     owner=OWNER, operation="ask", service_id="service-one")
@@ -1140,6 +1157,44 @@ class AdminRecordsStoreTests(AdminStoreTestCase):
                     self.assert_admin_error(400, admin.list_records, kind, query)
         result = admin.list_records("usage", {"limit": "0", "offset": "-1"})
         self.assertEqual((result["limit"], result["offset"]), (1, 0))
+
+    def test_usage_groups_by_video_aggregate_events_and_keep_filters_and_exports(self):
+        video_a = store.create_video("分組影片 A", owner=OWNER)["id"]
+        video_b = store.create_video("分組影片 B", owner=OWNER)["id"]
+        self.seed_usage(video_id=video_a, created_at="2026-02-01T00:00:00+00:00")
+        self.seed_usage(video_id=video_a, created_at="2026-02-01T01:00:00+00:00", status="error")
+        self.seed_usage(video_id=video_b, created_at="2026-02-02T00:00:00+00:00")
+        self.seed_usage(created_at="2026-02-03T00:00:00+00:00", status="blocked")
+        result = admin.list_records("usage", {"group": "video", "limit": "2"})
+        self.assertEqual(result["grouped_by"], "video")
+        self.assertEqual((result["total"], result["events"]), (3, 4))
+        self.assertEqual((result["limit"], result["offset"]), (2, 0))
+        self.assertEqual([item["video_id"] for item in result["items"]], ["", video_b])
+        orphan = result["items"][0]
+        self.assertEqual((orphan["events"], orphan["successes"], orphan["errors"]), (1, 0, 0))
+        self.assertIsNone(orphan["video_title"])
+        page = admin.list_records("usage", {"group": "video", "limit": "2", "offset": "2"})
+        self.assertEqual([(item["video_id"], item["events"], item["successes"], item["errors"]) for item in page["items"]],
+                         [(video_a, 2, 1, 1)])
+        self.assertEqual((page["items"][0]["first_at"], page["items"][0]["last_at"], page["items"][0]["video_title"]),
+                         ("2026-02-01T00:00:00+00:00", "2026-02-01T01:00:00+00:00", "分組影片 A"))
+        self.assertEqual((page["total"], page["events"]), (3, 4))
+        single = admin.list_records("usage", {"group": "video", "video_id": video_b})
+        self.assertEqual([(item["video_id"], item["events"]) for item in single["items"]], [(video_b, 1)])
+        self.assertEqual((single["total"], single["events"]), (1, 1))
+        orphaned = admin.list_records("usage", {"group": "video", "video_id": admin.USAGE_NO_VIDEO})
+        self.assertEqual([(item["video_id"], item["events"]) for item in orphaned["items"]], [("", 1)])
+        self.assertEqual([item["video_id"] for item in admin.list_records("usage", {"group": "video", "q": video_b})["items"]],
+                         [video_b])
+        self.assertEqual(admin.list_records("usage", {"q": video_a})["total"], 2)
+        self.assert_admin_error(400, admin.list_records, "usage", {"group": "owner"})
+        self.assert_admin_error(400, admin.list_records, "usage", {"group": "video", "video_id": "x" * 65})
+        raw, total = admin.export_csv(ADMIN, "usage", {"group": "video"})
+        rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))))
+        self.assertEqual(total, 4)
+        self.assertEqual(len({row["id"] for row in rows}), 4)
+        self.assertNotIn("group", rows[0])
+        self.assertNotIn("events", rows[0])
 
     def test_export_neutralizes_spreadsheet_formulas_in_all_export_types(self):
         values = ("=2+2", "+SUM(1,1)", "-1+2", "@SUM(1,1)", "  =2+2", "\tvalue", "\rvalue", "\nvalue")

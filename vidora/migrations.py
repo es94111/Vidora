@@ -669,6 +669,11 @@ def _ask_message_metadata(db, owner):
     })
 
 
+def _usage_video_index(db, owner):
+    """Grouping usage records by video reads them ordered by time within one video."""
+    db.execute("CREATE INDEX IF NOT EXISTS idx_ai_usage_video_time ON ai_usage(video_id, created_at)")
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -688,6 +693,7 @@ MIGRATIONS = (
     (16, "independent_translation_cues", _independent_translation_cues),
     (17, "translation_previews", _translation_previews),
     (18, "ask_message_metadata", _ask_message_metadata),
+    (19, "usage_video_index", _usage_video_index),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

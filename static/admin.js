@@ -36,8 +36,9 @@ const FILTERS = {
     { key: "service_id", label: "服務 ID", type: "text" }, { key: "model", label: "模型", type: "text" },
   ],
   usage: [
-    { key: "q", label: "搜尋紀錄", placeholder: "模型、操作或紀錄關鍵字", type: "search" },
+    { key: "q", label: "搜尋紀錄", placeholder: "模型、操作、影片或紀錄關鍵字", type: "search" },
     { key: "owner", label: "使用者", placeholder: "電子郵件", type: "text" },
+    { key: "video_id", label: "影片 ID", placeholder: "完整影片 ID", type: "text" },
     { key: "kind", label: "服務類型", choices: [["", "所有類型"], ["chat", "對話"], ["transcription", "語音轉錄"]] },
     { key: "status", label: "請求狀態", choices: [["", "所有狀態"], ["running", "進行中"], ["success", "成功"], ["error", "失敗"], ["blocked", "已阻擋"]] },
     { key: "from", label: "起始日期（UTC）", type: "date" }, { key: "to", label: "結束日期（UTC）", type: "date" },
@@ -407,6 +408,8 @@ function queryFor(section, pagination = true) {
     const value = String(page.filters[key] ?? "").trim();
     if (value) params.set(key, value);
   }
+  // Exports stay one row per request, so the group param is only added for the list.
+  if (pagination && section === "usage") params.set("group", "video");
   if (pagination) { params.set("limit", String(page.limit)); params.set("offset", String(page.offset)); }
   return params.toString();
 }
@@ -451,7 +454,7 @@ async function loadSection() {
     else content = renderRetention(data);
     $("#pageContent").replaceChildren(content);
     $("#updatedAt").textContent = `更新於 ${utcDate(new Date().toISOString())} UTC`;
-    $("#pageStatus").textContent = `${SECTIONS[section].title}已載入${LIST_SECTIONS.has(section) ? `，共 ${number(data.total)} 筆` : ""}`;
+    $("#pageStatus").textContent = `${SECTIONS[section].title}已載入${LIST_SECTIONS.has(section) ? `，共 ${section === "usage" && data.grouped_by === "video" ? `${number(data.total)} 個影片、${number(data.events)} 筆請求` : `${number(data.total)} 筆`}` : ""}`;
   } catch (error) {
     if (error.name === "AbortError" || !adminState.authorized || generation !== adminState.generation) return;
     $("#pageContent").replaceChildren(failureState(error.message));
@@ -661,7 +664,7 @@ function renderList(section, data) {
     users: "管理角色由部署環境授權，無法在此授予或移除；營運僅可編輯一般使用者，唯讀角色顯示遮蔽紀錄。額度按 UTC 月份計算；留白代表不限次數，0 代表禁止新 AI 請求。",
     services: "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。讀取模型清單與連線測試只讀取 models，不發出計費推論請求。",
     keys: "新增金鑰需要部署設定 VIDORA_KEY_ENCRYPTION_KEY，後端以 AES-GCM 加密儲存。環境金鑰只能檢視狀態；使用中的金鑰無法刪除，請先解除服務綁定。",
-    usage: "僅儲存請求中繼資料，不包含提示詞、模型回答、圖片或音訊。Token 未回報時顯示「—」，不推估實際帳單費用。日期為含起訖兩日的 UTC 日期。",
+    usage: "僅儲存請求中繼資料，不包含提示詞、模型回答、圖片或音訊。依影片 ID 分組列出；展開影片會載入其 AI 事件，事件可再展開查看完整詳情。Token 未回報時顯示「—」，不推估實際帳單費用。日期為含起訖兩日的 UTC 日期。",
     errors: "顯示經遮蔽的錯誤摘要，不提供原始追蹤堆疊。標記已處理只更新追蹤狀態，不會重新執行原工作。日期範圍包含起訖兩日（UTC）。",
     audit: "此清單唯讀；管理員操作與 CSV 匯出會留下紀錄。日期範圍包含起訖兩日（UTC）。",
     jobs: "這是跨使用者的工作清單，僅提供工作與影片中繼資料，不顯示私人逐字稿。取消與重試會影響工作擁有者；重試可能再次使用其 AI 請求額度。",
@@ -673,7 +676,11 @@ function renderList(section, data) {
   const toolbar = element("div", "list-toolbar");
   const first = data.total ? data.offset + 1 : 0;
   const last = data.offset + data.items.length;
-  toolbar.append(element("p", "list-summary", `共 ${number(data.total)} 筆${data.total ? ` · 顯示 ${number(first)}–${number(last)} 筆` : ""}`));
+  const grouped = section === "usage" && data.grouped_by === "video";
+  const summaryText = grouped
+    ? `共 ${number(data.total)} 個影片 · ${number(data.events)} 筆請求${data.total ? ` · 顯示 ${number(first)}–${number(last)} 個影片` : ""}`
+    : `共 ${number(data.total)} 筆${data.total ? ` · 顯示 ${number(first)}–${number(last)} 筆` : ""}`;
+  toolbar.append(element("p", "list-summary", summaryText));
   if (SECTIONS[section].export && can("exports.read")) {
     const link = element("a", "button secondary small", "↓ 匯出 CSV");
     const query = queryFor(section, false);
@@ -684,6 +691,7 @@ function renderList(section, data) {
   panel.append(toolbar);
   if (SECTIONS[section].export && can("exports.read")) panel.append(element("p", "export-note", "匯出已套用的篩選條件，最多 10,000 筆。日期與時間使用 UTC；檔案可能包含個人資料，請妥善保管。"));
   if (!data.items.length) panel.append(emptyState(section === "keys" ? "尚無可管理的金鑰" : "目前沒有符合條件的紀錄", section === "users" ? "使用「新增使用者」授權帳號，或調整搜尋關鍵字。" : "試著調整篩選條件，或稍後重新整理。"));
+  else if (grouped) panel.append(renderUsageGroups(data));
   else {
     const { headers, rows } = listRows(section, data.items);
     panel.append(table(headers, rows, SECTIONS[section].title));
@@ -851,6 +859,95 @@ function listRows(section, items) {
       )];
     }),
   };
+}
+
+const USAGE_NO_VIDEO = "__none__";
+
+function renderUsageGroups(data) {
+  const list = element("div", "usage-groups");
+  data.items.forEach((group) => list.append(usageGroup(group, adminState.generation)));
+  return list;
+}
+
+function usageGroup(group, generation) {
+  const node = element("details", "usage-group");
+  const summary = element("summary", "usage-group-summary");
+  const identity = element("div", "usage-group-identity");
+  identity.append(
+    element("span", "usage-group-id", group.video_id || "未指定影片"),
+    element("span", "usage-group-title", group.video_title || "尚無影片標題"),
+  );
+  const stats = element("div", "usage-group-stats");
+  stats.append(
+    element("span", "usage-group-count", `${number(group.events)} 筆事件`),
+    group.errors ? badge(`${number(group.errors)} 失敗`, "error") : badge("全部成功", "ok"),
+    element("span", "usage-group-time", `${utcDate(group.first_at)} – ${utcDate(group.last_at)}`),
+  );
+  summary.append(identity, stats);
+  const body = element("div", "usage-group-body");
+  node.append(summary, body);
+  node.addEventListener("toggle", () => {
+    if (!node.open || node.dataset.loaded) return;
+    node.dataset.loaded = "1";
+    loadUsageGroup(group, body, generation);
+  });
+  return node;
+}
+
+async function loadUsageGroup(group, body, generation) {
+  const limit = 25;
+  const events = element("div", "usage-events");
+  const footer = element("div", "usage-group-footer");
+  const status = element("span", "usage-group-status", "正在載入事件…");
+  const more = button("載入更多事件", () => void fetchPage());
+  footer.append(status, more);
+  more.hidden = true;
+  body.replaceChildren(events, footer);
+  let offset = 0;
+  let busy = false;
+
+  async function fetchPage() {
+    if (busy || generation !== adminState.generation) return;
+    busy = true;
+    more.disabled = true;
+    const params = new URLSearchParams({
+      video_id: group.video_id ? String(group.video_id) : USAGE_NO_VIDEO,
+      limit: String(limit), offset: String(offset),
+    });
+    try {
+      const data = listPayload(await api(`/api/admin/usage?${params}`));
+      if (generation !== adminState.generation || !adminState.authorized) return;
+      data.items.forEach((row) => events.append(usageEvent(row)));
+      offset += data.items.length;
+      more.hidden = offset >= data.total;
+      status.textContent = data.total ? `已載入 ${number(offset)} / ${number(data.total)} 筆事件` : "此影片尚無 AI 事件。";
+    } catch (error) {
+      if (generation !== adminState.generation || !adminState.authorized) return;
+      more.hidden = false;
+      status.textContent = `事件載入失敗：${error.message}`;
+    } finally {
+      if (generation === adminState.generation) more.disabled = false;
+      busy = false;
+    }
+  }
+
+  await fetchPage();
+}
+
+function usageEvent(row) {
+  const node = element("details", "usage-event");
+  const summary = element("summary", "usage-event-summary");
+  summary.append(
+    element("span", "usage-event-title", `${kindLabel(row.kind)} · ${row.operation || "未指定操作"}`),
+    statusBadge(row.status),
+    element("span", "usage-event-metric", `Token ${number(row.input_tokens)} / ${number(row.output_tokens)}`),
+    element("span", "usage-event-metric", duration(row.duration_ms)),
+    element("time", "usage-event-time", utcDate(row.created_at)),
+  );
+  const body = element("div", "usage-event-body");
+  body.append(fieldDetails(usageFields(row)));
+  node.append(summary, body);
+  return node;
 }
 
 function detailText(value) {

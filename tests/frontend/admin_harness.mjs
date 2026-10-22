@@ -52,8 +52,11 @@ const services = [
   { id: "service-1", name: "主要對話", kind: "chat", base_url: "https://api.example.test/v1", model: "test-model", key_id: "key-1", enabled: true, is_default: true, source: "database", read_only: false, key_available: true, effective: true },
   { id: "env-transcription", name: "環境轉錄", kind: "transcription", base_url: "https://voice.example.test/v1", model: "test-voice", key_id: "environment:chat", enabled: true, is_default: true, source: "environment", read_only: true, key_available: true, effective: true },
 ];
+const usageTitles = { "video-1": "測試影片", "video-2": "另一部影片" };
 const usage = Array.from({ length: 28 }, (_, index) => ({
-  id: `usage-${index}`, owner: index % 2 ? "admin@example.test" : "user+tag@example.test", service_id: "service-1", service_name: "主要對話", kind: "chat", model: "test-model", operation: "chat", video_id: "video-1", job_id: null, status: "success", input_tokens: index === 0 ? null : 10, output_tokens: index === 0 ? null : 5, duration_ms: 1500, error: "", created_at: stamp,
+  id: `usage-${index}`, owner: index % 2 ? "admin@example.test" : "user+tag@example.test", service_id: "service-1", service_name: "主要對話", kind: "chat", model: "test-model", operation: "chat",
+  video_id: index < 20 ? "video-1" : index < 26 ? "video-2" : index === 26 ? "video-3" : "", job_id: null, status: index === 1 ? "error" : "success",
+  input_tokens: index === 0 ? null : 10, output_tokens: index === 0 ? null : 5, duration_ms: 1500, error: "", created_at: stamp,
 }));
 const errors = [{ id: "error-1", owner: "user+tag@example.test", source: "ai", operation: "chat", service_id: "service-1", job_id: null, video_id: "video-1", message: malicious, resolved: false, created_at: stamp }];
 const audit = [{ id: "audit-1", actor: admin.email, action: "user.update", target: "user+tag@example.test", detail: { enabled: true }, created_at: stamp }];
@@ -108,6 +111,7 @@ const requests = [];
 let session = { ...admin };
 let fault = null;
 let keyPaging = false;
+let usageGroupPaging = false;
 const delays = new Map();
 const runtimeErrors = [];
 
@@ -120,6 +124,20 @@ function listed(items, url) {
   const limit = Number(url.searchParams.get("limit") || 25);
   const offset = Number(url.searchParams.get("offset") || 0);
   return { items: items.slice(offset, offset + limit), total: items.length, limit, offset };
+}
+function usageGroups(rows) {
+  const groups = new Map();
+  rows.forEach((row) => {
+    const key = row.video_id || "";
+    const group = groups.get(key) || { video_id: key, events: 0, successes: 0, errors: 0, first_at: row.created_at, last_at: row.created_at, video_title: usageTitles[key] || null };
+    group.events += 1;
+    if (row.status === "success") group.successes += 1;
+    if (row.status === "error") group.errors += 1;
+    if (row.created_at < group.first_at) group.first_at = row.created_at;
+    if (row.created_at > group.last_at) group.last_at = row.created_at;
+    groups.set(key, group);
+  });
+  return [...groups.values()].sort((left, right) => right.last_at.localeCompare(left.last_at) || right.video_id.localeCompare(left.video_id));
 }
 function fixture(path, url, method, body) {
   if (path === "/api/session") return session;
@@ -222,6 +240,17 @@ function fixture(path, url, method, body) {
   if (method === "GET") {
     if (url.searchParams.has("owner")) items = items.filter((row) => row.owner === url.searchParams.get("owner"));
     if (url.searchParams.has("resolved")) items = items.filter((row) => Boolean(row.resolved) === (url.searchParams.get("resolved") === "1"));
+    if (section === "usage" && url.searchParams.has("video_id")) {
+      const wanted = url.searchParams.get("video_id");
+      items = items.filter((row) => (row.video_id || "__none__") === wanted);
+    }
+    if (section === "usage" && url.searchParams.get("group") === "video") {
+      let groups = usageGroups(items);
+      if (usageGroupPaging) groups = [...groups, ...Array.from({ length: 120 }, (_, id) => ({ video_id: `extra-video-${id}`, events: 1, successes: 1, errors: 0, first_at: stamp, last_at: stamp, video_title: null }))];
+      const limit = Number(url.searchParams.get("limit") || 25);
+      const offset = Number(url.searchParams.get("offset") || 0);
+      return { items: groups.slice(offset, offset + limit), total: groups.length, events: items.length, limit, offset, grouped_by: "video" };
+    }
     return listed(items, url);
   }
   if (method === "PUT" && identifier) {
@@ -524,10 +553,27 @@ try {
   await reload();
 
   await cdp.evaluate("navigate('usage')");
-  assert.match(await text("tbody tr:first-child"), /— \/ —/);
-  await clickText("下一頁 →");
-  await waitFor('document.querySelector(".list-summary").textContent.includes("26–28")');
-  assert.equal(requests.filter((row) => row.path === "/api/admin/usage").at(-1).url.searchParams.get("offset"), "25");
+  await waitFor('document.querySelectorAll(".usage-group").length === 4');
+  assert.match(await text(".list-summary"), /共 4 個影片 · 28 筆請求 · 顯示 1–4 個影片/);
+  assert.match(await text("#pageStatus"), /共 4 個影片、28 筆請求/);
+  assert.deepEqual(await cdp.evaluate('[...document.querySelectorAll(".usage-group-id")].map(node => node.textContent)'), ["video-3", "video-2", "video-1", "未指定影片"]);
+  assert.equal(await cdp.evaluate('document.querySelector(".usage-group .usage-group-body").children.length'), 0, "group events load lazily");
+  const groupStart = requests.length;
+  await cdp.evaluate('[...document.querySelectorAll(".usage-group")].find(node => node.querySelector(".usage-group-id").textContent === "video-1").querySelector("summary").click()');
+  await waitFor('document.querySelectorAll(".usage-event").length === 20', "video group events load");
+  const groupRequest = requests.slice(groupStart).find((row) => row.path === "/api/admin/usage");
+  assert.equal(groupRequest.url.searchParams.get("video_id"), "video-1");
+  assert.equal(groupRequest.url.searchParams.get("limit"), "25");
+  assert.match(await cdp.evaluate('[...document.querySelectorAll(".usage-group")].find(node => node.querySelector(".usage-group-id").textContent === "video-1").textContent'), /已載入 20 \/ 20 筆事件/);
+  assert.equal(await cdp.evaluate('document.querySelector(".usage-event").open'), false, "events start collapsed");
+  await cdp.evaluate('document.querySelector(".usage-event summary").click()');
+  assert.match(await text(".usage-event"), /Token — \/ —/);
+  assert.match(await text(".usage-event"), /影片 IDvideo-1/);
+  assert.match(await text(".usage-event"), /操作chat/);
+  const orphanStart = requests.length;
+  await cdp.evaluate('[...document.querySelectorAll(".usage-group")].find(node => node.querySelector(".usage-group-id").textContent === "未指定影片").querySelector("summary").click()');
+  await waitFor('document.querySelectorAll(".usage-event").length === 21', "orphan group events load");
+  assert.equal(requests.slice(orphanStart).find((row) => row.path === "/api/admin/usage").url.searchParams.get("video_id"), "__none__");
   await cdp.evaluate('document.querySelector(".filter-bar [name=from]").value="2026-06-20"; document.querySelector(".filter-bar [name=to]").value="2026-06-01"; document.querySelector(".filter-bar").requestSubmit()');
   assert.match(await text(".filter-validation"), /起始日期不能晚於結束日期/);
   await cdp.evaluate('document.querySelector(".filter-bar [name=owner]").value="user+tag@example.test"; document.querySelector(".filter-bar [name=q]").value="test&model"; document.querySelector(".filter-bar [name=from]").value="2026-06-01"; document.querySelector(".filter-bar [name=to]").value="2026-06-30"; document.querySelector(".filter-bar").requestSubmit()');
@@ -538,10 +584,18 @@ try {
   assert.equal(exportUrl.searchParams.get("owner"), "user+tag@example.test");
   assert.equal(exportUrl.searchParams.get("from"), "2026-06-01");
   assert.equal(exportUrl.searchParams.has("offset"), false);
+  assert.equal(exportUrl.searchParams.has("group"), false);
   assert.match(await text(".export-note"), /10,000/);
-  await clickText("檢視");
-  assert.match(await text("#detailContent"), /輸入 Token—/);
-  await cdp.evaluate("closeDetail()");
+  await clickText("重設");
+  await waitFor('document.querySelectorAll(".usage-group").length === 4', "filters reset");
+  usageGroupPaging = true;
+  await cdp.evaluate("loadSection()");
+  await waitFor('document.querySelectorAll(".usage-group").length === 25', "grouped pagination page one");
+  assert.match(await text(".list-summary"), /共 124 個影片 · 28 筆請求 · 顯示 1–25 個影片/);
+  await clickText("下一頁 →");
+  await waitFor('document.querySelector(".list-summary").textContent.includes("26–50")', "grouped pagination page two");
+  assert.equal(requests.filter((row) => row.path === "/api/admin/usage" && row.url.searchParams.get("group") === "video").at(-1).url.searchParams.get("offset"), "25");
+  usageGroupPaging = false;
 
   await cdp.evaluate("(async () => { await navigate('users'); openUserEditor(); })()");
   await submitEditor({ email: "new@example.test", display_name: "新使用者", monthly_limit: "" });
