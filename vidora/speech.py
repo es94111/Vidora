@@ -82,18 +82,22 @@ def _speech_ranges(path, duration):
     return chunks
 
 
-def transcribe_video(video_path, duration_ms=0, language="", candidates=None):
+def transcribe_video(video_path, duration_ms=0, language="", candidates=None, on_progress=None):
     """Transcribe speech clips.
 
     ``language`` forces one provider language; ``candidates`` instead asks the
     provider to detect the language and reports what it detected, so the caller
     can verify it against the candidate list instead of assuming it was honoured.
-    Returns ``(segments, detected_language)``.
+    ``on_progress(done, total)`` is called once the clips are known and after
+    every clip, so a long recording shows real movement instead of a frozen
+    stage percentage. Returns ``(segments, detected_language)``.
     """
     duration = _duration_seconds(video_path, duration_ms)
     ranges = _speech_ranges(video_path, duration)
     if not ranges:
         return [], ""
+    if on_progress:
+        on_progress(0, len(ranges))
     ffmpeg = shutil.which("ffmpeg")
     segments = []
     detections = []
@@ -162,5 +166,7 @@ def transcribe_video(video_path, duration_ms=0, language="", candidates=None):
                 if normalized_words:
                     segment["word_timings"] = normalized_words
                 segments.append(segment)
+            if on_progress:
+                on_progress(index + 1, len(ranges))
     segments.sort(key=lambda item: item["start_ms"])
     return segments, (detections[0] if detections else "")

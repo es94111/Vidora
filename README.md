@@ -67,6 +67,7 @@ python3 -m unittest discover -s tests -t .
 | `tests/test_frontend_contract.py` | Page, script and server route wiring |
 | `tests/test_frontend_runtime.py` | Runs `tests/frontend/harness.mjs` (needs Node) against a DOM stub |
 | `tests/test_languages.py` | The language catalogue, selection rules and detection reporting |
+| `tests/test_speech.py` | Speech clip discovery, transcription and per-clip progress callbacks |
 | `tests/test_embed_captions.py` | Embedded caption copies, format and language selection |
 | `tests/test_summaries.py` | Transcript lines, part splitting and chunked summary generation |
 | `tests/test_captions.py` | ASS styling from the caption settings, VTT/SRT output |
