@@ -1,4 +1,8 @@
+import os
+import threading
+import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from vidora import speech
@@ -37,6 +41,88 @@ class TranscriptionProgressTests(unittest.TestCase):
             segments, detected = speech.transcribe_video("video.mp4", 45000, "en")
         self.assertEqual(len(segments), 1)
         self.assertEqual(detected, "en")
+
+
+class TranscriptionConcurrencyTests(unittest.TestCase):
+    def _transcribe(self, clip_count, concurrency, transcribe):
+        ranges = [(index * 45.0, (index + 1) * 45.0) for index in range(clip_count)]
+        with mock.patch.dict(os.environ, {"VIDORA_TRANSCRIPTION_CONCURRENCY": str(concurrency)}), \
+                mock.patch.object(speech, "_duration_seconds", return_value=clip_count * 45.0), \
+                mock.patch.object(speech, "_speech_ranges", return_value=ranges), \
+                mock.patch.object(speech.shutil, "which", return_value="/usr/bin/ffmpeg"), \
+                mock.patch.object(speech.subprocess, "run", return_value=mock.Mock(returncode=0, stderr="")), \
+                mock.patch.object(speech, "transcribe_audio", side_effect=transcribe):
+            return speech.transcribe_video("video.mp4", clip_count * 45000, "en")
+
+    def test_clips_are_sent_to_the_provider_in_parallel(self):
+        barrier = threading.Barrier(4, timeout=5)
+
+        def transcribe(path, language):
+            barrier.wait()
+            return {"segments": [{"start": 0, "end": 1, "text": "hello"}], "language": "en"}
+
+        segments, detected = self._transcribe(4, 4, transcribe)
+        self.assertEqual(len(segments), 4)
+        self.assertEqual(detected, "en")
+
+    def test_the_detected_language_comes_from_the_earliest_clip(self):
+        def transcribe(path, language):
+            index = int(Path(path).stem.split("-")[1])
+            if index == 0:
+                time.sleep(0.2)  # finish last, so completion order must not decide
+            return {
+                "segments": [{"start": 0, "end": 1, "text": f"clip {index}"}],
+                "language": "en" if index == 0 else "ja",
+            }
+
+        segments, detected = self._transcribe(3, 3, transcribe)
+        self.assertEqual(detected, "en")
+        self.assertEqual([item["source_text"] for item in segments], ["clip 0", "clip 1", "clip 2"])
+
+    def test_clip_extraction_seeks_before_opening_the_input(self):
+        commands = []
+
+        def run(command, **kwargs):
+            commands.append(command)
+            return mock.Mock(returncode=0, stderr="")
+
+        ranges = [(0.0, 45.0)]
+        with mock.patch.object(speech, "_duration_seconds", return_value=45.0), \
+                mock.patch.object(speech, "_speech_ranges", return_value=ranges), \
+                mock.patch.object(speech.shutil, "which", return_value="/usr/bin/ffmpeg"), \
+                mock.patch.object(speech.subprocess, "run", side_effect=run), \
+                mock.patch.object(speech, "transcribe_audio", return_value={"segments": [], "language": ""}):
+            speech.transcribe_video("video.mp4", 45000, "en")
+        command = commands[0]
+        self.assertLess(command.index("-ss"), command.index("-i"))
+        self.assertLess(command.index("-i"), command.index("-t"))
+
+    def test_parallel_clips_keep_the_callers_usage_context(self):
+        from vidora import usage
+
+        seen = []
+
+        def transcribe(path, language):
+            seen.append(usage._context.get())
+            return {"segments": [{"start": 0, "end": 1, "text": "hello"}], "language": "en"}
+
+        with usage.context("owner@example.com", "transcription", job_id="job-1"):
+            self._transcribe(4, 4, transcribe)
+        self.assertEqual(len(seen), 4)
+        for context in seen:
+            self.assertEqual(context["owner"], "owner@example.com")
+            self.assertEqual(context["job_id"], "job-1")
+
+    def test_the_concurrency_setting_falls_back_and_clamps(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("VIDORA_TRANSCRIPTION_CONCURRENCY", None)
+            self.assertEqual(speech._clip_workers(10), speech.DEFAULT_CLIP_WORKERS)
+        with mock.patch.dict(os.environ, {"VIDORA_TRANSCRIPTION_CONCURRENCY": "not-a-number"}):
+            self.assertEqual(speech._clip_workers(10), speech.DEFAULT_CLIP_WORKERS)
+        with mock.patch.dict(os.environ, {"VIDORA_TRANSCRIPTION_CONCURRENCY": "99"}):
+            self.assertEqual(speech._clip_workers(3), 3)
+        with mock.patch.dict(os.environ, {"VIDORA_TRANSCRIPTION_CONCURRENCY": "0"}):
+            self.assertEqual(speech._clip_workers(3), 1)
 
 
 if __name__ == "__main__":

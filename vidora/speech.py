@@ -1,3 +1,5 @@
+import concurrent.futures
+import contextvars
 import os
 import re
 import shutil
@@ -10,6 +12,7 @@ from .ai import transcribe_audio
 
 SILENCE_START = re.compile(r"silence_start:\s*([0-9.]+)")
 SILENCE_END = re.compile(r"silence_end:\s*([0-9.]+)")
+DEFAULT_CLIP_WORKERS = 4
 
 
 def _duration_seconds(path, fallback_ms=0):
@@ -82,8 +85,105 @@ def _speech_ranges(path, duration):
     return chunks
 
 
+def _clip_workers(clip_count):
+    """How many clips of one recording may be transcribed at once.
+
+    Rate limits count parallel requests, so the default stays modest and
+    ``VIDORA_TRANSCRIPTION_CONCURRENCY=1`` restores one clip at a time for a
+    provider that rejects concurrency.
+    """
+    raw = os.environ.get("VIDORA_TRANSCRIPTION_CONCURRENCY", "").strip()
+    try:
+        requested = int(raw)
+    except ValueError:
+        requested = DEFAULT_CLIP_WORKERS
+    return max(1, min(requested, max(1, clip_count)))
+
+
+def _extract_clip(video_path, audio_path, start, end, ffmpeg):
+    """Cut one speech range with an input-side seek.
+
+    ``-ss`` before ``-i`` seeks through the container index; placing it after
+    the input decodes and discards the whole recording again for every clip,
+    which is what makes hour-long videos crawl.
+    """
+    result = subprocess.run(
+        [
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+            "-ss", f"{start:.3f}", "-i", str(video_path),
+            "-t", f"{end - start:.3f}",
+            "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(audio_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    if result.returncode:
+        raise RuntimeError(f"FFmpeg 音訊切片失敗：{result.stderr[-500:]}")
+
+
+def _transcribe_clip(video_path, temp_dir, index, start, end, language, ffmpeg):
+    """Transcribe one speech range and place its timings on the video clock."""
+    audio_path = Path(temp_dir) / f"speech-{index:05}.wav"
+    _extract_clip(video_path, audio_path, start, end, ffmpeg)
+    transcription = transcribe_audio(audio_path, language)
+    detected = str(transcription.get("language") or "").strip().lower()
+    clip_segments = transcription.get("segments") or []
+    if not clip_segments and transcription.get("text", "").strip():
+        clip_segments = [{"start": 0, "end": end - start, "text": transcription["text"]}]
+    segments = []
+    for item in clip_segments:
+        text = str(item.get("text", "")).strip()
+        if not text:
+            continue
+        clip_duration = end - start
+        relative_start = min(clip_duration, max(0.0, float(item.get("start", 0))))
+        relative_end = min(
+            clip_duration,
+            max(relative_start + 0.05, float(item.get("end", relative_start + 1))),
+        )
+        if relative_end <= relative_start:
+            continue
+        segment = {
+            "start_ms": int((start + relative_start) * 1000),
+            "end_ms": int((start + relative_end) * 1000),
+            "source_text": text,
+            "translated_text": "",
+        }
+        word_timings = item.get("words")
+        if not word_timings and transcription.get("words"):
+            word_timings = []
+            for word in transcription["words"]:
+                try:
+                    word_start = float(word["start"])
+                    word_end = float(word["end"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if word_start < relative_end and word_end > relative_start:
+                    word_timings.append(word)
+        normalized_words = []
+        for word in word_timings or []:
+            word_text = str(word.get("text") or "").strip()
+            try:
+                word_start = min(clip_duration, max(0.0, float(word["start"])))
+                word_end = min(clip_duration, max(word_start, float(word["end"])))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if word_text and word_end > word_start:
+                normalized_words.append({
+                    "text": word_text,
+                    "start_ms": int((start + word_start) * 1000),
+                    "end_ms": int((start + word_end) * 1000),
+                })
+        if normalized_words:
+            segment["word_timings"] = normalized_words
+        segments.append(segment)
+    return segments, detected
+
+
 def transcribe_video(video_path, duration_ms=0, language="", candidates=None, on_progress=None):
-    """Transcribe speech clips.
+    """Transcribe speech clips, several at a time for long recordings.
 
     ``language`` forces one provider language; ``candidates`` instead asks the
     provider to detect the language and reports what it detected, so the caller
@@ -91,6 +191,11 @@ def transcribe_video(video_path, duration_ms=0, language="", candidates=None, on
     ``on_progress(done, total)`` is called once the clips are known and after
     every clip, so a long recording shows real movement instead of a frozen
     stage percentage. Returns ``(segments, detected_language)``.
+
+    A one-hour recording becomes roughly eighty clips; sending them one by one
+    leaves the provider idle between requests. Each task therefore runs on its
+    own copy of the caller's context, keeping provider usage attributed to the
+    owner and job while the clips overlap.
     """
     duration = _duration_seconds(video_path, duration_ms)
     ranges = _speech_ranges(video_path, duration)
@@ -99,74 +204,35 @@ def transcribe_video(video_path, duration_ms=0, language="", candidates=None, on
     if on_progress:
         on_progress(0, len(ranges))
     ffmpeg = shutil.which("ffmpeg")
+    clip_language = language if not candidates else ""
+    workers = _clip_workers(len(ranges))
+    results = {}
+    with tempfile.TemporaryDirectory(prefix="vidora-speech-") as temp_dir:
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=workers, thread_name_prefix="vidora-speech",
+        ) as executor:
+            futures = {}
+            for index, (start, end) in enumerate(ranges):
+                task = contextvars.copy_context()
+                futures[executor.submit(
+                    task.run, _transcribe_clip,
+                    video_path, temp_dir, index, start, end, clip_language, ffmpeg,
+                )] = index
+            try:
+                for done, future in enumerate(concurrent.futures.as_completed(futures), start=1):
+                    results[futures[future]] = future.result()
+                    if on_progress:
+                        on_progress(done, len(ranges))
+            except BaseException:
+                for future in futures:
+                    future.cancel()
+                raise
     segments = []
     detections = []
-    with tempfile.TemporaryDirectory(prefix="vidora-speech-") as temp_dir:
-        for index, (start, end) in enumerate(ranges):
-            audio_path = Path(temp_dir) / f"speech-{index:05}.wav"
-            result = subprocess.run(
-                [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(video_path), "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(audio_path)],
-                capture_output=True,
-                text=True,
-                timeout=120,
-                check=False,
-            )
-            if result.returncode:
-                raise RuntimeError(f"FFmpeg 音訊切片失敗：{result.stderr[-500:]}")
-            transcription = transcribe_audio(audio_path, language if not candidates else "")
-            detected = str(transcription.get("language") or "").strip().lower()
-            if detected and detected not in detections:
-                detections.append(detected)
-            clip_segments = transcription.get("segments") or []
-            if not clip_segments and transcription.get("text", "").strip():
-                clip_segments = [{"start": 0, "end": end - start, "text": transcription["text"]}]
-            for item in clip_segments:
-                text = str(item.get("text", "")).strip()
-                if not text:
-                    continue
-                clip_duration = end - start
-                relative_start = min(clip_duration, max(0.0, float(item.get("start", 0))))
-                relative_end = min(
-                    clip_duration,
-                    max(relative_start + 0.05, float(item.get("end", relative_start + 1))),
-                )
-                if relative_end <= relative_start:
-                    continue
-                segment = {
-                    "start_ms": int((start + relative_start) * 1000),
-                    "end_ms": int((start + relative_end) * 1000),
-                    "source_text": text,
-                    "translated_text": "",
-                }
-                word_timings = item.get("words")
-                if not word_timings and transcription.get("words"):
-                    word_timings = []
-                    for word in transcription["words"]:
-                        try:
-                            word_start = float(word["start"])
-                            word_end = float(word["end"])
-                        except (KeyError, TypeError, ValueError):
-                            continue
-                        if word_start < relative_end and word_end > relative_start:
-                            word_timings.append(word)
-                normalized_words = []
-                for word in word_timings or []:
-                    word_text = str(word.get("text") or "").strip()
-                    try:
-                        word_start = min(clip_duration, max(0.0, float(word["start"])))
-                        word_end = min(clip_duration, max(word_start, float(word["end"])))
-                    except (KeyError, TypeError, ValueError):
-                        continue
-                    if word_text and word_end > word_start:
-                        normalized_words.append({
-                            "text": word_text,
-                            "start_ms": int((start + word_start) * 1000),
-                            "end_ms": int((start + word_end) * 1000),
-                        })
-                if normalized_words:
-                    segment["word_timings"] = normalized_words
-                segments.append(segment)
-            if on_progress:
-                on_progress(index + 1, len(ranges))
+    for index in range(len(ranges)):
+        clip_segments, detected = results[index]
+        segments.extend(clip_segments)
+        if detected and detected not in detections:
+            detections.append(detected)
     segments.sort(key=lambda item: item["start_ms"])
     return segments, (detections[0] if detections else "")
