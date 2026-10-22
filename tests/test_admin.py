@@ -47,6 +47,11 @@ AUTH_ENV = {
 }
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def _model_catalogue_opener(body):
     response = mock.MagicMock()
     response.__enter__.return_value.status = 200
@@ -145,6 +150,16 @@ class AdminApiTestCase(AdminEnvironmentMixin, ApiTestCase):
         status, _headers, body = self.raw_request(method, path, payload, **kwargs)
         return status, json.loads(body) if body else {}
 
+    def raw_get(self, path, headers=None):
+        request = urllib.request.Request(self.base_url + path, headers=headers or {}, method="GET")
+        opener = urllib.request.build_opener(_NoRedirectHandler)
+        try:
+            with opener.open(request, timeout=10) as response:
+                return response.status, response.headers, response.read()
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, error.headers, error.read()
+
     @staticmethod
     def user_path(email):
         return "/api/admin/users/" + urllib.parse.quote(email, safe="")
@@ -181,6 +196,7 @@ class AdminPermissionTests(AdminApiTestCase):
             self.assertFalse(session["auth_enabled"])
             self.assertTrue(session["authenticated"])
             self.assertFalse(session["is_admin"])
+            self.assertEqual(session["display_name"], "")
             for method, path in (("GET", "/api/admin/overview"), ("POST", "/api/admin/retention/cleanup")):
                 with self.subTest(method=method):
                     self.assertEqual(self.api(method, path, {})[0], 401)
@@ -251,6 +267,43 @@ class AdminPermissionTests(AdminApiTestCase):
                 self.assertEqual(headers.get("Cache-Control"), "no-store")
                 self.assertEqual(self.api("GET", "/api/admin/" + suffix + "?limit=invalid")[0], 400)
         self.assertEqual(self.api("GET", "/api/admin/not-an-endpoint")[0], 404)
+
+
+class LoginPageTests(AdminApiTestCase):
+    def test_anonymous_visitors_are_redirected_to_the_login_page(self):
+        status, headers, _body = self.raw_get("/")
+        self.assertEqual(status, 302)
+        self.assertEqual(headers["Location"], "/login")
+        status, _headers, body = self.raw_get("/login")
+        self.assertEqual(status, 200)
+        page = body.decode("utf-8")
+        self.assertIn("使用 Google 登入", page)
+        self.assertNotIn('id="appShell"', page)
+
+    def test_signed_in_visitors_and_local_mode_skip_the_login_page(self):
+        token = auth.create_session(OWNER, "google-subject")
+        headers = {"Cookie": auth.COOKIE_NAME + "=" + token}
+        status, response_headers, _body = self.raw_get("/login", headers=headers)
+        self.assertEqual(status, 302)
+        self.assertEqual(response_headers["Location"], "/")
+        status, _headers, body = self.raw_get("/", headers=headers)
+        self.assertEqual(status, 200)
+        self.assertIn(b'id="appShell"', body)
+        status, response_headers, _body = self.raw_get("/auth/google", headers=headers)
+        self.assertEqual(status, 302)
+        self.assertEqual(response_headers["Location"], "/")
+        with mock.patch.dict(os.environ, {"VIDORA_GOOGLE_CLIENT_ID": ""}):
+            status, _headers, body = self.raw_get("/")
+            self.assertEqual(status, 200)
+            self.assertIn(b'id="appShell"', body)
+
+    def test_the_session_reports_the_configured_display_name(self):
+        status, body = self.api("POST", "/api/admin/users", {"email": OTHER, "display_name": "小明"})
+        self.assertEqual(status, 201, body)
+        status, session = self.api("GET", "/api/session", email=OTHER)
+        self.assertEqual(status, 200)
+        self.assertEqual(session["display_name"], "小明")
+        self.assertEqual(self.api("GET", "/api/session", email=OWNER)[1]["display_name"], "")
 
 
 class AdminUserTests(AdminApiTestCase):

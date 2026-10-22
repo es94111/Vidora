@@ -71,6 +71,16 @@ def record_login(email):
         db.execute("UPDATE admin_users SET last_login_at = ? WHERE email = ?", (store._now(), email))
 
 
+def display_name(email):
+    if not email or not _available():
+        return ""
+    with store.connect() as db:
+        row = db.execute(
+            "SELECT display_name FROM admin_users WHERE email = ?", (str(email).lower(),)
+        ).fetchone()
+    return row["display_name"] if row else ""
+
+
 def _audit(db, actor, action, target, detail=""):
     db.execute(
         "INSERT INTO admin_audit(id, actor, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)",

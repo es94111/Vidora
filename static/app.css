@@ -223,6 +223,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .version-mark{font-size:11px;color:#a8b8ba;letter-spacing:0}
 .global-session{position:static;top:auto;right:auto;display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 12px;padding:0 0 10px;border:0;border-bottom:1px solid #2a3739;border-radius:0;background:transparent}
 .global-session .session-email{max-width:225px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#d5e0e1;font-size:11px}
+.global-session .session-identity{display:flex;min-width:0;flex:1;flex-direction:column;gap:1px;text-align:left}
+.global-session .session-name{max-width:225px;overflow:hidden;color:#f0f7f7;font-size:11px;font-weight:600;line-height:1.35;text-overflow:ellipsis;white-space:nowrap}
 .global-session .text-button{color:#70d1d4;font-size:11px}
 .sidebar-resize-handle{position:absolute;top:0;right:-3px;z-index:12;width:7px;height:100%;cursor:col-resize;touch-action:none}
 .sidebar-resize-handle:hover,.sidebar-resize-handle:focus-visible{background:#27c4c966}
@@ -813,3 +815,10 @@ body.ask-ai-compact .assistant-card{padding-top:11px}
   .video-actions-menu .export-menu a{color:#d4dfdf}
   .video-actions-menu .export-menu a:hover{background:#1e2d2f}
 }
+
+/* Dedicated sign-in page and the account name in the sidebar. */
+.auth-card>p.login-copy{margin:0 0 6px}
+.auth-card>p.login-error{margin:14px 0 0;color:#ffb4ac;font-size:12px;font-weight:600}
+.auth-card>p.login-note{margin:16px 0 0;color:#93a4a6;font-size:11px}
+@media(max-width:600px){.global-session .session-name,.global-session .session-email{max-width:150px}}
+

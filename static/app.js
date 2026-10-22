@@ -37,6 +37,7 @@ async function request(path, options = {}) {
     try { payload = await response.json(); } catch (_) { payload = {}; }
   }
   if (!response.ok) {
+    if (response.status === 401) window.location.assign("/login");
     const error = new Error(payload.error || payload.message || `Request failed (${response.status})`);
     error.status = response.status;
     error.payload = payload;
@@ -44,6 +45,17 @@ async function request(path, options = {}) {
     throw error;
   }
   return payload;
+}
+
+function renderSession() {
+  const email = state.session.email || "";
+  const name = state.session.display_name || "";
+  $("#sessionName").textContent = name;
+  $("#sessionName").hidden = !name;
+  $("#sessionEmail").textContent = email;
+  $("#globalSession").title = email ? `已登入：${email}` : "";
+  $("#globalSession").hidden = !state.session.auth_enabled;
+  $("#appShell").classList.toggle("authenticated", Boolean(state.session.auth_enabled));
 }
 
 function uploadRequest(path, file, onProgress) {
@@ -853,9 +865,7 @@ async function openVideo(videoId) {
   $("#refetchVideoButton").title = state.video.source_url ? "重新下載原始網址影片" : "只有網址匯入的影片可以重新取得";
   $("#embedCaptionsButton").disabled = !state.video.has_media || !state.video.segments.length;
   $("#moveVideoFolderSelect").value = state.video.folder_id || "";
-  $("#sessionEmail").textContent = state.session.email || "";
-  $("#globalSession").hidden = !state.session.auth_enabled;
-  $("#appShell").classList.toggle("authenticated", Boolean(state.session.auth_enabled));
+  renderSession();
   renderFolderNav();
   renderVideoNav();
   renderTranscript();
@@ -5046,9 +5056,7 @@ async function bootstrap() {
     renderBuildInfo();
     $("#appShell").hidden = false;
     $("#authGate").hidden = true;
-    $("#appShell").classList.toggle("authenticated", Boolean(state.session.auth_enabled));
-    $("#globalSession").hidden = !state.session.auth_enabled;
-    $("#sessionEmail").textContent = state.session.email || "";
+    renderSession();
     const authError = new URLSearchParams(window.location.search).get("auth_error");
     if (authError) notify(authError === "cancelled" ? "已取消 Google 登入" : "Google 登入未完成");
     if (!await openVideoFromHash() && !await restoreLibrarySelection()) await refreshVideos();

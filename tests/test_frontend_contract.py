@@ -11,6 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 INDEX = ROOT / "static" / "index.html"
+LOGIN = ROOT / "static" / "login.html"
+LOGIN_SCRIPT = ROOT / "static" / "login.js"
 SCRIPT = ROOT / "static" / "app.js"
 STYLE = ROOT / "static" / "app.css"
 SERVER = ROOT / "vidora" / "server.py"
@@ -257,6 +259,20 @@ class PageContractTests(unittest.TestCase):
         self.assertIn("/static/app.js", page)
         self.assertIn("/static/app.css", page)
         self.assertTrue(STYLE.read_text(encoding="utf-8").strip())
+
+
+class LoginPageContractTests(unittest.TestCase):
+    def test_the_login_page_is_self_contained_and_wired(self):
+        page = LOGIN.read_text(encoding="utf-8")
+        script = LOGIN_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('href="/auth/google"', page)
+        self.assertIn('src="/static/login.js"', page)
+        self.assertIn('href="/static/app.css"', page)
+        self.assertNotIn("http://", page)
+        self.assertNotIn("https://", page)
+        ids = set(HTML_ID.findall(page))
+        self.assertTrue(set(ID_SELECTOR.findall(script)) <= ids, "login.js touches missing elements")
+        self.assertIn("auth_error", script)
 
 
 class ApiContractTests(unittest.TestCase):
