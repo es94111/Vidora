@@ -334,6 +334,29 @@ class PipelineHandlerTests(StoreTestCase):
             finished = service.run_job(job["id"])
         return job, finished, transcribe
 
+    def test_progress_moves_while_the_clips_are_transcribed(self):
+        video = self.make_media_video_with_media()
+        job = store.create_processing_job(video["id"], owner=OWNER, kind="transcribe")
+        seen = []
+
+        def transcribe(path, duration_ms, language, candidates=None, on_progress=None):
+            self.assertIsNotNone(on_progress)
+            on_progress(0, 4)
+            seen.append(store.get_processing_job(job["id"], owner=OWNER)["progress"])
+            for done in range(1, 5):
+                on_progress(done, 4)
+                seen.append(store.get_processing_job(job["id"], owner=OWNER)["progress"])
+            return [{"start_ms": 0, "end_ms": 500, "source_text": "hello"}], "en"
+
+        service = self.make_service()
+        with mock.patch.object(server.speech, "transcribe_video", side_effect=transcribe):
+            finished = service.run_job(job["id"])
+        self.assertEqual(finished["status"], "completed")
+        self.assertGreater(seen[0], 20, "the percentage must leave the start marker once clips are known")
+        self.assertEqual(seen, sorted(seen), "progress must never move backwards")
+        self.assertEqual(len(set(seen)), len(seen), "every clip must advance the percentage")
+        self.assertLess(max(seen), finished["progress"], "the stage keeps a higher value for completion")
+
     def test_a_fixed_language_reaches_the_transcriber(self):
         video = self.make_media_video_with_media()
         store.update_language(video["id"], {"mode": "fixed", "ids": ["es-MX"]}, owner=OWNER)
@@ -514,7 +537,7 @@ class PipelineHandlerTests(StoreTestCase):
         job = store.create_processing_job(video["id"], auto_process=True, owner=OWNER)
         service = self.make_service()
 
-        def cancel_after_transcribe(path, duration_ms, language, candidates=None):
+        def cancel_after_transcribe(path, duration_ms, language, candidates=None, on_progress=None):
             store.request_job_cancel(job["id"], owner=OWNER)
             return [{"start_ms": 0, "end_ms": 500, "source_text": "hello"}], ""
 

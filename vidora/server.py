@@ -852,7 +852,18 @@ def _job_step_transcribe(context):
     video = store.get_video(context.video_id)
     if not video or not video.get("media_key"):
         raise RuntimeError("找不到可處理的影片檔案。")
-    context.report("轉錄語音", 20, "開始轉錄語音。")
+    start = 20
+    context.report("轉錄語音", start, "開始轉錄語音。")
+    # Leave the stage's final point for "轉錄完成", and move one point past the
+    # start marker once the clips are known so a long loop visibly advances.
+    high = JOB_STEP_WINDOWS["transcribe"][1]
+    first, last = start + 1, high - 3
+
+    def report_progress(done, total):
+        if not total:
+            return
+        context.report("轉錄語音", first + int((last - first) * done / total))
+
     selection = context.params.get("language") or video.get("language") or {}
     request = languages.resolve(selection)
     store.DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -866,6 +877,7 @@ def _job_step_transcribe(context):
         segments, detected = speech.transcribe_video(
             media_path, video["duration_ms"], request["code"],
             candidates=request["candidate_codes"] or None,
+            on_progress=report_progress,
         )
     finally:
         try:

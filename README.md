@@ -1,37 +1,37 @@
 # Vidora
 
-Vidora is a private, transcript-first video learning workspace. The v1 release indexes spoken and imported captions so learners can review bilingual subtitles, search a transcript, and ask questions with links back to the original video time. Keyframe extraction, vision analysis, and visual retrieval are reserved for v2.
+Vidora 是一個私密、以逐字稿為優先的影片學習工作區。v1 版本會為語音與匯入的字幕建立索引，讓學習者能檢視雙語字幕、搜尋逐字稿，並提出問題且連結回原影片時間。關鍵影格擷取、視覺分析與視覺檢索則保留至 v2。
 
-## What is included
+## 包含功能
 
-- Upload and play a video with byte-range seeking. Media stays on local disk by default, or can be stored in S3.
-- Organize videos into named folders, search the library, archive or restore folders, mark favorites, and resume from the last saved playback position.
-- Import a video by pasting a public video page URL supported by yt-dlp; Vidora downloads it into the video library in a persistent background job.
-- Replace a source URL import by fetching it again, download the original video, or download a ZIP bundle with summaries and transcript exports.
-- Import SRT, WebVTT, JSON, or plain-text transcripts. JSON can contain bilingual segments with their original millisecond timecodes.
-- Run local FFmpeg silence detection before sending speech-only audio clips to an OpenAI-compatible transcription API. Original clip offsets are restored on the transcript.
-- Choose a transcription language, correct original or translated text inline, and regenerate summaries after transcript changes. The web page no longer shows a transcript panel beside the player: the cue-by-cue editor lives in its own **字幕編輯** dialog, opened from the **更多動作** menu, so the reading column keeps the whole width for summaries and Ask AI.
-- Correct subtitles in batches: search and replace across the original text, the translation or both, as literal text (the default) or a regular expression, with a case-sensitivity switch and a replacement limit, plus a **移除字面 \N** switch for the literal two-character sequence some subtitle files leave behind instead of a line break. **批次校正** previews the result before anything is written, then saves it as one new revision; **版本** lists the kept revisions so an earlier subtitle set can be read back and compared. Cue ids stay stable, and a save based on a stale revision answers `409` so two tabs cannot overwrite each other. Each cue's inline editor can also merge it with the previous or next cue, delete it, or adjust its timing; those edits use the same batch endpoint, keep the surviving cue's id, and produce one revision.
-- Keep transcription corrections separate from translation terms. **轉錄校正詞庫** holds up to 200 literal `wrong → right` rules (120 characters per field) that are applied to the recognised original text after transcription and before translation. Matching is literal (never a regular expression), case-sensitive for ASCII, and requires an ASCII word boundary, so `cat` neither matches `concatenate` nor `cat_1`; Han characters are not word characters, so a Chinese rule still matches inside a sentence. At one position the longest rule wins, replacements never chain (`A → B` and `B → C` leave `B`), and the whole pass is a single scan of the original text. A new job snapshots the rules and the revision it started from, so retrying reproduces the same output after the rules change; a pass that does not match anything creates no revision, and the uncorrected original is kept as a subtitle revision. Editing is done in one dialog with unsaved-change protection, and a save based on a stale revision (`409`) keeps the local draft while the remote revision stays readable.
-- When an AI API key is configured, video uploads and URL imports start background transcription, translation, and summary generation. Jobs continue after the page closes, survive a server restart by resuming from the last finished stage, can be cancelled or retried, and keep progress, logs, and errors in SQLite.
-- Translate captions to Taiwan Traditional Chinese in context batches, using a per-video glossary to keep technical terms consistent. Keep transcription and subtitle segmentation separate: preserve provider-supplied word timings, let translated cues be edited, merged, or split for target-language readability, and retain source-cue/word-range mappings. If word timings are unavailable, use the original cue time range rather than inventing word-level alignment. Preview the mapped translation timing in the player, and import/export JSON v2 to preserve independent translation cues and their source mappings.
-- Translate video titles automatically. When a title is entered, imported from a URL, or renamed, the configured AI service renders it as a natural Taiwan Traditional Chinese title and stores it in `translated_title` beside the untouched original. The player header and breadcrumb show the translation first and the original underneath, and library search matches either title. Without an AI key, on a failed call, or when the client supplies an explicit translation, the original title is still saved and no out-of-date translation is shown.
-- Play original, translated, or bilingual captions, and style them with the full ASS parameter set: font family/size/bold/italic/underline/strikeout, the four colours with `&HAABBGGRR` transparency, the outline/shadow group (border style, outline width, shadow depth), the nine-grid alignment with left/right/vertical margins, scale/spacing/rotation, and the advanced style name, encoding and `{\\fs}` switch. All 25 fields come from one schema the server owns and sends to the page, so the controls the interface draws have exactly the bounds the server enforces, and a value shown in the preview is the value the ASS file receives; the six parameter groups from the plan are each covered, and a video that only stored a top/middle/bottom position is migrated once to the matching nine-grid value, so its placement is not reset. Turning `{\\fs}` on keeps an author's inline size overrides live in the export, while the default escapes the braces so stray text cannot change the look — and the stored cue text is never modified either way. Export ASS, VTT, SRT, or JSON, and create a video copy with captions embedded. The toolbar format button only changes the on-screen presentation — it never downloads a file and never touches the playhead, the paused state or the volume — and the download format is chosen separately in the export menu. The presentation says what it is: WebVTT styling, or an approximate ASS outline that keeps the full ASS file for the download; font family, size, weight, colours, outline, shadow, nine-grid placement (which also moves the preview text column), left/right margins and scale/spacing/rotation are the same stored values the export uses, while the vertical margin and the ASS-only columns are exact in the output file. **重設為預設樣式** puts every style field back to the schema default without touching the caption text. The outline/shadow group is one stored style, so playback and the ASS export (and a video copy written from it) all use the same values, and the exported ASS style line carries the chosen `BorderStyle`, `Outline` and `Shadow`. Player and output language default to the current active layout's canonical language mode (or bilingual without a current layout); an explicit language overrides it. The player's **無** only hides its overlay, and player-only language overrides do not change output defaults. Background exports/embedded copies pin their language and requested layout snapshot for retries. Caption bundles always contain original/translated/bilingual WebVTT and bilingual SRT/ASS, even with a single-language active layout. The embedded copy supports: SRT for MP4, M4V and MOV, and SRT, WebVTT or ASS for MKV, with the chosen language and format written into the subtitle track metadata. Exported and burned-in ASS captions reuse the size, colours, position, background box, outline and shadow chosen in the caption settings instead of one fixed style.
-- Retrieve transcript passages for questions and show timestamped sources. Each video keeps its own saved conversation, so reopening a video restores its questions and answers, clearing the conversation deletes it on the server, and another account never sees it. Every question records the moment, the summary revision and the frame choice it was asked with, so the answer can be traced back to its context. Capturing a frame fixes that moment: the preview, the time badge and the next question all refer to the same snapshot, and playback can keep running without moving the context. The badge becomes a control that jumps back to the captured moment, removing the picture returns to the live playhead and sends no image, and switching videos drops the old snapshot. A fresh original summary is offered to the model together with the subtitle revision it came from; a summary that was generated from older subtitles is refused and the answer says so, and the retrieved cues are joined by the cues around the captured moment, all inside one context budget. While an answer is being generated the viewer can stop it (the stop button, or `Esc` in the question box): the server marks that generation cancelled, writes nothing back, and a cancelled identifier can never be revived, so a stopped or cleared answer does not reappear. A question belongs to the video it was asked on: if the viewer switches videos or clears the conversation while an answer is still being generated, the late answer is dropped instead of appearing in the other video or being sent as context with the next question. When AI is configured, Ask AI can also include the captured video frame and optional Google Custom Search results.
-- Generate two introductions and four summaries (original and Traditional Chinese), and read or copy any of nine summary/transcript views. Each generated product records the subtitle revision it came from, so every editing path (inline cue save, batch correction, re-import, re-translation, source switch) keeps the last readable version and marks it as needing a refresh instead of silently deleting it; the reading window lists the kept copies so an older version can be read back for comparison. The model-written products are rendered as a controlled Markdown view — headings, paragraphs, lists, quotes, code blocks and links — built as DOM nodes, never as markup, so HTML in the text stays visible text and only an absolute http(s) address becomes a link; the transcript views keep their own line breaks and never turn a cue into a list item. **複製內容** copies the stored text rather than the rendered layout, so what is copied can still be pasted back as Markdown, and long content scrolls inside the reading area only.
-- Download the reading material as a text ZIP, the captions as a captions ZIP (WebVTT, SRT, ASS and JSON), or both together; every bundle starts with a README that names the subtitle revision and any product that needs a refresh. **建立內嵌字幕副本** and **背景輸出字幕影片** both open one chooser that asks for the output language (original, Traditional Chinese, or bilingual) and format (SRT, WebVTT, or ASS) before anything is queued. It names the supported containers, only offers a format the current container can hold — an MP4, M4V or MOV is limited to SRT, an MKV takes all three — and states the downgrade before the job starts instead of silently changing it; a container that cannot carry subtitles at all cannot be submitted, and a caption mode of **無** no longer decides the output language on its own. A caption video can also be rendered as a tracked background job (**背景輸出字幕影片**): the job centre shows its progress and offers the finished file for download, and the video's own media is left untouched. **建立內嵌字幕副本** queues the same kind of job, producing a separate video with the chosen subtitles so the original is never rewritten; the job centre offers to open the copy, and a failed job removes the half-built copy instead of leaving an empty video behind. Format and container are checked before queueing, so an MP4 never accepts a WebVTT or ASS track it cannot hold, and a downgrade is stated before the job starts. Long recordings are summarised part by part and then merged, so every minute of the transcript contributes: nothing is cut off, and the job reports which part is being summarised.
-- Use playback and navigation keyboard shortcuts — including the accelerating seek (repeated `←`／`→` moves 5, 10, 20 and then 40 seconds), `↑`／`↓` for previous questions and `Esc` to stop generation — with the explanation built into the app; a dialog owns the keyboard, so nothing behind it plays, seeks or switches videos, and closing a dialog returns focus to the control that opened it. Every dialog is opened and closed through one helper, which is what keeps that behaviour consistent.  save videos, transcripts, folders, settings, summaries, favorites, and playback progress in SQLite.
-- Rename videos and folders, give a video its own tags, filter the library by tag, and search a video by its own title, its translated title, or file name. The library remembers the last video, folder and archive tab in the browser, so a page reload returns to where you were; a `#video=<id>` link takes priority over that memory.
-- Choose the spoken language per video: automatic detection, one fixed language, or up to four candidates. Thirty-two languages are listed with their region variants, and a region variant sends the shared provider code. Candidate mode still lets the provider detect the language and then reports the detected language next to the selection, flagging a result that falls outside the candidates instead of pretending the restriction was honoured. The same picker and the same `{mode, ids}` payload are used before importing (the add-video dialog), when uploading a file, when re-transcribing, and when re-running the whole pipeline, so the choice never has to be made twice; an import records the selection on the video, and a one-off job pins it without changing the video's own setting.
-- Manage an account-wide glossary of term translations with a revision check, so two tabs cannot silently overwrite each other. The account glossary and each video's own terms are merged for translation, with the video's wording winning.
-- Queue every long operation through the same background job service: transcription, translation, summary generation and caption rendering each create a job that continues after the page closes, resumes from the last finished stage, and can be cancelled or retried from **處理工作**. The viewer no longer waits on a long synchronous request, and a second click cannot queue the same work twice.
-- Optionally require Google sign-in and restrict access to an administrator-maintained email allowlist. Normal user APIs remain owner-scoped; explicitly configured administrators have separate, permission-guarded operational APIs.
-- Open **管理後台** (`/admin`) for role-scoped operations: users, AI providers and encrypted keys, request/error history, alerting, backups, cost estimates and budgets, quality analytics, administrator audit, cross-user jobs, health checks, CSV exports, retention, and a 30-day overview. Roles come only from deployment environment variables.
-- Keep previous subtitle revisions and reading-asset versions, so replacing a source, re-transcribing, translating, or editing captions does not destroy the earlier result.
+- 上傳並播放影片，支援位元組範圍跳轉。媒體預設保存在本機磁碟，也可存放於 S3。
+- 將影片整理到具名資料夾、搜尋影片庫、封存或還原資料夾、標記收藏，並從上次儲存的播放位置接續播放。
+- 貼上 yt-dlp 支援的公開影片頁面網址即可匯入影片；Vidora 會以持續執行的背景工作將其下載到影片庫。
+- 重新抓取以取代來源網址匯入、下載原始影片，或下載包含摘要與逐字稿匯出的 ZIP 壓縮檔。
+- 匯入 SRT、WebVTT、JSON 或純文字逐字稿。JSON 可包含雙語片段及其原始毫秒時間碼。
+- 先在本機執行 FFmpeg 靜音偵測，再將僅含語音的片段送往相容於 OpenAI 的轉錄 API。逐字稿會還原原始片段的位移量。
+- 選擇轉錄語言、直接在行內校正原文或譯文，並在逐字稿變更後重新產生摘要。網頁不再於播放器旁顯示逐字稿面板：逐句編輯器位於獨立的 **字幕編輯** 對話方塊，從 **更多動作** 選單開啟，讓閱讀欄位保有完整寬度供摘要與 Ask AI 使用。
+- 批次校正字幕：可跨原文、譯文或兩者進行搜尋與取代，使用字面文字（預設）或正規表示式，並提供大小寫敏感開關與取代次數上限，另有 **移除字面 \N** 開關，用於移除部分字幕檔留下、代表換行的兩個字面字元。**批次校正** 會在寫入任何內容前預覽結果，然後儲存為一個新的修訂版本；**版本** 會列出保留的修訂版本，讓較早的字幕集可讀回並比較。字幕片段 ID 保持穩定，若儲存所依據的修訂版本已過期，會回應 `409`，因此兩個分頁無法互相覆寫。每個片段的行內編輯器也可將其與上一個或下一個片段合併、刪除，或調整時間；這些編輯使用同一個批次端點、保留存留片段的 ID，並產生一個修訂版本。
+- 將轉錄校正與翻譯術語分開。**轉錄校正詞庫** 最多可保存 200 條字面 `wrong → right` 規則（每個欄位 120 個字元），在轉錄後、翻譯前套用於辨識出的原文。比對採字面（絕不使用正規表示式），ASCII 部分區分大小寫，且需要 ASCII 字詞邊界，因此 `cat` 不會比對到 `concatenate` 或 `cat_1`；漢字不屬於字詞字元，因此中文規則仍可在句子中比對。同一位置上以最長規則優先，取代不會連鎖（`A → B` 與 `B → C` 會留下 `B`），整個處理程序是對原文的一次掃描。新工作會快照規則及其起始修訂版本，因此規則變更後重試仍可重現相同輸出；未比對到任何內容的處理不會建立修訂版本，未校正的原文會保留為字幕修訂版本。編輯在單一對話方塊中完成並有未儲存變更保護；若儲存所依據的修訂版本已過期（`409`），會保留本機草稿，遠端修訂版本仍可讀取。
+- 設定 AI API 金鑰後，影片上傳與網址匯入會啟動背景轉錄、翻譯與摘要產生。工作會在頁面關閉後繼續、在伺服器重新啟動後從最後完成的階段接續、可取消或重試，並將進度、日誌與錯誤保存在 SQLite。
+- 以符合上下文的批次將字幕翻譯成台灣繁體中文，並使用每部影片專屬的術語表讓技術用語保持一致。轉錄與字幕分段保持分離：保留供應商提供的字詞時間、允許為目標語言可讀性編輯／合併／分割翻譯片段，並保留來源片段與字詞範圍的對應。若無字詞時間，使用原始片段的時間範圍，而不是自行發明字詞層級對齊。在播放器中預覽對應的翻譯時間，並匯入／匯出 JSON v2 以保留獨立的翻譯片段及其來源對應。
+- 自動翻譯影片標題。當標題被輸入、從網址匯入或重新命名時，設定的 AI 服務會將其轉為自然的台灣繁體中文標題，並存放在 `translated_title`，與未更動的原文並列。播放器標頭與麵包屑會先顯示譯文、下方顯示原文，影片庫搜尋則可比對任一標題。沒有 AI 金鑰、呼叫失敗，或用戶端提供明確翻譯時，仍會儲存原始標題，且不會顯示過期的翻譯。
+- 播放原文、譯文或雙語字幕，並以完整的 ASS 參數集設定樣式：字型家族／大小／粗體／斜體／底線／刪除線、四種顏色與 `&HAABBGGRR` 透明度、外框／陰影群組（邊框樣式、外框寬度、陰影深度）、九宮格對齊與左／右／垂直邊界、縮放／間距／旋轉，以及進階樣式名稱、編碼與 `{\\fs}` 開關。全部 25 個欄位都來自伺服器擁有並傳送給頁面的單一結構定義，因此介面繪製的控制項範圍與伺服器強制執行的範圍完全一致，預覽顯示的值就是 ASS 檔案收到的值；計畫中的六個參數群組均已涵蓋，僅儲存上／中／下位置的影片會一次性移轉為對應的九宮格值，因此位置不會被重設。開啟 `{\\fs}` 會讓作者在文字中的字級覆寫保留在匯出檔中，預設則會跳脫大括號，避免多餘文字改變外觀——無論哪種方式，儲存的片段文字都不會被修改。可匯出 ASS、VTT、SRT 或 JSON，並建立內嵌字幕的影片副本。工具列格式按鈕只改變螢幕上的呈現——絕不下載檔案，也絕不動到播放頭、暫停狀態或音量——下載格式在匯出選單中另行選擇。呈現會如實說明：WebVTT 樣式，或保留完整 ASS 檔案供下載的近似 ASS 外框；字型家族、大小、粗細、顏色、外框、陰影、九宮格位置（也會移動預覽文字欄）、左／右邊界與縮放／間距／旋轉，都是匯出所用的相同儲存值，而垂直邊界與 ASS 專屬欄位在輸出檔中則是精確值。**重設為預設樣式** 會將每個樣式欄位還原為結構定義預設值，且不動字幕文字。外框／陰影群組是單一儲存樣式，因此播放與 ASS 匯出（以及由此寫入的影片副本）都使用相同值，匯出的 ASS 樣式行會帶有所選的 `BorderStyle`、`Outline` 與 `Shadow`。播放器與輸出語言預設為目前使用中版面配置的標準語言模式（沒有使用中版面配置時為雙語）；明確指定語言會覆寫此預設。播放器的 **無** 只會隱藏其覆蓋層，僅供播放器的語言覆寫不會改變輸出預設值。背景匯出／內嵌副本會固定其語言與要求的版面配置快照以供重試。字幕包一律包含原文／譯文／雙語 WebVTT 與雙語 SRT／ASS，即使使用中的版面配置只有單一語言。內嵌副本支援：MP4、M4V 與 MOV 使用 SRT；MKV 可使用 SRT、WebVTT 或 ASS，並將所選語言與格式寫入字幕軌中繼資料。匯出與燒錄的 ASS 字幕會沿用字幕設定中所選的大小、顏色、位置、背景方塊、外框與陰影，而不是固定樣式。
+- 為問題檢索逐字稿段落，並顯示附時間戳記的來源。每部影片各自保存對話，因此重新開啟影片會還原其問題與回答；清除對話會在伺服器上刪除，其他帳號永遠看不到。每個問題都會記錄提問時刻、摘要修訂版本與影格選擇，因此回答可追溯至其上下文。擷取畫面會固定該時刻：預覽、時間標記與下一個問題都指向同一張快照，播放可繼續進行而不移動上下文。標記會變成可跳回擷取時刻的控制項；移除圖片會回到即時播放頭且不傳送影像；切換影片會捨棄舊快照。全新的原始摘要會連同其來源字幕修訂版本提供給模型；由較舊字幕產生的摘要會被拒絕，回答也會說明；檢索到的片段會與擷取時刻前後的片段串接，全部都在同一個上下文預算內。回答生成期間，檢視者可停止（停止按鈕，或問題輸入框中的 `Esc`）：伺服器會將該次生成標記為已取消、不寫回任何內容，且已取消的識別碼永遠無法復活，因此停止或清除的回答不會重新出現。問題屬於提問時所在的影片：若檢視者在回答仍在生成時切換影片或清除對話，遲到的回答會被丟棄，不會出現在另一部影片，也不會作為上下文隨下一個問題送出。設定 AI 後，Ask AI 也可包含擷取的影片畫面與選用的 Google 自訂搜尋結果。
+- 產生兩篇導讀與四篇摘要（原文與繁體中文），並可閱讀或複製九種摘要／逐字稿檢視。每個產生的成品都會記錄其來源字幕修訂版本，因此每條編輯路徑（行內片段儲存、批次校正、重新匯入、重新翻譯、來源切換）都會保留最後可讀版本並標記為需要更新，而不是默默刪除；閱讀視窗會列出保留的副本，讓較舊版本可讀回比較。模型撰寫的成品會以受控的 Markdown 檢視呈現——標題、段落、清單、引用、程式碼區塊與連結——以 DOM 節點建構，絕不當作標記，因此文字中的 HTML 會保持為可見文字，只有絕對 http(s) 網址會變成連結；逐字稿檢視保留自己的換行，絕不將片段變成清單項目。**複製內容** 會複製儲存的文字，而不是呈現後的版面，因此複製的內容仍可貼回為 Markdown；長內容只會在閱讀區內捲動。
+- 將閱讀素材下載為文字 ZIP、將字幕下載為字幕 ZIP（WebVTT、SRT、ASS 與 JSON），或兩者一起下載；每個壓縮包都會以 README 開頭，註明字幕修訂版本與任何需要更新的成品。**建立內嵌字幕副本** 與 **背景輸出字幕影片** 都會開啟同一個選擇視窗，在佇列任何工作前詢問輸出語言（原文、繁體中文或雙語）與格式（SRT、WebVTT 或 ASS）。視窗會列出支援的容器格式，只提供目前容器能容納的格式——MP4、M4V 或 MOV 僅限 SRT，MKV 可接受全部三種——並在工作開始前說明降級情況，而不是默默變更；完全無法承載字幕的容器不能提交，字幕模式 **無** 也不再自行決定輸出語言。字幕影片也可作為可追蹤的背景工作呈現（**背景輸出字幕影片**）：工作中心會顯示其進度並提供完成檔案下載，影片本身的媒體則保持不變。**建立內嵌字幕副本** 會佇列同類工作，產生包含所選字幕的獨立影片，因此原始影片永遠不會被改寫；工作中心會提供開啟副本的選項，失敗的工作會移除建到一半的副本，而不是留下空白影片。格式與容器會在佇列前檢查，因此 MP4 永遠不會接受它無法容納的 WebVTT 或 ASS 軌，降級也會在工作開始前說明。長錄影會分段摘要後再合併，因此逐字稿的每一分鐘都會納入：不會被截斷，工作也會回報目前正在摘要哪一段。
+- 使用播放與導覽鍵盤快速鍵——包括加速快轉（重複按 `←`／`→` 會依序移動 5、10、20、40 秒）、以 `↑`／`↓` 切換上一個問題，以及以 `Esc` 停止生成——應用程式內建說明；對話方塊擁有鍵盤，因此其後方的內容不會播放、跳轉或切換影片，關閉對話方塊會將焦點還給開啟它的控制項。每個對話方塊都透過同一個輔助函式開啟與關閉，這正是行為一致的關鍵。將影片、逐字稿、資料夾、設定、摘要、收藏與播放進度儲存在 SQLite。
+- 重新命名影片與資料夾、為影片設定專屬標籤、依標籤篩選影片庫，並以影片本身的標題、翻譯標題或檔名搜尋影片。影片庫會在瀏覽器中記住上次的影片、資料夾與封存分頁，因此重新載入頁面會回到原來位置；`#video=<id>` 連結優先於該記憶。
+- 為每部影片選擇口說語言：自動偵測、單一固定語言，或最多四個候選語言。列出 32 種語言及其區域變體，區域變體會送出共用的供應商代碼。候選模式仍允許供應商偵測語言，然後在選擇旁回報偵測到的語言；若結果不在候選範圍內會標示，而不是假裝已遵守限制。匯入前（新增影片對話方塊）、上傳檔案、重新轉錄與重新執行完整處理流程時，都使用相同的選擇器與相同的 `{mode, ids}` 承載資料，因此不必重複選擇；匯入會將選擇記錄在影片上，單次工作則會固定該選擇而不改變影片本身的設定。
+- 管理全帳號的術語翻譯詞庫，並有修訂版本檢查，因此兩個分頁無法默默互相覆寫。翻譯時會合併帳號詞庫與每部影片自己的術語，並以影片的用語優先。
+- 將每個長時間操作都排入同一個背景工作服務：轉錄、翻譯、摘要產生與字幕呈現各自建立工作，工作會在頁面關閉後繼續、從最後完成的階段接續，並可從 **處理工作** 取消或重試。檢視器不再等待長時間的同步請求，第二次點擊也無法將相同工作重複排入佇列。
+- 可選擇要求 Google 登入，並將存取限制在管理員維護的電子郵件允許清單。一般使用者 API 仍依擁有者範圍；明確設定的管理員則有獨立、受權限保護的維運 API。
+- 開啟 **管理後台**（`/admin`）進行依角色範圍的維運：使用者、AI 供應商與加密金鑰、請求／錯誤歷史、告警、備份、成本估算與預算、品質分析、管理員稽核、跨使用者工作、健康檢查、CSV 匯出、保留政策，以及 30 天總覽。角色只來自部署環境變數。
+- 保留先前的字幕修訂版本與閱讀素材版本，因此取代來源、重新轉錄、翻譯或編輯字幕都不會破壞先前的結果。
 
-## Run locally
+## 在本機執行
 
-Requirements: Python 3.10 or newer. FFmpeg and ffprobe are needed for automatic transcription; FFmpeg is also used to merge separate video and audio streams during URL imports. AWS credentials and `boto3` are needed only when S3 storage is configured. URL video import uses `yt-dlp`, installed with `requirements.txt`. YouTube imports also require Deno 2.3 or newer on your `PATH`; install it using the [official instructions](https://docs.deno.com/runtime/getting_started/installation/). The Docker image includes Deno and FFmpeg.
+需求：Python 3.10 或更新版本。自動轉錄需要 FFmpeg 與 ffprobe；FFmpeg 也用於在網址匯入時合併分開的視訊與音訊串流。只有在設定 S3 儲存時才需要 AWS 認證與 `boto3`。網址影片匯入使用 `yt-dlp`，隨 `requirements.txt` 安裝。YouTube 匯入還需要在 `PATH` 中有 Deno 2.3 或更新版本；請依[官方說明](https://docs.deno.com/runtime/getting_started/installation/)安裝。Docker 映像檔已包含 Deno 與 FFmpeg。
 
 ```sh
 python -m venv .venv
@@ -41,73 +41,74 @@ cp .env.example .env
 python run.py
 ```
 
-Open <http://127.0.0.1:8000>. The app binds to localhost by default and stores its SQLite database and media under `./data`.
+開啟 <http://127.0.0.1:8000>。應用程式預設繫結至 localhost，並將其 SQLite 資料庫與媒體存放在 `./data` 下。
 
-## Tests
+## 測試
 
-The test runner uses the standard library; install `requirements.txt` first for the saved-key encryption tests. Tests need no network access; they create a throwaway database per test and stub the AI, storage, and download providers. The frontend tests additionally need Node on the `PATH` and skip themselves if it is missing. The optional administrator smoke test runs in an installed Chromium browser and skips itself when none can start; set `VIDORA_TEST_BROWSER` to a browser binary to choose one explicitly. SQLite must be built with the JSON functions (the official Python images provide them), which the tag filter uses.
+測試執行器使用標準函式庫；請先安裝 `requirements.txt` 以執行已儲存金鑰的加密測試。測試不需要網路存取；每個測試都會建立用完即丟的資料庫，並以模擬物件取代 AI、儲存與下載供應商。前端測試另外需要在 `PATH` 中有 Node，缺少時會自動略過。選用的管理員快速測試會在已安裝的 Chromium 瀏覽器中執行，找不到可啟動的瀏覽器時會自動略過；設定 `VIDORA_TEST_BROWSER` 為瀏覽器執行檔即可明確選擇。SQLite 必須以 JSON 函式建置（官方 Python 映像檔已提供），標籤篩選會用到。
 
 ```sh
 python3 -m unittest discover -s tests -t .
 ```
 
-| Module | Covers |
+| 模組 | 涵蓋範圍 |
 | --- | --- |
-| `tests/test_media_switch.py` | Replacing a source keeps or discards stored objects correctly |
-| `tests/test_migrations.py` | Fresh databases and upgrades from a v0 database |
-| `tests/test_subtitle_versions.py` | Subtitle and reading-asset revision snapshots |
-| `tests/test_owner_isolation.py` | Owner scoping across videos, folders, subtitles, assets and jobs |
-| `tests/test_jobs.py` | Leases, heartbeats, reclaim, cancel, retry and job logs |
-| `tests/test_job_routes.py` | The job HTTP endpoints and stage-by-stage resumption |
-| `tests/test_downloader.py` | Import address policy, redirect validation and size limits |
-| `tests/test_library.py` | Tags, search, paging, folder summaries and folder deletion |
-| `tests/test_lexicon.py` | The account glossary, revision conflicts and job snapshots |
-| `tests/test_corrections.py` | The transcription correction rule engine (case, word boundaries, longest rule, no chaining) |
-| `tests/test_correction_lexicon.py` | The correction rule book, its API, and applying rules during a job |
-| `tests/test_frontend_contract.py` | Page, script and server route wiring |
-| `tests/test_frontend_runtime.py` | Runs `tests/frontend/harness.mjs` (needs Node) against a DOM stub |
-| `tests/test_languages.py` | The language catalogue, selection rules and detection reporting |
-| `tests/test_embed_captions.py` | Embedded caption copies, format and language selection |
-| `tests/test_summaries.py` | Transcript lines, part splitting and chunked summary generation |
-| `tests/test_captions.py` | ASS styling from the caption settings, VTT/SRT output |
-| `tests/test_subtitle_editing.py` | Batch operations, revisions, conflicts and the editing API |
-| `tests/test_reading_exports.py` | Reading product provenance and the split downloads |
-| `tests/test_chat.py` | Saved conversations, generation records, cancellation, vision capability, question persistence and the Ask AI context (snapshot time, summary revision, nearby cues) |
-| `tests/test_sessions.py` | Session revocation, log-out scopes, media cleanup and private headers |
-| `tests/test_admin.py` | Administrator permissions, admission, encrypted keys, managed services, exports, retention and cross-user job controls |
-| `tests/test_admin_usage.py` | Concurrent monthly quotas, UTC rollover, token capture, telemetry failures and HTTP/job attribution |
-| `tests/test_admin_frontend.py` | Administrator navigation, permission gates, safe rendering, forms, pagination and stale-request protection |
-| `tests/test_admin_roles.py` | Environment-managed roles, per-request revalidation, capability gates and staff protection |
-| `tests/test_admin_alerts.py` | Persistent alert aggregation, acknowledgement, delivery leases and signed webhook payloads |
-| `tests/test_admin_backups.py` | Snapshot consistency guards, archive validation and retention, download streaming and offline restore |
-| `tests/test_admin_costs.py` | Price snapshots, per-request estimates, durable monthly aggregates, budgets and redaction |
-| `tests/test_admin_quality.py` | UTC date bounds, request-weighted success rates, sampling and latency percentiles |
-| `tests/test_admin_operations.py` | HTTP integration for the new routes, roles/redaction, guards, backup streaming and server lifecycle |
-| `tests/test_exports.py` | Media assets, export jobs, rendering and owner-scoped downloads |
-| `tests/test_review_fixes.py` | Reading-product consistency, cue revisions, generation scoping, download headers |
-| `tests/test_subtitle_layout.py` | Unicode-safe, language-aware subtitle line breaking and reading warnings |
-| `tests/test_subtitle_layout_api.py` | Subtitle layout preview, apply, restore and conflict contracts |
-| `tests/test_subtitle_layout_store.py` | Layout revisions, deduplication, active history and owner isolation |
+| `tests/test_media_switch.py` | 取代來源時正確保留或捨棄已儲存的物件 |
+| `tests/test_migrations.py` | 全新資料庫與從 v0 資料庫升級 |
+| `tests/test_subtitle_versions.py` | 字幕與閱讀素材的修訂版本快照 |
+| `tests/test_owner_isolation.py` | 跨影片、資料夾、字幕、素材與工作的擁有者範圍 |
+| `tests/test_jobs.py` | 租約、心跳、回收、取消、重試與工作日誌 |
+| `tests/test_job_routes.py` | 工作 HTTP 端點與逐階段接續 |
+| `tests/test_downloader.py` | 匯入位址政策、重新導向驗證與大小限制 |
+| `tests/test_library.py` | 標籤、搜尋、分頁、資料夾摘要與資料夾刪除 |
+| `tests/test_lexicon.py` | 帳號術語表、修訂版本衝突與工作快照 |
+| `tests/test_corrections.py` | 轉錄校正規則引擎（大小寫、字詞邊界、最長規則、不連鎖） |
+| `tests/test_correction_lexicon.py` | 校正規則本、其 API，以及在工作期間套用規則 |
+| `tests/test_frontend_contract.py` | 頁面、指令碼與伺服器路由串接 |
+| `tests/test_frontend_runtime.py` | 以 DOM 模擬物件執行 `tests/frontend/harness.mjs`（需要 Node） |
+| `tests/test_languages.py` | 語言目錄、選擇規則與偵測回報 |
+| `tests/test_speech.py` | 語音片段探索、轉錄與每個片段的進度回呼 |
+| `tests/test_embed_captions.py` | 內嵌字幕副本、格式與語言選擇 |
+| `tests/test_summaries.py` | 逐字稿行、分段切分與分塊摘要產生 |
+| `tests/test_captions.py` | 依字幕設定產生 ASS 樣式、VTT／SRT 輸出 |
+| `tests/test_subtitle_editing.py` | 批次操作、修訂版本、衝突與編輯 API |
+| `tests/test_reading_exports.py` | 閱讀成品來源追溯與分開下載 |
+| `tests/test_chat.py` | 儲存的對話、生成記錄、取消、視覺能力、問題持續保存與 Ask AI 上下文（快照時間、摘要修訂版本、鄰近片段） |
+| `tests/test_sessions.py` | 工作階段撤銷、登出範圍、媒體清理與私密標頭 |
+| `tests/test_admin.py` | 管理員權限、准入、加密金鑰、受管服務、匯出、保留與跨使用者工作控制 |
+| `tests/test_admin_usage.py` | 並行每月配額、UTC 換月、token 擷取、遙測失敗與 HTTP／工作歸屬 |
+| `tests/test_admin_frontend.py` | 管理員導覽、權限閘門、安全呈現、表單、分頁與過期請求保護 |
+| `tests/test_admin_roles.py` | 環境管理的角色、每次請求重新驗證、能力閘門與工作人員保護 |
+| `tests/test_admin_alerts.py` | 持續性告警彙整、確認、傳遞租約與簽署的 Webhook 承載資料 |
+| `tests/test_admin_backups.py` | 快照一致性防護、壓縮檔驗證與保留、下載串流與離線還原 |
+| `tests/test_admin_costs.py` | 價格快照、每次請求估算、持久每月彙總、預算與遮罩 |
+| `tests/test_admin_quality.py` | UTC 日期界線、依請求加權的成功率、取樣與延遲百分位數 |
+| `tests/test_admin_operations.py` | 新路由的 HTTP 整合、角色／遮罩、防護、備份串流與伺服器生命週期 |
+| `tests/test_exports.py` | 媒體素材、匯出工作、呈現與依擁有者範圍的下載 |
+| `tests/test_review_fixes.py` | 閱讀成品一致性、片段修訂版本、生成範圍、下載標頭 |
+| `tests/test_subtitle_layout.py` | Unicode 安全、語言感知的字幕換行與閱讀警告 |
+| `tests/test_subtitle_layout_api.py` | 字幕版面配置預覽、套用、還原與衝突契約 |
+| `tests/test_subtitle_layout_store.py` | 版面配置修訂版本、去重、使用中歷史與擁有者隔離 |
 
-## Security automation
+## 安全性自動化
 
-The repository runs these checks automatically:
+本儲存庫會自動執行以下檢查：
 
-| Workflow | Trigger | Checks |
+| 工作流程 | 觸發條件 | 檢查 |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | Pull requests and pushes to `main` | Installs `requirements.txt` and runs the full test suite on Python 3.12, with Node 24 for the frontend harness. |
-| `.github/workflows/security.yml` | Pull requests, pushes to `main`, and a weekly schedule | `pip-audit` for runtime dependencies, Gitleaks over the full Git history, Semgrep Python rules, and zizmor for the workflow files. |
-| `.github/workflows/container-security.yml` | `Dockerfile` or `requirements.txt` changes, pushes to `main`, and a weekly schedule | Builds the image and scans its OS and Python packages with Trivy. |
+| `.github/workflows/ci.yml` | 對 `main` 的 Pull Request 與推送 | 安裝 `requirements.txt`，並在 Python 3.12 上執行完整測試套件，前端測試載具使用 Node 24。 |
+| `.github/workflows/security.yml` | Pull Request、對 `main` 的推送，以及每週排程 | 對執行階段相依性執行 `pip-audit`、對完整 Git 歷史執行 Gitleaks、Semgrep Python 規則，以及對工作流程檔案執行 zizmor。 |
+| `.github/workflows/container-security.yml` | `Dockerfile` 或 `requirements.txt` 變更、對 `main` 的推送，以及每週排程 | 建置映像檔並以 Trivy 掃描其作業系統與 Python 套件。 |
 
-Each scan writes a report to the workflow run summary and uploads it as an artifact for 30 days. Jobs fail on findings that meet their configured thresholds (HIGH/CRITICAL for Trivy, ERROR for Semgrep), so a required check blocks a vulnerable change.
+每次掃描都會將報告寫入工作流程執行摘要，並上傳為成品保留 30 天。符合設定門檻的發現（Trivy 為 HIGH/CRITICAL，Semgrep 為 ERROR）會使工作失敗，因此必要的檢查會阻擋有弱點的變更。
 
-Dependabot is configured in `.github/dependabot.yml` with grouped weekly updates for pip packages, GitHub Actions, and the Docker base image. Dependabot alerts and automated security fixes are enabled on the repository, so security updates are proposed as soon as an advisory is published; merge them after the CI and security checks pass.
+Dependabot 設定於 `.github/dependabot.yml`，每週分組更新 pip 套件、GitHub Actions 與 Docker 基礎映像檔。儲存庫已啟用 Dependabot 警示與自動安全性修正，因此一旦發佈安全公告就會提出安全性更新；請在 CI 與安全性檢查通過後合併。
 
-GitHub-native code scanning, dependency review, and secret scanning require GitHub Code Security on private repositories. The workflows above use tools that run without that license. Enable Code Security as well if you want findings in the Security tab, SARIF uploads, and push protection. Gitleaks Action is free for personal accounts; organizations need a free `GITLEAKS_LICENSE` secret.
+GitHub 原生的程式碼掃描、相依性審查與機密掃描需要私人儲存庫具備 GitHub Code Security。上述工作流程使用不需要該授權的工具。若要在安全性分頁查看發現、上傳 SARIF 與使用推送保護，請一併啟用 Code Security。Gitleaks Action 對個人帳號免費；組織需要免費的 `GITLEAKS_LICENSE` 機密。
 
-For effective gates, require the CI and security jobs on `main` in **Settings → Branches** and keep the default branch protected.
+為使閘門有效，請在 **Settings → Branches** 中要求 `main` 上的 CI 與安全性工作，並保持預設分支受保護。
 
-Run the same checks locally:
+在本機執行相同檢查：
 
 ```sh
 python3 -m pip install -r requirements-dev.txt
@@ -118,107 +119,107 @@ docker build -t vidora:scan .
 docker run --rm aquasec/trivy:0.76.1 image --severity HIGH,CRITICAL --ignore-unfixed vidora:scan
 ```
 
-## Run with Docker
+## 以 Docker 執行
 
-Build and start Vidora with a named volume so the database and locally stored videos remain available when the container is replaced:
+使用具名磁碟區建置並啟動 Vidora，讓資料庫與本機儲存的影片在容器被替換後仍可使用：
 
 ```sh
 docker build -t vidora:latest .
 docker run --name vidora --env-file .env -p 8000:8000 -v vidora-data:/data vidora:latest
 ```
 
-Open <http://127.0.0.1:8000>. Add `-e OPENAI_API_KEY=...` to enable AI features. FFmpeg is included in the image for automatic transcription, duration checks, caption embedding, and merging separate video and audio streams during URL imports. Google sign-in is optional; keep the service on a trusted network when it is disabled.
+開啟 <http://127.0.0.1:8000>。加上 `-e OPENAI_API_KEY=...` 以啟用 AI 功能。映像檔內含 FFmpeg，用於自動轉錄、時長檢查、字幕內嵌，以及在網址匯入時合併分開的視訊與音訊串流。Google 登入為選用；停用時請將服務保持在受信任的網路中。
 
-### Publish to Docker Hub with GitHub Actions
+### 使用 GitHub Actions 發佈到 Docker Hub
 
-Create a Docker Hub repository named `vidora`, then add these repository secrets in **Settings → Secrets and variables → Actions**:
+建立名為 `vidora` 的 Docker Hub 儲存庫，然後在 **Settings → Secrets and variables → Actions** 中加入以下儲存庫機密：
 
-- `DOCKERHUB_USERNAME`: your Docker Hub username
-- `DOCKERHUB_TOKEN`: a Docker Hub access token with read and write permissions
+- `DOCKERHUB_USERNAME`：你的 Docker Hub 使用者名稱
+- `DOCKERHUB_TOKEN`：具有讀取與寫入權限的 Docker Hub 存取權杖
 
-The workflow in `.github/workflows/docker-publish.yml` builds and publishes `YOUR_DOCKERHUB_USERNAME/vidora:latest` when code is pushed to `main`. Pushing a Git tag such as `v1.0.0` also publishes an image with that tag. Each run publishes a multi-architecture image manifest covering `linux/amd64` and `linux/arm64`, so the same tag works on Intel/AMD hosts and on ARM64 hosts such as Apple Silicon and ARM servers. Docker Hub credentials are stored as GitHub Actions secrets and should not be committed to the repository.
+`.github/workflows/docker-publish.yml` 中的工作流程會在程式碼推送到 `main` 時建置並發佈 `YOUR_DOCKERHUB_USERNAME/vidora:latest`。推送 `v1.0.0` 之類的 Git 標籤也會發佈該標籤的映像檔。每次執行都會發佈涵蓋 `linux/amd64` 與 `linux/arm64` 的多架構映像 manifest，因此相同標籤可在 Intel/AMD 主機，以及 Apple Silicon 與 ARM 伺服器等 ARM64 主機上使用。Docker Hub 認證會儲存為 GitHub Actions 機密，不應提交到儲存庫。
 
-To build the same multi-architecture image locally, create a builder that supports both platforms and push the result straight to a registry:
+若要在本機建置相同的多架構映像檔，請建立支援兩種平台的建置器，並將結果直接推送到登錄檔：
 
 ```sh
 docker buildx create --use --name vidora-builder
 docker buildx build --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAME/vidora:latest --push .
 ```
 
-Keep using `docker build -t vidora:latest .` for a single-architecture image matching the machine you build on.
+單一架構映像檔請繼續使用 `docker build -t vidora:latest .`，以符合你建置所在機器的架構。
 
-AI features need an API key in the environment or `.env`. Chat features — translation, generated summaries and Ask AI — use the chat provider (`VIDORA_CHAT_API_KEY`, `VIDORA_CHAT_BASE_URL`, `VIDORA_CHAT_MODEL`); automatic transcription uses the speech-to-text provider (`VIDORA_TRANSCRIPTION_API_KEY`, `VIDORA_TRANSCRIPTION_BASE_URL`, `VIDORA_TRANSCRIPTION_MODEL`). Both are OpenAI-compatible endpoints that fall back to `OPENAI_API_KEY` and `OPENAI_BASE_URL`, and transcription keeps reusing the chat settings until you give it a key or base URL of its own, so a single key still configures both while a second provider can take the audio. The API format is detected from the address, and `VIDORA_CHAT_PROTOCOL` / `VIDORA_TRANSCRIPTION_PROTOCOL` (`auto`, `openai`, `gemini` or `openai_compatible`) force one, for example for a proxy whose host does not reveal it; each AI service in the admin page has the same “API 格式” choice. Admin-saved service endpoints require HTTPS except for explicit local endpoints (`localhost`, `127.x.x.x`, `::1`, `*.localhost`, and `host.docker.internal`); query strings, fragments and credentials remain disallowed. When Vidora runs in Docker, loopback service URLs (`localhost`, `127.x.x.x`, `::1`, `*.localhost`) are automatically sent to `host.docker.internal`, so a provider configured for the host keeps working inside the container (the deployment scripts configure that host-gateway mapping). A Google Gemini address (`https://generativelanguage.googleapis.com/v1beta`) is handled too: chat is sent to its OpenAI-compatible layer under `/openai`, and speech-to-text uses the native transcription API, where one interaction receives each speech clip inline as base64 and answers with word-level timestamps. A proxy for Gemini does not need the Files API either: `auto` also treats a Gemini model name as the native format, and when `/audio/transcriptions` answers `404` the clip is retried once at the gateway's `/v1beta/interactions` (the address is remembered, so later clips skip the missing endpoint). A proxy configured with an OpenAI-style address such as `http://127.0.0.1:8317/v1` therefore works without a second speech service. If neither endpoint exists, the error says `/audio/transcriptions` is missing and suggests choosing the Gemini API format. An unset model follows the provider (`gpt-4o-mini` and `whisper-1` for OpenAI, a Gemini chat model and `gemini-3.5-transcribe` for Gemini). Transcription requires FFmpeg and sends only detected speech clips; translation, summaries and generated answers send transcript text to the chat provider. Ask AI sends a still image only when the user leaves “附上目前畫面” enabled and asks a question. Set `VIDORA_VISION_MODEL=none` when the configured model cannot see images: the checkbox is disabled, the request says so before sending, and the frame is dropped instead of being sent to a provider that would ignore it. The saved question records whether a frame was actually used. Google Search context is optional and requires a Custom Search API key and search engine ID. The container needs working DNS and outbound HTTPS to the provider host; when a lookup fails (`Temporary failure in name resolution`) or the connection is refused before anything is sent, the request is retried twice after 2 s and 5 s, and a persistent failure names the host that could not be resolved. A provider that answers `429` (rate limit or quota) or `503` (unavailable) is retried too, after 5 s, 15 s, 30 s and 60 s (a `Retry-After` header or Gemini's `retryDelay` replaces the planned wait, capped at 60 s), because those responses mean the request was not processed; a persistent rate limit says it was retried and suggests lowering the number of jobs running at once. If it keeps failing, set the resolver explicitly (`dns:` in Compose or `--dns` with `docker run`).
+AI 功能需要環境或 `.env` 中的 API 金鑰。對話功能——翻譯、產生的摘要與 Ask AI——使用對話供應商（`VIDORA_CHAT_API_KEY`、`VIDORA_CHAT_BASE_URL`、`VIDORA_CHAT_MODEL`）；自動轉錄使用語音轉文字供應商（`VIDORA_TRANSCRIPTION_API_KEY`、`VIDORA_TRANSCRIPTION_BASE_URL`、`VIDORA_TRANSCRIPTION_MODEL`）。兩者都是相容於 OpenAI 的端點，會回退到 `OPENAI_API_KEY` 與 `OPENAI_BASE_URL`；轉錄會持續沿用對話設定，直到你提供自己的金鑰或基底網址，因此單一金鑰仍可設定兩者，而第二個供應商可接手音訊。API 格式會從網址偵測，`VIDORA_CHAT_PROTOCOL`／`VIDORA_TRANSCRIPTION_PROTOCOL`（`auto`、`openai`、`gemini` 或 `openai_compatible`）可強制指定，例如用於主機名稱無法揭露格式的代理伺服器；管理頁面中的每個 AI 服務都有相同的「API 格式」選項。管理員儲存的服務端點要求 HTTPS，但明確的本機端點除外（`localhost`、`127.x.x.x`、`::1`、`*.localhost` 與 `host.docker.internal`）；查詢字串、片段與認證資訊仍不允許。Vidora 在 Docker 中執行時，回送服務網址（`localhost`、`127.x.x.x`、`::1`、`*.localhost`）會自動改送至 `host.docker.internal`，因此在主機上設定的供應商可在容器內繼續運作（部署指令碼會設定該主機閘道對應）。Google Gemini 網址（`https://generativelanguage.googleapis.com/v1beta`）也會處理：對話會送到其 `/openai` 下的 OpenAI 相容層，語音轉文字則使用原生轉錄 API，每次互動會以 Base64 內嵌接收每個語音片段，並回傳字詞層級時間戳記。Gemini 的代理伺服器同樣不需要 Files API：`auto` 也會將 Gemini 模型名稱視為原生格式，而當 `/audio/transcriptions` 回應 `404` 時，片段會在閘道的 `/v1beta/interactions` 重試一次（會記住該網址，因此後續片段會略過缺少的端點）。因此，以 `http://127.0.0.1:8317/v1` 這類 OpenAI 風格網址設定的代理伺服器，不需要第二個語音服務即可運作。若兩個端點都不存在，錯誤會說明缺少 `/audio/transcriptions`，並建議選擇 Gemini API 格式。未設定模型時會依供應商預設（OpenAI 為 `gpt-4o-mini` 與 `whisper-1`，Gemini 為 Gemini 對話模型與 `gemini-3.5-transcribe`）。轉錄需要 FFmpeg，且只送出偵測到的語音片段；翻譯、摘要與產生的回答會將逐字稿文字送至對話供應商。只有在使用者保持啟用「附上目前畫面」並提出問題時，Ask AI 才會送出靜態影像。當設定的模型無法辨識影像時，請設定 `VIDORA_VISION_MODEL=none`：核取方塊會停用、請求會在送出前說明，畫面會被捨棄，而不是送往會忽略它的供應商。儲存的問題會記錄是否實際使用了畫面。Google 搜尋上下文為選用，需要 Custom Search API 金鑰與搜尋引擎 ID。容器需要可用的 DNS 與對供應商主機的外送 HTTPS；當查詢失敗（`Temporary failure in name resolution`）或在送出任何內容前連線被拒絕時，請求會在 2 秒與 5 秒後重試兩次；持續失敗時會指出無法解析的主機。回應 `429`（速率限制或配額）或 `503`（無法使用）的供應商也會重試，分別在 5 秒、15 秒、30 秒與 60 秒後（`Retry-After` 標頭或 Gemini 的 `retryDelay` 會取代預定等待，上限 60 秒），因為這些回應表示請求未被處理；持續的速率限制會說明已重試，並建議降低同時執行的工作數。若仍持續失敗，請明確設定解析器（Compose 中的 `dns:`，或 `docker run` 的 `--dns`）。
 
-Google Search is optional. To enable it, configure both `GOOGLE_SEARCH_API_KEY` and `GOOGLE_SEARCH_ENGINE_ID` in the deployment environment (or `.env`) and restart Vidora; `/api/config` then reports `google_search_available=true`. The Ask AI checkbox stays disabled and explains these exact settings while either value is missing. Verify with a real public query before treating search as operational.
+Google 搜尋為選用。若要啟用，請在部署環境（或 `.env`）中同時設定 `GOOGLE_SEARCH_API_KEY` 與 `GOOGLE_SEARCH_ENGINE_ID`，並重新啟動 Vidora；`/api/config` 便會回報 `google_search_available=true`。當任一值缺少時，Ask AI 核取方塊會保持停用並說明這些設定。在將搜尋視為可用前，請以真實的公開查詢驗證。
 
-Signing out revokes the session on the server straight away: the cookie stops working even if it was copied, and **登出所有裝置** invalidates every session of the account that was issued before that moment. Records are pruned once the session would have expired anyway, and only a SHA-256 fingerprint of the cookie is stored, never the token itself. Media responses are marked `Cache-Control: private` so a shared cache cannot keep another account's video.
+登出會立即在伺服器上撤銷工作階段：即使 Cookie 被複製也會失效，而 **登出所有裝置** 會使該帳號在該時刻之前簽發的所有工作階段失效。紀錄會在工作階段原本就會到期的時間過後清理，且只儲存 Cookie 的 SHA-256 指紋，絕不儲存權杖本身。媒體回應會標記 `Cache-Control: private`，因此共用快取無法保留另一個帳號的影片。
 
-To require restricted Google sign-in, configure `VIDORA_GOOGLE_CLIENT_ID`, `VIDORA_GOOGLE_CLIENT_SECRET`, `VIDORA_GOOGLE_REDIRECT_URI`, `VIDORA_SESSION_SECRET` (at least 32 characters), and at least one address in `VIDORA_AUTH_ALLOWED_EMAILS` or `VIDORA_ADMIN_EMAILS` (comma-separated addresses). Generate a session secret with `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'`. Register the redirect URI in the Google OAuth client. For a public deployment, use an HTTPS redirect URI and set `VIDORA_PUBLIC_ORIGIN` to the service origin if a reverse proxy's forwarded host or protocol differs. Startup rejects incomplete OAuth configuration. When OAuth settings are empty, Vidora remains unauthenticated for local use. Local `run.py` loads `.env` without replacing values already set in the process environment; Docker reads the same file through `--env-file`. With OAuth enabled, opening `/` without a valid session redirects to `/login`; after sign-in the sidebar shows the account's display name (configured in the administration page) and email address.
+若要要求受限制的 Google 登入，請設定 `VIDORA_GOOGLE_CLIENT_ID`、`VIDORA_GOOGLE_CLIENT_SECRET`、`VIDORA_GOOGLE_REDIRECT_URI`、`VIDORA_SESSION_SECRET`（至少 32 個字元），並在 `VIDORA_AUTH_ALLOWED_EMAILS` 或 `VIDORA_ADMIN_EMAILS` 中設定至少一個地址（以逗號分隔）。使用 `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'` 產生工作階段密鑰。在 Google OAuth 用戶端中註冊重新導向 URI。公開部署時，請使用 HTTPS 重新導向 URI，若反向代理轉送的 Host 或協定不同，請將 `VIDORA_PUBLIC_ORIGIN` 設為服務來源。啟動時會拒絕不完整的 OAuth 設定。OAuth 設定為空時，Vidora 在本機使用時不驗證身分。本機 `run.py` 會載入 `.env`，但不會取代程序中已設定的值；Docker 透過 `--env-file` 讀取同一個檔案。啟用 OAuth 後，沒有有效工作階段就開啟 `/` 會重新導向至 `/login`；登入後側邊欄會顯示帳號的顯示名稱（在管理頁面設定）與電子郵件地址。
 
-Uploads and URL imports are limited to 2 GB and 3 hours by default. Adjust `VIDORA_MAX_UPLOAD_BYTES` and `VIDORA_MAX_DURATION_SECONDS` only when the deployment has enough storage and processing capacity. Duration validation requires `ffprobe`.
+上傳與網址匯入預設限制為 2 GB 與 3 小時。只有在部署有足夠儲存與處理容量時，才調整 `VIDORA_MAX_UPLOAD_BYTES` 與 `VIDORA_MAX_DURATION_SECONDS`。時長驗證需要 `ffprobe`。
 
-A URL import is only accepted when the address, every redirect hop and the connected peer resolve to a globally routable address, so loopback, private, link-local and metadata addresses cannot be reached through Vidora. A download is refused before it starts when the reported duration or file size is over the limit, and it is aborted while downloading when the transferred size exceeds it. The downloader is handed the validated final address of a redirect chain. Vidora cannot pin the socket that `yt-dlp` opens for a site it extracts by itself, so keep imports limited to sources you trust.
+只有在位址、每個重新導向跳轉與連線的對等端都解析到全域可路由位址時，才會接受網址匯入，因此無法透過 Vidora 觸及回送、私人、連結本機與中繼資料位址。若回報的時長或檔案大小超過限制，會在下載開始前拒絕；下載期間傳輸大小超過限制則會中止。下載器會取得重新導向鏈中經驗證的最終位址。Vidora 無法固定 `yt-dlp` 為其自行解析的網站所開啟的 socket，因此請將匯入限制在信任的來源。
 
-Long work runs in a bounded background worker pool (`VIDORA_JOB_CONCURRENCY`, default 2). A worker claims a job with an execution lease (`VIDORA_JOB_LEASE_SECONDS`, default 120), heartbeats it while running, and saves a checkpoint after every finished stage. When the process stops or a lease expires, the job returns to the queue and continues from the last checkpoint instead of starting over. Use `POST /api/jobs/{id}/cancel` to stop a job: a queued job stops at once, and a running job stops at the next stage boundary and never writes back the remaining stages. `POST /api/jobs/{id}/retry` queues a new attempt that reuses the original inputs and the finished stages. `GET /api/jobs/{id}/logs` returns the diagnostic log with credentials, cookies and signed URLs removed. When a job fails, the log also holds a separate `錯誤詳細資料` event with the exception type, the provider's raw reply when there is one (for example the mismatched subtitles from a translation service) and the end of the traceback, so the full cause is in the downloaded report even though the job row only shows a short message. When the translation service returns fewer subtitles than were sent, Vidora asks again for just the missing ones (and the last one returned, which may have been cut off) up to 2 more times before the job fails with that report.
+長時間工作會在具上限的背景工作集區中執行（`VIDORA_JOB_CONCURRENCY`，預設 2）。工作者會以執行租約（`VIDORA_JOB_LEASE_SECONDS`，預設 120）認領工作，執行期間傳送心跳，並在每個完成的階段後儲存檢查點。程序停止或租約到期時，工作會回到佇列，從最後的檢查點接續，而不是從頭開始。使用 `POST /api/jobs/{id}/cancel` 停止工作：佇列中的工作會立即停止，執行中的工作會在下一個階段界線停止，且絕不寫回剩餘階段。`POST /api/jobs/{id}/retry` 會佇列新的嘗試，沿用原始輸入與已完成階段。`GET /api/jobs/{id}/logs` 會傳回已移除認證資訊、Cookie 與簽署網址的診斷日誌。工作失敗時，日誌還會包含獨立的 `錯誤詳細資料` 事件，內含例外類型、供應商原始回應（例如翻譯服務回傳的不相符字幕）與追蹤記錄的結尾，因此即使工作列只顯示簡短訊息，完整原因仍在下載的報告中。當翻譯服務回傳的字幕少於送出數量時，Vidora 會只針對缺少的項目（以及最後一個回傳、可能被截斷的項目）再要求最多 2 次，之後才以該報告讓工作失敗。
 
-To store videos in S3, set `VIDORA_S3_BUCKET` and `AWS_REGION`. Credentials are loaded through the standard AWS SDK credential chain. Keep the bucket private and configure its lifecycle and access policy for your deployment.
+若要將影片存放在 S3，請設定 `VIDORA_S3_BUCKET` 與 `AWS_REGION`。認證會透過標準 AWS SDK 認證鏈載入。請保持儲存貯體為私人，並為你的部署設定其生命週期與存取政策。
 
-Useful settings:
+常用設定：
 
-| Variable | Default | Purpose |
+| 變數 | 預設值 | 用途 |
 | --- | --- | --- |
-| `VIDORA_HOST` | `127.0.0.1` | HTTP bind address |
-| `VIDORA_PORT` | `8000` | HTTP port |
-| `VIDORA_DATA_DIR` | `./data` | SQLite and local media directory |
-| `VIDORA_MAX_UPLOAD_BYTES` | `2147483648` | Maximum upload size (2 GB) |
-| `VIDORA_MAX_DURATION_SECONDS` | `10800` | Maximum video duration (3 hours) |
-| `VIDORA_JOB_CONCURRENCY` | `2` | Number of background job workers |
-| `VIDORA_JOB_LEASE_SECONDS` | `120` | Execution lease and reclaim window |
-| `VIDORA_MIGRATION_OWNER` | `local` | Owner given to data created before owner isolation |
-| `VIDORA_BUILD_COMMIT` | empty | Commit reported by `/api/config` and the page footer; the Docker image sets it from `BUILD_COMMIT` |
-| `VIDORA_VISION_MODEL` | the chat model | Set to `none` for a text-only model so frames are refused up front |
-| `VIDORA_CHAT_API_KEY` | `OPENAI_API_KEY` | Chat provider key for translation, summaries and Ask AI |
-| `VIDORA_CHAT_BASE_URL` | `OPENAI_BASE_URL` | Chat provider base URL |
-| `VIDORA_CHAT_PROTOCOL` | `auto` | Chat API format: `auto` (detect from the address), `openai`, `gemini` or `openai_compatible` |
-| `VIDORA_CHAT_MODEL` | provider default | Chat model (`gpt-4o-mini`, or a Gemini model for a Gemini address) |
-| `VIDORA_TRANSCRIPTION_API_KEY` | the chat key | Speech-to-text key; set it with a base URL to use a second provider |
-| `VIDORA_TRANSCRIPTION_BASE_URL` | the chat base URL | Speech-to-text base URL |
-| `VIDORA_TRANSCRIPTION_PROTOCOL` | the chat protocol, else `auto` | Speech-to-text API format; same values as `VIDORA_CHAT_PROTOCOL`, and `auto` retries a missing `/audio/transcriptions` on Gemini's `/v1beta/interactions` |
-| `VIDORA_TRANSCRIPTION_MODEL` | provider default | Speech-to-text model (`whisper-1`, or `gemini-3.5-transcribe` for Gemini); a Gemini name also selects the native API behind a proxy |
-| `GOOGLE_SEARCH_API_KEY` | empty | Google Custom Search API key; enables web context when paired with an engine ID |
-| `GOOGLE_SEARCH_ENGINE_ID` | empty | Google Programmable Search Engine ID required with the API key |
+| `VIDORA_HOST` | `127.0.0.1` | HTTP 繫結位址 |
+| `VIDORA_PORT` | `8000` | HTTP 連接埠 |
+| `VIDORA_DATA_DIR` | `./data` | SQLite 與本機媒體目錄 |
+| `VIDORA_MAX_UPLOAD_BYTES` | `2147483648` | 最大上傳大小（2 GB） |
+| `VIDORA_MAX_DURATION_SECONDS` | `10800` | 最大影片時長（3 小時） |
+| `VIDORA_JOB_CONCURRENCY` | `2` | 背景工作工作者數量 |
+| `VIDORA_JOB_LEASE_SECONDS` | `120` | 執行租約與回收時間窗 |
+| `VIDORA_MIGRATION_OWNER` | `local` | 在擁有者隔離之前建立之資料的擁有者 |
+| `VIDORA_BUILD_COMMIT` | 空 | `/api/config` 與頁尾回報的提交；Docker 映像檔會從 `BUILD_COMMIT` 設定 |
+| `VIDORA_VISION_MODEL` | 對話模型 | 對純文字模型設為 `none`，以便事先拒絕畫面 |
+| `VIDORA_CHAT_API_KEY` | `OPENAI_API_KEY` | 用於翻譯、摘要與 Ask AI 的對話供應商金鑰 |
+| `VIDORA_CHAT_BASE_URL` | `OPENAI_BASE_URL` | 對話供應商基底網址 |
+| `VIDORA_CHAT_PROTOCOL` | `auto` | 對話 API 格式：`auto`（從網址偵測）、`openai`、`gemini` 或 `openai_compatible` |
+| `VIDORA_CHAT_MODEL` | 供應商預設 | 對話模型（`gpt-4o-mini`，或 Gemini 網址使用 Gemini 模型） |
+| `VIDORA_TRANSCRIPTION_API_KEY` | 對話金鑰 | 語音轉文字金鑰；與基底網址一起設定以使用第二個供應商 |
+| `VIDORA_TRANSCRIPTION_BASE_URL` | 對話基底網址 | 語音轉文字基底網址 |
+| `VIDORA_TRANSCRIPTION_PROTOCOL` | 對話協定，否則 `auto` | 語音轉文字 API 格式；值與 `VIDORA_CHAT_PROTOCOL` 相同，`auto` 會在缺少 `/audio/transcriptions` 時於 Gemini 的 `/v1beta/interactions` 重試 |
+| `VIDORA_TRANSCRIPTION_MODEL` | 供應商預設 | 語音轉文字模型（`whisper-1`，或 Gemini 使用 `gemini-3.5-transcribe`）；Gemini 名稱也會在代理伺服器後方選擇原生 API |
+| `GOOGLE_SEARCH_API_KEY` | 空 | Google 自訂搜尋 API 金鑰；與引擎 ID 搭配時啟用網頁上下文 |
+| `GOOGLE_SEARCH_ENGINE_ID` | 空 | 需與 API 金鑰搭配的 Google 可程式化搜尋引擎 ID |
 
-The account glossary is edited from **翻譯術語** in the sidebar, and the transcription correction rules from **轉錄校正詞庫**. Each save sends the revision it was based on; if another tab saved first, the request answers `409` with the current rule book, the editor keeps the local draft, and it can reload the remote version on request. An empty save clears the rule book, and the revision keeps counting up so an old tab can never win.
-| `VIDORA_S3_BUCKET` | empty | Set to enable S3 media storage |
-| `VIDORA_GOOGLE_CLIENT_ID` | empty | Set with the other OAuth values to require Google sign-in |
-| `VIDORA_AUTH_ALLOWED_EMAILS` | empty | Comma-separated sign-in allowlist |
-| `GOOGLE_SEARCH_API_KEY` | empty | Enables optional Google Search context |
+帳號術語表可從側邊欄的 **翻譯術語** 編輯，轉錄校正規則則從 **轉錄校正詞庫** 編輯。每次儲存都會送出其所依據的修訂版本；若另一個分頁先儲存，請求會回應 `409` 及目前的規則本，編輯器會保留本機草稿，並可依要求重新載入遠端版本。空白的儲存會清除規則本，修訂版本會持續遞增，因此舊分頁永遠無法勝出。
+| `VIDORA_S3_BUCKET` | 空 | 設為啟用 S3 媒體儲存 |
+| `VIDORA_GOOGLE_CLIENT_ID` | 空 | 與其他 OAuth 值一起設定以要求 Google 登入 |
+| `VIDORA_AUTH_ALLOWED_EMAILS` | 空 | 以逗號分隔的登入允許清單 |
+| `GOOGLE_SEARCH_API_KEY` | 空 | 啟用選用的 Google 搜尋上下文 |
 
-With all OAuth fields, the session secret, and both email allowlists empty, Vidora has no user authentication. Partially configured authentication fails startup instead of falling back to local mode. Keep unauthenticated deployments on a trusted local network or behind an authenticated reverse proxy before sharing them.
+當所有 OAuth 欄位、工作階段密鑰與兩個電子郵件允許清單都為空時，Vidora 沒有使用者驗證。部分設定的驗證會使啟動失敗，而不是退回本機模式。未驗證的部署請保持在受信任的本機網路，或在分享前置於已驗證的反向代理之後。
 
-Background processing appears below the video details. If a job fails, the error remains visible and the action menu can process the video again. A job interrupted by a server restart is picked back up and continues from its last finished stage. Without an AI key, URL imports still download in the background; processing can be started later after a key is configured.
+背景處理會顯示在影片詳細資料下方。工作失敗時，錯誤會保持可見，動作選單可重新處理影片。因伺服器重新啟動而中斷的工作會重新接手，並從最後完成的階段接續。沒有 AI 金鑰時，網址匯入仍會在背景下載；設定金鑰後可稍後再開始處理。
 
-Deleting a video removes every stored object it owns, including sources that were replaced earlier, so local disk and S3 do not collect orphans.
+刪除影片會移除其擁有的每個已儲存物件，包括先前被取代的來源，因此本機磁碟與 S3 不會累積孤兒物件。
 
-`POST /api/videos/{id}/jobs` queues one background job (`kind` is `pipeline`, `transcribe`, `translate`, `translate_preview`, `summarize`, `refetch`, `export` or `embed`) and answers `202` with the job record, including the input revision the job works from. Submitting a second job while one is active answers `409` together with the running job. Every job response keeps the existing fields. With authentication enabled, videos, folders, jobs and job logs are only visible to their owner, and data created before owner isolation belongs to `VIDORA_MIGRATION_OWNER`. A `transcribe` or `pipeline` job snapshots the language selection (`language_selection`, see below) and the account's correction rules, so a retry reproduces the original request instead of picking up settings that changed afterwards. `export` and `embed` take `subtitle_format` and `language` (or put them in the body) and share the same validation, so an unsupported container/format pair is refused before anything is queued. An `embed` job renders a caption video copy as a new video and records its id in the job's `checkpoint.embed_video`; a failed `embed` job removes the half-built copy instead of leaving an empty video behind.
+`POST /api/videos/{id}/jobs` 會佇列一個背景工作（`kind` 為 `pipeline`、`transcribe`、`translate`、`translate_preview`、`summarize`、`refetch`、`export` 或 `embed`），並以 `202` 回應工作記錄，包括工作所依據的輸入修訂版本。已有工作執行中時提交第二個工作會回應 `409` 及執行中的工作。每個工作回應都會保留既有欄位。啟用驗證時，影片、資料夾、工作與工作日誌只有擁有者可見，而在擁有者隔離之前建立的資料屬於 `VIDORA_MIGRATION_OWNER`。`transcribe` 或 `pipeline` 工作會快照語言選擇（`language_selection`，見下文）與帳號的校正規則，因此重試會重現原始請求，而不是套用之後變更的設定。`export` 與 `embed` 接受 `subtitle_format` 與 `language`（或放在 body 中），並共用相同的驗證，因此不支援的容器／格式組合會在佇列任何內容前被拒絕。`embed` 工作會將字幕影片副本呈現為新影片，並將其 ID 記錄在工作 `checkpoint.embed_video` 中；失敗的 `embed` 工作會移除建到一半的副本，而不是留下空白影片。
 
-`translate_preview` creates an owner-scoped candidate from the current subtitle revision without writing to the live transcript. Its job checkpoint exposes the candidate ID when the review is ready. `GET /api/videos/{id}/translation-previews/{preview_id}` returns original, current and candidate text for comparison; `POST /api/videos/{id}/translation-previews/{preview_id}/apply` applies only if the source subtitle revision is unchanged, archives the previous subtitles, and returns `409` if another edit won the race. Unapplied previews expire after one day.
+`translate_preview` 會從目前字幕修訂版本建立依擁有者範圍的候選版本，且不寫入即時逐字稿。其工作檢查點會在審查就緒時提供候選版本 ID。`GET /api/videos/{id}/translation-previews/{preview_id}` 會傳回來源、目前與候選文字以供比較；`POST /api/videos/{id}/translation-previews/{preview_id}/apply` 只有在來源字幕修訂版本未變更時才會套用、封存先前的字幕，若另一個編輯贏得競態則回應 `409`。未套用的預覽會在一日後到期。
 
-`POST /api/videos/{id}/ask` accepts `snapshot_time_ms` (the moment the picture was captured) and falls back to `current_time_ms` when no snapshot was taken; the generation record keeps the moment, the summary revision it actually used and whether a frame was sent.
+`POST /api/videos/{id}/ask` 接受 `snapshot_time_ms`（擷取畫面的時刻），未擷取快照時回退到 `current_time_ms`；生成記錄會保留該時刻、實際使用的摘要修訂版本，以及是否送出畫面。
 
-Language is chosen with one payload everywhere — import, upload, re-transcription and full re-processing:
+匯入、上傳、重新轉錄與完整重新處理都使用同一種承載資料選擇語言：
 
 ```json
 { "language_selection": { "mode": "candidates", "ids": ["ja", "ko"] } }
 ```
 
-`mode` is `auto`, `fixed` (exactly one id) or `candidates` (two to four ids). The older `language` string is still accepted and means "force this one language"; a region id such as `es-MX` sends the shared provider code. Uploads pass the same object as a JSON string in the `language_selection` query parameter. `GET /api/languages` lists the catalogue, the modes and the candidate limit.
+`mode` 為 `auto`、`fixed`（恰好一個 ID）或 `candidates`（兩到四個 ID）。較舊的 `language` 字串仍會被接受，表示「強制使用此語言」；`es-MX` 之類的區域 ID 會送出共用的供應商代碼。上傳會以 `language_selection` 查詢參數中的 JSON 字串傳送同一個物件。`GET /api/languages` 會列出目錄、模式與候選數量上限。
 
-`GET /api/lexicon` and `PUT /api/lexicon` manage the translation terms. `GET /api/correction-lexicon` and `PUT /api/correction-lexicon` manage the transcription correction rules with the same revision check: the payload is `{ "entries": [{ "source": "...", "target": "..." }], "revision": <current> }`, and a save based on a stale revision answers `409` with the current rule book under `correction_lexicon` while the caller keeps its draft. The response reports `limit` (200) and `max_field_length` (120).
+`GET /api/lexicon` 與 `PUT /api/lexicon` 管理翻譯術語。`GET /api/correction-lexicon` 與 `PUT /api/correction-lexicon` 以相同的修訂版本檢查管理轉錄校正規則：承載資料為 `{ "entries": [{ "source": "...", "target": "..." }], "revision": <current> }`，若儲存所依據的修訂版本已過期，會回應 `409` 並在 `correction_lexicon` 下提供目前的規則本，呼叫端則保留其草稿。回應會回報 `limit`（200）與 `max_field_length`（120）。
 
-`GET /api/config` reports the running `version` and `build_commit` next to the capability flags (`ai_available`, `transcription_available`, `vision_available`, `google_search_available`) and the upload limits, so the page footer, the service information and a release tag can be compared without guessing. The Docker image records the commit that built it (`BUILD_COMMIT`, exported as `VIDORA_BUILD_COMMIT`), and an empty value simply means no commit was recorded.
+`GET /api/config` 會回報執行中的 `version` 與 `build_commit`，以及能力旗標（`ai_available`、`transcription_available`、`vision_available`、`google_search_available`）與上傳限制，因此頁尾、服務資訊與發佈標籤可直接比對，無須猜測。Docker 映像檔會記錄建置它的提交（`BUILD_COMMIT`，匯出為 `VIDORA_BUILD_COMMIT`）；空值只表示未記錄提交。
 
-Before an upgrade the database is copied to `VIDORA_DATA_DIR/backups/vidora-v<version>-<timestamp>.sqlite3`, so a schema change can be rolled back by restoring that file.
+升級前，資料庫會複製到 `VIDORA_DATA_DIR/backups/vidora-v<version>-<timestamp>.sqlite3`，因此結構定義變更可透過還原該檔案回復。
 
 ## 管理員後台
 
@@ -290,9 +291,9 @@ CLI 會驗證壓縮檔完整性、SHA-256、schema 版本與 SQLite `quick_check
 
 服務品質報表使用保留的 `ai_usage`：UTC 日期 `start` 含、`end` 不含，預設最近 30 天、最多 93 天，允許未來日期。成功率為成功數 ÷ 已完成嘗試數（0–1 的小數），只計 `success`／`error`；延遲只用有效的非負整數毫秒，P95 採 nearest-rank。超過 100,000 筆時只取最新樣本並標示 `sampled`，最多呈現 500 個服務／模型／類型群組；已刪除或超過保留期限的紀錄不在報表內。
 
-## Transcript JSON shape
+## 逐字稿 JSON 格式
 
-Times may use seconds (`start` / `end`) or milliseconds (`start_ms` / `end_ms`). Text fields can be `source_text` and `translated_text`, or `text` and `translation`.
+時間可使用秒（`start` / `end`）或毫秒（`start_ms` / `end_ms`）。文字欄位可為 `source_text` 與 `translated_text`，或 `text` 與 `translation`。
 
 ```json
 {
@@ -307,8 +308,8 @@ Times may use seconds (`start` / `end`) or milliseconds (`start_ms` / `end_ms`).
 }
 ```
 
-## v1 / v2 boundary
+## v1 / v2 界線
 
-**v1:** transcript-only retrieval. The application does not extract frames, call vision models, or index visual descriptions.
+**v1：** 僅逐字稿檢索。應用程式不會擷取影格、呼叫視覺模型，或索引視覺描述。
 
-**v2:** keyframe detection, vision analysis, visual descriptions, and visual retrieval can be added alongside the existing transcript timeline.
+**v2：** 關鍵影格偵測、視覺分析、視覺描述與視覺檢索可加入現有的逐字稿時間軸。
