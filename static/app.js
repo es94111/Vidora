@@ -188,6 +188,31 @@ function collapseSpaces(value) {
   return String(value ?? "").trim().replace(/\s+/g, " ");
 }
 
+function videoTitleText(video = state.video) {
+  return collapseSpaces(video?.translated_title) || collapseSpaces(video?.title) || "影片標題";
+}
+
+function renderVideoTitle() {
+  if (!state.video) return;
+  const original = collapseSpaces(state.video.title);
+  const shown = videoTitleText();
+  const differs = Boolean(original) && original !== shown;
+  const heading = $("#videoTitle");
+  if (heading) {
+    heading.textContent = shown;
+    heading.title = differs ? `原文：${original}` : "";
+  }
+  const breadcrumb = $("#breadcrumbTitle");
+  if (breadcrumb) breadcrumb.textContent = differs ? `${shown}（原文：${original}）` : shown;
+  const originalLine = $("#videoOriginalTitle");
+  if (originalLine) {
+    originalLine.hidden = !differs;
+    originalLine.textContent = differs ? `原文：${original}` : "";
+  }
+  const readingTitle = $("#readingTitle");
+  if (readingTitle) readingTitle.textContent = `${shown}｜摘要與逐字稿`;
+}
+
 function renderVideoMeta() {
   if (!state.video) return;
   const details = state.video.has_media
@@ -783,8 +808,11 @@ function renderVideoNav() {
     thumb.textContent = video.has_media ? "▶" : "▤";
     const title = document.createElement("span");
     title.className = "nav-video-title";
-    title.textContent = video.title;
-    button.title = video.title;
+    const shownTitle = videoTitleText(video);
+    title.textContent = shownTitle;
+    button.title = shownTitle !== collapseSpaces(video.title)
+      ? `${shownTitle}\n原文：${video.title}`
+      : video.title;
     const details = document.createElement("span");
     details.className = "nav-video-details";
     const extension = video.filename?.includes(".") ? video.filename.split(".").pop().toUpperCase() : "";
@@ -841,8 +869,7 @@ async function openVideo(videoId) {
   state.askFixedTimeVideoId = "";
   $("#emptyState").hidden = true;
   $("#studyView").hidden = false;
-  $("#breadcrumbTitle").textContent = state.video.title;
-  $("#videoTitle").textContent = state.video.title;
+  renderVideoTitle();
   $("#sourceLink").hidden = !state.video.source_url;
   $("#sourceLink").href = state.video.source_url || "#";
   renderVideoMeta();
@@ -3103,7 +3130,7 @@ function renderReadingBody(parent, text, kind = state.activeReadingKind) {
 async function openReading() {
   if (!state.video) return;
   const videoId = state.video.id;
-  $("#readingTitle").textContent = `${state.video.title}｜摘要與逐字稿`;
+  $("#readingTitle").textContent = `${videoTitleText()}｜摘要與逐字稿`;
   $("#readingSubtitle").textContent = "九種閱讀內容，可複製或下載成套資料。";
   $("#readingContent").textContent = "載入中…";
   openDialogById("#readingDialog", $("#readingButton"));
@@ -4868,9 +4895,7 @@ function wireEvents() {
     if (!title?.trim() || title.trim() === state.video.title) return;
     try {
       await updateVideo({ title: title.trim() }, "影片名稱已更新");
-      $("#videoTitle").textContent = state.video.title;
-      $("#breadcrumbTitle").textContent = state.video.title;
-      $("#readingTitle").textContent = `${state.video.title}｜摘要與逐字稿`;
+      renderVideoTitle();
     } catch (_) { /* The shared updater reports the error. */ }
   });
   $("#moveVideoFolderSelect").addEventListener("change", async (event) => {

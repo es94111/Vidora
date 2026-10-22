@@ -186,6 +186,9 @@ class PipelineHandlerTests(StoreTestCase):
         patcher = mock.patch.object(server.ai, "has_transcription_key", return_value=True)
         patcher.start()
         self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(server.ai, "translate_title", return_value="")
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def make_service(self):
         service = jobs.JobService(
@@ -232,6 +235,44 @@ class PipelineHandlerTests(StoreTestCase):
         download.assert_not_called()
         self.assertEqual(finished["status"], "completed")
         self.assertEqual(store.get_video(video["id"], owner=OWNER)["filename"], "old.mp4")
+
+    def test_a_download_job_translates_the_imported_title(self):
+        video = store.create_video("舊影片", owner=OWNER)
+        job = store.create_processing_job(
+            video["id"], auto_process=False, owner=OWNER, kind="pipeline",
+            params={"source_url": "https://example.com/v"},
+        )
+        source = self.make_source(b"fresh-bytes")
+        service = self.make_service()
+        with mock.patch.object(server, "download_video",
+                              return_value=("Introduction to Deep Learning", 1234, source)), \
+                mock.patch.object(server.ai, "has_api_key", return_value=True), \
+                mock.patch.object(server.ai, "translate_title",
+                                  return_value="深度學習導論") as translate:
+            finished = service.run_job(job["id"])
+        self.assertEqual(finished["status"], "completed")
+        translate.assert_called_once_with("Introduction to Deep Learning")
+        updated = store.get_video(video["id"], owner=OWNER)
+        self.assertEqual(updated["title"], "Introduction to Deep Learning")
+        self.assertEqual(updated["translated_title"], "深度學習導論")
+
+    def test_the_assets_stage_backfills_a_missing_title_translation(self):
+        video = store.create_video("Introduction to Deep Learning", owner=OWNER)
+        store.replace_segments(video["id"], [
+            {"start_ms": 0, "end_ms": 500, "source_text": "hello", "translated_text": "你好"},
+        ], owner=OWNER)
+        job = store.create_processing_job(video["id"], owner=OWNER, kind="summarize")
+        service = self.make_service()
+        with mock.patch.object(server.ai, "has_api_key", return_value=True), \
+                mock.patch.object(server.ai, "translate_title",
+                                  return_value="深度學習導論") as translate, \
+                mock.patch.object(server.ai, "generate_reading_assets", return_value={"intro_zh": "簡介"}):
+            finished = service.run_job(job["id"])
+        self.assertEqual(finished["status"], "completed")
+        translate.assert_called_once_with("Introduction to Deep Learning")
+        self.assertEqual(
+            store.get_video(video["id"], owner=OWNER)["translated_title"], "深度學習導論",
+        )
 
     def test_refetch_without_a_source_url_fails_clearly(self):
         video = store.create_video("影片", owner=OWNER)

@@ -674,6 +674,11 @@ def _usage_video_index(db, owner):
     db.execute("CREATE INDEX IF NOT EXISTS idx_ai_usage_video_time ON ai_usage(video_id, created_at)")
 
 
+def _video_title_translation(db, owner):
+    """Keep the source title untouched and store the Traditional Chinese rendering beside it."""
+    _add_columns(db, "videos", {"translated_title": "TEXT NOT NULL DEFAULT ''"})
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -694,6 +699,7 @@ MIGRATIONS = (
     (17, "translation_previews", _translation_previews),
     (18, "ask_message_metadata", _ask_message_metadata),
     (19, "usage_video_index", _usage_video_index),
+    (20, "video_title_translation", _video_title_translation),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 
