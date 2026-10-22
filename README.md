@@ -219,7 +219,7 @@ Google 搜尋為選用。若要啟用，請在部署環境（或 `.env`）中同
 
 `GET /api/lexicon` 與 `PUT /api/lexicon` 管理翻譯術語。`GET /api/correction-lexicon` 與 `PUT /api/correction-lexicon` 以相同的修訂版本檢查管理轉錄校正規則：承載資料為 `{ "entries": [{ "source": "...", "target": "..." }], "revision": <current> }`，若儲存所依據的修訂版本已過期，會回應 `409` 並在 `correction_lexicon` 下提供目前的規則本，呼叫端則保留其草稿。回應會回報 `limit`（200）與 `max_field_length`（120）。
 
-`GET /api/config` 會回報執行中的 `version` 與 `build_commit`，以及能力旗標（`ai_available`、`transcription_available`、`vision_available`、`google_search_available`）與上傳限制，因此頁尾、服務資訊與發佈標籤可直接比對，無須猜測。Docker 映像檔會記錄建置它的提交（`BUILD_COMMIT`，匯出為 `VIDORA_BUILD_COMMIT`）；空值只表示未記錄提交。
+`GET /api/config` 會回報執行中的 `version` 與 `build_commit`，以及能力旗標（`ai_available`、`transcription_available`、`vision_available`、`google_search_available`）與上傳限制。GitHub Actions 建置 Docker 映像檔時會從發佈 tag（例如 `v1.24.5`）自動取出版本號，並注入 `VIDORA_VERSION`，讓右下角版本、服務資訊與 GitHub Release 一致；從 `main` 建置時則使用該提交可追溯到的最近發佈 tag。本機建置若未提供版本，會使用程式內的開發預設值。映像檔也會記錄建置它的提交（`BUILD_COMMIT`，匯出為 `VIDORA_BUILD_COMMIT`）；空值只表示未記錄提交。
 
 升級前，資料庫會複製到 `VIDORA_DATA_DIR/backups/vidora-v<version>-<timestamp>.sqlite3`，因此結構定義變更可透過還原該檔案回復。
 
