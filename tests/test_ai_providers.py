@@ -854,12 +854,57 @@ class OpenRetryTests(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(urlopen.call_count, 2)
 
-    def test_an_http_error_is_not_retried(self):
-        failure = urllib.error.HTTPError(self.URL, 503, "unavailable", {}, io.BytesIO(b"busy"))
-        _, error, urlopen, sleep = self.open_with([failure, self.success()])
+    def http_error(self, code, body=b"{}", headers=None):
+        return urllib.error.HTTPError(self.URL, code, "error", headers or {}, io.BytesIO(body))
+
+    def test_an_error_that_may_have_run_the_request_is_not_retried(self):
+        _, error, urlopen, sleep = self.open_with([self.http_error(500, b"busy"), self.success()])
         self.assertEqual(urlopen.call_count, 1)
         sleep.assert_not_called()
-        self.assertTrue(str(error).startswith("AI 服務回應 503"))
+        self.assertTrue(str(error).startswith("AI 服務回應 500"))
+        self.assertNotIn(ai.AUTH_FAILURE_HINT, str(error))
+        self.assertNotIn("busy", str(error))
+
+    def test_a_rate_limited_request_is_retried(self):
+        result, error, urlopen, sleep = self.open_with([self.http_error(429), self.success()])
+        self.assertIsNone(error)
+        self.assertEqual(result[1], b"ok")
+        self.assertEqual(urlopen.call_count, 2)
+        sleep.assert_called_once_with(ai.HTTP_RETRY_DELAYS[0])
+
+    def test_a_service_unavailable_response_is_retried(self):
+        result, error, urlopen, sleep = self.open_with([self.http_error(503), self.success()])
+        self.assertIsNone(error)
+        self.assertEqual(result[1], b"ok")
+        self.assertEqual(urlopen.call_count, 2)
+        sleep.assert_called_once_with(ai.HTTP_RETRY_DELAYS[0])
+
+    def test_a_retry_after_hint_replaces_the_planned_wait(self):
+        failure = self.http_error(429, headers={"Retry-After": "17"})
+        _, error, urlopen, sleep = self.open_with([failure, self.success()])
+        self.assertIsNone(error)
+        self.assertEqual(urlopen.call_count, 2)
+        sleep.assert_called_once_with(17.0)
+
+    def test_a_retry_after_hint_is_capped(self):
+        failure = self.http_error(429, headers={"Retry-After": "600"})
+        _, error, _, sleep = self.open_with([failure, self.success()])
+        self.assertIsNone(error)
+        sleep.assert_called_once_with(ai.RETRY_AFTER_LIMIT_SECONDS)
+
+    def test_a_provider_retry_delay_is_used_without_the_header(self):
+        failure = self.http_error(429, b'{"error": {"details": [{"retryDelay": "23s"}]}}')
+        _, error, _, sleep = self.open_with([failure, self.success()])
+        self.assertIsNone(error)
+        sleep.assert_called_once_with(23.0)
+
+    def test_a_persistent_rate_limit_gives_up_with_a_hint(self):
+        outcomes = [self.http_error(429) for _ in range(len(ai.HTTP_RETRY_DELAYS) + 1)]
+        _, error, urlopen, sleep = self.open_with(outcomes)
+        self.assertEqual(urlopen.call_count, len(ai.HTTP_RETRY_DELAYS) + 1)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], list(ai.HTTP_RETRY_DELAYS))
+        self.assertTrue(str(error).startswith("AI 服務回應 429"))
+        self.assertIn(ai.RATE_LIMIT_HINT, str(error))
         self.assertNotIn(ai.AUTH_FAILURE_HINT, str(error))
 
     def test_an_authentication_failure_points_at_the_api_format(self):
@@ -884,10 +929,12 @@ class OpenRetryTests(unittest.TestCase):
         self.assertNotIn("DNS", str(error))
 
     def test_retry_can_be_switched_off(self):
-        _, error, urlopen, sleep = self.open_with([self.dns_failure(), self.success()], retry=False)
-        self.assertEqual(urlopen.call_count, 1)
-        sleep.assert_not_called()
-        self.assertIn("無法連線至 AI 服務", str(error))
+        for failure in (self.dns_failure(), self.http_error(429)):
+            with self.subTest(failure=failure):
+                _, error, urlopen, sleep = self.open_with([failure, self.success()], retry=False)
+                self.assertEqual(urlopen.call_count, 1)
+                sleep.assert_not_called()
+                self.assertIsNotNone(error)
 
 
 if __name__ == "__main__":

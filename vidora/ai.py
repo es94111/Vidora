@@ -35,6 +35,12 @@ GEMINI_CHAT_MODEL = "gemini-3.8-flash"
 GEMINI_TRANSCRIPTION_MODEL = "gemini-3.5-transcribe"
 GEMINI_TIMEOUT = 300
 NETWORK_RETRY_DELAYS = (2, 5)
+# A 429 or 503 means the provider refused the request before doing any work, so
+# repeating it cannot duplicate a call. Rate limits clear slowly, so these waits
+# are longer than the DNS ones; a Retry-After hint replaces the planned wait.
+HTTP_RETRY_CODES = frozenset({429, 503})
+HTTP_RETRY_DELAYS = (5, 15, 30, 60)
+RETRY_AFTER_LIMIT_SECONDS = 60
 GEMINI_FILE_WAIT_SECONDS = 15
 GEMINI_SEGMENT_GAP_SECONDS = 0.8
 GEMINI_SEGMENT_MAX_SECONDS = 5.0
@@ -97,11 +103,15 @@ _PUNCTUATION_BEFORE = re.compile(r"^[,.;:!?%…—–、。，；：！？）】
 _PUNCTUATION_AFTER = re.compile(r"[(\[{（「『【]$")
 _OFFSET_SECONDS = re.compile(r"\s*([0-9]+(?:\.[0-9]+)?)\s*s?\s*")
 _VERSION_SEGMENT = re.compile(r"v[0-9]+[a-z]*")
+# Gemini puts the wait for a rate-limited request in the error body.
+_RETRY_DELAY_FIELD = re.compile(r'"retryDelay"\s*:\s*"?([0-9]+(?:\.[0-9]+)?)s')
 
 # How a service is spoken to. ``auto`` guesses from the host; the other values
 # are explicit, so a gateway or proxy is not misread because of its address.
 PROTOCOLS = ("auto", "openai", "gemini", "openai_compatible")
 AUTH_FAILURE_HINT = "請確認 API Key 有效且屬於此端點，並在 AI 服務設定中選擇正確的 API 格式。"
+RATE_LIMIT_HINT = "請求速率或配額受限，已自動重試仍失敗；請稍後再試，或降低同時處理的工作數量。"
+UNAVAILABLE_HINT = "AI 服務暫時無法處理請求，已自動重試仍失敗；請稍後再試。"
 
 # Inside a container loopback is the container itself, so a local AI service on
 # the machine that runs Docker is only reachable through the host gateway. The
@@ -334,20 +344,62 @@ def _connection_message(request, reason):
     return message
 
 
+def _retry_after_seconds(error):
+    """The wait the provider asked for, or None when it did not name one.
+
+    Only the duration is read from the response; the provider's message is
+    still discarded, as everywhere else.
+    """
+    seconds = None
+    headers = getattr(error, "headers", None)
+    hint = headers.get("Retry-After") if headers else None
+    if hint:
+        try:
+            seconds = float(str(hint).strip())
+        except ValueError:
+            seconds = None  # an HTTP date is not converted; the planned wait applies
+    if seconds is None:
+        try:
+            body = error.read(4096).decode("utf-8", "replace")
+        except Exception:
+            body = ""
+        match = _RETRY_DELAY_FIELD.search(body)
+        if match:
+            seconds = float(match.group(1))
+    if seconds is None or seconds < 0:
+        return None
+    return min(seconds, RETRY_AFTER_LIMIT_SECONDS)
+
+
+def _http_error_message(code):
+    if code == 429:
+        return f"AI 服務回應 429；{RATE_LIMIT_HINT}"
+    if code == 503:
+        return f"AI 服務回應 503；{UNAVAILABLE_HINT}"
+    message = f"AI 服務回應 {code}；供應商回應內容未保存。"
+    if code in (401, 403):
+        message += AUTH_FAILURE_HINT
+    return message
+
+
 def _open(request, timeout=120, retry=True):
-    delays = iter(NETWORK_RETRY_DELAYS if retry else ())
+    network_delays = iter(NETWORK_RETRY_DELAYS if retry else ())
+    http_delays = iter(HTTP_RETRY_DELAYS if retry else ())
     while True:
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return response.headers, response.read()
         except urllib.error.HTTPError as error:
+            code = error.code
+            retryable = retry and code in HTTP_RETRY_CODES
+            retry_after = _retry_after_seconds(error) if retryable else None
             error.close()
-            message = f"AI 服務回應 {error.code}；供應商回應內容未保存。"
-            if error.code in (401, 403):
-                message += AUTH_FAILURE_HINT
-            raise RuntimeError(message) from error
+            delay = next(http_delays, None) if retryable else None
+            if delay is None:
+                raise RuntimeError(_http_error_message(code)) from error
+            time.sleep(delay if retry_after is None else retry_after)
         except urllib.error.URLError as error:
-            delay = next(delays, None)
+            delay = next(network_delays, None)
             if delay is None or not _never_sent(error.reason):
                 raise RuntimeError(_connection_message(request, error.reason)) from error
             time.sleep(delay)

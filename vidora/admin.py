@@ -857,9 +857,15 @@ def _filters(kind, query):
             args.append(stamp.isoformat())
     if dates.get("from") and dates.get("to") and dates["from"] > dates["to"]:
         raise AdminError(400, "開始日期不可晚於結束日期。")
+    if kind == "usage" and "video_id" in query:
+        value = str(query.get("video_id") or "")
+        if len(value) > 64:
+            raise AdminError(400, "影片 ID 不正確。")
+        clauses.append("video_id = ?")
+        args.append("" if value == USAGE_NO_VIDEO else value)
     if query.get("q"):
         fields = {
-            "usage": ["owner", "model", "operation", "service_name", "id"],
+            "usage": ["owner", "model", "operation", "service_name", "id", "video_id"],
             "errors": ["message", "operation", "owner", "id"],
             "audit": ["actor", "action", "target", "detail"],
             "jobs": ["j.owner", "j.id", "v.title", "j.kind"],
@@ -870,10 +876,38 @@ def _filters(kind, query):
 
 
 LOG_TABLES = {"usage": "ai_usage", "errors": "service_errors", "audit": "admin_audit"}
+USAGE_GROUP_VIDEO = "video"
+# Usage rows without a video keep an empty video_id; a query string cannot carry an
+# empty value, so the client sends this sentinel and the filter maps it back to ''.
+USAGE_NO_VIDEO = "__none__"
 JOB_COLUMNS = "j.id, j.video_id, j.owner, v.title AS video_title, j.kind, j.status, j.step, j.progress, j.attempt, j.error, j.created_at, j.updated_at"
 
 
+def usage_groups(query):
+    clauses, args = _filters("usage", query)
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    limit, offset = _page(query)
+    with store.connect() as db:
+        groups = db.execute(
+            f"SELECT COUNT(DISTINCT video_id) FROM ai_usage{where}", args).fetchone()[0]
+        events = db.execute(f"SELECT COUNT(*) FROM ai_usage{where}", args).fetchone()[0]
+        rows = db.execute(
+            "SELECT video_id, COUNT(*) AS events, "
+            "SUM(status = 'success') AS successes, SUM(status = 'error') AS errors, "
+            "MIN(created_at) AS first_at, MAX(created_at) AS last_at, "
+            "(SELECT title FROM videos WHERE videos.id = ai_usage.video_id) AS video_title "
+            f"FROM ai_usage{where} GROUP BY video_id "
+            "ORDER BY last_at DESC, video_id DESC LIMIT ? OFFSET ?",
+            (*args, limit, offset)).fetchall()
+    return {"items": [dict(row) for row in rows], "total": groups, "events": events,
+            "limit": limit, "offset": offset, "grouped_by": USAGE_GROUP_VIDEO}
+
+
 def list_records(kind, query, maximum=100):
+    if kind == "usage" and "group" in query:
+        if query["group"] != USAGE_GROUP_VIDEO:
+            raise AdminError(400, "分組方式不正確。")
+        return usage_groups(query)
     clauses, args = _filters(kind, query)
     with store.connect() as db:
         if kind == "jobs":
@@ -1034,6 +1068,8 @@ def health():
 def export_csv(actor, kind, query):
     if kind not in LOG_TABLES:
         raise AdminError(404, "不支援此匯出類型。")
+    # Grouping is a presentation choice; exports always contain one row per request.
+    query = {key: value for key, value in query.items() if key != "group"}
     result = list_records(kind, {**query, "limit": "10000", "offset": "0"}, maximum=10000)
     fields = {
         "usage": ["id", "owner", "service_name", "kind", "model", "operation", "status", "input_tokens", "output_tokens", "duration_ms", "video_id", "job_id", "error", "created_at"],
