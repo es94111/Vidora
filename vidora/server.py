@@ -137,6 +137,36 @@ def _require_transcription(context, action):
         raise RuntimeError(f"未設定 {ai.TRANSCRIPTION_KEY_HINT}，無法{action}。")
 
 
+def _translate_video_title(video_id, owner, title=None, job_id=""):
+    """Translate and store a title once; a failed translation never fails the caller."""
+    if not ai.has_api_key():
+        return ""
+    video = store.get_video(video_id, owner=owner)
+    if video is None:
+        return ""
+    if title is None:
+        title = video.get("title") or ""
+        if video.get("translated_title"):
+            return video["translated_title"]
+    source = " ".join(str(title or "").split())[:160]
+    if not source:
+        return ""
+    try:
+        with usage.context(owner, "title", video_id, job_id):
+            translated = ai.translate_title(source)
+    except Exception as error:
+        print(f"Vidora title translation failed for {video_id}: {type(error).__name__}: {error}")
+        return ""
+    if not translated:
+        return ""
+    # A title edited while the request was in flight must not inherit the old translation.
+    current = store.get_video(video_id, owner=owner)
+    if current is None or current.get("title") != source:
+        return ""
+    saved = store.update_video(video_id, {"translated_title": translated}, owner=owner)
+    return (saved or {}).get("translated_title") or ""
+
+
 class _SubtitleLayoutStaleError(RuntimeError):
     """Raised when an approved layout no longer describes the live subtitles."""
 
@@ -807,6 +837,9 @@ def _job_step_download(context):
         except VideoMissingError as error:
             raise RuntimeError(str(error))
         context.mark_result(store.latest_media_asset_id(context.video_id))
+        if ai.has_api_key():
+            context.report("翻譯標題", 13, "正在把影片標題翻譯成台灣繁體中文。")
+            _translate_video_title(context.video_id, context.job["owner"], job_id=context.job_id)
     context.drop_checkpoint("transcribe", "translate", "translated_batches", "assets", "subtitle_revision")
     context.save_checkpoint(download=True, source_url=source_url)
     context.report("下載完成", 14, "影片已下載並切換為新的來源版本。")
@@ -998,6 +1031,7 @@ def _job_step_assets(context):
     if context.checkpoint.get("assets") is True:
         return
     _require_ai(context, "生成簡介與摘要")
+    _translate_video_title(context.video_id, context.job["owner"], job_id=context.job_id)
     context.report("生成簡介與摘要", 88, "開始生成簡介與摘要。")
     refreshed = store.get_video(context.video_id, with_segments=True)
     if refreshed is None:
@@ -1663,7 +1697,11 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
                 return self._json(201, {"folder": folder})
             if path == "/api/videos":
                 body = self._body()
-                video = store.create_video(body.get("title", ""), body.get("folder_id"), owner=self._owner())
+                owner = self._owner()
+                video = store.create_video(body.get("title", ""), body.get("folder_id"), owner=owner)
+                translated = _translate_video_title(video["id"], owner)
+                if translated:
+                    video["translated_title"] = translated
                 return self._json(201, {"video": video})
             if path == "/api/videos/import-url":
                 return self._import_video_url()
@@ -1962,13 +2000,24 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
                     video = store.update_settings(video_id, body["settings"], owner=self._owner())
                 values = {
                     key: body[key]
-                    for key in ("title", "duration_ms", "folder_id", "favorite", "last_played_ms", "tags")
+                    for key in ("title", "translated_title", "duration_ms", "folder_id", "favorite",
+                                "last_played_ms", "tags")
                     if key in body
                 }
+                title_changed = (
+                    "title" in values
+                    and " ".join(str(values["title"] or "").split())[:160] != video.get("title")
+                )
                 if values:
                     video = store.update_video(video_id, values, owner=self._owner())
                 if not video:
                     return self._error(404, "找不到這部影片。")
+                if title_changed and "translated_title" not in values:
+                    translated = _translate_video_title(
+                        video_id, self._owner(), title=video.get("title") or "",
+                    )
+                    if translated:
+                        video["translated_title"] = translated
                 return self._json(200, {"video": video})
             except (ValueError, TypeError, json.JSONDecodeError) as error:
                 return self._error(400, error)

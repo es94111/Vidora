@@ -807,6 +807,41 @@ def translate_batch(segments, glossary, preceding_context=""):
     return [by_id[index] for index in expected]
 
 
+def translate_title(title):
+    """Render one source title as a short Traditional Chinese title, or "" when unchanged."""
+    source = " ".join(str(title or "").split())[:160]
+    if not source:
+        return ""
+    raw = complete([
+        {"role": "system", "content": "你是熟悉台灣用語的專業影片標題譯者。"},
+        {"role": "user", "content": (
+            "把下面的影片標題翻譯成自然、精簡的台灣繁體中文。"
+            "保留人名、品牌、產品名、程式碼、專有名詞與數字；不要加引號、說明或原始標題。"
+            "只回傳翻譯後的一行標題。\n"
+            f"標題：{source}"
+        )},
+    ])
+    translated = clean_title_translation(raw)
+    return "" if translated == source else translated
+
+
+def clean_title_translation(raw):
+    """Keep a title reply to one plain line; models sometimes wrap it in fences or notes."""
+    text = str(raw or "").strip()
+    if text.startswith("```"):
+        lines = text.splitlines()[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines)
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    text = lines[0]
+    text = re.sub(r"^(?:繁體中文|中文|標題|翻譯)\s*[：:]\s*", "", text)
+    text = text.strip("*# \t\"'“”‘’「」『』《》")
+    return " ".join(text.split())[:160].strip()
+
+
 def translate_cue_batch(segments, glossary, preceding_context=""):
     """Translate source cues into target-language cues with validated source-time mappings."""
     dictionary = "\n".join(

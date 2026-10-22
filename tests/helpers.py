@@ -89,6 +89,10 @@ class ApiTestCase(StoreTestCase):
         patcher = mock.patch.object(server.ai, "has_transcription_key", return_value=True)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Title translation is optional; individual tests opt in with their own reply.
+        patcher = mock.patch.object(server.ai, "translate_title", return_value="")
+        patcher.start()
+        self.addCleanup(patcher.stop)
         patcher = mock.patch.object(server.VidoraHandler, "log_message", quiet)
         patcher.start()
         self.addCleanup(patcher.stop)

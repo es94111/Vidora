@@ -131,6 +131,10 @@ class VideoSearchTests(LibraryTestCase):
     def test_search_matches_the_title(self):
         self.assertEqual(self.ids(search="深度"), [self.matching["id"]])
 
+    def test_search_matches_the_translated_title(self):
+        translated = self.make_video("Introduction to Art", translated_title="現代藝術入門")
+        self.assertEqual(self.ids(search="藝術"), [translated["id"]])
+
     def test_search_matches_the_filename(self):
         self.assertEqual(self.ids(search="notes"), [self.filename["id"]])
 

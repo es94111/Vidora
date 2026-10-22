@@ -264,6 +264,20 @@ class PageContractTests(unittest.TestCase):
         missing = sorted(hook for hook in hooks if not re.search(rf"\b{re.escape(hook)}\b", page))
         self.assertEqual(missing, [], f"app.js queries data attributes the page never sets: {missing}")
 
+    def test_the_title_prefers_the_saved_translation_and_keeps_the_original(self):
+        script = SCRIPT.read_text(encoding="utf-8")
+        start = script.index("function videoTitleText(")
+        end = script.index("\n}\n", start) + 2
+        body = script[start:end]
+        self.assertLess(
+            body.index("translated_title"), body.index("video?.title"),
+            "the translated title must win when it exists",
+        )
+        self.assertIn('id="videoOriginalTitle"', INDEX.read_text(encoding="utf-8"))
+        self.assertIn("renderVideoTitle", script)
+        self.assertIn('$("#videoOriginalTitle")', script)
+        self.assertIn(".video-original-title", STYLE.read_text(encoding="utf-8"))
+
     def test_every_dialog_in_the_page_is_wired_by_the_script(self):
         dialogs = set(HTML_DIALOG.findall(INDEX.read_text(encoding="utf-8")))
         self.assertIn("showModal", SCRIPT.read_text(encoding="utf-8"))

@@ -134,9 +134,10 @@ def _library_filters(folder_id=None, archived=None, owner=None, search=None, tag
     if query:
         pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         clauses.append(
-            "(v.title LIKE ? ESCAPE '\\' OR COALESCE(v.filename, '') LIKE ? ESCAPE '\\')"
+            "(v.title LIKE ? ESCAPE '\\' OR COALESCE(v.translated_title, '') LIKE ? ESCAPE '\\' "
+            "OR COALESCE(v.filename, '') LIKE ? ESCAPE '\\')"
         )
-        params.extend([pattern, pattern])
+        params.extend([pattern, pattern, pattern])
     wanted = clean_tags(tags)
     if wanted:
         if tag_mode not in TAG_MODES:
@@ -350,10 +351,11 @@ def update_folder(folder_id, values, owner=None):
     return get_folder(folder_id)
 
 
-def create_video(title, folder_id=None, source_url=None, owner=None):
+def create_video(title, folder_id=None, source_url=None, owner=None, translated_title=""):
     title = " ".join(str(title or "").split())[:160]
     if not title:
         raise ValueError("請輸入影片名稱。")
+    translated_title = " ".join(str(translated_title or "").split())[:160]
     owner = owner or ""
     video_id = str(uuid.uuid4())
     with connect() as db:
@@ -381,9 +383,11 @@ def create_video(title, folder_id=None, source_url=None, owner=None):
             if folder is None:
                 raise ValueError("找不到使用中的資料夾。")
         db.execute(
-            "INSERT INTO videos(id, title, settings_json, created_at, folder_id, source_url, owner) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (video_id, title, json.dumps(DEFAULT_SETTINGS), _now(), folder_id, source_url, owner),
+            "INSERT INTO videos(id, title, translated_title, settings_json, created_at, "
+            "folder_id, source_url, owner) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (video_id, title, translated_title, json.dumps(DEFAULT_SETTINGS), _now(),
+             folder_id, source_url, owner),
         )
         _touch_folder(db, folder_id)
     return get_video(video_id)
@@ -391,8 +395,8 @@ def create_video(title, folder_id=None, source_url=None, owner=None):
 
 def update_video(video_id, values, owner=None):
     allowed = {
-        "title", "filename", "media_size_bytes", "media_key", "media_type", "duration_ms",
-        "folder_id", "favorite", "last_played_ms", "source_url",
+        "title", "translated_title", "filename", "media_size_bytes", "media_key", "media_type",
+        "duration_ms", "folder_id", "favorite", "last_played_ms", "source_url",
     }
     updates = {key: value for key, value in values.items() if key in allowed}
     if "tags" in values:
@@ -401,6 +405,8 @@ def update_video(video_id, values, owner=None):
         updates["title"] = " ".join(str(updates["title"] or "").split())[:160]
         if not updates["title"]:
             raise ValueError("影片名稱不能空白。")
+    if "translated_title" in updates:
+        updates["translated_title"] = " ".join(str(updates["translated_title"] or "").split())[:160]
     if "duration_ms" in updates:
         updates["duration_ms"] = max(0, int(updates["duration_ms"]))
     if "media_size_bytes" in updates:
@@ -414,10 +420,17 @@ def update_video(video_id, values, owner=None):
     scope, scope_params = _scoped("owner", owner)
     with connect() as db:
         current = db.execute(
-            f"SELECT owner, folder_id FROM videos WHERE id = ?{scope}", (video_id, *scope_params)
+            f"SELECT owner, folder_id, title FROM videos WHERE id = ?{scope}",
+            (video_id, *scope_params),
         ).fetchone()
         if current is None:
             return None
+        if "title" in updates and "translated_title" not in values:
+            if updates["title"] == current["title"]:
+                updates.pop("title")
+            else:
+                # A translation of the previous title must never outlive it.
+                updates["translated_title"] = ""
         if "folder_id" in updates:
             folder = db.execute(
                 "SELECT id FROM folders WHERE id = ? AND archived = 0 AND owner = ?",

@@ -220,6 +220,16 @@ class LegacyUpgradeTests(MigrationTestCase):
         self.assertEqual({row["owner"] for row in self.query("SELECT owner FROM folders")}, {"local"})
         self.assertEqual({row["owner"] for row in self.query("SELECT owner FROM processing_jobs")}, {"local"})
 
+    def test_existing_videos_start_without_a_title_translation(self):
+        self.seed_legacy()
+        store.initialize()
+        self.assertEqual({row["translated_title"] for row in store.list_videos()}, {""})
+        video = store.list_videos()[0]
+        self.assertEqual(
+            store.update_video(video["id"], {"translated_title": "舊片譯名"})["translated_title"],
+            "舊片譯名",
+        )
+
     def test_legacy_rows_use_migration_owner_from_environment(self):
         self.seed_legacy()
         with mock.patch.dict(os.environ, {"VIDORA_MIGRATION_OWNER": "  Owner@Example.com "}):
