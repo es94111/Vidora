@@ -92,6 +92,15 @@ class LeaseTests(JobTestCase):
         self.assertTrue(claimed["lease_expires_at"])
         self.assertGreater(claimed["lease_expires_at"], store._now())
 
+    def test_claim_records_when_the_job_first_started(self):
+        job = self.make_job()
+        self.assertIsNone(job["started_at"])
+        first = store.claim_processing_job(job["id"], WORKER_A, 60)
+        self.assertTrue(first["started_at"])
+        self.assertTrue(store.release_processing_job(job["id"], WORKER_A, "等待接續處理"))
+        resumed = store.claim_processing_job(job["id"], WORKER_B, 60)
+        self.assertEqual(resumed["started_at"], first["started_at"])
+
     def test_heartbeat_extends_only_the_holders_lease(self):
         job = self.make_job()
         store.claim_processing_job(job["id"], WORKER_A, 60)

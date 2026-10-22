@@ -5,7 +5,7 @@ const state = {
   config: {}, session: {}, toastTimer: null, saveTimer: null, progressTimer: null,
   currentJob: null, jobPolling: false, refreshedJobIds: new Set(), openedTranslationPreviewIds: new Set(),
   translationPreview: null, translationPreviewOpener: null,
-  jobs: [], jobCenterTimer: null, jobBadgeTimer: null, folderDialogId: null,
+  jobs: [], jobCenterTimer: null, jobBadgeTimer: null, elapsedTimer: null, folderDialogId: null,
   lexicon: { entries: [], revision: 0, limit: 0, max_source_length: 0},
   correctionLexicon: { entries: [], revision: 0, limit: 0, max_field_length: 0, dirty: false},
   importLanguage: { mode: "auto", ids: [] },
@@ -125,6 +125,14 @@ function formatTime(milliseconds) {
   const minutes = Math.floor((total % 3600) / 60);
   const seconds = total % 60;
   return [hours, minutes, seconds].map((part) => String(part).padStart(2, "0")).join(":");
+}
+
+/** Elapsed run time as MM:SS; minutes keep counting past 59 for long jobs. */
+function formatElapsed(milliseconds) {
+  const total = Math.max(0, Math.floor(Number(milliseconds || 0) / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
 function formatDuration(milliseconds) {
@@ -4086,6 +4094,54 @@ function jobStatusLabel(status) {
   return JOB_STATUS_LABELS[status] || status || "未知";
 }
 
+/**
+ * How long a job has been running (or took, once finished) as MM:SS.
+ * Queued jobs count from when they were queued; running and finished jobs
+ * count from the moment a worker first picked them up.
+ */
+function jobElapsedText(job, now = Date.now()) {
+  if (!job) return "";
+  const started = Date.parse(job.started_at || job.created_at || "");
+  if (Number.isNaN(started)) return "";
+  const terminal = ["completed", "failed", "cancelled"].includes(job.status);
+  const finished = terminal ? Date.parse(job.finished_at || "") : Number.NaN;
+  const end = Number.isNaN(finished) ? now : finished;
+  const label = terminal
+    ? "耗時"
+    : job.status === "queued" && !job.started_at ? "已等待" : "已執行";
+  return `${label} ${formatElapsed(Math.max(0, end - started))}`;
+}
+
+function elapsedLabelNode(job, className = "job-row-elapsed") {
+  const node = document.createElement("span");
+  node.className = `elapsed-label ${className}`;
+  node.dataset.jobElapsed = job.id;
+  node.textContent = jobElapsedText(job);
+  return node;
+}
+
+/** Every rendered elapsed label, whether in the job list or under the player. */
+function elapsedLabelNodes() {
+  return [$("#jobCenterList"), $("#processingStep")]
+    .filter((root) => root && typeof root.querySelectorAll === "function")
+    .flatMap((root) => [...root.querySelectorAll(".elapsed-label")]);
+}
+
+/** Keep MM:SS labels moving without re-fetching the job list every second. */
+function tickElapsedLabels() {
+  if (!state.currentJob && !state.jobCenterTimer) return;
+  const nodes = elapsedLabelNodes();
+  nodes.forEach((node) => {
+    const id = node.dataset.jobElapsed;
+    // The notice above the player holds the freshest data for the open video.
+    const job = state.currentJob?.id === id
+      ? state.currentJob
+      : state.jobs.find((item) => item.id === id) || null;
+    const text = jobElapsedText(job);
+    if (text && node.textContent !== text) node.textContent = text;
+  });
+}
+
 async function openJobCenter() {
   openDialogById("#jobCenterDialog", $("#openJobCenterButton"));
   await refreshJobs();
@@ -4158,13 +4214,15 @@ function renderJobs() {
 
     const detail = document.createElement("p");
     detail.className = "job-row-detail";
-    detail.textContent = [
+    const progressParts = [
       job.step,
       `${job.progress}%`,
       job.attempt > 1 ? `第 ${job.attempt} 次執行` : "",
-      formatRelativeDate(job.created_at),
-      job.error || "",
-    ].filter(Boolean).join(" · ");
+    ].filter(Boolean);
+    detail.append(progressParts.join(" · "));
+    const elapsed = elapsedLabelNode(job);
+    if (elapsed.textContent) detail.append(detail.textContent ? " · " : "", elapsed);
+    if (job.error) detail.append(detail.textContent ? " · " : "", job.error);
 
     const actions = document.createElement("div");
     actions.className = "job-row-actions";
@@ -4258,7 +4316,13 @@ function renderProcessingStatus(job) {
   notice.classList.toggle("failed", job?.status === "failed");
   notice.classList.toggle("completed", job?.status === "completed");
   notice.classList.toggle("cancelled", job?.status === "cancelled");
-  $("#processingStep").textContent = job ? `${job.step} · ${job.progress}%` : "";
+  const step = $("#processingStep");
+  step.replaceChildren();
+  if (job) {
+    step.append(`${job.step} · ${job.progress}%`);
+    const elapsed = elapsedLabelNode(job, "processing-elapsed");
+    if (elapsed.textContent) step.append(" · ", elapsed);
+  }
   $("#processingProgress").value = Number(job?.progress || 0);
   $("#processingError").textContent = job?.error || "";
   const aiUnavailable = !state.config.ai_available;
@@ -5274,6 +5338,8 @@ async function bootstrap() {
     clearInterval(state.jobBadgeTimer);
     state.jobBadgeTimer = setInterval(refreshJobBadge, 10000);
     refreshJobBadge();
+    clearInterval(state.elapsedTimer);
+    state.elapsedTimer = setInterval(tickElapsedLabels, 1000);
   } catch (error) {
     $("#authGate").hidden = false;
     $("#appShell").hidden = true;
