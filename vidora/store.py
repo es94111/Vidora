@@ -56,9 +56,11 @@ def migration_owner():
 
 def initialize():
     """Create or upgrade the database. Interrupted jobs are recovered by the job service."""
+    from . import costs
     from .backups import mutation_guard
     with mutation_guard():
         _initialize()
+        costs.reconcile()
 
 
 def _initialize():

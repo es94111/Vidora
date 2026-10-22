@@ -278,6 +278,13 @@ def _record_failure(url, now, message):
         pass
 
 
+def _backfill():
+    """Estimate recorded requests that had no price before this catalog arrived."""
+    from . import costs
+
+    return costs.backfill()
+
+
 def _replace(url, rows, now, etag, last_modified):
     with store.connect() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -303,6 +310,7 @@ def _replace(url, rows, now, etag, last_modified):
         )
         _save_state(db, url, now, status='current', fetched_at=now, etag=etag,
                     last_modified=last_modified, error=None, row_count=len(rows))
+    backfilled = _backfill()
     return {
         'status': 'updated' if added or updated or removed else 'unchanged',
         'source_url': url,
@@ -311,6 +319,7 @@ def _replace(url, rows, now, etag, last_modified):
         'updated': updated,
         'removed': removed,
         'unchanged': unchanged,
+        'backfilled': backfilled,
         'fetched_at': now,
         'checked_at': now,
         'error': None,
@@ -331,7 +340,7 @@ def sync(force=False):
             row_count = db.execute('SELECT COUNT(*) FROM ai_pricing_catalog').fetchone()[0]
         if not force and not _due(state, now, url):
             return {
-                'status': 'skipped', 'source_url': url, 'row_count': row_count,
+                'status': 'skipped', 'source_url': url, 'row_count': row_count, 'backfilled': 0,
                 'fetched_at': state['fetched_at'] if state else None,
                 'checked_at': state['checked_at'] if state else None,
                 'error': state['error'] if state else None,
@@ -348,7 +357,7 @@ def sync(force=False):
                                 etag=new_etag, last_modified=new_last_modified, error=None,
                                 row_count=row_count)
                 return {
-                    'status': 'not_modified', 'source_url': url, 'row_count': row_count,
+                    'status': 'not_modified', 'source_url': url, 'row_count': row_count, 'backfilled': 0,
                     'added': 0, 'updated': 0, 'removed': 0, 'unchanged': row_count,
                     'fetched_at': fetched_at, 'checked_at': now.isoformat(), 'error': None,
                 }

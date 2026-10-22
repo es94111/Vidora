@@ -204,9 +204,10 @@ function opsCatalogPanel(catalog) {
     method: "POST",
     success: (result) => {
       const sync = result.sync || {};
-      if (sync.status === "not_modified") return "價格目錄已是最新，無需更新。";
-      if (sync.status === "unchanged") return `價格目錄已重新檢查，共 ${number(sync.row_count)} 筆。`;
-      return `價格目錄已更新：新增 ${number(sync.added)}、變更 ${number(sync.updated)}、移除 ${number(sync.removed)} 筆，共 ${number(sync.row_count)} 筆。`;
+      const backfill = sync.backfilled > 0 ? `，並補算 ${number(sync.backfilled)} 筆歷史請求金額` : "";
+      if (sync.status === "not_modified") return `價格目錄已是最新，無需更新${backfill}。`;
+      if (sync.status === "unchanged") return `價格目錄已重新檢查，共 ${number(sync.row_count)} 筆${backfill}。`;
+      return `價格目錄已更新：新增 ${number(sync.added)}、變更 ${number(sync.updated)}、移除 ${number(sync.removed)} 筆，共 ${number(sync.row_count)} 筆${backfill}。`;
     },
   }), "button secondary small");
   panel.append(panelHeading("自動價格目錄", "定期同步 TokenUsageInsights pricing.csv；手動單價優先，未匹配時才使用目錄價格。", syncAction));
@@ -313,8 +314,21 @@ function opsCostsReport(data) {
     opsBudgetCell(owner.budget),
   ]), "每位使用者 AI 成本估算"));
   root.append(list);
+  const unpriced = Array.isArray(data.unpriced) ? data.unpriced : [];
+  if (unpriced.length) {
+    const missing = element("section", "panel");
+    missing.append(panelHeading("缺少單價的模型", "這些請求建立時找不到單價，因此不列入金額；新增對應單價或價格目錄更新後會自動補算。"));
+    missing.append(table(["模型", "服務", "未知請求"], unpriced.map((row) => [
+      row.model || "模型未回報",
+      row.service_id || "—",
+      number(row.requests),
+    ]), "缺少單價的模型"));
+    root.append(missing);
+  } else if (totals.unknown > 0) {
+    list.append(element("p", "inline-note", "未知請求沒有可用的 Token 回報（例如以秒計價的語音轉錄），因此無法換算金額。"));
+  }
   const note = element("section", "panel");
-  note.append(panelHeading("估算範圍與限制", "未知成本不會以零計算，也不會用現行單價回填歷史。"));
+  note.append(panelHeading("估算範圍與限制", "未知成本不會以零計算；建立時沒有單價的請求會在取得單價後補算，已有單價快照的請求則永不重算。"));
   const dl = element("dl", "detail-fields");
   [
     ["幣別", data.currency || "USD"], ["來源", data.source || "—"], ["進位方式", data.rounding || "—"],

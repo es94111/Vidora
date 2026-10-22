@@ -105,7 +105,8 @@ const costs = {
     budget: { budget_usd: "10.000000", threshold_usd: "8.000000", reached: false, exceeded: false, enforcement: "warn_only", coverage_incomplete: true },
   },
   owners: [{ owner: "user+tag@example.test", requests: 23, known: 20, unknown: 2, pending: 1, estimated_usd: "1.234567", estimate_complete: false, coverage_incomplete: true, budget: { budget_usd: "2.500000", threshold_usd: "2.000000", reached: false, exceeded: false, enforcement: "warn_only", coverage_incomplete: true } }],
-  budgets, coverage: "已清理或未定價的歷史請求無法估算。",
+  unpriced: [{ service_id: "service-1", model: "test-model", requests: 2 }],
+  budgets, coverage: "已清理的歷史請求無法估算。",
 };
 const quality = {
   items: [{ service_id: "service-1", service_name: "主要對話", model: "test-model", kind: "chat", successes: 9, failures: 1, invalid_durations: 1, completed_attempts: 10, success_rate: 0.9, latency_samples: 8, average_ms: 1200, p95_ms: 1800 }],
@@ -543,6 +544,8 @@ try {
   assert.match(await text("#pageContent"), /US\$ 1\.234567/);
   assert.match(await text("#pageContent"), /不完整/);
   assert.match(await text("#pageContent"), /僅警示/);
+  assert.match(await text("#pageContent"), /缺少單價的模型/);
+  assert.match(await text("#pageContent"), /test-model/);
   await cdp.evaluate("navigate('quality')");
   assert.match(await text("#pageContent"), /90\.0%/);
   assert.match(await text("#pageContent"), /結束（不含）/);

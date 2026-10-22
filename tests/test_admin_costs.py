@@ -116,7 +116,7 @@ class CostsTests(AdminStoreTestCase):
         self.assertEqual(self.totals()['requests'], 3)
         self.assertEqual(costs.get_budgets()['enforcement'], 'warn_only')
 
-    def test_backfill_never_reprices_history(self):
+    def test_installed_history_waits_for_a_matching_price(self):
         self.price()
         self.seed_usage(input_tokens=10, output_tokens=10)
         self.seed_usage(status='running')
@@ -125,6 +125,9 @@ class CostsTests(AdminStoreTestCase):
             costs.install_schema(db)
             costs.install_schema(db)
         self.assertEqual((self.totals()['unknown'], self.totals()['pending']), (1, 1))
+        costs.reconcile()
+        self.assertEqual((self.totals()['unknown'], self.totals()['pending']), (2, 0))
+        self.assertEqual(self.totals()['estimated_usd'], '0.000000')
 
     def test_month_and_pagination_validation(self):
         self.price()
@@ -162,3 +165,45 @@ class CostsTests(AdminStoreTestCase):
             usage.call(PROVIDER, 'chat', mock.Mock(side_effect=RuntimeError('private secret')))
         self.assertEqual(self.totals()['unknown'], 1)
         self.assertNotIn('private secret', json.dumps(costs.report()))
+
+    def test_price_added_later_estimates_the_recorded_request(self):
+        self.infer({'input_tokens': 1000000, 'output_tokens': 0})
+        self.assertEqual((self.totals()['unknown'], self.totals()['estimated_usd']), (1, '0.000000'))
+        self.assertEqual(costs.report()['unpriced'], [{'service_id': PROVIDER['service_id'], 'model': PROVIDER['model'], 'requests': 1}])
+        self.price(input_usd_per_million='1', output_usd_per_million='2')
+        self.assertEqual((self.totals()['known'], self.totals()['unknown']), (1, 0))
+        self.assertEqual(self.totals()['estimated_usd'], '1.000000')
+        self.assertEqual(costs.report()['unpriced'], [])
+
+    def test_catalog_price_estimates_recorded_requests_once(self):
+        self.infer({'input_tokens': 1000000, 'output_tokens': 1000000})
+        with store.connect() as db:
+            db.execute(
+                "INSERT INTO ai_pricing_catalog (model_key, model, deployment, input_usd_per_million,"
+                " cached_input_usd_per_million, output_usd_per_million, batch_usd_per_million, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (PROVIDER['model'], PROVIDER['model'], 'Global', '1', '1', '2', None, store._now()),
+            )
+        self.assertEqual(costs.reprice_missing(), {'repriced': 1, 'estimated': 1})
+        self.assertEqual(self.totals()['estimated_usd'], '3.000000')
+        self.assertEqual(costs.reprice_missing(), {'repriced': 0, 'estimated': 0})
+        self.assertEqual(self.totals()['estimated_usd'], '3.000000')
+
+    def test_startup_settles_interrupted_requests_and_estimates_installed_history(self):
+        self.price()
+        self.seed_usage(model=PROVIDER['model'], service_id=PROVIDER['service_id'], input_tokens=1000000, output_tokens=0)
+        self.seed_usage(model=PROVIDER['model'], service_id=PROVIDER['service_id'], status='running')
+        with store.connect() as db:
+            costs.install_schema(db)
+        self.assertEqual((self.totals()['unknown'], self.totals()['pending']), (1, 1))
+        store.initialize()
+        self.assertEqual((self.totals()['known'], self.totals()['unknown'], self.totals()['pending']), (1, 1, 0))
+        self.assertEqual(self.totals()['estimated_usd'], '1.000000')
+
+    def test_requests_without_token_counts_stay_unknown_and_leave_the_unpriced_list(self):
+        self.infer()
+        self.assertEqual(self.totals()['unknown'], 1)
+        self.price()
+        self.assertEqual(self.totals()['unknown'], 1)
+        self.assertEqual(self.totals()['estimated_usd'], '0.000000')
+        self.assertEqual(costs.report()['unpriced'], [])

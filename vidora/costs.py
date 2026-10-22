@@ -72,12 +72,105 @@ def _adjust(db, owner, month, known=0, unknown=0, pending=0, micro=0):
                (known, unknown, pending, str(int(old['cost_micro']) + micro), owner, month))
 
 
-def reserve(db, usage_id, owner, month, service_id, model):
-    """Called inside usage's BEGIN IMMEDIATE transaction, only for admitted requests."""
+def _snapshot(db, service_id, model):
+    """The price a request snapshots: an exact manual price first, then the catalog."""
     price = db.execute('SELECT input_usd_per_million, output_usd_per_million FROM ai_pricing WHERE service_id=? AND model=?',
                        (service_id, model)).fetchone()
-    if price is None:
-        price = pricing_catalog.lookup(db, model)
+    return price if price is not None else pricing_catalog.lookup(db, model)
+
+
+def _micro(input_rate, output_rate, input_tokens, output_tokens):
+    with localcontext() as ctx:
+        ctx.prec = 80
+        return int((Decimal(input_rate) * input_tokens + Decimal(output_rate) * output_tokens)
+                   .quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def _counts(row):
+    """Token counts usable for an estimate; anything else stays unreported."""
+    values = (row['input_tokens'], row['output_tokens'])
+    if all(isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 9223372036854775807 for v in values):
+        return values
+    return None
+
+
+def reprice_missing(limit=20000):
+    """Estimate recorded requests that had no price at request time.
+
+    Only rows without a stored price snapshot are touched, so a request that was
+    priced when it ran keeps that snapshot even after the price changes. Pending
+    rows stay pending; they only gain a snapshot for their own finalization.
+    """
+    repriced = estimated = 0
+    size = max(1, int(limit))
+    with store.connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        last = ''
+        while True:
+            rows = db.execute(
+                'SELECT l.usage_id, l.owner, l.month, l.state, u.service_id, u.model, u.input_tokens, u.output_tokens '
+                'FROM ai_cost_ledger l LEFT JOIN ai_usage u ON u.id = l.usage_id '
+                'WHERE (l.input_rate IS NULL OR l.output_rate IS NULL) AND l.usage_id > ? '
+                'ORDER BY l.usage_id LIMIT ?', (last, size)).fetchall()
+            if not rows:
+                break
+            last = rows[-1]['usage_id']
+            snapshots, groups = [], {}
+            for row in rows:
+                price = _snapshot(db, row['service_id'] or '', row['model']) if row['model'] else None
+                if price is None:
+                    continue
+                snapshots.append((price['input_usd_per_million'], price['output_usd_per_million'], row['usage_id']))
+                repriced += 1
+                tokens = _counts(row)
+                if row['state'] != 'unknown' or tokens is None:
+                    continue
+                micro = _micro(price['input_usd_per_million'], price['output_usd_per_million'], *tokens)
+                db.execute("UPDATE ai_cost_ledger SET state='known', cost_micro=? WHERE usage_id=?",
+                           (str(micro), row['usage_id']))
+                group = groups.setdefault((row['owner'], row['month']), [0, 0, 0])
+                group[0] += 1
+                group[1] -= 1
+                group[2] += micro
+                estimated += 1
+            if snapshots:
+                db.executemany('UPDATE ai_cost_ledger SET input_rate=?, output_rate=? WHERE usage_id=?', snapshots)
+            for (owner, month), (known, unknown, micro) in groups.items():
+                _adjust(db, owner, month, known=known, unknown=unknown, micro=micro)
+    return {'repriced': repriced, 'estimated': estimated}
+
+
+def backfill():
+    """Best-effort estimate of recorded requests that had no price."""
+    try:
+        return reprice_missing().get('estimated', 0)
+    except Exception:
+        print('Vidora cost backfill failed; recorded requests keep their unknown state.')
+        return 0
+
+
+def resolve_stale_pending():
+    """Startup has no request in flight, so a pending row belongs to an interrupted run."""
+    resolved = 0
+    with store.connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        rows = db.execute("SELECT owner, month, COUNT(*) AS total FROM ai_cost_ledger WHERE state='pending' GROUP BY owner, month").fetchall()
+        for row in rows:
+            db.execute("UPDATE ai_cost_ledger SET state='unknown' WHERE state='pending' AND owner=? AND month=?",
+                       (row['owner'], row['month']))
+            _adjust(db, row['owner'], row['month'], unknown=row['total'], pending=-row['total'])
+            resolved += row['total']
+    return resolved
+
+
+def reconcile():
+    """Bring the ledger up to date after an upgrade or a restart."""
+    return {'stale_pending': resolve_stale_pending(), **reprice_missing()}
+
+
+def reserve(db, usage_id, owner, month, service_id, model):
+    """Called inside usage's BEGIN IMMEDIATE transaction, only for admitted requests."""
+    price = _snapshot(db, service_id, model)
     inserted = db.execute('INSERT OR IGNORE INTO ai_cost_ledger VALUES (?, ?, ?, ?, ?, \'pending\', NULL)',
                           (usage_id, owner, month, price['input_usd_per_million'] if price else None,
                            price['output_usd_per_million'] if price else None)).rowcount
@@ -94,9 +187,7 @@ def finalize(db, usage_id, input_tokens, output_tokens):
                 for v in (input_tokens, output_tokens))
     micro = None
     if valid and row['input_rate'] is not None and row['output_rate'] is not None:
-        with localcontext() as ctx:
-            ctx.prec = 80
-            micro = int((Decimal(row['input_rate']) * input_tokens + Decimal(row['output_rate']) * output_tokens).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+        micro = _micro(row['input_rate'], row['output_rate'], input_tokens, output_tokens)
     state = 'known' if micro is not None else 'unknown'
     db.execute('UPDATE ai_cost_ledger SET state=?, cost_micro=? WHERE usage_id=?', (state, str(micro) if micro is not None else None, usage_id))
     _adjust(db, row['owner'], row['month'], pending=-1, micro=micro or 0, **{state: 1})
@@ -151,7 +242,9 @@ def save_pricing(actor, payload, price_id=None):
         except sqlite3.IntegrityError:
             raise admin.AdminError(409, 'Exact service/model pricing already exists') from None
         admin._audit(db, actor, 'pricing.save', price_id)
-        return dict(db.execute('SELECT * FROM ai_pricing WHERE id=?', (price_id,)).fetchone())
+        saved = dict(db.execute('SELECT * FROM ai_pricing WHERE id=?', (price_id,)).fetchone())
+    backfill()
+    return saved
 
 
 def delete_pricing(actor, price_id):
@@ -207,6 +300,11 @@ def report(filters=None):
     budgets = get_budgets()
     with store.connect() as db:
         rows = db.execute('SELECT * FROM ai_cost_monthly WHERE month=? ORDER BY owner', (month,)).fetchall()
+        unpriced = [dict(row) for row in db.execute(
+            "SELECT COALESCE(u.service_id, '') AS service_id, COALESCE(u.model, '') AS model, COUNT(*) AS requests "
+            'FROM ai_cost_ledger l LEFT JOIN ai_usage u ON u.id = l.usage_id '
+            "WHERE l.month=? AND l.state='unknown' AND (l.input_rate IS NULL OR l.output_rate IS NULL) "
+            'GROUP BY 1, 2 ORDER BY requests DESC, model LIMIT 20', (month,))]
     owners, totals = [], [0, 0, 0, 0]
     by_owner = {r['owner']: r for r in rows}
     for owner in sorted(set(by_owner) | set(budgets['per_owner_usd'])):
@@ -218,7 +316,7 @@ def report(filters=None):
     total = _coverage(*totals)
     total['budget'] = _warning(total, budgets['global_usd'], budgets['warn_percent'])
     return {'month': month, 'currency': 'USD', 'source': 'estimate_not_provider_bill', 'rounding': 'half_up_per_request_microdollar',
-            'totals': total, 'owners': owners, 'budgets': budgets, 'coverage': 'Durable since cost schema installation; retained pre-install usage has unknown pricing. Earlier pruned usage is not recoverable.'}
+            'totals': total, 'owners': owners, 'unpriced': unpriced, 'budgets': budgets, 'coverage': 'Durable since cost schema installation. Requests recorded without a price are estimated from the current price once one exists; rows that already carry a price snapshot are never recalculated. Earlier pruned usage is not recoverable.'}
 
 
 def budget_alerts():
