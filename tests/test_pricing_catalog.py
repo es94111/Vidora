@@ -113,6 +113,20 @@ class PricingCatalogTests(AdminStoreTestCase):
             usage.call(dict(PROVIDER, model='gpt-5.4'), 'chat', response)
         self.assertEqual(costs.report()['totals']['estimated_usd'], '17.500000')
 
+    def test_catalog_sync_estimates_requests_recorded_without_a_price(self):
+        self.infer(tokens={'input_tokens': 1000000, 'output_tokens': 1000000})
+        self.assertEqual(costs.report()['totals']['unknown'], 1)
+        self.assertEqual(costs.report()['unpriced'], [{'service_id': PROVIDER['service_id'], 'model': 'gpt-5.4', 'requests': 1}])
+
+        first = self.sync(catalog_csv(*ROWS))
+        self.assertEqual(first['backfilled'], 1)
+        self.assertEqual(costs.report()['totals']['estimated_usd'], '17.500000')
+        self.assertEqual(costs.report()['unpriced'], [])
+
+        again = self.sync(catalog_csv(*ROWS))
+        self.assertEqual((again['status'], again['backfilled']), ('unchanged', 0))
+        self.assertEqual(costs.report()['totals']['estimated_usd'], '17.500000')
+
     def test_failed_sync_keeps_previous_catalog_and_backs_off(self):
         self.sync(catalog_csv(*ROWS))
         with mock.patch.object(pricing_catalog, 'fetch',
