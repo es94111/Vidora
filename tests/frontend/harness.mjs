@@ -627,6 +627,15 @@ for (const mode of ["bilingual", "original", "translated"]) {
   assert.equal(context.playerCaptionMode(), mode);
   assert.equal(byId("captionSource").textContent, mode === "translated" ? "譯文測試" : "source phrase");
   assert.equal(byId("captionTranslation").hidden, mode !== "bilingual");
+  const sourceFont = Number.parseFloat(byId("captionSource").style.fontSize);
+  const translationFont = Number.parseFloat(byId("captionTranslation").style.fontSize);
+  assert.ok(sourceFont > 0 && translationFont > 0, `${mode}: both caption roles keep a size`);
+  if (mode === "translated") {
+    assert.equal(sourceFont, translationFont, "translated-only mode keeps the translation at full size");
+  } else {
+    assert.ok(sourceFont < translationFont,
+      `${mode}: the original is smaller than the translation by default`);
+  }
   for (const override of ["bilingual", "original", "translated"]) {
     context.selectPlayerCaptionMode(override);
     assert.equal(context.playerCaptionMode(), override);
@@ -660,12 +669,23 @@ assert.ok(nativePayload.startsWith("WEBVTT\n"), "the VTT mode builds a proper We
 assert.ok(nativePayload.includes("00:00:00.250 --> 00:00:00.750"), "translation timing boundaries are retained");
 assert.ok(nativePayload.includes("<c.source>First source.</c>"), "source text is placed in a VTT cue class");
 assert.ok(nativePayload.includes("<c.translation>第一段譯文</c>"), "independent translation cues stay separately timed");
+const bilingualCue = nativePayload.split("\n\n").find((block) => block.includes("第一段譯文"));
+assert.ok(
+  bilingualCue.indexOf("<c.translation>") < bilingualCue.indexOf("<c.source>"),
+  "the translation line is stacked above the original inside a native VTT cue",
+);
 assert.ok(nativePayload.includes("尚未翻譯"), "a missing independent translation is not filled with stale text");
 byId("videoPlayer").currentTime = 2.5;
 byId("videoPlayer").paused = false;
 assert.equal(context.syncNativeVttTrack(), true, "WebVTT mode attaches a native browser track");
 assert.equal(nativeTrack.track.mode, "showing", "the native cue track is enabled");
 assert.match(nativeTrack.src, /^blob:/, "track content stays local in a generated Blob URL");
+const nativeCueStyle = byId("nativeCaptionStyle").textContent;
+const nativeCueFont = (role) => Number.parseFloat(
+  (nativeCueStyle.match(new RegExp(`::cue\\(\\.${role}\\)\\{[^}]*font-size:([\\d.]+)px`)) || [])[1],
+);
+assert.ok(nativeCueFont("source") < nativeCueFont("translation"),
+  "the native VTT cues keep the original smaller than the translation");
 assert.equal(byId("videoPlayer").currentTime, 2.5, "changing to native cues does not seek");
 assert.equal(byId("videoPlayer").paused, false, "changing to native cues does not pause playback");
 byId("videoPlayer").paused = true;
@@ -730,6 +750,69 @@ for (const sourceOnly of [false, true]) {
       }
     }
   }
+}
+
+// Imported transcripts may hold a whole 45-second paragraph in one cue. Native
+// WebVTT scrolls such a cue, so the ASS overlay must page it instead of
+// painting every line over the player at once.
+const longSource = "Imagine that you live in a small country named Beta Brook, nestled somewhere in the "
+  + "mountains of your favorite continent. This country is very small, and its economy is based on "
+  + "the export of a single product. The product is a type of cheese that is famous all over the "
+  + "world. The cheese is made from the milk of a special breed of goat that lives only in this "
+  + "country. The goats are very difficult to raise, and they require a lot of attention.";
+const longTranslation = "想像你住在一個名為 Beta Brook 的小國家，它坐落在你最喜歡的大陸的某處山腰上。"
+  + "這個國家很小，經濟以出口單一產品為主。這種產品是一種世界聞名的起司，由一種只生活在這個國家的"
+  + "特殊山羊品種的奶製成。這些山羊很難飼養，需要大量照顧。起司非常昂貴，以小批量賣給富裕的客戶。"
+  + "這個國家因此變得非常富有。然而，政府擔心未來。這些山羊很容易生病，一次疫情就可能摧毀整個產業。";
+evaluate("state.video = " + JSON.stringify({
+  ...VIDEOS[0], duration_ms: 45000,
+  segments: [{ id: 77, ordinal: 0, start_ms: 0, end_ms: 45000,
+    source_text: longSource, translated_text: longTranslation }],
+  translation_cues: [{ id: 88, start_ms: 0, end_ms: 45000, text: longTranslation }],
+  settings: { ...DEFAULT_SETTINGS, caption_format: "ass", caption_language_override: "bilingual" },
+}));
+evaluate("state.activeSubtitleLayout = null");
+byId("captionSource").style.fontSize = "20px";
+byId("captionTranslation").style.fontSize = "20px";
+const longSourcePages = context.captionPages(longSource, byId("captionSource"));
+const longTranslationPages = context.captionPages(longTranslation, byId("captionTranslation"));
+assert.ok(longSourcePages.length > 1, "a long imported source cue must be split into pages");
+assert.ok(longTranslationPages.length > 1, "a long imported translation cue must be split into pages");
+assert.equal(
+  longSourcePages.map((page) => page.replace(/\s+/g, "")).join(""),
+  longSource.replace(/\s+/g, ""),
+  "pagination must keep every source character",
+);
+assert.equal(
+  longTranslationPages.map((page) => page.replace(/\s+/g, "")).join(""),
+  longTranslation.replace(/\s+/g, ""),
+  "pagination must keep every translation character",
+);
+const pageTextAt = (seconds) => {
+  byId("videoPlayer").currentTime = seconds;
+  context.renderCurrentCaption();
+  return {
+    source: byId("captionSource").textContent,
+    translation: byId("captionTranslation").textContent,
+  };
+};
+const firstPage = pageTextAt(1);
+const middlePage = pageTextAt(22);
+const lastPage = pageTextAt(44.9);
+assert.ok(firstPage.source, "the ASS overlay still shows the active source cue");
+assert.ok(firstPage.source.length < longSource.length,
+  "a long source cue must not paint the whole paragraph at once");
+assert.ok(firstPage.translation.length < longTranslation.length,
+  "a long translation cue must not paint the whole paragraph at once");
+assert.notEqual(middlePage.source, firstPage.source, "the source page must advance with playback");
+assert.notEqual(middlePage.translation, firstPage.translation, "the translation page must advance with playback");
+assert.notEqual(lastPage.source, middlePage.source, "the last source page must be reachable");
+assert.ok(lastPage.source.length < longSource.length, "the last source page stays bounded");
+for (const page of [firstPage, middlePage, lastPage]) {
+  assert.ok(longSource.replace(/\s+/g, "").includes(page.source.replace(/\s+/g, "")),
+    "each source page is a contiguous slice of the cue");
+  assert.ok(longTranslation.replace(/\s+/g, "").includes(page.translation.replace(/\s+/g, "")),
+    "each translation page is a contiguous slice of the cue");
 }
 
 // Saved standalone results and collection aliases share cue-aware matching.

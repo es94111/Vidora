@@ -1618,6 +1618,9 @@ function captionStyleSchema() {
 // ASS names one font, so a Latin face would drop its CJK glyphs; the overlay
 // keeps a CJK-safe fallback stack after the chosen family (G07).
 const CAPTION_FALLBACK_FONTS = '"PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
+// The translation is the line the viewer reads; the original stays as a
+// smaller reference above it.
+const CAPTION_SOURCE_FONT_SCALE = 0.72;
 
 function captionFontStack(family) {
   const chosen = String(family || "").trim().replace(/["',]/g, "");
@@ -1819,8 +1822,8 @@ function nativeVttCaptionPayload(style) {
       ? [translationCue.text]
       : _subtitleLayoutLines(row, "translated", translatedText);
     const parts = [];
-    if (sourceLines.join("")) parts.push(`<c.source>${nativeVttEscape(sourceLines.join("\n"))}</c>`);
     if (translationLines.join("")) parts.push(`<c.translation>${nativeVttEscape(translationLines.join("\n"))}</c>`);
+    if (sourceLines.join("")) parts.push(`<c.source>${nativeVttEscape(sourceLines.join("\n"))}</c>`);
     if (parts.length) cues.push({ start, end, text: parts.join("\n") });
   }
   const settings = nativeVttCueSettings(style);
@@ -1835,6 +1838,7 @@ function ensureNativeCaptionStyle(style, player) {
   const rect = player.getBoundingClientRect?.() || {};
   const scale = player.videoWidth > 0 && rect.width > 0 ? rect.width / player.videoWidth : 1;
   const size = Math.max(12, style.fontSize * 1.9 * scale);
+  const sourceSize = Math.max(9, size * CAPTION_SOURCE_FONT_SCALE);
   const primary = /^#[0-9a-f]{3,6}$/i.test(style.fontColor) ? style.fontColor : "#ffffff";
   const outline = /^#[0-9a-f]{3,6}$/i.test(style.values.outline_color) ? style.values.outline_color : "#000000";
   const fill = style.borderStyle === "outline" ? "transparent" : style.background;
@@ -1847,7 +1851,7 @@ function ensureNativeCaptionStyle(style, player) {
     }
   }
   if (shadow) effects.push(`0 ${shadow}px ${shadow}px ${outline}`);
-  element.textContent = `#videoPlayer::cue{font-family:${captionFontStack(style.values.font_family)};font-size:${size.toFixed(2)}px;font-weight:${style.values.bold ? 700 : 400};font-style:${style.values.italic ? "italic" : "normal"};color:${primary};background-color:${fill};text-shadow:${effects.join(",") || "none"};text-decoration:${[style.values.underline ? "underline" : "", style.values.strikeout ? "line-through" : ""].filter(Boolean).join(" ") || "none"};letter-spacing:${style.values.spacing}px}#videoPlayer::cue(.source){color:${primary}}#videoPlayer::cue(.translation){color:${primary}}`;
+  element.textContent = `#videoPlayer::cue{font-family:${captionFontStack(style.values.font_family)};font-size:${size.toFixed(2)}px;font-weight:${style.values.bold ? 700 : 400};font-style:${style.values.italic ? "italic" : "normal"};color:${primary};background-color:${fill};text-shadow:${effects.join(",") || "none"};text-decoration:${[style.values.underline ? "underline" : "", style.values.strikeout ? "line-through" : ""].filter(Boolean).join(" ") || "none"};letter-spacing:${style.values.spacing}px}#videoPlayer::cue(.source){color:${primary};font-size:${sourceSize.toFixed(2)}px}#videoPlayer::cue(.translation){color:${primary};font-size:${size.toFixed(2)}px}`;
 }
 
 function clearNativeCaptionTrack() {
@@ -1984,11 +1988,11 @@ function _subtitleLayoutLines(row, language, fallback) {
   return Array.isArray(lines) && lines.length ? lines.map((line) => String(line)) : (fallback ? [fallback] : []);
 }
 
-function _renderCaptionLines(element, lines, approved) {
+function _renderCaptionLines(element, lines, approved, displayText = null) {
   element.replaceChildren();
   element.classList.toggle("approved-layout-lines", approved);
   if (!approved) {
-    appendAssCaptionText(element, lines.join("\n"));
+    appendAssCaptionText(element, displayText === null ? lines.join("\n") : displayText);
     return;
   }
   lines.forEach((line) => {
@@ -2037,6 +2041,173 @@ function appendAssCaptionText(parent, text) {
   }
 }
 
+const CAPTION_PAGE_LINES = 2;
+const CAPTION_CJK = /[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]/;
+const captionPaginationCache = new Map();
+
+function captionCharWidth(character) {
+  if (character === " " || character === "\t") return 0.3;
+  if (CAPTION_CJK.test(character)) return 1;
+  if (/[A-Z0-9]/.test(character)) return 0.62;
+  return 0.6;
+}
+
+function captionMeasure(text) {
+  let width = 0;
+  for (const character of String(text ?? "").replace(/\{[^}]*\}/g, "")) {
+    if (character !== "\n") width += captionCharWidth(character);
+  }
+  return width;
+}
+
+function captionTokens(text) {
+  const raw = String(text ?? "").match(/\{[^}]*\}|[^\s{}]+|\s+/g) || [];
+  const tokens = [];
+  for (const token of raw) {
+    if (/^\s+$/.test(token) || /^\{[^}]*\}$/.test(token)) {
+      tokens.push(token);
+      continue;
+    }
+    const parts = token.match(/[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]|[^\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]+/g) || [token];
+    for (const part of parts) {
+      // Closing punctuation never starts a line; keep it with the word before it.
+      if (tokens.length && /^[，。、；：！？）〕］｝〉》」』】….,!?;:)\]}%]$/.test(part)) {
+        tokens[tokens.length - 1] += part;
+      } else {
+        tokens.push(part);
+      }
+    }
+  }
+  return tokens;
+}
+
+function captionWrapParagraph(paragraph, maxWidth) {
+  const lines = [];
+  let line = "";
+  let width = 0;
+  let pendingSpace = false;
+  const pushLine = () => {
+    lines.push(line.trimEnd());
+    line = "";
+    width = 0;
+    pendingSpace = false;
+  };
+  for (const token of captionTokens(paragraph)) {
+    if (/^\s+$/.test(token)) {
+      pendingSpace = Boolean(line);
+      continue;
+    }
+    if (/^\{[^}]*\}$/.test(token)) {
+      line += token;
+      continue;
+    }
+    const tokenWidth = captionMeasure(token);
+    if (width > 0 && width + (pendingSpace ? 0.3 : 0) + tokenWidth > maxWidth) pushLine();
+    if (tokenWidth > maxWidth) {
+      for (const character of token) {
+        const characterWidth = captionCharWidth(character);
+        if (width > 0 && width + characterWidth > maxWidth) pushLine();
+        line += character;
+        width += characterWidth;
+      }
+      pendingSpace = false;
+      continue;
+    }
+    if (pendingSpace && line) {
+      line += " ";
+      width += 0.3;
+    }
+    pendingSpace = false;
+    line += token;
+    width += tokenWidth;
+  }
+  if (line || !lines.length) lines.push(line.trimEnd());
+  return lines;
+}
+
+/**
+ * Native browser cues scroll a long WebVTT cue inside a bounded cue box. The ASS
+ * approximation is plain HTML, so an imported 45-second paragraph would render
+ * as one block over the whole player. Break it into pages measured in lines.
+ */
+function captionPages(text, element) {
+  const raw = String(text ?? "");
+  if (!raw) return [""];
+  const player = $("#videoPlayer");
+  const overlay = $("#captionOverlay");
+  const playerRect = player?.getBoundingClientRect?.() || {};
+  const overlayRect = overlay?.getBoundingClientRect?.() || {};
+  const playerWidth = Number(playerRect.width) || Number(player?.clientWidth) || 0;
+  const overlayWidth = Number(overlayRect.width) || Number(overlay?.clientWidth) || playerWidth * 0.82 || 600;
+  const fontPx = Math.max(8, Number.parseFloat(element?.style?.fontSize) || 22);
+  const playerHeight = Number(playerRect.height) || Number(player?.clientHeight) || 0;
+  const maxLines = playerHeight > 0
+    ? Math.max(1, Math.min(CAPTION_PAGE_LINES,
+      Math.floor((playerHeight * 0.16 + 6) / (fontPx * 1.45 + 6))))
+    : CAPTION_PAGE_LINES;
+  const width = Math.max(120, overlayWidth * 0.9 - 18);
+  const maxEm = Math.max(6, (width / fontPx) * 0.92);
+  const key = `${maxEm.toFixed(2)}\u0000${maxLines}\u0000${raw}`;
+  const cached = captionPaginationCache.get(key);
+  if (cached) return cached;
+  const pages = [];
+  let pageLines = [];
+  const flush = () => {
+    if (pageLines.length) pages.push(pageLines.join("\n"));
+    pageLines = [];
+  };
+  for (const paragraph of raw.replace(/\r\n?/g, "\n").split("\n")) {
+    for (const line of captionWrapParagraph(paragraph, maxEm)) {
+      if (pageLines.length >= maxLines) flush();
+      pageLines.push(line);
+    }
+  }
+  flush();
+  const result = pages.length ? pages : [raw];
+  if (captionPaginationCache.size >= 160) captionPaginationCache.clear();
+  captionPaginationCache.set(key, result);
+  return result;
+}
+
+function captionPageText(text, element, startMs, endMs, nowMs) {
+  const raw = String(text ?? "");
+  const start = Number(startMs);
+  const end = Number(endMs);
+  const now = Number(nowMs);
+  if (!raw || !Number.isFinite(start) || !Number.isFinite(end) || end <= start || !Number.isFinite(now)) {
+    return raw;
+  }
+  const pages = captionPages(raw, element);
+  if (pages.length <= 1) return raw;
+  const weights = pages.map((page) => Math.max(1, captionMeasure(page)));
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const progress = Math.max(0, Math.min(1, (now - start) / (end - start)));
+  let remaining = progress * total;
+  for (let index = 0; index < pages.length; index += 1) {
+    if (remaining < weights[index]) return pages[index];
+    remaining -= weights[index];
+  }
+  return pages[pages.length - 1];
+}
+
+/**
+ * Keep the translation at the configured size and show the original smaller.
+ * In translated-only mode the source element carries the translation, so it
+ * keeps the large size.
+ */
+function applyCaptionFontSizes(source, translation, mode) {
+  const translationSize = Math.max(8,
+    Number.parseFloat(translation?.style?.fontSize)
+    || Number.parseFloat(source?.style?.fontSize) || 22);
+  if (translation) translation.style.fontSize = `${translationSize}px`;
+  if (source) {
+    const sourceSize = mode === "translated"
+      ? translationSize
+      : translationSize * CAPTION_SOURCE_FONT_SCALE;
+    source.style.fontSize = `${sourceSize}px`;
+  }
+}
+
 function renderCurrentCaption() {
   const player = $("#videoPlayer");
   const overlay = $("#captionOverlay");
@@ -2066,18 +2237,30 @@ function renderCurrentCaption() {
     return;
   }
   const row = segment ? _subtitleLayoutRowForSegment(segment, segmentIndex) : null;
+  const source = $("#captionSource");
+  const translation = $("#captionTranslation");
+  applyCaptionFontSizes(source, translation, mode);
   const sourceLines = mode === "translated"
     ? (translatedText ? [translatedText] : [])
     : _subtitleLayoutLines(row, "source", sourceText);
-  _renderCaptionLines($("#captionSource"), sourceLines, mode !== "translated" && Boolean(row));
-  $("#captionSource").hidden = !sourceLines.join("");
-  const translation = $("#captionTranslation");
+  const sourceApproved = mode !== "translated" && Boolean(row);
+  const sourceTiming = mode === "translated" && translationCue ? translationCue : segment;
+  const sourcePage = sourceApproved ? null : captionPageText(
+    sourceLines.join("\n"), source, sourceTiming?.start_ms, sourceTiming?.end_ms, milliseconds,
+  );
+  _renderCaptionLines(source, sourceLines, sourceApproved, sourcePage);
+  source.hidden = !sourceLines.join("");
   const translationLines = translationCue
     ? [translationCue.text]
     : _subtitleLayoutLines(row, "translated", translatedText);
-  _renderCaptionLines(translation, translationLines, !translationCue && Boolean(row));
+  const translationApproved = !translationCue && Boolean(row);
+  const translationPage = translationApproved || mode !== "bilingual" ? null : captionPageText(
+    translationLines.join("\n"), translation,
+    translationCue?.start_ms ?? segment?.start_ms, translationCue?.end_ms ?? segment?.end_ms, milliseconds,
+  );
+  _renderCaptionLines(translation, translationLines, translationApproved, translationPage);
   translation.hidden = mode !== "bilingual" || !translationLines.join("");
-  overlay.hidden = $("#captionSource").hidden && translation.hidden;
+  overlay.hidden = source.hidden && translation.hidden;
 }
 
 function captionStyleReadout(field, value) {
