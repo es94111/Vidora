@@ -510,17 +510,17 @@ class ProviderUsageIntegrationTests(UsageTestCase):
         response = {"output_text": "Gemini 逐字稿", "usage": {"total_input_tokens": 41, "total_output_tokens": 17}}
         provider = {"api_key": "gemini-mock-key", "base_url": "https://generativelanguage.googleapis.com/v1beta",
                     "model": ai.GEMINI_TRANSCRIPTION_MODEL}
-        file = {"name": "files/mock", "uri": "https://generativelanguage.googleapis.com/v1beta/files/mock"}
         with usage.context(OWNER, "transcribe", "gemini-video", "gemini-job"), \
                 mock.patch.object(ai, "transcription_provider", return_value=provider), \
-                mock.patch.object(ai, "_gemini_upload", return_value=file), \
-                mock.patch.object(ai, "_gemini_delete") as delete, \
                 mock.patch.object(ai, "_open", return_value=({}, json.dumps(response).encode())) as request:
             transcript = ai.transcribe_audio(str(audio), "zh")
         self.assertEqual(transcript["text"], "Gemini 逐字稿")
         self.assertNotIn("usage", transcript)
+        self.assertEqual(request.call_count, 1, "the clip is sent inline, with no upload or cleanup")
         self.assertEqual(request.call_args.args[0].full_url, "https://generativelanguage.googleapis.com/v1beta/interactions")
-        delete.assert_called_once_with(provider["base_url"], provider["api_key"], file["name"])
+        payload = json.loads(request.call_args.args[0].data)
+        self.assertEqual(payload["input"][0]["type"], "audio")
+        self.assertNotIn("uri", payload["input"][0])
         row = self.records()[0]
         self.assertEqual((row["input_tokens"], row["output_tokens"]), (41, 17))
         self.assertEqual(row["status"], "success")

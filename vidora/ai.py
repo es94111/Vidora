@@ -1,5 +1,6 @@
 import collections
 import ast
+import base64
 import ipaddress
 import json
 import os
@@ -26,13 +27,16 @@ TRANSCRIPTION_KEY_HINT = "VIDORA_TRANSCRIPTION_API_KEY 或 OPENAI_API_KEY"
 # Gemini answers chat on an OpenAI-compatible layer under /openai, but it has no
 # /audio/transcriptions endpoint. A Gemini address is therefore split in two: the
 # compatible layer keeps serving the chat features, and speech-to-text goes to
-# the native API, where the Files API uploads a clip and one interaction returns
-# the transcript.
+# the native API, where one interaction reads the clip inline as base64. That one
+# request also works on a proxy that does not implement the Files API.
 GEMINI_HOST = "generativelanguage.googleapis.com"
 GEMINI_OPENAI_SUFFIX = "/openai"
 GEMINI_BASE_VERSION = "v1beta"
 GEMINI_CHAT_MODEL = "gemini-3.8-flash"
 GEMINI_TRANSCRIPTION_MODEL = "gemini-3.5-transcribe"
+# A proxy for Gemini usually keeps /v1 for its OpenAI-compatible layer and serves
+# the native API under /v1beta, whatever path the address is configured with.
+GEMINI_MODEL_PREFIXES = ("gemini", "gemma", "models/gemini", "models/gemma")
 GEMINI_TIMEOUT = 300
 NETWORK_RETRY_DELAYS = (2, 5)
 # A 429 or 503 means the provider refused the request before doing any work, so
@@ -41,7 +45,6 @@ NETWORK_RETRY_DELAYS = (2, 5)
 HTTP_RETRY_CODES = frozenset({429, 503})
 HTTP_RETRY_DELAYS = (5, 15, 30, 60)
 RETRY_AFTER_LIMIT_SECONDS = 60
-GEMINI_FILE_WAIT_SECONDS = 15
 GEMINI_SEGMENT_GAP_SECONDS = 0.8
 GEMINI_SEGMENT_MAX_SECONDS = 5.0
 GEMINI_SEGMENT_TARGET_WIDTH = 52
@@ -112,6 +115,11 @@ PROTOCOLS = ("auto", "openai", "gemini", "openai_compatible")
 AUTH_FAILURE_HINT = "請確認 API Key 有效且屬於此端點，並在 AI 服務設定中選擇正確的 API 格式。"
 RATE_LIMIT_HINT = "請求速率或配額受限，已自動重試仍失敗；請稍後再試，或降低同時處理的工作數量。"
 UNAVAILABLE_HINT = "AI 服務暫時無法處理請求，已自動重試仍失敗；請稍後再試。"
+TRANSCRIPTION_NOT_FOUND_HINT = (
+    "找不到轉錄端點 /audio/transcriptions；若這是 Gemini 或其代理，"
+    "請把 API 格式設為 gemini（Gemini 位址通常以 /v1beta 結尾），"
+    "或改用支援 OpenAI 轉錄的服務。"
+)
 
 # Inside a container loopback is the container itself, so a local AI service on
 # the machine that runs Docker is only reachable through the host gateway. The
@@ -204,6 +212,16 @@ def resolve_protocol(base_url, protocol="auto"):
     if protocol in ("openai", "openai_compatible"):
         return "openai"
     return "gemini" if _is_gemini(base_url) else "openai"
+
+
+def _is_gemini_model(model):
+    """Whether a model name is only served by the native Gemini API.
+
+    A proxy address says nothing about its format, so naming a Gemini model is
+    the other sign that the native API is wanted.
+    """
+    name = str(model or "").strip().lower()
+    return name.startswith(GEMINI_MODEL_PREFIXES)
 
 
 def _openai_base_url(base_url, protocol="auto"):
@@ -492,10 +510,79 @@ def transcribe_audio(audio_path, language=""):
     return usage.call(provider, "transcription", lambda: _transcribe_audio(provider, audio_path, language))
 
 
+# A service can answer the OpenAI transcription endpoint with 404 while serving
+# the native Gemini API. Once that is confirmed the address is remembered, so the
+# later clips of the same job skip the endpoint that is not there.
+_GEMINI_GATEWAYS = set()
+
+
+def _transcription_protocol(provider):
+    """The format speech is sent in.
+
+    ``auto`` normally reads the address, but naming a Gemini model is the other
+    sign that a proxy wants the native API.
+    """
+    protocol = normalize_protocol(provider.get("protocol"))
+    if protocol == "auto" and _is_gemini_model(provider.get("model")):
+        return "gemini"
+    return resolve_protocol(provider["base_url"], protocol)
+
+
+def _gemini_transcription_provider(provider):
+    """The same service read as Gemini, with a model the native API can run.
+
+    The OpenAI-compatible default is ``whisper-1``, which a Gemini endpoint does
+    not know; only the model is replaced, so the address and key stay.
+    """
+    gemini = dict(provider)
+    gemini.pop("protocol", None)
+    if not _is_gemini_model(gemini.get("model")):
+        gemini["model"] = GEMINI_TRANSCRIPTION_MODEL
+    return gemini
+
+
+def _is_http_error(error, code):
+    """Whether an error came from a response with this status code."""
+    cause = error.__cause__
+    return isinstance(cause, urllib.error.HTTPError) and cause.code == code
+
+
 def _transcribe_audio(provider, audio_path, language):
     _key_for(provider, TRANSCRIPTION_KEY_HINT)
-    if resolve_protocol(provider["base_url"], provider.get("protocol", "auto")) == "gemini":
-        return _gemini_transcribe(provider, audio_path, language)
+    base_url = str(provider["base_url"]).rstrip("/")
+    if base_url in _GEMINI_GATEWAYS:
+        return _gemini_transcribe(
+            _gemini_transcription_provider(provider), audio_path, language,
+            roots=[_gemini_gateway_root(base_url)],
+        )
+    if _transcription_protocol(provider) == "gemini":
+        roots = None
+        if normalize_protocol(provider.get("protocol")) == "auto" and not _is_gemini(base_url):
+            # The address is the gateway's OpenAI layer, so the native API is
+            # reached through its /v1beta root without trying /v1 first.
+            roots = [_gemini_gateway_root(base_url)]
+        return _gemini_transcribe(_gemini_transcription_provider(provider), audio_path, language, roots=roots)
+    try:
+        return _openai_transcribe(provider, audio_path, language)
+    except RuntimeError as error:
+        if not _is_http_error(error, 404):
+            raise
+        if normalize_protocol(provider.get("protocol")) == "auto":
+            try:
+                transcription = _gemini_transcribe(
+                    _gemini_transcription_provider(provider), audio_path, language,
+                    roots=[_gemini_gateway_root(base_url)],
+                )
+            except RuntimeError:
+                pass  # the OpenAI endpoint is the one missing, so its error is the one reported
+            else:
+                _GEMINI_GATEWAYS.add(base_url)
+                return transcription
+        raise RuntimeError(f"{error}{TRANSCRIPTION_NOT_FOUND_HINT}") from error
+
+
+def _openai_transcribe(provider, audio_path, language):
+    """Send the clip to an OpenAI-compatible ``/audio/transcriptions`` endpoint."""
     boundary = "----Vidora" + uuid.uuid4().hex
     fields = {
         "model": provider["model"],
@@ -538,7 +625,7 @@ def _gemini_audio_type(audio_path):
 
 
 def _gemini_roots(base_url):
-    """The native Gemini roots behind an address that may carry /openai."""
+    """The native Gemini root behind an address that may carry /openai."""
     parts = urllib.parse.urlsplit(str(reachable_url(base_url)).rstrip("/"))
     path = parts.path.rstrip("/")
     if path.endswith(GEMINI_OPENAI_SUFFIX):
@@ -547,118 +634,70 @@ def _gemini_roots(base_url):
     if not _VERSION_SEGMENT.fullmatch(version):
         version = GEMINI_BASE_VERSION
     origin = urllib.parse.urlunsplit((parts.scheme, parts.netloc, "", "", ""))
-    return {"api": f"{origin}{path or '/' + version}", "upload": f"{origin}/upload/{version}"}
+    return {"api": f"{origin}{path or '/' + version}"}
 
 
-def _gemini_upload(base_url, api_key, audio_path):
-    """Send one clip through the Files API and return its metadata."""
-    roots = _gemini_roots(base_url)
-    audio_type = _gemini_audio_type(audio_path)
-    with open(audio_path, "rb") as audio_file:
-        audio = audio_file.read()
-    start = urllib.request.Request(
-        f"{roots['upload']}/files",
-        data=json.dumps({"file": {"display_name": Path(audio_path).name}}).encode("utf-8"),
-        headers={
-            "x-goog-api-key": api_key,
-            "Content-Type": "application/json",
-            "X-Goog-Upload-Protocol": "resumable",
-            "X-Goog-Upload-Command": "start",
-            "X-Goog-Upload-Header-Content-Length": str(len(audio)),
-            "X-Goog-Upload-Header-Content-Type": audio_type,
-        },
-        method="POST",
-    )
-    headers, _ = _open(start, timeout=GEMINI_TIMEOUT)
-    upload_url = headers.get("X-Goog-Upload-URL") or headers.get("x-goog-upload-url")
-    if not upload_url:
-        raise RuntimeError("Gemini Files API 沒有回傳上傳網址。")
-    finalize = urllib.request.Request(
-        upload_url,
-        data=audio,
-        headers={
-            "Content-Length": str(len(audio)),
-            "X-Goog-Upload-Offset": "0",
-            "X-Goog-Upload-Command": "upload, finalize",
-        },
-        method="POST",
-    )
-    _, body = _open(finalize, timeout=GEMINI_TIMEOUT)
-    file = _json_body(body, "Gemini Files API 回應無法解析").get("file") or {}
-    if not file.get("uri"):
-        raise RuntimeError("Gemini Files API 沒有回傳檔案網址。")
-    try:
-        return _gemini_wait_ready(api_key, file, roots)
-    except Exception:
-        # The clip is stored server side by now, so it has to be removed here:
-        # nobody else knows its name when the readiness check fails.
-        _gemini_delete(base_url, api_key, file.get("name"))
-        raise
+def _gemini_gateway_root(base_url):
+    """The native Gemini root of a gateway addressed by its OpenAI layer.
+
+    A gateway keeps ``/v1`` for the compatible layer and serves Gemini under
+    ``/v1beta``, so a version segment in the address is replaced, not reused.
+    """
+    parts = urllib.parse.urlsplit(str(reachable_url(base_url)).rstrip("/"))
+    path = parts.path.rstrip("/")
+    if path.endswith(GEMINI_OPENAI_SUFFIX):
+        path = path[: -len(GEMINI_OPENAI_SUFFIX)]
+    head, _, last = path.rpartition("/")
+    prefix = head if _VERSION_SEGMENT.fullmatch(last) else path
+    origin = urllib.parse.urlunsplit((parts.scheme, parts.netloc, "", "", ""))
+    return f"{origin}{prefix.rstrip('/')}/{GEMINI_BASE_VERSION}"
 
 
-def _gemini_wait_ready(api_key, file, roots):
-    """Short clips arrive ACTIVE; give a longer one a moment instead of failing."""
-    deadline = time.monotonic() + GEMINI_FILE_WAIT_SECONDS
-    while str(file.get("state") or "").upper() == "PROCESSING" and time.monotonic() < deadline:
-        time.sleep(1)
-        _, body = _open(
-            urllib.request.Request(
-                f"{roots['api']}/{file['name']}",
-                headers={"x-goog-api-key": api_key},
-                method="GET",
-            ),
-            timeout=GEMINI_TIMEOUT,
-        )
-        file = _json_body(body, "Gemini Files API 回應無法解析") or file
-    return file
+def _gemini_api_roots(base_url):
+    """Where a Gemini service may answer, with a gateway root as the second try."""
+    roots = [_gemini_roots(base_url)["api"]]
+    if not _is_gemini(base_url):
+        gateway = _gemini_gateway_root(base_url)
+        if gateway.rstrip("/") != roots[0].rstrip("/"):
+            roots.append(gateway)
+    return roots
 
 
-def _gemini_delete(base_url, api_key, name):
-    """Drop the uploaded clip; the Files API would expire it after 48 hours."""
-    if not name:
-        return
-    try:
-        _open(
-            urllib.request.Request(
-                f"{_gemini_roots(base_url)['api']}/{name}",
-                headers={"x-goog-api-key": api_key},
-                method="DELETE",
-            ),
-            timeout=60,
-            retry=False,
-        )
-    except Exception:
-        pass
-
-
-def _gemini_transcribe(provider, audio_path, language=""):
+def _gemini_transcribe(provider, audio_path, language="", roots=None):
     """Transcribe one clip with the native Gemini API.
 
-    The clip is uploaded first because the transcribe model reads it from a file
-    URI, and the uploaded file is removed again once the transcript is in.
+    The clip travels inline as base64, so a single request does the whole job and
+    a proxy without the Files API still works. Speech clips are at most 45
+    seconds of 16 kHz mono WAV, far below any request size limit.
     """
     api_key = provider["api_key"]
-    base_url = provider["base_url"]
-    file = _gemini_upload(base_url, api_key, audio_path)
-    try:
-        payload = {
-            "model": provider["model"],
-            "input": [{"type": "audio", "uri": file["uri"], "mime_type": _gemini_audio_type(audio_path)}],
-        }
-        if "transcribe" in provider["model"].lower():
-            transcription = {"mode": {"type": "verbatim", "timestamp_granularities": ["word"]}}
-            code = gemini_language_code(language)
-            if code:
-                transcription["language_codes"] = [code]
-            payload["generation_config"] = {"transcription_config": transcription}
-        else:
-            # A general Gemini model reads audio through a prompt and answers with
-            # plain text, so the clip becomes a single subtitle.
-            payload["input"].insert(0, {"type": "text", "text": "逐字轉錄這段音訊，只回傳逐字稿文字。"})
-        response = _gemini_request(f"{_gemini_roots(base_url)['api']}/interactions", api_key, payload)
+    payload = {
+        "model": provider["model"],
+        "input": [{
+            "type": "audio",
+            "data": base64.b64encode(Path(audio_path).read_bytes()).decode("ascii"),
+            "mime_type": _gemini_audio_type(audio_path),
+        }],
+    }
+    if "transcribe" in provider["model"].lower():
+        transcription = {"mode": {"type": "verbatim", "timestamp_granularities": ["word"]}}
+        code = gemini_language_code(language)
+        if code:
+            transcription["language_codes"] = [code]
+        payload["generation_config"] = {"transcription_config": transcription}
+    else:
+        # A general Gemini model reads audio through a prompt and answers with
+        # plain text, so the clip becomes a single subtitle.
+        payload["input"].insert(0, {"type": "text", "text": "逐字轉錄這段音訊，只回傳逐字稿文字。"})
+    candidates = roots or _gemini_api_roots(provider["base_url"])
+    for index, root in enumerate(candidates):
+        try:
+            response = _gemini_request(f"{root}/interactions", api_key, payload)
+        except RuntimeError as error:
+            if index + 1 < len(candidates) and _is_http_error(error, 404):
+                continue
+            raise
         return _gemini_transcript(response)
-    finally:
-        _gemini_delete(base_url, api_key, file.get("name"))
 
 
 def _gemini_transcript(response):
