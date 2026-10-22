@@ -1304,13 +1304,14 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
 
     def _session(self):
         if not auth.enabled():
-            return {"auth_enabled": False, "authenticated": True, "email": "", "is_admin": False,
-                    "admin_role": "", "admin_capabilities": []}
+            return {"auth_enabled": False, "authenticated": True, "email": "", "display_name": "",
+                    "is_admin": False, "admin_role": "", "admin_capabilities": []}
         user = auth.read_session(self._cookie(auth.COOKIE_NAME))
         return {
             "auth_enabled": True,
             "authenticated": user is not None,
             "email": user["email"] if user else "",
+            "display_name": admin.display_name(user["email"]) if user else "",
             "is_admin": bool(user and admin.is_admin(user["email"])),
             "admin_role": admin.access.role(user["email"]) if user else "",
             "admin_capabilities": admin.access.capabilities(user["email"]) if user else [],
@@ -1321,6 +1322,8 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
     def _start_google_login(self):
         if not auth.enabled():
             return self._error(404, "Google 登入尚未設定。")
+        if auth.read_session(self._cookie(auth.COOKIE_NAME)):
+            return self._redirect("/")
         state = auth.new_state()
         secure = self._secure_auth_cookie()
         return self._redirect(
@@ -1338,18 +1341,18 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
         if not state or not stored_state or not hmac.compare_digest(state, stored_state):
             return self._send_html(400, "<!doctype html><meta charset=utf-8><title>登入失敗</title><p>登入狀態驗證失敗，請返回 Vidora 重試。</p>")
         if query.get("error"):
-            return self._redirect("/?auth_error=cancelled", [clear_state])
+            return self._redirect("/login?auth_error=cancelled", [clear_state])
         code = query.get("code", [""])[0]
         if not code:
-            return self._redirect("/?auth_error=missing_code", [clear_state])
+            return self._redirect("/login?auth_error=missing_code", [clear_state])
         try:
             session_token = auth.exchange_code(code)
         except PermissionError as error:
             message = html.escape(str(error))
-            return self._send_html(403, f"<!doctype html><meta charset=utf-8><title>未獲授權</title><p>{message}</p><p><a href='/'>返回 Vidora</a></p>")
+            return self._send_html(403, f"<!doctype html><meta charset=utf-8><title>未獲授權</title><p>{message}</p><p><a href='/login'>返回登入頁面</a></p>")
         except Exception as error:
             message = html.escape(str(error))
-            return self._send_html(502, f"<!doctype html><meta charset=utf-8><title>登入失敗</title><p>Google 登入失敗：{message}</p><p><a href='/'>返回 Vidora</a></p>")
+            return self._send_html(502, f"<!doctype html><meta charset=utf-8><title>登入失敗</title><p>Google 登入失敗：{message}</p><p><a href='/login'>返回登入頁面</a></p>")
         cookies = [
             (auth.COOKIE_NAME, session_token, auth.SESSION_TTL_SECONDS, secure),
             clear_state,
@@ -1381,7 +1384,13 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
     def do_GET(self):
         path, query = self._api_path()
         if path == "/":
+            if auth.enabled() and not auth.read_session(self._cookie(auth.COOKIE_NAME)):
+                return self._redirect("/login")
             return self._static("index.html")
+        if path in {"/login", "/login/"}:
+            if not auth.enabled() or auth.read_session(self._cookie(auth.COOKIE_NAME)):
+                return self._redirect("/")
+            return self._static("login.html")
         if path in {"/admin", "/admin/"}:
             return self._static("admin.html")
         if path.startswith("/api/admin/") or path == "/api/admin":

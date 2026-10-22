@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1012">
+  <title>登入 · Vidora</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <main class="auth-gate login-gate" aria-labelledby="loginTitle">
+    <section class="auth-card card">
+      <span class="brand-mark">v</span>
+      <p class="eyebrow">VIDORA 私人影片庫</p>
+      <h1 id="loginTitle">登入你的影片庫</h1>
+      <p class="login-copy">請使用管理員已授權的 Google 帳號登入。登入後，側欄會顯示你的帳號名稱與電子郵件。</p>
+      <p class="login-error" id="loginError" role="alert" hidden></p>
+      <a class="primary-button auth-login" id="googleLoginButton" href="/auth/google">使用 Google 登入 <span>→</span></a>
+      <p class="login-note">還沒有授權嗎？請聯絡管理員，將你的 Google 電子郵件加入允許名單。</p>
+    </section>
+  </main>
+  <script src="/static/login.js" defer></script>
+</body>
+</html>
