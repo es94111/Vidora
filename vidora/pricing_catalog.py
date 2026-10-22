@@ -49,6 +49,8 @@ _DEPLOYMENT_PRIORITY = {
 }
 _THRESHOLD = re.compile(r'\(\s*[<>]\s*\d+(?:\.\d+)?\s*k\s*\)', re.IGNORECASE)
 _EFFORT = re.compile(r'\((?:extra[\s-]*high|high|medium|low|thinking)\)', re.IGNORECASE)
+# Provider IDs also append the effort as a suffix: gemini-3.8-flash-high.
+_EFFORT_SUFFIX = re.compile(r'-(?:extra-high|high|medium|low|thinking)$')
 _NUMBER = re.compile(r'\d+(?:\.\d+)?')
 _CONTROL = re.compile(r'[\x00-\x1f\x7f]')
 _sync_lock = threading.Lock()
@@ -452,11 +454,23 @@ def list_catalog(filters=None):
 
 
 def lookup(db, model):
-    """Return the catalog fallback for a model, if one is installed."""
+    """Return the catalog fallback for a model, if one is installed.
+
+    The source lists the reasoning effort in parentheses while provider IDs
+    append it (``gemini-3.8-flash-high``), so a miss retries without the suffix.
+    An exact row always wins over its base model.
+    """
     key = model_key(model)
-    if not key:
-        return None
-    return db.execute(
-        'SELECT input_usd_per_million, output_usd_per_million FROM ai_pricing_catalog WHERE model_key=?',
-        (key,),
-    ).fetchone()
+    while True:
+        if not key:
+            return None
+        row = db.execute(
+            'SELECT input_usd_per_million, output_usd_per_million FROM ai_pricing_catalog WHERE model_key=?',
+            (key,),
+        ).fetchone()
+        if row is not None:
+            return row
+        base = _EFFORT_SUFFIX.sub('', key)
+        if base == key:
+            return None
+        key = base

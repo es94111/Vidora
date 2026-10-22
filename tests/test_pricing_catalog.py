@@ -127,6 +127,21 @@ class PricingCatalogTests(AdminStoreTestCase):
         self.assertEqual((again['status'], again['backfilled']), ('unchanged', 0))
         self.assertEqual(costs.report()['totals']['estimated_usd'], '17.500000')
 
+    def test_provider_effort_suffix_uses_the_base_catalog_price(self):
+        self.infer(model='gemini-3.8-flash-high', tokens={'input_tokens': 1000000, 'output_tokens': 1000000})
+        self.assertEqual(costs.report()['totals']['unknown'], 1)
+
+        self.sync(catalog_csv('Gemini 3.8 Flash (High),Google AI,1M Tokens,1.50,0.15,7.50,N/A', *ROWS))
+        self.assertEqual(costs.report()['totals']['estimated_usd'], '9.000000')
+        self.assertTrue(costs.report()['totals']['estimate_complete'])
+        self.assertEqual(costs.report()['unpriced'], [])
+
+    def test_exact_model_row_wins_over_its_base_model(self):
+        self.sync(catalog_csv('Gemini 3.8 Flash (High),Google AI,1M Tokens,1.50,0.15,7.50,N/A',
+                              'Gemini 3.8 Flash High,Google AI,1M Tokens,9.00,0.90,90.00,N/A', *ROWS))
+        self.infer(model='gemini-3.8-flash-high', tokens={'input_tokens': 1000000, 'output_tokens': 1000000})
+        self.assertEqual(costs.report()['totals']['estimated_usd'], '99.000000')
+
     def test_failed_sync_keeps_previous_catalog_and_backs_off(self):
         self.sync(catalog_csv(*ROWS))
         with mock.patch.object(pricing_catalog, 'fetch',
