@@ -91,6 +91,12 @@ const backups = [{
   sha256: "a".repeat(64), storage_mode: "local", error: "", claim_until: null,
 }];
 const pricing = [{ id: "price-1", service_id: "service-1", model: "test-model", input_usd_per_million: "0.150000", output_usd_per_million: "0.600000", updated_at: stamp }];
+const pricingCatalog = {
+  source_url: "https://raw.githubusercontent.com/doggy8088/TokenUsageInsights/main/pricing.csv",
+  last_source_url: "https://raw.githubusercontent.com/doggy8088/TokenUsageInsights/main/pricing.csv",
+  etag: "abc", last_modified: "Mon, 15 Jun 2026 12:30:00 GMT", fetched_at: stamp, checked_at: stamp,
+  status: "current", error: "", row_count: 236, auto_sync_hours: 24, stale: false,
+};
 let budgets = { currency: "USD", global_usd: "10.000000", per_owner_usd: { "user+tag@example.test": "2.500000" }, warn_percent: "80.000000", enforcement: "warn_only" };
 const costs = {
   month: "2026-06", currency: "USD", source: "estimate_not_provider_bill", rounding: "half_up_per_request_microdollar",
@@ -204,7 +210,11 @@ function fixture(path, url, method, body) {
       pricing.unshift(price);
       return { price };
     }
-    return listed(pricing, url);
+    return { ...listed(pricing, url), catalog: pricingCatalog };
+  }
+  if (path === "/api/admin/pricing/sync" && method === "POST") {
+    pricingCatalog.checked_at = stamp;
+    return { sync: { ...pricingCatalog, status: "unchanged", checked_at: stamp } };
   }
   if (/^\/api\/admin\/pricing\/[^/]+$/.test(path)) {
     const index = pricing.findIndex((row) => row.id === decodeURIComponent(path.split("/").at(-1)));
@@ -498,6 +508,11 @@ try {
 
   await cdp.evaluate("navigate('pricing')");
   assert.match(await text("#pageContent"), /US\$ 0\.150000/);
+  assert.match(await text("#pageContent"), /自動價格目錄/);
+  assert.match(await text("#pageContent"), /236/);
+  await clickText("立即同步");
+  await waitFor("adminState.pending.size === 0");
+  assert.equal(lastMutation("/api/admin/pricing/sync").method, "POST");
   await cdp.evaluate('document.querySelector("#createButton").click()');
   await waitFor('document.querySelector("#editorDialog").open');
   await submitEditor({ service_id: "service-2", model: "priced-model", input_usd_per_million: "0.25", output_usd_per_million: "1.5" });

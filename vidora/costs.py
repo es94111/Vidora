@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 
-from . import admin, store
+from . import admin, pricing_catalog, store
 
 
 MAX_VALUE = Decimal('1000000000')
@@ -54,6 +54,7 @@ def install_schema(db):
     )
     for statement in statements:
         db.execute(statement)
+    pricing_catalog.install_schema(db)
     rows = db.execute("SELECT id, owner, created_at, status FROM ai_usage WHERE status != 'blocked'")
     for row in rows:
         state = 'pending' if row['status'] == 'running' else 'unknown'
@@ -73,7 +74,10 @@ def _adjust(db, owner, month, known=0, unknown=0, pending=0, micro=0):
 
 def reserve(db, usage_id, owner, month, service_id, model):
     """Called inside usage's BEGIN IMMEDIATE transaction, only for admitted requests."""
-    price = db.execute('SELECT * FROM ai_pricing WHERE service_id=? AND model=?', (service_id, model)).fetchone()
+    price = db.execute('SELECT input_usd_per_million, output_usd_per_million FROM ai_pricing WHERE service_id=? AND model=?',
+                       (service_id, model)).fetchone()
+    if price is None:
+        price = pricing_catalog.lookup(db, model)
     inserted = db.execute('INSERT OR IGNORE INTO ai_cost_ledger VALUES (?, ?, ?, ?, ?, \'pending\', NULL)',
                           (usage_id, owner, month, price['input_usd_per_million'] if price else None,
                            price['output_usd_per_million'] if price else None)).rowcount
@@ -123,7 +127,8 @@ def list_pricing(filters=None):
     with store.connect() as db:
         total = db.execute('SELECT COUNT(*) FROM ai_pricing' + clause, args).fetchone()[0]
         items = [dict(r) for r in db.execute('SELECT * FROM ai_pricing' + clause + ' ORDER BY service_id, model LIMIT ? OFFSET ?', (*args, size, offset))]
-    return {'items': items, 'total': total, 'limit': size, 'offset': offset, 'currency': 'USD', 'unit': 'per_million_tokens'}
+    return {'items': items, 'total': total, 'limit': size, 'offset': offset, 'currency': 'USD',
+            'unit': 'per_million_tokens', 'catalog': pricing_catalog.status()}
 
 
 def save_pricing(actor, payload, price_id=None):

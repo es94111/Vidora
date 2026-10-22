@@ -50,6 +50,8 @@ def endpoint_capability(method, suffix):
             return suffix + ".read"
         if suffix in {"retention", "alerts/settings", "backups/settings"}:
             return "settings.read"
+        if suffix == "pricing/catalog":
+            return "pricing.read"
         if re.fullmatch(r"jobs/[^/]+/logs", suffix):
             return "jobs.read"
         if re.fullmatch(r"export/(usage|errors|audit)", suffix):
@@ -59,6 +61,8 @@ def endpoint_capability(method, suffix):
     if method == "POST":
         if suffix in {"users", "services", "keys", "backups", "pricing"}:
             return suffix + ".write"
+        if suffix == "pricing/sync":
+            return "pricing.write"
         if suffix == "retention/cleanup":
             return "settings.write"
         if suffix == "services/models":

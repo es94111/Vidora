@@ -197,14 +197,54 @@ function opsPricingRow(price) {
   ];
 }
 
+function opsCatalogPanel(catalog) {
+  const panel = element("section", "panel");
+  const syncAction = can("pricing.write") && button("立即同步", (event) => runAction(event.currentTarget, {
+    path: "/api/admin/pricing/sync",
+    method: "POST",
+    success: (result) => {
+      const sync = result.sync || {};
+      if (sync.status === "not_modified") return "價格目錄已是最新，無需更新。";
+      if (sync.status === "unchanged") return `價格目錄已重新檢查，共 ${number(sync.row_count)} 筆。`;
+      return `價格目錄已更新：新增 ${number(sync.added)}、變更 ${number(sync.updated)}、移除 ${number(sync.removed)} 筆，共 ${number(sync.row_count)} 筆。`;
+    },
+  }), "button secondary small");
+  panel.append(panelHeading("自動價格目錄", "定期同步 TokenUsageInsights pricing.csv；手動單價優先，未匹配時才使用目錄價格。", syncAction));
+  const tones = { current: "ok", error: "error", never: "muted" };
+  const labels = { current: "已同步", error: "同步失敗", never: "尚未同步" };
+  const state = element("div", "badge-stack");
+  state.append(badge(labels[catalog.status] || "等待同步", tones[catalog.status] || "warning"));
+  if (catalog.stale) state.append(badge("已超過更新間隔", "warning"));
+  const source = element("a", "", catalog.source_url || "—");
+  if (catalog.source_url) {
+    source.href = catalog.source_url;
+    source.target = "_blank";
+    source.rel = "noreferrer noopener";
+  }
+  panel.append(table(["項目", "內容"], [
+    ["同步狀態", state],
+    ["目錄筆數", number(catalog.row_count)],
+    ["最後成功同步", utcDate(catalog.fetched_at)],
+    ["最後檢查", utcDate(catalog.checked_at)],
+    ["自動更新", catalog.auto_sync_hours ? `每 ${number(catalog.auto_sync_hours)} 小時` : "自動同步已停用，仍可手動同步"],
+    ["價格來源", source],
+  ], "自動價格目錄狀態"));
+  if (catalog.last_source_url && catalog.last_source_url !== catalog.source_url) {
+    panel.append(element("p", "inline-note", "價格來源已變更；目前仍使用上次同步的目錄，下一次同步會改用新來源。"));
+  }
+  if (catalog.error) panel.append(element("p", "inline-note", `最近一次同步錯誤：${catalog.error}`));
+  return panel;
+}
+
 function renderOperationList(section, data) {
   const notes = {
     alerts: "通知會保留於後台，Webhook 為選用功能。URL 不會回讀，簽章密鑰由部署環境設定；Webhook 採 at-least-once 傳遞，接收端請以 Idempotency-Key 去重。唯讀角色只會看見遮蔽後的內容。",
     backups: "備份包含 SQLite 與本機媒體，預設停用。下載與刪除需在非進行中狀態；還原只能在停止伺服器後使用離線 CLI，不提供線上還原。加密主金鑰與環境／工作階段密鑰不會備份，必須另行保存。",
-    pricing: "單價以服務 ID＋模型完全匹配，單位為每百萬 Token 的 USD。變更只影響後續請求；歷史估算保留寫入當下快照，不會追溯重算。沒有匹配單價的請求標示為未知，不視為零。",
+    pricing: "手動單價以服務 ID＋模型完全匹配並優先使用；未匹配時才以正規化模型名稱查詢自動目錄。目錄定期同步 TokenUsageInsights pricing.csv；長內容分級價格目前採基礎級距。變更只影響後續請求，歷史估算保留寫入當下快照，不會追溯重算。沒有匹配單價的請求標示為未知，不視為零。",
   };
   const root = element("div");
   root.append(element("p", "inline-note", notes[section]));
+  if (section === "pricing" && data.catalog) root.append(opsCatalogPanel(data.catalog));
   const panel = element("section", "panel");
   const filters = renderFilters(section);
   if (filters) panel.append(filters);
@@ -213,12 +253,13 @@ function renderOperationList(section, data) {
   if (section === "backups") {
     if (can("backups.write")) actions.push(opsSettingsButton("備份設定", openBackupSettings));
   }
+  if (section === "pricing") panel.append(panelHeading("手動單價", "完全匹配的服務 ID＋模型優先於自動目錄，適合覆寫特定服務的價格。"));
   panel.append(opsToolbar(data, actions));
   if (!data.items.length) {
     const messages = {
       alerts: ["目前沒有符合條件的通知", "系統會依設定定期檢查失敗率、停滯工作、請求配額與月預算；調整篩選條件或稍後重新整理。"],
       backups: ["尚無備份紀錄", "可先檢查備份設定並啟用排程，或使用「立即備份」建立第一份快照。"],
-      pricing: ["尚未設定模型單價", "使用「新增模型單價」設定服務 ID 與模型的每百萬 Token USD 單價；未設定時成本會標示為未知。"],
+      pricing: ["尚未設定手動模型單價", "未匹配手動單價時會使用自動價格目錄；也可使用「新增模型單價」覆寫特定服務與模型。"],
     };
     panel.append(emptyState(...messages[section]));
   } else if (section === "alerts") {
