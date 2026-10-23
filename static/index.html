@@ -7,6 +7,7 @@
   <title>Vidora — 影片學習工作區</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/share-manager.css">
   <style id="nativeCaptionStyle"></style>
 </head>
 <body>
@@ -107,6 +108,7 @@
               <select id="captionModeSelect" class="sr-only" aria-label="字幕模式"><option value="auto">依排版語言</option><option value="original">原文</option><option value="none">無字幕</option><option value="translated">中文</option><option value="bilingual">雙語</option></select>
             </div>
             <button class="icon-button format-button" id="captionFormatButton" type="button" title="切換畫面字幕呈現（不影響下載格式）">VTT</button>
+            <button class="icon-button toolbar-text-button" id="shareVideoButton" type="button" title="管理外部唯讀分享連結">分享</button>
             <button class="icon-button toolbar-text-button" id="readingButton" type="button" title="閱讀摘要與逐字稿">閱讀</button>
             <button class="icon-button toolbar-text-button" id="askAiToggleButton" type="button" aria-expanded="false" title="開啟 Ask AI">Ask AI</button>
             <div class="actions-menu-wrap">
@@ -516,6 +518,51 @@
     </div>
   </dialog>
   <span class="app-version" aria-label="Vidora 版本 __VIDORA_VERSION__">v__VIDORA_VERSION__</span>
+  <dialog class="share-manager-dialog" id="shareManagerDialog" aria-labelledby="shareManagerTitle" aria-describedby="shareManagerIntro">
+    <header class="share-manager-header">
+      <div><h2 id="shareManagerTitle">外部影片分享</h2><p id="shareManagerVideo"></p></div>
+      <button class="icon-button" id="shareManagerClose" type="button" aria-label="關閉分享管理">×</button>
+    </header>
+    <p id="shareManagerIntro">訪客只能在獨立頁面觀看影片與允許的字幕，無法使用工作區功能。每部影片可建立多個連結，各自設定限制或取消分享。</p>
+    <p class="share-manager-error" id="shareManagerError" role="alert" hidden></p>
+    <p class="share-manager-status" id="shareManagerStatus" role="status" aria-live="polite"></p>
+    <section class="share-manager-notice" id="shareManagerUnavailable" hidden aria-labelledby="shareUnavailableTitle">
+      <h3 id="shareUnavailableTitle">目前無法對外分享</h3>
+      <p>為保護本機模式的影片與 API，請先請管理員啟用 Google 登入，再建立外部分享連結。</p>
+    </section>
+    <section class="share-created" id="shareCreated" hidden aria-labelledby="shareCreatedTitle">
+      <h3 id="shareCreatedTitle">請立即複製並保存新連結</h3>
+      <p>完整網址只會在這次開啟的管理視窗顯示，關閉後無法再取回。系統不儲存可還原的分享網址；請妥善保管，勿公開張貼。</p>
+      <div id="shareCreatedLinks"></div>
+    </section>
+    <form id="shareCreateForm">
+      <fieldset id="shareCreateFields" disabled>
+        <legend>建立新連結</legend>
+        <p class="share-manager-help">連結建立後不能修改設定；如需變更，請建立新連結並取消舊連結。</p>
+        <div class="share-form-grid">
+          <label for="shareLabel">連結名稱（選填）<input id="shareLabel" type="text" maxlength="80" placeholder="例如：客戶審閱"></label>
+          <label for="sharePassword">觀看密碼（選填）<input id="sharePassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="sharePasswordHelp"><small id="sharePasswordHelp">8–128 個字元；不填則不要求密碼。請另行傳送密碼。</small></label>
+          <label for="shareExpires">到期時間（選填）<input id="shareExpires" type="datetime-local" aria-describedby="shareTimezone"><small id="shareTimezone"></small></label>
+          <label for="shareMaxViews">觀看次數上限（選填）<input id="shareMaxViews" type="number" min="1" max="1000000" step="1" inputmode="numeric" placeholder="不限制" aria-describedby="shareViewCountHelp"></label>
+        </div>
+        <p class="share-manager-help" id="shareViewCountHelp">每次新開或重新載入頁面並成功解鎖計為一次觀看；不是不重複人數，也不會按影片串流請求重複計算。</p>
+        <label for="shareEmails">限定收件者電子郵件（選填，最多 20 位）<textarea id="shareEmails" rows="2" placeholder="以逗號、分號或換行分隔" aria-describedby="shareEmailHelp"></textarea></label>
+        <p class="share-manager-help" id="shareEmailHelp">不填則不驗證電子郵件；指定後，收件者每次開啟須以電子郵件驗證碼驗證。驗證碼 10 分鐘內有效。</p>
+        <p class="share-manager-notice" id="shareEmailUnavailable" hidden>尚未設定寄信服務（SMTP），暫時無法限定收件者。請聯絡管理員設定；仍可使用密碼與到期限制。</p>
+        <label class="share-check"><input id="shareWatermarkEnabled" type="checkbox" checked> 顯示視覺浮水印（含已驗證的收件者與時間）</label>
+        <label for="shareWatermarkText">浮水印文字<input id="shareWatermarkText" type="text" maxlength="80" value="僅供授權觀看"></label>
+        <label class="share-check"><input id="shareSubtitlesEnabled" type="checkbox" checked> 允許觀看現有字幕（原文／中文／雙語）</label>
+        <p class="share-manager-help">浮水印僅供嚇阻，不是 DRM；隱藏下載按鈕也無法防止錄影、截圖或技術性下載。</p>
+        <button class="share-primary" id="shareCreateButton" type="submit">建立分享連結</button>
+      </fieldset>
+    </form>
+    <section aria-labelledby="shareListTitle">
+      <div class="share-manager-list-heading"><h3 id="shareListTitle">連結與觀看統計</h3><button id="shareRefreshButton" type="button">重新整理</button></div>
+      <p class="share-manager-help">既有連結只能管理與查看統計，無法再次取得完整網址。取消後，已開啟的播放頁會於下一次授權檢查停止（最遲約 15 秒）。</p>
+      <div class="share-link-list" id="shareLinkList"></div>
+    </section>
+  </dialog>
+  <script src="/static/share-manager.js" defer></script>
   <script src="/static/app.js" defer></script>
 </body>
 </html>

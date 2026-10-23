@@ -14,6 +14,7 @@ import io
 import base64
 import html
 import hmac
+import time
 from collections.abc import Mapping
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,6 +24,7 @@ from http.cookies import SimpleCookie
 from . import app_version, admin, ai, auth, backups, budget, captions, jobs, languages, rag, search, speech, store, subtitle_layout, usage
 from . import build_commit
 from .admin_routes import AdminRoutes
+from .share_routes import ShareRoutes
 from .downloader import (
     DownloadBlockedError,
     DownloadDurationLimitError,
@@ -1242,6 +1244,8 @@ def _start_processing_job(job, video=None):
 def _ai_request_context(method):
     def dispatch(handler):
         path, _ = handler._api_path()
+        if path.startswith("/s/"):
+            return method(handler)
         match = re.match(r"/api/videos/([^/]+)/([^/]+)", path)
         video_id, operation = match.groups() if match else ("", path[:200])
         with usage.context(handler._owner(), operation, video_id):
@@ -1260,11 +1264,11 @@ def _mutation_request(method):
     return dispatch
 
 
-class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
+class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
     server_version = "Vidora/1.0"
 
     def log_message(self, format_string, *args):
-        print(f"[{self.log_date_time_string()}] {format_string % args}")
+        print(f"[{self.log_date_time_string()}] {store.redact(format_string % args)}")
 
     def _json(self, status, payload):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -1282,7 +1286,7 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
             try:
                 path, _ = self._api_path()
                 admin.record_error("http", f"HTTP {status}（{type(message).__name__}）；未保存要求或回應內容。",
-                                   owner=self._owner(), operation=self.command + " " + path[:180])
+                                   owner=self._owner(), operation=store.redact(self.command + " " + path)[:180])
             except Exception:
                 pass
         self._json(status, {"error": str(message)})
@@ -1429,6 +1433,8 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
 
     def do_GET(self):
         path, query = self._api_path()
+        if path.startswith("/s/"):
+            return self._public_share("GET", path)
         if path == "/":
             if auth.enabled() and not auth.read_session(self._cookie(auth.COOKIE_NAME)):
                 return self._redirect("/login")
@@ -1466,6 +1472,9 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
                 # its bounds are the ones the server enforces (G07).
                 "caption_style": captions.style_schema(),
             })
+        match = re.fullmatch(r"/api/videos/([^/]+)/shares", path)
+        if match:
+            return self._share_management("GET", match.group(1))
         if path == "/api/folders":
             archived = query.get("archived", [""])[0]
             archived_filter = archived in {"1", "true"} if archived else None
@@ -1676,6 +1685,8 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
     @_ai_request_context
     def do_POST(self):
         path, query = self._api_path()
+        if path.startswith("/s/"):
+            return self._public_share("POST", path)
         if path.startswith("/api/admin/") or path == "/api/admin":
             return self._admin_api("POST", path, query)
         if path == "/auth/logout":
@@ -1703,6 +1714,9 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
         if not self._require_api_access() or not self._require_same_origin():
             return
         try:
+            match = re.fullmatch(r"/api/videos/([^/]+)/shares", path)
+            if match:
+                return self._share_management("POST", match.group(1))
             if path == "/api/folders":
                 body = self._body()
                 folder = store.create_folder(body.get("name", ""), owner=self._owner())
@@ -2042,6 +2056,9 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
             return self._admin_api("DELETE", path, query)
         if not self._require_api_access() or not self._require_same_origin():
             return
+        match = re.fullmatch(r"/api/videos/([^/]+)/shares/([^/]+)", path)
+        if match:
+            return self._share_management("DELETE", match.group(1), match.group(2))
         match = re.fullmatch(r"/api/videos/([^/]+)/chat", path)
         if match:
             video_id = match.group(1)
@@ -2088,6 +2105,8 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
+        if relative_path == "share.html":
+            self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -2869,8 +2888,9 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
         filename = _safe_filename(f"{video['title']}-字幕{suffix}")
         return self._stream_object(asset["storage_key"], asset["mime_type"] or "video/mp4", filename)
 
-    def _stream_object(self, storage_key, mime_type, filename=""):
-        """Serve one stored object with range support, private to its owner."""
+    def _stream_object(self, storage_key, mime_type, filename="", *,
+                       cache_control="private, max-age=0, must-revalidate", access_check=None):
+        """Serve a private object with range support and optional ongoing authorization."""
         range_header = self.headers.get("Range", "")
         stream = None
         headers_sent = False
@@ -2905,10 +2925,13 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
                 return
             actual_end = min(end if end is not None else size - 1, size - 1)
             length = actual_end - start + 1
+            if access_check and not access_check():
+                return self._error(403, "影片觀看授權已失效。")
+            last_access_check = time.monotonic()
             self.send_response(206 if partial else 200)
             self.send_header("Content-Type", mime_type or "application/octet-stream")
             self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Cache-Control", "private, max-age=0, must-revalidate")
+            self.send_header("Cache-Control", cache_control)
             self.send_header("Content-Length", str(length))
             if filename:
                 self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{urllib.parse.quote(filename)}")
@@ -2921,6 +2944,11 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
                 chunk = stream.read(min(1024 * 1024, remaining))
                 if not chunk:
                     break
+                if access_check and time.monotonic() - last_access_check >= 1:
+                    if not access_check():
+                        self.close_connection = True
+                        break
+                    last_access_check = time.monotonic()
                 self.wfile.write(chunk)
                 remaining -= len(chunk)
         except (BrokenPipeError, ConnectionResetError):

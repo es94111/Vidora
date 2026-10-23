@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1417">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <title>分享影片 · Vidora</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/share.css">
+  <script src="/static/share.js" defer></script>
+</head>
+<body>
+  <main class="share-page" aria-labelledby="shareTitle">
+    <header class="share-heading">
+      <span class="share-brand" aria-label="Vidora 影片分享">vidora <span>唯讀分享</span></span>
+      <h1 id="shareTitle">分享影片</h1>
+      <p>這是獨立的影片觀看頁面，無須建立 Vidora 帳號。</p>
+    </header>
+    <p class="share-status" id="shareStatus" role="status" aria-live="polite">正在確認分享連結…</p>
+    <p class="share-error" id="shareError" role="alert" hidden></p>
+    <form class="share-unlock" id="shareUnlockForm" hidden aria-labelledby="shareUnlockTitle" aria-describedby="sharePrivacy">
+      <h2 id="shareUnlockTitle">驗證觀看權限</h2>
+      <fieldset id="shareUnlockFields">
+        <legend class="sr-only">分享連結驗證</legend>
+        <div id="sharePasswordRow" hidden>
+          <label for="shareGuestPassword">觀看密碼</label>
+          <input id="shareGuestPassword" type="password" maxlength="128" autocomplete="off">
+        </div>
+        <div id="shareEmailRow" hidden>
+          <label for="shareGuestEmail">收件者電子郵件</label>
+          <input id="shareGuestEmail" type="email" maxlength="254" autocomplete="email" inputmode="email" spellcheck="false" autocapitalize="none" aria-describedby="shareCodeHelp">
+          <button id="shareSendCode" type="button">寄送驗證碼</button>
+          <p id="shareCodeHelp">若此電子郵件符合授權條件，將收到 6 位數驗證碼，10 分鐘內有效。修改電子郵件或密碼後須重新寄送。</p>
+          <p id="shareCodeStatus" role="status" aria-live="polite"></p>
+          <div id="shareCodeRow" hidden>
+            <label for="shareGuestCode">電子郵件驗證碼</label>
+            <input id="shareGuestCode" type="text" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" disabled>
+          </div>
+        </div>
+        <p id="sharePrivacy">密碼與驗證碼不會放入網址或瀏覽器儲存空間。每次新開或重新載入頁面並成功解鎖，會計為一次觀看。</p>
+        <button class="share-primary" id="shareUnlockButton" type="submit">驗證並觀看</button>
+      </fieldset>
+    </form>
+    <section id="sharePlayback" hidden aria-label="分享影片播放器">
+      <div class="share-player" id="sharePlayerWrap">
+        <video id="sharedVideo" controls playsinline preload="metadata" controlslist="nodownload nofullscreen noremoteplayback" disablepictureinpicture disableremoteplayback x-webkit-airplay="deny" aria-label="分享影片"></video>
+        <div class="share-watermark" id="shareWatermark" aria-hidden="true" hidden></div>
+        <button class="share-fullscreen" id="shareFullscreen" type="button" aria-label="切換包含浮水印的全螢幕">全螢幕</button>
+      </div>
+      <p class="share-expiry" id="shareExpiry"></p>
+      <p class="share-notice">此頁僅供授權觀看。視覺浮水印只是嚇阻措施，不是 DRM，無法防止錄影、截圖或技術性下載。請尊重影片擁有者的分享範圍。</p>
+    </section>
+    <button id="shareRetry" type="button" hidden>重新確認分享連結</button>
+    <noscript><p class="share-error">請啟用 JavaScript，才能驗證並觀看此分享影片。</p></noscript>
+  </main>
+</body>
+</html>

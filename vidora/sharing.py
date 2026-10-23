@@ -1,0 +1,495 @@
+"""Revocable, video-scoped guest access, separate from application login sessions."""
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import smtplib
+import ssl
+import time
+import uuid
+from datetime import datetime, timezone
+from email.message import EmailMessage
+
+from . import admin, auth, store
+
+
+TOKEN_PATTERN = r"[A-Za-z0-9_-]{43}"
+VIEW_COOKIE = "vidora_share_view"
+VIEW_TTL = 8 * 60 * 60
+CODE_TTL = 10 * 60
+HISTORY_DAYS = 30
+PASSWORD_ITERATIONS = 600_000
+GENERIC_CODE_MESSAGE = "若此電子郵件獲准觀看，將收到一封含六位數驗證碼的郵件，驗證碼於 10 分鐘後失效。"
+
+
+class ShareError(ValueError):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def install_schema(db):
+    statements = (
+        """CREATE TABLE video_shares (
+            id TEXT PRIMARY KEY,
+            video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+            owner TEXT NOT NULL,
+            token_hash TEXT NOT NULL UNIQUE,
+            source_version INTEGER NOT NULL,
+            label TEXT NOT NULL DEFAULT '',
+            password_hash TEXT NOT NULL DEFAULT '',
+            expires_at INTEGER,
+            max_views INTEGER CHECK (max_views IS NULL OR max_views > 0),
+            allowed_emails_json TEXT NOT NULL DEFAULT '[]',
+            watermark_enabled INTEGER NOT NULL DEFAULT 1,
+            watermark_text TEXT NOT NULL DEFAULT '',
+            subtitles_enabled INTEGER NOT NULL DEFAULT 1,
+            view_count INTEGER NOT NULL DEFAULT 0,
+            last_view_at INTEGER,
+            revoked_at INTEGER,
+            created_at INTEGER NOT NULL
+        )""",
+        "CREATE INDEX idx_video_shares_owner ON video_shares(owner, video_id, created_at)",
+        """CREATE TABLE share_views (
+            session_hash TEXT PRIMARY KEY,
+            share_id TEXT NOT NULL REFERENCES video_shares(id) ON DELETE CASCADE,
+            viewer_email TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL
+        )""",
+        "CREATE INDEX idx_share_views_history ON share_views(share_id, created_at DESC)",
+        """CREATE TABLE share_daily_views (
+            share_id TEXT NOT NULL REFERENCES video_shares(id) ON DELETE CASCADE,
+            day TEXT NOT NULL,
+            views INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (share_id, day)
+        )""",
+        """CREATE TABLE share_challenges (
+            id_hash TEXT PRIMARY KEY,
+            share_id TEXT NOT NULL REFERENCES video_shares(id) ON DELETE CASCADE,
+            email TEXT NOT NULL,
+            code_hash TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            delivered INTEGER NOT NULL DEFAULT 0
+        )""",
+        "CREATE INDEX idx_share_challenges_expiry ON share_challenges(expires_at)",
+        """CREATE TABLE share_rate_limits (
+            key_hash TEXT PRIMARY KEY,
+            count INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL
+        )""",
+    )
+    for statement in statements:
+        db.execute(statement)
+
+
+def _now():
+    return int(time.time())
+
+
+def _iso(timestamp):
+    return datetime.fromtimestamp(timestamp, timezone.utc).isoformat() if timestamp is not None else None
+
+
+def _hash(value):
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _mac(value):
+    key = os.environ.get("VIDORA_SESSION_SECRET", "").strip().encode("utf-8")
+    return hmac.new(key, value.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def enabled():
+    try:
+        return auth.validate_config()
+    except (RuntimeError, ValueError):
+        return False
+
+
+def _require_enabled():
+    if not enabled():
+        raise ShareError(503, "對外分享需要先設定完整的 Google 登入，才能確保訪客僅有觀看權限。")
+
+
+def _text(value, label, maximum):
+    if not isinstance(value, str) or len(value) > maximum or any(ord(c) < 32 for c in value):
+        raise ShareError(400, f"{label}格式不正確，最多 {maximum} 個字元。")
+    return value.strip()
+
+
+def _email(value):
+    value = _text(value, "電子郵件", 254).lower()
+    if not re.fullmatch(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}", value):
+        raise ShareError(400, "電子郵件格式不正確。")
+    return value
+
+
+def _smtp_config():
+    host = os.environ.get("VIDORA_SMTP_HOST", "").strip()
+    sender = os.environ.get("VIDORA_SMTP_FROM", "").strip()
+    security = os.environ.get("VIDORA_SMTP_SECURITY", "starttls").strip().lower() or "starttls"
+    port = int(os.environ.get("VIDORA_SMTP_PORT", "") or (465 if security == "ssl" else 587))
+    username = os.environ.get("VIDORA_SMTP_USERNAME", "").strip()
+    password = os.environ.get("VIDORA_SMTP_PASSWORD", "")
+    if not host or any(c.isspace() for c in host) or security not in {"starttls", "ssl"} or not 1 <= port <= 65535:
+        raise ValueError("SMTP configuration is incomplete")
+    if bool(username) != bool(password):
+        raise ValueError("SMTP credentials are incomplete")
+    return {"host": host, "port": port, "sender": _email(sender), "security": security,
+            "username": username, "password": password}
+
+
+def email_available():
+    try:
+        _smtp_config()
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
+def send_code(email, code):
+    config = _smtp_config()
+    message = EmailMessage()
+    message["From"] = config["sender"]
+    message["To"] = email
+    message["Subject"] = "Vidora 影片觀看驗證碼"
+    message.set_content(
+        f"你的 Vidora 影片觀看驗證碼為：{code}\n\n"
+        "驗證碼於 10 分鐘後失效，僅能使用一次。請勿轉交驗證碼。\n"
+        "若不是你提出觀看要求，請忽略此郵件。\n"
+    )
+    context = ssl.create_default_context()
+    if config["security"] == "ssl":
+        client = smtplib.SMTP_SSL(config["host"], config["port"], timeout=10, context=context)
+    else:
+        client = smtplib.SMTP(config["host"], config["port"], timeout=10)
+    with client:
+        if config["security"] == "starttls":
+            client.ehlo()
+            client.starttls(context=context)
+            client.ehlo()
+        if config["username"]:
+            client.login(config["username"], config["password"])
+        client.send_message(message)
+
+
+def _password_hash(password):
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), PASSWORD_ITERATIONS)
+    return f"pbkdf2_sha256${PASSWORD_ITERATIONS}${salt}${digest.hex()}"
+
+
+def _password_matches(password, encoded):
+    if not encoded:
+        return True
+    if not isinstance(password, str) or len(password) > 128:
+        return False
+    try:
+        algorithm, iterations, salt, expected = encoded.split("$")
+        iterations = int(iterations)
+        if algorithm != "pbkdf2_sha256" or not 100_000 <= iterations <= 2_000_000:
+            return False
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), iterations)
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(digest.hex(), expected)
+
+
+def _expiry(value, now):
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or len(value) > 80:
+        raise ShareError(400, "到期時間格式不正確。")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError("timezone required")
+        timestamp = int(parsed.timestamp())
+    except (ValueError, OverflowError, OSError) as error:
+        raise ShareError(400, "到期時間必須包含時區。") from error
+    if timestamp <= now:
+        raise ShareError(400, "到期時間必須晚於現在。")
+    return timestamp
+
+
+def _boolean(payload, key, default):
+    value = payload.get(key, default)
+    if not isinstance(value, bool):
+        raise ShareError(400, f"{key} 必須是布林值。")
+    return int(value)
+
+
+def create_share(video_id, owner, payload):
+    _require_enabled()
+    video = store.get_video(video_id, owner=owner)
+    if not video or not video.get("media_key"):
+        raise ShareError(404, "找不到可分享的影片檔案。")
+    now = _now()
+    label = _text(payload.get("label", ""), "分享名稱", 80)
+    password = payload.get("password", "")
+    if not isinstance(password, str) or (password and not 8 <= len(password) <= 128):
+        raise ShareError(400, "分享密碼需為 8–128 個字元。")
+    expires_at = _expiry(payload.get("expires_at"), now)
+    max_views = payload.get("max_views")
+    if max_views is not None and (type(max_views) is not int or not 1 <= max_views <= 1_000_000):
+        raise ShareError(400, "觀看上限需為 1–1000000 的整數，或留空表示不限。")
+    recipients = payload.get("allowed_emails", [])
+    if not isinstance(recipients, list) or len(recipients) > 20:
+        raise ShareError(400, "指定收件人最多 20 個電子郵件。")
+    recipients = sorted({_email(value) for value in recipients})
+    if recipients and not email_available():
+        raise ShareError(503, "尚未設定 SMTP 郵件服務，無法啟用 Email 驗證。")
+    watermark = _boolean(payload, "watermark_enabled", True)
+    watermark_text = _text(payload.get("watermark_text", "僅供授權觀看"), "浮水印文字", 80)
+    subtitles = _boolean(payload, "subtitles_enabled", True)
+    token = secrets.token_urlsafe(32)
+    share_id = str(uuid.uuid4())
+    password_hash = _password_hash(password) if password else ""
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        current = db.execute("SELECT owner, media_key, current_source_version FROM videos WHERE id = ?", (video_id,)).fetchone()
+        if not current or current["owner"] != owner or not current["media_key"]:
+            raise ShareError(404, "找不到可分享的影片檔案。")
+        db.execute(
+            "INSERT INTO video_shares(id, video_id, owner, token_hash, source_version, label, password_hash, "
+            "expires_at, max_views, allowed_emails_json, watermark_enabled, watermark_text, subtitles_enabled, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (share_id, video_id, owner, _hash(token), current["current_source_version"], label, password_hash,
+             expires_at, max_views, json.dumps(recipients), watermark, watermark_text, subtitles, now),
+        )
+    row = next(item for item in list_shares(video_id, owner) if item["id"] == share_id)
+    return {**row, "path": f"/s/{token}/"}
+
+
+_SHARE_QUERY = (
+    "SELECT s.*, v.current_source_version AS live_source_version, v.media_key, "
+    "v.media_type, v.title, v.translated_title, v.duration_ms "
+    "FROM video_shares s JOIN videos v ON v.id = s.video_id AND v.owner = s.owner "
+)
+
+
+def _status(row, now, capacity=True):
+    if row["revoked_at"] is not None:
+        return "revoked"
+    if row["expires_at"] is not None and row["expires_at"] <= now:
+        return "expired"
+    if row["source_version"] != row["live_source_version"]:
+        return "source_changed"
+    if not row["media_key"]:
+        return "unavailable"
+    if capacity and row["max_views"] is not None and row["view_count"] >= row["max_views"]:
+        return "exhausted"
+    return "active"
+
+
+def _owner_allowed(owner):
+    return admin.account_allowed(owner, auth.allowed_emails())
+
+
+def _assert_active(row, now, capacity=True):
+    if row is None:
+        raise ShareError(404, "找不到這個分享連結。")
+    status = _status(row, now, capacity)
+    if status != "active":
+        messages = {"expired": "這個分享連結已到期。", "exhausted": "這個分享連結已達觀看次數上限。",
+                    "revoked": "這個分享連結已取消。", "source_changed": "影片來源已變更，請向分享者索取新連結。"}
+        raise ShareError(410, messages.get(status, "這個分享連結已無法使用。"))
+    if not _owner_allowed(row["owner"]):
+        raise ShareError(410, "這個分享連結已無法使用。")
+    return row
+
+
+def _masked_email(email):
+    if not email:
+        return ""
+    local, domain = email.split("@", 1)
+    return f"{local[:1]}***@{domain}"
+
+
+def list_shares(video_id, owner):
+    now = _now()
+    owner_allowed = enabled() and _owner_allowed(owner)
+    with store.connect() as db:
+        rows = db.execute(_SHARE_QUERY + "WHERE s.video_id = ? AND s.owner = ? ORDER BY s.created_at DESC, s.rowid DESC",
+                          (video_id, owner)).fetchall()
+        result = []
+        for row in rows:
+            status = _status(row, now)
+            item = {key: row[key] for key in ("id", "label", "max_views", "view_count", "watermark_text")}
+            item.update({key: _iso(row[key]) for key in ("created_at", "expires_at", "revoked_at", "last_view_at")})
+            item.update({key: bool(row[key]) for key in ("watermark_enabled", "subtitles_enabled")})
+            item.update(password_protected=bool(row["password_hash"]), allowed_emails=json.loads(row["allowed_emails_json"]),
+                        status=status if owner_allowed or status != "active" else "unavailable")
+            item["daily_views"] = [dict(r) for r in db.execute(
+                "SELECT day, views FROM share_daily_views WHERE share_id = ? AND day >= ? ORDER BY day",
+                (row["id"], _iso(now - (HISTORY_DAYS - 1) * 86400)[:10]),
+            )]
+            item["recent_views"] = [{"started_at": _iso(r["created_at"]), "email": _masked_email(r["viewer_email"])}
+                                    for r in db.execute(
+                                        "SELECT created_at, viewer_email FROM share_views WHERE share_id = ? "
+                                        "AND created_at >= ? ORDER BY created_at DESC, rowid DESC LIMIT 20",
+                                        (row["id"], now - HISTORY_DAYS * 86400),
+                                    )]
+            result.append(item)
+    return result
+
+
+def revoke_share(video_id, share_id, owner):
+    with store.connect() as db:
+        result = db.execute(
+            "UPDATE video_shares SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ? AND video_id = ? AND owner = ?",
+            (_now(), share_id, video_id, owner),
+        )
+        if not result.rowcount:
+            raise ShareError(404, "找不到這個分享連結。")
+        db.execute("DELETE FROM share_challenges WHERE share_id = ?", (share_id,))
+
+
+def _lookup(token, capacity=True):
+    _require_enabled()
+    with store.connect() as db:
+        row = db.execute(_SHARE_QUERY + "WHERE s.token_hash = ?", (_hash(token),)).fetchone()
+    return _assert_active(row, _now(), capacity)
+
+
+def share_info(token):
+    row = _lookup(token)
+    return {"password_required": bool(row["password_hash"]), "email_required": bool(json.loads(row["allowed_emails_json"]))}
+
+
+def _limits(limits):
+    now = _now()
+    blocked = False
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("DELETE FROM share_rate_limits WHERE expires_at <= ?", (now,))
+        for scope, maximum, seconds in limits:
+            bucket = now // seconds
+            key = _mac(f"rate:{scope}:{bucket}")
+            row = db.execute("SELECT count FROM share_rate_limits WHERE key_hash = ?", (key,)).fetchone()
+            if row and row[0] >= maximum:
+                blocked = True
+        if not blocked:
+            for scope, maximum, seconds in limits:
+                bucket = now // seconds
+                key = _mac(f"rate:{scope}:{bucket}")
+                db.execute(
+                    "INSERT INTO share_rate_limits(key_hash, count, expires_at) VALUES (?, 1, ?) "
+                    "ON CONFLICT(key_hash) DO UPDATE SET count = count + 1",
+                    (key, (bucket + 1) * seconds),
+                )
+    if blocked:
+        raise ShareError(429, "嘗試次數過多，請稍後再試。")
+
+
+def _access_limit(token, client, protected):
+    identity = _mac(f"client:{client}")
+    token_hash = _hash(token)
+    maximum, seconds = (10, 600) if protected else (60, 60)
+    _limits([(f"access:{token_hash}:{identity}", maximum, seconds),
+             (f"access-total:{token_hash}", maximum * 30, seconds)])
+
+
+def request_code(token, payload, client):
+    row = _lookup(token)
+    if not json.loads(row["allowed_emails_json"]):
+        raise ShareError(400, "這個分享連結不需要 Email 驗證。")
+    if not email_available():
+        raise ShareError(503, "郵件驗證服務尚未就緒，請聯絡分享者。")
+    email = _email(payload.get("email", ""))
+    _access_limit(token, client, True)
+    if not _password_matches(payload.get("password", ""), row["password_hash"]):
+        raise ShareError(403, "分享密碼不正確。")
+    email_key = _mac(email)
+    identity = _mac(f"client:{client}")
+    _limits([(f"code-minute:{row['id']}:{email_key}", 1, 60),
+             (f"code-email:{row['id']}:{email_key}", 5, 3600),
+             (f"code-client:{row['id']}:{identity}", 5, 600),
+             (f"code-total:{row['id']}", 30, 3600)])
+    challenge = secrets.token_urlsafe(32)
+    if email not in json.loads(row["allowed_emails_json"]):
+        return {"message": GENERIC_CODE_MESSAGE, "challenge": challenge}
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    challenge_hash = _hash(challenge)
+    now = _now()
+    with store.connect() as db:
+        db.execute("DELETE FROM share_challenges WHERE expires_at <= ?", (now,))
+        db.execute(
+            "INSERT INTO share_challenges(id_hash, share_id, email, code_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (challenge_hash, row["id"], email, _mac(f"otp:{challenge_hash}:{code}"), now, now + CODE_TTL),
+        )
+    try:
+        send_code(email, code)
+    except Exception as error:
+        with store.connect() as db:
+            db.execute("DELETE FROM share_challenges WHERE id_hash = ?", (challenge_hash,))
+        raise ShareError(503, "無法寄送驗證碼，請稍後重試或聯絡分享者。") from error
+    with store.connect() as db:
+        db.execute("UPDATE share_challenges SET delivered = 1 WHERE id_hash = ?", (challenge_hash,))
+    return {"message": GENERIC_CODE_MESSAGE, "challenge": challenge}
+
+
+def open_view(token, payload, client):
+    row = _lookup(token)
+    recipients = json.loads(row["allowed_emails_json"])
+    _access_limit(token, client, bool(recipients or row["password_hash"]))
+    if not _password_matches(payload.get("password", ""), row["password_hash"]):
+        raise ShareError(403, "分享密碼或驗證碼不正確。")
+    email = _email(payload.get("email", "")) if recipients else ""
+    challenge = payload.get("challenge", "")
+    code = payload.get("code", "")
+    if recipients and (not isinstance(challenge, str) or not re.fullmatch(TOKEN_PATTERN, challenge)
+                       or not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code)):
+        raise ShareError(403, "分享密碼或驗證碼不正確。")
+    now = _now()
+    session = secrets.token_urlsafe(32)
+    invalid_code = False
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        current = db.execute(_SHARE_QUERY + "WHERE s.id = ?", (row["id"],)).fetchone()
+        _assert_active(current, now)
+        if recipients:
+            challenge_hash = _hash(challenge)
+            saved = db.execute("SELECT * FROM share_challenges WHERE id_hash = ? AND share_id = ?",
+                               (challenge_hash, row["id"])).fetchone()
+            valid = (email in recipients and saved and saved["email"] == email and saved["expires_at"] > now
+                     and saved["delivered"] and saved["attempts"] < 5
+                     and hmac.compare_digest(saved["code_hash"], _mac(f"otp:{challenge_hash}:{code}")))
+            if not valid:
+                invalid_code = True
+                db.execute("UPDATE share_challenges SET attempts = attempts + 1 WHERE id_hash = ? AND share_id = ?",
+                           (challenge_hash, row["id"]))
+            else:
+                db.execute("DELETE FROM share_challenges WHERE id_hash = ?", (challenge_hash,))
+        if not invalid_code:
+            expires = min(now + VIEW_TTL, current["expires_at"] or now + VIEW_TTL)
+            db.execute("INSERT INTO share_views(session_hash, share_id, viewer_email, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+                       (_hash(session), row["id"], email, now, expires))
+            db.execute("UPDATE video_shares SET view_count = view_count + 1, last_view_at = ? WHERE id = ?", (now, row["id"]))
+            db.execute("INSERT INTO share_daily_views(share_id, day, views) VALUES (?, ?, 1) "
+                       "ON CONFLICT(share_id, day) DO UPDATE SET views = views + 1", (row["id"], _iso(now)[:10]))
+            db.execute("DELETE FROM share_views WHERE created_at < ? AND expires_at <= ?", (now - HISTORY_DAYS * 86400, now))
+            db.execute("DELETE FROM share_daily_views WHERE day < ?", (_iso(now - (HISTORY_DAYS - 1) * 86400)[:10],))
+    if invalid_code:
+        raise ShareError(403, "分享密碼或驗證碼不正確，驗證碼最多可嘗試 5 次。")
+    return {"session": session, "expires_at": expires, "share": dict(current), "viewer_email": email}
+
+
+def authorized_view(token, session):
+    _require_enabled()
+    if not isinstance(session, str) or not re.fullmatch(TOKEN_PATTERN, session):
+        raise ShareError(401, "請先通過分享驗證以觀看影片。")
+    now = _now()
+    with store.connect() as db:
+        row = db.execute(_SHARE_QUERY + "WHERE s.token_hash = ?", (_hash(token),)).fetchone()
+        _assert_active(row, now, capacity=False)
+        view = db.execute("SELECT viewer_email, expires_at FROM share_views WHERE session_hash = ? AND share_id = ?",
+                          (_hash(session), row["id"])).fetchone()
+    if not view or view["expires_at"] <= now:
+        raise ShareError(401, "觀看授權已到期，請重新開啟分享連結。")
+    return {"share": dict(row), "viewer_email": view["viewer_email"], "expires_at": view["expires_at"]}

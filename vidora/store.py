@@ -2995,6 +2995,7 @@ MAX_JOB_EVENT_BYTES = 2000
 MAX_JOB_DETAIL_BYTES = 16000
 LEASE_SECONDS = 120
 SECRET_PATTERNS = (
+    (re.compile(r"(/s/)[A-Za-z0-9_-]{43}(?=/|[?\s\"']|$)"), r"\1[已隱藏分享連結]"),
     (re.compile(r"(?i)\b(sk-[a-z0-9][a-z0-9._-]{6,})"), "[已隱藏金鑰]"),
     (re.compile(r"(?i)\b(bearer)\s+[a-z0-9._~+/=-]{8,}"), r"\1 [已隱藏]"),
     (re.compile(r"(?i)\b(authorization|x-api-key|api[-_]?key|access[-_]?token|refresh[-_]?token|"

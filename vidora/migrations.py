@@ -690,6 +690,11 @@ def _job_execution_start(db, owner):
     _add_columns(db, "processing_jobs", {"started_at": "TEXT"})
 
 
+def _video_sharing(db, owner):
+    from . import sharing
+    sharing.install_schema(db)
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -713,6 +718,7 @@ MIGRATIONS = (
     (20, "video_title_translation", _video_title_translation),
     (21, "pricing_catalog", _pricing_catalog),
     (22, "job_execution_start", _job_execution_start),
+    (23, "video_sharing", _video_sharing),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 
