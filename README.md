@@ -27,6 +27,7 @@ Vidora 是一個私密、以逐字稿為優先的影片學習工作區。v1 版�
 - 將每個長時間操作都排入同一個背景工作服務：轉錄、翻譯、摘要產生與字幕呈現各自建立工作，工作會在頁面關閉後繼續、從最後完成的階段接續，並可從 **處理工作** 取消或重試。檢視器不再等待長時間的同步請求，第二次點擊也無法將相同工作重複排入佇列。
 - 可選擇要求 Google 登入，並將存取限制在管理員維護的電子郵件允許清單。一般使用者 API 仍依擁有者範圍；明確設定的管理員則有獨立、受權限保護的維運 API。
 - 開啟 **管理後台**（`/admin`）進行依角色範圍的維運：使用者、AI 供應商與加密金鑰、請求／錯誤歷史、告警、備份、成本估算與預算、品質分析、管理員稽核、跨使用者工作、健康檢查、CSV 匯出、保留政策，以及 30 天總覽。角色只來自部署環境變數。
+- 可選擇使用 ChatGPT Desktop 本機 stdio MCP，以唯讀方式搜尋 Vidora 錯誤紀錄；設定與隱私限制見[本機 MCP 說明](docs/chatgpt-mcp.md)。
 - 保留先前的字幕修訂版本與閱讀素材版本，因此取代來源、重新轉錄、翻譯或編輯字幕都不會破壞先前的結果。
 
 ## 在本機執行
@@ -45,7 +46,7 @@ python run.py
 
 ## 測試
 
-測試執行器使用標準函式庫；請先安裝 `requirements.txt` 以執行已儲存金鑰的加密測試。測試不需要網路存取；每個測試都會建立用完即丟的資料庫，並以模擬物件取代 AI、儲存與下載供應商。前端測試另外需要在 `PATH` 中有 Node，缺少時會自動略過。選用的管理員快速測試會在已安裝的 Chromium 瀏覽器中執行，找不到可啟動的瀏覽器時會自動略過；設定 `VIDORA_TEST_BROWSER` 為瀏覽器執行檔即可明確選擇。SQLite 必須以 JSON 函式建置（官方 Python 映像檔已提供），標籤篩選會用到。
+測試執行器使用標準函式庫；請先安裝 `requirements.txt` 以執行已儲存金鑰的加密測試。MCP 協定整合測試需要選用的 `requirements-mcp.txt`，未安裝時會略過該測試；CI 會安裝兩份需求。測試不需要網路存取；每個測試都會建立用完即丟的資料庫，並以模擬物件取代 AI、儲存與下載供應商。前端測試另外需要在 `PATH` 中有 Node，缺少時會自動略過。選用的管理員快速測試會在已安裝的 Chromium 瀏覽器中執行，找不到可啟動的瀏覽器時會自動略過；設定 `VIDORA_TEST_BROWSER` 為瀏覽器執行檔即可明確選擇。SQLite 必須以 JSON 函式建置（官方 Python 映像檔已提供），標籤篩選會用到。
 
 ```sh
 python3 -m unittest discover -s tests -t .
@@ -96,8 +97,8 @@ python3 -m unittest discover -s tests -t .
 
 | 工作流程 | 觸發條件 | 檢查 |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | 對 `main` 的 Pull Request 與推送 | 安裝 `requirements.txt`，並在 Python 3.12 上執行完整測試套件，前端測試載具使用 Node 24。 |
-| `.github/workflows/security.yml` | Pull Request、對 `main` 的推送，以及每週排程 | 對執行階段相依性執行 `pip-audit`、對完整 Git 歷史執行 Gitleaks、Semgrep Python 規則，以及對工作流程檔案執行 zizmor。 |
+| `.github/workflows/ci.yml` | 對 `main` 的 Pull Request 與推送 | 安裝 `requirements.txt` 與選用的 `requirements-mcp.txt`，並在 Python 3.12 上執行完整測試套件，前端測試載具使用 Node 24。 |
+| `.github/workflows/security.yml` | Pull Request、對 `main` 的推送，以及每週排程 | 對執行階段與選用 MCP 相依性執行 `pip-audit`、對完整 Git 歷史執行 Gitleaks、Semgrep Python 規則，以及對工作流程檔案執行 zizmor。 |
 | `.github/workflows/container-security.yml` | `Dockerfile` 或 `requirements.txt` 變更、對 `main` 的推送，以及每週排程 | 建置映像檔並以 Trivy 掃描其作業系統與 Python 套件。 |
 
 每次掃描都會將報告寫入工作流程執行摘要，並上傳為成品保留 30 天。符合設定門檻的發現（Trivy 為 HIGH/CRITICAL，Semgrep 為 ERROR）會使工作失敗，因此必要的檢查會阻擋有弱點的變更。
