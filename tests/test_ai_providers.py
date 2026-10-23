@@ -122,7 +122,7 @@ class RequestRoutingTests(unittest.TestCase):
         self.assertEqual(args[0], "https://chat.example/v1/chat/completions")
         self.assertEqual(args[2], "chat-key")
         self.assertEqual(json.loads(args[1])["model"], "chat-model")
-        self.assertEqual(kwargs, {})
+        self.assertEqual(kwargs, {"timeout": ai.CHAT_TIMEOUT})
 
     def test_transcription_goes_to_the_speech_provider(self):
         with tempfile.TemporaryDirectory() as directory, \
@@ -1009,8 +1009,23 @@ class OpenRetryTests(unittest.TestCase):
         _, error, urlopen, sleep = self.open_with([timeout, self.success()])
         self.assertEqual(urlopen.call_count, 1)
         sleep.assert_not_called()
-        self.assertIn("無法連線至 AI 服務", str(error))
+        self.assertIn("AI 服務在 120 秒內未回應", str(error))
         self.assertNotIn("DNS", str(error))
+
+    def test_a_socket_timeout_while_waiting_for_the_answer_is_explained(self):
+        _, error, urlopen, sleep = self.open_with([TimeoutError("timed out")])
+        self.assertEqual(urlopen.call_count, 1)
+        sleep.assert_not_called()
+        message = str(error)
+        self.assertIn("AI 服務在 120 秒內未回應", message)
+        self.assertNotIn("timed out", message)
+
+    def test_a_connection_dropped_while_waiting_for_the_answer_is_explained(self):
+        reset = ConnectionResetError(104, "Connection reset by peer")
+        _, error, urlopen, sleep = self.open_with([reset])
+        self.assertEqual(urlopen.call_count, 1)
+        sleep.assert_not_called()
+        self.assertIn("無法連線至 AI 服務", str(error))
 
     def test_retry_can_be_switched_off(self):
         for failure in (self.dns_failure(), self.http_error(429)):
