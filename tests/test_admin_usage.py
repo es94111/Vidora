@@ -519,8 +519,9 @@ class ProviderUsageIntegrationTests(UsageTestCase):
         self.assertEqual(request.call_count, 1, "the clip is sent inline, with no upload or cleanup")
         self.assertEqual(request.call_args.args[0].full_url, "https://generativelanguage.googleapis.com/v1beta/interactions")
         payload = json.loads(request.call_args.args[0].data)
-        self.assertEqual(payload["input"][0]["type"], "audio")
-        self.assertNotIn("uri", payload["input"][0])
+        self.assertEqual(payload["input"][0]["type"], "user_input")
+        self.assertEqual(payload["input"][0]["content"][0]["type"], "audio")
+        self.assertNotIn("uri", payload["input"][0]["content"][0])
         row = self.records()[0]
         self.assertEqual((row["input_tokens"], row["output_tokens"]), (41, 17))
         self.assertEqual(row["status"], "success")
