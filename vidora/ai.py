@@ -922,10 +922,16 @@ def translate_cue_batch(segments, glossary, preceding_context=""):
     ) or "（未提供）"
     items = []
     source_by_id = {}
+    untranslated = set()
     for segment in segments:
         segment_id = int(segment["id"])
-        words = segment.get("word_timings") or []
         source_by_id[segment_id] = segment
+        if not str(segment.get("source_text") or "").strip():
+            # Nothing to translate. Asking anyway invites exactly the blank
+            # reply that used to fail the whole batch.
+            untranslated.add(segment_id)
+            continue
+        words = segment.get("word_timings") or []
         items.append({
             "id": segment_id,
             "text": segment["source_text"],
@@ -935,6 +941,56 @@ def translate_cue_batch(segments, glossary, preceding_context=""):
                 for index, word in enumerate(words)
             ],
         })
+    raw = ""
+    by_id = {}
+    if items:
+        raw, by_id = _request_cue_translations(items, dictionary, preceding_context)
+        by_id, raw = _recover_cue_reply(
+            source_by_id, by_id, items, dictionary, preceding_context, raw,
+        )
+    results = []
+    blank = []
+    missing = []
+    for segment_id, segment in source_by_id.items():
+        if segment_id in untranslated:
+            results.append({"id": segment_id, "text": "", "cues": []})
+            continue
+        entry = by_id.get(segment_id)
+        if entry is None:
+            missing.append(segment_id)
+            continue
+        text, normalized_fragments = _cue_translation(segment, entry)
+        if not text:
+            blank.append(segment_id)
+            continue
+        if not normalized_fragments:
+            normalized_fragments = [{
+                "text": text,
+                "start_ms": int(segment["start_ms"]),
+                "end_ms": int(segment["end_ms"]),
+                "source_segment_ids": [segment_id],
+                "source_word_ranges": [],
+            }]
+        results.append({"id": segment_id, "text": text, "cues": normalized_fragments})
+    if missing or blank:
+        parts = []
+        if missing:
+            parts.append(f"缺少字幕 id：{_id_list(sorted(missing))}")
+        if blank:
+            parts.append(f"空白字幕 id：{_id_list(blank)}")
+        raise TranslationFormatError(
+            f"翻譯服務回傳不完整的譯文（{'；'.join(parts)}），請稍後重試。",
+            _translation_detail(
+                sorted(source_by_id),
+                [key for key, value in by_id.items() if str(value.get("text") or "").strip()],
+                raw, blank, missing,
+            ),
+        )
+    return results
+
+
+def _request_cue_translations(items, dictionary, preceding_context):
+    """Ask the model for cue translations; return its raw reply and the entries keyed by id."""
     prompt = (
         "將影片字幕翻譯成台灣繁體中文。保留人名、產品名、程式碼和語氣；依術語表統一用詞。"
         "只回傳 JSON：{\"translations\":[{\"id\":1,\"text\":\"完整譯文\","
@@ -966,79 +1022,91 @@ def translate_cue_batch(segments, glossary, preceding_context=""):
     except (ValueError, TypeError, AttributeError) as error:
         raise TranslationFormatError(
             f"翻譯服務回傳的內容無法解析（{type(error).__name__}：{error}），請稍後重試。",
-            _translation_detail(sorted(source_by_id), [], raw),
+            _translation_detail([item["id"] for item in items], [], raw),
         ) from error
-    expected = set(source_by_id)
-    if set(by_id) != expected:
-        missing = sorted(expected - set(by_id))
-        raise TranslationFormatError(
-            "翻譯服務未依序回傳所有字幕，請稍後重試。",
-            _translation_detail(sorted(expected), sorted(by_id), raw, missing_ids=missing),
-        )
-    results = []
-    for segment_id, segment in source_by_id.items():
-        entry = by_id[segment_id]
-        fragments = entry.get("fragments")
-        text = str(entry.get("text") or "").strip()
-        normalized_fragments = []
-        words = segment.get("word_timings") or []
-        valid_ranges = []
-        if words and isinstance(fragments, list) and fragments:
-            for fragment in fragments:
-                try:
-                    fragment_text = str(fragment.get("text") or "").strip()
-                    word_start = int(fragment["word_start"])
-                    word_end = int(fragment["word_end"])
-                except (AttributeError, KeyError, TypeError, ValueError):
-                    valid_ranges = []
-                    break
-                if (not fragment_text or word_start < 0 or word_end < word_start
-                        or word_end >= len(words)):
-                    valid_ranges = []
-                    break
-                valid_ranges.append((word_start, word_end, fragment_text))
-            if valid_ranges and valid_ranges[0][0] == 0 and valid_ranges[-1][1] == len(words) - 1:
-                if all(valid_ranges[index][1] + 1 == valid_ranges[index + 1][0]
-                       for index in range(len(valid_ranges) - 1)):
-                    for word_start, word_end, fragment_text in valid_ranges:
-                        first, last = words[word_start], words[word_end]
-                        start = max(int(segment["start_ms"]), int(first["start_ms"]))
-                        end = min(int(segment["end_ms"]), int(last["end_ms"]))
-                        if end <= start:
-                            normalized_fragments = []
-                            break
-                        normalized_fragments.append({
-                            "text": fragment_text,
-                            "start_ms": start,
-                            "end_ms": end,
-                            "source_segment_ids": [segment_id],
-                            "source_word_ranges": [{
-                                "segment_id": segment_id,
-                                "word_start": word_start,
-                                "word_end": word_end,
-                            }],
-                        })
-        if normalized_fragments:
-            text = _join_words([fragment["text"] for fragment in normalized_fragments])
-        if not text:
-            raise TranslationFormatError(
-                f"翻譯服務回傳空白字幕 id：{segment_id}，請稍後重試。",
-                _translation_detail(
-                    sorted(source_by_id),
-                    [key for key, value in by_id.items() if value.get("text")],
-                    raw, [segment_id],
-                ),
+    return raw, by_id
+
+
+def _cue_translation(segment, entry):
+    """Return the translated text and its word-aligned cues for one reply entry."""
+    segment_id = int(segment["id"])
+    text = str(entry.get("text") or "").strip()
+    normalized_fragments = []
+    words = segment.get("word_timings") or []
+    fragments = entry.get("fragments")
+    valid_ranges = []
+    if words and isinstance(fragments, list) and fragments:
+        for fragment in fragments:
+            try:
+                fragment_text = str(fragment.get("text") or "").strip()
+                word_start = int(fragment["word_start"])
+                word_end = int(fragment["word_end"])
+            except (AttributeError, KeyError, TypeError, ValueError):
+                valid_ranges = []
+                break
+            if (not fragment_text or word_start < 0 or word_end < word_start
+                    or word_end >= len(words)):
+                valid_ranges = []
+                break
+            valid_ranges.append((word_start, word_end, fragment_text))
+        if valid_ranges and valid_ranges[0][0] == 0 and valid_ranges[-1][1] == len(words) - 1:
+            if all(valid_ranges[index][1] + 1 == valid_ranges[index + 1][0]
+                   for index in range(len(valid_ranges) - 1)):
+                for word_start, word_end, fragment_text in valid_ranges:
+                    first, last = words[word_start], words[word_end]
+                    start = max(int(segment["start_ms"]), int(first["start_ms"]))
+                    end = min(int(segment["end_ms"]), int(last["end_ms"]))
+                    if end <= start:
+                        normalized_fragments = []
+                        break
+                    normalized_fragments.append({
+                        "text": fragment_text,
+                        "start_ms": start,
+                        "end_ms": end,
+                        "source_segment_ids": [segment_id],
+                        "source_word_ranges": [{
+                            "segment_id": segment_id,
+                            "word_start": word_start,
+                            "word_end": word_end,
+                        }],
+                    })
+    if normalized_fragments:
+        text = _join_words([fragment["text"] for fragment in normalized_fragments])
+    return text, normalized_fragments
+
+
+def _recover_cue_reply(source_by_id, by_id, items, dictionary, preceding_context, raw):
+    """Ask again for the cues the model left out or answered with an empty translation.
+
+    Only the affected cues are repeated, so the request stays small and the rest of
+    the reply is kept. A reply that skipped an id may also have cut off its last cue,
+    which is asked for again in the first round. Whatever is still missing or blank is
+    reported afterwards, so one degraded reply no longer fails a whole batch.
+    """
+    needed = {
+        item["id"] for item in items
+        if item["id"] not in by_id or not _cue_translation(source_by_id[item["id"]], by_id[item["id"]])[0]
+    }
+    wanted = set(needed)
+    if by_id and len(by_id) < len(items):
+        wanted.add(list(by_id)[-1])
+    for _ in range(TRANSLATION_RETRY_LIMIT):
+        if not needed:
+            break
+        try:
+            retried_raw, extra = _request_cue_translations(
+                [item for item in items if item["id"] in wanted], dictionary, preceding_context,
             )
-        if not normalized_fragments:
-            normalized_fragments = [{
-                "text": text,
-                "start_ms": int(segment["start_ms"]),
-                "end_ms": int(segment["end_ms"]),
-                "source_segment_ids": [segment_id],
-                "source_word_ranges": [],
-            }]
-        results.append({"id": segment_id, "text": text, "cues": normalized_fragments})
-    return results
+        except TranslationFormatError:
+            break
+        raw = retried_raw
+        for segment_id in wanted:
+            entry = extra.get(segment_id)
+            if entry is not None and _cue_translation(source_by_id[segment_id], entry)[0]:
+                by_id[segment_id] = entry
+                needed.discard(segment_id)
+        wanted = set(needed)
+    return by_id, raw
 
 
 def _request_translations(items, dictionary, preceding_context):
