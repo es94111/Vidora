@@ -24,12 +24,17 @@ jobs:
         with:
           persist-credentials: false
 
+      # actions/setup-python 在 macOS 上固定使用 /Users/runner 當工具目錄，自架 runner 需要 root
+      # 才建立得起來，因此改用 uv 取得 Python 並在每次執行建立乾淨的虛擬環境。
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements.txt
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+
+      - name: Create Python 3.12 virtual environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv venv --clear --seed --python 3.12 "$RUNNER_TEMP/venv"
+          printf '%s\n' "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
 
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
