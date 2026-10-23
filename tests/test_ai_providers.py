@@ -358,10 +358,13 @@ class GeminiTranscriptionTests(unittest.TestCase):
         self.assertEqual(api_key, "gemini-key")
         self.assertEqual(payload["model"], "gemini-3.5-transcribe")
         self.assertEqual(payload["input"], [{
-            "type": "audio",
-            "data": base64.b64encode(self.AUDIO).decode("ascii"),
-            "mime_type": "audio/wav",
-        }])
+            "type": "user_input",
+            "content": [{
+                "type": "audio",
+                "data": base64.b64encode(self.AUDIO).decode("ascii"),
+                "mime_type": "audio/wav",
+            }],
+        }], "the clip travels inside a step, which every gateway forwards")
         self.assertEqual(payload["generation_config"]["transcription_config"], {
             "mode": {"type": "verbatim", "timestamp_granularities": ["word"]},
             "language_codes": ["cmn-Hans-CN"],
@@ -397,14 +400,27 @@ class GeminiTranscriptionTests(unittest.TestCase):
         )
         _, _, payload = request.call_args.args
         self.assertNotIn("generation_config", payload)
-        self.assertEqual(payload["input"][0]["type"], "text")
-        self.assertEqual(payload["input"][1], {
+        content = payload["input"][0]["content"]
+        self.assertEqual(payload["input"][0]["type"], "user_input")
+        self.assertEqual(content[0]["type"], "text")
+        self.assertEqual(content[1], {
             "type": "audio",
             "data": base64.b64encode(self.AUDIO).decode("ascii"),
             "mime_type": "audio/wav",
         })
         self.assertEqual(transcript["text"], "逐字稿")
         self.assertEqual(transcript["segments"], [], "plain text leaves the clip as one cue")
+
+    def test_a_reply_that_asks_for_the_clip_is_reported_as_missing_audio(self):
+        with self.assertRaises(RuntimeError) as raised:
+            self.transcribe(interaction_response("請提供音訊檔案或連結。"))
+        self.assertEqual(str(raised.exception), ai.MISSING_AUDIO_HINT)
+
+    def test_a_transcript_mentioning_audio_is_not_mistaken_for_a_refusal(self):
+        words = [word("請提供音訊檔案", 0.1, 1.2)]
+        transcript = ai._gemini_transcript(interaction_response("請提供音訊檔案", words))
+        self.assertEqual(transcript["text"], "請提供音訊檔案")
+        self.assertEqual(len(transcript["segments"]), 1, "annotated words are a real transcript")
 
     def test_a_long_run_of_speech_is_split_into_cue_sized_segments(self):
         words = [word(f"w{index}", index * 0.5, index * 0.5 + 0.4) for index in range(30)]
@@ -513,9 +529,12 @@ class GatewayTranscriptionTests(unittest.TestCase):
         payload = json.loads(opened.call_args_list[1].args[0].data)
         self.assertEqual(payload["model"], ai.GEMINI_TRANSCRIPTION_MODEL)
         self.assertEqual(payload["input"], [{
-            "type": "audio",
-            "data": base64.b64encode(self.AUDIO).decode("ascii"),
-            "mime_type": "audio/wav",
+            "type": "user_input",
+            "content": [{
+                "type": "audio",
+                "data": base64.b64encode(self.AUDIO).decode("ascii"),
+                "mime_type": "audio/wav",
+            }],
         }])
         self.assertIn("https://proxy.example/v1", ai._GEMINI_GATEWAYS)
 

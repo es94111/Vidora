@@ -108,6 +108,13 @@ _OFFSET_SECONDS = re.compile(r"\s*([0-9]+(?:\.[0-9]+)?)\s*s?\s*")
 _VERSION_SEGMENT = re.compile(r"v[0-9]+[a-z]*")
 # Gemini puts the wait for a rate-limited request in the error body.
 _RETRY_DELAY_FIELD = re.compile(r'"retryDelay"\s*:\s*"?([0-9]+(?:\.[0-9]+)?)s')
+# A request whose audio was dropped leaves only the prompt behind, so the model
+# answers by asking for the clip instead of transcribing it.
+_MISSING_AUDIO_REPLY = re.compile(
+    r"(?:請|请)?\s*(?:提供|上傳|上传|附上|貼上|贴上).{0,12}(?:音訊|音讯|音檔|音档|音频|聲音|声音|錄音|录音|語音|语音)"
+    r"|(?:provide|upload|attach|include|send).{0,24}(?:audio|sound|recording|voice)",
+    re.IGNORECASE,
+)
 
 # How a service is spoken to. ``auto`` guesses from the host; the other values
 # are explicit, so a gateway or proxy is not misread because of its address.
@@ -119,6 +126,10 @@ TRANSCRIPTION_NOT_FOUND_HINT = (
     "找不到轉錄端點 /audio/transcriptions；若這是 Gemini 或其代理，"
     "請把 API 格式設為 gemini（Gemini 位址通常以 /v1beta 結尾），"
     "或改用支援 OpenAI 轉錄的服務。"
+)
+MISSING_AUDIO_HINT = (
+    "Gemini 轉錄服務沒有收到音訊，只回覆要求提供音訊；"
+    "請確認此端點與模型支援 Interactions API 的內嵌音訊輸入。"
 )
 
 # Inside a container loopback is the container itself, so a local AI service on
@@ -673,11 +684,14 @@ def _gemini_transcribe(provider, audio_path, language="", roots=None):
     api_key = provider["api_key"]
     payload = {
         "model": provider["model"],
-        "input": [{
+        # The Interactions API takes a list of steps. A bare content part is
+        # legal, but gateways that forward only the step's text then drop the
+        # audio, so the clip always travels inside a ``user_input`` step.
+        "input": [{"type": "user_input", "content": [{
             "type": "audio",
             "data": base64.b64encode(Path(audio_path).read_bytes()).decode("ascii"),
             "mime_type": _gemini_audio_type(audio_path),
-        }],
+        }]}],
     }
     if "transcribe" in provider["model"].lower():
         transcription = {"mode": {"type": "verbatim", "timestamp_granularities": ["word"]}}
@@ -688,7 +702,7 @@ def _gemini_transcribe(provider, audio_path, language="", roots=None):
     else:
         # A general Gemini model reads audio through a prompt and answers with
         # plain text, so the clip becomes a single subtitle.
-        payload["input"].insert(0, {"type": "text", "text": "逐字轉錄這段音訊，只回傳逐字稿文字。"})
+        payload["input"][0]["content"].insert(0, {"type": "text", "text": "逐字轉錄這段音訊，只回傳逐字稿文字。"})
     candidates = roots or _gemini_api_roots(provider["base_url"])
     for index, root in enumerate(candidates):
         try:
@@ -722,6 +736,8 @@ def _gemini_transcript(response):
     segments = _gemini_segments(words)
     if not text and not segments:
         raise RuntimeError("Gemini 轉錄服務沒有回傳文字，請稍後重試。")
+    if not segments and len(text) <= 80 and _MISSING_AUDIO_REPLY.search(text):
+        raise RuntimeError(MISSING_AUDIO_HINT)
     # The interaction does not report the detected language, so detection is left
     # to the caller instead of being invented here.
     return {"text": text, "language": "", "segments": segments}
