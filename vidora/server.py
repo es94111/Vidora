@@ -3323,7 +3323,9 @@ def _serve():
         if auth.enabled():
             print(f"Google OAuth is enabled with an email allowlist. Set {ai.CHAT_KEY_HINT} to enable AI features.")
         else:
-            print(f"Authentication is disabled; keep this instance on a trusted network. Set {ai.CHAT_KEY_HINT} to enable AI features.")
+            print(f"Authentication is disabled; anyone who can reach this address has full API access. Set {ai.CHAT_KEY_HINT} to enable AI features.")
+            if host not in {"127.0.0.1", "localhost", "::1"}:
+                print("VIDORA_HOST is not a loopback address: publish the port on 127.0.0.1 only, or enable Google sign-in before exposing it.")
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nStopping Vidora.")

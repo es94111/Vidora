@@ -9,6 +9,9 @@ COPY --from=deno /deno /usr/local/bin/deno
 ARG BUILD_VERSION=""
 ARG BUILD_COMMIT=""
 
+# 容器內的程式必須監聽所有介面，主機才能透過 -p 對應連進來；對外暴露的範圍
+# 由部署時的 -p 決定（預設只發佈到 127.0.0.1）。未啟用 Google 登入時不要用
+# -p 8000:8000 對外開放。
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     VIDORA_HOST=0.0.0.0 \
