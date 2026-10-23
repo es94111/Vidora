@@ -138,6 +138,8 @@ tar xzf runner.tar.gz
 
 `./svc.sh install` 會建立登入時自動啟動的 LaunchAgent（`~/Library/LaunchAgents/actions.runner.es94111-Vidora.vidora-mac.plist`），重新開機後會自行連回 GitHub；`./svc.sh status`、`stop`、`start` 可控制服務，日誌在 `~/Library/Logs/actions.runner.es94111-Vidora.vidora-mac/`。
 
+同一台機器只註冊一個 runner：再開一個終端機用 `./run.sh` 跑第二個 runner，兩者標籤相同會互相搶工作、共用同一個系統暫存目錄，而且終端機一關工作就中斷，它的工作目錄一旦損壞（例如殘留 `refs/heads/main 2`）還會讓 `actions/checkout` 失敗於 `fatal: bad object`。要移除多餘的 runner，先停掉它的程序，再以 `gh api -X POST repos/es94111/Vidora/actions/runners/remove-token --jq .token` 取得 token 後執行 `./config.sh remove --token "$TOKEN"`。
+
 `actions/setup-python` 在 macOS 上會固定把工具目錄指到 `/Users/runner/hostedtoolcache`（上游 `v7.1.0` 仍是如此），自架 runner 沒有 root 權限建立該目錄而失敗，因此工作流程改用 `astral-sh/setup-uv` 取得 Python 3.12，並在每次執行以 `uv venv --seed` 建立乾淨的虛擬環境，`pip` 快取沿用使用者家目錄，不需要預先在這台 Mac 安裝 Python。
 
 服務是由最小環境啟動，工作需要的工具必須位於 runner 目錄 `.path` 檔案所列的 `PATH` 中（`gh`、`docker`、`git` 等；Homebrew 的 `/opt/homebrew/bin` 與 Docker CLI 所在的 `~/.docker/bin` 都不在預設 `PATH`）。修改 `.path` 或 `.env` 後要 `./svc.sh stop && ./svc.sh start` 才會生效。`gh` 由工作流程提供的 `GH_TOKEN` 認證，不需要在 runner 上登入。
