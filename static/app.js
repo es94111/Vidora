@@ -5293,6 +5293,9 @@ window.addEventListener("hashchange", () => {
   openVideo(match[1]).catch((error) => notify(error.message));
 });
 
+window.VidoraSharing?.init({
+  request, getVideo: () => state.video, openDialog, closeDialog, dialog: $("#shareManagerDialog"),
+});
 wireEvents();
 /** Keep the page, the service information and the running build in agreement (G01). */
 function renderBuildInfo() {
