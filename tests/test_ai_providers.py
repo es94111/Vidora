@@ -736,6 +736,11 @@ class TranslateCueBatchTests(unittest.TestCase):
         with mock.patch.object(ai, "complete", return_value=raw):
             return ai.translate_cue_batch(segments or self.SEGMENTS, [])
 
+    @staticmethod
+    def requested_ids(call):
+        prompt = call.args[0][1]["content"]
+        return [item["id"] for item in json.loads(prompt.split("待翻譯片段：\n")[1])]
+
     def test_a_fenced_reply_is_parsed(self):
         result = self.translate(self.reply("```json\n", "\n```"))
         self.assertEqual([item["text"] for item in result], ["你好", "世界"])
@@ -755,6 +760,61 @@ class TranslateCueBatchTests(unittest.TestCase):
             self.translate(reply)
         self.assertIn("缺少的 id：514", error.exception.detail)
         self.assertIn("空白譯文的 id：（無）", error.exception.detail)
+
+    def test_a_blank_and_a_skipped_cue_are_both_requested_again(self):
+        first = json.dumps({"translations": [{"id": 513, "text": ""}]})
+        retry = json.dumps({"translations": [
+            {"id": 513, "text": "你好"}, {"id": 514, "text": "世界"},
+        ]})
+        with mock.patch.object(ai, "complete", side_effect=[first, retry]) as complete:
+            result = ai.translate_cue_batch(self.SEGMENTS, [])
+        self.assertEqual([item["text"] for item in result], ["你好", "世界"])
+        self.assertEqual(complete.call_count, 2)
+        self.assertEqual(self.requested_ids(complete.call_args_list[1]), [513, 514])
+
+    def test_a_blank_translation_is_requested_again(self):
+        first = json.dumps({"translations": [
+            {"id": 513, "text": "你好"}, {"id": 514, "text": "  "},
+        ]})
+        retry = json.dumps({"translations": [{"id": 514, "text": "世界"}]})
+        with mock.patch.object(ai, "complete", side_effect=[first, retry]) as complete:
+            result = ai.translate_cue_batch(self.SEGMENTS, [])
+        self.assertEqual([item["text"] for item in result], ["你好", "世界"])
+        self.assertEqual(complete.call_count, 2)
+        self.assertEqual(self.requested_ids(complete.call_args_list[1]), [514])
+
+    def test_blank_translations_that_stay_blank_are_all_reported(self):
+        reply = json.dumps({"translations": [
+            {"id": 513, "text": " "}, {"id": 514, "text": ""},
+        ]})
+        with mock.patch.object(ai, "complete", return_value=reply) as complete:
+            with self.assertRaises(ai.TranslationFormatError) as error:
+                ai.translate_cue_batch(self.SEGMENTS, [])
+        self.assertEqual(complete.call_count, 1 + ai.TRANSLATION_RETRY_LIMIT)
+        self.assertIn("空白字幕 id：513, 514", str(error.exception))
+        self.assertIn("空白譯文的 id：513, 514", error.exception.detail)
+
+    def test_a_retry_cannot_fill_an_id_it_was_not_asked_for(self):
+        first = json.dumps({"translations": [
+            {"id": 513, "text": "你好"}, {"id": 514, "text": ""},
+        ]})
+        retry = json.dumps({"translations": [
+            {"id": 513, "text": "別人的"}, {"id": 514, "text": "世界"},
+        ]})
+        with mock.patch.object(ai, "complete", side_effect=[first, retry]):
+            result = ai.translate_cue_batch(self.SEGMENTS, [])
+        self.assertEqual([item["text"] for item in result], ["你好", "世界"])
+
+    def test_a_cue_without_source_text_is_not_sent_to_the_model(self):
+        segments = [
+            self.SEGMENTS[0],
+            {"id": 514, "source_text": "   ", "start_ms": 1000, "end_ms": 2000, "word_timings": []},
+        ]
+        reply = json.dumps({"translations": [{"id": 513, "text": "你好"}]})
+        with mock.patch.object(ai, "complete", return_value=reply) as complete:
+            result = ai.translate_cue_batch(segments, [])
+        self.assertEqual([item["text"] for item in result], ["你好", ""])
+        self.assertEqual(self.requested_ids(complete.call_args_list[0]), [513])
 
     def test_word_fragments_map_back_to_source_times(self):
         segments = [{
