@@ -1080,8 +1080,8 @@ def _recover_cue_reply(source_by_id, by_id, items, dictionary, preceding_context
 
     Only the affected cues are repeated, so the request stays small and the rest of
     the reply is kept. A reply that skipped an id may also have cut off its last cue,
-    which is asked for again in the first round. Whatever is still missing or blank is
-    reported afterwards, so one degraded reply no longer fails a whole batch.
+    which is asked for again in the first round. Cues still missing or blank after
+    those retries get one simpler text-only request before an error is raised.
     """
     needed = {
         item["id"] for item in items
@@ -1106,6 +1106,22 @@ def _recover_cue_reply(source_by_id, by_id, items, dictionary, preceding_context
                 by_id[segment_id] = entry
                 needed.discard(segment_id)
         wanted = set(needed)
+    if needed:
+        fallback_items = [
+            {"id": item["id"], "text": item["text"]}
+            for item in items if item["id"] in needed
+        ]
+        try:
+            fallback_raw, fallback = _request_translations(
+                fallback_items, dictionary, preceding_context,
+            )
+        except TranslationFormatError:
+            return by_id, raw
+        raw = fallback_raw
+        for segment_id, text in fallback:
+            if segment_id in needed and text:
+                by_id[segment_id] = {"id": segment_id, "text": text}
+                needed.discard(segment_id)
     return by_id, raw
 
 

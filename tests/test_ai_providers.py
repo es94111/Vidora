@@ -783,6 +783,53 @@ class TranslateCueBatchTests(unittest.TestCase):
         self.assertEqual(complete.call_count, 2)
         self.assertEqual(self.requested_ids(complete.call_args_list[1]), [514])
 
+    def test_a_persistently_blank_cue_falls_back_to_plain_translation(self):
+        first = json.dumps({"translations": [
+            {"id": 513, "text": "你好"}, {"id": 514, "text": ""},
+        ]})
+        blank_retry = json.dumps({"translations": [{"id": 514, "text": ""}]})
+        fallback = json.dumps({"translations": [{"id": 514, "text": "世界"}]})
+        with mock.patch.object(
+            ai, "complete", side_effect=[first, blank_retry, blank_retry, fallback],
+        ) as complete:
+            result = ai.translate_cue_batch(self.SEGMENTS, [])
+        self.assertEqual([item["text"] for item in result], ["你好", "世界"])
+        self.assertEqual(complete.call_count, 2 + ai.TRANSLATION_RETRY_LIMIT)
+        fallback_prompt = complete.call_args.args[0][1]["content"]
+        self.assertIn("待翻譯片段：", fallback_prompt)
+        self.assertIn('"text": "World"', fallback_prompt)
+        self.assertEqual(result[1]["cues"], [{
+            "text": "世界", "start_ms": 1000, "end_ms": 2000,
+            "source_segment_ids": [514], "source_word_ranges": [],
+        }])
+
+    def test_reported_blank_from_a_full_batch_is_recovered_with_plain_translation(self):
+        segments = [
+            {"id": index, "source_text": f"line {index}", "start_ms": index * 1000,
+             "end_ms": (index + 1) * 1000, "word_timings": []}
+            for index in range(752, 772)
+        ]
+        first = json.dumps({"translations": [
+            {"id": index, "text": "isCompositeError" if index == 759 else f"譯文{index}"}
+            for index in range(752, 771)
+        ] + [{"id": 771, "text": ""}]})
+        failed_retry = json.dumps({"translations": [
+            {"id": 759, "text": "isCompositeError"}, {"id": 771, "text": ""},
+        ]})
+        fallback = json.dumps({"translations": [{"id": 771, "text": "最後一句"}]})
+        with mock.patch.object(
+            ai, "complete", side_effect=[first, failed_retry, failed_retry, fallback],
+        ) as complete:
+            result = ai.translate_cue_batch(segments, [])
+        self.assertEqual(len(result), 20)
+        self.assertEqual(result[7]["text"], "isCompositeError")
+        self.assertEqual(result[-1]["text"], "最後一句")
+        self.assertEqual(complete.call_count, 2 + ai.TRANSLATION_RETRY_LIMIT)
+        fallback_items = json.loads(
+            complete.call_args.args[0][1]["content"].split("待翻譯片段：\n")[1]
+        )
+        self.assertEqual([item["id"] for item in fallback_items], [771])
+
     def test_blank_translations_that_stay_blank_are_all_reported(self):
         reply = json.dumps({"translations": [
             {"id": 513, "text": " "}, {"id": 514, "text": ""},
@@ -790,7 +837,7 @@ class TranslateCueBatchTests(unittest.TestCase):
         with mock.patch.object(ai, "complete", return_value=reply) as complete:
             with self.assertRaises(ai.TranslationFormatError) as error:
                 ai.translate_cue_batch(self.SEGMENTS, [])
-        self.assertEqual(complete.call_count, 1 + ai.TRANSLATION_RETRY_LIMIT)
+        self.assertEqual(complete.call_count, 2 + ai.TRANSLATION_RETRY_LIMIT)
         self.assertIn("空白字幕 id：513, 514", str(error.exception))
         self.assertIn("空白譯文的 id：513, 514", error.exception.detail)
 
