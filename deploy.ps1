@@ -25,13 +25,15 @@ docker pull es94111/vidora:latest
 
 # .env 為選用；有的話才載入。VIDORA_DATA_DIR / VIDORA_HOST 在容器內固定，
 # 避免 .env.example 的 ./data、127.0.0.1 蓋掉映像檔設定。
+# 連接埠只發佈到回送位址；未啟用 Google 登入時，區網上的任何人都能使用完整 API。
+# 已設定 VIDORA_GOOGLE_* 且要從其他裝置連線時，才把 127.0.0.1:8000:8000 改成 8000:8000。
 $dockerArgs = @(
     'run', '-d',
     '--name', 'vidora',
     '--platform', 'linux/amd64',
     '--add-host=host.docker.internal:host-gateway',
     '--restart', 'unless-stopped',
-    '-p', '8000:8000',
+    '-p', '127.0.0.1:8000:8000',
     '-v', "$ScriptDir\data:/data"
 )
 $envFile = Join-Path $ScriptDir '.env'

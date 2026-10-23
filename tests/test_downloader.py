@@ -401,3 +401,86 @@ class DownloadVideoTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             downloader.download_video("http://127.0.0.1/x.mp4", self.output_dir, 1024)
         self.assertEqual(FakeYoutubeDL.instances, [])
+
+
+try:
+    import yt_dlp
+except ImportError:  # pragma: no cover - requirements.txt always installs it
+    yt_dlp = None
+
+
+@unittest.skipIf(yt_dlp is None, "yt-dlp is not installed")
+class GuardedYoutubeDLTests(GuardedConnectionTests):
+    """yt-dlp resolves redirects and fetches fragments with its own HTTP client."""
+
+    def guarded(self):
+        return downloader._guarded_youtube_dl(yt_dlp)(
+            {"quiet": True, "no_warnings": True, "socket_timeout": 5}, auto_init=False,
+        )
+
+    def url(self, path):
+        return f"http://127.0.0.1:{self.port}{path}"
+
+    def test_every_request_goes_through_the_guarded_handler(self):
+        with self.guarded() as ydl:
+            handlers = ydl._request_director.handlers
+            self.assertEqual(list(handlers), ["Urllib"])
+            self.assertEqual(
+                tuple(handlers["Urllib"]._SUPPORTED_URL_SCHEMES), ("http", "https", "data"),
+            )
+
+    def test_a_non_public_peer_is_blocked(self):
+        RedirectTargets.routes = {"/ok": (200, None)}
+        with self.guarded() as ydl:
+            with self.assertRaises(Exception) as caught:
+                ydl.urlopen(self.url("/ok"))
+        self.assertEqual(str(caught.exception), downloader.BLOCKED_MESSAGE)
+
+    def test_a_redirect_to_a_private_address_is_rejected(self):
+        self.allow_loopback()
+        RedirectTargets.routes = {"/start": (302, "http://169.254.169.254/latest/meta-data/")}
+        with self.guarded() as ydl:
+            with self.assertRaises(Exception) as caught:
+                ydl.urlopen(self.url("/start"))
+        self.assertEqual(str(caught.exception), downloader.BLOCKED_MESSAGE)
+
+    def test_a_public_redirect_is_followed(self):
+        self.allow_loopback()
+        RedirectTargets.routes = {"/start": (302, "/final"), "/final": (200, None)}
+        with self.guarded() as ydl:
+            response = ydl.urlopen(self.url("/start"))
+            self.addCleanup(response.close)
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.url, self.url("/final"))
+
+    def test_non_http_schemes_are_refused(self):
+        with self.guarded() as ydl:
+            for target in ("ftp://example.com/a.mp4", "file:///etc/passwd"):
+                with self.assertRaises(Exception, msg=target):
+                    ydl.urlopen(target)
+
+    def test_the_guarded_class_downloads_through_the_guard(self):
+        self.allow_loopback()
+        body = b"\x00\x00\x00 ftypisom" + b"\x00" * 512
+
+        class MediaHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        media_server = ThreadingHTTPServer(("127.0.0.1", 0), MediaHandler)
+        threading.Thread(target=media_server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+        self.addCleanup(media_server.server_close)
+        self.addCleanup(media_server.shutdown)
+        output_dir = Path(tempfile.mkdtemp(prefix="vidora-download-")).resolve()
+        self.addCleanup(__import__("shutil").rmtree, output_dir, ignore_errors=True)
+        url = f"http://127.0.0.1:{media_server.server_address[1]}/v.mp4"
+        _, _, media_path = downloader.download_video(url, output_dir, 10**6)
+        self.assertEqual(media_path.suffix, ".mp4")
+        self.assertGreater(media_path.stat().st_size, 0)

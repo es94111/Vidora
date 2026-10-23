@@ -158,6 +158,59 @@ def _follow_public_url(url, max_redirects=MAX_REDIRECTS, opener=None):
     raise ValueError("影片網址重新導向次數過多。")
 
 
+def _guarded_youtube_dl(yt_dlp):
+    """Return a YoutubeDL that keeps every HTTP hop on the guarded connections.
+
+    yt-dlp resolves redirects and fetches manifests and fragments with its own
+    HTTP client, so validating only the start URL leaves those requests
+    unchecked. Replacing its request handler routes every request, including
+    redirect targets and secondary media URLs, through the peer check.
+    """
+    try:
+        from yt_dlp.networking._urllib import ProxyHandler, RedirectHandler, UrllibRH
+    except (ImportError, AttributeError):
+        return yt_dlp.YoutubeDL
+
+    class _ValidatingRedirectHandler(RedirectHandler):
+        def redirect_request(self, request, response, code, message, headers, new_url):
+            try:
+                _validate_public_url(urllib.parse.urljoin(request.full_url, new_url))
+            except ValueError:
+                response.close()
+                raise
+            return super().redirect_request(request, response, code, message, headers, new_url)
+
+    class _GuardedUrllibRH(UrllibRH):
+        RH_KEY = "Urllib"
+        RH_NAME = "Urllib"
+        _SUPPORTED_URL_SCHEMES = ("http", "https", "data")
+
+        def _create_instance(self, proxies, cookiejar, legacy_ssl_support=None):
+            opener = urllib.request.OpenerDirector()
+            opener.addheaders = []
+            for handler in (
+                ProxyHandler(proxies),
+                _GuardedHTTPHandler(debuglevel=int(bool(self.verbose))),
+                _GuardedHTTPSHandler(context=self._make_sslcontext(legacy_ssl_support)),
+                urllib.request.HTTPCookieProcessor(cookiejar),
+                urllib.request.DataHandler(),
+                urllib.request.UnknownHandler(),
+                urllib.request.HTTPDefaultErrorHandler(),
+                urllib.request.HTTPErrorProcessor(),
+                _ValidatingRedirectHandler(),
+            ):
+                opener.add_handler(handler)
+            return opener
+
+    class _GuardedYoutubeDL(yt_dlp.YoutubeDL):
+        def build_request_director(self, handlers, preferences=None):
+            # Only the guarded handler is kept, so no alternative client can
+            # bypass the peer check.
+            return super().build_request_director([_GuardedUrllibRH], preferences)
+
+    return _GuardedYoutubeDL
+
+
 def _limit_filter(max_bytes, max_duration_ms):
     """Skip a video before downloading when its size or duration is already known."""
     def check(info, *, incomplete=False):
@@ -184,6 +237,7 @@ def download_video(url, output_dir, max_bytes, max_duration_ms=None):
         raise ImportError("網址匯入需要 yt-dlp；請重新安裝 requirements.txt。") from error
 
     safe_url = _follow_public_url(url)
+    downloader_class = _guarded_youtube_dl(yt_dlp)
     output_dir = Path(output_dir)
     exceeded_limit = False
 
@@ -211,7 +265,7 @@ def download_video(url, output_dir, max_bytes, max_duration_ms=None):
         "match_filter": _limit_filter(max_bytes, max_duration_ms),
     }
     try:
-        with yt_dlp.YoutubeDL(options) as downloader:
+        with downloader_class(options) as downloader:
             info = downloader.extract_info(safe_url, download=True)
             if not info:
                 raise ValueError("找不到可下載的影片。")
