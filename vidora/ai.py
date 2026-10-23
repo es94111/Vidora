@@ -1,6 +1,7 @@
 import collections
 import ast
 import base64
+import http.client
 import ipaddress
 import json
 import os
@@ -38,6 +39,10 @@ GEMINI_TRANSCRIPTION_MODEL = "gemini-3.5-transcribe"
 # the native API under /v1beta, whatever path the address is configured with.
 GEMINI_MODEL_PREFIXES = ("gemini", "gemma", "models/gemini", "models/gemma")
 GEMINI_TIMEOUT = 300
+# A batch of cues is answered in one reply, and a thinking model can need more
+# than the old two minutes for it. The wait is not retried, because a reply that
+# timed out may already have been generated and billed.
+CHAT_TIMEOUT = 300
 NETWORK_RETRY_DELAYS = (2, 5)
 # A 429 or 503 means the provider refused the request before doing any work, so
 # repeating it cannot duplicate a call. Rate limits clear slowly, so these waits
@@ -373,6 +378,13 @@ def _connection_message(request, reason):
     return message
 
 
+def _transport_message(request, error, timeout):
+    """Explain a failure that urllib did not wrap, without repeating the provider body."""
+    if isinstance(error, TimeoutError):
+        return f"AI 服務在 {timeout} 秒內未回應；請稍後再試。"
+    return _connection_message(request, error)
+
+
 def _retry_after_seconds(error):
     """The wait the provider asked for, or None when it did not name one.
 
@@ -430,8 +442,13 @@ def _open(request, timeout=120, retry=True):
         except urllib.error.URLError as error:
             delay = next(network_delays, None)
             if delay is None or not _never_sent(error.reason):
-                raise RuntimeError(_connection_message(request, error.reason)) from error
+                raise RuntimeError(_transport_message(request, error.reason, timeout)) from error
             time.sleep(delay)
+        except (OSError, http.client.HTTPException) as error:
+            # urllib wraps only failures while opening the socket. A timeout or
+            # dropped connection while waiting for the answer escapes unwrapped,
+            # and would otherwise reach the job as an unexplained "timed out".
+            raise RuntimeError(_transport_message(request, error, timeout)) from error
 
 
 def _request(url, data, api_key, content_type="application/json", timeout=120):
@@ -509,6 +526,7 @@ def complete(messages, json_mode=False):
             f"{provider['base_url']}/chat/completions",
             json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             _key_for(provider, CHAT_KEY_HINT),
+            timeout=CHAT_TIMEOUT,
         )
         usage.capture_tokens(response)
         return response["choices"][0]["message"]["content"]
