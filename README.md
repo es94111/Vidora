@@ -148,6 +148,10 @@ docker buildx build --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAM
 
 單一架構映像檔請繼續使用 `docker build -t vidora:latest .`，以符合你建置所在機器的架構。
 
+### 自動發版
+
+`vidora/__init__.py` 的 `VERSION` 是唯一的版本來源。變更版號的提交合併到 `main` 後，`.github/workflows/release.yml` 會先執行完整測試，通過後才建立 `vX.Y.Z` 的 annotated tag，並以 `docs/releases/vX.Y.Z.md` 作為發佈說明建立 GitHub Release，最後觸發 `docker-publish.yml` 建置該版本的映像檔。已存在的 tag 或 Release 會自動跳過，重跑不會重複發版；若只有 tag 而沒有 Release，會補上 Release。網頁右下角的版號由伺服器以執行中的版本注入，因此一定與 GitHub Release 一致。
+
 AI 功能需要環境或 `.env` 中的 API 金鑰。對話功能——翻譯、產生的摘要與 Ask AI——使用對話供應商（`VIDORA_CHAT_API_KEY`、`VIDORA_CHAT_BASE_URL`、`VIDORA_CHAT_MODEL`）；自動轉錄使用語音轉文字供應商（`VIDORA_TRANSCRIPTION_API_KEY`、`VIDORA_TRANSCRIPTION_BASE_URL`、`VIDORA_TRANSCRIPTION_MODEL`）。兩者都是相容於 OpenAI 的端點，會回退到 `OPENAI_API_KEY` 與 `OPENAI_BASE_URL`；轉錄會持續沿用對話設定，直到你提供自己的金鑰或基底網址，因此單一金鑰仍可設定兩者，而第二個供應商可接手音訊。API 格式會從網址偵測，`VIDORA_CHAT_PROTOCOL`／`VIDORA_TRANSCRIPTION_PROTOCOL`（`auto`、`openai`、`gemini` 或 `openai_compatible`）可強制指定，例如用於主機名稱無法揭露格式的代理伺服器；管理頁面中的每個 AI 服務都有相同的「API 格式」選項。管理員儲存的服務端點要求 HTTPS，但明確的本機端點除外（`localhost`、`127.x.x.x`、`::1`、`*.localhost` 與 `host.docker.internal`）；查詢字串、片段與認證資訊仍不允許。Vidora 在 Docker 中執行時，回送服務網址（`localhost`、`127.x.x.x`、`::1`、`*.localhost`）會自動改送至 `host.docker.internal`，因此在主機上設定的供應商可在容器內繼續運作（部署指令碼會設定該主機閘道對應）。Google Gemini 網址（`https://generativelanguage.googleapis.com/v1beta`）也會處理：對話會送到其 `/openai` 下的 OpenAI 相容層，語音轉文字則使用原生轉錄 API，每次互動會以 Base64 內嵌接收每個語音片段，並回傳字詞層級時間戳記。Gemini 的代理伺服器同樣不需要 Files API：`auto` 也會將 Gemini 模型名稱視為原生格式，而當 `/audio/transcriptions` 回應 `404` 時，片段會在閘道的 `/v1beta/interactions` 重試一次（會記住該網址，因此後續片段會略過缺少的端點）。因此，以 `http://127.0.0.1:8317/v1` 這類 OpenAI 風格網址設定的代理伺服器，不需要第二個語音服務即可運作。若兩個端點都不存在，錯誤會說明缺少 `/audio/transcriptions`，並建議選擇 Gemini API 格式。未設定模型時會依供應商預設（OpenAI 為 `gpt-4o-mini` 與 `whisper-1`，Gemini 為 Gemini 對話模型與 `gemini-3.5-transcribe`）。轉錄需要 FFmpeg，且只送出偵測到的語音片段；翻譯、摘要與產生的回答會將逐字稿文字送至對話供應商。只有在使用者保持啟用「附上目前畫面」並提出問題時，Ask AI 才會送出靜態影像。當設定的模型無法辨識影像時，請設定 `VIDORA_VISION_MODEL=none`：核取方塊會停用、請求會在送出前說明，畫面會被捨棄，而不是送往會忽略它的供應商。儲存的問題會記錄是否實際使用了畫面。Google 搜尋上下文為選用，需要 Custom Search API 金鑰與搜尋引擎 ID。容器需要可用的 DNS 與對供應商主機的外送 HTTPS；當查詢失敗（`Temporary failure in name resolution`）或在送出任何內容前連線被拒絕時，請求會在 2 秒與 5 秒後重試兩次；持續失敗時會指出無法解析的主機。回應 `429`（速率限制或配額）或 `503`（無法使用）的供應商也會重試，分別在 5 秒、15 秒、30 秒與 60 秒後（`Retry-After` 標頭或 Gemini 的 `retryDelay` 會取代預定等待，上限 60 秒），因為這些回應表示請求未被處理；持續的速率限制會說明已重試，並建議降低同時執行的工作數。若仍持續失敗，請明確設定解析器（Compose 中的 `dns:`，或 `docker run` 的 `--dns`）。
 
 Google 搜尋為選用。若要啟用，請在部署環境（或 `.env`）中同時設定 `GOOGLE_SEARCH_API_KEY` 與 `GOOGLE_SEARCH_ENGINE_ID`，並重新啟動 Vidora；`/api/config` 便會回報 `google_search_available=true`。當任一值缺少時，Ask AI 核取方塊會保持停用並說明這些設定。在將搜尋視為可用前，請以真實的公開查詢驗證。
@@ -219,7 +223,7 @@ Google 搜尋為選用。若要啟用，請在部署環境（或 `.env`）中同
 
 `GET /api/lexicon` 與 `PUT /api/lexicon` 管理翻譯術語。`GET /api/correction-lexicon` 與 `PUT /api/correction-lexicon` 以相同的修訂版本檢查管理轉錄校正規則：承載資料為 `{ "entries": [{ "source": "...", "target": "..." }], "revision": <current> }`，若儲存所依據的修訂版本已過期，會回應 `409` 並在 `correction_lexicon` 下提供目前的規則本，呼叫端則保留其草稿。回應會回報 `limit`（200）與 `max_field_length`（120）。
 
-`GET /api/config` 會回報執行中的 `version` 與 `build_commit`，以及能力旗標（`ai_available`、`transcription_available`、`vision_available`、`google_search_available`）與上傳限制。GitHub Actions 建置 Docker 映像檔時會從發佈 tag（例如 `v1.24.5`）自動取出版本號，並注入 `VIDORA_VERSION`，讓右下角版本、服務資訊與 GitHub Release 一致；從 `main` 建置時則使用該提交可追溯到的最近發佈 tag。本機建置若未提供版本，會使用程式內的開發預設值。映像檔也會記錄建置它的提交（`BUILD_COMMIT`，匯出為 `VIDORA_BUILD_COMMIT`）；空值只表示未記錄提交。
+`GET /api/config` 會回報執行中的 `version` 與 `build_commit`，以及能力旗標（`ai_available`、`transcription_available`、`vision_available`、`google_search_available`）與上傳限制。GitHub Actions 建置 Docker 映像檔時會從發佈 tag（例如 `v1.24.5`）自動取出版本號，並注入 `VIDORA_VERSION`；從 `main` 建置時則讀取 `vidora/__init__.py` 的 `VERSION`。網頁右下角的版號由伺服器在回應頁面時以執行中的版本注入，不寫死在靜態檔，因此一定會與 GitHub Release 一致。本機建置若未提供版本，會使用程式內的開發預設值。映像檔也會記錄建置它的提交（`BUILD_COMMIT`，匯出為 `VIDORA_BUILD_COMMIT`）；空值只表示未記錄提交。
 
 升級前，資料庫會複製到 `VIDORA_DATA_DIR/backups/vidora-v<version>-<timestamp>.sqlite3`，因此結構定義變更可透過還原該檔案回復。
 
