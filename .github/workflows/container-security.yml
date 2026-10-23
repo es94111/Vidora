@@ -6,6 +6,7 @@ on:
       - "Dockerfile"
       - "requirements.txt"
       - ".dockerignore"
+      - "scripts/ci/**"
       - ".github/workflows/container-security.yml"
   push:
     branches: [main]
@@ -13,6 +14,7 @@ on:
       - "Dockerfile"
       - "requirements.txt"
       - ".dockerignore"
+      - "scripts/ci/**"
       - ".github/workflows/container-security.yml"
   schedule:
     - cron: "41 3 * * 1"
@@ -36,7 +38,35 @@ jobs:
         with:
           persist-credentials: false
 
+      # Docker CLI 在 macOS 的預設憑證來源是登入鑰匙圈；由 launchd 啟動的 runner 沒有可互動的
+      # session，鑰匙圈一上鎖，任何 pull 都會失敗（keychain cannot be accessed because the
+      # current session does not allow user interaction）。因此改用 CI 專用的 DOCKER_CONFIG，
+      # 並把 scripts/ci/docker_credential_store.py 以 docker-credential-osxkeychain 的名稱放進
+      # PATH 前面：憑證改存該目錄下的 JSON 檔，pull 走匿名、login 寫檔，全程不碰鑰匙圈。
+      - name: Configure Docker client for CI
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          host="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
+          if [[ "$host" != unix://* || ! -S "${host#unix://}" ]]; then
+            echo "::error::找不到可用的 Docker daemon socket（context host: ${host:-空白}）"
+            exit 1
+          fi
+          cfg="$RUNNER_TEMP/docker-ci"
+          bin="$cfg/bin"
+          mkdir -p "$bin"
+          printf '{"auths":{}}\n' > "$cfg/config.json"
+          install -m 0755 "$GITHUB_WORKSPACE/scripts/ci/docker_credential_store.py" \
+            "$bin/docker-credential-osxkeychain"
+          {
+            echo "DOCKER_CONFIG=$cfg"
+            echo "DOCKER_HOST=$host"
+          } >> "$GITHUB_ENV"
+          echo "$bin" >> "$GITHUB_PATH"
+
       # 這台自架 runner 是 ARM64，掃描對象仍是 linux/amd64，因此需要 QEMU 模擬。
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
