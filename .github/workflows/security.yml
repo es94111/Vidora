@@ -44,7 +44,7 @@ jobs:
       - name: Audit runtime dependencies
         run: |
           set -o pipefail
-          python -m pip_audit -r requirements.txt --strict --progress-spinner off --format columns | tee pip-audit.txt
+          python -m pip_audit -r requirements.txt -r requirements-mcp.txt --strict --progress-spinner off --format columns | tee pip-audit.txt
         env:
           PIP_AUDIT_CACHE_DIR: ${{ runner.temp }}/pip-audit-cache
 

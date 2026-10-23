@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "vidora-errors": {
+      "type": "stdio",
+      "command": "python3.12",
+      "args": ["-m", "vidora.mcp_server"],
+      "cwd": "${PLUGIN_ROOT}"
+    }
+  }
+}
