@@ -142,7 +142,7 @@ tar xzf runner.tar.gz
 
 服務是由最小環境啟動，工作需要的工具必須位於 runner 目錄 `.path` 檔案所列的 `PATH` 中（`gh`、`docker`、`git` 等；Homebrew 的 `/opt/homebrew/bin` 與 Docker CLI 所在的 `~/.docker/bin` 都不在預設 `PATH`）。修改 `.path` 或 `.env` 後要 `./svc.sh stop && ./svc.sh start` 才會生效。`gh` 由工作流程提供的 `GH_TOKEN` 認證，不需要在 runner 上登入。
 
-從 launchd 啟動的 runner 沒有可互動的登入 session，Docker Desktop 預設把 registry 憑證放在鑰匙圈（`~/.docker/config.json` 的 `credsStore`），任何 `docker pull` 都會失敗於 `keychain cannot be accessed because the current session does not allow user interaction`。因此 `docker-publish.yml` 與 `container-security.yml` 會先執行「Configure Docker client for CI」：改用以 `$RUNNER_TEMP` 建立、不含 `credsStore` 的 `DOCKER_CONFIG`，再用 `DOCKER_HOST` 直接連目前 context 的 daemon socket，讓匿名拉取與 `docker login` 都不經過鑰匙圈。
+從 launchd 啟動的 runner 沒有可互動的登入 session，Docker CLI 在 macOS 的預設憑證來源又是登入鑰匙圈，鑰匙圈一旦上鎖，任何 `docker pull` 都會失敗於 `keychain cannot be accessed because the current session does not allow user interaction`。只在 `DOCKER_CONFIG` 裡留空的 `credsStore` 沒有用：CLI 找不到設定時會退回 darwin 內建的 `osxkeychain`，實測仍會呼叫 `docker-credential-osxkeychain`。因此 `docker-publish.yml` 與 `container-security.yml` 會先執行「Configure Docker client for CI」，用 `$RUNNER_TEMP` 建立 CI 專用的 `DOCKER_CONFIG` 與 `DOCKER_HOST`，再把 `scripts/ci/docker_credential_store.py` 以 `docker-credential-osxkeychain` 的名稱放進 `PATH` 前面。這個檔案版 helper 遵守 Docker 的 helper 協定，查無憑證時回報 `credentials not found in native keychain` 讓 CLI 退回匿名拉取，`docker login` 則把憑證寫進 `$RUNNER_TEMP` 下的 `credentials.json`（權限 600），發佈時再從同一個檔案讀回。整個流程都不會碰到使用者自己的 `~/.docker` 與鑰匙圈。
 
 同理，`gitleaks-action` 會把下載中的壓縮檔寫到 `$TMPDIR/gitleaks.tmp`，系統暫存目錄在自架 runner 上不會自動清空，殘檔會讓之後每次執行都失敗於 `Destination file path ... already exists`。`security.yml` 的 Secret scan 步驟把 `TMPDIR` 指到每個工作專屬的 `$RUNNER_TEMP`，殘檔會隨工作結束被清掉，同時執行的多個工作也不會互搶同一個檔名。遇到類似「動作把狀態寫到固定路徑」的問題時，都可以比照處理。
 
