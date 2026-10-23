@@ -119,6 +119,34 @@ docker build -t vidora:scan .
 docker run --rm aquasec/trivy:0.76.1 image --severity HIGH,CRITICAL --ignore-unfixed vidora:scan
 ```
 
+### 自架 macOS runner
+
+上述五個工作流程（CI、安全性掃描、容器掃描、Docker 映像檔發佈、發版）都跑在自架的 macOS runner 上，每個工作都使用 `runs-on: [self-hosted, macOS, ARM64]`。改用自架 runner 的原因是不受 GitHub 代管 runner 的帳號計費限制影響，工作流程本身其餘內容不變；`container-security.yml` 因為是在 ARM64 主機上建置 `linux/amd64` 映像檔，額外註冊了 QEMU 來模擬。
+
+安裝（每台機器只需一次；`TOKEN` 以 `gh api -X POST repos/es94111/Vidora/actions/runners/registration-token --jq .token` 取得）：
+
+```sh
+cd ~ && mkdir -p actions-runner-vidora && cd actions-runner-vidora
+curl -fsSL -o runner.tar.gz \
+  https://github.com/actions/runner/releases/download/v2.338.1/actions-runner-osx-arm64-2.338.1.tar.gz
+tar xzf runner.tar.gz
+./config.sh --url https://github.com/es94111/Vidora --token "$TOKEN" \
+  --name vidora-mac --labels macOS,ARM64 --unattended --replace
+./svc.sh install
+./svc.sh start
+```
+
+`./svc.sh install` 會建立登入時自動啟動的 LaunchAgent（`~/Library/LaunchAgents/actions.runner.es94111-Vidora.vidora-mac.plist`），重新開機後會自行連回 GitHub；`./svc.sh status`、`stop`、`start` 可控制服務，日誌在 `~/Library/Logs/actions.runner.es94111-Vidora.vidora-mac/`。
+
+服務是由最小環境啟動，工作需要的工具必須位於 runner 目錄 `.path` 檔案所列的 `PATH` 中（`gh`、`docker`、`git` 等；Homebrew 的 `/opt/homebrew/bin` 與 Docker CLI 所在的 `~/.docker/bin` 都不在預設 `PATH`）。修改 `.path` 或 `.env` 後要 `./svc.sh stop && ./svc.sh start` 才會生效。`gh` 由工作流程提供的 `GH_TOKEN` 認證，不需要在 runner 上登入。
+
+注意事項：
+
+- Mac 必須保持開機、已登入且不睡眠（例如 `sudo pmset -a sleep 0 disksleep 0`），否則排入的工作會空等，超過工作的 `timeout-minutes` 就失敗。
+- `container-security.yml` 與 `docker-publish.yml` 需要 Docker Desktop 正在執行；建置 `linux/amd64` 映像檔靠 QEMU 模擬，會比 GitHub 代管 runner 慢。
+- 只有一台 runner 時，9 個工作會依序執行，同時推送多個分支後面的工作就得排隊。
+- 自架 runner 直接在自己的檔案系統上執行儲存庫的程式碼，只適合私人儲存庫，也不要允許來自 fork 的工作自動執行。要改回 GitHub 代管 runner 時，把各工作的 `runs-on` 改回 `ubuntu-latest`，並移除 `container-security.yml` 的 QEMU 步驟即可。
+
 ## 以 Docker 執行
 
 使用具名磁碟區建置並啟動 Vidora，讓資料庫與本機儲存的影片在容器被替換後仍可使用：
