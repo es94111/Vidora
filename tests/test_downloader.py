@@ -421,10 +421,13 @@ class GuardedYoutubeDLTests(GuardedConnectionTests):
     def url(self, path):
         return f"http://127.0.0.1:{self.port}{path}"
 
-    def test_every_request_goes_through_the_guarded_handler(self):
+    def test_every_request_goes_through_a_guarded_handler(self):
         with self.guarded() as ydl:
             handlers = ydl._request_director.handlers
-            self.assertEqual(list(handlers), ["Urllib"])
+            self.assertEqual(set(handlers), {"Requests", "Urllib"})
+            self.assertEqual(
+                tuple(handlers["Requests"]._SUPPORTED_URL_SCHEMES), ("http", "https"),
+            )
             self.assertEqual(
                 tuple(handlers["Urllib"]._SUPPORTED_URL_SCHEMES), ("http", "https", "data"),
             )

@@ -171,6 +171,13 @@ def _guarded_youtube_dl(yt_dlp):
     except (ImportError, AttributeError):
         return yt_dlp.YoutubeDL
 
+    try:
+        from yt_dlp.networking._requests import (
+            RequestsHTTPAdapter, RequestsRH, RequestsSession, requests, urllib3,
+        )
+    except (ImportError, AttributeError):
+        RequestsHTTPAdapter = RequestsRH = RequestsSession = requests = urllib3 = None
+
     class _ValidatingRedirectHandler(RedirectHandler):
         def redirect_request(self, request, response, code, message, headers, new_url):
             try:
@@ -202,11 +209,69 @@ def _guarded_youtube_dl(yt_dlp):
                 opener.add_handler(handler)
             return opener
 
+    if RequestsRH is not None:
+        class _GuardedRequestsHTTPConnection(_GuardedConnection, urllib3.connection.HTTPConnection):
+            pass
+
+        class _GuardedRequestsHTTPSConnection(_GuardedConnection, urllib3.connection.HTTPSConnection):
+            pass
+
+        class _GuardedRequestsHTTPConnectionPool(urllib3.connectionpool.HTTPConnectionPool):
+            ConnectionCls = _GuardedRequestsHTTPConnection
+
+        class _GuardedRequestsHTTPSConnectionPool(urllib3.connectionpool.HTTPSConnectionPool):
+            ConnectionCls = _GuardedRequestsHTTPSConnection
+
+        guarded_pool_classes = {
+            "http": _GuardedRequestsHTTPConnectionPool,
+            "https": _GuardedRequestsHTTPSConnectionPool,
+        }
+
+        class _GuardedRequestsHTTPAdapter(RequestsHTTPAdapter):
+            def _guard_pool_manager(self, manager):
+                manager.pool_classes_by_scheme = guarded_pool_classes
+                return manager
+
+            def init_poolmanager(self, *args, **kwargs):
+                super().init_poolmanager(*args, **kwargs)
+                self._guard_pool_manager(self.poolmanager)
+
+            def proxy_manager_for(self, proxy, **proxy_kwargs):
+                manager = super().proxy_manager_for(proxy, **proxy_kwargs)
+                return self._guard_pool_manager(manager)
+
+            def send(self, request, *args, **kwargs):
+                _validate_public_url(request.url)
+                return super().send(request, *args, **kwargs)
+
+        class _GuardedRequestsRH(RequestsRH):
+            RH_KEY = "Requests"
+            RH_NAME = "Requests"
+            _SUPPORTED_URL_SCHEMES = ("http", "https")
+
+            def _create_instance(self, cookiejar, legacy_ssl_support=None):
+                session = RequestsSession()
+                adapter = _GuardedRequestsHTTPAdapter(
+                    ssl_context=self._make_sslcontext(legacy_ssl_support=legacy_ssl_support),
+                    source_address=self.source_address,
+                    max_retries=urllib3.util.retry.Retry(False),
+                )
+                session.adapters.clear()
+                session.headers = requests.models.CaseInsensitiveDict()
+                session.mount("https://", adapter)
+                session.mount("http://", adapter)
+                session.cookies = cookiejar
+                session.trust_env = False
+                return session
+    else:
+        _GuardedRequestsRH = None
+
     class _GuardedYoutubeDL(yt_dlp.YoutubeDL):
         def build_request_director(self, handlers, preferences=None):
-            # Only the guarded handler is kept, so no alternative client can
-            # bypass the peer check.
-            return super().build_request_director([_GuardedUrllibRH], preferences)
+            guarded_handlers = [_GuardedUrllibRH]
+            if _GuardedRequestsRH is not None:
+                guarded_handlers.insert(0, _GuardedRequestsRH)
+            return super().build_request_director(guarded_handlers, preferences)
 
     return _GuardedYoutubeDL
 
