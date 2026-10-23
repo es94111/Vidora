@@ -34,6 +34,28 @@ jobs:
           fi
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
+      # Docker Desktop 在 macOS 用登入鑰匙圈保管 registry 憑證；由 launchd 啟動的 runner 沒有
+      # 可互動的 session，任何 pull 都會失敗（keychain cannot be accessed because the current
+      # session does not allow user interaction）。改用不含 credsStore 的 CI 專用 DOCKER_CONFIG，
+      # 並以 DOCKER_HOST 直接連目前 context 的 daemon socket。
+      - name: Configure Docker client for CI
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          host="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
+          if [[ "$host" != unix://* || ! -S "${host#unix://}" ]]; then
+            echo "::error::找不到可用的 Docker daemon socket（context host: ${host:-空白}）"
+            exit 1
+          fi
+          cfg="$RUNNER_TEMP/docker-ci"
+          mkdir -p "$cfg"
+          printf '{"auths":{}}\n' > "$cfg/config.json"
+          {
+            echo "DOCKER_CONFIG=$cfg"
+            echo "DOCKER_HOST=$host"
+          } >> "$GITHUB_ENV"
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 

@@ -142,6 +142,10 @@ tar xzf runner.tar.gz
 
 服務是由最小環境啟動，工作需要的工具必須位於 runner 目錄 `.path` 檔案所列的 `PATH` 中（`gh`、`docker`、`git` 等；Homebrew 的 `/opt/homebrew/bin` 與 Docker CLI 所在的 `~/.docker/bin` 都不在預設 `PATH`）。修改 `.path` 或 `.env` 後要 `./svc.sh stop && ./svc.sh start` 才會生效。`gh` 由工作流程提供的 `GH_TOKEN` 認證，不需要在 runner 上登入。
 
+從 launchd 啟動的 runner 沒有可互動的登入 session，Docker Desktop 預設把 registry 憑證放在鑰匙圈（`~/.docker/config.json` 的 `credsStore`），任何 `docker pull` 都會失敗於 `keychain cannot be accessed because the current session does not allow user interaction`。因此 `docker-publish.yml` 與 `container-security.yml` 會先執行「Configure Docker client for CI」：改用以 `$RUNNER_TEMP` 建立、不含 `credsStore` 的 `DOCKER_CONFIG`，再用 `DOCKER_HOST` 直接連目前 context 的 daemon socket，讓匿名拉取與 `docker login` 都不經過鑰匙圈。
+
+同理，`gitleaks-action` 會把下載中的壓縮檔寫到 `$TMPDIR/gitleaks.tmp`，系統暫存目錄在自架 runner 上不會自動清空，殘檔會讓之後每次執行都失敗於 `Destination file path ... already exists`。`security.yml` 的 Secret scan 步驟把 `TMPDIR` 指到每個工作專屬的 `$RUNNER_TEMP`，殘檔會隨工作結束被清掉，同時執行的多個工作也不會互搶同一個檔名。遇到類似「動作把狀態寫到固定路徑」的問題時，都可以比照處理。
+
 注意事項：
 
 - Mac 必須保持開機、已登入且不睡眠（例如 `sudo pmset -a sleep 0 disksleep 0`），否則排入的工作會空等，超過工作的 `timeout-minutes` 就失敗。

@@ -86,9 +86,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # gitleaks-action 會把下載中的 tar 檔寫到 $TMPDIR/gitleaks.tmp；自架 runner 的系統暫存
+      # 目錄不會被清空，殘檔會讓下一次執行失敗（Destination file path ... already exists）。
+      # 改用每個 job 專屬、由 runner 每次重建的 $RUNNER_TEMP，並讓平行 job 互不干擾。
       - name: Scan Git history
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
+          TMPDIR: ${{ runner.temp }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_CONFIG: .gitleaks.toml
           GITLEAKS_ENABLE_COMMENTS: "false"
