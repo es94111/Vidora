@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,15 +24,15 @@ jobs:
         shell: bash
         run: |
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            tag="$GITHUB_REF_NAME"
+            version="${GITHUB_REF_NAME#v}"
           else
-            tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*')"
+            version="$(python3 -c 'import pathlib, re; print(re.search(r"^VERSION = \"([^\"]+)\"", pathlib.Path("vidora/__init__.py").read_text(encoding="utf-8"), re.MULTILINE).group(1))')"
           fi
-          if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?)$ ]]; then
-            echo "::error::Expected a semantic release tag like v1.24.5; got: $tag"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Expected a semantic version like 1.24.5; got: $version"
             exit 1
           fi
-          printf 'version=%s\n' "${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0

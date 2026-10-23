@@ -2079,6 +2079,9 @@ class VidoraHandler(AdminRoutes, BaseHTTPRequestHandler):
         if not candidate.is_relative_to(STATIC_DIR.resolve()) or not candidate.is_file():
             return self._error(404, "找不到這個檔案。")
         body = candidate.read_bytes()
+        if relative_path == "index.html":
+            # 版號只在發版時由 CI 注入，不要在靜態檔寫死，否則會與 Release 不一致。
+            body = body.replace(b"__VIDORA_VERSION__", app_version().encode("utf-8"))
         mime = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
         if mime.startswith("text/") or mime in {"application/javascript", "application/json"}:
             mime += "; charset=utf-8"

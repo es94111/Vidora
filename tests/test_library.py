@@ -3,7 +3,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-from vidora import store
+from vidora import app_version, store
 
 from urllib.parse import quote
 
@@ -467,6 +467,12 @@ class LibraryRouteTests(ApiTestCase):
     def test_a_missing_static_file_is_not_found(self):
         status, _, _ = self.get_text("/static/nope.js")
         self.assertEqual(status, 404)
+
+    def test_the_served_page_reports_the_running_version(self):
+        status, _, body = self.get_text("/")
+        self.assertEqual(status, 200)
+        self.assertIn(f"v{app_version()}", body)
+        self.assertNotIn("__VIDORA_VERSION__", body)
 
     def test_the_json_log_view_stays_json(self):
         job = store.create_processing_job(self.first["id"], owner=OWNER)
