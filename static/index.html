@@ -57,6 +57,10 @@
         <select id="bulkMoveFolderSelect" aria-label="將所選影片移至資料夾"></select>
         <button class="text-button" id="bulkMoveButton" type="button" disabled>移動所選影片</button>
       </div>
+      <section id="moveUndoSection" aria-label="批次移動復原" hidden>
+        <p class="library-empty-note">24 小時內可復原原資料夾與排序；不恢復分享授權。資料已變更時會拒絕復原。</p>
+        <div id="moveUndoList" class="library-bulk-actions"></div>
+      </section>
       <nav class="video-nav" id="videoList" aria-label="影片清單"></nav>
       <div class="sidebar-bottom">
         <div class="sidebar-actions">

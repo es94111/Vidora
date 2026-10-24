@@ -379,12 +379,47 @@ def _next_folder_position(db, folder_id):
     ).fetchone()[0]
 
 
-def reorder_folder_videos(folder_id, video_ids, owner):
+class LibraryConflict(ValueError):
+    """The library changed after the client's snapshot; no writes were committed."""
+
+
+def folder_order_snapshot(folder_id, owner):
+    with connect() as db:
+        db.execute("BEGIN")
+        folder = db.execute(
+            "SELECT library_revision FROM folders WHERE id = ? AND owner = ?",
+            (folder_id, owner),
+        ).fetchone()
+        if folder is None:
+            raise ValueError("找不到資料夾。")
+        rows = db.execute(
+            "SELECT v.*, f.name AS folder_name, f.archived AS folder_archived, "
+            "(SELECT COUNT(*) FROM transcript_segments s WHERE s.video_id = v.id) AS segment_count "
+            "FROM videos v JOIN folders f ON f.id = v.folder_id "
+            "WHERE v.folder_id = ? AND v.owner = ? "
+            "ORDER BY v.folder_position, v.created_at ASC, v.id ASC", (folder_id, owner),
+        ).fetchall()
+        return {"revision": folder["library_revision"],
+                "videos": [_decode_video(row) for row in rows]}
+
+
+def reorder_folder_videos(folder_id, video_ids, owner, expected_revision=None):
     """Atomically replace the full order, including videos without playable media."""
     video_ids = _folder_video_ids(video_ids, allow_empty=True)
+    if type(expected_revision) is not int or expected_revision < 0:
+        raise ValueError("請提供排序版本 expected_revision。")
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        _active_owned_folder(db, folder_id, owner)
+        folder = db.execute(
+            "SELECT library_revision, archived FROM folders WHERE id = ? AND owner = ?",
+            (folder_id, owner),
+        ).fetchone()
+        if folder is None:
+            raise ValueError("找不到使用中的資料夾。")
+        if folder["library_revision"] != expected_revision:
+            raise LibraryConflict("排序版本衝突：資料夾已變更，請載入最新狀態後再調整。")
+        if folder["archived"]:
+            raise ValueError("找不到使用中的資料夾。")
         current = db.execute(
             "SELECT id, owner FROM videos WHERE folder_id = ?", (folder_id,)
         ).fetchall()
@@ -399,7 +434,7 @@ def reorder_folder_videos(folder_id, video_ids, owner):
     return list_videos(folder_id=folder_id, owner=owner)
 
 
-def move_videos(video_ids, folder_id, owner):
+def move_videos(video_ids, folder_id, owner, *, include_undo=False):
     """Move a validated batch, appending only genuinely moved videos in input order."""
     video_ids = _folder_video_ids(video_ids)
     with connect() as db:
@@ -407,7 +442,7 @@ def move_videos(video_ids, folder_id, owner):
         _active_owned_folder(db, folder_id, owner)
         placeholders = ", ".join("?" for _ in video_ids)
         rows = db.execute(
-            f"SELECT id, owner, folder_id FROM videos WHERE id IN ({placeholders})", video_ids,
+            f"SELECT id, owner, folder_id, folder_position FROM videos WHERE id IN ({placeholders})", video_ids,
         ).fetchall()
         if len(rows) != len(video_ids) or any(row["owner"] != owner for row in rows):
             raise ValueError("找不到清單中的影片。")
@@ -426,7 +461,79 @@ def move_videos(video_ids, folder_id, owner):
             touched.update((source, folder_id))
         for touched_id in touched:
             _touch_folder(db, touched_id)
-    return [get_video(video_id, owner=owner) for video_id in video_ids]
+        undo = None
+        if touched:
+            revisions = {fid: db.execute(
+                "SELECT library_revision FROM folders WHERE id = ?", (fid,),
+            ).fetchone()[0] for fid in touched if fid is not None}
+            moves = [{"id": row["id"], "folder_id": row["folder_id"],
+                      "folder_position": row["folder_position"], "target_id": folder_id}
+                     for row in rows if row["folder_id"] != folder_id]
+            created = datetime.now(timezone.utc)
+            undo = {"id": str(uuid.uuid4()), "created_at": created.isoformat(),
+                    "expires_at": (created + timedelta(hours=24)).isoformat(),
+                    "video_count": len(moves)}
+            db.execute(
+                "INSERT INTO library_move_undos "
+                "(id, owner, created_at, expires_at, moves_json, folders_json) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (undo["id"], owner, undo["created_at"], undo["expires_at"],
+                 json.dumps(moves), json.dumps(revisions)),
+            )
+        db.execute("DELETE FROM library_move_undos WHERE owner = ? AND expires_at <= ?",
+                   (owner, _now()))
+    videos = [get_video(video_id, owner=owner) for video_id in video_ids]
+    return {"videos": videos, "undo": undo} if include_undo else videos
+
+
+def list_move_undos(owner):
+    with connect() as db:
+        rows = db.execute(
+            "SELECT id, created_at, expires_at, moves_json FROM library_move_undos "
+            "WHERE owner = ? AND consumed_at IS NULL AND expires_at > ? "
+            "ORDER BY created_at DESC, id DESC", (owner, _now()),
+        ).fetchall()
+    return [{"id": row["id"], "created_at": row["created_at"],
+             "expires_at": row["expires_at"], "video_count": len(json.loads(row["moves_json"]))}
+            for row in rows]
+
+
+def undo_move(undo_id, owner):
+    """Restore positions without ever restoring revoked share memberships."""
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        record = db.execute(
+            "SELECT * FROM library_move_undos WHERE id = ? AND owner = ?", (undo_id, owner),
+        ).fetchone()
+        if record is None:
+            raise ValueError("找不到這筆移動復原紀錄。")
+        if record["consumed_at"] is not None or record["expires_at"] <= _now():
+            raise LibraryConflict("復原紀錄已使用或超過 24 小時。")
+        revisions = json.loads(record["folders_json"])
+        moves = json.loads(record["moves_json"])
+        for folder_id, revision in revisions.items():
+            folder = db.execute(
+                "SELECT library_revision FROM folders WHERE id = ? AND owner = ? AND archived = 0",
+                (folder_id, owner),
+            ).fetchone()
+            if folder is None or folder[0] != revision:
+                raise LibraryConflict("無法復原：資料夾、成員或排序已變更，未移動任何影片。")
+        for move in moves:
+            if move["folder_id"] not in revisions or not db.execute(
+                "SELECT 1 FROM videos WHERE id = ? AND owner = ? AND folder_id = ?",
+                (move["id"], owner, move["target_id"]),
+            ).fetchone():
+                raise LibraryConflict("無法復原：影片已變更或不存在，未移動任何影片。")
+        for move in moves:
+            db.execute(
+                "UPDATE videos SET folder_id = ?, folder_position = ? WHERE id = ? AND owner = ?",
+                (move["folder_id"], move["folder_position"], move["id"], owner),
+            )
+        for folder_id in revisions:
+            _touch_folder(db, folder_id)
+        db.execute("UPDATE library_move_undos SET consumed_at = ? WHERE id = ?",
+                   (_now(), undo_id))
+    return {"restored": True, "video_ids": [move["id"] for move in moves]}
 
 
 def create_video(title, folder_id=None, source_url=None, owner=None, translated_title=""):

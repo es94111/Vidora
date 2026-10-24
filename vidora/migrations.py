@@ -778,6 +778,39 @@ def _login_rate_limit(db, owner):
     db.execute("INSERT INTO login_rate_limit_settings VALUES (1, 10, 300, 600)")
 
 
+def _library_move_undo(db, owner):
+    _add_columns(db, "folders", {"library_revision": "INTEGER NOT NULL DEFAULT 0"})
+    db.execute("""CREATE TABLE library_move_undos (
+        id TEXT PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL, consumed_at TEXT,
+        moves_json TEXT NOT NULL, folders_json TEXT NOT NULL
+    )""")
+    db.execute("CREATE INDEX idx_library_move_undos_owner "
+               "ON library_move_undos(owner, expires_at)")
+    # Membership revisions live in triggers so cascades and non-library writers
+    # cannot silently bypass optimistic concurrency.
+    db.execute("""CREATE TRIGGER library_video_insert AFTER INSERT ON videos BEGIN
+        UPDATE folders SET library_revision = library_revision + 1 WHERE id = NEW.folder_id;
+    END""")
+    db.execute("""CREATE TRIGGER library_video_delete AFTER DELETE ON videos BEGIN
+        UPDATE folders SET library_revision = library_revision + 1 WHERE id = OLD.folder_id;
+    END""")
+    db.execute("""CREATE TRIGGER library_video_update
+        AFTER UPDATE OF folder_id, folder_position, owner ON videos
+        WHEN OLD.folder_id IS NOT NEW.folder_id
+            OR OLD.folder_position IS NOT NEW.folder_position OR OLD.owner IS NOT NEW.owner
+        BEGIN
+            UPDATE folders SET library_revision = library_revision + 1
+                WHERE id IN (OLD.folder_id, NEW.folder_id);
+        END""")
+    db.execute("""CREATE TRIGGER library_folder_scope
+        AFTER UPDATE OF archived, owner ON folders
+        WHEN OLD.archived IS NOT NEW.archived OR OLD.owner IS NOT NEW.owner
+        BEGIN
+            UPDATE folders SET library_revision = library_revision + 1 WHERE id = NEW.id;
+        END""")
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -803,7 +836,8 @@ MIGRATIONS = (
     (22, "job_execution_start", _job_execution_start),
     (23, "video_sharing", _video_sharing),
     (24, "folder_library", _folder_library),
-    (25, "login_rate_limit", _login_rate_limit),
+    (25, "library_move_undo", _library_move_undo),
+    (26, "login_rate_limit", _login_rate_limit),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 
