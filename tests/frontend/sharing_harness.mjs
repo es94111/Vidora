@@ -854,19 +854,20 @@ async function folderManagerLifecycle() {
   assert.equal(existing[1].checked, false);
   existing[0].checked = false;
   existing[1].checked = true;
-  await clickByText(editor, "儲存影片選取");
-  assert.deepEqual(updates[0], { video_ids: ["b"] });
+  await clickByText(editor, "儲存影片選取（不寄送通知）");
+  assert.deepEqual(updates[0], { video_ids: ["b"], expected_revision: 0 });
+  assert.ok(page.el("shareManagerStatus").textContent.includes("未寄信"));
   editor = page.el("shareLinkList").querySelectorAll("fieldset")[2];
   editor.querySelectorAll("input").forEach((input) => { input.checked = false; });
   const originalPath = shares.find((share) => share.id === "folder-link").path;
-  await clickByText(editor, "儲存影片選取");
-  assert.deepEqual(updates[1], { video_ids: [] }, "all videos can be removed without revoking the link");
+  await clickByText(editor, "儲存影片選取（不寄送通知）");
+  assert.deepEqual(updates[1], { video_ids: [], expected_revision: 0 }, "all videos can be removed without revoking the link");
   assert.equal(shares.find((share) => share.id === "folder-link").path, originalPath);
   editor = page.el("shareLinkList").querySelectorAll("fieldset")[2];
   assert.ok(editor.querySelectorAll("input").every((input) => !input.checked));
   editor.querySelectorAll("input")[0].checked = true;
-  await clickByText(editor, "儲存影片選取");
-  assert.deepEqual(updates[2], { video_ids: ["a"] }, "the same empty link can share videos again");
+  await clickByText(editor, "儲存影片選取（不寄送通知）");
+  assert.deepEqual(updates[2], { video_ids: ["a"], expected_revision: 0 }, "the same empty link can share videos again");
   assert.equal(shares.find((share) => share.id === "folder-link").path, originalPath);
   await page.el("shareManagerClose").click();
   await page.el("shareFolderButton").click();
@@ -882,13 +883,51 @@ async function folderManagerLifecycle() {
   assert.equal(page.el("shareManagerDialog").open, false, "folder identity changes invalidate stale actions");
 }
 
+async function changeNotificationLifecycle() {
+  let sends = 0;
+  let fail = false;
+  const share = row("changes-link", { video_ids: [], changes: { added: 1, removed: 1, revision: 42 },
+    change_history: [{ id: 41, action: "removed", title: malicious, created_at: new Date(initialTime).toISOString() },
+      { id: 42, action: "added", title: "Synthetic", created_at: new Date(initialTime).toISOString() }] });
+  const page = manager(async (path, options) => {
+    if (path.startsWith("/api/videos?")) return { videos: [], total: 0 };
+    if (options.method === "PUT") {
+      sends += 1;
+      const payload = JSON.parse(options.body);
+      assert.deepEqual(payload, { notification: { change_ids: [41], recipients: ["viewer@example.test"] } });
+      if (fail) throw new Error("Synthetic response lost");
+      return { content_saved: true, deliveries: [{ change_id: 41, recipient: "viewer@example.test", status: "unknown" }] };
+    }
+    return { sharing_enabled: true, email_available: true, shares: [share] };
+  }, { id: "folder-A", name: "Synthetic" });
+  await page.el("shareFolderButton").click();
+  const history = () => page.el("shareLinkList").querySelectorAll("details").find((entry) => entry.textContent.includes("分享內容變更與自選通知"));
+  await clickByText(history(), "寄送所選變更通知");
+  assert.equal(sends, 0, "no implicit recipients or selected changes");
+  const choose = () => {
+    history().querySelectorAll("input").find((input) => input.type === "checkbox").checked = true;
+    history().querySelectorAll("input").find((input) => input.type === "text").value = "viewer@example.test";
+  };
+  choose();
+  await clickByText(history(), "寄送所選變更通知");
+  assert.equal(sends, 1);
+  assert.ok(page.el("shareManagerStatus").textContent.includes("內容已保留"));
+  assert.ok(page.el("shareManagerStatus").textContent.includes("結果不明"));
+  assert.equal(history().querySelectorAll("img").length, 0, "history titles are text-only");
+  fail = true;
+  choose();
+  await clickByText(history(), "寄送所選變更通知");
+  assert.ok(page.el("shareManagerError").textContent.includes("分享內容不受影響"));
+}
+
 async function guestFolderLifecycle() {
   let opens = 0;
   let revoked = false;
   const requests = [];
   let videos = [{ id: "first", title: malicious }, { id: "second", title: "Second" }];
   const expiry = new Date(initialTime + 60000).toISOString();
-  const folder = () => ({ title: malicious, videos, expires_at: expiry });
+  const folder = () => ({ title: malicious, videos, expires_at: expiry,
+    changes: { revision: 42, added: 2, removed: 1, changed_at: new Date(initialTime).toISOString() } });
   const page = await guest({ async fetch(url, options) {
     requests.push({ url, ...options });
     if (url.endsWith("/info")) return response({ password_required: false, email_required: false });
@@ -902,6 +941,7 @@ async function guestFolderLifecycle() {
   assert.equal(page.el("shareFolder").hidden, false);
   assert.equal(page.el("sharePlayback").hidden, true);
   assert.equal(page.el("shareFolderTitle").children.length, 0, "folder titles are rendered as text");
+  assert.ok(page.el("shareFolderChanges").textContent.includes("新增 2 部、移除 1 部"));
   assert.equal(page.el("shareFolderVideos").querySelectorAll("button").length, 2);
   await page.el("shareFolderVideos").querySelectorAll("button")[1].dispatch("click");
   await flush();
@@ -929,6 +969,7 @@ async function guestFolderLifecycle() {
 }
 
 await guestFolderLifecycle();
+await changeNotificationLifecycle();
 await folderManagerLifecycle();
 await managerLifecycle();
 await managerIsolation();

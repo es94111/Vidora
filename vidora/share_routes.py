@@ -56,8 +56,13 @@ class ShareRoutes:
                 created = sharing.create_share(None, self._owner(), self._body(limit=128 * 1024), folder_id=folder_id)
                 return self._json(201, {"share": created})
             if method == "PUT" and share_id:
+                payload = self._body(limit=128 * 1024)
+                if "notification" in payload:
+                    if "video_ids" in payload or not isinstance(payload["notification"], dict):
+                        raise sharing.ShareError(400, "請將內容更新與通知分開送出。")
+                    return self._json(200, sharing.notify_folder_changes(folder_id, share_id, self._owner(), payload["notification"]))
                 updated = sharing.update_folder_selection(folder_id, share_id, self._owner(),
-                                                          self._body(limit=128 * 1024).get("video_ids"))
+                                                          payload.get("video_ids"), payload.get("expected_revision"))
                 return self._json(200, {"share": updated})
             if method == "DELETE" and share_id:
                 sharing.revoke_share(None, share_id, self._owner(), folder_id=folder_id)

@@ -43,7 +43,8 @@ class FolderLibraryTests(unittest.TestCase):
             db.execute("INSERT OR IGNORE INTO video_shares "
                        "(id, folder_id, owner, token_hash, source_version, created_at) "
                        "VALUES ('folder-share', ?, ?, 'hash', 1, 1)", (self.folder, OWNER))
-            db.execute("INSERT INTO folder_share_videos VALUES ('folder-share', ?, 1)", (video_id,))
+            db.execute("INSERT INTO folder_share_videos(share_id, video_id, source_version) "
+                       "VALUES ('folder-share', ?, 1)", (video_id,))
 
     def selected(self):
         with store.connect() as db:
@@ -188,11 +189,10 @@ class FolderLibraryTests(unittest.TestCase):
             old = {table: [dict(row) for row in db.execute(f"SELECT * FROM {table}")] for table in tables}
             indexes = {row[0]: row[1] for row in db.execute(
                 "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL")}
-            self.assertEqual(migrations.upgrade(db, self.data_dir / "backups", OWNER), [24, 25])
+            self.assertEqual(migrations.upgrade(db, self.data_dir / "backups", OWNER),
+                             [version for version, _, _ in migrations.MIGRATIONS if version > 23])
             for table in tables:
-                actual = [dict(row) for row in db.execute(f"SELECT * FROM {table}")]
-                if table == "video_shares":
-                    actual[0].pop("folder_id")
+                actual = [{key: row[key] for key in old[table][0]} for row in db.execute(f"SELECT * FROM {table}")]
                 self.assertEqual(actual, old[table])
             for name, sql in indexes.items():
                 self.assertEqual(db.execute("SELECT sql FROM sqlite_master WHERE name = ?", (name,)).fetchone()[0], sql)
