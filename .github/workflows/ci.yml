@@ -42,7 +42,10 @@ jobs:
           node-version: "24"
 
       - name: Install Python dependencies
-        run: python -m pip install --disable-pip-version-check -r requirements.txt -r requirements-mcp.txt
+        run: python -m pip install --disable-pip-version-check --only-binary=sqlcipher3 -r requirements.txt -r requirements-mcp.txt
+
+      - name: Verify native SQLCipher features and encryption
+        run: python -m vidora.cipher_check
 
       - name: Run test suite
         run: python -m unittest discover -s tests -t .

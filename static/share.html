@@ -43,12 +43,14 @@
         <button class="share-primary" id="shareUnlockButton" type="submit">驗證並觀看</button>
       </fieldset>
     </form>
+    <section id="shareFolder" hidden aria-labelledby="shareFolderTitle">
+      <h2 id="shareFolderTitle">分享資料夾</h2>
+      <p>只顯示擁有者選取的影片；每次解鎖資料夾計為一次觀看，切換影片不另計次。</p>
+      <button id="shareFolderRefresh" type="button">重新整理影片清單</button>
+      <ul id="shareFolderVideos"></ul>
+    </section>
     <section id="sharePlayback" hidden aria-label="分享影片播放器">
-      <div class="share-player" id="sharePlayerWrap">
-        <div class="share-stage">
-          <video id="sharedVideo" controls playsinline preload="metadata" controlslist="nodownload nofullscreen noremoteplayback" disablepictureinpicture disableremoteplayback x-webkit-airplay="deny" aria-label="分享影片"></video>
-          <div class="share-watermark" id="shareWatermark" aria-hidden="true" hidden></div>
-        </div>
+      <div class="share-player">
         <fieldset class="share-controls" id="shareViewingFields" disabled>
           <legend class="sr-only">個人觀看操作</legend>
           <div class="share-toolbar">
@@ -81,6 +83,10 @@
             <p>快速鍵：空白鍵播放／暫停、←／→ 跳轉 10 秒、0–9 跳至影片比例、M 靜音、C 字幕、F 全螢幕、T 劇院模式、,／. 調整速度。輸入或操作控制項時不會觸發。</p>
           </details>
         </fieldset>
+        <div class="share-stage" id="sharePlayerWrap">
+          <video id="sharedVideo" controls playsinline preload="metadata" controlslist="nodownload nofullscreen noremoteplayback" disablepictureinpicture disableremoteplayback x-webkit-airplay="deny" aria-label="分享影片"></video>
+          <div class="share-watermark" id="shareWatermark" aria-hidden="true" hidden></div>
+        </div>
         <p class="share-player-message" id="sharePlayerMessage" role="status" aria-live="polite" hidden></p>
       </div>
       <figure class="share-snapshot" id="shareSnapshotPreview" hidden aria-labelledby="shareSnapshotTime">

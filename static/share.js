@@ -25,6 +25,9 @@
   let snapshotRevision = 0;
   let downloadUrl = null;
   let downloadTimer = null;
+  let folderMode = false;
+  let selectedVideo = null;
+  let choosingVideo = false;
 
   function message(id, text) {
     $(id).textContent = text;
@@ -52,6 +55,8 @@
   }
   function clearMedia() {
     if (document.fullscreenElement === wrapper && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+    if (document.webkitFullscreenElement === wrapper && document.webkitExitFullscreen) document.webkitExitFullscreen();
+    if (video.webkitDisplayingFullscreen && video.webkitExitFullscreen) video.webkitExitFullscreen();
     if (document.pictureInPictureElement === video && document.exitPictureInPicture) document.exitPictureInPicture().catch(() => {});
     video.pause();
     Array.from(video.textTracks || []).forEach((track) => { track.mode = "disabled"; });
@@ -72,6 +77,10 @@
     generation += 1;
     active = busy = polling = false;
     requirements = watermark = null;
+    folderMode = choosingVideo = false;
+    selectedVideo = null;
+    $("shareFolder").hidden = true;
+    $("shareFolderVideos").replaceChildren();
     expiresAt = null;
     clearTimers();
     pending.forEach((timeout, controller) => { clearTimeout(timeout); controller.abort(); });
@@ -186,7 +195,7 @@
     $("shareMute").setAttribute("aria-pressed", String(video.muted));
     $("shareVolume").value = String(Math.round((video.muted ? 0 : video.volume) * 100));
     $("shareSnapshot").disabled = !active || video.seeking || video.readyState < 2 || !video.videoWidth || !video.videoHeight;
-    $("shareFullscreen").disabled = !active || typeof wrapper.requestFullscreen !== "function";
+    $("shareFullscreen").disabled = !active || !(wrapper.requestFullscreen || wrapper.webkitRequestFullscreen || (!watermark?.enabled && video.webkitEnterFullscreen));
     $("shareFullscreen").textContent = document.fullscreenElement === wrapper ? "離開全螢幕" : "全螢幕";
     $("shareFullscreen").title = $("shareFullscreen").disabled ? "此瀏覽器不支援包含浮水印的全螢幕播放。" : "全螢幕保留視覺浮水印（F）";
   }
@@ -250,7 +259,11 @@
     if (!checkExpiry()) return;
     try {
       if (document.fullscreenElement === wrapper) await document.exitFullscreen();
+      else if (document.webkitFullscreenElement === wrapper && document.webkitExitFullscreen) document.webkitExitFullscreen();
       else if (wrapper.requestFullscreen) await wrapper.requestFullscreen();
+      else if (wrapper.webkitRequestFullscreen) wrapper.webkitRequestFullscreen();
+      else if (!watermark?.enabled && video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+      else message("sharePlayerMessage", "此瀏覽器不支援包含浮水印的全螢幕，請使用劇院模式。");
     } catch (_) { message("sharePlayerMessage", "無法開啟全螢幕，請繼續使用頁內播放器。"); }
   }
   function clearSnapshot() {
@@ -381,7 +394,7 @@
     const scope = generation;
     polling = true;
     try {
-      const result = await request("status");
+      const result = await request(folderMode && selectedVideo ? `videos/${selectedVideo}/status` : "status");
       if (scope !== generation || !active) return;
       if (result.active !== true) throw new Error("此分享的觀看授權已失效。");
       setExpiry(result.expires_at);
@@ -390,6 +403,69 @@
     } finally {
       if (scope === generation) polling = false;
     }
+  }
+  function renderFolder(folder) {
+    if (!folder || !Array.isArray(folder.videos)) throw new Error("資料夾內容無效。");
+    folderMode = active = true;
+    if (!setExpiry(folder.expires_at)) return;
+    $("shareFolderTitle").textContent = String(folder.title || "分享資料夾");
+    $("shareFolderVideos").replaceChildren();
+    folder.videos.forEach((item) => {
+      if (!/^[A-Za-z0-9-]+$/.test(item.id)) return;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = String(item.translated_title || item.title || "分享影片");
+      button.dataset.sharedVideo = item.id;
+      button.setAttribute("aria-current", String(item.id === selectedVideo));
+      button.addEventListener("click", () => selectFolderVideo(item.id));
+      const entry = document.createElement("li");
+      entry.append(button);
+      $("shareFolderVideos").append(entry);
+    });
+    if (!folder.videos.length) {
+      const entry = document.createElement("li");
+      entry.textContent = "目前沒有開放觀看的影片。";
+      $("shareFolderVideos").append(entry);
+    }
+    $("shareFolder").hidden = false;
+    $("shareUnlockForm").hidden = true;
+    $("shareRetry").hidden = true;
+    clearSecrets();
+    message("shareStatus", "驗證成功，請選取資料夾內的影片。");
+    clearInterval(pollTimer);
+    pollTimer = setInterval(checkStatus, 15000);
+  }
+  async function selectFolderVideo(id) {
+    if (!checkExpiry() || choosingVideo) return;
+    choosingVideo = true;
+    const scope = generation;
+    try {
+      const result = await request(`videos/${id}`);
+      if (scope !== generation || !active) return;
+      clearTimers();
+      clearMedia();
+      selectedVideo = id;
+      renderView(result.view);
+      $("shareFolderVideos").querySelectorAll("button").forEach((button) => button.setAttribute("aria-current", String(button.dataset.sharedVideo === id)));
+    } catch (error) {
+      if (scope === generation) stopPlayback(error.message);
+    } finally {
+      if (scope === generation) choosingVideo = false;
+    }
+  }
+  async function refreshFolder() {
+    if (!folderMode || !checkExpiry()) return;
+    const scope = generation;
+    try {
+      const result = await request("videos");
+      if (scope !== generation || !active) return;
+      if (selectedVideo && !result.folder.videos.some((item) => item.id === selectedVideo)) {
+        clearTimers();
+        clearMedia();
+        selectedVideo = null;
+      }
+      renderFolder(result.folder);
+    } catch (error) { if (scope === generation) stopPlayback(error.message); }
   }
   function renderView(view) {
     if (!view || typeof view !== "object") throw new Error("分享內容無效，請重新確認連結。");
@@ -452,7 +528,8 @@
     try {
       const result = await request("open", identity);
       if (scope !== generation) return;
-      renderView(result.view);
+      if (result.folder) renderFolder(result.folder);
+      else renderView(result.view);
     } catch (error) {
       if (scope !== generation) return;
       if (active) stopPlayback(error.message);
@@ -496,6 +573,7 @@
   $("shareUnlockForm").addEventListener("submit", unlock);
   $("shareSendCode").addEventListener("click", sendCode);
   $("shareRetry").addEventListener("click", initialize);
+  $("shareFolderRefresh").addEventListener("click", refreshFolder);
   ["shareGuestEmail", "shareGuestPassword"].forEach((id) => $(id).addEventListener("input", () => { clearChallenge(); setBusy(busy); }));
   $("shareFullscreen").addEventListener("click", toggleFullscreen);
   $("sharePlayPause").addEventListener("click", viewingAction(togglePlayback));

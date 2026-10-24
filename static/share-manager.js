@@ -7,6 +7,9 @@
   let revision = 0;
   let listRevision = 0;
   let videoId = "";
+  let folderMode = false;
+  let folderVideos = [];
+  let folderVideosLoaded = false;
   let sharingEnabled = false;
   let emailAvailable = false;
   let loading = false;
@@ -38,6 +41,8 @@
     submitting = false;
     loading = false;
     shares = [];
+    folderVideos = [];
+    folderVideosLoaded = false;
     clearSecrets();
     $("shareEmails").value = "";
     $("shareLinkList").replaceChildren();
@@ -49,15 +54,15 @@
   }
   function current(scope) {
     if (scope !== revision || !dialog.open) return false;
-    if (String(hooks.getVideo()?.id || "") !== videoId) {
+    if (String((folderMode ? hooks.getFolder?.() : hooks.getVideo())?.id || "") !== videoId) {
       dismiss();
       return false;
     }
     return true;
   }
   function updateControls() {
-    $("shareCreateFields").disabled = loading || submitting || !sharingEnabled;
-    $("shareCreateButton").disabled = loading || submitting || !sharingEnabled;
+    $("shareCreateFields").disabled = loading || submitting || !sharingEnabled || (folderMode && !folderVideosLoaded);
+    $("shareCreateButton").disabled = loading || submitting || !sharingEnabled || (folderMode && !folderVideosLoaded);
     $("shareCreateButton").textContent = submitting ? "處理中…" : "建立分享連結";
     $("shareRefreshButton").disabled = loading || submitting;
     $("shareEmails").disabled = !emailAvailable;
@@ -65,7 +70,7 @@
     dialog.querySelectorAll("[data-share-mutation]").forEach((button) => { button.disabled = loading || submitting; });
   }
   function endpoint() {
-    return `/api/videos/${encodeURIComponent(videoId)}/shares`;
+    return `/api/${folderMode ? "folders" : "videos"}/${encodeURIComponent(videoId)}/shares`;
   }
   async function api(path, options = {}) {
     return hooks.request(path, { credentials: "same-origin", cache: "no-store", ...options });
@@ -102,6 +107,7 @@
       (share.recent_views || []).forEach((row) => recent.append(node("li", `${formatDate(row.started_at)} · ${row.email || "未驗證電子郵件的訪客"}`)));
       details.append(node("h5", "最近觀看（電子郵件已遮罩）"), recent.children.length ? recent : node("p", "尚無觀看紀錄。"));
       card.append(heading, linkControls(share, scope), facts, details);
+      if (folderMode) card.append(folderSelectionEditor(share, scope));
       if (!share.revoked_at && share.status !== "revoked") {
         const actions = node("div", undefined, "share-link-actions");
         const revoke = node("button", "取消分享", "share-danger");
@@ -126,6 +132,56 @@
     });
     updateControls();
   }
+  function renderFolderChoices(container, selectedIds) {
+    container.replaceChildren();
+    const selected = new Set(selectedIds);
+    folderVideos.forEach((video) => {
+      const label = node("label", undefined, "folder-share-choice");
+      const input = node("input");
+      input.type = "checkbox";
+      input.value = video.id;
+      input.checked = selected.has(video.id);
+      input.dataset.shareMutation = "true";
+      label.append(input, node("span", video.translated_title || video.title || "影片"));
+      container.append(label);
+    });
+    if (!folderVideos.length) container.append(node("p", "目前沒有可播放的影片。"));
+  }
+  function checkedVideoIds(container) {
+    return [...container.querySelectorAll("input")].filter((input) => input.checked).map((input) => input.value);
+  }
+  function folderSelectionEditor(share, scope) {
+    const group = node("fieldset", undefined, "folder-share-editor");
+    group.append(node("legend", "此連結可觀看的影片"));
+    const choices = node("div");
+    renderFolderChoices(choices, share.video_ids || []);
+    group.append(choices);
+    const readOnly = share.status === "revoked" || Boolean(share.revoked_at);
+    group.disabled = readOnly;
+    if (!readOnly) {
+      const save = node("button", "儲存影片選取");
+      save.type = "button";
+      save.dataset.shareMutation = "true";
+      save.addEventListener("click", async () => {
+        if (!current(scope) || submitting || loading || !folderVideosLoaded) return;
+        const ids = checkedVideoIds(choices);
+        submitting = true;
+        updateControls();
+        message("shareManagerError", "");
+        try {
+          await api(`${endpoint()}/${encodeURIComponent(share.id)}`, {
+            method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ video_ids: ids }),
+          });
+          if (!current(scope)) return;
+          message("shareManagerStatus", "已更新此連結的影片選取；新加入資料夾的影片不會自動分享。");
+          await refresh(scope);
+        } catch (error) { if (current(scope)) message("shareManagerError", `更新分享失敗：${error.message}`); }
+        finally { if (current(scope)) { submitting = false; updateControls(); } }
+      });
+      group.append(save);
+    }
+    return group;
+  }
   async function refresh(scope) {
     if (!current(scope)) return;
     const requestRevision = ++listRevision;
@@ -133,6 +189,21 @@
     updateControls();
     message("shareManagerError", "");
     try {
+      if (folderMode) {
+        const videos = [];
+        let total;
+        do {
+          const page = await api(`/api/videos?folder_id=${encodeURIComponent(videoId)}&limit=200&offset=${videos.length}`);
+          if (!current(scope) || requestRevision !== listRevision) return;
+          const batch = page.videos || [];
+          videos.push(...batch);
+          total = page.total ?? videos.length;
+          if (!batch.length && videos.length < total) throw new Error("資料夾影片載入不完整。");
+        } while (videos.length < total);
+        folderVideos = videos.filter((video) => video.has_media && !video.archived && !video.folder_archived);
+        folderVideosLoaded = true;
+        renderFolderChoices($("shareFolderVideos"), []);
+      }
       const result = await api(endpoint());
       if (!current(scope) || requestRevision !== listRevision) return;
       sharingEnabled = result.sharing_enabled === true;
@@ -168,7 +239,8 @@
     const label = $("shareLabel").value.trim();
     const watermark = $("shareWatermarkText").value.trim() || "僅供授權觀看";
     if (label.length > 80 || watermark.length > 80) throw new Error("連結名稱與浮水印文字不可超過 80 個字元。");
-    return { label, ...(password ? { password } : {}), expires_at: localExpiry($("shareExpires").value), max_views: max ? Number(max) : null, allowed_emails: emails, watermark_enabled: $("shareWatermarkEnabled").checked, watermark_text: watermark, subtitles_enabled: $("shareSubtitlesEnabled").checked };
+    const video_ids = folderMode ? checkedVideoIds($("shareFolderVideos")) : null;
+    return { ...(folderMode ? { video_ids } : {}), label, ...(password ? { password } : {}), expires_at: localExpiry($("shareExpires").value), max_views: max ? Number(max) : null, allowed_emails: emails, watermark_enabled: $("shareWatermarkEnabled").checked, watermark_text: watermark, subtitles_enabled: $("shareSubtitlesEnabled").checked };
   }
   function absoluteShareUrl(path) {
     const url = new URL(path, window.location.origin);
@@ -217,7 +289,7 @@
   async function create(event) {
     event.preventDefault();
     const scope = revision;
-    if (!current(scope) || loading || submitting || !sharingEnabled) return;
+    if (!current(scope) || loading || submitting || !sharingEnabled || (folderMode && !folderVideosLoaded)) return;
     message("shareManagerError", "");
     let payload;
     try { payload = createPayload(); } catch (error) { message("shareManagerError", error.message); return; }
@@ -257,21 +329,25 @@
       if (current(scope)) { submitting = false; updateControls(); }
     }
   }
-  async function open() {
-    const video = hooks.getVideo();
+  async function open(asFolder = false) {
+    folderMode = asFolder;
+    const video = folderMode ? hooks.getFolder?.() : hooks.getVideo();
     if (!video?.id) return;
     reset();
     const scope = revision;
     videoId = String(video.id);
     sharingEnabled = emailAvailable = false;
     $("shareCreateForm").reset();
-    $("shareManagerVideo").textContent = video.translated_title || video.title || "影片";
+    $("shareManagerVideo").textContent = folderMode ? video.name : (video.translated_title || video.title || "影片");
+    $("shareManagerTitle").textContent = folderMode ? "資料夾分享" : "外部影片分享";
+    $("shareFolderSelection").hidden = !folderMode;
+    $("shareFolderVideos").replaceChildren();
     $("shareTimezone").textContent = `依本機時區：${Intl.DateTimeFormat().resolvedOptions().timeZone || "瀏覽器時區"}；不填則不限制。`;
     $("shareManagerUnavailable").hidden = true;
     $("shareEmailUnavailable").hidden = true;
     message("shareManagerError", "");
     message("shareManagerStatus", "正在載入分享設定…");
-    hooks.openDialog(dialog, $("shareVideoButton"));
+    hooks.openDialog(dialog, $(folderMode ? "shareFolderButton" : "shareVideoButton"));
     await refresh(scope);
     if (current(scope)) message("shareManagerStatus", "");
   }
@@ -280,7 +356,8 @@
     hooks = options;
     dialog = options.dialog;
     if (!dialog) return;
-    $("shareVideoButton").addEventListener("click", open);
+    $("shareVideoButton").addEventListener("click", () => open(false));
+    $("shareFolderButton")?.addEventListener("click", () => open(true));
     $("shareManagerClose").addEventListener("click", dismiss);
     dialog.addEventListener("cancel", (event) => { event.preventDefault(); dismiss(); });
     dialog.addEventListener("close", reset);

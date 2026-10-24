@@ -8,7 +8,7 @@ as its IDs also guarantee idempotency. Budget settings only produce warnings.
 """
 import json
 import re
-import sqlite3
+from .database import sqlite3
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext

@@ -11,6 +11,12 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
+$envFile = Join-Path $ScriptDir '.env'
+if (-not (Test-Path $envFile -PathType Leaf)) {
+    Write-Host '❌ 請先建立 .env，設定原始 VIDORA_DATABASE_KEY、VIDORA_PUBLIC_ORIGIN 與 VIDORA_TRUSTED_PROXIES。'
+    exit 1
+}
+
 Write-Host '🛑 停止並移除舊容器...'
 if (docker ps -aq --filter 'name=^vidora$') {
     docker rm -f vidora | Out-Null
@@ -23,10 +29,9 @@ Write-Host ''
 Write-Host '📥 更新映像檔...'
 docker pull es94111/vidora:latest
 
-# .env 為選用；有的話才載入。VIDORA_DATA_DIR / VIDORA_HOST 在容器內固定，
-# 避免 .env.example 的 ./data、127.0.0.1 蓋掉映像檔設定。
-# 連接埠只發佈到回送位址；未啟用 Google 登入時，區網上的任何人都能使用完整 API。
-# 已設定 VIDORA_GOOGLE_* 且要從其他裝置連線時，才把 127.0.0.1:8000:8000 改成 8000:8000。
+# .env 必須含外部資料庫金鑰、PUBLIC_ORIGIN 與精確的 TRUSTED_PROXIES。
+# 既有明碼資料先停機離線轉換；不要重新產生已有資料的金鑰。
+# 固定容器資料目錄，僅發佈至回送位址；必須透過 HTTPS 代理存取。
 $dockerArgs = @(
     'run', '-d',
     '--name', 'vidora',
@@ -36,12 +41,7 @@ $dockerArgs = @(
     '-p', '127.0.0.1:8000:8000',
     '-v', "$ScriptDir\data:/data"
 )
-$envFile = Join-Path $ScriptDir '.env'
-if (Test-Path $envFile) {
-    $dockerArgs += @('--env-file', $envFile)
-} else {
-    Write-Host 'ℹ️  找不到 .env，將以預設設定啟動（AI 功能未啟用）'
-}
+$dockerArgs += @('--env-file', $envFile)
 $dockerArgs += @('-e', 'VIDORA_HOST=0.0.0.0', '-e', 'VIDORA_DATA_DIR=/data', 'es94111/vidora:latest')
 
 Write-Host ''
@@ -62,4 +62,4 @@ Write-Host '📜 最新 Logs：'
 docker logs vidora --tail 5
 
 Write-Host ''
-Write-Host '🎉 完成！請前往 http://localhost:8000'
+Write-Host '請確認容器健康狀態，並透過 VIDORA_PUBLIC_ORIGIN 設定的 HTTPS 網址存取。'

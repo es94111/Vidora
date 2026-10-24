@@ -1,7 +1,8 @@
 import json
 import os
 import shutil
-import sqlite3
+from vidora import database
+from vidora.database import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -86,7 +87,7 @@ class MigrationTestCase(unittest.TestCase):
         return sorted(path.name for path in (self.data_dir / "backups").glob("*.sqlite3"))
 
     def query(self, sql, params=()):
-        connection = sqlite3.connect(self.db_path)
+        connection = database.connect(self.db_path)
         connection.row_factory = sqlite3.Row
         try:
             return [dict(row) for row in connection.execute(sql, params).fetchall()]
@@ -94,7 +95,7 @@ class MigrationTestCase(unittest.TestCase):
             connection.close()
 
     def build_legacy(self, with_columns=True):
-        connection = sqlite3.connect(self.db_path)
+        connection = database.connect(self.db_path)
         try:
             schema = LEGACY_SCHEMA
             if not with_columns:
@@ -110,7 +111,7 @@ class MigrationTestCase(unittest.TestCase):
 
     def seed_legacy(self):
         self.build_legacy()
-        connection = sqlite3.connect(self.db_path)
+        connection = database.connect(self.db_path)
         try:
             connection.execute("INSERT INTO folders(id, name, created_at) VALUES ('f1', '課程', ?)", (STAMP,))
             connection.execute(
@@ -145,7 +146,7 @@ class MigrationTestCase(unittest.TestCase):
 class FreshDatabaseTests(MigrationTestCase):
     def test_initialize_reaches_latest_version(self):
         store.initialize()
-        connection = sqlite3.connect(self.db_path)
+        connection = database.connect(self.db_path)
         try:
             self.assertEqual(migrations.current_version(connection), migrations.LATEST_VERSION)
         finally:
@@ -163,7 +164,7 @@ class FreshDatabaseTests(MigrationTestCase):
         self.assertEqual(self.backups(), [])
 
     def test_upgrade_reports_applied_versions(self):
-        connection = sqlite3.connect(self.db_path, isolation_level=None)
+        connection = database.connect(self.db_path, isolation_level=None)
         try:
             applied = migrations.upgrade(connection, self.data_dir / "backups", "local")
             again = migrations.upgrade(connection, self.data_dir / "backups", "local")
@@ -174,7 +175,7 @@ class FreshDatabaseTests(MigrationTestCase):
 
     def test_database_from_newer_code_is_rejected(self):
         store.initialize()
-        connection = sqlite3.connect(self.db_path, isolation_level=None)
+        connection = database.connect(self.db_path, isolation_level=None)
         try:
             connection.execute(
                 "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, 'future', ?)",
@@ -204,7 +205,7 @@ class LegacyUpgradeTests(MigrationTestCase):
         names = self.backups()
         self.assertEqual(len(names), 1)
         self.assertTrue(names[0].startswith("vidora-v0-"))
-        backup = sqlite3.connect(self.data_dir / "backups" / names[0])
+        backup = database.connect(self.data_dir / "backups" / names[0])
         try:
             tables = {row[0] for row in backup.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
             count = backup.execute("SELECT COUNT(*) FROM transcript_segments").fetchone()[0]
@@ -289,7 +290,7 @@ class LegacyUpgradeTests(MigrationTestCase):
 
     def test_old_schema_without_video_columns_is_repaired(self):
         self.build_legacy(with_columns=False)
-        connection = sqlite3.connect(self.db_path)
+        connection = database.connect(self.db_path)
         try:
             connection.execute(
                 "INSERT INTO videos(id, title, settings_json, created_at) VALUES ('v1', '舊影片', '{}', ?)", (STAMP,)
@@ -312,7 +313,7 @@ class LegacyUpgradeTests(MigrationTestCase):
 
         real_latest = migrations.LATEST_VERSION
         patched = migrations.MIGRATIONS + ((99, "broken", broken),)
-        connection = sqlite3.connect(self.db_path, isolation_level=None)
+        connection = database.connect(self.db_path, isolation_level=None)
         try:
             with mock.patch.object(migrations, "MIGRATIONS", patched), mock.patch.object(
                 migrations, "LATEST_VERSION", 99
@@ -350,7 +351,7 @@ class VersionTwoUpgradeTests(MigrationTestCase):
     """A database that was already upgraded to v2 gains the library columns."""
 
     def upgrade_to(self, version):
-        connection = sqlite3.connect(self.db_path, isolation_level=None)
+        connection = database.connect(self.db_path, isolation_level=None)
         try:
             connection.row_factory = sqlite3.Row
             connection.execute(
@@ -407,7 +408,7 @@ class VersionTwoUpgradeTests(MigrationTestCase):
         """G07: 舊的 position 必須換算成 caption_alignment，不能被預設值蓋掉。"""
         self.seed_legacy()
         self.upgrade_to(10)
-        with sqlite3.connect(self.db_path) as connection:
+        with database.connect(self.db_path) as connection:
             connection.execute(
                 "UPDATE videos SET settings_json = ? WHERE id = 'v1'",
                 ('{"position": "top", "font_size": 30}',),
@@ -455,7 +456,7 @@ class VersionTwoUpgradeTests(MigrationTestCase):
             "INSERT INTO ai_services(id, name, kind, base_url, model, key_id, created_at, updated_at"
             "{extra}) VALUES (?, ?, 'chat', 'https://old.example/v1', 'm', 'k1', ?, ?{marks})"
         )
-        with sqlite3.connect(self.db_path) as connection:
+        with database.connect(self.db_path) as connection:
             connection.execute(insert.format(extra="", marks=""), ("svc-old", "舊服務", STAMP, STAMP))
             connection.commit()
 
@@ -466,7 +467,7 @@ class VersionTwoUpgradeTests(MigrationTestCase):
         self.assertEqual(
             self.query("SELECT protocol FROM ai_services WHERE id = 'svc-old'")[0]["protocol"], "auto",
         )
-        with sqlite3.connect(self.db_path) as connection:
+        with database.connect(self.db_path) as connection:
             connection.execute(
                 insert.format(extra=", protocol", marks=", ?"),
                 ("svc-new", "新服務", STAMP, STAMP, "openai_compatible"),

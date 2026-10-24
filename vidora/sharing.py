@@ -232,11 +232,12 @@ def _boolean(payload, key, default):
     return int(value)
 
 
-def create_share(video_id, owner, payload):
+def create_share(video_id, owner, payload, folder_id=None):
     _require_enabled()
-    video = store.get_video(video_id, owner=owner)
-    if not video or not video.get("media_key"):
-        raise ShareError(404, "找不到可分享的影片檔案。")
+    if folder_id is None:
+        video = store.get_video(video_id, owner=owner)
+        if not video or not video.get("media_key"):
+            raise ShareError(404, "找不到可分享的影片檔案。")
     now = _now()
     label = _text(payload.get("label", ""), "分享名稱", 80)
     password = payload.get("password", "")
@@ -260,24 +261,33 @@ def create_share(video_id, owner, payload):
     password_hash = _password_hash(password) if password else ""
     with store.connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        current = db.execute("SELECT owner, media_key, current_source_version FROM videos WHERE id = ?", (video_id,)).fetchone()
-        if not current or current["owner"] != owner or not current["media_key"]:
-            raise ShareError(404, "找不到可分享的影片檔案。")
+        if folder_id is None:
+            current = db.execute("SELECT owner, media_key, current_source_version FROM videos WHERE id = ?", (video_id,)).fetchone()
+            if not current or current["owner"] != owner or not current["media_key"]:
+                raise ShareError(404, "找不到可分享的影片檔案。")
+            source_version = current["current_source_version"]
+        else:
+            _owned_folder(db, folder_id, owner)
+            source_version = 0
         db.execute(
-            "INSERT INTO video_shares(id, video_id, owner, token_hash, source_version, label, password_hash, "
+            "INSERT INTO video_shares(id, video_id, folder_id, owner, token_hash, source_version, label, password_hash, "
             "expires_at, max_views, allowed_emails_json, watermark_enabled, watermark_text, subtitles_enabled, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (share_id, video_id, owner, _hash(token), current["current_source_version"], label, password_hash,
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (share_id, video_id, folder_id, owner, _hash(token), source_version, label, password_hash,
              expires_at, max_views, json.dumps(recipients), watermark, watermark_text, subtitles, now),
         )
-    row = next(item for item in list_shares(video_id, owner) if item["id"] == share_id)
+        if folder_id is not None:
+            _replace_selection(db, share_id, folder_id, owner, payload.get("video_ids", []))
+    row = next(item for item in list_shares(video_id, owner, folder_id=folder_id) if item["id"] == share_id)
     return {**row, "path": f"/s/{token}/"}
 
 
 _SHARE_QUERY = (
     "SELECT s.*, v.current_source_version AS live_source_version, v.media_key, "
-    "v.media_type, v.title, v.translated_title, v.duration_ms "
-    "FROM video_shares s JOIN videos v ON v.id = s.video_id AND v.owner = s.owner "
+    "v.media_type, COALESCE(v.title, f.name) AS title, v.translated_title, v.duration_ms, "
+    "f.archived AS folder_archived, f.owner AS folder_owner "
+    "FROM video_shares s LEFT JOIN videos v ON v.id = s.video_id AND v.owner = s.owner "
+    "LEFT JOIN folders f ON f.id = s.folder_id AND f.owner = s.owner "
 )
 
 
@@ -286,10 +296,14 @@ def _status(row, now, capacity=True):
         return "revoked"
     if row["expires_at"] is not None and row["expires_at"] <= now:
         return "expired"
-    if row["source_version"] != row["live_source_version"]:
-        return "source_changed"
-    if not row["media_key"]:
-        return "unavailable"
+    if row["folder_id"] is not None:
+        if row["folder_owner"] != row["owner"] or row["folder_archived"]:
+            return "unavailable"
+    else:
+        if row["source_version"] != row["live_source_version"]:
+            return "source_changed"
+        if not row["media_key"]:
+            return "unavailable"
     if capacity and row["max_views"] is not None and row["view_count"] >= row["max_views"]:
         return "exhausted"
     return "active"
@@ -319,12 +333,83 @@ def _masked_email(email):
     return f"{local[:1]}***@{domain}"
 
 
-def list_shares(video_id, owner):
+def _owned_folder(db, folder_id, owner):
+    row = db.execute("SELECT id FROM folders WHERE id = ? AND owner = ? AND archived = 0", (folder_id, owner)).fetchone()
+    if not row:
+        raise ShareError(404, "找不到使用中的資料夾。")
+
+
+def _replace_selection(db, share_id, folder_id, owner, video_ids):
+    if (not isinstance(video_ids, list) or len(video_ids) > 1000
+            or any(not isinstance(value, str) for value in video_ids) or len(set(video_ids)) != len(video_ids)):
+        raise ShareError(400, "請提供不重複的影片清單（最多 1000 部）。")
+    rows = []
+    for video_id in video_ids:
+        row = db.execute("SELECT id, current_source_version FROM videos WHERE id = ? AND folder_id = ? "
+                         "AND owner = ? AND media_key IS NOT NULL AND media_key != ''", (video_id, folder_id, owner)).fetchone()
+        if not row:
+            raise ShareError(400, "只能選取此資料夾內自己擁有且可播放的影片。")
+        rows.append(row)
+    db.execute("DELETE FROM folder_share_videos WHERE share_id = ?", (share_id,))
+    db.executemany("INSERT INTO folder_share_videos(share_id, video_id, source_version) VALUES (?, ?, ?)",
+                   [(share_id, row["id"], row["current_source_version"]) for row in rows])
+
+
+def update_folder_selection(folder_id, share_id, owner, video_ids):
+    _require_enabled()
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        _owned_folder(db, folder_id, owner)
+        row = db.execute("SELECT id FROM video_shares WHERE id = ? AND folder_id = ? AND owner = ? AND revoked_at IS NULL",
+                         (share_id, folder_id, owner)).fetchone()
+        if not row:
+            raise ShareError(404, "找不到這個分享連結。")
+        _replace_selection(db, share_id, folder_id, owner, video_ids)
+    return next(item for item in list_shares(None, owner, folder_id=folder_id) if item["id"] == share_id)
+
+
+def _folder_videos(db, row):
+    return db.execute(
+        "SELECT v.id, v.title, v.translated_title, v.duration_ms, v.media_key, v.media_type "
+        "FROM folder_share_videos m JOIN videos v ON v.id = m.video_id "
+        "JOIN folders f ON f.id = v.folder_id AND f.owner = v.owner "
+        "WHERE m.share_id = ? AND v.folder_id = ? AND v.owner = ? AND f.archived = 0 "
+        "AND v.media_key IS NOT NULL AND v.media_key != '' AND m.source_version = v.current_source_version "
+        "ORDER BY v.folder_position, v.created_at, v.id", (row["id"], row["folder_id"], row["owner"]),
+    ).fetchall()
+
+
+def folder_view(token, session):
+    access = authorized_view(token, session)
+    share = access["share"]
+    if share["folder_id"] is None:
+        raise ShareError(404, "找不到這個資料夾分享。")
+    with store.connect() as db:
+        videos = [{key: video[key] for key in ("id", "title", "translated_title", "duration_ms")}
+                  for video in _folder_videos(db, share)]
+    return {"title": share["title"], "videos": videos, "expires_at": _iso(access["expires_at"])}
+
+
+def authorized_video(token, session, video_id):
+    access = authorized_view(token, session)
+    share = access["share"]
+    if share["folder_id"] is None:
+        raise ShareError(404, "找不到這個資料夾分享。")
+    with store.connect() as db:
+        video = next((row for row in _folder_videos(db, share) if row["id"] == video_id), None)
+    if video is None:
+        raise ShareError(410, "這部影片已不在此分享範圍。")
+    access["share"] = {**share, **dict(video), "id": share["id"], "video_id": video["id"]}
+    return access
+
+
+def list_shares(video_id, owner, folder_id=None):
     now = _now()
     owner_allowed = enabled() and _owner_allowed(owner)
     with store.connect() as db:
-        rows = db.execute(_SHARE_QUERY + "WHERE s.video_id = ? AND s.owner = ? ORDER BY s.created_at DESC, s.rowid DESC",
-                          (video_id, owner)).fetchall()
+        subject = "s.folder_id" if folder_id is not None else "s.video_id"
+        rows = db.execute(_SHARE_QUERY + f"WHERE {subject} = ? AND s.owner = ? ORDER BY s.created_at DESC, s.rowid DESC",
+                          (folder_id if folder_id is not None else video_id, owner)).fetchall()
         result = []
         for row in rows:
             status = _status(row, now)
@@ -344,15 +429,18 @@ def list_shares(video_id, owner):
                                         "AND created_at >= ? ORDER BY created_at DESC, rowid DESC LIMIT 20",
                                         (row["id"], now - HISTORY_DAYS * 86400),
                                     )]
+            if folder_id is not None:
+                item["video_ids"] = [video["id"] for video in _folder_videos(db, row)]
             result.append(item)
     return result
 
 
-def revoke_share(video_id, share_id, owner):
+def revoke_share(video_id, share_id, owner, folder_id=None):
     with store.connect() as db:
+        subject = "folder_id" if folder_id is not None else "video_id"
         result = db.execute(
-            "UPDATE video_shares SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ? AND video_id = ? AND owner = ?",
-            (_now(), share_id, video_id, owner),
+            f"UPDATE video_shares SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ? AND {subject} = ? AND owner = ?",
+            (_now(), share_id, folder_id if folder_id is not None else video_id, owner),
         )
         if not result.rowcount:
             raise ShareError(404, "找不到這個分享連結。")

@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 import time
+import threading
 import urllib.parse
 import urllib.request
 import uuid
@@ -145,8 +146,81 @@ def _payload_without_verifying(token):
     return payload if isinstance(payload, dict) else {}
 
 
+_login_lock = threading.Lock()
+_pending_states = {}
+_used_challenges = {}
+
+
+def _prune(entries, now):
+    for key in [key for key, expires in entries.items() if expires <= now]:
+        del entries[key]
+
+
 def new_state():
-    return _b64(os.urandom(32))
+    state = _b64(os.urandom(32))
+    with _login_lock:
+        _prune(_pending_states, time.time())
+        if len(_pending_states) >= 10000:
+            raise ValueError("登入要求過多，請稍後再試。")
+        _pending_states[fingerprint(state)] = time.time() + OAUTH_STATE_TTL_SECONDS
+    return state
+
+
+def consume_state(state):
+    with _login_lock:
+        return _pending_states.pop(fingerprint(state), 0) > time.time()
+
+
+def turnstile_enabled():
+    value = os.environ.get("VIDORA_TURNSTILE_ENABLED", "").strip() or ("1" if enabled() else "0")
+    if value not in {"0", "1"}:
+        raise ValueError("VIDORA_TURNSTILE_ENABLED must be 0 or 1.")
+    return value == "1"
+
+
+def turnstile_config():
+    active = turnstile_enabled()
+    site_key = os.environ.get("VIDORA_TURNSTILE_SITE_KEY", "").strip()
+    secret = os.environ.get("VIDORA_TURNSTILE_SECRET_KEY", "").strip()
+    hostname = urllib.parse.urlsplit(_config()["redirect_uri"]).hostname
+    if active and (not enabled() or not site_key or not secret or not hostname):
+        raise ValueError("Turnstile requires Google OAuth, VIDORA_TURNSTILE_SITE_KEY and VIDORA_TURNSTILE_SECRET_KEY.")
+    return {"enabled": active, "site_key": site_key if active else "", "action": "login",
+            "hostname": hostname, "secret": secret}
+
+
+def verify_turnstile(token):
+    config = turnstile_config()
+    if not config["enabled"]:
+        return
+    if not isinstance(token, str) or not token or len(token) > 2048:
+        raise ValueError("請先完成登入驗證。")
+    # Reserve before the network call: parallel submissions and failed retries
+    # must not turn one challenge into multiple OAuth authorizations.
+    with _login_lock:
+        now = time.time()
+        _prune(_used_challenges, now)
+        key = fingerprint(token)
+        if key in _used_challenges or len(_used_challenges) >= 10000:
+            raise ValueError("驗證已使用或暫時無法使用，請重新驗證。")
+        _used_challenges[key] = now + 330
+    request = urllib.request.Request(
+        "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+        data=urllib.parse.urlencode({"secret": config["secret"], "response": token}).encode("utf-8"),
+        headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            result = json.loads(response.read(64 * 1024).decode("utf-8"))
+        timestamp = datetime.fromisoformat(result["challenge_ts"].replace("Z", "+00:00"))
+        if timestamp.tzinfo is None:
+            raise ValueError("Missing challenge timezone.")
+        issued = timestamp.timestamp()
+        if (result.get("success") is not True or result.get("hostname") != config["hostname"]
+                or result.get("action") != config["action"] or not 0 <= time.time() - issued <= 300):
+            raise ValueError("Invalid challenge.")
+    except Exception:
+        raise ValueError("登入驗證失敗或服務暫時無法使用，請重新驗證。") from None
 
 
 def build_authorization_url(state):

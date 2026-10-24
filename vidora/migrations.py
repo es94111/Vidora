@@ -1,5 +1,5 @@
 import json
-import sqlite3
+from . import database
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -695,6 +695,79 @@ def _video_sharing(db, owner):
     sharing.install_schema(db)
 
 
+def _folder_library(db, owner):
+    # Back up dependent tables before dropping the parent: ON DELETE CASCADE
+    # would otherwise erase guest history even inside the migration transaction.
+    tables = ("video_shares", "share_views", "share_daily_views", "share_challenges")
+    definitions = {}
+    objects = []
+    for table in tables:
+        definitions[table] = db.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+        ).fetchone()[0]
+        objects.extend(row[0] for row in db.execute(
+            "SELECT sql FROM sqlite_master WHERE tbl_name = ? "
+            "AND type IN ('index', 'trigger') AND sql IS NOT NULL", (table,)
+        ))
+        db.execute(f'CREATE TEMP TABLE folder_library_backup_{table} AS SELECT * FROM "{table}"')
+    for table in reversed(tables):
+        db.execute(f'DROP TABLE "{table}"')
+    parent_sql = definitions["video_shares"].replace(
+        "video_id TEXT NOT NULL REFERENCES videos(id)",
+        "video_id TEXT REFERENCES videos(id)",
+    )
+    prefix, suffix = parent_sql.rsplit(")", 1)
+    db.execute(prefix + ", folder_id TEXT REFERENCES folders(id) ON DELETE CASCADE, "
+               "CHECK ((video_id IS NOT NULL) != (folder_id IS NOT NULL)))" + suffix)
+    for table in tables[1:]:
+        db.execute(definitions[table])
+    for table in tables:
+        columns = ", ".join('"' + row[1] + '"' for row in db.execute(
+            f"PRAGMA table_info(folder_library_backup_{table})"
+        ))
+        db.execute(f'INSERT INTO "{table}" ({columns}) '
+                   f'SELECT {columns} FROM folder_library_backup_{table}')
+        db.execute(f"DROP TABLE folder_library_backup_{table}")
+    for statement in objects:
+        db.execute(statement)
+    db.execute("""CREATE TABLE folder_share_videos (
+        share_id TEXT NOT NULL REFERENCES video_shares(id) ON DELETE CASCADE,
+        video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+        source_version INTEGER NOT NULL,
+        PRIMARY KEY (share_id, video_id)
+    )""")
+    db.execute("CREATE INDEX idx_folder_share_videos_video ON folder_share_videos(video_id)")
+    db.execute("CREATE INDEX idx_video_shares_folder ON video_shares(owner, folder_id, created_at)")
+    _add_columns(db, "videos", {"folder_position": "INTEGER NOT NULL DEFAULT 0"})
+    db.execute("""WITH positions AS (
+        SELECT id, ROW_NUMBER() OVER (
+            PARTITION BY folder_id ORDER BY favorite DESC, last_played_ms DESC,
+            created_at DESC, rowid DESC
+        ) - 1 AS position FROM videos
+    ) UPDATE videos SET folder_position = (
+        SELECT position FROM positions WHERE positions.id = videos.id
+    )""")
+    db.execute("CREATE INDEX idx_videos_folder_position "
+               "ON videos(folder_id, folder_position, created_at, id)")
+    db.execute("""CREATE TRIGGER folder_share_videos_invalidate
+        AFTER UPDATE OF folder_id, owner, current_source_version ON videos
+        WHEN OLD.folder_id IS NOT NEW.folder_id OR OLD.owner IS NOT NEW.owner
+            OR OLD.current_source_version IS NOT NEW.current_source_version
+        BEGIN
+            DELETE FROM folder_share_videos WHERE video_id = NEW.id;
+        END""")
+    db.execute("""CREATE TRIGGER folder_share_videos_archive
+        AFTER UPDATE OF archived ON folders
+        WHEN NEW.archived != 0 AND OLD.archived = 0
+        BEGIN
+            DELETE FROM folder_share_videos WHERE share_id IN (
+                SELECT id FROM video_shares WHERE folder_id = NEW.id
+            );
+        END""")
+    if db.execute("PRAGMA foreign_key_check").fetchone():
+        raise MigrationError("資料夾分享升級後的外鍵驗證失敗。")
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -719,6 +792,7 @@ MIGRATIONS = (
     (21, "pricing_catalog", _pricing_catalog),
     (22, "job_execution_start", _job_execution_start),
     (23, "video_sharing", _video_sharing),
+    (24, "folder_library", _folder_library),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 
@@ -743,8 +817,10 @@ def _backup(connection, backup_dir, version):
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     target = backup_dir / f"vidora-v{version}-{stamp}.sqlite3"
     try:
-        backup_dir.mkdir(parents=True, exist_ok=True)
-        destination = sqlite3.connect(target)
+        if backup_dir.is_symlink():
+            raise ValueError("Migration backup directory must not be a symlink")
+        backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        destination = database.connect(target)
         try:
             connection.backup(destination)
         finally:

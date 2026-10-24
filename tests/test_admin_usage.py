@@ -1,7 +1,7 @@
 """Inference attribution, quota reservations and worker/request integration."""
 import io
 import json
-import sqlite3
+from vidora.database import sqlite3
 import threading
 import unittest
 import urllib.error

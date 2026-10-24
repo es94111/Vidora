@@ -143,13 +143,18 @@ class OperationsApiTests(AdminApiTestCase):
             self.assertEqual(result["backup"]["status"], "complete")
             status, headers, body = self.raw_request("GET", f"/api/admin/backups/{identifier}/download")
             self.assertEqual(status, 200)
-            self.assertEqual(headers["Content-Type"], "application/zip")
+            self.assertEqual(headers["Content-Type"], "application/octet-stream")
             self.assertEqual(int(headers["Content-Length"]), len(body))
             self.assertEqual(headers["Cache-Control"], "no-store")
             self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
-            self.assertIn(identifier + ".zip", headers["Content-Disposition"])
-            with zipfile.ZipFile(io.BytesIO(body)) as archive:
-                self.assertEqual(archive.read("media/sample.bin"), b"private media")
+            self.assertIn(identifier + ".vdb", headers["Content-Disposition"])
+            from vidora import archive_crypto
+            import tarfile
+            downloaded = self.data_dir / "downloaded.vdb"
+            downloaded.write_bytes(body)
+            with archive_crypto.decrypted_reader(downloaded, backups.HARD_BYTES) as stream, tarfile.open(fileobj=stream, mode="r|gz") as archive:
+                members = {info.name: archive.extractfile(info).read() for info in archive}
+            self.assertEqual(members["media/sample.bin"], b"private media")
             self.assertEqual(self.api("DELETE", f"/api/admin/backups/{identifier}")[0], 200)
         self.assertEqual(len(seen), 4)
         self.assertEqual(self.api("GET", "/api/admin/backups?limit=1&offset=0")[1]["total"], 0)
@@ -220,8 +225,11 @@ class OperationsBoundaryTests(AdminStoreTestCase):
                     release.set()
                 updated = writer.result(timeout=5)
                 row = snapshot.result(timeout=10)
-        with backups.download_backup(row["id"]) as (path, _name), zipfile.ZipFile(path) as archive:
-            self.assertEqual(archive.read("media/" + updated["media_key"]), b"new media")
+        from vidora import archive_crypto
+        import tarfile
+        with backups.download_backup(row["id"]) as (path, _name), archive_crypto.decrypted_reader(path, backups.HARD_BYTES) as stream, tarfile.open(fileobj=stream, mode="r|gz") as archive:
+            members = {info.name: archive.extractfile(info).read() for info in archive}
+            self.assertEqual(members["media/" + updated["media_key"]], b"new media")
         self.assertEqual(backups.validate_backup(ADMIN, row["id"])["status"], "complete")
 
     def test_job_guard_allows_heartbeat_while_snapshot_waits_and_drains_worker(self):
@@ -307,7 +315,8 @@ class OperationsBoundaryTests(AdminStoreTestCase):
             httpd.serve_forever.side_effect = serve
             httpd.server_close.side_effect = lambda: locked("requests-drained")
             thread.join.side_effect = lambda: (self.assertTrue(stop.is_set()), locked("maintenance-drained"))
-            with mock.patch.object(server, "VidoraHTTPServer", return_value=httpd), \
+            with mock.patch.dict(os.environ, {"VIDORA_TURNSTILE_ENABLED": "0"}), \
+                    mock.patch.object(server, "VidoraHTTPServer", return_value=httpd), \
                     mock.patch.object(server, "job_service", return_value=service), \
                     mock.patch.object(admin, "start_maintenance", side_effect=maintenance), mock.patch("builtins.print"):
                 if failure:

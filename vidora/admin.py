@@ -1047,11 +1047,15 @@ def overview():
 
 
 def health():
-    from . import ai, auth
+    from . import ai, auth, database
     checks = []
-    with store.connect() as db:
-        okay = db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
-    checks.append({"name": "SQLite", "status": "ok" if okay else "error", "detail": "資料庫快速完整性檢查"})
+    try:
+        with store.connect() as db:
+            database.check(db)
+        okay = True
+    except database.StorageEncryptionError:
+        okay = False
+    checks.append({"name": "SQLite", "status": "ok" if okay else "error", "detail": "SQLCipher 整體加密、快速完整性與頁面認證檢查"})
     disk = shutil.disk_usage(store.DATA_DIR)
     checks.append({"name": "儲存空間", "status": "ok" if disk.free > 1024 ** 3 else "warning",
                    "detail": "資料目錄所在磁碟；不包含遠端 S3 容量。"})

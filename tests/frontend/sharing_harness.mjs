@@ -223,17 +223,17 @@ const response = (data, status = 200) => ({ ok: status >= 200 && status < 300, s
 function row(id = "share-1", extra = {}) {
   return { id, path: `/s/${id}_token/`, label: `連結 ${id}`, created_at: "2026-10-20T00:00:00Z", expires_at: null, revoked_at: null, max_views: null, view_count: 2, last_view_at: "2026-10-21T12:00:00Z", password_protected: true, allowed_emails: [], watermark_enabled: true, watermark_text: "僅供授權觀看", subtitles_enabled: true, status: "active", daily_views: [{ day: "2026-10-21", views: 2 }], recent_views: [{ started_at: "2026-10-21T12:00:00Z", email: "a***@example.test" }], ...extra };
 }
-function manager(handler) {
-  const html = '<button id="shareVideoButton" type="button">分享</button>' + asset("index.html").match(/<dialog class="share-manager-dialog"[\s\S]*?<\/dialog>/)[0];
+function manager(handler, folder = null) {
+  const html = '<button id="shareFolderButton" type="button">資料夾分享</button><button id="shareVideoButton" type="button">分享</button>' + asset("index.html").match(/<dialog class="share-manager-dialog"[\s\S]*?<\/dialog>/)[0];
   const page = runtime(html, "share-manager.js");
   const requests = [];
   const video = { id: "video-A", title: malicious, translated_title: "" };
   page.start();
   let closeCount = 0;
   page.window.VidoraSharing.init({
-    dialog: page.el("shareManagerDialog"), getVideo: () => video,
+    dialog: page.el("shareManagerDialog"), getVideo: () => video, getFolder: () => folder,
     request: async (path, options) => { requests.push({ path, ...options, payload: options.body ? JSON.parse(options.body) : null }); return handler(path, options); },
-    openDialog(dialog, opener) { dialog.showModal(); assert.equal(opener.id, "shareVideoButton"); },
+    openDialog(dialog, opener) { dialog.showModal(); assert.equal(opener.id, folder ? "shareFolderButton" : "shareVideoButton"); },
     closeDialog(dialog) { closeCount += 1; dialog.close(); page.el("shareVideoButton").focus(); },
   });
   return Object.assign(page, { requests, video, closeCount: () => closeCount });
@@ -522,7 +522,9 @@ async function guestCredentials() {
   assert.equal(page.el("sharedVideo").disableRemotePlayback, true);
   await page.fire("shareFullscreen");
   assert.equal(page.document.fullscreenElement, page.el("sharePlayerWrap"));
-  assert.equal(mark.parentElement.parentElement, page.el("sharePlayerWrap"));
+  assert.equal(mark.parentElement, page.el("sharePlayerWrap"));
+  assert.equal(page.el("sharePlayerWrap").querySelector("fieldset"), null, "fullscreen contains only video stage, not settings");
+  assert.ok(page.el("sharePlayerWrap").parentElement.children.indexOf(page.el("shareViewingFields")) < page.el("sharePlayerWrap").parentElement.children.indexOf(page.el("sharePlayerWrap")), "settings precede video");
   for (let i = 0; i < 4; i += 1) { await page.fire("sharedVideo", "play"); await page.fire("sharedVideo", "timeupdate"); }
   await page.interval(15000);
   assert.equal(server.opens(), 1, "Playback, subtitle load and status checks do not count another view");
@@ -808,11 +810,133 @@ async function guestAuthorization() {
   assert.equal(delayed.el("sharedVideo").src, "");
 }
 
+async function folderManagerLifecycle() {
+  const folder = { id: "folder-A", name: malicious };
+  const videos = [{ id: "a", title: "A", has_media: true }, { id: "b", title: malicious, has_media: true }, { id: "c", title: "No media", has_media: false }];
+  let shares = [row("folder-link", { video_ids: ["a"] })];
+  let createCount = 0;
+  const updates = [];
+  const page = manager(async (path, options) => {
+    if (path.startsWith("/api/videos?")) {
+      const offset = Number(new URL(path, origin).searchParams.get("offset"));
+      return { videos: videos.slice(offset, offset + 1), total: videos.length };
+    }
+    assert.ok(path.startsWith("/api/folders/folder-A/shares"));
+    if (options.method === "POST") {
+      const payload = JSON.parse(options.body);
+      assert.deepEqual(payload.video_ids, createCount === 0 ? [] : ["b"]);
+      shares.unshift(row(createCount++ === 0 ? "empty-folder-link" : "new-folder-link", { video_ids: payload.video_ids }));
+      return { share: shares[0] };
+    }
+    if (options.method === "PUT") {
+      const payload = JSON.parse(options.body);
+      updates.push(payload);
+      shares = shares.map((share) => path.endsWith(share.id) ? { ...share, video_ids: payload.video_ids } : share);
+      return { share: shares[0] };
+    }
+    if (options.method === "DELETE") { shares = shares.filter((share) => !path.endsWith(share.id)); return {}; }
+    return { sharing_enabled: true, email_available: true, shares: shares.map((share) => ({ ...share })) };
+  }, folder);
+  await page.el("shareFolderButton").click();
+  assert.equal(page.el("shareManagerVideo").textContent, malicious);
+  const choices = page.el("shareFolderVideos").querySelectorAll("input");
+  assert.equal(choices.length, 2, "all pages loaded, non-playable videos excluded");
+  assert.ok(choices.every((input) => !input.checked), "nothing implicitly shared");
+  await page.el("shareCreateForm").dispatch("submit");
+  assert.equal(page.el("shareManagerError").textContent, "");
+  assert.deepEqual(page.requests.find((request) => request.method === "POST").payload.video_ids, [], "empty folder link can be created");
+  page.el("shareFolderVideos").querySelectorAll("input")[1].checked = true;
+  await page.el("shareCreateForm").dispatch("submit");
+  assert.equal(page.el("shareLinkList").querySelectorAll("article").length, 3);
+  let editor = page.el("shareLinkList").querySelectorAll("fieldset")[2];
+  const existing = editor.querySelectorAll("input");
+  assert.equal(existing[0].checked, true);
+  assert.equal(existing[1].checked, false);
+  existing[0].checked = false;
+  existing[1].checked = true;
+  await clickByText(editor, "儲存影片選取");
+  assert.deepEqual(updates[0], { video_ids: ["b"] });
+  editor = page.el("shareLinkList").querySelectorAll("fieldset")[2];
+  editor.querySelectorAll("input").forEach((input) => { input.checked = false; });
+  const originalPath = shares.find((share) => share.id === "folder-link").path;
+  await clickByText(editor, "儲存影片選取");
+  assert.deepEqual(updates[1], { video_ids: [] }, "all videos can be removed without revoking the link");
+  assert.equal(shares.find((share) => share.id === "folder-link").path, originalPath);
+  editor = page.el("shareLinkList").querySelectorAll("fieldset")[2];
+  assert.ok(editor.querySelectorAll("input").every((input) => !input.checked));
+  editor.querySelectorAll("input")[0].checked = true;
+  await clickByText(editor, "儲存影片選取");
+  assert.deepEqual(updates[2], { video_ids: ["a"] }, "the same empty link can share videos again");
+  assert.equal(shares.find((share) => share.id === "folder-link").path, originalPath);
+  await page.el("shareManagerClose").click();
+  await page.el("shareFolderButton").click();
+  const urls = page.el("shareLinkList").querySelectorAll("input").filter((input) => input.readOnly);
+  assert.equal(urls.length, 3, "multiple permanent links redisplay on reopen");
+  assert.ok(urls.every((input) => input.value.startsWith(origin + "/s/")));
+  const card = page.el("shareLinkList").querySelectorAll("article")[0];
+  await clickByText(card, "取消分享");
+  await clickByText(card, "確定取消");
+  assert.ok(page.requests.some((request) => request.method === "DELETE"));
+  folder.id = "different-folder";
+  await page.el("shareRefreshButton").click();
+  assert.equal(page.el("shareManagerDialog").open, false, "folder identity changes invalidate stale actions");
+}
+
+async function guestFolderLifecycle() {
+  let opens = 0;
+  let revoked = false;
+  const requests = [];
+  let videos = [{ id: "first", title: malicious }, { id: "second", title: "Second" }];
+  const expiry = new Date(initialTime + 60000).toISOString();
+  const folder = () => ({ title: malicious, videos, expires_at: expiry });
+  const page = await guest({ async fetch(url, options) {
+    requests.push({ url, ...options });
+    if (url.endsWith("/info")) return response({ password_required: false, email_required: false });
+    if (url.endsWith("/open")) { opens += 1; return response({ folder: folder() }); }
+    if (revoked) return response({ error: "影片已移出分享" }, 410);
+    if (url.endsWith("/videos")) return response({ folder: folder() });
+    if (url.endsWith("/status")) return response({ active: true, expires_at: expiry });
+    const id = url.split("/").at(-1);
+    return response({ view: { title: id, media_url: `/s/external_token/videos/${id}/media`, caption_tracks: [], watermark: { enabled: true, text: "Authorized" }, expires_at: expiry } });
+  } });
+  assert.equal(page.el("shareFolder").hidden, false);
+  assert.equal(page.el("sharePlayback").hidden, true);
+  assert.equal(page.el("shareFolderTitle").children.length, 0, "folder titles are rendered as text");
+  assert.equal(page.el("shareFolderVideos").querySelectorAll("button").length, 2);
+  await page.el("shareFolderVideos").querySelectorAll("button")[1].dispatch("click");
+  await flush();
+  assert.equal(page.el("sharedVideo").src, `${origin}/s/external_token/videos/second/media`);
+  await page.fire("shareFullscreen");
+  assert.equal(page.document.fullscreenElement, page.el("sharePlayerWrap"));
+  await page.el("shareFolderVideos").querySelectorAll("button")[0].dispatch("click");
+  await flush();
+  assert.equal(page.el("sharedVideo").src, `${origin}/s/external_token/videos/first/media`);
+  assert.equal(page.document.fullscreenElement, null, "switching clears prior fullscreen state");
+  await page.interval(15000);
+  assert.ok(requests.some((entry) => entry.url.endsWith("/videos/first/status")), "heartbeat is video-membership scoped");
+  assert.equal(opens, 1, "switching videos never re-admits or recounts");
+  videos = [{ id: "second", title: "Second" }];
+  await page.fire("shareFolderRefresh");
+  assert.equal(page.el("sharePlayback").hidden, true, "deselected playback is cleared on list refresh");
+  assert.equal(page.el("sharedVideo").src, "");
+  assert.equal(page.el("shareFolderVideos").querySelectorAll("button").length, 1);
+  revoked = true;
+  await page.interval(15000);
+  assert.equal(page.el("shareFolder").hidden, true);
+  assert.equal(page.el("shareFolderVideos").children.length, 0);
+  assert.equal(page.el("shareRetry").hidden, false);
+  assert.ok(requests.every((entry) => entry.url.startsWith("/s/external_token/") && !entry.url.includes("/api/")));
+}
+
+await guestFolderLifecycle();
+await folderManagerLifecycle();
 await managerLifecycle();
 await managerIsolation();
-await guestCredentials();
-await guestOpenCounting();
-await guestAuthorization();
-await guestViewingControls();
-await guestSnapshotAuthorization();
-console.log(`SHARING_FRONTEND_HARNESS_OK (${process.env.TZ}): manager repeatable links/copy/revoke/isolation; guest playback/settings/shortcuts/captions/watermarked snapshots/authorization/cleanup`);
+if (!process.argv.includes("--owner-only")) {
+  await guestCredentials();
+  await guestOpenCounting();
+  await guestAuthorization();
+  await guestViewingControls();
+  await guestSnapshotAuthorization();
+}
+console.log(`SHARING_FRONTEND_HARNESS_OK (${process.env.TZ}): manager folder subsets/pagination/PUT edits and repeatable links/copy/revoke/isolation; ${process.argv.includes("--owner-only") ? "owner-only" : "guest playback/settings/shortcuts/captions/watermarked snapshots/authorization/cleanup"}`);

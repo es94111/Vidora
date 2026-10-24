@@ -2,14 +2,14 @@ import hashlib
 import json
 import os
 import re
-import sqlite3
+from .database import sqlite3
 import uuid
 from collections.abc import Mapping
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import captions, corrections, languages, migrations, subtitle_layout, subtitles
+from . import captions, corrections, database, languages, migrations, subtitle_layout, subtitles
 
 
 DATA_DIR = Path(os.environ.get("VIDORA_DATA_DIR", "./data")).resolve()
@@ -37,7 +37,7 @@ def connect():
     from .backups import mutation_guard
     with mutation_guard():
         DATA_DIR.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(DB_PATH, timeout=15)
+        connection = database.connect(DB_PATH)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         try:
@@ -65,7 +65,7 @@ def initialize():
 
 def _initialize():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DB_PATH, timeout=15, isolation_level=None)
+    connection = database.connect(DB_PATH, isolation_level=None)
     try:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
@@ -172,13 +172,15 @@ def count_videos(folder_id=None, archived=None, owner=None, search=None, tags=No
 
 def list_videos(folder_id=None, archived=None, owner=None, search=None, tags=None,
                 tag_mode="and", limit=None, offset=0):
-    """Videos in a scope, newest first. Search matches a video's own name, not its folder."""
+    """Folder scopes use manual order; unscoped lists retain the recent/favorite order."""
     where, params = _library_filters(folder_id, archived, owner, search, tags, tag_mode)
+    order = ("v.folder_position ASC, v.created_at ASC, v.id ASC" if folder_id is not None
+             else "v.favorite DESC, v.last_played_ms DESC, v.created_at DESC, v.rowid DESC")
     sql = (
         "SELECT v.*, f.name AS folder_name, f.archived AS folder_archived, "
         "(SELECT COUNT(*) FROM transcript_segments s WHERE s.video_id = v.id) AS segment_count "
         "FROM videos v LEFT JOIN folders f ON f.id = v.folder_id "
-        f"{where} ORDER BY v.favorite DESC, v.last_played_ms DESC, v.created_at DESC, v.rowid DESC"
+        f"{where} ORDER BY {order}"
     )
     if limit is not None:
         sql += " LIMIT ? OFFSET ?"
@@ -353,6 +355,80 @@ def update_folder(folder_id, values, owner=None):
     return get_folder(folder_id)
 
 
+def _folder_video_ids(video_ids, allow_empty=False):
+    if (not isinstance(video_ids, list) or len(video_ids) > 1000
+            or (not video_ids and not allow_empty)
+            or any(not isinstance(item, str) or not item.strip() for item in video_ids)
+            or len(set(video_ids)) != len(video_ids)):
+        raise ValueError("影片清單必須包含不重複的影片 ID，且最多 1000 部。")
+    return video_ids
+
+
+def _active_owned_folder(db, folder_id, owner):
+    if owner is None or not isinstance(folder_id, str) or not db.execute(
+        "SELECT 1 FROM folders WHERE id = ? AND owner = ? AND archived = 0",
+        (folder_id, owner),
+    ).fetchone():
+        raise ValueError("找不到使用中的資料夾。")
+
+
+def _next_folder_position(db, folder_id):
+    return db.execute(
+        "SELECT COALESCE(MAX(folder_position), -1) + 1 FROM videos WHERE folder_id = ?",
+        (folder_id,),
+    ).fetchone()[0]
+
+
+def reorder_folder_videos(folder_id, video_ids, owner):
+    """Atomically replace the full order, including videos without playable media."""
+    video_ids = _folder_video_ids(video_ids, allow_empty=True)
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        _active_owned_folder(db, folder_id, owner)
+        current = db.execute(
+            "SELECT id, owner FROM videos WHERE folder_id = ?", (folder_id,)
+        ).fetchall()
+        if (any(row["owner"] != owner for row in current)
+                or {row["id"] for row in current} != set(video_ids)):
+            raise ValueError("請提供資料夾內全部影片，且不能包含其他資料夾的影片。")
+        db.executemany(
+            "UPDATE videos SET folder_position = ? WHERE id = ? AND owner = ?",
+            ((position, video_id, owner) for position, video_id in enumerate(video_ids)),
+        )
+        _touch_folder(db, folder_id)
+    return list_videos(folder_id=folder_id, owner=owner)
+
+
+def move_videos(video_ids, folder_id, owner):
+    """Move a validated batch, appending only genuinely moved videos in input order."""
+    video_ids = _folder_video_ids(video_ids)
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        _active_owned_folder(db, folder_id, owner)
+        placeholders = ", ".join("?" for _ in video_ids)
+        rows = db.execute(
+            f"SELECT id, owner, folder_id FROM videos WHERE id IN ({placeholders})", video_ids,
+        ).fetchall()
+        if len(rows) != len(video_ids) or any(row["owner"] != owner for row in rows):
+            raise ValueError("找不到清單中的影片。")
+        current = {row["id"]: row["folder_id"] for row in rows}
+        position = _next_folder_position(db, folder_id)
+        touched = set()
+        for video_id in video_ids:
+            source = current[video_id]
+            if source == folder_id:
+                continue
+            db.execute(
+                "UPDATE videos SET folder_id = ?, folder_position = ? WHERE id = ? AND owner = ?",
+                (folder_id, position, video_id, owner),
+            )
+            position += 1
+            touched.update((source, folder_id))
+        for touched_id in touched:
+            _touch_folder(db, touched_id)
+    return [get_video(video_id, owner=owner) for video_id in video_ids]
+
+
 def create_video(title, folder_id=None, source_url=None, owner=None, translated_title=""):
     title = " ".join(str(title or "").split())[:160]
     if not title:
@@ -361,6 +437,7 @@ def create_video(title, folder_id=None, source_url=None, owner=None, translated_
     owner = owner or ""
     video_id = str(uuid.uuid4())
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         if folder_id is None:
             folder = db.execute(
                 "SELECT id FROM folders WHERE archived = 0 AND owner = ? "
@@ -386,10 +463,10 @@ def create_video(title, folder_id=None, source_url=None, owner=None, translated_
                 raise ValueError("找不到使用中的資料夾。")
         db.execute(
             "INSERT INTO videos(id, title, translated_title, settings_json, created_at, "
-            "folder_id, source_url, owner) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "folder_id, source_url, owner, folder_position) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (video_id, title, translated_title, json.dumps(DEFAULT_SETTINGS), _now(),
-             folder_id, source_url, owner),
+             folder_id, source_url, owner, _next_folder_position(db, folder_id)),
         )
         _touch_folder(db, folder_id)
     return get_video(video_id)
@@ -421,6 +498,7 @@ def update_video(video_id, values, owner=None):
         updates["favorite"] = int(bool(updates["favorite"]))
     scope, scope_params = _scoped("owner", owner)
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         current = db.execute(
             f"SELECT owner, folder_id, title FROM videos WHERE id = ?{scope}",
             (video_id, *scope_params),
@@ -440,6 +518,8 @@ def update_video(video_id, values, owner=None):
             ).fetchone()
             if folder is None:
                 raise ValueError("找不到使用中的資料夾。")
+            if updates["folder_id"] != current["folder_id"]:
+                updates["folder_position"] = _next_folder_position(db, updates["folder_id"])
         if updates:
             columns = ", ".join(f"{key} = ?" for key in updates)
             db.execute(

@@ -1,4 +1,4 @@
-import sqlite3
+from vidora.database import sqlite3
 from unittest import mock
 
 from vidora import store

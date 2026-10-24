@@ -38,16 +38,101 @@ Vidora 是一個私密、以逐字稿為優先的影片學習工作區。v1 版�
 ```sh
 python -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install --only-binary=sqlcipher3 -r requirements.txt
 cp .env.example .env
+# 產生一次並安全保存：將輸出填入 .env 的 VIDORA_DATABASE_KEY（不要提交）
+python -c "import secrets; print(secrets.token_hex(32))"
+python -m vidora.cipher_check
 python run.py
 ```
 
-開啟 <http://127.0.0.1:8000>。應用程式預設繫結至 localhost，並將其 SQLite 資料庫與媒體存放在 `./data` 下。
+開啟 <http://127.0.0.1:8000>。應用程式預設繫結至 localhost，並將 SQLCipher 加密資料庫與媒體存放在 `./data` 下。**啟動前必須設定 `VIDORA_DATABASE_KEY`**，新安裝也不會自動產生金鑰；既有明碼資料請先依下方「明碼資料的停機轉換」處理。
+
+### 資料庫整體加密
+
+使用 `sqlcipher3==0.6.4` 的 SQLCipher 4，而非只加密 API 金鑰欄位。完整資料庫頁面、rollback journal 與 WAL 的資料頁均加密；SHM 仍含鎖定／索引中繼資料，不含明碼列。SQLite 暫存資料強制放在記憶體（`temp_store=MEMORY`）；此功能不是整台主機的磁碟加密，請另行保護 swap、休眠、core dump、主機快照與程序記憶體。資料庫以 0600 建立，schema 升級前快照也維持 SQLCipher 加密。實體影片／字幕檔的日常儲存方式不變；檔案名稱、大小及一般應用程式紀錄不在資料庫加密保護範圍。
+
+`VIDORA_DATABASE_KEY` 必須是 64 個十六進位字元（32 個隨機位元組），保存在資料目錄與備份以外的環境設定／機密管理工具，並另行安全備份。它與既有 AI 憑證用的 `VIDORA_KEY_ENCRYPTION_KEY` 是兩把不同金鑰，兩者都需保留。**遺失原始資料庫金鑰，就無法讀取資料庫或還原任何 .vdb 備份**；不要在重啟、升級或搬遷時重新產生。缺少／錯誤金鑰、明碼或既存空資料庫、損壞資料、SQLCipher 不可用都會拒絕存取，不會另建明碼資料庫或靜默清空資料。
+
+使用上游提供的自含原生 binary wheels；已驗證 Python 3.12 的 macOS ARM64 與 Docker `linux/amd64`、`linux/arm64`，保留 FTS5、JSON、外鍵與 WAL 支援，不需自行安裝 Homebrew SQLCipher。其他 Python／平台必須有相容 binary wheel；安裝失敗時不要退回標準 SQLite。`python -m vidora.cipher_check` 只在新建臨時目錄用隨機測試金鑰驗證原生函式庫、FTS／JSON／WAL、重開及標準 SQLite／錯誤金鑰拒絕，不讀取部署資料。Docker 每個目標架構建置時也會執行。
+
+### 明碼資料的停機轉換
+
+這是升級的**必要人工步驟**，啟動程序不會自動轉換。先停止所有 Vidora 服務、背景工作、MCP 與外部寫入者，確認沒有其他程序使用資料庫。保留原始資料庫及相符的 `-wal`／`-shm`；不要在轉換前任意刪除 WAL。隔離所有舊明碼檔案與備份，設定並另存新的 `VIDORA_DATABASE_KEY`，再從載入該環境的終端機執行（目的檔必須不存在）：
+
+```sh
+# 實際資料檔名依部署而定；此命令只讀來源，輸出全新的加密檔
+python -m vidora.encrypt_storage database /path/data/vidora.sqlite3 /path/data/vidora.encrypted.sqlite3 --confirm ENCRYPT
+# 舊版 ZIP 備份需獨立轉換；正常還原不接受明碼 ZIP
+python -m vidora.encrypt_storage archive /isolated/old-backup.zip /isolated/converted-backup.vdb --confirm ENCRYPT
+```
+
+轉換會先檢查完整性，保留 schema 版本、FTS、索引、觸發器與已提交的 WAL 資料；輸出在同檔案系統的私有暫存目錄完成加密與驗證後，才以不可覆寫方式發佈。來源保持不變。ZIP 轉換在記憶體處理舊明碼 SQLite，不寫出明碼資料庫或整份明碼 TAR；資料庫成員上限 512 MiB，需足夠可用 RAM。超過上限時請從原始資料庫以 `database` 命令轉換，然後建立新的備份。
+
+確認轉換成功後，在服務仍停止時，將舊資料庫及其 WAL／SHM **一起移至受限制的隔離目錄**，再將加密輸出放到原資料庫路徑，保持服務帳號擁有權與 0600 權限；絕不能把舊 WAL／SHM 與新加密資料庫配對。以相同金鑰啟動並驗證影片、搜尋、字幕、使用者與新 .vdb 備份的離線還原。舊的 schema migration SQLite 快照也要逐一使用 `database` 命令轉換。
+
+**來源資料庫、舊 WAL、原始 ZIP、舊快照仍是明碼**。轉換不會刪除它們以免資料遺失；完成並驗證切換及還原演練後，由操作員依保留政策移除／隔離，包含既有主機備份與同步副本。軟體無法保證安全抹除 SSD、檔案系統歷史區塊、快照或遠端備份；需要主機磁碟加密與相應的媒體處置政策。新加密輸出不會回溯保護歷史明碼。
+
+## 登入驗證與 HTTPS 部署
+
+預設僅允許 localhost／`127.0.0.1`／`::1` 的 HTTP 開發存取；未設定 OAuth 時保留本機免登入模式，但跨來源寫入一樣會拒絕。不得以 `0.0.0.0` 配合 HTTP 對外開放。瀏覽器傳輸使用標準 TLS 與瀏覽器憑證驗證，沒有自製加密、略過憑證驗證或信任任意 `X-Forwarded-*` 的模式。
+
+### Google 登入與 Cloudflare Turnstile
+
+完整設定原有 Google OAuth／允許清單後，登入預設要求 Turnstile：
+
+```dotenv
+VIDORA_TURNSTILE_ENABLED=1
+VIDORA_TURNSTILE_SITE_KEY=<public-site-key>
+VIDORA_TURNSTILE_SECRET_KEY=<server-only-secret-key>
+```
+
+請在 Cloudflare 管理介面建立 widget 並允許實際登入 hostname，將 secret 放在部署環境而非 Git。瀏覽器登入使用的 hostname 必須與 `VIDORA_GOOGLE_REDIRECT_URI` 的 hostname 相同；localhost 開發也須一致（`localhost` 與 `127.0.0.1` 不同）。僅 localhost 開發可明確設定 `VIDORA_TURNSTILE_ENABLED=0`；完全未設定 OAuth 時維持原有免登入，不需要 Turnstile 金鑰。
+
+後端在發出 Google 授權導向前，以有正常 CA 憑證驗證的 HTTPS 呼叫 Siteverify，驗證 `success=true`、預期 hostname、固定 action `login`、最多 300 秒的時效與單次使用。設定不完整、網路錯誤或失敗驗證均拒絕登入；直接瀏覽 `/auth/google` 不能繞過已啟用的 challenge。OAuth callback 仍檢查瀏覽器 state cookie，並消耗伺服器發出的單次、10 分鐘有效 state，然後才執行既有 Google 身分／允許名單驗證及 session 建立。短期 state／重放防護只保存在單一服務程序記憶體；重啟後進行中的登入須重試。目前支援單一 Vidora 程序，未支援多副本登入 state 共享。
+
+### 支援的對外路徑：同機可信 TLS 反向代理
+
+目前沒有公開部署；以下為未來部署設定，不表示已替任何網域簽發憑證或完成真實金鑰整合。
+
+1. 準備指向主機的網域、有效受信任 TLS 憑證及反向代理（例如 Caddy 自動取得憑證）。僅公開代理的 80／443；Vidora 後端不可直接公開。
+2. 設定完整 OAuth、Turnstile 及以下環境變數，Google console callback 必須完全一致：
+
+   ```dotenv
+   VIDORA_HOST=127.0.0.1
+   VIDORA_PORT=8000
+   VIDORA_PUBLIC_ORIGIN=https://video.example.com
+   VIDORA_TRUSTED_PROXIES=127.0.0.1/32
+   VIDORA_GOOGLE_REDIRECT_URI=https://video.example.com/auth/callback
+   ```
+
+3. 同機 Caddyfile 範例（替換範例網域；Caddy 的 DNS／憑證／防火牆前置條件仍須由維運者完成）：
+
+   ```caddyfile
+   video.example.com {
+       reverse_proxy 127.0.0.1:8000 {
+           header_up Host video.example.com
+           header_up X-Forwarded-Host video.example.com
+           header_up X-Forwarded-Proto https
+           header_up X-Forwarded-For {remote_host}
+           header_up -Forwarded
+       }
+   }
+   ```
+
+   代理必須覆寫（不是追加或轉送瀏覽器提供的）協定與主機標頭，不可重寫 Origin，不可對 `/s/`、媒體、字幕、Range 或 callback 使用會破壞原始路徑／標頭的轉換，也不可快取個人回應。`VIDORA_TRUSTED_PROXIES` 僅列出實際 TCP peer 的精確 IP／最小 CIDR，絕不能設為所有網路。Caddy 預設保留 Range 與回應標頭；不要加入會破壞影片跳轉的自訂轉換。不要關閉瀏覽器、代理或 Python 的憑證驗證。
+
+4. 公開模式啟動時驗證 HTTPS origin、可信代理、callback、OAuth 與 Turnstile 完整設定；不符合便拒絕啟動。所有一般請求還須來自可信代理、帶有單一 `X-Forwarded-Proto: https` 及 canonical Host。非可信的 forwarded headers、錯誤 Host／Origin 及跨來源修改會回應 403；沒有 Origin 的非瀏覽器客戶端仍可使用既有 API，但不能用來開始 Turnstile 登入。所有安全模式的 session／state／訪客 cookie 均使用 Secure；另提供 HSTS、nosniff、no-referrer、防嵌框與登入頁專用 CSP。訪客的獨立 CSP、簽署授權及媒體 Range 行為不變。
+
+Docker 本機發布埠也應用 `-p 127.0.0.1:8000:8000`，不能使用不指定主機 IP 的公開 bind。容器內若需 `VIDORA_HOST=0.0.0.0`，同樣需要上面的 HTTPS／可信代理設定，瀏覽器經同機 TLS 代理存取；可信 peer 應是實際容器看見的代理／host gateway IP（依 Docker 平台確認，勿直接複製網段或信任所有容器）。這條路徑僅支援同機／隔離的 backend 通道，不應將明文 backend HTTP 穿越公網或不可信網路。單純 Python localhost 開發不需要代理。
+
+健康探針可在主機／容器內執行 `curl --fail http://127.0.0.1:8000/healthz`：只允許直接 loopback、localhost Host、無 forwarded headers 的精確 `GET /healthz`，僅回傳固定 liveness，不授予應用程式／資料庫／管理員存取。公開代理不應發布此探針；它不是資料庫 readiness 檢查。
+
+**維運者上線前必做驗證：** 使用真實 widget key／允許網域測試 Turnstile、Google callback、有效 TLS 憑證／HTTP→HTTPS 導向、Secure cookie、分享影片 Range／字幕與代理來源 IP。儲存庫測試只使用模擬 Siteverify，不會向 Cloudflare／Google 傳送真實憑證；通過模擬測試不代表已完成真實網域整合。額外速率限制系統不在此次範圍。
 
 ## 測試
 
-測試執行器使用標準函式庫；請先安裝 `requirements.txt` 以執行已儲存金鑰的加密測試。MCP 協定整合測試需要選用的 `requirements-mcp.txt`，未安裝時會略過該測試；CI 會安裝兩份需求。測試不需要網路存取；每個測試都會建立用完即丟的資料庫，並以模擬物件取代 AI、儲存與下載供應商。前端測試另外需要在 `PATH` 中有 Node，缺少時會自動略過。選用的管理員快速測試會在已安裝的 Chromium 瀏覽器中執行，找不到可啟動的瀏覽器時會自動略過；設定 `VIDORA_TEST_BROWSER` 為瀏覽器執行檔即可明確選擇。SQLite 必須以 JSON 函式建置（官方 Python 映像檔已提供），標籤篩選會用到。
+測試執行器使用標準函式庫；請先安裝 `requirements.txt` 以執行已儲存金鑰的加密測試。MCP 協定整合測試需要選用的 `requirements-mcp.txt`，未安裝時會略過該測試；CI 會安裝兩份需求。測試不需要網路存取；每個測試都會建立用完即丟的資料庫，並以模擬物件取代 AI、儲存與下載供應商。前端測試另外需要在 `PATH` 中有 Node，缺少時會自動略過。選用的管理員快速測試會在已安裝的 Chromium 瀏覽器中執行，找不到可啟動的瀏覽器時會自動略過；設定 `VIDORA_TEST_BROWSER` 為瀏覽器執行檔即可明確選擇。資料庫測試也需要 SQLCipher binary wheel；測試 fixture 自動提供合成金鑰，不使用真實部署資料。原生 FTS5／JSON 支援由 `python -m vidora.cipher_check` 驗證。
 
 ```sh
 python3 -m unittest discover -s tests -t .
@@ -55,6 +140,7 @@ python3 -m unittest discover -s tests -t .
 
 | 模組 | 涵蓋範圍 |
 | --- | --- |
+| `tests/test_login_transport.py` | Turnstile 模擬驗證／重放、OAuth state、可信 HTTPS 代理、來源／cookie／分享媒體與登入前端 |
 | `tests/test_media_switch.py` | 取代來源時正確保留或捨棄已儲存的物件 |
 | `tests/test_migrations.py` | 全新資料庫與從 v0 資料庫升級 |
 | `tests/test_subtitle_versions.py` | 字幕與閱讀素材的修訂版本快照 |
@@ -87,7 +173,8 @@ python3 -m unittest discover -s tests -t .
 | `tests/test_admin_backups.py` | 快照一致性防護、壓縮檔驗證與保留、下載串流與離線還原 |
 | `tests/test_admin_costs.py` | 價格快照、每次請求估算、持久每月彙總、預算與遮罩 |
 | `tests/test_admin_quality.py` | UTC 日期界線、依請求加權的成功率、取樣與延遲百分位數 |
-| `tests/test_admin_operations.py` | 新路由的 HTTP 整合、角色／遮罩、防護、備份串流與伺服器生命週期 |
+| `tests/test_admin_operations.py` | 新路由的 HTTP 整合、角色／遮罩、防護、加密備份下載與伺服器生命週期 |
+| `tests/test_storage_encryption.py` | SQLCipher／WAL／FTS／JSON、錯誤金鑰及明碼拒絕、.vdb 認證先於解開、損壞還原防護與離線舊資料轉換 |
 | `tests/test_exports.py` | 媒體素材、匯出工作、呈現與依擁有者範圍的下載 |
 | `tests/test_review_fixes.py` | 閱讀成品一致性、片段修訂版本、生成範圍、下載標頭 |
 | `tests/test_subtitle_layout.py` | Unicode 安全、語言感知的字幕換行與閱讀警告 |
@@ -165,10 +252,14 @@ tar xzf runner.tar.gz
 
 ```sh
 docker build -t vidora:latest .
-docker run --name vidora --env-file .env -p 127.0.0.1:8000:8000 -v vidora-data:/data vidora:latest
+# .env 必須設定原始資料庫金鑰、PUBLIC_ORIGIN 及精確的 TRUSTED_PROXIES
+# HTTPS 代理需先設定完成；詳見登入驗證與 HTTPS 部署說明
+# 容器路徑需覆寫 .env.example 的本機預設值
+docker run --name vidora --env-file .env -e VIDORA_HOST=0.0.0.0 -e VIDORA_DATA_DIR=/data \
+  -p 127.0.0.1:8000:8000 -v vidora-data:/data vidora:latest
 ```
 
-開啟 <http://127.0.0.1:8000>。連接埠預設只發佈到回送位址，因為未啟用 Google 登入時，任何能連上該連接埠的人都能使用完整 API；要從其他裝置連線時，先設定 `VIDORA_GOOGLE_*` 等登入設定，再把 `-p 127.0.0.1:8000:8000` 改為 `-p 8000:8000`。加上 `-e OPENAI_API_KEY=...` 以啟用 AI 功能。映像檔內含 FFmpeg，用於自動轉錄、時長檢查、字幕內嵌，以及在網址匯入時合併分開的視訊與音訊串流。Google 登入為選用；停用時請將服務保持在受信任的網路中。
+請透過 `VIDORA_PUBLIC_ORIGIN=https://你的主機` 的 HTTPS 代理網址存取，不要改成公開的 `-p 8000:8000`。容器內監聽 `0.0.0.0`，即使主機只發佈至回送位址，仍必須設定 `VIDORA_PUBLIC_ORIGIN` 與精確的 `VIDORA_TRUSTED_PROXIES`（應用程式實際看到的代理 peer IP／CIDR）；代理保留公開 Host 並覆寫 `X-Forwarded-Proto=https`，沒有不安全 LAN 例外。OAuth 預設啟用 Turnstile，需其 site／secret key；關閉驗證只允許原生回送本機模式。Docker healthcheck 僅使用容器內 `http://127.0.0.1:8000/healthz` 的直接回送靜態存活探針，不透過代理、也不代表登入／資料庫／AI 已就緒。`--env-file` 會傳入上述設定及資料庫金鑰；`.env` 不可放進資料磁碟區或備份。映像檔內含 FFmpeg、Deno 與自含 SQLCipher wheel，支援兩種 Linux 架構。
 
 ### 使用 GitHub Actions 發佈到 Docker Hub
 
@@ -198,7 +289,7 @@ Google 搜尋為選用。若要啟用，請在部署環境（或 `.env`）中同
 
 登出會立即在伺服器上撤銷工作階段：即使 Cookie 被複製也會失效，而 **登出所有裝置** 會使該帳號在該時刻之前簽發的所有工作階段失效。紀錄會在工作階段原本就會到期的時間過後清理，且只儲存 Cookie 的 SHA-256 指紋，絕不儲存權杖本身。媒體回應會標記 `Cache-Control: private`，因此共用快取無法保留另一個帳號的影片。
 
-若要要求受限制的 Google 登入，請設定 `VIDORA_GOOGLE_CLIENT_ID`、`VIDORA_GOOGLE_CLIENT_SECRET`、`VIDORA_GOOGLE_REDIRECT_URI`、`VIDORA_SESSION_SECRET`（至少 32 個字元），並在 `VIDORA_AUTH_ALLOWED_EMAILS` 或 `VIDORA_ADMIN_EMAILS` 中設定至少一個地址（以逗號分隔）。使用 `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'` 產生工作階段密鑰。在 Google OAuth 用戶端中註冊重新導向 URI。公開部署時，請使用 HTTPS 重新導向 URI，若反向代理轉送的 Host 或協定不同，請將 `VIDORA_PUBLIC_ORIGIN` 設為服務來源。啟動時會拒絕不完整的 OAuth 設定。OAuth 設定為空時，Vidora 在本機使用時不驗證身分。本機 `run.py` 會載入 `.env`，但不會取代程序中已設定的值；Docker 透過 `--env-file` 讀取同一個檔案。啟用 OAuth 後，沒有有效工作階段就開啟 `/` 會重新導向至 `/login`；登入後側邊欄會顯示帳號的顯示名稱（在管理頁面設定）與電子郵件地址。
+若要要求受限制的 Google 登入，請設定 `VIDORA_GOOGLE_CLIENT_ID`、`VIDORA_GOOGLE_CLIENT_SECRET`、`VIDORA_GOOGLE_REDIRECT_URI`、`VIDORA_SESSION_SECRET`（至少 32 個字元），並在 `VIDORA_AUTH_ALLOWED_EMAILS` 或 `VIDORA_ADMIN_EMAILS` 中設定至少一個地址（以逗號分隔）。使用 `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'` 產生工作階段密鑰。在 Google OAuth 用戶端中註冊重新導向 URI。登入預設需要設定 Turnstile site／secret key；僅 localhost 可明確停用。公開部署必須使用 HTTPS callback、`VIDORA_PUBLIC_ORIGIN` 與 `VIDORA_TRUSTED_PROXIES`，代理保留 canonical Host 並覆寫協定標頭，完整設定見上方「登入驗證與 HTTPS 部署」。啟動時會拒絕不完整的 OAuth、Turnstile 或公開傳輸設定。OAuth 設定為空時，Vidora 在本機使用時不驗證身分。本機 `run.py` 會載入 `.env`，但不會取代程序中已設定的值；Docker 透過 `--env-file` 讀取同一個檔案。啟用 OAuth 後，沒有有效工作階段就開啟 `/` 會重新導向至 `/login`；登入後側邊欄會顯示帳號的顯示名稱（在管理頁面設定）與電子郵件地址。
 
 上傳與網址匯入預設限制為 2 GB 與 3 小時。只有在部署有足夠儲存與處理容量時，才調整 `VIDORA_MAX_UPLOAD_BYTES` 與 `VIDORA_MAX_DURATION_SECONDS`。時長驗證需要 `ffprobe`。
 
@@ -214,7 +305,8 @@ Google 搜尋為選用。若要啟用，請在部署環境（或 `.env`）中同
 | --- | --- | --- |
 | `VIDORA_HOST` | `127.0.0.1` | HTTP 繫結位址 |
 | `VIDORA_PORT` | `8000` | HTTP 連接埠 |
-| `VIDORA_DATA_DIR` | `./data` | SQLite 與本機媒體目錄 |
+| `VIDORA_DATA_DIR` | `./data` | SQLCipher 資料庫與本機媒體目錄 |
+| `VIDORA_DATABASE_KEY` | 必填、無預設 | 64 個十六進位字元；資料庫與 .vdb 的外部金鑰，須分開安全保存 |
 | `VIDORA_MAX_UPLOAD_BYTES` | `2147483648` | 最大上傳大小（2 GB） |
 | `VIDORA_MAX_DURATION_SECONDS` | `10800` | 最大影片時長（3 小時） |
 | `VIDORA_JOB_CONCURRENCY` | `2` | 背景工作工作者數量 |
@@ -241,7 +333,7 @@ Google 搜尋為選用。若要啟用，請在部署環境（或 `.env`）中同
 | `VIDORA_AUTH_ALLOWED_EMAILS` | 空 | 以逗號分隔的登入允許清單 |
 | `GOOGLE_SEARCH_API_KEY` | 空 | 啟用選用的 Google 搜尋上下文 |
 
-當所有 OAuth 欄位、工作階段密鑰與兩個電子郵件允許清單都為空時，Vidora 沒有使用者驗證。部分設定的驗證會使啟動失敗，而不是退回本機模式。未驗證的部署請保持在受信任的本機網路，或在分享前置於已驗證的反向代理之後。
+當所有 OAuth 欄位、工作階段密鑰與兩個電子郵件允許清單都為空時，Vidora 沒有使用者驗證。部分設定的驗證會使啟動失敗，而不是退回本機模式。免登入模式僅限 loopback HTTP 開發；所有對外部署都必須啟用 OAuth、Turnstile 與可信 HTTPS 代理，不能僅以私人 LAN 或代理驗證取代這些條件。
 
 背景處理會顯示在影片詳細資料下方。工作失敗時，錯誤會保持可見，動作選單可重新處理影片。因伺服器重新啟動而中斷的工作會重新接手，並從最後完成的階段接續。沒有 AI 金鑰時，網址匯入仍會在背景下載；設定金鑰後可稍後再開始處理。
 
@@ -271,12 +363,14 @@ Google 搜尋為選用。若要啟用，請在部署環境（或 `.env`）中同
 
 啟用完整 Google OAuth 登入後，影片擁有者可從播放器工具列開啟 **分享**，為同一部影片建立多個獨立連結。訪客不需要 Vidora 帳號，只能在獨立頁面播放該片與分享者開放的字幕，不能使用 AI、上傳、編輯或存取其他影片。未登入的內部 API 仍會拒絕存取；本機免登入模式不開放建立或使用對外分享，請勿將免登入部署直接暴露在公開網路。
 
-每個連結可設定名稱、8–128 字元密碼、含時區的到期時間、觀看次數上限、最多 20 個允許收件人、字幕開關，以及視覺浮水印。空白密碼表示不額外要求密碼；若指定收件人，仍須通過 Email 驗證。空白到期與觀看上限表示不限制。浮水印預設開啟，包含自訂文字、已驗證的訪客 Email（若有）與觀看時間。分享管理清單提供狀態、累積次數、最後觀看時間、近 30 個 UTC 日的每日統計與最近 20 次入場紀錄，Email 會遮罩。分享設定建立後不可直接修改；如需變更，請建立新連結並撤銷舊連結。
+每個連結可設定名稱、8–128 字元密碼、含時區的到期時間、觀看次數上限、最多 20 個允許收件人、字幕開關，以及視覺浮水印。空白密碼表示不額外要求密碼；若指定收件人，仍須通過 Email 驗證。空白到期與觀看上限表示不限制。浮水印預設開啟，包含自訂文字、已驗證的訪客 Email（若有）與觀看時間。分享管理清單提供狀態、累積次數、最後觀看時間、近 30 個 UTC 日的每日統計與最近 20 次入場紀錄，Email 會遮罩。驗證與播放設定建立後不可直接修改；如需變更，請建立新連結並撤銷舊連結。資料夾分享的影片選取清單則可隨時編輯，網址不變。
 
 - **連結可重複顯示**：擁有者可隨時重新開啟分享清單，查看與複製同一網址。網址使用隨機分享 ID 與獨立用途的 HMAC 簽章產生，資料庫仍不儲存明文觀看憑證。舊版隨機網址僅存雜湊、無法還原，因此清單提供同一分享的新固定網址；原網址仍有效，兩者共用密碼、到期、觀看上限、統計及撤銷狀態，不會建立另一份分享或重設額度。密碼使用加鹽 PBKDF2-SHA256 儲存，無法取回明碼。
-- **個人觀看操作**：訪客可播放／暫停、跳轉、調整 0.25–3 倍速度與音量／靜音、重複播放、切換原文／譯文／雙語／無字幕，以及調整字幕大小、顏色、背景、位置與文字陰影；提供劇院模式、保留浮水印的全螢幕與播放快速鍵。設定只套用於本次觀看，不會寫回擁有者資料。擁有者未開放字幕時，訪客不能啟用字幕。
+- **資料夾分享**：從資料庫的資料夾工具列開啟分享，可為同一資料夾建立多個獨立連結，各自選取目前可播放的影片，並沿用上述密碼、收件人、到期、觀看上限與統計。新建或移入的影片預設不分享；擁有者可隨時增減選取，亦可暫時清空而保留網址。影片移出、刪除或替換來源後會移除該分享的選取，即使移回也必須重新勾選；封存資料夾會清空選取並停止訪客存取。訪客只能看到選取清單，順序與擁有者的資料夾手動排序一致。
+- **資料夾排序與批次移動**：在資料夾內使用拖曳或上移／下移按鈕調整影片順序，重新載入後仍保留；搜尋時不提供排序，以免覆蓋隱藏影片順序。新建或移入影片依序附加在末尾。勾選多部影片後可一次移入指定的自有、未封存資料夾；只移動勾選項目，整批先驗證再寫入，保留原有單片移動。每次批次移動、分享選取或完整排序最多處理 1,000 部影片。
+- **個人觀看操作**：播放設定列位於影片上方；全螢幕只顯示影片舞台、字幕與浮水印，不包含設定列。訪客可播放／暫停、跳轉、調整 0.25–3 倍速度與音量／靜音、重複播放、切換原文／譯文／雙語／無字幕，以及調整字幕大小、顏色、背景、位置與文字陰影；提供劇院模式、保留浮水印的全螢幕與播放快速鍵。設定只套用於本次觀看，不會寫回擁有者資料。擁有者未開放字幕時，訪客不能啟用字幕。
 - **本機截圖**：可擷取並儲存 PNG，包含目前顯示的字幕與浮水印；不會上傳、不會呼叫 AI，也不是影片或字幕下載功能。授權失效或離開頁面會清除尚在頁面的截圖與下載資源，但已儲存的檔案無法追回。
-- **計次方式**：每次新開或重新整理分享頁，成功通過驗證後算一次；密碼／驗證碼失敗不計次。播放、拖曳、Range 請求、字幕與狀態檢查不重複計次。觀看上限以資料庫交易原子扣額，已成功入場者可繼續播放，額滿只拒絕新入場；這是入場次數，不是獨立人數或看完次數。
+- **計次方式**：每次新開或重新整理分享頁，成功通過驗證後算一次；密碼／驗證碼失敗不計次。資料夾連結以整次入場計一次，切換影片或重新整理清單不另計次；播放、拖曳、Range 請求、字幕與狀態檢查亦不重複計次。觀看上限以資料庫交易原子扣額，已成功入場者可繼續播放，額滿只拒絕新入場；這是入場次數，不是獨立人數或看完次數。
 - **授權時效**：一次入場最長 8 小時，且不得超過分享本身的到期時間。取消分享、到期、影片刪除、來源檔案被替換或擁有者帳號被停用，都會使既有授權失效。串流期間重新驗權，觀看頁每 15 秒檢查狀態；已緩衝或已取得的內容無法追回。來源替換後需重新建立分享，避免舊連結不知情地播放新內容。
 - **紀錄保留**：觀看明細與每日統計保留最近 30 日，在後續成功入場時清理；累積次數持續保留。限流鍵只存經 HMAC 處理的連線資訊，不保存原始 IP。
 
@@ -318,7 +412,7 @@ Google 搜尋為選用。若要啟用，請在部署環境（或 `.env`）中同
 - **背景工作**：跨使用者查看狀態及日誌、取消等待／執行中工作、重試失敗或已取消工作。取消在安全檢查點停止，不保證能中止已送出的供應商請求；重試沿用原輸入與完成階段。列表／操作回應不提供原始 params、詞庫或 checkpoint。
 - **健康狀態**：SQLite 快速完整性檢查、資料磁碟容量、FFmpeg／FFprobe、登入／加密／AI 設定與媒體儲存類型。這些是本機／設定檢查，不代表遠端 S3 或 AI 可連線。
 - **告警中心**：持續保存的服務錯誤率、工作卡住、配額與預算警示，可個別確認；恢復後自動標記已解決。管理員可選擇啟用 HTTPS Webhook 推送到自建端點，不寄送電子郵件。
-- **備份與還原**：預設備份關閉，啟用後每天在指定 UTC 時間建立 SQLite 與本機媒體的壓縮快照，可手動建立、驗證、下載與刪除。正式還原只能在停止服務後用離線 CLI 執行，後台不提供線上還原。
+- **備份與還原**：預設備份關閉，啟用後每天在指定 UTC 時間建立 SQLCipher 與本機媒體的整體加密 .vdb 快照，可手動建立、驗證、下載與刪除。正式還原只能在停止服務後用離線 CLI 執行，後台不提供線上還原。
 - **AI 成本與預算**：管理員可為精確的服務／模型組合設定每百萬 token 的輸入與輸出美元價格，取得依實際 token 計算的每筆估算與 UTC 月彙總；可設定全域或每位使用者的月預算警示。這是估算，不是供應商帳單。
 - **服務品質**：以保留的請求紀錄呈現各服務／模型的成功失敗數、成功率與延遲 P95；超過取樣上限時只取最新紀錄並明確標示。
 - **匯出與保留**：使用紀錄、錯誤、稽核可依條件匯出 UTF-8 BOM CSV，每次最多最近 10,000 筆，並防護試算表公式注入。日期篩選包含起訖 UTC 日期。使用與錯誤預設保留 90 天、稽核 365 天；可調整為 7–3650 天（稽核至少 30 天），手動清理或由服務每天清理一次（每小時檢查）。保留政策不刪除影片、既有工作日誌、每月配額計數或成本帳本，請另行規劃資料庫／媒體備份與儲存政策。
@@ -331,7 +425,7 @@ Google 搜尋為選用。若要啟用，請在部署環境（或 `.env`）中同
 python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-後台輸入的 API 金鑰以 AES-256-GCM 加密後存入 SQLite，每筆使用獨立 nonce 與識別碼驗證；API 只回傳遮罩與不可逆指紋，不能讀回明文。編輯留白保留原金鑰，輸入新值即可輪替；被服務引用的金鑰不能刪除。環境金鑰僅顯示已設定／未設定，不能由後台讀取、編輯或刪除。不設定加密主金鑰仍可使用原有環境 AI 設定。
+後台輸入的 API 金鑰以 AES-256-GCM 加密後存入 SQLite，每筆使用獨立 nonce 與識別碼驗證；API 只回傳遮罩與不可逆指紋，不能讀回明文。編輯留白保留原金鑰，輸入新值即可輪替；被服務引用的金鑰不能刪除。環境金鑰僅顯示已設定／未設定，不能由後台讀取、編輯或刪除。不設定 AI 憑證主金鑰 `VIDORA_KEY_ENCRYPTION_KEY` 仍可使用原有環境 AI 設定，但完整資料庫金鑰 `VIDORA_DATABASE_KEY` 永遠必填。
 
 **主金鑰必須與資料庫分開安全保存及備份，不要提交至 Git。** 遺失或直接更換主金鑰會使既有儲存金鑰無法解密，需要重新輸入 API 金鑰；不能只還原 SQLite 就恢復服務。主金鑰不是登入工作階段密鑰，不要重用 `VIDORA_SESSION_SECRET`。
 
@@ -353,7 +447,7 @@ Webhook 內容刻意最小化，只含告警識別碼、類型、嚴重度、發
 
 備份預設關閉，必須由管理員在後台啟用。啟用後每天在指定 UTC 時間（`HH:MM`）建立一次快照，可保留 1–50 份、單檔上限 1 MiB–20 GiB；也可手動建立、驗證、下載與刪除。每日建立有耐久 claim，同一天重啟或重試不會重複建立；程序崩潰留下的未完成檔案會在後續檢查中標為失敗並清理。下載與刪除會序列化，避免串流中的檔案被保留政策刪除；下載期間持有快照內容。
 
-快照包含 SQLite 一致性副本與 `VIDORA_DATA_DIR/media` 中已登記的媒體檔。**只有當 Vidora 服務持有伺服器鎖，且所有資料庫／媒體寫入都經過共用活動鎖時，快照才保證一致**；直接修改資料庫或媒體目錄、或同時執行另一個未協調的寫入者，可能得到不一致的內容。備份不含加密主金鑰、環境變數或登入工作階段密鑰，這些必須另外安全保存；只還原 SQLite 無法恢復已加密的 AI 金鑰。使用 S3 媒體時，Vidora 不會為了備份而連線 S3，媒體必須由部署端另行備份。
+下載檔名為 `.vdb`（`application/octet-stream`），整份 gzip TAR 以 AES-256-GCM 串流加密，隨機 salt／nonce，透過 HKDF-SHA256 從資料庫金鑰派生獨立用途金鑰；標頭與所有內容皆認證。包含的 SQLite 一致性副本本身仍是 SQLCipher 加密，另含 `VIDORA_DATA_DIR/media` 中已登記的媒體檔與 manifest；不在磁碟建立明碼資料庫或整份明碼 TAR。**只有當 Vidora 服務持有伺服器鎖，且所有資料庫／媒體寫入都經過共用活動鎖時，快照才保證一致**；直接修改資料庫或媒體目錄、或同時執行另一個未協調的寫入者，可能得到不一致內容。備份不含 `VIDORA_DATABASE_KEY`、AI 憑證主金鑰、環境變數或登入工作階段密鑰，這些必須另外安全保存。使用 S3 媒體時，Vidora 不會為了備份而連線 S3，媒體必須由部署端另行備份。
 
 還原只支援離線 CLI，後台不提供線上還原。先停止所有 Vidora 程序，再執行：
 
@@ -361,7 +455,7 @@ Webhook 內容刻意最小化，只含告警識別碼、類型、嚴重度、發
 python -m vidora.restore ARCHIVE --confirm RESTORE --acknowledge-separate-secrets
 ```
 
-CLI 會驗證壓縮檔完整性、SHA-256、schema 版本與 SQLite `quick_check`，保留可回滾的舊資料庫目錄及 WAL／SHM。執行中的服務持有伺服器鎖時會拒絕還原。若上次還原中斷，會留下 `.restore-pending` 紀錄並拒絕自動重試，需依訊息手動完成或回滾。還原後請以相同的主金鑰與環境設定啟動，否則已儲存的金鑰無法解密。
+先在環境載入原始 `VIDORA_DATABASE_KEY`。CLI 會在解開任何成員之前驗證整份 `.vdb` 的 GCM 認證，再串流檢查 SHA-256、安全路徑、schema 版本、SQLCipher `quick_check` 與頁面認證。錯誤金鑰、修改、截斷或舊明碼 ZIP 都會拒絕，原始資料不會被替換。解開的資料庫仍加密；還原的實體媒體維持原有儲存方式。保留可回滾的舊資料庫目錄及 WAL／SHM（若原先是舊明碼資料庫，該回滾目錄也需隔離清理）。執行中的服務持有伺服器鎖時會拒絕還原。若上次還原中斷，會留下 `.restore-pending` 紀錄並拒絕自動重試，需依訊息手動完成或回滾。還原後以相同資料庫、AI 憑證及環境／工作階段密鑰啟動。
 
 ### AI 成本估算、預算與品質
 

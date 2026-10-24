@@ -473,6 +473,8 @@ kbd{border-color:#405052;background:#172123;color:#e7eeee}
 .auth-card>p:not(.eyebrow){color:#b3c1c2}
 .auth-card .eyebrow{color:#b0c0c1}
 .auth-login{background:#0e7f84}
+.auth-login[aria-disabled="true"]{opacity:.55;cursor:not-allowed}
+#loginChallenge:not(:empty){margin-top:16px}
 .app-version{border-color:#334144;background:#121a1c;color:#afbdbe;font-size:11px}
 .toast{border:1px solid #3a4b4d;background:#152022;color:#e9f5f5;box-shadow:0 10px 28px rgba(0,0,0,.35);font-size:12px}
 .toast{box-shadow:none}
@@ -827,3 +829,22 @@ body.ask-ai-compact .assistant-card{padding-top:11px}
 .auth-card>p.login-note{margin:16px 0 0;color:#93a4a6;font-size:11px}
 @media(max-width:600px){.global-session .session-name,.global-session .session-email{max-width:150px}}
 
+
+/* Owner library selection and persisted folder order. */
+.library-video-row{display:flex;align-items:center;gap:4px;min-width:0}
+.library-video-row>.nav-video{flex:1;min-width:0;width:auto}
+.library-video-row>input{flex:none;accent-color:var(--accent,#62b5a5)}
+.library-order-controls{display:flex;flex-direction:column;gap:2px}
+.library-order-controls button{border:1px solid #34464a;border-radius:5px;background:transparent;color:inherit;min-width:28px;min-height:28px;cursor:pointer}
+.library-order-controls button:disabled{opacity:.35;cursor:default}
+.library-bulk-actions{display:flex;flex-wrap:wrap;align-items:center;gap:7px;padding:8px 0;font-size:11px}
+.library-bulk-actions select{max-width:100%;min-width:0;flex:1;background:var(--panel,#17282c);color:inherit;border:1px solid #34464a;border-radius:5px;padding:6px}
+.library-bulk-actions[hidden],#folderOrderHelp[hidden],#shareFolderSelection[hidden]{display:none}
+.library-video-row:focus-within{outline:1px solid #62b5a5;border-radius:8px}
+.library-order-controls button:focus-visible,.library-bulk-actions select:focus-visible,.folder-share-choice input:focus-visible{outline:2px solid #62b5a5;outline-offset:2px}
+.folder-share-choices,.folder-share-editor>div{max-height:240px;overflow:auto;display:grid;gap:8px}
+.folder-share-choice{display:flex!important;align-items:center;gap:8px;overflow-wrap:anywhere}
+.folder-share-choice input{width:auto!important;flex:none;accent-color:#62b5a5}
+.folder-share-editor{margin:12px 0;padding:10px;border:1px solid #34464a;border-radius:8px}
+.folder-share-editor button{margin-top:10px}
+@media(max-width:640px){.library-bulk-actions select{flex-basis:100%}.library-order-controls button{min-width:32px;min-height:32px}}

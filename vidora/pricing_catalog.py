@@ -12,7 +12,7 @@ import csv
 import io
 import os
 import re
-import sqlite3
+from .database import sqlite3
 import threading
 import unicodedata
 import urllib.error

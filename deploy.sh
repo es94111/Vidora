@@ -8,13 +8,19 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
+if [ ! -f "$SCRIPT_DIR/.env" ]; then
+  echo "❌ 請先建立 .env，設定原始 VIDORA_DATABASE_KEY、VIDORA_PUBLIC_ORIGIN 與 VIDORA_TRUSTED_PROXIES。"
+  exit 1
+fi
+
 echo "🛑 停止並移除舊容器..."
 docker rm -f vidora 2>/dev/null && echo "✅ 舊容器已移除" || echo "ℹ️  無舊容器，略過"
 
 echo ""
 echo "🚀 啟動新容器..."
-# 只發佈到回送位址：未啟用 Google 登入時，區網上的任何人都能使用完整 API。
-# 已設定 VIDORA_GOOGLE_* 且要從其他裝置連線時，才改成 -p 8000:8000。
+# 僅發佈至回送位址，必須透過設定好的 HTTPS 代理存取。
+# .env 必須含外部資料庫金鑰、PUBLIC_ORIGIN 與精確的 TRUSTED_PROXIES。
+# 既有明碼資料必須先停機離線轉換；不要重新產生已有資料的金鑰。
 docker run -d \
   --name vidora \
   --platform linux/amd64 \
@@ -23,6 +29,7 @@ docker run -d \
   -v "$SCRIPT_DIR/data:/data" \
   --env-file "$SCRIPT_DIR/.env" \
   -e VIDORA_HOST=0.0.0.0 \
+  -e VIDORA_DATA_DIR=/data \
   es94111/vidora:latest
 
 echo ""
@@ -38,4 +45,4 @@ echo "📜 最新 Logs："
 docker logs vidora --tail 5
 
 echo ""
-echo "🎉 完成！請前往 http://localhost:8000"
+echo "請確認容器健康狀態，並透過 VIDORA_PUBLIC_ORIGIN 設定的 HTTPS 網址存取。"

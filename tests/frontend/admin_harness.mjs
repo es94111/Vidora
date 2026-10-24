@@ -485,7 +485,10 @@ try {
   await cdp.evaluate("navigate('backups')");
   assert.match(await text("#pageContent"), /2026\/06\/15/);
   assert.doesNotMatch(await text("#pageContent"), /Invalid Date|1970-01-01|NaN/);
-  assert.match(await text("#pageContent"), /SQLite＋本機媒體/);
+  assert.match(await text("#pageContent"), /SQLCipher＋本機媒體/);
+  assert.match(await text("#pageContent"), /整體加密的 \.vdb/);
+  assert.match(await text("#pageContent"), /VIDORA_DATABASE_KEY/);
+  assert.match(await text("#pageContent"), /拒絕舊明碼 ZIP/);
   assert.equal(await cdp.evaluate('document.querySelector(\'a[download][href*="/download"]\').getAttribute("href")'), "/api/admin/backups/backup-1/download");
   await cdp.evaluate('document.querySelector("#createButton").click()');
   await confirm();

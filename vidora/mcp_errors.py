@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import sqlite3
+from .database import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator, TypedDict
 
-from . import store
+from . import database, store
 
 MAX_QUERY_LENGTH = 200
 MAX_SOURCE_LENGTH = 100
@@ -47,12 +47,12 @@ class GetErrorResult(TypedDict):
 def _readonly_connection(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
     path = Path(db_path if db_path is not None else store.DB_PATH).expanduser().resolve()
     try:
-        connection = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5)
+        connection = database.connect(path, readonly=True, timeout=5)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA query_only = ON")
-    except (OSError, sqlite3.Error, ValueError):
+    except (OSError, sqlite3.Error, ValueError, database.StorageEncryptionError):
         raise MCPDataError(
-            "Vidora's database is unavailable. Set VIDORA_DATA_DIR to the directory containing vidora.sqlite3."
+            "Vidora's database is unavailable. Set VIDORA_DATA_DIR and supply the original VIDORA_DATABASE_KEY."
         ) from None
     try:
         yield connection
