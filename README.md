@@ -81,7 +81,7 @@ python -m vidora.encrypt_storage archive /isolated/old-backup.zip /isolated/conv
 
 完整管理員可在「管理後台 → 登入限流」設定全站政策；一般使用者、viewer、operator 不能讀寫此設定，也沒有個人停用開關。`GET /api/admin/login-rate-limit` 讀取、`PUT` 以完整 JSON `{ "attempts": 10, "window_seconds": 300, "cooldown_seconds": 600 }` 更新；僅接受真正整數，範圍分別為 1–100 次、60–3600 秒、30–86400 秒。政策存於 SQLCipher 資料庫，migration 自動建立保守初始值 10 次／300 秒、冷卻 600 秒；重啟仍保留，更新對後續要求生效，並寫入管理稽核。既有冷卻不因調整而提前解除。
 
-登入啟動（含 Turnstile Siteverify）與 OAuth callback 各自使用獨立的固定時間窗 bucket；所有被接受的成功、失敗、缺碼／無效 state 嘗試均計數，不因成功重設。超過次數的要求先回應 `429`、整數秒 `Retry-After` 與 `Cache-Control: no-store`，不發出 Cloudflare／Google 驗證要求、不消耗 callback state；超限要求不延長冷卻。登入頁顯示倒數、阻止重複提交，callback 限流頁提供回登入頁的冷卻提示。格式／傳輸／來源檢查先行拒絕的請求不計數；已登入使用者的啟動導回首頁、本機免登入與 `/healthz` 不消耗額度。訪客分享 password／OTP 保留原本獨立限流。
+登入啟動（啟用 Turnstile 時包含 Siteverify）與 OAuth callback 各自使用獨立的固定時間窗 bucket；所有被接受的成功、失敗、缺碼／無效 state 嘗試均計數，不因成功重設。超過次數的要求先回應 `429`、整數秒 `Retry-After` 與 `Cache-Control: no-store`，不發出 Cloudflare／Google 驗證要求、不消耗 callback state；超限要求不延長冷卻。登入頁顯示倒數、阻止重複提交，callback 限流頁提供回登入頁的冷卻提示。格式／傳輸／來源檢查先行拒絕的請求不計數；已登入使用者的啟動導回首頁、本機免登入與 `/healthz` 不消耗額度。訪客分享 password／OTP 保留原本獨立限流。
 
 預設 `VIDORA_TRUST_PROXY_CLIENT_IP=0`，僅用實際 TCP peer IP（IPv4／IPv6 正規化、IPv4-mapped IPv6 合併），完全忽略 XFF／X-Real-IP 的來源聲稱，因此代理後所有訪客共享該代理額度，適合保持舊部署相容。若需依訪客計數，必須先完成下方代理覆寫契約，再設定 `VIDORA_TRUST_PROXY_CLIENT_IP=1`：只支援已配置 canonical HTTPS origin 及可信 TCP proxy 的公開模式；啟用後每個代理請求必須有**恰好一個純 IP 的 `X-Forwarded-For`**，缺漏、重複標頭、逗號鏈、空值、port、IPv6 zone ID 或畸形值一律 403。`Forwarded` 仍禁止，`X-Real-IP` 不作來源依據；本機 HTTP 仍拒絕 forwarded 標頭。不要讓任意瀏覽器提供的 XFF 決定 bucket。此選項只接受 `0`／`1`，需重啟套用。
 
@@ -89,7 +89,7 @@ python -m vidora.encrypt_storage archive /isolated/old-backup.zip /isolated/conv
 
 ### Google 登入與 Cloudflare Turnstile
 
-完整設定原有 Google OAuth／允許清單後，登入預設要求 Turnstile：
+完整設定原有 Google OAuth／允許清單後即可登入，**不必同時設定 Cloudflare Turnstile**，本機與公開 HTTPS 模式皆適用。三個 `VIDORA_TURNSTILE_*` 欄位均留空時不啟用人機驗證；Google 登入與登入限流仍正常運作。若要額外啟用 Turnstile，可設定：
 
 ```dotenv
 VIDORA_TURNSTILE_ENABLED=1
@@ -97,16 +97,18 @@ VIDORA_TURNSTILE_SITE_KEY=<public-site-key>
 VIDORA_TURNSTILE_SECRET_KEY=<server-only-secret-key>
 ```
 
-請在 Cloudflare 管理介面建立 widget 並允許實際登入 hostname，將 secret 放在部署環境而非 Git。瀏覽器登入使用的 hostname 必須與 `VIDORA_GOOGLE_REDIRECT_URI` 的 hostname 相同；localhost 開發也須一致（`localhost` 與 `127.0.0.1` 不同）。僅 localhost 開發可明確設定 `VIDORA_TURNSTILE_ENABLED=0`；完全未設定 OAuth 時維持原有免登入，不需要 Turnstile 金鑰。
+`VIDORA_TURNSTILE_ENABLED` 留空但已設定金鑰時仍自動啟用，保留既有部署的驗證；只填一個金鑰會拒絕啟動，不會悄悄略過。明確設定 `VIDORA_TURNSTILE_ENABLED=0` 可在本機或公開 HTTPS 停用 Turnstile，即使保留舊金鑰；設定為 `1` 則必須具備完整 Google OAuth 與兩個 Turnstile 金鑰。完全未設定 OAuth 時仍維持原有本機免登入模式，且不需要 Turnstile。
 
-後端在發出 Google 授權導向前，以有正常 CA 憑證驗證的 HTTPS 呼叫 Siteverify，驗證 `success=true`、預期 hostname、固定 action `login`、最多 300 秒的時效與單次使用。設定不完整、網路錯誤或失敗驗證均拒絕登入；直接瀏覽 `/auth/google` 不能繞過已啟用的 challenge。OAuth callback 仍檢查瀏覽器 state cookie，並消耗伺服器發出的單次、10 分鐘有效 state，然後才執行既有 Google 身分／允許名單驗證及 session 建立。短期 state／重放防護只保存在單一服務程序記憶體；重啟後進行中的登入須重試。目前支援單一 Vidora 程序，未支援多副本登入 state 共享。
+啟用 Turnstile 時，請在 Cloudflare 管理介面建立 widget 並允許實際登入 hostname，將 secret 放在部署環境而非 Git。瀏覽器登入使用的 hostname 必須與 `VIDORA_GOOGLE_REDIRECT_URI` 的 hostname 相同；localhost 開發也須一致（`localhost` 與 `127.0.0.1` 不同）。
+
+啟用 Turnstile 時，後端在發出 Google 授權導向前，以有正常 CA 憑證驗證的 HTTPS 呼叫 Siteverify，驗證 `success=true`、預期 hostname、固定 action `login`、最多 300 秒的時效與單次使用。已啟用但設定不完整、網路錯誤或失敗驗證均拒絕登入；直接瀏覽 `/auth/google` 不能繞過已啟用的 challenge。無論是否啟用 Turnstile，OAuth callback 都檢查瀏覽器 state cookie，並消耗伺服器發出的單次、10 分鐘有效 state，然後才執行既有 Google 身分／允許名單驗證及 session 建立。短期 state／重放防護只保存在單一服務程序記憶體；重啟後進行中的登入須重試。目前支援單一 Vidora 程序，未支援多副本登入 state 共享。
 
 ### 支援的對外路徑：同機可信 TLS 反向代理
 
 目前沒有公開部署；以下為未來部署設定，不表示已替任何網域簽發憑證或完成真實金鑰整合。
 
 1. 準備指向主機的網域、有效受信任 TLS 憑證及反向代理（例如 Caddy 自動取得憑證）。僅公開代理的 80／443；Vidora 後端不可直接公開。
-2. 設定完整 OAuth、Turnstile 及以下環境變數，Google console callback 必須完全一致：
+2. 設定完整 OAuth 及以下環境變數，Turnstile 為選用；Google console callback 必須完全一致：
 
    ```dotenv
    VIDORA_HOST=127.0.0.1
@@ -134,13 +136,13 @@ VIDORA_TURNSTILE_SECRET_KEY=<server-only-secret-key>
 
    若啟用 `VIDORA_TRUST_PROXY_CLIENT_IP=1`，上例 `header_up X-Forwarded-For {remote_host}` 是必要安全契約：只能覆寫為 Caddy 實際看見的 TCP client，不能用傳入 XFF 或自動追加的鏈。Caddy 前若還有 CDN／另一層代理，`remote_host` 只會是該層代理 IP（仍會共享額度）；請在可信最外層驗證來源、移除使用者提供值，再將唯一驗證過的 IP 安全傳至最末層，未完成前保留選項 0。其他代理亦必須覆寫而非追加，例如直接面向訪客的 Nginx：`proxy_set_header X-Forwarded-For $remote_addr;`（不要用 `$proxy_add_x_forwarded_for`），並同時保留 canonical Host、覆寫 `X-Forwarded-Proto https`、清空 `Forwarded`；不可隨意啟用 real-IP 重寫來信任未知上游。確保後端只能被明確可信代理連線，否則同一可信網段中的惡意 peer 可偽造訪客 IP。上線前應驗證瀏覽器偽造 XFF 被覆寫、兩個訪客有獨立 bucket，缺少／多值 XFF 被應用拒絕，且 `/healthz` 仍只能走原本直接 loopback 例外。
 
-4. 公開模式啟動時驗證 HTTPS origin、可信代理、callback、OAuth 與 Turnstile 完整設定；不符合便拒絕啟動。所有一般請求還須來自可信代理、帶有單一 `X-Forwarded-Proto: https` 及 canonical Host。非可信的 forwarded headers、錯誤 Host／Origin 及跨來源修改會回應 403；沒有 Origin 的非瀏覽器客戶端仍可使用既有 API，但不能用來開始 Turnstile 登入。所有安全模式的 session／state／訪客 cookie 均使用 Secure；另提供 HSTS、nosniff、no-referrer、防嵌框與登入頁專用 CSP。訪客的獨立 CSP、簽署授權及媒體 Range 行為不變。
+4. 公開模式啟動時驗證 HTTPS origin、可信代理、callback 與完整 OAuth 設定；有啟用 Turnstile 時也檢查其完整設定，不符合便拒絕啟動。所有一般請求還須來自可信代理、帶有單一 `X-Forwarded-Proto: https` 及 canonical Host。非可信的 forwarded headers、錯誤 Host／Origin 及跨來源修改會回應 403；沒有 Origin 的非瀏覽器客戶端仍可使用既有 API，但不能用來開始 Turnstile 登入。所有安全模式的 session／state／訪客 cookie 均使用 Secure；另提供 HSTS、nosniff、no-referrer、防嵌框與登入頁專用 CSP。訪客的獨立 CSP、簽署授權及媒體 Range 行為不變。
 
 Docker 本機發布埠也應用 `-p 127.0.0.1:8000:8000`，不能使用不指定主機 IP 的公開 bind。容器內若需 `VIDORA_HOST=0.0.0.0`，同樣需要上面的 HTTPS／可信代理設定，瀏覽器經同機 TLS 代理存取；可信 peer 應是實際容器看見的代理／host gateway IP（依 Docker 平台確認，勿直接複製網段或信任所有容器）。這條路徑僅支援同機／隔離的 backend 通道，不應將明文 backend HTTP 穿越公網或不可信網路。單純 Python localhost 開發不需要代理。
 
 健康探針可在主機／容器內執行 `curl --fail http://127.0.0.1:8000/healthz`：只允許直接 loopback、localhost Host、無 forwarded headers 的精確 `GET /healthz`，僅回傳固定 liveness，不授予應用程式／資料庫／管理員存取。公開代理不應發布此探針；它不是資料庫 readiness 檢查。
 
-**維運者上線前必做驗證：** 使用真實 widget key／允許網域測試 Turnstile、Google callback、有效 TLS 憑證／HTTP→HTTPS 導向、Secure cookie、分享影片 Range／字幕與代理來源 IP。儲存庫測試只使用模擬 Siteverify，不會向 Cloudflare／Google 傳送真實憑證；通過模擬測試不代表已完成真實網域整合。另需驗證登入限流後台政策、429／Retry-After 與可信來源 IP 選項；可用性與共享額度限制見上方說明。
+**維運者上線前必做驗證：** 測試 Google callback、有效 TLS 憑證／HTTP→HTTPS 導向、Secure cookie、分享影片 Range／字幕與代理來源 IP；有啟用 Turnstile 時，另使用真實 widget key／允許網域測試人機驗證。儲存庫測試只使用模擬 Siteverify，不會向 Cloudflare／Google 傳送真實憑證；通過模擬測試不代表已完成真實網域整合。另需驗證登入限流後台政策、429／Retry-After 與可信來源 IP 選項；可用性與共享額度限制見上方說明。
 
 ## 測試
 
@@ -271,7 +273,7 @@ docker run --name vidora --env-file .env -e VIDORA_HOST=0.0.0.0 -e VIDORA_DATA_D
   -p 127.0.0.1:8000:8000 -v vidora-data:/data vidora:latest
 ```
 
-請透過 `VIDORA_PUBLIC_ORIGIN=https://你的主機` 的 HTTPS 代理網址存取，不要改成公開的 `-p 8000:8000`。容器內監聽 `0.0.0.0`，即使主機只發佈至回送位址，仍必須設定 `VIDORA_PUBLIC_ORIGIN` 與精確的 `VIDORA_TRUSTED_PROXIES`（應用程式實際看到的代理 peer IP／CIDR）；代理保留公開 Host 並覆寫 `X-Forwarded-Proto=https`，沒有不安全 LAN 例外。OAuth 預設啟用 Turnstile，需其 site／secret key；關閉驗證只允許原生回送本機模式。Docker healthcheck 僅使用容器內 `http://127.0.0.1:8000/healthz` 的直接回送靜態存活探針，不透過代理、也不代表登入／資料庫／AI 已就緒。`--env-file` 會傳入上述設定及資料庫金鑰；`.env` 不可放進資料磁碟區或備份。映像檔內含 FFmpeg、Deno 與自含 SQLCipher wheel，支援兩種 Linux 架構。
+請透過 `VIDORA_PUBLIC_ORIGIN=https://你的主機` 的 HTTPS 代理網址存取，不要改成公開的 `-p 8000:8000`。容器內監聽 `0.0.0.0`，即使主機只發佈至回送位址，仍必須設定 `VIDORA_PUBLIC_ORIGIN` 與精確的 `VIDORA_TRUSTED_PROXIES`（應用程式實際看到的代理 peer IP／CIDR）；代理保留公開 Host 並覆寫 `X-Forwarded-Proto=https`，沒有不安全 LAN 例外。Google OAuth 不要求 Turnstile；未設定 Turnstile 時不啟用，若選擇啟用則需完整 site／secret key，也可用 `VIDORA_TURNSTILE_ENABLED=0` 在公開模式明確停用人機驗證。Docker healthcheck 僅使用容器內 `http://127.0.0.1:8000/healthz` 的直接回送靜態存活探針，不透過代理、也不代表登入／資料庫／AI 已就緒。`--env-file` 會傳入上述設定及資料庫金鑰；`.env` 不可放進資料磁碟區或備份。映像檔內含 FFmpeg、Deno 與自含 SQLCipher wheel，支援兩種 Linux 架構。
 
 ### 使用 GitHub Actions 發佈到 Docker Hub
 
@@ -301,7 +303,7 @@ Google 搜尋為選用。若要啟用，請在部署環境（或 `.env`）中同
 
 登出會立即在伺服器上撤銷工作階段：即使 Cookie 被複製也會失效，而 **登出所有裝置** 會使該帳號在該時刻之前簽發的所有工作階段失效。紀錄會在工作階段原本就會到期的時間過後清理，且只儲存 Cookie 的 SHA-256 指紋，絕不儲存權杖本身。媒體回應會標記 `Cache-Control: private`，因此共用快取無法保留另一個帳號的影片。
 
-若要要求受限制的 Google 登入，請設定 `VIDORA_GOOGLE_CLIENT_ID`、`VIDORA_GOOGLE_CLIENT_SECRET`、`VIDORA_GOOGLE_REDIRECT_URI`、`VIDORA_SESSION_SECRET`（至少 32 個字元），並在 `VIDORA_AUTH_ALLOWED_EMAILS` 或 `VIDORA_ADMIN_EMAILS` 中設定至少一個地址（以逗號分隔）。使用 `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'` 產生工作階段密鑰。在 Google OAuth 用戶端中註冊重新導向 URI。登入預設需要設定 Turnstile site／secret key；僅 localhost 可明確停用。公開部署必須使用 HTTPS callback、`VIDORA_PUBLIC_ORIGIN` 與 `VIDORA_TRUSTED_PROXIES`，代理保留 canonical Host 並覆寫協定標頭，完整設定見上方「登入驗證與 HTTPS 部署」。啟動時會拒絕不完整的 OAuth、Turnstile 或公開傳輸設定。OAuth 設定為空時，Vidora 在本機使用時不驗證身分。本機 `run.py` 會載入 `.env`，但不會取代程序中已設定的值；Docker 透過 `--env-file` 讀取同一個檔案。啟用 OAuth 後，沒有有效工作階段就開啟 `/` 會重新導向至 `/login`；登入後側邊欄會顯示帳號的顯示名稱（在管理頁面設定）與電子郵件地址。
+若要要求受限制的 Google 登入，請設定 `VIDORA_GOOGLE_CLIENT_ID`、`VIDORA_GOOGLE_CLIENT_SECRET`、`VIDORA_GOOGLE_REDIRECT_URI`、`VIDORA_SESSION_SECRET`（至少 32 個字元），並在 `VIDORA_AUTH_ALLOWED_EMAILS` 或 `VIDORA_ADMIN_EMAILS` 中設定至少一個地址（以逗號分隔）。使用 `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'` 產生工作階段密鑰。在 Google OAuth 用戶端中註冊重新導向 URI。Turnstile 為獨立選用功能，不設定其欄位即可只使用 Google OAuth；若有設定 Turnstile 金鑰而要停用，可明確設為 `VIDORA_TURNSTILE_ENABLED=0`。公開部署仍必須使用 HTTPS callback、`VIDORA_PUBLIC_ORIGIN` 與 `VIDORA_TRUSTED_PROXIES`，代理保留 canonical Host 並覆寫協定標頭，完整設定見上方「登入驗證與 HTTPS 部署」。啟動時會拒絕不完整的 OAuth、已啟用但不完整的 Turnstile，或不符要求的公開傳輸設定。OAuth 設定為空時，Vidora 在本機使用時不驗證身分。本機 `run.py` 會載入 `.env`，但不會取代程序中已設定的值；Docker 透過 `--env-file` 讀取同一個檔案。啟用 OAuth 後，沒有有效工作階段就開啟 `/` 會重新導向至 `/login`；登入後側邊欄會顯示帳號的顯示名稱（在管理頁面設定）與電子郵件地址。
 
 上傳與網址匯入預設限制為 2 GB 與 3 小時。只有在部署有足夠儲存與處理容量時，才調整 `VIDORA_MAX_UPLOAD_BYTES` 與 `VIDORA_MAX_DURATION_SECONDS`。時長驗證需要 `ffprobe`。
 
@@ -345,7 +347,7 @@ Google 搜尋為選用。若要啟用，請在部署環境（或 `.env`）中同
 | `VIDORA_AUTH_ALLOWED_EMAILS` | 空 | 以逗號分隔的登入允許清單 |
 | `GOOGLE_SEARCH_API_KEY` | 空 | 啟用選用的 Google 搜尋上下文 |
 
-當所有 OAuth 欄位、工作階段密鑰與兩個電子郵件允許清單都為空時，Vidora 沒有使用者驗證。部分設定的驗證會使啟動失敗，而不是退回本機模式。免登入模式僅限 loopback HTTP 開發；所有對外部署都必須啟用 OAuth、Turnstile 與可信 HTTPS 代理，不能僅以私人 LAN 或代理驗證取代這些條件。
+當所有 OAuth 欄位、工作階段密鑰與兩個電子郵件允許清單都為空時，Vidora 沒有使用者驗證。部分設定的驗證會使啟動失敗，而不是退回本機模式。免登入模式僅限 loopback HTTP 開發；所有對外部署都必須啟用 OAuth 與可信 HTTPS 代理，Turnstile 則為選用；不能僅以私人 LAN 或代理驗證取代必要的 OAuth／HTTPS 條件。
 
 背景處理會顯示在影片詳細資料下方。工作失敗時，錯誤會保持可見，動作選單可重新處理影片。因伺服器重新啟動而中斷的工作會重新接手，並從最後完成的階段接續。沒有 AI 金鑰時，網址匯入仍會在背景下載；設定金鑰後可稍後再開始處理。
 

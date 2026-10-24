@@ -166,6 +166,34 @@ class LoginLimitRoutes(ApiTestCase):
             self.assertIn("retry_after", json.loads(body))
             self.assertEqual(remote.call_count, 1)
 
+    def test_public_oauth_without_turnstile_still_limits_start_and_callback_independently(self):
+        env = {"VIDORA_PUBLIC_ORIGIN": "https://vidora.example", "VIDORA_TRUSTED_PROXIES": "127.0.0.1/32",
+               "VIDORA_GOOGLE_REDIRECT_URI": "https://vidora.example/auth/callback",
+               "VIDORA_TURNSTILE_ENABLED": "", "VIDORA_TURNSTILE_SITE_KEY": "", "VIDORA_TURNSTILE_SECRET_KEY": ""}
+        proxy = {"Host": "vidora.example", "X-Forwarded-Proto": "https", "Accept": "application/json"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(auth, "verify_turnstile") as verify, mock.patch.object(
+                auth.urllib.request, "urlopen") as remote, mock.patch.object(auth, "new_state", wraps=auth.new_state) as new_state:
+            status, headers, body = self.raw("GET", "/auth/google", headers=proxy)
+            self.assertEqual(status, 200)
+            self.assertIn("authorization_url", json.loads(body))
+            cookie = headers["Set-Cookie"].split(";", 1)[0]
+            state = cookie.split("=", 1)[1]
+            self.assertIn("; Secure", headers["Set-Cookie"])
+            for method, body in (("GET", None), ("POST", "cf-turnstile-response=unused")):
+                status, headers, _ = self.raw(method, "/auth/google", body=body, headers=dict(
+                    proxy, Origin="https://vidora.example", **{"Content-Type": "application/x-www-form-urlencoded"}))
+                self.assertEqual(status, 429)
+                self.assertGreater(int(headers["Retry-After"]), 0)
+                self.assertEqual(headers["Cache-Control"], "no-store")
+            new_state.assert_called_once()
+            callback = f"/auth/callback?code=code&state={state}"
+            with mock.patch.object(auth, "exchange_code", return_value="session-token") as exchange:
+                self.assertEqual(self.raw("GET", callback, headers=dict(proxy, Cookie=cookie))[0], 302)
+                self.assertEqual(self.raw("GET", callback, headers=dict(proxy, Cookie=cookie))[0], 429)
+                exchange.assert_called_once_with("code")
+            verify.assert_not_called()
+            remote.assert_not_called()
+
     def test_failed_attempts_count_and_callback_rejects_before_exchange(self):
         with mock.patch.object(auth, "verify_turnstile", side_effect=ValueError("bad")) as verify:
             self.assertEqual(self.login()[0], 403)

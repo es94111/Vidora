@@ -172,7 +172,12 @@ def consume_state(state):
 
 
 def turnstile_enabled():
-    value = os.environ.get("VIDORA_TURNSTILE_ENABLED", "").strip() or ("1" if enabled() else "0")
+    value = os.environ.get("VIDORA_TURNSTILE_ENABLED", "").strip()
+    if not value:
+        # A partial key pair must fail validation, not silently disable protection.
+        value = "1" if any(os.environ.get(name, "").strip() for name in (
+            "VIDORA_TURNSTILE_SITE_KEY", "VIDORA_TURNSTILE_SECRET_KEY",
+        )) else "0"
     if value not in {"0", "1"}:
         raise ValueError("VIDORA_TURNSTILE_ENABLED must be 0 or 1.")
     return value == "1"

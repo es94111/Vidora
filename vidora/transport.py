@@ -109,8 +109,8 @@ def validate_config(host, auth_enabled, turnstile_enabled):
     if not configured.origin and auth_enabled and (callback.scheme != "http" or callback.hostname not in LOOPBACK_HOSTS):
         raise ValueError("External or HTTPS callbacks require the trusted HTTPS proxy deployment configuration.")
     if configured.origin:
-        if not auth_enabled or not turnstile_enabled:
-            raise ValueError("Public deployment requires Google OAuth and Turnstile.")
+        if not auth_enabled:
+            raise ValueError("Public deployment requires Google OAuth.")
         if (callback.path != "/auth/callback" or callback.query or callback.fragment
                 or _origin(urllib.parse.urlunsplit((callback.scheme, callback.netloc, "", "", ""))) != configured.origin):
             raise ValueError("Google callback must be VIDORA_PUBLIC_ORIGIN/auth/callback.")
