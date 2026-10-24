@@ -239,6 +239,8 @@ function jsonPayloadFor(url, method = "GET") {
       max_upload_bytes: 2147483648, max_duration_seconds: 10800,
     };
   }
+  if (path.endsWith("/api/videos/move-undos")) return { undos: [] };
+  if (/\/api\/folders\/[^/]+\/order$/.test(path)) return { videos: VIDEOS, revision: 1 };
   if (path.endsWith("/api/folders")) return { folders: [FOLDER] };
   if (path.endsWith("/api/videos")) return { videos: VIDEOS, total: VIDEOS.length };
   if (/\/api\/videos\/[0-9a-z-]+$/.test(path)) {
@@ -2015,6 +2017,7 @@ context.request = async (path, options = {}) => {
 };
 evaluate(`state.search = ""; state.tags = []; state.archived = false;
   state.currentFolderId = "f1"; state.folderOrder = ["c", "a", "b"];
+  state.folderOrderFolderId = "f1"; state.folderOrderRevision = 7;
   state.videos = [{id:"a",folder_id:"f1",title:"A"},{id:"b",folder_id:"f1",title:"B"},{id:"c",folder_id:"f1",title:"C"}];
   state.activeFolders = [{id:"f1",name:"One"},{id:"f2",name:"Two"}];
   state.selectedVideoIds = new Set(); state.libraryMutating = false;`);
@@ -2029,7 +2032,7 @@ ownerRows[1].children[0].dispatch("change", {});
 assert.equal(evaluate("state.selectedVideoIds.has('a')"), true);
 assert.match(byId("librarySelectionCount").textContent, /1/);
 await context.reorderFolderVideo("b", "c");
-assert.deepEqual(ownerCalls.at(-1), { path: "/api/folders/f1/order", method: "PUT", payload: { video_ids: ["b", "c", "a"] } });
+assert.deepEqual(ownerCalls.at(-1), { path: "/api/folders/f1/order", method: "PUT", payload: { video_ids: ["b", "c", "a"], expected_revision: 7 } });
 const beforeFilteredOrder = ownerCalls.length;
 evaluate('state.search = "search"');
 context.renderVideoNav();
@@ -2065,6 +2068,8 @@ context.refreshVideos = originalRefresh;
 const originalOpenVideo = context.openVideo;
 context.openVideo = async () => {};
 context.request = async (path) => {
+  if (path.endsWith("/order")) return { videos: [{ id: "a", folder_id: "f1" }], revision: 8 };
+  if (path === "/api/videos/move-undos") return { undos: [{ id: "undo-1", video_count: 2, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 60000).toISOString() }] };
   if (path.startsWith("/api/folders")) return { folders: path.includes("archived=1") ? [] : [{ id: "f1", name: "One" }, { id: "f2", name: "Two" }] };
   const videos = [{ id: "a", title: "Visible", folder_id: "f1" }, { id: "hidden", title: "Other folder", folder_id: "f2" }];
   const scoped = new URL(path, "https://test.local").searchParams.has("folder_id");
@@ -2074,12 +2079,48 @@ evaluate('state.currentFolderId = "f1"; state.selectedVideoIds = new Set(["a", "
 await context.refreshVideos(null, { saveProgress: false });
 assert.equal(evaluate("[...state.selectedVideoIds].join(',')"), "a", "refresh prunes selected videos hidden in other folders");
 assert.equal(evaluate("state.videos.length"), 2, "pruning uses visible rows, not the full loaded library");
+assert.equal(evaluate("state.folderOrderRevision"), 8, "refresh takes revision from the order snapshot");
+assert.equal(evaluate("state.folderOrderFolderId"), "f1");
+assert.equal(byId("moveUndoSection").hidden, false, "durable undo appears after a fresh library load");
+assert.equal(byId("moveUndoList").children.length, 1);
+assert.match(byId("moveUndoList").children[0].title, /不恢復分享授權/);
 byId("bulkMoveFolderSelect").value = "f2";
 const visibleMoves = [];
 context.request = async (path, options = {}) => { if (options.method === "POST") visibleMoves.push(JSON.parse(options.body)); return {}; };
 context.refreshVideos = async () => {};
 await context.moveSelectedVideos();
 assert.deepEqual(visibleMoves, [{ video_ids: ["a"], folder_id: "f2" }], "invisible stale selections cannot be moved");
+let conflictRefreshes = 0;
+let conflictWrites = 0;
+context.refreshVideos = async () => {
+  conflictRefreshes += 1;
+  evaluate('state.folderOrder = ["b", "a"]; state.folderOrderRevision = 10;');
+};
+context.request = async () => {
+  conflictWrites += 1;
+  const error = new Error("排序版本衝突"); error.status = 409; throw error;
+};
+evaluate('state.currentFolderId = "f1"; state.folderOrderFolderId = "f1"; state.folderOrderRevision = 8; state.folderOrder = ["a", "b"];');
+await context.reorderFolderVideo("a", "b");
+assert.equal(conflictWrites, 1, "a stale order is never automatically retried");
+assert.equal(conflictRefreshes, 1, "conflicts load the latest snapshot");
+assert.equal(evaluate('state.folderOrder.join(",")'), "b,a");
+assert.equal(evaluate("state.folderOrderRevision"), 10);
+assert.equal(evaluate("state.libraryMutating"), false);
+let undoPath = "";
+context.request = async (path, options) => { undoPath = path; assert.equal(options.method, "POST"); return { restored: true }; };
+await context.undoLibraryMove("undo-1");
+assert.equal(undoPath, "/api/videos/move-undos/undo-1/undo");
+assert.equal(conflictRefreshes, 2, "undo refreshes membership and order");
+context.request = async () => { const error = new Error("無法復原：資料夾已變更"); error.status = 409; throw error; };
+await context.undoLibraryMove("undo-1");
+assert.equal(conflictRefreshes, 3, "undo conflicts also load latest state");
+assert.equal(evaluate("state.libraryMutating"), false);
+evaluate('state.moveUndos = [{id:"expired", expires_at:"2000-01-01T00:00:00Z"}];');
+context.renderMoveUndos();
+assert.equal(byId("moveUndoSection").hidden, true, "expired records cannot be clicked");
+evaluate('state.folderOrderFolderId = "another-folder";');
+assert.equal(evaluate("canReorderLibrary()"), false, "navigation cannot reuse a different folder snapshot");
 context.request = originalRequest;
 context.refreshVideos = originalRefresh;
 context.openVideo = originalOpenVideo;

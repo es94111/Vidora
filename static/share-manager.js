@@ -90,6 +90,7 @@
       heading.append(node("h4", share.label || "未命名連結"), status);
       const facts = node("dl");
       pair(facts, "觀看次數", `${Number(share.view_count || 0)} / ${share.max_views == null ? "不限制" : share.max_views}`);
+      if (folderMode) pair(facts, "通知用分享識別碼", share.id);
       pair(facts, "建立時間", formatDate(share.created_at));
       pair(facts, "到期時間", share.expires_at ? formatDate(share.expires_at) : "不限制");
       pair(facts, "最近觀看", share.last_view_at ? formatDate(share.last_view_at) : "尚無觀看");
@@ -107,7 +108,7 @@
       (share.recent_views || []).forEach((row) => recent.append(node("li", `${formatDate(row.started_at)} · ${row.email || "未驗證電子郵件的訪客"}`)));
       details.append(node("h5", "最近觀看（電子郵件已遮罩）"), recent.children.length ? recent : node("p", "尚無觀看紀錄。"));
       card.append(heading, linkControls(share, scope), facts, details);
-      if (folderMode) card.append(folderSelectionEditor(share, scope));
+      if (folderMode) card.append(folderSelectionEditor(share, scope), changeHistory(share, scope));
       if (!share.revoked_at && share.status !== "revoked") {
         const actions = node("div", undefined, "share-link-actions");
         const revoke = node("button", "取消分享", "share-danger");
@@ -159,7 +160,7 @@
     const readOnly = share.status === "revoked" || Boolean(share.revoked_at);
     group.disabled = readOnly;
     if (!readOnly) {
-      const save = node("button", "儲存影片選取");
+      const save = node("button", "儲存影片選取（不寄送通知）");
       save.type = "button";
       save.dataset.shareMutation = "true";
       save.addEventListener("click", async () => {
@@ -169,17 +170,74 @@
         updateControls();
         message("shareManagerError", "");
         try {
-          await api(`${endpoint()}/${encodeURIComponent(share.id)}`, {
-            method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ video_ids: ids }),
+          const result = await api(`${endpoint()}/${encodeURIComponent(share.id)}`, {
+            method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ video_ids: ids, expected_revision: share.changes?.revision ?? 0 }),
           });
           if (!current(scope)) return;
-          message("shareManagerStatus", "已更新此連結的影片選取；新加入資料夾的影片不會自動分享。");
+          const added = (result.share?.changes?.added ?? 0) - (share.changes?.added ?? 0);
+          const removed = (result.share?.changes?.removed ?? 0) - (share.changes?.removed ?? 0);
+          message("shareManagerStatus", `已儲存，未寄信。最近變更：新增 ${added} 部、移除 ${removed} 部；可在變更紀錄明確選取通知與收件者。新影片不會自動分享。`);
           await refresh(scope);
-        } catch (error) { if (current(scope)) message("shareManagerError", `更新分享失敗：${error.message}`); }
+        } catch (error) { if (current(scope)) message("shareManagerError", `無法確認分享更新結果：${error.message}。請重新整理確認已儲存內容再操作；尚未寄送通知。`); }
         finally { if (current(scope)) { submitting = false; updateControls(); } }
       });
       group.append(save);
     }
+    return group;
+  }
+  function changeHistory(share, scope) {
+    const group = node("details");
+    group.append(node("summary", "分享內容變更與自選通知"));
+    const summary = share.changes || {};
+    group.append(node("p", `累計新增 ${summary.added || 0} 部、移除 ${summary.removed || 0} 部（不含建立時選取）。移出、來源／擁有者變更與封存的自動撤回也會記錄。`));
+    group.append(node("p", "以下保留最近 1000 筆逐片變更；累計數不受清理影響。儲存不寄信；每次最多勾選 100 筆、每筆最多通知 20 位不同收件者，指定後才寄出數量摘要。不包含影片標題、密碼或驗證碼，也不訂閱後續通知。"));
+    const choices = [];
+    const statuses = { sent: "已交付 SMTP", unknown: "失敗或結果不明（不自動重寄）", attempted: "處理中或結果不明（不自動重寄）" };
+    (share.change_history || []).forEach((change) => {
+      const label = node("label", undefined, "folder-share-choice");
+      const checkbox = node("input");
+      checkbox.type = "checkbox";
+      checkbox.dataset.shareMutation = "true";
+      choices.push({ checkbox, id: change.id });
+      label.append(checkbox, node("span", `${formatDate(change.created_at)} · ${change.action === "added" ? "新增" : "移除"}：${change.title || "影片"}`));
+      group.append(label);
+      (change.deliveries || []).forEach((delivery) => group.append(node("p", `${delivery.recipient}：${statuses[delivery.status] || "結果不明"}`, "share-manager-help")));
+    });
+    if (!choices.length) group.append(node("p", "尚無內容變更。"));
+    const label = node("label", "本次通知收件者（最多 20 位，以逗號分隔；不改變觀看權限）");
+    const recipients = node("input");
+    recipients.type = "text";
+    recipients.placeholder = "viewer@example.com";
+    recipients.disabled = !emailAvailable;
+    label.append(recipients);
+    const send = node("button", "寄送所選變更通知");
+    send.type = "button";
+    send.dataset.shareMutation = "true";
+    send.addEventListener("click", async () => {
+      if (!current(scope) || submitting || loading) return;
+      if (!emailAvailable) { message("shareManagerError", "SMTP 尚未設定，內容已保留；未嘗試寄信。"); return; }
+      const emails = [...new Set(recipients.value.split(/[\s,;，；]+/).filter(Boolean).map((email) => email.toLowerCase()))];
+      const ids = choices.filter((choice) => choice.checkbox.checked).map((choice) => choice.id);
+      if (!ids.length || !emails.length || emails.length > 20 || emails.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+        message("shareManagerError", "請勾選變更，並輸入 1–20 位有效收件者。"); return;
+      }
+      submitting = true;
+      updateControls();
+      message("shareManagerError", "");
+      try {
+        const result = await api(`${endpoint()}/${encodeURIComponent(share.id)}`, {
+          method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ notification: { change_ids: ids, recipients: emails } }),
+        });
+        if (!current(scope)) return;
+        const uncertain = (result.deliveries || []).some((delivery) => delivery.status !== "sent");
+        message("shareManagerStatus", uncertain ? "內容已保留；部分通知失敗、處理中或結果不明。為避免重複寄信，不會重寄相同紀錄給相同收件者。詳見紀錄。" : "內容已保留；通知已交付 SMTP（不保證送達信箱）。相同變更與收件者不會重複寄送。");
+        await refresh(scope);
+      } catch (error) {
+        if (current(scope)) message("shareManagerError", `分享內容不受影響；通知未完成或回應遺失：${error.message}。重新整理查看寄送紀錄；重送相同選擇不會重複寄信。`);
+      } finally { if (current(scope)) { submitting = false; updateControls(); } }
+    });
+    group.append(label, send);
     return group;
   }
   async function refresh(scope) {

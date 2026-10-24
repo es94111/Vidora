@@ -4,10 +4,14 @@ import vm from "node:vm";
 
 const source = readFileSync(new URL("../../static/login.js", import.meta.url), "utf8");
 
-async function page({enabled = true, fail = false} = {}) {
+async function page({enabled = true, fail = false, limited = false, search = ""} = {}) {
   const elements = new Map();
   const scripts = [];
   let options;
+  let now = 0;
+  let tick;
+  const requests = [];
+  const destinations = [];
   for (const id of ["googleLoginButton", "loginForm", "loginError"]) {
     elements.set(id, {
       attributes: {}, handlers: {}, hidden: true, submissions: 0,
@@ -18,9 +22,16 @@ async function page({enabled = true, fail = false} = {}) {
   }
   const context = {
     URLSearchParams,
+    FormData: class { *[Symbol.iterator]() { yield ["cf-turnstile-response", "token"]; } },
+    Date: {now: () => now},
+    setInterval: (callback) => { tick = callback; return 1; },
+    clearInterval: () => { tick = null; },
     window: {
-      location: {search: ""},
-      turnstile: {render(selector, config) { assert.equal(selector, "#loginChallenge"); options = config; }},
+      location: {search, assign: (url) => destinations.push(url)},
+      turnstile: {
+        render(selector, config) { assert.equal(selector, "#loginChallenge"); options = config; },
+        reset() {},
+      },
     },
     document: {
       getElementById(id) { return elements.get(id); },
@@ -28,10 +39,15 @@ async function page({enabled = true, fail = false} = {}) {
       head: {appendChild(script) { scripts.push(script); }},
     },
     fetch: async (path, config) => {
-      assert.equal(path, "/api/auth/config");
       assert.equal(config.credentials, "same-origin");
       assert.equal(config.cache, "no-store");
-      return {ok: !fail, json: async () => ({enabled, site_key: "public-site", action: "login"})};
+      if (path === "/api/auth/config") return {ok: !fail, json: async () => ({enabled, site_key: "public-site", action: "login"})};
+      assert.equal(path, "/auth/google");
+      assert.equal(config.method, enabled ? "POST" : "GET");
+      assert.equal(config.headers.Accept, "application/json");
+      requests.push(config);
+      return {ok: !limited, status: limited ? 429 : 200, headers: {get: () => "30"},
+        json: async () => limited ? {retry_after: 30} : {authorization_url: "https://accounts.google.com/authorize"}};
     },
   };
   vm.runInNewContext(source, context);
@@ -43,7 +59,9 @@ async function page({enabled = true, fail = false} = {}) {
   };
   assert.equal(click(), true, "config loading must never enable login");
   await new Promise((resolve) => setImmediate(resolve));
-  return {elements, scripts, click, get options() { return options; }};
+  return {elements, scripts, click, requests, destinations,
+    advance(seconds) { now += seconds * 1000; tick?.(); },
+    get options() { return options; }};
 }
 
 const challenge = await page();
@@ -56,19 +74,42 @@ assert.equal(challenge.options.action, "login");
 challenge.options.callback("token");
 assert.equal(challenge.elements.get("googleLoginButton").attributes["aria-disabled"], "false");
 assert.equal(challenge.click(), true);
-assert.equal(challenge.elements.get("loginForm").submissions, 1);
+assert.equal(challenge.requests.length, 1);
 challenge.click();
-assert.equal(challenge.elements.get("loginForm").submissions, 1, "double clicks must not resubmit");
+assert.equal(challenge.requests.length, 1, "double clicks must not resubmit");
 challenge.options.callback("new-token");
 challenge.options["expired-callback"]();
 challenge.click();
-assert.equal(challenge.elements.get("loginForm").submissions, 1, "expired challenge must not submit");
+assert.equal(challenge.requests.length, 1, "expired challenge must not submit");
+await new Promise((resolve) => setImmediate(resolve));
+assert.deepEqual(challenge.destinations, ["https://accounts.google.com/authorize"]);
 challenge.options["error-callback"]();
 assert.equal(challenge.elements.get("loginError").hidden, false);
 
 const disabled = await page({enabled: false});
 assert.equal(disabled.scripts.length, 0);
-assert.equal(disabled.click(), false, "explicit local bypass keeps the ordinary login link");
+assert.equal(disabled.click(), true, "local bypass also submits via the rate-limit-aware client");
+assert.equal(disabled.requests.length, 1);
+
+const limited = await page({limited: true});
+limited.scripts[0].onload();
+limited.options.callback("token");
+limited.click();
+await new Promise((resolve) => setImmediate(resolve));
+assert.match(limited.elements.get("loginError").textContent, /30/);
+limited.options.callback("new-token");
+limited.click();
+assert.equal(limited.requests.length, 1, "challenge callback must not bypass cooling");
+limited.advance(30);
+limited.click();
+assert.equal(limited.requests.length, 2, "admission resumes after cooldown");
+
+const callbackCooling = await page({enabled: false, search: "?retry_after=30"});
+callbackCooling.click();
+assert.equal(callbackCooling.requests.length, 0);
+callbackCooling.advance(30);
+callbackCooling.click();
+assert.equal(callbackCooling.requests.length, 1);
 
 const broken = await page({fail: true});
 assert.equal(broken.click(), true);

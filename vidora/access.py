@@ -48,7 +48,7 @@ def endpoint_capability(method, suffix):
     if method == "GET":
         if suffix in {"overview", "users", "services", "usage", "errors", "audit", "jobs", "health", "alerts", "costs", "quality", "keys", "backups", "pricing", "budgets"}:
             return suffix + ".read"
-        if suffix in {"retention", "alerts/settings", "backups/settings"}:
+        if suffix in {"retention", "alerts/settings", "backups/settings", "login-rate-limit"}:
             return "settings.read"
         if suffix == "pricing/catalog":
             return "pricing.read"
@@ -71,7 +71,7 @@ def endpoint_capability(method, suffix):
             if re.fullmatch(pattern, suffix):
                 return resource + ".write"
     if method == "PUT":
-        if suffix in {"retention", "alerts/settings", "backups/settings"}:
+        if suffix in {"retention", "alerts/settings", "backups/settings", "login-rate-limit"}:
             return "settings.write"
         if suffix == "budgets":
             return "budgets.write"

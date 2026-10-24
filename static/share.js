@@ -409,6 +409,8 @@
     folderMode = active = true;
     if (!setExpiry(folder.expires_at)) return;
     $("shareFolderTitle").textContent = String(folder.title || "分享資料夾");
+    const changes = folder.changes;
+    message("shareFolderChanges", changes?.revision ? `分享內容曾變更：累計新增 ${Number(changes.added || 0)} 部、移除 ${Number(changes.removed || 0)} 部；最近更新 ${new Date(changes.changed_at).toLocaleString("zh-TW")}。僅顯示目前獲准觀看的影片。` : "");
     $("shareFolderVideos").replaceChildren();
     folder.videos.forEach((item) => {
       if (!/^[A-Za-z0-9-]+$/.test(item.id)) return;

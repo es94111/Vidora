@@ -171,6 +171,11 @@ def send_code(email, code):
         "驗證碼於 10 分鐘後失效，僅能使用一次。請勿轉交驗證碼。\n"
         "若不是你提出觀看要求，請忽略此郵件。\n"
     )
+    _send_message(message, config)
+
+
+def _send_message(message, config=None):
+    config = config or _smtp_config()
     context = ssl.create_default_context()
     if config["security"] == "ssl":
         client = smtplib.SMTP_SSL(config["host"], config["port"], timeout=10, context=context)
@@ -278,6 +283,9 @@ def create_share(video_id, owner, payload, folder_id=None):
         )
         if folder_id is not None:
             _replace_selection(db, share_id, folder_id, owner, payload.get("video_ids", []))
+            db.execute("DELETE FROM share_content_changes WHERE share_id = ?", (share_id,))
+            db.execute("UPDATE video_shares SET content_added = 0, content_removed = 0, content_revision = 0, "
+                       "content_changed_at = NULL WHERE id = ?", (share_id,))
     row = next(item for item in list_shares(video_id, owner, folder_id=folder_id) if item["id"] == share_id)
     return {**row, "path": f"/s/{token}/"}
 
@@ -345,17 +353,22 @@ def _replace_selection(db, share_id, folder_id, owner, video_ids):
         raise ShareError(400, "請提供不重複的影片清單（最多 1000 部）。")
     rows = []
     for video_id in video_ids:
-        row = db.execute("SELECT id, current_source_version FROM videos WHERE id = ? AND folder_id = ? "
+        row = db.execute("SELECT id, current_source_version, title, translated_title FROM videos WHERE id = ? AND folder_id = ? "
                          "AND owner = ? AND media_key IS NOT NULL AND media_key != ''", (video_id, folder_id, owner)).fetchone()
         if not row:
             raise ShareError(400, "只能選取此資料夾內自己擁有且可播放的影片。")
         rows.append(row)
-    db.execute("DELETE FROM folder_share_videos WHERE share_id = ?", (share_id,))
-    db.executemany("INSERT INTO folder_share_videos(share_id, video_id, source_version) VALUES (?, ?, ?)",
-                   [(share_id, row["id"], row["current_source_version"]) for row in rows])
+    previous = {row["video_id"] for row in db.execute(
+        "SELECT video_id FROM folder_share_videos WHERE share_id = ?", (share_id,))}
+    selected = set(video_ids)
+    db.executemany("DELETE FROM folder_share_videos WHERE share_id = ? AND video_id = ?",
+                   [(share_id, video_id) for video_id in previous - selected])
+    db.executemany("INSERT INTO folder_share_videos(share_id, video_id, source_version, shared_title) VALUES (?, ?, ?, ?)",
+                   [(share_id, row["id"], row["current_source_version"], row["translated_title"] or row["title"])
+                    for row in rows if row["id"] not in previous])
 
 
-def update_folder_selection(folder_id, share_id, owner, video_ids):
+def update_folder_selection(folder_id, share_id, owner, video_ids, expected_revision=None):
     _require_enabled()
     with store.connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -364,8 +377,93 @@ def update_folder_selection(folder_id, share_id, owner, video_ids):
                          (share_id, folder_id, owner)).fetchone()
         if not row:
             raise ShareError(404, "找不到這個分享連結。")
+        revision = db.execute("SELECT content_revision FROM video_shares WHERE id = ?", (share_id,)).fetchone()[0]
+        if expected_revision is not None and (type(expected_revision) is not int or expected_revision != revision):
+            raise ShareError(409, "分享內容已變更，請重新整理後再選取。")
         _replace_selection(db, share_id, folder_id, owner, video_ids)
     return next(item for item in list_shares(None, owner, folder_id=folder_id) if item["id"] == share_id)
+
+
+def _change_summary(db, share_id):
+    row = db.execute("SELECT content_revision AS revision, content_added AS added, content_removed AS removed, "
+                     "content_changed_at AS changed_at FROM video_shares WHERE id = ?", (share_id,)).fetchone()
+    if row is None:
+        raise ShareError(410, "這個分享連結已無法使用。")
+    return {"revision": row["revision"], "added": row["added"], "removed": row["removed"],
+            "changed_at": _iso(row["changed_at"])}
+
+
+def notify_folder_changes(folder_id, share_id, owner, payload):
+    """Claim each event/recipient before SMTP: uncertain delivery is never silently retried."""
+    _require_enabled()
+    ids = payload.get("change_ids")
+    recipients = payload.get("recipients")
+    if (not isinstance(ids, list) or not 1 <= len(ids) <= 100
+            or any(type(value) is not int or value < 1 for value in ids) or len(set(ids)) != len(ids)):
+        raise ShareError(400, "請選取 1–100 筆不重複的內容變更。")
+    if not isinstance(recipients, list) or not 1 <= len(recipients) <= 20:
+        raise ShareError(400, "請明確指定 1–20 位通知收件者。")
+    recipients = sorted({_email(value) for value in recipients})
+    config = None
+    jobs = []
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        share = db.execute("SELECT * FROM video_shares WHERE id = ? AND folder_id = ? AND owner = ?",
+                           (share_id, folder_id, owner)).fetchone()
+        if not share:
+            raise ShareError(404, "找不到這個分享連結。")
+        changes = []
+        for change_id in ids:
+            row = db.execute("SELECT id, action FROM share_content_changes WHERE id = ? AND share_id = ?",
+                             (change_id, share_id)).fetchone()
+            if not row:
+                raise ShareError(400, "變更紀錄不屬於此分享。")
+            changes.append(dict(row))
+            previous = {delivery[0] for delivery in db.execute(
+                "SELECT recipient FROM share_change_deliveries WHERE change_id = ?", (change_id,))}
+            if len(previous | set(recipients)) > 20:
+                raise ShareError(400, "每筆變更最多通知 20 位不同收件者。")
+        for recipient in recipients:
+            pending = [row for row in changes if not db.execute(
+                "SELECT 1 FROM share_change_deliveries WHERE change_id = ? AND recipient = ?",
+                (row["id"], recipient)).fetchone()]
+            if pending:
+                if config is None:
+                    try:
+                        config = _smtp_config()
+                    except (ValueError, TypeError):
+                        raise ShareError(503, "SMTP 尚未設定完成；分享內容已保留，未嘗試寄信。") from None
+                db.executemany("INSERT INTO share_change_deliveries VALUES (?, ?, 'attempted', ?)",
+                               [(row["id"], recipient, _now()) for row in pending])
+                jobs.append((recipient, pending))
+    for recipient, changes in jobs:
+        message = EmailMessage()
+        message["From"] = config["sender"]
+        message["To"] = recipient
+        message["Subject"] = "Vidora 分享內容變更提醒"
+        added = sum(row["action"] == "added" for row in changes)
+        removed = len(changes) - added
+        message.set_content(f"分享者已更新 Vidora 分享內容。\n分享識別碼：{share_id}\n本次通知：新增 {added} 部、移除 {removed} 部影片。\n"
+                            "請使用分享者先前提供的連結查看目前可觀看內容。\n"
+                            "此通知不授予觀看權限，也不代表訂閱後續通知。\n")
+        try:
+            _send_message(message, config)
+            status = "sent"
+        except Exception:
+            # SMTP may have accepted DATA before a timeout. Do not leak server errors or resend.
+            status = "unknown"
+        with store.connect() as db:
+            db.executemany("UPDATE share_change_deliveries SET status = ? WHERE change_id = ? AND recipient = ?",
+                           [(status, row["id"], recipient) for row in changes])
+    with store.connect() as db:
+        results = []
+        for recipient in recipients:
+            for change_id in ids:
+                delivery = db.execute("SELECT status FROM share_change_deliveries WHERE change_id = ? AND recipient = ?",
+                                      (change_id, recipient)).fetchone()
+                results.append({"change_id": change_id, "recipient": recipient,
+                                "status": delivery[0] if delivery else "unknown"})
+    return {"deliveries": results, "content_saved": True}
 
 
 def _folder_videos(db, row):
@@ -387,7 +485,9 @@ def folder_view(token, session):
     with store.connect() as db:
         videos = [{key: video[key] for key in ("id", "title", "translated_title", "duration_ms")}
                   for video in _folder_videos(db, share)]
-    return {"title": share["title"], "videos": videos, "expires_at": _iso(access["expires_at"])}
+        summary = _change_summary(db, share["id"])
+    return {"title": share["title"], "videos": videos, "expires_at": _iso(access["expires_at"]),
+            "changes": summary}
 
 
 def authorized_video(token, session, video_id):
@@ -431,6 +531,15 @@ def list_shares(video_id, owner, folder_id=None):
                                     )]
             if folder_id is not None:
                 item["video_ids"] = [video["id"] for video in _folder_videos(db, row)]
+                item["changes"] = _change_summary(db, row["id"])
+                item["change_history"] = []
+                for change in db.execute("SELECT * FROM share_content_changes WHERE share_id = ? ORDER BY id DESC LIMIT 1000", (row["id"],)):
+                    entry = dict(change)
+                    entry.pop("share_id")
+                    entry["created_at"] = _iso(entry["created_at"])
+                    entry["deliveries"] = [dict(delivery) for delivery in db.execute(
+                        "SELECT recipient, status FROM share_change_deliveries WHERE change_id = ? ORDER BY recipient", (entry["id"],))]
+                    item["change_history"].append(entry)
             result.append(item)
     return result
 

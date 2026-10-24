@@ -59,7 +59,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertEqual(sections, {
             "overview", "users", "roles", "jobs", "services", "keys", "usage", "costs",
             "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit",
-            "health", "retention",
+            "health", "retention", "login-rate-limit",
         })
         self.assertIn('src="/static/admin-operations.js"', self.page)
         self.assertIn('class="skip-link"', self.page)

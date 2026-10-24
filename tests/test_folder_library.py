@@ -32,12 +32,19 @@ class FolderLibraryTests(unittest.TestCase):
     def ids(self, folder=None):
         return [row["id"] for row in store.list_videos(folder_id=folder or self.folder, owner=OWNER)]
 
+    def reorder(self, folder_id, video_ids, owner):
+        return store.reorder_folder_videos(
+            folder_id, video_ids, owner,
+            expected_revision=store.get_folder(folder_id)["library_revision"],
+        )
+
     def select(self, video_id):
         with store.connect() as db:
             db.execute("INSERT OR IGNORE INTO video_shares "
                        "(id, folder_id, owner, token_hash, source_version, created_at) "
                        "VALUES ('folder-share', ?, ?, 'hash', 1, 1)", (self.folder, OWNER))
-            db.execute("INSERT INTO folder_share_videos VALUES ('folder-share', ?, 1)", (video_id,))
+            db.execute("INSERT INTO folder_share_videos(share_id, video_id, source_version) "
+                       "VALUES ('folder-share', ?, 1)", (video_id,))
 
     def selected(self):
         with store.connect() as db:
@@ -48,7 +55,7 @@ class FolderLibraryTests(unittest.TestCase):
         store.update_video(second, {"favorite": True}, owner=OWNER)
         self.assertEqual(self.ids(), [first, second, third])
         self.assertEqual(store.list_videos(owner=OWNER)[0]["id"], second)
-        result = store.reorder_folder_videos(self.folder, [third, first, second], OWNER)
+        result = self.reorder(self.folder, [third, first, second], OWNER)
         self.assertEqual([row["id"] for row in result], [third, first, second])
         fourth = self.video("Fourth")
         self.assertEqual(self.ids(), [third, first, second, fourth])
@@ -58,15 +65,15 @@ class FolderLibraryTests(unittest.TestCase):
         foreign = self.video("Foreign", self.foreign, OTHER)
         for ids in ([first], [first, first], [first, foreign], [second, "missing"], "bad", [None]):
             with self.assertRaises(ValueError):
-                store.reorder_folder_videos(self.folder, ids, OWNER)
+                self.reorder(self.folder, ids, OWNER)
             self.assertEqual(self.ids(), [first, second])
         with self.assertRaises(ValueError):
-            store.reorder_folder_videos(self.folder, [second, first], OTHER)
+            self.reorder(self.folder, [second, first], OTHER)
         store.update_folder(self.folder, {"archived": True}, owner=OWNER)
         with self.assertRaises(ValueError):
-            store.reorder_folder_videos(self.folder, [second, first], OWNER)
+            self.reorder(self.folder, [second, first], OWNER)
         self.assertEqual(self.ids(), [first, second])
-        self.assertEqual(store.reorder_folder_videos(self.target, [], OWNER), [])
+        self.assertEqual(self.reorder(self.target, [], OWNER), [])
 
     def test_move_is_all_or_nothing_and_preserves_same_folder_positions(self):
         first, second, third = [self.video(name) for name in ("First", "Second", "Third")]
@@ -182,11 +189,10 @@ class FolderLibraryTests(unittest.TestCase):
             old = {table: [dict(row) for row in db.execute(f"SELECT * FROM {table}")] for table in tables}
             indexes = {row[0]: row[1] for row in db.execute(
                 "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL")}
-            self.assertEqual(migrations.upgrade(db, self.data_dir / "backups", OWNER), [24])
+            self.assertEqual(migrations.upgrade(db, self.data_dir / "backups", OWNER),
+                             [version for version, _, _ in migrations.MIGRATIONS if version > 23])
             for table in tables:
-                actual = [dict(row) for row in db.execute(f"SELECT * FROM {table}")]
-                if table == "video_shares":
-                    actual[0].pop("folder_id")
+                actual = [{key: row[key] for key in old[table][0]} for row in db.execute(f"SELECT * FROM {table}")]
                 self.assertEqual(actual, old[table])
             for name, sql in indexes.items():
                 self.assertEqual(db.execute("SELECT sql FROM sqlite_master WHERE name = ?", (name,)).fetchone()[0], sql)
@@ -202,6 +208,30 @@ class FolderLibraryTests(unittest.TestCase):
             db.execute("DELETE FROM video_shares WHERE id = 's'")
             for table in tables:
                 self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
+
+    def test_v25_preserves_existing_positions_and_share_membership(self):
+        with self.legacy_db() as db:
+            with mock.patch.object(migrations, "MIGRATIONS", migrations.MIGRATIONS[:24]), \
+                    mock.patch.object(migrations, "LATEST_VERSION", 24):
+                migrations.upgrade(db, self.data_dir / "backups", OWNER)
+            db.execute("INSERT INTO video_shares "
+                       "(id, folder_id, owner, token_hash, source_version, created_at) "
+                       "VALUES ('folder', 'f', ?, 'folder-token', 1, 1)", (OWNER,))
+            db.execute("INSERT INTO folder_share_videos VALUES ('folder', 'a', 1)")
+            db.commit()
+            before = [tuple(row) for row in db.execute(
+                "SELECT id, folder_position FROM videos ORDER BY id")]
+            self.assertEqual(migrations.upgrade(db, self.data_dir / "backups", OWNER),
+                             [version for version, _, _ in migrations.MIGRATIONS if version > 24])
+            self.assertEqual([tuple(row) for row in db.execute(
+                "SELECT id, folder_position FROM videos ORDER BY id")], before)
+            self.assertEqual([tuple(row) for row in db.execute(
+                "SELECT share_id, video_id, source_version FROM folder_share_videos")], [('folder', 'a', 1)])
+            self.assertEqual(db.execute("SELECT library_revision FROM folders WHERE id = 'f'").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM library_move_undos").fetchone()[0], 0)
+            db.execute("DELETE FROM videos WHERE id = 'a'")
+            self.assertEqual(db.execute("SELECT library_revision FROM folders WHERE id = 'f'").fetchone()[0], 1)
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_failed_migration_rolls_back_parent_and_history(self):
         with self.legacy_db() as db:

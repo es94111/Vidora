@@ -768,6 +768,100 @@ def _folder_library(db, owner):
         raise MigrationError("資料夾分享升級後的外鍵驗證失敗。")
 
 
+def _login_rate_limit(db, owner):
+    db.execute("""CREATE TABLE login_rate_limit_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        attempts INTEGER NOT NULL CHECK (attempts BETWEEN 1 AND 100),
+        window_seconds INTEGER NOT NULL CHECK (window_seconds BETWEEN 60 AND 3600),
+        cooldown_seconds INTEGER NOT NULL CHECK (cooldown_seconds BETWEEN 30 AND 86400)
+    )""")
+    db.execute("INSERT INTO login_rate_limit_settings VALUES (1, 10, 300, 600)")
+
+
+def _library_move_undo(db, owner):
+    _add_columns(db, "folders", {"library_revision": "INTEGER NOT NULL DEFAULT 0"})
+    db.execute("""CREATE TABLE library_move_undos (
+        id TEXT PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL, consumed_at TEXT,
+        moves_json TEXT NOT NULL, folders_json TEXT NOT NULL
+    )""")
+    db.execute("CREATE INDEX idx_library_move_undos_owner "
+               "ON library_move_undos(owner, expires_at)")
+    # Membership revisions live in triggers so cascades and non-library writers
+    # cannot silently bypass optimistic concurrency.
+    db.execute("""CREATE TRIGGER library_video_insert AFTER INSERT ON videos BEGIN
+        UPDATE folders SET library_revision = library_revision + 1 WHERE id = NEW.folder_id;
+    END""")
+    db.execute("""CREATE TRIGGER library_video_delete AFTER DELETE ON videos BEGIN
+        UPDATE folders SET library_revision = library_revision + 1 WHERE id = OLD.folder_id;
+    END""")
+    db.execute("""CREATE TRIGGER library_video_update
+        AFTER UPDATE OF folder_id, folder_position, owner ON videos
+        WHEN OLD.folder_id IS NOT NEW.folder_id
+            OR OLD.folder_position IS NOT NEW.folder_position OR OLD.owner IS NOT NEW.owner
+        BEGIN
+            UPDATE folders SET library_revision = library_revision + 1
+                WHERE id IN (OLD.folder_id, NEW.folder_id);
+        END""")
+    db.execute("""CREATE TRIGGER library_folder_scope
+        AFTER UPDATE OF archived, owner ON folders
+        WHEN OLD.archived IS NOT NEW.archived OR OLD.owner IS NOT NEW.owner
+        BEGIN
+            UPDATE folders SET library_revision = library_revision + 1 WHERE id = NEW.id;
+        END""")
+
+
+def _share_content_changes(db, owner):
+    _add_columns(db, "video_shares", {
+        "content_added": "INTEGER NOT NULL DEFAULT 0",
+        "content_removed": "INTEGER NOT NULL DEFAULT 0",
+        "content_revision": "INTEGER NOT NULL DEFAULT 0",
+        "content_changed_at": "INTEGER",
+    })
+    _add_columns(db, "folder_share_videos", {"shared_title": "TEXT NOT NULL DEFAULT ''"})
+    db.execute("""UPDATE folder_share_videos SET shared_title = COALESCE((
+        SELECT COALESCE(NULLIF(translated_title, ''), title) FROM videos
+        WHERE videos.id = folder_share_videos.video_id), '')""")
+    db.execute("""CREATE TABLE share_content_changes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        share_id TEXT NOT NULL REFERENCES video_shares(id) ON DELETE CASCADE,
+        video_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        action TEXT NOT NULL CHECK(action IN ('added', 'removed')),
+        created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER))
+    )""")
+    db.execute("CREATE INDEX idx_share_content_changes_share ON share_content_changes(share_id, id)")
+    db.execute("""CREATE TABLE share_change_deliveries (
+        change_id INTEGER NOT NULL REFERENCES share_content_changes(id) ON DELETE CASCADE,
+        recipient TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('attempted', 'sent', 'unknown')),
+        attempted_at INTEGER NOT NULL,
+        PRIMARY KEY(change_id, recipient)
+    )""")
+    db.execute("""CREATE TRIGGER share_content_journal AFTER INSERT ON share_content_changes
+        BEGIN
+            UPDATE video_shares SET content_added = content_added + (NEW.action = 'added'),
+                content_removed = content_removed + (NEW.action = 'removed'),
+                content_revision = NEW.id, content_changed_at = NEW.created_at
+                WHERE id = NEW.share_id;
+            DELETE FROM share_content_changes WHERE share_id = NEW.share_id AND id <= (
+                SELECT id FROM share_content_changes WHERE share_id = NEW.share_id
+                ORDER BY id DESC LIMIT 1 OFFSET 1000
+            );
+        END""")
+    db.execute("""CREATE TRIGGER share_content_added AFTER INSERT ON folder_share_videos
+        BEGIN
+            INSERT INTO share_content_changes(share_id, video_id, title, action)
+            VALUES (NEW.share_id, NEW.video_id, NEW.shared_title, 'added');
+        END""")
+    db.execute("""CREATE TRIGGER share_content_removed BEFORE DELETE ON folder_share_videos
+        BEGIN
+            INSERT INTO share_content_changes(share_id, video_id, title, action)
+            SELECT OLD.share_id, OLD.video_id, OLD.shared_title, 'removed'
+            WHERE EXISTS (SELECT 1 FROM video_shares WHERE id = OLD.share_id);
+        END""")
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -793,6 +887,9 @@ MIGRATIONS = (
     (22, "job_execution_start", _job_execution_start),
     (23, "video_sharing", _video_sharing),
     (24, "folder_library", _folder_library),
+    (25, "library_move_undo", _library_move_undo),
+    (26, "share_content_changes", _share_content_changes),
+    (27, "login_rate_limit", _login_rate_limit),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

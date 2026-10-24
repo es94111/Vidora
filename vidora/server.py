@@ -23,7 +23,7 @@ from pathlib import Path
 from http.cookies import SimpleCookie
 
 from . import app_version, admin, ai, auth, backups, budget, captions, jobs, languages, rag, search, speech, store, subtitle_layout, usage
-from . import build_commit, transport
+from . import build_commit, login_limits, transport
 from .admin_routes import AdminRoutes
 from .share_routes import ShareRoutes
 from .downloader import (
@@ -1276,6 +1276,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             if self.command == "GET" and self.path == "/healthz":
                 policy = transport.Policy("", ())
             self._request_origin = policy.request_origin(self.headers, self.client_address[0])
+            self._login_client_ip = policy.client_ip(self.headers, self.client_address[0])
             self._transport_secure = policy.secure
             if self.command in {"POST", "PUT", "PATCH", "DELETE"} and not transport.same_origin(
                     self.headers, self._request_origin):
@@ -1319,12 +1320,14 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
     def log_message(self, format_string, *args):
         print(f"[{self.log_date_time_string()}] {store.redact(format_string % args)}")
 
-    def _json(self, status, payload):
+    def _json(self, status, payload, cookies=()):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for name, value, max_age, secure in cookies:
+            self._set_cookie(name, value, max_age, secure)
         self.end_headers()
         self.wfile.write(body)
 
@@ -1419,11 +1422,35 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             "ai_available": ai.has_api_key(),
         }
 
+    def _login_admission(self, phase):
+        retry = login_limits.admit(self._login_client_ip, phase)
+        if not retry:
+            return True
+        body = json.dumps({"error": "登入嘗試過於頻繁，請冷卻後重試。", "retry_after": retry}, ensure_ascii=False).encode("utf-8")
+        self.send_response(429)
+        self.send_header("Retry-After", str(retry))
+        self.send_header("Cache-Control", "no-store")
+        if phase == "callback":
+            body = (f'<!doctype html><meta charset=utf-8><title>登入冷卻中</title>'
+                    f'<p>登入嘗試過於頻繁，請等待 {retry} 秒。</p>'
+                    f'<a href="/login?retry_after={retry}">返回登入頁面</a>').encode("utf-8")
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+        else:
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return False
+
     def _start_google_login(self, token=None):
         if not auth.enabled():
             return self._error(404, "Google 登入尚未設定。")
         if auth.read_session(self._cookie(auth.COOKIE_NAME)):
+            if self.headers.get("Accept") == "application/json":
+                return self._json(200, {"authorization_url": "/"})
             return self._redirect("/")
+        if not self._login_admission("start"):
+            return
         try:
             if auth.turnstile_enabled():
                 if self.command != "POST":
@@ -1433,6 +1460,9 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         except ValueError as error:
             return self._error(403, error)
         secure = self._secure_auth_cookie()
+        if self.headers.get("Accept") == "application/json":
+            return self._json(200, {"authorization_url": auth.build_authorization_url(state)},
+                              [(auth.STATE_COOKIE_NAME, state, auth.OAUTH_STATE_TTL_SECONDS, secure)])
         return self._redirect(
             auth.build_authorization_url(state),
             [(auth.STATE_COOKIE_NAME, state, auth.OAUTH_STATE_TTL_SECONDS, secure)],
@@ -1441,6 +1471,8 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
     def _google_callback(self, query):
         if not auth.enabled():
             return self._send_html(404, "<!doctype html><meta charset=utf-8><title>登入未設定</title><p>Google 登入尚未設定。</p>")
+        if not self._login_admission("callback"):
+            return
         secure = self._secure_auth_cookie()
         clear_state = (auth.STATE_COOKIE_NAME, "", 0, secure)
         state = query.get("state", [""])[0]
@@ -1538,6 +1570,14 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             archived = query.get("archived", [""])[0]
             archived_filter = archived in {"1", "true"} if archived else None
             return self._json(200, {"folders": store.list_folders(archived_filter, owner=self._owner())})
+        if path == "/api/videos/move-undos":
+            return self._json(200, {"undos": store.list_move_undos(self._owner())})
+        match = re.fullmatch(r"/api/folders/([^/]+)/order", path)
+        if match:
+            try:
+                return self._json(200, store.folder_order_snapshot(match.group(1), self._owner()))
+            except ValueError as error:
+                return self._error(404, error)
         if path == "/api/videos":
             return self._library_videos(query)
         if path == "/api/languages":
@@ -1793,10 +1833,20 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             match = re.fullmatch(r"/api/folders/([^/]+)/shares", path)
             if match:
                 return self._folder_share_management("POST", match.group(1))
+            match = re.fullmatch(r"/api/videos/move-undos/([^/]+)/undo", path)
+            if match:
+                try:
+                    return self._json(200, store.undo_move(match.group(1), self._owner()))
+                except store.LibraryConflict as error:
+                    return self._error(409, error)
+                except ValueError as error:
+                    return self._error(404, error)
             if path == "/api/videos/move":
                 body = self._body(limit=128 * 1024)
-                videos = store.move_videos(body.get("video_ids"), body.get("folder_id"), owner=self._owner())
-                return self._json(200, {"videos": videos})
+                return self._json(200, store.move_videos(
+                    body.get("video_ids"), body.get("folder_id"),
+                    owner=self._owner(), include_undo=True,
+                ))
             if path == "/api/folders":
                 body = self._body()
                 folder = store.create_folder(body.get("name", ""), owner=self._owner())
@@ -2005,8 +2055,14 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         match = re.fullmatch(r"/api/folders/([^/]+)/order", path)
         if match:
             try:
-                videos = store.reorder_folder_videos(match.group(1), self._body(limit=128 * 1024).get("video_ids"), owner=self._owner())
+                body = self._body(limit=128 * 1024)
+                videos = store.reorder_folder_videos(
+                    match.group(1), body.get("video_ids"), owner=self._owner(),
+                    expected_revision=body.get("expected_revision"),
+                )
                 return self._json(200, {"videos": videos})
+            except store.LibraryConflict as error:
+                return self._error(409, error)
             except (ValueError, TypeError) as error:
                 return self._error(400, error)
         if path == "/api/lexicon":

@@ -36,7 +36,10 @@ class FolderSharingTests(StoreTestCase):
         created = self.create([self.first['id'], self.second['id']])
         token, session = self.open(created)
         new = fixtures.seed_video()
-        store.reorder_folder_videos(self.folder, [new['id'], self.second['id'], self.first['id']], OWNER)
+        store.reorder_folder_videos(
+            self.folder, [new['id'], self.second['id'], self.first['id']], OWNER,
+            expected_revision=store.folder_order_snapshot(self.folder, OWNER)['revision'],
+        )
         self.assertEqual(self.ids(token, session), [self.second['id'], self.first['id']])
         listed = sharing.list_shares(None, OWNER, folder_id=self.folder)[0]
         self.assertEqual(listed['path'], created['path'])
@@ -179,7 +182,9 @@ class FolderSharingRoutes(ApiTestCase):
     def test_owner_order_and_bulk_move_routes(self):
         ids = [self.unselected['id'], self.video['id']]
         folder = self.video['folder_id']
-        status, _, body = self.http('PUT', f'/api/folders/{folder}/order', {'video_ids': ids}, self.cookie)
+        revision = store.folder_order_snapshot(folder, OWNER)['revision']
+        status, _, body = self.http('PUT', f'/api/folders/{folder}/order',
+                                    {'video_ids': ids, 'expected_revision': revision}, self.cookie)
         self.assertEqual(status, 200, body)
         self.assertEqual([row['id'] for row in json.loads(body)['videos']], ids)
         target = store.create_folder('Target', owner=OWNER)['id']
@@ -189,3 +194,56 @@ class FolderSharingRoutes(ApiTestCase):
         status, _, _ = self.http('POST', '/api/videos/move', {'video_ids': [ids[0], 'missing'], 'folder_id': folder}, self.cookie)
         self.assertEqual(status, 400)
         self.assertEqual(store.get_video(ids[0], owner=OWNER)['folder_id'], target)
+
+    def test_order_snapshot_conflict_and_required_revision(self):
+        folder = self.video['folder_id']
+        path = f'/api/folders/{folder}/order'
+        status, _, body = self.http('GET', path, cookie=self.cookie)
+        self.assertEqual(status, 200, body)
+        snapshot = json.loads(body)
+        ids = [row['id'] for row in snapshot['videos']]
+        self.assertEqual(set(ids), {self.video['id'], self.unselected['id']})
+        self.assertEqual(self.http('PUT', path, {'video_ids': ids}, self.cookie)[0], 400)
+        new_order = list(reversed(ids))
+        payload = {'video_ids': new_order, 'expected_revision': snapshot['revision']}
+        self.assertEqual(self.http('PUT', path, payload, self.cookie)[0], 200)
+        stale = {'video_ids': ids, 'expected_revision': snapshot['revision']}
+        status, _, body = self.http('PUT', path, stale, self.cookie)
+        self.assertEqual(status, 409, body)
+        self.assertIn('衝突', json.loads(body)['error'])
+        self.assertEqual([v['id'] for v in store.folder_order_snapshot(folder, OWNER)['videos']], new_order)
+        foreign = store.create_folder('Foreign', owner=OTHER)['id']
+        self.assertEqual(self.http('GET', f'/api/folders/{foreign}/order', cookie=self.cookie)[0], 404)
+        self.assertEqual(self.http('GET', path)[0], 401)
+
+    def test_undo_routes_are_durable_owner_scoped_and_single_use(self):
+        folder = self.video['folder_id']
+        target = store.create_folder('Target', owner=OWNER)['id']
+        status, _, body = self.http('POST', '/api/videos/move',
+                                    {'video_ids': [self.video['id']], 'folder_id': target}, self.cookie)
+        self.assertEqual(status, 200, body)
+        undo = json.loads(body)['undo']
+        path = f'/api/videos/move-undos/{undo["id"]}/undo'
+        status, _, body = self.http('GET', '/api/videos/move-undos', cookie=self.cookie)
+        self.assertEqual((status, json.loads(body)['undos']), (200, [undo]))
+        other_cookie = f'{auth.COOKIE_NAME}={auth.create_session(OTHER, "other")}'
+        self.assertEqual(self.http('POST', path, cookie=other_cookie)[0], 404)
+        self.assertEqual(json.loads(self.http('GET', '/api/videos/move-undos', cookie=other_cookie)[2])['undos'], [])
+        self.assertEqual(self.http('POST', path)[0], 401)
+        self.assertEqual(self.http('POST', path, cookie=self.cookie)[0], 200)
+        self.assertEqual(store.get_video(self.video['id'])['folder_id'], folder)
+        self.assertEqual(self.http('POST', path, cookie=self.cookie)[0], 409)
+        self.assertEqual(json.loads(self.http('GET', '/api/videos/move-undos', cookie=self.cookie)[2])['undos'], [])
+
+    def test_undo_route_conflicts_without_partial_restore(self):
+        target = store.create_folder('Target', owner=OWNER)['id']
+        ids = [self.video['id'], self.unselected['id']]
+        status, _, body = self.http('POST', '/api/videos/move',
+                                    {'video_ids': ids, 'folder_id': target}, self.cookie)
+        self.assertEqual(status, 200, body)
+        undo = json.loads(body)['undo']
+        store.create_video('Later member', target, owner=OWNER)
+        path = f'/api/videos/move-undos/{undo["id"]}/undo'
+        status, _, body = self.http('POST', path, cookie=self.cookie)
+        self.assertEqual(status, 409, body)
+        self.assertEqual([store.get_video(vid)['folder_id'] for vid in ids], [target, target])
