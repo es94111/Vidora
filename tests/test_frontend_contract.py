@@ -395,6 +395,141 @@ class AskAiContractTests(unittest.TestCase):
                 self.assertGreaterEqual(int(size), 12, f"{selector} is too small to read")
 
 
+class MarkupTree(HTMLParser):
+    """Records every element with the chain of its ancestors, to assert where controls live."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack = []
+        self.elements = []
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        self.elements.append({"tag": tag, "attrs": attributes, "ancestors": list(self.stack)})
+        if tag not in VOID_ELEMENTS:
+            self.stack.append({"tag": tag, "attrs": attributes})
+
+    def handle_startendtag(self, tag, attrs):
+        self.elements.append({"tag": tag, "attrs": dict(attrs), "ancestors": list(self.stack)})
+
+    def handle_endtag(self, tag):
+        if tag not in VOID_ELEMENTS and self.stack:
+            self.stack.pop()
+
+
+def parsed_index():
+    tree = MarkupTree()
+    tree.feed(INDEX.read_text(encoding="utf-8"))
+    return tree.elements
+
+
+def classes_of(node):
+    return set(node["attrs"].get("class", "").split())
+
+
+def inside(node, class_name):
+    return any(class_name in set(ancestor["attrs"].get("class", "").split()) for ancestor in node["ancestors"])
+
+
+class WorkspaceDesignContractTests(unittest.TestCase):
+    """The workspace layout decisions that keep the interface from getting cramped again."""
+
+    def setUp(self):
+        self.css = STYLE.read_text(encoding="utf-8")
+        self.script = SCRIPT.read_text(encoding="utf-8")
+        self.elements = parsed_index()
+
+    def by_id(self, element_id):
+        return next(node for node in self.elements if node["attrs"].get("id") == element_id)
+
+    def test_no_text_in_the_workspace_is_smaller_than_12px(self):
+        for name in ("app.css", "share-manager.css"):
+            css = (ROOT / "static" / name).read_text(encoding="utf-8")
+            sizes = [float(value) for value in re.findall(r"font-size:(\d+(?:\.\d+)?)px", css)]
+            self.assertTrue(sizes, name)
+            self.assertGreaterEqual(min(sizes), 12, f"{name} has text under 12px")
+        tokens = [int(value) for value in re.findall(r"--fs-\d+:(\d+)px", self.css)]
+        self.assertGreaterEqual(min(tokens), 12, "the type scale must not go below 12px")
+
+    def test_controls_are_comfortable_and_grow_for_touch(self):
+        self.assertIn("--h-control:40px", self.css)
+        coarse = re.search(r"@media \(pointer:coarse\)\{\s*:root\{([^}]*)\}", self.css)
+        self.assertTrue(coarse, "coarse pointers need their own control height")
+        self.assertIn("--h-control:44px", coarse.group(1))
+        # iOS zooms into a focused field under 16px.
+        self.assertRegex(self.css, r"@media \(max-width:720px\),\(pointer:coarse\)\{[^}]*font-size:16px")
+
+    def test_layout_is_not_built_on_hard_coded_header_heights(self):
+        for magic in ("top:86px", "top:126px", "top:138px", "calc(100% - 86px)", "calc(100% - 126px)", "calc(100% - 138px)"):
+            self.assertNotIn(magic, self.css, f"{magic} breaks as soon as the header changes height")
+        self.assertRegex(self.css, r"\.study-grid\{[^}]*grid-template-columns:minmax\(0,1fr\) auto")
+
+    def test_the_player_follows_the_video_ratio_instead_of_a_fixed_height(self):
+        self.assertRegex(self.css, r"\.player-wrap\{[^}]*aspect-ratio:16/9")
+        self.assertNotRegex(self.css, r"\.player-wrap\{[^}]*(?<!aspect-)(?<!min-)height:")
+
+    def test_the_top_bar_keeps_the_four_primary_tools_in_one_row(self):
+        primary = {"readingButton", "shareVideoButton", "askAiToggleButton", "moreActionsButton"}
+        ids = [node["attrs"]["id"] for node in self.elements
+               if node["tag"] == "button" and inside(node, "workspace-toolbar") and node["attrs"].get("id") in primary]
+        self.assertEqual(ids, ["readingButton", "shareVideoButton", "askAiToggleButton", "moreActionsButton"])
+        # The caption mode belongs with the video, not in the header.
+        mode = next(node for node in self.elements if "caption-mode-segments" in classes_of(node))
+        self.assertTrue(inside(mode, "player-card"))
+        self.assertFalse(inside(mode, "topbar"))
+
+    def test_every_menu_action_sits_in_a_labelled_group_and_deleting_is_set_apart(self):
+        ids = {node["attrs"]["id"] for node in self.elements if "id" in node["attrs"]}
+        actions = [node for node in self.elements
+                   if inside(node, "video-actions-menu") and node["tag"] in {"button", "a", "select"}
+                   and "data-format" not in node["attrs"]]
+        self.assertGreaterEqual(len(actions), 20)
+        for node in actions:
+            group = next((a for a in reversed(node["ancestors"]) if "menu-group" in set(a["attrs"].get("class", "").split())), None)
+            self.assertIsNotNone(group, f"{node['attrs'].get('id')} is outside any menu group")
+            label = group["attrs"].get("aria-labelledby")
+            self.assertTrue(label and label in ids or group["attrs"].get("aria-label"),
+                            f"{node['attrs'].get('id')} sits in an unlabelled group")
+        delete = self.by_id("deleteVideoButton")
+        self.assertTrue(inside(delete, "menu-danger-zone"))
+        last_action = [node["attrs"].get("id") for node in actions if node["tag"] in {"button", "a"}][-1]
+        self.assertEqual(last_action, "deleteVideoButton", "the destructive entry comes last")
+
+    def test_the_dock_offers_chat_and_caption_style_as_tabs(self):
+        tabs = {node["attrs"]["id"]: node for node in self.elements if node["attrs"].get("role") == "tab" and node["attrs"].get("id", "").startswith("dockTab")}
+        self.assertEqual(set(tabs), {"dockTabAsk", "dockTabStyle"})
+        for tab_id, panel_id in (("dockTabAsk", "assistantCard"), ("dockTabStyle", "settingsCard")):
+            self.assertEqual(tabs[tab_id]["attrs"]["aria-controls"], panel_id)
+            panel = self.by_id(panel_id)
+            self.assertEqual(panel["attrs"].get("role"), "tabpanel")
+            self.assertEqual(panel["attrs"].get("aria-labelledby"), tab_id)
+        self.assertIn("hidden", self.by_id("settingsCard")["attrs"], "the chat is the default tab")
+
+    def test_every_dialog_shares_the_dark_shell(self):
+        self.assertNotIn("prefers-color-scheme", self.css, "the workspace is dark in every OS theme; dialogs must not flip to light")
+        dialogs = [node for node in self.elements if node["tag"] == "dialog"]
+        self.assertGreaterEqual(len(dialogs), 12)
+        for node in dialogs:
+            if node["attrs"].get("id") == "shareManagerDialog":
+                continue  # styled by share-manager.css with the same tokens
+            self.assertIn("app-dialog", classes_of(node), node["attrs"].get("id"))
+        self.assertRegex(self.css, r"\.app-dialog\{[^}]*background:var\(--surface\)")
+
+    def test_the_bulk_bar_is_driven_by_the_selection_count(self):
+        self.assertIn('$("#libraryBulkActions").dataset.count', self.script)
+        self.assertIn('#libraryBulkActions[data-count="0"]{display:none}', self.css)
+
+    def test_the_build_version_lives_in_the_sidebar_footer(self):
+        version = next(node for node in self.elements if "app-version" in classes_of(node))
+        self.assertTrue(inside(version, "sidebar-bottom"), "the floating version pill used to cover the content")
+        self.assertNotRegex(self.css, r"\.app-version\{[^}]*position:fixed")
+
+    def test_tools_move_to_a_bottom_bar_on_phones(self):
+        phone = self.css[self.css.index("@media (max-width:720px){\n  .study-view"):]
+        self.assertRegex(phone, r"\.workspace-toolbar\{position:fixed;right:0;bottom:0;left:0")
+        self.assertIn("env(safe-area-inset-bottom)", phone)
+
+
 class ScriptSafetyTests(unittest.TestCase):
     def test_the_script_does_not_use_the_unsafe_html_sinks(self):
         script = SCRIPT.read_text(encoding="utf-8")
