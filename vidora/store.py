@@ -2,14 +2,14 @@ import hashlib
 import json
 import os
 import re
-import sqlite3
+from .database import sqlite3
 import uuid
 from collections.abc import Mapping
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import captions, corrections, languages, migrations, subtitle_layout, subtitles
+from . import captions, corrections, database, languages, migrations, subtitle_layout, subtitles
 
 
 DATA_DIR = Path(os.environ.get("VIDORA_DATA_DIR", "./data")).resolve()
@@ -37,7 +37,7 @@ def connect():
     from .backups import mutation_guard
     with mutation_guard():
         DATA_DIR.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(DB_PATH, timeout=15)
+        connection = database.connect(DB_PATH)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         try:
@@ -65,7 +65,7 @@ def initialize():
 
 def _initialize():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DB_PATH, timeout=15, isolation_level=None)
+    connection = database.connect(DB_PATH, isolation_level=None)
     try:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")

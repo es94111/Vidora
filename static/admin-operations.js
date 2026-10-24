@@ -152,7 +152,7 @@ function opsBackupRow(backup) {
   const artifact = cellLines(bytes(backup.size_bytes), backup.sha256 || "尚未產生雜湊", true);
   const finished = opsUnixDate(backup.finished_at);
   const storage = cellLines(backup.storage_mode === "s3" ? "S3（物件需另行備份）" : "本機",
-    backup.storage_mode === "s3" ? "不含 S3 物件" : "SQLite＋本機媒體");
+    backup.storage_mode === "s3" ? "不含 S3 物件" : "SQLCipher＋本機媒體");
   const actions = actionGroup(
     can("backups.write") && ["complete", "invalid"].includes(backup.status) && button("驗證", (event) => runAction(event.currentTarget, {
       path: `/api/admin/backups/${encodeURIComponent(backup.id)}/validate`,
@@ -240,7 +240,7 @@ function opsCatalogPanel(catalog) {
 function renderOperationList(section, data) {
   const notes = {
     alerts: "通知會保留於後台，Webhook 為選用功能。URL 不會回讀，簽章密鑰由部署環境設定；Webhook 採 at-least-once 傳遞，接收端請以 Idempotency-Key 去重。唯讀角色只會看見遮蔽後的內容。",
-    backups: "備份包含 SQLite 與本機媒體，預設停用。下載與刪除需在非進行中狀態；還原只能在停止伺服器後使用離線 CLI，不提供線上還原。加密主金鑰與環境／工作階段密鑰不會備份，必須另行保存。",
+    backups: "備份為整體加密的 .vdb，包含 SQLCipher 資料庫與本機媒體，預設停用。下載與刪除需在非進行中狀態；還原只支援停機離線 CLI，拒絕舊明碼 ZIP。VIDORA_DATABASE_KEY 與其他密鑰不會備份，必須另行保存；遺失資料庫金鑰即無法恢復。",
     pricing: "手動單價以服務 ID＋模型完全匹配並優先使用；未匹配時才以正規化模型名稱查詢自動目錄。目錄定期同步 TokenUsageInsights pricing.csv；長內容分級價格目前採基礎級距。變更只影響後續請求，歷史估算保留寫入當下快照，不會追溯重算。沒有匹配單價的請求標示為未知，不視為零。",
   };
   const root = element("div");
@@ -281,7 +281,7 @@ function renderOperationList(section, data) {
     const command = element("code", "", "python -m vidora.restore ARCHIVE --confirm RESTORE --acknowledge-separate-secrets");
     const pre = element("pre", "inline-note");
     pre.append(command);
-    guidance.append(pre, element("p", "inline-note", "還原前會驗證備份雜湊、結構與 SQLite 完整性；若伺服器仍在執行或偵測到未完成的還原，會拒絕執行。請先另行保存加密主金鑰與所有環境／工作階段密鑰，否則還原後可能無法解密既有 AI 憑證。"));
+    guidance.append(pre, element("p", "inline-note", "先以原始 VIDORA_DATABASE_KEY 驗證整份 .vdb 的認證標記，再解開並檢查雜湊、結構與 SQLCipher 完整性；錯誤金鑰、損壞或舊明碼 ZIP 均拒絕。伺服器仍執行或上次還原未完成時也會拒絕。請分開保存資料庫、AI 憑證及環境／工作階段密鑰。"));
     root.append(guidance);
   }
   return root;
@@ -628,7 +628,7 @@ async function createBackup() {
   if (!can("backups.write") || !adminState.authorized) return;
   await runAction($("#createButton"), {
     title: "立即建立備份？",
-    message: "伺服器會建立 SQLite 與本機媒體的一致性快照。備份期間仍可讀取；S3 物件不包含在內，加密主金鑰與環境／工作階段密鑰也不會備份。",
+    message: "伺服器會建立 SQLCipher 與本機媒體的一致性快照，串流加密成 .vdb。備份期間仍可讀取；S3 物件與任何部署密鑰不包含在內。請另行保存原始 VIDORA_DATABASE_KEY，否則無法還原。",
     path: "/api/admin/backups",
     method: "POST",
     body: {},

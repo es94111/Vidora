@@ -78,7 +78,7 @@ def restore_archive(archive, *, confirm=False, acknowledge_separate_secrets=Fals
                 pending.unlink(missing_ok=True)
                 raise
         return {"restored": True, "rollback_directory": rollback.name,
-                "warning": "Supply original encryption master key and environment/session secrets separately; key mismatch makes credentials unreadable. S3 objects require separate recovery."}
+                "warning": "Supply the original VIDORA_DATABASE_KEY and separate API-key/environment/session secrets; losing the database key prevents database and backup recovery. S3 objects require separate recovery."}
 
 
 def main(argv=None):

@@ -1,5 +1,6 @@
 import asyncio
-import sqlite3
+from vidora import database
+from vidora.database import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,7 +21,7 @@ class MCPErrorLookupTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.db_path = Path(self.directory.name) / "vidora.sqlite3"
-        with sqlite3.connect(self.db_path) as db:
+        with database.connect(self.db_path) as db:
             db.execute(
                 """CREATE TABLE service_errors (
                     id TEXT PRIMARY KEY, owner TEXT NOT NULL DEFAULT '', source TEXT NOT NULL,
@@ -91,7 +92,8 @@ class MCPErrorLookupTests(unittest.TestCase):
         self.assertFalse(missing.exists())
 
         empty = Path(self.directory.name) / "empty.sqlite3"
-        sqlite3.connect(empty).close()
+        with database.connect(empty) as db:
+            db.execute("CREATE TABLE unrelated(value TEXT)")
         with self.assertRaises(MCPDataError):
             search_errors(db_path=empty)
 

@@ -1,5 +1,5 @@
 import json
-import sqlite3
+from . import database
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -817,8 +817,10 @@ def _backup(connection, backup_dir, version):
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     target = backup_dir / f"vidora-v{version}-{stamp}.sqlite3"
     try:
-        backup_dir.mkdir(parents=True, exist_ok=True)
-        destination = sqlite3.connect(target)
+        if backup_dir.is_symlink():
+            raise ValueError("Migration backup directory must not be a symlink")
+        backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        destination = database.connect(target)
         try:
             connection.backup(destination)
         finally:

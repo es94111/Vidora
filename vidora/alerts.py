@@ -18,7 +18,7 @@ import json
 import logging
 import os
 import socket
-import sqlite3
+from .database import sqlite3
 import ssl
 import urllib.parse
 import uuid

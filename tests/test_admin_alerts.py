@@ -197,7 +197,8 @@ class AlertTests(StoreTestCase):
         self.assertTrue(result['webhook_secret_ready'])
         self.assertNotIn('path-secret', json.dumps(result))
         with store.connect() as db:
-            dump = '\n'.join(db.iterdump())
+            from sqlite3.dump import _iterdump
+            dump = '\n'.join(_iterdump(db))
         self.assertNotIn('signing-secret', dump)
         self.assertNotIn('path-secret', dump.split('INSERT INTO "admin_audit"')[-1].split(';')[0])
 

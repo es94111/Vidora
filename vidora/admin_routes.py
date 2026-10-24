@@ -97,7 +97,7 @@ class AdminRoutes:
             admin.audit(actor, "backup.download", backup_id)
             with path.open("rb") as stream:
                 self.send_response(200)
-                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
                 self.send_header("Content-Length", str(path.stat().st_size))
                 self.send_header("Cache-Control", "no-store")

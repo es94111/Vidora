@@ -1,19 +1,20 @@
 import json
 import os
 import shutil
-import sqlite3
+from vidora.database import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
 import uuid
-import zipfile
+import io
+import tarfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-from vidora import admin, backups, restore, store
+from vidora import admin, archive_crypto, backups, database, restore, store
 
 
 class BackupTests(unittest.TestCase):
@@ -44,15 +45,32 @@ class BackupTests(unittest.TestCase):
         return backups.create_backup("admin@example.test")
 
     def archive(self, row):
-        return self.root / "admin-backups" / (row["id"] + ".zip")
+        return self.root / "admin-backups" / (row["id"] + ".vdb")
+
+    def contents(self, row):
+        with archive_crypto.decrypted_reader(self.archive(row), backups.HARD_BYTES) as stream, tarfile.open(fileobj=stream, mode="r|gz") as archive:
+            return {info.name: archive.extractfile(info).read() for info in archive}
+
+    def write_archive(self, path, members, symlink=None):
+        path.unlink(missing_ok=True)
+        with archive_crypto.encrypted_writer(path) as stream, tarfile.open(fileobj=stream, mode="w|gz") as archive:
+            for name, data in members.items():
+                info = tarfile.TarInfo(name)
+                if name == symlink:
+                    info.type, info.linkname = tarfile.SYMTYPE, "outside"
+                else:
+                    info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
 
     def test_roundtrip_secrets_audit_and_validation(self):
         row = self.backup()
         self.assertEqual(row["status"], "complete")
         self.assertEqual(backups.validate_backup("admin", row["id"])["status"], "complete")
-        with zipfile.ZipFile(self.archive(row)) as archive:
-            self.assertEqual(set(archive.namelist()), {"manifest.json", "database.sqlite3", "media/sample.bin"})
-            self.assertNotIn(b"master-secret", archive.read("manifest.json"))
+        contents = self.contents(row)
+        self.assertEqual(set(contents), {"manifest.json", "database.sqlite3", "media/sample.bin"})
+        self.assertNotIn(b"master-secret", contents["manifest.json"])
+        self.assertNotIn(b"original", contents["database.sqlite3"])
+        self.assertNotIn(b"sample.bin", self.archive(row).read_bytes())
         with store.connect() as db:
             db.execute("UPDATE backup_test SET value='changed'")
         (self.root / "media" / "sample.bin").write_bytes(b"changed")
@@ -121,7 +139,7 @@ class BackupTests(unittest.TestCase):
         row = backups.list_backups()["items"][0]
         self.assertEqual(row["status"], "failed")
         self.assertNotIn("private", row["error"])
-        self.assertEqual(list((self.root / "admin-backups").glob("*.zip")), [])
+        self.assertEqual(list((self.root / "admin-backups").glob("*.vdb")), [])
         self.assertEqual(list((self.root / "admin-backups").glob(".partial-*")), [])
 
     def test_tampering_invalid_and_download_refused(self):
@@ -144,13 +162,8 @@ class BackupTests(unittest.TestCase):
         row = self.backup()
         for name, symlink in (("../outside", False), ("media/link", True), ("C:/outside", False), ("media/CON", False)):
             bad = self.root / "bad.zip"
-            shutil.copyfile(self.archive(row), bad)
-            with zipfile.ZipFile(bad, "a") as archive:
-                info = zipfile.ZipInfo(name)
-                if symlink:
-                    info.create_system = 3
-                    info.external_attr = 0o120777 << 16
-                archive.writestr(info, "oops")
+            members = {**self.contents(row), name: b"oops"}
+            self.write_archive(bad, members, symlink=name if symlink else None)
             with self.assertRaises(ValueError):
                 restore.restore_archive(bad, confirm=True, acknowledge_separate_secrets=True)
             self.assertFalse((self.root / "outside").exists())
@@ -193,29 +206,24 @@ class BackupTests(unittest.TestCase):
         row = self.backup()
         bad = self.root / "bad.zip"
         for corrupt_database in (False, True):
-            with zipfile.ZipFile(self.archive(row)) as source, zipfile.ZipFile(bad, "w") as target:
-                manifest = json.loads(source.read("manifest.json"))
-                manifest["schema_version"] = 99999
-                for name in source.namelist():
-                    if name == "manifest.json":
-                        continue
-                    value = source.read(name)
-                    if name == "database.sqlite3" and corrupt_database:
-                        import hashlib
-                        value = b"not a database"
-                        manifest["files"][name] = {"size": len(value), "sha256": hashlib.sha256(value).hexdigest()}
-                    target.writestr(name, value)
-                target.writestr("manifest.json", json.dumps(manifest))
-            with self.assertRaises((ValueError, sqlite3.Error)):
+            members = self.contents(row)
+            manifest = json.loads(members["manifest.json"])
+            manifest["schema_version"] = 99999
+            if corrupt_database:
+                import hashlib
+                members["database.sqlite3"] = b"not a database"
+                manifest["files"]["database.sqlite3"] = {"size": 14, "sha256": hashlib.sha256(b"not a database").hexdigest()}
+            members["manifest.json"] = json.dumps(manifest).encode()
+            self.write_archive(bad, members)
+            with self.assertRaises((ValueError, sqlite3.Error, database.StorageEncryptionError)):
                 restore.restore_archive(bad, confirm=True, acknowledge_separate_secrets=True)
 
     def test_internal_checksum_failure(self):
         row = self.backup()
-        bad = self.root / "bad.zip"
-        with zipfile.ZipFile(self.archive(row)) as source, zipfile.ZipFile(bad, "w") as target:
-            for name in source.namelist():
-                value = source.read(name)
-                target.writestr(name, b"X" * len(value) if name.startswith("media/") else value)
+        bad = self.root / "bad.vdb"
+        members = self.contents(row)
+        members["media/sample.bin"] = b"X" * len(members["media/sample.bin"])
+        self.write_archive(bad, members)
         with self.assertRaises(ValueError):
             restore.restore_archive(bad, confirm=True, acknowledge_separate_secrets=True)
 
@@ -229,8 +237,7 @@ class BackupTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"VIDORA_S3_BUCKET": "external-bucket"}):
             self.assertIn("external backup", backups.get_settings()["media_notice"])
             row = self.backup()
-            with zipfile.ZipFile(self.archive(row)) as archive:
-                self.assertEqual(set(archive.namelist()), {"database.sqlite3", "manifest.json"})
+            self.assertEqual(set(self.contents(row)), {"database.sqlite3", "manifest.json"})
 
     def test_symlink_rejected(self):
         link = self.root / "media" / "linked"
@@ -304,7 +311,7 @@ class BackupTests(unittest.TestCase):
         row = self.backup()
         with backups.download_backup(row["id"]) as (path, filename):
             self.assertTrue(path.is_file())
-            self.assertTrue(filename.endswith(".zip"))
+            self.assertTrue(filename.endswith(".vdb"))
             with ThreadPoolExecutor(max_workers=1) as pool:
                 future = pool.submit(backups.delete_backup, "admin", row["id"])
                 with self.assertRaises(admin.AdminError):

@@ -5,25 +5,27 @@ server lifetime and mutation_guard() across every DB/media mutation (including
 workers). All cooperating writers must use that guard for a quiescent snapshot.
 Hold download_backup(id)'s context until HTTP streaming finishes. No HTTP caller
 may choose a filesystem path. Master keys/environment/session secrets are NOT
-included; encrypted database credentials require the original external key.
+included; the entire database/archive requires the original external database key.
 """
 import hashlib
 import json
 import os
 import re
 import shutil
-import sqlite3
+import io
+import tarfile
+
+from .database import sqlite3
 import stat
 import tempfile
 import threading
 import time
 import uuid
-import zipfile
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-from . import admin, app_version, migrations, store
+from . import admin, app_version, archive_crypto, database, migrations, store
 
 CHUNK = 1024 * 1024
 MAX_FILES = 100000
@@ -156,7 +158,7 @@ def get_settings():
     with store.connect() as db:
         settings = json.loads(db.execute("SELECT payload FROM admin_backup_settings WHERE id=1").fetchone()[0])
     return {**settings, "storage_mode": _mode(),
-            "restore_guidance": "Stop server; use python -m vidora.restore ARCHIVE --confirm RESTORE --acknowledge-separate-secrets. Save encryption master key and environment/session secrets separately; mismatched keys make encrypted credentials unreadable.",
+            "restore_guidance": "Stop server; use python -m vidora.restore ARCHIVE --confirm RESTORE --acknowledge-separate-secrets. Save encryption master key and environment/session secrets separately; missing or mismatched database keys make the entire database/archive unrecoverable.",
             "consistency": "Quiescent snapshot only when all server and worker writers use mutation_guard; otherwise unavailable consistency guarantee.",
             "media_notice": "S3 objects require external backup; no S3 objects are fetched." if _mode() == "s3" else "Includes local media only."}
 
@@ -204,7 +206,7 @@ def _registered(backup_id):
 
 
 def _archive(backup_id):
-    path = _root() / (_id(backup_id) + ".zip")
+    path = _root() / (_id(backup_id) + ".vdb")
     if path.is_symlink():
         raise ValueError("Unsafe archive")
     return path
@@ -253,9 +255,8 @@ def _references(db):
 
 
 def _check_db(path, schema=None):
-    with closing(sqlite3.connect(path)) as db:
-        if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
-            raise ValueError("Database integrity failure")
+    with closing(database.connect(path, readonly=True)) as db:
+        database.check(db)
         version = migrations.current_version(db)
         if not 1 <= version <= migrations.LATEST_VERSION or (schema is not None and version != schema):
             raise ValueError("Unsupported database schema")
@@ -292,85 +293,103 @@ def _write_archive(path, snapshot, media, mode, limit):
             _safe_name(ref)
             if "media/" + ref not in names:
                 raise ValueError("Database references missing local media")
-    if len(files) > MAX_FILES:
-        raise ValueError("Too many archive files")
-    total, entries = 0, {}
-    seen = set()
-    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
-        for name, source in files:
+    sources = [(name, source.stat().st_size, lambda p=source: p.open("rb")) for name, source in files]
+    _pack_archive(path, sources, schema, mode, limit)
+
+
+class _DigestReader:
+    def __init__(self, stream):
+        self.stream, self.digest = stream, hashlib.sha256()
+
+    def read(self, size=-1):
+        data = self.stream.read(size)
+        self.digest.update(data)
+        return data
+
+
+def _pack_archive(path, sources, schema, mode, limit):
+    """Pack streams directly, including legacy media without plaintext staging."""
+    total, entries, seen = 0, {}, set()
+    with archive_crypto.encrypted_writer(path) as output, tarfile.open(fileobj=output, mode="w|gz", format=tarfile.GNU_FORMAT) as archive:
+        for name, size, opener in sources:
             _safe_name(name)
-            if name.casefold() in seen:
-                raise ValueError("Colliding archive names")
+            if name.casefold() in seen or len(seen) >= MAX_FILES:
+                raise ValueError("Colliding or excessive archive names")
             seen.add(name.casefold())
-            digest, size = hashlib.sha256(), 0
-            with source.open("rb") as stream, archive.open(name, "w", force_zip64=True) as target:
-                for chunk in iter(lambda: stream.read(CHUNK), b""):
-                    total += len(chunk)
-                    size += len(chunk)
-                    if total > limit:
-                        raise ValueError("Archive exceeds configured size limit")
-                    digest.update(chunk)
-                    target.write(chunk)
-            entries[name] = {"size": size, "sha256": digest.hexdigest()}
-        manifest = {"format": 1, "app_version": app_version(), "schema_version": schema, "storage_mode": mode,
-                    "secrets": "External encryption key/environment/session secrets required separately", "files": entries}
-        archive.writestr("manifest.json", json.dumps(manifest))
+            total += size
+            if total > limit:
+                raise ValueError("Archive exceeds configured size limit")
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = size, 0o600
+            with opener() as stream:
+                reader = _DigestReader(stream)
+                archive.addfile(info, reader)
+                if stream.read(1):
+                    raise ValueError("Archive source changed size")
+            entries[name] = {"size": size, "sha256": reader.digest.hexdigest()}
+        manifest = {"format": 2, "database_encryption": "sqlcipher4", "app_version": app_version(),
+                    "schema_version": schema, "storage_mode": mode,
+                    "secrets": "External database key/environment/session secrets required separately", "files": entries}
+        body = json.dumps(manifest).encode("utf-8")
+        info = tarfile.TarInfo("manifest.json")
+        info.size, info.mode = len(body), 0o600
+        archive.addfile(info, io.BytesIO(body))
     if path.stat().st_size > limit:
         raise ValueError("Archive exceeds configured size limit")
 
 
 def verify_archive(path, destination, limit=HARD_BYTES):
-    """Extract only allowlisted members into a new private staging directory."""
-    with zipfile.ZipFile(path) as archive:
-        infos = archive.infolist()
-        if len(infos) > MAX_FILES + 1 or len({i.filename.casefold() for i in infos}) != len(infos):
-            raise ValueError("Duplicate or excessive archive members")
-        for info in infos:
-            _safe_name(info.filename)
-            if info.is_dir() or stat.S_ISLNK(info.external_attr >> 16) or info.flag_bits & 1:
-                raise ValueError("Unsupported archive member")
-        info = archive.getinfo("manifest.json")
-        if info.file_size > 16 * CHUNK:
-            raise ValueError("Oversized manifest")
-        manifest = json.loads(archive.read(info))
-        if not isinstance(manifest, dict):
-            raise ValueError("Invalid manifest")
-        entries = manifest.get("files")
-        if (manifest.get("format") != 1 or type(manifest.get("schema_version")) is not int
-                or manifest.get("storage_mode") not in {"local", "s3"}
-                or not isinstance(entries, dict) or "database.sqlite3" not in entries
-                or set(entries) | {"manifest.json"} != {i.filename for i in infos}):
-            raise ValueError("Invalid manifest")
-        total = 0
-        for name, expected in entries.items():
+    """Authenticate first, then stream only regular allowlisted files to staging.
+
+    The database is independently SQLCipher-encrypted even while staged. No
+    decrypted archive container or plaintext database is ever written to disk.
+    """
+    actual, seen, total, manifest = {}, set(), 0, None
+    with archive_crypto.decrypted_reader(path, limit) as source, tarfile.open(fileobj=source, mode="r|gz") as archive:
+        for info in archive:
+            name = info.name
             p = _safe_name(name)
-            if name != "database.sqlite3" and not (len(p.parts) > 1 and p.parts[0] == "media" and manifest["storage_mode"] == "local"):
+            if not info.isfile() or info.pax_headers or info.size < 0:
+                raise ValueError("Unsupported archive member")
+            if name.casefold() in seen or len(seen) >= MAX_FILES + 1:
+                raise ValueError("Duplicate or excessive archive members")
+            seen.add(name.casefold())
+            if name == "manifest.json":
+                if info.size > 16 * CHUNK or manifest is not None:
+                    raise ValueError("Invalid manifest size")
+                manifest = json.loads(archive.extractfile(info).read())
+                continue
+            if name != "database.sqlite3" and not (len(p.parts) > 1 and p.parts[0] == "media"):
                 raise ValueError("Unexpected archive member")
-            if not isinstance(expected, dict) or type(expected.get("size")) is not int or expected["size"] < 0:
-                raise ValueError("Invalid manifest file")
-            total += expected["size"]
-            if total > limit or archive.getinfo(name).file_size != expected["size"]:
-                raise ValueError("Archive size limit or mismatch")
+            total += info.size
+            if total > limit:
+                raise ValueError("Archive size limit exceeded")
             target = destination.joinpath(*p.parts)
             target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             digest, size = hashlib.sha256(), 0
-            with archive.open(name) as source, target.open("xb") as output:
+            with archive.extractfile(info) as stream, target.open("xb") as output:
                 os.chmod(target, 0o600)
-                for chunk in iter(lambda: source.read(CHUNK), b""):
+                for chunk in iter(lambda: stream.read(CHUNK), b""):
                     size += len(chunk)
-                    if size > expected["size"]:
+                    if size > info.size:
                         raise ValueError("Expanded file size mismatch")
                     digest.update(chunk)
                     output.write(chunk)
-            if size != expected["size"] or digest.hexdigest() != expected.get("sha256"):
-                raise ValueError("Archive checksum mismatch")
-        _, refs = _check_db(destination / "database.sqlite3", manifest.get("schema_version"))
-        if manifest["storage_mode"] == "local":
-            for ref in refs:
-                _safe_name(ref)
-                if "media/" + ref not in entries:
-                    raise ValueError("Missing media reference")
-        return manifest
+            actual[name] = {"size": size, "sha256": digest.hexdigest()}
+    if (not isinstance(manifest, dict) or manifest.get("format") != 2
+            or manifest.get("database_encryption") != "sqlcipher4"
+            or type(manifest.get("schema_version")) is not int
+            or manifest.get("storage_mode") not in {"local", "s3"}
+            or manifest.get("files") != actual or "database.sqlite3" not in actual
+            or (manifest["storage_mode"] == "s3" and set(actual) != {"database.sqlite3"})):
+        raise ValueError("Invalid manifest or archive checksum mismatch")
+    _, refs = _check_db(destination / "database.sqlite3", manifest["schema_version"])
+    if manifest["storage_mode"] == "local":
+        for ref in refs:
+            _safe_name(ref)
+            if "media/" + ref not in actual:
+                raise ValueError("Missing media reference")
+    return manifest
 
 
 def _recover():
@@ -413,9 +432,9 @@ def _create(actor):
         with tempfile.TemporaryDirectory(prefix=".partial-", dir=_root()) as temporary:
             temp = Path(temporary)
             os.chmod(temp, 0o700)
-            snapshot, archive = temp / "database.sqlite3", temp / "archive.zip"
+            snapshot, archive = temp / "database.sqlite3", temp / "archive.vdb"
             with _activity(exclusive=True):
-                with store.connect() as source, closing(sqlite3.connect(snapshot)) as target:
+                with store.connect() as source, closing(database.connect(snapshot)) as target:
                     source.backup(target, pages=256, sleep=0.01)
                 os.chmod(snapshot, 0o600)
                 _write_archive(archive, snapshot, store.DATA_DIR / "media", mode, settings["max_archive_bytes"])
@@ -454,7 +473,7 @@ def validate_backup(actor, backup_id):
             with tempfile.TemporaryDirectory(prefix=".partial-", dir=_root()) as temporary:
                 verify_archive(path, Path(temporary))
             status = "complete"
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error, zipfile.BadZipFile):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error, database.StorageEncryptionError, tarfile.TarError, EOFError):
             status = "invalid"
         with store.connect() as db:
             db.execute("UPDATE admin_backups SET status=? WHERE id=?", (status, backup_id))
@@ -472,7 +491,7 @@ def download_backup(backup_id):
             raise admin.AdminError(409, "Backup is not valid for download")
         _LOCAL.downloading = getattr(_LOCAL, "downloading", 0) + 1
         try:
-            yield path, "vidora-backup-" + backup_id + ".zip"
+            yield path, "vidora-backup-" + backup_id + ".vdb"
         finally:
             _LOCAL.downloading -= 1
 

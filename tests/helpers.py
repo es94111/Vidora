@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import shutil
 import tempfile
 import threading
@@ -50,6 +51,9 @@ class StoreTestCase(unittest.TestCase):
     """Runs each test against a fresh SQLite database in a temporary directory."""
 
     def setUp(self):
+        key = mock.patch.dict(os.environ, {"VIDORA_DATABASE_KEY": "17" * 32})
+        key.start()
+        self.addCleanup(key.stop)
         self.data_dir = Path(tempfile.mkdtemp(prefix="vidora-test-")).resolve()
         self.addCleanup(shutil.rmtree, self.data_dir, ignore_errors=True)
         patcher = mock.patch.multiple(
