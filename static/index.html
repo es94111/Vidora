@@ -49,6 +49,14 @@
       <div class="sidebar-heading folder-heading">資料夾 <button id="newFolderButton" type="button" aria-label="新增資料夾" title="新增資料夾">＋</button></div>
       <nav class="folder-nav" id="folderList" aria-label="資料夾清單"></nav>
       <div class="sidebar-heading">你的影片 <span id="videoCount">0</span></div>
+      <button class="text-button" id="shareFolderButton" type="button" hidden>分享目前資料夾</button>
+      <p class="library-empty-note" id="folderOrderHelp" hidden></p>
+      <div class="library-bulk-actions" id="libraryBulkActions" role="group" aria-label="批次移動影片">
+        <span id="librarySelectionCount" role="status" aria-live="polite">已選 0 部</span>
+        <button class="text-button" id="clearVideoSelection" type="button" disabled>清除選取</button>
+        <select id="bulkMoveFolderSelect" aria-label="將所選影片移至資料夾"></select>
+        <button class="text-button" id="bulkMoveButton" type="button" disabled>移動所選影片</button>
+      </div>
       <nav class="video-nav" id="videoList" aria-label="影片清單"></nav>
       <div class="sidebar-bottom">
         <div class="sidebar-actions">
@@ -534,7 +542,12 @@
     <form id="shareCreateForm">
       <fieldset id="shareCreateFields" disabled>
         <legend>建立新連結</legend>
-        <p class="share-manager-help">連結建立後不能修改設定；如需變更，請建立新連結並取消舊連結。</p>
+        <p class="share-manager-help">資料夾連結可修改影片選取；其他設定如需變更，請建立新連結並取消舊連結。</p>
+        <section id="shareFolderSelection" hidden aria-labelledby="shareFolderSelectionTitle">
+          <h3 id="shareFolderSelectionTitle">選取可觀看的影片</h3>
+          <p class="share-manager-help">僅分享明確選取且可播放的影片。可清空選取並保留同一連結，之後再加入影片；新增或移入資料夾的影片不會自動加入任何分享連結。</p>
+          <div id="shareFolderVideos" class="folder-share-choices"></div>
+        </section>
         <div class="share-form-grid">
           <label for="shareLabel">連結名稱（選填）<input id="shareLabel" type="text" maxlength="80" placeholder="例如：客戶審閱"></label>
           <label for="sharePassword">觀看密碼（選填）<input id="sharePassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="sharePasswordHelp"><small id="sharePasswordHelp">8–128 個字元；不填則不要求密碼。請另行傳送密碼。</small></label>

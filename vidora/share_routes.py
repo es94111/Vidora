@@ -45,12 +45,38 @@ class ShareRoutes:
         except Exception:
             return self._error(500, "無法更新影片分享，請稍後再試。")
 
-    def _shared_access(self, token):
-        return sharing.authorized_view(token, self._cookie(sharing.VIEW_COOKIE))
+    def _folder_share_management(self, method, folder_id, share_id=None):
+        if not store.get_folder(folder_id, owner=self._owner()):
+            return self._error(404, "找不到這個資料夾。")
+        try:
+            if method == "GET" and share_id is None:
+                return self._json(200, {"shares": sharing.list_shares(None, self._owner(), folder_id=folder_id),
+                                        "sharing_enabled": sharing.enabled(), "email_available": sharing.email_available()})
+            if method == "POST" and share_id is None:
+                created = sharing.create_share(None, self._owner(), self._body(limit=128 * 1024), folder_id=folder_id)
+                return self._json(201, {"share": created})
+            if method == "PUT" and share_id:
+                updated = sharing.update_folder_selection(folder_id, share_id, self._owner(),
+                                                          self._body(limit=128 * 1024).get("video_ids"))
+                return self._json(200, {"share": updated})
+            if method == "DELETE" and share_id:
+                sharing.revoke_share(None, share_id, self._owner(), folder_id=folder_id)
+                return self._json(200, {"revoked": True})
+            return self._error(404, "找不到這個分享操作。")
+        except sharing.ShareError as error:
+            return self._json(error.status, {"error": str(error)})
+        except (ValueError, TypeError):
+            return self._error(400, "分享設定格式不正確。")
+
+    def _shared_access(self, token, video_id=None):
+        session = self._cookie(sharing.VIEW_COOKIE)
+        return sharing.authorized_video(token, session, video_id) if video_id else sharing.authorized_view(token, session)
 
     def _share_view_payload(self, token, access):
         share = access["share"]
         prefix = f"/s/{token}/"
+        if share.get("folder_id") is not None:
+            prefix += f"videos/{share['video_id']}/"
         tracks = []
         if share["subtitles_enabled"] and store.list_segments(share["video_id"], owner=share["owner"]):
             tracks = [
@@ -68,7 +94,10 @@ class ShareRoutes:
 
     def _share_open(self, token):
         access = sharing.open_view(token, self._body(limit=4096), self.client_address[0])
-        body = {"view": self._share_view_payload(token, access)}
+        if access["share"].get("folder_id") is not None:
+            body = {"folder": sharing.folder_view(token, access["session"])}
+        else:
+            body = {"view": self._share_view_payload(token, access)}
         payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -84,9 +113,11 @@ class ShareRoutes:
         self.end_headers()
         self.wfile.write(payload)
 
-    def _share_captions(self, token, mode):
-        access = self._shared_access(token)
+    def _share_captions(self, token, mode, video_id=None):
+        access = self._shared_access(token, video_id)
         share = access["share"]
+        if share.get("folder_id") is not None and video_id is None:
+            raise sharing.ShareError(404, "請先選取分享影片。")
         if not share["subtitles_enabled"]:
             raise sharing.ShareError(403, "這個分享連結未開放字幕。")
         video = store.get_video(share["video_id"], with_segments=True, owner=share["owner"])
@@ -94,7 +125,7 @@ class ShareRoutes:
             raise sharing.ShareError(410, "這個分享連結已無法使用。")
         body = captions.export_captions(video["segments"], "vtt", mode,
                                        translation_cues=video.get("translation_cues")).encode("utf-8")
-        self._shared_access(token)
+        self._shared_access(token, video_id)
         self.send_response(200)
         self.send_header("Content-Type", "text/vtt; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -102,14 +133,19 @@ class ShareRoutes:
         self.end_headers()
         self.wfile.write(body)
 
-    def _share_media(self, token):
-        access = self._shared_access(token)
+    def _share_media(self, token, video_id=None):
+        access = self._shared_access(token, video_id)
         share = access["share"]
+        if share.get("folder_id") is not None and video_id is None:
+            raise sharing.ShareError(404, "請先選取分享影片。")
         session = self._cookie(sharing.VIEW_COOKIE)
 
         def allowed():
             try:
-                sharing.authorized_view(token, session)
+                if video_id:
+                    sharing.authorized_video(token, session, video_id)
+                else:
+                    sharing.authorized_view(token, session)
                 return True
             except sharing.ShareError:
                 return False
@@ -141,6 +177,19 @@ class ShareRoutes:
             if method == "GET" and action == "status":
                 access = self._shared_access(token)
                 return self._json(200, {"active": True, "expires_at": sharing._iso(access["expires_at"])})
+            if method == "GET" and action == "videos":
+                return self._json(200, {"folder": sharing.folder_view(token, self._cookie(sharing.VIEW_COOKIE))})
+            nested = re.fullmatch(r"videos/([A-Za-z0-9-]+)(?:/(media|status|captions/(?:original|translated|bilingual)\.vtt))?", action or "")
+            if method == "GET" and nested:
+                video_id, resource = nested.groups()
+                access = self._shared_access(token, video_id)
+                if resource is None:
+                    return self._json(200, {"view": self._share_view_payload(token, access)})
+                if resource == "media":
+                    return self._share_media(token, video_id)
+                if resource == "status":
+                    return self._json(200, {"active": True, "expires_at": sharing._iso(access["expires_at"])})
+                return self._share_captions(token, resource.split("/")[1].split(".")[0], video_id)
             if method == "GET" and action == "media":
                 return self._share_media(token)
             if method == "GET" and action in {"captions/original.vtt", "captions/translated.vtt", "captions/bilingual.vtt"}:

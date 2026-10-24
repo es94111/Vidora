@@ -1531,6 +1531,9 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         match = re.fullmatch(r"/api/videos/([^/]+)/shares", path)
         if match:
             return self._share_management("GET", match.group(1))
+        match = re.fullmatch(r"/api/folders/([^/]+)/shares", path)
+        if match:
+            return self._folder_share_management("GET", match.group(1))
         if path == "/api/folders":
             archived = query.get("archived", [""])[0]
             archived_filter = archived in {"1", "true"} if archived else None
@@ -1787,6 +1790,13 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             match = re.fullmatch(r"/api/videos/([^/]+)/shares", path)
             if match:
                 return self._share_management("POST", match.group(1))
+            match = re.fullmatch(r"/api/folders/([^/]+)/shares", path)
+            if match:
+                return self._folder_share_management("POST", match.group(1))
+            if path == "/api/videos/move":
+                body = self._body(limit=128 * 1024)
+                videos = store.move_videos(body.get("video_ids"), body.get("folder_id"), owner=self._owner())
+                return self._json(200, {"videos": videos})
             if path == "/api/folders":
                 body = self._body()
                 folder = store.create_folder(body.get("name", ""), owner=self._owner())
@@ -1989,6 +1999,16 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             return self._admin_api("PUT", path, query)
         if not self._require_api_access() or not self._require_same_origin():
             return
+        match = re.fullmatch(r"/api/folders/([^/]+)/shares/([^/]+)", path)
+        if match:
+            return self._folder_share_management("PUT", match.group(1), match.group(2))
+        match = re.fullmatch(r"/api/folders/([^/]+)/order", path)
+        if match:
+            try:
+                videos = store.reorder_folder_videos(match.group(1), self._body(limit=128 * 1024).get("video_ids"), owner=self._owner())
+                return self._json(200, {"videos": videos})
+            except (ValueError, TypeError) as error:
+                return self._error(400, error)
         if path == "/api/lexicon":
             try:
                 body = self._body()
@@ -2129,6 +2149,9 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         match = re.fullmatch(r"/api/videos/([^/]+)/shares/([^/]+)", path)
         if match:
             return self._share_management("DELETE", match.group(1), match.group(2))
+        match = re.fullmatch(r"/api/folders/([^/]+)/shares/([^/]+)", path)
+        if match:
+            return self._folder_share_management("DELETE", match.group(1), match.group(2))
         match = re.fullmatch(r"/api/videos/([^/]+)/chat", path)
         if match:
             video_id = match.group(1)

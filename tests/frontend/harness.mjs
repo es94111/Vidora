@@ -2004,4 +2004,84 @@ assert.match(handleMarkup[0], /aria-valuenow="\d+"/, "the separator names its cu
 
 assert.ok(!source.includes("innerHTML"), "transcript and model text must never become markup");
 
+// --- owner folder order and batch moves use complete, explicit lists --------
+const ownerCalls = [];
+const originalRequest = context.request;
+const originalRefresh = context.refreshVideos;
+context.refreshVideos = async () => {};
+context.request = async (path, options = {}) => {
+  ownerCalls.push({ path, method: options.method, payload: options.body ? JSON.parse(options.body) : null });
+  return { videos: [] };
+};
+evaluate(`state.search = ""; state.tags = []; state.archived = false;
+  state.currentFolderId = "f1"; state.folderOrder = ["c", "a", "b"];
+  state.videos = [{id:"a",folder_id:"f1",title:"A"},{id:"b",folder_id:"f1",title:"B"},{id:"c",folder_id:"f1",title:"C"}];
+  state.activeFolders = [{id:"f1",name:"One"},{id:"f2",name:"Two"}];
+  state.selectedVideoIds = new Set(); state.libraryMutating = false;`);
+assert.equal(evaluate("visibleLibraryVideos().map(v => v.id).join(',')"), "c,a,b");
+context.renderVideoNav();
+let ownerRows = byId("videoList").children;
+assert.equal(ownerRows.length, 3);
+assert.equal(ownerRows[0].children[2].children[0].disabled, true, "first item cannot move up");
+assert.equal(ownerRows[2].children[2].children[1].disabled, true, "last item cannot move down");
+ownerRows[1].children[0].checked = true;
+ownerRows[1].children[0].dispatch("change", {});
+assert.equal(evaluate("state.selectedVideoIds.has('a')"), true);
+assert.match(byId("librarySelectionCount").textContent, /1/);
+await context.reorderFolderVideo("b", "c");
+assert.deepEqual(ownerCalls.at(-1), { path: "/api/folders/f1/order", method: "PUT", payload: { video_ids: ["b", "c", "a"] } });
+const beforeFilteredOrder = ownerCalls.length;
+evaluate('state.search = "search"');
+context.renderVideoNav();
+assert.equal(byId("videoList").children[0].children.length, 2, "filtered library has selection but no reorder controls");
+await context.reorderFolderVideo("b", "a");
+assert.equal(ownerCalls.length, beforeFilteredOrder, "filters never submit a partial order");
+evaluate('state.search = ""; state.currentFolderId = null');
+assert.equal(evaluate("visibleLibraryVideos().map(v => v.id).join(',')"), "a,b,c", "all-library retains original server order");
+evaluate('state.currentFolderId = "f1"');
+context.renderVideoNav();
+ownerRows = byId("videoList").children;
+ownerRows[0].dispatch("dragstart", { dataTransfer: { setData() {} } });
+ownerRows[2].dispatch("drop", { preventDefault() {} });
+await flush();
+assert.deepEqual(ownerCalls.at(-1).payload.video_ids, ["a", "b", "c"], "drag drop persists full folder membership");
+byId("bulkMoveFolderSelect").value = "f2";
+await context.moveSelectedVideos();
+assert.deepEqual(ownerCalls.at(-1), { path: "/api/videos/move", method: "POST", payload: { video_ids: ["a"], folder_id: "f2" } });
+assert.equal(evaluate("state.selectedVideoIds.size"), 0);
+context.request = async (path) => {
+  const offset = Number(new URL(path, "https://test.local").searchParams.get("offset"));
+  return { videos: [{ id: String(offset) }], total: 3 };
+};
+const paged = await context.fetchLibraryVideos(new URLSearchParams({ folder_id: "f1", q: "term", tags: "one" }));
+assert.equal(paged.videos.map((v) => v.id).join(","), "0,1,2", "order and selection loaders follow pagination");
+context.request = async () => { throw new Error("move failed"); };
+evaluate('state.selectedVideoIds.add("b")');
+byId("bulkMoveFolderSelect").value = "f2";
+await context.moveSelectedVideos();
+assert.equal(evaluate("state.selectedVideoIds.has('b')"), true, "failed move preserves selection");
+assert.equal(evaluate("state.libraryMutating"), false);
+context.refreshVideos = originalRefresh;
+const originalOpenVideo = context.openVideo;
+context.openVideo = async () => {};
+context.request = async (path) => {
+  if (path.startsWith("/api/folders")) return { folders: path.includes("archived=1") ? [] : [{ id: "f1", name: "One" }, { id: "f2", name: "Two" }] };
+  const videos = [{ id: "a", title: "Visible", folder_id: "f1" }, { id: "hidden", title: "Other folder", folder_id: "f2" }];
+  const scoped = new URL(path, "https://test.local").searchParams.has("folder_id");
+  return { videos: scoped ? videos.slice(0, 1) : videos, total: scoped ? 1 : 2 };
+};
+evaluate('state.currentFolderId = "f1"; state.selectedVideoIds = new Set(["a", "hidden"]);');
+await context.refreshVideos(null, { saveProgress: false });
+assert.equal(evaluate("[...state.selectedVideoIds].join(',')"), "a", "refresh prunes selected videos hidden in other folders");
+assert.equal(evaluate("state.videos.length"), 2, "pruning uses visible rows, not the full loaded library");
+byId("bulkMoveFolderSelect").value = "f2";
+const visibleMoves = [];
+context.request = async (path, options = {}) => { if (options.method === "POST") visibleMoves.push(JSON.parse(options.body)); return {}; };
+context.refreshVideos = async () => {};
+await context.moveSelectedVideos();
+assert.deepEqual(visibleMoves, [{ video_ids: ["a"], folder_id: "f2" }], "invisible stale selections cannot be moved");
+context.request = originalRequest;
+context.refreshVideos = originalRefresh;
+context.openVideo = originalOpenVideo;
+
 process.stdout.write("FRONTEND_HARNESS_OK\n");

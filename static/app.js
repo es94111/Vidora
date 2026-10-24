@@ -2,6 +2,7 @@ const $ = (selector) => document.querySelector(selector);
 const state = {
   videos: [], folders: [], activeFolders: [], archivedFolders: [], video: null, currentFolderId: null, archived: false, search: "",
   tags: [], libraryTotal: 0, refreshToken: 0, searchTimer: null,
+  selectedVideoIds: new Set(), folderOrder: [], libraryMutating: false, draggedVideoId: null,
   config: {}, session: {}, toastTimer: null, saveTimer: null, progressTimer: null,
   currentJob: null, jobPolling: false, refreshedJobIds: new Set(), openedTranslationPreviewIds: new Set(),
   translationPreview: null, translationPreviewOpener: null,
@@ -485,13 +486,29 @@ async function refreshSubtitleLayoutsAfterMutation(videoId) {
   await loadSubtitleLayouts(videoId, state.subtitleLayoutRequestToken);
 }
 
+async function fetchLibraryVideos(params) {
+  const query = new URLSearchParams(params);
+  query.set("limit", "200");
+  const videos = [];
+  let total;
+  do {
+    query.set("offset", String(videos.length));
+    const page = await request(`/api/videos?${query}`);
+    const batch = page.videos || [];
+    videos.push(...batch);
+    total = page.total ?? videos.length;
+    if (!batch.length && videos.length < total) throw new Error("影片清單載入不完整，請重新整理。");
+  } while (videos.length < total);
+  return { videos, total };
+}
+
 async function refreshVideos(preferredId = state.video?.id, options = {}) {
   if (options.saveProgress !== false) persistPlaybackProgress();
   const token = ++state.refreshToken;
   const [activeFolderPayload, archivedFolderPayload, videoPayload] = await Promise.all([
     request("/api/folders?archived=0"),
     request("/api/folders?archived=1"),
-    request(`/api/videos?${libraryRequestParams()}`),
+    fetchLibraryVideos(libraryRequestParams()),
   ]);
   if (token !== state.refreshToken) return;  // a newer refresh already rendered
   state.activeFolders = activeFolderPayload.folders || [];
@@ -499,13 +516,19 @@ async function refreshVideos(preferredId = state.video?.id, options = {}) {
   state.folders = state.archived ? state.archivedFolders : state.activeFolders;
   state.videos = videoPayload.videos || [];
   state.libraryTotal = videoPayload.total ?? state.videos.length;
+  if (!state.folders.some((folder) => folder.id === state.currentFolderId)) {
+    state.currentFolderId = state.folders[0]?.id || null;
+  }
+  const folderId = state.currentFolderId;
+  const ordered = folderId ? await fetchLibraryVideos(new URLSearchParams({ folder_id: folderId, archived: state.archived ? "1" : "0" })) : { videos: [] };
+  if (token !== state.refreshToken) return;
+  state.folderOrder = ordered.videos.map((video) => video.id);
+  const visibleIds = new Set(visibleLibraryVideos().map((video) => video.id));
+  state.selectedVideoIds = new Set([...state.selectedVideoIds].filter((id) => visibleIds.has(id)));
   populateFolderSelect();
   renderFolderNav();
   renderVideoNav();
   renderTagFilter();
-  if (!state.folders.some((folder) => folder.id === state.currentFolderId)) {
-    state.currentFolderId = state.folders[0]?.id || null;
-  }
   const visibleVideos = visibleLibraryVideos();
   const nextId = preferredId && visibleVideos.some((video) => video.id === preferredId)
     ? preferredId
@@ -722,7 +745,79 @@ function visibleLibraryVideos() {
   // Searching and tag filtering happen on the server, which matches a video's own
   // title and file name; a parent folder name never makes a video match.
   if (libraryFilterActive()) return state.videos;
-  return state.videos.filter((video) => !state.currentFolderId || video.folder_id === state.currentFolderId);
+  const videos = state.videos.filter((video) => !state.currentFolderId || video.folder_id === state.currentFolderId);
+  if (!state.currentFolderId) return videos;
+  const positions = new Map(state.folderOrder.map((id, index) => [id, index]));
+  return videos.sort((a, b) => (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity));
+}
+
+function canReorderLibrary() {
+  return Boolean(state.currentFolderId) && !state.archived && !libraryFilterActive() && !state.libraryMutating;
+}
+
+function renderLibraryActions() {
+  const select = $("#bulkMoveFolderSelect");
+  if (!select) return;
+  const previous = select.value;
+  select.replaceChildren();
+  state.activeFolders.filter((folder) => !folder.archived).forEach((folder) => {
+    const option = document.createElement("option");
+    option.value = folder.id;
+    option.textContent = folder.name;
+    select.append(option);
+  });
+  if (state.activeFolders.some((folder) => folder.id === previous)) select.value = previous;
+  $("#librarySelectionCount").textContent = `已選 ${state.selectedVideoIds.size} 部`;
+  $("#libraryBulkActions").hidden = state.archived;
+  select.disabled = state.libraryMutating;
+  $("#bulkMoveButton").disabled = state.libraryMutating || !state.selectedVideoIds.size || !state.activeFolders.length;
+  $("#clearVideoSelection").disabled = state.libraryMutating || !state.selectedVideoIds.size;
+  $("#shareFolderButton").hidden = state.archived || !state.currentFolderId;
+  $("#shareFolderButton").disabled = state.libraryMutating;
+  $("#folderOrderHelp").hidden = !state.currentFolderId || state.archived;
+  $("#folderOrderHelp").textContent = libraryFilterActive() ? "清除搜尋與標籤篩選後可調整順序。" : "拖曳影片或使用上移／下移，順序會自動儲存。";
+}
+
+async function reorderFolderVideo(videoId, targetId) {
+  if (!canReorderLibrary() || videoId === targetId) return;
+  const folderId = state.currentFolderId;
+  const order = [...state.folderOrder];
+  const from = order.indexOf(videoId);
+  const to = order.indexOf(targetId);
+  if (from < 0 || to < 0) return;
+  order.splice(from, 1);
+  order.splice(to, 0, videoId);
+  state.libraryMutating = true;
+  renderVideoNav();
+  try {
+    await request(`/api/folders/${encodeURIComponent(folderId)}/order`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ video_ids: order }),
+    });
+    await refreshVideos(state.video?.id, { saveProgress: false });
+    notify("影片順序已儲存");
+  } catch (error) { notify(error.message); }
+  finally {
+    state.libraryMutating = false;
+    renderVideoNav();
+    document.querySelector(`[data-library-video="${videoId}"]`)?.focus();
+  }
+}
+
+async function moveSelectedVideos() {
+  const folderId = $("#bulkMoveFolderSelect").value;
+  if (state.libraryMutating || !state.selectedVideoIds.size || !state.activeFolders.some((folder) => folder.id === folderId && !folder.archived)) return;
+  state.libraryMutating = true;
+  renderVideoNav();
+  try {
+    await request("/api/videos/move", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ video_ids: [...state.selectedVideoIds], folder_id: folderId }),
+    });
+    state.selectedVideoIds.clear();
+    await refreshVideos(undefined, { saveProgress: false });
+    notify("已移動所選影片");
+  } catch (error) { notify(error.message); }
+  finally { state.libraryMutating = false; renderVideoNav(); }
 }
 
 function renderFolderNav() {
@@ -761,18 +856,10 @@ function renderFolderNav() {
     select.append(name, count, summary);
     select.addEventListener("click", () => {
       state.currentFolderId = folder.id;
-      state.archived = false;
-      renderFolderNav();
-      renderVideoNav();
+      state.selectedVideoIds.clear();
+      state.folderOrder = [];
       saveLibrarySelection();
-      const next = visibleLibraryVideos()[0];
-      if (next) openVideo(next.id).catch((error) => notify(error.message));
-      else {
-        state.video = null;
-        $("#studyView").hidden = true;
-        $("#emptyState").hidden = false;
-        $("#videoCount").textContent = "0";
-      }
+      refreshVideos(null).catch((error) => notify(error.message));
     });
     const actions = document.createElement("button");
     actions.type = "button";
@@ -806,11 +893,13 @@ function renderVideoNav() {
   const nav = $("#videoList");
   nav.replaceChildren();
   const videos = visibleLibraryVideos();
+  renderLibraryActions();
   $("#videoCount").textContent = videos.length;
-  videos.forEach((video) => {
+  videos.forEach((video, index) => {
     const button = document.createElement("button");
     button.className = `nav-video${state.video?.id === video.id ? " active" : ""}`;
     button.type = "button";
+    button.dataset.libraryVideo = video.id;
     const thumb = document.createElement("span");
     thumb.className = "nav-thumb";
     thumb.textContent = video.has_media ? "▶" : "▤";
@@ -836,7 +925,53 @@ function renderVideoNav() {
     ].filter(Boolean).join(" · ");
     button.append(thumb, title, details);
     button.addEventListener("click", () => openVideo(video.id));
-    nav.append(button);
+    const row = document.createElement("div");
+    row.className = "library-video-row";
+    if (!state.archived) {
+      const selection = document.createElement("input");
+      selection.type = "checkbox";
+      selection.checked = state.selectedVideoIds.has(video.id);
+      selection.disabled = state.libraryMutating;
+      selection.setAttribute("aria-label", `選取影片：${shownTitle}`);
+      selection.addEventListener("change", () => {
+        if (selection.checked) state.selectedVideoIds.add(video.id);
+        else state.selectedVideoIds.delete(video.id);
+        renderLibraryActions();
+      });
+      row.append(selection);
+    }
+    row.append(button);
+    if (state.currentFolderId && !state.archived && !libraryFilterActive()) {
+      const controls = document.createElement("div");
+      controls.className = "library-order-controls";
+      [-1, 1].forEach((direction) => {
+        const move = document.createElement("button");
+        move.type = "button";
+        move.textContent = direction < 0 ? "↑" : "↓";
+        move.setAttribute("aria-label", `${direction < 0 ? "上移" : "下移"}影片：${shownTitle}`);
+        move.disabled = state.libraryMutating || !videos[index + direction];
+        if (direction < 0) move.dataset.reorderVideo = video.id;
+        move.addEventListener("click", () => reorderFolderVideo(video.id, videos[index + direction]?.id));
+        controls.append(move);
+      });
+      row.append(controls);
+      row.draggable = !state.libraryMutating;
+      row.addEventListener("dragstart", (event) => {
+        if (!canReorderLibrary()) { event.preventDefault(); return; }
+        state.draggedVideoId = video.id;
+        event.dataTransfer.setData("text/plain", video.id);
+        event.dataTransfer.effectAllowed = "move";
+      });
+      row.addEventListener("dragover", (event) => { if (canReorderLibrary() && state.draggedVideoId) event.preventDefault(); });
+      row.addEventListener("drop", (event) => {
+        event.preventDefault();
+        const source = state.draggedVideoId;
+        state.draggedVideoId = null;
+        if (source) reorderFolderVideo(source, video.id);
+      });
+      row.addEventListener("dragend", () => { state.draggedVideoId = null; });
+    }
+    nav.append(row);
   });
   if (!videos.length) {
     const empty = document.createElement("p");
@@ -867,6 +1002,11 @@ async function openVideo(videoId) {
   state.chatToken += 1;  // a late answer must never land in another video's panel
   state.currentJob = null;
   renderProcessingStatus(null);
+  if (state.video.folder_id && state.currentFolderId !== state.video.folder_id) {
+    const ordered = await fetchLibraryVideos(new URLSearchParams({ folder_id: state.video.folder_id }));
+    if (state.video?.id !== videoId) return;
+    state.folderOrder = ordered.videos.map((video) => video.id);
+  }
   state.currentFolderId = state.video.folder_id || state.currentFolderId;
   saveLibrarySelection();
   state.editingSegmentId = null;
@@ -4925,6 +5065,8 @@ function wireEvents() {
     state.search = event.target.value;
     renderFolderNav(); renderVideoNav();
   });
+  $("#bulkMoveButton").addEventListener("click", moveSelectedVideos);
+  $("#clearVideoSelection").addEventListener("click", () => { state.selectedVideoIds.clear(); renderVideoNav(); });
   $("#refreshLibraryButton").addEventListener("click", () => refreshVideos().catch((error) => notify(error.message)));
   $("#mobileLibraryButton").addEventListener("click", () => {
     const expanded = document.body.classList.toggle("library-open");
@@ -5295,6 +5437,7 @@ window.addEventListener("hashchange", () => {
 
 window.VidoraSharing?.init({
   request, getVideo: () => state.video, openDialog, closeDialog, dialog: $("#shareManagerDialog"),
+  getFolder: () => state.archived ? null : state.activeFolders.find((folder) => folder.id === state.currentFolderId),
 });
 wireEvents();
 /** Keep the page, the service information and the running build in agreement (G01). */

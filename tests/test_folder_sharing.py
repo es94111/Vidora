@@ -1,0 +1,191 @@
+"""Explicit folder membership, admission counting and guest-only resource boundaries."""
+import json
+import os
+from unittest import mock
+
+from vidora import admin, auth, sharing, store
+from .helpers import ApiTestCase, StoreTestCase
+from . import test_sharing as fixtures
+
+OWNER, OTHER = fixtures.OWNER, fixtures.OTHER
+
+
+class FolderSharingTests(StoreTestCase):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.dict(os.environ, fixtures.AUTH_ENV)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.first = fixtures.seed_video()
+        self.folder = self.first['folder_id']
+        self.second = fixtures.seed_video()
+        self.foreign = fixtures.seed_video(OTHER)
+
+    def create(self, ids=None, **options):
+        return sharing.create_share(None, OWNER, {'video_ids': ids if ids is not None else [self.first['id']], **options}, folder_id=self.folder)
+
+    def open(self, created):
+        token = fixtures.token_of(created)
+        access = sharing.open_view(token, {}, 'client')
+        return token, access['session']
+
+    def ids(self, token, session):
+        return [video['id'] for video in sharing.folder_view(token, session)['videos']]
+
+    def test_explicit_selection_new_videos_private_and_order_persistent(self):
+        created = self.create([self.first['id'], self.second['id']])
+        token, session = self.open(created)
+        new = fixtures.seed_video()
+        store.reorder_folder_videos(self.folder, [new['id'], self.second['id'], self.first['id']], OWNER)
+        self.assertEqual(self.ids(token, session), [self.second['id'], self.first['id']])
+        listed = sharing.list_shares(None, OWNER, folder_id=self.folder)[0]
+        self.assertEqual(listed['path'], created['path'])
+        self.assertEqual(listed['video_ids'], [self.second['id'], self.first['id']])
+        sharing.update_folder_selection(self.folder, created['id'], OWNER, [new['id']])
+        self.assertEqual(self.ids(token, session), [new['id']])
+        with self.assertRaises(sharing.ShareError):
+            sharing.authorized_video(token, session, self.first['id'])
+
+    def test_invalid_selection_is_atomic_and_owner_scoped(self):
+        created = self.create()
+        token, session = self.open(created)
+        for ids in ([self.first['id'], self.foreign['id']], [self.first['id']] * 2, [None], 'bad'):
+            with self.assertRaises(sharing.ShareError):
+                sharing.update_folder_selection(self.folder, created['id'], OWNER, ids)
+            self.assertEqual(self.ids(token, session), [self.first['id']])
+        with self.assertRaises(sharing.ShareError):
+            sharing.update_folder_selection(self.folder, created['id'], OTHER, [])
+        self.assertEqual(sharing.list_shares(None, OTHER, folder_id=self.folder), [])
+
+    def test_empty_selection_and_multiple_links_are_independent(self):
+        first, second = self.create(), self.create([self.second['id']])
+        token, session = self.open(first)
+        other_token, other_session = self.open(second)
+        sharing.update_folder_selection(self.folder, first['id'], OWNER, [])
+        self.assertEqual(self.ids(token, session), [])
+        self.assertEqual(self.ids(other_token, other_session), [self.second['id']])
+        sharing.revoke_share(None, first['id'], OWNER, folder_id=self.folder)
+        with self.assertRaises(sharing.ShareError):
+            sharing.folder_view(token, session)
+        self.assertEqual(self.ids(other_token, other_session), [self.second['id']])
+
+    def test_move_out_and_back_requires_explicit_reinclusion(self):
+        created = self.create()
+        token, session = self.open(created)
+        target = store.create_folder('Target', owner=OWNER)['id']
+        store.move_videos([self.first['id']], target, OWNER)
+        store.move_videos([self.first['id']], self.folder, OWNER)
+        self.assertEqual(self.ids(token, session), [])
+        with self.assertRaises(sharing.ShareError):
+            sharing.authorized_video(token, session, self.first['id'])
+        sharing.update_folder_selection(self.folder, created['id'], OWNER, [self.first['id']])
+        self.assertEqual(self.ids(token, session), [self.first['id']])
+
+    def test_source_replace_delete_and_archive_remove_membership(self):
+        created = self.create([self.first['id'], self.second['id']])
+        token, session = self.open(created)
+        store.replace_media(self.first['id'], 'new.mp4', 'new.mp4', 'video/mp4')
+        self.assertEqual(self.ids(token, session), [self.second['id']])
+        store.delete_video(self.second['id'], owner=OWNER)
+        self.assertEqual(self.ids(token, session), [])
+        store.update_folder(self.folder, {'archived': True}, OWNER)
+        with self.assertRaises(sharing.ShareError):
+            sharing.authorized_view(token, session)
+
+    def test_entry_cap_not_resource_count_and_owner_disable_expiry(self):
+        created = self.create(max_views=1)
+        token, session = self.open(created)
+        for _ in range(3):
+            sharing.authorized_video(token, session, self.first['id'])
+            sharing.folder_view(token, session)
+        self.assertEqual(sharing.list_shares(None, OWNER, folder_id=self.folder)[0]['view_count'], 1)
+        with self.assertRaises(sharing.ShareError):
+            sharing.open_view(token, {}, 'another')
+        with mock.patch.object(sharing, '_owner_allowed', return_value=False):
+            with self.assertRaises(sharing.ShareError):
+                sharing.authorized_video(token, session, self.first['id'])
+        with store.connect() as db:
+            db.execute('UPDATE video_shares SET expires_at = ? WHERE id = ?', (sharing._now() - 1, created['id']))
+        with self.assertRaises(sharing.ShareError):
+            sharing.authorized_video(token, session, self.first['id'])
+
+    def test_folder_reuses_password_otp_and_stats(self):
+        with mock.patch.object(sharing, 'send_code') as sent:
+            created = self.create(password='correct password', allowed_emails=[fixtures.RECIPIENT])
+            token = fixtures.token_of(created)
+            with self.assertRaises(sharing.ShareError):
+                sharing.open_view(token, {}, 'client')
+            credentials = {'password': 'correct password', 'email': fixtures.RECIPIENT}
+            challenge = sharing.request_code(token, credentials, 'client')['challenge']
+            access = sharing.open_view(token, {**credentials, 'challenge': challenge, 'code': sent.call_args.args[1]}, 'client')
+        self.assertEqual(self.ids(token, access['session']), [self.first['id']])
+        row = sharing.list_shares(None, OWNER, folder_id=self.folder)[0]
+        self.assertEqual(row['view_count'], 1)
+        self.assertEqual(sum(day['views'] for day in row['daily_views']), 1)
+        self.assertIn('***', row['recent_views'][0]['email'])
+
+
+class FolderSharingRoutes(ApiTestCase):
+    http = fixtures.SharingRouteTests.http
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.dict(os.environ, fixtures.AUTH_ENV)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.video = fixtures.seed_video()
+        self.unselected = fixtures.seed_video()
+        self.storage.objects[self.video['media_key']] = b'0123456789abcdef'
+        self.cookie = f'{auth.COOKIE_NAME}={auth.create_session(OWNER, "owner")}'
+        self.path = f'/api/folders/{self.video["folder_id"]}/shares'
+
+    def create_open(self):
+        status, _, body = self.http('POST', self.path, {'video_ids': [self.video['id']], 'max_views': 1}, self.cookie)
+        self.assertEqual(status, 201, body)
+        created = json.loads(body)['share']
+        status, headers, body = self.http('POST', created['path'] + 'open', {})
+        self.assertEqual(status, 200, body)
+        self.assertEqual([row['id'] for row in json.loads(body)['folder']['videos']], [self.video['id']])
+        return created, headers['Set-Cookie'].split(';')[0]
+
+    def test_guest_resources_are_scoped_and_ranges_never_recount(self):
+        created, cookie = self.create_open()
+        base = created['path']
+        video_path = base + f'videos/{self.video["id"]}'
+        for suffix in ('', '/media', '/captions/bilingual.vtt', '/status'):
+            self.assertEqual(self.http('GET', video_path + suffix)[0], 401)
+            status, _, body = self.http('GET', video_path + suffix, cookie=cookie)
+            self.assertEqual(status, 200, body)
+        status, _, body = self.http('GET', video_path + '/media', cookie=cookie, headers={'Range': 'bytes=2-5'})
+        self.assertEqual((status, body), (206, b'2345'))
+        for suffix in ('', '/media', '/captions/bilingual.vtt', '/status'):
+            self.assertEqual(self.http('GET', base + f'videos/{self.unselected["id"]}' + suffix, cookie=cookie)[0], 410)
+        self.assertEqual(self.http('GET', base + 'media', cookie=cookie)[0], 404)
+        for method, path, body in [('GET', '/api/videos', None), ('POST', '/api/videos/move', {'video_ids': [self.video['id']], 'folder_id': self.video['folder_id']}), ('PUT', self.path + '/' + created['id'], {'video_ids': []})]:
+            self.assertEqual(self.http(method, path, body, cookie)[0], 401)
+        row = sharing.list_shares(None, OWNER, folder_id=self.video['folder_id'])[0]
+        self.assertEqual(row['view_count'], 1)
+        self.assertEqual(self.http('POST', base + 'open', {})[0], 410)
+
+    def test_selection_removal_and_revocation_recheck_all_resources(self):
+        created, cookie = self.create_open()
+        status, _, body = self.http('PUT', self.path + '/' + created['id'], {'video_ids': []}, self.cookie)
+        self.assertEqual(status, 200, body)
+        for suffix in ('', '/media', '/captions/bilingual.vtt', '/status'):
+            self.assertEqual(self.http('GET', created['path'] + f'videos/{self.video["id"]}' + suffix, cookie=cookie)[0], 410)
+        self.assertEqual(self.http('DELETE', self.path + '/' + created['id'], cookie=self.cookie)[0], 200)
+        self.assertEqual(self.http('GET', created['path'] + 'videos', cookie=cookie)[0], 410)
+
+    def test_owner_order_and_bulk_move_routes(self):
+        ids = [self.unselected['id'], self.video['id']]
+        folder = self.video['folder_id']
+        status, _, body = self.http('PUT', f'/api/folders/{folder}/order', {'video_ids': ids}, self.cookie)
+        self.assertEqual(status, 200, body)
+        self.assertEqual([row['id'] for row in json.loads(body)['videos']], ids)
+        target = store.create_folder('Target', owner=OWNER)['id']
+        status, _, body = self.http('POST', '/api/videos/move', {'video_ids': ids, 'folder_id': target}, self.cookie)
+        self.assertEqual(status, 200, body)
+        self.assertEqual([row['folder_id'] for row in json.loads(body)['videos']], [target, target])
+        status, _, _ = self.http('POST', '/api/videos/move', {'video_ids': [ids[0], 'missing'], 'folder_id': folder}, self.cookie)
+        self.assertEqual(status, 400)
+        self.assertEqual(store.get_video(ids[0], owner=OWNER)['folder_id'], target)

@@ -115,6 +115,20 @@ class SharingFrontendContractTests(unittest.TestCase):
 
 
 class SharingFrontendRuntimeTests(unittest.TestCase):
+    def test_owner_folder_runtime_in_local_timezones(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        for timezone in ("Asia/Taipei", "America/New_York"):
+            with self.subTest(timezone=timezone):
+                result = subprocess.run(
+                    [node, str(HARNESS), "--owner-only"], cwd=ROOT,
+                    capture_output=True, text=True, encoding="utf-8", timeout=30,
+                    env={**os.environ, "VIDORA_SHARING_TEST_TZ": timezone},
+                )
+                self.assertEqual(result.returncode, 0, f"{result.stdout}\n{result.stderr}")
+                self.assertIn("SHARING_FRONTEND_HARNESS_OK", result.stdout)
+
     def test_runtime_in_local_timezones(self):
         node = shutil.which("node")
         if not node:

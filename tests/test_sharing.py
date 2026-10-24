@@ -8,7 +8,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
-from vidora import admin, auth, server, sharing, store
+from vidora import admin, auth, migrations, server, sharing, store
 
 from .helpers import ApiTestCase, StoreTestCase
 
@@ -294,14 +294,18 @@ class SharingStoreTests(StoreTestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM share_daily_views").fetchone()[0], 30)
 
     def test_upgrade_from_v22_preserves_video_and_adds_sharing_tables(self):
-        with store.connect() as db:
-            for table in ("share_views", "share_challenges", "share_daily_views", "share_rate_limits", "video_shares"):
-                db.execute(f"DROP TABLE {table}")
-            db.execute("DELETE FROM schema_migrations WHERE version = 23")
-        store.initialize()
-        self.assertEqual(store.get_video(self.video["id"], owner=OWNER)["title"], "Private source title")
-        self.create()
-        self.assertTrue(list(store.DATA_DIR.glob("backups/vidora-v22-*.sqlite3")))
+        legacy_dir = self.data_dir / "legacy"
+        with mock.patch.multiple(store, DATA_DIR=legacy_dir, DB_PATH=legacy_dir / "vidora.sqlite3"):
+            with mock.patch.multiple(migrations, MIGRATIONS=migrations.MIGRATIONS[:22], LATEST_VERSION=22):
+                store.initialize()
+                with store.connect() as db:
+                    db.execute("INSERT INTO folders(id, name, owner, created_at, updated_at) VALUES ('old-folder', 'Old', ?, '', '')", (OWNER,))
+                    db.execute("INSERT INTO videos(id, folder_id, owner, title, settings_json, created_at) VALUES ('old-video', 'old-folder', ?, 'Private source title', '{}', '')", (OWNER,))
+            store.initialize()
+            self.assertEqual(store.get_video("old-video", owner=OWNER)["title"], "Private source title")
+            store.replace_media("old-video", "private.mp4", "private.mp4", "video/mp4")
+            sharing.create_share("old-video", OWNER, {})
+            self.assertTrue(list(store.DATA_DIR.glob("backups/vidora-v22-*.sqlite3")))
 
     def test_password_failure_does_not_consume_view_and_is_rate_limited(self):
         created = self.create(password="correct password")
