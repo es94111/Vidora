@@ -12,7 +12,7 @@
   <script src="/static/share.js" defer></script>
 </head>
 <body>
-  <main class="share-page" aria-labelledby="shareTitle">
+  <main class="share-page" id="sharePage" aria-labelledby="shareTitle">
     <header class="share-heading">
       <span class="share-brand" aria-label="Vidora 影片分享">vidora <span>唯讀分享</span></span>
       <h1 id="shareTitle">分享影片</h1>
@@ -45,10 +45,50 @@
     </form>
     <section id="sharePlayback" hidden aria-label="分享影片播放器">
       <div class="share-player" id="sharePlayerWrap">
-        <video id="sharedVideo" controls playsinline preload="metadata" controlslist="nodownload nofullscreen noremoteplayback" disablepictureinpicture disableremoteplayback x-webkit-airplay="deny" aria-label="分享影片"></video>
-        <div class="share-watermark" id="shareWatermark" aria-hidden="true" hidden></div>
-        <button class="share-fullscreen" id="shareFullscreen" type="button" aria-label="切換包含浮水印的全螢幕">全螢幕</button>
+        <div class="share-stage">
+          <video id="sharedVideo" controls playsinline preload="metadata" controlslist="nodownload nofullscreen noremoteplayback" disablepictureinpicture disableremoteplayback x-webkit-airplay="deny" aria-label="分享影片"></video>
+          <div class="share-watermark" id="shareWatermark" aria-hidden="true" hidden></div>
+        </div>
+        <fieldset class="share-controls" id="shareViewingFields" disabled>
+          <legend class="sr-only">個人觀看操作</legend>
+          <div class="share-toolbar">
+            <button id="sharePlayPause" type="button" title="播放／暫停（空白鍵）">播放</button>
+            <button id="shareSeekBack" type="button" title="倒退 10 秒（←）">−10 秒</button>
+            <button id="shareSeekForward" type="button" title="前進 10 秒（→）">+10 秒</button>
+            <label>速度<select id="shareSpeed" aria-label="播放速度"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option><option value="2.25">2.25×</option><option value="2.5">2.5×</option><option value="2.75">2.75×</option><option value="3">3×</option></select></label>
+            <button id="shareMute" type="button" aria-pressed="false" title="切換靜音（M）">靜音</button>
+            <label>音量<input id="shareVolume" type="range" min="0" max="100" step="1" value="100" aria-label="播放音量"></label>
+            <label>字幕<select id="shareCaptions" aria-label="字幕語言"><option value="off">無字幕</option></select></label>
+            <button id="shareTheater" type="button" aria-pressed="false" title="劇院模式（T）">劇院模式</button>
+            <button id="shareSnapshot" type="button" disabled>截圖</button>
+            <button id="shareFullscreen" type="button" aria-label="切換包含浮水印的全螢幕" title="全螢幕（F）">全螢幕</button>
+          </div>
+          <details class="share-settings">
+            <summary>個人觀看設定與快速鍵</summary>
+            <label class="share-check"><input id="shareLoop" type="checkbox">重複播放</label>
+            <fieldset id="shareCaptionFields">
+              <legend>字幕樣式</legend>
+              <div class="share-settings-grid">
+                <label>大小<select id="shareCaptionSize"><option value="small">小</option><option value="normal" selected>標準</option><option value="large">大</option><option value="xlarge">特大</option></select></label>
+                <label>文字顏色<select id="shareCaptionColor"><option value="white">白色</option><option value="yellow">黃色</option><option value="green">綠色</option><option value="cyan">青色</option></select></label>
+                <label>背景<select id="shareCaptionBackground"><option value="dim">半透明黑底</option><option value="black">黑底</option><option value="none">透明</option></select></label>
+                <label>位置<select id="shareCaptionPosition"><option value="bottom">下方</option><option value="middle">中間</option><option value="top">上方</option></select></label>
+              </div>
+              <label class="share-check"><input id="shareCaptionOutline" type="checkbox" checked>文字陰影</label>
+            </fieldset>
+            <button id="shareResetSettings" type="button">重設個人觀看設定</button>
+            <p>設定只套用於本次觀看，不會修改影片擁有者的資料。擁有者未提供字幕時，無法開啟字幕。</p>
+            <p>快速鍵：空白鍵播放／暫停、←／→ 跳轉 10 秒、0–9 跳至影片比例、M 靜音、C 字幕、F 全螢幕、T 劇院模式、,／. 調整速度。輸入或操作控制項時不會觸發。</p>
+          </details>
+        </fieldset>
+        <p class="share-player-message" id="sharePlayerMessage" role="status" aria-live="polite" hidden></p>
       </div>
+      <figure class="share-snapshot" id="shareSnapshotPreview" hidden aria-labelledby="shareSnapshotTime">
+        <canvas id="shareSnapshotCanvas" aria-label="影片截圖，包含目前字幕與浮水印"></canvas>
+        <figcaption id="shareSnapshotTime"></figcaption>
+        <button id="shareSaveSnapshot" type="button">儲存截圖 PNG</button>
+        <button id="shareClearSnapshot" type="button">清除截圖</button>
+      </figure>
       <p class="share-expiry" id="shareExpiry"></p>
       <p class="share-notice">此頁僅供授權觀看。視覺浮水印只是嚇阻措施，不是 DRM，無法防止錄影、截圖或技術性下載。請尊重影片擁有者的分享範圍。</p>
     </section>

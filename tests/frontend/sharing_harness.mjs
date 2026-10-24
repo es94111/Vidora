@@ -35,13 +35,23 @@ class Element {
     this.defaultValue = "";
     this.paused = true;
     this.loadCount = this.focusCount = this.selectionCount = 0;
-    if (this.tagName === "TRACK") this.track = { mode: "disabled" };
+    this.playbackRate = this.volume = 1;
+    this.currentTime = this.readyState = this.videoWidth = this.videoHeight = 0;
+    this.seeking = false;
+    this.duration = Number.NaN;
+    this.muted = this.loop = false;
+    this.canvasCommands = [];
+    if (this.tagName === "TRACK") this.track = { mode: "disabled", cues: [] };
   }
   get textContent() { return this.ownText + this.children.map((child) => child.textContent).join(""); }
   set textContent(value) { this.replaceChildren(); this.ownText = String(value ?? ""); }
   set innerHTML(_) { throw new Error("Unsafe HTML rendering"); }
   set outerHTML(_) { throw new Error("Unsafe HTML rendering"); }
-  get textTracks() { return this.querySelectorAll("track").map((track) => track.track); }
+  get textTracks() {
+    const tracks = this.querySelectorAll("track").map((track) => track.track);
+    tracks.addEventListener = (type, handler) => this.addEventListener(`tracks:${type}`, handler);
+    return tracks;
+  }
   setAttribute(name, value) {
     this.attributes.set(name, String(value));
     if (["hidden", "checked", "disabled", "required", "open"].includes(name)) this[name] = true;
@@ -82,6 +92,24 @@ class Element {
     return found;
   }
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  closest(selector) {
+    if (selector.split(",").some((part) => matches(this, part.trim()))) return this;
+    return this.parentElement?.closest(selector) || null;
+  }
+  click() {
+    if (this.tagName === "A") this.document.downloads.push({ href: this.href, download: this.download });
+    return this.dispatch("click");
+  }
+  getContext() {
+    const commands = this.canvasCommands;
+    return {
+      drawImage: (...args) => { if (this.tainted) throw new Error("Tainted canvas"); commands.push(["drawImage", ...args.slice(1)]); },
+      measureText: (text) => ({ width: String(text).length * 10 }),
+      fillText(text, ...args) { commands.push(["fillText", text, ...args, this.fillStyle]); },
+      fillRect: (...args) => commands.push(["fillRect", ...args]),
+    };
+  }
+  toBlob(callback) { if (this.deferBlob) this.blobCallback = callback; else callback({ type: "image/png" }); }
   addEventListener(type, handler) { if (!this.listeners.has(type)) this.listeners.set(type, []); this.listeners.get(type).push(handler); }
   async dispatch(type, properties = {}) {
     const event = { target: this, preventDefault() { this.defaultPrevented = true; }, ...properties };
@@ -99,12 +127,13 @@ class Element {
   close() { this.open = false; this.dispatch("close"); }
   reset() { this.querySelectorAll("input, textarea").forEach((input) => { input.value = input.defaultValue; input.checked = input.defaultChecked; }); }
   pause() { this.paused = true; }
+  async play() { this.paused = false; await this.dispatch("play"); }
   load() { this.loadCount += 1; }
   async requestFullscreen() { this.document.fullscreenElement = this; }
 }
 function makeDocument(markup) {
   const document = {
-    ids: new Map(), hidden: false, fullscreenElement: null, activeElement: null,
+    ids: new Map(), hidden: false, fullscreenElement: null, activeElement: null, downloads: [],
     createElement(tag) { return new Element(tag, this); },
     createTextNode(text) { const node = new Element("#text", this); node.ownText = text; return node; },
     getElementById(id) { return this.ids.get(id) || null; },
@@ -129,6 +158,10 @@ function makeDocument(markup) {
     stack.at(-1).append(element);
     if (!voids.has(tag) && !text.endsWith("/>")) stack.push(element);
   }
+  document.body = document.root.querySelector("body") || document.root;
+  document.root.querySelectorAll("select").forEach((select) => {
+    select.value = (select.querySelectorAll("option").find((option) => option.getAttribute("selected") !== null) || select.querySelector("option"))?.value || "";
+  });
   return document;
 }
 function runtime(markup, script, fetcher) {
@@ -144,8 +177,14 @@ function runtime(markup, script, fetcher) {
     constructor(...args) { super(...(args.length ? args : [now])); }
     static now() { return now; }
   }
+  const blobs = new Map();
+  class LocalURL extends URL {
+    static createObjectURL(blob) { const url = `blob:test-${blobs.size}`; blobs.set(url, blob); return url; }
+    static revokeObjectURL(url) { blobs.delete(url); }
+  }
+  function Option(text, value) { const option = document.createElement("option"); option.textContent = text; option.value = value; return option; }
   const context = createContext({
-    window, document, navigator, URL, Intl, AbortController, Date: Clock, console,
+    window, document, navigator, URL: LocalURL, Option, Intl, AbortController, Date: Clock, console,
     fetch: async (url, options) => {
       const operation = Promise.resolve().then(() => fetcher(url, options));
       return new Promise((resolve, reject) => {
@@ -157,7 +196,7 @@ function runtime(markup, script, fetcher) {
     setInterval: (callback, delay) => timer(callback, delay, true), clearInterval: (id) => timers.delete(id),
   });
   const page = {
-    document, window, navigator, timers, context, now: () => now,
+    document, window, navigator, timers, blobs, context, now: () => now,
     el(id) { const found = document.getElementById(id); assert.ok(found, `Missing actual markup #${id}`); return found; },
     async fire(id, type = "click", event) { await this.el(id).dispatch(type, event); await flush(); },
     start() { runInContext(asset(script), context, { filename: script }); },
@@ -182,7 +221,7 @@ function runtime(markup, script, fetcher) {
 }
 const response = (data, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => data });
 function row(id = "share-1", extra = {}) {
-  return { id, label: `連結 ${id}`, created_at: "2026-10-20T00:00:00Z", expires_at: null, revoked_at: null, max_views: null, view_count: 2, last_view_at: "2026-10-21T12:00:00Z", password_protected: true, allowed_emails: [], watermark_enabled: true, watermark_text: "僅供授權觀看", subtitles_enabled: true, status: "active", daily_views: [{ day: "2026-10-21", views: 2 }], recent_views: [{ started_at: "2026-10-21T12:00:00Z", email: "a***@example.test" }], ...extra };
+  return { id, path: `/s/${id}_token/`, label: `連結 ${id}`, created_at: "2026-10-20T00:00:00Z", expires_at: null, revoked_at: null, max_views: null, view_count: 2, last_view_at: "2026-10-21T12:00:00Z", password_protected: true, allowed_emails: [], watermark_enabled: true, watermark_text: "僅供授權觀看", subtitles_enabled: true, status: "active", daily_views: [{ day: "2026-10-21", views: 2 }], recent_views: [{ started_at: "2026-10-21T12:00:00Z", email: "a***@example.test" }], ...extra };
 }
 function manager(handler) {
   const html = '<button id="shareVideoButton" type="button">分享</button>' + asset("index.html").match(/<dialog class="share-manager-dialog"[\s\S]*?<\/dialog>/)[0];
@@ -214,9 +253,9 @@ async function managerLifecycle() {
     if (options.method === "POST") {
       if (postBarrier) await postBarrier.promise;
       const payload = JSON.parse(options.body);
-      const created = row(`new-${++count}`, { ...payload, password: undefined, password_protected: Boolean(payload.password) });
+      const created = row(`new-${++count}`, { ...payload, password: undefined, password_protected: Boolean(payload.password), path: `/s/new_token_${count}/` });
       shares.unshift(created);
-      return { share: { ...created, path: `/s/new_token_${count}/` } };
+      return { share: created };
     }
     if (options.method === "DELETE") {
       if (failDelete) throw new Error("取消測試錯誤");
@@ -261,24 +300,23 @@ async function managerLifecycle() {
   assert.equal(sent.credentials, "same-origin");
   assert.equal(sent.cache, "no-store");
   assert.equal(page.el("sharePassword").value, "");
-  assert.equal(page.el("shareCreated").hidden, false);
-  assert.match(page.el("shareCreated").textContent, /關閉後無法再取回/);
-  assert.equal(page.el("shareCreatedLinks").querySelector("input").value, `${origin}/s/new_token_1/`);
-  assert.ok(!page.el("shareLinkList").textContent.includes("/s/new_token_1/"));
+  assert.match(page.el("shareManagerStatus").textContent, /隨時重新開啟/);
+  assert.equal(page.el("shareLinkList").querySelector("input").value, `${origin}/s/new_token_1/`);
+  assert.equal(page.el("shareLinkList").querySelectorAll("input").length, 2);
 
   page.navigator.clipboard = { async writeText() { throw new Error("Permission denied"); } };
-  await clickByText(page.el("shareCreatedLinks"), "複製網址");
-  const linkInput = page.el("shareCreatedLinks").querySelector("input");
+  await clickByText(page.el("shareLinkList"), "複製網址");
+  const linkInput = page.el("shareLinkList").querySelector("input");
   assert.equal(linkInput.selectionCount, 1);
   assert.deepEqual(linkInput.selection, [0, linkInput.value.length]);
   assert.match(page.el("shareManagerStatus").textContent, /無法自動複製/);
   let copied = "";
   page.navigator.clipboard.writeText = async (text) => { copied = text; };
-  await clickByText(page.el("shareCreatedLinks"), "複製網址");
+  await clickByText(page.el("shareLinkList"), "複製網址");
   assert.equal(copied, `${origin}/s/new_token_1/`);
   page.navigator.clipboard = undefined;
   page.document.execCommand = (command) => command === "copy";
-  await clickByText(page.el("shareCreatedLinks"), "複製網址");
+  await clickByText(page.el("shareLinkList"), "複製網址");
   assert.match(page.el("shareManagerStatus").textContent, /網址已複製/);
 
   page.el("shareExpires").value = "2099-02-30T15:45";
@@ -314,7 +352,7 @@ async function managerLifecycle() {
   await page.fire("shareWatermarkEnabled", "change");
   assert.equal(page.el("shareWatermarkText").disabled, true);
   await page.fire("shareCreateForm", "submit");
-  assert.equal(page.el("shareCreatedLinks").querySelectorAll("input").length, 2);
+  assert.equal(page.el("shareLinkList").querySelectorAll("input").length, 3);
   const secondPayload = page.requests.filter((entry) => entry.method === "POST").at(-1).payload;
   assert.equal(secondPayload.expires_at, null);
   assert.equal(secondPayload.max_views, null);
@@ -330,16 +368,18 @@ async function managerLifecycle() {
   failDelete = false;
   await clickByText(card, "確定取消");
   assert.ok(page.requests.some((entry) => entry.method === "DELETE" && entry.path.endsWith("/new-1")));
-  assert.equal(page.el("shareCreatedLinks").querySelectorAll("input").length, 1);
+  assert.equal(page.el("shareLinkList").querySelectorAll("input").length, 3);
   assert.ok(page.el("shareLinkList").textContent.includes("已取消"));
   await page.fire("shareManagerClose");
   assert.equal(page.closeCount(), 1);
-  assert.equal(page.el("shareCreatedLinks").children.length, 0);
+  assert.equal(page.el("shareLinkList").children.length, 0);
   assert.equal(page.el("shareManagerDialog").open, false);
   assert.ok(page.el("shareVideoButton").focusCount > 0);
   await page.fire("shareVideoButton");
-  assert.equal(page.el("shareCreated").hidden, true);
-  assert.equal(page.el("shareCreatedLinks").textContent, "");
+  assert.deepEqual(page.el("shareLinkList").querySelectorAll("input").map((input) => input.value), [`${origin}/s/new_token_2/`, `${origin}/s/new_token_1/`, `${origin}/s/existing_token/`]);
+  assert.match(page.el("shareLinkList").textContent, /複製網址不會恢復授權/);
+  await clickByText(page.el("shareLinkList"), "複製網址");
+  assert.match(page.el("shareManagerStatus").textContent, /網址已複製/);
   await page.el("shareManagerDialog").dispatch("cancel");
   assert.equal(page.closeCount(), 2);
 }
@@ -383,10 +423,10 @@ async function managerIsolation() {
   postPage.video.id = "video-B";
   await postPage.fire("shareVideoButton");
   stalePost.resolve(); await creating;
-  assert.equal(postPage.el("shareCreated").hidden, true);
+  assert.equal(postPage.el("shareLinkList").querySelectorAll("input").length, 0);
   assert.equal(postPage.el("shareLinkList").textContent, "尚未建立分享連結。");
 }
-function guestServer({ password = false, email = false, expiry = 60000, initialStatus = 200 } = {}) {
+function guestServer({ password = false, email = false, subtitles = true, watermark = true, expiry = 60000, initialStatus = 200 } = {}) {
   const requests = [];
   let successfulOpens = 0;
   let status = initialStatus;
@@ -403,7 +443,7 @@ function guestServer({ password = false, email = false, expiry = 60000, initialS
       if (action === "open") {
         if ((password && payload.password !== "correct password") || (email && (payload.email !== "guest@example.test" || payload.code !== "123456" || payload.challenge !== "memory-only-challenge"))) return response({ error: "驗證未完成，請確認資料。" }, 403);
         successfulOpens += 1;
-        return response({ view: { title: malicious, translated_title: "測試分享影片", media_url: "/s/external_token/media", caption_tracks: [{ label: "原文", language: "en", url: "/s/external_token/captions/original", default: false }, { label: "中文", language: "zh-Hant", url: "/s/external_token/captions/translated", default: false }, { label: "雙語", language: "zh-Hant", url: "/s/external_token/captions/bilingual", default: true }], watermark: { enabled: true, text: malicious, viewer: email ? "guest@example.test" : "" }, expires_at: expiry == null ? null : new Date(initialTime + expiry).toISOString() } });
+        return response({ view: { title: malicious, translated_title: "測試分享影片", media_url: "/s/external_token/media", caption_tracks: subtitles ? [{ label: "原文", language: "en", url: "/s/external_token/captions/original", default: false }, { label: "中文", language: "zh-Hant", url: "/s/external_token/captions/translated", default: false }, { label: "雙語", language: "zh-Hant", url: "/s/external_token/captions/bilingual", default: true }] : [], watermark: { enabled: watermark, text: malicious, viewer: email ? "guest@example.test" : "" }, expires_at: expiry == null ? null : new Date(initialTime + expiry).toISOString() } });
       }
       if (action === "status") return status === 200 ? response({ active: true, expires_at: expiry == null ? null : new Date(initialTime + expiry).toISOString() }) : response({ error: `授權已失效（${status}）` }, status);
       throw new Error(`Unexpected public request ${url}`);
@@ -482,7 +522,7 @@ async function guestCredentials() {
   assert.equal(page.el("sharedVideo").disableRemotePlayback, true);
   await page.fire("shareFullscreen");
   assert.equal(page.document.fullscreenElement, page.el("sharePlayerWrap"));
-  assert.equal(mark.parentElement, page.el("sharePlayerWrap"));
+  assert.equal(mark.parentElement.parentElement, page.el("sharePlayerWrap"));
   for (let i = 0; i < 4; i += 1) { await page.fire("sharedVideo", "play"); await page.fire("sharedVideo", "timeupdate"); }
   await page.interval(15000);
   assert.equal(server.opens(), 1, "Playback, subtitle load and status checks do not count another view");
@@ -529,6 +569,201 @@ async function guestOpenCounting() {
   await emailPage.fire("shareUnlockForm", "submit");
   assert.equal(emailOnly.opens(), 1);
   await emailPage.window.dispatch("pagehide");
+}
+async function readyVideo(page) {
+  const video = page.el("sharedVideo");
+  Object.assign(video, { readyState: 3, videoWidth: 640, videoHeight: 360, duration: 120, currentTime: 12.5 });
+  video.textTracks.forEach((track, index) => { track.cues = [{ startTime: 0, endTime: 90, getCueAsHTML: () => ({ textContent: index === 2 ? "Hello\n你好" : "Caption" }) }]; });
+  for (const track of video.querySelectorAll("track")) await track.dispatch("load");
+  await page.fire("sharedVideo", "loadeddata");
+  return video;
+}
+async function guestViewingControls() {
+  const server = guestServer();
+  const page = await guest(server);
+  assert.equal(page.el("shareSnapshot").disabled, true);
+  assert.equal(page.el("shareViewingFields").disabled, false);
+  const video = await readyVideo(page);
+  const requests = server.requests.length;
+  assert.equal(page.el("shareSnapshot").disabled, false);
+  video.seeking = true;
+  await page.fire("sharedVideo", "seeking");
+  assert.equal(page.el("shareSnapshot").disabled, true);
+  await page.fire("shareSnapshot");
+  assert.equal(page.el("shareSnapshotPreview").hidden, true, "Do not capture the previous frame while seeking");
+  video.seeking = false;
+  await page.fire("sharedVideo", "seeked");
+  assert.equal(page.el("shareSnapshot").disabled, false);
+  page.el("shareSpeed").value = "2";
+  await page.fire("shareSpeed", "change");
+  assert.equal(video.playbackRate, 2);
+  page.el("shareVolume").value = "35";
+  await page.fire("shareVolume", "input");
+  assert.equal(video.volume, 0.35);
+  await page.fire("shareMute");
+  assert.equal(video.muted, true);
+  assert.equal(page.el("shareMute").getAttribute("aria-pressed"), "true");
+  Object.assign(video, { volume: 0.75, muted: false });
+  await page.fire("sharedVideo", "volumechange");
+  assert.equal(page.el("shareVolume").value, "75");
+  await page.fire("sharePlayPause");
+  assert.equal(video.paused, false);
+  assert.equal(page.el("sharePlayPause").textContent, "暫停");
+  await page.fire("sharePlayPause");
+  assert.equal(video.paused, true);
+  await page.fire("shareSeekBack");
+  assert.equal(video.currentTime, 2.5);
+  await page.fire("shareSeekBack");
+  assert.equal(video.currentTime, 0);
+  video.currentTime = 119;
+  await page.fire("shareSeekForward");
+  assert.equal(video.currentTime, 120);
+  page.el("shareLoop").checked = true;
+  await page.fire("shareLoop", "change");
+  assert.equal(video.loop, true);
+  await page.fire("shareTheater");
+  assert.equal(page.el("sharePage").dataset.theater, "true");
+  page.el("shareCaptions").value = "0";
+  await page.fire("shareCaptions", "change");
+  assert.deepEqual(video.textTracks.map((track) => track.mode), ["showing", "disabled", "disabled"]);
+  video.textTracks[0].mode = "disabled";
+  video.textTracks[2].mode = "showing";
+  await video.dispatch("tracks:change");
+  assert.equal(page.el("shareCaptions").value, "2", "Native subtitle controls remain in sync");
+  for (const [id, value] of [["shareCaptionSize", "large"], ["shareCaptionColor", "yellow"], ["shareCaptionBackground", "black"], ["shareCaptionPosition", "top"]]) {
+    page.el(id).value = value; await page.fire(id, "change");
+  }
+  page.el("shareCaptionOutline").checked = false;
+  await page.fire("shareCaptionOutline", "change");
+  assert.equal(video.dataset.captionSize, "large");
+  assert.equal(video.dataset.captionColor, "yellow");
+  assert.equal(video.dataset.captionBackground, "black");
+  assert.equal(video.dataset.captionOutline, "false");
+  assert.ok(video.textTracks.every((track) => track.cues[0].line === 12 && track.cues[0].snapToLines === false));
+  const key = (value, extra = {}) => page.document.dispatch("keydown", { key: value, target: video, ...extra });
+  await key("9"); assert.equal(video.currentTime, 108);
+  await key("ArrowLeft"); assert.equal(video.currentTime, 98);
+  await key("C"); assert.ok(video.textTracks.every((track) => track.mode === "disabled"));
+  await key("C"); assert.equal(video.textTracks[2].mode, "showing");
+  await key("."); assert.equal(video.playbackRate, 2.25);
+  video.playbackRate = 3;
+  await key("."); assert.equal(video.playbackRate, 3);
+  await key(","); assert.equal(video.playbackRate, 2.75);
+  await key(" "); assert.equal(video.paused, false);
+  await key(" "); assert.equal(video.paused, true);
+  const time = video.currentTime;
+  for (const target of [page.el("shareVolume"), page.el("shareCaptions"), page.el("sharePlayPause"), page.document.querySelectorAll("summary")[0]]) await key("0", { target });
+  await key("0", { isComposing: true });
+  await key("0", { ctrlKey: true });
+  await key("0", { defaultPrevented: true });
+  assert.equal(video.currentTime, time, "Typing and controls own their keyboard input");
+  video.currentTime = 12.5;
+  await page.fire("shareSnapshot");
+  const canvas = page.el("shareSnapshotCanvas");
+  assert.equal(page.el("shareSnapshotPreview").hidden, false);
+  assert.equal(canvas.width, 640);
+  assert.equal(canvas.height, 360);
+  assert.ok(canvas.canvasCommands.some(([action]) => action === "drawImage"));
+  const text = canvas.canvasCommands.filter(([action]) => action === "fillText").map((entry) => entry[1]);
+  assert.ok(text.includes("Hello") && text.includes("你好"));
+  assert.ok(text.join("").includes(malicious), "Screenshots retain the complete watermark as plain text even when wrapped");
+  assert.equal(page.context.injected, undefined);
+  assert.match(page.el("shareSnapshotTime").textContent, /0:12/);
+  await page.fire("shareSaveSnapshot");
+  assert.equal(page.blobs.size, 1);
+  assert.equal(page.document.downloads[0].download, "vidora-screenshot.png");
+  assert.ok(page.document.downloads[0].href.startsWith("blob:"));
+  await page.fire("shareClearSnapshot");
+  assert.equal(page.blobs.size, 0);
+  assert.equal(canvas.width, 0);
+  assert.equal(page.el("shareSnapshotPreview").hidden, true);
+  await page.fire("shareResetSettings");
+  assert.equal(video.currentTime, 12.5);
+  assert.equal(video.paused, true);
+  assert.equal(video.playbackRate, 1);
+  assert.equal(video.volume, 1);
+  assert.equal(video.loop, false);
+  assert.equal(video.dataset.captionSize, "normal");
+  assert.equal(page.el("sharePage").dataset.theater, "false");
+  page.el("shareCaptionColor").value = "red; background: url(https://invalid.test)";
+  await page.fire("shareCaptionColor", "change");
+  assert.equal(video.dataset.captionColor, "white");
+  canvas.tainted = true;
+  await page.fire("shareSnapshot");
+  assert.equal(page.el("shareSnapshotPreview").hidden, true);
+  assert.match(page.el("sharePlayerMessage").textContent, /無法截圖/);
+  canvas.tainted = false;
+  await page.fire("shareFullscreen");
+  await page.fire("shareSnapshot");
+  assert.match(page.el("sharePlayerMessage").textContent, /離開全螢幕/);
+  await page.fire("shareSaveSnapshot");
+  assert.equal(server.requests.length, requests, "Viewing, settings and screenshots never call owner or AI endpoints");
+  assert.equal(server.opens(), 1);
+  await page.window.dispatch("pagehide");
+  assert.equal(canvas.width, 0);
+  assert.equal(page.blobs.size, 0);
+  assert.equal(page.timers.size, 0);
+  assert.equal(page.el("shareViewingFields").disabled, true);
+}
+async function guestSnapshotAuthorization() {
+  const server = guestServer();
+  const page = await guest(server);
+  const video = await readyVideo(page);
+  const oldTrack = video.querySelectorAll("track")[2];
+  Object.assign(video, { videoWidth: 3840, videoHeight: 2160 });
+  await page.fire("shareSnapshot");
+  const canvas = page.el("shareSnapshotCanvas");
+  assert.equal(canvas.width, 1920);
+  assert.equal(canvas.height, 1080);
+  canvas.deferBlob = true;
+  await page.fire("shareSaveSnapshot");
+  const oldCallback = canvas.blobCallback;
+  await page.fire("shareSnapshot");
+  oldCallback({ type: "image/png" });
+  assert.equal(page.blobs.size, 0, "Replacing a snapshot invalidates pending downloads");
+  await page.fire("shareSaveSnapshot");
+  server.setStatus(410);
+  await page.interval(15000);
+  canvas.blobCallback({ type: "image/png" });
+  assert.equal(page.document.downloads.length, 0);
+  assert.equal(page.blobs.size, 0);
+  assert.equal(canvas.width, 0);
+  assert.equal(page.el("shareSnapshotPreview").hidden, true);
+  assert.equal(page.el("shareViewingFields").disabled, true);
+  page.el("shareSpeed").value = "3";
+  await page.fire("shareSpeed", "change");
+  await page.fire("shareSnapshot");
+  await page.fire("shareSaveSnapshot");
+  assert.equal(page.el("sharedVideo").playbackRate, 1);
+  assert.equal(canvas.width, 0);
+  assert.equal(page.document.downloads.length, 0);
+  assert.equal(page.timers.size, 0);
+  await oldTrack.dispatch("load");
+  assert.equal(page.el("shareCaptions").value, "off", "Late subtitle loads cannot restore a revoked player");
+  const expiring = await guest(guestServer({ expiry: 2000 }));
+  await readyVideo(expiring);
+  await expiring.fire("shareSnapshot");
+  const expiringCanvas = expiring.el("shareSnapshotCanvas");
+  expiringCanvas.deferBlob = true;
+  await expiring.fire("shareSaveSnapshot");
+  await expiring.advance(2500);
+  expiringCanvas.blobCallback({ type: "image/png" });
+  assert.equal(expiringCanvas.width, 0);
+  assert.equal(expiring.blobs.size, 0);
+  assert.equal(expiring.document.downloads.length, 0);
+  assert.equal(expiring.timers.size, 0);
+  assert.equal(expiring.el("shareViewingFields").disabled, true);
+  const withoutCaptions = await guest(guestServer({ subtitles: false, watermark: false }));
+  await readyVideo(withoutCaptions);
+  assert.equal(withoutCaptions.el("shareCaptions").disabled, true);
+  assert.equal(withoutCaptions.el("shareCaptionFields").disabled, true);
+  assert.equal(withoutCaptions.el("sharedVideo").textTracks.length, 0);
+  await withoutCaptions.document.dispatch("keydown", { key: "C", target: withoutCaptions.el("sharedVideo") });
+  assert.equal(withoutCaptions.el("shareCaptions").value, "off");
+  await withoutCaptions.fire("shareSnapshot");
+  assert.equal(withoutCaptions.el("shareWatermark").hidden, true);
+  assert.ok(withoutCaptions.el("shareSnapshotCanvas").canvasCommands.every(([action]) => action !== "fillText"));
+  await withoutCaptions.window.dispatch("pagehide");
 }
 async function guestAuthorization() {
   for (const status of [401, 403, 404, 410, 429, 503]) {
@@ -578,4 +813,6 @@ await managerIsolation();
 await guestCredentials();
 await guestOpenCounting();
 await guestAuthorization();
-console.log(`SHARING_FRONTEND_HARNESS_OK (${process.env.TZ}): manager payload/date/copy/revoke/isolation; guest credentials/counting/watermark/captions/expiry/authorization/bfcache`);
+await guestViewingControls();
+await guestSnapshotAuthorization();
+console.log(`SHARING_FRONTEND_HARNESS_OK (${process.env.TZ}): manager repeatable links/copy/revoke/isolation; guest playback/settings/shortcuts/captions/watermarked snapshots/authorization/cleanup`);
