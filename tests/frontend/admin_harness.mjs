@@ -65,6 +65,7 @@ const jobs = [
   { id: "job-2", video_id: "video-2", owner: "other@example.test", video_title: "另一部影片", kind: "process", status: "failed", step: "chat", progress: 50, attempt: 2, error: "服務暫時不可用", created_at: stamp, updated_at: stamp },
 ];
 const logs = Array.from({ length: 102 }, (_, index) => ({ id: index + 1, level: "info", stage: "process", message: `日誌 ${index + 1}`, created_at: stamp }));
+let loginRateLimit = { attempts: 10, window_seconds: 300, cooldown_seconds: 600 };
 let retention = { usage_days: 90, error_days: 90, audit_days: 365, minimum_audit_days: 30, last_cleanup_at: "" };
 const health = { status: "ok", checked_at: stamp, checks: [{ name: "SQLite", status: "ok", detail: "本機設定正常" }], storage: { total_bytes: 1024 ** 3, free_bytes: 1024 ** 2, database_bytes: 2048 } };
 let alertSettings = {
@@ -150,6 +151,10 @@ function fixture(path, url, method, body) {
   if (path === "/api/session") return session;
   if (path === "/api/admin/overview") return { period_days: 30, stats: { users: users.length, enabled_users: 2, requests: 28, errors: 1, success_rate: 96.43, input_tokens: null, output_tokens: 140, active_jobs: 1 }, trend: [{ day: "2026-06-14", requests: 12, errors: 1 }, { day: "2026-06-15", requests: 16, errors: 0 }], services };
   if (path === "/api/admin/health") return health;
+  if (path === "/api/admin/login-rate-limit") {
+    if (method === "PUT") loginRateLimit = { ...body };
+    return loginRateLimit;
+  }
   if (path === "/api/admin/retention") {
     if (method === "PUT") retention = { ...retention, ...body };
     return retention;
@@ -440,7 +445,7 @@ try {
   assert.equal(await cdp.evaluate('document.querySelectorAll(".trend-column").length'), 2);
   assert.match(await text(".chart-data"), /2026-06-14.*12.*1/);
 
-  for (const section of ["users", "roles", "jobs", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "retention"]) {
+  for (const section of ["users", "roles", "jobs", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "retention", "login-rate-limit"]) {
     await cdp.evaluate(`navigate(${JSON.stringify(section)})`);
     assert.equal(await cdp.evaluate('document.querySelector("#pageContent").getAttribute("aria-busy")'), "false");
     assert.equal(await cdp.evaluate('document.querySelector(".failure-state") !== null'), false, `${section} renders`);
@@ -557,7 +562,7 @@ try {
   session = operator;
   await reload();
   const operatorNav = await cdp.evaluate("Object.fromEntries([...document.querySelectorAll('[data-section]')].map(link => [link.dataset.section, link.hidden]))");
-  for (const hidden of ["backups", "pricing", "budgets", "keys", "retention"]) assert.equal(operatorNav[hidden], true, `operator cannot open ${hidden}`);
+  for (const hidden of ["backups", "pricing", "budgets", "keys", "retention", "login-rate-limit"]) assert.equal(operatorNav[hidden], true, `operator cannot open ${hidden}`);
   for (const visible of ["overview", "users", "roles", "alerts", "costs", "quality"]) assert.equal(operatorNav[visible], false, `operator can open ${visible}`);
   await cdp.evaluate("navigate('alerts')");
   assert.equal(await cdp.evaluate('[...document.querySelectorAll("tbody button")].some(node => node.textContent.trim() === "確認")'), true, "operators may acknowledge alerts");
@@ -807,6 +812,15 @@ try {
   await confirm();
   await waitFor("adminState.pending.size === 0");
   assert.ok(lastMutation("/api/admin/jobs/job-2/retry"));
+
+  await cdp.evaluate("navigate('login-rate-limit')");
+  assert.equal(await cdp.evaluate('document.querySelector("#login-limit-attempts").value'), "10");
+  await cdp.evaluate('document.querySelector("#login-limit-attempts").value="5"; document.querySelector(".retention-form").requestSubmit(); document.querySelector(".retention-form").requestSubmit()');
+  await waitFor('!document.querySelector(".retention-form button").disabled');
+  assert.equal(lastMutation("/api/admin/login-rate-limit").body.attempts, 5);
+  assert.equal(requests.filter((row) => row.path === "/api/admin/login-rate-limit" && row.method === "PUT").length, 1, "login policy blocks duplicate submissions");
+  await cdp.evaluate("loadSection()");
+  assert.equal(await cdp.evaluate('document.querySelector("#login-limit-attempts").value'), "5");
 
   await cdp.evaluate("navigate('retention')");
   await cdp.evaluate('document.querySelector("#retention-usage_days").value="60"; document.querySelector("#retention-usage_days").dispatchEvent(new Event("input", {bubbles:true}))');

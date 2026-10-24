@@ -77,6 +77,16 @@ python -m vidora.encrypt_storage archive /isolated/old-backup.zip /isolated/conv
 
 預設僅允許 localhost／`127.0.0.1`／`::1` 的 HTTP 開發存取；未設定 OAuth 時保留本機免登入模式，但跨來源寫入一樣會拒絕。不得以 `0.0.0.0` 配合 HTTP 對外開放。瀏覽器傳輸使用標準 TLS 與瀏覽器憑證驗證，沒有自製加密、略過憑證驗證或信任任意 `X-Forwarded-*` 的模式。
 
+### 管理員可設定的登入限流
+
+完整管理員可在「管理後台 → 登入限流」設定全站政策；一般使用者、viewer、operator 不能讀寫此設定，也沒有個人停用開關。`GET /api/admin/login-rate-limit` 讀取、`PUT` 以完整 JSON `{ "attempts": 10, "window_seconds": 300, "cooldown_seconds": 600 }` 更新；僅接受真正整數，範圍分別為 1–100 次、60–3600 秒、30–86400 秒。政策存於 SQLCipher 資料庫，migration 自動建立保守初始值 10 次／300 秒、冷卻 600 秒；重啟仍保留，更新對後續要求生效，並寫入管理稽核。既有冷卻不因調整而提前解除。
+
+登入啟動（含 Turnstile Siteverify）與 OAuth callback 各自使用獨立的固定時間窗 bucket；所有被接受的成功、失敗、缺碼／無效 state 嘗試均計數，不因成功重設。超過次數的要求先回應 `429`、整數秒 `Retry-After` 與 `Cache-Control: no-store`，不發出 Cloudflare／Google 驗證要求、不消耗 callback state；超限要求不延長冷卻。登入頁顯示倒數、阻止重複提交，callback 限流頁提供回登入頁的冷卻提示。格式／傳輸／來源檢查先行拒絕的請求不計數；已登入使用者的啟動導回首頁、本機免登入與 `/healthz` 不消耗額度。訪客分享 password／OTP 保留原本獨立限流。
+
+預設 `VIDORA_TRUST_PROXY_CLIENT_IP=0`，僅用實際 TCP peer IP（IPv4／IPv6 正規化、IPv4-mapped IPv6 合併），完全忽略 XFF／X-Real-IP 的來源聲稱，因此代理後所有訪客共享該代理額度，適合保持舊部署相容。若需依訪客計數，必須先完成下方代理覆寫契約，再設定 `VIDORA_TRUST_PROXY_CLIENT_IP=1`：只支援已配置 canonical HTTPS origin 及可信 TCP proxy 的公開模式；啟用後每個代理請求必須有**恰好一個純 IP 的 `X-Forwarded-For`**，缺漏、重複標頭、逗號鏈、空值、port、IPv6 zone ID 或畸形值一律 403。`Forwarded` 仍禁止，`X-Real-IP` 不作來源依據；本機 HTTP 仍拒絕 forwarded 標頭。不要讓任意瀏覽器提供的 XFF 決定 bucket。此選項只接受 `0`／`1`，需重啟套用。
+
+計數與冷卻由單程序 lock 原子保護，最多 8192 個來源／階段 bucket；容量滿時先清理失效項目，仍滿就拒絕新來源（不淘汰有效冷卻或計數）。重啟會清空計數／冷卻，但不清除政策。與既有 OAuth state／Turnstile replay cache 相同，**只支援單一服務程序**，不提供多副本共享限流；不能依賴 sticky session 實現全站額度。多副本／重啟間強制防濫用應在可信入口加獨立共享限流；這不是 DDoS 防護。政策被設得很嚴格可能使共用 IP 的管理員也暫時無法登入，請先評估 NAT／代理拓撲。
+
 ### Google 登入與 Cloudflare Turnstile
 
 完整設定原有 Google OAuth／允許清單後，登入預設要求 Turnstile：
@@ -122,13 +132,15 @@ VIDORA_TURNSTILE_SECRET_KEY=<server-only-secret-key>
 
    代理必須覆寫（不是追加或轉送瀏覽器提供的）協定與主機標頭，不可重寫 Origin，不可對 `/s/`、媒體、字幕、Range 或 callback 使用會破壞原始路徑／標頭的轉換，也不可快取個人回應。`VIDORA_TRUSTED_PROXIES` 僅列出實際 TCP peer 的精確 IP／最小 CIDR，絕不能設為所有網路。Caddy 預設保留 Range 與回應標頭；不要加入會破壞影片跳轉的自訂轉換。不要關閉瀏覽器、代理或 Python 的憑證驗證。
 
+   若啟用 `VIDORA_TRUST_PROXY_CLIENT_IP=1`，上例 `header_up X-Forwarded-For {remote_host}` 是必要安全契約：只能覆寫為 Caddy 實際看見的 TCP client，不能用傳入 XFF 或自動追加的鏈。Caddy 前若還有 CDN／另一層代理，`remote_host` 只會是該層代理 IP（仍會共享額度）；請在可信最外層驗證來源、移除使用者提供值，再將唯一驗證過的 IP 安全傳至最末層，未完成前保留選項 0。其他代理亦必須覆寫而非追加，例如直接面向訪客的 Nginx：`proxy_set_header X-Forwarded-For $remote_addr;`（不要用 `$proxy_add_x_forwarded_for`），並同時保留 canonical Host、覆寫 `X-Forwarded-Proto https`、清空 `Forwarded`；不可隨意啟用 real-IP 重寫來信任未知上游。確保後端只能被明確可信代理連線，否則同一可信網段中的惡意 peer 可偽造訪客 IP。上線前應驗證瀏覽器偽造 XFF 被覆寫、兩個訪客有獨立 bucket，缺少／多值 XFF 被應用拒絕，且 `/healthz` 仍只能走原本直接 loopback 例外。
+
 4. 公開模式啟動時驗證 HTTPS origin、可信代理、callback、OAuth 與 Turnstile 完整設定；不符合便拒絕啟動。所有一般請求還須來自可信代理、帶有單一 `X-Forwarded-Proto: https` 及 canonical Host。非可信的 forwarded headers、錯誤 Host／Origin 及跨來源修改會回應 403；沒有 Origin 的非瀏覽器客戶端仍可使用既有 API，但不能用來開始 Turnstile 登入。所有安全模式的 session／state／訪客 cookie 均使用 Secure；另提供 HSTS、nosniff、no-referrer、防嵌框與登入頁專用 CSP。訪客的獨立 CSP、簽署授權及媒體 Range 行為不變。
 
 Docker 本機發布埠也應用 `-p 127.0.0.1:8000:8000`，不能使用不指定主機 IP 的公開 bind。容器內若需 `VIDORA_HOST=0.0.0.0`，同樣需要上面的 HTTPS／可信代理設定，瀏覽器經同機 TLS 代理存取；可信 peer 應是實際容器看見的代理／host gateway IP（依 Docker 平台確認，勿直接複製網段或信任所有容器）。這條路徑僅支援同機／隔離的 backend 通道，不應將明文 backend HTTP 穿越公網或不可信網路。單純 Python localhost 開發不需要代理。
 
 健康探針可在主機／容器內執行 `curl --fail http://127.0.0.1:8000/healthz`：只允許直接 loopback、localhost Host、無 forwarded headers 的精確 `GET /healthz`，僅回傳固定 liveness，不授予應用程式／資料庫／管理員存取。公開代理不應發布此探針；它不是資料庫 readiness 檢查。
 
-**維運者上線前必做驗證：** 使用真實 widget key／允許網域測試 Turnstile、Google callback、有效 TLS 憑證／HTTP→HTTPS 導向、Secure cookie、分享影片 Range／字幕與代理來源 IP。儲存庫測試只使用模擬 Siteverify，不會向 Cloudflare／Google 傳送真實憑證；通過模擬測試不代表已完成真實網域整合。額外速率限制系統不在此次範圍。
+**維運者上線前必做驗證：** 使用真實 widget key／允許網域測試 Turnstile、Google callback、有效 TLS 憑證／HTTP→HTTPS 導向、Secure cookie、分享影片 Range／字幕與代理來源 IP。儲存庫測試只使用模擬 Siteverify，不會向 Cloudflare／Google 傳送真實憑證；通過模擬測試不代表已完成真實網域整合。另需驗證登入限流後台政策、429／Retry-After 與可信來源 IP 選項；可用性與共享額度限制見上方說明。
 
 ## 測試
 

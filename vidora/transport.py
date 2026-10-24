@@ -33,6 +33,18 @@ def _origin(value):
 class Policy:
     origin: str
     proxies: tuple
+    trust_client_ip: bool = False
+
+    def client_ip(self, headers, peer):
+        address = ipaddress.ip_address(peer)
+        if self.trust_client_ip:
+            if not self.secure or not any(address in network for network in self.proxies):
+                raise ValueError("Client IP forwarding requires a trusted HTTPS proxy.")
+            values = headers.get_all("X-Forwarded-For", [])
+            if len(values) != 1 or not values[0] or values[0] != values[0].strip() or "%" in values[0]:
+                raise ValueError("Exactly one canonical client IP header is required.")
+            address = ipaddress.ip_address(values[0])
+        return str(getattr(address, "ipv4_mapped", None) or address)
 
     @property
     def secure(self):
@@ -40,7 +52,7 @@ class Policy:
 
     def request_origin(self, headers, peer):
         forwarded = any(headers.get_all(name) for name in (
-            "Forwarded", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Forwarded-For",
+            "Forwarded", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Forwarded-For", "X-Real-IP",
         ))
         hosts = headers.get_all("Host", [])
         if len(hosts) != 1:
@@ -57,6 +69,7 @@ class Policy:
                     or headers.get_all("X-Forwarded-Host", [host]) != [host]
                     or _origin("https://" + host) != self.origin):
                 raise ValueError("Invalid proxy protocol or public host.")
+            self.client_ip(headers, peer)
             return self.origin
         if forwarded:
             raise ValueError("Forwarded headers from an untrusted peer are forbidden.")
@@ -80,7 +93,12 @@ def policy():
         raise ValueError("Trust specific proxy addresses, never all peers.")
     if bool(origin) != bool(networks):
         raise ValueError("VIDORA_PUBLIC_ORIGIN and VIDORA_TRUSTED_PROXIES must be configured together.")
-    return Policy(origin, networks)
+    trust_client_ip = os.environ.get("VIDORA_TRUST_PROXY_CLIENT_IP", "0")
+    if trust_client_ip not in {"0", "1"}:
+        raise ValueError("VIDORA_TRUST_PROXY_CLIENT_IP must be 0 or 1.")
+    if trust_client_ip == "1" and not origin:
+        raise ValueError("Client IP forwarding requires the trusted HTTPS proxy deployment configuration.")
+    return Policy(origin, networks, trust_client_ip == "1")
 
 
 def validate_config(host, auth_enabled, turnstile_enabled):

@@ -23,7 +23,7 @@ from pathlib import Path
 from http.cookies import SimpleCookie
 
 from . import app_version, admin, ai, auth, backups, budget, captions, jobs, languages, rag, search, speech, store, subtitle_layout, usage
-from . import build_commit, transport
+from . import build_commit, login_limits, transport
 from .admin_routes import AdminRoutes
 from .share_routes import ShareRoutes
 from .downloader import (
@@ -1276,6 +1276,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             if self.command == "GET" and self.path == "/healthz":
                 policy = transport.Policy("", ())
             self._request_origin = policy.request_origin(self.headers, self.client_address[0])
+            self._login_client_ip = policy.client_ip(self.headers, self.client_address[0])
             self._transport_secure = policy.secure
             if self.command in {"POST", "PUT", "PATCH", "DELETE"} and not transport.same_origin(
                     self.headers, self._request_origin):
@@ -1319,12 +1320,14 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
     def log_message(self, format_string, *args):
         print(f"[{self.log_date_time_string()}] {store.redact(format_string % args)}")
 
-    def _json(self, status, payload):
+    def _json(self, status, payload, cookies=()):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for name, value, max_age, secure in cookies:
+            self._set_cookie(name, value, max_age, secure)
         self.end_headers()
         self.wfile.write(body)
 
@@ -1419,11 +1422,35 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             "ai_available": ai.has_api_key(),
         }
 
+    def _login_admission(self, phase):
+        retry = login_limits.admit(self._login_client_ip, phase)
+        if not retry:
+            return True
+        body = json.dumps({"error": "登入嘗試過於頻繁，請冷卻後重試。", "retry_after": retry}, ensure_ascii=False).encode("utf-8")
+        self.send_response(429)
+        self.send_header("Retry-After", str(retry))
+        self.send_header("Cache-Control", "no-store")
+        if phase == "callback":
+            body = (f'<!doctype html><meta charset=utf-8><title>登入冷卻中</title>'
+                    f'<p>登入嘗試過於頻繁，請等待 {retry} 秒。</p>'
+                    f'<a href="/login?retry_after={retry}">返回登入頁面</a>').encode("utf-8")
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+        else:
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return False
+
     def _start_google_login(self, token=None):
         if not auth.enabled():
             return self._error(404, "Google 登入尚未設定。")
         if auth.read_session(self._cookie(auth.COOKIE_NAME)):
+            if self.headers.get("Accept") == "application/json":
+                return self._json(200, {"authorization_url": "/"})
             return self._redirect("/")
+        if not self._login_admission("start"):
+            return
         try:
             if auth.turnstile_enabled():
                 if self.command != "POST":
@@ -1433,6 +1460,9 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         except ValueError as error:
             return self._error(403, error)
         secure = self._secure_auth_cookie()
+        if self.headers.get("Accept") == "application/json":
+            return self._json(200, {"authorization_url": auth.build_authorization_url(state)},
+                              [(auth.STATE_COOKIE_NAME, state, auth.OAUTH_STATE_TTL_SECONDS, secure)])
         return self._redirect(
             auth.build_authorization_url(state),
             [(auth.STATE_COOKIE_NAME, state, auth.OAUTH_STATE_TTL_SECONDS, secure)],
@@ -1441,6 +1471,8 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
     def _google_callback(self, query):
         if not auth.enabled():
             return self._send_html(404, "<!doctype html><meta charset=utf-8><title>登入未設定</title><p>Google 登入尚未設定。</p>")
+        if not self._login_admission("callback"):
+            return
         secure = self._secure_auth_cookie()
         clear_state = (auth.STATE_COOKIE_NAME, "", 0, secure)
         state = query.get("state", [""])[0]

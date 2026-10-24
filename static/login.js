@@ -4,21 +4,61 @@
   const target = document.getElementById("loginError");
   let ready = false;
   let challengeEnabled = true;
+  let submitting = false;
+  let coolingUntil = 0;
+  let timer;
   const setReady = (value) => {
     ready = value;
-    button.setAttribute("aria-disabled", String(!value));
+    button.setAttribute("aria-disabled", String(!value || submitting || coolingUntil > Date.now()));
   };
   const showError = (message) => {
     target.textContent = message;
     target.hidden = false;
   };
-  button.addEventListener("click", (event) => {
-    if (!ready || challengeEnabled) event.preventDefault();
-    if (ready && challengeEnabled) {
-      setReady(false);
-      form.submit();
+  const cool = (seconds) => {
+    const delay = Math.max(1, Math.min(86400, Number(seconds) || 1));
+    coolingUntil = Date.now() + delay * 1000;
+    clearInterval(timer);
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((coolingUntil - Date.now()) / 1000));
+      setReady(ready);
+      if (remaining) showError(`登入嘗試過於頻繁，請等待 ${remaining} 秒後重試。`);
+      else {
+        clearInterval(timer);
+        showError("冷卻已結束，請完成驗證後重新登入。");
+      }
+    };
+    tick();
+    timer = setInterval(tick, 1000);
+  };
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!ready || submitting || coolingUntil > Date.now()) return;
+    submitting = true;
+    setReady(false);
+    let navigating = false;
+    try {
+      const response = await fetch("/auth/google", {
+        method: challengeEnabled ? "POST" : "GET", credentials: "same-origin", cache: "no-store",
+        headers: {Accept: "application/json", ...(challengeEnabled ? {"Content-Type": "application/x-www-form-urlencoded"} : {})},
+        ...(challengeEnabled ? {body: new URLSearchParams(new FormData(form))} : {}),
+      });
+      const data = await response.json();
+      if (response.status === 429) { cool(response.headers.get("Retry-After") || data.retry_after); return; }
+      if (!response.ok) throw new Error(data.error || "登入失敗，請重試。");
+      window.location.assign(data.authorization_url);
+      navigating = true;
+    } catch (error) { showError(error.message || "登入失敗，請重試。"); }
+    finally {
+      submitting = navigating;
+      if (!navigating && challengeEnabled) window.turnstile?.reset();
+      setReady(!challengeEnabled);
     }
-  });
+  };
+  button.addEventListener("click", submit);
+  form.addEventListener("submit", submit);
+  const initialCooldown = Number(new URLSearchParams(window.location.search).get("retry_after"));
+  if (initialCooldown > 0) cool(initialCooldown);
   const messages = {
     cancelled: "已取消 Google 登入，請重新登入。",
     missing_code: "Google 沒有回傳登入碼，請再試一次。",

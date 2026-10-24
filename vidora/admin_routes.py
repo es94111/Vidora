@@ -3,7 +3,7 @@ import json
 import re
 import urllib.parse
 
-from . import access, admin, alerts, auth, backups, costs, pricing_catalog, quality, store
+from . import access, admin, alerts, auth, backups, costs, login_limits, pricing_catalog, quality, store
 
 
 class AdminRoutes:
@@ -42,7 +42,8 @@ class AdminRoutes:
             return self._error(500, "後台操作失敗，請檢查服務錯誤紀錄與伺服器狀態。")
 
     def _admin_get(self, suffix, query, actor):
-        single = {"overview": admin.overview, "health": admin.health, "retention": admin.retention}
+        single = {"overview": admin.overview, "health": admin.health, "retention": admin.retention,
+                  "login-rate-limit": login_limits.settings}
         single.update({"alerts/settings": alerts.get_settings, "backups/settings": backups.get_settings, "budgets": costs.get_budgets})
         lists = {"users": admin.list_users, "services": admin.list_services, "keys": admin.list_keys,
                  "alerts": alerts.list_alerts, "backups": backups.list_backups, "pricing": costs.list_pricing}
@@ -110,6 +111,8 @@ class AdminRoutes:
                     self.close_connection = True
 
     def _admin_write(self, method, suffix, payload, actor):
+        if method == "PUT" and suffix == "login-rate-limit":
+            return self._json(200, login_limits.save_settings(actor, payload))
         if method == "PUT" and suffix in {"alerts/settings", "backups/settings", "budgets"}:
             function = {"alerts/settings": alerts.save_settings, "backups/settings": backups.save_settings,
                         "budgets": costs.save_budgets}[suffix]

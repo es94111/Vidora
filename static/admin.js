@@ -12,6 +12,7 @@ const SECTIONS = {
   jobs: { title: "處理工作", eyebrow: "CROSS-WORKSPACE OPERATIONS", description: "檢視所有使用者的背景工作與處理日誌，可取消進行中的工作或重試失敗的工作。" },
   health: { title: "系統健康", eyebrow: "LOCAL SYSTEM READINESS", description: "檢查本機設定、儲存空間與必要相依項目。此處不是外部 AI 服務的即時健康探測。" },
   retention: { title: "資料保留政策", eyebrow: "KEEP ONLY WHAT YOU NEED", description: "設定紀錄保留期限，讓系統定期維護；必要時也可手動執行清理。" },
+  "login-rate-limit": { title: "登入限流", eyebrow: "LOGIN ADMISSION CONTROL", description: "全站登入與 OAuth callback 保護；僅完整管理員可設定，不影響訪客分享的獨立限流。" },
   roles: { title: "管理角色", eyebrow: "LEAST PRIVILEGE BY DESIGN", description: "管理角色僅能由部署環境授予。每次 API 都重新驗證權限，無法在網頁自行升級。" },
   alerts: { title: "異常通知", eyebrow: "KNOW BEFORE IT ESCALATES", description: "集中追蹤失敗率、卡住工作、請求配額及預算警示；可啟用自訂 HTTPS Webhook。" },
   backups: { title: "備份與復原", eyebrow: "RECOVERY WITH CONFIDENCE", description: "排程資料庫與本機媒體備份，驗證完整性與下載。還原只能在停機後使用指令執行。", create: "立即備份" },
@@ -20,7 +21,7 @@ const SECTIONS = {
   pricing: { title: "模型單價", eyebrow: "TRANSPARENT TOKEN PRICING", description: "手動單價優先；未匹配時使用自動同步的 TokenUsageInsights 價格目錄。變更不會追溯重算歷史請求。", create: "新增模型單價" },
   budgets: { title: "月預算", eyebrow: "WARN, NEVER BLOCK", description: "設定全站與每使用者的 UTC 月預算及警示比例；僅供估算警示，不取代原有請求次數配額。" },
 };
-const SECTION_CAPABILITIES = { retention: "settings.read", pricing: "pricing.read", budgets: "budgets.read", roles: "users.read" };
+const SECTION_CAPABILITIES = { "login-rate-limit": "settings.read", retention: "settings.read", pricing: "pricing.read", budgets: "budgets.read", roles: "users.read" };
 const ROLE_LABELS = { admin: "完整管理員", operator: "營運管理", viewer: "唯讀檢視" };
 function can(capability) { return adminState.session?.admin_capabilities?.includes(capability) === true; }
 function canView(section) { return can(SECTION_CAPABILITIES[section] || `${section}.read`); }
@@ -451,6 +452,7 @@ async function loadSection() {
     else if (section === "overview") content = renderOverview(data);
     else if (section === "roles") content = renderRoles();
     else if (section === "health") content = renderHealth(data);
+    else if (section === "login-rate-limit") content = renderLoginRateLimit(data);
     else content = renderRetention(data);
     $("#pageContent").replaceChildren(content);
     $("#updatedAt").textContent = `更新於 ${utcDate(new Date().toISOString())} UTC`;
@@ -1406,6 +1408,39 @@ function renderHealth(data) {
   panel.append(data.checks.length ? checks : emptyState("尚無檢查結果", "請稍後重新整理。"));
   root.append(panel);
   return root;
+}
+
+function renderLoginRateLimit(data) {
+  const panel = element("section", "panel");
+  panel.append(panelHeading("全站登入限流", "成功與失敗都計數；登入啟動與 callback 各自計算，超限請求不延長冷卻。"));
+  panel.append(element("p", "", "預設以 TCP 來源 IP 分組，代理訪客共享額度；部署者可依文件明確啟用可信代理來源 IP，依訪客分開計數。政策存於加密資料庫，下一次要求生效；既有冷卻不提前解除。"));
+  const form = element("form", "retention-form");
+  const fields = element("div", "form-fields");
+  const controls = {};
+  [["attempts", "時間窗內允許次數", 1, 100], ["window_seconds", "時間窗（秒）", 60, 3600], ["cooldown_seconds", "冷卻（秒）", 30, 86400]].forEach(([key, label, min, max]) => {
+    const field = inputField(key, label, data[key], { type: "number", min, max, step: 1, required: true, help: `${min}–${max}` });
+    field.input.id = `login-limit-${key}`;
+    field.node.querySelector("label").htmlFor = field.input.id;
+    controls[key] = field.input;
+    fields.append(field.node);
+  });
+  const save = element("button", "button primary", "儲存登入限流");
+  save.type = "submit";
+  save.disabled = !can("settings.write");
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (save.disabled || !can("settings.write") || !form.reportValidity()) return;
+    save.disabled = true;
+    try {
+      const body = Object.fromEntries(Object.entries(controls).map(([key, input]) => [key, Number(input.value)]));
+      await api("/api/admin/login-rate-limit", { method: "PUT", body });
+      notify("登入限流政策已儲存，後續要求立即套用。");
+    } catch (error) { notify(error.message, true); }
+    finally { save.disabled = !can("settings.write"); }
+  });
+  form.append(fields, save);
+  panel.append(form);
+  return panel;
 }
 
 function renderRetention(data) {

@@ -768,6 +768,16 @@ def _folder_library(db, owner):
         raise MigrationError("資料夾分享升級後的外鍵驗證失敗。")
 
 
+def _login_rate_limit(db, owner):
+    db.execute("""CREATE TABLE login_rate_limit_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        attempts INTEGER NOT NULL CHECK (attempts BETWEEN 1 AND 100),
+        window_seconds INTEGER NOT NULL CHECK (window_seconds BETWEEN 60 AND 3600),
+        cooldown_seconds INTEGER NOT NULL CHECK (cooldown_seconds BETWEEN 30 AND 86400)
+    )""")
+    db.execute("INSERT INTO login_rate_limit_settings VALUES (1, 10, 300, 600)")
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -793,6 +803,7 @@ MIGRATIONS = (
     (22, "job_execution_start", _job_execution_start),
     (23, "video_sharing", _video_sharing),
     (24, "folder_library", _folder_library),
+    (25, "login_rate_limit", _login_rate_limit),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 
