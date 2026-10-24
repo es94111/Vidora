@@ -224,7 +224,8 @@ class LibraryConflictTests(StoreTestCase):
                 db.execute("INSERT INTO video_shares "
                            "(id, folder_id, owner, token_hash, source_version, created_at) "
                            "VALUES (?, ?, ?, ?, 1, 1)", (key, folder, OWNER, key))
-                db.executemany("INSERT INTO folder_share_videos VALUES (?, ?, 1)",
+                db.executemany("INSERT INTO folder_share_videos "
+                               "(share_id, video_id, source_version) VALUES (?, ?, 1)",
                                [(key, video_id) for video_id in ids])
         share(self.source, "source", [self.ids[1], self.ids[3]])
         undo = self.move()

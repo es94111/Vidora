@@ -87,6 +87,40 @@ class ShareChangeTests(StoreTestCase):
         self.assertEqual(error.exception.status, 409)
         self.assertEqual(self.listed()['video_ids'], [])
 
+    def test_move_undo_records_both_withdrawals_without_restoring_grants_or_sending_mail(self):
+        before = store.folder_order_snapshot(self.folder, OWNER)
+        source_token = fixtures.token_of(self.share)
+        source_session = sharing.open_view(source_token, {}, 'source-client')['session']
+        target = store.create_folder('Undo target', owner=OWNER)['id']
+        with mock.patch.object(sharing, '_send_message') as sent:
+            moved = store.move_videos([self.first['id']], target, OWNER, include_undo=True)
+            target_share = sharing.create_share(
+                None, OWNER, {'video_ids': [self.first['id']]}, folder_id=target)
+            target_token = fixtures.token_of(target_share)
+            target_session = sharing.open_view(target_token, {}, 'target-client')['session']
+            self.assertEqual(self.listed()['changes']['removed'], 1)
+            self.assertEqual(sharing.folder_view(target_token, target_session)['videos'][0]['id'],
+                             self.first['id'])
+            store.undo_move(moved['undo']['id'], OWNER)
+            sent.assert_not_called()
+        for folder, token, session in ((self.folder, source_token, source_session),
+                                       (target, target_token, target_session)):
+            share = sharing.list_shares(None, OWNER, folder_id=folder)[0]
+            self.assertEqual((share['changes']['added'], share['changes']['removed']), (0, 1))
+            self.assertEqual(share['video_ids'], [])
+            self.assertEqual([row['action'] for row in share['change_history']], ['removed'])
+            self.assertEqual(sharing.folder_view(token, session)['videos'], [])
+            with self.assertRaises(sharing.ShareError):
+                sharing.authorized_video(token, session, self.first['id'])
+        restored = store.folder_order_snapshot(self.folder, OWNER)
+        self.assertEqual([row['id'] for row in restored['videos']],
+                         [row['id'] for row in before['videos']])
+        self.assertGreater(restored['revision'], before['revision'])
+        with self.assertRaises(store.LibraryConflict):
+            store.reorder_folder_videos(self.folder, [self.second['id'], self.first['id']],
+                                        OWNER, expected_revision=before['revision'])
+        self.assertEqual(store.list_move_undos(OWNER), [])
+
     def test_automatic_move_source_owner_archive_and_delete_journal(self):
         target = store.create_folder('Synthetic target', owner=OWNER)['id']
         cases = [

@@ -221,11 +221,12 @@ class FolderLibraryTests(unittest.TestCase):
             db.commit()
             before = [tuple(row) for row in db.execute(
                 "SELECT id, folder_position FROM videos ORDER BY id")]
-            self.assertEqual(migrations.upgrade(db, self.data_dir / "backups", OWNER), [25])
+            self.assertEqual(migrations.upgrade(db, self.data_dir / "backups", OWNER),
+                             [version for version, _, _ in migrations.MIGRATIONS if version > 24])
             self.assertEqual([tuple(row) for row in db.execute(
                 "SELECT id, folder_position FROM videos ORDER BY id")], before)
             self.assertEqual([tuple(row) for row in db.execute(
-                "SELECT * FROM folder_share_videos")], [('folder', 'a', 1)])
+                "SELECT share_id, video_id, source_version FROM folder_share_videos")], [('folder', 'a', 1)])
             self.assertEqual(db.execute("SELECT library_revision FROM folders WHERE id = 'f'").fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM library_move_undos").fetchone()[0], 0)
             db.execute("DELETE FROM videos WHERE id = 'a'")
