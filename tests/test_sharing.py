@@ -1,6 +1,8 @@
 import io
 import json
 import os
+import secrets
+import uuid
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -68,8 +70,92 @@ class SharingStoreTests(StoreTestCase):
         self.assertTrue(sharing._password_matches("correct password", row["password_hash"]))
         listed = sharing.list_shares(self.video["id"], OWNER)[0]
         self.assertTrue(listed["password_protected"])
-        for key in ("path", "token", "token_hash", "password", "password_hash", "video_id", "media_key"):
+        self.assertEqual(listed["path"], created["path"])
+        self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["path"], created["path"])
+        for key in ("token", "token_hash", "password", "password_hash", "video_id", "media_key"):
             self.assertNotIn(key, listed)
+
+    def legacy_share(self, **settings):
+        created = self.create(**settings)
+        legacy = secrets.token_urlsafe(32)
+        with store.connect() as db:
+            db.execute("UPDATE video_shares SET token_hash = ? WHERE id = ?", (sharing._hash(legacy), created["id"]))
+        return created, legacy
+
+    def test_legacy_random_link_and_repeatable_alias_share_limits_sessions_and_revocation(self):
+        created, legacy = self.legacy_share(max_views=2, password="correct password", label="Legacy")
+        alias = token_of(sharing.list_shares(self.video["id"], OWNER)[0])
+        self.assertNotEqual(alias, legacy)
+        self.assertEqual(alias, token_of(created))
+        first = sharing.open_view(legacy, {"password": "correct password"}, "client")
+        second = sharing.open_view(alias, {"password": "correct password"}, "client")
+        for token in (legacy, alias):
+            sharing.authorized_view(token, first["session"])
+            sharing.authorized_view(token, second["session"])
+            with self.assertRaises(sharing.ShareError) as caught:
+                sharing.open_view(token, {"password": "correct password"}, "client")
+            self.assertEqual(caught.exception.status, 410)
+        row = sharing.list_shares(self.video["id"], OWNER)[0]
+        self.assertEqual(row["id"], created["id"])
+        self.assertEqual(row["label"], "Legacy")
+        self.assertEqual(row["view_count"], 2)
+        self.assertEqual(sum(day["views"] for day in row["daily_views"]), 2)
+        sharing.revoke_share(self.video["id"], created["id"], OWNER)
+        for token in (legacy, alias):
+            with self.assertRaises(sharing.ShareError) as caught:
+                sharing.authorized_view(token, first["session"])
+            self.assertEqual(caught.exception.status, 410)
+
+    def test_aliases_share_password_attempt_rate_limit(self):
+        created, legacy = self.legacy_share(password="correct password")
+        alias = token_of(created)
+        for index in range(10):
+            with self.assertRaises(sharing.ShareError) as caught:
+                sharing.open_view(legacy if index % 2 else alias, {"password": "wrong password"}, "client")
+            self.assertEqual(caught.exception.status, 403)
+        for token in (legacy, alias):
+            with self.assertRaises(sharing.ShareError) as caught:
+                sharing.open_view(token, {"password": "correct password"}, "client")
+            self.assertEqual(caught.exception.status, 429)
+
+    def test_otp_challenge_is_single_use_across_legacy_and_alias_urls(self):
+        created, legacy = self.legacy_share(allowed_emails=[RECIPIENT])
+        challenge = sharing.request_code(legacy, {"email": RECIPIENT}, "client")["challenge"]
+        payload = {"email": RECIPIENT, "challenge": challenge, "code": self.sent.call_args.args[1]}
+        view = sharing.open_view(token_of(created), payload, "client")
+        sharing.authorized_view(legacy, view["session"])
+        with self.assertRaises(sharing.ShareError) as caught:
+            sharing.open_view(legacy, payload, "client")
+        self.assertEqual(caught.exception.status, 403)
+        self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["view_count"], 1)
+
+    def test_signed_alias_rejects_tampering_invalid_encoding_and_unknown_share(self):
+        created, _ = self.legacy_share()
+        token = token_of(created)
+        tokens = ["", "a" * 42, "a" * 44, "!" * 43, None,
+                  ("A" if token[0] != "A" else "B") + token[1:],
+                  token[:-2] + ("A" if token[-2] != "A" else "B") + token[-1],
+                  sharing._share_token(str(uuid.uuid4()))]
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        tokens.append(token[:-1] + alphabet[alphabet.index(token[-1]) + 1])
+        for invalid in tokens:
+            with self.subTest(token=invalid), self.assertRaises(sharing.ShareError) as caught:
+                sharing.share_info(invalid)
+            self.assertEqual(caught.exception.status, 404)
+
+    def test_secret_rotation_changes_alias_but_preserves_original_hashed_link(self):
+        created = self.create()
+        original = token_of(created)
+        with mock.patch.dict(os.environ, {"VIDORA_SESSION_SECRET": "t" * 40}):
+            changed = token_of(sharing.list_shares(self.video["id"], OWNER)[0])
+            self.assertNotEqual(changed, original)
+            sharing.share_info(original)
+            access = sharing.open_view(changed, {}, "client")
+            sharing.authorized_view(original, access["session"])
+        sharing.share_info(original)
+        with self.assertRaises(sharing.ShareError) as caught:
+            sharing.share_info(changed)
+        self.assertEqual(caught.exception.status, 404)
 
     def test_owner_scope_applies_to_create_list_and_revoke(self):
         created = self.create()
@@ -456,6 +542,25 @@ class SharingRouteTests(ApiTestCase):
         self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["view_count"], 1)
         self.assertEqual(self.http("POST", path + "open", {}, cookie)[0], 410)
 
+    def test_legacy_and_redisplayed_alias_both_stream_and_revoke_as_one_share(self):
+        created = self.create(max_views=2)
+        legacy = secrets.token_urlsafe(32)
+        with store.connect() as db:
+            db.execute("UPDATE video_shares SET token_hash = ? WHERE id = ?", (sharing._hash(legacy), created["id"]))
+        _, _, body = self.http("GET", self.owner_path, cookie=self.owner_cookie)
+        alias = json.loads(body)["shares"][0]
+        self.assertEqual(alias["path"], created["path"])
+        for path in (f"/s/{legacy}/", alias["path"]):
+            view, cookie, headers = self.open({"path": path})
+            self.assertIn("Path=" + path, headers.get("Set-Cookie"))
+            status, _, body = self.http("GET", view["media_url"], cookie=cookie, headers={"Range": "bytes=0-3"})
+            self.assertEqual((status, body), (206, b"0123"))
+            self.assertEqual(self.http("GET", path + "captions/bilingual.vtt", cookie=cookie)[0], 200)
+        self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["view_count"], 2)
+        self.assertEqual(self.http("DELETE", self.owner_path + "/" + created["id"], cookie=self.owner_cookie)[0], 200)
+        for path in (f"/s/{legacy}/", alias["path"]):
+            self.assertEqual(self.http("GET", path + "info")[0], 410)
+
     def test_reopening_with_existing_cookie_is_a_new_counted_view(self):
         created = self.create()
         _, cookie, _ = self.open(created)
@@ -506,7 +611,7 @@ class SharingRouteTests(ApiTestCase):
                                        headers={"Origin": "https://attacker.example"})[0], 403)
         self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["view_count"], 0)
 
-    def test_management_does_not_reveal_link_token_on_reload(self):
+    def test_management_redisplays_same_link_only_to_authenticated_owner(self):
         created = self.create()
         status, _, body = self.http("GET", self.owner_path, cookie=self.owner_cookie)
         self.assertEqual(status, 200)
@@ -514,8 +619,13 @@ class SharingRouteTests(ApiTestCase):
         self.assertTrue(payload["sharing_enabled"])
         self.assertTrue(payload["email_available"])
         self.assertEqual(payload["shares"][0]["id"], created["id"])
-        self.assertNotIn(token_of(created).encode(), body)
-        self.assertNotIn(b'"path"', body)
+        self.assertEqual(payload["shares"][0]["path"], created["path"])
+        self.assertEqual(self.http("GET", self.owner_path, cookie=self.owner_cookie)[1].get("Cache-Control"), "no-store")
+        self.assertEqual(self.http("GET", self.owner_path)[0], 401)
+        foreign = f"{auth.COOKIE_NAME}={auth.create_session(OTHER, 'other')}"
+        self.assertEqual(self.http("GET", self.owner_path, cookie=foreign)[0], 404)
+        self.assertNotIn(b'"token_hash"', body)
+        self.assertNotIn(b'"password_hash"', body)
 
     def test_owner_link_requires_login_configuration_and_password_validation(self):
         with mock.patch.dict(os.environ, {"VIDORA_GOOGLE_CLIENT_ID": ""}):

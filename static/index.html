@@ -523,18 +523,14 @@
       <div><h2 id="shareManagerTitle">外部影片分享</h2><p id="shareManagerVideo"></p></div>
       <button class="icon-button" id="shareManagerClose" type="button" aria-label="關閉分享管理">×</button>
     </header>
-    <p id="shareManagerIntro">訪客只能在獨立頁面觀看影片與允許的字幕，無法使用工作區功能。每部影片可建立多個連結，各自設定限制或取消分享。</p>
+    <p id="shareManagerIntro">訪客可在獨立頁面播放影片、調整個人觀看設定與截圖，無法使用 AI、上傳影片或修改工作區資料。每部影片可建立多個連結，各自設定限制或取消分享。</p>
     <p class="share-manager-error" id="shareManagerError" role="alert" hidden></p>
     <p class="share-manager-status" id="shareManagerStatus" role="status" aria-live="polite"></p>
     <section class="share-manager-notice" id="shareManagerUnavailable" hidden aria-labelledby="shareUnavailableTitle">
       <h3 id="shareUnavailableTitle">目前無法對外分享</h3>
       <p>為保護本機模式的影片與 API，請先請管理員啟用 Google 登入，再建立外部分享連結。</p>
     </section>
-    <section class="share-created" id="shareCreated" hidden aria-labelledby="shareCreatedTitle">
-      <h3 id="shareCreatedTitle">請立即複製並保存新連結</h3>
-      <p>完整網址只會在這次開啟的管理視窗顯示，關閉後無法再取回。系統不儲存可還原的分享網址；請妥善保管，勿公開張貼。</p>
-      <div id="shareCreatedLinks"></div>
-    </section>
+    <p class="share-manager-help">分享清單會持續顯示完整網址，可隨時重新開啟並複製。舊版分享會提供同一分享的固定網址，原網址仍有效；請妥善保管，勿公開張貼。</p>
     <form id="shareCreateForm">
       <fieldset id="shareCreateFields" disabled>
         <legend>建立新連結</legend>
@@ -558,7 +554,7 @@
     </form>
     <section aria-labelledby="shareListTitle">
       <div class="share-manager-list-heading"><h3 id="shareListTitle">連結與觀看統計</h3><button id="shareRefreshButton" type="button">重新整理</button></div>
-      <p class="share-manager-help">既有連結只能管理與查看統計，無法再次取得完整網址。取消後，已開啟的播放頁會於下一次授權檢查停止（最遲約 15 秒）。</p>
+      <p class="share-manager-help">可隨時查看、複製完整網址與觀看統計。取消後，所有對應網址都會失效；已開啟的播放頁會於下一次授權檢查停止（最遲約 15 秒）。</p>
       <div class="share-link-list" id="shareLinkList"></div>
     </section>
   </dialog>

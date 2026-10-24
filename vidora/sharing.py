@@ -1,4 +1,5 @@
 """Revocable, video-scoped guest access, separate from application login sessions."""
+import base64
 import hashlib
 import hmac
 import json
@@ -102,6 +103,13 @@ def _hash(value):
 def _mac(value):
     key = os.environ.get("VIDORA_SESSION_SECRET", "").strip().encode("utf-8")
     return hmac.new(key, value.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _share_token(share_id):
+    # A domain-separated 128-bit MAC makes the random share UUID redisplayable
+    # without storing a bearer credential or changing the existing URL format.
+    signature = bytes.fromhex(_mac(f"share-link:v1:{share_id}"))[:16]
+    return base64.urlsafe_b64encode(uuid.UUID(share_id).bytes + signature).decode("ascii").rstrip("=")
 
 
 def enabled():
@@ -247,8 +255,8 @@ def create_share(video_id, owner, payload):
     watermark = _boolean(payload, "watermark_enabled", True)
     watermark_text = _text(payload.get("watermark_text", "僅供授權觀看"), "浮水印文字", 80)
     subtitles = _boolean(payload, "subtitles_enabled", True)
-    token = secrets.token_urlsafe(32)
     share_id = str(uuid.uuid4())
+    token = _share_token(share_id)
     password_hash = _password_hash(password) if password else ""
     with store.connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -324,7 +332,8 @@ def list_shares(video_id, owner):
             item.update({key: _iso(row[key]) for key in ("created_at", "expires_at", "revoked_at", "last_view_at")})
             item.update({key: bool(row[key]) for key in ("watermark_enabled", "subtitles_enabled")})
             item.update(password_protected=bool(row["password_hash"]), allowed_emails=json.loads(row["allowed_emails_json"]),
-                        status=status if owner_allowed or status != "active" else "unavailable")
+                        status=status if owner_allowed or status != "active" else "unavailable",
+                        path=f"/s/{_share_token(row['id'])}/" if owner_allowed else None)
             item["daily_views"] = [dict(r) for r in db.execute(
                 "SELECT day, views FROM share_daily_views WHERE share_id = ? AND day >= ? ORDER BY day",
                 (row["id"], _iso(now - (HISTORY_DAYS - 1) * 86400)[:10]),
@@ -350,10 +359,24 @@ def revoke_share(video_id, share_id, owner):
         db.execute("DELETE FROM share_challenges WHERE share_id = ?", (share_id,))
 
 
+def _find_share(db, token):
+    if not isinstance(token, str) or not re.fullmatch(TOKEN_PATTERN, token):
+        return None
+    row = db.execute(_SHARE_QUERY + "WHERE s.token_hash = ?", (_hash(token),)).fetchone()
+    if row is not None:
+        return row
+    # Legacy random links still resolve by hash; their redisplayable alias
+    # resolves to the same row, not a new share or a separate viewing allowance.
+    share_id = str(uuid.UUID(bytes=base64.urlsafe_b64decode(token + "=")[:16]))
+    if not hmac.compare_digest(token, _share_token(share_id)):
+        return None
+    return db.execute(_SHARE_QUERY + "WHERE s.id = ?", (share_id,)).fetchone()
+
+
 def _lookup(token, capacity=True):
     _require_enabled()
     with store.connect() as db:
-        row = db.execute(_SHARE_QUERY + "WHERE s.token_hash = ?", (_hash(token),)).fetchone()
+        row = _find_share(db, token)
     return _assert_active(row, _now(), capacity)
 
 
@@ -387,12 +410,11 @@ def _limits(limits):
         raise ShareError(429, "嘗試次數過多，請稍後再試。")
 
 
-def _access_limit(token, client, protected):
+def _access_limit(share_id, client, protected):
     identity = _mac(f"client:{client}")
-    token_hash = _hash(token)
     maximum, seconds = (10, 600) if protected else (60, 60)
-    _limits([(f"access:{token_hash}:{identity}", maximum, seconds),
-             (f"access-total:{token_hash}", maximum * 30, seconds)])
+    _limits([(f"access:{share_id}:{identity}", maximum, seconds),
+             (f"access-total:{share_id}", maximum * 30, seconds)])
 
 
 def request_code(token, payload, client):
@@ -402,7 +424,7 @@ def request_code(token, payload, client):
     if not email_available():
         raise ShareError(503, "郵件驗證服務尚未就緒，請聯絡分享者。")
     email = _email(payload.get("email", ""))
-    _access_limit(token, client, True)
+    _access_limit(row["id"], client, True)
     if not _password_matches(payload.get("password", ""), row["password_hash"]):
         raise ShareError(403, "分享密碼不正確。")
     email_key = _mac(email)
@@ -437,7 +459,7 @@ def request_code(token, payload, client):
 def open_view(token, payload, client):
     row = _lookup(token)
     recipients = json.loads(row["allowed_emails_json"])
-    _access_limit(token, client, bool(recipients or row["password_hash"]))
+    _access_limit(row["id"], client, bool(recipients or row["password_hash"]))
     if not _password_matches(payload.get("password", ""), row["password_hash"]):
         raise ShareError(403, "分享密碼或驗證碼不正確。")
     email = _email(payload.get("email", "")) if recipients else ""
@@ -486,7 +508,7 @@ def authorized_view(token, session):
         raise ShareError(401, "請先通過分享驗證以觀看影片。")
     now = _now()
     with store.connect() as db:
-        row = db.execute(_SHARE_QUERY + "WHERE s.token_hash = ?", (_hash(token),)).fetchone()
+        row = _find_share(db, token)
         _assert_active(row, now, capacity=False)
         view = db.execute("SELECT viewer_email, expires_at FROM share_views WHERE session_hash = ? AND share_id = ?",
                           (_hash(session), row["id"])).fetchone()

@@ -53,6 +53,8 @@ class SharingFrontendContractTests(unittest.TestCase):
         self.assertIn("window.VidoraSharing?.init({", app)
         self.assertIn('request, getVideo: () => state.video, openDialog, closeDialog, dialog: $("#shareManagerDialog")', app)
         self.assertIn('aria-labelledby="shareManagerTitle"', index)
+        self.assertNotIn("無法再次取得完整網址", index)
+        self.assertIn("可隨時查看、複製完整網址", index)
         script = (STATIC / "share-manager.js").read_text(encoding="utf-8")
         self.assertNotIn(".showModal(", script)
         self.assertIn("hooks.openDialog(dialog,", script)
@@ -67,7 +69,11 @@ class SharingFrontendContractTests(unittest.TestCase):
         self.assertIn('lang="zh-Hant"', source)
         scripts = [attrs["src"] for tag, attrs in markup.tags if tag == "script"]
         self.assertEqual(scripts, ["/static/share.js"])
-        self.assertFalse(any(tag == "a" for tag, _ in markup.tags), "Guests have no library, download or internal navigation links")
+        self.assertFalse(any(tag == "a" for tag, _ in markup.tags), "Guests have no library, video/subtitle download or internal navigation links")
+        self.assertIn('id="shareSnapshotCanvas"', source)
+        self.assertIn('id="shareViewingFields" disabled', source)
+        self.assertIn('id="shareCaptionSize"', source)
+        self.assertIn('id="shareSaveSnapshot"', source)
         ids = {attrs.get("id") for _, attrs in markup.tags}
         self.assertFalse(ids & {"askForm", "studyView", "videoList", "newVideoButton", "subtitleEditorDialog", "readingDialog", "downloadVideoLink"})
         self.assertTrue({"shareUnlockForm", "sharePlayback", "shareWatermark"} <= ids)

@@ -12,7 +12,6 @@
   let loading = false;
   let submitting = false;
   let shares = [];
-  const freshLinks = new Map();
 
   function node(tag, text, className) {
     const element = document.createElement(tag);
@@ -31,9 +30,6 @@
   }
   function clearSecrets() {
     $("sharePassword").value = "";
-    freshLinks.clear();
-    $("shareCreatedLinks").replaceChildren();
-    $("shareCreated").hidden = true;
   }
   function reset() {
     revision += 1;
@@ -105,7 +101,7 @@
       const recent = node("ul");
       (share.recent_views || []).forEach((row) => recent.append(node("li", `${formatDate(row.started_at)} · ${row.email || "未驗證電子郵件的訪客"}`)));
       details.append(node("h5", "最近觀看（電子郵件已遮罩）"), recent.children.length ? recent : node("p", "尚無觀看紀錄。"));
-      card.append(heading, facts, details);
+      card.append(heading, linkControls(share, scope), facts, details);
       if (!share.revoked_at && share.status !== "revoked") {
         const actions = node("div", undefined, "share-link-actions");
         const revoke = node("button", "取消分享", "share-danger");
@@ -176,46 +172,47 @@
   }
   function absoluteShareUrl(path) {
     const url = new URL(path, window.location.origin);
-    if (url.origin !== window.location.origin || !/^\/s\/[A-Za-z0-9_-]+\/$/.test(url.pathname) || url.search || url.hash) throw new Error("分享已建立，但未取得有效網址。請重新建立連結並取消剛才的分享。");
+    if (url.origin !== window.location.origin || !/^\/s\/[A-Za-z0-9_-]+\/$/.test(url.pathname) || url.search || url.hash) throw new Error("未取得有效分享網址，請重新整理清單或聯絡管理員。");
     return url.href;
   }
-  function renderFreshLinks(scope) {
-    const list = $("shareCreatedLinks");
-    list.replaceChildren();
-    $("shareCreated").hidden = freshLinks.size === 0;
-    [...freshLinks.values()].reverse().forEach((link) => {
-      const group = node("div", undefined, "share-created-link");
-      const label = node("label", `${link.label || "未命名連結"} · 新分享網址`);
-      const row = node("div", undefined, "share-created-copy");
-      const input = node("input");
-      input.type = "text";
-      input.readOnly = true;
-      input.value = link.url;
-      input.setAttribute("aria-label", `${link.label || "未命名連結"}的分享網址`);
-      const copy = node("button", "複製網址");
-      copy.type = "button";
-      copy.addEventListener("click", async () => {
-        if (!current(scope) || copy.disabled) return;
-        copy.disabled = true;
-        let copied = false;
-        try {
-          if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(link.url); copied = true; }
-        } catch (_) { /* A selected read-only field remains usable without clipboard permission. */ }
-        if (!current(scope)) return;
-        if (!copied) {
-          input.focus();
-          input.select();
-          input.setSelectionRange(0, input.value.length);
-          try { copied = Boolean(document.execCommand?.("copy")); } catch (_) { copied = false; }
-        }
-        message("shareManagerStatus", copied ? "分享網址已複製。請另外傳送密碼。" : "無法自動複製，網址已選取。請按 Ctrl+C（Mac：⌘C），或長按複製。");
-        copy.disabled = false;
-      });
-      label.append(input);
-      row.append(label, copy);
-      group.append(row);
-      list.append(group);
+  function linkControls(share, scope) {
+    const group = node("div", undefined, "share-link-copy");
+    let url;
+    try {
+      if (!share.path) throw new Error("分享目前無法使用，請確認登入設定或聯絡管理員。");
+      url = absoluteShareUrl(share.path);
+    } catch (error) { group.append(node("p", error.message, "share-manager-help")); return group; }
+    const label = node("label", "分享網址");
+    const row = node("div", undefined, "share-created-copy");
+    const input = node("input");
+    input.type = "text";
+    input.readOnly = true;
+    input.value = url;
+    input.setAttribute("aria-label", `${share.label || "未命名連結"}的分享網址`);
+    const copy = node("button", "複製網址");
+    copy.type = "button";
+    copy.addEventListener("click", async () => {
+      if (!current(scope) || copy.disabled) return;
+      copy.disabled = true;
+      let copied = false;
+      try {
+        if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(url); copied = true; }
+      } catch (_) { /* A selected read-only field remains usable without clipboard permission. */ }
+      if (!current(scope)) return;
+      if (!copied) {
+        input.focus();
+        input.select();
+        input.setSelectionRange(0, input.value.length);
+        try { copied = Boolean(document.execCommand?.("copy")); } catch (_) { copied = false; }
+      }
+      message("shareManagerStatus", copied ? "分享網址已複製。若有設定密碼，請另外傳送。" : "無法自動複製，網址已選取。請按 Ctrl+C（Mac：⌘C），或長按複製。");
+      copy.disabled = false;
     });
+    label.append(input);
+    row.append(label, copy);
+    group.append(row);
+    if (share.status !== "active") group.append(node("p", "此連結目前無法讓新訪客入場；複製網址不會恢復授權。", "share-manager-help"));
+    return group;
   }
   async function create(event) {
     event.preventDefault();
@@ -234,10 +231,7 @@
       if (!share) throw new Error("伺服器未回傳分享連結，請重新整理清單確認。");
       shares.unshift(share);
       renderList(scope);
-      const url = absoluteShareUrl(share.path);
-      freshLinks.set(String(share.id), { label: share.label, url });
-      renderFreshLinks(scope);
-      message("shareManagerStatus", "分享已建立。請立即複製保存完整網址，關閉視窗後無法取回。");
+      message("shareManagerStatus", "分享已建立。可隨時重新開啟分享清單，查看與複製完整網址。");
       await refresh(scope);
     } catch (error) {
       if (current(scope)) message("shareManagerError", `建立分享失敗：${error.message}`);
@@ -254,8 +248,6 @@
       await api(`${endpoint()}/${encodeURIComponent(id)}`, { method: "DELETE" });
       if (!current(scope)) return;
       shares = shares.map((share) => String(share.id) === String(id) ? { ...share, status: "revoked", revoked_at: new Date().toISOString() } : share);
-      freshLinks.delete(String(id));
-      renderFreshLinks(scope);
       renderList(scope);
       message("shareManagerStatus", "已取消此分享連結。已開啟的播放頁會於下一次授權檢查停止（最遲約 15 秒）。");
       await refresh(scope);

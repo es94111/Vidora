@@ -21,6 +21,10 @@
   let watermark = null;
   let watermarkPosition = 0;
   let suspended = false;
+  let lastCaption = "off";
+  let snapshotRevision = 0;
+  let downloadUrl = null;
+  let downloadTimer = null;
 
   function message(id, text) {
     $(id).textContent = text;
@@ -58,6 +62,11 @@
     $("shareWatermark").hidden = true;
     $("sharePlayback").hidden = true;
     $("shareExpiry").textContent = "";
+    $("shareViewingFields").disabled = true;
+    $("shareCaptions").replaceChildren(new Option("無字幕", "off"));
+    $("shareCaptions").value = lastCaption = "off";
+    clearSnapshot();
+    message("sharePlayerMessage", "");
   }
   function reset() {
     generation += 1;
@@ -169,6 +178,184 @@
     }
     return true;
   }
+  function syncPlaybackControls() {
+    $("shareViewingFields").disabled = !active;
+    $("sharePlayPause").textContent = video.paused ? "播放" : "暫停";
+    $("shareSpeed").value = String(video.playbackRate);
+    $("shareMute").textContent = video.muted ? "取消靜音" : "靜音";
+    $("shareMute").setAttribute("aria-pressed", String(video.muted));
+    $("shareVolume").value = String(Math.round((video.muted ? 0 : video.volume) * 100));
+    $("shareSnapshot").disabled = !active || video.seeking || video.readyState < 2 || !video.videoWidth || !video.videoHeight;
+    $("shareFullscreen").disabled = !active || typeof wrapper.requestFullscreen !== "function";
+    $("shareFullscreen").textContent = document.fullscreenElement === wrapper ? "離開全螢幕" : "全螢幕";
+    $("shareFullscreen").title = $("shareFullscreen").disabled ? "此瀏覽器不支援包含浮水印的全螢幕播放。" : "全螢幕保留視覺浮水印（F）";
+  }
+  function selectedValue(id, allowed, fallback) {
+    const value = $(id).value;
+    return allowed.includes(value) ? value : fallback;
+  }
+  function applyCaptionStyle() {
+    video.dataset.captionSize = selectedValue("shareCaptionSize", ["small", "normal", "large", "xlarge"], "normal");
+    video.dataset.captionColor = selectedValue("shareCaptionColor", ["white", "yellow", "green", "cyan"], "white");
+    video.dataset.captionBackground = selectedValue("shareCaptionBackground", ["dim", "black", "none"], "dim");
+    video.dataset.captionOutline = String($("shareCaptionOutline").checked);
+    const line = { top: 12, middle: 45, bottom: 82 }[selectedValue("shareCaptionPosition", ["top", "middle", "bottom"], "bottom")];
+    Array.from(video.textTracks || []).forEach((track) => Array.from(track.cues || []).forEach((cue) => {
+      cue.snapToLines = false;
+      cue.line = line;
+      cue.lineAlign = "start";
+      cue.position = 50;
+      cue.positionAlign = "center";
+      cue.align = "center";
+      cue.size = 92;
+    }));
+  }
+  function chooseCaptions() {
+    const selected = $("shareCaptions").value;
+    video.querySelectorAll("track").forEach((element, index) => {
+      const mode = String(index) === selected ? "showing" : "disabled";
+      if (element.track && element.track.mode !== mode) element.track.mode = mode;
+    });
+    if (selected !== "off") lastCaption = selected;
+    applyCaptionStyle();
+  }
+  function resetViewingSettings() {
+    video.playbackRate = 1;
+    video.volume = 1;
+    video.muted = video.loop = false;
+    $("shareLoop").checked = false;
+    $("shareCaptionSize").value = "normal";
+    $("shareCaptionColor").value = "white";
+    $("shareCaptionBackground").value = "dim";
+    $("shareCaptionPosition").value = "bottom";
+    $("shareCaptionOutline").checked = true;
+    $("sharePage").dataset.theater = "false";
+    $("shareTheater").setAttribute("aria-pressed", "false");
+    applyCaptionStyle();
+    syncPlaybackControls();
+  }
+  function seekBy(seconds) {
+    if (Number.isFinite(video.duration)) video.currentTime = Math.min(video.duration, Math.max(0, video.currentTime + seconds));
+  }
+  function togglePlayback() {
+    if (video.paused) return video.play();
+    video.pause();
+  }
+  function toggleTheater() {
+    const enabled = $("sharePage").dataset.theater !== "true";
+    $("sharePage").dataset.theater = String(enabled);
+    $("shareTheater").setAttribute("aria-pressed", String(enabled));
+  }
+  async function toggleFullscreen() {
+    if (!checkExpiry()) return;
+    try {
+      if (document.fullscreenElement === wrapper) await document.exitFullscreen();
+      else if (wrapper.requestFullscreen) await wrapper.requestFullscreen();
+    } catch (_) { message("sharePlayerMessage", "無法開啟全螢幕，請繼續使用頁內播放器。"); }
+  }
+  function clearSnapshot() {
+    snapshotRevision += 1;
+    clearTimeout(downloadTimer);
+    downloadTimer = null;
+    if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+    downloadUrl = null;
+    const canvas = $("shareSnapshotCanvas");
+    canvas.width = canvas.height = 0;
+    $("shareSnapshotPreview").hidden = true;
+    $("shareSnapshotTime").textContent = "";
+  }
+  function wrappedLines(context, text, width) {
+    return String(text).split("\n").flatMap((paragraph) => {
+      const lines = [];
+      let line = "";
+      for (const character of paragraph) {
+        if (line && context.measureText(line + character).width > width) { lines.push(line); line = ""; }
+        line += character;
+      }
+      lines.push(line);
+      return lines;
+    });
+  }
+  function captureSnapshot() {
+    if (!checkExpiry() || video.seeking || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+    clearSnapshot();
+    const canvas = $("shareSnapshotCanvas");
+    canvas.width = Math.min(1920, video.videoWidth);
+    canvas.height = Math.round(canvas.width * video.videoHeight / video.videoWidth);
+    try {
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Canvas unavailable");
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const fontSize = Math.max(12, canvas.height * 0.045 * ({ small: 0.8, normal: 1, large: 1.3, xlarge: 1.7 }[video.dataset.captionSize] || 1));
+      context.font = `${fontSize}px sans-serif`;
+      context.textBaseline = "top";
+      const captions = Array.from(video.textTracks || []).filter((track) => track.mode === "showing").flatMap((track) => Array.from(track.cues || []).filter((cue) => video.currentTime >= cue.startTime && video.currentTime < cue.endTime).map((cue) => cue.getCueAsHTML().textContent));
+      const lines = captions.flatMap((text) => wrappedLines(context, text, canvas.width * 0.9));
+      const lineHeight = fontSize * 1.3;
+      let y = canvas.height * ({ top: 0.12, middle: 0.45, bottom: 0.82 }[$("shareCaptionPosition").value] || 0.82);
+      y = Math.max(0, Math.min(y, canvas.height - lineHeight * lines.length));
+      context.textAlign = "center";
+      lines.forEach((line) => {
+        if (video.dataset.captionBackground !== "none") {
+          context.fillStyle = video.dataset.captionBackground === "black" ? "#000" : "#000a";
+          context.fillRect((canvas.width - context.measureText(line).width) / 2 - 5, y, context.measureText(line).width + 10, lineHeight);
+        }
+        context.fillStyle = { white: "#fff", yellow: "#ffef70", green: "#a4f0b5", cyan: "#9fe7ff" }[video.dataset.captionColor] || "#fff";
+        context.shadowColor = "#000";
+        context.shadowBlur = $("shareCaptionOutline").checked ? 3 : 0;
+        context.fillText(line, canvas.width / 2, y);
+        y += lineHeight;
+      });
+      if (watermark?.enabled) {
+        const mark = $("shareWatermark");
+        const size = Math.max(11, canvas.width * 0.017);
+        context.font = `${size}px sans-serif`;
+        context.fillStyle = "#ffffff9c";
+        context.shadowColor = "#000";
+        context.shadowBlur = 4;
+        const right = mark.dataset.corner?.endsWith("right");
+        context.textAlign = right ? "right" : "left";
+        let markY = canvas.height * (mark.dataset.corner?.startsWith("middle") ? 0.48 : 0.12);
+        wrappedLines(context, mark.textContent, canvas.width * 0.7).forEach((line) => {
+          context.fillText(line, canvas.width * (right ? 0.96 : 0.04), markY);
+          markY += size * 1.5;
+        });
+      }
+      $("shareSnapshotTime").textContent = `影片截圖 · ${Math.floor(video.currentTime / 60)}:${String(Math.floor(video.currentTime % 60)).padStart(2, "0")}（保留目前字幕與浮水印）`;
+      $("shareSnapshotPreview").hidden = false;
+      message("sharePlayerMessage", document.fullscreenElement === wrapper ? "已擷取截圖，離開全螢幕後可預覽與儲存。" : "已擷取截圖，可於播放器下方預覽與儲存 PNG。");
+    } catch (_) { clearSnapshot(); message("sharePlayerMessage", "此瀏覽器目前無法截圖，請確認影片已載入後重試。"); }
+  }
+  function saveSnapshot() {
+    if (!checkExpiry() || $("shareSnapshotPreview").hidden) return;
+    const scope = generation;
+    const snapshot = snapshotRevision;
+    try {
+      $("shareSnapshotCanvas").toBlob((blob) => {
+        if (!blob || scope !== generation || snapshot !== snapshotRevision || !checkExpiry()) return;
+        clearTimeout(downloadTimer);
+        if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+        downloadUrl = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = downloadUrl;
+        link.download = "vidora-screenshot.png";
+        document.body.append(link);
+        link.click();
+        link.remove();
+        downloadTimer = setTimeout(() => { URL.revokeObjectURL(downloadUrl); downloadUrl = null; downloadTimer = null; }, 10000);
+      }, "image/png");
+    } catch (_) { message("sharePlayerMessage", "無法儲存截圖，請重新擷取後再試。"); }
+  }
+  function viewingAction(action) {
+    return async (event) => {
+      if (!checkExpiry()) return;
+      const scope = generation;
+      try { await action(event); } catch (_) {
+        if (scope === generation) message("sharePlayerMessage", "此操作暫時無法使用，請確認影片已載入後再試。");
+      }
+      if (scope === generation) syncPlaybackControls();
+    };
+  }
   function scheduleExpiry() {
     clearTimeout(expiryTimer);
     expiryTimer = null;
@@ -215,17 +402,23 @@
     document.title = `${title} · Vidora 分享`;
     video.src = media;
     let defaultAssigned = false;
-    tracks.forEach((track) => {
+    const scope = generation;
+    $("shareCaptions").replaceChildren(new Option("無字幕", "off"));
+    $("shareCaptions").value = lastCaption = "off";
+    $("shareCaptions").disabled = $("shareCaptionFields").disabled = tracks.length === 0;
+    tracks.forEach((track, index) => {
       const element = document.createElement("track");
       element.kind = "subtitles";
       element.label = String(track.label || "字幕");
       element.srclang = String(track.language || "zh-Hant");
       element.src = track.url;
       element.default = Boolean(track.default) && !defaultAssigned;
-      if (element.default) defaultAssigned = true;
-      element.addEventListener("load", () => { if (active && element.default && element.track) element.track.mode = "showing"; });
+      $("shareCaptions").append(new Option(element.label, String(index)));
+      if (element.default) { defaultAssigned = true; $("shareCaptions").value = lastCaption = String(index); }
+      element.addEventListener("load", () => { if (scope === generation && active && element.parentElement === video) chooseCaptions(); });
       video.append(element);
     });
+    chooseCaptions();
     video.load();
     watermark = view.watermark || { enabled: false };
     renderWatermark();
@@ -237,8 +430,8 @@
     message("shareStatus", "驗證成功，可以開始觀看。");
     message("shareError", "");
     clearSecrets();
-    $("shareFullscreen").disabled = typeof wrapper.requestFullscreen !== "function";
-    $("shareFullscreen").title = $("shareFullscreen").disabled ? "此瀏覽器不支援包含浮水印的全螢幕播放。" : "全螢幕保留視覺浮水印";
+    applyCaptionStyle();
+    syncPlaybackControls();
   }
   async function unlock(event) {
     event?.preventDefault();
@@ -304,13 +497,44 @@
   $("shareSendCode").addEventListener("click", sendCode);
   $("shareRetry").addEventListener("click", initialize);
   ["shareGuestEmail", "shareGuestPassword"].forEach((id) => $(id).addEventListener("input", () => { clearChallenge(); setBusy(busy); }));
-  $("shareFullscreen").addEventListener("click", async () => {
+  $("shareFullscreen").addEventListener("click", toggleFullscreen);
+  $("sharePlayPause").addEventListener("click", viewingAction(togglePlayback));
+  $("shareSeekBack").addEventListener("click", viewingAction(() => seekBy(-10)));
+  $("shareSeekForward").addEventListener("click", viewingAction(() => seekBy(10)));
+  $("shareSpeed").addEventListener("change", viewingAction(() => { video.playbackRate = Math.max(0.25, Math.min(3, Number($("shareSpeed").value) || 1)); }));
+  $("shareMute").addEventListener("click", viewingAction(() => { video.muted = !video.muted; }));
+  $("shareVolume").addEventListener("input", viewingAction(() => { video.volume = Math.max(0, Math.min(1, Number($("shareVolume").value) / 100 || 0)); video.muted = video.volume === 0; }));
+  $("shareLoop").addEventListener("change", viewingAction(() => { video.loop = $("shareLoop").checked; }));
+  $("shareTheater").addEventListener("click", viewingAction(toggleTheater));
+  $("shareCaptions").addEventListener("change", viewingAction(chooseCaptions));
+  ["shareCaptionSize", "shareCaptionColor", "shareCaptionBackground", "shareCaptionPosition", "shareCaptionOutline"].forEach((id) => $(id).addEventListener("change", viewingAction(applyCaptionStyle)));
+  $("shareResetSettings").addEventListener("click", viewingAction(resetViewingSettings));
+  $("shareSnapshot").addEventListener("click", captureSnapshot);
+  $("shareSaveSnapshot").addEventListener("click", saveSnapshot);
+  $("shareClearSnapshot").addEventListener("click", () => { clearSnapshot(); message("sharePlayerMessage", "截圖已清除。"); });
+  ["play", "pause", "ratechange", "volumechange", "loadedmetadata", "loadeddata", "seeking", "seeked", "emptied", "ended"].forEach((event) => video.addEventListener(event, syncPlaybackControls));
+  video.textTracks?.addEventListener("change", () => {
     if (!checkExpiry()) return;
-    try {
-      if (document.fullscreenElement === wrapper) await document.exitFullscreen();
-      else if (wrapper.requestFullscreen) await wrapper.requestFullscreen();
-    } catch (_) { message("shareError", "無法開啟全螢幕，請繼續使用頁內播放器。"); }
+    const showing = Array.from(video.textTracks).findIndex((track) => track.mode === "showing");
+    $("shareCaptions").value = showing < 0 ? "off" : String(showing);
+    if (showing >= 0) lastCaption = String(showing);
+    applyCaptionStyle();
   });
+  document.addEventListener("fullscreenchange", syncPlaybackControls);
+  document.addEventListener("keydown", viewingAction((event) => {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.target?.isContentEditable || event.target?.closest?.("input, textarea, select, button, summary, [contenteditable]")) return;
+    const key = event.key.toLowerCase();
+    if (![" ", "arrowleft", "arrowright", "m", "c", "f", "t", ",", "."].includes(key) && !/^[0-9]$/.test(key)) return;
+    event.preventDefault();
+    if (key === " ") return togglePlayback();
+    if (key === "arrowleft" || key === "arrowright") seekBy(key === "arrowleft" ? -10 : 10);
+    else if (/^[0-9]$/.test(key) && Number.isFinite(video.duration)) video.currentTime = video.duration * Number(key) / 10;
+    else if (key === "m") video.muted = !video.muted;
+    else if (key === "c") { $("shareCaptions").value = $("shareCaptions").value === "off" ? lastCaption : "off"; chooseCaptions(); }
+    else if (key === "f") return toggleFullscreen();
+    else if (key === "t") toggleTheater();
+    else if (key === "," || key === ".") video.playbackRate = Math.max(0.25, Math.min(3, video.playbackRate + (key === "." ? 0.25 : -0.25)));
+  }));
   video.addEventListener("play", () => { if (!checkExpiry()) video.pause(); });
   video.addEventListener("timeupdate", checkExpiry);
   video.addEventListener("webkitbeginfullscreen", () => { if (watermark?.enabled && video.webkitExitFullscreen) video.webkitExitFullscreen(); });
@@ -318,5 +542,6 @@
   document.addEventListener("visibilitychange", () => { if (!document.hidden && checkExpiry()) checkStatus(); });
   window.addEventListener("pagehide", () => { suspended = true; reset(); });
   window.addEventListener("pageshow", (event) => { if (event.persisted || suspended) initialize(); });
+  resetViewingSettings();
   initialize();
 })();

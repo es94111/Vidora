@@ -22,12 +22,12 @@
 .share-manager-dialog fieldset{min-width:0;margin:20px 0;padding:15px;border:1px solid #354b4d;border-radius:9px}
 .share-manager-dialog legend{padding:0 6px;font-size:17px;font-weight:650}
 .share-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}
-.share-manager-error,.share-manager-notice,.share-created{padding:12px 14px;border:1px solid #736a3e;border-radius:8px;background:#302c1c;color:#f7e9ba;overflow-wrap:anywhere}
+.share-manager-error,.share-manager-notice{padding:12px 14px;border:1px solid #736a3e;border-radius:8px;background:#302c1c;color:#f7e9ba;overflow-wrap:anywhere}
 .share-manager-error{border-color:#ba7676;background:#392325;color:#ffd2d2}
 .share-manager-status{min-height:1.6em;color:#b1f1ce}
-.share-created{border-color:#5d9e80;background:#1b3229;color:#d7f4df;margin:15px 0}
-.share-created-link{border-top:1px solid #47735c;padding-top:8px;margin-top:12px}
-.share-created-copy{display:flex;align-items:center;gap:8px}
+.share-link-copy{margin:12px 0}
+.share-created-copy{display:flex;align-items:flex-end;gap:8px}
+.share-created-copy label{flex:1;min-width:0;margin:0}
 .share-created-copy input{flex:1}
 .share-created-copy button{flex:none}
 .share-manager-list-heading{margin-top:24px}
