@@ -25,7 +25,7 @@
       if (remaining) showError(`登入嘗試過於頻繁，請等待 ${remaining} 秒後重試。`);
       else {
         clearInterval(timer);
-        showError("冷卻已結束，請完成驗證後重新登入。");
+        showError(challengeEnabled ? "冷卻已結束，請完成驗證後重新登入。" : "冷卻已結束，請重新登入。");
       }
     };
     tick();

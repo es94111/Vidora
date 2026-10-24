@@ -88,8 +88,24 @@ assert.equal(challenge.elements.get("loginError").hidden, false);
 
 const disabled = await page({enabled: false});
 assert.equal(disabled.scripts.length, 0);
-assert.equal(disabled.click(), true, "local bypass also submits via the rate-limit-aware client");
+assert.equal(disabled.click(), true, "OAuth without Turnstile still uses the rate-limit-aware client");
 assert.equal(disabled.requests.length, 1);
+assert.equal(disabled.requests[0].body, undefined);
+assert.equal(disabled.requests[0].headers["Content-Type"], undefined);
+await new Promise((resolve) => setImmediate(resolve));
+assert.deepEqual(disabled.destinations, ["https://accounts.google.com/authorize"]);
+
+const disabledLimited = await page({enabled: false, limited: true});
+disabledLimited.click();
+await new Promise((resolve) => setImmediate(resolve));
+assert.match(disabledLimited.elements.get("loginError").textContent, /30/);
+disabledLimited.click();
+assert.equal(disabledLimited.requests.length, 1);
+disabledLimited.advance(30);
+assert.doesNotMatch(disabledLimited.elements.get("loginError").textContent, /完成驗證/);
+disabledLimited.click();
+assert.equal(disabledLimited.requests.length, 2, "OAuth without Turnstile resumes after cooldown");
+assert.equal(disabledLimited.scripts.length, 0);
 
 const limited = await page({limited: true});
 limited.scripts[0].onload();

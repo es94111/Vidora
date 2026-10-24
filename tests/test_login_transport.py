@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from email.message import Message
 from unittest import mock
 
-from vidora import auth, sharing, transport
+from vidora import auth, login_limits, sharing, transport
 from .helpers import ApiTestCase
 from .test_sessions import AUTH_ENV
 
@@ -45,6 +45,58 @@ class TurnstileTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         auth._used_challenges.clear()
         auth._pending_states.clear()
+
+    def test_oauth_without_turnstile_settings_does_not_require_a_challenge(self):
+        for flag in (None, "", "  ", "0"):
+            env = dict(AUTH_ENV)
+            if flag is not None:
+                env["VIDORA_TURNSTILE_ENABLED"] = flag
+            with self.subTest(flag=flag), mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
+                    auth.urllib.request, "urlopen") as remote:
+                auth.validate_config()
+                self.assertTrue(auth.enabled())
+                self.assertFalse(auth.turnstile_enabled())
+                self.assertEqual(auth.turnstile_config()["site_key"], "")
+                auth.verify_turnstile(None)
+                remote.assert_not_called()
+
+    def test_configured_keys_still_enable_turnstile_unless_explicitly_disabled(self):
+        for index, flag in enumerate((None, "", "  ")):
+            env = dict(CHALLENGE_ENV)
+            env.pop("VIDORA_TURNSTILE_ENABLED")
+            if flag is not None:
+                env["VIDORA_TURNSTILE_ENABLED"] = flag
+            with self.subTest(flag=flag), mock.patch.dict(os.environ, env, clear=True), mock.patch.object(
+                    auth.urllib.request, "urlopen", return_value=siteverify()) as remote:
+                self.assertTrue(auth.turnstile_enabled())
+                auth.verify_turnstile(f"auto-enabled-{index}")
+                remote.assert_called_once()
+        with mock.patch.dict(os.environ, {"VIDORA_TURNSTILE_ENABLED": "0"}), mock.patch.object(
+                auth.urllib.request, "urlopen") as remote:
+            self.assertFalse(auth.turnstile_config()["enabled"])
+            self.assertEqual(auth.turnstile_config()["site_key"], "")
+            auth.verify_turnstile(None)
+            remote.assert_not_called()
+
+    def test_partial_or_explicitly_required_turnstile_configuration_fails_closed(self):
+        cases = [
+            {"VIDORA_TURNSTILE_SITE_KEY": "test-site"},
+            {"VIDORA_TURNSTILE_SECRET_KEY": "test-secret"},
+            {"VIDORA_TURNSTILE_ENABLED": "1"},
+            {"VIDORA_TURNSTILE_ENABLED": "1", "VIDORA_TURNSTILE_SITE_KEY": "test-site"},
+            {"VIDORA_TURNSTILE_ENABLED": "1", "VIDORA_TURNSTILE_SECRET_KEY": "test-secret"},
+            {"VIDORA_TURNSTILE_ENABLED": "true"},
+            {"VIDORA_TURNSTILE_ENABLED": "2"},
+        ]
+        with mock.patch.object(auth.urllib.request, "urlopen") as remote:
+            for values in cases:
+                with self.subTest(values=values), mock.patch.dict(os.environ, dict(AUTH_ENV, **values), clear=True):
+                    with self.assertRaises(ValueError):
+                        auth.verify_turnstile("token")
+            with mock.patch.dict(os.environ, dict(CHALLENGE_ENV, VIDORA_GOOGLE_CLIENT_ID=""), clear=True):
+                with self.assertRaises(ValueError):
+                    auth.turnstile_config()
+            remote.assert_not_called()
 
     def test_valid_challenge_uses_tls_siteverify_and_cannot_be_replayed(self):
         with mock.patch.object(auth.urllib.request, "urlopen", return_value=siteverify()) as call:
@@ -140,6 +192,17 @@ class TransportPolicyTests(unittest.TestCase):
             with self.subTest(headers=headers, peer=peer), self.assertRaises(ValueError):
                 policy.request_origin(headers, peer)
 
+    def test_public_oauth_can_start_without_turnstile_settings(self):
+        env = dict(AUTH_ENV, VIDORA_PUBLIC_ORIGIN="https://video.example",
+                   VIDORA_TRUSTED_PROXIES="127.0.0.1/32",
+                   VIDORA_GOOGLE_REDIRECT_URI="https://video.example/auth/callback")
+        with mock.patch.dict(os.environ, env, clear=True):
+            auth.validate_config()
+            challenge = auth.turnstile_config()
+            self.assertFalse(challenge["enabled"])
+            policy = transport.validate_config("0.0.0.0", auth.enabled(), challenge["enabled"])
+            self.assertEqual(policy.origin, "https://video.example")
+
     def test_bad_startup_configs_are_rejected(self):
         cases = [
             {"VIDORA_PUBLIC_ORIGIN": "http://video.example", "VIDORA_TRUSTED_PROXIES": "127.0.0.1"},
@@ -167,10 +230,10 @@ class TransportPolicyTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"VIDORA_PUBLIC_ORIGIN": "https://video.example",
                                          "VIDORA_TRUSTED_PROXIES": "127.0.0.1",
                                          "VIDORA_GOOGLE_REDIRECT_URI": "https://video.example/auth/callback"}, clear=True):
-            transport.validate_config("0.0.0.0", True, True)
-            for oauth, challenge in ((False, True), (True, False)):
+            for challenge in (False, True):
+                transport.validate_config("0.0.0.0", True, challenge)
                 with self.assertRaises(ValueError):
-                    transport.validate_config("0.0.0.0", oauth, challenge)
+                    transport.validate_config("0.0.0.0", False, challenge)
             with mock.patch.dict(os.environ, {"VIDORA_GOOGLE_REDIRECT_URI": "https://evil.example/auth/callback"}):
                 with self.assertRaises(ValueError):
                     transport.validate_config("0.0.0.0", True, True)
@@ -297,6 +360,58 @@ class LoginTransportRoutes(ApiTestCase):
             self.assertEqual(self.raw("GET", path + "captions/bilingual.vtt", headers=guest)[0], 200)
             self.assertEqual(self.raw("GET", "/api/videos", headers=guest)[0], 401)
             self.assertEqual(self.raw("POST", path + "open", "{}", dict(proxy, Origin="https://evil.example"))[0], 403)
+
+    def test_optional_turnstile_preserves_local_and_public_oauth_session_security(self):
+        no_keys = {"VIDORA_TURNSTILE_ENABLED": "", "VIDORA_TURNSTILE_SITE_KEY": "",
+                   "VIDORA_TURNSTILE_SECRET_KEY": ""}
+        public_env = {"VIDORA_PUBLIC_ORIGIN": "https://video.example",
+                      "VIDORA_TRUSTED_PROXIES": "127.0.0.1/32",
+                      "VIDORA_GOOGLE_REDIRECT_URI": "https://video.example/auth/callback"}
+        proxy = {"Host": "video.example", "X-Forwarded-Proto": "https"}
+        cases = [("local-no-keys", no_keys, {}),
+                 ("public-no-keys", dict(no_keys, **public_env), proxy),
+                 ("public-explicitly-disabled", dict(public_env, VIDORA_TURNSTILE_ENABLED="0"), proxy)]
+        for name, env, request_headers in cases:
+            with self.subTest(mode=name), mock.patch.dict(os.environ, env), mock.patch.object(
+                    auth, "verify_turnstile") as verify, mock.patch.object(auth.urllib.request, "urlopen") as remote:
+                login_limits._buckets.clear()
+                status, _, body = self.raw("GET", "/api/auth/config", headers=request_headers)
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(body), {"enabled": False, "site_key": "", "action": "login"})
+                self.assertNotIn(b"test-secret", body)
+                self.assertEqual(self.raw("GET", "/api/videos", headers=request_headers)[0], 401)
+                status, headers, body = self.raw("GET", "/auth/google", headers=dict(
+                    request_headers, Accept="application/json"))
+                self.assertEqual(status, 200)
+                authorization_url = json.loads(body)["authorization_url"]
+                self.assertTrue(authorization_url.startswith("https://accounts.google.com/"))
+                state = urllib.parse.parse_qs(urllib.parse.urlsplit(authorization_url).query)["state"][0]
+                cookie = headers["Set-Cookie"].split(";", 1)[0]
+                self.assertIn("HttpOnly", headers["Set-Cookie"])
+                self.assertIn("SameSite=Lax", headers["Set-Cookie"])
+                self.assertEqual("; Secure" in headers["Set-Cookie"], bool(request_headers))
+                callback = "/auth/callback?code=code&state=" + state
+                token = auth.create_session("alice@example.com", "synthetic-subject")
+                with mock.patch.object(auth, "exchange_code", return_value=token) as exchange:
+                    self.assertEqual(self.raw("GET", callback, headers=request_headers)[0], 400)
+                    self.assertEqual(self.raw("GET", "/auth/callback?code=code&state=forged", headers=dict(
+                        request_headers, Cookie=auth.STATE_COOKIE_NAME + "=forged"))[0], 400)
+                    exchange.assert_not_called()
+                    callback_headers = dict(request_headers, Cookie=cookie)
+                    status, headers, _ = self.raw("GET", callback, headers=callback_headers)
+                    self.assertEqual(status, 302)
+                    for response_cookie in headers.get_all("Set-Cookie"):
+                        self.assertIn("HttpOnly", response_cookie)
+                        self.assertIn("SameSite=Lax", response_cookie)
+                        self.assertEqual("; Secure" in response_cookie, bool(request_headers))
+                    if request_headers:
+                        self.assertEqual(headers["Strict-Transport-Security"], "max-age=31536000")
+                    self.assertEqual(self.raw("GET", "/api/videos", headers=dict(
+                        request_headers, Cookie=auth.COOKIE_NAME + "=" + token))[0], 200)
+                    self.assertEqual(self.raw("GET", callback, headers=callback_headers)[0], 400)
+                    exchange.assert_called_once_with("code")
+                verify.assert_not_called()
+                remote.assert_not_called()
 
     def test_local_oauth_can_explicitly_disable_turnstile_but_retains_state_validation(self):
         with mock.patch.dict(os.environ, {"VIDORA_TURNSTILE_ENABLED": "0"}):
