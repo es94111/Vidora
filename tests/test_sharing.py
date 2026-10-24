@@ -643,8 +643,12 @@ class SharingRouteTests(ApiTestCase):
         with mock.patch.dict(os.environ, {"VIDORA_GOOGLE_REDIRECT_URI": "https://example.net/auth/callback"}):
             _, _, headers = self.open(created)
         self.assertIn("Secure", headers.get("Set-Cookie"))
-        with mock.patch.dict(os.environ, {"VIDORA_PUBLIC_ORIGIN": "https://example.net"}):
-            _, _, headers = self.open(created)
+        with mock.patch.dict(os.environ, {"VIDORA_PUBLIC_ORIGIN": "https://example.net",
+                                         "VIDORA_TRUSTED_PROXIES": "127.0.0.1"}):
+            status, headers, _ = self.http("POST", created["path"] + "open", {}, headers={
+                "Host": "example.net", "X-Forwarded-Proto": "https", "Origin": "https://example.net",
+            })
+        self.assertEqual(status, 200)
         self.assertIn("Secure", headers.get("Set-Cookie"))
 
     def test_revoked_or_expired_shares_reject_all_public_credentials(self):

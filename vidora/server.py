@@ -5,6 +5,7 @@ import mimetypes
 import os
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
@@ -22,7 +23,7 @@ from pathlib import Path
 from http.cookies import SimpleCookie
 
 from . import app_version, admin, ai, auth, backups, budget, captions, jobs, languages, rag, search, speech, store, subtitle_layout, usage
-from . import build_commit
+from . import build_commit, transport
 from .admin_routes import AdminRoutes
 from .share_routes import ShareRoutes
 from .downloader import (
@@ -1267,6 +1268,54 @@ def _mutation_request(method):
 class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
     server_version = "Vidora/1.0"
 
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        try:
+            policy = getattr(self.server, "transport_policy", None) or transport.policy()
+            if self.command == "GET" and self.path == "/healthz":
+                policy = transport.Policy("", ())
+            self._request_origin = policy.request_origin(self.headers, self.client_address[0])
+            self._transport_secure = policy.secure
+            if self.command in {"POST", "PUT", "PATCH", "DELETE"} and not transport.same_origin(
+                    self.headers, self._request_origin):
+                raise ValueError("Cross-origin mutations are forbidden.")
+        except ValueError:
+            self.close_connection = True
+            self._json(403, {"error": "Invalid transport, host or origin."})
+            return False
+        return True
+
+    def end_headers(self):
+        if not hasattr(self, "path"):
+            self.path = ""
+        existing = b"".join(getattr(self, "_headers_buffer", []))
+        defaults = {
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "X-Frame-Options": "DENY",
+        }
+        if getattr(self, "_transport_secure", False):
+            defaults["Strict-Transport-Security"] = "max-age=31536000"
+        if self.path.startswith("/s/"):
+            defaults.pop("Referrer-Policy")
+            defaults.pop("X-Content-Type-Options")
+        else:
+            # Keep the existing application CSP behavior; the login page alone
+            # needs Cloudflare script/frame access. Guest routes supply their own CSP.
+            defaults["Content-Security-Policy"] = "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+            if urllib.parse.urlsplit(self.path).path.rstrip("/") == "/login":
+                defaults["Content-Security-Policy"] = (
+                    "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; "
+                    "frame-src https://challenges.cloudflare.com; style-src 'self'; "
+                    "connect-src 'self' https://challenges.cloudflare.com; "
+                    "form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+                )
+        for name, value in defaults.items():
+            if (name + ":").encode() not in existing:
+                self.send_header(name, value)
+        super().end_headers()
+
     def log_message(self, format_string, *args):
         print(f"[{self.log_date_time_string()}] {store.redact(format_string % args)}")
 
@@ -1350,7 +1399,8 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
 
     def _secure_auth_cookie(self):
         redirect_uri = os.environ.get("VIDORA_GOOGLE_REDIRECT_URI", "")
-        return urllib.parse.urlsplit(redirect_uri).scheme == "https"
+        return (getattr(self, "_transport_secure", False)
+                or urllib.parse.urlsplit(redirect_uri).scheme == "https")
 
     def _session(self):
         if not auth.enabled():
@@ -1369,12 +1419,19 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             "ai_available": ai.has_api_key(),
         }
 
-    def _start_google_login(self):
+    def _start_google_login(self, token=None):
         if not auth.enabled():
             return self._error(404, "Google 登入尚未設定。")
         if auth.read_session(self._cookie(auth.COOKIE_NAME)):
             return self._redirect("/")
-        state = auth.new_state()
+        try:
+            if auth.turnstile_enabled():
+                if self.command != "POST":
+                    return self._error(403, "請從登入頁面完成 Turnstile 驗證。")
+                auth.verify_turnstile(token)
+            state = auth.new_state()
+        except ValueError as error:
+            return self._error(403, error)
         secure = self._secure_auth_cookie()
         return self._redirect(
             auth.build_authorization_url(state),
@@ -1388,7 +1445,8 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         clear_state = (auth.STATE_COOKIE_NAME, "", 0, secure)
         state = query.get("state", [""])[0]
         stored_state = self._cookie(auth.STATE_COOKIE_NAME)
-        if not state or not stored_state or not hmac.compare_digest(state, stored_state):
+        if (not state or not stored_state or not hmac.compare_digest(state, stored_state)
+                or not auth.consume_state(state)):
             return self._send_html(400, "<!doctype html><meta charset=utf-8><title>登入失敗</title><p>登入狀態驗證失敗，請返回 Vidora 重試。</p>")
         if query.get("error"):
             return self._redirect("/login?auth_error=cancelled", [clear_state])
@@ -1416,23 +1474,15 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         return False
 
     def _require_same_origin(self):
-        if not auth.enabled():
-            return True
-        origin = self.headers.get("Origin")
-        if not origin:
-            return True
-        allowed = os.environ.get("VIDORA_PUBLIC_ORIGIN", "").strip().rstrip("/")
-        if not allowed:
-            scheme = self.headers.get("X-Forwarded-Proto", "http").split(",", 1)[0].strip()
-            host = self.headers.get("X-Forwarded-Host", self.headers.get("Host", "")).split(",", 1)[0].strip()
-            allowed = f"{scheme}://{host}".rstrip("/")
-        if not hmac.compare_digest(origin.rstrip("/"), allowed):
+        if not transport.same_origin(self.headers, self._request_origin):
             self._error(403, "跨來源修改要求已拒絕。")
             return False
         return True
 
     def do_GET(self):
         path, query = self._api_path()
+        if self.path == "/healthz":
+            return self._json(200, {"status": "ok"})
         if path.startswith("/s/"):
             return self._public_share("GET", path)
         if path == "/":
@@ -1453,6 +1503,12 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             return self._start_google_login()
         if path == "/auth/callback":
             return self._google_callback(query)
+        if path == "/api/auth/config":
+            try:
+                config = auth.turnstile_config()
+                return self._json(200, {key: config[key] for key in ("enabled", "site_key", "action")})
+            except ValueError:
+                return self._error(503, "登入驗證設定不完整，請聯絡管理員。")
         if path == "/api/session":
             return self._json(200, self._session())
         if (path.startswith("/api/") or path.startswith("/media/")) and not self._require_api_access():
@@ -1685,6 +1741,20 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
     @_ai_request_context
     def do_POST(self):
         path, query = self._api_path()
+        if path == "/auth/google":
+            if not self.headers.get("Origin") or not self._require_same_origin():
+                return self._error(403, "登入要求必須來自同一來源。")
+            try:
+                if self.headers.get("Content-Type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
+                    raise ValueError("Invalid login content type.")
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 8192:
+                    raise ValueError("Invalid login body size.")
+                fields = urllib.parse.parse_qs(self.rfile.read(length).decode("utf-8"), max_num_fields=5)
+                token = fields.get("cf-turnstile-response", [""])[0]
+            except (ValueError, UnicodeError):
+                return self._error(400, "登入要求格式不正確。")
+            return self._start_google_login(token)
         if path.startswith("/s/"):
             return self._public_share("POST", path)
         if path.startswith("/api/admin/") or path == "/api/admin":
@@ -2105,7 +2175,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
-        if relative_path == "share.html":
+        if relative_path in {"share.html", "login.html"}:
             self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
@@ -3331,6 +3401,11 @@ class VidoraHTTPServer(ThreadingHTTPServer):
     daemon_threads = False
     block_on_close = True
 
+    def __init__(self, server_address, handler_class):
+        if ":" in server_address[0]:
+            self.address_family = socket.AF_INET6
+        super().__init__(server_address, handler_class)
+
 
 def main():
     with backups.server_guard():
@@ -3339,17 +3414,23 @@ def main():
 
 def _serve():
     auth.validate_config()
+    challenge = auth.turnstile_config()
+    host = os.environ.get("VIDORA_HOST", "127.0.0.1")
+    policy = transport.validate_config(host, auth.enabled(), challenge["enabled"])
     store.initialize()
     admin.sync_users()
-    host = os.environ.get("VIDORA_HOST", "127.0.0.1")
     port = int(os.environ.get("VIDORA_PORT", "8000"))
     server = VidoraHTTPServer((host, port), VidoraHandler)
+    server.transport_policy = policy
     service = maintenance_stop = maintenance_thread = None
     try:
         service = job_service()
         service.start()
         maintenance_stop, maintenance_thread = admin.start_maintenance()
-        print(f"Vidora is running at http://{host}:{port}")
+        authority = f"[{host}]" if ":" in host else host
+        print(f"Vidora backend is running at http://{authority}:{port}")
+        if policy.origin:
+            print(f"Browser access requires the trusted TLS proxy at {policy.origin}.")
         print(f"Background jobs: concurrency {service.concurrency}, lease {service.lease_seconds:.0f}s.")
         if auth.enabled():
             print(f"Google OAuth is enabled with an email allowlist. Set {ai.CHAT_KEY_HINT} to enable AI features.")

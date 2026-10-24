@@ -473,6 +473,8 @@ kbd{border-color:#405052;background:#172123;color:#e7eeee}
 .auth-card>p:not(.eyebrow){color:#b3c1c2}
 .auth-card .eyebrow{color:#b0c0c1}
 .auth-login{background:#0e7f84}
+.auth-login[aria-disabled="true"]{opacity:.55;cursor:not-allowed}
+#loginChallenge:not(:empty){margin-top:16px}
 .app-version{border-color:#334144;background:#121a1c;color:#afbdbe;font-size:11px}
 .toast{border:1px solid #3a4b4d;background:#152022;color:#e9f5f5;box-shadow:0 10px 28px rgba(0,0,0,.35);font-size:12px}
 .toast{box-shadow:none}

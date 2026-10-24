@@ -307,7 +307,8 @@ class OperationsBoundaryTests(AdminStoreTestCase):
             httpd.serve_forever.side_effect = serve
             httpd.server_close.side_effect = lambda: locked("requests-drained")
             thread.join.side_effect = lambda: (self.assertTrue(stop.is_set()), locked("maintenance-drained"))
-            with mock.patch.object(server, "VidoraHTTPServer", return_value=httpd), \
+            with mock.patch.dict(os.environ, {"VIDORA_TURNSTILE_ENABLED": "0"}), \
+                    mock.patch.object(server, "VidoraHTTPServer", return_value=httpd), \
                     mock.patch.object(server, "job_service", return_value=service), \
                     mock.patch.object(admin, "start_maintenance", side_effect=maintenance), mock.patch("builtins.print"):
                 if failure:

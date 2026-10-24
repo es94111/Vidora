@@ -45,6 +45,63 @@ python run.py
 
 開啟 <http://127.0.0.1:8000>。應用程式預設繫結至 localhost，並將其 SQLite 資料庫與媒體存放在 `./data` 下。
 
+## 登入驗證與 HTTPS 部署
+
+預設僅允許 localhost／`127.0.0.1`／`::1` 的 HTTP 開發存取；未設定 OAuth 時保留本機免登入模式，但跨來源寫入一樣會拒絕。不得以 `0.0.0.0` 配合 HTTP 對外開放。瀏覽器傳輸使用標準 TLS 與瀏覽器憑證驗證，沒有自製加密、略過憑證驗證或信任任意 `X-Forwarded-*` 的模式。
+
+### Google 登入與 Cloudflare Turnstile
+
+完整設定原有 Google OAuth／允許清單後，登入預設要求 Turnstile：
+
+```dotenv
+VIDORA_TURNSTILE_ENABLED=1
+VIDORA_TURNSTILE_SITE_KEY=<public-site-key>
+VIDORA_TURNSTILE_SECRET_KEY=<server-only-secret-key>
+```
+
+請在 Cloudflare 管理介面建立 widget 並允許實際登入 hostname，將 secret 放在部署環境而非 Git。瀏覽器登入使用的 hostname 必須與 `VIDORA_GOOGLE_REDIRECT_URI` 的 hostname 相同；localhost 開發也須一致（`localhost` 與 `127.0.0.1` 不同）。僅 localhost 開發可明確設定 `VIDORA_TURNSTILE_ENABLED=0`；完全未設定 OAuth 時維持原有免登入，不需要 Turnstile 金鑰。
+
+後端在發出 Google 授權導向前，以有正常 CA 憑證驗證的 HTTPS 呼叫 Siteverify，驗證 `success=true`、預期 hostname、固定 action `login`、最多 300 秒的時效與單次使用。設定不完整、網路錯誤或失敗驗證均拒絕登入；直接瀏覽 `/auth/google` 不能繞過已啟用的 challenge。OAuth callback 仍檢查瀏覽器 state cookie，並消耗伺服器發出的單次、10 分鐘有效 state，然後才執行既有 Google 身分／允許名單驗證及 session 建立。短期 state／重放防護只保存在單一服務程序記憶體；重啟後進行中的登入須重試。目前支援單一 Vidora 程序，未支援多副本登入 state 共享。
+
+### 支援的對外路徑：同機可信 TLS 反向代理
+
+目前沒有公開部署；以下為未來部署設定，不表示已替任何網域簽發憑證或完成真實金鑰整合。
+
+1. 準備指向主機的網域、有效受信任 TLS 憑證及反向代理（例如 Caddy 自動取得憑證）。僅公開代理的 80／443；Vidora 後端不可直接公開。
+2. 設定完整 OAuth、Turnstile 及以下環境變數，Google console callback 必須完全一致：
+
+   ```dotenv
+   VIDORA_HOST=127.0.0.1
+   VIDORA_PORT=8000
+   VIDORA_PUBLIC_ORIGIN=https://video.example.com
+   VIDORA_TRUSTED_PROXIES=127.0.0.1/32
+   VIDORA_GOOGLE_REDIRECT_URI=https://video.example.com/auth/callback
+   ```
+
+3. 同機 Caddyfile 範例（替換範例網域；Caddy 的 DNS／憑證／防火牆前置條件仍須由維運者完成）：
+
+   ```caddyfile
+   video.example.com {
+       reverse_proxy 127.0.0.1:8000 {
+           header_up Host video.example.com
+           header_up X-Forwarded-Host video.example.com
+           header_up X-Forwarded-Proto https
+           header_up X-Forwarded-For {remote_host}
+           header_up -Forwarded
+       }
+   }
+   ```
+
+   代理必須覆寫（不是追加或轉送瀏覽器提供的）協定與主機標頭，不可重寫 Origin，不可對 `/s/`、媒體、字幕、Range 或 callback 使用會破壞原始路徑／標頭的轉換，也不可快取個人回應。`VIDORA_TRUSTED_PROXIES` 僅列出實際 TCP peer 的精確 IP／最小 CIDR，絕不能設為所有網路。Caddy 預設保留 Range 與回應標頭；不要加入會破壞影片跳轉的自訂轉換。不要關閉瀏覽器、代理或 Python 的憑證驗證。
+
+4. 公開模式啟動時驗證 HTTPS origin、可信代理、callback、OAuth 與 Turnstile 完整設定；不符合便拒絕啟動。所有一般請求還須來自可信代理、帶有單一 `X-Forwarded-Proto: https` 及 canonical Host。非可信的 forwarded headers、錯誤 Host／Origin 及跨來源修改會回應 403；沒有 Origin 的非瀏覽器客戶端仍可使用既有 API，但不能用來開始 Turnstile 登入。所有安全模式的 session／state／訪客 cookie 均使用 Secure；另提供 HSTS、nosniff、no-referrer、防嵌框與登入頁專用 CSP。訪客的獨立 CSP、簽署授權及媒體 Range 行為不變。
+
+Docker 本機發布埠也應用 `-p 127.0.0.1:8000:8000`，不能使用不指定主機 IP 的公開 bind。容器內若需 `VIDORA_HOST=0.0.0.0`，同樣需要上面的 HTTPS／可信代理設定，瀏覽器經同機 TLS 代理存取；可信 peer 應是實際容器看見的代理／host gateway IP（依 Docker 平台確認，勿直接複製網段或信任所有容器）。這條路徑僅支援同機／隔離的 backend 通道，不應將明文 backend HTTP 穿越公網或不可信網路。單純 Python localhost 開發不需要代理。
+
+健康探針可在主機／容器內執行 `curl --fail http://127.0.0.1:8000/healthz`：只允許直接 loopback、localhost Host、無 forwarded headers 的精確 `GET /healthz`，僅回傳固定 liveness，不授予應用程式／資料庫／管理員存取。公開代理不應發布此探針；它不是資料庫 readiness 檢查。
+
+**維運者上線前必做驗證：** 使用真實 widget key／允許網域測試 Turnstile、Google callback、有效 TLS 憑證／HTTP→HTTPS 導向、Secure cookie、分享影片 Range／字幕與代理來源 IP。儲存庫測試只使用模擬 Siteverify，不會向 Cloudflare／Google 傳送真實憑證；通過模擬測試不代表已完成真實網域整合。額外速率限制系統不在此次範圍。
+
 ## 測試
 
 測試執行器使用標準函式庫；請先安裝 `requirements.txt` 以執行已儲存金鑰的加密測試。MCP 協定整合測試需要選用的 `requirements-mcp.txt`，未安裝時會略過該測試；CI 會安裝兩份需求。測試不需要網路存取；每個測試都會建立用完即丟的資料庫，並以模擬物件取代 AI、儲存與下載供應商。前端測試另外需要在 `PATH` 中有 Node，缺少時會自動略過。選用的管理員快速測試會在已安裝的 Chromium 瀏覽器中執行，找不到可啟動的瀏覽器時會自動略過；設定 `VIDORA_TEST_BROWSER` 為瀏覽器執行檔即可明確選擇。SQLite 必須以 JSON 函式建置（官方 Python 映像檔已提供），標籤篩選會用到。
@@ -55,6 +112,7 @@ python3 -m unittest discover -s tests -t .
 
 | 模組 | 涵蓋範圍 |
 | --- | --- |
+| `tests/test_login_transport.py` | Turnstile 模擬驗證／重放、OAuth state、可信 HTTPS 代理、來源／cookie／分享媒體與登入前端 |
 | `tests/test_media_switch.py` | 取代來源時正確保留或捨棄已儲存的物件 |
 | `tests/test_migrations.py` | 全新資料庫與從 v0 資料庫升級 |
 | `tests/test_subtitle_versions.py` | 字幕與閱讀素材的修訂版本快照 |
@@ -198,7 +256,7 @@ Google 搜尋為選用。若要啟用，請在部署環境（或 `.env`）中同
 
 登出會立即在伺服器上撤銷工作階段：即使 Cookie 被複製也會失效，而 **登出所有裝置** 會使該帳號在該時刻之前簽發的所有工作階段失效。紀錄會在工作階段原本就會到期的時間過後清理，且只儲存 Cookie 的 SHA-256 指紋，絕不儲存權杖本身。媒體回應會標記 `Cache-Control: private`，因此共用快取無法保留另一個帳號的影片。
 
-若要要求受限制的 Google 登入，請設定 `VIDORA_GOOGLE_CLIENT_ID`、`VIDORA_GOOGLE_CLIENT_SECRET`、`VIDORA_GOOGLE_REDIRECT_URI`、`VIDORA_SESSION_SECRET`（至少 32 個字元），並在 `VIDORA_AUTH_ALLOWED_EMAILS` 或 `VIDORA_ADMIN_EMAILS` 中設定至少一個地址（以逗號分隔）。使用 `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'` 產生工作階段密鑰。在 Google OAuth 用戶端中註冊重新導向 URI。公開部署時，請使用 HTTPS 重新導向 URI，若反向代理轉送的 Host 或協定不同，請將 `VIDORA_PUBLIC_ORIGIN` 設為服務來源。啟動時會拒絕不完整的 OAuth 設定。OAuth 設定為空時，Vidora 在本機使用時不驗證身分。本機 `run.py` 會載入 `.env`，但不會取代程序中已設定的值；Docker 透過 `--env-file` 讀取同一個檔案。啟用 OAuth 後，沒有有效工作階段就開啟 `/` 會重新導向至 `/login`；登入後側邊欄會顯示帳號的顯示名稱（在管理頁面設定）與電子郵件地址。
+若要要求受限制的 Google 登入，請設定 `VIDORA_GOOGLE_CLIENT_ID`、`VIDORA_GOOGLE_CLIENT_SECRET`、`VIDORA_GOOGLE_REDIRECT_URI`、`VIDORA_SESSION_SECRET`（至少 32 個字元），並在 `VIDORA_AUTH_ALLOWED_EMAILS` 或 `VIDORA_ADMIN_EMAILS` 中設定至少一個地址（以逗號分隔）。使用 `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'` 產生工作階段密鑰。在 Google OAuth 用戶端中註冊重新導向 URI。登入預設需要設定 Turnstile site／secret key；僅 localhost 可明確停用。公開部署必須使用 HTTPS callback、`VIDORA_PUBLIC_ORIGIN` 與 `VIDORA_TRUSTED_PROXIES`，代理保留 canonical Host 並覆寫協定標頭，完整設定見上方「登入驗證與 HTTPS 部署」。啟動時會拒絕不完整的 OAuth、Turnstile 或公開傳輸設定。OAuth 設定為空時，Vidora 在本機使用時不驗證身分。本機 `run.py` 會載入 `.env`，但不會取代程序中已設定的值；Docker 透過 `--env-file` 讀取同一個檔案。啟用 OAuth 後，沒有有效工作階段就開啟 `/` 會重新導向至 `/login`；登入後側邊欄會顯示帳號的顯示名稱（在管理頁面設定）與電子郵件地址。
 
 上傳與網址匯入預設限制為 2 GB 與 3 小時。只有在部署有足夠儲存與處理容量時，才調整 `VIDORA_MAX_UPLOAD_BYTES` 與 `VIDORA_MAX_DURATION_SECONDS`。時長驗證需要 `ffprobe`。
 
@@ -241,7 +299,7 @@ Google 搜尋為選用。若要啟用，請在部署環境（或 `.env`）中同
 | `VIDORA_AUTH_ALLOWED_EMAILS` | 空 | 以逗號分隔的登入允許清單 |
 | `GOOGLE_SEARCH_API_KEY` | 空 | 啟用選用的 Google 搜尋上下文 |
 
-當所有 OAuth 欄位、工作階段密鑰與兩個電子郵件允許清單都為空時，Vidora 沒有使用者驗證。部分設定的驗證會使啟動失敗，而不是退回本機模式。未驗證的部署請保持在受信任的本機網路，或在分享前置於已驗證的反向代理之後。
+當所有 OAuth 欄位、工作階段密鑰與兩個電子郵件允許清單都為空時，Vidora 沒有使用者驗證。部分設定的驗證會使啟動失敗，而不是退回本機模式。免登入模式僅限 loopback HTTP 開發；所有對外部署都必須啟用 OAuth、Turnstile 與可信 HTTPS 代理，不能僅以私人 LAN 或代理驗證取代這些條件。
 
 背景處理會顯示在影片詳細資料下方。工作失敗時，錯誤會保持可見，動作選單可重新處理影片。因伺服器重新啟動而中斷的工作會重新接手，並從最後完成的階段接續。沒有 AI 金鑰時，網址匯入仍會在背景下載；設定金鑰後可稍後再開始處理。
 
