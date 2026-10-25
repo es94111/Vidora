@@ -993,10 +993,11 @@ def cleanup(actor="system", force=True):
 
 
 def maintenance_tick():
-    from . import alerts, backups, geoip, rate_limits, user_sessions
+    from . import alerts, backups, geoip, login_activity, rate_limits, user_sessions
     for name, action in (("retention", lambda: cleanup(force=False)), ("alerts", alerts.tick),
                          ("rate_limits", rate_limits.prune), ("user_sessions", user_sessions.prune),
-                         ("geoip", geoip.prune), ("backups", backups.tick)):
+                         ("login_activity", login_activity.prune), ("geoip", geoip.prune),
+                         ("backups", backups.tick)):
         try:
             action()
         except Exception:

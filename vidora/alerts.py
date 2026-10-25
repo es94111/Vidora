@@ -34,11 +34,13 @@ DEFAULTS = {
     "quota_percent": 80, "budget_enabled": True,
     "cooldown_minutes": 60, "webhook_enabled": False, "webhook_url": "",
     "rate_limit_enabled": True, "rate_limit_min_samples": 10,
+    "login_risk_enabled": True, "login_risk_min_events": 1,
 }
 BOUNDS = {"failure_lookback_minutes": (1, 10080), "failure_threshold_percent": (1, 100),
           "failure_min_samples": (1, 100000), "stuck_minutes": (1, 10080),
           "quota_percent": (1, 100), "cooldown_minutes": (1, 10080),
-          "rate_limit_min_samples": (1, 100000)}
+          "rate_limit_min_samples": (1, 100000),
+          "login_risk_min_events": (1, 1000)}
 
 
 def install_schema(db):
@@ -260,10 +262,28 @@ def _collect(db, settings, now):
                  "Expensive or sensitive endpoints rejected repeated requests within the last 15 minutes.",
                  "warning", {"blocked": row["blocked"], "actors": row["actors"]})]
 
+    def login_risk():
+        if not settings["login_risk_enabled"]:
+            return []
+        row = db.execute(
+            "SELECT COUNT(*) AS hits, COUNT(DISTINCT email) AS accounts, "
+            "MAX(CASE WHEN flags LIKE '%impossible_travel%' THEN 1 ELSE 0 END) AS travel "
+            "FROM user_login_activity WHERE risk = 'high' "
+            "AND julianday(created_at) >= julianday(?)",
+            ((now - timedelta(minutes=15)).isoformat(),),
+        ).fetchone()
+        if row["hits"] < settings["login_risk_min_events"]:
+            return []
+        return [("login_risk", "login_risk", "Suspicious sign-in activity detected",
+                 "Recent sign-ins matched a high-risk device, location or rate pattern.",
+                 "critical" if row["travel"] else "warning",
+                 {"events": row["hits"], "accounts": row["accounts"]})]
+
     collect("failure", failure)
     collect("stuck", stuck)
     collect("quota", quota)
     collect("rate_limit", rate_limit)
+    collect("login_risk", login_risk)
     return candidates, evaluated
 
 

@@ -24,7 +24,7 @@ from pathlib import Path
 from http.cookies import SimpleCookie
 
 from . import app_version, admin, ai, auth, backups, budget, captions, jobs, languages, rag, restore, search, segmentation, speech, store, subtitle_layout, usage
-from . import build_commit, login_limits, rate_limits, transport, user_sessions
+from . import build_commit, login_activity, login_limits, rate_limits, transport, user_sessions
 from .admin_routes import AdminRoutes
 from .share_routes import ShareRoutes
 from .downloader import (
@@ -1584,6 +1584,15 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             "current_jti": user.get("jti", ""),
         })
 
+    def _user_login_activity(self):
+        _, user = self._user_session()
+        if not user:
+            return
+        return self._json(200, {
+            "events": login_activity.list_for(user["email"], days=login_activity.LOOKBACK_DAYS),
+            "days": login_activity.LOOKBACK_DAYS,
+        })
+
     def _user_revoke_other_sessions(self):
         token, user = self._user_session()
         if not user:
@@ -1767,6 +1776,8 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             return self._json(200, self._session())
         if path == "/api/user/sessions":
             return self._user_sessions_list()
+        if path == "/api/user/login-activity":
+            return self._user_login_activity()
         if (path.startswith("/api/") or path.startswith("/media/")) and not self._require_api_access():
             return
         if path == "/api/config":

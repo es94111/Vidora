@@ -10,7 +10,7 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 
-from . import access, admin, store, user_sessions
+from . import access, admin, login_activity, store, user_sessions
 
 
 COOKIE_NAME = "vidora_session"
@@ -360,8 +360,27 @@ def exchange_code(code, *, user_agent="", ip_address=""):
         identity = json.loads(response.read().decode("utf-8"))
     email = str(identity.get("email", "")).strip().lower()
     if not email or identity.get("email_verified") is not True or not identity.get("sub"):
+        _record_activity("failure", email, "unverified_email", ip_address, user_agent)
         raise ValueError("無法驗證 Google 帳號的電子郵件地址。")
     if not admin.account_allowed(email, config["allowed_emails"]):
+        _record_activity("failure", email, "not_allowed", ip_address, user_agent)
         raise PermissionError("此 Google 帳號尚未由管理員加入 Vidora，或已被停用。")
     admin.record_login(email)
-    return create_session(email, str(identity["sub"]), user_agent=user_agent, ip_address=ip_address)
+    # Record before creating the session so the brand-new session does not
+    # make this device look already known.
+    _record_activity("success", email, "", ip_address, user_agent)
+    token = create_session(email, str(identity["sub"]), user_agent=user_agent, ip_address=ip_address)
+    return token
+
+
+def _record_activity(status, email, reason, ip_address, user_agent):
+    if not email:
+        return
+    try:
+        if status == "success":
+            login_activity.record_success(email, ip_address, user_agent)
+        else:
+            login_activity.record_failure(email, reason, ip_address, user_agent)
+    except Exception as error:
+        # Security history is informative; it must never block signing in.
+        print(f"Unable to record login activity: {error}")

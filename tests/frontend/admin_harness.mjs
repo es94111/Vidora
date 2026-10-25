@@ -71,6 +71,7 @@ const health = { status: "ok", checked_at: stamp, checks: [{ name: "SQLite", sta
 let alertSettings = {
   enabled: true, failure_enabled: true, failure_lookback_minutes: 60, failure_threshold_percent: 20, failure_min_samples: 10,
   stuck_enabled: true, stuck_minutes: 30, quota_enabled: true, quota_percent: 80, rate_limit_enabled: true, rate_limit_min_samples: 10,
+  login_risk_enabled: true, login_risk_min_events: 1,
   budget_enabled: true, cooldown_minutes: 60,
   webhook_enabled: false, webhook_url_configured: true, webhook_secret_ready: false,
 };

@@ -617,6 +617,12 @@ body.ask-ai-compact .assistant-intro-block{display:none}
 .security-item>button{flex:none;color:var(--danger,#e06c75)}
 .security-badge{display:inline-block;padding:1px 8px;border:1px solid var(--line-strong);border-radius:999px;background:var(--raised);color:var(--text-2);font-size:var(--fs-11,11px);font-weight:600;white-space:nowrap}
 .security-empty{padding:var(--sp-4);border:1px dashed var(--line);border-radius:var(--r-md);color:var(--text-2);font-size:var(--fs-13);text-align:center}
+.security-risk-high{border-color:color-mix(in srgb,var(--danger-ink) 45%,var(--line))}
+.security-risk-warning{border-color:color-mix(in srgb,var(--warn-ink) 40%,var(--line))}
+.security-risk-badge.is-high{border-color:color-mix(in srgb,var(--danger-ink) 55%,var(--line));color:var(--danger-ink)}
+.security-risk-badge.is-warning{border-color:color-mix(in srgb,var(--warn-ink) 55%,var(--line));color:var(--warn-ink)}
+.security-flags{display:flex;flex-wrap:wrap;gap:var(--sp-1);margin-top:var(--sp-1)}
+.security-flag{padding:1px 8px;border-radius:999px;background:var(--raised);color:var(--text-2);font-size:var(--fs-11,11px)}
 @media (max-width:600px){
   .security-section-head{flex-direction:column;align-items:stretch}
   .security-section-head .text-button{align-self:flex-start}

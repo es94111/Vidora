@@ -5705,6 +5705,88 @@ function sessionListItem(item) {
   return row;
 }
 
+const LOGIN_ACTIVITY_FLAGS = {
+  new_device: "新裝置",
+  new_network: "新來源網段",
+  impossible_travel: "地理位置異常",
+  many_ips: "多個來源 IP",
+  repeated_failures: "連續登入失敗",
+};
+const LOGIN_ACTIVITY_REASONS = {
+  not_allowed: "帳號未獲授權",
+  unverified_email: "電子郵件未驗證",
+};
+
+function loginActivityItem(item) {
+  const row = document.createElement("li");
+  row.className = "security-item";
+  if (item.risk === "high") row.classList.add("security-risk-high");
+  else if (item.risk === "warning") row.classList.add("security-risk-warning");
+  const main = document.createElement("div");
+  main.className = "security-item-main";
+  const title = document.createElement("strong");
+  title.textContent = item.status === "success" ? "登入成功" : "登入失敗";
+  if (item.risk !== "normal") {
+    const badge = document.createElement("span");
+    badge.className = `security-badge security-risk-badge ${item.risk === "high" ? "is-high" : "is-warning"}`;
+    badge.textContent = item.risk === "high" ? "高風險" : "請留意";
+    title.append(" ", badge);
+  }
+  const device = document.createElement("span");
+  device.textContent = `${deviceSummary(item.device)} · ${item.ip_address || "IP 未記錄"} · ${item.location?.label || "位置未知"}`;
+  const when = document.createElement("span");
+  when.textContent = new Date(item.created_at).toLocaleString();
+  const flags = Array.isArray(item.flags) ? item.flags.filter((flag) => LOGIN_ACTIVITY_FLAGS[flag]) : [];
+  if (item.status === "failed" && item.reason) {
+    const reason = document.createElement("span");
+    reason.textContent = `原因：${LOGIN_ACTIVITY_REASONS[item.reason] || item.reason}`;
+    main.append(title, device, when, reason);
+  } else {
+    main.append(title, device, when);
+  }
+  if (flags.length) {
+    const tags = document.createElement("span");
+    tags.className = "security-flags";
+    flags.forEach((flag) => {
+      const tag = document.createElement("span");
+      tag.className = "security-flag";
+      tag.textContent = LOGIN_ACTIVITY_FLAGS[flag];
+      tags.append(tag);
+    });
+    main.append(tags);
+  }
+  row.append(main);
+  return row;
+}
+
+function renderLoginActivity(events) {
+  const list = $("#loginActivityList");
+  list.replaceChildren();
+  if (!events.length) {
+    const empty = document.createElement("li");
+    empty.className = "security-empty";
+    empty.textContent = "最近 30 天沒有登入紀錄。";
+    list.append(empty);
+  } else {
+    events.forEach((item) => list.append(loginActivityItem(item)));
+  }
+}
+
+async function loadLoginActivity() {
+  const list = $("#loginActivityList");
+  list.setAttribute("aria-busy", "true");
+  $("#loginActivityStatus").textContent = "正在載入登入活動…";
+  try {
+    const payload = await request("/api/user/login-activity");
+    renderLoginActivity(payload.events || []);
+    $("#loginActivityStatus").textContent = "";
+  } catch (error) {
+    $("#loginActivityStatus").textContent = error.message;
+  } finally {
+    list.setAttribute("aria-busy", "false");
+  }
+}
+
 function renderUserSessions(sessions) {
   const list = $("#userSessionsList");
   list.replaceChildren();
@@ -5736,7 +5818,7 @@ async function loadUserSessions() {
 
 async function openSecurityDialog(opener) {
   openDialogById("#securityDialog", opener);
-  await loadUserSessions();
+  await Promise.all([loadUserSessions(), loadLoginActivity()]);
 }
 
 async function revokeOtherSessions() {
