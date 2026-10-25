@@ -11,7 +11,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from vidora import login_limits, server, store
+from vidora import login_limits, rate_limits, server, store
 
 
 class FakeStorage:
@@ -82,6 +82,8 @@ class ApiTestCase(StoreTestCase):
         super().setUp()
         login_limits._buckets.clear()
         self.addCleanup(login_limits._buckets.clear)
+        rate_limits.reset()
+        self.addCleanup(rate_limits.reset)
         self.storage = FakeStorage()
         patcher = mock.patch.object(server, "storage_instance", self.storage)
         patcher.start()

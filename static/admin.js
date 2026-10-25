@@ -13,6 +13,7 @@ const SECTIONS = {
   health: { title: "系統健康", eyebrow: "LOCAL SYSTEM READINESS", description: "檢查本機設定、儲存空間與必要相依項目。此處不是外部 AI 服務的即時健康探測。" },
   retention: { title: "資料保留政策", eyebrow: "KEEP ONLY WHAT YOU NEED", description: "設定紀錄保留期限，讓系統定期維護；必要時也可手動執行清理。" },
   "login-rate-limit": { title: "登入限流", eyebrow: "LOGIN ADMISSION CONTROL", description: "全站登入與 OAuth callback 保護；僅完整管理員可設定，不影響訪客分享的獨立限流。" },
+  "api-rate-limits": { title: "API 限流", eyebrow: "EXPENSIVE ENDPOINTS, BOUNDED", description: "限制 Ask AI、影片上傳、網址匯入與管理端點的請求頻率與並行數；超限回傳 429 與 Retry-After。" },
   roles: { title: "管理角色", eyebrow: "LEAST PRIVILEGE BY DESIGN", description: "管理角色僅能由部署環境授予。每次 API 都重新驗證權限，無法在網頁自行升級。" },
   alerts: { title: "異常通知", eyebrow: "KNOW BEFORE IT ESCALATES", description: "集中追蹤失敗率、卡住工作、請求配額及預算警示；可啟用自訂 HTTPS Webhook。" },
   backups: { title: "備份與復原", eyebrow: "RECOVERY WITH CONFIDENCE", description: "排程資料庫與本機媒體備份，支援備份檔上傳、驗證、下載與安全還原。", create: "立即備份" },
@@ -21,7 +22,7 @@ const SECTIONS = {
   pricing: { title: "模型單價", eyebrow: "TRANSPARENT TOKEN PRICING", description: "手動單價優先；未匹配時使用自動同步的 TokenUsageInsights 價格目錄。變更不會追溯重算歷史請求。", create: "新增模型單價" },
   budgets: { title: "月預算", eyebrow: "WARN, NEVER BLOCK", description: "設定全站與每使用者的 UTC 月預算及警示比例；僅供估算警示，不取代原有請求次數配額。" },
 };
-const SECTION_CAPABILITIES = { "login-rate-limit": "settings.read", retention: "settings.read", pricing: "pricing.read", budgets: "budgets.read", roles: "users.read" };
+const SECTION_CAPABILITIES = { "login-rate-limit": "settings.read", "api-rate-limits": "settings.read", retention: "settings.read", pricing: "pricing.read", budgets: "budgets.read", roles: "users.read" };
 const ROLE_LABELS = { admin: "完整管理員", operator: "營運管理", viewer: "唯讀檢視" };
 function can(capability) { return adminState.session?.admin_capabilities?.includes(capability) === true; }
 function canView(section) { return can(SECTION_CAPABILITIES[section] || `${section}.read`); }
@@ -454,6 +455,7 @@ async function loadSection() {
     else if (section === "roles") content = renderRoles();
     else if (section === "health") content = renderHealth(data);
     else if (section === "login-rate-limit") content = renderLoginRateLimit(data);
+    else if (section === "api-rate-limits") content = renderApiRateLimits(data);
     else content = renderRetention(data);
     $("#pageContent").replaceChildren(content);
     $("#updatedAt").textContent = `更新於 ${utcDate(new Date().toISOString())} UTC`;
@@ -1477,6 +1479,68 @@ function renderLoginRateLimit(data) {
   form.append(fields, actions);
   panel.append(form);
   return panel;
+}
+
+function renderApiRateLimits(data) {
+  if (!Array.isArray(data.policies) || data.policies.length === 0) throw new Error("API 限流設定格式不正確。");
+  const writable = can("settings.write");
+  const form = element("form", "retention-form");
+  const controls = {};
+  const root = element("div", "retention-layout");
+  const panel = element("section", "panel");
+  panel.append(panelHeading("高耗能與機敏 API 限流", "政策存於加密資料庫，下一次要求生效；超限請求不會延長既有冷卻。"));
+  data.policies.forEach((policy) => {
+    const block = element("div");
+    block.append(element("h3", "", policy.title), element("p", "panel-copy", policy.description));
+    const fields = element("div", "form-fields");
+    const enabled = checkboxField(`enabled-${policy.id}`, "啟用此政策", policy.enabled, !writable);
+    fields.append(enabled.node);
+    const numeric = [["attempts", "時間窗內允許次數", 1, 10000], ["window_seconds", "時間窗（秒）", 10, 86400], ["cooldown_seconds", "冷卻（秒）", 10, 86400]];
+    if (policy.concurrency_supported) numeric.push(["concurrency", "同時進行上限", 0, 5]);
+    const policyControls = { enabled: enabled.input };
+    numeric.forEach(([key, label, min, max]) => {
+      const field = inputField(`${policy.id}-${key}`, label, policy[key], { type: "number", min, max, step: 1, required: true, help: `${min}–${max}` });
+      field.input.id = `api-limit-${policy.id}-${key}`;
+      field.node.querySelector("label").htmlFor = field.input.id;
+      field.input.disabled = !writable;
+      policyControls[key] = field.input;
+      fields.append(field.node);
+    });
+    controls[policy.id] = policyControls;
+    block.append(fields);
+    panel.append(block);
+  });
+  const save = element("button", "button primary", "儲存 API 限流");
+  save.type = "submit";
+  save.disabled = !writable;
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (save.disabled || !writable || !form.reportValidity()) return;
+    save.disabled = true;
+    try {
+      const body = {};
+      for (const policy of data.policies) {
+        const values = controls[policy.id];
+        body[policy.id] = { enabled: values.enabled.checked };
+        for (const key of ["attempts", "window_seconds", "cooldown_seconds", "concurrency"]) {
+          body[policy.id][key] = policy.concurrency_supported || key !== "concurrency" ? Number(values[key].value) : 0;
+        }
+      }
+      await api("/api/admin/api-rate-limits", { method: "PUT", body });
+      notify("API 限流政策已儲存，後續要求立即套用。");
+    } catch (error) { notify(error.message, true); }
+    finally { save.disabled = !writable; }
+  });
+  const actions = element("div", "form-actions");
+  actions.append(save);
+  form.append(actions);
+  panel.append(form);
+  const note = element("section", "panel");
+  note.append(panelHeading("最近 24 小時", "僅統計被拒絕的請求"),
+    element("p", "panel-copy", `冷卻期間共記錄 ${number(data.recent_blocks)} 次超限請求。連續觸發會進入「異常通知」的 API 限流警示。`),
+    element("p", "panel-copy", "限流以單一程序內的記憶體計數為準；Vidora 重啟後計數歸零，設定與告警紀錄仍保留。"));
+  root.append(panel, note);
+  return root;
 }
 
 function renderRetention(data) {

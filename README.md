@@ -88,6 +88,14 @@ python -m vidora.encrypt_storage archive /isolated/old-backup.zip /isolated/conv
 
 計數與冷卻由單程序 lock 原子保護，最多 8192 個來源／階段 bucket；容量滿時先清理失效項目，仍滿就拒絕新來源（不淘汰有效冷卻或計數）。重啟會清空計數／冷卻，但不清除政策。與既有 OAuth state／Turnstile replay cache 相同，**只支援單一服務程序**，不提供多副本共享限流；不能依賴 sticky session 實現全站額度。多副本／重啟間強制防濫用應在可信入口加獨立共享限流；這不是 DDoS 防護。政策被設得很嚴格可能使共用 IP 的管理員也暫時無法登入，請先評估 NAT／代理拓撲。
 
+### 高耗能 API 限流
+
+完整管理員可在「管理後台 → API 限流」調整四個政策：Ask AI 提問、影片上傳、網址匯入與管理端點。預設分別為 30 次／300 秒、10 次／600 秒、5 次／600 秒、240 次／60 秒，各自具有 60、120、120、30 秒冷卻；上傳與網址匯入另有同時進行上限 2 與 1。`GET /api/admin/api-rate-limits` 讀取、`PUT` 以完整 JSON 物件更新；每個政策都必須包含 `enabled`、`attempts`、`window_seconds`、`cooldown_seconds`、`concurrency`，僅接受真正整數且不支援並行的政策必須將 `concurrency` 設為 0。設定存於 SQLCipher 資料庫（migration 28），更新寫入管理稽核並立即對後續要求生效。
+
+被拒絕的要求回應 `429`、整數秒 `Retry-After` 與 `Cache-Control: no-store`；既有冷卻不因重複觸發而延長。計數以帳號為鍵，管理端點以管理員帳號或來源 IP 為鍵；上傳與匯入的並行名額在要求完成或失敗後釋放。計數與冷卻只存在單一服務程序的記憶體，重啟後歸零，**不支援多副本共享限流**；多副本部署仍需在可信入口加上共享節流。此機制不是 DDoS 防護，也無法阻止刻意輪替大量帳號。
+
+每次拒絕（同一鍵最多每 5 秒一筆）會寫入 `api_rate_limit_events`，保留 30 日並由定期維護清除；後台顯示最近 24 小時拒絕次數。通知中心可在 15 分鐘內拒絕次數達門檻時發出 `rate_limit` 告警，門檻與開關位於「通知設定」。
+
 ### Google 登入與 Cloudflare Turnstile
 
 完整設定原有 Google OAuth／允許清單後即可登入，**不必同時設定 Cloudflare Turnstile**，本機與公開 HTTPS 模式皆適用。三個 `VIDORA_TURNSTILE_*` 欄位均留空時不啟用人機驗證；Google 登入與登入限流仍正常運作。若要額外啟用 Turnstile，可設定：

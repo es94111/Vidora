@@ -70,8 +70,19 @@ let retention = { usage_days: 90, error_days: 90, audit_days: 365, minimum_audit
 const health = { status: "ok", checked_at: stamp, checks: [{ name: "SQLite", status: "ok", detail: "本機設定正常" }], storage: { total_bytes: 1024 ** 3, free_bytes: 1024 ** 2, database_bytes: 2048 } };
 let alertSettings = {
   enabled: true, failure_enabled: true, failure_lookback_minutes: 60, failure_threshold_percent: 20, failure_min_samples: 10,
-  stuck_enabled: true, stuck_minutes: 30, quota_enabled: true, quota_percent: 80, budget_enabled: true, cooldown_minutes: 60,
+  stuck_enabled: true, stuck_minutes: 30, quota_enabled: true, quota_percent: 80, rate_limit_enabled: true, rate_limit_min_samples: 10,
+  budget_enabled: true, cooldown_minutes: 60,
   webhook_enabled: false, webhook_url_configured: true, webhook_secret_ready: false,
+};
+let apiRateLimits = {
+  recent_blocks: 2,
+  window_hours: 24,
+  policies: [
+    { id: "ask", title: "Ask AI 提問", description: "限制 LLM 呼叫。", concurrency_supported: false, enabled: true, attempts: 30, window_seconds: 300, cooldown_seconds: 60, concurrency: 0 },
+    { id: "upload", title: "影片上傳", description: "限制上傳。", concurrency_supported: true, enabled: true, attempts: 10, window_seconds: 600, cooldown_seconds: 120, concurrency: 2 },
+    { id: "import", title: "網址匯入", description: "限制匯入。", concurrency_supported: true, enabled: true, attempts: 5, window_seconds: 600, cooldown_seconds: 120, concurrency: 1 },
+    { id: "admin", title: "管理端點", description: "限制管理請求。", concurrency_supported: false, enabled: true, attempts: 240, window_seconds: 60, cooldown_seconds: 30, concurrency: 0 },
+  ],
 };
 const alerts = [{
   id: "alert-1", kind: "failure", severity: "warning", title: "AI 失敗率超過門檻", message: malicious, active: true,
@@ -154,6 +165,15 @@ function fixture(path, url, method, body) {
   if (path === "/api/admin/login-rate-limit") {
     if (method === "PUT") loginRateLimit = { ...body };
     return loginRateLimit;
+  }
+  if (path === "/api/admin/api-rate-limits") {
+    if (method === "PUT") {
+      apiRateLimits = {
+        ...apiRateLimits,
+        policies: apiRateLimits.policies.map((policy) => ({ ...policy, ...(body[policy.id] || {}) })),
+      };
+    }
+    return apiRateLimits;
   }
   if (path === "/api/admin/retention") {
     if (method === "PUT") retention = { ...retention, ...body };
@@ -548,7 +568,7 @@ try {
   assert.equal(await cdp.evaluate('document.querySelectorAll(".trend-column").length'), 2);
   assert.match(await text(".chart-data"), /2026-06-14.*12.*1/);
 
-  for (const section of ["users", "roles", "jobs", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "retention", "login-rate-limit"]) {
+  for (const section of ["users", "roles", "jobs", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "retention", "login-rate-limit", "api-rate-limits"]) {
     await cdp.evaluate(`navigate(${JSON.stringify(section)})`);
     assert.equal(await cdp.evaluate('document.querySelector("#pageContent").getAttribute("aria-busy")'), "false");
     assert.equal(await cdp.evaluate('document.querySelector(".failure-state") !== null'), false, `${section} renders`);

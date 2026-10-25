@@ -993,8 +993,9 @@ def cleanup(actor="system", force=True):
 
 
 def maintenance_tick():
-    from . import alerts, backups
-    for name, action in (("retention", lambda: cleanup(force=False)), ("alerts", alerts.tick), ("backups", backups.tick)):
+    from . import alerts, backups, rate_limits
+    for name, action in (("retention", lambda: cleanup(force=False)), ("alerts", alerts.tick),
+                         ("rate_limits", rate_limits.prune), ("backups", backups.tick)):
         try:
             action()
         except Exception:

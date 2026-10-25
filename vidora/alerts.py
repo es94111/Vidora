@@ -33,10 +33,12 @@ DEFAULTS = {
     "stuck_enabled": True, "stuck_minutes": 30, "quota_enabled": True,
     "quota_percent": 80, "budget_enabled": True,
     "cooldown_minutes": 60, "webhook_enabled": False, "webhook_url": "",
+    "rate_limit_enabled": True, "rate_limit_min_samples": 10,
 }
 BOUNDS = {"failure_lookback_minutes": (1, 10080), "failure_threshold_percent": (1, 100),
           "failure_min_samples": (1, 100000), "stuck_minutes": (1, 10080),
-          "quota_percent": (1, 100), "cooldown_minutes": (1, 10080)}
+          "quota_percent": (1, 100), "cooldown_minutes": (1, 10080),
+          "rate_limit_min_samples": (1, 100000)}
 
 
 def install_schema(db):
@@ -243,9 +245,25 @@ def _collect(db, settings, now):
         return [("quota", "quota", "Request quota warning", "Accounts are nearing or have reached their monthly request quota.",
                  "critical" if row["exceeded"] else "warning", {"count": row["n"]})] if row["n"] else []
 
+    def rate_limit():
+        if not settings["rate_limit_enabled"]:
+            return []
+        row = db.execute(
+            "SELECT COUNT(*) AS blocked, COUNT(DISTINCT actor) AS actors "
+            "FROM api_rate_limit_events WHERE outcome = 'blocked' "
+            "AND julianday(created_at) >= julianday(?)",
+            ((now - timedelta(minutes=15)).isoformat(),),
+        ).fetchone()
+        if row["blocked"] < settings["rate_limit_min_samples"]:
+            return []
+        return [("rate_limit", "rate_limit", "API rate limits triggered",
+                 "Expensive or sensitive endpoints rejected repeated requests within the last 15 minutes.",
+                 "warning", {"blocked": row["blocked"], "actors": row["actors"]})]
+
     collect("failure", failure)
     collect("stuck", stuck)
     collect("quota", quota)
+    collect("rate_limit", rate_limit)
     return candidates, evaluated
 
 

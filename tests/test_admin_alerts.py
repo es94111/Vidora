@@ -106,6 +106,19 @@ class AlertTests(StoreTestCase):
         self.assertEqual(recovered['occurrences'], 2)
         self.assertIsNone(recovered['acknowledged_at'])
 
+    def test_rate_limit_blocks_raise_an_alert(self):
+        with store.connect() as db:
+            for index in range(10):
+                db.execute(
+                    "INSERT INTO api_rate_limit_events (id, category, actor, peer, path, outcome, created_at) "
+                    "VALUES (?, 'ask', ?, '203.0.113.5', '/ask', 'blocked', ?)",
+                    (f"block-{index}", f"user{index}@example.com", self.now.isoformat()),
+                )
+        alerts.evaluate(self.now)
+        items = alerts.list_alerts()['items']
+        self.assertEqual([item['kind'] for item in items], ['rate_limit'])
+        self.assertEqual(items[0]['metadata'], {'blocked': 10, 'actors': 10})
+
     def test_ack_invalid_and_missing(self):
         with self.assertRaises(admin.AdminError) as caught:
             alerts.acknowledge('operator', 'missing', {})

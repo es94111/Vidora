@@ -1,3 +1,4 @@
+import functools
 import hashlib
 import json
 import uuid
@@ -23,7 +24,7 @@ from pathlib import Path
 from http.cookies import SimpleCookie
 
 from . import app_version, admin, ai, auth, backups, budget, captions, jobs, languages, rag, restore, search, segmentation, speech, store, subtitle_layout, usage
-from . import build_commit, login_limits, transport
+from . import build_commit, login_limits, rate_limits, transport
 from .admin_routes import AdminRoutes
 from .share_routes import ShareRoutes
 from .downloader import (
@@ -1269,6 +1270,21 @@ def _mutation_request(method):
     return dispatch
 
 
+def _rate_limited(category):
+    def decorate(method):
+        @functools.wraps(method)
+        def dispatch(handler, *args, **kwargs):
+            decision = handler._rate_limit(category)
+            if decision is None:
+                return None
+            try:
+                return method(handler, *args, **kwargs)
+            finally:
+                decision.release()
+        return dispatch
+    return decorate
+
+
 class _HeadOnlyWriter:
     """Pass response headers through and discard the body for HEAD requests."""
 
@@ -1570,6 +1586,28 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
         return False
+
+    def _rate_limit(self, category, key=None, path=None):
+        peer = getattr(self, "_login_client_ip", "")
+        decision = rate_limits.admit(
+            category, key or self._owner(), peer=peer,
+            path=path or (self.command + " " + self._api_path()[0]),
+        )
+        if not decision.retry_after:
+            return decision
+        retry = decision.retry_after
+        body = json.dumps({"error": "請求過於頻繁，請稍後再試。", "retry_after": retry},
+                          ensure_ascii=False).encode("utf-8")
+        self.send_response(429)
+        self.send_header("Retry-After", str(retry))
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        self.end_headers()
+        self.wfile.write(body)
+        return None
 
     def _start_google_login(self, token=None):
         if not auth.enabled():
@@ -2401,6 +2439,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    @_rate_limited("upload")
     def _upload_media(self, video_id, query):
         video = self._video(video_id)
         if not video:
@@ -2888,6 +2927,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    @_rate_limited("import")
     def _import_video_url(self):
         body = self._body()
         url = str(body.get("url", "")).strip()
@@ -3343,6 +3383,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         except Exception as error:
             return self._error(502, error)
 
+    @_rate_limited("ask")
     def _ask(self, video_id):
         video = self._video(video_id, with_segments=True)
         if not video:
