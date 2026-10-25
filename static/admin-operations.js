@@ -166,6 +166,7 @@ function opsBackupRow(backup) {
       link.setAttribute("aria-label", `下載備份 ${backup.id}`);
       return link;
     })(),
+    can("backups.write") && backup.status === "complete" && button("還原", () => openRestoreModal(backup), "button text small subtle-danger"),
     can("backups.write") && backup.status !== "running" && button("刪除", (event) => runAction(event.currentTarget, {
       title: "永久刪除這份備份？",
       message: "備份檔將從伺服器刪除，此操作無法復原。若仍需保留，請先下載。",
@@ -240,7 +241,7 @@ function opsCatalogPanel(catalog) {
 function renderOperationList(section, data) {
   const notes = {
     alerts: "通知會保留於後台，Webhook 為選用功能。URL 不會回讀，簽章密鑰由部署環境設定；Webhook 採 at-least-once 傳遞，接收端請以 Idempotency-Key 去重。唯讀角色只會看見遮蔽後的內容。",
-    backups: "備份為整體加密的 .vdb，包含 SQLCipher 資料庫與本機媒體，預設停用。下載與刪除需在非進行中狀態；還原只支援停機離線 CLI，拒絕舊明碼 ZIP。VIDORA_DATABASE_KEY 與其他密鑰不會備份，必須另行保存；遺失資料庫金鑰即無法恢復。",
+    backups: "備份為整體加密的 .vdb，包含 SQLCipher 資料庫與本機媒體，預設停用。支援備份檔上傳、驗證、下載與安全還原。下載與刪除需在非進行中狀態；線上還原具備安全屏障，亦可使用停機離線 CLI，拒絕舊明碼 ZIP。VIDORA_DATABASE_KEY 與其他密鑰不會備份，必須另行保存；遺失資料庫金鑰即無法恢復。",
     pricing: "手動單價以服務 ID＋模型完全匹配並優先使用；未匹配時才以正規化模型名稱查詢自動目錄。目錄定期同步 TokenUsageInsights pricing.csv；長內容分級價格目前採基礎級距。變更只影響後續請求，歷史估算保留寫入當下快照，不會追溯重算。沒有匹配單價的請求標示為未知，不視為零。",
   };
   const root = element("div");
@@ -252,7 +253,10 @@ function renderOperationList(section, data) {
   const actions = [];
   if (section === "alerts" && can("settings.write")) actions.push(opsSettingsButton("通知設定", openAlertSettings));
   if (section === "backups") {
-    if (can("backups.write")) actions.push(opsSettingsButton("備份設定", openBackupSettings));
+    if (can("backups.write")) {
+      actions.push(opsSettingsButton("上傳備份", openBackupUploadModal));
+      actions.push(opsSettingsButton("備份設定", openBackupSettings));
+    }
   }
   if (section === "pricing") panel.append(panelHeading("手動單價", "完全匹配的服務 ID＋模型優先於自動目錄，適合覆寫特定服務的價格。"));
   panel.append(opsToolbar(data, actions));
@@ -277,11 +281,15 @@ function renderOperationList(section, data) {
   root.append(panel);
   if (section === "backups") {
     const guidance = element("section", "panel");
-    guidance.append(panelHeading("離線還原", "不提供線上還原；請在停止伺服器後，於部署主機執行下列指令。"));
+    guidance.append(panelHeading("還原與安全復原", "系統支援管理後台安全線上還原，亦可在停止伺服器後於部署主機執行離線指令還原。"));
     const command = element("code", "", "python -m vidora.restore ARCHIVE --confirm RESTORE --acknowledge-separate-secrets");
     const pre = element("pre", "inline-note");
     pre.append(command);
-    guidance.append(pre, element("p", "inline-note", "先以原始 VIDORA_DATABASE_KEY 驗證整份 .vdb 的認證標記，再解開並檢查雜湊、結構與 SQLCipher 完整性；錯誤金鑰、損壞或舊明碼 ZIP 均拒絕。伺服器仍執行或上次還原未完成時也會拒絕。請分開保存資料庫、AI 憑證及環境／工作階段密鑰。"));
+    guidance.append(
+      element("p", "inline-note", "【線上還原】點擊備份清單中「還原」按鈕，系統會在無進行中背景工作且取得安全排他鎖定後，建立 .rollback-* 復原點並線上還原資料庫與媒體檔案。"),
+      pre,
+      element("p", "inline-note", "先以原始 VIDORA_DATABASE_KEY 驗證整份 .vdb 的認證標記，再解開並檢查雜湊、結構與 SQLCipher 完整性；錯誤金鑰、損壞或舊明碼 ZIP 均拒絕。伺服器仍執行或上次還原未完成時也會拒絕。請分開保存資料庫、AI 憑證及環境／工作階段密鑰。")
+    );
     root.append(guidance);
   }
   return root;
@@ -555,6 +563,104 @@ async function openBackupSettings() {
       max_archive_bytes: maxBytes,
     } });
     return true;
+  });
+}
+
+function openBackupUploadModal() {
+  if (!can("backups.write")) return;
+  const file = inputField("backup_file", "選擇備份封存檔案 (.vdb)", "", {
+    type: "file",
+    accept: ".vdb",
+    required: true,
+    help: "支援以 SQLCipher 與 AES-256-GCM 封裝之 .vdb 備份檔。上傳後系統會立即驗證雜湊與完整性。",
+  });
+  const note = element("p", "inline-note", "伺服器將以目前部署之 VIDORA_DATABASE_KEY 驗證封存完整性與密鑰相符性，通過後登錄至備份清單。上傳過程不影響既有服務運作。");
+
+  showEditor("上傳備份檔案", "上傳已存在的 .vdb 加密備份封存檔。伺服器會串流接收並自動驗證。", [file.node, note], async () => {
+    const input = file.input;
+    if (!input.files || input.files.length === 0) {
+      throw new Error("請選擇欲上傳的 .vdb 備份檔案。");
+    }
+    const selected = input.files[0];
+    if (!selected.name.toLowerCase().endsWith(".vdb")) {
+      throw new Error("僅支援 .vdb 格式之備份檔案。");
+    }
+    if (selected.size <= 0) {
+      throw new Error("備份檔案不可為空。");
+    }
+    let response;
+    try {
+      response = await fetch("/api/admin/backups/upload", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "Accept": "application/json",
+        },
+        body: selected,
+      });
+    } catch (_) {
+      throw new Error("無法連線到伺服器上傳備份檔，請檢查網路後重試。");
+    }
+    let payload = null;
+    const isJSON = (response.headers.get("content-type") || "").includes("application/json");
+    if (isJSON) {
+      try { payload = await response.json(); } catch (_) {}
+    }
+    if (!response.ok) {
+      const message = typeof payload?.error === "string" ? payload.error : `上傳失敗（HTTP ${response.status}）`;
+      throw new Error(message);
+    }
+    return "備份檔上傳成功並完成驗證。";
+  }, {
+    saveLabel: "確認上傳",
+    busyLabel: "正在上傳並驗證…",
+    successMessage: "備份檔上傳成功並完成驗證。",
+  });
+}
+
+function openRestoreModal(backup) {
+  if (!can("backups.write")) return;
+  const warning = element("p", "inline-note warning", "警告：線上還原將覆蓋目前的資料庫與本機媒體檔案！系統會在還原前自動建立復原點（.rollback-*）。若有正在處理中的背景工作（如轉錄或對話），系統將拒絕還原以防止資料不一致。");
+  const info = element("p", "inline-note", `準備還原之備份 ID：${backup.id} · 大小：${bytes(backup.size_bytes)} · 建立時間：${opsUnixDate(backup.created_at)} UTC`);
+  const confirmField = inputField("confirm", "請輸入 RESTORE 以確認還原", "", {
+    required: true,
+    placeholder: "RESTORE",
+    autoComplete: "off",
+    help: "請輸入大寫 RESTORE 才能執行還原操作。",
+  });
+  const ackField = checkboxField("acknowledge_separate_secrets", "我了解資料庫與環境密鑰／AI API 金鑰各自獨立管理", false);
+
+  showEditor("線上還原備份", "將系統安全還原至此備份封存點。此操作將覆蓋現有資料庫與媒體檔案。", [
+    warning, info, confirmField.node, ackField.node,
+  ], async () => {
+    if (confirmField.input.value.trim() !== "RESTORE") {
+      throw new Error("請輸入大寫 RESTORE 以確認執行還原。");
+    }
+    if (!ackField.input.checked) {
+      throw new Error("請勾選確認已了解密鑰獨立管理事項。");
+    }
+    const confirmed = await askConfirm(
+      "確定要執行線上還原？",
+      `還原將以備份 ${backup.id} 覆蓋目前系統資料庫與媒體檔案。還原期間所有讀寫將短暫暫停，此操作無法中途取消。`,
+      "確認執行還原",
+      true
+    );
+    if (!confirmed) return false;
+
+    await api(`/api/admin/backups/${encodeURIComponent(backup.id)}/restore`, {
+      method: "POST",
+      body: {
+        confirm: "RESTORE",
+        acknowledge_separate_secrets: true,
+      },
+    });
+    return "系統已成功還原至指定備份。";
+  }, {
+    saveLabel: "執行線上還原",
+    busyLabel: "正在還原…",
+    successMessage: "系統已成功還原至指定備份。",
   });
 }
 

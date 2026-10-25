@@ -12,18 +12,34 @@ import shutil
 import sys
 import tempfile
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import admin, backups, store
 
 
-def restore_archive(archive, *, confirm=False, acknowledge_separate_secrets=False):
-    if confirm is not True or acknowledge_separate_secrets is not True:
+@contextmanager
+def _restore_guards(online=False):
+    if online:
+        if getattr(backups._LOCAL, "downloading", 0):
+            raise admin.AdminError(409, "Download in progress")
+        jobs = store.list_processing_jobs(active_only=True)
+        if jobs:
+            raise admin.AdminError(409, "背景處理工作執行中，請等待工作完成或取消後再執行還原。")
+        with backups._lock("operations", blocking=False), backups._activity(exclusive=True):
+            yield
+    else:
+        with backups.server_guard(), backups._lock("operations", blocking=False), backups._activity(exclusive=True):
+            yield
+
+
+def restore_archive(archive, *, confirm=False, acknowledge_separate_secrets=False, online=False, actor=None):
+    if confirm not in (True, "RESTORE") or acknowledge_separate_secrets is not True:
         raise ValueError("Explicit RESTORE confirmation and separate-secret acknowledgement are required")
     archive = Path(archive)
     if not archive.is_file() or archive.is_symlink():
         raise ValueError("Archive must be a regular local file")
-    with backups.server_guard(), backups._lock("operations", blocking=False), backups._activity(exclusive=True):
+    with _restore_guards(online=online):
         root = store.DATA_DIR
         pending = root / ".restore-pending"
         if pending.exists() or pending.is_symlink():
@@ -65,7 +81,12 @@ def restore_archive(archive, *, confirm=False, acknowledge_separate_secrets=Fals
                     os.replace(source, target)
                     installed.append(target)
                 backups._check_db(store.DB_PATH, manifest["schema_version"])
-                admin.audit("offline-cli", "backup.restore", archive.name, "Verified offline restore; external secrets required")
+                if online:
+                    store.initialize()
+                    admin.sync_users()
+                audit_actor = actor or ("online-web" if online else "offline-cli")
+                audit_detail = "Verified online restore; external secrets required" if online else "Verified offline restore; external secrets required"
+                admin.audit(audit_actor, "backup.restore", archive.name, audit_detail)
                 pending.unlink()
             except BaseException:
                 for target in reversed(installed):

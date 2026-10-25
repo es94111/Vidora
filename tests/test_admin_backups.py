@@ -318,6 +318,81 @@ class BackupTests(unittest.TestCase):
                     future.result(timeout=5)
         self.assertTrue(path.is_file())
 
+    def test_upload_backup_valid_and_corrupt(self):
+        row = self.backup()
+        data = self.archive(row).read_bytes()
+
+        uploaded = backups.upload_backup("admin@example.test", io.BytesIO(data), len(data))
+        self.assertEqual(uploaded["status"], "complete")
+        self.assertEqual(uploaded["size_bytes"], len(data))
+        self.assertEqual(uploaded["sha256"], row["sha256"])
+        self.assertTrue(self.archive(uploaded).is_file())
+        with store.connect() as db:
+            self.assertTrue(db.execute("SELECT count(*) FROM admin_audit WHERE action='backup.upload'").fetchone()[0])
+
+        with self.assertRaises(admin.AdminError) as ctx:
+            backups.upload_backup("admin@example.test", io.BytesIO(b"corrupt-data-not-a-vdb"), 22)
+        self.assertEqual(ctx.exception.status, 400)
+        self.assertFalse(list((self.root / "admin-backups").glob(".partial-*")))
+
+        with self.assertRaises(admin.AdminError) as ctx:
+            backups.upload_backup("admin@example.test", io.BytesIO(data[:10]), len(data))
+        self.assertEqual(ctx.exception.status, 400)
+
+        with mock.patch.object(backups, "get_settings", return_value={"max_archive_bytes": 100, "retain_count": 5}):
+            with self.assertRaises(admin.AdminError) as ctx:
+                backups.upload_backup("admin@example.test", io.BytesIO(data), len(data))
+            self.assertEqual(ctx.exception.status, 413)
+
+    def test_online_restore_backup_flow(self):
+        row = self.backup()
+        with store.connect() as db:
+            db.execute("UPDATE backup_test SET value='changed_online'")
+        (self.root / "media" / "sample.bin").write_bytes(b"changed media")
+
+        result = backups.restore_backup("admin@example.test", row["id"], {
+            "confirm": "RESTORE",
+            "acknowledge_separate_secrets": True,
+        })
+        self.assertTrue(result["restored"])
+        self.assertEqual((self.root / "media" / "sample.bin").read_bytes(), b"media" * 2000)
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT value FROM backup_test").fetchone()[0], "original")
+            self.assertTrue(db.execute("SELECT count(*) FROM admin_audit WHERE action='backup.restore'").fetchone()[0])
+        self.assertTrue((self.root / result["rollback_directory"] / "vidora.sqlite3").is_file())
+
+    def test_online_restore_guards_active_jobs_and_confirmation(self):
+        row = self.backup()
+        with self.assertRaises(admin.AdminError) as ctx:
+            backups.restore_backup("admin@example.test", row["id"], "not-a-dict")
+        self.assertEqual(ctx.exception.status, 400)
+
+        with self.assertRaises(admin.AdminError) as ctx:
+            backups.restore_backup("admin@example.test", row["id"], {"confirm": "WRONG", "acknowledge_separate_secrets": True})
+        self.assertEqual(ctx.exception.status, 400)
+
+        with self.assertRaises(admin.AdminError) as ctx:
+            backups.restore_backup("admin@example.test", row["id"], {"confirm": "RESTORE", "acknowledge_separate_secrets": False})
+        self.assertEqual(ctx.exception.status, 400)
+
+        with self.assertRaises(admin.AdminError) as ctx:
+            backups.restore_backup("admin@example.test", str(uuid.uuid4()), {"confirm": "RESTORE", "acknowledge_separate_secrets": True})
+        self.assertEqual(ctx.exception.status, 404)
+
+        with store.connect() as db:
+            db.execute("UPDATE admin_backups SET status='invalid' WHERE id=?", (row["id"],))
+        with self.assertRaises(admin.AdminError) as ctx:
+            backups.restore_backup("admin@example.test", row["id"], {"confirm": "RESTORE", "acknowledge_separate_secrets": True})
+        self.assertEqual(ctx.exception.status, 409)
+
+        with store.connect() as db:
+            db.execute("UPDATE admin_backups SET status='complete' WHERE id=?", (row["id"],))
+        with mock.patch.object(store, "list_processing_jobs", return_value=[{"id": "job1", "status": "running"}]):
+            with self.assertRaises(admin.AdminError) as ctx:
+                backups.restore_backup("admin@example.test", row["id"], {"confirm": "RESTORE", "acknowledge_separate_secrets": True})
+            self.assertEqual(ctx.exception.status, 409)
+            self.assertIn("背景處理工作", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -405,6 +405,8 @@ def _recover():
     for path in _root().glob(".partial-*"):
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path)
+        elif path.is_file() and not path.is_symlink():
+            path.unlink(missing_ok=True)
 
 
 def _retain(count):
@@ -508,6 +510,99 @@ def delete_backup(actor, backup_id):
             db.execute("DELETE FROM admin_backups WHERE id=?", (backup_id,))
             admin._audit(db, actor, "backup.delete", backup_id)
     return {"deleted": True}
+
+
+def upload_backup(actor, stream, length):
+    with _lock("operations", blocking=False):
+        if getattr(_LOCAL, "downloading", 0):
+            raise admin.AdminError(409, "Download in progress")
+        with store.connect() as db:
+            if db.execute("SELECT COUNT(*) FROM admin_backups").fetchone()[0] >= 100:
+                raise admin.AdminError(409, "Backup registry is full; remove old failed backups")
+        settings = get_settings()
+        max_bytes = min(settings["max_archive_bytes"], HARD_BYTES)
+        if length > max_bytes:
+            raise admin.AdminError(413, f"Backup exceeds maximum archive bytes ({max_bytes} bytes)")
+        _recover()
+        backup_id = str(uuid.uuid4())
+        _root().mkdir(parents=True, exist_ok=True)
+        temp_path = _root() / f".partial-upload-{backup_id}.vdb"
+        hasher = hashlib.sha256()
+        received = 0
+        try:
+            with temp_path.open("xb") as target:
+                os.chmod(temp_path, 0o600)
+                while received < length:
+                    chunk = stream.read(min(CHUNK, length - received))
+                    if not chunk:
+                        break
+                    hasher.update(chunk)
+                    target.write(chunk)
+                    received += len(chunk)
+                    if received > max_bytes:
+                        raise admin.AdminError(413, f"Backup exceeds maximum archive bytes ({max_bytes} bytes)")
+                if received < length:
+                    raise admin.AdminError(400, "Unexpected end of upload stream")
+                target.flush()
+                os.fsync(target.fileno())
+            digest = hasher.hexdigest()
+            size = received
+            with tempfile.TemporaryDirectory(prefix=".partial-", dir=_root()) as temporary:
+                manifest = verify_archive(temp_path, Path(temporary), limit=max_bytes)
+            final_path = _archive(backup_id)
+            os.replace(temp_path, final_path)
+            mode = manifest["storage_mode"]
+            with store.connect() as db:
+                db.execute(
+                    "INSERT INTO admin_backups(id,status,created_at,finished_at,size_bytes,sha256,storage_mode,claim_until) "
+                    "VALUES(?,'complete',?,?,?,?,?,0)",
+                    (backup_id, time.time(), time.time(), size, digest, mode),
+                )
+                admin._audit(db, actor, "backup.upload", backup_id, f"Uploaded verified backup archive ({size} bytes)")
+            _retain(settings["retain_count"])
+            return _registered(backup_id)
+        except (admin.AdminError, ValueError, KeyError, TypeError, sqlite3.Error, database.StorageEncryptionError, tarfile.TarError, EOFError, OSError) as err:
+            temp_path.unlink(missing_ok=True)
+            if isinstance(err, admin.AdminError):
+                raise
+            raise admin.AdminError(400, f"無效或已損毀的備份檔案: {err}")
+        finally:
+            temp_path.unlink(missing_ok=True)
+
+
+def restore_backup(actor, backup_id, payload):
+    from . import restore
+    if not isinstance(payload, dict):
+        raise admin.AdminError(400, "要求格式不正確。")
+    confirm = payload.get("confirm")
+    if confirm != "RESTORE":
+        raise admin.AdminError(400, "必須確認還原操作（confirm 必須為 'RESTORE'）。")
+    if not payload.get("acknowledge_separate_secrets"):
+        raise admin.AdminError(400, "必須確認已知悉外置金鑰與外部密鑰需求。")
+
+    row = _registered(backup_id)
+    if row["status"] != "complete":
+        raise admin.AdminError(409, "備份狀態不完整，無法執行還原。")
+    path = _archive(backup_id)
+    if not path.is_file():
+        raise admin.AdminError(404, "找不到備份封存檔案。")
+    if _digest(path) != row["sha256"]:
+        raise admin.AdminError(409, "備份雜湊值不符，檔案可能已損毀。")
+
+    try:
+        return restore.restore_archive(
+            path,
+            confirm=True,
+            acknowledge_separate_secrets=True,
+            online=True,
+            actor=actor,
+        )
+    except admin.AdminError:
+        raise
+    except ValueError as err:
+        raise admin.AdminError(400, str(err))
+    except Exception as err:
+        raise admin.AdminError(500, f"線上還原失敗: {err}")
 
 
 def tick():

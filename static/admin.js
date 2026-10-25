@@ -15,7 +15,7 @@ const SECTIONS = {
   "login-rate-limit": { title: "登入限流", eyebrow: "LOGIN ADMISSION CONTROL", description: "全站登入與 OAuth callback 保護；僅完整管理員可設定，不影響訪客分享的獨立限流。" },
   roles: { title: "管理角色", eyebrow: "LEAST PRIVILEGE BY DESIGN", description: "管理角色僅能由部署環境授予。每次 API 都重新驗證權限，無法在網頁自行升級。" },
   alerts: { title: "異常通知", eyebrow: "KNOW BEFORE IT ESCALATES", description: "集中追蹤失敗率、卡住工作、請求配額及預算警示；可啟用自訂 HTTPS Webhook。" },
-  backups: { title: "備份與復原", eyebrow: "RECOVERY WITH CONFIDENCE", description: "排程資料庫與本機媒體備份，驗證完整性與下載。還原只能在停機後使用指令執行。", create: "立即備份" },
+  backups: { title: "備份與復原", eyebrow: "RECOVERY WITH CONFIDENCE", description: "排程資料庫與本機媒體備份，支援備份檔上傳、驗證、下載與安全還原。", create: "立即備份" },
   costs: { title: "AI 成本報表", eyebrow: "ESTIMATES, NOT INVOICES", description: "依請求當下單價與供應商回報 Token 估算 USD。未知成本不當作零，預算只告警、不阻擋。" },
   quality: { title: "服務品質分析", eyebrow: "MEASURE WHAT MATTERS", description: "比較各服務／模型的成功率、平均與 P95 延遲。排除尚未完成及被配額阻擋的請求。" },
   pricing: { title: "模型單價", eyebrow: "TRANSPARENT TOKEN PRICING", description: "手動單價優先；未匹配時使用自動同步的 TokenUsageInsights 價格目錄。變更不會追溯重算歷史請求。", create: "新增模型單價" },
@@ -245,10 +245,11 @@ function askConfirm(title, message, label = "確認", destructive = true) {
 function closeEditor() {
   if (adminState.editorBusy) return;
   adminState.editor = null;
-  [...$("#editorForm").elements].filter((field) => field.type === "password").forEach((field) => { field.value = ""; });
+  [...$("#editorForm").elements].filter((field) => field.type === "password" || field.type === "file").forEach((field) => { field.value = ""; });
   $("#editorFields").replaceChildren();
   $("#editorError").textContent = "";
   $("#editorError").hidden = true;
+  $("#editorSaveButton").textContent = "儲存變更";
   closeDialog($("#editorDialog"));
 }
 
@@ -1113,7 +1114,7 @@ function inputField(name, label, value = "", options = {}) {
   });
   else input.type = options.type || "text";
   input.value = value ?? "";
-  for (const key of ["required", "maxLength", "min", "max", "step", "placeholder", "disabled"]) {
+  for (const key of ["required", "maxLength", "min", "max", "step", "placeholder", "disabled", "accept"]) {
     if (options[key] !== undefined) input[key] = options[key];
   }
   if (options.autoComplete) input.autocomplete = options.autoComplete;
@@ -1138,14 +1139,22 @@ function checkboxField(name, label, checked, disabled = false) {
   return { node, input };
 }
 
-function showEditor(title, description, fields, submit) {
+function showEditor(title, description, fields, submit, options = {}) {
   $("#editorTitle").textContent = title;
   $("#editorDescription").textContent = description;
   $("#editorFields").replaceChildren(...fields);
   $("#editorError").hidden = true;
   $("#editorError").textContent = "";
-  $("#editorSaveButton").textContent = "儲存變更";
-  adminState.editor = { submit, baseline: formSnapshot($("#editorForm")), origin: adminState.active };
+  const saveLabel = options.saveLabel || "儲存變更";
+  $("#editorSaveButton").textContent = saveLabel;
+  adminState.editor = {
+    submit,
+    baseline: formSnapshot($("#editorForm")),
+    origin: adminState.active,
+    saveLabel,
+    busyLabel: options.busyLabel || "正在儲存…",
+    successMessage: options.successMessage,
+  };
   showDialog($("#editorDialog"));
 }
 
@@ -1378,7 +1387,7 @@ async function saveEditor(event) {
   $("#editorForm").setAttribute("aria-busy", "true");
   $("#editorError").hidden = true;
   $("#editorSaveButton").disabled = true;
-  $("#editorSaveButton").textContent = "正在儲存…";
+  $("#editorSaveButton").textContent = editor.busyLabel || "正在儲存…";
   $("#editorCancelButton").disabled = true;
   $("#editorCloseButton").disabled = true;
   try {
@@ -1386,7 +1395,7 @@ async function saveEditor(event) {
     if (!saved || !adminState.authorized || adminState.editor !== editor) return;
     adminState.editorBusy = false;
     closeEditor();
-    notify("變更已儲存。");
+    notify(typeof saved === "string" ? saved : (editor.successMessage || "變更已儲存。"));
     if (adminState.active === editor.origin) await loadSection();
   } catch (error) {
     if (adminState.authorized && adminState.editor === editor) {
@@ -1398,7 +1407,7 @@ async function saveEditor(event) {
     editable.forEach((field) => { field.disabled = false; });
     $("#editorForm").setAttribute("aria-busy", "false");
     $("#editorSaveButton").disabled = false;
-    $("#editorSaveButton").textContent = "儲存變更";
+    $("#editorSaveButton").textContent = editor?.saveLabel || "儲存變更";
     $("#editorCancelButton").disabled = false;
     $("#editorCloseButton").disabled = false;
   }
