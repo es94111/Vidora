@@ -45,6 +45,9 @@ MAX_ASK_CONTEXT_CHARS = 12000
 # How many earlier turns are sent back to the model with a new question.
 ASK_HISTORY_TURNS = 10
 VIDEO_ID = re.compile(r"^[0-9a-fA-F-]{36}$")
+# Methods the application actually implements. Anything else is refused with
+# 405 before BaseHTTPRequestHandler can answer with its generic 501.
+ALLOWED_HTTP_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "DELETE"})
 LOCAL_OWNER = "local"
 NO_OWNER = "\x00anonymous"
 FOLDER_ID = re.compile(r"^[0-9a-fA-F-]{36}$")
@@ -1266,8 +1269,99 @@ def _mutation_request(method):
     return dispatch
 
 
+class _HeadOnlyWriter:
+    """Pass response headers through and discard the body for HEAD requests."""
+
+    def __init__(self, stream):
+        self._stream = stream
+        self._headers_open = True
+
+    def write(self, data):
+        if not self._headers_open:
+            return len(data)
+        marker = data.find(b"\r\n\r\n")
+        if marker == -1:
+            return self._stream.write(data)
+        self._headers_open = False
+        return self._stream.write(data[:marker + 4])
+
+    def flush(self):
+        self._stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
 class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
     server_version = "Vidora/1.0"
+
+    def handle_one_request(self):
+        self._response_started = False
+        try:
+            self.raw_requestline = self.rfile.readline(65537)
+            if len(self.raw_requestline) > 65536:
+                self.requestline = ""
+                self.request_version = ""
+                self.command = ""
+                self.send_error(414)
+                return
+            if not self.raw_requestline:
+                self.close_connection = True
+                return
+            if not self.parse_request():
+                return
+            if self.command not in ALLOWED_HTTP_METHODS:
+                return self._method_not_allowed()
+            method = getattr(self, "do_" + self.command, None)
+            if method is None:
+                return self._method_not_allowed()
+            original = self.wfile
+            if self.command == "HEAD":
+                self.wfile = _HeadOnlyWriter(original)
+            try:
+                method()
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
+            except Exception as error:
+                self._handle_unexpected(error)
+            finally:
+                self.wfile = original
+        except TimeoutError as error:
+            self.log_error("Request timed out: %r", error)
+            self.close_connection = True
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def _method_not_allowed(self):
+        body = json.dumps({"error": "不支援的 HTTP 方法。"}, ensure_ascii=False).encode("utf-8")
+        self.send_response(405)
+        self.send_header("Allow", ", ".join(sorted(ALLOWED_HTTP_METHODS)))
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _handle_unexpected(self, error):
+        try:
+            self.log_error("Unhandled request error: %s",
+                           store.redact(f"{type(error).__name__}: {error}")[:500])
+        except Exception:
+            pass
+        if getattr(self, "_response_started", False):
+            # Headers already left the process; a second response would corrupt
+            # the connection, so close it and let the error record carry the detail.
+            self.close_connection = True
+            return
+        try:
+            self._error(500, error, internal=True)
+        except Exception:
+            try:
+                self.send_error(500)
+            except Exception:
+                self.close_connection = True
 
     def parse_request(self):
         if not super().parse_request():
@@ -1329,6 +1423,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         for name, value in defaults.items():
             if (name + ":").encode() not in existing:
                 self.send_header(name, value)
+        self._response_started = True
         super().end_headers()
 
     def log_message(self, format_string, *args):
@@ -1345,17 +1440,37 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _error(self, status, message):
+    def _error(self, status, message, internal=False):
         if isinstance(message, admin.AdminError):
             status = message.status
-        if status >= 500:
+        error_id = ""
+        if status >= 500 or internal:
             try:
                 path, _ = self._api_path()
-                admin.record_error("http", f"HTTP {status}（{type(message).__name__}）；未保存要求或回應內容。",
-                                   owner=self._owner(), operation=store.redact(self.command + " " + path)[:180])
+                detail = f"{type(message).__name__}: {message}" if internal else f"HTTP {status}（{type(message).__name__}）"
+                error_id = admin.record_error(
+                    "http", detail, owner=self._owner(),
+                    operation=store.redact(self.command + " " + path)[:180],
+                )
             except Exception:
                 pass
-        self._json(status, {"error": str(message)})
+        if internal and not self._may_see_internal_errors():
+            message = ("系統發生未預期錯誤，請稍後再試；若問題持續，請將錯誤代碼提供給管理員。"
+                       if status >= 500 else "這項操作暫時無法完成，請稍後再試。")
+        payload = {"error": str(message)}
+        if error_id:
+            payload["error_id"] = error_id
+        self._json(status, payload)
+
+    def _may_see_internal_errors(self):
+        """Only full administrators or the unauthenticated local install see raw errors."""
+        if not auth.enabled():
+            return True
+        try:
+            user = auth.read_session(self._cookie(auth.COOKIE_NAME))
+            return bool(user and admin.is_admin(user["email"]))
+        except Exception:
+            return False
 
     def _body(self, limit=MAX_JSON_BYTES):
         length = int(self.headers.get("Content-Length", "0"))
@@ -1505,8 +1620,19 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             message = html.escape(str(error))
             return self._send_html(403, f"<!doctype html><meta charset=utf-8><title>未獲授權</title><p>{message}</p><p><a href='/login'>返回登入頁面</a></p>")
         except Exception as error:
-            message = html.escape(str(error))
-            return self._send_html(502, f"<!doctype html><meta charset=utf-8><title>登入失敗</title><p>Google 登入失敗：{message}</p><p><a href='/login'>返回登入頁面</a></p>")
+            try:
+                error_id = admin.record_error(
+                    "http", f"{type(error).__name__}: {error}", operation="GET /auth/callback",
+                )
+            except Exception:
+                error_id = ""
+            reference = f"<p>錯誤代碼：{html.escape(error_id)}</p>" if error_id else ""
+            return self._send_html(
+                502,
+                "<!doctype html><meta charset=utf-8><title>登入失敗</title>"
+                "<p>Google 登入失敗，請稍後再試。</p>"
+                f"{reference}<p><a href='/login'>返回登入頁面</a></p>",
+            )
         cookies = [
             (auth.COOKIE_NAME, session_token, auth.SESSION_TTL_SECONDS, secure),
             clear_state,
@@ -2055,7 +2181,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         except (ValueError, json.JSONDecodeError) as error:
             return self._error(400, error)
         except Exception as error:
-            return self._error(500, error)
+            return self._error(500, error, internal=True)
 
     @_mutation_request
     @_ai_request_context
@@ -2800,7 +2926,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         except ImportError as error:
             return self._error(503, error)
         except Exception as error:
-            return self._error(422, f"無法下載這部影片：{error}")
+            return self._error(422, f"無法下載這部影片：{error}", internal=True)
 
     def _reading_documents(self, video):
         assets = store.get_reading_assets(video["id"], owner=self._owner())

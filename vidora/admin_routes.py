@@ -69,8 +69,8 @@ class AdminRoutes:
             return self._error(error.status, error)
         except (ValueError, TypeError, json.JSONDecodeError):
             return self._error(400, "後台要求格式不正確。")
-        except Exception:
-            return self._error(500, "後台操作失敗，請檢查服務錯誤紀錄與伺服器狀態。")
+        except Exception as error:
+            return self._error(500, error, internal=True)
 
     def _admin_get(self, suffix, query, actor):
         single = {"overview": admin.overview, "health": admin.health, "retention": admin.retention,
