@@ -6,6 +6,30 @@ import urllib.parse
 
 from . import access, admin, alerts, auth, backups, costs, login_limits, pricing_catalog, quality, store
 
+DEFAULT_MAX_UPLOAD_BYTES = 2 * 1024**3
+
+
+def _size_label(value):
+    for unit, factor in (("GiB", 1024**3), ("MiB", 1024**2), ("KiB", 1024)):
+        if value >= factor:
+            amount = value / factor
+            return f"{amount:.0f} {unit}" if amount == int(amount) else f"{amount:.1f} {unit}"
+    return f"{value} bytes"
+
+
+def _max_upload_bytes():
+    """Upload ceiling in bytes; a malformed override is a configuration error, not a bad request."""
+    raw = os.environ.get("VIDORA_MAX_UPLOAD_BYTES", "").strip()
+    if not raw:
+        return DEFAULT_MAX_UPLOAD_BYTES
+    try:
+        value = int(raw)
+    except ValueError:
+        raise admin.AdminError(500, "VIDORA_MAX_UPLOAD_BYTES 設定無效，必須是整數字元數。") from None
+    if value <= 0:
+        raise admin.AdminError(500, "VIDORA_MAX_UPLOAD_BYTES 設定無效，必須大於 0。")
+    return value
+
 
 class AdminRoutes:
     def _admin_api(self, method, path, raw_query):
@@ -124,9 +148,9 @@ class AdminRoutes:
             return self._error(400, "上傳要求缺少有效的 Content-Length。")
         if length <= 0:
             return self._error(400, "上傳備份檔案不可為空。")
-        max_upload = int(os.environ.get("VIDORA_MAX_UPLOAD_BYTES", str(2 * 1024**3)))
+        max_upload = _max_upload_bytes()
         if length > max_upload:
-            return self._error(413, f"檔案超過上傳上限（{max_upload // 1024**3} GB）。")
+            return self._error(413, f"檔案超過上傳上限（{_size_label(max_upload)}）。")
         backup = backups.upload_backup(actor, self.rfile, length)
         return self._json(201, {"backup": backup})
 

@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from vidora import admin, alerts, backups, jobs, media, server, storage, store, usage
+from vidora import admin, admin_routes, alerts, backups, jobs, media, server, storage, store, usage
 from vidora.admin_routes import AdminRoutes
 
 from .test_admin import ADMIN, OWNER, AdminApiTestCase, AdminStoreTestCase
@@ -225,6 +225,31 @@ class OperationsApiTests(AdminApiTestCase):
         with store.connect() as db:
             self.assertIsNone(db.execute("SELECT id FROM videos WHERE id='temp-vid'").fetchone())
 
+    def test_backup_upload_limit_configuration_and_messages(self):
+        self.assertEqual(admin_routes._max_upload_bytes(), 2 * 1024**3)
+        for value, expected in ((2 * 1024**3, "2 GiB"), (3 * 512 * 1024**2, "1.5 GiB"),
+                                (1024**2, "1 MiB"), (512, "512 bytes")):
+            self.assertEqual(admin_routes._size_label(value), expected)
+        with mock.patch.dict(os.environ, {"VIDORA_MAX_UPLOAD_BYTES": "   "}):
+            self.assertEqual(admin_routes._max_upload_bytes(), 2 * 1024**3)
+        for value in ("not-a-number", "0", "-5"):
+            with mock.patch.dict(os.environ, {"VIDORA_MAX_UPLOAD_BYTES": value}):
+                with self.assertRaises(admin.AdminError) as ctx:
+                    admin_routes._max_upload_bytes()
+                self.assertEqual(ctx.exception.status, 500)
+
+        headers = {"Content-Type": "application/octet-stream"}
+        with mock.patch.dict(os.environ, {"VIDORA_MAX_UPLOAD_BYTES": "not-a-number"}):
+            status, result = self.api("POST", "/api/admin/backups/upload", raw=b"VDBA-payload", headers=headers)
+        self.assertEqual(status, 500)
+        self.assertIn("VIDORA_MAX_UPLOAD_BYTES", result["error"])
+        with mock.patch.dict(os.environ, {"VIDORA_MAX_UPLOAD_BYTES": "1024"}):
+            status, result = self.api("POST", "/api/admin/backups/upload", raw=b"VDBA" * 1024, headers=headers)
+        self.assertEqual(status, 413)
+        self.assertIn("1 KiB", result["error"])
+        self.assertNotIn("0 GB", result["error"])
+        self.assertFalse(list((self.data_dir / "admin-backups").glob(".partial-*")))
+
 
 class OperationsBoundaryTests(AdminStoreTestCase):
     def test_download_context_spans_headers_audit_and_every_stream_chunk(self):
@@ -397,3 +422,30 @@ class OperationsBoundaryTests(AdminStoreTestCase):
                 self.assertLess(events.index("jobs-drained"), events.index("maintenance-drained"))
         self.assertFalse(server.VidoraHTTPServer.daemon_threads)
         self.assertTrue(server.VidoraHTTPServer.block_on_close)
+
+    def test_server_startup_recovers_an_interrupted_restore_before_initializing(self):
+        events = []
+        httpd, service, stop, thread = mock.Mock(), mock.Mock(), threading.Event(), mock.Mock()
+        service.concurrency, service.lease_seconds = 1, 60
+        thread.join.side_effect = lambda: None
+        initialize = server.store.initialize
+
+        def recover(**kwargs):
+            events.append(("recover", kwargs["actor"]))
+            return {"recovered": True, "restored": ["media"], "rollback_directory": "restore-rollback-1"}
+
+        def initialize_and_record():
+            events.append(("initialize", None))
+            initialize()
+
+        with mock.patch.dict(os.environ, {"VIDORA_TURNSTILE_ENABLED": "0"}), \
+                mock.patch.object(server, "VidoraHTTPServer", return_value=httpd), \
+                mock.patch.object(server, "job_service", return_value=service), \
+                mock.patch.object(server.restore, "recover_pending", side_effect=recover), \
+                mock.patch.object(server.store, "initialize", side_effect=initialize_and_record), \
+                mock.patch.object(admin, "sync_users"), \
+                mock.patch.object(admin, "start_maintenance", return_value=(stop, thread)), \
+                mock.patch("builtins.print") as printer:
+            server.main()
+        self.assertLess(events.index(("recover", "server-startup")), events.index(("initialize", None)))
+        self.assertTrue(any("Recovered an interrupted restore: media." in str(call) for call in printer.call_args_list))

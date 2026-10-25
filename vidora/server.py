@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from http.cookies import SimpleCookie
 
-from . import app_version, admin, ai, auth, backups, budget, captions, jobs, languages, rag, search, segmentation, speech, store, subtitle_layout, usage
+from . import app_version, admin, ai, auth, backups, budget, captions, jobs, languages, rag, restore, search, segmentation, speech, store, subtitle_layout, usage
 from . import build_commit, login_limits, transport
 from .admin_routes import AdminRoutes
 from .share_routes import ShareRoutes
@@ -3500,6 +3500,9 @@ def _serve():
     challenge = auth.turnstile_config()
     host = os.environ.get("VIDORA_HOST", "127.0.0.1")
     policy = transport.validate_config(host, auth.enabled(), challenge["enabled"])
+    recovered = restore.recover_pending(actor="server-startup")
+    if recovered:
+        print(f"Recovered an interrupted restore: {', '.join(recovered['restored']) or 'journal only'}.")
     store.initialize()
     admin.sync_users()
     port = int(os.environ.get("VIDORA_PORT", "8000"))

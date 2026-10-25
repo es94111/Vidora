@@ -305,6 +305,10 @@ class JobService:
     @backups.mutation_guard()
     def run_job(self, job_id):
         """Claim and run one job. Returns the final job row, or None if not claimable."""
+        if backups.restore_intent():
+            # An online restore is waiting for the snapshot barrier. Leave the job
+            # queued so it survives the swap instead of racing the database swap.
+            return None
         job = store.claim_processing_job(job_id, self.lease_owner, self.lease_seconds)
         if job is None:
             return None

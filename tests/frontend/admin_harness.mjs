@@ -189,11 +189,6 @@ function fixture(path, url, method, body) {
     if (alert && body?.acknowledged) Object.assign(alert, { acknowledged_at: stamp, acknowledged_by: session.email });
     return { alert };
   }
-  if (path === "/api/admin/backups/upload" && method === "POST") {
-    const backup = { ...backups[0], id: "backup-uploaded", status: "complete", created_at: 1781527100, finished_at: 1781527160 };
-    backups.unshift(backup);
-    return { ok: true, backup };
-  }
   if (/^\/api\/admin\/backups\/[^/]+\/restore$/.test(path) && method === "POST") {
     const backup = backups.find((row) => row.id === decodeURIComponent(path.split("/")[4]));
     return { ok: true, restored: true, backup_id: backup ? backup.id : "backup-1" };
@@ -304,18 +299,31 @@ const server = createServer(async (req, res) => {
       res.end(readFileSync(join(ROOT, "static", assets[path][0])));
       return;
     }
-    let text = "";
-    for await (const chunk of req) text += chunk;
-    const body = text ? JSON.parse(text) : undefined;
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const raw = Buffer.concat(chunks);
     const method = req.method;
-    requests.push({ path, url, method, body, headers: req.headers });
+    const contentType = (req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+    const isJSON = contentType === "application/json";
+    // Binary backup uploads are intentionally not JSON; everything else must be.
+    const isUpload = path === "/api/admin/backups/upload" && method === "POST" && contentType === "application/octet-stream";
+    const body = !raw.length || isUpload ? (raw.length ? raw : undefined) : isJSON ? JSON.parse(raw.toString("utf8")) : undefined;
+    requests.push({ path, url, method, body, raw, headers: req.headers });
     const injected = fault && fault.path === path && (!fault.method || fault.method === method) ? fault : null;
     if (injected) fault = null;
     const delay = delays.get(path);
     if (delay) { delays.delete(path); await sleep(delay); }
     if (injected) return response(res, injected.payload ?? { error: "測試操作失敗" }, injected.status || 200, injected.type || "application/json");
-    if (method !== "GET" && req.headers["content-type"] !== "application/json") return response(res, { error: "JSON required" }, 415);
+    if (method !== "GET" && !isJSON && !isUpload) return response(res, { error: "JSON required" }, 415);
     if (!path.startsWith("/api/")) return response(res, "not found", 404, "text/plain");
+    if (isUpload) {
+      const text = raw.toString("utf8");
+      if (!raw.length) return response(res, { error: "上傳備份檔案不可為空。" }, 400);
+      if (!text.startsWith("VDBA")) return response(res, { error: "無效或已損毀的備份檔案: 檔案標頭不正確" }, 400);
+      const backup = { ...backups[0], id: "backup-uploaded", status: "complete", created_at: 1781527100, finished_at: 1781527160, size_bytes: raw.length };
+      backups.unshift(backup);
+      return response(res, { backup }, 201);
+    }
     response(res, fixture(path, url, method, body));
   } catch (error) { response(res, { error: error.message }, 500); }
 });
@@ -394,6 +402,16 @@ async function confirm(accepted = true) {
 }
 async function submitEditor(values) {
   await cdp.evaluate(`(() => { const form = document.querySelector("#editorForm"); for (const [key, value] of Object.entries(${JSON.stringify(values)})) { const input = form.elements.namedItem(key); if (input.type === "checkbox") input.checked = value; else input.value = value; } form.requestSubmit(); })()`);
+}
+async function submitFile(field, name, content) {
+  await cdp.evaluate(`(() => {
+    const form = document.querySelector("#editorForm");
+    const input = form.elements.namedItem(${JSON.stringify(field)});
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([${JSON.stringify(content)}], ${JSON.stringify(name)}, { type: "application/octet-stream" }));
+    input.files = transfer.files;
+    form.requestSubmit();
+  })()`);
 }
 async function clickEditorButton(label) {
   const found = await cdp.evaluate(`(() => { const button = [...document.querySelectorAll("#editorDialog button")].find(node => node.textContent.trim() === ${JSON.stringify(label)}); if (!button) return false; button.click(); return true; })()`);
@@ -601,11 +619,23 @@ try {
   });
 
   await clickText("上傳備份");
+  const backupRows = await cdp.evaluate('[...document.querySelectorAll("tbody tr")].length');
   await waitFor('document.querySelector("#editorDialog").open');
   assert.equal(await text("#editorTitle"), "上傳備份檔案");
-  await cdp.evaluate("closeEditor()");
+  await submitFile("backup_file", "backup.zip", "VDBA-not-a-real-archive");
+  await waitFor('!document.querySelector("#editorError").hidden', "non-.vdb upload is refused in the browser");
+  assert.match(await text("#editorError"), /僅支援 \.vdb/);
+  await submitFile("backup_file", "backup.vdb", "not-a-backup");
+  await waitFor('document.querySelector("#editorError").textContent.includes("已損毀")', "server rejection is rendered");
+  assert.equal(lastMutation("/api/admin/backups/upload").headers["content-type"], "application/octet-stream");
+  await submitFile("backup_file", "backup.vdb", "VDBA-online-restore-payload");
+  await editorClosed();
+  const upload = lastMutation("/api/admin/backups/upload");
+  assert.equal(upload.headers["content-type"], "application/octet-stream");
+  assert.equal(upload.raw.toString(), "VDBA-online-restore-payload");
+  assert.equal(await cdp.evaluate('[...document.querySelectorAll("tbody tr")].length'), backupRows + 1, "the uploaded backup is listed");
 
-  await clickText("還原");
+  await cdp.evaluate('[...document.querySelectorAll("tbody tr")].find(row => row.querySelector(\'a[href*="backup-1/download"]\')).querySelectorAll("button").forEach(button => { if (button.textContent.trim() === "還原") button.click(); })');
   await waitFor('document.querySelector("#editorDialog").open');
   assert.equal(await text("#editorTitle"), "線上還原備份");
   await submitEditor({ confirm: "RESTORE", acknowledge_separate_secrets: true });
@@ -1032,7 +1062,8 @@ try {
   assert.match(await text("#authMessage"), /無法在前台自行提升權限/);
 
   for (const request of requests.filter((row) => row.method !== "GET")) {
-    assert.equal(request.headers["content-type"], "application/json", `${request.method} ${request.path} sends JSON content type`);
+    const expected = request.path === "/api/admin/backups/upload" ? "application/octet-stream" : "application/json";
+    assert.equal(request.headers["content-type"], expected, `${request.method} ${request.path} sends ${expected} content type`);
   }
   assert.deepEqual(runtimeErrors, [], "no browser runtime exceptions");
   console.log(`ADMIN_FRONTEND_HARNESS_OK (${requests.length} requests; auth, all sections, forms, filters, paging, keys, actions, races, mobile, expiry)`);
