@@ -38,7 +38,7 @@
       <p class="workspace-label">管理控制台</p>
       <nav id="adminNav" aria-label="管理員功能">
         <p class="nav-group">工作區</p>
-        <a class="nav-item" href="#overview" data-section="overview"><span class="nav-icon" aria-hidden="true">◫</span>總覽<span class="nav-arrow" aria-hidden="true">↗</span></a>
+        <a class="nav-item" href="#overview" data-section="overview"><span class="nav-icon" aria-hidden="true">◫</span>總覽</a>
         <a class="nav-item" href="#users" data-section="users"><span class="nav-icon" aria-hidden="true">◎</span>使用者管理</a>
         <a class="nav-item" href="#roles" data-section="roles"><span class="nav-icon" aria-hidden="true">◇</span>管理角色</a>
         <a class="nav-item" href="#jobs" data-section="jobs"><span class="nav-icon" aria-hidden="true">↻</span>處理工作</a>
@@ -87,21 +87,25 @@
   <dialog class="admin-dialog" id="editorDialog" aria-labelledby="editorTitle" aria-describedby="editorDescription">
     <form id="editorForm">
       <div class="dialog-heading"><div><p class="eyebrow">MANAGE WORKSPACE</p><h2 id="editorTitle"></h2></div><button class="icon-button" id="editorCloseButton" type="button" aria-label="關閉編輯視窗">×</button></div>
-      <p class="dialog-description" id="editorDescription"></p>
-      <div id="editorFields" class="form-fields"></div>
+      <div class="dialog-body">
+        <p class="dialog-description" id="editorDescription"></p>
+        <div id="editorFields" class="form-fields"></div>
+      </div>
       <p class="form-error" id="editorError" role="alert" hidden></p>
       <div class="dialog-footer"><span class="form-hint">變更儲存後才會生效</span><button class="button secondary" id="editorCancelButton" type="button">取消</button><button class="button primary" id="editorSaveButton" type="submit">儲存變更</button></div>
     </form>
   </dialog>
 
   <dialog class="confirm-dialog" id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
-    <div class="confirm-symbol" aria-hidden="true">!</div><h2 id="confirmTitle">確認操作</h2><p id="confirmMessage"></p>
+    <div class="dialog-body">
+      <div class="confirm-symbol" aria-hidden="true">!</div><h2 id="confirmTitle">確認操作</h2><p id="confirmMessage"></p>
+    </div>
     <div class="dialog-footer"><button class="button secondary" id="confirmCancelButton" type="button">取消</button><button class="button danger" id="confirmProceedButton" type="button">確認</button></div>
   </dialog>
 
   <dialog class="detail-dialog" id="detailDialog" aria-labelledby="detailTitle">
     <div class="dialog-heading"><div><p class="eyebrow">RECORD DETAILS</p><h2 id="detailTitle">紀錄詳情</h2></div><button class="icon-button" id="detailCloseButton" type="button" aria-label="關閉紀錄詳情">×</button></div>
-    <div id="detailContent"></div>
+    <div class="dialog-body" id="detailContent"></div>
     <div class="dialog-footer"><button class="button secondary" id="detailDoneButton" type="button">關閉</button></div>
   </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

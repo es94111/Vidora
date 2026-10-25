@@ -479,34 +479,59 @@ function panelHeading(title, description, action) {
   return heading;
 }
 
+// A table is a keyboard-focusable, named scroll region only while it really scrolls sideways; as cards (below)
+// or when it fits, it is just a table.
+function describeScroller(wrap) {
+  const scrolls = wrap.scrollWidth > wrap.clientWidth + 1;
+  for (const [name, value] of [["tabindex", "0"], ["role", "region"], ["aria-label", `${wrap.dataset.caption}，可水平捲動`]]) {
+    if (scrolls) wrap.setAttribute(name, value);
+    else wrap.removeAttribute(name);
+  }
+}
+const scrollWatcher = new ResizeObserver((entries) => entries.forEach(({ target }) => describeScroller(target.closest(".table-scroll"))));
+
+// Below 900px of table width admin.css reflows the rows into cards. That changes their display type, so the
+// table roles are explicit, and each cell carries its column title (data-label) for the card layout.
 function table(headers, rows, caption) {
   const wrap = element("div", "table-scroll");
-  wrap.tabIndex = 0;
-  wrap.setAttribute("role", "region");
-  wrap.setAttribute("aria-label", `${caption}，可水平捲動`);
+  wrap.dataset.caption = caption;
   const node = element("table", "data-table");
+  node.setAttribute("role", "table");
+  node.dataset.layout = headers.length > 2 ? "list" : "pairs";
   node.append(element("caption", "sr-only", caption));
   const head = element("thead");
+  head.setAttribute("role", "rowgroup");
   const headRow = element("tr");
+  headRow.setAttribute("role", "row");
   headers.forEach((title) => {
     const th = element("th", "", title);
     th.scope = "col";
+    th.setAttribute("role", "columnheader");
     headRow.append(th);
   });
   head.append(headRow);
   const body = element("tbody");
+  body.setAttribute("role", "rowgroup");
   rows.forEach((cells) => {
     const tr = element("tr");
-    cells.forEach((value) => {
+    tr.setAttribute("role", "row");
+    cells.forEach((value, index) => {
       const td = element("td");
-      if (value && typeof value === "object") td.append(value);
-      else td.textContent = value === null || value === undefined || value === "" ? "—" : String(value);
+      td.setAttribute("role", "cell");
+      td.dataset.label = headers[index] || "";
+      if (value && typeof value === "object") {
+        td.append(value);
+        // The cell that holds a row's buttons gets a full-width strip of its own in the card layout.
+        if (value.matches?.(".row-actions, button, a.button")) td.classList.add("cell-actions");
+      } else td.textContent = value === null || value === undefined || value === "" ? "—" : String(value);
       tr.append(td);
     });
     body.append(tr);
   });
   node.append(head, body);
   wrap.append(node);
+  scrollWatcher.observe(wrap);
+  scrollWatcher.observe(node);
   return wrap;
 }
 
@@ -1413,7 +1438,7 @@ function renderHealth(data) {
 function renderLoginRateLimit(data) {
   const panel = element("section", "panel");
   panel.append(panelHeading("全站登入限流", "成功與失敗都計數；登入啟動與 callback 各自計算，超限請求不延長冷卻。"));
-  panel.append(element("p", "", "預設以 TCP 來源 IP 分組，代理訪客共享額度；部署者可依文件明確啟用可信代理來源 IP，依訪客分開計數。政策存於加密資料庫，下一次要求生效；既有冷卻不提前解除。"));
+  panel.append(element("p", "panel-copy", "預設以 TCP 來源 IP 分組，代理訪客共享額度；部署者可依文件明確啟用可信代理來源 IP，依訪客分開計數。政策存於加密資料庫，下一次要求生效；既有冷卻不提前解除。"));
   const form = element("form", "retention-form");
   const fields = element("div", "form-fields");
   const controls = {};
@@ -1438,7 +1463,9 @@ function renderLoginRateLimit(data) {
     } catch (error) { notify(error.message, true); }
     finally { save.disabled = !can("settings.write"); }
   });
-  form.append(fields, save);
+  const actions = element("div", "form-actions");
+  actions.append(save);
+  form.append(fields, actions);
   panel.append(form);
   return panel;
 }
