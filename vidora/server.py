@@ -1296,6 +1296,13 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
             "X-Frame-Options": "DENY",
+            "Cross-Origin-Opener-Policy": "same-origin",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            "X-Permitted-Cross-Domain-Policies": "none",
+            "Permissions-Policy": (
+                "camera=(), microphone=(), geolocation=(), payment=(), usb=(), "
+                "interest-cohort=()"
+            ),
         }
         if getattr(self, "_transport_secure", False):
             defaults["Strict-Transport-Security"] = "max-age=31536000"
@@ -1303,9 +1310,15 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             defaults.pop("Referrer-Policy")
             defaults.pop("X-Content-Type-Options")
         else:
-            # Keep the existing application CSP behavior; the login page alone
-            # needs Cloudflare script/frame access. Guest routes supply their own CSP.
-            defaults["Content-Security-Policy"] = "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+            # The login page alone needs Cloudflare script/frame access. Guest
+            # routes supply their own stricter CSP, so this block never overrides it.
+            defaults["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self'; "
+                "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+                "media-src 'self' blob:; font-src 'self'; connect-src 'self'; "
+                "worker-src 'self' blob:; frame-src 'none'; manifest-src 'self'; "
+                "form-action 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+            )
             if urllib.parse.urlsplit(self.path).path.rstrip("/") == "/login":
                 defaults["Content-Security-Policy"] = (
                     "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; "
