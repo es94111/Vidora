@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from http.cookies import SimpleCookie
 
-from . import app_version, admin, ai, auth, backups, budget, captions, jobs, languages, rag, search, speech, store, subtitle_layout, usage
+from . import app_version, admin, ai, auth, backups, budget, captions, jobs, languages, rag, search, segmentation, speech, store, subtitle_layout, usage
 from . import build_commit, login_limits, transport
 from .admin_routes import AdminRoutes
 from .share_routes import ShareRoutes
@@ -889,6 +889,7 @@ def _job_step_transcribe(context):
             pass
     if not segments:
         raise RuntimeError("沒有偵測到可轉錄的語音。")
+    segments = segmentation.split_segments(segments)
     if request["verify"]:
         store.record_detected_language(context.video_id, detected)
         if detected and detected not in request["candidate_codes"]:
@@ -2005,6 +2006,8 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                         imported = None
                     if translation_cues is None and isinstance(imported, dict):
                         translation_cues = imported.get("translation_cues")
+                if translation_cues is None and isinstance(segments, list):
+                    segments = segmentation.split_segments(segments)
                 saved = store.replace_segments(
                     video["id"], segments, owner=self._owner(), translation_cues=translation_cues,
                 )
@@ -3141,6 +3144,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             )
             if not segments:
                 return self._error(422, "沒有偵測到可轉錄的語音；現有字幕保持不變。")
+            segments = segmentation.split_segments(segments)
             if request["verify"]:
                 store.record_detected_language(video_id, detected)
             saved = store.replace_segments(video_id, segments, owner=self._owner())

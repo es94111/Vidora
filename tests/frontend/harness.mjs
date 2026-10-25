@@ -198,8 +198,19 @@ const VIDEOS = [
   video("22222222-2222-4222-8222-222222222222", "烹飪基礎", { has_media: false, media_key: null }),
 ];
 
-function jsonPayloadFor(url, method = "GET") {
+function jsonPayloadFor(url, method = "GET", body = "") {
   const path = url.split("?")[0];
+  if (path.endsWith("/subtitles/preview") && String(body).includes('"split_long"')) {
+    return {
+      preview: true, conflict: false, revision: 2, previous_revision: 1,
+      summary: "切成短句：2 段→4 段",
+      changes: [{ type: "split_long", cues: 2, pieces: 2, before: 2, after: 4 }],
+      segments: [
+        { id: 1, ordinal: 0, start_ms: 0, end_ms: 3000, source_text: "First sentence.", translated_text: "第一句。" },
+        { id: null, ordinal: 1, start_ms: 3000, end_ms: 5500, source_text: "Second sentence.", translated_text: "第二句。" },
+      ],
+    };
+  }
   if (path.endsWith("/api/session")) return { authenticated: true, auth_enabled: false, email: "" };
   if (path.endsWith("/api/config")) {
     return {
@@ -367,7 +378,7 @@ const sandbox = {
   matchMedia: windowStub.matchMedia,
   fetch: async (url, options = {}) => {
     requests.push(String(url));
-    return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
+    return fakeResponse(jsonPayloadFor(String(url), options.method || "GET", options.body || ""));
   },
 
   // The debounce runs immediately so the wiring can be asserted without waiting.
@@ -2178,5 +2189,78 @@ assert.equal(evaluate("canReorderLibrary()"), false, "navigation cannot reuse a 
 context.request = originalRequest;
 context.refreshVideos = originalRefresh;
 context.openVideo = originalOpenVideo;
+
+// --- existing long cues are split automatically on first open (P4) --------
+const autoSplitFetch = async (url, options = {}) => {
+  requests.push(String(url));
+  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET", options.body || ""));
+};
+const previousAutoSplitFetch = sandbox.fetch;
+sandbox.fetch = autoSplitFetch;
+const autoSplitVideo = VIDEOS[0];
+sandbox.localStorage.removeItem(`vidora:auto-split:${autoSplitVideo.id}`);
+autoSplitVideo.current_subtitle_revision = 1;
+autoSplitVideo.segments = [
+  { id: 1, ordinal: 0, start_ms: 0, end_ms: 6000,
+    source_text: "First sentence with enough words to exceed the visible width limit before the next cue begins.",
+    translated_text: "第一句。第二句。" },
+  { id: 2, ordinal: 1, start_ms: 9000, end_ms: 12000,
+    source_text: "第三句。", translated_text: "Third." },
+];
+autoSplitVideo.segment_count = autoSplitVideo.segments.length;
+requests.length = 0;
+await context.openVideo(autoSplitVideo.id);
+await flush();
+assert.ok(
+  requests.some((url) => url.endsWith("/subtitles/preview")),
+  "opening a video with long cues must check the split preview",
+);
+assert.ok(
+  requests.some((url) => url.endsWith("/subtitles")),
+  `the automatic split must be persisted: ${JSON.stringify(requests)}`,
+);
+assert.equal(
+  evaluate(`state.video.current_subtitle_revision`), 2,
+  "the automatic split must adopt the new revision",
+);
+assert.equal(
+  sandbox.localStorage.getItem(`vidora:auto-split:${autoSplitVideo.id}`), "1",
+  "the automatic split must be remembered per video",
+);
+assert.equal(
+  evaluate(`state.video.translation_cues?.[0]?.text`), "最新譯文",
+  "the player must adopt the rebuilt translation cues without a reload",
+);
+requests.length = 0;
+await context.openVideo(autoSplitVideo.id);
+await flush();
+assert.ok(
+  !requests.some((url) => url.endsWith("/subtitles/preview")),
+  "an already handled video must not be split again on every open",
+);
+// Two short sentences still need one cue each; width and duration alone miss them.
+sandbox.localStorage.removeItem(`vidora:auto-split:${autoSplitVideo.id}`);
+autoSplitVideo.current_subtitle_revision = 1;
+autoSplitVideo.segments = [
+  { id: 1, ordinal: 0, start_ms: 0, end_ms: 2000,
+    source_text: "Short one. Short two.",
+    translated_text: "短的。兩句。" },
+];
+autoSplitVideo.segment_count = 1;
+requests.length = 0;
+await context.openVideo(autoSplitVideo.id);
+await flush();
+assert.ok(
+  requests.some((url) => url.endsWith("/subtitles/preview")),
+  "a short cue with multiple sentences must still be auto-split",
+);
+assert.ok(
+  requests.some((url) => url.endsWith("/subtitles")),
+  "a multi-sentence cue must not be skipped just because it is short",
+);
+assert.equal(
+  sandbox.localStorage.getItem(`vidora:auto-split:${autoSplitVideo.id}`), "1",
+);
+sandbox.fetch = previousAutoSplitFetch;
 
 process.stdout.write("FRONTEND_HARNESS_OK\n");

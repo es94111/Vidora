@@ -16,9 +16,13 @@ Supported operations:
 * ``delete``    - drop one cue (including the last one).
 * ``merge``     - join a cue with the ones that follow it.
 * ``retime``    - move one cue's start and end.
+* ``split_long`` - cut every cue at sentence punctuation and, when a sentence
+  still exceeds the duration or width budget, at clause or word boundaries.
 """
 
 import re
+
+from . import segmentation
 
 FIELDS = ("source_text", "translated_text")
 FIELD_ALIASES = {
@@ -31,7 +35,7 @@ FIELD_ALIASES = {
     "both": "both",
     "all": "both",
 }
-OPERATIONS = ("set_text", "replace", "delete", "merge", "retime")
+OPERATIONS = ("set_text", "replace", "delete", "merge", "retime", "split_long")
 MAX_OPERATIONS = 200
 MAX_MATCHES = 5000
 
@@ -237,6 +241,39 @@ def apply_operations(segments, operations):
             changes.append({"type": kind, "id": merged.get("id"), "merged": [cue.get("id") for cue in group]})
             continue
 
+        if kind == "split_long":
+            try:
+                max_seconds = float(operation.get("max_seconds", segmentation.DEFAULT_MAX_SECONDS))
+                max_width = int(operation.get("max_width", segmentation.DEFAULT_MAX_WIDTH))
+            except (TypeError, ValueError, OverflowError):
+                raise SubtitleOperationError("切分秒數與寬度必須是數字。") from None
+            if not 1 <= max_seconds <= 30:
+                raise SubtitleOperationError("每則字幕秒數必須介於 1 到 30 秒。")
+            if not 20 <= max_width <= 200:
+                raise SubtitleOperationError("每則字幕寬度必須介於 20 到 200。")
+            before = len(cues)
+            split_cues = 0
+            added = 0
+            pieces: list[dict] = []
+            for cue in cues:
+                split = segmentation.split_cue(
+                    cue, max_seconds=max_seconds, max_width=max_width,
+                )
+                if len(split) > 1:
+                    split_cues += 1
+                    added += len(split) - 1
+                pieces.extend(split)
+            if not added:
+                continue
+            if len(pieces) > 20000:
+                raise SubtitleOperationError("切分後字幕超過 20000 則，請先縮小範圍。")
+            cues = pieces
+            changes.append({
+                "type": kind, "cues": split_cues, "pieces": added,
+                "before": before, "after": len(cues),
+            })
+            continue
+
         # retime
         index = _cue_index(cues, operation.get("id"))
         before = cues[index]
@@ -263,7 +300,14 @@ def summarise(changes):
         "set_text": "修改片段", "replace": "取代文字", "delete": "刪除片段",
         "merge": "合併片段", "retime": "調整時間",
     }
-    parts = [f"{labels[key]} {counts[key]} 次" for key in counts]
+    parts = [
+        f"{labels[key]} {counts[key]} 次"
+        for key in counts if key != "split_long"
+    ]
+    if "split_long" in counts:
+        before = sum(change.get("before", 0) for change in changes if change["type"] == "split_long")
+        after = sum(change.get("after", 0) for change in changes if change["type"] == "split_long")
+        parts.append(f"切成短句：{before} 段→{after} 段")
     replacements = sum(change.get("replacements", 0) for change in changes)
     if replacements:
         parts.append(f"共取代 {replacements} 處")

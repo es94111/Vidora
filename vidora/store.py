@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import captions, corrections, database, languages, migrations, subtitle_layout, subtitles
+from . import captions, corrections, database, languages, migrations, segmentation, subtitle_layout, subtitles
 
 
 DATA_DIR = Path(os.environ.get("VIDORA_DATA_DIR", "./data")).resolve()
@@ -1020,6 +1020,50 @@ def replace_segments(video_id, segments, owner=None, translation_cues=None):
     return list_segments(video_id)
 
 
+def _backfill_split_translations(db, video_id, cues):
+    """Give split cues the text of imported independent translation cues.
+
+    An imported subtitle can keep its translation only in ``translation_cues``
+    while ``translated_text`` is empty.  Splitting rebuilds those cues from the
+    segment text, so recover the words first instead of dropping them.
+    """
+    by_id = {int(cue["id"]): cue for cue in cues if cue.get("id") is not None}
+    if not by_id:
+        return
+    rows = db.execute(
+        "SELECT text, source_segment_ids_json FROM translation_cues "
+        "WHERE video_id = ? ORDER BY ordinal, id",
+        (video_id,),
+    ).fetchall()
+    pending = {}
+    for row in rows:
+        text = str(row["text"] or "").strip()
+        if not text:
+            continue
+        mapped = []
+        for value in _loads(row["source_segment_ids_json"], []):
+            try:
+                source_id = int(value)
+            except (TypeError, ValueError):
+                continue
+            if source_id in by_id:
+                mapped.append(source_id)
+        if not mapped:
+            continue
+        # Never duplicate a cue onto text that is already present.
+        if any(str(by_id[source_id].get("translated_text") or "").strip() for source_id in mapped):
+            continue
+        weights = [
+            max(1, segmentation.display_width(by_id[source_id].get("source_text", "")))
+            for source_id in mapped
+        ]
+        for source_id, piece in zip(mapped, segmentation.split_text(text, len(mapped), weights)):
+            if piece:
+                pending.setdefault(source_id, []).append(piece)
+    for source_id, pieces in pending.items():
+        by_id[source_id]["translated_text"] = "\n".join(pieces)
+
+
 def update_subtitles(video_id, operations, base_revision=None, owner=None, preview=False):
     """Apply cue operations as one revision.
 
@@ -1041,11 +1085,21 @@ def update_subtitles(video_id, operations, base_revision=None, owner=None, previ
                 "revision": current, "conflict": True,
             }
         rows = db.execute(
-            "SELECT id, ordinal, start_ms, end_ms, source_text, translated_text "
+            "SELECT id, ordinal, start_ms, end_ms, source_text, translated_text, word_timings_json "
             "FROM transcript_segments WHERE video_id = ? ORDER BY ordinal",
             (video_id,),
         ).fetchall()
-        cues, changes = subtitles.apply_operations([dict(row) for row in rows], operations)
+        current_cues = []
+        for row in rows:
+            cue = dict(row)
+            cue["word_timings"] = _loads(cue.pop("word_timings_json", "[]"), [])
+            current_cues.append(cue)
+        if isinstance(operations, (list, tuple)) and any(
+            isinstance(operation, Mapping) and operation.get("type") == "split_long"
+            for operation in operations
+        ):
+            _backfill_split_translations(db, video_id, current_cues)
+        cues, changes = subtitles.apply_operations(current_cues, operations)
         result = {
             "segments": cues,
             "changes": changes,
@@ -1063,17 +1117,41 @@ def update_subtitles(video_id, operations, base_revision=None, owner=None, previ
         db.execute("DELETE FROM translation_cues WHERE video_id = ?", (video_id,))
         db.execute("DELETE FROM transcript_segments WHERE video_id = ?", (video_id,))
         # Cue ids are kept so a client (or another tab) can still address them.
+        # Split pieces have no id yet.  Insert the retained ids first so an
+        # automatic id can never collide with one that is about to be restored.
+        assigned_ids = {}
         for index, cue in enumerate(cues):
-            db.execute(
-                "INSERT INTO transcript_segments(id, video_id, ordinal, start_ms, end_ms, source_text, "
-                "translated_text, word_timings_json) VALUES (?, ?, ?, ?, ?, ?, ?, '[]')",
-                (cue.get("id"), video_id, index, cue["start_ms"], cue["end_ms"],
-                 cue["source_text"], cue["translated_text"]),
+            cue_id = cue.get("id")
+            if isinstance(cue_id, int) and cue_id > 0:
+                db.execute(
+                    "INSERT INTO transcript_segments(id, video_id, ordinal, start_ms, end_ms, source_text, "
+                    "translated_text, word_timings_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (cue_id, video_id, index, cue["start_ms"], cue["end_ms"],
+                     cue["source_text"], cue["translated_text"],
+                     json.dumps(_normalized_word_timings(
+                         cue.get("word_timings"), cue["start_ms"], cue["end_ms"],
+                     ), ensure_ascii=False)),
+                )
+                assigned_ids[index] = cue_id
+        for index, cue in enumerate(cues):
+            if index in assigned_ids:
+                continue
+            cursor = db.execute(
+                "INSERT INTO transcript_segments(video_id, ordinal, start_ms, end_ms, source_text, "
+                "translated_text, word_timings_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (video_id, index, cue["start_ms"], cue["end_ms"],
+                 cue["source_text"], cue["translated_text"],
+                 json.dumps(_normalized_word_timings(
+                     cue.get("word_timings"), cue["start_ms"], cue["end_ms"],
+                 ), ensure_ascii=False)),
             )
+            assigned_ids[index] = int(cursor.lastrowid)
+        for index, cue in enumerate(cues):
+            cue["id"] = assigned_ids[index]
             if cue["translated_text"]:
                 _insert_translation_cue(db, video_id, index, {
                     "start_ms": cue["start_ms"], "end_ms": cue["end_ms"],
-                    "text": cue["translated_text"], "source_segment_ids": [cue.get("id")],
+                    "text": cue["translated_text"], "source_segment_ids": [cue["id"]],
                 })
         _bump_subtitle_revision(db, video_id)
         result["revision"] = current + 1

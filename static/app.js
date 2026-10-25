@@ -1150,6 +1150,7 @@ async function openVideo(videoId) {
       renderProcessingStatus(state.currentJob);
     }
   } catch (_) { /* Video viewing remains available if job status cannot be loaded. */ }
+  void autoSplitExistingSubtitles(videoId);
 }
 
 function subtitleLayoutFormPayload() {
@@ -1419,15 +1420,17 @@ async function importVideoFromUrl(url) {
 
 async function importTranscript(file) {
   if (!state.video || !file) return;
+  const videoId = state.video.id;
   try {
     const text = await file.text();
-    const result = await request(`/api/videos/${state.video.id}/transcript`, {
+    const result = await request(`/api/videos/${videoId}/transcript`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text, format: file.name }),
     });
     notify(`已匯入 ${result.count} 個字幕片段`);
-    await refreshVideos(state.video.id);
+    clearAutoSplitHandled(videoId);
+    await refreshVideos(videoId);
   } catch (error) {
     notify(error.message);
   } finally {
@@ -3733,10 +3736,12 @@ async function applyBatchEdit() {
 }
 
 /** One cue edit (merge or delete) as its own subtitle revision. */
-async function applyCueOperations(operations, description) {
+async function applyCueOperations(operations, description, targetVideoId = null) {
   if (!state.video) return null;
+  const videoId = targetVideoId || state.video.id;
+  if (state.video.id !== videoId) return null;
   try {
-    const result = await request(`/api/videos/${state.video.id}/subtitles`, {
+    const result = await request(`/api/videos/${videoId}/subtitles`, {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         operations, base_revision: state.video.current_subtitle_revision ?? 0,
@@ -3746,6 +3751,8 @@ async function applyCueOperations(operations, description) {
       notify("沒有需要變更的內容");
       return result;
     }
+    // A slow response must not overwrite the video the user opened meanwhile.
+    if (state.video?.id !== videoId) return result;
     state.video = {
       ...state.video,
       segments: result.segments,
@@ -3764,6 +3771,132 @@ async function applyCueOperations(operations, description) {
   } catch (error) {
     notify(error.message);
     return null;
+  }
+}
+
+const AUTO_SPLIT_MARKER_PREFIX = "vidora:auto-split:";
+const AUTO_SPLIT_MAX_MS = 7000;
+const AUTO_SPLIT_MAX_WIDTH = 68;
+const autoSplitInFlight = new Set();
+
+function autoSplitHandled(videoId) {
+  try {
+    return window.localStorage.getItem(AUTO_SPLIT_MARKER_PREFIX + videoId) === "1";
+  } catch (_) {
+    return false;
+  }
+}
+
+function markAutoSplitHandled(videoId) {
+  try {
+    window.localStorage.setItem(AUTO_SPLIT_MARKER_PREFIX + videoId, "1");
+  } catch (_) { /* private mode must not break subtitle rendering */ }
+}
+
+function clearAutoSplitHandled(videoId) {
+  try {
+    window.localStorage.removeItem(AUTO_SPLIT_MARKER_PREFIX + videoId);
+  } catch (_) { /* private mode must not break subtitle import */ }
+}
+
+/** Approximate visible width so a CJK cue is not mistaken for a short one. */
+function subtitleVisibleWidth(text) {
+  let total = 0;
+  for (const char of String(text ?? "")) {
+    if (/\s/u.test(char)) continue;
+    total += /[\u2e80-\u9fff\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef]|[\u{20000}-\u{3fffd}]/u.test(char) ? 2 : 1;
+  }
+  return total;
+}
+
+function hasSentenceBreak(text) {
+  const value = String(text ?? "").trim();
+  return /[。！？!?…；;](?=\s*\S)/u.test(value)
+    || /[.!?](?=\s+["“'「『（(]?[A-Z0-9])/u.test(value)
+    || /\n\s*\S/u.test(value);
+}
+
+function hasLongSubtitleCue(segments) {
+  return (segments || []).some((segment) => {
+    const duration = Number(segment.end_ms) - Number(segment.start_ms);
+    return (Number.isFinite(duration) && duration > AUTO_SPLIT_MAX_MS)
+      || subtitleVisibleWidth(segment.source_text) > AUTO_SPLIT_MAX_WIDTH
+      || subtitleVisibleWidth(segment.translated_text) > AUTO_SPLIT_MAX_WIDTH
+      || hasSentenceBreak(segment.source_text)
+      || hasSentenceBreak(segment.translated_text);
+  });
+}
+
+function subtitleJobActive() {
+  return Boolean(state.currentJob && ["queued", "running"].includes(state.currentJob.status));
+}
+
+/** Split paragraph-length cues into sentence-sized ones as one revision. */
+async function splitLongCues() {
+  if (!state.video) return notify("請先開啟影片");
+  const videoId = state.video.id;
+  const operations = [{ type: "split_long" }];
+  try {
+    const preview = await request(`/api/videos/${videoId}/subtitles/preview`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        operations,
+        base_revision: state.video.current_subtitle_revision ?? 0,
+      }),
+    });
+    if (state.video?.id !== videoId) return;
+    if (preview.conflict) {
+      notify(`字幕已被其他分頁更新（目前 r${preview.revision}），請重新載入後再試`);
+      return;
+    }
+    const change = (preview.changes || []).find((item) => item.type === "split_long");
+    if (!change || !change.pieces) {
+      markAutoSplitHandled(videoId);
+      notify("目前字幕都已是短句");
+      return;
+    }
+    const message = `要把 ${change.before} 段字幕切成 ${change.after} 段短句嗎？\n`
+      + "會保留舊版本，可從「版本」對照或回復。";
+    if (!window.confirm(message)) return;
+    const result = await applyCueOperations(operations, "已切成短句", videoId);
+    if (result?.applied) markAutoSplitHandled(videoId);
+  } catch (error) {
+    notify(error.message);
+  }
+}
+
+/**
+ * Existing videos may still carry paragraph-sized cues.  Split them on first
+ * open, without repeating after the user merges cues deliberately.
+ */
+async function autoSplitExistingSubtitles(videoId) {
+  if (!videoId || autoSplitHandled(videoId) || autoSplitInFlight.has(videoId)) return;
+  if (state.video?.id !== videoId || !hasLongSubtitleCue(state.video.segments)) return;
+  if (subtitleJobActive()) return;
+  autoSplitInFlight.add(videoId);
+  const operations = [{ type: "split_long" }];
+  try {
+    const preview = await request(`/api/videos/${videoId}/subtitles/preview`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        operations,
+        base_revision: state.video.current_subtitle_revision ?? 0,
+      }),
+    });
+    if (state.video?.id !== videoId) return;
+    if (preview.conflict) return;
+    const change = (preview.changes || []).find((item) => item.type === "split_long");
+    if (!change || !change.pieces) {
+      markAutoSplitHandled(videoId);
+      return;
+    }
+    if (subtitleJobActive()) return;
+    const result = await applyCueOperations(operations, "已自動切成短句", videoId);
+    if (result?.applied) markAutoSplitHandled(videoId);
+  } catch (_) {
+    // A background convenience must never prevent a video from opening.
+  } finally {
+    autoSplitInFlight.delete(videoId);
   }
 }
 
@@ -5293,6 +5426,7 @@ function wireEvents() {
   document.querySelectorAll("[data-open-job-center]").forEach((button) => {
     button.addEventListener("click", () => openJobCenter());
   });
+  $("#splitLongButton").addEventListener("click", splitLongCues);
   $("#batchEditButton").addEventListener("click", () => openBatchEdit());
   $("#subtitleRevisionButton").addEventListener("click", () => openRevisions());
   $("#subtitleLayoutButton").addEventListener("click", openSubtitleLayoutDialog);
