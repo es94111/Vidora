@@ -285,10 +285,15 @@ function renderOperationList(section, data) {
     const command = element("code", "", "python -m vidora.restore ARCHIVE --confirm RESTORE --acknowledge-separate-secrets");
     const pre = element("pre", "inline-note");
     pre.append(command);
+    const recover = element("code", "", "python -m vidora.restore --recover");
+    const recoverPre = element("pre", "inline-note");
+    recoverPre.append(recover);
     guidance.append(
-      element("p", "inline-note", "【線上還原】點擊備份清單中「還原」按鈕，系統會在無進行中背景工作且取得安全排他鎖定後，建立 .rollback-* 復原點並線上還原資料庫與媒體檔案。"),
+      element("p", "inline-note", "【線上還原】點擊備份清單中「還原」按鈕，系統會在無進行中背景工作且取得安全排他鎖定後，建立 restore-rollback-* 復原點並線上還原資料庫與媒體檔案；排他屏障最多等待 30 秒，逾時即以 409 拒絕。"),
       pre,
-      element("p", "inline-note", "先以原始 VIDORA_DATABASE_KEY 驗證整份 .vdb 的認證標記，再解開並檢查雜湊、結構與 SQLCipher 完整性；錯誤金鑰、損壞或舊明碼 ZIP 均拒絕。伺服器仍執行或上次還原未完成時也會拒絕。請分開保存資料庫、AI 憑證及環境／工作階段密鑰。")
+      element("p", "inline-note", "【中斷復原】線上還原中途若服務停止，下次啟動會自動回滾未完成的還原；亦可手動執行離線復原指令："),
+      recoverPre,
+      element("p", "inline-note", "先以原始 VIDORA_DATABASE_KEY 驗證整份 .vdb 的認證標記，再解開並檢查雜湊、結構與 SQLCipher 完整性；錯誤金鑰、損壞或舊明碼 ZIP 均拒絕。伺服器仍執行或上次還原留下的日誌尚未復原時也會拒絕。請分開保存資料庫、AI 憑證及環境／工作階段密鑰。")
     );
     root.append(guidance);
   }
@@ -622,7 +627,7 @@ function openBackupUploadModal() {
 
 function openRestoreModal(backup) {
   if (!can("backups.write")) return;
-  const warning = element("p", "inline-note warning", "警告：線上還原將覆蓋目前的資料庫與本機媒體檔案！系統會在還原前自動建立復原點（.rollback-*）。若有正在處理中的背景工作（如轉錄或對話），系統將拒絕還原以防止資料不一致。");
+  const warning = element("p", "inline-note warning", "警告：線上還原將覆蓋目前的資料庫與本機媒體檔案！系統會在還原前自動建立復原點（restore-rollback-*）。若有正在處理中的背景工作（如轉錄或對話），或屏障於 30 秒內無法取得，系統將拒絕還原以防止資料不一致。若還原中途服務停止，下次啟動會自動復原被覆蓋的檔案。");
   const info = element("p", "inline-note", `準備還原之備份 ID：${backup.id} · 大小：${bytes(backup.size_bytes)} · 建立時間：${opsUnixDate(backup.created_at)} UTC`);
   const confirmField = inputField("confirm", "請輸入 RESTORE 以確認還原", "", {
     required: true,

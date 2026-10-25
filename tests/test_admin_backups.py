@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-from vidora import admin, archive_crypto, backups, database, restore, store
+from vidora import admin, archive_crypto, backups, database, jobs, restore, store
 
 
 class BackupTests(unittest.TestCase):
@@ -392,6 +392,140 @@ class BackupTests(unittest.TestCase):
                 backups.restore_backup("admin@example.test", row["id"], {"confirm": "RESTORE", "acknowledge_separate_secrets": True})
             self.assertEqual(ctx.exception.status, 409)
             self.assertIn("背景處理工作", str(ctx.exception))
+
+    def test_upload_rejects_foreign_storage_mode_before_registration(self):
+        with mock.patch.object(backups, "_mode", return_value="s3"):
+            row = self.backup()
+        self.assertEqual(self.contents(row).keys(), {"database.sqlite3", "manifest.json"})
+        data = self.archive(row).read_bytes()
+
+        with self.assertRaises(admin.AdminError) as ctx:
+            backups.upload_backup("admin@example.test", io.BytesIO(data), len(data))
+        self.assertEqual(ctx.exception.status, 400)
+        self.assertIn("儲存模式", str(ctx.exception))
+        self.assertFalse(list((self.root / "admin-backups").glob(".partial-*")))
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM admin_backups").fetchone()[0], 1)
+
+    def test_recover_pending_rolls_back_interrupted_swap(self):
+        rollback = self.root / ("restore-rollback-" + str(uuid.uuid4()))
+        rollback.mkdir(mode=0o700)
+        (rollback / "media").mkdir()
+        (rollback / "media" / "sample.bin").write_bytes(b"saved media")
+        journal = self.root / restore.JOURNAL
+        journal.write_text(json.dumps({"rollback": rollback.name, "database": store.DB_PATH.name}), encoding="utf-8")
+        (self.root / "media" / "sample.bin").write_bytes(b"half-swapped media")
+        self.assertIsNotNone(restore.pending_journal())
+
+        with self.assertRaises(admin.AdminError) as ctx:
+            restore.restore_archive(self.archive(self.backup()), confirm=True, acknowledge_separate_secrets=True, online=True)
+        self.assertEqual(ctx.exception.status, 409)
+        self.assertIn("--recover", str(ctx.exception))
+
+        result = restore.recover_pending("test-suite")
+        self.assertTrue(result["recovered"])
+        self.assertEqual(result["restored"], ["media"])
+        self.assertEqual((self.root / "media" / "sample.bin").read_bytes(), b"saved media")
+        self.assertFalse(journal.exists())
+        self.assertFalse(rollback.exists())
+        self.assertIsNone(restore.pending_journal())
+        self.assertIsNone(restore.recover_pending("test-suite"))
+        with store.connect() as db:
+            self.assertTrue(db.execute("SELECT count(*) FROM admin_audit WHERE action='backup.restore.recovered'").fetchone()[0])
+
+    def test_recover_pending_rejects_unsafe_journal_paths(self):
+        rollback = self.root / ("restore-rollback-" + str(uuid.uuid4()))
+        rollback.mkdir(mode=0o700)
+        (rollback / "media").mkdir()
+        for name in ("../escape", "nested/path", "..", ""):
+            (self.root / restore.JOURNAL).write_text(json.dumps({"rollback": name}), encoding="utf-8")
+            result = restore.recover_pending("test-suite")
+            self.assertEqual(result["restored"], [])
+            self.assertTrue(rollback.is_dir())
+            self.assertIsNone(restore.pending_journal())
+
+    def test_recover_pending_cli(self):
+        rollback = self.root / ("restore-rollback-" + str(uuid.uuid4()))
+        rollback.mkdir(mode=0o700)
+        (rollback / "media").mkdir()
+        (rollback / "media" / "sample.bin").write_bytes(b"cli media")
+        (self.root / restore.JOURNAL).write_text(json.dumps({"rollback": rollback.name}), encoding="utf-8")
+        (self.root / "media" / "sample.bin").write_bytes(b"swapped media")
+        env = {**os.environ, "VIDORA_DATA_DIR": str(self.root)}
+        proc = subprocess.run([sys.executable, "-m", "vidora.restore", "--recover"], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(json.loads(proc.stdout)["recovered"])
+        self.assertEqual((self.root / "media" / "sample.bin").read_bytes(), b"cli media")
+        self.assertFalse((self.root / restore.JOURNAL).exists())
+        again = subprocess.run([sys.executable, "-m", "vidora.restore", "--recover"], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(json.loads(again.stdout), {"recovered": False})
+
+    def test_restore_intent_blocks_new_job_claims(self):
+        service = jobs.JobService(handlers={}, logger=lambda *_: None)
+        backups.set_restore_intent()
+        self.assertTrue(backups.restore_intent())
+        with mock.patch.object(store, "claim_processing_job") as claim:
+            self.assertIsNone(service.run_job("job-1"))
+            claim.assert_not_called()
+        with self.assertRaises(FileExistsError):
+            backups.set_restore_intent()
+        with backups._lock("operations"):
+            backups._recover()
+        self.assertFalse(backups.restore_intent())
+        with mock.patch.object(store, "claim_processing_job", return_value=None) as claim:
+            self.assertIsNone(service.run_job("job-1"))
+            claim.assert_called_once()
+
+    def test_recover_preserves_partials_of_a_live_upload(self):
+        partial = self.root / "admin-backups" / ".partial-upload-live.vdb"
+        partial.parent.mkdir(parents=True, exist_ok=True)
+        partial.write_bytes(b"in-flight upload")
+        entered, release = threading.Event(), threading.Event()
+
+        def uploader():
+            with backups._lock("upload", blocking=False):
+                entered.set()
+                release.wait(10)
+
+        worker = threading.Thread(target=uploader, daemon=True)
+        worker.start()
+        try:
+            self.assertTrue(entered.wait(5))
+            with backups._lock("operations"):
+                backups._recover()
+            self.assertTrue(partial.is_file(), "a live upload owns its temporary archive")
+            with self.assertRaises(admin.AdminError) as ctx:
+                backups.upload_backup("admin@example.test", io.BytesIO(b"x"), 1)
+            self.assertEqual(ctx.exception.status, 409)
+        finally:
+            release.set()
+            worker.join(10)
+        with backups._lock("operations"):
+            backups._recover()
+        self.assertFalse(partial.exists())
+
+    def test_download_flag_is_visible_across_threads(self):
+        row = self.backup()
+        entered, release = threading.Event(), threading.Event()
+
+        def downloader():
+            with backups.download_backup(row["id"]):
+                entered.set()
+                release.wait(10)
+
+        worker = threading.Thread(target=downloader, daemon=True)
+        worker.start()
+        try:
+            self.assertTrue(entered.wait(5))
+            self.assertTrue(backups.downloading())
+            with self.assertRaises(admin.AdminError) as ctx:
+                backups.upload_backup("admin@example.test", io.BytesIO(self.archive(row).read_bytes()), self.archive(row).stat().st_size)
+            self.assertEqual(ctx.exception.status, 409)
+        finally:
+            release.set()
+            worker.join(10)
+        self.assertFalse(backups.downloading())
 
 
 if __name__ == "__main__":

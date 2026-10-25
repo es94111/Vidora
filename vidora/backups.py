@@ -34,6 +34,34 @@ DEFAULTS = {"enabled": False, "daily_utc": "03:00", "retain_count": 7,
             "max_archive_bytes": 2 * 1024**3}
 _LOCKS = {}
 _LOCAL = threading.local()
+_DOWNLOADS = 0
+_DOWNLOADS_LOCK = threading.Lock()
+
+
+def downloading():
+    """Process-wide flag: at least one response is streaming an archive."""
+    with _DOWNLOADS_LOCK:
+        return _DOWNLOADS > 0
+
+
+def restore_intent_path():
+    return store.DATA_DIR / ".restore-requested"
+
+
+def restore_intent():
+    path = restore_intent_path()
+    return path.exists() or path.is_symlink()
+
+
+def set_restore_intent():
+    """Block new job claims while an online restore waits for the snapshot barrier."""
+    store.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    fd = os.open(restore_intent_path(), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    os.close(fd)
+
+
+def clear_restore_intent():
+    restore_intent_path().unlink(missing_ok=True)
 
 
 def install_schema(db):
@@ -96,7 +124,22 @@ def server_guard():
 
 
 @contextmanager
-def _activity(exclusive=False):
+def _probe_lock(name):
+    """Yield True when no other thread/process holds the named lock; never waits."""
+    try:
+        context = _lock(name, blocking=False)
+        context.__enter__()
+    except admin.AdminError:
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        context.__exit__(None, None, None)
+
+
+@contextmanager
+def _activity(exclusive=False, timeout=None):
     key = str(store.DATA_DIR.resolve())
     held = getattr(_LOCAL, "activity", {})
     _LOCAL.activity = held
@@ -126,14 +169,29 @@ def _activity(exclusive=False):
             kernel.LockFileEx.restype = wintypes.BOOL
             handle = wintypes.HANDLE(msvcrt.get_osfhandle(stream.fileno()))
             overlap = Overlapped()
+            deadline = None if timeout is None else time.monotonic() + timeout
             while not kernel.LockFileEx(handle, 1 | (2 if exclusive else 0), 0, 1, 0, ctypes.byref(overlap)):
                 error = ctypes.get_last_error()
                 if error != 33:
                     raise ctypes.WinError(error)
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise admin.AdminError(409, "仍有進行中的請求，無法取得快照屏障；請稍後重試。")
                 time.sleep(0.02)
         else:
             import fcntl
-            fcntl.flock(stream, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+            flags = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+            if timeout is None:
+                fcntl.flock(stream, flags)
+            else:
+                deadline = time.monotonic() + timeout
+                while True:
+                    try:
+                        fcntl.flock(stream, flags | fcntl.LOCK_NB)
+                        break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise admin.AdminError(409, "仍有進行中的請求，無法取得快照屏障；請稍後重試。") from None
+                        time.sleep(0.02)
         held[key] = exclusive
         try:
             yield
@@ -402,7 +460,19 @@ def _recover():
         failed = db.execute("SELECT id FROM admin_backups WHERE status='failed'").fetchall()
     for row in failed:
         _archive(row[0]).unlink(missing_ok=True)
+    # A crash during an online restore leaves the intent marker behind; the
+    # operations lock proves no restore is in flight now.
+    clear_restore_intent()
+    # Uploaded archives live in .partial-upload-*; never delete one that a
+    # concurrent upload still owns.
+    with _probe_lock("upload") as free:
+        if free:
+            for path in _root().glob(".partial-upload-*"):
+                if path.is_file() and not path.is_symlink():
+                    path.unlink(missing_ok=True)
     for path in _root().glob(".partial-*"):
+        if path.name.startswith(".partial-upload-"):
+            continue
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path)
         elif path.is_file() and not path.is_symlink():
@@ -419,7 +489,7 @@ def _retain(count):
 
 
 def _create(actor):
-    if getattr(_LOCAL, "downloading", 0):
+    if downloading():
         raise admin.AdminError(409, "Download in progress")
     settings = get_settings()
     _recover()
@@ -486,21 +556,24 @@ def validate_backup(actor, backup_id):
 @contextmanager
 def download_backup(backup_id):
     """Yield (Path, attachment filename); context MUST span response streaming."""
+    global _DOWNLOADS
     with _lock("operations"):
         row = _registered(backup_id)
         path = _archive(backup_id)
         if row["status"] != "complete" or not path.is_file() or _digest(path) != row["sha256"]:
             raise admin.AdminError(409, "Backup is not valid for download")
-        _LOCAL.downloading = getattr(_LOCAL, "downloading", 0) + 1
+        with _DOWNLOADS_LOCK:
+            _DOWNLOADS += 1
         try:
             yield path, "vidora-backup-" + backup_id + ".vdb"
         finally:
-            _LOCAL.downloading -= 1
+            with _DOWNLOADS_LOCK:
+                _DOWNLOADS -= 1
 
 
 def delete_backup(actor, backup_id):
     with _lock("operations", blocking=False):
-        if getattr(_LOCAL, "downloading", 0):
+        if downloading():
             raise admin.AdminError(409, "Download in progress")
         row = _registered(backup_id)
         if row["status"] == "running":
@@ -513,23 +586,28 @@ def delete_backup(actor, backup_id):
 
 
 def upload_backup(actor, stream, length):
-    with _lock("operations", blocking=False):
-        if getattr(_LOCAL, "downloading", 0):
-            raise admin.AdminError(409, "Download in progress")
-        with store.connect() as db:
-            if db.execute("SELECT COUNT(*) FROM admin_backups").fetchone()[0] >= 100:
-                raise admin.AdminError(409, "Backup registry is full; remove old failed backups")
-        settings = get_settings()
-        max_bytes = min(settings["max_archive_bytes"], HARD_BYTES)
-        if length > max_bytes:
-            raise admin.AdminError(413, f"Backup exceeds maximum archive bytes ({max_bytes} bytes)")
-        _recover()
-        backup_id = str(uuid.uuid4())
-        _root().mkdir(parents=True, exist_ok=True)
-        temp_path = _root() / f".partial-upload-{backup_id}.vdb"
-        hasher = hashlib.sha256()
-        received = 0
-        try:
+    settings = get_settings()
+    max_bytes = min(settings["max_archive_bytes"], HARD_BYTES)
+    if length > max_bytes:
+        raise admin.AdminError(413, f"Backup exceeds maximum archive bytes ({max_bytes} bytes)")
+    backup_id = str(uuid.uuid4())
+    _root().mkdir(parents=True, exist_ok=True)
+    temp_path = _root() / f".partial-upload-{backup_id}.vdb"
+    final_path = None
+    try:
+        # Only uploads serialize on "upload"; the global "operations" lock is held
+        # for two short phases so a slow client cannot block scheduled backups,
+        # downloads or other backup routes.
+        with _lock("upload", blocking=False):
+            with _lock("operations", blocking=False):
+                if downloading():
+                    raise admin.AdminError(409, "Download in progress")
+                with store.connect() as db:
+                    if db.execute("SELECT COUNT(*) FROM admin_backups").fetchone()[0] >= 100:
+                        raise admin.AdminError(409, "Backup registry is full; remove old failed backups")
+                _recover()
+            hasher = hashlib.sha256()
+            received = 0
             with temp_path.open("xb") as target:
                 os.chmod(temp_path, 0o600)
                 while received < length:
@@ -549,25 +627,33 @@ def upload_backup(actor, stream, length):
             size = received
             with tempfile.TemporaryDirectory(prefix=".partial-", dir=_root()) as temporary:
                 manifest = verify_archive(temp_path, Path(temporary), limit=max_bytes)
-            final_path = _archive(backup_id)
-            os.replace(temp_path, final_path)
             mode = manifest["storage_mode"]
-            with store.connect() as db:
-                db.execute(
-                    "INSERT INTO admin_backups(id,status,created_at,finished_at,size_bytes,sha256,storage_mode,claim_until) "
-                    "VALUES(?,'complete',?,?,?,?,?,0)",
-                    (backup_id, time.time(), time.time(), size, digest, mode),
-                )
-                admin._audit(db, actor, "backup.upload", backup_id, f"Uploaded verified backup archive ({size} bytes)")
-            _retain(settings["retain_count"])
-            return _registered(backup_id)
-        except (admin.AdminError, ValueError, KeyError, TypeError, sqlite3.Error, database.StorageEncryptionError, tarfile.TarError, EOFError, OSError) as err:
-            temp_path.unlink(missing_ok=True)
-            if isinstance(err, admin.AdminError):
-                raise
-            raise admin.AdminError(400, f"無效或已損毀的備份檔案: {err}")
-        finally:
-            temp_path.unlink(missing_ok=True)
+            if mode != _mode():
+                raise admin.AdminError(
+                    400, "備份封存的儲存模式與目前部署設定不符；請先設定相符的儲存後端後再上傳。")
+            with _lock("operations", blocking=False):
+                final_path = _archive(backup_id)
+                os.replace(temp_path, final_path)
+                with store.connect() as db:
+                    db.execute(
+                        "INSERT INTO admin_backups(id,status,created_at,finished_at,size_bytes,sha256,storage_mode,claim_until) "
+                        "VALUES(?,'complete',?,?,?,?,?,0)",
+                        (backup_id, time.time(), time.time(), size, digest, mode),
+                    )
+                    admin._audit(db, actor, "backup.upload", backup_id, f"Uploaded verified backup archive ({size} bytes)")
+                # Registered: a later failure must not delete the referenced archive.
+                final_path = None
+                _retain(settings["retain_count"])
+        return _registered(backup_id)
+    except (admin.AdminError, ValueError, KeyError, TypeError, sqlite3.Error, database.StorageEncryptionError, tarfile.TarError, EOFError, OSError) as err:
+        if final_path is not None:
+            final_path.unlink(missing_ok=True)
+        if isinstance(err, admin.AdminError):
+            raise
+        raise admin.AdminError(400, f"無效或已損毀的備份檔案: {err}")
+    finally:
+        temp_path.unlink(missing_ok=True)
+
 
 
 def restore_backup(actor, backup_id, payload):
@@ -602,7 +688,15 @@ def restore_backup(actor, backup_id, payload):
     except ValueError as err:
         raise admin.AdminError(400, str(err))
     except Exception as err:
-        raise admin.AdminError(500, f"線上還原失敗: {err}")
+        try:
+            detail = admin.credential_redactor()(f"{type(err).__name__}: {err}")[:2000]
+        except Exception:
+            detail = f"{type(err).__name__}: 詳細資料無法安全產生。"
+        try:
+            admin.record_error("restore", detail, owner=actor, operation="backup.restore")
+        except Exception:
+            pass
+        raise admin.AdminError(500, "線上還原失敗，詳細資料請查看服務錯誤紀錄。")
 
 
 def tick():
