@@ -94,7 +94,9 @@ function closeDialog(dialog) {
   const opener = DIALOG_OPENERS.get(dialog);
   DIALOG_OPENERS.delete(dialog);
   if (dialog.open) dialog.close();
-  if (opener && typeof opener.focus === "function") opener.focus();
+  // A menu item closes its menu, so the focus goes back to the button that opened that menu.
+  const target = opener?.closest?.("#videoActionsMenu") ? $("#moreActionsButton") : opener;
+  if (target && typeof target.focus === "function") target.focus();
 }
 
 function openDialogById(id, opener) {
@@ -775,6 +777,7 @@ function renderLibraryActions() {
   });
   if (state.activeFolders.some((folder) => folder.id === previous)) select.value = previous;
   $("#librarySelectionCount").textContent = `已選 ${state.selectedVideoIds.size} 部`;
+  $("#libraryBulkActions").dataset.count = String(state.selectedVideoIds.size);
   $("#libraryBulkActions").hidden = state.archived;
   select.disabled = state.libraryMutating;
   $("#bulkMoveButton").disabled = state.libraryMutating || !state.selectedVideoIds.size || !state.activeFolders.length;
@@ -782,7 +785,7 @@ function renderLibraryActions() {
   $("#shareFolderButton").hidden = state.archived || !state.currentFolderId;
   $("#shareFolderButton").disabled = state.libraryMutating;
   $("#folderOrderHelp").hidden = !state.currentFolderId || state.archived;
-  $("#folderOrderHelp").textContent = libraryFilterActive() ? "清除搜尋與標籤篩選後可調整順序。" : state.folderOrder.length > 1000 ? "資料夾超過 1,000 部影片，無法一次調整完整排序。" : "拖曳影片或使用上移／下移，順序會自動儲存；版本衝突時會載入最新狀態。";
+  $("#folderOrderHelp").textContent = libraryFilterActive() ? "清除搜尋與標籤篩選後可調整順序。" : state.folderOrder.length > 1000 ? "資料夾超過 1,000 部影片，無法一次調整完整排序。" : "拖曳或用 ↑ ↓ 調整順序（自動儲存）";
   renderMoveUndos();
 }
 
@@ -1111,6 +1114,7 @@ async function openVideo(videoId) {
   googleSearchStatus.textContent = googleSearchAvailable
     ? ""
     : (searchStatus.notice || "網路搜尋未啟用。管理員需設定搜尋服務金鑰，然後重啟服務。");
+  googleSearchStatus.title = googleSearchStatus.textContent;  // the row is one line; the full notice stays one hover away
   const vision = Boolean(state.config.vision_available);
   $("#includeFrameInput").disabled = !vision || !state.video.has_media;
   $("#includeFrameInput").title = vision ? "" : "目前設定的模型不支援畫面";
@@ -4740,16 +4744,30 @@ function syncCaptionModeButtons() {
   });
 }
 
-function toggleAskAiPanel(open = null) {
+/** The right dock hosts two tools; one at a time keeps the chat at full height. */
+function selectDockTab(name) {
+  const showStyle = name === "style";
+  $("#assistantCard").hidden = showStyle;
+  $("#settingsCard").hidden = !showStyle;
+  [["#dockTabAsk", !showStyle], ["#dockTabStyle", showStyle]].forEach(([id, selected]) => {
+    $(id).setAttribute("aria-selected", String(selected));
+    $(id).tabIndex = selected ? 0 : -1;
+  });
+}
+
+function toggleAskAiPanel(open = null, tab = "ask") {
   const studyView = $("#studyView");
   const shouldOpen = open === null ? studyView.classList.contains("assistant-collapsed") : Boolean(open);
-  if (shouldOpen) studyView.classList.remove("theater-mode");
+  if (shouldOpen) {
+    studyView.classList.remove("theater-mode");
+    selectDockTab(tab);
+  }
   studyView.classList.toggle("assistant-collapsed", !shouldOpen);
   document.body.classList.toggle("ask-ai-open", shouldOpen);
   $("#askAiToggleButton").setAttribute("aria-expanded", String(shouldOpen));
   $("#askAiToggleButton").title = shouldOpen ? "關閉 Ask AI" : "開啟 Ask AI";
   if (shouldOpen) {
-    $("#questionInput").focus({ preventScroll: true });
+    (tab === "style" ? $("#dockTabStyle") : $("#questionInput")).focus({ preventScroll: true });
   } else {
     // Closing the panel puts the focus back where the panel was opened, so a
     // keyboard user is never left in the middle of a hidden area.
@@ -4949,6 +4967,18 @@ function wireEvents() {
     nativeCaptionTrackSignature = "";
     applySettings();
   });
+  // Caption size follows the player's own width, which also changes when the dock or the library opens or closes.
+  if (typeof ResizeObserver === "function") {
+    let pending = 0;
+    new ResizeObserver(() => {
+      cancelAnimationFrame(pending);
+      pending = requestAnimationFrame(() => {
+        if (!state.video || $("#studyView").hidden) return;
+        nativeCaptionTrackSignature = "";
+        applySettings();
+      });
+    }).observe($("#playerWrap"));
+  }
   $("#newVideoButton").addEventListener("click", () => showUrlImportDialog());
   $("#emptyCreateButton").addEventListener("click", () => showUrlImportDialog());
   $("#emptyUrlImportButton").addEventListener("click", () => showUrlImportDialog());
@@ -5041,11 +5071,18 @@ function wireEvents() {
       });
     } catch (_) { /* Playback should remain usable if metadata could not be saved. */ }
   });
-  $("#captionSettingsButton").addEventListener("click", () => {
-    toggleAskAiPanel(true);
-    $("#settingsBody").hidden = false;
-    $("#settingsToggle").setAttribute("aria-expanded", "true");
-    $("#settingsCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  $("#captionSettingsButton").addEventListener("click", () => toggleAskAiPanel(true, "style"));
+  $("#dockTabAsk").addEventListener("click", () => { selectDockTab("ask"); $("#questionInput").focus({ preventScroll: true }); });
+  $("#dockTabStyle").addEventListener("click", () => selectDockTab("style"));
+  // Two tabs with a roving tabindex: Left/Home selects the first, Right/End the last.
+  ["#dockTabAsk", "#dockTabStyle"].forEach((id) => {
+    $(id).addEventListener("keydown", (event) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === "ArrowRight" || event.key === "End" ? "style" : "ask";
+      selectDockTab(next);
+      $(next === "style" ? "#dockTabStyle" : "#dockTabAsk").focus();
+    });
   });
   $("#settingsToggle").addEventListener("click", (event) => {
     const button = event.currentTarget;
@@ -5091,7 +5128,15 @@ function wireEvents() {
     notify(captionPresentation().note);
   });
   $("#favoriteButton").addEventListener("click", toggleFavorite);
-  $("#askAiToggleButton").addEventListener("click", () => toggleAskAiPanel());
+  $("#askAiToggleButton").addEventListener("click", () => {
+    const open = !$("#studyView").classList.contains("assistant-collapsed");
+    if (open && $("#assistantCard").hidden) {
+      selectDockTab("ask");
+      $("#questionInput").focus({ preventScroll: true });
+      return;
+    }
+    toggleAskAiPanel();
+  });
   $("#closeAskAiButton").addEventListener("click", () => toggleAskAiPanel(false));
   $("#clearChatButton").addEventListener("click", clearChatHistory);
   $("#removeFrameButton").addEventListener("click", () => clearAskSnapshot());
@@ -5144,6 +5189,27 @@ function wireEvents() {
     const menu = $("#videoActionsMenu");
     menu.hidden = !menu.hidden;
     $("#moreActionsButton").setAttribute("aria-expanded", String(!menu.hidden));
+  });
+  const closeActionsMenu = (restoreFocus = false) => {
+    $("#videoActionsMenu").hidden = true;
+    $("#moreActionsButton").setAttribute("aria-expanded", "false");
+    if (restoreFocus) $("#moreActionsButton").focus();
+  };
+  // Choosing an action closes the menu; the entries that work inside it (export formats, language candidates) stay open.
+  $("#videoActionsMenu").addEventListener("click", (event) => {
+    const item = event.target.closest?.("button, a");
+    if (!item || item.disabled || item.id === "exportMenuButton" || item.closest("#languageCandidateRow")) return;
+    closeActionsMenu();
+  });
+  [$("#videoActionsMenu"), $("#moreActionsButton")].forEach((node) => node.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || $("#videoActionsMenu").hidden) return;
+    event.preventDefault();
+    closeActionsMenu(true);
+  }));
+  // The dock floats over the page at narrow widths, so Esc dismisses it there (in the question field Esc keeps its own meaning).
+  $("#assistantPanel").addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.target.id === "questionInput") return;
+    if (window.matchMedia("(max-width: 1180px)").matches) { event.preventDefault(); toggleAskAiPanel(false); }
   });
   $("#renameVideoButton").addEventListener("click", async () => {
     if (!state.video) return;
@@ -5389,7 +5455,7 @@ function wireEvents() {
   document.addEventListener("keydown", handleShortcuts);
   document.addEventListener("click", (event) => {
     if (document.body.classList.contains("ask-ai-open")
-      && window.matchMedia("(max-width: 960px)").matches
+      && window.matchMedia("(max-width: 1180px)").matches
       && !event.target.closest(".assistant-column, #askAiToggleButton")) {
       toggleAskAiPanel(false);
     }

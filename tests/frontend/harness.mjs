@@ -1985,6 +1985,59 @@ focusLog.length = 0;
 context.toggleAskAiPanel(false);
 assert.ok(focusLog.includes("toggle"), "closing the panel returns the focus to its entry");
 
+// --- the dock hosts the chat and the caption style as tabs, one at a time ---
+context.toggleAskAiPanel(true, "style");
+assert.equal(byId("assistantCard").hidden, true, "the style tab hides the chat card");
+assert.equal(byId("settingsCard").hidden, false, "the style tab shows the caption style card");
+assert.equal(byId("dockTabStyle")["aria-selected"], "true");
+assert.equal(byId("dockTabAsk")["aria-selected"], "false");
+context.toggleAskAiPanel(false);
+context.toggleAskAiPanel(true);
+assert.equal(byId("assistantCard").hidden, false, "opening Ask AI always lands on the chat");
+assert.equal(byId("settingsCard").hidden, true);
+// An arrow key moves to the other tab and gives it the focus (roving tabindex).
+focusLog.length = 0;
+byId("dockTabStyle").focus = () => { focusLog.push("style-tab"); };
+byId("dockTabAsk").dispatch("keydown", { key: "ArrowRight", preventDefault() {} });
+assert.equal(byId("settingsCard").hidden, false, "ArrowRight selects the caption style tab");
+assert.ok(focusLog.includes("style-tab"), "the selected tab takes the focus");
+assert.equal(byId("dockTabStyle").tabIndex, 0);
+assert.equal(byId("dockTabAsk").tabIndex, -1);
+byId("dockTabStyle").dispatch("keydown", { key: "Home", preventDefault() {} });
+assert.equal(byId("settingsCard").hidden, true, "Home selects the first tab, the chat");
+byId("dockTabAsk").dispatch("keydown", { key: "End", preventDefault() {} });
+assert.equal(byId("settingsCard").hidden, false, "End selects the last tab, the caption style");
+context.toggleAskAiPanel(false);
+
+// --- the actions menu closes after a choice and on Escape, and the focus comes back to its button ---
+const menu = byId("videoActionsMenu");
+const menuButton = byId("moreActionsButton");
+const openMenu = () => { menu.hidden = false; menuButton.setAttribute("aria-expanded", "true"); };
+const clickOn = (item) => menu.dispatch("click", { target: { closest: () => item } });
+const entry = (id) => ({ id, disabled: false, closest: () => null });
+openMenu();
+clickOn(entry("renameVideoButton"));
+assert.equal(menu.hidden, true, "choosing an action closes the menu");
+assert.equal(menuButton["aria-expanded"], "false");
+openMenu();
+clickOn(entry("exportMenuButton"));
+assert.equal(menu.hidden, false, "the export entry opens its formats inside the menu");
+clickOn({ id: "addLanguageCandidateButton", disabled: false, closest: (selector) => selector === "#languageCandidateRow" ? {} : null });
+assert.equal(menu.hidden, false, "language candidates are edited without closing the menu");
+clickOn({ id: "refetchVideoButton", disabled: true, closest: () => null });
+assert.equal(menu.hidden, false, "a disabled entry does nothing");
+focusLog.length = 0;
+menuButton.focus = () => { focusLog.push("more"); };
+menu.dispatch("keydown", { key: "Escape", preventDefault() {} });
+assert.equal(menu.hidden, true, "Escape closes the menu");
+assert.ok(focusLog.includes("more"), "Escape returns the focus to the menu button");
+// A dialog opened from a menu entry hands the focus back to the menu button, not to the hidden entry.
+focusLog.length = 0;
+const menuEntry = { closest: (selector) => selector === "#videoActionsMenu" ? {} : null, focus() { focusLog.push("entry"); } };
+context.openDialog(byId("revisionDialog"), menuEntry);
+context.closeDialog(byId("revisionDialog"));
+assert.deepEqual(focusLog, ["more"], "focus lands on the menu button");
+
 // --- a long conversation makes room for the answers -------------------------
 const body = byId("chatMessages");
 const hadExchange = body.querySelector(".chat-message");
@@ -2031,6 +2084,7 @@ ownerRows[1].children[0].checked = true;
 ownerRows[1].children[0].dispatch("change", {});
 assert.equal(evaluate("state.selectedVideoIds.has('a')"), true);
 assert.match(byId("librarySelectionCount").textContent, /1/);
+assert.equal(byId("libraryBulkActions").dataset.count, "1", "the bulk bar tells the stylesheet how many videos are selected");
 await context.reorderFolderVideo("b", "c");
 assert.deepEqual(ownerCalls.at(-1), { path: "/api/folders/f1/order", method: "PUT", payload: { video_ids: ["b", "c", "a"], expected_revision: 7 } });
 const beforeFilteredOrder = ownerCalls.length;
