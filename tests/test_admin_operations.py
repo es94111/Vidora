@@ -3,6 +3,7 @@ import io
 import json
 import os
 import threading
+import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -36,7 +37,9 @@ class OperationsApiTests(AdminApiTestCase):
                  "costs", "quality", "pricing", "budgets"]
         writes = [("PUT", "alerts/settings"), ("PUT", "alerts/missing"),
                   ("PUT", "backups/settings"), ("POST", "backups"),
-                  ("POST", "backups/missing/validate"), ("DELETE", "backups/missing"),
+                  ("POST", "backups/upload"),
+                  ("POST", "backups/missing/validate"), ("POST", "backups/missing/restore"),
+                  ("DELETE", "backups/missing"),
                   ("POST", "pricing"), ("PUT", "pricing/missing"),
                   ("DELETE", "pricing/missing"), ("PUT", "budgets")]
         for email, expected in ((None, 401), (OWNER, 403)):
@@ -158,6 +161,69 @@ class OperationsApiTests(AdminApiTestCase):
             self.assertEqual(self.api("DELETE", f"/api/admin/backups/{identifier}")[0], 200)
         self.assertEqual(len(seen), 4)
         self.assertEqual(self.api("GET", "/api/admin/backups?limit=1&offset=0")[1]["total"], 0)
+
+    def test_backup_upload_and_restore_http_flow(self):
+        (self.data_dir / "media").mkdir(parents=True, exist_ok=True)
+        sample_path = self.data_dir / "media" / "sample.bin"
+        sample_path.write_bytes(b"private media")
+
+        # 1. Create a baseline backup and download it
+        status, result = self.api("POST", "/api/admin/backups", {})
+        self.assertEqual(status, 201)
+        original_id = result["backup"]["id"]
+        status, headers, body = self.raw_request("GET", f"/api/admin/backups/{original_id}/download")
+        self.assertEqual(status, 200)
+
+        # 2. Upload invalid content types
+        status, result = self.api("POST", "/api/admin/backups/upload", {}, headers={"Content-Type": "application/json"})
+        self.assertEqual(status, 415)
+
+        # 3. Upload empty body
+        status, result = self.api("POST", "/api/admin/backups/upload", raw=b"", headers={"Content-Type": "application/octet-stream"})
+        self.assertEqual(status, 400)
+
+        # 4. Upload corrupt archive
+        status, result = self.api("POST", "/api/admin/backups/upload", raw=b"corrupt-vdb", headers={"Content-Type": "application/octet-stream"})
+        self.assertEqual(status, 400)
+
+        # 5. Upload valid archive
+        status, result = self.api("POST", "/api/admin/backups/upload", raw=body, headers={"Content-Type": "application/octet-stream"})
+        self.assertEqual(status, 201)
+        uploaded_id = result["backup"]["id"]
+        self.assertEqual(result["backup"]["status"], "complete")
+
+        # 6. Change database and media
+        sample_path.write_bytes(b"tampered-media-content")
+        with store.connect() as db:
+            db.execute("INSERT INTO videos(id,title,settings_json,created_at,media_key,owner) VALUES('temp-vid','T','{}','now','temp-key','local')")
+
+        # 7. Restore validation errors
+        status, result = self.api("POST", f"/api/admin/backups/{uploaded_id}/restore", {})
+        self.assertEqual(status, 400)
+        status, result = self.api("POST", f"/api/admin/backups/{uploaded_id}/restore", {"confirm": "WRONG", "acknowledge_separate_secrets": True})
+        self.assertEqual(status, 400)
+        status, result = self.api("POST", f"/api/admin/backups/{uploaded_id}/restore", {"confirm": "RESTORE", "acknowledge_separate_secrets": False})
+        self.assertEqual(status, 400)
+        status, result = self.api("POST", "/api/admin/backups/invalid-id/restore", {"confirm": "RESTORE", "acknowledge_separate_secrets": True})
+        self.assertEqual(status, 400)
+        status, result = self.api("POST", f"/api/admin/backups/{uuid.uuid4()}/restore", {"confirm": "RESTORE", "acknowledge_separate_secrets": True})
+        self.assertEqual(status, 404)
+
+        # 8. Restore active processing jobs guard (409)
+        with mock.patch.object(store, "list_processing_jobs", return_value=[{"id": "active-job-1", "status": "running"}]):
+            status, result = self.api("POST", f"/api/admin/backups/{uploaded_id}/restore", {"confirm": "RESTORE", "acknowledge_separate_secrets": True})
+            self.assertEqual(status, 409)
+
+        # 9. Successful online restore
+        status, result = self.api("POST", f"/api/admin/backups/{uploaded_id}/restore", {"confirm": "RESTORE", "acknowledge_separate_secrets": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(result["restored"])
+        self.assertIn("rollback_directory", result)
+
+        # Verify media and database are restored
+        self.assertEqual(sample_path.read_bytes(), b"private media")
+        with store.connect() as db:
+            self.assertIsNone(db.execute("SELECT id FROM videos WHERE id='temp-vid'").fetchone())
 
 
 class OperationsBoundaryTests(AdminStoreTestCase):

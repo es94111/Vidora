@@ -189,6 +189,15 @@ function fixture(path, url, method, body) {
     if (alert && body?.acknowledged) Object.assign(alert, { acknowledged_at: stamp, acknowledged_by: session.email });
     return { alert };
   }
+  if (path === "/api/admin/backups/upload" && method === "POST") {
+    const backup = { ...backups[0], id: "backup-uploaded", status: "complete", created_at: 1781527100, finished_at: 1781527160 };
+    backups.unshift(backup);
+    return { ok: true, backup };
+  }
+  if (/^\/api\/admin\/backups\/[^/]+\/restore$/.test(path) && method === "POST") {
+    const backup = backups.find((row) => row.id === decodeURIComponent(path.split("/")[4]));
+    return { ok: true, restored: true, backup_id: backup ? backup.id : "backup-1" };
+  }
   if (path === "/api/admin/backups") {
     if (method === "POST") {
       const backup = { ...backups[0], id: "backup-created", status: "complete", created_at: 1781527000, finished_at: 1781527060 };
@@ -589,6 +598,21 @@ try {
   await editorClosed();
   assert.deepEqual(lastMutation("/api/admin/backups/settings").body, {
     enabled: true, daily_utc: "04:05", retain_count: 5, max_archive_bytes: 1024 ** 3,
+  });
+
+  await clickText("上傳備份");
+  await waitFor('document.querySelector("#editorDialog").open');
+  assert.equal(await text("#editorTitle"), "上傳備份檔案");
+  await cdp.evaluate("closeEditor()");
+
+  await clickText("還原");
+  await waitFor('document.querySelector("#editorDialog").open');
+  assert.equal(await text("#editorTitle"), "線上還原備份");
+  await submitEditor({ confirm: "RESTORE", acknowledge_separate_secrets: true });
+  await confirm();
+  await editorClosed();
+  assert.deepEqual(lastMutation("/api/admin/backups/backup-1/restore").body, {
+    confirm: "RESTORE", acknowledge_separate_secrets: true,
   });
 
   await cdp.evaluate("navigate('pricing')");

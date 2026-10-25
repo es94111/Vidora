@@ -1,5 +1,6 @@
 """HTTP adapter for the administrator API; every endpoint checks the signed session."""
 import json
+import os
 import re
 import urllib.parse
 
@@ -22,7 +23,11 @@ class AdminRoutes:
                 return
             if self.headers.get("Sec-Fetch-Site", "") not in {"", "same-origin", "none"}:
                 return self._error(403, "跨來源修改要求已拒絕。")
-            if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+            if suffix == "backups/upload":
+                content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                if content_type not in {"application/octet-stream", "application/x-tar", "application/vnd.vidora.backup"}:
+                    return self._error(415, "上傳備份檔必須是二進位檔案 (application/octet-stream)。")
+            elif self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
                 return self._error(415, "後台修改操作只接受 application/json。")
         if not capability:
             return self._error(404, "找不到後台路徑。")
@@ -32,6 +37,8 @@ class AdminRoutes:
         try:
             if method == "GET":
                 return self._admin_get(suffix, query, actor)
+            if method == "POST" and suffix == "backups/upload":
+                return self._admin_upload_backup(actor)
             payload = self._body(limit=65536)
             return self._admin_write(method, suffix, payload, actor)
         except admin.AdminError as error:
@@ -110,6 +117,19 @@ class AdminRoutes:
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     self.close_connection = True
 
+    def _admin_upload_backup(self, actor):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return self._error(400, "上傳要求缺少有效的 Content-Length。")
+        if length <= 0:
+            return self._error(400, "上傳備份檔案不可為空。")
+        max_upload = int(os.environ.get("VIDORA_MAX_UPLOAD_BYTES", str(2 * 1024**3)))
+        if length > max_upload:
+            return self._error(413, f"檔案超過上傳上限（{max_upload // 1024**3} GB）。")
+        backup = backups.upload_backup(actor, self.rfile, length)
+        return self._json(201, {"backup": backup})
+
     def _admin_write(self, method, suffix, payload, actor):
         if method == "PUT" and suffix == "login-rate-limit":
             return self._json(200, login_limits.save_settings(actor, payload))
@@ -119,6 +139,9 @@ class AdminRoutes:
             return self._json(200, function(actor, payload))
         if method == "POST" and suffix == "backups":
             return self._json(201, {"backup": backups.create_backup(actor)})
+        match = re.fullmatch(r"backups/([^/]+)/restore", suffix)
+        if method == "POST" and match:
+            return self._json(200, backups.restore_backup(actor, match[1], payload))
         if method == "POST" and suffix == "pricing":
             return self._json(201, {"price": costs.save_pricing(actor, payload)})
         if method == "POST" and suffix == "pricing/sync":
