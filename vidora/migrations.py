@@ -783,6 +783,11 @@ def _api_rate_limits(db, owner):
     rate_limits.install_schema(db)
 
 
+def _user_sessions(db, owner):
+    from . import user_sessions
+    user_sessions.install_schema(db)
+
+
 def _library_move_undo(db, owner):
     _add_columns(db, "folders", {"library_revision": "INTEGER NOT NULL DEFAULT 0"})
     db.execute("""CREATE TABLE library_move_undos (
@@ -896,6 +901,7 @@ MIGRATIONS = (
     (26, "share_content_changes", _share_content_changes),
     (27, "login_rate_limit", _login_rate_limit),
     (28, "api_rate_limits", _api_rate_limits),
+    (29, "user_sessions", _user_sessions),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

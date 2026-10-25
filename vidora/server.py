@@ -24,7 +24,7 @@ from pathlib import Path
 from http.cookies import SimpleCookie
 
 from . import app_version, admin, ai, auth, backups, budget, captions, jobs, languages, rag, restore, search, segmentation, speech, store, subtitle_layout, usage
-from . import build_commit, login_limits, rate_limits, transport
+from . import build_commit, login_limits, rate_limits, transport, user_sessions
 from .admin_routes import AdminRoutes
 from .share_routes import ShareRoutes
 from .downloader import (
@@ -1567,6 +1567,46 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             "ai_available": ai.has_api_key(),
         }
 
+    def _user_session(self):
+        token = self._cookie(auth.COOKIE_NAME)
+        user = auth.read_session(token) if token else None
+        if not user:
+            self._error(401, "請先使用已授權的帳號登入。")
+            return None, None
+        return token, user
+
+    def _user_sessions_list(self):
+        token, user = self._user_session()
+        if not user:
+            return
+        return self._json(200, {
+            "sessions": user_sessions.list_for(user["email"], current_jti=user.get("jti", "")),
+            "current_jti": user.get("jti", ""),
+        })
+
+    def _user_revoke_other_sessions(self):
+        token, user = self._user_session()
+        if not user:
+            return
+        removed = auth.revoke_other_sessions(token)
+        if removed is None:
+            return self._error(401, "工作階段已失效，請重新登入。")
+        return self._json(200, {"revoked": removed})
+
+    def _user_revoke_session(self, jti):
+        token, user = self._user_session()
+        if not user:
+            return
+        if not re.fullmatch(r"[0-9a-f]{32}", jti or ""):
+            return self._error(404, "找不到這個裝置。")
+        try:
+            removed = auth.revoke_session_by_jti(token, jti)
+        except ValueError as error:
+            return self._error(400, error)
+        if not removed:
+            return self._error(404, "找不到這個裝置，或它已經登出。")
+        return self._json(200, {"revoked": True})
+
     def _login_admission(self, phase):
         retry = login_limits.admit(self._login_client_ip, phase)
         if not retry:
@@ -1653,7 +1693,11 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         if not code:
             return self._redirect("/login?auth_error=missing_code", [clear_state])
         try:
-            session_token = auth.exchange_code(code)
+            session_token = auth.exchange_code(
+                code,
+                user_agent=self.headers.get("User-Agent", ""),
+                ip_address=self._login_client_ip,
+            )
         except PermissionError as error:
             message = html.escape(str(error))
             return self._send_html(403, f"<!doctype html><meta charset=utf-8><title>未獲授權</title><p>{message}</p><p><a href='/login'>返回登入頁面</a></p>")
@@ -1721,6 +1765,8 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 return self._error(503, "登入驗證設定不完整，請聯絡管理員。")
         if path == "/api/session":
             return self._json(200, self._session())
+        if path == "/api/user/sessions":
+            return self._user_sessions_list()
         if (path.startswith("/api/") or path.startswith("/media/")) and not self._require_api_access():
             return
         if path == "/api/config":
@@ -2005,6 +2051,8 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         if not self._require_api_access() or not self._require_same_origin():
             return
         try:
+            if path == "/api/user/sessions/revoke-others":
+                return self._user_revoke_other_sessions()
             match = re.fullmatch(r"/api/videos/([^/]+)/shares", path)
             if match:
                 return self._share_management("POST", match.group(1))
@@ -2382,6 +2430,9 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             return self._admin_api("DELETE", path, query)
         if not self._require_api_access() or not self._require_same_origin():
             return
+        match = re.fullmatch(r"/api/user/sessions/([0-9a-fA-F]{32})", path)
+        if match:
+            return self._user_revoke_session(match.group(1).lower())
         match = re.fullmatch(r"/api/videos/([^/]+)/shares/([^/]+)", path)
         if match:
             return self._share_management("DELETE", match.group(1), match.group(2))

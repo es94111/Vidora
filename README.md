@@ -96,6 +96,21 @@ python -m vidora.encrypt_storage archive /isolated/old-backup.zip /isolated/conv
 
 每次拒絕（同一鍵最多每 5 秒一筆）會寫入 `api_rate_limit_events`，保留 30 日並由定期維護清除；後台顯示最近 24 小時拒絕次數。通知中心可在 15 分鐘內拒絕次數達門檻時發出 `rate_limit` 告警，門檻與開關位於「通知設定」。
 
+### 已登入裝置與工作階段
+
+登入後可在帳號區「安全性」開啟裝置管理，查看目前有效的瀏覽器工作階段：裝置／瀏覽器、概略位置、最近活動時間與是否為目前裝置。`GET /api/user/sessions` 列出最多 50 筆未撤銷且未到期的 session；`POST /api/user/sessions/revoke-others` 撤銷其他裝置；`DELETE /api/user/sessions/<jti>` 撤銷單一裝置，對目前裝置回 `400`，未知或跨帳號的 jti 回 `404`。撤銷會寫入既有 `revoked_sessions`，該裝置下一次要求即回 `401`，目前裝置不受影響。
+
+Session metadata 存於 `user_sessions`（migration 29），包含 jti、帳號、裝置指紋、User-Agent、IP、建立／最近活動／到期／撤銷時間。最近活動每分鐘最多更新一次；舊版 cookie 於首次讀取時回填。裝置指紋忽略版本號，避免瀏覽器更新被視為新裝置；IP 網段以 IPv4 `/24`、IPv6 `/48` 歸戶。
+
+概略位置預設呼叫 `https://ipwho.is`，可改用 `ipinfo.io` 或完全停用：
+
+```dotenv
+VIDORA_GEOIP_PROVIDER=ipwho.is   # 或 ipinfo.io、none
+VIDORA_GEOIP_CACHE_SECONDS=86400 # 300–2592000
+```
+
+私網、loopback、link-local、保留與 multicast 位址不會送到外部服務；查詢結果快取於 `geoip_cache`，失敗以 300 秒負快取避免重試風暴，請求固定使用 HTTPS、2 秒逾時與 32 KB 上限。啟用外部 GeoIP 表示使用者 IP 會傳送給該供應商，請依部署地區確認隱私與法規要求；`none` 完全不外傳，只顯示 IP。撤銷超過 30 日的 session 與逾期的 GeoIP 快取由定期維護清除。
+
 ### Google 登入與 Cloudflare Turnstile
 
 完整設定原有 Google OAuth／允許清單後即可登入，**不必同時設定 Cloudflare Turnstile**，本機與公開 HTTPS 模式皆適用。三個 `VIDORA_TURNSTILE_*` 欄位均留空時不啟用人機驗證；Google 登入與登入限流仍正常運作。若要額外啟用 Turnstile，可設定：

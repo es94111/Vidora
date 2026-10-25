@@ -10,7 +10,7 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 
-from . import access, admin, store
+from . import access, admin, store, user_sessions
 
 
 COOKIE_NAME = "vidora_session"
@@ -73,25 +73,71 @@ def _unb64(value):
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
-def create_session(email, subject):
+def _expiry_text(expires):
+    try:
+        return datetime.fromtimestamp(int(expires), timezone.utc).isoformat()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
+
+
+def create_session(email, subject, *, user_agent="", ip_address=""):
     config = _config()
+    issued = int(time.time())
     payload = {
         "email": email.lower(),
         "sub": subject,
-        "iat": int(time.time()),
-        "exp": int(time.time()) + SESSION_TTL_SECONDS,
+        "iat": issued,
+        "exp": issued + SESSION_TTL_SECONDS,
         "jti": uuid.uuid4().hex,
     }
     encoded = _b64(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     signature = hmac.new(
         config["session_secret"].encode("utf-8"), encoded.encode("ascii"), hashlib.sha256
     ).digest()
-    return f"{encoded}.{_b64(signature)}"
+    token = f"{encoded}.{_b64(signature)}"
+    try:
+        user_sessions.register(
+            payload["jti"], payload["email"], fingerprint(token), user_agent, ip_address,
+            datetime.fromtimestamp(issued, timezone.utc).isoformat(),
+            datetime.fromtimestamp(payload["exp"], timezone.utc).isoformat(),
+        )
+    except Exception as error:
+        # Device management is a convenience; it must never block signing in.
+        print(f"Unable to register the user session: {error}")
+    return token
 
 
 def fingerprint(token):
     """A stable, non-reversible handle for one session cookie."""
     return hashlib.sha256(str(token or "").encode("ascii", "ignore")).hexdigest()
+
+
+_touch_lock = threading.Lock()
+_last_touch = {}
+
+
+def _touch_session(jti, email, token_fingerprint, issued_at, expires_at):
+    """Refresh last-seen metadata at most once a minute per session."""
+    if not jti or not email:
+        return
+    now = time.monotonic()
+    with _touch_lock:
+        previous = _last_touch.get(jti)
+        if previous is not None and now - previous < 60:
+            return
+        if len(_last_touch) >= 10000:
+            cutoff = now - 3600
+            for key in [key for key, seen in _last_touch.items() if seen < cutoff]:
+                del _last_touch[key]
+            if len(_last_touch) >= 10000:
+                _last_touch.clear()
+        _last_touch[jti] = now
+    try:
+        user_sessions.ensure(jti, email, token_fingerprint, _expiry_text(issued_at),
+                             _expiry_text(expires_at))
+        user_sessions.touch(jti, email)
+    except Exception as error:
+        print(f"Unable to update the user session: {error}")
 
 
 def read_session(token):
@@ -114,7 +160,10 @@ def read_session(token):
         if store.session_revocation(fingerprint(token), email, payload.get("iat", 0)):
             # Signed out, or every session of this account was revoked after it was issued.
             return None
-        return {"email": email, "sub": payload["sub"], "expires_at": payload["exp"]}
+        jti = str(payload.get("jti", ""))
+        _touch_session(jti, email, fingerprint(token), payload.get("iat", 0), payload.get("exp", 0))
+        return {"email": email, "sub": payload["sub"], "expires_at": payload["exp"],
+                "issued_at": payload.get("iat", 0), "jti": jti}
     except (ValueError, TypeError, KeyError, json.JSONDecodeError):
         return None
 
@@ -125,16 +174,57 @@ def revoke_session(token):
         return False
     payload = _payload_without_verifying(token)
     expires = payload.get("exp", int(time.time()) + SESSION_TTL_SECONDS)
+    expires_at = _expiry_text(expires)
+    changed = store.revoke_session(fingerprint(token), str(payload.get("email", "")).lower(), expires_at)
     try:
-        expires_at = datetime.fromtimestamp(int(expires), timezone.utc).isoformat()
-    except (TypeError, ValueError, OverflowError, OSError):
-        expires_at = ""
-    return store.revoke_session(fingerprint(token), str(payload.get("email", "")).lower(), expires_at)
+        user_sessions.mark_revoked(str(payload.get("jti", "")), str(payload.get("email", "")).lower())
+    except Exception as error:
+        print(f"Unable to mark the user session revoked: {error}")
+    return changed
 
 
 def revoke_account_sessions(email):
     """Sign every browser of one account out, not just this one."""
-    return store.revoke_account_sessions(str(email or "").lower())
+    email = str(email or "").lower()
+    changed = store.revoke_account_sessions(email)
+    try:
+        user_sessions.mark_all_revoked(email)
+    except Exception as error:
+        print(f"Unable to mark user sessions revoked: {error}")
+    return changed
+
+
+def revoke_other_sessions(token):
+    """Revoke every session of the account except the one making this request."""
+    current = read_session(token)
+    if not current:
+        return None
+    removed = 0
+    for row in user_sessions.list_for(current["email"], with_location=False):
+        if row["jti"] == current["jti"]:
+            continue
+        stored = user_sessions.get(current["email"], row["jti"])
+        if stored is None:
+            continue
+        store.revoke_session(stored["fingerprint"], current["email"], row["expires_at"])
+        user_sessions.mark_revoked(row["jti"], current["email"])
+        removed += 1
+    return removed
+
+
+def revoke_session_by_jti(token, jti):
+    """Revoke one listed device, refusing to revoke the caller's own cookie."""
+    current = read_session(token)
+    if not current:
+        return None
+    if not jti or jti == current["jti"]:
+        raise ValueError("不能從目前裝置登出目前的工作階段。")
+    row = user_sessions.get(current["email"], jti)
+    if row is None:
+        return False
+    store.revoke_session(row["fingerprint"], current["email"], row["expires_at"])
+    user_sessions.mark_revoked(jti, current["email"])
+    return True
 
 
 def _payload_without_verifying(token):
@@ -241,7 +331,7 @@ def build_authorization_url(state):
     return f"https://accounts.google.com/o/oauth2/v2/auth?{params}"
 
 
-def exchange_code(code):
+def exchange_code(code, *, user_agent="", ip_address=""):
     config = _config()
     body = urllib.parse.urlencode({
         "code": code,
@@ -274,4 +364,4 @@ def exchange_code(code):
     if not admin.account_allowed(email, config["allowed_emails"]):
         raise PermissionError("此 Google 帳號尚未由管理員加入 Vidora，或已被停用。")
     admin.record_login(email)
-    return create_session(email, str(identity["sub"]))
+    return create_session(email, str(identity["sub"]), user_agent=user_agent, ip_address=ip_address)

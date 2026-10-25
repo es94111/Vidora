@@ -111,6 +111,7 @@
         <div class="global-session" id="globalSession" hidden>
           <span class="session-identity"><span class="session-name" id="sessionName" hidden></span><span class="session-email" id="sessionEmail"></span></span>
           <span class="session-actions">
+            <button class="text-button" id="securityButton" type="button"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-shield"/></svg><span>安全性</span></button>
             <button class="text-button" id="logoutButton" type="button"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-log-out"/></svg><span>登出</span></button>
             <button class="text-button session-secondary" id="logoutEverywhereButton" type="button" title="讓所有裝置的登入失效">登出所有裝置</button>
           </span>
@@ -611,6 +612,20 @@
       <section><h3>影片與字幕</h3><p><kbd>P</kbd> 上一部 · <kbd>N</kbd> 下一部</p><p><kbd>C</kbd> 切換字幕模式 · <kbd>R</kbd> 只重新載入字幕與樣式</p></section>
       <section><h3>介面與問答</h3><p><kbd>⌘B</kbd> 收合側邊欄 · <kbd>⌘I</kbd> 開啟／收合 Ask AI</p><p><kbd>?</kbd> 顯示快速鍵 · <kbd>Esc</kbd> 關閉視窗、選單或浮動面板</p><p>Ask AI：<kbd>Enter</kbd> 送出 · <kbd>Shift+Enter</kbd> 換行 · <kbd>↑</kbd> <kbd>↓</kbd> 切換之前的提問 · <kbd>Esc</kbd> 停止生成或清除草稿</p><p>中文輸入組字時不會觸發送出、歷史或播放快捷鍵。</p></section>
     </div>
+  </dialog>
+  <dialog class="app-dialog security-dialog" id="securityDialog" aria-labelledby="securityTitle">
+    <div class="reading-dialog-header">
+      <div><h2 id="securityTitle">帳號安全性</h2><p>檢查已登入的裝置，撤銷不再使用的工作階段。</p></div>
+      <button class="icon-button" id="closeSecurityButton" type="button" aria-label="關閉帳號安全性"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="security-status" id="securityStatus" role="status" aria-live="polite"></p>
+    <section class="security-section" aria-labelledby="securityDevicesTitle">
+      <div class="security-section-head">
+        <div><h3 id="securityDevicesTitle">已登入的裝置</h3><p>撤銷後，該裝置的下一次請求就需要重新登入；目前裝置不受影響。</p></div>
+        <button class="text-button" id="revokeOtherSessionsButton" type="button">登出其他裝置</button>
+      </div>
+      <ul class="security-list" id="userSessionsList" aria-busy="false"></ul>
+    </section>
   </dialog>
   <dialog class="share-manager-dialog" id="shareManagerDialog" aria-labelledby="shareManagerTitle" aria-describedby="shareManagerIntro">
     <header class="share-manager-header">
