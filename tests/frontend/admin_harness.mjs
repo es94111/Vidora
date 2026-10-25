@@ -394,6 +394,82 @@ async function editorClosed() {
   await waitFor('!document.querySelector("#editorDialog").open && !document.querySelector("#refreshButton").disabled', "editor saves and list refreshes");
 }
 
+// Runs inside the page (it is serialised with toString) and returns every way the layout breaks the design rules:
+// text under 12px, cramped lines, controls under 40px (44px on touch), anything scrolling or sticking out sideways,
+// destructive row actions that are not last, and dialogs whose footer is not on screen.
+function layoutAudit() {
+  const problems = [];
+  const coarse = matchMedia("(pointer:coarse)").matches;
+  const minTarget = coarse ? 44 : 40;
+  const describe = (el) => `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}${typeof el.className === "string" && el.className.trim() ? `.${el.className.trim().split(/\s+/)[0]}` : ""}`;
+  const drawer = document.querySelector("#adminSidebar");
+  const dialog = document.querySelector("dialog[open]");
+  const scope = dialog || (document.body.classList.contains("nav-open") ? drawer : document.body);
+  const shown = (el) => {
+    if (!dialog && drawer.inert && drawer.contains(el)) return false; // a closed drawer is off screen
+    for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.display === "none" || style.visibility === "hidden") return false;
+    }
+    const box = el.getBoundingClientRect();
+    return box.width > 1 || box.height > 1; // screen-reader-only text is a 1px box
+  };
+  if (document.documentElement.scrollWidth > innerWidth) problems.push(`the page scrolls sideways (${document.documentElement.scrollWidth} > ${innerWidth})`);
+  for (const el of scope.querySelectorAll(".table-scroll, .dialog-body, .log-list, .page-content")) {
+    if (shown(el) && el.scrollWidth > el.clientWidth + 1) problems.push(`${describe(el)} scrolls sideways`);
+  }
+  for (const el of scope.querySelectorAll("*")) {
+    if (["SCRIPT", "STYLE", "NOSCRIPT", "OPTION", "OPTGROUP"].includes(el.tagName) || !shown(el)) continue;
+    const own = [...el.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.nodeValue).join("").trim();
+    if (!own) continue;
+    const style = getComputedStyle(el);
+    const size = parseFloat(style.fontSize);
+    if (size < 12) problems.push(`${describe(el)} text is ${size}px: ${own.slice(0, 20)}`);
+    const display = /^H[1-6]$/.test(el.tagName) || el.classList.contains("metric-value");
+    const lineHeight = style.lineHeight === "normal" ? 1.2 : parseFloat(style.lineHeight) / size;
+    if (!display && own.length >= 24 && lineHeight < 1.499) problems.push(`${describe(el)} lines are only ${lineHeight.toFixed(2)} apart: ${own.slice(0, 20)}`);
+  }
+  const controls = scope.querySelectorAll("button, a[href], input:not([type=hidden]):not([type=checkbox]), select, textarea, summary, label.check-field");
+  for (const el of controls) {
+    if (!shown(el) || el.tagName === "A" && !el.classList.contains("button") && getComputedStyle(el).display === "inline") continue;
+    const box = el.getBoundingClientRect();
+    const name = `${describe(el)} "${(el.textContent || el.getAttribute("aria-label") || "").trim().slice(0, 12)}"`;
+    if (box.height < minTarget - 0.5) problems.push(`${name} is ${Math.round(box.height)}px tall, ${minTarget}px needed`);
+    if (el.classList.contains("icon-button") && box.width < minTarget - 0.5) problems.push(`${name} is ${Math.round(box.width)}px wide, ${minTarget}px needed`);
+    if (box.left < -0.5 || box.right > innerWidth + 0.5) problems.push(`${name} sticks out of the ${innerWidth}px screen`);
+  }
+  const scroller = (el) => {
+    for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.overflowX !== "visible" || style.overflowY !== "visible") return node;
+    }
+    return document.body;
+  };
+  const targets = [...scope.querySelectorAll("button, a[href], input:not([type=hidden]), select, textarea, summary")].filter((el) => shown(el)
+    && !(el.tagName === "INPUT" && el.type === "checkbox" && el.closest("label.check-field")) && !(el.tagName === "A" && !el.classList.contains("button") && getComputedStyle(el).display === "inline"));
+  for (let first = 0; first < targets.length; first++) {
+    for (let second = first + 1; second < targets.length; second++) {
+      const a = targets[first], b = targets[second];
+      if (a.contains(b) || b.contains(a) || scroller(a) !== scroller(b)) continue;
+      const boxA = a.getBoundingClientRect(), boxB = b.getBoundingClientRect();
+      const gap = Math.hypot(Math.max(0, boxA.left - boxB.right, boxB.left - boxA.right), Math.max(0, boxA.top - boxB.bottom, boxB.top - boxA.bottom));
+      if (gap < 7.5) problems.push(`${describe(a)} and ${describe(b)} are only ${gap.toFixed(1)}px apart`);
+    }
+  }
+  for (const group of scope.querySelectorAll(".row-actions")) {
+    const items = [...group.children];
+    const firstDanger = items.findIndex((item) => item.classList.contains("subtle-danger"));
+    if (firstDanger >= 0 && items.slice(firstDanger).some((item) => !item.classList.contains("subtle-danger"))) problems.push("a destructive row action is not the last one");
+  }
+  if (dialog) {
+    const box = dialog.getBoundingClientRect();
+    const footer = dialog.querySelector(".dialog-footer").getBoundingClientRect();
+    if (box.top < -0.5 || box.bottom > innerHeight + 0.5) problems.push("the dialog does not fit the screen");
+    if (footer.bottom > innerHeight + 0.5) problems.push("the dialog footer is below the fold");
+  }
+  return problems;
+}
+
 try {
   processHandle = spawn(browser, ["--headless=new", "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-sync", "--disable-component-update", "--no-first-run", "--no-default-browser-check", "--no-sandbox", "--disable-dev-shm-usage", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], {
     stdio: ["ignore", "ignore", "pipe"],
@@ -867,6 +943,49 @@ try {
   await cdp.evaluate('document.querySelector("#closeNavButton").click()');
   assert.equal(await cdp.evaluate('document.querySelector("#mainContent").inert'), false);
   assert.equal(await cdp.evaluate('document.querySelector("#adminSidebar").inert'), true);
+  await cdp.send("Emulation.clearDeviceMetricsOverride");
+
+  // Design audit: the console stays readable and operable on a desktop, a tablet and a touch phone.
+  const AUDITED_SECTIONS = ["overview", "users", "roles", "jobs", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "login-rate-limit", "retention"];
+  const audit = `(${layoutAudit.toString()})()`;
+  const settled = (selector) => waitFor(`${selector}.getAnimations().length === 0`, `${selector} stops animating`);
+  for (const [width, height, touch] of [[1440, 900, false], [1024, 768, false], [390, 844, true]]) {
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: touch });
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: touch, maxTouchPoints: touch ? 5 : 1 });
+    assert.equal(await cdp.evaluate('matchMedia("(pointer:coarse)").matches'), touch, "touch emulation switches the pointer media feature");
+    for (const section of AUDITED_SECTIONS) {
+      await cdp.evaluate(`navigate(${JSON.stringify(section)})`);
+      if (section === "usage") {
+        await cdp.evaluate('document.querySelector(".usage-group summary").click()');
+        await waitFor('document.querySelectorAll(".usage-event").length > 0', "usage events load");
+        await cdp.evaluate('document.querySelector(".usage-event summary").click()');
+      }
+      await waitFor('[...document.querySelectorAll(".table-scroll")].every((node) => (node.scrollWidth > node.clientWidth + 1) === node.hasAttribute("tabindex"))', `${section}: a table is a focusable scroll region only while it scrolls`);
+      assert.deepEqual(await cdp.evaluate(audit), [], `${section} at ${width}px`);
+    }
+    await cdp.evaluate("navigate('alerts')");
+    await cdp.evaluate("openAlertSettings()");
+    await waitFor('document.querySelector("#editorDialog").open');
+    await settled('document.querySelector("#editorDialog")');
+    assert.deepEqual(await cdp.evaluate(audit), [], `the long editor dialog at ${width}px`);
+    await cdp.evaluate("closeEditor()");
+    await cdp.evaluate('void askConfirm("永久刪除這把 AI 金鑰？", "將刪除「團隊金鑰」的加密金鑰。刪除後無法還原；使用中的金鑰須先解除服務綁定。", "確認刪除")');
+    await settled('document.querySelector("#confirmDialog")');
+    assert.deepEqual(await cdp.evaluate(audit), [], `the confirmation at ${width}px`);
+    await cdp.evaluate("settleConfirmation(false)");
+    await cdp.evaluate("showRecord('服務錯誤詳情', errorFields({ id: 'error-1', owner: 'user+tag@example.test', source: 'ai', operation: 'chat', service_id: 'service-1', job_id: null, video_id: 'video-1', resolved: false, created_at: '2026-06-15T12:30:00Z', message: '服務暫時不可用，請稍後再試。' }))");
+    await settled('document.querySelector("#detailDialog")');
+    assert.deepEqual(await cdp.evaluate(audit), [], `the record details at ${width}px`);
+    await cdp.evaluate("closeDetail()");
+    if (touch) {
+      await cdp.evaluate('document.querySelector("#openNavButton").click()');
+      await settled('document.querySelector("#adminSidebar")');
+      assert.deepEqual(await cdp.evaluate(audit), [], `the navigation drawer at ${width}px`);
+      await cdp.evaluate('document.querySelector("#closeNavButton").click()');
+      await settled('document.querySelector("#adminSidebar")');
+    }
+  }
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
   await cdp.send("Emulation.clearDeviceMetricsOverride");
 
   await cdp.evaluate("(async () => { await navigate('keys'); openKeyEditor(); })()");
