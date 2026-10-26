@@ -590,7 +590,7 @@ class AdminServiceTests(AdminStoreTestCase):
 
     def test_service_validation_rejects_unsafe_or_invalid_configuration(self):
         changes = [
-            {"base_url": "http://plain.example/v1"}, {"base_url": "http://10.0.0.5:8317/v1"}, {"base_url": "https://user:password@example.com/v1"},
+            {"base_url": "http://plain.example/v1"}, {"base_url": "https://user:password@example.com/v1"},
             {"base_url": "https://example.com/v1?key=value"}, {"base_url": "https://example.com/v1#fragment"},
             {"base_url": "https:///v1"}, {"base_url": "https://example.com:0/v1"},
             {"base_url": "https://example.com:not-a-port/v1"},
@@ -611,7 +611,7 @@ class AdminServiceTests(AdminStoreTestCase):
         self.assert_admin_error(404, admin.save_service, ADMIN, {}, "unknown")
         self.assert_admin_error(404, admin.delete_service, ADMIN, "unknown")
 
-    def test_service_validation_allows_http_only_for_loopback_and_host_gateway(self):
+    def test_service_validation_allows_http_for_loopback_private_networks_and_host_gateway(self):
         endpoints = (
             "http://127.0.0.1:8317/v1",
             "http://localhost:8317/v1",
@@ -620,6 +620,10 @@ class AdminServiceTests(AdminStoreTestCase):
             "http://[::1]/v1",
             "http://[::ffff:127.0.0.1]:8317/v1",
             "http://host.docker.internal:8317/v1",
+            "http://10.0.0.5:8317/v1",
+            "http://172.31.255.255:8317/v1",
+            "http://192.168.1.1:8317/v1",
+            "http://100.110.146.34:8317/v1",
         )
         for endpoint in endpoints:
             with self.subTest(endpoint=endpoint):
