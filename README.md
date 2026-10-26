@@ -365,7 +365,9 @@ docker buildx build --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAM
 
 `vidora/__init__.py` 的 `VERSION` 是唯一的版本來源。變更版號的提交合併到 `main` 後，`.github/workflows/release.yml` 會先執行完整測試，通過後才建立 `vX.Y.Z` 的 annotated tag，並以 `docs/releases/vX.Y.Z.md` 作為發佈說明建立 GitHub Release，最後觸發 `docker-publish.yml` 建置該版本的映像檔。已存在的 tag 或 Release 會自動跳過，重跑不會重複發版；若只有 tag 而沒有 Release，會補上 Release。網頁右下角的版號由伺服器以執行中的版本注入，因此一定與 GitHub Release 一致。
 
-AI 功能需要環境或 `.env` 中的 API 金鑰。對話功能——翻譯、產生的摘要與 Ask AI——使用對話供應商（`VIDORA_CHAT_API_KEY`、`VIDORA_CHAT_BASE_URL`、`VIDORA_CHAT_MODEL`）；自動轉錄使用語音轉文字供應商（`VIDORA_TRANSCRIPTION_API_KEY`、`VIDORA_TRANSCRIPTION_BASE_URL`、`VIDORA_TRANSCRIPTION_MODEL`）。兩者都是相容於 OpenAI 的端點，會回退到 `OPENAI_API_KEY` 與 `OPENAI_BASE_URL`；轉錄會持續沿用對話設定，直到你提供自己的金鑰或基底網址，因此單一金鑰仍可設定兩者，而第二個供應商可接手音訊。API 格式會從網址偵測，`VIDORA_CHAT_PROTOCOL`／`VIDORA_TRANSCRIPTION_PROTOCOL`（`auto`、`openai`、`gemini` 或 `openai_compatible`）可強制指定，例如用於主機名稱無法揭露格式的代理伺服器；管理頁面中的每個 AI 服務都有相同的「API 格式」選項。管理員儲存的服務端點要求 HTTPS，但明確的本機端點與私有 IPv4 網段除外（`localhost`、`127.x.x.x`、`::1`、`*.localhost`、`host.docker.internal`、`10/8`、`172.16/12`、`192.168/16`、`100.64/10`）；HTTP 不加密，僅應在可信任的區域網路或 VPN 使用。查詢字串、片段與認證資訊仍不允許。Vidora 在 Docker 中執行時，回送服務網址（`localhost`、`127.x.x.x`、`::1`、`*.localhost`）會自動改送至 `host.docker.internal`，因此在主機上設定的供應商可在容器內繼續運作（部署指令碼會設定該主機閘道對應）。Google Gemini 網址（`https://generativelanguage.googleapis.com/v1beta`）也會處理：對話會送到其 `/openai` 下的 OpenAI 相容層，語音轉文字則使用原生轉錄 API，每次互動會以 Base64 內嵌接收每個語音片段，並回傳字詞層級時間戳記。Gemini 的代理伺服器同樣不需要 Files API：`auto` 也會將 Gemini 模型名稱視為原生格式，而當 `/audio/transcriptions` 回應 `404` 時，片段會在閘道的 `/v1beta/interactions` 重試一次（會記住該網址，因此後續片段會略過缺少的端點）。因此，以 `http://127.0.0.1:8317/v1` 這類 OpenAI 風格網址設定的代理伺服器，不需要第二個語音服務即可運作。若兩個端點都不存在，錯誤會說明缺少 `/audio/transcriptions`，並建議選擇 Gemini API 格式。未設定模型時會依供應商預設（OpenAI 為 `gpt-4o-mini` 與 `whisper-1`，Gemini 為 Gemini 對話模型與 `gemini-3.5-transcribe`）。轉錄需要 FFmpeg，且只送出偵測到的語音片段；翻譯、摘要與產生的回答會將逐字稿文字送至對話供應商。只有在使用者保持啟用「附上目前畫面」並提出問題時，Ask AI 才會送出靜態影像。當設定的模型無法辨識影像時，請設定 `VIDORA_VISION_MODEL=none`：核取方塊會停用、請求會在送出前說明，畫面會被捨棄，而不是送往會忽略它的供應商。儲存的問題會記錄是否實際使用了畫面。Google 搜尋上下文為選用，需要 Custom Search API 金鑰與搜尋引擎 ID。容器需要可用的 DNS 與對供應商主機的外送 HTTPS；當查詢失敗（`Temporary failure in name resolution`）或在送出任何內容前連線被拒絕時，請求會在 2 秒與 5 秒後重試兩次；持續失敗時會指出無法解析的主機。回應 `429`（速率限制或配額）或 `503`（無法使用）的供應商也會重試，分別在 5 秒、15 秒、30 秒與 60 秒後（`Retry-After` 標頭或 Gemini 的 `retryDelay` 會取代預定等待，上限 60 秒），因為這些回應表示請求未被處理；持續的速率限制會說明已重試，並建議降低同時執行的工作數。對話請求（翻譯、摘要與 Ask AI）單次最多等待 300 秒，讓回應較慢的思考模型有足夠時間完成一整批字幕；若供應商仍未回應，工作會停止並說明原因，重試時從上一個完成的翻譯批次接續，不會重送已完成的部分。若仍持續失敗，請明確設定解析器（Compose 中的 `dns:`，或 `docker run` 的 `--dns`）。
+AI 功能需要環境或 `.env` 中的 API 金鑰。對話功能——翻譯、產生的摘要與 Ask AI——使用對話供應商（`VIDORA_CHAT_API_KEY`、`VIDORA_CHAT_BASE_URL`、`VIDORA_CHAT_MODEL`）；自動轉錄使用語音轉文字供應商（`VIDORA_TRANSCRIPTION_API_KEY`、`VIDORA_TRANSCRIPTION_BASE_URL`、`VIDORA_TRANSCRIPTION_MODEL`）。兩者都是相容於 OpenAI 的端點，會回退到 `OPENAI_API_KEY` 與 `OPENAI_BASE_URL`；轉錄會持續沿用對話設定，直到你提供自己的金鑰或基底網址，因此單一金鑰仍可設定兩者，而第二個供應商可接手音訊。API 格式會從網址偵測，`VIDORA_CHAT_PROTOCOL`／`VIDORA_TRANSCRIPTION_PROTOCOL`（`auto`、`openai`、`gemini` 或 `openai_compatible`）可強制指定，例如用於主機名稱無法揭露格式的代理伺服器；管理頁面中的每個 AI 服務都有相同的「API 格式」選項。管理員儲存的服務端點要求 HTTPS，但明確的本機端點與私有 IPv4 網段除外（`localhost`、`127.x.x.x`、`::1`、`*.localhost`、`host.docker.internal`、`10/8`、`172.16/12`、`192.168/16`、`100.64/10`）；HTTP 不加密，僅應在可信任的區域網路或 VPN 使用。查詢字串、片段與認證資訊仍不允許。Vidora 在 Docker 中執行時，回送服務網址（`localhost`、`127.x.x.x`、`::1`、`*.localhost`）會自動改送至 `host.docker.internal`，因此在主機上設定的供應商可在容器內繼續運作（部署指令碼會設定該主機閘道對應）。Google Gemini 網址（`https://generativelanguage.googleapis.com/v1beta`）也會處理：對話會送到其 `/openai` 下的 OpenAI 相容層，語音轉文字則使用原生轉錄 API，每次互動會以 Base64 內嵌接收每個語音片段，並回傳字詞層級時間戳記。Gemini 的代理伺服器同樣不需要 Files API：`auto` 也會將 Gemini 模型名稱視為原生格式，而當 `/audio/transcriptions` 回應 `404` 時，片段會在閘道的 `/v1beta/interactions` 重試一次（會記住該網址，因此後續片段會略過缺少的端點）。因此，以 `http://127.0.0.1:8317/v1` 這類 OpenAI 風格網址設定的代理伺服器，不需要第二個語音服務即可運作。若兩個端點都不存在，錯誤會說明缺少 `/audio/transcriptions`，並建議選擇 Gemini API 格式。未設定模型時會依供應商預設（OpenAI 為 `gpt-4o-mini` 與 `whisper-1`，Gemini 為 Gemini 對話模型與 `gemini-3.5-transcribe`，Meta 為 `muse-voice-transcribe-1.0`）。轉錄需要 FFmpeg，且只送出偵測到的語音片段；翻譯、摘要與產生的回答會將逐字稿文字送至對話供應商。只有在使用者保持啟用「附上目前畫面」並提出問題時，Ask AI 才會送出靜態影像。當設定的模型無法辨識影像時，請設定 `VIDORA_VISION_MODEL=none`：核取方塊會停用、請求會在送出前說明，畫面會被捨棄，而不是送往會忽略它的供應商。儲存的問題會記錄是否實際使用了畫面。Google 搜尋上下文為選用，需要 Custom Search API 金鑰與搜尋引擎 ID。容器需要可用的 DNS 與對供應商主機的外送 HTTPS；當查詢失敗（`Temporary failure in name resolution`）或在送出任何內容前連線被拒絕時，請求會在 2 秒與 5 秒後重試兩次；持續失敗時會指出無法解析的主機。回應 `429`（速率限制或配額）或 `503`（無法使用）的供應商也會重試，分別在 5 秒、15 秒、30 秒與 60 秒後（`Retry-After` 標頭或 Gemini 的 `retryDelay` 會取代預定等待，上限 60 秒），因為這些回應表示請求未被處理；持續的速率限制會說明已重試，並建議降低同時執行的工作數。對話請求（翻譯、摘要與 Ask AI）單次最多等待 300 秒，讓回應較慢的思考模型有足夠時間完成一整批字幕；若供應商仍未回應，工作會停止並說明原因，重試時從上一個完成的翻譯批次接續，不會重送已完成的部分。若仍持續失敗，請明確設定解析器（Compose 中的 `dns:`，或 `docker run` 的 `--dns`）。
+
+Meta Muse 也可作為轉錄供應商：在環境變數將 `VIDORA_TRANSCRIPTION_BASE_URL` 設為 `https://api.meta.ai/v1`（或在管理頁面建立相同網址的轉錄服務，並填入模型 `muse-voice-transcribe-1.0`），環境變數的模型留空時也會自動使用 `muse-voice-transcribe-1.0`。Vidora 會把每個語音片段以 multipart 送到 `/v1/asr/transcribe`，要求 `DIARIZATION` 模式，因此可使用語句層級時間戳記、模型端的自動語音活動偵測與說話者分離；非 WAV 音訊會先以 FFmpeg 轉成單聲道 16 kHz PCM WAV。未指定語言時由模型自動辨識；指定語言時會轉成 Muse 接受的英文名稱放入 `languageBias`，不在支援清單中的語言會在送出前拒絕。Muse 的檔案上傳限制為 32 MB、10 分鐘，Vidora 預設每次最多只送 240 秒，通常遠低於上限。Meta 目前不回報辨識到的語言代碼，因此自動偵測時逐字稿的語言欄位會留空；說話者標籤只屬於單次請求，跨片段可能改變，並非跨影片的固定人物身分。逐字稿與匯出的字幕會保留 `speaker` 欄位，並在字幕開頭加上 `A:`、`B:` 等標籤。
 
 Google 搜尋為選用。若要啟用，請在部署環境（或 `.env`）中同時設定 `GOOGLE_SEARCH_API_KEY` 與 `GOOGLE_SEARCH_ENGINE_ID`，並重新啟動 Vidora；`/api/config` 便會回報 `google_search_available=true`。當任一值缺少時，Ask AI 核取方塊會保持停用並說明這些設定。在將搜尋視為可用前，請以真實的公開查詢驗證。
 
@@ -403,7 +405,7 @@ Google 搜尋為選用。若要啟用，請在部署環境（或 `.env`）中同
 | `VIDORA_TRANSCRIPTION_API_KEY` | 對話金鑰 | 語音轉文字金鑰；與基底網址一起設定以使用第二個供應商 |
 | `VIDORA_TRANSCRIPTION_BASE_URL` | 對話基底網址 | 語音轉文字基底網址 |
 | `VIDORA_TRANSCRIPTION_PROTOCOL` | 對話協定，否則 `auto` | 語音轉文字 API 格式；值與 `VIDORA_CHAT_PROTOCOL` 相同，`auto` 會在缺少 `/audio/transcriptions` 時於 Gemini 的 `/v1beta/interactions` 重試 |
-| `VIDORA_TRANSCRIPTION_MODEL` | 供應商預設 | 語音轉文字模型（`whisper-1`，或 Gemini 使用 `gemini-3.5-transcribe`）；Gemini 名稱也會在代理伺服器後方選擇原生 API |
+| `VIDORA_TRANSCRIPTION_MODEL` | 供應商預設 | 語音轉文字模型（`whisper-1`，Gemini 使用 `gemini-3.5-transcribe`，Meta 使用 `muse-voice-transcribe-1.0`）；Gemini 名稱也會在代理伺服器後方選擇原生 API |
 | `VIDORA_TRANSCRIPTION_CONCURRENCY` | `4` | 同一部影片可同時送出的語音片段數；長影片會平行轉錄，供應商限制併發時設為 `1` |
 | `VIDORA_TRANSCRIPTION_CLIP_SECONDS` | `240` | 單次轉錄請求最多涵蓋的秒數（10–240）；調高可減少請求次數，但每次上傳與回應也更大 |
 | `GOOGLE_SEARCH_API_KEY` | 空 | Google 自訂搜尋 API 金鑰；與引擎 ID 搭配時啟用網頁上下文 |
@@ -570,7 +572,7 @@ python -m vidora.restore ARCHIVE --confirm RESTORE --acknowledge-separate-secret
 
 ## 逐字稿 JSON 格式
 
-時間可使用秒（`start` / `end`）或毫秒（`start_ms` / `end_ms`）。文字欄位可為 `source_text` 與 `translated_text`，或 `text` 與 `translation`。
+時間可使用秒（`start` / `end`）或毫秒（`start_ms` / `end_ms`）。文字欄位可為 `source_text` 與 `translated_text`，或 `text` 與 `translation`。選用的 `speaker` 會保留說話者標籤（最多 40 個字元），並在匯出的字幕中以 `A: ` 這類前綴呈現。
 
 ```json
 {
@@ -579,7 +581,8 @@ python -m vidora.restore ARCHIVE --confirm RESTORE --acknowledge-separate-secret
       "start_ms": 1200,
       "end_ms": 4300,
       "source_text": "A transcript line.",
-      "translated_text": "一段逐字稿。"
+      "translated_text": "一段逐字稿。",
+      "speaker": "A"
     }
   ]
 }

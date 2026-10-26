@@ -189,6 +189,12 @@ def _transcribe_clip(video_path, temp_dir, index, start, end, language, ffmpeg):
             "source_text": text,
             "translated_text": "",
         }
+        speaker = item.get("speaker")
+        if isinstance(speaker, dict):
+            speaker = speaker.get("label") or speaker.get("id") or speaker.get("name")
+        speaker = str(speaker or "").strip()
+        if speaker:
+            segment["speaker"] = speaker[:40]
         word_timings = item.get("words")
         if not word_timings and transcription.get("words"):
             word_timings = []

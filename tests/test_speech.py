@@ -28,6 +28,24 @@ class TranscriptionProgressTests(unittest.TestCase):
         self.assertEqual(len(segments), 2)
         self.assertEqual(detected, "en")
 
+    def test_speaker_labels_travel_from_the_provider_to_the_segments(self):
+        transcription = {
+            "segments": [
+                {"start": 0, "end": 1, "text": "hello", "speaker": "A"},
+                {"start": 1, "end": 2, "text": "hi", "speaker": {"label": "B"}},
+                {"start": 2, "end": 3, "text": "no label"},
+            ],
+            "language": "",
+        }
+        with mock.patch.object(speech, "_duration_seconds", return_value=45.0), \
+                mock.patch.object(speech, "_speech_ranges", return_value=[(0.0, 45.0)]), \
+                mock.patch.object(speech.shutil, "which", return_value="/usr/bin/ffmpeg"), \
+                mock.patch.object(speech.subprocess, "run", return_value=mock.Mock(returncode=0, stderr="")), \
+                mock.patch.object(speech, "transcribe_audio", return_value=transcription):
+            segments, _ = speech.transcribe_video("video.mp4", 45000, "")
+        self.assertEqual([item.get("speaker") for item in segments], ["A", "B", None])
+        self.assertEqual([item["source_text"] for item in segments], ["hello", "hi", "no label"])
+
     def test_the_callback_is_optional(self):
         transcription = {
             "segments": [{"start": 0, "end": 1, "text": "hello"}],

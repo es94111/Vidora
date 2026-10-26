@@ -235,6 +235,11 @@ def apply_operations(segments, operations):
                 separator.join(translated_texts)[:10000]
                 if all(source_texts) and all(translated_texts) else ""
             )
+            speakers = {str(cue.get("speaker") or "").strip() for cue in group}
+            if len(speakers) == 1 and "" not in speakers:
+                merged["speaker"] = speakers.pop()
+            else:
+                merged.pop("speaker", None)
             cues[first] = merged
             for index in reversed(positions[1:]):
                 cues.pop(index)

@@ -213,6 +213,146 @@ class GeminiProviderTests(unittest.TestCase):
         self.assertEqual(ai.gemini_language_code(""), "")
 
 
+class MetaProviderTests(unittest.TestCase):
+    """Meta's Muse model uses its own file endpoint and DIARIZATION mode."""
+
+    AUDIO = b"RIFFmuse-clip"
+    ENV = {
+        "VIDORA_TRANSCRIPTION_API_KEY": "meta-key",
+        "VIDORA_TRANSCRIPTION_BASE_URL": "https://api.meta.ai/v1",
+    }
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.audio = Path(directory.name) / "speech.wav"
+        self.audio.write_bytes(self.AUDIO)
+
+    def transcribe(self, response, language="", env=None):
+        with mock.patch.dict(os.environ, env or self.ENV, clear=True), \
+                mock.patch.object(ai, "_request", return_value=response) as request:
+            transcript = ai.transcribe_audio(str(self.audio), language)
+        return transcript, request
+
+    def test_meta_address_selects_muse_and_the_versioned_file_endpoint(self):
+        with mock.patch.dict(os.environ, self.ENV, clear=True):
+            provider = ai.transcription_provider()
+        self.assertEqual(provider["base_url"], "https://api.meta.ai/v1")
+        self.assertEqual(provider["model"], "muse-voice-transcribe-1.0")
+        self.assertEqual(provider["api_key"], "meta-key")
+        self.assertEqual(
+            ai._meta_transcription_url(provider["base_url"]),
+            "https://api.meta.ai/v1/asr/transcribe",
+        )
+
+    def test_urls_are_built_from_origins_paths_and_existing_endpoints(self):
+        cases = {
+            "https://api.meta.ai": "https://api.meta.ai/v1/asr/transcribe",
+            "https://api.meta.ai/v1/": "https://api.meta.ai/v1/asr/transcribe",
+            "https://api.meta.ai/v1/asr": "https://api.meta.ai/v1/asr/transcribe",
+            "https://api.meta.ai/v1/asr/transcribe": "https://api.meta.ai/v1/asr/transcribe",
+            "https://proxy.example/meta": "https://proxy.example/meta/v1/asr/transcribe",
+        }
+        for base, expected in cases.items():
+            with self.subTest(base=base):
+                self.assertEqual(ai._meta_transcription_url(base), expected)
+
+    def test_a_muse_model_name_selects_meta_behind_a_proxy(self):
+        provider = {
+            "api_key": "proxy-key", "base_url": "https://proxy.example/v1",
+            "model": "muse-voice-transcribe-1.0",
+        }
+        self.assertEqual(ai._transcription_protocol(provider), "meta")
+        provider["model"] = "models/muse-voice-transcribe-1.0"
+        self.assertEqual(ai._transcription_protocol(provider), "meta")
+
+    def test_an_explicit_openai_format_keeps_the_audio_endpoint(self):
+        provider = {
+            "api_key": "proxy-key", "base_url": "https://proxy.example/v1",
+            "model": "muse-voice-transcribe-1.0", "protocol": "openai_compatible",
+        }
+        self.assertEqual(ai._transcription_protocol(provider), "openai")
+        self.assertEqual(
+            ai._default_transcription_model("https://api.meta.ai/v1", "openai_compatible"),
+            "whisper-1",
+        )
+
+    def test_the_request_is_multipart_diarization_without_word_timings(self):
+        transcript, request = self.transcribe({
+            "sessionId": "session-1",
+            "transcript": "你好。早安。",
+            "audioDurationMs": 3200,
+            "turns": [
+                {"turnId": 1, "startMs": 120, "endMs": 1800,
+                 "transcript": "你好。", "speaker": "A"},
+                {"turnId": 2, "startMs": 1900, "endMs": 3200,
+                 "transcript": "早安。", "speaker": "B"},
+            ],
+        }, "zh")
+        args, kwargs = request.call_args
+        self.assertEqual(args[0], "https://api.meta.ai/v1/asr/transcribe")
+        self.assertEqual(args[2], "meta-key")
+        self.assertIn("multipart/form-data", kwargs["content_type"])
+        self.assertEqual(kwargs["timeout"], ai.META_TIMEOUT)
+        body = args[1]
+        self.assertIn(b'name="request"', body)
+        self.assertIn(b'name="audio"; filename="speech.wav"', body)
+        self.assertIn(self.AUDIO, body)
+        request_json = body.split(b'name="request"', 1)[1].split(b"\r\n\r\n", 1)[1]
+        request_json = request_json.split(b"\r\n--", 1)[0]
+        payload = json.loads(request_json)
+        self.assertEqual(payload, {
+            "model": "muse-voice-transcribe-1.0",
+            "audioEncoding": "WAV",
+            "mode": "DIARIZATION",
+            "languageBias": ["Mandarin Chinese"],
+        })
+        self.assertEqual(transcript["text"], "你好。早安。")
+        self.assertEqual(transcript["segments"], [
+            {"start": 0.12, "end": 1.8, "text": "你好。", "speaker": "A"},
+            {"start": 1.9, "end": 3.2, "text": "早安。", "speaker": "B"},
+        ])
+        self.assertEqual(transcript["language"], "", "Muse does not report the detected code")
+
+    def test_detection_is_left_on_when_no_language_is_forced(self):
+        _, request = self.transcribe({
+            "transcript": "hello",
+            "turns": [{"startMs": 0, "endMs": 900, "transcript": "hello", "speaker": "A"}],
+        })
+        body = request.call_args.args[1]
+        request_json = body.split(b'name="request"', 1)[1].split(b"\r\n\r\n", 1)[1]
+        payload = json.loads(request_json.split(b"\r\n--", 1)[0])
+        self.assertNotIn("languageBias", payload)
+        self.assertEqual(payload["mode"], "DIARIZATION")
+
+    def test_a_reported_language_name_is_mapped_back_to_a_code(self):
+        transcript, _ = self.transcribe({
+            "transcript": "hola",
+            "language": "Spanish",
+            "turns": [{"startMs": 0, "endMs": 500, "transcript": "hola"}],
+        })
+        self.assertEqual(transcript["language"], "es")
+
+    def test_an_unsupported_fixed_language_is_rejected_before_the_request(self):
+        with mock.patch.dict(os.environ, self.ENV, clear=True), \
+                mock.patch.object(ai, "_request") as request:
+            with self.assertRaises(RuntimeError) as error:
+                ai.transcribe_audio(str(self.audio), "yue")
+        self.assertIn("Meta", str(error.exception))
+        request.assert_not_called()
+
+    def test_an_empty_response_is_an_error(self):
+        with self.assertRaises(RuntimeError) as error:
+            self.transcribe({"transcript": "", "turns": []})
+        self.assertIn("沒有回傳文字", str(error.exception))
+
+    def test_language_biases_use_meta_names(self):
+        self.assertEqual(ai.meta_language_name("zh-Hant"), "Mandarin Chinese")
+        self.assertEqual(ai.meta_language_name("pt-BR"), "Portuguese")
+        self.assertEqual(ai.meta_language_name("en"), "English")
+        self.assertEqual(ai.meta_language_name("yue"), "")
+
+
 class ContainerEndpointTests(unittest.TestCase):
     """A loopback provider is on the Docker host, not inside the container."""
 

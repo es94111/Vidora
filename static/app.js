@@ -1752,7 +1752,7 @@ function renderTranscript() {
   const translationCues = activeTranslationCues();
   const query = $("#transcriptSearch").value.trim();
   const filtered = query
-    ? segments.filter((item) => `${item.source_text} ${translationCues.length ? "" : item.translated_text}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+    ? segments.filter((item) => `${item.speaker || ""} ${item.source_text} ${translationCues.length ? "" : item.translated_text}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
     : segments;
   $("#segmentCount").textContent = segments.length;
   $("#transcriptEmpty").hidden = segments.length > 0;
@@ -1769,6 +1769,14 @@ function renderTranscript() {
     seek.addEventListener("click", () => seekTo(segment.start_ms));
     const copy = document.createElement("div");
     copy.className = "transcript-copy";
+    if (segment.speaker) {
+      const speaker = document.createElement("span");
+      speaker.className = "speaker-badge";
+      speaker.textContent = segment.speaker;
+      speaker.title = `發言者 ${segment.speaker}`;
+      speaker.setAttribute("aria-label", `發言者 ${segment.speaker}`);
+      copy.append(speaker);
+    }
     const original = document.createElement("p");
     appendHighlighted(original, segment.source_text, query);
     copy.append(original);
@@ -2071,6 +2079,30 @@ function nativeVttEscape(value) {
     .replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+function speakerText(value, speaker) {
+  const label = String(speaker ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+  const text = String(value ?? "");
+  return label && text ? `${label}: ${text}` : text;
+}
+
+function commonSpeaker(labels) {
+  const found = new Set(labels.map((label) => String(label ?? "").trim()).filter(Boolean));
+  return found.size === 1 ? [...found][0] : "";
+}
+
+function cueSpeaker(cue, segments) {
+  const ids = Array.isArray(cue?.source_segment_ids) ? cue.source_segment_ids : [];
+  return commonSpeaker(ids.map((id) => {
+    const source = segments.find((item) => String(item.id) === String(id));
+    return source?.speaker || "";
+  }));
+}
+
+function withSpeakerPrefix(lines, speaker) {
+  const text = Array.isArray(lines) ? lines.join("\n") : String(lines ?? "");
+  return text ? speakerText(text, speaker).split("\n") : [];
+}
+
 function nativeVttTime(milliseconds) {
   const value = Math.max(0, Number(milliseconds) || 0) / 1000;
   const hours = Math.floor(value / 3600);
@@ -2122,10 +2154,16 @@ function nativeVttCaptionPayload(style) {
     const translatedText = translationCue?.text || (!translationCues.length ? segment?.translated_text : "")
       || (segment?.source_text && mode !== "original" ? MISSING_TRANSLATION : "");
     const row = segment ? _subtitleLayoutRowForSegment(segment, segmentIndex) : null;
-    const sourceLines = mode === "translated" ? [] : _subtitleLayoutLines(row, "source", segment?.source_text || "");
-    const translationLines = mode === "original" ? [] : translationCue
+    const sourceSpeaker = mode === "translated" ? "" : segment?.speaker || "";
+    const translationSpeaker = translationCue
+      ? cueSpeaker(translationCue, segments)
+      : segment?.speaker || "";
+    const sourceLines = mode === "translated" ? [] : withSpeakerPrefix(
+      _subtitleLayoutLines(row, "source", segment?.source_text || ""), sourceSpeaker,
+    );
+    const translationLines = mode === "original" ? [] : withSpeakerPrefix(translationCue
       ? [translationCue.text]
-      : _subtitleLayoutLines(row, "translated", translatedText);
+      : _subtitleLayoutLines(row, "translated", translatedText), translationSpeaker);
     const parts = [];
     if (translationLines.join("")) parts.push(`<c.translation>${nativeVttEscape(translationLines.join("\n"))}</c>`);
     if (sourceLines.join("")) parts.push(`<c.source>${nativeVttEscape(sourceLines.join("\n"))}</c>`);
@@ -2306,6 +2344,17 @@ function _renderCaptionLines(element, lines, approved, displayText = null) {
     appendAssCaptionText(node, line);
     element.append(node);
   });
+}
+
+function _setCaptionSpeaker(element, speaker) {
+  const label = String(speaker ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+  if (label) {
+    element.dataset.speaker = label;
+    element.title = `發言者 ${label}`;
+  } else {
+    delete element.dataset.speaker;
+    element.removeAttribute("title");
+  }
 }
 
 function appendAssCaptionText(parent, text) {
@@ -2544,6 +2593,9 @@ function renderCurrentCaption() {
   const row = segment ? _subtitleLayoutRowForSegment(segment, segmentIndex) : null;
   const source = $("#captionSource");
   const translation = $("#captionTranslation");
+  const translationSpeaker = translationCue ? cueSpeaker(translationCue, segments) : segment?.speaker || "";
+  _setCaptionSpeaker(source, mode === "translated" ? translationSpeaker : segment?.speaker || "");
+  _setCaptionSpeaker(translation, mode === "bilingual" ? "" : translationSpeaker);
   applyCaptionFontSizes(source, translation, mode);
   const sourceLines = mode === "translated"
     ? (translatedText ? [translatedText] : [])
@@ -3718,7 +3770,8 @@ function renderBatchPreview(result, title) {
     time.textContent = formatTime(segment.start_ms);
     const text = document.createElement("span");
     text.className = "batch-preview-text";
-    text.textContent = [segment.source_text, segment.translated_text].filter(Boolean).join(" / ") || "（空白字幕）";
+    const preview = [segment.source_text, segment.translated_text].filter(Boolean).join(" / ") || "（空白字幕）";
+    text.textContent = speakerText(preview, segment.speaker);
     row.append(time, text);
     list.append(row);
   });
