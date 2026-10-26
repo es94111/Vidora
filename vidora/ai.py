@@ -534,8 +534,8 @@ def complete(messages, json_mode=False):
     return usage.call(provider, "chat", send)
 
 
-def transcribe_audio(audio_path, language=""):
-    provider = transcription_provider()
+def transcribe_audio(audio_path, language="", provider=None):
+    provider = transcription_provider() if provider is None else provider
     return usage.call(provider, "transcription", lambda: _transcribe_audio(provider, audio_path, language))
 
 
@@ -612,6 +612,10 @@ def _transcribe_audio(provider, audio_path, language):
 
 def _openai_transcribe(provider, audio_path, language):
     """Send the clip to an OpenAI-compatible ``/audio/transcriptions`` endpoint."""
+    suffix = Path(audio_path).suffix.lower()
+    if suffix not in GEMINI_AUDIO_TYPES:
+        suffix = ".wav"
+    mime_type = GEMINI_AUDIO_TYPES[suffix]
     boundary = "----Vidora" + uuid.uuid4().hex
     fields = {
         "model": provider["model"],
@@ -625,8 +629,8 @@ def _openai_transcribe(provider, audio_path, language):
         body.extend(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode())
     with open(audio_path, "rb") as audio_file:
         body.extend(
-            f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\n"
-            "Content-Type: audio/wav\r\n\r\n".encode()
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech{suffix or '.wav'}\"\r\n"
+            f"Content-Type: {mime_type}\r\n\r\n".encode()
         )
         body.extend(audio_file.read())
     body.extend(f"\r\n--{boundary}--\r\n".encode())

@@ -617,6 +617,80 @@ def _provider_failure_detail(error, base_url, protocol):
     return detail
 
 
+def _transcription_test_provider(service_id):
+    if service_id.startswith("env-"):
+        kind = service_id[4:]
+        if kind != "transcription":
+            raise AdminError(400, "只能對語音轉錄服務執行轉錄測試。")
+        provider = _env_providers().get(kind)
+        if provider is None:
+            raise AdminError(404, "找不到 AI 服務。")
+        provider = dict(provider)
+        provider.update(service_id=service_id, service_name="環境預設 / transcription",
+                        key_id="environment:transcription")
+    else:
+        with store.connect() as db:
+            row = db.execute("SELECT * FROM ai_services WHERE id = ?", (service_id,)).fetchone()
+        if row is None:
+            raise AdminError(404, "找不到 AI 服務。")
+        if row["kind"] != "transcription":
+            raise AdminError(400, "只能對語音轉錄服務執行轉錄測試。")
+        provider = {key: row[key] for key in ("base_url", "model", "protocol", "key_id", "name")}
+        provider["api_key"] = _key_value(row["key_id"])
+        provider.update(service_id=service_id, service_name=row["name"])
+    if not provider.get("api_key"):
+        raise AdminError(409, "此服務尚無可用金鑰。")
+    return provider
+
+
+def _transcription_test_error(error):
+    from . import ai
+    message = str(error)
+    if isinstance(error, RuntimeError) and "供應商回應內容未保存。" in message:
+        if "AI 服務回應 404" in message:
+            return message + " 請確認所選 API 格式、端點與轉錄模型支援此請求。"
+        return message
+    if isinstance(error, RuntimeError) and message.startswith((
+        "Gemini 轉錄服務沒有收到音訊", "Gemini 轉錄服務沒有回傳文字", ai.MISSING_AUDIO_HINT,
+    )):
+        return message
+    if isinstance(error, RuntimeError) and message.startswith("無法連線至 AI 服務："):
+        return "無法連線至轉錄服務；請檢查服務網址與伺服器網路設定。"
+    return "轉錄測試失敗；未保存音訊或供應商回應內容。請確認模型、端點與音訊格式。"
+
+
+def test_transcription(actor, service_id, audio_path):
+    from . import ai, usage
+    provider = _transcription_test_provider(service_id)
+    start = time.monotonic()
+    try:
+        with usage.context(actor, operation="管理員轉錄模型測試"):
+            transcription = ai.transcribe_audio(audio_path, provider=provider)
+    except AdminError as error:
+        audit(actor, "service.transcription_test_failed", service_id, f"status={error.status}")
+        raise
+    except Exception as error:
+        audit(actor, "service.transcription_test_failed", service_id)
+        raise AdminError(502, _transcription_test_error(error)) from None
+    elapsed = int((time.monotonic() - start) * 1000)
+    text = transcription.get("text", "") if isinstance(transcription, dict) else ""
+    character_count = len(text.strip()) if isinstance(text, str) else 0
+    segments = transcription.get("segments", []) if isinstance(transcription, dict) else []
+    segment_count = len(segments) if isinstance(segments, (list, tuple)) else 0
+    if not character_count and not segment_count:
+        audit(actor, "service.transcription_test_failed", service_id)
+        raise AdminError(502, "轉錄模型未回傳可用文字；未保存音訊或供應商回應內容。")
+    audit(actor, "service.transcription_test", service_id,
+          f"characters={character_count} segments={segment_count}")
+    return {
+        "ok": True,
+        "message": "實際轉錄推論成功；音訊與逐字稿均未保存。",
+        "latency_ms": elapsed,
+        "character_count": character_count,
+        "segment_count": segment_count,
+    }
+
+
 def test_service(actor, service_id):
     if service_id.startswith("env-"):
         kind = service_id[4:]

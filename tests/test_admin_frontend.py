@@ -171,7 +171,7 @@ class AdminFrontendContractTests(unittest.TestCase):
             self.assertNotIn("document.write", script)
         self.assertIn('credentials: "same-origin"', self.script)
         self.assertIn('cache: "no-store"', self.script)
-        self.assertIn('requestOptions.headers["Content-Type"] = "application/json"', self.script)
+        self.assertIn('requestOptions.headers["Content-Type"] = options.contentType || "application/json"', self.script)
         self.assertIn('type: "password"', self.script)
         self.assertIn('autoComplete: "new-password"', self.script)
         self.assertNotRegex(self.script, r"key\??\.secret\b")

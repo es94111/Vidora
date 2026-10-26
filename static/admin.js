@@ -319,9 +319,10 @@ function setAuthGate(message, title = "需要管理員權限") {
 async function api(path, options = {}) {
   const requestOptions = { method: options.method || "GET", credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } };
   if (options.signal) requestOptions.signal = options.signal;
-  if (!["GET", "HEAD"].includes(requestOptions.method)) requestOptions.headers["Content-Type"] = "application/json";
+  if (!["GET", "HEAD"].includes(requestOptions.method)) requestOptions.headers["Content-Type"] = options.contentType || "application/json";
+  Object.assign(requestOptions.headers, options.headers || {});
   if (options.body !== undefined) {
-    requestOptions.body = JSON.stringify(options.body);
+    requestOptions.body = options.rawBody ? options.body : JSON.stringify(options.body);
   }
   let response;
   try { response = await fetch(path, requestOptions); }
@@ -713,7 +714,7 @@ function renderList(section, data) {
   const root = element("div");
   const notes = {
     users: "管理角色由部署環境授權，無法在此授予或移除；營運僅可編輯一般使用者，唯讀角色顯示遮蔽紀錄。額度按 UTC 月份計算；留白代表不限次數，0 代表禁止新 AI 請求。",
-    services: "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。讀取模型清單與連線測試只讀取 models，不發出計費推論請求。",
+    services: "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。連線測試只讀取 models，不發出推論請求；轉錄測試會使用你選取的本機音訊發出實際推論，音訊與逐字稿不會保存。",
     keys: "新增金鑰需要部署設定 VIDORA_KEY_ENCRYPTION_KEY，後端以 AES-GCM 加密儲存。環境金鑰只能檢視狀態；使用中的金鑰無法刪除，請先解除服務綁定。",
     usage: "僅儲存請求中繼資料，不包含提示詞、模型回答、圖片或音訊。依影片 ID 分組列出；展開影片會載入其 AI 事件，事件可再展開查看完整詳情。Token 未回報時顯示「—」，不推估實際帳單費用。日期為含起訖兩日的 UTC 日期。",
     errors: "顯示經遮蔽的錯誤摘要，不提供原始追蹤堆疊。標記已處理只更新追蹤狀態，不會重新執行原工作。日期範圍包含起訖兩日（UTC）。",
@@ -837,6 +838,7 @@ function listRows(section, items) {
       can("services.write") ? actionGroup(
         button(service.read_only ? "建立自訂設定" : "編輯", () => openServiceEditor(service, Boolean(service.read_only))),
         button("測試連線", (event) => testService(service, event.currentTarget)),
+        service.kind === "transcription" && button("測試轉錄", (event) => chooseTranscriptionSample(service, event.currentTarget)),
         !service.read_only && button("刪除", (event) => runAction(event.currentTarget, {
           title: "刪除這個 AI 服務？", message: `將移除「${service.name}」的後台設定，保留既有紀錄及金鑰。若同類型已無後台服務，可恢復使用環境服務；否則須確認仍有啟用中的預設服務。`,
           path: `/api/admin/services/${encodeURIComponent(service.id)}`, method: "DELETE", success: "已刪除 AI 服務，請確認預設服務狀態。",
@@ -1070,6 +1072,45 @@ async function testService(service, trigger) {
     const result = await api(`/api/admin/services/${encodeURIComponent(service.id)}/test`, { method: "POST" });
     if (generation !== adminState.detailGeneration || !adminState.authorized) return;
     output.replaceChildren(element("p", `test-result${result.ok ? "" : " error"}`, `${result.ok ? "連線成功" : "連線未成功"}\n${result.message || ""}\n耗時：${duration(result.latency_ms)}\n這是連線測試，不代表實際推論品質或即時外部服務健康。`));
+  } catch (error) {
+    if (generation === adminState.detailGeneration && adminState.authorized) output.replaceChildren(element("p", "test-result error", error.message));
+  } finally { adminState.pending.delete(key); trigger.disabled = false; }
+}
+
+function chooseTranscriptionSample(service, trigger) {
+  const picker = element("input");
+  picker.type = "file";
+  picker.accept = ".wav,.mp3,.aiff,.aac,.ogg,.flac,.m4a,.opus,.webm";
+  picker.hidden = true;
+  picker.addEventListener("change", () => {
+    const file = picker.files?.[0];
+    picker.remove();
+    if (file) testTranscription(service, file, trigger);
+  }, { once: true });
+  picker.addEventListener("cancel", () => picker.remove(), { once: true });
+  document.body.append(picker);
+  picker.click();
+}
+
+async function testTranscription(service, file, trigger) {
+  const key = `transcription-test:${service.id}`;
+  if (adminState.pending.has(key)) return;
+  const dot = file.name.lastIndexOf(".");
+  const extension = dot > 0 ? file.name.slice(dot).toLowerCase() : "";
+  adminState.pending.add(key);
+  trigger.disabled = true;
+  showRecord("轉錄模型測試", [["服務", service.name], ["音訊樣本", file.name], ["資料處理", "使用實際轉錄推論；音訊與逐字稿均不會保存。"]]);
+  const generation = adminState.detailGeneration;
+  const output = element("div");
+  output.append(loading("正在使用所選模型測試音訊轉錄…"));
+  $("#detailContent").append(output);
+  try {
+    const result = await api(`/api/admin/services/${encodeURIComponent(service.id)}/test-transcription`, {
+      method: "POST", body: file, rawBody: true, contentType: "application/octet-stream",
+      headers: { "X-Audio-Extension": extension },
+    });
+    if (generation !== adminState.detailGeneration || !adminState.authorized) return;
+    output.replaceChildren(element("p", `test-result${result.ok ? "" : " error"}`, `${result.ok ? "轉錄測試成功" : "轉錄測試未成功"}\n${result.message || ""}\n耗時：${duration(result.latency_ms)} · 字元：${number(result.character_count)} · 片段：${number(result.segment_count)}`));
   } catch (error) {
     if (generation === adminState.detailGeneration && adminState.authorized) output.replaceChildren(element("p", "test-result error", error.message));
   } finally { adminState.pending.delete(key); trigger.disabled = false; }

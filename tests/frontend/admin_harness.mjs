@@ -259,6 +259,7 @@ function fixture(path, url, method, body) {
     }
   }
   if (/\/services\/[^/]+\/test$/.test(path)) return { ok: true, message: "測試連線完成", latency_ms: 123 };
+  if (/\/services\/[^/]+\/test-transcription$/.test(path)) return { ok: true, message: "實際轉錄推論成功；音訊與逐字稿均未保存。", latency_ms: 123, character_count: 18, segment_count: 1 };
   if (path === "/api/admin/services/models" && method === "POST") {
     return {
       kind: body?.kind,
@@ -326,16 +327,17 @@ const server = createServer(async (req, res) => {
     const method = req.method;
     const contentType = (req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
     const isJSON = contentType === "application/json";
-    // Binary backup uploads are intentionally not JSON; everything else must be.
+    // Binary uploads are intentionally not JSON; everything else must be.
     const isUpload = path === "/api/admin/backups/upload" && method === "POST" && contentType === "application/octet-stream";
-    const body = !raw.length || isUpload ? (raw.length ? raw : undefined) : isJSON ? JSON.parse(raw.toString("utf8")) : undefined;
+    const isTranscriptionUpload = /^\/api\/admin\/services\/[^/]+\/test-transcription$/.test(path) && method === "POST" && contentType === "application/octet-stream";
+    const body = !raw.length || isUpload || isTranscriptionUpload ? (raw.length ? raw : undefined) : isJSON ? JSON.parse(raw.toString("utf8")) : undefined;
     requests.push({ path, url, method, body, raw, headers: req.headers });
     const injected = fault && fault.path === path && (!fault.method || fault.method === method) ? fault : null;
     if (injected) fault = null;
     const delay = delays.get(path);
     if (delay) { delays.delete(path); await sleep(delay); }
     if (injected) return response(res, injected.payload ?? { error: "測試操作失敗" }, injected.status || 200, injected.type || "application/json");
-    if (method !== "GET" && !isJSON && !isUpload) return response(res, { error: "JSON required" }, 415);
+    if (method !== "GET" && !isJSON && !isUpload && !isTranscriptionUpload) return response(res, { error: "JSON or supported binary upload required" }, 415);
     if (!path.startsWith("/api/")) return response(res, "not found", 404, "text/plain");
     if (isUpload) {
       const text = raw.toString("utf8");
@@ -939,6 +941,31 @@ try {
   assert.equal(lastMutation("/api/admin/services/service-1/test").headers["content-type"], "application/json");
   await cdp.evaluate("closeDetail()");
 
+  await cdp.evaluate(`(() => {
+    const nativeClick = HTMLInputElement.prototype.click;
+    HTMLInputElement.prototype.click = function() {
+      if (this.type === "file" && this.accept.includes(".wav")) {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File(["fixture audio sample"], "model-test.wav", { type: "audio/wav" }));
+        this.files = transfer.files;
+        this.dispatchEvent(new Event("change", { bubbles: true }));
+        HTMLInputElement.prototype.click = nativeClick;
+        return;
+      }
+      return nativeClick.call(this);
+    };
+  })()`);
+  const transcriptionStart = requests.length;
+  await clickText("測試轉錄");
+  await waitRequest((row, index) => index >= transcriptionStart && row.path === "/api/admin/services/env-transcription/test-transcription");
+  await waitFor('document.querySelector(".test-result") !== null');
+  const transcriptionRequest = lastMutation("/api/admin/services/env-transcription/test-transcription");
+  assert.equal(transcriptionRequest.headers["content-type"], "application/octet-stream");
+  assert.equal(transcriptionRequest.headers["x-audio-extension"], ".wav");
+  assert.equal(transcriptionRequest.raw.toString(), "fixture audio sample");
+  assert.match(await text("#detailContent"), /轉錄測試成功.*音訊與逐字稿均未保存/s);
+  await cdp.evaluate("closeDetail()");
+
   delays.set("/api/admin/services/service-1/test", 250);
   const serviceTestStart = requests.length;
   await clickText("測試連線");
@@ -1092,7 +1119,7 @@ try {
   assert.match(await text("#authMessage"), /無法在前台自行提升權限/);
 
   for (const request of requests.filter((row) => row.method !== "GET")) {
-    const expected = request.path === "/api/admin/backups/upload" ? "application/octet-stream" : "application/json";
+    const expected = request.path === "/api/admin/backups/upload" || request.path.endsWith("/test-transcription") ? "application/octet-stream" : "application/json";
     assert.equal(request.headers["content-type"], expected, `${request.method} ${request.path} sends ${expected} content type`);
   }
   assert.deepEqual(runtimeErrors, [], "no browser runtime exceptions");

@@ -69,7 +69,7 @@ def endpoint_capability(method, suffix):
             return "settings.write"
         if suffix == "services/models":
             return "services.write"
-        for resource, pattern in (("users", r"users/[^/]+/revoke-sessions"), ("services", r"services/[^/]+/test"), ("jobs", r"jobs/[^/]+/(retry|cancel)"), ("backups", r"backups/[^/]+/(validate|restore)")):
+        for resource, pattern in (("users", r"users/[^/]+/revoke-sessions"), ("services", r"services/[^/]+/(test|test-transcription)"), ("jobs", r"jobs/[^/]+/(retry|cancel)"), ("backups", r"backups/[^/]+/(validate|restore)")):
             if re.fullmatch(pattern, suffix):
                 return resource + ".write"
     if method == "PUT":

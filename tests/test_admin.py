@@ -181,6 +181,7 @@ class AdminPermissionTests(AdminApiTestCase):
             ("PUT", self.user_path(OWNER), {"enabled": False}),
             ("DELETE", "/api/admin/keys/nonexistent", {}),
             ("POST", "/api/admin/retention/cleanup", {}),
+            ("POST", "/api/admin/services/env-transcription/test-transcription", {}),
         ]
         for email, expected in ((None, 401), (OWNER, 403)):
             for method, path, payload in operations:
@@ -665,6 +666,24 @@ class AdminServiceTests(AdminStoreTestCase):
         self.assertEqual(self.db_rows("SELECT * FROM ai_monthly_usage"), [])
         self.assertEqual(self.db_rows("SELECT action FROM admin_audit WHERE action = 'service.test'"), [{"action": "service.test"}])
 
+    def test_transcription_model_test_uses_selected_provider_and_returns_only_a_summary(self):
+        service = self.make_service(kind="transcription", key_id="environment:transcription")
+        audio = self.data_dir / "sample.wav"
+        audio.write_bytes(b"sample audio")
+        transcript = {"text": "private transcript", "segments": [{"text": "private transcript"}]}
+        with mock.patch.object(ai, "transcribe_audio", return_value=transcript) as transcribe:
+            result = admin.test_transcription(ADMIN, service["id"], str(audio))
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["character_count"], len("private transcript"))
+        self.assertEqual(result["segment_count"], 1)
+        self.assertNotIn("private transcript", json.dumps(result))
+        self.assertNotIn(PROVIDER_ENV["VIDORA_TRANSCRIPTION_API_KEY"], json.dumps(result))
+        self.assertEqual(transcribe.call_args.args[0], str(audio))
+        self.assertEqual(transcribe.call_args.kwargs["provider"]["model"], "managed-model")
+        self.assertEqual(transcribe.call_args.kwargs["provider"]["api_key"], PROVIDER_ENV["VIDORA_TRANSCRIPTION_API_KEY"])
+        self.assertEqual(self.db_rows("SELECT action, detail FROM admin_audit WHERE action = 'service.transcription_test'"),
+                         [{"action": "service.transcription_test", "detail": "characters=18 segments=1"}])
+
     def test_service_protocol_defaults_to_auto_and_is_persisted_audited_and_kept_on_update(self):
         default = self.make_service(name="default protocol")
         self.assertEqual(self.listed_protocols()[default["id"]], "auto")
@@ -1091,6 +1110,29 @@ class AdminResourceRouteTests(AdminApiTestCase):
         request = opener.open.call_args.args[0]
         self.assertEqual(request.full_url, "https://managed.example/v1/models")
         self.assertEqual(request.get_header("Authorization"), "Bearer " + secret)
+
+    def test_transcription_test_route_uses_transient_audio_and_removes_the_sample(self):
+        service = self.make_service(kind="transcription", key_id="environment:transcription")
+        sample = b"local test audio"
+        captured = {}
+
+        def test_transcription(actor, service_id, audio_path):
+            captured.update(actor=actor, service_id=service_id, audio_path=audio_path, payload=Path(audio_path).read_bytes())
+            return {"ok": True, "message": "實際轉錄推論成功；音訊與逐字稿均未保存。", "latency_ms": 12,
+                    "character_count": 8, "segment_count": 1}
+
+        with mock.patch.object(admin, "test_transcription", side_effect=test_transcription):
+            status, result = self.api(
+                "POST", f"/api/admin/services/{service['id']}/test-transcription", email=ADMIN,
+                headers={"Content-Type": "application/octet-stream", "X-Audio-Extension": ".wav"}, raw=sample,
+            )
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["character_count"], 8)
+        self.assertEqual(captured["actor"], ADMIN)
+        self.assertEqual(captured["service_id"], service["id"])
+        self.assertEqual(captured["payload"], sample)
+        self.assertFalse(Path(captured["audio_path"]).exists())
+        self.assertEqual(self.db_rows("SELECT COUNT(*) AS total FROM videos")[0]["total"], 0)
 
     def test_usage_group_route_returns_video_groups_and_rejects_unknown_grouping(self):
         video = store.create_video("HTTP 分組影片", owner=OWNER)["id"]
