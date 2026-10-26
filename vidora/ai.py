@@ -6,7 +6,10 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import socket
+import subprocess
+import tempfile
 import time
 import unicodedata
 import urllib.error
@@ -39,6 +42,17 @@ GEMINI_TRANSCRIPTION_MODEL = "gemini-3.5-transcribe"
 # the native API under /v1beta, whatever path the address is configured with.
 GEMINI_MODEL_PREFIXES = ("gemini", "gemma", "models/gemini", "models/gemma")
 GEMINI_TIMEOUT = 300
+
+# Meta's Muse speech-to-text model has its own file API. One multipart request
+# returns speaker turns, and DIARIZATION gives both model-side voice activity
+# detection and speaker labels. Vidora still cuts the video into WAV clips
+# locally; every clip is a fresh session, so speaker labels are clip-scoped.
+META_HOST = "api.meta.ai"
+META_BASE_VERSION = "v1"
+META_ASR_PATH = "/asr/transcribe"
+META_TRANSCRIPTION_MODEL = "muse-voice-transcribe-1.0"
+META_MODEL_PREFIX = "muse-voice-transcribe"
+META_TIMEOUT = 300
 # A batch of cues is answered in one reply, and a thinking model can need more
 # than the old two minutes for it. The wait is not retried, because a reply that
 # timed out may already have been generated and billed.
@@ -102,6 +116,37 @@ GEMINI_LANGUAGE_CODES = {
     "uk": "uk-UA",
     "vi": "vi-VN",
     "zh": "cmn-Hans-CN",
+}
+
+# Muse takes English language names in ``languageBias``. Omitting the field lets
+# the model identify the language itself, but Meta does not report which one it
+# picked, so Vidora cannot show or verify the detected code.
+META_LANGUAGE_NAMES = {
+    "ar": "Arabic",
+    "bn": "Bengali",
+    "de": "German",
+    "en": "English",
+    "es": "Spanish",
+    "fr": "French",
+    "he": "Hebrew",
+    "hi": "Hindi",
+    "id": "Indonesian",
+    "it": "Italian",
+    "ja": "Japanese",
+    "kn": "Kannada",
+    "ko": "Korean",
+    "mr": "Marathi",
+    "ms": "Malay",
+    "nl": "Dutch",
+    "pl": "Polish",
+    "pt": "Portuguese",
+    "ta": "Tamil",
+    "te": "Telugu",
+    "th": "Thai",
+    "tl": "Tagalog",
+    "tr": "Turkish",
+    "vi": "Vietnamese",
+    "zh": "Mandarin Chinese",
 }
 
 # Word annotations are joined back into subtitle text: CJK words take no space in
@@ -240,6 +285,60 @@ def _is_gemini_model(model):
     return name.startswith(GEMINI_MODEL_PREFIXES)
 
 
+def _is_meta(base_url):
+    """Whether an address points at Meta's Model API rather than OpenAI."""
+    host = urllib.parse.urlsplit(str(base_url or "")).hostname or ""
+    return host == META_HOST or host.endswith("." + META_HOST)
+
+
+def _is_meta_model(model):
+    """Whether a model name belongs to Meta's Muse transcription family."""
+    name = str(model or "").strip().lower()
+    if name.startswith("models/"):
+        name = name[len("models/"):]
+    return name.startswith(META_MODEL_PREFIX)
+
+
+def _meta_transcription_url(base_url):
+    """The file transcription endpoint behind a Meta (or Meta-proxying) address."""
+    base = str(base_url or "").rstrip("/") or f"https://{META_HOST}/{META_BASE_VERSION}"
+    if base.endswith(META_ASR_PATH):
+        return base
+    parts = urllib.parse.urlsplit(base)
+    path = parts.path.rstrip("/")
+    if not path:
+        path = f"/{META_BASE_VERSION}"
+    elif path.endswith("/asr"):
+        path += "/transcribe"
+    elif path.endswith(META_ASR_PATH):
+        pass
+    elif not path.endswith(f"/{META_BASE_VERSION}"):
+        # A proxy may keep the version in front of its own prefix, but a bare
+        # origin needs /v1; appending the version is the only unambiguous form.
+        path += f"/{META_BASE_VERSION}"
+    if path.endswith(META_ASR_PATH):
+        return urllib.parse.urlunsplit(
+            (parts.scheme, parts.netloc, path, parts.query, "")
+        )
+    return urllib.parse.urlunsplit(
+        (parts.scheme, parts.netloc, path + META_ASR_PATH, parts.query, "")
+    )
+
+
+def meta_language_name(language):
+    """The English language name Muse accepts in ``languageBias``.
+
+    An empty result means the catalogue language is not one of Muse's supported
+    languages; the caller decides whether that is an error or detection should
+    be left on.
+    """
+    value = str(language or "").strip()
+    if not value:
+        return ""
+    code = value.replace("_", "-").split("-", 1)[0].lower()
+    return META_LANGUAGE_NAMES.get(code, "")
+
+
 def _openai_base_url(base_url, protocol="auto"):
     """The OpenAI-compatible root of a provider.
 
@@ -260,7 +359,14 @@ def _openai_base_url(base_url, protocol="auto"):
 
 
 def _default_transcription_model(base_url, protocol="auto"):
-    """Gemini transcribes with a model of its own instead of ``whisper-1``."""
+    """Gemini and Meta transcribe with models of their own instead of ``whisper-1``."""
+    protocol = normalize_protocol(protocol)
+    if protocol == "gemini":
+        return GEMINI_TRANSCRIPTION_MODEL
+    if protocol in ("openai", "openai_compatible"):
+        return DEFAULT_TRANSCRIPTION_MODEL
+    if _is_meta(base_url):
+        return META_TRANSCRIPTION_MODEL
     if resolve_protocol(base_url, protocol) == "gemini":
         return GEMINI_TRANSCRIPTION_MODEL
     return DEFAULT_TRANSCRIPTION_MODEL
@@ -548,11 +654,19 @@ _GEMINI_GATEWAYS = set()
 def _transcription_protocol(provider):
     """The format speech is sent in.
 
-    ``auto`` normally reads the address, but naming a Gemini model is the other
-    sign that a proxy wants the native API.
+    ``auto`` normally reads the address, but naming a Gemini or Muse model is
+    the other sign that a proxy wants the native API.
     """
     protocol = normalize_protocol(provider.get("protocol"))
-    if protocol == "auto" and _is_gemini_model(provider.get("model")):
+    if protocol in ("openai", "openai_compatible"):
+        return "openai"
+    if protocol == "gemini":
+        return "gemini"
+    if _is_meta(provider.get("base_url")):
+        return "meta"
+    if _is_meta_model(provider.get("model")) and not _is_gemini(provider.get("base_url")):
+        return "meta"
+    if _is_gemini_model(provider.get("model")):
         return "gemini"
     return resolve_protocol(provider["base_url"], protocol)
 
@@ -580,6 +694,8 @@ def _is_http_error(error, code):
 def _transcribe_audio(provider, audio_path, language):
     _key_for(provider, TRANSCRIPTION_KEY_HINT)
     base_url = str(provider["base_url"]).rstrip("/")
+    if _transcription_protocol(provider) == "meta":
+        return _meta_transcribe(provider, audio_path, language)
     if base_url in _GEMINI_GATEWAYS:
         return _gemini_transcribe(
             _gemini_transcription_provider(provider), audio_path, language,
@@ -641,6 +757,147 @@ def _openai_transcribe(provider, audio_path, language):
         provider["api_key"],
         content_type=f"multipart/form-data; boundary={boundary}",
     )
+
+
+def _meta_transcribe(provider, audio_path, language):
+    """Send one clip to Meta's Muse file transcription endpoint.
+
+    ``DIARIZATION`` returns both model-side voice activity detection and speaker
+    labels. Meta has no word timings, so the turns themselves become cues.
+    """
+    request_payload = {
+        "model": provider["model"],
+        "audioEncoding": "WAV",
+        "mode": "DIARIZATION",
+    }
+    if language:
+        name = meta_language_name(language)
+        if not name:
+            raise RuntimeError(
+                f"Meta 轉錄模型不支援語言「{language}」；請改用自動偵測，"
+                "或選擇模型支援的語言。"
+            )
+        request_payload["languageBias"] = [name]
+
+    temporary = None
+    source = Path(audio_path)
+    try:
+        if source.suffix.lower() != ".wav":
+            ffmpeg = shutil.which("ffmpeg")
+            if not ffmpeg:
+                raise RuntimeError(
+                    "Meta 轉錄服務只接受 WAV 音訊，且找不到 ffmpeg 可轉檔。"
+                )
+            descriptor, name = tempfile.mkstemp(prefix="vidora-meta-", suffix=".wav")
+            os.close(descriptor)
+            temporary = Path(name)
+            result = subprocess.run(
+                [
+                    ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                    "-i", str(source),
+                    "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+                    str(temporary),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=180,
+                check=False,
+            )
+            if result.returncode:
+                raise RuntimeError(f"FFmpeg 無法將音訊轉為 Meta 需要的 WAV：{result.stderr[-500:]}")
+            source = temporary
+
+        boundary = "----Vidora" + uuid.uuid4().hex
+        body = bytearray()
+        body.extend(
+            f"--{boundary}\r\n"
+            f"Content-Disposition: form-data; name=\"request\"\r\n"
+            f"Content-Type: application/json\r\n\r\n"
+            f"{json.dumps(request_payload, ensure_ascii=False)}\r\n".encode("utf-8")
+        )
+        body.extend(
+            f"--{boundary}\r\n"
+            f"Content-Disposition: form-data; name=\"audio\"; filename=\"speech.wav\"\r\n"
+            f"Content-Type: audio/wav\r\n\r\n".encode()
+        )
+        body.extend(source.read_bytes())
+        body.extend(f"\r\n--{boundary}--\r\n".encode())
+        response = _request(
+            _meta_transcription_url(provider["base_url"]),
+            bytes(body),
+            provider["api_key"],
+            content_type=f"multipart/form-data; boundary={boundary}",
+            timeout=META_TIMEOUT,
+        )
+        return _meta_transcript(response)
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink()
+            except OSError:
+                pass
+
+
+def _meta_turn_seconds(turn, *names):
+    """Read a millisecond field from a Muse turn as seconds."""
+    for name in names:
+        value = turn.get(name)
+        if value is None:
+            continue
+        try:
+            return max(0.0, float(value) / 1000.0)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _meta_speaker(turn):
+    """A turn's speaker label, which is scoped to this one request."""
+    speaker = turn.get("speaker")
+    if isinstance(speaker, dict):
+        speaker = speaker.get("label") or speaker.get("id") or speaker.get("name")
+    return str(speaker or "").strip()
+
+
+def _meta_transcript(response):
+    """Shape a Muse response like the verbose JSON an OpenAI endpoint returns."""
+    turns = response.get("turns") if isinstance(response.get("turns"), list) else []
+    segments = []
+    for turn in turns:
+        if not isinstance(turn, dict):
+            continue
+        text = str(turn.get("transcript") or turn.get("text") or "").strip()
+        if not text:
+            continue
+        start = _meta_turn_seconds(turn, "startMs", "start_ms", "startMillis")
+        end = _meta_turn_seconds(turn, "endMs", "end_ms", "endMillis")
+        if start is None:
+            continue
+        if end is None or end <= start:
+            end = start + 0.05
+        segment = {"start": start, "end": end, "text": text}
+        speaker = _meta_speaker(turn)
+        if speaker:
+            segment["speaker"] = speaker
+        segments.append(segment)
+
+    text = str(response.get("transcript") or response.get("text") or "").strip()
+    if not text and segments:
+        text = "\n".join(segment["text"] for segment in segments)
+    if not text and not segments:
+        raise RuntimeError("Meta 轉錄服務沒有回傳文字，請稍後重試。")
+
+    language = str(
+        response.get("language") or response.get("languageCode")
+        or response.get("detectedLanguage") or ""
+    ).strip()
+    if language:
+        named = next(
+            (code for code, name in META_LANGUAGE_NAMES.items() if name.lower() == language.lower()),
+            "",
+        )
+        language = named or language.replace("_", "-").split("-", 1)[0].lower()
+    return {"text": text, "language": language, "segments": segments}
 
 
 def gemini_language_code(language):

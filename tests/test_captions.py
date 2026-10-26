@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from vidora import captions, store
@@ -139,6 +140,60 @@ class IndependentTranslationExportTests(unittest.TestCase):
 
         self.assertEqual(output.count("I really enjoy this."), 1)
         self.assertNotIn("\nenjoy this.\n", output)
+
+
+class SpeakerExportTests(unittest.TestCase):
+    SEGMENTS = [
+        {"start_ms": 0, "end_ms": 1500, "source_text": "hello", "translated_text": "你好",
+         "speaker": "A"},
+        {"start_ms": 1500, "end_ms": 3000, "source_text": "hi", "translated_text": "嗨",
+         "speaker": "B"},
+    ]
+
+    def test_vtt_srt_and_ass_prefix_the_speaker_once_per_cue(self):
+        vtt = captions.export_captions(self.SEGMENTS, fmt="vtt", language="bilingual")
+        self.assertIn("\nA: hello\n你好", vtt)
+        self.assertIn("\nB: hi\n嗨", vtt)
+        self.assertNotIn("A: 你好", vtt, "the translation inherits the cue's speaker")
+        srt = captions.export_captions(self.SEGMENTS, fmt="srt", language="original")
+        self.assertIn("\nA: hello\n", srt)
+        ass = captions.export_ass(self.SEGMENTS, "translated")
+        self.assertIn("A: 你好", ass)
+        self.assertIn("B: 嗨", ass)
+
+    def test_a_missing_translation_keeps_the_speaker_label(self):
+        output = captions.export_captions([
+            {"start_ms": 0, "end_ms": 1000, "source_text": "hello", "speaker": "A"},
+        ], fmt="srt", language="translated")
+        self.assertIn(f"A: {captions.MISSING_TRANSLATION}", output)
+
+    def test_an_approved_layout_gets_the_label_without_losing_its_spacing(self):
+        layout = {
+            "layout_json": {
+                "source": {"raw_lines": ["  spaced  "]},
+                "translated": {"raw_lines": ["譯文"]},
+            },
+            "source_lines": ["spaced"],
+            "translated_lines": ["譯文"],
+        }
+        output = captions.export_captions([
+            {"start_ms": 0, "end_ms": 1000, "source_text": "spaced",
+             "translated_text": "譯文", "speaker": "A"},
+        ], fmt="srt", layout=layout)
+        self.assertIn("\nA:   spaced  \n譯文", output)
+
+
+class CaptionImportSpeakerTests(unittest.TestCase):
+    def test_json_import_keeps_a_capped_speaker_label(self):
+        label = "S" * 60
+        segments = captions.parse_transcript(json.dumps([{
+            "start_ms": 0, "end_ms": 1000, "source_text": "hello", "speaker": label,
+        }]), "json")
+        self.assertEqual(segments[0]["speaker"], "S" * 40)
+
+    def test_text_import_has_no_speaker(self):
+        segments = captions.parse_transcript("hello", "txt", 3000)
+        self.assertNotIn("speaker", segments[0])
 
 
 class AssStyleTests(unittest.TestCase):

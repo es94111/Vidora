@@ -706,8 +706,8 @@ def _archive_subtitles(db, video_id, reason, coalesce_seconds=0):
     )
     db.execute(
         "INSERT INTO transcript_version_segments(version_id, ordinal, start_ms, end_ms, source_text, "
-        "translated_text, word_timings_json) "
-        "SELECT ?, ordinal, start_ms, end_ms, source_text, translated_text, word_timings_json "
+        "translated_text, word_timings_json, speaker) "
+        "SELECT ?, ordinal, start_ms, end_ms, source_text, translated_text, word_timings_json, speaker "
         "FROM transcript_segments WHERE video_id = ? ORDER BY ordinal",
         (version_id, video_id),
     )
@@ -870,7 +870,8 @@ def list_segments(video_id, owner=None):
         if not _owns(db, video_id, owner):
             return []
         rows = db.execute(
-            "SELECT id, ordinal, start_ms, end_ms, source_text, translated_text, word_timings_json "
+            "SELECT id, ordinal, start_ms, end_ms, source_text, translated_text, "
+            "word_timings_json, speaker "
             "FROM transcript_segments WHERE video_id = ? ORDER BY ordinal",
             (video_id,),
         ).fetchall()
@@ -928,11 +929,13 @@ def replace_segments(video_id, segments, owner=None, translation_cues=None):
         end = max(start + 1, int(item.get("end_ms", start + 1)))
         source = str(item.get("source_text", item.get("original_text", item.get("text", "")))).strip()
         translated = str(item.get("translated_text", item.get("translation", ""))).strip()
+        speaker = str(item.get("speaker") or "").strip()
         words = _normalized_word_timings(item.get("word_timings", item.get("words")), start, end)
         if source or translated:
             normalized.append({
                 "ordinal": index, "start_ms": start, "end_ms": end,
                 "source_text": source[:10000], "translated_text": translated[:10000],
+                "speaker": speaker[:40],
                 "word_timings": json.dumps(words, ensure_ascii=False),
                 "external_id": str(item["id"]) if item.get("id") is not None else None,
             })
@@ -949,9 +952,10 @@ def replace_segments(video_id, segments, owner=None, translation_cues=None):
         for segment in normalized:
             cursor = db.execute(
                 "INSERT INTO transcript_segments(video_id, ordinal, start_ms, end_ms, source_text, "
-                "translated_text, word_timings_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "translated_text, word_timings_json, speaker) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (video_id, segment["ordinal"], segment["start_ms"], segment["end_ms"],
-                 segment["source_text"], segment["translated_text"], segment["word_timings"]),
+                 segment["source_text"], segment["translated_text"], segment["word_timings"],
+                 segment["speaker"]),
             )
             segment_id = int(cursor.lastrowid)
             if segment["external_id"] is not None:
@@ -1085,7 +1089,8 @@ def update_subtitles(video_id, operations, base_revision=None, owner=None, previ
                 "revision": current, "conflict": True,
             }
         rows = db.execute(
-            "SELECT id, ordinal, start_ms, end_ms, source_text, translated_text, word_timings_json "
+            "SELECT id, ordinal, start_ms, end_ms, source_text, translated_text, "
+            "word_timings_json, speaker "
             "FROM transcript_segments WHERE video_id = ? ORDER BY ordinal",
             (video_id,),
         ).fetchall()
@@ -1125,12 +1130,13 @@ def update_subtitles(video_id, operations, base_revision=None, owner=None, previ
             if isinstance(cue_id, int) and cue_id > 0:
                 db.execute(
                     "INSERT INTO transcript_segments(id, video_id, ordinal, start_ms, end_ms, source_text, "
-                    "translated_text, word_timings_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "translated_text, word_timings_json, speaker) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (cue_id, video_id, index, cue["start_ms"], cue["end_ms"],
                      cue["source_text"], cue["translated_text"],
                      json.dumps(_normalized_word_timings(
                          cue.get("word_timings"), cue["start_ms"], cue["end_ms"],
-                     ), ensure_ascii=False)),
+                     ), ensure_ascii=False),
+                     str(cue.get("speaker") or "").strip()[:40]),
                 )
                 assigned_ids[index] = cue_id
         for index, cue in enumerate(cues):
@@ -1138,12 +1144,13 @@ def update_subtitles(video_id, operations, base_revision=None, owner=None, previ
                 continue
             cursor = db.execute(
                 "INSERT INTO transcript_segments(video_id, ordinal, start_ms, end_ms, source_text, "
-                "translated_text, word_timings_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "translated_text, word_timings_json, speaker) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (video_id, index, cue["start_ms"], cue["end_ms"],
                  cue["source_text"], cue["translated_text"],
                  json.dumps(_normalized_word_timings(
                      cue.get("word_timings"), cue["start_ms"], cue["end_ms"],
-                 ), ensure_ascii=False)),
+                 ), ensure_ascii=False),
+                 str(cue.get("speaker") or "").strip()[:40]),
             )
             assigned_ids[index] = int(cursor.lastrowid)
         for index, cue in enumerate(cues):
@@ -1665,7 +1672,8 @@ def update_segment(video_id, segment_id, values, owner=None):
                 })
                 _normalize_translation_cue_ordinals(db, video_id)
         row = db.execute(
-            "SELECT id, ordinal, start_ms, end_ms, source_text, translated_text, word_timings_json "
+            "SELECT id, ordinal, start_ms, end_ms, source_text, translated_text, "
+            "word_timings_json, speaker "
             "FROM transcript_segments WHERE id = ? AND video_id = ?",
             (segment_id, video_id),
         ).fetchone()
@@ -3673,7 +3681,8 @@ def get_transcript_version(video_id, version_id, owner=None):
         if row is None:
             return None
         segments = db.execute(
-            "SELECT ordinal, start_ms, end_ms, source_text, translated_text, word_timings_json "
+            "SELECT ordinal, start_ms, end_ms, source_text, translated_text, "
+            "word_timings_json, speaker "
             "FROM transcript_version_segments WHERE version_id = ? ORDER BY ordinal",
             (version_id,),
         ).fetchall()

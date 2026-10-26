@@ -884,6 +884,16 @@ def _transcription_retries(db, owner):
     })
 
 
+def _segment_speakers(db, owner):
+    """Diarized speaker labels, kept apart from the editable cue text."""
+    _add_columns(db, "transcript_segments", {
+        "speaker": "TEXT NOT NULL DEFAULT ''",
+    })
+    _add_columns(db, "transcript_version_segments", {
+        "speaker": "TEXT NOT NULL DEFAULT ''",
+    })
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -916,6 +926,7 @@ MIGRATIONS = (
     (29, "user_sessions", _user_sessions),
     (30, "login_activity", _login_activity),
     (31, "transcription_retries", _transcription_retries),
+    (32, "segment_speakers", _segment_speakers),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 
