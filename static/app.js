@@ -1,7 +1,7 @@
 const $ = (selector) => document.querySelector(selector);
 const state = {
   videos: [], folders: [], activeFolders: [], archivedFolders: [], video: null, currentFolderId: null, archived: false, search: "",
-  tags: [], libraryTotal: 0, refreshToken: 0, searchTimer: null,
+  tags: [], libraryTotal: 0, refreshToken: 0, videoOpenToken: 0, searchTimer: null,
   selectedVideoIds: new Set(), folderOrder: [], folderOrderRevision: null, folderOrderFolderId: null,
   moveUndos: [], libraryMutating: false, draggedVideoId: null,
   config: {}, session: {}, toastTimer: null, saveTimer: null, progressTimer: null,
@@ -24,6 +24,7 @@ const state = {
   subtitleLayoutActiveRevision: null, subtitleLayoutRequestToken: 0,
   subtitleLayoutSelectedCue: null, subtitleLayoutDialogVideoId: null,
 };
+const libraryVideoButtons = new Map();
 let nativeCaptionTrackUrl = "";
 let nativeCaptionTrackSignature = "";
 
@@ -508,6 +509,7 @@ async function fetchLibraryVideos(params) {
 async function refreshVideos(preferredId = state.video?.id, options = {}) {
   if (options.saveProgress !== false) persistPlaybackProgress();
   const token = ++state.refreshToken;
+  const openToken = state.videoOpenToken;
   const [activeFolderPayload, archivedFolderPayload, videoPayload, undoPayload] = await Promise.all([
     request("/api/folders?archived=0"),
     request("/api/folders?archived=1"),
@@ -537,6 +539,10 @@ async function refreshVideos(preferredId = state.video?.id, options = {}) {
   renderVideoNav();
   renderTagFilter();
   const visibleVideos = visibleLibraryVideos();
+  // The viewer may have switched videos while this refresh was in flight; their
+  // choice wins over the video that was open when the refresh started.
+  const userSwitched = openToken !== state.videoOpenToken;
+  if (userSwitched && visibleVideos.some((video) => video.id === state.video?.id)) return;
   const nextId = preferredId && visibleVideos.some((video) => video.id === preferredId)
     ? preferredId
     : visibleVideos[0]?.id;
@@ -942,6 +948,7 @@ function renderFolderNav() {
 function renderVideoNav() {
   const nav = $("#videoList");
   nav.replaceChildren();
+  libraryVideoButtons.clear();
   const videos = visibleLibraryVideos();
   renderLibraryActions();
   $("#videoCount").textContent = videos.length;
@@ -950,6 +957,7 @@ function renderVideoNav() {
     button.className = `nav-video${state.video?.id === video.id ? " active" : ""}`;
     button.type = "button";
     button.dataset.libraryVideo = video.id;
+    libraryVideoButtons.set(video.id, button);
     const thumb = document.createElement("span");
     thumb.className = "nav-thumb";
     thumb.textContent = video.has_media ? "▶" : "▤";
@@ -974,7 +982,7 @@ function renderVideoNav() {
       tags.length ? `標籤：${tags.join("、")}` : "",
     ].filter(Boolean).join(" · ");
     button.append(thumb, title, details);
-    button.addEventListener("click", () => openVideo(video.id));
+    button.addEventListener("click", () => openVideo(video.id).catch((error) => notify(error.message)));
     const row = document.createElement("div");
     row.className = "library-video-row";
     if (!state.archived) {
@@ -1031,14 +1039,79 @@ function renderVideoNav() {
   }
 }
 
+function videoLocationHash(videoId) {
+  return `#video=${videoId}`;
+}
+
+/** The address bar follows the click, not the network. */
+function showVideoInAddressBar(videoId) {
+  const hash = videoId ? videoLocationHash(videoId) : "";
+  if (window.location.hash === hash) return;
+  window.history.replaceState(null, "", hash || window.location.pathname + window.location.search);
+}
+
+/** Move the highlight without waiting for the sidebar to be re-rendered. */
+function highlightLibraryVideo(videoId) {
+  libraryVideoButtons.forEach((button, id) => button.classList.toggle("active", id === videoId));
+}
+
+/** Load the folder order in the background; it only re-sorts the sidebar. */
+function refreshFolderOrderInBackground(folderId, token) {
+  if (!folderId) return;
+  void (async () => {
+    try {
+      const ordered = await request(`/api/folders/${encodeURIComponent(folderId)}/order`);
+      if (token !== state.videoOpenToken || state.currentFolderId !== folderId) return;
+      state.folderOrder = ordered.videos.map((video) => video.id);
+      state.folderOrderRevision = ordered.revision;
+      state.folderOrderFolderId = folderId;
+      renderVideoNav();
+    } catch (_) { /* the videos already rendered, in whatever order they arrived */ }
+  })();
+}
+
+function loadVideoJobInBackground(videoId, token) {
+  void (async () => {
+    try {
+      const jobPayload = await request(`/api/videos/${videoId}/job`);
+      if (token !== state.videoOpenToken) return;
+      state.currentJob = jobPayload.job;
+      renderProcessingStatus(state.currentJob);
+    } catch (_) { /* Video viewing remains available if job status cannot be loaded. */ }
+  })();
+}
+
 async function openVideo(videoId) {
-  if (state.video && state.video.id !== videoId) persistPlaybackProgress();
-  if (state.activeGenerationId && state.video?.id !== videoId) await stopGeneration();
+  // One token per deliberate switch: a slow, older response must never drag the
+  // page back to a video the viewer already left.
+  const token = ++state.videoOpenToken;
+  const previousVideoId = state.video?.id || "";
+  if (previousVideoId && previousVideoId !== videoId) persistPlaybackProgress();
+  // Stopping generation clears the panel first; the cancel call must not delay
+  // the switch itself.
+  if (state.activeGenerationId && previousVideoId !== videoId) void stopGeneration();
   seekAcceleration.key = "";
   seekAcceleration.count = 0;
-  const payload = await request(`/api/videos/${videoId}`);
+  // The address bar and the selected row react at once, so a click always has
+  // immediate feedback even when the network is slow.
+  showVideoInAddressBar(videoId);
+  highlightLibraryVideo(videoId);
+  let payload;
+  try {
+    payload = await request(`/api/videos/${videoId}`);
+  } catch (error) {
+    if (token === state.videoOpenToken) {
+      showVideoInAddressBar(previousVideoId);
+      highlightLibraryVideo(previousVideoId);
+    }
+    throw error;
+  }
+  if (token !== state.videoOpenToken) return;  // a newer click already won
+  // A layout belongs to one video: a late load for the old one must not draw
+  // its lines over the new subtitles, so the state starts empty here.
+  state.subtitleLayoutRequestToken += 1;
+  clearSubtitleLayoutState();
   state.video = payload.video;
-  await loadSubtitleLayouts(videoId);
   document.body.classList.remove("library-open");
   $("#mobileLibraryButton").setAttribute("aria-expanded", "false");
   $("#studyView").classList.add("assistant-collapsed");
@@ -1052,16 +1125,12 @@ async function openVideo(videoId) {
   state.chatToken += 1;  // a late answer must never land in another video's panel
   state.currentJob = null;
   renderProcessingStatus(null);
-  if (state.video.folder_id && state.currentFolderId !== state.video.folder_id) {
-    const orderedFolderId = state.video.folder_id;
-    const ordered = await request(`/api/folders/${encodeURIComponent(orderedFolderId)}/order`);
-    if (state.video?.id !== videoId) return;
-    state.folderOrder = ordered.videos.map((video) => video.id);
-    state.folderOrderRevision = ordered.revision;
-    state.folderOrderFolderId = orderedFolderId;
-  }
-  state.currentFolderId = state.video.folder_id || state.currentFolderId;
+  const folderId = state.video.folder_id;
+  state.currentFolderId = folderId || state.currentFolderId;
   saveLibrarySelection();
+  if (folderId && state.folderOrderFolderId !== folderId) {
+    refreshFolderOrderInBackground(folderId, token);
+  }
   state.editingSegmentId = null;
   state.editingTranslationCueId = null;
   state.splittingTranslationCueId = null;
@@ -1076,9 +1145,7 @@ async function openVideo(videoId) {
   renderVideoMeta();
   renderVideoTags();
   renderLanguageSelection();
-  if (window.location.hash !== `#video=${state.video.id}`) {
-    window.history.replaceState(null, "", `#video=${state.video.id}`);
-  }
+  showVideoInAddressBar(state.video.id);
   $("#favoriteButton").textContent = state.video.favorite ? "★" : "☆";
   $("#favoriteButton").setAttribute("aria-pressed", String(state.video.favorite));
   $("#favoriteButton").title = state.video.favorite ? "移除我的最愛" : "加入我的最愛";
@@ -1142,14 +1209,11 @@ async function openVideo(videoId) {
     player.hidden = true;
     $("#playerPlaceholder").hidden = false;
   }
-  await loadChatHistory(videoId);
-  try {
-    const jobPayload = await request(`/api/videos/${videoId}/job`);
-    if (state.video?.id === videoId) {
-      state.currentJob = jobPayload.job;
-      renderProcessingStatus(state.currentJob);
-    }
-  } catch (_) { /* Video viewing remains available if job status cannot be loaded. */ }
+  // Everything below is optional detail: it loads beside the player instead of
+  // holding the switch up.
+  void loadSubtitleLayouts(videoId, state.subtitleLayoutRequestToken);
+  void loadChatHistory(videoId);
+  loadVideoJobInBackground(videoId, token);
   void autoSplitExistingSubtitles(videoId);
 }
 
