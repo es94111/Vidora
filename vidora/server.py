@@ -33,6 +33,8 @@ from .downloader import (
     DownloadSizeLimitError,
     _validate_public_url,
     download_video,
+    extract_youtube_playlist,
+    is_youtube_playlist_url,
 )
 from .media import VideoMissingError, switch_media
 from .storage import build_storage, content_type_for
@@ -1245,6 +1247,26 @@ def _start_processing_job(job, video=None):
     if not job:
         return None
     return job_service().submit(job["id"])
+
+
+def _create_url_import_job(owner, source_url, title, folder_id, selection, auto_process, corrections):
+    video = store.create_video(title, folder_id, source_url, owner=owner)
+    try:
+        if selection:
+            video = store.update_language(video["id"], selection, owner=owner) or video
+        params = {"source_url": source_url}
+        if selection:
+            params["language"] = selection
+        job = store.create_processing_job(
+            video["id"], languages.summary(selection) if selection else "", auto_process,
+            owner=owner, kind="pipeline", params=params, corrections=corrections,
+        )
+        if not job:
+            raise ValueError("找不到這部影片。")
+    except Exception:
+        store.delete_video(video["id"], owner=owner)
+        raise
+    return video, job
 
 
 def _ai_request_context(method):
@@ -2999,24 +3021,53 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             return self._error(400, "影片網址不能超過 2048 個字元。")
         try:
             safe_url = _validate_public_url(url)
+            selection = _selection_payload(body)
+            owner = self._owner()
+            auto_process = ai.has_transcription_key() and ai.has_api_key()
+            corrections = store.correction_snapshot(owner)
+            if is_youtube_playlist_url(safe_url):
+                playlist = extract_youtube_playlist(safe_url)
+                videos = []
+                queued_jobs = []
+                skipped_count = int(playlist.get("skipped_count") or 0)
+                for entry in playlist["entries"]:
+                    try:
+                        video, job = _create_url_import_job(
+                            owner, entry["url"], entry["title"], body.get("folder_id"),
+                            selection, auto_process, corrections,
+                        )
+                    except ValueError as error:
+                        if not videos:
+                            return self._error(400, error)
+                        skipped_count += 1
+                        continue
+                    except Exception:
+                        if not videos:
+                            raise
+                        skipped_count += 1
+                        continue
+                    videos.append(video)
+                    queued_jobs.append(job)
+
+                if not videos:
+                    return self._error(422, "播放清單中沒有可加入的影片。")
+                for video, job in zip(videos, queued_jobs):
+                    _start_processing_job(job, video)
+                return self._json(202, {
+                    "playlist_title": playlist.get("title") or "YouTube 播放清單",
+                    "videos": videos,
+                    "jobs": queued_jobs,
+                    "imported_count": len(videos),
+                    "skipped_count": skipped_count,
+                    "total_count": playlist.get("total_count"),
+                })
+
             parsed = urllib.parse.urlsplit(safe_url)
             fallback_title = parsed.hostname or "網路影片"
-            owner = self._owner()
-            video = store.create_video(fallback_title, body.get("folder_id"), safe_url, owner=owner)
-            selection = _selection_payload(body)
-            if selection:
-                video = store.update_language(video["id"], selection, owner=owner) or video
-            params = {"source_url": safe_url}
-            if selection:
-                params["language"] = selection
-            auto_process = ai.has_transcription_key() and ai.has_api_key()
-            job = store.create_processing_job(
-                video["id"], languages.summary(selection) if selection else "", auto_process,
-                owner=owner, kind="pipeline", params=params,
-                corrections=store.correction_snapshot(owner),
+            video, job = _create_url_import_job(
+                owner, safe_url, fallback_title, body.get("folder_id"), selection,
+                auto_process, corrections,
             )
-            if not job:
-                return self._error(404, "找不到這部影片。")
             _start_processing_job(job, video)
             return self._json(202, {"video": video, "job": job})
         except DownloadBlockedError as error:

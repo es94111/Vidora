@@ -264,6 +264,8 @@ class FakeYoutubeDL:
         FakeYoutubeDL.urls.append(url)
         if FakeYoutubeDL.failure is not None:
             raise FakeYoutubeDL.failure
+        if not download:
+            return FakeYoutubeDL.info
         output_dir = Path(self.options["outtmpl"]).parent
         (output_dir / FakeYoutubeDL.media_name).write_bytes(FakeYoutubeDL.media)
         return FakeYoutubeDL.info
@@ -400,6 +402,67 @@ class DownloadVideoTests(unittest.TestCase):
         self.follow.side_effect = ValueError("無法匯入本機或內部網路網址。")
         with self.assertRaises(ValueError):
             downloader.download_video("http://127.0.0.1/x.mp4", self.output_dir, 1024)
+        self.assertEqual(FakeYoutubeDL.instances, [])
+
+    def test_youtube_playlist_detection_requires_a_youtube_host_and_list_id(self):
+        for url in (
+            "https://www.youtube.com/playlist?list=PL123",
+            "https://music.youtube.com/watch?v=abcdefghijk&list=PL123",
+            "https://youtu.be/abcdefghijk?list=PL123",
+        ):
+            self.assertTrue(downloader.is_youtube_playlist_url(url), url)
+        for url in (
+            "https://example.com/playlist?list=PL123",
+            "https://youtube.com.evil.example/playlist?list=PL123",
+            "https://www.youtube.com/playlist",
+            "https://www.youtube.com/playlist?list=",
+        ):
+            self.assertFalse(downloader.is_youtube_playlist_url(url), url)
+
+    def test_playlist_extraction_returns_valid_entries_and_skips_unavailable_items(self):
+        FakeYoutubeDL.info = {
+            "title": "  播放清單  ", "playlist_count": 3,
+            "entries": [
+                {"id": "abcdefghijk", "title": "  第一支 影片 "},
+                None,
+                {"id": "lmnopqrstuv", "title": "第二支影片"},
+            ],
+        }
+        playlist = downloader.extract_youtube_playlist(PUBLIC_URL)
+        self.assertEqual(playlist["title"], "播放清單")
+        self.assertEqual(playlist["skipped_count"], 1)
+        self.assertFalse(playlist["truncated"])
+        self.assertEqual(playlist["entries"], [
+            {"id": "abcdefghijk", "title": "第一支 影片",
+             "url": "https://www.youtube.com/watch?v=abcdefghijk"},
+            {"id": "lmnopqrstuv", "title": "第二支影片",
+             "url": "https://www.youtube.com/watch?v=lmnopqrstuv"},
+        ])
+        self.assertFalse(FakeYoutubeDL.instances[0].options["noplaylist"])
+        self.assertNotIn("playlistend", FakeYoutubeDL.instances[0].options)
+        self.assertEqual(FakeYoutubeDL.urls, [PUBLIC_URL])
+
+    def test_playlist_extraction_imports_every_entry_without_a_fixed_limit(self):
+        video_ids = [f"{index:011d}" for index in range(1, 106)]
+        FakeYoutubeDL.info = {
+            "title": "長播放清單", "playlist_count": len(video_ids),
+            "entries": [{"id": video_id, "title": video_id} for video_id in video_ids],
+        }
+        playlist = downloader.extract_youtube_playlist(PUBLIC_URL)
+        self.assertEqual(len(playlist["entries"]), len(video_ids))
+        self.assertFalse(playlist["truncated"])
+        self.assertEqual(playlist["skipped_count"], 0)
+        self.assertEqual(playlist["total_count"], len(video_ids))
+        self.assertNotIn("playlistend", FakeYoutubeDL.instances[0].options)
+
+    def test_playlist_extraction_rejects_non_playlist_results_and_bad_urls(self):
+        FakeYoutubeDL.info = {"title": "單支影片"}
+        with self.assertRaisesRegex(ValueError, "不是可讀取的 YouTube 播放清單"):
+            downloader.extract_youtube_playlist(PUBLIC_URL)
+        FakeYoutubeDL.instances.clear()
+        self.follow.side_effect = ValueError("無法匯入本機或內部網路網址。")
+        with self.assertRaises(ValueError):
+            downloader.extract_youtube_playlist("http://127.0.0.1/playlist?list=PL123")
         self.assertEqual(FakeYoutubeDL.instances, [])
 
 

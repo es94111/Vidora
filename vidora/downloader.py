@@ -1,5 +1,6 @@
 import http.client
 import ipaddress
+import re
 import socket
 import urllib.error
 import urllib.parse
@@ -14,6 +15,7 @@ USER_AGENT = "Vidora/1.0 (+video import)"
 BLOCKED_MESSAGE = "無法匯入本機或內部網路網址。"
 SIZE_LIMIT_MESSAGE = "影片超過匯入上限。"
 DURATION_LIMIT_MESSAGE = "影片片長超過匯入上限。"
+YOUTUBE_VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
 class DownloadSizeLimitError(RuntimeError):
@@ -293,6 +295,77 @@ def _limit_filter(max_bytes, max_duration_ms):
             return SIZE_LIMIT_MESSAGE
         return None
     return check
+
+
+def is_youtube_playlist_url(url):
+    """Whether a URL is a YouTube playlist URL, rather than an arbitrary yt-dlp URL."""
+    try:
+        parsed = urllib.parse.urlsplit(str(url or ""))
+        hostname = (parsed.hostname or "").rstrip(".").lower()
+    except ValueError:
+        return False
+    youtube_host = (
+        hostname == "youtube.com" or hostname.endswith(".youtube.com")
+        or hostname == "youtube-nocookie.com" or hostname.endswith(".youtube-nocookie.com")
+        or hostname == "youtu.be"
+    )
+    return youtube_host and bool(urllib.parse.parse_qs(parsed.query).get("list"))
+
+
+def extract_youtube_playlist(url):
+    """Read a flat list of all YouTube playlist entries without downloading media."""
+    try:
+        import yt_dlp
+    except ImportError as error:
+        raise ImportError("網址匯入需要 yt-dlp；請重新安裝 requirements.txt。") from error
+
+    safe_url = _follow_public_url(url)
+    downloader_class = _guarded_youtube_dl(yt_dlp)
+    options = {
+        "extract_flat": "in_playlist",
+        "ignoreerrors": True,
+        "noplaylist": False,
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "socket_timeout": 20,
+        "retries": 2,
+    }
+    with downloader_class(options) as downloader:
+        info = downloader.extract_info(safe_url, download=False)
+    if not isinstance(info, dict) or info.get("entries") is None:
+        raise ValueError("這個網址不是可讀取的 YouTube 播放清單。")
+
+    try:
+        total_count = max(0, int(info.get("playlist_count")))
+    except (TypeError, ValueError, OverflowError):
+        total_count = None
+    skipped_count = 0
+    entries = []
+    for entry in info["entries"]:
+        if not isinstance(entry, dict):
+            skipped_count += 1
+            continue
+        video_id = str(entry.get("id") or "").strip()
+        if not YOUTUBE_VIDEO_ID.fullmatch(video_id):
+            skipped_count += 1
+            continue
+        title = " ".join(str(entry.get("title") or "").split())[:160]
+        entries.append({
+            "id": video_id,
+            "title": title or f"YouTube 影片 {video_id}",
+            "url": f"https://www.youtube.com/watch?v={video_id}",
+        })
+
+    if not entries:
+        raise ValueError("播放清單中沒有可匯入的影片。")
+    return {
+        "title": " ".join(str(info.get("title") or "").split())[:160],
+        "entries": entries,
+        "skipped_count": skipped_count,
+        "truncated": False,
+        "total_count": total_count,
+    }
 
 
 def download_video(url, output_dir, max_bytes, max_duration_ms=None):
