@@ -75,6 +75,7 @@ class OperationsApiTests(AdminApiTestCase):
                 status, result = self.api("POST", "/api/admin/backups", {})
             self.assertEqual(status, 500, result)
             self.assertNotEqual(result.get("error"), "後台要求格式不正確。")
+            self.assertEqual(result.get("error"), str(error))
             self.assertTrue(result.get("error_id"))
 
     def test_alert_secrets_acknowledgement_and_viewer_projection(self):

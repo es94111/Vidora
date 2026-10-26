@@ -230,8 +230,12 @@ class BackupTests(unittest.TestCase):
     def test_missing_referenced_media(self):
         with store.connect() as db:
             db.execute("INSERT INTO videos(id,title,settings_json,created_at,media_key,owner) VALUES('v','test','{}','now','missing','local')")
-        with self.assertRaisesRegex(ValueError, "missing local media"):
+        with self.assertRaises(ValueError) as raised:
             self.backup()
+        self.assertEqual(
+            str(raised.exception),
+            'Database references missing local media (1 missing): "media/missing"',
+        )
 
     def test_s3_notice_no_network_or_media(self):
         with mock.patch.dict(os.environ, {"VIDORA_S3_BUCKET": "external-bucket"}):

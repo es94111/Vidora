@@ -338,8 +338,11 @@ async function api(path, options = {}) {
     setAuthGate(response.status === 401 ? "登入已失效，請重新使用 Google 帳號登入，再進入管理員後台。" : "目前角色無權執行此操作，或部署授權已變更。請重新驗證權限；無法在前台自行提升權限。");
   }
   if (!response.ok) {
-    const error = new Error(typeof payload?.error === "string" ? payload.error : `操作失敗（HTTP ${response.status}），請重新整理後重試。`);
+    const message = typeof payload?.error === "string" ? payload.error : `操作失敗（HTTP ${response.status}），請重新整理後重試。`;
+    const errorId = typeof payload?.error_id === "string" ? payload.error_id : "";
+    const error = new Error(errorId ? `${message}（錯誤代碼：${errorId}）` : message);
     error.status = response.status;
+    error.errorId = errorId;
     throw error;
   }
   if (response.status === 204) return {};

@@ -347,10 +347,22 @@ def _write_archive(path, snapshot, media, mode, limit):
                 raise ValueError("Too many archive files")
             files.append(("media/" + p.relative_to(media).as_posix(), p))
         names = {name for name, _ in files}
-        for ref in refs:
+        missing = []
+        for ref in sorted(refs):
             _safe_name(ref)
             if "media/" + ref not in names:
-                raise ValueError("Database references missing local media")
+                missing.append(ref)
+        if missing:
+            details = []
+            for ref in missing[:10]:
+                name = json.dumps("media/" + ref, ensure_ascii=False)
+                details.append(name if len(name) <= 160 else name[:157] + "...")
+            remaining = len(missing) - len(details)
+            suffix = f"; {remaining} more omitted" if remaining else ""
+            raise ValueError(
+                f"Database references missing local media ({len(missing)} missing): "
+                f"{', '.join(details)}{suffix}"
+            )
     sources = [(name, source.stat().st_size, lambda p=source: p.open("rb")) for name, source in files]
     _pack_archive(path, sources, schema, mode, limit)
 
