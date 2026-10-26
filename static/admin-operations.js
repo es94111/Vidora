@@ -211,7 +211,7 @@ function opsCatalogPanel(catalog) {
       return `價格目錄已更新：新增 ${number(sync.added)}、變更 ${number(sync.updated)}、移除 ${number(sync.removed)} 筆，共 ${number(sync.row_count)} 筆${backfill}。`;
     },
   }), "button secondary small");
-  panel.append(panelHeading("自動價格目錄", "定期同步 TokenUsageInsights pricing.csv；手動單價優先，未匹配時才使用目錄價格。", syncAction));
+  panel.append(panelHeading("自動價格目錄", "定期同步 models.dev 價格目錄；手動單價優先，未匹配時才使用目錄價格。", syncAction));
   const tones = { current: "ok", error: "error", never: "muted" };
   const labels = { current: "已同步", error: "同步失敗", never: "尚未同步" };
   const state = element("div", "badge-stack");
@@ -242,7 +242,7 @@ function renderOperationList(section, data) {
   const notes = {
     alerts: "通知會保留於後台，Webhook 為選用功能。URL 不會回讀，簽章密鑰由部署環境設定；Webhook 採 at-least-once 傳遞，接收端請以 Idempotency-Key 去重。唯讀角色只會看見遮蔽後的內容。",
     backups: "備份為整體加密的 .vdb，包含 SQLCipher 資料庫與本機媒體，預設停用。支援備份檔上傳、驗證、下載與安全還原。下載與刪除需在非進行中狀態；線上還原具備安全屏障，亦可使用停機離線 CLI，拒絕舊明碼 ZIP。VIDORA_DATABASE_KEY 與其他密鑰不會備份，必須另行保存；遺失資料庫金鑰即無法恢復。",
-    pricing: "手動單價以服務 ID＋模型完全匹配並優先使用；未匹配時才以正規化模型名稱查詢自動目錄。目錄定期同步 TokenUsageInsights pricing.csv；長內容分級價格目前採基礎級距。變更只影響後續請求，歷史估算保留寫入當下快照，不會追溯重算。沒有匹配單價的請求標示為未知，不視為零。",
+    pricing: "手動單價以服務 ID＋模型完全匹配並優先使用；未匹配時才以正規化模型名稱查詢自動目錄。目錄定期同步 models.dev（美元／每百萬 token）；快取輸入採 cache_read，批次價格未提供時留空；長內容分級價格目前採基礎級距。變更只影響後續請求，歷史估算保留寫入當下快照，不會追溯重算。沒有匹配單價的請求標示為未知，不視為零。",
   };
   const root = element("div");
   root.append(element("p", "inline-note", notes[section]));

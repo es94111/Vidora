@@ -105,8 +105,8 @@ const backups = [{
 }];
 const pricing = [{ id: "price-1", service_id: "service-1", model: "test-model", input_usd_per_million: "0.150000", output_usd_per_million: "0.600000", updated_at: stamp }];
 const pricingCatalog = {
-  source_url: "https://raw.githubusercontent.com/doggy8088/TokenUsageInsights/main/pricing.csv",
-  last_source_url: "https://raw.githubusercontent.com/doggy8088/TokenUsageInsights/main/pricing.csv",
+  source_url: "https://models.dev/api.json?type=all",
+  last_source_url: "https://models.dev/api.json?type=all",
   etag: "abc", last_modified: "Mon, 15 Jun 2026 12:30:00 GMT", fetched_at: stamp, checked_at: stamp,
   status: "current", error: "", row_count: 236, auto_sync_hours: 24, stale: false,
 };

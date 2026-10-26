@@ -1,15 +1,19 @@
-"""Synchronized model-price catalog from TokenUsageInsights ``pricing.csv``.
+"""Synchronized model-price catalog from models.dev.
 
 The catalog is only a fallback: an exact ``ai_pricing`` row for a service and
-model always wins. Rows are keyed by a normalized model name so provider IDs
+model always wins. Rows are keyed by a normalized model ID so provider IDs
 (``gpt-5.4``) and display names (``GPT-5.4``) resolve to the same entry.
 
+The default source is models.dev's JSON API, whose ``cost`` values are USD per
+million tokens. Models without token pricing (for example image-only models)
+are skipped, and a model listed by several providers prefers the first-party
+provider over resellers and gateways.
+
 Every update is an atomic full replacement. A failed download or an invalid
-file leaves the previous catalog and its ETag in place, and the sync reports
+payload leaves the previous catalog and its ETag in place, and the sync reports
 the error instead of silently pricing requests with zero.
 """
-import csv
-import io
+import json
 import os
 import re
 from .database import sqlite3
@@ -24,34 +28,50 @@ from decimal import Decimal, InvalidOperation
 from . import admin, store
 
 
-DEFAULT_SOURCE_URL = 'https://raw.githubusercontent.com/doggy8088/TokenUsageInsights/main/pricing.csv'
+DEFAULT_SOURCE_URL = 'https://models.dev/api.json?type=all'
 DEFAULT_SYNC_HOURS = 24
 MAX_SYNC_HOURS = 168
 MAX_URL_LENGTH = 2048
-MAX_BYTES = 2_000_000
+MAX_BYTES = 16 * 1024 * 1024
 MAX_PRICE = Decimal('1000000000')
 MIN_ROWS = 20
-FETCH_TIMEOUT = 10
+FETCH_TIMEOUT = 20
 RETRY_AFTER_ERROR = timedelta(hours=1)
 MAX_ERROR_LENGTH = 300
-UNIT = '1M Tokens'
 
-# Manual pricing wins, so deployments such as Cursor or Ollama are ranked last.
-_DEPLOYMENT_PRIORITY = {
-    'global': 0,
-    'xai api': 1,
-    'google ai': 2,
-    'cloud': 3,
-    'meta': 4,
-    'cursor': 5,
-    'local/oss': 6,
-    'ollama': 7,
+# A model can appear under many providers. First-party APIs are authoritative;
+# resellers and gateways are only fallbacks for models nobody else lists.
+_PROVIDER_PRIORITY = {
+    'openai': 0,
+    'anthropic': 1,
+    'google': 2,
+    'google-vertex': 3,
+    'deepseek': 4,
+    'xai': 5,
+    'mistral': 6,
+    'cohere': 7,
+    'meta': 8,
+    'alibaba': 9,
+    'minimax': 10,
+    'moonshotai': 11,
+    'z-ai': 12,
+    'amazon-bedrock': 20,
+    'azure': 21,
+    'github-copilot': 22,
+    'groq': 23,
+    'togetherai': 24,
+    'fireworks-ai': 25,
+    'cerebras': 26,
+    'openrouter': 40,
+    'vercel': 41,
+    'llmgateway-providers': 42,
+    'nano-gpt': 43,
 }
+_DEFAULT_PROVIDER_PRIORITY = 30
 _THRESHOLD = re.compile(r'\(\s*[<>]\s*\d+(?:\.\d+)?\s*k\s*\)', re.IGNORECASE)
 _EFFORT = re.compile(r'\((?:extra[\s-]*high|high|medium|low|thinking)\)', re.IGNORECASE)
 # Provider IDs also append the effort as a suffix: gemini-3.8-flash-high.
 _EFFORT_SUFFIX = re.compile(r'-(?:extra-high|high|medium|low|thinking)$')
-_NUMBER = re.compile(r'\d+(?:\.\d+)?')
 _CONTROL = re.compile(r'[\x00-\x1f\x7f]')
 _sync_lock = threading.Lock()
 
@@ -101,102 +121,96 @@ def _invalid(message):
     raise admin.AdminError(502, message)
 
 
-def _header(value):
-    return re.sub(r'\s+', '', unicodedata.normalize('NFKC', value or '')).casefold()
-
-
-_HEADERS = {
-    'model': '模型名稱',
-    'deployment': '部署類型',
-    'unit': '單位',
-    'input': '輸入價格(美金)',
-    'cached': '快取輸入價格(美金)',
-    'output': '輸出價格(美金)',
-    'batch': '批次 API 價格(美金)',
-}
-
-
 def _label(value, label, maximum=160, required=True):
-    value = (value or '').strip()
+    value = value.strip() if isinstance(value, str) else ''
     if (_CONTROL.search(value) or (required and not value) or len(value) > maximum):
         _invalid(f'價格來源的{label}格式不正確。')
     return value
 
 
-def _price(value, label, required=True):
-    value = (value or '').strip()
-    if not value or value.upper() in ('N/A', 'NA', '-'):
-        if required:
-            _invalid(f'價格來源缺少{label}。')
-        return None
-    if not _NUMBER.fullmatch(value):
+def _price(value, label):
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal, str)):
         _invalid(f'價格來源的{label}不是有效數字。')
+    text = str(value).strip()
+    if not text:
+        _invalid(f'價格來源缺少{label}。')
     try:
-        number = Decimal(value)
-        if not number.is_finite() or number < 0 or number > MAX_PRICE or -6 > number.as_tuple().exponent:
+        number = Decimal(text)
+        if not number.is_finite() or number < 0 or number > MAX_PRICE:
+            raise InvalidOperation
+        if isinstance(value, str) and -6 > number.as_tuple().exponent:
+            raise InvalidOperation
+        rounded = number.quantize(Decimal('0.000001'))
+        if number > 0 and rounded == 0:
             raise InvalidOperation
     except (InvalidOperation, ValueError):
         _invalid(f'價格來源的{label}不是有效的非負數（最多六位小數）。')
-    return format(number.quantize(Decimal('0.000001')), 'f')
+    return format(rounded, 'f')
 
 
-def _batch(value):
-    value = (value or '').strip()
-    if not value or value.upper() in ('N/A', 'NA', '-'):
-        return None
-    if _CONTROL.search(value) or len(value) > 120:
-        _invalid('價格來源的批次價格格式不正確。')
-    return value
-
-
-def _rank(row):
+def _rank(row, provider_id):
     name = row['model']
     threshold_match = _THRESHOLD.search(name)
     threshold = 2 if threshold_match and '>' in threshold_match.group() else 1 if threshold_match else 0
-    effort = 1 if re.search(r'\((?:extra[\s-]*high|high|medium|low|thinking)\)', name, re.IGNORECASE) else 0
-    deployment = _DEPLOYMENT_PRIORITY.get(row['deployment'].casefold(), len(_DEPLOYMENT_PRIORITY))
-    return threshold, effort, deployment, name.casefold()
+    effort = 1 if _EFFORT.search(name) else 0
+    provider = _PROVIDER_PRIORITY.get(provider_id, _DEFAULT_PROVIDER_PRIORITY)
+    return provider, threshold, effort, row['deployment'].casefold(), name.casefold(), provider_id
+
+
+def _providers(payload):
+    if not isinstance(payload, dict):
+        _invalid('價格來源不是 models.dev 的 JSON 物件。')
+    providers = payload.get('providers') if isinstance(payload.get('providers'), dict) else payload
+    if not providers:
+        _invalid('價格來源沒有可用的供應商資料。')
+    return providers
 
 
 def parse(text):
-    """Validate the upstream CSV and return one row per normalized model key."""
-    reader = csv.DictReader(io.StringIO(text))
-    if not reader.fieldnames:
-        _invalid('價格來源沒有 CSV 標題列。')
-    headers = {}
-    for raw in reader.fieldnames:
-        key = _header(raw)
-        if key:
-            headers.setdefault(key, raw)
-    missing = [label for field, label in _HEADERS.items()
-               if field not in ('cached', 'batch') and _header(label) not in headers]
-    if missing:
-        _invalid('價格來源缺少欄位：' + '、'.join(missing))
+    """Validate models.dev JSON and return one row per normalized model key."""
+    try:
+        payload = json.loads((text or '').lstrip('\ufeff'))
+    except (TypeError, ValueError):
+        _invalid('價格來源不是有效的 JSON。')
     rows = {}
-    for raw in reader:
-        values = {field: (raw.get(headers.get(_header(label), '')) or '')
-                  for field, label in _HEADERS.items()}
-        if not any(value.strip() for value in values.values()):
+    current_provider = {}
+    for raw_id, provider in _providers(payload).items():
+        if not isinstance(provider, dict):
+            _invalid('價格來源的供應商格式不正確。')
+        provider_id = _label(provider.get('id') or raw_id, '供應商 ID', 160)
+        deployment = _label(provider.get('name') or provider_id, '供應商名稱', 120)
+        models = provider.get('models')
+        if models is None:
             continue
-        if _header(values['unit']) != _header(UNIT):
-            _invalid(f'價格來源使用未支援的單位：{values["unit"].strip() or "空白"}。')
-        name = _label(values['model'], '模型名稱')
-        deployment = _label(values['deployment'], '部署類型', 80)
-        key = model_key(name)
-        if not key:
-            _invalid('價格來源有無法識別的模型名稱。')
-        candidate = {
-            'model_key': key,
-            'model': name,
-            'deployment': deployment,
-            'input_usd_per_million': _price(values['input'], f'{name} 的輸入價格'),
-            'cached_input_usd_per_million': _price(values['cached'], f'{name} 的快取輸入價格', required=False),
-            'output_usd_per_million': _price(values['output'], f'{name} 的輸出價格'),
-            'batch_usd_per_million': _batch(values['batch']),
-        }
-        current = rows.get(key)
-        if current is None or _rank(candidate) < _rank(current):
-            rows[key] = candidate
+        if not isinstance(models, dict):
+            _invalid(f'價格來源的 {deployment} 模型清單格式不正確。')
+        for raw_model_id, model in models.items():
+            if not isinstance(model, dict):
+                _invalid(f'價格來源的 {deployment} 模型格式不正確。')
+            cost = model.get('cost')
+            if not isinstance(cost, dict) or cost.get('input') is None or cost.get('output') is None:
+                continue
+            model_id = _label(model.get('id') or raw_model_id, '模型 ID')
+            name = _label(model.get('name') or model_id, '模型名稱', 200)
+            key = model_key(model_id)
+            if not key:
+                _invalid('價格來源有無法識別的模型 ID。')
+            candidate = {
+                'model_key': key,
+                'model': name,
+                'deployment': deployment,
+                'input_usd_per_million': _price(cost['input'], f'{name} 的輸入價格'),
+                'cached_input_usd_per_million': (
+                    _price(cost['cache_read'], f'{name} 的快取輸入價格')
+                    if cost.get('cache_read') is not None else None
+                ),
+                'output_usd_per_million': _price(cost['output'], f'{name} 的輸出價格'),
+                'batch_usd_per_million': None,
+            }
+            current = rows.get(key)
+            if current is None or _rank(candidate, provider_id) < _rank(current, current_provider[key]):
+                rows[key] = candidate
+                current_provider[key] = provider_id
     if len(rows) < MIN_ROWS:
         _invalid(f'價格來源只有 {len(rows)} 筆可用模型，為避免覆蓋既有價格已取消更新。')
     return sorted(rows.values(), key=lambda row: row['model_key'])
@@ -204,7 +218,8 @@ def parse(text):
 
 def fetch(url, etag=None, last_modified=None):
     """Return ``(text, etag, last_modified, not_modified)``; errors stay generic."""
-    headers = {'User-Agent': 'Vidora-pricing-catalog/1.0', 'Accept': 'text/csv,text/plain;q=0.9,*/*;q=0.1'}
+    headers = {'User-Agent': 'Vidora-pricing-catalog/2.0',
+               'Accept': 'application/json,text/json;q=0.9,*/*;q=0.1'}
     if etag:
         headers['If-None-Match'] = etag
     if last_modified:
