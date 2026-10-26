@@ -720,7 +720,7 @@ function renderList(section, data) {
   const root = element("div");
   const notes = {
     users: "管理角色由部署環境授權，無法在此授予或移除；營運僅可編輯一般使用者，唯讀角色顯示遮蔽紀錄。額度按 UTC 月份計算；留白代表不限次數，0 代表禁止新 AI 請求。",
-    services: "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。連線測試只讀取 models，不發出推論請求；轉錄測試會使用你選取的本機音訊發出實際推論，音訊與逐字稿不會保存。",
+    services: "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。連線測試會讀取 models，並為對話服務送出 SAY HI 測試推論以顯示回覆；推論會計入 AI 使用紀錄與配額，但不保存提示詞或回覆。轉錄服務請使用測試轉錄驗證實際推論，音訊與逐字稿不會保存。",
     keys: "新增金鑰需要部署設定 VIDORA_KEY_ENCRYPTION_KEY，後端以 AES-GCM 加密儲存。環境金鑰只能檢視狀態；使用中的金鑰無法刪除，請先解除服務綁定。",
     usage: "僅儲存請求中繼資料，不包含提示詞、模型回答、圖片或音訊。依影片 ID 分組列出；展開影片會載入其 AI 事件，事件可再展開查看完整詳情。Token 未回報時顯示「—」，不推估實際帳單費用。日期為含起訖兩日的 UTC 日期。",
     errors: "顯示經遮蔽的錯誤摘要，不提供原始追蹤堆疊。標記已處理只更新追蹤狀態，不會重新執行原工作。日期範圍包含起訖兩日（UTC）。",
@@ -1072,15 +1072,17 @@ async function testService(service, trigger) {
   if (adminState.pending.has(key)) return;
   adminState.pending.add(key);
   trigger.disabled = true;
-  showRecord("服務連線測試", [["服務", service.name], ["測試方式", "僅 GET models，不發出推論請求。"]]);
+  const inference = service.kind === "chat";
+  showRecord("服務連線測試", [["服務", service.name], ["測試方式", inference ? "GET models，並送出 SAY HI 測試推論。" : "僅 GET models；轉錄推論請使用測試轉錄。"]]);
   const generation = adminState.detailGeneration;
   const output = element("div");
-  output.append(loading("正在讀取模型清單，檢查端點連線…"));
+  output.append(loading(inference ? "正在讀取模型清單並送出 SAY HI 測試推論…" : "正在讀取模型清單，檢查端點連線…"));
   $("#detailContent").append(output);
   try {
     const result = await api(`/api/admin/services/${encodeURIComponent(service.id)}/test`, { method: "POST" });
     if (generation !== adminState.detailGeneration || !adminState.authorized) return;
-    output.replaceChildren(element("p", `test-result${result.ok ? "" : " error"}`, `${result.ok ? "連線成功" : "連線未成功"}\n${result.message || ""}\n耗時：${duration(result.latency_ms)}\n這是連線測試，不代表實際推論品質或即時外部服務健康。`));
+    const reply = result.reply ? `\n測試回覆：${result.reply}` : "";
+    output.replaceChildren(element("p", `test-result${result.ok ? "" : " error"}`, `${result.ok ? "連線成功" : "連線未成功"}\n${result.message || ""}${reply}\n耗時：${duration(result.latency_ms)}\n這是連線測試，不代表實際推論品質或即時外部服務健康。`));
   } catch (error) {
     if (generation === adminState.detailGeneration && adminState.authorized) output.replaceChildren(element("p", "test-result error", error.message));
   } finally { adminState.pending.delete(key); trigger.disabled = false; }
@@ -1440,7 +1442,7 @@ async function openServiceEditor(service = null, clone = false) {
   const enabled = checkboxField("enabled", "啟用服務", service ? service.enabled : true);
   const isDefault = checkboxField("is_default", "設為此類型的預設服務", service ? service.is_default : false);
   const note = element("p", "inline-note warning", "同一類型只會保留一個預設服務。已有後台設定、但未啟用預設服務時，該能力會停用，不會自動回退到環境設定。環境服務本身無法編輯或刪除。");
-  showEditor(editing ? "編輯 AI 服務" : clone ? "建立自訂服務設定" : "新增 AI 服務", "先綁定金鑰、指定模型，再選擇是否設為預設。儲存後可執行不含推論的連線測試。", [name.node, kind.node, url.node, protocol.node, key.node, model.node, modelPicker, enabled.node, isDefault.node, note], async () => {
+  showEditor(editing ? "編輯 AI 服務" : clone ? "建立自訂服務設定" : "新增 AI 服務", "先綁定金鑰、指定模型，再選擇是否設為預設。儲存後可執行連線測試；對話服務會送出 SAY HI 測試推論。", [name.node, kind.node, url.node, protocol.node, key.node, model.node, modelPicker, enabled.node, isDefault.node, note], async () => {
     validateApiEndpoint(url.input.value.trim());
     if ((!editing || isDefault.input.checked || service?.is_default) && !await askConfirm("確認 AI 服務設定？", `類型：${kindLabel(kind.input.value)}\n${isDefault.input.checked && enabled.input.checked ? "此服務將成為該類型的預設服務，取代原本的預設選擇。" : "此變更可能使該類型沒有啟用中的預設服務，並停用對應 AI 能力；不會自動回退到環境服務。"}`, "確認儲存", false)) return false;
     await api(editing ? `/api/admin/services/${encodeURIComponent(service.id)}` : "/api/admin/services", {

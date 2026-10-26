@@ -691,6 +691,49 @@ def test_transcription(actor, service_id, audio_path):
     }
 
 
+TEST_COMPLETION_PROMPT = "SAY HI"
+TEST_COMPLETION_REPLY_LIMIT = 500
+
+
+def _chat_test_provider(service_id, base_url, model, protocol, key, name, key_id):
+    from . import ai
+    return {
+        "api_key": key,
+        "base_url": ai._openai_base_url(base_url, protocol),
+        "model": model,
+        "protocol": protocol,
+        "service_id": service_id,
+        "service_name": name,
+        "key_id": key_id,
+    }
+
+
+def _chat_test_error(error):
+    message = str(error)
+    if isinstance(error, RuntimeError) and message.startswith(
+        ("AI 服務回應", "無法連線至 AI 服務", "AI 服務在 ")
+    ):
+        return "測試推論失敗：" + message
+    return "測試推論失敗；未保存提示詞或供應商回應內容。請確認模型、端點與 API 格式。"
+
+
+def _test_chat_completion(actor, service_id, provider):
+    from . import ai, usage
+    try:
+        with usage.context(actor, operation="管理員對話模型測試"):
+            reply = ai.complete([{"role": "user", "content": TEST_COMPLETION_PROMPT}], provider=provider)
+    except AdminError:
+        raise
+    except Exception as error:
+        audit(actor, "service.test_failed", service_id, "stage=inference")
+        raise AdminError(502, _chat_test_error(error)) from None
+    text = reply.strip() if isinstance(reply, str) else ""
+    if not text:
+        audit(actor, "service.test_failed", service_id, "stage=inference")
+        raise AdminError(502, "測試推論未取得模型回覆；未保存提示詞或供應商回應內容。")
+    return text[:TEST_COMPLETION_REPLY_LIMIT]
+
+
 def test_service(actor, service_id):
     if service_id.startswith("env-"):
         kind = service_id[4:]
@@ -699,12 +742,14 @@ def test_service(actor, service_id):
             raise AdminError(404, "找不到 AI 服務。")
         base_url, key = _base_url(provider["base_url"]), provider["api_key"]
         protocol = provider.get("protocol", "auto")
+        model, name, key_id = provider["model"], f"環境預設 / {kind}", f"environment:{kind}"
     else:
         with store.connect() as db:
             row = db.execute("SELECT * FROM ai_services WHERE id = ?", (service_id,)).fetchone()
         if row is None:
             raise AdminError(404, "找不到 AI 服務。")
-        base_url, key, protocol = row["base_url"], _key_value(row["key_id"]), row["protocol"]
+        kind, base_url, protocol = row["kind"], row["base_url"], row["protocol"]
+        key, model, name, key_id = _key_value(row["key_id"]), row["model"], row["name"], row["key_id"]
     if not key:
         raise AdminError(409, "此服務尚無可用金鑰。")
     url, headers = _models_endpoint(base_url, protocol, key)
@@ -722,9 +767,20 @@ def test_service(actor, service_id):
         detail = _provider_failure_detail(error, base_url, protocol)
         audit(actor, "service.test_failed", service_id)
         raise AdminError(502, f"無法讀取供應商模型清單{detail}，請檢查網址、金鑰與伺服器網路；未送出推論請求。") from None
+    if kind != "chat":
+        elapsed = int((time.monotonic() - start) * 1000)
+        audit(actor, "service.test", service_id)
+        return {"ok": True, "message": "模型清單連線成功；轉錄推論請使用「測試轉錄」。", "latency_ms": elapsed}
+    provider = _chat_test_provider(service_id, base_url, model, protocol, key, name, key_id)
+    reply = _test_chat_completion(actor, service_id, provider)
     elapsed = int((time.monotonic() - start) * 1000)
-    audit(actor, "service.test", service_id)
-    return {"ok": True, "message": "模型清單連線成功；未測試推論能力。", "latency_ms": elapsed}
+    audit(actor, "service.test", service_id, f"reply_chars={len(reply)}")
+    return {
+        "ok": True,
+        "message": f"模型清單連線成功；已送出 {TEST_COMPLETION_PROMPT} 測試推論並取得回覆。",
+        "latency_ms": elapsed,
+        "reply": reply,
+    }
 
 
 MODEL_LIST_LIMIT = 500
