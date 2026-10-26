@@ -369,8 +369,9 @@
     </details>
     <section class="add-video-panel" id="urlImportPanel" role="tabpanel" aria-labelledby="urlImportTab">
       <form id="videoUrlForm">
-        <label for="videoUrlInput">影片網址</label>
-        <input id="videoUrlInput" type="url" maxlength="2048" placeholder="https://…" autocomplete="url" required>
+        <label for="videoUrlInput">影片網址或 YouTube 播放清單網址</label>
+        <input id="videoUrlInput" type="url" maxlength="2048" placeholder="https://youtube.com/playlist?list=…" autocomplete="url" required>
+        <p class="processing-language-note">YouTube 播放清單會拆成獨立影片匯入；其他網址仍一次匯入一部。</p>
         <label for="urlImportFolderSelect">儲存到資料夾</label>
         <select id="urlImportFolderSelect"></select>
         <div class="url-import-status" id="urlImportStatus" role="status" hidden></div>

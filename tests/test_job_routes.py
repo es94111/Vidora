@@ -11,6 +11,61 @@ OWNER = "local"
 OTHER_OWNER = "someone@example.com"
 
 
+class UrlImportRouteTests(ApiTestCase):
+    def test_youtube_playlist_entries_become_independent_processing_jobs(self):
+        playlist = {
+            "title": "課程播放清單",
+            "entries": [
+                {"id": "abcdefghijk", "title": "第一課", "url": "https://www.youtube.com/watch?v=abcdefghijk"},
+                {"id": "lmnopqrstuv", "title": "第二課", "url": "https://www.youtube.com/watch?v=lmnopqrstuv"},
+            ],
+            "skipped_count": 1,
+            "truncated": False,
+            "total_count": 3,
+        }
+        with mock.patch.object(server, "_validate_public_url", side_effect=lambda url: url), mock.patch.object(server, "is_youtube_playlist_url", return_value=True), mock.patch.object(server, "extract_youtube_playlist", return_value=playlist), mock.patch.object(server, "_start_processing_job") as start_job:
+            status, payload = self.request("POST", "/api/videos/import-url", {
+                "url": "https://www.youtube.com/playlist?list=PL123",
+            })
+
+        self.assertEqual(status, 202)
+        self.assertEqual(payload["playlist_title"], "課程播放清單")
+        self.assertEqual(payload["imported_count"], 2)
+        self.assertEqual(payload["skipped_count"], 1)
+        self.assertEqual(len(payload["videos"]), 2)
+        self.assertEqual(len(payload["jobs"]), 2)
+        self.assertEqual(start_job.call_count, 2)
+        for video, job, expected_url in zip(
+                payload["videos"], payload["jobs"],
+                (entry["url"] for entry in playlist["entries"])):
+            stored_video = store.get_video(video["id"], owner=OWNER)
+            stored_job = store.get_processing_job(job["id"], owner=OWNER)
+            self.assertEqual(stored_video["source_url"], expected_url)
+            self.assertEqual(stored_job["video_id"], video["id"])
+            self.assertEqual(stored_job["kind"], "pipeline")
+            self.assertEqual(stored_job["params"]["source_url"], expected_url)
+
+    def test_a_regular_video_url_keeps_the_single_video_response(self):
+        with mock.patch.object(server, "_validate_public_url", side_effect=lambda url: url), mock.patch.object(server, "is_youtube_playlist_url", return_value=False), mock.patch.object(server, "extract_youtube_playlist") as extract, mock.patch.object(server, "_start_processing_job"):
+            status, payload = self.request("POST", "/api/videos/import-url", {
+                "url": "https://example.com/video.mp4",
+            })
+        self.assertEqual(status, 202)
+        self.assertIn("video", payload)
+        self.assertIn("job", payload)
+        self.assertNotIn("videos", payload)
+        extract.assert_not_called()
+        self.assertEqual(payload["video"]["source_url"], "https://example.com/video.mp4")
+
+    def test_playlist_extraction_errors_do_not_create_videos(self):
+        with mock.patch.object(server, "_validate_public_url", side_effect=lambda url: url), mock.patch.object(server, "is_youtube_playlist_url", return_value=True), mock.patch.object(server, "extract_youtube_playlist", side_effect=ValueError("播放清單中沒有可匯入的影片。")):
+            status, payload = self.request("POST", "/api/videos/import-url", {
+                "url": "https://www.youtube.com/playlist?list=PL123",
+            })
+        self.assertEqual(status, 400)
+        self.assertIn("沒有可匯入", payload["error"])
+
+
 class JobApiTestCase(ApiTestCase):
     """The job routes are driven with one video that already holds media."""
 

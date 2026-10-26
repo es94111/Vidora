@@ -1395,8 +1395,8 @@ async function importVideoFromUrl(url) {
   if (!selection) return;
   submit.disabled = true;
   cancel.disabled = true;
-  submit.textContent = "下載中…";
-  status.textContent = "已送出影片網址；下載與後續處理會在背景執行，可以關閉此頁稍後查看。";
+  submit.textContent = "正在加入…";
+  status.textContent = "已送出網址；下載與後續處理會在背景執行，播放清單會拆成個別影片。";
   status.hidden = false;
   try {
     const result = await request("/api/videos/import-url", {
@@ -1408,8 +1408,17 @@ async function importVideoFromUrl(url) {
       }),
     });
     $("#videoUrlDialog").close();
-    await refreshVideos(result.video.id);
-    notify("影片已加入清單，背景下載與處理已開始");
+    const importedVideos = Array.isArray(result.videos) ? result.videos : [result.video].filter(Boolean);
+    if (importedVideos.length) await refreshVideos(importedVideos[0].id);
+    if (Array.isArray(result.videos)) {
+      const count = Number(result.imported_count) || importedVideos.length;
+      const skipped = Number(result.skipped_count) || 0;
+      const message = [`播放清單已加入 ${count} 部影片，背景下載與處理已開始`];
+      if (skipped) message.push(`略過 ${skipped} 個無法匯入或超出上限的項目`);
+      notify(message.join("；"));
+    } else {
+      notify("影片已加入清單，背景下載與處理已開始");
+    }
   } catch (error) {
     status.textContent = error.message;
     submit.disabled = false;
