@@ -79,6 +79,11 @@ class PricingCatalogTests(AdminStoreTestCase):
         self.assertEqual(pricing_catalog.model_key('Claude Opus 4.6 (Thinking)'), 'claude-opus-4-6')
         self.assertEqual(pricing_catalog.model_key('GLM 5.2 (Cloud)'), 'glm-5-2-cloud')
         self.assertNotEqual(pricing_catalog.model_key('GLM 5.2 (Cloud)'), pricing_catalog.model_key('GLM 5.2'))
+        self.assertEqual(pricing_catalog.model_key('google/gemini-3.5-transcribe'), 'gemini-3-5-transcribe')
+        self.assertEqual(
+            pricing_catalog.model_key('accounts/fireworks/models/llama-v3p1-70b'),
+            'llama-v3p1-70b',
+        )
         self.assertEqual(pricing_catalog.model_key(''), '')
         self.assertEqual(pricing_catalog.model_key(None), '')
 
@@ -95,6 +100,52 @@ class PricingCatalogTests(AdminStoreTestCase):
         self.assertEqual(rows['glm-5-2']['input_usd_per_million'], '1.120000')
         self.assertNotIn('image-only', rows)
         self.assertEqual(len(rows), 5)
+
+    def test_provider_prefixed_ids_use_the_bare_model_name(self):
+        extra = provider('vercel', 'Vercel', [
+            model('google/gemini-3.5-transcribe', 'Gemini 3.5 Transcribe', 2, 12),
+            model('openai/gpt-5.4', 'GPT-5.4', 9, 90),
+        ])
+        rows = {row['model_key']: row for row in pricing_catalog.parse(catalog_json(*(MODELS + (extra,))))}
+        self.assertEqual(rows['gemini-3-5-transcribe']['deployment'], 'Vercel')
+        self.assertEqual(rows['gemini-3-5-transcribe']['input_usd_per_million'], '2.000000')
+        self.assertEqual(rows['gemini-3-5-transcribe']['output_usd_per_million'], '12.000000')
+        self.assertEqual(rows['gpt-5-4']['deployment'], 'OpenAI')
+
+    def test_lookup_reads_legacy_prefixed_catalog_rows(self):
+        with store.connect() as db:
+            db.execute(
+                "INSERT INTO ai_pricing_catalog (model_key, model, deployment, input_usd_per_million,"
+                " cached_input_usd_per_million, output_usd_per_million, batch_usd_per_million, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ('google-gemini-3-5-transcribe', 'Gemini 3.5 Transcribe', 'Vercel',
+                 '2.000000', None, '12.000000', None, store._now()),
+            )
+            db.execute(
+                "INSERT INTO ai_pricing_catalog (model_key, model, deployment, input_usd_per_million,"
+                " cached_input_usd_per_million, output_usd_per_million, batch_usd_per_million, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ('my-gpt-5-4', 'My GPT 5.4', 'Custom', '9.000000', None, '90.000000', None, store._now()),
+            )
+        with store.connect() as db:
+            price = pricing_catalog.lookup(db, 'gemini-3.5-transcribe')
+            namespaced = pricing_catalog.lookup(db, 'google/gemini-3.5-transcribe')
+            unrelated = pricing_catalog.lookup(db, 'gpt-5.4')
+        for row in (price, namespaced):
+            self.assertEqual((row['input_usd_per_million'], row['output_usd_per_million']),
+                             ('2.000000', '12.000000'))
+        self.assertIsNone(unrelated)
+
+    def test_prefixed_catalog_model_prices_recorded_requests_after_sync(self):
+        self.infer(model='gemini-3.5-transcribe', tokens={'input_tokens': 1000000, 'output_tokens': 0})
+        self.assertEqual(costs.report()['totals']['unknown'], 1)
+        extra = provider('vercel', 'Vercel', [
+            model('google/gemini-3.5-transcribe', 'Gemini 3.5 Transcribe', 2, 12),
+        ])
+        result = self.sync(catalog_json(*(MODELS + (extra,))))
+        self.assertEqual(result['backfilled'], 1)
+        self.assertEqual(costs.report()['totals']['estimated_usd'], '2.000000')
+        self.assertEqual(costs.report()['unpriced'], [])
 
     def test_parse_accepts_the_catalog_wrapper_and_rounds_float_noise(self):
         rows = {row['model_key']: row for row in pricing_catalog.parse(
