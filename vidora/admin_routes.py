@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import tempfile
 import urllib.parse
 
 from . import access, admin, alerts, auth, backups, costs, login_limits, pricing_catalog, quality, rate_limits, store
@@ -33,6 +34,11 @@ def _max_upload_bytes():
 
 class AdminRoutes:
     def _admin_api(self, method, path, raw_query):
+        suffix = path[len("/api/admin/"):].rstrip("/")
+        transcription_upload = method == "POST" and re.fullmatch(r"services/[^/]+/test-transcription", suffix)
+        keep_alive_after_upload = not self.close_connection
+        if transcription_upload:
+            self.close_connection = True
         user = auth.read_session(self._cookie(auth.COOKIE_NAME)) if auth.enabled() else None
         decision = self._rate_limit("admin", user["email"] if user else "ip:" + self._login_client_ip)
         if decision is None:
@@ -51,11 +57,15 @@ class AdminRoutes:
                 return
             if self.headers.get("Sec-Fetch-Site", "") not in {"", "same-origin", "none"}:
                 return self._error(403, "跨來源修改要求已拒絕。")
+            content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
             if suffix == "backups/upload":
-                content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
                 if content_type not in {"application/octet-stream", "application/x-tar", "application/vnd.vidora.backup"}:
                     return self._error(415, "上傳備份檔必須是二進位檔案 (application/octet-stream)。")
-            elif self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+            elif re.fullmatch(r"services/[^/]+/test-transcription", suffix):
+                if content_type != "application/octet-stream":
+                    self.close_connection = True
+                    return self._error(415, "音訊樣本必須以 application/octet-stream 上傳。")
+            elif content_type != "application/json":
                 return self._error(415, "後台修改操作只接受 application/json。")
         if not capability:
             return self._error(404, "找不到後台路徑。")
@@ -67,6 +77,11 @@ class AdminRoutes:
                 return self._admin_get(suffix, query, actor)
             if method == "POST" and suffix == "backups/upload":
                 return self._admin_upload_backup(actor)
+            match = re.fullmatch(r"services/([^/]+)/test-transcription", suffix)
+            if method == "POST" and match:
+                return self._admin_test_transcription(
+                    actor, urllib.parse.unquote(match[1]), keep_alive_after_upload
+                )
             try:
                 payload = self._body(limit=65536)
             except (ValueError, TypeError, json.JSONDecodeError):
@@ -159,6 +174,55 @@ class AdminRoutes:
             return self._error(413, f"檔案超過上傳上限（{_size_label(max_upload)}）。")
         backup = backups.upload_backup(actor, self.rfile, length)
         return self._json(201, {"backup": backup})
+
+    def _admin_test_transcription(self, actor, service_id, keep_alive_after_upload):
+        from . import ai
+
+        def reject(status, message):
+            self.close_connection = True
+            return self._error(status, message)
+
+        extension = self.headers.get("X-Audio-Extension", "").strip().lower()
+        if extension not in ai.GEMINI_AUDIO_TYPES:
+            return reject(415, "不支援此音訊格式；請選擇 WAV、MP3、AIFF、AAC、OGG、FLAC、M4A、OPUS 或 WEBM。")
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return reject(400, "音訊上傳要求缺少有效的 Content-Length。")
+        if length <= 0:
+            return reject(400, "音訊樣本不可為空。")
+        try:
+            max_upload = _max_upload_bytes()
+        except admin.AdminError:
+            self.close_connection = True
+            raise
+        if length > max_upload:
+            return reject(413, f"音訊樣本超過上傳上限（{_size_label(max_upload)}）。")
+        audio_path = None
+        body_complete = False
+        try:
+            store.DATA_DIR.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=store.DATA_DIR, suffix=extension, delete=False) as audio:
+                audio_path = audio.name
+                remaining = length
+                while remaining:
+                    chunk = self.rfile.read(min(256 * 1024, remaining))
+                    if not chunk:
+                        raise admin.AdminError(400, "音訊上傳資料不完整。")
+                    audio.write(chunk)
+                    remaining -= len(chunk)
+            body_complete = True
+            self.close_connection = not keep_alive_after_upload
+            result = admin.test_transcription(actor, service_id, audio_path)
+            return self._json(200, result)
+        except Exception:
+            if not body_complete:
+                self.close_connection = True
+            raise
+        finally:
+            if audio_path is not None:
+                from pathlib import Path
+                Path(audio_path).unlink(missing_ok=True)
 
     def _admin_write(self, method, suffix, payload, actor):
         if method == "PUT" and suffix == "login-rate-limit":

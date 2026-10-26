@@ -138,6 +138,26 @@ class RequestRoutingTests(unittest.TestCase):
         self.assertIn("speech-model", args[1].decode("utf-8", "replace"))
         self.assertIn("multipart/form-data", kwargs["content_type"])
 
+    def test_transcription_accepts_the_selected_service_and_preserves_sample_format(self):
+        provider = {
+            "api_key": "selected-service-key", "base_url": "https://selected.example/v1",
+            "model": "selected-model", "protocol": "openai_compatible",
+        }
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.dict(os.environ, dict(CHAT_ENV, **SPEECH_ENV), clear=True), \
+                mock.patch.object(ai, "_request", return_value={"segments": []}) as request:
+            audio = Path(directory) / "sample.m4a"
+            audio.write_bytes(b"sample audio")
+            ai.transcribe_audio(str(audio), provider=provider)
+        args, kwargs = request.call_args
+        self.assertEqual(args[0], "https://selected.example/v1/audio/transcriptions")
+        self.assertEqual(args[2], "selected-service-key")
+        self.assertIn('filename="speech.m4a"', args[1].decode("utf-8", "replace"))
+        self.assertIn("Content-Type: audio/m4a", args[1].decode("utf-8", "replace"))
+        self.assertIn("selected-model", args[1].decode("utf-8", "replace"))
+        self.assertNotIn("speech-key", args[1].decode("utf-8", "replace"))
+        self.assertIn("multipart/form-data", kwargs["content_type"])
+
     def test_a_missing_key_names_the_provider_that_is_missing_it(self):
         with tempfile.NamedTemporaryFile(suffix=".wav") as audio, \
                 mock.patch.dict(os.environ, {}, clear=True):
