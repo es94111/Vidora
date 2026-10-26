@@ -431,6 +431,17 @@ class GeminiTranscriptionTests(unittest.TestCase):
         self.assertEqual(transcript["text"], "逐字稿")
         self.assertEqual(transcript["segments"], [], "plain text leaves the clip as one cue")
 
+    def test_an_explicit_custom_admin_model_is_sent_to_gemini_unchanged(self):
+        provider = ai._gemini_transcription_provider({
+            "api_key": "admin-configured-key",
+            "base_url": "https://generativelanguage.googleapis.com/v1beta",
+            "model": "admin-entered-proprietary-model-v9",
+            "model_is_explicit": True,
+        })
+        with mock.patch.object(ai, "_gemini_request", return_value=interaction_response("custom model transcript")) as request:
+            ai._gemini_transcribe(provider, str(self.audio))
+        self.assertEqual(request.call_args.args[2]["model"], "admin-entered-proprietary-model-v9")
+
     def test_a_reply_that_asks_for_the_clip_is_reported_as_missing_audio(self):
         with self.assertRaises(RuntimeError) as raised:
             self.transcribe(interaction_response("請提供音訊檔案或連結。"))

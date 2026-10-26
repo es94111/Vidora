@@ -78,7 +78,7 @@ class AdministrationRoleApiTests(AdminApiTestCase):
             if path in {"users", "usage", "errors", "audit"}:
                 self.assertNotIn(OWNER, json.dumps(data))
                 self.assertNotIn("private detail", json.dumps(data))
-        for path in ("keys", "retention", "export/usage", "export/errors", "export/audit", "pricing", "budgets", "backups", "alerts/settings"):
+        for path in ("keys", "retention", "transcription-retries", "export/usage", "export/errors", "export/audit", "pricing", "budgets", "backups", "alerts/settings"):
             status, _ = self.api("GET", "/api/admin/" + path, email=VIEWER)
             self.assertEqual(status, 403, path)
         status, _ = self.api("PUT", self.user_path(OWNER), {"monthly_limit": 9}, email=VIEWER)
@@ -96,7 +96,7 @@ class AdministrationRoleApiTests(AdminApiTestCase):
         error_id = admin.record_error("http", "service error")
         status, _ = self.api("PUT", "/api/admin/errors/" + error_id, {"resolved": True}, email=OPERATOR)
         self.assertEqual(status, 200)
-        for path in ("keys", "retention", "export/usage", "backups", "budgets"):
+        for path in ("keys", "retention", "transcription-retries", "export/usage", "backups", "budgets"):
             self.assertEqual(self.api("GET", "/api/admin/" + path, email=OPERATOR)[0], 403)
         self.assertEqual(self.api("POST", "/api/admin/services", {}, email=OPERATOR)[0], 403)
         self.assertEqual(self.api("POST", "/api/admin/services/models", {}, email=OPERATOR)[0], 403)

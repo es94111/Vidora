@@ -66,6 +66,7 @@ const jobs = [
 ];
 const logs = Array.from({ length: 102 }, (_, index) => ({ id: index + 1, level: "info", stage: "process", message: `日誌 ${index + 1}`, created_at: stamp }));
 let loginRateLimit = { attempts: 10, window_seconds: 300, cooldown_seconds: 600 };
+let transcriptionRetrySettings = { transcription_retry_count: 3, transcription_retry_delay_seconds: 30 };
 let retention = { usage_days: 90, error_days: 90, audit_days: 365, minimum_audit_days: 30, last_cleanup_at: "" };
 const health = { status: "ok", checked_at: stamp, checks: [{ name: "SQLite", status: "ok", detail: "本機設定正常" }], storage: { total_bytes: 1024 ** 3, free_bytes: 1024 ** 2, database_bytes: 2048 } };
 let alertSettings = {
@@ -184,6 +185,10 @@ function fixture(path, url, method, body) {
   if (path === "/api/admin/retention") {
     if (method === "PUT") retention = { ...retention, ...body };
     return retention;
+  }
+  if (path === "/api/admin/transcription-retries") {
+    if (method === "PUT") transcriptionRetrySettings = { ...body };
+    return transcriptionRetrySettings;
   }
   if (path === "/api/admin/retention/cleanup") return { deleted: { usage: 2, errors: 1, audit: 0 } };
   if (path === "/api/admin/alerts/settings") {
@@ -1038,6 +1043,14 @@ try {
   assert.equal(await cdp.evaluate('document.querySelector(".empty-state") !== null'), true);
 
   await cdp.evaluate("navigate('jobs')");
+  await clickText("轉錄重試設定");
+  await waitFor('document.querySelector("#editorDialog").open');
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-transcription_retry_count").value'), "3");
+  await submitEditor({ transcription_retry_count: "2", transcription_retry_delay_seconds: "45" });
+  await editorClosed();
+  assert.deepEqual(lastMutation("/api/admin/transcription-retries").body, {
+    transcription_retry_count: 2, transcription_retry_delay_seconds: 45,
+  });
   await clickText("詳情 / 日誌");
   await waitFor('document.querySelectorAll(".log-list li").length === 100');
   await clickText("載入較後的日誌", "#detailContent");

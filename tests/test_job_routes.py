@@ -389,12 +389,60 @@ class PipelineHandlerTests(StoreTestCase):
             finished = service.run_job(job["id"])
         return job, finished, transcribe
 
+    def test_completed_transcription_clips_survive_failure_and_are_reused_on_retry(self):
+        video = self.make_media_video_with_media()
+        store.replace_segments(video["id"], [
+            {"start_ms": 0, "end_ms": 400, "source_text": "existing subtitle"},
+        ], owner=OWNER)
+        job = store.create_processing_job(video["id"], owner=OWNER, kind="transcribe")
+        first_clip = {"start_ms": 0, "end_ms": 500, "source_text": "saved clip"}
+        second_clip = {"start_ms": 500, "end_ms": 900, "source_text": "retried clip"}
+        calls = []
+
+        def transcribe(path, duration_ms, language, candidates=None, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                kwargs["on_clip_complete"](0, 0, 0.5, [first_clip], "en")
+                raise server.speech.TranscriptionClipError(
+                    1, 0.5, 1, 4, RuntimeError("provider quota exhausted"),
+                )
+            self.assertEqual(kwargs["completed_clips"], {"0": {"segments": [first_clip], "detected": "en"}})
+            return [first_clip, second_clip], "en"
+
+        service = self.make_service()
+        with mock.patch.object(server.admin, "transcription_retry_settings", return_value={
+            "transcription_retry_count": 2,
+            "transcription_retry_delay_seconds": 0.25,
+        }), mock.patch.object(server.speech, "transcribe_video", side_effect=transcribe):
+            failed = service.run_job(job["id"])
+            self.assertEqual(failed["status"], "failed")
+            self.assertIn("provider quota exhausted", failed["error"])
+            self.assertEqual(failed["checkpoint"]["transcription_partial"]["clips"]["0"]["segments"], [first_clip])
+            self.assertEqual(
+                [item["source_text"] for item in store.list_segments(video["id"])],
+                ["existing subtitle"],
+            )
+
+            retry = store.retry_processing_job(job["id"], owner=OWNER)
+            completed = service.run_job(retry["id"])
+
+        self.assertEqual(completed["status"], "completed")
+        self.assertNotIn("transcription_partial", completed["checkpoint"])
+        self.assertEqual(len(calls), 2)
+        for call in calls:
+            self.assertEqual(call["max_retries"], 2)
+            self.assertEqual(call["retry_delay_seconds"], 0.25)
+        self.assertEqual(
+            [item["source_text"] for item in store.list_segments(video["id"])],
+            ["saved clip", "retried clip"],
+        )
+
     def test_progress_moves_while_the_clips_are_transcribed(self):
         video = self.make_media_video_with_media()
         job = store.create_processing_job(video["id"], owner=OWNER, kind="transcribe")
         seen = []
 
-        def transcribe(path, duration_ms, language, candidates=None, on_progress=None):
+        def transcribe(path, duration_ms, language, candidates=None, on_progress=None, **kwargs):
             self.assertIsNotNone(on_progress)
             on_progress(0, 4)
             seen.append(store.get_processing_job(job["id"], owner=OWNER)["progress"])
@@ -592,7 +640,7 @@ class PipelineHandlerTests(StoreTestCase):
         job = store.create_processing_job(video["id"], auto_process=True, owner=OWNER)
         service = self.make_service()
 
-        def cancel_after_transcribe(path, duration_ms, language, candidates=None, on_progress=None):
+        def cancel_after_transcribe(path, duration_ms, language, candidates=None, on_progress=None, **kwargs):
             store.request_job_cancel(job["id"], owner=OWNER)
             return [{"start_ms": 0, "end_ms": 500, "source_text": "hello"}], ""
 

@@ -44,7 +44,7 @@ class TranscriptionProgressTests(unittest.TestCase):
 
 
 class TranscriptionConcurrencyTests(unittest.TestCase):
-    def _transcribe(self, clip_count, concurrency, transcribe):
+    def _transcribe(self, clip_count, concurrency, transcribe, **options):
         ranges = [(index * 60.0, index * 60.0 + 30.0) for index in range(clip_count)]
         with mock.patch.dict(os.environ, {"VIDORA_TRANSCRIPTION_CONCURRENCY": str(concurrency)}), \
                 mock.patch.object(speech, "_duration_seconds", return_value=clip_count * 60.0), \
@@ -52,7 +52,7 @@ class TranscriptionConcurrencyTests(unittest.TestCase):
                 mock.patch.object(speech.shutil, "which", return_value="/usr/bin/ffmpeg"), \
                 mock.patch.object(speech.subprocess, "run", return_value=mock.Mock(returncode=0, stderr="")), \
                 mock.patch.object(speech, "transcribe_audio", side_effect=transcribe):
-            return speech.transcribe_video("video.mp4", clip_count * 60000, "en")
+            return speech.transcribe_video("video.mp4", clip_count * 60000, "en", **options)
 
     def test_clips_are_sent_to_the_provider_in_parallel(self):
         barrier = threading.Barrier(4, timeout=5)
@@ -78,6 +78,65 @@ class TranscriptionConcurrencyTests(unittest.TestCase):
         segments, detected = self._transcribe(3, 3, transcribe)
         self.assertEqual(detected, "en")
         self.assertEqual([item["source_text"] for item in segments], ["clip 0", "clip 1", "clip 2"])
+
+    def test_failed_clip_retries_and_persists_its_success(self):
+        calls = []
+        retries = []
+        completed = []
+
+        def transcribe(path, language):
+            calls.append(path)
+            if len(calls) == 1:
+                raise RuntimeError("temporary provider failure")
+            return {"segments": [{"start": 0, "end": 1, "text": "hello"}], "language": "en"}
+
+        segments, detected = self._transcribe(
+            1, 1, transcribe, max_retries=2, retry_delay_seconds=0,
+            on_clip_retry=lambda *args: retries.append(args),
+            on_clip_complete=lambda *args: completed.append(args),
+        )
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(retries[0][3], 1)
+        self.assertIsInstance(retries[0][4], RuntimeError)
+        self.assertEqual(completed[0][0], 0)
+        self.assertEqual(segments[0]["source_text"], "hello")
+        self.assertEqual(detected, "en")
+
+    def test_completed_clips_are_reused_without_another_provider_request(self):
+        calls = []
+        progress = []
+        saved_segment = {"start_ms": 0, "end_ms": 500, "source_text": "saved", "translated_text": ""}
+
+        def transcribe(path, language):
+            calls.append(path)
+            return {"segments": [{"start": 0, "end": 1, "text": "fresh"}], "language": "en"}
+
+        segments, detected = self._transcribe(
+            2, 2, transcribe,
+            completed_clips={"0": {"segments": [saved_segment], "detected": "en"}},
+            on_progress=lambda done, total: progress.append((done, total)),
+        )
+        self.assertEqual(len(calls), 1)
+        self.assertEqual([item["source_text"] for item in segments], ["saved", "fresh"])
+        self.assertEqual(detected, "en")
+        self.assertEqual(progress[0], (1, 2))
+
+    def test_successful_parallel_clips_are_persisted_even_if_another_clip_fails(self):
+        completed = []
+
+        def transcribe(path, language):
+            index = int(Path(path).stem.split("-")[1])
+            if index == 0:
+                time.sleep(0.05)
+                return {"segments": [{"start": 0, "end": 1, "text": "saved"}], "language": "en"}
+            raise RuntimeError("provider failed")
+
+        with self.assertRaises(speech.TranscriptionClipError):
+            self._transcribe(
+                2, 2, transcribe, max_retries=0,
+                on_clip_complete=lambda *args: completed.append(args),
+            )
+        self.assertEqual([item[0] for item in completed], [0])
 
     def test_clip_extraction_seeks_before_opening_the_input(self):
         commands = []

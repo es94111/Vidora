@@ -95,7 +95,8 @@ class AdminRoutes:
     def _admin_get(self, suffix, query, actor):
         single = {"overview": admin.overview, "health": admin.health, "retention": admin.retention,
                   "login-rate-limit": login_limits.settings,
-                  "api-rate-limits": rate_limits.settings, "updates": updates.status}
+                  "api-rate-limits": rate_limits.settings, "updates": updates.status,
+                  "transcription-retries": admin.transcription_retry_settings}
         single.update({"alerts/settings": alerts.get_settings, "backups/settings": backups.get_settings, "budgets": costs.get_budgets})
         lists = {"users": admin.list_users, "services": admin.list_services, "keys": admin.list_keys,
                  "alerts": alerts.list_alerts, "backups": backups.list_backups, "pricing": costs.list_pricing}
@@ -231,6 +232,8 @@ class AdminRoutes:
             return self._json(200, login_limits.save_settings(actor, payload))
         if method == "PUT" and suffix == "api-rate-limits":
             return self._json(200, rate_limits.save_settings(actor, payload))
+        if method == "PUT" and suffix == "transcription-retries":
+            return self._json(200, admin.save_transcription_retry_settings(actor, payload))
         if method == "PUT" and suffix in {"alerts/settings", "backups/settings", "budgets"}:
             function = {"alerts/settings": alerts.save_settings, "backups/settings": backups.save_settings,
                         "budgets": costs.save_budgets}[suffix]
@@ -264,6 +267,8 @@ class AdminRoutes:
             return self._json(201, {singular: function(actor, payload)})
         if method == "PUT" and suffix == "retention":
             return self._json(200, admin.save_retention(actor, payload))
+        if method == "PUT" and suffix == "transcription-retries":
+            return self._json(200, admin.save_transcription_retry_settings(actor, payload))
         if method == "POST" and suffix == "retention/cleanup":
             return self._json(200, admin.cleanup(actor))
         match = re.fullmatch(r"(users|services|keys|errors)/([^/]+)", suffix)

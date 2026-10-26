@@ -168,7 +168,7 @@ class AdminApiTestCase(AdminEnvironmentMixin, ApiTestCase):
 class AdminPermissionTests(AdminApiTestCase):
     def test_every_read_endpoint_requires_an_authenticated_administrator(self):
         paths = ["overview", "users", "services", "keys", "usage", "errors", "audit", "jobs",
-                 "health", "retention", "jobs/missing/logs", "export/usage", "export/errors", "export/audit"]
+                 "health", "retention", "transcription-retries", "jobs/missing/logs", "export/usage", "export/errors", "export/audit"]
         for email, expected in ((None, 401), (OWNER, 403)):
             for suffix in paths:
                 with self.subTest(email=email, endpoint=suffix):
@@ -180,6 +180,8 @@ class AdminPermissionTests(AdminApiTestCase):
             ("POST", "/api/admin/users", {"email": OTHER}),
             ("PUT", self.user_path(OWNER), {"enabled": False}),
             ("DELETE", "/api/admin/keys/nonexistent", {}),
+            ("PUT", "/api/admin/transcription-retries", {"transcription_retry_count": 2,
+                                                               "transcription_retry_delay_seconds": 5}),
             ("POST", "/api/admin/retention/cleanup", {}),
             ("POST", "/api/admin/services/env-transcription/test-transcription", {}),
         ]
@@ -1200,6 +1202,30 @@ class AdminResourceRouteTests(AdminApiTestCase):
         self.assertEqual(self.api("PUT", "/api/admin/retention", {"audit_days": 29})[0], 400)
         self.assertEqual(self.api("POST", "/api/admin/retention/cleanup", {})[0], 200)
         self.assertTrue(self.api("GET", "/api/admin/retention")[1]["last_cleanup_at"])
+
+    def test_transcription_retry_api_is_admin_only_and_validates_settings_atomically(self):
+        defaults = {"transcription_retry_count": 3, "transcription_retry_delay_seconds": 30}
+        status, settings = self.api("GET", "/api/admin/transcription-retries")
+        self.assertEqual(status, 200)
+        self.assertEqual(settings, defaults)
+        for field, values in (("transcription_retry_count", (-1, 11, True, "3", 3.5, None)),
+                              ("transcription_retry_delay_seconds", (0, 3601, True, "30", 30.5, None))):
+            for value in values:
+                payload = {**defaults, field: value}
+                with self.subTest(field=field, value=value):
+                    self.assertEqual(self.api("PUT", "/api/admin/transcription-retries", payload)[0], 400)
+                    self.assertEqual(admin.transcription_retry_settings(), defaults)
+        minimum = self.api("PUT", "/api/admin/transcription-retries", {
+            "transcription_retry_count": 0, "transcription_retry_delay_seconds": 1,
+        })
+        self.assertEqual(minimum[0], 200)
+        self.assertEqual(minimum[1], {"transcription_retry_count": 0, "transcription_retry_delay_seconds": 1})
+        maximum = self.api("PUT", "/api/admin/transcription-retries", {
+            "transcription_retry_count": 10, "transcription_retry_delay_seconds": 3600,
+        })
+        self.assertEqual(maximum[0], 200)
+        self.assertEqual(maximum[1], {"transcription_retry_count": 10, "transcription_retry_delay_seconds": 3600})
+        self.assertEqual(len(self.db_rows("SELECT * FROM admin_audit WHERE action = 'transcription_retries.update'")), 2)
 
     def test_health_uses_local_checks_and_resolvers_without_network_calls(self):
         disk = SimpleNamespace(total=10 * 1024 ** 3, used=2 * 1024 ** 3, free=8 * 1024 ** 3)

@@ -725,7 +725,7 @@ function renderList(section, data) {
     usage: "僅儲存請求中繼資料，不包含提示詞、模型回答、圖片或音訊。依影片 ID 分組列出；展開影片會載入其 AI 事件，事件可再展開查看完整詳情。Token 未回報時顯示「—」，不推估實際帳單費用。日期為含起訖兩日的 UTC 日期。",
     errors: "顯示經遮蔽的錯誤摘要，不提供原始追蹤堆疊。標記已處理只更新追蹤狀態，不會重新執行原工作。日期範圍包含起訖兩日（UTC）。",
     audit: "此清單唯讀；管理員操作與 CSV 匯出會留下紀錄。日期範圍包含起訖兩日（UTC）。",
-    jobs: "這是跨使用者的工作清單，僅提供工作與影片中繼資料，不顯示私人逐字稿。取消與重試會影響工作擁有者；重試可能再次使用其 AI 請求額度。",
+    jobs: "這是跨使用者的工作清單，僅提供工作與影片中繼資料，不顯示私人逐字稿。轉錄失敗會依下方管理設定等待後重試，已完成片段會保存供續跑；取消與人工重試仍可能再次使用工作擁有者的 AI 請求額度。",
   };
   root.append(element("p", "inline-note", notes[section]));
   const panel = element("section", "panel");
@@ -739,6 +739,9 @@ function renderList(section, data) {
     ? `共 ${number(data.total)} 個影片 · ${number(data.events)} 筆請求${data.total ? ` · 顯示 ${number(first)}–${number(last)} 個影片` : ""}`
     : `共 ${number(data.total)} 筆${data.total ? ` · 顯示 ${number(first)}–${number(last)} 筆` : ""}`;
   toolbar.append(element("p", "list-summary", summaryText));
+  if (section === "jobs" && can("settings.write")) {
+    toolbar.append(opsSettingsButton("轉錄重試設定", openTranscriptionRetrySettings));
+  }
   if (SECTIONS[section].export && can("exports.read")) {
     const link = element("a", "button secondary small", "↓ 匯出 CSV");
     const query = queryFor(section, false);
