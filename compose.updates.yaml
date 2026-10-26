@@ -1,0 +1,53 @@
+# Optional overlay: docker compose -f compose.yaml -f compose.updates.yaml up -d
+# Existing deployments: merge with YOUR original Compose file, service/container
+# names and data mounts. Do not replace an existing data volume with ./data.
+services:
+  vidora:
+    container_name: ${VIDORA_CONTAINER_NAME:-vidora}
+    environment:
+      VIDORA_UPDATER_URL: http://updater:8080
+      VIDORA_UPDATER_TOKEN: ${VIDORA_UPDATER_TOKEN:?Set a unique updater token in .env}
+    networks:
+      default: {}
+      vidora-updates: {}
+
+  updater:
+    image: ${VIDORA_DOCKER_IMAGE:-es94111/vidora:latest}
+    container_name: ${VIDORA_CONTAINER_NAME:-vidora}-updater
+    user: "0:0"
+    entrypoint: ["python", "-m", "vidora.docker_updater"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      VIDORA_UPDATER_TOKEN: ${VIDORA_UPDATER_TOKEN:?Set a unique updater token in .env}
+      VIDORA_UPDATE_CONTAINER: ${VIDORA_CONTAINER_NAME:-vidora}
+      VIDORA_UPDATE_IMAGE: ${VIDORA_DOCKER_IMAGE:-es94111/vidora:latest}
+      VIDORA_UPDATER_STATE_DIR: /state
+      VIDORA_UPDATER_HOST: 0.0.0.0
+      VIDORA_UPDATER_PORT: "8080"
+    volumes:
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+      - vidora-updater-state:/state
+    networks:
+      vidora-updates: {}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, urllib.request; r = urllib.request.Request('http://127.0.0.1:8080/status', headers={'Authorization': 'Bearer ' + os.environ['VIDORA_UPDATER_TOKEN']}); urllib.request.urlopen(r, timeout=3).close()"
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+networks:
+  vidora-updates:
+    internal: true
+
+volumes:
+  vidora-updater-state:

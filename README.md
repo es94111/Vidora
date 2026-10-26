@@ -307,6 +307,41 @@ docker run --name vidora --env-file .env -e VIDORA_HOST=0.0.0.0 -e VIDORA_DATA_D
 
 請透過 `VIDORA_PUBLIC_ORIGIN=https://你的主機` 的 HTTPS 代理網址存取，不要改成公開的 `-p 8000:8000`。容器內監聽 `0.0.0.0`，即使主機只發佈至回送位址，仍必須設定 `VIDORA_PUBLIC_ORIGIN` 與精確的 `VIDORA_TRUSTED_PROXIES`（應用程式實際看到的代理 peer IP／CIDR）；代理保留公開 Host 並覆寫 `X-Forwarded-Proto=https`，沒有不安全 LAN 例外。Google OAuth 不要求 Turnstile；未設定 Turnstile 時不啟用，若選擇啟用則需完整 site／secret key，也可用 `VIDORA_TURNSTILE_ENABLED=0` 在公開模式明確停用人機驗證。Docker healthcheck 僅使用容器內 `http://127.0.0.1:8000/healthz` 的直接回送靜態存活探針，不透過代理、也不代表登入／資料庫／AI 已就緒。`--env-file` 會傳入上述設定及資料庫金鑰；`.env` 不可放進資料磁碟區或備份。映像檔內含 FFmpeg、Deno 與自含 SQLCipher wheel，支援兩種 Linux 架構。
 
+### 從網頁更新 Docker Compose
+
+完整管理員可在 **管理後台 → 系統更新** 檢查及更新 Vidora 的 `latest` 映像，不必每次登入伺服器。這不是 Docker Engine 升級，也不會更新其他 Compose 服務。需要 **Docker Engine 26.0 以上（API v1.45）**，先部署**包含本功能的 Vidora 映像**並進行一次性設定；沒有 Docker 權限的舊網頁無法自行啟用更新服務。
+
+**既有部署請沿用原 Compose 檔案與 project 名稱**，將 `compose.updates.yaml` 疊加在原設定上；若原主服務不是 `vidora`，請先修改 overlay 的服務名稱。將 `.env` 的 `VIDORA_CONTAINER_NAME` 設為原容器的完整名稱（包括 Compose 自動產生的前綴）；`VIDORA_DOCKER_IMAGE` 指向相同 Vidora repository 的可更新標籤。overlay 不改動資料掛載：**不要為了啟用更新改用新的空 volume，也不要拿範例 `compose.yaml` 覆蓋既有部署**。請保留原始 `VIDORA_DATABASE_KEY`、工作階段與金鑰加密密鑰、OAuth、S3、代理／DNS 及網路設定。若有自訂代理網路，確認疊加後主容器仍保有該網路。新部署才可使用附帶的 `compose.yaml`（`./data:/data`、主機回送連接埠 8000）；仍需先設定 HTTPS 代理與完整 OAuth 管理員帳號。
+
+1. 在部署用 `.env` 加入獨立、不可預測的 `VIDORA_UPDATER_TOKEN`（32–256 個英數字、`-` 或 `_`），不要重用資料庫／登入金鑰：
+   ```sh
+   python3 -c 'import secrets; print(secrets.token_urlsafe(48))'
+   ```
+   將產生的值安全填入 `.env`，不要提交到 Git。保留既有 `.env`，**不要用範例覆蓋或重新產生資料庫金鑰**。
+2. 備份資料，完成原有工作，再於**原部署目錄、原 Compose project**啟用（以下 `compose.yaml` 請換成你的原檔名；原本若使用 `-p` 也須加上相同值）：
+   ```sh
+   docker compose -f compose.yaml -f compose.updates.yaml pull
+   docker compose -f compose.yaml -f compose.updates.yaml up -d
+   ```
+   之後管理 Compose 服務時，繼續使用這兩個 `-f`，避免下次 `up` 移除更新設定。第一次仍需這次部署操作；後續一般 Vidora 更新可全程在網頁完成。
+3. 以 `VIDORA_ADMIN_EMAILS` 中的 Google 帳號登入 `/admin#updates`，按 **檢查最新版**。下載期間不停止目前服務；頁面會比對實際 image ID，顯示目前／可用版本及檢查時間。確認備份與停機提示後按 **更新至最新版**。只安裝本次確認的 immutable image ID，標籤稍後改變也不會偷偷換版本。重啟期間頁面自動重連、只重讀狀態，**不會重送更新命令**；完成後按「重新載入新版頁面」。營運管理、唯讀角色及本機免登入模式都不能更新。
+
+部署安全與限制：
+
+- `updater` 重用 Vidora 映像，以 `python -m vidora.docker_updater` 執行，只有它掛載 `/var/run/docker.sock`；主網頁不掛 socket。helper 僅加入 `internal` 網路，**不可 publish 8080、不可讓反向代理轉送其端點**。Docker socket 即使掛成唯讀仍可呼叫寫入 API，權限等同主機管理員；只能在信任的單一主機上啟用。不要在此網路加入不受信任的服務。共用權杖僅供伺服器間驗證，絕不傳給瀏覽器。
+- helper 不載入主程式 `.env` 或掛載主程式資料卷，僅透過 Docker inspect 保留目標的環境、埠、資料掛載、重新啟動策略與網路；操作狀態存於獨立的 `vidora-updater-state` volume。請保留該狀態卷供中斷復原，並限制存取；復原紀錄可能包含敏感部署資訊，不要貼到公開日誌。既有命名／匿名資料卷沿用其實際名稱，不會換成新空資料卷；新版的 `VIDORA_VERSION`／`VIDORA_BUILD_COMMIT` 則由新映像更新，避免沿用舊版顯示資訊。
+- 檢查與更新前，目標必須已啟動且 Docker healthcheck 為 `healthy`，並使用正規化絕對路徑的 `VIDORA_DATA_DIR`（例如 `/data`），由可寫入的 bind mount 或 volume 覆蓋。相對路徑、唯讀／tmpfs 資料目錄、缺少健康檢查或無法安全重建的設定，會在停機前拒絕。請先備份並透過原 Compose 修正部署，不要刪除既有資料。
+- 目前支援同一 Docker daemon 上指定的單一 Linux Vidora 容器；保留原映像的架構／variant，包括 ARM 主機上指定 amd64 的部署。不適用 Swarm／Kubernetes、多副本、`AutoRemove`、`VolumesFrom`、舊式 `Links`、`ContainerIDFile` 或 `container:` namespace 共用。這些部署須先改為獨立容器、明確持久掛載及一般網路／DNS 別名。helper 只更新指定主容器，自己的版本可在維護時以原 Compose 指令更新。`latest` 需為 Docker daemon 可匿名拉取的公開映像；私有 registry 認證不由網頁接收。helper 的健康檢查僅確認內部 API 可連線及權杖有效，不代表目標應用程式或 Docker daemon 已就緒。
+- 更新會停止／替換容器，進行中的上傳與工作可能中斷；**不會自動替你建立備份**。先確認沒有備份／還原工作正在執行。新版必須通過原 Docker healthcheck 才會刪除舊容器；健康檢查只代表程序存活，並不保證登入、AI 或資料庫完全可用。啟動失敗時會嘗試復原原容器，但**不還原新版已寫入的資料或 schema**，跨版本資料庫不相容時仍可能需要人工還原備份。
+- 不執行 volume 刪除或 image prune。若頁面超過 15 分鐘仍不能確認狀態，先重新整理，不要重複更新。成功復原後必須重新「檢查最新版」，不能沿用上次確認直接重試。若 Docker daemon／主機故障或自動復原失敗，仍需主機管理員介入；保留資料卷、狀態卷及任何 `vidora` 備援容器，使用原 Compose 設定／原資料庫密鑰及已驗證備份恢復，**不要執行 `down -v`**。
+
+若頁面顯示「無法自動還原容器」，更新服務會鎖住後續操作；單純重啟不會解除，也沒有網頁重設端點。主機管理員應依序：
+
+1. 停止 updater，保留狀態卷中的 `/state/status.json`、備援容器及應用程式資料。私下檢查紀錄中的 `transaction`，確認原容器 ID／名稱、備援名稱、映像 ID、操作 UUID 與網路設定。
+2. 只有同時符合紀錄中的新映像 ID **及** `io.vidora.updater.operation` 標籤的容器，才能視為本次替換容器；不要刪除剛好占用相同名稱的其他容器。停止並移除已驗證的替換容器時，不要刪除資料卷。
+3. 還原原容器名稱、缺少的網路連接／別名／固定 IP，啟動後驗證原映像 ID 及 Docker `healthy`。若無法復原，先完成已知良好版本與資料備份的人工恢復。
+4. **確認服務已恢復後**，才將失敗的 `status.json` 安全封存，讓 updater 在沒有該狀態檔的情況下啟動，再重新檢查更新。不要提前清除鎖定或復原紀錄。
+
 ### 使用 GitHub Actions 發佈到 Docker Hub
 
 建立名為 `vidora` 的 Docker Hub 儲存庫，然後在 **Settings → Secrets and variables → Actions** 中加入以下儲存庫機密：

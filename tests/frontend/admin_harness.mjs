@@ -36,7 +36,7 @@ if (typeof WebSocket !== "function") {
 const stamp = "2026-06-15T12:30:00Z";
 const malicious = '<img src=x onerror="window.__injected=true">';
 const READ_CAPABILITIES = ["overview.read", "users.read", "services.read", "usage.read", "errors.read", "audit.read", "jobs.read", "health.read", "alerts.read", "costs.read", "quality.read"];
-const adminCapabilities = [...READ_CAPABILITIES, "users.write", "jobs.write", "errors.write", "alerts.ack", "logs.read", "exports.read", "services.write", "keys.read", "keys.write", "settings.read", "settings.write", "backups.read", "backups.write", "pricing.read", "pricing.write", "budgets.read", "budgets.write"];
+const adminCapabilities = [...READ_CAPABILITIES, "users.write", "jobs.write", "errors.write", "alerts.ack", "logs.read", "exports.read", "services.write", "keys.read", "keys.write", "settings.read", "settings.write", "backups.read", "backups.write", "pricing.read", "pricing.write", "budgets.read", "budgets.write", "updates.read", "updates.write"];
 const admin = { authenticated: true, admin_role: "admin", admin_capabilities: adminCapabilities, email: "admin@example.test" };
 const operator = { authenticated: true, admin_role: "operator", admin_capabilities: [...READ_CAPABILITIES, "users.write", "jobs.write", "errors.write", "alerts.ack", "logs.read"], email: "operator@example.test" };
 const viewer = { authenticated: true, admin_role: "viewer", admin_capabilities: [...READ_CAPABILITIES], email: "viewer@example.test" };
@@ -127,6 +127,8 @@ const quality = {
   group_limit: 500, omitted_completed_attempts: 0, excluded: { running: 1, blocked: 1, other_status: 0, invalid_duration: 1 },
   oldest_retained_at: "2026-03-01T00:00:00Z", coverage: "只涵蓋保留中的紀錄。", p95_method: "nearest_rank", success_rate_unit: "fraction",
 };
+const updateBase = { configured: true, reachable: true, phase: "idle", message: "尚未檢查更新", can_update: false, app_version: "1.0.0", build_commit: "1234567", current_version: "1.0.0", latest_version: "1.1.0", current_image_id: `sha256:${"a".repeat(64)}`, latest_image_id: `sha256:${"b".repeat(64)}`, checked_at: stamp };
+let updateStatus = { ...updateBase };
 const requests = [];
 let session = { ...admin };
 let fault = null;
@@ -162,6 +164,9 @@ function usageGroups(rows) {
 function fixture(path, url, method, body) {
   if (path === "/api/session") return session;
   if (path === "/api/admin/overview") return { period_days: 30, stats: { users: users.length, enabled_users: 2, requests: 28, errors: 1, success_rate: 96.43, input_tokens: null, output_tokens: 140, active_jobs: 1 }, trend: [{ day: "2026-06-14", requests: 12, errors: 1 }, { day: "2026-06-15", requests: 16, errors: 0 }], services };
+  if (path === "/api/admin/updates") return updateStatus;
+  if (path === "/api/admin/updates/check") return (updateStatus = { ...updateBase, phase: "checking", message: "正在檢查更新" });
+  if (path === "/api/admin/updates/install") return (updateStatus = { ...updateBase, phase: "updating", message: "正在更新容器" });
   if (path === "/api/admin/health") return health;
   if (path === "/api/admin/login-rate-limit") {
     if (method === "PUT") loginRateLimit = { ...body };
@@ -315,7 +320,7 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://127.0.0.1");
     const path = url.pathname;
-    const assets = { "/admin": ["admin.html", "text/html; charset=utf-8"], "/static/admin.js": ["admin.js", "text/javascript; charset=utf-8"], "/static/admin-operations.js": ["admin-operations.js", "text/javascript; charset=utf-8"], "/static/admin.css": ["admin.css", "text/css; charset=utf-8"], "/static/favicon.svg": ["favicon.svg", "image/svg+xml"] };
+    const assets = { "/admin": ["admin.html", "text/html; charset=utf-8"], "/static/admin.js": ["admin.js", "text/javascript; charset=utf-8"], "/static/admin-operations.js": ["admin-operations.js", "text/javascript; charset=utf-8"], "/static/admin-updates.js": ["admin-updates.js", "text/javascript; charset=utf-8"], "/static/admin.css": ["admin.css", "text/css; charset=utf-8"], "/static/favicon.svg": ["favicon.svg", "image/svg+xml"] };
     if (assets[path]) {
       res.writeHead(200, { "Content-Type": assets[path][1] });
       res.end(readFileSync(join(ROOT, "static", assets[path][0])));
@@ -571,7 +576,7 @@ try {
   assert.equal(await cdp.evaluate('document.querySelectorAll(".trend-column").length'), 2);
   assert.match(await text(".chart-data"), /2026-06-14.*12.*1/);
 
-  for (const section of ["users", "roles", "jobs", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "retention", "login-rate-limit", "api-rate-limits"]) {
+  for (const section of ["users", "roles", "jobs", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "updates", "retention", "login-rate-limit", "api-rate-limits"]) {
     await cdp.evaluate(`navigate(${JSON.stringify(section)})`);
     assert.equal(await cdp.evaluate('document.querySelector("#pageContent").getAttribute("aria-busy")'), "false");
     assert.equal(await cdp.evaluate('document.querySelector(".failure-state") !== null'), false, `${section} renders`);
@@ -579,6 +584,54 @@ try {
     assert.equal(await cdp.evaluate('window.__injected === true'), false);
     assert.equal(await cdp.evaluate('document.querySelector("#pageContent img") !== null'), false, "untrusted API strings remain text");
   }
+
+  updateStatus = { ...updateBase, configured: false, reachable: false, phase: "unavailable", message: "尚未啟用網頁更新" };
+  await cdp.evaluate("navigate('updates')");
+  assert.match(await text("#pageContent"), /一次性部署設定/);
+  assert.equal(await cdp.evaluate('[...document.querySelectorAll("#pageContent button")].every(node => node.disabled)'), true);
+  updateStatus = { ...updateBase };
+  await cdp.evaluate("loadSection()");
+  await clickText("檢查最新版");
+  await waitRequest((row) => row.path === "/api/admin/updates/check");
+  await waitFor('document.querySelector(".update-status").textContent.includes("正在檢查更新")');
+  assert.deepEqual(lastMutation("/api/admin/updates/check").body, {});
+  assert.equal(await cdp.evaluate('[...document.querySelectorAll("#pageContent button")].every(node => node.disabled)'), true);
+  updateStatus = { ...updateBase, phase: "available", can_update: true, message: "已有新版本" };
+  await waitFor('document.querySelector(".update-status").textContent.includes("已有新版本")');
+  const installsBefore = requests.filter((row) => row.path === "/api/admin/updates/install").length;
+  await clickText("更新至最新版");
+  await confirm(false);
+  await waitFor("adminState.pending.size === 0");
+  assert.equal(requests.filter((row) => row.path === "/api/admin/updates/install").length, installsBefore, "cancelling never updates Docker");
+  await clickText("更新至最新版");
+  await waitFor('document.querySelector("#confirmDialog").open');
+  assert.match(await text("#confirmDialog"), /切回舊容器不會還原資料庫/);
+  await confirm();
+  await waitFor('document.querySelector(".update-status").textContent.includes("正在更新容器")');
+  assert.deepEqual(lastMutation("/api/admin/updates/install").body, { confirm: "UPDATE", expected_image_id: updateBase.latest_image_id });
+  fault = { path: "/api/admin/updates", status: 503 };
+  await waitFor('document.querySelector(".update-status").textContent.includes("正在等待重新啟動")');
+  assert.equal(await cdp.evaluate('document.querySelector("#authGate").hidden'), true, "a restarting container does not sign out the admin");
+  updateStatus = { ...updateBase, phase: "succeeded", message: "新版啟動成功" };
+  await waitFor('document.querySelector(".update-status").textContent.includes("新版啟動成功")');
+  assert.match(await text("#pageContent"), /重新載入新版頁面/);
+  assert.equal(requests.filter((row) => row.path === "/api/admin/updates/install").length, installsBefore + 1, "reconnecting never retries the update POST");
+  updateStatus = { ...updateBase, phase: "rolled_back", message: "已復原舊容器", can_update: false };
+  await cdp.evaluate("loadSection()");
+  assert.match(await text("#pageContent"), /已復原舊容器/);
+  assert.equal(await cdp.evaluate('[...document.querySelectorAll("#pageContent button")].find(node => node.textContent === "更新至最新版").disabled'), true, "rollback requires a fresh update check");
+  updateStatus = { ...updateBase, phase: "updating", message: "更新尚未完成" };
+  await cdp.evaluate("loadSection()");
+  const updateReads = requests.filter((row) => row.path === "/api/admin/updates").length;
+  await cdp.evaluate("navigate('health')");
+  await sleep(2100);
+  assert.equal(requests.filter((row) => row.path === "/api/admin/updates").length, updateReads, "leaving the section stops update polling");
+  assert.match(await text("#pageContent"), /本機系統檢查正常/);
+  await cdp.evaluate("navigate('updates')");
+  await cdp.evaluate("adminState.updateDeadline = Date.now() - 1; loadSection()");
+  assert.match(await text("#pageContent"), /尚未確認完成/);
+  updateStatus = { ...updateBase };
+  await cdp.evaluate("loadSection()");
 
   await cdp.evaluate("navigate('alerts')");
   assert.match(await text("#pageContent"), /AI 失敗率超過門檻/);
@@ -724,7 +777,7 @@ try {
   session = operator;
   await reload();
   const operatorNav = await cdp.evaluate("Object.fromEntries([...document.querySelectorAll('[data-section]')].map(link => [link.dataset.section, link.hidden]))");
-  for (const hidden of ["backups", "pricing", "budgets", "keys", "retention", "login-rate-limit"]) assert.equal(operatorNav[hidden], true, `operator cannot open ${hidden}`);
+  for (const hidden of ["backups", "pricing", "budgets", "keys", "retention", "login-rate-limit", "updates"]) assert.equal(operatorNav[hidden], true, `operator cannot open ${hidden}`);
   for (const visible of ["overview", "users", "roles", "alerts", "costs", "quality"]) assert.equal(operatorNav[visible], false, `operator can open ${visible}`);
   await cdp.evaluate("navigate('alerts')");
   assert.equal(await cdp.evaluate('[...document.querySelectorAll("tbody button")].some(node => node.textContent.trim() === "確認")'), true, "operators may acknowledge alerts");
@@ -1057,7 +1110,7 @@ try {
   await cdp.send("Emulation.clearDeviceMetricsOverride");
 
   // Design audit: the console stays readable and operable on a desktop, a tablet and a touch phone.
-  const AUDITED_SECTIONS = ["overview", "users", "roles", "jobs", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "login-rate-limit", "retention"];
+  const AUDITED_SECTIONS = ["overview", "users", "roles", "jobs", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "updates", "login-rate-limit", "retention"];
   const audit = `(${layoutAudit.toString()})()`;
   const settled = (selector) => waitFor(`${selector}.getAnimations().length === 0`, `${selector} stops animating`);
   for (const [width, height, touch] of [[1440, 900, false], [1024, 768, false], [390, 844, true]]) {

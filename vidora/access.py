@@ -19,6 +19,7 @@ ROLE_CAPABILITIES = {
         "users.write", "jobs.write", "errors.write", "alerts.ack", "logs.read", "exports.read",
         "services.write", "keys.read", "keys.write", "settings.read", "settings.write",
         "backups.read", "backups.write", "pricing.read", "pricing.write", "budgets.read", "budgets.write",
+        "updates.read", "updates.write",
     },
 }
 
@@ -46,6 +47,8 @@ def can(email, capability):
 
 def endpoint_capability(method, suffix):
     if method == "GET":
+        if suffix == "updates":
+            return "updates.read"
         if suffix in {"overview", "users", "services", "usage", "errors", "audit", "jobs", "health", "alerts", "costs", "quality", "keys", "backups", "pricing", "budgets"}:
             return suffix + ".read"
         if suffix in {"retention", "alerts/settings", "backups/settings", "login-rate-limit", "api-rate-limits"}:
@@ -59,6 +62,8 @@ def endpoint_capability(method, suffix):
         if re.fullmatch(r"backups/[^/]+/download", suffix):
             return "backups.read"
     if method == "POST":
+        if suffix in {"updates/check", "updates/install"}:
+            return "updates.write"
         if suffix in {"users", "services", "keys", "backups", "pricing"}:
             return suffix + ".write"
         if suffix == "backups/upload":

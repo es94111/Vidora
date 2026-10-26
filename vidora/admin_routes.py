@@ -5,7 +5,7 @@ import re
 import tempfile
 import urllib.parse
 
-from . import access, admin, alerts, auth, backups, costs, login_limits, pricing_catalog, quality, rate_limits, store
+from . import access, admin, alerts, auth, backups, costs, login_limits, pricing_catalog, quality, rate_limits, store, updates
 
 DEFAULT_MAX_UPLOAD_BYTES = 2 * 1024**3
 
@@ -95,7 +95,7 @@ class AdminRoutes:
     def _admin_get(self, suffix, query, actor):
         single = {"overview": admin.overview, "health": admin.health, "retention": admin.retention,
                   "login-rate-limit": login_limits.settings,
-                  "api-rate-limits": rate_limits.settings}
+                  "api-rate-limits": rate_limits.settings, "updates": updates.status}
         single.update({"alerts/settings": alerts.get_settings, "backups/settings": backups.get_settings, "budgets": costs.get_budgets})
         lists = {"users": admin.list_users, "services": admin.list_services, "keys": admin.list_keys,
                  "alerts": alerts.list_alerts, "backups": backups.list_backups, "pricing": costs.list_pricing}
@@ -225,6 +225,8 @@ class AdminRoutes:
                 Path(audio_path).unlink(missing_ok=True)
 
     def _admin_write(self, method, suffix, payload, actor):
+        if method == "POST" and suffix in {"updates/check", "updates/install"}:
+            return self._json(202, updates.request_operation(actor, suffix.split("/")[1], payload))
         if method == "PUT" and suffix == "login-rate-limit":
             return self._json(200, login_limits.save_settings(actor, payload))
         if method == "PUT" and suffix == "api-rate-limits":

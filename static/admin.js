@@ -11,6 +11,7 @@ const SECTIONS = {
   audit: { title: "管理稽核紀錄", eyebrow: "AN ACCOUNTABLE WORKSPACE", description: "檢視管理員操作的執行者、時間與變更摘要。稽核紀錄唯讀，匯出操作亦會被記錄。", export: true },
   jobs: { title: "處理工作", eyebrow: "CROSS-WORKSPACE OPERATIONS", description: "檢視所有使用者的背景工作與處理日誌，可取消進行中的工作或重試失敗的工作。" },
   health: { title: "系統健康", eyebrow: "LOCAL SYSTEM READINESS", description: "檢查本機設定、儲存空間與必要相依項目。此處不是外部 AI 服務的即時健康探測。" },
+  updates: { title: "系統更新", eyebrow: "UPDATE WITHOUT A SERVER LOGIN", description: "由完整管理員檢查並更新 Vidora Docker 映像，保留資料卷與設定，並追蹤重啟結果。" },
   retention: { title: "資料保留政策", eyebrow: "KEEP ONLY WHAT YOU NEED", description: "設定紀錄保留期限，讓系統定期維護；必要時也可手動執行清理。" },
   "login-rate-limit": { title: "登入限流", eyebrow: "LOGIN ADMISSION CONTROL", description: "全站登入與 OAuth callback 保護；僅完整管理員可設定，不影響訪客分享的獨立限流。" },
   "api-rate-limits": { title: "API 限流", eyebrow: "EXPENSIVE ENDPOINTS, BOUNDED", description: "限制 Ask AI、影片上傳、網址匯入與管理端點的請求頻率與並行數；超限回傳 429 與 Retry-After。" },
@@ -67,6 +68,7 @@ const adminState = {
   pages: Object.fromEntries([...LIST_SECTIONS, "costs", "quality"].map((section) => [section, { filters: {}, limit: 25, offset: 0 }])),
   editor: null, editorBusy: false, confirm: null, detailGeneration: 0,
   retentionDirty: false, retentionBusy: false, toastTimer: null, pending: new Set(), dialogOpeners: new Map(),
+  updateTimer: null, updateDeadline: 0,
 };
 
 function element(tag, className = "", text = null) {
@@ -296,6 +298,8 @@ function closeDetail() {
 }
 
 function setAuthGate(message, title = "需要管理員權限") {
+  clearTimeout(adminState.updateTimer);
+  adminState.updateDeadline = 0;
   adminState.authorized = false;
   adminState.generation += 1;
   adminState.controller?.abort();
@@ -449,6 +453,7 @@ function listPayload(payload) {
 
 async function loadSection() {
   if (!adminState.authorized) return;
+  clearTimeout(adminState.updateTimer);
   const section = adminState.active;
   const generation = ++adminState.generation;
   adminState.controller?.abort();
@@ -476,6 +481,7 @@ async function loadSection() {
     else if (section === "overview") content = renderOverview(data);
     else if (section === "roles") content = renderRoles();
     else if (section === "health") content = renderHealth(data);
+    else if (section === "updates") content = renderUpdates(data);
     else if (section === "login-rate-limit") content = renderLoginRateLimit(data);
     else if (section === "api-rate-limits") content = renderApiRateLimits(data);
     else content = renderRetention(data);

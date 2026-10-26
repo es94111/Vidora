@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PAGE = ROOT / "static" / "admin.html"
 SCRIPT = ROOT / "static" / "admin.js"
 OPERATIONS = ROOT / "static" / "admin-operations.js"
+UPDATES = ROOT / "static" / "admin-updates.js"
 STYLE = ROOT / "static" / "admin.css"
 APP_STYLE = ROOT / "static" / "app.css"
 HARNESS = ROOT / "tests" / "frontend" / "admin_harness.mjs"
@@ -107,6 +108,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         cls.page = PAGE.read_text(encoding="utf-8")
         cls.script = SCRIPT.read_text(encoding="utf-8")
         cls.operations = OPERATIONS.read_text(encoding="utf-8")
+        cls.updates = UPDATES.read_text(encoding="utf-8")
         cls.markup = AdminMarkup()
         cls.markup.feed(cls.page)
 
@@ -118,7 +120,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertEqual(parser.stack, [])
         ids = [attrs["id"] for _, attrs in self.markup.tags if "id" in attrs]
         self.assertEqual(len(ids), len(set(ids)))
-        referenced = set(re.findall(r'\$\("#([\w-]+)"\)', self.script + self.operations))
+        referenced = set(re.findall(r'\$\("#([\w-]+)"\)', self.script + self.operations + self.updates))
         self.assertEqual(referenced - set(ids), set())
 
     def test_landmarks_dialogs_and_navigation_are_labelled(self):
@@ -135,9 +137,10 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertEqual(sections, {
             "overview", "users", "roles", "jobs", "services", "keys", "usage", "costs",
             "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit",
-            "health", "retention", "login-rate-limit", "api-rate-limits",
+            "health", "updates", "retention", "login-rate-limit", "api-rate-limits",
         })
         self.assertIn('src="/static/admin-operations.js"', self.page)
+        self.assertIn('src="/static/admin-updates.js"', self.page)
         self.assertIn('class="skip-link"', self.page)
         self.assertIn('lang="zh-Hant"', self.page)
 
@@ -166,7 +169,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('href="/"', self.page)
 
     def test_api_rendering_and_secret_handling_do_not_use_html_or_browser_storage(self):
-        for script in (self.script, self.operations):
+        for script in (self.script, self.operations, self.updates):
             self.assertNotRegex(script, r"\b(?:innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage)\b")
             self.assertNotIn("document.write", script)
         self.assertIn('credentials: "same-origin"', self.script)

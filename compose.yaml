@@ -1,0 +1,21 @@
+services:
+  vidora:
+    image: ${VIDORA_DOCKER_IMAGE:-es94111/vidora:latest}
+    container_name: ${VIDORA_CONTAINER_NAME:-vidora}
+    restart: unless-stopped
+    stop_grace_period: 60s
+    env_file: .env
+    environment:
+      VIDORA_HOST: 0.0.0.0
+      VIDORA_PORT: "8000"
+      VIDORA_DATA_DIR: /data
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - type: bind
+        source: ./data
+        target: /data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      default: {}

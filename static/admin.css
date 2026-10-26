@@ -369,6 +369,10 @@ pre.inline-note code{font:inherit}
 .health-check h3{font-size:var(--fs-14);font-weight:600}
 .health-check p{margin-top:var(--sp-1);color:var(--text-2);font-size:var(--fs-13);line-height:1.7;overflow-wrap:anywhere}
 
+.update-status{display:grid;gap:var(--sp-3);padding:0 var(--sp-5) var(--sp-3)}
+.update-status .badge{justify-self:start}
+.update-actions{padding:0 var(--sp-5) var(--sp-5)}
+
 /* ---------- forms ---------- */
 .retention-layout{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(280px,.9fr);align-items:start;gap:var(--sp-5)}
 .retention-form{padding:var(--sp-2) var(--sp-5) var(--sp-5)}
@@ -484,7 +488,7 @@ pre.inline-note code{font:inherit}
   .panel-heading{flex-wrap:wrap;padding:var(--sp-4) var(--sp-4) var(--sp-3)}
   .panel>.inline-note{margin:var(--sp-3) var(--sp-4)}
   .panel-copy{padding-left:var(--sp-4);padding-right:var(--sp-4)}
-  .chart-wrap,.overview-meta,.health-checks,.retention-note,.retention-form{padding-left:var(--sp-4);padding-right:var(--sp-4)}
+  .chart-wrap,.overview-meta,.health-checks,.retention-note,.retention-form,.update-status,.update-actions{padding-left:var(--sp-4);padding-right:var(--sp-4)}
   .panel>.detail-fields{padding-left:var(--sp-4);padding-right:var(--sp-4)}
   .filter-bar{grid-template-columns:1fr;padding:var(--sp-4)}
   .filter-field.search{grid-column:auto}
