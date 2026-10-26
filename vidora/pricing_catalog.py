@@ -1,8 +1,9 @@
 """Synchronized model-price catalog from models.dev.
 
 The catalog is only a fallback: an exact ``ai_pricing`` row for a service and
-model always wins. Rows are keyed by a normalized model ID so provider IDs
-(``gpt-5.4``) and display names (``GPT-5.4``) resolve to the same entry.
+model always wins. Rows are keyed by the model's own normalized ID so provider IDs
+(``gpt-5.4``), display names (``GPT-5.4``), and namespaced gateway IDs
+(``google/gemini-3.5-transcribe``) resolve to the same entry.
 
 The default source is models.dev's JSON API, whose ``cost`` values are USD per
 million tokens. Models without token pricing (for example image-only models)
@@ -110,6 +111,9 @@ def model_key(value):
     if not isinstance(value, str):
         return ''
     text = unicodedata.normalize('NFKC', value).strip().casefold()
+    # Gateways namespace models by vendor (google/gemini-3.5-transcribe), but the
+    # catalog prices the model itself, not the route that serves it.
+    text = text.rsplit('/', 1)[-1].strip()
     text = _THRESHOLD.sub(' ', text)
     text = _EFFORT.sub(' ', text)
     text = re.sub(r'[\s_/.:]+', '-', text)
@@ -473,7 +477,9 @@ def lookup(db, model):
 
     The source lists the reasoning effort in parentheses while provider IDs
     append it (``gemini-3.8-flash-high``), so a miss retries without the suffix.
-    An exact row always wins over its base model.
+    A catalog written before namespaced IDs were normalized still stores the
+    vendor prefix (``google-gemini-3-5-transcribe``), so a miss also checks for
+    that legacy key. An exact row always wins over its base model.
     """
     key = model_key(model)
     while True:
@@ -485,6 +491,14 @@ def lookup(db, model):
         ).fetchone()
         if row is not None:
             return row
+        legacy_rows = db.execute(
+            'SELECT model, input_usd_per_million, output_usd_per_million FROM ai_pricing_catalog '
+            'WHERE model_key LIKE ? ORDER BY length(model_key), model_key',
+            (f'%-{key}',),
+        ).fetchall()
+        for legacy in legacy_rows:
+            if model_key(legacy['model']) == key:
+                return legacy
         base = _EFFORT_SUFFIX.sub('', key)
         if base == key:
             return None
