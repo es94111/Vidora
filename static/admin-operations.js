@@ -481,6 +481,30 @@ function opsOwnerBudgets(input) {
   return result;
 }
 
+async function openTranscriptionRetrySettings() {
+  if (!can("settings.write")) return;
+  const settings = await api("/api/admin/transcription-retries");
+  const retries = inputField(
+    "transcription_retry_count", "額外重試次數", settings.transcription_retry_count,
+    { type: "number", min: 0, max: 10, step: 1, required: true,
+      help: "0 代表失敗後不重試；最多 10 次。此設定適用於自動轉錄與人工轉錄。" },
+  );
+  const delay = inputField(
+    "transcription_retry_delay_seconds", "每次重試等待秒數", settings.transcription_retry_delay_seconds,
+    { type: "number", min: 1, max: 3600, step: 1,
+      help: "等待期間會持續檢查工作取消狀態。允許 1–3,600 秒。" },
+  );
+  showEditor("轉錄重試設定", "失敗的音訊片段會按設定間隔重新嘗試；已完成片段會保留，工作重試時會略過。", [
+    retries.node, delay.node,
+  ], async () => {
+    await api("/api/admin/transcription-retries", { method: "PUT", body: {
+      transcription_retry_count: opsInteger(retries.input, "額外重試次數", 0, 10),
+      transcription_retry_delay_seconds: opsInteger(delay.input, "重試等待秒數", 1, 3600),
+    } });
+    return true;
+  }, { successMessage: "已更新轉錄重試設定。" });
+}
+
 async function openAlertSettings() {
   if (!can("settings.write")) return;
   const settings = await api("/api/admin/alerts/settings");

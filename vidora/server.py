@@ -875,6 +875,47 @@ def _job_step_transcribe(context):
 
     selection = context.params.get("language") or video.get("language") or {}
     request = languages.resolve(selection)
+    provider = ai.transcription_provider()
+    provider_signature = hashlib.sha256(json.dumps({
+        key: provider.get(key, "") for key in ("base_url", "model", "protocol", "service_id")
+    }, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    partial_metadata = {
+        "source_version": int(video.get("current_source_version") or 0),
+        "language": request["code"],
+        "candidates": list(request["candidate_codes"]),
+        "verify": bool(request["verify"]),
+        "provider_signature": provider_signature,
+    }
+    partial = context.checkpoint.get("transcription_partial")
+    if not isinstance(partial, dict) or partial.get("metadata") != partial_metadata:
+        old_count = len(partial.get("clips", {})) if isinstance(partial, dict) and isinstance(partial.get("clips"), dict) else 0
+        if old_count:
+            context.note(
+                f"影片來源版本或轉錄語言／服務設定已變更，捨棄 {old_count} 段舊片段並重新轉錄。",
+                level="warning",
+            )
+        partial = {"metadata": partial_metadata, "clips": {}}
+        context.save_checkpoint(transcription_partial=partial)
+    partial_clips = dict(partial.get("clips") or {})
+    partial_lock = threading.Lock()
+    retry_settings = admin.transcription_retry_settings()
+
+    def save_completed_clip(index, start, end, clip_segments, detected):
+        with partial_lock:
+            partial_clips[str(index)] = {"segments": clip_segments, "detected": detected}
+            context.save_checkpoint(transcription_partial={
+                "metadata": partial_metadata,
+                "clips": dict(partial_clips),
+            })
+
+    def log_clip_retry(index, start, end, retry_number, error, delay):
+        context.note(
+            f"第 {index + 1} 段音訊（{start:.1f}–{end:.1f} 秒）轉錄失敗；"
+            f"第 {retry_number} 次額外重試將於 {delay:g} 秒後進行。"
+            f"錯誤：{type(error).__name__}: {error}",
+            level="warning",
+        )
+
     store.DATA_DIR.mkdir(parents=True, exist_ok=True)
     handle, media_path = tempfile.mkstemp(
         suffix=Path(video.get("filename") or "video.mp4").suffix, dir=store.DATA_DIR,
@@ -887,6 +928,12 @@ def _job_step_transcribe(context):
             media_path, video["duration_ms"], request["code"],
             candidates=request["candidate_codes"] or None,
             on_progress=report_progress,
+            max_retries=retry_settings["transcription_retry_count"],
+            retry_delay_seconds=retry_settings["transcription_retry_delay_seconds"],
+            completed_clips=partial_clips,
+            on_clip_complete=save_completed_clip,
+            on_clip_retry=log_clip_retry,
+            check_cancelled=context.check,
         )
     finally:
         try:
@@ -913,6 +960,7 @@ def _job_step_transcribe(context):
         transcribe=True,
         subtitle_revision=int((refreshed or {}).get("current_subtitle_revision") or 0),
     )
+    context.drop_checkpoint("transcription_partial")
     context.report("轉錄完成", 48, f"已產生 {len(saved)} 段字幕。")
 
 
@@ -3430,9 +3478,12 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             media_storage().download_to(video["media_key"], media_path)
             selection = _selection_payload({}, query) or video.get("language") or {}
             request = languages.resolve(selection)
+            retry_settings = admin.transcription_retry_settings()
             segments, detected = speech.transcribe_video(
                 media_path, video["duration_ms"], request["code"],
                 candidates=request["candidate_codes"] or None,
+                max_retries=retry_settings["transcription_retry_count"],
+                retry_delay_seconds=retry_settings["transcription_retry_delay_seconds"],
             )
             if not segments:
                 return self._error(422, "沒有偵測到可轉錄的語音；現有字幕保持不變。")

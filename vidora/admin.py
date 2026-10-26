@@ -584,7 +584,7 @@ def managed_provider(kind):
         return None
     key = _key_value(row["key_id"]) if row["enabled"] and row["is_default"] else ""
     return {"base_url": row["base_url"], "model": row["model"], "api_key": key, "protocol": row["protocol"],
-            "service_id": row["id"], "service_name": row["name"], "key_id": row["key_id"]}
+            "model_is_explicit": True, "service_id": row["id"], "service_name": row["name"], "key_id": row["key_id"]}
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -637,7 +637,7 @@ def _transcription_test_provider(service_id):
             raise AdminError(400, "只能對語音轉錄服務執行轉錄測試。")
         provider = {key: row[key] for key in ("base_url", "model", "protocol", "key_id", "name")}
         provider["api_key"] = _key_value(row["key_id"])
-        provider.update(service_id=service_id, service_name=row["name"])
+        provider.update(service_id=service_id, service_name=row["name"], model_is_explicit=True)
     if not provider.get("api_key"):
         raise AdminError(409, "此服務尚無可用金鑰。")
     return provider
@@ -1061,6 +1061,32 @@ def save_retention(actor, payload):
         db.execute("UPDATE admin_settings SET usage_days = ?, error_days = ?, audit_days = ? WHERE id = 1", values)
         _audit(db, actor, "retention.update", "settings", json.dumps(dict(zip(("usage_days", "error_days", "audit_days"), values))))
     return retention()
+
+
+def transcription_retry_settings():
+    with store.connect() as db:
+        row = db.execute(
+            "SELECT transcription_retry_count, transcription_retry_delay_seconds "
+            "FROM admin_settings WHERE id = 1"
+        ).fetchone()
+    return dict(row)
+
+
+def save_transcription_retry_settings(actor, payload):
+    if not isinstance(payload, dict) or set(payload) != {"transcription_retry_count", "transcription_retry_delay_seconds"}:
+        raise AdminError(400, "轉錄重試設定欄位不正確。")
+    retry_count = _integer(payload["transcription_retry_count"], "失敗重試次數", 0, 10)
+    delay_seconds = _integer(payload["transcription_retry_delay_seconds"], "重試等待秒數", 1, 3600)
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            "UPDATE admin_settings SET transcription_retry_count = ?, "
+            "transcription_retry_delay_seconds = ? WHERE id = 1",
+            (retry_count, delay_seconds),
+        )
+        _audit(db, actor, "transcription_retries.update", "settings",
+               json.dumps({"retry_count": retry_count, "delay_seconds": delay_seconds}))
+    return transcription_retry_settings()
 
 
 def cleanup(actor="system", force=True):

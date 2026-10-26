@@ -565,7 +565,8 @@ def _gemini_transcription_provider(provider):
     """
     gemini = dict(provider)
     gemini.pop("protocol", None)
-    if not _is_gemini_model(gemini.get("model")):
+    model_is_explicit = gemini.pop("model_is_explicit", False)
+    if not model_is_explicit and not _is_gemini_model(gemini.get("model")):
         gemini["model"] = GEMINI_TRANSCRIPTION_MODEL
     return gemini
 

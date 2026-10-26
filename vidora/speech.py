@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from .ai import transcribe_audio
@@ -219,48 +220,105 @@ def _transcribe_clip(video_path, temp_dir, index, start, end, language, ffmpeg):
     return segments, detected
 
 
-def transcribe_video(video_path, duration_ms=0, language="", candidates=None, on_progress=None):
-    """Transcribe speech clips, several at a time for long recordings.
+class TranscriptionClipError(RuntimeError):
+    def __init__(self, index, start, end, attempts, error):
+        self.index = index
+        self.start = start
+        self.end = end
+        self.attempts = attempts
+        self.original_error = error
+        super().__init__(
+            f"第 {index + 1} 段音訊（{start:.1f}–{end:.1f} 秒）在 {attempts} 次嘗試後仍失敗："
+            f"{type(error).__name__}: {error}"
+        )
+
+
+def _transcribe_clip_with_retries(
+    video_path, temp_dir, index, start, end, language, ffmpeg,
+    max_retries, retry_delay_seconds, on_clip_retry, on_clip_complete, check_cancelled,
+):
+    for attempt in range(max_retries + 1):
+        if check_cancelled:
+            check_cancelled()
+        try:
+            result = _transcribe_clip(video_path, temp_dir, index, start, end, language, ffmpeg)
+        except Exception as error:
+            if check_cancelled:
+                check_cancelled()
+            if attempt >= max_retries:
+                raise TranscriptionClipError(index, start, end, attempt + 1, error) from error
+            retry_number = attempt + 1
+            if on_clip_retry:
+                on_clip_retry(index, start, end, retry_number, error, retry_delay_seconds)
+            deadline = time.monotonic() + retry_delay_seconds
+            while True:
+                if check_cancelled:
+                    check_cancelled()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(0.5, remaining))
+            continue
+        if on_clip_complete:
+            on_clip_complete(index, start, end, *result)
+        return result
+
+
+def transcribe_video(
+    video_path, duration_ms=0, language="", candidates=None, on_progress=None, *,
+    max_retries=0, retry_delay_seconds=30, completed_clips=None,
+    on_clip_complete=None, on_clip_retry=None, check_cancelled=None,
+):
+    """Transcribe speech clips concurrently, retrying failures and resuming completed clips.
 
     ``language`` forces one provider language; ``candidates`` instead asks the
-    provider to detect the language and reports what it detected, so the caller
-    can verify it against the candidate list instead of assuming it was honoured.
-    ``on_progress(done, total)`` is called once the clips are known and after
-    every clip, so a long recording shows real movement instead of a frozen
-    stage percentage. Returns ``(segments, detected_language)``.
-
-    A one-hour conversation used to become hundreds of clips, one per pause;
-    short pauses now stay inside a clip, so an hour is nearer thirty requests
-    and the provider spends its time on speech instead of round trips. Each
-    task runs on its own copy of the caller's context, keeping provider usage
-    attributed to the owner and job while the clips overlap.
+    provider to detect and report the language. Completed clip values use the
+    shape ``{index: {"segments": [...], "detected": "..."}}`` and are supplied
+    only when the caller has verified that their source and settings still match.
+    ``on_clip_complete`` persists each result as it arrives, before another clip
+    can fail. Returns ``(segments, detected_language)``.
     """
     duration = _duration_seconds(video_path, duration_ms)
     ranges = _speech_ranges(video_path, duration)
     if not ranges:
         return [], ""
-    if on_progress:
-        on_progress(0, len(ranges))
+    max_retries = max(0, int(max_retries))
+    retry_delay_seconds = max(0.0, float(retry_delay_seconds))
     ffmpeg = shutil.which("ffmpeg")
     clip_language = language if not candidates else ""
     workers = _clip_workers(len(ranges))
     results = {}
+    for raw_index, value in (completed_clips or {}).items():
+        try:
+            index = int(raw_index)
+            clip_segments = value["segments"]
+            detected = str(value.get("detected") or "")
+            if 0 <= index < len(ranges) and isinstance(clip_segments, list):
+                results[index] = (clip_segments, detected)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+    if on_progress:
+        on_progress(len(results), len(ranges))
     with tempfile.TemporaryDirectory(prefix="vidora-speech-") as temp_dir:
         with concurrent.futures.ThreadPoolExecutor(
             max_workers=workers, thread_name_prefix="vidora-speech",
         ) as executor:
             futures = {}
             for index, (start, end) in enumerate(ranges):
+                if index in results:
+                    continue
                 task = contextvars.copy_context()
                 futures[executor.submit(
-                    task.run, _transcribe_clip,
+                    task.run, _transcribe_clip_with_retries,
                     video_path, temp_dir, index, start, end, clip_language, ffmpeg,
+                    max_retries, retry_delay_seconds, on_clip_retry, on_clip_complete, check_cancelled,
                 )] = index
             try:
-                for done, future in enumerate(concurrent.futures.as_completed(futures), start=1):
-                    results[futures[future]] = future.result()
+                for future in concurrent.futures.as_completed(futures):
+                    index = futures[future]
+                    results[index] = future.result()
                     if on_progress:
-                        on_progress(done, len(ranges))
+                        on_progress(len(results), len(ranges))
             except BaseException:
                 for future in futures:
                     future.cancel()

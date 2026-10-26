@@ -877,6 +877,13 @@ def _share_content_changes(db, owner):
         END""")
 
 
+def _transcription_retries(db, owner):
+    _add_columns(db, "admin_settings", {
+        "transcription_retry_count": "INTEGER NOT NULL DEFAULT 3 CHECK(transcription_retry_count BETWEEN 0 AND 10)",
+        "transcription_retry_delay_seconds": "INTEGER NOT NULL DEFAULT 30 CHECK(transcription_retry_delay_seconds BETWEEN 1 AND 3600)",
+    })
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -908,6 +915,7 @@ MIGRATIONS = (
     (28, "api_rate_limits", _api_rate_limits),
     (29, "user_sessions", _user_sessions),
     (30, "login_activity", _login_activity),
+    (31, "transcription_retries", _transcription_retries),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 
