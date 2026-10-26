@@ -354,7 +354,15 @@ function jsonPayloadFor(url, method = "GET", body = "") {
 
 const windowStub = {
   location: { hash: "", pathname: "/", search: "" },
-  history: { replaceState() {} },
+  history: {
+    calls: [],
+    replaceState(_data, _title, url) {
+      const target = String(url ?? "");
+      this.calls.push(target);
+      const hashIndex = target.indexOf("#");
+      windowStub.location.hash = hashIndex < 0 ? "" : target.slice(hashIndex);
+    },
+  },
   matchMedia: () => ({ matches: false }),
   addEventListener(type, handler) { listen(`window:${type}`, handler); },
   localStorage: {
@@ -601,6 +609,115 @@ assert.equal(
   evaluate("$('#chatMessages').children.length"), renderedBefore,
   "an answer for the previous video must not be rendered in the new one",
 );
+
+// --- a slow switch must not undo a newer click or its captions --------------
+const switchBaseFetch = sandbox.fetch;
+const switchVideos = new Map([
+  ["33333333-3333-4333-8333-333333333333", video("33333333-3333-4333-8333-333333333333", "慢速影片", {
+    segments: [{ id: 31, ordinal: 0, start_ms: 0, end_ms: 500, source_text: "慢速原文", translated_text: "慢速譯文" }],
+  })],
+  ["44444444-4444-4444-8444-444444444444", video("44444444-4444-4444-8444-444444444444", "快速影片", {
+    segments: [{ id: 41, ordinal: 0, start_ms: 0, end_ms: 500, source_text: "快速原文", translated_text: "快速譯文" }],
+  })],
+]);
+const slowVideo = switchVideos.get("33333333-3333-4333-8333-333333333333");
+const fastVideo = switchVideos.get("44444444-4444-4444-8444-444444444444");
+/** Hold one video's detail answer until the test decides when it may land. */
+const holdVideo = (videoId) => ({ videoId, waiting: [], released: false });
+const switchGates = [holdVideo(slowVideo.id), holdVideo(fastVideo.id)];
+const releaseVideo = (gate) => {
+  gate.released = true;
+  gate.waiting.splice(0).forEach((resolve) => resolve());
+};
+/** Hold the library list, the way a slow poll can. */
+const libraryGate = { waiting: [], released: false };
+const releaseLibrary = () => {
+  libraryGate.released = true;
+  libraryGate.waiting.splice(0).forEach((resolve) => resolve());
+};
+sandbox.fetch = async (url, options = {}) => {
+  requests.push(String(url));
+  const href = String(url);
+  const path = href.split("?")[0];
+  const videoId = path.split("/").pop();
+  if (switchVideos.has(videoId) && path === `/api/videos/${videoId}`) {
+    const gate = switchGates.find((entry) => entry.videoId === videoId);
+    if (gate && !gate.released) await new Promise((resolve) => gate.waiting.push(resolve));
+    return fakeResponse({ video: switchVideos.get(videoId) });
+  }
+  if (path === "/api/videos" && href.includes("?")) {
+    if (!libraryGate.released) await new Promise((resolve) => libraryGate.waiting.push(resolve));
+    const videos = [...VIDEOS, slowVideo, fastVideo];
+    return fakeResponse({ videos, total: videos.length });
+  }
+  return switchBaseFetch(url, options);
+};
+
+// The video on screen uses an approved layout, so stale layout state is visible.
+evaluate(`state.video = ${JSON.stringify(slowVideo)}`);
+evaluate("state.activeSubtitleLayout = { id: 'stale-layout', layout_revision: 1, language_mode: 'bilingual', "
+  + "layouts: [{ cue_id: 31, ordinal: 0, source_lines: ['舊排版原文'], translated_lines: ['舊排版譯文'] }] };");
+byId("videoPlayer").hidden = false;
+windowStub.history.calls.length = 0;
+
+// The viewer clicks the first video; the answer is still on its way.
+const slowSwitch = context.openVideo(slowVideo.id);
+assert.equal(
+  windowStub.location.hash, `#video=${slowVideo.id}`,
+  "the address bar must follow the click, not the network",
+);
+
+// A second click arrives before the first answer. It must win.
+const fastSwitch = context.openVideo(fastVideo.id);
+assert.equal(
+  windowStub.location.hash, `#video=${fastVideo.id}`,
+  "a second click must update the address bar at once",
+);
+releaseVideo(switchGates[1]);
+await fastSwitch;
+assert.equal(evaluate("state.video.id"), fastVideo.id, "the newer click must open its video");
+assert.equal(evaluate("state.activeSubtitleLayout"), null, "a layout must not survive a switch");
+byId("videoPlayer").currentTime = 0.2;
+context.renderCurrentCaption();
+const switchedCaption = byId("captionSource").textContent;
+assert.ok(
+  switchedCaption.includes("快速原文"),
+  `the captions must follow the switch: ${JSON.stringify(switchedCaption)}`,
+);
+assert.ok(
+  !switchedCaption.includes("舊排版原文"),
+  `the previous video's layout must not be drawn: ${JSON.stringify(switchedCaption)}`,
+);
+
+// The first answer finally lands, late. It must not take the page back.
+releaseVideo(switchGates[0]);
+await slowSwitch;
+assert.equal(evaluate("state.video.id"), fastVideo.id, "a slow answer must not reopen the old video");
+assert.equal(windowStub.location.hash, `#video=${fastVideo.id}`, "a slow answer must not rewrite the address bar");
+assert.ok(
+  !byId("captionSource").textContent.includes("慢速原文"),
+  "a slow answer must not replace the new video's captions",
+);
+
+// A library refresh started before the click must not reopen the old video.
+evaluate("state.archived = false; state.search = ''; state.tags = [];");
+const backgroundRefresh = context.refreshVideos(slowVideo.id);
+await flush(2);
+releaseVideo(switchGates[0]);
+await context.openVideo(fastVideo.id);
+releaseLibrary();
+await backgroundRefresh;
+assert.equal(
+  evaluate("state.video.id"), fastVideo.id,
+  "a background refresh must not reopen the video the viewer already left",
+);
+assert.equal(windowStub.location.hash, `#video=${fastVideo.id}`, "a refresh must not rewrite the address bar");
+
+sandbox.fetch = switchBaseFetch;
+windowStub.history.calls.length = 0;
+windowStub.location.hash = "";
+await context.refreshVideos();
+
 
 // --- library selection is restored between visits ---------------------------
 const restoreVideo = VIDEOS[1];
