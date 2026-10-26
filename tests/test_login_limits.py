@@ -79,7 +79,7 @@ class LoginLimitsTests(StoreTestCase):
         self.assertEqual(login_limits.settings(), dict(attempts=10, window_seconds=300, cooldown_seconds=600))
         with store.connect() as db:
             db.execute("DROP TABLE login_rate_limit_settings")
-            db.execute("DELETE FROM schema_migrations WHERE name='login_rate_limit'")
+            db.execute("DELETE FROM schema_migrations WHERE version >= 27")
         store.initialize()
         with store.connect() as db:
             self.assertEqual(migrations.current_version(db), migrations.LATEST_VERSION)
@@ -190,7 +190,7 @@ class LoginLimitRoutes(ApiTestCase):
             with mock.patch.object(auth, "exchange_code", return_value="session-token") as exchange:
                 self.assertEqual(self.raw("GET", callback, headers=dict(proxy, Cookie=cookie))[0], 302)
                 self.assertEqual(self.raw("GET", callback, headers=dict(proxy, Cookie=cookie))[0], 429)
-                exchange.assert_called_once_with("code")
+                exchange.assert_called_once_with("code", user_agent="", ip_address="127.0.0.1")
             verify.assert_not_called()
             remote.assert_not_called()
 

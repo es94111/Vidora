@@ -283,7 +283,7 @@ class LoginTransportRoutes(ApiTestCase):
             self.assertEqual(status, 302)
             self.assertIn("vidora_session=session-token", str(headers))
             self.assertEqual(self.raw("GET", callback, headers={"Cookie": cookie})[0], 400)
-            exchange.assert_called_once_with("code")
+            exchange.assert_called_once_with("code", user_agent="", ip_address="127.0.0.1")
         self.assertEqual(self.login()[0], 403)
 
     def test_config_never_exposes_secret_and_fails_closed(self):
@@ -409,7 +409,7 @@ class LoginTransportRoutes(ApiTestCase):
                     self.assertEqual(self.raw("GET", "/api/videos", headers=dict(
                         request_headers, Cookie=auth.COOKIE_NAME + "=" + token))[0], 200)
                     self.assertEqual(self.raw("GET", callback, headers=callback_headers)[0], 400)
-                    exchange.assert_called_once_with("code")
+                    exchange.assert_called_once_with("code", user_agent="", ip_address="127.0.0.1")
                 verify.assert_not_called()
                 remote.assert_not_called()
 

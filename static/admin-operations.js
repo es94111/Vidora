@@ -493,6 +493,10 @@ async function openAlertSettings() {
   const stuckMinutes = inputField("stuck_minutes", "工作停滯門檻（分鐘）", settings.stuck_minutes, { type: "number", min: 1, max: 10080, step: 1, required: true });
   const quotaEnabled = checkboxField("quota_enabled", "檢查請求額度", settings.quota_enabled);
   const quotaPercent = inputField("quota_percent", "額度警示比例（%）", settings.quota_percent, { type: "number", min: 1, max: 100, step: 1, required: true });
+  const rateLimitEnabled = checkboxField("rate_limit_enabled", "檢查 API 限流觸發", settings.rate_limit_enabled);
+  const rateLimitSamples = inputField("rate_limit_min_samples", "15 分鐘內最少拒絕次數", settings.rate_limit_min_samples, { type: "number", min: 1, max: 100000, step: 1, required: true });
+  const loginRiskEnabled = checkboxField("login_risk_enabled", "檢查高風險登入活動", settings.login_risk_enabled);
+  const loginRiskEvents = inputField("login_risk_min_events", "15 分鐘內最少高風險事件", settings.login_risk_min_events, { type: "number", min: 1, max: 1000, step: 1, required: true });
   const budgetEnabled = checkboxField("budget_enabled", "顯示月預算警示", settings.budget_enabled);
   const cooldown = inputField("cooldown_minutes", "同條件再次提醒間隔（分鐘）", settings.cooldown_minutes, { type: "number", min: 1, max: 10080, step: 1, required: true });
   const webhookEnabled = checkboxField("webhook_enabled", "啟用 HTTPS Webhook 投遞", settings.webhook_enabled);
@@ -509,10 +513,11 @@ async function openAlertSettings() {
   };
   webhookEnabled.input.addEventListener("change", syncClear);
   const webhookStatus = element("p", "inline-note", `Webhook URL：${settings.webhook_url_configured ? "已設定（不回讀）" : "尚未設定"}；簽章密鑰：${settings.webhook_secret_ready ? "已由部署環境設定" : "未設定（選用）"}。Webhook 採 at-least-once 投遞，接收端應使用 Idempotency-Key 去重。`);
-  const limits = element("p", "inline-note", "通知種類涵蓋 AI 失敗率、停滯工作、請求配額與月預算；月預算門檻由「月預算」頁面管理，此處不重複設定。通知評估與清理由伺服器定期維護執行。");
+  const limits = element("p", "inline-note", "通知種類涵蓋 AI 失敗率、停滯工作、請求配額、API 限流觸發、高風險登入活動與月預算；月預算門檻由「月預算」頁面管理，此處不重複設定。通知評估與清理由伺服器定期維護執行。");
   showEditor("通知設定", "調整後台通知條件與選用 Webhook。儲存會立即套用；Webhook URL 不會回讀，亦不會存入瀏覽器。", [
     enabled.node, failureEnabled.node, failureLookback.node, failureThreshold.node, failureSamples.node,
-    stuckEnabled.node, stuckMinutes.node, quotaEnabled.node, quotaPercent.node, budgetEnabled.node,
+    stuckEnabled.node, stuckMinutes.node, quotaEnabled.node, quotaPercent.node,
+    rateLimitEnabled.node, rateLimitSamples.node, loginRiskEnabled.node, loginRiskEvents.node, budgetEnabled.node,
     cooldown.node, webhookEnabled.node, webhookUrl.node, clearUrl.node, webhookStatus, limits,
   ], async () => {
     const url = webhookUrl.input.value.trim();
@@ -528,6 +533,10 @@ async function openAlertSettings() {
       stuck_minutes: opsInteger(stuckMinutes.input, "工作停滯門檻", 1, 10080),
       quota_enabled: quotaEnabled.input.checked,
       quota_percent: opsInteger(quotaPercent.input, "額度警示比例", 1, 100),
+      rate_limit_enabled: rateLimitEnabled.input.checked,
+      rate_limit_min_samples: opsInteger(rateLimitSamples.input, "API 限流最少拒絕次數", 1, 100000),
+      login_risk_enabled: loginRiskEnabled.input.checked,
+      login_risk_min_events: opsInteger(loginRiskEvents.input, "高風險登入最少事件數", 1, 1000),
       budget_enabled: budgetEnabled.input.checked,
       cooldown_minutes: opsInteger(cooldown.input, "再次提醒間隔", 1, 10080),
       webhook_enabled: webhookEnabled.input.checked,

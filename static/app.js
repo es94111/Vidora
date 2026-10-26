@@ -5583,6 +5583,15 @@ function wireEvents() {
   });
   $("#stopGenerationButton").addEventListener("click", () => stopGeneration());
   $("#logoutButton").addEventListener("click", () => signOut(false));
+  $("#securityButton").addEventListener("click", (event) => {
+    openSecurityDialog(event.currentTarget).catch((error) => notify(error.message));
+  });
+  $("#closeSecurityButton").addEventListener("click", () => closeDialogById("#securityDialog"));
+  $("#revokeOtherSessionsButton").addEventListener("click", () => revokeOtherSessions());
+  $("#userSessionsList").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-revoke-session]");
+    if (button) revokeUserSession(button.dataset.revokeSession);
+  });
   $("#logoutEverywhereButton").addEventListener("click", () => {
     if (window.confirm("登出所有裝置？目前在其他瀏覽器開啟的 Vidora 也需要重新登入。")) signOut(true);
   });
@@ -5650,6 +5659,191 @@ function wireEvents() {
       notify(error.message);
     }
   });
+}
+
+function deviceSummary(device) {
+  const browser = device?.browser || "未知瀏覽器";
+  const version = device?.version ? ` ${device.version}` : "";
+  const platform = device?.os || "未知系統";
+  return `${browser}${version} · ${platform}`;
+}
+
+function sessionMetaLine(item) {
+  const location = item.location?.label || "位置未知";
+  const address = item.ip_address || "IP 未記錄";
+  return `${address} · ${location}`;
+}
+
+function sessionListItem(item) {
+  const row = document.createElement("li");
+  row.className = "security-item";
+  const main = document.createElement("div");
+  main.className = "security-item-main";
+  const title = document.createElement("strong");
+  title.textContent = deviceSummary(item.device);
+  if (item.current) {
+    const badge = document.createElement("span");
+    badge.className = "security-badge";
+    badge.textContent = "目前裝置";
+    title.append(" ", badge);
+  }
+  const meta = document.createElement("span");
+  meta.textContent = sessionMetaLine(item);
+  const activity = document.createElement("span");
+  const seen = formatRelativeDate(item.last_active_at);
+  activity.textContent = `最近活動：${seen || "未知"} · 登入時間：${new Date(item.created_at).toLocaleString()}`;
+  main.append(title, meta, activity);
+  row.append(main);
+  if (!item.current) {
+    const revoke = document.createElement("button");
+    revoke.type = "button";
+    revoke.className = "text-button";
+    revoke.dataset.revokeSession = item.jti;
+    revoke.textContent = "登出";
+    row.append(revoke);
+  }
+  return row;
+}
+
+const LOGIN_ACTIVITY_FLAGS = {
+  new_device: "新裝置",
+  new_network: "新來源網段",
+  impossible_travel: "地理位置異常",
+  many_ips: "多個來源 IP",
+  repeated_failures: "連續登入失敗",
+};
+const LOGIN_ACTIVITY_REASONS = {
+  not_allowed: "帳號未獲授權",
+  unverified_email: "電子郵件未驗證",
+};
+
+function loginActivityItem(item) {
+  const row = document.createElement("li");
+  row.className = "security-item";
+  if (item.risk === "high") row.classList.add("security-risk-high");
+  else if (item.risk === "warning") row.classList.add("security-risk-warning");
+  const main = document.createElement("div");
+  main.className = "security-item-main";
+  const title = document.createElement("strong");
+  title.textContent = item.status === "success" ? "登入成功" : "登入失敗";
+  if (item.risk !== "normal") {
+    const badge = document.createElement("span");
+    badge.className = `security-badge security-risk-badge ${item.risk === "high" ? "is-high" : "is-warning"}`;
+    badge.textContent = item.risk === "high" ? "高風險" : "請留意";
+    title.append(" ", badge);
+  }
+  const device = document.createElement("span");
+  device.textContent = `${deviceSummary(item.device)} · ${item.ip_address || "IP 未記錄"} · ${item.location?.label || "位置未知"}`;
+  const when = document.createElement("span");
+  when.textContent = new Date(item.created_at).toLocaleString();
+  const flags = Array.isArray(item.flags) ? item.flags.filter((flag) => LOGIN_ACTIVITY_FLAGS[flag]) : [];
+  if (item.status === "failed" && item.reason) {
+    const reason = document.createElement("span");
+    reason.textContent = `原因：${LOGIN_ACTIVITY_REASONS[item.reason] || item.reason}`;
+    main.append(title, device, when, reason);
+  } else {
+    main.append(title, device, when);
+  }
+  if (flags.length) {
+    const tags = document.createElement("span");
+    tags.className = "security-flags";
+    flags.forEach((flag) => {
+      const tag = document.createElement("span");
+      tag.className = "security-flag";
+      tag.textContent = LOGIN_ACTIVITY_FLAGS[flag];
+      tags.append(tag);
+    });
+    main.append(tags);
+  }
+  row.append(main);
+  return row;
+}
+
+function renderLoginActivity(events) {
+  const list = $("#loginActivityList");
+  list.replaceChildren();
+  if (!events.length) {
+    const empty = document.createElement("li");
+    empty.className = "security-empty";
+    empty.textContent = "最近 30 天沒有登入紀錄。";
+    list.append(empty);
+  } else {
+    events.forEach((item) => list.append(loginActivityItem(item)));
+  }
+}
+
+async function loadLoginActivity() {
+  const list = $("#loginActivityList");
+  list.setAttribute("aria-busy", "true");
+  $("#loginActivityStatus").textContent = "正在載入登入活動…";
+  try {
+    const payload = await request("/api/user/login-activity");
+    renderLoginActivity(payload.events || []);
+    $("#loginActivityStatus").textContent = "";
+  } catch (error) {
+    $("#loginActivityStatus").textContent = error.message;
+  } finally {
+    list.setAttribute("aria-busy", "false");
+  }
+}
+
+function renderUserSessions(sessions) {
+  const list = $("#userSessionsList");
+  list.replaceChildren();
+  if (!sessions.length) {
+    const empty = document.createElement("li");
+    empty.className = "security-empty";
+    empty.textContent = "目前沒有其他已登入的裝置。";
+    list.append(empty);
+  } else {
+    sessions.forEach((item) => list.append(sessionListItem(item)));
+  }
+  $("#revokeOtherSessionsButton").disabled = sessions.filter((item) => !item.current).length === 0;
+}
+
+async function loadUserSessions() {
+  const list = $("#userSessionsList");
+  list.setAttribute("aria-busy", "true");
+  $("#securityStatus").textContent = "正在載入已登入的裝置…";
+  try {
+    const payload = await request("/api/user/sessions");
+    renderUserSessions(payload.sessions || []);
+    $("#securityStatus").textContent = "";
+  } catch (error) {
+    $("#securityStatus").textContent = error.message;
+  } finally {
+    list.setAttribute("aria-busy", "false");
+  }
+}
+
+async function openSecurityDialog(opener) {
+  openDialogById("#securityDialog", opener);
+  await Promise.all([loadUserSessions(), loadLoginActivity()]);
+}
+
+async function revokeOtherSessions() {
+  if (!window.confirm("登出其他裝置？其他瀏覽器開啟的 Vidora 需要重新登入。")) return;
+  const button = $("#revokeOtherSessionsButton");
+  button.disabled = true;
+  try {
+    const payload = await request("/api/user/sessions/revoke-others", { method: "POST" });
+    notify(payload.revoked ? `已登出 ${payload.revoked} 個其他裝置` : "沒有其他需要登出的裝置");
+    await loadUserSessions();
+  } catch (error) {
+    notify(error.message);
+    button.disabled = false;
+  }
+}
+
+async function revokeUserSession(jti) {
+  if (!window.confirm("登出這個裝置？該裝置需要重新登入才能繼續使用。")) return;
+  try {
+    await request(`/api/user/sessions/${encodeURIComponent(jti)}`, { method: "DELETE" });
+    notify("裝置已登出");
+    await loadUserSessions();
+  } catch (error) {
+    notify(error.message);
+  }
 }
 
 async function signOut(everywhere) {

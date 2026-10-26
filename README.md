@@ -88,6 +88,37 @@ python -m vidora.encrypt_storage archive /isolated/old-backup.zip /isolated/conv
 
 計數與冷卻由單程序 lock 原子保護，最多 8192 個來源／階段 bucket；容量滿時先清理失效項目，仍滿就拒絕新來源（不淘汰有效冷卻或計數）。重啟會清空計數／冷卻，但不清除政策。與既有 OAuth state／Turnstile replay cache 相同，**只支援單一服務程序**，不提供多副本共享限流；不能依賴 sticky session 實現全站額度。多副本／重啟間強制防濫用應在可信入口加獨立共享限流；這不是 DDoS 防護。政策被設得很嚴格可能使共用 IP 的管理員也暫時無法登入，請先評估 NAT／代理拓撲。
 
+### 高耗能 API 限流
+
+完整管理員可在「管理後台 → API 限流」調整四個政策：Ask AI 提問、影片上傳、網址匯入與管理端點。預設分別為 30 次／300 秒、10 次／600 秒、5 次／600 秒、240 次／60 秒，各自具有 60、120、120、30 秒冷卻；上傳與網址匯入另有同時進行上限 2 與 1。`GET /api/admin/api-rate-limits` 讀取、`PUT` 以完整 JSON 物件更新；每個政策都必須包含 `enabled`、`attempts`、`window_seconds`、`cooldown_seconds`、`concurrency`，僅接受真正整數且不支援並行的政策必須將 `concurrency` 設為 0。設定存於 SQLCipher 資料庫（migration 28），更新寫入管理稽核並立即對後續要求生效。
+
+被拒絕的要求回應 `429`、整數秒 `Retry-After` 與 `Cache-Control: no-store`；既有冷卻不因重複觸發而延長。計數以帳號為鍵，管理端點以管理員帳號或來源 IP 為鍵；上傳與匯入的並行名額在要求完成或失敗後釋放。計數與冷卻只存在單一服務程序的記憶體，重啟後歸零，**不支援多副本共享限流**；多副本部署仍需在可信入口加上共享節流。此機制不是 DDoS 防護，也無法阻止刻意輪替大量帳號。
+
+每次拒絕（同一鍵最多每 5 秒一筆）會寫入 `api_rate_limit_events`，保留 30 日並由定期維護清除；後台顯示最近 24 小時拒絕次數。通知中心可在 15 分鐘內拒絕次數達門檻時發出 `rate_limit` 告警，門檻與開關位於「通知設定」。
+
+### 已登入裝置與工作階段
+
+登入後可在帳號區「安全性」開啟裝置管理，查看目前有效的瀏覽器工作階段：裝置／瀏覽器、概略位置、最近活動時間與是否為目前裝置。`GET /api/user/sessions` 列出最多 50 筆未撤銷且未到期的 session；`POST /api/user/sessions/revoke-others` 撤銷其他裝置；`DELETE /api/user/sessions/<jti>` 撤銷單一裝置，對目前裝置回 `400`，未知或跨帳號的 jti 回 `404`。撤銷會寫入既有 `revoked_sessions`，該裝置下一次要求即回 `401`，目前裝置不受影響。
+
+Session metadata 存於 `user_sessions`（migration 29），包含 jti、帳號、裝置指紋、User-Agent、IP、建立／最近活動／到期／撤銷時間。最近活動每分鐘最多更新一次；舊版 cookie 於首次讀取時回填。裝置指紋忽略版本號，避免瀏覽器更新被視為新裝置；IP 網段以 IPv4 `/24`、IPv6 `/48` 歸戶。
+
+概略位置預設呼叫 `https://ipwho.is`，可改用 `ipinfo.io` 或完全停用：
+
+```dotenv
+VIDORA_GEOIP_PROVIDER=ipwho.is   # 或 ipinfo.io、none
+VIDORA_GEOIP_CACHE_SECONDS=86400 # 300–2592000
+```
+
+私網、loopback、link-local、保留與 multicast 位址不會送到外部服務；查詢結果快取於 `geoip_cache`，失敗以 300 秒負快取避免重試風暴，請求固定使用 HTTPS、2 秒逾時與 32 KB 上限。啟用外部 GeoIP 表示使用者 IP 會傳送給該供應商，請依部署地區確認隱私與法規要求；`none` 完全不外傳，只顯示 IP。撤銷超過 30 日的 session 與逾期的 GeoIP 快取由定期維護清除。
+
+### 登入活動與異常警示
+
+每次 Google 登入成功，以及已完成電子郵件驗證但未獲授權、或電子郵件未驗證的失敗，都會寫入 `user_login_activity`（migration 30）：時間、IP、User-Agent、裝置類型、狀態與原因，並保存當時的概略位置。帳號擁有者可在「安全性」對話框查看最近 30 天、最多 50 筆紀錄；`GET /api/user/login-activity` 回傳同樣範圍。紀錄保留 90 日，由定期維護刪除。缺少 state、使用者取消或根本沒有 code 的失敗沒有可歸屬帳號，因此不寫入。
+
+系統以版本無關的裝置指紋比對既有工作階段；首次使用的裝置標記「新裝置」。同一帳號 15 分鐘內出現 3 個以上不同來源 IP 標記「多個來源 IP」；15 分鐘內累積 5 次失敗標記「連續登入失敗」。若與最近一次成功登入相距 24 小時內、直線距離超過 500 公里且換算速度超過 900 km/h，標記「地理位置異常」。新裝置標記為 `warning`；新來源網段會留下標記，但不單獨提高風險等級；地理位置異常、多來源 IP 與連續失敗為 `high`。GeoIP 為近似城市定位，行動網路、VPN 與 CGNAT 可能造成誤判，標籤僅供使用者自行判斷，不會自動封鎖帳號。
+
+高風險事件會併入管理員通知中心：15 分鐘內高風險事件達「通知設定 → 檢查高風險登入活動」門檻時建立 `login_risk` 告警；有地理位置異常時嚴重度為 `critical`，否則為 `warning`。告警只含事件數與帳號數，不含電子郵件、IP 或 User-Agent。已啟用 Webhook 時依既有通知設定投遞；未設定時只顯示於後台告警，不會寄送電子郵件。
+
 ### Google 登入與 Cloudflare Turnstile
 
 完整設定原有 Google OAuth／允許清單後即可登入，**不必同時設定 Cloudflare Turnstile**，本機與公開 HTTPS 模式皆適用。三個 `VIDORA_TURNSTILE_*` 欄位均留空時不啟用人機驗證；Google 登入與登入限流仍正常運作。若要額外啟用 Turnstile，可設定：

@@ -4,7 +4,7 @@ import os
 import re
 import urllib.parse
 
-from . import access, admin, alerts, auth, backups, costs, login_limits, pricing_catalog, quality, store
+from . import access, admin, alerts, auth, backups, costs, login_limits, pricing_catalog, quality, rate_limits, store
 
 DEFAULT_MAX_UPLOAD_BYTES = 2 * 1024**3
 
@@ -34,6 +34,10 @@ def _max_upload_bytes():
 class AdminRoutes:
     def _admin_api(self, method, path, raw_query):
         user = auth.read_session(self._cookie(auth.COOKIE_NAME)) if auth.enabled() else None
+        decision = self._rate_limit("admin", user["email"] if user else "ip:" + self._login_client_ip)
+        if decision is None:
+            return
+        decision.release()
         if not user:
             return self._error(401, "管理後台需要使用已授權的 Google 帳號登入；本機免登入模式不開放後台。")
         suffix = path[len("/api/admin/"):].rstrip("/")
@@ -69,12 +73,13 @@ class AdminRoutes:
             return self._error(error.status, error)
         except (ValueError, TypeError, json.JSONDecodeError):
             return self._error(400, "後台要求格式不正確。")
-        except Exception:
-            return self._error(500, "後台操作失敗，請檢查服務錯誤紀錄與伺服器狀態。")
+        except Exception as error:
+            return self._error(500, error, internal=True)
 
     def _admin_get(self, suffix, query, actor):
         single = {"overview": admin.overview, "health": admin.health, "retention": admin.retention,
-                  "login-rate-limit": login_limits.settings}
+                  "login-rate-limit": login_limits.settings,
+                  "api-rate-limits": rate_limits.settings}
         single.update({"alerts/settings": alerts.get_settings, "backups/settings": backups.get_settings, "budgets": costs.get_budgets})
         lists = {"users": admin.list_users, "services": admin.list_services, "keys": admin.list_keys,
                  "alerts": alerts.list_alerts, "backups": backups.list_backups, "pricing": costs.list_pricing}
@@ -157,6 +162,8 @@ class AdminRoutes:
     def _admin_write(self, method, suffix, payload, actor):
         if method == "PUT" and suffix == "login-rate-limit":
             return self._json(200, login_limits.save_settings(actor, payload))
+        if method == "PUT" and suffix == "api-rate-limits":
+            return self._json(200, rate_limits.save_settings(actor, payload))
         if method == "PUT" and suffix in {"alerts/settings", "backups/settings", "budgets"}:
             function = {"alerts/settings": alerts.save_settings, "backups/settings": backups.save_settings,
                         "budgets": costs.save_budgets}[suffix]
