@@ -309,7 +309,12 @@ def _safe_name(name):
 
 
 def _references(db):
-    return {row[0] for row in db.execute("SELECT media_key FROM videos WHERE media_key IS NOT NULL AND media_key != '' UNION SELECT storage_key FROM media_assets WHERE storage_key != ''")}
+    return {row[0] for row in db.execute(
+        "SELECT media_key FROM videos WHERE media_key IS NOT NULL AND media_key != '' "
+        "UNION SELECT assets.storage_key FROM media_assets AS assets "
+        "JOIN videos ON videos.id = assets.video_id "
+        "WHERE assets.storage_key != '' AND assets.retired_at IS NULL"
+    )}
 
 
 def _check_db(path, schema=None):
