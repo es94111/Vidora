@@ -143,6 +143,24 @@ function localEndpointHost(host, normalizedHost) {
   return LOCAL_ENDPOINT_HOSTS.has(lowerHost) || (lowerHost.length > 10 && lowerHost.endsWith(".localhost"));
 }
 
+function privateEndpointHost(normalizedHost) {
+  let octets;
+  const mappedIpv4 = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/i.exec(normalizedHost);
+  if (mappedIpv4) {
+    const high = parseInt(mappedIpv4[1], 16);
+    const low = parseInt(mappedIpv4[2], 16);
+    octets = [high >> 8, high & 255, low >> 8, low & 255];
+  } else {
+    const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(normalizedHost);
+    if (!ipv4) return false;
+    octets = ipv4.slice(1).map(Number);
+    if (octets.some((octet) => octet > 255)) return false;
+  }
+  const [first, second] = octets;
+  return first === 10 || (first === 172 && second >= 16 && second <= 31)
+    || (first === 192 && second === 168) || (first === 100 && second >= 64 && second <= 127);
+}
+
 function validateApiEndpoint(value) {
   let parsed;
   try { parsed = new URL(value); } catch (_) { throw new Error("請輸入有效的 HTTPS API 端點。"); }
@@ -172,8 +190,8 @@ function validateApiEndpoint(value) {
     throw new Error("請輸入有效的 HTTPS API 端點。");
   }
   if (scheme !== "https" && scheme !== "http") throw new Error("端點僅支援 HTTPS。");
-  if (scheme === "http" && !localEndpointHost(host, parsed.hostname.toLowerCase())) {
-    throw new Error("端點僅支援 HTTPS；HTTP 僅限本機端點（localhost、127.x.x.x、::1、*.localhost、host.docker.internal）。");
+  if (scheme === "http" && !localEndpointHost(host, parsed.hostname.toLowerCase()) && !privateEndpointHost(parsed.hostname.toLowerCase())) {
+    throw new Error("端點僅支援 HTTPS；HTTP 僅限本機端點或私有 IPv4 位址（10/8、172.16/12、192.168/16、100.64/10）。");
   }
 }
 
@@ -1225,7 +1243,7 @@ async function openServiceEditor(service = null, clone = false) {
   const editing = service && !clone && !service.read_only;
   const name = inputField("name", "服務名稱", service ? `${service.name}${clone ? "（自訂）" : ""}` : "", { required: true, maxLength: 120, placeholder: "例如：主要對話服務" });
   const kind = inputField("kind", "服務類型", service?.kind || "chat", { choices: [["chat", "對話"], ["transcription", "語音轉錄"]], disabled: Boolean(editing), help: editing ? "既有服務無法更改類型；如需不同類型，請新增服務。" : "" });
-  const url = inputField("base_url", "API 端點", service?.base_url || "", { type: "url", required: true, maxLength: 1000, placeholder: "https://api.example.com/v1", help: "公開端點僅支援 HTTPS；HTTP 僅限 localhost、127.x.x.x、::1、::ffff:127.x.x.x、*.localhost 或 host.docker.internal。Vidora 在 Docker 內執行時，這些本機位址會自動改走 Docker 主機。不要把金鑰放在網址、帳號密碼或查詢參數內。" });
+  const url = inputField("base_url", "API 端點", service?.base_url || "", { type: "url", required: true, maxLength: 1000, placeholder: "https://api.example.com/v1", help: "公開端點僅支援 HTTPS；HTTP 僅限 localhost、127.x.x.x、::1、*.localhost、host.docker.internal 或私有 IPv4 位址（10/8、172.16/12、192.168/16、100.64/10）。HTTP 不加密，請僅在可信任的區域網路或 VPN 使用。Vidora 在 Docker 內執行時，本機位址會自動改走 Docker 主機。不要把金鑰放在網址、帳號密碼或查詢參數內。" });
   const protocol = inputField("protocol", "API 格式", service?.protocol || "auto", { choices: PROTOCOL_CHOICES, help: "自動偵測會依端點網址判斷。若金鑰回應 401 / 403，請改選與供應商相符的格式（OpenAI、Gemini 或 OpenAI 相容）。" });
   const choices = [["", "選擇金鑰（不顯示內容）"], ...keys.map((key) => [key.id, `${key.name} · ${key.read_only ? "環境" : "後台"}${key.enabled ? "" : " · 已停用 / 未設定"}`])];
   if (service?.key_id && !keys.some((key) => key.id === service.key_id)) choices.push([service.key_id, `${service.key_id} · 目前綁定（不可用）`]);

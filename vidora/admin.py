@@ -373,6 +373,9 @@ def delete_key(actor, key_id):
 LOCAL_ENDPOINT_HOSTS = frozenset({"localhost", "host.docker.internal"})
 LOCAL_ENDPOINT_SUFFIX = ".localhost"
 _IPV6_LOOPBACK = ipaddress.ip_address("::1")
+_HTTP_PRIVATE_IPV4_NETWORKS = tuple(ipaddress.ip_network(network) for network in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
+))
 _DNS_NAME_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$")
 _PORT_RE = re.compile(r"[0-9]+")
 
@@ -398,6 +401,18 @@ def _local_endpoint_host(host):
     if host in LOCAL_ENDPOINT_HOSTS:
         return True
     return len(host) > len(LOCAL_ENDPOINT_SUFFIX) and host.endswith(LOCAL_ENDPOINT_SUFFIX)
+
+
+def _private_endpoint_host(host):
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if address.version == 6:
+        address = address.ipv4_mapped
+    return address is not None and address.version == 4 and any(
+        address in network for network in _HTTP_PRIVATE_IPV4_NETWORKS
+    )
 
 
 def _split_endpoint_authority(authority):
@@ -452,8 +467,8 @@ def _base_url(value):
     host, _port = authority
     if parts.scheme not in {"http", "https"}:
         raise AdminError(400, "API 網址僅支援 HTTPS。")
-    if parts.scheme == "http" and not _local_endpoint_host(host):
-        raise AdminError(400, "API 網址僅支援 HTTPS；HTTP 僅限本機端點（localhost、127.x.x.x、::1、*.localhost、host.docker.internal）。")
+    if parts.scheme == "http" and not (_local_endpoint_host(host) or _private_endpoint_host(host)):
+        raise AdminError(400, "API 網址僅支援 HTTPS；HTTP 僅限本機端點或私有 IPv4 位址（10/8、172.16/12、192.168/16、100.64/10）。")
     return value
 
 
