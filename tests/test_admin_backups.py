@@ -237,6 +237,55 @@ class BackupTests(unittest.TestCase):
             'Database references missing local media (1 missing): "media/missing"',
         )
 
+    def test_active_media_asset_missing(self):
+        with store.connect() as db:
+            db.execute(
+                "INSERT INTO videos(id,title,settings_json,created_at,media_key,owner) "
+                "VALUES('asset-video','test','{}','now','','local')"
+            )
+            db.execute(
+                "INSERT INTO media_assets(id,video_id,owner,storage_key,purpose,source_version,"
+                "mime_type,created_at) VALUES('asset','asset-video','local','active-missing',"
+                "'source',1,'video/mp4','now')"
+            )
+        with self.assertRaises(ValueError) as raised:
+            self.backup()
+        self.assertEqual(
+            str(raised.exception),
+            'Database references missing local media (1 missing): "media/active-missing"',
+        )
+
+    def test_retired_and_orphaned_media_assets_do_not_block_backup(self):
+        with store.connect() as db:
+            db.execute(
+                "INSERT INTO videos(id,title,settings_json,created_at,media_key,owner) "
+                "VALUES('live-video','test','{}','now','','local')"
+            )
+            db.execute(
+                "INSERT INTO media_assets(id,video_id,owner,storage_key,purpose,source_version,"
+                "mime_type,created_at,retired_at) VALUES('retired','live-video','local',"
+                "'retired-missing','source',1,'video/mp4','now','now')"
+            )
+
+        db = database.connect(store.DB_PATH)
+        try:
+            db.execute("PRAGMA foreign_keys = OFF")
+            db.execute(
+                "INSERT INTO media_assets(id,video_id,owner,storage_key,purpose,source_version,"
+                "mime_type,created_at) VALUES('orphan','deleted-video','local','orphan-missing',"
+                "'source',1,'video/mp4','now')"
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        row = self.backup()
+        self.assertEqual(row["status"], "complete")
+        self.assertEqual(
+            set(self.contents(row)),
+            {"manifest.json", "database.sqlite3", "media/sample.bin"},
+        )
+
     def test_s3_notice_no_network_or_media(self):
         with mock.patch.dict(os.environ, {"VIDORA_S3_BUCKET": "external-bucket"}):
             self.assertIn("external backup", backups.get_settings()["media_notice"])
