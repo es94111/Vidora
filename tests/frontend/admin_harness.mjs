@@ -268,7 +268,7 @@ function fixture(path, url, method, body) {
       return { deleted: true };
     }
   }
-  if (/\/services\/[^/]+\/test$/.test(path)) return { ok: true, message: "測試連線完成", latency_ms: 123 };
+  if (/\/services\/[^/]+\/test$/.test(path)) return { ok: true, message: "模型清單連線成功；已送出 SAY HI 測試推論並取得回覆。", latency_ms: 123, reply: "HI" };
   if (/\/services\/[^/]+\/test-transcription$/.test(path)) return { ok: true, message: "實際轉錄推論成功；音訊與逐字稿均未保存。", latency_ms: 123, character_count: 18, segment_count: 1 };
   if (path === "/api/admin/services/models" && method === "POST") {
     return {
@@ -995,7 +995,7 @@ try {
   await cdp.evaluate("closeEditor()");
   await clickText("測試連線");
   await waitFor('document.querySelector(".test-result") !== null');
-  assert.match(await text("#detailContent"), /僅 GET models.*連線成功/s);
+  assert.match(await text("#detailContent"), /SAY HI.*測試回覆：HI/s);
   assert.equal(lastMutation("/api/admin/services/service-1/test").headers["content-type"], "application/json");
   await cdp.evaluate("closeDetail()");
 

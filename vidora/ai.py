@@ -512,8 +512,8 @@ def _gemini_request(url, api_key, payload=None, timeout=GEMINI_TIMEOUT):
     return response
 
 
-def complete(messages, json_mode=False):
-    provider = chat_provider()
+def complete(messages, json_mode=False, provider=None):
+    provider = chat_provider() if provider is None else provider
     payload = {
         "model": provider["model"],
         "messages": messages,

@@ -642,16 +642,18 @@ class AdminServiceTests(AdminStoreTestCase):
             self.assert_admin_error(409, admin.save_service, ADMIN, {"name": "replacement"}, service_id)
             self.assert_admin_error(409, admin.delete_service, ADMIN, service_id)
 
-    def test_connectivity_test_uses_get_models_with_no_inference_or_quota_reservation(self):
+    def test_connectivity_test_reads_models_then_sends_a_say_hi_inference(self):
         service = self.make_service()
         response = mock.MagicMock()
         response.__enter__.return_value.status = 200
         response.__enter__.return_value.read.return_value = b'{"data": [{"id": "test-model"}]}'
         opener = mock.Mock()
         opener.open.return_value = response
-        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener) as build:
+        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener) as build, \
+                mock.patch.object(ai, "complete", return_value="HI") as complete:
             result = admin.test_service(ADMIN, service["id"])
         self.assertTrue(result["ok"])
+        self.assertEqual(result["reply"], "HI")
         self.assertGreaterEqual(result["latency_ms"], 0)
         request = opener.open.call_args.args[0]
         self.assertEqual(request.get_method(), "GET")
@@ -664,9 +666,15 @@ class AdminServiceTests(AdminStoreTestCase):
             redirect_handler = redirect_handler()
         self.assertIsInstance(redirect_handler, admin._NoRedirect)
         self.assertIsNone(redirect_handler.redirect_request(request, None, 302, "Found", {}, "https://foreign.example"))
-        self.assertEqual(self.db_rows("SELECT * FROM ai_usage"), [])
-        self.assertEqual(self.db_rows("SELECT * FROM ai_monthly_usage"), [])
-        self.assertEqual(self.db_rows("SELECT action FROM admin_audit WHERE action = 'service.test'"), [{"action": "service.test"}])
+        self.assertEqual(complete.call_args.args[0], [{"role": "user", "content": "SAY HI"}])
+        provider = complete.call_args.kwargs["provider"]
+        self.assertEqual(provider["base_url"], "https://managed.example/v1")
+        self.assertEqual(provider["model"], "managed-model")
+        self.assertEqual(provider["api_key"], PROVIDER_ENV["VIDORA_CHAT_API_KEY"])
+        self.assertEqual(provider["service_id"], service["id"])
+        self.assertEqual(provider["service_name"], "測試服務")
+        self.assertEqual(self.db_rows("SELECT action, detail FROM admin_audit WHERE action = 'service.test'"),
+                         [{"action": "service.test", "detail": "reply_chars=2"}])
 
     def test_transcription_model_test_uses_selected_provider_and_returns_only_a_summary(self):
         service = self.make_service(kind="transcription", key_id="environment:transcription")
@@ -749,7 +757,8 @@ class AdminServiceTests(AdminStoreTestCase):
         response.__enter__.return_value.read.return_value = b'{"models": []}'
         opener = mock.Mock()
         opener.open.return_value = response
-        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener):
+        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener), \
+                mock.patch.object(ai, "complete", return_value="HI"):
             result = admin.test_service(ADMIN, service_id)
         self.assertTrue(result["ok"])
         return opener.open.call_args.args[0]
@@ -832,6 +841,71 @@ class AdminServiceTests(AdminStoreTestCase):
         self.assert_admin_error(409, admin.test_service, ADMIN, disabled["id"])
         self.assert_admin_error(404, admin.test_service, ADMIN, "unknown")
         self.assert_admin_error(404, admin.test_service, ADMIN, "env-unknown")
+
+    def test_connectivity_test_records_the_say_hi_inference_in_usage_and_quota(self):
+        service = self.make_service()
+        opener = _model_catalogue_opener({"data": [{"id": "managed-model"}]})
+        inference = json.dumps({
+            "choices": [{"message": {"content": "HI"}}],
+            "usage": {"prompt_tokens": 4, "completion_tokens": 1},
+        }).encode("utf-8")
+        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener), \
+                mock.patch.object(ai, "_open", return_value=({}, inference)):
+            result = admin.test_service(ADMIN, service["id"])
+        self.assertEqual(result["reply"], "HI")
+        self.assertEqual(
+            self.db_rows("SELECT owner, kind, model, operation, status, input_tokens, output_tokens FROM ai_usage"),
+            [{"owner": ADMIN, "kind": "chat", "model": "managed-model",
+              "operation": "管理員對話模型測試", "status": "success",
+              "input_tokens": 4, "output_tokens": 1}],
+        )
+        self.assertEqual(self.db_rows("SELECT requests FROM ai_monthly_usage"), [{"requests": 1}])
+
+    def test_connectivity_test_reports_sanitized_inference_failures(self):
+        service = self.make_service()
+        opener = _model_catalogue_opener({"data": []})
+        failure = RuntimeError("AI 服務回應 401；供應商回應內容未保存。" + ai.AUTH_FAILURE_HINT)
+        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener), \
+                mock.patch.object(ai, "complete", side_effect=failure):
+            error = self.assert_admin_error(502, admin.test_service, ADMIN, service["id"])
+        self.assertIn("AI 服務回應 401", str(error))
+        self.assertIn(ai.AUTH_FAILURE_HINT, str(error))
+        self.assertEqual(
+            self.db_rows("SELECT action, detail FROM admin_audit WHERE action = 'service.test_failed'"),
+            [{"action": "service.test_failed", "detail": "stage=inference"}],
+        )
+
+    def test_connectivity_test_hides_an_unreadable_inference_reply(self):
+        service = self.make_service()
+        opener = _model_catalogue_opener({"data": []})
+        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener), \
+                mock.patch.object(ai, "complete", side_effect=KeyError("private provider payload")):
+            error = self.assert_admin_error(502, admin.test_service, ADMIN, service["id"])
+        self.assertIn("未保存提示詞或供應商回應內容", str(error))
+        self.assertNotIn("private provider payload", str(error))
+
+    def test_connectivity_test_rejects_an_empty_inference_reply(self):
+        service = self.make_service()
+        opener = _model_catalogue_opener({"data": []})
+        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener), \
+                mock.patch.object(ai, "complete", return_value="   "):
+            error = self.assert_admin_error(502, admin.test_service, ADMIN, service["id"])
+        self.assertIn("未取得模型回覆", str(error))
+        self.assertEqual(
+            self.db_rows("SELECT action, detail FROM admin_audit WHERE action = 'service.test_failed'"),
+            [{"action": "service.test_failed", "detail": "stage=inference"}],
+        )
+
+    def test_connectivity_test_for_transcription_skips_the_chat_inference(self):
+        service = self.make_service(kind="transcription", key_id="environment:transcription")
+        opener = _model_catalogue_opener({"data": []})
+        with mock.patch.object(admin.urllib.request, "build_opener", return_value=opener), \
+                mock.patch.object(ai, "complete") as complete:
+            result = admin.test_service(ADMIN, service["id"])
+        self.assertTrue(result["ok"])
+        self.assertNotIn("reply", result)
+        complete.assert_not_called()
+        self.assertIn("測試轉錄", result["message"])
 
     def test_model_catalogue_reads_saved_openai_models_and_audits_without_the_secret(self):
         secret = "catalogue-secret-0123456789"
