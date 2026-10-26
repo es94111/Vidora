@@ -67,12 +67,13 @@ class AdminRoutes:
                 return self._admin_get(suffix, query, actor)
             if method == "POST" and suffix == "backups/upload":
                 return self._admin_upload_backup(actor)
-            payload = self._body(limit=65536)
+            try:
+                payload = self._body(limit=65536)
+            except (ValueError, TypeError, json.JSONDecodeError):
+                return self._error(400, "後台要求格式不正確。")
             return self._admin_write(method, suffix, payload, actor)
         except admin.AdminError as error:
             return self._error(error.status, error)
-        except (ValueError, TypeError, json.JSONDecodeError):
-            return self._error(400, "後台要求格式不正確。")
         except Exception as error:
             return self._error(500, error, internal=True)
 
