@@ -69,6 +69,14 @@ class OperationsApiTests(AdminApiTestCase):
             self.assertEqual(self.api(method, path, raw=b"{" + b" " * 65536)[0], 400)
         self.assertEqual(backups.list_backups()["total"], 0)
 
+    def test_backup_creation_errors_are_not_reported_as_invalid_requests(self):
+        for error in (ValueError("archive configuration failed"), TypeError("invalid archive state")):
+            with self.subTest(error=type(error).__name__), mock.patch.object(backups, "create_backup", side_effect=error):
+                status, result = self.api("POST", "/api/admin/backups", {})
+            self.assertEqual(status, 500, result)
+            self.assertNotEqual(result.get("error"), "後台要求格式不正確。")
+            self.assertTrue(result.get("error_id"))
+
     def test_alert_secrets_acknowledgement_and_viewer_projection(self):
         url = "https://hooks.example.test/private-receiver"
         self.assertEqual(self.api("PUT", "/api/admin/alerts/settings", {"webhook_url": url})[0], 200)
