@@ -619,6 +619,15 @@ try {
   assert.match(await text("#pageContent"), /VIDORA_DATABASE_KEY/);
   assert.match(await text("#pageContent"), /拒絕舊明碼 ZIP/);
   assert.equal(await cdp.evaluate('document.querySelector(\'a[download][href*="/download"]\').getAttribute("href")'), "/api/admin/backups/backup-1/download");
+  fault = {
+    path: "/api/admin/backups", method: "POST", status: 500,
+    payload: { error: 'Database references missing local media (1 missing): "media/missing.mp4"', error_id: "backup-error-123" },
+  };
+  await cdp.evaluate('document.querySelector("#createButton").click()');
+  await confirm();
+  await waitFor("adminState.pending.size === 0");
+  assert.match(await text("#pageNotice"), /Database references missing local media.*media\/missing\.mp4/);
+  assert.match(await text("#pageNotice"), /錯誤代碼：backup-error-123/);
   await cdp.evaluate('document.querySelector("#createButton").click()');
   await confirm();
   await waitFor("adminState.pending.size === 0");
