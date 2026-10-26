@@ -846,11 +846,12 @@ class FakeConnection:
 
 
 class EngineClientTests(unittest.TestCase):
-    def engine_with(self, body, status=200):
+    def engine_with(self, body, status=200, api_version="1.45"):
         engine = updater.DockerEngine("/not-a-real-socket")
-        connection = FakeConnection(FakeResponse(body, status))
-        engine._connection = mock.Mock(return_value=connection)
-        return engine, connection
+        version = FakeConnection(FakeResponse(json.dumps({"ApiVersion": api_version}).encode()))
+        operation = FakeConnection(FakeResponse(body, status))
+        engine._connection = mock.Mock(side_effect=[version, operation, operation])
+        return engine, operation
 
     def test_pull_stream_and_registry_port_and_platform_query(self):
         engine, connection = self.engine_with(b'{"status":"Downloading"}\n{"status":"Done"}\n')
@@ -858,10 +859,11 @@ class EngineClientTests(unittest.TestCase):
         args, _ = connection.requests[0]
         self.assertEqual(args[0], "POST")
         path = urlsplit(args[1])
-        self.assertEqual(path.path, updater.API_VERSION + "/images/create")
+        self.assertEqual(path.path, "/v1.45/images/create")
         self.assertEqual(parse_qs(path.query), {"fromImage": ["registry.example:5000/team/vidora"],
                                               "tag": ["latest"], "platform": ["linux/amd64"]})
-        engine._connection.assert_called_once_with(timeout=300)
+        self.assertEqual(engine._connection.call_args_list,
+                         [mock.call(timeout=30), mock.call(timeout=300)])
         self.assertTrue(connection.closed)
 
     def test_pull_error_detail_and_malformed_or_oversize_stream_fail_safely(self):
@@ -917,6 +919,77 @@ class EngineClientTests(unittest.TestCase):
             self.assertEqual(updater.main(), 1)
             self.assertNotIn("VIDORA_UPDATER_TOKEN", stderr.getvalue())
             connect.assert_not_called()
+
+
+class ApiVersionNegotiationTests(unittest.TestCase):
+    def engine(self, api_version):
+        engine = updater.DockerEngine("/not-a-real-socket")
+        version = FakeConnection(FakeResponse(json.dumps({"ApiVersion": api_version}).encode()))
+        operation = FakeConnection(FakeResponse(b"{}"))
+        engine._connection = mock.Mock(side_effect=[version, operation, operation])
+        return engine, version, operation
+
+    def test_older_daemon_uses_its_api_version_and_negotiates_once(self):
+        engine, version, operation = self.engine("1.43")
+        engine.inspect_container("vidora")
+        engine.inspect_image(NEW_IMAGE)
+        self.assertEqual(version.requests[0][0], ("GET", "/version"))
+        self.assertEqual(operation.requests[0][0][1], "/v1.43/containers/vidora/json")
+        self.assertTrue(operation.requests[1][0][1].startswith("/v1.43/images/"))
+        self.assertEqual(len(version.requests), 1)
+        self.assertEqual(engine._connection.call_count, 3)
+        self.assertEqual(engine._api_version, (1, 43))
+
+    def test_newer_daemon_is_capped_at_the_highest_supported_version(self):
+        engine, _, operation = self.engine("1.51")
+        engine.inspect_container("vidora")
+        self.assertEqual(operation.requests[0][0][1], "/v1.45/containers/vidora/json")
+
+    def test_daemons_below_the_minimum_are_rejected_safely(self):
+        for api_version in ("1.40", "1.24"):
+            with self.subTest(api_version=api_version):
+                engine, _, _ = self.engine(api_version)
+                with self.assertRaises(updater.UnsupportedEngine) as raised:
+                    engine.inspect_container("vidora")
+                self.assertIn("20.10", str(raised.exception))
+                self.assertIsNone(engine._api_version)
+
+    def test_malformed_version_responses_fail_safely(self):
+        for body in (b"", b"[]", b"{bad}", b'{"ApiVersion": 1.45}', b'{"ApiVersion": "v1.43"}',
+                     b'{"ApiVersion": "1.43"} trailing'):
+            with self.subTest(body=body):
+                engine = updater.DockerEngine("/not-a-real-socket")
+                engine._connection = mock.Mock(return_value=FakeConnection(FakeResponse(body)))
+                with self.assertRaises(updater.EngineError):
+                    engine.inspect_container("vidora")
+                self.assertIsNone(engine._api_version)
+
+    def test_version_endpoint_errors_and_socket_failures_stay_generic(self):
+        engine = updater.DockerEngine("/not-a-real-socket")
+        engine._connection = mock.Mock(return_value=FakeConnection(
+            FakeResponse(b'{"message":"secret daemon detail"}', 500)))
+        with self.assertRaises(updater.EngineError) as raised:
+            engine.inspect_container("vidora")
+        self.assertEqual(raised.exception.status, 500)
+        self.assertNotIn("secret", str(raised.exception))
+        engine = updater.DockerEngine("/not-a-real-socket")
+        engine._connection = mock.Mock(side_effect=OSError("secret socket path"))
+        with self.assertRaises(updater.EngineError) as raised:
+            engine.inspect_container("vidora")
+        self.assertNotIn("secret", str(raised.exception))
+
+
+class UnsupportedEngineTests(UpdaterTestCase):
+    def test_check_reports_the_version_requirement_instead_of_a_generic_failure(self):
+        def ancient(identifier):
+            raise updater.UnsupportedEngine()
+
+        self.engine.inspect_container = ancient
+        status = self.check()
+        self.assertEqual(status["phase"], "failed")
+        self.assertIn("20.10", status["message"])
+        self.assertFalse(status["can_update"])
+        self.assert_untouched()
 
 
 if __name__ == "__main__":

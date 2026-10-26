@@ -1,8 +1,9 @@
 """Private, token-authenticated Docker Compose application updater (stdlib only).
 
 Run with ``python -m vidora.docker_updater`` in a separate, unexposed container.
-Only that container needs the Docker socket. The Engine API is pinned to v1.45
-(Docker 26+); pulls are anonymous, and the target must have a Docker healthcheck
+Only that container needs the Docker socket. The Engine API version is
+negotiated with the daemon and capped at v1.45 (Docker 20.10+); pulls are
+anonymous, and the target must have a Docker healthcheck
 and a persistent, writable mount covering its VIDORA_DATA_DIR. Nothing prunes
 images or volumes. Container configuration never leaves this process.
 
@@ -34,7 +35,9 @@ from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
 
-API_VERSION = "/v1.45"
+API_VERSION_MIN = (1, 41)
+API_VERSION_MAX = (1, 45)
+API_VERSION_PATTERN = re.compile(r"(\d{1,3})\.(\d{1,3})\Z")
 MAX_BODY = 8 * 1024
 MAX_RESPONSE = 4 * 1024 * 1024
 MAX_PULL_LINE = 64 * 1024
@@ -59,6 +62,11 @@ class EngineError(SafeFailure):
     def __init__(self, status=0):
         super().__init__("Docker 引擎操作失敗。")
         self.status = status
+
+
+class UnsupportedEngine(SafeFailure):
+    def __init__(self):
+        super().__init__("Docker Engine 版本過舊（需 20.10／API 1.41 以上），原有服務未變更。")
 
 
 class RequestFailure(SafeFailure):
@@ -154,15 +162,52 @@ class UnixHTTPConnection(http.client.HTTPConnection):
 class DockerEngine:
     def __init__(self, socket_path):
         self.socket_path = socket_path
+        self._version_lock = threading.Lock()
+        self._api_version = None
 
     def _connection(self, timeout=30):
         return UnixHTTPConnection(self.socket_path, timeout)
 
+    def _api_prefix(self):
+        with self._version_lock:
+            if self._api_version is None:
+                self._api_version = self._negotiate()
+            return "/v%d.%d" % self._api_version
+
+    def _negotiate(self):
+        connection = None
+        try:
+            connection = self._connection(timeout=30)
+            connection.request("GET", "/version")
+            response = connection.getresponse()
+            if response.status != 200:
+                raise EngineError(response.status)
+            raw = response.read(MAX_RESPONSE + 1)
+            if len(raw) > MAX_RESPONSE:
+                raise EngineError()
+            payload = json.loads(raw)
+            api_version = payload.get("ApiVersion") if isinstance(payload, dict) else None
+            match = API_VERSION_PATTERN.fullmatch(api_version) if isinstance(api_version, str) else None
+            if match is None:
+                raise EngineError()
+            version = (int(match.group(1)), int(match.group(2)))
+            if version < API_VERSION_MIN:
+                raise UnsupportedEngine()
+            return min(version, API_VERSION_MAX)
+        except (EngineError, UnsupportedEngine):
+            raise
+        except (OSError, ValueError, http.client.HTTPException):
+            raise EngineError() from None
+        finally:
+            if connection is not None:
+                connection.close()
+
     def _request(self, method, path, body=None, expected=(200,), timeout=30):
+        prefix = self._api_prefix()
         connection = self._connection(timeout)
         try:
             data = None if body is None else json.dumps(body, ensure_ascii=True).encode("utf-8")
-            connection.request(method, API_VERSION + path, data,
+            connection.request(method, prefix + path, data,
                                {"Content-Type": "application/json"} if data is not None else {})
             response = connection.getresponse()
             if response.status not in expected:
@@ -186,9 +231,10 @@ class DockerEngine:
 
     def pull_image(self, image, platform):
         repository, tag = split_image(image)
+        prefix = self._api_prefix()
         connection = self._connection(timeout=300)
         try:
-            connection.request("POST", API_VERSION + "/images/create?" + urlencode(
+            connection.request("POST", prefix + "/images/create?" + urlencode(
                 {"fromImage": repository, "tag": tag, "platform": platform}), b"")
             response = connection.getresponse()
             if response.status != 200:

@@ -309,7 +309,7 @@ docker run --name vidora --env-file .env -e VIDORA_HOST=0.0.0.0 -e VIDORA_DATA_D
 
 ### 從網頁更新 Docker Compose
 
-完整管理員可在 **管理後台 → 系統更新** 檢查及更新 Vidora 的 `latest` 映像，不必每次登入伺服器。這不是 Docker Engine 升級，也不會更新其他 Compose 服務。需要 **Docker Engine 26.0 以上（API v1.45）**，先部署**包含本功能的 Vidora 映像**並進行一次性設定；沒有 Docker 權限的舊網頁無法自行啟用更新服務。
+完整管理員可在 **管理後台 → 系統更新** 檢查及更新 Vidora 的 `latest` 映像，不必每次登入伺服器。這不是 Docker Engine 升級，也不會更新其他 Compose 服務。需要 **Docker Engine 20.10 以上**（更新服務會先向 Docker daemon 協商 Engine API 版本，支援 1.41–1.45；較新的引擎一律以 v1.45 呼叫，低於 1.41 會明確拒絕）。因此 Synology Container Manager 內建的 Docker 24.0.2 也能使用；完整流程已在 Docker 26 驗證，較舊引擎建議先在測試環境確認。此協商需要 **v1.28.9 以上**的映像。先部署**包含本功能的 Vidora 映像**並進行一次性設定；沒有 Docker 權限的舊網頁無法自行啟用更新服務。
 
 **既有部署請沿用原 Compose 檔案與 project 名稱**，將 `compose.updates.yaml` 疊加在原設定上；若原主服務不是 `vidora`，請先修改 overlay 的服務名稱。將 `.env` 的 `VIDORA_CONTAINER_NAME` 設為原容器的完整名稱（包括 Compose 自動產生的前綴）；`VIDORA_DOCKER_IMAGE` 指向相同 Vidora repository 的可更新標籤。overlay 不改動資料掛載：**不要為了啟用更新改用新的空 volume，也不要拿範例 `compose.yaml` 覆蓋既有部署**。請保留原始 `VIDORA_DATABASE_KEY`、工作階段與金鑰加密密鑰、OAuth、S3、代理／DNS 及網路設定。若有自訂代理網路，確認疊加後主容器仍保有該網路。新部署才可使用附帶的 `compose.yaml`（`./data:/data`、主機回送連接埠 8000）；仍需先設定 HTTPS 代理與完整 OAuth 管理員帳號。
 
@@ -328,6 +328,7 @@ docker run --name vidora --env-file .env -e VIDORA_HOST=0.0.0.0 -e VIDORA_DATA_D
 
 部署安全與限制：
 
+- 更新服務啟動後才向 Docker daemon 查詢 `/version` 並協商 Engine API 版本（1.41–1.45），結果快取到容器重啟；低於 API 1.41（Docker 20.10）會在變更任何容器前停止並顯示版本需求。
 - `updater` 重用 Vidora 映像，以 `python -m vidora.docker_updater` 執行，只有它掛載 `/var/run/docker.sock`；主網頁不掛 socket。helper 僅加入 `internal` 網路，**不可 publish 8080、不可讓反向代理轉送其端點**。Docker socket 即使掛成唯讀仍可呼叫寫入 API，權限等同主機管理員；只能在信任的單一主機上啟用。不要在此網路加入不受信任的服務。共用權杖僅供伺服器間驗證，絕不傳給瀏覽器。
 - helper 不載入主程式 `.env` 或掛載主程式資料卷，僅透過 Docker inspect 保留目標的環境、埠、資料掛載、重新啟動策略與網路；操作狀態存於獨立的 `vidora-updater-state` volume。請保留該狀態卷供中斷復原，並限制存取；復原紀錄可能包含敏感部署資訊，不要貼到公開日誌。既有命名／匿名資料卷沿用其實際名稱，不會換成新空資料卷；新版的 `VIDORA_VERSION`／`VIDORA_BUILD_COMMIT` 則由新映像更新，避免沿用舊版顯示資訊。
 - 檢查與更新前，目標必須已啟動且 Docker healthcheck 為 `healthy`，並使用正規化絕對路徑的 `VIDORA_DATA_DIR`（例如 `/data`），由可寫入的 bind mount 或 volume 覆蓋。相對路徑、唯讀／tmpfs 資料目錄、缺少健康檢查或無法安全重建的設定，會在停機前拒絕。請先備份並透過原 Compose 修正部署，不要刪除既有資料。
