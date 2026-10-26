@@ -82,7 +82,8 @@ class SharingFrontendContractTests(unittest.TestCase):
             self.assertIn(name, video)
         self.assertEqual(video["controlslist"], "nodownload nofullscreen noremoteplayback")
         self.assertNotIn("src", video)
-        self.assertIn("不是 DRM", source)
+        self.assertNotIn("此頁僅供授權觀看", source)
+        self.assertNotIn("share-notice", source)
         self.assertIn('name="referrer" content="no-referrer"', source)
         for tag, attrs in markup.tags:
             if tag in {"link", "script"}:

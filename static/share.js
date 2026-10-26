@@ -79,7 +79,9 @@
     requirements = watermark = null;
     folderMode = choosingVideo = false;
     selectedVideo = null;
+    delete $("sharePage").dataset.view;
     $("shareFolder").hidden = true;
+    $("shareSelectionHint").hidden = true;
     $("shareFolderVideos").replaceChildren();
     expiresAt = null;
     clearTimers();
@@ -429,7 +431,9 @@
       entry.textContent = "目前沒有開放觀看的影片。";
       $("shareFolderVideos").append(entry);
     }
+    $("sharePage").dataset.view = "folder";
     $("shareFolder").hidden = false;
+    $("shareSelectionHint").hidden = !$("sharePlayback").hidden;
     $("shareUnlockForm").hidden = true;
     $("shareRetry").hidden = true;
     clearSecrets();
@@ -448,7 +452,12 @@
       clearMedia();
       selectedVideo = id;
       renderView(result.view);
-      $("shareFolderVideos").querySelectorAll("button").forEach((button) => button.setAttribute("aria-current", String(button.dataset.sharedVideo === id)));
+      $("shareFolderVideos").querySelectorAll("button").forEach((button) => {
+        const current = button.dataset.sharedVideo === id;
+        button.setAttribute("aria-current", String(current));
+        if (current) button.scrollIntoView?.({ block: "nearest" });
+      });
+      if (window.matchMedia?.("(max-width: 900px)")?.matches) $("sharePlayback").scrollIntoView?.({ behavior: "smooth", block: "start" });
     } catch (error) {
       if (scope === generation) stopPlayback(error.message);
     } finally {
@@ -504,6 +513,7 @@
     pollTimer = setInterval(checkStatus, 15000);
     $("shareUnlockForm").hidden = true;
     $("sharePlayback").hidden = false;
+    $("shareSelectionHint").hidden = true;
     $("shareRetry").hidden = true;
     message("shareStatus", "驗證成功，可以開始觀看。");
     message("shareError", "");
