@@ -5,7 +5,7 @@ from pathlib import Path
 
 # One place to read the running version, so the page footer, the service
 # information and a release tag can be compared without guessing (G01).
-VERSION = "1.31.0"
+VERSION = "1.32.0"
 
 
 def app_version():
