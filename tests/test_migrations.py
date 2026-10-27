@@ -424,7 +424,7 @@ class VersionThirtyTwoMembershipUpgradeTests(MigrationTestCase):
             "jobs": self.query("SELECT id, owner, status FROM processing_jobs WHERE video_id = 'v1' ORDER BY id"),
             "speakers": self.query("SELECT speaker FROM transcript_segments WHERE video_id = 'v1' ORDER BY ordinal"),
         }, after_v33)
-        self.assertEqual(self.query("SELECT MAX(version) AS version FROM schema_migrations")[0]["version"], 35)
+        self.assertEqual(self.query("SELECT MAX(version) AS version FROM schema_migrations")[0]["version"], migrations.LATEST_VERSION)
         self.assertEqual(self.query("SELECT COUNT(*) AS count FROM membership_settings")[0]["count"], 1)
         self.assertEqual(self.query("SELECT COUNT(*) AS count FROM shared_video_history")[0]["count"], 0)
 
@@ -440,7 +440,7 @@ class VersionThirtyThreePlaylistUpgradeTests(MigrationTestCase):
             for table in ("videos", "folders", "processing_jobs", "transcript_segments", "membership_settings")
         }
         store.initialize()
-        self.assertEqual(self.query("SELECT MAX(version) AS version FROM schema_migrations"), [{"version": 35}])
+        self.assertEqual(self.query("SELECT MAX(version) AS version FROM schema_migrations"), [{"version": migrations.LATEST_VERSION}])
         columns = {row["name"] for row in self.query("PRAGMA table_info(playlist_import_previews)")}
         self.assertTrue({"owner", "entries_json", "skipped_entries_json", "expires_at", "state",
                          "selected_ids_json", "outcome_json", "truncated"}.issubset(columns))
@@ -485,7 +485,7 @@ class VersionThirtyFourShareAIUpgradeTests(MigrationTestCase):
 
         store.initialize()
 
-        self.assertEqual(self.query("SELECT MAX(version) AS version FROM schema_migrations"), [{"version": 35}])
+        self.assertEqual(self.query("SELECT MAX(version) AS version FROM schema_migrations"), [{"version": migrations.LATEST_VERSION}])
         columns = {row["name"] for row in self.query("PRAGMA table_info(video_shares)")}
         self.assertTrue({"allow_ai", "ai_anonymous_limit", "ai_anonymous_used", "ai_revision"}.issubset(columns))
         self.assertEqual(

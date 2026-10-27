@@ -973,6 +973,16 @@ def _share_ai_policy(db, owner):
     db.execute("CREATE INDEX IF NOT EXISTS idx_share_ai_requests_share_scope ON share_ai_requests(share_id, scope)")
 
 
+def _google_share_settings(db, owner):
+    _add_columns(db, "video_shares", {
+        "settings_revision": "INTEGER NOT NULL DEFAULT 0 CHECK(settings_revision >= 0)",
+    })
+    # Old emailed-code grants must not bypass the new Google-only verification.
+    db.execute("UPDATE share_views SET expires_at = 0 WHERE share_id IN "
+               "(SELECT id FROM video_shares WHERE allowed_emails_json != '[]')")
+    db.execute("DELETE FROM share_challenges")
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -1009,6 +1019,7 @@ MIGRATIONS = (
     (33, "membership_and_shared_video_history", _membership_and_history),
     (34, "playlist_import_previews", _playlist_import_previews),
     (35, "share_ai_policy_and_requests", _share_ai_policy),
+    (36, "google_share_access_and_settings", _google_share_settings),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

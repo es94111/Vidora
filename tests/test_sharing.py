@@ -1,4 +1,5 @@
 import io
+from email.message import EmailMessage
 import json
 import os
 import secrets
@@ -52,9 +53,6 @@ class SharingStoreTests(StoreTestCase):
         self.addCleanup(patcher.stop)
         self.video = seed_video()
         self.foreign = seed_video(OTHER)
-        self.sender = mock.patch.object(sharing, "send_code")
-        self.sent = self.sender.start()
-        self.addCleanup(self.sender.stop)
 
     def create(self, **settings):
         return sharing.create_share(self.video["id"], OWNER, settings)
@@ -119,15 +117,14 @@ class SharingStoreTests(StoreTestCase):
                 sharing.open_view(token, {"password": "correct password"}, "client")
             self.assertEqual(caught.exception.status, 429)
 
-    def test_otp_challenge_is_single_use_across_legacy_and_alias_urls(self):
+    def test_google_identity_is_bound_to_share_across_legacy_and_alias_urls(self):
         created, legacy = self.legacy_share(allowed_emails=[RECIPIENT])
-        challenge = sharing.request_code(legacy, {"email": RECIPIENT}, "client")["challenge"]
-        payload = {"email": RECIPIENT, "challenge": challenge, "code": self.sent.call_args.args[1]}
-        view = sharing.open_view(token_of(created), payload, "client")
+        identity = {"email": RECIPIENT, "sub": "google-guest", "email_verified": True}
+        credential = sharing.create_google_identity(legacy, identity)
+        verified = sharing.read_google_identity(token_of(created), credential)
+        view = sharing.open_view(token_of(created), {}, "client", google_identity=verified)
         sharing.authorized_view(legacy, view["session"])
-        with self.assertRaises(sharing.ShareError) as caught:
-            sharing.open_view(legacy, payload, "client")
-        self.assertEqual(caught.exception.status, 403)
+        self.assertEqual(view["viewer_email"], RECIPIENT)
         self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["view_count"], 1)
 
     def test_signed_alias_rejects_tampering_invalid_encoding_and_unknown_share(self):
@@ -323,121 +320,18 @@ class SharingStoreTests(StoreTestCase):
         access = sharing.open_view(token, {"password": "correct password"}, "another-client")
         self.assertEqual(access["share"]["id"], created["id"])
 
-    def test_email_otp_is_one_use_scoped_and_not_an_application_account(self):
-        created = self.create(allowed_emails=[RECIPIENT])
-        token = token_of(created)
-        challenge = sharing.request_code(token, {"email": RECIPIENT}, "client")["challenge"]
-        code = self.sent.call_args.args[1]
-        self.assertRegex(code, r"^[0-9]{6}$")
-        payload = {"email": RECIPIENT, "code": code, "challenge": challenge}
-        with store.connect() as db:
-            raw = str([tuple(r) for r in db.execute("SELECT * FROM share_challenges")])
-        self.assertNotIn(challenge, raw)
-        self.assertNotIn(code, raw)
-        access = sharing.open_view(token, payload, "client")
-        self.assertEqual(access["viewer_email"], RECIPIENT)
-        self.assertFalse(admin.account_allowed(RECIPIENT, auth.allowed_emails()))
-        self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["recent_views"][0]["email"], "g***@example.net")
-        with self.assertRaises(sharing.ShareError) as caught:
-            sharing.open_view(token, payload, "client")
-        self.assertEqual(caught.exception.status, 403)
-
-    def test_one_otp_cannot_admit_multiple_concurrent_views(self):
-        created = self.create(allowed_emails=[RECIPIENT])
-        token = token_of(created)
-        challenge = sharing.request_code(token, {"email": RECIPIENT}, "client")["challenge"]
-        payload = {"email": RECIPIENT, "challenge": challenge, "code": self.sent.call_args.args[1]}
-
-        def attempt(index):
-            try:
-                sharing.open_view(token, payload, f"client-{index}")
-                return 200
-            except sharing.ShareError as error:
-                return error.status
-
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            results = list(pool.map(attempt, range(6)))
-        self.assertEqual(results.count(200), 1, results)
-        self.assertEqual(results.count(403), 5, results)
-        self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["view_count"], 1)
-
-    def test_otp_attempts_are_persisted_and_exhausted_after_five_failures(self):
-        created = self.create(allowed_emails=[RECIPIENT])
-        token = token_of(created)
-        challenge = sharing.request_code(token, {"email": RECIPIENT}, "client")["challenge"]
-        code = self.sent.call_args.args[1]
-        wrong = "111111" if code != "111111" else "222222"
-        for _ in range(5):
-            with self.assertRaises(sharing.ShareError):
-                sharing.open_view(token, {"email": RECIPIENT, "challenge": challenge, "code": wrong}, "client")
-        with store.connect() as db:
-            self.assertEqual(db.execute("SELECT attempts FROM share_challenges").fetchone()[0], 5)
-        with self.assertRaises(sharing.ShareError):
-            sharing.open_view(token, {"email": RECIPIENT, "challenge": challenge, "code": code}, "client")
-        self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["view_count"], 0)
-
-    def test_otp_expires_and_cannot_be_used_for_other_share_or_email(self):
-        created, other = self.create(allowed_emails=[RECIPIENT]), self.create(allowed_emails=[RECIPIENT])
-        token = token_of(created)
-        challenge = sharing.request_code(token, {"email": RECIPIENT}, "client")["challenge"]
-        code = self.sent.call_args.args[1]
-        payload = {"email": RECIPIENT, "challenge": challenge, "code": code}
-        with self.assertRaises(sharing.ShareError):
-            sharing.open_view(token_of(other), payload, "client")
-        with self.assertRaises(sharing.ShareError):
-            sharing.open_view(token, {**payload, "email": "another@example.net"}, "client")
-        with mock.patch.object(sharing, "_now", return_value=sharing._now() + sharing.CODE_TTL):
-            with self.assertRaises(sharing.ShareError):
-                sharing.open_view(token, payload, "client")
-
-    def test_unknown_recipient_gets_generic_reply_but_no_email(self):
-        created = self.create(allowed_emails=[RECIPIENT])
-        token = token_of(created)
-        result = sharing.request_code(token, {"email": "outsider@example.net"}, "client")
-        self.assertEqual(result["message"], sharing.GENERIC_CODE_MESSAGE)
-        self.assertRegex(result["challenge"], "^" + sharing.TOKEN_PATTERN + "$")
-        self.sent.assert_not_called()
-        with store.connect() as db:
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM share_challenges").fetchone()[0], 0)
-        with self.assertRaises(sharing.ShareError):
-            sharing.open_view(token, {"email": "outsider@example.net", "code": "000000", "challenge": result["challenge"]}, "client")
-
-    def test_smtp_failure_is_generic_and_removes_unusable_challenge(self):
-        created = self.create(allowed_emails=[RECIPIENT])
-        self.sent.side_effect = OSError("smtp credential secret detail")
-        with self.assertRaises(sharing.ShareError) as caught:
-            sharing.request_code(token_of(created), {"email": RECIPIENT}, "client")
-        self.assertEqual(caught.exception.status, 503)
-        self.assertNotIn("credential", str(caught.exception))
-        with store.connect() as db:
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM share_challenges").fetchone()[0], 0)
-
-    def test_resending_codes_is_rate_limited_and_needs_password(self):
-        created = self.create(allowed_emails=[RECIPIENT], password="correct password")
-        token = token_of(created)
-        with self.assertRaises(sharing.ShareError):
-            sharing.request_code(token, {"email": RECIPIENT, "password": "wrong"}, "client")
-        self.sent.assert_not_called()
-        payload = {"email": RECIPIENT, "password": "correct password"}
-        sharing.request_code(token, payload, "client")
-        with self.assertRaises(sharing.ShareError) as caught:
-            sharing.request_code(token, payload, "client")
-        self.assertEqual(caught.exception.status, 429)
-        self.assertEqual(self.sent.call_count, 1)
-
-    def test_missing_smtp_disables_email_only_not_basic_sharing(self):
+    def test_missing_smtp_does_not_disable_google_restricted_sharing(self):
         with mock.patch.dict(os.environ, {"VIDORA_SMTP_HOST": ""}):
             self.assertFalse(sharing.email_available())
             self.create()
-            with self.assertRaises(sharing.ShareError) as caught:
-                self.create(allowed_emails=[RECIPIENT])
-        self.assertEqual(caught.exception.status, 503)
+            created = self.create(allowed_emails=[RECIPIENT])
+            self.assertTrue(sharing.share_info(token_of(created))["google_required"])
 
     def test_deleting_video_cascades_all_sharing_data(self):
         created = self.create(allowed_emails=[RECIPIENT])
         token = token_of(created)
-        challenge = sharing.request_code(token, {"email": RECIPIENT}, "client")["challenge"]
-        sharing.open_view(token, {"email": RECIPIENT, "code": self.sent.call_args.args[1], "challenge": challenge}, "client")
+        sharing.open_view(token, {}, "client", google_identity={
+            "email": RECIPIENT, "sub": "google-guest", "email_verified": True})
         store.delete_video(self.video["id"], owner=OWNER)
         with store.connect() as db:
             for table in ("video_shares", "share_views", "share_daily_views", "share_challenges"):
@@ -510,7 +404,8 @@ class SharingRouteTests(ApiTestCase):
         created = self.create(password="correct password", allowed_emails=[RECIPIENT])
         status, headers, body = self.http("GET", created["path"] + "info")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body), {"password_required": True, "email_required": True})
+        self.assertEqual(json.loads(body), {"password_required": True, "email_required": True,
+                                             "google_required": True, "google_authorized": False, "google_email": ""})
         self.assertNotIn(RECIPIENT.encode(), body)
         plain = self.create()
         view, _, _ = self.open(plain)
@@ -594,16 +489,18 @@ class SharingRouteTests(ApiTestCase):
                                       ("DELETE", self.owner_path + "/" + created["id"], None)):
             self.assertEqual(self.http(method, path, payload, cookie)[0], 404)
 
-    def test_otp_email_route_gates_open_and_renders_verified_viewer_only(self):
+    def test_google_identity_cookie_gates_open_and_renders_verified_viewer_only(self):
         created = self.create(allowed_emails=[RECIPIENT], password="correct password", watermark_text="Client review")
-        payload = {"email": RECIPIENT, "password": "correct password"}
-        with mock.patch.object(sharing, "send_code") as sender:
-            status, _, body = self.http("POST", created["path"] + "code", payload)
-        self.assertEqual(status, 202, body)
-        challenge = json.loads(body)["challenge"]
+        payload = {"email": RECIPIENT, "password": "correct password", "code": "123456", "challenge": "forged"}
+        self.assertEqual(self.http("POST", created["path"] + "code", payload)[0], 410)
         self.assertEqual(self.http("POST", created["path"] + "open", payload)[0], 403)
-        view, _, _ = self.open(created, {**payload, "challenge": challenge, "code": sender.call_args.args[1]})
-        self.assertEqual(view["watermark"], {"enabled": True, "text": "Client review", "viewer": RECIPIENT})
+        credential = sharing.create_google_identity(token_of(created), {
+            "email": RECIPIENT, "sub": "google-guest", "email_verified": True})
+        status, _, body = self.http("POST", created["path"] + "open", {"password": "correct password"},
+                                    f"{sharing.GOOGLE_COOKIE}={credential}")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)["view"]["watermark"], {
+            "enabled": True, "text": "Client review", "viewer": RECIPIENT})
 
     def test_granted_captions_have_all_style_defaults_and_only_public_content_fields(self):
         video_id = self.video["id"]
@@ -792,17 +689,23 @@ class SmtpTests(StoreTestCase):
     def test_starttls_and_ssl_use_verified_tls_and_do_not_return_secrets(self):
         with mock.patch.dict(os.environ, AUTH_ENV), mock.patch.object(sharing.smtplib, "SMTP") as smtp:
             client = smtp.return_value
-            sharing.send_code(RECIPIENT, "123456")
+            message = EmailMessage()
+            message["To"] = RECIPIENT
+            message.set_content("資料夾內容已更新")
+            sharing._send_message(message)
             smtp.assert_called_once_with("smtp.example.net", 587, timeout=10)
             client.starttls.assert_called_once()
             client.login.assert_called_once_with("test-user", "test-password")
             message = client.send_message.call_args.args[0]
             self.assertEqual(message["To"], RECIPIENT)
-            self.assertIn("123456", message.get_content())
+            self.assertIn("資料夾內容已更新", message.get_content())
             self.assertNotIn("test-password", message.as_string())
         with mock.patch.dict(os.environ, {**AUTH_ENV, "VIDORA_SMTP_SECURITY": "ssl", "VIDORA_SMTP_PORT": "465"}), \
                 mock.patch.object(sharing.smtplib, "SMTP_SSL") as smtp_ssl:
-            sharing.send_code(RECIPIENT, "123456")
+            message = EmailMessage()
+            message["To"] = RECIPIENT
+            message.set_content("資料夾內容已更新")
+            sharing._send_message(message)
             self.assertEqual(smtp_ssl.call_args.args, ("smtp.example.net", 465))
             smtp_ssl.return_value.starttls.assert_not_called()
 

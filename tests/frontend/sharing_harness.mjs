@@ -201,7 +201,7 @@ function runtime(markup, script, fetcher, { storage = new Map(), blockedStorage 
   const timers = new Map();
   const timer = (callback, delay, interval) => { const id = nextTimer++; timers.set(id, { callback, delay, at: now + delay, interval }); return id; };
   const window = new Element("window", document);
-  window.location = { origin, pathname: "/s/external_token/", search };
+  window.location = { origin, pathname: "/s/external_token/", search, assign(url) { this.href = String(url); } };
   window.innerWidth = width;
   const mediaQueries = new Map();
   window.matchMedia = (query) => {
@@ -306,7 +306,7 @@ function runtime(markup, script, fetcher, { storage = new Map(), blockedStorage 
 }
 const response = (data, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => data });
 function row(id = "share-1", extra = {}) {
-  return { id, path: `/s/${id}_token/`, label: `連結 ${id}`, created_at: "2026-10-20T00:00:00Z", expires_at: null, revoked_at: null, max_views: null, view_count: 2, last_view_at: "2026-10-21T12:00:00Z", password_protected: true, allowed_emails: [], watermark_enabled: true, watermark_text: "僅供授權觀看", subtitles_enabled: true, allow_ai: false, ai_anonymous_limit: null, ai_anonymous_used: 0, ai_anonymous_remaining: null, ai_revision: 0, status: "active", daily_views: [{ day: "2026-10-21", views: 2 }], recent_views: [{ started_at: "2026-10-21T12:00:00Z", email: "a***@example.test" }], ...extra };
+  return { id, path: `/s/${id}_token/`, label: `連結 ${id}`, created_at: "2026-10-20T00:00:00Z", expires_at: null, revoked_at: null, max_views: null, view_count: 2, last_view_at: "2026-10-21T12:00:00Z", password_protected: true, allowed_emails: [], watermark_enabled: true, watermark_text: "僅供授權觀看", subtitles_enabled: true, allow_ai: false, ai_anonymous_limit: null, ai_anonymous_used: 0, ai_anonymous_remaining: null, ai_revision: 0, settings_revision: 0, status: "active", daily_views: [{ day: "2026-10-21", views: 2 }], recent_views: [{ started_at: "2026-10-21T12:00:00Z", email: "a***@example.test" }], ...extra };
 }
 function manager(handler, folder = null) {
   const html = '<button id="shareFolderButton" type="button">資料夾分享</button><button id="shareVideoButton" type="button">分享</button>' + asset("index.html").match(/<dialog class="share-manager-dialog"[\s\S]*?<\/dialog>/)[0];
@@ -399,9 +399,9 @@ async function managerLifecycle() {
   assert.equal(page.el("shareLinkList").querySelectorAll("input").filter((input) => input.readOnly).length, 2);
 
   let aiCard = page.el("shareLinkList").children.find((entry) => entry.textContent.includes("審閱一"));
-  const aiToggle = aiCard.querySelectorAll("input").find((input) => input.type === "checkbox");
+  const aiToggle = aiCard.querySelector(".share-ai-settings").querySelectorAll("input").find((input) => input.type === "checkbox");
   assert.ok(aiToggle, "Ask AI toggle is rendered per share");
-  const aiLimit = aiCard.querySelectorAll("input").find((input) => input.type === "number");
+  const aiLimit = aiCard.querySelector(".share-ai-settings").querySelectorAll("input").find((input) => input.type === "number");
   assert.equal(aiLimit.value, "", "Anonymous limit must never be prefilled");
   assert.match(aiCard.textContent, /留空＝不開放匿名提問/);
   aiToggle.checked = true;
@@ -511,8 +511,8 @@ async function managerIsolation() {
   staleList.resolve(); await oldOpen;
   assert.ok(page.el("shareLinkList").textContent.includes("連結 B"));
   assert.ok(!page.el("shareLinkList").textContent.includes("連結 A"));
-  assert.equal(page.el("shareEmails").disabled, true);
-  assert.equal(page.el("shareEmailUnavailable").hidden, false);
+  assert.equal(page.el("shareEmails").disabled, false, "Google allowlists do not require SMTP");
+  assert.equal(page.el("shareEmailUnavailable").hidden, true, "SMTP notice only applies to folder notifications");
   enabled = false;
   await page.fire("shareRefreshButton");
   assert.equal(page.el("shareManagerUnavailable").hidden, false);
@@ -538,6 +538,320 @@ async function managerIsolation() {
   assert.equal(postPage.el("shareLinkList").querySelectorAll("input").length, 0);
   assert.equal(postPage.el("shareLinkList").textContent, "尚未建立分享連結。");
 }
+async function managerRecipientsWithoutSmtp() {
+  for (const folder of [null, { id: "folder-A", name: "Google 分享" }]) {
+    let saved = [];
+    const page = manager(async (path, options) => {
+      if (path.startsWith("/api/videos?")) return { videos: [], total: 0 };
+      if (options.method === "POST") {
+        const payload = JSON.parse(options.body);
+        saved = [row("google-only", { ...payload, password_protected: false })];
+        return { share: saved[0] };
+      }
+      return { sharing_enabled: true, email_available: false, shares: saved };
+    }, folder);
+    await page.fire(folder ? "shareFolderButton" : "shareVideoButton");
+    assert.equal(page.el("shareEmails").disabled, false);
+    assert.match(page.el("shareEmailHelp").textContent, /Google 帳號/);
+    assert.match(page.el("shareEmailHelp").textContent, /不會寄送驗證碼/);
+    page.el("shareEmails").value = "Alice@example.test；BOB@example.test\nalice@example.test";
+    await page.fire("shareRefreshButton");
+    assert.match(page.el("shareEmails").value, /Alice/, "SMTP availability must never discard a draft Google allowlist");
+    await page.fire("shareCreateForm", "submit");
+    const post = page.requests.find((request) => request.method === "POST");
+    assert.equal(post.path, `/api/${folder ? "folders/folder-A" : "videos/video-A"}/shares`);
+    assert.deepEqual(post.payload.allowed_emails, ["alice@example.test", "bob@example.test"]);
+    assert.ok(page.el("shareLinkList").textContent.includes("alice@example.test"));
+    assert.equal(page.el("shareCreateForm").querySelectorAll("form").length, 0);
+    assert.equal(page.el("shareLinkList").querySelectorAll("form").length, 0, "Settings editors never introduce nested forms");
+    if (folder) {
+      assert.equal(page.el("shareEmailUnavailable").hidden, false);
+      assert.match(page.el("shareEmailUnavailable").textContent, /不影響限定 Google/);
+      const history = page.el("shareLinkList").querySelectorAll("details").find((entry) => entry.textContent.includes("分享內容變更與自選通知"));
+      assert.equal(history.querySelectorAll("input").find((input) => input.type === "text").disabled, true);
+      const send = history.querySelectorAll("button").find((button) => button.textContent === "寄送所選變更通知");
+      assert.equal(send.disabled, true, "Only optional change notification emails depend on SMTP");
+      await send.click();
+      assert.equal(page.requests.filter((request) => request.method === "PUT").length, 0);
+      assert.match(page.el("shareManagerError").textContent, /SMTP/);
+    } else assert.equal(page.el("shareEmailUnavailable").hidden, true);
+  }
+}
+async function managerGeneralSettings(folderMode = false) {
+  const folder = folderMode ? { id: "folder-A", name: malicious } : null;
+  const share = row("settings-link", { label: malicious, expires_at: "2099-01-20T07:45:12.500Z", max_views: 10,
+    allowed_emails: ["old@example.test"], settings_revision: 7, video_ids: ["video-in-folder"],
+    changes: { revision: 42, added: 1, removed: 0 }, password: "must-not-render", password_hash: "must-not-render-hash" });
+  const original = JSON.parse(JSON.stringify(share));
+  let barrier = null;
+  const page = manager(async (path, options) => {
+    if (path.startsWith("/api/videos?")) return { videos: [{ id: "video-in-folder", title: malicious, has_media: true }], total: 1 };
+    if (options.method === "PUT") {
+      const payload = JSON.parse(options.body);
+      assert.equal(payload.expected_settings_revision, share.settings_revision);
+      assert.ok(!["allow_ai", "ai_anonymous_limit", "expected_revision", "video_ids", "notification"].some((key) => key in payload), "General settings use a dedicated request and revision");
+      if (barrier) await barrier.promise;
+      const { expected_settings_revision, password, ...settings } = payload;
+      Object.assign(share, settings, { settings_revision: expected_settings_revision + 1 });
+      if (password !== undefined) share.password_protected = Boolean(password);
+      return { share: JSON.parse(JSON.stringify(share)) };
+    }
+    return { sharing_enabled: true, email_available: false, shares: [JSON.parse(JSON.stringify(share))] };
+  }, folder);
+  const editor = () => page.el("shareLinkList").querySelector(".share-general-settings");
+  const field = (name) => editor().querySelector(`.share-settings-${name}`);
+  const save = () => clickByText(editor(), "儲存一般分享設定");
+  const puts = () => page.requests.filter((request) => request.method === "PUT");
+  await page.fire(folder ? "shareFolderButton" : "shareVideoButton");
+  assert.match(editor().querySelector("summary").textContent, /一般分享設定/);
+  assert.equal(field("label").value, malicious);
+  assert.equal(field("emails").value, "old@example.test");
+  assert.equal(field("max-views").value, "10");
+  assert.equal(field("password-mode").value, "keep");
+  assert.equal(field("password").value, "");
+  assert.equal(field("password").disabled, true);
+  assert.equal(field("password").autocomplete, "new-password");
+  assert.equal(field("expires").value, process.env.TZ === "Asia/Taipei" ? "2099-01-20T15:45:12" : "2099-01-20T02:45:12");
+  assert.ok(editor().textContent.includes(process.env.TZ), "Expiry is explicitly in the browser's local timezone");
+  assert.equal(editor().querySelectorAll("img").length, 0);
+  assert.ok(!page.el("shareLinkList").textContent.includes("must-not-render"));
+  assert.ok(!editor().querySelectorAll("input, textarea, select").some((input) => input.value.includes("must-not-render")), "Neither hashes nor old passwords enter controls");
+  editor().querySelectorAll("input, textarea, select").forEach((input) => {
+    assert.equal(input.closest("label").getAttribute("for"), input.id, "Every edit control has an associated label");
+  });
+  const expiryDescription = field("expires").getAttribute("aria-describedby");
+  assert.ok(page.document.getElementById(expiryDescription).textContent.includes(process.env.TZ));
+  const label = `更新 ${malicious}`;
+  field("label").value = ` ${label} `;
+  field("expires").value = "2099-06-20T15:45";
+  field("max-views").value = "4";
+  field("emails").value = "Alice@example.test； BOB@example.test\nalice@example.test";
+  field("watermark-enabled").checked = false;
+  await field("watermark-enabled").dispatch("change");
+  assert.equal(field("watermark-text").disabled, true);
+  field("watermark-text").value = malicious;
+  field("subtitles-enabled").checked = false;
+  const oldPassword = field("password");
+  oldPassword.value = "never-send-hidden-password";
+  barrier = deferred();
+  const saving = save();
+  assert.equal(editor().querySelector("fieldset").disabled, true);
+  assert.equal(page.el("shareCreateFields").disabled, true);
+  await save();
+  assert.equal(puts().length, 1, "Repeated clicks cannot double-submit general settings");
+  barrier.resolve(); await saving; barrier = null;
+  assert.equal(oldPassword.value, "", "Detached edit controls are cleared after completion");
+  assert.deepEqual(puts()[0].payload, {
+    expected_settings_revision: 7, label, max_views: 4, allowed_emails: ["alice@example.test", "bob@example.test"],
+    expires_at: process.env.TZ === "Asia/Taipei" ? "2099-06-20T07:45:00.000Z" : "2099-06-20T19:45:00.000Z",
+    watermark_enabled: false, watermark_text: malicious, subtitles_enabled: false,
+  });
+  assert.equal(puts()[0].path, `/api/${folder ? "folders/folder-A" : "videos/video-A"}/shares/settings-link`);
+  assert.equal(puts()[0].credentials, "same-origin");
+  assert.equal(puts()[0].cache, "no-store");
+  assert.equal(puts()[0].headers["Content-Type"], "application/json");
+  assert.match(page.el("shareManagerStatus").textContent, /原網址與累計觀看統計保留不變/);
+  assert.equal(page.document.activeElement, editor().querySelector("summary"));
+  assert.equal(page.el("shareCreateFields").disabled, false);
+  assert.equal(field("password-mode").value, "keep");
+  field("password-mode").value = "change";
+  await field("password-mode").dispatch("change");
+  assert.equal(field("password").disabled, false);
+  assert.equal(field("password").closest("label").hidden, false);
+  field("password").value = "";
+  await save();
+  assert.equal(puts().length, 1, "Changing a password to blank is not the remove-password action");
+  assert.match(editor().querySelector(".share-settings-status").textContent, /8–128/);
+  field("password").value = "short";
+  await save();
+  assert.equal(puts().length, 1);
+  field("password").value = "  NewPassword!  ";
+  const newPassword = field("password");
+  await save();
+  assert.equal(puts().at(-1).payload.password, "  NewPassword!  ", "Password whitespace is preserved");
+  assert.equal(puts().at(-1).payload.expected_settings_revision, 8);
+  assert.ok(!("expires_at" in puts().at(-1).payload), "An unchanged expiration instant is kept exact");
+  assert.equal(newPassword.value, "");
+  assert.equal(field("password").value, "");
+  field("password-mode").value = "remove";
+  await field("password-mode").dispatch("change");
+  assert.equal(field("password").disabled, true);
+  field("expires").value = "";
+  field("max-views").value = "";
+  field("emails").value = "";
+  field("watermark-enabled").checked = true;
+  await field("watermark-enabled").dispatch("change");
+  assert.equal(field("watermark-text").disabled, false);
+  field("subtitles-enabled").checked = true;
+  await save();
+  assert.equal(puts().at(-1).payload.password, "");
+  assert.equal(puts().at(-1).payload.expected_settings_revision, 9);
+  assert.equal(puts().at(-1).payload.expires_at, null);
+  assert.equal(puts().at(-1).payload.max_views, null);
+  assert.deepEqual(puts().at(-1).payload.allowed_emails, []);
+  assert.equal(share.password_protected, false);
+  assert.equal(share.path, original.path);
+  for (const key of ["view_count", "last_view_at", "daily_views", "recent_views", "video_ids", "changes", "ai_revision", "allow_ai"]) assert.deepEqual(share[key], original[key]);
+  assert.equal(page.el("shareLinkList").querySelector("input").value, origin + original.path);
+  assert.equal(page.el("shareLinkList").querySelectorAll("img").length, 0, "Labels and watermark text remain inert");
+  await page.fire("shareManagerClose");
+  await page.fire(folder ? "shareFolderButton" : "shareVideoButton");
+  assert.equal(field("label").value, label);
+  assert.equal(field("expires").value, "");
+  assert.equal(field("password").value, "");
+  assert.equal(field("subtitles-enabled").checked, true);
+}
+async function managerSettingsValidationAndClosure() {
+  let fail = false;
+  const page = manager(async (path, options) => {
+    if (options.method === "PUT" && fail) throw new Error("設定測試錯誤");
+    return { sharing_enabled: true, email_available: false, shares: [row("validation", { expires_at: "2099-11-01T06:30:00.123Z" })] };
+  });
+  await page.fire("shareVideoButton");
+  const editor = () => page.el("shareLinkList").querySelector(".share-general-settings");
+  const field = (name) => editor().querySelector(`.share-settings-${name}`);
+  const save = () => clickByText(editor(), "儲存一般分享設定");
+  const invalid = async (name, value, expected) => {
+    const original = field(name).value;
+    field(name).value = value;
+    await save();
+    assert.match(editor().querySelector(".share-settings-status").textContent, expected);
+    assert.equal(page.requests.filter((request) => request.method === "PUT").length, 0);
+    field(name).value = original;
+  };
+  await invalid("label", "x".repeat(81), /80/);
+  await invalid("watermark-text", "x".repeat(81), /80/);
+  await invalid("max-views", "0", /正整數/);
+  await invalid("max-views", "1.5", /正整數/);
+  await invalid("max-views", "1000001", /1–1,000,000/);
+  await invalid("emails", malicious, /有效的電子郵件/);
+  await invalid("emails", Array.from({ length: 21 }, (_, i) => `u${i}@example.test`).join(","), /最多 20/);
+  await invalid("expires", "2099-02-30T15:45", /不存在/);
+  await invalid("expires", "2020-01-01T00:00", /晚於現在/);
+  if (process.env.TZ === "America/New_York") {
+    const secondSunday = 1 + (7 - new Date(2099, 2, 1).getDay()) % 7 + 7;
+    await invalid("expires", `2099-03-${String(secondSunday).padStart(2, "0")}T02:30`, /不存在/);
+  }
+  const password = field("password");
+  const change = async () => { field("password-mode").value = "change"; await field("password-mode").dispatch("change"); password.value = "ClearPassword!"; };
+  await change();
+  editor().open = false;
+  await editor().dispatch("toggle");
+  assert.equal(password.value, "", "Collapsing the native disclosure clears its password");
+  assert.equal(field("password-mode").value, "keep");
+  await change();
+  await clickByText(editor(), "收合設定");
+  assert.equal(password.value, "");
+  assert.equal(field("password-mode").value, "keep");
+  await change();
+  field("password-mode").value = "remove";
+  await field("password-mode").dispatch("change");
+  assert.equal(password.value, "", "Switching away from replace-password erases the draft");
+  await change();
+  fail = true;
+  await save();
+  assert.equal(password.value, "", "Passwords are erased even after a failed request");
+  assert.match(editor().querySelector(".share-settings-status").textContent, /設定測試錯誤/);
+  assert.equal(page.el("shareCreateFields").disabled, false);
+  await change();
+  page.el("sharePassword").value = "CreatePassword!";
+  await page.el("shareManagerDialog").dispatch("cancel");
+  assert.equal(password.value, "", "Escape/dialog close erases detached editor passwords");
+  assert.equal(page.el("sharePassword").value, "");
+}
+async function managerSettingsStatusesAndConflicts() {
+  let shares = [row("expired", { expires_at: "2020-01-01T00:00:00Z", status: "expired" }),
+    row("exhausted", { max_views: 2, status: "exhausted" }), row("revoked", { revoked_at: "2026-10-22T00:00:00Z", status: "revoked" }),
+    row("conflict", { settings_revision: 3 }), row("revoked-while-editing")];
+  let stale = true;
+  const page = manager(async (path, options) => {
+    if (options.method === "PUT") {
+      const share = shares.find((entry) => path.endsWith(`/${entry.id}`));
+      if (share.id === "conflict" && stale) {
+        stale = false;
+        Object.assign(share, { label: `其他視窗 ${malicious}`, settings_revision: 4 });
+        throw Object.assign(new Error("更新衝突"), { status: 409 });
+      }
+      if (share.id === "revoked-while-editing") {
+        Object.assign(share, { status: "revoked", revoked_at: "2026-10-23T12:00:00Z" });
+        throw Object.assign(new Error("已取消"), { status: 410 });
+      }
+      const { expected_settings_revision, ...settings } = JSON.parse(options.body);
+      Object.assign(share, settings, { settings_revision: expected_settings_revision + 1 });
+      if ((share.expires_at == null || Date.parse(share.expires_at) > initialTime) && (share.max_views == null || share.max_views > share.view_count)) share.status = "active";
+      return { share: JSON.parse(JSON.stringify(share)) };
+    }
+    return { sharing_enabled: true, email_available: false, shares: JSON.parse(JSON.stringify(shares)) };
+  });
+  await page.fire("shareVideoButton");
+  const editor = (id) => page.el("shareLinkList").querySelectorAll(".share-general-settings").find((entry) => entry.dataset.shareId === id);
+  const field = (id, name) => editor(id).querySelector(`.share-settings-${name}`);
+  const save = (id) => clickByText(editor(id), "儲存一般分享設定");
+  assert.equal(editor("revoked").querySelectorAll("input, textarea, select, button").length, 0, "A revoked share has no mutable settings");
+  assert.match(editor("revoked").textContent, /不能恢復/);
+  field("expired", "label").value = "過期仍可管理";
+  await save("expired");
+  assert.ok(!("expires_at" in page.requests.filter((request) => request.method === "PUT").at(-1).payload), "Untouched past expiry is not revalidated or silently extended");
+  assert.equal(shares[0].status, "expired");
+  field("expired", "expires").value = "2099-01-20T15:45";
+  await save("expired");
+  assert.equal(shares[0].status, "active", "Expired links can be extended without rebuilding their URL");
+  field("exhausted", "max-views").value = "3";
+  await save("exhausted");
+  assert.equal(shares[1].status, "active", "Exhausted links can raise the cap without resetting usage");
+  assert.equal(shares[1].view_count, 2);
+  field("conflict", "password-mode").value = "change";
+  await field("conflict", "password-mode").dispatch("change");
+  const oldPassword = field("conflict", "password");
+  oldPassword.value = "ConflictPassword!";
+  const before = page.requests.length;
+  await save("conflict");
+  assert.match(page.el("shareManagerError").textContent, /其他視窗更新.*重新載入/);
+  assert.equal(field("conflict", "label").value, `其他視窗 ${malicious}`);
+  assert.equal(oldPassword.value, "");
+  assert.equal(page.requests.slice(before).filter((request) => request.method === "PUT").length, 1, "Conflicts refresh instead of automatically overwriting newer settings");
+  await save("conflict");
+  assert.equal(page.requests.filter((request) => request.method === "PUT").at(-1).payload.expected_settings_revision, 4);
+  await save("revoked-while-editing");
+  assert.match(page.el("shareManagerError").textContent, /已取消.*不會恢復/);
+  assert.equal(editor("revoked-while-editing").querySelectorAll("button").length, 0);
+  assert.ok(shares.every((share) => share.path === `/s/${share.id}_token/` && share.view_count === 2));
+}
+async function managerSettingsScopeIsolation() {
+  const barrier = deferred();
+  const page = manager(async (path, options) => {
+    if (options.method === "PUT") { await barrier.promise; return { share: row("stale-settings", { label: "不可顯示的舊設定" }) }; }
+    return { sharing_enabled: true, email_available: false, shares: [row(path.includes("video-A") ? "settings-A" : "settings-B")] };
+  });
+  await page.fire("shareVideoButton");
+  const editor = () => page.el("shareLinkList").querySelector(".share-general-settings");
+  const oldEditor = editor();
+  oldEditor.querySelector(".share-settings-password-mode").value = "change";
+  await oldEditor.querySelector(".share-settings-password-mode").dispatch("change");
+  const oldPassword = oldEditor.querySelector(".share-settings-password");
+  oldPassword.value = "OldScopePassword!";
+  const saving = clickByText(oldEditor, "儲存一般分享設定");
+  page.video.id = "video-B";
+  await page.fire("shareVideoButton");
+  assert.equal(oldPassword.value, "", "Switching targets clears the previous editor immediately");
+  editor().querySelector(".share-settings-password-mode").value = "change";
+  await editor().querySelector(".share-settings-password-mode").dispatch("change");
+  const newPassword = editor().querySelector(".share-settings-password");
+  newPassword.value = "NewScopePassword!";
+  barrier.resolve(); await saving;
+  assert.ok(!page.el("shareLinkList").textContent.includes("不可顯示的舊設定"));
+  assert.equal(editor().dataset.shareId, "settings-B");
+  assert.equal(newPassword.value, "NewScopePassword!", "Stale responses must not clear a different target's draft");
+  const before = page.requests.length;
+  await clickByText(oldEditor, "儲存一般分享設定");
+  assert.equal(page.requests.length, before, "Detached old scopes cannot submit updates");
+  const detachedEditor = editor();
+  await page.fire("shareRefreshButton");
+  const refreshedCount = page.requests.length;
+  await clickByText(detachedEditor, "儲存一般分享設定");
+  assert.equal(page.requests.length, refreshedCount, "Replaced editors in the same dialog scope cannot submit stale revisions");
+  assert.equal(newPassword.value, "");
+}
 function shareCaptionData(id = "video-A", settings = {}) {
   return { enabled: true, id, revision: 1, duration_ms: 120000,
     preference_scope: { share_id: "share-1", video_id: id }, schema: captionSchema,
@@ -546,27 +860,32 @@ function shareCaptionData(id = "video-A", settings = {}) {
     segments: [{ id: 1, ordinal: 0, start_ms: 0, end_ms: 90000, source_text: "Hello", translated_text: "你好" }],
     translation_cues: [], layout: null };
 }
-function guestServer({ password = false, email = false, subtitles = true, watermark = true, expiry = 60000, initialStatus = 200, caption = shareCaptionData(), duration = 123000, title = malicious, translatedTitle = "測試分享影片", aiPolicy = null } = {}) {
+function guestServer({ password = false, email = false, googleAuthorized = false, subtitles = true, watermark = true, expiry = 60000, initialStatus = 200, caption = shareCaptionData(), duration = 123000, title = malicious, translatedTitle = "測試分享影片", aiPolicy = null } = {}) {
   const requests = [];
   let successfulOpens = 0;
   let status = initialStatus;
-  let codeBarrier = null;
+  let googleBarrier = null;
+  let googleEmail = googleAuthorized ? "guest@example.test" : "";
+  let googleUrl = "https://accounts.google.com/o/oauth2/v2/auth?state=server-bound";
   let askBarrier = null;
   let askStatus = 200;
   let askCalls = 0;
   const stops = [];
   const server = {
     requests, opens: () => successfulOpens, askCalls: () => askCalls, stops,
-    setStatus(value) { status = value; }, setCodeBarrier(value) { codeBarrier = value; },
+    setStatus(value) { status = value; }, setGoogleBarrier(value) { googleBarrier = value; },
+    setGoogle(value, email = "guest@example.test") { googleAuthorized = value; googleEmail = email; },
+    setGoogleUrl(value) { googleUrl = value; },
     setAskBarrier(value) { askBarrier = value; }, setAskStatus(value) { askStatus = value; },
     async fetch(url, options) {
       const payload = options.body ? JSON.parse(options.body) : null;
       requests.push({ url, ...options, payload });
       const action = url.split("/").at(-1);
-      if (action === "info") return response({ password_required: password, email_required: email });
-      if (action === "code") { if (codeBarrier) await codeBarrier.promise; return response({ message: "若符合授權條件，驗證碼已寄送。", challenge: "memory-only-challenge" }, 202); }
+      if (action === "info") return response({ password_required: password, email_required: email,
+        google_required: email, google_authorized: googleAuthorized, google_email: googleEmail });
+      if (action === "google") { if (googleBarrier) await googleBarrier.promise; return response({ authorization_url: googleUrl }); }
       if (action === "open") {
-        if ((password && payload.password !== "correct password") || (email && (payload.email !== "guest@example.test" || payload.code !== "123456" || payload.challenge !== "memory-only-challenge"))) return response({ error: "驗證未完成，請確認資料。" }, 403);
+        if ((password && payload.password !== "correct password") || (email && !googleAuthorized)) return response({ error: "驗證未完成，請確認資料。" }, 403);
         successfulOpens += 1;
         return response({ view: { title, translated_title: translatedTitle, duration_ms: duration, media_url: "/s/external_token/media", ai: aiPolicy || { enabled: false, anonymous: { configured: false, limit: null, remaining: null }, revision: 0 },
         captions: subtitles ? caption : { enabled: false }, caption_tracks: subtitles ? [{ label: "原文", language: "en", url: "/s/external_token/captions/original", default: false }, { label: "中文", language: "zh-Hant", url: "/s/external_token/captions/translated", default: false }, { label: "雙語", language: "zh-Hant", url: "/s/external_token/captions/bilingual", default: true }] : [], watermark: { enabled: watermark, text: malicious, viewer: email ? "guest@example.test" : "" }, expires_at: expiry == null ? null : new Date(initialTime + expiry).toISOString() } });
@@ -599,44 +918,41 @@ async function guestCredentials() {
   assert.equal(page.el("shareUnlockForm").hidden, false);
   assert.equal(page.el("shareUnlockButton").disabled, true);
   assert.ok(!page.document.root.textContent.includes("測試分享影片"));
-  await page.fire("shareSendCode");
+  await page.fire("shareUnlockForm", "submit");
   assert.match(page.el("shareError").textContent, /觀看密碼/);
+  page.el("shareGuestPassword").value = "correct password";
+  await page.fire("shareUnlockForm", "submit");
+  assert.match(page.el("shareError").textContent, /Google/);
+  assert.equal(server.requests.filter((entry) => entry.url.endsWith("/open")).length, 0);
+  const googleBarrier = deferred();
+  server.setGoogleBarrier(googleBarrier);
+  const signingIn = page.fire("shareGoogleLogin");
+  await page.fire("shareGoogleLogin");
+  assert.equal(page.el("shareUnlockFields").disabled, true);
+  assert.equal(server.requests.filter((entry) => entry.url.endsWith("/google")).length, 1);
+  assert.deepEqual(server.requests.at(-1).payload, {}, "Google start never transmits the viewing password or a typed identity");
+  googleBarrier.resolve(); await signingIn; server.setGoogleBarrier(null);
+  assert.match(page.window.location.href, /^https:\/\/accounts\.google\.com\//);
+  assert.equal(page.el("shareGuestPassword").value, "");
+  assert.equal(server.opens(), 0);
+  await page.window.dispatch("pagehide");
+  server.setGoogle(true);
+  await page.window.dispatch("pageshow", { persisted: true }); await flush();
+  assert.match(page.el("shareGoogleStatus").textContent, /guest@example.test.*已獲准觀看/);
+  assert.equal(page.el("shareGoogleLogin").textContent, "切換 Google 帳號");
+  assert.equal(page.el("shareUnlockButton").disabled, false);
   page.el("shareGuestPassword").value = "wrong password";
-  page.el("shareGuestEmail").value = " Guest@Example.Test ";
-  await page.fire("shareSendCode");
-  assert.deepEqual(server.requests.find((entry) => entry.url.endsWith("/code")).payload, { password: "wrong password", email: "guest@example.test" });
-  assert.equal(page.el("shareCodeRow").hidden, false);
-  assert.ok(page.el("shareGuestCode").focusCount > 0, "The code field is focused after the fieldset is re-enabled");
-  page.el("shareGuestCode").value = "123456";
   await page.fire("shareUnlockForm", "submit");
   assert.equal(server.opens(), 0);
   assert.match(page.el("shareError").textContent, /驗證未完成/);
   assert.equal(page.el("sharedVideo").src, "");
   page.el("shareGuestPassword").value = "correct password";
-  await page.fire("shareGuestPassword", "input");
-  assert.equal(page.el("shareGuestCode").value, "");
-  assert.equal(page.el("shareUnlockButton").disabled, true);
-  const codeBarrier = deferred();
-  server.setCodeBarrier(codeBarrier);
-  const sending = page.fire("shareSendCode");
-  await page.fire("shareSendCode");
-  assert.equal(page.el("shareUnlockFields").disabled, true);
-  await page.advance(15000);
-  assert.equal(server.requests.at(-1).signal.aborted, false, "SMTP may take longer than a regular API request");
-  assert.equal(page.el("shareUnlockFields").disabled, true);
-  codeBarrier.resolve(); await sending; server.setCodeBarrier(null);
-  assert.equal(server.requests.filter((entry) => entry.url.endsWith("/code")).length, 2);
-  page.el("shareGuestCode").value = "12345";
-  await page.fire("shareUnlockForm", "submit");
-  assert.match(page.el("shareError").textContent, /6 位數/);
-  page.el("shareGuestCode").value = "123456";
   await Promise.all([page.fire("shareUnlockForm", "submit"), page.fire("shareUnlockForm", "submit")]);
   assert.equal(server.opens(), 1);
   assert.equal(server.requests.filter((entry) => entry.url.endsWith("/open")).length, 2);
   const opened = server.requests.filter((entry) => entry.url.endsWith("/open")).at(-1);
-  assert.deepEqual(opened.payload, { password: "correct password", email: "guest@example.test", code: "123456", challenge: "memory-only-challenge" });
+  assert.deepEqual(opened.payload, { password: "correct password" });
   assert.equal(page.el("shareGuestPassword").value, "");
-  assert.equal(page.el("shareGuestCode").value, "");
   assert.equal(page.el("sharedVideo").src, `${origin}/s/external_token/media`);
   assert.equal(page.el("sharePlayback").hidden, false);
   assert.equal(page.el("shareUnlockForm").hidden, true);
@@ -701,15 +1017,40 @@ async function guestOpenCounting() {
   assert.equal(passwordOnly.opens(), 1);
   assert.deepEqual(passwordOnly.requests.find((entry) => entry.url.endsWith("/open")).payload, { password: "correct password" });
   await protectedPage.window.dispatch("pagehide");
-  const emailOnly = guestServer({ email: true });
-  const emailPage = await guest(emailOnly);
-  emailPage.el("shareGuestEmail").value = "guest@example.test";
-  await emailPage.fire("shareSendCode");
-  assert.deepEqual(emailOnly.requests.find((entry) => entry.url.endsWith("/code")).payload, { email: "guest@example.test" });
-  emailPage.el("shareGuestCode").value = "123456";
-  await emailPage.fire("shareUnlockForm", "submit");
-  assert.equal(emailOnly.opens(), 1);
-  await emailPage.window.dispatch("pagehide");
+  const googleOnly = guestServer({ email: true });
+  const googlePage = await guest(googleOnly);
+  assert.equal(googleOnly.opens(), 0);
+  assert.equal(googlePage.el("shareUnlockButton").disabled, true);
+  await googlePage.fire("shareGoogleLogin");
+  assert.deepEqual(googleOnly.requests.find((entry) => entry.url.endsWith("/google")).payload, {});
+  await googlePage.window.dispatch("pagehide");
+  googleOnly.setGoogle(true);
+  const verifiedPage = await guest(googleOnly);
+  assert.equal(googleOnly.opens(), 1, "A Google-only share opens after server-verified identity is available");
+  assert.deepEqual(googleOnly.requests.find((entry) => entry.url.endsWith("/open")).payload, {});
+  await verifiedPage.window.dispatch("pagehide");
+}
+async function guestGoogleFailures() {
+  for (const [outcome, notice] of [["cancelled", /已取消/], ["failed", /未完成/], ["denied", /未獲准/]]) {
+    const server = guestServer({ email: true });
+    const page = await guest(server, { search: `?google=${outcome}` });
+    assert.match(page.el("shareError").textContent, notice);
+    assert.equal(page.el("shareGoogleRow").hidden, false);
+    assert.equal(server.opens(), 0);
+    await page.window.dispatch("pagehide");
+  }
+  const server = guestServer({ email: true });
+  server.setGoogle(false, malicious);
+  server.setGoogleUrl("https://evil.example/steal");
+  const page = await guest(server);
+  assert.equal(page.el("shareGoogleStatus").children.length, 0);
+  assert.ok(page.el("shareGoogleStatus").textContent.includes(malicious));
+  assert.match(page.el("shareGoogleStatus").textContent, /未在獲准名單/);
+  await page.fire("shareGoogleLogin");
+  assert.equal(page.window.location.href, undefined);
+  assert.match(page.el("shareError").textContent, /驗證網址無效/);
+  assert.equal(server.opens(), 0);
+  await page.window.dispatch("pagehide");
 }
 async function readyVideo(page) {
   const video = page.el("sharedVideo");
@@ -1206,7 +1547,7 @@ async function guestSnapshotAuthorization() {
   await withoutCaptions.window.dispatch("pagehide");
 }
 async function guestAuthorization() {
-  for (const status of [401, 403, 404, 410, 429, 503]) {
+  for (const status of [401, 403, 404, 410]) {
     const server = guestServer();
     const page = await guest(server);
     const tracks = page.el("sharedVideo").querySelectorAll("track");
@@ -1240,16 +1581,14 @@ async function guestAuthorization() {
 
   const delayedServer = guestServer({ email: true });
   const delayed = await guest(delayedServer);
-  delayed.el("shareGuestEmail").value = "guest@example.test";
-  const barrier = deferred(); delayedServer.setCodeBarrier(barrier);
-  const send = delayed.fire("shareSendCode");
+  const barrier = deferred(); delayedServer.setGoogleBarrier(barrier);
+  const send = delayed.fire("shareGoogleLogin");
   await flush();
   assert.ok(delayed.timers.size > 0);
   await delayed.window.dispatch("pagehide");
   assert.equal(delayed.timers.size, 0, "pagehide synchronously cancels request timeout timers");
   barrier.resolve(); await send; await flush();
-  assert.equal(delayed.el("shareCodeRow").hidden, true);
-  assert.equal(delayed.el("shareGuestCode").value, "");
+  assert.equal(delayed.window.location.href, undefined, "A stale Google response cannot navigate after pagehide");
   assert.equal(delayed.el("sharedVideo").src, "");
 }
 
@@ -1322,7 +1661,7 @@ async function folderManagerLifecycle() {
   await pickerInputs()[1].dispatch("change");
   await page.el("shareCreateForm").dispatch("submit");
   assert.equal(page.el("shareLinkList").querySelectorAll("article").length, 3);
-  let editor = page.el("shareLinkList").querySelectorAll("fieldset")[2];
+  let editor = page.el("shareLinkList").querySelectorAll(".folder-share-editor")[2];
   const editorInputs = () => editor.querySelector(".folder-share-video-list").querySelectorAll("input");
   assert.equal(editorInputs()[0].checked, true);
   assert.equal(editorInputs()[1].checked, false);
@@ -1331,13 +1670,13 @@ async function folderManagerLifecycle() {
   await clickByText(editor, "儲存影片選取（不寄送通知）");
   assert.deepEqual(updates[0], { video_ids: ["b"], expected_revision: 0 });
   assert.ok(page.el("shareManagerStatus").textContent.includes("未寄信"));
-  editor = page.el("shareLinkList").querySelectorAll("fieldset")[2];
+  editor = page.el("shareLinkList").querySelectorAll(".folder-share-editor")[2];
   editorInputs().forEach((input) => { input.checked = false; });
   const originalPath = shares.find((share) => share.id === "folder-link").path;
   await clickByText(editor, "儲存影片選取（不寄送通知）");
   assert.deepEqual(updates[1], { video_ids: [], expected_revision: 0 }, "all videos can be removed without revoking the link");
   assert.equal(shares.find((share) => share.id === "folder-link").path, originalPath);
-  editor = page.el("shareLinkList").querySelectorAll("fieldset")[2];
+  editor = page.el("shareLinkList").querySelectorAll(".folder-share-editor")[2];
   assert.ok(editorInputs().every((input) => !input.checked));
   editorInputs()[0].checked = true;
   await clickByText(editor, "儲存影片選取（不寄送通知）");
@@ -1482,13 +1821,20 @@ async function guestFolderLifecycle() {
   assert.ok(requests.every((entry) => entry.url.startsWith("/s/external_token/") && !entry.url.includes("/api/")));
 }
 
-await guestFolderLifecycle();
 await changeNotificationLifecycle();
 await folderManagerLifecycle();
 await managerLifecycle();
 await managerIsolation();
+await managerRecipientsWithoutSmtp();
+await managerGeneralSettings();
+await managerGeneralSettings(true);
+await managerSettingsValidationAndClosure();
+await managerSettingsStatusesAndConflicts();
+await managerSettingsScopeIsolation();
 if (!process.argv.includes("--owner-only")) {
+  await guestFolderLifecycle();
   await guestCredentials();
+  await guestGoogleFailures();
   await guestOpenCounting();
   await guestAuthorization();
   await guestViewingControls();

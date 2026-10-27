@@ -71,7 +71,7 @@ class SharingFrontendContractTests(unittest.TestCase):
         markup.feed(source)
         self.assertIn('lang="zh-Hant"', source)
         scripts = [attrs["src"] for tag, attrs in markup.tags if tag == "script"]
-        self.assertEqual(scripts, ["/static/captions.js", "/static/share.js"])
+        self.assertEqual(scripts, ["/static/update-notice.js", "/static/captions.js", "/static/share.js"])
         self.assertIn('href="/static/captions.css" data-vidora-captions', source)
         links = [attrs.get("href") for tag, attrs in markup.tags if tag == "a"]
         self.assertEqual(links, ["/history"], "Guests get only the personal-history navigation link, never private-library controls")

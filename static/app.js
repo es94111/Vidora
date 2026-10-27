@@ -1028,6 +1028,130 @@ function loadVideoJobInBackground(videoId, token) {
   })();
 }
 
+let videoPlayback = null;
+
+function clearVideoPlayback() {
+  if (!videoPlayback) return;
+  clearTimeout(videoPlayback.timer);
+  const player = $("#videoPlayer");
+  delete player.dataset.playbackSource;
+  player.removeEventListener("error", videoPlayback.onError);
+  if (videoPlayback.restore) player.removeEventListener("loadedmetadata", videoPlayback.restore);
+  videoPlayback = null;
+}
+
+function playbackNotice(text) {
+  let notice = document.querySelector("#playbackStatus");
+  if (!notice) {
+    notice = document.createElement("p");
+    notice.id = "playbackStatus";
+    notice.className = "video-meta";
+    notice.setAttribute("role", "status");
+    notice.setAttribute("aria-live", "polite");
+    $("#videoPlayer").parentElement?.parentElement?.append(notice);
+  }
+  notice.textContent = text;
+  notice.hidden = !text;
+}
+
+function configureVideoPlayback(video) {
+  const player = $("#videoPlayer");
+  const info = video.playback;
+  clearVideoPlayback();
+  const original = info?.original_url || `/media/${video.id}?v=${encodeURIComponent(video.media_key)}`;
+  const supported = Boolean(info && player.canPlayType?.(info.mime_type || 'video/webm; codecs="vp9, opus"'));
+  if (info) player.dataset.playbackSource = new URL(info.webm_url, window.location.href).href;
+  const context = {
+    videoId: video.id, mediaKey: video.media_key, sourceId: info?.source_id,
+    scope: state.videoOpenToken, timer: null, restore: null, webm: false, disabled: false,
+  };
+  videoPlayback = context;
+  const current = () => videoPlayback === context && context.scope === state.videoOpenToken &&
+    state.video?.id === video.id && state.video?.media_key === video.media_key;
+  const switchSource = (url, webm, preserve = false) => {
+    if (!current()) return;
+    if (context.restore) player.removeEventListener("loadedmetadata", context.restore);
+    const position = Number(player.currentTime) || 0;
+    const rate = player.playbackRate;
+    const paused = player.paused;
+    const restorePosition = preserve && (player.readyState >= 1 || position > 0);
+    context.webm = webm;
+    if (restorePosition) {
+      player.dataset.resumeApplied = video.id;
+      context.restore = () => {
+        if (!current() || player.src !== new URL(url, window.location.href).href) return;
+        player.currentTime = Number.isFinite(player.duration) ? Math.min(position, Math.max(0, player.duration - 0.1)) : position;
+        player.playbackRate = rate;
+        if (!paused) player.play().catch(() => {});
+        context.restore = null;
+      };
+      player.addEventListener("loadedmetadata", context.restore, { once: true });
+    }
+    player.src = url;
+    player.load();
+  };
+  context.onError = () => {
+    if (!current()) return;
+    if (player.error?.code === 2 && window.VidoraUpdates?.noteUnavailable) {
+      window.VidoraUpdates.noteUnavailable();
+      playbackNotice("影片連線暫時中斷，正在重試；播放位置會保留。");
+      return;
+    }
+    if (context.webm) {
+      context.disabled = true;
+      clearTimeout(context.timer);
+      playbackNotice("WebM 無法播放，改用原始影片。");
+      switchSource(original, false, true);
+    } else {
+      playbackNotice(supported && !context.disabled
+        ? "原始影片目前無法播放；WebM 準備完成後將自動重試。"
+        : "原始影片也無法播放，請下載原始檔案或使用其他瀏覽器。");
+    }
+  };
+  player.addEventListener("error", context.onError);
+  if (player.dataset.mediaKey !== video.media_key) player.dataset.resumeApplied = "";
+  const ready = supported && info.state === "ready";
+  const url = ready ? info.webm_url : original;
+  if (player.dataset.mediaKey !== video.media_key || player.getAttribute("src") !== url) {
+    switchSource(url, ready, player.dataset.mediaKey === video.media_key);
+  }
+  else context.webm = ready;
+  player.dataset.mediaKey = video.media_key;
+  if (!info) { playbackNotice(""); return; }
+  if (!supported) { playbackNotice("此瀏覽器不支援 WebM，改用原始影片。"); return; }
+  if (ready) { playbackNotice("WebM 串流播放。"); return; }
+  const poll = async () => {
+    if (!current() || context.disabled) return;
+    let delay = 5;
+    try {
+      const result = await request(info.status_url, { cache: "no-store" });
+      if (!current() || context.disabled) return;
+      const playback = result.playback;
+      if (!playback || playback.source_id !== context.sourceId) {
+        playbackNotice("影片來源已變更，請重新開啟影片。");
+        return;
+      }
+      if (playback.state === "ready") {
+        playbackNotice("WebM 串流播放。");
+        switchSource(playback.webm_url, true, true);
+        return;
+      }
+      playbackNotice(playback.state === "failed"
+        ? "WebM 製作失敗，暫用原始影片；稍後將重試。"
+        : playback.state === "busy" ? "WebM 製作忙碌，暫用原始影片；稍後將重試。"
+        : "WebM 正在準備，暫用原始影片播放。");
+      delay = Math.max(2, Math.min(300, Number(playback.retry_after) || 5));
+    } catch (_) {
+      if (!current()) return;
+      playbackNotice("無法確認 WebM 狀態，暫用原始影片；稍後將重試。");
+      delay = 30;
+    }
+    if (current() && !context.disabled) context.timer = setTimeout(poll, delay * 1000);
+  };
+  playbackNotice("WebM 正在準備，暫用原始影片播放。");
+  void poll();
+}
+
 async function openVideo(videoId) {
   // One token per deliberate switch: a slow, older response must never drag the
   // page back to a video the viewer already left.
@@ -1138,17 +1262,12 @@ async function openVideo(videoId) {
   updateAskTimeBadge();
   const player = $("#videoPlayer");
   if (state.video.has_media) {
-    const mediaKey = state.video.media_key;
-    const source = `/media/${state.video.id}?v=${encodeURIComponent(mediaKey)}`;
-    if (player.dataset.mediaKey !== mediaKey) {
-      player.src = source;
-      player.dataset.mediaKey = mediaKey;
-      player.dataset.resumeApplied = "";
-      player.load();
-    }
+    configureVideoPlayback(state.video);
     player.hidden = false;
     $("#playerPlaceholder").hidden = true;
   } else {
+    clearVideoPlayback();
+    playbackNotice("");
     player.pause();
     player.removeAttribute("src");
     delete player.dataset.mediaKey;
@@ -4877,13 +4996,16 @@ function wireEvents() {
   $("#videoPlayer").addEventListener("loadedmetadata", async (event) => {
     if (!state.video || !Number.isFinite(event.target.duration)) return;
     const durationMs = Math.round(event.target.duration * 1000);
-    if (event.target.dataset.resumeApplied !== state.video.id) {
-      event.target.dataset.resumeApplied = state.video.id;
+    const videoId = state.video.id;
+    applySettings();
+    const updateResume = window.VidoraUpdates ? await window.VidoraUpdates.restorePlayer(event.target) : false;
+    if (state.video?.id !== videoId) return;
+    if (event.target.dataset.resumeApplied !== videoId) {
+      event.target.dataset.resumeApplied = videoId;
       const resumeMs = Number(state.video.last_played_ms || 0);
-      if (resumeMs > 0 && resumeMs < durationMs - 1000) event.target.currentTime = resumeMs / 1000;
+      if (!updateResume && resumeMs > 0 && resumeMs < durationMs - 1000) event.target.currentTime = resumeMs / 1000;
     }
     updateAskTimeBadge();
-    applySettings();
     if (Math.abs(durationMs - (state.video.duration_ms || 0)) < 100) return;
     state.video.duration_ms = durationMs;
     renderVideoMeta();
@@ -5533,7 +5655,11 @@ async function openVideoFromHash() {
     state.currentFolderId = video.folder_id || null;
     await refreshVideos(video.id);
     return true;
-  } catch (_) {
+  } catch (error) {
+    if (window.VidoraUpdates?.isTransientError(error)) {
+      window.VidoraUpdates.noteUnavailable();
+      throw error;
+    }
     // Unknown, deleted or someone else's video: say nothing about which one it is.
     notify("找不到連結中的影片，可能已被刪除或不在你的媒體庫");
     window.history.replaceState(null, "", window.location.pathname + window.location.search);

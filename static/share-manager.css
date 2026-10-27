@@ -68,6 +68,16 @@
 @media(max-width:640px){.share-manager-dialog .folder-share-toolbar .folder-share-search{flex-basis:100%}.folder-share-video-list{max-height:220px}}
 @media(prefers-reduced-motion:reduce){.share-manager-dialog .folder-share-picker label.folder-share-choice{transition:none}}
 
+.share-general-settings{padding:12px 14px;border:1px solid var(--accent-line);border-radius:var(--r-md);background:var(--accent-soft)}
+.share-general-settings>summary{font-weight:650}
+.share-manager-dialog .share-settings-fields{margin:10px 0 0;padding:12px;border-color:var(--line-strong);background:var(--panel)}
+.share-manager-dialog .share-settings-fields legend{font-size:14px}
+.share-manager-dialog select{width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--control-line);border-radius:var(--r-md);padding:9px 12px;background:var(--field);color:var(--text);font:inherit;font-weight:400}
+.share-manager-dialog select:disabled{opacity:.55;cursor:not-allowed}
+.share-manager-dialog .share-settings-fields label.share-check input{flex:none;margin:0}
+.share-settings-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:14px}
+.share-settings-status{padding:10px 12px;border:1px solid var(--danger-line);border-radius:var(--r-md);background:var(--danger-bg);color:#ffd2d2}
+
 .share-ai-settings {
   margin: 0.75rem 0;
   padding: 0.75rem 0.85rem;

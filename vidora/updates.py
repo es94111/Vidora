@@ -1,15 +1,31 @@
 """Administrator bridge to the isolated updater; the web process never opens Docker."""
+import hashlib
 import http.client
 import json
 import os
 import re
 import urllib.parse
+from functools import lru_cache
+from pathlib import Path
 
 from . import admin, app_version, build_commit
 
 PHASES = {"idle", "checking", "current", "available", "updating", "restarting", "succeeded", "rolled_back", "failed"}
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 MAX_RESPONSE_BYTES = 16384
+
+
+@lru_cache(maxsize=1)
+def client_build():
+    """Public, process-stable build identity; never expose updater configuration."""
+    version, commit = app_version(), build_commit()
+    digest = hashlib.sha256((version + "\0" + commit).encode("utf-8"))
+    static_dir = Path(__file__).resolve().parent.parent / "static"
+    for path in sorted(static_dir.iterdir()):
+        if path.is_file() and path.suffix in {".html", ".js", ".css"}:
+            digest.update(path.name.encode("utf-8") + b"\0")
+            digest.update(path.read_bytes())
+    return {"version": version, "build_commit": commit, "revision": digest.hexdigest()}
 
 
 def _configuration():

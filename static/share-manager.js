@@ -15,6 +15,7 @@
   let loading = false;
   let submitting = false;
   let shares = [];
+  let settingsSequence = 0;
 
   function node(tag, text, className) {
     const element = document.createElement(tag);
@@ -31,8 +32,12 @@
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? "日期無效" : date.toLocaleString("zh-TW", { timeZoneName: "short" });
   }
+  function clearSettingsSecrets() {
+    dialog?.querySelectorAll("[data-share-secret]").forEach((input) => { input.value = ""; });
+  }
   function clearSecrets() {
     $("sharePassword").value = "";
+    clearSettingsSecrets();
   }
   function reset() {
     revision += 1;
@@ -65,9 +70,10 @@
     $("shareCreateButton").disabled = loading || submitting || !sharingEnabled || (folderMode && !folderVideosLoaded);
     $("shareCreateButton").textContent = submitting ? "處理中…" : "建立分享連結";
     $("shareRefreshButton").disabled = loading || submitting;
-    $("shareEmails").disabled = !emailAvailable;
     $("shareWatermarkText").disabled = !$("shareWatermarkEnabled").checked;
-    dialog.querySelectorAll("[data-share-mutation]").forEach((button) => { button.disabled = loading || submitting; });
+    dialog.querySelectorAll("[data-share-mutation]").forEach((control) => {
+      control.disabled = loading || submitting || !sharingEnabled || (control.dataset.shareEmailRequired === "true" && !emailAvailable);
+    });
   }
   function endpoint() {
     return `/api/${folderMode ? "folders" : "videos"}/${encodeURIComponent(videoId)}/shares`;
@@ -80,6 +86,7 @@
   }
   function renderList(scope) {
     const list = $("shareLinkList");
+    clearSettingsSecrets();
     list.replaceChildren();
     if (!shares.length) list.append(node("p", "尚未建立分享連結。", "share-manager-help"));
     shares.forEach((share) => {
@@ -95,7 +102,7 @@
       pair(facts, "到期時間", share.expires_at ? formatDate(share.expires_at) : "不限制");
       pair(facts, "最近觀看", share.last_view_at ? formatDate(share.last_view_at) : "尚無觀看");
       pair(facts, "觀看密碼", share.password_protected ? "已設定（不會顯示密碼）" : "未設定");
-      pair(facts, "限定收件者", share.allowed_emails?.length ? share.allowed_emails.join("、") : "未限定");
+      pair(facts, "限定 Google 帳號", share.allowed_emails?.length ? share.allowed_emails.join("、") : "未限定");
       pair(facts, "視覺浮水印", share.watermark_enabled ? (share.watermark_text || "僅供授權觀看") : "關閉");
       pair(facts, "字幕", share.subtitles_enabled ? "允許觀看" : "不提供");
       pair(facts, "Ask AI", share.allow_ai
@@ -110,7 +117,7 @@
       const recent = node("ul");
       (share.recent_views || []).forEach((row) => recent.append(node("li", `${formatDate(row.started_at)} · ${row.email || "未驗證電子郵件的訪客"}`)));
       details.append(node("h5", "最近觀看（電子郵件已遮罩）"), recent.children.length ? recent : node("p", "尚無觀看紀錄。"));
-      card.append(heading, linkControls(share, scope), aiSettings(share, scope), facts, details);
+      card.append(heading, linkControls(share, scope), generalSettings(share, scope), aiSettings(share, scope), facts, details);
       if (folderMode) card.append(folderSelectionEditor(share, scope), changeHistory(share, scope));
       if (!share.revoked_at && share.status !== "revoked") {
         const actions = node("div", undefined, "share-link-actions");
@@ -135,6 +142,198 @@
       list.append(card);
     });
     updateControls();
+  }
+  function localDateTime(value) {
+    if (!value) return "";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    const pad = (part) => String(part).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  }
+  function timezoneHelp() {
+    return `依本機時區：${Intl.DateTimeFormat().resolvedOptions().timeZone || "瀏覽器時區"}；留空則不限制。`;
+  }
+  function allowedEmails(value) {
+    const emails = [...new Set(value.split(/[\s,;，；]+/).filter(Boolean).map((email) => email.toLowerCase()))];
+    if (emails.length > 20 || emails.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new Error("請提供有效的電子郵件，最多 20 位收件者。這些電子郵件須能以 Google 帳號登入。");
+    return emails;
+  }
+  function viewLimit(value) {
+    const max = value.trim();
+    if (max && (!/^\d+$/.test(max) || !Number.isSafeInteger(Number(max)) || Number(max) < 1 || Number(max) > 1000000)) throw new Error("觀看次數上限須為 1–1,000,000 的正整數。");
+    return max ? Number(max) : null;
+  }
+  function settingsPayload(share, fields) {
+    const label = fields.label.value.trim();
+    const watermark = fields.watermarkText.value.trim() || "僅供授權觀看";
+    if (label.length > 80 || watermark.length > 80) throw new Error("連結名稱與浮水印文字不可超過 80 個字元。");
+    const payload = {
+      expected_settings_revision: share.settings_revision ?? 0,
+      label, max_views: viewLimit(fields.max.value), allowed_emails: allowedEmails(fields.emails.value),
+      watermark_enabled: fields.watermark.checked, watermark_text: watermark, subtitles_enabled: fields.subtitles.checked,
+    };
+    // Keep untouched instants exact, including expired dates and the repeated hour at a DST change.
+    if (fields.expires.value !== fields.initialExpiry) payload.expires_at = localExpiry(fields.expires.value);
+    if (fields.passwordMode.value === "change") {
+      const password = fields.password.value;
+      if (password.length < 8 || password.length > 128) throw new Error("新的觀看密碼須為 8–128 個字元。");
+      payload.password = password;
+    } else if (fields.passwordMode.value === "remove") payload.password = "";
+    else if (fields.passwordMode.value !== "keep") throw new Error("請選擇保留、更換或移除觀看密碼。");
+    return payload;
+  }
+  function focusSettings(id) {
+    [...$("shareLinkList").querySelectorAll(".share-general-settings")].find((section) => section.dataset.shareId === String(id))?.querySelector("summary")?.focus();
+  }
+  async function saveSettings(share, scope, editor, fields, status) {
+    if (!current(scope) || loading || submitting || !sharingEnabled || !$("shareLinkList").contains(editor)) return;
+    let payload;
+    try { payload = settingsPayload(share, fields); }
+    catch (error) { status.textContent = error.message; status.hidden = false; return; }
+    submitting = true;
+    updateControls();
+    message("shareManagerError", "");
+    message("shareManagerStatus", "");
+    status.textContent = "正在儲存一般分享設定…";
+    status.hidden = false;
+    try {
+      const result = await api(`${endpoint()}/${encodeURIComponent(share.id)}`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+      });
+      if (!current(scope)) return;
+      if (!result.share) throw new Error("伺服器未回傳更新後的分享設定。");
+      shares = shares.map((row) => String(row.id) === String(share.id) ? { ...row, ...result.share } : row);
+      renderList(scope);
+      message("shareManagerStatus", "一般分享設定已更新，原網址與累計觀看統計保留不變。變更觀看權限後，訪客可能需要重新驗證。");
+      focusSettings(share.id);
+    } catch (error) {
+      if (!current(scope)) return;
+      status.hidden = true;
+      if (error.status === 409) {
+        const refreshed = await refresh(scope);
+        if (current(scope)) {
+          message("shareManagerError", refreshed
+            ? "一般分享設定已被其他視窗更新，已重新載入最新內容。請確認後再儲存，不會覆寫其他人的變更。"
+            : "一般分享設定已被其他視窗更新，且無法載入最新內容。請重新整理確認後再儲存。");
+          focusSettings(share.id);
+        }
+        return;
+      }
+      if (error.status === 410) {
+        shares = shares.map((row) => String(row.id) === String(share.id) ? { ...row, status: "revoked" } : row);
+        renderList(scope);
+        await refresh(scope);
+        if (current(scope)) message("shareManagerError", "這個分享連結已取消，無法再調整設定；修改設定不會恢復已取消的連結。");
+        return;
+      }
+      status.textContent = `一般分享設定未確認儲存：${error.message}。請重新整理確認結果後再操作。`;
+      status.hidden = false;
+    } finally {
+      fields.clearPassword();
+      if (current(scope)) { submitting = false; updateControls(); }
+    }
+  }
+  function generalSettings(share, scope) {
+    const editor = node("details", undefined, "share-general-settings");
+    editor.dataset.shareId = String(share.id);
+    const summary = node("summary", "調整一般分享設定");
+    editor.append(summary);
+    if (share.revoked_at || share.status === "revoked") {
+      editor.append(node("p", "此連結已取消，無法再調整設定，也不能恢復分享。", "share-manager-help"));
+      return editor;
+    }
+    const prefix = `share-settings-${++settingsSequence}`;
+    const group = node("fieldset", undefined, "share-settings-fields");
+    group.dataset.shareMutation = "true";
+    group.append(node("legend", "此連結的觀看設定"));
+    const field = (name, text, type, value = "") => {
+      const label = node("label", text);
+      const input = node(type === "textarea" || type === "select" ? type : "input", undefined, `share-settings-${name}`);
+      if (input.tagName === "INPUT") input.type = type;
+      input.value = value;
+      input.id = `${prefix}-${name}`;
+      label.setAttribute("for", input.id);
+      if (type === "checkbox") label.replaceChildren(input, document.createTextNode(text));
+      else label.append(input);
+      return { label, input };
+    };
+    const name = field("label", "連結名稱（選填）", "text", share.label || "");
+    name.input.maxLength = 80;
+    const mode = field("password-mode", "觀看密碼處理方式", "select", "keep");
+    [["keep", share.password_protected ? "保留目前密碼" : "維持不要求密碼"], ["change", "設定新的觀看密碼"], ["remove", "移除觀看密碼"]].forEach(([value, text]) => {
+      const option = node("option", text);
+      option.value = value;
+      mode.input.append(option);
+    });
+    mode.input.value = "keep";
+    const password = field("password", "新的觀看密碼（8–128 個字元）", "password");
+    password.input.minLength = 8;
+    password.input.maxLength = 128;
+    password.input.autocomplete = "new-password";
+    password.input.dataset.shareSecret = "true";
+    const expires = field("expires", "到期時間（留空＝不限制）", "datetime-local", localDateTime(share.expires_at));
+    expires.input.step = "1";
+    const timezone = node("small", timezoneHelp());
+    timezone.id = `${prefix}-timezone`;
+    expires.input.setAttribute("aria-describedby", timezone.id);
+    expires.label.append(timezone);
+    const max = field("max-views", "累計觀看次數上限（留空＝不限制）", "number", share.max_views == null ? "" : String(share.max_views));
+    max.input.min = "1";
+    max.input.max = "1000000";
+    max.input.step = "1";
+    max.input.inputMode = "numeric";
+    const emails = field("emails", "限定 Google 帳號電子郵件（選填，最多 20 位）", "textarea", (share.allowed_emails || []).join("\n"));
+    emails.input.rows = 2;
+    emails.input.placeholder = "以逗號、分號或換行分隔";
+    const emailHelp = node("p", "留空不限定帳號；指定後，觀看者須登入清單內的 Google 帳號。只驗證觀看身分，不授予工作區存取權，也不會寄送驗證碼。", "share-manager-help");
+    emailHelp.id = `${prefix}-email-help`;
+    emails.input.setAttribute("aria-describedby", emailHelp.id);
+    const watermark = field("watermark-enabled", "顯示視覺浮水印（含已驗證的觀看者與時間）", "checkbox");
+    watermark.label.className = "share-check";
+    watermark.input.checked = Boolean(share.watermark_enabled);
+    const watermarkText = field("watermark-text", "浮水印文字", "text", share.watermark_text || "僅供授權觀看");
+    watermarkText.input.maxLength = 80;
+    const subtitles = field("subtitles-enabled", "允許觀看現有字幕（原文／中文／雙語）", "checkbox");
+    subtitles.label.className = "share-check";
+    subtitles.input.checked = Boolean(share.subtitles_enabled);
+    const grid = node("div", undefined, "share-form-grid");
+    grid.append(name.label, mode.label, password.label, expires.label, max.label);
+    const clearPassword = () => {
+      password.input.value = "";
+      mode.input.value = "keep";
+      password.label.hidden = true;
+      password.input.disabled = true;
+    };
+    clearPassword();
+    mode.input.addEventListener("change", () => {
+      password.input.value = "";
+      password.label.hidden = mode.input.value !== "change";
+      password.input.disabled = mode.input.value !== "change";
+      if (mode.input.value === "change") password.input.focus();
+    });
+    const syncWatermark = () => { watermarkText.input.disabled = !watermark.input.checked; };
+    watermark.input.addEventListener("change", syncWatermark);
+    syncWatermark();
+    const status = node("p", "", "share-settings-status");
+    status.hidden = true;
+    status.setAttribute("role", "alert");
+    const actions = node("div", undefined, "share-settings-actions");
+    const save = node("button", "儲存一般分享設定", "share-primary");
+    const close = node("button", "收合設定");
+    save.type = close.type = "button";
+    save.dataset.shareMutation = close.dataset.shareMutation = "true";
+    const fields = { label: name.input, passwordMode: mode.input, password: password.input, expires: expires.input, initialExpiry: expires.input.value, max: max.input,
+      emails: emails.input, watermark: watermark.input, watermarkText: watermarkText.input, subtitles: subtitles.input, clearPassword };
+    save.addEventListener("click", () => saveSettings(share, scope, editor, fields, status));
+    close.addEventListener("click", () => { if (current(scope) && !submitting) { clearPassword(); editor.open = false; summary.focus(); } });
+    editor.addEventListener("toggle", () => { if (!editor.open) clearPassword(); });
+    actions.append(close, save);
+    group.append(grid, emails.label, emailHelp, watermark.label, watermarkText.label, subtitles.label,
+      node("p", "保留同一網址、觀看次數與紀錄。已到期或次數已用完的連結可延長期限、提高或清除上限；不會重設累計次數。", "share-manager-help"),
+      node("p", "變更密碼、限定帳號、期限、浮水印或字幕等觀看權限會使已開啟的觀看授權失效，訪客需重新驗證；只改名稱或次數上限不會中斷既有觀看。Ask AI、資料夾影片選取與變更通知須分別儲存。", "share-manager-help"),
+      actions, status);
+    editor.append(group);
+    return editor;
   }
   async function saveAi(share, revisionValue, scope, allow, limitInput, status, button) {
     if (!current(scope) || loading || submitting) return;
@@ -404,6 +603,7 @@
     const send = node("button", "寄送所選變更通知");
     send.type = "button";
     send.dataset.shareMutation = "true";
+    send.dataset.shareEmailRequired = "true";
     send.addEventListener("click", async () => {
       if (!current(scope) || submitting || loading) return;
       if (!emailAvailable) { message("shareManagerError", "SMTP 尚未設定，內容已保留；未嘗試寄信。"); return; }
@@ -459,9 +659,9 @@
       emailAvailable = result.email_available === true;
       shares = Array.isArray(result.shares) ? result.shares : [];
       $("shareManagerUnavailable").hidden = sharingEnabled;
-      $("shareEmailUnavailable").hidden = emailAvailable;
-      if (!emailAvailable) $("shareEmails").value = "";
+      $("shareEmailUnavailable").hidden = !folderMode || emailAvailable;
       renderList(scope);
+      return true;
     } catch (error) {
       if (current(scope) && requestRevision === listRevision) message("shareManagerError", `無法載入分享清單：${error.message}`);
     } finally {
@@ -481,15 +681,13 @@
   function createPayload() {
     const password = $("sharePassword").value;
     if (password && (password.length < 8 || password.length > 128)) throw new Error("觀看密碼須為 8–128 個字元。");
-    const max = $("shareMaxViews").value.trim();
-    if (max && (!/^\d+$/.test(max) || !Number.isSafeInteger(Number(max)) || Number(max) < 1 || Number(max) > 1000000)) throw new Error("觀看次數上限須為 1–1,000,000 的正整數。");
-    const emails = emailAvailable ? [...new Set($("shareEmails").value.split(/[\s,;，；]+/).filter(Boolean).map((email) => email.toLowerCase()))] : [];
-    if (emails.length > 20 || emails.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new Error("請提供有效的電子郵件，最多 20 位收件者。");
+    const max = viewLimit($("shareMaxViews").value);
+    const emails = allowedEmails($("shareEmails").value);
     const label = $("shareLabel").value.trim();
     const watermark = $("shareWatermarkText").value.trim() || "僅供授權觀看";
     if (label.length > 80 || watermark.length > 80) throw new Error("連結名稱與浮水印文字不可超過 80 個字元。");
     const video_ids = folderMode ? checkedVideoIds($("shareFolderVideos")) : null;
-    return { ...(folderMode ? { video_ids } : {}), label, ...(password ? { password } : {}), expires_at: localExpiry($("shareExpires").value), max_views: max ? Number(max) : null, allowed_emails: emails, watermark_enabled: $("shareWatermarkEnabled").checked, watermark_text: watermark, subtitles_enabled: $("shareSubtitlesEnabled").checked };
+    return { ...(folderMode ? { video_ids } : {}), label, ...(password ? { password } : {}), expires_at: localExpiry($("shareExpires").value), max_views: max, allowed_emails: emails, watermark_enabled: $("shareWatermarkEnabled").checked, watermark_text: watermark, subtitles_enabled: $("shareSubtitlesEnabled").checked };
   }
   function absoluteShareUrl(path) {
     const url = new URL(path, window.location.origin);
@@ -557,7 +755,7 @@
     } catch (error) {
       if (current(scope)) message("shareManagerError", `建立分享失敗：${error.message}`);
     } finally {
-      if (current(scope)) { submitting = false; updateControls(); }
+      if (current(scope)) { $("sharePassword").value = ""; submitting = false; updateControls(); }
     }
   }
   async function revokeShare(id, scope) {
@@ -591,7 +789,7 @@
     $("shareManagerTitle").textContent = folderMode ? "資料夾分享" : "外部影片分享";
     $("shareFolderSelection").hidden = !folderMode;
     $("shareFolderVideos").replaceChildren();
-    $("shareTimezone").textContent = `依本機時區：${Intl.DateTimeFormat().resolvedOptions().timeZone || "瀏覽器時區"}；不填則不限制。`;
+    $("shareTimezone").textContent = timezoneHelp();
     $("shareManagerUnavailable").hidden = true;
     $("shareEmailUnavailable").hidden = true;
     message("shareManagerError", "");

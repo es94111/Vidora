@@ -1,4 +1,4 @@
-﻿# Vidora Docker 重新部署腳本 (Windows PowerShell)
+﻿# Vidora Docker 首次安裝腳本 (Windows PowerShell；既有部署請使用管理員 Docker 更新)
 # 使用方式：.\deploy.ps1
 
 $ErrorActionPreference = 'Stop'
@@ -17,17 +17,23 @@ if (-not (Test-Path $envFile -PathType Leaf)) {
     exit 1
 }
 
-Write-Host '🛑 停止並移除舊容器...'
-if (docker ps -aq --filter 'name=^vidora$') {
-    docker rm -f vidora | Out-Null
-    Write-Host '✅ 舊容器已移除'
-} else {
-    Write-Host 'ℹ️  無舊容器，略過'
+# Do not recreate an existing deployment with guessed mounts and networks.
+docker info *> $null
+if ($LASTEXITCODE -ne 0) {
+    Write-Host '❌ 無法連線至 Docker，原有服務未變更。'
+    exit 1
+}
+docker container inspect vidora *> $null
+if ($LASTEXITCODE -eq 0) {
+    Write-Host '❌ 已有 vidora 容器；此腳本僅供首次安裝，不會停止或刪除既有部署。'
+    Write-Host '請使用管理員後台的 Docker 更新；首次啟用 updater 時，以原有 Compose 設定加入 compose.updates.yaml，保留原始掛載與金鑰。'
+    exit 1
 }
 
 Write-Host ''
-Write-Host '📥 更新映像檔...'
-docker pull es94111/vidora:latest
+Write-Host '📥 下載映像檔（失敗時不會變更既有服務）...'
+docker pull --platform linux/amd64 es94111/vidora:latest
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # .env 必須含外部資料庫金鑰、PUBLIC_ORIGIN 與精確的 TRUSTED_PROXIES。
 # 既有明碼資料先停機離線轉換；不要重新產生已有資料的金鑰。

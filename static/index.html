@@ -670,7 +670,7 @@
       <div><h2 id="shareManagerTitle">外部影片分享</h2><p id="shareManagerVideo"></p></div>
       <button class="icon-button" id="shareManagerClose" type="button" aria-label="關閉分享管理"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
     </header>
-    <p id="shareManagerIntro">訪客可在獨立頁面播放影片、調整個人觀看設定與截圖，無法使用 AI、上傳影片或修改工作區資料。每部影片可建立多個連結，各自設定限制或取消分享。</p>
+    <p id="shareManagerIntro">訪客可在獨立頁面播放影片、調整個人觀看設定與截圖；只有你開放 Ask AI 時才能提問，不能上傳影片或修改工作區資料。影片與資料夾可建立多個連結，各自調整設定或取消分享。</p>
     <p class="share-manager-error" id="shareManagerError" role="alert" hidden></p>
     <p class="share-manager-status" id="shareManagerStatus" role="status" aria-live="polite"></p>
     <section class="share-manager-notice" id="shareManagerUnavailable" hidden aria-labelledby="shareUnavailableTitle">
@@ -681,7 +681,7 @@
     <form id="shareCreateForm">
       <fieldset id="shareCreateFields" disabled>
         <legend>建立新連結</legend>
-        <p class="share-manager-help">資料夾連結可修改影片選取；其他設定如需變更，請建立新連結並取消舊連結。</p>
+        <p class="share-manager-help">建立後可在下方每個連結的「調整一般分享設定」修改觀看限制，網址與統計保持不變；資料夾影片選取、Ask AI 與變更通知分別管理。</p>
         <section id="shareFolderSelection" hidden aria-labelledby="shareFolderSelectionTitle">
           <h3 id="shareFolderSelectionTitle">選取可觀看的影片</h3>
           <p class="share-manager-help">僅分享明確選取且可播放的影片。可清空選取並保留同一連結，之後再加入影片；新增或移入資料夾的影片不會自動加入任何分享連結。</p>
@@ -694,9 +694,9 @@
           <label for="shareMaxViews">觀看次數上限（選填）<input id="shareMaxViews" type="number" min="1" max="1000000" step="1" inputmode="numeric" placeholder="不限制" aria-describedby="shareViewCountHelp"></label>
         </div>
         <p class="share-manager-help" id="shareViewCountHelp">每次新開或重新載入頁面並成功解鎖計為一次觀看；不是不重複人數，也不會按影片串流請求重複計算。</p>
-        <label for="shareEmails">限定收件者電子郵件（選填，最多 20 位）<textarea id="shareEmails" rows="2" placeholder="以逗號、分號或換行分隔" aria-describedby="shareEmailHelp"></textarea></label>
-        <p class="share-manager-help" id="shareEmailHelp">不填則不驗證電子郵件；指定後，收件者每次開啟須以電子郵件驗證碼驗證。驗證碼 10 分鐘內有效。</p>
-        <p class="share-manager-notice" id="shareEmailUnavailable" hidden>尚未設定寄信服務（SMTP），暫時無法限定收件者。請聯絡管理員設定；仍可使用密碼與到期限制。</p>
+        <label for="shareEmails">限定 Google 帳號電子郵件（選填，最多 20 位）<textarea id="shareEmails" rows="2" placeholder="以逗號、分號或換行分隔" aria-describedby="shareEmailHelp"></textarea></label>
+        <p class="share-manager-help" id="shareEmailHelp">不填則不限定帳號；指定後，觀看者須登入清單內的 Google 帳號。只驗證觀看身分，不授予工作區存取權，不會寄送驗證碼，也不需要寄信服務。</p>
+        <p class="share-manager-notice" id="shareEmailUnavailable" hidden>尚未設定寄信服務（SMTP），無法寄送資料夾變更通知；不影響限定 Google 帳號觀看。請聯絡管理員設定通知寄信服務。</p>
         <label class="share-check"><input id="shareWatermarkEnabled" type="checkbox" checked> 顯示視覺浮水印（含已驗證的收件者與時間）</label>
         <label for="shareWatermarkText">浮水印文字<input id="shareWatermarkText" type="text" maxlength="80" value="僅供授權觀看"></label>
         <label class="share-check"><input id="shareSubtitlesEnabled" type="checkbox" checked> 允許觀看現有字幕（原文／中文／雙語）</label>
@@ -706,10 +706,11 @@
     </form>
     <section aria-labelledby="shareListTitle">
       <div class="share-manager-list-heading"><h3 id="shareListTitle">連結與觀看統計</h3><button id="shareRefreshButton" type="button">重新整理</button></div>
-      <p class="share-manager-help">可隨時查看、複製完整網址與觀看統計。取消後，所有對應網址都會失效；已開啟的播放頁會於下一次授權檢查停止（最遲約 15 秒）。</p>
+      <p class="share-manager-help">可隨時查看、複製完整網址與觀看統計。展開「調整一般分享設定」可修改名稱、密碼、期限、次數、Google 帳號、浮水印與字幕，不需重建連結。取消分享無法復原，所有對應網址與觀看授權都會失效；已開啟的播放頁最遲約 15 秒停止。</p>
       <div class="share-link-list" id="shareLinkList"></div>
     </section>
   </dialog>
+  <script src="/static/update-notice.js" data-app-revision="__VIDORA_APP_REVISION__" defer></script>
   <script src="/static/share-manager.js" defer></script>
   <script src="/static/captions.js" defer></script>
   <script src="/static/app.js" defer></script>

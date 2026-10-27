@@ -1,0 +1,34 @@
+.vidora-update-notice {
+  position: fixed;
+  z-index: 10000;
+  inset: auto 16px max(16px, env(safe-area-inset-bottom)) auto;
+  box-sizing: border-box;
+  width: min(540px, calc(100vw - 32px));
+  padding: 16px;
+  border: 1px solid #477c73;
+  border-radius: 12px;
+  background: #112326;
+  color: #f4f8f7;
+  box-shadow: 0 8px 32px #0006;
+  font: 14px/1.6 system-ui, sans-serif;
+  text-align: start;
+}
+.vidora-update-notice[hidden] { display: none; }
+.vidora-update-notice p { margin: 0 0 12px; }
+.vidora-update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.vidora-update-actions button {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #76b9aa;
+  border-radius: 8px;
+  background: #173d38;
+  color: #f4f8f7;
+  font: inherit;
+  cursor: pointer;
+}
+.vidora-update-actions button:focus-visible { outline: 3px solid #c5f5e8; outline-offset: 3px; }
+.vidora-update-actions button:disabled { opacity: .6; cursor: wait; }
+@media (max-width: 480px) {
+  .vidora-update-notice { inset-inline: 8px; width: calc(100vw - 16px); padding: 12px; }
+  .vidora-update-actions button { flex: 1 1 auto; }
+}

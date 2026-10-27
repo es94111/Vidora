@@ -237,6 +237,7 @@ def _payload_without_verifying(token):
 
 _login_lock = threading.Lock()
 _pending_states = {}
+_share_states = {}
 _used_challenges = {}
 
 
@@ -245,19 +246,33 @@ def _prune(entries, now):
         del entries[key]
 
 
-def new_state():
+def new_state(*, share_token=""):
     state = _b64(os.urandom(32))
     with _login_lock:
         _prune(_pending_states, time.time())
+        for key in list(_share_states):
+            if key not in _pending_states:
+                del _share_states[key]
         if len(_pending_states) >= 10000:
             raise ValueError("登入要求過多，請稍後再試。")
-        _pending_states[fingerprint(state)] = time.time() + OAUTH_STATE_TTL_SECONDS
+        key = fingerprint(state)
+        _pending_states[key] = time.time() + OAUTH_STATE_TTL_SECONDS
+        if share_token:
+            _share_states[key] = share_token
     return state
 
 
-def consume_state(state):
+def consume_login_state(state):
+    """Consume a state together with its server-bound login purpose, exactly once."""
     with _login_lock:
-        return _pending_states.pop(fingerprint(state), 0) > time.time()
+        key = fingerprint(state)
+        expires = _pending_states.pop(key, 0)
+        share_token = _share_states.pop(key, "")
+        return {"share_token": share_token} if expires > time.time() else None
+
+
+def consume_state(state):
+    return consume_login_state(state) is not None
 
 
 def turnstile_enabled():
@@ -317,7 +332,7 @@ def verify_turnstile(token):
         raise ValueError("登入驗證失敗或服務暫時無法使用，請重新驗證。") from None
 
 
-def build_authorization_url(state):
+def build_authorization_url(state, *, select_account=False):
     config = _config()
     params = urllib.parse.urlencode({
         "client_id": config["client_id"],
@@ -326,11 +341,13 @@ def build_authorization_url(state):
         "scope": "openid email",
         "state": state,
         "access_type": "online",
+        **({"prompt": "select_account"} if select_account else {}),
     })
     return f"https://accounts.google.com/o/oauth2/v2/auth?{params}"
 
 
-def exchange_code(code, *, user_agent="", ip_address=""):
+def exchange_identity(code, *, user_agent="", ip_address=""):
+    """Verify Google ownership without admitting an account to the application."""
     config = _config()
     body = urllib.parse.urlencode({
         "code": code,
@@ -361,6 +378,12 @@ def exchange_code(code, *, user_agent="", ip_address=""):
     if not email or identity.get("email_verified") is not True or not identity.get("sub"):
         _record_activity("failure", email, "unverified_email", ip_address, user_agent)
         raise ValueError("無法驗證 Google 帳號的電子郵件地址。")
+    return {"email": email, "sub": str(identity["sub"]), "email_verified": True}
+
+
+def exchange_code(code, *, user_agent="", ip_address=""):
+    identity = exchange_identity(code, user_agent=user_agent, ip_address=ip_address)
+    email = identity["email"]
     from . import membership
     if not membership.ensure_account(email, allowed_emails()):
         _record_activity("failure", email, "not_allowed", ip_address, user_agent)

@@ -30,14 +30,15 @@ function renderUpdates(data) {
       ? "若正在重啟，頁面會等待重新連線。否則請確認 updater 已啟動、共用權杖一致且沒有對外發佈更新服務連接埠。"
       : "需要一次性部署設定：依 README「從網頁更新 Docker Compose」加入獨立 updater 服務，設定 VIDORA_UPDATER_URL 與 VIDORA_UPDATER_TOKEN。不要把 Docker socket 掛入 Vidora 網頁容器。"));
   }
-  panel.append(element("p", "inline-note", "更新會短暫中斷服務，進行中的工作可能被中斷。請先完成工作並建立備份；保留資料卷與設定，但切回舊容器不會還原資料庫。"));
+  panel.append(element("p", "inline-note", "更新時服務會短暫重連，但不會強制重新整理使用者畫面；更新完成後可自行決定何時刷新，並嘗試保留播放位置與速度。進行中的背景工作仍可能中斷，請先儲存編輯並建立備份；保留資料卷與設定，但切回舊容器不會還原資料庫。"));
   const check = button("檢查最新版", (event) => requestDockerUpdate(event.currentTarget, "check", data), "button secondary");
   const install = button("更新至最新版", (event) => requestDockerUpdate(event.currentTarget, "install", data), "button primary");
   check.disabled = !can("updates.write") || !data.reachable || busy || adminState.pending.has("docker-update");
   install.disabled = check.disabled || data.can_update !== true;
   const actions = actionGroup(check, install);
   actions.classList.add("update-actions");
-  if (data.phase === "succeeded") actions.append(button("重新載入新版頁面", () => window.location.reload(), "button secondary"));
+  if (data.phase === "succeeded") actions.append(button("重新載入新版頁面", () => window.VidoraUpdates
+    ? window.VidoraUpdates.refresh() : window.location.reload(), "button secondary"));
   panel.append(actions);
   if (adminState.updateDeadline && Date.now() >= adminState.updateDeadline) {
     adminState.updateDeadline = 0;
@@ -58,6 +59,7 @@ function scheduleUpdatePoll(previous) {
       data = await api("/api/admin/updates", { signal: adminState.controller?.signal });
     } catch (error) {
       if (error.name === "AbortError" || !adminState.authorized) return;
+      if (window.VidoraUpdates?.isTransientError(error)) window.VidoraUpdates.noteUnavailable();
       data = { ...previous, phase: "unavailable", reachable: false, can_update: false,
         message: "更新期間服務暫時無法連線，正在等待重新啟動；不會重複送出更新要求。" };
     }
@@ -74,7 +76,7 @@ async function requestDockerUpdate(trigger, operation, previous) {
   trigger.disabled = true;
   try {
     if (operation === "install" && !await askConfirm("更新 Vidora 並重新啟動？",
-      `即將安裝 ${previous.latest_version || "已檢查的 latest 映像"}（${previous.latest_image_id}）。服務會短暫中斷，進行中的工作可能中斷。請確認已備份資料；切回舊容器不會還原資料庫。`, "確認更新")) return;
+      `即將安裝 ${previous.latest_version || "已檢查的 latest 映像"}（${previous.latest_image_id}）。服務會短暫重連，畫面不會強制刷新；更新完成後由使用者選擇是否重新整理。背景工作仍可能中斷，請先儲存編輯並備份資料；切回舊容器不會還原資料庫。`, "確認更新")) return;
     if (!adminState.authorized || adminState.active !== "updates") return;
     const generation = adminState.generation;
     adminState.updateDeadline = Date.now() + 15 * 60 * 1000;
@@ -85,6 +87,7 @@ async function requestDockerUpdate(trigger, operation, previous) {
       data = await api(`/api/admin/updates/${operation}`, { method: "POST", body });
     } catch (error) {
       if (!adminState.authorized) return;
+      if (window.VidoraUpdates?.isTransientError(error)) window.VidoraUpdates.noteUnavailable();
       data = { ...previous, reachable: false, phase: "unavailable", can_update: false,
         message: `${error.message} 將重新讀取狀態，不會自動重送要求。` };
     }
