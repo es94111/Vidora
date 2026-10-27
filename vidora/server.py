@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from http.cookies import SimpleCookie
 
-from . import app_version, admin, ai, auth, backups, budget, captions, jobs, languages, rag, restore, search, segmentation, speech, store, subtitle_layout, usage
+from . import app_version, admin, ai, auth, backups, budget, captions, jobs, languages, membership, rag, restore, search, segmentation, share_ai, sharing, speech, store, subtitle_layout, usage
 from . import build_commit, login_activity, login_limits, rate_limits, transport, user_sessions
 from .admin_routes import AdminRoutes
 from .share_routes import ShareRoutes
@@ -35,6 +35,7 @@ from .downloader import (
     download_video,
     extract_youtube_playlist,
     is_youtube_playlist_url,
+    youtube_single_video_url,
 )
 from .media import VideoMissingError, switch_media
 from .storage import build_storage, content_type_for
@@ -1494,7 +1495,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             # routes supply their own stricter CSP, so this block never overrides it.
             defaults["Content-Security-Policy"] = (
                 "default-src 'self'; script-src 'self'; "
-                "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+                "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://ytimg.com https://*.ytimg.com https://ggpht.com https://*.ggpht.com; "
                 "media-src 'self' blob:; font-src 'self'; connect-src 'self'; "
                 "worker-src 'self' blob:; frame-src 'none'; manifest-src 'self'; "
                 "form-action 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
@@ -1623,8 +1624,9 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
     def _session(self):
         if not auth.enabled():
             return {"auth_enabled": False, "authenticated": True, "email": "", "display_name": "",
-                    "is_admin": False, "admin_role": "", "admin_capabilities": []}
+                    "is_admin": False, "admin_role": "", "admin_capabilities": [], "membership_role": "user"}
         user = auth.read_session(self._cookie(auth.COOKIE_NAME))
+        product_role = membership.role(user["email"]) if user else ""
         return {
             "auth_enabled": True,
             "authenticated": user is not None,
@@ -1633,8 +1635,11 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             "is_admin": bool(user and admin.is_admin(user["email"])),
             "admin_role": admin.access.role(user["email"]) if user else "",
             "admin_capabilities": admin.access.capabilities(user["email"]) if user else [],
+            "membership_role": product_role,
+            "guest_monthly_limit": membership.effective_guest_limit(user["email"])
+                if user and product_role == "guest" else None,
             "google_search_available": search.available(),
-            "ai_available": ai.has_api_key(),
+            "ai_available": ai.has_api_key() if product_role != "guest" else False,
         }
 
     def _user_session(self):
@@ -1662,6 +1667,12 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             "events": login_activity.list_for(user["email"], days=login_activity.LOOKBACK_DAYS),
             "days": login_activity.LOOKBACK_DAYS,
         })
+
+    def _user_history(self):
+        _, user = self._user_session()
+        if not user:
+            return
+        return self._json(200, {"items": membership.list_history(user["email"])})
 
     def _user_revoke_other_sessions(self):
         token, user = self._user_session()
@@ -1801,10 +1812,17 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         return self._redirect("/", cookies)
 
     def _require_api_access(self):
-        if not auth.enabled() or auth.read_session(self._cookie(auth.COOKIE_NAME)):
+        if not auth.enabled():
             return True
-        self._error(401, "請先使用已授權的 Google 帳號登入。")
-        return False
+        user = auth.read_session(self._cookie(auth.COOKIE_NAME))
+        if not user:
+            self._error(401, "請先使用已授權的 Google 帳號登入。")
+            return False
+        path, _ = self._api_path()
+        if not membership.api_allowed(user["email"], self.command, path):
+            self._error(403, "登入訪客目前只能使用個人分享觀看紀錄與帳號安全功能。")
+            return False
+        return True
 
     def _require_same_origin(self):
         if not transport.same_origin(self.headers, self._request_origin):
@@ -1819,9 +1837,16 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         if path.startswith("/s/"):
             return self._public_share("GET", path)
         if path == "/":
+            user = auth.read_session(self._cookie(auth.COOKIE_NAME)) if auth.enabled() else None
+            if auth.enabled() and not user:
+                return self._redirect("/login")
+            if user and membership.role(user["email"]) == "guest":
+                return self._redirect("/history")
+            return self._static("index.html")
+        if path in {"/history", "/history/"}:
             if auth.enabled() and not auth.read_session(self._cookie(auth.COOKIE_NAME)):
                 return self._redirect("/login")
-            return self._static("index.html")
+            return self._static("history.html")
         if path in {"/login", "/login/"}:
             if not auth.enabled() or auth.read_session(self._cookie(auth.COOKIE_NAME)):
                 return self._redirect("/")
@@ -1830,6 +1855,13 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             return self._static("admin.html")
         if path.startswith("/api/admin/") or path == "/api/admin":
             return self._admin_api("GET", path, query)
+        if path == "/static/index.html":
+            user = auth.read_session(self._cookie(auth.COOKIE_NAME)) if auth.enabled() else None
+            if auth.enabled() and not user:
+                return self._redirect("/login")
+            if user and membership.role(user["email"]) == "guest":
+                return self._redirect("/history")
+            return self._static("index.html")
         if path.startswith("/static/"):
             return self._static(path[len("/static/"):])
         if path == "/auth/google":
@@ -1850,6 +1882,8 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             return self._user_login_activity()
         if (path.startswith("/api/") or path.startswith("/media/")) and not self._require_api_access():
             return
+        if path == "/api/user/history":
+            return self._user_history()
         if path == "/api/config":
             return self._json(200, {
                 "version": app_version(),
@@ -2168,6 +2202,10 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 return self._json(201, {"video": video})
             if path == "/api/videos/import-url":
                 return self._import_video_url()
+            if path == "/api/videos/import-url/confirm":
+                return self._confirm_playlist_import()
+            if path == "/api/videos/import-url/cancel":
+                return self._cancel_playlist_import()
             match = re.fullmatch(r"/api/videos/([^/]+)/subtitle-layouts/(preview|apply|restore)", path)
             if match:
                 video_id, action = match.groups()
@@ -2358,6 +2396,9 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             return self._admin_api("PUT", path, query)
         if not self._require_api_access() or not self._require_same_origin():
             return
+        match = re.fullmatch(r"/api/videos/([^/]+)/shares/([^/]+)", path)
+        if match:
+            return self._share_management("PUT", match.group(1), match.group(2))
         match = re.fullmatch(r"/api/folders/([^/]+)/shares/([^/]+)", path)
         if match:
             return self._folder_share_management("PUT", match.group(1), match.group(2))
@@ -3071,45 +3112,27 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             safe_url = _validate_public_url(url)
             selection = _selection_payload(body)
             owner = self._owner()
+            import_mode = body.get("import_mode", "")
+            if not isinstance(import_mode, str) or import_mode not in ("", "single", "playlist"):
+                raise ValueError("請選擇匯入目前影片或預覽播放清單。")
+            is_playlist = is_youtube_playlist_url(safe_url)
+            if import_mode == "playlist" and not is_playlist:
+                raise ValueError("這個網址沒有 YouTube 播放清單。")
+            if is_playlist and import_mode == "single":
+                single_url = youtube_single_video_url(safe_url)
+                if not single_url:
+                    raise ValueError("這個播放清單網址沒有目前影片；請預覽播放清單。")
+                safe_url = single_url
+            elif is_playlist:
+                playlist = extract_youtube_playlist(safe_url)
+                preview = store.create_playlist_import_preview(
+                    owner, safe_url, playlist, body.get("folder_id") or None,
+                    selection, store.correction_snapshot(owner),
+                )
+                return self._json(200, preview)
+
             auto_process = ai.has_transcription_key() and ai.has_api_key()
             corrections = store.correction_snapshot(owner)
-            if is_youtube_playlist_url(safe_url):
-                playlist = extract_youtube_playlist(safe_url)
-                videos = []
-                queued_jobs = []
-                skipped_count = int(playlist.get("skipped_count") or 0)
-                for entry in playlist["entries"]:
-                    try:
-                        video, job = _create_url_import_job(
-                            owner, entry["url"], entry["title"], body.get("folder_id"),
-                            selection, auto_process, corrections,
-                        )
-                    except ValueError as error:
-                        if not videos:
-                            return self._error(400, error)
-                        skipped_count += 1
-                        continue
-                    except Exception:
-                        if not videos:
-                            raise
-                        skipped_count += 1
-                        continue
-                    videos.append(video)
-                    queued_jobs.append(job)
-
-                if not videos:
-                    return self._error(422, "播放清單中沒有可加入的影片。")
-                for video, job in zip(videos, queued_jobs):
-                    _start_processing_job(job, video)
-                return self._json(202, {
-                    "playlist_title": playlist.get("title") or "YouTube 播放清單",
-                    "videos": videos,
-                    "jobs": queued_jobs,
-                    "imported_count": len(videos),
-                    "skipped_count": skipped_count,
-                    "total_count": playlist.get("total_count"),
-                })
-
             parsed = urllib.parse.urlsplit(safe_url)
             fallback_title = parsed.hostname or "網路影片"
             video, job = _create_url_import_job(
@@ -3128,6 +3151,54 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             return self._error(503, error)
         except Exception as error:
             return self._error(422, f"無法下載這部影片：{error}", internal=True)
+
+    @_rate_limited("import")
+    def _confirm_playlist_import(self):
+        try:
+            body = self._body(limit=16 * 1024 * 1024)
+            preview_id = str(body.get("preview_id") or "")
+            if not preview_id:
+                return self._error(400, "缺少播放清單預覽識別碼。")
+            options = {}
+            if "folder_id" in body:
+                options["folder_id"] = body["folder_id"]
+            if "language_selection" in body or "language" in body:
+                if "language_selection" in body and not isinstance(body["language_selection"], dict):
+                    raise ValueError("語音語言設定不正確。")
+                options["language_selection"] = _selection_payload(body)
+            outcome, replayed = store.consume_playlist_import_preview(
+                preview_id, body.get("selected_ids"), self._owner(),
+                auto_process=ai.has_transcription_key() and ai.has_api_key(), **options,
+            )
+            for job in outcome.get("jobs", []):
+                _start_processing_job(job)
+            return self._json(202, {**outcome, "replayed": replayed})
+        except store.PlaylistPreviewNotFound as error:
+            return self._error(404, error)
+        except store.PlaylistPreviewConflict as error:
+            return self._error(409, error)
+        except ValueError as error:
+            return self._error(400, error)
+        except Exception as error:
+            return self._error(422, f"無法匯入這份播放清單：{error}", internal=True)
+
+    @_rate_limited("import")
+    def _cancel_playlist_import(self):
+        try:
+            body = self._body()
+            preview_id = str(body.get("preview_id") or "")
+            if not preview_id:
+                return self._error(400, "缺少播放清單預覽識別碼。")
+            result = store.cancel_playlist_import_preview(preview_id, self._owner())
+            if result is None:
+                return self._error(404, "找不到這份播放清單預覽。")
+            return self._json(200, result)
+        except store.PlaylistPreviewConflict as error:
+            return self._error(409, error)
+        except ValueError as error:
+            return self._error(400, error)
+        except Exception as error:
+            return self._error(422, f"無法取消這份播放清單預覽：{error}", internal=True)
 
     def _reading_documents(self, video):
         assets = store.get_reading_assets(video["id"], owner=self._owner())
@@ -3546,6 +3617,182 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             })
         except Exception as error:
             return self._error(502, error)
+
+    def _share_viewer(self, access):
+        """Who pays for a shared question: the verified e-mail, else the signed-in visitor, else the pool."""
+        email = access.get("viewer_email") or ""
+        if email:
+            return email
+        owner = self._owner()
+        return owner if "@" in owner else ""
+
+    def _share_ask_stop(self, token, video_id=None):
+        """Stop a shared answer that is still being generated; the request stays charged."""
+        access = self._shared_access(token, video_id)
+        try:
+            body = self._body(limit=4096)
+            request_hash = usage._request_hash(body.get("request_id"))
+        except sharing.ShareError as error:
+            return self._json(error.status, {"error": str(error)})
+        except (ValueError, TypeError):
+            return self._error(400, "停止要求格式不正確。")
+        with store.connect() as db:
+            stopped = share_ai.cancel(db, access["share"]["id"], request_hash)
+        return self._json(200, {"cancelled": stopped})
+
+    def _share_ask(self, token, video_id=None):
+        """Answer a question about a shared video.
+
+        The share link's own policy decides whether this is allowed, a signed-in
+        visitor pays from their personal allowance, and a signed-out visitor spends
+        the link's cumulative pool. Nothing is written into the owner's chat, and
+        external web search is never used from a share link.
+        """
+        decision = self._rate_limit("ask", key="share:" + token)
+        if decision is None:
+            return
+        try:
+            access = self._shared_access(token, video_id)
+            share = access["share"]
+            if share.get("folder_id") is not None and video_id is None:
+                raise sharing.ShareError(404, "請先選取分享影片。")
+            video = store.get_video(share["video_id"], with_segments=True, owner=share["owner"])
+            if not video:
+                raise sharing.ShareError(410, "這個分享連結已無法使用。")
+            if not share["allow_ai"]:
+                raise sharing.ShareError(403, "分享者未開放這個連結使用 AI。")
+            try:
+                body = self._body(limit=4 * 1024 * 1024)
+            except (ValueError, json.JSONDecodeError):
+                return self._error(400, "提問格式不正確。")
+            try:
+                question = _ask_question(body)
+            except ValueError as error:
+                return self._error(400, error)
+            if not question:
+                return self._error(400, "請輸入問題。")
+            try:
+                request_hash = usage._request_hash(body.get("request_id"))
+            except sharing.ShareError as error:
+                return self._json(error.status, {"error": str(error)})
+            try:
+                snapshot_time_ms = max(0, int(body.get("snapshot_time_ms") or 0))
+            except (TypeError, ValueError, OverflowError):
+                return self._error(400, "目前播放時間格式不正確。")
+
+            notices = []
+            frame_data_url = str(body.get("frame_data_url") or "")
+            frame_sent = bool(frame_data_url.strip()) and ai.vision_available()
+            if frame_data_url:
+                if len(frame_data_url) > 3_000_000 or not re.fullmatch(
+                    r"data:image/(?:jpeg|png);base64,[A-Za-z0-9+/]+={0,2}", frame_data_url
+                ):
+                    return self._error(400, "影片畫面格式不正確或超過大小限制。")
+                try:
+                    base64.b64decode(frame_data_url.split(",", 1)[1], validate=True)
+                except ValueError:
+                    return self._error(400, "影片畫面編碼不正確。")
+                if not frame_sent:
+                    notices.append("目前設定的模型不支援畫面，這次只使用字幕。")
+
+            history = []
+            history_payload = body.get("history", [])
+            if isinstance(history_payload, list):
+                for item in history_payload[-ASK_HISTORY_TURNS:]:
+                    if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"}:
+                        continue
+                    text = str(item.get("content", "")).replace("\r\n", "\n").replace("\r", "\n").strip()[:2000]
+                    if text:
+                        history.append({"role": item["role"], "content": text})
+
+            # Only this shared video's cues reach the model: retrieval is scoped to
+            # the share owner and the shared transcript, never to another library.
+            matches = rag.merge_context(
+                rag.retrieve(question, video["segments"]),
+                rag.nearby(video["segments"], snapshot_time_ms),
+            )
+            context = "\n".join(
+                f"[{rag.timestamp(item['start_ms'])}–{rag.timestamp(item['end_ms'])}] "
+                f"原文：{item['source_text']}\n繁中：{item['translated_text']}"
+                for item in matches
+            )
+            if len(context) > MAX_ASK_CONTEXT_CHARS:
+                context = context[:MAX_ASK_CONTEXT_CHARS]
+                notices.append(f"字幕檢索結果超過 {MAX_ASK_CONTEXT_CHARS} 字元，這次只送出前面的片段。")
+            request_budget = budget.Budget()
+            request_budget.add("question", question, required=True)
+            request_budget.add("history", "\n".join(
+                f"{'使用者' if item['role'] == 'user' else '助理'}：{item['content']}" for item in history
+            ))
+            request_budget.add("cues", context, required=bool(context))
+            kept = request_budget.allocate()
+            if request_budget.dropped:
+                notices.append(request_budget.report())
+            context = kept.get("cues", "")
+            if kept.get("history"):
+                history = _ask_history_within(history, kept["history"])
+
+            sources = [{
+                "id": item["id"], "start_ms": item["start_ms"], "end_ms": item["end_ms"],
+                "source_text": item["source_text"], "translated_text": item["translated_text"],
+            } for item in matches]
+            model_name = ai.chat_model()
+            viewer = self._share_viewer(access)
+            answer = rag.answer_from_context(question, matches)
+            if ai.has_api_key() and (matches or frame_sent):
+                content = [{
+                    "type": "text",
+                    "text": (
+                        f"問題：{question}\n畫面擷取時間：{rag.timestamp(snapshot_time_ms)}\n\n"
+                        f"影片字幕檢索結果：\n{context or '沒有找到相關字幕。'}"
+                    ),
+                }]
+                if frame_sent:
+                    content.append({"type": "image_url", "image_url": {"url": frame_data_url, "detail": "low"}})
+                try:
+                    with usage.context(viewer, "分享連結提問", share["video_id"], share_id=share["id"],
+                                       request_id=body.get("request_id"), anonymous=not viewer):
+                        answer = ai.complete([
+                            {"role": "system", "content": (
+                                "你是 Vidora 的影片學習助理。只依據這部分享影片的字幕與觀眾提供的畫面回答，"
+                                "字幕不足時明確說明，不要捏造時間戳，也不要引用外部網路資訊。"
+                                "請使用台灣繁體中文，回答精簡。回答可以使用 Markdown：標題、粗體、清單與行內程式碼。"
+                            )},
+                            *history,
+                            {"role": "user", "content": content},
+                        ])
+                except (sharing.ShareError, admin.AdminError) as error:
+                    return self._json(getattr(error, "status", 502), {"error": str(error)})
+                except Exception as error:
+                    notices.append(f"AI 回答暫時不可用，已改用字幕檢索結果：{usage.safe_error(error)}")
+            elif not ai.has_api_key():
+                notices.append("未設定 AI 金鑰，目前顯示字幕檢索結果。")
+
+            metadata = usage.last_request_metadata()
+            with store.connect() as db:
+                stopped = share_ai.cancelled(db, share["id"], request_hash)
+            if stopped:
+                return self._json(200, {
+                    "answer": "", "sources": [], "notice": "已停止生成，這次的內容不會保存。",
+                    "cancelled": True, "model": {"provider": metadata.get("provider", ""),
+                                                 "model_id": metadata.get("model") or model_name},
+                    "usage": {}, "usage_id": metadata.get("usage_id", ""),
+                    "ai": self._share_ai_payload(share["id"]),
+                })
+            return self._json(200, {
+                "answer": answer, "sources": sources, "notice": " ".join(notices), "cancelled": False,
+                "model": {"provider": metadata.get("provider", ""), "model_id": metadata.get("model") or model_name},
+                "usage": usage.last_usage(), "usage_id": metadata.get("usage_id", ""),
+                "ai": self._share_ai_payload(share["id"]),
+            })
+        except (sharing.ShareError, admin.AdminError) as error:
+            return self._json(getattr(error, "status", 502), {"error": str(error)})
+        except (ValueError, TypeError, json.JSONDecodeError):
+            return self._error(400, "提問格式不正確。")
+        except Exception:
+            return self._error(502, "AI 回答暫時不可用，請稍後再試。")
+        finally:
+            decision.release()
 
     @_rate_limited("ask")
     def _ask(self, video_id):

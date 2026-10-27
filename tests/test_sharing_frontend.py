@@ -1,4 +1,5 @@
 """Isolated markup and dependency-free sharing frontend runtime checks."""
+import json
 import os
 import re
 import shutil
@@ -6,6 +7,8 @@ import subprocess
 import unittest
 from html.parser import HTMLParser
 from pathlib import Path
+
+from vidora import captions
 
 from .test_frontend_contract import TagBalanceParser
 
@@ -68,11 +71,16 @@ class SharingFrontendContractTests(unittest.TestCase):
         markup.feed(source)
         self.assertIn('lang="zh-Hant"', source)
         scripts = [attrs["src"] for tag, attrs in markup.tags if tag == "script"]
-        self.assertEqual(scripts, ["/static/share.js"])
-        self.assertFalse(any(tag == "a" for tag, _ in markup.tags), "Guests have no library, video/subtitle download or internal navigation links")
+        self.assertEqual(scripts, ["/static/captions.js", "/static/share.js"])
+        self.assertIn('href="/static/captions.css" data-vidora-captions', source)
+        links = [attrs.get("href") for tag, attrs in markup.tags if tag == "a"]
+        self.assertEqual(links, ["/history"], "Guests get only the personal-history navigation link, never private-library controls")
         self.assertIn('id="shareSnapshotCanvas"', source)
         self.assertIn('id="shareViewingFields" disabled', source)
-        self.assertIn('id="shareCaptionSize"', source)
+        for control in ("shareCaptionStylePanel", "shareCaptionFormat", "shareCaptionSource", "shareCaptionTranslation", "shareCaptionNote"):
+            self.assertIn(f'id="{control}"', source)
+        self.assertEqual(len(captions.style_schema()["groups"]), 6)
+        self.assertEqual(len(captions.style_schema()["fields"]), 25)
         self.assertIn('id="shareSaveSnapshot"', source)
         ids = {attrs.get("id") for _, attrs in markup.tags}
         self.assertFalse(ids & {"askForm", "studyView", "videoList", "newVideoButton", "subtitleEditorDialog", "readingDialog", "downloadVideoLink"})
@@ -93,14 +101,103 @@ class SharingFrontendContractTests(unittest.TestCase):
         script = (STATIC / "share.js").read_text(encoding="utf-8")
         self.assertNotIn("/api/", script)
         self.assertNotIn("/login", script)
-        self.assertNotIn("video_id", script)
+        self.assertIn("VidoraCaptions.create({", script)
+        self.assertIn("scope.video_id === payload.id", script)
+        self.assertIn("vidora:share-captions:v1:${scope.share_id}:${scope.video_id}", script)
+        self.assertNotRegex(script, r"(?:getItem|setItem|removeItem)\([^)]*(?:token|password|challenge|cookie|base)\b")
         self.assertIn("wrapper.requestFullscreen()", script)
+
+    def test_owner_folder_picker_and_open_ended_expiry(self):
+        source = (STATIC / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="shareFolderVideos" class="folder-share-choices" role="group" aria-label="選擇可分享的影片"', source)
+        self.assertIn("未填寫即代表此連結不會過期，直到你手動取消", source)
+        self.assertIn('aria-describedby="shareExpiryHelp shareTimezone"', source)
+        script = (STATIC / "share-manager.js").read_text(encoding="utf-8")
+        for token in (
+            "folder-share-search", "folder-share-select-all-input", "folder-share-selection-count",
+            "folder-share-video-list", "folder-share-video-meta", "indeterminate", "__vidoraPicker",
+        ):
+            self.assertIn(token, script)
+        self.assertIn("values: () =>", script)
+        self.assertNotRegex(script, r"function renderFolderChoices")
+        css = (STATIC / "share-manager.css").read_text(encoding="utf-8")
+        self.assertIn(":has(input:checked)", css)
+        self.assertIn("@media(prefers-reduced-motion:reduce)", css)
+
+    def test_viewer_proportions_and_native_list_disclosure(self):
+        markup = SharingMarkup()
+        markup.feed((STATIC / "share.html").read_text(encoding="utf-8"))
+        controls = {attrs["id"]: (tag, attrs) for tag, attrs in markup.tags if "id" in attrs}
+        tag, toggle = controls["shareListToggle"]
+        self.assertEqual(tag, "button")
+        self.assertEqual(toggle["type"], "button")
+        self.assertEqual(toggle["aria-controls"], "shareListContent")
+        self.assertEqual(toggle["aria-expanded"], "true")
+        self.assertIn("hidden", toggle)
+        self.assertEqual(controls["shareFolderVideos"][0], "ul")
+        css = (STATIC / "share.css").read_text(encoding="utf-8")
+        self.assertIn(".share-page[data-view] .share-workspace{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}", css)
+        self.assertIn("gap:20px", css)
+        self.assertIn("@media(max-width:900px){.share-page[data-view] .share-workspace{grid-template-columns:minmax(0,1fr)}", css)
+        self.assertIn(".share-main{min-width:0}", css)
+        self.assertIn(".share-list{position:sticky;top:16px;min-width:0", css)
+        self.assertIn("overflow-wrap:anywhere", css)
+        self.assertNotIn("minmax(230px,300px)", css)
+
+    def test_share_ai_policy_and_viewer_controls(self):
+        markup = SharingMarkup()
+        source = (STATIC / "share.html").read_text(encoding="utf-8")
+        markup.feed(source)
+        ids = {attrs.get("id") for _, attrs in markup.tags}
+        self.assertTrue({
+            "shareAsk", "shareAskQuota", "shareAskHistory", "shareAskForm", "shareAskQuestion",
+            "shareAskIncludeFrame", "shareAskSubmit", "shareAskStop", "shareAskClear",
+            "shareAskNotice", "shareAskSources",
+        } <= ids)
+        section = next(attrs for tag, attrs in markup.tags if attrs.get("id") == "shareAsk")
+        self.assertIn("hidden", section, "Ask AI stays hidden until the share policy enables it")
+        self.assertEqual(section["aria-labelledby"], "shareAskTitle")
+        self.assertEqual(section["aria-describedby"], "shareAskQuota")
+        script = (STATIC / "share.js").read_text(encoding="utf-8")
+        self.assertIn("videos/${encodeURIComponent(selectedVideo)}/ai", script)
+        self.assertIn('askPath() + "/stop"', script)
+        self.assertIn("window.crypto?.randomUUID?.()", script)
+        self.assertIn("request_id: askRequestId", script)
+        self.assertIn("snapshot_time_ms:", script)
+        self.assertIn("frame_data_url: frame", script)
+        self.assertIn("sequence !== askSeq", script)
+        self.assertIn("status === 409", script)
+        self.assertIn("status === 429 || status === 403", script)
+        self.assertNotIn("localStorage", script.split("askHistory")[0].split("shareAi")[-1])
+        manager = (STATIC / "share-manager.js").read_text(encoding="utf-8")
+        for token in (
+            "allow_ai", "ai_anonymous_limit", "ai_anonymous_used", "ai_revision", "expected_revision",
+            "method: \"PUT\"", "留空表示不開放匿名提問",
+            "limit.value = share.ai_anonymous_limit == null ? \"\" : String(share.ai_anonymous_limit)",
+        ):
+            self.assertIn(token, manager)
+        self.assertNotIn("ai_anonymous_limit || 10", manager)
+        self.assertNotIn("ai_anonymous_limit ?? 10", manager)
+        self.assertIn("匿名上限採累計次數，調高不會重設已用量", manager)
+        css = (STATIC / "share.css").read_text(encoding="utf-8")
+        self.assertIn(".share-ask", css)
+        self.assertIn("font-size: max(0.8rem, 12px)", css)
+        manager_css = (STATIC / "share-manager.css").read_text(encoding="utf-8")
+        self.assertIn(".share-ai-settings", manager_css)
+        self.assertIn("font-size: max(0.78rem, 12px)", manager_css)
 
     def test_safe_rendering_and_responsive_assets(self):
         for name in ("share-manager.js", "share.js"):
             with self.subTest(script=name):
                 source = (STATIC / name).read_text(encoding="utf-8")
-                self.assertNotRegex(source, r"\b(?:innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage)\b")
+                self.assertNotRegex(source, r"\b(?:innerHTML|outerHTML|insertAdjacentHTML|sessionStorage)\b")
+                if name == "share-manager.js":
+                    self.assertNotIn("localStorage", source)
+                else:
+                    self.assertEqual(set(re.findall(r"localStorage\.(\w+)\((\w+)", source)), {
+                        ("getItem", "captionPreferenceKey"), ("setItem", "captionPreferenceKey"),
+                        ("removeItem", "captionPreferenceKey"),
+                    })
                 self.assertNotIn("document.write", source)
                 self.assertIn('credentials: "same-origin"', source)
                 self.assertIn('cache: "no-store"', source)
@@ -125,6 +222,7 @@ class SharingFrontendRuntimeTests(unittest.TestCase):
                 result = subprocess.run(
                     [node, str(HARNESS), "--owner-only"], cwd=ROOT,
                     capture_output=True, text=True, encoding="utf-8", timeout=30,
+                    input=json.dumps({"schema": captions.style_schema()}),
                     env={**os.environ, "VIDORA_SHARING_TEST_TZ": timezone},
                 )
                 self.assertEqual(result.returncode, 0, f"{result.stdout}\n{result.stderr}")
@@ -139,6 +237,7 @@ class SharingFrontendRuntimeTests(unittest.TestCase):
                 result = subprocess.run(
                     [node, str(HARNESS)], cwd=ROOT, capture_output=True,
                     text=True, encoding="utf-8", timeout=30,
+                    input=json.dumps({"schema": captions.style_schema()}),
                     env={**os.environ, "VIDORA_SHARING_TEST_TZ": timezone},
                 )
                 self.assertEqual(result.returncode, 0, f"{result.stdout}\n{result.stderr}")

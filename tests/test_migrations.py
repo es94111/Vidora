@@ -347,6 +347,170 @@ class JobExecutionStartUpgradeTests(MigrationTestCase):
         )
 
 
+class VersionThirtyTwoMembershipUpgradeTests(MigrationTestCase):
+    """The first membership migration is lossless and safe to initialize repeatedly."""
+
+    def upgrade_to(self, version):
+        connection = database.connect(self.db_path, isolation_level=None)
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS schema_migrations ("
+                "version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)"
+            )
+            for number, name, step in migrations.MIGRATIONS:
+                if number > version:
+                    break
+                connection.execute("BEGIN IMMEDIATE")
+                step(connection, "local")
+                connection.execute(
+                    "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)",
+                    (number, name, STAMP),
+                )
+                connection.execute("COMMIT")
+        finally:
+            connection.close()
+
+    def test_v32_upgrade_preserves_members_data_and_is_idempotent(self):
+        self.seed_legacy()
+        self.upgrade_to(32)
+        connection = database.connect(self.db_path)
+        try:
+            connection.executemany(
+                "INSERT INTO admin_users(email, display_name, enabled, source, monthly_limit, created_at, updated_at) "
+                "VALUES (?, '', ?, 'database', 8, ?, ?)",
+                [("member@example.com", 1, STAMP, STAMP), ("disabled@example.com", 0, STAMP, STAMP)],
+            )
+            connection.execute(
+                "UPDATE videos SET owner = 'member@example.com', last_played_ms = 12345 WHERE id = 'v1'"
+            )
+            connection.execute(
+                "UPDATE processing_jobs SET owner = 'member@example.com' WHERE video_id = 'v1'"
+            )
+            connection.execute("UPDATE transcript_segments SET speaker = 'speaker-1' WHERE video_id = 'v1'")
+            connection.commit()
+        finally:
+            connection.close()
+
+        pre_v33 = {
+            "video": self.query("SELECT owner, last_played_ms FROM videos WHERE id = 'v1'"),
+            "jobs": self.query("SELECT id, owner, status FROM processing_jobs WHERE video_id = 'v1' ORDER BY id"),
+            "speakers": self.query("SELECT speaker FROM transcript_segments WHERE video_id = 'v1' ORDER BY ordinal"),
+        }
+        store.initialize()
+        self.assertEqual(
+            self.query("SELECT email, enabled, membership_role, monthly_limit FROM admin_users ORDER BY email"),
+            [
+                {"email": "disabled@example.com", "enabled": 0, "membership_role": "user", "monthly_limit": 8},
+                {"email": "member@example.com", "enabled": 1, "membership_role": "user", "monthly_limit": 8},
+            ],
+        )
+        after_v33 = {
+            "video": self.query("SELECT owner, last_played_ms FROM videos WHERE id = 'v1'"),
+            "jobs": self.query("SELECT id, owner, status FROM processing_jobs WHERE video_id = 'v1' ORDER BY id"),
+            "speakers": self.query("SELECT speaker FROM transcript_segments WHERE video_id = 'v1' ORDER BY ordinal"),
+        }
+        self.assertEqual(after_v33, pre_v33)
+        self.assertEqual(
+            [row["membership_cancel_on_requeue"] for row in self.query(
+                "SELECT membership_cancel_on_requeue FROM processing_jobs WHERE video_id = 'v1' ORDER BY id"
+            )],
+            [0] * len(pre_v33["jobs"]),
+        )
+
+        store.initialize()
+        self.assertEqual({
+            "video": self.query("SELECT owner, last_played_ms FROM videos WHERE id = 'v1'"),
+            "jobs": self.query("SELECT id, owner, status FROM processing_jobs WHERE video_id = 'v1' ORDER BY id"),
+            "speakers": self.query("SELECT speaker FROM transcript_segments WHERE video_id = 'v1' ORDER BY ordinal"),
+        }, after_v33)
+        self.assertEqual(self.query("SELECT MAX(version) AS version FROM schema_migrations")[0]["version"], 35)
+        self.assertEqual(self.query("SELECT COUNT(*) AS count FROM membership_settings")[0]["count"], 1)
+        self.assertEqual(self.query("SELECT COUNT(*) AS count FROM shared_video_history")[0]["count"], 0)
+
+
+class VersionThirtyThreePlaylistUpgradeTests(MigrationTestCase):
+    upgrade_to = VersionThirtyTwoMembershipUpgradeTests.upgrade_to
+
+    def test_v33_to_v34_is_lossless_encrypted_and_repeatable(self):
+        self.seed_legacy()
+        self.upgrade_to(33)
+        before = {
+            table: self.query(f"SELECT * FROM {table}")
+            for table in ("videos", "folders", "processing_jobs", "transcript_segments", "membership_settings")
+        }
+        store.initialize()
+        self.assertEqual(self.query("SELECT MAX(version) AS version FROM schema_migrations"), [{"version": 35}])
+        columns = {row["name"] for row in self.query("PRAGMA table_info(playlist_import_previews)")}
+        self.assertTrue({"owner", "entries_json", "skipped_entries_json", "expires_at", "state",
+                         "selected_ids_json", "outcome_json", "truncated"}.issubset(columns))
+        preview = store.create_playlist_import_preview(
+            "local", "https://youtube.com/playlist?list=PL123", {
+                "title": "預覽保存", "entries": [{"id": "abcdefghijk", "title": "第一課"}],
+            },
+        )
+        store.initialize()
+        for table, rows in before.items():
+            self.assertEqual(self.query(f"SELECT * FROM {table}"), rows)
+        self.assertEqual(self.query("SELECT id, state FROM playlist_import_previews"),
+                         [{"id": preview["preview_id"], "state": "active"}])
+        self.assertEqual(self.query("PRAGMA foreign_key_check"), [])
+        self.assertNotEqual(self.db_path.read_bytes()[:16], b"SQLite format 3\x00")
+
+
+class VersionThirtyFourShareAIUpgradeTests(MigrationTestCase):
+    upgrade_to = VersionThirtyThreePlaylistUpgradeTests.upgrade_to
+
+    def test_v34_to_v35_adds_ask_ai_policy_with_defaults_without_touching_existing_links(self):
+        self.seed_legacy()
+        self.upgrade_to(34)
+        connection = database.connect(self.db_path)
+        try:
+            connection.execute(
+                "INSERT INTO video_shares(id, video_id, owner, token_hash, source_version, label, view_count, "
+                "created_at) VALUES ('s1', 'v1', 'local', ?, 1, '既有分享', 3, ?)",
+                ("a" * 64, STAMP),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        before = {
+            table: self.query(f"SELECT * FROM {table}")
+            for table in ("videos", "folders", "processing_jobs", "transcript_segments")
+        }
+        shares_before = self.query(
+            "SELECT id, video_id, owner, label, view_count, watermark_enabled, subtitles_enabled "
+            "FROM video_shares"
+        )
+
+        store.initialize()
+
+        self.assertEqual(self.query("SELECT MAX(version) AS version FROM schema_migrations"), [{"version": 35}])
+        columns = {row["name"] for row in self.query("PRAGMA table_info(video_shares)")}
+        self.assertTrue({"allow_ai", "ai_anonymous_limit", "ai_anonymous_used", "ai_revision"}.issubset(columns))
+        self.assertEqual(
+            self.query("SELECT allow_ai, ai_anonymous_limit, ai_anonymous_used, ai_revision FROM video_shares"),
+            [{"allow_ai": 0, "ai_anonymous_limit": None, "ai_anonymous_used": 0, "ai_revision": 0}],
+        )
+        self.assertEqual(
+            self.query("SELECT id, video_id, owner, label, view_count, watermark_enabled, subtitles_enabled "
+                       "FROM video_shares"),
+            shares_before,
+        )
+        tables = {row["name"] for row in self.query("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        self.assertIn("share_ai_requests", tables)
+        indexes = {row["name"] for row in self.query("SELECT name FROM sqlite_master WHERE type = 'index'")}
+        self.assertTrue({"idx_share_ai_requests_owner_month", "idx_share_ai_requests_share_scope"}.issubset(indexes))
+        self.assertEqual(self.query("SELECT COUNT(*) AS count FROM share_ai_requests"), [{"count": 0}])
+
+        store.initialize()
+        for table, rows in before.items():
+            self.assertEqual(self.query(f"SELECT * FROM {table}"), rows)
+        self.assertEqual(self.query("SELECT COUNT(*) AS count FROM share_ai_requests"), [{"count": 0}])
+        self.assertEqual(self.query("PRAGMA foreign_key_check"), [])
+        self.assertNotEqual(self.db_path.read_bytes()[:16], b"SQLite format 3\x00")
+
+
 class VersionTwoUpgradeTests(MigrationTestCase):
     """A database that was already upgraded to v2 gains the library columns."""
 

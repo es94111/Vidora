@@ -8,50 +8,61 @@
   <meta name="robots" content="noindex, nofollow, noarchive">
   <title>分享影片 · Vidora</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/captions.css" data-vidora-captions>
   <link rel="stylesheet" href="/static/share.css">
+  <script src="/static/captions.js" defer></script>
   <script src="/static/share.js" defer></script>
 </head>
 <body>
   <main class="share-page" id="sharePage" aria-labelledby="shareTitle">
-    <header class="share-heading">
+    <header class="share-site-heading">
       <span class="share-brand" aria-label="Vidora 影片分享">vidora <span>唯讀分享</span></span>
-      <h1 id="shareTitle">分享影片</h1>
-      <p>這是獨立的影片觀看頁面，無須建立 Vidora 帳號。</p>
+      <a class="share-history-link" href="/history">登入者的個人觀看紀錄</a>
     </header>
-    <p class="share-status" id="shareStatus" role="status" aria-live="polite">正在確認分享連結…</p>
-    <p class="share-error" id="shareError" role="alert" hidden></p>
-    <form class="share-unlock" id="shareUnlockForm" hidden aria-labelledby="shareUnlockTitle" aria-describedby="sharePrivacy">
-      <h2 id="shareUnlockTitle">驗證觀看權限</h2>
-      <fieldset id="shareUnlockFields">
-        <legend class="sr-only">分享連結驗證</legend>
-        <div id="sharePasswordRow" hidden>
-          <label for="shareGuestPassword">觀看密碼</label>
-          <input id="shareGuestPassword" type="password" maxlength="128" autocomplete="off">
-        </div>
-        <div id="shareEmailRow" hidden>
-          <label for="shareGuestEmail">收件者電子郵件</label>
-          <input id="shareGuestEmail" type="email" maxlength="254" autocomplete="email" inputmode="email" spellcheck="false" autocapitalize="none" aria-describedby="shareCodeHelp">
-          <button id="shareSendCode" type="button">寄送驗證碼</button>
-          <p id="shareCodeHelp">若此電子郵件符合授權條件，將收到 6 位數驗證碼，10 分鐘內有效。修改電子郵件或密碼後須重新寄送。</p>
-          <p id="shareCodeStatus" role="status" aria-live="polite"></p>
-          <div id="shareCodeRow" hidden>
-            <label for="shareGuestCode">電子郵件驗證碼</label>
-            <input id="shareGuestCode" type="text" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" disabled>
-          </div>
-        </div>
-        <p id="sharePrivacy">密碼與驗證碼不會放入網址或瀏覽器儲存空間。每次新開或重新載入頁面並成功解鎖，會計為一次觀看。</p>
-        <button class="share-primary" id="shareUnlockButton" type="submit">驗證並觀看</button>
-      </fieldset>
-    </form>
     <div class="share-workspace">
-      <section id="shareFolder" hidden aria-labelledby="shareFolderTitle">
-        <h2 id="shareFolderTitle">分享資料夾</h2>
-        <p id="shareFolderChanges" role="status" hidden></p>
-        <p>只顯示擁有者選取的影片；每次解鎖資料夾計為一次觀看，切換影片不另計次。</p>
-        <button id="shareFolderRefresh" type="button">重新整理影片清單</button>
-        <ul id="shareFolderVideos"></ul>
+      <section class="share-list" id="shareFolder" hidden aria-labelledby="shareFolderTitle">
+        <h2 id="shareFolderTitle">影片清單</h2>
+        <button class="share-list-toggle" id="shareListToggle" type="button" aria-controls="shareListContent" aria-expanded="true" hidden>
+          <span id="shareListToggleLabel">影片清單</span><span id="shareListToggleAction">收合</span>
+        </button>
+        <p class="share-list-current" id="shareListCurrent" hidden></p>
+        <div id="shareListContent">
+          <p id="shareFolderChanges" role="status" hidden></p>
+          <p class="share-list-help" id="shareListHelp">只顯示擁有者選取的影片；每次解鎖資料夾計為一次觀看，切換影片不另計次。</p>
+          <button id="shareFolderRefresh" type="button">重新整理影片清單</button>
+          <ul id="shareFolderVideos" aria-label="獲准觀看的影片"></ul>
+        </div>
       </section>
       <div class="share-main">
+        <header class="share-heading">
+          <h1 id="shareTitle">分享影片</h1>
+          <p>這是獨立的影片觀看頁面，無須建立 Vidora 帳號。</p>
+        </header>
+        <p class="share-status" id="shareStatus" role="status" aria-live="polite">正在確認分享連結…</p>
+        <p class="share-error" id="shareError" role="alert" hidden></p>
+        <form class="share-unlock" id="shareUnlockForm" hidden aria-labelledby="shareUnlockTitle" aria-describedby="sharePrivacy">
+          <h2 id="shareUnlockTitle">驗證觀看權限</h2>
+          <fieldset id="shareUnlockFields">
+            <legend class="sr-only">分享連結驗證</legend>
+            <div id="sharePasswordRow" hidden>
+              <label for="shareGuestPassword">觀看密碼</label>
+              <input id="shareGuestPassword" type="password" maxlength="128" autocomplete="off">
+            </div>
+            <div id="shareEmailRow" hidden>
+              <label for="shareGuestEmail">收件者電子郵件</label>
+              <input id="shareGuestEmail" type="email" maxlength="254" autocomplete="email" inputmode="email" spellcheck="false" autocapitalize="none" aria-describedby="shareCodeHelp">
+              <button id="shareSendCode" type="button">寄送驗證碼</button>
+              <p id="shareCodeHelp">若此電子郵件符合授權條件，將收到 6 位數驗證碼，10 分鐘內有效。修改電子郵件或密碼後須重新寄送。</p>
+              <p id="shareCodeStatus" role="status" aria-live="polite"></p>
+              <div id="shareCodeRow" hidden>
+                <label for="shareGuestCode">電子郵件驗證碼</label>
+                <input id="shareGuestCode" type="text" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" disabled>
+              </div>
+            </div>
+            <p id="sharePrivacy">密碼與驗證碼不會放入網址或瀏覽器儲存空間。每次新開或重新載入頁面並成功解鎖，會計為一次觀看。</p>
+            <button class="share-primary" id="shareUnlockButton" type="submit">驗證並觀看</button>
+          </fieldset>
+        </form>
         <p class="share-selection-hint" id="shareSelectionHint" hidden>選擇影片後，即可在這裡觀看。</p>
         <section id="sharePlayback" hidden aria-label="分享影片播放器">
           <div class="share-player">
@@ -64,7 +75,8 @@
                 <label>速度<select id="shareSpeed" aria-label="播放速度"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option><option value="2.25">2.25×</option><option value="2.5">2.5×</option><option value="2.75">2.75×</option><option value="3">3×</option></select></label>
                 <button id="shareMute" type="button" aria-pressed="false" title="切換靜音（M）">靜音</button>
                 <label>音量<input id="shareVolume" type="range" min="0" max="100" step="1" value="100" aria-label="播放音量"></label>
-                <label>字幕<select id="shareCaptions" aria-label="字幕語言"><option value="off">無字幕</option></select></label>
+                <label id="shareCaptionModeLabel" hidden>字幕<select id="shareCaptions" aria-label="字幕語言" disabled><option value="original">原文</option><option value="translated">譯文</option><option value="bilingual">雙語</option><option value="none" selected>無字幕</option></select></label>
+                <label id="shareCaptionFormatLabel" hidden>字幕格式<select id="shareCaptionFormat" aria-label="字幕格式" disabled><option value="vtt">VTT</option><option value="ass">ASS</option></select></label>
                 <button id="shareTheater" type="button" aria-pressed="false" title="劇院模式（T）">劇院模式</button>
                 <button id="shareSnapshot" type="button" disabled>截圖</button>
                 <button id="shareFullscreen" type="button" aria-label="切換包含浮水印的全螢幕" title="全螢幕（F）">全螢幕</button>
@@ -72,27 +84,41 @@
               <details class="share-settings">
                 <summary>個人觀看設定與快速鍵</summary>
                 <label class="share-check"><input id="shareLoop" type="checkbox">重複播放</label>
-                <fieldset id="shareCaptionFields">
-                  <legend>字幕樣式</legend>
-                  <div class="share-settings-grid">
-                    <label>大小<select id="shareCaptionSize"><option value="small">小</option><option value="normal" selected>標準</option><option value="large">大</option><option value="xlarge">特大</option></select></label>
-                    <label>文字顏色<select id="shareCaptionColor"><option value="white">白色</option><option value="yellow">黃色</option><option value="green">綠色</option><option value="cyan">青色</option></select></label>
-                    <label>背景<select id="shareCaptionBackground"><option value="dim">半透明黑底</option><option value="black">黑底</option><option value="none">透明</option></select></label>
-                    <label>位置<select id="shareCaptionPosition"><option value="bottom">下方</option><option value="middle">中間</option><option value="top">上方</option></select></label>
-                  </div>
-                  <label class="share-check"><input id="shareCaptionOutline" type="checkbox" checked>文字陰影</label>
+                <fieldset id="shareCaptionFields" disabled hidden>
+                  <legend>字幕樣式（與分享者使用相同控制項）</legend>
+                  <div id="shareCaptionStylePanel"></div>
+                  <button id="shareResetSettings" type="button" disabled>清除我的字幕調整，恢復分享者預設</button>
                 </fieldset>
-                <button id="shareResetSettings" type="button">重設個人觀看設定</button>
-                <p>設定只套用於本次觀看，不會修改影片擁有者的資料。擁有者未提供字幕時，無法開啟字幕。</p>
+                <p>字幕初始使用分享者設定。調整僅儲存在此瀏覽器的此分享／影片，不會修改分享者資料；清除調整不影響播放位置、速度或音量。未開放字幕的分享無法開啟字幕。</p>
                 <p>快速鍵：空白鍵播放／暫停、←／→ 跳轉 10 秒、0–9 跳至影片比例、M 靜音、C 字幕、F 全螢幕、T 劇院模式、,／. 調整速度。輸入或操作控制項時不會觸發。</p>
               </details>
             </fieldset>
             <div class="share-stage" id="sharePlayerWrap">
               <video id="sharedVideo" controls playsinline preload="metadata" controlslist="nodownload nofullscreen noremoteplayback" disablepictureinpicture disableremoteplayback x-webkit-airplay="deny" aria-label="分享影片"></video>
+              <div class="caption-overlay" id="shareCaptionOverlay" aria-hidden="true" hidden><span id="shareCaptionTranslation"></span><span id="shareCaptionSource"></span></div>
               <div class="share-watermark" id="shareWatermark" aria-hidden="true" hidden></div>
             </div>
+            <p class="share-player-message" id="shareCaptionNote" role="status" hidden></p>
             <p class="share-player-message" id="sharePlayerMessage" role="status" aria-live="polite" hidden></p>
           </div>
+          <section class="share-ask" id="shareAsk" hidden aria-labelledby="shareAskTitle" aria-describedby="shareAskQuota">
+            <h2 id="shareAskTitle">Ask AI</h2>
+            <p class="share-ask-quota" id="shareAskQuota" role="status" aria-live="polite"></p>
+            <ol class="share-ask-history" id="shareAskHistory" aria-label="本次對話" aria-live="polite"></ol>
+            <form class="share-ask-form" id="shareAskForm" hidden>
+              <label for="shareAskQuestion">針對這部影片提問</label>
+              <textarea id="shareAskQuestion" maxlength="2000" rows="3" required aria-describedby="shareAskHelp"></textarea>
+              <p class="share-ask-help" id="shareAskHelp">只依這部分享影片的字幕與你自願附上的截圖回答，不會搜尋網路，也不會保存對話到分享者的帳號。調整字幕不影響提問內容。</p>
+              <label class="share-check"><input id="shareAskIncludeFrame" type="checkbox">附上目前截圖畫面</label>
+              <div class="share-ask-actions">
+                <button class="share-primary" id="shareAskSubmit" type="submit">送出提問</button>
+                <button id="shareAskStop" type="button" disabled>停止生成</button>
+                <button id="shareAskClear" type="button" disabled>清除對話</button>
+              </div>
+            </form>
+            <p class="share-ask-notice" id="shareAskNotice" role="status" aria-live="polite" hidden></p>
+            <ul class="share-ask-sources" id="shareAskSources" aria-label="引用字幕"></ul>
+          </section>
           <figure class="share-snapshot" id="shareSnapshotPreview" hidden aria-labelledby="shareSnapshotTime">
             <canvas id="shareSnapshotCanvas" aria-label="影片截圖，包含目前字幕與浮水印"></canvas>
             <figcaption id="shareSnapshotTime"></figcaption>
@@ -101,10 +127,10 @@
           </figure>
           <p class="share-expiry" id="shareExpiry"></p>
         </section>
+        <button id="shareRetry" type="button" hidden>重新確認分享連結</button>
+        <noscript><p class="share-error">請啟用 JavaScript，才能驗證並觀看此分享影片。</p></noscript>
       </div>
     </div>
-    <button id="shareRetry" type="button" hidden>重新確認分享連結</button>
-    <noscript><p class="share-error">請啟用 JavaScript，才能驗證並觀看此分享影片。</p></noscript>
   </main>
 </body>
 </html>

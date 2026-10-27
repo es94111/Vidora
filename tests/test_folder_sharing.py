@@ -170,6 +170,50 @@ class FolderSharingRoutes(ApiTestCase):
         self.assertEqual(row['view_count'], 1)
         self.assertEqual(self.http('POST', base + 'open', {})[0], 410)
 
+    def test_granted_folder_video_has_scoped_caption_defaults_not_folder_caption_content(self):
+        store.update_settings(self.video['id'], {'caption_mode': 'original', 'caption_format': 'ass',
+            'font_size': 31, 'rotation': 17, 'private_note': 'owner-only'}, owner=OWNER)
+        created, cookie = self.create_open()
+        status, _, body = self.http('GET', created['path'] + 'videos', cookie=cookie)
+        self.assertEqual(status, 200, body)
+        for private in ('captions', 'segments', 'settings', 'Hello'):
+            self.assertNotIn(private, body.decode())
+        path = created['path'] + f'videos/{self.video["id"]}'
+        status, _, body = self.http('GET', path, cookie=cookie)
+        self.assertEqual(status, 200, body)
+        data = json.loads(body)['view']['captions']
+        self.assertEqual(data['preference_scope'], {'share_id': created['id'], 'video_id': self.video['id']})
+        self.assertEqual((data['settings']['caption_language_override'], data['settings']['caption_format'],
+                          data['settings']['font_size'], data['settings']['rotation']), ('original', 'ass', 31, 17))
+        self.assertEqual(len(data['schema']['fields']), 25)
+        self.assertEqual(data['segments'][0]['source_text'], 'Hello')
+        for private in (OWNER, self.unselected['id'], 'private_note', 'owner-only', 'speaker', 'word_timings', 'glossary'):
+            self.assertNotIn(private, body.decode())
+        foreign = fixtures.seed_video(OTHER)
+        self.assertEqual(self.http('GET', created['path'] + f'videos/{foreign["id"]}', cookie=cookie)[0], 410)
+        store.replace_media(self.video['id'], 'new.mp4', 'new.mp4', 'video/mp4')
+        status, _, body = self.http('GET', path, cookie=cookie)
+        self.assertEqual(status, 410)
+        self.assertNotIn(b'Hello', body)
+
+    def test_disabled_folder_captions_never_expose_content_or_downloads(self):
+        status, _, body = self.http('POST', self.path, {'video_ids': [self.video['id']],
+            'subtitles_enabled': False}, self.cookie)
+        self.assertEqual(status, 201, body)
+        created = json.loads(body)['share']
+        status, headers, body = self.http('POST', created['path'] + 'open', {})
+        self.assertEqual(status, 200, body)
+        cookie = headers['Set-Cookie'].split(';')[0]
+        path = created['path'] + f'videos/{self.video["id"]}'
+        status, _, body = self.http('GET', path, cookie=cookie)
+        self.assertEqual(status, 200, body)
+        view = json.loads(body)['view']
+        self.assertEqual(view['captions'], {'enabled': False})
+        self.assertEqual(view['caption_tracks'], [])
+        self.assertNotIn('Hello', body.decode())
+        for mode in ('original', 'translated', 'bilingual'):
+            self.assertEqual(self.http('GET', path + f'/captions/{mode}.vtt', cookie=cookie)[0], 403)
+
     def test_selection_removal_and_revocation_recheck_all_resources(self):
         created, cookie = self.create_open()
         status, _, body = self.http('PUT', self.path + '/' + created['id'], {'video_ids': []}, self.cookie)

@@ -21,13 +21,34 @@
   let watermark = null;
   let watermarkPosition = 0;
   let suspended = false;
-  let lastCaption = "off";
+  let lastCaption = "bilingual";
+  let captionEngine = null;
+  let captionData = null;
+  let captionOverrides = {};
+  let captionPreferenceKey = "";
+  const captionPreferences = new Map();
+  const CAPTION_MODES = ["original", "translated", "bilingual", "none"];
+  const CAPTION_PREFIX = "shareCaption_";
   let snapshotRevision = 0;
   let downloadUrl = null;
   let downloadTimer = null;
   let folderMode = false;
   let selectedVideo = null;
   let choosingVideo = false;
+  let refreshingFolder = false;
+  let sharedVideos = [];
+  let listExpanded = true;
+  const listViewport = window.matchMedia?.("(max-width: 900px)");
+  let progressReady = false;
+  let progressSaveTimer = null;
+  let requestedResumeVideo = new URLSearchParams(window.location.search).get("resume");
+  let shareAi = null;
+  let askHistory = [];
+  let askBusy = false;
+  let askSeq = 0;
+  let askRequestId = "";
+  let askController = null;
+  let askBlocked = "";
 
   function message(id, text) {
     $(id).textContent = text;
@@ -54,8 +75,12 @@
     $("shareGuestEmail").value = "";
   }
   function clearMedia() {
-    if (document.fullscreenElement === wrapper && document.exitFullscreen) document.exitFullscreen().catch(() => {});
-    if (document.webkitFullscreenElement === wrapper && document.webkitExitFullscreen) document.webkitExitFullscreen();
+    clearTimeout(progressSaveTimer);
+    progressSaveTimer = null;
+    progressReady = false;
+    clearCaptions();
+    if ([wrapper, video].includes(document.fullscreenElement) && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+    if ([wrapper, video].includes(document.webkitFullscreenElement) && document.webkitExitFullscreen) document.webkitExitFullscreen();
     if (video.webkitDisplayingFullscreen && video.webkitExitFullscreen) video.webkitExitFullscreen();
     if (document.pictureInPictureElement === video && document.exitPictureInPicture) document.exitPictureInPicture().catch(() => {});
     video.pause();
@@ -68,21 +93,29 @@
     $("sharePlayback").hidden = true;
     $("shareExpiry").textContent = "";
     $("shareViewingFields").disabled = true;
-    $("shareCaptions").replaceChildren(new Option("無字幕", "off"));
-    $("shareCaptions").value = lastCaption = "off";
     clearSnapshot();
+    clearAsk();
     message("sharePlayerMessage", "");
   }
   function reset() {
     generation += 1;
     active = busy = polling = false;
     requirements = watermark = null;
-    folderMode = choosingVideo = false;
+    folderMode = choosingVideo = refreshingFolder = false;
     selectedVideo = null;
+    sharedVideos = [];
+    listExpanded = true;
     delete $("sharePage").dataset.view;
     $("shareFolder").hidden = true;
+    $("shareFolderTitle").textContent = "影片清單";
+    $("shareFolderRefresh").disabled = false;
+    $("shareFolderRefresh").removeAttribute("aria-busy");
     $("shareSelectionHint").hidden = true;
     $("shareFolderVideos").replaceChildren();
+    message("shareFolderChanges", "");
+    message("shareListCurrent", "");
+    $("shareListToggleLabel").textContent = "影片清單";
+    syncListDisclosure();
     expiresAt = null;
     clearTimers();
     pending.forEach((timeout, controller) => { clearTimeout(timeout); controller.abort(); });
@@ -125,6 +158,67 @@
       clearTimeout(timeout);
       pending.delete(controller);
     }
+  }
+  function progressAction() {
+    return folderMode && selectedVideo ? `videos/${selectedVideo}/progress` : "progress";
+  }
+  function progressContextCurrent(scope, action, media) {
+    return scope === generation && active && action === progressAction() && media === video.src;
+  }
+  async function restoreProgress(scope) {
+    progressReady = false;
+    const action = progressAction();
+    const media = video.src;
+    try {
+      const result = await request(action);
+      if (!progressContextCurrent(scope, action, media)) return;
+      const position = result.position_ms;
+      const restore = () => {
+        if (!progressContextCurrent(scope, action, media)) return;
+        if (Number.isSafeInteger(position) && position > 0 && Number.isFinite(video.duration) &&
+            video.duration > 0 && position < Math.max(0, video.duration * 1000 - 1500)) {
+          video.currentTime = Math.min(position / 1000, Math.max(0, video.duration - 0.25));
+        }
+        progressReady = true;
+      };
+      if (video.readyState >= 1) restore();
+      else video.addEventListener("loadedmetadata", restore, { once: true });
+    } catch (_) {
+      if (progressContextCurrent(scope, action, media)) progressReady = true;
+    }
+  }
+  function saveProgress(keepalive = false, context = null) {
+    if (context && !progressContextCurrent(context.scope, context.action, context.media)) return;
+    if (!progressReady || !active || video.seeking || video.readyState < 1 || !Number.isFinite(video.currentTime)) return;
+    const payload = { position_ms: Math.max(0, Math.floor(video.currentTime * 1000)) };
+    const action = context?.action || progressAction();
+    if (keepalive) {
+      fetch(base + action, {
+        method: "POST", credentials: "same-origin", cache: "no-store", keepalive: true,
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).catch(() => {});
+      return;
+    }
+    request(action, payload).catch(() => {});
+  }
+  function queueProgress(immediate = false) {
+    if (!progressReady || !active || video.seeking) return;
+    const context = { scope: generation, action: progressAction(), media: video.src };
+    if (immediate) {
+      clearTimeout(progressSaveTimer);
+      progressSaveTimer = null;
+      saveProgress(false, context);
+      return;
+    }
+    if (progressSaveTimer !== null) return;
+    let timer;
+    timer = setTimeout(() => {
+      if (progressSaveTimer !== timer) return;
+      progressSaveTimer = null;
+      saveProgress(false, context);
+    }, 4000);
+    progressSaveTimer = timer;
   }
   function setBusy(value) {
     busy = value;
@@ -201,49 +295,109 @@
     $("shareFullscreen").textContent = document.fullscreenElement === wrapper ? "離開全螢幕" : "全螢幕";
     $("shareFullscreen").title = $("shareFullscreen").disabled ? "此瀏覽器不支援包含浮水印的全螢幕播放。" : "全螢幕保留視覺浮水印（F）";
   }
-  function selectedValue(id, allowed, fallback) {
-    const value = $(id).value;
-    return allowed.includes(value) ? value : fallback;
+  function normaliseCaptionOverrides(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    const normalised = VidoraCaptions.normaliseValues(value, captionData?.schema);
+    const result = {};
+    for (const field of captionData?.schema.fields || []) {
+      if (Object.hasOwn(value, field.key)) result[field.key] = normalised[field.key];
+    }
+    if (CAPTION_MODES.includes(value.caption_mode)) result.caption_mode = value.caption_mode;
+    if (["vtt", "ass"].includes(value.caption_format)) result.caption_format = value.caption_format;
+    return result;
   }
-  function applyCaptionStyle() {
-    video.dataset.captionSize = selectedValue("shareCaptionSize", ["small", "normal", "large", "xlarge"], "normal");
-    video.dataset.captionColor = selectedValue("shareCaptionColor", ["white", "yellow", "green", "cyan"], "white");
-    video.dataset.captionBackground = selectedValue("shareCaptionBackground", ["dim", "black", "none"], "dim");
-    video.dataset.captionOutline = String($("shareCaptionOutline").checked);
-    const line = { top: 12, middle: 45, bottom: 82 }[selectedValue("shareCaptionPosition", ["top", "middle", "bottom"], "bottom")];
-    Array.from(video.textTracks || []).forEach((track) => Array.from(track.cues || []).forEach((cue) => {
-      cue.snapToLines = false;
-      cue.line = line;
-      cue.lineAlign = "start";
-      cue.position = 50;
-      cue.positionAlign = "center";
-      cue.align = "center";
-      cue.size = 92;
-    }));
+  function readCaptionPreferences() {
+    if (!captionPreferenceKey) return {};
+    if (captionPreferences.has(captionPreferenceKey)) return normaliseCaptionOverrides(captionPreferences.get(captionPreferenceKey));
+    try {
+      const raw = window.localStorage.getItem(captionPreferenceKey);
+      return raw && raw.length <= 16384 ? normaliseCaptionOverrides(JSON.parse(raw)) : {};
+    } catch (_) { return {}; }
+  }
+  function saveCaptionPreferences(clear = false) {
+    if (!captionPreferenceKey) return;
+    captionPreferences.set(captionPreferenceKey, { ...captionOverrides });
+    try {
+      if (clear) window.localStorage.removeItem(captionPreferenceKey);
+      else window.localStorage.setItem(captionPreferenceKey, JSON.stringify(captionOverrides));
+    } catch (_) { /* Caption adjustments still work in memory when storage is blocked. */ }
+  }
+  function captionSettings() {
+    const defaults = captionData?.settings || {};
+    const values = { ...defaults, ...captionOverrides };
+    const mode = captionOverrides.caption_mode || VidoraCaptions.captionMode(defaults, captionData?.layout);
+    return { ...VidoraCaptions.normaliseValues(values, captionData?.schema),
+      caption_format: values.caption_format === "ass" ? "ass" : "vtt",
+      caption_mode: mode, caption_language_override: mode === "none" ? null : mode };
+  }
+  function applyCaptionSettings() {
+    if (!captionEngine) return;
+    const settings = captionSettings();
+    $("shareCaptions").value = settings.caption_mode;
+    $("shareCaptionFormat").value = settings.caption_format;
+    if (settings.caption_mode !== "none") lastCaption = settings.caption_mode;
+    captionEngine.apply();
+  }
+  function updateCaptionOverrides(values) {
+    if (!captionEngine || !checkExpiry()) return;
+    captionOverrides = normaliseCaptionOverrides({ ...captionOverrides, ...values });
+    saveCaptionPreferences();
+    applyCaptionSettings();
+  }
+  function clearCaptions() {
+    captionEngine?.setData(null);
+    captionEngine?.clear();
+    captionEngine?.destroy();
+    captionEngine = captionData = null;
+    captionOverrides = {};
+    captionPreferenceKey = "";
+    lastCaption = "bilingual";
+    $("shareCaptions").value = "none";
+    $("shareCaptionFormat").value = "vtt";
+    ["shareCaptions", "shareCaptionFormat", "shareCaptionFields", "shareResetSettings"].forEach((id) => { $(id).disabled = true; });
+    ["shareCaptionModeLabel", "shareCaptionFormatLabel", "shareCaptionFields", "shareCaptionOverlay"].forEach((id) => { $(id).hidden = true; });
+    $("shareCaptionStylePanel").replaceChildren();
+    message("shareCaptionNote", "");
+  }
+  function configureCaptions(payload) {
+    if (payload?.enabled !== true) return;
+    captionData = { ...payload, schema: VidoraCaptions.styleSchema(payload.schema) };
+    const scope = payload.preference_scope;
+    if (/^[A-Za-z0-9-]{1,80}$/.test(scope?.share_id || "") && /^[A-Za-z0-9-]{1,80}$/.test(scope?.video_id || "") && scope.video_id === payload.id) {
+      captionPreferenceKey = `vidora:share-captions:v1:${scope.share_id}:${scope.video_id}`;
+    }
+    captionOverrides = readCaptionPreferences();
+    const track = document.createElement("track");
+    track.kind = "subtitles";
+    track.label = "目前字幕";
+    track.srclang = "und";
+    video.append(track);
+    captionEngine = VidoraCaptions.create({
+      player: video, container: wrapper, overlay: $("shareCaptionOverlay"),
+      source: $("shareCaptionSource"), translation: $("shareCaptionTranslation"),
+      track, panel: $("shareCaptionStylePanel"), controlPrefix: CAPTION_PREFIX,
+      schema: () => captionData?.schema,
+      data: () => captionData ? { ...captionData, settings: captionSettings() } : null,
+      onStyleInput: (values, event) => {
+        const key = event.target.id.slice(CAPTION_PREFIX.length);
+        updateCaptionOverrides({ [key]: values[key] });
+      },
+      onPresentationChange: ({ note }) => message("shareCaptionNote", note),
+    });
+    ["shareCaptions", "shareCaptionFormat", "shareCaptionFields", "shareResetSettings"].forEach((id) => { $(id).disabled = false; });
+    ["shareCaptionModeLabel", "shareCaptionFormatLabel", "shareCaptionFields"].forEach((id) => { $(id).hidden = false; });
+    captionEngine.renderControls();
+    applyCaptionSettings();
   }
   function chooseCaptions() {
-    const selected = $("shareCaptions").value;
-    video.querySelectorAll("track").forEach((element, index) => {
-      const mode = String(index) === selected ? "showing" : "disabled";
-      if (element.track && element.track.mode !== mode) element.track.mode = mode;
-    });
-    if (selected !== "off") lastCaption = selected;
-    applyCaptionStyle();
+    updateCaptionOverrides({ caption_mode: $("shareCaptions").value });
   }
-  function resetViewingSettings() {
-    video.playbackRate = 1;
-    video.volume = 1;
-    video.muted = video.loop = false;
-    $("shareLoop").checked = false;
-    $("shareCaptionSize").value = "normal";
-    $("shareCaptionColor").value = "white";
-    $("shareCaptionBackground").value = "dim";
-    $("shareCaptionPosition").value = "bottom";
-    $("shareCaptionOutline").checked = true;
-    $("sharePage").dataset.theater = "false";
-    $("shareTheater").setAttribute("aria-pressed", "false");
-    applyCaptionStyle();
-    syncPlaybackControls();
+  function resetCaptionSettings() {
+    if (!captionEngine) return;
+    captionOverrides = {};
+    saveCaptionPreferences(true);
+    applyCaptionSettings();
+    message("sharePlayerMessage", "已清除我的字幕調整，恢復目前分享者的預設；播放設定未變更。");
   }
   function seekBy(seconds) {
     if (Number.isFinite(video.duration)) video.currentTime = Math.min(video.duration, Math.max(0, video.currentTime + seconds));
@@ -291,6 +445,68 @@
       return lines;
     });
   }
+  function drawSnapshotCaptions(context, canvas) {
+    if (!captionEngine || !captionData?.enabled) return;
+    captionEngine.render();
+    const selected = captionEngine.snapshot();
+    if (selected.mode === "none") return;
+    const style = captionEngine.style();
+    const values = style.values;
+    const overlayVisible = !$("shareCaptionOverlay").hidden;
+    const renderedLines = (element) => element.hidden ? [] : element.classList.contains("approved-layout-lines")
+      ? Array.from(element.children, (line) => line.textContent) : element.textContent.split("\n");
+    // ASS captures the engine's actual current page, including approved whitespace.
+    // Native tracks use the same selection as the common WebVTT generator.
+    const groups = overlayVisible ? [
+      { lines: renderedLines($("shareCaptionTranslation")), source: false },
+      { lines: renderedLines($("shareCaptionSource")), source: selected.mode !== "translated" },
+    ] : [
+      { lines: selected.translatedLines, source: false },
+      { lines: selected.sourceLines, source: true },
+    ];
+    const scale = canvas.width / video.videoWidth;
+    const baseFont = style.fontSize * 1.9 * scale;
+    const rows = [];
+    for (const group of groups) {
+      const size = baseFont * (group.source ? VidoraCaptions.SOURCE_FONT_SCALE : 1);
+      const font = `${values.italic ? "italic " : ""}${values.bold ? "bold " : ""}${size}px ${values.font_family}`;
+      context.font = font;
+      for (const text of group.lines || []) {
+        const plain = !overlayVisible && style.format === "ass" && values.inline_font_scale
+          ? text.replace(/\{\\fs\d+(?:\.\d+)?\}/g, "") : text;
+        const lines = overlayVisible ? [plain] : wrappedLines(context, plain, canvas.width * 0.9);
+        lines.forEach((line) => { if (line) rows.push({ line, font, size, height: size * 1.45 }); });
+      }
+    }
+    if (!rows.length) return;
+    const height = rows.reduce((sum, row) => sum + row.height, 0);
+    const margin = style.marginVertical * scale;
+    let y = style.position === "top" ? margin : style.position === "middle" ? (canvas.height - height) / 2 : canvas.height - height - margin;
+    y = Math.max(0, Math.min(y, canvas.height - height));
+    const horizontal = ["left", "center", "right"][style.horizontal];
+    const x = horizontal === "left" ? style.marginLeft * scale : horizontal === "right" ? canvas.width - style.marginRight * scale : canvas.width / 2;
+    context.save();
+    context.textAlign = horizontal;
+    context.textBaseline = "top";
+    context.fillStyle = style.fontColor;
+    context.strokeStyle = values.outline_color;
+    context.lineWidth = style.outline * scale;
+    context.shadowColor = values.outline_color;
+    context.shadowBlur = style.shadow * scale;
+    rows.forEach(({ line, font, height: lineHeight }) => {
+      context.font = font;
+      const width = context.measureText(line).width;
+      if (style.borderStyle === "box") {
+        context.fillStyle = style.background;
+        context.fillRect(x - (horizontal === "center" ? width / 2 : horizontal === "right" ? width : 0) - 5, y, width + 10, lineHeight);
+      }
+      context.fillStyle = style.fontColor;
+      if (style.borderStyle === "outline" && style.outline > 0) context.strokeText(line, x, y);
+      context.fillText(line, x, y);
+      y += lineHeight;
+    });
+    context.restore();
+  }
   function captureSnapshot() {
     if (!checkExpiry() || video.seeking || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
     clearSnapshot();
@@ -301,26 +517,7 @@
       const context = canvas.getContext("2d");
       if (!context) throw new Error("Canvas unavailable");
       context.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const fontSize = Math.max(12, canvas.height * 0.045 * ({ small: 0.8, normal: 1, large: 1.3, xlarge: 1.7 }[video.dataset.captionSize] || 1));
-      context.font = `${fontSize}px sans-serif`;
-      context.textBaseline = "top";
-      const captions = Array.from(video.textTracks || []).filter((track) => track.mode === "showing").flatMap((track) => Array.from(track.cues || []).filter((cue) => video.currentTime >= cue.startTime && video.currentTime < cue.endTime).map((cue) => cue.getCueAsHTML().textContent));
-      const lines = captions.flatMap((text) => wrappedLines(context, text, canvas.width * 0.9));
-      const lineHeight = fontSize * 1.3;
-      let y = canvas.height * ({ top: 0.12, middle: 0.45, bottom: 0.82 }[$("shareCaptionPosition").value] || 0.82);
-      y = Math.max(0, Math.min(y, canvas.height - lineHeight * lines.length));
-      context.textAlign = "center";
-      lines.forEach((line) => {
-        if (video.dataset.captionBackground !== "none") {
-          context.fillStyle = video.dataset.captionBackground === "black" ? "#000" : "#000a";
-          context.fillRect((canvas.width - context.measureText(line).width) / 2 - 5, y, context.measureText(line).width + 10, lineHeight);
-        }
-        context.fillStyle = { white: "#fff", yellow: "#ffef70", green: "#a4f0b5", cyan: "#9fe7ff" }[video.dataset.captionColor] || "#fff";
-        context.shadowColor = "#000";
-        context.shadowBlur = $("shareCaptionOutline").checked ? 3 : 0;
-        context.fillText(line, canvas.width / 2, y);
-        y += lineHeight;
-      });
+      drawSnapshotCaptions(context, canvas);
       if (watermark?.enabled) {
         const mark = $("shareWatermark");
         const size = Math.max(11, canvas.width * 0.017);
@@ -406,58 +603,126 @@
       if (scope === generation) polling = false;
     }
   }
+  function syncListDisclosure() {
+    const narrow = listViewport?.matches === true;
+    const expanded = !narrow || listExpanded;
+    const content = $("shareListContent");
+    $("shareListToggle").hidden = !narrow;
+    if (!expanded && content.contains(document.activeElement)) $("shareListToggle").focus();
+    $("shareListToggle").setAttribute("aria-expanded", String(expanded));
+    $("shareListToggleAction").textContent = expanded ? "收合" : "展開";
+    content.hidden = !expanded;
+  }
+  function setListExpanded(expanded) {
+    listExpanded = expanded;
+    syncListDisclosure();
+  }
+  function listTitle(item) {
+    return String(item.translated_title || item.title || "分享影片");
+  }
+  function listDuration(milliseconds) {
+    if (!Number.isFinite(milliseconds) || milliseconds <= 0) return "時長未提供";
+    const seconds = Math.floor(milliseconds / 1000);
+    const minutes = Math.floor(seconds / 60);
+    return minutes >= 60 ? `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`
+      : `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
+  }
+  function syncListSelection() {
+    let title = "";
+    $("shareFolderVideos").querySelectorAll(".share-video-row").forEach((row) => {
+      const current = !folderMode || row.dataset.sharedVideo === selectedVideo;
+      row.setAttribute("aria-current", String(current));
+      row.querySelector(".share-video-state").textContent = current ? "已選取" : "選取播放";
+      if (current) title = row.querySelector(".share-video-title").textContent;
+    });
+    message("shareListCurrent", title ? `目前：${title}` : "");
+  }
+  function renderVideoList(items) {
+    sharedVideos = folderMode ? items.filter((item) => item && /^[A-Za-z0-9-]+$/.test(item.id)) : items;
+    $("shareFolderVideos").replaceChildren();
+    sharedVideos.forEach((item) => {
+      const row = document.createElement(folderMode ? "button" : "div");
+      row.className = "share-video-row";
+      if (folderMode) {
+        row.type = "button";
+        row.dataset.sharedVideo = item.id;
+        row.addEventListener("click", () => selectFolderVideo(item.id));
+      }
+      const title = document.createElement("span");
+      title.className = "share-video-title";
+      title.textContent = listTitle(item);
+      const meta = document.createElement("span");
+      meta.className = "share-video-meta";
+      const duration = document.createElement("span");
+      duration.className = "share-video-duration";
+      duration.textContent = listDuration(item.duration_ms);
+      const state = document.createElement("span");
+      state.className = "share-video-state";
+      meta.append(duration, state);
+      row.append(title, meta);
+      const entry = document.createElement("li");
+      entry.append(row);
+      $("shareFolderVideos").append(entry);
+    });
+    if (!sharedVideos.length) {
+      const entry = document.createElement("li");
+      entry.className = "share-list-empty";
+      entry.textContent = "目前沒有開放觀看的影片。";
+      $("shareFolderVideos").append(entry);
+    }
+    $("shareListToggleLabel").textContent = `影片清單（${sharedVideos.length}）`;
+    syncListSelection();
+  }
   function renderFolder(folder) {
     if (!folder || !Array.isArray(folder.videos)) throw new Error("資料夾內容無效。");
     folderMode = active = true;
     if (!setExpiry(folder.expires_at)) return;
-    $("shareFolderTitle").textContent = String(folder.title || "分享資料夾");
+    const title = String(folder.title || "分享資料夾");
+    $("shareFolderTitle").textContent = title;
     const changes = folder.changes;
     message("shareFolderChanges", changes?.revision ? `分享內容曾變更：累計新增 ${Number(changes.added || 0)} 部、移除 ${Number(changes.removed || 0)} 部；最近更新 ${new Date(changes.changed_at).toLocaleString("zh-TW")}。僅顯示目前獲准觀看的影片。` : "");
-    $("shareFolderVideos").replaceChildren();
-    folder.videos.forEach((item) => {
-      if (!/^[A-Za-z0-9-]+$/.test(item.id)) return;
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = String(item.translated_title || item.title || "分享影片");
-      button.dataset.sharedVideo = item.id;
-      button.setAttribute("aria-current", String(item.id === selectedVideo));
-      button.addEventListener("click", () => selectFolderVideo(item.id));
-      const entry = document.createElement("li");
-      entry.append(button);
-      $("shareFolderVideos").append(entry);
-    });
-    if (!folder.videos.length) {
-      const entry = document.createElement("li");
-      entry.textContent = "目前沒有開放觀看的影片。";
-      $("shareFolderVideos").append(entry);
+    renderVideoList(folder.videos);
+    applyShareAi(folder.ai);
+    if (!selectedVideo) {
+      $("shareTitle").textContent = title;
+      document.title = `${title} · Vidora 分享`;
+      listExpanded = true;
     }
     $("sharePage").dataset.view = "folder";
     $("shareFolder").hidden = false;
+    $("shareFolderRefresh").hidden = false;
+    $("shareListHelp").textContent = "只顯示擁有者選取的影片；每次解鎖資料夾計為一次觀看，切換影片不另計次。";
+    $("shareSelectionHint").textContent = sharedVideos.length ? "選擇影片後，即可在這裡觀看。" : "目前沒有開放觀看的影片，請稍後重新整理清單。";
     $("shareSelectionHint").hidden = !$("sharePlayback").hidden;
     $("shareUnlockForm").hidden = true;
     $("shareRetry").hidden = true;
+    syncListDisclosure();
     clearSecrets();
-    message("shareStatus", "驗證成功，請選取資料夾內的影片。");
+    message("shareStatus", selectedVideo ? "影片清單已更新，目前播放未變更。" : sharedVideos.length ? "驗證成功，請選取資料夾內的影片。" : "目前沒有開放觀看的影片，可重新整理清單。");
     clearInterval(pollTimer);
     pollTimer = setInterval(checkStatus, 15000);
+    const resumeVideo = requestedResumeVideo;
+    requestedResumeVideo = null;
+    if (resumeVideo && sharedVideos.some((item) => item.id === resumeVideo)) {
+      queueMicrotask(() => selectFolderVideo(resumeVideo));
+    }
   }
   async function selectFolderVideo(id) {
-    if (!checkExpiry() || choosingVideo) return;
+    if (!folderMode || !checkExpiry() || choosingVideo || !sharedVideos.some((item) => item.id === id)) return;
+    if (id === selectedVideo && !$("sharePlayback").hidden) { setListExpanded(false); return; }
     choosingVideo = true;
     const scope = generation;
     try {
       const result = await request(`videos/${id}`);
-      if (scope !== generation || !active) return;
+      if (scope !== generation || !active || !sharedVideos.some((item) => item.id === id)) return;
       clearTimers();
       clearMedia();
       selectedVideo = id;
       renderView(result.view);
-      $("shareFolderVideos").querySelectorAll("button").forEach((button) => {
-        const current = button.dataset.sharedVideo === id;
-        button.setAttribute("aria-current", String(current));
-        if (current) button.scrollIntoView?.({ block: "nearest" });
-      });
-      if (window.matchMedia?.("(max-width: 900px)")?.matches) $("sharePlayback").scrollIntoView?.({ behavior: "smooth", block: "start" });
+      syncListSelection();
+      setListExpanded(false);
+      if (listViewport?.matches) $("sharePlayback").scrollIntoView?.({ block: "start" });
+      else Array.from($("shareFolderVideos").querySelectorAll("button")).find((button) => button.dataset.sharedVideo === id)?.scrollIntoView?.({ block: "nearest" });
     } catch (error) {
       if (scope === generation) stopPlayback(error.message);
     } finally {
@@ -465,7 +730,10 @@
     }
   }
   async function refreshFolder() {
-    if (!folderMode || !checkExpiry()) return;
+    if (!folderMode || !checkExpiry() || refreshingFolder) return;
+    refreshingFolder = true;
+    $("shareFolderRefresh").disabled = true;
+    $("shareFolderRefresh").setAttribute("aria-busy", "true");
     const scope = generation;
     try {
       const result = await request("videos");
@@ -477,37 +745,38 @@
       }
       renderFolder(result.folder);
     } catch (error) { if (scope === generation) stopPlayback(error.message); }
+    finally {
+      if (scope === generation) {
+        refreshingFolder = false;
+        $("shareFolderRefresh").disabled = false;
+        $("shareFolderRefresh").removeAttribute("aria-busy");
+      }
+    }
   }
   function renderView(view) {
     if (!view || typeof view !== "object") throw new Error("分享內容無效，請重新確認連結。");
     const media = protectedUrl(view.media_url);
-    const tracks = (Array.isArray(view.caption_tracks) ? view.caption_tracks : []).map((track) => ({ ...track, url: protectedUrl(track.url) }));
     active = true;
     if (!setExpiry(view.expires_at)) return;
     const title = String(view.translated_title || view.title || "分享影片");
     $("shareTitle").textContent = title;
     document.title = `${title} · Vidora 分享`;
+    if (!folderMode) {
+      $("sharePage").dataset.view = "video";
+      $("shareFolderTitle").textContent = "影片清單";
+      $("shareFolder").hidden = false;
+      $("shareFolderRefresh").hidden = true;
+      $("shareListHelp").textContent = "此連結僅開放這一部影片。";
+      renderVideoList([view]);
+      setListExpanded(false);
+    }
     video.src = media;
-    let defaultAssigned = false;
     const scope = generation;
-    $("shareCaptions").replaceChildren(new Option("無字幕", "off"));
-    $("shareCaptions").value = lastCaption = "off";
-    $("shareCaptions").disabled = $("shareCaptionFields").disabled = tracks.length === 0;
-    tracks.forEach((track, index) => {
-      const element = document.createElement("track");
-      element.kind = "subtitles";
-      element.label = String(track.label || "字幕");
-      element.srclang = String(track.language || "zh-Hant");
-      element.src = track.url;
-      element.default = Boolean(track.default) && !defaultAssigned;
-      $("shareCaptions").append(new Option(element.label, String(index)));
-      if (element.default) { defaultAssigned = true; $("shareCaptions").value = lastCaption = String(index); }
-      element.addEventListener("load", () => { if (scope === generation && active && element.parentElement === video) chooseCaptions(); });
-      video.append(element);
-    });
-    chooseCaptions();
-    video.load();
     watermark = view.watermark || { enabled: false };
+    configureCaptions(view.captions);
+    applyShareAi(view.ai);
+    video.load();
+    restoreProgress(scope);
     renderWatermark();
     if (watermark.enabled) watermarkTimer = setInterval(renderWatermark, 10000);
     pollTimer = setInterval(checkStatus, 15000);
@@ -518,8 +787,215 @@
     message("shareStatus", "驗證成功，可以開始觀看。");
     message("shareError", "");
     clearSecrets();
-    applyCaptionStyle();
+    applyCaptionSettings();
     syncPlaybackControls();
+  }
+  function askAnonymous() {
+    const anonymous = shareAi?.anonymous || {};
+    return {
+      configured: Boolean(anonymous.configured),
+      used: Math.max(0, Number(anonymous.used) || 0),
+      limit: Math.max(0, Number(anonymous.limit) || 0),
+      remaining: Math.max(0, Number(anonymous.remaining) || 0),
+    };
+  }
+  function askPath() {
+    return folderMode && selectedVideo ? `videos/${encodeURIComponent(selectedVideo)}/ai` : "ai";
+  }
+  function updateAskControls() {
+    const section = $("shareAsk");
+    if (!shareAi?.enabled) { section.hidden = true; return; }
+    section.hidden = false;
+    const anonymous = askAnonymous();
+    const quota = anonymous.configured
+      ? `匿名提問剩餘 ${anonymous.remaining} 次（累計上限 ${anonymous.limit} 次，用過不重置）。若你已登入 Vidora，會優先使用自己的每月額度。`
+      : "分享者未開放匿名提問；已登入且具 AI 權限的觀看者仍可使用自己的額度。";
+    $("shareAskQuota").textContent = shareAi.notice ? `${quota} ${shareAi.notice}` : quota;
+    $("shareAskForm").hidden = false;
+    $("shareAskSubmit").disabled = askBusy || Boolean(askBlocked);
+    $("shareAskStop").disabled = !askBusy;
+    $("shareAskClear").disabled = askBusy || !askHistory.length;
+  }
+  function renderAskHistory() {
+    const list = $("shareAskHistory");
+    list.replaceChildren();
+    askHistory.forEach((turn) => {
+      const item = document.createElement("li");
+      item.className = "share-ask-turn";
+      item.dataset.role = turn.role;
+      const role = document.createElement("p");
+      role.className = "share-ask-role";
+      role.textContent = turn.role === "user" ? "你的問題" : "AI 回答";
+      const text = document.createElement("div");
+      text.className = "share-ask-text";
+      text.textContent = turn.content;
+      item.append(role, text);
+      list.append(item);
+    });
+    list.scrollTop = list.scrollHeight;
+    updateAskControls();
+  }
+  function renderAskSources(sources) {
+    const list = $("shareAskSources");
+    list.replaceChildren();
+    (Array.isArray(sources) ? sources : []).slice(0, 8).forEach((source) => {
+      const start = Math.max(0, Number(source.start_ms) || 0);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "share-ask-source";
+      const label = String(source.translated_text || source.source_text || "").replace(/\s+/g, " ").trim().slice(0, 110);
+      button.textContent = `${listDuration(start)} · ${label || "字幕片段"}`;
+      button.addEventListener("click", () => {
+        if (!checkExpiry()) return;
+        video.currentTime = start / 1000;
+        video.play?.()?.catch?.(() => {});
+        message("sharePlayerMessage", `已跳到 ${listDuration(start)}。`);
+      });
+      const item = document.createElement("li");
+      item.append(button);
+      list.append(item);
+    });
+  }
+  function clearAsk() {
+    askSeq += 1;
+    if (askBusy && askRequestId) {
+      fetch(base + askPath() + "/stop", {
+        method: "POST", credentials: "same-origin", cache: "no-store", keepalive: true,
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({ request_id: askRequestId }),
+      }).catch(() => {});
+    }
+    if (askController) askController.abort();
+    askController = null;
+    askHistory = [];
+    askBusy = false;
+    askRequestId = "";
+    askBlocked = "";
+    $("shareAskHistory").replaceChildren();
+    $("shareAskSources").replaceChildren();
+    $("shareAskQuestion").value = "";
+    $("shareAskIncludeFrame").checked = false;
+    message("shareAskNotice", "");
+    updateAskControls();
+  }
+  function applyShareAi(payload) {
+    shareAi = payload && typeof payload === "object" ? payload : null;
+    if (!shareAi?.enabled) { clearAsk(); $("shareAsk").hidden = true; return; }
+    $("shareAsk").hidden = false;
+    askBlocked = "";
+    updateAskControls();
+  }
+  function askFrame() {
+    if (!$("shareAskIncludeFrame").checked) return "";
+    const source = $("shareSnapshotCanvas");
+    if (!source.width || !source.height) return null;
+    const scale = Math.min(1, 960 / source.width);
+    const copy = document.createElement("canvas");
+    copy.width = Math.max(1, Math.round(source.width * scale));
+    copy.height = Math.max(1, Math.round(source.height * scale));
+    copy.getContext("2d")?.drawImage(source, 0, 0, copy.width, copy.height);
+    return copy.toDataURL("image/jpeg", 0.72);
+  }
+  async function askRequest(action, payload) {
+    const controller = new AbortController();
+    askController = controller;
+    const timeout = setTimeout(() => controller.abort(), 120000);
+    try {
+      const response = await fetch(base + action, {
+        method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal,
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const error = new Error(result.error || "提問失敗，請稍後再試。");
+        error.status = response.status;
+        throw error;
+      }
+      return result;
+    } finally {
+      clearTimeout(timeout);
+      if (askController === controller) askController = null;
+    }
+  }
+  async function submitAsk(event) {
+    event.preventDefault();
+    if (!active || !shareAi?.enabled || askBusy || !checkExpiry()) return;
+    if (askBlocked) { message("shareAskNotice", askBlocked); return; }
+    const question = $("shareAskQuestion").value.trim();
+    if (!question) { $("shareAskQuestion").focus(); return; }
+    if (question.length > 2000) { message("shareAskNotice", "問題最多 2000 字，請縮短後再送出。"); return; }
+    const frame = askFrame();
+    if (frame === null) {
+      message("shareAskNotice", "勾選附上畫面時，請先按播放器下方的「截圖」取得目前畫面。");
+      $("shareAskIncludeFrame")?.focus?.();
+      return;
+    }
+    const scope = generation;
+    askSeq += 1;
+    const sequence = askSeq;
+    askBusy = true;
+    askBlocked = "";
+    askRequestId = window.crypto?.randomUUID?.() || `ask-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    const history = askHistory.slice(-10).map((turn) => ({ role: turn.role, content: turn.content }));
+    askHistory.push({ role: "user", content: question });
+    if (askHistory.length > 24) askHistory = askHistory.slice(-24);
+    $("shareAskQuestion").value = "";
+    message("shareAskNotice", "");
+    $("shareAskSources").replaceChildren();
+    renderAskHistory();
+    try {
+      const result = await askRequest(askPath(), {
+        question,
+        request_id: askRequestId,
+        history,
+        snapshot_time_ms: Math.max(0, Math.round((Number(video.currentTime) || 0) * 1000)),
+        ...(frame ? { frame_data_url: frame } : {}),
+      });
+      if (scope !== generation || sequence !== askSeq) return;
+      if (result.ai) applyShareAi(result.ai);
+      if (result.cancelled) {
+        message("shareAskNotice", result.notice || "已停止生成，這次仍會計一次。");
+        return;
+      }
+      askHistory.push({ role: "assistant", content: String(result.answer || "目前沒有可用的回答。") });
+      if (askHistory.length > 24) askHistory = askHistory.slice(-24);
+      renderAskHistory();
+      renderAskSources(result.sources);
+      if (result.notice) message("shareAskNotice", result.notice);
+    } catch (error) {
+      if (scope !== generation || sequence !== askSeq) return;
+      const status = Number(error.status) || 0;
+      if (status === 403 || status === 429) askBlocked = error.message;
+      if (status === 410) { stopPlayback(error.message); return; }
+      message("shareAskNotice", status === 409
+        ? "這個提問已送出過，請按「清除對話」後重新提問。"
+        : status === 429 || status === 403 ? error.message : `提問未完成：${error.message}`);
+      if (status === 401 || status === 400) askBlocked = error.message;
+    } finally {
+      if (scope === generation && sequence === askSeq) {
+        askBusy = false;
+        askRequestId = "";
+        updateAskControls();
+      }
+    }
+  }
+  async function stopAsk() {
+    if (!askBusy || !askRequestId) return;
+    const requestId = askRequestId;
+    const action = askPath() + "/stop";
+    askSeq += 1;
+    askBusy = false;
+    askController?.abort?.();
+    updateAskControls();
+    try {
+      const result = await askRequest(action, { request_id: requestId });
+      message("shareAskNotice", result.cancelled
+        ? "已停止生成；這次不顯示內容，但仍會計一次。"
+        : "這則回答已完成或已離開，停止要求未變更任何內容。");
+    } catch (error) {
+      message("shareAskNotice", `停止要求未完成：${error.message}`);
+    }
   }
   async function unlock(event) {
     event?.preventDefault();
@@ -586,6 +1062,9 @@
   $("shareSendCode").addEventListener("click", sendCode);
   $("shareRetry").addEventListener("click", initialize);
   $("shareFolderRefresh").addEventListener("click", refreshFolder);
+  $("shareListToggle").addEventListener("click", () => setListExpanded(!listExpanded));
+  if (listViewport?.addEventListener) listViewport.addEventListener("change", syncListDisclosure);
+  else window.addEventListener("resize", syncListDisclosure);
   ["shareGuestEmail", "shareGuestPassword"].forEach((id) => $(id).addEventListener("input", () => { clearChallenge(); setBusy(busy); }));
   $("shareFullscreen").addEventListener("click", toggleFullscreen);
   $("sharePlayPause").addEventListener("click", viewingAction(togglePlayback));
@@ -597,19 +1076,20 @@
   $("shareLoop").addEventListener("change", viewingAction(() => { video.loop = $("shareLoop").checked; }));
   $("shareTheater").addEventListener("click", viewingAction(toggleTheater));
   $("shareCaptions").addEventListener("change", viewingAction(chooseCaptions));
-  ["shareCaptionSize", "shareCaptionColor", "shareCaptionBackground", "shareCaptionPosition", "shareCaptionOutline"].forEach((id) => $(id).addEventListener("change", viewingAction(applyCaptionStyle)));
-  $("shareResetSettings").addEventListener("click", viewingAction(resetViewingSettings));
+  $("shareCaptionFormat").addEventListener("change", viewingAction(() => updateCaptionOverrides({ caption_format: $("shareCaptionFormat").value })));
+  $("shareResetSettings").addEventListener("click", viewingAction(resetCaptionSettings));
   $("shareSnapshot").addEventListener("click", captureSnapshot);
+  $("shareAskForm").addEventListener("submit", submitAsk);
+  $("shareAskStop").addEventListener("click", () => { stopAsk(); });
+  $("shareAskClear").addEventListener("click", () => { clearAsk(); message("shareAskNotice", "對話已清除。"); });
+  $("shareAskIncludeFrame").addEventListener("change", () => {
+    message("shareAskNotice", $("shareAskIncludeFrame").checked && !$("shareSnapshotCanvas").width
+      ? "請先按播放器下方的「截圖」，才能把畫面附在提問中。"
+      : "");
+  });
   $("shareSaveSnapshot").addEventListener("click", saveSnapshot);
   $("shareClearSnapshot").addEventListener("click", () => { clearSnapshot(); message("sharePlayerMessage", "截圖已清除。"); });
   ["play", "pause", "ratechange", "volumechange", "loadedmetadata", "loadeddata", "seeking", "seeked", "emptied", "ended"].forEach((event) => video.addEventListener(event, syncPlaybackControls));
-  video.textTracks?.addEventListener("change", () => {
-    if (!checkExpiry()) return;
-    const showing = Array.from(video.textTracks).findIndex((track) => track.mode === "showing");
-    $("shareCaptions").value = showing < 0 ? "off" : String(showing);
-    if (showing >= 0) lastCaption = String(showing);
-    applyCaptionStyle();
-  });
   document.addEventListener("fullscreenchange", syncPlaybackControls);
   document.addEventListener("keydown", viewingAction((event) => {
     if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.target?.isContentEditable || event.target?.closest?.("input, textarea, select, button, summary, [contenteditable]")) return;
@@ -620,18 +1100,36 @@
     if (key === "arrowleft" || key === "arrowright") seekBy(key === "arrowleft" ? -10 : 10);
     else if (/^[0-9]$/.test(key) && Number.isFinite(video.duration)) video.currentTime = video.duration * Number(key) / 10;
     else if (key === "m") video.muted = !video.muted;
-    else if (key === "c") { $("shareCaptions").value = $("shareCaptions").value === "off" ? lastCaption : "off"; chooseCaptions(); }
+    else if (key === "c" && captionEngine) { $("shareCaptions").value = $("shareCaptions").value === "none" ? lastCaption : "none"; chooseCaptions(); }
     else if (key === "f") return toggleFullscreen();
     else if (key === "t") toggleTheater();
     else if (key === "," || key === ".") video.playbackRate = Math.max(0.25, Math.min(3, video.playbackRate + (key === "." ? 0.25 : -0.25)));
   }));
   video.addEventListener("play", () => { if (!checkExpiry()) video.pause(); });
-  video.addEventListener("timeupdate", checkExpiry);
-  video.addEventListener("webkitbeginfullscreen", () => { if (watermark?.enabled && video.webkitExitFullscreen) video.webkitExitFullscreen(); });
+  video.addEventListener("timeupdate", () => { checkExpiry(); queueProgress(); });
+  video.addEventListener("pause", () => queueProgress(true));
+  video.addEventListener("seeked", () => queueProgress(true));
+  video.addEventListener("ended", () => queueProgress(true));
+  function protectWatermarkFullscreen(event) {
+    if (!watermark?.enabled || !active) return;
+    const native = event?.type === "webkitbeginfullscreen" || document.fullscreenElement === video
+      || document.webkitFullscreenElement === video || video.webkitPresentationMode === "fullscreen" || video.webkitDisplayingFullscreen;
+    if (!native) return;
+    try {
+      if (document.fullscreenElement === video) document.exitFullscreen?.()?.catch?.(() => {});
+      if (document.webkitFullscreenElement === video) document.webkitExitFullscreen?.();
+      video.webkitExitFullscreen?.();
+    } catch (_) { /* Native fullscreen APIs differ across browsers; keep the limitation visible. */ }
+    message("sharePlayerMessage", "此分享必須保留浮水印，不支援原生影片全螢幕；請使用包含浮水印的全螢幕按鈕或劇院模式。");
+  }
+  document.addEventListener("fullscreenchange", protectWatermarkFullscreen);
+  document.addEventListener("webkitfullscreenchange", protectWatermarkFullscreen);
+  video.addEventListener("webkitbeginfullscreen", protectWatermarkFullscreen);
+  video.addEventListener("webkitpresentationmodechanged", protectWatermarkFullscreen);
   video.addEventListener("enterpictureinpicture", () => { if (document.exitPictureInPicture) document.exitPictureInPicture().catch(() => {}); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden && checkExpiry()) checkStatus(); });
-  window.addEventListener("pagehide", () => { suspended = true; reset(); });
+  window.addEventListener("pagehide", () => { saveProgress(true); suspended = true; reset(); });
   window.addEventListener("pageshow", (event) => { if (event.persisted || suspended) initialize(); });
-  resetViewingSettings();
+  syncPlaybackControls();
   initialize();
 })();

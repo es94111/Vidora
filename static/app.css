@@ -13,7 +13,7 @@
  *
  * Contracts pinned by tests/test_frontend_contract.py: `--surface:#12191b` stays
  * a literal, the chat/source text sizes are literal px, no rule gives a dialog a
- * bare `display` (use `[open]`), and `.caption-overlay span` keeps its wrapping.
+ * bare `display` (use `[open]`). Shared caption styling lives in captions.css.
  */
 :root{
   color-scheme:dark;
@@ -409,6 +409,7 @@ body.resizing-panel,body.resizing-panel *{cursor:col-resize!important;user-selec
 /* Background job strip */
 .processing-notice{display:flex;flex:none;align-items:center;gap:var(--sp-3);padding:var(--sp-2) var(--sp-6);border-bottom:1px solid var(--tint-line);background:var(--tint);color:var(--text-info);font-size:var(--fs-13);line-height:1.5}
 .processing-notice progress{flex:0 1 220px;min-width:80px}
+.processing-notice #dismissProcessingNoticeButton{flex:none;margin-left:auto}
 .processing-notice #processingError{color:var(--danger-text)}
 .processing-notice.completed{background:var(--tint)}
 .processing-notice.failed{border-color:var(--danger-line);background:var(--danger-bg);color:var(--danger-text)}
@@ -433,18 +434,6 @@ body.resizing-panel,body.resizing-panel *{cursor:col-resize!important;user-selec
 .player-placeholder strong{font-size:var(--fs-16);font-weight:600}
 .player-placeholder>span{color:var(--text-2);font-size:var(--fs-14)}
 .player-placeholder .small-primary{margin-top:var(--sp-2)}
-
-/* The caption layer clears the native control bar and keeps CJK text from overflowing. */
-.caption-overlay{position:absolute;left:9%;right:9%;bottom:clamp(56px,13%,120px);display:flex;flex-direction:column;align-items:center;gap:var(--sp-1);background:transparent;text-align:center;text-shadow:0 2px 4px #000;pointer-events:none}
-.caption-overlay.position-top{top:12%;bottom:auto}
-.caption-overlay.position-middle{top:42%;bottom:auto}
-.caption-overlay.align-left{align-items:flex-start;text-align:left}
-.caption-overlay.align-right{align-items:flex-end;text-align:right}
-.caption-overlay span.approved-layout-lines{display:flex;flex-direction:column;align-items:inherit;white-space:normal;overflow-wrap:normal;word-break:normal;text-wrap:wrap}
-.caption-overlay span.approved-layout-lines .caption-line{display:block;white-space:pre}
-.caption-overlay.caption-outline span{padding:0;background:transparent;text-shadow:1px 1px 2px #000}
-.caption-overlay span{max-width:90%;padding:3px 9px;border-radius:4px;background:rgba(6,12,14,.82);color:var(--on-accent);font-size:22px;line-height:1.45;white-space:pre-line;word-break:normal;overflow-wrap:anywhere;line-break:strict;text-wrap:balance}
-.caption-overlay span[data-speaker]::before{content:attr(data-speaker) "：";color:var(--accent-ink);font-weight:700}
 
 .caption-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-3);min-height:56px;padding:var(--sp-2) var(--sp-4);border-top:1px solid var(--line);background:var(--surface)}
 .caption-bar-label{color:var(--text-3);font-size:var(--fs-13);font-weight:650}
@@ -572,20 +561,6 @@ body.ask-ai-compact .assistant-intro-block{display:none}
 .settings-head small{color:var(--text-2);font-size:var(--fs-13);line-height:1.5}
 .settings-body{display:flex;flex:1 1 auto;flex-direction:column;gap:var(--sp-4);min-height:0;padding:var(--sp-4);overflow-y:auto;overscroll-behavior:contain}
 .settings-note{color:var(--text-3);font-size:var(--fs-12);line-height:1.6}
-.caption-style-groups{display:flex;flex-direction:column;gap:var(--sp-3)}
-.caption-style-group{padding:var(--sp-3) var(--sp-4) var(--sp-4);border:1px solid var(--line);border-radius:var(--r-lg);background:var(--panel)}
-.caption-style-group-title{margin-bottom:var(--sp-3);color:var(--accent-ink);font-size:var(--fs-13);font-weight:650}
-.caption-style-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:var(--sp-4) var(--sp-3)}
-.caption-style-field{display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px var(--sp-2);color:var(--text-2);font-size:var(--fs-13)}
-.caption-style-value{color:var(--text-3);font-variant-numeric:tabular-nums}
-.caption-style-field input[type=range]{grid-column:1/3;width:100%}
-.caption-style-field input[type=text],.caption-style-field select{grid-column:1/3;width:100%;min-height:var(--h-control-sm);font-size:var(--fs-13)}
-.caption-style-field input[type=color]{grid-column:1/3;width:100%;height:var(--h-control-sm);padding:2px;border:1px solid var(--control-line);border-radius:var(--r-md);background:var(--field)}
-.caption-style-field.bool{grid-template-columns:auto 1fr;gap:var(--sp-2)}
-.caption-style-field.bool input{grid-column:1;grid-row:1;width:18px;height:18px}
-.caption-style-field.bool>span:first-child{grid-column:2}
-.caption-style-field.bool .caption-style-value{display:none}
-.caption-style-actions{display:flex;justify-content:flex-end}
 
 /* ---------- dialogs ----------
  * One dark shell for every dialog (it used to be light unless the OS asked for dark, which clashed with the
@@ -673,6 +648,26 @@ body.ask-ai-compact .assistant-intro-block{display:none}
 .add-video-panel input[type=url]{width:100%;min-height:48px;font-size:var(--fs-15)}
 .add-video-panel select{width:100%}
 .add-video-panel .small-primary{width:100%;min-height:48px;margin-top:var(--sp-1);font-size:var(--fs-15)}
+.playlist-import-preview{display:grid;gap:var(--sp-3);margin-top:var(--sp-4);padding-top:var(--sp-4);border-top:1px solid var(--line)}
+.playlist-preview-heading h3{font-size:var(--fs-16);font-weight:650}
+.playlist-preview-heading p,.playlist-preview-empty{margin-top:var(--sp-1);color:var(--text-2);font-size:var(--fs-13);line-height:1.55}
+.playlist-import-preview>label{color:var(--text-2);font-size:var(--fs-13);font-weight:600}
+.playlist-import-preview input[type=search]{width:100%;min-height:42px}
+.playlist-preview-selection-actions,.playlist-preview-actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-2)}
+.playlist-preview-selection-actions span{margin-left:auto;color:var(--text-2);font-size:var(--fs-13)}
+.playlist-entry-list{display:grid;gap:var(--sp-1);max-height:280px;overflow:auto;padding:var(--sp-1);border:1px solid var(--line);border-radius:var(--r-md);background:var(--field)}
+.playlist-entry{display:flex;align-items:flex-start;gap:var(--sp-2);padding:var(--sp-2);border-radius:var(--r-sm);color:var(--text);font-size:var(--fs-13);line-height:1.5;cursor:pointer}
+.playlist-entry:hover{background:var(--raised)}
+.playlist-entry input{flex:none;width:18px;height:18px;margin-top:2px}
+.playlist-entry span{overflow-wrap:anywhere}
+.playlist-entry-thumbnail{flex:none;width:80px;height:45px;object-fit:cover;border-radius:var(--r-sm)}
+.playlist-entry-copy{display:grid;gap:var(--sp-1);min-width:0}
+.playlist-entry-meta,.playlist-entry-unavailable{color:var(--text-2);font-size:var(--fs-12)}
+.playlist-entry-unavailable{cursor:default}
+#urlImportModeChoice label{display:block;margin-bottom:var(--sp-2)}
+.playlist-preview-actions{justify-content:flex-end}
+.playlist-preview-actions .small-primary{width:auto;min-height:var(--h-control);margin:0;font-size:var(--fs-14)}
+.playlist-preview-actions .outline-button{min-height:var(--h-control)}
 .upload-dropzone{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:160px;padding:var(--sp-5);border:1.5px dashed #426164;border-radius:var(--r-lg);background:var(--panel);color:var(--text);transition:border-color var(--t-fast),background-color var(--t-fast)}
 .upload-dropzone:hover{border-color:var(--accent);background:#102326}
 .dropzone-icon{display:grid;place-items:center;width:44px;height:44px;border-radius:var(--r-lg);background:var(--accent-soft);color:var(--accent-ink)}
@@ -727,7 +722,6 @@ body.ask-ai-compact .assistant-intro-block{display:none}
 .transcript-time{align-self:start;min-height:28px;padding:0;border:0;background:transparent;color:var(--link-ink);font:600 var(--fs-13)/1.6 var(--font-sans);font-variant-numeric:tabular-nums;text-align:left}
 .transcript-time:hover{text-decoration:underline}
 .transcript-copy{min-width:0}
-.speaker-badge{display:inline-block;margin-bottom:var(--sp-1);padding:1px 7px;border:1px solid var(--tint-line);border-radius:var(--r-pill);background:var(--accent-soft);color:var(--accent-ink);font-size:var(--fs-12);font-weight:700;line-height:1.5}
 .transcript-copy p{margin:0 0 var(--sp-1);color:var(--text-body);font-size:var(--fs-15);line-height:1.65;white-space:pre-wrap}
 .transcript-copy p.translation{margin-bottom:0;color:var(--text-info);font-size:var(--fs-14)}
 .transcript-copy p.missing-translation{color:#d6b985;font-style:italic}
@@ -827,7 +821,7 @@ body.ask-ai-compact .assistant-intro-block{display:none}
 /* iOS zooms the page when a focused field is under 16px. */
 @media (max-width:720px),(pointer:coarse){
   input[type=text],input[type=url],input[type=search],input[type=number],input[type=password],input[type=datetime-local],select,textarea,
-  .search-box input,.ask-form textarea,.add-video-panel input[type=url],.caption-style-field input[type=text],.caption-style-field select{font-size:16px}
+  .search-box input,.ask-form textarea,.add-video-panel input[type=url]{font-size:16px}
 }
 @media (pointer:coarse){
   .nav-video{min-height:60px}
@@ -892,5 +886,4 @@ body.ask-ai-compact .assistant-intro-block{display:none}
   .translation-cue-row{grid-template-columns:1fr;gap:var(--sp-1)}
   .subtitle-editor-dialog .transcript-list{max-height:38vh}
   .reading-content{max-height:50dvh}
-  .caption-style-grid{grid-template-columns:1fr 1fr}
 }

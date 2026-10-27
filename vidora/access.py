@@ -51,6 +51,10 @@ def endpoint_capability(method, suffix):
             return "updates.read"
         if suffix in {"overview", "users", "services", "usage", "errors", "audit", "jobs", "health", "alerts", "costs", "quality", "keys", "backups", "pricing", "budgets"}:
             return suffix + ".read"
+        if suffix == "membership/settings":
+            return "users.read"
+        if re.fullmatch(r"users/[^/]+/shares", suffix):
+            return "users.read"
         if suffix in {"retention", "alerts/settings", "backups/settings", "login-rate-limit", "api-rate-limits", "transcription-retries"}:
             return "settings.read"
         if suffix == "pricing/catalog":
@@ -62,6 +66,10 @@ def endpoint_capability(method, suffix):
         if re.fullmatch(r"backups/[^/]+/download", suffix):
             return "backups.read"
     if method == "POST":
+        if suffix == "membership/settings":
+            return "users.write"
+        if re.fullmatch(r"users/[^/]+/shares/[^/]+/revoke", suffix):
+            return "users.write"
         if suffix in {"updates/check", "updates/install"}:
             return "updates.write"
         if suffix in {"users", "services", "keys", "backups", "pricing"}:

@@ -1,4 +1,4 @@
-"""Runs the Node harness that exercises static/app.js against a DOM stub."""
+"""Exercise the main frontend and the real shared caption engine in Node."""
 import copy
 import json
 import shutil
@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from vidora import server, store
+from vidora import captions, server, store
 from vidora.subtitle_layout import layout_segment
 
 from .helpers import StoreTestCase
@@ -63,6 +63,37 @@ class FrontendRuntimeTests(StoreTestCase):
             f"frontend harness failed:\n{result.stdout}\n{result.stderr}",
         )
         self.assertIn("FRONTEND_HARNESS_OK", result.stdout)
+
+
+class SharedCaptionRuntimeTests(unittest.TestCase):
+    def test_shared_engine_controls_fullscreen_and_cleanup(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        settings_cases = [
+            {}, {"position": "top"}, {"position": "middle", "caption_alignment": ""},
+            {"caption_alignment": "7.9", "font_size": "25.9", "spacing": "-2.9"},
+            {"font_size": "invalid", "background_opacity": -1, "rotation": 900, "scale_x": 9999},
+            {"bold": "yes", "italic": "false", "underline": "ON", "strikeout": 0,
+             "inline_font_scale": "true", "border_style": " OUTLINE "},
+            {"font_color": " #AbC ", "outline_color": "#ABCDEF", "secondary_color": "invalid",
+             "background_color": "red;}@import url(https://invalid)"},
+            {"font_family": "  Noto\nSans ,{TC}\\ ", "style_name": " A,{B}\\ ", "encoding": "134"},
+            {"font_family": "中文字型" * 30, "style_name": "a" * 100,
+             "margin_l": "1e2", "margin_r": -900, "margin_v": "200.5"},
+        ]
+        fixtures = []
+        for settings in settings_cases:
+            expected = captions.clean_caption_style(settings)
+            expected.pop("position")
+            fixtures.append({"settings": settings, "expected": expected})
+        result = subprocess.run(
+            [node, str(ROOT / "tests" / "frontend" / "captions-harness.mjs")],
+            cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60,
+            input=json.dumps({"schema": captions.style_schema(), "normalisationCases": fixtures}),
+        )
+        self.assertEqual(result.returncode, 0, f"caption harness failed:\n{result.stdout}\n{result.stderr}")
+        self.assertIn("CAPTIONS_HARNESS_OK 11", result.stdout)
 
 
 if __name__ == "__main__":

@@ -37,15 +37,14 @@ def validate_config():
     config = _config()
     values = (
         config["client_id"], config["client_secret"], config["redirect_uri"],
-        config["session_secret"], config["allowed_emails"],
+        config["session_secret"],
     )
     if not any(values):
         return False
     if not all(values):
         raise RuntimeError(
             "Google 登入設定不完整。請設定 VIDORA_GOOGLE_CLIENT_ID、"
-            "VIDORA_GOOGLE_CLIENT_SECRET、VIDORA_GOOGLE_REDIRECT_URI、"
-            "VIDORA_SESSION_SECRET 及 VIDORA_AUTH_ALLOWED_EMAILS 或管理角色電子郵件設定。"
+            "VIDORA_GOOGLE_CLIENT_SECRET、VIDORA_GOOGLE_REDIRECT_URI 及 VIDORA_SESSION_SECRET。"
         )
     if len(config["session_secret"]) < 32:
         raise RuntimeError("VIDORA_SESSION_SECRET 至少需要 32 個字元。")
@@ -362,9 +361,10 @@ def exchange_code(code, *, user_agent="", ip_address=""):
     if not email or identity.get("email_verified") is not True or not identity.get("sub"):
         _record_activity("failure", email, "unverified_email", ip_address, user_agent)
         raise ValueError("無法驗證 Google 帳號的電子郵件地址。")
-    if not admin.account_allowed(email, config["allowed_emails"]):
+    from . import membership
+    if not membership.ensure_account(email, allowed_emails()):
         _record_activity("failure", email, "not_allowed", ip_address, user_agent)
-        raise PermissionError("此 Google 帳號尚未由管理員加入 Vidora，或已被停用。")
+        raise PermissionError("此 Google 帳號尚未獲准加入 Vidora，已關閉新帳號註冊，或帳號已停用。")
     admin.record_login(email)
     # Record before creating the session so the brand-new session does not
     # make this device look already known.

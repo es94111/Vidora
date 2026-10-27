@@ -150,24 +150,27 @@ class SpeakerExportTests(unittest.TestCase):
          "speaker": "B"},
     ]
 
-    def test_vtt_srt_and_ass_prefix_the_speaker_once_per_cue(self):
-        vtt = captions.export_captions(self.SEGMENTS, fmt="vtt", language="bilingual")
-        self.assertIn("\nA: hello\n你好", vtt)
-        self.assertIn("\nB: hi\n嗨", vtt)
-        self.assertNotIn("A: 你好", vtt, "the translation inherits the cue's speaker")
-        srt = captions.export_captions(self.SEGMENTS, fmt="srt", language="original")
-        self.assertIn("\nA: hello\n", srt)
-        ass = captions.export_ass(self.SEGMENTS, "translated")
-        self.assertIn("A: 你好", ass)
-        self.assertIn("B: 嗨", ass)
+    def test_vtt_srt_and_ass_keep_text_without_adding_speaker_labels(self):
+        for fmt in ("vtt", "srt", "ass"):
+            with self.subTest(fmt=fmt):
+                output = captions.export_captions(self.SEGMENTS, fmt=fmt, language="bilingual")
+                self.assertIn("hello", output)
+                self.assertIn("你好", output)
+                self.assertIn("hi", output)
+                self.assertIn("嗨", output)
+                self.assertNotIn("A: hello", output)
+                self.assertNotIn("B: hi", output)
+                self.assertNotIn("A: 你好", output)
+                self.assertNotIn("B: 嗨", output)
 
-    def test_a_missing_translation_keeps_the_speaker_label(self):
+    def test_a_missing_translation_keeps_its_placeholder_without_a_speaker_label(self):
         output = captions.export_captions([
             {"start_ms": 0, "end_ms": 1000, "source_text": "hello", "speaker": "A"},
         ], fmt="srt", language="translated")
-        self.assertIn(f"A: {captions.MISSING_TRANSLATION}", output)
+        self.assertIn(captions.MISSING_TRANSLATION, output)
+        self.assertNotIn("A:", output)
 
-    def test_an_approved_layout_gets_the_label_without_losing_its_spacing(self):
+    def test_an_approved_layout_keeps_its_raw_spacing_without_a_speaker_label(self):
         layout = {
             "layout_json": {
                 "source": {"raw_lines": ["  spaced  "]},
@@ -180,7 +183,37 @@ class SpeakerExportTests(unittest.TestCase):
             {"start_ms": 0, "end_ms": 1000, "source_text": "spaced",
              "translated_text": "譯文", "speaker": "A"},
         ], fmt="srt", layout=layout)
-        self.assertIn("\nA:   spaced  \n譯文", output)
+        self.assertIn("\n  spaced  \n譯文", output)
+        self.assertNotIn("A:", output)
+
+    def test_independent_translation_exports_do_not_add_speaker_labels(self):
+        segments = [{
+            "id": "source-a", "start_ms": 0, "end_ms": 2000,
+            "source_text": "Hello there.", "translated_text": "完整譯文", "speaker": "A",
+            "word_timings": [{"text": "Hello"}, {"text": "there."}],
+        }]
+        cues = [{
+            "start_ms": 0, "end_ms": 1000, "text": "你好",
+            "source_segment_ids": ["source-a"],
+            "source_word_ranges": [{"segment_id": "source-a", "word_start": 0, "word_end": 0}],
+        }]
+        for fmt in ("vtt", "srt", "ass"):
+            with self.subTest(fmt=fmt):
+                output = captions.export_captions(
+                    segments, fmt=fmt, language="bilingual", translation_cues=cues,
+                )
+                self.assertIn("Hello", output)
+                self.assertIn("你好", output)
+                self.assertNotIn("A:", output)
+
+    def test_literal_speaker_like_text_is_not_removed_or_rewritten(self):
+        output = captions.export_captions([{
+            "start_ms": 0, "end_ms": 1000, "source_text": "A: this is source text",
+            "translated_text": "B: this is translated text", "speaker": "C",
+        }], fmt="vtt", language="bilingual")
+        self.assertIn("A: this is source text", output)
+        self.assertIn("B: this is translated text", output)
+        self.assertNotIn("C: ", output)
 
 
 class CaptionImportSpeakerTests(unittest.TestCase):

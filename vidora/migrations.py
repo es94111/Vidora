@@ -894,6 +894,85 @@ def _segment_speakers(db, owner):
     })
 
 
+def _membership_and_history(db, owner):
+    """Product membership, registration policy, viewer progress and downgrade-safe jobs."""
+    _add_columns(db, "admin_users", {
+        "membership_role": "TEXT NOT NULL DEFAULT 'user' CHECK(membership_role IN ('admin', 'user', 'guest'))",
+        "guest_quota_mode": "TEXT NOT NULL DEFAULT 'inherit' CHECK(guest_quota_mode IN ('inherit', 'limited', 'unlimited'))",
+        "guest_monthly_limit": "INTEGER CHECK(guest_monthly_limit IS NULL OR guest_monthly_limit >= 0)",
+    })
+    _add_columns(db, "processing_jobs", {
+        "membership_cancel_on_requeue": "INTEGER NOT NULL DEFAULT 0 CHECK(membership_cancel_on_requeue IN (0, 1))",
+    })
+    db.execute("""CREATE TABLE IF NOT EXISTS membership_settings (
+        id INTEGER PRIMARY KEY CHECK(id = 1),
+        registration_open INTEGER NOT NULL DEFAULT 1 CHECK(registration_open IN (0, 1)),
+        guest_monthly_limit INTEGER CHECK(guest_monthly_limit IS NULL OR guest_monthly_limit >= 0),
+        updated_at TEXT NOT NULL DEFAULT ''
+    )""")
+    db.execute("INSERT OR IGNORE INTO membership_settings(id, registration_open, guest_monthly_limit, updated_at) VALUES (1, 1, 10, ?)", (_now(),))
+    db.execute("""CREATE TABLE IF NOT EXISTS shared_video_history (
+        viewer_email TEXT NOT NULL,
+        share_id TEXT NOT NULL,
+        video_id TEXT NOT NULL,
+        position_ms INTEGER NOT NULL DEFAULT 0 CHECK(position_ms >= 0),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(viewer_email, share_id, video_id)
+    )""")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_shared_video_history_viewer ON shared_video_history(viewer_email, updated_at DESC)")
+
+
+def _playlist_import_previews(db, owner):
+    """Persist owner-scoped playlist snapshots and their one-time outcomes."""
+    db.execute("""CREATE TABLE IF NOT EXISTS playlist_import_previews (
+        id TEXT PRIMARY KEY,
+        owner TEXT NOT NULL,
+        source_url TEXT NOT NULL,
+        folder_id TEXT,
+        playlist_title TEXT NOT NULL,
+        entries_json TEXT NOT NULL,
+        skipped_entries_json TEXT NOT NULL DEFAULT '[]',
+        skipped_count INTEGER NOT NULL DEFAULT 0,
+        total_count INTEGER,
+        truncated INTEGER NOT NULL DEFAULT 0 CHECK(truncated IN (0, 1)),
+        language_selection_json TEXT,
+        corrections_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'active'
+            CHECK(state IN ('active', 'consumed', 'cancelled', 'expired')),
+        selected_ids_json TEXT,
+        outcome_json TEXT
+    )""")
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_playlist_import_previews_owner_expiry "
+        "ON playlist_import_previews(owner, expires_at)"
+    )
+
+
+def _share_ai_policy(db, owner):
+    """Share-scoped Ask AI stays off and carries no anonymous allowance until the owner sets one."""
+    _add_columns(db, "video_shares", {
+        "allow_ai": "INTEGER NOT NULL DEFAULT 0 CHECK(allow_ai IN (0, 1))",
+        "ai_anonymous_limit": "INTEGER CHECK(ai_anonymous_limit IS NULL OR (ai_anonymous_limit >= 0 AND ai_anonymous_limit <= 1000000))",
+        "ai_anonymous_used": "INTEGER NOT NULL DEFAULT 0 CHECK(ai_anonymous_used >= 0)",
+        "ai_revision": "INTEGER NOT NULL DEFAULT 0 CHECK(ai_revision >= 0)",
+    })
+    db.execute("""CREATE TABLE IF NOT EXISTS share_ai_requests (
+        share_id TEXT NOT NULL,
+        request_hash TEXT NOT NULL,
+        scope TEXT NOT NULL CHECK(scope IN ('anonymous', 'personal')),
+        owner TEXT NOT NULL,
+        month TEXT NOT NULL,
+        usage_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        cancelled INTEGER NOT NULL DEFAULT 0 CHECK(cancelled IN (0, 1)),
+        PRIMARY KEY(share_id, request_hash)
+    )""")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_share_ai_requests_owner_month ON share_ai_requests(owner, month)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_share_ai_requests_share_scope ON share_ai_requests(share_id, scope)")
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -927,6 +1006,9 @@ MIGRATIONS = (
     (30, "login_activity", _login_activity),
     (31, "transcription_retries", _transcription_retries),
     (32, "segment_speakers", _segment_speakers),
+    (33, "membership_and_shared_video_history", _membership_and_history),
+    (34, "playlist_import_previews", _playlist_import_previews),
+    (35, "share_ai_policy_and_requests", _share_ai_policy),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

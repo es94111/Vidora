@@ -8,7 +8,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
-from vidora import admin, auth, migrations, server, sharing, store
+from vidora import admin, auth, captions, migrations, server, sharing, store
+from vidora.subtitle_layout import layout_segment
 
 from .helpers import ApiTestCase, StoreTestCase
 
@@ -505,7 +506,7 @@ class SharingRouteTests(ApiTestCase):
                 self.assertEqual(status, 401)
         self.assertEqual(store.get_video(self.video["id"])["title"], "Private source title")
 
-    def test_metadata_is_minimal_until_unlock_and_view_has_no_internal_identifiers(self):
+    def test_metadata_is_minimal_until_unlock_and_view_has_only_granted_caption_identifiers(self):
         created = self.create(password="correct password", allowed_emails=[RECIPIENT])
         status, headers, body = self.http("GET", created["path"] + "info")
         self.assertEqual(status, 200)
@@ -516,8 +517,11 @@ class SharingRouteTests(ApiTestCase):
         self.assertEqual(view["title"], "Private source title")
         self.assertEqual(len(view["caption_tracks"]), 3)
         encoded = json.dumps(view)
-        for value in (self.video["id"], self.video["media_key"], "source_url", "settings", "segments", "summary"):
+        for value in (self.video["media_key"], "source_url", "summary", "speaker", "word_timings", "glossary", OWNER):
             self.assertNotIn(value, encoded)
+        self.assertEqual(view["captions"]["preference_scope"], {"share_id": plain["id"], "video_id": self.video["id"]})
+        self.assertEqual(set(view["captions"]["segments"][0]), {
+            "id", "ordinal", "start_ms", "end_ms", "source_text", "translated_text"})
         self.assertEqual(headers.get("Cache-Control"), "no-store")
         self.assertEqual(headers.get("Referrer-Policy"), "no-referrer")
         self.assertIn("frame-ancestors 'none'", headers.get("Content-Security-Policy"))
@@ -601,11 +605,93 @@ class SharingRouteTests(ApiTestCase):
         view, _, _ = self.open(created, {**payload, "challenge": challenge, "code": sender.call_args.args[1]})
         self.assertEqual(view["watermark"], {"enabled": True, "text": "Client review", "viewer": RECIPIENT})
 
+    def test_granted_captions_have_all_style_defaults_and_only_public_content_fields(self):
+        video_id = self.video["id"]
+        store.update_settings(video_id, {"caption_mode": "translated", "caption_format": "ass",
+            "font_size": 34, "font_color": "#123456", "scale_x": 137,
+            "glossary": [{"source": "owner-term", "target": "private-glossary"}],
+            "private_editor_note": "owner-private-note"}, owner=OWNER)
+        store.replace_segments(video_id, [{"id": "source-1", "start_ms": 0, "end_ms": 1000,
+            "source_text": "A: literal source", "translated_text": "B: literal translation",
+            "speaker": "private-speaker", "word_timings": [{"text": "A:", "start_ms": 0, "end_ms": 100}]}],
+            owner=OWNER, translation_cues=[{"start_ms": 200, "end_ms": 900, "text": "Independent translation",
+                "source_segment_ids": ["source-1"]}])
+        created = self.create()
+        view, cookie, _ = self.open(created)
+        data = view["captions"]
+        schema = captions.style_schema()
+        self.assertEqual(data["schema"], json.loads(json.dumps(schema)))
+        self.assertEqual((len(schema["fields"]), len(schema["groups"])), (25, 6))
+        self.assertEqual(set(data), {"enabled", "id", "revision", "preference_scope", "schema", "duration_ms",
+                                     "settings", "segments", "translation_cues", "layout"})
+        self.assertEqual(set(data["settings"]), {row["key"] for row in schema["fields"]} | {
+            "caption_mode", "caption_language_override", "caption_format"})
+        owner_settings = store.get_video(video_id, owner=OWNER)["settings"]
+        self.assertEqual(data["settings"], {key: owner_settings[key] for key in data["settings"]})
+        self.assertEqual(data["revision"], store.subtitle_revision(video_id, owner=OWNER))
+        self.assertEqual(data["segments"][0]["source_text"], "A: literal source")
+        self.assertEqual(set(data["translation_cues"][0]), {"id", "ordinal", "start_ms", "end_ms", "text"})
+        self.assertEqual((data["translation_cues"][0]["start_ms"], data["translation_cues"][0]["end_ms"]), (200, 900))
+        encoded = json.dumps(data)
+        for private in (OWNER, "speaker", "word_timings", "source_segment_ids", "source_word_ranges",
+                        "owner-private-note", "private-glossary", "media_key", "source_url", "chat", "summary"):
+            self.assertNotIn(private, encoded)
+        self.assertEqual(self.http("PUT", f"/api/videos/{video_id}", {"settings": {"font_size": 12}}, cookie)[0], 401)
+        self.assertEqual(store.get_video(video_id, owner=OWNER)["settings"], owner_settings)
+
+    def test_approved_layout_sends_exact_lines_and_language_but_no_editor_context(self):
+        video_id = self.video["id"]
+        store.replace_segments(video_id, [{"start_ms": 0, "end_ms": 1000,
+            "source_text": "A: literal  source", "translated_text": "B: 字面  翻譯"}], owner=OWNER, translation_cues=[])
+        segment = store.list_segments(video_id, owner=OWNER)[0]
+        approved = layout_segment(segment, {"max_width": 2000}, source_manual_breaks=[10], translated_manual_breaks=[5])
+        saved = store.apply_subtitle_layout(video_id, approved, owner=OWNER,
+            reasons=[{"reason": "private-review-note"}],
+            layout_context={"language_mode": "bilingual", "private_note": "private-layout-context", "owner": OWNER})
+        store.update_settings(video_id, {"caption_mode": "auto", "caption_format": "ass"}, owner=OWNER)
+        view, _, _ = self.open(self.create())
+        self.assertEqual(view["captions"]["layout"], {"language_mode": "bilingual", "layouts": [{
+            "cue_id": segment["id"], "ordinal": 0,
+            "source": {"raw_lines": ["A: literal", "  source"]},
+            "translated": {"raw_lines": ["B: 字面", "  翻譯"]},
+        }]})
+        self.assertIsNone(view["captions"]["settings"]["caption_language_override"])
+        encoded = json.dumps(view["captions"]["layout"])
+        for private in (saved["id"], OWNER, "private", "reason", "hash", "protection", "revision", "policy"):
+            self.assertNotIn(private, encoded)
+        with store.connect() as db:
+            db.execute("UPDATE subtitle_layouts SET base_subtitle_revision = ? WHERE id = ?",
+                       (saved["base_subtitle_revision"] - 1, saved["id"]))
+        self.assertIsNone(self.open(self.create())[0]["captions"]["layout"], "Stale approved layouts cannot cross the share boundary")
+
+    def test_caption_payload_rechecks_source_version_after_reading_content(self):
+        created = self.create()
+        def replace_during_read(*args, **kwargs):
+            store.replace_media(self.video["id"], "replacement.mp4", "replacement.mp4", "video/mp4")
+            return None
+        with mock.patch.object(store, "get_active_subtitle_layout", side_effect=replace_during_read):
+            status, _, body = self.http("POST", created["path"] + "open", {})
+        self.assertEqual(status, 410, body)
+        self.assertNotIn(b"Hello", body)
+
+    def test_share_csp_only_allows_blob_in_media(self):
+        created = self.create()
+        _, _, headers = self.open(created)
+        directives = dict(part.strip().split(" ", 1) for part in headers["Content-Security-Policy"].split(";") if part.strip())
+        self.assertEqual(directives, {
+            "default-src": "'none'", "script-src": "'self'", "style-src": "'self'", "img-src": "'self'",
+            "media-src": "'self' blob:", "connect-src": "'self'", "form-action": "'self'",
+            "frame-ancestors": "'none'", "base-uri": "'none'", "object-src": "'none'",
+        })
+
     def test_subtitles_can_be_disabled_and_other_share_cookie_is_refused(self):
         first, second = self.create(subtitles_enabled=False), self.create()
         view, cookie, _ = self.open(first)
         self.assertEqual(view["caption_tracks"], [])
-        self.assertEqual(self.http("GET", first["path"] + "captions/bilingual.vtt", cookie=cookie)[0], 403)
+        self.assertEqual(view["captions"], {"enabled": False})
+        self.assertNotIn("Hello", json.dumps(view))
+        for mode in ("original", "translated", "bilingual"):
+            self.assertEqual(self.http("GET", first["path"] + f"captions/{mode}.vtt", cookie=cookie)[0], 403)
         self.assertEqual(self.http("GET", second["path"] + "media", cookie=cookie)[0], 401)
 
     def test_cross_origin_open_and_code_requests_are_refused(self):

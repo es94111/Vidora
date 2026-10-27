@@ -48,3 +48,61 @@
 .share-link-actions p{flex-basis:100%;color:#f7e9ba}
 .share-manager-dialog .share-danger{border-color:var(--danger-line);color:#ffd2d2;background:var(--danger-bg)}
 @media(max-width:640px){.share-manager-dialog{width:100%;max-width:none;margin:auto 0 0;padding:16px;max-height:92dvh;border-bottom:0;border-radius:var(--r-xl) var(--r-xl) 0 0}.share-form-grid{grid-template-columns:1fr}.share-created-copy{flex-wrap:wrap}.share-created-copy input{flex-basis:100%}.share-link-heading{align-items:flex-start}.share-link-card dl{grid-template-columns:1fr;gap:0}.share-link-card dd{margin-bottom:6px}}
+.folder-share-picker{display:grid;gap:8px;min-width:0}
+.folder-share-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.share-manager-dialog .folder-share-toolbar .folder-share-search{flex:1 1 220px;width:auto;min-width:0;margin:0;padding:7px 10px;font-weight:400}
+.share-manager-dialog label.folder-share-select-all{flex-direction:row;align-items:center;gap:6px;margin:0;font-size:12px;font-weight:600;color:var(--text-2);white-space:nowrap}
+.share-manager-dialog label.folder-share-select-all input{flex:none;margin:0}
+.share-manager-dialog .folder-share-clear{min-height:32px;padding:4px 10px;font-size:12px;font-weight:600}
+.folder-share-selection-count{margin:0!important;font-size:12px;color:var(--text-2)}
+.folder-share-video-list{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:280px;overflow-y:auto;overscroll-behavior:contain}
+.folder-share-video{min-width:0;margin:0}
+.share-manager-dialog .folder-share-picker label.folder-share-choice{flex-direction:row;align-items:flex-start;gap:10px;margin:0;padding:9px 11px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--panel);box-shadow:inset 3px 0 0 transparent;cursor:pointer;transition:border-color .15s,background-color .15s,box-shadow .15s}
+.share-manager-dialog .folder-share-picker label.folder-share-choice:hover{border-color:var(--line-strong);background:var(--raised)}
+.share-manager-dialog .folder-share-picker label.folder-share-choice:has(input:checked){border-color:var(--accent-line);background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
+.folder-share-picker .folder-share-choice input{flex:none;margin:2px 0 0}
+.folder-share-video-text{display:grid;gap:2px;min-width:0;font-weight:400}
+.folder-share-video-title{font-size:13px;color:var(--text);overflow-wrap:anywhere}
+.folder-share-video-meta{font-size:12px;color:var(--text-2);font-variant-numeric:tabular-nums}
+.folder-share-empty{margin:4px 0!important;font-size:12px;color:var(--text-2)}
+@media(max-width:640px){.share-manager-dialog .folder-share-toolbar .folder-share-search{flex-basis:100%}.folder-share-video-list{max-height:220px}}
+@media(prefers-reduced-motion:reduce){.share-manager-dialog .folder-share-picker label.folder-share-choice{transition:none}}
+
+.share-ai-settings {
+  margin: 0.75rem 0;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid #d5dee7;
+  border-radius: 0.6rem;
+  background: #f6f9fb;
+}
+
+.share-ai-settings h5 { margin: 0 0 0.5rem; font-size: max(0.9rem, 14px); }
+
+.share-ai-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: max(0.85rem, 13px);
+  font-weight: 600;
+}
+
+.share-ai-limit {
+  display: grid;
+  gap: 0.3rem;
+  margin-top: 0.5rem;
+  font-size: max(0.82rem, 12px);
+  font-weight: 600;
+}
+
+.share-ai-limit input {
+  max-width: 14rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid #b9c7d4;
+  border-radius: 0.4rem;
+  font-size: max(0.85rem, 13px);
+}
+
+.share-ai-settings .share-manager-help { font-size: max(0.78rem, 12px); }
+.share-ai-status { color: #8a4b00; }
+.share-ai-actions { margin-top: 0.5rem; }
+.share-ai-save { font-size: max(0.82rem, 13px); padding: 0.4rem 0.75rem; }

@@ -11,6 +11,8 @@ const state = {
   lexicon: { entries: [], revision: 0, limit: 0, max_source_length: 0},
   correctionLexicon: { entries: [], revision: 0, limit: 0, max_field_length: 0, dirty: false},
   importLanguage: { mode: "auto", ids: [] },
+  playlistPreviewRequestToken: 0, playlistPreviewRequestUrl: "",
+  playlistImportPreview: null, playlistSelectedIds: new Set(), playlistEntryNodes: [], playlistImportSubmitting: false,
   readingStatus: { revision: 0, needs_update: false, stale_kinds: []}, readingVersions: [],
   languages: [], languageMaxCandidates: 4, subtitleRevisions: [],
   chatHistory: [], chatToken: 0, activeGenerationId: null, askSnapshot: null,
@@ -25,12 +27,12 @@ const state = {
   subtitleLayoutSelectedCue: null, subtitleLayoutDialogVideoId: null,
 };
 const libraryVideoButtons = new Map();
-let nativeCaptionTrackUrl = "";
-let nativeCaptionTrackSignature = "";
 
 const AI_KEY_HINT = "請先設定 AI 服務金鑰（VIDORA_CHAT_API_KEY 或 OPENAI_API_KEY）";
 const TRANSCRIPTION_KEY_HINT = "請先設定轉錄服務金鑰（VIDORA_TRANSCRIPTION_API_KEY 或 OPENAI_API_KEY）";
-const MISSING_TRANSLATION = "（尚未翻譯）";
+const MISSING_TRANSLATION = VidoraCaptions.MISSING_TRANSLATION;
+const PROCESSING_NOTICE_DISMISSAL_PREFIX = "vidora:processing-notice-dismissed:";
+const processingNoticeDismissedInMemory = new Set();
 
 async function request(path, options = {}) {
   const response = await fetch(path, options);
@@ -276,29 +278,7 @@ function clearSubtitleLayoutState() {
 }
 
 function subtitleLayoutItems(value) {
-  if (!value || typeof value !== "object") return [];
-  if (Array.isArray(value)) return value;
-  for (const key of ["layouts", "layout_results", "results", "cues", "segments", "items"]) {
-    if (Array.isArray(value[key])) return value[key];
-  }
-  // History rows carry summary lines and a revision UUID, not a standalone cue.
-  const history = value.layout_revision != null && value.cue_id == null
-    && value.source_text == null && value.translated_text == null
-    && ("layout_json" in value || "layout" in value);
-  const cue = value.cue_id != null || value.source_text != null || value.translated_text != null
-    || Array.isArray(value.source_lines) || Array.isArray(value.translated_lines)
-    || (value.source && typeof value.source === "object")
-    || (value.translated && typeof value.translated === "object");
-  if (cue && !history) return [value];
-  for (const nested of [value.layout_json, value.layout]) {
-    if (nested && typeof nested === "object" && nested !== value) {
-      const items = subtitleLayoutItems(nested);
-      if (items.length) return items;
-    }
-  }
-  if ("layout_json" in value || "layout" in value) return [];
-  if (value.id != null || value.ordinal != null) return [value];
-  return [];
+  return VidoraCaptions.layoutItems(value);
 }
 
 function normaliseSubtitleLayoutPayload(payload) {
@@ -320,29 +300,11 @@ function normaliseSubtitleLayoutPayload(payload) {
 }
 
 function canonicalCaptionLanguage(value) {
-  if (value && typeof value === "object") {
-    return canonicalCaptionLanguage(value.mode ?? value.language_mode);
-  }
-  const mode = String(value ?? "").trim().toLowerCase();
-  return ["original", "translated", "bilingual"].includes(mode) ? mode : null;
+  return VidoraCaptions.canonicalLanguage(value);
 }
 
 function subtitleLayoutLanguageMode(value) {
-  if (!value || typeof value !== "object") return null;
-  const candidates = [
-    value.language_mode,
-    value.layout_context?.language_mode,
-    value.layout_json?.language_mode,
-    value.layout?.language_mode,
-    value.metadata?.language_mode,
-    value.layout_json?.layout_context?.language_mode,
-    value.layout?.layout_context?.language_mode,
-  ];
-  for (const candidate of candidates) {
-    const mode = canonicalCaptionLanguage(candidate);
-    if (mode) return mode;
-  }
-  return null;
+  return VidoraCaptions.layoutLanguage(value);
 }
 
 function activeCaptionLanguageDefault() {
@@ -350,9 +312,7 @@ function activeCaptionLanguageDefault() {
 }
 
 function playerCaptionMode() {
-  const settings = state.video?.settings || {};
-  if (settings.caption_mode === "none") return "none";
-  return canonicalCaptionLanguage(settings.caption_language_override) || activeCaptionLanguageDefault();
+  return VidoraCaptions.captionMode(state.video?.settings, state.activeSubtitleLayout);
 }
 
 function playerCaptionSelection() {
@@ -371,20 +331,7 @@ function selectPlayerCaptionMode(mode) {
 }
 
 function subtitleLayoutCueFor(segment, index, layout = state.activeSubtitleLayout) {
-  const items = subtitleLayoutItems(layout);
-  if (!items.length) return null;
-  const id = segment?.id ?? segment?.cue_id;
-  const ordinal = segment?.ordinal;
-  let match = items.find((item) => item && id != null
-    && String(item.cue_id ?? item.id ?? "") === String(id));
-  if (!match && ordinal != null) {
-    match = items.find((item) => item && item.ordinal != null
-      && (id == null || (item.cue_id == null && item.id == null))
-      && String(item.ordinal) === String(ordinal));
-  }
-  if (!match && items[index] && items.every((item) => item
-      && item.id == null && item.cue_id == null && item.ordinal == null)) match = items[index];
-  return match || null;
+  return VidoraCaptions.layoutCueFor(segment, index, layout);
 }
 
 function explicitSubtitleLines(cue, language) {
@@ -1112,6 +1059,7 @@ async function openVideo(videoId) {
   state.subtitleLayoutRequestToken += 1;
   clearSubtitleLayoutState();
   state.video = payload.video;
+  captionEngine.clear();
   document.body.classList.remove("library-open");
   $("#mobileLibraryButton").setAttribute("aria-expanded", "false");
   $("#studyView").classList.add("assistant-collapsed");
@@ -1165,7 +1113,6 @@ async function openVideo(videoId) {
   renderVideoNav();
   renderTranscript();
   renderGlossary();
-  applySettings();
   $("#transcriptSearch").value = "";
   $("#askFrameAttachment").hidden = true;
   state.promptIndex = -1;
@@ -1209,6 +1156,7 @@ async function openVideo(videoId) {
     player.hidden = true;
     $("#playerPlaceholder").hidden = false;
   }
+  applySettings();
   // Everything below is optional detail: it loads beside the player instead of
   // holding the switch up.
   void loadSubtitleLayouts(videoId, state.subtitleLayoutRequestToken);
@@ -1425,7 +1373,208 @@ function switchAddVideoTab(tab) {
   else $("#chooseUploadFileButton").focus();
 }
 
+function youtubeImportChoices(url) {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+    const youtube = /(^|\.)youtube(-nocookie)?\.com$/.test(host) || host === "youtu.be";
+    const playlist = youtube && !!parsed.searchParams.get("list");
+    const videoId = host === "youtu.be" ? parsed.pathname.split("/")[1] : parsed.searchParams.get("v");
+    return { playlist, single: playlist && /^[A-Za-z0-9_-]{11}$/.test(videoId || "") };
+  } catch { return { playlist: false, single: false }; }
+}
+
+function updateUrlImportModeChoice() {
+  const choices = youtubeImportChoices($("#videoUrlInput").value.trim());
+  $("#urlImportModeChoice").hidden = !choices.single;
+  if (!choices.single) $("#urlImportModeSelect").value = "playlist";
+  if (!state.playlistImportPreview) {
+    $("#submitUrlImportButton").textContent = choices.playlist && $("#urlImportModeSelect").value !== "single"
+      ? "預覽播放清單" : "匯入此影片";
+  }
+}
+
+function setPlaylistImportOptionsDisabled(disabled) {
+  ["#urlImportFolderSelect", "#importLanguageMode", "#addImportLanguageCandidateButton"]
+    .forEach((selector) => { const control = $(selector); if (control) control.disabled = disabled; });
+  const language = $("#transcriptionLanguageSelect");
+  if (language) language.disabled = disabled || $("#importLanguageMode").value === "auto";
+  $("#importLanguageCandidateList")?.querySelectorAll("button").forEach((button) => { button.disabled = disabled; });
+}
+
+function setPlaylistConfirmationPending(pending) {
+  state.playlistImportSubmitting = pending;
+  ["#videoUrlInput", "#urlImportModeSelect", "#playlistSearchInput", "#selectAllPlaylistEntriesButton",
+    "#deselectAllPlaylistEntriesButton", "#cancelPlaylistPreviewButton", "#cancelUrlImportButton",
+    "#closeAddVideoButton", "#urlImportTab", "#fileUploadTab"]
+    .forEach((selector) => { $(selector).disabled = pending; });
+  state.playlistEntryNodes.forEach(({ checkbox, selectable }) => { checkbox.disabled = pending || !selectable; });
+  setPlaylistImportOptionsDisabled(pending);
+  updatePlaylistSelectionCount();
+}
+
+function updatePlaylistConfirmationOptions() {
+  if (!state.playlistImportPreview) return;
+  const folderId = activeFolderId($("#urlImportFolderSelect").value);
+  const folder = state.activeFolders.find((item) => item.id === folderId);
+  const selection = languageSelectionFrom("import");
+  const language = selection.mode === "auto" ? "自動偵測" : selection.ids.map(languageLabel).join("、");
+  $("#playlistConfirmationOptions").textContent = `確認後才會下載所選影片。資料夾：${folder?.name || "預設資料夾"}；語音語言：${language || "請選擇語言"}。可在上方調整設定。`;
+}
+
+function resetPlaylistImportPanel() {
+  const panel = $("#playlistImportPreview");
+  if (panel) panel.hidden = true;
+  const list = $("#playlistEntryList");
+  if (list) list.replaceChildren();
+  const description = $("#playlistPreviewDescription");
+  if (description) description.textContent = "";
+  const count = $("#playlistSelectionCount");
+  if (count) count.textContent = "";
+  const search = $("#playlistSearchInput");
+  if (search) search.value = "";
+  const submit = $("#submitUrlImportButton");
+  if (submit) {
+    submit.hidden = false;
+    submit.disabled = false;
+    submit.textContent = "預覽播放清單／開始處理";
+  }
+  const confirm = $("#importSelectedPlaylistButton");
+  if (confirm) {
+    confirm.disabled = true;
+    confirm.textContent = "匯入所選影片";
+  }
+  const cancel = $("#cancelUrlImportButton");
+  if (cancel) cancel.disabled = false;
+  const close = $("#closeAddVideoButton");
+  if (close) close.disabled = false;
+  state.playlistEntryNodes = [];
+  state.playlistSelectedIds = new Set();
+  setPlaylistConfirmationPending(false);
+  const options = $("#playlistConfirmationOptions");
+  if (options) options.textContent = "";
+}
+
+function discardPlaylistImportPreview(message = "") {
+  const preview = state.playlistImportPreview;
+  state.playlistPreviewRequestToken += 1;
+  state.playlistPreviewRequestUrl = "";
+  state.playlistImportPreview = null;
+  resetPlaylistImportPanel();
+  if (preview?.preview_id) {
+    request("/api/videos/import-url/cancel", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ preview_id: preview.preview_id }),
+    }).catch(() => {});
+  }
+  if (message) {
+    const status = $("#urlImportStatus");
+    status.textContent = message;
+    status.hidden = false;
+  }
+}
+
+function updatePlaylistSelectionCount() {
+  const count = $("#playlistSelectionCount");
+  const confirm = $("#importSelectedPlaylistButton");
+  const selected = state.playlistSelectedIds.size;
+  const available = state.playlistEntryNodes.filter((entry) => entry.selectable).length;
+  if (count) count.textContent = `已選 ${selected} 部影片（共 ${available} 部可匯入影片）`;
+  if (confirm) confirm.disabled = selected === 0 || state.playlistImportSubmitting;
+  updatePlaylistConfirmationOptions();
+}
+
+function filterPlaylistEntries() {
+  const query = String($("#playlistSearchInput")?.value || "").trim().toLocaleLowerCase();
+  let visible = 0;
+  state.playlistEntryNodes.forEach(({ node, title, id }) => {
+    node.hidden = !!query && !`${title} ${id}`.toLocaleLowerCase().includes(query);
+    if (!node.hidden) visible += 1;
+  });
+  const noResults = $("#playlistNoSearchResults");
+  if (noResults) noResults.hidden = visible > 0 || !query;
+}
+
+function renderPlaylistImportPreview(preview) {
+  state.playlistImportPreview = preview;
+  state.playlistSelectedIds = new Set();
+  state.playlistEntryNodes = [];
+  const panel = $("#playlistImportPreview");
+  const list = $("#playlistEntryList");
+  list.replaceChildren();
+  const entries = Array.isArray(preview.entries) ? preview.entries : [];
+  const skipped = Number(preview.skipped_count) || 0;
+  const total = preview.total_count != null && Number.isFinite(Number(preview.total_count))
+    ? Number(preview.total_count) : entries.length + skipped;
+  const notes = [`${entries.length} 部可選影片`];
+  if (skipped) notes.push(`${skipped} 個無法提供或重複的項目已略過`);
+  if (preview.truncated) notes.push("YouTube 回報清單內容不完整；僅能選取以下已讀取的項目");
+  if (preview.expires_at) notes.push("預覽有效 30 分鐘");
+  $("#playlistPreviewDescription").textContent = `${preview.playlist_title || "YouTube 播放清單"} · ${notes.join("；")}（共 ${total} 個項目）`;
+  const rows = [
+    ...entries.map((entry, index) => ({ ...entry, position: entry.position || index + 1, selectable: true })),
+    ...(Array.isArray(preview.skipped_entries) ? preview.skipped_entries : []).map((entry) => ({ ...entry, selectable: false })),
+  ].sort((a, b) => (a.position || Infinity) - (b.position || Infinity));
+  rows.forEach((entry) => {
+    const id = entry.selectable ? String(entry.id || "") : "";
+    const title = String(entry.title || "YouTube 影片");
+    const label = document.createElement("label");
+    label.className = `playlist-entry${entry.selectable ? "" : " playlist-entry-unavailable"}`;
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.value = id;
+    checkbox.disabled = !entry.selectable;
+    checkbox.setAttribute("aria-label", entry.selectable ? `選取 ${title}` : `${title}（已略過）`);
+    checkbox.addEventListener("change", () => {
+      if (!entry.selectable || state.playlistImportSubmitting) return;
+      if (checkbox.checked) state.playlistSelectedIds.add(id);
+      else state.playlistSelectedIds.delete(id);
+      updatePlaylistSelectionCount();
+    });
+    label.append(checkbox);
+    if (entry.thumbnail_url) {
+      const image = document.createElement("img");
+      image.className = "playlist-entry-thumbnail";
+      image.src = entry.thumbnail_url;
+      image.alt = "";
+      image.loading = "lazy";
+      image.referrerPolicy = "no-referrer";
+      image.addEventListener("error", () => { image.hidden = true; });
+      label.append(image);
+    }
+    const copy = document.createElement("span");
+    copy.className = "playlist-entry-copy";
+    const titleNode = document.createElement("span");
+    titleNode.textContent = title;
+    const metadata = document.createElement("span");
+    metadata.className = "playlist-entry-meta";
+    const duration = entry.duration_ms != null ? formatTime(entry.duration_ms) : "片長未提供";
+    metadata.textContent = `#${entry.position || "?"} · ${entry.selectable ? duration : entry.reason || "無法匯入，已略過"}`;
+    copy.append(titleNode, metadata);
+    label.append(copy);
+    list.append(label);
+    state.playlistEntryNodes.push({ id, title, node: label, checkbox, selectable: entry.selectable });
+  });
+  panel.hidden = false;
+  $("#submitUrlImportButton").hidden = true;
+  $("#urlImportStatus").hidden = true;
+  $("#urlImportStatus").textContent = "";
+  setPlaylistConfirmationPending(false);
+  filterPlaylistEntries();
+}
+
+async function cancelStalePlaylistPreview(previewId) {
+  if (!previewId) return;
+  try {
+    await request("/api/videos/import-url/cancel", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ preview_id: previewId }),
+    });
+  } catch {}
+}
+
 function showUrlImportDialog(initialTab = "url", targetVideoId = null) {
+  discardPlaylistImportPreview();
   const dialog = $("#videoUrlDialog");
   state.uploadTargetId = targetVideoId;
   $("#videoUrlForm").reset();
@@ -1438,12 +1587,15 @@ function showUrlImportDialog(initialTab = "url", targetVideoId = null) {
   $("#uploadStatus").textContent = "";
   $("#uploadVideoButton").disabled = true;
   $("#videoUrlInput").value = "";
+  $("#urlImportModeSelect").value = "playlist";
+  updateUrlImportModeChoice();
   $("#urlImportStatus").hidden = true;
   $("#urlImportStatus").textContent = "";
   $("#submitUrlImportButton").disabled = false;
-  $("#submitUrlImportButton").textContent = "開始處理";
+  $("#submitUrlImportButton").textContent = "預覽播放清單／開始處理";
   $("#cancelUrlImportButton").disabled = false;
   $("#closeAddVideoButton").disabled = false;
+  resetPlaylistImportPanel();
   // A new import starts from automatic detection, not from the last video.
   state.importLanguage = { mode: "auto", ids: [] };
   renderLanguagePicker("import", state.importLanguage);
@@ -1452,15 +1604,23 @@ function showUrlImportDialog(initialTab = "url", targetVideoId = null) {
 }
 
 async function importVideoFromUrl(url) {
+  if (state.playlistImportSubmitting || state.playlistImportPreview) return;
   const submit = $("#submitUrlImportButton");
   const cancel = $("#cancelUrlImportButton");
   const status = $("#urlImportStatus");
   const selection = checkedLanguageSelection("import");
   if (!selection) return;
+  const choices = youtubeImportChoices(url);
+  const importMode = choices.single && $("#urlImportModeSelect").value === "single" ? "single" : "playlist";
+  const potentialPlaylist = choices.playlist && importMode === "playlist";
+  const requestToken = ++state.playlistPreviewRequestToken;
+  state.playlistPreviewRequestUrl = potentialPlaylist ? url : "";
   submit.disabled = true;
-  cancel.disabled = true;
-  submit.textContent = "正在加入…";
-  status.textContent = "已送出網址；下載與後續處理會在背景執行，播放清單會拆成個別影片。";
+  cancel.disabled = false;
+  submit.textContent = potentialPlaylist ? "正在讀取播放清單…" : "正在加入…";
+  status.textContent = potentialPlaylist
+    ? "正在讀取播放清單項目；此步驟不會建立影片或背景工作。"
+    : "正在加入影片；下載與後續處理會在背景執行。";
   status.hidden = false;
   try {
     const result = await request("/api/videos/import-url", {
@@ -1468,26 +1628,78 @@ async function importVideoFromUrl(url) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         url, folder_id: activeFolderId($("#urlImportFolderSelect").value),
-        language_selection: selection,
+        language_selection: selection, ...(choices.playlist ? { import_mode: importMode } : {}),
       }),
     });
-    $("#videoUrlDialog").close();
-    const importedVideos = Array.isArray(result.videos) ? result.videos : [result.video].filter(Boolean);
-    if (importedVideos.length) await refreshVideos(importedVideos[0].id);
-    if (Array.isArray(result.videos)) {
-      const count = Number(result.imported_count) || importedVideos.length;
-      const skipped = Number(result.skipped_count) || 0;
-      const message = [`播放清單已加入 ${count} 部影片，背景下載與處理已開始`];
-      if (skipped) message.push(`略過 ${skipped} 個無法匯入或超出上限的項目`);
-      notify(message.join("；"));
-    } else {
-      notify("影片已加入清單，背景下載與處理已開始");
+    if (result.preview_id) {
+      if (requestToken !== state.playlistPreviewRequestToken
+          || state.playlistPreviewRequestUrl !== url
+          || !$("#videoUrlDialog").open
+          || $("#videoUrlInput").value.trim() !== url) {
+        await cancelStalePlaylistPreview(result.preview_id);
+        return;
+      }
+      renderPlaylistImportPreview(result);
+      return;
     }
+    $("#videoUrlDialog").close();
+    const importedVideos = [result.video].filter(Boolean);
+    if (importedVideos.length) await refreshVideos(importedVideos[0].id);
+    notify("影片已加入清單，背景下載與處理已開始");
   } catch (error) {
+    if (potentialPlaylist && requestToken !== state.playlistPreviewRequestToken) return;
     status.textContent = error.message;
+    status.hidden = false;
     submit.disabled = false;
     cancel.disabled = false;
     submit.textContent = "重試匯入";
+  }
+}
+
+async function importSelectedPlaylistVideos() {
+  const preview = state.playlistImportPreview;
+  if (!preview?.preview_id || state.playlistSelectedIds.size === 0 || state.playlistImportSubmitting) return;
+  const selection = checkedLanguageSelection("import");
+  if (!selection) return;
+  const requestToken = state.playlistPreviewRequestToken;
+  const selectedIds = [...state.playlistSelectedIds];
+  const folderId = activeFolderId($("#urlImportFolderSelect").value);
+  setPlaylistConfirmationPending(true);
+  const status = $("#urlImportStatus");
+  const confirm = $("#importSelectedPlaylistButton");
+  confirm.disabled = true;
+  confirm.textContent = "正在匯入所選影片…";
+  $("#cancelUrlImportButton").disabled = true;
+  $("#closeAddVideoButton").disabled = true;
+  status.textContent = `正在建立 ${selectedIds.length} 部所選影片的背景工作…`;
+  status.hidden = false;
+  try {
+    const result = await request("/api/videos/import-url/confirm", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        preview_id: preview.preview_id, selected_ids: selectedIds,
+        folder_id: folderId, language_selection: selection,
+      }),
+    });
+    if (requestToken !== state.playlistPreviewRequestToken || state.playlistImportPreview?.preview_id !== preview.preview_id) return;
+    const importedVideos = Array.isArray(result.videos) ? result.videos : [];
+    state.playlistImportPreview = null;
+    state.playlistPreviewRequestUrl = "";
+    state.playlistPreviewRequestToken += 1;
+    resetPlaylistImportPanel();
+    $("#videoUrlDialog").close();
+    if (importedVideos.length) await refreshVideos(importedVideos[0].id);
+    const count = Number(result.imported_count) || importedVideos.length;
+    const skipped = Number(result.skipped_count) || 0;
+    const message = [`已加入 ${count} 部所選影片，背景下載與處理已開始`];
+    if (skipped) message.push(`${skipped} 個無法提供的播放清單項目已略過`);
+    notify(message.join("；"));
+  } catch (error) {
+    if (requestToken !== state.playlistPreviewRequestToken || state.playlistImportPreview?.preview_id !== preview.preview_id) return;
+    status.textContent = error.message;
+    status.hidden = false;
+    confirm.textContent = "匯入所選影片";
+    setPlaylistConfirmationPending(false);
   }
 }
 
@@ -1769,14 +1981,6 @@ function renderTranscript() {
     seek.addEventListener("click", () => seekTo(segment.start_ms));
     const copy = document.createElement("div");
     copy.className = "transcript-copy";
-    if (segment.speaker) {
-      const speaker = document.createElement("span");
-      speaker.className = "speaker-badge";
-      speaker.textContent = segment.speaker;
-      speaker.title = `發言者 ${segment.speaker}`;
-      speaker.setAttribute("aria-label", `發言者 ${segment.speaker}`);
-      copy.append(speaker);
-    }
     const original = document.createElement("p");
     appendHighlighted(original, segment.source_text, query);
     copy.append(original);
@@ -1899,750 +2103,51 @@ function seekTo(milliseconds) {
   player.play().catch(() => {});
 }
 
-const CAPTION_STYLE_GROUP_LABELS = {
-  text: "文字", colour: "顏色", outline: "描邊與陰影",
-  placement: "位置與邊距", scale: "縮放與間距", advanced: "進階",
-};
-// The bounds the interface shows come from the server schema, so a value the
-// page accepts is a value the server keeps (G07).
-const FALLBACK_CAPTION_STYLE_SCHEMA = {
-  groups: ["text", "colour", "outline", "placement", "scale", "advanced"],
-  fields: [
-    { group: "text", key: "font_family", type: "text", default: "Arial", max_length: 64, label: "字型" },
-    { group: "text", key: "font_size", type: "int", default: 22, min: 12, max: 48, label: "字級" },
-    { group: "text", key: "bold", type: "bool", default: false, label: "粗體" },
-    { group: "colour", key: "font_color", type: "colour", default: "#ffffff", label: "主要顏色" },
-    { group: "colour", key: "background_color", type: "colour", default: "#111827", label: "背景顏色" },
-    { group: "colour", key: "background_opacity", type: "int", default: 78, min: 0, max: 100, label: "背景透明度", suffix: "%" },
-    { group: "outline", key: "border_style", type: "choice", default: "box", choices: [["box", "背景方框"], ["outline", "文字描邊"]], label: "邊框樣式" },
-    { group: "outline", key: "outline_width", type: "int", default: 1, min: 0, max: 6, label: "描邊寬度" },
-    { group: "placement", key: "caption_alignment", type: "int", default: 2, min: 1, max: 9, label: "九宮格位置" },
-    { group: "scale", key: "scale_x", type: "int", default: 100, min: 10, max: 200, label: "水平縮放", suffix: "%" },
-    { group: "scale", key: "rotation", type: "int", default: 0, min: -180, max: 180, label: "旋轉" },
-    { group: "advanced", key: "inline_font_scale", type: "bool", default: false, label: "允許文字內的 {\\fs} 覆寫字級" },
-  ],
-};
+const captionEngine = VidoraCaptions.create({
+  player: $("#videoPlayer"), container: $("#playerWrap"),
+  overlay: $("#captionOverlay"), source: $("#captionSource"), translation: $("#captionTranslation"),
+  track: $("#nativeCaptionTrack"), panel: $("#captionStylePanel"), controlPrefix: "captionStyle_",
+  schema: () => state.config.caption_style,
+  data: () => state.video ? {
+    id: state.video.id, revision: state.video.current_subtitle_revision || 0,
+    duration_ms: state.video.duration_ms, settings: state.video.settings,
+    segments: activeSegments(), translation_cues: activeTranslationCues(), layout: state.activeSubtitleLayout,
+  } : null,
+  onStyleInput: () => saveSettings(),
+  onPresentationChange: (presentation) => {
+    $("#captionFormatNote").textContent = presentation.note;
+    $("#captionFormatNote").hidden = false;
+  },
+});
 
 function captionStyleSchema() {
-  const schema = state.config.caption_style;
-  return schema?.fields?.length ? schema : FALLBACK_CAPTION_STYLE_SCHEMA;
+  return captionEngine.schema();
 }
 
-// ASS names one font, so a Latin face would drop its CJK glyphs; the overlay
-// keeps a CJK-safe fallback stack after the chosen family (G07).
-const CAPTION_FALLBACK_FONTS = '"PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
-// The translation is the line the viewer reads; the original stays as a
-// smaller reference above it.
-const CAPTION_SOURCE_FONT_SCALE = 0.72;
-
-function captionFontStack(family) {
-  const chosen = String(family || "").trim().replace(/["',]/g, "");
-  return chosen ? `"${chosen}", ${CAPTION_FALLBACK_FONTS}` : CAPTION_FALLBACK_FONTS;
-}
-
-function captionStyleControlId(key) {
-  return `captionStyle_${key}`;
-}
-
-function captionStyleInput(key) {
-  return $(`#${captionStyleControlId(key)}`);
-}
-
-/** Build the whole style panel from the schema; nothing here is hand-written. */
 function renderCaptionStylePanel() {
-  const panel = $("#captionStylePanel");
-  if (!panel) return;
-  const schema = captionStyleSchema();
-  const existing = panel.children.length;
-  if (existing) { /* rebuilt below on every config change */ }
-  panel.replaceChildren();
-  schema.groups.forEach((group) => {
-    const fields = schema.fields.filter((field) => field.group === group);
-    if (!fields.length) return;
-    const section = document.createElement("div");
-    section.className = "caption-style-group";
-    const heading = document.createElement("div");
-    heading.className = "caption-style-group-title";
-    heading.textContent = CAPTION_STYLE_GROUP_LABELS[group] || group;
-    section.append(heading);
-    const grid = document.createElement("div");
-    grid.className = "caption-style-grid";
-    fields.forEach((field) => grid.append(captionStyleControl(field)));
-    section.append(grid);
-    panel.append(section);
-  });
+  captionEngine.renderControls();
 }
 
-function captionStyleControl(field) {
-  const label = document.createElement("label");
-  label.className = `setting-label caption-style-field ${field.type}`;
-  label.setAttribute("for", captionStyleControlId(field.key));
-  const caption = document.createElement("span");
-  caption.textContent = field.label;
-  const value = document.createElement("span");
-  value.className = "caption-style-value";
-  value.id = `${captionStyleControlId(field.key)}Value`;
-  label.append(caption, value);
-  if (field.type === "bool") {
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.id = captionStyleControlId(field.key);
-    label.append(input);
-    return label;
-  }
-  if (field.type === "choice") {
-    const select = document.createElement("select");
-    select.id = captionStyleControlId(field.key);
-    (field.choices || []).forEach(([optionValue, optionLabel]) => {
-      const option = document.createElement("option");
-      option.value = optionValue;
-      option.textContent = optionLabel;
-      select.append(option);
-    });
-    label.append(select);
-    return label;
-  }
-  const input = document.createElement("input");
-  input.id = captionStyleControlId(field.key);
-  if (field.type === "colour") {
-    input.type = "color";
-  } else if (field.type === "int") {
-    input.type = "range";
-    input.min = String(field.min ?? 0);
-    input.max = String(field.max ?? 100);
-    input.step = "1";
-  } else {
-    input.type = "text";
-    if (field.max_length) input.maxLength = field.max_length;
-  }
-  label.append(input);
-  return label;
-}
-
-/** The size, colour and outline both playback and the exported files start from.
- *
- * Keeping one source means a change of style is not silently different between
- * what the viewer sees and what the ASS/VTT export contains (G06、G07).
- */
-function captionStyle(settings = state.video?.settings || {}) {
-  const schema = captionStyleSchema();
-  // Every value runs through the schema, so the preview cannot show a number the
-  // export would refuse (G07).
-  const values = {};
-  schema.fields.forEach((field) => {
-    const raw = settings[field.key];
-    if (field.type === "int") {
-      const parsed = Number(raw);
-      values[field.key] = Number.isFinite(parsed)
-        ? Math.max(field.min ?? 0, Math.min(field.max ?? 100, Math.round(parsed)))
-        : field.default;
-    } else if (field.type === "bool") {
-      values[field.key] = raw === undefined ? field.default : Boolean(raw);
-    } else if (field.type === "choice") {
-      const choices = (field.choices || []).map(([value]) => value);
-      values[field.key] = choices.includes(raw) ? raw : field.default;
-    } else {
-      values[field.key] = String(raw ?? field.default);
-    }
-  });
-  const alignment = values.caption_alignment || 2;
-  return {
-    values,
-    fontSize: values.font_size,
-    fontColor: values.font_color,
-    background: hexToRgba(values.background_color, (values.background_opacity ?? 78) / 100),
-    position: alignment >= 7 ? "top" : alignment >= 4 ? "middle" : "bottom",
-    horizontal: (alignment - 1) % 3,
-    alignment,
-    borderStyle: values.border_style,
-    outline: values.outline_width,
-    shadow: values.shadow_depth,
-    format: settings.caption_format === "ass" ? "ass" : "vtt",
-  };
-}
-
-/** How the browser can present the chosen format, told honestly (G06). */
 function captionPresentation() {
-  const style = captionStyle();
-  if (style.format === "ass") {
-    return {
-      format: "ass",
-      approximate: true,
-      note: "ASS 目前由 Vidora 樣式層近似呈現；複雜特效及部分進階欄位仍以輸出的 ASS 檔為準。",
-    };
-  }
-  return { format: "vtt", approximate: false, note: "畫面使用原生 WebVTT 字幕軌；瀏覽器會依 cue 時間呈現字幕。" };
-}
-
-function nativeVttEscape(value) {
-  return String(value ?? "").replace(/\0/g, "").replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-function speakerText(value, speaker) {
-  const label = String(speaker ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
-  const text = String(value ?? "");
-  return label && text ? `${label}: ${text}` : text;
-}
-
-function commonSpeaker(labels) {
-  const found = new Set(labels.map((label) => String(label ?? "").trim()).filter(Boolean));
-  return found.size === 1 ? [...found][0] : "";
-}
-
-function cueSpeaker(cue, segments) {
-  const ids = Array.isArray(cue?.source_segment_ids) ? cue.source_segment_ids : [];
-  return commonSpeaker(ids.map((id) => {
-    const source = segments.find((item) => String(item.id) === String(id));
-    return source?.speaker || "";
-  }));
-}
-
-function withSpeakerPrefix(lines, speaker) {
-  const text = Array.isArray(lines) ? lines.join("\n") : String(lines ?? "");
-  return text ? speakerText(text, speaker).split("\n") : [];
-}
-
-function nativeVttTime(milliseconds) {
-  const value = Math.max(0, Number(milliseconds) || 0) / 1000;
-  const hours = Math.floor(value / 3600);
-  const minutes = Math.floor((value % 3600) / 60);
-  const seconds = (value % 60).toFixed(3).padStart(6, "0");
-  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${seconds}`;
-}
-
-function nativeVttCueSettings(style) {
-  const alignment = style.alignment;
-  const left = Math.max(0, Math.min(20, style.values.margin_l / 1920 * 100));
-  const right = Math.max(0, Math.min(20, style.values.margin_r / 1920 * 100));
-  const vertical = Math.max(0, Math.min(20, style.values.margin_v / 1080 * 100));
-  const row = alignment >= 7 ? "top" : alignment >= 4 ? "middle" : "bottom";
-  const column = (alignment - 1) % 3;
-  const line = row === "top" ? vertical : row === "middle" ? 50 : 100 - vertical;
-  const position = column === 0 ? left : column === 1 ? 50 : 100 - right;
-  const align = column === 0 ? "start" : column === 1 ? "center" : "end";
-  const size = Math.max(30, 100 - left - right);
-  return `line:${line.toFixed(2)}% position:${position.toFixed(2)}% align:${align} size:${size.toFixed(2)}%`;
-}
-
-function nativeVttCaptionPayload(style) {
-  const segments = activeSegments();
-  const translationCues = activeTranslationCues();
-  const mode = playerCaptionMode();
-  if (!segments.length || mode === "none") return "WEBVTT\n\n";
-  const boundaries = new Set();
-  if (mode !== "translated") {
-    segments.forEach((item) => { boundaries.add(Number(item.start_ms)); boundaries.add(Number(item.end_ms)); });
-  }
-  if (mode !== "original") {
-    if (translationCues.length) {
-      translationCues.forEach((item) => { boundaries.add(Number(item.start_ms)); boundaries.add(Number(item.end_ms)); });
-    } else {
-      segments.forEach((item) => { boundaries.add(Number(item.start_ms)); boundaries.add(Number(item.end_ms)); });
-    }
-  }
-  const times = [...boundaries].filter(Number.isFinite).sort((left, right) => left - right);
-  const cues = [];
-  for (let index = 0; index + 1 < times.length; index += 1) {
-    const start = times[index];
-    const end = times[index + 1];
-    if (end <= start) continue;
-    const at = start + (end - start) / 2;
-    const segmentIndex = segments.findIndex((item) => at >= item.start_ms && at < item.end_ms);
-    const segment = segmentIndex < 0 ? null : segments[segmentIndex];
-    const translationCue = translationCues.find((item) => at >= item.start_ms && at < item.end_ms);
-    const translatedText = translationCue?.text || (!translationCues.length ? segment?.translated_text : "")
-      || (segment?.source_text && mode !== "original" ? MISSING_TRANSLATION : "");
-    const row = segment ? _subtitleLayoutRowForSegment(segment, segmentIndex) : null;
-    const sourceSpeaker = mode === "translated" ? "" : segment?.speaker || "";
-    const translationSpeaker = translationCue
-      ? cueSpeaker(translationCue, segments)
-      : segment?.speaker || "";
-    const sourceLines = mode === "translated" ? [] : withSpeakerPrefix(
-      _subtitleLayoutLines(row, "source", segment?.source_text || ""), sourceSpeaker,
-    );
-    const translationLines = mode === "original" ? [] : withSpeakerPrefix(translationCue
-      ? [translationCue.text]
-      : _subtitleLayoutLines(row, "translated", translatedText), translationSpeaker);
-    const parts = [];
-    if (translationLines.join("")) parts.push(`<c.translation>${nativeVttEscape(translationLines.join("\n"))}</c>`);
-    if (sourceLines.join("")) parts.push(`<c.source>${nativeVttEscape(sourceLines.join("\n"))}</c>`);
-    if (parts.length) cues.push({ start, end, text: parts.join("\n") });
-  }
-  const settings = nativeVttCueSettings(style);
-  return `WEBVTT\n\n${cues.map((cue, index) => (
-    `${index + 1}\n${nativeVttTime(cue.start)} --> ${nativeVttTime(cue.end)} ${settings}\n${cue.text}`
-  )).join("\n\n")}\n`;
-}
-
-function ensureNativeCaptionStyle(style, player) {
-  const element = $("#nativeCaptionStyle");
-  if (!element) return;
-  const rect = player.getBoundingClientRect?.() || {};
-  const scale = player.videoWidth > 0 && rect.width > 0 ? rect.width / player.videoWidth : 1;
-  const size = Math.max(12, style.fontSize * 1.9 * scale);
-  const sourceSize = Math.max(9, size * CAPTION_SOURCE_FONT_SCALE);
-  const primary = /^#[0-9a-f]{3,6}$/i.test(style.fontColor) ? style.fontColor : "#ffffff";
-  const outline = /^#[0-9a-f]{3,6}$/i.test(style.values.outline_color) ? style.values.outline_color : "#000000";
-  const fill = style.borderStyle === "outline" ? "transparent" : style.background;
-  const stroke = Math.min(12, style.outline);
-  const shadow = Math.min(12, style.shadow * 2);
-  const effects = [];
-  if (stroke) {
-    for (const [x, y] of [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]]) {
-      effects.push(`${x * stroke}px ${y * stroke}px 0 ${outline}`);
-    }
-  }
-  if (shadow) effects.push(`0 ${shadow}px ${shadow}px ${outline}`);
-  element.textContent = `#videoPlayer::cue{font-family:${captionFontStack(style.values.font_family)};font-size:${size.toFixed(2)}px;font-weight:${style.values.bold ? 700 : 400};font-style:${style.values.italic ? "italic" : "normal"};color:${primary};background-color:${fill};text-shadow:${effects.join(",") || "none"};text-decoration:${[style.values.underline ? "underline" : "", style.values.strikeout ? "line-through" : ""].filter(Boolean).join(" ") || "none"};letter-spacing:${style.values.spacing}px}#videoPlayer::cue(.source){color:${primary};font-size:${sourceSize.toFixed(2)}px}#videoPlayer::cue(.translation){color:${primary};font-size:${size.toFixed(2)}px}`;
-}
-
-function clearNativeCaptionTrack() {
-  const element = $("#nativeCaptionTrack");
-  if (element?.track) element.track.mode = "disabled";
-  if (element?.removeAttribute) element.removeAttribute("src");
-  if (nativeCaptionTrackUrl && typeof URL !== "undefined" && URL.revokeObjectURL) {
-    URL.revokeObjectURL(nativeCaptionTrackUrl);
-  }
-  nativeCaptionTrackUrl = "";
-  nativeCaptionTrackSignature = "";
-}
-
-function syncNativeVttTrack() {
-  const element = $("#nativeCaptionTrack");
-  const player = $("#videoPlayer");
-  const style = captionStyle();
-  if (!element?.track || !state.video || player.hidden || style.format !== "vtt") {
-    if (nativeCaptionTrackUrl) clearNativeCaptionTrack();
-    return false;
-  }
-  if (typeof Blob === "undefined" || typeof URL === "undefined" || !URL.createObjectURL) return false;
-  const signature = JSON.stringify({
-    video: state.video.id, revision: state.video.current_subtitle_revision || 0,
-    mode: playerCaptionMode(), settings: style.values,
-    layout: state.activeSubtitleLayout?.id || state.subtitleLayoutActiveRevision || null,
-    segments: activeSegments().length, translations: activeTranslationCues().length,
-    player_size: [player.videoWidth, player.videoHeight, player.clientWidth, player.clientHeight],
-  });
-  if (signature === nativeCaptionTrackSignature) {
-    element.track.mode = playerCaptionMode() === "none" ? "disabled" : "showing";
-    return true;
-  }
-  ensureNativeCaptionStyle(style, player);
-  const nextUrl = URL.createObjectURL(new Blob([nativeVttCaptionPayload(style)], { type: "text/vtt;charset=utf-8" }));
-  const previousUrl = nativeCaptionTrackUrl;
-  element.track.mode = "disabled";
-  element.src = nextUrl;
-  nativeCaptionTrackUrl = nextUrl;
-  nativeCaptionTrackSignature = signature;
-  element.track.mode = playerCaptionMode() === "none" ? "disabled" : "showing";
-  if (previousUrl) window.setTimeout(() => URL.revokeObjectURL(previousUrl), 1500);
-  return true;
+  return captionEngine.presentation();
 }
 
 function applySettings() {
-  const settings = state.video?.settings || {};
-  const style = captionStyle(settings);
-  const presentation = captionPresentation();
-  captionStyleSchema().fields.forEach((field) => {
-    const input = captionStyleInput(field.key);
-    if (!input) return;
-    const value = style.values[field.key];
-    if (field.type === "bool") input.checked = Boolean(value);
-    else input.value = String(value);
-    const readout = $(`#${captionStyleControlId(field.key)}Value`);
-    if (readout) readout.textContent = captionStyleReadout(field, value);
-  });
+  captionEngine.apply();
   $("#captionModeSelect").value = playerCaptionSelection();
-  $("#captionFormatButton").textContent = style.format.toUpperCase();
+  $("#captionFormatButton").textContent = captionEngine.style().format.toUpperCase();
   syncCaptionModeButtons();
-  const overlay = $("#captionOverlay");
-  overlay.classList.remove("position-top", "position-middle", "align-left", "align-right");
-  if (style.position === "top") overlay.classList.add("position-top");
-  if (style.position === "middle") overlay.classList.add("position-middle");
-  if (style.horizontal === 0) overlay.classList.add("align-left");
-  if (style.horizontal === 2) overlay.classList.add("align-right");
-  // The chosen outline/box look is a CSS class, and the numbers the user picked
-  // are applied inline so playback and the file agree (G07).
-  overlay.classList.toggle("caption-outline", style.borderStyle === "outline");
-  // Left and right margins shift the text column; ASS units are on a 1920-wide
-  // canvas, so they map to a percentage of the player width (G07).
-  const player = $("#videoPlayer");
-  const playerRect = player.getBoundingClientRect?.() || {};
-  const horizontalScale = player.videoWidth > 0 && playerRect.width > 0 ? playerRect.width / player.videoWidth : 1;
-  const verticalScale = player.videoHeight > 0 && playerRect.height > 0 ? playerRect.height / player.videoHeight : 1;
-  const displayedFontSize = style.fontSize * 1.9 * horizontalScale;
-  const verticalMargin = style.values.margin_v * verticalScale;
-  overlay.style.left = `${(style.values.margin_l / (player.videoWidth || 1920) * 100).toFixed(2)}%`;
-  overlay.style.right = `${(style.values.margin_r / (player.videoWidth || 1920) * 100).toFixed(2)}%`;
-  overlay.style.top = style.position === "top" ? `${verticalMargin}px` : style.position === "middle" ? "50%" : "auto";
-  overlay.style.bottom = style.position === "bottom" ? `${verticalMargin}px` : "auto";
-  overlay.style.transform = style.position === "middle" ? "translateY(-50%)" : "none";
-  ["#captionSource", "#captionTranslation"].forEach((selector) => {
-    const line = $(selector);
-    line.style.fontSize = `${displayedFontSize}px`;
-    line.style.fontFamily = captionFontStack(style.values.font_family);
-    line.style.fontWeight = style.values.bold ? "700" : "400";
-    line.style.fontStyle = style.values.italic ? "italic" : "normal";
-    line.style.color = style.fontColor;
-    line.style.backgroundColor = style.borderStyle === "outline" ? "transparent" : style.background;
-    line.style.webkitTextStroke = style.outline && style.borderStyle === "outline"
-      ? `${style.outline * horizontalScale}px ${style.values.outline_color}` : "0 transparent";
-    line.style.textShadow = style.shadow
-      ? `0 ${style.shadow * verticalScale}px ${Math.max(1, style.shadow * verticalScale)}px ${style.values.outline_color}`
-      : "none";
-    line.style.padding = style.borderStyle === "outline" ? "0" : "";
-    line.style.letterSpacing = `${style.values.spacing}px`;
-    // Scale and rotation are one transform, matching ScaleX/ScaleY/Angle.
-    line.style.transform = `scale(${style.values.scale_x / 100}, ${style.values.scale_y / 100}) rotate(${style.values.rotation}deg)`;
-    line.style.textDecoration = [
-      style.values.underline ? "underline" : "",
-      style.values.strikeout ? "line-through" : "",
-    ].filter(Boolean).join(" ") || "none";
-  });
-  const formatNote = $("#captionFormatNote");
-  if (formatNote) {
-    formatNote.textContent = presentation.note;
-    formatNote.hidden = false;
-  }
-  renderCurrentCaption();
-}
-
-function hexToRgba(hex, alpha) {
-  const value = hex.replace("#", "");
-  const full = value.length === 3 ? value.split("").map((part) => part + part).join("") : value;
-  const number = Number.parseInt(full, 16);
-  if (!Number.isFinite(number)) return `rgba(17,24,39,${alpha})`;
-  return `rgba(${(number >> 16) & 255},${(number >> 8) & 255},${number & 255},${alpha})`;
-}
-
-function _subtitleLayoutRows() {
-  return subtitleLayoutItems(state.activeSubtitleLayout);
-}
-
-function _subtitleLayoutRowForSegment(segment, index) {
-  return subtitleLayoutCueFor(segment, index);
-}
-
-function _subtitleLayoutLines(row, language, fallback) {
-  if (!row) return fallback ? [fallback] : [];
-  const detail = row[language] || {};
-  const lines = detail.raw_lines || detail.lines || row[`${language}_raw_lines`] || row[`${language}_lines`];
-  return Array.isArray(lines) && lines.length ? lines.map((line) => String(line)) : (fallback ? [fallback] : []);
-}
-
-function _renderCaptionLines(element, lines, approved, displayText = null) {
-  element.replaceChildren();
-  element.classList.toggle("approved-layout-lines", approved);
-  if (!approved) {
-    appendAssCaptionText(element, displayText === null ? lines.join("\n") : displayText);
-    return;
-  }
-  lines.forEach((line) => {
-    const node = document.createElement("span");
-    node.className = "caption-line";
-    appendAssCaptionText(node, line);
-    element.append(node);
-  });
-}
-
-function _setCaptionSpeaker(element, speaker) {
-  const label = String(speaker ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
-  if (label) {
-    element.dataset.speaker = label;
-    element.title = `發言者 ${label}`;
-  } else {
-    delete element.dataset.speaker;
-    element.removeAttribute("title");
-  }
-}
-
-function appendAssCaptionText(parent, text) {
-  const raw = String(text ?? "");
-  const style = captionStyle();
-  const pattern = style.format === "ass" && style.values.inline_font_scale
-    ? /\{\\fs(\d+(?:\.\d+)?)\}/g : null;
-  if (!pattern) {
-    parent.append(document.createTextNode(raw));
-    return;
-  }
-  const player = $("#videoPlayer");
-  const rect = player.getBoundingClientRect?.() || {};
-  const scale = player.videoWidth > 0 && rect.width > 0 ? rect.width / player.videoWidth : 1;
-  let cursor = 0;
-  let size = null;
-  for (const match of raw.matchAll(pattern)) {
-    if (match.index > cursor) {
-      if (size == null) parent.append(document.createTextNode(raw.slice(cursor, match.index)));
-      else {
-        const span = document.createElement("span");
-        span.style.fontSize = `${Number(size) * 1.9 * scale}px`;
-        span.textContent = raw.slice(cursor, match.index);
-        parent.append(span);
-      }
-    }
-    size = match[1];
-    cursor = match.index + match[0].length;
-  }
-  if (cursor < raw.length) {
-    if (size == null) parent.append(document.createTextNode(raw.slice(cursor)));
-    else {
-      const span = document.createElement("span");
-      span.style.fontSize = `${Number(size) * 1.9 * scale}px`;
-      span.textContent = raw.slice(cursor);
-      parent.append(span);
-    }
-  }
-}
-
-const CAPTION_PAGE_LINES = 2;
-const CAPTION_CJK = /[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]/;
-const captionPaginationCache = new Map();
-
-function captionCharWidth(character) {
-  if (character === " " || character === "\t") return 0.3;
-  if (CAPTION_CJK.test(character)) return 1;
-  if (/[A-Z0-9]/.test(character)) return 0.62;
-  return 0.6;
-}
-
-function captionMeasure(text) {
-  let width = 0;
-  for (const character of String(text ?? "").replace(/\{[^}]*\}/g, "")) {
-    if (character !== "\n") width += captionCharWidth(character);
-  }
-  return width;
-}
-
-function captionTokens(text) {
-  const raw = String(text ?? "").match(/\{[^}]*\}|[^\s{}]+|\s+/g) || [];
-  const tokens = [];
-  for (const token of raw) {
-    if (/^\s+$/.test(token) || /^\{[^}]*\}$/.test(token)) {
-      tokens.push(token);
-      continue;
-    }
-    const parts = token.match(/[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]|[^\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]+/g) || [token];
-    for (const part of parts) {
-      // Closing punctuation never starts a line; keep it with the word before it.
-      if (tokens.length && /^[，。、；：！？）〕］｝〉》」』】….,!?;:)\]}%]$/.test(part)) {
-        tokens[tokens.length - 1] += part;
-      } else {
-        tokens.push(part);
-      }
-    }
-  }
-  return tokens;
-}
-
-function captionWrapParagraph(paragraph, maxWidth) {
-  const lines = [];
-  let line = "";
-  let width = 0;
-  let pendingSpace = false;
-  const pushLine = () => {
-    lines.push(line.trimEnd());
-    line = "";
-    width = 0;
-    pendingSpace = false;
-  };
-  for (const token of captionTokens(paragraph)) {
-    if (/^\s+$/.test(token)) {
-      pendingSpace = Boolean(line);
-      continue;
-    }
-    if (/^\{[^}]*\}$/.test(token)) {
-      line += token;
-      continue;
-    }
-    const tokenWidth = captionMeasure(token);
-    if (width > 0 && width + (pendingSpace ? 0.3 : 0) + tokenWidth > maxWidth) pushLine();
-    if (tokenWidth > maxWidth) {
-      for (const character of token) {
-        const characterWidth = captionCharWidth(character);
-        if (width > 0 && width + characterWidth > maxWidth) pushLine();
-        line += character;
-        width += characterWidth;
-      }
-      pendingSpace = false;
-      continue;
-    }
-    if (pendingSpace && line) {
-      line += " ";
-      width += 0.3;
-    }
-    pendingSpace = false;
-    line += token;
-    width += tokenWidth;
-  }
-  if (line || !lines.length) lines.push(line.trimEnd());
-  return lines;
-}
-
-/**
- * Native browser cues scroll a long WebVTT cue inside a bounded cue box. The ASS
- * approximation is plain HTML, so an imported 45-second paragraph would render
- * as one block over the whole player. Break it into pages measured in lines.
- */
-function captionPages(text, element) {
-  const raw = String(text ?? "");
-  if (!raw) return [""];
-  const player = $("#videoPlayer");
-  const overlay = $("#captionOverlay");
-  const playerRect = player?.getBoundingClientRect?.() || {};
-  const overlayRect = overlay?.getBoundingClientRect?.() || {};
-  const playerWidth = Number(playerRect.width) || Number(player?.clientWidth) || 0;
-  const overlayWidth = Number(overlayRect.width) || Number(overlay?.clientWidth) || playerWidth * 0.82 || 600;
-  const fontPx = Math.max(8, Number.parseFloat(element?.style?.fontSize) || 22);
-  const playerHeight = Number(playerRect.height) || Number(player?.clientHeight) || 0;
-  const maxLines = playerHeight > 0
-    ? Math.max(1, Math.min(CAPTION_PAGE_LINES,
-      Math.floor((playerHeight * 0.16 + 6) / (fontPx * 1.45 + 6))))
-    : CAPTION_PAGE_LINES;
-  const width = Math.max(120, overlayWidth * 0.9 - 18);
-  const maxEm = Math.max(6, (width / fontPx) * 0.92);
-  const key = `${maxEm.toFixed(2)}\u0000${maxLines}\u0000${raw}`;
-  const cached = captionPaginationCache.get(key);
-  if (cached) return cached;
-  const pages = [];
-  let pageLines = [];
-  const flush = () => {
-    if (pageLines.length) pages.push(pageLines.join("\n"));
-    pageLines = [];
-  };
-  for (const paragraph of raw.replace(/\r\n?/g, "\n").split("\n")) {
-    for (const line of captionWrapParagraph(paragraph, maxEm)) {
-      if (pageLines.length >= maxLines) flush();
-      pageLines.push(line);
-    }
-  }
-  flush();
-  const result = pages.length ? pages : [raw];
-  if (captionPaginationCache.size >= 160) captionPaginationCache.clear();
-  captionPaginationCache.set(key, result);
-  return result;
-}
-
-function captionPageText(text, element, startMs, endMs, nowMs) {
-  const raw = String(text ?? "");
-  const start = Number(startMs);
-  const end = Number(endMs);
-  const now = Number(nowMs);
-  if (!raw || !Number.isFinite(start) || !Number.isFinite(end) || end <= start || !Number.isFinite(now)) {
-    return raw;
-  }
-  const pages = captionPages(raw, element);
-  if (pages.length <= 1) return raw;
-  const weights = pages.map((page) => Math.max(1, captionMeasure(page)));
-  const total = weights.reduce((sum, weight) => sum + weight, 0);
-  const progress = Math.max(0, Math.min(1, (now - start) / (end - start)));
-  let remaining = progress * total;
-  for (let index = 0; index < pages.length; index += 1) {
-    if (remaining < weights[index]) return pages[index];
-    remaining -= weights[index];
-  }
-  return pages[pages.length - 1];
-}
-
-/**
- * Keep the translation at the configured size and show the original smaller.
- * In translated-only mode the source element carries the translation, so it
- * keeps the large size.
- */
-function applyCaptionFontSizes(source, translation, mode) {
-  const translationSize = Math.max(8,
-    Number.parseFloat(translation?.style?.fontSize)
-    || Number.parseFloat(source?.style?.fontSize) || 22);
-  if (translation) translation.style.fontSize = `${translationSize}px`;
-  if (source) {
-    const sourceSize = mode === "translated"
-      ? translationSize
-      : translationSize * CAPTION_SOURCE_FONT_SCALE;
-    source.style.fontSize = `${sourceSize}px`;
-  }
+  $("#captionFormatNote").textContent = captionPresentation().note;
+  $("#captionFormatNote").hidden = false;
 }
 
 function renderCurrentCaption() {
-  const player = $("#videoPlayer");
-  const overlay = $("#captionOverlay");
-  if (player.hidden || !state.video) {
-    clearNativeCaptionTrack();
-    overlay.hidden = true;
-    return;
-  }
-  if (syncNativeVttTrack()) {
-    overlay.hidden = true;
-    return;
-  }
-  const milliseconds = player.currentTime * 1000;
-  const segments = activeSegments();
-  const segmentIndex = segments.findIndex((item) => milliseconds >= item.start_ms && milliseconds <= item.end_ms);
-  const segment = segmentIndex < 0 ? null : segments[segmentIndex];
-  const cues = activeTranslationCues();
-  const translationCue = cues.find((cue) => milliseconds >= cue.start_ms && milliseconds < cue.end_ms)
-    || (milliseconds === state.video.duration_ms ? cues.find((cue) => milliseconds === cue.end_ms) : null);
-  const mode = playerCaptionMode();
-  const legacyText = cues.length ? "" : segment?.translated_text || "";
-  const translatedText = translationCue?.text || legacyText
-    || (!cues.length && segment?.source_text ? MISSING_TRANSLATION : "");
-  const sourceText = segment?.source_text || "";
-  if (mode === "none" || (!sourceText && !translatedText)) {
-    overlay.hidden = true;
-    return;
-  }
-  const row = segment ? _subtitleLayoutRowForSegment(segment, segmentIndex) : null;
-  const source = $("#captionSource");
-  const translation = $("#captionTranslation");
-  const translationSpeaker = translationCue ? cueSpeaker(translationCue, segments) : segment?.speaker || "";
-  _setCaptionSpeaker(source, mode === "translated" ? translationSpeaker : segment?.speaker || "");
-  _setCaptionSpeaker(translation, mode === "bilingual" ? "" : translationSpeaker);
-  applyCaptionFontSizes(source, translation, mode);
-  const sourceLines = mode === "translated"
-    ? (translatedText ? [translatedText] : [])
-    : _subtitleLayoutLines(row, "source", sourceText);
-  const sourceApproved = mode !== "translated" && Boolean(row);
-  const sourceTiming = mode === "translated" && translationCue ? translationCue : segment;
-  const sourcePage = sourceApproved ? null : captionPageText(
-    sourceLines.join("\n"), source, sourceTiming?.start_ms, sourceTiming?.end_ms, milliseconds,
-  );
-  _renderCaptionLines(source, sourceLines, sourceApproved, sourcePage);
-  source.hidden = !sourceLines.join("");
-  const translationLines = translationCue
-    ? [translationCue.text]
-    : _subtitleLayoutLines(row, "translated", translatedText);
-  const translationApproved = !translationCue && Boolean(row);
-  const translationPage = translationApproved || mode !== "bilingual" ? null : captionPageText(
-    translationLines.join("\n"), translation,
-    translationCue?.start_ms ?? segment?.start_ms, translationCue?.end_ms ?? segment?.end_ms, milliseconds,
-  );
-  _renderCaptionLines(translation, translationLines, translationApproved, translationPage);
-  translation.hidden = mode !== "bilingual" || !translationLines.join("");
-  overlay.hidden = source.hidden && translation.hidden;
-}
-
-function captionStyleReadout(field, value) {
-  if (field.type === "bool") return value ? "開" : "關";
-  if (field.type === "choice") {
-    const match = (field.choices || []).find(([option]) => option === value);
-    return match ? match[1] : "";
-  }
-  if (field.type === "text") return "";
-  return `${value}${field.suffix || ""}`;
+  captionEngine.render();
 }
 
 function settingsFromForm() {
-  // Every control the schema produced is read back, so a new style field is
-  // edited, saved and exported without another code path (G07).
-  const values = {};
-  captionStyleSchema().fields.forEach((field) => {
-    const input = captionStyleInput(field.key);
-    if (!input) return;
-    values[field.key] = field.type === "bool" ? Boolean(input.checked)
-      : field.type === "int" ? Number(input.value)
-      : String(input.value);
-  });
   return {
-    ...values,
+    ...captionEngine.readControls(),
     caption_mode: $("#captionModeSelect").value,
     caption_format: state.video?.settings?.caption_format || "vtt",
   };
@@ -2652,8 +2157,7 @@ function settingsFromForm() {
 async function resetCaptionStyle() {
   if (!state.video) return;
   if (!window.confirm("把字幕樣式重設為預設值？字幕文字不會改變。")) return;
-  const defaults = {};
-  captionStyleSchema().fields.forEach((field) => { defaults[field.key] = field.default; });
+  const defaults = captionEngine.defaults();
   await updateVideo({ settings: { ...state.video.settings, ...defaults } }, "字幕樣式已重設為預設值");
   applySettings();
 }
@@ -3771,7 +3275,7 @@ function renderBatchPreview(result, title) {
     const text = document.createElement("span");
     text.className = "batch-preview-text";
     const preview = [segment.source_text, segment.translated_text].filter(Boolean).join(" / ") || "（空白字幕）";
-    text.textContent = speakerText(preview, segment.speaker);
+    text.textContent = preview;
     row.append(time, text);
     list.append(row);
   });
@@ -4173,6 +3677,7 @@ function renderLanguagePicker(kind, selection = {}) {
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "tag-remove";
+      remove.disabled = kind === "import" && state.playlistImportSubmitting;
       remove.textContent = "×";
       remove.setAttribute("aria-label", `移除候選語言 ${languageLabel(languageId)}`);
       remove.addEventListener("click", () => chooseLanguageCandidate(kind, languageId));
@@ -4188,6 +3693,10 @@ function renderLanguagePicker(kind, selection = {}) {
     if (mode === "candidates") parts.push(picker.hint);
     note.textContent = parts.filter(Boolean).join(" · ");
     note.hidden = !note.textContent;
+  }
+  if (kind === "import") {
+    if (state.playlistImportSubmitting) setPlaylistImportOptionsDisabled(true);
+    updatePlaylistConfirmationOptions();
   }
 }
 
@@ -4207,6 +3716,7 @@ function languageSelectionFrom(kind) {
 }
 
 function addImportLanguageCandidate() {
+  if (state.playlistImportSubmitting) return;
   const chosen = $("#transcriptionLanguageSelect")?.value;
   if (!chosen) return;
   const ids = state.importLanguage.ids || [];
@@ -4220,6 +3730,7 @@ function addImportLanguageCandidate() {
 }
 
 function chooseLanguageCandidate(kind, languageId) {
+  if (kind === "import" && state.playlistImportSubmitting) return;
   if (kind === "import") {
     state.importLanguage = {
       mode: "candidates",
@@ -4762,10 +4273,40 @@ async function jobAction(jobId, action) {
   }
 }
 
+function processingNoticeDismissalKey(job) {
+  const email = String(state.session.email || "").trim().toLocaleLowerCase();
+  const owner = state.session.auth_enabled ? `account:${email || "unknown"}` : "local";
+  return `${PROCESSING_NOTICE_DISMISSAL_PREFIX}${encodeURIComponent(owner)}:${encodeURIComponent(String(job.id))}`;
+}
+
+function isProcessingNoticeDismissed(job) {
+  const key = processingNoticeDismissalKey(job);
+  if (processingNoticeDismissedInMemory.has(key)) return true;
+  try {
+    return window.localStorage.getItem(key) === "1";
+  } catch (_) {
+    return false;
+  }
+}
+
+function dismissProcessingNotice() {
+  const job = state.currentJob;
+  if (job?.status !== "completed" || !job.id) return;
+  const key = processingNoticeDismissalKey(job);
+  processingNoticeDismissedInMemory.add(key);
+  try {
+    window.localStorage.setItem(key, "1");
+  } catch (_) { /* Keep the notice dismissed for this page when storage is unavailable. */ }
+  renderProcessingStatus(job);
+}
+
 function renderProcessingStatus(job) {
   const notice = $("#processingNotice");
   const active = Boolean(job && ["queued", "running"].includes(job.status));
-  notice.hidden = !job;
+  const completed = job?.status === "completed";
+  const dismissible = completed && Boolean(job.id);
+  notice.hidden = !job || (dismissible && isProcessingNoticeDismissed(job));
+  $("#dismissProcessingNoticeButton").hidden = !dismissible;
   notice.classList.toggle("failed", job?.status === "failed");
   notice.classList.toggle("completed", job?.status === "completed");
   notice.classList.toggle("cancelled", job?.status === "cancelled");
@@ -5221,23 +4762,6 @@ function handleShortcuts(event) {
 }
 
 function wireEvents() {
-  window.addEventListener("resize", () => {
-    if (!state.video) return;
-    nativeCaptionTrackSignature = "";
-    applySettings();
-  });
-  // Caption size follows the player's own width, which also changes when the dock or the library opens or closes.
-  if (typeof ResizeObserver === "function") {
-    let pending = 0;
-    new ResizeObserver(() => {
-      cancelAnimationFrame(pending);
-      pending = requestAnimationFrame(() => {
-        if (!state.video || $("#studyView").hidden) return;
-        nativeCaptionTrackSignature = "";
-        applySettings();
-      });
-    }).observe($("#playerWrap"));
-  }
   $("#newVideoButton").addEventListener("click", () => showUrlImportDialog());
   $("#emptyCreateButton").addEventListener("click", () => showUrlImportDialog());
   $("#emptyUrlImportButton").addEventListener("click", () => showUrlImportDialog());
@@ -5255,7 +4779,9 @@ function wireEvents() {
   });
   $("#transcriptionLanguageSelect").addEventListener("change", () => {
     state.importLanguage = languageSelectionFrom("import");
+    updatePlaylistConfirmationOptions();
   });
+  $("#urlImportFolderSelect").addEventListener("change", updatePlaylistConfirmationOptions);
   $("#importLanguageMode").addEventListener("change", () => {
     state.importLanguage = languageSelectionFrom("import");
     renderLanguagePicker("import", state.importLanguage);
@@ -5292,6 +4818,44 @@ function wireEvents() {
   $("#videoUrlDialog").addEventListener("cancel", (event) => {
     if ($("#cancelUrlImportButton").disabled) event.preventDefault();
   });
+  $("#videoUrlDialog").addEventListener("close", () => {
+    if (state.playlistImportPreview || state.playlistPreviewRequestUrl) discardPlaylistImportPreview();
+    else state.playlistPreviewRequestToken += 1;
+  });
+  $("#videoUrlInput").addEventListener("input", () => {
+    const value = $("#videoUrlInput").value.trim();
+    if (state.playlistPreviewRequestUrl && value !== state.playlistPreviewRequestUrl) {
+      discardPlaylistImportPreview("播放清單網址已變更，舊預覽已取消；請重新預覽。");
+    }
+    updateUrlImportModeChoice();
+  });
+  $("#urlImportModeSelect").addEventListener("change", () => {
+    if (state.playlistImportPreview || state.playlistPreviewRequestUrl) discardPlaylistImportPreview();
+    updateUrlImportModeChoice();
+  });
+  $("#playlistSearchInput").addEventListener("input", filterPlaylistEntries);
+  $("#selectAllPlaylistEntriesButton").addEventListener("click", () => {
+    if (state.playlistImportSubmitting) return;
+    state.playlistEntryNodes.forEach(({ id, checkbox, node, selectable }) => {
+      if (!selectable || node.hidden) return;
+      checkbox.checked = true;
+      state.playlistSelectedIds.add(id);
+    });
+    updatePlaylistSelectionCount();
+  });
+  $("#deselectAllPlaylistEntriesButton").addEventListener("click", () => {
+    if (state.playlistImportSubmitting) return;
+    state.playlistEntryNodes.forEach(({ id, checkbox }) => {
+      checkbox.checked = false;
+      state.playlistSelectedIds.delete(id);
+    });
+    updatePlaylistSelectionCount();
+  });
+  $("#cancelPlaylistPreviewButton").addEventListener("click", () => {
+    if (state.playlistImportSubmitting) return;
+    discardPlaylistImportPreview("已取消播放清單匯入；尚未建立影片或背景工作。");
+  });
+  $("#importSelectedPlaylistButton").addEventListener("click", importSelectedPlaylistVideos);
   $("#videoUrlForm").addEventListener("submit", (event) => {
     event.preventDefault();
     importVideoFromUrl($("#videoUrlInput").value.trim());
@@ -5302,10 +4866,10 @@ function wireEvents() {
   $("#transcribeButton").addEventListener("click", runTranscription);
   $("#transcribeFromMenuButton").addEventListener("click", (event) => runTranscription(event.currentTarget));
   $("#processVideoButton").addEventListener("click", startVideoProcessing);
+  $("#dismissProcessingNoticeButton").addEventListener("click", dismissProcessingNotice);
   $("#translateButton").addEventListener("click", runTranslation);
   $("#transcriptSearch").addEventListener("input", renderTranscript);
   $("#videoPlayer").addEventListener("timeupdate", () => {
-    renderCurrentCaption();
     updateAskTimeBadge();
     schedulePlaybackProgress();
   });
@@ -5319,7 +4883,6 @@ function wireEvents() {
       if (resumeMs > 0 && resumeMs < durationMs - 1000) event.target.currentTime = resumeMs / 1000;
     }
     updateAskTimeBadge();
-    nativeCaptionTrackSignature = "";
     applySettings();
     if (Math.abs(durationMs - (state.video.duration_ms || 0)) < 100) return;
     state.video.duration_ms = durationMs;
@@ -5349,27 +4912,6 @@ function wireEvents() {
     button.setAttribute("aria-expanded", String(!expanded));
     $("#settingsBody").hidden = expanded;
   });
-  // One delegated handler covers every control the schema creates, including
-  // any field added later (G07).
-  const stylePanel = $("#captionStylePanel");
-  const reactToStyleInput = (event) => {
-    const control = event.target;
-    if (!control?.id?.startsWith("captionStyle_")) return;
-    const key = control.id.slice("captionStyle_".length);
-    const field = captionStyleSchema().fields.find((item) => item.key === key);
-    if (field) {
-      const readout = $(`#${control.id}Value`);
-      if (readout) {
-        readout.textContent = captionStyleReadout(
-          field, field.type === "bool" ? control.checked
-            : field.type === "int" ? Number(control.value) : control.value,
-        );
-      }
-    }
-    saveSettings();
-  };
-  stylePanel.addEventListener("input", reactToStyleInput);
-  stylePanel.addEventListener("change", reactToStyleInput);
   $("#resetCaptionStyleButton").addEventListener("click", resetCaptionStyle);
   $("#captionModeSelect").addEventListener("change", () => selectPlayerCaptionMode($("#captionModeSelect").value));
   document.querySelectorAll("[data-caption-mode]").forEach((button) => button.addEventListener("click", () => {

@@ -126,15 +126,6 @@ def _normalize(segments):
     return result
 
 
-def _speaker_prefix(text, speaker):
-    """Prefix a cue's first line with its diarized speaker label."""
-    label = str(speaker or "").strip()
-    value = str(text or "")
-    if not label or not value.strip():
-        return value
-    return f"{label}: {value}"
-
-
 def format_timestamp(ms, srt=False):
     ms = max(0, int(ms))
     hours, remainder = divmod(ms, 3_600_000)
@@ -613,44 +604,35 @@ def _independent_translation_records(segments, translation_cues, language):
             )
             if not matched_text:
                 fallback_source_keys.add(key)
-            resolved_sources.append((
-                key, source_text, matched_text, str(source.get("speaker") or "").strip(),
-            ))
+            resolved_sources.append((key, source_text, matched_text))
         cue_sources.append((cue, resolved_sources))
 
     fallback_sources_emitted = set()
     records = []
     for cue, sources in cue_sources:
         translated_text = str(cue.get("text", "")).strip()
-        labels = {item[3] for item in sources if item[3]}
-        cue_speaker = labels.pop() if len(labels) == 1 else ""
         if language == "translated":
-            text = _speaker_prefix(translated_text, cue_speaker)
+            text = translated_text
         else:
             source_parts = []
-            for key, source_text, matched_text, source_speaker in sources:
+            for key, source_text, matched_text in sources:
                 if key in fallback_source_keys:
                     if key not in fallback_sources_emitted:
                         if source_text:
-                            source_parts.append(_speaker_prefix(source_text, source_speaker))
+                            source_parts.append(source_text)
                         fallback_sources_emitted.add(key)
                 elif matched_text:
-                    source_parts.append(_speaker_prefix(matched_text, source_speaker))
+                    source_parts.append(matched_text)
             source_text = "\n".join(source_parts)
-            translated = _speaker_prefix(translated_text, cue_speaker) if translated_text else ""
-            text = "\n".join(part for part in (source_text, translated) if part)
+            text = "\n".join(part for part in (source_text, translated_text) if part)
         if text:
             records.append((int(cue["start_ms"]), int(cue["end_ms"]), text))
     if language != "translated":
         for segment in segments:
             segment_id = str(segment.get("id")) if segment.get("id") is not None else None
             if segment_id not in represented:
-                speaker = str(segment.get("speaker") or "").strip()
-                source = _speaker_prefix(segment.get("source_text", ""), speaker)
-                translated = _speaker_prefix(
-                    str(segment.get("translated_text", "")).strip() or MISSING_TRANSLATION,
-                    speaker,
-                )
+                source = str(segment.get("source_text") or "")
+                translated = str(segment.get("translated_text", "")).strip() or MISSING_TRANSLATION
                 text = source if language == "original" else "\n".join(part for part in (source, translated) if part)
                 if text:
                     records.append((int(segment["start_ms"]), int(segment["end_ms"]), text))
@@ -660,10 +642,9 @@ def _independent_translation_records(segments, translation_cues, language):
             if segment_id is not None and segment_id not in represented:
                 source = str(segment.get("source_text", "")).strip()
                 if source:
-                    speaker = str(segment.get("speaker") or "").strip()
                     records.append((
                         int(segment["start_ms"]), int(segment["end_ms"]),
-                        _speaker_prefix(MISSING_TRANSLATION, speaker),
+                        MISSING_TRANSLATION,
                     ))
     return sorted(records, key=lambda record: (record[0], record[1]))
 
@@ -692,7 +673,6 @@ def export_captions(segments, fmt="vtt", language="bilingual", style=None,
                 if not matched:
                     source = str(segment.get("source_text", "")).strip()
                     translated = str(segment.get("translated_text", "")).strip()
-            speaker = str(segment.get("speaker") or "").strip()
             if language == "original":
                 content = source
             elif language == "translated":
@@ -702,7 +682,6 @@ def export_captions(segments, fmt="vtt", language="bilingual", style=None,
                     source, translated or (MISSING_TRANSLATION if source else ""),
                 ) if text)
             if content:
-                content = _speaker_prefix(content, speaker)
                 records.append((int(segment["start_ms"]), int(segment["end_ms"]), content))
     for index, (start_ms, end_ms, content) in enumerate(records, start=1):
         times = f"{format_timestamp(start_ms, srt)}{separator}{format_timestamp(end_ms, srt)}"
@@ -963,7 +942,6 @@ def export_ass(segments, language="bilingual", style=None,
                 if not matched:
                     source = str(segment.get("source_text", "")).strip()
                     translated = str(segment.get("translated_text", "")).strip()
-            speaker = str(segment.get("speaker") or "").strip()
             missing = MISSING_TRANSLATION if source else ""
             if language == "original":
                 parts = [source]
@@ -973,7 +951,6 @@ def export_ass(segments, language="bilingual", style=None,
                 parts = [source, translated or missing]
             content = "\n".join(text for text in parts if text)
             if content:
-                content = _speaker_prefix(content, speaker)
                 records.append((int(segment.get("start_ms", 0)), int(segment.get("end_ms", 0)), content))
     for start_ms, end_ms, raw_content in records:
         if approved is None:

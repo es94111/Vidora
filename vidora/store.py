@@ -9,7 +9,8 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import captions, corrections, database, languages, migrations, segmentation, subtitle_layout, subtitles
+from . import access, captions, corrections, database, languages, migrations, segmentation, subtitle_layout, subtitles
+from .downloader import youtube_thumbnail_url
 
 
 DATA_DIR = Path(os.environ.get("VIDORA_DATA_DIR", "./data")).resolve()
@@ -3088,6 +3089,292 @@ def correction_snapshot(owner):
     return {"revision": lexicon["revision"], "rules": lexicon["entries"]}
 
 
+PLAYLIST_PREVIEW_TTL = timedelta(minutes=30)
+_PLAYLIST_OPTION_UNSET = object()
+
+
+class PlaylistPreviewNotFound(ValueError):
+    pass
+
+
+class PlaylistPreviewConflict(ValueError):
+    pass
+
+
+def create_playlist_import_preview(owner, source_url, playlist, folder_id=None,
+                                   language_selection=None, corrections=None):
+    """Persist an immutable owner-scoped playlist snapshot for later selection."""
+    owner = str(owner or "")
+    if not owner or not isinstance(playlist, dict):
+        raise ValueError("播放清單預覽資料不正確。")
+    entries, skipped_entries, seen = [], [], set()
+    for position, item in enumerate(playlist.get("entries", []), 1):
+        item = item if isinstance(item, dict) else {}
+        video_id = str(item.get("id") or "")
+        try:
+            position = max(1, int(item.get("position", position)))
+        except (TypeError, ValueError, OverflowError):
+            pass
+        if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id) or video_id in seen:
+            skipped_entries.append({"position": position, "title": "無法提供或重複的影片", "reason": "項目已略過。"})
+            continue
+        seen.add(video_id)
+        try:
+            duration_ms = max(0, int(item["duration_ms"])) if item.get("duration_ms") is not None else None
+        except (TypeError, ValueError, OverflowError):
+            duration_ms = None
+        entries.append({
+            "id": video_id,
+            "title": " ".join(str(item.get("title") or "YouTube 影片").split())[:200],
+            "url": f"https://www.youtube.com/watch?v={video_id}",
+            "position": position,
+            "duration_ms": duration_ms,
+            "thumbnail_url": youtube_thumbnail_url(item.get("thumbnail_url"), video_id),
+        })
+    extra_skipped_count = len(skipped_entries)
+    for item in playlist.get("skipped_entries", []):
+        if isinstance(item, dict):
+            skipped_entries.append({
+                "position": item.get("position"),
+                "title": " ".join(str(item.get("title") or "無法提供的影片").split())[:200],
+                "reason": " ".join(str(item.get("reason") or "YouTube 未提供此項目。").split())[:300],
+            })
+    if not entries and not skipped_entries:
+        raise ValueError("播放清單中沒有可選取的影片。")
+    normalized = languages.normalise(language_selection) if language_selection else None
+    if folder_id is not None and folder_id != "":
+        folder_id = str(folder_id)
+    else:
+        folder_id = None
+    preview_id = str(uuid.uuid4())
+    created_at = datetime.now(timezone.utc)
+    expires_at = created_at + PLAYLIST_PREVIEW_TTL
+    serialized_entries = json.dumps(entries, ensure_ascii=False)
+    selection_json = json.dumps(normalized, ensure_ascii=False) if normalized else None
+    corrections_json = json.dumps(corrections or {"revision": 0, "rules": []}, ensure_ascii=False)
+    total_count = playlist.get("total_count")
+    try:
+        total_count = max(0, int(total_count)) if total_count is not None else None
+    except (TypeError, ValueError, OverflowError):
+        total_count = None
+    skipped_count = max(len(skipped_entries), max(0, int(playlist.get("skipped_count") or 0)) + extra_skipped_count)
+    observed_count = len(entries) + skipped_count
+    truncated = bool(playlist.get("truncated")) or (total_count is not None and total_count > observed_count)
+    title = " ".join(str(playlist.get("title") or "YouTube 播放清單").split())[:300]
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if folder_id is not None:
+            _active_owned_folder(db, folder_id, owner)
+        db.execute(
+            "INSERT INTO playlist_import_previews(id, owner, source_url, folder_id, playlist_title, "
+            "entries_json, skipped_entries_json, skipped_count, total_count, truncated, "
+            "language_selection_json, corrections_json, created_at, expires_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (preview_id, owner, str(source_url), folder_id, title, serialized_entries,
+             json.dumps(skipped_entries, ensure_ascii=False), skipped_count, total_count, int(truncated),
+             selection_json, corrections_json, created_at.isoformat(), expires_at.isoformat()),
+        )
+    return {
+        "preview_id": preview_id,
+        "playlist_title": title,
+        "entries": entries,
+        "skipped_entries": skipped_entries,
+        "skipped_count": skipped_count,
+        "total_count": total_count,
+        "truncated": truncated,
+        "folder_id": folder_id,
+        "language_selection": normalized or languages.normalise(),
+        "expires_at": expires_at.isoformat(),
+    }
+
+
+def cancel_playlist_import_preview(preview_id, owner):
+    """Cancel a pending preview without creating any library or job records."""
+    now = _now()
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT state, expires_at FROM playlist_import_previews WHERE id = ? AND owner = ?",
+            (str(preview_id or ""), str(owner or "")),
+        ).fetchone()
+        if row is None:
+            return None
+        if row["state"] == "consumed":
+            raise PlaylistPreviewConflict("這份播放清單已匯入，不能取消。")
+        if row["state"] == "active" and row["expires_at"] <= now:
+            db.execute(
+                "UPDATE playlist_import_previews SET state = 'expired' WHERE id = ? AND owner = ?",
+                (preview_id, owner),
+            )
+            return {"cancelled": False, "state": "expired"}
+        if row["state"] == "active":
+            db.execute(
+                "UPDATE playlist_import_previews SET state = 'cancelled' WHERE id = ? AND owner = ?",
+                (preview_id, owner),
+            )
+        return {"cancelled": row["state"] in {"active", "cancelled"},
+                "state": "cancelled" if row["state"] == "active" else row["state"]}
+
+
+def consume_playlist_import_preview(preview_id, selected_ids, owner, auto_process=False,
+                                    folder_id=_PLAYLIST_OPTION_UNSET,
+                                    language_selection=_PLAYLIST_OPTION_UNSET):
+    """Consume once on one write connection; identical retries reuse the durable outcome."""
+    if not isinstance(selected_ids, list) or not selected_ids:
+        raise ValueError("請至少選取一部影片。")
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT * FROM playlist_import_previews WHERE id = ? AND owner = ?",
+            (str(preview_id or ""), str(owner or "")),
+        ).fetchone()
+        if row is None:
+            raise PlaylistPreviewNotFound("找不到這份播放清單預覽；它可能已過期。")
+        now = _now()
+        if row["state"] == "active" and row["expires_at"] <= now:
+            db.execute(
+                "UPDATE playlist_import_previews SET state = 'expired' WHERE id = ? AND owner = ?",
+                (preview_id, owner),
+            )
+            # Return after the transaction commits so expiry is durable.
+            expired = True
+        else:
+            expired = False
+        if expired:
+            outcome, replayed = None, False
+        else:
+            entries = _loads(row["entries_json"], [])
+            entry_by_id = {entry.get("id"): entry for entry in entries if isinstance(entry, dict)}
+            if any(not isinstance(item, str) for item in selected_ids):
+                raise ValueError("選取的影片清單不正確。")
+            if any(item not in entry_by_id for item in selected_ids):
+                raise ValueError("選取的影片不在這份播放清單預覽中。")
+            requested = set(selected_ids)
+            canonical_ids = [entry["id"] for entry in entries if entry["id"] in requested]
+            confirmation_folder_id = row["folder_id"] if folder_id is _PLAYLIST_OPTION_UNSET else folder_id
+            if confirmation_folder_id in (None, ""):
+                confirmation_folder_id = None
+            elif not isinstance(confirmation_folder_id, str):
+                raise ValueError("資料夾識別碼不正確。")
+            stored_selection = languages.normalise(_loads(row["language_selection_json"], None))
+            selection = (stored_selection if language_selection is _PLAYLIST_OPTION_UNSET
+                         else languages.normalise(language_selection))
+            if row["state"] == "consumed":
+                outcome = _loads(row["outcome_json"], {})
+                confirmed_auto_process = bool(outcome["jobs"][0]["auto_process"])
+                if (_loads(row["selected_ids_json"], []) != canonical_ids
+                        or confirmation_folder_id != row["folder_id"] or selection != stored_selection
+                        or bool(auto_process) != confirmed_auto_process):
+                    raise PlaylistPreviewConflict("這份播放清單已用不同選取內容或匯入設定匯入，不能再次變更。")
+                replayed = True
+            elif row["state"] != "active":
+                raise PlaylistPreviewConflict("這份播放清單預覽已取消或失效。")
+            else:
+                member = db.execute(
+                    "SELECT membership_role FROM admin_users WHERE email = ?", (owner,),
+                ).fetchone()
+                if member and member["membership_role"] == "guest" and not access.role(owner):
+                    raise ValueError("登入訪客無法建立私人背景工作。")
+                folder_id = confirmation_folder_id
+                if folder_id is not None:
+                    folder = db.execute(
+                        "SELECT id FROM folders WHERE id = ? AND owner = ? AND archived = 0",
+                        (folder_id, owner),
+                    ).fetchone()
+                    if folder is None:
+                        raise ValueError("找不到使用中的資料夾。")
+                else:
+                    folder = db.execute(
+                        "SELECT id FROM folders WHERE archived = 0 AND owner = ? ORDER BY created_at LIMIT 1",
+                        (owner,),
+                    ).fetchone()
+                    if folder is None:
+                        folder_id = str(uuid.uuid4())
+                        db.execute(
+                            "INSERT INTO folders(id, name, created_at, owner, updated_at) VALUES (?, ?, ?, ?, ?)",
+                            (folder_id, "未分類", now, owner, now),
+                        )
+                    else:
+                        folder_id = folder["id"]
+                corrections_snapshot = _loads(row["corrections_json"], {"revision": 0, "rules": []})
+                lexicon_rows = db.execute(
+                    "SELECT source, target, note FROM lexicon WHERE owner = ? ORDER BY source COLLATE NOCASE ASC",
+                    (owner,),
+                ).fetchall()
+                merged_glossary = {item["source"].casefold(): dict(item) for item in lexicon_rows}
+                glossary = [merged_glossary[key] for key in sorted(merged_glossary)]
+                videos, jobs = [], []
+                for video_entry in (entry_by_id[item] for item in canonical_ids):
+                    video_id = str(uuid.uuid4())
+                    source_url = video_entry["url"]
+                    video_title = " ".join(str(video_entry.get("title") or "YouTube 影片").split())[:160]
+                    language_mode = selection["mode"] if selection else languages.DEFAULT_MODE
+                    language_ids = selection["ids"] if selection else []
+                    db.execute(
+                        "INSERT INTO videos(id, title, translated_title, settings_json, created_at, folder_id, "
+                        "source_url, owner, folder_position, language_mode, language_ids_json, language_selection) "
+                        "VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (video_id, video_title, json.dumps(DEFAULT_SETTINGS, ensure_ascii=False), now, folder_id,
+                         source_url, owner, _next_folder_position(db, folder_id), language_mode,
+                         json.dumps(language_ids, ensure_ascii=False),
+                         languages.summary(selection) if selection else ""),
+                    )
+                    _touch_folder(db, folder_id)
+                    video_row = db.execute(
+                        "SELECT v.*, f.name AS folder_name, f.archived AS folder_archived "
+                        "FROM videos v LEFT JOIN folders f ON f.id = v.folder_id WHERE v.id = ?",
+                        (video_id,),
+                    ).fetchone()
+                    video = _decode_video(video_row)
+                    params = {"source_url": source_url}
+                    if selection:
+                        params["language"] = selection
+                    if corrections_snapshot is not None:
+                        params["corrections"] = corrections_snapshot
+                    job_id = str(uuid.uuid4())
+                    db.execute(
+                        "INSERT INTO processing_jobs(id, video_id, owner, kind, status, step, progress, "
+                        "language, auto_process, input_revision, params_json, glossary_json, attempt, "
+                        "checkpoint_json, created_at, updated_at) "
+                        "VALUES (?, ?, ?, 'pipeline', 'queued', '等待處理', 0, ?, ?, 0, ?, ?, 0, '{}', ?, ?)",
+                        (job_id, video_id, owner, languages.summary(selection) if selection else "",
+                         int(bool(auto_process)), json.dumps(params, ensure_ascii=False),
+                         json.dumps(glossary, ensure_ascii=False), now, now),
+                    )
+                    db.execute(
+                        "INSERT INTO job_events(job_id, level, stage, message, created_at) "
+                        "VALUES (?, 'info', '等待處理', '工作已排入佇列。', ?)",
+                        (job_id, now),
+                    )
+                    job = _decode_job(db.execute(
+                        "SELECT * FROM processing_jobs WHERE id = ?", (job_id,),
+                    ).fetchone())
+                    videos.append(video)
+                    jobs.append(job)
+                outcome = {
+                    "preview_id": row["id"],
+                    "playlist_title": row["playlist_title"],
+                    "videos": videos,
+                    "jobs": jobs,
+                    "imported_count": len(videos),
+                    "skipped_count": int(row["skipped_count"] or 0),
+                    "total_count": row["total_count"],
+                    "folder_id": folder_id,
+                    "language_selection": selection,
+                }
+                db.execute(
+                    "UPDATE playlist_import_previews SET state = 'consumed', selected_ids_json = ?, "
+                    "folder_id = ?, language_selection_json = ?, outcome_json = ? "
+                    "WHERE id = ? AND owner = ? AND state = 'active'",
+                    (json.dumps(canonical_ids, ensure_ascii=False), confirmation_folder_id,
+                     json.dumps(selection, ensure_ascii=False), json.dumps(outcome, ensure_ascii=False), row["id"], owner),
+                )
+                replayed = False
+    if expired:
+        raise PlaylistPreviewConflict("這份播放清單預覽已過期，請重新貼上網址。")
+    return outcome, replayed
+
+
 def resolve_corrections(owner, snapshot=None):
     """The rule list a running job must apply.
 
@@ -3155,9 +3442,15 @@ def create_processing_job(video_id, language="", auto_process=False, owner=None,
     job_id = str(uuid.uuid4())
     now = _now()
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         context = _owned_context(db, video_id, owner)
         if context is None:
             return None
+        member = db.execute(
+            "SELECT membership_role FROM admin_users WHERE email = ?", (context["owner"],)
+        ).fetchone()
+        if member and member["membership_role"] == "guest" and not access.role(context["owner"]):
+            raise ValueError("登入訪客無法建立私人背景工作。")
         if input_revision is None:
             input_revision = context["current_subtitle_revision"]
         if glossary is None:
@@ -3346,10 +3639,26 @@ def claim_processing_job(job_id, lease_owner, lease_seconds=None):
         cursor = db.execute(
             "UPDATE processing_jobs SET status = 'running', lease_owner = ?, lease_expires_at = ?, "
             "attempt = attempt + 1, started_at = COALESCE(started_at, ?), updated_at = ?, error = '' "
-            "WHERE id = ? AND status = 'queued'",
+            "WHERE id = ? AND status = 'queued' AND membership_cancel_on_requeue = 0",
             (lease_owner, lease_expiry(lease_seconds), now, now, job_id),
         )
         if cursor.rowcount == 0:
+            row = db.execute(
+                "SELECT membership_cancel_on_requeue FROM processing_jobs WHERE id = ? AND status = 'queued'",
+                (job_id,),
+            ).fetchone()
+            if row and row[0]:
+                db.execute(
+                    "UPDATE processing_jobs SET status = 'cancelled', cancel_requested = 1, "
+                    "step = '會員權限已變更', lease_owner = '', lease_expires_at = NULL, "
+                    "updated_at = ?, finished_at = ? WHERE id = ? AND status = 'queued'",
+                    (now, now, job_id),
+                )
+                db.execute(
+                    "INSERT INTO job_events(job_id, level, stage, message, created_at) "
+                    "VALUES (?, 'warn', '會員權限', '工作尚未開始，因會員權限變更而取消。', ?)",
+                    (job_id, now),
+                )
             return None
         row = db.execute("SELECT * FROM processing_jobs WHERE id = ?", (job_id,)).fetchone()
     return _decode_job(row)
@@ -3409,12 +3718,34 @@ def finish_processing_job(job_id, lease_owner, status, step="", error=""):
 
 
 def release_processing_job(job_id, lease_owner, step=""):
-    """Hand a job back to the queue so a reclaiming worker can resume it."""
+    """Return a live job to the queue unless a membership downgrade canceled its restart."""
+    now = _now()
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT membership_cancel_on_requeue FROM processing_jobs "
+            "WHERE id = ? AND status = 'running' AND lease_owner = ?",
+            (job_id, lease_owner),
+        ).fetchone()
+        if row is None:
+            return False
+        if row[0]:
+            db.execute(
+                "UPDATE processing_jobs SET status = 'cancelled', cancel_requested = 1, "
+                "step = '會員權限已變更', lease_owner = '', lease_expires_at = NULL, "
+                "updated_at = ?, finished_at = ? WHERE id = ? AND status = 'running' AND lease_owner = ?",
+                (now, now, job_id, lease_owner),
+            )
+            db.execute(
+                "INSERT INTO job_events(job_id, level, stage, message, created_at) "
+                "VALUES (?, 'warn', '會員權限', '工作未完成且尚未完成執行，因會員權限變更而取消。', ?)",
+                (job_id, now),
+            )
+            return True
         cursor = db.execute(
             "UPDATE processing_jobs SET status = 'queued', lease_owner = '', lease_expires_at = NULL, "
             "step = ?, updated_at = ? WHERE id = ? AND status = 'running' AND lease_owner = ?",
-            (str(step or "")[:200], _now(), job_id, lease_owner),
+            (str(step or "")[:200], now, job_id, lease_owner),
         )
     return cursor.rowcount > 0
 
@@ -3446,24 +3777,41 @@ def requeue_jobs(job_ids, reason="執行權已失效，工作重新排入佇列�
         return []
     now = _now()
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         placeholders = ", ".join("?" for _ in ids)
         rows = db.execute(
-            f"SELECT id FROM processing_jobs WHERE status = 'running' AND id IN ({placeholders})",
-            ids,
+            f"SELECT id, membership_cancel_on_requeue FROM processing_jobs "
+            f"WHERE status = 'running' AND id IN ({placeholders})", ids,
         ).fetchall()
-        live = [row["id"] for row in rows]
-        if not live:
-            return []
-        db.executemany(
-            "UPDATE processing_jobs SET status = 'queued', lease_owner = '', lease_expires_at = NULL, "
-            "step = '等待接續處理', updated_at = ? WHERE id = ?",
-            [(now, job_id) for job_id in live],
-        )
-        db.executemany(
-            "INSERT INTO job_events(job_id, level, stage, message, created_at) VALUES (?, 'warn', ?, ?, ?)",
-            [(job_id, "等待接續處理", reason, now) for job_id in live],
-        )
-    return live
+        queued, cancelled = [], []
+        for row in rows:
+            job_id = row["id"]
+            if row["membership_cancel_on_requeue"]:
+                db.execute(
+                    "UPDATE processing_jobs SET status = 'cancelled', cancel_requested = 1, "
+                    "step = '會員權限已變更', lease_owner = '', lease_expires_at = NULL, "
+                    "updated_at = ?, finished_at = ? WHERE id = ? AND status = 'running'",
+                    (now, now, job_id),
+                )
+                db.execute(
+                    "INSERT INTO job_events(job_id, level, stage, message, created_at) "
+                    "VALUES (?, 'warn', '會員權限', '工作未完成且尚未完成執行，因會員權限變更而取消。', ?)",
+                    (job_id, now),
+                )
+                cancelled.append(job_id)
+            else:
+                db.execute(
+                    "UPDATE processing_jobs SET status = 'queued', lease_owner = '', lease_expires_at = NULL, "
+                    "step = '等待接續處理', updated_at = ? WHERE id = ? AND status = 'running'",
+                    (now, job_id),
+                )
+                db.execute(
+                    "INSERT INTO job_events(job_id, level, stage, message, created_at) "
+                    "VALUES (?, 'warn', '等待接續處理', ?, ?)",
+                    (job_id, reason, now),
+                )
+                queued.append(job_id)
+    return queued
 
 
 def queued_job_ids():

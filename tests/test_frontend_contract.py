@@ -15,6 +15,8 @@ LOGIN = ROOT / "static" / "login.html"
 LOGIN_SCRIPT = ROOT / "static" / "login.js"
 SCRIPT = ROOT / "static" / "app.js"
 STYLE = ROOT / "static" / "app.css"
+CAPTION_SCRIPT = ROOT / "static" / "captions.js"
+CAPTION_STYLE = ROOT / "static" / "captions.css"
 SERVER = ROOT / "vidora" / "server.py"
 
 ID_SELECTOR = re.compile(r"""[$]\(\s*["']#([A-Za-z0-9_-]+)["']\s*\)""")
@@ -204,9 +206,29 @@ class MarkupIntegrityTests(unittest.TestCase):
         self.assertEqual([tag for tag, _ in parser.stack], [], "unclosed elements remain")
 
     def test_the_stylesheet_braces_are_balanced(self):
-        css = STYLE.read_text(encoding="utf-8")
-        self.assertEqual(css.count("{"), css.count("}"))
-        self.assertEqual(css.count("/*"), css.count("*/"))
+        for path in (STYLE, CAPTION_STYLE):
+            with self.subTest(stylesheet=path.name):
+                css = path.read_text(encoding="utf-8")
+                self.assertEqual(css.count("{"), css.count("}"))
+                self.assertEqual(css.count("/*"), css.count("*/"))
+
+    def test_main_uses_the_self_hosted_shared_caption_engine(self):
+        page = INDEX.read_text(encoding="utf-8")
+        main = SCRIPT.read_text(encoding="utf-8")
+        shared = CAPTION_SCRIPT.read_text(encoding="utf-8")
+        self.assertLess(page.index('src="/static/captions.js"'), page.index('src="/static/app.js"'))
+        self.assertIn('href="/static/captions.css" data-vidora-captions', page)
+        self.assertIn("VidoraCaptions.create({", main)
+        self.assertIn("captionEngine.render();", main)
+        self.assertIn("captionEngine.readControls()", main)
+        self.assertNotIn("function nativeVttCaptionPayload(", main)
+        self.assertNotIn("function renderCaptionLines(", main)
+        self.assertNotIn("nativeCaptionStyle", page)
+        self.assertNotIn('createElement("style")', shared)
+        self.assertNotIn(".cssText", shared)
+        self.assertNotIn("eval(", shared)
+        self.assertNotIn("fetch(", shared)
+        self.assertNotIn(".caption-overlay", STYLE.read_text(encoding="utf-8"))
 
     def test_the_caption_overlay_stacks_the_translation_above_the_original(self):
         page = INDEX.read_text(encoding="utf-8")
@@ -215,9 +237,9 @@ class MarkupIntegrityTests(unittest.TestCase):
             page.index('id="captionSource"'),
             "the translation must be the first caption line",
         )
-        script = SCRIPT.read_text(encoding="utf-8")
-        start = script.index("function nativeVttCaptionPayload(")
-        end = script.index("\n}\n", start) + 2
+        script = CAPTION_SCRIPT.read_text(encoding="utf-8")
+        start = script.index("function nativePayload(")
+        end = script.index("\n  }\n", start) + 4
         body = script[start:end]
         self.assertLess(
             body.index("<c.translation>"),
@@ -226,8 +248,8 @@ class MarkupIntegrityTests(unittest.TestCase):
         )
 
     def test_the_caption_overlay_wraps_cjk_text_without_overflow(self):
-        css = STYLE.read_text(encoding="utf-8")
-        rules = re.findall(r"\.caption-overlay span\{([^}]*)\}", css)
+        css = CAPTION_STYLE.read_text(encoding="utf-8")
+        rules = re.findall(r"\.caption-overlay>span\{([^}]*)\}", css)
         self.assertTrue(rules)
         for declaration in ("overflow-wrap:anywhere", "line-break:strict", "text-wrap:balance"):
             self.assertIn(declaration, rules[-1], declaration)
@@ -248,6 +270,12 @@ class MarkupIntegrityTests(unittest.TestCase):
 
 
 class PageContractTests(unittest.TestCase):
+    def test_signed_in_workspace_and_share_pages_link_to_personal_history(self):
+        workspace = INDEX.read_text(encoding="utf-8")
+        share = (ROOT / "static" / "share.html").read_text(encoding="utf-8")
+        self.assertIn('<a class="text-button" href="/history">觀看紀錄</a>', workspace)
+        self.assertIn('href="/history"', share)
+
     def test_the_page_has_no_duplicate_element_ids(self):
         ids = page_ids()
         duplicates = {value for value in ids if ids.count(value) > 1}

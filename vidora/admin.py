@@ -141,8 +141,34 @@ def list_users(query):
     sync_users()
     clauses, args = [], []
     if query.get("q"):
-        clauses.append("(email LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\')")
+        clauses.append("(u.email LIKE ? ESCAPE '\\' OR u.display_name LIKE ? ESCAPE '\\')")
         args.extend([_like(query["q"])] * 2)
+    membership_filter = query.get("membership_role", "")
+    if membership_filter not in {"", "admin", "user", "guest"}:
+        raise AdminError(400, "產品會員身分篩選不正確。")
+    if membership_filter:
+        role_cases = []
+        for deployment_role, product_role in (("admin", "admin"), ("operator", "user"), ("viewer", "user")):
+            emails = sorted(access.emails(deployment_role))
+            if emails:
+                role_cases.append(
+                    "WHEN lower(u.email) IN (" + ",".join("?" for _ in emails) + ") THEN '" + product_role + "'"
+                )
+                args.extend(emails)
+        effective_role = "CASE " + " ".join(role_cases) + " ELSE u.membership_role END" if role_cases else "u.membership_role"
+        clauses.append(effective_role + " = ?")
+        args.append(membership_filter)
+    enabled_filter = query.get("enabled", "")
+    if enabled_filter not in {"", "0", "1"}:
+        raise AdminError(400, "帳號狀態篩選不正確。")
+    if enabled_filter:
+        staff_emails = sorted(access.staff_emails())
+        protected = (" OR lower(u.email) IN (" + ",".join("?" for _ in staff_emails) + ")") if staff_emails else ""
+        if enabled_filter == "1":
+            clauses.append("(u.enabled = 1" + protected + ")")
+        else:
+            clauses.append("u.enabled = 0" + (" AND lower(u.email) NOT IN (" + ",".join("?" for _ in staff_emails) + ")" if staff_emails else ""))
+        args.extend(staff_emails)
     month = datetime.now(timezone.utc).strftime("%Y-%m")
     with store.connect() as db:
         result = _list(db,
@@ -150,9 +176,12 @@ def list_users(query):
             "COALESCE((SELECT requests FROM ai_monthly_usage m WHERE m.owner = u.email AND m.month = '"
             + month + "'), 0) AS month_used",
             "admin_users u", clauses, args, query, order="u.created_at DESC, u.email")
+    from . import membership
     for item in result["items"]:
         item["is_admin"] = is_admin(item["email"])
         item["admin_role"] = access.role(item["email"])
+        item["membership_role"] = membership.role(item["email"])
+        item["guest_effective_limit"] = membership.effective_guest_limit(item["email"])
         item["enabled"] = account_allowed(item["email"], {
             e.strip().lower() for e in os.environ.get("VIDORA_AUTH_ALLOWED_EMAILS", "").split(",")
         })
@@ -167,6 +196,10 @@ def _check_user_target(actor, email):
 def save_user(actor, payload, email=None):
     if any(name in payload for name in ("role", "admin_role", "is_admin", "capabilities")):
         raise AdminError(400, "管理角色只能由部署環境設定，不能透過 API 指定。")
+    membership_fields = {"membership_role", "guest_quota_mode", "guest_monthly_limit"} & set(payload)
+    full_admin = access.role(actor) == "admin"
+    if membership_fields and not full_admin:
+        raise AdminError(403, "只有完整管理員可以變更產品會員身分與訪客額度。")
     creating = email is None
     email = _text(payload.get("email", "") if creating else email, "電子郵件", 254).lower()
     if not re.fullmatch(r"[^\s@/]+@[^\s@/]+\.[^\s@/]+", email):
@@ -186,15 +219,35 @@ def save_user(actor, payload, email=None):
         limit = payload.get("monthly_limit", old.get("monthly_limit"))
         if limit is not None:
             limit = _integer(limit, "每月配額")
+        member_role = payload.get("membership_role", old.get("membership_role", "user"))
+        if member_role not in {"user", "guest"}:
+            raise AdminError(400, "產品會員身分只能設定為使用者或登入訪客。")
+        if access.role(email) and member_role == "guest":
+            raise AdminError(409, "部署管理角色不可降級為登入訪客。")
+        guest_mode = payload.get("guest_quota_mode", old.get("guest_quota_mode", "inherit"))
+        guest_limit = payload.get("guest_monthly_limit", old.get("guest_monthly_limit"))
+        if guest_mode not in {"inherit", "limited", "unlimited"}:
+            raise AdminError(400, "登入訪客個人額度模式不正確。")
+        if guest_mode == "limited":
+            if guest_limit is None:
+                raise AdminError(400, "自訂登入訪客額度必須提供每月整數上限。")
+            guest_limit = _integer(guest_limit, "登入訪客每月額度")
+        else:
+            guest_limit = None
         if not enabled and access.role(email):
             raise AdminError(409, "管理角色由部署環境管理，不能在後台停用；請先移除環境角色授權。")
         now = store._now()
         db.execute(
-            "INSERT INTO admin_users(email, display_name, enabled, monthly_limit, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(email) DO UPDATE SET display_name = excluded.display_name, "
-            "enabled = excluded.enabled, monthly_limit = excluded.monthly_limit, updated_at = excluded.updated_at",
-            (email, name, enabled, limit, now, now),
+            "INSERT INTO admin_users(email, display_name, enabled, monthly_limit, membership_role, "
+            "guest_quota_mode, guest_monthly_limit, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(email) DO UPDATE SET display_name = excluded.display_name, enabled = excluded.enabled, "
+            "monthly_limit = excluded.monthly_limit, membership_role = excluded.membership_role, "
+            "guest_quota_mode = excluded.guest_quota_mode, guest_monthly_limit = excluded.guest_monthly_limit, "
+            "updated_at = excluded.updated_at",
+            (email, name, enabled, limit, member_role, guest_mode, guest_limit, now, now),
         )
+        if old.get("membership_role") != "guest" and member_role == "guest":
+            _cancel_not_started_jobs(db, email, now)
         if not enabled:
             db.execute(
                 "INSERT INTO revoked_accounts(email, revoked_before, revoked_at) VALUES (?, ?, ?) "
@@ -202,8 +255,37 @@ def save_user(actor, payload, email=None):
                 (email, int(time.time()), now),
             )
         _audit(db, actor, "user.create" if creating else "user.update", email,
-               json.dumps({"enabled": bool(enabled), "monthly_limit": limit}, ensure_ascii=False))
-    return {"email": email, "display_name": name, "enabled": bool(enabled), "monthly_limit": limit}
+               json.dumps({"enabled": bool(enabled), "monthly_limit": limit,
+                           "membership_role": member_role, "guest_quota_mode": guest_mode,
+                           "guest_monthly_limit": guest_limit}, ensure_ascii=False))
+    return {"email": email, "display_name": name, "enabled": bool(enabled), "monthly_limit": limit,
+            "membership_role": member_role, "guest_quota_mode": guest_mode,
+            "guest_monthly_limit": guest_limit}
+
+
+def _cancel_not_started_jobs(db, email, now):
+    queued = db.execute(
+        "SELECT j.id FROM processing_jobs j JOIN videos v ON v.id = j.video_id "
+        "WHERE v.owner = ? AND j.status = 'queued'", (email,),
+    ).fetchall()
+    ids = [row[0] for row in queued]
+    if ids:
+        placeholders = ",".join("?" for _ in ids)
+        db.execute(
+            f"UPDATE processing_jobs SET status = 'cancelled', step = '會員權限已變更', error = '', "
+            f"cancel_requested = 1, lease_owner = '', lease_expires_at = NULL, finished_at = ?, updated_at = ? "
+            f"WHERE id IN ({placeholders}) AND status = 'queued'", (now, now, *ids),
+        )
+        db.executemany(
+            "INSERT INTO job_events(job_id, level, stage, message, created_at) "
+            "VALUES (?, 'warn', '會員權限', '工作尚未開始，因會員權限變更而取消。', ?)",
+            [(job_id, now) for job_id in ids],
+        )
+    db.execute(
+        "UPDATE processing_jobs SET membership_cancel_on_requeue = 1, updated_at = ? "
+        "WHERE status = 'running' AND id IN (SELECT j.id FROM processing_jobs j "
+        "JOIN videos v ON v.id = j.video_id WHERE v.owner = ?)", (now, email),
+    )
 
 
 def revoke_user(actor, email):

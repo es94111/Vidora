@@ -98,6 +98,9 @@
       pair(facts, "限定收件者", share.allowed_emails?.length ? share.allowed_emails.join("、") : "未限定");
       pair(facts, "視覺浮水印", share.watermark_enabled ? (share.watermark_text || "僅供授權觀看") : "關閉");
       pair(facts, "字幕", share.subtitles_enabled ? "允許觀看" : "不提供");
+      pair(facts, "Ask AI", share.allow_ai
+        ? (share.ai_anonymous_limit == null ? "已開放（匿名未設定，僅登入者可用）" : `已開放（匿名剩餘 ${Math.max(0, Number(share.ai_anonymous_limit) - Number(share.ai_anonymous_used || 0))} 次）`)
+        : "未開放");
       if (share.revoked_at) pair(facts, "取消時間", formatDate(share.revoked_at));
       const details = node("details");
       details.append(node("summary", "觀看統計與最近紀錄"), node("p", "每次成功解鎖新頁面計一次觀看；每日日期依伺服器統計時區（UTC），觀看時間以本機時區顯示。"));
@@ -107,7 +110,7 @@
       const recent = node("ul");
       (share.recent_views || []).forEach((row) => recent.append(node("li", `${formatDate(row.started_at)} · ${row.email || "未驗證電子郵件的訪客"}`)));
       details.append(node("h5", "最近觀看（電子郵件已遮罩）"), recent.children.length ? recent : node("p", "尚無觀看紀錄。"));
-      card.append(heading, linkControls(share, scope), facts, details);
+      card.append(heading, linkControls(share, scope), aiSettings(share, scope), facts, details);
       if (folderMode) card.append(folderSelectionEditor(share, scope), changeHistory(share, scope));
       if (!share.revoked_at && share.status !== "revoked") {
         const actions = node("div", undefined, "share-link-actions");
@@ -133,29 +136,217 @@
     });
     updateControls();
   }
-  function renderFolderChoices(container, selectedIds) {
+  async function saveAi(share, revisionValue, scope, allow, limitInput, status, button) {
+    if (!current(scope) || loading || submitting) return;
+    const raw = limitInput.value.trim();
+    let limit = null;
+    if (raw !== "") {
+      if (!/^\d+$/.test(raw) || Number(raw) > 1000000) {
+        status.textContent = "匿名上限需為 0–1000000 的整數，或留空表示不開放匿名提問。";
+        status.hidden = false;
+        limitInput.focus();
+        return;
+      }
+      limit = Number(raw);
+    }
+    if (!allow.checked && limit !== null) {
+      status.textContent = "取消勾選後不會開放匿名提問；仍會保留上限數字，重新勾選即可沿用。";
+    }
+    submitting = true;
+    button.disabled = true;
+    updateControls();
+    message("shareManagerError", "");
+    try {
+      const result = await api(`${endpoint()}/${encodeURIComponent(share.id)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ allow_ai: allow.checked, ai_anonymous_limit: limit, expected_revision: revisionValue }),
+      });
+      if (!current(scope)) return;
+      const updated = result.share;
+      if (!updated) throw new Error("伺服器未回傳更新後的分享設定。");
+      shares = shares.map((row) => String(row.id) === String(share.id) ? { ...row, ...updated } : row);
+      renderList(scope);
+      message("shareManagerStatus", "Ask AI 設定已更新。匿名上限採累計次數，調高不會重設已用量。");
+    } catch (error) {
+      if (!current(scope)) return;
+      if (error.status === 409) {
+        await refresh(scope);
+        if (current(scope)) message("shareManagerError", "Ask AI 設定已被其他視窗更新，已重新載入最新內容，請確認後再儲存。");
+        return;
+      }
+      status.textContent = error.status === 410
+        ? "這個分享連結已取消，無法再變更 Ask AI 設定。"
+        : `Ask AI 設定未儲存：${error.message}`;
+      status.hidden = false;
+    } finally {
+      if (current(scope)) { submitting = false; updateControls(); }
+    }
+  }
+  function aiSettings(share, scope) {
+    const section = node("section", undefined, "share-ai-settings");
+    section.append(node("h5", "Ask AI 提問"));
+    if (share.revoked_at || share.status === "revoked" || share.status === "expired") {
+      section.append(node("p", "此連結已失效，無法再調整 Ask AI。", "share-manager-help"));
+      return section;
+    }
+    const toggle = node("label", undefined, "share-ai-toggle");
+    const allow = document.createElement("input");
+    allow.type = "checkbox";
+    allow.checked = Boolean(share.allow_ai);
+    toggle.append(allow, document.createTextNode("允許觀看者針對這部影片使用 Ask AI"));
+    const limitLabel = node("label", "匿名累計提問上限（留空＝不開放匿名提問）", "share-ai-limit");
+    const limit = document.createElement("input");
+    limit.type = "number";
+    limit.min = "0";
+    limit.max = "1000000";
+    limit.step = "1";
+    limit.inputMode = "numeric";
+    limit.placeholder = "留空表示不開放匿名提問";
+    limit.value = share.ai_anonymous_limit == null ? "" : String(share.ai_anonymous_limit);
+    limitLabel.append(limit);
+    const used = Math.max(0, Number(share.ai_anonymous_used || 0));
+    const remaining = share.ai_anonymous_limit == null ? null : Math.max(0, Number(share.ai_anonymous_limit) - used);
+    const facts = node("p", share.ai_anonymous_limit == null
+      ? `匿名提問目前未設定上限（不開放）；已使用 ${used} 次。`
+      : `匿名提問已使用 ${used} 次，剩餘 ${remaining} 次；上限是累計次數，調高不會重設已用量。`,
+      "share-manager-help");
+    const help = node("p", "未勾選時所有觀看者都不能提問。已登入且具 AI 權限的觀看者一律使用自己的每月額度，不會佔用這裡的匿名次數。",
+      "share-manager-help");
+    const status = node("p", "", "share-manager-help share-ai-status");
+    status.hidden = true;
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    const save = node("button", "儲存 Ask AI 設定", "share-ai-save");
+    save.type = "button";
+    save.dataset.shareMutation = "true";
+    save.addEventListener("click", () => saveAi(share, share.ai_revision, scope, allow, limit, status, save));
+    const actions = node("div", undefined, "share-ai-actions");
+    actions.append(save);
+    section.append(toggle, limitLabel, facts, help, actions, status);
+    return section;
+  }
+  function formatDuration(milliseconds) {
+    if (!Number.isFinite(milliseconds) || milliseconds <= 0) return "時長未提供";
+    const seconds = Math.floor(milliseconds / 1000);
+    const minutes = Math.floor(seconds / 60);
+    return minutes >= 60
+      ? `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`
+      : `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
+  }
+  function videoTitle(video) {
+    return String(video?.translated_title || video?.title || "影片");
+  }
+  function mountFolderChoices(container, selectedIds) {
+    const selected = new Set((selectedIds || []).map(String));
+    const known = new Set(folderVideos.map((video) => String(video.id)));
     container.replaceChildren();
-    const selected = new Set(selectedIds);
-    folderVideos.forEach((video) => {
+    container.classList.add("folder-share-picker");
+    if (!folderVideos.length) {
+      container.append(node("p", "目前沒有可播放的影片。", "folder-share-empty"));
+      container.__vidoraPicker = { values: () => [] };
+      return;
+    }
+    const toolbar = node("div", undefined, "folder-share-toolbar");
+    const search = node("input");
+    search.type = "search";
+    search.className = "folder-share-search";
+    search.placeholder = "搜尋影片名稱…";
+    search.setAttribute("aria-label", "搜尋可分享的影片");
+    const selectAll = node("label", undefined, "folder-share-select-all");
+    const selectAllInput = node("input");
+    selectAllInput.type = "checkbox";
+    selectAllInput.className = "folder-share-select-all-input";
+    const selectAllLabel = node("span", "全選目前搜尋結果");
+    selectAll.append(selectAllInput, selectAllLabel);
+    const clear = node("button", "清除全部", "folder-share-clear");
+    clear.type = "button";
+    const count = node("p", "", "folder-share-selection-count");
+    count.setAttribute("role", "status");
+    count.setAttribute("aria-live", "polite");
+    const list = node("ul", undefined, "folder-share-video-list");
+    list.setAttribute("aria-label", "可分享的影片");
+    const empty = node("p", "沒有符合搜尋的影片。", "folder-share-empty");
+    empty.hidden = true;
+    toolbar.append(search, selectAll, clear);
+    container.append(toolbar, count, list, empty);
+    const entries = folderVideos.map((video) => {
+      const id = String(video.id);
+      const item = node("li", undefined, "folder-share-video");
       const label = node("label", undefined, "folder-share-choice");
       const input = node("input");
       input.type = "checkbox";
-      input.value = video.id;
-      input.checked = selected.has(video.id);
-      input.dataset.shareMutation = "true";
-      label.append(input, node("span", video.translated_title || video.title || "影片"));
-      container.append(label);
+      input.value = id;
+      input.checked = selected.has(id);
+      const text = node("span", undefined, "folder-share-video-text");
+      const metaNode = node("span", [formatDuration(video.duration_ms), video.favorite ? "已收藏" : "", selected.has(id) ? "" : "未選取"].filter(Boolean).join(" · "), "folder-share-video-meta");
+      text.append(node("span", videoTitle(video), "folder-share-video-title"), metaNode);
+      label.append(input, text);
+      item.append(label);
+      list.append(item);
+      input.addEventListener("change", () => {
+        if (input.checked) selected.add(id);
+        else selected.delete(id);
+        metaNode.textContent = [formatDuration(video.duration_ms), video.favorite ? "已收藏" : "", input.checked ? "" : "未選取"].filter(Boolean).join(" · ");
+        sync();
+      });
+      return { id, input, title: videoTitle(video) };
     });
-    if (!folderVideos.length) container.append(node("p", "目前沒有可播放的影片。"));
+    function visibleEntries() {
+      const query = search.value.trim().toLowerCase();
+      return entries.filter((entry) => !query || entry.title.toLowerCase().includes(query));
+    }
+    function sync() {
+      const query = search.value.trim().toLowerCase();
+      entries.forEach((entry) => { entry.input.closest("li").hidden = Boolean(query) && !entry.title.toLowerCase().includes(query); });
+      const visible = visibleEntries();
+      const checked = visible.filter((entry) => entry.input.checked);
+      selectAllInput.disabled = !visible.length;
+      selectAllInput.checked = Boolean(visible.length) && checked.length === visible.length;
+      selectAllInput.indeterminate = checked.length > 0 && checked.length < visible.length;
+      selectAllLabel.textContent = query ? `全選目前搜尋結果（${visible.length}）` : `全選全部影片（${visible.length}）`;
+      clear.disabled = !selected.size;
+      count.textContent = `已選取 ${selected.size} / ${entries.length} 部影片${query ? `（搜尋中顯示 ${visible.length} 部）` : ""}`;
+      empty.hidden = Boolean(visible.length);
+    }
+    search.addEventListener("input", sync);
+    selectAllInput.addEventListener("change", () => {
+      visibleEntries().forEach((entry) => {
+        entry.input.checked = selectAllInput.checked;
+        if (selectAllInput.checked) selected.add(entry.id);
+        else selected.delete(entry.id);
+        const video = folderVideos.find((item) => String(item.id) === entry.id);
+        entry.input.closest("li").querySelector(".folder-share-video-meta").textContent = [formatDuration(video?.duration_ms), video?.favorite ? "已收藏" : "", selectAllInput.checked ? "" : "未選取"].filter(Boolean).join(" · ");
+      });
+      sync();
+    });
+    clear.addEventListener("click", () => {
+      selected.clear();
+      entries.forEach((entry) => { entry.input.checked = false; });
+      entries.forEach((entry) => {
+        const video = folderVideos.find((item) => String(item.id) === entry.id);
+        entry.input.closest("li").querySelector(".folder-share-video-meta").textContent = [formatDuration(video?.duration_ms), video?.favorite ? "已收藏" : "", "未選取"].filter(Boolean).join(" · ");
+      });
+      sync();
+    });
+    container.__vidoraPicker = {
+      values: () => {
+        const result = entries.filter((entry) => entry.input.checked).map((entry) => entry.id);
+        const seen = new Set(result);
+        [...selected].forEach((id) => { if (!known.has(id) && !seen.has(id)) result.push(id); });
+        return result;
+      },
+    };
+    sync();
   }
   function checkedVideoIds(container) {
-    return [...container.querySelectorAll("input")].filter((input) => input.checked).map((input) => input.value);
+    return container.__vidoraPicker ? container.__vidoraPicker.values() : [];
   }
   function folderSelectionEditor(share, scope) {
     const group = node("fieldset", undefined, "folder-share-editor");
     group.append(node("legend", "此連結可觀看的影片"));
     const choices = node("div");
-    renderFolderChoices(choices, share.video_ids || []);
+    mountFolderChoices(choices, share.video_ids || []);
     group.append(choices);
     const readOnly = share.status === "revoked" || Boolean(share.revoked_at);
     group.disabled = readOnly;
@@ -260,7 +451,7 @@
         } while (videos.length < total);
         folderVideos = videos.filter((video) => video.has_media && !video.archived && !video.folder_archived);
         folderVideosLoaded = true;
-        renderFolderChoices($("shareFolderVideos"), []);
+        mountFolderChoices($("shareFolderVideos"), []);
       }
       const result = await api(endpoint());
       if (!current(scope) || requestRevision !== listRevision) return;

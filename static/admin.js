@@ -30,7 +30,11 @@ function canView(section) { return can(SECTION_CAPABILITIES[section] || `${secti
 function canManageUser(user) { return can("users.write") && (adminState.session?.admin_role === "admin" || !user.admin_role && !user.is_admin); }
 const LIST_SECTIONS = new Set(["users", "services", "keys", "usage", "errors", "audit", "jobs", "alerts", "backups", "pricing"]);
 const FILTERS = {
-  users: [{ key: "q", label: "搜尋使用者", placeholder: "電子郵件或顯示名稱", type: "search" }],
+  users: [
+    { key: "q", label: "搜尋使用者", placeholder: "電子郵件或顯示名稱", type: "search" },
+    { key: "membership_role", label: "會員身分", choices: [["", "所有會員身分"], ["admin", "管理員"], ["user", "使用者"], ["guest", "訪客"]] },
+    { key: "enabled", label: "帳號狀態", choices: [["", "所有狀態"], ["1", "已啟用"], ["0", "已停用"]] },
+  ],
   services: [], keys: [], backups: [], pricing: [],
   alerts: [{ key: "acknowledged", label: "確認狀態", choices: [["", "全部通知"], ["0", "待確認"], ["1", "已確認"]] }, { key: "active", label: "條件狀態", choices: [["", "全部條件"], ["1", "異常中"], ["0", "已恢復"]] }],
   costs: [{ key: "month", label: "UTC 月份", type: "month" }],
@@ -467,7 +471,15 @@ async function loadSection() {
   showNotice("");
   try {
     const query = adminState.pages[section] ? `?${queryFor(section, LIST_SECTIONS.has(section))}` : "";
-    const data = section === "roles" ? {} : await api(`/api/admin/${section}${query}`, { signal: controller.signal });
+    let data;
+    let membershipSettings = null;
+    if (section === "roles") data = {};
+    else if (section === "users" && adminState.session?.admin_role === "admin") {
+      [data, membershipSettings] = await Promise.all([
+        api(`/api/admin/${section}${query}`, { signal: controller.signal }),
+        api("/api/admin/membership/settings", { signal: controller.signal }),
+      ]);
+    } else data = await api(`/api/admin/${section}${query}`, { signal: controller.signal });
     if (!adminState.authorized || generation !== adminState.generation || section !== adminState.active) return;
     let content;
     if (LIST_SECTIONS.has(section)) {
@@ -477,6 +489,7 @@ async function loadSection() {
         return loadSection();
       }
       content = ["alerts", "backups", "pricing"].includes(section) ? renderOperationList(section, data) : renderList(section, data);
+      if (section === "users" && membershipSettings) content.prepend(renderMembershipSettings(membershipSettings));
     } else if (["costs", "quality", "budgets"].includes(section)) content = renderOperationReport(section, data);
     else if (section === "overview") content = renderOverview(data);
     else if (section === "roles") content = renderRoles();
@@ -828,8 +841,15 @@ function listRows(section, items) {
       const access = element("div", "badge-stack");
       access.append(badge(user.enabled ? "已啟用" : "已停用", user.enabled ? "ok" : "muted"));
       if (user.admin_role || user.is_admin) access.append(badge(ROLE_LABELS[user.admin_role] || "完整管理員", "teal"));
-      return [identity, access, quotaCell(user), number(user.video_count), utcDate(user.last_login_at), canManageUser(user) ? actionGroup(
+      access.append(badge(({ admin: "產品管理員", user: "使用者", guest: "訪客" })[user.membership_role] || "使用者", "muted"));
+      const quota = quotaCell(user);
+      if (user.membership_role === "guest") {
+        const guestLimit = user.guest_effective_limit == null ? "不限" : number(user.guest_effective_limit);
+        quota.append(element("span", "cell-secondary", `訪客額度 · ${guestLimit} / 月`));
+      }
+      return [identity, access, quota, number(user.video_count), utcDate(user.last_login_at), canManageUser(user) ? actionGroup(
         button("編輯", () => openUserEditor(user)),
+        adminState.session?.admin_role === "admin" && button("管理分享", () => openUserShares(user)),
         button("撤銷登入", (event) => runAction(event.currentTarget, {
           title: "撤銷此使用者的所有登入？", message: `${user.email} 的所有裝置將需要重新登入。此操作不會刪除帳號、影片或檔案。${user.email === adminState.session?.email ? "\n這也包含你目前的管理員工作階段。" : ""}`,
           path: `/api/admin/users/${encodeURIComponent(user.email)}/revoke-sessions`, success: "已撤銷此帳號的所有登入。",
@@ -1246,14 +1266,88 @@ function openUserEditor(user = null) {
   const limit = inputField("monthly_limit", "每月 AI 請求額度", user?.monthly_limit ?? "", { type: "number", min: 0, max: 1_000_000_000, step: 1, placeholder: "不限次數", help: "留白＝不限次數；0＝禁止新 AI 請求。依 UTC 月份計算，清理紀錄不會重設用量。" });
   const staff = Boolean(user?.admin_role || user?.is_admin);
   const enabled = checkboxField("enabled", staff ? "部署角色必須維持啟用（唯讀）" : "允許此帳號登入", staff || (user ? user.enabled : true), staff);
-  const role = element("p", "inline-note", staff ? `身分：${ROLE_LABELS[user.admin_role] || "完整管理員"}（由部署環境指定，無法在此變更）。` : "身分：一般使用者。管理角色只能透過部署環境設定，無法在此提升權限。");
-  showEditor(user ? "編輯使用者" : "新增使用者", "停用只會撤銷存取權限，不會刪除使用者的既有影片與檔案。每月額度僅計算 AI 請求次數，不代表帳單金額。", [email.node, name.node, limit.node, enabled.node, role], async () => {
+  const roleNote = element("p", "inline-note", staff ? `部署角色：${ROLE_LABELS[user.admin_role] || "完整管理員"}（由部署環境指定，無法在此變更）。` : "部署管理角色只能透過環境設定授予，無法在此提升。");
+  const fields = [email.node, name.node, limit.node, enabled.node, roleNote];
+  const memberRole = inputField("membership_role", "產品會員身分", user?.membership_role || "user", { choices: [["user", "使用者"], ["guest", "登入訪客"]] });
+  const guestQuotaMode = inputField("guest_quota_mode", "訪客個人額度", user?.guest_quota_mode || "inherit", { choices: [["inherit", "沿用全站預設"], ["limited", "自訂每月上限"], ["unlimited", "不限次數"]], help: "訪客額度不影響既有使用者／管理員配額；0 代表禁止新請求。" });
+  const guestQuota = inputField("guest_monthly_limit", "訪客自訂每月上限", user?.guest_monthly_limit ?? "", { type: "number", min: 0, max: 1_000_000_000, step: 1, placeholder: "整數（0 也有效）" });
+  const isFullAdmin = adminState.session?.admin_role === "admin";
+  if (isFullAdmin && !staff) {
+    fields.push(memberRole.node, guestQuotaMode.node, guestQuota.node);
+    const updateGuestLimitVisibility = () => { guestQuota.node.hidden = memberRole.input.value !== "guest" || guestQuotaMode.input.value !== "limited"; };
+    memberRole.input.addEventListener("change", updateGuestLimitVisibility);
+    guestQuotaMode.input.addEventListener("change", updateGuestLimitVisibility);
+    updateGuestLimitVisibility();
+  }
+  showEditor(user ? "編輯使用者" : "新增使用者", "停用不刪除既有資料。一般使用者與管理員保留既有每月 AI 額度；登入訪客另用全站預設或個人覆寫。", fields, async () => {
     const body = { display_name: name.input.value.trim(), enabled: Boolean(enabled.input.checked), monthly_limit: parseQuota(limit.input) };
+    if (isFullAdmin && !staff) {
+      body.membership_role = memberRole.input.value;
+      if (memberRole.input.value === "guest") {
+        body.guest_quota_mode = guestQuotaMode.input.value;
+        if (guestQuotaMode.input.value === "limited") body.guest_monthly_limit = parseQuota(guestQuota.input);
+      }
+    }
     if (!user) body.email = email.input.value.trim();
     if (user && !user.is_admin && user.enabled && !body.enabled && !await askConfirm("停用此使用者？", `${user.email} 將無法繼續使用工作區。既有影片與檔案仍會保留，可隨時重新啟用帳號。`, "確認停用")) return false;
     await api(user ? `/api/admin/users/${encodeURIComponent(user.email)}` : "/api/admin/users", { method: user ? "PUT" : "POST", body });
     return true;
   });
+}
+
+function renderMembershipSettings(settings) {
+  const panel = element("section", "panel membership-policy");
+  panel.append(panelHeading("註冊與訪客預設", "關閉註冊只會阻擋新帳號；既有啟用帳號仍可登入。"));
+  const fields = element("div", "form-grid");
+  const registration = checkboxField("registration_open", "開放新帳號註冊", settings.registration_open);
+  const limit = inputField("guest_monthly_limit", "訪客全站每月 AI 額度", settings.guest_monthly_limit ?? "", { type: "number", min: 0, max: 1_000_000_000, step: 1, placeholder: "留白代表不限", help: "預設為 10；0 代表不可用，留白代表不限。此批僅保存政策，分享 AI 將於後續批次接入。" });
+  fields.append(registration.node, limit.node);
+  const save = button("儲存會員政策", async (event) => {
+    const trigger = event.currentTarget;
+    trigger.disabled = true;
+    try {
+      await api("/api/admin/membership/settings", { method: "POST", body: {
+        registration_open: registration.input.checked, guest_monthly_limit: parseQuota(limit.input),
+      } });
+      showNotice("已更新註冊與訪客額度政策。", "success");
+      loadSection();
+    } catch (error) { showNotice(error.message, "error"); }
+    finally { trigger.disabled = false; }
+  }, "button primary small");
+  panel.append(fields, save);
+  return panel;
+}
+
+async function openUserShares(user) {
+  if (adminState.session?.admin_role !== "admin") return;
+  const generation = ++adminState.detailGeneration;
+  $("#detailTitle").textContent = `${user.email} · 管理分享`;
+  $("#detailContent").replaceChildren(loading());
+  showDialog($("#detailDialog"));
+  try {
+    const payload = await api(`/api/admin/users/${encodeURIComponent(user.email)}/shares`);
+    if (generation !== adminState.detailGeneration) return;
+    const list = element("div", "detail-fields");
+    payload.shares.forEach((share) => {
+      const row = element("div", "wide");
+      const summary = element("p", "", `${share.label || (share.folder ? "資料夾分享" : "影片分享")} · ${share.status}${share.expires_at ? ` · 到期 ${utcDate(share.expires_at)}` : ""}`);
+      row.append(summary);
+      if (!share.revoked_at) row.append(button("撤銷分享", async (event) => {
+        if (!await askConfirm("撤銷這個分享連結？", "目前所有持有此連結的觀看者將立即失去授權。影片與其他資料不會刪除。", "撤銷分享", false)) return;
+        event.currentTarget.disabled = true;
+        try {
+          await api(`/api/admin/users/${encodeURIComponent(user.email)}/shares/${encodeURIComponent(share.id)}/revoke`, { method: "POST", body: {} });
+          showNotice("已撤銷分享連結。", "success");
+          await openUserShares(user);
+        } catch (error) { event.currentTarget.disabled = false; showNotice(error.message, "error"); }
+      }, "button text small subtle-danger"));
+      list.append(row);
+    });
+    if (!payload.shares.length) list.append(element("p", "inline-note", "此帳號沒有分享連結。"));
+    $("#detailContent").replaceChildren(list);
+  } catch (error) {
+    if (generation === adminState.detailGeneration) $("#detailContent").replaceChildren(element("p", "form-error", error.message));
+  }
 }
 
 function openKeyEditor(key = null) {
