@@ -112,15 +112,13 @@ class FolderSharingTests(StoreTestCase):
         with self.assertRaises(sharing.ShareError):
             sharing.authorized_video(token, session, self.first['id'])
 
-    def test_folder_reuses_password_otp_and_stats(self):
-        with mock.patch.object(sharing, 'send_code') as sent:
-            created = self.create(password='correct password', allowed_emails=[fixtures.RECIPIENT])
-            token = fixtures.token_of(created)
-            with self.assertRaises(sharing.ShareError):
-                sharing.open_view(token, {}, 'client')
-            credentials = {'password': 'correct password', 'email': fixtures.RECIPIENT}
-            challenge = sharing.request_code(token, credentials, 'client')['challenge']
-            access = sharing.open_view(token, {**credentials, 'challenge': challenge, 'code': sent.call_args.args[1]}, 'client')
+    def test_folder_reuses_password_google_identity_and_stats(self):
+        created = self.create(password='correct password', allowed_emails=[fixtures.RECIPIENT])
+        token = fixtures.token_of(created)
+        with self.assertRaises(sharing.ShareError):
+            sharing.open_view(token, {}, 'client')
+        identity = {'email': fixtures.RECIPIENT, 'sub': 'google-guest', 'email_verified': True}
+        access = sharing.open_view(token, {'password': 'correct password'}, 'client', google_identity=identity)
         self.assertEqual(self.ids(token, access['session']), [self.first['id']])
         row = sharing.list_shares(None, OWNER, folder_id=self.folder)[0]
         self.assertEqual(row['view_count'], 1)

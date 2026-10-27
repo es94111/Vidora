@@ -35,7 +35,9 @@ class ShareRoutes:
                 created = sharing.create_share(video_id, self._owner(), self._body(limit=16 * 1024))
                 return self._json(201, {"share": created})
             if method == "PUT" and share_id:
-                updated = sharing.update_share_ai(video_id, share_id, self._owner(), self._body(limit=16 * 1024))
+                payload = self._body(limit=16 * 1024)
+                update = sharing.update_share if sharing.SETTINGS_FIELDS.intersection(payload) or "expected_settings_revision" in payload else sharing.update_share_ai
+                updated = update(video_id, share_id, self._owner(), payload)
                 return self._json(200, {"share": updated})
             if method == "DELETE" and share_id:
                 sharing.revoke_share(video_id, share_id, self._owner())
@@ -60,8 +62,11 @@ class ShareRoutes:
                 return self._json(201, {"share": created})
             if method == "PUT" and share_id:
                 payload = self._body(limit=128 * 1024)
+                if sharing.SETTINGS_FIELDS.intersection(payload) or "expected_settings_revision" in payload:
+                    updated = sharing.update_share(None, share_id, self._owner(), payload, folder_id=folder_id)
+                    return self._json(200, {"share": updated})
                 if "notification" in payload:
-                    if "video_ids" in payload or not isinstance(payload["notification"], dict):
+                    if set(payload) != {"notification"} or not isinstance(payload["notification"], dict):
                         raise sharing.ShareError(400, "請將內容更新與通知分開送出。")
                     return self._json(200, sharing.notify_folder_changes(folder_id, share_id, self._owner(), payload["notification"]))
                 if {"allow_ai", "ai_anonymous_limit"} & set(payload):
@@ -80,6 +85,52 @@ class ShareRoutes:
             return self._json(error.status, {"error": str(error)})
         except (ValueError, TypeError):
             return self._error(400, "分享設定格式不正確。")
+
+    def _share_google_identity(self, token):
+        identity = sharing.read_google_identity(token, self._cookie(sharing.GOOGLE_COOKIE))
+        if identity:
+            return identity
+        user = auth.read_session(self._cookie(auth.COOKIE_NAME))
+        return {**user, "email_verified": True} if user else None
+
+    def _share_google_start(self, token):
+        self._body(limit=4096)
+        info = sharing.share_info(token)
+        if not info["google_required"]:
+            raise sharing.ShareError(400, "這個分享連結不需要 Google 驗證。")
+        if not self._login_admission("start"):
+            return
+        state = auth.new_state(share_token=token)
+        return self._json(200, {"authorization_url": auth.build_authorization_url(state, select_account=True)},
+                          [(auth.STATE_COOKIE_NAME, state, auth.OAUTH_STATE_TTL_SECONDS, self._secure_auth_cookie())])
+
+    def _complete_share_google_login(self, token, query, secure, clear_state):
+        path = f"/s/{token}/"
+        if query.get("error"):
+            return self._redirect(path + "?google=cancelled", [clear_state])
+        code = query.get("code", [""])[0]
+        if not code:
+            return self._redirect(path + "?google=failed", [clear_state])
+        try:
+            identity = auth.exchange_identity(code, user_agent=self.headers.get("User-Agent", ""),
+                                              ip_address=self._login_client_ip)
+            credential = sharing.create_google_identity(token, identity)
+        except sharing.ShareError:
+            return self._redirect(path + "?google=denied", [clear_state])
+        except Exception:
+            return self._redirect(path + "?google=failed", [clear_state])
+        self.send_response(302)
+        self.send_header("Location", path)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self._set_cookie(*clear_state)
+        attributes = [f"{sharing.GOOGLE_COOKIE}={credential}", f"Path={path}", "HttpOnly", "SameSite=Lax",
+                      f"Max-Age={sharing.VIEW_TTL}"]
+        if secure:
+            attributes.append("Secure")
+        self.send_header("Set-Cookie", "; ".join(attributes))
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _shared_access(self, token, video_id=None):
         session = self._cookie(sharing.VIEW_COOKIE)
@@ -157,6 +208,7 @@ class ShareRoutes:
         return {
             "title": share["title"], "translated_title": share["translated_title"],
             "duration_ms": share["duration_ms"], "media_url": prefix + "media", "caption_tracks": tracks,
+            "playback": self._playback_payload(self._share_playback_video(share), prefix),
             "captions": caption_data,
             "watermark": {"enabled": bool(share["watermark_enabled"]), "text": share["watermark_text"],
                           "viewer": access["viewer_email"]},
@@ -169,7 +221,8 @@ class ShareRoutes:
             return share_ai.viewer_payload(share_ai.policy(db, share_id))
 
     def _share_open(self, token):
-        access = sharing.open_view(token, self._body(limit=4096), self.client_address[0])
+        access = sharing.open_view(token, self._body(limit=4096), self.client_address[0],
+                                   google_identity=self._share_google_identity(token))
         if access["share"].get("folder_id") is not None:
             folder = sharing.folder_view(token, access["session"])
             folder["ai"] = self._share_ai_payload(access["share"]["id"])
@@ -211,7 +264,23 @@ class ShareRoutes:
         self.end_headers()
         self.wfile.write(body)
 
-    def _share_media(self, token, video_id=None):
+    def _share_playback_video(self, share):
+        video = store.get_video(share["video_id"], owner=share["owner"])
+        if not video or not video.get("media_key") or video["media_key"] != share["media_key"]:
+            raise sharing.ShareError(410, "影片來源已變更，請向分享者索取新連結。")
+        return video
+
+    def _share_playback(self, token, video_id=None):
+        access = self._shared_access(token, video_id)
+        share = access["share"]
+        if share.get("folder_id") is not None and video_id is None:
+            raise sharing.ShareError(404, "請先選取分享影片。")
+        prefix = f"/s/{token}/" + (f"videos/{video_id}/" if video_id else "")
+        payload = self._playback_payload(self._share_playback_video(share), prefix, prepare=True)
+        self._shared_access(token, video_id)
+        return self._json(200, {"playback": payload})
+
+    def _share_media(self, token, video_id=None, source_id=None):
         access = self._shared_access(token, video_id)
         share = access["share"]
         if share.get("folder_id") is not None and video_id is None:
@@ -228,6 +297,9 @@ class ShareRoutes:
             except sharing.ShareError:
                 return False
 
+        if source_id:
+            return self._serve_webm(self._share_playback_video(share), source_id,
+                                    cache_control="no-store", access_check=allowed)
         mime_type = share["media_type"] or "video/mp4"
         if not mime_type.startswith("video/"):
             mime_type = "application/octet-stream"
@@ -270,7 +342,9 @@ class ShareRoutes:
             return
         try:
             if method == "GET" and action == "info":
-                return self._json(200, sharing.share_info(token))
+                return self._json(200, sharing.share_info(token, self._share_google_identity(token)))
+            if method == "POST" and action == "google":
+                return self._share_google_start(token)
             if method == "POST" and action == "code":
                 result = sharing.request_code(token, self._body(limit=4096), self.client_address[0])
                 return self._json(202, result)
@@ -287,7 +361,7 @@ class ShareRoutes:
                 return self._share_ask(token)
             if method == "POST" and action == "ai/stop":
                 return self._share_ask_stop(token)
-            nested = re.fullmatch(r"videos/([A-Za-z0-9-]+)(?:/(media|status|progress|ai|ai/stop|captions/(?:original|translated|bilingual)\.vtt))?", action or "")
+            nested = re.fullmatch(r"videos/([A-Za-z0-9-]+)(?:/(media|playback(?:/[0-9a-f]{64}\.webm)?|status|progress|ai|ai/stop|captions/(?:original|translated|bilingual)\.vtt))?", action or "")
             if method in {"GET", "POST"} and nested and nested[2] == "progress":
                 return self._share_progress(token, nested[1], method)
             if method == "POST" and nested and nested[2] == "ai":
@@ -301,9 +375,18 @@ class ShareRoutes:
                     return self._json(200, {"view": self._share_view_payload(token, access)})
                 if resource == "media":
                     return self._share_media(token, video_id)
+                if resource == "playback":
+                    return self._share_playback(token, video_id)
+                if resource.startswith("playback/"):
+                    return self._share_media(token, video_id, resource.split("/")[1][:-5])
                 if resource == "status":
                     return self._json(200, {"active": True, "expires_at": sharing._iso(access["expires_at"])})
                 return self._share_captions(token, resource.split("/")[1].split(".")[0], video_id)
+            if method == "GET" and action == "playback":
+                return self._share_playback(token)
+            webm = re.fullmatch(r"playback/([0-9a-f]{64})\.webm", action or "")
+            if method == "GET" and webm:
+                return self._share_media(token, source_id=webm[1])
             if method == "GET" and action == "media":
                 return self._share_media(token)
             if method == "GET" and action in {"captions/original.vtt", "captions/translated.vtt", "captions/bilingual.vtt"}:

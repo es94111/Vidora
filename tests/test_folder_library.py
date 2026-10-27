@@ -193,7 +193,7 @@ class FolderLibraryTests(unittest.TestCase):
                              [version for version, _, _ in migrations.MIGRATIONS if version > 23])
             for table in tables:
                 actual = [{key: row[key] for key in old[table][0]} for row in db.execute(f"SELECT * FROM {table}")]
-                self.assertEqual(actual, old[table])
+                self.assertEqual(actual, [] if table == "share_challenges" else old[table])
             for name, sql in indexes.items():
                 self.assertEqual(db.execute("SELECT sql FROM sqlite_master WHERE name = ?", (name,)).fetchone()[0], sql)
             self.assertEqual(db.execute("PRAGMA foreign_keys").fetchone()[0], 1)

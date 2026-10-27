@@ -38,6 +38,7 @@ from .downloader import (
     youtube_single_video_url,
 )
 from .media import VideoMissingError, switch_media
+from . import streaming
 from .storage import build_storage, content_type_for
 
 
@@ -1774,9 +1775,13 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         clear_state = (auth.STATE_COOKIE_NAME, "", 0, secure)
         state = query.get("state", [""])[0]
         stored_state = self._cookie(auth.STATE_COOKIE_NAME)
-        if (not state or not stored_state or not hmac.compare_digest(state, stored_state)
-                or not auth.consume_state(state)):
+        if not state or not stored_state or not hmac.compare_digest(state, stored_state):
             return self._send_html(400, "<!doctype html><meta charset=utf-8><title>登入失敗</title><p>登入狀態驗證失敗，請返回 Vidora 重試。</p>")
+        context = auth.consume_login_state(state)
+        if context is None:
+            return self._send_html(400, "<!doctype html><meta charset=utf-8><title>登入失敗</title><p>登入狀態驗證失敗，請返回 Vidora 重試。</p>")
+        if context["share_token"]:
+            return self._complete_share_google_login(context["share_token"], query, secure, clear_state)
         if query.get("error"):
             return self._redirect("/login?auth_error=cancelled", [clear_state])
         code = query.get("code", [""])[0]
@@ -1834,6 +1839,9 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         path, query = self._api_path()
         if self.path == "/healthz":
             return self._json(200, {"status": "ok"})
+        if path == "/api/app-version":
+            from .updates import client_build
+            return self._json(200, client_build())
         if path.startswith("/s/"):
             return self._public_share("GET", path)
         if path == "/":
@@ -1976,6 +1984,12 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             if not self._video(match.group(1)):
                 return self._error(404, "找不到這部影片。")
             return self._json(200, {"job": store.latest_processing_job(match.group(1), owner=self._owner())})
+        match = re.fullmatch(r"/api/videos/([^/]+)/playback", path)
+        if match:
+            video = self._video(match.group(1))
+            if not video or not video.get("media_key"):
+                return self._error(404, "找不到影片檔案。")
+            return self._json(200, {"playback": self._playback_payload(video, prepare=True)})
         match = re.fullmatch(r"/api/videos/([^/]+)", path)
         if match:
             video = self._video(match.group(1), with_segments=True)
@@ -1984,6 +1998,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             video["exports"] = store.list_media_assets(
                 video["id"], owner=self._owner(), purposes=("export",),
             )
+            video["playback"] = self._playback_payload(video) if video.get("media_key") else None
             return self._json(200, {"video": video})
         match = re.fullmatch(r"/api/chat/generations/([^/]+)", path)
         if match:
@@ -2114,6 +2129,12 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        match = re.fullmatch(r"/media/([^/]+)/playback/([0-9a-f]{64})\.webm", path)
+        if match:
+            video = self._video(match.group(1))
+            if not video or not video.get("media_key"):
+                return self._error(404, "找不到影片檔案。")
+            return self._serve_webm(video, match.group(2))
         match = re.fullmatch(r"/media/([^/]+)", path)
         if match:
             return self._serve_media(match.group(1), download=query.get("download", [""])[0] == "1")
@@ -2601,14 +2622,16 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         if relative_path == "index.html":
             # 版號只在發版時由 CI 注入，不要在靜態檔寫死，否則會與 Release 不一致。
             body = body.replace(b"__VIDORA_VERSION__", app_version().encode("utf-8"))
+        if candidate.suffix == ".html":
+            from .updates import client_build
+            body = body.replace(b"__VIDORA_APP_REVISION__", client_build()["revision"].encode("ascii"))
         mime = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
         if mime.startswith("text/") or mime in {"application/javascript", "application/json"}:
             mime += "; charset=utf-8"
         self.send_response(200)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
-        if relative_path in {"share.html", "login.html"}:
-            self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "no-store" if candidate.suffix == ".html" else "no-cache")
         self.end_headers()
         self.wfile.write(body)
 
@@ -3431,6 +3454,37 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 _discard_video(copy["id"], owner)
                 raise
 
+    def _playback_payload(self, video, prefix=None, *, prepare=False):
+        cache = streaming.playback_cache(media_storage(), store.DATA_DIR)
+        status = cache.describe(video["media_key"], video.get("current_source_version", 0), prepare=prepare)
+        private = prefix is None
+        prefix = prefix or f"/media/{video['id']}/"
+        return {
+            **status,
+            "webm_url": f"{prefix}playback/{status['source_id']}.webm",
+            "original_url": (f"/media/{video['id']}?v={urllib.parse.quote(video['media_key'], safe='')}"
+                             if private else prefix + "media"),
+            "status_url": f"/api/videos/{video['id']}/playback" if private else prefix + "playback",
+        }
+
+    def _serve_webm(self, video, source_id, *, access_check=None, cache_control="private, max-age=0, must-revalidate"):
+        cache = streaming.playback_cache(media_storage(), store.DATA_DIR)
+        revision = video.get("current_source_version", 0)
+        if source_id != cache.source_id(video["media_key"], revision):
+            return self._error(409, "影片來源已變更，請重新載入播放器。")
+        status = cache.describe(video["media_key"], revision, prepare=True)
+        if status["state"] != "ready":
+            return self._json(503 if status["state"] == "failed" else 202, {"playback": status})
+
+        def allowed():
+            current = store.get_video(video["id"], owner=video["owner"])
+            return bool(current and current.get("media_key") == video["media_key"]
+                        and current.get("current_source_version", 0) == revision
+                        and (access_check is None or access_check()))
+
+        return self._stream_object(f"{source_id}.webm", "video/webm", storage=cache.storage,
+                                   cache_control=cache_control, access_check=allowed)
+
     def _serve_media(self, video_id, download=False):
         video = self._video(video_id)
         if not video or not video.get("media_key"):
@@ -3452,13 +3506,13 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         return self._stream_object(asset["storage_key"], asset["mime_type"] or "video/mp4", filename)
 
     def _stream_object(self, storage_key, mime_type, filename="", *,
-                       cache_control="private, max-age=0, must-revalidate", access_check=None):
+                       cache_control="private, max-age=0, must-revalidate", access_check=None, storage=None):
         """Serve a private object with range support and optional ongoing authorization."""
         range_header = self.headers.get("Range", "")
         stream = None
         headers_sent = False
         try:
-            storage = media_storage()
+            storage = storage if storage is not None else media_storage()
             size = storage.size(storage_key)
             start, end = 0, None
             partial = bool(range_header)
@@ -4126,6 +4180,7 @@ def _serve():
                 shutdown.callback(maintenance_thread.join)
             if service is not None:
                 shutdown.callback(service.stop, timeout=None)
+            shutdown.callback(streaming.close_cache)
             shutdown.callback(server.server_close)
 
 

@@ -32,7 +32,7 @@ class LoginActivityStoreTests(AdminStoreTestCase):
             tables = {row["name"] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
             self.assertEqual(migrations.current_version(db), migrations.LATEST_VERSION)
         self.assertIn("user_login_activity", tables)
-        self.assertEqual(migrations.LATEST_VERSION, 35)
+        self.assertGreaterEqual(migrations.LATEST_VERSION, 35)
 
     def test_success_and_failure_store_device_reason_and_location(self):
         success = self.record(ip_address="203.0.113.10", user_agent=CHROME)

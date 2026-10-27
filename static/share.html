@@ -10,6 +10,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/captions.css" data-vidora-captions>
   <link rel="stylesheet" href="/static/share.css">
+  <script src="/static/update-notice.js" data-app-revision="__VIDORA_APP_REVISION__" defer></script>
   <script src="/static/captions.js" defer></script>
   <script src="/static/share.js" defer></script>
 </head>
@@ -48,18 +49,12 @@
               <label for="shareGuestPassword">觀看密碼</label>
               <input id="shareGuestPassword" type="password" maxlength="128" autocomplete="off">
             </div>
-            <div id="shareEmailRow" hidden>
-              <label for="shareGuestEmail">收件者電子郵件</label>
-              <input id="shareGuestEmail" type="email" maxlength="254" autocomplete="email" inputmode="email" spellcheck="false" autocapitalize="none" aria-describedby="shareCodeHelp">
-              <button id="shareSendCode" type="button">寄送驗證碼</button>
-              <p id="shareCodeHelp">若此電子郵件符合授權條件，將收到 6 位數驗證碼，10 分鐘內有效。修改電子郵件或密碼後須重新寄送。</p>
-              <p id="shareCodeStatus" role="status" aria-live="polite"></p>
-              <div id="shareCodeRow" hidden>
-                <label for="shareGuestCode">電子郵件驗證碼</label>
-                <input id="shareGuestCode" type="text" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" disabled>
-              </div>
+            <div id="shareGoogleRow" hidden>
+              <p id="shareGoogleHelp">此分享僅供指定 Google 帳號觀看。使用 Google 驗證電子郵件，不會寄送驗證碼，也不會建立 Vidora 帳號。</p>
+              <p id="shareGoogleStatus" role="status" aria-live="polite"></p>
+              <button id="shareGoogleLogin" type="button" aria-describedby="shareGoogleHelp">使用 Google 驗證</button>
             </div>
-            <p id="sharePrivacy">密碼與驗證碼不會放入網址或瀏覽器儲存空間。每次新開或重新載入頁面並成功解鎖，會計為一次觀看。</p>
+            <p id="sharePrivacy">觀看密碼不會放入網址或瀏覽器儲存空間。Google 驗證返回後，請視需要重新輸入觀看密碼。每次新開或重新載入頁面並成功解鎖，會計為一次觀看。</p>
             <button class="share-primary" id="shareUnlockButton" type="submit">驗證並觀看</button>
           </fieldset>
         </form>

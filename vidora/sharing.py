@@ -18,11 +18,14 @@ from . import admin, auth, store
 
 TOKEN_PATTERN = r"[A-Za-z0-9_-]{43}"
 VIEW_COOKIE = "vidora_share_view"
+GOOGLE_COOKIE = "vidora_share_google"
 VIEW_TTL = 8 * 60 * 60
-CODE_TTL = 10 * 60
 HISTORY_DAYS = 30
 PASSWORD_ITERATIONS = 600_000
-GENERIC_CODE_MESSAGE = "若此電子郵件獲准觀看，將收到一封含六位數驗證碼的郵件，驗證碼於 10 分鐘後失效。"
+SETTINGS_FIELDS = frozenset({
+    "label", "password", "expires_at", "max_views", "allowed_emails",
+    "watermark_enabled", "watermark_text", "subtitles_enabled",
+})
 
 
 class ShareError(ValueError):
@@ -160,20 +163,6 @@ def email_available():
         return False
 
 
-def send_code(email, code):
-    config = _smtp_config()
-    message = EmailMessage()
-    message["From"] = config["sender"]
-    message["To"] = email
-    message["Subject"] = "Vidora 影片觀看驗證碼"
-    message.set_content(
-        f"你的 Vidora 影片觀看驗證碼為：{code}\n\n"
-        "驗證碼於 10 分鐘後失效，僅能使用一次。請勿轉交驗證碼。\n"
-        "若不是你提出觀看要求，請忽略此郵件。\n"
-    )
-    _send_message(message, config)
-
-
 def _send_message(message, config=None):
     config = config or _smtp_config()
     context = ssl.create_default_context()
@@ -237,6 +226,43 @@ def _boolean(payload, key, default):
     return int(value)
 
 
+def _settings(payload, now, current=None):
+    if not isinstance(payload, dict):
+        raise ShareError(400, "分享設定必須是物件。")
+    defaults = {
+        "label": "", "expires_at": None, "max_views": None, "allowed_emails": [],
+        "watermark_enabled": True, "watermark_text": "僅供授權觀看", "subtitles_enabled": True,
+    }
+    if current is not None:
+        defaults.update({key: current[key] for key in ("label", "max_views", "watermark_text")})
+        defaults.update({key: bool(current[key]) for key in ("watermark_enabled", "subtitles_enabled")})
+        defaults["allowed_emails"] = json.loads(current["allowed_emails_json"])
+    values = {**defaults, **payload}
+    label = _text(values["label"], "分享名稱", 80)
+    password = payload.get("password", "")
+    if not isinstance(password, str) or (password and not 8 <= len(password) <= 128):
+        raise ShareError(400, "分享密碼需為 8–128 個字元。")
+    expires_at = (current["expires_at"] if current is not None and "expires_at" not in payload
+                  else _expiry(values["expires_at"], now))
+    max_views = values["max_views"]
+    if max_views is not None and (type(max_views) is not int or not 1 <= max_views <= 1_000_000):
+        raise ShareError(400, "觀看上限需為 1–1000000 的整數，或留空表示不限。")
+    recipients = values["allowed_emails"]
+    if not isinstance(recipients, list) or len(recipients) > 20:
+        raise ShareError(400, "指定觀看者最多 20 個 Google 帳號電子郵件。")
+    recipients = sorted({_email(value) for value in recipients})
+    watermark = _boolean(values, "watermark_enabled", True)
+    watermark_text = _text(values["watermark_text"], "浮水印文字", 80)
+    subtitles = _boolean(values, "subtitles_enabled", True)
+    password_hash = (current["password_hash"] if current is not None and "password" not in payload
+                     else _password_hash(password) if password else "")
+    return {
+        "label": label, "password_hash": password_hash, "expires_at": expires_at,
+        "max_views": max_views, "allowed_emails_json": json.dumps(recipients),
+        "watermark_enabled": watermark, "watermark_text": watermark_text, "subtitles_enabled": subtitles,
+    }
+
+
 def create_share(video_id, owner, payload, folder_id=None):
     _require_enabled()
     if folder_id is None:
@@ -244,29 +270,12 @@ def create_share(video_id, owner, payload, folder_id=None):
         if not video or not video.get("media_key"):
             raise ShareError(404, "找不到可分享的影片檔案。")
     now = _now()
-    label = _text(payload.get("label", ""), "分享名稱", 80)
-    password = payload.get("password", "")
-    if not isinstance(password, str) or (password and not 8 <= len(password) <= 128):
-        raise ShareError(400, "分享密碼需為 8–128 個字元。")
-    expires_at = _expiry(payload.get("expires_at"), now)
-    max_views = payload.get("max_views")
-    if max_views is not None and (type(max_views) is not int or not 1 <= max_views <= 1_000_000):
-        raise ShareError(400, "觀看上限需為 1–1000000 的整數，或留空表示不限。")
-    recipients = payload.get("allowed_emails", [])
-    if not isinstance(recipients, list) or len(recipients) > 20:
-        raise ShareError(400, "指定收件人最多 20 個電子郵件。")
-    recipients = sorted({_email(value) for value in recipients})
-    if recipients and not email_available():
-        raise ShareError(503, "尚未設定 SMTP 郵件服務，無法啟用 Email 驗證。")
-    watermark = _boolean(payload, "watermark_enabled", True)
-    watermark_text = _text(payload.get("watermark_text", "僅供授權觀看"), "浮水印文字", 80)
-    subtitles = _boolean(payload, "subtitles_enabled", True)
+    settings = _settings(payload, now)
     from . import share_ai
 
     ai = share_ai.normalize(payload)
     share_id = str(uuid.uuid4())
     token = _share_token(share_id)
-    password_hash = _password_hash(password) if password else ""
     with store.connect() as db:
         db.execute("BEGIN IMMEDIATE")
         if folder_id is None:
@@ -282,8 +291,9 @@ def create_share(video_id, owner, payload, folder_id=None):
             "expires_at, max_views, allowed_emails_json, watermark_enabled, watermark_text, subtitles_enabled, "
             "allow_ai, ai_anonymous_limit, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (share_id, video_id, folder_id, owner, _hash(token), source_version, label, password_hash,
-             expires_at, max_views, json.dumps(recipients), watermark, watermark_text, subtitles,
+            (share_id, video_id, folder_id, owner, _hash(token), source_version,
+             *(settings[key] for key in ("label", "password_hash", "expires_at", "max_views", "allowed_emails_json",
+                                         "watermark_enabled", "watermark_text", "subtitles_enabled")),
              int(ai["allow_ai"]), ai["ai_anonymous_limit"], now),
         )
         if folder_id is not None:
@@ -524,7 +534,7 @@ def list_shares(video_id, owner, folder_id=None):
             limit, used = row["ai_anonymous_limit"], int(row["ai_anonymous_used"])
             item.update(ai_anonymous_limit=limit, ai_anonymous_used=used,
                         ai_anonymous_remaining=None if limit is None else max(0, limit - used),
-                        ai_revision=int(row["ai_revision"]))
+                        ai_revision=int(row["ai_revision"]), settings_revision=int(row["settings_revision"]))
             item.update(password_protected=bool(row["password_hash"]), allowed_emails=json.loads(row["allowed_emails_json"]),
                         status=status if owner_allowed or status != "active" else "unavailable",
                         path=f"/s/{_share_token(row['id'])}/" if owner_allowed else None)
@@ -551,6 +561,39 @@ def list_shares(video_id, owner, folder_id=None):
                     item["change_history"].append(entry)
             result.append(item)
     return result
+
+
+def update_share(video_id, share_id, owner, payload, folder_id=None):
+    """Edit a link in place without resetting its URL, statistics, or other revisions."""
+    _require_enabled()
+    if (not isinstance(payload, dict) or set(payload) - SETTINGS_FIELDS - {"expected_settings_revision"}
+            or not SETTINGS_FIELDS.intersection(payload)):
+        raise ShareError(400, "請將分享設定、AI 設定及影片選取分開更新。")
+    expected = payload.get("expected_settings_revision")
+    if type(expected) is not int or expected < 0:
+        raise ShareError(400, "請提供正確的分享設定版本。")
+    now = _now()
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        subject, value = ("folder_id", folder_id) if folder_id is not None else ("video_id", video_id)
+        row = db.execute(f"SELECT * FROM video_shares WHERE id = ? AND {subject} = ? AND owner = ?",
+                         (share_id, value, owner)).fetchone()
+        if row is None:
+            raise ShareError(404, "找不到這個分享連結。")
+        if row["revoked_at"] is not None:
+            raise ShareError(410, "這個分享連結已取消，無法再修改。")
+        if row["settings_revision"] != expected:
+            raise ShareError(409, "分享設定已被其他視窗更新，請重新載入後再儲存。")
+        settings = _settings(payload, now, row)
+        changed = {key for key, value in settings.items() if row[key] != value}
+        if changed:
+            assignments = ", ".join(f"{key} = ?" for key in settings)
+            db.execute(f"UPDATE video_shares SET {assignments}, settings_revision = settings_revision + 1 WHERE id = ?",
+                       (*settings.values(), share_id))
+            if changed - {"label", "max_views"}:
+                db.execute("UPDATE share_views SET expires_at = MIN(expires_at, ?) WHERE share_id = ?", (now, share_id))
+            db.execute("DELETE FROM share_challenges WHERE share_id = ?", (share_id,))
+    return next(item for item in list_shares(video_id, owner, folder_id=folder_id) if item["id"] == share_id)
 
 
 def update_share_ai(video_id, share_id, owner, payload, folder_id=None):
@@ -648,9 +691,51 @@ def _lookup(token, capacity=True):
     return _assert_active(row, _now(), capacity)
 
 
-def share_info(token):
+def _google_email(identity):
+    if not isinstance(identity, dict) or identity.get("email_verified") is not True or not identity.get("sub"):
+        return ""
+    try:
+        return _email(identity.get("email", ""))
+    except ShareError:
+        return ""
+
+
+def create_google_identity(token, identity):
     row = _lookup(token)
-    return {"password_required": bool(row["password_hash"]), "email_required": bool(json.loads(row["allowed_emails_json"]))}
+    email = _google_email(identity)
+    if not email or email not in json.loads(row["allowed_emails_json"]):
+        raise ShareError(403, "這個 Google 帳號未獲准觀看此分享。")
+    payload = {"share_id": row["id"], "email": email, "sub": str(identity["sub"]),
+               "email_verified": True, "exp": _now() + VIEW_TTL}
+    encoded = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
+    return f"{encoded}.{_mac('share-google:v1:' + encoded)}"
+
+
+def read_google_identity(token, credential):
+    if (not isinstance(credential, str) or len(credential) > 2048
+            or not re.fullmatch(r"[A-Za-z0-9_-]+\.[a-f0-9]{64}", credential)):
+        return None
+    encoded, signature = credential.split(".", 1)
+    if not hmac.compare_digest(_mac("share-google:v1:" + encoded), signature):
+        return None
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+        if (not isinstance(payload, dict) or type(payload.get("exp")) is not int
+                or payload["exp"] <= _now() or not _google_email(payload)):
+            return None
+    except (ValueError, TypeError, UnicodeError):
+        return None
+    row = _lookup(token, capacity=False)
+    return payload if payload.get("share_id") == row["id"] else None
+
+
+def share_info(token, google_identity=None):
+    row = _lookup(token)
+    recipients = json.loads(row["allowed_emails_json"])
+    email = _google_email(google_identity) if recipients else ""
+    return {"password_required": bool(row["password_hash"]), "email_required": bool(recipients),
+            "google_required": bool(recipients), "google_email": email,
+            "google_authorized": bool(email and email in recipients)}
 
 
 def _limits(limits):
@@ -686,87 +771,34 @@ def _access_limit(share_id, client, protected):
 
 
 def request_code(token, payload, client):
-    row = _lookup(token)
-    if not json.loads(row["allowed_emails_json"]):
-        raise ShareError(400, "這個分享連結不需要 Email 驗證。")
-    if not email_available():
-        raise ShareError(503, "郵件驗證服務尚未就緒，請聯絡分享者。")
-    email = _email(payload.get("email", ""))
-    _access_limit(row["id"], client, True)
-    if not _password_matches(payload.get("password", ""), row["password_hash"]):
-        raise ShareError(403, "分享密碼不正確。")
-    email_key = _mac(email)
-    identity = _mac(f"client:{client}")
-    _limits([(f"code-minute:{row['id']}:{email_key}", 1, 60),
-             (f"code-email:{row['id']}:{email_key}", 5, 3600),
-             (f"code-client:{row['id']}:{identity}", 5, 600),
-             (f"code-total:{row['id']}", 30, 3600)])
-    challenge = secrets.token_urlsafe(32)
-    if email not in json.loads(row["allowed_emails_json"]):
-        return {"message": GENERIC_CODE_MESSAGE, "challenge": challenge}
-    code = f"{secrets.randbelow(1_000_000):06d}"
-    challenge_hash = _hash(challenge)
-    now = _now()
-    with store.connect() as db:
-        db.execute("DELETE FROM share_challenges WHERE expires_at <= ?", (now,))
-        db.execute(
-            "INSERT INTO share_challenges(id_hash, share_id, email, code_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (challenge_hash, row["id"], email, _mac(f"otp:{challenge_hash}:{code}"), now, now + CODE_TTL),
-        )
-    try:
-        send_code(email, code)
-    except Exception as error:
-        with store.connect() as db:
-            db.execute("DELETE FROM share_challenges WHERE id_hash = ?", (challenge_hash,))
-        raise ShareError(503, "無法寄送驗證碼，請稍後重試或聯絡分享者。") from error
-    with store.connect() as db:
-        db.execute("UPDATE share_challenges SET delivered = 1 WHERE id_hash = ?", (challenge_hash,))
-    return {"message": GENERIC_CODE_MESSAGE, "challenge": challenge}
+    raise ShareError(410, "已停止寄送電子郵件驗證碼，請改用 Google 登入驗證。")
 
 
-def open_view(token, payload, client):
+def open_view(token, payload, client, *, google_identity=None):
     row = _lookup(token)
     recipients = json.loads(row["allowed_emails_json"])
     _access_limit(row["id"], client, bool(recipients or row["password_hash"]))
     if not _password_matches(payload.get("password", ""), row["password_hash"]):
-        raise ShareError(403, "分享密碼或驗證碼不正確。")
-    email = _email(payload.get("email", "")) if recipients else ""
-    challenge = payload.get("challenge", "")
-    code = payload.get("code", "")
-    if recipients and (not isinstance(challenge, str) or not re.fullmatch(TOKEN_PATTERN, challenge)
-                       or not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code)):
-        raise ShareError(403, "分享密碼或驗證碼不正確。")
+        raise ShareError(403, "分享密碼不正確。")
+    email = _google_email(google_identity) if recipients else ""
+    if recipients and (not email or email not in recipients):
+        raise ShareError(403, "請使用獲准觀看此分享的 Google 帳號登入。")
     now = _now()
     session = secrets.token_urlsafe(32)
-    invalid_code = False
     with store.connect() as db:
         db.execute("BEGIN IMMEDIATE")
         current = db.execute(_SHARE_QUERY + "WHERE s.id = ?", (row["id"],)).fetchone()
         _assert_active(current, now)
-        if recipients:
-            challenge_hash = _hash(challenge)
-            saved = db.execute("SELECT * FROM share_challenges WHERE id_hash = ? AND share_id = ?",
-                               (challenge_hash, row["id"])).fetchone()
-            valid = (email in recipients and saved and saved["email"] == email and saved["expires_at"] > now
-                     and saved["delivered"] and saved["attempts"] < 5
-                     and hmac.compare_digest(saved["code_hash"], _mac(f"otp:{challenge_hash}:{code}")))
-            if not valid:
-                invalid_code = True
-                db.execute("UPDATE share_challenges SET attempts = attempts + 1 WHERE id_hash = ? AND share_id = ?",
-                           (challenge_hash, row["id"]))
-            else:
-                db.execute("DELETE FROM share_challenges WHERE id_hash = ?", (challenge_hash,))
-        if not invalid_code:
-            expires = min(now + VIEW_TTL, current["expires_at"] or now + VIEW_TTL)
-            db.execute("INSERT INTO share_views(session_hash, share_id, viewer_email, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
-                       (_hash(session), row["id"], email, now, expires))
-            db.execute("UPDATE video_shares SET view_count = view_count + 1, last_view_at = ? WHERE id = ?", (now, row["id"]))
-            db.execute("INSERT INTO share_daily_views(share_id, day, views) VALUES (?, ?, 1) "
-                       "ON CONFLICT(share_id, day) DO UPDATE SET views = views + 1", (row["id"], _iso(now)[:10]))
-            db.execute("DELETE FROM share_views WHERE created_at < ? AND expires_at <= ?", (now - HISTORY_DAYS * 86400, now))
-            db.execute("DELETE FROM share_daily_views WHERE day < ?", (_iso(now - (HISTORY_DAYS - 1) * 86400)[:10],))
-    if invalid_code:
-        raise ShareError(403, "分享密碼或驗證碼不正確，驗證碼最多可嘗試 5 次。")
+        if current["settings_revision"] != row["settings_revision"]:
+            raise ShareError(409, "分享設定剛剛變更，請重新載入後再驗證。")
+        expires = min(now + VIEW_TTL, current["expires_at"] or now + VIEW_TTL)
+        db.execute("INSERT INTO share_views(session_hash, share_id, viewer_email, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+                   (_hash(session), row["id"], email, now, expires))
+        db.execute("UPDATE video_shares SET view_count = view_count + 1, last_view_at = ? WHERE id = ?", (now, row["id"]))
+        db.execute("INSERT INTO share_daily_views(share_id, day, views) VALUES (?, ?, 1) "
+                   "ON CONFLICT(share_id, day) DO UPDATE SET views = views + 1", (row["id"], _iso(now)[:10]))
+        db.execute("DELETE FROM share_views WHERE created_at < ? AND expires_at <= ?", (now - HISTORY_DAYS * 86400, now))
+        db.execute("DELETE FROM share_daily_views WHERE day < ?", (_iso(now - (HISTORY_DAYS - 1) * 86400)[:10],))
     return {"session": session, "expires_at": expires, "share": dict(current), "viewer_email": email}
 
 
@@ -781,5 +813,9 @@ def authorized_view(token, session):
         view = db.execute("SELECT viewer_email, expires_at FROM share_views WHERE session_hash = ? AND share_id = ?",
                           (_hash(session), row["id"])).fetchone()
     if not view or view["expires_at"] <= now:
-        raise ShareError(401, "觀看授權已到期，請重新開啟分享連結。")
-    return {"share": dict(row), "viewer_email": view["viewer_email"], "expires_at": view["expires_at"]}
+        raise ShareError(401, "觀看授權已到期或分享設定已變更，請重新開啟分享連結。")
+    recipients = json.loads(row["allowed_emails_json"])
+    if recipients and view["viewer_email"] not in recipients:
+        raise ShareError(403, "目前的 Google 帳號已不在獲准觀看名單。")
+    return {"share": dict(row), "viewer_email": view["viewer_email"],
+            "expires_at": min(view["expires_at"], row["expires_at"] or view["expires_at"])}

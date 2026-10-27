@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Vidora Docker 重新部署腳本
+# Vidora Docker 首次安裝腳本（既有部署請使用管理員 Docker 更新）
 # 使用方式：./deploy.sh
 
 set -e
@@ -13,8 +13,20 @@ if [ ! -f "$SCRIPT_DIR/.env" ]; then
   exit 1
 fi
 
-echo "🛑 停止並移除舊容器..."
-docker rm -f vidora 2>/dev/null && echo "✅ 舊容器已移除" || echo "ℹ️  無舊容器，略過"
+# Existing deployments must retain their actual mounts, networks and settings.
+# Do not delete them and recreate a guessed configuration from this directory.
+if ! docker info >/dev/null 2>&1; then
+  echo "❌ 無法連線至 Docker，原有服務未變更。"
+  exit 1
+fi
+if docker container inspect vidora >/dev/null 2>&1; then
+  echo "❌ 已有 vidora 容器；此腳本僅供首次安裝，不會停止或刪除既有部署。"
+  echo "請使用管理員後台的 Docker 更新；首次啟用 updater 時，請以原有 Compose 設定加入 compose.updates.yaml，保留原始掛載與金鑰。"
+  exit 1
+fi
+
+echo "📥 下載映像檔（失敗時不會變更既有服務）..."
+docker pull --platform linux/amd64 es94111/vidora:latest
 
 echo ""
 echo "🚀 啟動新容器..."

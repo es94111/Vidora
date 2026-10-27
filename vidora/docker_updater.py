@@ -764,16 +764,31 @@ class Updater:
             self._transaction = transaction
             self._save()
         try:
-            self.engine.stop_container(container["Id"])
+            stop_timeout = container["Config"].get("StopTimeout", 30)
+            if type(stop_timeout) is not int or not 0 <= stop_timeout <= 600:
+                stop_timeout = 30
+            self.engine.stop_container(container["Id"], timeout=stop_timeout)
             self._stage("stopped")
             self.engine.rename_container(container["Id"], transaction["backup_name"])
             self._stage("renamed")
             for network in endpoints:
                 self.engine.disconnect_network(network, container["Id"])
             self._stage("detached")
+            # Docker API 1.41–1.43 only accepts one endpoint during creation.
+            # Attach the remaining networks before starting the replacement.
+            primary = container["HostConfig"].get("NetworkMode")
+            if primary not in endpoints:
+                primary = next((name for name, endpoint in container.get("NetworkSettings", {}).get("Networks", {}).items()
+                                if name in endpoints and endpoint.get("NetworkID") == primary), next(iter(endpoints), None))
+            if primary:
+                specification["NetworkingConfig"] = {"EndpointsConfig": {primary: endpoints[primary]}}
             transaction["new_id"] = self.engine.create_container(self.settings.target, specification,
                                                                  platform=checked["platform"])
             self._stage("created")
+            for network, endpoint in endpoints.items():
+                if network != primary:
+                    self.engine.connect_network(network, transaction["new_id"], endpoint)
+            self._stage("connected")
             self._publish(phase="restarting", message="正在啟動新版容器並等待健康檢查。")
             self.engine.start_container(transaction["new_id"])
             self._stage("started")
@@ -781,14 +796,28 @@ class Updater:
             if healthy.get("Name") != "/" + self.settings.target or healthy.get("Image") != expected_image_id:
                 raise SafeFailure("新版容器設定在更新期間遭到變更。")
             self._stage("healthy")
-            self.engine.remove_container(container["Id"])
         except Exception:
             self._restore_previous()
             return
+        self._complete_update(transaction, image_version(latest))
+
+    def _complete_update(self, transaction, version):
+        # A durable healthy journal is the commit point. Cleanup failure (or a
+        # lost DELETE response) must not stop an already healthy replacement.
+        message = "Docker 更新完成，新版容器已通過健康檢查；是否重新整理頁面由使用者決定。"
+        try:
+            old = self._find_container(transaction["old_id"])
+            if old:
+                if (old.get("Image") != transaction["old_image_id"] or
+                        old.get("Name") != "/" + transaction["backup_name"] or
+                        old.get("State", {}).get("Running")):
+                    raise SafeFailure(RECOVERY_MESSAGE)
+                self.engine.remove_container(old["Id"])
+        except Exception:
+            message = "新版容器已通過健康檢查；舊備份容器清理未確認，請管理者檢查，勿刪除資料卷。頁面不會自動重新整理。"
         self._transaction = None
         self._checked = None
-        self._finish("succeeded", "Docker 更新完成，新版容器已通過健康檢查。",
-                     current_image_id=expected_image_id, current_version=image_version(latest))
+        self._finish("succeeded", message, current_image_id=transaction["image_id"], current_version=version)
 
     def _wait_healthy(self, identifier):
         deadline = self._monotonic() + HEALTH_TIMEOUT
@@ -877,16 +906,10 @@ class Updater:
                         healthy = self._wait_healthy(replacement["Id"])
                         if healthy.get("Name") != "/" + transaction["original_name"]:
                             raise SafeFailure(RECOVERY_MESSAGE)
-                        old = self._find_container(transaction["old_id"])
-                        if old:
-                            self.engine.remove_container(old["Id"])
                     except Exception:
                         self._restore_previous()
                     else:
-                        self._transaction = None
-                        self._checked = None
-                        self._finish("succeeded", "更新服務已恢復，新版容器已通過健康檢查。",
-                                     current_image_id=transaction["image_id"], current_version=self._status["latest_version"])
+                        self._complete_update(transaction, self._status["latest_version"])
                     return
             self._restore_previous()
         except Exception:

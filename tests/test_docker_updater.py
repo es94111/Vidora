@@ -88,6 +88,7 @@ class FakeEngine:
         self.created_specification = None
         self.created_platform = None
         self.on_pull = None
+        self.single_network_create_only = False
 
     def _call(self, name, *args):
         self.calls.append((name,) + args)
@@ -143,6 +144,8 @@ class FakeEngine:
 
     def create_container(self, name, specification, platform):
         self._call("create", name)
+        if self.single_network_create_only and len(specification.get("NetworkingConfig", {}).get("EndpointsConfig", {})) > 1:
+            raise updater.EngineError(400)
         self.created_specification = copy.deepcopy(specification)
         self.created_platform = platform
         container = copy.deepcopy(self.original)
@@ -400,7 +403,8 @@ class OperationTests(UpdaterTestCase):
             self.assertEqual(host[key], self.engine.original["HostConfig"][key])
         self.assertNotIn("UnknownComputed", host)
         self.assertNotIn("OnBuild", specification)
-        networks = specification["NetworkingConfig"]["EndpointsConfig"]
+        self.assertEqual(set(specification["NetworkingConfig"]["EndpointsConfig"]), {"webnet"})
+        networks = self.engine.containers[NEW_CONTAINER]["NetworkSettings"]["Networks"]
         self.assertEqual(networks["webnet"]["Aliases"], ["vidora", "web"])
         self.assertEqual(networks["webnet"]["IPAMConfig"], {"IPv4Address": "172.22.0.10", "IPv6Address": "fd00::10"})
         self.assertEqual(networks["private"]["Aliases"], ["web-private"])
@@ -416,6 +420,82 @@ class OperationTests(UpdaterTestCase):
         self.assertIn(("pull", "es94111/vidora:latest", "linux/amd64"), self.engine.calls)
         self.assertNotIn(SECRET, json.dumps(status))
         self.assertNotIn(SECRET, (self.root / "status.json").read_text())
+
+    def test_older_engine_attaches_secondary_network_before_start_and_honors_grace_period(self):
+        self.engine.single_network_create_only = True
+        self.engine.containers[OLD_CONTAINER]["Config"]["StopTimeout"] = 60
+        self.check()
+        self.assertEqual(self.update()["phase"], "succeeded")
+        connected = ("connect", "private", NEW_CONTAINER, {"IPAMConfig": None, "Aliases": ["web-private"]})
+        self.assertIn(connected, self.engine.calls)
+        self.assertLess(self.engine.calls.index(connected), self.engine.calls.index(("start", NEW_CONTAINER)))
+        self.assertIn(("stop", OLD_CONTAINER, 60), self.engine.calls)
+
+    def test_primary_network_selected_by_id_is_attached_during_creation(self):
+        self.engine.single_network_create_only = True
+        old = self.engine.containers[OLD_CONTAINER]
+        old["HostConfig"]["NetworkMode"] = "d" * 64
+        old["NetworkSettings"]["Networks"]["private"]["NetworkID"] = "d" * 64
+        self.check()
+        self.assertEqual(self.update()["phase"], "succeeded")
+        self.assertEqual(set(self.engine.created_specification["NetworkingConfig"]["EndpointsConfig"]), {"private"})
+        self.assertEqual(set(self.engine.containers[NEW_CONTAINER]["NetworkSettings"]["Networks"]), {"webnet", "private"})
+
+    def test_secondary_network_failure_restores_original_networks(self):
+        self.check()
+        connect = self.engine.connect_network
+
+        def fail_replacement(network, identifier, endpoint):
+            if identifier == NEW_CONTAINER:
+                raise updater.EngineError(500)
+            return connect(network, identifier, endpoint)
+
+        self.engine.connect_network = fail_replacement
+        self.update()
+        self.assert_rolled_back()
+
+    def test_cleanup_failure_does_not_roll_back_a_committed_healthy_container(self):
+        self.check()
+        self.engine.failures.add("remove:" + OLD_CONTAINER)
+        status = self.update()
+        self.assertEqual(status["phase"], "succeeded", status)
+        self.assertEqual(status["current_image_id"], NEW_IMAGE)
+        self.assertIn("清理未確認", status["message"])
+        self.assertTrue(self.engine.containers[NEW_CONTAINER]["State"]["Running"])
+        self.assertFalse(self.engine.containers[OLD_CONTAINER]["State"]["Running"])
+        self.assertNotIn(("stop", NEW_CONTAINER, 10), self.engine.calls)
+        self.assertFalse(self.service._blocked)
+        self.assertIsNone(json.loads((self.root / "status.json").read_text())["transaction"])
+
+    def test_cleanup_does_not_delete_a_backup_changed_by_an_operator(self):
+        self.check()
+        stage = self.service._stage
+
+        def renamed_backup(value):
+            stage(value)
+            if value == "healthy":
+                self.engine.containers[OLD_CONTAINER]["Name"] = "/operator-retained"
+
+        self.service._stage = renamed_backup
+        status = self.update()
+        self.assertEqual(status["phase"], "succeeded", status)
+        self.assertIn("清理未確認", status["message"])
+        self.assertNotIn(("remove", OLD_CONTAINER, False), self.engine.calls)
+        self.assertTrue(self.engine.containers[NEW_CONTAINER]["State"]["Running"])
+
+    def test_lost_backup_delete_response_keeps_healthy_replacement_available(self):
+        self.check()
+        remove = self.engine.remove_container
+
+        def lost_response(identifier, force=False):
+            remove(identifier, force=force)
+            raise updater.EngineError()
+
+        self.engine.remove_container = lost_response
+        self.assertEqual(self.update()["phase"], "succeeded")
+        self.assertNotIn(OLD_CONTAINER, self.engine.containers)
+        self.assertTrue(self.engine.containers[NEW_CONTAINER]["State"]["Running"])
+        self.assertFalse(self.service._blocked)
 
     def test_followup_check_recognizes_pinned_image_by_repository_digest(self):
         self.check()
@@ -652,6 +732,17 @@ class PersistenceTests(UpdaterTestCase):
         self.engine.new_health = ["healthy"]
         restored = self.make_service()
         self.assertEqual(self.finish(restored)["phase"], "succeeded")
+
+    def test_recovered_healthy_commit_does_not_roll_back_on_cleanup_error(self):
+        self.interrupted_transaction(stage="healthy")
+        self.engine.new_health = ["healthy"]
+        self.engine.failures.add("remove:" + OLD_CONTAINER)
+        restored = self.make_service()
+        status = self.finish(restored)
+        self.assertEqual(status["phase"], "succeeded", status)
+        self.assertTrue(self.engine.containers[NEW_CONTAINER]["State"]["Running"])
+        self.assertIn(OLD_CONTAINER, self.engine.containers)
+        self.assertFalse(restored._blocked)
 
     def test_missing_backup_reports_failed_recovery_honestly(self):
         self.interrupted_transaction()

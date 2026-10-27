@@ -10,14 +10,12 @@
   let requirements = null;
   let active = false;
   let busy = false;
-  let challenge = "";
-  let challengeCredentials = "";
-  let credentialRevision = 0;
   let pollTimer = null;
   let expiryTimer = null;
   let watermarkTimer = null;
   let expiresAt = null;
   let polling = false;
+  let connectionInterrupted = false;
   let watermark = null;
   let watermarkPosition = 0;
   let suspended = false;
@@ -60,21 +58,11 @@
     clearInterval(watermarkTimer);
     pollTimer = expiryTimer = watermarkTimer = null;
   }
-  function clearChallenge() {
-    challenge = challengeCredentials = "";
-    credentialRevision += 1;
-    $("shareGuestCode").value = "";
-    $("shareGuestCode").required = false;
-    $("shareGuestCode").disabled = true;
-    $("shareCodeRow").hidden = true;
-    message("shareCodeStatus", "");
-  }
   function clearSecrets() {
-    clearChallenge();
     $("shareGuestPassword").value = "";
-    $("shareGuestEmail").value = "";
   }
   function clearMedia() {
+    clearSharePlayback();
     clearTimeout(progressSaveTimer);
     progressSaveTimer = null;
     progressReady = false;
@@ -99,7 +87,7 @@
   }
   function reset() {
     generation += 1;
-    active = busy = polling = false;
+    active = busy = polling = connectionInterrupted = false;
     requirements = watermark = null;
     folderMode = choosingVideo = refreshingFolder = false;
     selectedVideo = null;
@@ -135,7 +123,7 @@
   }
   async function request(action, payload) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), action === "code" ? 60000 : 10000);
+    const timeout = setTimeout(() => controller.abort(), 10000);
     pending.set(controller, timeout);
     try {
       const response = await fetch(base + action, {
@@ -144,9 +132,9 @@
         headers: { Accept: "application/json", ...(payload === undefined ? {} : { "Content-Type": "application/json" }) },
         ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
       });
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const error = new Error(result.error || "此分享目前無法觀看，請聯絡影片擁有者。");
+        const error = new Error(result?.error || "此分享目前無法觀看，請聯絡影片擁有者。");
         error.status = response.status;
         throw error;
       }
@@ -173,15 +161,17 @@
       const result = await request(action);
       if (!progressContextCurrent(scope, action, media)) return;
       const position = result.position_ms;
-      const restore = () => {
+      const restore = async () => {
         if (!progressContextCurrent(scope, action, media)) return;
-        if (Number.isSafeInteger(position) && position > 0 && Number.isFinite(video.duration) &&
+        const updateRestored = await window.VidoraUpdates?.restorePlayer?.(video);
+        if (!progressContextCurrent(scope, action, media)) return;
+        if (!updateRestored && Number.isSafeInteger(position) && position > 0 && Number.isFinite(video.duration) &&
             video.duration > 0 && position < Math.max(0, video.duration * 1000 - 1500)) {
           video.currentTime = Math.min(position / 1000, Math.max(0, video.duration - 0.25));
         }
         progressReady = true;
       };
-      if (video.readyState >= 1) restore();
+      if (video.readyState >= 1) await restore();
       else video.addEventListener("loadedmetadata", restore, { once: true });
     } catch (_) {
       if (progressContextCurrent(scope, action, media)) progressReady = true;
@@ -223,8 +213,8 @@
   function setBusy(value) {
     busy = value;
     $("shareUnlockFields").disabled = value;
-    $("shareSendCode").disabled = value;
-    $("shareUnlockButton").disabled = value || Boolean(requirements?.email_required && !challenge);
+    $("shareGoogleLogin").disabled = value;
+    $("shareUnlockButton").disabled = value || Boolean(requirements?.google_required && !requirements.google_authorized);
     $("shareUnlockButton").textContent = value ? "驗證中…" : "驗證並觀看";
   }
   function credentials() {
@@ -234,39 +224,25 @@
       if (!password) throw new Error("請輸入觀看密碼。");
       result.password = password;
     }
-    if (requirements?.email_required) {
-      const email = $("shareGuestEmail").value.trim().toLowerCase();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("請輸入有效的收件者電子郵件。");
-      result.email = email;
-    }
+    if (requirements?.google_required && !requirements.google_authorized) throw new Error("請先使用獲准的 Google 帳號驗證。");
     return result;
   }
-  async function sendCode() {
-    if (!requirements?.email_required || busy || active) return;
+  async function startGoogle() {
+    if (!requirements?.google_required || busy || active) return;
     const scope = generation;
     message("shareError", "");
-    let identity;
-    try { identity = credentials(); } catch (error) { message("shareError", error.message); return; }
-    clearChallenge();
-    const version = credentialRevision;
     setBusy(true);
     try {
-      const result = await request("code", identity);
-      if (scope !== generation || version !== credentialRevision) return;
-      if (typeof result.challenge !== "string" || !result.challenge) throw new Error("驗證信寄送未完成，請重試。");
-      challenge = result.challenge;
-      challengeCredentials = JSON.stringify(identity);
-      $("shareGuestCode").disabled = false;
-      $("shareGuestCode").required = true;
-      $("shareCodeRow").hidden = false;
-      message("shareCodeStatus", result.message || "若符合授權條件，驗證碼將寄至此電子郵件，請於 10 分鐘內輸入。");
+      const result = await request("google", {});
+      if (scope !== generation) return;
+      const url = new URL(result.authorization_url);
+      if (url.origin !== "https://accounts.google.com" || url.username || url.password) throw new Error("Google 驗證網址無效，請稍後重試。");
+      clearSecrets();
+      window.location.assign(url.href);
     } catch (error) {
       if (scope === generation) message("shareError", error.message);
     } finally {
-      if (scope === generation) {
-        setBusy(false);
-        if (challenge && version === credentialRevision) $("shareGuestCode").focus();
-      }
+      if (scope === generation) setBusy(false);
     }
   }
   function protectedUrl(value) {
@@ -588,17 +564,38 @@
     target.dataset.corner = ["top-left", "top-right", "middle-right", "middle-left"][watermarkPosition++ % 4];
     target.hidden = false;
   }
+  function retainDuringReconnect(error) {
+    const status = Number(error?.status || 0);
+    const transient = window.VidoraUpdates?.isTransientError?.(error)
+      ?? (status >= 500 || status === 408 || status === 429 || !status);
+    if (!transient) return false;
+    connectionInterrupted = true;
+    window.VidoraUpdates?.noteUnavailable?.();
+    message("shareStatus", "服務暫時無法連線，正在等待重新連線；目前畫面、影片與播放位置會保留。");
+    return true;
+  }
   async function checkStatus() {
     if (!checkExpiry() || polling) return;
     const scope = generation;
+    let received = false;
     polling = true;
     try {
       const result = await request(folderMode && selectedVideo ? `videos/${selectedVideo}/status` : "status");
+      received = true;
       if (scope !== generation || !active) return;
-      if (result.active !== true) throw new Error("此分享的觀看授權已失效。");
+      if (result.active !== true || !Object.hasOwn(result, "expires_at")
+        || (result.expires_at !== null && typeof result.expires_at !== "string")) {
+        throw new Error("此分享的觀看授權已失效。");
+      }
       setExpiry(result.expires_at);
+      if (active && connectionInterrupted) {
+        connectionInterrupted = false;
+        message("shareStatus", "服務已重新連線，目前畫面與播放位置已保留。");
+      }
     } catch (error) {
-      if (scope === generation && active) stopPlayback(error.message);
+      if (scope !== generation || !active) return;
+      if (!received && retainDuringReconnect(error)) return;
+      stopPlayback(error.message);
     } finally {
       if (scope === generation) polling = false;
     }
@@ -712,8 +709,10 @@
     if (id === selectedVideo && !$("sharePlayback").hidden) { setListExpanded(false); return; }
     choosingVideo = true;
     const scope = generation;
+    let received = false;
     try {
       const result = await request(`videos/${id}`);
+      received = true;
       if (scope !== generation || !active || !sharedVideos.some((item) => item.id === id)) return;
       clearTimers();
       clearMedia();
@@ -724,7 +723,9 @@
       if (listViewport?.matches) $("sharePlayback").scrollIntoView?.({ block: "start" });
       else Array.from($("shareFolderVideos").querySelectorAll("button")).find((button) => button.dataset.sharedVideo === id)?.scrollIntoView?.({ block: "nearest" });
     } catch (error) {
-      if (scope === generation) stopPlayback(error.message);
+      if (scope !== generation) return;
+      if (!received && retainDuringReconnect(error)) return;
+      stopPlayback(error.message);
     } finally {
       if (scope === generation) choosingVideo = false;
     }
@@ -735,8 +736,10 @@
     $("shareFolderRefresh").disabled = true;
     $("shareFolderRefresh").setAttribute("aria-busy", "true");
     const scope = generation;
+    let received = false;
     try {
       const result = await request("videos");
+      received = true;
       if (scope !== generation || !active) return;
       if (selectedVideo && !result.folder.videos.some((item) => item.id === selectedVideo)) {
         clearTimers();
@@ -744,8 +747,11 @@
         selectedVideo = null;
       }
       renderFolder(result.folder);
-    } catch (error) { if (scope === generation) stopPlayback(error.message); }
-    finally {
+    } catch (error) {
+      if (scope !== generation) return;
+      if (!received && retainDuringReconnect(error)) return;
+      stopPlayback(error.message);
+    } finally {
       if (scope === generation) {
         refreshingFolder = false;
         $("shareFolderRefresh").disabled = false;
@@ -753,6 +759,126 @@
       }
     }
   }
+  let sharePlayback = null;
+
+  function sharePlaybackNotice(text) {
+    let notice = document.getElementById("shareWebmStatus");
+    if (!notice) {
+      notice = document.createElement("p");
+      notice.id = "shareWebmStatus";
+      notice.className = "video-meta";
+      notice.setAttribute("role", "status");
+      notice.setAttribute("aria-live", "polite");
+      $("sharePlayback").append(notice);
+    }
+    notice.textContent = text;
+    notice.hidden = !text;
+  }
+
+  function clearSharePlayback() {
+    if (!sharePlayback) return;
+    clearTimeout(sharePlayback.timer);
+    delete video.dataset.playbackSource;
+    video.removeEventListener("error", sharePlayback.onError);
+    if (sharePlayback.restore) video.removeEventListener("loadedmetadata", sharePlayback.restore);
+    sharePlayback = null;
+    sharePlaybackNotice("");
+  }
+
+  function configureSharePlayback(view, original) {
+    clearSharePlayback();
+    const info = view.playback;
+    if (!info) { video.src = original; return; }
+    video.dataset.playbackSource = protectedUrl(info.webm_url);
+    const supported = Boolean(video.canPlayType?.(info.mime_type || 'video/webm; codecs="vp9, opus"'));
+    const scope = generation;
+    const selection = selectedVideo;
+    const context = { sourceId: info.source_id, timer: null, restore: null, webm: false, disabled: false };
+    sharePlayback = context;
+    const current = () => sharePlayback === context && active && generation === scope && selectedVideo === selection;
+    const switchSource = (url, webm) => {
+      if (!current()) return;
+      if (context.restore) video.removeEventListener("loadedmetadata", context.restore);
+      const position = Number(video.currentTime) || 0;
+      const paused = video.paused;
+      const rate = video.playbackRate;
+      const preserve = (progressReady && video.readyState >= 1) || position > 0;
+      progressReady = false;
+      clearTimeout(progressSaveTimer);
+      progressSaveTimer = null;
+      context.webm = webm;
+      if (preserve) {
+        context.restore = () => {
+          if (!current() || video.src !== url) return;
+          video.currentTime = Number.isFinite(video.duration) ? Math.min(position, Math.max(0, video.duration - 0.1)) : position;
+          video.playbackRate = rate;
+          progressReady = true;
+          if (!paused) video.play().catch(() => {});
+          context.restore = null;
+        };
+        video.addEventListener("loadedmetadata", context.restore, { once: true });
+      }
+      video.src = url;
+      video.load();
+      if (!preserve) void restoreProgress(scope);
+    };
+    context.onError = () => {
+      if (!current()) return;
+      if (video.error?.code === 2 && window.VidoraUpdates?.noteUnavailable) {
+        window.VidoraUpdates.noteUnavailable();
+        sharePlaybackNotice("影片連線暫時中斷，正在重試；播放位置會保留。");
+        return;
+      }
+      if (context.webm) {
+        context.disabled = true;
+        clearTimeout(context.timer);
+        sharePlaybackNotice("WebM 無法播放，改用原始影片。");
+        switchSource(original, false);
+      } else {
+        sharePlaybackNotice(supported && !context.disabled
+          ? "原始影片目前無法播放；WebM 準備完成後將自動重試。"
+          : "原始影片也無法播放，請嘗試其他瀏覽器。");
+      }
+    };
+    video.addEventListener("error", context.onError);
+    context.webm = supported && info.state === "ready";
+    video.src = context.webm ? protectedUrl(info.webm_url) : original;
+    if (!supported) { sharePlaybackNotice("此瀏覽器不支援 WebM，改用原始影片。"); return; }
+    if (context.webm) { sharePlaybackNotice("WebM 串流播放。"); return; }
+    const action = new URL(protectedUrl(info.status_url)).pathname.slice(base.length);
+    const poll = async () => {
+      if (!current() || context.disabled) return;
+      let delay = 5;
+      try {
+        const result = await request(action);
+        if (!current() || context.disabled) return;
+        const playback = result.playback;
+        if (!playback || playback.source_id !== context.sourceId) {
+          stopPlayback("影片來源已變更，請重新開啟分享連結。");
+          return;
+        }
+        if (playback.state === "ready") {
+          sharePlaybackNotice("WebM 串流播放。");
+          switchSource(protectedUrl(playback.webm_url), true);
+          return;
+        }
+        sharePlaybackNotice(playback.state === "failed"
+          ? "WebM 製作失敗，暫用原始影片；稍後將重試。"
+          : playback.state === "busy" ? "WebM 製作忙碌，暫用原始影片；稍後將重試。"
+          : "WebM 正在準備，暫用原始影片播放。");
+        delay = Math.max(2, Math.min(300, Number(playback.retry_after) || 5));
+      } catch (error) {
+        if (!current()) return;
+        if ([401, 403, 404, 410].includes(error.status)) { stopPlayback(error.message); return; }
+        sharePlaybackNotice("無法確認 WebM 狀態，暫用原始影片；稍後將重試。");
+        delay = 30;
+      }
+      if (current() && !context.disabled) context.timer = setTimeout(poll, delay * 1000);
+    };
+    sharePlaybackNotice("WebM 正在準備，暫用原始影片播放。");
+    void poll();
+  }
+
   function renderView(view) {
     if (!view || typeof view !== "object") throw new Error("分享內容無效，請重新確認連結。");
     const media = protectedUrl(view.media_url);
@@ -770,7 +896,7 @@
       renderVideoList([view]);
       setListExpanded(false);
     }
-    video.src = media;
+    configureSharePlayback(view, media);
     const scope = generation;
     watermark = view.watermark || { enabled: false };
     configureCaptions(view.captions);
@@ -1005,12 +1131,6 @@
     let identity;
     try {
       identity = credentials();
-      if (requirements.email_required) {
-        if (!challenge || JSON.stringify(identity) !== challengeCredentials) throw new Error("請先寄送電子郵件驗證碼。");
-        const code = $("shareGuestCode").value.trim();
-        if (!/^\d{6}$/.test(code)) throw new Error("請輸入 6 位數驗證碼。");
-        identity = { ...identity, code, challenge };
-      }
     } catch (error) { message("shareError", error.message); return; }
     setBusy(true);
     try {
@@ -1040,17 +1160,24 @@
     try {
       const result = await request("info");
       if (scope !== generation) return;
-      requirements = { password_required: Boolean(result.password_required), email_required: Boolean(result.email_required) };
+      requirements = { password_required: Boolean(result.password_required), google_required: Boolean(result.google_required),
+        google_authorized: Boolean(result.google_authorized) };
       $("sharePasswordRow").hidden = !requirements.password_required;
       $("shareGuestPassword").required = requirements.password_required;
-      $("shareEmailRow").hidden = !requirements.email_required;
-      $("shareGuestEmail").required = requirements.email_required;
+      $("shareGoogleRow").hidden = !requirements.google_required;
+      const email = typeof result.google_email === "string" ? result.google_email : "";
+      message("shareGoogleStatus", requirements.google_required
+        ? email ? `${email}：${requirements.google_authorized ? "已獲准觀看" : "未在獲准名單，請切換帳號"}` : "尚未使用 Google 驗證。" : "");
+      $("shareGoogleLogin").textContent = email ? "切換 Google 帳號" : "使用 Google 驗證";
       setBusy(false);
-      if (!requirements.password_required && !requirements.email_required) await unlock();
+      if (!requirements.password_required && (!requirements.google_required || requirements.google_authorized)) await unlock();
       else {
         $("shareUnlockForm").hidden = false;
         message("shareStatus", "請完成驗證以觀看影片。");
-        $(requirements.password_required ? "shareGuestPassword" : "shareGuestEmail").focus();
+        const outcome = new URLSearchParams(window.location.search).get("google");
+        const notices = { cancelled: "已取消 Google 驗證，可再試一次。", denied: "這個 Google 帳號未獲准觀看，請切換獲准的帳號。", failed: "Google 驗證未完成，請稍後再試。" };
+        if (notices[outcome]) message("shareError", notices[outcome]);
+        $(requirements.google_required && !requirements.google_authorized ? "shareGoogleLogin" : "shareGuestPassword").focus();
       }
     } catch (error) {
       if (scope === generation) stopPlayback(error.message);
@@ -1059,13 +1186,12 @@
   video.disablePictureInPicture = true;
   video.disableRemotePlayback = true;
   $("shareUnlockForm").addEventListener("submit", unlock);
-  $("shareSendCode").addEventListener("click", sendCode);
+  $("shareGoogleLogin").addEventListener("click", startGoogle);
   $("shareRetry").addEventListener("click", initialize);
   $("shareFolderRefresh").addEventListener("click", refreshFolder);
   $("shareListToggle").addEventListener("click", () => setListExpanded(!listExpanded));
   if (listViewport?.addEventListener) listViewport.addEventListener("change", syncListDisclosure);
   else window.addEventListener("resize", syncListDisclosure);
-  ["shareGuestEmail", "shareGuestPassword"].forEach((id) => $(id).addEventListener("input", () => { clearChallenge(); setBusy(busy); }));
   $("shareFullscreen").addEventListener("click", toggleFullscreen);
   $("sharePlayPause").addEventListener("click", viewingAction(togglePlayback));
   $("shareSeekBack").addEventListener("click", viewingAction(() => seekBy(-10)));
