@@ -94,6 +94,9 @@ class ShareAIRouteTests(ApiTestCase):
             # The guest page offers the same switches a signed-in viewer has, so
             # the payload says whether web search is usable without naming keys.
             "web_search": {"available": False, "label": "Google Custom Search"},
+            # Anonymous guests keep their conversation only in the page; a
+            # signed-in viewer gets isolated memory for this share and video.
+            "memory": {"enabled": False, "authenticated": False, "scope": "anonymous"},
         })
         self.assertNotIn(OWNER, json.dumps(body))
 
@@ -383,6 +386,149 @@ class ShareAIRouteTests(ApiTestCase):
         status, _, body = self.http("POST", path, {"question": "hi", "request_id": "folder-002"}, cookie)
         self.assertEqual(status, 410, body)
         self.assertEqual(self.http("GET", created["path"] + "ai")[0], 404)
+
+
+    # -- viewer memory ---------------------------------------------------
+
+    def signed_in_viewer(self, email=GUEST):
+        self.add_account(email, guest_limit=10, quota_mode="unlimited")
+        return f'{auth.COOKIE_NAME}={auth.create_session(email, "owner")}'
+
+    def history(self, created, cookie, suffix="ai", method="GET"):
+        return self.http(method, created["path"] + suffix, None, cookie)
+
+    def test_signed_in_viewer_conversation_is_isolated_and_survives_reopening(self):
+        viewer = self.signed_in_viewer()
+        other = self.signed_in_viewer("other@example.net")
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True})
+        self.open(created, viewer)
+        opened = f"{self.view_cookie}; {viewer}"
+        status, _, body = self.ask(created, cookie=opened)
+        self.assertEqual(status, 200, body)
+        answer = json.loads(body)
+        self.assertEqual(answer["memory"], {"enabled": True, "authenticated": True, "scope": "viewer"})
+        self.assertEqual([item["role"] for item in answer["messages"]], ["user", "assistant"])
+        self.assertEqual(answer["messages"][0]["content"], "對方說了什麼？")
+        self.assertEqual(answer["messages"][1]["content"], ANSWER)
+        self.assertEqual(answer["messages"][1]["sources"][0]["source_text"], "Hello")
+        self.assertEqual(answer["messages"][1]["context"]["video_id"], self.video["id"])
+        self.assertEqual(self.query("SELECT COUNT(*) AS total FROM chat_messages")[0]["total"], 0)
+
+        opened_body, _ = self.open(created, viewer)
+        view = opened_body["view"]
+        self.assertEqual(view["ai"]["memory"], {"enabled": True, "authenticated": True, "scope": "viewer"})
+        self.assertEqual([item["content"] for item in view["ai"]["messages"]],
+                         ["對方說了什麼？", ANSWER])
+        status, _, body = self.history(created, f"{self.view_cookie}; {viewer}")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(len(json.loads(body)["messages"]), 2)
+
+        other_body, _ = self.open(created, other)
+        self.assertEqual(other_body["view"]["ai"]["messages"], [])
+        status, _, body = self.history(created, f"{self.view_cookie}; {other}")
+        self.assertEqual((status, json.loads(body)["messages"]), (200, []))
+
+        status, _, body = self.history(created, f"{self.view_cookie}; {viewer}", method="DELETE")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)["deleted"], 2)
+        status, _, body = self.history(created, f"{self.view_cookie}; {viewer}")
+        self.assertEqual((status, json.loads(body)["messages"]), (200, []))
+        self.assertEqual(self.query("SELECT COUNT(*) AS total FROM chat_messages")[0]["total"], 0)
+
+    def test_anonymous_guests_never_get_server_memory(self):
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 2})
+        body, cookie = self.open(created)
+        self.assertEqual(body["view"]["ai"]["memory"],
+                         {"enabled": False, "authenticated": False, "scope": "anonymous"})
+        self.assertEqual(self.ask(created, cookie=cookie)[0], 200)
+        status, _, body = self.history(created, cookie)
+        self.assertEqual((status, json.loads(body)["messages"]), (200, []))
+        status, _, body = self.history(created, cookie, method="DELETE")
+        self.assertEqual((status, json.loads(body)["deleted"]), (200, 0))
+        self.assertEqual(self.query("SELECT COUNT(*) AS total FROM share_chat_messages")[0]["total"], 0)
+
+    def test_folder_memory_is_scoped_to_the_selected_video(self):
+        second = seed_video()
+        folder_path = f'/api/folders/{self.video["folder_id"]}/shares'
+        status, _, body = self.http("POST", folder_path,
+                                    {"video_ids": [self.video["id"], second["id"]]}, self.owner_cookie)
+        self.assertEqual(status, 201, body)
+        created = json.loads(body)["share"]
+        self.configure(created["id"], {"allow_ai": True}, path=f'/api/folders/{self.video["folder_id"]}/shares')
+        viewer = self.signed_in_viewer()
+        self.open(created, viewer)
+        opened = f"{self.view_cookie}; {viewer}"
+        primary = created["path"] + f'videos/{self.video["id"]}/ai'
+        other = created["path"] + f'videos/{second["id"]}/ai'
+        status, _, body = self.http("POST", primary,
+                                    {"question": "Hello？", "request_id": "folder-memory-1"}, opened)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(len(json.loads(body)["messages"]), 2)
+        status, _, body = self.http("GET", primary, None, opened)
+        self.assertEqual((status, len(json.loads(body)["messages"])), (200, 2))
+        status, _, body = self.http("GET", other, None, opened)
+        self.assertEqual((status, json.loads(body)["messages"]), (200, []))
+        self.assertEqual(self.http("GET", created["path"] + "ai", None, opened)[0], 404)
+        status, _, body = self.http("DELETE", primary, None, opened)
+        self.assertEqual((status, json.loads(body)["deleted"]), (200, 2))
+
+    def test_folder_history_route_stays_available_after_the_last_view_is_spent(self):
+        folder_path = f'/api/folders/{self.video["folder_id"]}/shares'
+        status, _, body = self.http("POST", folder_path,
+                                    {"video_ids": [self.video["id"]], "max_views": 1}, self.owner_cookie)
+        self.assertEqual(status, 201, body)
+        created = json.loads(body)["share"]
+        self.configure(created["id"], {"allow_ai": True}, path=folder_path)
+        viewer = self.signed_in_viewer()
+        self.open(created, viewer)
+        opened = f"{self.view_cookie}; {viewer}"
+        status, _, body = self.http("GET", created["path"] + "ai", None, opened)
+        self.assertEqual(status, 404, body)
+        self.assertEqual(json.loads(body)["error"], "請先選取分享影片。")
+        path = created["path"] + f'videos/{self.video["id"]}/ai'
+        status, _, body = self.http("GET", path, None, opened)
+        self.assertEqual((status, json.loads(body)["messages"]), (200, []))
+
+    def test_a_cancelled_or_repeated_request_does_not_duplicate_memory(self):
+        viewer = self.signed_in_viewer()
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True})
+        self.open(created, viewer)
+        opened = f"{self.view_cookie}; {viewer}"
+        self.assertEqual(self.ask(created, cookie=opened)[0], 200)
+        status, _, body = self.ask(created, cookie=opened)
+        self.assertEqual(status, 409, body)
+        self.assertEqual(self.query("SELECT COUNT(*) AS total FROM share_chat_messages")[0]["total"], 2)
+
+        stop = mock.Mock(return_value=ANSWER)
+
+        def answering():
+            with store.connect() as db:
+                share_ai.cancel(db, created["id"], usage._request_hash("request-0002"))
+            return stop()
+
+        def complete(*_args, **_kwargs):
+            return usage.call(PROVIDER, "chat", answering)
+
+        with mock.patch.object(server.ai, "complete", complete):
+            status, _, body = self.ask(created, request_id="request-0002", cookie=opened)
+        self.assertEqual(status, 200, body)
+        self.assertTrue(json.loads(body)["cancelled"])
+        self.assertEqual(json.loads(body)["messages"], [])
+        self.assertEqual(self.query("SELECT COUNT(*) AS total FROM share_chat_messages")[0]["total"], 2)
+
+    def test_history_is_closed_with_the_ai_policy(self):
+        viewer = self.signed_in_viewer()
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True})
+        self.open(created, viewer)
+        opened = f"{self.view_cookie}; {viewer}"
+        self.assertEqual(self.history(created, opened)[0], 200)
+        self.configure(created["id"], {"allow_ai": False, "expected_revision": 1})
+        status, _, body = self.history(created, opened)
+        self.assertEqual(status, 403, body)
 
 
 if __name__ == "__main__":

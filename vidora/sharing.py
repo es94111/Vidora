@@ -802,6 +802,15 @@ def open_view(token, payload, client, *, google_identity=None):
     return {"session": session, "expires_at": expires, "share": dict(current), "viewer_email": email}
 
 
+def share_is_folder(token):
+    """Whether this link points at a folder, before asking for a viewer session.
+
+    Capacity is deliberately not spent here: a viewer whose session is already
+    open may still read or clear their own memory after the last view was used.
+    """
+    return _lookup(token, capacity=False)["folder_id"] is not None
+
+
 def authorized_view(token, session):
     _require_enabled()
     if not isinstance(session, str) or not re.fullmatch(TOKEN_PATTERN, session):

@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -1304,6 +1305,113 @@ def clear_chat_messages(video_id, owner=None):
         if not _owns(db, video_id, owner):
             return None
         cursor = db.execute("DELETE FROM chat_messages WHERE video_id = ?", (video_id,))
+    return cursor.rowcount
+
+
+MAX_SHARE_CHAT_MESSAGES = 200
+
+
+def share_viewer_key(email):
+    """An unlinkable key for one signed-in viewer, stable across sessions.
+
+    The share page never needs the raw e-mail to read its own memory, and a key
+    cannot be reversed into an address from a database dump.
+    """
+    normalized = str(email or "").strip().lower()
+    if not normalized:
+        return ""
+    secret = os.environ.get("VIDORA_SESSION_SECRET", "").strip() or "vidora-local-share-viewer"
+    return hmac.new(
+        secret.encode("utf-8"), f"share-viewer:v1:{normalized}".encode("utf-8"), hashlib.sha256,
+    ).hexdigest()
+
+
+def _decode_share_chat(row):
+    return {
+        "id": row["id"],
+        "role": row["role"],
+        "content": row["content"],
+        "sources": _loads(row["sources_json"], []),
+        "web_sources": _loads(row["web_sources_json"], []),
+        "context": _loads(row["context_json"], {}),
+        "metadata": _loads(row["metadata_json"], {}),
+        "created_at": row["created_at"],
+    }
+
+
+def list_share_chat_messages(share_id, video_id, viewer_key, limit=MAX_SHARE_CHAT_MESSAGES):
+    """One viewer's saved conversation for exactly one shared video."""
+    if not share_id or not video_id or not viewer_key:
+        return []
+    with connect() as db:
+        rows = db.execute(
+            "SELECT * FROM share_chat_messages "
+            "WHERE share_id = ? AND video_id = ? AND viewer_key = ? "
+            "ORDER BY created_at DESC, rowid DESC LIMIT ?",
+            (share_id, video_id, viewer_key,
+             max(1, min(MAX_SHARE_CHAT_MESSAGES, int(limit or MAX_SHARE_CHAT_MESSAGES)))),
+        ).fetchall()
+    return [_decode_share_chat(row) for row in reversed(rows)]
+
+
+def append_share_chat_turn(share_id, video_id, viewer_key, question, answer, request_hash,
+                           sources=None, web_sources=None, context=None, metadata=None):
+    """Save a question and its answer atomically; a resent request is a no-op."""
+    question = str(question if question is not None else "").strip()[:MAX_CHAT_MESSAGE_CHARS]
+    answer = str(answer if answer is not None else "").strip()[:MAX_CHAT_MESSAGE_CHARS]
+    if not share_id or not video_id or not viewer_key or not question or not answer:
+        raise ValueError("分享對話內容不完整。")
+    request_hash = str(request_hash or "").strip()
+    sources = list(sources or [])
+    web_sources = list(web_sources or [])
+    context = _json_safe(context if isinstance(context, dict) else {})
+    metadata = _json_safe(metadata if isinstance(metadata, dict) else {})
+    now = _now()
+    rows = []
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            for role, content in (("user", question), ("assistant", answer)):
+                message_id = str(uuid.uuid4())
+                db.execute(
+                    "INSERT INTO share_chat_messages(id, share_id, video_id, viewer_key, request_hash, "
+                    "role, content, sources_json, web_sources_json, context_json, metadata_json, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (message_id, share_id, video_id, viewer_key, request_hash, role, content,
+                     json.dumps(sources if role == "assistant" else [], ensure_ascii=False),
+                     json.dumps(web_sources if role == "assistant" else [], ensure_ascii=False),
+                     json.dumps(context if role == "assistant" else {}, ensure_ascii=False),
+                     json.dumps(metadata if role == "assistant" else {}, ensure_ascii=False), now),
+                )
+                rows.append({
+                    "id": message_id, "role": role, "content": content,
+                    "sources": sources if role == "assistant" else [],
+                    "web_sources": web_sources if role == "assistant" else [],
+                    "context": context if role == "assistant" else {},
+                    "metadata": metadata if role == "assistant" else {},
+                    "created_at": now,
+                })
+            db.execute(
+                "DELETE FROM share_chat_messages WHERE id IN ("
+                "SELECT id FROM share_chat_messages WHERE share_id = ? AND video_id = ? AND viewer_key = ? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)",
+                (share_id, video_id, viewer_key, MAX_SHARE_CHAT_MESSAGES),
+            )
+        except sqlite3.IntegrityError:
+            db.rollback()
+            return []
+    return rows
+
+
+def clear_share_chat_messages(share_id, video_id, viewer_key):
+    """Clear only one viewer's memory for one share and video."""
+    if not share_id or not video_id or not viewer_key:
+        return 0
+    with connect() as db:
+        cursor = db.execute(
+            "DELETE FROM share_chat_messages WHERE share_id = ? AND video_id = ? AND viewer_key = ?",
+            (share_id, video_id, viewer_key),
+        )
     return cursor.rowcount
 
 

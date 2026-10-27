@@ -97,24 +97,43 @@
             <p class="share-player-message" id="sharePlayerMessage" role="status" aria-live="polite" hidden></p>
           </div>
           <section class="share-ask" id="shareAsk" hidden aria-labelledby="shareAskTitle" aria-describedby="shareAskQuota">
-            <h2 id="shareAskTitle">Ask AI</h2>
+            <div class="assistant-heading">
+              <h2 id="shareAskTitle">影片學習助理</h2>
+              <span class="ai-badge">AI</span>
+              <button class="text-button assistant-clear" id="shareAskClear" type="button" aria-label="清除對話" title="清除對話" disabled>清除對話</button>
+            </div>
             <p class="share-ask-quota" id="shareAskQuota" role="status" aria-live="polite"></p>
-            <ol class="share-ask-history" id="shareAskHistory" aria-label="本次對話" aria-live="polite"></ol>
-            <form class="share-ask-form" id="shareAskForm" hidden>
-              <label for="shareAskQuestion">針對這部影片提問</label>
-              <textarea id="shareAskQuestion" maxlength="2000" rows="3" required aria-describedby="shareAskHelp"></textarea>
-              <p class="share-ask-help" id="shareAskHelp">優先依這部分享影片的字幕與你自願附上的截圖回答；只有你勾選網路搜尋時才會補充外部資料，並標明引用來源。對話不會保存到分享者的帳號，調整字幕不影響提問內容。</p>
-              <label class="share-check"><input id="shareAskIncludeFrame" type="checkbox">附上目前截圖畫面</label>
-              <label class="share-check" id="shareAskWebSearchToggle" hidden><input id="shareAskWebSearch" type="checkbox">允許網路搜尋</label>
-              <div class="share-ask-actions">
-                <button class="share-primary" id="shareAskSubmit" type="submit">送出提問</button>
-                <button id="shareAskStop" type="button" disabled>停止生成</button>
-                <button id="shareAskClear" type="button" disabled>清除對話</button>
+            <p class="share-ask-memory" id="shareAskMemory" role="status" aria-live="polite"></p>
+            <div class="assistant-intro-block" id="shareAskIntro">
+              <p class="assistant-intro">根據這部分享影片的逐字稿整理重點。每個回答都能回到對應時間；對話只會保存在你自己的觀看範圍。</p>
+              <div class="suggestion-label">你可以問</div>
+              <div class="suggestion-chips" id="shareAskSuggestions">
+                <button type="button" data-question="這段影片的核心觀念是什麼？">核心觀念</button>
+                <button type="button" data-question="目前播放到這裡，這一段在講什麼？">目前畫面</button>
+                <button type="button" data-question="請依照影片順序列出關鍵步驟。">關鍵步驟</button>
+                <button type="button" data-question="依影片原文摘要列出常見問題與答案。">摘要 FAQ</button>
+              </div>
+            </div>
+            <div class="chat-messages" id="shareAskHistory" role="log" aria-label="對話紀錄" aria-live="polite"></div>
+            <form class="ask-form" id="shareAskForm" hidden>
+              <label class="sr-only" for="shareAskQuestion">針對這部影片提問</label>
+              <textarea id="shareAskQuestion" maxlength="2000" rows="2" required placeholder="問一個關於影片的問題…" aria-describedby="shareAskHelp"></textarea>
+              <div class="ask-context-controls">
+                <label class="toggle-chip"><input id="shareAskIncludeFrame" type="checkbox"><span>附上目前畫面</span></label>
+                <button id="shareAskCapture" type="button" title="擷取目前影片畫面">擷取畫面</button>
+                <label class="toggle-chip" id="shareAskWebSearchToggle" hidden><input id="shareAskWebSearch" type="checkbox"><span>網路搜尋</span></label>
+                <button class="ask-time-badge" id="shareAskTime" type="button" disabled title="跟著目前播放時間">0:00</button>
+              </div>
+              <p class="privacy-note share-ask-help" id="shareAskHelp">優先依這部分享影片的字幕與你自願附上的截圖回答；只有你勾選網路搜尋時才會補充外部資料，並標明引用來源。調整字幕不影響提問內容。</p>
+              <div class="ask-bottom">
+                <span>影片字幕是主要回答來源</span>
+                <button class="stop-generation-button" id="shareAskStop" type="button" hidden aria-label="停止生成">■ 停止</button>
+                <button class="share-primary" id="shareAskSubmit" type="submit" aria-label="送出提問">送出提問</button>
               </div>
             </form>
             <p class="share-ask-notice" id="shareAskNotice" role="status" aria-live="polite" hidden></p>
-            <ul class="share-ask-sources" id="shareAskSources" aria-label="引用字幕"></ul>
-            <ul class="share-ask-sources share-ask-web-sources" id="shareAskWebSources" aria-label="外部網路來源" hidden></ul>
+            <ul class="share-ask-sources sr-only" id="shareAskSources" aria-label="引用字幕"></ul>
+            <ul class="share-ask-sources share-ask-web-sources sr-only" id="shareAskWebSources" aria-label="外部網路來源" hidden></ul>
           </section>
           <figure class="share-snapshot" id="shareSnapshotPreview" hidden aria-labelledby="shareSnapshotTime">
             <canvas id="shareSnapshotCanvas" aria-label="影片截圖，包含目前字幕與浮水印"></canvas>
