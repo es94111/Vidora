@@ -223,25 +223,58 @@ class ShareRoutes:
             "captions": caption_data,
             "watermark": {"enabled": bool(share["watermark_enabled"]), "text": share["watermark_text"],
                           "viewer": access["viewer_email"]},
-            "ai": self._share_ai_payload(share["id"]),
+            "ai": self._share_ai_payload(share["id"], access),
             "expires_at": sharing._iso(access["expires_at"]),
         }
 
-    def _share_ai_payload(self, share_id):
+    def _share_ai_payload(self, share_id, access=None):
         with store.connect() as db:
             payload = share_ai.viewer_payload(share_ai.policy(db, share_id))
         # A guest gets the same switches a signed-in viewer has, so the page asks
         # the server whether web search is usable. Only the label travels: the
         # configuration notice names environment variables and stays here.
         payload["web_search"] = {"available": search.available(), "label": search.provider_label()}
+        payload["memory"] = self._share_memory_payload(access)
+        if access is not None and payload["memory"]["enabled"]:
+            share = access["share"]
+            if share.get("video_id"):
+                payload["messages"] = store.list_share_chat_messages(
+                    share["id"], share["video_id"], store.share_viewer_key(self._share_viewer(access)),
+                )
         return payload
+
+    def _share_memory_payload(self, access):
+        """Whether this visitor's conversation is saved, without exposing an identity."""
+        signed_in = bool(access and self._share_viewer(access))
+        return {
+            "enabled": signed_in,
+            "authenticated": signed_in,
+            "scope": "viewer" if signed_in else "anonymous",
+        }
+
+    def _share_history(self, token, video_id=None, method="GET"):
+        if video_id is None and sharing.share_is_folder(token):
+            raise sharing.ShareError(404, "請先選取分享影片。")
+        access = self._shared_access(token, video_id)
+        share = access["share"]
+        if not share["allow_ai"]:
+            raise sharing.ShareError(403, "分享者未開放這個連結使用 AI。")
+        memory = self._share_memory_payload(access)
+        if not memory["enabled"]:
+            return self._json(200, {"messages": [], "deleted": 0, "memory": memory})
+        viewer_key = store.share_viewer_key(self._share_viewer(access))
+        if method == "DELETE":
+            deleted = store.clear_share_chat_messages(share["id"], share["video_id"], viewer_key)
+            return self._json(200, {"messages": [], "deleted": deleted, "memory": memory})
+        messages = store.list_share_chat_messages(share["id"], share["video_id"], viewer_key)
+        return self._json(200, {"messages": messages, "memory": memory})
 
     def _share_open(self, token):
         access = sharing.open_view(token, self._body(limit=4096), self.client_address[0],
                                    google_identity=self._share_google_identity(token))
         if access["share"].get("folder_id") is not None:
             folder = sharing.folder_view(token, access["session"])
-            folder["ai"] = self._share_ai_payload(access["share"]["id"])
+            folder["ai"] = self._share_ai_payload(access["share"]["id"], access)
             body = {"folder": folder}
         else:
             body = {"view": self._share_view_payload(token, access)}
@@ -359,7 +392,7 @@ class ShareRoutes:
             return self._redirect(f"/s/{token}/")
         if method == "GET" and action == "":
             return self._static("share.html")
-        if method == "POST" and not self._require_same_origin():
+        if method in {"POST", "DELETE"} and not self._require_same_origin():
             return
         try:
             if method == "GET" and action == "info":
@@ -380,6 +413,8 @@ class ShareRoutes:
                 return self._json(200, {"active": True, "expires_at": sharing._iso(access["expires_at"])})
             if method == "GET" and action == "videos":
                 return self._json(200, {"folder": sharing.folder_view(token, self._cookie(sharing.VIEW_COOKIE))})
+            if method in {"GET", "DELETE"} and action == "ai":
+                return self._share_history(token, method=method)
             if method == "POST" and action == "ai":
                 return self._share_ask(token)
             if method == "POST" and action == "ai/stop":
@@ -387,6 +422,8 @@ class ShareRoutes:
             nested = re.fullmatch(r"videos/([A-Za-z0-9-]+)(?:/(media|playback(?:/[0-9a-f]{64}\.webm)?|status|progress|ai|ai/stop|captions/(?:original|translated|bilingual)\.vtt))?", action or "")
             if method in {"GET", "POST"} and nested and nested[2] == "progress":
                 return self._share_progress(token, nested[1], method)
+            if method in {"GET", "DELETE"} and nested and nested[2] == "ai":
+                return self._share_history(token, nested[1], method)
             if method == "POST" and nested and nested[2] == "ai":
                 return self._share_ask(token, nested[1])
             if method == "POST" and nested and nested[2] == "ai/stop":

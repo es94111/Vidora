@@ -2570,6 +2570,8 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
     @_mutation_request
     def do_DELETE(self):
         path, query = self._api_path()
+        if path.startswith("/s/"):
+            return self._public_share("DELETE", path)
         if path.startswith("/api/admin/") or path == "/api/admin":
             return self._admin_api("DELETE", path, query)
         if not self._require_api_access() or not self._require_same_origin():
@@ -3737,6 +3739,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 snapshot_time_ms = max(0, int(body.get("snapshot_time_ms") or 0))
             except (TypeError, ValueError, OverflowError):
                 return self._error(400, "目前播放時間格式不正確。")
+            viewer = self._share_viewer(access)
 
             subtitle_revision = int(video.get("current_subtitle_revision") or 0)
             # A guest reads the same summary a signed-in viewer reads, but only
@@ -3833,7 +3836,6 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 "source_text": item["source_text"], "translated_text": item["translated_text"],
             } for item in matches]
             model_name = ai.chat_model()
-            viewer = self._share_viewer(access)
             answer = rag.answer_from_context(question, matches)
             if ai.has_api_key() and (matches or web_results or frame_sent):
                 content = [{
@@ -3868,24 +3870,58 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             elif not ai.has_api_key():
                 notices.append("未設定 AI 金鑰，目前顯示字幕檢索結果。")
 
-            metadata = usage.last_request_metadata()
+            model_metadata = usage.last_request_metadata()
+            usage_details = usage.last_usage()
+            metadata = {
+                "model": {
+                    "provider": model_metadata.get("provider", ""),
+                    "model_id": model_metadata.get("model") or model_name,
+                },
+                "usage": usage_details,
+                "usage_id": model_metadata.get("usage_id", ""),
+            }
+            turn_context = {
+                "video_id": share["video_id"],
+                "subtitle_revision": subtitle_revision,
+                "summary_revision": summary_context["revision"],
+                "snapshot_time_ms": snapshot_time_ms,
+                "frame_attachment": bool(frame_sent),
+                "search_requested": search_requested,
+                "search_used": bool(web_results),
+                "source_ids": [item["source_id"] for item in citations],
+                "budget_tokens": request_budget.total,
+                "used_tokens": request_budget.used_tokens(),
+            }
+            memory = self._share_memory_payload(access)
             with store.connect() as db:
                 stopped = share_ai.cancelled(db, share["id"], request_hash)
             if stopped:
                 return self._json(200, {
                     "answer": "", "sources": [], "web_sources": [], "citations": [],
                     "notice": "已停止生成，這次的內容不會保存。",
-                    "cancelled": True, "model": {"provider": metadata.get("provider", ""),
-                                                 "model_id": metadata.get("model") or model_name},
-                    "usage": {}, "usage_id": metadata.get("usage_id", ""),
-                    "ai": self._share_ai_payload(share["id"]),
+                    "cancelled": True, "messages": [],
+                    "model": metadata["model"], "usage": {},
+                    "usage_id": metadata["usage_id"], "context": turn_context,
+                    "metadata": metadata, "memory": memory,
+                    "ai": self._share_ai_payload(share["id"], access),
                 })
+            saved = []
+            if viewer and answer.strip():
+                try:
+                    saved = store.append_share_chat_turn(
+                        share["id"], share["video_id"], store.share_viewer_key(viewer),
+                        question, answer, request_hash, sources=sources, web_sources=web_results,
+                        context=turn_context, metadata=metadata,
+                    )
+                except Exception:
+                    notices.append("這次回答暫時無法保存到對話紀錄。")
             return self._json(200, {
                 "answer": answer, "sources": sources, "web_sources": web_results, "citations": citations,
-                "notice": " ".join(notices), "cancelled": False,
-                "model": {"provider": metadata.get("provider", ""), "model_id": metadata.get("model") or model_name},
-                "usage": usage.last_usage(), "usage_id": metadata.get("usage_id", ""),
-                "ai": self._share_ai_payload(share["id"]),
+                "notice": " ".join(notices), "cancelled": False, "messages": saved,
+                "model": metadata["model"], "usage": usage_details,
+                "usage_id": metadata["usage_id"], "context": turn_context,
+                "metadata": metadata, "memory": memory,
+                "ai": self._share_ai_payload(share["id"], access),
             })
         except (sharing.ShareError, admin.AdminError) as error:
             return self._json(getattr(error, "status", 502), {"error": str(error)})

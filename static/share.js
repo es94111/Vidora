@@ -42,11 +42,14 @@
   let requestedResumeVideo = new URLSearchParams(window.location.search).get("resume");
   let shareAi = null;
   let askHistory = [];
+  let askMemory = { enabled: false, authenticated: false, scope: "anonymous" };
   let askBusy = false;
   let askSeq = 0;
   let askRequestId = "";
   let askController = null;
   let askBlocked = "";
+  let askPromptIndex = -1;
+  let askPromptDraft = "";
 
   function message(id, text) {
     $(id).textContent = text;
@@ -135,6 +138,30 @@
       const result = await response.json().catch(() => ({}));
       if (!response.ok) {
         const error = new Error(result?.error || "此分享目前無法觀看，請聯絡影片擁有者。");
+        error.status = response.status;
+        throw error;
+      }
+      return result;
+    } catch (error) {
+      if (error.status) throw error;
+      throw new Error("目前無法連線或回應逾時，請稍後重試。");
+    } finally {
+      clearTimeout(timeout);
+      pending.delete(controller);
+    }
+  }
+  async function requestDelete(action) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    pending.set(controller, timeout);
+    try {
+      const response = await fetch(base + action, {
+        method: "DELETE", credentials: "same-origin", cache: "no-store", redirect: "error",
+        signal: controller.signal, headers: { Accept: "application/json" },
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const error = new Error(result?.error || "無法清除對話，請稍後重試。");
         error.status = response.status;
         throw error;
       }
@@ -1108,17 +1135,214 @@
     }
     if (!parent.children.length) parent.append(document.createTextNode("目前沒有可用的回答。"));
   }
+  function askTime(milliseconds) {
+    const total = Math.max(0, Math.floor((Number(milliseconds) || 0) / 1000));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+    const two = (value) => String(value).padStart(2, "0");
+    return hours ? `${hours}:${two(minutes)}:${two(seconds)}` : `${minutes}:${two(seconds)}`;
+  }
+  function normalizeAskMemory(memory) {
+    return {
+      enabled: Boolean(memory?.enabled),
+      authenticated: Boolean(memory?.authenticated),
+      scope: String(memory?.scope || (memory?.enabled ? "viewer" : "anonymous")),
+    };
+  }
+  function normalizeAskMessages(messages) {
+    return (Array.isArray(messages) ? messages : [])
+      .filter((entry) => entry && (entry.role === "user" || entry.role === "assistant")
+        && typeof entry.content === "string")
+      .map((entry) => ({
+        role: entry.role,
+        content: entry.content,
+        sources: Array.isArray(entry.sources) ? entry.sources : [],
+        web_sources: Array.isArray(entry.web_sources) ? entry.web_sources : [],
+        context: entry.context && typeof entry.context === "object" ? entry.context : {},
+        metadata: entry.metadata && typeof entry.metadata === "object" ? entry.metadata : {},
+      }))
+      .slice(-200);
+  }
+  function askPromptHistory() {
+    return askHistory
+      .filter((entry) => entry.role === "user" && !entry.pending && entry.content)
+      .map((entry) => entry.content);
+  }
+  function caretCanMove(input) {
+    const text = String(input?.value ?? "");
+    if (!text.includes("\n")) return true;
+    const caret = Number.isInteger(input.selectionStart) ? input.selectionStart : text.length;
+    return !text.slice(0, caret).split("\n").slice(1).length;
+  }
+  function recallPrompt(direction) {
+    const input = $("shareAskQuestion");
+    const history = askPromptHistory();
+    if (!history.length) return;
+    if (askPromptIndex === -1) askPromptDraft = input.value;
+    let index = askPromptIndex === -1
+      ? (direction < 0 ? history.length - 1 : history.length)
+      : askPromptIndex + direction;
+    if (index < 0) index = 0;
+    if (index >= history.length) {
+      askPromptIndex = -1;
+      input.value = askPromptDraft;
+      return;
+    }
+    askPromptIndex = index;
+    input.value = history[index];
+    if (input.setSelectionRange) input.setSelectionRange(input.value.length, input.value.length);
+  }
+  function updateAskTime() {
+    $("shareAskTime").textContent = askTime((Number(video.currentTime) || 0) * 1000);
+  }
+  function askMemoryText() {
+    if (askMemory.enabled) {
+      return "已登入：對話會保存在這個分享連結與影片，只有你看得到；分享者不會看到你的對話。";
+    }
+    return "目前未登入：對話只保留在這一頁，重新整理後清除。登入 Vidora 後，對話會保存在這個分享連結與影片，只有你看得到。";
+  }
+  function chatUsageLine(metadata) {
+    const usage = metadata?.usage && typeof metadata.usage === "object" ? metadata.usage : {};
+    const parts = [];
+    const input = Number(usage.input_tokens) || 0;
+    const output = Number(usage.output_tokens) || 0;
+    if (input || output) {
+      parts.push(`用量 ${input.toLocaleString("en-US")} 輸入 · ${output.toLocaleString("en-US")} 輸出 Token`);
+    }
+    if (usage.cached_tokens) parts.push(`快取 ${(Number(usage.cached_tokens) || 0).toLocaleString("en-US")} Token`);
+    const model = String(metadata?.model?.model_id || metadata?.model?.provider || "").trim();
+    if (model) parts.push(model);
+    return parts.length ? parts.join(" · ") : "用量未提供";
+  }
+  function chatContextLine(context) {
+    if (!context || typeof context !== "object") return "";
+    const parts = [];
+    if (Number.isFinite(Number(context.snapshot_time_ms))) {
+      parts.push(`提問時間 ${askTime(Number(context.snapshot_time_ms))}`);
+    }
+    if (context.frame_attachment) parts.push("附上影片畫面");
+    if (context.search_requested) parts.push(context.search_used ? "使用網路搜尋" : "要求網路搜尋但未取得資料");
+    const sourceCount = Array.isArray(context.source_ids) ? context.source_ids.length : 0;
+    if (sourceCount) parts.push(`引用 ${sourceCount} 段字幕`);
+    const used = Number(context.used_tokens) || 0;
+    const budget = Number(context.budget_tokens) || 0;
+    if (used || budget) parts.push(`上下文 ${used.toLocaleString("en-US")} / ${budget.toLocaleString("en-US")} Token`);
+    return parts.join(" · ");
+  }
+  function appendAskSources(parent, sources) {
+    const items = (Array.isArray(sources) ? sources : []).slice(0, 8);
+    if (!items.length) return;
+    const list = document.createElement("div");
+    list.className = "source-list";
+    const label = document.createElement("span");
+    label.className = "source-list-label";
+    label.textContent = "參考片段";
+    list.append(label);
+    items.forEach((source) => {
+      const start = Math.max(0, Number(source.start_ms) || 0);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "source-link";
+      const text = String(source.translated_text || source.source_text || "").replace(/\s+/g, " ").trim().slice(0, 110);
+      button.textContent = `${listDuration(start)} · ${text || "字幕片段"}`;
+      button.addEventListener("click", () => seekSharedVideo(start));
+      list.append(button);
+    });
+    parent.append(list);
+  }
+  function appendAskWebSources(parent, sources) {
+    const items = (Array.isArray(sources) ? sources : []).slice(0, 8);
+    if (!items.length) return;
+    const list = document.createElement("div");
+    list.className = "source-list web-source-list";
+    const label = document.createElement("span");
+    label.className = "source-list-label";
+    label.textContent = "外部搜尋資料";
+    list.append(label);
+    items.forEach((source) => {
+      const target = askLinkTarget(source?.url);
+      if (!target) return;
+      const anchor = document.createElement("a");
+      anchor.href = target;
+      anchor.target = "_blank";
+      anchor.rel = "noopener noreferrer";
+      anchor.className = "source-link";
+      anchor.textContent = String(source.title || target).replace(/\s+/g, " ").trim().slice(0, 120);
+      list.append(anchor);
+    });
+    if (list.children.length > 1) parent.append(list);
+  }
+  async function copyAskAnswer(text) {
+    try {
+      await navigator.clipboard.writeText(String(text ?? ""));
+      message("shareAskNotice", "已複製這則回答。");
+    } catch (_) {
+      message("shareAskNotice", "瀏覽器未授權剪貼簿存取，請手動選取文字複製。");
+    }
+  }
+  function appendAskMessage(turn) {
+    const bubble = document.createElement("div");
+    bubble.className = `chat-message ${turn.role}`;
+    if (turn.pending) bubble.classList.add("pending");
+    const role = document.createElement("span");
+    role.className = "sr-only";
+    role.textContent = turn.role === "user" ? "你的問題" : "AI 回答";
+    bubble.append(role);
+    if (turn.role === "user") {
+      const body = document.createElement("div");
+      body.className = "chat-bubble share-ask-text";
+      body.textContent = turn.content;
+      bubble.append(body);
+    } else {
+      const answer = document.createElement("div");
+      answer.className = "chat-answer share-ask-rich";
+      if (turn.pending) {
+        answer.textContent = turn.content || "正在搜尋影片字幕…";
+      } else {
+        renderAnswerBlocks(answer, turn.content);
+        const copy = document.createElement("button");
+        copy.type = "button";
+        copy.className = "chat-copy-button";
+        copy.textContent = "複製";
+        copy.setAttribute("aria-label", "複製這則回答");
+        copy.addEventListener("click", () => copyAskAnswer(turn.content));
+        bubble.append(answer, copy);
+        const contextText = chatContextLine(turn.context);
+        if (contextText) {
+          const line = document.createElement("div");
+          line.className = "chat-context";
+          line.textContent = contextText;
+          bubble.append(line);
+        }
+        appendAskSources(bubble, turn.sources);
+        appendAskWebSources(bubble, turn.web_sources);
+        const usageText = chatUsageLine(turn.metadata);
+        if (usageText) {
+          const usage = document.createElement("div");
+          usage.className = "chat-usage";
+          usage.textContent = usageText;
+          bubble.append(usage);
+        }
+        return bubble;
+      }
+      bubble.append(answer);
+    }
+    return bubble;
+  }
   function updateAskControls() {
     const section = $("shareAsk");
     if (!shareAi?.enabled) { section.hidden = true; return; }
     section.hidden = false;
+    section.classList.toggle("has-conversation", askHistory.length > 0);
     const anonymous = askAnonymous();
-    const quota = anonymous.configured
-      ? `匿名提問剩餘 ${anonymous.remaining} 次（累計上限 ${anonymous.limit} 次，用過不重置）。若你已登入 Vidora，會優先使用自己的每月額度。`
-      : "分享者未開放匿名提問；已登入且具 AI 權限的觀看者仍可使用自己的額度。";
+    const quota = askMemory.enabled
+      ? "已登入：使用自己的每月 AI 額度；這個分享連結的匿名額度不會被使用。"
+      : anonymous.configured
+        ? `匿名提問剩餘 ${anonymous.remaining} 次（累計上限 ${anonymous.limit} 次，用過不重置）。若你已登入 Vidora，會優先使用自己的每月額度。`
+        : "分享者未開放匿名提問；已登入且具 AI 權限的觀看者仍可使用自己的額度。";
     $("shareAskQuota").textContent = shareAi.notice ? `${quota} ${shareAi.notice}` : quota;
-    // The switch only appears when the deployment can actually search, so a
-    // guest is never offered a control that cannot do anything.
+    $("shareAskMemory").textContent = askMemoryText();
     const search = shareAi.web_search || {};
     const searchLabel = String(search.label || "").trim();
     $("shareAskWebSearchToggle").hidden = !search.available;
@@ -1126,32 +1350,19 @@
     if (!search.available) $("shareAskWebSearch").checked = false;
     $("shareAskForm").hidden = false;
     $("shareAskSubmit").disabled = askBusy || Boolean(askBlocked);
+    $("shareAskStop").hidden = !askBusy;
     $("shareAskStop").disabled = !askBusy;
     $("shareAskClear").disabled = askBusy || !askHistory.length;
+    $("shareAskCapture").disabled = !active || !video.videoWidth;
+    document.querySelectorAll("#shareAskSuggestions button").forEach((button) => {
+      button.disabled = askBusy || Boolean(askBlocked);
+    });
+    updateAskTime();
   }
   function renderAskHistory() {
     const list = $("shareAskHistory");
     list.replaceChildren();
-    askHistory.forEach((turn) => {
-      const item = document.createElement("li");
-      item.className = "share-ask-turn";
-      item.dataset.role = turn.role;
-      const role = document.createElement("p");
-      role.className = "share-ask-role";
-      role.textContent = turn.role === "user" ? "你的問題" : "AI 回答";
-      const text = document.createElement("div");
-      if (turn.role === "user") {
-        text.className = "share-ask-text";
-        text.textContent = turn.content;
-      } else {
-        // An answer arrives as Markdown, so it is rendered into blocks; the
-        // question stays exactly the text the viewer typed.
-        text.className = "share-ask-text share-ask-rich";
-        renderAnswerBlocks(text, turn.content);
-      }
-      item.append(role, text);
-      list.append(item);
-    });
+    askHistory.forEach((turn) => list.append(appendAskMessage(turn)));
     list.scrollTop = list.scrollHeight;
     updateAskControls();
   }
@@ -1211,20 +1422,53 @@
     askBusy = false;
     askRequestId = "";
     askBlocked = "";
+    askPromptIndex = -1;
+    askPromptDraft = "";
     $("shareAskHistory").replaceChildren();
     $("shareAskSources").replaceChildren();
     renderAskWebSources([]);
     $("shareAskQuestion").value = "";
     $("shareAskIncludeFrame").checked = false;
     $("shareAskWebSearch").checked = false;
+    $("shareAsk").classList.remove("has-conversation");
     message("shareAskNotice", "");
     updateAskControls();
   }
-  function applyShareAi(payload) {
+  async function clearAskHistory() {
+    if (askBusy) await stopAsk();
+    if (askMemory.enabled) {
+      try {
+        await requestDelete(askPath());
+      } catch (error) {
+        message("shareAskNotice", `清除失敗，這些對話仍然存在：${error.message}`);
+        return;
+      }
+    }
+    clearAsk();
+    message("shareAskNotice", askMemory.enabled
+      ? "對話已清除；這個分享連結與影片不再保留你的提問。"
+      : "對話已清除。");
+  }
+  function applyShareAi(payload, syncHistory = true) {
     shareAi = payload && typeof payload === "object" ? payload : null;
-    if (!shareAi?.enabled) { clearAsk(); $("shareAsk").hidden = true; return; }
+    if (!shareAi?.enabled) {
+      askMemory = normalizeAskMemory(null);
+      clearAsk();
+      $("shareAsk").hidden = true;
+      return;
+    }
+    askMemory = normalizeAskMemory(shareAi.memory);
+    if (folderMode && !selectedVideo) {
+      $("shareAsk").hidden = true;
+      return;
+    }
     $("shareAsk").hidden = false;
     askBlocked = "";
+    if (syncHistory && Array.isArray(shareAi.messages)) {
+      askHistory = normalizeAskMessages(shareAi.messages);
+      renderAskHistory();
+      return;
+    }
     updateAskControls();
   }
   function askFrame() {
@@ -1260,6 +1504,11 @@
       if (askController === controller) askController = null;
     }
   }
+  function requestAskSubmit() {
+    const form = $("shareAskForm");
+    if (typeof form.requestSubmit === "function") form.requestSubmit();
+    else submitAsk({ preventDefault() {} });
+  }
   async function submitAsk(event) {
     event.preventDefault();
     if (!active || !shareAi?.enabled || askBusy || !checkExpiry()) return;
@@ -1269,20 +1518,28 @@
     if (question.length > 2000) { message("shareAskNotice", "問題最多 2000 字，請縮短後再送出。"); return; }
     const frame = askFrame();
     if (frame === null) {
-      message("shareAskNotice", "勾選附上畫面時，請先按播放器下方的「截圖」取得目前畫面。");
+      message("shareAskNotice", "勾選附上畫面時，請先按「擷取畫面」取得目前畫面。");
       $("shareAskIncludeFrame")?.focus?.();
       return;
     }
     const webSearch = Boolean($("shareAskWebSearch").checked && shareAi?.web_search?.available);
+    const prior = askHistory.filter((turn) => !turn.pending).slice(-10)
+      .map((turn) => ({ role: turn.role, content: turn.content }));
     const scope = generation;
     askSeq += 1;
     const sequence = askSeq;
     askBusy = true;
     askBlocked = "";
+    askPromptIndex = -1;
+    askPromptDraft = "";
     askRequestId = window.crypto?.randomUUID?.() || `ask-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
-    const history = askHistory.slice(-10).map((turn) => ({ role: turn.role, content: turn.content }));
-    askHistory.push({ role: "user", content: question });
-    if (askHistory.length > 24) askHistory = askHistory.slice(-24);
+    askHistory.push({ role: "user", content: question, local: true });
+    askHistory.push({
+      role: "assistant",
+      content: webSearch ? "正在搜尋影片字幕與網路資料…" : "正在搜尋影片字幕…",
+      pending: true,
+    });
+    if (askHistory.length > 200) askHistory = askHistory.slice(-200);
     $("shareAskQuestion").value = "";
     message("shareAskNotice", "");
     $("shareAskSources").replaceChildren();
@@ -1292,19 +1549,44 @@
       const result = await askRequest(askPath(), {
         question,
         request_id: askRequestId,
-        history,
+        history: prior,
         snapshot_time_ms: Math.max(0, Math.round((Number(video.currentTime) || 0) * 1000)),
         ...(frame ? { frame_data_url: frame } : {}),
         ...(webSearch ? { google_search: true } : {}),
       });
       if (scope !== generation || sequence !== askSeq) return;
-      if (result.ai) applyShareAi(result.ai);
+      if (result.ai) applyShareAi(result.ai, false);
+      if (result.memory) askMemory = normalizeAskMemory(result.memory);
+      askHistory = askHistory.filter((turn) => !turn.pending);
       if (result.cancelled) {
-        message("shareAskNotice", result.notice || "已停止生成，這次仍會計一次。");
+        renderAskHistory();
+        message("shareAskNotice", result.notice || "已停止生成，這次的內容不會保存。");
         return;
       }
-      askHistory.push({ role: "assistant", content: String(result.answer || "目前沒有可用的回答。") });
-      if (askHistory.length > 24) askHistory = askHistory.slice(-24);
+      const saved = normalizeAskMessages(result.messages);
+      if (saved.length) {
+        askHistory = askHistory.filter((turn) => !turn.local);
+        askHistory.push(...saved);
+      } else {
+        askHistory = askHistory.filter((turn) => !turn.local);
+        askHistory.push({
+          role: "user",
+          content: question,
+          sources: [],
+          web_sources: [],
+          context: {},
+          metadata: {},
+        });
+        askHistory.push({
+          role: "assistant",
+          content: String(result.answer || "目前沒有可用的回答。"),
+          sources: Array.isArray(result.sources) ? result.sources : [],
+          web_sources: Array.isArray(result.web_sources) ? result.web_sources : [],
+          context: result.context && typeof result.context === "object" ? result.context : {},
+          metadata: result.metadata && typeof result.metadata === "object" ? result.metadata : {},
+        });
+      }
+      if (askHistory.length > 200) askHistory = askHistory.slice(-200);
       renderAskHistory();
       renderAskSources(result.sources);
       renderAskWebSources(result.web_sources);
@@ -1313,6 +1595,8 @@
       if (scope !== generation || sequence !== askSeq) return;
       const status = Number(error.status) || 0;
       if (status === 403 || status === 429) askBlocked = error.message;
+      askHistory = askHistory.filter((turn) => !turn.pending);
+      renderAskHistory();
       if (status === 410) { stopPlayback(error.message); return; }
       message("shareAskNotice", status === 409
         ? "這個提問已送出過，請按「清除對話」後重新提問。"
@@ -1333,11 +1617,14 @@
     askSeq += 1;
     askBusy = false;
     askController?.abort?.();
-    updateAskControls();
+    askHistory = askHistory.filter((turn) => !turn.pending);
+    askRequestId = "";
+    renderAskHistory();
+    message("shareAskNotice", "已停止生成；這次的內容不會保存。");
     try {
       const result = await askRequest(action, { request_id: requestId });
       message("shareAskNotice", result.cancelled
-        ? "已停止生成；這次不顯示內容，但仍會計一次。"
+        ? "已停止生成；這次的內容不會保存。"
         : "這則回答已完成或已離開，停止要求未變更任何內容。");
     } catch (error) {
       message("shareAskNotice", `停止要求未完成：${error.message}`);
@@ -1427,10 +1714,57 @@
   $("shareSnapshot").addEventListener("click", captureSnapshot);
   $("shareAskForm").addEventListener("submit", submitAsk);
   $("shareAskStop").addEventListener("click", () => { stopAsk(); });
-  $("shareAskClear").addEventListener("click", () => { clearAsk(); message("shareAskNotice", "對話已清除。"); });
+  $("shareAskClear").addEventListener("click", () => { clearAskHistory(); });
+  $("shareAskCapture").addEventListener("click", () => {
+    captureSnapshot();
+    if ($("shareSnapshotPreview").hidden) {
+      message("shareAskNotice", "目前無法擷取畫面，請確認影片已載入後再試。");
+      return;
+    }
+    $("shareAskIncludeFrame").checked = true;
+    message("shareAskNotice", "已擷取目前畫面，送出提問時會附上。");
+  });
+  $("shareAskSuggestions").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-question]");
+    if (!button || button.disabled || askBusy || askBlocked) return;
+    $("shareAskQuestion").value = button.dataset.question;
+    requestAskSubmit();
+  });
+  $("shareAskQuestion").addEventListener("keydown", (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      requestAskSubmit();
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (askBusy) stopAsk();
+      else {
+        $("shareAskQuestion").value = "";
+        askPromptIndex = -1;
+      }
+      return;
+    }
+    if (event.key === "ArrowUp" && !event.shiftKey && !event.altKey && !event.ctrlKey
+      && !event.metaKey && caretCanMove($("shareAskQuestion"))) {
+      event.preventDefault();
+      recallPrompt(-1);
+      return;
+    }
+    if (event.key === "ArrowDown" && !event.shiftKey && !event.altKey && !event.ctrlKey
+      && !event.metaKey && caretCanMove($("shareAskQuestion"))) {
+      event.preventDefault();
+      recallPrompt(1);
+    }
+  });
+  $("shareAskQuestion").addEventListener("input", () => { askPromptIndex = -1; });
+  ["loadedmetadata", "timeupdate", "seeking", "seeked", "emptied"].forEach((event) => {
+    video.addEventListener(event, updateAskTime);
+  });
   $("shareAskIncludeFrame").addEventListener("change", () => {
     message("shareAskNotice", $("shareAskIncludeFrame").checked && !$("shareSnapshotCanvas").width
-      ? "請先按播放器下方的「截圖」，才能把畫面附在提問中。"
+      ? "請先按「擷取畫面」，才能把畫面附在提問中。"
       : "");
   });
   $("shareSaveSnapshot").addEventListener("click", saveSnapshot);

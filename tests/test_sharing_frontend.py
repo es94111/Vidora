@@ -150,10 +150,22 @@ class SharingFrontendContractTests(unittest.TestCase):
         markup.feed(source)
         ids = {attrs.get("id") for _, attrs in markup.tags}
         self.assertTrue({
-            "shareAsk", "shareAskQuota", "shareAskHistory", "shareAskForm", "shareAskQuestion",
+            "shareAsk", "shareAskQuota", "shareAskMemory", "shareAskHistory", "shareAskIntro",
+            "shareAskSuggestions", "shareAskForm", "shareAskQuestion", "shareAskCapture",
             "shareAskIncludeFrame", "shareAskSubmit", "shareAskStop", "shareAskClear",
-            "shareAskNotice", "shareAskSources",
+            "shareAskNotice", "shareAskSources", "shareAskTime",
         } <= ids)
+        self.assertTrue({"shareAskWebSearchToggle", "shareAskWebSearch"} <= ids)
+        form = next(attrs for tag, attrs in markup.tags if attrs.get("id") == "shareAskForm")
+        self.assertIn("ask-form", form["class"])
+        history = next(attrs for tag, attrs in markup.tags if attrs.get("id") == "shareAskHistory")
+        self.assertIn("chat-messages", history["class"])
+        self.assertEqual(history["role"], "log")
+        self.assertEqual(history["aria-live"], "polite")
+        suggestions = [attrs for tag, attrs in markup.tags
+                       if tag == "button" and attrs.get("data-question")]
+        self.assertTrue(suggestions, "Ask AI keeps the same suggestion chips as the main assistant")
+        self.assertTrue(all(attrs.get("data-question") for attrs in suggestions))
         section = next(attrs for tag, attrs in markup.tags if attrs.get("id") == "shareAsk")
         self.assertIn("hidden", section, "Ask AI stays hidden until the share policy enables it")
         self.assertEqual(section["aria-labelledby"], "shareAskTitle")
@@ -168,6 +180,13 @@ class SharingFrontendContractTests(unittest.TestCase):
         self.assertIn("sequence !== askSeq", script)
         self.assertIn("status === 409", script)
         self.assertIn("status === 429 || status === 403", script)
+        for token in (
+            "requestDelete(", 'method: "DELETE"', "normalizeAskMemory", "applyShareAi",
+            "appendAskMessage", "normalizeAskMessages(result.messages)", "chat-message", "chat-answer",
+            "chat-usage", "chat-context", "chat-copy-button", "source-list",
+            "已登入：對話會保存在這個分享連結與影片", "只有你看得到",
+        ):
+            self.assertIn(token, script)
         self.assertNotIn("localStorage", script.split("askHistory")[0].split("shareAi")[-1])
         manager = (STATIC / "share-manager.js").read_text(encoding="utf-8")
         for token in (
@@ -187,6 +206,13 @@ class SharingFrontendContractTests(unittest.TestCase):
         self.assertGreaterEqual(min(sizes), 13, "分享頁 Ask AI 文字不得小於 13px，否則提問畫面文字過小難讀")
         self.assertIn("background: #142124", ask_css)
         self.assertIn("color: #b2c4c5", ask_css)
+        for selector in (
+            ".assistant-heading", ".ai-badge", ".suggestion-chips", ".chat-messages",
+            ".chat-message", ".chat-answer", ".chat-copy-button", ".chat-context",
+            ".chat-usage", ".source-list", ".source-link", ".ask-form",
+            ".ask-context-controls", ".privacy-note", ".ask-bottom",
+        ):
+            self.assertIn(selector, css)
         manager_css = (STATIC / "share-manager.css").read_text(encoding="utf-8")
         self.assertIn(".share-ai-settings", manager_css)
         self.assertIn("font-size: max(0.78rem, 12px)", manager_css)

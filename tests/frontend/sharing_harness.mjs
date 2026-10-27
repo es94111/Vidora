@@ -860,7 +860,7 @@ function shareCaptionData(id = "video-A", settings = {}) {
     segments: [{ id: 1, ordinal: 0, start_ms: 0, end_ms: 90000, source_text: "Hello", translated_text: "你好" }],
     translation_cues: [], layout: null };
 }
-function guestServer({ password = false, email = false, googleAuthorized = false, subtitles = true, watermark = true, expiry = 60000, initialStatus = 200, caption = shareCaptionData(), duration = 123000, title = malicious, translatedTitle = "測試分享影片", aiPolicy = null } = {}) {
+function guestServer({ password = false, email = false, googleAuthorized = false, subtitles = true, watermark = true, expiry = 60000, initialStatus = 200, caption = shareCaptionData(), duration = 123000, title = malicious, translatedTitle = "測試分享影片", aiPolicy = null, memory = false } = {}) {
   const requests = [];
   let successfulOpens = 0;
   let status = initialStatus;
@@ -873,9 +873,16 @@ function guestServer({ password = false, email = false, googleAuthorized = false
   let askAnswer = null;
   let askWebSources = [];
   let viewerEmail = "";
+  let savedMessages = [];
+  let deleteCalls = 0;
   const stops = [];
+  const memoryPayload = () => memory && Boolean(viewerEmail)
+    ? { enabled: true, authenticated: true, scope: "viewer" }
+    : { enabled: false, authenticated: false, scope: "anonymous" };
   const server = {
     requests, opens: () => successfulOpens, askCalls: () => askCalls, stops,
+    deleteCalls: () => deleteCalls,
+    messages: () => savedMessages.map((entry) => ({ ...entry })),
     setStatus(value) { status = value; }, setGoogleBarrier(value) { googleBarrier = value; },
     setGoogle(value, email = "guest@example.test") { googleAuthorized = value; googleEmail = email; },
     setGoogleUrl(value) { googleUrl = value; },
@@ -893,21 +900,46 @@ function guestServer({ password = false, email = false, googleAuthorized = false
       if (action === "open") {
         if ((password && payload.password !== "correct password") || (email && !googleAuthorized)) return response({ error: "驗證未完成，請確認資料。" }, 403);
         successfulOpens += 1;
-        return response({ view: { title, translated_title: translatedTitle, duration_ms: duration, media_url: "/s/external_token/media", ai: aiPolicy || { enabled: false, anonymous: { configured: false, limit: null, remaining: null }, revision: 0 },
+        const memoryState = memoryPayload();
+        const ai = aiPolicy ? { ...aiPolicy, memory: memoryState } : {
+          enabled: false, anonymous: { configured: false, limit: null, remaining: null }, revision: 0, memory: memoryState,
+        };
+        if (memoryState.enabled) ai.messages = savedMessages.map((entry) => ({ ...entry }));
+        return response({ view: { title, translated_title: translatedTitle, duration_ms: duration, media_url: "/s/external_token/media", ai,
         captions: subtitles ? caption : { enabled: false }, caption_tracks: subtitles ? [{ label: "原文", language: "en", url: "/s/external_token/captions/original", default: false }, { label: "中文", language: "zh-Hant", url: "/s/external_token/captions/translated", default: false }, { label: "雙語", language: "zh-Hant", url: "/s/external_token/captions/bilingual", default: true }] : [], watermark: { enabled: watermark, text: malicious, viewer: email ? "guest@example.test" : "" }, expires_at: expiry == null ? null : new Date(initialTime + expiry).toISOString() } });
       }
       if (action === "status") return status === 200 ? response({ active: true, expires_at: expiry == null ? null : new Date(initialTime + expiry).toISOString() }) : response({ error: `授權已失效（${status}）` }, status);
       if (action === "progress") return options.method === "POST" ? response({ saved: true }) : response({ position_ms: null });
       if (action === "stop") { stops.push(payload.request_id); return response({ cancelled: true }); }
       if (action === "ai") {
+        const method = options.method || "GET";
+        const memoryState = memoryPayload();
+        if (method === "GET") return response({ messages: memoryState.enabled ? savedMessages.map((entry) => ({ ...entry })) : [], memory: memoryState });
+        if (method === "DELETE") {
+          deleteCalls += 1;
+          const deleted = memoryState.enabled ? savedMessages.length : 0;
+          if (memoryState.enabled) savedMessages = [];
+          return response({ messages: [], deleted, memory: memoryState });
+        }
         askCalls += 1;
         if (askBarrier) await askBarrier.promise;
         if (askStatus !== 200) return response({ error: askStatus === 429 ? "這個分享連結的匿名 AI 次數已用完。" : "分享者未開放這個連結使用 AI。" }, askStatus);
         if (aiPolicy?.anonymous?.configured) aiPolicy.anonymous.remaining = Math.max(0, aiPolicy.anonymous.remaining - 1);
+        const answer = askAnswer ?? `回答：${payload.question}`;
+        const sources = [{ id: 1, start_ms: 12500, end_ms: 18000, source_text: "Hello", translated_text: "你好" }];
+        let messages = [];
+        if (memoryState.enabled) {
+          const created = new Date(initialTime + requests.length).toISOString();
+          messages = [
+            { id: `m-${savedMessages.length + 1}`, role: "user", content: payload.question, sources: [], web_sources: [], context: {}, metadata: {}, created_at: created },
+            { id: `m-${savedMessages.length + 2}`, role: "assistant", content: answer, sources, web_sources: askWebSources, context: {}, metadata: {}, created_at: created },
+          ];
+          savedMessages = [...savedMessages, ...messages];
+        }
         return response({
-          answer: askAnswer ?? `回答：${payload.question}`,
-          sources: [{ id: 1, start_ms: 12500, end_ms: 18000, source_text: "Hello", translated_text: "你好" }],
-          web_sources: askWebSources, citations: [], notice: "", cancelled: false, usage: {}, ai: aiPolicy,
+          answer, sources, web_sources: askWebSources, citations: [], notice: "", cancelled: false, usage: {},
+          messages, memory: memoryState,
+          ai: aiPolicy ? { ...aiPolicy, memory: memoryState } : undefined,
         });
       }
       throw new Error(`Unexpected public request ${url}`);
@@ -1250,6 +1282,7 @@ async function guestAskAi() {
   await page.fire("shareAskClear");
   assert.equal(page.el("shareAskHistory").children.length, 0);
   assert.equal(page.el("shareAskSources").children.length, 0);
+  assert.equal(server.deleteCalls(), 0, "An anonymous guest never creates or deletes server memory");
 
   server.setAskStatus(429);
   page.el("shareAskQuestion").value = "再問一次";
@@ -1355,6 +1388,51 @@ async function guestAskAiParity() {
   assert.equal(page.el("shareAskWebSources").children.length, 0);
   assert.equal(page.el("shareAskWebSources").hidden, true);
   assert.equal(page.el("shareAskWebSearch").checked, false, "Clearing the conversation resets the search choice");
+}
+
+async function guestViewerMemory() {
+  const policy = { enabled: true, anonymous: { configured: false, limit: null, remaining: null }, revision: 1 };
+  const server = guestServer({ aiPolicy: policy, memory: true });
+  server.setViewer("member@example.test");
+  const page = await guest(server);
+  await page.fire("shareUnlockForm", "submit");
+  assert.match(page.el("shareAskMemory").textContent, /已登入：對話會保存在這個分享連結與影片/);
+  assert.match(page.el("shareAskQuota").textContent, /自己的每月 AI 額度/);
+  assert.equal(page.el("shareAskHistory").children.length, 0);
+
+  page.el("shareAskQuestion").value = "第一個問題";
+  await page.fire("shareAskForm", "submit");
+  assert.equal(server.askCalls(), 1);
+  assert.equal(server.messages().length, 2, "A signed-in viewer's answer is saved by the server");
+  assert.equal(page.el("shareAskHistory").querySelectorAll(".chat-message").length, 2);
+  assert.ok(page.el("shareAskHistory").querySelector(".chat-answer"), "The signed-in viewer sees the same answer bubble");
+  assert.ok(page.el("shareAskHistory").querySelector(".chat-usage"), "Usage appears in the same place as the main assistant");
+
+  page.el("shareAskQuestion").value = "第二個問題";
+  await page.fire("shareAskForm", "submit");
+  const second = server.requests.filter((entry) => entry.url.endsWith("/ai")).at(-1);
+  assert.deepEqual(second.payload.history, [
+    { role: "user", content: "第一個問題" },
+    { role: "assistant", content: "回答：第一個問題" },
+  ], "The saved conversation is sent as context on the next question");
+  assert.equal(page.el("shareAskHistory").querySelectorAll(".chat-message").length, 4);
+
+  const reloaded = await guest(server);
+  await reloaded.fire("shareUnlockForm", "submit");
+  assert.equal(server.messages().length, 4);
+  assert.equal(reloaded.el("shareAskHistory").querySelectorAll(".chat-message").length, 4,
+    "Reopening the page restores the signed-in viewer's memory");
+  assert.match(reloaded.el("shareAskHistory").textContent, /第一個問題/);
+  assert.match(reloaded.el("shareAskHistory").textContent, /回答：第二個問題/);
+
+  await reloaded.fire("shareAskClear");
+  assert.equal(server.deleteCalls(), 1, "Clearing a signed-in viewer's chat deletes only their server memory");
+  assert.equal(server.messages().length, 0);
+  assert.equal(reloaded.el("shareAskHistory").children.length, 0);
+  const empty = await guest(server);
+  await empty.fire("shareUnlockForm", "submit");
+  assert.equal(empty.el("shareAskHistory").children.length, 0, "Cleared memory stays cleared after reopening");
+  assert.equal(empty.el("shareAskClear").disabled, true);
 }
 
 async function guestCaptionDefaultsAndPreferences() {
@@ -1836,7 +1914,13 @@ async function guestFolderLifecycle() {
   };
   let videos = [{ id: "first", title: malicious }, { id: "second", title: "Second" }];
   const expiry = new Date(initialTime + 60000).toISOString();
-  const folder = () => ({ title: malicious, videos, expires_at: expiry,
+  const ai = () => ({
+    enabled: true,
+    anonymous: { configured: true, limit: 1, remaining: 1 },
+    web_search: { available: false },
+    memory: { enabled: false, authenticated: false, scope: "anonymous" },
+  });
+  const folder = () => ({ title: malicious, videos, expires_at: expiry, ai: ai(),
     changes: { revision: 42, added: 2, removed: 1, changed_at: new Date(initialTime).toISOString() } });
   const page = await guest({ async fetch(url, options) {
     requests.push({ url, ...options });
@@ -1848,15 +1932,17 @@ async function guestFolderLifecycle() {
     if (url.endsWith("/status")) return response({ active: true, expires_at: expiry });
     if (url.endsWith("/progress")) return options.method === "POST" ? response({ saved: true }) : response({ position_ms: null });
     const id = url.split("/").at(-1);
-    return response({ view: { title: id, media_url: `/s/external_token/videos/${id}/media`, caption_tracks: [], captions: captionFor(id), watermark: { enabled: true, text: "Authorized" }, expires_at: expiry } });
+    return response({ view: { title: id, media_url: `/s/external_token/videos/${id}/media`, caption_tracks: [], captions: captionFor(id), watermark: { enabled: true, text: "Authorized" }, ai: ai(), expires_at: expiry } });
   } }, { storage });
   assert.equal(page.el("shareFolder").hidden, false);
   assert.equal(page.el("sharePlayback").hidden, true);
+  assert.equal(page.el("shareAsk").hidden, true, "Ask AI waits for a selected folder video");
   assert.equal(page.el("shareFolderTitle").children.length, 0, "folder titles are rendered as text");
   assert.ok(page.el("shareFolderChanges").textContent.includes("新增 2 部、移除 1 部"));
   assert.equal(page.el("shareFolderVideos").querySelectorAll("button").length, 2);
   await page.el("shareFolderVideos").querySelectorAll("button")[1].dispatch("click");
   await flush();
+  assert.equal(page.el("shareAsk").hidden, false, "Ask AI appears with the selected folder video");
   assert.equal(page.el("sharedVideo").src, `${origin}/s/external_token/videos/second/media`);
   await readyVideo(page);
   assert.equal(page.el("shareCaption_font_size").value, "31");
@@ -1900,6 +1986,7 @@ async function guestFolderLifecycle() {
   videos = [{ id: "second", title: "Second" }];
   await page.fire("shareFolderRefresh");
   assert.equal(page.el("sharePlayback").hidden, true, "deselected playback is cleared on list refresh");
+  assert.equal(page.el("shareAsk").hidden, true, "Ask AI hides again when no folder video is selected");
   assert.equal(page.el("sharedVideo").src, "");
   assert.equal(page.blobs.size, 0); assert.equal(page.styleSheet.cssRules.length, 0);
   assert.ok(page.observers.every((observer) => observer.disconnected));
@@ -1953,6 +2040,7 @@ if (!process.argv.includes("--owner-only")) {
   await guestViewingControls();
   await guestAskAi();
   await guestAskAiParity();
+  await guestViewerMemory();
   await guestCaptionDefaultsAndPreferences();
   await guestCaptionPresentationAndCaptures();
   await guestSnapshotAuthorization();

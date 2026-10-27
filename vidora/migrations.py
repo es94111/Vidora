@@ -983,6 +983,37 @@ def _google_share_settings(db, owner):
     db.execute("DELETE FROM share_challenges")
 
 
+def _share_viewer_chat(db, owner):
+    """Signed-in viewers' private Ask AI memory, scoped to one share and video."""
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS share_chat_messages (
+            id TEXT PRIMARY KEY,
+            share_id TEXT NOT NULL REFERENCES video_shares(id) ON DELETE CASCADE,
+            video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+            viewer_key TEXT NOT NULL,
+            request_hash TEXT NOT NULL DEFAULT '',
+            role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
+            content TEXT NOT NULL,
+            sources_json TEXT NOT NULL DEFAULT '[]',
+            web_sources_json TEXT NOT NULL DEFAULT '[]',
+            context_json TEXT NOT NULL DEFAULT '{}',
+            metadata_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_share_chat_scope "
+        "ON share_chat_messages(share_id, video_id, viewer_key, created_at)"
+    )
+    db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_share_chat_request "
+        "ON share_chat_messages(share_id, video_id, viewer_key, request_hash, role) "
+        "WHERE request_hash != ''"
+    )
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -1020,6 +1051,7 @@ MIGRATIONS = (
     (34, "playlist_import_previews", _playlist_import_previews),
     (35, "share_ai_policy_and_requests", _share_ai_policy),
     (36, "google_share_access_and_settings", _google_share_settings),
+    (37, "share_viewer_chat_memory", _share_viewer_chat),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 
