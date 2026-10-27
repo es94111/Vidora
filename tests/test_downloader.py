@@ -423,7 +423,8 @@ class DownloadVideoTests(unittest.TestCase):
         FakeYoutubeDL.info = {
             "title": "  播放清單  ", "playlist_count": 3,
             "entries": [
-                {"id": "abcdefghijk", "title": "  第一支 影片 "},
+                {"id": "abcdefghijk", "title": "  第一支 影片 ", "duration": 12.5,
+                 "thumbnail": "https://i.ytimg.com/vi/abcdefghijk/default.jpg"},
                 None,
                 {"id": "lmnopqrstuv", "title": "第二支影片"},
             ],
@@ -433,14 +434,99 @@ class DownloadVideoTests(unittest.TestCase):
         self.assertEqual(playlist["skipped_count"], 1)
         self.assertFalse(playlist["truncated"])
         self.assertEqual(playlist["entries"], [
-            {"id": "abcdefghijk", "title": "第一支 影片",
+            {"id": "abcdefghijk", "title": "第一支 影片", "position": 1, "duration_ms": 12500,
+             "thumbnail_url": "https://i.ytimg.com/vi/abcdefghijk/default.jpg",
              "url": "https://www.youtube.com/watch?v=abcdefghijk"},
-            {"id": "lmnopqrstuv", "title": "第二支影片",
+            {"id": "lmnopqrstuv", "title": "第二支影片", "position": 3, "duration_ms": None,
+             "thumbnail_url": "https://i.ytimg.com/vi/lmnopqrstuv/hqdefault.jpg",
              "url": "https://www.youtube.com/watch?v=lmnopqrstuv"},
         ])
-        self.assertFalse(FakeYoutubeDL.instances[0].options["noplaylist"])
-        self.assertNotIn("playlistend", FakeYoutubeDL.instances[0].options)
+        self.assertEqual(playlist["skipped_entries"][0]["position"], 2)
+        self.assertIn("識別碼", playlist["skipped_entries"][0]["reason"])
+        self.assertEqual(list(self.output_dir.iterdir()), [], "preview must not download media")
+        options = FakeYoutubeDL.instances[0].options
+        self.assertTrue(options["skip_download"])
+        self.assertEqual(options["extract_flat"], "in_playlist")
+        self.assertFalse(options["noplaylist"])
+        self.assertNotIn("playlistend", options)
         self.assertEqual(FakeYoutubeDL.urls, [PUBLIC_URL])
+
+    def test_playlist_metadata_reports_restricted_duplicates_and_incomplete_results(self):
+        FakeYoutubeDL.info = {
+            "title": "清單", "playlist_count": 9,
+            "entries": [
+                {"id": "abcdefghijk", "title": "公開", "duration": 0,
+                 "thumbnail": "http://127.0.0.1/private"},
+                {"id": "lmnopqrstuv", "title": "[Private video]"},
+                {"id": "12345678901", "title": "會員限定", "availability": "subscriber_only"},
+                {"id": "abcdefghijk", "title": "重複"},
+                {"id": "98765432109", "title": "公開二", "duration": float("nan")},
+            ],
+        }
+        result = downloader.extract_youtube_playlist(PUBLIC_URL)
+        self.assertEqual([entry["position"] for entry in result["entries"]], [1, 5])
+        self.assertEqual([entry["duration_ms"] for entry in result["entries"]], [0, None])
+        self.assertEqual(result["entries"][0]["thumbnail_url"], "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg")
+        self.assertEqual([entry["position"] for entry in result["skipped_entries"]], [2, 3, 4])
+        self.assertIn("重複", result["skipped_entries"][-1]["reason"])
+        self.assertEqual(result["skipped_count"], 3)
+        self.assertEqual(result["total_count"], 9)
+        self.assertTrue(result["truncated"])
+        self.assertEqual(list(self.output_dir.iterdir()), [])
+
+    def test_lazy_playlist_entries_are_consumed_before_downloader_closes(self):
+        active = False
+
+        class LazyYoutubeDL(FakeYoutubeDL):
+            def __enter__(self):
+                nonlocal active
+                active = True
+                return self
+
+            def __exit__(self, *args):
+                nonlocal active
+                active = False
+
+            def extract_info(self, url, download=True):
+                self_test.assertFalse(download)
+
+                def entries():
+                    self_test.assertTrue(active)
+                    yield {"id": "abcdefghijk", "title": "第一課"}
+                    self_test.assertTrue(active)
+                    yield None
+
+                return {"entries": entries()}
+
+        self_test = self
+        sys.modules["yt_dlp"].YoutubeDL = LazyYoutubeDL
+        result = downloader.extract_youtube_playlist(PUBLIC_URL)
+        self.assertEqual(len(result["entries"]), 1)
+        self.assertEqual(result["skipped_count"], 1)
+        self.assertFalse(active)
+
+    def test_all_unavailable_playlist_still_returns_explanatory_metadata(self):
+        FakeYoutubeDL.info = {"entries": [{"id": "abcdefghijk", "title": "[Deleted video]"}, None]}
+        result = downloader.extract_youtube_playlist(PUBLIC_URL)
+        self.assertEqual(result["entries"], [])
+        self.assertEqual(result["skipped_count"], 2)
+        self.assertEqual(result["total_count"], 2)
+        FakeYoutubeDL.info = {"entries": []}
+        with self.assertRaisesRegex(ValueError, "沒有可匯入"):
+            downloader.extract_youtube_playlist(PUBLIC_URL)
+
+    def test_mixed_video_target_and_thumbnail_urls_are_canonical_and_restricted(self):
+        for url in ("https://youtube.com/watch?v=abcdefghijk&list=PL123",
+                    "https://youtu.be/abcdefghijk?list=PL123"):
+            self.assertEqual(downloader.youtube_single_video_url(url), "https://www.youtube.com/watch?v=abcdefghijk")
+        self.assertIsNone(downloader.youtube_single_video_url("https://youtube.com/playlist?list=PL123"))
+        self.assertIsNone(downloader.youtube_single_video_url("https://example.com/watch?v=abcdefghijk&list=PL123"))
+        for url in ("http://i.ytimg.com/x", "https://i.ytimg.com.evil.example/x",
+                    "https://user:secret@i.ytimg.com/x", "https://i.ytimg.com:8443/x", "file:///x"):
+            self.assertEqual(downloader.youtube_thumbnail_url(url, "abcdefghijk"),
+                             "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg")
+        self.assertEqual(downloader.youtube_thumbnail_url("https://i.ytimg.com/x", "abcdefghijk"),
+                         "https://i.ytimg.com/x")
 
     def test_playlist_extraction_imports_every_entry_without_a_fixed_limit(self):
         video_ids = [f"{index:011d}" for index in range(1, 106)]

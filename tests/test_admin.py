@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from vidora import admin, ai, auth, server, store
+from vidora import admin, ai, auth, membership, server, store
 
 from .helpers import ApiTestCase, StoreTestCase
 
@@ -317,7 +317,10 @@ class AdminUserTests(AdminApiTestCase):
             "email": "BOB@EXAMPLE.COM", "display_name": "測試帳號", "monthly_limit": 8,
         })
         self.assertEqual(status, 201, body)
-        self.assertEqual(body["user"], {"email": OTHER, "display_name": "測試帳號", "enabled": True, "monthly_limit": 8})
+        self.assertEqual(body["user"], {
+            "email": OTHER, "display_name": "測試帳號", "enabled": True, "monthly_limit": 8,
+            "membership_role": "user", "guest_quota_mode": "inherit", "guest_monthly_limit": None,
+        })
         issued = int(time.time()) - 10
         with mock.patch.object(auth.time, "time", return_value=issued):
             first = auth.create_session(OTHER, "first-browser")
@@ -338,6 +341,74 @@ class AdminUserTests(AdminApiTestCase):
         self.assertIsNotNone(auth.read_session(fresh))
         actions = {row["action"] for row in self.db_rows("SELECT action FROM admin_audit WHERE target = ?", (OTHER,))}
         self.assertEqual(actions, {"user.create", "user.update"})
+
+    def test_member_filters_use_effective_role_and_protected_staff_status(self):
+        admin.sync_users()
+        admin.save_user(ADMIN, {"email": OTHER, "membership_role": "guest", "enabled": False})
+        with store.connect() as db:
+            db.execute("UPDATE admin_users SET enabled = 0 WHERE email = ?", (ADMIN,))
+
+        def listed(**filters):
+            query = urllib.parse.urlencode(filters)
+            return self.api("GET", "/api/admin/users?" + query)[1]["items"]
+
+        admin_rows = listed(membership_role="admin")
+        self.assertIn(ADMIN, {user["email"] for user in admin_rows})
+        self.assertNotIn(ADMIN, {user["email"] for user in listed(membership_role="user")})
+        self.assertIn(OWNER, {user["email"] for user in listed(membership_role="user", enabled="1")})
+        self.assertIn(OTHER, {user["email"] for user in listed(membership_role="guest", enabled="0")})
+        self.assertIn(ADMIN, {user["email"] for user in listed(membership_role="admin", enabled="1")})
+        self.assertNotIn(ADMIN, {user["email"] for user in listed(enabled="0")})
+
+    def test_guest_rows_use_effective_deployment_roles_in_all_member_filters(self):
+        protected = {
+            "admin": "membership-admin@example.com",
+            "operator": "membership-operator@example.com",
+            "viewer": "membership-viewer@example.com",
+        }
+        for email in protected.values():
+            admin.save_user(ADMIN, {"email": email, "membership_role": "guest"})
+        with store.connect() as db:
+            db.executemany("UPDATE admin_users SET enabled = 0 WHERE email = ?", [(email,) for email in protected.values()])
+
+        deployment_env = {
+            "VIDORA_ADMIN_EMAILS": ADMIN + "," + protected["admin"],
+            "VIDORA_OPERATOR_EMAILS": protected["operator"],
+            "VIDORA_VIEWER_EMAILS": protected["viewer"],
+        }
+        with mock.patch.dict(os.environ, deployment_env):
+            self.assertEqual({email: membership.role(email) for email in protected.values()}, {
+                protected["admin"]: "admin",
+                protected["operator"]: "user",
+                protected["viewer"]: "user",
+            })
+
+            def listed(role, enabled=None):
+                filters = {"membership_role": role}
+                if enabled is not None:
+                    filters["enabled"] = enabled
+                status, body = self.api("GET", "/api/admin/users?" + urllib.parse.urlencode(filters))
+                self.assertEqual(status, 200, body)
+                return {item["email"]: item for item in body["items"]}
+
+            admin_rows = listed("admin")
+            user_rows = listed("user")
+            guest_rows = listed("guest")
+            self.assertIn(protected["admin"], admin_rows)
+            self.assertNotIn(protected["admin"], user_rows)
+            self.assertNotIn(protected["admin"], guest_rows)
+            self.assertIn(protected["operator"], user_rows)
+            self.assertIn(protected["viewer"], user_rows)
+            for email in (protected["operator"], protected["viewer"]):
+                self.assertNotIn(email, admin_rows)
+                self.assertNotIn(email, guest_rows)
+            for role, emails in (("admin", (protected["admin"],)),
+                                 ("user", (protected["operator"], protected["viewer"]))):
+                enabled_rows = listed(role, "1")
+                disabled_rows = listed(role, "0")
+                for email in emails:
+                    self.assertTrue(enabled_rows[email]["enabled"])
+                    self.assertNotIn(email, disabled_rows)
 
     def test_environment_user_disable_overrides_allowlist_but_admin_cannot_be_disabled(self):
         status, body = self.api("PUT", self.user_path(OWNER), {"enabled": False})
@@ -414,18 +485,30 @@ class AdminAdmissionStoreTests(AdminStoreTestCase):
 
     def test_database_admission_does_not_bypass_google_identity_verification(self):
         admin.save_user(ADMIN, {"email": OTHER})
-        for identity, error in (({"email": OTHER, "email_verified": False, "sub": "subject"}, ValueError),
-                                ({"email": OTHER, "email_verified": True}, ValueError),
-                                ({"email": "unknown@example.com", "email_verified": True, "sub": "subject"}, PermissionError)):
-            with self.subTest(identity=identity):
-                responses = []
-                for body in ({"access_token": "google-token"}, identity):
-                    response = mock.MagicMock()
-                    response.__enter__.return_value.read.return_value = json.dumps(body).encode()
-                    responses.append(response)
-                with mock.patch.object(auth.urllib.request, "urlopen", side_effect=responses):
-                    with self.assertRaises(error):
-                        auth.exchange_code("authorization-code")
+
+        def exchange_identity(identity):
+            responses = []
+            for body in ({"access_token": "google-token"}, identity):
+                response = mock.MagicMock()
+                response.__enter__.return_value.read.return_value = json.dumps(body).encode()
+                responses.append(response)
+            with mock.patch.object(auth.urllib.request, "urlopen", side_effect=responses):
+                return auth.exchange_code("authorization-code")
+
+        for identity in (({"email": OTHER, "email_verified": False, "sub": "subject"}),
+                         ({"email": OTHER, "email_verified": True})):
+            with self.subTest(identity=identity), self.assertRaises(ValueError):
+                exchange_identity(identity)
+
+        membership.update_settings(ADMIN, {"registration_open": False, "guest_monthly_limit": 10})
+        unknown = {"email": "unknown@example.com", "email_verified": True, "sub": "subject"}
+        with self.assertRaises(PermissionError):
+            exchange_identity(unknown)
+
+        membership.update_settings(ADMIN, {"registration_open": True, "guest_monthly_limit": 10})
+        cookie = exchange_identity(unknown)
+        self.assertEqual(auth.read_session(cookie)["email"], "unknown@example.com")
+        self.assertEqual(membership.role("unknown@example.com"), "guest")
         self.assertIsNone(self.db_rows("SELECT last_login_at FROM admin_users WHERE email = ?", (OTHER,))[0]["last_login_at"])
 
     def test_removed_environment_admission_does_not_become_a_database_grant(self):

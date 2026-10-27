@@ -261,6 +261,9 @@ def create_share(video_id, owner, payload, folder_id=None):
     watermark = _boolean(payload, "watermark_enabled", True)
     watermark_text = _text(payload.get("watermark_text", "僅供授權觀看"), "浮水印文字", 80)
     subtitles = _boolean(payload, "subtitles_enabled", True)
+    from . import share_ai
+
+    ai = share_ai.normalize(payload)
     share_id = str(uuid.uuid4())
     token = _share_token(share_id)
     password_hash = _password_hash(password) if password else ""
@@ -276,10 +279,12 @@ def create_share(video_id, owner, payload, folder_id=None):
             source_version = 0
         db.execute(
             "INSERT INTO video_shares(id, video_id, folder_id, owner, token_hash, source_version, label, password_hash, "
-            "expires_at, max_views, allowed_emails_json, watermark_enabled, watermark_text, subtitles_enabled, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "expires_at, max_views, allowed_emails_json, watermark_enabled, watermark_text, subtitles_enabled, "
+            "allow_ai, ai_anonymous_limit, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (share_id, video_id, folder_id, owner, _hash(token), source_version, label, password_hash,
-             expires_at, max_views, json.dumps(recipients), watermark, watermark_text, subtitles, now),
+             expires_at, max_views, json.dumps(recipients), watermark, watermark_text, subtitles,
+             int(ai["allow_ai"]), ai["ai_anonymous_limit"], now),
         )
         if folder_id is not None:
             _replace_selection(db, share_id, folder_id, owner, payload.get("video_ids", []))
@@ -515,7 +520,11 @@ def list_shares(video_id, owner, folder_id=None):
             status = _status(row, now)
             item = {key: row[key] for key in ("id", "label", "max_views", "view_count", "watermark_text")}
             item.update({key: _iso(row[key]) for key in ("created_at", "expires_at", "revoked_at", "last_view_at")})
-            item.update({key: bool(row[key]) for key in ("watermark_enabled", "subtitles_enabled")})
+            item.update({key: bool(row[key]) for key in ("watermark_enabled", "subtitles_enabled", "allow_ai")})
+            limit, used = row["ai_anonymous_limit"], int(row["ai_anonymous_used"])
+            item.update(ai_anonymous_limit=limit, ai_anonymous_used=used,
+                        ai_anonymous_remaining=None if limit is None else max(0, limit - used),
+                        ai_revision=int(row["ai_revision"]))
             item.update(password_protected=bool(row["password_hash"]), allowed_emails=json.loads(row["allowed_emails_json"]),
                         status=status if owner_allowed or status != "active" else "unavailable",
                         path=f"/s/{_share_token(row['id'])}/" if owner_allowed else None)
@@ -544,6 +553,19 @@ def list_shares(video_id, owner, folder_id=None):
     return result
 
 
+def update_share_ai(video_id, share_id, owner, payload, folder_id=None):
+    """Owner-scoped Ask AI switch and cumulative anonymous allowance."""
+    from . import share_ai
+
+    with store.connect() as db:
+        subject, value = ("folder_id", folder_id) if folder_id is not None else ("video_id", video_id)
+        row = db.execute(f"SELECT owner FROM video_shares WHERE id = ? AND {subject} = ?",
+                         (share_id, value)).fetchone()
+    if not row or row["owner"] != owner:
+        raise ShareError(404, "找不到這個分享連結。")
+    return share_ai.update(share_id, owner, payload)
+
+
 def revoke_share(video_id, share_id, owner, folder_id=None):
     with store.connect() as db:
         subject = "folder_id" if folder_id is not None else "video_id"
@@ -554,6 +576,55 @@ def revoke_share(video_id, share_id, owner, folder_id=None):
         if not result.rowcount:
             raise ShareError(404, "找不到這個分享連結。")
         db.execute("DELETE FROM share_challenges WHERE share_id = ?", (share_id,))
+
+
+def history_item_active(share_id, video_id):
+    if not enabled():
+        return False
+    with store.connect() as db:
+        row = db.execute(_SHARE_QUERY + "WHERE s.id = ?", (share_id,)).fetchone()
+        if row is None or _status(row, _now()) != "active" or not _owner_allowed(row["owner"]):
+            return False
+        if row["folder_id"] is None:
+            return row["video_id"] == video_id
+        return any(video["id"] == video_id for video in _folder_videos(db, row))
+
+
+def history_token(share_id):
+    with store.connect() as db:
+        row = db.execute("SELECT id FROM video_shares WHERE id = ?", (share_id,)).fetchone()
+    return _share_token(share_id) if row else ""
+
+
+def admin_list_shares(owner, actor):
+    from . import access, admin
+    if access.role(actor) != "admin":
+        raise admin.AdminError(403, "只有完整管理員可以管理其他帳號的分享連結。")
+    with store.connect() as db:
+        rows = db.execute(_SHARE_QUERY + "WHERE s.owner = ? ORDER BY s.created_at DESC", (owner,)).fetchall()
+    result = []
+    for row in rows:
+        result.append({
+            "id": row["id"], "label": row["label"], "status": _status(row, _now()),
+            "created_at": _iso(row["created_at"]), "expires_at": _iso(row["expires_at"]),
+            "revoked_at": _iso(row["revoked_at"]), "folder": row["folder_id"] is not None,
+        })
+    return result
+
+
+def admin_revoke_share(actor, owner, share_id):
+    from . import access, admin
+    if access.role(actor) != "admin":
+        raise admin.AdminError(403, "只有完整管理員可以撤銷其他帳號的分享連結。")
+    now = _now()
+    with store.connect() as db:
+        row = db.execute("SELECT id, owner FROM video_shares WHERE id = ? AND owner = ?", (share_id, owner)).fetchone()
+        if row is None:
+            raise admin.AdminError(404, "找不到這個分享連結。")
+        db.execute("UPDATE video_shares SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?", (now, share_id))
+        db.execute("DELETE FROM share_challenges WHERE share_id = ?", (share_id,))
+        admin._audit(db, actor, "share.revoke_admin", share_id, "owner=" + row["owner"])
+    return {"revoked": True}
 
 
 def _find_share(db, token):

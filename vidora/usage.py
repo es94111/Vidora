@@ -1,12 +1,13 @@
 """Request-local attribution and atomic monthly inference quotas."""
 import contextvars
+import hashlib
+import re
 import time
 import urllib.error
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
 
-from . import admin, costs, store
+from . import admin, costs, membership, share_ai, store
 
 
 _context = contextvars.ContextVar("vidora_ai_context", default=None)
@@ -38,9 +39,27 @@ _USAGE_FIELDS = (
 _request_metadata = contextvars.ContextVar("vidora_ai_metadata", default=None)
 
 
+_REQUEST_PATTERN = re.compile(r"[A-Za-z0-9_-]{8,128}")
+
+
+def _request_hash(value):
+    """A stable fingerprint for one logical question; the client keeps the id when it resends."""
+    if not isinstance(value, str) or not _REQUEST_PATTERN.fullmatch(value):
+        raise share_ai.ShareError(400, "請求識別碼格式不正確。")
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
 @contextmanager
-def context(owner, operation="", video_id="", job_id=""):
-    token = _context.set({"owner": owner, "operation": operation[:200], "video_id": video_id, "job_id": job_id})
+def context(owner, operation="", video_id="", job_id="", share_id="", request_id="", anonymous=False):
+    """Attribute one AI call. A share call carries the share, its request id and, for a
+    signed-out viewer, the anonymous flag that spends the link's cumulative allowance."""
+    share_id = str(share_id or "")
+    if anonymous and not share_id:
+        raise share_ai.ShareError(400, "匿名 AI 請求必須指定分享連結。")
+    token = _context.set({
+        "owner": owner, "operation": operation[:200], "video_id": video_id, "job_id": job_id,
+        "share_id": share_id, "request_hash": _request_hash(request_id) if share_id else "", "anonymous": bool(anonymous),
+    })
     try:
         yield
     finally:
@@ -101,15 +120,31 @@ def last_request_metadata():
 def _reserve(provider, kind, ctx):
     usage_id = str(uuid.uuid4())
     blocked = None
+    share_id = ctx.get("share_id") or ""
+    anonymous = bool(ctx.get("anonymous"))
     with store.connect() as db:
         db.execute("BEGIN IMMEDIATE")
         now = store._now()
-        month = datetime.fromisoformat(now).astimezone(timezone.utc).strftime("%Y-%m")
+        month = share_ai.utc_month(now)
+        account = ctx["owner"]
+        if share_id:
+            share = share_ai.require_open(db, share_id, int(time.time()), anonymous)
+            account = share["owner"]
         user = db.execute("SELECT enabled, monthly_limit FROM admin_users WHERE email = ?", (ctx["owner"],)).fetchone()
         used = db.execute("SELECT requests FROM ai_monthly_usage WHERE owner = ? AND month = ?", (ctx["owner"], month)).fetchone()
         count = used[0] if used else 0
-        if user and not user["enabled"] and not admin.access.role(ctx["owner"]):
+        role = membership.role_within(db, ctx["owner"])
+        if anonymous:
+            # The share allowance was checked above and is charged with the claim below.
+            pass
+        elif user and not user["enabled"] and not admin.access.role(ctx["owner"]):
             blocked = admin.AdminError(403, "此帳號已停用，無法使用 AI 服務。")
+        elif role == "guest" and not share_id:
+            blocked = admin.AdminError(403, "登入訪客只能在分享者開放 AI 的連結使用 AI。")
+        elif role == "guest":
+            guest_limit = membership.guest_limit_within(db, ctx["owner"])
+            if guest_limit is not None and count >= guest_limit:
+                blocked = admin.AdminError(429, "已達登入訪客每月 AI 請求配額，請聯絡管理員或等待下個月（UTC）重置。")
         elif user and user["monthly_limit"] is not None and count >= user["monthly_limit"]:
             blocked = admin.AdminError(429, "已達本月 AI 請求配額，請聯絡管理員或等待下個月（UTC）重置。")
         elif not provider.get("api_key"):
@@ -117,16 +152,23 @@ def _reserve(provider, kind, ctx):
         db.execute(
             "INSERT INTO ai_usage(id, owner, service_id, service_name, kind, model, operation, video_id, job_id, status, error, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (usage_id, ctx["owner"], provider.get("service_id", "env-" + kind), provider.get("service_name", "環境預設 / " + kind),
+            (usage_id, account, provider.get("service_id", "env-" + kind), provider.get("service_name", "環境預設 / " + kind),
              kind, provider["model"], ctx["operation"] or kind, ctx["video_id"], ctx["job_id"],
              "blocked" if blocked else "running", str(blocked) if blocked else "", now),
         )
         if not blocked:
-            costs.reserve(db, usage_id, ctx["owner"], month, provider.get("service_id", "env-" + kind), provider["model"])
-            db.execute(
-                "INSERT INTO ai_monthly_usage(owner, month, requests) VALUES (?, ?, 1) "
-                "ON CONFLICT(owner, month) DO UPDATE SET requests = requests + 1", (ctx["owner"], month),
-            )
+            if share_id:
+                scope = "anonymous" if anonymous else "personal"
+                if not share_ai.claim(db, share_id, ctx["request_hash"], scope, account, month, usage_id, now):
+                    raise share_ai.ShareError(409, "這個問題已送出，請勿重複送出；請稍候取得結果。")
+                if anonymous:
+                    share_ai.spend_anonymous(db, share_id)
+            costs.reserve(db, usage_id, account, month, provider.get("service_id", "env-" + kind), provider["model"])
+            if not anonymous:
+                db.execute(
+                    "INSERT INTO ai_monthly_usage(owner, month, requests) VALUES (?, ?, 1) "
+                    "ON CONFLICT(owner, month) DO UPDATE SET requests = requests + 1", (ctx["owner"], month),
+                )
             if provider.get("key_id"):
                 db.execute("UPDATE ai_keys SET last_used_at = ? WHERE id = ?", (now, provider["key_id"]))
     if blocked:

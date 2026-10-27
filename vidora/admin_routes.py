@@ -5,7 +5,7 @@ import re
 import tempfile
 import urllib.parse
 
-from . import access, admin, alerts, auth, backups, costs, login_limits, pricing_catalog, quality, rate_limits, store, updates
+from . import access, admin, alerts, auth, backups, costs, login_limits, membership, pricing_catalog, quality, rate_limits, sharing, store, updates
 
 DEFAULT_MAX_UPLOAD_BYTES = 2 * 1024**3
 
@@ -93,6 +93,13 @@ class AdminRoutes:
             return self._error(500, error, internal=True)
 
     def _admin_get(self, suffix, query, actor):
+        if suffix == "membership/settings":
+            if not membership.is_full_admin(actor):
+                raise admin.AdminError(403, "只有完整管理員可以檢視會員政策。")
+            return self._json(200, membership.settings())
+        match = re.fullmatch(r"users/([^/]+)/shares", suffix)
+        if match:
+            return self._json(200, {"shares": sharing.admin_list_shares(urllib.parse.unquote(match[1]), actor)})
         single = {"overview": admin.overview, "health": admin.health, "retention": admin.retention,
                   "login-rate-limit": login_limits.settings,
                   "api-rate-limits": rate_limits.settings, "updates": updates.status,
@@ -226,6 +233,13 @@ class AdminRoutes:
                 Path(audio_path).unlink(missing_ok=True)
 
     def _admin_write(self, method, suffix, payload, actor):
+        if method == "POST" and suffix == "membership/settings":
+            return self._json(200, membership.update_settings(actor, payload))
+        match = re.fullmatch(r"users/([^/]+)/shares/([^/]+)/revoke", suffix)
+        if method == "POST" and match:
+            return self._json(200, sharing.admin_revoke_share(
+                actor, urllib.parse.unquote(match[1]), urllib.parse.unquote(match[2]),
+            ))
         if method == "POST" and suffix in {"updates/check", "updates/install"}:
             return self._json(202, updates.request_operation(actor, suffix.split("/")[1], payload))
         if method == "PUT" and suffix == "login-rate-limit":

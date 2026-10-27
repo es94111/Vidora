@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1417">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <title>個人觀看紀錄 · Vidora</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/history.css">
+  <script src="/static/history.js" defer></script>
+</head>
+<body>
+  <main class="history-page" aria-labelledby="historyTitle">
+    <header class="history-header">
+      <a class="history-brand" href="/history" aria-label="Vidora 個人觀看紀錄">vidora</a>
+      <h1 id="historyTitle">個人觀看紀錄</h1>
+      <p>只列出仍有效的分享連結。開啟後仍須通過分享密碼或電子郵件驗證。</p>
+      <div class="history-account" id="historyAccount" hidden>
+        <span>目前帳號：<strong id="historyEmail"></strong></span>
+        <a href="/">返回 Vidora</a>
+        <button id="historyLogout" type="button">登出</button>
+      </div>
+    </header>
+    <p id="historyStatus" role="status" aria-live="polite">正在載入紀錄…</p>
+    <p id="historyError" role="alert" hidden></p>
+    <ol id="historyItems" class="history-items"></ol>
+  </main>
+</body>
+</html>

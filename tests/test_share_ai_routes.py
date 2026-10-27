@@ -1,0 +1,322 @@
+"""Share-link Ask AI over HTTP: policy, charging, stop and scoping."""
+import json
+import os
+import unittest
+from unittest import mock
+
+from vidora import auth, membership, server, share_ai, sharing, store, usage
+
+from . import test_sharing as fixtures
+from .helpers import ApiTestCase
+from .test_sharing import AUTH_ENV, OTHER, OWNER, seed_video, token_of
+
+
+PROVIDER = {
+    "api_key": "mock-provider-key-0123456789", "base_url": "https://provider.example/v1",
+    "model": "mock-model", "service_id": "service-one", "service_name": "測試供應商",
+}
+GUEST = "visitor@example.net"
+ANSWER = "字幕提到對方在 00:00 打了招呼。"
+
+
+def charged_answer(*_args, **_kwargs):
+    """Stand in for ai.complete and keep the real charging path."""
+    return usage.call(PROVIDER, "chat", lambda: ANSWER)
+
+
+class ShareAIRouteTests(ApiTestCase):
+    http = fixtures.SharingRouteTests.http
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.dict(os.environ, AUTH_ENV)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.video = seed_video()
+        self.storage.objects[self.video["media_key"]] = b"0123456789abcdef"
+        self.owner_cookie = f'{auth.COOKIE_NAME}={auth.create_session(OWNER, "owner")}'
+        self.owner_path = f"/api/videos/{self.video['id']}/shares"
+        for name, value in (("complete", charged_answer), ("chat_model", lambda: "mock-model"),
+                            ("chat_provider", lambda *a, **k: PROVIDER), ("vision_available", lambda: False)):
+            patcher = mock.patch.object(server.ai, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def create(self, **settings):
+        status, _, body = self.http("POST", self.owner_path, settings, self.owner_cookie)
+        self.assertEqual(status, 201, body)
+        return json.loads(body)["share"]
+
+    def open(self, created, cookie=""):
+        status, headers, body = self.http("POST", created["path"] + "open", {}, cookie)
+        self.assertEqual(status, 200, body)
+        self.view_cookie = headers.get("Set-Cookie").split(";", 1)[0]
+        return json.loads(body), self.view_cookie
+
+    def configure(self, share_id, payload, cookie=None, path=None):
+        status, _, body = self.http("PUT", (path or self.owner_path) + f"/{share_id}", payload,
+                                    cookie or self.owner_cookie)
+        self.assertEqual(status, 200, body)
+        return json.loads(body)["share"]
+
+    def ask(self, created, request_id="request-0001", question="對方說了什麼？", cookie=None, suffix="ai", **extra):
+        cookie = self.view_cookie if cookie is None else cookie
+        payload = {"question": question, **extra}
+        if request_id is not None:
+            payload["request_id"] = request_id
+        return self.http("POST", created["path"] + suffix, payload, cookie)
+
+    def query(self, sql, parameters=()):
+        with store.connect() as db:
+            return [dict(row) for row in db.execute(sql, parameters)]
+
+    def monthly(self, owner):
+        rows = self.query("SELECT requests FROM ai_monthly_usage WHERE owner = ?", (owner,))
+        return rows[0]["requests"] if rows else 0
+
+    def add_account(self, email, role="guest", guest_limit=None, quota_mode="inherit"):
+        now = store._now()
+        with store.connect() as db:
+            db.execute(
+                "INSERT INTO admin_users(email, enabled, source, membership_role, monthly_limit, guest_quota_mode, "
+                "guest_monthly_limit, created_at, updated_at) VALUES (?, 1, 'database', ?, NULL, ?, ?, ?, ?)",
+                (email, role, quota_mode, guest_limit, now, now),
+            )
+            db.execute("UPDATE membership_settings SET guest_monthly_limit = 1 WHERE id = 1")
+
+    # -- policy surfaces -------------------------------------------------
+
+    def test_new_links_open_with_ask_ai_off_and_no_prefilled_anonymous_allowance(self):
+        created = self.create()
+        body, _ = self.open(created)
+        self.assertEqual(body["view"]["ai"], {
+            "enabled": False, "anonymous": {"configured": False, "limit": None, "remaining": None}, "revision": 0,
+        })
+        self.assertNotIn(OWNER, json.dumps(body))
+
+    def test_owner_toggles_ai_and_sees_remaining_allowance_while_viewers_never_see_the_owner(self):
+        created = self.create()
+        view, _ = self.open(created)
+        self.assertEqual(view["view"]["ai"]["enabled"], False)
+        updated = self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 3})
+        self.assertEqual((updated["allow_ai"], updated["ai_anonymous_remaining"]), (True, 3))
+        body, _ = self.open(created)
+        self.assertEqual(body["view"]["ai"]["anonymous"], {"configured": True, "limit": 3, "remaining": 3})
+        self.assertNotIn("ai_anonymous_used", json.dumps(body))
+
+    def test_only_the_owner_may_change_the_policy_and_stale_revisions_are_refused(self):
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True})
+        other = f'{auth.COOKIE_NAME}={auth.create_session(OTHER, "owner")}'
+        status, _, _ = self.http("PUT", self.owner_path + f"/{created['id']}", {"allow_ai": False}, other)
+        self.assertEqual(status, 404)
+        status, _, body = self.http("PUT", self.owner_path + f"/{created['id']}",
+                                    {"allow_ai": False, "expected_revision": 0}, self.owner_cookie)
+        self.assertEqual(status, 409, body)
+        closed = self.configure(created["id"], {"allow_ai": False, "expected_revision": 1})
+        self.assertEqual(closed["allow_ai"], False)
+
+    def test_policy_values_are_validated_before_anything_changes(self):
+        created = self.create()
+        for payload in ({"allow_ai": "yes"}, {"ai_anonymous_limit": -1}, {"ai_anonymous_limit": 1_000_001},
+                        {"ai_anonymous_limit": 1.5}):
+            with self.subTest(payload=payload):
+                status, _, _ = self.http("PUT", self.owner_path + f"/{created['id']}", payload, self.owner_cookie)
+                self.assertEqual(status, 400)
+        self.assertFalse(sharing.list_shares(self.video["id"], OWNER)[0]["allow_ai"])
+
+    # -- asking ----------------------------------------------------------
+
+    def test_closed_links_refuse_before_any_charge(self):
+        created = self.create()
+        self.open(created)
+        for cookie in (None, f"{self.view_cookie}; {self.owner_cookie}"):
+            with self.subTest(signed_in=bool(cookie)):
+                status, _, body = self.ask(created, cookie=cookie)
+                self.assertEqual(status, 403, body)
+        self.assertEqual(self.query("SELECT COUNT(*) AS total FROM ai_usage")[0]["total"], 0)
+        self.assertEqual(self.query("SELECT COUNT(*) AS total FROM share_ai_requests")[0]["total"], 0)
+
+    def test_anonymous_viewer_gets_a_cited_answer_and_spends_the_links_pool(self):
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 2})
+        self.open(created)
+        status, _, body = self.ask(created, question="Hello 是什麼意思？")
+        self.assertEqual(status, 200, body)
+        answer = json.loads(body)
+        self.assertEqual(answer["answer"], ANSWER)
+        self.assertFalse(answer["cancelled"])
+        self.assertEqual(answer["sources"][0]["source_text"], "Hello")
+        self.assertEqual(answer["sources"][0]["start_ms"], 0)
+        self.assertEqual(answer["model"]["model_id"], "mock-model")
+        self.assertEqual(answer["ai"]["anonymous"]["remaining"], 1, "The charged response carries the refreshed allowance")
+        policy = sharing.list_shares(self.video["id"], OWNER)[0]
+        self.assertEqual((policy["ai_anonymous_used"], policy["ai_anonymous_remaining"]), (1, 1))
+        self.assertEqual(self.monthly(OWNER), 0)
+        self.assertEqual(self.query("SELECT owner, state FROM ai_cost_ledger"),
+                         [{"owner": OWNER, "state": "unknown"}])
+        body, _ = self.open(created)
+        self.assertEqual(body["view"]["ai"]["anonymous"]["remaining"], 1)
+
+    def test_requests_need_a_request_id_and_a_resend_is_refused_after_one_charge(self):
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 5})
+        self.open(created)
+        self.open(created)
+        status, _, body = self.ask(created, request_id=None)
+        self.assertEqual(status, 400, body)
+        self.assertEqual(self.ask(created)[0], 200)
+        status, _, body = self.ask(created)
+        self.assertEqual(status, 409, body)
+        self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["ai_anonymous_used"], 1)
+        self.assertEqual(self.query("SELECT COUNT(*) AS total FROM ai_usage")[0]["total"], 1)
+
+    def test_exhausted_anonymous_pool_returns_429_without_touching_the_owner_quota(self):
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 1})
+        self.open(created)
+        self.assertEqual(self.ask(created)[0], 200)
+        status, _, body = self.ask(created, request_id="request-0002")
+        self.assertEqual(status, 429, body)
+        self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["ai_anonymous_used"], 1)
+        self.assertEqual(self.monthly(OWNER), 0)
+        self.assertEqual(self.query("SELECT COUNT(*) AS total FROM ai_usage")[0]["total"], 1)
+
+    def test_link_ai_without_an_allowance_only_serves_signed_in_viewers(self):
+        self.add_account(GUEST)
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True})
+        guest_cookie = f'{auth.COOKIE_NAME}={auth.create_session(GUEST, "owner")}'
+        self.open(created, guest_cookie)
+        status, _, body = self.ask(created)
+        self.assertEqual(status, 403, body)
+        viewer = f"{self.view_cookie}; {guest_cookie}"
+        self.assertEqual(self.ask(created, cookie=viewer, request_id="viewer-0001")[0], 200)
+        self.assertEqual(self.monthly(GUEST), 1)
+        self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["ai_anonymous_used"], 0)
+
+    def test_signed_in_visitor_never_borrows_the_anonymous_pool(self):
+        self.add_account(GUEST, guest_limit=1)
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 5})
+        guest_cookie = f'{auth.COOKIE_NAME}={auth.create_session(GUEST, "owner")}'
+        self.open(created, guest_cookie)
+        viewer = f"{self.view_cookie}; {guest_cookie}"
+        self.assertEqual(self.ask(created, cookie=viewer)[0], 200)
+        status, _, body = self.ask(created, cookie=viewer, request_id="viewer-0002")
+        self.assertEqual(status, 429, body)
+        self.assertEqual(self.monthly(GUEST), 1)
+        self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["ai_anonymous_used"], 0)
+
+    def test_revoked_links_refuse_and_keep_the_charge_history(self):
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 5})
+        self.open(created)
+        self.assertEqual(self.ask(created)[0], 200)
+        sharing.revoke_share(self.video["id"], created["id"], OWNER)
+        status, _, body = self.ask(created, request_id="request-0002")
+        self.assertEqual(status, 410, body)
+        self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["ai_anonymous_used"], 1)
+
+    # -- stop, search and scoping ---------------------------------------
+
+    def test_a_stop_that_arrives_while_generating_hides_the_answer_and_keeps_the_charge(self):
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 1})
+        self.open(created)
+        stop = mock.Mock(return_value=ANSWER)
+
+        def answering():
+            with store.connect() as db:
+                share_ai.cancel(db, created["id"], usage._request_hash("request-0001"))
+            return stop()
+
+        def complete(*_args, **_kwargs):
+            return usage.call(PROVIDER, "chat", answering)
+
+        with mock.patch.object(server.ai, "complete", complete):
+            status, _, body = self.ask(created)
+        self.assertEqual(status, 200, body)
+        answer = json.loads(body)
+        self.assertEqual((answer["answer"], answer["cancelled"], answer["sources"]), ("", True, []))
+        self.assertIn("已停止", answer["notice"])
+        self.assertEqual(stop.call_count, 1)
+        self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["ai_anonymous_used"], 1)
+
+    def test_stop_reports_whether_a_request_was_still_chargeable(self):
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 1})
+        self.open(created)
+        self.assertEqual(self.ask(created)[0], 200)
+        stop = created["path"] + "ai/stop"
+        status, _, body = self.http("POST", stop, {"request_id": "request-0001"}, self.view_cookie)
+        self.assertEqual((status, json.loads(body)), (200, {"cancelled": True}))
+        status, _, body = self.http("POST", stop, {"request_id": "request-0009"}, self.view_cookie)
+        self.assertEqual((status, json.loads(body)), (200, {"cancelled": False}))
+        status, _, body = self.http("POST", stop, {}, self.view_cookie)
+        self.assertEqual(status, 400, body)
+
+    def test_shared_answers_never_search_the_web_or_write_the_owner_chat(self):
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 1})
+        self.open(created)
+        with mock.patch.object(server.search, "search") as search:
+            self.assertEqual(self.ask(created)[0], 200)
+        search.assert_not_called()
+        self.assertEqual(self.query("SELECT COUNT(*) AS total FROM chat_messages")[0]["total"], 0)
+
+    def test_frames_are_ignored_when_vision_is_off_and_refused_when_malformed(self):
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 2})
+        self.open(created)
+        status, _, body = self.ask(created, frame_data_url="https://example.net/frame.jpg")
+        self.assertEqual(status, 400, body)
+        status, _, body = self.ask(created, request_id="request-0002",
+                                   frame_data_url="data:image/jpeg;base64,AAAA")
+        self.assertEqual(status, 200, body)
+        self.assertIn("不支援畫面", json.loads(body)["notice"])
+        self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["ai_anonymous_used"], 1)
+
+    def test_folder_links_need_a_selected_video_and_share_the_policy_across_the_folder(self):
+        folder_path = f'/api/folders/{self.video["folder_id"]}/shares'
+        status, _, body = self.http("POST", folder_path, {"video_ids": [self.video["id"]]}, self.owner_cookie)
+        self.assertEqual(status, 201, body)
+        created = json.loads(body)["share"]
+        updated = self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 1},
+                                 path=f'/api/folders/{self.video["folder_id"]}/shares')
+        self.assertEqual(updated["ai_anonymous_limit"], 1)
+        status, _, body = self.http("POST", created["path"] + "open", {})
+        self.assertEqual(status, 200, body)
+        folder = json.loads(body)["folder"]
+        self.assertTrue(folder["ai"]["enabled"])
+        self.assertEqual(folder["ai"]["anonymous"]["remaining"], 1)
+        cookie = None
+        status, headers, _ = self.http("POST", created["path"] + "open", {})
+        cookie = headers.get("Set-Cookie").split(";", 1)[0]
+        status, _, body = self.http("POST", created["path"] + "ai", {"question": "hi", "request_id": "folder-001"}, cookie)
+        self.assertEqual(status, 404, body)
+        path = created["path"] + f'videos/{self.video["id"]}/ai'
+        status, _, body = self.http("POST", path, {"question": "Hello？", "request_id": "folder-001"}, cookie)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)["sources"][0]["source_text"], "Hello")
+        row = sharing.list_shares(None, OWNER, folder_id=self.video["folder_id"])[0]
+        self.assertEqual(row["ai_anonymous_used"], 1)
+
+    def test_unselected_folder_videos_and_unknown_paths_stay_out_of_reach(self):
+        folder_path = f'/api/folders/{self.video["folder_id"]}/shares'
+        unselected = seed_video()
+        status, _, body = self.http("POST", folder_path, {"video_ids": [self.video["id"]]}, self.owner_cookie)
+        self.assertEqual(status, 201, body)
+        created = json.loads(body)["share"]
+        self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 1},
+                       path=f'/api/folders/{self.video["folder_id"]}/shares')
+        status, headers, _ = self.http("POST", created["path"] + "open", {})
+        cookie = headers.get("Set-Cookie").split(";", 1)[0]
+        path = created["path"] + f'videos/{unselected["id"]}/ai'
+        status, _, body = self.http("POST", path, {"question": "hi", "request_id": "folder-002"}, cookie)
+        self.assertEqual(status, 410, body)
+        self.assertEqual(self.http("GET", created["path"] + "ai")[0], 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

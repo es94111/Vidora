@@ -7,6 +7,16 @@ import assert from "node:assert/strict";
 import { createContext, runInContext } from "node:vm";
 
 const source = readFileSync(new URL("../../static/app.js", import.meta.url), "utf8");
+const captionSource = readFileSync(new URL("../../static/captions.js", import.meta.url), "utf8");
+const captionSheet = {
+  cssRules: [],
+  insertRule(selector, index) {
+    const rule = { selectorText: selector.replace(/\s*\{\}$/, ""), style: {} };
+    this.cssRules.splice(index, 0, rule);
+    return index;
+  },
+  deleteRule(index) { this.cssRules.splice(index, 1); },
+};
 
 const elements = new Map();
 const listeners = new Map();
@@ -30,7 +40,7 @@ function queryWithin(root, selector) {
   const walk = (node) => {
     (node?.children || []).forEach((child) => {
       const classes = String(child.className || "").split(/\s+/);
-      if (isClass ? classes.includes(wanted) : child.id === wanted) found.push(child);
+      if (isClass ? classes.includes(wanted) : child.id === wanted || child.id === `<${wanted}>`) found.push(child);
       walk(child);
     });
   };
@@ -88,9 +98,12 @@ function makeElement(id) {
     removeAttribute(name) { delete this[name]; },
     hasAttribute() { return false; },
     addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
-    removeEventListener() {},
-    dispatch(type, event) { (this.listeners[type] || []).forEach((handler) => handler(event)); },
-    append(...nodes) { this.children.push(...nodes); },
+    removeEventListener(type, handler) { this.listeners[type] = (this.listeners[type] || []).filter((item) => item !== handler); },
+    dispatch(type, event = {}) { (this.listeners[type] || []).forEach((handler) => handler(event)); },
+    append(...nodes) {
+      this.children.push(...nodes);
+      for (const node of nodes) if (node?.id && !node.id.startsWith("<")) elements.set(node.id, node);
+    },
     appendChild(node) { this.children.push(node); return node; },
     prepend(...nodes) { this.children.unshift(...nodes); },
     replaceChildren(...nodes) { this.children = [...nodes]; ownText = ""; },
@@ -102,6 +115,7 @@ function makeElement(id) {
     focusCount: 0,
     focus() { this.focusCount += 1; }, blur() {}, select() {}, click() {}, scrollIntoView() {},
     requestSubmit() {},
+    reset() {},
     showModal() { this.open = true; },
     close() { this.open = false; },
     play() { this.paused = false; return Promise.resolve(); },
@@ -141,6 +155,7 @@ const documentStub = {
   fullscreenElement: null,
   hidden: false,
   querySelector(selector) {
+    if (selector === 'link[data-vidora-captions]') return { sheet: captionSheet };
     if (typeof selector === "string" && selector.startsWith("#")) return byId(selector.slice(1));
     // Enough attribute support for the "is a dialog open?" check.
     if (selector === "dialog[open]") {
@@ -158,7 +173,7 @@ const documentStub = {
   createElement(tag) { return makeElement(`<${tag}>`); },
   createTextNode(text) { return { nodeType: 3, textContent: text }; },
   addEventListener(type, handler) { listen(type, handler); },
-  removeEventListener() {},
+  removeEventListener(type, handler) { listeners.set(type, (listeners.get(type) || []).filter((item) => item !== handler)); },
   exitFullscreen() { return Promise.resolve(); },
 };
 
@@ -365,6 +380,7 @@ const windowStub = {
   },
   matchMedia: () => ({ matches: false }),
   addEventListener(type, handler) { listen(`window:${type}`, handler); },
+  removeEventListener(type, handler) { listeners.set(`window:${type}`, (listeners.get(`window:${type}`) || []).filter((item) => item !== handler)); },
   localStorage: {
     store: new Map(),
     getItem(key) { return this.store.has(key) ? this.store.get(key) : null; },
@@ -414,10 +430,12 @@ sandbox.globalThis = sandbox;
 sandbox.self = sandbox;
 
 const context = createContext(sandbox);
+runInContext(captionSource, context, { filename: "captions.js" });
 runInContext(source, context, { filename: "app.js" });
 
 // `const state` lives in the global lexical scope, so it is read back by evaluation.
 const evaluate = (expression) => runInContext(expression, context);
+const captionEngine = evaluate("captionEngine");
 
 const flush = async (rounds = 6) => {
   for (let index = 0; index < rounds; index += 1) {
@@ -744,7 +762,7 @@ assert.equal(typeof stored.archived, "boolean", "the archived tab must be rememb
 evaluate("state.video = " + JSON.stringify({
   ...VIDEOS[0], settings: { ...DEFAULT_SETTINGS },
   segments: [{ id: 9, ordinal: 0, start_ms: 0, end_ms: 1000,
-    source_text: "source phrase", translated_text: "譯文測試" }],
+    source_text: "source phrase", translated_text: "譯文測試", speaker: "A" }],
 }));
 byId("videoPlayer").hidden = false;
 byId("videoPlayer").currentTime = 0.5;
@@ -756,6 +774,7 @@ for (const mode of ["bilingual", "original", "translated"]) {
   context.renderCurrentCaption();
   assert.equal(context.playerCaptionMode(), mode);
   assert.equal(byId("captionSource").textContent, mode === "translated" ? "譯文測試" : "source phrase");
+  assert.equal(byId("captionSource").dataset.speaker, undefined, "the overlay does not expose speaker metadata");
   assert.equal(byId("captionTranslation").hidden, mode !== "bilingual");
   const sourceFont = Number.parseFloat(byId("captionSource").style.fontSize);
   const translationFont = Number.parseFloat(byId("captionTranslation").style.fontSize);
@@ -779,6 +798,15 @@ for (const mode of ["bilingual", "original", "translated"]) {
   assert.equal(context.playerCaptionMode(), mode);
 }
 evaluate("state.activeSubtitleLayout = null");
+evaluate("state.video = " + JSON.stringify({ ...VIDEOS[0], translation_cues: [], settings: { ...DEFAULT_SETTINGS,
+  caption_format: "ass", caption_language_override: "bilingual" }, segments: [{ id: 91, start_ms: 0, end_ms: 1000,
+  source_text: "A: hi", translated_text: "B: bye", speaker: "C" }] }));
+byId("videoPlayer").currentTime = 0.5;
+context.renderCurrentCaption();
+assert.equal(byId("captionSource").textContent, "A: hi",
+  "literal speaker-like source text stays untouched");
+assert.equal(byId("captionTranslation").textContent, "B: bye",
+  "literal speaker-like translation text stays untouched");
 assert.equal(context.playerCaptionMode(), "bilingual");
 // WebVTT playback serializes independent translation cue boundaries into a
 // native track and keeps the configured playback position untouched.
@@ -788,13 +816,13 @@ sandbox.Blob = Blob;
 sandbox.URL = URL;
 evaluate("state.video = " + JSON.stringify({ ...VIDEOS[0], current_subtitle_revision: 7,
   segments: [
-    { id: 31, ordinal: 0, start_ms: 0, end_ms: 1000, source_text: "First source.", translated_text: "完整譯文" },
-    { id: 32, ordinal: 1, start_ms: 1000, end_ms: 2000, source_text: "Second source.", translated_text: "第二句" },
+    { id: 31, ordinal: 0, start_ms: 0, end_ms: 1000, source_text: "First source.", translated_text: "完整譯文", speaker: "A" },
+    { id: 32, ordinal: 1, start_ms: 1000, end_ms: 2000, source_text: "Second source.", translated_text: "第二句", speaker: "B" },
   ],
   translation_cues: [{ id: 41, start_ms: 250, end_ms: 750, text: "第一段譯文", source_segment_ids: [31] }],
   settings: { ...DEFAULT_SETTINGS, caption_format: "vtt", caption_language_override: "bilingual" },
 }));
-const nativePayload = context.nativeVttCaptionPayload(context.captionStyle());
+const nativePayload = captionEngine.nativePayload();
 assert.ok(nativePayload.startsWith("WEBVTT\n"), "the VTT mode builds a proper WebVTT resource");
 assert.ok(nativePayload.includes("00:00:00.250 --> 00:00:00.750"), "translation timing boundaries are retained");
 assert.ok(nativePayload.includes("<c.source>First source.</c>"), "source text is placed in a VTT cue class");
@@ -805,14 +833,15 @@ assert.ok(
   "the translation line is stacked above the original inside a native VTT cue",
 );
 assert.ok(nativePayload.includes("尚未翻譯"), "a missing independent translation is not filled with stale text");
+assert.ok(!nativePayload.includes("A: First source") && !nativePayload.includes("B: Second source"),
+  "native VTT playback keeps diarized labels out of visible captions");
 byId("videoPlayer").currentTime = 2.5;
 byId("videoPlayer").paused = false;
-assert.equal(context.syncNativeVttTrack(), true, "WebVTT mode attaches a native browser track");
+assert.equal(captionEngine.syncNativeTrack(), true, "WebVTT mode attaches a native browser track");
 assert.equal(nativeTrack.track.mode, "showing", "the native cue track is enabled");
 assert.match(nativeTrack.src, /^blob:/, "track content stays local in a generated Blob URL");
-const nativeCueStyle = byId("nativeCaptionStyle").textContent;
 const nativeCueFont = (role) => Number.parseFloat(
-  (nativeCueStyle.match(new RegExp(`::cue\\(\\.${role}\\)\\{[^}]*font-size:([\\d.]+)px`)) || [])[1],
+  captionSheet.cssRules.find((rule) => rule.selectorText.endsWith(`::cue(.${role})`)).style.fontSize,
 );
 assert.ok(nativeCueFont("source") < nativeCueFont("translation"),
   "the native VTT cues keep the original smaller than the translation");
@@ -820,9 +849,14 @@ assert.equal(byId("videoPlayer").currentTime, 2.5, "changing to native cues does
 assert.equal(byId("videoPlayer").paused, false, "changing to native cues does not pause playback");
 byId("videoPlayer").paused = true;
 evaluate("state.video.settings.caption_format = 'ass'");
-assert.equal(context.syncNativeVttTrack(), false, "ASS mode disables the native VTT path");
-assert.equal(nativeTrack.track.mode, "disabled", "switching formats does not leave an active VTT track behind");
-context.clearNativeCaptionTrack();
+assert.equal(captionEngine.syncNativeTrack(), false, "ASS inline playback uses the DOM renderer");
+assert.equal(nativeTrack.track.mode, "hidden", "ASS prepares a loaded native fallback before fullscreen");
+byId("videoPlayer").dispatch("webkitbeginfullscreen");
+assert.equal(nativeTrack.track.mode, "showing", "native VIDEO fullscreen shows the prepared ASS fallback");
+assert.equal(byId("captionOverlay").hidden, true, "native fullscreen must not duplicate the DOM caption");
+byId("videoPlayer").dispatch("webkitendfullscreen");
+assert.equal(nativeTrack.track.mode, "hidden", "exiting native fullscreen restores the ASS overlay path");
+captionEngine.clear();
 runPendingTimers();
 nativeTrack.track = null;
 delete sandbox.Blob;
@@ -904,8 +938,8 @@ evaluate("state.video = " + JSON.stringify({
 evaluate("state.activeSubtitleLayout = null");
 byId("captionSource").style.fontSize = "20px";
 byId("captionTranslation").style.fontSize = "20px";
-const longSourcePages = context.captionPages(longSource, byId("captionSource"));
-const longTranslationPages = context.captionPages(longTranslation, byId("captionTranslation"));
+const longSourcePages = captionEngine.pages(longSource, byId("captionSource"));
+const longTranslationPages = captionEngine.pages(longTranslation, byId("captionTranslation"));
 assert.ok(longSourcePages.length > 1, "a long imported source cue must be split into pages");
 assert.ok(longTranslationPages.length > 1, "a long imported translation cue must be split into pages");
 assert.equal(
@@ -964,7 +998,7 @@ for (const wrapper of [null, "layout_json", "layout"]) {
     assert.equal(byId("captionSource").classList.contains("approved-layout-lines"), true);
     assert.deepEqual(byId("captionSource").children.map((node) => node.textContent), ["AB", "CD"],
       `approved raw lines survive ${wrapper || "direct"}/${key || "standalone"}`);
-    assert.equal(context._subtitleLayoutRows().length, 1);
+    assert.equal(context.VidoraCaptions.layoutItems(evaluate("state.activeSubtitleLayout")).length, 1);
     byId("videoPlayer").currentTime = 1.5;
     context.renderCurrentCaption();
     assert.equal(byId("captionSource").textContent, "unrelated");
@@ -1192,6 +1226,80 @@ assert.match(byId("jobCenterList").children[0].children[1].textContent, /已執�
 assert.match(byId("processingStep").textContent, /已等待 00:0\d/,
              `the ticker also updates the notice above the player: ${beforeTick}`);
 evaluate("state.currentJob = null");
+
+// A completed notice can be dismissed once for this account and job.
+evaluate("state.session = { auth_enabled: true, email: 'viewer@example.com' }");
+const completedNotice = {
+  id: "completed-notice-job", status: "completed", step: "處理完成", progress: 100,
+  error: "", created_at: "2024-01-01T00:00:00Z", finished_at: "2024-01-01T00:01:00Z",
+};
+evaluate(`state.currentJob = ${JSON.stringify(completedNotice)}`);
+context.renderProcessingStatus(evaluate("state.currentJob"));
+assert.equal(byId("processingNotice").hidden, false, "a completed notice remains visible until closed");
+const dismissNoticeButton = byId("dismissProcessingNoticeButton");
+assert.equal(dismissNoticeButton.hidden, false, "only a completed notice offers the close control");
+dismissNoticeButton.dispatch("click", { currentTarget: dismissNoticeButton });
+assert.equal(byId("processingNotice").hidden, true, "closing hides the completed notice");
+context.renderProcessingStatus(evaluate("state.currentJob"));
+assert.equal(byId("processingNotice").hidden, true, "polling cannot reopen a dismissed notice");
+
+evaluate("state.currentJob = null");
+context.renderProcessingStatus(null);
+evaluate(`state.currentJob = ${JSON.stringify(completedNotice)}`);
+context.renderProcessingStatus(evaluate("state.currentJob"));
+assert.equal(byId("processingNotice").hidden, true, "switching away and back keeps the notice dismissed");
+evaluate("processingNoticeDismissedInMemory.clear()");
+context.renderProcessingStatus(evaluate("state.currentJob"));
+assert.equal(byId("processingNotice").hidden, true,
+  "a fresh in-memory dismissal set still reads the persisted per-account value");
+
+evaluate("state.session.email = 'other@example.com'");
+context.renderProcessingStatus(evaluate("state.currentJob"));
+assert.equal(byId("processingNotice").hidden, false, "another account sees the completed notice");
+evaluate("state.session.email = 'viewer@example.com'; state.currentJob.id = 'retried-notice-job'");
+context.renderProcessingStatus(evaluate("state.currentJob"));
+assert.equal(byId("processingNotice").hidden, false, "a retry with a new job id is shown normally");
+
+evaluate("state.session = { auth_enabled: false, email: '' }");
+evaluate(`state.currentJob = ${JSON.stringify({ ...completedNotice, id: "local-owner-notice" })}`);
+context.renderProcessingStatus(evaluate("state.currentJob"));
+dismissNoticeButton.dispatch("click", { currentTarget: dismissNoticeButton });
+assert.equal(byId("processingNotice").hidden, true, "the local owner can dismiss its completed notice");
+evaluate("processingNoticeDismissedInMemory.clear()");
+context.renderProcessingStatus(evaluate("state.currentJob"));
+assert.equal(byId("processingNotice").hidden, true, "local-owner dismissal survives a fresh in-memory state");
+evaluate("state.session = { auth_enabled: true, email: 'viewer@example.com' }");
+context.renderProcessingStatus(evaluate("state.currentJob"));
+assert.equal(byId("processingNotice").hidden, false, "local-owner dismissal does not hide an account notice");
+evaluate("state.currentJob.id = 'retried-notice-job'");
+
+evaluate("state.currentJob.status = 'running'; state.currentJob.progress = 50");
+context.renderProcessingStatus(evaluate("state.currentJob"));
+assert.equal(byId("processingNotice").hidden, false, "a running job is never hidden by completed-job dismissal");
+assert.equal(dismissNoticeButton.hidden, true, "an active job cannot be dismissed with the completed control");
+evaluate("state.currentJob.status = 'failed'; state.currentJob.error = '處理失敗'");
+context.renderProcessingStatus(evaluate("state.currentJob"));
+assert.equal(byId("processingNotice").hidden, false, "a failed job error remains visible");
+assert.equal(byId("processingError").textContent, "處理失敗");
+evaluate("state.currentJob.status = 'cancelled'; state.currentJob.error = '已取消'");
+context.renderProcessingStatus(evaluate("state.currentJob"));
+assert.equal(byId("processingNotice").hidden, false, "a cancelled job remains visible");
+assert.equal(byId("processingError").textContent, "已取消");
+
+const savedGetItem = sandbox.localStorage.getItem;
+const savedSetItem = sandbox.localStorage.setItem;
+sandbox.localStorage.getItem = () => { throw new Error("storage unavailable"); };
+sandbox.localStorage.setItem = () => { throw new Error("storage unavailable"); };
+evaluate(`state.currentJob = ${JSON.stringify({ ...completedNotice, id: "storage-fallback-job" })}`);
+context.renderProcessingStatus(evaluate("state.currentJob"));
+assert.equal(byId("processingNotice").hidden, false, "unavailable storage does not crash rendering");
+dismissNoticeButton.dispatch("click", { currentTarget: dismissNoticeButton });
+assert.equal(byId("processingNotice").hidden, true,
+  "the in-memory fallback keeps a dismissed notice hidden when storage throws");
+sandbox.localStorage.getItem = savedGetItem;
+sandbox.localStorage.setItem = savedSetItem;
+evaluate("state.currentJob = null; state.session = { auth_enabled: false, email: '' }");
+context.renderProcessingStatus(null);
 
 // --- saved conversations ----------------------------------------------------
 const chatVideo = { ...VIDEOS[0], segments: first.segments };
@@ -1433,13 +1541,15 @@ assert.equal(evaluate("state.correctionLexicon.entries.length"), 1, "discarding 
 evaluate(`state.video = ${JSON.stringify({
   ...VIDEOS[0], has_media: true, current_subtitle_revision: 2,
   segments: [
-    { id: 11, ordinal: 0, start_ms: 0, end_ms: 500, source_text: "第一段", translated_text: "" },
-    { id: 12, ordinal: 1, start_ms: 500, end_ms: 900, source_text: "第二段\\N續", translated_text: "" },
+    { id: 11, ordinal: 0, start_ms: 0, end_ms: 500, source_text: "第一段", translated_text: "", speaker: "A" },
+    { id: 12, ordinal: 1, start_ms: 500, end_ms: 900, source_text: "第二段\\N續", translated_text: "", speaker: "B" },
   ],
 })}`);
 evaluate("state.editingSegmentId = 12");
 context.renderTranscript();
 const firstCopy = byId("transcriptList").children[0].children[1];
+assert.ok(!firstCopy.children.some((child) => child.className === "speaker-badge"),
+  "the transcript keeps speaker IDs out of its visible text");
 const marked = firstCopy.children.find((child) => child.className === "translation missing-translation");
 assert.ok(marked, "a cue without a translation must be marked in the transcript");
 assert.equal(marked.textContent, "（尚未翻譯）", "the transcript must never present the source as the translation");
@@ -1565,6 +1675,165 @@ assert.ok(
 evaluate("state.importLanguage = { mode: 'auto', ids: [] }");
 byId("importLanguageMode").value = "auto";
 
+// --- selectable playlist previews: metadata, filters, options and races ----
+sandbox.URL = URL;
+const playlistUrl = "https://www.youtube.com/playlist?list=PL123";
+const mixedPlaylistUrl = "https://www.youtube.com/watch?v=abcdefghijk&list=PL123";
+const playlistFixture = {
+  preview_id: "preview-1", playlist_title: "課程播放清單", total_count: 3, skipped_count: 1,
+  expires_at: "2030-01-01T00:30:00+00:00", truncated: false,
+  entries: [
+    { id: "abcdefghijk", title: "第一課 <img src=x>", position: 1, duration_ms: 12500,
+      thumbnail_url: "https://i.ytimg.com/vi/abcdefghijk/default.jpg" },
+    { id: "lmnopqrstuv", title: "第二課", position: 3, duration_ms: null,
+      thumbnail_url: "https://i.ytimg.com/vi/lmnopqrstuv/hqdefault.jpg" },
+  ],
+  skipped_entries: [{ position: 2, title: "私人影片", reason: "需要授權，已略過。" }],
+};
+const playlistRequests = [];
+const languageCaptureFetch = sandbox.fetch;
+let previewReply = async () => fakeResponse(playlistFixture);
+let confirmReply = async () => fakeResponse({ videos: [VIDEOS[0]], jobs: [], imported_count: 1 });
+sandbox.fetch = async (url, options = {}) => {
+  const path = String(url);
+  const body = options.body ? JSON.parse(options.body) : null;
+  playlistRequests.push({ path, body });
+  if (path.endsWith("/api/videos/import-url")) return previewReply(body);
+  if (path.endsWith("/api/videos/import-url/confirm")) return confirmReply(body);
+  if (path.endsWith("/api/videos/import-url/cancel")) return fakeResponse({ cancelled: true });
+  return fakeResponse(jsonPayloadFor(path, options.method || "GET", options.body || ""));
+};
+context.showUrlImportDialog();
+byId("videoUrlInput").value = mixedPlaylistUrl;
+byId("videoUrlInput").dispatch("input", {});
+assert.equal(byId("urlImportModeChoice").hidden, false, "a watch+list URL offers both import modes");
+byId("urlImportModeSelect").value = "single";
+byId("urlImportModeSelect").dispatch("change", {});
+assert.equal(byId("submitUrlImportButton").textContent, "匯入此影片");
+previewReply = async () => fakeResponse({ video: VIDEOS[0], job: { id: "single" } });
+await context.importVideoFromUrl(mixedPlaylistUrl);
+assert.equal(playlistRequests.find((item) => item.path.endsWith("/api/videos/import-url")).body.import_mode,
+  "single", "the current-video choice must be explicit in the request");
+
+context.showUrlImportDialog();
+byId("videoUrlInput").value = playlistUrl;
+byId("videoUrlInput").dispatch("input", {});
+assert.equal(byId("urlImportModeChoice").hidden, true, "a playlist-only URL needs no single-video choice");
+previewReply = async () => fakeResponse(playlistFixture);
+playlistRequests.length = 0;
+await context.importVideoFromUrl(playlistUrl);
+assert.equal(playlistRequests.length, 1, "previewing cannot schedule any selected jobs");
+assert.equal(playlistRequests[0].body.import_mode, "playlist");
+assert.equal(byId("playlistImportPreview").hidden, false);
+assert.equal(evaluate("state.playlistSelectedIds.size"), 0, "previewing never preselects entries");
+const playlistRows = evaluate("state.playlistEntryNodes");
+assert.deepEqual(Array.from(playlistRows, (row) => row.selectable), [true, false, true]);
+assert.ok(playlistRows[0].node.textContent.includes("第一課 <img src=x>"), "titles remain literal text");
+assert.ok(playlistRows[0].node.textContent.includes("#1") && playlistRows[0].node.textContent.includes("00:12"));
+assert.equal(playlistRows[0].node.children[1].src, playlistFixture.entries[0].thumbnail_url);
+assert.ok(playlistRows[2].node.textContent.includes("#3") && playlistRows[2].node.textContent.includes("片長未提供"));
+assert.ok(playlistRows[1].checkbox.disabled && playlistRows[1].node.textContent.includes("需要授權"));
+assert.equal(byId("urlImportFolderSelect").disabled, false, "destination remains editable until confirmation");
+assert.equal(byId("importLanguageMode").disabled, false, "language remains editable until confirmation");
+playlistRows[0].checkbox.checked = true;
+playlistRows[0].checkbox.dispatch("change", {});
+byId("playlistSearchInput").value = "第二課";
+byId("playlistSearchInput").dispatch("input", {});
+assert.equal(playlistRows[0].node.hidden, true);
+assert.equal(evaluate("state.playlistSelectedIds.has('abcdefghijk')"), true, "filtering preserves hidden selections");
+byId("selectAllPlaylistEntriesButton").dispatch("click", {});
+assert.equal(evaluate("state.playlistSelectedIds.size"), 2);
+assert.equal(playlistRows[1].checkbox.checked || false, false, "unavailable rows can never be selected");
+byId("deselectAllPlaylistEntriesButton").dispatch("click", {});
+assert.equal(evaluate("state.playlistSelectedIds.size"), 0, "clear also removes hidden selections");
+byId("selectAllPlaylistEntriesButton").dispatch("click", {});
+assert.equal(evaluate("JSON.stringify([...state.playlistSelectedIds])"), '["lmnopqrstuv"]',
+  "select-all selects only current filtered results");
+assert.ok(byId("playlistSelectionCount").textContent.includes("已選 1 部")
+  && byId("playlistSelectionCount").textContent.includes("共 2 部"));
+evaluate(`state.activeFolders = [${JSON.stringify(FOLDER)}, { id: "f2", name: "指定目的地", archived: false }]`);
+context.populateFolderSelect();
+byId("urlImportFolderSelect").value = "f2";
+byId("urlImportFolderSelect").dispatch("change", {});
+byId("importLanguageMode").value = "fixed";
+byId("importLanguageMode").dispatch("change", {});
+byId("transcriptionLanguageSelect").value = "ja";
+byId("transcriptionLanguageSelect").dispatch("change", {});
+assert.ok(byId("playlistConfirmationOptions").textContent.includes("指定目的地")
+  && byId("playlistConfirmationOptions").textContent.includes("日文"));
+let failConfirmation;
+confirmReply = () => new Promise((_resolve, reject) => { failConfirmation = reject; });
+const firstConfirmation = context.importSelectedPlaylistVideos();
+await context.importSelectedPlaylistVideos();
+assert.equal(playlistRequests.filter((item) => item.path.endsWith("/confirm")).length, 1,
+  "double confirmation clicks share a single pending request");
+const confirmationBody = playlistRequests.find((item) => item.path.endsWith("/confirm")).body;
+assert.deepEqual(confirmationBody, {
+  preview_id: "preview-1", selected_ids: ["lmnopqrstuv"], folder_id: "f2",
+  language_selection: { mode: "fixed", ids: ["ja"] },
+}, "confirmation sends snapshot IDs and explicit options, never source URLs");
+for (const id of ["videoUrlInput", "urlImportModeSelect", "urlImportFolderSelect", "importLanguageMode",
+  "transcriptionLanguageSelect", "playlistSearchInput", "selectAllPlaylistEntriesButton",
+  "deselectAllPlaylistEntriesButton", "cancelPlaylistPreviewButton", "cancelUrlImportButton",
+  "closeAddVideoButton", "urlImportTab", "fileUploadTab", "importSelectedPlaylistButton"]) {
+  assert.equal(byId(id).disabled, true, `${id} must be locked while confirmation is pending`);
+}
+assert.ok(playlistRows.every((row) => row.checkbox.disabled));
+let preventedConfirmationClose = false;
+byId("videoUrlDialog").dispatch("cancel", { preventDefault() { preventedConfirmationClose = true; } });
+assert.equal(preventedConfirmationClose, true, "Escape cannot dismiss an in-flight confirmation");
+failConfirmation(new Error("連線中斷，請重試"));
+await firstConfirmation;
+assert.equal(evaluate("state.playlistImportSubmitting"), false);
+assert.equal(byId("importSelectedPlaylistButton").disabled, false);
+assert.ok(byId("urlImportStatus").textContent.includes("連線中斷"));
+confirmReply = async () => fakeResponse({ videos: [VIDEOS[0]], jobs: [], imported_count: 1 });
+await context.importSelectedPlaylistVideos();
+assert.equal(byId("videoUrlDialog").open, false);
+assert.equal(evaluate("state.playlistImportPreview"), null);
+
+context.showUrlImportDialog();
+byId("videoUrlInput").value = playlistUrl;
+byId("videoUrlInput").dispatch("input", {});
+await context.importVideoFromUrl(playlistUrl);
+byId("cancelPlaylistPreviewButton").dispatch("click", {});
+assert.equal(byId("playlistImportPreview").hidden, true);
+assert.equal(evaluate("state.playlistImportPreview"), null);
+assert.ok(playlistRequests.some((item) => item.path.endsWith("/cancel") && item.body.preview_id === "preview-1"));
+
+for (const change of ["url", "close", "newer", "mode"]) {
+  context.showUrlImportDialog();
+  byId("videoUrlInput").value = mixedPlaylistUrl;
+  byId("videoUrlInput").dispatch("input", {});
+  let finishOldPreview;
+  previewReply = () => new Promise((resolve) => { finishOldPreview = resolve; });
+  const pendingPreview = context.importVideoFromUrl(mixedPlaylistUrl);
+  if (change === "url" || change === "newer") {
+    byId("videoUrlInput").value = `${playlistUrl}different`;
+    byId("videoUrlInput").dispatch("input", {});
+    if (change === "newer") {
+      previewReply = async () => fakeResponse({ ...playlistFixture, preview_id: "new-preview" });
+      await context.importVideoFromUrl(byId("videoUrlInput").value);
+    }
+  } else if (change === "close") {
+    byId("videoUrlDialog").close();
+    byId("videoUrlDialog").dispatch("close", {});
+  } else {
+    byId("urlImportModeSelect").value = "single";
+    byId("urlImportModeSelect").dispatch("change", {});
+  }
+  finishOldPreview(fakeResponse({ ...playlistFixture, preview_id: `stale-${change}` }));
+  await pendingPreview;
+  assert.equal(evaluate("state.playlistImportPreview?.preview_id || null"),
+    change === "newer" ? "new-preview" : null, `${change}: stale results never replace current UI`);
+  assert.ok(playlistRequests.some((item) => item.path.endsWith("/cancel") && item.body.preview_id === `stale-${change}`),
+    `${change}: discarded snapshots must be cancelled`);
+}
+context.discardPlaylistImportPreview();
+byId("videoUrlDialog").close();
+sandbox.fetch = languageCaptureFetch;
+delete sandbox.URL;
+
 // --- long operations go through the shared job service (G09) ----------------
 evaluate(`state.video = ${JSON.stringify({
   ...VIDEOS[0], has_media: true, current_subtitle_revision: 1,
@@ -1588,6 +1857,12 @@ assert.ok(
   requests.some((url) => url.includes("kind=translate_preview")),
   `retranslation must queue a non-destructive candidate job: ${JSON.stringify(requests)}`,
 );
+context.renderBatchPreview({ segments: [{
+  start_ms: 0, source_text: "原文", translated_text: "譯文", speaker: "A",
+}] }, "批次預覽");
+assert.equal(byId("batchPreviewList").children[1].children[1].textContent, "原文 / 譯文",
+  "the batch preview does not prefix text with its stored speaker");
+
 const candidatePreview = {
   id: "candidate-1", video_id: VIDEOS[0].id, base_revision: 4, stale: false,
   items: [{ id: 1, start_ms: 12000, end_ms: 14500, source_text: "The source line.",
@@ -1932,6 +2207,14 @@ evaluate("state.video.settings = { ...state.video.settings, scale_x: 900, rotati
 context.applySettings();
 assert.equal(control("scale_x").value, "200", "the schema upper bound is enforced in the page");
 assert.equal(control("rotation").value, "-180", "the schema lower bound is enforced in the page");
+control("font_size").value = "33";
+panel.dispatch("input", { target: control("font_size") });
+assert.equal(evaluate("state.video.settings.font_size"), 33,
+  "the shared generated control calls the main save/preview path");
+assert.equal(byId("captionStyle_font_sizeValue").textContent, "33");
+control("bold").checked = false;
+panel.dispatch("change", { target: control("bold") });
+assert.equal(evaluate("state.video.settings.bold"), false, "shared checkbox changes preserve main persistence");
 
 requests.length = 0;
 byId("resetCaptionStyleButton").dispatch("click");

@@ -4,7 +4,7 @@ import os
 import re
 import urllib.parse
 
-from . import captions, sharing, store
+from . import auth, captions, membership, share_ai, sharing, store
 
 
 class ShareRoutes:
@@ -18,7 +18,7 @@ class ShareRoutes:
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             self.send_header("Content-Security-Policy", (
                 "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
-                "media-src 'self'; connect-src 'self'; form-action 'self'; "
+                "media-src 'self' blob:; connect-src 'self'; form-action 'self'; "
                 "frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
             ))
         super().end_headers()
@@ -34,6 +34,9 @@ class ShareRoutes:
             if method == "POST" and share_id is None:
                 created = sharing.create_share(video_id, self._owner(), self._body(limit=16 * 1024))
                 return self._json(201, {"share": created})
+            if method == "PUT" and share_id:
+                updated = sharing.update_share_ai(video_id, share_id, self._owner(), self._body(limit=16 * 1024))
+                return self._json(200, {"share": updated})
             if method == "DELETE" and share_id:
                 sharing.revoke_share(video_id, share_id, self._owner())
                 return self._json(200, {"revoked": True})
@@ -61,6 +64,11 @@ class ShareRoutes:
                     if "video_ids" in payload or not isinstance(payload["notification"], dict):
                         raise sharing.ShareError(400, "請將內容更新與通知分開送出。")
                     return self._json(200, sharing.notify_folder_changes(folder_id, share_id, self._owner(), payload["notification"]))
+                if {"allow_ai", "ai_anonymous_limit"} & set(payload):
+                    if "video_ids" in payload:
+                        raise sharing.ShareError(400, "請將 AI 設定與影片選取分開送出。")
+                    updated = sharing.update_share_ai(None, share_id, self._owner(), payload, folder_id=folder_id)
+                    return self._json(200, {"share": updated})
                 updated = sharing.update_folder_selection(folder_id, share_id, self._owner(),
                                                           payload.get("video_ids"), payload.get("expected_revision"))
                 return self._json(200, {"share": updated})
@@ -77,30 +85,95 @@ class ShareRoutes:
         session = self._cookie(sharing.VIEW_COOKIE)
         return sharing.authorized_video(token, session, video_id) if video_id else sharing.authorized_view(token, session)
 
+    def _share_caption_payload(self, share):
+        if not share["subtitles_enabled"]:
+            return {"enabled": False}
+        video = store.get_video(share["video_id"], with_segments=True, owner=share["owner"])
+        if not video:
+            raise sharing.ShareError(410, "這個分享連結已無法使用。")
+        schema = captions.style_schema()
+        settings = video["settings"]
+        style = captions.clean_caption_style(settings)
+        defaults = {field["key"]: style[field["key"]] for field in schema["fields"]}
+        defaults.update(
+            caption_format="ass" if settings.get("caption_format") == "ass" else "vtt",
+            caption_mode=settings.get("caption_mode") if settings.get("caption_mode") in {
+                "auto", "original", "translated", "bilingual", "none"} else "bilingual",
+            caption_language_override=settings.get("caption_language_override")
+            if settings.get("caption_language_override") in {"original", "translated", "bilingual"} else None,
+        )
+        segments = [{key: row[key] for key in (
+            "id", "ordinal", "start_ms", "end_ms", "source_text", "translated_text",
+        )} for row in video["segments"]]
+        translations = [{key: row[key] for key in (
+            "id", "ordinal", "start_ms", "end_ms", "text",
+        )} for row in video["translation_cues"]]
+        revision = video.get("current_subtitle_revision") or 0
+        saved = store.get_active_subtitle_layout(video["id"], owner=share["owner"])
+        layout = None
+        if saved and saved["active"] and saved["base_subtitle_revision"] == revision:
+            rows = []
+            for index, segment in enumerate(segments):
+                row = captions._select_layout_for_segment(saved, segment, index)
+                if row is None:
+                    continue
+                rendered = {"cue_id": segment["id"], "ordinal": segment["ordinal"]}
+                for language in ("source", "translated"):
+                    lines = captions._layout_lines_for(row, language)
+                    if lines is not None:
+                        rendered[language] = {"raw_lines": lines}
+                rows.append(rendered)
+            # Only renderable lines and language context cross the guest boundary;
+            # layout history, notes, protection controls and owner metadata do not.
+            layout = {"layouts": rows}
+            mode = saved.get("layout_context", {}).get("language_mode")
+            if mode in {"original", "translated", "bilingual"}:
+                layout["language_mode"] = mode
+        return {
+            "enabled": True, "id": video["id"], "revision": revision,
+            "preference_scope": {"share_id": share["id"], "video_id": video["id"]},
+            "schema": schema, "duration_ms": video.get("duration_ms") or 0,
+            "settings": defaults, "segments": segments, "translation_cues": translations, "layout": layout,
+        }
+
     def _share_view_payload(self, token, access):
         share = access["share"]
+        caption_data = self._share_caption_payload(share)
         prefix = f"/s/{token}/"
         if share.get("folder_id") is not None:
             prefix += f"videos/{share['video_id']}/"
         tracks = []
-        if share["subtitles_enabled"] and store.list_segments(share["video_id"], owner=share["owner"]):
+        if caption_data["enabled"] and caption_data["segments"]:
             tracks = [
                 {"label": label, "language": language, "url": f"{prefix}captions/{mode}.vtt", "default": mode == "bilingual"}
                 for mode, label, language in (("original", "原文", "und"), ("translated", "繁體中文", "zh-Hant"),
                                               ("bilingual", "雙語", "zh-Hant"))
             ]
+        session = access.get("session") or self._cookie(sharing.VIEW_COOKIE)
+        if share.get("folder_id") is not None:
+            sharing.authorized_video(token, session, share["video_id"])
+        else:
+            sharing.authorized_view(token, session)
         return {
             "title": share["title"], "translated_title": share["translated_title"],
             "duration_ms": share["duration_ms"], "media_url": prefix + "media", "caption_tracks": tracks,
+            "captions": caption_data,
             "watermark": {"enabled": bool(share["watermark_enabled"]), "text": share["watermark_text"],
                           "viewer": access["viewer_email"]},
+            "ai": self._share_ai_payload(share["id"]),
             "expires_at": sharing._iso(access["expires_at"]),
         }
+
+    def _share_ai_payload(self, share_id):
+        with store.connect() as db:
+            return share_ai.viewer_payload(share_ai.policy(db, share_id))
 
     def _share_open(self, token):
         access = sharing.open_view(token, self._body(limit=4096), self.client_address[0])
         if access["share"].get("folder_id") is not None:
-            body = {"folder": sharing.folder_view(token, access["session"])}
+            folder = sharing.folder_view(token, access["session"])
+            folder["ai"] = self._share_ai_payload(access["share"]["id"])
+            body = {"folder": folder}
         else:
             body = {"view": self._share_view_payload(token, access)}
         payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -160,6 +233,30 @@ class ShareRoutes:
             mime_type = "application/octet-stream"
         return self._stream_object(share["media_key"], mime_type, cache_control="no-store", access_check=allowed)
 
+    def _share_progress(self, token, video_id, method):
+        access = self._shared_access(token, video_id)
+        share = access["share"]
+        if share.get("folder_id") is not None and video_id is None:
+            raise sharing.ShareError(404, "請先選取分享影片。")
+        video_id = share.get("video_id")
+        if not video_id:
+            raise sharing.ShareError(404, "找不到分享影片。")
+        user = auth.read_session(self._cookie(auth.COOKIE_NAME)) if auth.enabled() else None
+        if method == "GET":
+            position = membership.history_progress(user["email"], share["id"], video_id) if user else None
+            return self._json(200, {"position_ms": position})
+        payload = self._body(limit=4096)
+        position = payload.get("position_ms")
+        if type(position) is not int or position < 0:
+            raise sharing.ShareError(400, "觀看位置格式不正確。")
+        duration = max(0, int(share.get("duration_ms") or 0))
+        if duration:
+            if position > duration + 2000:
+                raise sharing.ShareError(400, "觀看位置超出影片長度。")
+            position = min(position, duration)
+        saved = membership.save_history(user["email"], share["id"], video_id, position) if user else False
+        return self._json(200, {"saved": saved})
+
     def _public_share(self, method, path):
         match = re.fullmatch(rf"/s/({sharing.TOKEN_PATTERN})(?:/(.*))?", path)
         if not match:
@@ -179,12 +276,24 @@ class ShareRoutes:
                 return self._json(202, result)
             if method == "POST" and action == "open":
                 return self._share_open(token)
+            if method in {"GET", "POST"} and action == "progress":
+                return self._share_progress(token, None, method)
             if method == "GET" and action == "status":
                 access = self._shared_access(token)
                 return self._json(200, {"active": True, "expires_at": sharing._iso(access["expires_at"])})
             if method == "GET" and action == "videos":
                 return self._json(200, {"folder": sharing.folder_view(token, self._cookie(sharing.VIEW_COOKIE))})
-            nested = re.fullmatch(r"videos/([A-Za-z0-9-]+)(?:/(media|status|captions/(?:original|translated|bilingual)\.vtt))?", action or "")
+            if method == "POST" and action == "ai":
+                return self._share_ask(token)
+            if method == "POST" and action == "ai/stop":
+                return self._share_ask_stop(token)
+            nested = re.fullmatch(r"videos/([A-Za-z0-9-]+)(?:/(media|status|progress|ai|ai/stop|captions/(?:original|translated|bilingual)\.vtt))?", action or "")
+            if method in {"GET", "POST"} and nested and nested[2] == "progress":
+                return self._share_progress(token, nested[1], method)
+            if method == "POST" and nested and nested[2] == "ai":
+                return self._share_ask(token, nested[1])
+            if method == "POST" and nested and nested[2] == "ai/stop":
+                return self._share_ask_stop(token, nested[1])
             if method == "GET" and nested:
                 video_id, resource = nested.groups()
                 access = self._shared_access(token, video_id)

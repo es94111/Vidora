@@ -1,5 +1,6 @@
 import http.client
 import ipaddress
+import math
 import re
 import socket
 import urllib.error
@@ -312,8 +313,36 @@ def is_youtube_playlist_url(url):
     return youtube_host and bool(urllib.parse.parse_qs(parsed.query).get("list"))
 
 
+def youtube_single_video_url(url):
+    """The canonical single-video target of a YouTube URL that also has a playlist."""
+    if not is_youtube_playlist_url(url):
+        return None
+    parsed = urllib.parse.urlsplit(url)
+    video_id = urllib.parse.parse_qs(parsed.query).get("v", [""])[0]
+    if (parsed.hostname or "").lower() == "youtu.be":
+        video_id = parsed.path.strip("/").split("/")[0]
+    if not YOUTUBE_VIDEO_ID.fullmatch(video_id):
+        return None
+    return f"https://www.youtube.com/watch?v={video_id}"
+
+
+def youtube_thumbnail_url(value, video_id):
+    """Only use HTTPS YouTube image hosts, never arbitrary metadata URLs."""
+    try:
+        parsed = urllib.parse.urlsplit(str(value or ""))
+        host = (parsed.hostname or "").lower()
+        if (parsed.scheme == "https" and not parsed.username and not parsed.password
+                and parsed.port in (None, 443)
+                and (host in {"ytimg.com", "ggpht.com"}
+                     or host.endswith((".ytimg.com", ".ggpht.com")))):
+            return urllib.parse.urlunsplit(parsed)
+    except ValueError:
+        pass
+    return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+
+
 def extract_youtube_playlist(url):
-    """Read a flat list of all YouTube playlist entries without downloading media."""
+    """Read all flat playlist metadata, including skipped positions, without media."""
     try:
         import yt_dlp
     except ImportError as error:
@@ -331,40 +360,60 @@ def extract_youtube_playlist(url):
         "socket_timeout": 20,
         "retries": 2,
     }
+    entries, skipped_entries, seen = [], [], set()
     with downloader_class(options) as downloader:
         info = downloader.extract_info(safe_url, download=False)
-    if not isinstance(info, dict) or info.get("entries") is None:
-        raise ValueError("這個網址不是可讀取的 YouTube 播放清單。")
+        if not isinstance(info, dict) or info.get("entries") is None:
+            raise ValueError("這個網址不是可讀取的 YouTube 播放清單。")
+        try:
+            total_count = max(0, int(info.get("playlist_count")))
+        except (TypeError, ValueError, OverflowError):
+            total_count = None
+        # yt-dlp can return lazy entries; consume them before closing its client.
+        for position, entry in enumerate(info["entries"], 1):
+            entry = entry if isinstance(entry, dict) else {}
+            video_id = str(entry.get("id") or "").strip()
+            title = " ".join(str(entry.get("title") or "").split())[:160]
+            reason = ""
+            if (entry.get("availability") in {"private", "premium_only", "subscriber_only", "needs_auth", "unavailable"}
+                    or title.casefold() in {"[private video]", "[deleted video]"}):
+                reason = "私人、已刪除或需要額外授權的影片，無法匯入。"
+            elif not YOUTUBE_VIDEO_ID.fullmatch(video_id):
+                reason = "YouTube 未提供可匯入的影片識別碼。"
+            elif video_id in seen:
+                reason = "重複的影片，僅保留第一次出現的項目。"
+            if reason:
+                skipped_entries.append({"position": position, "title": title or "無法提供的影片", "reason": reason})
+                continue
+            seen.add(video_id)
+            try:
+                duration = float(entry.get("duration"))
+                duration_ms = round(duration * 1000) if math.isfinite(duration) and duration >= 0 else None
+            except (TypeError, ValueError, OverflowError):
+                duration_ms = None
+            thumbnails = entry.get("thumbnails") or []
+            thumbnail = entry.get("thumbnail") or next(
+                (item.get("url") for item in reversed(thumbnails) if isinstance(item, dict) and item.get("url")), "",
+            )
+            entries.append({
+                "id": video_id,
+                "title": title or f"YouTube 影片 {video_id}",
+                "url": f"https://www.youtube.com/watch?v={video_id}",
+                "position": position,
+                "duration_ms": duration_ms,
+                "thumbnail_url": youtube_thumbnail_url(thumbnail, video_id),
+            })
 
-    try:
-        total_count = max(0, int(info.get("playlist_count")))
-    except (TypeError, ValueError, OverflowError):
-        total_count = None
-    skipped_count = 0
-    entries = []
-    for entry in info["entries"]:
-        if not isinstance(entry, dict):
-            skipped_count += 1
-            continue
-        video_id = str(entry.get("id") or "").strip()
-        if not YOUTUBE_VIDEO_ID.fullmatch(video_id):
-            skipped_count += 1
-            continue
-        title = " ".join(str(entry.get("title") or "").split())[:160]
-        entries.append({
-            "id": video_id,
-            "title": title or f"YouTube 影片 {video_id}",
-            "url": f"https://www.youtube.com/watch?v={video_id}",
-        })
-
-    if not entries:
+    if not entries and not skipped_entries:
         raise ValueError("播放清單中沒有可匯入的影片。")
+    observed_count = len(entries) + len(skipped_entries)
     return {
         "title": " ".join(str(info.get("title") or "").split())[:160],
         "entries": entries,
-        "skipped_count": skipped_count,
-        "truncated": False,
-        "total_count": total_count,
+        "skipped_entries": skipped_entries,
+        "skipped_count": len(skipped_entries),
+        "truncated": total_count is not None and total_count > observed_count,
+        "total_count": total_count if total_count is not None else observed_count,
     }
 
 

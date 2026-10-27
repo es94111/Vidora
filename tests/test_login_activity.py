@@ -3,9 +3,9 @@ import json
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from vidora import alerts, auth, login_activity, migrations, store
+from vidora import alerts, auth, login_activity, membership, migrations, store
 
-from .test_admin import OWNER, AdminApiTestCase, AdminStoreTestCase
+from .test_admin import ADMIN, OWNER, AdminApiTestCase, AdminStoreTestCase
 
 
 CHROME = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/120.0 Safari/537.36"
@@ -32,7 +32,7 @@ class LoginActivityStoreTests(AdminStoreTestCase):
             tables = {row["name"] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
             self.assertEqual(migrations.current_version(db), migrations.LATEST_VERSION)
         self.assertIn("user_login_activity", tables)
-        self.assertEqual(migrations.LATEST_VERSION, 32)
+        self.assertEqual(migrations.LATEST_VERSION, 35)
 
     def test_success_and_failure_store_device_reason_and_location(self):
         success = self.record(ip_address="203.0.113.10", user_agent=CHROME)
@@ -168,6 +168,7 @@ class LoginActivityCallbackTests(AdminStoreTestCase):
         event = login_activity.list_for(OWNER)[0]
         self.assertEqual((event["status"], event["reason"]), ("failed", "unverified_email"))
         blocked = "blocked@example.com"
+        membership.update_settings(ADMIN, {"registration_open": False, "guest_monthly_limit": 10})
         with mock.patch.object(auth.urllib.request, "urlopen", side_effect=[
                 self.response({"access_token": "token"}), self.response(self.identity(blocked))]):
             with self.assertRaises(PermissionError):

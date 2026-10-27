@@ -1,4 +1,5 @@
 import json
+import os
 import threading
 import unittest
 from unittest import mock
@@ -12,38 +13,390 @@ OTHER_OWNER = "someone@example.com"
 
 
 class UrlImportRouteTests(ApiTestCase):
-    def test_youtube_playlist_entries_become_independent_processing_jobs(self):
-        playlist = {
-            "title": "課程播放清單",
-            "entries": [
-                {"id": "abcdefghijk", "title": "第一課", "url": "https://www.youtube.com/watch?v=abcdefghijk"},
-                {"id": "lmnopqrstuv", "title": "第二課", "url": "https://www.youtube.com/watch?v=lmnopqrstuv"},
-            ],
-            "skipped_count": 1,
-            "truncated": False,
-            "total_count": 3,
-        }
-        with mock.patch.object(server, "_validate_public_url", side_effect=lambda url: url), mock.patch.object(server, "is_youtube_playlist_url", return_value=True), mock.patch.object(server, "extract_youtube_playlist", return_value=playlist), mock.patch.object(server, "_start_processing_job") as start_job:
-            status, payload = self.request("POST", "/api/videos/import-url", {
-                "url": "https://www.youtube.com/playlist?list=PL123",
+    playlist = {
+        "title": "課程播放清單",
+        "entries": [
+            {"id": "abcdefghijk", "title": "第一課", "url": "https://www.youtube.com/watch?v=abcdefghijk"},
+            {"id": "lmnopqrstuv", "title": "第二課", "url": "https://www.youtube.com/watch?v=lmnopqrstuv"},
+        ],
+        "skipped_count": 1,
+        "truncated": False,
+        "total_count": 3,
+    }
+
+    def preview(self, **extra):
+        with mock.patch.object(server, "_validate_public_url", side_effect=lambda url: url), \
+                mock.patch.object(server, "is_youtube_playlist_url", return_value=True), \
+                mock.patch.object(server, "extract_youtube_playlist", return_value=self.playlist):
+            return self.request("POST", "/api/videos/import-url", {
+                "url": "https://www.youtube.com/playlist?list=PL123", **extra,
+            })
+
+    def row_counts(self):
+        with store.connect() as db:
+            return tuple(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                         for table in ("videos", "processing_jobs"))
+
+    def test_youtube_playlist_preview_creates_nothing_until_selected_confirmation(self):
+        with mock.patch.object(server, "_start_processing_job") as start_job:
+            status, preview = self.preview()
+            self.assertEqual(status, 200)
+            self.assertEqual(preview["playlist_title"], "課程播放清單")
+            self.assertEqual(preview["skipped_count"], 1)
+            self.assertEqual(preview["total_count"], 3)
+            self.assertEqual([entry["id"] for entry in preview["entries"]],
+                             ["abcdefghijk", "lmnopqrstuv"])
+            self.assertEqual(self.row_counts(), (0, 0))
+            start_job.assert_not_called()
+
+            status, payload = self.request("POST", "/api/videos/import-url/confirm", {
+                "preview_id": preview["preview_id"],
+                "selected_ids": ["abcdefghijk", "lmnopqrstuv"],
             })
 
         self.assertEqual(status, 202)
-        self.assertEqual(payload["playlist_title"], "課程播放清單")
         self.assertEqual(payload["imported_count"], 2)
         self.assertEqual(payload["skipped_count"], 1)
         self.assertEqual(len(payload["videos"]), 2)
         self.assertEqual(len(payload["jobs"]), 2)
         self.assertEqual(start_job.call_count, 2)
-        for video, job, expected_url in zip(
-                payload["videos"], payload["jobs"],
-                (entry["url"] for entry in playlist["entries"])):
+        for video, job, entry in zip(payload["videos"], payload["jobs"], self.playlist["entries"]):
+            expected_url = f"https://www.youtube.com/watch?v={entry['id']}"
             stored_video = store.get_video(video["id"], owner=OWNER)
             stored_job = store.get_processing_job(job["id"], owner=OWNER)
             self.assertEqual(stored_video["source_url"], expected_url)
             self.assertEqual(stored_job["video_id"], video["id"])
             self.assertEqual(stored_job["kind"], "pipeline")
             self.assertEqual(stored_job["params"]["source_url"], expected_url)
+
+    def test_confirmation_imports_only_the_selected_snapshot_entries_with_folder_and_language(self):
+        folder = store.create_folder("指定資料夾", owner=OWNER)
+        with mock.patch.object(server, "_validate_public_url", side_effect=lambda url: url), \
+                mock.patch.object(server, "is_youtube_playlist_url", return_value=True), \
+                mock.patch.object(server, "extract_youtube_playlist", return_value=self.playlist), \
+                mock.patch.object(server, "_start_processing_job") as start_job:
+            status, preview = self.request("POST", "/api/videos/import-url", {
+                "url": "https://www.youtube.com/playlist?list=PL123",
+                "folder_id": folder["id"],
+                "language_selection": {"mode": "fixed", "ids": ["en"]},
+            })
+            self.assertEqual(status, 200)
+            status, result = self.request("POST", "/api/videos/import-url/confirm", {
+                "preview_id": preview["preview_id"], "selected_ids": ["lmnopqrstuv"],
+            })
+        self.assertEqual(status, 202)
+        self.assertEqual(len(result["videos"]), 1)
+        self.assertEqual(start_job.call_count, 1)
+        video = store.get_video(result["videos"][0]["id"], owner=OWNER)
+        job = store.get_processing_job(result["jobs"][0]["id"], owner=OWNER)
+        self.assertEqual(video["folder_id"], folder["id"])
+        self.assertEqual(video["language_mode"], "fixed")
+        self.assertEqual(video["language_ids_json"], '["en"]')
+        self.assertEqual(video["source_url"], "https://www.youtube.com/watch?v=lmnopqrstuv")
+        self.assertEqual(job["params"]["language"], {"mode": "fixed", "ids": ["en"]})
+
+    def test_zero_and_non_snapshot_selections_do_not_create_videos_or_jobs(self):
+        status, preview = self.preview()
+        self.assertEqual(status, 200)
+        for selected_ids in (["https://youtube.com/watch?v=abcdefghijk"], [{"id": "abcdefghijk"}], "abcdefghijk"):
+            with self.assertRaises(ValueError):
+                store.consume_playlist_import_preview(preview["preview_id"], selected_ids, OWNER)
+            self.assertEqual(self.row_counts(), (0, 0))
+        for selected_ids in ([], ["not-in-this-playlist"]):
+            status, _ = self.request("POST", "/api/videos/import-url/confirm", {
+                "preview_id": preview["preview_id"], "selected_ids": selected_ids,
+            })
+            self.assertEqual(status, 400)
+            self.assertEqual(self.row_counts(), (0, 0))
+        status, result = self.request("POST", "/api/videos/import-url/confirm", {
+            "preview_id": preview["preview_id"], "selected_ids": ["abcdefghijk"],
+        })
+        self.assertEqual(status, 202)
+        self.assertEqual(result["imported_count"], 1)
+        self.assertEqual(self.row_counts(), (1, 1))
+
+    def test_owner_isolation_and_expiry_prevent_confirmation(self):
+        preview = store.create_playlist_import_preview(
+            OWNER, "https://www.youtube.com/playlist?list=PL123", self.playlist,
+        )
+        with self.assertRaises(store.PlaylistPreviewNotFound):
+            store.consume_playlist_import_preview(
+                preview["preview_id"], ["abcdefghijk"], OTHER_OWNER,
+            )
+        self.assertIsNone(store.cancel_playlist_import_preview(preview["preview_id"], OTHER_OWNER))
+        with store.connect() as db:
+            db.execute("UPDATE playlist_import_previews SET expires_at = '2000-01-01T00:00:00+00:00' WHERE id = ?",
+                       (preview["preview_id"],))
+        status, _ = self.request("POST", "/api/videos/import-url/confirm", {
+            "preview_id": preview["preview_id"], "selected_ids": ["abcdefghijk"],
+        })
+        self.assertEqual(status, 409)
+        self.assertEqual(self.row_counts(), (0, 0))
+        with store.connect() as db:
+            state = db.execute("SELECT state FROM playlist_import_previews WHERE id = ?",
+                               (preview["preview_id"],)).fetchone()[0]
+        self.assertEqual(state, "expired")
+
+    def test_cancelled_preview_never_creates_jobs(self):
+        status, preview = self.preview()
+        self.assertEqual(status, 200)
+        status, cancelled = self.request("POST", "/api/videos/import-url/cancel", {
+            "preview_id": preview["preview_id"],
+        })
+        self.assertEqual(status, 200)
+        self.assertTrue(cancelled["cancelled"])
+        status, _ = self.request("POST", "/api/videos/import-url/confirm", {
+            "preview_id": preview["preview_id"], "selected_ids": ["abcdefghijk"],
+        })
+        self.assertEqual(status, 409)
+        self.assertEqual(self.row_counts(), (0, 0))
+
+    def test_replay_returns_previous_outcome_and_changed_selection_conflicts(self):
+        status, preview = self.preview()
+        self.assertEqual(status, 200)
+        with mock.patch.object(server, "_start_processing_job") as start_job:
+            body = {"preview_id": preview["preview_id"], "selected_ids": ["abcdefghijk"]}
+            status, first = self.request("POST", "/api/videos/import-url/confirm", body)
+            replay_status, replay = self.request("POST", "/api/videos/import-url/confirm", body)
+            changed_status, _ = self.request("POST", "/api/videos/import-url/confirm", {
+                "preview_id": preview["preview_id"], "selected_ids": ["lmnopqrstuv"],
+            })
+        self.assertEqual((status, replay_status, changed_status), (202, 202, 409))
+        self.assertFalse(first["replayed"])
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(first["videos"], replay["videos"])
+        self.assertEqual(first["jobs"], replay["jobs"])
+        self.assertEqual(self.row_counts(), (1, 1))
+        self.assertEqual(start_job.call_count, 2)
+
+    def test_replay_rejects_changed_auto_process_and_preserves_original_outcome_after_restart(self):
+        selected_ids = ["abcdefghijk", "lmnopqrstuv"]
+        for index, auto_process in enumerate((False, True), 1):
+            with self.subTest(auto_process=auto_process):
+                preview = store.create_playlist_import_preview(
+                    OWNER, "https://www.youtube.com/playlist?list=PL123", self.playlist,
+                )
+                first, replayed = store.consume_playlist_import_preview(
+                    preview["preview_id"], selected_ids, OWNER, auto_process=auto_process,
+                )
+                self.assertFalse(replayed)
+                self.assertTrue(all(job["auto_process"] == auto_process for job in first["jobs"]))
+                store.initialize()
+                with mock.patch.object(server.ai, "has_transcription_key", return_value=not auto_process), \
+                        mock.patch.object(server.ai, "has_api_key", return_value=True), \
+                        mock.patch.object(server, "_start_processing_job") as start_job:
+                    status, _ = self.request("POST", "/api/videos/import-url/confirm", {
+                        "preview_id": preview["preview_id"], "selected_ids": selected_ids,
+                    })
+                self.assertEqual(status, 409)
+                start_job.assert_not_called()
+                replay, replayed = store.consume_playlist_import_preview(
+                    preview["preview_id"], selected_ids, OWNER, auto_process=auto_process,
+                )
+                self.assertTrue(replayed)
+                self.assertEqual(replay, first)
+                self.assertEqual(self.row_counts(), (index * 2, index * 2))
+
+    def test_concurrent_confirmation_creates_only_one_set_of_jobs(self):
+        preview = store.create_playlist_import_preview(
+            OWNER, "https://www.youtube.com/playlist?list=PL123", self.playlist,
+        )
+        barrier = threading.Barrier(2)
+        outcomes = []
+        errors = []
+
+        def confirm():
+            barrier.wait()
+            try:
+                outcomes.append(store.consume_playlist_import_preview(
+                    preview["preview_id"], ["abcdefghijk", "lmnopqrstuv"], OWNER,
+                ))
+            except Exception as error:
+                errors.append(error)
+
+        threads = [threading.Thread(target=confirm) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
+        self.assertEqual(len(outcomes), 2)
+        self.assertEqual(sorted(replayed for _, replayed in outcomes), [False, True])
+        self.assertEqual(self.row_counts(), (2, 2))
+        self.assertEqual({tuple(video["id"] for video in outcome["videos"])
+                          for outcome, _ in outcomes},
+                         {tuple(video["id"] for video in outcomes[0][0]["videos"])})
+
+    def test_preview_rejects_foreign_folders_and_guest_jobs_without_protected_roles(self):
+        foreign_folder = store.create_folder("別人的資料夾", owner=OTHER_OWNER)
+        status, _ = self.preview(folder_id=foreign_folder["id"])
+        self.assertEqual(status, 400)
+        self.assertEqual(self.row_counts(), (0, 0))
+
+        with store.connect() as db:
+            db.execute(
+                "INSERT INTO admin_users(email, membership_role, created_at, updated_at) "
+                "VALUES (?, 'guest', '2025-01-01T00:00:00+00:00', '2025-01-01T00:00:00+00:00')",
+                (OWNER,),
+            )
+        preview = store.create_playlist_import_preview(
+            OWNER, "https://www.youtube.com/playlist?list=PL123", self.playlist,
+        )
+        with self.assertRaisesRegex(ValueError, "訪客無法建立"):
+            store.consume_playlist_import_preview(preview["preview_id"], ["abcdefghijk"], OWNER)
+        self.assertEqual(self.row_counts(), (0, 0))
+        role_names = ("VIDORA_ADMIN_EMAILS", "VIDORA_OPERATOR_EMAILS", "VIDORA_VIEWER_EMAILS")
+        for role_name in role_names:
+            deployment_roles = {name: OWNER if name == role_name else "" for name in role_names}
+            with mock.patch.dict(os.environ, deployment_roles):
+                outcome, replayed = store.consume_playlist_import_preview(
+                    preview["preview_id"], ["abcdefghijk"], OWNER,
+                )
+            self.assertFalse(replayed)
+            self.assertEqual(outcome["imported_count"], 1)
+            preview = store.create_playlist_import_preview(
+                OWNER, "https://www.youtube.com/playlist?list=PL123", self.playlist,
+            )
+        self.assertEqual(self.row_counts(), (3, 3))
+
+    def test_confirmation_normalizes_ids_preserves_order_and_replays_after_restart(self):
+        folder = store.create_folder("確認時改選", owner=OWNER)
+        existing = store.create_video("原有影片", folder_id=folder["id"], owner=OWNER)
+        store.save_lexicon(OWNER, [{"source": "AI", "target": "人工智慧"}])
+        corrections = {"revision": 7, "rules": [{"source": "wrong", "target": "right", "note": ""}]}
+        preview = store.create_playlist_import_preview(
+            OWNER, "https://www.youtube.com/playlist?list=PL123", self.playlist,
+            corrections=corrections,
+        )
+        with store.connect() as db:
+            revision = db.execute("SELECT revision FROM folders WHERE id = ?", (folder["id"],)).fetchone()[0]
+        body = {
+            "preview_id": preview["preview_id"],
+            "selected_ids": ["lmnopqrstuv", "abcdefghijk", "lmnopqrstuv"],
+            "folder_id": folder["id"], "language_selection": {"mode": "fixed", "ids": ["ja"]},
+        }
+        with mock.patch.object(server, "_start_processing_job"), \
+                mock.patch.object(store, "create_video", side_effect=AssertionError("nested video transaction")), \
+                mock.patch.object(store, "create_processing_job", side_effect=AssertionError("nested job transaction")):
+            status, first = self.request("POST", "/api/videos/import-url/confirm", body)
+        self.assertEqual(status, 202)
+        self.assertEqual([video["source_url"].split("=")[-1] for video in first["videos"]],
+                         ["abcdefghijk", "lmnopqrstuv"])
+        self.assertEqual([video["folder_position"] for video in first["videos"]],
+                         [existing["folder_position"] + 1, existing["folder_position"] + 2])
+        for video, job in zip(first["videos"], first["jobs"]):
+            self.assertEqual(video["folder_id"], folder["id"])
+            self.assertEqual(job["language"], "ja")
+            self.assertEqual(job["input_revision"], 0)
+            self.assertEqual(job["params"]["corrections"], corrections)
+            self.assertEqual(job["glossary"], [{"source": "AI", "target": "人工智慧", "note": ""}])
+            self.assertEqual(store.list_job_events(job["id"], owner=OWNER)[0]["message"], "工作已排入佇列。")
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT revision FROM folders WHERE id = ?", (folder["id"],)).fetchone()[0],
+                             revision + 2)
+        store.initialize()
+        with store.connect() as db:
+            db.execute("UPDATE playlist_import_previews SET expires_at = '2000-01-01' WHERE id = ?",
+                       (preview["preview_id"],))
+        with mock.patch.object(server, "_start_processing_job"):
+            status, replay = self.request("POST", "/api/videos/import-url/confirm", {
+                **body, "selected_ids": ["abcdefghijk", "lmnopqrstuv"],
+            })
+            for changed in ({"folder_id": None}, {"language_selection": {"mode": "auto", "ids": []}}):
+                changed_status, _ = self.request("POST", "/api/videos/import-url/confirm", {**body, **changed})
+                self.assertEqual(changed_status, 409)
+        self.assertEqual(status, 202)
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["videos"], first["videos"])
+        self.assertEqual(replay["jobs"], first["jobs"])
+        self.assertEqual(self.row_counts(), (3, 2))
+        self.assertNotEqual(store.DB_PATH.read_bytes()[:16], b"SQLite format 3\x00")
+
+    def test_failed_creation_rolls_back_consumption_videos_jobs_events_and_folder_changes(self):
+        preview = store.create_playlist_import_preview(OWNER, "https://youtube.com/playlist?list=PL123", self.playlist)
+        with store.connect() as db:
+            before_folders = [tuple(row) for row in db.execute("SELECT * FROM folders ORDER BY id")]
+            db.execute("CREATE TRIGGER fail_second_job BEFORE INSERT ON job_events "
+                       "WHEN (SELECT COUNT(*) FROM job_events) > 0 "
+                       "BEGIN SELECT RAISE(ABORT, 'injected event failure'); END")
+        with self.assertRaisesRegex(Exception, "injected event failure"):
+            store.consume_playlist_import_preview(preview["preview_id"], ["abcdefghijk", "lmnopqrstuv"], OWNER)
+        self.assertEqual(self.row_counts(), (0, 0))
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM job_events").fetchone()[0], 0)
+            self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM folders ORDER BY id")], before_folders)
+            row = db.execute("SELECT state, outcome_json FROM playlist_import_previews WHERE id = ?",
+                             (preview["preview_id"],)).fetchone()
+            self.assertEqual(tuple(row), ("active", None))
+            db.execute("DROP TRIGGER fail_second_job")
+        outcome, replayed = store.consume_playlist_import_preview(
+            preview["preview_id"], ["abcdefghijk", "lmnopqrstuv"], OWNER,
+        )
+        self.assertFalse(replayed)
+        self.assertEqual(outcome["imported_count"], 2)
+        self.assertEqual(self.row_counts(), (2, 2))
+
+    def test_expiry_is_durable_even_when_selection_or_options_are_invalid(self):
+        _, preview = self.preview()
+        with store.connect() as db:
+            db.execute("UPDATE playlist_import_previews SET expires_at = '2000-01-01' WHERE id = ?",
+                       (preview["preview_id"],))
+        with self.assertRaises(store.PlaylistPreviewConflict):
+            store.consume_playlist_import_preview(
+                preview["preview_id"], ["https://arbitrary.example/video"], OWNER, folder_id={},
+            )
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT state FROM playlist_import_previews WHERE id = ?",
+                                        (preview["preview_id"],)).fetchone()[0], "expired")
+        self.assertEqual(self.row_counts(), (0, 0))
+
+    def test_all_unavailable_entries_can_be_previewed_but_not_scheduled(self):
+        playlist = {"title": "私人清單", "entries": [], "skipped_count": 1, "total_count": 1,
+                    "skipped_entries": [{"position": 1, "title": "私人影片", "reason": "需要授權。"}]}
+        with mock.patch.object(server, "extract_youtube_playlist", return_value=playlist), \
+                mock.patch.object(server, "_validate_public_url", side_effect=lambda url: url), \
+                mock.patch.object(server, "_start_processing_job") as start:
+            status, result = self.request("POST", "/api/videos/import-url", {
+                "url": "https://www.youtube.com/playlist?list=PL123",
+            })
+        self.assertEqual(status, 200)
+        self.assertEqual(result["entries"], [])
+        self.assertEqual(result["skipped_entries"][0]["reason"], "需要授權。")
+        self.assertEqual(self.row_counts(), (0, 0))
+        start.assert_not_called()
+
+    def test_mixed_watch_url_can_import_only_the_current_video_without_extracting_playlist(self):
+        with mock.patch.object(server, "_validate_public_url", side_effect=lambda url: url), \
+                mock.patch.object(server, "extract_youtube_playlist") as extract, \
+                mock.patch.object(server, "_start_processing_job"):
+            status, result = self.request("POST", "/api/videos/import-url", {
+                "url": "https://www.youtube.com/watch?v=abcdefghijk&list=PL123", "import_mode": "single",
+            })
+        self.assertEqual(status, 202)
+        extract.assert_not_called()
+        self.assertEqual(result["video"]["source_url"], "https://www.youtube.com/watch?v=abcdefghijk")
+        self.assertEqual(self.row_counts(), (1, 1))
+
+    def test_invalid_mode_or_single_choice_without_current_video_never_creates_rows(self):
+        with mock.patch.object(server, "_validate_public_url", side_effect=lambda url: url):
+            for url, mode in (("https://youtube.com/playlist?list=PL123", "single"),
+                              ("https://example.com/video.mp4", "playlist"),
+                              ("https://youtube.com/playlist?list=PL123", {"bad": True})):
+                status, _ = self.request("POST", "/api/videos/import-url", {"url": url, "import_mode": mode})
+                self.assertEqual(status, 400)
+        self.assertEqual(self.row_counts(), (0, 0))
+
+    def test_falsy_non_string_modes_are_rejected_before_extracting_metadata(self):
+        with mock.patch.object(server, "_validate_public_url", side_effect=lambda url: url), \
+                mock.patch.object(server, "extract_youtube_playlist") as extract:
+            for mode in ([], {}, False):
+                status, _ = self.request("POST", "/api/videos/import-url", {
+                    "url": "https://youtube.com/playlist?list=PL123", "import_mode": mode,
+                })
+                self.assertEqual(status, 400)
+        extract.assert_not_called()
+        self.assertEqual(self.row_counts(), (0, 0))
 
     def test_a_regular_video_url_keeps_the_single_video_response(self):
         with mock.patch.object(server, "_validate_public_url", side_effect=lambda url: url), mock.patch.object(server, "is_youtube_playlist_url", return_value=False), mock.patch.object(server, "extract_youtube_playlist") as extract, mock.patch.object(server, "_start_processing_job"):
@@ -275,6 +628,29 @@ class PipelineHandlerTests(StoreTestCase):
         self.assertEqual(updated["source_url"], "https://example.com/v")
         self.assertEqual(self.storage.objects[updated["media_key"]], b"fresh-bytes")
         self.assertEqual(finished["result_asset_id"], store.latest_media_asset_id(video["id"]))
+
+    def test_one_playlist_download_failure_does_not_fail_other_selected_jobs(self):
+        preview = store.create_playlist_import_preview(
+            OWNER, "https://www.youtube.com/playlist?list=PL123", UrlImportRouteTests.playlist,
+        )
+        outcome, _ = store.consume_playlist_import_preview(
+            preview["preview_id"], ["abcdefghijk", "lmnopqrstuv"], OWNER, auto_process=False,
+        )
+        source = self.make_source(b"available-media")
+        service = self.make_service()
+        with mock.patch.object(server, "download_video", side_effect=[
+            ValueError("這部影片已設為私人，無法下載。"), ("第二課", 1000, source),
+        ]):
+            failed = service.run_job(outcome["jobs"][0]["id"])
+            completed = service.run_job(outcome["jobs"][1]["id"])
+        self.assertEqual(failed["status"], "failed")
+        self.assertIn("私人", failed["error"])
+        self.assertEqual(completed["status"], "completed")
+        self.assertEqual(completed["step"], "影片已下載")
+        self.assertFalse(store.get_video(outcome["videos"][0]["id"], owner=OWNER)["media_key"])
+        self.assertTrue(store.get_video(outcome["videos"][1]["id"], owner=OWNER)["media_key"])
+        events = store.list_job_events(failed["id"], owner=OWNER)
+        self.assertTrue(any("私人" in event["message"] for event in events))
 
     def test_a_retry_that_already_downloaded_does_not_download_again(self):
         video = store.create_video("舊影片", owner=OWNER)
