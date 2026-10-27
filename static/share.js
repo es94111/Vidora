@@ -147,6 +147,19 @@
       pending.delete(controller);
     }
   }
+  async function sessionInfo() {
+    try {
+      return await request("viewer");
+    } catch { return null; }
+  }
+  async function showViewerAccount() {
+    const link = $("shareHistoryLink");
+    const session = await sessionInfo();
+    const email = typeof session?.email === "string" ? session.email : "";
+    if (!session?.authenticated || !email) return;
+    link.textContent = `${email}：個人觀看紀錄`;
+    link.title = "已登入 Vidora";
+  }
   function progressAction() {
     return folderMode && selectedVideo ? `videos/${selectedVideo}/progress` : "progress";
   }
@@ -928,6 +941,173 @@
   function askPath() {
     return folderMode && selectedVideo ? `videos/${encodeURIComponent(selectedVideo)}/ai` : "ai";
   }
+  /* --- answer rendering ---------------------------------------------------
+     The answer is written straight into DOM nodes: nothing the model wrote is
+     ever read back as markup, so a reply can never turn into a script. Only an
+     absolute http(s) address becomes a link, and the moments in the text become
+     seek buttons, the same way the signed-in reader offers them. */
+  const SAFE_LINK = /^https?:\/\/[^\s]+$/i;
+  const INLINE_TIMESTAMP = /(?<![\d:.])((?:\d{1,2}:)?\d{1,2}:\d{2})(?![\d:])/g;
+  const INLINE_MARKDOWN = /(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\*[^*\n]+\*|_[^_\n]+_|\[[^\]\n]+\]\([^)\s]+\))/g;
+  const LIST_ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+  const HEADING = /^(#{1,6})\s+(.*)$/;
+  const RULE = /^\s*((?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/;
+  const FENCE = /^\s*```\s*([A-Za-z0-9_+-]*)\s*$/;
+  function askLinkTarget(value) {
+    const text = String(value ?? "").trim();
+    return SAFE_LINK.test(text) ? text : null;
+  }
+  function parseTimestamp(text) {
+    const parts = String(text ?? "").split(":").map(Number);
+    if (parts.some((part) => !Number.isInteger(part) || part < 0)) return null;
+    if (parts.length === 2) return (parts[0] * 60 + parts[1]) * 1000;
+    if (parts.length === 3) return (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000;
+    return null;
+  }
+  function seekSharedVideo(milliseconds) {
+    if (!checkExpiry()) return;
+    video.currentTime = milliseconds / 1000;
+    video.play?.()?.catch?.(() => {});
+    message("sharePlayerMessage", `已跳到 ${listDuration(milliseconds)}。`);
+  }
+  /* A moment is only a button while it is inside the shared video. */
+  function timestampWithinVideo(milliseconds) {
+    const seconds = Number(video.duration);
+    if (!Number.isFinite(seconds) || seconds <= 0) return true;
+    return milliseconds >= 0 && milliseconds <= seconds * 1000;
+  }
+  function appendTimestampNode(parent, text) {
+    const milliseconds = parseTimestamp(text);
+    if (milliseconds === null || !timestampWithinVideo(milliseconds)) {
+      parent.append(document.createTextNode(text));
+      return;
+    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "share-ask-timestamp";
+    button.textContent = text;
+    button.title = `跳到 ${listDuration(milliseconds)}`;
+    button.setAttribute("aria-label", `跳到影片的 ${text}`);
+    button.addEventListener("click", () => seekSharedVideo(milliseconds));
+    parent.append(button);
+  }
+  function appendTextWithMoments(parent, text) {
+    const source = String(text ?? "");
+    let index = 0;
+    INLINE_TIMESTAMP.lastIndex = 0;
+    let found = INLINE_TIMESTAMP.exec(source);
+    while (found) {
+      if (found.index > index) parent.append(document.createTextNode(source.slice(index, found.index)));
+      appendTimestampNode(parent, found[1]);
+      index = found.index + found[1].length;
+      found = INLINE_TIMESTAMP.exec(source);
+    }
+    if (index < source.length) parent.append(document.createTextNode(source.slice(index)));
+  }
+  function appendInlineMarkdown(parent, text) {
+    String(text ?? "").split(INLINE_MARKDOWN).forEach((piece) => {
+      if (!piece) return;
+      const link = /^\[([^\]\n]+)\]\(([^)\s]+)\)$/.exec(piece);
+      if (link) {
+        const target = askLinkTarget(link[2]);
+        if (!target) {
+          appendTextWithMoments(parent, piece);
+          return;
+        }
+        const anchor = document.createElement("a");
+        anchor.href = target;
+        anchor.target = "_blank";
+        anchor.rel = "noopener noreferrer";
+        anchor.textContent = link[1];
+        parent.append(anchor);
+        return;
+      }
+      const wrapped = /^(\*\*|__|`|\*|_)([\s\S]+)\1$/.exec(piece);
+      if (wrapped) {
+        const marker = wrapped[1];
+        // Code and emphasis keep their text as it is: a moment inside code is
+        // not a moment, so it stays plain text instead of becoming a button.
+        const element = document.createElement(marker === "`" ? "code" : marker.length === 2 ? "strong" : "em");
+        element.textContent = wrapped[2];
+        parent.append(element);
+        return;
+      }
+      String(piece).split("\n").forEach((line, position) => {
+        if (position) parent.append(document.createElement("br"));
+        if (line) appendTextWithMoments(parent, line);
+      });
+    });
+  }
+  function renderAnswerBlocks(parent, text) {
+    const lines = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");
+    let index = 0;
+    while (index < lines.length) {
+      const line = lines[index];
+      if (!line.trim()) { index += 1; continue; }
+      const fence = FENCE.exec(line);
+      if (fence) {
+        const body = [];
+        index += 1;
+        while (index < lines.length && !/^\s*```\s*$/.test(lines[index])) body.push(lines[index++]);
+        index += 1;
+        const pre = document.createElement("pre");
+        const code = document.createElement("code");
+        if (fence[1]) code.className = `language-${fence[1]}`;
+        code.textContent = body.join("\n");
+        pre.append(code);
+        parent.append(pre);
+        continue;
+      }
+      const heading = HEADING.exec(line);
+      if (heading) {
+        // The panel owns the h2, so a level-1 title renders as h3 and below.
+        const element = document.createElement(`h${Math.min(6, heading[1].length + 2)}`);
+        appendInlineMarkdown(element, heading[2]);
+        parent.append(element);
+        index += 1;
+        continue;
+      }
+      if (RULE.test(line)) { parent.append(document.createElement("hr")); index += 1; continue; }
+      if (/^\s*>/.test(line)) {
+        const body = [];
+        while (index < lines.length && /^\s*>/.test(lines[index])) {
+          body.push(lines[index++].replace(/^\s*>\s?/, ""));
+        }
+        const quote = document.createElement("blockquote");
+        appendInlineMarkdown(quote, body.join("\n"));
+        parent.append(quote);
+        continue;
+      }
+      const item = LIST_ITEM.exec(line);
+      if (item) {
+        const ordered = item[2].endsWith(".") || item[2].endsWith(")");
+        const list = document.createElement(ordered ? "ol" : "ul");
+        while (index < lines.length) {
+          const next = LIST_ITEM.exec(lines[index]);
+          if (!next || (next[2].endsWith(".") || next[2].endsWith(")")) !== ordered) break;
+          const entry = document.createElement("li");
+          appendInlineMarkdown(entry, next[3]);
+          list.append(entry);
+          index += 1;
+        }
+        parent.append(list);
+        continue;
+      }
+      const paragraph = [];
+      while (index < lines.length && lines[index].trim()) {
+        const candidate = lines[index];
+        if (HEADING.test(candidate) || RULE.test(candidate) || FENCE.test(candidate)
+          || /^\s*>/.test(candidate) || LIST_ITEM.test(candidate)) break;
+        paragraph.push(candidate);
+        index += 1;
+      }
+      if (!paragraph.length) { paragraph.push(lines[index]); index += 1; }
+      const element = document.createElement("p");
+      appendInlineMarkdown(element, paragraph.join("\n"));
+      parent.append(element);
+    }
+    if (!parent.children.length) parent.append(document.createTextNode("目前沒有可用的回答。"));
+  }
   function updateAskControls() {
     const section = $("shareAsk");
     if (!shareAi?.enabled) { section.hidden = true; return; }
@@ -937,6 +1117,13 @@
       ? `匿名提問剩餘 ${anonymous.remaining} 次（累計上限 ${anonymous.limit} 次，用過不重置）。若你已登入 Vidora，會優先使用自己的每月額度。`
       : "分享者未開放匿名提問；已登入且具 AI 權限的觀看者仍可使用自己的額度。";
     $("shareAskQuota").textContent = shareAi.notice ? `${quota} ${shareAi.notice}` : quota;
+    // The switch only appears when the deployment can actually search, so a
+    // guest is never offered a control that cannot do anything.
+    const search = shareAi.web_search || {};
+    const searchLabel = String(search.label || "").trim();
+    $("shareAskWebSearchToggle").hidden = !search.available;
+    $("shareAskWebSearchToggle").title = searchLabel ? `使用 ${searchLabel} 搜尋網路` : "";
+    if (!search.available) $("shareAskWebSearch").checked = false;
     $("shareAskForm").hidden = false;
     $("shareAskSubmit").disabled = askBusy || Boolean(askBlocked);
     $("shareAskStop").disabled = !askBusy;
@@ -953,8 +1140,15 @@
       role.className = "share-ask-role";
       role.textContent = turn.role === "user" ? "你的問題" : "AI 回答";
       const text = document.createElement("div");
-      text.className = "share-ask-text";
-      text.textContent = turn.content;
+      if (turn.role === "user") {
+        text.className = "share-ask-text";
+        text.textContent = turn.content;
+      } else {
+        // An answer arrives as Markdown, so it is rendered into blocks; the
+        // question stays exactly the text the viewer typed.
+        text.className = "share-ask-text share-ask-rich";
+        renderAnswerBlocks(text, turn.content);
+      }
       item.append(role, text);
       list.append(item);
     });
@@ -982,6 +1176,26 @@
       list.append(item);
     });
   }
+  function renderAskWebSources(sources) {
+    const list = $("shareAskWebSources");
+    list.replaceChildren();
+    (Array.isArray(sources) ? sources : []).slice(0, 8).forEach((source) => {
+      // Only an absolute http(s) address becomes a link, so a crafted source
+      // can never turn into a javascript: target.
+      const target = askLinkTarget(source?.url);
+      if (!target) return;
+      const anchor = document.createElement("a");
+      anchor.href = target;
+      anchor.target = "_blank";
+      anchor.rel = "noopener noreferrer";
+      anchor.className = "share-ask-web-source";
+      anchor.textContent = String(source.title || target).replace(/\s+/g, " ").trim().slice(0, 120);
+      const item = document.createElement("li");
+      item.append(anchor);
+      list.append(item);
+    });
+    list.hidden = !list.children.length;
+  }
   function clearAsk() {
     askSeq += 1;
     if (askBusy && askRequestId) {
@@ -999,8 +1213,10 @@
     askBlocked = "";
     $("shareAskHistory").replaceChildren();
     $("shareAskSources").replaceChildren();
+    renderAskWebSources([]);
     $("shareAskQuestion").value = "";
     $("shareAskIncludeFrame").checked = false;
+    $("shareAskWebSearch").checked = false;
     message("shareAskNotice", "");
     updateAskControls();
   }
@@ -1057,6 +1273,7 @@
       $("shareAskIncludeFrame")?.focus?.();
       return;
     }
+    const webSearch = Boolean($("shareAskWebSearch").checked && shareAi?.web_search?.available);
     const scope = generation;
     askSeq += 1;
     const sequence = askSeq;
@@ -1069,6 +1286,7 @@
     $("shareAskQuestion").value = "";
     message("shareAskNotice", "");
     $("shareAskSources").replaceChildren();
+    renderAskWebSources([]);
     renderAskHistory();
     try {
       const result = await askRequest(askPath(), {
@@ -1077,6 +1295,7 @@
         history,
         snapshot_time_ms: Math.max(0, Math.round((Number(video.currentTime) || 0) * 1000)),
         ...(frame ? { frame_data_url: frame } : {}),
+        ...(webSearch ? { google_search: true } : {}),
       });
       if (scope !== generation || sequence !== askSeq) return;
       if (result.ai) applyShareAi(result.ai);
@@ -1088,6 +1307,7 @@
       if (askHistory.length > 24) askHistory = askHistory.slice(-24);
       renderAskHistory();
       renderAskSources(result.sources);
+      renderAskWebSources(result.web_sources);
       if (result.notice) message("shareAskNotice", result.notice);
     } catch (error) {
       if (scope !== generation || sequence !== askSeq) return;
@@ -1258,4 +1478,5 @@
   window.addEventListener("pageshow", (event) => { if (event.persisted || suspended) initialize(); });
   syncPlaybackControls();
   initialize();
+  showViewerAccount();
 })();

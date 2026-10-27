@@ -91,6 +91,9 @@ class ShareAIRouteTests(ApiTestCase):
         body, _ = self.open(created)
         self.assertEqual(body["view"]["ai"], {
             "enabled": False, "anonymous": {"configured": False, "limit": None, "remaining": None}, "revision": 0,
+            # The guest page offers the same switches a signed-in viewer has, so
+            # the payload says whether web search is usable without naming keys.
+            "web_search": {"available": False, "label": "Google Custom Search"},
         })
         self.assertNotIn(OWNER, json.dumps(body))
 
@@ -261,9 +264,73 @@ class ShareAIRouteTests(ApiTestCase):
         self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 1})
         self.open(created)
         with mock.patch.object(server.search, "search") as search:
-            self.assertEqual(self.ask(created)[0], 200)
+            status, _, body = self.ask(created)
+        self.assertEqual(status, 200, body)
         search.assert_not_called()
+        answer = json.loads(body)
+        self.assertEqual(answer["web_sources"], [])
+        self.assertEqual([item["kind"] for item in answer["citations"]], ["video"])
+        self.assertEqual(answer["citations"][0]["subtitle_revision"],
+                         store.get_video(self.video["id"], owner=OWNER)["current_subtitle_revision"])
         self.assertEqual(self.query("SELECT COUNT(*) AS total FROM chat_messages")[0]["total"], 0)
+
+    def test_viewers_can_opt_into_web_search_and_external_sources_are_marked(self):
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 1})
+        self.open(created)
+        found = [{"title": "外部頁面", "url": "https://example.org/page", "snippet": "外部摘要內容",
+                  "provider": "google", "retrieved_at": "2026-01-01T00:00:00Z"}]
+        prompt = {}
+
+        def recording(messages, *_args, **_kwargs):
+            prompt["messages"] = messages
+            return usage.call(PROVIDER, "chat", lambda: ANSWER)
+
+        with mock.patch.object(server.ai, "complete", recording), \
+                mock.patch.object(server.search, "available", return_value=True), \
+                mock.patch.object(server.search, "search", return_value=found) as run:
+            status, _, body = self.ask(created, google_search=True)
+        self.assertEqual(status, 200, body)
+        run.assert_called_once()
+        answer = json.loads(body)
+        self.assertEqual(answer["web_sources"], found)
+        self.assertEqual([item["kind"] for item in answer["citations"]], ["video", "web"])
+        self.assertEqual(answer["citations"][1]["url"], "https://example.org/page")
+        self.assertEqual(answer["citations"][1]["title"], "外部頁面")
+        self.assertNotIn("沒有啟用網路搜尋", answer["notice"])
+        text = "\n".join(
+            part["text"] for part in prompt["messages"][-1]["content"] if part["type"] == "text"
+        )
+        self.assertIn("https://example.org/page", text)
+        self.assertIn("外部摘要內容", text)
+        self.assertEqual(self.query("SELECT COUNT(*) AS total FROM chat_messages")[0]["total"], 0)
+
+    def test_a_link_without_web_search_answers_from_subtitles_and_never_names_the_settings(self):
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 1})
+        self.open(created)
+        with mock.patch.object(server.search, "available", return_value=False):
+            status, _, body = self.ask(created, google_search=True)
+        self.assertEqual(status, 200, body)
+        answer = json.loads(body)
+        self.assertEqual(answer["web_sources"], [])
+        self.assertIn("這個分享連結目前沒有啟用網路搜尋", answer["notice"])
+        self.assertNotIn("GOOGLE_SEARCH_API_KEY", answer["notice"])
+        self.assertNotIn("GOOGLE_SEARCH_ENGINE_ID", answer["notice"])
+
+    def test_a_failing_search_only_costs_the_search_and_keeps_the_answer_chargeable(self):
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 1})
+        self.open(created)
+        failure = server.search.SearchError("搜尋服務的流量已用完，請稍後再試。")
+        with mock.patch.object(server.search, "available", return_value=True), \
+                mock.patch.object(server.search, "search", side_effect=failure):
+            status, _, body = self.ask(created, google_search=True)
+        self.assertEqual(status, 200, body)
+        answer = json.loads(body)
+        self.assertEqual((answer["answer"], answer["web_sources"]), (ANSWER, []))
+        self.assertIn("流量已用完", answer["notice"])
+        self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["ai_anonymous_used"], 1)
 
     def test_frames_are_ignored_when_vision_is_off_and_refused_when_malformed(self):
         created = self.create()

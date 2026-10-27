@@ -36,15 +36,29 @@ class Policy:
     trust_client_ip: bool = False
 
     def client_ip(self, headers, peer):
+        """Resolve the rate-limit IP using the explicit forwarding opt-in."""
         address = ipaddress.ip_address(peer)
         if self.trust_client_ip:
-            if not self.secure or not any(address in network for network in self.proxies):
-                raise ValueError("Client IP forwarding requires a trusted HTTPS proxy.")
-            values = headers.get_all("X-Forwarded-For", [])
-            if len(values) != 1 or not values[0] or values[0] != values[0].strip() or "%" in values[0]:
-                raise ValueError("Exactly one canonical client IP header is required.")
-            address = ipaddress.ip_address(values[0])
+            address = self._forwarded_ip(headers, address)
         return str(getattr(address, "ipv4_mapped", None) or address)
+
+    def activity_ip(self, headers, peer):
+        """Resolve sign-in/device metadata independently of the rate-limit key."""
+        address = ipaddress.ip_address(peer)
+        try:
+            address = self._forwarded_ip(headers, address)
+        except ValueError:
+            # Older proxies need not forward a client IP unless strict mode is on.
+            pass
+        return str(getattr(address, "ipv4_mapped", None) or address)
+
+    def _forwarded_ip(self, headers, peer):
+        if not self.secure or not any(peer in network for network in self.proxies):
+            raise ValueError("Client IP forwarding requires a trusted HTTPS proxy.")
+        values = headers.get_all("X-Forwarded-For", [])
+        if len(values) != 1 or not values[0] or values[0] != values[0].strip() or "%" in values[0]:
+            raise ValueError("Exactly one canonical client IP header is required.")
+        return ipaddress.ip_address(values[0])
 
     @property
     def secure(self):

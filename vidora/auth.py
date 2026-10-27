@@ -396,6 +396,25 @@ def exchange_code(code, *, user_agent="", ip_address=""):
     return token
 
 
+def sign_in_member(identity, *, user_agent="", ip_address=""):
+    """Start a Vidora session for a Google identity that was proven on a share page.
+
+    A share verifies ownership without admitting anybody, so this only signs in
+    accounts the allowlist already knows; it never creates one.
+    """
+    email = str(identity.get("email", "")).lower()
+    if (not email or identity.get("email_verified") is not True or not identity.get("sub")
+            or not admin.account_allowed(email, allowed_emails())):
+        return None
+    try:
+        admin.record_login(email)
+    except Exception as error:
+        # Account metadata is a convenience; it must never block signing in.
+        print(f"Unable to record the member login: {error}")
+    _record_activity("success", email, "", ip_address, user_agent)
+    return create_session(email, str(identity["sub"]), user_agent=user_agent, ip_address=ip_address)
+
+
 def _record_activity(status, email, reason, ip_address, user_agent):
     if not email:
         return

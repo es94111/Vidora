@@ -181,7 +181,12 @@ class SharingFrontendContractTests(unittest.TestCase):
         self.assertIn("匿名上限採累計次數，調高不會重設已用量", manager)
         css = (STATIC / "share.css").read_text(encoding="utf-8")
         self.assertIn(".share-ask", css)
-        self.assertIn("font-size: max(0.8rem, 12px)", css)
+        ask_css = css[css.index(".share-ask {"):]
+        sizes = [float(value) for value in re.findall(r"max\([0-9.]+rem, ([0-9.]+)px\)", ask_css)]
+        self.assertTrue(sizes)
+        self.assertGreaterEqual(min(sizes), 13, "分享頁 Ask AI 文字不得小於 13px，否則提問畫面文字過小難讀")
+        self.assertIn("background: #142124", ask_css)
+        self.assertIn("color: #b2c4c5", ask_css)
         manager_css = (STATIC / "share-manager.css").read_text(encoding="utf-8")
         self.assertIn(".share-ai-settings", manager_css)
         self.assertIn("font-size: max(0.78rem, 12px)", manager_css)

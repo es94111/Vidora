@@ -1,9 +1,11 @@
 """Sign-in history, anomaly flags, account API and login-risk alerts."""
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from vidora import alerts, auth, login_activity, membership, migrations, store
+from vidora import (alerts, auth, geoip, login_activity, login_limits, membership,
+                    migrations, store, transport, user_sessions)
 
 from .test_admin import ADMIN, OWNER, AdminApiTestCase, AdminStoreTestCase
 
@@ -137,6 +139,66 @@ class LoginActivityApiTests(AdminApiTestCase):
         self.assertEqual(event["status"], "success")
         self.assertEqual(event["location"]["city"], "Tokyo")
         self.assertNotIn("email", event)
+
+
+class LoginActivityProxyTests(AdminApiTestCase):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.dict(os.environ, {
+            "VIDORA_PUBLIC_ORIGIN": "https://vidora.example",
+            "VIDORA_TRUSTED_PROXIES": "127.0.0.1/32",
+            "VIDORA_TRUST_PROXY_CLIENT_IP": "0",
+            "VIDORA_GOOGLE_REDIRECT_URI": "https://vidora.example/auth/callback",
+        })
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.httpd.transport_policy = transport.policy()
+
+    def callback(self, source):
+        state = auth.new_state()
+        return self.raw_get(f"/auth/callback?code=code&state={state}", headers={
+            "Host": "vidora.example", "X-Forwarded-Proto": "https", "User-Agent": CHROME,
+            "Cookie": auth.STATE_COOKIE_NAME + "=" + state,
+            "X-Real-IP": "1.1.1.1", **({"X-Forwarded-For": source} if source is not None else {}),
+        })
+
+    def test_callback_persists_visitor_ip_and_location_without_changing_limit_key(self):
+        identity = {"email": OWNER, "sub": "subject", "email_verified": True}
+        for source, expected in (("8.8.8.8", "8.8.8.8"), ("::ffff:808:808", "8.8.8.8"),
+                                 ("2606:4700:4700:0:0:0:0:1111", "2606:4700:4700::1111")):
+            with self.subTest(source=source), mock.patch.object(auth, "exchange_identity", return_value=identity), \
+                    mock.patch.object(geoip, "describe", return_value=TOKYO) as describe, \
+                    mock.patch.object(login_limits, "admit", wraps=login_limits.admit) as admit:
+                status, headers, body = self.callback(source)
+                self.assertEqual(status, 302, body)
+                token = headers["Set-Cookie"].split(";", 1)[0].split("=", 1)[1]
+                jti = auth._payload_without_verifying(token)["jti"]
+                self.assertEqual(user_sessions.get(OWNER, jti)["ip_address"], expected)
+                event = login_activity.list_for(OWNER)[0]
+                self.assertEqual(event["ip_address"], expected)
+                self.assertEqual(event["location"]["label"], "Tokyo · Japan")
+                describe.assert_called_once_with(expected)
+                admit.assert_called_once_with("127.0.0.1", "callback")
+
+    def test_denied_login_records_visitor_ip(self):
+        blocked = "blocked@example.com"
+        membership.update_settings(ADMIN, {"registration_open": False, "guest_monthly_limit": 10})
+        with mock.patch.object(auth, "exchange_identity", return_value={"email": blocked, "sub": "blocked"}), \
+                mock.patch.object(geoip, "describe", return_value=TOKYO):
+            status, _headers, body = self.callback("8.8.8.8")
+        self.assertEqual(status, 403, body)
+        event = login_activity.list_for(blocked)[0]
+        self.assertEqual((event["status"], event["reason"], event["ip_address"]),
+                         ("failed", "not_allowed", "8.8.8.8"))
+        self.assertEqual(user_sessions.list_for(blocked), [])
+
+    def test_missing_or_invalid_forwarding_preserves_compatible_peer_fallback(self):
+        for source in (None, "unknown", "8.8.8.8, 1.1.1.1"):
+            with self.subTest(source=source), mock.patch.object(
+                    auth, "exchange_identity", return_value={"email": OWNER, "sub": "subject"}):
+                status, _headers, body = self.callback(source)
+                self.assertEqual(status, 302, body)
+                self.assertEqual(login_activity.list_for(OWNER)[0]["ip_address"], "127.0.0.1")
 
 
 class LoginActivityCallbackTests(AdminStoreTestCase):

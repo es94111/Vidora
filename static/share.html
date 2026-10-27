@@ -18,7 +18,7 @@
   <main class="share-page" id="sharePage" aria-labelledby="shareTitle">
     <header class="share-site-heading">
       <span class="share-brand" aria-label="Vidora 影片分享">vidora <span>唯讀分享</span></span>
-      <a class="share-history-link" href="/history">登入者的個人觀看紀錄</a>
+      <a class="share-history-link" id="shareHistoryLink" href="/history">登入者的個人觀看紀錄</a>
     </header>
     <div class="share-workspace">
       <section class="share-list" id="shareFolder" hidden aria-labelledby="shareFolderTitle">
@@ -50,7 +50,7 @@
               <input id="shareGuestPassword" type="password" maxlength="128" autocomplete="off">
             </div>
             <div id="shareGoogleRow" hidden>
-              <p id="shareGoogleHelp">此分享僅供指定 Google 帳號觀看。使用 Google 驗證電子郵件，不會寄送驗證碼，也不會建立 Vidora 帳號。</p>
+              <p id="shareGoogleHelp">此分享僅供指定 Google 帳號觀看。使用 Google 驗證電子郵件，不會寄送驗證碼。若此 Google 帳號已是 Vidora 成員，驗證後會一併登入 Vidora 並保持登入；非成員只會取得這個分享的觀看權限，不會建立 Vidora 帳號。</p>
               <p id="shareGoogleStatus" role="status" aria-live="polite"></p>
               <button id="shareGoogleLogin" type="button" aria-describedby="shareGoogleHelp">使用 Google 驗證</button>
             </div>
@@ -103,8 +103,9 @@
             <form class="share-ask-form" id="shareAskForm" hidden>
               <label for="shareAskQuestion">針對這部影片提問</label>
               <textarea id="shareAskQuestion" maxlength="2000" rows="3" required aria-describedby="shareAskHelp"></textarea>
-              <p class="share-ask-help" id="shareAskHelp">只依這部分享影片的字幕與你自願附上的截圖回答，不會搜尋網路，也不會保存對話到分享者的帳號。調整字幕不影響提問內容。</p>
+              <p class="share-ask-help" id="shareAskHelp">優先依這部分享影片的字幕與你自願附上的截圖回答；只有你勾選網路搜尋時才會補充外部資料，並標明引用來源。對話不會保存到分享者的帳號，調整字幕不影響提問內容。</p>
               <label class="share-check"><input id="shareAskIncludeFrame" type="checkbox">附上目前截圖畫面</label>
+              <label class="share-check" id="shareAskWebSearchToggle" hidden><input id="shareAskWebSearch" type="checkbox">允許網路搜尋</label>
               <div class="share-ask-actions">
                 <button class="share-primary" id="shareAskSubmit" type="submit">送出提問</button>
                 <button id="shareAskStop" type="button" disabled>停止生成</button>
@@ -113,6 +114,7 @@
             </form>
             <p class="share-ask-notice" id="shareAskNotice" role="status" aria-live="polite" hidden></p>
             <ul class="share-ask-sources" id="shareAskSources" aria-label="引用字幕"></ul>
+            <ul class="share-ask-sources share-ask-web-sources" id="shareAskWebSources" aria-label="外部網路來源" hidden></ul>
           </section>
           <figure class="share-snapshot" id="shareSnapshotPreview" hidden aria-labelledby="shareSnapshotTime">
             <canvas id="shareSnapshotCanvas" aria-label="影片截圖，包含目前字幕與浮水印"></canvas>
