@@ -870,6 +870,9 @@ function guestServer({ password = false, email = false, googleAuthorized = false
   let askBarrier = null;
   let askStatus = 200;
   let askCalls = 0;
+  let askAnswer = null;
+  let askWebSources = [];
+  let viewerEmail = "";
   const stops = [];
   const server = {
     requests, opens: () => successfulOpens, askCalls: () => askCalls, stops,
@@ -877,10 +880,13 @@ function guestServer({ password = false, email = false, googleAuthorized = false
     setGoogle(value, email = "guest@example.test") { googleAuthorized = value; googleEmail = email; },
     setGoogleUrl(value) { googleUrl = value; },
     setAskBarrier(value) { askBarrier = value; }, setAskStatus(value) { askStatus = value; },
+    setAskAnswer(value, webSources = []) { askAnswer = value; askWebSources = webSources; },
+    setViewer(email) { viewerEmail = email; },
     async fetch(url, options) {
       const payload = options.body ? JSON.parse(options.body) : null;
       requests.push({ url, ...options, payload });
       const action = url.split("/").at(-1);
+      if (action === "viewer") return response({ authenticated: Boolean(viewerEmail), email: viewerEmail });
       if (action === "info") return response({ password_required: password, email_required: email,
         google_required: email, google_authorized: googleAuthorized, google_email: googleEmail });
       if (action === "google") { if (googleBarrier) await googleBarrier.promise; return response({ authorization_url: googleUrl }); }
@@ -898,7 +904,11 @@ function guestServer({ password = false, email = false, googleAuthorized = false
         if (askBarrier) await askBarrier.promise;
         if (askStatus !== 200) return response({ error: askStatus === 429 ? "這個分享連結的匿名 AI 次數已用完。" : "分享者未開放這個連結使用 AI。" }, askStatus);
         if (aiPolicy?.anonymous?.configured) aiPolicy.anonymous.remaining = Math.max(0, aiPolicy.anonymous.remaining - 1);
-        return response({ answer: `回答：${payload.question}`, sources: [{ id: 1, start_ms: 12500, end_ms: 18000, source_text: "Hello", translated_text: "你好" }], notice: "", cancelled: false, usage: {}, ai: aiPolicy });
+        return response({
+          answer: askAnswer ?? `回答：${payload.question}`,
+          sources: [{ id: 1, start_ms: 12500, end_ms: 18000, source_text: "Hello", translated_text: "你好" }],
+          web_sources: askWebSources, citations: [], notice: "", cancelled: false, usage: {}, ai: aiPolicy,
+        });
       }
       throw new Error(`Unexpected public request ${url}`);
     },
@@ -1264,6 +1274,87 @@ async function guestAskAi() {
   assert.match(stopPage.el("shareAskHistory").textContent, /停止中的問題/);
   assert.ok(!stopPage.el("shareAskHistory").textContent.includes("回答：停止中的問題"));
   assert.match(stopPage.el("shareAskNotice").textContent, /已停止生成/);
+}
+
+/* A guest allowed to use AI gets the whole Ask AI feature set: opt-in web
+   search, rendered Markdown, seekable moments and external references. */
+async function guestAskAiParity() {
+  const noPolicy = guestServer({ aiPolicy: { enabled: true, anonymous: { configured: false, limit: null, remaining: null }, revision: 1 } });
+  const noPage = await guest(noPolicy);
+  await noPage.fire("shareUnlockForm", "submit");
+  assert.equal(noPage.el("shareAskWebSearchToggle").hidden, true,
+    "The search switch stays hidden when the deployment cannot search");
+  assert.equal(noPage.el("shareAskWebSearch").checked, false);
+
+  const policy = { enabled: true, anonymous: { configured: true, limit: 4, remaining: 4 }, revision: 2,
+    web_search: { available: true, label: "Google Custom Search" } };
+  const server = guestServer({ aiPolicy: policy });
+  const page = await guest(server);
+  await page.fire("shareUnlockForm", "submit");
+  assert.equal(page.el("shareAskWebSearchToggle").hidden, false);
+  assert.match(page.el("shareAskWebSearchToggle").title, /Google Custom Search/);
+  assert.equal(page.el("shareAskWebSources").hidden, true, "No external references are shown before one arrives");
+
+  page.el("shareAskQuestion").value = "這段在說什麼？";
+  await page.fire("shareAskForm", "submit");
+  const plain = server.requests.filter((entry) => entry.url.endsWith("/ai")).at(-1);
+  assert.ok(!("google_search" in plain.payload), "Search stays off unless the guest asks for it");
+
+  server.setAskAnswer([
+    "# 重點",
+    "",
+    "這段在 0:12 提到 **粗體** 與 `const x = 1`，可以參考 [說明](https://example.test/doc)。",
+    "",
+    "- 第一點",
+    "- 第二點",
+    "",
+    "> 引言",
+    "",
+    "```js",
+    "const y = 2;",
+    "```",
+    "",
+    "[危險連結](javascript:alert(1))",
+  ].join("\n"), [
+    { source_id: "web-1", title: "外部說明", url: "https://example.test/doc" },
+    { source_id: "web-2", title: "惡意來源", url: "javascript:alert(1)" },
+  ]);
+  page.el("shareAskQuestion").value = "幫我查一下";
+  page.el("shareAskWebSearch").checked = true;
+  await page.fire("shareAskForm", "submit");
+  const sent = server.requests.filter((entry) => entry.url.endsWith("/ai")).at(-1);
+  assert.equal(sent.payload.google_search, true, "The guest's search choice reaches the server");
+
+  const answer = page.el("shareAskHistory").querySelectorAll(".share-ask-rich").at(-1);
+  assert.ok(answer, "The answer is rendered as blocks");
+  assert.equal(answer.querySelector("h3").textContent, "重點", "A level-1 title renders below the panel heading");
+  assert.equal(answer.querySelector("strong").textContent, "粗體");
+  assert.equal(answer.querySelector("code").textContent, "const x = 1");
+  assert.equal(answer.querySelectorAll("li").length, 2);
+  assert.equal(answer.querySelector("blockquote").textContent, "引言");
+  assert.equal(answer.querySelector("pre").querySelector("code").textContent, "const y = 2;");
+  assert.equal(answer.querySelectorAll("a").length, 1, "Only an http(s) address becomes a link");
+  assert.equal(answer.querySelector("a").href, "https://example.test/doc");
+  assert.equal(answer.querySelector("a").rel, "noopener noreferrer");
+  assert.ok(answer.textContent.includes("javascript:alert(1)"), "An unsafe address stays readable plain text");
+
+  const moments = answer.querySelectorAll(".share-ask-timestamp");
+  assert.equal(moments.length, 1);
+  assert.equal(moments[0].textContent, "0:12");
+  await moments[0].dispatch("click");
+  assert.equal(page.el("sharedVideo").currentTime, 12, "A moment in the answer seeks the shared player");
+
+  assert.equal(page.el("shareAskWebSources").hidden, false);
+  assert.equal(page.el("shareAskWebSources").children.length, 1, "An unsafe source address is dropped");
+  const link = page.el("shareAskWebSources").querySelector("a");
+  assert.equal(link.href, "https://example.test/doc");
+  assert.equal(link.textContent, "外部說明");
+
+  page.el("shareAskClear");
+  await page.fire("shareAskClear");
+  assert.equal(page.el("shareAskWebSources").children.length, 0);
+  assert.equal(page.el("shareAskWebSources").hidden, true);
+  assert.equal(page.el("shareAskWebSearch").checked, false, "Clearing the conversation resets the search choice");
 }
 
 async function guestCaptionDefaultsAndPreferences() {
@@ -1749,6 +1840,7 @@ async function guestFolderLifecycle() {
     changes: { revision: 42, added: 2, removed: 1, changed_at: new Date(initialTime).toISOString() } });
   const page = await guest({ async fetch(url, options) {
     requests.push({ url, ...options });
+    if (url.endsWith("/viewer")) return response({ authenticated: false, email: "" });
     if (url.endsWith("/info")) return response({ password_required: false, email_required: false });
     if (url.endsWith("/open")) { opens += 1; return response({ folder: folder() }); }
     if (revoked) return response({ error: "影片已移出分享" }, 410);
@@ -1821,6 +1913,26 @@ async function guestFolderLifecycle() {
   assert.ok(requests.every((entry) => entry.url.startsWith("/s/external_token/") && !entry.url.includes("/api/")));
 }
 
+async function guestViewerAccount() {
+  const anonymousServer = guestServer();
+  const anonymous = await guest(anonymousServer);
+  assert.equal(anonymous.el("shareHistoryLink").textContent, "登入者的個人觀看紀錄");
+  assert.ok(!anonymous.el("shareHistoryLink").title, "Anonymous viewers keep the neutral history link label");
+  const viewerRequests = anonymousServer.requests.filter((entry) => entry.url.endsWith("/viewer"));
+  assert.equal(viewerRequests.length, 1, "Guest page asks the share scope once whether the viewer is signed in");
+  assert.equal(viewerRequests[0].credentials, "same-origin");
+  await anonymous.window.dispatch("pagehide");
+
+  const member = guestServer();
+  member.setViewer("member@example.test");
+  const page = await guest(member);
+  assert.equal(page.el("shareHistoryLink").textContent, "member@example.test：個人觀看紀錄");
+  assert.equal(page.el("shareHistoryLink").title, "已登入 Vidora");
+  assert.equal(page.el("shareHistoryLink").getAttribute("href"), "/history");
+  await page.window.dispatch("pagehide"); await flush();
+  assert.equal(page.timers.size, 0);
+}
+
 await changeNotificationLifecycle();
 await folderManagerLifecycle();
 await managerLifecycle();
@@ -1836,11 +1948,13 @@ if (!process.argv.includes("--owner-only")) {
   await guestCredentials();
   await guestGoogleFailures();
   await guestOpenCounting();
+  await guestViewerAccount();
   await guestAuthorization();
   await guestViewingControls();
   await guestAskAi();
+  await guestAskAiParity();
   await guestCaptionDefaultsAndPreferences();
   await guestCaptionPresentationAndCaptures();
   await guestSnapshotAuthorization();
 }
-console.log(`SHARING_FRONTEND_HARNESS_OK (${process.env.TZ}): manager folder subsets/pagination/PUT edits and repeatable links/copy/revoke/isolation; ${process.argv.includes("--owner-only") ? "owner-only" : "guest playback/share Ask AI/25 real caption controls/owner defaults/scoped preferences/approved lines/independent cues/fullscreen/current-page snapshots/authorization/cleanup"}`);
+console.log(`SHARING_FRONTEND_HARNESS_OK (${process.env.TZ}): manager folder subsets/pagination/PUT edits and repeatable links/copy/revoke/isolation; ${process.argv.includes("--owner-only") ? "owner-only" : "guest playback/share Ask AI parity (search switch, rendered Markdown, seekable moments, external sources)/25 real caption controls/owner defaults/scoped preferences/approved lines/independent cues/fullscreen/current-page snapshots/authorization/cleanup"}`);

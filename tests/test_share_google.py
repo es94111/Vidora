@@ -6,7 +6,7 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
-from vidora import auth, login_limits, membership, migrations, server, sharing, store
+from vidora import admin, auth, login_limits, membership, migrations, server, sharing, store
 from .helpers import ApiTestCase, StoreTestCase
 from . import test_sharing as fixtures
 
@@ -270,12 +270,14 @@ class GoogleShareOAuthTests(ApiTestCase):
         callback = "/auth/callback?code=google-code&state=" + state
         with mock.patch.object(auth, "exchange_identity", return_value=IDENTITY) as exchange, \
                 mock.patch.object(auth, "exchange_code") as app_exchange, \
-                mock.patch.object(membership, "ensure_account") as admission:
+                mock.patch.object(membership, "ensure_account") as admission, \
+                mock.patch.object(admin, "record_login") as recorded:
             status, headers, body = self.raw(callback, cookie)
         self.assertEqual(status, 302, body)
         self.assertEqual(headers["Location"], created["path"])
         cookies = headers.get_all("Set-Cookie")
         self.assertFalse(any(value.startswith(auth.COOKIE_NAME + "=") for value in cookies))
+        recorded.assert_not_called()
         google = next(value for value in cookies if value.startswith(sharing.GOOGLE_COOKIE + "="))
         self.assertIn("Path=" + created["path"], google)
         self.assertIn("HttpOnly", google)
@@ -287,10 +289,66 @@ class GoogleShareOAuthTests(ApiTestCase):
         status, _, body = self.http("GET", created["path"] + "info", cookie=credential)
         self.assertEqual(status, 200)
         self.assertTrue(json.loads(body)["google_authorized"])
+        self.assertEqual(json.loads(self.http("GET", created["path"] + "viewer", cookie=credential)[2]),
+                         {"authenticated": False, "email": ""})
         self.assertEqual(self.http("POST", created["path"] + "open", {}, credential)[0], 200)
         for path in ("/api/videos", f"/media/{self.video['id']}", "/api/admin/overview"):
             self.assertEqual(self.http("GET", path, cookie=credential)[0], 401)
         self.assertEqual(self.raw(callback, cookie)[0], 400)
+
+    def test_allowlisted_member_verification_also_starts_a_remembered_session(self):
+        created = self.create(allowed_emails=[OWNER])
+        state, cookie = self.begin(created)
+        member = {**IDENTITY, "email": OWNER}
+        with mock.patch.object(auth, "exchange_identity", return_value=member), \
+                mock.patch.object(membership, "ensure_account") as admission:
+            status, headers, body = self.raw("/auth/callback?code=code&state=" + state, cookie)
+        self.assertEqual(status, 302, body)
+        self.assertEqual(headers["Location"], created["path"])
+        admission.assert_not_called()
+        session = next(value for value in headers.get_all("Set-Cookie")
+                       if value.startswith(auth.COOKIE_NAME + "="))
+        for attribute in ("Path=/", "HttpOnly", "SameSite=Lax", f"Max-Age={auth.SESSION_TTL_SECONDS}"):
+            self.assertIn(attribute, session)
+        credential = session.split(";", 1)[0]
+        self.assertEqual(auth.read_session(credential.split("=", 1)[1])["email"], OWNER)
+        status, _, body = self.http("GET", "/api/session", cookie=credential)
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["authenticated"])
+        self.assertEqual(json.loads(body)["email"], OWNER)
+        status, _, body = self.http("GET", "/history", cookie=credential)
+        self.assertEqual(status, 200, body[:120])
+        status, _, body = self.http("GET", created["path"] + "viewer", cookie=credential)
+        self.assertEqual(json.loads(body), {"authenticated": True, "email": OWNER})
+        # The share identity still travels separately and stays scoped to this link.
+        google = next(value for value in headers.get_all("Set-Cookie")
+                      if value.startswith(sharing.GOOGLE_COOKIE + "="))
+        self.assertIn("Path=" + created["path"], google)
+        self.assertEqual(self.http("GET", "/api/session", cookie=google)[0], 200)
+        self.assertFalse(json.loads(self.http("GET", "/api/session", cookie=google)[2])["authenticated"])
+
+    def test_share_acl_denial_never_starts_an_application_session(self):
+        created = self.create(allowed_emails=[RECIPIENT])
+        state, cookie = self.begin(created)
+        with mock.patch.object(auth, "exchange_identity", return_value={**IDENTITY, "email": OWNER}):
+            status, headers, body = self.raw("/auth/callback?code=code&state=" + state, cookie)
+        self.assertEqual(status, 302, body)
+        self.assertEqual(headers["Location"], created["path"] + "?google=denied")
+        self.assertFalse(any(value.startswith(auth.COOKIE_NAME + "=") for value in headers.get_all("Set-Cookie")))
+
+    def test_member_lookup_failure_never_blocks_the_share_verification(self):
+        created = self.create(allowed_emails=[RECIPIENT])
+        state, cookie = self.begin(created)
+        with mock.patch.object(auth, "exchange_identity", return_value=IDENTITY), \
+                mock.patch.object(auth, "sign_in_member", side_effect=RuntimeError("database down")):
+            status, headers, body = self.raw("/auth/callback?code=code&state=" + state, cookie)
+        self.assertEqual(status, 302, body)
+        self.assertEqual(headers["Location"], created["path"])
+        self.assertFalse(any(value.startswith(auth.COOKIE_NAME + "=") for value in headers.get_all("Set-Cookie")))
+        google = next(value for value in headers.get_all("Set-Cookie")
+                      if value.startswith(sharing.GOOGLE_COOKIE + "="))
+        self.assertTrue(json.loads(self.http("GET", created["path"] + "info",
+                                             cookie=google.split(";", 1)[0])[2])["google_authorized"])
 
     def test_https_share_login_sets_secure_state_and_scoped_identity_cookies(self):
         env = {"VIDORA_PUBLIC_ORIGIN": "https://video.example", "VIDORA_TRUSTED_PROXIES": "127.0.0.1",

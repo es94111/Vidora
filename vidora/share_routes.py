@@ -4,7 +4,7 @@ import os
 import re
 import urllib.parse
 
-from . import auth, captions, membership, share_ai, sharing, store
+from . import auth, captions, membership, search, share_ai, sharing, store
 
 
 class ShareRoutes:
@@ -119,11 +119,22 @@ class ShareRoutes:
             return self._redirect(path + "?google=denied", [clear_state])
         except Exception:
             return self._redirect(path + "?google=failed", [clear_state])
+        # Members who proved the same Google identity may keep their session, so
+        # verification on a shared link also signs them into Vidora. Guests stay
+        # outside the application, exactly as before.
+        try:
+            member_session = auth.sign_in_member(identity, user_agent=self.headers.get("User-Agent", ""),
+                                                 ip_address=self._login_client_ip)
+        except Exception as error:
+            print(f"Unable to sign the verified share viewer in: {error}")
+            member_session = None
         self.send_response(302)
         self.send_header("Location", path)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self._set_cookie(*clear_state)
+        if member_session:
+            self._set_cookie(auth.COOKIE_NAME, member_session, auth.SESSION_TTL_SECONDS, secure)
         attributes = [f"{sharing.GOOGLE_COOKIE}={credential}", f"Path={path}", "HttpOnly", "SameSite=Lax",
                       f"Max-Age={sharing.VIEW_TTL}"]
         if secure:
@@ -218,7 +229,12 @@ class ShareRoutes:
 
     def _share_ai_payload(self, share_id):
         with store.connect() as db:
-            return share_ai.viewer_payload(share_ai.policy(db, share_id))
+            payload = share_ai.viewer_payload(share_ai.policy(db, share_id))
+        # A guest gets the same switches a signed-in viewer has, so the page asks
+        # the server whether web search is usable. Only the label travels: the
+        # configuration notice names environment variables and stays here.
+        payload["web_search"] = {"available": search.available(), "label": search.provider_label()}
+        return payload
 
     def _share_open(self, token):
         access = sharing.open_view(token, self._body(limit=4096), self.client_address[0],
@@ -243,6 +259,11 @@ class ShareRoutes:
         self.send_header("Set-Cookie", "; ".join(attributes))
         self.end_headers()
         self.wfile.write(payload)
+
+    def _share_session_viewer(self):
+        """Reports whether the visitor's own Vidora cookie is signed in, for this share page only."""
+        user = auth.read_session(self._cookie(auth.COOKIE_NAME)) if auth.enabled() else None
+        return self._json(200, {"authenticated": bool(user), "email": user["email"] if user else ""})
 
     def _share_captions(self, token, mode, video_id=None):
         access = self._shared_access(token, video_id)
@@ -343,6 +364,8 @@ class ShareRoutes:
         try:
             if method == "GET" and action == "info":
                 return self._json(200, sharing.share_info(token, self._share_google_identity(token)))
+            if method == "GET" and action == "viewer":
+                return self._share_session_viewer()
             if method == "POST" and action == "google":
                 return self._share_google_start(token)
             if method == "POST" and action == "code":

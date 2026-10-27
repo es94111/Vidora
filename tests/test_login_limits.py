@@ -31,6 +31,7 @@ class ClientIPPolicyTests(unittest.TestCase):
             headers["X-Real-IP"] = "203.0.113.99"
             self.assertEqual(self.policy.request_origin(headers, "127.0.0.1"), "https://vidora.example")
             self.assertEqual(self.policy.client_ip(headers, "127.0.0.1"), expected)
+            self.assertEqual(self.policy.activity_ip(headers, "127.0.0.1"), expected)
             with self.assertRaises(ValueError):
                 self.policy.request_origin(headers, "192.0.2.99")
 
@@ -56,6 +57,37 @@ class ClientIPPolicyTests(unittest.TestCase):
             local[name] = "192.0.2.1"
             with self.assertRaises(ValueError):
                 transport.Policy("", ()).request_origin(local, "127.0.0.1")
+
+    def test_activity_ip_uses_trusted_proxy_independently_of_rate_limits(self):
+        peer = "172.26.0.1"
+        policy = transport.Policy(self.policy.origin, (ipaddress.ip_network(peer + "/32"),))
+        for source, expected in (("8.8.8.8", "8.8.8.8"), ("::ffff:808:808", "8.8.8.8"),
+                                 ("2606:4700:4700:0:0:0:0:1111", "2606:4700:4700::1111")):
+            with self.subTest(source=source):
+                headers = self.headers([source])
+                headers["X-Real-IP"] = "1.1.1.1"
+                self.assertEqual(policy.request_origin(headers, peer), policy.origin)
+                self.assertEqual(policy.activity_ip(headers, peer), expected)
+                self.assertEqual(policy.client_ip(headers, peer), peer)
+
+    def test_activity_ip_falls_back_for_missing_or_invalid_forwarding(self):
+        policy = transport.Policy(self.policy.origin, self.policy.proxies)
+        for values in ([], [""], ["unknown"], ["8.8.8.8", "1.1.1.1"], ["8.8.8.8, 1.1.1.1"],
+                       ["[2606:4700:4700::1111]"], ["8.8.8.8:1234"], ["fe80::1%eth0"],
+                       [" 8.8.8.8"], ["8.8.8.8 "]):
+            with self.subTest(values=values):
+                headers = self.headers(values)
+                headers["X-Real-IP"] = "1.1.1.1"
+                self.assertEqual(policy.request_origin(headers, "127.0.0.1"), policy.origin)
+                self.assertEqual(policy.activity_ip(headers, "127.0.0.1"), "127.0.0.1")
+        self.assertEqual(transport.Policy("", ()).activity_ip(Message(), "::ffff:127.0.0.1"), "127.0.0.1")
+
+    def test_activity_ip_never_trusts_unconfigured_or_non_https_peers(self):
+        headers = self.headers(["8.8.8.8"])
+        for policy, peer in ((self.policy, "192.0.2.1"), (transport.Policy("", ()), "127.0.0.1"),
+                             (transport.Policy("http://vidora.example", self.policy.proxies), "127.0.0.1")):
+            with self.subTest(policy=policy, peer=peer):
+                self.assertEqual(policy.activity_ip(headers, peer), peer)
 
     def test_opt_in_configuration_requires_https_and_strict_boolean(self):
         with mock.patch.dict(os.environ, {"VIDORA_PUBLIC_ORIGIN": "", "VIDORA_TRUSTED_PROXIES": "", "VIDORA_TRUST_PROXY_CLIENT_IP": "1"}):
