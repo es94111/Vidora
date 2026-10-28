@@ -1647,6 +1647,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                     "is_admin": False, "admin_role": "", "admin_capabilities": [], "membership_role": "user"}
         user = auth.read_session(self._cookie(auth.COOKIE_NAME))
         product_role = membership.role(user["email"]) if user else ""
+        web_search_available = search.available()
         return {
             "auth_enabled": True,
             "authenticated": user is not None,
@@ -1658,7 +1659,8 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             "membership_role": product_role,
             "guest_monthly_limit": membership.effective_guest_limit(user["email"])
                 if user and product_role == "guest" else None,
-            "google_search_available": search.available(),
+            "google_search_available": web_search_available,
+            "web_search_available": web_search_available,
             "ai_available": ai.has_api_key() if product_role != "guest" else False,
         }
 
@@ -1929,14 +1931,17 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         if path == "/api/user/history":
             return self._user_history()
         if path == "/api/config":
+            search_status = search.status()
+            web_search_available = search_status["available"]
             return self._json(200, {
                 "version": app_version(),
                 "build_commit": build_commit(),
                 "ai_available": ai.has_api_key(),
                 "vision_available": ai.vision_available(),
                 "transcription_available": ai.has_transcription_key(),
-                "google_search_available": search.available(),
-                "search": search.status(),
+                "google_search_available": web_search_available,
+                "web_search_available": web_search_available,
+                "search": search_status,
                 "max_upload_bytes": int(os.environ.get("VIDORA_MAX_UPLOAD_BYTES", str(2 * 1024**3))),
                 "max_duration_seconds": int(os.environ.get("VIDORA_MAX_DURATION_SECONDS", "10800")),
                 # The interface builds its style controls from this schema, so

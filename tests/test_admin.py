@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from vidora import admin, ai, auth, membership, server, store
+from vidora import admin, ai, auth, membership, search, server, store
 
 from .helpers import ApiTestCase, StoreTestCase
 
@@ -65,7 +65,7 @@ class AdminEnvironmentMixin:
     def setUp(self):
         environment = {
             name: value for name, value in os.environ.items()
-            if not name.startswith(("VIDORA_", "OPENAI_", "GOOGLE_"))
+            if not name.startswith(("VIDORA_", "OPENAI_", "GOOGLE_", "SERPKITE_", "EXA_"))
         }
         environment.update(PROVIDER_ENV)
         environment.update(AUTH_ENV)
@@ -168,7 +168,7 @@ class AdminApiTestCase(AdminEnvironmentMixin, ApiTestCase):
 class AdminPermissionTests(AdminApiTestCase):
     def test_every_read_endpoint_requires_an_authenticated_administrator(self):
         paths = ["overview", "users", "services", "keys", "usage", "errors", "audit", "jobs",
-                 "health", "retention", "transcription-retries", "jobs/missing/logs", "export/usage", "export/errors", "export/audit"]
+                 "health", "retention", "transcription-retries", "web-search", "jobs/missing/logs", "export/usage", "export/errors", "export/audit"]
         for email, expected in ((None, 401), (OWNER, 403)):
             for suffix in paths:
                 with self.subTest(email=email, endpoint=suffix):
@@ -182,6 +182,7 @@ class AdminPermissionTests(AdminApiTestCase):
             ("DELETE", "/api/admin/keys/nonexistent", {}),
             ("PUT", "/api/admin/transcription-retries", {"transcription_retry_count": 2,
                                                                "transcription_retry_delay_seconds": 5}),
+            ("PUT", "/api/admin/web-search", {"provider": "serpkite", "fallback_enabled": True}),
             ("POST", "/api/admin/retention/cleanup", {}),
             ("POST", "/api/admin/services/env-transcription/test-transcription", {}),
         ]
@@ -1383,6 +1384,88 @@ class AdminResourceRouteTests(AdminApiTestCase):
         self.assertEqual(maximum[0], 200)
         self.assertEqual(maximum[1], {"transcription_retry_count": 10, "transcription_retry_delay_seconds": 3600})
         self.assertEqual(len(self.db_rows("SELECT * FROM admin_audit WHERE action = 'transcription_retries.update'")), 2)
+
+    def test_web_search_settings_store_encrypted_keys_and_drive_the_adapter(self):
+        status, settings = self.api("GET", "/api/admin/web-search")
+        self.assertEqual(status, 200, settings)
+        self.assertEqual(settings["provider"], "serpkite")
+        self.assertTrue(settings["fallback_enabled"])
+        self.assertTrue(settings["encryption_ready"])
+        self.assertFalse(settings["available"])
+        self.assertEqual([item["id"] for item in settings["providers"]], ["serpkite", "exa"])
+        self.assertTrue(all(item["source"] == "" for item in settings["providers"]))
+
+        invalid = [
+            {"provider": "google"},
+            {"provider": "serpkite", "fallback_enabled": 1},
+            {"provider": "serpkite", "unknown": True},
+            {"provider": "serpkite", "serpkite_key": 123},
+            {"provider": "serpkite", "serpkite_key": "has space"},
+            {"provider": "serpkite", "serpkite_key": "x" * 513},
+            {"provider": "serpkite", "serpkite_key": "key", "clear_serpkite": True},
+            [],
+        ]
+        for payload in invalid:
+            with self.subTest(payload=payload):
+                self.assertEqual(self.api("PUT", "/api/admin/web-search", payload)[0], 400)
+        self.assertEqual(self.db_rows("SELECT * FROM admin_audit WHERE action = 'web_search.update'"), [])
+
+        secret = "serpkite-test-secret-0123456789"
+        status, saved = self.api("PUT", "/api/admin/web-search", {
+            "provider": "serpkite", "fallback_enabled": False, "serpkite_key": secret,
+        })
+        self.assertEqual(status, 200, saved)
+        self.assertEqual(saved["provider"], "serpkite")
+        self.assertFalse(saved["fallback_enabled"])
+        self.assertTrue(saved["available"])
+        self.assertNotIn(secret, json.dumps(saved))
+        serpkite = next(item for item in saved["providers"] if item["id"] == "serpkite")
+        self.assertTrue(serpkite["configured"])
+        self.assertEqual(serpkite["source"], "database")
+        self.assertEqual(serpkite["fingerprint"], hashlib.sha256(secret.encode()).hexdigest()[:16])
+        stored = self.db_rows("SELECT serpkite_ciphertext, serpkite_fingerprint FROM web_search_settings WHERE id = 1")
+        self.assertEqual(len(stored), 1)
+        self.assertNotEqual(stored[0]["serpkite_ciphertext"], secret)
+        self.assertNotIn(secret, stored[0]["serpkite_ciphertext"])
+        self.assertEqual(stored[0]["serpkite_fingerprint"], serpkite["fingerprint"])
+        self.assertEqual(self.db_rows("SELECT actor, target FROM admin_audit WHERE action = 'web_search.update'"),
+                         [{"actor": ADMIN, "target": "settings"}])
+
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps({"results": [
+            {"title": "來自資料庫", "link": "https://example.com/db", "snippet": "摘要"},
+        ]}).encode("utf-8")
+        with mock.patch.object(search.urllib.request, "urlopen", return_value=response) as urlopen:
+            results = search.search("查詢")
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.get_header("Authorization"), "Bearer " + secret)
+        self.assertEqual(results[0]["url"], "https://example.com/db")
+
+        status, cleared = self.api("PUT", "/api/admin/web-search", {
+            "provider": "serpkite", "fallback_enabled": False, "clear_serpkite": True,
+        })
+        self.assertEqual(status, 200, cleared)
+        self.assertFalse(cleared["available"])
+        serpkite = next(item for item in cleared["providers"] if item["id"] == "serpkite")
+        self.assertFalse(serpkite["configured"])
+        self.assertFalse(serpkite["stored"])
+        self.assertEqual(self.db_rows("SELECT serpkite_ciphertext FROM web_search_settings WHERE id = 1"),
+                         [{"serpkite_ciphertext": ""}])
+        self.assertEqual(len(self.db_rows("SELECT * FROM admin_audit WHERE action = 'web_search.update'")), 2)
+        with mock.patch.object(search.urllib.request, "urlopen") as urlopen:
+            with self.assertRaises(search.SearchUnavailable):
+                search.search("查詢")
+        urlopen.assert_not_called()
+
+        self.api("PUT", "/api/admin/web-search", {"provider": "exa", "fallback_enabled": False})
+        with mock.patch.dict(os.environ, {"EXA_API_KEY": "environment-exa-key"}):
+            status, environment = self.api("GET", "/api/admin/web-search")
+        self.assertEqual(status, 200)
+        self.assertTrue(environment["available"])
+        self.assertEqual(environment["provider"], "exa")
+        exa = next(item for item in environment["providers"] if item["id"] == "exa")
+        self.assertEqual(exa["source"], "environment")
+        self.assertTrue(exa["environment_configured"])
 
     def test_health_uses_local_checks_and_resolvers_without_network_calls(self):
         disk = SimpleNamespace(total=10 * 1024 ** 3, used=2 * 1024 ** 3, free=8 * 1024 ** 3)

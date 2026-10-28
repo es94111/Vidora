@@ -1252,7 +1252,7 @@ async function openVideo(videoId) {
   state.promptIndex = -1;
   state.promptDraft = "";
   const searchStatus = state.config.search || {};
-  const googleSearchAvailable = Boolean(state.config.google_search_available);
+  const googleSearchAvailable = Boolean(state.config.web_search_available ?? state.config.google_search_available);
   $("#googleSearchInput").disabled = !googleSearchAvailable;
   $("#googleSearchInput").title = googleSearchAvailable
     ? `使用${searchStatus.label || "網路"}搜尋`

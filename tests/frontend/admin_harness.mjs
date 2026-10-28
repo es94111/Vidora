@@ -74,6 +74,16 @@ const logs = Array.from({ length: 102 }, (_, index) => ({ id: index + 1, level: 
 let loginRateLimit = { attempts: 10, window_seconds: 300, cooldown_seconds: 600 };
 let transcriptionRetrySettings = { transcription_retry_count: 3, transcription_retry_delay_seconds: 30 };
 let retention = { usage_days: 90, error_days: 90, audit_days: 365, minimum_audit_days: 30, last_cleanup_at: "" };
+let webSearchSettings = {
+  provider: "serpkite", provider_saved: "serpkite", label: "SerpKite", fallback_enabled: true,
+  available: true, notice: "", encryption_ready: true,
+  providers: [
+    { id: "serpkite", label: "SerpKite", configured: true, source: "database", fingerprint: "0123456789abcdef",
+      stored: true, environment_configured: false, error: "", env: "SERPKITE_API_KEY" },
+    { id: "exa", label: "Exa", configured: false, source: "", fingerprint: "",
+      stored: false, environment_configured: false, error: "", env: "EXA_API_KEY" },
+  ],
+};
 const health = { status: "ok", checked_at: stamp, checks: [{ name: "SQLite", status: "ok", detail: "本機設定正常" }], storage: { total_bytes: 1024 ** 3, free_bytes: 1024 ** 2, database_bytes: 2048 } };
 let alertSettings = {
   enabled: true, failure_enabled: true, failure_lookback_minutes: 60, failure_threshold_percent: 20, failure_min_samples: 10,
@@ -193,6 +203,23 @@ function fixture(path, url, method, body) {
       };
     }
     return apiRateLimits;
+  }
+  if (path === "/api/admin/web-search") {
+    if (method === "PUT") {
+      webSearchSettings = {
+        ...webSearchSettings,
+        provider: body.provider,
+        provider_saved: body.provider,
+        fallback_enabled: body.fallback_enabled,
+        providers: webSearchSettings.providers.map((item) => {
+          if (body[`clear_${item.id}`]) return { ...item, configured: false, source: "", fingerprint: "", stored: false };
+          if (body[`${item.id}_key`]) return { ...item, configured: true, source: "database", fingerprint: "fedcba9876543210", stored: true };
+          return item;
+        }),
+      };
+      webSearchSettings.available = webSearchSettings.providers.some((item) => item.configured);
+    }
+    return webSearchSettings;
   }
   if (path === "/api/admin/retention") {
     if (method === "PUT") retention = { ...retention, ...body };
@@ -602,7 +629,7 @@ try {
   assert.equal(await cdp.evaluate('document.querySelectorAll(".trend-column").length'), 2);
   assert.match(await text(".chart-data"), /2026-06-14.*12.*1/);
 
-  for (const section of ["users", "roles", "jobs", "activity", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "updates", "retention", "login-rate-limit", "api-rate-limits"]) {
+  for (const section of ["users", "roles", "jobs", "activity", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "updates", "retention", "login-rate-limit", "api-rate-limits", "web-search"]) {
     await cdp.evaluate(`navigate(${JSON.stringify(section)})`);
     assert.equal(await cdp.evaluate('document.querySelector("#pageContent").getAttribute("aria-busy")'), "false");
     assert.equal(await cdp.evaluate('document.querySelector(".failure-state") !== null'), false, `${section} renders`);
@@ -610,6 +637,11 @@ try {
     assert.equal(await cdp.evaluate('window.__injected === true'), false);
     assert.equal(await cdp.evaluate('document.querySelector("#pageContent img") !== null'), false, "untrusted API strings remain text");
   }
+
+  await cdp.evaluate("navigate('web-search')");
+  assert.match(await text("#pageContent"), /SerpKite.*Exa/s);
+  assert.match(await text("#pageContent"), /0123456789abcdef/);
+  assert.equal(await cdp.evaluate('document.querySelectorAll("#pageContent input[type=password]").length'), 2);
 
   await cdp.evaluate("navigate('activity')");
   assert.match(await text("#pageContent"), /最近 90 天.*自動清理/s);

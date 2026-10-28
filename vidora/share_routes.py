@@ -239,8 +239,8 @@ class ShareRoutes:
         with store.connect() as db:
             payload = share_ai.viewer_payload(share_ai.policy(db, share_id))
         # A guest gets the same switches a signed-in viewer has, so the page asks
-        # the server whether web search is usable. Only the label travels: the
-        # configuration notice names environment variables and stays here.
+        # the server whether web search is usable. Only the provider label
+        # travels; configuration details stay inside the administrator page.
         payload["web_search"] = {"available": search.available(), "label": search.provider_label()}
         payload["memory"] = self._share_memory_payload(access)
         if access is not None and payload["memory"]["enabled"]:

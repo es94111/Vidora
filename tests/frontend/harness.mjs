@@ -283,7 +283,7 @@ function jsonPayloadFor(url, method = "GET", body = "") {
         ],
       },
       ai_available: true, transcription_available: true, vision_available: false,
-      google_search_available: false,
+      web_search_available: false,
       max_upload_bytes: 2147483648, max_duration_seconds: 10800,
     };
   }

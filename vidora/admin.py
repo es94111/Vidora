@@ -323,13 +323,13 @@ def _encrypt(secret, key_id):
     return base64.urlsafe_b64encode(nonce + _cipher().encrypt(nonce, secret.encode(), key_id.encode())).decode()
 
 
-def _decrypt(ciphertext, key_id):
+def _decrypt(ciphertext, key_id, label="AI 金鑰"):
     cipher = _cipher()
     try:
         packed = base64.urlsafe_b64decode(ciphertext)
         return cipher.decrypt(packed[:12], packed[12:], key_id.encode()).decode()
     except Exception:
-        raise AdminError(503, "無法解密 AI 金鑰，請確認 VIDORA_KEY_ENCRYPTION_KEY 與建立金鑰時相同。") from None
+        raise AdminError(503, f"無法解密 {label}，請確認 VIDORA_KEY_ENCRYPTION_KEY 與建立金鑰時相同。") from None
 
 
 def _env_providers():

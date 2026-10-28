@@ -268,7 +268,7 @@ class AIActivityRetentionTests(AdminStoreTestCase):
             expired = self.seed_usage(created_at=(self.now - timedelta(days=91)).isoformat())
             store.initialize()
             with store.connect() as db:
-                self.assertEqual(migrations.current_version(db), 41)
+                self.assertEqual(migrations.current_version(db), migrations.LATEST_VERSION)
                 db.execute("DELETE FROM ai_usage")
             rows = {row["id"]: row for row in activity.list_records(ADMIN, {"type": "ai"})["items"]}
             self.assertEqual(set(rows), {private, signed, anonymous, unknown})
