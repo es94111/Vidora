@@ -30,6 +30,8 @@ jobs:
       # 才建立得起來，因此改用 uv 取得 Python 並在每次執行建立乾淨的虛擬環境。
       - name: Set up Python
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.13.6"
 
       - name: Create Python 3.12 virtual environment
         shell: bash
@@ -111,6 +113,8 @@ jobs:
       # 才建立得起來，因此改用 uv 取得 Python 並在每次執行建立乾淨的虛擬環境。
       - name: Set up Python
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.13.6"
 
       - name: Create Python 3.12 virtual environment
         shell: bash
