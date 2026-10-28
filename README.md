@@ -310,7 +310,17 @@ CI、安全性掃描與發版共用固定的 uv `0.13.6`，與最近成功驗證
 
 服務是由最小環境啟動，工作需要的工具必須位於 runner 目錄 `.path` 檔案所列的 `PATH` 中（`gh`、`docker`、`git` 等；Homebrew 的 `/opt/homebrew/bin` 與 Docker CLI 所在的 `~/.docker/bin` 都不在預設 `PATH`）。修改 `.path` 或 `.env` 後要 `./svc.sh stop && ./svc.sh start` 才會生效。`gh` 由工作流程提供的 `GH_TOKEN` 認證，不需要在 runner 上登入。
 
-從 launchd 啟動的 runner 沒有可互動的登入 session，Docker CLI 在 macOS 的預設憑證來源又是登入鑰匙圈，鑰匙圈一旦上鎖，任何 `docker pull` 都會失敗於 `keychain cannot be accessed because the current session does not allow user interaction`。只在 `DOCKER_CONFIG` 裡留空的 `credsStore` 沒有用：CLI 找不到設定時會退回 darwin 內建的 `osxkeychain`，實測仍會呼叫 `docker-credential-osxkeychain`。因此 `docker-publish.yml` 與 `container-security.yml` 會先執行「Configure Docker client for CI」，用 `$RUNNER_TEMP` 建立 CI 專用的 `DOCKER_CONFIG` 與 `DOCKER_HOST`，再把 `scripts/ci/docker_credential_store.py` 以 `docker-credential-osxkeychain` 的名稱放進 `PATH` 前面。這個檔案版 helper 遵守 Docker 的 helper 協定，查無憑證時回報 `credentials not found in native keychain` 讓 CLI 退回匿名拉取，`docker login` 則把憑證寫進 `$RUNNER_TEMP` 下的 `credentials.json`（權限 600），發佈時再從同一個檔案讀回。整個流程都不會碰到使用者自己的 `~/.docker` 與鑰匙圈。
+從 launchd 啟動的 runner 沒有可互動的登入 session，Docker CLI 在 macOS 的預設憑證來源又是登入鑰匙圈，鑰匙圈一旦上鎖，任何 `docker pull` 都會失敗於 `keychain cannot be accessed because the current session does not allow user interaction`。只在 `DOCKER_CONFIG` 裡留空的 `credsStore` 沒有用：CLI 找不到設定時會退回 darwin 內建的 `osxkeychain`，實測仍會呼叫 `docker-credential-osxkeychain`。因此 `docker-publish.yml` 與 `container-security.yml` 會先執行「Configure Docker client for CI」，用 `$RUNNER_TEMP` 建立 CI 專用的 `DOCKER_CONFIG` 與 `DOCKER_HOST`，再把 `scripts/ci/docker_credential_store.py` 以 `docker-credential-osxkeychain` 的名稱放進 `PATH` 前面。這個檔案版 helper 遵守 Docker 的 helper 協定，查無憑證時回報 `credentials not found in native keychain` 讓 CLI 退回匿名拉取，`docker login` 則把憑證寫進 `$RUNNER_TEMP` 下的 `credentials.json`（權限 600），發佈時再從同一個檔案讀回。不會讀寫使用者的登入憑證或鑰匙圈，也不會修改原有 Docker 設定。
+
+隔離 `DOCKER_CONFIG` 也會改變 CLI 外掛的搜尋路徑，因此這兩個工作流程會在切換設定前，從 `docker info` 的本機 CLI 外掛資訊取得已安裝 Buildx 的目錄，僅透過 `cliPluginsExtraDirs` 保留該搜尋路徑，不複製原設定的認證資訊。如此 `setup-buildx-action` 可直接使用 Docker Desktop 提供的 Buildx，不會因找不到外掛而額外下載版本清單。僅固定 Buildx 版本不足以避免這次問題：安裝動作在檢查二進位快取之前仍會查詢 release 資料。runner 應先確認 `docker buildx version` 可用；未預裝 Buildx 時，安裝動作仍需要正常的 HTTPS 下載連線，不能關閉憑證驗證。
+
+若已發布版本的 Docker 工作流程失敗，不要移動 Tag，也不要只重跑仍使用舊 YAML 的工作。將修正合併到 `main` 後，可用新版工作流程重建既有版本：
+
+```sh
+gh workflow run docker-publish.yml --ref main -f release_tag=v1.33.0
+```
+
+`release_tag` 只會 checkout 對應的 `refs/tags/`，並確認程式的 `VERSION` 與 Tag 相符；映像的版本、來源 commit 與 OCI revision 標籤均取自實際 checkout 的版本，不會把 `main` 的程式碼標成舊版本。此模式只補發指定版本的映像標籤，不更新 `main` 或 `latest`；未指定此參數時，維持原有發佈行為。
 
 同理，`gitleaks-action` 會把下載中的壓縮檔寫到 `$TMPDIR/gitleaks.tmp`，系統暫存目錄在自架 runner 上不會自動清空，殘檔會讓之後每次執行都失敗於 `Destination file path ... already exists`。`security.yml` 的 Secret scan 步驟把 `TMPDIR` 指到每個工作專屬的 `$RUNNER_TEMP`，殘檔會隨工作結束被清掉，同時執行的多個工作也不會互搶同一個檔名。遇到類似「動作把狀態寫到固定路徑」的問題時，都可以比照處理。
 

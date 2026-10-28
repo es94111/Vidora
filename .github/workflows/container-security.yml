@@ -56,7 +56,17 @@ jobs:
           cfg="$RUNNER_TEMP/docker-ci"
           bin="$cfg/bin"
           mkdir -p "$bin"
-          printf '{"auths":{}}\n' > "$cfg/config.json"
+          plugins="$(docker info --format '{{json .ClientInfo.Plugins}}')"
+          python3 - "$plugins" > "$cfg/config.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          plugins = json.loads(sys.argv[1]) or []
+          directories = sorted({str(Path(p["Path"]).parent) for p in plugins
+                                if p.get("Name") == "buildx" and p.get("Path") and not p.get("Err")})
+          json.dump({"auths": {}, "cliPluginsExtraDirs": directories}, sys.stdout)
+          PY
           install -m 0755 "$GITHUB_WORKSPACE/scripts/ci/docker_credential_store.py" \
             "$bin/docker-credential-osxkeychain"
           {
