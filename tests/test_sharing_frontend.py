@@ -124,25 +124,42 @@ class SharingFrontendContractTests(unittest.TestCase):
         self.assertIn(":has(input:checked)", css)
         self.assertIn("@media(prefers-reduced-motion:reduce)", css)
 
-    def test_viewer_proportions_and_native_list_disclosure(self):
+    def test_viewer_reuses_workspace_and_permission_scoped_tools(self):
         markup = SharingMarkup()
-        markup.feed((STATIC / "share.html").read_text(encoding="utf-8"))
+        source = (STATIC / "share.html").read_text(encoding="utf-8")
+        markup.feed(source)
+        self.assertLess(source.index('href="/static/app.css"'), source.index('href="/static/share.css"'))
         controls = {attrs["id"]: (tag, attrs) for tag, attrs in markup.tags if "id" in attrs}
+        for control, shared_class in {
+            "sharePage": "app-shell", "shareFolder": "sidebar", "shareStudyView": "study-view",
+            "shareWorkspaceToolbar": "workspace-toolbar", "sharePlayback": "study-content",
+            "shareFolderVideos": "video-nav", "sharePlayerWrap": "player-wrap",
+            "shareCaptionBar": "caption-bar", "shareDock": "assistant-column",
+            "shareAsk": "assistant-card", "shareCaptionSettings": "settings-card",
+        }.items():
+            self.assertIn(shared_class, controls[control][1]["class"].split())
+        for control in ("shareWorkspaceToolbar", "shareAskToggleButton", "shareCaptionSettingsButton",
+                        "shareDockTabAsk", "shareDockTabStyle", "shareCaptionBar", "shareDock",
+                        "shareHistoryLink", "shareActionsMenu"):
+            self.assertIn("hidden", controls[control][1], control)
         tag, toggle = controls["shareListToggle"]
-        self.assertEqual(tag, "button")
-        self.assertEqual(toggle["type"], "button")
-        self.assertEqual(toggle["aria-controls"], "shareListContent")
-        self.assertEqual(toggle["aria-expanded"], "true")
+        self.assertEqual((tag, toggle["type"]), ("button", "button"))
+        self.assertEqual(toggle["aria-controls"], "shareFolder")
+        self.assertEqual(toggle["aria-expanded"], "false")
         self.assertIn("hidden", toggle)
+        self.assertEqual(controls["shareSidebarToggle"][1]["aria-controls"], "shareListContent")
         self.assertEqual(controls["shareFolderVideos"][0], "ul")
+        self.assertEqual(controls["shareDockTabStyle"][1]["role"], "tab")
+        self.assertEqual(controls["shareCaptionSettings"][1]["role"], "tabpanel")
+        modes = {attrs["data-share-caption-mode"] for _, attrs in markup.tags if "data-share-caption-mode" in attrs}
+        self.assertEqual(modes, {"auto", "original", "translated", "bilingual", "none"})
         css = (STATIC / "share.css").read_text(encoding="utf-8")
-        self.assertIn(".share-page[data-view] .share-workspace{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}", css)
-        self.assertIn("gap:20px", css)
-        self.assertIn("@media(max-width:900px){.share-page[data-view] .share-workspace{grid-template-columns:minmax(0,1fr)}", css)
-        self.assertIn(".share-main{min-width:0}", css)
-        self.assertIn(".share-list{position:sticky;top:16px;min-width:0", css)
-        self.assertIn("overflow-wrap:anywhere", css)
-        self.assertNotIn("minmax(230px,300px)", css)
+        self.assertIn(".share-page:not([data-view]) .main-area{margin-left:0}", css)
+        self.assertIn("grid-auto-flow:column;grid-auto-columns:1fr", css)
+        self.assertNotIn(":root{", css, "Guest overrides must not replace the shared workspace theme")
+        script = (STATIC / "share.js").read_text(encoding="utf-8")
+        self.assertIn('(max-width: 860px)', script)
+        self.assertNotIn("shareListToggleAction", script)
 
     def test_share_ai_policy_and_viewer_controls(self):
         markup = SharingMarkup()
@@ -200,19 +217,20 @@ class SharingFrontendContractTests(unittest.TestCase):
         self.assertIn("匿名上限採累計次數，調高不會重設已用量", manager)
         css = (STATIC / "share.css").read_text(encoding="utf-8")
         self.assertIn(".share-ask", css)
-        ask_css = css[css.index(".share-ask {"):]
-        sizes = [float(value) for value in re.findall(r"max\([0-9.]+rem, ([0-9.]+)px\)", ask_css)]
+        self.assertIn(".share-ask-help", css)
+        self.assertIn(".share-ask .chat-usage", css)
+        sizes = [float(value) for value in re.findall(r"font-size:([0-9.]+)px", css)]
         self.assertTrue(sizes)
-        self.assertGreaterEqual(min(sizes), 13, "分享頁 Ask AI 文字不得小於 13px，否則提問畫面文字過小難讀")
-        self.assertIn("background: #142124", ask_css)
-        self.assertIn("color: #b2c4c5", ask_css)
+        self.assertGreaterEqual(min(sizes), 13, "分享頁補充說明文字不得小於 13px")
+        shared_css = (STATIC / "app.css").read_text(encoding="utf-8")
         for selector in (
             ".assistant-heading", ".ai-badge", ".suggestion-chips", ".chat-messages",
             ".chat-message", ".chat-answer", ".chat-copy-button", ".chat-context",
             ".chat-usage", ".source-list", ".source-link", ".ask-form",
             ".ask-context-controls", ".privacy-note", ".ask-bottom",
         ):
-            self.assertIn(selector, css)
+            self.assertIn(selector, shared_css)
+        self.assertNotIn(".chat-message.user{", css, "Chat bubbles use the same theme as the owner workspace")
         manager_css = (STATIC / "share-manager.css").read_text(encoding="utf-8")
         self.assertIn(".share-ai-settings", manager_css)
         self.assertIn("font-size: max(0.78rem, 12px)", manager_css)

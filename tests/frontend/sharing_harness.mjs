@@ -205,10 +205,12 @@ function runtime(markup, script, fetcher, { storage = new Map(), blockedStorage 
   window.innerWidth = width;
   const mediaQueries = new Map();
   window.matchMedia = (query) => {
-    assert.equal(query, "(max-width: 900px)");
+    const maxWidth = Number(/^\(max-width:\s*(\d+)px\)$/.exec(query)?.[1]);
+    assert.ok(Number.isFinite(maxWidth), `Unsupported media query: ${query}`);
     if (!mediaQueries.has(query)) {
       const media = new Element("media-query", document);
-      media.matches = window.innerWidth <= 900;
+      media.maxWidth = maxWidth;
+      media.matches = window.innerWidth <= maxWidth;
       media.media = query;
       mediaQueries.set(query, media);
     }
@@ -265,7 +267,7 @@ function runtime(markup, script, fetcher, { storage = new Map(), blockedStorage 
     async resize(width) {
       window.innerWidth = width;
       for (const media of mediaQueries.values()) {
-        const next = width <= 900;
+        const next = width <= media.maxWidth;
         if (next !== media.matches) { media.matches = next; await media.dispatch("change", { matches: next }); }
       }
       await window.dispatch("resize"); await flush();
@@ -1936,6 +1938,10 @@ async function guestFolderLifecycle() {
   } }, { storage });
   assert.equal(page.el("shareFolder").hidden, false);
   assert.equal(page.el("sharePlayback").hidden, true);
+  assert.equal(page.el("shareWorkspaceToolbar").hidden, true, "Folder tools wait for a selected authorized video");
+  assert.equal(page.el("shareViewingFields").disabled, true);
+  await page.resize(390);
+  assert.equal(page.document.body.classList.contains("library-open"), true, "A folder without a selected video starts with its mobile drawer open");
   assert.equal(page.el("shareAsk").hidden, true, "Ask AI waits for a selected folder video");
   assert.equal(page.el("shareFolderTitle").children.length, 0, "folder titles are rendered as text");
   assert.ok(page.el("shareFolderChanges").textContent.includes("新增 2 部、移除 1 部"));
@@ -1943,6 +1949,10 @@ async function guestFolderLifecycle() {
   await page.el("shareFolderVideos").querySelectorAll("button")[1].dispatch("click");
   await flush();
   assert.equal(page.el("shareAsk").hidden, false, "Ask AI appears with the selected folder video");
+  assert.equal(page.document.body.classList.contains("library-open"), false, "Selecting a folder video closes the mobile drawer");
+  assert.equal(page.el("shareFolder").inert, true);
+  assert.equal(page.el("shareWorkspaceToolbar").hidden, false);
+  await page.resize(1280);
   assert.equal(page.el("sharedVideo").src, `${origin}/s/external_token/videos/second/media`);
   await readyVideo(page);
   assert.equal(page.el("shareCaption_font_size").value, "31");
@@ -1952,12 +1962,16 @@ async function guestFolderLifecycle() {
   const oldTrack = page.el("sharedVideo").querySelector("track");
   const oldUrls = [...page.blobs.keys()];
   const oldListeners = listenerCount(page.el("sharedVideo"));
+  await page.fire("shareCaptionSettingsButton");
+  assert.equal(page.el("shareDock").hidden, false);
   await page.fire("shareFullscreen");
   assert.equal(page.document.fullscreenElement, page.el("sharePlayerWrap"));
   await page.el("shareFolderVideos").querySelectorAll("button")[0].dispatch("click");
   await flush();
   assert.equal(page.el("sharedVideo").src, `${origin}/s/external_token/videos/first/media`);
   assert.equal(page.document.fullscreenElement, null, "switching clears prior fullscreen state");
+  assert.equal(page.el("shareDock").hidden, true, "Switching videos closes tools for the previous video");
+  assert.equal(page.document.body.classList.contains("ask-ai-open"), false);
   assert.equal(page.el("shareCaption_font_size").value, "27", "Folder video preferences do not bleed across videos");
   assert.equal(page.el("shareCaptions").value, "bilingual");
   assert.equal(oldTrack.src, ""); assert.equal(oldTrack.track.mode, "disabled"); assert.equal(listenerCount(oldTrack), 0);
@@ -1984,7 +1998,12 @@ async function guestFolderLifecycle() {
   assert.ok(requests.some((entry) => entry.url.endsWith("/videos/first/status")), "heartbeat is video-membership scoped");
   assert.equal(opens, 1, "switching videos never re-admits or recounts");
   videos = [{ id: "second", title: "Second" }];
+  await page.fire("shareTheater");
+  await page.fire("shareMoreActionsButton");
   await page.fire("shareFolderRefresh");
+  assert.equal(page.el("shareWorkspaceToolbar").hidden, true);
+  assert.equal(page.el("shareActionsMenu").hidden, true);
+  assert.equal(page.el("shareStudyView").classList.contains("theater-mode"), false);
   assert.equal(page.el("sharePlayback").hidden, true, "deselected playback is cleared on list refresh");
   assert.equal(page.el("shareAsk").hidden, true, "Ask AI hides again when no folder video is selected");
   assert.equal(page.el("sharedVideo").src, "");
@@ -2000,11 +2019,165 @@ async function guestFolderLifecycle() {
   assert.ok(requests.every((entry) => entry.url.startsWith("/s/external_token/") && !entry.url.includes("/api/")));
 }
 
+async function guestWorkspaceLayout() {
+  const shown = (element) => {
+    for (let node = element; node; node = node.parentElement) if (node.hidden) return false;
+    return true;
+  };
+  const lockedServer = guestServer({ password: true });
+  const locked = await guest(lockedServer, { width: 390 });
+  for (const id of ["shareFolder", "shareWorkspaceToolbar", "shareDock", "shareCaptionBar", "shareHistoryLink"]) {
+    assert.equal(shown(locked.el(id)), false, `${id} waits for authorization`);
+  }
+  await locked.fire("shareAskToggleButton");
+  await locked.fire("shareCaptionSettingsButton");
+  assert.equal(locked.el("shareDock").hidden, true);
+  assert.equal(lockedServer.opens(), 0);
+  await locked.window.dispatch("pagehide");
+
+  for (const subtitles of [false, true]) for (const aiEnabled of [false, true]) {
+    const caption = shareCaptionData();
+    caption.layout = { language_mode: "translated", layouts: [] };
+    const aiPolicy = { enabled: aiEnabled, anonymous: { configured: true, limit: 3, remaining: 3 } };
+    const server = guestServer({ subtitles, caption, aiPolicy });
+    const page = await guest(server);
+    const video = await readyVideo(page);
+    const playback = () => [video.src, video.currentTime, video.paused, video.playbackRate, video.loadCount];
+    const before = playback();
+    assert.equal(page.el("shareWorkspaceToolbar").hidden, false);
+    assert.equal(page.el("shareAskToggleButton").hidden, !aiEnabled);
+    assert.equal(page.el("shareDockTabAsk").hidden, !aiEnabled);
+    assert.equal(page.el("shareCaptionSettingsButton").hidden, !subtitles);
+    assert.equal(page.el("shareDockTabStyle").hidden, !subtitles);
+    assert.equal(page.el("shareCaptionBar").hidden, !subtitles);
+    assert.equal(page.el("shareDock").hidden, true, "The dock starts collapsed like the owner workspace");
+
+    if (subtitles) {
+      await page.fire("shareCaptionSettingsButton");
+      assert.equal(shown(page.el("shareCaptionSettings")), true);
+      assert.equal(shown(page.el("shareAsk")), false);
+      assert.equal(page.el("shareDockTabStyle").getAttribute("aria-selected"), "true");
+      assert.equal(page.el("shareCaptionSettingsButton").getAttribute("aria-expanded"), "true");
+      assert.equal(page.document.activeElement, page.el("shareDockTabStyle"));
+      await page.fire("shareModeOriginal");
+      assert.equal(page.el("shareCaptions").value, "original");
+      assert.equal(page.el("shareModeOriginal").getAttribute("aria-pressed"), "true");
+      await page.fire("shareModeAuto");
+      assert.equal(page.el("shareCaptions").value, "translated", "Layout mode resolves the approved layout rather than persisting a literal auto language");
+      assert.equal(page.el("shareModeAuto").getAttribute("aria-pressed"), "true");
+      assert.equal(page.el("shareModeOriginal").getAttribute("aria-pressed"), "false");
+      await page.fire("shareCaptionFormatButton");
+      assert.equal(page.el("shareCaptionFormat").value, "ass");
+      assert.equal(page.el("shareCaptionFormatButton").textContent, "ASS");
+      await page.fire("shareCaptionFormatButton");
+      assert.equal(page.el("shareCaptionFormat").value, "vtt");
+      await page.fire("shareDockTabStyle", "keydown", { key: "Home" });
+      assert.equal(page.el("shareDockTabAsk").getAttribute("aria-selected"), String(aiEnabled));
+      await page.fire(aiEnabled ? "shareDockTabAsk" : "shareDockTabStyle", "keydown", { key: "End" });
+      assert.equal(page.document.activeElement, page.el("shareDockTabStyle"));
+      assert.equal(page.el("shareDockTabStyle").getAttribute("aria-selected"), "true");
+      await page.fire("shareDockClose");
+      assert.equal(page.document.activeElement, page.el("shareCaptionSettingsButton"));
+    }
+    if (aiEnabled) {
+      await page.fire("shareAskToggleButton");
+      assert.equal(shown(page.el("shareAsk")), true);
+      assert.equal(page.document.activeElement, page.el("shareAskQuestion"));
+      if (subtitles) {
+        const barrier = deferred();
+        server.setAskBarrier(barrier);
+        page.el("shareAskQuestion").value = "測試側欄保持目前分頁";
+        const sending = page.fire("shareAskForm", "submit");
+        await flush();
+        await page.fire("shareDockTabStyle");
+        barrier.resolve(); await sending;
+        assert.equal(shown(page.el("shareCaptionSettings")), true, "AI history and quota updates must not switch away from the style tab");
+        assert.equal(shown(page.el("shareAsk")), false);
+        assert.equal(server.askCalls(), 1);
+      }
+      await page.document.dispatch("keydown", { key: "Escape", target: page.el("shareDockClose") });
+      assert.equal(page.el("shareDock").hidden, true);
+      assert.equal(page.document.activeElement, page.el(subtitles ? "shareCaptionSettingsButton" : "shareAskToggleButton"));
+    }
+    await page.fire("shareMoreActionsButton");
+    assert.equal(page.el("shareActionsMenu").hidden, false);
+    assert.equal(page.document.activeElement, page.el("sharePlayPause"));
+    await page.document.dispatch("keydown", { key: "Escape", target: page.el("sharePlayPause") });
+    assert.equal(page.el("shareActionsMenu").hidden, true);
+    assert.equal(page.document.activeElement, page.el("shareMoreActionsButton"));
+    await page.fire("shareMoreActionsButton");
+    await page.document.dispatch("click", { target: video });
+    assert.equal(page.el("shareActionsMenu").hidden, true);
+    await page.fire("shareTheater");
+    assert.equal(page.el("shareStudyView").classList.contains("theater-mode"), true);
+    if (subtitles || aiEnabled) {
+      await page.fire(subtitles ? "shareCaptionSettingsButton" : "shareAskToggleButton");
+      assert.equal(page.el("shareStudyView").classList.contains("theater-mode"), false, "Opening a learning tool exits theater mode");
+      await page.fire("shareTheater");
+      assert.equal(page.el("shareDock").hidden, true, "Theater mode closes the learning dock");
+    }
+    await page.fire("shareSidebarToggle");
+    assert.equal(page.document.body.classList.contains("sidebar-collapsed"), true);
+    assert.equal(page.el("shareListContent").hidden, true);
+    await page.resize(860);
+    assert.equal(page.document.body.classList.contains("sidebar-collapsed"), false);
+    assert.equal(page.el("shareListToggle").hidden, false);
+    assert.equal(page.el("shareFolder").inert, true);
+    await page.activateButton("shareListToggle", "Enter");
+    assert.equal(page.document.body.classList.contains("library-open"), true);
+    assert.equal(page.el("shareFolder").inert, false);
+    assert.equal(page.el("shareListToggle").getAttribute("aria-expanded"), "true");
+    assert.equal(page.document.activeElement, page.el("shareSidebarToggle"));
+    await page.document.dispatch("keydown", { key: "Escape", target: page.el("shareSidebarToggle") });
+    assert.equal(page.document.body.classList.contains("library-open"), false);
+    assert.equal(page.document.activeElement, page.el("shareListToggle"));
+    await page.fire("shareListToggle");
+    await page.document.dispatch("click", { target: video });
+    assert.equal(page.el("shareFolder").inert, true);
+    if (subtitles || aiEnabled) {
+      await page.fire(subtitles ? "shareCaptionSettingsButton" : "shareAskToggleButton");
+      await page.document.dispatch("click", { target: video });
+      assert.equal(page.el("shareDock").hidden, true, "The tablet dock dismisses on an outside click");
+    }
+    await page.resize(861);
+    assert.equal(page.el("shareListToggle").hidden, true);
+    assert.equal(page.document.body.classList.contains("sidebar-collapsed"), true, "Desktop rail preference survives a mobile drawer round trip");
+    assert.deepEqual(playback(), before, "Workspace interactions and caption choices cannot reload or alter playback");
+    assert.equal(server.opens(), 1);
+    assert.ok(server.requests.every((entry) => entry.url.startsWith("/s/external_token/") && !entry.url.includes("/api/")));
+    await page.fire("shareMoreActionsButton");
+    server.setStatus(410);
+    await page.interval(15000);
+    for (const id of ["shareWorkspaceToolbar", "shareDock", "shareCaptionBar", "shareActionsMenu"]) {
+      assert.equal(shown(page.el(id)), false, `${id} clears with revoked access`);
+    }
+    assert.equal(page.el("shareStudyView").classList.contains("theater-mode"), false);
+    assert.equal(page.el("sharePage").dataset.theater, "false");
+    assert.equal(page.document.body.classList.contains("ask-ai-open"), false);
+    assert.equal(page.document.body.classList.contains("sidebar-collapsed"), false);
+    assert.equal(page.document.activeElement, page.el("shareTitle"), "Revocation moves focus away from hidden viewing controls");
+    await page.window.dispatch("pagehide");
+    assert.equal(page.timers.size, 0);
+  }
+  const expiring = await guest(guestServer({ expiry: 1000, aiPolicy: { enabled: true } }));
+  await expiring.fire("shareAskToggleButton");
+  await expiring.advance(1000);
+  assert.equal(expiring.el("shareDock").hidden, true);
+  assert.equal(expiring.el("shareAskToggleButton").hidden, true);
+  assert.equal(expiring.document.body.classList.contains("ask-ai-open"), false);
+  assert.equal(expiring.document.activeElement, expiring.el("shareTitle"));
+  const focusedToolbar = await guest(guestServer({ expiry: 1000 }));
+  focusedToolbar.el("shareMoreActionsButton").focus();
+  await focusedToolbar.advance(1000);
+  assert.equal(focusedToolbar.document.activeElement, focusedToolbar.el("shareTitle"), "Expired toolbar focus cannot remain in hidden navigation");
+}
+
 async function guestViewerAccount() {
   const anonymousServer = guestServer();
   const anonymous = await guest(anonymousServer);
-  assert.equal(anonymous.el("shareHistoryLink").textContent, "登入者的個人觀看紀錄");
-  assert.ok(!anonymous.el("shareHistoryLink").title, "Anonymous viewers keep the neutral history link label");
+  assert.equal(anonymous.el("shareHistoryLink").hidden, true, "Anonymous viewers do not get a private history navigation entry");
+  assert.equal(anonymous.el("shareHistoryLink").textContent, "個人觀看紀錄");
+  assert.ok(!anonymous.el("shareHistoryLink").title);
   const viewerRequests = anonymousServer.requests.filter((entry) => entry.url.endsWith("/viewer"));
   assert.equal(viewerRequests.length, 1, "Guest page asks the share scope once whether the viewer is signed in");
   assert.equal(viewerRequests[0].credentials, "same-origin");
@@ -2013,6 +2186,7 @@ async function guestViewerAccount() {
   const member = guestServer();
   member.setViewer("member@example.test");
   const page = await guest(member);
+  assert.equal(page.el("shareHistoryLink").hidden, false);
   assert.equal(page.el("shareHistoryLink").textContent, "member@example.test：個人觀看紀錄");
   assert.equal(page.el("shareHistoryLink").title, "已登入 Vidora");
   assert.equal(page.el("shareHistoryLink").getAttribute("href"), "/history");
@@ -2036,6 +2210,7 @@ if (!process.argv.includes("--owner-only")) {
   await guestGoogleFailures();
   await guestOpenCounting();
   await guestViewerAccount();
+  await guestWorkspaceLayout();
   await guestAuthorization();
   await guestViewingControls();
   await guestAskAi();

@@ -25,7 +25,7 @@
   let captionOverrides = {};
   let captionPreferenceKey = "";
   const captionPreferences = new Map();
-  const CAPTION_MODES = ["original", "translated", "bilingual", "none"];
+  const CAPTION_MODES = ["auto", "original", "translated", "bilingual", "none"];
   const CAPTION_PREFIX = "shareCaption_";
   let snapshotRevision = 0;
   let downloadUrl = null;
@@ -36,7 +36,10 @@
   let refreshingFolder = false;
   let sharedVideos = [];
   let listExpanded = true;
-  const listViewport = window.matchMedia?.("(max-width: 900px)");
+  let sidebarCollapsed = false;
+  let dockOpen = false;
+  let dockTab = "ask";
+  const listViewport = window.matchMedia?.("(max-width: 860px)");
   let progressReady = false;
   let progressSaveTimer = null;
   let requestedResumeVideo = new URLSearchParams(window.location.search).get("resume");
@@ -86,6 +89,14 @@
     $("shareViewingFields").disabled = true;
     clearSnapshot();
     clearAsk();
+    dockOpen = false;
+    dockTab = "ask";
+    $("shareStudyView").classList.remove("theater-mode");
+    $("sharePage").dataset.theater = "false";
+    $("shareTheater").setAttribute("aria-pressed", "false");
+    toggleShareActions(false, false);
+    syncShareTools();
+    message("shareOriginalTitle", "");
     message("sharePlayerMessage", "");
   }
   function reset() {
@@ -183,7 +194,8 @@
     const link = $("shareHistoryLink");
     const session = await sessionInfo();
     const email = typeof session?.email === "string" ? session.email : "";
-    if (!session?.authenticated || !email) return;
+    link.hidden = !session?.authenticated || !email;
+    if (link.hidden) return;
     link.textContent = `${email}：個人觀看紀錄`;
     link.title = "已登入 Vidora";
   }
@@ -299,8 +311,69 @@
     }
     return true;
   }
+  function syncShareTools() {
+    const viewing = active && !$("sharePlayback").hidden;
+    const canAsk = viewing && shareAi?.enabled === true && (!folderMode || Boolean(selectedVideo));
+    const canStyle = viewing && Boolean(captionEngine);
+    $("sharePage").dataset.playing = String(viewing);
+    $("shareWorkspaceToolbar").hidden = !viewing;
+    $("shareAskToggleButton").hidden = $("shareDockTabAsk").hidden = !canAsk;
+    $("shareCaptionSettingsButton").hidden = $("shareDockTabStyle").hidden = !canStyle;
+    if (!(dockTab === "ask" ? canAsk : canStyle)) {
+      dockOpen = false;
+      if (canAsk || canStyle) dockTab = canAsk ? "ask" : "style";
+    }
+    const dock = $("shareDock");
+    const lostFocus = (!viewing && ($("sharePlayback").contains(document.activeElement)
+      || $("shareWorkspaceToolbar").contains(document.activeElement)))
+      || (dock.contains(document.activeElement) && (!dockOpen
+        || (dockTab === "ask" ? $("shareCaptionSettings") : $("shareAsk")).contains(document.activeElement)));
+    dock.hidden = !dockOpen;
+    $("shareStudyView").classList.toggle("assistant-collapsed", !dockOpen);
+    document.body.classList.toggle("ask-ai-open", dockOpen);
+    $("shareAsk").hidden = !canAsk || dockTab !== "ask";
+    $("shareCaptionSettings").hidden = !canStyle || dockTab !== "style";
+    for (const [tab, button, name] of [["shareDockTabAsk", "shareAskToggleButton", "ask"], ["shareDockTabStyle", "shareCaptionSettingsButton", "style"]]) {
+      const selected = dockTab === name;
+      $(tab).setAttribute("aria-selected", String(selected));
+      $(tab).tabIndex = selected ? 0 : -1;
+      $(button).setAttribute("aria-expanded", String(dockOpen && selected));
+    }
+    if (lostFocus) {
+      const target = viewing ? $("shareMoreActionsButton") : $("shareTitle");
+      target.tabIndex = viewing ? 0 : -1;
+      target.focus({ preventScroll: true });
+    }
+  }
+  function setShareDock(open, tab = dockTab, focus = true) {
+    if (open && (!checkExpiry() || $("sharePlayback").hidden
+      || (tab === "ask" ? !shareAi?.enabled : !captionEngine))) return;
+    dockTab = tab;
+    dockOpen = open;
+    if (open) {
+      $("shareStudyView").classList.remove("theater-mode");
+      $("sharePage").dataset.theater = "false";
+      $("shareTheater").setAttribute("aria-pressed", "false");
+      toggleShareActions(false, false);
+      if (listViewport?.matches) setListExpanded(false);
+    }
+    syncShareTools();
+    if (focus) $(open ? (tab === "ask" ? "shareAskQuestion" : "shareDockTabStyle")
+      : tab === "ask" ? "shareAskToggleButton" : "shareCaptionSettingsButton").focus({ preventScroll: true });
+  }
+  function toggleShareActions(open, focus = true) {
+    const menu = $("shareActionsMenu");
+    open = Boolean(open) && !$("sharePlayback").hidden;
+    const restoreFocus = !open && menu.contains(document.activeElement);
+    menu.hidden = !open;
+    $("shareMoreActionsButton").setAttribute("aria-expanded", String(open));
+    if (focus && open) $("sharePlayPause").focus({ preventScroll: true });
+    else if (restoreFocus && (focus || $("sharePlayback").hidden)) {
+      $($("sharePlayback").hidden ? "shareTitle" : "shareMoreActionsButton").focus({ preventScroll: true });
+    }
+  }
   function syncPlaybackControls() {
-    $("shareViewingFields").disabled = !active;
+    $("shareViewingFields").disabled = !active || $("sharePlayback").hidden;
     $("sharePlayPause").textContent = video.paused ? "播放" : "暫停";
     $("shareSpeed").value = String(video.playbackRate);
     $("shareMute").textContent = video.muted ? "取消靜音" : "靜音";
@@ -341,7 +414,9 @@
   function captionSettings() {
     const defaults = captionData?.settings || {};
     const values = { ...defaults, ...captionOverrides };
-    const mode = captionOverrides.caption_mode || VidoraCaptions.captionMode(defaults, captionData?.layout);
+    const mode = captionOverrides.caption_mode === "auto"
+      ? VidoraCaptions.captionMode({}, captionData?.layout)
+      : captionOverrides.caption_mode || VidoraCaptions.captionMode(defaults, captionData?.layout);
     return { ...VidoraCaptions.normaliseValues(values, captionData?.schema),
       caption_format: values.caption_format === "ass" ? "ass" : "vtt",
       caption_mode: mode, caption_language_override: mode === "none" ? null : mode };
@@ -351,6 +426,11 @@
     const settings = captionSettings();
     $("shareCaptions").value = settings.caption_mode;
     $("shareCaptionFormat").value = settings.caption_format;
+    $("shareCaptionFormatButton").textContent = settings.caption_format.toUpperCase();
+    const selected = captionOverrides.caption_mode || (captionData.settings?.caption_mode === "none" ? "none" : "auto");
+    document.querySelectorAll("[data-share-caption-mode]").forEach((button) => {
+      button.setAttribute("aria-pressed", String(button.dataset.shareCaptionMode === selected));
+    });
     if (settings.caption_mode !== "none") lastCaption = settings.caption_mode;
     captionEngine.apply();
   }
@@ -371,7 +451,7 @@
     $("shareCaptions").value = "none";
     $("shareCaptionFormat").value = "vtt";
     ["shareCaptions", "shareCaptionFormat", "shareCaptionFields", "shareResetSettings"].forEach((id) => { $(id).disabled = true; });
-    ["shareCaptionModeLabel", "shareCaptionFormatLabel", "shareCaptionFields", "shareCaptionOverlay"].forEach((id) => { $(id).hidden = true; });
+    ["shareCaptionBar", "shareCaptionModeLabel", "shareCaptionFormatLabel", "shareCaptionFields", "shareCaptionOverlay"].forEach((id) => { $(id).hidden = true; });
     $("shareCaptionStylePanel").replaceChildren();
     message("shareCaptionNote", "");
   }
@@ -401,7 +481,7 @@
       onPresentationChange: ({ note }) => message("shareCaptionNote", note),
     });
     ["shareCaptions", "shareCaptionFormat", "shareCaptionFields", "shareResetSettings"].forEach((id) => { $(id).disabled = false; });
-    ["shareCaptionModeLabel", "shareCaptionFormatLabel", "shareCaptionFields"].forEach((id) => { $(id).hidden = false; });
+    ["shareCaptionBar", "shareCaptionModeLabel", "shareCaptionFormatLabel", "shareCaptionFields"].forEach((id) => { $(id).hidden = false; });
     captionEngine.renderControls();
     applyCaptionSettings();
   }
@@ -426,6 +506,9 @@
     const enabled = $("sharePage").dataset.theater !== "true";
     $("sharePage").dataset.theater = String(enabled);
     $("shareTheater").setAttribute("aria-pressed", String(enabled));
+    $("shareStudyView").classList.toggle("theater-mode", enabled);
+    if (enabled) setShareDock(false, dockTab, false);
+    toggleShareActions(false);
   }
   async function toggleFullscreen() {
     if (!checkExpiry()) return;
@@ -641,13 +724,20 @@
     }
   }
   function syncListDisclosure() {
+    const available = !$("shareFolder").hidden;
     const narrow = listViewport?.matches === true;
-    const expanded = !narrow || listExpanded;
+    const expanded = available && (narrow ? listExpanded : !sidebarCollapsed);
     const content = $("shareListContent");
-    $("shareListToggle").hidden = !narrow;
-    if (!expanded && content.contains(document.activeElement)) $("shareListToggle").focus();
+    $("shareListToggle").hidden = !available || !narrow;
+    if (!expanded && $("shareFolder").contains(document.activeElement)) {
+      $(available ? narrow ? "shareListToggle" : "shareSidebarToggle" : "shareTitle").focus({ preventScroll: true });
+    }
+    document.body.classList.toggle("library-open", available && narrow && expanded);
+    document.body.classList.toggle("sidebar-collapsed", available && !narrow && !expanded);
+    $("shareFolder").inert = narrow && !expanded;
     $("shareListToggle").setAttribute("aria-expanded", String(expanded));
-    $("shareListToggleAction").textContent = expanded ? "收合" : "展開";
+    $("shareSidebarToggle").setAttribute("aria-expanded", String(expanded));
+    $("shareSidebarToggle").setAttribute("aria-label", expanded ? "收合影片清單" : "展開影片清單");
     content.hidden = !expanded;
   }
   function setListExpanded(expanded) {
@@ -669,6 +759,7 @@
     $("shareFolderVideos").querySelectorAll(".share-video-row").forEach((row) => {
       const current = !folderMode || row.dataset.sharedVideo === selectedVideo;
       row.setAttribute("aria-current", String(current));
+      row.classList.toggle("active", current);
       row.querySelector(".share-video-state").textContent = current ? "已選取" : "選取播放";
       if (current) title = row.querySelector(".share-video-title").textContent;
     });
@@ -679,7 +770,7 @@
     $("shareFolderVideos").replaceChildren();
     sharedVideos.forEach((item) => {
       const row = document.createElement(folderMode ? "button" : "div");
-      row.className = "share-video-row";
+      row.className = "nav-video share-video-row";
       if (folderMode) {
         row.type = "button";
         row.dataset.sharedVideo = item.id;
@@ -696,7 +787,13 @@
       const state = document.createElement("span");
       state.className = "share-video-state";
       meta.append(duration, state);
-      row.append(title, meta);
+      const thumbnail = document.createElement("span");
+      thumbnail.className = "nav-thumb";
+      thumbnail.setAttribute("aria-hidden", "true");
+      thumbnail.textContent = "▶";
+      title.classList.add("nav-video-title");
+      meta.classList.add("nav-video-details");
+      row.append(thumbnail, title, meta);
       const entry = document.createElement("li");
       entry.append(row);
       $("shareFolderVideos").append(entry);
@@ -926,6 +1023,8 @@
     if (!setExpiry(view.expires_at)) return;
     const title = String(view.translated_title || view.title || "分享影片");
     $("shareTitle").textContent = title;
+    message("shareOriginalTitle", view.translated_title && view.title !== title ? view.title : "");
+    $("shareVideoMeta").textContent = listDuration(view.duration_ms);
     document.title = `${title} · Vidora 分享`;
     if (!folderMode) {
       $("sharePage").dataset.view = "video";
@@ -954,6 +1053,7 @@
     message("shareError", "");
     clearSecrets();
     applyCaptionSettings();
+    syncShareTools();
     syncPlaybackControls();
   }
   function askAnonymous() {
@@ -1332,8 +1432,8 @@
   }
   function updateAskControls() {
     const section = $("shareAsk");
-    if (!shareAi?.enabled) { section.hidden = true; return; }
-    section.hidden = false;
+    syncShareTools();
+    if (!shareAi?.enabled) return;
     section.classList.toggle("has-conversation", askHistory.length > 0);
     const anonymous = askAnonymous();
     const quota = askMemory.enabled
@@ -1459,10 +1559,9 @@
     }
     askMemory = normalizeAskMemory(shareAi.memory);
     if (folderMode && !selectedVideo) {
-      $("shareAsk").hidden = true;
+      syncShareTools();
       return;
     }
-    $("shareAsk").hidden = false;
     askBlocked = "";
     if (syncHistory && Array.isArray(shareAi.messages)) {
       askHistory = normalizeAskMessages(shareAi.messages);
@@ -1696,7 +1795,50 @@
   $("shareGoogleLogin").addEventListener("click", startGoogle);
   $("shareRetry").addEventListener("click", initialize);
   $("shareFolderRefresh").addEventListener("click", refreshFolder);
-  $("shareListToggle").addEventListener("click", () => setListExpanded(!listExpanded));
+  $("shareListToggle").addEventListener("click", () => {
+    setListExpanded(!listExpanded);
+    if (listExpanded) {
+      setShareDock(false, dockTab, false);
+      toggleShareActions(false, false);
+      $("shareSidebarToggle").focus({ preventScroll: true });
+    }
+  });
+  $("shareSidebarToggle").addEventListener("click", () => {
+    if (listViewport?.matches) setListExpanded(false);
+    else { sidebarCollapsed = !sidebarCollapsed; syncListDisclosure(); }
+  });
+  $("shareAskToggleButton").addEventListener("click", () => setShareDock(!dockOpen || dockTab !== "ask", "ask"));
+  $("shareCaptionSettingsButton").addEventListener("click", () => setShareDock(!dockOpen || dockTab !== "style", "style"));
+  $("shareDockClose").addEventListener("click", () => setShareDock(false));
+  for (const [id, tab] of [["shareDockTabAsk", "ask"], ["shareDockTabStyle", "style"]]) {
+    $(id).addEventListener("click", () => setShareDock(true, tab, false));
+    $(id).addEventListener("keydown", (event) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      const tabs = [$("shareDockTabAsk"), $("shareDockTabStyle")].filter((button) => !button.hidden);
+      if (!tabs.length) return;
+      const index = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
+        : (tabs.indexOf($(id)) + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+      event.preventDefault();
+      setShareDock(true, tabs[index].id === "shareDockTabAsk" ? "ask" : "style", false);
+      tabs[index].focus({ preventScroll: true });
+    });
+  }
+  $("shareMoreActionsButton").addEventListener("click", () => toggleShareActions($("shareActionsMenu").hidden));
+  document.addEventListener("click", (event) => {
+    if (!$("shareActionsWrap").contains(event.target)) toggleShareActions(false, false);
+    if (listViewport?.matches && listExpanded && !$("shareFolder").contains(event.target)
+      && !$("shareListToggle").contains(event.target)) setListExpanded(false);
+    if (dockOpen && window.innerWidth <= 1180 && !$("shareDock").contains(event.target)
+      && !$("shareAskToggleButton").contains(event.target) && !$("shareCaptionSettingsButton").contains(event.target)) setShareDock(false, dockTab, false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+    if (!$("shareActionsMenu").hidden) toggleShareActions(false);
+    else if (dockOpen) setShareDock(false);
+    else if (listViewport?.matches && listExpanded) setListExpanded(false);
+    else return;
+    event.preventDefault();
+  });
   if (listViewport?.addEventListener) listViewport.addEventListener("change", syncListDisclosure);
   else window.addEventListener("resize", syncListDisclosure);
   $("shareFullscreen").addEventListener("click", toggleFullscreen);
@@ -1709,6 +1851,12 @@
   $("shareLoop").addEventListener("change", viewingAction(() => { video.loop = $("shareLoop").checked; }));
   $("shareTheater").addEventListener("click", viewingAction(toggleTheater));
   $("shareCaptions").addEventListener("change", viewingAction(chooseCaptions));
+  document.querySelectorAll("[data-share-caption-mode]").forEach((button) => {
+    button.addEventListener("click", viewingAction(() => updateCaptionOverrides({ caption_mode: button.dataset.shareCaptionMode })));
+  });
+  $("shareCaptionFormatButton").addEventListener("click", viewingAction(() => {
+    updateCaptionOverrides({ caption_format: $("shareCaptionFormat").value === "ass" ? "vtt" : "ass" });
+  }));
   $("shareCaptionFormat").addEventListener("change", viewingAction(() => updateCaptionOverrides({ caption_format: $("shareCaptionFormat").value })));
   $("shareResetSettings").addEventListener("click", viewingAction(resetCaptionSettings));
   $("shareSnapshot").addEventListener("click", captureSnapshot);

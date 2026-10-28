@@ -3,43 +3,86 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0b1417">
+  <meta name="theme-color" content="#080d0f">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow, noarchive">
   <title>分享影片 · Vidora</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/app.css">
   <link rel="stylesheet" href="/static/captions.css" data-vidora-captions>
   <link rel="stylesheet" href="/static/share.css">
   <script src="/static/update-notice.js" data-app-revision="__VIDORA_APP_REVISION__" defer></script>
   <script src="/static/captions.js" defer></script>
   <script src="/static/share.js" defer></script>
 </head>
-<body>
-  <main class="share-page" id="sharePage" aria-labelledby="shareTitle">
-    <header class="share-site-heading">
-      <span class="share-brand" aria-label="Vidora 影片分享">vidora <span>唯讀分享</span></span>
-      <a class="share-history-link" id="shareHistoryLink" href="/history">登入者的個人觀看紀錄</a>
-    </header>
-    <div class="share-workspace">
-      <section class="share-list" id="shareFolder" hidden aria-labelledby="shareFolderTitle">
-        <h2 id="shareFolderTitle">影片清單</h2>
-        <button class="share-list-toggle" id="shareListToggle" type="button" aria-controls="shareListContent" aria-expanded="true" hidden>
-          <span id="shareListToggleLabel">影片清單</span><span id="shareListToggleAction">收合</span>
-        </button>
-        <p class="share-list-current" id="shareListCurrent" hidden></p>
-        <div id="shareListContent">
-          <p id="shareFolderChanges" role="status" hidden></p>
-          <p class="share-list-help" id="shareListHelp">只顯示擁有者選取的影片；每次解鎖資料夾計為一次觀看，切換影片不另計次。</p>
-          <button id="shareFolderRefresh" type="button">重新整理影片清單</button>
-          <ul id="shareFolderVideos" aria-label="獲准觀看的影片"></ul>
-        </div>
-      </section>
-      <div class="share-main">
-        <header class="share-heading">
-          <h1 id="shareTitle">分享影片</h1>
-          <p>這是獨立的影片觀看頁面，無須建立 Vidora 帳號。</p>
+<body class="share-viewer">
+  <svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M6 9h.01M6 12h.01M6 15h.01"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7M12 5v14"/></symbol>
+  </svg>
+  <div class="app-shell share-page" id="sharePage">
+    <button class="mobile-library-button" id="shareListToggle" type="button" aria-label="開啟影片清單" aria-controls="shareFolder" aria-expanded="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
+    <aside class="sidebar" id="shareFolder" hidden aria-labelledby="shareFolderTitle">
+      <div class="sidebar-brand-row">
+        <span class="brand" aria-label="Vidora"><span class="brand-mark">v</span><span class="brand-word">vidora</span></span>
+        <button class="icon-button sidebar-toggle" id="shareSidebarToggle" type="button" aria-label="收合影片清單" aria-controls="shareListContent" aria-expanded="true"><svg class="icon icon-desktop" aria-hidden="true"><use href="#i-panel"/></svg><svg class="icon icon-mobile" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="library-body" id="shareListContent">
+        <section class="library-section videos-section">
+          <h2 class="sidebar-heading" id="shareFolderTitle">影片清單</h2>
+          <p class="library-hint" id="shareListToggleLabel">影片清單</p>
+          <p class="library-hint" id="shareFolderChanges" role="status" hidden></p>
+          <p class="library-hint" id="shareListHelp">只顯示擁有者選取的影片；切換影片不另計觀看次數。</p>
+          <button class="text-button" id="shareFolderRefresh" type="button">重新整理影片清單</button>
+          <ul class="video-nav" id="shareFolderVideos" aria-label="獲准觀看的影片"></ul>
+          <p class="library-hint" id="shareListCurrent" hidden></p>
+        </section>
+      </div>
+    </aside>
+    <main class="main-area" aria-labelledby="shareTitle">
+      <section class="study-view assistant-collapsed" id="shareStudyView">
+        <header class="topbar">
+          <div class="workspace-info">
+            <div class="title-row"><h1 id="shareTitle" tabindex="-1">分享影片</h1></div>
+            <p class="video-original-title" id="shareOriginalTitle" hidden></p>
+          </div>
+          <nav class="workspace-toolbar" id="shareWorkspaceToolbar" aria-label="影片工具" hidden>
+            <button class="tool-button" id="shareCaptionSettingsButton" type="button" aria-controls="shareDock" aria-expanded="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span class="tool-label">字幕樣式</span></button>
+            <button class="tool-button tool-primary" id="shareAskToggleButton" type="button" aria-controls="shareDock" aria-expanded="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg><span class="tool-label">Ask AI</span></button>
+            <div class="actions-menu-wrap" id="shareActionsWrap">
+              <button class="tool-button tool-more" id="shareMoreActionsButton" type="button" aria-label="更多動作" aria-controls="shareActionsMenu" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg><span class="tool-label">更多</span></button>
+              <div class="video-actions-menu share-actions-menu" id="shareActionsMenu" hidden>
+                <fieldset class="share-controls" id="shareViewingFields" disabled>
+                  <legend class="sr-only">個人觀看操作</legend>
+                  <div class="menu-group">
+                    <h2 class="menu-heading">播放</h2>
+                    <button id="sharePlayPause" type="button" title="播放／暫停（空白鍵）">播放</button>
+                    <button id="shareSeekBack" type="button" title="倒退 10 秒（←）">−10 秒</button>
+                    <button id="shareSeekForward" type="button" title="前進 10 秒（→）">+10 秒</button>
+                    <label class="processing-language-action">速度<select id="shareSpeed" aria-label="播放速度"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option><option value="2.25">2.25×</option><option value="2.5">2.5×</option><option value="2.75">2.75×</option><option value="3">3×</option></select></label>
+                    <button id="shareMute" type="button" aria-pressed="false" title="切換靜音（M）">靜音</button>
+                    <label class="processing-language-action">音量<input id="shareVolume" type="range" min="0" max="100" step="1" value="100" aria-label="播放音量"></label>
+                    <label class="share-check"><input id="shareLoop" type="checkbox">重複播放</label>
+                  </div>
+                  <div class="menu-group">
+                    <h2 class="menu-heading">觀看</h2>
+                    <button id="shareTheater" type="button" aria-pressed="false" title="劇院模式（T）">劇院模式</button>
+                    <button id="shareSnapshot" type="button" disabled>截圖</button>
+                    <button id="shareFullscreen" type="button" aria-label="切換包含浮水印的全螢幕" title="全螢幕（F）">全螢幕</button>
+                    <details class="share-shortcuts"><summary>快速鍵</summary><p>空白鍵播放／暫停、←／→ 跳轉 10 秒、0–9 跳至影片比例、M 靜音、C 字幕、F 全螢幕、T 劇院模式、,／. 調整速度。輸入或操作控制項時不會觸發。</p></details>
+                  </div>
+                </fieldset>
+              </div>
+            </div>
+          </nav>
         </header>
-        <p class="share-status" id="shareStatus" role="status" aria-live="polite">正在確認分享連結…</p>
+        <div class="share-access" id="shareAccess">
+        <p class="processing-notice share-status" id="shareStatus" role="status" aria-live="polite">正在確認分享連結…</p>
         <p class="share-error" id="shareError" role="alert" hidden></p>
         <form class="share-unlock" id="shareUnlockForm" hidden aria-labelledby="shareUnlockTitle" aria-describedby="sharePrivacy">
           <h2 id="shareUnlockTitle">驗證觀看權限</h2>
@@ -55,48 +98,57 @@
               <button id="shareGoogleLogin" type="button" aria-describedby="shareGoogleHelp">使用 Google 驗證</button>
             </div>
             <p id="sharePrivacy">觀看密碼不會放入網址或瀏覽器儲存空間。Google 驗證返回後，請視需要重新輸入觀看密碼。每次新開或重新載入頁面並成功解鎖，會計為一次觀看。</p>
-            <button class="share-primary" id="shareUnlockButton" type="submit">驗證並觀看</button>
+            <button class="primary" id="shareUnlockButton" type="submit">驗證並觀看</button>
           </fieldset>
         </form>
         <p class="share-selection-hint" id="shareSelectionHint" hidden>選擇影片後，即可在這裡觀看。</p>
-        <section id="sharePlayback" hidden aria-label="分享影片播放器">
-          <div class="share-player">
-            <fieldset class="share-controls" id="shareViewingFields" disabled>
-              <legend class="sr-only">個人觀看操作</legend>
-              <div class="share-toolbar">
-                <button id="sharePlayPause" type="button" title="播放／暫停（空白鍵）">播放</button>
-                <button id="shareSeekBack" type="button" title="倒退 10 秒（←）">−10 秒</button>
-                <button id="shareSeekForward" type="button" title="前進 10 秒（→）">+10 秒</button>
-                <label>速度<select id="shareSpeed" aria-label="播放速度"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option><option value="2.25">2.25×</option><option value="2.5">2.5×</option><option value="2.75">2.75×</option><option value="3">3×</option></select></label>
-                <button id="shareMute" type="button" aria-pressed="false" title="切換靜音（M）">靜音</button>
-                <label>音量<input id="shareVolume" type="range" min="0" max="100" step="1" value="100" aria-label="播放音量"></label>
-                <label id="shareCaptionModeLabel" hidden>字幕<select id="shareCaptions" aria-label="字幕語言" disabled><option value="original">原文</option><option value="translated">譯文</option><option value="bilingual">雙語</option><option value="none" selected>無字幕</option></select></label>
-                <label id="shareCaptionFormatLabel" hidden>字幕格式<select id="shareCaptionFormat" aria-label="字幕格式" disabled><option value="vtt">VTT</option><option value="ass">ASS</option></select></label>
-                <button id="shareTheater" type="button" aria-pressed="false" title="劇院模式（T）">劇院模式</button>
-                <button id="shareSnapshot" type="button" disabled>截圖</button>
-                <button id="shareFullscreen" type="button" aria-label="切換包含浮水印的全螢幕" title="全螢幕（F）">全螢幕</button>
-              </div>
-              <details class="share-settings">
-                <summary>個人觀看設定與快速鍵</summary>
-                <label class="share-check"><input id="shareLoop" type="checkbox">重複播放</label>
-                <fieldset id="shareCaptionFields" disabled hidden>
-                  <legend>字幕樣式（與分享者使用相同控制項）</legend>
-                  <div id="shareCaptionStylePanel"></div>
-                  <button id="shareResetSettings" type="button" disabled>清除我的字幕調整，恢復分享者預設</button>
-                </fieldset>
-                <p>字幕初始使用分享者設定。調整僅儲存在此瀏覽器的此分享／影片，不會修改分享者資料；清除調整不影響播放位置、速度或音量。未開放字幕的分享無法開啟字幕。</p>
-                <p>快速鍵：空白鍵播放／暫停、←／→ 跳轉 10 秒、0–9 跳至影片比例、M 靜音、C 字幕、F 全螢幕、T 劇院模式、,／. 調整速度。輸入或操作控制項時不會觸發。</p>
-              </details>
-            </fieldset>
-            <div class="share-stage" id="sharePlayerWrap">
+        <button id="shareRetry" type="button" hidden>重新確認分享連結</button>
+        <noscript><p class="share-error">請啟用 JavaScript，才能驗證並觀看此分享影片。</p></noscript>
+        </div>
+        <section class="study-content" id="sharePlayback" hidden aria-label="分享影片播放器">
+          <div class="study-grid">
+            <div class="study-column">
+          <section class="player-card card share-player">
+            <div class="player-wrap share-stage" id="sharePlayerWrap">
               <video id="sharedVideo" controls playsinline preload="metadata" controlslist="nodownload nofullscreen noremoteplayback" disablepictureinpicture disableremoteplayback x-webkit-airplay="deny" aria-label="分享影片"></video>
               <div class="caption-overlay" id="shareCaptionOverlay" aria-hidden="true" hidden><span id="shareCaptionTranslation"></span><span id="shareCaptionSource"></span></div>
               <div class="share-watermark" id="shareWatermark" aria-hidden="true" hidden></div>
             </div>
-            <p class="share-player-message" id="shareCaptionNote" role="status" hidden></p>
-            <p class="share-player-message" id="sharePlayerMessage" role="status" aria-live="polite" hidden></p>
+            <div class="caption-bar" id="shareCaptionBar" hidden>
+              <span class="caption-bar-label" id="shareCaptionModeLabel" hidden>字幕</span>
+              <div class="caption-mode-segments" role="group" aria-labelledby="shareCaptionModeLabel">
+                <button class="caption-mode-button" id="shareModeAuto" type="button" data-share-caption-mode="auto" aria-pressed="false" title="依分享者排版語言自動切換">排版</button>
+                <button class="caption-mode-button" id="shareModeOriginal" type="button" data-share-caption-mode="original" aria-pressed="false">原文</button>
+                <button class="caption-mode-button" id="shareModeTranslated" type="button" data-share-caption-mode="translated" aria-pressed="false">中文</button>
+                <button class="caption-mode-button" id="shareModeBilingual" type="button" data-share-caption-mode="bilingual" aria-pressed="false">雙語</button>
+                <button class="caption-mode-button" id="shareModeNone" type="button" data-share-caption-mode="none" aria-pressed="false">無</button>
+                <select class="sr-only" id="shareCaptions" aria-label="字幕語言" disabled><option value="auto">依排版語言</option><option value="original">原文</option><option value="translated">譯文</option><option value="bilingual">雙語</option><option value="none" selected>無字幕</option></select>
+              </div>
+              <label class="sr-only" id="shareCaptionFormatLabel" hidden>字幕格式<select id="shareCaptionFormat" disabled><option value="vtt">VTT</option><option value="ass">ASS</option></select></label>
+              <button class="chip-button format-button" id="shareCaptionFormatButton" type="button" title="切換畫面字幕呈現">VTT</button>
+            </div>
+          </section>
+          <p class="share-player-message" id="shareCaptionNote" role="status" hidden></p>
+          <p class="share-player-message" id="sharePlayerMessage" role="status" aria-live="polite" hidden></p>
+          <figure class="share-snapshot card" id="shareSnapshotPreview" hidden aria-labelledby="shareSnapshotTime">
+            <canvas id="shareSnapshotCanvas" aria-label="影片截圖，包含目前字幕與浮水印"></canvas>
+            <figcaption id="shareSnapshotTime"></figcaption>
+            <button id="shareSaveSnapshot" type="button">儲存截圖 PNG</button>
+            <button id="shareClearSnapshot" type="button">清除截圖</button>
+          </figure>
+          <div class="video-info">
+            <p class="video-meta" id="shareVideoMeta"></p>
+            <p class="share-expiry" id="shareExpiry"></p>
+            <a class="source-link-header" id="shareHistoryLink" href="/history" hidden>個人觀看紀錄</a>
           </div>
-          <section class="share-ask" id="shareAsk" hidden aria-labelledby="shareAskTitle" aria-describedby="shareAskQuota">
+            </div>
+            <aside class="assistant-column" id="shareDock" aria-label="學習工具" hidden>
+              <div class="dock-tabs" role="tablist" aria-label="學習工具分頁">
+                <button class="dock-tab" id="shareDockTabAsk" type="button" role="tab" aria-controls="shareAsk" aria-selected="false" tabindex="-1" hidden><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg>Ask AI</button>
+                <button class="dock-tab" id="shareDockTabStyle" type="button" role="tab" aria-controls="shareCaptionSettings" aria-selected="false" tabindex="-1" hidden><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>字幕樣式</button>
+                <button class="icon-button assistant-close" id="shareDockClose" type="button" aria-label="關閉側邊面板"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+              </div>
+          <section class="assistant-card card share-ask" id="shareAsk" role="tabpanel" hidden aria-labelledby="shareAskTitle" aria-describedby="shareAskQuota">
             <div class="assistant-heading">
               <h2 id="shareAskTitle">影片學習助理</h2>
               <span class="ai-badge">AI</span>
@@ -128,25 +180,28 @@
               <div class="ask-bottom">
                 <span>影片字幕是主要回答來源</span>
                 <button class="stop-generation-button" id="shareAskStop" type="button" hidden aria-label="停止生成">■ 停止</button>
-                <button class="share-primary" id="shareAskSubmit" type="submit" aria-label="送出提問">送出提問</button>
+                <button id="shareAskSubmit" type="submit" aria-label="送出提問"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button>
               </div>
             </form>
             <p class="share-ask-notice" id="shareAskNotice" role="status" aria-live="polite" hidden></p>
             <ul class="share-ask-sources sr-only" id="shareAskSources" aria-label="引用字幕"></ul>
             <ul class="share-ask-sources share-ask-web-sources sr-only" id="shareAskWebSources" aria-label="外部網路來源" hidden></ul>
           </section>
-          <figure class="share-snapshot" id="shareSnapshotPreview" hidden aria-labelledby="shareSnapshotTime">
-            <canvas id="shareSnapshotCanvas" aria-label="影片截圖，包含目前字幕與浮水印"></canvas>
-            <figcaption id="shareSnapshotTime"></figcaption>
-            <button id="shareSaveSnapshot" type="button">儲存截圖 PNG</button>
-            <button id="shareClearSnapshot" type="button">清除截圖</button>
-          </figure>
-          <p class="share-expiry" id="shareExpiry"></p>
+          <section class="settings-card card" id="shareCaptionSettings" role="tabpanel" aria-labelledby="shareDockTabStyle" hidden>
+            <fieldset id="shareCaptionFields" disabled hidden>
+              <legend>字幕樣式</legend>
+              <div id="shareCaptionStylePanel"></div>
+              <div class="settings-footer">
+                <p class="share-caption-help">調整僅儲存在此瀏覽器的此分享／影片，不會修改分享者資料；清除調整不影響播放位置、速度或音量。</p>
+                <button class="text-button" id="shareResetSettings" type="button" disabled>恢復分享者預設</button>
+              </div>
+            </fieldset>
+          </section>
+            </aside>
+          </div>
         </section>
-        <button id="shareRetry" type="button" hidden>重新確認分享連結</button>
-        <noscript><p class="share-error">請啟用 JavaScript，才能驗證並觀看此分享影片。</p></noscript>
-      </div>
-    </div>
-  </main>
+      </section>
+    </main>
+  </div>
 </body>
 </html>
