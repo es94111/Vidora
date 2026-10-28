@@ -314,6 +314,8 @@ CI、安全性掃描與發版共用固定的 uv `0.13.6`，與最近成功驗證
 
 隔離 `DOCKER_CONFIG` 也會改變 CLI 外掛的搜尋路徑，因此這兩個工作流程會在切換設定前，從 `docker info` 的本機 CLI 外掛資訊取得已安裝 Buildx 的目錄，僅透過 `cliPluginsExtraDirs` 保留該搜尋路徑，不複製原設定的認證資訊。如此 `setup-buildx-action` 可直接使用 Docker Desktop 提供的 Buildx，不會因找不到外掛而額外下載版本清單。僅固定 Buildx 版本不足以避免這次問題：安裝動作在檢查二進位快取之前仍會查詢 release 資料。runner 應先確認 `docker buildx version` 可用；未預裝 Buildx 時，安裝動作仍需要正常的 HTTPS 下載連線，不能關閉憑證驗證。
 
+多架構建置還必須考慮 Docker VM 的記憶體，而非僅看主機 CPU 數。`docker-publish.yml` 對該工作建立的 BuildKit builder 設定 `[worker.oci] max-parallelism = 1`，避免 `amd64` 與 `arm64` 的套件安裝階段同時執行而耗盡記憶體；仍會建置並發布兩種架構，只是改為依序處理。不會調整主機或 Docker Desktop 的全域資源設定。
+
 若已發布版本的 Docker 工作流程失敗，不要移動 Tag，也不要只重跑仍使用舊 YAML 的工作。將修正合併到 `main` 後，可用新版工作流程重建既有版本：
 
 ```sh

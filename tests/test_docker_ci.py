@@ -159,6 +159,15 @@ print(os.environ['CI_TEST_SOURCE_REVISION'])
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(self.output("GITHUB_ENV"), {})
 
+    def test_publish_bounds_buildkit_parallelism_without_dropping_platforms(self):
+        workflow = (WORKFLOWS / "docker-publish.yml").read_text(encoding="utf-8")
+        setup = workflow.split("      - name: Set up Docker Buildx\n", 1)[1]
+        setup = setup.split("      - name: Log in to Docker Hub\n", 1)[0]
+        self.assertIn("buildkitd-config-inline: |\n"
+                      "            [worker.oci]\n"
+                      "              max-parallelism = 1\n", setup)
+        self.assertIn("          platforms: linux/amd64,linux/arm64\n", workflow)
+
     def test_normal_branch_version_uses_the_checked_out_revision(self):
         result = self.run_step("docker-publish.yml", "Determine application version")
         self.assertEqual(result.returncode, 0, result.stderr)
