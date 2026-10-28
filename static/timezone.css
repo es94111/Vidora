@@ -1,0 +1,5 @@
+.timezone-toggle { display: inline-flex; align-items: center; gap: .5rem; max-width: 100%; color: var(--muted, #a6b5bc); font-size: .75rem; white-space: nowrap; }
+.timezone-toggle select { width: auto; min-width: 0; min-height: 44px; max-width: 100%; margin: 0; padding: .3rem .5rem; border: 1px solid var(--border, #304047); border-radius: 7px; background: var(--panel, #111b20); color: var(--text, #edf3f5); font: inherit; }
+.timezone-toggle select:focus-visible { outline: 2px solid var(--accent, #8bd5bf); outline-offset: 2px; }
+.sidebar-bottom > .timezone-toggle { margin-bottom: .6rem; }
+.topbar > .timezone-toggle { flex-shrink: 0; margin-left: auto; }

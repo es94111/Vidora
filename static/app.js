@@ -27,6 +27,7 @@ const state = {
   subtitleLayoutSelectedCue: null, subtitleLayoutDialogVideoId: null,
 };
 const libraryVideoButtons = new Map();
+const watchActivity = window.VidoraWatch.create({ player: $("#videoPlayer") });
 
 const AI_KEY_HINT = "請先設定 AI 服務金鑰（VIDORA_CHAT_API_KEY 或 OPENAI_API_KEY）";
 const TRANSCRIPTION_KEY_HINT = "請先設定轉錄服務金鑰（VIDORA_TRANSCRIPTION_API_KEY 或 OPENAI_API_KEY）";
@@ -160,7 +161,8 @@ function formatFileSize(bytes) {
 
 function formatRelativeDate(value) {
   if (!value) return "";
-  const then = new Date(value);
+  const then = window.VidoraTime.parse(value);
+  if (!then) return "";
   if (Number.isNaN(then.getTime())) return "";
   const minutes = Math.round((Date.now() - then.getTime()) / 60000);
   if (minutes < 1) return "剛剛";
@@ -169,7 +171,7 @@ function formatRelativeDate(value) {
   if (hours < 24) return `${hours} 小時前`;
   const days = Math.round(hours / 24);
   if (days < 30) return `${days} 天前`;
-  return then.toLocaleDateString();
+  return window.VidoraTime.format(then, { dateOnly: true });
 }
 
 function videoTags(video) {
@@ -226,14 +228,6 @@ function renderVideoTitle() {
   }
   const readingTitle = $("#readingTitle");
   if (readingTitle) readingTitle.textContent = `${shown}｜摘要與逐字稿`;
-}
-
-function renderVideoMeta() {
-  if (!state.video) return;
-  const details = state.video.has_media
-    ? `${state.video.filename || "影片檔"} · ${formatFileSize(state.video.media_size_bytes)} · ${formatDuration(state.video.duration_ms)}`
-    : formatDuration(state.video.duration_ms);
-  $("#videoMeta").textContent = `${details} · ${state.video.segments?.length || state.video.segment_count || 0} 個字幕片段`;
 }
 
 function activeSegments() {
@@ -496,7 +490,9 @@ async function refreshVideos(preferredId = state.video?.id, options = {}) {
   if (nextId) {
     await openVideo(nextId);
   } else {
+    watchActivity.setSource(null);
     state.video = null;
+    chapterController.clear();
     $("#emptyState").hidden = false;
     $("#studyView").hidden = true;
     $("#videoTitle").textContent = "影片標題";
@@ -751,8 +747,10 @@ function renderMoveUndos() {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "text-button";
-    button.textContent = `復原 ${undo.video_count} 部移動（${new Date(undo.created_at).toLocaleString()}）`;
-    button.title = `到期：${new Date(undo.expires_at).toLocaleString()}；不恢復分享授權`;
+    window.VidoraTime.watch(button, () => {
+      button.textContent = `復原 ${undo.video_count} 部移動（${window.VidoraTime.format(undo.created_at)}）`;
+      button.title = `到期：${window.VidoraTime.format(undo.expires_at, { withZone: true })}；不恢復分享授權`;
+    });
     button.disabled = state.libraryMutating;
     button.addEventListener("click", () => undoLibraryMove(undo.id));
     list.append(button);
@@ -846,16 +844,17 @@ function renderFolderNav() {
     const parts = [`${folder.video_count || 0} 部`];
     if (folder.total_duration_ms) parts.push(formatDuration(folder.total_duration_ms));
     if (folder.media_size_bytes) parts.push(formatFileSize(folder.media_size_bytes));
-    const updated = formatRelativeDate(folder.updated_at);
-    if (updated) parts.push(`更新 ${updated}`);
-    summary.textContent = parts.join(" · ");
-    summary.title = [
-      `${folder.video_count || 0} 部影片`,
-      folder.playable_count ? `可播放 ${folder.playable_count} 部` : "",
-      folder.total_duration_ms ? `總時長 ${formatDuration(folder.total_duration_ms)}` : "",
-      folder.media_size_bytes ? `媒體大小 ${formatFileSize(folder.media_size_bytes)}` : "",
-      folder.updated_at ? `更新時間 ${new Date(folder.updated_at).toLocaleString()}` : "",
-    ].filter(Boolean).join(" · ");
+    window.VidoraTime.watch(summary, () => {
+      const updated = formatRelativeDate(folder.updated_at);
+      summary.textContent = [...parts, ...(updated ? [`更新 ${updated}`] : [])].join(" · ");
+      summary.title = [
+        `${folder.video_count || 0} 部影片`,
+        folder.playable_count ? `可播放 ${folder.playable_count} 部` : "",
+        folder.total_duration_ms ? `總時長 ${formatDuration(folder.total_duration_ms)}` : "",
+        folder.media_size_bytes ? `媒體大小 ${formatFileSize(folder.media_size_bytes)}` : "",
+        folder.updated_at ? `更新時間 ${window.VidoraTime.format(folder.updated_at, { withZone: true })}` : "",
+      ].filter(Boolean).join(" · ");
+    });
     select.append(name, count, summary);
     select.addEventListener("click", () => {
       state.currentFolderId = folder.id;
@@ -1036,6 +1035,7 @@ function clearVideoPlayback() {
   const player = $("#videoPlayer");
   delete player.dataset.playbackSource;
   player.removeEventListener("error", videoPlayback.onError);
+  player.removeEventListener("canplay", videoPlayback.onCanPlay);
   if (videoPlayback.restore) player.removeEventListener("loadedmetadata", videoPlayback.restore);
   videoPlayback = null;
 }
@@ -1043,6 +1043,7 @@ function clearVideoPlayback() {
 function playbackNotice(text) {
   let notice = document.querySelector("#playbackStatus");
   if (!notice) {
+    if (!text) return;
     notice = document.createElement("p");
     notice.id = "playbackStatus";
     notice.className = "video-meta";
@@ -1056,8 +1057,10 @@ function playbackNotice(text) {
 
 function configureVideoPlayback(video) {
   const player = $("#videoPlayer");
+  watchActivity.setSource(state.session?.authenticated ? video.id : null, `/api/videos/${encodeURIComponent(video.id)}/watch`);
   const info = video.playback;
   clearVideoPlayback();
+  playbackNotice("");
   const original = info?.original_url || `/media/${video.id}?v=${encodeURIComponent(video.media_key)}`;
   const supported = Boolean(info && player.canPlayType?.(info.mime_type || 'video/webm; codecs="vp9, opus"'));
   if (info) player.dataset.playbackSource = new URL(info.webm_url, window.location.href).href;
@@ -1068,6 +1071,7 @@ function configureVideoPlayback(video) {
   videoPlayback = context;
   const current = () => videoPlayback === context && context.scope === state.videoOpenToken &&
     state.video?.id === video.id && state.video?.media_key === video.media_key;
+  context.onCanPlay = () => { if (current()) playbackNotice(""); };
   const switchSource = (url, webm, preserve = false) => {
     if (!current()) return;
     if (context.restore) player.removeEventListener("loadedmetadata", context.restore);
@@ -1100,15 +1104,16 @@ function configureVideoPlayback(video) {
     if (context.webm) {
       context.disabled = true;
       clearTimeout(context.timer);
-      playbackNotice("WebM 無法播放，改用原始影片。");
+      playbackNotice("正在重試播放…");
       switchSource(original, false, true);
     } else {
       playbackNotice(supported && !context.disabled
-        ? "原始影片目前無法播放；WebM 準備完成後將自動重試。"
-        : "原始影片也無法播放，請下載原始檔案或使用其他瀏覽器。");
+        ? "影片暫時無法播放，準備完成後會自動重試。"
+        : "影片無法播放，請下載影片或使用其他瀏覽器。");
     }
   };
   player.addEventListener("error", context.onError);
+  player.addEventListener("canplay", context.onCanPlay);
   if (player.dataset.mediaKey !== video.media_key) player.dataset.resumeApplied = "";
   const ready = supported && info.state === "ready";
   const url = ready ? info.webm_url : original;
@@ -1117,9 +1122,7 @@ function configureVideoPlayback(video) {
   }
   else context.webm = ready;
   player.dataset.mediaKey = video.media_key;
-  if (!info) { playbackNotice(""); return; }
-  if (!supported) { playbackNotice("此瀏覽器不支援 WebM，改用原始影片。"); return; }
-  if (ready) { playbackNotice("WebM 串流播放。"); return; }
+  if (!supported || ready) return;
   const poll = async () => {
     if (!current() || context.disabled) return;
     let delay = 5;
@@ -1128,31 +1131,31 @@ function configureVideoPlayback(video) {
       if (!current() || context.disabled) return;
       const playback = result.playback;
       if (!playback || playback.source_id !== context.sourceId) {
+        player.removeEventListener("canplay", context.onCanPlay);
         playbackNotice("影片來源已變更，請重新開啟影片。");
         return;
       }
       if (playback.state === "ready") {
-        playbackNotice("WebM 串流播放。");
         switchSource(playback.webm_url, true, true);
         return;
       }
-      playbackNotice(playback.state === "failed"
-        ? "WebM 製作失敗，暫用原始影片；稍後將重試。"
-        : playback.state === "busy" ? "WebM 製作忙碌，暫用原始影片；稍後將重試。"
-        : "WebM 正在準備，暫用原始影片播放。");
       delay = Math.max(2, Math.min(300, Number(playback.retry_after) || 5));
     } catch (_) {
       if (!current()) return;
-      playbackNotice("無法確認 WebM 狀態，暫用原始影片；稍後將重試。");
       delay = 30;
     }
     if (current() && !context.disabled) context.timer = setTimeout(poll, delay * 1000);
   };
-  playbackNotice("WebM 正在準備，暫用原始影片播放。");
   void poll();
 }
 
 async function openVideo(videoId) {
+  if (state.video?.id !== videoId && chapterController.hasDraft()
+    && !window.confirm("小節編修尚未儲存，確定離開這部影片？")) {
+    showVideoInAddressBar(state.video?.id || "");
+    highlightLibraryVideo(state.video?.id);
+    return;
+  }
   // One token per deliberate switch: a slow, older response must never drag the
   // page back to a video the viewer already left.
   const token = ++state.videoOpenToken;
@@ -1182,18 +1185,26 @@ async function openVideo(videoId) {
   // its lines over the new subtitles, so the state starts empty here.
   state.subtitleLayoutRequestToken += 1;
   clearSubtitleLayoutState();
+  const keepChapterDock = previousVideoId === videoId && !$("#chaptersCard").hidden
+    && !$("#studyView").classList.contains("assistant-collapsed");
   state.video = payload.video;
+  chapterController.setVideo(state.video);
   captionEngine.clear();
   document.body.classList.remove("library-open");
   $("#mobileLibraryButton").setAttribute("aria-expanded", "false");
-  $("#studyView").classList.add("assistant-collapsed");
-  $("#askAiToggleButton").setAttribute("aria-expanded", "false");
-  $("#askAiToggleButton").title = "開啟 Ask AI";
+  if (!keepChapterDock) {
+    $("#chaptersButton").setAttribute("aria-expanded", "false");
+    $("#studyView").classList.add("assistant-collapsed");
+    document.body.classList.remove("ask-ai-open");
+    $("#askAiToggleButton").setAttribute("aria-expanded", "false");
+    $("#askAiToggleButton").title = "開啟 Ask AI";
+  }
   $("#videoActionsMenu").hidden = true;
   $("#moreActionsButton").setAttribute("aria-expanded", "false");
   $("#exportMenu").hidden = true;
   $("#exportMenuButton").setAttribute("aria-expanded", "false");
   state.chatHistory = [];
+  renderChatPlaceholder("");
   state.chatToken += 1;  // a late answer must never land in another video's panel
   state.currentJob = null;
   renderProcessingStatus(null);
@@ -1214,7 +1225,6 @@ async function openVideo(videoId) {
   renderVideoTitle();
   $("#sourceLink").hidden = !state.video.source_url;
   $("#sourceLink").href = state.video.source_url || "#";
-  renderVideoMeta();
   renderVideoTags();
   renderLanguageSelection();
   showVideoInAddressBar(state.video.id);
@@ -1249,9 +1259,7 @@ async function openVideo(videoId) {
     : "目前未啟用網路搜尋";
   const googleSearchStatus = $("#googleSearchStatus");
   googleSearchStatus.hidden = googleSearchAvailable;
-  googleSearchStatus.textContent = googleSearchAvailable
-    ? ""
-    : (searchStatus.notice || "網路搜尋未啟用。管理員需設定搜尋服務金鑰，然後重啟服務。");
+  googleSearchStatus.textContent = googleSearchAvailable ? "" : "網路搜尋尚未開放，請聯絡管理員。";
   googleSearchStatus.title = googleSearchStatus.textContent;  // the row is one line; the full notice stays one hover away
   const vision = Boolean(state.config.vision_available);
   $("#includeFrameInput").disabled = !vision || !state.video.has_media;
@@ -1266,6 +1274,7 @@ async function openVideo(videoId) {
     player.hidden = false;
     $("#playerPlaceholder").hidden = true;
   } else {
+    watchActivity.setSource(null);
     clearVideoPlayback();
     playbackNotice("");
     player.pause();
@@ -1404,7 +1413,6 @@ async function reloadSubtitles() {
     if (state.video?.id !== videoId) return;
     state.video = { ...state.video, ...payload.video };
     renderTranscript();
-    renderVideoMeta();
     renderGlossary();
     applySettings();
     renderLanguageSelection();
@@ -2222,6 +2230,12 @@ function seekTo(milliseconds) {
   player.play().catch(() => {});
 }
 
+const chapterController = window.VidoraChapters.create({
+  root: $("#chaptersContent"), player: $("#videoPlayer"), request,
+  canGenerate: () => Boolean(state.config.ai_available && activeSegments().length),
+  onSeek: seekTo,
+});
+
 const captionEngine = VidoraCaptions.create({
   player: $("#videoPlayer"), container: $("#playerWrap"),
   overlay: $("#captionOverlay"), source: $("#captionSource"), translation: $("#captionTranslation"),
@@ -2235,7 +2249,7 @@ const captionEngine = VidoraCaptions.create({
   onStyleInput: () => saveSettings(),
   onPresentationChange: (presentation) => {
     $("#captionFormatNote").textContent = presentation.note;
-    $("#captionFormatNote").hidden = false;
+    $("#captionFormatNote").hidden = !presentation.note;
   },
 });
 
@@ -2256,8 +2270,9 @@ function applySettings() {
   $("#captionModeSelect").value = playerCaptionSelection();
   $("#captionFormatButton").textContent = captionEngine.style().format.toUpperCase();
   syncCaptionModeButtons();
-  $("#captionFormatNote").textContent = captionPresentation().note;
-  $("#captionFormatNote").hidden = false;
+  const note = captionPresentation().note;
+  $("#captionFormatNote").textContent = note;
+  $("#captionFormatNote").hidden = !note;
 }
 
 function renderCurrentCaption() {
@@ -2627,6 +2642,15 @@ function addChatMessage(role, content, options = {}) {
     usage.textContent = usageText;
     message.append(usage);
   }
+  if (role === "assistant") {
+    const followups = window.VidoraAskSuggestions.render(
+      options.metadata?.suggestions, askQuestion, Boolean(state.activeGenerationId),
+    );
+    if (followups) {
+      $("#chatMessages").querySelectorAll(".ask-followups").forEach((previous) => previous.remove());
+      message.append(followups);
+    }
+  }
   $("#chatMessages").scrollTop = $("#chatMessages").scrollHeight;
   updateAskPanelDensity();
   return message;
@@ -2677,10 +2701,10 @@ async function askQuestion(question) {
       }),
     });
     pending.remove();
-    if (token !== state.chatToken || state.video?.id !== videoId) return false;
-    const answerMessage = addChatMessage("assistant", result.answer || "（沒有內容）", {
-      notice: result.notice, sources: result.sources, webSources: result.web_sources,
-      metadata: { model: result.model, usage: result.usage },
+    if (token !== state.chatToken || state.video?.id !== videoId || result.cancelled) return false;
+    const metadata = { model: result.model, usage: result.usage, suggestions: result.suggestions };
+    addChatMessage("assistant", result.answer || "（沒有內容）", {
+      notice: result.notice, sources: result.sources, webSources: result.web_sources, metadata,
     });
     const saved = result.messages || [];
     if (saved.length) {
@@ -2688,7 +2712,7 @@ async function askQuestion(question) {
     } else {
       (state.chatHistory || []).push(
         { role: "user", content: normalized, sources: [], web_sources: [] },
-        { role: "assistant", content: result.answer, sources: result.sources || [], web_sources: result.web_sources || [] },
+        { role: "assistant", content: result.answer, sources: result.sources || [], web_sources: result.web_sources || [], metadata },
       );
     }
     return true;
@@ -3084,7 +3108,6 @@ async function openReading() {
   if (!state.video) return;
   const videoId = state.video.id;
   $("#readingTitle").textContent = `${videoTitleText()}｜摘要與逐字稿`;
-  $("#readingSubtitle").textContent = "九種閱讀內容，可複製或下載成套資料。";
   $("#readingContent").textContent = "載入中…";
   openDialogById("#readingDialog", $("#readingButton"));
   try {
@@ -3120,7 +3143,7 @@ function renderReadingVersions() {
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "tag-chip";
-    chip.textContent = `${version.kind} r${version.version}（${formatRelativeDate(version.created_at)}）`;
+    window.VidoraTime.watch(chip, () => { chip.textContent = `${version.kind} r${version.version}（${formatRelativeDate(version.created_at)}）`; });
     chip.title = "載入這個保留版本，只供對照";
     chip.addEventListener("click", () => {
       const documentItem = state.readingDocuments.find((item) => item.kind === version.kind);
@@ -3475,7 +3498,6 @@ async function applyBatchEdit() {
     };
     renderTranscript();
     renderCurrentCaption();
-    renderVideoMeta();
     renderBatchPreview(result, `已套用：${result.summary}`);
     batchStatus(`已建立修訂 r${result.revision}，舊版本仍保留在「版本」清單。`);
     notify(`批次校正完成：${result.summary}`);
@@ -3514,7 +3536,6 @@ async function applyCueOperations(operations, description, targetVideoId = null)
     state.editingSegmentId = null;
     renderTranscript();
     renderCurrentCaption();
-    renderVideoMeta();
     notify(`${description}：${result.summary}（修訂 r${result.revision}，可從「版本」對照）`);
     return result;
   } catch (error) {
@@ -3685,7 +3706,7 @@ function renderRevisions() {
     title.textContent = `r${revision.revision} · ${revisionLabel(revision)}`;
     const meta = document.createElement("span");
     meta.className = "job-row-status";
-    meta.textContent = `${revision.segment_count} 段 · ${formatRelativeDate(revision.created_at)}`;
+    window.VidoraTime.watch(meta, () => { meta.textContent = `${revision.segment_count} 段 · ${formatRelativeDate(revision.created_at)}`; });
     head.append(title, meta);
     const actions = document.createElement("div");
     actions.className = "job-row-actions";
@@ -4157,6 +4178,7 @@ const JOB_KIND_LABELS = {
   translate: "翻譯",
   translate_preview: "候選翻譯",
   summarize: "簡介與摘要",
+  chapters: "影片小節",
   refetch: "重新取得影片",
   export: "輸出字幕影片",
   embed: "字幕副本影片",
@@ -4272,7 +4294,7 @@ function renderJobs() {
   if (!state.config.ai_available) missing.push("翻譯與摘要");
   $("#jobCenterNote").textContent = missing.length
     ? `尚未設定 ${missing.join("、")}所需的服務金鑰，這些工作不會啟動；網址匯入仍可在背景下載。`
-    : "工作會在頁面關閉後繼續執行；重新啟動服務後會從上一個完成的階段接續。";
+    : "關閉頁面後，工作仍會繼續執行。";
   if (!state.jobs.length) {
     const empty = document.createElement("p");
     empty.className = "job-center-empty";
@@ -4663,15 +4685,15 @@ function syncCaptionModeButtons() {
   });
 }
 
-/** The right dock hosts two tools; one at a time keeps the chat at full height. */
 function selectDockTab(name) {
-  const showStyle = name === "style";
-  $("#assistantCard").hidden = showStyle;
-  $("#settingsCard").hidden = !showStyle;
-  [["#dockTabAsk", !showStyle], ["#dockTabStyle", showStyle]].forEach(([id, selected]) => {
+  [["ask", "#dockTabAsk", "#assistantCard"], ["chapters", "#dockTabChapters", "#chaptersCard"], ["style", "#dockTabStyle", "#settingsCard"]].forEach(([tab, id, panel]) => {
+    const selected = name === tab;
+    $(panel).hidden = !selected;
     $(id).setAttribute("aria-selected", String(selected));
     $(id).tabIndex = selected ? 0 : -1;
   });
+  $("#chaptersButton").setAttribute("aria-expanded", String(name === "chapters" && !$("#studyView").classList.contains("assistant-collapsed")));
+  if (name === "chapters") void chapterController.load();
 }
 
 function toggleAskAiPanel(open = null, tab = "ask") {
@@ -4685,8 +4707,9 @@ function toggleAskAiPanel(open = null, tab = "ask") {
   document.body.classList.toggle("ask-ai-open", shouldOpen);
   $("#askAiToggleButton").setAttribute("aria-expanded", String(shouldOpen));
   $("#askAiToggleButton").title = shouldOpen ? "關閉 Ask AI" : "開啟 Ask AI";
+  $("#chaptersButton").setAttribute("aria-expanded", String(shouldOpen && !$("#chaptersCard").hidden));
   if (shouldOpen) {
-    (tab === "style" ? $("#dockTabStyle") : $("#questionInput")).focus({ preventScroll: true });
+    (tab === "style" ? $("#dockTabStyle") : tab === "chapters" ? $("#dockTabChapters") : $("#questionInput")).focus({ preventScroll: true });
   } else {
     // Closing the panel puts the focus back where the panel was opened, so a
     // keyboard user is never left in the middle of a hidden area.
@@ -4708,6 +4731,7 @@ function toggleSidebar() {
 
 function renderChatPlaceholder(text, options = {}) {
   $("#chatMessages").replaceChildren();
+  if (!text) { updateAskPanelDensity(); return; }
   const welcome = document.createElement("div");
   welcome.className = "assistant-welcome";
   const icon = document.createElement("span");
@@ -4744,9 +4768,7 @@ async function loadChatHistory(videoId) {
     return;
   }
   if (!state.chatHistory.length) {
-    renderChatPlaceholder(activeSegments().length
-      ? "這部影片的字幕已就緒，試著問一個問題。"
-      : "匯入字幕後，就可以開始詢問影片內容。");
+    renderChatPlaceholder(activeSegments().length ? "" : "匯入字幕後，就可以開始詢問影片內容。");
     return;
   }
   $("#chatMessages").replaceChildren();
@@ -4772,9 +4794,7 @@ async function clearChatHistory() {
   }
   state.chatHistory = [];
   state.chatToken += 1;
-  renderChatPlaceholder(activeSegments().length
-    ? "對話已清除。你可以重新詢問影片內容。"
-    : "對話已清除。匯入字幕後，就可以開始詢問影片內容。");
+  renderChatPlaceholder(activeSegments().length ? "" : "匯入字幕後，就可以開始詢問影片內容。");
   $("#questionInput").value = "";
 }
 
@@ -5008,7 +5028,6 @@ function wireEvents() {
     updateAskTimeBadge();
     if (Math.abs(durationMs - (state.video.duration_ms || 0)) < 100) return;
     state.video.duration_ms = durationMs;
-    renderVideoMeta();
     try {
       await request(`/api/videos/${state.video.id}`, {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ duration_ms: durationMs }),
@@ -5018,14 +5037,17 @@ function wireEvents() {
   $("#captionSettingsButton").addEventListener("click", () => toggleAskAiPanel(true, "style"));
   $("#dockTabAsk").addEventListener("click", () => { selectDockTab("ask"); $("#questionInput").focus({ preventScroll: true }); });
   $("#dockTabStyle").addEventListener("click", () => selectDockTab("style"));
-  // Two tabs with a roving tabindex: Left/Home selects the first, Right/End the last.
-  ["#dockTabAsk", "#dockTabStyle"].forEach((id) => {
+  $("#chaptersButton").addEventListener("click", () => toggleAskAiPanel($("#studyView").classList.contains("assistant-collapsed") || $("#chaptersCard").hidden, "chapters"));
+  $("#dockTabChapters").addEventListener("click", () => selectDockTab("chapters"));
+  const dockTabs = [["#dockTabAsk", "ask"], ["#dockTabChapters", "chapters"], ["#dockTabStyle", "style"]];
+  dockTabs.forEach(([id], index) => {
     $(id).addEventListener("keydown", (event) => {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
-      const next = event.key === "ArrowRight" || event.key === "End" ? "style" : "ask";
-      selectDockTab(next);
-      $(next === "style" ? "#dockTabStyle" : "#dockTabAsk").focus();
+      const target = event.key === "Home" ? 0 : event.key === "End" ? dockTabs.length - 1
+        : (index + (event.key === "ArrowRight" ? 1 : -1) + dockTabs.length) % dockTabs.length;
+      selectDockTab(dockTabs[target][1]);
+      $(dockTabs[target][0]).focus();
     });
   });
   $("#settingsToggle").addEventListener("click", (event) => {
@@ -5387,9 +5409,12 @@ function wireEvents() {
   });
   document.addEventListener("keydown", handleShortcuts);
   document.addEventListener("click", (event) => {
+    // A control can be detached by its handler; the original path still marks an inside click.
+    const clickedDock = event.composedPath?.().some((node) => node === $("#assistantPanel")
+      || node === $("#askAiToggleButton") || node === $("#chaptersButton"));
     if (document.body.classList.contains("ask-ai-open")
-      && window.matchMedia("(max-width: 1180px)").matches
-      && !event.target.closest(".assistant-column, #askAiToggleButton")) {
+      && window.matchMedia("(max-width: 1180px)").matches && !clickedDock
+      && !event.target.closest(".assistant-column, #askAiToggleButton, #chaptersButton")) {
       toggleAskAiPanel(false);
     }
     if (document.body.classList.contains("library-open") && !event.target.closest(".sidebar, #mobileLibraryButton")) {
@@ -5443,6 +5468,7 @@ function wireEvents() {
     try {
       await request(`/api/videos/${state.video.id}`, { method: "DELETE" });
       state.video = null;
+      chapterController.clear();
       await refreshVideos();
       notify("影片已刪除");
     } catch (error) {
@@ -5481,7 +5507,9 @@ function sessionListItem(item) {
   meta.textContent = sessionMetaLine(item);
   const activity = document.createElement("span");
   const seen = formatRelativeDate(item.last_active_at);
-  activity.textContent = `最近活動：${seen || "未知"} · 登入時間：${new Date(item.created_at).toLocaleString()}`;
+  window.VidoraTime.watch(activity, () => {
+    activity.textContent = `最近活動：${seen || "未知"} · 登入時間：${window.VidoraTime.format(item.created_at, { withZone: true })}`;
+  });
   main.append(title, meta, activity);
   row.append(main);
   if (!item.current) {
@@ -5525,7 +5553,7 @@ function loginActivityItem(item) {
   const device = document.createElement("span");
   device.textContent = `${deviceSummary(item.device)} · ${item.ip_address || "IP 未記錄"} · ${item.location?.label || "位置未知"}`;
   const when = document.createElement("span");
-  when.textContent = new Date(item.created_at).toLocaleString();
+  window.VidoraTime.watch(when, () => { when.textContent = window.VidoraTime.format(item.created_at, { withZone: true }); });
   const flags = Array.isArray(item.flags) ? item.flags.filter((flag) => LOGIN_ACTIVITY_FLAGS[flag]) : [];
   if (item.status === "failed" && item.reason) {
     const reason = document.createElement("span");
@@ -5667,6 +5695,11 @@ async function openVideoFromHash() {
   }
 }
 
+window.addEventListener("beforeunload", (event) => {
+  if (!chapterController.hasDraft()) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
 window.addEventListener("hashchange", () => {
   const match = /^#video=([0-9a-fA-F-]{36})$/.exec(window.location.hash);
   if (!match || match[1] === state.video?.id) return;

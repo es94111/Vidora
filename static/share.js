@@ -3,6 +3,7 @@
   const $ = (id) => document.getElementById(id);
   const video = $("sharedVideo");
   const wrapper = $("sharePlayerWrap");
+  const watchActivity = window.VidoraWatch.create({ player: video });
   const match = /^\/s\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname);
   const base = match ? `/s/${match[1]}/` : "";
   const pending = new Map();
@@ -53,6 +54,15 @@
   let askBlocked = "";
   let askPromptIndex = -1;
   let askPromptDraft = "";
+  let chaptersEnabled = false;
+  const chapterController = window.VidoraChapters.create({
+    root: $("shareChaptersContent"), player: video, readOnly: true,
+    onSeek: (milliseconds) => {
+      if (!chaptersEnabled || !checkExpiry()) return;
+      video.currentTime = milliseconds / 1000;
+      video.play().catch(() => {});
+    },
+  });
 
   function message(id, text) {
     $(id).textContent = text;
@@ -68,6 +78,7 @@
     $("shareGuestPassword").value = "";
   }
   function clearMedia() {
+    watchActivity.setSource(null);
     clearSharePlayback();
     clearTimeout(progressSaveTimer);
     progressSaveTimer = null;
@@ -89,6 +100,8 @@
     $("shareViewingFields").disabled = true;
     clearSnapshot();
     clearAsk();
+    chaptersEnabled = false;
+    chapterController.clear();
     dockOpen = false;
     dockTab = "ask";
     $("shareStudyView").classList.remove("theater-mode");
@@ -115,7 +128,6 @@
     $("shareSelectionHint").hidden = true;
     $("shareFolderVideos").replaceChildren();
     message("shareFolderChanges", "");
-    message("shareListCurrent", "");
     $("shareListToggleLabel").textContent = "影片清單";
     syncListDisclosure();
     expiresAt = null;
@@ -279,23 +291,11 @@
     if (requirements?.google_required && !requirements.google_authorized) throw new Error("請先使用獲准的 Google 帳號驗證。");
     return result;
   }
-  async function startGoogle() {
+  function startGoogle() {
     if (!requirements?.google_required || busy || active) return;
-    const scope = generation;
-    message("shareError", "");
+    clearSecrets();
     setBusy(true);
-    try {
-      const result = await request("google", {});
-      if (scope !== generation) return;
-      const url = new URL(result.authorization_url);
-      if (url.origin !== "https://accounts.google.com" || url.username || url.password) throw new Error("Google 驗證網址無效，請稍後重試。");
-      clearSecrets();
-      window.location.assign(url.href);
-    } catch (error) {
-      if (scope === generation) message("shareError", error.message);
-    } finally {
-      if (scope === generation) setBusy(false);
-    }
+    window.location.assign(base + "login");
   }
   function protectedUrl(value) {
     if (typeof value !== "string" || !value) throw new Error("分享媒體網址無效。");
@@ -311,30 +311,32 @@
     }
     return true;
   }
+  const dockTools = [
+    ["ask", "shareDockTabAsk", "shareAskToggleButton", "shareAsk"],
+    ["chapters", "shareDockTabChapters", "shareChaptersButton", "shareChapters"],
+    ["style", "shareDockTabStyle", "shareCaptionSettingsButton", "shareCaptionSettings"],
+  ];
   function syncShareTools() {
     const viewing = active && !$("sharePlayback").hidden;
-    const canAsk = viewing && shareAi?.enabled === true && (!folderMode || Boolean(selectedVideo));
-    const canStyle = viewing && Boolean(captionEngine);
+    const available = { ask: viewing && shareAi?.enabled === true && (!folderMode || Boolean(selectedVideo)),
+      chapters: viewing && chaptersEnabled, style: viewing && Boolean(captionEngine) };
     $("sharePage").dataset.playing = String(viewing);
     $("shareWorkspaceToolbar").hidden = !viewing;
-    $("shareAskToggleButton").hidden = $("shareDockTabAsk").hidden = !canAsk;
-    $("shareCaptionSettingsButton").hidden = $("shareDockTabStyle").hidden = !canStyle;
-    if (!(dockTab === "ask" ? canAsk : canStyle)) {
+    if (!available[dockTab]) {
       dockOpen = false;
-      if (canAsk || canStyle) dockTab = canAsk ? "ask" : "style";
+      dockTab = dockTools.find(([name]) => available[name])?.[0] || "ask";
     }
     const dock = $("shareDock");
     const lostFocus = (!viewing && ($("sharePlayback").contains(document.activeElement)
       || $("shareWorkspaceToolbar").contains(document.activeElement)))
-      || (dock.contains(document.activeElement) && (!dockOpen
-        || (dockTab === "ask" ? $("shareCaptionSettings") : $("shareAsk")).contains(document.activeElement)));
+      || (dock.contains(document.activeElement) && (!dockOpen || dockTools.some(([name, , , panel]) => name !== dockTab && $(panel).contains(document.activeElement))));
     dock.hidden = !dockOpen;
     $("shareStudyView").classList.toggle("assistant-collapsed", !dockOpen);
     document.body.classList.toggle("ask-ai-open", dockOpen);
-    $("shareAsk").hidden = !canAsk || dockTab !== "ask";
-    $("shareCaptionSettings").hidden = !canStyle || dockTab !== "style";
-    for (const [tab, button, name] of [["shareDockTabAsk", "shareAskToggleButton", "ask"], ["shareDockTabStyle", "shareCaptionSettingsButton", "style"]]) {
+    for (const [name, tab, button, panel] of dockTools) {
       const selected = dockTab === name;
+      $(button).hidden = $(tab).hidden = !available[name];
+      $(panel).hidden = !available[name] || !selected;
       $(tab).setAttribute("aria-selected", String(selected));
       $(tab).tabIndex = selected ? 0 : -1;
       $(button).setAttribute("aria-expanded", String(dockOpen && selected));
@@ -346,8 +348,9 @@
     }
   }
   function setShareDock(open, tab = dockTab, focus = true) {
-    if (open && (!checkExpiry() || $("sharePlayback").hidden
-      || (tab === "ask" ? !shareAi?.enabled : !captionEngine))) return;
+    const tool = dockTools.find(([name]) => name === tab);
+    if (!tool || (open && (!checkExpiry() || $("sharePlayback").hidden
+      || (tab === "ask" ? !shareAi?.enabled : tab === "chapters" ? !chaptersEnabled : !captionEngine)))) return;
     dockTab = tab;
     dockOpen = open;
     if (open) {
@@ -358,8 +361,7 @@
       if (listViewport?.matches) setListExpanded(false);
     }
     syncShareTools();
-    if (focus) $(open ? (tab === "ask" ? "shareAskQuestion" : "shareDockTabStyle")
-      : tab === "ask" ? "shareAskToggleButton" : "shareCaptionSettingsButton").focus({ preventScroll: true });
+    if (focus) $(open ? (tab === "ask" ? "shareAskQuestion" : tool[1]) : tool[2]).focus({ preventScroll: true });
   }
   function toggleShareActions(open, focus = true) {
     const menu = $("shareActionsMenu");
@@ -676,14 +678,16 @@
   function setExpiry(value) {
     expiresAt = value == null ? null : new Date(value).getTime();
     if (expiresAt !== null && !Number.isFinite(expiresAt)) throw new Error("觀看期限無效，請重新確認分享。");
-    $("shareExpiry").textContent = expiresAt === null ? "此分享未設定到期時間。" : `本次觀看有效至 ${new Date(expiresAt).toLocaleString("zh-TW", { timeZoneName: "short" })}`;
+    window.VidoraTime.watch($("shareExpiry"), () => {
+      $("shareExpiry").textContent = expiresAt === null ? "此分享未設定到期時間。" : `本次觀看有效至 ${window.VidoraTime.format(new Date(expiresAt), { withZone: true })}`;
+    });
     scheduleExpiry();
     return active;
   }
   function renderWatermark() {
     if (!checkExpiry() || !watermark?.enabled) return;
     const target = $("shareWatermark");
-    target.textContent = [watermark.text || "僅供授權觀看", watermark.viewer || "", new Date().toLocaleString("zh-TW")].filter(Boolean).join("\n");
+    target.textContent = [watermark.text || "僅供授權觀看", watermark.viewer || "", window.VidoraTime.format(new Date(), { withZone: true })].filter(Boolean).join("\n");
     target.dataset.corner = ["top-left", "top-right", "middle-right", "middle-left"][watermarkPosition++ % 4];
     target.hidden = false;
   }
@@ -755,15 +759,12 @@
       : `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
   }
   function syncListSelection() {
-    let title = "";
     $("shareFolderVideos").querySelectorAll(".share-video-row").forEach((row) => {
       const current = !folderMode || row.dataset.sharedVideo === selectedVideo;
       row.setAttribute("aria-current", String(current));
       row.classList.toggle("active", current);
       row.querySelector(".share-video-state").textContent = current ? "已選取" : "選取播放";
-      if (current) title = row.querySelector(".share-video-title").textContent;
     });
-    message("shareListCurrent", title ? `目前：${title}` : "");
   }
   function renderVideoList(items) {
     sharedVideos = folderMode ? items.filter((item) => item && /^[A-Za-z0-9-]+$/.test(item.id)) : items;
@@ -814,7 +815,9 @@
     const title = String(folder.title || "分享資料夾");
     $("shareFolderTitle").textContent = title;
     const changes = folder.changes;
-    message("shareFolderChanges", changes?.revision ? `分享內容曾變更：累計新增 ${Number(changes.added || 0)} 部、移除 ${Number(changes.removed || 0)} 部；最近更新 ${new Date(changes.changed_at).toLocaleString("zh-TW")}。僅顯示目前獲准觀看的影片。` : "");
+    window.VidoraTime.watch($("shareFolderChanges"), () => {
+      message("shareFolderChanges", changes?.revision ? `分享內容曾變更：累計新增 ${Number(changes.added || 0)} 部、移除 ${Number(changes.removed || 0)} 部；最近更新 ${window.VidoraTime.format(changes.changed_at, { withZone: true })}。僅顯示目前獲准觀看的影片。` : "");
+    });
     renderVideoList(folder.videos);
     applyShareAi(folder.ai);
     if (!selectedVideo) {
@@ -825,14 +828,13 @@
     $("sharePage").dataset.view = "folder";
     $("shareFolder").hidden = false;
     $("shareFolderRefresh").hidden = false;
-    $("shareListHelp").textContent = "只顯示擁有者選取的影片；每次解鎖資料夾計為一次觀看，切換影片不另計次。";
     $("shareSelectionHint").textContent = sharedVideos.length ? "選擇影片後，即可在這裡觀看。" : "目前沒有開放觀看的影片，請稍後重新整理清單。";
     $("shareSelectionHint").hidden = !$("sharePlayback").hidden;
     $("shareUnlockForm").hidden = true;
     $("shareRetry").hidden = true;
     syncListDisclosure();
     clearSecrets();
-    message("shareStatus", selectedVideo ? "影片清單已更新，目前播放未變更。" : sharedVideos.length ? "驗證成功，請選取資料夾內的影片。" : "目前沒有開放觀看的影片，可重新整理清單。");
+    message("shareStatus", "");
     clearInterval(pollTimer);
     pollTimer = setInterval(checkStatus, 15000);
     const resumeVideo = requestedResumeVideo;
@@ -901,6 +903,7 @@
   function sharePlaybackNotice(text) {
     let notice = document.getElementById("shareWebmStatus");
     if (!notice) {
+      if (!text) return;
       notice = document.createElement("p");
       notice.id = "shareWebmStatus";
       notice.className = "video-meta";
@@ -917,13 +920,16 @@
     clearTimeout(sharePlayback.timer);
     delete video.dataset.playbackSource;
     video.removeEventListener("error", sharePlayback.onError);
+    video.removeEventListener("canplay", sharePlayback.onCanPlay);
     if (sharePlayback.restore) video.removeEventListener("loadedmetadata", sharePlayback.restore);
     sharePlayback = null;
     sharePlaybackNotice("");
   }
 
   function configureSharePlayback(view, original) {
+    watchActivity.setSource(view.id, folderMode ? `${base}videos/${encodeURIComponent(view.id)}/watch` : `${base}watch`);
     clearSharePlayback();
+    sharePlaybackNotice("");
     const info = view.playback;
     if (!info) { video.src = original; return; }
     video.dataset.playbackSource = protectedUrl(info.webm_url);
@@ -933,6 +939,7 @@
     const context = { sourceId: info.source_id, timer: null, restore: null, webm: false, disabled: false };
     sharePlayback = context;
     const current = () => sharePlayback === context && active && generation === scope && selectedVideo === selection;
+    context.onCanPlay = () => { if (current()) sharePlaybackNotice(""); };
     const switchSource = (url, webm) => {
       if (!current()) return;
       if (context.restore) video.removeEventListener("loadedmetadata", context.restore);
@@ -969,19 +976,19 @@
       if (context.webm) {
         context.disabled = true;
         clearTimeout(context.timer);
-        sharePlaybackNotice("WebM 無法播放，改用原始影片。");
+        sharePlaybackNotice("正在重試播放…");
         switchSource(original, false);
       } else {
         sharePlaybackNotice(supported && !context.disabled
-          ? "原始影片目前無法播放；WebM 準備完成後將自動重試。"
-          : "原始影片也無法播放，請嘗試其他瀏覽器。");
+          ? "影片暫時無法播放，準備完成後會自動重試。"
+          : "影片無法播放，請嘗試其他瀏覽器。");
       }
     };
     video.addEventListener("error", context.onError);
+    video.addEventListener("canplay", context.onCanPlay);
     context.webm = supported && info.state === "ready";
     video.src = context.webm ? protectedUrl(info.webm_url) : original;
-    if (!supported) { sharePlaybackNotice("此瀏覽器不支援 WebM，改用原始影片。"); return; }
-    if (context.webm) { sharePlaybackNotice("WebM 串流播放。"); return; }
+    if (!supported || context.webm) return;
     const action = new URL(protectedUrl(info.status_url)).pathname.slice(base.length);
     const poll = async () => {
       if (!current() || context.disabled) return;
@@ -995,24 +1002,17 @@
           return;
         }
         if (playback.state === "ready") {
-          sharePlaybackNotice("WebM 串流播放。");
           switchSource(protectedUrl(playback.webm_url), true);
           return;
         }
-        sharePlaybackNotice(playback.state === "failed"
-          ? "WebM 製作失敗，暫用原始影片；稍後將重試。"
-          : playback.state === "busy" ? "WebM 製作忙碌，暫用原始影片；稍後將重試。"
-          : "WebM 正在準備，暫用原始影片播放。");
         delay = Math.max(2, Math.min(300, Number(playback.retry_after) || 5));
       } catch (error) {
         if (!current()) return;
         if ([401, 403, 404, 410].includes(error.status)) { stopPlayback(error.message); return; }
-        sharePlaybackNotice("無法確認 WebM 狀態，暫用原始影片；稍後將重試。");
         delay = 30;
       }
       if (current() && !context.disabled) context.timer = setTimeout(poll, delay * 1000);
     };
-    sharePlaybackNotice("WebM 正在準備，暫用原始影片播放。");
     void poll();
   }
 
@@ -1024,14 +1024,12 @@
     const title = String(view.translated_title || view.title || "分享影片");
     $("shareTitle").textContent = title;
     message("shareOriginalTitle", view.translated_title && view.title !== title ? view.title : "");
-    $("shareVideoMeta").textContent = listDuration(view.duration_ms);
     document.title = `${title} · Vidora 分享`;
     if (!folderMode) {
       $("sharePage").dataset.view = "video";
       $("shareFolderTitle").textContent = "影片清單";
       $("shareFolder").hidden = false;
       $("shareFolderRefresh").hidden = true;
-      $("shareListHelp").textContent = "此連結僅開放這一部影片。";
       renderVideoList([view]);
       setListExpanded(false);
     }
@@ -1040,6 +1038,8 @@
     watermark = view.watermark || { enabled: false };
     configureCaptions(view.captions);
     applyShareAi(view.ai);
+    chaptersEnabled = view.chapters?.enabled === true;
+    chapterController.show(view.chapters);
     video.load();
     restoreProgress(scope);
     renderWatermark();
@@ -1049,7 +1049,7 @@
     $("sharePlayback").hidden = false;
     $("shareSelectionHint").hidden = true;
     $("shareRetry").hidden = true;
-    message("shareStatus", "驗證成功，可以開始觀看。");
+    message("shareStatus", "");
     message("shareError", "");
     clearSecrets();
     applyCaptionSettings();
@@ -1381,7 +1381,7 @@
       message("shareAskNotice", "瀏覽器未授權剪貼簿存取，請手動選取文字複製。");
     }
   }
-  function appendAskMessage(turn) {
+  function appendAskMessage(turn, showSuggestions = false) {
     const bubble = document.createElement("div");
     bubble.className = `chat-message ${turn.role}`;
     if (turn.pending) bubble.classList.add("pending");
@@ -1424,6 +1424,14 @@
           usage.textContent = usageText;
           bubble.append(usage);
         }
+        if (showSuggestions) {
+          const followups = window.VidoraAskSuggestions.render(turn.metadata?.suggestions, (question) => {
+            if (askBusy || askBlocked) return;
+            $("shareAskQuestion").value = question;
+            requestAskSubmit();
+          }, askBusy || Boolean(askBlocked));
+          if (followups) bubble.append(followups);
+        }
         return bubble;
       }
       bubble.append(answer);
@@ -1454,7 +1462,7 @@
     $("shareAskStop").disabled = !askBusy;
     $("shareAskClear").disabled = askBusy || !askHistory.length;
     $("shareAskCapture").disabled = !active || !video.videoWidth;
-    document.querySelectorAll("#shareAskSuggestions button").forEach((button) => {
+    section.querySelectorAll("[data-question]").forEach((button) => {
       button.disabled = askBusy || Boolean(askBlocked);
     });
     updateAskTime();
@@ -1462,7 +1470,11 @@
   function renderAskHistory() {
     const list = $("shareAskHistory");
     list.replaceChildren();
-    askHistory.forEach((turn) => list.append(appendAskMessage(turn)));
+    let latestSuggestions = -1;
+    askHistory.forEach((turn, index) => {
+      if (turn.role === "assistant" && !turn.pending && turn.metadata?.suggestions) latestSuggestions = index;
+    });
+    askHistory.forEach((turn, index) => list.append(appendAskMessage(turn, index === latestSuggestions)));
     list.scrollTop = list.scrollHeight;
     updateAskControls();
   }
@@ -1682,7 +1694,10 @@
           sources: Array.isArray(result.sources) ? result.sources : [],
           web_sources: Array.isArray(result.web_sources) ? result.web_sources : [],
           context: result.context && typeof result.context === "object" ? result.context : {},
-          metadata: result.metadata && typeof result.metadata === "object" ? result.metadata : {},
+          metadata: {
+            ...(result.metadata && typeof result.metadata === "object" ? result.metadata : {}),
+            ...(result.suggestions ? { suggestions: result.suggestions } : {}),
+          },
         });
       }
       if (askHistory.length > 200) askHistory = askHistory.slice(-200);
@@ -1809,17 +1824,18 @@
   });
   $("shareAskToggleButton").addEventListener("click", () => setShareDock(!dockOpen || dockTab !== "ask", "ask"));
   $("shareCaptionSettingsButton").addEventListener("click", () => setShareDock(!dockOpen || dockTab !== "style", "style"));
+  $("shareChaptersButton").addEventListener("click", () => setShareDock(!dockOpen || dockTab !== "chapters", "chapters"));
   $("shareDockClose").addEventListener("click", () => setShareDock(false));
-  for (const [id, tab] of [["shareDockTabAsk", "ask"], ["shareDockTabStyle", "style"]]) {
+  for (const [tab, id] of dockTools) {
     $(id).addEventListener("click", () => setShareDock(true, tab, false));
     $(id).addEventListener("keydown", (event) => {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-      const tabs = [$("shareDockTabAsk"), $("shareDockTabStyle")].filter((button) => !button.hidden);
+      const tabs = dockTools.map(([, id]) => $(id)).filter((button) => !button.hidden);
       if (!tabs.length) return;
       const index = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
         : (tabs.indexOf($(id)) + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
       event.preventDefault();
-      setShareDock(true, tabs[index].id === "shareDockTabAsk" ? "ask" : "style", false);
+      setShareDock(true, dockTools.find(([, id]) => id === tabs[index].id)[0], false);
       tabs[index].focus({ preventScroll: true });
     });
   }
@@ -1829,7 +1845,8 @@
     if (listViewport?.matches && listExpanded && !$("shareFolder").contains(event.target)
       && !$("shareListToggle").contains(event.target)) setListExpanded(false);
     if (dockOpen && window.innerWidth <= 1180 && !$("shareDock").contains(event.target)
-      && !$("shareAskToggleButton").contains(event.target) && !$("shareCaptionSettingsButton").contains(event.target)) setShareDock(false, dockTab, false);
+      && !$("shareAskToggleButton").contains(event.target) && !$("shareCaptionSettingsButton").contains(event.target)
+      && !$("shareChaptersButton").contains(event.target)) setShareDock(false, dockTab, false);
   });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;

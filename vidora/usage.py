@@ -150,11 +150,12 @@ def _reserve(provider, kind, ctx):
         elif not provider.get("api_key"):
             blocked = admin.AdminError(503, "AI 服務尚未設定金鑰，或服務／金鑰已停用。")
         db.execute(
-            "INSERT INTO ai_usage(id, owner, service_id, service_name, kind, model, operation, video_id, job_id, status, error, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO ai_usage(id, owner, service_id, service_name, kind, model, operation, video_id, job_id, status, error, created_at, "
+            "activity_actor, activity_share_id, activity_viewer_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (usage_id, account, provider.get("service_id", "env-" + kind), provider.get("service_name", "環境預設 / " + kind),
              kind, provider["model"], ctx["operation"] or kind, ctx["video_id"], ctx["job_id"],
-             "blocked" if blocked else "running", str(blocked) if blocked else "", now),
+             "blocked" if blocked else "running", str(blocked) if blocked else "", now,
+             "" if anonymous else ctx["owner"], share_id, "anonymous" if anonymous else "account"),
         )
         if not blocked:
             if share_id:
@@ -227,10 +228,16 @@ def call(provider, kind, callback):
             with store.connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 costs.finalize(db, usage_id, input_tokens, output_tokens)
-                db.execute(
+                status, finished_at = "error" if error else "success", store._now()
+                updated = db.execute(
                     "UPDATE ai_usage SET status = ?, duration_ms = ?, input_tokens = ?, output_tokens = ?, error = ?, finished_at = ? WHERE id = ?",
-                    ("error" if error else "success", elapsed, input_tokens, output_tokens, message, store._now(), usage_id),
+                    (status, elapsed, input_tokens, output_tokens, message, finished_at, usage_id),
                 )
+                if not updated.rowcount:
+                    db.execute(
+                        "UPDATE ai_activity SET status = ?, duration_ms = ?, input_tokens = ?, output_tokens = ?, updated_at = ? WHERE id = ?",
+                        (status, elapsed, input_tokens, output_tokens, finished_at, usage_id),
+                    )
                 if error:
                     admin.record_error("ai", message, **{k: ctx[k] for k in ("owner", "operation", "job_id", "video_id")},
                                        service_id=provider.get("service_id", "env-" + kind), db=db)

@@ -178,6 +178,20 @@ class TagBalanceParser(HTMLParser):
 
 
 class MarkupIntegrityTests(unittest.TestCase):
+    def test_player_copy_omits_duplicate_metadata_and_explanations(self):
+        page = INDEX.read_text(encoding="utf-8")
+        script = SCRIPT.read_text(encoding="utf-8")
+        for removed_id in ("videoMeta", "readingSubtitle"):
+            self.assertNotIn(f'id="{removed_id}"', page)
+            self.assertNotIn(f'$("#{removed_id}")', script)
+        self.assertNotIn("renderVideoMeta", script)
+        self.assertNotIn("WebM 串流播放。", script)
+        self.assertNotIn("影片字幕是主要回答來源", page)
+        self.assertNotIn("準備好時，直接問我", page)
+        self.assertIn('id="captionFormatNote" hidden', page)
+        self.assertIn('id="questionInput"', page)
+        self.assertIn('id="jobCenterNote"', page)
+
     def test_subtitle_layout_contract_includes_language_mode_and_previous_restore(self):
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertIn('language_mode:', source)
@@ -324,7 +338,9 @@ class LoginPageContractTests(unittest.TestCase):
     def test_the_login_page_is_self_contained_and_wired(self):
         page = LOGIN.read_text(encoding="utf-8")
         script = LOGIN_SCRIPT.read_text(encoding="utf-8")
-        self.assertIn('href="/auth/google"', page)
+        self.assertIn('method="post" action="/auth/google"', page)
+        self.assertRegex(page, r'<button[^>]+id="googleLoginButton"[^>]+type="submit"[^>]+disabled\b')
+        self.assertNotIn('href="/auth/google"', page)
         self.assertIn('src="/static/login.js"', page)
         self.assertIn('href="/static/app.css"', page)
         self.assertNotIn("http://", page)
@@ -332,6 +348,13 @@ class LoginPageContractTests(unittest.TestCase):
         ids = set(HTML_ID.findall(page))
         self.assertTrue(set(ID_SELECTOR.findall(script)) <= ids, "login.js touches missing elements")
         self.assertIn("auth_error", script)
+
+    def test_workspace_and_admin_login_links_use_the_challenge_page(self):
+        for filename in ("index.html", "admin.html"):
+            with self.subTest(page=filename):
+                page = (ROOT / "static" / filename).read_text(encoding="utf-8")
+                self.assertIn('href="/login"', page)
+                self.assertNotIn('href="/auth/google"', page)
 
 
 class ApiContractTests(unittest.TestCase):
@@ -372,6 +395,13 @@ class AskAiContractTests(unittest.TestCase):
         for hook in ("askForm", "questionInput", "askTimeBadge", "askResetTimeButton",
                      "includeFrameInput", "googleSearchInput", "stopGenerationButton"):
             self.assertIn(f'id="{hook}"', self.page, hook)
+
+    def test_initial_suggestions_offer_exactly_three_generic_questions(self):
+        questions = re.findall(r'<button[^>]*data-question="([^"]+)"[^>]*>([^<]+)</button>', self.page)
+        self.assertEqual([label for _, label in questions], ["核心觀念", "目前段落", "關鍵步驟"])
+        self.assertLess(self.page.index('src="/static/ask-suggestions.js"'), self.page.index('src="/static/app.js"'))
+        self.assertIn(".ask-followups .suggestion-chips button", self.css)
+        self.assertRegex(self.css, r"\.ask-followups \.suggestion-chips button\{[^}]*white-space:normal")
 
     def test_the_reset_button_is_wired_to_the_fixed_time(self):
         self.assertIn("askResetTimeButton", self.script)
@@ -496,11 +526,11 @@ class WorkspaceDesignContractTests(unittest.TestCase):
         self.assertRegex(self.css, r"\.player-wrap\{[^}]*aspect-ratio:16/9")
         self.assertNotRegex(self.css, r"\.player-wrap\{[^}]*(?<!aspect-)(?<!min-)height:")
 
-    def test_the_top_bar_keeps_the_four_primary_tools_in_one_row(self):
-        primary = {"readingButton", "shareVideoButton", "askAiToggleButton", "moreActionsButton"}
+    def test_the_top_bar_keeps_the_five_primary_tools_in_one_row(self):
+        primary = {"readingButton", "chaptersButton", "shareVideoButton", "askAiToggleButton", "moreActionsButton"}
         ids = [node["attrs"]["id"] for node in self.elements
                if node["tag"] == "button" and inside(node, "workspace-toolbar") and node["attrs"].get("id") in primary]
-        self.assertEqual(ids, ["readingButton", "shareVideoButton", "askAiToggleButton", "moreActionsButton"])
+        self.assertEqual(ids, ["readingButton", "chaptersButton", "shareVideoButton", "askAiToggleButton", "moreActionsButton"])
         # The caption mode belongs with the video, not in the header.
         mode = next(node for node in self.elements if "caption-mode-segments" in classes_of(node))
         self.assertTrue(inside(mode, "player-card"))
@@ -525,8 +555,8 @@ class WorkspaceDesignContractTests(unittest.TestCase):
 
     def test_the_dock_offers_chat_and_caption_style_as_tabs(self):
         tabs = {node["attrs"]["id"]: node for node in self.elements if node["attrs"].get("role") == "tab" and node["attrs"].get("id", "").startswith("dockTab")}
-        self.assertEqual(set(tabs), {"dockTabAsk", "dockTabStyle"})
-        for tab_id, panel_id in (("dockTabAsk", "assistantCard"), ("dockTabStyle", "settingsCard")):
+        self.assertEqual(set(tabs), {"dockTabAsk", "dockTabChapters", "dockTabStyle"})
+        for tab_id, panel_id in (("dockTabAsk", "assistantCard"), ("dockTabChapters", "chaptersCard"), ("dockTabStyle", "settingsCard")):
             self.assertEqual(tabs[tab_id]["attrs"]["aria-controls"], panel_id)
             panel = self.by_id(panel_id)
             self.assertEqual(panel["attrs"].get("role"), "tabpanel")
@@ -556,6 +586,7 @@ class WorkspaceDesignContractTests(unittest.TestCase):
         phone = self.css[self.css.index("@media (max-width:720px){\n  .study-view"):]
         self.assertRegex(phone, r"\.workspace-toolbar\{position:fixed;right:0;bottom:0;left:0")
         self.assertIn("env(safe-area-inset-bottom)", phone)
+        self.assertIn("grid-template-columns:repeat(5,1fr)", phone)
 
 
 class ScriptSafetyTests(unittest.TestCase):

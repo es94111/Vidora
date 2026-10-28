@@ -245,6 +245,7 @@ function runtime(markup, script, fetcher, { storage = new Map(), blockedStorage 
   function Option(text, value) { const option = document.createElement("option"); option.textContent = text; option.value = value; return option; }
   const context = createContext({
     window, document, navigator, URL: LocalURL, URLSearchParams, Option, Intl, AbortController, Date: Clock, console, Blob, queueMicrotask,
+    performance: { now: () => now },
     ResizeObserver: class {
       constructor(callback) { this.callback = callback; observers.push(this); }
       observe(target) { this.target = target; }
@@ -284,7 +285,13 @@ function runtime(markup, script, fetcher, { storage = new Map(), blockedStorage 
       await flush();
     },
     start() {
-      if (script === "share.js") runInContext(asset("captions.js"), context, { filename: "captions.js" });
+      runInContext(asset("timezone.js"), context, { filename: "timezone.js" });
+      if (script === "share.js") {
+    runInContext(asset("captions.js"), context, { filename: "captions.js" });
+    runInContext(asset("ask-suggestions.js"), context, { filename: "ask-suggestions.js" });
+    runInContext(asset("chapters.js"), context, { filename: "chapters.js" });
+    runInContext(asset("watch-activity.js"), context, { filename: "watch-activity.js" });
+  }
       runInContext(asset(script), context, { filename: script });
     },
     async interval(delay) {
@@ -366,7 +373,7 @@ async function managerLifecycle() {
   assert.ok(page.el("shareLinkList").textContent.includes("a***@example.test"));
   assert.ok(!page.el("shareLinkList").textContent.includes("must-not-render"));
   assert.equal(page.el("shareCreateFields").disabled, false);
-  assert.match(page.el("shareTimezone").textContent, /本機時區/);
+  assert.match(page.el("shareTimezone").textContent, /台灣時間/);
 
   page.el("sharePassword").value = "short";
   await page.fire("shareCreateForm", "submit");
@@ -379,6 +386,8 @@ async function managerLifecycle() {
   page.el("shareEmails").value = "Alice@example.test； BOB@example.test\nalice@example.test";
   page.el("shareWatermarkText").value = malicious;
   page.el("shareSubtitlesEnabled").checked = false;
+  assert.equal(page.el("shareChaptersEnabled").checked, false, "Chapters are private by default");
+  page.el("shareChaptersEnabled").checked = true;
   postBarrier = deferred();
   const first = page.fire("shareCreateForm", "submit");
   assert.equal(page.el("shareCreateFields").disabled, true);
@@ -389,8 +398,8 @@ async function managerLifecycle() {
   postBarrier = null;
   const sent = page.requests.find((entry) => entry.method === "POST");
   assert.deepEqual(sent.payload, {
-    label: "審閱一", password: "  StrongPassword!  ", expires_at: process.env.TZ === "Asia/Taipei" ? "2099-01-20T07:45:00.000Z" : "2099-01-20T20:45:00.000Z", max_views: 4,
-    allowed_emails: ["alice@example.test", "bob@example.test"], watermark_enabled: true, watermark_text: malicious, subtitles_enabled: false,
+    label: "審閱一", password: "  StrongPassword!  ", expires_at: "2099-01-20T07:45:00.000Z", max_views: 4,
+    allowed_emails: ["alice@example.test", "bob@example.test"], watermark_enabled: true, watermark_text: malicious, subtitles_enabled: false, allow_chapters: true,
   });
   assert.equal(sent.headers["Content-Type"], "application/json");
   assert.equal(sent.credentials, "same-origin");
@@ -435,13 +444,8 @@ async function managerLifecycle() {
 
   page.el("shareExpires").value = "2099-02-30T15:45";
   await page.fire("shareCreateForm", "submit");
-  assert.match(page.el("shareManagerError").textContent, /不存在/);
-  if (process.env.TZ === "America/New_York") {
-    const secondSunday = 1 + (7 - new Date(2099, 2, 1).getDay()) % 7 + 7;
-    page.el("shareExpires").value = `2099-03-${String(secondSunday).padStart(2, "0")}T02:30`;
-    await page.fire("shareCreateForm", "submit");
-    assert.match(page.el("shareManagerError").textContent, /不存在/);
-  }
+  assert.match(page.el("shareManagerError").textContent, /無效/);
+  assert.equal(page.window.VidoraTime.fromLocal("2099-03-08T02:30"), "2099-03-07T18:30:00.000Z", "Taiwan time has no DST gap");
   page.el("shareExpires").value = "2020-01-01T00:00";
   await page.fire("shareCreateForm", "submit");
   assert.match(page.el("shareManagerError").textContent, /晚於現在/);
@@ -613,8 +617,8 @@ async function managerGeneralSettings(folderMode = false) {
   assert.equal(field("password").value, "");
   assert.equal(field("password").disabled, true);
   assert.equal(field("password").autocomplete, "new-password");
-  assert.equal(field("expires").value, process.env.TZ === "Asia/Taipei" ? "2099-01-20T15:45:12" : "2099-01-20T02:45:12");
-  assert.ok(editor().textContent.includes(process.env.TZ), "Expiry is explicitly in the browser's local timezone");
+  assert.equal(field("expires").value, "2099-01-20T15:45:12");
+  assert.ok(editor().textContent.includes("台灣時間"), "Expiry explicitly uses the selected display timezone, not the browser-local timezone");
   assert.equal(editor().querySelectorAll("img").length, 0);
   assert.ok(!page.el("shareLinkList").textContent.includes("must-not-render"));
   assert.ok(!editor().querySelectorAll("input, textarea, select").some((input) => input.value.includes("must-not-render")), "Neither hashes nor old passwords enter controls");
@@ -622,7 +626,7 @@ async function managerGeneralSettings(folderMode = false) {
     assert.equal(input.closest("label").getAttribute("for"), input.id, "Every edit control has an associated label");
   });
   const expiryDescription = field("expires").getAttribute("aria-describedby");
-  assert.ok(page.document.getElementById(expiryDescription).textContent.includes(process.env.TZ));
+  assert.ok(page.document.getElementById(expiryDescription).textContent.includes("台灣時間"));
   const label = `更新 ${malicious}`;
   field("label").value = ` ${label} `;
   field("expires").value = "2099-06-20T15:45";
@@ -633,6 +637,8 @@ async function managerGeneralSettings(folderMode = false) {
   assert.equal(field("watermark-text").disabled, true);
   field("watermark-text").value = malicious;
   field("subtitles-enabled").checked = false;
+  assert.equal(field("allow-chapters").checked, false);
+  field("allow-chapters").checked = true;
   const oldPassword = field("password");
   oldPassword.value = "never-send-hidden-password";
   barrier = deferred();
@@ -645,8 +651,8 @@ async function managerGeneralSettings(folderMode = false) {
   assert.equal(oldPassword.value, "", "Detached edit controls are cleared after completion");
   assert.deepEqual(puts()[0].payload, {
     expected_settings_revision: 7, label, max_views: 4, allowed_emails: ["alice@example.test", "bob@example.test"],
-    expires_at: process.env.TZ === "Asia/Taipei" ? "2099-06-20T07:45:00.000Z" : "2099-06-20T19:45:00.000Z",
-    watermark_enabled: false, watermark_text: malicious, subtitles_enabled: false,
+    expires_at: "2099-06-20T07:45:00.000Z",
+    watermark_enabled: false, watermark_text: malicious, subtitles_enabled: false, allow_chapters: true,
   });
   assert.equal(puts()[0].path, `/api/${folder ? "folders/folder-A" : "videos/video-A"}/shares/settings-link`);
   assert.equal(puts()[0].credentials, "same-origin");
@@ -728,12 +734,10 @@ async function managerSettingsValidationAndClosure() {
   await invalid("max-views", "1000001", /1–1,000,000/);
   await invalid("emails", malicious, /有效的電子郵件/);
   await invalid("emails", Array.from({ length: 21 }, (_, i) => `u${i}@example.test`).join(","), /最多 20/);
-  await invalid("expires", "2099-02-30T15:45", /不存在/);
+  await invalid("expires", "2099-02-30T15:45", /無效/);
   await invalid("expires", "2020-01-01T00:00", /晚於現在/);
-  if (process.env.TZ === "America/New_York") {
-    const secondSunday = 1 + (7 - new Date(2099, 2, 1).getDay()) % 7 + 7;
-    await invalid("expires", `2099-03-${String(secondSunday).padStart(2, "0")}T02:30`, /不存在/);
-  }
+  field("expires").value = "2099-03-08T02:30";
+  assert.equal(page.window.VidoraTime.fromLocal(field("expires").value), "2099-03-07T18:30:00.000Z", "Taiwan input is independent of the browser's DST");
   const password = field("password");
   const change = async () => { field("password-mode").value = "change"; await field("password-mode").dispatch("change"); password.value = "ClearPassword!"; };
   await change();
@@ -862,17 +866,16 @@ function shareCaptionData(id = "video-A", settings = {}) {
     segments: [{ id: 1, ordinal: 0, start_ms: 0, end_ms: 90000, source_text: "Hello", translated_text: "你好" }],
     translation_cues: [], layout: null };
 }
-function guestServer({ password = false, email = false, googleAuthorized = false, subtitles = true, watermark = true, expiry = 60000, initialStatus = 200, caption = shareCaptionData(), duration = 123000, title = malicious, translatedTitle = "測試分享影片", aiPolicy = null, memory = false } = {}) {
+function guestServer({ password = false, email = false, googleAuthorized = false, subtitles = true, watermark = true, expiry = 60000, initialStatus = 200, caption = shareCaptionData(), duration = 123000, title = malicious, translatedTitle = "測試分享影片", aiPolicy = null, chapters = { enabled: false }, memory = false } = {}) {
   const requests = [];
   let successfulOpens = 0;
   let status = initialStatus;
-  let googleBarrier = null;
   let googleEmail = googleAuthorized ? "guest@example.test" : "";
-  let googleUrl = "https://accounts.google.com/o/oauth2/v2/auth?state=server-bound";
   let askBarrier = null;
   let askStatus = 200;
   let askCalls = 0;
   let askAnswer = null;
+  let askSuggestions = null;
   let askWebSources = [];
   let viewerEmail = "";
   let savedMessages = [];
@@ -885,11 +888,11 @@ function guestServer({ password = false, email = false, googleAuthorized = false
     requests, opens: () => successfulOpens, askCalls: () => askCalls, stops,
     deleteCalls: () => deleteCalls,
     messages: () => savedMessages.map((entry) => ({ ...entry })),
-    setStatus(value) { status = value; }, setGoogleBarrier(value) { googleBarrier = value; },
+    setStatus(value) { status = value; },
     setGoogle(value, email = "guest@example.test") { googleAuthorized = value; googleEmail = email; },
-    setGoogleUrl(value) { googleUrl = value; },
     setAskBarrier(value) { askBarrier = value; }, setAskStatus(value) { askStatus = value; },
     setAskAnswer(value, webSources = []) { askAnswer = value; askWebSources = webSources; },
+    setAskSuggestions(value) { askSuggestions = value; },
     setViewer(email) { viewerEmail = email; },
     async fetch(url, options) {
       const payload = options.body ? JSON.parse(options.body) : null;
@@ -898,7 +901,6 @@ function guestServer({ password = false, email = false, googleAuthorized = false
       if (action === "viewer") return response({ authenticated: Boolean(viewerEmail), email: viewerEmail });
       if (action === "info") return response({ password_required: password, email_required: email,
         google_required: email, google_authorized: googleAuthorized, google_email: googleEmail });
-      if (action === "google") { if (googleBarrier) await googleBarrier.promise; return response({ authorization_url: googleUrl }); }
       if (action === "open") {
         if ((password && payload.password !== "correct password") || (email && !googleAuthorized)) return response({ error: "驗證未完成，請確認資料。" }, 403);
         successfulOpens += 1;
@@ -907,7 +909,7 @@ function guestServer({ password = false, email = false, googleAuthorized = false
           enabled: false, anonymous: { configured: false, limit: null, remaining: null }, revision: 0, memory: memoryState,
         };
         if (memoryState.enabled) ai.messages = savedMessages.map((entry) => ({ ...entry }));
-        return response({ view: { title, translated_title: translatedTitle, duration_ms: duration, media_url: "/s/external_token/media", ai,
+        return response({ view: { title, translated_title: translatedTitle, duration_ms: duration, media_url: "/s/external_token/media", ai, chapters,
         captions: subtitles ? caption : { enabled: false }, caption_tracks: subtitles ? [{ label: "原文", language: "en", url: "/s/external_token/captions/original", default: false }, { label: "中文", language: "zh-Hant", url: "/s/external_token/captions/translated", default: false }, { label: "雙語", language: "zh-Hant", url: "/s/external_token/captions/bilingual", default: true }] : [], watermark: { enabled: watermark, text: malicious, viewer: email ? "guest@example.test" : "" }, expires_at: expiry == null ? null : new Date(initialTime + expiry).toISOString() } });
       }
       if (action === "status") return status === 200 ? response({ active: true, expires_at: expiry == null ? null : new Date(initialTime + expiry).toISOString() }) : response({ error: `授權已失效（${status}）` }, status);
@@ -934,12 +936,12 @@ function guestServer({ password = false, email = false, googleAuthorized = false
           const created = new Date(initialTime + requests.length).toISOString();
           messages = [
             { id: `m-${savedMessages.length + 1}`, role: "user", content: payload.question, sources: [], web_sources: [], context: {}, metadata: {}, created_at: created },
-            { id: `m-${savedMessages.length + 2}`, role: "assistant", content: answer, sources, web_sources: askWebSources, context: {}, metadata: {}, created_at: created },
+            { id: `m-${savedMessages.length + 2}`, role: "assistant", content: answer, sources, web_sources: askWebSources, context: {}, metadata: askSuggestions ? { suggestions: askSuggestions } : {}, created_at: created },
           ];
           savedMessages = [...savedMessages, ...messages];
         }
         return response({
-          answer, sources, web_sources: askWebSources, citations: [], notice: "", cancelled: false, usage: {},
+          answer, suggestions: askSuggestions, sources, web_sources: askWebSources, citations: [], notice: "", cancelled: false, usage: {},
           messages, memory: memoryState,
           ai: aiPolicy ? { ...aiPolicy, memory: memoryState } : undefined,
         });
@@ -968,15 +970,14 @@ async function guestCredentials() {
   await page.fire("shareUnlockForm", "submit");
   assert.match(page.el("shareError").textContent, /Google/);
   assert.equal(server.requests.filter((entry) => entry.url.endsWith("/open")).length, 0);
-  const googleBarrier = deferred();
-  server.setGoogleBarrier(googleBarrier);
-  const signingIn = page.fire("shareGoogleLogin");
+  const destinations = [];
+  page.window.location.assign = (url) => { destinations.push(url); page.window.location.href = url; };
+  await page.fire("shareGoogleLogin");
   await page.fire("shareGoogleLogin");
   assert.equal(page.el("shareUnlockFields").disabled, true);
-  assert.equal(server.requests.filter((entry) => entry.url.endsWith("/google")).length, 1);
-  assert.deepEqual(server.requests.at(-1).payload, {}, "Google start never transmits the viewing password or a typed identity");
-  googleBarrier.resolve(); await signingIn; server.setGoogleBarrier(null);
-  assert.match(page.window.location.href, /^https:\/\/accounts\.google\.com\//);
+  assert.equal(server.requests.filter((entry) => entry.url.endsWith("/google")).length, 0,
+    "the sharing page cannot start OAuth before the dedicated verification page");
+  assert.deepEqual(destinations, ["/s/external_token/login"], "double clicks cannot navigate twice or include a password");
   assert.equal(page.el("shareGuestPassword").value, "");
   assert.equal(server.opens(), 0);
   await page.window.dispatch("pagehide");
@@ -1000,6 +1001,9 @@ async function guestCredentials() {
   assert.equal(page.el("sharedVideo").src, `${origin}/s/external_token/media`);
   assert.equal(page.el("sharePlayback").hidden, false);
   assert.equal(page.el("shareUnlockForm").hidden, true);
+  assert.equal(page.el("shareStatus").hidden, true, "successful access needs no permanent success banner");
+  assert.equal(page.el("shareStatus").textContent, "");
+  assert.equal(page.el("shareCaptionNote").hidden, true, "standard VTT playback needs no technical explanation");
   const mark = page.el("shareWatermark");
   assert.ok(mark.textContent.includes(malicious));
   assert.ok(mark.textContent.includes("guest@example.test"));
@@ -1066,7 +1070,8 @@ async function guestOpenCounting() {
   assert.equal(googleOnly.opens(), 0);
   assert.equal(googlePage.el("shareUnlockButton").disabled, true);
   await googlePage.fire("shareGoogleLogin");
-  assert.deepEqual(googleOnly.requests.find((entry) => entry.url.endsWith("/google")).payload, {});
+  assert.equal(googlePage.window.location.href, "/s/external_token/login");
+  assert.equal(googleOnly.requests.filter((entry) => entry.url.endsWith("/google")).length, 0);
   await googlePage.window.dispatch("pagehide");
   googleOnly.setGoogle(true);
   const verifiedPage = await guest(googleOnly);
@@ -1085,14 +1090,13 @@ async function guestGoogleFailures() {
   }
   const server = guestServer({ email: true });
   server.setGoogle(false, malicious);
-  server.setGoogleUrl("https://evil.example/steal");
   const page = await guest(server);
   assert.equal(page.el("shareGoogleStatus").children.length, 0);
   assert.ok(page.el("shareGoogleStatus").textContent.includes(malicious));
   assert.match(page.el("shareGoogleStatus").textContent, /未在獲准名單/);
   await page.fire("shareGoogleLogin");
-  assert.equal(page.window.location.href, undefined);
-  assert.match(page.el("shareError").textContent, /驗證網址無效/);
+  assert.equal(page.window.location.href, "/s/external_token/login");
+  assert.equal(server.requests.filter((entry) => entry.url.endsWith("/google")).length, 0);
   assert.equal(server.opens(), 0);
   await page.window.dispatch("pagehide");
 }
@@ -1242,6 +1246,100 @@ async function guestViewingControls() {
   assert.equal(page.timers.size, 0);
   assert.equal(page.el("shareViewingFields").disabled, true);
 }
+const ASK_SUGGESTIONS = {
+  similar: ["可以用範例解釋這個觀念嗎？", "這個步驟有哪些細節？", "如何確認我已理解？"],
+  related: ["這個觀念可以用在哪裡？", "它和其他段落有什麼關聯？", '<img src=x onerror="injected=true">這是字面文字嗎？'],
+};
+async function guestAskSuggestions() {
+  const server = guestServer({ memory: true, aiPolicy: { enabled: true, anonymous: { configured: false }, revision: 1 } });
+  server.setViewer("viewer@example.test");
+  server.setAskSuggestions(ASK_SUGGESTIONS);
+  const page = await guest(server);
+  assert.equal(page.el("shareAskSuggestions").querySelectorAll("button").length, 3);
+  assert.equal(server.askCalls(), 0, "initial questions require no AI request");
+  assert.equal(page.el("shareAsk").classList.contains("has-conversation"), false);
+  page.el("shareAskQuestion").value = "影片的核心觀念是什麼？";
+  await page.fire("shareAskForm", "submit");
+  const buttons = () => page.el("shareAskHistory").querySelectorAll("[data-question]");
+  assert.equal(page.el("shareAsk").classList.contains("has-conversation"), true);
+  assert.equal(buttons().length, 6);
+  assert.deepEqual(buttons().map((button) => button.textContent), [...ASK_SUGGESTIONS.similar, ...ASK_SUGGESTIONS.related]);
+  assert.equal(buttons().at(-1).children.length, 0, "AI text must not become HTML");
+  assert.equal(page.context.injected, undefined);
+  assert.equal(page.el("shareAskHistory").querySelectorAll(".ask-followups").length, 1);
+  const barrier = deferred();
+  server.setAskBarrier(barrier);
+  const chosen = buttons()[0].textContent;
+  await buttons()[0].dispatch("click");
+  await flush();
+  assert.equal(server.askCalls(), 2, "clicking a suggestion uses the regular submit path");
+  assert.equal(server.requests.filter((entry) => entry.url.endsWith("/ai") && entry.method === "POST").at(-1).payload.question, chosen);
+  assert.ok(buttons().every((button) => button.disabled));
+  await buttons()[1].dispatch("click");
+  assert.equal(server.askCalls(), 2, "busy follow-ups cannot create another charge");
+  const next = { similar: ["下一個類似一？", "下一個類似二？", "下一個類似三？"],
+    related: ["下一個相關一？", "下一個相關二？", "下一個相關三？"] };
+  server.setAskSuggestions(next);
+  barrier.resolve();
+  await flush();
+  server.setAskBarrier(null);
+  assert.equal(page.el("shareAskHistory").querySelectorAll(".ask-followups").length, 1, "only the latest answer shows six questions");
+  assert.deepEqual(buttons().map((button) => button.textContent), [...next.similar, ...next.related]);
+  assert.ok(buttons().every((button) => !button.disabled));
+  const reloaded = await guest(server);
+  assert.equal(server.askCalls(), 2, "restoring questions does not call AI");
+  assert.equal(reloaded.el("shareAskHistory").querySelectorAll(".ask-followups").length, 1);
+  assert.deepEqual(reloaded.el("shareAskHistory").querySelectorAll("[data-question]").map((button) => button.textContent), [...next.similar, ...next.related]);
+  await reloaded.fire("shareAskClear");
+  assert.equal(reloaded.el("shareAskHistory").querySelectorAll("[data-question]").length, 0);
+  assert.equal(reloaded.el("shareAsk").classList.contains("has-conversation"), false, "clearing restores the initial questions");
+  server.setAskStatus(429);
+  page.el("shareAskQuestion").value = "額度不足的問題";
+  await page.fire("shareAskForm", "submit");
+  assert.ok(buttons().every((button) => button.disabled), "quota errors disable follow-up questions too");
+  assert.equal(page.el("shareAskHistory").querySelectorAll(".ask-followups").length, 1, "failed requests do not add new questions");
+  await page.window.dispatch("pagehide");
+  await reloaded.window.dispatch("pagehide");
+}
+async function guestChapters() {
+  const chapters = { enabled: true, video_id: "video-A", revision: 1, chapters: [
+    { id: "intro", title: malicious, points: ["章節重點"], start_ms: 0, end_ms: 60000 },
+    { id: "practice", title: "實作", points: [], start_ms: 60000, end_ms: 123000 },
+  ] };
+  const hidden = await guest(guestServer());
+  assert.equal(hidden.el("shareChaptersButton").hidden, true, "Default shares must not expose chapters");
+  assert.equal(hidden.el("shareDockTabChapters").hidden, true);
+  await hidden.window.dispatch("pagehide");
+  for (const close of ["expired", "revoked"]) {
+    const server = guestServer({ chapters, subtitles: false });
+    const page = await guest(server);
+    assert.equal(page.el("shareChaptersButton").hidden, false);
+    await page.resize(390);
+    await page.fire("shareChaptersButton");
+    assert.equal(page.el("shareDock").hidden, false, "The chapter toolbar also works in overlay mode");
+    assert.equal(page.el("shareChapters").hidden, false);
+    assert.equal(page.el("shareChaptersButton").getAttribute("aria-expanded"), "true");
+    const content = page.el("shareChaptersContent");
+    assert.equal(content.querySelectorAll(".chapter-item").length, 2);
+    assert.equal(content.querySelectorAll("img").length, 0);
+    assert.ok(content.textContent.includes(malicious));
+    assert.ok(!content.textContent.includes("編修")); assert.ok(!content.textContent.includes("生成"));
+    const seek = content.querySelectorAll("button").find((button) => button.dataset.chapterAction === "seek-1");
+    await seek.dispatch("click");
+    assert.equal(page.el("sharedVideo").currentTime, 60);
+    assert.equal(page.el("sharedVideo").paused, false, "Chapter selection starts continuous playback");
+    assert.ok(!server.requests.some((entry) => entry.url.includes("/api/") || entry.url.endsWith("/generate")), "Shared chapters never call private APIs");
+    if (close === "expired") await page.advance(60001);
+    else { server.setStatus(410); await page.interval(15000); }
+    assert.equal(page.el("shareChaptersButton").hidden, true);
+    assert.equal(page.el("shareChapters").hidden, true);
+    assert.equal(content.querySelectorAll(".chapter-item").length, 0, "Loss of authorization clears chapter content");
+    await seek.dispatch("click");
+    assert.equal(page.el("sharedVideo").paused, true, "Even detached seek buttons respect expiry and revocation");
+    await page.window.dispatch("pagehide"); await flush();
+    assert.equal(page.timers.size, 0);
+  }
+}
 async function guestAskAi() {
   const closed = guestServer();
   const closedPage = await guest(closed);
@@ -1295,6 +1393,7 @@ async function guestAskAi() {
   const stopServer = guestServer({ aiPolicy: { enabled: true, anonymous: { configured: true, limit: 5, remaining: 5 }, revision: 1 } });
   const barrier = deferred();
   stopServer.setAskBarrier(barrier);
+  stopServer.setAskSuggestions(ASK_SUGGESTIONS);
   const stopPage = await guest(stopServer);
   await stopPage.fire("shareUnlockForm", "submit");
   stopPage.el("shareAskQuestion").value = "停止中的問題";
@@ -1308,6 +1407,7 @@ async function guestAskAi() {
   await generating;
   assert.match(stopPage.el("shareAskHistory").textContent, /停止中的問題/);
   assert.ok(!stopPage.el("shareAskHistory").textContent.includes("回答：停止中的問題"));
+  assert.equal(stopPage.el("shareAskHistory").querySelectorAll(".ask-followups").length, 0, "cancelled responses cannot add questions");
   assert.match(stopPage.el("shareAskNotice").textContent, /已停止生成/);
 }
 
@@ -1483,7 +1583,7 @@ async function guestCaptionDefaultsAndPreferences() {
   assert.deepEqual(playback(), before);
   const permitted = new Set([...captionSchema.fields.map((field) => field.key), "caption_mode", "caption_format"]);
   assert.ok(Object.keys(JSON.parse(storage.get(key))).every((field) => permitted.has(field)));
-  assert.ok(page.storageReads.every((entry) => entry === key));
+  assert.ok(page.storageReads.every((entry) => entry === key || entry === "vidora.timezone"));
   assert.ok(page.storageWrites.every((entry) => entry.key === key && !/external_token|password|challenge|cookie|Hello|你好/.test(entry.value || "")));
   assert.ok(server.requests.every((request) => !request.url.includes("/api/") && request.method !== "PUT"));
   assert.equal(caption.settings.font_size, 32, "Engine changes cannot mutate owner defaults");
@@ -1538,7 +1638,7 @@ async function guestCaptionDefaultsAndPreferences() {
   const unsafeScope = { ...caption, preference_scope: { share_id: "not/a/safe/scope", video_id: "video-A" } };
   const ephemeral = await guest(guestServer({ caption: unsafeScope }));
   ephemeral.el("shareCaption_font_size").value = "36"; await ephemeral.fire("shareCaption_font_size", "input");
-  assert.equal(ephemeral.storageReads.length, 0); assert.equal(ephemeral.storageWrites.length, 0);
+  assert.equal(ephemeral.storageReads.filter((key) => key !== "vidora.timezone").length, 0); assert.equal(ephemeral.storageWrites.length, 0);
   await ephemeral.window.dispatch("pagehide");
 }
 async function guestCaptionPresentationAndCaptures() {
@@ -1708,7 +1808,7 @@ async function guestSnapshotAuthorization() {
     assert.equal(withoutCaptions.el(id).hidden, true);
   }
   assert.equal(withoutCaptions.el("shareCaptionStylePanel").children.length, 0);
-  assert.equal(withoutCaptions.storageReads.length + withoutCaptions.storageWrites.length, 0);
+  assert.equal(withoutCaptions.storageReads.filter((key) => key !== "vidora.timezone").length + withoutCaptions.storageWrites.length, 0);
   assert.equal(withoutCaptions.el("sharedVideo").textTracks.length, 0);
   await withoutCaptions.document.dispatch("keydown", { key: "C", target: withoutCaptions.el("sharedVideo") });
   assert.equal(withoutCaptions.el("shareCaptions").value, "none");
@@ -1750,17 +1850,16 @@ async function guestAuthorization() {
   await noExpiry.window.dispatch("pagehide");
   assert.equal(noExpiry.timers.size, 0);
 
-  const delayedServer = guestServer({ email: true });
-  const delayed = await guest(delayedServer);
-  const barrier = deferred(); delayedServer.setGoogleBarrier(barrier);
-  const send = delayed.fire("shareGoogleLogin");
-  await flush();
-  assert.ok(delayed.timers.size > 0);
-  await delayed.window.dispatch("pagehide");
-  assert.equal(delayed.timers.size, 0, "pagehide synchronously cancels request timeout timers");
-  barrier.resolve(); await send; await flush();
-  assert.equal(delayed.window.location.href, undefined, "A stale Google response cannot navigate after pagehide");
-  assert.equal(delayed.el("sharedVideo").src, "");
+  const leavingServer = guestServer({ email: true });
+  const leaving = await guest(leavingServer);
+  leaving.el("shareGuestPassword").value = "private password";
+  await leaving.window.dispatch("pagehide");
+  await leaving.fire("shareGoogleLogin");
+  assert.equal(leaving.timers.size, 0, "pagehide cancels all timers before leaving the share");
+  assert.equal(leaving.window.location.href, undefined, "an inactive sharing page cannot navigate to verification");
+  assert.equal(leaving.el("shareGuestPassword").value, "");
+  assert.equal(leavingServer.requests.filter((entry) => entry.url.endsWith("/google")).length, 0);
+  assert.equal(leaving.el("sharedVideo").src, "");
 }
 
 async function folderManagerLifecycle() {
@@ -1934,7 +2033,8 @@ async function guestFolderLifecycle() {
     if (url.endsWith("/status")) return response({ active: true, expires_at: expiry });
     if (url.endsWith("/progress")) return options.method === "POST" ? response({ saved: true }) : response({ position_ms: null });
     const id = url.split("/").at(-1);
-    return response({ view: { title: id, media_url: `/s/external_token/videos/${id}/media`, caption_tracks: [], captions: captionFor(id), watermark: { enabled: true, text: "Authorized" }, ai: ai(), expires_at: expiry } });
+    return response({ view: { title: id, media_url: `/s/external_token/videos/${id}/media`, caption_tracks: [], captions: captionFor(id),
+      chapters: id === "second" ? { enabled: true, video_id: id, chapters: [{ id: "shared-chapter", title: "小節 second", points: [], start_ms: 0, end_ms: 120000 }] } : { enabled: false }, watermark: { enabled: true, text: "Authorized" }, ai: ai(), expires_at: expiry } });
   } }, { storage });
   assert.equal(page.el("shareFolder").hidden, false);
   assert.equal(page.el("sharePlayback").hidden, true);
@@ -1954,6 +2054,8 @@ async function guestFolderLifecycle() {
   assert.equal(page.el("shareWorkspaceToolbar").hidden, false);
   await page.resize(1280);
   assert.equal(page.el("sharedVideo").src, `${origin}/s/external_token/videos/second/media`);
+  assert.equal(page.el("shareChaptersButton").hidden, false);
+  assert.ok(page.el("shareChaptersContent").textContent.includes("小節 second"));
   await readyVideo(page);
   assert.equal(page.el("shareCaption_font_size").value, "31");
   page.el("shareCaption_font_size").value = "35"; await page.fire("shareCaption_font_size", "input");
@@ -1969,6 +2071,8 @@ async function guestFolderLifecycle() {
   await page.el("shareFolderVideos").querySelectorAll("button")[0].dispatch("click");
   await flush();
   assert.equal(page.el("sharedVideo").src, `${origin}/s/external_token/videos/first/media`);
+  assert.equal(page.el("shareChaptersButton").hidden, true);
+  assert.equal(page.el("shareChaptersContent").querySelectorAll(".chapter-item").length, 0, "Folder switching clears the previous video's chapters");
   assert.equal(page.document.fullscreenElement, null, "switching clears prior fullscreen state");
   assert.equal(page.el("shareDock").hidden, true, "Switching videos closes tools for the previous video");
   assert.equal(page.document.body.classList.contains("ask-ai-open"), false);
@@ -2214,6 +2318,8 @@ if (!process.argv.includes("--owner-only")) {
   await guestAuthorization();
   await guestViewingControls();
   await guestAskAi();
+  await guestChapters();
+  await guestAskSuggestions();
   await guestAskAiParity();
   await guestViewerMemory();
   await guestCaptionDefaultsAndPreferences();

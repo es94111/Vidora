@@ -147,6 +147,7 @@ def update_settings(actor, payload):
 
 
 def list_history(email):
+    """List each share once, resuming its latest still-available video."""
     from . import sharing
 
     email = str(email or "").strip().lower()
@@ -156,12 +157,15 @@ def list_history(email):
             "WHERE viewer_email = ? ORDER BY updated_at DESC", (email,)
         ).fetchall()
     result = []
+    seen_shares = set()
     for row in rows:
-        if not sharing.history_item_active(row["share_id"], row["video_id"]):
+        share_id = row["share_id"]
+        if share_id in seen_shares or not sharing.history_item_active(share_id, row["video_id"]):
             continue
-        token = sharing.history_token(row["share_id"])
+        token = sharing.history_token(share_id)
         if not token:
             continue
+        seen_shares.add(share_id)
         result.append({
             "position_ms": row["position_ms"], "updated_at": row["updated_at"],
             "path": f"/s/{token}/?resume={row['video_id']}", "label": "分享影片",

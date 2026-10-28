@@ -8,6 +8,8 @@
   <title>Vidora — 管理員後台</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/admin.css">
+  <link rel="stylesheet" href="/static/timezone.css">
+  <script src="/static/timezone.js" defer></script>
   <script src="/static/update-notice.js" data-app-revision="__VIDORA_APP_REVISION__" defer></script>
   <script src="/static/admin-operations.js" defer></script>
   <script src="/static/admin-updates.js" defer></script>
@@ -22,7 +24,7 @@
       <h1 id="authTitle">正在驗證管理員權限</h1>
       <p id="authMessage" role="status">正在確認登入狀態，請稍候。</p>
       <div class="auth-actions" id="authActions" hidden>
-        <a class="button primary" href="/auth/google">使用 Google 登入</a>
+        <a class="button primary" href="/login">使用 Google 登入</a>
         <a class="button secondary" href="/">返回影片工作區</a>
         <button class="button text" id="retryAuthButton" type="button">重新驗證</button>
       </div>
@@ -44,6 +46,7 @@
         <a class="nav-item" href="#users" data-section="users"><span class="nav-icon" aria-hidden="true">◎</span>使用者管理</a>
         <a class="nav-item" href="#roles" data-section="roles"><span class="nav-icon" aria-hidden="true">◇</span>管理角色</a>
         <a class="nav-item" href="#jobs" data-section="jobs"><span class="nav-icon" aria-hidden="true">↻</span>處理工作</a>
+        <a class="nav-item" href="#activity" data-section="activity" hidden><span class="nav-icon" aria-hidden="true">◷</span>使用者活動紀錄</a>
         <p class="nav-group">AI 平台</p>
         <a class="nav-item" href="#services" data-section="services"><span class="nav-icon" aria-hidden="true">✳</span>AI 服務</a>
         <a class="nav-item" href="#keys" data-section="keys"><span class="nav-icon" aria-hidden="true">⚿</span>AI 金鑰</a>
@@ -73,6 +76,7 @@
     <main class="main-content" id="mainContent" tabindex="-1">
       <header class="topbar">
         <div class="breadcrumb"><button class="icon-button mobile-menu" id="openNavButton" type="button" aria-label="開啟管理選單" aria-controls="adminSidebar" aria-expanded="false">☰</button><span>VIDORA</span><span class="breadcrumb-divider" aria-hidden="true">/</span><span id="breadcrumbSection">管理控制台</span></div>
+        <label class="timezone-toggle" data-timezone-toggle></label>
         <span class="admin-badge"><span aria-hidden="true">◆</span> 管理員專用</span>
       </header>
       <div class="page-wrap">
@@ -82,7 +86,7 @@
         </div>
         <p class="page-notice" id="pageNotice" role="alert" hidden></p>
         <section class="page-content" id="pageContent" aria-labelledby="pageTitle" aria-busy="false"></section>
-        <footer class="page-footer"><span>Vidora 管理控制台 · 紀錄時間與日期篩選皆為 UTC</span><span id="updatedAt"></span></footer>
+        <footer class="page-footer"><span>Vidora 管理控制台 · 日期篩選、每日統計與帳務月份仍以 UTC 計算</span><span id="updatedAt"></span></footer>
       </div>
       <p class="sr-only" id="pageStatus" role="status" aria-live="polite"></p>
     </main>

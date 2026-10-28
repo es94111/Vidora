@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1012">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <title>分享驗證 · Vidora</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <main class="auth-gate login-gate" aria-labelledby="loginTitle">
+    <section class="auth-card card">
+      <span class="brand-mark">v</span>
+      <p class="eyebrow">VIDORA 分享觀看</p>
+      <h1 id="loginTitle">驗證分享觀看權限</h1>
+      <p class="login-copy">請使用分享者指定的 Google 帳號。</p>
+      <p class="login-error" id="loginError" role="alert" hidden></p>
+      <form id="loginForm" method="post">
+        <div id="loginChallenge" aria-label="登入安全驗證"></div>
+        <button class="primary-button auth-login" id="googleLoginButton" type="submit" disabled aria-disabled="true">使用 Google 驗證 <span>→</span></button>
+      </form>
+      <noscript>登入需要 JavaScript 才能完成安全驗證。</noscript>
+      <p class="login-note"><a id="shareLoginBack" href="./">返回分享頁</a></p>
+    </section>
+  </main>
+  <script src="/static/login.js" defer></script>
+</body>
+</html>

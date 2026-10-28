@@ -112,6 +112,7 @@ class JobContext:
         self.step = str(job.get("step") or "")
         self.progress_value = int(job.get("progress") or 0)
         self.result_asset_id = job.get("result_asset_id")
+        self.completed_job = None
         self.logger = service.logger
         self.heartbeat_stop = threading.Event()
         self._cancelled = False
@@ -323,10 +324,13 @@ class JobService:
                 raise RuntimeError(f"不支援的工作類型：{context.kind}")
             with usage.context(job["owner"], context.kind, context.video_id, job_id):
                 handler(context)
-            context.check()
-            finished = store.finish_processing_job(
-                job_id, self.lease_owner, "completed", context.step or "處理完成",
-            )
+            if context.completed_job is not None:
+                finished = context.completed_job
+            else:
+                context.check()
+                finished = store.finish_processing_job(
+                    job_id, self.lease_owner, "completed", context.step or "處理完成",
+                )
             if finished is not None:
                 context.step = finished.get("step") or "處理完成"
                 context.note("工作完成。")

@@ -206,18 +206,57 @@
     return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${String(value % 1000).padStart(3, "0")}`;
   }
 
-  function nativeCueSettings(style) {
+  function nativeCueSettings(style, layout, cue) {
     const left = Math.max(0, Math.min(20, style.marginLeft / 1920 * 100));
     const right = Math.max(0, Math.min(20, style.marginRight / 1920 * 100));
-    const vertical = Math.max(0, Math.min(20, style.marginVertical / 1080 * 100));
+    const vertical = layout.vertical;
+    // Some native players ignore line-align. Position the top of the whole
+    // bilingual block explicitly rather than relying on a bottom anchor.
+    const height = Math.min(100 - vertical * 2,
+      ((cue.sourceLines + cue.translatedLines) * 1.5 + 0.3) * layout.fontSize / layout.height * 100);
     const column = style.horizontal;
-    const line = style.position === "top" ? vertical : style.position === "middle" ? 50 : 100 - vertical;
-    const position = column === 0 ? left : column === 1 ? 50 : 100 - right;
+    const pictureLine = style.position === "top" ? vertical : style.position === "middle" ? (100 - height) / 2 : 100 - vertical - height;
+    const picturePosition = column === 0 ? left : column === 1 ? 50 : 100 - right;
+    // WebVTT percentages include the element's letterboxing/pillarboxing.
+    const viewport = layout.viewport;
+    const line = viewport.top + pictureLine * viewport.height / 100;
+    const position = viewport.left + picturePosition * viewport.width / 100;
+    const size = Math.max(30, 100 - left - right) * viewport.width / 100;
     const align = column === 0 ? "start" : column === 1 ? "center" : "end";
-    return `line:${line.toFixed(2)}% position:${position.toFixed(2)}% align:${align} size:${Math.max(30, 100 - left - right).toFixed(2)}%`;
+    return `line:${line.toFixed(2)}%,start position:${position.toFixed(2)}% align:${align} size:${size.toFixed(2)}%`;
   }
 
-  function nativePayload(data, style) {
+  function nativeLayout(style, mode, picture = { width: 1920, height: 1080, scale: 1 }) {
+    const fontSize = Math.max(1, Math.min(Math.max(12, style.fontSize * 1.9 * picture.scale), picture.height * 0.12, picture.width * 0.2));
+    const width = picture.width * (1 - Math.min(0.2, style.marginLeft / 1920) - Math.min(0.2, style.marginRight / 1920));
+    const stroke = Math.min(12, style.outline, fontSize * 0.1);
+    const shadow = Math.min(12, style.shadow * 2, fontSize * 0.2);
+    const vertical = Math.min(40, Math.max(0.5 + (stroke + shadow * 3) / picture.height * 100,
+      Math.min(20, style.marginVertical / 1080 * 100)));
+    const height = picture.height * (1 - vertical * 2 / 100) - fontSize * 0.3;
+    return {
+      fontSize, height: picture.height, vertical,
+      viewport: picture.viewport || { left: 0, top: 0, width: 100, height: 100 },
+      maxEm: Math.max(0.1, width / (fontSize + Math.max(0, style.values.spacing || 0) * 2) * 0.88),
+      // Native line boxes retain the base-font height even for smaller source text.
+      maxLines: Math.max(1, Math.min(2, Math.floor(height / (fontSize * 1.5 * (mode === "bilingual" ? 2 : 1))))),
+    };
+  }
+
+  function captionPagePlan(parts, timing) {
+    const start = Number(timing?.start_ms) || 0;
+    const duration = Math.max(0, (Number(timing?.end_ms) || start) - start);
+    const weights = parts.map((part) => Math.max(1, captionMeasure(part)));
+    const total = weights.reduce((sum, value) => sum + value, 0);
+    let elapsed = 0;
+    return parts.map((text, index) => {
+      const from = start + duration * elapsed / total;
+      elapsed += weights[index];
+      return { text, start: from, end: start + duration * elapsed / total };
+    });
+  }
+
+  function nativePayload(data, style, layout = nativeLayout(style, dataMode(data))) {
     if (!data || dataMode(data) === "none") return "WEBVTT\n\n";
     const mode = dataMode(data);
     const boundaries = new Set();
@@ -230,52 +269,69 @@
     }
     const times = [...boundaries].filter((time) => Number.isFinite(time) && time >= 0).sort((a, b) => a - b);
     const cues = [];
-    const escape = (lines) => {
+    const plan = (lines, timing, source) => {
       let text = lines.join("\n");
       // Native fullscreen cannot implement ASS transforms/inline font runs.
       if (style.format === "ass" && style.values.inline_font_scale) text = text.replace(/\{\\fs\d+(?:\.\d+)?\}/g, "");
-      return nativeVttEscape(text);
+      return captionPagePlan(captionPages(text, layout.maxEm / (source ? SOURCE_FONT_SCALE : 1), layout.maxLines), timing);
     };
     for (let index = 0; index + 1 < times.length; index += 1) {
       const start = times[index];
       const end = times[index + 1];
       const snapshot = selectCaption(data, start + (end - start) / 2);
-      const parts = [];
-      if (snapshot.translatedLines.join("")) parts.push(`<c.translation>${escape(snapshot.translatedLines)}</c>`);
-      if (snapshot.sourceLines.join("")) parts.push(`<c.source>${escape(snapshot.sourceLines)}</c>`);
-      if (parts.length) cues.push({ start, end, text: parts.join("\n") });
+      const source = plan(snapshot.sourceLines, snapshot.sourceTiming, true);
+      const translation = plan(snapshot.translatedLines, snapshot.translationTiming, false);
+      const pageTimes = [...new Set([start, end, ...[...source, ...translation].flatMap((page) => [page.start, page.end])
+        .filter((time) => time > start && time < end)])].sort((a, b) => a - b);
+      for (let page = 0; page + 1 < pageTimes.length; page += 1) {
+        const from = pageTimes[page];
+        const to = pageTimes[page + 1];
+        if (Math.round(to) <= Math.round(from)) continue;
+        const at = from + (to - from) / 2;
+        const textAt = (pages) => pages.find((item) => at >= item.start && at < item.end)?.text || "";
+        const parts = [];
+        const translatedText = textAt(translation);
+        const sourceText = textAt(source);
+        if (translatedText) parts.push(`<c.translation>${nativeVttEscape(translatedText)}</c>`);
+        if (sourceText) parts.push(`<c.source>${nativeVttEscape(sourceText)}</c>`);
+        if (parts.length) cues.push({ start: from, end: to, text: parts.join("\n"),
+          sourceLines: sourceText ? sourceText.split("\n").length : 0,
+          translatedLines: translatedText ? translatedText.split("\n").length : 0 });
+      }
     }
-    const settings = nativeCueSettings(style);
     return `WEBVTT\n\n${cues.map((cue, index) => (
-      `${index + 1}\n${nativeVttTime(cue.start)} --> ${nativeVttTime(cue.end)} ${settings}\n${cue.text}`
+      `${index + 1}\n${nativeVttTime(cue.start)} --> ${nativeVttTime(cue.end)} ${nativeCueSettings(style, layout, cue)}\n${cue.text}`
     )).join("\n\n")}\n`;
   }
 
   const CJK = /[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]/;
+  const graphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
 
   function captionCharWidth(character) {
     if (character === " " || character === "\t") return 0.3;
-    if (CJK.test(character)) return 1;
+    if (/\p{Extended_Pictographic}/u.test(character)) return 1.4;
+    if (CJK.test(character) || /[\p{Script=Han}MWmw@%—–]/u.test(character)) return 1;
     return /[A-Z0-9]/.test(character) ? 0.62 : 0.6;
   }
 
-  function captionMeasure(text) {
+  function captionMeasure(text, protectInline = false) {
     let width = 0;
-    for (const character of String(text ?? "").replace(/\{[^}]*\}/g, "")) {
+    const raw = protectInline ? String(text ?? "").replace(/\{\\fs\d+(?:\.\d+)?\}/g, "") : String(text ?? "");
+    for (const character of raw) {
       if (character !== "\n") width += captionCharWidth(character);
     }
     return width;
   }
 
-  function captionTokens(text) {
-    const raw = String(text ?? "").match(/\{[^}]*\}|[^\s{}]+|\s+/g) || [];
+  function captionTokens(text, protectInline) {
+    const raw = String(text ?? "").match(protectInline ? /\{\\fs\d+(?:\.\d+)?\}|[^\s{}]+|\s+|[{}]/g : /\S+|\s+/g) || [];
     const tokens = [];
     for (const token of raw) {
-      if (/^\s+$/.test(token) || /^\{[^}]*\}$/.test(token)) {
+      if (/^\s+$/.test(token) || (protectInline && /^\{\\fs\d+(?:\.\d+)?\}$/.test(token))) {
         tokens.push(token);
         continue;
       }
-      const parts = token.match(/[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]|[^\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]+/g) || [token];
+      const parts = token.match(/[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]\p{M}*|[^\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]+/gu) || [token];
       for (const part of parts) {
         if (tokens.length && /^[，。、；：！？）〕］｝〉》」』】….,!?;:)\]}%]$/.test(part)) tokens[tokens.length - 1] += part;
         else tokens.push(part);
@@ -284,20 +340,21 @@
     return tokens;
   }
 
-  function captionWrapParagraph(paragraph, maxWidth) {
+  function captionWrapParagraph(paragraph, maxWidth, protectInline) {
     const lines = [];
     let line = "";
     let width = 0;
     let pendingSpace = false;
     const pushLine = () => { lines.push(line.trimEnd()); line = ""; width = 0; pendingSpace = false; };
-    for (const token of captionTokens(paragraph)) {
+    for (const token of captionTokens(paragraph, protectInline)) {
       if (/^\s+$/.test(token)) { pendingSpace = Boolean(line); continue; }
-      if (/^\{[^}]*\}$/.test(token)) { line += token; continue; }
+      if (protectInline && /^\{\\fs\d+(?:\.\d+)?\}$/.test(token)) { line += token; continue; }
       const tokenWidth = captionMeasure(token);
       if (width > 0 && width + (pendingSpace ? 0.3 : 0) + tokenWidth > maxWidth) pushLine();
       if (tokenWidth > maxWidth) {
-        for (const character of token) {
-          const characterWidth = captionCharWidth(character);
+        const characters = graphemes ? Array.from(graphemes.segment(token), (part) => part.segment) : Array.from(token);
+        for (const character of characters) {
+          const characterWidth = captionMeasure(character);
           if (width > 0 && width + characterWidth > maxWidth) pushLine();
           line += character;
           width += characterWidth;
@@ -312,6 +369,20 @@
     }
     if (line || !lines.length) lines.push(line.trimEnd());
     return lines;
+  }
+
+  function captionPages(text, maxEm, maxLines, protectInline = false) {
+    const result = [];
+    let lines = [];
+    for (const paragraph of String(text ?? "").replace(/\r\n?/g, "\n").split("\n")) {
+      const wrapped = captionMeasure(paragraph, protectInline) <= maxEm ? [paragraph] : captionWrapParagraph(paragraph, maxEm, protectInline);
+      for (const line of wrapped) {
+        if (lines.length >= maxLines) { result.push(lines.join("\n")); lines = []; }
+        lines.push(line);
+      }
+    }
+    if (lines.length) result.push(lines.join("\n"));
+    return result;
   }
 
   function styleReadout(field, value) {
@@ -337,6 +408,7 @@
     let trackKey = "";
     let trackInputs = [];
     let overlayKey = "";
+    let overlayBounds = null;
     let cueSheet = null;
     let cueRules = [];
     let presentationKey = "";
@@ -355,17 +427,57 @@
     const nativeFullscreen = () => nativeEventFullscreen ?? (doc.fullscreenElement === player || doc.webkitFullscreenElement === player
       || player.webkitPresentationMode === "fullscreen" || Boolean(player.webkitDisplayingFullscreen));
 
+    function pictureBounds() {
+      const rect = player.getBoundingClientRect?.() || {};
+      const parent = overlay.offsetParent || options.container || player.parentElement;
+      const parentRect = parent?.getBoundingClientRect?.() || {};
+      const css = view.getComputedStyle?.(player);
+      const px = (value) => Number.parseFloat(value) || 0;
+      const borderLeft = px(css?.borderLeftWidth) + px(css?.paddingLeft);
+      const borderTop = px(css?.borderTopWidth) + px(css?.paddingTop);
+      const width = Math.max(1, (Number(rect.width) || player.clientWidth || 640)
+        - borderLeft - px(css?.borderRightWidth) - px(css?.paddingRight));
+      const height = Math.max(1, (Number(rect.height) || player.clientHeight || 360)
+        - borderTop - px(css?.borderBottomWidth) - px(css?.paddingBottom));
+      const intrinsicWidth = player.videoWidth || width;
+      const intrinsicHeight = player.videoHeight || height;
+      const fit = css?.objectFit || "contain";
+      const scale = fit === "cover" ? Math.max(width / intrinsicWidth, height / intrinsicHeight)
+        : fit === "none" ? 1 : Math.min(fit === "scale-down" ? 1 : Infinity, width / intrinsicWidth, height / intrinsicHeight);
+      const renderedWidth = fit === "fill" ? width : intrinsicWidth * scale;
+      const renderedHeight = fit === "fill" ? height : intrinsicHeight * scale;
+      let position = String(css?.objectPosition || "50% 50%").split(/\s+/);
+      if (position.length === 1) position = /^(top|bottom)$/.test(position[0]) ? ["50%", position[0]] : [position[0], "50%"];
+      if (/^(top|bottom)$/.test(position[0]) || /^(left|right)$/.test(position[1])) position.reverse();
+      const offset = (space, value) => value?.endsWith("%") ? space * px(value) / 100
+        : value === "center" ? space / 2 : /^(right|bottom)$/.test(value) ? space : /^(left|top)$/.test(value) ? 0 : px(value);
+      const x = offset(width - renderedWidth, position[0]);
+      const y = offset(height - renderedHeight, position[1]);
+      const left = Math.max(0, x);
+      const top = Math.max(0, y);
+      const pictureWidth = Math.max(1, Math.min(width, x + renderedWidth) - left);
+      const pictureHeight = Math.max(1, Math.min(height, y + renderedHeight) - top);
+      return {
+        left: (Number(rect.left) || 0) - (Number(parentRect.left) || 0) - (parent?.clientLeft || 0) + (parent?.scrollLeft || 0) + borderLeft + left,
+        top: (Number(rect.top) || 0) - (Number(parentRect.top) || 0) - (parent?.clientTop || 0) + (parent?.scrollTop || 0) + borderTop + top,
+        width: pictureWidth, height: pictureHeight,
+        viewport: { left: left / width * 100, top: top / height * 100,
+          width: pictureWidth / width * 100, height: pictureHeight / height * 100 },
+        scale: Math.min(pictureWidth / intrinsicWidth, pictureHeight / intrinsicHeight),
+      };
+    }
+
     function presentation() {
       if (style().format === "ass") {
         return {
           format: "ass", approximate: true, nativeFullscreen: nativeFullscreen(),
           note: nativeFullscreen()
-            ? "原生影片全螢幕使用可讀的 WebVTT 字幕備援；ASS 的縮放、旋轉、文字內字級及部分樣式受瀏覽器／系統限制，並非逐像素相同。"
-            : "ASS 目前由 Vidora 樣式層近似呈現；複雜特效及部分進階欄位仍以輸出的 ASS 檔為準。",
+            ? "原生全螢幕使用 WebVTT 備援字幕，部分 ASS 樣式無法完整呈現。"
+            : "ASS 樣式為近似呈現，完整效果以匯出的 ASS 檔為準。",
         };
       }
       return { format: "vtt", approximate: false, nativeFullscreen: nativeFullscreen(),
-        note: "畫面使用原生 WebVTT 字幕軌；瀏覽器會依 cue 時間呈現字幕。" };
+        note: "" };
     }
 
     function renderControls() {
@@ -479,14 +591,12 @@
       }
     }
 
-    function applyNativeStyle(currentStyle) {
+    function applyNativeStyle(currentStyle, layout) {
       ensureCueRules();
-      const rect = player.getBoundingClientRect?.() || {};
-      const scale = player.videoWidth > 0 && rect.width > 0 ? rect.width / player.videoWidth : 1;
-      const size = Math.max(12, currentStyle.fontSize * 1.9 * scale);
+      const size = layout.fontSize;
       const outline = COLOUR.test(currentStyle.values.outline_color) ? currentStyle.values.outline_color : "#000000";
-      const stroke = Math.min(12, currentStyle.outline);
-      const shadow = Math.min(12, currentStyle.shadow * 2);
+      const stroke = Math.min(12, currentStyle.outline, size * 0.1);
+      const shadow = Math.min(12, currentStyle.shadow * 2, size * 0.2);
       const effects = [];
       if (stroke) {
         for (const [x, y] of [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]]) {
@@ -499,11 +609,11 @@
         fontFamily: fontStack(currentStyle.values.font_family), fontSize: `${size.toFixed(2)}px`,
         fontWeight: currentStyle.values.bold ? "700" : "400", fontStyle: currentStyle.values.italic ? "italic" : "normal",
         color: currentStyle.fontColor, backgroundColor: currentStyle.borderStyle === "outline" ? "transparent" : currentStyle.background,
-        textShadow: effects.join(",") || "none", letterSpacing: `${currentStyle.values.spacing ?? 0}px`,
+        textShadow: effects.join(",") || "none", lineHeight: "1.45", letterSpacing: `${currentStyle.values.spacing ?? 0}px`,
         textDecoration: [currentStyle.values.underline ? "underline" : "", currentStyle.values.strikeout ? "line-through" : ""].filter(Boolean).join(" ") || "none",
       });
       if (cueRules[1]?.style) Object.assign(cueRules[1].style, {
-        color: currentStyle.fontColor, fontSize: `${Math.max(9, size * SOURCE_FONT_SCALE).toFixed(2)}px`,
+        color: currentStyle.fontColor, fontSize: `${(size * SOURCE_FONT_SCALE).toFixed(2)}px`,
       });
       if (cueRules[2]?.style) Object.assign(cueRules[2].style, { color: currentStyle.fontColor, fontSize: `${size.toFixed(2)}px` });
     }
@@ -532,13 +642,15 @@
       }
       if (!globalThis.Blob || !globalThis.URL?.createObjectURL) return false;
       const mode = dataMode(data);
+      const layout = nativeLayout(currentStyle, mode, pictureBounds());
       const inputs = [data.segments?.length ? data.segments : null,
         data.translation_cues?.length ? data.translation_cues : null, data.layout];
       const key = JSON.stringify([data.id, data.revision ?? data.current_subtitle_revision ?? 0,
-        mode, currentStyle.format, currentStyle.values]);
+        mode, currentStyle.format, currentStyle.values, layout.maxEm.toFixed(2), layout.maxLines,
+        (layout.fontSize / layout.height).toFixed(4), Object.values(layout.viewport).map((value) => value.toFixed(3))]);
       const useNative = currentStyle.format === "vtt" || nativeFullscreen();
       if (key !== trackKey || inputs.some((value, index) => value !== trackInputs[index])) {
-        const nextUrl = globalThis.URL.createObjectURL(new globalThis.Blob([nativePayload(data, currentStyle)], { type: "text/vtt;charset=utf-8" }));
+        const nextUrl = globalThis.URL.createObjectURL(new globalThis.Blob([nativePayload(data, currentStyle, layout)], { type: "text/vtt;charset=utf-8" }));
         const previous = trackUrl;
         // Hidden, rather than disabled, preloads ASS's fallback before a user
         // enters a native VIDEO fullscreen where its sibling overlay is absent.
@@ -549,20 +661,27 @@
         trackInputs = inputs;
         if (previous) pendingUrls.set(previous, globalThis.setTimeout(() => revokePending(previous), 1500));
       }
-      applyNativeStyle(currentStyle);
+      applyNativeStyle(currentStyle, layout);
       track.track.mode = mode === "none" ? "disabled" : useNative ? "showing" : "hidden";
       return useNative;
     }
 
     function applyOverlayStyle(currentStyle, mode) {
-      const rect = player.getBoundingClientRect?.() || {};
-      const key = JSON.stringify([currentStyle.values, mode, rect.width, rect.height, player.videoWidth, player.videoHeight]);
+      const picture = pictureBounds();
+      const key = JSON.stringify([currentStyle.values, mode, picture]);
       if (key === overlayKey) return;
       overlayKey = key;
-      const horizontalScale = player.videoWidth > 0 && rect.width > 0 ? rect.width / player.videoWidth : 1;
-      const verticalScale = player.videoHeight > 0 && rect.height > 0 ? rect.height / player.videoHeight : 1;
-      const fontSize = currentStyle.fontSize * 1.9 * horizontalScale;
-      const verticalMargin = currentStyle.marginVertical * verticalScale;
+      const scale = picture.scale;
+      const inset = Math.min(Math.min(picture.width, picture.height) * 0.025,
+        Math.max(2, (currentStyle.outline + currentStyle.shadow * 2) * scale));
+      const left = Math.max(inset, Math.min(picture.width * 0.2, currentStyle.marginLeft * scale));
+      const right = Math.max(inset, Math.min(picture.width * 0.2, currentStyle.marginRight * scale));
+      const vertical = Math.max(inset, Math.min(picture.height * 0.2, currentStyle.marginVertical * scale));
+      overlayBounds = { width: picture.width - left - right, height: picture.height - vertical * 2, scale };
+      const fontSize = Math.max(1, Math.min(Math.max(12, currentStyle.fontSize * 1.9 * scale),
+        overlayBounds.height * 0.2, overlayBounds.width * 0.25));
+      const paddingX = Math.min(9, overlayBounds.width * 0.03);
+      const paddingY = Math.min(3, overlayBounds.height * 0.02);
       overlay.classList.remove("position-top", "position-middle", "align-left", "align-right");
       if (currentStyle.position === "top") overlay.classList.add("position-top");
       if (currentStyle.position === "middle") overlay.classList.add("position-middle");
@@ -570,11 +689,9 @@
       if (currentStyle.horizontal === 2) overlay.classList.add("align-right");
       overlay.classList.toggle("caption-outline", currentStyle.borderStyle === "outline");
       Object.assign(overlay.style, {
-        left: `${(currentStyle.marginLeft / (player.videoWidth || 1920) * 100).toFixed(2)}%`,
-        right: `${(currentStyle.marginRight / (player.videoWidth || 1920) * 100).toFixed(2)}%`,
-        top: currentStyle.position === "top" ? `${verticalMargin}px` : currentStyle.position === "middle" ? "50%" : "auto",
-        bottom: currentStyle.position === "bottom" ? `${verticalMargin}px` : "auto",
-        transform: currentStyle.position === "middle" ? "translateY(-50%)" : "none",
+        left: `${picture.left + left}px`, top: `${picture.top + vertical}px`,
+        width: `${overlayBounds.width}px`, height: `${overlayBounds.height}px`, right: "auto", bottom: "auto",
+        gap: `${Math.min(4, overlayBounds.height * 0.02)}px`, transform: "none", transformOrigin: "0 0",
       });
       for (const line of [source, translation]) Object.assign(line.style, {
         fontSize: `${line === source && mode !== "translated" ? fontSize * SOURCE_FONT_SCALE : fontSize}px`,
@@ -582,20 +699,64 @@
         fontStyle: currentStyle.values.italic ? "italic" : "normal", color: currentStyle.fontColor,
         backgroundColor: currentStyle.borderStyle === "outline" ? "transparent" : currentStyle.background,
         webkitTextStroke: currentStyle.outline && currentStyle.borderStyle === "outline"
-          ? `${currentStyle.outline * horizontalScale}px ${currentStyle.values.outline_color || "#000000"}` : "0 transparent",
-        textShadow: currentStyle.shadow ? `0 ${currentStyle.shadow * verticalScale}px ${Math.max(1, currentStyle.shadow * verticalScale)}px ${currentStyle.values.outline_color || "#000000"}` : "none",
-        padding: currentStyle.borderStyle === "outline" ? "0" : "", letterSpacing: `${currentStyle.values.spacing ?? 0}px`,
+          ? `${currentStyle.outline * scale}px ${currentStyle.values.outline_color || "#000000"}` : "0 transparent",
+        textShadow: currentStyle.shadow ? `0 ${currentStyle.shadow * scale}px ${Math.max(1, currentStyle.shadow * scale)}px ${currentStyle.values.outline_color || "#000000"}` : "none",
+        padding: currentStyle.borderStyle === "outline" ? "0" : `${paddingY}px ${paddingX}px`, letterSpacing: `${currentStyle.values.spacing ?? 0}px`,
         transform: `scale(${(currentStyle.values.scale_x ?? 100) / 100}, ${(currentStyle.values.scale_y ?? 100) / 100}) rotate(${currentStyle.values.rotation ?? 0}deg)`,
         textDecoration: [currentStyle.values.underline ? "underline" : "", currentStyle.values.strikeout ? "line-through" : ""].filter(Boolean).join(" ") || "none",
       });
+    }
+
+    function fitOverlay(currentStyle) {
+      // Measure painted text, not just the flex boxes: inline ASS sizes and
+      // transforms can extend beyond their wrapping boxes in either direction.
+      overlay.style.transform = "none";
+      const frame = overlay.getBoundingClientRect?.();
+      if (!frame?.width || !frame.height) return;
+      const cssScaleX = frame.width / overlayBounds.width;
+      const cssScaleY = frame.height / overlayBounds.height;
+      // DOM rectangles omit strokes and shadows, including their transforms.
+      const stroke = currentStyle.borderStyle === "outline" ? currentStyle.outline * overlayBounds.scale : 0;
+      const shadow = currentStyle.shadow * overlayBounds.scale;
+      const effects = stroke + (shadow ? shadow + 2 * Math.max(1, shadow) : 0);
+      const rotation = (currentStyle.values.rotation || 0) * Math.PI / 180;
+      const effectScale = Math.max(currentStyle.values.scale_x ?? 100, currentStyle.values.scale_y ?? 100) / 100
+        * (Math.abs(Math.cos(rotation)) + Math.abs(Math.sin(rotation)));
+      const outsetX = effects * effectScale * cssScaleX;
+      const outsetY = effects * effectScale * cssScaleY;
+      const rects = [];
+      const include = (rect) => {
+        if (rect?.width && rect.height) rects.push({ left: rect.left - outsetX, top: rect.top - outsetY,
+          right: rect.left + rect.width + outsetX, bottom: rect.top + rect.height + outsetY });
+      };
+      for (const element of [source, translation].filter((node) => !node.hidden)) {
+        include(element.getBoundingClientRect?.());
+        const range = doc.createRange?.();
+        if (range) {
+          range.selectNodeContents(element);
+          include(range.getBoundingClientRect());
+          range.detach?.();
+        }
+      }
+      if (!rects.length) return;
+      const left = Math.min(...rects.map((rect) => rect.left));
+      const top = Math.min(...rects.map((rect) => rect.top));
+      const width = Math.max(...rects.map((rect) => rect.right ?? rect.left + rect.width)) - left;
+      const height = Math.max(...rects.map((rect) => rect.bottom ?? rect.top + rect.height)) - top;
+      if (![left, top, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return;
+      const scale = Math.min(1, frame.width / width, frame.height / height);
+      const x = (frame.width - width * scale) * currentStyle.horizontal / 2 - (left - frame.left) * scale;
+      const alignment = currentStyle.position === "top" ? 0 : currentStyle.position === "middle" ? 0.5 : 1;
+      const y = (frame.height - height * scale) * alignment - (top - frame.top) * scale;
+      overlay.style.transform = `translate(${x / cssScaleX}px, ${y / cssScaleY}px) scale(${scale})`;
+      return scale;
     }
 
     function appendAssText(parent, text, currentStyle) {
       const raw = String(text ?? "");
       const pattern = currentStyle.format === "ass" && currentStyle.values.inline_font_scale ? /\{\\fs(\d+(?:\.\d+)?)\}/g : null;
       if (!pattern) { parent.append(doc.createTextNode(raw)); return; }
-      const rect = player.getBoundingClientRect?.() || {};
-      const scale = player.videoWidth > 0 && rect.width > 0 ? rect.width / player.videoWidth : 1;
+      const scale = pictureBounds().scale;
       let cursor = 0;
       let size = null;
       const append = (text) => {
@@ -619,26 +780,24 @@
     function pages(text, element) {
       const raw = String(text ?? "");
       if (!raw) return [""];
-      const playerRect = player.getBoundingClientRect?.() || {};
-      const overlayRect = overlay.getBoundingClientRect?.() || {};
-      const playerWidth = Number(playerRect.width) || Number(player.clientWidth) || 0;
-      const overlayWidth = Number(overlayRect.width) || Number(overlay.clientWidth) || playerWidth * 0.82 || 600;
-      const fontPx = Math.max(8, Number.parseFloat(element?.style?.fontSize) || 22);
-      const playerHeight = Number(playerRect.height) || Number(player.clientHeight) || 0;
-      const maxLines = playerHeight > 0 ? Math.max(1, Math.min(2,
-        Math.floor((playerHeight * 0.16 + 6) / (fontPx * 1.45 + 6)))) : 2;
-      const maxEm = Math.max(6, (Math.max(120, overlayWidth * 0.9 - 18) / fontPx) * 0.92);
-      const key = `${maxEm.toFixed(2)}\u0000${maxLines}\u0000${raw}`;
+      const picture = pictureBounds();
+      const width = overlayBounds?.width || picture.width * 0.82;
+      const height = overlayBounds?.height || picture.height * 0.8;
+      const fontPx = Math.max(1, Number.parseFloat(element?.style?.fontSize) || 22);
+      const bilingual = dataMode(getData()) === "bilingual";
+      const padding = (element?.style?.padding || "3px 9px").split(/\s+/).map(Number.parseFloat);
+      const paddingY = padding[0] || 0;
+      const paddingX = padding[1] ?? paddingY;
+      const otherLanguage = bilingual ? (element === source ? 1 / SOURCE_FONT_SCALE : SOURCE_FONT_SCALE) : 0;
+      const maxLines = Math.max(1, Math.min(2, Math.floor((height - paddingY * (bilingual ? 4 : 2) - 4)
+        / (fontPx * 1.45 * (1 + otherLanguage)))));
+      const spacing = Math.max(0, Number.parseFloat(element?.style?.letterSpacing) || 0);
+      const maxEm = Math.max(0.1, (width - paddingX * 2) / (fontPx + spacing * 2) * 0.9);
+      const currentStyle = style();
+      const protectInline = currentStyle.format === "ass" && currentStyle.values.inline_font_scale;
+      const key = `${maxEm.toFixed(2)}\u0000${maxLines}\u0000${protectInline}\u0000${raw}`;
       if (paginationCache.has(key)) return paginationCache.get(key);
-      const result = [];
-      let lines = [];
-      for (const paragraph of raw.replace(/\r\n?/g, "\n").split("\n")) {
-        for (const line of captionWrapParagraph(paragraph, maxEm)) {
-          if (lines.length >= maxLines) { result.push(lines.join("\n")); lines = []; }
-          lines.push(line);
-        }
-      }
-      if (lines.length) result.push(lines.join("\n"));
+      const result = captionPages(raw, maxEm, maxLines, protectInline);
       if (paginationCache.size >= 160) paginationCache.clear();
       paginationCache.set(key, result);
       return result;
@@ -659,11 +818,13 @@
       return parts[parts.length - 1];
     }
 
-    function renderLines(element, lines, approved, timing, milliseconds, currentStyle) {
+    function renderLines(element, lines, approved, timing, milliseconds, currentStyle, paginateApproved = false) {
       element.replaceChildren();
       element.classList.toggle("approved-layout-lines", approved);
       if (approved) {
-        for (const line of lines) {
+        const displayed = paginateApproved
+          ? pageText(lines.join("\n"), element, timing, milliseconds).split("\n") : lines;
+        for (const line of displayed) {
           const node = doc.createElement("span");
           node.className = "caption-line";
           appendAssText(node, line, currentStyle);
@@ -694,12 +855,22 @@
       const milliseconds = player.currentTime * 1000;
       const snapshot = selectCaption(data, milliseconds);
       const translatedOnly = mode === "translated";
-      renderLines(source, translatedOnly ? snapshot.translatedLines : snapshot.sourceLines,
-        translatedOnly ? snapshot.translatedApproved : snapshot.sourceApproved,
-        translatedOnly ? snapshot.translationTiming : snapshot.sourceTiming, milliseconds, currentStyle);
-      renderLines(translation, snapshot.translatedLines, snapshot.translatedApproved, snapshot.translationTiming, milliseconds, currentStyle);
-      translation.hidden = mode !== "bilingual" || translation.hidden;
+      const renderText = (paginateApproved = false) => {
+        renderLines(source, translatedOnly ? snapshot.translatedLines : snapshot.sourceLines,
+          translatedOnly ? snapshot.translatedApproved : snapshot.sourceApproved,
+          translatedOnly ? snapshot.translationTiming : snapshot.sourceTiming, milliseconds, currentStyle, paginateApproved);
+        renderLines(translation, snapshot.translatedLines, snapshot.translatedApproved,
+          snapshot.translationTiming, milliseconds, currentStyle, paginateApproved);
+        translation.hidden = mode !== "bilingual" || translation.hidden;
+      };
+      renderText();
       overlay.hidden = source.hidden && translation.hidden;
+      if (!overlay.hidden && fitOverlay(currentStyle) < 0.75 && (snapshot.sourceApproved || snapshot.translatedApproved)) {
+        // Keep approved breaks unless fitting would make them hard to read.
+        // Pagination changes playback only, never the saved layout or snapshot.
+        renderText(true);
+        fitOverlay(currentStyle);
+      }
     }
 
     function apply() { if (!destroyed) { syncControls(); render(); } }
@@ -722,6 +893,8 @@
     listen(player, "timeupdate", render);
     listen(player, "seeked", render);
     listen(player, "loadedmetadata", render);
+    listen(player, "resize", render);
+    listen(doc.fonts, "loadingdone", resize);
     listen(player, "webkitbeginfullscreen", () => { nativeEventFullscreen = true; render(); });
     listen(player, "webkitendfullscreen", () => { nativeEventFullscreen = false; render(); });
     listen(player, "webkitpresentationmodechanged", () => {
@@ -737,7 +910,8 @@
       render();
     });
     const observer = globalThis.ResizeObserver ? new globalThis.ResizeObserver(resize) : null;
-    observer?.observe(options.container || player);
+    observer?.observe(player);
+    if (options.container && options.container !== player) observer?.observe(options.container);
 
     return Object.freeze({
       schema, style, presentation, renderControls, syncControls, readControls, apply, render, clear,
@@ -745,7 +919,7 @@
       setData(data) { dataSource = data; apply(); },
       invalidate() { trackKey = ""; overlayKey = ""; paginationCache.clear(); },
       snapshot: (milliseconds = player.currentTime * 1000) => selectCaption(getData(), milliseconds),
-      nativePayload: () => nativePayload(getData(), style()),
+      nativePayload: () => nativePayload(getData(), style(), nativeLayout(style(), dataMode(getData()), pictureBounds())),
       syncNativeTrack, pages,
       destroy() {
         if (destroyed) return;

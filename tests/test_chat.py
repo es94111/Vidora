@@ -150,6 +150,55 @@ class AskPersistenceTests(ApiTestCase):
         self.assertEqual(payload["messages"], [])
         self.assertEqual(store.list_chat_messages(self.video["id"], owner=API_OWNER), [])
 
+    def test_structured_answer_and_suggestions_use_one_completion_and_survive_reload(self):
+        from .test_ask_suggestions import SUGGESTIONS
+        reply = json.dumps({"answer": "**影片重點**", "suggestions": SUGGESTIONS})
+        with mock.patch.object(server.ai, "has_api_key", return_value=True), \
+                mock.patch.object(server.ai, "complete", return_value=reply) as complete:
+            status, payload = self.ask()
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["answer"], "**影片重點**")
+        self.assertEqual(payload["suggestions"], SUGGESTIONS)
+        complete.assert_called_once()
+        self.assertTrue(complete.call_args.kwargs["json_mode"])
+        self.assertIn('"suggestions"', complete.call_args.args[0][0]["content"])
+        self.assertEqual(payload["messages"][1]["metadata"]["suggestions"], SUGGESTIONS)
+        status, loaded = self.request("GET", f"/api/videos/{self.video['id']}/chat")
+        self.assertEqual(status, 200)
+        self.assertEqual(loaded["messages"][1]["metadata"]["suggestions"], SUGGESTIONS)
+
+    def test_unpersisted_answers_still_return_six_questions(self):
+        status, payload = self.ask(persist=False)
+        self.assertEqual(status, 200, payload)
+        self.assertEqual([len(payload["suggestions"][key]) for key in ("similar", "related")], [3, 3])
+        self.assertEqual(payload["messages"], [])
+        self.assertEqual(store.list_chat_messages(self.video["id"], owner=API_OWNER), [])
+
+    def test_provider_failure_keeps_retrieval_answer_and_six_questions(self):
+        with mock.patch.object(server.ai, "has_api_key", return_value=True), \
+                mock.patch.object(server.ai, "complete", side_effect=RuntimeError("暫時無法使用")) as complete:
+            status, payload = self.ask()
+        self.assertEqual(status, 200, payload)
+        self.assertIn("字幕檢索結果", payload["notice"])
+        self.assertTrue(payload["answer"])
+        self.assertEqual([len(payload["suggestions"][key]) for key in ("similar", "related")], [3, 3])
+        complete.assert_called_once()
+
+    def test_stopping_during_completion_does_not_return_or_save_suggestions(self):
+        identifier = "44444444-4444-4444-8444-444444444444"
+
+        def complete(*args, **kwargs):
+            store.cancel_chat_generation(identifier, owner=API_OWNER)
+            return json.dumps({"answer": "已完成的回答"})
+
+        with mock.patch.object(server.ai, "has_api_key", return_value=True), \
+                mock.patch.object(server.ai, "complete", side_effect=complete):
+            status, payload = self.ask(generation_id=identifier)
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(payload["cancelled"])
+        self.assertNotIn("suggestions", payload)
+        self.assertEqual(store.list_chat_messages(self.video["id"], owner=API_OWNER), [])
+
     def test_answers_reference_the_segments_they_used(self):
         # Without an AI key the answer comes from transcript retrieval, which must
         # still point back at the cues it used.
@@ -409,7 +458,7 @@ class AskContextTests(ApiTestCase):
         ], owner=API_OWNER)
         self.prompts = []
         patcher = mock.patch.object(
-            server.ai, "complete", side_effect=lambda messages: self.prompts.append(messages) or "回答",
+            server.ai, "complete", side_effect=lambda messages, **kwargs: self.prompts.append(messages) or "回答",
         )
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -539,7 +588,7 @@ class AskMetadataTests(ApiTestCase):
         ], owner=API_OWNER)
         self.prompts = []
         patcher = mock.patch.object(
-            server.ai, "complete", side_effect=lambda messages: self.prompts.append(messages) or "回答",
+            server.ai, "complete", side_effect=lambda messages, **kwargs: self.prompts.append(messages) or "回答",
         )
         patcher.start()
         self.addCleanup(patcher.stop)

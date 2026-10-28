@@ -62,6 +62,7 @@ function fixture(kind, supported = true) {
   const timers = new Map();
   const calls = [];
   const stopped = [];
+  const watchSources = [];
   let timerId = 0;
   let reply = () => new Promise(() => {});
   let resumeCalls = 0;
@@ -75,7 +76,8 @@ function fixture(kind, supported = true) {
       querySelector: (selector) => nodes.get(selector.replace(/^#/, "")) || null,
     },
     $: (id) => id === "#videoPlayer" ? player : nodes.get(id.replace(/^#/, "")),
-    state, video: player, base: "/s/token/", active: true, generation: 1, selectedVideo: null,
+    state, video: player, base: "/s/token/", active: true, generation: 1, selectedVideo: null, folderMode: true,
+    watchActivity: { setSource(...args) { watchSources.push(args); } },
     progressReady: true, progressSaveTimer: null,
     setTimeout: (fn, delay) => { const id = ++timerId; timers.set(id, { fn, delay }); return id; },
     clearTimeout: (id) => timers.delete(id),
@@ -113,7 +115,7 @@ function fixture(kind, supported = true) {
     }
   };
   return {
-    kind, player, notice, timers, calls, stopped, state, context, data, configure,
+    kind, player, notice, timers, calls, stopped, watchSources, state, context, data, configure,
     respond: (handler) => { reply = handler; },
     cleanup: () => kind === "private" ? context.api.clearVideoPlayback() : context.api.clearSharePlayback(),
     timer: async (delay) => {
@@ -159,6 +161,27 @@ async function enableUpdates(f) {
 }
 
 let cases = 0;
+{
+  const f = fixture("private");
+  f.configure(f.data());
+  assert.equal(f.watchSources.at(-1)[0], null, "local unauthenticated owner playback never records an invented account");
+  f.state.session = { authenticated: true };
+  f.configure(f.data());
+  assert.deepEqual(f.watchSources.at(-1), ["first", "/api/videos/first/watch"]);
+  f.state.session.authenticated = false;
+  f.configure(f.data());
+  assert.equal(f.watchSources.at(-1)[0], null, "losing authentication clears the recording source");
+  f.cleanup(); cases += 1;
+}
+{
+  const f = fixture("share");
+  f.configure(f.data());
+  assert.deepEqual(f.watchSources.at(-1), ["first", "/s/token/videos/first/watch"]);
+  f.context.folderMode = false;
+  f.configure(f.data());
+  assert.deepEqual(f.watchSources.at(-1), ["first", "/s/token/watch"], "single shares report to the current grant, never the video's owner endpoint");
+  f.cleanup(); cases += 1;
+}
 for (const kind of ["private", "share"]) {
   {
     const f = fixture(kind, false);
@@ -166,7 +189,8 @@ for (const kind of ["private", "share"]) {
     f.configure(data);
     assert.equal(f.player.src, new URL(data.playback.original_url, origin).href);
     assert.equal(f.calls.length, 0, "Unsupported browser must not start encoding");
-    assert.match(f.notice.textContent, /不支援 WebM/);
+    assert.equal(f.notice.textContent, "", "a supported fallback needs no technical notice");
+    assert.equal(f.notice.hidden, true);
     f.cleanup();
     cases += 1;
   }
@@ -176,6 +200,8 @@ for (const kind of ["private", "share"]) {
     f.configure(data);
     assert.equal(f.player.src, new URL(data.playback.webm_url, origin).href);
     assert.match(f.player.mime, /vp9, opus/);
+    assert.equal(f.notice.textContent, "", "normal streaming should be silent");
+    assert.equal(f.notice.hidden, true);
     f.player.readyState = 1;
     f.player.currentTime = 27;
     f.player.playbackRate = 1.75;
@@ -183,15 +209,22 @@ for (const kind of ["private", "share"]) {
     f.player.readyState = 0;
     await f.player.emit("error");
     assert.equal(f.player.src, new URL(data.playback.original_url, origin).href);
+    assert.equal(f.notice.hidden, false, "an actual playback failure still reports the retry");
+    assert.match(f.notice.textContent, /正在重試播放/);
     f.player.readyState = 1;
     await f.player.emit("loadedmetadata");
+    await f.player.emit("canplay");
+    assert.equal(f.notice.hidden, true, "a successful fallback clears the retry notice");
+    assert.equal(f.notice.textContent, "");
     assert.equal(f.player.currentTime, 27);
     assert.equal(f.player.playbackRate, 1.75);
     assert.equal(f.player.paused, false);
     const loads = f.player.loads;
     await f.player.emit("error");
     assert.equal(f.player.loads, loads, "Original error must not create a fallback loop");
-    assert.match(f.notice.textContent, /原始影片也無法播放/);
+    assert.match(f.notice.textContent, /影片無法播放/);
+    assert.equal(f.notice.hidden, false);
+    assert.ok(!/WebM|原始影片/.test(f.notice.textContent), "playback errors should use viewer-facing language");
     f.cleanup();
     cases += 1;
   }
@@ -202,7 +235,8 @@ for (const kind of ["private", "share"]) {
     f.configure(data);
     await flush();
     assert.equal(f.player.src, new URL(data.playback.original_url, origin).href);
-    assert.match(f.notice.textContent, /正在準備/);
+    assert.equal(f.notice.textContent, "", "background preparation should be silent");
+    assert.equal(f.notice.hidden, true);
     assert.equal(f.player.dataset.playbackSource, new URL(data.playback.webm_url, origin).href);
     f.player.readyState = 1;
     f.player.currentTime = 43;
@@ -244,6 +278,7 @@ for (const kind of ["private", "share"]) {
     assert.equal(f.player.src, new URL(next.playback.original_url, origin).href);
     assert.equal(f.timers.size, 0);
     assert.equal((f.player.listeners.get("error") || []).length, 0);
+    assert.equal((f.player.listeners.get("canplay") || []).length, 0, "cleanup removes the recovery listener");
     cases += 1;
   }
   for (const status of ["failed", "busy"]) {
@@ -253,7 +288,8 @@ for (const kind of ["private", "share"]) {
     f.respond(async () => ({ playback: { ...data.playback, state: status, retry_after: delay } }));
     f.configure(data);
     await flush();
-    assert.match(f.notice.textContent, status === "failed" ? /製作失敗/ : /製作忙碌/);
+    assert.equal(f.notice.textContent, "", "background encoding failures must not look like playback failures");
+    assert.equal(f.notice.hidden, true);
     assert.equal([...f.timers.values()][0].delay, delay * 1000);
     assert.equal(f.player.src, new URL(data.playback.original_url, origin).href);
     f.cleanup();
@@ -266,8 +302,61 @@ for (const kind of ["private", "share"]) {
     f.configure(data);
     await flush();
     assert.equal(f.stopped.length, 0);
+    assert.equal(f.notice.textContent, "", "an unavailable background status must not interrupt a playable source");
+    assert.equal(f.notice.hidden, true);
     assert.equal([...f.timers.values()][0].delay, 30000);
     assert.equal(f.player.src, new URL(data.playback.original_url, origin).href);
+    f.cleanup();
+    cases += 1;
+  }
+  {
+    const f = fixture(kind);
+    const data = f.data();
+    f.respond(async () => ({ playback: { ...data.playback, state: "preparing" } }));
+    f.configure(data);
+    await flush();
+    await f.player.emit("error");
+    const errorNotice = f.notice.textContent;
+    assert.match(errorNotice, /影片暫時無法播放/);
+    assert.equal(f.notice.hidden, false);
+    for (const status of ["preparing", "busy", "failed", "unavailable"]) {
+      f.respond(async () => {
+        if (status === "unavailable") throw new Error("Unavailable");
+        return { playback: { ...data.playback, state: status } };
+      });
+      await f.timer();
+      assert.equal(f.notice.textContent, errorNotice, "background polls must not overwrite a real playback error");
+      assert.equal(f.notice.hidden, false);
+    }
+    f.respond(async () => ({ playback: { ...data.playback, state: "ready" } }));
+    await f.timer();
+    assert.equal(f.player.src, new URL(data.playback.webm_url, origin).href);
+    assert.equal(f.notice.textContent, errorNotice, "a prepared source is not yet proof of playable media");
+    await f.player.emit("canplay");
+    assert.equal(f.notice.hidden, true);
+    assert.equal(f.notice.textContent, "");
+    f.cleanup();
+    cases += 1;
+  }
+  {
+    const f = fixture(kind);
+    f.context.document.querySelector = () => null;
+    f.context.document.getElementById = () => null;
+    f.context.document.createElement = () => assert.fail("silent playback must not create an empty status paragraph");
+    f.configure(f.data("first", "ready"));
+    await f.player.emit("canplay");
+    f.cleanup();
+    cases += 1;
+  }
+  {
+    const f = fixture(kind, false);
+    f.configure(f.data("first", "ready"));
+    await f.player.emit("error");
+    assert.equal(f.notice.hidden, false, "an unsupported codec fallback can still report an actual failure");
+    assert.match(f.notice.textContent, /影片無法播放/);
+    f.configure(f.data("second", "ready"));
+    assert.equal(f.notice.hidden, true, "changing videos must not retain the previous playback error");
+    assert.equal(f.notice.textContent, "");
     f.cleanup();
     cases += 1;
   }
@@ -284,6 +373,9 @@ for (const kind of ["private", "share"]) {
     assert.equal(reconnects, 1);
     assert.equal(f.player.src, new URL(data.playback.webm_url, origin).href, "Network recovery must not change the source identity");
     assert.match(f.notice.textContent, /正在重試/);
+    await f.player.emit("canplay");
+    assert.equal(f.notice.hidden, true, "network recovery clears the interruption notice");
+    assert.equal(f.notice.textContent, "");
     f.cleanup();
     assert.equal(f.player.dataset.playbackSource, undefined);
     cases += 1;
@@ -300,6 +392,21 @@ for (const kind of ["private", "share"]) {
     assert.equal((f.player.listeners.get("loadedmetadata") || []).length, 0);
     cases += 1;
   }
+}
+{
+  const f = fixture("private");
+  const data = f.data();
+  f.respond(async () => ({ playback: { ...data.playback, source_id: "changed" } }));
+  f.configure(data);
+  await flush();
+  const warning = f.notice.textContent;
+  assert.match(warning, /影片來源已變更/);
+  await f.player.emit("canplay");
+  assert.equal(f.notice.textContent, warning, "an old source becoming playable must not clear a source-change warning");
+  assert.equal(f.notice.hidden, false);
+  assert.equal(f.timers.size, 0);
+  f.cleanup();
+  cases += 1;
 }
 for (const kind of ["private", "share"]) {
   for (const paused of [true, false]) {

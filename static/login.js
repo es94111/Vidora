@@ -2,19 +2,45 @@
   const button = document.getElementById("googleLoginButton");
   const form = document.getElementById("loginForm");
   const target = document.getElementById("loginError");
+  const shareBack = document.getElementById("shareLoginBack");
+  const shareMatch = /^\/s\/([A-Za-z0-9_-]+)\/login\/?$/.exec(window.location.pathname);
+  const shareBase = shareMatch ? `/s/${shareMatch[1]}/` : "";
+  const endpoint = shareBase ? shareBase + "google" : "/auth/google";
+  let active = true;
   let ready = false;
   let challengeEnabled = true;
   let submitting = false;
   let coolingUntil = 0;
   let timer;
+  const controller = new AbortController();
+  window.addEventListener("pagehide", () => {
+    active = false;
+    clearInterval(timer);
+    controller.abort();
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) window.location.reload();
+  });
   const setReady = (value) => {
+    if (!active) return;
     ready = value;
-    button.setAttribute("aria-disabled", String(!value || submitting || coolingUntil > Date.now()));
+    button.disabled = !value || submitting || coolingUntil > Date.now();
+    button.setAttribute("aria-disabled", String(button.disabled));
   };
+  setReady(false);
   const showError = (message) => {
+    if (!active) return;
     target.textContent = message;
     target.hidden = false;
   };
+  if (shareBack) {
+    if (!shareBase) {
+      showError("分享連結無效，請從原分享頁重新開啟。");
+      return;
+    }
+    shareBack.href = shareBase;
+    form.action = endpoint;
+  }
   const cool = (seconds) => {
     const delay = Math.max(1, Math.min(86400, Number(seconds) || 1));
     coolingUntil = Date.now() + delay * 1000;
@@ -33,26 +59,34 @@
   };
   const submit = async (event) => {
     event.preventDefault();
-    if (!ready || submitting || coolingUntil > Date.now()) return;
+    if (!active || !ready || submitting || coolingUntil > Date.now()) return;
     submitting = true;
     setReady(false);
     let navigating = false;
     try {
-      const response = await fetch("/auth/google", {
-        method: challengeEnabled ? "POST" : "GET", credentials: "same-origin", cache: "no-store",
-        headers: {Accept: "application/json", ...(challengeEnabled ? {"Content-Type": "application/x-www-form-urlencoded"} : {})},
-        ...(challengeEnabled ? {body: new URLSearchParams(new FormData(form))} : {}),
+      const post = challengeEnabled || Boolean(shareBase);
+      const response = await fetch(endpoint, {
+        method: post ? "POST" : "GET", credentials: "same-origin", cache: "no-store", signal: controller.signal,
+        headers: {Accept: "application/json", ...(post ? {"Content-Type": shareBase ? "application/json" : "application/x-www-form-urlencoded"} : {})},
+        ...(post ? {body: shareBase ? JSON.stringify(Object.fromEntries(new FormData(form))) : new URLSearchParams(new FormData(form))} : {}),
       });
       const data = await response.json();
+      if (!active) return;
       if (response.status === 429) { cool(response.headers.get("Retry-After") || data.retry_after); return; }
       if (!response.ok) throw new Error(data.error || "登入失敗，請重試。");
+      if (shareBase) {
+        const url = new URL(data.authorization_url);
+        if (url.origin !== "https://accounts.google.com" || url.username || url.password) throw new Error("Google 驗證網址無效，請稍後重試。");
+      }
       window.location.assign(data.authorization_url);
       navigating = true;
     } catch (error) { showError(error.message || "登入失敗，請重試。"); }
     finally {
-      submitting = navigating;
-      if (!navigating && challengeEnabled) window.turnstile?.reset();
-      setReady(!challengeEnabled);
+      if (active) {
+        submitting = navigating;
+        if (!navigating && challengeEnabled) window.turnstile?.reset();
+        setReady(!challengeEnabled);
+      }
     }
   };
   button.addEventListener("click", submit);
@@ -65,12 +99,13 @@
   };
   const reason = new URLSearchParams(window.location.search).get("auth_error");
   if (reason) showError(messages[reason] || "登入未完成，請再試一次。");
-  fetch("/api/auth/config", {credentials: "same-origin", cache: "no-store"})
+  fetch("/api/auth/config", {credentials: "same-origin", cache: "no-store", signal: controller.signal})
     .then((response) => {
       if (!response.ok) throw new Error("config");
       return response.json();
     })
     .then((config) => {
+      if (!active) return;
       challengeEnabled = config.enabled;
       if (!challengeEnabled) {
         setReady(true);
@@ -80,6 +115,7 @@
       script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
       script.async = true;
       script.onload = () => {
+        if (!active) return;
         window.turnstile.render("#loginChallenge", {
           sitekey: config.site_key,
           action: config.action,

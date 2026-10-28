@@ -39,8 +39,11 @@ function queryWithin(root, selector) {
   const found = [];
   const walk = (node) => {
     (node?.children || []).forEach((child) => {
-      const classes = String(child.className || "").split(/\s+/);
-      if (isClass ? classes.includes(wanted) : child.id === wanted || child.id === `<${wanted}>`) found.push(child);
+      const classes = [...String(child.className || "").split(/\s+/), ...(child.classList?.values() || [])];
+      const matches = selector === "[data-question]" ? typeof child.dataset?.question === "string"
+        : isClass ? wanted.split(".").every((name) => classes.includes(name))
+        : child.id === wanted || child.id === `<${wanted}>`;
+      if (matches) found.push(child);
       walk(child);
     });
   };
@@ -101,13 +104,30 @@ function makeElement(id) {
     removeEventListener(type, handler) { this.listeners[type] = (this.listeners[type] || []).filter((item) => item !== handler); },
     dispatch(type, event = {}) { (this.listeners[type] || []).forEach((handler) => handler(event)); },
     append(...nodes) {
-      this.children.push(...nodes);
-      for (const node of nodes) if (node?.id && !node.id.startsWith("<")) elements.set(node.id, node);
+      for (const node of nodes) {
+        if (node && typeof node === "object") {
+          node.remove?.();
+          node.parentElement = this;
+          if (node.id && !node.id.startsWith("<")) elements.set(node.id, node);
+        }
+        this.children.push(node);
+      }
     },
-    appendChild(node) { this.children.push(node); return node; },
-    prepend(...nodes) { this.children.unshift(...nodes); },
-    replaceChildren(...nodes) { this.children = [...nodes]; ownText = ""; },
-    remove() {},
+    appendChild(node) { this.append(node); return node; },
+    prepend(...nodes) {
+      nodes.forEach((node) => { node.remove?.(); node.parentElement = this; });
+      this.children.unshift(...nodes);
+    },
+    replaceChildren(...nodes) {
+      this.children.forEach((node) => { if (node && typeof node === "object") node.parentElement = null; });
+      this.children = []; ownText = ""; this.append(...nodes);
+    },
+    remove() {
+      if (this.parentElement) {
+        this.parentElement.children = this.parentElement.children.filter((node) => node !== this);
+        this.parentElement = null;
+      }
+    },
     replaceWith() {},
     closest() { return null; },
     querySelector(selector) { return queryWithin(element, selector)[0] || null; },
@@ -169,7 +189,9 @@ const documentStub = {
     }
     return makeElement(String(selector));
   },
-  querySelectorAll() { return []; },
+  querySelectorAll(selector) {
+    return [...new Set([...elements.values()].flatMap((root) => queryWithin(root, selector)))];
+  },
   createElement(tag) { return makeElement(`<${tag}>`); },
   createTextNode(text) { return { nodeType: 3, textContent: text }; },
   addEventListener(type, handler) { listen(type, handler); },
@@ -430,7 +452,11 @@ sandbox.globalThis = sandbox;
 sandbox.self = sandbox;
 
 const context = createContext(sandbox);
+runInContext(readFileSync(new URL("../../static/timezone.js", import.meta.url), "utf8"), context, { filename: "timezone.js" });
 runInContext(captionSource, context, { filename: "captions.js" });
+runInContext(readFileSync(new URL("../../static/ask-suggestions.js", import.meta.url), "utf8"), context, { filename: "ask-suggestions.js" });
+runInContext(readFileSync(new URL("../../static/chapters.js", import.meta.url), "utf8"), context, { filename: "chapters.js" });
+runInContext(readFileSync(new URL("../../static/watch-activity.js", import.meta.url), "utf8"), context, { filename: "watch-activity.js" });
 runInContext(source, context, { filename: "app.js" });
 
 // `const state` lives in the global lexical scope, so it is read back by evaluation.
@@ -615,7 +641,7 @@ assert.equal(deferred.length, 1, "the answer must still be in flight");
 // The viewer moves to another video while the answer is on its way.
 evaluate(`state.video = ${JSON.stringify(second)}`);
 evaluate("state.chatHistory = []; state.chatToken += 1;");
-const renderedBefore = evaluate("$('#chatMessages').children.length");
+const renderedBefore = evaluate("$('#chatMessages').children.filter((child) => !child.classList.contains('pending')).length");
 deferred.shift()();
 await askPromise;
 await flush(2);
@@ -624,7 +650,7 @@ assert.equal(
   "an answer for the previous video must not enter the new video's history",
 );
 assert.equal(
-  evaluate("$('#chatMessages').children.length"), renderedBefore,
+  evaluate("$('#chatMessages').children.filter((child) => !child.classList.contains('pending')).length"), renderedBefore,
   "an answer for the previous video must not be rendered in the new one",
 );
 
@@ -1315,7 +1341,7 @@ await context.clearChatHistory();
 const clearCall = requests.find((url) => url.includes("/chat"));
 assert.ok(clearCall, `clearing must call the API: ${JSON.stringify(requests)}`);
 assert.equal(evaluate("state.chatHistory.length"), 0, "clearing must empty the list");
-assert.equal(byId("chatMessages").children.length, 1, "clearing leaves only the placeholder");
+assert.equal(byId("chatMessages").children.length, 0, "clearing leaves an empty conversation without a repeated welcome");
 
 // --- stopping a running answer ---------------------------------------------
 const generationVideo = { ...VIDEOS[0], segments: first.segments };
@@ -2163,7 +2189,8 @@ assert.ok(byId("captionFormatNote").textContent.includes("近似"), "the ASS pre
 byId("captionFormatButton").dispatch("click");
 await flush(3);
 assert.equal(byId("captionFormatButton").textContent, "VTT", "the button switches back");
-assert.ok(byId("captionFormatNote").textContent.includes("WebVTT"), "the VTT presentation is described too");
+assert.equal(byId("captionFormatNote").textContent, "", "standard VTT playback needs no technical explanation");
+assert.equal(byId("captionFormatNote").hidden, true, "an empty caption note must not occupy space");
 
 // --- one validated style schema drives playback and the export (G07) --------
 const styleSchema = evaluate("captionStyleSchema()");
@@ -2290,6 +2317,93 @@ const noUsage = context.addChatMessage("assistant", "沒有用量資料。", { m
 const noUsageText = noUsage.children[noUsage.children.length - 1].textContent;
 assert.ok(noUsageText.includes("未提供"), `a missing count is named as missing: ${noUsageText}`);
 
+// --- answers offer one current set of three similar and three related questions ---
+const followupSuggestions = {
+  similar: ["可以用範例解釋這個觀念嗎？", "這個步驟有哪些細節？", "如何確認我已理解？"],
+  related: ["這個觀念可以用在哪裡？", "它和其他段落有什麼關聯？", '<img src=x onerror="injected=true">這是字面文字嗎？'],
+};
+const nextSuggestions = { similar: ["下一組類似一？", "下一組類似二？", "下一組類似三？"],
+  related: ["下一組相關一？", "下一組相關二？", "下一組相關三？"] };
+const followupVideo = { ...VIDEOS[0], has_media: true, segments: first.segments };
+evaluate(`state.video = ${JSON.stringify(followupVideo)}; state.chatHistory = []; state.activeGenerationId = null`);
+answerBox.replaceChildren();
+byId("includeFrameInput").checked = false;
+byId("googleSearchInput").checked = false;
+let followupReply = followupSuggestions;
+let resolveFollowup = null;
+let delayFollowup = false;
+const followupRequests = [];
+sandbox.fetch = async (url, options = {}) => {
+  if (String(url).endsWith("/ask")) {
+    followupRequests.push(JSON.parse(options.body));
+    if (delayFollowup) await new Promise((resolve) => { resolveFollowup = resolve; });
+    return fakeResponse({ answer: "這是回答正文。", suggestions: followupReply, sources: [], messages: [] });
+  }
+  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
+};
+await context.askQuestion("影片的核心觀念是什麼？");
+const followupButtons = () => answerBox.querySelectorAll("[data-question]");
+assert.equal(answerBox.querySelectorAll(".ask-followups").length, 1);
+assert.equal(followupButtons().length, 6);
+assert.deepEqual(followupButtons().map((button) => button.textContent), [...followupSuggestions.similar, ...followupSuggestions.related]);
+assert.equal(followupButtons().at(-1).children.length, 0, "generated questions are text, never HTML");
+assert.equal(evaluate("state.chatHistory.at(-1).metadata.suggestions.similar.length"), 3);
+assert.ok(answerBox.textContent.includes("類似問題") && answerBox.textContent.includes("相關／延伸問題"));
+assert.equal(answerBox.querySelectorAll(".chat-answer").at(-1).textContent, "這是回答正文。", "questions stay outside the answer");
+delayFollowup = true;
+followupButtons()[0].dispatch("click");
+await flush(2);
+assert.equal(followupRequests.at(-1).question, followupSuggestions.similar[0], "a follow-up uses the normal ask route");
+assert.ok(followupButtons().every((button) => button.disabled), "all six questions are disabled while generating");
+followupButtons()[1].dispatch("click");
+await flush(2);
+assert.equal(followupRequests.length, 2, "disabled questions cannot start another completion");
+followupReply = nextSuggestions;
+resolveFollowup();
+await flush();
+assert.equal(answerBox.querySelectorAll(".ask-followups").length, 1, "new answers replace old suggestions");
+assert.deepEqual(followupButtons().map((button) => button.textContent), [...nextSuggestions.similar, ...nextSuggestions.related]);
+assert.ok(followupButtons().every((button) => !button.disabled));
+
+const stoppedFollowup = context.askQuestion("這次要停止");
+await flush(2);
+await context.stopGeneration();
+followupReply = followupSuggestions;
+resolveFollowup();
+await stoppedFollowup;
+assert.deepEqual(followupButtons().map((button) => button.textContent), [...nextSuggestions.similar, ...nextSuggestions.related], "late cancelled responses cannot replace questions");
+sandbox.fetch = async () => fakeResponse({ cancelled: true, answer: "不要顯示", suggestions: followupSuggestions });
+assert.equal(await context.askQuestion("伺服器已取消的問題"), false);
+assert.deepEqual(followupButtons().map((button) => button.textContent), [...nextSuggestions.similar, ...nextSuggestions.related]);
+
+const savedFollowups = [
+  { role: "user", content: "第一題" },
+  { role: "assistant", content: "第一答", metadata: { suggestions: followupSuggestions } },
+  { role: "user", content: "第二題" },
+  { role: "assistant", content: "第二答", metadata: { suggestions: nextSuggestions } },
+];
+sandbox.fetch = async (url, options = {}) => fakeResponse(
+  String(url).endsWith("/chat") && options.method !== "DELETE"
+    ? { messages: savedFollowups } : jsonPayloadFor(String(url), options.method || "GET"),
+);
+await context.loadChatHistory(followupVideo.id);
+assert.equal(answerBox.querySelectorAll(".ask-followups").length, 1, "history restores only the latest six questions");
+assert.deepEqual(followupButtons().map((button) => button.textContent), [...nextSuggestions.similar, ...nextSuggestions.related]);
+await context.clearChatHistory();
+assert.equal(followupButtons().length, 0, "clearing a conversation removes follow-ups");
+assert.equal(documentStub.body.classList.contains("ask-ai-compact"), false, "clearing restores the three initial questions");
+context.addChatMessage("assistant", "舊影片回答", { metadata: { suggestions: followupSuggestions } });
+let resolveSwitchedHistory;
+sandbox.fetch = async (url, options = {}) => {
+  if (String(url).endsWith("/chat")) return new Promise((resolve) => { resolveSwitchedHistory = resolve; });
+  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
+};
+const switchingFollowups = context.openVideo(VIDEOS[1].id);
+await flush();
+assert.equal(followupButtons().length, 0, "switching videos clears old questions before history loads");
+resolveSwitchedHistory(fakeResponse({ messages: [] }));
+await switchingFollowups;
+
 // --- one question at a time ------------------------------------------------
 const guardVideo = { ...VIDEOS[0], has_media: true, segments: first.segments };
 evaluate(`state.video = ${JSON.stringify(guardVideo)}`);
@@ -2406,11 +2520,15 @@ context.toggleAskAiPanel(false);
 context.toggleAskAiPanel(true);
 assert.equal(byId("assistantCard").hidden, false, "opening Ask AI always lands on the chat");
 assert.equal(byId("settingsCard").hidden, true);
-// An arrow key moves to the other tab and gives it the focus (roving tabindex).
+// Arrow keys move through all three tools with a roving tabindex.
 focusLog.length = 0;
 byId("dockTabStyle").focus = () => { focusLog.push("style-tab"); };
 byId("dockTabAsk").dispatch("keydown", { key: "ArrowRight", preventDefault() {} });
-assert.equal(byId("settingsCard").hidden, false, "ArrowRight selects the caption style tab");
+assert.equal(byId("chaptersCard").hidden, false, "ArrowRight selects chapters");
+assert.equal(byId("assistantCard").hidden, true);
+assert.equal(byId("settingsCard").hidden, true);
+byId("dockTabChapters").dispatch("keydown", { key: "ArrowRight", preventDefault() {} });
+assert.equal(byId("settingsCard").hidden, false, "A second ArrowRight selects caption style");
 assert.ok(focusLog.includes("style-tab"), "the selected tab takes the focus");
 assert.equal(byId("dockTabStyle").tabIndex, 0);
 assert.equal(byId("dockTabAsk").tabIndex, -1);
@@ -2418,6 +2536,29 @@ byId("dockTabStyle").dispatch("keydown", { key: "Home", preventDefault() {} });
 assert.equal(byId("settingsCard").hidden, true, "Home selects the first tab, the chat");
 byId("dockTabAsk").dispatch("keydown", { key: "End", preventDefault() {} });
 assert.equal(byId("settingsCard").hidden, false, "End selects the last tab, the caption style");
+context.toggleAskAiPanel(false);
+
+// Chapter jobs refresh the same video without dismissing the tool being used.
+context.toggleAskAiPanel(true, "chapters");
+const chapterVideoId = evaluate("state.video.id");
+await context.openVideo(chapterVideoId);
+assert.equal(byId("studyView").classList.contains("assistant-collapsed"), false);
+assert.equal(byId("chaptersCard").hidden, false);
+assert.equal(byId("chaptersButton")["aria-expanded"], "true");
+const originalMatchMedia = windowStub.matchMedia;
+windowStub.matchMedia = () => ({ matches: true });
+const detachedChapterButton = makeElement("<button>");
+for (const handler of listeners.get("click") || []) {
+  handler({ target: detachedChapterButton, composedPath: () => [detachedChapterButton, byId("assistantPanel"), documentStub.body] });
+}
+assert.equal(byId("studyView").classList.contains("assistant-collapsed"), false,
+  "a chapter rerender does not turn the original inside click into an outside dismissal");
+for (const handler of listeners.get("click") || []) {
+  handler({ target: documentStub.body, composedPath: () => [documentStub.body] });
+}
+assert.equal(byId("studyView").classList.contains("assistant-collapsed"), true,
+  "an actual outside click still dismisses the floating dock");
+windowStub.matchMedia = originalMatchMedia;
 context.toggleAskAiPanel(false);
 
 // --- the actions menu closes after a choice and on Escape, and the focus comes back to its button ---
@@ -2456,7 +2597,8 @@ assert.ok(!hadExchange, "the panel starts without an exchange");
 context.addChatMessage("user", "第一個問題", {});
 assert.ok(context.document.body.classList.contains("ask-ai-compact"),
            "the introduction steps aside once there is an exchange");
-context.renderChatPlaceholder("準備好時，直接問我關於影片的內容。", {});
+context.renderChatPlaceholder("", {});
+assert.equal(body.children.length, 0, "an empty conversation needs no extra welcome message");
 assert.ok(!context.document.body.classList.contains("ask-ai-compact"),
            "an empty conversation brings the introduction back");
 

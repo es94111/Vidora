@@ -111,6 +111,7 @@ class LoginLimitsTests(StoreTestCase):
         self.assertEqual(login_limits.settings(), dict(attempts=10, window_seconds=300, cooldown_seconds=600))
         with store.connect() as db:
             db.execute("DROP TABLE login_rate_limit_settings")
+            db.execute("DROP TABLE video_chapter_revisions")
             db.execute("DELETE FROM schema_migrations WHERE version >= 27")
         store.initialize()
         with store.connect() as db:
@@ -196,6 +197,17 @@ class LoginLimitRoutes(ApiTestCase):
             self.assertGreater(int(headers["Retry-After"]), 0)
             self.assertEqual(headers["Cache-Control"], "no-store")
             self.assertIn("retry_after", json.loads(body))
+            self.assertEqual(remote.call_count, 1)
+
+    def test_browser_challenge_redirects_do_not_consume_oauth_admission(self):
+        with mock.patch.object(auth.urllib.request, "urlopen", return_value=siteverify()) as remote:
+            for _ in range(3):
+                status, headers, _ = self.raw("GET", "/auth/google", headers={"Accept": "text/html"})
+                self.assertEqual((status, headers["Location"]), (302, "/login"))
+            remote.assert_not_called()
+            status, _, body = self.login(Accept="application/json")
+            self.assertEqual(status, 200)
+            self.assertIn("authorization_url", json.loads(body))
             self.assertEqual(remote.call_count, 1)
 
     def test_public_oauth_without_turnstile_still_limits_start_and_callback_independently(self):

@@ -9,6 +9,7 @@ from unittest import mock
 from vidora import admin, auth, login_limits, membership, migrations, server, sharing, store
 from .helpers import ApiTestCase, StoreTestCase
 from . import test_sharing as fixtures
+from .test_login_transport import siteverify
 
 OWNER, OTHER, RECIPIENT = fixtures.OWNER, fixtures.OTHER, fixtures.RECIPIENT
 IDENTITY = {"email": RECIPIENT, "sub": "google-guest", "email_verified": True}
@@ -511,6 +512,178 @@ class GoogleShareOAuthTests(ApiTestCase):
         self.assertEqual(status, 200)
         self.assertTrue(json.loads(body)["google_authorized"])
         self.assertEqual(self.http("POST", created["path"] + "open", {}, self.owner_cookie)[0], 200)
+
+
+class GoogleShareTurnstileTests(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ, {
+            **fixtures.AUTH_ENV, "VIDORA_TURNSTILE_ENABLED": "1",
+            "VIDORA_TURNSTILE_SITE_KEY": "test-site", "VIDORA_TURNSTILE_SECRET_KEY": "test-secret",
+        })
+        env.start()
+        self.addCleanup(env.stop)
+        self.video = fixtures.seed_video()
+        self.storage.objects[self.video["media_key"]] = b"fake-media"
+        for cache in (auth._pending_states, auth._share_states, auth._used_challenges):
+            cache.clear()
+            self.addCleanup(cache.clear)
+
+    def create(self, kind, **settings):
+        if kind == "folder":
+            return sharing.create_share(None, OWNER, {"video_ids": [self.video["id"]], **settings},
+                                        folder_id=self.video["folder_id"])
+        return sharing.create_share(self.video["id"], OWNER, settings)
+
+    def raw(self, method, path, payload=None, headers=None):
+        connection = http.client.HTTPConnection(*self.httpd.server_address, timeout=10)
+        try:
+            body = json.dumps(payload).encode() if payload is not None else None
+            connection.request(method, path, body=body, headers={"Content-Type": "application/json", **(headers or {})})
+            response = connection.getresponse()
+            return response.status, response.headers, response.read()
+        finally:
+            connection.close()
+
+    def assert_no_authorization(self, status, headers, body, expected=403):
+        self.assertEqual(status, expected, body)
+        self.assertNotIn("Set-Cookie", headers)
+        self.assertNotIn("authorization_url", json.loads(body))
+        self.assertFalse(auth._pending_states)
+        self.assertFalse(auth._share_states)
+
+    def test_video_and_folder_verification_pages_only_relax_the_login_page_csp(self):
+        with mock.patch.object(auth, "verify_turnstile") as verify:
+            for kind in ("video", "folder"):
+                with self.subTest(kind=kind):
+                    created = self.create(kind, allowed_emails=[RECIPIENT])
+                    path = created["path"] + "login"
+                    status, headers, body = self.raw("GET", path + "?return_to=https://evil.example/")
+                    self.assertEqual(status, 200, body)
+                    self.assertIn('id="loginChallenge"', body.decode())
+                    self.assertIn('src="/static/login.js"', body.decode())
+                    self.assertNotIn(RECIPIENT.encode(), body)
+                    self.assertNotIn(self.video["title"].encode(), body)
+                    self.assertNotIn("Set-Cookie", headers)
+                    csp = headers["Content-Security-Policy"]
+                    for directive in ("script-src 'self'", "connect-src 'self'", "frame-src"):
+                        self.assertIn(directive + " https://challenges.cloudflare.com", csp)
+                    self.assertIn("default-src 'none'", csp)
+                    self.assertIn("frame-ancestors 'none'", csp)
+                    self.assertNotIn("unsafe-inline", csp)
+                    self.assertEqual(headers["Cache-Control"], "no-store")
+                    self.assertEqual(headers["Referrer-Policy"], "no-referrer")
+                    self.assertIn("noindex", headers["X-Robots-Tag"])
+                    status, headers, _ = self.raw("GET", path + "/")
+                    self.assertEqual((status, headers["Location"]), (302, path))
+                    for suffix in ("", "info", "google"):
+                        _, headers, _ = self.raw("GET", created["path"] + suffix)
+                        self.assertNotIn("challenges.cloudflare.com", headers["Content-Security-Policy"])
+            verify.assert_not_called()
+        self.assertFalse(auth._pending_states)
+        self.assertFalse(auth._share_states)
+
+    def test_missing_or_invalid_challenge_cannot_issue_share_oauth_state(self):
+        payloads = ({}, {"turnstile_token": "wrong-field"}, {"cf-turnstile-response": []},
+                    {"cf-turnstile-response": "x" * 2049})
+        with mock.patch.object(auth.urllib.request, "urlopen") as remote:
+            for kind in ("video", "folder"):
+                created = self.create(kind, allowed_emails=[RECIPIENT])
+                for index, payload in enumerate(payloads):
+                    with self.subTest(kind=kind, case=index):
+                        self.assert_no_authorization(*self.raw("POST", created["path"] + "google", payload))
+            remote.assert_not_called()
+
+    def test_failed_expired_or_unavailable_challenges_fail_closed_for_both_share_types(self):
+        failures = (siteverify(success=False), siteverify(hostname="evil.example"), siteverify(action="other"),
+                    siteverify(challenge_ts="2000-01-01T00:00:00Z"), TimeoutError("siteverify unavailable"))
+        for kind in ("video", "folder"):
+            created = self.create(kind, allowed_emails=[RECIPIENT])
+            for index, failure in enumerate(failures):
+                with self.subTest(kind=kind, case=index), mock.patch.object(
+                        auth.urllib.request, "urlopen", side_effect=[failure]) as remote:
+                    self.assert_no_authorization(*self.raw("POST", created["path"] + "google",
+                                                         {"cf-turnstile-response": f"{kind}-failed-{index}"}))
+                    remote.assert_called_once()
+
+    def test_successful_challenge_preserves_callback_scope_and_cannot_be_replayed(self):
+        shares = [self.create(kind, allowed_emails=[RECIPIENT]) for kind in ("video", "folder")]
+        for index, created in enumerate(shares):
+            payload = {"cf-turnstile-response": f"valid-share-{index}", "email": OWNER,
+                       "share_token": "forged", "return_to": "https://evil.example/"}
+            with self.subTest(kind=("video", "folder")[index]), mock.patch.object(
+                    auth.urllib.request, "urlopen", return_value=siteverify()) as remote:
+                status, headers, body = self.raw("POST", created["path"] + "google", payload)
+                self.assertEqual(status, 200, body)
+                request = remote.call_args.args[0]
+                self.assertEqual(request.full_url, "https://challenges.cloudflare.com/turnstile/v0/siteverify")
+                self.assertEqual(urllib.parse.parse_qs(request.data.decode()), {
+                    "secret": ["test-secret"], "response": [payload["cf-turnstile-response"]]})
+                params = urllib.parse.parse_qs(urllib.parse.urlsplit(json.loads(body)["authorization_url"]).query)
+                self.assertEqual(params["prompt"], ["select_account"])
+                state_cookie = headers["Set-Cookie"].split(";", 1)[0]
+                with mock.patch.object(auth, "exchange_identity", return_value=IDENTITY):
+                    status, headers, body = self.raw("GET", "/auth/callback?code=code&state=" + params["state"][0],
+                                                     headers={"Cookie": state_cookie})
+                self.assertEqual(status, 302, body)
+                self.assertEqual(headers["Location"], created["path"])
+                cookies = headers.get_all("Set-Cookie")
+                self.assertFalse(any(cookie.startswith(auth.COOKIE_NAME + "=") for cookie in cookies))
+                google = next(cookie for cookie in cookies if cookie.startswith(sharing.GOOGLE_COOKIE + "="))
+                self.assertIn("Path=" + created["path"], google)
+                self.assertIn("HttpOnly", google)
+                cookie = {"Cookie": google.split(";", 1)[0]}
+                self.assertTrue(json.loads(self.raw("GET", created["path"] + "info", headers=cookie)[2])["google_authorized"])
+                self.assertEqual(self.raw("POST", created["path"] + "open", {}, cookie)[0], 200)
+                for path in ("/api/videos", "/api/admin/overview"):
+                    self.assertEqual(self.raw("GET", path, headers=cookie)[0], 401)
+                for share in (created, shares[1 - index]):
+                    self.assert_no_authorization(*self.raw("POST", share["path"] + "google", payload))
+                remote.assert_called_once()
+
+    def test_share_login_rate_limit_rejects_before_consuming_the_challenge(self):
+        created = [self.create(kind, allowed_emails=[RECIPIENT]) for kind in ("video", "folder")]
+        payload = {"cf-turnstile-response": "rate-limited-share"}
+        with mock.patch.object(login_limits, "admit", return_value=15), mock.patch.object(
+                auth.urllib.request, "urlopen") as remote:
+            for share in created:
+                status, headers, body = self.raw("POST", share["path"] + "google", payload)
+                self.assert_no_authorization(status, headers, body, expected=429)
+                self.assertEqual(headers["Retry-After"], "15")
+            remote.assert_not_called()
+        with mock.patch.object(auth.urllib.request, "urlopen", return_value=siteverify()) as remote:
+            self.assertEqual(self.raw("POST", created[0]["path"] + "google", payload)[0], 200)
+            remote.assert_called_once()
+
+    def test_explicitly_disabled_turnstile_keeps_scoped_google_login_compatible(self):
+        with mock.patch.dict(os.environ, {"VIDORA_TURNSTILE_ENABLED": "0"}), mock.patch.object(
+                auth.urllib.request, "urlopen") as remote:
+            for kind in ("video", "folder"):
+                created = self.create(kind, allowed_emails=[RECIPIENT])
+                status, headers, body = self.raw("POST", created["path"] + "google", {})
+                self.assertEqual(status, 200, body)
+                self.assertIn("authorization_url", json.loads(body))
+                self.assertIn(auth.STATE_COOKIE_NAME + "=", headers["Set-Cookie"])
+            remote.assert_not_called()
+
+    def test_login_page_and_google_start_still_check_share_eligibility_and_origin(self):
+        with mock.patch.object(auth.urllib.request, "urlopen") as remote:
+            for kind in ("video", "folder"):
+                public = self.create(kind)
+                status, headers, _ = self.raw("GET", public["path"] + "login")
+                self.assertEqual((status, headers["Location"]), (302, public["path"]))
+                self.assert_no_authorization(*self.raw("POST", public["path"] + "google",
+                                                     {"cf-turnstile-response": "unused-public"}), expected=400)
+                restricted = self.create(kind, allowed_emails=[RECIPIENT])
+                self.assert_no_authorization(*self.raw("POST", restricted["path"] + "google",
+                                                     {"cf-turnstile-response": "unused-origin"},
+                                                     {"Origin": "https://evil.example"}))
+                sharing.revoke_share(self.video["id"] if kind == "video" else None, restricted["id"], OWNER,
+                                     folder_id=self.video["folder_id"] if kind == "folder" else None)
+                self.assert_no_authorization(*self.raw("GET", restricted["path"] + "login"), expected=410)
+                self.assert_no_authorization(*self.raw("POST", restricted["path"] + "google",
+                                                     {"cf-turnstile-response": "unused-revoked"}), expected=410)
+            remote.assert_not_called()
 
 
 class GoogleSharingMigrationTests(StoreTestCase):

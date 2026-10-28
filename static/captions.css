@@ -1,13 +1,14 @@
 /* Self-hosted caption styling; per-player ::cue rules are added through CSSOM. */
-.caption-overlay{position:absolute;left:9%;right:9%;bottom:clamp(56px,13%,120px);display:flex;flex-direction:column;align-items:center;gap:var(--sp-1,4px);background:transparent;text-align:center;text-shadow:0 2px 4px #000;pointer-events:none}
+.caption-overlay{position:absolute;left:9%;right:9%;top:9%;bottom:9%;box-sizing:border-box;min-width:0;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:var(--sp-1,4px);background:transparent;text-align:center;text-shadow:0 2px 4px #000;pointer-events:none}
 .caption-overlay[hidden],.caption-overlay [hidden]{display:none!important}
-.caption-overlay.position-top{top:12%;bottom:auto}
-.caption-overlay.position-middle{top:42%;bottom:auto}
+.caption-overlay.position-top{justify-content:flex-start}
+.caption-overlay.position-middle{justify-content:center}
 .caption-overlay.align-left{align-items:flex-start;text-align:left}
 .caption-overlay.align-right{align-items:flex-end;text-align:right}
-.caption-overlay>span{max-width:90%;padding:3px 9px;border-radius:4px;background:rgba(6,12,14,.82);color:var(--on-accent,#fff);font-size:22px;line-height:1.45;white-space:pre-line;word-break:normal;overflow-wrap:anywhere;line-break:strict;text-wrap:balance}
-.caption-overlay>span.approved-layout-lines{display:flex;flex-direction:column;align-items:inherit;white-space:normal;overflow-wrap:normal;word-break:normal;text-wrap:wrap}
-.caption-overlay .caption-line{display:block;white-space:pre}
+.caption-overlay>span{box-sizing:border-box;flex:0 0 auto;min-width:0;max-width:100%;padding:3px 9px;border-radius:4px;background:rgba(6,12,14,.82);color:var(--on-accent,#fff);font-size:22px;line-height:1.45;white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;line-break:strict;text-wrap:balance}
+/* Keep approved breaks and spacing, but permit extra wraps on smaller pictures. */
+.caption-overlay>span.approved-layout-lines{display:flex;flex-direction:column;align-items:inherit;white-space:break-spaces;overflow-wrap:anywhere;word-break:normal;text-wrap:wrap}
+.caption-overlay .caption-line{display:block;min-width:0;max-width:100%;white-space:break-spaces;overflow-wrap:anywhere}
 .caption-overlay.caption-outline>span{padding:0;background:transparent;text-shadow:1px 1px 2px #000}
 .caption-overlay .caption-inline-run{display:inline;line-height:inherit;white-space:inherit}
 .caption-style-groups{display:flex;flex-direction:column;gap:var(--sp-3,12px)}

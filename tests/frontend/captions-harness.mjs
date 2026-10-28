@@ -45,12 +45,15 @@ class Element extends Target {
   setAttribute(name, value) { assert.notEqual(name, "style"); this.attributes.set(name, String(value)); }
   getAttribute(name) { return this.attributes.get(name) ?? null; }
   removeAttribute(name) { this.attributes.delete(name); if (name === "src") this.src = ""; }
-  append(...children) { this.children.push(...children); }
-  replaceChildren(...children) { this.children = children; }
+  append(...children) { children.forEach((child) => { child.parentElement = this; }); this.children.push(...children); }
+  replaceChildren(...children) { this.children = []; this.append(...children); }
   set textContent(value) { this.children = [{ nodeType: 3, textContent: String(value) }]; }
   get textContent() { return this.children.map((child) => child.textContent).join(""); }
   set innerHTML(_) { assert.fail("Caption text must not become HTML"); }
-  getBoundingClientRect() { return { width: this.width, height: this.height }; }
+  getBoundingClientRect() {
+    const left = this.left || 0; const top = this.top || 0;
+    return { left, top, width: this.width, height: this.height, right: left + this.width, bottom: top + this.height };
+  }
 }
 
 function environment({ native = true, blob = true, sheet = true } = {}) {
@@ -73,6 +76,8 @@ function environment({ native = true, blob = true, sheet = true } = {}) {
     deleteRule(index) { this.cssRules.splice(index, 1); },
   };
   doc.defaultView = view;
+  doc.fonts = new Target();
+  view.getComputedStyle = (element) => element.computedStyle || { objectFit: "contain", objectPosition: "50% 50%" };
   doc.fullscreenElement = null;
   doc.webkitFullscreenElement = null;
   doc.createElement = (tag) => { assert.notEqual(tag.toLowerCase(), "style"); return new Element(tag, doc); };
@@ -106,7 +111,7 @@ function environment({ native = true, blob = true, sheet = true } = {}) {
     Object.defineProperty(player, "currentTime", { get: () => time, set() { assert.fail("Caption changes must not seek"); } });
     for (const [key, value] of Object.entries({ src: "/media/synthetic.mp4", paused: false,
       playbackRate: 1.25, volume: 0.6, muted: false, videoWidth: 640, videoHeight: 360 })) {
-      Object.defineProperty(player, key, { value });
+      Object.defineProperty(player, key, { value, writable: ["videoWidth", "videoHeight"].includes(key) });
     }
     for (const name of ["load", "play", "pause"]) player[name] = () => assert.fail(`No player.${name}()`);
     player.webkitPresentationMode = "inline";
@@ -118,9 +123,12 @@ function environment({ native = true, blob = true, sheet = true } = {}) {
     const track = doc.createElement("track");
     track.track = native ? { mode: "disabled" } : null;
     overlay.append(translation, source);
-    const engine = context.VidoraCaptions.create({ player, overlay, source, translation, track, panel,
+    const container = doc.createElement("div");
+    container.append(player, overlay);
+    overlay.offsetParent = container;
+    const engine = context.VidoraCaptions.create({ player, overlay, source, translation, track, panel, container,
       controlPrefix: prefix, schema, data, ...extra });
-    return { engine, player, overlay, source, translation, track, panel, setTime(value) { time = value; } };
+    return { engine, player, overlay, source, translation, track, panel, container, setTime(value) { time = value; } };
   };
   return { api: context.VidoraCaptions, create, doc, view, timers, frames, observers, blobs, revoked,
     styleSheet, get created() { return created; },
@@ -232,7 +240,7 @@ await check("WebKit presentation and metadata lifecycle", () => {
   view.player.webkitPresentationMode = "fullscreen";
   view.player.dispatch("webkitpresentationmodechanged");
   assert.equal(view.track.track.mode, "showing");
-  assert.match(view.engine.presentation().note, /並非逐像素相同/);
+  assert.match(view.engine.presentation().note, /部分 ASS 樣式無法完整呈現/);
   for (const mode of ["picture-in-picture", "inline"]) {
     view.player.webkitPresentationMode = mode;
     view.player.dispatch("webkitpresentationmodechanged");
@@ -309,7 +317,7 @@ await check("safe CSSOM styling and literal caption text", () => {
   view.engine.apply();
   assert.equal(env.styleSheet.cssRules.length, 3);
   assert.equal(view.source.textContent, data.segments[0].source_text);
-  assert.ok(view.engine.nativePayload().includes('&lt;img src=x onerror="evil()"&gt; &amp; A:'));
+  assert.match(view.engine.nativePayload(), /&lt;img src=x\s+onerror="evil\(\)"&gt;\s+&amp;\s+A:/);
   for (const rule of env.styleSheet.cssRules) {
     assert.ok(!rule.selectorText.includes("Arial"));
     assert.ok(!JSON.stringify(rule.style).includes("NaN"));
@@ -363,12 +371,12 @@ await check("track invalidation resize and Blob cleanup", () => {
   env.view.dispatch("resize"); env.observers[0].callback();
   assert.equal(env.frames.size, 1, "resize work is coalesced");
   env.flushFrames();
-  assert.equal(env.created, beforeResize, "resize updates native CSS without reloading cue data");
+  assert.equal(env.created, beforeResize + 1, "letterboxing changes native cue coordinates even when the picture size is unchanged");
   data.segments = data.segments.map((row) => ({ ...row, source_text: "changed" })); view.engine.apply();
   data.layout = { layouts: [{ cue_id: 1, source_lines: ["layout changed"] }] }; view.engine.apply();
   data.settings.font_color = "#00ff00"; view.engine.apply();
   view.engine.invalidate(); view.engine.apply();
-  assert.equal(env.created, beforeResize + 4);
+  assert.equal(env.created, beforeResize + 5);
   env.flushTimers();
   assert.equal(env.blobs.size, 1);
   env.view.dispatch("resize");
@@ -409,6 +417,163 @@ await check("shared stylesheet instances and graceful native fallback", () => {
     assert.equal(view.overlay.hidden, capability.sheet === false);
     view.engine.destroy();
   }
+});
+
+await check("picture bounds exclude letterboxing and container offsets", () => {
+  const env = environment();
+  const data = captionData();
+  Object.assign(data.settings, { margin_l: 0, margin_r: 0, margin_v: 0, outline_width: 0, shadow_depth: 0 });
+  const view = env.create(data);
+  view.container.left = 40; view.container.top = 30;
+  view.player.left = 70; view.player.top = 80;
+  view.player.width = 640; view.player.height = 640;
+  view.player.videoWidth = 1920; view.player.videoHeight = 1080;
+  view.engine.apply();
+  assert.equal(view.overlay.style.left, "32px");
+  assert.equal(view.overlay.style.top, "192px");
+  assert.equal(view.overlay.style.width, "636px");
+  assert.equal(view.overlay.style.height, "356px");
+  view.player.height = 360;
+  view.player.videoWidth = 1080; view.player.videoHeight = 1920;
+  view.player.dispatch("resize");
+  assert.equal(view.overlay.style.left, "250.75px");
+  assert.equal(view.overlay.style.top, "52px");
+  assert.equal(view.overlay.style.width, "198.5px");
+  assert.equal(view.overlay.style.height, "356px");
+  view.player.computedStyle = { objectFit: "contain", objectPosition: "right top" };
+  view.engine.apply();
+  assert.equal(view.overlay.style.left, "469.5px");
+  view.player.computedStyle = { objectFit: "cover", objectPosition: "50% 50%" };
+  view.engine.apply();
+  assert.equal(view.overlay.style.left, "32px");
+  assert.equal(view.overlay.style.width, "636px");
+  view.engine.destroy();
+});
+
+await check("narrow pagination preserves unbroken text and graphemes", () => {
+  const env = environment();
+  const data = captionData();
+  data.mode = "original";
+  data.duration_ms = data.segments[0].end_ms = 45000;
+  const text = "{" + "W".repeat(180) + "👩🏽‍💻".repeat(12) + "結\u0301尾\u{e0100}".repeat(20) + "}";
+  data.segments[0].source_text = text;
+  const view = env.create(data);
+  view.player.width = 96; view.player.height = 54;
+  view.engine.apply();
+  const narrow = plain(view.engine.pages(text, view.source));
+  assert.ok(narrow.length > 2);
+  assert.equal(narrow.join("").replace(/\n/g, ""), text);
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  assert.deepEqual(narrow.flatMap((page) => page.split("\n").flatMap((line) => [...segmenter.segment(line)].map((part) => part.segment))),
+    [...segmenter.segment(text)].map((part) => part.segment));
+  const first = view.source.textContent;
+  view.setTime(44.99); view.player.dispatch("timeupdate");
+  assert.notEqual(view.source.textContent, first);
+  assert.ok(view.source.textContent.endsWith("}"));
+  view.player.width = 640; view.player.height = 360; view.engine.apply();
+  assert.ok(view.engine.pages(text, view.source).length < narrow.length);
+  view.engine.destroy();
+});
+
+await check("painted bilingual bounds fit every alignment without losing approved text", () => {
+  const env = environment();
+  const data = captionData();
+  data.layout = { layouts: [{ cue_id: 1, source_lines: [" source line "], translated_lines: [" 譯文 "] }] };
+  Object.assign(data.settings, { margin_l: 0, margin_r: 0, margin_v: 0 });
+  const view = env.create(data);
+  const frame = () => ({ left: Number.parseFloat(view.overlay.style.left), top: Number.parseFloat(view.overlay.style.top),
+    width: Number.parseFloat(view.overlay.style.width), height: Number.parseFloat(view.overlay.style.height) });
+  view.overlay.getBoundingClientRect = frame;
+  const paint = (relative) => {
+    const box = frame();
+    const transform = view.overlay.style.transform.match(/^translate\(([-\d.e]+)px, ([-\d.e]+)px\) scale\(([-\d.e]+)\)$/);
+    const [, dx, dy, scale] = transform ? transform.map(Number) : [0, 0, 0, 1];
+    return { left: box.left + dx + relative.left * scale, top: box.top + dy + relative.top * scale,
+      width: relative.width * scale, height: relative.height * scale };
+  };
+  let oversized = true;
+  view.source.getBoundingClientRect = () => paint(oversized
+    ? { left: -80, top: -40, width: 1000, height: 300 } : { left: 0, top: 0, width: 80, height: 20 });
+  view.translation.getBoundingClientRect = () => paint(oversized
+    ? { left: 10, top: 160, width: 900, height: 300 } : { left: 0, top: 24, width: 100, height: 20 });
+  env.doc.createRange = () => ({ selectNodeContents() {}, getBoundingClientRect: () => paint(oversized
+    ? { left: -100, top: -90, width: 1400, height: 650 } : { left: 0, top: 0, width: 100, height: 44 }) });
+  for (let alignment = 1; alignment <= 9; alignment += 1) {
+    data.settings.caption_alignment = alignment;
+    view.engine.apply();
+    const box = frame();
+    for (const rect of [view.source.getBoundingClientRect(), view.translation.getBoundingClientRect(), env.doc.createRange().getBoundingClientRect()]) {
+      assert.ok(rect.left >= box.left - 0.001 && rect.top >= box.top - 0.001, `alignment ${alignment}`);
+      assert.ok(rect.left + rect.width <= box.left + box.width + 0.001, `alignment ${alignment} width`);
+      assert.ok(rect.top + rect.height <= box.top + box.height + 0.001, `alignment ${alignment} height`);
+    }
+    assert.equal(view.source.textContent, " source line ");
+    assert.equal(view.translation.textContent, " 譯文 ");
+  }
+  oversized = false; view.engine.render();
+  assert.ok(view.overlay.style.transform.endsWith("scale(1)"), "short cues recover their normal size");
+  view.engine.destroy();
+});
+
+await check("native long tokens wrap and page without dropping text", async () => {
+  const env = environment();
+  const data = captionData();
+  data.mode = "original";
+  data.duration_ms = data.segments[0].end_ms = 45000;
+  const text = "{" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(20) + "👩🏽‍💻".repeat(6) + "}";
+  data.segments[0].source_text = text;
+  const view = env.create(data);
+  view.player.width = 160; view.player.height = 90;
+  view.engine.apply();
+  const payload = await env.blobs.get(view.track.src).text();
+  const parts = [...payload.matchAll(/<c.source>([\s\S]*?)<\/c>/g)].map((match) => match[1]);
+  assert.ok(parts.length > 2);
+  assert.equal(parts.join("").replace(/\n/g, ""), text);
+  assert.ok(parts.every((part) => part.split("\n").length <= 2));
+  assert.match(payload, /line:[\d.]+%,start/);
+  assert.ok([...payload.matchAll(/line:([\d.]+)%/g)].every((match) => Number(match[1]) < 80),
+    "native line positions reserve room for the complete caption block even without line-align support");
+  const ready = view.track.src;
+  view.player.dispatch("webkitbeginfullscreen");
+  assert.equal(view.track.src, ready, "native fullscreen uses the already prepared bounded cues");
+  assert.equal(view.track.track.mode, "showing");
+  data.settings.spacing = 12;
+  const spaced = [...view.engine.nativePayload().matchAll(/<c.source>([\s\S]*?)<\/c>/g)].map((match) => match[1]);
+  assert.ok(spaced.length > parts.length, "letter spacing is included in the native width budget");
+  assert.equal(spaced.join("").replace(/\n/g, ""), text);
+  view.engine.destroy();
+});
+
+await check("fonts and wrapper fullscreen refresh picture geometry", () => {
+  const env = environment();
+  const view = env.create(captionData());
+  view.engine.apply();
+  const width = Number.parseFloat(view.overlay.style.width);
+  view.player.width = 960; view.player.height = 540;
+  env.doc.fullscreenElement = view.container;
+  env.doc.dispatch("fullscreenchange");
+  assert.equal(view.overlay.hidden, false);
+  assert.equal(view.track.track.mode, "hidden");
+  assert.ok(Number.parseFloat(view.overlay.style.width) > width);
+  env.doc.fonts.dispatch("loadingdone");
+  env.view.dispatch("resize");
+  assert.equal(env.frames.size, 1);
+  env.flushFrames();
+  view.engine.destroy();
+  assert.equal(env.doc.fonts.listenerCount, 0);
+  assert.equal(env.frames.size, 0);
+});
+
+await check("approved CSS wraps without clipping or ellipsizing", () => {
+  const css = readFileSync(new URL("../../static/captions.css", import.meta.url), "utf8");
+  const approved = css.match(/\.caption-overlay>span\.approved-layout-lines\{([^}]*)\}/)[1];
+  const line = css.match(/\.caption-overlay \.caption-line\{([^}]*)\}/)[1];
+  for (const rule of [approved, line]) {
+    assert.ok(rule.includes("overflow-wrap:anywhere"));
+    assert.ok(rule.includes("white-space:break-spaces"));
+    assert.ok(!/overflow:hidden|text-overflow:ellipsis|line-clamp/.test(rule));
+  }
+  assert.match(css, /\.caption-overlay>span\{[^}]*box-sizing:border-box;[^}]*min-width:0;max-width:100%/);
 });
 
 console.log(`CAPTIONS_HARNESS_OK ${checks}`);

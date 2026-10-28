@@ -263,11 +263,32 @@ class LoginTransportRoutes(ApiTestCase):
 
     def test_direct_navigation_and_forged_callback_cannot_bypass_challenge(self):
         with mock.patch.object(auth, "exchange_code") as exchange:
-            self.assertEqual(self.raw("GET", "/auth/google")[0], 403)
+            self.assertEqual(self.raw("GET", "/auth/google", headers={"Accept": "application/json"})[0], 403)
             self.assertEqual(self.raw("GET", "/auth/callback?code=code&state=forged",
                                       headers={"Cookie": auth.STATE_COOKIE_NAME + "=forged"})[0], 400)
             self.assertEqual(self.login("")[0], 403)
             exchange.assert_not_called()
+
+    def test_browser_login_entry_points_reach_the_challenge_page_without_starting_oauth(self):
+        with mock.patch.object(auth, "new_state") as new_state, mock.patch.object(auth, "verify_turnstile") as verify:
+            for path in ("/auth/google", "/static/login.html"):
+                with self.subTest(path=path):
+                    status, headers, _ = self.raw("GET", path, headers={"Accept": "text/html"})
+                    self.assertEqual(status, 302)
+                    self.assertEqual(headers["Location"], "/login")
+                    self.assertNotIn("Set-Cookie", headers)
+                    status, headers, body = self.raw("GET", headers["Location"])
+                    self.assertEqual(status, 200)
+                    self.assertIn(b'id="loginChallenge"', body)
+                    self.assertIn(b'src="/static/login.js"', body)
+                    self.assertIn(b'type="submit" disabled', body)
+                    self.assertNotIn(b'href="/auth/google"', body)
+                    self.assertIn("script-src 'self' https://challenges.cloudflare.com", headers["Content-Security-Policy"])
+                    self.assertIn("frame-src https://challenges.cloudflare.com", headers["Content-Security-Policy"])
+            status, headers, _ = self.raw("GET", "/auth/google")
+            self.assertEqual((status, headers["Location"]), (302, "/login"))
+            new_state.assert_not_called()
+            verify.assert_not_called()
 
     def test_verified_challenge_state_and_callback_issue_one_session(self):
         with mock.patch.object(auth.urllib.request, "urlopen", return_value=siteverify()):

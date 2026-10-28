@@ -37,6 +37,7 @@ class BackupTests(unittest.TestCase):
         (self.root / ".env").write_text("session-secret")
 
     def tearDown(self):
+        backups.wait_for_worker()
         for patch in reversed(self.patches):
             patch.stop()
         self.temp.cleanup()
@@ -105,6 +106,125 @@ class BackupTests(unittest.TestCase):
         self.backup()
         self.assertEqual(backups.list_backups()["total"], 2)
         self.assertFalse(self.archive(first).exists())
+
+    def test_background_packaging_keeps_website_responsive_and_refuses_conflicts(self):
+        previous = self.backup()
+        packing, release = threading.Event(), threading.Event()
+        original = backups._write_archive
+
+        def pack(*args):
+            packing.set()
+            if not release.wait(5):
+                raise TimeoutError("packaging not released")
+            return original(*args)
+
+        with mock.patch.object(backups, "_write_archive", side_effect=pack):
+            try:
+                row = backups.start_backup("admin")
+                self.assertEqual(row["status"], "running")
+                self.assertTrue(packing.wait(3))
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    def read_and_write():
+                        with store.connect() as db:
+                            db.execute("INSERT INTO backup_test VALUES('while packing')")
+                            return db.execute("SELECT COUNT(*) FROM backup_test").fetchone()[0]
+                    self.assertEqual(pool.submit(read_and_write).result(timeout=2), 2)
+                for action in (lambda: backups.start_backup(),
+                               lambda: backups.validate_backup("admin", previous["id"]),
+                               lambda: backups.download_backup(previous["id"]).__enter__()):
+                    with self.assertRaises(admin.AdminError) as raised:
+                        action()
+                    self.assertEqual(raised.exception.status, 409)
+                self.assertTrue(backups.list_backups({"status": "complete"})["running"])
+            finally:
+                release.set()
+                backups.wait_for_worker()
+        self.assertEqual(backups._registered(row["id"])["status"], "complete")
+        self.assertFalse(backups.list_backups()["running"])
+
+    def test_preflight_disk_space_and_scheduled_limit_failure(self):
+        with mock.patch.object(backups.shutil, "disk_usage", return_value=shutil._ntuple_diskusage(100, 100, 0)):
+            with self.assertRaises(admin.AdminError) as raised:
+                self.backup()
+        self.assertEqual(raised.exception.status, 409)
+        self.assertIn("磁碟空間不足", str(raised.exception))
+        self.assertEqual(backups.list_backups()["total"], 0)
+        backups.save_settings("admin", {"enabled": True, "daily_utc": "00:00"})
+        with mock.patch.object(backups, "_estimate", return_value=(backups.HARD_BYTES + 1, 1024)):
+            row = backups.tick()
+        self.assertEqual(row["status"], "failed")
+        self.assertIn("100 GiB", row["error"])
+        self.assertIsNone(backups.tick())
+
+    def test_hard_links_preserve_snapshot_during_atomic_media_replacement(self):
+        original = backups._write_archive
+        live = self.root / "media" / "sample.bin"
+
+        def pack(*args):
+            replacement = self.root / "replacement"
+            replacement.write_bytes(b"new media")
+            with backups.mutation_guard():
+                os.replace(replacement, live)
+                with store.connect() as db:
+                    db.execute("UPDATE backup_test SET value='new'")
+            return original(*args)
+
+        with mock.patch.object(backups, "_write_archive", side_effect=pack):
+            row = self.backup()
+        self.assertEqual(self.contents(row)["media/sample.bin"], b"media" * 2000)
+        self.assertEqual(live.read_bytes(), b"new media")
+        self.assertEqual(backups.validate_backup("admin", row["id"])["status"], "complete")
+
+    def test_in_place_media_changes_retry_snapshot(self):
+        original, calls = backups._write_archive, []
+
+        def pack(*args):
+            calls.append(True)
+            if len(calls) == 1:
+                (self.root / "media" / "sample.bin").write_bytes(b"changed in place")
+            return original(*args)
+
+        with mock.patch.object(backups, "_write_archive", side_effect=pack):
+            row = self.backup()
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.contents(row)["media/sample.bin"], b"changed in place")
+        self.assertEqual(list((self.root / "admin-backups").glob(".partial-*")), [])
+
+    def test_unsupported_hard_links_fall_back_to_guarded_snapshot(self):
+        import errno
+        original = backups._write_archive
+
+        def pack(*args):
+            self.assertTrue(backups._LOCAL.activity[str(self.root.resolve())])
+            return original(*args)
+
+        with mock.patch.object(backups.os, "link", side_effect=OSError(errno.EXDEV, "unsupported")), \
+                mock.patch.object(backups, "_write_archive", side_effect=pack):
+            row = self.backup()
+        self.assertEqual(self.contents(row)["media/sample.bin"], b"media" * 2000)
+
+    def test_failed_records_do_not_evict_successful_backups(self):
+        backups.save_settings("admin", {"retain_count": 2})
+        complete = [self.backup(), self.backup()]
+        with store.connect() as db:
+            for index in range(25):
+                db.execute("INSERT INTO admin_backups(id,status,created_at,storage_mode) VALUES(?,'failed',?,'local')",
+                           (str(uuid.uuid4()), 9999999999 + index))
+        backups._retain(2)
+        self.assertEqual(backups.list_backups()["total"], 22)
+        self.assertTrue(all(self.archive(row).exists() for row in complete))
+
+    def test_limit_defaults_and_migration_preserve_customized_limits(self):
+        from vidora import migrations
+        self.assertEqual(backups.get_settings()["max_archive_bytes"], 100 * 1024**3)
+        backups.save_settings("admin", {"max_archive_bytes": 100 * 1024**3})
+        with self.assertRaises(admin.AdminError):
+            backups.save_settings("admin", {"max_archive_bytes": 100 * 1024**3 + 1})
+        for old, expected in ((2 * 1024**3, 100 * 1024**3), (5 * 1024**3, 5 * 1024**3)):
+            with store.connect() as db:
+                db.execute("UPDATE admin_backup_settings SET payload=?", (json.dumps({**backups.DEFAULTS, "max_archive_bytes": old}),))
+                migrations._backup_size_limit(db, "")
+            self.assertEqual(backups.get_settings()["max_archive_bytes"], expected)
 
     def test_pagination_aliases_use_exact_offsets(self):
         with store.connect() as db:
@@ -177,8 +297,11 @@ class BackupTests(unittest.TestCase):
                 restore.restore_archive(self.archive(row), confirm=True, acknowledge_separate_secrets=True)
         backups.save_settings("admin", {"max_archive_bytes": 1024**2})
         (self.root / "media" / "large.bin").write_bytes(b"X" * (2 * 1024**2))
-        with self.assertRaisesRegex(ValueError, "size limit"):
+        with self.assertRaises(admin.AdminError) as raised:
             self.backup()
+        self.assertEqual(raised.exception.status, 413)
+        self.assertIn("預估備份大小", str(raised.exception))
+        self.assertEqual(backups.list_backups()["total"], 1)
         self.assertTrue(self.archive(row).exists())
 
     def test_symlink_metadata_rejected_without_host_privilege(self):

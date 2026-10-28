@@ -8,6 +8,8 @@
   <title>個人觀看紀錄 · Vidora</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/history.css">
+  <link rel="stylesheet" href="/static/timezone.css">
+  <script src="/static/timezone.js" defer></script>
   <script src="/static/update-notice.js" data-app-revision="__VIDORA_APP_REVISION__" defer></script>
   <script src="/static/history.js" defer></script>
 </head>
@@ -16,6 +18,7 @@
     <header class="history-header">
       <a class="history-brand" href="/history" aria-label="Vidora 個人觀看紀錄">vidora</a>
       <h1 id="historyTitle">個人觀看紀錄</h1>
+      <label class="timezone-toggle" data-timezone-toggle></label>
       <p>只列出仍有效的分享連結。開啟後仍須通過分享密碼或電子郵件驗證。</p>
       <div class="history-account" id="historyAccount" hidden>
         <span>目前帳號：<strong id="historyEmail"></strong></span>

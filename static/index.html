@@ -8,6 +8,8 @@
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/app.css">
   <link rel="stylesheet" href="/static/share-manager.css">
+  <link rel="stylesheet" href="/static/timezone.css">
+  <script src="/static/timezone.js" defer></script>
   <link rel="stylesheet" href="/static/captions.css" data-vidora-captions>
 </head>
 <body>
@@ -43,7 +45,7 @@
       <span class="brand-mark">v</span>
         <h1 id="authTitle">Vidora 私人影片庫</h1>
       <p id="authMessage">請使用 Google 帳號登入；新帳號依站台註冊政策加入。</p>
-      <a class="primary-button auth-login" id="googleLoginButton" href="/auth/google">使用 Google 登入 <span>→</span></a>
+      <a class="primary-button auth-login" id="googleLoginButton" href="/login">使用 Google 登入 <span>→</span></a>
     </div>
   </section>
   <div class="app-shell" id="appShell" hidden>
@@ -102,6 +104,7 @@
       </div>
 
       <div class="sidebar-bottom">
+        <label class="timezone-toggle" data-timezone-toggle></label>
         <div class="sidebar-tools" role="group" aria-label="工具">
           <button class="tool-tile" id="openJobCenterButton" type="button" data-open-job-center title="處理工作"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-activity"/></svg><span class="tile-label">處理工作</span><span class="job-center-badge" id="activeJobBadge" hidden></span></button>
           <button class="tool-tile" id="openLexiconButton" type="button" title="翻譯術語"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-languages"/></svg><span class="tile-label">翻譯術語</span></button>
@@ -130,7 +133,6 @@
           <button class="primary-button" id="emptyCreateButton" type="button">建立第一部影片 <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-arrow-right"/></svg></button>
           <button class="text-button empty-url-import" id="emptyUrlImportButton" type="button">或貼上影片網址匯入</button>
         </div>
-        <div class="empty-footnote">逐字稿檢索 · 可附上目前畫面與 Google 搜尋</div>
       </div>
 
       <section id="studyView" class="study-view assistant-collapsed" hidden>
@@ -145,6 +147,7 @@
           </div>
           <nav class="workspace-toolbar" aria-label="影片工具">
             <button class="tool-button" id="readingButton" type="button" title="閱讀摘要與逐字稿"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg><span class="tool-label">閱讀</span></button>
+            <button class="tool-button" id="chaptersButton" type="button" aria-controls="assistantPanel" aria-expanded="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-book-open"/></svg><span class="tool-label">小節</span></button>
             <button class="tool-button" id="shareVideoButton" type="button" title="管理外部唯讀分享連結"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-share"/></svg><span class="tool-label">分享</span></button>
             <button class="tool-button tool-primary" id="askAiToggleButton" type="button" aria-expanded="false" aria-controls="assistantPanel" title="開啟 Ask AI"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-sparkles"/></svg><span class="tool-label">Ask AI</span></button>
             <div class="actions-menu-wrap">
@@ -257,7 +260,6 @@
               </section>
 
               <section class="video-info" aria-label="影片資訊">
-                <p class="video-meta" id="videoMeta">上傳影片與字幕，開始建立你的學習筆記</p>
                 <a class="source-link-header" id="sourceLink" href="#" target="_blank" rel="noopener noreferrer" hidden>原始連結 ↗</a>
                 <div class="tag-editor" id="tagEditor" hidden>
                   <span class="tag-chips" id="videoTagList"></span>
@@ -269,7 +271,7 @@
 
               <section class="import-card card">
                 <div class="import-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-languages"/></svg></div>
-                <div class="import-copy"><strong>讓字幕更符合你的專業</strong><span>管理專有名詞對照，讓 AI 翻譯在整支影片保持一致。</span></div>
+                <div class="import-copy"><strong>影片術語</strong><span>僅套用於這部影片的翻譯。</span></div>
                 <button class="text-button" id="glossaryToggleButton" type="button">管理術語 <span>＋</span></button>
                 <div class="glossary-panel" id="glossaryPanel" hidden>
                   <div class="glossary-inputs"><input id="glossarySource" type="text" placeholder="原文，例如 transformer" aria-label="術語原文"><span aria-hidden="true">→</span><input id="glossaryTarget" type="text" placeholder="繁中，例如 轉換器" aria-label="術語譯名"><button id="addGlossaryButton" type="button">加入</button></div>
@@ -282,8 +284,9 @@
               <div class="assistant-resize-handle" id="assistantResizeHandle" role="separator" aria-label="調整 Ask AI 面板寬度" aria-orientation="vertical" aria-valuemin="320" aria-valuemax="620" aria-valuenow="380" tabindex="0"></div>
               <div class="dock-tabs" role="tablist" aria-label="側邊面板">
                 <button class="dock-tab" id="dockTabAsk" type="button" role="tab" aria-selected="true" aria-controls="assistantCard"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-sparkles"/></svg><span>Ask AI</span></button>
+                <button class="dock-tab" id="dockTabChapters" type="button" role="tab" aria-selected="false" aria-controls="chaptersCard" tabindex="-1">小節</button>
                 <button class="dock-tab" id="dockTabStyle" type="button" role="tab" aria-selected="false" aria-controls="settingsCard"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-sliders"/></svg><span>字幕樣式</span></button>
-                <button class="icon-button assistant-close" id="closeAskAiButton" type="button" aria-label="關閉 Ask AI 面板" title="關閉 Ask AI 面板"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
+                <button class="icon-button assistant-close" id="closeAskAiButton" type="button" aria-label="關閉工具面板" title="關閉工具面板"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
               </div>
               <section class="assistant-card card" id="assistantCard" role="tabpanel" aria-labelledby="dockTabAsk">
                 <div class="assistant-heading">
@@ -292,18 +295,15 @@
                   <button class="text-button assistant-clear" id="clearChatButton" type="button" aria-label="清除聊天記錄" title="清除聊天記錄">清除對話</button>
                 </div>
                 <div class="assistant-intro-block">
-                  <p class="assistant-intro">根據影片逐字稿整理重點。每個回答都能回到對應時間。點選下方建議會直接送出問題。</p>
+                  <p class="assistant-intro">依影片字幕回答，點選引用可跳至對應時間。</p>
                   <div class="suggestion-label">你可以問</div>
                   <div class="suggestion-chips">
                     <button type="button" data-question="這段影片的核心觀念是什麼？">核心觀念</button>
-                    <button type="button" data-question="目前播放到這裡，這一段在講什麼？">目前畫面</button>
+                    <button type="button" data-question="目前播放到這裡，這一段在講什麼？">目前段落</button>
                     <button type="button" data-question="請依照影片順序列出關鍵步驟。">關鍵步驟</button>
-                    <button type="button" data-question="依影片原文摘要列出常見問題與答案。">摘要 FAQ</button>
                   </div>
                 </div>
-                <div class="chat-messages" id="chatMessages" aria-live="polite">
-                  <div class="assistant-welcome"><span>✳</span><p>準備好時，直接問我關於影片的內容。</p></div>
-                </div>
+                <div class="chat-messages" id="chatMessages" aria-live="polite"></div>
                 <form class="ask-form" id="askForm">
                   <textarea id="questionInput" rows="2" placeholder="問一個關於影片的問題…" aria-label="問題內容"></textarea>
                   <div class="ask-context-controls">
@@ -318,19 +318,20 @@
                     <canvas id="askFramePreview" class="ask-frame-preview" width="640" height="360" aria-label="目前影片畫面預覽"></canvas>
                     <button type="button" id="removeFrameButton" aria-label="移除畫面附件" title="移除畫面附件"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
                   </div>
-                  <div class="ask-bottom"><span>影片字幕是主要回答來源</span><button type="button" class="stop-generation-button" id="stopGenerationButton" hidden aria-label="停止生成">■ 停止</button><button type="submit" aria-label="送出問題"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-arrow-up"/></svg></button></div>
+                  <div class="ask-bottom"><button type="button" class="stop-generation-button" id="stopGenerationButton" hidden aria-label="停止生成">■ 停止</button><button type="submit" aria-label="送出問題"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-arrow-up"/></svg></button></div>
                 </form>
                 <div class="privacy-note"><span aria-hidden="true">⌁</span> 問題送出時會附上所選上下文</div>
               </section>
 
+              <section class="assistant-card chapters-card card" id="chaptersCard" role="tabpanel" aria-labelledby="dockTabChapters" hidden><div id="chaptersContent"></div></section>
               <section class="settings-card card" id="settingsCard" role="tabpanel" aria-labelledby="dockTabStyle" hidden>
                 <div class="settings-head">
-                  <strong>字幕樣式</strong><small>調整字幕在畫面上的顯示方式，變更會即時套用到播放器。</small>
+                  <strong>字幕樣式</strong>
                 </div>
                 <button class="settings-toggle" id="settingsToggle" type="button" aria-expanded="true" hidden><span class="settings-icon">☷</span><span><strong>播放偏好</strong><small>調整字幕顯示方式</small></span><b>⌄</b></button>
                 <div class="settings-body" id="settingsBody">
                   <div class="caption-style-groups" id="captionStylePanel"></div>
-                  <p class="settings-note" id="captionFormatNote"></p>
+                  <p class="settings-note" id="captionFormatNote" hidden></p>
                   <div class="caption-style-actions">
                     <button class="text-button" type="button" id="resetCaptionStyleButton">重設為預設樣式</button>
                   </div>
@@ -345,7 +346,7 @@
   </div>
   <dialog class="app-dialog url-import-dialog" id="videoUrlDialog" aria-labelledby="addVideoTitle">
     <div class="add-video-header">
-      <div><h2 id="addVideoTitle">新增影片</h2><p>貼上影片網址，或選取本機影片加入學習庫。</p></div>
+      <div><h2 id="addVideoTitle">新增影片</h2></div>
       <button class="icon-button" id="closeAddVideoButton" type="button" aria-label="關閉新增影片視窗"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
     </div>
     <div class="add-video-tabs" role="tablist" aria-label="新增影片方式">
@@ -425,7 +426,7 @@
   </dialog>
   <dialog class="app-dialog reading-dialog" id="readingDialog" aria-labelledby="readingTitle">
     <div class="reading-dialog-header">
-      <div><h2 id="readingTitle">摘要與逐字稿</h2><p id="readingSubtitle"></p></div>
+      <div><h2 id="readingTitle">摘要與逐字稿</h2></div>
       <button class="icon-button" id="closeReadingButton" type="button" aria-label="關閉閱讀視窗"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
     </div>
     <p class="reading-status" id="readingStatus" hidden></p>
@@ -632,7 +633,7 @@
         <button class="icon-button" id="closeJobCenterButton" type="button" aria-label="關閉處理工作"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
       </div>
     </div>
-    <p class="job-dialog-note" id="jobCenterNote">工作會在頁面關閉後繼續執行；重新啟動服務後會從上一個完成的階段接續。</p>
+    <p class="job-dialog-note" id="jobCenterNote">關閉頁面後，工作仍會繼續執行。</p>
     <div class="job-center-list" id="jobCenterList" role="list"></div>
   </dialog>
 
@@ -700,6 +701,7 @@
         <label class="share-check"><input id="shareWatermarkEnabled" type="checkbox" checked> 顯示視覺浮水印（含已驗證的收件者與時間）</label>
         <label for="shareWatermarkText">浮水印文字<input id="shareWatermarkText" type="text" maxlength="80" value="僅供授權觀看"></label>
         <label class="share-check"><input id="shareSubtitlesEnabled" type="checkbox" checked> 允許觀看現有字幕（原文／中文／雙語）</label>
+        <label class="share-check"><input id="shareChaptersEnabled" type="checkbox"> 公開影片小節（唯讀與跳播）</label>
         <p class="share-manager-help">浮水印僅供嚇阻，不是 DRM；隱藏下載按鈕也無法防止錄影、截圖或技術性下載。</p>
         <button class="share-primary" id="shareCreateButton" type="submit">建立分享連結</button>
       </fieldset>
@@ -713,6 +715,9 @@
   <script src="/static/update-notice.js" data-app-revision="__VIDORA_APP_REVISION__" defer></script>
   <script src="/static/share-manager.js" defer></script>
   <script src="/static/captions.js" defer></script>
+  <script src="/static/ask-suggestions.js" defer></script>
+  <script src="/static/chapters.js" defer></script>
+  <script src="/static/watch-activity.js" defer></script>
   <script src="/static/app.js" defer></script>
 </body>
 </html>

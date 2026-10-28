@@ -164,6 +164,27 @@ class ShareAIRouteTests(ApiTestCase):
         body, _ = self.open(created)
         self.assertEqual(body["view"]["ai"]["anonymous"]["remaining"], 1)
 
+    def test_structured_suggestions_share_one_charge_with_the_answer(self):
+        from .test_ask_suggestions import SUGGESTIONS
+        created = self.create()
+        self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 2})
+        self.open(created)
+        reply = json.dumps({"answer": ANSWER, "suggestions": SUGGESTIONS})
+        with mock.patch.object(server.ai, "complete", side_effect=lambda *a, **k: usage.call(
+                PROVIDER, "chat", lambda: reply)) as complete:
+            status, _, body = self.ask(created)
+        self.assertEqual(status, 200, body)
+        answer = json.loads(body)
+        self.assertEqual(answer["answer"], ANSWER)
+        self.assertEqual(answer["suggestions"], SUGGESTIONS)
+        self.assertEqual(answer["metadata"]["suggestions"], SUGGESTIONS)
+        self.assertEqual(answer["messages"], [], "anonymous questions only live in the page")
+        complete.assert_called_once()
+        self.assertTrue(complete.call_args.kwargs["json_mode"])
+        self.assertIn('"suggestions"', complete.call_args.args[0][0]["content"])
+        self.assertEqual(self.query("SELECT COUNT(*) AS total FROM ai_usage")[0]["total"], 1)
+        self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["ai_anonymous_used"], 1)
+
     def test_requests_need_a_request_id_and_a_resend_is_refused_after_one_charge(self):
         created = self.create()
         self.configure(created["id"], {"allow_ai": True, "ai_anonymous_limit": 5})
@@ -245,6 +266,8 @@ class ShareAIRouteTests(ApiTestCase):
         self.assertEqual(status, 200, body)
         answer = json.loads(body)
         self.assertEqual((answer["answer"], answer["cancelled"], answer["sources"]), ("", True, []))
+        self.assertNotIn("suggestions", answer)
+        self.assertNotIn("suggestions", answer["metadata"])
         self.assertIn("已停止", answer["notice"])
         self.assertEqual(stop.call_count, 1)
         self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["ai_anonymous_used"], 1)
@@ -413,6 +436,9 @@ class ShareAIRouteTests(ApiTestCase):
         self.assertEqual(answer["messages"][1]["content"], ANSWER)
         self.assertEqual(answer["messages"][1]["sources"][0]["source_text"], "Hello")
         self.assertEqual(answer["messages"][1]["context"]["video_id"], self.video["id"])
+        suggestions = answer["suggestions"]
+        self.assertEqual([len(suggestions[key]) for key in ("similar", "related")], [3, 3])
+        self.assertEqual(answer["messages"][1]["metadata"]["suggestions"], suggestions)
         self.assertEqual(self.query("SELECT COUNT(*) AS total FROM chat_messages")[0]["total"], 0)
 
         opened_body, _ = self.open(created, viewer)
@@ -420,6 +446,7 @@ class ShareAIRouteTests(ApiTestCase):
         self.assertEqual(view["ai"]["memory"], {"enabled": True, "authenticated": True, "scope": "viewer"})
         self.assertEqual([item["content"] for item in view["ai"]["messages"]],
                          ["對方說了什麼？", ANSWER])
+        self.assertEqual(view["ai"]["messages"][1]["metadata"]["suggestions"], suggestions)
         status, _, body = self.history(created, f"{self.view_cookie}; {viewer}")
         self.assertEqual(status, 200, body)
         self.assertEqual(len(json.loads(body)["messages"]), 2)

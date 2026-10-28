@@ -4,7 +4,7 @@ import os
 import re
 import urllib.parse
 
-from . import auth, captions, membership, search, share_ai, sharing, store
+from . import activity, admin, auth, captions, membership, search, share_ai, sharing, store
 
 
 class ShareRoutes:
@@ -16,10 +16,13 @@ class ShareRoutes:
             self.send_header("X-Robots-Tag", "noindex, nofollow, noarchive")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            login_page = re.fullmatch(rf"/s/{sharing.TOKEN_PATTERN}/login/?", urllib.parse.urlsplit(self.path).path)
+            challenge_source = " https://challenges.cloudflare.com" if login_page else ""
             self.send_header("Content-Security-Policy", (
-                "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
-                "media-src 'self' blob:; connect-src 'self'; form-action 'self'; "
+                f"default-src 'none'; script-src 'self'{challenge_source}; style-src 'self'; img-src 'self'; "
+                f"media-src 'self' blob:; connect-src 'self'{challenge_source}; form-action 'self'; "
                 "frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+                + (f"; frame-src{challenge_source}" if login_page else "")
             ))
         super().end_headers()
 
@@ -94,12 +97,16 @@ class ShareRoutes:
         return {**user, "email_verified": True} if user else None
 
     def _share_google_start(self, token):
-        self._body(limit=4096)
+        payload = self._body(limit=4096)
         info = sharing.share_info(token)
         if not info["google_required"]:
             raise sharing.ShareError(400, "這個分享連結不需要 Google 驗證。")
         if not self._login_admission("start"):
             return
+        try:
+            auth.verify_turnstile(payload.get("cf-turnstile-response"))
+        except ValueError as error:
+            return self._error(403, error)
         state = auth.new_state(share_token=token)
         return self._json(200, {"authorization_url": auth.build_authorization_url(state, select_account=True)},
                           [(auth.STATE_COOKIE_NAME, state, auth.OAUTH_STATE_TTL_SECONDS, self._secure_auth_cookie())])
@@ -221,6 +228,7 @@ class ShareRoutes:
             "duration_ms": share["duration_ms"], "media_url": prefix + "media", "caption_tracks": tracks,
             "playback": self._playback_payload(self._share_playback_video(share), prefix),
             "captions": caption_data,
+            "chapters": sharing.chapter_view_payload(token, session, share["video_id"]),
             "watermark": {"enabled": bool(share["watermark_enabled"]), "text": share["watermark_text"],
                           "viewer": access["viewer_email"]},
             "ai": self._share_ai_payload(share["id"], access),
@@ -359,6 +367,15 @@ class ShareRoutes:
             mime_type = "application/octet-stream"
         return self._stream_object(share["media_key"], mime_type, cache_control="no-store", access_check=allowed)
 
+    def _share_watch(self, token, video_id=None):
+        if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+            return self._error(415, "觀看事件只接受 application/json。")
+        result = activity.record_share_watch(
+            token, self._cookie(sharing.VIEW_COOKIE), self._share_viewer({}),
+            self._body(limit=4096), video_id=video_id,
+        )
+        return self._json(200, result)
+
     def _share_progress(self, token, video_id, method):
         access = self._shared_access(token, video_id)
         share = access["share"]
@@ -395,6 +412,13 @@ class ShareRoutes:
         if method in {"POST", "DELETE"} and not self._require_same_origin():
             return
         try:
+            if method == "GET" and action in {"login", "login/"}:
+                info = sharing.share_info(token)
+                if not info["google_required"]:
+                    return self._redirect(f"/s/{token}/")
+                if action == "login/":
+                    return self._redirect(f"/s/{token}/login")
+                return self._static("share-login.html")
             if method == "GET" and action == "info":
                 return self._json(200, sharing.share_info(token, self._share_google_identity(token)))
             if method == "GET" and action == "viewer":
@@ -406,11 +430,21 @@ class ShareRoutes:
                 return self._json(202, result)
             if method == "POST" and action == "open":
                 return self._share_open(token)
+            if method == "POST" and action == "watch":
+                return self._share_watch(token)
+            watch = re.fullmatch(r"videos/([A-Za-z0-9-]+)/watch", action or "")
+            if method == "POST" and watch:
+                return self._share_watch(token, watch[1])
             if method in {"GET", "POST"} and action == "progress":
                 return self._share_progress(token, None, method)
             if method == "GET" and action == "status":
                 access = self._shared_access(token)
                 return self._json(200, {"active": True, "expires_at": sharing._iso(access["expires_at"])})
+            if method == "GET" and action == "view":
+                access = self._shared_access(token)
+                if access["share"].get("folder_id") is not None:
+                    raise sharing.ShareError(404, "請先選取分享影片。")
+                return self._json(200, {"view": self._share_view_payload(token, access)})
             if method == "GET" and action == "videos":
                 return self._json(200, {"folder": sharing.folder_view(token, self._cookie(sharing.VIEW_COOKIE))})
             if method in {"GET", "DELETE"} and action == "ai":
@@ -452,7 +486,7 @@ class ShareRoutes:
             if method == "GET" and action in {"captions/original.vtt", "captions/translated.vtt", "captions/bilingual.vtt"}:
                 return self._share_captions(token, action.split("/")[1].split(".")[0])
             return self._json(404, {"error": "找不到這個分享操作。"})
-        except sharing.ShareError as error:
+        except (sharing.ShareError, admin.AdminError) as error:
             return self._json(error.status, {"error": str(error)})
         except (ValueError, TypeError):
             return self._json(400, {"error": "分享驗證格式不正確。"})

@@ -11,8 +11,13 @@
   <link rel="stylesheet" href="/static/app.css">
   <link rel="stylesheet" href="/static/captions.css" data-vidora-captions>
   <link rel="stylesheet" href="/static/share.css">
+  <link rel="stylesheet" href="/static/timezone.css">
+  <script src="/static/timezone.js" defer></script>
   <script src="/static/update-notice.js" data-app-revision="__VIDORA_APP_REVISION__" defer></script>
   <script src="/static/captions.js" defer></script>
+  <script src="/static/ask-suggestions.js" defer></script>
+  <script src="/static/chapters.js" defer></script>
+  <script src="/static/watch-activity.js" defer></script>
   <script src="/static/share.js" defer></script>
 </head>
 <body class="share-viewer">
@@ -37,10 +42,8 @@
           <h2 class="sidebar-heading" id="shareFolderTitle">影片清單</h2>
           <p class="library-hint" id="shareListToggleLabel">影片清單</p>
           <p class="library-hint" id="shareFolderChanges" role="status" hidden></p>
-          <p class="library-hint" id="shareListHelp">只顯示擁有者選取的影片；切換影片不另計觀看次數。</p>
           <button class="text-button" id="shareFolderRefresh" type="button">重新整理影片清單</button>
           <ul class="video-nav" id="shareFolderVideos" aria-label="獲准觀看的影片"></ul>
-          <p class="library-hint" id="shareListCurrent" hidden></p>
         </section>
       </div>
     </aside>
@@ -51,8 +54,10 @@
             <div class="title-row"><h1 id="shareTitle" tabindex="-1">分享影片</h1></div>
             <p class="video-original-title" id="shareOriginalTitle" hidden></p>
           </div>
+          <label class="timezone-toggle" data-timezone-toggle></label>
           <nav class="workspace-toolbar" id="shareWorkspaceToolbar" aria-label="影片工具" hidden>
             <button class="tool-button" id="shareCaptionSettingsButton" type="button" aria-controls="shareDock" aria-expanded="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span class="tool-label">字幕樣式</span></button>
+            <button class="tool-button" id="shareChaptersButton" type="button" aria-controls="shareDock" aria-expanded="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span class="tool-label">小節</span></button>
             <button class="tool-button tool-primary" id="shareAskToggleButton" type="button" aria-controls="shareDock" aria-expanded="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg><span class="tool-label">Ask AI</span></button>
             <div class="actions-menu-wrap" id="shareActionsWrap">
               <button class="tool-button tool-more" id="shareMoreActionsButton" type="button" aria-label="更多動作" aria-controls="shareActionsMenu" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg><span class="tool-label">更多</span></button>
@@ -97,7 +102,7 @@
               <p id="shareGoogleStatus" role="status" aria-live="polite"></p>
               <button id="shareGoogleLogin" type="button" aria-describedby="shareGoogleHelp">使用 Google 驗證</button>
             </div>
-            <p id="sharePrivacy">觀看密碼不會放入網址或瀏覽器儲存空間。Google 驗證返回後，請視需要重新輸入觀看密碼。每次新開或重新載入頁面並成功解鎖，會計為一次觀看。</p>
+            <p id="sharePrivacy">觀看密碼不會放入網址或瀏覽器儲存空間。Google 驗證返回後，請視需要重新輸入觀看密碼。每次新開或重新載入頁面並成功解鎖，會計為一次觀看；切換影片不另計次。</p>
             <button class="primary" id="shareUnlockButton" type="submit">驗證並觀看</button>
           </fieldset>
         </form>
@@ -137,7 +142,6 @@
             <button id="shareClearSnapshot" type="button">清除截圖</button>
           </figure>
           <div class="video-info">
-            <p class="video-meta" id="shareVideoMeta"></p>
             <p class="share-expiry" id="shareExpiry"></p>
             <a class="source-link-header" id="shareHistoryLink" href="/history" hidden>個人觀看紀錄</a>
           </div>
@@ -145,6 +149,7 @@
             <aside class="assistant-column" id="shareDock" aria-label="學習工具" hidden>
               <div class="dock-tabs" role="tablist" aria-label="學習工具分頁">
                 <button class="dock-tab" id="shareDockTabAsk" type="button" role="tab" aria-controls="shareAsk" aria-selected="false" tabindex="-1" hidden><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg>Ask AI</button>
+                <button class="dock-tab" id="shareDockTabChapters" type="button" role="tab" aria-controls="shareChapters" aria-selected="false" tabindex="-1" hidden>小節</button>
                 <button class="dock-tab" id="shareDockTabStyle" type="button" role="tab" aria-controls="shareCaptionSettings" aria-selected="false" tabindex="-1" hidden><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>字幕樣式</button>
                 <button class="icon-button assistant-close" id="shareDockClose" type="button" aria-label="關閉側邊面板"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
               </div>
@@ -157,13 +162,12 @@
             <p class="share-ask-quota" id="shareAskQuota" role="status" aria-live="polite"></p>
             <p class="share-ask-memory" id="shareAskMemory" role="status" aria-live="polite"></p>
             <div class="assistant-intro-block" id="shareAskIntro">
-              <p class="assistant-intro">根據這部分享影片的逐字稿整理重點。每個回答都能回到對應時間；對話只會保存在你自己的觀看範圍。</p>
+              <p class="assistant-intro">依影片字幕回答，點選引用可跳至對應時間。對話只會保存在你自己的觀看範圍。</p>
               <div class="suggestion-label">你可以問</div>
               <div class="suggestion-chips" id="shareAskSuggestions">
                 <button type="button" data-question="這段影片的核心觀念是什麼？">核心觀念</button>
-                <button type="button" data-question="目前播放到這裡，這一段在講什麼？">目前畫面</button>
+                <button type="button" data-question="目前播放到這裡，這一段在講什麼？">目前段落</button>
                 <button type="button" data-question="請依照影片順序列出關鍵步驟。">關鍵步驟</button>
-                <button type="button" data-question="依影片原文摘要列出常見問題與答案。">摘要 FAQ</button>
               </div>
             </div>
             <div class="chat-messages" id="shareAskHistory" role="log" aria-label="對話紀錄" aria-live="polite"></div>
@@ -176,9 +180,8 @@
                 <label class="toggle-chip" id="shareAskWebSearchToggle" hidden><input id="shareAskWebSearch" type="checkbox"><span>網路搜尋</span></label>
                 <button class="ask-time-badge" id="shareAskTime" type="button" disabled title="跟著目前播放時間">0:00</button>
               </div>
-              <p class="privacy-note share-ask-help" id="shareAskHelp">優先依這部分享影片的字幕與你自願附上的截圖回答；只有你勾選網路搜尋時才會補充外部資料，並標明引用來源。調整字幕不影響提問內容。</p>
+              <p class="privacy-note share-ask-help" id="shareAskHelp">提問會附上相關字幕與你選取的截圖；勾選網路搜尋時，才會查詢外部資料。</p>
               <div class="ask-bottom">
-                <span>影片字幕是主要回答來源</span>
                 <button class="stop-generation-button" id="shareAskStop" type="button" hidden aria-label="停止生成">■ 停止</button>
                 <button id="shareAskSubmit" type="submit" aria-label="送出提問"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button>
               </div>
@@ -187,12 +190,13 @@
             <ul class="share-ask-sources sr-only" id="shareAskSources" aria-label="引用字幕"></ul>
             <ul class="share-ask-sources share-ask-web-sources sr-only" id="shareAskWebSources" aria-label="外部網路來源" hidden></ul>
           </section>
+          <section class="assistant-card chapters-card card" id="shareChapters" role="tabpanel" aria-labelledby="shareDockTabChapters" hidden><div id="shareChaptersContent"></div></section>
           <section class="settings-card card" id="shareCaptionSettings" role="tabpanel" aria-labelledby="shareDockTabStyle" hidden>
             <fieldset id="shareCaptionFields" disabled hidden>
               <legend>字幕樣式</legend>
               <div id="shareCaptionStylePanel"></div>
               <div class="settings-footer">
-                <p class="share-caption-help">調整僅儲存在此瀏覽器的此分享／影片，不會修改分享者資料；清除調整不影響播放位置、速度或音量。</p>
+                <p class="share-caption-help">調整僅儲存在此瀏覽器的此分享／影片，不會修改分享者資料。</p>
                 <button class="text-button" id="shareResetSettings" type="button" disabled>恢復分享者預設</button>
               </div>
             </fieldset>
