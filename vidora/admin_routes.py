@@ -5,7 +5,7 @@ import re
 import tempfile
 import urllib.parse
 
-from . import access, activity, admin, alerts, auth, backups, costs, login_limits, membership, pricing_catalog, quality, rate_limits, sharing, store, updates
+from . import access, activity, admin, alerts, auth, backups, costs, login_limits, membership, pricing_catalog, quality, rate_limits, search, sharing, store, updates
 
 DEFAULT_MAX_UPLOAD_BYTES = 2 * 1024**3
 
@@ -108,7 +108,8 @@ class AdminRoutes:
         single = {"overview": admin.overview, "health": admin.health, "retention": admin.retention,
                   "login-rate-limit": login_limits.settings,
                   "api-rate-limits": rate_limits.settings, "updates": updates.status,
-                  "transcription-retries": admin.transcription_retry_settings}
+                  "transcription-retries": admin.transcription_retry_settings,
+                  "web-search": search.settings}
         single.update({"alerts/settings": alerts.get_settings, "backups/settings": backups.get_settings, "budgets": costs.get_budgets})
         lists = {"users": admin.list_users, "services": admin.list_services, "keys": admin.list_keys,
                  "alerts": alerts.list_alerts, "backups": backups.list_backups, "pricing": costs.list_pricing}
@@ -252,6 +253,8 @@ class AdminRoutes:
             return self._json(200, login_limits.save_settings(actor, payload))
         if method == "PUT" and suffix == "api-rate-limits":
             return self._json(200, rate_limits.save_settings(actor, payload))
+        if method == "PUT" and suffix == "web-search":
+            return self._json(200, search.save_settings(actor, payload))
         if method == "PUT" and suffix == "transcription-retries":
             return self._json(200, admin.save_transcription_retry_settings(actor, payload))
         if method == "PUT" and suffix in {"alerts/settings", "backups/settings", "budgets"}:

@@ -16,6 +16,7 @@ const SECTIONS = {
   retention: { title: "資料保留政策", eyebrow: "KEEP ONLY WHAT YOU NEED", description: "設定紀錄保留期限，讓系統定期維護；必要時也可手動執行清理。" },
   "login-rate-limit": { title: "登入限流", eyebrow: "LOGIN ADMISSION CONTROL", description: "全站登入與 OAuth callback 保護；僅完整管理員可設定，不影響訪客分享的獨立限流。" },
   "api-rate-limits": { title: "API 限流", eyebrow: "EXPENSIVE ENDPOINTS, BOUNDED", description: "限制 Ask AI、影片上傳、網址匯入與管理端點的請求頻率與並行數；超限回傳 429 與 Retry-After。" },
+  "web-search": { title: "網路搜尋", eyebrow: "LIVE SOURCES, YOUR KEYS", description: "設定 Ask AI 使用的搜尋供應商與加密金鑰；資料庫金鑰優先於環境變數，只顯示指紋不回讀。" },
   roles: { title: "管理角色", eyebrow: "LEAST PRIVILEGE BY DESIGN", description: "管理角色僅能由部署環境授予。每次 API 都重新驗證權限，無法在網頁自行升級。" },
   alerts: { title: "異常通知", eyebrow: "KNOW BEFORE IT ESCALATES", description: "集中追蹤失敗率、卡住工作、請求配額及預算警示；可啟用自訂 HTTPS Webhook。" },
   backups: { title: "備份與復原", eyebrow: "RECOVERY WITH CONFIDENCE", description: "排程資料庫與本機媒體備份，支援備份檔上傳、驗證、下載與安全還原。", create: "立即備份" },
@@ -24,7 +25,7 @@ const SECTIONS = {
   pricing: { title: "模型單價", eyebrow: "TRANSPARENT TOKEN PRICING", description: "手動單價優先；未匹配時使用自動同步的 models.dev 價格目錄。變更不會追溯重算歷史請求。", create: "新增模型單價" },
   budgets: { title: "月預算", eyebrow: "WARN, NEVER BLOCK", description: "設定全站與每使用者的 UTC 月預算及警示比例；僅供估算警示，不取代原有請求次數配額。" },
 };
-const SECTION_CAPABILITIES = { "login-rate-limit": "settings.read", "api-rate-limits": "settings.read", retention: "settings.read", pricing: "pricing.read", budgets: "budgets.read", roles: "users.read" };
+const SECTION_CAPABILITIES = { "login-rate-limit": "settings.read", "api-rate-limits": "settings.read", "web-search": "settings.read", retention: "settings.read", pricing: "pricing.read", budgets: "budgets.read", roles: "users.read" };
 const ROLE_LABELS = { admin: "完整管理員", operator: "營運管理", viewer: "唯讀檢視" };
 function can(capability) { return adminState.session?.admin_capabilities?.includes(capability) === true; }
 function canView(section) {
@@ -537,6 +538,7 @@ async function loadSection() {
     else if (section === "updates") content = renderUpdates(data);
     else if (section === "login-rate-limit") content = renderLoginRateLimit(data);
     else if (section === "api-rate-limits") content = renderApiRateLimits(data);
+    else if (section === "web-search") content = renderWebSearch(data);
     else content = renderRetention(data);
     $("#pageContent").replaceChildren(content);
     $("#updatedAt").textContent = `更新於 ${utcDate(new Date().toISOString())} ${timeLabel()}`;
@@ -1792,6 +1794,90 @@ function renderApiRateLimits(data) {
     element("p", "panel-copy", `冷卻期間共記錄 ${number(data.recent_blocks)} 次超限請求。連續觸發會進入「異常通知」的 API 限流警示。`),
     element("p", "panel-copy", "限流以單一程序內的記憶體計數為準；Vidora 重啟後計數歸零，設定與告警紀錄仍保留。"));
   root.append(panel, note);
+  return root;
+}
+
+function renderWebSearch(data) {
+  if (!Array.isArray(data.providers) || data.providers.length === 0) throw new Error("網路搜尋設定格式不正確。");
+  const writable = can("settings.write");
+  const root = element("div", "retention-layout");
+  const panel = element("section", "panel");
+  panel.append(panelHeading("搜尋供應商與金鑰", "資料庫中的加密金鑰優先於環境變數；儲存後下一次 Ask AI 即生效。"));
+  if (data.notice) panel.append(element("p", "form-error", data.notice));
+  if (!data.encryption_ready) {
+    panel.append(element("p", "form-error", "目前無法加密金鑰，請確認部署已設定 VIDORA_KEY_ENCRYPTION_KEY；仍可調整供應商與備援。"));
+  }
+  const form = element("form", "retention-form");
+  const fields = element("div", "form-fields");
+  const provider = inputField("provider", "主要供應商", data.provider, {
+    choices: data.providers.map((item) => [item.id, item.label]),
+    disabled: !writable,
+  });
+  provider.input.id = "web-search-provider";
+  provider.node.querySelector("label").htmlFor = provider.input.id;
+  const fallback = checkboxField("fallback_enabled", "主要供應商無法使用時，自動改用另一個供應商", data.fallback_enabled, !writable);
+  fields.append(provider.node, fallback.node);
+  const keyInputs = {};
+  const clearInputs = {};
+  data.providers.forEach((item) => {
+    const block = element("div");
+    const source = item.source === "database" ? "資料庫（加密）" : item.source === "environment" ? "環境變數" : "未設定";
+    block.append(element("h3", "", item.label), element("p", "panel-copy",
+      `狀態：${item.configured ? "已設定" : "未設定"}｜來源：${source}${item.fingerprint ? `｜指紋：${item.fingerprint}` : ""}${item.environment_configured ? "｜環境變數亦有設定" : ""}`));
+    if (item.error) block.append(element("p", "form-error", item.error));
+    const key = inputField(`${item.id}_key`, `${item.label} API 金鑰`, "", {
+      type: "password",
+      maxLength: 512,
+      placeholder: item.configured ? "留空以保留現有金鑰" : "貼上 API 金鑰",
+      help: `也可由部署環境的 ${item.env} 提供；留空不會變更目前已儲存的金鑰。`,
+      disabled: !writable || !data.encryption_ready,
+      autoComplete: "new-password",
+    });
+    key.input.id = `web-search-${item.id}-key`;
+    key.node.querySelector("label").htmlFor = key.input.id;
+    keyInputs[item.id] = key.input;
+    block.append(key.node);
+    const clear = checkboxField(`clear_${item.id}`, `清除已儲存的 ${item.label} 金鑰`, false, !writable || !item.stored);
+    clearInputs[item.id] = clear.input;
+    block.append(clear.node);
+    fields.append(block);
+  });
+  const docs = element("p", "panel-copy");
+  docs.append(
+    element("a", "", "SerpKite 文件"), document.createTextNode("、"),
+    element("a", "", "Exa 文件"),
+    document.createTextNode("。金鑰僅以加密形式儲存，畫面不會回讀明文。"),
+  );
+  const links = docs.querySelectorAll("a");
+  links[0].href = "https://serpkite.com/docs";
+  links[1].href = "https://exa.ai/docs";
+  links.forEach((link) => { link.target = "_blank"; link.rel = "noreferrer"; });
+  fields.append(docs);
+  const save = element("button", "button primary", "儲存網路搜尋設定");
+  save.type = "submit";
+  save.disabled = !writable;
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (save.disabled || !writable || !form.reportValidity()) return;
+    const body = { provider: provider.input.value, fallback_enabled: fallback.input.checked };
+    for (const item of data.providers) {
+      const value = keyInputs[item.id].value.trim();
+      if (value) body[`${item.id}_key`] = value;
+      if (clearInputs[item.id].checked) body[`clear_${item.id}`] = true;
+    }
+    save.disabled = true;
+    try {
+      await api("/api/admin/web-search", { method: "PUT", body });
+      notify("網路搜尋設定已儲存，下一次 Ask AI 即會使用。");
+      if (adminState.active === "web-search") await loadSection();
+    } catch (error) { notify(error.message, true); }
+    finally { save.disabled = !writable; }
+  });
+  const actions = element("div", "form-actions");
+  actions.append(save);
+  form.append(fields, actions);
+  panel.append(form);
+  root.append(panel);
   return root;
 }
 

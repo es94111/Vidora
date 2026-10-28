@@ -1422,12 +1422,12 @@ async function guestAskAiParity() {
   assert.equal(noPage.el("shareAskWebSearch").checked, false);
 
   const policy = { enabled: true, anonymous: { configured: true, limit: 4, remaining: 4 }, revision: 2,
-    web_search: { available: true, label: "Google Custom Search" } };
+    web_search: { available: true, label: "SerpKite" } };
   const server = guestServer({ aiPolicy: policy });
   const page = await guest(server);
   await page.fire("shareUnlockForm", "submit");
   assert.equal(page.el("shareAskWebSearchToggle").hidden, false);
-  assert.match(page.el("shareAskWebSearchToggle").title, /Google Custom Search/);
+  assert.match(page.el("shareAskWebSearchToggle").title, /SerpKite/);
   assert.equal(page.el("shareAskWebSources").hidden, true, "No external references are shown before one arrives");
 
   page.el("shareAskQuestion").value = "這段在說什麼？";

@@ -1074,6 +1074,27 @@ def _independent_ai_activity(db, owner):
     activity.install_ai_schema(db)
 
 
+def _web_search_settings(db, owner):
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS web_search_settings (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            provider TEXT NOT NULL DEFAULT '',
+            fallback_enabled INTEGER NOT NULL DEFAULT 1,
+            serpkite_ciphertext TEXT NOT NULL DEFAULT '',
+            serpkite_fingerprint TEXT NOT NULL DEFAULT '',
+            exa_ciphertext TEXT NOT NULL DEFAULT '',
+            exa_fingerprint TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    db.execute(
+        "INSERT OR IGNORE INTO web_search_settings(id, updated_at) VALUES (1, ?)",
+        (_now(),),
+    )
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -1116,6 +1137,7 @@ MIGRATIONS = (
     (39, "backup_size_limit", _backup_size_limit),
     (40, "administrator_activity", _activity_records),
     (41, "independent_ai_activity_retention", _independent_ai_activity),
+    (42, "web_search_providers", _web_search_settings),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

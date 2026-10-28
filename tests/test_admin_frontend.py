@@ -137,7 +137,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertEqual(sections, {
             "overview", "users", "roles", "jobs", "activity", "services", "keys", "usage", "costs",
             "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit",
-            "health", "updates", "retention", "login-rate-limit", "api-rate-limits",
+            "health", "updates", "retention", "login-rate-limit", "api-rate-limits", "web-search",
         })
         self.assertIn('src="/static/admin-operations.js"', self.page)
         self.assertIn('src="/static/admin-updates.js"', self.page)

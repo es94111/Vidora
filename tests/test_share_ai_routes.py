@@ -93,7 +93,7 @@ class ShareAIRouteTests(ApiTestCase):
             "enabled": False, "anonymous": {"configured": False, "limit": None, "remaining": None}, "revision": 0,
             # The guest page offers the same switches a signed-in viewer has, so
             # the payload says whether web search is usable without naming keys.
-            "web_search": {"available": False, "label": "Google Custom Search"},
+            "web_search": {"available": False, "label": "SerpKite"},
             # Anonymous guests keep their conversation only in the page; a
             # signed-in viewer gets isolated memory for this share and video.
             "memory": {"enabled": False, "authenticated": False, "scope": "anonymous"},
@@ -341,8 +341,8 @@ class ShareAIRouteTests(ApiTestCase):
         answer = json.loads(body)
         self.assertEqual(answer["web_sources"], [])
         self.assertIn("這個分享連結目前沒有啟用網路搜尋", answer["notice"])
-        self.assertNotIn("GOOGLE_SEARCH_API_KEY", answer["notice"])
-        self.assertNotIn("GOOGLE_SEARCH_ENGINE_ID", answer["notice"])
+        self.assertNotIn("SERPKITE_API_KEY", answer["notice"])
+        self.assertNotIn("EXA_API_KEY", answer["notice"])
 
     def test_a_failing_search_only_costs_the_search_and_keeps_the_answer_chargeable(self):
         created = self.create()

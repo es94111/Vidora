@@ -38,6 +38,11 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn("abcdef123456", cleaned)
         self.assertIn("download failed", cleaned)
 
+    def test_search_provider_keys_are_hidden(self):
+        cleaned = jobs.redact("SERPKITE_API_KEY=serp-secret EXA_API_KEY: exa-secret")
+        self.assertNotIn("serp-secret", cleaned)
+        self.assertNotIn("exa-secret", cleaned)
+
     def test_signed_urls_and_cookies_are_hidden(self):
         cleaned = jobs.redact(
             "GET https://cdn.example.com/v.mp4?token=secret123&expires=99 Cookie: vidora_session=xyz"

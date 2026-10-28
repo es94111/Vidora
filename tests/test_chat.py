@@ -383,9 +383,13 @@ class VisionCapabilityTests(ApiTestCase):
         self.storage.objects["local/media.mp4"] = b"video-bytes"
 
     def test_the_config_reports_whether_frames_are_supported(self):
-        status, payload = self.request("GET", "/api/config")
+        with mock.patch.dict(os.environ, {"VIDORA_SEARCH_PROVIDER": "", "SERPKITE_API_KEY": "", "EXA_API_KEY": ""}):
+            status, payload = self.request("GET", "/api/config")
         self.assertEqual(status, 200)
         self.assertIn("vision_available", payload)
+        self.assertIn("web_search_available", payload)
+        self.assertEqual(payload["web_search_available"], payload["google_search_available"])
+        self.assertEqual(payload["search"]["provider"], "serpkite")
 
     def test_the_config_carries_the_caption_style_schema(self):
         """G07: the page builds its style controls from the server's schema."""
@@ -749,56 +753,81 @@ class AskBudgetTests(unittest.TestCase):
 
 
 class SearchAdapterTests(unittest.TestCase):
-    """AAI-06：搜尋結果有統一格式，供應商可以更換。"""
+    """AAI-06：搜尋結果有統一格式，SerpKite 與 Exa 可以更換。"""
 
     def setUp(self):
         self.environ = mock.patch.dict(os.environ, {}, clear=False)
         self.environ.start()
         self.addCleanup(self.environ.stop)
-        os.environ.pop("GOOGLE_SEARCH_API_KEY", None)
-        os.environ.pop("GOOGLE_SEARCH_ENGINE_ID", None)
-        os.environ.pop("BRAVE_SEARCH_API_KEY", None)
-        os.environ.pop("VIDORA_SEARCH_PROVIDER", None)
+        for name in ("SERPKITE_API_KEY", "EXA_API_KEY", "VIDORA_SEARCH_PROVIDER",
+                     "GOOGLE_SEARCH_API_KEY", "GOOGLE_SEARCH_ENGINE_ID", "BRAVE_SEARCH_API_KEY"):
+            os.environ.pop(name, None)
+        self.stored = mock.patch.object(search, "_stored_row", return_value={})
+        self.stored.start()
+        self.addCleanup(self.stored.stop)
 
     def test_a_deployment_without_a_key_reports_the_search_as_unavailable(self):
         status = search.status()
         self.assertFalse(status["available"])
+        self.assertEqual(status["provider"], "serpkite")
         self.assertIn("未啟用", status["notice"])
+        self.assertNotIn("retirement", status)
 
-    def test_the_old_provider_reports_its_retirement_date(self):
-        os.environ["GOOGLE_SEARCH_API_KEY"] = "key"
-        os.environ["GOOGLE_SEARCH_ENGINE_ID"] = "engine"
+    def test_serpkite_is_the_default_provider(self):
+        os.environ["SERPKITE_API_KEY"] = "key"
         status = search.status()
         self.assertTrue(status["available"])
-        self.assertEqual(status["provider"], "google")
-        self.assertEqual(status["retirement"], "2027-01-01")
+        self.assertEqual(status["provider"], "serpkite")
+        self.assertEqual(status["label"], "SerpKite")
 
-    def test_another_provider_can_be_chosen(self):
-        os.environ["VIDORA_SEARCH_PROVIDER"] = "brave"
-        os.environ["BRAVE_SEARCH_API_KEY"] = "key"
+    def test_exa_can_be_chosen_from_the_environment(self):
+        os.environ["VIDORA_SEARCH_PROVIDER"] = "exa"
+        os.environ["EXA_API_KEY"] = "key"
         status = search.status()
         self.assertTrue(status["available"])
-        self.assertEqual(status["provider"], "brave")
-        self.assertEqual(status["retirement"], "")
+        self.assertEqual(status["provider"], "exa")
+        self.assertEqual(status["label"], "Exa")
 
-    def test_the_results_carry_the_shared_fields(self):
-        os.environ["GOOGLE_SEARCH_API_KEY"] = "key"
-        os.environ["GOOGLE_SEARCH_ENGINE_ID"] = "engine"
-        payload = {"items": [
+    def test_serpkite_uses_a_bearer_token_and_the_shared_fields(self):
+        os.environ["SERPKITE_API_KEY"] = "serpkite-secret"
+        payload = {"results": [
             {"title": "標題", "link": "https://example.com/a", "snippet": "摘要"},
             {"title": "壞連結", "link": "javascript:alert(1)", "snippet": "不該出現"},
         ]}
-        with mock.patch.object(search.urllib.request, "urlopen", return_value=_FakeResponse(payload)):
+        with mock.patch.object(search.urllib.request, "urlopen", return_value=_FakeResponse(payload)) as urlopen:
             results = search.search("查詢", limit=5)
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.serpkite.com/v1/search")
+        self.assertEqual(request.get_header("Authorization"), "Bearer serpkite-secret")
+        self.assertEqual(json.loads(request.data)["q"], "查詢")
         self.assertEqual(len(results), 1)
         for field in search.RESULT_FIELDS:
             self.assertIn(field, results[0])
-        self.assertEqual(results[0]["provider"], "google_custom_search")
+        self.assertEqual(results[0]["provider"], "serpkite")
+        self.assertEqual(results[0]["url"], "https://example.com/a")
         self.assertTrue(results[0]["retrieved_at"])
 
+    def test_exa_sends_its_key_header_and_joins_highlights(self):
+        os.environ["VIDORA_SEARCH_PROVIDER"] = "exa"
+        os.environ["EXA_API_KEY"] = "exa-secret"
+        payload = {"results": [
+            {"title": "Exa 結果", "url": "https://example.com/exa", "highlights": ["第一段", "第二段"]},
+            {"title": "沒有網址", "highlights": ["略過"]},
+        ]}
+        with mock.patch.object(search.urllib.request, "urlopen", return_value=_FakeResponse(payload)) as urlopen:
+            results = search.search("查詢", limit=3)
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.exa.ai/search")
+        self.assertEqual(request.get_header("X-api-key"), "exa-secret")
+        body = json.loads(request.data)
+        self.assertEqual(body["query"], "查詢")
+        self.assertEqual(body["numResults"], 3)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["snippet"], "第一段 第二段")
+        self.assertEqual(results[0]["provider"], "exa")
+
     def test_a_rate_limited_provider_says_so(self):
-        os.environ["GOOGLE_SEARCH_API_KEY"] = "key"
-        os.environ["GOOGLE_SEARCH_ENGINE_ID"] = "engine"
+        os.environ["SERPKITE_API_KEY"] = "key"
         error = __import__("urllib.error", fromlist=["HTTPError"]).HTTPError(
             "https://example.com", 429, "Too Many Requests", {}, None,
         )
@@ -813,6 +842,23 @@ class SearchAdapterTests(unittest.TestCase):
                 search.search("查詢")
         urlopen.assert_not_called()
 
+    def test_the_other_provider_is_used_when_the_primary_has_no_key(self):
+        os.environ["EXA_API_KEY"] = "exa-secret"
+        payload = {"results": [{"title": "備援", "url": "https://example.com/b"}]}
+        with mock.patch.object(search.urllib.request, "urlopen", return_value=_FakeResponse(payload)) as urlopen:
+            results = search.search("查詢")
+        self.assertEqual(urlopen.call_args.args[0].full_url, "https://api.exa.ai/search")
+        self.assertEqual(results[0]["provider"], "exa")
+        self.assertIn("備援", search.status()["notice"])
+        self.assertEqual(search.status()["label"], "Exa")
+
+    def test_disabled_fallback_does_not_borrow_the_other_key(self):
+        search._stored_row.return_value = {"provider": "serpkite", "fallback_enabled": 0}
+        os.environ["EXA_API_KEY"] = "exa-secret"
+        with mock.patch.object(search.urllib.request, "urlopen") as urlopen:
+            with self.assertRaises(search.SearchUnavailable):
+                search.search("查詢")
+        urlopen.assert_not_called()
 
 class _FakeResponse:
     """A minimal stand-in for the object urlopen returns."""

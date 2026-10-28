@@ -3834,7 +3834,8 @@ SECRET_PATTERNS = (
     (re.compile(r"(?i)\b(set-cookie|cookie)\b\s*:\s*[^\n\r]+"), r"\1: [已隱藏]"),
     (re.compile(r"(?i)([?&](?:key|token|sig|signature|api_key|access_token|password|expires)=)[^&\s]+"),
      r"\1[已隱藏]"),
-    (re.compile(r"(?i)\b(OPENAI_API_KEY|GOOGLE_CLIENT_SECRET|VIDORA_[A-Z_]*(?:KEY|SECRET|TOKEN))\b"
+    (re.compile(r"(?i)\b(OPENAI_API_KEY|GOOGLE_CLIENT_SECRET|SERPKITE_API_KEY|EXA_API_KEY|"
+                r"VIDORA_[A-Z_]*(?:KEY|SECRET|TOKEN))\b"
                 r"(\s*[:=]\s*)([^\s,;]+)"), r"\1\2[已隱藏]"),
     (re.compile(r"(?i)(https?://)[^/\s:@]+:[^/\s@]+@"), r"\1[已隱藏]@"),
 )
