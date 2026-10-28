@@ -29,6 +29,7 @@
     <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
     <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7M12 5v14"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.4 3 8.4 7.5 9.5 4.5-1.1 7.5-5.1 7.5-9.5V6L12 3Z"/><path d="m9 12 2 2 4-4"/></symbol>
   </svg>
   <div class="app-shell share-page" id="sharePage">
     <button class="mobile-library-button" id="shareListToggle" type="button" aria-label="開啟影片清單" aria-controls="shareFolder" aria-expanded="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
@@ -90,7 +91,10 @@
         <p class="processing-notice share-status" id="shareStatus" role="status" aria-live="polite">正在確認分享連結…</p>
         <p class="share-error" id="shareError" role="alert" hidden></p>
         <form class="share-unlock" id="shareUnlockForm" hidden aria-labelledby="shareUnlockTitle" aria-describedby="sharePrivacy">
-          <h2 id="shareUnlockTitle">驗證觀看權限</h2>
+          <div class="share-unlock-head">
+            <span class="share-unlock-badge"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg></span>
+            <h2 id="shareUnlockTitle">驗證觀看權限</h2>
+          </div>
           <fieldset id="shareUnlockFields">
             <legend class="sr-only">分享連結驗證</legend>
             <div id="sharePasswordRow" hidden>
@@ -100,10 +104,10 @@
             <div id="shareGoogleRow" hidden>
               <p id="shareGoogleHelp">此分享僅供指定 Google 帳號觀看。使用 Google 驗證電子郵件，不會寄送驗證碼。若此 Google 帳號已是 Vidora 成員，驗證後會一併登入 Vidora 並保持登入；非成員只會取得這個分享的觀看權限，不會建立 Vidora 帳號。</p>
               <p id="shareGoogleStatus" role="status" aria-live="polite"></p>
-              <button id="shareGoogleLogin" type="button" aria-describedby="shareGoogleHelp">使用 Google 驗證</button>
+              <button class="outline-button" id="shareGoogleLogin" type="button" aria-describedby="shareGoogleHelp">使用 Google 驗證</button>
             </div>
             <p id="sharePrivacy">觀看密碼不會放入網址或瀏覽器儲存空間。Google 驗證返回後，請視需要重新輸入觀看密碼。每次新開或重新載入頁面並成功解鎖，會計為一次觀看；切換影片不另計次。</p>
-            <button class="primary" id="shareUnlockButton" type="submit">驗證並觀看</button>
+            <button class="primary-button" id="shareUnlockButton" type="submit">驗證並觀看</button>
           </fieldset>
         </form>
         <p class="share-selection-hint" id="shareSelectionHint" hidden>選擇影片後，即可在這裡觀看。</p>
