@@ -1789,6 +1789,7 @@
       const email = typeof result.google_email === "string" ? result.google_email : "";
       message("shareGoogleStatus", requirements.google_required
         ? email ? `${email}：${requirements.google_authorized ? "已獲准觀看" : "未在獲准名單，請切換帳號"}` : "尚未使用 Google 驗證。" : "");
+      $("shareGoogleStatus").dataset.state = !email ? "idle" : requirements.google_authorized ? "ok" : "denied";
       $("shareGoogleLogin").textContent = email ? "切換 Google 帳號" : "使用 Google 驗證";
       setBusy(false);
       if (!requirements.password_required && (!requirements.google_required || requirements.google_authorized)) await unlock();
