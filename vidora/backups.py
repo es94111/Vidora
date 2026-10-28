@@ -7,6 +7,8 @@ Hold download_backup(id)'s context until HTTP streaming finishes. No HTTP caller
 may choose a filesystem path. Master keys/environment/session secrets are NOT
 included; the entire database/archive requires the original external database key.
 """
+import errno
+import gzip
 import hashlib
 import json
 import os
@@ -21,7 +23,7 @@ import tempfile
 import threading
 import time
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
@@ -29,13 +31,40 @@ from . import admin, app_version, archive_crypto, database, migrations, store
 
 CHUNK = 1024 * 1024
 MAX_FILES = 100000
-HARD_BYTES = 20 * 1024**3
+HARD_BYTES = 100 * 1024**3
 DEFAULTS = {"enabled": False, "daily_utc": "03:00", "retain_count": 7,
-            "max_archive_bytes": 2 * 1024**3}
+            "max_archive_bytes": HARD_BYTES}
+BARRIER_TIMEOUT = 300.0
+BUSY = "已有備份、還原或其他維護作業進行中，請稍後再試。"
 _LOCKS = {}
 _LOCAL = threading.local()
 _DOWNLOADS = 0
 _DOWNLOADS_LOCK = threading.Lock()
+_WORKER = None
+_WORKER_LOCK = threading.Lock()
+
+
+class _LimitExceeded(ValueError):
+    pass
+
+
+class _MediaChanged(Exception):
+    pass
+
+
+def _human(value):
+    unit = 1024**3 if value >= 1024**3 else 1024**2
+    return f"{value / unit:.2f} {'GiB' if unit == 1024**3 else 'MiB'}"
+
+
+@contextmanager
+def _operations_or_busy():
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(_lock("operations", blocking=False))
+        except admin.AdminError:
+            raise admin.AdminError(409, BUSY) from None
+        yield
 
 
 def downloading():
@@ -217,7 +246,7 @@ def get_settings():
         settings = json.loads(db.execute("SELECT payload FROM admin_backup_settings WHERE id=1").fetchone()[0])
     return {**settings, "storage_mode": _mode(),
             "restore_guidance": "Stop server; use python -m vidora.restore ARCHIVE --confirm RESTORE --acknowledge-separate-secrets. Save encryption master key and environment/session secrets separately; missing or mismatched database keys make the entire database/archive unrecoverable.",
-            "consistency": "Quiescent snapshot only when all server and worker writers use mutation_guard; otherwise unavailable consistency guarantee.",
+            "consistency": "建立快照時會短暫暫停寫入，之後在背景壓縮加密，網站可照常使用（檔案系統需支援硬連結）。",
             "media_notice": "S3 objects require external backup; no S3 objects are fetched." if _mode() == "s3" else "Includes local media only."}
 
 
@@ -288,7 +317,8 @@ def list_backups(filters=None):
         total = db.execute("SELECT COUNT(*) FROM admin_backups" + where, args).fetchone()[0]
         rows = db.execute("SELECT * FROM admin_backups" + where + " ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
                           (*args, size, offset)).fetchall()
-    return {"items": [dict(row) for row in rows], "total": total, "page": page, "page_size": size, "limit": size, "offset": offset}
+        running = bool(db.execute("SELECT 1 FROM admin_backups WHERE status='running' LIMIT 1").fetchone())
+    return {"items": [dict(row) for row in rows], "total": total, "page": page, "page_size": size, "limit": size, "offset": offset, "running": running}
 
 
 def _digest(path):
@@ -385,7 +415,7 @@ class _DigestReader:
 def _pack_archive(path, sources, schema, mode, limit):
     """Pack streams directly, including legacy media without plaintext staging."""
     total, entries, seen = 0, {}, set()
-    with archive_crypto.encrypted_writer(path) as output, tarfile.open(fileobj=output, mode="w|gz", format=tarfile.GNU_FORMAT) as archive:
+    with archive_crypto.encrypted_writer(path) as output, gzip.GzipFile(fileobj=output, mode="wb", compresslevel=1, mtime=0, filename="") as compressed, tarfile.open(fileobj=compressed, mode="w|", format=tarfile.GNU_FORMAT) as archive:
         for name, size, opener in sources:
             _safe_name(name)
             if name.casefold() in seen or len(seen) >= MAX_FILES:
@@ -393,7 +423,7 @@ def _pack_archive(path, sources, schema, mode, limit):
             seen.add(name.casefold())
             total += size
             if total > limit:
-                raise ValueError("Archive exceeds configured size limit")
+                raise _LimitExceeded("Archive exceeds configured size limit")
             info = tarfile.TarInfo(name)
             info.size, info.mode = size, 0o600
             with opener() as stream:
@@ -410,7 +440,7 @@ def _pack_archive(path, sources, schema, mode, limit):
         info.size, info.mode = len(body), 0o600
         archive.addfile(info, io.BytesIO(body))
     if path.stat().st_size > limit:
-        raise ValueError("Archive exceeds configured size limit")
+        raise _LimitExceeded("Archive exceeds configured size limit")
 
 
 def verify_archive(path, destination, limit=HARD_BYTES):
@@ -472,7 +502,7 @@ def _recover():
     # OS lock release expires a crashed producer immediately, even before the
     # persisted advisory claim_until deadline; never steal a live producer.
     with store.connect() as db:
-        db.execute("UPDATE admin_backups SET status='failed',error='Interrupted backup',finished_at=? WHERE status='running'", (time.time(),))
+        db.execute("UPDATE admin_backups SET status='failed',error='備份未完成即中斷（例如服務重新啟動），請重新建立備份。',finished_at=?,claim_until=0 WHERE status='running'", (time.time(),))
     with store.connect() as db:
         failed = db.execute("SELECT id FROM admin_backups WHERE status='failed'").fetchall()
     for row in failed:
@@ -498,60 +528,204 @@ def _recover():
 
 def _retain(count):
     with store.connect() as db:
-        rows = db.execute("SELECT id FROM admin_backups WHERE status != 'running' ORDER BY created_at DESC,id DESC").fetchall()
-    for row in rows[count:]:
+        complete = db.execute("SELECT id FROM admin_backups WHERE status IN ('complete','invalid') ORDER BY created_at DESC,id DESC").fetchall()
+        failed = db.execute("SELECT id FROM admin_backups WHERE status='failed' ORDER BY created_at DESC,id DESC").fetchall()
+    for row in complete[count:] + failed[20:]:
         _archive(row[0]).unlink(missing_ok=True)
         with store.connect() as db:
             db.execute("DELETE FROM admin_backups WHERE id=?", (row[0],))
 
 
-def _create(actor):
+def _estimate(mode):
+    try:
+        with store.connect() as db:
+            database_bytes = int(db.execute("PRAGMA page_count").fetchone()[0]) * int(db.execute("PRAGMA page_size").fetchone()[0])
+        total = database_bytes + 65536
+        if mode == "local":
+            total += sum(path.stat().st_size + 1536 for path in _media_files(store.DATA_DIR / "media"))
+        return total + total // 1000, database_bytes
+    except (ValueError, OSError):
+        # The producer reports integrity errors using the existing validation path.
+        return None
+
+
+def _limit_message(limit):
+    return f"備份超過設定上限 {_human(limit)}。請至「備份設定」調高上限（最高 100 GiB），或先刪除不需要的影片。"
+
+
+def _begin(actor, scheduled=False):
     if downloading():
-        raise admin.AdminError(409, "Download in progress")
+        raise admin.AdminError(409, "正在下載備份，請完成後再試。")
     settings = get_settings()
     _recover()
     with store.connect() as db:
         if db.execute("SELECT COUNT(*) FROM admin_backups").fetchone()[0] >= 100:
-            raise admin.AdminError(409, "Backup registry is full; remove old failed backups")
-    backup_id, mode = str(uuid.uuid4()), _mode()
+            raise admin.AdminError(409, "備份紀錄已達 100 筆上限，請先刪除舊的或失敗的備份。")
+    mode, error = _mode(), None
+    estimate = _estimate(mode)
+    if estimate is not None:
+        size, database_bytes = estimate
+        if size > settings["max_archive_bytes"]:
+            error = admin.AdminError(413, f"預估備份大小 {_human(size)}；" + _limit_message(settings["max_archive_bytes"]))
+        elif shutil.disk_usage(_root()).free < size + database_bytes + 16 * CHUNK:
+            error = admin.AdminError(409, f"磁碟空間不足，備份預估需要至少 {_human(size + database_bytes + 16 * CHUNK)} 可用空間，請清理後再試。")
+    if error is not None and not scheduled:
+        raise error
+    backup_id, now = str(uuid.uuid4()), time.time()
     with store.connect() as db:
-        db.execute("INSERT INTO admin_backups(id,status,created_at,storage_mode,claim_until) VALUES(?,'running',?,?,?)", (backup_id, time.time(), mode, time.time()+3600))
-        admin._audit(db, actor, "backup.create", backup_id)
+        db.execute("INSERT INTO admin_backups(id,status,created_at,finished_at,storage_mode,error,claim_until) VALUES(?,?,?,?,?,?,?)",
+                   (backup_id, "failed" if error else "running", now, now if error else None, mode, str(error) if error else "", 0 if error else now + 3600))
+        admin._audit(db, actor, "backup.failed" if error else "backup.create", backup_id, str(error) if error else "")
+    return backup_id, settings, mode, error is None
+
+
+def _link_media(source, tree):
+    paths = list(_media_files(source))
+    tree.mkdir(mode=0o700)
+    versions = {}
+    unsupported = {errno.EXDEV, errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.EMLINK}
+    for path in paths:
+        target = tree / path.relative_to(source)
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            os.link(path, target)
+        except OSError as error:
+            if error.errno in unsupported:
+                return None
+            raise
+        info = target.stat()
+        versions[target] = (info.st_size, info.st_mtime_ns)
+    return versions
+
+
+def _media_changed(versions):
+    for path, expected in versions.items():
+        info = path.stat()
+        if (info.st_size, info.st_mtime_ns) != expected:
+            return True
+    return False
+
+
+def _build(backup_id, mode, limit):
+    with tempfile.TemporaryDirectory(prefix=".partial-", dir=_root()) as temporary:
+        temp = Path(temporary)
+        os.chmod(temp, 0o700)
+        snapshot, archive, media = temp / "database.sqlite3", temp / "archive.vdb", temp / "media"
+        versions, packed = {}, False
+        with _activity(exclusive=True, timeout=BARRIER_TIMEOUT):
+            with store.connect() as source, closing(database.connect(snapshot)) as target:
+                source.backup(target, pages=-1)
+            os.chmod(snapshot, 0o600)
+            if mode == "local":
+                versions = _link_media(store.DATA_DIR / "media", media)
+                if versions is None:
+                    # Filesystems without hard links need the conservative barrier.
+                    _write_archive(archive, snapshot, store.DATA_DIR / "media", mode, limit)
+                    packed = True
+        if not packed:
+            try:
+                _write_archive(archive, snapshot, media, mode, limit)
+            except Exception:
+                if _media_changed(versions):
+                    raise _MediaChanged() from None
+                raise
+            if _media_changed(versions):
+                raise _MediaChanged()
+        os.chmod(archive, 0o600)
+        digest, size = _digest(archive), archive.stat().st_size
+        with archive.open("r+b") as stream:
+            os.fsync(stream.fileno())
+        os.replace(archive, _archive(backup_id))
+    return size, digest
+
+
+def _produce(actor, backup_id, settings, mode, reraise=True):
     try:
-        with tempfile.TemporaryDirectory(prefix=".partial-", dir=_root()) as temporary:
-            temp = Path(temporary)
-            os.chmod(temp, 0o700)
-            snapshot, archive = temp / "database.sqlite3", temp / "archive.vdb"
-            with _activity(exclusive=True):
-                with store.connect() as source, closing(database.connect(snapshot)) as target:
-                    source.backup(target, pages=256, sleep=0.01)
-                os.chmod(snapshot, 0o600)
-                _write_archive(archive, snapshot, store.DATA_DIR / "media", mode, settings["max_archive_bytes"])
-            os.chmod(archive, 0o600)
-            digest, size = _digest(archive), archive.stat().st_size
-            with archive.open("r+b") as stream:
-                os.fsync(stream.fileno())
-            os.replace(archive, _archive(backup_id))
+        for attempt in range(2):
+            try:
+                size, digest = _build(backup_id, mode, settings["max_archive_bytes"])
+                break
+            except _MediaChanged:
+                if attempt:
+                    raise admin.AdminError(409, "備份期間有影片檔被修改，請稍後再試。") from None
         with store.connect() as db:
             db.execute("UPDATE admin_backups SET status='complete',finished_at=?,size_bytes=?,sha256=?,claim_until=0 WHERE id=?", (time.time(), size, digest, backup_id))
             admin._audit(db, actor, "backup.complete", backup_id)
-    except Exception:
+    except Exception as error:
         _archive(backup_id).unlink(missing_ok=True)
+        if isinstance(error, admin.AdminError):
+            message = str(error)
+        elif isinstance(error, _LimitExceeded):
+            message = _limit_message(settings["max_archive_bytes"])
+        elif isinstance(error, OSError) and error.errno == errno.ENOSPC:
+            message = "磁碟空間不足，請清理後再建立備份。"
+        else:
+            message = "備份失敗，請確認影片檔完整且磁碟空間足夠。"
+        if not reraise and not isinstance(error, (admin.AdminError, _LimitExceeded)):
+            try:
+                error_id = admin.record_error("backup", f"{type(error).__name__}: {error}", owner=actor, operation="backup.create")
+                message += f"（錯誤代碼：{error_id}）"
+            except Exception:
+                pass
         with store.connect() as db:
-            db.execute("UPDATE admin_backups SET status='failed',finished_at=?,error='Backup failed; check media integrity and available disk space',claim_until=0 WHERE id=?", (time.time(), backup_id))
-            admin._audit(db, actor, "backup.failed", backup_id)
-        raise
+            db.execute("UPDATE admin_backups SET status='failed',finished_at=?,error=?,claim_until=0 WHERE id=?", (time.time(), message, backup_id))
+            admin._audit(db, actor, "backup.failed", backup_id, message)
+        if reraise:
+            if isinstance(error, _LimitExceeded):
+                raise admin.AdminError(413, message) from None
+            raise
     _retain(settings["retain_count"])
     return _registered(backup_id)
 
 
 def create_backup(actor="system"):
     with _lock("operations"):
-        return _create(actor)
+        backup_id, settings, mode, ready = _begin(actor)
+        return _produce(actor, backup_id, settings, mode) if ready else _registered(backup_id)
+
+
+def start_backup(actor="system"):
+    global _WORKER
+    with _WORKER_LOCK:
+        if _WORKER is not None and _WORKER.is_alive():
+            raise admin.AdminError(409, BUSY)
+        ready, result = threading.Event(), {}
+
+        def run():
+            try:
+                with _operations_or_busy():
+                    backup_id, settings, mode, _ = _begin(actor)
+                    result["backup"] = _registered(backup_id)
+                    ready.set()
+                    _produce(actor, backup_id, settings, mode, reraise=False)
+            except Exception as error:
+                if not ready.is_set():
+                    result["error"] = error
+                else:
+                    try:
+                        admin.record_error("backup", str(error), owner=actor, operation="backup.create")
+                    except Exception:
+                        pass
+            finally:
+                ready.set()
+
+        _WORKER = threading.Thread(target=run, name="vidora-backup", daemon=True)
+        _WORKER.start()
+    ready.wait()
+    if "error" in result:
+        raise result["error"]
+    return result["backup"]
+
+
+def wait_for_worker(timeout=None):
+    with _WORKER_LOCK:
+        worker = _WORKER
+    if worker is not None:
+        worker.join(timeout)
 
 
 def validate_backup(actor, backup_id):
-    with _lock("operations"):
+    with _operations_or_busy():
         row = _registered(backup_id)
         if row["status"] not in {"complete", "invalid"}:
             raise admin.AdminError(409, "Backup is not available")
@@ -574,7 +748,7 @@ def validate_backup(actor, backup_id):
 def download_backup(backup_id):
     """Yield (Path, attachment filename); context MUST span response streaming."""
     global _DOWNLOADS
-    with _lock("operations"):
+    with _operations_or_busy():
         row = _registered(backup_id)
         path = _archive(backup_id)
         if row["status"] != "complete" or not path.is_file() or _digest(path) != row["sha256"]:
@@ -730,7 +904,11 @@ def tick():
                     return None
                 # Durable day claim survives restart/failure; do not retry endlessly.
                 db.execute("UPDATE admin_backup_settings SET last_day=? WHERE id=1", (today,))
-            return _create("system")
+            backup_id, settings, mode, ready = _begin("system", scheduled=True)
+            if ready:
+                return _produce("system", backup_id, settings, mode)
+            _retain(settings["retain_count"])
+            return _registered(backup_id)
     except admin.AdminError as error:
         if error.status == 409:
             return None

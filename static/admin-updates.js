@@ -66,7 +66,7 @@ function scheduleUpdatePoll(previous) {
     if (!adminState.authorized || adminState.active !== "updates" || generation !== adminState.generation) return;
     $("#pageContent").replaceChildren(renderUpdates(data));
     $("#pageStatus").textContent = data.message || "更新狀態已重新整理";
-    $("#updatedAt").textContent = `更新於 ${utcDate(new Date().toISOString())} UTC`;
+    $("#updatedAt").textContent = `更新於 ${utcDate(new Date().toISOString())} ${timeLabel()}`;
   }, 2000);
 }
 

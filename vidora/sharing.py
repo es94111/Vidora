@@ -24,7 +24,7 @@ HISTORY_DAYS = 30
 PASSWORD_ITERATIONS = 600_000
 SETTINGS_FIELDS = frozenset({
     "label", "password", "expires_at", "max_views", "allowed_emails",
-    "watermark_enabled", "watermark_text", "subtitles_enabled",
+    "watermark_enabled", "watermark_text", "subtitles_enabled", "allow_chapters",
 })
 
 
@@ -232,10 +232,11 @@ def _settings(payload, now, current=None):
     defaults = {
         "label": "", "expires_at": None, "max_views": None, "allowed_emails": [],
         "watermark_enabled": True, "watermark_text": "僅供授權觀看", "subtitles_enabled": True,
+        "allow_chapters": False,
     }
     if current is not None:
         defaults.update({key: current[key] for key in ("label", "max_views", "watermark_text")})
-        defaults.update({key: bool(current[key]) for key in ("watermark_enabled", "subtitles_enabled")})
+        defaults.update({key: bool(current[key]) for key in ("watermark_enabled", "subtitles_enabled", "allow_chapters")})
         defaults["allowed_emails"] = json.loads(current["allowed_emails_json"])
     values = {**defaults, **payload}
     label = _text(values["label"], "分享名稱", 80)
@@ -260,6 +261,7 @@ def _settings(payload, now, current=None):
         "label": label, "password_hash": password_hash, "expires_at": expires_at,
         "max_views": max_views, "allowed_emails_json": json.dumps(recipients),
         "watermark_enabled": watermark, "watermark_text": watermark_text, "subtitles_enabled": subtitles,
+        "allow_chapters": _boolean(values, "allow_chapters", False),
     }
 
 
@@ -289,12 +291,12 @@ def create_share(video_id, owner, payload, folder_id=None):
         db.execute(
             "INSERT INTO video_shares(id, video_id, folder_id, owner, token_hash, source_version, label, password_hash, "
             "expires_at, max_views, allowed_emails_json, watermark_enabled, watermark_text, subtitles_enabled, "
-            "allow_ai, ai_anonymous_limit, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "allow_ai, ai_anonymous_limit, allow_chapters, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (share_id, video_id, folder_id, owner, _hash(token), source_version,
              *(settings[key] for key in ("label", "password_hash", "expires_at", "max_views", "allowed_emails_json",
                                          "watermark_enabled", "watermark_text", "subtitles_enabled")),
-             int(ai["allow_ai"]), ai["ai_anonymous_limit"], now),
+             int(ai["allow_ai"]), ai["ai_anonymous_limit"], int(settings["allow_chapters"]), now),
         )
         if folder_id is not None:
             _replace_selection(db, share_id, folder_id, owner, payload.get("video_ids", []))
@@ -530,7 +532,7 @@ def list_shares(video_id, owner, folder_id=None):
             status = _status(row, now)
             item = {key: row[key] for key in ("id", "label", "max_views", "view_count", "watermark_text")}
             item.update({key: _iso(row[key]) for key in ("created_at", "expires_at", "revoked_at", "last_view_at")})
-            item.update({key: bool(row[key]) for key in ("watermark_enabled", "subtitles_enabled", "allow_ai")})
+            item.update({key: bool(row[key]) for key in ("watermark_enabled", "subtitles_enabled", "allow_ai", "allow_chapters")})
             limit, used = row["ai_anonymous_limit"], int(row["ai_anonymous_used"])
             item.update(ai_anonymous_limit=limit, ai_anonymous_used=used,
                         ai_anonymous_remaining=None if limit is None else max(0, limit - used),
@@ -809,6 +811,38 @@ def share_is_folder(token):
     open may still read or clear their own memory after the last view was used.
     """
     return _lookup(token, capacity=False)["folder_id"] is not None
+
+
+def chapter_view_payload(token, session, video_id=None):
+    """Read permission, viewer grant, selected video and chapters in one snapshot."""
+    _require_enabled()
+    if not isinstance(session, str) or not re.fullmatch(TOKEN_PATTERN, session):
+        raise ShareError(401, "請先通過分享驗證以觀看影片。")
+    now = _now()
+    with store.connect() as db:
+        db.execute("BEGIN")
+        row = _find_share(db, token)
+        _assert_active(row, now, capacity=False)
+        view = db.execute("SELECT viewer_email, expires_at FROM share_views WHERE session_hash = ? AND share_id = ?",
+                          (_hash(session), row["id"])).fetchone()
+        if not view or view["expires_at"] <= now:
+            raise ShareError(401, "觀看授權已到期或分享設定已變更，請重新開啟分享連結。")
+        recipients = json.loads(row["allowed_emails_json"])
+        if recipients and view["viewer_email"] not in recipients:
+            raise ShareError(403, "目前的 Google 帳號已不在獲准觀看名單。")
+        if row["folder_id"] is not None:
+            if not video_id or not any(video["id"] == video_id for video in _folder_videos(db, row)):
+                raise ShareError(410, "這部影片已不在此分享範圍。")
+        elif video_id not in (None, row["video_id"]):
+            raise ShareError(404, "找不到這部分享影片。")
+        else:
+            video_id = row["video_id"]
+        if not row["allow_chapters"]:
+            return {"enabled": False}
+        source = store._chapter_source(db, video_id, row["owner"])
+        if source is None:
+            raise ShareError(410, "這部影片已不在此分享範圍。")
+        return {"enabled": True, **store._chapter_payload(source, store._latest_chapters(db, video_id))}
 
 
 def authorized_view(token, session):

@@ -188,6 +188,151 @@ class SharedVideoHistoryTests(AdminApiTestCase):
         self.assertEqual(self.api("GET", "/api/user/history", email=OTHER_GUEST)[1]["items"], [])
         self.assertEqual(store.get_video(self.video["id"], owner=OWNER)["last_played_ms"], 0)
 
+    def folder_share(self, count=2, **settings):
+        videos = [self.video] + [seed_video(OWNER) for _ in range(count - 1)]
+        created = sharing.create_share(None, OWNER, {
+            "video_ids": [video["id"] for video in videos], **settings,
+        }, folder_id=self.video["folder_id"])
+        return created, videos
+
+    def test_reopening_video_share_updates_one_history_entry(self):
+        for index in range(7):
+            self.view_session = sharing.open_view(self.token, {}, "repeat-client")["session"]
+            status, result = self.share_api("POST", "progress", {"position_ms": (index + 1) * 1000}, email=GUEST)
+            self.assertEqual((status, result), (200, {"saved": True}))
+            history = self.api("GET", "/api/user/history", email=GUEST)[1]["items"]
+            self.assertEqual(len(history), 1)
+            self.assertEqual(history[0]["position_ms"], (index + 1) * 1000)
+            self.assertEqual(history[0]["path"], f"/s/{self.token}/?resume={self.video['id']}")
+        self.assertEqual(len(self.db_rows(
+            "SELECT * FROM shared_video_history WHERE viewer_email = ?", (GUEST,),
+        )), 1)
+
+    def test_existing_folder_history_lists_share_once_without_losing_video_progress(self):
+        created, videos = self.folder_share(count=7)
+        timestamps = [f"2026-10-28T01:0{index}:00+00:00" for index in range(7)]
+        with mock.patch.object(store, "_now", side_effect=timestamps):
+            for index, video in enumerate(videos):
+                self.assertTrue(membership.save_history(
+                    GUEST, created["id"], video["id"], (index + 1) * 1000,
+                ))
+        self.assertTrue(membership.save_history(OTHER_GUEST, created["id"], videos[0]["id"], 9999))
+
+        status, result = self.api("GET", "/api/user/history", email=GUEST)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["items"], [{
+            "position_ms": 7000, "updated_at": timestamps[-1],
+            "path": created["path"] + f"?resume={videos[-1]['id']}", "label": "分享影片",
+        }])
+        other_history = self.api("GET", "/api/user/history", email=OTHER_GUEST)[1]["items"]
+        self.assertEqual(len(other_history), 1)
+        self.assertEqual(other_history[0]["position_ms"], 9999)
+        self.assertEqual(other_history[0]["path"], created["path"] + f"?resume={videos[0]['id']}")
+        self.assertEqual(len(self.db_rows(
+            "SELECT * FROM shared_video_history WHERE viewer_email = ?", (GUEST,),
+        )), 7)
+        for index, video in enumerate(videos):
+            self.assertEqual(membership.history_progress(GUEST, created["id"], video["id"]), (index + 1) * 1000)
+
+    def test_reopening_folder_updates_entry_to_latest_video_and_keeps_each_position(self):
+        created, videos = self.folder_share()
+        token = token_of(created)
+        for video, position in zip([*videos, videos[0]], [5000, 4000, 1000]):
+            session = sharing.open_view(token, {}, "repeat-client")["session"]
+            headers = self.cookies(GUEST, session)
+            path = created["path"] + f"videos/{video['id']}/progress"
+            status, result = self.api("POST", path, {"position_ms": position}, email=None, headers=headers)
+            self.assertEqual((status, result), (200, {"saved": True}))
+            status, result = self.api("GET", "/api/user/history", email=GUEST)
+            self.assertEqual(status, 200)
+            self.assertEqual(len(result["items"]), 1)
+            self.assertEqual(result["items"][0]["path"], created["path"] + f"?resume={video['id']}")
+            self.assertEqual(result["items"][0]["position_ms"], position)
+            self.assertEqual(self.api("GET", path, email=None, headers=headers)[1]["position_ms"], position)
+        self.assertEqual(membership.history_progress(GUEST, created["id"], videos[0]["id"]), 1000)
+        self.assertEqual(membership.history_progress(GUEST, created["id"], videos[1]["id"]), 4000)
+        self.assertEqual(len(self.db_rows(
+            "SELECT * FROM shared_video_history WHERE viewer_email = ? AND share_id = ?", (GUEST, created["id"]),
+        )), 2)
+
+    def test_different_links_remain_distinct_and_sorted_by_latest_view(self):
+        first, videos = self.folder_share()
+        second = sharing.create_share(None, OWNER, {
+            "video_ids": [video["id"] for video in videos],
+        }, folder_id=self.video["folder_id"])
+        with mock.patch.object(store, "_now", side_effect=[
+            f"2026-10-28T02:0{index}:00+00:00" for index in range(5)
+        ]):
+            membership.save_history(GUEST, first["id"], videos[0]["id"], 1000)
+            membership.save_history(GUEST, second["id"], videos[0]["id"], 2000)
+            membership.save_history(GUEST, self.share_id, self.video["id"], 3000)
+            membership.save_history(GUEST, second["id"], videos[1]["id"], 4000)
+            membership.save_history(GUEST, first["id"], videos[0]["id"], 5000)
+        history = self.api("GET", "/api/user/history", email=GUEST)[1]["items"]
+        self.assertEqual([item["path"] for item in history], [
+            first["path"] + f"?resume={videos[0]['id']}",
+            second["path"] + f"?resume={videos[1]['id']}",
+            f"/s/{self.token}/?resume={self.video['id']}",
+        ])
+        self.assertEqual([item["position_ms"] for item in history], [5000, 4000, 3000])
+
+    def test_removed_latest_video_falls_back_to_latest_still_shared_video(self):
+        created, videos = self.folder_share(count=3)
+        with mock.patch.object(store, "_now", side_effect=[
+            f"2026-10-28T03:0{index}:00+00:00" for index in range(3)
+        ]):
+            for index, video in enumerate(videos):
+                membership.save_history(GUEST, created["id"], video["id"], (index + 1) * 1000)
+        sharing.update_folder_selection(self.video["folder_id"], created["id"], OWNER,
+                                        [videos[0]["id"], videos[1]["id"]])
+        history = self.api("GET", "/api/user/history", email=GUEST)[1]["items"]
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["path"], created["path"] + f"?resume={videos[1]['id']}")
+        self.assertEqual(history[0]["position_ms"], 2000)
+        self.assertEqual(history[0]["updated_at"], "2026-10-28T03:01:00+00:00")
+        removed_path = created["path"] + f"videos/{videos[2]['id']}/progress"
+        session = sharing.open_view(token_of(created), {}, "resume-client")["session"]
+        self.assertEqual(self.api("GET", removed_path, email=None, headers=self.cookies(GUEST, session))[0], 410)
+        sharing.update_folder_selection(self.video["folder_id"], created["id"], OWNER, [])
+        self.assertEqual(self.api("GET", "/api/user/history", email=GUEST)[1]["items"], [])
+        self.assertEqual(len(self.db_rows(
+            "SELECT * FROM shared_video_history WHERE viewer_email = ? AND share_id = ?", (GUEST, created["id"]),
+        )), 3)
+
+    def test_inactive_folder_shares_are_hidden_without_deleting_progress(self):
+        created, videos = self.folder_share()
+        for video in videos:
+            membership.save_history(GUEST, created["id"], video["id"], 1000)
+        self.assertEqual(len(self.api("GET", "/api/user/history", email=GUEST)[1]["items"]), 1)
+        with mock.patch.object(sharing, "_owner_allowed", return_value=False):
+            self.assertEqual(self.api("GET", "/api/user/history", email=GUEST)[1]["items"], [])
+        with store.connect() as db:
+            db.execute("UPDATE video_shares SET expires_at = ? WHERE id = ?", (sharing._now() - 1, created["id"]))
+        self.assertEqual(self.api("GET", "/api/user/history", email=GUEST)[1]["items"], [])
+        with store.connect() as db:
+            db.execute("UPDATE video_shares SET expires_at = NULL WHERE id = ?", (created["id"],))
+        sharing.revoke_share(None, created["id"], OWNER, folder_id=self.video["folder_id"])
+        self.assertEqual(self.api("GET", "/api/user/history", email=GUEST)[1]["items"], [])
+        self.assertEqual(len(self.db_rows(
+            "SELECT * FROM shared_video_history WHERE viewer_email = ? AND share_id = ?", (GUEST, created["id"]),
+        )), 2)
+
+    def test_history_does_not_bypass_folder_password_or_google_verification(self):
+        created, videos = self.folder_share(password="correct password", allowed_emails=[GUEST])
+        for video in videos:
+            membership.save_history(GUEST, created["id"], video["id"], 1000)
+        history = self.api("GET", "/api/user/history", email=GUEST)[1]["items"]
+        self.assertEqual(len(history), 1)
+        for video in videos:
+            path = created["path"] + f"videos/{video['id']}"
+            for suffix in ("", "/progress", "/media"):
+                self.assertEqual(self.api("GET", path + suffix, email=GUEST)[0], 401)
+        token = token_of(created)
+        with self.assertRaises(sharing.ShareError):
+            sharing.open_view(token, {}, "unauthorized-client")
+        with self.assertRaises(sharing.ShareError):
+            sharing.open_view(token, {"password": "correct password"}, "unauthorized-client")
+
     def test_anonymous_progress_is_not_persisted_and_revoked_share_is_not_in_history(self):
         self.assertEqual(self.share_api("POST", "progress", {"position_ms": 1000}, email=GUEST)[1], {"saved": True})
         status, result = self.api("POST", f"/s/{self.token}/progress", {"position_ms": 5000}, email=None,

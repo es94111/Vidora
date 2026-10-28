@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import access, captions, corrections, database, languages, migrations, segmentation, subtitle_layout, subtitles
+from . import access, captions, chapters, corrections, database, languages, migrations, segmentation, subtitle_layout, subtitles
 from .downloader import youtube_thumbnail_url
 
 
@@ -3544,6 +3544,159 @@ def apply_correction_rules(video_id, rules, owner=None):
         }
 
 
+def _chapter_source(db, video_id, owner=None):
+    video = db.execute(
+        "SELECT id, owner, media_key, source_url, duration_ms, current_source_version, current_subtitle_revision "
+        "FROM videos WHERE id = ?", (video_id,),
+    ).fetchone()
+    if video is None or (owner is not None and video["owner"] != owner):
+        return None
+    segments = [dict(row) for row in db.execute(
+        "SELECT id, start_ms, end_ms, source_text, translated_text FROM transcript_segments "
+        "WHERE video_id = ? ORDER BY start_ms, id", (video_id,),
+    )]
+    snapshot = {"source_version": str(video["current_source_version"]),
+                "source_revision": int(video["current_subtitle_revision"]),
+                "duration_ms": int(video["duration_ms"] or 0), "media_key": video["media_key"],
+                "source_url": video["source_url"], "segments": segments}
+    digest = hashlib.sha256(json.dumps(snapshot, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    return {**snapshot, "source_hash": digest, "video_id": video_id, "owner": video["owner"]}
+
+
+def _latest_chapters(db, video_id):
+    return db.execute("SELECT * FROM video_chapter_revisions WHERE video_id = ? "
+                      "ORDER BY revision DESC LIMIT 1", (video_id,)).fetchone()
+
+
+def _chapter_payload(source, saved=None):
+    if saved is None:
+        return {"video_id": source["video_id"], "revision": 0,
+                "source_revision": source["source_revision"], "source_version": source["source_version"],
+                "needs_update": False, "manually_edited": False, "model": "", "updated_at": None, "chapters": []}
+    stale = any(saved[key] != source[key] for key in
+                ("source_revision", "source_version", "source_hash", "duration_ms"))
+    return {"video_id": source["video_id"], "revision": int(saved["revision"]),
+            "source_revision": int(saved["source_revision"]), "source_version": saved["source_version"],
+            "needs_update": stale, "manually_edited": bool(saved["manually_edited"]),
+            "model": saved["model"], "updated_at": saved["updated_at"],
+            "chapters": _loads(saved["chapters_json"], [])}
+
+
+def get_chapters(video_id, owner=None):
+    with connect() as db:
+        db.execute("BEGIN")
+        source = _chapter_source(db, video_id, owner)
+        return _chapter_payload(source, _latest_chapters(db, video_id)) if source else None
+
+
+def list_chapter_revisions(video_id, owner=None):
+    with connect() as db:
+        db.execute("BEGIN")
+        source = _chapter_source(db, video_id, owner)
+        if source is None:
+            return None
+        return [_chapter_payload(source, row) for row in db.execute(
+            "SELECT * FROM video_chapter_revisions WHERE video_id = ? ORDER BY revision DESC", (video_id,),
+        )]
+
+
+def _check_chapter_revision(saved, expected_revision):
+    expected = chapters.revision(expected_revision)
+    current = int(saved["revision"]) if saved else 0
+    if expected != current:
+        raise chapters.ChapterConflict("小節已被其他視窗更新，請重新載入後再操作。")
+    return current
+
+
+def _insert_chapter_revision(db, source, values, revision, provenance, manually_edited, model, job_id=None):
+    db.execute(
+        "INSERT INTO video_chapter_revisions(video_id, revision, source_revision, source_version, source_hash, "
+        "duration_ms, chapters_json, manually_edited, model, updated_at, generation_job_id) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (source["video_id"], revision, provenance["source_revision"], provenance["source_version"],
+         provenance["source_hash"], provenance["duration_ms"], json.dumps(values, ensure_ascii=False),
+         int(manually_edited), str(model or "")[:300], _now(), job_id),
+    )
+    return _chapter_payload(source, _latest_chapters(db, source["video_id"]))
+
+
+def save_chapters(video_id, values, expected_revision, owner=None):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        source = _chapter_source(db, video_id, owner)
+        if source is None:
+            return None
+        saved = _latest_chapters(db, video_id)
+        current = _check_chapter_revision(saved, expected_revision)
+        values = chapters.validate(values, source["duration_ms"])
+        # A manual correction cannot certify an old AI result against new media
+        # or subtitles. Only regeneration records the current source provenance.
+        provenance = saved if saved is not None else source
+        return _insert_chapter_revision(db, source, values, current + 1, provenance, True,
+                                        saved["model"] if saved else "")
+
+
+def _chapter_job_params(db, video_id, params, owner=None):
+    source = _chapter_source(db, video_id, owner)
+    if source is None:
+        raise ValueError("找不到影片。")
+    if not source["media_key"]:
+        raise ValueError("請先上傳影片，再產生小節。")
+    saved = _latest_chapters(db, video_id)
+    _check_chapter_revision(saved, params.get("expected_revision"))
+    confirmed = params.get("overwrite_confirmed", False)
+    if type(confirmed) is not bool:
+        raise ValueError("overwrite_confirmed 必須為布林值。")
+    if saved is not None and not confirmed:
+        raise chapters.ChapterConflict("已有儲存的小節，請明確確認覆寫後再產生。")
+    chapters.timed_segments(source["segments"], source["duration_ms"])
+    captured = {key: source[key] for key in ("source_revision", "source_version", "source_hash", "duration_ms")}
+    # Retry must keep the originally confirmed source, never silently rebase it.
+    if any(key in params and params[key] != value for key, value in captured.items()):
+        raise chapters.ChapterConflict("影片或字幕已變更，請重新確認並建立產生工作。")
+    return {"expected_revision": params["expected_revision"], "overwrite_confirmed": confirmed, **captured}
+
+
+def chapter_generation_source(video_id, params, owner=None):
+    with connect() as db:
+        db.execute("BEGIN")
+        _chapter_job_params(db, video_id, params, owner)
+        return _chapter_source(db, video_id, owner)
+
+
+def publish_chapters(job_id, lease_owner, values, model=""):
+    """Publish and finish under one write lock: stop/source/edit races cannot win later."""
+    from .jobs import JobCancelled, JobLeaseLost
+
+    now = _now()
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        job = db.execute("SELECT * FROM processing_jobs WHERE id = ?", (job_id,)).fetchone()
+        if job is None or job["kind"] != "chapters":
+            raise JobLeaseLost("找不到小節工作。")
+        if job["cancel_requested"]:
+            raise JobCancelled("使用者取消工作。")
+        if (job["status"] != "running" or job["lease_owner"] != lease_owner
+                or not job["lease_expires_at"] or job["lease_expires_at"] <= now):
+            raise JobLeaseLost("執行權已失效。")
+        params = _loads(job["params_json"], {})
+        _chapter_job_params(db, job["video_id"], params, job["owner"])
+        source = _chapter_source(db, job["video_id"], job["owner"])
+        values = chapters.validate(values, source["duration_ms"])
+        result = _insert_chapter_revision(db, source, values, params["expected_revision"] + 1,
+                                          source, False, model, job_id)
+        checkpoint = _loads(job["checkpoint_json"], {})
+        checkpoint["chapters_revision"] = result["revision"]
+        db.execute(
+            "UPDATE processing_jobs SET status = 'completed', step = '小節已儲存', progress = 100, "
+            "checkpoint_json = ?, lease_owner = '', lease_expires_at = NULL, error = '', "
+            "updated_at = ?, finished_at = ? WHERE id = ?",
+            (json.dumps(checkpoint, ensure_ascii=False), now, now, job_id),
+        )
+        finished = _decode_job(db.execute("SELECT * FROM processing_jobs WHERE id = ?", (job_id,)).fetchone())
+    return result, finished
+
+
 def create_processing_job(video_id, language="", auto_process=False, owner=None,
                           kind="pipeline", params=None, glossary=None, corrections=None,
                           input_revision=None, attempt=0, checkpoint=None):
@@ -3578,6 +3731,9 @@ def create_processing_job(video_id, language="", auto_process=False, owner=None,
         # A retry passes its original params back in, so an existing snapshot is
         # reused instead of being replaced by the account's current rules.
         payload = dict(params or {})
+        if kind == "chapters":
+            payload = _chapter_job_params(db, video_id, payload, owner)
+            input_revision = payload["source_revision"]
         if corrections is not None:
             payload.setdefault("corrections", corrections)
         try:

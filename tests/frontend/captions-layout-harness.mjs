@@ -1,0 +1,340 @@
+// Optional Node 22+ / local Chrome regression (no downloads):
+// CHROME_BIN=/path/to/chrome node tests/frontend/captions-layout-harness.mjs
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const chrome = process.env.CHROME_BIN || [
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome",
+].find(existsSync);
+assert.ok(chrome, "Set CHROME_BIN to a locally installed Chrome/Chromium; no dependency download is needed");
+const schema = JSON.parse(execFileSync("python3", ["-c",
+  "import json; from vidora.captions import style_schema; print(json.dumps(style_schema()))"], { cwd: root, encoding: "utf8" }));
+const profile = join(root, `.caption-layout-browser-${process.pid}`);
+const assets = new Map([
+  ["/captions.js", ["text/javascript", readFileSync(join(root, "static/captions.js"))]],
+  ["/captions.css", ["text/css", readFileSync(join(root, "static/captions.css"))]],
+  ["/", ["text/html", '<!doctype html><meta charset="utf-8"><link rel="stylesheet" data-vidora-captions href="/captions.css"><script src="/captions.js"></script>']],
+]);
+const server = createServer((request, response) => {
+  const asset = assets.get(request.url);
+  response.writeHead(asset ? 200 : 404, { "Content-Type": asset?.[0] || "text/plain" });
+  response.end(asset?.[1] || "Not found");
+});
+let browser;
+let socket;
+let profileCreated = false;
+
+async function connect(url) {
+  socket = new WebSocket(url);
+  await once(socket, "open");
+  let nextId = 0;
+  const pending = new Map();
+  socket.addEventListener("message", (event) => {
+    const message = JSON.parse(event.data);
+    if (!pending.has(message.id)) return;
+    const { resolve, reject, timer } = pending.get(message.id);
+    pending.delete(message.id); clearTimeout(timer);
+    if (message.error) reject(new Error(JSON.stringify(message.error)));
+    else resolve(message.result);
+  });
+  socket.addEventListener("close", () => {
+    for (const { reject, timer } of pending.values()) {
+      clearTimeout(timer); reject(new Error("Chrome debugging connection closed"));
+    }
+    pending.clear();
+  });
+  return (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++nextId;
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Chrome timed out: ${method}`)); }, 60000);
+    pending.set(id, { resolve, reject, timer });
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+}
+
+async function layoutChecks(schema) {
+  const checks = [];
+  const require = (condition, message) => { if (!condition) throw new Error(message); };
+  const settle = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const defaults = Object.fromEntries(schema.fields.map((field) => [field.key, field.default]));
+  const fixture = (config = {}) => {
+    const container = document.createElement("div");
+    container.id = "caption-layout-fixture";
+    Object.assign(container.style, { position: "relative", width: `${config.width || 640}px`,
+      height: `${config.height || 360}px`, margin: "31px", border: config.border ? "7px solid transparent" : "0",
+      padding: config.border ? "11px" : "0" });
+    const player = document.createElement("video");
+    Object.assign(player.style, { display: "block", width: "100%", height: "100%", objectFit: "contain", background: "black",
+      boxSizing: "border-box", border: config.border ? "3px solid transparent" : "0", padding: config.border ? "5px" : "0" });
+    let intrinsicWidth = config.videoWidth || 1920;
+    let intrinsicHeight = config.videoHeight || 1080;
+    let seconds = 0.5;
+    Object.defineProperties(player, {
+      videoWidth: { get: () => intrinsicWidth }, videoHeight: { get: () => intrinsicHeight }, currentTime: { get: () => seconds },
+    });
+    const overlay = document.createElement("div");
+    const source = document.createElement("span");
+    const translation = document.createElement("span");
+    overlay.append(translation, source); container.append(player, overlay); document.body.append(container);
+    const sourceText = config.sourceLines?.join("\n") || config.source || "VeryLongUnbrokenCaption".repeat(32);
+    const translatedText = config.translatedLines?.join("\n") || config.translation || "這是一段需要留在實際影片畫面內的長字幕".repeat(24);
+    const data = { id: "layout", revision: 1, duration_ms: 45000, mode: config.mode || "bilingual",
+      settings: { ...defaults, caption_format: "ass", ...config.settings }, translation_cues: [],
+      segments: [{ id: 1, start_ms: 0, end_ms: 45000, source_text: sourceText, translated_text: translatedText }],
+      layout: config.approved ? { layouts: [{ cue_id: 1, source_lines: config.sourceLines || [sourceText],
+        translated_lines: config.translatedLines || [translatedText] }] } : null };
+    const track = config.nativeTrack ? document.createElement("track") : null;
+    if (track) { track.kind = "subtitles"; player.append(track); }
+    const engine = VidoraCaptions.create({ player, overlay, source, translation, track, container, schema, data });
+    engine.apply();
+    const picture = () => {
+      const rect = player.getBoundingClientRect();
+      const css = getComputedStyle(player);
+      const left = parseFloat(css.borderLeftWidth) + parseFloat(css.paddingLeft);
+      const top = parseFloat(css.borderTopWidth) + parseFloat(css.paddingTop);
+      const width = rect.width - left - parseFloat(css.borderRightWidth) - parseFloat(css.paddingRight);
+      const height = rect.height - top - parseFloat(css.borderBottomWidth) - parseFloat(css.paddingBottom);
+      const scale = Math.min(width / intrinsicWidth, height / intrinsicHeight);
+      return { left: rect.left + left + (width - intrinsicWidth * scale) / 2,
+        top: rect.top + top + (height - intrinsicHeight * scale) / 2, width: intrinsicWidth * scale, height: intrinsicHeight * scale };
+    };
+    const bounded = (name) => {
+      const bounds = picture();
+      require(!overlay.hidden, `${name}: captions should be visible`);
+      for (const element of [source, translation].filter((node) => !node.hidden)) {
+        const range = document.createRange(); range.selectNodeContents(element);
+        const rectangles = [element.getBoundingClientRect(), range.getBoundingClientRect(),
+          ...element.querySelectorAll(".caption-line,.caption-inline-run")].map((item) => item.getBoundingClientRect?.() || item);
+        for (const rect of rectangles) {
+          if (!rect.width || !rect.height) continue;
+          require(rect.left >= bounds.left - 0.5 && rect.top >= bounds.top - 0.5
+            && rect.right <= bounds.left + bounds.width + 0.5 && rect.bottom <= bounds.top + bounds.height + 0.5,
+          `${name}: caption ${JSON.stringify(rect.toJSON())} exceeds picture ${JSON.stringify(bounds)}; player ${JSON.stringify(player.getBoundingClientRect().toJSON())}; container ${JSON.stringify(container.getBoundingClientRect().toJSON())}; overlay ${overlay.getAttribute("style")}; offset parent ${overlay.offsetParent?.id}`);
+        }
+      }
+    };
+    return { engine, data, player, overlay, source, translation, track, container, picture, bounded,
+      time(value) { seconds = value; engine.render(); },
+      intrinsic(width, height) { intrinsicWidth = width; intrinsicHeight = height; player.dispatchEvent(new Event("resize")); },
+      destroy() { engine.destroy(); container.remove(); } };
+  };
+
+  const cases = [
+    ["long unbroken bilingual", {}],
+    ["approved long bilingual", { approved: true }],
+    ["approved spacing and three-line breaks", { approved: true, sourceLines: ["  first source ", " second ", " third  "],
+      translatedLines: ["  第一行 ", " 第二行 ", " 第三行  "] }],
+    ["portrait picture", { videoWidth: 1080, videoHeight: 1920, approved: true }],
+    ["square letterbox", { width: 640, height: 640 }],
+    ["narrow picture", { width: 96, height: 54, approved: true }],
+    ["tiny picture", { width: 48, height: 27 }],
+    ["bordered containing block", { width: 320, height: 180, videoWidth: 1080, videoHeight: 1920, border: true }],
+    ["oversized ASS transforms", { approved: true, settings: { scale_x: 300, scale_y: 300, rotation: 55, spacing: 8, outline_width: 8, shadow_depth: 8 } }],
+    ["giant inline font runs", { approved: true, settings: { inline_font_scale: true },
+      source: "{\\fs400}" + "W".repeat(180), translation: "{\\fs300}" + "長字幕".repeat(90) }],
+    ["original only", { mode: "original", width: 160, height: 90, source: "{" + "W".repeat(180) + "👩🏽‍💻".repeat(8) + "}" }],
+    ["translation only", { mode: "translated", width: 160, height: 90 }],
+    ["single enormous grapheme", { width: 48, height: 27, source: "👩🏽‍💻", translation: "👨‍👩‍👧‍👦" }],
+  ];
+  for (const [name, config] of cases) {
+    const view = fixture(config);
+    await settle();
+    for (let alignment = 1; alignment <= 9; alignment += 1) {
+      view.data.settings.caption_alignment = alignment; view.engine.apply();
+      view.bounded(`${name}, alignment ${alignment}`);
+      const firstPage = view.source.textContent;
+      view.time(44.99); view.bounded(`${name}, last page`);
+      if (config.approved && config.width === 96) require(view.source.textContent !== firstPage, `${name}: long approved captions paginate`);
+      view.time(0.5);
+    }
+    const snapshot = view.engine.snapshot(500);
+    if (config.approved) {
+      require(snapshot.sourceLines.join("\n") === view.data.segments[0].source_text, `${name}: approved source must be unchanged`);
+      require(snapshot.translatedLines.join("\n") === view.data.segments[0].translated_text, `${name}: approved translation must be unchanged`);
+      if (config.sourceLines) require(JSON.stringify([...view.source.children].map((node) => node.textContent))
+        === JSON.stringify(config.sourceLines), `${name}: approved breaks and spacing should stay intact when they fit`);
+    }
+    view.destroy(); checks.push(name);
+  }
+  const view = fixture({ width: 640, height: 640, approved: true });
+  view.intrinsic(1080, 1920); view.bounded("metadata aspect change");
+  view.container.style.width = "200px"; view.container.style.height = "120px";
+  await settle(); view.bounded("ResizeObserver");
+  document.fonts.dispatchEvent(new Event("loadingdone")); await settle(); view.bounded("font loading");
+  await view.container.requestFullscreen();
+  await new Promise((resolve) => setTimeout(resolve, 300)); await settle(); view.bounded("wrapper fullscreen");
+  require(document.fullscreenElement === view.container, "wrapper actually entered fullscreen");
+  await document.exitFullscreen();
+  await new Promise((resolve) => setTimeout(resolve, 300)); await settle(); view.bounded("fullscreen exit");
+  view.destroy(); checks.push("metadata, resize, fonts and actual wrapper fullscreen");
+  const native = fixture({ nativeTrack: true, width: 160, height: 90 });
+  for (let attempt = 0; attempt < 50 && native.track.readyState !== 2; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  require(native.track.readyState === 2, "Chrome should parse the prepared WebVTT track");
+  const cues = [...native.track.track.cues];
+  require(cues.length > 2, "long native captions should be paginated");
+  require(cues[0].startTime === 0 && cues.at(-1).endTime === 45, "native paging should retain cue timing bounds");
+  for (let index = 0; index < cues.length; index += 1) {
+    const cue = cues[index];
+    require(cue.endTime > cue.startTime && cue.startTime >= (cues[index - 1]?.endTime || 0), "native pages should have ordered, positive durations");
+    require(cue.snapToLines === false && cue.line >= 0 && cue.line < 70,
+      "native captions reserve height above the bottom edge, including players without line-align support");
+    require(cue.getCueAsHTML().textContent.split("\n").length <= 4, "each bilingual native cue should have a bounded line count");
+  }
+  checks.push("real WebVTT parser, timing, line limits and compatible bottom placement");
+  const canvas = document.createElement("canvas");
+  canvas.width = 1920; canvas.height = 1080;
+  canvas.getContext("2d").fillRect(0, 0, canvas.width, canvas.height);
+  native.player.srcObject = canvas.captureStream(1);
+  native.player.muted = true;
+  native.data.settings.caption_format = "vtt"; native.engine.apply();
+  await native.player.play();
+  for (let attempt = 0; attempt < 50 && !native.track.track.activeCues?.length; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  require(native.track.track.activeCues?.length, "native captions should be active during playback");
+  await settle();
+  globalThis.captionNativeFixture = native;
+  globalThis.captionNativeCanvas = canvas;
+  return checks;
+}
+
+try {
+  mkdirSync(profile); profileCreated = true;
+  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  browser = spawn(chrome, ["--headless=new", "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
+    "--disable-sync", "--disable-component-update", "--disable-extensions", "--disable-crash-reporter", "--metrics-recording-only",
+    "--password-store=basic", "--use-mock-keychain", "--window-size=1280,900", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"],
+  { cwd: root, env: { ...process.env, TMPDIR: profile }, stdio: ["ignore", "ignore", "pipe"] });
+  const browserUrl = await new Promise((resolve, reject) => {
+    let output = "";
+    const timer = setTimeout(() => reject(new Error(`Chrome did not start: ${output.slice(-2000)}`)), 30000);
+    browser.stderr.on("data", (chunk) => {
+      output += String(chunk);
+      const match = output.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (match) { clearTimeout(timer); resolve(match[1]); }
+    });
+    browser.once("error", (error) => { clearTimeout(timer); reject(error); });
+    browser.once("exit", (code) => { clearTimeout(timer); reject(new Error(`Chrome exited (${code}): ${output.slice(-2000)}`)); });
+  });
+  const address = new URL(browserUrl);
+  const tabs = await fetch(`http://${address.host}/json/list`).then((response) => response.json());
+  const cdp = await connect(tabs.find((tab) => tab.type === "page").webSocketDebuggerUrl);
+  await cdp("Page.enable");
+  await cdp("Page.navigate", { url: `http://127.0.0.1:${server.address().port}/` });
+  let ready = false;
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const result = await cdp("Runtime.evaluate", { expression: "typeof VidoraCaptions !== 'undefined' && document.readyState === 'complete'" });
+    if (result.result.value) { ready = true; break; }
+    await delay(50);
+  }
+  assert.ok(ready, "Local caption fixture should load");
+  const result = await cdp("Runtime.evaluate", { expression: `(${layoutChecks})(${JSON.stringify(schema)})`,
+    awaitPromise: true, returnByValue: true, userGesture: true });
+  assert.ok(!result.exceptionDetails, result.exceptionDetails?.exception?.description || result.exceptionDetails?.text);
+  await cdp("DOM.enable"); await cdp("CSS.enable");
+  const nativeBounds = async (label, languages) => {
+    const tree = await cdp("DOM.getDocument", { depth: -1, pierce: true });
+    const nodes = [];
+    const visit = (node, parent, cue = false) => {
+      cue ||= node.attributes?.includes("cue");
+      if (cue && node.nodeName === "#text") nodes.push({ ...node, parentId: parent.nodeId });
+      for (const child of node.children || []) visit(child, node, cue);
+      for (const root of node.shadowRoots || []) visit(root, node, cue);
+    };
+    visit(tree.root);
+    const picture = (await cdp("Runtime.evaluate", { expression: "captionNativeFixture.picture()", returnByValue: true })).result.value;
+    assert.ok(nodes.length >= languages, `${label}: Chrome should paint all native caption languages`);
+    for (const node of nodes) {
+      const { computedStyle } = await cdp("CSS.getComputedStyleForNode", { nodeId: node.parentId });
+      const shadows = computedStyle.find((item) => item.name === "text-shadow")?.value || "";
+      const outset = Math.max(0, ...[...shadows.matchAll(/(-?[\d.]+)px\s+(-?[\d.]+)px\s+([\d.]+)px/g)]
+        .map((match) => Math.max(Math.abs(Number(match[1])), Math.abs(Number(match[2]))) + Number(match[3]) * 1.5));
+      const { quads } = await cdp("DOM.getContentQuads", { nodeId: node.nodeId });
+      assert.ok(quads.length, `${label}: native captions must produce visible text geometry`);
+      for (const quad of quads) {
+        for (let index = 0; index < quad.length; index += 2) {
+          assert.ok(quad[index] - outset >= picture.left - 0.5 && quad[index] + outset <= picture.left + picture.width + 0.5
+            && quad[index + 1] - outset >= picture.top - 0.5 && quad[index + 1] + outset <= picture.top + picture.height + 0.5,
+          `${label}: native caption paint exceeds picture: ${JSON.stringify({ picture, quad, outset })}`);
+        }
+      }
+    }
+  };
+  await nativeBounds("narrow native bilingual", 2);
+  result.result.value.push("native bilingual painted bounds including shadows");
+  const nativeResize = await cdp("Runtime.evaluate", { expression: `(async () => {
+    const native = captionNativeFixture;
+    native.container.style.width = '320px'; native.container.style.height = '640px';
+    native.data.mode = 'original'; native.data.segments[0].source_text = 'Short caption'; native.data.revision += 1;
+    native.engine.apply();
+    for (let attempt = 0; attempt < 50 && (native.track.readyState !== 2 || !native.track.track.activeCues?.[0]?.text.includes('Short caption')); attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  })()`, awaitPromise: true });
+  assert.ok(!nativeResize.exceptionDetails, nativeResize.exceptionDetails?.exception?.description);
+  await nativeBounds("letterboxed native short caption", 1);
+  result.result.value.push("letterboxed native short caption painted bounds");
+  const nativeFullscreen = await cdp("Runtime.evaluate", { expression: `(async () => {
+    const native = captionNativeFixture;
+    native.data.settings.caption_format = 'ass'; native.engine.apply();
+    await native.player.requestFullscreen();
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return document.fullscreenElement === native.player && native.track.track.mode === 'showing' && native.overlay.hidden;
+  })()`, awaitPromise: true, userGesture: true, returnByValue: true });
+  assert.ok(nativeFullscreen.result.value, "Video should actually enter native fullscreen");
+  await nativeBounds("native video fullscreen", 1);
+  result.result.value.push("actual ASS video fullscreen fallback painted bounds");
+  const portrait = await cdp("Runtime.evaluate", { expression: `(async () => {
+    await document.exitFullscreen();
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const native = captionNativeFixture;
+    native.container.style.width = '320px'; native.container.style.height = '180px';
+    captionNativeCanvas.width = 1080; captionNativeCanvas.height = 1920;
+    captionNativeCanvas.getContext('2d').fillRect(0, 0, 1080, 1920);
+    native.player.srcObject.getVideoTracks()[0].requestFrame();
+    native.intrinsic(1080, 1920);
+    native.data.mode = 'bilingual'; native.data.settings.caption_format = 'vtt';
+    native.data.segments[0].source_text = '😀'.repeat(80) + '👩🏽‍💻'.repeat(40) + 'LongUnbrokenCaption'.repeat(16);
+    native.data.segments[0].translated_text = '👨‍👩‍👧‍👦'.repeat(80);
+    native.data.revision += 1; native.engine.apply();
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  })()`, awaitPromise: true });
+  assert.ok(!portrait.exceptionDetails, portrait.exceptionDetails?.exception?.description);
+  for (let alignment = 1; alignment <= 9; alignment += 1) {
+    const aligned = await cdp("Runtime.evaluate", { expression: `(async () => {
+      const native = captionNativeFixture;
+      native.data.settings.caption_alignment = ${alignment}; native.engine.apply();
+      for (let attempt = 0; attempt < 50 && (native.track.readyState !== 2 || !native.track.track.activeCues?.length); attempt += 1) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    })()`, awaitPromise: true });
+    assert.ok(!aligned.exceptionDetails, aligned.exceptionDetails?.exception?.description);
+    await nativeBounds(`native portrait picture, alignment ${alignment}`, 2);
+  }
+  result.result.value.push("native portrait picture painted bounds, all nine alignments");
+  await cdp("Runtime.evaluate", { expression: "captionNativeFixture.player.srcObject.getTracks().forEach(track => track.stop()); captionNativeFixture.destroy(); delete globalThis.captionNativeFixture; delete globalThis.captionNativeCanvas" });
+  for (const name of result.result.value) console.log(`CAPTIONS_LAYOUT_OK ${name}`);
+  console.log(`CAPTIONS_LAYOUT_HARNESS_OK ${result.result.value.length}`);
+} finally {
+  socket?.close();
+  if (browser && browser.exitCode === null) {
+    const exited = once(browser, "exit"); browser.kill("SIGTERM");
+    const stopped = await Promise.race([exited.then(() => true), delay(5000).then(() => false)]);
+    if (!stopped) { browser.kill("SIGKILL"); await exited; }
+  }
+  await new Promise((resolve) => server.close(resolve));
+  if (profileCreated) rmSync(profile, { recursive: true, force: true });
+}

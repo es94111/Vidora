@@ -14,11 +14,11 @@
       <span class="brand-mark">v</span>
       <p class="eyebrow">VIDORA 私人影片庫</p>
       <h1 id="loginTitle">登入你的影片庫</h1>
-      <p class="login-copy">請使用管理員已授權的 Google 帳號登入。登入後，側欄會顯示你的帳號名稱與電子郵件。</p>
+      <p class="login-copy">請使用 Google 帳號登入。</p>
       <p class="login-error" id="loginError" role="alert" hidden></p>
       <form id="loginForm" method="post" action="/auth/google">
         <div id="loginChallenge" aria-label="登入安全驗證"></div>
-        <a class="primary-button auth-login" id="googleLoginButton" href="/auth/google" aria-disabled="true">使用 Google 登入 <span>→</span></a>
+        <button class="primary-button auth-login" id="googleLoginButton" type="submit" disabled aria-disabled="true">使用 Google 登入 <span>→</span></button>
       </form>
       <noscript>登入需要 JavaScript 才能完成安全驗證。</noscript>
       <p class="login-note">還沒有授權嗎？請聯絡管理員，將你的 Google 電子郵件加入允許名單。</p>

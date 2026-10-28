@@ -28,9 +28,7 @@
     $(id).hidden = !text;
   }
   function formatDate(value) {
-    if (!value) return "未設定";
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? "日期無效" : date.toLocaleString("zh-TW", { timeZoneName: "short" });
+    return window.VidoraTime.format(value, { withZone: true, empty: "未設定" });
   }
   function clearSettingsSecrets() {
     dialog?.querySelectorAll("[data-share-secret]").forEach((input) => { input.value = ""; });
@@ -105,12 +103,13 @@
       pair(facts, "限定 Google 帳號", share.allowed_emails?.length ? share.allowed_emails.join("、") : "未限定");
       pair(facts, "視覺浮水印", share.watermark_enabled ? (share.watermark_text || "僅供授權觀看") : "關閉");
       pair(facts, "字幕", share.subtitles_enabled ? "允許觀看" : "不提供");
+      pair(facts, "影片小節", share.allow_chapters ? "公開（唯讀）" : "不公開");
       pair(facts, "Ask AI", share.allow_ai
         ? (share.ai_anonymous_limit == null ? "已開放（匿名未設定，僅登入者可用）" : `已開放（匿名剩餘 ${Math.max(0, Number(share.ai_anonymous_limit) - Number(share.ai_anonymous_used || 0))} 次）`)
         : "未開放");
       if (share.revoked_at) pair(facts, "取消時間", formatDate(share.revoked_at));
       const details = node("details");
-      details.append(node("summary", "觀看統計與最近紀錄"), node("p", "每次成功解鎖新頁面計一次觀看；每日日期依伺服器統計時區（UTC），觀看時間以本機時區顯示。"));
+      details.append(node("summary", "觀看統計與最近紀錄"), node("p", "每次成功解鎖新頁面計一次觀看；每日日期依 UTC 統計，觀看時間依選取的顯示時區。"));
       const daily = node("ul");
       (share.daily_views || []).forEach((row) => daily.append(node("li", `${row.day}：${Number(row.views || 0)} 次`)));
       details.append(node("h5", "每日觀看"), daily.children.length ? daily : node("p", "尚無每日紀錄。"));
@@ -144,15 +143,17 @@
     updateControls();
   }
   function localDateTime(value) {
-    if (!value) return "";
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return "";
-    const pad = (part) => String(part).padStart(2, "0");
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+    return window.VidoraTime.localInput(value);
   }
   function timezoneHelp() {
-    return `依本機時區：${Intl.DateTimeFormat().resolvedOptions().timeZone || "瀏覽器時區"}；留空則不限制。`;
+    return `依${window.VidoraTime.label()}顯示與輸入；留空則不限制。`;
   }
+  window.addEventListener("vidora:timezone-beforechange", (event) => {
+    if ($("shareManagerDialog")?.open) {
+      event.preventDefault();
+      message("shareManagerError", "請先關閉分享管理，再切換顯示時區。");
+    }
+  });
   function allowedEmails(value) {
     const emails = [...new Set(value.split(/[\s,;，；]+/).filter(Boolean).map((email) => email.toLowerCase()))];
     if (emails.length > 20 || emails.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new Error("請提供有效的電子郵件，最多 20 位收件者。這些電子郵件須能以 Google 帳號登入。");
@@ -171,6 +172,7 @@
       expected_settings_revision: share.settings_revision ?? 0,
       label, max_views: viewLimit(fields.max.value), allowed_emails: allowedEmails(fields.emails.value),
       watermark_enabled: fields.watermark.checked, watermark_text: watermark, subtitles_enabled: fields.subtitles.checked,
+      allow_chapters: fields.chapters.checked,
     };
     // Keep untouched instants exact, including expired dates and the repeated hour at a DST change.
     if (fields.expires.value !== fields.initialExpiry) payload.expires_at = localExpiry(fields.expires.value);
@@ -296,6 +298,9 @@
     const subtitles = field("subtitles-enabled", "允許觀看現有字幕（原文／中文／雙語）", "checkbox");
     subtitles.label.className = "share-check";
     subtitles.input.checked = Boolean(share.subtitles_enabled);
+    const chapters = field("allow-chapters", "公開影片小節（唯讀與跳播）", "checkbox");
+    chapters.label.className = "share-check";
+    chapters.input.checked = Boolean(share.allow_chapters);
     const grid = node("div", undefined, "share-form-grid");
     grid.append(name.label, mode.label, password.label, expires.label, max.label);
     const clearPassword = () => {
@@ -323,14 +328,14 @@
     save.type = close.type = "button";
     save.dataset.shareMutation = close.dataset.shareMutation = "true";
     const fields = { label: name.input, passwordMode: mode.input, password: password.input, expires: expires.input, initialExpiry: expires.input.value, max: max.input,
-      emails: emails.input, watermark: watermark.input, watermarkText: watermarkText.input, subtitles: subtitles.input, clearPassword };
+      emails: emails.input, watermark: watermark.input, watermarkText: watermarkText.input, subtitles: subtitles.input, chapters: chapters.input, clearPassword };
     save.addEventListener("click", () => saveSettings(share, scope, editor, fields, status));
     close.addEventListener("click", () => { if (current(scope) && !submitting) { clearPassword(); editor.open = false; summary.focus(); } });
     editor.addEventListener("toggle", () => { if (!editor.open) clearPassword(); });
     actions.append(close, save);
-    group.append(grid, emails.label, emailHelp, watermark.label, watermarkText.label, subtitles.label,
+    group.append(grid, emails.label, emailHelp, watermark.label, watermarkText.label, subtitles.label, chapters.label,
       node("p", "保留同一網址、觀看次數與紀錄。已到期或次數已用完的連結可延長期限、提高或清除上限；不會重設累計次數。", "share-manager-help"),
-      node("p", "變更密碼、限定帳號、期限、浮水印或字幕等觀看權限會使已開啟的觀看授權失效，訪客需重新驗證；只改名稱或次數上限不會中斷既有觀看。Ask AI、資料夾影片選取與變更通知須分別儲存。", "share-manager-help"),
+      node("p", "變更密碼、限定帳號、期限、浮水印、字幕或小節等觀看權限會使已開啟的觀看授權失效，訪客需重新驗證；只改名稱或次數上限不會中斷既有觀看。Ask AI、資料夾影片選取與變更通知須分別儲存。", "share-manager-help"),
       actions, status);
     editor.append(group);
     return editor;
@@ -670,11 +675,7 @@
   }
   function localExpiry(value) {
     if (!value) return null;
-    const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value);
-    if (!match) throw new Error("請輸入有效的本機到期時間。");
-    const [year, month, day, hour, minute, second] = match.slice(1).map((part) => Number(part || 0));
-    const date = new Date(year, month - 1, day, hour, minute, second);
-    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day || date.getHours() !== hour || date.getMinutes() !== minute || date.getSeconds() !== Number(second)) throw new Error("此本機時間不存在，請確認日期或日光節約時間。");
+    const date = new Date(window.VidoraTime.fromLocal(value));
     if (date.getTime() <= Date.now()) throw new Error("到期時間必須晚於現在。");
     return date.toISOString();
   }
@@ -687,7 +688,7 @@
     const watermark = $("shareWatermarkText").value.trim() || "僅供授權觀看";
     if (label.length > 80 || watermark.length > 80) throw new Error("連結名稱與浮水印文字不可超過 80 個字元。");
     const video_ids = folderMode ? checkedVideoIds($("shareFolderVideos")) : null;
-    return { ...(folderMode ? { video_ids } : {}), label, ...(password ? { password } : {}), expires_at: localExpiry($("shareExpires").value), max_views: max, allowed_emails: emails, watermark_enabled: $("shareWatermarkEnabled").checked, watermark_text: watermark, subtitles_enabled: $("shareSubtitlesEnabled").checked };
+    return { ...(folderMode ? { video_ids } : {}), label, ...(password ? { password } : {}), expires_at: localExpiry($("shareExpires").value), max_views: max, allowed_emails: emails, watermark_enabled: $("shareWatermarkEnabled").checked, watermark_text: watermark, subtitles_enabled: $("shareSubtitlesEnabled").checked, allow_chapters: $("shareChaptersEnabled").checked };
   }
   function absoluteShareUrl(path) {
     const url = new URL(path, window.location.origin);

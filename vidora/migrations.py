@@ -1014,6 +1014,66 @@ def _share_viewer_chat(db, owner):
     )
 
 
+def _video_chapters(db, owner):
+    db.execute("""
+        CREATE TABLE video_chapter_revisions (
+            video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+            revision INTEGER NOT NULL CHECK(revision > 0),
+            source_revision INTEGER NOT NULL,
+            source_version TEXT NOT NULL,
+            source_hash TEXT NOT NULL,
+            duration_ms INTEGER NOT NULL CHECK(duration_ms > 0),
+            chapters_json TEXT NOT NULL,
+            manually_edited INTEGER NOT NULL DEFAULT 0 CHECK(manually_edited IN (0, 1)),
+            model TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL,
+            generation_job_id TEXT UNIQUE,
+            PRIMARY KEY(video_id, revision)
+        )
+    """)
+    _add_columns(db, "video_shares", {
+        "allow_chapters": "INTEGER NOT NULL DEFAULT 0 CHECK(allow_chapters IN (0, 1))",
+    })
+
+
+def _backup_size_limit(db, owner):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='admin_backup_settings'").fetchone():
+        return
+    row = db.execute("SELECT payload FROM admin_backup_settings WHERE id=1").fetchone()
+    if row is None:
+        return
+    settings = json.loads(row[0])
+    if settings.get("max_archive_bytes") == 2 * 1024**3:
+        settings["max_archive_bytes"] = 100 * 1024**3
+        db.execute("UPDATE admin_backup_settings SET payload=? WHERE id=1", (json.dumps(settings),))
+
+
+def _activity_records(db, owner):
+    from . import activity
+    activity.install_schema(db)
+    _add_columns(db, "ai_usage", {
+        "activity_actor": "TEXT NOT NULL DEFAULT ''",
+        "activity_share_id": "TEXT NOT NULL DEFAULT ''",
+        "activity_viewer_type": "TEXT NOT NULL DEFAULT 'account' CHECK(activity_viewer_type IN ('account', 'anonymous', 'unknown'))",
+    })
+    db.execute("CREATE INDEX IF NOT EXISTS idx_share_ai_requests_usage ON share_ai_requests(usage_id)")
+    db.execute("UPDATE ai_usage SET activity_actor = owner")
+    # Legacy share billing identifies the content owner, not the person who asked.
+    db.execute("UPDATE ai_usage SET activity_actor = '', activity_viewer_type = 'unknown' "
+               "WHERE operation = '分享連結提問'")
+    db.execute("UPDATE ai_usage SET activity_actor = '', "
+               "activity_share_id = (SELECT share_id FROM share_ai_requests r WHERE r.usage_id = ai_usage.id LIMIT 1), "
+               "activity_viewer_type = CASE WHEN "
+               "(SELECT scope FROM share_ai_requests r WHERE r.usage_id = ai_usage.id LIMIT 1) = 'anonymous' "
+               "THEN 'anonymous' ELSE 'unknown' END "
+               "WHERE EXISTS (SELECT 1 FROM share_ai_requests r WHERE r.usage_id = ai_usage.id)")
+
+
+def _independent_ai_activity(db, owner):
+    from . import activity
+    activity.install_ai_schema(db)
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -1052,6 +1112,10 @@ MIGRATIONS = (
     (35, "share_ai_policy_and_requests", _share_ai_policy),
     (36, "google_share_access_and_settings", _google_share_settings),
     (37, "share_viewer_chat_memory", _share_viewer_chat),
+    (38, "video_chapters", _video_chapters),
+    (39, "backup_size_limit", _backup_size_limit),
+    (40, "administrator_activity", _activity_records),
+    (41, "independent_ai_activity_retention", _independent_ai_activity),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

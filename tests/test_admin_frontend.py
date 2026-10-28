@@ -135,7 +135,7 @@ class AdminFrontendContractTests(unittest.TestCase):
             self.assertIn("aria-labelledby", dialog)
         sections = {attrs["data-section"] for _, attrs in self.markup.tags if "data-section" in attrs}
         self.assertEqual(sections, {
-            "overview", "users", "roles", "jobs", "services", "keys", "usage", "costs",
+            "overview", "users", "roles", "jobs", "activity", "services", "keys", "usage", "costs",
             "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit",
             "health", "updates", "retention", "login-rate-limit", "api-rate-limits",
         })
@@ -165,7 +165,8 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertRegex(index, r'<a[^>]+id="adminNavLink"[^>]+href="/admin"[^>]+hidden')
         self.assertIn('$("#adminNavLink").hidden = !state.session.authenticated || !state.session.admin_role;', app)
         self.assertIn('if (!session.authenticated || !session.admin_role || !Array.isArray(session.admin_capabilities))', self.script)
-        self.assertIn('href="/auth/google"', self.page)
+        self.assertIn('href="/login"', self.page)
+        self.assertNotIn('href="/auth/google"', self.page)
         self.assertIn('href="/"', self.page)
 
     def test_api_rendering_and_secret_handling_do_not_use_html_or_browser_storage(self):

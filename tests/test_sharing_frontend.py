@@ -27,8 +27,22 @@ class SharingMarkup(HTMLParser):
 
 
 class SharingFrontendContractTests(unittest.TestCase):
+    def test_viewer_copy_omits_duplicate_information_but_preserves_access_guidance(self):
+        page = (STATIC / "share.html").read_text(encoding="utf-8")
+        script = (STATIC / "share.js").read_text(encoding="utf-8")
+        for removed_id in ("shareVideoMeta", "shareListCurrent", "shareListHelp"):
+            self.assertNotIn(f'id="{removed_id}"', page)
+            self.assertNotIn(f'$("{removed_id}")', script)
+            self.assertNotIn(f'message("{removed_id}"', script)
+        self.assertNotIn("WebM 串流播放。", script)
+        self.assertNotIn("驗證成功，可以開始觀看。", script)
+        self.assertNotIn("影片字幕是主要回答來源", page)
+        for control in ("sharePrivacy", "shareExpiry", "shareSelectionHint", "shareAskMemory", "shareAskQuota"):
+            self.assertIn(f'id="{control}"', page)
+        self.assertIn("切換影片不另計次", page)
+
     def test_balanced_markup_unique_ids_and_label_references(self):
-        for name in ("index.html", "share.html"):
+        for name in ("index.html", "share.html", "share-login.html"):
             with self.subTest(page=name):
                 source = (STATIC / name).read_text(encoding="utf-8")
                 balance = TagBalanceParser()
@@ -44,9 +58,31 @@ class SharingFrontendContractTests(unittest.TestCase):
                     for attribute in ("for", "aria-labelledby", "aria-describedby", "aria-controls"):
                         for reference in attrs.get(attribute, "").split():
                             self.assertIn(reference, ids)
-                script = (STATIC / ("share-manager.js" if name == "index.html" else "share.js")).read_text(encoding="utf-8")
+                script_name = {"index.html": "share-manager.js", "share.html": "share.js", "share-login.html": "login.js"}[name]
+                script = (STATIC / script_name).read_text(encoding="utf-8")
                 references = set(re.findall(r'\$\("([\w-]+)"\)', script))
                 self.assertEqual(references - set(ids), set())
+
+    def test_guest_google_login_uses_the_shared_challenge_on_a_dedicated_page(self):
+        source = (STATIC / "share-login.html").read_text(encoding="utf-8")
+        markup = SharingMarkup()
+        markup.feed(source)
+        controls = {attrs["id"]: (tag, attrs) for tag, attrs in markup.tags if "id" in attrs}
+        tag, button = controls["googleLoginButton"]
+        self.assertEqual((tag, button["type"]), ("button", "submit"))
+        self.assertIn("disabled", button)
+        self.assertEqual(button["aria-disabled"], "true")
+        self.assertEqual(controls["loginForm"][1]["method"], "post")
+        self.assertNotIn('action="/auth/google"', source)
+        self.assertIn("loginChallenge", controls)
+        self.assertEqual(controls["shareLoginBack"][1]["href"], "./")
+        scripts = [attrs["src"] for tag, attrs in markup.tags if tag == "script"]
+        self.assertEqual(scripts, ["/static/login.js"])
+        self.assertIn('name="referrer" content="no-referrer"', source)
+        self.assertNotIn("加入允許名單", source)
+        script = (STATIC / "share.js").read_text(encoding="utf-8")
+        self.assertIn('window.location.assign(base + "login")', script)
+        self.assertNotIn('request("google"', script)
 
     def test_manager_integrates_through_existing_dialog_helpers(self):
         index = (STATIC / "index.html").read_text(encoding="utf-8")
@@ -71,7 +107,7 @@ class SharingFrontendContractTests(unittest.TestCase):
         markup.feed(source)
         self.assertIn('lang="zh-Hant"', source)
         scripts = [attrs["src"] for tag, attrs in markup.tags if tag == "script"]
-        self.assertEqual(scripts, ["/static/update-notice.js", "/static/captions.js", "/static/share.js"])
+        self.assertEqual(scripts, ["/static/timezone.js", "/static/update-notice.js", "/static/captions.js", "/static/ask-suggestions.js", "/static/chapters.js", "/static/watch-activity.js", "/static/share.js"])
         self.assertIn('href="/static/captions.css" data-vidora-captions', source)
         links = [attrs.get("href") for tag, attrs in markup.tags if tag == "a"]
         self.assertEqual(links, ["/history"], "Guests get only the personal-history navigation link, never private-library controls")
@@ -181,7 +217,12 @@ class SharingFrontendContractTests(unittest.TestCase):
         self.assertEqual(history["aria-live"], "polite")
         suggestions = [attrs for tag, attrs in markup.tags
                        if tag == "button" and attrs.get("data-question")]
-        self.assertTrue(suggestions, "Ask AI keeps the same suggestion chips as the main assistant")
+        main = SharingMarkup()
+        main.feed((STATIC / "index.html").read_text(encoding="utf-8"))
+        self.assertEqual(len(suggestions), 3)
+        self.assertEqual([attrs["data-question"] for attrs in suggestions],
+                         [attrs["data-question"] for tag, attrs in main.tags
+                          if tag == "button" and attrs.get("data-question")])
         self.assertTrue(all(attrs.get("data-question") for attrs in suggestions))
         section = next(attrs for tag, attrs in markup.tags if attrs.get("id") == "shareAsk")
         self.assertIn("hidden", section, "Ask AI stays hidden until the share policy enables it")

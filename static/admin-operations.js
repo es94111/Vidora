@@ -129,7 +129,7 @@ function opsAlertRow(alert) {
   state.append(alert.active ? badge("異常中", "warning") : badge("已恢復", "ok"));
   if (alert.acknowledged_at) state.append(badge("已確認", "ok"));
   else state.append(badge("待確認"));
-  const time = cellLines(`${utcDate(alert.updated_at)} UTC`, `發生 ${number(alert.occurrences)} 次 · 建立 ${utcDate(alert.created_at)}`);
+  const time = cellLines(`${utcDate(alert.updated_at)} ${timeLabel()}`, `發生 ${number(alert.occurrences)} 次 · 建立 ${utcDate(alert.created_at)}`);
   const delivery = cellLines(alert.webhook_state || "—", alert.delivery_error || "", true);
   return [
     (() => { const stack = element("div", "badge-stack"); stack.append(opsSeverity(alert.severity), badge(opsAlertKind(alert.kind))); return stack; })(),
@@ -147,9 +147,10 @@ function opsAlertRow(alert) {
 }
 
 function opsBackupRow(backup) {
-  const created = cellLines(`${opsUnixDate(backup.created_at)} UTC`);
+  const created = cellLines(`${opsUnixDate(backup.created_at)} ${timeLabel()}`);
   created.prepend(opsBackupBadge(backup.status));
   const artifact = cellLines(bytes(backup.size_bytes), backup.sha256 || "尚未產生雜湊", true);
+  if (backup.error) artifact.append(element("p", "field-error", backup.error));
   const finished = opsUnixDate(backup.finished_at);
   const storage = cellLines(backup.storage_mode === "s3" ? "S3（物件需另行備份）" : "本機",
     backup.storage_mode === "s3" ? "不含 S3 物件" : "SQLCipher＋本機媒體");
@@ -175,6 +176,14 @@ function opsBackupRow(backup) {
       success: "備份已刪除。",
     }), "button text small subtle-danger"),
   );
+  if (adminState.backupRunning) {
+    actions.querySelectorAll("button, a").forEach((action) => {
+      if (action.tagName === "A") {
+        action.removeAttribute("href");
+        action.setAttribute("aria-disabled", "true");
+      } else action.disabled = true;
+    });
+  }
   return [created, artifact, storage, finished, actions];
 }
 
@@ -184,7 +193,7 @@ function opsPricingRow(price) {
     identity,
     cellLines(opsUsd(price.input_usd_per_million), "每百萬輸入 Token", true),
     cellLines(opsUsd(price.output_usd_per_million), "每百萬輸出 Token", true),
-    cellLines(utcDate(price.updated_at), price.updated_at ? "UTC" : "尚未提供"),
+    cellLines(utcDate(price.updated_at), price.updated_at ? timeLabel() : "尚未提供"),
     actionGroup(
       can("pricing.write") && button("編輯", () => openPricingEditor(price), "button text small"),
       can("pricing.write") && button("刪除", (event) => runAction(event.currentTarget, {
@@ -241,7 +250,7 @@ function opsCatalogPanel(catalog) {
 function renderOperationList(section, data) {
   const notes = {
     alerts: "通知會保留於後台，Webhook 為選用功能。URL 不會回讀，簽章密鑰由部署環境設定；Webhook 採 at-least-once 傳遞，接收端請以 Idempotency-Key 去重。唯讀角色只會看見遮蔽後的內容。",
-    backups: "備份為整體加密的 .vdb，包含 SQLCipher 資料庫與本機媒體，預設停用。支援備份檔上傳、驗證、下載與安全還原。下載與刪除需在非進行中狀態；線上還原具備安全屏障，亦可使用停機離線 CLI，拒絕舊明碼 ZIP。VIDORA_DATABASE_KEY 與其他密鑰不會備份，必須另行保存；遺失資料庫金鑰即無法恢復。",
+    backups: "備份在背景執行，完成後自動更新。加密 .vdb 包含 SQLCipher 資料庫與本機媒體，排程預設停用；支援上傳、驗證、下載與安全還原，拒絕舊明碼 ZIP。VIDORA_DATABASE_KEY 與其他密鑰不會備份，必須另行保存；遺失資料庫金鑰即無法恢復。",
     pricing: "手動單價以服務 ID＋模型完全匹配並優先使用；未匹配時才以正規化模型名稱查詢自動目錄。目錄定期同步 models.dev（美元／每百萬 token）；快取輸入採 cache_read，批次價格未提供時留空；長內容分級價格目前採基礎級距。變更只影響後續請求，歷史估算保留寫入當下快照，不會追溯重算。沒有匹配單價的請求標示為未知，不視為零。",
   };
   const root = element("div");
@@ -254,8 +263,10 @@ function renderOperationList(section, data) {
   if (section === "alerts" && can("settings.write")) actions.push(opsSettingsButton("通知設定", openAlertSettings));
   if (section === "backups") {
     if (can("backups.write")) {
-      actions.push(opsSettingsButton("上傳備份", openBackupUploadModal));
-      actions.push(opsSettingsButton("備份設定", openBackupSettings));
+      const upload = opsSettingsButton("上傳備份", openBackupUploadModal);
+      const settings = opsSettingsButton("備份設定", openBackupSettings);
+      upload.disabled = settings.disabled = adminState.backupRunning;
+      actions.push(upload, settings);
     }
   }
   if (section === "pricing") panel.append(panelHeading("手動單價", "完全匹配的服務 ID＋模型優先於自動目錄，適合覆寫特定服務的價格。"));
@@ -385,7 +396,7 @@ function opsQualityReport(data) {
     ["時區", data.timezone || "UTC"], ["起始（含）", data.start], ["結束（不含）", data.end],
     ["P95 方法", data.p95_method || "nearest_rank"], ["成功率單位", data.success_rate_unit || "fraction"],
     ["進行中排除", number(excluded.running)], ["已阻擋排除", number(excluded.blocked)], ["其他狀態排除", number(excluded.other_status)],
-    ["無效耗時排除", number(excluded.invalid_duration)], ["最舊保留紀錄", data.oldest_retained_at ? `${utcDate(data.oldest_retained_at)} UTC` : "—"],
+    ["無效耗時排除", number(excluded.invalid_duration)], ["最舊保留紀錄", data.oldest_retained_at ? `${utcDate(data.oldest_retained_at)} ${timeLabel()}` : "—"],
     ["涵蓋說明", data.coverage || "—"],
   ].forEach(([label, value]) => { const row = element("div"); row.append(element("dt", "", label), element("dd", "", value)); dl.append(row); });
   note.append(dl);
@@ -577,22 +588,22 @@ async function openBackupSettings() {
   if (!can("backups.write")) return;
   const settings = await api("/api/admin/backups/settings");
   const enabled = checkboxField("enabled", "啟用每日排程備份", settings.enabled);
-  const daily = inputField("daily_utc", "每日執行時間（UTC，24 小時制）", settings.daily_utc, { type: "time", required: true, help: "伺服器以 UTC 判斷日期；同一天僅會執行一次，重啟後不會重複建立。" });
-  const retain = inputField("retain_count", "保留份數", settings.retain_count, { type: "number", min: 1, max: 50, step: 1, required: true, help: "1–50 份；清理只會刪除最舊且非進行中的備份。" });
+  const daily = inputField("daily_utc", `每日執行時間（${timeLabel()}，24 小時制）`, window.VidoraTime.daily(settings.daily_utc), { type: "time", required: true, help: "儲存時轉回 UTC；同一 UTC 日期僅會執行一次，重啟後不會重複建立。" });
+  const retain = inputField("retain_count", "保留份數", settings.retain_count, { type: "number", min: 1, max: 50, step: 1, required: true, help: "保留 1–50 份已完成的備份；失敗紀錄另外保留最近 20 筆，不會擠掉可復原的備份。" });
   const maxGib = settings.max_archive_bytes / 1024 ** 3;
-  const maximum = inputField("max_archive_gib", "單一備份大小上限（GiB）", Number(maxGib.toFixed(4)), { type: "number", min: 1 / 1024, max: 20, step: "any", required: true, help: "1 MiB–20 GiB。超過上限時備份會失敗並記錄原因。" });
+  const maximum = inputField("max_archive_gib", "單一備份大小上限（GiB）", Number(maxGib.toFixed(4)), { type: "number", min: 1 / 1024, max: 100, step: "any", required: true, help: "1 MiB–100 GiB。開始前先估算大小及磁碟空間，超限會顯示原因。" });
   const consistency = element("p", "inline-note", settings.consistency || "伺服器寫入活動整合後才提供一致性保證。");
   const media = element("p", "inline-note", settings.media_notice || "本機媒體備份範圍請參考部署設定。");
-  const restore = element("p", "inline-note", settings.restore_guidance || "還原只能在停止伺服器後使用離線 CLI；請另行保存加密與工作階段密鑰。");
+  const restore = element("p", "inline-note", settings.restore_guidance || "可在備份清單執行安全線上還原，或停止服務後使用離線 CLI；請另行保存加密與工作階段密鑰。");
   showEditor("備份設定", "備份預設停用。啟用後由伺服器維護執行緒依 UTC 每日排程；手動備份仍可在清單頁建立。", [
     enabled.node, daily.node, retain.node, maximum.node, consistency, media, restore,
   ], async () => {
-    const time = daily.input.value.trim();
-    if (!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(time)) throw new Error("每日執行時間須為 HH:MM（UTC，24 小時制）。");
+    const time = window.VidoraTime.daily(daily.input.value.trim(), true);
+    if (!time) throw new Error("每日執行時間須為 HH:MM（24 小時制）。");
     const gib = Number(maximum.input.value);
     const maxBytes = Math.round(gib * 1024 ** 3);
-    if (!Number.isFinite(gib) || !Number.isSafeInteger(maxBytes) || maxBytes < 1024 ** 2 || maxBytes > 20 * 1024 ** 3) {
-      throw new Error("備份大小上限須介於 1 MiB 與 20 GiB 之間。");
+    if (!Number.isFinite(gib) || !Number.isSafeInteger(maxBytes) || maxBytes < 1024 ** 2 || maxBytes > 100 * 1024 ** 3) {
+      throw new Error("備份大小上限須介於 1 MiB 與 100 GiB 之間。");
     }
     await api("/api/admin/backups/settings", { method: "PUT", body: {
       enabled: enabled.input.checked,
@@ -661,7 +672,7 @@ function openBackupUploadModal() {
 function openRestoreModal(backup) {
   if (!can("backups.write")) return;
   const warning = element("p", "inline-note warning", "警告：線上還原將覆蓋目前的資料庫與本機媒體檔案！系統會在還原前自動建立復原點（restore-rollback-*）。若有正在處理中的背景工作（如轉錄或對話），或屏障於 30 秒內無法取得，系統將拒絕還原以防止資料不一致。若還原中途服務停止，下次啟動會自動復原被覆蓋的檔案。");
-  const info = element("p", "inline-note", `準備還原之備份 ID：${backup.id} · 大小：${bytes(backup.size_bytes)} · 建立時間：${opsUnixDate(backup.created_at)} UTC`);
+  const info = element("p", "inline-note", `準備還原之備份 ID：${backup.id} · 大小：${bytes(backup.size_bytes)} · 建立時間：${opsUnixDate(backup.created_at)} ${timeLabel()}`);
   const confirmField = inputField("confirm", "請輸入 RESTORE 以確認還原", "", {
     required: true,
     placeholder: "RESTORE",
@@ -769,13 +780,13 @@ async function openBudgetEditor() {
 }
 
 async function createBackup() {
-  if (!can("backups.write") || !adminState.authorized) return;
+  if (!can("backups.write") || !adminState.authorized || adminState.backupRunning) return;
   await runAction($("#createButton"), {
     title: "立即建立備份？",
-    message: "伺服器會建立 SQLCipher 與本機媒體的一致性快照，串流加密成 .vdb。備份期間仍可讀取；S3 物件與任何部署密鑰不包含在內。請另行保存原始 VIDORA_DATABASE_KEY，否則無法還原。",
+    message: "開始前會檢查預估大小與磁碟空間。建立快照後在背景壓縮加密；支援硬連結的檔案系統上，網站可照常使用。S3 物件與部署密鑰不包含在內，請另行保存原始 VIDORA_DATABASE_KEY。" ,
     path: "/api/admin/backups",
     method: "POST",
     body: {},
-    success: (result) => result.backup?.status === "complete" ? "備份已建立並完成。" : "備份工作已建立，請稍後重新整理狀態。",
+    success: (result) => result.backup?.status === "complete" ? "備份已建立並完成。" : "備份已開始，完成後會自動更新狀態。",
   });
 }

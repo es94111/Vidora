@@ -5,7 +5,7 @@ import re
 import tempfile
 import urllib.parse
 
-from . import access, admin, alerts, auth, backups, costs, login_limits, membership, pricing_catalog, quality, rate_limits, sharing, store, updates
+from . import access, activity, admin, alerts, auth, backups, costs, login_limits, membership, pricing_catalog, quality, rate_limits, sharing, store, updates
 
 DEFAULT_MAX_UPLOAD_BYTES = 2 * 1024**3
 
@@ -47,9 +47,12 @@ class AdminRoutes:
         if not user:
             return self._error(401, "管理後台需要使用已授權的 Google 帳號登入；本機免登入模式不開放後台。")
         suffix = path[len("/api/admin/"):].rstrip("/")
-        capability = access.endpoint_capability(method, suffix)
+        activity_endpoint = method == "GET" and suffix in {"activity", "export/activity"}
+        capability = "exports.read" if activity_endpoint else access.endpoint_capability(method, suffix)
         if not access.role(user["email"]):
             return self._error(403, "此帳號未獲授權管理角色，請聯絡部署者。")
+        if activity_endpoint and not membership.is_full_admin(user["email"]):
+            return self._error(403, "只有完整管理員可以檢視使用者活動紀錄。")
         if capability and not access.can(user["email"], capability):
             return self._error(403, "目前管理角色無權執行此操作。")
         if method != "GET":
@@ -93,6 +96,8 @@ class AdminRoutes:
             return self._error(500, error, internal=True)
 
     def _admin_get(self, suffix, query, actor):
+        if suffix == "activity":
+            return self._json(200, activity.list_records(actor, query))
         if suffix == "membership/settings":
             if not membership.is_full_admin(actor):
                 raise admin.AdminError(403, "只有完整管理員可以檢視會員政策。")
@@ -137,9 +142,10 @@ class AdminRoutes:
         match = re.fullmatch(r"jobs/([^/]+)/logs", suffix)
         if match:
             return self._json(200, access.redact_records(admin.job_logs(match[1], query), "logs", actor))
-        match = re.fullmatch(r"export/(usage|errors|audit)", suffix)
+        match = re.fullmatch(r"export/(usage|errors|audit|activity)", suffix)
         if match:
-            body, total = admin.export_csv(actor, match[1], query)
+            body, total = (activity.export_csv(actor, query) if match[1] == "activity"
+                           else admin.export_csv(actor, match[1], query))
             self.send_response(200)
             self.send_header("Content-Type", "text/csv; charset=utf-8")
             self.send_header("Content-Disposition", f'attachment; filename="vidora-{match[1]}.csv"')
@@ -253,7 +259,7 @@ class AdminRoutes:
                         "budgets": costs.save_budgets}[suffix]
             return self._json(200, function(actor, payload))
         if method == "POST" and suffix == "backups":
-            return self._json(201, {"backup": backups.create_backup(actor)})
+            return self._json(202, {"backup": backups.start_backup(actor)})
         match = re.fullmatch(r"backups/([^/]+)/restore", suffix)
         if method == "POST" and match:
             return self._json(200, backups.restore_backup(actor, match[1], payload))

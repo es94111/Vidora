@@ -6,6 +6,7 @@ const SECTIONS = {
   users: { title: "使用者管理", eyebrow: "PEOPLE & ACCESS", description: "管理登入授權與每月 AI 請求額度。停用帳號不會刪除既有影片與檔案。", create: "新增使用者" },
   services: { title: "AI 服務管理", eyebrow: "YOUR AI INFRASTRUCTURE", description: "管理對話與語音轉錄服務，為每種類型選擇一個預設服務。", create: "新增 AI 服務" },
   keys: { title: "AI 金鑰管理", eyebrow: "SECRETS, KEPT SECRET", description: "集中管理加密金鑰與服務綁定。只顯示遮罩與指紋，不提供金鑰回讀。", create: "新增 AI 金鑰" },
+  activity: { title: "使用者活動紀錄", eyebrow: "WATCH, SIGN IN & ASK", description: "查看最近 90 天的觀看、登入與 AI 使用紀錄；僅完整管理員可存取。", export: true },
   usage: { title: "AI 使用紀錄", eyebrow: "REQUESTS & UTILIZATION", description: "追蹤請求結果、模型、耗時與可取得的 Token 數量，不記錄提示詞或模型回答。", export: true },
   errors: { title: "服務錯誤紀錄", eyebrow: "ISSUES TO INVESTIGATE", description: "集中檢查 AI、背景工作與 HTTP 錯誤；確認排除後可標記為已處理。", export: true },
   audit: { title: "管理稽核紀錄", eyebrow: "AN ACCOUNTABLE WORKSPACE", description: "檢視管理員操作的執行者、時間與變更摘要。稽核紀錄唯讀，匯出操作亦會被記錄。", export: true },
@@ -26,9 +27,12 @@ const SECTIONS = {
 const SECTION_CAPABILITIES = { "login-rate-limit": "settings.read", "api-rate-limits": "settings.read", retention: "settings.read", pricing: "pricing.read", budgets: "budgets.read", roles: "users.read" };
 const ROLE_LABELS = { admin: "完整管理員", operator: "營運管理", viewer: "唯讀檢視" };
 function can(capability) { return adminState.session?.admin_capabilities?.includes(capability) === true; }
-function canView(section) { return can(SECTION_CAPABILITIES[section] || `${section}.read`); }
+function canView(section) {
+  if (section === "activity") return adminState.session?.authenticated === true && adminState.session?.admin_role === "admin" && can("exports.read");
+  return can(SECTION_CAPABILITIES[section] || `${section}.read`);
+}
 function canManageUser(user) { return can("users.write") && (adminState.session?.admin_role === "admin" || !user.admin_role && !user.is_admin); }
-const LIST_SECTIONS = new Set(["users", "services", "keys", "usage", "errors", "audit", "jobs", "alerts", "backups", "pricing"]);
+const LIST_SECTIONS = new Set(["users", "services", "keys", "usage", "activity", "errors", "audit", "jobs", "alerts", "backups", "pricing"]);
 const FILTERS = {
   users: [
     { key: "q", label: "搜尋使用者", placeholder: "電子郵件或顯示名稱", type: "search" },
@@ -36,6 +40,13 @@ const FILTERS = {
     { key: "enabled", label: "帳號狀態", choices: [["", "所有狀態"], ["1", "已啟用"], ["0", "已停用"]] },
   ],
   services: [], keys: [], backups: [], pricing: [],
+  activity: [
+    { key: "type", label: "活動類型", choices: [["", "全部活動"], ["watch", "觀看紀錄"], ["login", "登入紀錄"], ["ai", "AI 使用紀錄"]] },
+    { key: "owner", label: "使用者", placeholder: "電子郵件、anonymous 或 unknown", type: "text" },
+    { key: "video_id", label: "影片 ID", placeholder: "完整影片 ID", type: "text" },
+    { key: "q", label: "搜尋紀錄", placeholder: "影片、模型、登入 IP 或關鍵字", type: "search" },
+    { key: "from", label: "起始日期（UTC）", type: "date" }, { key: "to", label: "結束日期（UTC）", type: "date" },
+  ],
   alerts: [{ key: "acknowledged", label: "確認狀態", choices: [["", "全部通知"], ["0", "待確認"], ["1", "已確認"]] }, { key: "active", label: "條件狀態", choices: [["", "全部條件"], ["1", "異常中"], ["0", "已恢復"]] }],
   costs: [{ key: "month", label: "UTC 月份", type: "month" }],
   quality: [
@@ -72,7 +83,7 @@ const adminState = {
   pages: Object.fromEntries([...LIST_SECTIONS, "costs", "quality"].map((section) => [section, { filters: {}, limit: 25, offset: 0 }])),
   editor: null, editorBusy: false, confirm: null, detailGeneration: 0,
   retentionDirty: false, retentionBusy: false, toastTimer: null, pending: new Set(), dialogOpeners: new Map(),
-  updateTimer: null, updateDeadline: 0,
+  updateTimer: null, updateDeadline: 0, backupTimer: null, backupRunning: false,
 };
 
 function element(tag, className = "", text = null) {
@@ -95,16 +106,23 @@ function number(value) {
 }
 
 function utcDate(value) {
-  if (!value) return "—";
-  let raw = String(value).replace(" ", "T");
-  if (/^\d{4}-\d{2}-\d{2}T/.test(raw) && !/(Z|[+-]\d{2}:?\d{2})$/i.test(raw)) raw += "Z";
-  const date = new Date(raw);
-  if (Number.isNaN(date.getTime())) return "時間未提供";
-  return new Intl.DateTimeFormat("zh-TW", {
-    timeZone: "UTC", year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-  }).format(date);
+  return window.VidoraTime.format(value);
 }
+
+function timeLabel() { return window.VidoraTime.label(); }
+function timeHeading(value) {
+  return /時間|登入|最後使用|最後更新|最後檢查|操作完成|首次建立|下次嘗試/.test(value) ? value.replace("（UTC）", `（${timeLabel()}）`) : value;
+}
+
+window.addEventListener("vidora:timezone-beforechange", (event) => {
+  if (adminState.editor || adminState.confirm || adminState.pending.size || adminState.retentionDirty || adminState.retentionBusy) {
+    event.preventDefault();
+    notify("請先完成目前的編輯或操作，再切換顯示時區。");
+  }
+});
+window.addEventListener("vidora:timezone-change", () => {
+  if (adminState.authorized) { closeDetail(); loadSection(); }
+});
 
 function bytes(value) {
   if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
@@ -208,6 +226,7 @@ function badge(text, tone = "muted") {
 function statusBadge(status) {
   const labels = {
     running: ["進行中", "teal"], success: ["成功", "ok"], error: ["失敗", "error"], blocked: ["已阻擋", "warning"],
+    playing: ["播放中", "teal"], paused: ["已暫停", "muted"], ended: ["已結束", "ok"],
     queued: ["排隊中", "warning"], completed: ["已完成", "ok"], failed: ["失敗", "error"], cancelled: ["已取消", "muted"],
     ok: ["正常", "ok"], warning: ["需要留意", "warning"],
   };
@@ -302,6 +321,8 @@ function closeDetail() {
 }
 
 function setAuthGate(message, title = "需要管理員權限") {
+  clearTimeout(adminState.backupTimer);
+  adminState.backupTimer = null;
   clearTimeout(adminState.updateTimer);
   adminState.updateDeadline = 0;
   adminState.authorized = false;
@@ -344,7 +365,7 @@ async function api(path, options = {}) {
     try { payload = await response.json(); } catch (_) { /* The HTTP status remains authoritative. */ }
   }
   if (response.status === 401 || response.status === 403) {
-    setAuthGate(response.status === 401 ? "登入已失效，請重新使用 Google 帳號登入，再進入管理員後台。" : "目前角色無權執行此操作，或部署授權已變更。請重新驗證權限；無法在前台自行提升權限。");
+    setAuthGate(response.status === 401 ? "登入已失效，請重新使用 Google 帳號登入，再進入管理員後台。" : "目前角色無權執行此操作，或部署授權已變更。請重新驗證權限；無法在前台自行提升權限。", response.status === 401 ? "請先登入" : "需要管理員權限");
   }
   if (!response.ok) {
     const message = typeof payload?.error === "string" ? payload.error : `操作失敗（HTTP ${response.status}），請重新整理後重試。`;
@@ -406,6 +427,7 @@ function updateHeading() {
   $("#pageDescription").textContent = section.description;
   $("#createButton").hidden = !section.create || !can(`${adminState.active}.write`);
   $("#createButton").textContent = section.create || "新增";
+  $("#createButton").disabled = adminState.active === "backups" && adminState.backupRunning;
   document.querySelectorAll("[data-section]").forEach((link) => {
     if (link.dataset.section === adminState.active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -455,8 +477,22 @@ function listPayload(payload) {
   return payload;
 }
 
+function scheduleBackupPoll() {
+  clearTimeout(adminState.backupTimer);
+  adminState.backupTimer = null;
+  if (!adminState.authorized || adminState.active !== "backups" || !adminState.backupRunning) return;
+  adminState.backupTimer = setTimeout(() => {
+    adminState.backupTimer = null;
+    if (!adminState.authorized || adminState.active !== "backups") return;
+    if (adminState.editor || adminState.pending.size || adminState.confirm || document.hidden) scheduleBackupPoll();
+    else loadSection();
+  }, 3000);
+}
+
 async function loadSection() {
   if (!adminState.authorized) return;
+  clearTimeout(adminState.backupTimer);
+  adminState.backupTimer = null;
   clearTimeout(adminState.updateTimer);
   const section = adminState.active;
   const generation = ++adminState.generation;
@@ -482,6 +518,10 @@ async function loadSection() {
     } else data = await api(`/api/admin/${section}${query}`, { signal: controller.signal });
     if (!adminState.authorized || generation !== adminState.generation || section !== adminState.active) return;
     let content;
+    if (section === "backups") {
+      adminState.backupRunning = data.running === true || data.items?.some((item) => item.status === "running");
+      $("#createButton").disabled = adminState.backupRunning;
+    }
     if (LIST_SECTIONS.has(section)) {
       listPayload(data);
       if (data.total > 0 && data.offset >= data.total) {
@@ -499,7 +539,7 @@ async function loadSection() {
     else if (section === "api-rate-limits") content = renderApiRateLimits(data);
     else content = renderRetention(data);
     $("#pageContent").replaceChildren(content);
-    $("#updatedAt").textContent = `更新於 ${utcDate(new Date().toISOString())} UTC`;
+    $("#updatedAt").textContent = `更新於 ${utcDate(new Date().toISOString())} ${timeLabel()}`;
     $("#pageStatus").textContent = `${SECTIONS[section].title}已載入${LIST_SECTIONS.has(section) ? `，共 ${section === "usage" && data.grouped_by === "video" ? `${number(data.total)} 個影片、${number(data.events)} 筆請求` : `${number(data.total)} 筆`}` : ""}`;
   } catch (error) {
     if (error.name === "AbortError" || !adminState.authorized || generation !== adminState.generation) return;
@@ -509,6 +549,7 @@ async function loadSection() {
     if (generation === adminState.generation) {
       $("#pageContent").setAttribute("aria-busy", "false");
       $("#refreshButton").disabled = false;
+      scheduleBackupPoll();
     }
   }
 }
@@ -537,6 +578,7 @@ const scrollWatcher = new ResizeObserver((entries) => entries.forEach(({ target 
 // Below 900px of table width admin.css reflows the rows into cards. That changes their display type, so the
 // table roles are explicit, and each cell carries its column title (data-label) for the card layout.
 function table(headers, rows, caption) {
+  headers = headers.map(timeHeading);
   const wrap = element("div", "table-scroll");
   wrap.dataset.caption = caption;
   const node = element("table", "data-table");
@@ -732,6 +774,7 @@ function renderFilters(section) {
 function renderList(section, data) {
   const root = element("div");
   const notes = {
+    activity: "僅顯示最近 90 天並自動清理。觀看以實際播放累計，不計暫停或拖曳；分享的使用者是實際觀看／提問者，不是影片擁有者。匿名訪客顯示為匿名；無法辨識的歷史紀錄顯示為未知。不保存提問內容、AI 回答或原始瀏覽器識別資訊。日期篩選包含起訖兩日（UTC）。",
     users: "管理角色由部署環境授權，無法在此授予或移除；營運僅可編輯一般使用者，唯讀角色顯示遮蔽紀錄。額度按 UTC 月份計算；留白代表不限次數，0 代表禁止新 AI 請求。",
     services: "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。連線測試會讀取 models，並為對話服務送出 SAY HI 測試推論以顯示回覆；推論會計入 AI 使用紀錄與配額，但不保存提示詞或回覆。轉錄服務請使用測試轉錄驗證實際推論，音訊與逐字稿不會保存。",
     keys: "新增金鑰需要部署設定 VIDORA_KEY_ENCRYPTION_KEY，後端以 AES-GCM 加密儲存。環境金鑰只能檢視狀態；使用中的金鑰無法刪除，請先解除服務綁定。",
@@ -832,7 +875,49 @@ function quotaCell(user) {
   return node;
 }
 
+function activityType(type) {
+  return ({ watch: "觀看紀錄", login: "登入紀錄", ai: "AI 使用紀錄" })[type] || "未知活動";
+}
+
+function activityOwner(row) {
+  return row.viewer_type === "anonymous" ? "匿名訪客" : row.viewer_type === "unknown" ? "未知使用者" : row.owner || "未知使用者";
+}
+
+function activitySeconds(value) {
+  if (!Number.isFinite(value)) return "—";
+  const seconds = Math.max(0, Math.floor(value));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function activityFields(row) {
+  const fields = [["紀錄 ID", row.id], ["活動類型", activityType(row.type)], ["使用者", activityOwner(row)],
+    ["時間（UTC）", utcDate(row.created_at)], ["最後更新（UTC）", utcDate(row.updated_at)],
+    ["影片名稱", row.video_title], ["影片 ID", row.video_id], ["分享 ID", row.share_id]];
+  if (row.type === "watch") fields.push(["播放狀態", ({ playing: "播放中", paused: "已暫停", ended: "已結束" })[row.status] || row.status],
+    ["累計觀看時間", activitySeconds(row.watch_seconds)], ["播放位置", `${activitySeconds(row.position)} / ${activitySeconds(row.duration)}`],
+    ["播放位置百分比", row.progress == null ? "—" : `${number(row.progress)}%`], ["播放工作階段", row.session_id]);
+  else if (row.type === "login") fields.push(["登入結果", row.status === "success" ? "成功" : "失敗"], ["IP 位址", row.ip_address],
+    ["裝置", row.device_type], ["瀏覽器", [row.device?.browser, row.device?.version].filter(Boolean).join(" ")],
+    ["作業系統", row.device?.os], ["風險等級", row.risk], ["失敗原因", row.reason, true]);
+  else fields.push(["請求狀態", ({ success: "成功", error: "失敗", blocked: "已阻擋", running: "進行中" })[row.status] || row.status],
+    ["操作", row.operation], ["服務", row.service_name], ["服務類型", kindLabel(row.kind)], ["模型", row.model],
+    ["耗時", duration(row.duration_ms)], ["輸入 Token", number(row.input_tokens)], ["輸出 Token", number(row.output_tokens)], ["總 Token", number(row.total_tokens)]);
+  return fields;
+}
+
+function activityRow(row) {
+  const activity = cellLines(row.type === "watch" ? "播放影片" : row.type === "login" ? `${row.device?.browser || row.device_type || "登入"} · ${row.ip_address || "—"}` : row.operation || kindLabel(row.kind), row.video_title || row.video_id);
+  const result = element("div", "badge-stack");
+  result.append(statusBadge(row.status));
+  if (row.type === "watch") result.append(element("span", "cell-secondary", `觀看 ${activitySeconds(row.watch_seconds)} · 位置 ${activitySeconds(row.position)} / ${activitySeconds(row.duration)}`));
+  else if (row.type === "ai") result.append(element("span", "cell-secondary", `${row.model || "—"} · ${duration(row.duration_ms)}`));
+  else if (row.reason) result.append(element("span", "cell-secondary", row.reason));
+  return [utcDate(row.created_at), cellLines(activityOwner(row), activityType(row.type)), activity, result,
+    actionGroup(button("詳情", () => showRecord(activityType(row.type), activityFields(row))))];
+}
+
 function listRows(section, items) {
+  if (section === "activity") return { headers: ["時間（UTC）", "使用者 / 類型", "活動 / 影片", "結果 / 進度", "操作"], rows: items.map(activityRow) };
   if (section === "users") return {
     headers: ["使用者", "存取權限", "每月 AI 額度", "影片", "最近登入（UTC）", "操作"],
     rows: items.map((user) => {
@@ -1049,7 +1134,7 @@ function fieldDetails(fields) {
   const dl = element("dl", "detail-fields");
   fields.forEach(([label, value, wide]) => {
     const row = element("div", wide ? "wide" : "");
-    row.append(element("dt", "", label), element("dd", "", value === null || value === undefined || value === "" ? "—" : String(value)));
+    row.append(element("dt", "", timeHeading(label)), element("dd", "", value === null || value === undefined || value === "" ? "—" : String(value)));
     dl.append(row);
   });
   return dl;
@@ -1083,7 +1168,7 @@ async function runAction(trigger, options) {
     }
   } finally {
     adminState.pending.delete(key);
-    trigger.disabled = false;
+    trigger.disabled = trigger === $("#createButton") && adminState.active === "backups" && adminState.backupRunning;
   }
 }
 
@@ -1177,7 +1262,7 @@ async function showJob(job) {
       const list = element("ol", "log-list");
       items.forEach((row) => {
         const li = element("li");
-        li.append(element("span", "log-meta", `${utcDate(row.created_at)} UTC · ${row.level || "info"}${row.stage ? ` · ${row.stage}` : ""}`), document.createTextNode(row.message || "—"));
+        li.append(element("span", "log-meta", `${utcDate(row.created_at)} ${timeLabel()} · ${row.level || "info"}${row.stage ? ` · ${row.stage}` : ""}`), document.createTextNode(row.message || "—"));
         list.append(li);
       });
       const pagination = element("div", "logs-pagination");
@@ -1588,7 +1673,7 @@ function renderHealth(data) {
   const summary = element("section", "panel health-summary");
   summary.append(element("span", `health-orb${data.status === "ok" ? "" : " warning"}`, data.status === "ok" ? "✓" : "!"));
   const copy = element("div");
-  copy.append(element("h2", "", data.status === "ok" ? "本機系統檢查正常" : "有設定或資源需要留意"), element("p", "", `檢查時間：${utcDate(data.checked_at)} UTC · 僅檢查本機狀態，不會執行外部推論。`));
+  copy.append(element("h2", "", data.status === "ok" ? "本機系統檢查正常" : "有設定或資源需要留意"), element("p", "", `檢查時間：${utcDate(data.checked_at)} ${timeLabel()} · 僅檢查本機狀態，不會執行外部推論。`));
   summary.append(copy);
   root.append(summary);
   const storage = element("div", "storage-grid");
@@ -1774,7 +1859,7 @@ function renderRetention(data) {
   const note = element("section", "panel");
   note.append(panelHeading("維護與清理", "自動維護會定期套用已儲存的政策"));
   const content = element("div", "retention-note");
-  content.append(element("p", "", `上次清理：${data.last_cleanup_at ? `${utcDate(data.last_cleanup_at)} UTC` : "尚未執行或未提供"}`));
+  content.append(element("p", "", `上次清理：${data.last_cleanup_at ? `${utcDate(data.last_cleanup_at)} ${timeLabel()}` : "尚未執行或未提供"}`));
   const list = element("ul");
   ["手動清理使用伺服器上已儲存的期限，不使用未儲存的欄位值。", "清理後無法還原紀錄，請先依需求匯出 CSV。", "保留使用者、影片、檔案與每月 AI 額度計數，不會因清理而重新取得額度。"].forEach((text) => list.append(element("li", "", text)));
   const cleanup = button("立即清理過期紀錄", async (event) => {
@@ -1817,7 +1902,7 @@ async function bootstrap() {
     const session = await api("/api/session");
     adminState.session = session;
     if (!session.authenticated || !session.admin_role || !Array.isArray(session.admin_capabilities)) {
-      setAuthGate(session.authenticated ? "目前帳號未獲部署者授予管理角色，請返回工作區或聯絡部署者。" : "請使用部署者授權的 Google 帳號登入。此後台需要管理角色。");
+      setAuthGate(session.authenticated ? "目前帳號未獲部署者授予管理角色，請返回工作區或聯絡部署者。" : "請使用部署者授權的 Google 帳號登入。此後台需要管理角色。", session.authenticated ? "需要管理員權限" : "請先登入");
       return;
     }
     adminState.authorized = true;
@@ -1831,7 +1916,7 @@ async function bootstrap() {
     updateHeading();
     await loadSection();
   } catch (error) {
-    setAuthGate(error.message, "無法驗證管理員權限");
+    if (error.status !== 401 && error.status !== 403) setAuthGate(error.message, "無法驗證管理員權限");
   } finally { $("#retryAuthButton").disabled = false; }
 }
 

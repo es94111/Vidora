@@ -58,6 +58,12 @@ const usage = Array.from({ length: 28 }, (_, index) => ({
   video_id: index < 20 ? "video-1" : index < 26 ? "video-2" : index === 26 ? "video-3" : "", job_id: null, status: index === 1 ? "error" : "success",
   input_tokens: index === 0 ? null : 10, output_tokens: index === 0 ? null : 5, duration_ms: 1500, error: "", created_at: stamp,
 }));
+const activity = [
+  { id: "watch-1", type: "watch", owner: "user+tag@example.test", viewer_type: "account", created_at: stamp, updated_at: stamp, status: "paused", video_id: "video-1", video_title: malicious, share_id: "", session_id: "watch-session-1", position: 45, duration: 120, watch_seconds: 30, progress: 37.5 },
+  { id: "login-1", type: "login", owner: "admin@example.test", viewer_type: "account", created_at: stamp, updated_at: stamp, status: "success", ip_address: "203.0.113.10", device_type: "電腦", risk: "warning", reason: "", device: { browser: "Chrome", version: "120.0", os: "macOS", device: "電腦" } },
+  { id: "ai-1", type: "ai", owner: "anonymous", viewer_type: "anonymous", created_at: stamp, updated_at: stamp, status: "success", video_id: "video-1", video_title: "測試影片", share_id: "share-1", operation: "分享連結提問", kind: "chat", service_name: "主要對話", model: "activity-model", input_tokens: null, output_tokens: 15, total_tokens: null, duration_ms: 1200 },
+];
+activity.push(...Array.from({ length: 26 }, (_, index) => ({ ...activity[0], id: `watch-extra-${index}`, owner: "unknown", viewer_type: "unknown", video_title: "歷史觀看" })));
 const errors = [{ id: "error-1", owner: "user+tag@example.test", source: "ai", operation: "chat", service_id: "service-1", job_id: null, video_id: "video-1", message: malicious, resolved: false, created_at: stamp }];
 const audit = [{ id: "audit-1", actor: admin.email, action: "user.update", target: "user+tag@example.test", detail: { enabled: true }, created_at: stamp }];
 const jobs = [
@@ -96,7 +102,7 @@ const alerts = [{
   webhook_state: "disabled", attempts: 0, next_attempt_at: null, delivered_at: null, delivery_error: "", metadata: { job_id: "job-1" },
 }];
 let backupSettings = {
-  enabled: false, daily_utc: "03:00", retain_count: 7, max_archive_bytes: 2 * 1024 ** 3, storage_mode: "local",
+  enabled: false, daily_utc: "03:00", retain_count: 7, max_archive_bytes: 100 * 1024 ** 3, storage_mode: "local",
   consistency: "快照一致性取決於所有寫入活動整合。", media_notice: "包含 DATA_DIR/media；S3 物件需另行備份。",
   restore_guidance: "停止伺服器後使用離線還原 CLI。",
 };
@@ -164,6 +170,12 @@ function usageGroups(rows) {
 }
 function fixture(path, url, method, body) {
   if (path === "/api/session") return session;
+  if (path === "/api/admin/activity") {
+    let rows = activity;
+    for (const field of ["type", "owner", "video_id"]) if (url.searchParams.get(field)) rows = rows.filter((row) => row[field] === url.searchParams.get(field));
+    if (url.searchParams.get("q")) rows = rows.filter((row) => JSON.stringify(row).toLowerCase().includes(url.searchParams.get("q").toLowerCase()));
+    return { ...listed(rows, url), retention_days: 90 };
+  }
   if (path === "/api/admin/overview") return { period_days: 30, stats: { users: users.length, enabled_users: 2, requests: 28, errors: 1, success_rate: 96.43, input_tokens: null, output_tokens: 140, active_jobs: 1 }, trend: [{ day: "2026-06-14", requests: 12, errors: 1 }, { day: "2026-06-15", requests: 16, errors: 0 }], services };
   if (path === "/api/admin/updates") return updateStatus;
   if (path === "/api/admin/updates/check") return (updateStatus = { ...updateBase, phase: "checking", message: "正在檢查更新" });
@@ -226,11 +238,11 @@ function fixture(path, url, method, body) {
   }
   if (path === "/api/admin/backups") {
     if (method === "POST") {
-      const backup = { ...backups[0], id: "backup-created", status: "complete", created_at: 1781527000, finished_at: 1781527060 };
+      const backup = { ...backups[0], id: "backup-created", status: "running", created_at: 1781527000, finished_at: null };
       backups.unshift(backup);
       return { backup };
     }
-    return listed(backups, url);
+    return { ...listed(backups, url), running: backups.some((row) => row.status === "running") };
   }
   if (/^\/api\/admin\/backups\/[^/]+\/validate$/.test(path) && method === "POST") {
     const backup = backups.find((row) => row.id === decodeURIComponent(path.split("/")[4]));
@@ -326,6 +338,7 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
     const path = url.pathname;
     const assets = { "/admin": ["admin.html", "text/html; charset=utf-8"], "/static/admin.js": ["admin.js", "text/javascript; charset=utf-8"], "/static/admin-operations.js": ["admin-operations.js", "text/javascript; charset=utf-8"], "/static/admin-updates.js": ["admin-updates.js", "text/javascript; charset=utf-8"], "/static/admin.css": ["admin.css", "text/css; charset=utf-8"], "/static/favicon.svg": ["favicon.svg", "image/svg+xml"] };
+    if (["/static/timezone.js", "/static/timezone.css"].includes(path)) assets[path] = [path.split("/").at(-1), path.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8"];
     if (assets[path]) {
       res.writeHead(200, { "Content-Type": assets[path][1] });
       res.end(readFileSync(join(ROOT, "static", assets[path][0])));
@@ -573,6 +586,14 @@ try {
     assert.equal(await cdp.evaluate('document.querySelector("#authGate").hidden'), false);
     assert.equal(requests.slice(start).some((row) => row.path.startsWith("/api/admin/")), false, "denied session does not request administrator data");
     assert.match(await text("#authMessage"), denied.message);
+    assert.equal(await text("#authTitle"), denied.session.authenticated ? "需要管理員權限" : "請先登入");
+    assert.equal(await cdp.evaluate('document.querySelector("#authActions a").getAttribute("href")'), "/login");
+  }
+  for (const status of [401, 403]) {
+    fault = { path: "/api/session", status, payload: { error: "session rejected" } };
+    await reload();
+    assert.equal(await text("#authTitle"), status === 401 ? "請先登入" : "需要管理員權限");
+    assert.equal(await cdp.evaluate('document.querySelector("#adminShell").hidden'), true);
   }
   session = { ...admin };
   await reload();
@@ -581,7 +602,7 @@ try {
   assert.equal(await cdp.evaluate('document.querySelectorAll(".trend-column").length'), 2);
   assert.match(await text(".chart-data"), /2026-06-14.*12.*1/);
 
-  for (const section of ["users", "roles", "jobs", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "updates", "retention", "login-rate-limit", "api-rate-limits"]) {
+  for (const section of ["users", "roles", "jobs", "activity", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "updates", "retention", "login-rate-limit", "api-rate-limits"]) {
     await cdp.evaluate(`navigate(${JSON.stringify(section)})`);
     assert.equal(await cdp.evaluate('document.querySelector("#pageContent").getAttribute("aria-busy")'), "false");
     assert.equal(await cdp.evaluate('document.querySelector(".failure-state") !== null'), false, `${section} renders`);
@@ -589,6 +610,49 @@ try {
     assert.equal(await cdp.evaluate('window.__injected === true'), false);
     assert.equal(await cdp.evaluate('document.querySelector("#pageContent img") !== null'), false, "untrusted API strings remain text");
   }
+
+  await cdp.evaluate("navigate('activity')");
+  assert.match(await text("#pageContent"), /最近 90 天.*自動清理/s);
+  assert.match(await text("#pageContent"), /觀看 0:30 · 位置 0:45 \/ 2:00/);
+  assert.match(await text("#pageContent"), /匿名訪客/);
+  assert.equal(await cdp.evaluate('document.querySelectorAll("tbody tr").length'), 25);
+  await clickText("詳情", "tbody tr:nth-child(1)");
+  assert.match(await text("#detailContent"), /37\.5%/);
+  assert.match(await text("#detailContent"), /watch-session-1/);
+  assert.match(await text("#detailContent"), /台灣時間/);
+  await cdp.evaluate("closeDetail()");
+  await clickText("詳情", "tbody tr:nth-child(2)");
+  assert.match(await text("#detailContent"), /203\.0\.113\.10.*Chrome 120\.0.*macOS/s);
+  await cdp.evaluate("closeDetail()");
+  await clickText("詳情", "tbody tr:nth-child(3)");
+  assert.match(await text("#detailContent"), /匿名訪客.*分享連結提問.*activity-model/s);
+  assert.match(await text("#detailContent"), /輸入 Token—.*輸出 Token15.*總 Token—/s);
+  await cdp.evaluate("closeDetail()");
+  await clickText("下一頁 →");
+  await waitFor('document.querySelectorAll("tbody tr").length === 4');
+  assert.equal(requests.filter((row) => row.path === "/api/admin/activity").at(-1).url.searchParams.get("offset"), "25");
+  await cdp.evaluate('for (const [name,value] of Object.entries({type:"ai",owner:"anonymous",video_id:"video-1",q:"activity-model",from:"2026-06-15",to:"2026-06-15"})) document.querySelector(`.filter-bar [name=${name}]`).value=value; document.querySelector(".filter-bar").requestSubmit()');
+  await waitFor('document.querySelectorAll("tbody tr").length === 1');
+  const activityQuery = requests.filter((row) => row.path === "/api/admin/activity").at(-1).url.searchParams;
+  for (const [name, value] of Object.entries({ type: "ai", owner: "anonymous", video_id: "video-1", q: "activity-model", from: "2026-06-15", to: "2026-06-15", offset: "0" })) assert.equal(activityQuery.get(name), value);
+  const activityExport = new URL(await cdp.evaluate('document.querySelector("a[download]").href'));
+  assert.equal(activityExport.pathname, "/api/admin/export/activity");
+  for (const name of ["type", "owner", "video_id", "q", "from", "to"]) assert.equal(activityExport.searchParams.get(name), activityQuery.get(name));
+  await clickText("重設");
+  await waitFor('document.querySelectorAll("tbody tr").length === 25');
+
+  await cdp.evaluate("navigate('backups')");
+  assert.match(await text("#pageContent"), /2026\/06\/15 20:30:00 台灣時間/);
+  await cdp.evaluate('document.querySelector("[data-timezone-toggle] select").value="UTC"; document.querySelector("[data-timezone-toggle] select").dispatchEvent(new Event("change", {bubbles:true}))');
+  await waitFor('document.querySelector("#pageContent").getAttribute("aria-busy") === "false"');
+  assert.match(await text("#pageContent"), /完成時間（UTC）/);
+  assert.match(await text("#pageContent"), /2026\/06\/15 12:30:00 UTC/);
+  assert.doesNotMatch(await text("#pageContent"), /20:30:00/);
+  await reload("backups");
+  assert.equal(await cdp.evaluate('document.querySelector("[data-timezone-toggle] select").value'), "UTC", "Display timezone persists across reloads");
+  await cdp.evaluate('window.VidoraTime.set("Asia/Taipei")');
+  await waitFor('document.querySelector("#pageContent").getAttribute("aria-busy") === "false"');
+  assert.match(await text("#pageContent"), /完成時間（台灣時間）/);
 
   updateStatus = { ...updateBase, configured: false, reachable: false, phase: "unavailable", message: "尚未啟用網頁更新" };
   await cdp.evaluate("navigate('updates')");
@@ -675,7 +739,7 @@ try {
   assert.match(await text("#pageContent"), /2026\/06\/15/);
   assert.doesNotMatch(await text("#pageContent"), /Invalid Date|1970-01-01|NaN/);
   assert.match(await text("#pageContent"), /SQLCipher＋本機媒體/);
-  assert.match(await text("#pageContent"), /整體加密的 \.vdb/);
+  assert.match(await text("#pageContent"), /加密 \.vdb/);
   assert.match(await text("#pageContent"), /VIDORA_DATABASE_KEY/);
   assert.match(await text("#pageContent"), /拒絕舊明碼 ZIP/);
   assert.equal(await cdp.evaluate('document.querySelector(\'a[download][href*="/download"]\').getAttribute("href")'), "/api/admin/backups/backup-1/download");
@@ -692,6 +756,19 @@ try {
   await confirm();
   await waitFor("adminState.pending.size === 0");
   assert.deepEqual(lastMutation("/api/admin/backups").body, {});
+  assert.equal(await cdp.evaluate('document.querySelector("#createButton").disabled'), true);
+  assert.match(await text("#pageContent"), /進行中/);
+  assert.equal(await cdp.evaluate('document.querySelectorAll(\'a[download][href*="/download"]\').length'), 0);
+  await cdp.evaluate("navigate('users')");
+  assert.equal(await cdp.evaluate('document.querySelector("#createButton").disabled'), false, "Leaving backups restores other sections' create controls");
+  assert.equal(await cdp.evaluate("adminState.backupTimer"), null, "Leaving backups cancels polling");
+  const readsAfterLeaving = requests.filter((row) => row.path === "/api/admin/backups").length;
+  await sleep(3200);
+  assert.equal(requests.filter((row) => row.path === "/api/admin/backups").length, readsAfterLeaving);
+  await cdp.evaluate("navigate('backups')");
+  backups.find((row) => row.id === "backup-created").status = "complete";
+  await waitFor('!document.querySelector("#createButton").disabled', "Backup completion is picked up without refreshing", 8000);
+  assert.equal(await cdp.evaluate("adminState.backupTimer"), null);
   await clickText("驗證");
   await waitFor("adminState.pending.size === 0");
   assert.equal(lastMutation("/api/admin/backups/backup-created/validate").method, "POST");
@@ -699,13 +776,23 @@ try {
   await confirm();
   await waitFor("adminState.pending.size === 0");
   assert.equal(lastMutation("/api/admin/backups/backup-created").method, "DELETE");
+  await cdp.evaluate('document.querySelector("#createButton").click()');
+  await confirm();
+  await waitFor("adminState.pending.size === 0");
+  Object.assign(backups.find((row) => row.id === "backup-created"), { status: "failed", error: "預估備份大小超過設定上限。" });
+  await waitFor('!document.querySelector("#createButton").disabled', "Failure stops polling and allows retry", 8000);
+  assert.match(await text("#pageContent"), /預估備份大小超過設定上限/);
+  assert.equal(await cdp.evaluate("adminState.backupTimer"), null);
   await clickText("備份設定");
   await waitFor('document.querySelector("#editorDialog").open');
-  assert.equal(await cdp.evaluate('document.querySelector("#editor-max_archive_gib").value'), "2");
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-max_archive_gib").value'), "100");
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-daily_utc").value'), "11:00");
+  await cdp.evaluate('window.VidoraTime.set("UTC")');
+  assert.equal(await cdp.evaluate('window.VidoraTime.zone()'), "Asia/Taipei", "An open editor blocks timezone changes");
   await submitEditor({ enabled: true, daily_utc: "04:05", retain_count: "5", max_archive_gib: "1" });
   await editorClosed();
   assert.deepEqual(lastMutation("/api/admin/backups/settings").body, {
-    enabled: true, daily_utc: "04:05", retain_count: 5, max_archive_bytes: 1024 ** 3,
+    enabled: true, daily_utc: "20:05", retain_count: 5, max_archive_bytes: 1024 ** 3,
   });
 
   await clickText("上傳備份");
@@ -779,10 +866,22 @@ try {
   assert.match(await text("#pageContent"), /結束（不含）/);
   assert.match(await text("#pageContent"), /nearest_rank/);
 
+  for (const deniedActivity of [
+    { ...operator, admin_capabilities: [...operator.admin_capabilities, "exports.read"] },
+    { ...viewer, admin_capabilities: [...viewer.admin_capabilities, "exports.read"] },
+    { ...admin, authenticated: false },
+  ]) {
+    session = deniedActivity;
+    const activityStart = requests.length;
+    await reload("activity");
+    assert.equal(await cdp.evaluate('document.querySelector("[data-section=activity]").hidden'), true);
+    await cdp.evaluate("navigate('activity')");
+    assert.equal(requests.slice(activityStart).some((row) => row.path === "/api/admin/activity"), false, "activity requires a signed-in full administrator even with exports.read");
+  }
   session = operator;
   await reload();
   const operatorNav = await cdp.evaluate("Object.fromEntries([...document.querySelectorAll('[data-section]')].map(link => [link.dataset.section, link.hidden]))");
-  for (const hidden of ["backups", "pricing", "budgets", "keys", "retention", "login-rate-limit", "updates"]) assert.equal(operatorNav[hidden], true, `operator cannot open ${hidden}`);
+  for (const hidden of ["activity", "backups", "pricing", "budgets", "keys", "retention", "login-rate-limit", "updates"]) assert.equal(operatorNav[hidden], true, `operator cannot open ${hidden}`);
   for (const visible of ["overview", "users", "roles", "alerts", "costs", "quality"]) assert.equal(operatorNav[visible], false, `operator can open ${visible}`);
   await cdp.evaluate("navigate('alerts')");
   assert.equal(await cdp.evaluate('[...document.querySelectorAll("tbody button")].some(node => node.textContent.trim() === "確認")'), true, "operators may acknowledge alerts");
@@ -1123,7 +1222,7 @@ try {
   await cdp.send("Emulation.clearDeviceMetricsOverride");
 
   // Design audit: the console stays readable and operable on a desktop, a tablet and a touch phone.
-  const AUDITED_SECTIONS = ["overview", "users", "roles", "jobs", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "updates", "login-rate-limit", "retention"];
+  const AUDITED_SECTIONS = ["overview", "users", "roles", "jobs", "activity", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "updates", "login-rate-limit", "retention"];
   const audit = `(${layoutAudit.toString()})()`;
   const settled = (selector) => waitFor(`${selector}.getAnimations().length === 0`, `${selector} stops animating`);
   for (const [width, height, touch] of [[1440, 900, false], [1024, 768, false], [390, 844, true]]) {
@@ -1179,10 +1278,13 @@ try {
   assert.equal(await cdp.evaluate('document.querySelector("dialog[open]") !== null'), false);
   assert.equal(await cdp.evaluate("expiringSecretField.value"), "", "expired sessions clear password fields");
   assert.equal(await cdp.evaluate("adminState.authorized"), false);
+  assert.equal(await text("#authTitle"), "請先登入");
+  assert.equal(await cdp.evaluate('document.querySelector("#authActions a").getAttribute("href")'), "/login");
   await cdp.evaluate("bootstrap()");
   fault = { path: "/api/admin/keys", status: 403, payload: { error: "forbidden" } };
   await cdp.evaluate("loadSection()");
   assert.match(await text("#authMessage"), /無法在前台自行提升權限/);
+  assert.equal(await text("#authTitle"), "需要管理員權限");
 
   for (const request of requests.filter((row) => row.method !== "GET")) {
     const expected = request.path === "/api/admin/backups/upload" || request.path.endsWith("/test-transcription") ? "application/octet-stream" : "application/json";

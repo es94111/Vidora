@@ -618,6 +618,17 @@ def _gemini_request(url, api_key, payload=None, timeout=GEMINI_TIMEOUT):
     return response
 
 
+def generate_chapters(segments, duration_ms, check=lambda: None, progress=None, provider=None):
+    from . import chapters
+
+    selected = provider if provider is not None else chat_provider()
+    return chapters.generate(
+        segments, duration_ms,
+        lambda messages, json_mode: complete(messages, json_mode=json_mode, provider=selected),
+        _parse_json_reply, check=check, progress=progress,
+    )
+
+
 def complete(messages, json_mode=False, provider=None):
     provider = chat_provider() if provider is None else provider
     payload = {

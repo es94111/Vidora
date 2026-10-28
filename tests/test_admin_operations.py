@@ -71,7 +71,7 @@ class OperationsApiTests(AdminApiTestCase):
 
     def test_backup_creation_errors_are_not_reported_as_invalid_requests(self):
         for error in (ValueError("archive configuration failed"), TypeError("invalid archive state")):
-            with self.subTest(error=type(error).__name__), mock.patch.object(backups, "create_backup", side_effect=error):
+            with self.subTest(error=type(error).__name__), mock.patch.object(backups, "start_backup", side_effect=error):
                 status, result = self.api("POST", "/api/admin/backups", {})
             self.assertEqual(status, 500, result)
             self.assertNotEqual(result.get("error"), "後台要求格式不正確。")
@@ -148,8 +148,9 @@ class OperationsApiTests(AdminApiTestCase):
         with mock.patch.object(AdminRoutes, "_admin_write", dispatch):
             self.assertEqual(self.api("PUT", "/api/admin/backups/settings", {"retain_count": 2})[0], 200)
             status, result = self.api("POST", "/api/admin/backups", {})
-            self.assertEqual(status, 201, result)
+            self.assertEqual(status, 202, result)
             identifier = result["backup"]["id"]
+            backups.wait_for_worker()
             status, result = self.api("POST", f"/api/admin/backups/{identifier}/validate", {})
             self.assertEqual(status, 200, result)
             self.assertEqual(result["backup"]["status"], "complete")
@@ -178,8 +179,9 @@ class OperationsApiTests(AdminApiTestCase):
 
         # 1. Create a baseline backup and download it
         status, result = self.api("POST", "/api/admin/backups", {})
-        self.assertEqual(status, 201)
+        self.assertEqual(status, 202)
         original_id = result["backup"]["id"]
+        backups.wait_for_worker()
         status, headers, body = self.raw_request("GET", f"/api/admin/backups/{original_id}/download")
         self.assertEqual(status, 200)
 
@@ -306,10 +308,10 @@ class OperationsBoundaryTests(AdminStoreTestCase):
             return result
 
         @contextmanager
-        def activity(exclusive=False):
+        def activity(exclusive=False, timeout=None):
             if exclusive:
                 snapshot_started.set()
-            with original_activity(exclusive):
+            with original_activity(exclusive, timeout=timeout):
                 yield
 
         with mock.patch.object(backend, "save", save), mock.patch.object(backups, "_activity", activity):
@@ -350,10 +352,10 @@ class OperationsBoundaryTests(AdminStoreTestCase):
             return result
 
         @contextmanager
-        def activity(exclusive=False):
+        def activity(exclusive=False, timeout=None):
             if exclusive:
                 snapshot_started.set()
-            with original_activity(exclusive):
+            with original_activity(exclusive, timeout=timeout):
                 yield
 
         service = jobs.JobService(concurrency=1, lease_seconds=1.5, handlers={job["kind"]: handle})

@@ -19,8 +19,7 @@
   }
 
   function formatDate(value) {
-    const date = new Date(value);
-    return Number.isFinite(date.getTime()) ? date.toLocaleString("zh-TW", { timeZoneName: "short" }) : "時間未知";
+    return window.VidoraTime.format(value, { withZone: true, empty: "時間未知" });
   }
 
   async function load() {
@@ -51,7 +50,7 @@
         link.textContent = "繼續觀看分享影片";
         const time = document.createElement("time");
         time.dateTime = String(item.updated_at || "");
-        time.textContent = formatDate(item.updated_at);
+        window.VidoraTime.watch(time, () => { time.textContent = formatDate(item.updated_at); });
         entry.append(link, time);
         fragment.append(entry);
       });

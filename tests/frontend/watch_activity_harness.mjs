@@ -1,0 +1,174 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+const code = readFileSync("static/watch-activity.js", "utf8");
+const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
+class Events {
+  constructor() { this.events = new Map(); }
+  addEventListener(name, fn) { this.events.set(name, [...this.events.get(name) || [], fn]); }
+  removeEventListener(name, fn) { this.events.set(name, (this.events.get(name) || []).filter((item) => item !== fn)); }
+  fire(name) { for (const fn of [...this.events.get(name) || []]) fn(); }
+}
+function fixture() {
+  let clock = 0;
+  let counter = 0;
+  let intervalId = 0;
+  let reply = async () => ({ ok: true, status: 200 });
+  const timers = new Map();
+  const calls = [];
+  const player = Object.assign(new Events(), { paused: true, ended: false, seeking: false, readyState: 4, currentTime: 0, duration: 120 });
+  const window = new Events();
+  window.crypto = { randomUUID: () => `watch-session-${++counter}` };
+  Object.defineProperty(window, "localStorage", { get() { throw new Error("Telemetry must never persist share tokens or device identifiers"); } });
+  const context = vm.createContext({
+    window, performance: { now: () => clock }, console,
+    setInterval(fn, delay) { const id = ++intervalId; timers.set(id, { fn, delay }); return id; },
+    clearInterval(id) { timers.delete(id); },
+    async fetch(url, options) { calls.push({ url, options, payload: JSON.parse(options.body) }); return reply(url, options); },
+  });
+  vm.runInContext(code, context);
+  const tracker = window.VidoraWatch.create({ player });
+  return {
+    tracker, player, window, calls, timers,
+    advance(ms) { clock += ms; },
+    reply(fn) { reply = fn; },
+    async play() { player.paused = false; player.ended = false; player.fire("playing"); await flush(); },
+    async pause() { player.paused = true; player.fire("pause"); await flush(); },
+    async tick(ms = 15000) { clock += ms; for (const { fn } of [...timers.values()]) fn(); await flush(); },
+    async end() { player.ended = true; player.paused = true; player.fire("ended"); await flush(); },
+  };
+}
+const tests = [];
+function test(name, fn) { tests.push([name, fn]); }
+const payloads = (f) => f.calls.map((call) => call.payload);
+
+test("only actual playback starts a session and sends the exact public contract", async () => {
+  const f = fixture();
+  f.tracker.setSource("video-1", "/api/videos/video-1/watch");
+  f.player.fire("loadedmetadata"); f.player.fire("timeupdate"); await flush();
+  assert.equal(f.calls.length, 0);
+  await f.play();
+  assert.deepEqual(f.calls[0].payload, { session_id: "watch-session-1", event: "start", position: 0, duration: 120, watch_seconds: 0 });
+  assert.equal(f.calls[0].url, "/api/videos/video-1/watch");
+  assert.equal(f.calls[0].options.credentials, "same-origin");
+  assert.equal(f.calls[0].options.keepalive, true);
+  assert.equal(f.calls[0].options.headers["Content-Type"], "application/json");
+  assert.equal([...f.timers.values()][0].delay, 15000);
+  f.player.currentTime = 30;
+  await f.tick();
+  assert.equal(payloads(f).at(-1).watch_seconds, 15, "time is wall-clock playback, not timeline movement or playback speed");
+  f.tracker.destroy();
+});
+
+test("pause, buffering and seeks do not add playback time; resume retains the same session", async () => {
+  const f = fixture(); f.tracker.setSource("video-1", "/api/videos/video-1/watch");
+  await f.play(); await f.tick();
+  f.advance(3000); f.player.fire("waiting"); await flush();
+  assert.equal(payloads(f).at(-1).event, "pause");
+  assert.equal(payloads(f).at(-1).watch_seconds, 18);
+  assert.equal(f.timers.size, 0);
+  f.advance(20000); await f.play();
+  assert.equal(payloads(f).at(-1).watch_seconds, 18);
+  f.advance(2000); f.player.seeking = true; f.player.fire("seeking"); await flush();
+  assert.equal(payloads(f).at(-1).watch_seconds, 20);
+  f.advance(10000); f.player.currentTime = 100; f.player.seeking = false; f.player.fire("seeked"); await flush();
+  assert.equal(payloads(f).at(-1).event, "pause", "seeked alone must not be mistaken for actual playback");
+  await f.play(); f.advance(2000); await f.pause();
+  assert.equal(payloads(f).at(-1).watch_seconds, 22);
+  const count = f.calls.length; f.advance(30000); await f.pause();
+  assert.equal(f.calls.length, count, "duplicate pause does not create another event");
+  await f.play(); assert.equal(payloads(f).at(-1).watch_seconds, 22);
+  assert.deepEqual(new Set(payloads(f).map((item) => item.session_id)), new Set(["watch-session-1"]));
+  f.tracker.destroy();
+});
+
+test("ended sessions and replays use different identifiers", async () => {
+  const f = fixture(); f.tracker.setSource("video-1", "/api/videos/video-1/watch");
+  await f.play(); f.advance(5000); await f.end();
+  assert.equal(payloads(f).at(-1).event, "ended");
+  assert.equal(payloads(f).at(-1).watch_seconds, 5);
+  await f.play();
+  assert.equal(payloads(f).at(-1).session_id, "watch-session-2");
+  assert.equal(payloads(f).at(-1).watch_seconds, 0);
+  f.tracker.destroy();
+});
+
+test("source changes flush the old video and never mix its time into the next video", async () => {
+  const f = fixture(); f.tracker.setSource("video-1", "/s/grant/videos/video-1/watch");
+  await f.play(); f.advance(5000); f.player.currentTime = 45;
+  f.tracker.setSource("video-1", "/s/grant/videos/video-1/watch");
+  assert.equal(f.calls.length, 1, "same-source refresh preserves the session");
+  f.tracker.setSource("video-2", "/s/grant/videos/video-2/watch");
+  f.player.currentTime = 0; await f.play();
+  assert.equal(f.calls[1].url, "/s/grant/videos/video-1/watch");
+  assert.equal(f.calls[1].payload.position, 45);
+  assert.equal(f.calls[1].payload.watch_seconds, 5);
+  assert.equal(f.calls[1].payload.event, "ended");
+  assert.equal(f.calls[2].url, "/s/grant/videos/video-2/watch");
+  assert.equal(f.calls[2].payload.watch_seconds, 0);
+  f.tracker.setSource(null); await flush();
+  const count = f.calls.length; await f.play(); await f.tick();
+  assert.equal(f.calls.length, count, "a locked or cleared share stops reporting");
+  f.tracker.destroy();
+});
+
+test("requests are serialized, including events captured while the start is pending", async () => {
+  const f = fixture(); let resolve;
+  f.reply(() => new Promise((done) => { resolve = done; }));
+  f.tracker.setSource("video-1", "/s/token/watch"); await f.play();
+  await f.tick(); f.advance(2000); await f.pause();
+  assert.equal(f.calls.length, 1);
+  f.reply(async () => ({ ok: true, status: 200 }));
+  resolve({ ok: true, status: 200 }); await flush();
+  assert.deepEqual(payloads(f).map((item) => [item.event, item.watch_seconds]), [["start", 0], ["heartbeat", 15], ["pause", 17]]);
+  f.tracker.destroy();
+});
+
+test("revoked grants stop reporting without breaking playback or leaking into another source", async () => {
+  const f = fixture(); f.reply(async () => ({ ok: false, status: 410 }));
+  f.tracker.setSource("video-1", "/s/expired/watch"); await f.play();
+  await f.tick(); f.advance(1000); await f.pause(); await f.play();
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.player.paused, false);
+  f.reply(async () => ({ ok: true, status: 200 }));
+  f.tracker.setSource("video-2", "/s/new/watch"); await f.play();
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls.at(-1).url, "/s/new/watch");
+  f.tracker.destroy();
+});
+
+test("pagehide flushes accumulated playback and cleanup removes timers and listeners", async () => {
+  const f = fixture(); f.tracker.setSource("video-1", "/api/videos/video-1/watch");
+  await f.play(); f.advance(4500); f.window.fire("pagehide"); await flush();
+  assert.equal(payloads(f).at(-1).event, "ended");
+  assert.equal(payloads(f).at(-1).watch_seconds, 4.5);
+  assert.equal(f.timers.size, 0);
+  f.tracker.destroy();
+  const count = f.calls.length; await f.play();
+  assert.equal(f.calls.length, count);
+  assert.ok([...f.player.events.values()].every((items) => items.length === 0));
+});
+
+test("long-running sessions rotate before the server's 24-hour limit", async () => {
+  const f = fixture(); f.tracker.setSource("video-1", "/s/token/watch");
+  await f.play(); await f.tick(23 * 60 * 60 * 1000);
+  assert.deepEqual(payloads(f).map((item) => item.event), ["start", "ended", "start"]);
+  assert.equal(payloads(f).at(-1).session_id, "watch-session-2");
+  assert.equal(payloads(f).at(-1).watch_seconds, 0);
+  f.tracker.destroy();
+});
+
+test("network failures are best effort and non-finite media metadata never reaches JSON", async () => {
+  const f = fixture(); f.reply(async () => { throw new Error("offline"); });
+  f.player.currentTime = NaN; f.player.duration = Infinity;
+  f.tracker.setSource("video-1", "/s/token/watch"); await f.play();
+  assert.equal(f.calls[0].payload.position, 0);
+  assert.equal(f.calls[0].payload.duration, 0);
+  f.advance(1000); await f.pause();
+  assert.equal(f.calls.length, 2);
+  f.tracker.destroy();
+});
+
+for (const [name, fn] of tests) { await fn(); console.log(`PASS ${name}`); }
+console.log(`WATCH_ACTIVITY_HARNESS_OK ${tests.length}`);
