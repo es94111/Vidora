@@ -1,4 +1,4 @@
-ARG DENO_VERSION=2.9.7
+ARG DENO_VERSION=2.9.8
 FROM denoland/deno:bin-${DENO_VERSION} AS deno
 
 FROM python:3.12-slim
