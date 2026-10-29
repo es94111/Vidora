@@ -276,6 +276,19 @@ class SharingFrontendContractTests(unittest.TestCase):
         self.assertIn(".share-ai-settings", manager_css)
         self.assertIn("font-size: max(0.78rem, 12px)", manager_css)
 
+    def test_ask_ai_settings_use_the_dark_theme_tokens(self):
+        # The workspace is always dark; a light panel with the inherited light text was unreadable.
+        manager_css = (STATIC / "share-manager.css").read_text(encoding="utf-8")
+        block = manager_css[manager_css.index(".share-ai-settings"):]
+        self.assertNotRegex(
+            block, r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(",
+            "Ask AI 設定區塊須使用深色主題 token，不可寫死淺色色碼",
+        )
+        for token in ("var(--raised)", "var(--line-strong)", "var(--control-line)", "var(--warn-ink)"):
+            self.assertIn(token, block)
+        # Must out-rank `.share-manager-dialog .share-manager-help`, otherwise the warning colour never applies.
+        self.assertIn(".share-manager-dialog .share-ai-status", block)
+
     def test_safe_rendering_and_responsive_assets(self):
         for name in ("share-manager.js", "share.js"):
             with self.subTest(script=name):
