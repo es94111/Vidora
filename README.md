@@ -59,7 +59,7 @@ API 使用 `POST /api/videos/import-url` 建立預覽（`import_mode: "playlist"
 
 ## 在本機執行
 
-需求：Python 3.10 或更新版本。自動轉錄需要 FFmpeg 與 ffprobe；FFmpeg 也用於 WebM 播放副本（需支援 `libvpx-vp9`／`libopus`），以及在網址匯入時合併分開的視訊與音訊串流。只有在設定 S3 儲存時才需要 AWS 認證與 `boto3`。網址影片匯入使用 `yt-dlp`，隨 `requirements.txt` 安裝。YouTube 匯入還需要在 `PATH` 中有 Deno 2.3 或更新版本；請依[官方說明](https://docs.deno.com/runtime/getting_started/installation/)安裝。Docker 映像檔已包含 Deno 與 FFmpeg。
+需求：Python 3.11 或更新版本（`yt-dlp` 自 2026.10.26 起不再支援 Python 3.10）；建議使用與 CI、Docker 相同的 Python 3.12。自動轉錄需要 FFmpeg 與 ffprobe；FFmpeg 也用於 WebM 播放副本（需支援 `libvpx-vp9`／`libopus`），以及在網址匯入時合併分開的視訊與音訊串流。只有在設定 S3 儲存時才需要 AWS 認證與 `boto3`。網址影片匯入使用 `yt-dlp`，隨 `requirements.txt` 安裝。YouTube 匯入還需要在 `PATH` 中有 Deno 2.3 或更新版本；請依[官方說明](https://docs.deno.com/runtime/getting_started/installation/)安裝。Docker 映像檔已包含 Deno 與 FFmpeg。
 
 ```sh
 python -m venv .venv

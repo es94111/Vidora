@@ -1,4 +1,4 @@
-boto3>=1.43.114,<2
-yt-dlp[default]>=2026.10.21
+boto3>=1.43.121,<2
+yt-dlp[default]>=2026.10.26
 cryptography>=50.0.2,<51
 sqlcipher3==0.6.4
