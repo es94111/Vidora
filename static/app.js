@@ -483,16 +483,39 @@ async function refreshVideos(preferredId = state.video?.id, options = {}) {
   // The viewer may have switched videos while this refresh was in flight; their
   // choice wins over the video that was open when the refresh started.
   const userSwitched = openToken !== state.videoOpenToken;
-  if (userSwitched && visibleVideos.some((video) => video.id === state.video?.id)) return;
+  if (userSwitched) return;
   const nextId = preferredId && visibleVideos.some((video) => video.id === preferredId)
     ? preferredId
-    : visibleVideos[0]?.id;
+    : null;
   if (nextId) {
     await openVideo(nextId);
   } else {
     watchActivity.setSource(null);
+    if (state.activeGenerationId) void stopGeneration();
+    state.videoOpenToken += 1;
+    state.subtitleLayoutRequestToken += 1;
+    state.chatToken += 1;
     state.video = null;
+    state.currentJob = null;
+    state.askSnapshot = null;
+    state.askFixedTimeMs = null;
+    state.askFixedTimeVideoId = "";
+    clearVideoPlayback();
+    const player = $("#videoPlayer");
+    player.pause();
+    player.removeAttribute("src");
+    delete player.dataset.mediaKey;
+    delete player.dataset.resumeApplied;
+    player.load();
+    player.hidden = true;
+    playbackNotice("");
+    clearSubtitleLayoutState();
+    captionEngine.clear();
     chapterController.clear();
+    renderProcessingStatus(null);
+    showVideoInAddressBar("");
+    highlightLibraryVideo(null);
+    saveLibrarySelection();
     $("#emptyState").hidden = false;
     $("#studyView").hidden = true;
     $("#videoTitle").textContent = "影片標題";
@@ -3325,7 +3348,6 @@ function readLibrarySelection() {
     const parsed = raw ? JSON.parse(raw) : null;
     if (!parsed || typeof parsed !== "object") return null;
     return {
-      videoId: typeof parsed.videoId === "string" ? parsed.videoId : "",
       folderId: typeof parsed.folderId === "string" ? parsed.folderId : "",
       archived: Boolean(parsed.archived),
     };
@@ -3337,7 +3359,6 @@ function readLibrarySelection() {
 function saveLibrarySelection() {
   try {
     window.localStorage.setItem(LIBRARY_SELECTION_KEY, JSON.stringify({
-      videoId: state.video?.id || "",
       folderId: state.currentFolderId || "",
       archived: Boolean(state.archived),
     }));
@@ -3350,7 +3371,7 @@ async function restoreLibrarySelection() {
   state.archived = saved.archived;
   state.currentFolderId = saved.folderId || null;
   try {
-    await refreshVideos(saved.videoId || undefined);
+    await refreshVideos(null);
     return true;
   } catch (_) {
     return false;
@@ -5532,6 +5553,7 @@ const LOGIN_ACTIVITY_FLAGS = {
 };
 const LOGIN_ACTIVITY_REASONS = {
   not_allowed: "帳號未獲授權",
+  share_not_allowed: "帳號未獲授權存取此分享",
   unverified_email: "電子郵件未驗證",
 };
 
@@ -5748,7 +5770,7 @@ async function bootstrap() {
     renderSession();
     const authError = new URLSearchParams(window.location.search).get("auth_error");
     if (authError) notify(authError === "cancelled" ? "已取消 Google 登入" : "Google 登入未完成");
-    if (!await openVideoFromHash() && !await restoreLibrarySelection()) await refreshVideos();
+    if (!await openVideoFromHash() && !await restoreLibrarySelection()) await refreshVideos(null);
     clearInterval(state.processingTimer);
     state.processingTimer = setInterval(refreshProcessingStatus, 2500);
     refreshProcessingStatus();

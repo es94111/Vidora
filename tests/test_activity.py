@@ -373,6 +373,31 @@ class WatchActivityApiTests(AdminApiTestCase):
         self.assertEqual(self.raw_request("GET", f"/media/{self.video['id']}", email=OWNER)[0], 200)
         self.assertEqual(self.db_rows("SELECT id FROM video_watch_activity"), [])
 
+    def test_authorized_share_views_always_expose_the_selected_video_id_for_tracking(self):
+        folder = store.create_folder("分享資料夾", owner=OWNER)
+        store.move_videos([self.video["id"]], folder["id"], owner=OWNER)
+        for folder_mode in (False, True):
+            for subtitles in (False, True):
+                with self.subTest(folder=folder_mode, subtitles=subtitles):
+                    settings = {"subtitles_enabled": subtitles}
+                    if folder_mode:
+                        settings["video_ids"] = [self.video["id"]]
+                    created = sharing.create_share(
+                        None if folder_mode else self.video["id"], OWNER, settings,
+                        **({"folder_id": folder["id"]} if folder_mode else {}),
+                    )
+                    status, headers, body = self.raw_request("POST", created["path"] + "open", {}, email=None)
+                    self.assertEqual(status, 200, body)
+                    grant = {"Cookie": headers["Set-Cookie"].split(";", 1)[0]}
+                    result = json.loads(body)
+                    if folder_mode:
+                        status, result = self.api("GET", created["path"] + f"videos/{self.video['id']}",
+                                                  email=None, headers=grant)
+                        self.assertEqual(status, 200, result)
+                    self.assertEqual(result["view"].get("id"), self.video["id"])
+                    self.assertEqual(result["view"]["captions"]["enabled"], subtitles)
+        self.assertEqual(self.db_rows("SELECT id FROM video_watch_activity"), [])
+
     def test_share_events_require_a_current_grant_and_never_label_anonymous_as_owner(self):
         created, token, headers = self.share()
         path = created["path"] + "watch"

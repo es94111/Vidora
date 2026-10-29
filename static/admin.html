@@ -25,10 +25,10 @@
       <p id="authMessage" role="status">正在確認登入狀態，請稍候。</p>
       <div class="auth-actions" id="authActions" hidden>
         <a class="button primary" href="/login">使用 Google 登入</a>
-        <a class="button secondary" href="/">返回影片工作區</a>
+        <a class="button secondary" href="/workspace">返回影片工作區</a>
         <button class="button text" id="retryAuthButton" type="button">重新驗證</button>
       </div>
-      <noscript><p>管理員後台需要 JavaScript。請啟用後重新整理，或<a href="/">返回工作區</a>。</p></noscript>
+      <noscript><p>管理員後台需要 JavaScript。請啟用後重新整理，或<a href="/workspace">返回工作區</a>。</p></noscript>
     </div>
   </section>
 
@@ -36,7 +36,7 @@
     <button class="nav-scrim" id="navScrim" type="button" aria-label="關閉管理選單" hidden></button>
     <aside class="sidebar" id="adminSidebar">
       <div class="brand-row">
-        <a class="brand" href="/" aria-label="Vidora 影片工作區"><span class="brand-mark" aria-hidden="true">v</span><span>vidora<span class="brand-admin">ADMIN</span></span></a>
+        <a class="brand" href="/" aria-label="Vidora 首頁"><span class="brand-mark" aria-hidden="true">v</span><span>vidora<span class="brand-admin">ADMIN</span></span></a>
         <button class="icon-button mobile-close" id="closeNavButton" type="button" aria-label="關閉管理選單">×</button>
       </div>
       <p class="workspace-label">管理控制台</p>
@@ -69,7 +69,7 @@
       </nav>
       <div class="sidebar-footer">
         <div class="admin-identity"><span class="identity-dot" aria-hidden="true"></span><div><strong>管理員工作階段</strong><span id="adminEmail"></span></div></div>
-        <a class="back-link" href="/">← 返回影片工作區</a>
+        <a class="back-link" href="/workspace">← 返回影片工作區</a>
         <p>權限由環境設定授予<br>所有管理操作均由伺服器驗證</p>
       </div>
     </aside>

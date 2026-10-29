@@ -135,9 +135,14 @@ class MembershipAdminApiTests(AdminApiTestCase):
         self.assertEqual(self.api("POST", "/api/videos/import-url", {"url": "https://example.com/v.mp4"},
                                   email=GUEST)[0], 403)
         self.assertEqual(self.api("GET", "/api/admin/users", email=GUEST)[0], 403)
-        status, headers, body = self.raw_get("/", headers=cookie_header)
-        self.assertEqual(status, 302)
-        self.assertEqual(headers["Location"], "/history")
+        status, _headers, body = self.raw_get("/", headers=cookie_header)
+        self.assertEqual(status, 200)
+        self.assertIn(b'id="hero-title"', body)
+        for path in ("/workspace", "/workspace/", "/static/index.html"):
+            with self.subTest(path=path):
+                status, headers, _body = self.raw_get(path, headers=cookie_header)
+                self.assertEqual(status, 302)
+                self.assertEqual(headers["Location"], "/history")
         status, _headers, history_page = self.raw_get("/history", headers=cookie_header)
         self.assertEqual(status, 200)
         self.assertIn(b'id="historyEmail"', history_page)

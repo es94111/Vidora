@@ -138,7 +138,8 @@ function makeElement(id) {
     reset() {},
     showModal() { this.open = true; },
     close() { this.open = false; },
-    play() { this.paused = false; return Promise.resolve(); },
+    playCount: 0,
+    play() { this.playCount += 1; this.paused = false; return Promise.resolve(); },
     pause() { this.paused = true; },
     load() {},
     requestFullscreen() { return Promise.resolve(); },
@@ -390,7 +391,7 @@ function jsonPayloadFor(url, method = "GET", body = "") {
 }
 
 const windowStub = {
-  location: { hash: "", pathname: "/", search: "" },
+  location: { hash: "", pathname: "/workspace", search: "" },
   history: {
     calls: [],
     replaceState(_data, _title, url) {
@@ -493,6 +494,18 @@ const runPendingTimers = () => {
 await flush();
 assert.ok(requests.some((url) => url.includes("/api/session")), "the session must load on startup");
 assert.ok(requests.some((url) => url.includes("/api/videos")), "the library must load on startup");
+assert.equal(evaluate("state.video"), null, "startup must wait for an explicit video choice");
+assert.equal(byId("emptyState").hidden, false, "startup must show the welcome screen");
+assert.equal(byId("studyView").hidden, true, "startup must hide the video workspace");
+assert.equal(byId("videoPlayer").src || "", "", "startup must not load media");
+assert.equal(byId("videoPlayer").playCount, 0, "startup must not start playback");
+assert.ok(!requests.some((url) => /^\/api\/videos\/[0-9a-f-]{36}(?:\/|$)/i.test(url)),
+  "startup must not request any video details, captions or playback conversions");
+await context.refreshVideos();
+assert.equal(evaluate("state.video"), null, "refreshing an unselected library must not select its first video");
+await context.openVideo(VIDEOS[0].id);
+assert.equal(evaluate("state.video.id"), VIDEOS[0].id, "a deliberate video choice must still work");
+assert.equal(byId("videoPlayer").playCount, 0, "choosing a video must not autoplay it");
 
 // --- the page and the service information agree on the build (G01) ----------
 assert.equal(evaluate("state.config.version"), "9.9.9", "the service information must carry the version");
@@ -757,32 +770,96 @@ assert.equal(
 );
 assert.equal(windowStub.location.hash, `#video=${fastVideo.id}`, "a refresh must not rewrite the address bar");
 
+await context.refreshVideos(null);
+libraryGate.released = false;
+switchGates[0].released = false;
+const unselectedRefresh = context.refreshVideos(null);
+await flush(2);
+const pendingChoice = context.openVideo(slowVideo.id);
+releaseLibrary();
+await unselectedRefresh;
+releaseVideo(switchGates[0]);
+await pendingChoice;
+assert.equal(evaluate("state.video.id"), slowVideo.id,
+  "an older unselected refresh must not cancel a newer video choice that is still loading");
+assert.equal(windowStub.location.hash, `#video=${slowVideo.id}`);
+
+switchGates[0].released = false;
+const abandonedChoice = context.openVideo(slowVideo.id);
+await context.refreshVideos(null);
+releaseVideo(switchGates[0]);
+await abandonedChoice;
+assert.equal(evaluate("state.video"), null, "leaving the library view must invalidate older pending video loads");
+assert.equal(byId("videoPlayer").src || "", "", "an abandoned video load must not restore media");
+assert.equal(windowStub.location.hash, "", "an abandoned video load must not restore its deep link");
+
 sandbox.fetch = switchBaseFetch;
 windowStub.history.calls.length = 0;
 windowStub.location.hash = "";
 await context.refreshVideos();
 
 
-// --- library selection is restored between visits ---------------------------
-const restoreVideo = VIDEOS[1];
+// --- only the folder and archived tab are restored between visits -----------
+const restoreVideo = VIDEOS[0];
 windowStub.localStorage.setItem("vidora:library-selection", JSON.stringify({
   videoId: restoreVideo.id, folderId: "f1", archived: false,
 }));
 requests.length = 0;
-assert.equal(await context.restoreLibrarySelection(), true, "a saved selection must be restored");
-assert.ok(
-  requests.some((url) => url.includes(restoreVideo.id)),
-  `the saved video must be reopened: ${JSON.stringify(requests)}`,
-);
+await context.bootstrap();
+assert.equal(evaluate("state.video"), null, "a reload must ignore previously saved video IDs");
+assert.ok(!requests.some((url) => /^\/api\/videos\/[0-9a-f-]{36}(?:\/|$)/i.test(url)),
+  `restoring the library must not request a video: ${JSON.stringify(requests)}`);
 assert.equal(evaluate("state.currentFolderId"), "f1", "the saved folder must come back");
+assert.equal(byId("videoPlayer").src || "", "", "restoring the library must not load media");
 
+windowStub.localStorage.setItem("vidora:library-selection", JSON.stringify({
+  videoId: restoreVideo.id, folderId: "f1", archived: true,
+}));
+assert.equal(await context.restoreLibrarySelection(), true);
+assert.equal(evaluate("state.archived"), true, "the archived tab must be restored");
+assert.equal(evaluate("state.video"), null, "the archived tab must not auto-select a video either");
+evaluate("state.archived = false");
 windowStub.localStorage.removeItem("vidora:library-selection");
 assert.equal(await context.restoreLibrarySelection(), false, "nothing saved means nothing to restore");
+windowStub.localStorage.setItem("vidora:library-selection", "invalid json");
+assert.equal(await context.restoreLibrarySelection(), false, "invalid storage must not prevent startup");
+windowStub.localStorage.removeItem("vidora:library-selection");
 
 await context.openVideo(VIDEOS[0].id);
 const stored = JSON.parse(windowStub.localStorage.getItem("vidora:library-selection") || "{}");
-assert.equal(stored.videoId, VIDEOS[0].id, "opening a video must remember it");
-assert.equal(typeof stored.archived, "boolean", "the archived tab must be remembered too");
+assert.equal(stored.videoId, undefined, "opening a video must only remember the library context");
+assert.equal(stored.folderId, "f1", "opening a video must remember its folder");
+assert.equal(stored.archived, false, "the archived tab must be remembered too");
+
+byId("videoPlayer").paused = false;
+await context.refreshVideos(null);
+assert.equal(evaluate("state.video"), null, "changing the library view must wait for a new choice");
+assert.equal(byId("videoPlayer").paused, true, "leaving a video must stop playback");
+assert.equal(byId("videoPlayer").src || "", "", "leaving a video must release its media source");
+assert.equal(byId("videoPlayer").dataset.mediaKey, undefined, "leaving a video must clear the source identity");
+assert.equal(byId("videoPlayer").hidden, true, "leaving a video must hide the player");
+assert.equal(byId("studyView").hidden, true);
+assert.equal(byId("emptyState").hidden, false);
+assert.equal(windowStub.location.hash, "", "an unselected workspace must not retain a video link");
+
+windowStub.location.hash = `#video=${VIDEOS[0].id}`;
+assert.equal(await context.openVideoFromHash(), true, "explicit deep links must still open their video");
+assert.equal(evaluate("state.video.id"), VIDEOS[0].id);
+assert.equal(byId("videoPlayer").paused, true, "deep links must not autoplay");
+windowStub.location.hash = "#features";
+assert.equal(await context.openVideoFromHash(), false, "ordinary anchors must not select a video");
+await context.refreshVideos(null);
+await context.refreshVideos("missing-video-id");
+assert.equal(evaluate("state.video"), null, "a missing preferred video must not fall back to the first one");
+const populatedLibraryFetch = sandbox.fetch;
+sandbox.fetch = async (url, options = {}) => String(url).startsWith("/api/videos?")
+  ? fakeResponse({ videos: [], total: 0 })
+  : populatedLibraryFetch(url, options);
+await context.refreshVideos();
+assert.equal(evaluate("state.video"), null, "an empty library must show the welcome screen");
+assert.equal(byId("emptyState").hidden, false);
+sandbox.fetch = populatedLibraryFetch;
+await context.refreshVideos();
 
 // --- player language defaults and explicit overrides ------------------------
 evaluate("state.video = " + JSON.stringify({

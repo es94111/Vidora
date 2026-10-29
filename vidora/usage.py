@@ -56,12 +56,15 @@ def context(owner, operation="", video_id="", job_id="", share_id="", request_id
     share_id = str(share_id or "")
     if anonymous and not share_id:
         raise share_ai.ShareError(400, "匿名 AI 請求必須指定分享連結。")
-    token = _context.set({
+    state = {
         "owner": owner, "operation": operation[:200], "video_id": video_id, "job_id": job_id,
         "share_id": share_id, "request_hash": _request_hash(request_id) if share_id else "", "anonymous": bool(anonymous),
-    })
+        "activity_recorded": False,
+    }
+    token = _context.set(state)
+    clear_last_request()
     try:
-        yield
+        yield state
     finally:
         _context.reset(token)
 
@@ -99,6 +102,17 @@ def capture_tokens(response):
         value = next((usage[name] for name in names if name in usage), None)
         values.append(value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 9223372036854775807 else None)
     _tokens.set(tuple(values))
+
+
+def clear_last_request():
+    """A retrieval-only question must not inherit the previous inference's metadata."""
+    _last_usage.set(None)
+    _last_metadata.set(None)
+
+
+def current():
+    """The live attribution state, so a caller can tell whether inference already recorded activity."""
+    return _context.get() or {}
 
 
 def last_usage():
@@ -172,6 +186,7 @@ def _reserve(provider, kind, ctx):
                 )
             if provider.get("key_id"):
                 db.execute("UPDATE ai_keys SET last_used_at = ? WHERE id = ?", (now, provider["key_id"]))
+    ctx["activity_recorded"] = True
     if blocked:
         raise blocked
     return usage_id

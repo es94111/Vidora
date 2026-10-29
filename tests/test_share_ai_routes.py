@@ -133,6 +133,80 @@ class ShareAIRouteTests(ApiTestCase):
 
     # -- asking ----------------------------------------------------------
 
+    def test_retrieval_only_questions_record_actual_viewers_without_charging_or_saving_prompts(self):
+        self.add_account(GUEST)
+        created = self.create(allow_ai=True, ai_anonymous_limit=3)
+        self.open(created)
+        guest_cookie = f'{auth.COOKIE_NAME}={auth.create_session(GUEST, "visitor")}'
+        for index, viewer_cookie in enumerate((self.view_cookie, f"{self.view_cookie}; {guest_cookie}")):
+            with mock.patch.object(server.ai, "has_api_key", return_value=False), \
+                    mock.patch.object(server.ai, "complete") as complete:
+                status, _, body = self.ask(created, request_id=f"retrieval-{index}", cookie=viewer_cookie,
+                                           question="private-question-not-for-activity")
+            self.assertEqual(status, 200, body)
+            self.assertTrue(json.loads(body)["answer"])
+            self.assertEqual(json.loads(body)["usage"], {})
+            complete.assert_not_called()
+        rows = self.query("SELECT * FROM ai_activity ORDER BY rowid")
+        self.assertEqual([(row["owner"], row["viewer_type"], row["status"], row["kind"]) for row in rows],
+                         [("anonymous", "anonymous", "retrieval", "retrieval"),
+                          (GUEST, "account", "retrieval", "retrieval")])
+        for row in rows:
+            self.assertEqual((row["share_id"], row["video_id"], row["operation"]),
+                             (created["id"], self.video["id"], "分享連結提問"))
+            self.assertEqual((row["model"], row["service_name"]), ("", ""))
+            self.assertIsNone(row["input_tokens"])
+            self.assertIsNone(row["output_tokens"])
+        self.assertNotIn("private-question-not-for-activity", json.dumps(rows))
+        self.assertEqual(self.query("SELECT id FROM ai_usage"), [])
+        self.assertEqual(self.query("SELECT usage_id FROM ai_cost_ledger"), [])
+        self.assertEqual(self.query("SELECT requests FROM ai_monthly_usage"), [])
+        self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["ai_anonymous_used"], 0)
+
+    def test_no_context_fallback_records_an_activity_even_with_a_configured_model(self):
+        created = self.create(allow_ai=True, ai_anonymous_limit=1)
+        self.open(created)
+        with mock.patch.object(server.rag, "retrieve", return_value=[]), \
+                mock.patch.object(server.rag, "nearby", return_value=[]), \
+                mock.patch.object(server.ai, "complete") as complete:
+            status, _, body = self.ask(created)
+        self.assertEqual(status, 200, body)
+        complete.assert_not_called()
+        self.assertEqual(self.query("SELECT status, kind FROM ai_activity"),
+                         [{"status": "retrieval", "kind": "retrieval"}])
+        self.assertEqual(self.query("SELECT id FROM ai_usage"), [])
+
+    def test_inference_and_replayed_questions_do_not_duplicate_activity(self):
+        created = self.create(allow_ai=True, ai_anonymous_limit=3)
+        self.open(created)
+        self.assertEqual(self.ask(created)[0], 200)
+        self.assertEqual(self.ask(created)[0], 409)
+        rows = self.query("SELECT id, owner, viewer_type, share_id, status FROM ai_activity")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["owner"], rows[0]["viewer_type"], rows[0]["share_id"], rows[0]["status"]),
+                         ("anonymous", "anonymous", created["id"], "success"))
+        self.assertEqual(rows[0]["id"], self.query("SELECT id FROM ai_usage")[0]["id"])
+
+    def test_share_quota_preflight_denial_is_activity_without_an_extra_charge(self):
+        created = self.create(allow_ai=True, ai_anonymous_limit=1)
+        self.open(created)
+        self.assertEqual(self.ask(created)[0], 200)
+        self.assertEqual(self.ask(created, request_id="request-0002")[0], 429)
+        rows = self.query("SELECT owner, viewer_type, share_id, status FROM ai_activity ORDER BY rowid")
+        self.assertEqual([row["status"] for row in rows], ["success", "blocked"])
+        self.assertTrue(all(row["owner"] == "anonymous" and row["share_id"] == created["id"] for row in rows))
+        self.assertEqual(len(self.query("SELECT id FROM ai_usage")), 1)
+        self.assertEqual(len(self.query("SELECT usage_id FROM ai_cost_ledger")), 1)
+        self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["ai_anonymous_used"], 1)
+
+    def test_invalid_or_unauthorized_questions_do_not_invent_activity(self):
+        created = self.create(allow_ai=True, ai_anonymous_limit=3)
+        self.open(created)
+        for settings in ({"question": ""}, {"request_id": None}, {"frame_data_url": "invalid-frame"}):
+            self.assertEqual(self.ask(created, **settings)[0], 400)
+        self.assertEqual(self.ask(created, cookie="")[0], 401)
+        self.assertEqual(self.query("SELECT id FROM ai_activity"), [])
+
     def test_closed_links_refuse_before_any_charge(self):
         created = self.create()
         self.open(created)

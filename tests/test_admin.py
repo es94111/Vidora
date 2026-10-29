@@ -274,10 +274,17 @@ class AdminPermissionTests(AdminApiTestCase):
 
 
 class LoginPageTests(AdminApiTestCase):
-    def test_anonymous_visitors_are_redirected_to_the_login_page(self):
-        status, headers, _body = self.raw_get("/")
-        self.assertEqual(status, 302)
-        self.assertEqual(headers["Location"], "/login")
+    def test_homepage_is_public_but_anonymous_workspace_visitors_must_sign_in(self):
+        status, headers, body = self.raw_get("/")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertIn(b'id="hero-title"', body)
+        self.assertNotIn(b'id="appShell"', body)
+        for path in ("/workspace", "/workspace/", "/static/index.html"):
+            with self.subTest(path=path):
+                status, headers, _body = self.raw_get(path)
+                self.assertEqual(status, 302)
+                self.assertEqual(headers["Location"], "/login")
         status, _headers, body = self.raw_get("/login")
         self.assertEqual(status, 200)
         page = body.decode("utf-8")
@@ -289,17 +296,29 @@ class LoginPageTests(AdminApiTestCase):
         headers = {"Cookie": auth.COOKIE_NAME + "=" + token}
         status, response_headers, _body = self.raw_get("/login", headers=headers)
         self.assertEqual(status, 302)
-        self.assertEqual(response_headers["Location"], "/")
+        self.assertEqual(response_headers["Location"], "/workspace")
         status, _headers, body = self.raw_get("/", headers=headers)
         self.assertEqual(status, 200)
-        self.assertIn(b'id="appShell"', body)
+        self.assertIn(b'id="hero-title"', body)
+        for path in ("/workspace", "/workspace/", "/static/index.html"):
+            with self.subTest(path=path):
+                status, _headers, body = self.raw_get(path, headers=headers)
+                self.assertEqual(status, 200)
+                self.assertIn(b'id="appShell"', body)
         status, response_headers, _body = self.raw_get("/auth/google", headers=headers)
         self.assertEqual(status, 302)
-        self.assertEqual(response_headers["Location"], "/")
+        self.assertEqual(response_headers["Location"], "/workspace")
+        status, _headers, body = self.raw_get("/auth/google", headers={**headers, "Accept": "application/json"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["authorization_url"], "/workspace")
         with mock.patch.dict(os.environ, {"VIDORA_GOOGLE_CLIENT_ID": ""}):
             status, _headers, body = self.raw_get("/")
             self.assertEqual(status, 200)
+            self.assertIn(b'id="hero-title"', body)
+            status, _headers, body = self.raw_get("/workspace")
+            self.assertEqual(status, 200)
             self.assertIn(b'id="appShell"', body)
+            self.assertEqual(self.raw_get("/login")[1]["Location"], "/workspace")
 
     def test_the_session_reports_the_configured_display_name(self):
         status, body = self.api("POST", "/api/admin/users", {"email": OTHER, "display_name": "小明"})

@@ -1778,8 +1778,8 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             return self._error(404, "Google 登入尚未設定。")
         if auth.read_session(self._cookie(auth.COOKIE_NAME)):
             if self.headers.get("Accept") == "application/json":
-                return self._json(200, {"authorization_url": "/"})
-            return self._redirect("/")
+                return self._json(200, {"authorization_url": "/workspace"})
+            return self._redirect("/workspace")
         try:
             challenge_enabled = auth.turnstile_enabled()
             if challenge_enabled and self.command == "GET" and self.headers.get("Accept") != "application/json":
@@ -1850,7 +1850,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             (auth.COOKIE_NAME, session_token, auth.SESSION_TTL_SECONDS, secure),
             clear_state,
         ]
-        return self._redirect("/", cookies)
+        return self._redirect("/workspace", cookies)
 
     def _require_api_access(self):
         if not auth.enabled():
@@ -1881,6 +1881,8 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         if path.startswith("/s/"):
             return self._public_share("GET", path)
         if path == "/":
+            return self._static("home.html")
+        if path in {"/workspace", "/workspace/"}:
             user = auth.read_session(self._cookie(auth.COOKIE_NAME)) if auth.enabled() else None
             if auth.enabled() and not user:
                 return self._redirect("/login")
@@ -1893,7 +1895,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             return self._static("history.html")
         if path in {"/login", "/login/"}:
             if not auth.enabled() or auth.read_session(self._cookie(auth.COOKIE_NAME)):
-                return self._redirect("/")
+                return self._redirect("/workspace")
             return self._static("login.html")
         if path in {"/admin", "/admin/"}:
             return self._static("admin.html")
@@ -3807,6 +3809,8 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         decision = self._rate_limit("ask", key="share:" + token)
         if decision is None:
             return
+        ask_activity = None
+        usage.clear_last_request()
         try:
             access = self._shared_access(token, video_id)
             share = access["share"]
@@ -3857,6 +3861,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 if not frame_sent:
                     notices.append("目前設定的模型不支援畫面，這次只使用字幕。")
 
+            ask_activity = activity.AskActivity(viewer, share["video_id"], share_id=share["id"])
             history = []
             history_payload = body.get("history", [])
             if isinstance(history_payload, list):
@@ -3948,8 +3953,10 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 if frame_sent:
                     content.append({"type": "image_url", "image_url": {"url": frame_data_url, "detail": "low"}})
                 try:
+                    ask_activity.kind, ask_activity.status = "chat", "success"
                     with usage.context(viewer, "分享連結提問", share["video_id"], share_id=share["id"],
-                                       request_id=body.get("request_id"), anonymous=not viewer):
+                                       request_id=body.get("request_id"), anonymous=not viewer) as inference_context:
+                        ask_activity.usage_state = inference_context
                         raw_answer = ai.complete([
                             {"role": "system", "content": (
                                 "你是 Vidora 的影片學習助理。優先依據這部分享影片的字幕與觀眾提供的畫面回答，"
@@ -3963,8 +3970,13 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                         ], json_mode=True)
                         answer, suggestions = ask_suggestions.parse_reply(raw_answer, question, answer)
                 except (sharing.ShareError, admin.AdminError) as error:
+                    if error.status == 409:
+                        ask_activity.discard()
+                    else:
+                        ask_activity.finish("blocked")
                     return self._json(getattr(error, "status", 502), {"error": str(error)})
                 except Exception as error:
+                    ask_activity.status = "error"
                     notices.append(f"AI 回答暫時不可用，已改用字幕檢索結果：{usage.safe_error(error)}")
             elif not ai.has_api_key():
                 notices.append("未設定 AI 金鑰，目前顯示字幕檢索結果。")
@@ -3995,7 +4007,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             with store.connect() as db:
                 stopped = share_ai.cancelled(db, share["id"], request_hash)
             if stopped:
-                return self._json(200, {
+                reply = {
                     "answer": "", "sources": [], "web_sources": [], "citations": [],
                     "notice": "已停止生成，這次的內容不會保存。",
                     "cancelled": True, "messages": [],
@@ -4003,7 +4015,9 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                     "usage_id": metadata["usage_id"], "context": turn_context,
                     "metadata": metadata, "memory": memory,
                     "ai": self._share_ai_payload(share["id"], access),
-                })
+                }
+                ask_activity.finish("cancelled")
+                return self._json(200, reply)
             metadata["suggestions"] = suggestions
             saved = []
             if viewer and answer.strip():
@@ -4015,7 +4029,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                     )
                 except Exception:
                     notices.append("這次回答暫時無法保存到對話紀錄。")
-            return self._json(200, {
+            reply = {
                 "answer": answer, "sources": sources, "web_sources": web_results, "citations": citations,
                 "suggestions": suggestions,
                 "notice": " ".join(notices), "cancelled": False, "messages": saved,
@@ -4023,14 +4037,24 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 "usage_id": metadata["usage_id"], "context": turn_context,
                 "metadata": metadata, "memory": memory,
                 "ai": self._share_ai_payload(share["id"], access),
-            })
+            }
+            ask_activity.finish()
+            return self._json(200, reply)
         except (sharing.ShareError, admin.AdminError) as error:
+            if ask_activity:
+                ask_activity.finish("blocked")
             return self._json(getattr(error, "status", 502), {"error": str(error)})
         except (ValueError, TypeError, json.JSONDecodeError):
+            if ask_activity:
+                ask_activity.finish("error")
             return self._error(400, "提問格式不正確。")
         except Exception:
+            if ask_activity:
+                ask_activity.finish("error")
             return self._error(502, "AI 回答暫時不可用，請稍後再試。")
         finally:
+            if ask_activity:
+                ask_activity.finish()
             decision.release()
 
     @_rate_limited("ask")
@@ -4039,6 +4063,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         if not video:
             return self._error(404, "找不到這部影片。")
         generation_id = ""
+        ask_activity = None
         try:
             body = self._body()
             try:
@@ -4125,6 +4150,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                         generation_id, "failed", error="影片畫面編碼不正確。", video_id=video_id,
                     )
                     return self._error(400, "影片畫面編碼不正確。")
+            ask_activity = activity.AskActivity(owner, video_id, usage_state=usage.current())
             web_results = []
             notices = []
             if str(body.get("frame_data_url") or "").strip() and not ai.vision_available():
@@ -4213,6 +4239,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 if frame_sent:
                     content.append({"type": "image_url", "image_url": {"url": frame_data_url, "detail": "low"}})
                 try:
+                    ask_activity.kind, ask_activity.status = "chat", "success"
                     raw_answer = ai.complete([
                         {"role": "system", "content": (
                             "你是 Vidora 的影片學習助理。優先依據字幕回答，字幕不足時明確說明。"
@@ -4226,6 +4253,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                     ], json_mode=True)
                     answer, suggestions = ask_suggestions.parse_reply(raw_answer, question, answer)
                 except Exception as error:
+                    ask_activity.status = "error"
                     if isinstance(error, admin.AdminError) and error.status in {403, 429}:
                         raise
                     notices.append(f"AI 回答暫時不可用，已改用字幕檢索結果：{error}")
@@ -4261,7 +4289,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 store.finish_chat_generation(
                     generation_id, "cancelled", error="使用者停止生成。", video_id=video_id,
                 )
-                return self._json(200, {
+                reply = {
                     "answer": answer,
                     "sources": [],
                     "web_sources": web_results,
@@ -4272,7 +4300,9 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                     "generation": store.get_chat_generation(generation_id, owner=owner),
                     "model": metadata["model"],
                     "usage": usage_details,
-                })
+                }
+                ask_activity.finish("cancelled")
+                return self._json(200, reply)
             metadata["suggestions"] = suggestions
             saved = []
             if body.get("persist", True):
@@ -4290,7 +4320,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 generation_id, "completed",
                 answer_message_id=saved[-1]["id"] if saved else None, video_id=video_id,
             )
-            return self._json(200, {
+            reply = {
                 "answer": answer,
                 "suggestions": suggestions,
                 "sources": sources,
@@ -4302,8 +4332,13 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 "model": metadata["model"],
                 "usage": usage_details,
                 "usage_id": metadata["usage_id"],
-            })
+            }
+            # Record before writing: the response is unbuffered and the client may read activity at once.
+            ask_activity.finish()
+            return self._json(200, reply)
         except Exception as error:
+            if ask_activity:
+                ask_activity.finish("blocked" if isinstance(error, admin.AdminError) else "error")
             if generation_id:
                 store.finish_chat_generation(
                     generation_id, "failed", error=str(error)[:500], video_id=video_id,
@@ -4311,6 +4346,9 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             if isinstance(error, (ValueError, json.JSONDecodeError)):
                 return self._error(400, error)
             return self._error(502, error)
+        finally:
+            if ask_activity:
+                ask_activity.finish()
 
 
 class VidoraHTTPServer(ThreadingHTTPServer):

@@ -140,7 +140,7 @@ function duration(value) {
 }
 
 function kindLabel(value) {
-  return ({ chat: "對話", transcription: "語音轉錄", process: "完整處理", translate: "翻譯", summary: "摘要", transcribe: "語音轉錄", download: "影片下載", embed_captions: "內嵌字幕", export_captions: "字幕輸出" })[value] || value || "—";
+  return ({ chat: "對話", retrieval: "字幕檢索（未呼叫模型）", transcription: "語音轉錄", process: "完整處理", translate: "翻譯", summary: "摘要", transcribe: "語音轉錄", download: "影片下載", embed_captions: "內嵌字幕", export_captions: "字幕輸出" })[value] || value || "—";
 }
 
 function sourceLabel(value) {
@@ -227,7 +227,7 @@ function badge(text, tone = "muted") {
 function statusBadge(status) {
   const labels = {
     running: ["進行中", "teal"], success: ["成功", "ok"], error: ["失敗", "error"], blocked: ["已阻擋", "warning"],
-    playing: ["播放中", "teal"], paused: ["已暫停", "muted"], ended: ["已結束", "ok"],
+    playing: ["播放中", "teal"], paused: ["已暫停", "muted"], ended: ["已結束", "ok"], retrieval: ["字幕檢索", "ok"],
     queued: ["排隊中", "warning"], completed: ["已完成", "ok"], failed: ["失敗", "error"], cancelled: ["已取消", "muted"],
     ok: ["正常", "ok"], warning: ["需要留意", "warning"],
   };
@@ -901,7 +901,7 @@ function activityFields(row) {
   else if (row.type === "login") fields.push(["登入結果", row.status === "success" ? "成功" : "失敗"], ["IP 位址", row.ip_address],
     ["裝置", row.device_type], ["瀏覽器", [row.device?.browser, row.device?.version].filter(Boolean).join(" ")],
     ["作業系統", row.device?.os], ["風險等級", row.risk], ["失敗原因", row.reason, true]);
-  else fields.push(["請求狀態", ({ success: "成功", error: "失敗", blocked: "已阻擋", running: "進行中" })[row.status] || row.status],
+  else fields.push(["請求狀態", ({ success: "成功", error: "失敗", blocked: "已阻擋", running: "進行中", retrieval: "字幕檢索", cancelled: "已取消" })[row.status] || row.status],
     ["操作", row.operation], ["服務", row.service_name], ["服務類型", kindLabel(row.kind)], ["模型", row.model],
     ["耗時", duration(row.duration_ms)], ["輸入 Token", number(row.input_tokens)], ["輸出 Token", number(row.output_tokens)], ["總 Token", number(row.total_tokens)]);
   return fields;
@@ -912,7 +912,7 @@ function activityRow(row) {
   const result = element("div", "badge-stack");
   result.append(statusBadge(row.status));
   if (row.type === "watch") result.append(element("span", "cell-secondary", `觀看 ${activitySeconds(row.watch_seconds)} · 位置 ${activitySeconds(row.position)} / ${activitySeconds(row.duration)}`));
-  else if (row.type === "ai") result.append(element("span", "cell-secondary", `${row.model || "—"} · ${duration(row.duration_ms)}`));
+  else if (row.type === "ai") result.append(element("span", "cell-secondary", row.kind === "retrieval" ? "未呼叫模型 · 不計 AI 用量" : `${row.model || "—"} · ${duration(row.duration_ms)}`));
   else if (row.reason) result.append(element("span", "cell-secondary", row.reason));
   return [utcDate(row.created_at), cellLines(activityOwner(row), activityType(row.type)), activity, result,
     actionGroup(button("詳情", () => showRecord(activityType(row.type), activityFields(row))))];

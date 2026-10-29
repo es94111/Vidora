@@ -81,7 +81,7 @@ class ClientVersionApiTests(AdminApiTestCase):
 
     def test_all_pages_embed_the_served_revision_and_revalidate_assets(self):
         revision = updates.client_build()["revision"]
-        for path in ("/", "/admin", "/history", "/static/share.html"):
+        for path in ("/", "/workspace", "/admin", "/history", "/static/share.html"):
             with self.subTest(path=path):
                 status, headers, body = self.raw_request("GET", path)
                 self.assertEqual(status, 200)
