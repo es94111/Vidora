@@ -117,7 +117,6 @@
             <a class="text-button" href="/history">觀看紀錄</a>
             <button class="text-button" id="securityButton" type="button"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-shield"/></svg><span>安全性</span></button>
             <button class="text-button" id="logoutButton" type="button"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-log-out"/></svg><span>登出</span></button>
-            <button class="text-button session-secondary" id="logoutEverywhereButton" type="button" title="讓所有裝置的登入失效">登出所有裝置</button>
           </span>
         </div>
         <span class="app-version" aria-label="Vidora 版本 __VIDORA_VERSION__">v__VIDORA_VERSION__</span>
@@ -657,6 +656,10 @@
         <button class="text-button" id="revokeOtherSessionsButton" type="button">登出其他裝置</button>
       </div>
       <ul class="security-list" id="userSessionsList" aria-busy="false"></ul>
+      <div class="security-global-logout">
+        <p>登出後，此帳號在所有裝置（包含目前裝置）都需要重新登入。</p>
+        <button class="text-button security-logout-everywhere" id="logoutEverywhereButton" type="button" title="讓所有裝置的登入失效">登出所有裝置</button>
+      </div>
     </section>
     <section class="security-section" aria-labelledby="loginActivityTitle">
       <div class="security-section-head">
