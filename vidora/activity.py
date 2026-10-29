@@ -98,6 +98,48 @@ def install_ai_schema(db):
                f"WHERE julianday(a.created_at) >= julianday('now', '-{RETENTION_DAYS} days')" + update)
 
 
+def record_ask(owner, video_id, *, share_id="", status="retrieval", kind="retrieval"):
+    """Record a validated Ask AI request that did not create inference usage."""
+    try:
+        with store.connect() as db:
+            video = db.execute("SELECT title FROM videos WHERE id = ?", (video_id,)).fetchone()
+            now = store._now()
+            db.execute(
+                "INSERT INTO ai_activity(id, owner, viewer_type, created_at, updated_at, status, "
+                "video_id, video_title, share_id, operation, kind, service_name, model) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '')",
+                (str(uuid.uuid4()), owner or "anonymous", "account" if owner else "anonymous", now, now,
+                 status, video_id, video["title"] if video else "", share_id,
+                 "分享連結提問" if share_id else "ask", kind),
+            )
+    except Exception:
+        # Telemetry must never turn a completed answer into a retried/charged request.
+        print("Unable to record Ask AI activity.")
+
+
+class AskActivity:
+    """One validated Ask AI request, recorded once before its response is written."""
+
+    def __init__(self, owner, video_id, *, share_id="", usage_state=None):
+        self.owner, self.video_id, self.share_id = owner, video_id, share_id
+        self.status = self.kind = "retrieval"
+        self.usage_state = usage_state if usage_state is not None else {}
+        self.done = False
+
+    def discard(self):
+        self.done = True
+
+    def finish(self, status=None):
+        if self.done:
+            return
+        self.done = True
+        if status:
+            self.status = status
+        if self.usage_state.get("activity_recorded"):
+            return  # the ai_usage trigger already projected this request
+        record_ask(self.owner, self.video_id, share_id=self.share_id, status=self.status, kind=self.kind)
+
+
 def _now():
     return datetime.now(timezone.utc)
 

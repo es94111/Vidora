@@ -118,20 +118,26 @@ class ShareRoutes:
         code = query.get("code", [""])[0]
         if not code:
             return self._redirect(path + "?google=failed", [clear_state])
+        identity = None
+        user_agent = self.headers.get("User-Agent", "")
         try:
-            identity = auth.exchange_identity(code, user_agent=self.headers.get("User-Agent", ""),
-                                              ip_address=self._login_client_ip)
+            identity = auth.exchange_identity(code, user_agent=user_agent, ip_address=self._activity_client_ip)
             credential = sharing.create_google_identity(token, identity)
         except sharing.ShareError:
+            if identity and identity.get("email_verified") is True:
+                auth._record_activity("failure", identity.get("email"), "share_not_allowed",
+                                      self._activity_client_ip, user_agent)
             return self._redirect(path + "?google=denied", [clear_state])
         except Exception:
             return self._redirect(path + "?google=failed", [clear_state])
+        # Share-only visitors also completed a verified sign-in, without gaining membership.
+        auth._record_activity("success", identity["email"], "", self._activity_client_ip, user_agent)
         # Members who proved the same Google identity may keep their session, so
         # verification on a shared link also signs them into Vidora. Guests stay
         # outside the application, exactly as before.
         try:
-            member_session = auth.sign_in_member(identity, user_agent=self.headers.get("User-Agent", ""),
-                                                 ip_address=self._login_client_ip)
+            member_session = auth.sign_in_member(identity, user_agent=user_agent,
+                                                 ip_address=self._activity_client_ip, record_activity=False)
         except Exception as error:
             print(f"Unable to sign the verified share viewer in: {error}")
             member_session = None
@@ -224,7 +230,7 @@ class ShareRoutes:
         else:
             sharing.authorized_view(token, session)
         return {
-            "title": share["title"], "translated_title": share["translated_title"],
+            "id": share["video_id"], "title": share["title"], "translated_title": share["translated_title"],
             "duration_ms": share["duration_ms"], "media_url": prefix + "media", "caption_tracks": tracks,
             "playback": self._playback_payload(self._share_playback_video(share), prefix),
             "captions": caption_data,

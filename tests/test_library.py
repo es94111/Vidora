@@ -450,7 +450,7 @@ class LibraryRouteTests(ApiTestCase):
             return error.code, body.decode("utf-8", "replace")
 
     def test_the_page_and_its_assets_are_served(self):
-        status, content_type, body = self.get_text("/")
+        status, content_type, body = self.get_text("/workspace")
         self.assertEqual(status, 200)
         self.assertIn("text/html", content_type)
         self.assertIn('id="jobCenterDialog"', body)
@@ -469,7 +469,7 @@ class LibraryRouteTests(ApiTestCase):
         self.assertEqual(status, 404)
 
     def test_the_served_page_reports_the_running_version(self):
-        status, _, body = self.get_text("/")
+        status, _, body = self.get_text("/workspace")
         self.assertEqual(status, 200)
         self.assertIn(f"v{app_version()}", body)
         self.assertNotIn("__VIDORA_VERSION__", body)

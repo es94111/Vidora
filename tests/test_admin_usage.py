@@ -618,6 +618,22 @@ class RequestUsageIntegrationTests(AdminApiTestCase):
         self.assertEqual((row["owner"], row["video_id"], row["job_id"], row["operation"]), (OWNER, self.video["id"], "", "ask"))
         self.assertEqual((row["input_tokens"], row["output_tokens"], row["status"]), (23, 8, "success"))
         self.assertEqual(self.db_rows("SELECT owner, requests FROM ai_monthly_usage"), [{"owner": OWNER, "requests": 1}])
+        self.assertEqual(self.db_rows("SELECT owner, video_id, status FROM ai_activity"),
+                         [{"owner": OWNER, "video_id": self.video["id"], "status": "success"}])
+
+    def test_retrieval_only_ask_is_logged_even_when_chat_persistence_is_disabled(self):
+        with mock.patch.object(ai, "has_api_key", return_value=False), \
+                mock.patch.object(ai, "complete") as complete:
+            status, body = self.ask()
+        self.assertEqual(status, 200, body)
+        complete.assert_not_called()
+        self.assertEqual(body["usage"], {})
+        self.assertEqual(body["usage_id"], "")
+        self.assertEqual(self.db_rows("SELECT owner, video_id, share_id, status, kind FROM ai_activity"),
+                         [{"owner": OWNER, "video_id": self.video["id"], "share_id": "",
+                           "status": "retrieval", "kind": "retrieval"}])
+        for table in ("ai_usage", "ai_cost_ledger", "ai_monthly_usage", "chat_messages"):
+            self.assertEqual(self.db_rows("SELECT * FROM " + table), [])
 
     def test_quota_error_is_http_429_not_a_successful_graceful_answer_fallback(self):
         admin.sync_users()
@@ -630,6 +646,7 @@ class RequestUsageIntegrationTests(AdminApiTestCase):
         self.assertEqual(self.db_rows("SELECT status FROM ai_usage"), [{"status": "blocked"}])
         self.assertEqual(self.db_rows("SELECT * FROM ai_monthly_usage"), [])
         self.assertEqual(self.db_rows("SELECT status FROM chat_generations"), [{"status": "failed"}])
+        self.assertEqual(self.db_rows("SELECT status FROM ai_activity"), [{"status": "blocked"}])
 
     def test_missing_key_503_still_allows_existing_graceful_transcript_fallback_without_charging(self):
         with mock.patch.object(ai, "chat_provider", return_value={"api_key": "", "base_url": "https://chat.example/v1", "model": "chat-model"}), \
@@ -641,6 +658,7 @@ class RequestUsageIntegrationTests(AdminApiTestCase):
         request.assert_not_called()
         self.assertEqual(self.db_rows("SELECT status FROM ai_usage"), [{"status": "blocked"}])
         self.assertEqual(self.db_rows("SELECT * FROM ai_monthly_usage"), [])
+        self.assertEqual(self.db_rows("SELECT status FROM ai_activity"), [{"status": "blocked"}])
 
 
 if __name__ == "__main__":

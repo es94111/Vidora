@@ -6,7 +6,7 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
-from vidora import admin, auth, login_limits, membership, migrations, server, sharing, store
+from vidora import admin, auth, login_activity, login_limits, membership, migrations, server, sharing, store, user_sessions
 from .helpers import ApiTestCase, StoreTestCase
 from . import test_sharing as fixtures
 from .test_login_transport import siteverify
@@ -351,6 +351,51 @@ class GoogleShareOAuthTests(ApiTestCase):
         self.assertTrue(json.loads(self.http("GET", created["path"] + "info",
                                              cookie=google.split(";", 1)[0])[2])["google_authorized"])
 
+    def test_verified_share_guests_and_members_record_one_login_with_the_visitor_ip(self):
+        env = {"VIDORA_PUBLIC_ORIGIN": "https://video.example", "VIDORA_TRUSTED_PROXIES": "127.0.0.1",
+               "VIDORA_GOOGLE_REDIRECT_URI": "https://video.example/auth/callback", "VIDORA_TRUST_PROXY_CLIENT_IP": "0"}
+        proxy = {"Host": "video.example", "X-Forwarded-Proto": "https", "Origin": "https://video.example",
+                 "X-Forwarded-For": "8.8.8.8", "User-Agent": "Mozilla/5.0 Chrome/120.0 Safari/537.36"}
+        with mock.patch.dict(os.environ, env):
+            for email in (RECIPIENT, OWNER):
+                with self.subTest(email=email):
+                    created = sharing.create_share(self.video["id"], OWNER, {"allowed_emails": [email]})
+                    state = auth.new_state(share_token=fixtures.token_of(created))
+                    with mock.patch.object(auth, "exchange_identity", return_value={**IDENTITY, "email": email}) as exchange, \
+                            mock.patch.object(login_limits, "admit", wraps=login_limits.admit) as admit:
+                        status, headers, body = self.raw("/auth/callback?code=code&state=" + state,
+                                                        auth.STATE_COOKIE_NAME + "=" + state, proxy)
+                    self.assertEqual(status, 302, body)
+                    self.assertEqual(headers["Location"], created["path"])
+                    self.assertEqual(exchange.call_args.kwargs["ip_address"], "8.8.8.8")
+                    admit.assert_called_once_with("127.0.0.1", "callback")
+                    events = login_activity.list_for(email)
+                    self.assertEqual(len(events), 1)
+                    self.assertEqual((events[0]["status"], events[0]["ip_address"]), ("success", "8.8.8.8"))
+                    sessions = user_sessions.list_for(email)
+                    if email == OWNER:
+                        credential = next(value for value in headers.get_all("Set-Cookie")
+                                          if value.startswith(auth.COOKIE_NAME + "="))
+                        token = credential.split(";", 1)[0].split("=", 1)[1]
+                        jti = auth._payload_without_verifying(token)["jti"]
+                        self.assertEqual(user_sessions.get(email, jti)["ip_address"], "8.8.8.8")
+                    else:
+                        self.assertEqual(sessions, [])
+                        with store.connect() as db:
+                            self.assertIsNone(db.execute("SELECT email FROM admin_users WHERE email=?", (email,)).fetchone())
+
+    def test_share_acl_denial_records_a_failure_only_for_the_verified_identity(self):
+        created = self.create(allowed_emails=[RECIPIENT])
+        state, cookie = self.begin(created)
+        with mock.patch.object(auth, "exchange_identity", return_value={**IDENTITY, "email": OTHER}):
+            status, headers, _ = self.raw("/auth/callback?code=code&state=" + state, cookie)
+        self.assertEqual(status, 302)
+        self.assertEqual(headers["Location"], created["path"] + "?google=denied")
+        events = login_activity.list_for(OTHER)
+        self.assertEqual(len(events), 1)
+        self.assertEqual((events[0]["status"], events[0]["reason"]), ("failed", "share_not_allowed"))
+        self.assertEqual(user_sessions.list_for(OTHER), [])
+
     def test_https_share_login_sets_secure_state_and_scoped_identity_cookies(self):
         env = {"VIDORA_PUBLIC_ORIGIN": "https://video.example", "VIDORA_TRUSTED_PROXIES": "127.0.0.1",
                "VIDORA_GOOGLE_REDIRECT_URI": "https://video.example/auth/callback"}
@@ -434,7 +479,7 @@ class GoogleShareOAuthTests(ApiTestCase):
             status, headers, _ = self.raw("/auth/callback?code=code&share_token=forged&state=" + state,
                                           auth.STATE_COOKIE_NAME + "=" + state)
         self.assertEqual(status, 302)
-        self.assertEqual(headers["Location"], "/")
+        self.assertEqual(headers["Location"], "/workspace")
         self.assertTrue(any(value.startswith(auth.COOKIE_NAME + "=") for value in headers.get_all("Set-Cookie")))
         exchange.assert_called_once()
         identity.assert_not_called()
