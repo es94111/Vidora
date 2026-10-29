@@ -81,9 +81,9 @@
 .share-ai-settings {
   margin: 0.75rem 0;
   padding: 0.75rem 0.85rem;
-  border: 1px solid #d5dee7;
+  border: 1px solid var(--line-strong);
   border-radius: 0.6rem;
-  background: #f6f9fb;
+  background: var(--raised);
 }
 
 .share-ai-settings h5 { margin: 0 0 0.5rem; font-size: max(0.9rem, 14px); }
@@ -107,12 +107,12 @@
 .share-ai-limit input {
   max-width: 14rem;
   padding: 0.35rem 0.5rem;
-  border: 1px solid #b9c7d4;
+  border: 1px solid var(--control-line);
   border-radius: 0.4rem;
   font-size: max(0.85rem, 13px);
 }
 
 .share-ai-settings .share-manager-help { font-size: max(0.78rem, 12px); }
-.share-ai-status { color: #8a4b00; }
+.share-manager-dialog .share-ai-status { color: var(--warn-ink); }
 .share-ai-actions { margin-top: 0.5rem; }
 .share-ai-save { font-size: max(0.82rem, 13px); padding: 0.4rem 0.75rem; }
