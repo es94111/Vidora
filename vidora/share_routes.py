@@ -4,7 +4,7 @@ import os
 import re
 import urllib.parse
 
-from . import activity, admin, auth, captions, membership, search, share_ai, sharing, store
+from . import activity, admin, ai, auth, captions, membership, search, share_ai, sharing, store
 
 
 class ShareRoutes:
@@ -248,6 +248,7 @@ class ShareRoutes:
         # the server whether web search is usable. Only the provider label
         # travels; configuration details stay inside the administrator page.
         payload["web_search"] = {"available": search.available(), "label": search.provider_label()}
+        payload["vision_available"] = ai.vision_available()
         payload["memory"] = self._share_memory_payload(access)
         if access is not None and payload["memory"]["enabled"]:
             share = access["share"]

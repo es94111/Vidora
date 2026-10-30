@@ -1284,10 +1284,10 @@ async function openVideo(videoId) {
   googleSearchStatus.title = googleSearchStatus.textContent;  // the row is one line; the full notice stays one hover away
   const vision = Boolean(state.config.vision_available);
   $("#includeFrameInput").disabled = !vision || !state.video.has_media;
-  $("#includeFrameInput").title = vision ? "" : "目前設定的模型不支援畫面";
-  if (!vision) $("#includeFrameInput").checked = false;
+  $("#includeFrameInput").title = vision ? "每次提問自動擷取目前畫面；手動擷取可固定畫面" : "目前設定的模型不支援畫面";
+  $("#includeFrameInput").checked = vision && Boolean(state.video.has_media);
   $("#refreshFrameButton").disabled = !vision || !state.video.has_media;
-  $("#refreshFrameButton").title = vision ? "" : "目前設定的模型不支援畫面";
+  $("#refreshFrameButton").title = vision ? "手動擷取並固定畫面與時間；未固定時，每次提問會自動擷取目前畫面" : "目前設定的模型不支援畫面";
   updateAskTimeBadge();
   const player = $("#videoPlayer");
   if (state.video.has_media) {
@@ -2513,9 +2513,11 @@ function chatUsageLine(metadata = {}) {
 function chatContextLine(context = {}) {
   const parts = [];
   if (Number.isInteger(context.snapshot_time_ms)) {
-    parts.push(`擷取時間 ${formatTime(context.snapshot_time_ms)}`);
+    parts.push(`提問時間 ${formatTime(context.snapshot_time_ms)}`);
   }
   if (context.frame_attachment) parts.push("附上畫面");
+  const transcriptLabel = { full: "整部逐字稿", partial: "逐字稿已裁切", omitted: "逐字稿未附上", unavailable: "尚無逐字稿" };
+  if (transcriptLabel[context.transcript_status]) parts.push(transcriptLabel[context.transcript_status]);
   if (context.search_used) parts.push("使用網路搜尋");
   else if (context.search_requested) parts.push("搜尋未取得結果");
   if (Number.isInteger(context.subtitle_revision)) {
@@ -2694,21 +2696,18 @@ async function askQuestion(question) {
   const generationId = newGenerationId();
   state.activeGenerationId = generationId;
   setGenerating(true);
-  const questionMessage = addChatMessage("user", normalized);
+  addChatMessage("user", normalized);
   const pending = addChatMessage("assistant", googleSearch ? "正在搜尋影片字幕與網路資料…" : "正在搜尋影片字幕…");
   pending.classList.add("pending");
   let frameDataUrl = "";
+  let snapshotTimeMs = askSnapshotTimeMs();
   try {
     if (includeFrame) {
-      // Reuse the picture the viewer is looking at; only capture when there is
-      // no snapshot yet, and then the badge moves with it (G10).
-      const snapshot = currentAskSnapshot();
-      if (snapshot) {
+      try {
+        const snapshot = currentAskSnapshot() || captureFrame({ pin: false });
         frameDataUrl = snapshot.dataUrl;
-      } else {
-        try { frameDataUrl = captureFrame(); }
-        catch (_) { notify("無法擷取目前畫面，這次提問會略過影格"); }
-      }
+        snapshotTimeMs = snapshot.timeMs;
+      } catch (_) { notify("無法擷取目前畫面，這次提問會略過影格"); }
     }
     const result = await request(`/api/videos/${videoId}/ask`, {
       method: "POST",
@@ -2716,7 +2715,7 @@ async function askQuestion(question) {
       body: JSON.stringify({
         question: normalized, frame_data_url: frameDataUrl, google_search: googleSearch,
         // The moment the context belongs to, not wherever playback reached.
-        snapshot_time_ms: askSnapshotTimeMs(),
+        snapshot_time_ms: snapshotTimeMs,
         history: state.chatHistory.slice(-10),
         generation_id: generationId,
       }),
@@ -2726,6 +2725,7 @@ async function askQuestion(question) {
     const metadata = { model: result.model, usage: result.usage, suggestions: result.suggestions };
     addChatMessage("assistant", result.answer || "（沒有內容）", {
       notice: result.notice, sources: result.sources, webSources: result.web_sources, metadata,
+      context: result.context,
     });
     const saved = result.messages || [];
     if (saved.length) {
@@ -3245,26 +3245,22 @@ async function generateReading() {
   } catch (error) { notify(error.message); }
 }
 
-/** Capture one frame and remember the moment it came from (G10).
- *
- * The snapshot is what the preview, the time badge and the next question all
- * refer to, so playback keeps running without silently moving the context.
- */
-function captureFrame() {
+/** Automatic captures are request-local; only an explicit capture pins time. */
+function captureFrame({ pin = true } = {}) {
   const player = $("#videoPlayer");
-  if (player.hidden || !player.videoWidth || player.readyState < 2) throw new Error("影片畫面尚未載入");
-  const canvas = $("#askFramePreview");
+  if (player.hidden || player.seeking || !player.videoWidth || !player.videoHeight || player.readyState < 2) {
+    throw new Error("影片畫面尚未載入");
+  }
+  const canvas = pin ? $("#askFramePreview") : document.createElement("canvas");
   const scale = Math.min(1, 640 / player.videoWidth);
   canvas.width = Math.max(1, Math.round(player.videoWidth * scale));
   canvas.height = Math.max(1, Math.round(player.videoHeight * scale));
+  const timeMs = Math.max(0, Math.floor((player.currentTime || 0) * 1000));
   canvas.getContext("2d").drawImage(player, 0, 0, canvas.width, canvas.height);
   const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
-  const timeMs = Math.max(0, Math.floor((player.currentTime || 0) * 1000));
-  state.askSnapshot = {
-    videoId: state.video?.id || "",
-    timeMs,
-    dataUrl,
-  };
+  const snapshot = { videoId: state.video?.id || "", timeMs, dataUrl };
+  if (!pin) return snapshot;
+  state.askSnapshot = snapshot;
   // The moment the frame came from is fixed on its own. Removing the picture
   // later does not move the time, so the question still refers to what the
   // viewer was looking at.
@@ -3273,10 +3269,10 @@ function captureFrame() {
   $("#askFrameAttachment").hidden = false;
   $("#includeFrameInput").checked = true;
   updateAskTimeBadge();
-  return dataUrl;
+  return snapshot;
 }
 
-/** Drop the snapshot and go back to following the playhead. */
+/** Drop the picture, preserving its fixed time until explicitly released. */
 function clearAskSnapshot() {
   state.askSnapshot = null;
   $("#askFrameAttachment").hidden = true;
@@ -3302,6 +3298,8 @@ function askFixedTime() {
 function clearAskFixedTime() {
   state.askFixedTimeMs = null;
   state.askFixedTimeVideoId = "";
+  state.askSnapshot = null;
+  $("#askFrameAttachment").hidden = true;
   updateAskTimeBadge();
 }
 
@@ -5104,6 +5102,9 @@ function wireEvents() {
   $("#closeAskAiButton").addEventListener("click", () => toggleAskAiPanel(false));
   $("#clearChatButton").addEventListener("click", clearChatHistory);
   $("#removeFrameButton").addEventListener("click", () => clearAskSnapshot());
+  $("#includeFrameInput").addEventListener("change", () => {
+    if ($("#includeFrameInput").checked && !currentAskSnapshot()) clearAskFixedTime();
+  });
   $("#askTimeBadge").addEventListener("click", () => {
     const fixed = askFixedTime();
     if (fixed !== null) seekTo(fixed);

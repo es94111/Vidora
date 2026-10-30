@@ -930,6 +930,7 @@ function guestServer({ password = false, email = false, googleAuthorized = false
         if (askStatus !== 200) return response({ error: askStatus === 429 ? "這個分享連結的匿名 AI 次數已用完。" : "分享者未開放這個連結使用 AI。" }, askStatus);
         if (aiPolicy?.anonymous?.configured) aiPolicy.anonymous.remaining = Math.max(0, aiPolicy.anonymous.remaining - 1);
         const answer = askAnswer ?? `回答：${payload.question}`;
+        const context = { snapshot_time_ms: payload.snapshot_time_ms, frame_attachment: Boolean(payload.frame_data_url), transcript_status: "full" };
         const sources = [{ id: 1, start_ms: 12500, end_ms: 18000, source_text: "Hello", translated_text: "你好" }];
         let messages = [];
         if (memoryState.enabled) {
@@ -942,7 +943,7 @@ function guestServer({ password = false, email = false, googleAuthorized = false
         }
         return response({
           answer, suggestions: askSuggestions, sources, web_sources: askWebSources, citations: [], notice: "", cancelled: false, usage: {},
-          messages, memory: memoryState,
+          messages, memory: memoryState, context,
           ai: aiPolicy ? { ...aiPolicy, memory: memoryState } : undefined,
         });
       }
@@ -1356,13 +1357,9 @@ async function guestAskAi() {
   assert.match(page.el("shareAskQuota").textContent, /自己的每月額度/);
   assert.equal(page.el("shareAskForm").hidden, false);
 
+  assert.equal(page.el("shareAskIncludeFrame").disabled, true, "Models without vision keep the attachment disabled");
+  assert.equal(page.el("shareAskIncludeFrame").checked, false);
   page.el("shareAskQuestion").value = "這段在說什麼？";
-  page.el("shareAskIncludeFrame").checked = true;
-  await page.fire("shareAskForm", "submit");
-  assert.match(page.el("shareAskNotice").textContent, /請先按/);
-  assert.equal(server.askCalls(), 0, "A requested frame must come from an explicit snapshot, never a hidden capture");
-  page.el("shareAskIncludeFrame").checked = false;
-
   await page.fire("shareAskForm", "submit");
   assert.equal(server.askCalls(), 1);
   const sent = server.requests.filter((entry) => entry.url.endsWith("/ai")).at(-1);
@@ -1410,6 +1407,107 @@ async function guestAskAi() {
   assert.ok(!stopPage.el("shareAskHistory").textContent.includes("回答：停止中的問題"));
   assert.equal(stopPage.el("shareAskHistory").querySelectorAll(".ask-followups").length, 0, "cancelled responses cannot add questions");
   assert.match(stopPage.el("shareAskNotice").textContent, /已停止生成/);
+}
+
+async function guestAskAutoContext() {
+  const policy = { enabled: true, vision_available: true,
+    anonymous: { configured: true, limit: 20, remaining: 20 }, revision: 1 };
+  const server = guestServer({ aiPolicy: policy });
+  const page = await guest(server);
+  await readyVideo(page);
+  const video = page.el("sharedVideo");
+  assert.equal(page.el("shareAskIncludeFrame").checked, true, "Vision models attach the current frame by default");
+  assert.equal(page.el("shareAskIncludeFrame").disabled, false);
+  assert.equal(page.el("shareAskCapture").disabled, false, "Manual capture becomes available as soon as the video is ready");
+  const canvases = [];
+  let failEncoding = false;
+  const encodedFrame = (timeMs) => `data:image/jpeg;base64,${Buffer.from(`frame:${timeMs}`).toString("base64")}`;
+  const instrumentCanvas = (canvas) => {
+    const originalContext = canvas.getContext.bind(canvas);
+    canvas.getContext = (...args) => {
+      const context = originalContext(...args);
+      const originalDraw = context.drawImage;
+      context.drawImage = (source, ...dimensions) => {
+        originalDraw(source, ...dimensions);
+        canvas.frameTimeMs = source.tagName === "VIDEO" ? Math.round(source.currentTime * 1000) : source.frameTimeMs;
+      };
+      return context;
+    };
+    canvas.toDataURL = () => {
+      if (failEncoding) throw new Error("Tainted canvas");
+      return encodedFrame(canvas.frameTimeMs);
+    };
+    return canvas;
+  };
+  instrumentCanvas(page.el("shareSnapshotCanvas"));
+  const createElement = page.document.createElement.bind(page.document);
+  page.document.createElement = (tag) => {
+    const element = createElement(tag);
+    if (tag === "canvas") canvases.push(instrumentCanvas(element));
+    return element;
+  };
+  const ask = async (question) => {
+    page.el("shareAskQuestion").value = question;
+    await page.fire("shareAskForm", "submit");
+    return server.requests.filter((entry) => entry.url.endsWith("/ai") && entry.method === "POST").at(-1).payload;
+  };
+  for (const timeMs of [12500, 20500]) {
+    video.currentTime = timeMs / 1000;
+    const sent = await ask(`目前 ${timeMs} 的畫面？`);
+    assert.equal(sent.snapshot_time_ms, timeMs);
+    assert.equal(sent.frame_data_url, encodedFrame(timeMs), "Consecutive questions get fresh, time-aligned frames without manual captures");
+    assert.equal(page.el("shareSnapshotPreview").hidden, true, "Automatic captures do not pin or open the screenshot preview");
+    assert.ok(!page.el("shareAskTime").textContent.includes("固定"));
+    assert.equal(page.el("shareAskIncludeFrame").checked, true);
+  }
+  const text = canvases[0].canvasCommands.filter(([action]) => action === "fillText").map((entry) => entry[1]);
+  assert.ok(text.includes("Hello") && text.includes("你好"), "Automatic AI frames preserve current captions");
+  assert.ok(canvases[0].canvasCommands.some(([action, ...args]) => action === "fillText" && args.at(-1) === "#ffffff9c"),
+    "Automatic AI frames retain the share watermark");
+  assert.match(page.el("shareAskHistory").textContent, /整部逐字稿/);
+
+  video.currentTime = 30;
+  await page.fire("shareAskCapture");
+  video.currentTime = 42;
+  await page.fire("sharedVideo", "timeupdate");
+  assert.equal(page.el("shareAskTime").textContent, "固定 0:30");
+  const pinned = await ask("手動固定的畫面？");
+  assert.equal(pinned.snapshot_time_ms, 30000);
+  assert.equal(pinned.frame_data_url, encodedFrame(30000), "A manually pinned frame keeps its original time, not the later playhead");
+  await page.fire("shareClearSnapshot");
+  assert.equal(page.el("shareAskTime").textContent, "0:42");
+  const released = await ask("解除固定後？");
+  assert.equal(released.snapshot_time_ms, 42000);
+  assert.equal(released.frame_data_url, encodedFrame(42000));
+
+  page.el("shareAskIncludeFrame").checked = false;
+  await page.fire("shareAskIncludeFrame", "change");
+  video.currentTime = 50;
+  const captureCount = canvases.length;
+  const optedOut = await ask("只用逐字稿？");
+  assert.equal(optedOut.snapshot_time_ms, 50000);
+  assert.ok(!("frame_data_url" in optedOut));
+  assert.equal(canvases.length, captureCount, "Opting out does not capture anything");
+  assert.equal(page.el("shareAskIncludeFrame").checked, false, "A refreshed capability payload does not undo the user's opt-out");
+  await page.fire("shareAskClear");
+  assert.equal(page.el("shareAskIncludeFrame").checked, false, "Clearing a conversation preserves the user's image opt-out");
+
+  page.el("shareAskIncludeFrame").checked = true;
+  await page.fire("shareAskIncludeFrame", "change");
+  video.currentTime = 60;
+  video.seeking = true;
+  const seeking = await ask("畫面還在載入仍可問逐字稿？");
+  assert.ok(!("frame_data_url" in seeking));
+  assert.equal(seeking.snapshot_time_ms, 60000);
+  assert.match(page.el("shareAskNotice").textContent, /無法擷取.*仍使用逐字稿與時間/);
+  video.seeking = false;
+  failEncoding = true;
+  const tainted = await ask("瀏覽器無法匯出截圖？");
+  assert.ok(!("frame_data_url" in tainted));
+  assert.match(page.el("shareAskNotice").textContent, /無法擷取/);
+  await page.window.dispatch("pagehide"); await flush();
+  assert.equal(page.el("shareSnapshotCanvas").width, 0, "Closing playback clears the pinned frame and time");
+  assert.equal(page.timers.size, 0);
 }
 
 /* A guest allowed to use AI gets the whole Ask AI feature set: opt-in web
@@ -2339,6 +2437,7 @@ if (!process.argv.includes("--owner-only")) {
   await guestAuthorization();
   await guestViewingControls();
   await guestAskAi();
+  await guestAskAutoContext();
   await guestChapters();
   await guestAskSuggestions();
   await guestAskAiParity();

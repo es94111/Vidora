@@ -94,6 +94,7 @@ class ShareAIRouteTests(ApiTestCase):
             # The guest page offers the same switches a signed-in viewer has, so
             # the payload says whether web search is usable without naming keys.
             "web_search": {"available": False, "label": "SerpKite"},
+            "vision_available": False,
             # Anonymous guests keep their conversation only in the page; a
             # signed-in viewer gets isolated memory for this share and video.
             "memory": {"enabled": False, "authenticated": False, "scope": "anonymous"},
@@ -164,6 +165,7 @@ class ShareAIRouteTests(ApiTestCase):
         self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["ai_anonymous_used"], 0)
 
     def test_no_context_fallback_records_an_activity_even_with_a_configured_model(self):
+        store.replace_segments(self.video["id"], [], owner=OWNER)
         created = self.create(allow_ai=True, ai_anonymous_limit=1)
         self.open(created)
         with mock.patch.object(server.rag, "retrieve", return_value=[]), \
@@ -175,6 +177,82 @@ class ShareAIRouteTests(ApiTestCase):
         self.assertEqual(self.query("SELECT status, kind FROM ai_activity"),
                          [{"status": "retrieval", "kind": "retrieval"}])
         self.assertEqual(self.query("SELECT id FROM ai_usage"), [])
+
+    def test_viewers_receive_only_the_vision_capability_not_provider_configuration(self):
+        created = self.create(allow_ai=True, ai_anonymous_limit=1)
+        with mock.patch.object(server.ai, "vision_available", return_value=True):
+            payload, _ = self.open(created)
+        self.assertTrue(payload["view"]["ai"]["vision_available"])
+        for private in (PROVIDER["api_key"], PROVIDER["base_url"], OWNER):
+            self.assertNotIn(private, json.dumps(payload))
+
+    def test_the_full_transcript_is_scoped_to_the_shared_video_without_retrieval_matches(self):
+        store.replace_segments(self.video["id"], [
+            {"start_ms": 0, "end_ms": 1000, "source_text": "Opening", "translated_text": "開場"},
+            {"start_ms": 30000, "end_ms": 31000, "source_text": "Middle", "translated_text": "中段"},
+            {"start_ms": 600000, "end_ms": 601000, "source_text": "Ending", "translated_text": "結尾"},
+        ], owner=OWNER)
+        for owner in (OWNER, OTHER):
+            other = store.create_video("不在此分享中的影片", owner=owner)
+            store.replace_segments(other["id"], [
+                {"start_ms": 0, "end_ms": 1000, "source_text": "PRIVATE_OTHER_VIDEO", "translated_text": ""},
+            ], owner=owner)
+        created = self.create(allow_ai=True, ai_anonymous_limit=2)
+        self.open(created)
+        prompts = []
+        def record(messages, **kwargs):
+            prompts.append(messages)
+            return charged_answer()
+        with mock.patch.object(server.rag, "retrieve", return_value=[]), \
+                mock.patch.object(server.rag, "nearby", return_value=[]), \
+                mock.patch.object(server.ai, "complete", side_effect=record):
+            status, _, body = self.ask(created, snapshot_time_ms=30000)
+            self.assertEqual(status, 200, body)
+            payload = json.loads(body)
+            text = prompts[-1][-1]["content"][0]["text"]
+            self.assertIn("影片逐字稿（完整）", text)
+            for cue in ("[00:00:00–00:00:01] 原文：Opening\n繁中：開場",
+                        "[00:00:30–00:00:31] 原文：Middle\n繁中：中段",
+                        "[00:10:00–00:10:01] 原文：Ending\n繁中：結尾"):
+                self.assertIn(cue, text)
+            self.assertLess(text.index("Opening"), text.index("Middle"))
+            self.assertLess(text.index("Middle"), text.index("Ending"))
+            self.assertNotIn("PRIVATE_OTHER_VIDEO", text)
+            self.assertIn("目前影片時間：00:00:30\n畫面擷取時間：未附上畫面", text)
+            self.assertEqual(payload["context"]["transcript_status"], "full")
+            self.assertEqual(payload["sources"], [])
+            store.replace_segments(self.video["id"], [
+                {"start_ms": 0, "end_ms": 1000, "source_text": "Latest revision", "translated_text": "最新修訂"},
+            ], owner=OWNER)
+            status, _, body = self.ask(created, request_id="updated-transcript")
+        self.assertEqual(status, 200, body)
+        self.assertIn("Latest revision", prompts[-1][-1]["content"][0]["text"])
+        self.assertNotIn("Opening", prompts[-1][-1]["content"][0]["text"])
+        self.assertEqual(json.loads(body)["context"]["subtitle_revision"], store.subtitle_revision(self.video["id"], owner=OWNER))
+        self.assertEqual(store.list_chat_messages(self.video["id"], owner=OWNER), [])
+
+    def test_shared_transcript_budget_reports_partial_or_omitted_context(self):
+        store.replace_segments(self.video["id"], [
+            {"start_ms": 0, "end_ms": 1000, "source_text": "長逐字稿" * 2000, "translated_text": ""},
+        ], owner=OWNER)
+        segments = store.list_segments(self.video["id"], owner=OWNER)
+        created = self.create(allow_ai=True, ai_anonymous_limit=2)
+        self.open(created)
+        for matches, expected, label in (([], "partial", "縮短"), (segments, "omitted", "略過")):
+            with self.subTest(status=expected), \
+                    mock.patch.dict(os.environ, {"VIDORA_ASK_BUDGET_TOKENS": "2000"}), \
+                    mock.patch.object(server.rag, "retrieve", return_value=matches), \
+                    mock.patch.object(server.rag, "nearby", return_value=[]), \
+                    mock.patch.object(server.ai, "complete", side_effect=charged_answer) as complete:
+                status, _, body = self.ask(created, request_id=f"budget-{expected}", snapshot_time_ms=0,
+                                           history=[{"role": "user", "content": "HISTORY_NOT_FORWARDED"}])
+            self.assertEqual(status, 200, body)
+            payload = json.loads(body)
+            self.assertEqual(payload["context"]["transcript_status"], expected)
+            self.assertIn(f"整部逐字稿（{label}）", payload["notice"])
+            messages = complete.call_args.args[0]
+            self.assertNotIn("HISTORY_NOT_FORWARDED", json.dumps(messages))
+            self.assertNotIn("影片逐字稿（完整）", messages[-1]["content"][0]["text"])
 
     def test_inference_and_replayed_questions_do_not_duplicate_activity(self):
         created = self.create(allow_ai=True, ai_anonymous_limit=3)
