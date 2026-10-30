@@ -2212,6 +2212,7 @@ context.updateAskTimeBadge();
 assert.equal(byId("askTimeBadge").textContent, "固定 00:00:30", "playback must not move a fixed moment");
 byId("askTimeBadge").dispatch("click");
 assert.equal(askPlayer.currentTime, 30, "the badge jumps back to the fixed moment");
+askPlayer.currentTime = 45;
 
 askBodies.length = 0;
 await context.askQuestion("這一段在說什麼？");
@@ -2241,7 +2242,87 @@ context.clearAskFixedTime();
 assert.equal(byId("askTimeBadge").textContent, "00:00:45", "without a fixed moment the badge follows playback");
 assert.equal(byId("askTimeBadge").disabled, true, "there is nothing to jump back to any more");
 assert.equal(byId("askResetTimeButton").hidden, true, "the release button hides again");
-assert.equal(askBodies[0].snapshot_time_ms, 30000, "the context time is the live playhead again");
+await context.askQuestion("回到目前時間？");
+assert.equal(askBodies.at(-1).snapshot_time_ms, 45000, "the next question uses the live playhead again");
+
+const capturedAskTimes = [];
+const createAskElement = sandbox.document.createElement;
+const encodedAskFrame = (timeMs) => `data:image/jpeg;base64,${Buffer.from(`frame:${timeMs}`).toString("base64")}`;
+sandbox.document.createElement = function (tag) {
+  const element = createAskElement.call(this, tag);
+  if (tag === "canvas") {
+    let capturedTimeMs;
+    element.getContext = () => ({ drawImage(player) {
+      capturedTimeMs = Math.floor(player.currentTime * 1000);
+      capturedAskTimes.push(capturedTimeMs);
+    } });
+    element.toDataURL = () => encodedAskFrame(capturedTimeMs);
+  }
+  return element;
+};
+
+byId("includeFrameInput").checked = true;
+byId("includeFrameInput").dispatch("change");
+for (const timeMs of [45000, 61000]) {
+  askPlayer.currentTime = timeMs / 1000;
+  await context.askQuestion(`自動擷取 ${timeMs}？`);
+  assert.equal(askBodies.at(-1).snapshot_time_ms, timeMs);
+  assert.equal(askBodies.at(-1).frame_data_url, encodedAskFrame(timeMs), "each request gets a fresh frame at its own time");
+  assert.equal(evaluate("state.askSnapshot"), null, "automatic captures never become pinned snapshots");
+  assert.equal(evaluate("state.askFixedTimeMs"), null);
+  assert.equal(byId("askFrameAttachment").hidden, true, "automatic captures do not open the manual preview");
+}
+assert.deepEqual(capturedAskTimes, [45000, 61000]);
+context.updateAskTimeBadge();
+assert.equal(byId("askTimeBadge").textContent, "00:01:01");
+
+byId("includeFrameInput").checked = false;
+byId("includeFrameInput").dispatch("change");
+askPlayer.currentTime = 70;
+await context.askQuestion("只用逐字稿與時間？");
+assert.equal(askBodies.at(-1).frame_data_url, "");
+assert.equal(askBodies.at(-1).snapshot_time_ms, 70000);
+byId("includeFrameInput").checked = true;
+byId("includeFrameInput").disabled = true;
+await context.askQuestion("文字模型不附圖？");
+assert.equal(askBodies.at(-1).frame_data_url, "");
+assert.deepEqual(capturedAskTimes, [45000, 61000], "opting out or lacking vision performs no capture");
+
+byId("includeFrameInput").disabled = false;
+askPlayer.currentTime = 75;
+askPlayer.seeking = true;
+await context.askQuestion("擷取失敗仍可問逐字稿？");
+assert.equal(askBodies.at(-1).frame_data_url, "");
+assert.equal(askBodies.at(-1).snapshot_time_ms, 75000);
+assert.match(byId("toast").textContent, /無法擷取.*略過影格/);
+askPlayer.seeking = false;
+
+askPlayer.currentTime = 80;
+context.captureFrame();
+askPlayer.currentTime = 90;
+await context.askQuestion("手動固定之後？");
+assert.equal(askBodies.at(-1).snapshot_time_ms, 80000);
+assert.equal(askBodies.at(-1).frame_data_url, "data:image/jpeg;base64,AAAA");
+context.clearAskFixedTime();
+assert.equal(evaluate("state.askSnapshot"), null, "releasing a pinned time also drops the old picture");
+await context.askQuestion("解除固定之後？");
+assert.equal(askBodies.at(-1).snapshot_time_ms, 90000);
+assert.equal(askBodies.at(-1).frame_data_url, encodedAskFrame(90000));
+
+askPlayer.currentTime = 95;
+context.captureFrame();
+context.clearAskSnapshot();
+assert.equal(evaluate("askFixedTime()"), 95000);
+askPlayer.currentTime = 100;
+byId("includeFrameInput").checked = true;
+byId("includeFrameInput").dispatch("change");
+assert.equal(evaluate("askFixedTime()"), null, "re-enabling automatic frames releases an old image-less fixed time");
+await context.askQuestion("重新附圖使用目前畫面？");
+assert.equal(askBodies.at(-1).snapshot_time_ms, 100000);
+assert.equal(askBodies.at(-1).frame_data_url, encodedAskFrame(100000));
+sandbox.document.createElement = createAskElement;
+assert.match(context.chatContextLine({ transcript_status: "full" }), /整部逐字稿/);
+assert.match(context.chatContextLine({ transcript_status: "partial" }), /逐字稿已裁切/);
 
 // A snapshot belongs to one video, so switching videos must not carry it over.
 byId("includeFrameInput").checked = true;
@@ -2250,6 +2331,16 @@ assert.ok(evaluate("state.askSnapshot"), "a fresh snapshot exists");
 await context.openVideo(VIDEOS[1].id);
 assert.equal(evaluate("state.askSnapshot"), null, "switching videos clears the old snapshot");
 assert.equal(byId("askFrameAttachment").hidden, true, "the old preview must not linger");
+assert.equal(byId("includeFrameInput").checked, false, "unavailable media does not request a frame");
+evaluate("state.config.vision_available = true");
+await context.openVideo(VIDEOS[1].id);
+assert.equal(byId("includeFrameInput").disabled, true, "vision support still requires playable media");
+assert.equal(byId("includeFrameInput").checked, false);
+await context.openVideo(VIDEOS[0].id);
+assert.equal(byId("includeFrameInput").disabled, false);
+assert.equal(byId("includeFrameInput").checked, true, "opening a playable video restores the default automatic attachment");
+evaluate("state.config.vision_available = false");
+await context.openVideo(VIDEOS[1].id);
 sandbox.fetch = captureFetch;
 
 // --- the playback format is not the download format (G06) -------------------

@@ -29,6 +29,7 @@
   const CAPTION_MODES = ["none", "translated", "bilingual"];
   const CAPTION_PREFIX = "shareCaption_";
   let snapshotRevision = 0;
+  let snapshotTimeMs = null;
   let downloadUrl = null;
   let downloadTimer = null;
   let folderMode = false;
@@ -382,6 +383,7 @@
     $("shareMute").setAttribute("aria-pressed", String(video.muted));
     $("shareVolume").value = String(Math.round((video.muted ? 0 : video.volume) * 100));
     $("shareSnapshot").disabled = !active || video.seeking || video.readyState < 2 || !video.videoWidth || !video.videoHeight;
+    $("shareAskCapture").disabled = $("shareSnapshot").disabled || !shareAi?.enabled || !shareAi.vision_available;
     $("shareFullscreen").disabled = !active || !(wrapper.requestFullscreen || wrapper.webkitRequestFullscreen || (!watermark?.enabled && video.webkitEnterFullscreen));
     $("shareFullscreen").textContent = document.fullscreenElement === wrapper ? "離開全螢幕" : "全螢幕";
     $("shareFullscreen").title = $("shareFullscreen").disabled ? "此瀏覽器不支援包含浮水印的全螢幕播放。" : "全螢幕保留視覺浮水印（F）";
@@ -524,6 +526,7 @@
   }
   function clearSnapshot() {
     snapshotRevision += 1;
+    snapshotTimeMs = null;
     clearTimeout(downloadTimer);
     downloadTimer = null;
     if (downloadUrl) URL.revokeObjectURL(downloadUrl);
@@ -532,6 +535,7 @@
     canvas.width = canvas.height = 0;
     $("shareSnapshotPreview").hidden = true;
     $("shareSnapshotTime").textContent = "";
+    updateAskTime();
   }
   function wrappedLines(context, text, width) {
     return String(text).split("\n").flatMap((paragraph) => {
@@ -607,36 +611,45 @@
     });
     context.restore();
   }
-  function captureSnapshot() {
-    if (!checkExpiry() || video.seeking || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
-    clearSnapshot();
-    const canvas = $("shareSnapshotCanvas");
-    canvas.width = Math.min(1920, video.videoWidth);
+  function drawSnapshot(canvas, maxWidth = 1920) {
+    if (video.seeking || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+      throw new Error("影片畫面尚未載入");
+    }
+    canvas.width = Math.min(maxWidth, video.videoWidth);
     canvas.height = Math.round(canvas.width * video.videoHeight / video.videoWidth);
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Canvas unavailable");
+    const timeMs = Math.max(0, Math.round((Number(video.currentTime) || 0) * 1000));
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    drawSnapshotCaptions(context, canvas);
+    if (watermark?.enabled) {
+      const mark = $("shareWatermark");
+      const size = Math.max(11, canvas.width * 0.017);
+      context.font = `${size}px sans-serif`;
+      context.fillStyle = "#ffffff9c";
+      context.shadowColor = "#000";
+      context.shadowBlur = 4;
+      const right = mark.dataset.corner?.endsWith("right");
+      context.textAlign = right ? "right" : "left";
+      let markY = canvas.height * (mark.dataset.corner?.startsWith("middle") ? 0.48 : 0.12);
+      wrappedLines(context, mark.textContent, canvas.width * 0.7).forEach((line) => {
+        context.fillText(line, canvas.width * (right ? 0.96 : 0.04), markY);
+        markY += size * 1.5;
+      });
+    }
+    return timeMs;
+  }
+  function captureSnapshot() {
+    if (!checkExpiry() || video.seeking || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return false;
+    clearSnapshot();
     try {
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("Canvas unavailable");
-      context.drawImage(video, 0, 0, canvas.width, canvas.height);
-      drawSnapshotCaptions(context, canvas);
-      if (watermark?.enabled) {
-        const mark = $("shareWatermark");
-        const size = Math.max(11, canvas.width * 0.017);
-        context.font = `${size}px sans-serif`;
-        context.fillStyle = "#ffffff9c";
-        context.shadowColor = "#000";
-        context.shadowBlur = 4;
-        const right = mark.dataset.corner?.endsWith("right");
-        context.textAlign = right ? "right" : "left";
-        let markY = canvas.height * (mark.dataset.corner?.startsWith("middle") ? 0.48 : 0.12);
-        wrappedLines(context, mark.textContent, canvas.width * 0.7).forEach((line) => {
-          context.fillText(line, canvas.width * (right ? 0.96 : 0.04), markY);
-          markY += size * 1.5;
-        });
-      }
-      $("shareSnapshotTime").textContent = `影片截圖 · ${Math.floor(video.currentTime / 60)}:${String(Math.floor(video.currentTime % 60)).padStart(2, "0")}（保留目前字幕與浮水印）`;
+      snapshotTimeMs = drawSnapshot($("shareSnapshotCanvas"));
+      $("shareSnapshotTime").textContent = `影片截圖 · ${askTime(snapshotTimeMs)}（保留目前字幕與浮水印）`;
       $("shareSnapshotPreview").hidden = false;
+      updateAskTime();
       message("sharePlayerMessage", document.fullscreenElement === wrapper ? "已擷取截圖，離開全螢幕後可預覽與儲存。" : "已擷取截圖，可於播放器下方預覽與儲存 PNG。");
-    } catch (_) { clearSnapshot(); message("sharePlayerMessage", "此瀏覽器目前無法截圖，請確認影片已載入後重試。"); }
+      return true;
+    } catch (_) { clearSnapshot(); message("sharePlayerMessage", "此瀏覽器目前無法截圖，請確認影片已載入後重試。"); return false; }
   }
   function saveSnapshot() {
     if (!checkExpiry() || $("shareSnapshotPreview").hidden) return;
@@ -1293,7 +1306,10 @@
     if (input.setSelectionRange) input.setSelectionRange(input.value.length, input.value.length);
   }
   function updateAskTime() {
-    $("shareAskTime").textContent = askTime((Number(video.currentTime) || 0) * 1000);
+    const pinned = $("shareAskIncludeFrame").checked && snapshotTimeMs !== null;
+    $("shareAskTime").textContent = pinned
+      ? `固定 ${askTime(snapshotTimeMs)}` : askTime((Number(video.currentTime) || 0) * 1000);
+    $("shareAskTime").title = pinned ? "清除截圖後回到目前播放時間" : "跟著目前播放時間";
   }
   function askMemoryText() {
     if (askMemory.enabled) {
@@ -1321,6 +1337,8 @@
       parts.push(`提問時間 ${askTime(Number(context.snapshot_time_ms))}`);
     }
     if (context.frame_attachment) parts.push("附上影片畫面");
+    const transcriptLabel = { full: "整部逐字稿", partial: "逐字稿已裁切", omitted: "逐字稿未附上", unavailable: "尚無逐字稿" };
+    if (transcriptLabel[context.transcript_status]) parts.push(transcriptLabel[context.transcript_status]);
     if (context.search_requested) parts.push(context.search_used ? "使用網路搜尋" : "要求網路搜尋但未取得資料");
     const sourceCount = Array.isArray(context.source_ids) ? context.source_ids.length : 0;
     if (sourceCount) parts.push(`引用 ${sourceCount} 段字幕`);
@@ -1460,7 +1478,11 @@
     $("shareAskStop").hidden = !askBusy;
     $("shareAskStop").disabled = !askBusy;
     $("shareAskClear").disabled = askBusy || !askHistory.length;
-    $("shareAskCapture").disabled = !active || !video.videoWidth;
+    const vision = Boolean(shareAi.vision_available);
+    $("shareAskIncludeFrame").disabled = !vision;
+    $("shareAskIncludeFrame").title = vision ? "每次提問自動擷取目前畫面；手動擷取可固定畫面" : "目前設定的模型不支援畫面";
+    if (!vision) $("shareAskIncludeFrame").checked = false;
+    $("shareAskCapture").disabled = !vision || !active || video.seeking || video.readyState < 2 || !video.videoWidth || !video.videoHeight;
     section.querySelectorAll("[data-question]").forEach((button) => {
       button.disabled = askBusy || Boolean(askBlocked);
     });
@@ -1518,7 +1540,7 @@
     });
     list.hidden = !list.children.length;
   }
-  function clearAsk() {
+  function clearAsk({ preserveFrameChoice = false } = {}) {
     askSeq += 1;
     if (askBusy && askRequestId) {
       fetch(base + askPath() + "/stop", {
@@ -1539,7 +1561,7 @@
     $("shareAskSources").replaceChildren();
     renderAskWebSources([]);
     $("shareAskQuestion").value = "";
-    $("shareAskIncludeFrame").checked = false;
+    if (!preserveFrameChoice) $("shareAskIncludeFrame").checked = Boolean(shareAi?.enabled && shareAi.vision_available);
     $("shareAskWebSearch").checked = false;
     $("shareAsk").classList.remove("has-conversation");
     message("shareAskNotice", "");
@@ -1555,13 +1577,15 @@
         return;
       }
     }
-    clearAsk();
+    clearAsk({ preserveFrameChoice: true });
     message("shareAskNotice", askMemory.enabled
       ? "對話已清除；這個分享連結與影片不再保留你的提問。"
       : "對話已清除。");
   }
   function applyShareAi(payload, syncHistory = true) {
+    const hadVision = Boolean(shareAi?.enabled && shareAi.vision_available);
     shareAi = payload && typeof payload === "object" ? payload : null;
+    if (!hadVision && shareAi?.enabled && shareAi.vision_available) $("shareAskIncludeFrame").checked = true;
     if (!shareAi?.enabled) {
       askMemory = normalizeAskMemory(null);
       clearAsk();
@@ -1582,15 +1606,22 @@
     updateAskControls();
   }
   function askFrame() {
-    if (!$("shareAskIncludeFrame").checked) return "";
+    if (!$("shareAskIncludeFrame").checked || $("shareAskIncludeFrame").disabled) return null;
     const source = $("shareSnapshotCanvas");
-    if (!source.width || !source.height) return null;
-    const scale = Math.min(1, 960 / source.width);
     const copy = document.createElement("canvas");
-    copy.width = Math.max(1, Math.round(source.width * scale));
-    copy.height = Math.max(1, Math.round(source.height * scale));
-    copy.getContext("2d")?.drawImage(source, 0, 0, copy.width, copy.height);
-    return copy.toDataURL("image/jpeg", 0.72);
+    let timeMs;
+    if (snapshotTimeMs !== null && source.width && source.height) {
+      const scale = Math.min(1, 960 / source.width);
+      copy.width = Math.max(1, Math.round(source.width * scale));
+      copy.height = Math.max(1, Math.round(source.height * scale));
+      const context = copy.getContext("2d");
+      if (!context) throw new Error("Canvas unavailable");
+      context.drawImage(source, 0, 0, copy.width, copy.height);
+      timeMs = snapshotTimeMs;
+    } else {
+      timeMs = drawSnapshot(copy, 960);
+    }
+    return { dataUrl: copy.toDataURL("image/jpeg", 0.72), timeMs };
   }
   async function askRequest(action, payload) {
     const controller = new AbortController();
@@ -1626,12 +1657,17 @@
     const question = $("shareAskQuestion").value.trim();
     if (!question) { $("shareAskQuestion").focus(); return; }
     if (question.length > 2000) { message("shareAskNotice", "問題最多 2000 字，請縮短後再送出。"); return; }
-    const frame = askFrame();
-    if (frame === null) {
-      message("shareAskNotice", "勾選附上畫面時，請先按「擷取畫面」取得目前畫面。");
-      $("shareAskIncludeFrame")?.focus?.();
-      return;
-    }
+    let frame = "";
+    let contextTimeMs = $("shareAskIncludeFrame").checked && snapshotTimeMs !== null
+      ? snapshotTimeMs : Math.max(0, Math.round((Number(video.currentTime) || 0) * 1000));
+    let frameNotice = "";
+    try {
+      const snapshot = askFrame();
+      if (snapshot) {
+        frame = snapshot.dataUrl;
+        contextTimeMs = snapshot.timeMs;
+      }
+    } catch (_) { frameNotice = "無法擷取目前畫面，這次提問會略過影格，仍使用逐字稿與時間。"; }
     const webSearch = Boolean($("shareAskWebSearch").checked && shareAi?.web_search?.available);
     const prior = askHistory.filter((turn) => !turn.pending).slice(-10)
       .map((turn) => ({ role: turn.role, content: turn.content }));
@@ -1651,7 +1687,7 @@
     });
     if (askHistory.length > 200) askHistory = askHistory.slice(-200);
     $("shareAskQuestion").value = "";
-    message("shareAskNotice", "");
+    message("shareAskNotice", frameNotice);
     $("shareAskSources").replaceChildren();
     renderAskWebSources([]);
     renderAskHistory();
@@ -1660,7 +1696,7 @@
         question,
         request_id: askRequestId,
         history: prior,
-        snapshot_time_ms: Math.max(0, Math.round((Number(video.currentTime) || 0) * 1000)),
+        snapshot_time_ms: contextTimeMs,
         ...(frame ? { frame_data_url: frame } : {}),
         ...(webSearch ? { google_search: true } : {}),
       });
@@ -1703,7 +1739,7 @@
       renderAskHistory();
       renderAskSources(result.sources);
       renderAskWebSources(result.web_sources);
-      if (result.notice) message("shareAskNotice", result.notice);
+      message("shareAskNotice", [frameNotice, result.notice].filter(Boolean).join(" "));
     } catch (error) {
       if (scope !== generation || sequence !== askSeq) return;
       const status = Number(error.status) || 0;
@@ -1881,13 +1917,14 @@
   $("shareAskStop").addEventListener("click", () => { stopAsk(); });
   $("shareAskClear").addEventListener("click", () => { clearAskHistory(); });
   $("shareAskCapture").addEventListener("click", () => {
-    captureSnapshot();
-    if ($("shareSnapshotPreview").hidden) {
+    if (!shareAi?.vision_available || !active) return;
+    if (!captureSnapshot()) {
       message("shareAskNotice", "目前無法擷取畫面，請確認影片已載入後再試。");
       return;
     }
     $("shareAskIncludeFrame").checked = true;
-    message("shareAskNotice", "已擷取目前畫面，送出提問時會附上。");
+    updateAskTime();
+    message("shareAskNotice", "已固定目前畫面與時間，清除截圖後會恢復自動擷取。");
   });
   $("shareAskSuggestions").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-question]");
@@ -1928,9 +1965,10 @@
     video.addEventListener(event, updateAskTime);
   });
   $("shareAskIncludeFrame").addEventListener("change", () => {
-    message("shareAskNotice", $("shareAskIncludeFrame").checked && !$("shareSnapshotCanvas").width
-      ? "請先按「擷取畫面」，才能把畫面附在提問中。"
-      : "");
+    updateAskTime();
+    message("shareAskNotice", $("shareAskIncludeFrame").checked
+      ? "送出時會附上固定截圖，或自動擷取目前畫面與時間。"
+      : "這次只使用逐字稿與時間，不附上畫面。");
   });
   $("shareSaveSnapshot").addEventListener("click", saveSnapshot);
   $("shareClearSnapshot").addEventListener("click", () => { clearSnapshot(); message("sharePlayerMessage", "截圖已清除。"); });

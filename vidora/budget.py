@@ -25,10 +25,9 @@ RESERVED_OUTPUT_TOKENS = 1500
 # instead of being cut to a stub.
 MIN_USEFUL_TOKENS = 200
 
-# The order the parts are kept in. The cues that support the answer are what
-# the question is about, so they come first; the web results are the least
-# tied to this video, so they come last and are the first to be given up.
-KEEP_ORDER = ("cues", "summary", "history", "web")
+# Keep the current moment's cues and the full transcript ahead of supplementary
+# context. Web results are the least tied to this video and are given up first.
+KEEP_ORDER = ("cues", "transcript", "summary", "history", "web")
 
 # The order the parts are given up in, which is the reverse of the keeping
 # order: the web results go first, then the older turns, then the summary.
@@ -38,6 +37,7 @@ PART_LABELS = {
     "web": "網路搜尋結果",
     "history": "先前的對話",
     "summary": "影片摘要",
+    "transcript": "整部逐字稿",
     "cues": "字幕片段",
 }
 
@@ -107,7 +107,7 @@ class Budget:
             room = 0
         for name in KEEP_ORDER:
             part = self.parts.get(name)
-            if part is None or part["required"]:
+            if part is None or part["required"] or not part["text"]:
                 continue
             if room <= 0:
                 self.dropped.append({"part": name, "reason": "omitted"})

@@ -164,7 +164,7 @@
             <p class="share-ask-quota" id="shareAskQuota" role="status" aria-live="polite"></p>
             <p class="share-ask-memory" id="shareAskMemory" role="status" aria-live="polite"></p>
             <div class="assistant-intro-block" id="shareAskIntro">
-              <p class="assistant-intro">依影片字幕回答，點選引用可跳至對應時間。對話只會保存在你自己的觀看範圍。</p>
+              <p class="assistant-intro">自動使用整部逐字稿、目前時間與影片畫面回答。對話只會保存在你自己的觀看範圍。</p>
               <div class="suggestion-label">你可以問</div>
               <div class="suggestion-chips" id="shareAskSuggestions">
                 <button type="button" data-question="這段影片的核心觀念是什麼？">核心觀念</button>
@@ -177,12 +177,12 @@
               <label class="sr-only" for="shareAskQuestion">針對這部影片提問</label>
               <textarea id="shareAskQuestion" maxlength="2000" rows="2" required placeholder="問一個關於影片的問題…" aria-describedby="shareAskHelp"></textarea>
               <div class="ask-context-controls">
-                <label class="toggle-chip"><input id="shareAskIncludeFrame" type="checkbox"><span>附上目前畫面</span></label>
-                <button id="shareAskCapture" type="button" title="擷取目前影片畫面">擷取畫面</button>
+                <label class="toggle-chip"><input id="shareAskIncludeFrame" type="checkbox" checked><span>附上目前畫面</span></label>
+                <button id="shareAskCapture" type="button" title="手動擷取並固定畫面與時間；清除截圖後恢復自動擷取">擷取畫面</button>
                 <label class="toggle-chip" id="shareAskWebSearchToggle" hidden><input id="shareAskWebSearch" type="checkbox"><span>網路搜尋</span></label>
                 <button class="ask-time-badge" id="shareAskTime" type="button" disabled title="跟著目前播放時間">0:00</button>
               </div>
-              <p class="privacy-note share-ask-help" id="shareAskHelp">提問會附上相關字幕與你選取的截圖；勾選網路搜尋時，才會查詢外部資料。</p>
+              <p class="privacy-note share-ask-help" id="shareAskHelp">送出時自動附上整部逐字稿、目前時間與畫面；超出長度上限會提示裁切。可取消附圖；網路搜尋仍需勾選。</p>
               <div class="ask-bottom">
                 <button class="stop-generation-button" id="shareAskStop" type="button" hidden aria-label="停止生成">■ 停止</button>
                 <button id="shareAskSubmit" type="submit" aria-label="送出提問"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button>

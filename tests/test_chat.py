@@ -487,6 +487,80 @@ class AskContextTests(ApiTestCase):
     def test_the_cues_around_the_snapshot_join_the_context(self):
         self.ask(snapshot_time_ms=30000)
         self.assertIn("畫面上的這一段", self.prompt_text())
+        self.assertIn("目前影片時間：00:00:30\n畫面擷取時間：未附上畫面", self.prompt_text())
+
+    def test_the_full_transcript_is_sent_even_without_retrieval_matches(self):
+        for owner in (API_OWNER, OTHER_OWNER):
+            other = store.create_video("不相關的影片", owner=owner)
+            store.replace_segments(other["id"], [
+                {"start_ms": 0, "end_ms": 1000, "source_text": "PRIVATE_OTHER_VIDEO", "translated_text": ""},
+            ], owner=owner)
+        with mock.patch.object(server.rag, "retrieve", return_value=[]), \
+                mock.patch.object(server.rag, "nearby", return_value=[]):
+            status, payload = self.ask(snapshot_time_ms=30000)
+        self.assertEqual(status, 200, payload)
+        text = self.prompt_text()
+        transcript = text.split("影片逐字稿（完整）：\n", 1)[1].split("影片字幕檢索結果：", 1)[0]
+        for cue in ("[00:00:00–00:00:01] 原文：開場介紹", "[00:00:30–00:00:31] 原文：畫面上的這一段",
+                    "[00:01:00–00:01:01] 原文：結尾"):
+            self.assertIn(cue, transcript)
+        self.assertLess(transcript.index("開場介紹"), transcript.index("畫面上的這一段"))
+        self.assertLess(transcript.index("畫面上的這一段"), transcript.index("結尾"))
+        self.assertIn("繁中：結尾", transcript)
+        self.assertNotIn("PRIVATE_OTHER_VIDEO", text)
+        self.assertEqual(payload["sources"], [])
+        self.assertEqual(payload["context"]["transcript_status"], "full")
+        self.assertTrue(all(message["context"]["transcript_status"] == "full" for message in payload["messages"]))
+
+    def test_the_transcript_uses_the_current_subtitle_revision(self):
+        self.ask()
+        store.replace_segments(self.video["id"], [
+            {"start_ms": 0, "end_ms": 1000, "source_text": "最新修訂", "translated_text": "新的譯文"},
+        ], owner=API_OWNER)
+        status, payload = self.ask()
+        self.assertEqual(status, 200, payload)
+        self.assertIn("原文：最新修訂\n繁中：新的譯文", self.prompt_text())
+        self.assertNotIn("開場介紹", self.prompt_text())
+        self.assertEqual(payload["context"]["subtitle_revision"], store.subtitle_revision(self.video["id"], owner=API_OWNER))
+
+    def test_a_long_transcript_is_explicitly_partial_and_does_not_send_omitted_history(self):
+        store.replace_segments(self.video["id"], [
+            {"start_ms": 0, "end_ms": 1000, "source_text": "長逐字稿" * 2000, "translated_text": ""},
+        ], owner=API_OWNER)
+        with mock.patch.dict(os.environ, {"VIDORA_ASK_BUDGET_TOKENS": "2000"}), \
+                mock.patch.object(server.rag, "retrieve", return_value=[]), \
+                mock.patch.object(server.rag, "nearby", return_value=[]):
+            status, payload = self.ask(history=[{"role": "user", "content": "HISTORY_NOT_FORWARDED"}])
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["context"]["transcript_status"], "partial")
+        self.assertIn("影片逐字稿（超過長度上限，僅附上部分內容）", self.prompt_text())
+        self.assertIn("整部逐字稿（縮短）", payload["notice"])
+        self.assertIn("先前的對話（略過）", payload["notice"])
+        self.assertNotIn("HISTORY_NOT_FORWARDED", json.dumps(self.prompts[-1]))
+        self.assertEqual(len(self.prompts[-1]), 2)
+
+    def test_a_transcript_that_cannot_fit_is_explicitly_omitted(self):
+        store.replace_segments(self.video["id"], [
+            {"start_ms": 0, "end_ms": 1000, "source_text": "長逐字稿" * 2000, "translated_text": ""},
+        ], owner=API_OWNER)
+        with mock.patch.dict(os.environ, {"VIDORA_ASK_BUDGET_TOKENS": "2000"}):
+            status, payload = self.ask(snapshot_time_ms=0)
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["context"]["transcript_status"], "omitted")
+        self.assertIn("影片逐字稿（超過長度上限，未附上）", self.prompt_text())
+        self.assertIn("整部逐字稿（略過）", payload["notice"])
+
+    def test_a_frame_without_subtitles_still_names_its_time_and_missing_transcript(self):
+        store.replace_segments(self.video["id"], [], owner=API_OWNER)
+        frame = "data:image/jpeg;base64,YWJj"
+        with mock.patch.object(server.ai, "vision_available", return_value=True):
+            status, payload = self.ask(snapshot_time_ms=30000, frame_data_url=frame)
+        self.assertEqual(status, 200, payload)
+        self.assertIn("目前影片時間：00:00:30\n畫面擷取時間：00:00:30", self.prompt_text())
+        self.assertIn("影片逐字稿（尚無字幕）", self.prompt_text())
+        self.assertEqual(self.prompts[-1][-1]["content"][1]["image_url"]["url"], frame)
+        self.assertEqual(payload["context"]["transcript_status"], "unavailable")
+        self.assertTrue(payload["context"]["frame_attachment"])
 
     def test_the_context_has_a_length_limit(self):
         with mock.patch.object(server, "MAX_ASK_CONTEXT_CHARS", 40):
@@ -707,6 +781,26 @@ class AskBudgetTests(unittest.TestCase):
             [item["part"] for item in budget.dropped],
             ["web", "history", "summary"],
         )
+
+    def test_the_transcript_outranks_supplementary_context(self):
+        budget = budget_module.Budget(total=2000)
+        budget.add("question", "問題", required=True)
+        budget.add("transcript", "逐字稿" * 2000)
+        for part in ("summary", "history", "web"):
+            budget.add(part, "內容" * 100)
+        kept = budget.allocate()
+        self.assertIn("transcript", kept)
+        self.assertLessEqual(budget.used_tokens(), budget.context_limit)
+        self.assertEqual([item["part"] for item in budget.dropped], ["web", "history", "summary", "transcript"])
+        self.assertIn("整部逐字稿（縮短）", budget.report())
+
+    def test_empty_optional_parts_are_not_reported_as_omitted(self):
+        budget = budget_module.Budget(total=2000)
+        budget.add("question", "問" * 2000, required=True)
+        for part in ("transcript", "summary", "history", "web"):
+            budget.add(part, "")
+        budget.allocate()
+        self.assertEqual(budget.report(), "")
 
     def test_the_cues_are_never_given_up(self):
         budget = budget_module.Budget(total=2000)
