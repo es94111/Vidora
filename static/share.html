@@ -126,12 +126,10 @@
             <div class="caption-bar" id="shareCaptionBar" hidden>
               <span class="caption-bar-label" id="shareCaptionModeLabel" hidden>字幕</span>
               <div class="caption-mode-segments" role="group" aria-labelledby="shareCaptionModeLabel">
-                <button class="caption-mode-button" id="shareModeAuto" type="button" data-share-caption-mode="auto" aria-pressed="false" title="依分享者排版語言自動切換">排版</button>
-                <button class="caption-mode-button" id="shareModeOriginal" type="button" data-share-caption-mode="original" aria-pressed="false">原文</button>
+                <button class="caption-mode-button" id="shareModeNone" type="button" data-share-caption-mode="none" aria-pressed="true">無</button>
                 <button class="caption-mode-button" id="shareModeTranslated" type="button" data-share-caption-mode="translated" aria-pressed="false">中文</button>
                 <button class="caption-mode-button" id="shareModeBilingual" type="button" data-share-caption-mode="bilingual" aria-pressed="false">雙語</button>
-                <button class="caption-mode-button" id="shareModeNone" type="button" data-share-caption-mode="none" aria-pressed="false">無</button>
-                <select class="sr-only" id="shareCaptions" aria-label="字幕語言" disabled><option value="auto">依排版語言</option><option value="original">原文</option><option value="translated">譯文</option><option value="bilingual">雙語</option><option value="none" selected>無字幕</option></select>
+                <select class="sr-only" id="shareCaptions" aria-label="字幕語言" disabled><option value="none" selected>無</option><option value="translated">中文</option><option value="bilingual">雙語</option></select>
               </div>
               <label class="sr-only" id="shareCaptionFormatLabel" hidden>字幕格式<select id="shareCaptionFormat" disabled><option value="vtt">VTT</option><option value="ass">ASS</option></select></label>
               <button class="chip-button format-button" id="shareCaptionFormatButton" type="button" title="切換畫面字幕呈現">VTT</button>

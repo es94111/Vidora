@@ -27,6 +27,23 @@ class SharingMarkup(HTMLParser):
 
 
 class SharingFrontendContractTests(unittest.TestCase):
+    def test_both_players_offer_only_none_chinese_and_bilingual_in_order(self):
+        expected = [("none", "無"), ("translated", "中文"), ("bilingual", "雙語")]
+        for page, attribute, select_id in (
+            ("index.html", "data-caption-mode", "captionModeSelect"),
+            ("share.html", "data-share-caption-mode", "shareCaptions"),
+        ):
+            with self.subTest(page=page):
+                source = (STATIC / page).read_text(encoding="utf-8")
+                buttons = re.findall(
+                    rf'<button\b[^>]*{attribute}="([^"]+)"[^>]*>([^<]+)</button>', source,
+                )
+                self.assertEqual(buttons, expected)
+                select = re.search(rf'<select\b[^>]*id="{select_id}"[^>]*>(.*?)</select>', source)
+                self.assertIsNotNone(select)
+                options = re.findall(r'<option value="([^"]+)"[^>]*>([^<]+)</option>', select.group(1))
+                self.assertEqual(options, expected)
+
     def test_viewer_copy_omits_duplicate_information_but_preserves_access_guidance(self):
         page = (STATIC / "share.html").read_text(encoding="utf-8")
         script = (STATIC / "share.js").read_text(encoding="utf-8")
@@ -188,7 +205,7 @@ class SharingFrontendContractTests(unittest.TestCase):
         self.assertEqual(controls["shareDockTabStyle"][1]["role"], "tab")
         self.assertEqual(controls["shareCaptionSettings"][1]["role"], "tabpanel")
         modes = {attrs["data-share-caption-mode"] for _, attrs in markup.tags if "data-share-caption-mode" in attrs}
-        self.assertEqual(modes, {"auto", "original", "translated", "bilingual", "none"})
+        self.assertEqual(modes, {"none", "translated", "bilingual"})
         css = (STATIC / "share.css").read_text(encoding="utf-8")
         self.assertIn(".share-page:not([data-view]) .main-area{margin-left:0}", css)
         self.assertIn("grid-auto-flow:column;grid-auto-columns:1fr", css)

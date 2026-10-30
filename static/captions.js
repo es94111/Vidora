@@ -116,6 +116,11 @@
     return canonicalLanguage(settings?.caption_language_override) || layoutLanguage(layout) || "bilingual";
   }
 
+  function playbackMode(settings = {}, layout) {
+    const mode = captionMode(settings, layout);
+    return mode === "original" ? "bilingual" : mode;
+  }
+
   function layoutItems(value) {
     if (!value || typeof value !== "object") return [];
     if (Array.isArray(value)) return value;
@@ -939,7 +944,7 @@
   }
 
   globalThis.VidoraCaptions = Object.freeze({
-    create, styleSchema, normaliseValues, normaliseStyle, captionMode, canonicalLanguage, layoutLanguage,
+    create, styleSchema, normaliseValues, normaliseStyle, captionMode, playbackMode, canonicalLanguage, layoutLanguage,
     layoutItems, layoutCueFor, layoutLines, selectCaption, nativePayload, SOURCE_FONT_SCALE, MISSING_TRANSLATION,
   });
 })();

@@ -1165,10 +1165,10 @@ async function guestViewingControls() {
   assert.equal(video.loop, true);
   await page.fire("shareTheater");
   assert.equal(page.el("sharePage").dataset.theater, "true");
-  page.el("shareCaptions").value = "original";
+  page.el("shareCaptions").value = "translated";
   await page.fire("shareCaptions", "change");
   assert.deepEqual(video.textTracks.map((track) => track.mode), ["showing"]);
-  assert.equal(page.el("shareCaptions").value, "original");
+  assert.equal(page.el("shareCaptions").value, "translated");
   page.el("shareCaptions").value = "bilingual";
   await page.fire("shareCaptions", "change");
   for (const [key, value] of [["font_size", "30"], ["font_color", "#ffef70"], ["background_color", "#000000"], ["caption_alignment", "8"], ["shadow_depth", "0"]]) {
@@ -1571,11 +1571,16 @@ async function guestCaptionDefaultsAndPreferences() {
     assert.equal(JSON.parse(storage.get(key))[field.key], expected, `${field.key} is a normalized viewer-only override`);
     assert.deepEqual(playback(), before, `${field.key} cannot reload or alter playback`);
   }
-  for (const mode of ["original", "translated", "bilingual", "none"]) {
+  for (const mode of ["none", "translated", "bilingual"]) {
     page.el("shareCaptions").value = mode; await page.fire("shareCaptions", "change");
     assert.equal(page.el("shareCaptions").value, mode);
+    assert.equal(JSON.parse(storage.get(key)).caption_mode, mode);
     assert.equal(page.el("shareCaptionOverlay").hidden, mode === "none");
+    for (const button of page.document.querySelectorAll("[data-share-caption-mode]")) {
+      assert.equal(button.getAttribute("aria-pressed"), String(button.dataset.shareCaptionMode === mode));
+    }
   }
+  page.el("shareCaptions").value = "none"; await page.fire("shareCaptions", "change");
   page.el("shareCaptionFormat").value = "vtt"; await page.fire("shareCaptionFormat", "change");
   assert.equal(video.querySelector("track").track.mode, "disabled", "none remains off when formats change");
   page.el("shareCaptions").value = "bilingual"; await page.fire("shareCaptions", "change");
@@ -1597,20 +1602,32 @@ async function guestCaptionDefaultsAndPreferences() {
   assert.equal(storage.get("unrelated"), "keep");
   assert.ok(storage.has("vidoraShareCaptionStyle"));
   page.el("shareCaption_font_size").value = "41"; await page.fire("shareCaption_font_size", "input");
-  page.el("shareCaptions").value = "original"; await page.fire("shareCaptions", "change");
+  page.el("shareCaptions").value = "bilingual"; await page.fire("shareCaptions", "change");
   page.el("shareCaptionFormat").value = "vtt"; await page.fire("shareCaptionFormat", "change");
   await page.window.dispatch("pagehide");
   caption.settings.font_size = 29; caption.settings.font_color = "#00ff00";
   const reopened = await guest(server, { storage });
   assert.equal(reopened.el("shareCaption_font_size").value, "41");
   assert.equal(reopened.el("shareCaption_font_color").value, "#00ff00", "Untouched fields inherit current, not cached, owner defaults");
-  assert.equal(reopened.el("shareCaptions").value, "original");
+  assert.equal(reopened.el("shareCaptions").value, "bilingual");
   assert.equal(reopened.el("shareCaptionFormat").value, "vtt");
   await reopened.fire("shareResetSettings");
   assert.equal(reopened.el("shareCaption_font_size").value, "29");
   await reopened.window.dispatch("pagehide");
   assert.equal(reopened.blobs.size, 0);
   assert.equal(reopened.styleSheet.cssRules.length, 0);
+  for (const [legacyMode, expected] of [["original", "bilingual"], ["auto", "translated"]]) {
+    const legacyStorage = new Map([[key, JSON.stringify({ caption_mode: legacyMode })]]);
+    const legacy = await guest(server, { storage: legacyStorage });
+    assert.equal(legacy.el("shareCaptions").value, expected);
+    const selected = legacy.document.querySelectorAll("[data-share-caption-mode]")
+      .filter((button) => button.getAttribute("aria-pressed") === "true");
+    assert.equal(selected.length, 1, "legacy preferences still select exactly one supported button");
+    assert.equal(selected[0].dataset.shareCaptionMode, expected);
+    legacy.el("shareCaption_font_size").value = "34"; await legacy.fire("shareCaption_font_size", "input");
+    assert.equal(JSON.parse(legacyStorage.get(key)).caption_mode, expected, "old modes are normalized when saving");
+    await legacy.window.dispatch("pagehide");
+  }
   for (const raw of ["invalid json", "null", "[]", '{"font_size":99999,"font_color":"not-a-color","segments":["private"],"password":"discard"}']) {
     const stored = new Map([[key, raw]]);
     const malformed = await guest(server, { storage: stored });
@@ -1667,13 +1684,13 @@ async function guestCaptionPresentationAndCaptures() {
   assert.deepEqual(await capture(), ["B: 字面", "  翻譯", "A: literal", "  source"]);
   page.el("shareCaptions").value = "translated"; await page.fire("shareCaptions", "change");
   assert.deepEqual(await capture(), ["B: 字面", "  翻譯"]);
-  page.el("shareCaptions").value = "original"; await page.fire("shareCaptions", "change");
-  assert.deepEqual(await capture(), ["A: literal", "  source"]);
+  page.el("shareCaptions").value = "bilingual"; await page.fire("shareCaptions", "change");
+  assert.deepEqual(await capture(), ["B: 字面", "  翻譯", "A: literal", "  source"]);
   page.el("shareCaptions").value = "none"; await page.fire("shareCaptions", "change");
   assert.deepEqual(await capture(), []);
   page.el("shareCaptionFormat").value = "vtt"; await page.fire("shareCaptionFormat", "change");
-  for (const [mode, expected] of [["original", ["A: literal", "  source"]], ["translated", ["B: 字面", "  翻譯"]],
-    ["bilingual", ["B: 字面", "  翻譯", "A: literal", "  source"]], ["none", []]]) {
+  for (const [mode, expected] of [["none", []], ["translated", ["B: 字面", "  翻譯"]],
+    ["bilingual", ["B: 字面", "  翻譯", "A: literal", "  source"]]]) {
     page.el("shareCaptions").value = mode; await page.fire("shareCaptions", "change");
     assert.deepEqual(await capture(), expected, `VTT capture follows the common ${mode} selection`);
   }
@@ -1743,13 +1760,16 @@ async function guestCaptionPresentationAndCaptures() {
   const long = shareCaptionData("video-A", { caption_format: "ass", caption_mode: "original", caption_language_override: "original" });
   long.segments[0].source_text = "Beginning " + "long source paragraph with many words. ".repeat(25) + "Ending";
   const paged = await guest(guestServer({ caption: long, watermark: false })); const pagedVideo = await readyVideo(paged);
+  assert.equal(paged.el("shareCaptions").value, "bilingual", "an owner's original-only default becomes bilingual for playback");
+  assert.equal(paged.el("shareModeBilingual").getAttribute("aria-pressed"), "true");
   const firstPage = paged.el("shareCaptionSource").textContent;
   pagedVideo.currentTime = 89; await paged.fire("sharedVideo", "timeupdate");
   const currentPage = paged.el("shareCaptionSource").textContent;
   assert.notEqual(currentPage, firstPage); assert.ok(currentPage.length < long.segments[0].source_text.length);
   await paged.fire("shareSnapshot");
   const drawn = paged.el("shareSnapshotCanvas").canvasCommands.filter(([action]) => action === "fillText").map((entry) => entry[1]);
-  assert.equal(drawn.join("\n"), currentPage, "ASS captures the visible engine page, not all pages or stale native cues");
+  assert.equal(drawn.join("\n"), `${paged.el("shareCaptionTranslation").textContent}\n${currentPage}`,
+    "ASS captures the visible bilingual engine page, not all pages or stale native cues");
   await paged.window.dispatch("pagehide");
 }
 async function guestSnapshotAuthorization() {
@@ -2060,8 +2080,8 @@ async function guestFolderLifecycle() {
   await readyVideo(page);
   assert.equal(page.el("shareCaption_font_size").value, "31");
   page.el("shareCaption_font_size").value = "35"; await page.fire("shareCaption_font_size", "input");
-  page.el("shareCaptions").value = "original"; await page.fire("shareCaptions", "change");
-  assert.deepEqual(JSON.parse(storage.get("vidora:share-captions:v1:folder-share:second")), { font_size: 35, caption_mode: "original" });
+  page.el("shareCaptions").value = "translated"; await page.fire("shareCaptions", "change");
+  assert.deepEqual(JSON.parse(storage.get("vidora:share-captions:v1:folder-share:second")), { font_size: 35, caption_mode: "translated" });
   const oldTrack = page.el("sharedVideo").querySelector("track");
   const oldUrls = [...page.blobs.keys()];
   const oldListeners = listenerCount(page.el("sharedVideo"));
@@ -2093,7 +2113,7 @@ async function guestFolderLifecycle() {
   await page.el("shareFolderVideos").querySelectorAll("button")[1].dispatch("click");
   await flush();
   assert.equal(page.el("shareCaption_font_size").value, "35", "Returning to a folder video restores only its own overrides");
-  assert.equal(page.el("shareCaptions").value, "original");
+  assert.equal(page.el("shareCaptions").value, "translated");
   await page.advance(4000);
   assert.ok(!requests.some((entry) => entry.url.endsWith("/videos/first/progress") && entry.method === "POST"),
     "a pending save for a switched-out video is canceled and cannot write stale progress");
@@ -2164,13 +2184,13 @@ async function guestWorkspaceLayout() {
       assert.equal(page.el("shareDockTabStyle").getAttribute("aria-selected"), "true");
       assert.equal(page.el("shareCaptionSettingsButton").getAttribute("aria-expanded"), "true");
       assert.equal(page.document.activeElement, page.el("shareDockTabStyle"));
-      await page.fire("shareModeOriginal");
-      assert.equal(page.el("shareCaptions").value, "original");
-      assert.equal(page.el("shareModeOriginal").getAttribute("aria-pressed"), "true");
-      await page.fire("shareModeAuto");
-      assert.equal(page.el("shareCaptions").value, "translated", "Layout mode resolves the approved layout rather than persisting a literal auto language");
-      assert.equal(page.el("shareModeAuto").getAttribute("aria-pressed"), "true");
-      assert.equal(page.el("shareModeOriginal").getAttribute("aria-pressed"), "false");
+      for (const [id, mode] of [["shareModeNone", "none"], ["shareModeTranslated", "translated"], ["shareModeBilingual", "bilingual"]]) {
+        await page.fire(id);
+        assert.equal(page.el("shareCaptions").value, mode);
+        for (const button of page.document.querySelectorAll("[data-share-caption-mode]")) {
+          assert.equal(button.getAttribute("aria-pressed"), String(button.dataset.shareCaptionMode === mode));
+        }
+      }
       await page.fire("shareCaptionFormatButton");
       assert.equal(page.el("shareCaptionFormat").value, "ass");
       assert.equal(page.el("shareCaptionFormatButton").textContent, "ASS");

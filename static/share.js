@@ -26,7 +26,7 @@
   let captionOverrides = {};
   let captionPreferenceKey = "";
   const captionPreferences = new Map();
-  const CAPTION_MODES = ["auto", "original", "translated", "bilingual", "none"];
+  const CAPTION_MODES = ["none", "translated", "bilingual"];
   const CAPTION_PREFIX = "shareCaption_";
   let snapshotRevision = 0;
   let downloadUrl = null;
@@ -394,6 +394,8 @@
       if (Object.hasOwn(value, field.key)) result[field.key] = normalised[field.key];
     }
     if (CAPTION_MODES.includes(value.caption_mode)) result.caption_mode = value.caption_mode;
+    else if (value.caption_mode === "original") result.caption_mode = "bilingual";
+    else if (value.caption_mode === "auto") result.caption_mode = VidoraCaptions.playbackMode({}, captionData?.layout);
     if (["vtt", "ass"].includes(value.caption_format)) result.caption_format = value.caption_format;
     return result;
   }
@@ -416,9 +418,7 @@
   function captionSettings() {
     const defaults = captionData?.settings || {};
     const values = { ...defaults, ...captionOverrides };
-    const mode = captionOverrides.caption_mode === "auto"
-      ? VidoraCaptions.captionMode({}, captionData?.layout)
-      : captionOverrides.caption_mode || VidoraCaptions.captionMode(defaults, captionData?.layout);
+    const mode = captionOverrides.caption_mode || VidoraCaptions.playbackMode(defaults, captionData?.layout);
     return { ...VidoraCaptions.normaliseValues(values, captionData?.schema),
       caption_format: values.caption_format === "ass" ? "ass" : "vtt",
       caption_mode: mode, caption_language_override: mode === "none" ? null : mode };
@@ -429,9 +429,8 @@
     $("shareCaptions").value = settings.caption_mode;
     $("shareCaptionFormat").value = settings.caption_format;
     $("shareCaptionFormatButton").textContent = settings.caption_format.toUpperCase();
-    const selected = captionOverrides.caption_mode || (captionData.settings?.caption_mode === "none" ? "none" : "auto");
     document.querySelectorAll("[data-share-caption-mode]").forEach((button) => {
-      button.setAttribute("aria-pressed", String(button.dataset.shareCaptionMode === selected));
+      button.setAttribute("aria-pressed", String(button.dataset.shareCaptionMode === settings.caption_mode));
     });
     if (settings.caption_mode !== "none") lastCaption = settings.caption_mode;
     captionEngine.apply();
