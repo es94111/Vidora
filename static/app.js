@@ -2665,15 +2665,24 @@ function addChatMessage(role, content, options = {}) {
     usage.textContent = usageText;
     message.append(usage);
   }
-  if (role === "assistant") {
-    const followups = window.VidoraAskSuggestions.render(
-      options.metadata?.suggestions, askQuestion, Boolean(state.activeGenerationId),
-    );
-    if (followups) {
-      $("#chatMessages").querySelectorAll(".ask-followups").forEach((previous) => previous.remove());
-      message.append(followups);
-    }
-  }
+  $("#chatMessages").scrollTop = $("#chatMessages").scrollHeight;
+  updateAskPanelDensity();
+  return message;
+}
+
+function addPendingMessage() {
+  const message = document.createElement("div");
+  message.className = "chat-message assistant";
+  message.classList.add("pending");
+  const typing = document.createElement("span");
+  typing.className = "ask-typing";
+  typing.setAttribute("aria-hidden", "true");
+  typing.append(...Array.from({ length: 3 }, () => document.createElement("span")));
+  const label = document.createElement("span");
+  label.className = "sr-only";
+  label.textContent = "AI 正在回答";
+  message.append(typing, label);
+  $("#chatMessages").append(message);
   $("#chatMessages").scrollTop = $("#chatMessages").scrollHeight;
   updateAskPanelDensity();
   return message;
@@ -2697,8 +2706,7 @@ async function askQuestion(question) {
   state.activeGenerationId = generationId;
   setGenerating(true);
   addChatMessage("user", normalized);
-  const pending = addChatMessage("assistant", googleSearch ? "正在搜尋影片字幕與網路資料…" : "正在搜尋影片字幕…");
-  pending.classList.add("pending");
+  const pending = addPendingMessage();
   let frameDataUrl = "";
   let snapshotTimeMs = askSnapshotTimeMs();
   try {
@@ -2722,7 +2730,7 @@ async function askQuestion(question) {
     });
     pending.remove();
     if (token !== state.chatToken || state.video?.id !== videoId || result.cancelled) return false;
-    const metadata = { model: result.model, usage: result.usage, suggestions: result.suggestions };
+    const metadata = { model: result.model, usage: result.usage };
     addChatMessage("assistant", result.answer || "（沒有內容）", {
       notice: result.notice, sources: result.sources, webSources: result.web_sources, metadata,
       context: result.context,

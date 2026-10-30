@@ -455,7 +455,6 @@ sandbox.self = sandbox;
 const context = createContext(sandbox);
 runInContext(readFileSync(new URL("../../static/timezone.js", import.meta.url), "utf8"), context, { filename: "timezone.js" });
 runInContext(captionSource, context, { filename: "captions.js" });
-runInContext(readFileSync(new URL("../../static/ask-suggestions.js", import.meta.url), "utf8"), context, { filename: "ask-suggestions.js" });
 runInContext(readFileSync(new URL("../../static/chapters.js", import.meta.url), "utf8"), context, { filename: "chapters.js" });
 runInContext(readFileSync(new URL("../../static/watch-activity.js", import.meta.url), "utf8"), context, { filename: "watch-activity.js" });
 runInContext(source, context, { filename: "app.js" });
@@ -2503,82 +2502,69 @@ const noUsage = context.addChatMessage("assistant", "沒有用量資料。", { m
 const noUsageText = noUsage.children[noUsage.children.length - 1].textContent;
 assert.ok(noUsageText.includes("未提供"), `a missing count is named as missing: ${noUsageText}`);
 
-// --- answers offer one current set of three similar and three related questions ---
+// --- answers show no follow-up questions; waiting shows an animation, not text ---
 const followupSuggestions = {
   similar: ["可以用範例解釋這個觀念嗎？", "這個步驟有哪些細節？", "如何確認我已理解？"],
   related: ["這個觀念可以用在哪裡？", "它和其他段落有什麼關聯？", '<img src=x onerror="injected=true">這是字面文字嗎？'],
 };
-const nextSuggestions = { similar: ["下一組類似一？", "下一組類似二？", "下一組類似三？"],
-  related: ["下一組相關一？", "下一組相關二？", "下一組相關三？"] };
 const followupVideo = { ...VIDEOS[0], has_media: true, segments: first.segments };
 evaluate(`state.video = ${JSON.stringify(followupVideo)}; state.chatHistory = []; state.activeGenerationId = null`);
 answerBox.replaceChildren();
 byId("includeFrameInput").checked = false;
 byId("googleSearchInput").checked = false;
-let followupReply = followupSuggestions;
 let resolveFollowup = null;
-let delayFollowup = false;
-const followupRequests = [];
 sandbox.fetch = async (url, options = {}) => {
   if (String(url).endsWith("/ask")) {
-    followupRequests.push(JSON.parse(options.body));
-    if (delayFollowup) await new Promise((resolve) => { resolveFollowup = resolve; });
-    return fakeResponse({ answer: "這是回答正文。", suggestions: followupReply, sources: [], messages: [] });
+    await new Promise((resolve) => { resolveFollowup = resolve; });
+    return fakeResponse({ answer: "這是回答正文。", suggestions: followupSuggestions, sources: [], messages: [] });
   }
   return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
 };
-await context.askQuestion("影片的核心觀念是什麼？");
 const followupButtons = () => answerBox.querySelectorAll("[data-question]");
-assert.equal(answerBox.querySelectorAll(".ask-followups").length, 1);
-assert.equal(followupButtons().length, 6);
-assert.deepEqual(followupButtons().map((button) => button.textContent), [...followupSuggestions.similar, ...followupSuggestions.related]);
-assert.equal(followupButtons().at(-1).children.length, 0, "generated questions are text, never HTML");
-assert.equal(evaluate("state.chatHistory.at(-1).metadata.suggestions.similar.length"), 3);
-assert.ok(answerBox.textContent.includes("類似問題") && answerBox.textContent.includes("相關／延伸問題"));
-assert.equal(answerBox.querySelectorAll(".chat-answer").at(-1).textContent, "這是回答正文。", "questions stay outside the answer");
-delayFollowup = true;
-followupButtons()[0].dispatch("click");
+const waitingAnswer = context.askQuestion("影片的核心觀念是什麼？");
 await flush(2);
-assert.equal(followupRequests.at(-1).question, followupSuggestions.similar[0], "a follow-up uses the normal ask route");
-assert.ok(followupButtons().every((button) => button.disabled), "all six questions are disabled while generating");
-followupButtons()[1].dispatch("click");
-await flush(2);
-assert.equal(followupRequests.length, 2, "disabled questions cannot start another completion");
-followupReply = nextSuggestions;
+const waitingBubbles = answerBox.querySelectorAll(".chat-message.pending");
+assert.equal(waitingBubbles.length, 1, "a waiting answer shows one pending bubble");
+assert.equal(waitingBubbles[0].querySelectorAll(".ask-typing")[0].children.length, 3, "waiting is shown as animated dots");
+assert.ok(!answerBox.textContent.includes("正在搜尋"), "no placeholder text while waiting");
 resolveFollowup();
-await flush();
-assert.equal(answerBox.querySelectorAll(".ask-followups").length, 1, "new answers replace old suggestions");
-assert.deepEqual(followupButtons().map((button) => button.textContent), [...nextSuggestions.similar, ...nextSuggestions.related]);
-assert.ok(followupButtons().every((button) => !button.disabled));
+await waitingAnswer;
+assert.equal(answerBox.querySelectorAll(".chat-message.pending").length, 0, "the animation is replaced by the answer");
+assert.equal(answerBox.querySelectorAll(".chat-answer").at(-1).textContent, "這是回答正文。");
+assert.equal(answerBox.querySelectorAll(".ask-followups").length, 0, "answers never offer follow-up questions");
+assert.equal(followupButtons().length, 0);
+assert.equal(evaluate("state.chatHistory.at(-1)?.metadata?.suggestions"), undefined, "suggestions are not kept in history");
 
 const stoppedFollowup = context.askQuestion("這次要停止");
 await flush(2);
 await context.stopGeneration();
-followupReply = followupSuggestions;
 resolveFollowup();
 await stoppedFollowup;
-assert.deepEqual(followupButtons().map((button) => button.textContent), [...nextSuggestions.similar, ...nextSuggestions.related], "late cancelled responses cannot replace questions");
+assert.equal(answerBox.querySelectorAll(".chat-message.pending").length, 0, "stopping removes the animation");
+assert.equal(followupButtons().length, 0, "late cancelled responses cannot add questions");
 sandbox.fetch = async () => fakeResponse({ cancelled: true, answer: "不要顯示", suggestions: followupSuggestions });
 assert.equal(await context.askQuestion("伺服器已取消的問題"), false);
-assert.deepEqual(followupButtons().map((button) => button.textContent), [...nextSuggestions.similar, ...nextSuggestions.related]);
+assert.equal(followupButtons().length, 0);
 
 const savedFollowups = [
   { role: "user", content: "第一題" },
   { role: "assistant", content: "第一答", metadata: { suggestions: followupSuggestions } },
   { role: "user", content: "第二題" },
-  { role: "assistant", content: "第二答", metadata: { suggestions: nextSuggestions } },
+  { role: "assistant", content: "第二答", metadata: { suggestions: followupSuggestions } },
 ];
 sandbox.fetch = async (url, options = {}) => fakeResponse(
   String(url).endsWith("/chat") && options.method !== "DELETE"
     ? { messages: savedFollowups } : jsonPayloadFor(String(url), options.method || "GET"),
 );
 await context.loadChatHistory(followupVideo.id);
-assert.equal(answerBox.querySelectorAll(".ask-followups").length, 1, "history restores only the latest six questions");
-assert.deepEqual(followupButtons().map((button) => button.textContent), [...nextSuggestions.similar, ...nextSuggestions.related]);
+assert.ok(answerBox.textContent.includes("第二答"), "history restores saved answers");
+assert.equal(answerBox.querySelectorAll(".ask-followups").length, 0, "saved suggestions are not shown");
+assert.equal(followupButtons().length, 0);
 await context.clearChatHistory();
-assert.equal(followupButtons().length, 0, "clearing a conversation removes follow-ups");
+assert.equal(followupButtons().length, 0, "clearing a conversation leaves no follow-ups");
 assert.equal(documentStub.body.classList.contains("ask-ai-compact"), false, "clearing restores the three initial questions");
 context.addChatMessage("assistant", "舊影片回答", { metadata: { suggestions: followupSuggestions } });
+assert.equal(followupButtons().length, 0, "answers carrying suggestions render none");
 let resolveSwitchedHistory;
 sandbox.fetch = async (url, options = {}) => {
   if (String(url).endsWith("/chat")) return new Promise((resolve) => { resolveSwitchedHistory = resolve; });
@@ -2586,7 +2572,7 @@ sandbox.fetch = async (url, options = {}) => {
 };
 const switchingFollowups = context.openVideo(VIDEOS[1].id);
 await flush();
-assert.equal(followupButtons().length, 0, "switching videos clears old questions before history loads");
+assert.ok(!answerBox.textContent.includes("舊影片回答"), "switching videos clears the old conversation before history loads");
 resolveSwitchedHistory(fakeResponse({ messages: [] }));
 await switchingFollowups;
 
