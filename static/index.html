@@ -247,12 +247,10 @@
                 <div class="caption-bar">
                   <span class="caption-bar-label" id="captionBarLabel">字幕</span>
                   <div class="caption-mode-segments" role="group" aria-labelledby="captionBarLabel">
-                    <button type="button" class="caption-mode-button" data-caption-mode="auto" aria-pressed="true" title="依排版語言自動切換">排版</button>
-                    <button type="button" class="caption-mode-button" data-caption-mode="original" aria-pressed="false">原文</button>
-                    <button type="button" class="caption-mode-button" data-caption-mode="translated" aria-pressed="false">中文</button>
-                    <button type="button" class="caption-mode-button" data-caption-mode="bilingual" aria-pressed="false">雙語</button>
                     <button type="button" class="caption-mode-button" data-caption-mode="none" aria-pressed="false">無</button>
-                    <select id="captionModeSelect" class="sr-only" aria-label="字幕模式"><option value="auto">依排版語言</option><option value="original">原文</option><option value="none">無字幕</option><option value="translated">中文</option><option value="bilingual">雙語</option></select>
+                    <button type="button" class="caption-mode-button" data-caption-mode="translated" aria-pressed="false">中文</button>
+                    <button type="button" class="caption-mode-button" data-caption-mode="bilingual" aria-pressed="true">雙語</button>
+                    <select id="captionModeSelect" class="sr-only" aria-label="字幕模式"><option value="none">無</option><option value="translated">中文</option><option value="bilingual" selected>雙語</option></select>
                   </div>
                   <button class="chip-button format-button" id="captionFormatButton" type="button" title="切換畫面字幕呈現（不影響下載格式）">VTT</button>
                 </div>
@@ -703,7 +701,7 @@
         <p class="share-manager-notice" id="shareEmailUnavailable" hidden>尚未設定寄信服務（SMTP），無法寄送資料夾變更通知；不影響限定 Google 帳號觀看。請聯絡管理員設定通知寄信服務。</p>
         <label class="share-check"><input id="shareWatermarkEnabled" type="checkbox" checked> 顯示視覺浮水印（含已驗證的收件者與時間）</label>
         <label for="shareWatermarkText">浮水印文字<input id="shareWatermarkText" type="text" maxlength="80" value="僅供授權觀看"></label>
-        <label class="share-check"><input id="shareSubtitlesEnabled" type="checkbox" checked> 允許觀看現有字幕（原文／中文／雙語）</label>
+        <label class="share-check"><input id="shareSubtitlesEnabled" type="checkbox" checked> 允許觀看現有字幕（中文／雙語）</label>
         <label class="share-check"><input id="shareChaptersEnabled" type="checkbox"> 公開影片小節（唯讀與跳播）</label>
         <p class="share-manager-help">浮水印僅供嚇阻，不是 DRM；隱藏下載按鈕也無法防止錄影、截圖或技術性下載。</p>
         <button class="share-primary" id="shareCreateButton" type="submit">建立分享連結</button>

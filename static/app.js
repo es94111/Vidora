@@ -306,17 +306,15 @@ function activeCaptionLanguageDefault() {
 }
 
 function playerCaptionMode() {
-  return VidoraCaptions.captionMode(state.video?.settings, state.activeSubtitleLayout);
+  return VidoraCaptions.playbackMode(state.video?.settings, state.activeSubtitleLayout);
 }
 
 function playerCaptionSelection() {
-  const settings = state.video?.settings || {};
-  return settings.caption_mode === "none" ? "none"
-    : canonicalCaptionLanguage(settings.caption_language_override) || "auto";
+  return playerCaptionMode();
 }
 
 function selectPlayerCaptionMode(mode) {
-  if (!state.video) return;
+  if (!state.video || !["none", "translated", "bilingual"].includes(mode)) return;
   state.video.settings = { ...state.video.settings,
     caption_language_override: canonicalCaptionLanguage(mode) };
   $("#captionModeSelect").value = mode;
@@ -2266,7 +2264,7 @@ const captionEngine = VidoraCaptions.create({
   schema: () => state.config.caption_style,
   data: () => state.video ? {
     id: state.video.id, revision: state.video.current_subtitle_revision || 0,
-    duration_ms: state.video.duration_ms, settings: state.video.settings,
+    duration_ms: state.video.duration_ms, settings: state.video.settings, mode: playerCaptionMode(),
     segments: activeSegments(), translation_cues: activeTranslationCues(), layout: state.activeSubtitleLayout,
   } : null,
   onStyleInput: () => saveSettings(),
@@ -4694,7 +4692,7 @@ function persistPlaybackProgress() {
 }
 
 function cycleCaptionMode() {
-  const modes = ["auto", "none", "original", "translated", "bilingual"];
+  const modes = ["none", "translated", "bilingual"];
   const select = $("#captionModeSelect");
   selectPlayerCaptionMode(modes[(modes.indexOf(select.value) + 1) % modes.length]);
 }

@@ -154,6 +154,18 @@ await check("server schema and normalisation parity", () => {
     assert.deepEqual(plain(api.normaliseValues(settings, schema)), expected, JSON.stringify(settings));
   }
   assert.equal(api.captionMode(null, null), "bilingual");
+  assert.equal(api.playbackMode(null, null), "bilingual");
+  for (const layoutMode of ["original", "translated", "bilingual"]) {
+    const layout = { language_mode: layoutMode };
+    const expected = layoutMode === "original" ? "bilingual" : layoutMode;
+    assert.equal(api.playbackMode({ caption_mode: "auto" }, layout), expected);
+    for (const override of ["original", "translated", "bilingual"]) {
+      const settings = { caption_language_override: override };
+      assert.equal(api.captionMode(settings, layout), override, "raw language resolution retains original support");
+      assert.equal(api.playbackMode(settings, layout), override === "original" ? "bilingual" : override);
+      assert.equal(api.playbackMode({ ...settings, caption_mode: "none" }, layout), "none");
+    }
+  }
   assert.equal(api.normaliseStyle(null, schema).fontSize, schema.fields.find((field) => field.key === "font_size").default);
   assert.equal(api.normaliseValues({ font_size: [48] }, schema).font_size, 22);
   assert.equal(api.normaliseValues({ font_size: "0x20" }, schema).font_size, 22);

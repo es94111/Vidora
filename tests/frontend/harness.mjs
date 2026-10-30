@@ -870,15 +870,18 @@ evaluate("state.video = " + JSON.stringify({
 byId("videoPlayer").hidden = false;
 byId("videoPlayer").currentTime = 0.5;
 for (const mode of ["bilingual", "original", "translated"]) {
+  evaluate("state.video.settings = " + JSON.stringify({ ...DEFAULT_SETTINGS, caption_language_override: null }));
   evaluate(`state.activeSubtitleLayout = ${JSON.stringify({ language_mode: mode, layouts: [{
     cue_id: 9, source_lines: mode === "translated" ? [] : ["source", " phrase"],
     translated_lines: mode === "original" ? [] : ["譯文", "測試"],
   }] })}`);
-  context.renderCurrentCaption();
-  assert.equal(context.playerCaptionMode(), mode);
+  context.applySettings();
+  const expected = mode === "original" ? "bilingual" : mode;
+  assert.equal(context.playerCaptionMode(), expected);
+  assert.equal(byId("captionModeSelect").value, expected, "the selector shows the effective supported mode");
   assert.equal(byId("captionSource").textContent, mode === "translated" ? "譯文測試" : "source phrase");
   assert.equal(byId("captionSource").dataset.speaker, undefined, "the overlay does not expose speaker metadata");
-  assert.equal(byId("captionTranslation").hidden, mode !== "bilingual");
+  assert.equal(byId("captionTranslation").hidden, expected !== "bilingual");
   const sourceFont = Number.parseFloat(byId("captionSource").style.fontSize);
   const translationFont = Number.parseFloat(byId("captionTranslation").style.fontSize);
   assert.ok(sourceFont > 0 && translationFont > 0, `${mode}: both caption roles keep a size`);
@@ -888,17 +891,32 @@ for (const mode of ["bilingual", "original", "translated"]) {
     assert.ok(sourceFont < translationFont,
       `${mode}: the original is smaller than the translation by default`);
   }
-  for (const override of ["bilingual", "original", "translated"]) {
+  for (const override of ["none", "translated", "bilingual"]) {
     context.selectPlayerCaptionMode(override);
     assert.equal(context.playerCaptionMode(), override);
-    assert.ok(byId("captionSource").textContent);
+    assert.equal(byId("captionModeSelect").value, override);
+    assert.equal(evaluate("state.video.settings.caption_mode"), override, "the selected mode is saved");
+    assert.equal(byId("captionOverlay").hidden, override === "none");
+    if (override !== "none") assert.ok(byId("captionSource").textContent);
     assert.equal(context.activeCaptionLanguageDefault(), mode, "player override never changes output default");
   }
-  context.selectPlayerCaptionMode("none");
-  assert.equal(byId("captionOverlay").hidden, true);
-  assert.equal(context.activeCaptionLanguageDefault(), mode);
-  context.selectPlayerCaptionMode("auto");
-  assert.equal(context.playerCaptionMode(), mode);
+  for (const removed of ["auto", "original"]) {
+    context.selectPlayerCaptionMode(removed);
+    assert.equal(context.playerCaptionMode(), "bilingual", "removed choices cannot be selected");
+  }
+  const playback = [byId("videoPlayer").src, byId("videoPlayer").currentTime, byId("videoPlayer").paused];
+  for (const next of ["none", "translated", "bilingual", "none", "translated", "bilingual"]) {
+    context.cycleCaptionMode();
+    assert.equal(byId("captionModeSelect").value, next, "keyboard cycling uses only the three choices");
+    assert.equal(context.playerCaptionMode(), next);
+  }
+  assert.deepEqual([byId("videoPlayer").src, byId("videoPlayer").currentTime, byId("videoPlayer").paused], playback);
+  evaluate("state.video.settings.caption_mode = 'original'; state.video.settings.caption_language_override = 'original'");
+  context.applySettings();
+  assert.equal(context.playerCaptionMode(), "bilingual", "saved original preferences fall back to bilingual");
+  assert.equal(byId("captionModeSelect").value, "bilingual");
+  assert.equal(byId("captionSource").textContent, "source phrase");
+  assert.equal(byId("captionTranslation").hidden, false);
 }
 evaluate("state.activeSubtitleLayout = null");
 evaluate("state.video = " + JSON.stringify({ ...VIDEOS[0], translation_cues: [], settings: { ...DEFAULT_SETTINGS,
@@ -976,7 +994,7 @@ for (const sourceOnly of [false, true]) {
   const segment = { id: 9, ordinal: 0, start_ms: 0, end_ms: 1000,
     source_text: sourceOnly ? "ABCD" : "", translated_text: sourceOnly ? "" : "甲乙丙丁" };
   for (const approved of [false, true]) {
-    for (const mode of ["bilingual", "original", "translated", "none"]) {
+    for (const mode of ["none", "translated", "bilingual"]) {
       evaluate("state.video = " + JSON.stringify({ ...VIDEOS[0], segments: [segment],
         settings: { ...DEFAULT_SETTINGS, caption_mode: mode === "none" ? "none" : "bilingual",
           caption_language_override: mode === "none" ? null : mode } }));
