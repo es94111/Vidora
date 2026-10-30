@@ -1177,7 +1177,8 @@ async function guestViewingControls() {
   }
   assert.equal(page.el("shareCaption_font_size").value, "30");
   assert.equal(page.el("shareCaption_font_color").value, "#ffef70");
-  assert.equal(page.el("shareCaptionOverlay").style.top, "55px");
+  assert.ok(Math.abs(Number.parseFloat(page.el("shareCaptionOverlay").style.top) - 55 / 3) < 0.001,
+    "shared captions scale their margin from the 1920×1080 style canvas to the 640×360 picture");
   assert.equal(page.styleSheet.cssRules[0].style.color, "#ffef70");
   const key = (value, extra = {}) => page.document.dispatch("keydown", { key: value, target: video, ...extra });
   await key("9"); assert.equal(video.currentTime, 108);
