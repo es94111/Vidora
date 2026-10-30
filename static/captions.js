@@ -463,7 +463,8 @@
         width: pictureWidth, height: pictureHeight,
         viewport: { left: left / width * 100, top: top / height * 100,
           width: pictureWidth / width * 100, height: pictureHeight / height * 100 },
-        scale: Math.min(pictureWidth / intrinsicWidth, pictureHeight / intrinsicHeight),
+        // Match the ASS export's fixed style canvas, not the media resolution.
+        scale: Math.min(pictureWidth / 1920, pictureHeight / 1080),
       };
     }
 

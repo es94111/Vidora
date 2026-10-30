@@ -38,6 +38,12 @@ Vidora 是一個私密、以逐字稿為優先的影片學習工作區。v1 版�
 - 可選擇使用 ChatGPT Desktop 本機 stdio MCP，以唯讀方式搜尋 Vidora 錯誤紀錄；設定與隱私限制見[本機 MCP 說明](docs/chatgpt-mcp.md)。
 - 保留先前的字幕修訂版本與閱讀素材版本，因此取代來源、重新轉錄、翻譯或編輯字幕都不會破壞先前的結果。
 
+## 字幕顯示大小
+
+播放字幕依實際可見的影片畫面縮放，與 ASS 匯出共用 1920×1080 樣式座標，不會因原始影片解析度較低、切換 WebM 或中繼資料載入而突然變大。預設字級 22 在 640×360 畫面約為 14px；放大播放器或進入全螢幕時會跟著畫面放大，雙語字幕仍保留原文較小、譯文為主的層級。
+
+可在 **字幕樣式 → 文字 → 字級** 繼續調整大小。播放縮放不修改字幕文字、時間碼、已儲存的樣式設定或匯出檔案。
+
 ## WebM 優先播放
 
 私人影片、單片分享與資料夾分享共用 WebM 優先播放策略。伺服器在有授權的播放請求中，按需以 FFmpeg 產生真正的 VP9／Opus WebM 副本（最高 1280×720、30 fps，保持比例、不放大原片）。不只是改副檔名或 MIME。瀏覽器不支援 WebM、副本尚在準備、FFmpeg／編碼器不可用或轉檔失敗時，仍嘗試播放原始影片；回退是否能播放仍取決於瀏覽器對原始編碼的支援。正常播放、背景準備與回退不顯示技術狀態；只有實際播放失敗、連線中斷或來源變更時才提示觀看者，恢復可播放後會清除播放錯誤提示。
@@ -236,7 +242,7 @@ python3 -m unittest discover -s tests -t .
 | `tests/test_embed_captions.py` | 內嵌字幕副本、格式與語言選擇 |
 | `tests/test_summaries.py` | 逐字稿行、分段切分與分塊摘要產生 |
 | `tests/test_captions.py` | 依字幕設定產生 ASS 樣式、VTT／SRT 輸出 |
-| `tests/frontend/captions-layout-harness.mjs` | 使用 `node tests/frontend/captions-layout-harness.mjs` 執行 19 項真實 Chrome 檢查：長字串／雙語、窄畫面、黑邊、ASS 變形、原生字幕與全螢幕的可見範圍（需要本機 Chrome） |
+| `tests/frontend/captions-layout-harness.mjs` | 使用 `node tests/frontend/captions-layout-harness.mjs` 執行 21 項真實 Chrome 檢查：跨影片解析度的字幕大小、長字串／雙語、窄畫面、黑邊、ASS 變形、原生字幕與全螢幕的可見範圍（需要本機 Chrome） |
 | `tests/test_subtitle_editing.py` | 批次操作、修訂版本、衝突與編輯 API |
 | `tests/test_reading_exports.py` | 閱讀成品來源追溯與分開下載 |
 | `tests/test_chat.py` | 儲存的對話、生成記錄、取消、視覺能力、問題持續保存與 Ask AI 上下文（快照時間、摘要修訂版本、鄰近片段） |

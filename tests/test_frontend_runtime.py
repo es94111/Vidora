@@ -93,7 +93,7 @@ class SharedCaptionRuntimeTests(unittest.TestCase):
             input=json.dumps({"schema": captions.style_schema(), "normalisationCases": fixtures}),
         )
         self.assertEqual(result.returncode, 0, f"caption harness failed:\n{result.stdout}\n{result.stderr}")
-        self.assertIn("CAPTIONS_HARNESS_OK 17", result.stdout)
+        self.assertIn("CAPTIONS_HARNESS_OK 18", result.stdout)
 
 
 if __name__ == "__main__":

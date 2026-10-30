@@ -163,6 +163,32 @@ async function layoutChecks(schema) {
     }
     view.destroy(); checks.push(name);
   }
+  for (const format of ["ass", "vtt"]) {
+    const sized = fixture({ nativeTrack: true, source: "Short caption", translation: "清楚但不遮擋畫面的字幕",
+      settings: { caption_format: format } });
+    const expected = defaults.font_size * 1.9 / 3;
+    const cueRule = [...document.querySelector("link[data-vidora-captions]").sheet.cssRules].find((rule) =>
+      rule.selectorText?.includes(sized.player.getAttribute("data-vidora-caption-engine")) && rule.selectorText.endsWith("::cue"));
+    for (const [width, height] of [[320, 180], [640, 360], [1280, 720], [1920, 1080], [3840, 2160]]) {
+      sized.intrinsic(width, height); await settle();
+      require(Math.abs(parseFloat(getComputedStyle(sized.translation).fontSize) - expected) < 0.01,
+        `${format}: ${width}×${height} must not inflate subtitles on the same 640×360 picture`);
+      require(Math.abs(parseFloat(cueRule.style.fontSize) - expected) < 0.01,
+        `${format}: the native subtitle size must match the overlay size`);
+      if (format === "ass") {
+        sized.bounded(`${format}: resolution-independent size`);
+        const source = sized.source.getBoundingClientRect();
+        const translation = sized.translation.getBoundingClientRect();
+        require(Math.max(source.bottom, translation.bottom) - Math.min(source.top, translation.top) < sized.picture().height * 0.2,
+          "short bilingual subtitles should occupy less than a fifth of the picture height");
+      }
+    }
+    sized.container.style.width = "960px"; sized.container.style.height = "540px";
+    await settle();
+    require(Math.abs(parseFloat(getComputedStyle(sized.translation).fontSize) - expected * 1.5) < 0.01,
+      `${format}: subtitles should grow with the displayed picture`);
+    sized.destroy(); checks.push(`${format} resolution-independent caption sizing and display resize`);
+  }
   const view = fixture({ width: 640, height: 640, approved: true });
   view.intrinsic(1080, 1920); view.bounded("metadata aspect change");
   view.container.style.width = "200px"; view.container.style.height = "120px";

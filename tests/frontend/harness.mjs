@@ -2289,8 +2289,8 @@ assert.equal(control("outline_width").value, "3", "the outline width comes back 
 assert.equal(control("shadow_depth").value, "2", "the shadow depth comes back to the panel");
 assert.equal(control("caption_alignment").value, "7", "the nine-grid value comes back");
 assert.equal(control("bold").checked, true, "a boolean style comes back");
-assert.match(byId("captionSource").style.webkitTextStroke, /^[1-9]\d*(?:\.\d+)?px /,
-  "the scaled outline reaches the caption line");
+assert.equal(byId("captionSource").style.webkitTextStroke, "0.5px #000000",
+  "the outline scales from the 1920×1080 style canvas to the 320×180 picture");
 assert.ok(byId("captionSource").style.transform.includes("rotate(15deg)"), "rotation reaches the overlay");
 assert.ok(byId("captionSource").style.letterSpacing === "2px", "spacing reaches the overlay");
 

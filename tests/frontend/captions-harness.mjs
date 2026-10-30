@@ -160,6 +160,54 @@ await check("server schema and normalisation parity", () => {
   assert.equal(api.styleSchema({ fields: [{ key: "__proto__", type: "text" }] }).fields.length, 0);
 });
 
+await check("caption sizing follows the picture, not the source resolution", () => {
+  for (const format of ["ass", "vtt"]) {
+    const env = environment();
+    const data = captionData();
+    data.settings.caption_format = format;
+    const view = env.create(data);
+    view.player.videoWidth = 0; view.player.videoHeight = 0;
+    view.engine.apply();
+    const expected = 22 * 1.9 / 3;
+    assert.ok(Math.abs(Number.parseFloat(view.translation.style.fontSize) - expected) < 0.01,
+      "a 640×360 picture uses the 1920×1080 style canvas even before metadata loads");
+    const appearance = () => ({
+      source: view.source.style.fontSize, translation: view.translation.style.fontSize,
+      native: env.styleSheet.cssRules.map((rule) => rule.style.fontSize),
+      left: view.overlay.style.left, top: view.overlay.style.top,
+      width: view.overlay.style.width, height: view.overlay.style.height,
+      payload: view.engine.nativePayload(),
+    });
+    const initial = appearance();
+    const prepared = view.track.src;
+    for (const [width, height] of [[320, 180], [640, 360], [1280, 720], [1920, 1080], [3840, 2160]]) {
+      view.player.videoWidth = width; view.player.videoHeight = height;
+      view.player.dispatch("loadedmetadata"); view.player.dispatch("resize");
+      assert.deepEqual(appearance(), initial, `${format}: ${width}×${height} retains the same caption appearance`);
+      assert.equal(view.track.src, prepared, "resolution-only changes need not rebuild the native track");
+    }
+    data.settings.font_size = 30;
+    view.engine.apply();
+    assert.ok(Math.abs(Number.parseFloat(view.translation.style.fontSize) - 19) < 0.01,
+      "the saved font-size control still changes the rendered size");
+    assert.ok(Math.abs(Number.parseFloat(env.styleSheet.cssRules[0].style.fontSize) - 19) < 0.01);
+    view.player.width = 1280; view.player.height = 720;
+    for (const fullscreenElement of [view.container, view.player]) {
+      env.doc.fullscreenElement = fullscreenElement; env.doc.dispatch("fullscreenchange");
+      assert.ok(Math.abs(Number.parseFloat(view.translation.style.fontSize) - 38) < 0.01,
+        "larger fullscreen pictures scale the selected subtitle size proportionally");
+      assert.equal(env.styleSheet.cssRules[0].style.fontSize, "38.00px");
+    }
+    env.doc.fullscreenElement = null;
+    view.player.width = 640; view.player.height = 640;
+    env.doc.dispatch("fullscreenchange");
+    assert.ok(Math.abs(Number.parseFloat(view.translation.style.fontSize) - 19) < 0.01,
+      "letterboxing does not enlarge captions beyond the visible picture");
+    assert.equal(data.settings.font_size, 30, "resizing never overwrites the user's selected size");
+    view.engine.destroy();
+  }
+});
+
 await check("configurable controls and isolated instances", () => {
   const env = environment();
   const data = captionData();
@@ -342,8 +390,8 @@ await check("ASS inline font runs and honest native fallback", () => {
   view.engine.apply();
   assert.equal(view.source.textContent, "normallargebounded");
   assert.equal(view.source.children[1].className, "caption-inline-run");
-  assert.equal(view.source.children[1].style.fontSize, "76px");
-  assert.equal(view.source.children[2].style.fontSize, "760px");
+  assert.ok(Math.abs(Number.parseFloat(view.source.children[1].style.fontSize) - 40 * 1.9 / 3) < 0.001);
+  assert.ok(Math.abs(Number.parseFloat(view.source.children[2].style.fontSize) - 400 * 1.9 / 3) < 0.001);
   assert.ok(!view.engine.nativePayload().includes("{\\fs"));
   view.engine.destroy();
 });
