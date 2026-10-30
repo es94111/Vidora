@@ -1398,13 +1398,13 @@
       message("shareAskNotice", "瀏覽器未授權剪貼簿存取，請手動選取文字複製。");
     }
   }
-  function appendAskMessage(turn, showSuggestions = false) {
+  function appendAskMessage(turn) {
     const bubble = document.createElement("div");
     bubble.className = `chat-message ${turn.role}`;
     if (turn.pending) bubble.classList.add("pending");
     const role = document.createElement("span");
     role.className = "sr-only";
-    role.textContent = turn.role === "user" ? "你的問題" : "AI 回答";
+    role.textContent = turn.role === "user" ? "你的問題" : turn.pending ? "AI 正在回答" : "AI 回答";
     bubble.append(role);
     if (turn.role === "user") {
       const body = document.createElement("div");
@@ -1415,7 +1415,11 @@
       const answer = document.createElement("div");
       answer.className = "chat-answer share-ask-rich";
       if (turn.pending) {
-        answer.textContent = turn.content || "正在搜尋影片字幕…";
+        const typing = document.createElement("span");
+        typing.className = "ask-typing";
+        typing.setAttribute("aria-hidden", "true");
+        typing.append(...Array.from({ length: 3 }, () => document.createElement("span")));
+        answer.append(typing);
       } else {
         renderAnswerBlocks(answer, turn.content);
         const copy = document.createElement("button");
@@ -1440,14 +1444,6 @@
           usage.className = "chat-usage";
           usage.textContent = usageText;
           bubble.append(usage);
-        }
-        if (showSuggestions) {
-          const followups = window.VidoraAskSuggestions.render(turn.metadata?.suggestions, (question) => {
-            if (askBusy || askBlocked) return;
-            $("shareAskQuestion").value = question;
-            requestAskSubmit();
-          }, askBusy || Boolean(askBlocked));
-          if (followups) bubble.append(followups);
         }
         return bubble;
       }
@@ -1491,11 +1487,7 @@
   function renderAskHistory() {
     const list = $("shareAskHistory");
     list.replaceChildren();
-    let latestSuggestions = -1;
-    askHistory.forEach((turn, index) => {
-      if (turn.role === "assistant" && !turn.pending && turn.metadata?.suggestions) latestSuggestions = index;
-    });
-    askHistory.forEach((turn, index) => list.append(appendAskMessage(turn, index === latestSuggestions)));
+    askHistory.forEach((turn) => list.append(appendAskMessage(turn)));
     list.scrollTop = list.scrollHeight;
     updateAskControls();
   }
@@ -1680,11 +1672,7 @@
     askPromptDraft = "";
     askRequestId = window.crypto?.randomUUID?.() || `ask-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
     askHistory.push({ role: "user", content: question, local: true });
-    askHistory.push({
-      role: "assistant",
-      content: webSearch ? "正在搜尋影片字幕與網路資料…" : "正在搜尋影片字幕…",
-      pending: true,
-    });
+    askHistory.push({ role: "assistant", content: "", pending: true });
     if (askHistory.length > 200) askHistory = askHistory.slice(-200);
     $("shareAskQuestion").value = "";
     message("shareAskNotice", frameNotice);
@@ -1729,10 +1717,7 @@
           sources: Array.isArray(result.sources) ? result.sources : [],
           web_sources: Array.isArray(result.web_sources) ? result.web_sources : [],
           context: result.context && typeof result.context === "object" ? result.context : {},
-          metadata: {
-            ...(result.metadata && typeof result.metadata === "object" ? result.metadata : {}),
-            ...(result.suggestions ? { suggestions: result.suggestions } : {}),
-          },
+          metadata: result.metadata && typeof result.metadata === "object" ? result.metadata : {},
         });
       }
       if (askHistory.length > 200) askHistory = askHistory.slice(-200);

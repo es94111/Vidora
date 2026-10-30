@@ -399,9 +399,13 @@ class AskAiContractTests(unittest.TestCase):
     def test_initial_suggestions_offer_exactly_three_generic_questions(self):
         questions = re.findall(r'<button[^>]*data-question="([^"]+)"[^>]*>([^<]+)</button>', self.page)
         self.assertEqual([label for _, label in questions], ["核心觀念", "目前段落", "關鍵步驟"])
-        self.assertLess(self.page.index('src="/static/ask-suggestions.js"'), self.page.index('src="/static/app.js"'))
-        self.assertIn(".ask-followups .suggestion-chips button", self.css)
-        self.assertRegex(self.css, r"\.ask-followups \.suggestion-chips button\{[^}]*white-space:normal")
+        self.assertNotIn("ask-suggestions.js", self.page)
+        self.assertNotIn("ask-followups", self.css)
+
+    def test_a_pending_answer_shows_an_animation_instead_of_placeholder_text(self):
+        self.assertNotIn("正在搜尋影片字幕", self.script)
+        self.assertIn("ask-typing", self.script)
+        self.assertIn("@keyframes ask-typing-dot", self.css)
 
     def test_the_reset_button_is_wired_to_the_fixed_time(self):
         self.assertIn("askResetTimeButton", self.script)
