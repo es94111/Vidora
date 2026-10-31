@@ -14,9 +14,11 @@ import json
 import os
 import socket
 import tempfile
+import types
 import unittest
 import urllib.error
 import urllib.request
+import wave
 from pathlib import Path
 from unittest import mock
 
@@ -667,6 +669,272 @@ class GeminiTranscriptionTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as error:
             ai._gemini_transcript({"steps": []})
         self.assertIn("沒有回傳文字", str(error.exception))
+
+
+class FakeLiveClose(Exception):
+    """What the websockets client raises once the server closes the session."""
+
+    def __init__(self, code):
+        super().__init__(f"closed with {code}")
+        self.rcvd = types.SimpleNamespace(code=code)
+
+
+class FakeLiveConnection:
+    """A Live API socket that plays back canned frames and records the request.
+
+    The server only answers once the client sends ``audioStreamEnd``, so until
+    then a read simply times out, exactly as an idle real socket would.
+    """
+
+    def __init__(self, frames, close_code=1000, setup=None):
+        self.frames = list(frames)
+        self.setup = {"setupComplete": {}} if setup is None else setup
+        self.close_code = close_code
+        self.sent = []
+        self.closed = False
+        self.ended = False
+
+    def recv(self, timeout=None):
+        if self.setup is not None:
+            frame, self.setup = self.setup, None
+            return json.dumps(frame, ensure_ascii=False)
+        if not self.ended:
+            raise TimeoutError
+        if self.frames:
+            return json.dumps(self.frames.pop(0), ensure_ascii=False)
+        raise FakeLiveClose(self.close_code)
+
+    def send(self, raw):
+        message = json.loads(raw)
+        self.sent.append(message)
+        if message.get("realtimeInput", {}).get("audioStreamEnd"):
+            self.ended = True
+
+    def close(self):
+        self.closed = True
+
+    def audio(self):
+        return [
+            base64.b64decode(message["realtimeInput"]["audio"]["data"])
+            for message in self.sent
+            if isinstance(message.get("realtimeInput", {}).get("audio"), dict)
+        ]
+
+
+def live_wav(seconds, rate=16000):
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as clip:
+        clip.setnchannels(1)
+        clip.setsampwidth(2)
+        clip.setframerate(rate)
+        clip.writeframes(b"\x01\x00" * int(rate * seconds))
+    return buffer.getvalue()
+
+
+def live_transcript(text, start=None, end=None, language=""):
+    final = {"text": text}
+    if start is not None:
+        final["startOffset"] = f"{start}s"
+    if end is not None:
+        final["endOffset"] = f"{end}s"
+    if language:
+        final["languageCode"] = language
+    return {"serverContent": {"inputTranscription": final}}
+
+
+class GeminiLiveTranscriptionTests(unittest.TestCase):
+    """The ``-transcribe-live`` model streams the clip over the Live API socket."""
+
+    ENV = dict(GEMINI_ENV, VIDORA_TRANSCRIPTION_MODEL="gemini-3.5-transcribe-live")
+
+    def setUp(self):
+        ai._GEMINI_GATEWAYS.clear()
+        self.addCleanup(ai._GEMINI_GATEWAYS.clear)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.audio = Path(directory.name) / "speech.wav"
+        self.audio.write_bytes(live_wav(0.64))
+
+    def transcribe(self, connection, language="", env=None):
+        with mock.patch.dict(os.environ, env or self.ENV, clear=True), \
+                mock.patch.object(ai, "_live_connect", return_value=connection) as connect, \
+                mock.patch.object(ai, "_gemini_request", side_effect=AssertionError("unary API used")):
+            transcript = ai.transcribe_audio(str(self.audio), language)
+        return transcript, connect
+
+    def test_a_live_model_streams_the_clip_and_returns_its_turns(self):
+        connection = FakeLiveConnection([
+            live_transcript("hello world", 0.0, 0.9),
+        ])
+
+        transcript, connect = self.transcribe(connection)
+
+        url = connect.call_args.args[0]
+        self.assertEqual(
+            url,
+            "wss://generativelanguage.googleapis.com/ws/"
+            "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+            "?key=gemini-key",
+        )
+        self.assertEqual(connection.sent[0], {"setup": {
+            "model": "models/gemini-3.5-transcribe-live",
+            "generationConfig": {"responseModalities": ["TEXT"]},
+            "inputAudioTranscription": {},
+        }}, "audio waits for setupComplete")
+        chunks = connection.audio()
+        self.assertEqual([len(chunk) for chunk in chunks], [3200] * 6 + [1280],
+                         "100 ms of 16 kHz mono PCM per chunk")
+        self.assertTrue(all(
+            message["realtimeInput"]["audio"]["mimeType"] == "audio/pcm;rate=16000"
+            for message in connection.sent if isinstance(message.get("realtimeInput", {}).get("audio"), dict)
+        ))
+        self.assertEqual(connection.sent[-1], {"realtimeInput": {"audioStreamEnd": True}})
+        self.assertEqual(transcript["text"], "hello world")
+        self.assertEqual(transcript["language"], "")
+        self.assertTrue(transcript["segments"], "a transcript with a time span becomes cues")
+        self.assertNotIn("words", transcript["segments"][0],
+                         "the Live API reports no word timings, so none may be invented")
+        self.assertTrue(connection.closed)
+
+    def test_a_forced_language_is_sent_and_reported_back(self):
+        self.audio.write_bytes(live_wav(2.0))
+        connection = FakeLiveConnection([
+            live_transcript("你好世界", 0.0, 2.0, "cmn-Hans-CN"),
+        ])
+
+        transcript, _ = self.transcribe(connection, language="zh")
+
+        self.assertEqual(
+            connection.sent[0]["setup"]["inputAudioTranscription"],
+            {"languageCodes": ["cmn-Hans-CN"]},
+        )
+        self.assertEqual(transcript["language"], "zh")
+
+    def test_reported_turn_offsets_define_the_cue_times(self):
+        self.audio.write_bytes(live_wav(4.0))
+        connection = FakeLiveConnection([
+            live_transcript("你好世界", 0.0, 2.0),
+            live_transcript("Hello there", 2.0, 4.0),
+        ])
+
+        transcript, _ = self.transcribe(connection)
+
+        self.assertEqual(
+            [(segment["start"], segment["end"], segment["text"]) for segment in transcript["segments"]],
+            [(0.0, 2.0, "你好世界"), (2.0, 4.0, "Hello there")],
+        )
+        self.assertEqual(transcript["text"], "你好世界\nHello there")
+
+    def test_turns_without_offsets_share_the_clip_by_length(self):
+        self.audio.write_bytes(live_wav(4.0))
+        connection = FakeLiveConnection([
+            live_transcript("aa"),
+            live_transcript("bbbbbb"),
+        ])
+
+        transcript, _ = self.transcribe(connection)
+
+        segments = transcript["segments"]
+        self.assertEqual([segment["text"] for segment in segments], ["aa", "bbbbbb"])
+        self.assertEqual(segments[0]["start"], 0.0)
+        self.assertEqual(segments[0]["end"], 1.0, "two characters of eight take a quarter")
+        self.assertEqual(segments[1]["start"], 1.0)
+        self.assertEqual(segments[1]["end"], 4.0, "the estimate covers the whole clip")
+        spans = [(item["start"], item["end"]) for item in segments]
+        self.assertEqual(spans, sorted(spans))
+
+    def test_interim_transcriptions_are_ignored(self):
+        connection = FakeLiveConnection([
+            {"serverContent": {"interimInputTranscription": {"text": "hel"}}},
+            {"serverContent": {"interimInputTranscription": {"text": "hello"}}},
+        ])
+
+        with self.assertRaises(RuntimeError) as raised:
+            self.transcribe(connection)
+
+        self.assertEqual(str(raised.exception), "Gemini Live 轉錄服務沒有回傳文字，請稍後重試。")
+
+    def test_a_server_error_is_reported_without_the_key(self):
+        connection = FakeLiveConnection([
+            {"error": {"code": 400, "message": "rejected wss://host/ws?key=gemini-key"}},
+        ])
+
+        with self.assertRaises(RuntimeError) as raised:
+            self.transcribe(connection)
+
+        message = str(raised.exception)
+        self.assertTrue(message.startswith("Gemini Live 轉錄失敗"), message)
+        self.assertNotIn("gemini-key", message)
+        self.assertIn("***", message)
+
+    def test_a_missing_websocket_path_is_retried_without_the_mount_prefix(self):
+        connection = FakeLiveConnection([
+            live_transcript("hi", 0.0, 0.5),
+        ])
+        attempts = []
+
+        def connect(url, **options):
+            attempts.append(url)
+            if len(attempts) == 1:
+                raise ai._LiveHttpError(404)
+            return connection
+
+        env = dict(
+            self.ENV,
+            VIDORA_TRANSCRIPTION_BASE_URL="https://gateway.example/proxy/v1beta",
+        )
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(ai, "_live_connect", side_effect=connect), \
+                mock.patch.object(ai, "_gemini_request", side_effect=AssertionError("unary API used")):
+            transcript = ai.transcribe_audio(str(self.audio), "")
+
+        self.assertEqual(len(attempts), 2)
+        self.assertTrue(attempts[0].startswith(
+            "wss://gateway.example/proxy/v1beta/ws/"
+            "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+        ), attempts[0])
+        self.assertTrue(attempts[1].startswith(
+            "wss://gateway.example/ws/"
+            "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+        ), attempts[1])
+        self.assertEqual(transcript["text"], "hi")
+
+    def test_a_rejected_handshake_reports_the_auth_hint(self):
+        with mock.patch.dict(os.environ, self.ENV, clear=True), \
+                mock.patch.object(ai, "_live_connect", side_effect=ai._LiveHttpError(403)), \
+                mock.patch.object(ai, "_gemini_request", side_effect=AssertionError("unary API used")):
+            with self.assertRaises(RuntimeError) as raised:
+                ai.transcribe_audio(str(self.audio), "")
+
+        self.assertIn("HTTP 403", str(raised.exception))
+        self.assertIn(ai.AUTH_FAILURE_HINT, str(raised.exception))
+
+    def test_the_endpoint_is_never_used_by_the_unary_payload(self):
+        provider = ai._gemini_transcription_provider({
+            "api_key": "admin-configured-key",
+            "base_url": "https://generativelanguage.googleapis.com/v1beta",
+            "model": "gemini-3.5-transcribe-live",
+            "model_is_explicit": True,
+        })
+        connection = FakeLiveConnection([
+            live_transcript("hi", 0.0, 0.5),
+        ])
+        with mock.patch.object(ai, "_live_connect", return_value=connection):
+            ai._gemini_transcribe(provider, str(self.audio))
+
+        self.assertEqual(connection.sent[0]["setup"]["model"], "models/gemini-3.5-transcribe-live")
+
+    def test_a_connection_that_ends_without_final_text_is_reported(self):
+        with self.assertRaises(RuntimeError) as raised:
+            self.transcribe(FakeLiveConnection([]))
+
+        self.assertEqual(str(raised.exception), "Gemini Live 轉錄服務沒有回傳文字，請稍後重試。")
+
+    def test_an_abnormal_close_without_final_text_is_reported(self):
+        with self.assertRaises(RuntimeError) as raised:
+            self.transcribe(FakeLiveConnection([], close_code=1011))
+
+        self.assertIn("Gemini Live 轉錄連線中斷", str(raised.exception))
 
 
 class GatewayTranscriptionTests(unittest.TestCase):

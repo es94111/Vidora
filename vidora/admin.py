@@ -736,6 +736,10 @@ def _transcription_test_error(error):
         "Gemini 轉錄服務沒有收到音訊", "Gemini 轉錄服務沒有回傳文字", ai.MISSING_AUDIO_HINT,
     )):
         return message
+    if isinstance(error, RuntimeError) and message.startswith("無法連線 Gemini Live 轉錄"):
+        return "無法連線至 Gemini Live 轉錄服務；請檢查服務網址、金鑰與網路 WebSocket 連線。"
+    if isinstance(error, RuntimeError) and message.startswith("Gemini Live 轉錄"):
+        return message
     if isinstance(error, RuntimeError) and message.startswith("無法連線至 AI 服務："):
         return "無法連線至轉錄服務；請檢查服務網址與伺服器網路設定。"
     return "轉錄測試失敗；未保存音訊或供應商回應內容。請確認模型、端點與音訊格式。"
@@ -909,11 +913,15 @@ def _model_role(identifier, methods=()):
     value = str(identifier or "").casefold()
     tokens = [token for token in _MODEL_SEPARATOR.split(value) if token]
     method_set = {str(method).casefold() for method in methods if isinstance(method, str)}
+    # A speech-to-text name wins over the transport: Gemini 3.5 Transcribe has a
+    # unary ``gemini-3.5-transcribe`` and a streaming ``-live`` variant, and both
+    # belong under transcription even though the live one advertises
+    # ``bidiGenerateContent``.
+    if any(token.startswith(prefix) for token in tokens for prefix in _MODEL_TRANSCRIPTION_PREFIXES):
+        return "transcription"
     if (method_set & _MODEL_UNSUPPORTED_METHODS
             or any(token.startswith(prefix) for token in tokens for prefix in ("realtime", "live", "bidi"))):
         return "unsupported"
-    if any(token.startswith(prefix) for token in tokens for prefix in _MODEL_TRANSCRIPTION_PREFIXES):
-        return "transcription"
     if ("speech" in tokens and tokens.index("speech") + 1 < len(tokens)
             and tokens[tokens.index("speech") + 1].isdigit()):
         return "unsupported"

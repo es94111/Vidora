@@ -5,17 +5,20 @@ import http.client
 import ipaddress
 import json
 import os
+import queue
 import re
 import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import wave
 from pathlib import Path
 
 from . import admin, usage
@@ -42,6 +45,17 @@ GEMINI_TRANSCRIPTION_MODEL = "gemini-3.5-transcribe"
 # the native API under /v1beta, whatever path the address is configured with.
 GEMINI_MODEL_PREFIXES = ("gemini", "gemma", "models/gemini", "models/gemma")
 GEMINI_TIMEOUT = 300
+# Gemini 3.5 Transcribe has a unary model and a streaming one. The streaming
+# model speaks the Live API over a WebSocket, and the clip's 16 kHz mono PCM is
+# fed through it in 100 ms chunks. The API reports finalized text per spoken
+# turn, not per word, and a session stops accepting audio after ten minutes;
+# Vidora's clips are at most four minutes, so one session covers one clip.
+GEMINI_LIVE_MODEL_MARKER = "-transcribe-live"
+GEMINI_LIVE_PATH = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+GEMINI_LIVE_CHUNK_BYTES = 3200
+GEMINI_LIVE_SETUP_TIMEOUT = 30
+GEMINI_LIVE_IDLE_SECONDS = 5.0
+GEMINI_LIVE_COLLECT_SECONDS = GEMINI_TIMEOUT
 
 # Meta's Muse speech-to-text model has its own file API. One multipart request
 # returns speaker turns, and DIARIZATION gives both model-side voice activity
@@ -155,6 +169,13 @@ _CJK_CHAR = re.compile(r"[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]"
 _PUNCTUATION_BEFORE = re.compile(r"^[,.;:!?%…—–、。，；：！？）】」』)\]}]")
 _PUNCTUATION_AFTER = re.compile(r"[(\[{（「『【]$")
 _OFFSET_SECONDS = re.compile(r"\s*([0-9]+(?:\.[0-9]+)?)\s*s?\s*")
+# Live transcription reports a whole spoken turn at once. Cutting it into cues
+# needs word-like pieces: CJK has no spaces, so each such character is a piece,
+# while a run of other non-space characters stays one piece.
+_LIVE_TOKEN = re.compile(
+    r"[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]"
+    r"|[^\s\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]+"
+)
 _VERSION_SEGMENT = re.compile(r"v[0-9]+[a-z]*")
 # Gemini puts the wait for a rate-limited request in the error body.
 _RETRY_DELAY_FIELD = re.compile(r'"retryDelay"\s*:\s*"?([0-9]+(?:\.[0-9]+)?)s')
@@ -965,13 +986,469 @@ def _gemini_api_roots(base_url):
     return roots
 
 
+def _is_gemini_live_transcription_model(model):
+    """Whether a Gemini model is the Live API streaming transcription variant."""
+    name = str(model or "").strip().lower()
+    if name.startswith("models/"):
+        name = name[len("models/"):]
+    return GEMINI_LIVE_MODEL_MARKER in name
+
+
+def _live_field(value, name):
+    """A protobuf JSON field, accepting both camelCase and snake_case."""
+    if not isinstance(value, dict):
+        return None
+    if name in value:
+        return value[name]
+    snake = re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+    return value.get(snake)
+
+
+def _live_message(raw):
+    """Decode one server frame; an unknown frame is ignored, not fatal."""
+    if isinstance(raw, (bytes, bytearray, memoryview)):
+        raw = bytes(raw).decode("utf-8", "replace")
+    try:
+        message = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return message if isinstance(message, dict) else {}
+
+
+def _live_detail(value, api_key):
+    """A provider message safe to show: never the key, never the full URL."""
+    text = str(value or "")
+    if api_key:
+        text = text.replace(api_key, "***")
+        text = text.replace(urllib.parse.quote(api_key), "***")
+    return " ".join(text.split())[:300]
+
+
+def _live_error_message(value):
+    if isinstance(value, dict):
+        for key in ("message", "status", "code"):
+            if value.get(key):
+                return str(value[key])
+        return "未知錯誤"
+    return str(value or "未知錯誤")
+
+
+def _live_http_message(status):
+    message = f"Gemini Live 轉錄連線失敗（HTTP {status}）；供應商回應內容未保存。"
+    if status in (401, 403):
+        message += AUTH_FAILURE_HINT
+    elif status == 404:
+        message += "請確認服務支援 Live API，或改用非串流的 gemini-3.5-transcribe。"
+    return message
+
+
+class _LiveHttpError(RuntimeError):
+    """A Live API WebSocket handshake that answered with an HTTP status."""
+
+    def __init__(self, status):
+        self.status = status
+        super().__init__(_live_http_message(status))
+
+
+def _live_http_status(error):
+    """The HTTP status of a rejected handshake, when the client exposes one."""
+    for holder in (error, getattr(error, "response", None)):
+        for name in ("status_code", "status"):
+            status = getattr(holder, name, None)
+            if status is None:
+                continue
+            try:
+                return int(status)
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
+def _live_close_is_clean(error):
+    """Whether a WebSocket close was the normal 1000 completion."""
+    close = getattr(error, "rcvd", None) or getattr(error, "sent", None)
+    code = getattr(close, "code", None)
+    if code is None:
+        code = getattr(error, "code", None)
+    return code == 1000
+
+
+def _gemini_live_urls(roots, api_key):
+    """WebSocket candidates for the native roots, key kept in the query string.
+
+    The documented endpoint has no /v1beta prefix, but a proxy may mount the
+    whole native API under one, so that mount is tried first when there is one.
+    """
+    urls = []
+    for root in roots:
+        parts = urllib.parse.urlsplit(str(root).rstrip("/"))
+        scheme = "wss" if parts.scheme == "https" else "ws"
+        paths = [GEMINI_LIVE_PATH]
+        path = parts.path.rstrip("/")
+        if path and path != f"/{GEMINI_BASE_VERSION}":
+            paths.insert(0, f"{path}{GEMINI_LIVE_PATH}")
+        for candidate in paths:
+            url = f"{scheme}://{parts.netloc}{candidate}?{urllib.parse.urlencode({'key': api_key})}"
+            if url not in urls:
+                urls.append(url)
+    return urls
+
+
+def _gemini_live_pcm(audio_path):
+    """Raw 16 kHz mono 16-bit PCM for the Live API, converting when needed."""
+    try:
+        with wave.open(str(audio_path), "rb") as clip:
+            if (clip.getnchannels(), clip.getsampwidth(), clip.getframerate()) == (1, 2, 16000):
+                frames = clip.getnframes()
+                return clip.readframes(frames), frames / 16000
+    except (wave.Error, EOFError):
+        pass
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("Gemini Live 轉錄需要 16 kHz 單聲道 WAV；找不到 FFmpeg 可轉換其他音訊。")
+    result = subprocess.run(
+        [
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(audio_path),
+            "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-acodec", "pcm_s16le", "pipe:1",
+        ],
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", "replace")[-500:]
+        raise RuntimeError(f"FFmpeg 音訊轉換失敗：{detail}")
+    return result.stdout, len(result.stdout) / 32000
+
+
+def _live_connect(url, **options):
+    """Open one Live API WebSocket, with the package imported only on this path."""
+    try:
+        from websockets.sync.client import connect
+    except ImportError as error:
+        raise RuntimeError(
+            "Gemini Live 轉錄需要 websockets 套件，請安裝 requirements.txt 的相依套件。"
+        ) from error
+    return connect(url, **options)
+
+
+def _live_await_setup(connection, api_key):
+    """Wait for ``setupComplete``; audio must not be sent before it."""
+    deadline = time.monotonic() + GEMINI_LIVE_SETUP_TIMEOUT
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(
+                f"Gemini Live 轉錄工作階段在 {GEMINI_LIVE_SETUP_TIMEOUT} 秒內未就緒。"
+            )
+        try:
+            raw = connection.recv(timeout=remaining)
+        except TimeoutError as error:
+            raise RuntimeError(
+                f"Gemini Live 轉錄工作階段在 {GEMINI_LIVE_SETUP_TIMEOUT} 秒內未就緒。"
+            ) from error
+        except Exception as error:
+            detail = _live_detail(error, api_key) or type(error).__name__
+            raise RuntimeError(f"Gemini Live 轉錄工作階段建立失敗：{detail}") from error
+        message = _live_message(raw)
+        error = message.get("error")
+        if error:
+            detail = _live_detail(_live_error_message(error), api_key)
+            raise RuntimeError(f"Gemini Live 轉錄工作階段建立失敗：{detail}")
+        if _live_field(message, "setupComplete") is not None:
+            return
+
+
+def _live_close_failure(messages, detail, api_key):
+    """The most useful message for a connection that ended mid-session."""
+    while True:
+        try:
+            message = messages.get_nowait()
+        except queue.Empty:
+            break
+        error = message.get("error") if isinstance(message, dict) else None
+        if error:
+            return f"Gemini Live 轉錄失敗：{_live_detail(_live_error_message(error), api_key)}"
+    suffix = f"：{detail}" if detail else ""
+    return f"Gemini Live 轉錄連線中斷{suffix}"
+
+
+def _live_send_pcm(connection, pcm, messages, errors, api_key):
+    """Stream the clip in 100 ms chunks, stopping as soon as the socket fails."""
+    for offset in range(0, len(pcm), GEMINI_LIVE_CHUNK_BYTES):
+        if not errors.empty():
+            _, detail = errors.get()
+            raise RuntimeError(_live_close_failure(messages, detail, api_key))
+        chunk = base64.b64encode(pcm[offset:offset + GEMINI_LIVE_CHUNK_BYTES]).decode("ascii")
+        try:
+            connection.send(json.dumps({"realtimeInput": {"audio": {
+                "data": chunk,
+                "mimeType": "audio/pcm;rate=16000",
+            }}}))
+        except Exception as error:
+            detail = _live_detail(error, api_key) or type(error).__name__
+            raise RuntimeError(_live_close_failure(messages, detail, api_key)) from error
+
+
+def _live_collect(messages, errors, api_key):
+    """Collect finalized utterances until the server goes quiet.
+
+    A finalized transcript is emitted when a spoken turn ends, and the stream
+    has no explicit "everything is done" frame, so the end of a batch is the
+    connection closing or a few quiet seconds after ``audioStreamEnd``.
+    """
+    utterances = []
+    latest_usage = None
+    last_event = time.monotonic()
+    deadline = last_event + GEMINI_LIVE_COLLECT_SECONDS
+    while True:
+        now = time.monotonic()
+        idle_left = GEMINI_LIVE_IDLE_SECONDS - (now - last_event)
+        total_left = deadline - now
+        if idle_left <= 0 or total_left <= 0:
+            break
+        try:
+            message = messages.get(timeout=min(idle_left, total_left, 0.5))
+        except queue.Empty:
+            continue
+        last_event = time.monotonic()
+        if message is _LIVE_CLOSED:
+            clean, detail = errors.get() if not errors.empty() else (False, "")
+            if utterances:
+                break
+            if clean:
+                break
+            raise RuntimeError(_live_close_failure(messages, detail, api_key))
+        error = message.get("error")
+        if error:
+            detail = _live_detail(_live_error_message(error), api_key)
+            raise RuntimeError(f"Gemini Live 轉錄失敗：{detail}")
+        found = _live_field(message, "usageMetadata")
+        if isinstance(found, dict):
+            latest_usage = found
+        content = _live_field(message, "serverContent")
+        if not isinstance(content, dict):
+            continue
+        final = _live_field(content, "inputTranscription")
+        if not isinstance(final, dict):
+            continue
+        text = str(final.get("text") or "").strip()
+        if not text:
+            continue
+        utterances.append({
+            "text": text,
+            "start": _duration_seconds(_live_field(final, "startOffset")),
+            "end": _duration_seconds(_live_field(final, "endOffset")),
+            "language": str(_live_field(final, "languageCode") or "").strip(),
+        })
+    return utterances, latest_usage
+
+
+def _duration_seconds(value):
+    """A protobuf Duration such as ``"1.5s"`` or ``{"seconds": 1, "nanos": 5e8}``."""
+    if isinstance(value, dict):
+        try:
+            return float(value.get("seconds") or 0) + float(value.get("nanos") or 0) / 1e9
+        except (TypeError, ValueError):
+            return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return _offset_seconds(value)
+
+
+def _gemini_language_from_tag(tag):
+    """The provider language code behind a BCP-47 tag the Live API reported."""
+    value = str(tag or "").strip()
+    if not value:
+        return ""
+    for code, bcp in GEMINI_LANGUAGE_CODES.items():
+        if bcp.casefold() == value.casefold():
+            return code
+    return value.replace("_", "-").split("-", 1)[0].lower()
+
+
+def _live_tokens(text):
+    """Split a finalized utterance into word-like pieces for cue building."""
+    tokens = []
+    for token in _LIVE_TOKEN.findall(str(text or "")):
+        while _display_width(token) > GEMINI_SEGMENT_MAX_WIDTH:
+            cut = 1
+            for index in range(1, len(token) + 1):
+                if _display_width(token[:index]) > GEMINI_SEGMENT_MAX_WIDTH:
+                    break
+                cut = index
+            tokens.append(token[:cut])
+            token = token[cut:]
+        if token:
+            tokens.append(token)
+    return tokens
+
+
+def _live_words(utterance):
+    """Interpolate word-like times inside one utterance, for cue cutting only."""
+    tokens = _live_tokens(utterance["text"])
+    weights = [max(1, _display_width(token)) for token in tokens]
+    total = float(sum(weights)) or 1.0
+    span = max(0.0, utterance["end"] - utterance["start"])
+    cursor = utterance["start"]
+    words = []
+    for token, weight in zip(tokens, weights):
+        end = min(utterance["end"], cursor + span * weight / total)
+        words.append({
+            "text": token,
+            "start_offset": f"{cursor:.3f}s",
+            "end_offset": f"{max(cursor, end):.3f}s",
+        })
+        cursor = end
+    return words
+
+
+def _live_transcript(utterances, duration):
+    """Shape collected utterances like the verbose JSON an OpenAI endpoint returns.
+
+    Utterance offsets are used when every one of them has a usable span;
+    otherwise each turn gets a share of the clip by its text length. Cues are
+    cut for readability, and word timings are dropped because the Live API
+    never reported them.
+    """
+    duration = max(0.0, float(duration))
+    exact = all(
+        utterance["start"] is not None
+        and utterance["end"] is not None
+        and utterance["end"] > utterance["start"]
+        for utterance in utterances
+    )
+    if exact:
+        for utterance in utterances:
+            start = min(max(0.0, utterance["start"]), max(0.0, duration - 0.01))
+            utterance["start"] = start
+            utterance["end"] = min(duration, max(start + 0.01, utterance["end"]))
+    else:
+        weights = [max(1, _display_width(utterance["text"])) for utterance in utterances]
+        total = float(sum(weights))
+        cursor = 0.0
+        for utterance, weight in zip(utterances, weights):
+            length = duration * weight / total
+            utterance["start"] = cursor
+            utterance["end"] = min(duration, cursor + length)
+            cursor = utterance["end"]
+    segments = []
+    for utterance in utterances:
+        segments.extend(_gemini_segments(_live_words(utterance)))
+    for segment in segments:
+        segment.pop("words", None)
+    reported = next((utterance["language"] for utterance in utterances if utterance["language"]), "")
+    return {
+        "text": "\n".join(utterance["text"] for utterance in utterances),
+        "language": _gemini_language_from_tag(reported),
+        "segments": segments,
+    }
+
+
+def _gemini_live_transcribe(provider, audio_path, language="", roots=None):
+    """Stream one clip through the Gemini Live API and assemble its transcript."""
+    api_key = provider["api_key"]
+    model = str(provider["model"]).strip()
+    wire_model = model if model.startswith("models/") else f"models/{model}"
+    pcm, duration = _gemini_live_pcm(audio_path)
+    if not pcm:
+        raise RuntimeError("Gemini Live 轉錄沒有收到可傳送的音訊。")
+    setup = {
+        "setup": {
+            "model": wire_model,
+            "generationConfig": {"responseModalities": ["TEXT"]},
+            "inputAudioTranscription": {},
+        },
+    }
+    code = gemini_language_code(language)
+    if code:
+        setup["setup"]["inputAudioTranscription"]["languageCodes"] = [code]
+
+    urls = _gemini_live_urls(roots or _gemini_api_roots(provider["base_url"]), api_key)
+    failure = None
+    for index, url in enumerate(urls):
+        try:
+            return _gemini_live_session(url, api_key, setup, pcm, duration)
+        except _LiveHttpError as error:
+            failure = error
+            if error.status == 404 and index + 1 < len(urls):
+                continue
+            raise
+    raise failure or RuntimeError("Gemini Live 轉錄連線失敗。")
+
+
+def _gemini_live_session(url, api_key, setup, pcm, duration):
+    """One WebSocket session: setup, the whole clip, then finalized turns."""
+    try:
+        connection = _live_connect(
+            url,
+            open_timeout=GEMINI_LIVE_SETUP_TIMEOUT,
+            close_timeout=5,
+            max_size=8 * 1024 * 1024,
+        )
+    except _LiveHttpError:
+        raise
+    except Exception as error:
+        status = _live_http_status(error)
+        if status is not None:
+            raise _LiveHttpError(status) from error
+        detail = _live_detail(error, api_key) or type(error).__name__
+        raise RuntimeError(f"無法連線 Gemini Live 轉錄服務：{detail}") from error
+
+    messages = queue.Queue()
+    errors = queue.Queue()
+    stop = threading.Event()
+
+    def read():
+        while not stop.is_set():
+            try:
+                raw = connection.recv(timeout=1)
+            except TimeoutError:
+                continue
+            except Exception as error:
+                detail = _live_detail(error, api_key) or type(error).__name__
+                errors.put((_live_close_is_clean(error), detail))
+                messages.put(_LIVE_CLOSED)
+                return
+            messages.put(_live_message(raw))
+
+    reader = None
+    try:
+        connection.send(json.dumps(setup, ensure_ascii=False))
+        _live_await_setup(connection, api_key)
+        reader = threading.Thread(target=read, name="gemini-live", daemon=True)
+        reader.start()
+        _live_send_pcm(connection, pcm, messages, errors, api_key)
+        connection.send(json.dumps({"realtimeInput": {"audioStreamEnd": True}}))
+        utterances, latest_usage = _live_collect(messages, errors, api_key)
+        if latest_usage:
+            usage.capture_tokens({"usageMetadata": latest_usage})
+        if not utterances:
+            raise RuntimeError("Gemini Live 轉錄服務沒有回傳文字，請稍後重試。")
+        return _live_transcript(utterances, duration)
+    finally:
+        stop.set()
+        if reader is not None:
+            reader.join(timeout=2)
+        try:
+            connection.close()
+        except Exception:
+            pass
+
+
+_LIVE_CLOSED = object()
+
+
 def _gemini_transcribe(provider, audio_path, language="", roots=None):
     """Transcribe one clip with the native Gemini API.
 
     The clip travels inline as base64, so a single request does the whole job and
     a proxy without the Files API still works. A speech clip is at most
     a few minutes of 16 kHz mono WAV, well below the inline request limit.
+    The streaming ``-transcribe-live`` variant speaks the Live API instead.
     """
+    if _is_gemini_live_transcription_model(provider["model"]):
+        return _gemini_live_transcribe(provider, audio_path, language, roots=roots)
     api_key = provider["api_key"]
     payload = {
         "model": provider["model"],

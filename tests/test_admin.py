@@ -797,6 +797,14 @@ class AdminServiceTests(AdminStoreTestCase):
         self.assertEqual(self.db_rows("SELECT action, detail FROM admin_audit WHERE action = 'service.transcription_test'"),
                          [{"action": "service.transcription_test", "detail": "characters=18 segments=1"}])
 
+    def test_transcription_test_explains_live_websocket_failures(self):
+        self.assertIn("WebSocket", admin._transcription_test_error(
+            RuntimeError("無法連線 Gemini Live 轉錄服務：connection refused")))
+        rejected = admin._transcription_test_error(RuntimeError(
+            "Gemini Live 轉錄連線失敗（HTTP 403）；供應商回應內容未保存。" + ai.AUTH_FAILURE_HINT))
+        self.assertIn("HTTP 403", rejected)
+        self.assertIn(ai.AUTH_FAILURE_HINT, rejected)
+
     def test_service_protocol_defaults_to_auto_and_is_persisted_audited_and_kept_on_update(self):
         default = self.make_service(name="default protocol")
         self.assertEqual(self.listed_protocols()[default["id"]], "auto")
@@ -1058,8 +1066,8 @@ class AdminServiceTests(AdminStoreTestCase):
         ]}
         for kind, expected, other_expected, filtered in (
             ("chat", ["gemini-3.8-flash", "gpt-6-astra"], ["custom-internal-model"], 6),
-            ("transcription", ["gemini-3.5-transcribe", "gpt-transcribe"],
-             ["custom-internal-model"], 6),
+            ("transcription", ["gemini-3.5-transcribe", "gemini-3.5-transcribe-live", "gpt-transcribe"],
+             ["custom-internal-model"], 5),
         ):
             with self.subTest(kind=kind):
                 opener = _model_catalogue_opener(body)
@@ -1159,11 +1167,11 @@ class AdminServiceTests(AdminStoreTestCase):
             "gpt-transcribe": "transcription",
             "gpt-4o-mini-transcribe": "transcription",
             "gemini-3.5-transcribe": "transcription",
+            "gemini-3.5-transcribe-live": "transcription",
             "qwen-audio-asr": "transcription",
             "scribe_v1": "transcription",
             "chirp_2": "transcription",
             "voxtral-mini-latest": "transcription",
-            "gemini-3.5-transcribe-live": "unsupported",
             "gemini-3.8-live": "unsupported",
             "gemini-2.5-flash-native-audio-preview": "unsupported",
             "gpt-realtime": "unsupported",
@@ -1188,6 +1196,8 @@ class AdminServiceTests(AdminStoreTestCase):
         self.assertEqual(admin._model_role("custom-embedding-model", ["embedContent"]), "unsupported")
         self.assertEqual(admin._model_role("custom-provider-model", ["generateContent"]), "chat")
         self.assertEqual(admin._model_role("custom-provider-model", ["bidiGenerateContent"]), "unsupported")
+        self.assertEqual(
+            admin._model_role("gemini-3.5-transcribe-live", ["bidiGenerateContent"]), "transcription")
 
     def test_model_catalogue_failures_are_sanitized_and_audited(self):
         key = self.make_key(secret="catalogue-failure-secret-0123456789")
