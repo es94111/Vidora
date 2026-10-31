@@ -600,11 +600,19 @@ class PipelineHandlerTests(StoreTestCase):
         patcher = mock.patch.object(server.ai, "generate_chapters", side_effect=self.fake_chapters)
         self.generate_chapters = patcher.start()
         self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(server.ai, "correct_transcript_batch", side_effect=self.fake_correction)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     @staticmethod
     def fake_chapters(segments, duration_ms, **kwargs):
         return [{"id": "generated", "title": "自動小節", "points": [],
                  "start_ms": 0, "end_ms": duration_ms}]
+
+    @staticmethod
+    def fake_correction(items, *args, **kwargs):
+        # Tests that do not exercise the AI correction stage keep the text as is.
+        return [{"id": item["id"], "text": item["text"]} for item in items]
 
     def make_service(self):
         service = jobs.JobService(

@@ -1972,6 +1972,262 @@ def _translation_detail(expected_ids, returned_ids, raw, blank_ids=(), missing_i
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------------------
+# AI transcript correction (multi-pass, source-side, before translation)
+# ---------------------------------------------------------------------------
+
+CORRECTION_BATCH = 30
+CORRECTION_ID_LIMIT = 20
+CORRECTION_RETRY_LIMIT = 2
+CORRECTION_CONTEXT_CHARS = 1200
+CORRECTION_RAW_LIMIT = 8000
+
+
+def ai_correction_passes(default=None):
+    """The number of AI correction passes.
+
+    An explicit job setting (``default``, ``None`` when the job has none) wins;
+    otherwise the environment pins the deployment default (built-in 2); every
+    value is clamped to 0–4, where 0 disables the stage.
+    """
+    if default is not None:
+        try:
+            value = int(default)
+        except (TypeError, ValueError):
+            value = 2
+        return max(0, min(4, value))
+    try:
+        value = int(os.environ.get("VIDORA_AI_CORRECTION_PASSES", "2"))
+    except (TypeError, ValueError):
+        value = 2
+    return max(0, min(4, value))
+
+
+class TranscriptCorrectionFormatError(RuntimeError):
+    """The correction reply did not cover every cue; ``detail`` has the evidence."""
+
+    def __init__(self, message, detail=""):
+        super().__init__(message)
+        self.detail = detail
+
+
+def _correction_detail(expected_ids, returned_ids, raw, missing_ids=(), invalid_ids=()):
+    text = str(raw or "")
+    counts = collections.Counter(int(index) for index in returned_ids)
+    duplicated = sorted(index for index, count in counts.items() if count > 1)
+    lines = [
+        f"預期字幕數：{len(expected_ids)}（id {_id_list(expected_ids)}）" if expected_ids else "預期字幕數：0",
+        f"收到的 id（依回傳順序）：{_id_list(returned_ids) or '（無）'}",
+        f"重複的 id：{_id_list(duplicated) if duplicated else '（無）'}",
+        f"缺少的 id：{_id_list(sorted(missing_ids)) or '（無）'}",
+        f"回覆不可用的 id：{_id_list(sorted(invalid_ids)) or '（無）'}",
+    ]
+    clipped = text[:CORRECTION_RAW_LIMIT]
+    suffix = f"，已截斷，共 {len(text)} 字元" if len(text) > len(clipped) else ""
+    lines.append(f"校正服務原始回應（{len(clipped)} 字元{suffix}）：")
+    lines.append(clipped or "（空白）")
+    return "\n".join(lines)
+
+
+def _correction_usable(text, corrected):
+    """A reply is usable when it is neither blank, a rewrite, nor a deletion.
+
+    A correction is allowed to keep the original text, but a reply that erases
+    most of the words or invents a paragraph the transcription never said is a
+    broken reply, not a correction.
+    """
+    text = str(text or "").strip()
+    corrected = str(corrected or "")
+    if not corrected or not corrected.strip():
+        return False
+    if len(corrected) * 3 < len(text):
+        return False
+    if len(corrected) > 2 * len(text) + 40:
+        return False
+    return True
+
+
+def _correction_dictionary(rules, terms=()):
+    lines = []
+    for term in rules:
+        source, target = str(term.get("source") or "").strip(), str(term.get("target") or "").strip()
+        if source and target:
+            lines.append(f"- {source} → {target}")
+    if not lines:
+        lines.append("（未提供）")
+    block = "\n".join(lines)
+    extra = []
+    for term in (terms or []):
+        source, target = str(term.get("source") or "").strip(), str(term.get("target") or "").strip()
+        if source and target:
+            extra.append(f"- {source} → {target}")
+    return block, "\n".join(extra)
+
+
+def _request_corrections(items, dictionary, terms="", theme="", language="",
+                         preceding_context="", originals=None):
+    """Ask the model to correct ``items``; return the raw reply and the ``(id, text)`` pairs."""
+    rules_block, terms_block = _correction_dictionary(dictionary, terms)
+    steps = [
+        "校正影片語音轉錄的辨識錯誤。",
+        "只修正同音字、近音字、拼寫、標點與專有名詞；不要增刪內容、不要改寫或潤飾語句、"
+        "不要合併或拆分字幕、不要翻譯，保留不是錯字的內容。",
+        "只回傳 JSON：{\"corrections\":[{\"id\":0,\"text\":\"...\"}]}。"
+        "每一個輸入 id 必須剛好回傳一次，即使該段沒有錯誤也要原樣回傳，不要回傳空白文字。",
+    ]
+    if language:
+        steps.append(f"逐字稿語言：{language}。")
+    if theme:
+        steps.append(f"影片主題（供判斷專有名詞）：{theme}。")
+    steps.append(f"專屬校正詞庫（錯字 → 正確寫法，命中一律照改）：\n{rules_block}")
+    if terms_block:
+        steps.append(f"專有名詞參考（校正時採用這些拼寫）：\n{terms_block}")
+    if preceding_context:
+        steps.append(f"前文（只供判斷語境，不是待校正內容）：\n{str(preceding_context)[-CORRECTION_CONTEXT_CHARS:]}")
+    if originals is not None:
+        steps.append(
+            "這些片段已經過前一輪 AI 校正。請與原始片段比對後覆核："
+            "補上仍殘留的辨識錯字；若前一輪增刪或改寫了原文內容，"
+            "請還原成原始片段的意思；已經正確的片段原樣回傳。原始片段：\n"
+            + json.dumps(originals, ensure_ascii=False)
+        )
+    steps.append("待校正片段：\n" + json.dumps(items, ensure_ascii=False))
+    raw = complete([
+        {"role": "system", "content": "你是熟悉台灣用語的專業語音轉錄校正專家。"},
+        {"role": "user", "content": "\n".join(steps)},
+    ], json_mode=True)
+    try:
+        corrected = _parse_json_reply(raw).get("corrections", [])
+        returned = [
+            (int(item["id"]), str(item["text"]))
+            for item in corrected if isinstance(item, dict) and "id" in item and "text" in item
+        ]
+    except (ValueError, TypeError, AttributeError) as error:
+        raise TranscriptCorrectionFormatError(
+            f"校正服務回傳的內容無法解析（{type(error).__name__}：{error}），請稍後重試。",
+            _correction_detail([item["id"] for item in items], [], raw,
+                               missing_ids=[item["id"] for item in items]),
+        ) from error
+    return raw, returned
+
+
+def correct_transcript_batch(items, dictionary, terms="", theme="", language="",
+                             preceding_context="", originals=None):
+    """Correct one batch of transcript cues; every input id is returned exactly once.
+
+    ``items`` are ``{"id", "text"}`` cues whose text is already corrected (or the
+    original STT text on the first pass). ``originals`` carries the same ids' texts
+    from before earlier correction passes, so a review pass can compare against it.
+    The reply is validated per id: a blank, a heavy rewrite or a heavily shortened
+    text is re-requested. A persistent failure raises ``TranscriptCorrectionFormatError``.
+    """
+    requested = [{"id": int(item["id"]), "text": str(item["text"])} for item in items]
+    if not requested:
+        return []
+    expected = [item["id"] for item in requested]
+    inputs = {item["id"]: item["text"] for item in requested}
+    raw, returned = _request_corrections(
+        requested, dictionary, terms, theme, language, preceding_context,
+        originals=None if originals is None else [
+            {"id": int(item["id"]), "text": str(originals.get(item["id"], ""))} for item in requested
+        ],
+    )
+    returned_ids = [index for index, _ in returned]
+    unexpected = sorted(set(returned_ids) - set(expected))
+    if unexpected:
+        raise TranscriptCorrectionFormatError(
+            "校正服務回覆了未要求的字幕，請稍後重試。",
+            _correction_detail(expected, returned_ids, raw),
+        )
+    by_id = {}
+    for index, value in returned:
+        if index not in by_id and _correction_usable(inputs[index], value):
+            by_id[index] = value.strip()
+    needed = [index for index in expected if not by_id.get(index)]
+    if needed and not unexpected:
+        # The reply failed only ids it was actually asked for: request exactly
+        # the failing ones again instead of failing the whole batch.
+        for _ in range(CORRECTION_RETRY_LIMIT):
+            pending = [item for item in requested if item["id"] in needed]
+            if not pending:
+                break
+            try:
+                _, extra = _request_corrections(
+                    pending, dictionary, terms, theme, language, preceding_context,
+                    originals=None if originals is None else [
+                        {"id": int(item["id"]), "text": str(originals.get(item["id"], ""))}
+                        for item in pending
+                    ],
+                )
+            except TranscriptCorrectionFormatError:
+                break
+            added = False
+            for index, value in extra:
+                if index in needed and not by_id.get(index) and _correction_usable(
+                    next(item["text"] for item in pending if item["id"] == index), value,
+                ):
+                    by_id[index] = value.strip()
+                    needed.remove(index)
+                    added = True
+            if not needed or not added:
+                break
+    if needed:
+        returned_set = set(returned_ids)
+        raise TranscriptCorrectionFormatError(
+            "校正服務未依序回覆所有字幕的可用內容，請稍後重試。",
+            _correction_detail(
+                expected, returned_ids, raw,
+                missing_ids=[index for index in needed if index not in returned_set],
+                invalid_ids=[index for index in needed if index in returned_set],
+            ),
+        )
+    return [{"id": index, "text": by_id[index]} for index in expected]
+
+
+SEARCH_QUERY_LIMIT = 200
+
+
+def search_keywords(question, cues="", current_time="", frame=None):
+    """One short web-search query for the viewer's question, or "" on any failure.
+
+    A question like「這段在講什麼」speaks in pronouns, so a web search made from
+    the raw question rarely finds the right evidence. The corrected cues name the
+    actual terms, so the query is written from the question, the cues around the
+    current moment and, when the model accepts pictures, the frame the viewer
+    was looking at. Callers fall back to the raw question when "" comes back.
+    """
+    if not has_api_key():
+        return ""
+    prompt = [
+        "根據影片逐字稿片段與使用者的問題，擬定一組網路搜尋的查詢關鍵字，用來找出回答所需的權威佐證資料。",
+        "1. 抽掉口語與指涉（例如「這段」「它」），寫出問題真正的名詞與技術詞。",
+        "2. 以逐字稿實際使用的專有名詞拼寫為準，中英並存時保留原文術語。",
+        "3. 查詢字串要精簡但足以定位主題；不要加引號或說明。",
+        f"只回傳 JSON：{{\"keywords\":\"...\"}}。",
+    ]
+    content = (
+        "\n".join(prompt)
+        + (f"\n\n目前影片時間：{current_time}" if current_time else "")
+        + (f"\n影片逐字稿片段：\n{str(cues)[:1600]}" if cues else "")
+        + f"\n\n使用者的問題：{question}"
+    )
+    if frame:
+        content = [{"type": "text", "text": content},
+                   {"type": "image_url", "image_url": {"url": frame, "detail": "low"}}]
+    try:
+        raw = complete([
+            {"role": "system", "content": "你是協助影片學習的搜尋規劃助理。"},
+            {"role": "user", "content": content},
+        ], json_mode=True)
+        query = str(_parse_json_reply(raw).get("keywords") or "").strip()
+    except Exception:
+        return ""
+    query = " ".join(query.split())
+    if not query:
+        return ""
+    return query[:SEARCH_QUERY_LIMIT]
+
+
 TRANSCRIPT_BUDGET = 60000
 CHUNK_BUDGET = 48000
 CHUNK_MIN_SHARE = 0.25

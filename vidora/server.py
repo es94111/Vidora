@@ -111,19 +111,21 @@ def _safe_filename(value):
 
 
 JOB_STEPS = {
-    "pipeline": ("download", "transcribe", "translate", "assets", "automatic_chapters"),
+    "pipeline": ("download", "transcribe", "ai_correct", "translate", "assets", "automatic_chapters"),
     "refetch": ("download",),
-    "transcribe": ("transcribe", "automatic_chapters"),
+    "transcribe": ("transcribe", "ai_correct", "automatic_chapters"),
     "translate": ("translate",),
     "translate_preview": ("translate_preview",),
     "summarize": ("assets",),
     "chapters": ("chapters",),
+    "ai_correct": ("ai_correct",),
     "export": ("render",),
     "embed": ("embed",),
 }
 JOB_STEP_WINDOWS = {
     "download": (0, 15),
     "transcribe": (15, 50),
+    "ai_correct": (48, 50),
     "translate": (50, 85),
     "assets": (85, 100),
     "chapters": (0, 100),
@@ -781,6 +783,29 @@ def _ask_history_within(history, kept_text):
     return list(reversed(kept))
 
 
+def _ask_search_query(question, matches, frame=""):
+    """The web-search query for one question: AI-written keywords when possible.
+
+    The viewer's question often speaks in pronouns ("this part"), so the
+    retrieval cues give the written query its actual nouns and the frame adds
+    what was on screen. The raw question is the fallback, and the viewer is
+    told when the keywords could not be written. No AI key keeps the old query.
+    """
+    if not ai.has_api_key():
+        return question, ""
+    try:
+        keywords = ai.search_keywords(
+            question,
+            cues=_ask_subtitle_text(matches)[:1600] if matches else "",
+            frame=frame,
+        )
+    except Exception:
+        keywords = ""
+    if keywords:
+        return keywords, ""
+    return question, "無法生成搜尋關鍵字，已改用原始問題搜尋。"
+
+
 def _ask_citations(matches, web_results, revision):
     """The references the answer leans on, in one shape.
 
@@ -1032,6 +1057,174 @@ def _segments_digest(segments):
     for segment in segments:
         hasher.update(f"{segment['id']}\x1f{segment['source_text']}\x1e".encode("utf-8"))
     return hasher.hexdigest()[:32]
+
+
+def _correction_theme(context, video=None):
+    """The theme the AI correction prompt may use: the job's theme or the title."""
+    payload = context.params.get("ai_correction")
+    explicit = str(payload.get("theme") or "").strip() if isinstance(payload, dict) else ""
+    if explicit:
+        return explicit[:200]
+    video = video or store.get_video(context.video_id)
+    parts = []
+    translated = " ".join(str((video or {}).get("translated_title") or "").split())
+    title = " ".join(str((video or {}).get("title") or "").split())
+    if translated:
+        parts.append(translated)
+    if title and title != translated:
+        parts.append(title)
+    return "，".join(parts)[:200]
+
+
+def _correction_language(context):
+    """The transcript language as labels, for the AI correction prompt."""
+    labels = []
+    for code in str(context.language or "").split(","):
+        code = code.strip()
+        if not code:
+            continue
+        label = languages.label_for_code(code) or code
+        if label not in labels:
+            labels.append(label)
+    return "、".join(labels) if labels else "未指定，依逐字稿實際語言校正"
+
+
+def _job_step_ai_correct(context):
+    """AI transcript correction before translation (TT style multi-pass).
+
+    The corrected cues are merged in one write so the original transcript stays
+    one archived version instead of one version per batch.
+    """
+    standalone = context.kind == "ai_correct"
+    if context.checkpoint.get("ai_correction_done") is True:
+        return
+    low, high = (0, 100) if standalone else JOB_STEP_WINDOWS["ai_correct"]
+    if not ai.has_api_key():
+        if standalone:
+            _require_ai(context, "AI 轉錄校正")
+        if context.kind == "transcribe":
+            context.save_checkpoint(
+                ai_correction_done=True, ai_correction_skipped="no_chat_provider",
+            )
+            context.note("轉錄已完成；未設定對話 AI，略過 AI 轉錄校正。")
+        else:
+            _require_ai(context, "AI 轉錄校正")
+        return
+    video = store.get_video(context.video_id)
+    if video is None:
+        raise RuntimeError("影片已不存在。")
+    segments = store.list_segments(context.video_id)
+    if not segments:
+        if standalone:
+            raise RuntimeError("沒有可校正的字幕。")
+        context.save_checkpoint(
+            ai_correction_done=True, ai_correction_skipped="no_subtitles",
+        )
+        return
+    payload = context.params.get("ai_correction")
+    payload = payload if isinstance(payload, dict) else {}
+    passes = ai.ai_correction_passes(payload.get("passes"))
+    if passes <= 0:
+        context.save_checkpoint(
+            ai_correction_done=True, ai_correction_skipped="disabled",
+        )
+        context.report("AI 轉錄校正", high, "本工作未啟用 AI 轉錄校正，直接沿用目前字幕。")
+        return
+    theme = _correction_theme(context, video)
+    rules = store.resolve_corrections(
+        (context.job or {}).get("owner"), context.params.get("corrections"),
+    )
+    language = _correction_language(context)
+    originals = {int(seg["id"]): str(seg["source_text"] or "") for seg in segments}
+    digest = _segments_digest(segments)
+    revision = int(video.get("current_subtitle_revision") or 0)
+    state = context.checkpoint.get("ai_correction_state")
+    if (not isinstance(state, dict) or state.get("digest") != digest
+            or int(state.get("revision") or -1) != revision
+            or int(state.get("passes") or 0) != passes):
+        if state:
+            context.note("字幕已在其他流程改寫，AI 轉錄校正從第一層重新開始。", level="warn")
+        state = {
+            "done": 0,
+            "texts": {str(seg["id"]): str(seg["source_text"] or "") for seg in segments},
+        }
+    else:
+        state = {
+            "done": int(state.get("done") or 0),
+            "texts": {str(key): str(value or "") for key, value in (state.get("texts") or {}).items()},
+        }
+    batches = [segments[i:i + ai.CORRECTION_BATCH] for i in range(0, len(segments), ai.CORRECTION_BATCH)]
+    total_batches = max(1, passes * len(batches))
+    context.report("AI 轉錄校正", low if not state["done"] else None, "開始以 AI 多層校正原文。")
+    for pass_index in range(1, passes + 1):
+        review = pass_index > 1
+        for offset, batch in enumerate(batches):
+            batch_index = (pass_index - 1) * len(batches) + offset
+            if batch_index < state["done"]:
+                continue
+            context.check()
+            items = [
+                {"id": seg["id"], "text": state["texts"].get(str(seg["id"]), originals.get(seg["id"], ""))}
+                for seg in batch
+            ]
+            items = [item for item in items if item["text"].strip()]
+            previous = ""
+            corrected = []
+            if items:
+                first_ordinal = max(0, offset * ai.CORRECTION_BATCH - 4)
+                precedent = segments[first_ordinal:offset * ai.CORRECTION_BATCH]
+                previous = " ".join(
+                    state["texts"].get(str(seg["id"]), "") for seg in precedent
+                ).strip()
+                corrected = ai.correct_transcript_batch(
+                    items, rules, terms=context.glossary, theme=theme, language=language,
+                    preceding_context=previous,
+                    originals=(
+                        {item["id"]: originals.get(item["id"], "") for item in items}
+                        if review else None
+                    ),
+                )
+            accepted = {item["id"]: item["text"] for item in corrected}
+            for seg in batch:
+                cue_text = str(seg["id"])
+                if seg["id"] in accepted:
+                    state["texts"][cue_text] = accepted[seg["id"]]
+                elif not state["texts"].get(cue_text, "").strip():
+                    state["texts"].setdefault(cue_text, originals.get(seg["id"], ""))
+            state["done"] = batch_index + 1
+            context.save_checkpoint(ai_correction_state=state)
+            context.report(
+                "AI 轉錄校正", low + int((high - low) * state["done"] / total_batches),
+                f"第 {pass_index} 層校正：已完成第 {state['done']}/{total_batches} 批。",
+            )
+    updates = [
+        (int(seg["id"]), state["texts"].get(str(seg["id"]), originals.get(int(seg["id"]), "")))
+        for seg in segments
+        if state["texts"].get(str(seg["id"]), "").strip()
+        and state["texts"][str(seg["id"])] != originals.get(int(seg["id"]), "")
+    ]
+    result = store.apply_ai_transcript_correction(
+        context.video_id, updates, owner=context.job["owner"], expected_sources=originals,
+    )
+    if result is None:
+        raise RuntimeError("影片已不存在。")
+    revised = store.get_video(context.video_id)
+    new_revision = int((revised or {}).get("current_subtitle_revision") or 0)
+    if result["changed"]:
+        done_note = (
+            f"AI 轉錄校正完成：修正 {result['changed']} 段原文，"
+            f"未校正的原文已保留為字幕版本 r{new_revision - 1}。"
+        )
+    else:
+        done_note = "AI 轉錄校正完成：沒有需要修改的原文。"
+    # Persist the finished stage before clearing its state, so a restart never
+    # recharges a correction that was already merged into the live subtitles.
+    context.save_checkpoint(
+        ai_correction_done=True, ai_correction_skipped="",
+        subtitle_revision=new_revision,
+    )
+    context.drop_checkpoint("ai_correction_state")
+    context.report("AI 轉錄校正", high, done_note)
 
 
 def _job_step_translate(context):
@@ -1375,6 +1568,7 @@ def _job_step_automatic_chapters(context):
 JOB_STEP_FUNCTIONS = {
     "download": _job_step_download,
     "transcribe": _job_step_transcribe,
+    "ai_correct": _job_step_ai_correct,
     "translate": _job_step_translate,
     "translate_preview": _job_step_translate_preview,
     "assets": _job_step_assets,
@@ -3399,7 +3593,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         if not video:
             return self._error(404, "找不到這部影片。")
         owner = self._owner()
-        if kind != "refetch" and not video.get("media_key"):
+        if kind not in {"refetch", "ai_correct"} and not video.get("media_key"):
             return self._error(400, "請先上傳影片，再啟動背景處理。")
         params = {}
         if kind in {"export", "embed"}:
@@ -3435,10 +3629,28 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         auto_process = bool(body.get("auto_process", kind == "pipeline"))
         if kind in {"pipeline", "transcribe"} and not ai.has_transcription_key():
             return self._error(503, f"尚未設定 {ai.TRANSCRIPTION_KEY_HINT}。")
-        if kind in {"pipeline", "translate", "translate_preview", "summarize"} and not ai.has_api_key():
+        if kind in {"pipeline", "translate", "translate_preview", "summarize", "ai_correct"} and not ai.has_api_key():
             return self._error(503, f"尚未設定 {ai.CHAT_KEY_HINT}。")
         language = (option("language") or video.get("language_selection") or "")[:20]
-        snapshot = store.correction_snapshot(owner) if kind in {"pipeline", "transcribe"} else None
+        snapshot = store.correction_snapshot(owner) if kind in {"pipeline", "transcribe", "ai_correct"} else None
+        if kind == "ai_correct":
+            ai_correction = {}
+            theme = option("theme")
+            if theme:
+                if len(theme) > 200:
+                    return self._error(400, "影片主題最多 200 個字元。")
+                ai_correction["theme"] = theme
+            passes_raw = option("passes")
+            if passes_raw:
+                try:
+                    passes = int(passes_raw)
+                except ValueError:
+                    return self._error(400, "校正層數必須是整數。")
+                if not 0 <= passes <= 4:
+                    return self._error(400, "校正層數必須在 0 到 4 之間。")
+                ai_correction["passes"] = passes
+            if ai_correction:
+                params["ai_correction"] = ai_correction
         if kind in {"pipeline", "transcribe"}:
             # The job pins the selection it was started with, so retrying it
             # reproduces the same request even after the video setting changed.
@@ -4190,8 +4402,13 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                     # which names environment variables -- stays on the server.
                     notices.append("這個分享連結目前沒有啟用網路搜尋，這次只使用影片字幕。")
                 else:
+                    query, _notice = _ask_search_query(
+                        question, matches, frame_data_url if frame_sent else "",
+                    )
+                    if _notice:
+                        notices.append(_notice)
                     try:
-                        web_results = search.search(question)
+                        web_results = search.search(query)
                     except search.SearchError as error:
                         notices.append(str(error))
                     except Exception:
@@ -4478,8 +4695,13 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 if not search.available():
                     notices.append(search.status()["notice"] or "網路搜尋未啟用。")
                 else:
+                    query, _notice = _ask_search_query(
+                        question, matches, frame_data_url if frame_sent else "",
+                    )
+                    if _notice:
+                        notices.append(_notice)
                     try:
-                        web_results = search.search(question)
+                        web_results = search.search(query)
                     except search.SearchError as error:
                         notices.append(str(error))
                     except Exception as error:
