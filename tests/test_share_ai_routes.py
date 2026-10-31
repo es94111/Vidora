@@ -134,7 +134,7 @@ class ShareAIRouteTests(ApiTestCase):
 
     # -- asking ----------------------------------------------------------
 
-    def test_retrieval_only_questions_record_actual_viewers_without_charging_or_saving_prompts(self):
+    def test_retrieval_only_questions_save_actual_viewers_and_questions_without_charging_or_saving_answers(self):
         self.add_account(GUEST)
         created = self.create(allow_ai=True, ai_anonymous_limit=3)
         self.open(created)
@@ -158,7 +158,10 @@ class ShareAIRouteTests(ApiTestCase):
             self.assertEqual((row["model"], row["service_name"]), ("", ""))
             self.assertIsNone(row["input_tokens"])
             self.assertIsNone(row["output_tokens"])
-        self.assertNotIn("private-question-not-for-activity", json.dumps(rows))
+        questions = self.query("SELECT activity_id, question FROM ai_activity_questions")
+        self.assertEqual({row["activity_id"] for row in questions}, {row["id"] for row in rows})
+        self.assertTrue(all(row["question"] == "private-question-not-for-activity" for row in questions))
+        self.assertNotIn("answer", questions[0])
         self.assertEqual(self.query("SELECT id FROM ai_usage"), [])
         self.assertEqual(self.query("SELECT usage_id FROM ai_cost_ledger"), [])
         self.assertEqual(self.query("SELECT requests FROM ai_monthly_usage"), [])
@@ -264,6 +267,9 @@ class ShareAIRouteTests(ApiTestCase):
         self.assertEqual((rows[0]["owner"], rows[0]["viewer_type"], rows[0]["share_id"], rows[0]["status"]),
                          ("anonymous", "anonymous", created["id"], "success"))
         self.assertEqual(rows[0]["id"], self.query("SELECT id FROM ai_usage")[0]["id"])
+        self.assertEqual(self.query("SELECT activity_id, question FROM ai_activity_questions"),
+                         [{"activity_id": rows[0]["id"], "question": "對方說了什麼？"}])
+        self.assertEqual(len(self.query("SELECT usage_id FROM ai_cost_ledger")), 1)
 
     def test_share_quota_preflight_denial_is_activity_without_an_extra_charge(self):
         created = self.create(allow_ai=True, ai_anonymous_limit=1)
@@ -274,13 +280,14 @@ class ShareAIRouteTests(ApiTestCase):
         self.assertEqual([row["status"] for row in rows], ["success", "blocked"])
         self.assertTrue(all(row["owner"] == "anonymous" and row["share_id"] == created["id"] for row in rows))
         self.assertEqual(len(self.query("SELECT id FROM ai_usage")), 1)
+        self.assertEqual(len(self.query("SELECT activity_id FROM ai_activity_questions")), 2)
         self.assertEqual(len(self.query("SELECT usage_id FROM ai_cost_ledger")), 1)
         self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["ai_anonymous_used"], 1)
 
     def test_invalid_or_unauthorized_questions_do_not_invent_activity(self):
         created = self.create(allow_ai=True, ai_anonymous_limit=3)
         self.open(created)
-        for settings in ({"question": ""}, {"request_id": None}, {"frame_data_url": "invalid-frame"}):
+        for settings in ({"question": ""}, {"request_id": None}, {"frame_data_url": "invalid-frame"}, {"snapshot_time_ms": 10 ** 100}):
             self.assertEqual(self.ask(created, **settings)[0], 400)
         self.assertEqual(self.ask(created, cookie="")[0], 401)
         self.assertEqual(self.query("SELECT id FROM ai_activity"), [])
@@ -420,6 +427,9 @@ class ShareAIRouteTests(ApiTestCase):
         self.assertEqual((answer["answer"], answer["cancelled"], answer["sources"]), ("", True, []))
         self.assertNotIn("suggestions", answer)
         self.assertNotIn("suggestions", answer["metadata"])
+        self.assertEqual(self.query("SELECT a.status, q.question FROM ai_activity a "
+                                   "JOIN ai_activity_questions q ON q.activity_id = a.id"),
+                         [{"status": "cancelled", "question": "對方說了什麼？"}])
         self.assertIn("已停止", answer["notice"])
         self.assertEqual(stop.call_count, 1)
         self.assertEqual(sharing.list_shares(self.video["id"], OWNER)[0]["ai_anonymous_used"], 1)
@@ -614,6 +624,9 @@ class ShareAIRouteTests(ApiTestCase):
         status, _, body = self.history(created, f"{self.view_cookie}; {viewer}")
         self.assertEqual((status, json.loads(body)["messages"]), (200, []))
         self.assertEqual(self.query("SELECT COUNT(*) AS total FROM chat_messages")[0]["total"], 0)
+        self.assertEqual(self.query("SELECT a.owner, q.question FROM ai_activity a "
+                                    "JOIN ai_activity_questions q ON q.activity_id = a.id"),
+                         [{"owner": GUEST, "question": "對方說了什麼？"}])
 
     def test_anonymous_guests_never_get_server_memory(self):
         created = self.create()

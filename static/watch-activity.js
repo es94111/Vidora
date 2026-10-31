@@ -8,7 +8,8 @@
     let session = null;
     let playingSince = null;
     let timer = null;
-    let queue = Promise.resolve();
+    let destroyed = false;
+    const targets = new Set();
     const listeners = [];
     const now = () => performance.now();
     const listen = (node, name, callback) => {
@@ -22,25 +23,74 @@
       if (playingSince !== null) playingSince = now();
     }
 
+    function metadata(target) {
+      if (target === source && Number.isFinite(player.duration) && player.duration > 0) target.duration = player.duration;
+      if (target.duration) target.pending.forEach(({ payload }) => { if (!payload.duration) payload.duration = target.duration; });
+    }
+
+    async function pump(target) {
+      if (target.sending || target.retry || target.disabled || !target.pending.length) return;
+      metadata(target);
+      const job = target.pending[0];
+      if (!job.payload.duration) return;
+      target.sending = true;
+      let delay = 0;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10000);
+      try {
+        const response = await fetch(target.url, {
+          method: "POST", credentials: "same-origin", keepalive: true, signal: controller.signal,
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify(job.payload),
+        });
+        if (response.ok) {
+          target.pending.shift();
+          target.failures = 0;
+        } else if ([401, 403, 404, 410].includes(response.status)) {
+          target.disabled = true;
+          target.pending.length = 0;
+          if (source === target) { clearInterval(timer); timer = null; playingSince = null; session = null; }
+        } else {
+          delay = Math.min(60000, 1000 * 2 ** Math.min(6, target.failures++));
+          if ([400, 409, 422].includes(response.status)) {
+            // A rejected/expired session must not permanently disable this video.
+            target.pending = target.pending.filter((entry) => entry.session !== job.session);
+            if (source === target && session === job.session) {
+              clearInterval(timer); timer = null; playingSince = null; session = null;
+            }
+          } else {
+            const retryAfter = Number(response.headers?.get("Retry-After"));
+            if (Number.isFinite(retryAfter) && retryAfter > 0) delay = Math.max(delay, Math.min(300000, retryAfter * 1000));
+          }
+        }
+      } catch (_) {
+        delay = Math.min(60000, 1000 * 2 ** Math.min(6, target.failures++));
+      } finally {
+        clearTimeout(timeout);
+        target.sending = false;
+      }
+      if (delay) {
+        if (!destroyed) target.retry = setTimeout(() => {
+          target.retry = null;
+          if (source === target && !session) start();
+          pump(target);
+        }, delay);
+      } else {
+        if (!target.pending.length && target !== source) targets.delete(target);
+        pump(target);
+      }
+    }
+
     function record(event) {
       if (!source || source.disabled || !session) return;
-      const target = source;
-      const payload = {
-        session_id: session.id, event,
+      metadata(source);
+      source.pending.push({ session, payload: {
+        session_id: session.id, sequence: session.sequence++, event,
+        occurred_at: session.epoch + Math.max(0, now() - session.created),
         position: Number.isFinite(player.currentTime) ? Math.max(0, player.currentTime) : 0,
-        duration: Number.isFinite(player.duration) ? Math.max(0, player.duration) : 0,
+        duration: source.duration || null,
         watch_seconds: session.seconds,
-      };
-      queue = queue.then(async () => {
-        if (target.disabled) return;
-        try {
-          const response = await fetch(target.url, {
-            method: "POST", credentials: "same-origin", keepalive: true,
-            headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
-          });
-          if (!response.ok && [400, 401, 403, 404, 409, 410, 429].includes(response.status)) target.disabled = true;
-        } catch (_) { /* Playback remains available when telemetry cannot be delivered. */ }
-      });
+      } });
+      pump(source);
     }
 
     function stop(event = "pause") {
@@ -54,33 +104,53 @@
     }
 
     function start() {
-      if (!source || source.disabled || player.paused || player.ended || player.seeking || playingSince !== null) return;
-      if (session && now() - session.created >= SESSION_MS) stop("ended");
-      if (!session) session = { id: id(), seconds: 0, created: now() };
+      if (destroyed || !source || source.disabled || player.paused || player.ended || player.seeking || player.readyState < 3 || playingSince !== null) return;
+      if (session && (now() - session.created >= SESSION_MS || session.sequence >= 9500)) stop("ended");
+      if (!session) session = { id: id(), seconds: 0, created: now(), epoch: Date.now(), sequence: 0 };
       playingSince = now();
       record("start");
       timer = setInterval(() => {
         if (player.paused || player.ended || player.seeking) { stop(player.ended ? "ended" : "pause"); return; }
-        if (now() - session.created >= SESSION_MS) { stop("ended"); start(); return; }
+        if (now() - session.created >= SESSION_MS || session.sequence >= 9500) { stop("ended"); start(); return; }
         accrue();
         record("heartbeat");
       }, HEARTBEAT_MS);
     }
 
     function setSource(videoId, url) {
-      if (source?.videoId === videoId && source?.url === url) return;
+      if (source?.videoId === videoId && source?.url === url && !source.disabled) return;
       stop("ended");
-      source = videoId && url ? { videoId, url, disabled: false } : null;
+      if (source && !source.duration) { source.pending.length = 0; targets.delete(source); }
+      source = videoId && url ? { videoId, url, disabled: false, pending: [], failures: 0, retry: null, sending: false, duration: null } : null;
+      if (source) targets.add(source);
     }
 
     listen(player, "playing", start);
     listen(player, "pause", () => stop());
     listen(player, "ended", () => stop("ended"));
+    listen(player, "seeked", () => {
+      const resumed = playingSince !== null;
+      if (resumed) stop();
+      record("seek");
+      if (resumed) start();
+    });
     ["waiting", "seeking", "emptied", "error"].forEach((name) => listen(player, name, () => stop()));
-    listen(window, "pagehide", () => { stop("ended"); });
+    ["loadedmetadata", "durationchange"].forEach((name) => listen(player, name, () => {
+      if (source) { metadata(source); pump(source); }
+    }));
+    listen(window, "online", () => {
+      targets.forEach((target) => { clearTimeout(target.retry); target.retry = null; pump(target); });
+      if (!session) start();
+    });
+    listen(window, "pagehide", () => stop("ended"));
+    listen(window, "pageshow", start);
     return {
       setSource,
-      destroy() { stop("ended"); source = null; listeners.forEach((remove) => remove()); },
+      destroy() {
+        stop("ended"); destroyed = true; source = null;
+        targets.forEach((target) => { clearTimeout(target.retry); target.retry = null; });
+        listeners.forEach((remove) => remove());
+      },
     };
   }
 

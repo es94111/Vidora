@@ -259,7 +259,9 @@ class SharingFrontendContractTests(unittest.TestCase):
             "requestDelete(", 'method: "DELETE"', "normalizeAskMemory", "applyShareAi",
             "appendAskMessage", "normalizeAskMessages(result.messages)", "chat-message", "chat-answer",
             "chat-usage", "chat-context", "chat-copy-button", "source-list",
-            "已登入：對話會保存在這個分享連結與影片", "只有你看得到",
+            "已登入：個人對話保存在這個分享連結與影片", "其他觀看者與一般分享者看不到",
+            "提問文字另存管理紀錄 90 天", "完整管理員可查閱", "清除對話不會刪除管理紀錄",
+            "提問文字仍以匿名身分另存管理紀錄 90 天",
         ):
             self.assertIn(token, script)
         self.assertNotIn("localStorage", script.split("askHistory")[0].split("shareAi")[-1])

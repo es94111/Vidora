@@ -5,7 +5,7 @@ from unittest import mock
 
 import vidora
 
-from vidora import ai, budget as budget_module, captions, rag, search, server, store
+from vidora import ai, budget as budget_module, captions, rag, search, server, store, usage
 
 from .helpers import ApiTestCase, StoreTestCase
 
@@ -150,6 +150,64 @@ class AskPersistenceTests(ApiTestCase):
         self.assertEqual(payload["messages"], [])
         self.assertEqual(store.list_chat_messages(self.video["id"], owner=API_OWNER), [])
 
+    def test_question_audit_survives_clearing_personal_chat(self):
+        with mock.patch.object(server.ai, "has_api_key", return_value=False):
+            status, payload = self.ask(snapshot_time_ms=12000)
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(self.request("DELETE", f"/api/videos/{self.video['id']}/chat")[0], 200)
+        self.assertEqual(store.list_chat_messages(self.video["id"], owner=API_OWNER), [])
+        with store.connect() as db:
+            rows = db.execute("SELECT q.question, q.snapshot_time_ms, a.status FROM ai_activity_questions q "
+                              "JOIN ai_activity a ON a.id = q.activity_id").fetchall()
+        self.assertEqual([tuple(row) for row in rows], [("影片在說什麼？", 12000, "retrieval")])
+
+    def test_repeated_generation_keeps_one_full_question_and_one_charge_without_chat_persistence(self):
+        from .test_activity import PROVIDER
+        identifier = "55555555-5555-4555-8555-555555555555"
+        question = ("請完整解釋這段程式：\n" + "這是多行問題，不應被個人生成紀錄的一千字限制截短。\n" * 60).strip()
+
+        def complete(*args, **kwargs):
+            return usage.call(PROVIDER, "chat", lambda: "測試回答")
+
+        with mock.patch.object(server.ai, "has_api_key", return_value=True), \
+                mock.patch.object(server.ai, "complete", side_effect=complete) as completion:
+            status, payload = self.ask(generation_id=identifier, question=question, persist=False, snapshot_time_ms=13000)
+            self.assertEqual(status, 200, payload)
+            self.assertEqual(self.ask(generation_id=identifier, question=question, persist=False)[0], 409)
+        completion.assert_called_once()
+        with store.connect() as db:
+            rows = db.execute("SELECT a.id, a.status, q.question, q.snapshot_time_ms FROM ai_activity a "
+                              "LEFT JOIN ai_activity_questions q ON q.activity_id = a.id").fetchall()
+            self.assertEqual(db.execute("SELECT SUM(requests) FROM ai_monthly_usage").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ai_cost_ledger").fetchone()[0], 1)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(tuple(rows[0])[1:], ("success", question, 13000))
+        self.assertEqual(store.get_chat_generation(identifier, owner=API_OWNER)["status"], "completed")
+        self.assertEqual(store.list_chat_messages(self.video["id"], owner=API_OWNER), [])
+
+    def test_finished_generation_replays_cannot_restart_after_audit_expiry(self):
+        identifier = "66666666-6666-4666-8666-666666666666"
+        with mock.patch.object(server.ai, "has_api_key", return_value=False):
+            self.assertEqual(self.ask(generation_id=identifier)[0], 200)
+        with store.connect() as db:
+            self.assertEqual(db.execute("DELETE FROM ai_activity").rowcount, 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ai_activity_questions").fetchone()[0], 0)
+        with mock.patch.object(server.ai, "complete") as complete:
+            self.assertEqual(self.ask(generation_id=identifier)[0], 409)
+            self.assertEqual(self.ask(generation_id=identifier, frame_data_url="invalid-frame")[0], 409)
+            complete.assert_not_called()
+        self.assertEqual(store.get_chat_generation(identifier, owner=API_OWNER)["status"], "completed")
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ai_activity").fetchone()[0], 0)
+
+    def test_out_of_range_snapshot_is_rejected_before_question_or_generation_storage(self):
+        for field in ("current_time_ms", "snapshot_time_ms"):
+            with self.subTest(field=field):
+                self.assertEqual(self.ask(**{field: 10 ** 100})[0], 400)
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ai_activity_questions").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_generations").fetchone()[0], 0)
+
     def test_structured_answer_and_suggestions_use_one_completion_and_survive_reload(self):
         from .test_ask_suggestions import SUGGESTIONS
         reply = json.dumps({"answer": "**影片重點**", "suggestions": SUGGESTIONS})
@@ -198,6 +256,10 @@ class AskPersistenceTests(ApiTestCase):
         self.assertTrue(payload["cancelled"])
         self.assertNotIn("suggestions", payload)
         self.assertEqual(store.list_chat_messages(self.video["id"], owner=API_OWNER), [])
+        with store.connect() as db:
+            rows = db.execute("SELECT a.status, q.question FROM ai_activity a "
+                              "JOIN ai_activity_questions q ON q.activity_id = a.id").fetchall()
+        self.assertEqual([tuple(row) for row in rows], [("cancelled", "影片在說什麼？")])
 
     def test_answers_reference_the_segments_they_used(self):
         # Without an AI key the answer comes from transcript retrieval, which must
@@ -339,7 +401,7 @@ class GenerationRouteTests(ApiTestCase):
         self.assertEqual(status, 400)
         self.assertIn("識別碼", payload["error"])
 
-    def test_a_cancelled_generation_saves_nothing(self):
+    def test_a_cancelled_generation_keeps_question_audit_but_saves_no_personal_chat(self):
         identifier = "33333333-3333-4333-8333-333333333333"
         store.start_chat_generation(identifier, self.video["id"], "字幕在說什麼？", owner=API_OWNER)
         status, cancelled = self.request("POST", f"/api/chat/generations/{identifier}/cancel")
@@ -355,6 +417,12 @@ class GenerationRouteTests(ApiTestCase):
         self.assertEqual(
             store.get_chat_generation(identifier, owner=API_OWNER)["status"], "cancelled",
         )
+        self.assertEqual(self.ask(generation_id=identifier)[0], 200)
+        with store.connect() as db:
+            rows = db.execute("SELECT a.status, q.question FROM ai_activity a "
+                              "JOIN ai_activity_questions q ON q.activity_id = a.id").fetchall()
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ai_usage").fetchone()[0], 0)
+        self.assertEqual([tuple(row) for row in rows], [("cancelled", "字幕在說什麼？")])
 
     def test_cancelling_an_unknown_generation_is_not_found(self):
         status, _ = self.request("POST", f"/api/chat/generations/{'0' * 36}/cancel")

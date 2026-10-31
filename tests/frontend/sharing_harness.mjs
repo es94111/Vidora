@@ -1591,7 +1591,10 @@ async function guestViewerMemory() {
   server.setViewer("member@example.test");
   const page = await guest(server);
   await page.fire("shareUnlockForm", "submit");
-  assert.match(page.el("shareAskMemory").textContent, /已登入：對話會保存在這個分享連結與影片/);
+  assert.match(page.el("shareAskMemory").textContent, /已登入：個人對話保存在這個分享連結與影片/);
+  assert.match(page.el("shareAskMemory").textContent, /其他觀看者與一般分享者看不到/);
+  assert.match(page.el("shareAskMemory").textContent, /提問文字另存管理紀錄 90 天，完整管理員可查閱/);
+  assert.match(page.el("shareAskMemory").textContent, /清除對話不會刪除管理紀錄/);
   assert.match(page.el("shareAskQuota").textContent, /自己的每月 AI 額度/);
   assert.equal(page.el("shareAskHistory").children.length, 0);
 

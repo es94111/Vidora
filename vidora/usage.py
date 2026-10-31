@@ -171,6 +171,12 @@ def _reserve(provider, kind, ctx):
              "blocked" if blocked else "running", str(blocked) if blocked else "", now,
              "" if anonymous else ctx["owner"], share_id, "anonymous" if anonymous else "account"),
         )
+        if ctx.get("ask_activity_id"):
+            # Merge the accepted question into the atomic usage projection, never a second charge/event.
+            moved = db.execute("UPDATE ai_activity_questions SET activity_id = ? WHERE activity_id = ?",
+                               (usage_id, ctx["ask_activity_id"]))
+            if moved.rowcount:
+                db.execute("DELETE FROM ai_activity WHERE id = ?", (ctx["ask_activity_id"],))
         if not blocked:
             if share_id:
                 scope = "anonymous" if anonymous else "personal"

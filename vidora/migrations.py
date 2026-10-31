@@ -1095,6 +1095,11 @@ def _web_search_settings(db, owner):
     )
 
 
+def _detailed_user_activity(db, owner):
+    from . import activity
+    activity.install_history_schema(db)
+
+
 MIGRATIONS = (
     (1, "baseline", _baseline),
     (2, "owner_and_versioning", _owner_and_versioning),
@@ -1138,6 +1143,7 @@ MIGRATIONS = (
     (40, "administrator_activity", _activity_records),
     (41, "independent_ai_activity_retention", _independent_ai_activity),
     (42, "web_search_providers", _web_search_settings),
+    (43, "detailed_user_activity", _detailed_user_activity),
 )
 LATEST_VERSION = MIGRATIONS[-1][0]
 

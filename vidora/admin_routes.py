@@ -47,7 +47,8 @@ class AdminRoutes:
         if not user:
             return self._error(401, "管理後台需要使用已授權的 Google 帳號登入；本機免登入模式不開放後台。")
         suffix = path[len("/api/admin/"):].rstrip("/")
-        activity_endpoint = method == "GET" and suffix in {"activity", "export/activity"}
+        activity_endpoint = method == "GET" and (suffix in {"activity", "export/activity"}
+                                                 or re.fullmatch(r"activity/watch/[^/]+/events", suffix))
         capability = "exports.read" if activity_endpoint else access.endpoint_capability(method, suffix)
         if not access.role(user["email"]):
             return self._error(403, "此帳號未獲授權管理角色，請聯絡部署者。")
@@ -98,6 +99,9 @@ class AdminRoutes:
     def _admin_get(self, suffix, query, actor):
         if suffix == "activity":
             return self._json(200, activity.list_records(actor, query))
+        match = re.fullmatch(r"activity/watch/([^/]+)/events", suffix)
+        if match:
+            return self._json(200, activity.list_watch_events(actor, match[1], query))
         if suffix == "membership/settings":
             if not membership.is_full_admin(actor):
                 raise admin.AdminError(403, "只有完整管理員可以檢視會員政策。")
