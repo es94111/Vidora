@@ -45,7 +45,7 @@ const FILTERS = {
     { key: "type", label: "活動類型", choices: [["", "全部活動"], ["watch", "觀看紀錄"], ["login", "登入紀錄"], ["ai", "AI 使用紀錄"]] },
     { key: "owner", label: "使用者", placeholder: "電子郵件、anonymous 或 unknown", type: "text" },
     { key: "video_id", label: "影片 ID", placeholder: "完整影片 ID", type: "text" },
-    { key: "q", label: "搜尋紀錄", placeholder: "影片、模型、登入 IP 或關鍵字", type: "search" },
+    { key: "q", label: "搜尋紀錄", placeholder: "影片、提問、模型、登入 IP 或關鍵字", type: "search" },
     { key: "from", label: "起始日期（UTC）", type: "date" }, { key: "to", label: "結束日期（UTC）", type: "date" },
   ],
   alerts: [{ key: "acknowledged", label: "確認狀態", choices: [["", "全部通知"], ["0", "待確認"], ["1", "已確認"]] }, { key: "active", label: "條件狀態", choices: [["", "全部條件"], ["1", "異常中"], ["0", "已恢復"]] }],
@@ -776,7 +776,7 @@ function renderFilters(section) {
 function renderList(section, data) {
   const root = element("div");
   const notes = {
-    activity: "僅顯示最近 90 天並自動清理。觀看以實際播放累計，不計暫停或拖曳；分享的使用者是實際觀看／提問者，不是影片擁有者。匿名訪客顯示為匿名；無法辨識的歷史紀錄顯示為未知。不保存提問內容、AI 回答或原始瀏覽器識別資訊。日期篩選包含起訖兩日（UTC）。",
+    activity: "僅完整管理員可查看，保存最近 90 天並自動清理。觀看詳情含開始、暫停、跳轉、結束與播放回報；以實播時間累計，不計暫停或拖曳。AskAI 詳情包含提問全文與處理結果，清除個人對話不會刪除此紀錄。不保存 AI 回答或原始瀏覽器識別資訊。使用者為實際操作者；匿名／未知無法可靠跨工作階段辨識。依最後更新排序；日期篩選依紀錄開始時間，含起訖兩日（UTC）。升級前未收集的事件與提問無法還原。",
     users: "管理角色由部署環境授權，無法在此授予或移除；營運僅可編輯一般使用者，唯讀角色顯示遮蔽紀錄。額度按 UTC 月份計算；留白代表不限次數，0 代表禁止新 AI 請求。",
     services: "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。連線測試會讀取 models，並為對話服務送出 SAY HI 測試推論以顯示回覆；推論會計入 AI 使用紀錄與配額，但不保存提示詞或回覆。轉錄服務請使用測試轉錄驗證實際推論，音訊與逐字稿不會保存。",
     keys: "新增金鑰需要部署設定 VIDORA_KEY_ENCRYPTION_KEY，後端以 AES-GCM 加密儲存。環境金鑰只能檢視狀態；使用中的金鑰無法刪除，請先解除服務綁定。",
@@ -897,14 +897,63 @@ function activityFields(row) {
     ["影片名稱", row.video_title], ["影片 ID", row.video_id], ["分享 ID", row.share_id]];
   if (row.type === "watch") fields.push(["播放狀態", ({ playing: "播放中", paused: "已暫停", ended: "已結束" })[row.status] || row.status],
     ["累計觀看時間", activitySeconds(row.watch_seconds)], ["播放位置", `${activitySeconds(row.position)} / ${activitySeconds(row.duration)}`],
-    ["播放位置百分比", row.progress == null ? "—" : `${number(row.progress)}%`], ["播放工作階段", row.session_id]);
+    ["播放位置百分比", row.progress == null ? "—" : `${number(row.progress)}%`], ["播放工作階段", row.session_id],
+    ["已接收事件數", number(row.event_count)], ["回報狀態", watchReporting(row)]);
   else if (row.type === "login") fields.push(["登入結果", row.status === "success" ? "成功" : "失敗"], ["IP 位址", row.ip_address],
     ["裝置", row.device_type], ["瀏覽器", [row.device?.browser, row.device?.version].filter(Boolean).join(" ")],
     ["作業系統", row.device?.os], ["風險等級", row.risk], ["失敗原因", row.reason, true]);
   else fields.push(["請求狀態", ({ success: "成功", error: "失敗", blocked: "已阻擋", running: "進行中", retrieval: "字幕檢索", cancelled: "已取消" })[row.status] || row.status],
     ["操作", row.operation], ["服務", row.service_name], ["服務類型", kindLabel(row.kind)], ["模型", row.model],
-    ["耗時", duration(row.duration_ms)], ["輸入 Token", number(row.input_tokens)], ["輸出 Token", number(row.output_tokens)], ["總 Token", number(row.total_tokens)]);
+    ["耗時", duration(row.duration_ms)], ["輸入 Token", number(row.input_tokens)], ["輸出 Token", number(row.output_tokens)], ["總 Token", number(row.total_tokens)],
+    ["提問時影片位置", row.snapshot_time_ms == null ? "—" : activitySeconds(row.snapshot_time_ms / 1000)],
+    ["提問全文", row.question ?? "未收集（舊紀錄或非 AskAI 操作）", true]);
   return fields;
+}
+
+function watchReporting(row) {
+  return row.status === "playing" && Date.now() - Date.parse(row.updated_at) > 60000
+    ? "回報中斷（最後回報為播放中，不代表仍在觀看）" : "以最後收到的事件為準";
+}
+
+async function userActivity(owner) {
+  if (!canView("activity")) return;
+  adminState.pages.activity.filters = { owner };
+  adminState.pages.activity.offset = 0;
+  if (adminState.active === "activity") await loadSection();
+  else await navigate("activity");
+}
+
+function showActivity(row) {
+  showRecord(activityType(row.type), activityFields(row));
+  if (row.type !== "watch") return;
+  const generation = adminState.detailGeneration;
+  const root = element("section");
+  $("#detailContent").append(root);
+  let request = 0;
+  async function load(offset = 0) {
+    const current = ++request;
+    root.replaceChildren(element("p", "inline-note", "正在載入觀看事件…"));
+    try {
+      const data = await api(`/api/admin/activity/watch/${encodeURIComponent(row.id)}/events?limit=100&offset=${offset}`);
+      if (generation !== adminState.detailGeneration || current !== request || !adminState.authorized) return;
+      const labels = { start: "開始／恢復播放", heartbeat: "播放回報", pause: "暫停／緩衝", seek: "跳轉", ended: "結束／離開", snapshot: "歷史摘要" };
+      root.replaceChildren(element("h3", "", "觀看事件時間軸"), element("p", "inline-note",
+        `${data.history_complete ? "" : "此紀錄包含升級前摘要，無法還原先前逐次事件。"}僅列出實際接收的事件；瀏覽器強制關閉或離線離頁可能無法回報，不會推測補齊。時間為事件發生時間，接收時間可辨識延遲補送。`));
+      root.append(table(["事件時間（UTC）", "接收時間（UTC）", "事件", "播放位置", "累計實播"], data.items.map((event) => [
+        utcDate(event.created_at), utcDate(event.received_at), `${event.sequence == null ? "" : `#${event.sequence + 1} `}${labels[event.event] || event.event}`,
+        `${activitySeconds(event.position)} / ${activitySeconds(event.duration)}`, activitySeconds(event.watch_seconds),
+      ]), "觀看事件"));
+      const previous = button("← 上一頁", () => load(Math.max(0, offset - data.limit)), "button secondary small");
+      const next = button("下一頁 →", () => load(offset + data.limit), "button secondary small");
+      previous.disabled = offset === 0;
+      next.disabled = offset + data.items.length >= data.total;
+      root.append(actionGroup(previous, element("span", "", `共 ${number(data.total)} 筆 · 第 ${Math.floor(offset / data.limit) + 1} 頁`), next));
+    } catch (error) {
+      if (generation === adminState.detailGeneration && current === request && adminState.authorized) root.replaceChildren(
+        element("p", "inline-note", error.message), button("重新載入", () => load(offset)));
+    }
+  }
+  load();
 }
 
 function activityRow(row) {
@@ -914,12 +963,14 @@ function activityRow(row) {
   if (row.type === "watch") result.append(element("span", "cell-secondary", `觀看 ${activitySeconds(row.watch_seconds)} · 位置 ${activitySeconds(row.position)} / ${activitySeconds(row.duration)}`));
   else if (row.type === "ai") result.append(element("span", "cell-secondary", row.kind === "retrieval" ? "未呼叫模型 · 不計 AI 用量" : `${row.model || "—"} · ${duration(row.duration_ms)}`));
   else if (row.reason) result.append(element("span", "cell-secondary", row.reason));
-  return [utcDate(row.created_at), cellLines(activityOwner(row), activityType(row.type)), activity, result,
-    actionGroup(button("詳情", () => showRecord(activityType(row.type), activityFields(row))))];
+  if (row.type === "watch" && watchReporting(row).startsWith("回報中斷")) result.append(badge("回報中斷", "muted"));
+  if (row.type === "ai" && row.question) activity.append(element("span", "cell-secondary cell-summary", row.question.slice(0, 120) + (row.question.length > 120 ? "…" : "")));
+  return [utcDate(row.updated_at), cellLines(activityOwner(row), activityType(row.type)), activity, result,
+    actionGroup(button("詳情", () => showActivity(row)), row.viewer_type === "account" && button("使用者紀錄", () => userActivity(row.owner)))];
 }
 
 function listRows(section, items) {
-  if (section === "activity") return { headers: ["時間（UTC）", "使用者 / 類型", "活動 / 影片", "結果 / 進度", "操作"], rows: items.map(activityRow) };
+  if (section === "activity") return { headers: ["最後更新（UTC）", "使用者 / 類型", "活動 / 影片", "結果 / 進度", "操作"], rows: items.map(activityRow) };
   if (section === "users") return {
     headers: ["使用者", "存取權限", "每月 AI 額度", "影片", "最近登入（UTC）", "操作"],
     rows: items.map((user) => {
@@ -936,6 +987,7 @@ function listRows(section, items) {
       }
       return [identity, access, quota, number(user.video_count), utcDate(user.last_login_at), canManageUser(user) ? actionGroup(
         button("編輯", () => openUserEditor(user)),
+        canView("activity") && button("活動紀錄", () => userActivity(user.email)),
         adminState.session?.admin_role === "admin" && button("管理分享", () => openUserShares(user)),
         button("撤銷登入", (event) => runAction(event.currentTarget, {
           title: "撤銷此使用者的所有登入？", message: `${user.email} 的所有裝置將需要重新登入。此操作不會刪除帳號、影片或檔案。${user.email === adminState.session?.email ? "\n這也包含你目前的管理員工作階段。" : ""}`,

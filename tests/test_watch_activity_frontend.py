@@ -21,4 +21,4 @@ class WatchActivityFrontendTests(unittest.TestCase):
             text=True, capture_output=True, timeout=30,
         )
         self.assertEqual(result.returncode, 0, f"{result.stdout}\n{result.stderr}")
-        self.assertIn("WATCH_ACTIVITY_HARNESS_OK 9", result.stdout)
+        self.assertIn("WATCH_ACTIVITY_HARNESS_OK 16", result.stdout)

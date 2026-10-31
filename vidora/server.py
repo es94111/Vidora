@@ -3920,6 +3920,8 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 snapshot_time_ms = max(0, int(body.get("snapshot_time_ms") or 0))
             except (TypeError, ValueError, OverflowError):
                 return self._error(400, "目前播放時間格式不正確。")
+            if snapshot_time_ms > activity.MAX_DURATION * 1000:
+                return self._error(400, "目前播放時間超出允許範圍。")
             viewer = self._share_viewer(access)
 
             subtitle_revision = int(video.get("current_subtitle_revision") or 0)
@@ -3942,7 +3944,13 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 if not frame_sent:
                     notices.append("目前設定的模型不支援畫面，這次只使用字幕。")
 
-            ask_activity = activity.AskActivity(viewer, share["video_id"], share_id=share["id"])
+            ask_activity = activity.AskActivity(
+                viewer, share["video_id"], question=question, snapshot_time_ms=snapshot_time_ms,
+                request_id=body["request_id"], share_id=share["id"],
+            )
+            if ask_activity.id and not ask_activity.created:
+                ask_activity.discard()
+                return self._json(409, {"error": "這個問題已送出，請勿重複送出；請稍候取得結果。"})
             history = []
             history_payload = body.get("history", [])
             if isinstance(history_payload, list):
@@ -4036,7 +4044,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                     ask_activity.kind, ask_activity.status = "chat", "success"
                     with usage.context(viewer, "分享連結提問", share["video_id"], share_id=share["id"],
                                        request_id=body.get("request_id"), anonymous=not viewer) as inference_context:
-                        ask_activity.usage_state = inference_context
+                        ask_activity.bind(inference_context)
                         raw_answer = ai.complete([
                             {"role": "system", "content": (
                                 "你是 Vidora 的影片學習助理。優先依據這部分享影片的逐字稿、目前時間與附上的畫面回答，"
@@ -4091,7 +4099,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             if stopped:
                 reply = {
                     "answer": "", "sources": [], "web_sources": [], "citations": [],
-                    "notice": "已停止生成，這次的內容不會保存。",
+                    "notice": "已停止生成，這次的回答不會加入個人對話；已提交的提問仍依管理紀錄政策保存。",
                     "cancelled": True, "messages": [],
                     "model": metadata["model"], "usage": {},
                     "usage_id": metadata["usage_id"], "context": turn_context,
@@ -4167,6 +4175,8 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 ))
             except (TypeError, ValueError, OverflowError):
                 return self._error(400, "目前播放時間格式不正確。")
+            if snapshot_time_ms > activity.MAX_DURATION * 1000:
+                return self._error(400, "目前播放時間超出允許範圍。")
             subtitle_revision = int(video.get("current_subtitle_revision") or 0)
             summary_context = _ask_summary(video, owner)
             search_requested = bool(body.get("google_search"))
@@ -4174,7 +4184,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             frame_sent = bool(frame_data_url.strip()) and ai.vision_available()
             frame_status = "unavailable" if frame_data_url else ""
             generation = store.start_chat_generation(
-                generation_id, video_id, question, owner=owner,
+                generation_id, video_id, question, owner=owner, restart_existing=False,
                 context={
                     "time_ms": snapshot_time_ms,
                     "snapshot_time_ms": snapshot_time_ms,
@@ -4191,13 +4201,8 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             if generation is None:
                 return self._error(404, "找不到這部影片。")
             generation_id = generation["id"]
-            if generation["status"] == "cancelled":
-                return self._json(200, {
-                    "answer": "", "sources": [], "web_sources": [], "citations": [],
-                    "notice": "這次生成已取消，未產生內容。",
-                    "messages": [], "cancelled": True, "generation": generation,
-                    "model": ai.chat_model(), "usage": {},
-                })
+            if generation["status"] in {"completed", "failed"}:
+                return self._error(409, "這個問題已處理，請使用新的生成識別碼重新提問。")
             history_payload = body.get("history", [])
             history = []
             if isinstance(history_payload, list):
@@ -4233,7 +4238,21 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                         generation_id, "failed", error="影片畫面編碼不正確。", video_id=video_id,
                     )
                     return self._error(400, "影片畫面編碼不正確。")
-            ask_activity = activity.AskActivity(owner, video_id, usage_state=usage.current())
+            ask_activity = activity.AskActivity(
+                owner, video_id, question=question, snapshot_time_ms=snapshot_time_ms,
+                request_id=generation_id, usage_state=usage.current(),
+            )
+            if generation["status"] == "cancelled":
+                ask_activity.finish("cancelled")
+                return self._json(200, {
+                    "answer": "", "sources": [], "web_sources": [], "citations": [],
+                    "notice": "這次生成已取消，未產生回答；已提交的提問仍依管理紀錄政策保存。",
+                    "messages": [], "cancelled": True, "generation": generation,
+                    "model": ai.chat_model(), "usage": {},
+                })
+            if ask_activity.id and not ask_activity.created:
+                ask_activity.discard()
+                return self._error(409, "這個問題已送出，請勿重複送出；請稍候取得結果。")
             web_results = []
             notices = []
             if str(body.get("frame_data_url") or "").strip() and not ai.vision_available():
@@ -4380,7 +4399,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                     "sources": [],
                     "web_sources": web_results,
                     "citations": citations,
-                    "notice": " ".join(notices + ["已停止生成，這次的內容不會保存。"]),
+                    "notice": " ".join(notices + ["已停止生成，這次的回答不會加入個人對話；已提交的提問仍依管理紀錄政策保存。"]),
                     "messages": [],
                     "cancelled": True,
                     "generation": store.get_chat_generation(generation_id, owner=owner),

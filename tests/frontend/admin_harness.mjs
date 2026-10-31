@@ -35,6 +35,7 @@ if (typeof WebSocket !== "function") {
 
 const stamp = "2026-06-15T12:30:00Z";
 const malicious = '<img src=x onerror="window.__injected=true">';
+const activityQuestion = `${malicious}\n請完整說明以下程式：\n${"多行的原始提問不可截短或當成 HTML。\n".repeat(15)}`;
 const READ_CAPABILITIES = ["overview.read", "users.read", "services.read", "usage.read", "errors.read", "audit.read", "jobs.read", "health.read", "alerts.read", "costs.read", "quality.read"];
 const adminCapabilities = [...READ_CAPABILITIES, "users.write", "jobs.write", "errors.write", "alerts.ack", "logs.read", "exports.read", "services.write", "keys.read", "keys.write", "settings.read", "settings.write", "backups.read", "backups.write", "pricing.read", "pricing.write", "budgets.read", "budgets.write", "updates.read", "updates.write"];
 const admin = { authenticated: true, admin_role: "admin", admin_capabilities: adminCapabilities, email: "admin@example.test" };
@@ -63,7 +64,16 @@ const activity = [
   { id: "login-1", type: "login", owner: "admin@example.test", viewer_type: "account", created_at: stamp, updated_at: stamp, status: "success", ip_address: "203.0.113.10", device_type: "電腦", risk: "warning", reason: "", device: { browser: "Chrome", version: "120.0", os: "macOS", device: "電腦" } },
   { id: "ai-1", type: "ai", owner: "anonymous", viewer_type: "anonymous", created_at: stamp, updated_at: stamp, status: "success", video_id: "video-1", video_title: "測試影片", share_id: "share-1", operation: "分享連結提問", kind: "chat", service_name: "主要對話", model: "activity-model", input_tokens: null, output_tokens: 15, total_tokens: null, duration_ms: 1200 },
 ];
-activity.push(...Array.from({ length: 26 }, (_, index) => ({ ...activity[0], id: `watch-extra-${index}`, owner: "unknown", viewer_type: "unknown", video_title: "歷史觀看" })));
+activity[0].event_count = 101;
+Object.assign(activity[2], { question: activityQuestion, snapshot_time_ms: 45000 });
+activity.push(...Array.from({ length: 26 }, (_, index) => ({ ...activity[0], id: `watch-extra-${index}`, owner: "unknown", viewer_type: "unknown", video_title: "歷史觀看", event_count: 1 })));
+const watchEvents = Array.from({ length: 101 }, (_, index) => ({
+  id: `event-${index}`, sequence: index,
+  created_at: new Date(Date.parse(stamp) + index * 15000).toISOString(),
+  received_at: new Date(Date.parse(stamp) + 2000000).toISOString(),
+  event: index === 0 ? "start" : index === 50 ? "seek" : index === 100 ? "ended" : "heartbeat",
+  position: index, duration: 120, watch_seconds: index / 4,
+}));
 const errors = [{ id: "error-1", owner: "user+tag@example.test", source: "ai", operation: "chat", service_id: "service-1", job_id: null, video_id: "video-1", message: malicious, resolved: false, created_at: stamp }];
 const audit = [{ id: "audit-1", actor: admin.email, action: "user.update", target: "user+tag@example.test", detail: { enabled: true }, created_at: stamp }];
 const jobs = [
@@ -185,6 +195,11 @@ function fixture(path, url, method, body) {
     for (const field of ["type", "owner", "video_id"]) if (url.searchParams.get(field)) rows = rows.filter((row) => row[field] === url.searchParams.get(field));
     if (url.searchParams.get("q")) rows = rows.filter((row) => JSON.stringify(row).toLowerCase().includes(url.searchParams.get("q").toLowerCase()));
     return { ...listed(rows, url), retention_days: 90 };
+  }
+  if (/^\/api\/admin\/activity\/watch\/[^/]+\/events$/.test(path)) {
+    const complete = path.includes("/watch-1/");
+    const events = complete ? watchEvents : [{ ...watchEvents[0], sequence: null, event: "snapshot" }];
+    return { ...listed(events, url), history_complete: complete };
   }
   if (path === "/api/admin/overview") return { period_days: 30, stats: { users: users.length, enabled_users: 2, requests: 28, errors: 1, success_rate: 96.43, input_tokens: null, output_tokens: 140, active_jobs: 1 }, trend: [{ day: "2026-06-14", requests: 12, errors: 1 }, { day: "2026-06-15", requests: 16, errors: 0 }], services };
   if (path === "/api/admin/updates") return updateStatus;
@@ -652,6 +667,36 @@ try {
   assert.match(await text("#detailContent"), /37\.5%/);
   assert.match(await text("#detailContent"), /watch-session-1/);
   assert.match(await text("#detailContent"), /台灣時間/);
+  await waitFor('document.querySelector("#detailContent h3")?.textContent === "觀看事件時間軸"');
+  assert.match(await text("#detailContent"), /#1 開始／恢復播放.*#51 跳轉/s);
+  assert.match(await text("#detailContent"), /接收時間.*共 101 筆 · 第 1 頁/s);
+  assert.equal(await cdp.evaluate('document.querySelectorAll("#detailContent tbody tr").length'), 100);
+  await clickText("下一頁 →", "#detailContent");
+  await waitFor('document.querySelectorAll("#detailContent tbody tr").length === 1');
+  assert.match(await text("#detailContent"), /#101 結束／離開.*第 2 頁/s);
+  assert.equal(requests.filter((row) => row.path.endsWith("/watch-1/events")).at(-1).url.searchParams.get("offset"), "100");
+  await cdp.evaluate("closeDetail()");
+  await clickText("詳情", "tbody tr:nth-child(4)");
+  await waitFor('document.querySelector("#detailContent h3")?.textContent === "觀看事件時間軸"');
+  assert.match(await text("#detailContent"), /升級前摘要.*無法還原先前逐次事件.*歷史摘要/s);
+  await cdp.evaluate("closeDetail()");
+  const watchEventPath = "/api/admin/activity/watch/watch-1/events";
+  fault = { path: watchEventPath, status: 503, payload: { error: "觀看事件暫時無法載入" } };
+  await clickText("詳情", "tbody tr:nth-child(1)");
+  await waitFor('document.querySelector("#detailContent").textContent.includes("觀看事件暫時無法載入")');
+  await clickText("重新載入", "#detailContent");
+  await waitFor('document.querySelectorAll("#detailContent tbody tr").length === 100');
+  await cdp.evaluate("closeDetail()");
+  delays.set(watchEventPath, 250);
+  const previousWatchRequests = requests.filter((row) => row.path === watchEventPath).length;
+  await clickText("詳情", "tbody tr:nth-child(1)");
+  await waitFor('document.querySelector("#detailContent").textContent.includes("正在載入觀看事件")');
+  await cdp.evaluate("closeDetail()");
+  await clickText("詳情", "tbody tr:nth-child(2)");
+  await sleep(350);
+  assert.equal(requests.filter((row) => row.path === watchEventPath).length, previousWatchRequests + 1);
+  assert.doesNotMatch(await text("#detailContent"), /觀看事件時間軸/);
+  assert.match(await text("#detailContent"), /203\.0\.113\.10/);
   await cdp.evaluate("closeDetail()");
   await clickText("詳情", "tbody tr:nth-child(2)");
   assert.match(await text("#detailContent"), /203\.0\.113\.10.*Chrome 120\.0.*macOS/s);
@@ -659,6 +704,11 @@ try {
   await clickText("詳情", "tbody tr:nth-child(3)");
   assert.match(await text("#detailContent"), /匿名訪客.*分享連結提問.*activity-model/s);
   assert.match(await text("#detailContent"), /輸入 Token—.*輸出 Token15.*總 Token—/s);
+  assert.match(await text("#detailContent"), /提問時影片位置0:45/);
+  assert.equal(await cdp.evaluate('[...document.querySelectorAll("#detailContent dd")].find(node => node.previousElementSibling.textContent === "提問全文").textContent'), activityQuestion);
+  assert.equal(await cdp.evaluate('getComputedStyle([...document.querySelectorAll("#detailContent dd")].find(node => node.previousElementSibling.textContent === "提問全文")).whiteSpace'), "pre-wrap");
+  assert.equal(await cdp.evaluate('document.querySelector("#detailContent img") !== null || window.__injected === true'), false);
+  assert.equal(await cdp.evaluate('document.querySelector("#pageContent .cell-summary").textContent.length'), 121, "list previews do not expand the full question");
   await cdp.evaluate("closeDetail()");
   await clickText("下一頁 →");
   await waitFor('document.querySelectorAll("tbody tr").length === 4');
@@ -670,6 +720,18 @@ try {
   const activityExport = new URL(await cdp.evaluate('document.querySelector("a[download]").href'));
   assert.equal(activityExport.pathname, "/api/admin/export/activity");
   for (const name of ["type", "owner", "video_id", "q", "from", "to"]) assert.equal(activityExport.searchParams.get(name), activityQuery.get(name));
+  await cdp.evaluate("navigate('users')");
+  await clickText("活動紀錄", "tbody tr:nth-child(2)");
+  await waitFor('adminState.active === "activity" && document.querySelectorAll("tbody tr").length === 1');
+  const userActivityQuery = requests.filter((row) => row.path === "/api/admin/activity").at(-1).url.searchParams;
+  assert.equal(userActivityQuery.get("owner"), "user+tag@example.test");
+  assert.equal(userActivityQuery.get("offset"), "0");
+  for (const name of ["type", "video_id", "q", "from", "to"]) assert.equal(userActivityQuery.has(name), false, "user navigation clears unrelated filters");
+  await clickText("重設");
+  await waitFor('document.querySelectorAll("tbody tr").length === 25');
+  await clickText("使用者紀錄", "tbody tr:nth-child(2)");
+  await waitFor('document.querySelectorAll("tbody tr").length === 1');
+  assert.equal(requests.filter((row) => row.path === "/api/admin/activity").at(-1).url.searchParams.get("owner"), "admin@example.test");
   await clickText("重設");
   await waitFor('document.querySelectorAll("tbody tr").length === 25');
 

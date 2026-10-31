@@ -1430,7 +1430,7 @@ def _decode_generation(row):
     }
 
 
-def start_chat_generation(generation_id, video_id, question, owner=None, context=None):
+def start_chat_generation(generation_id, video_id, question, owner=None, context=None, restart_existing=True):
     """Register one question so it can be cancelled and looked up afterwards."""
     generation_id = str(generation_id or "").strip()
     if not generation_id:
@@ -1451,9 +1451,9 @@ def start_chat_generation(generation_id, video_id, question, owner=None, context
             "ON CONFLICT(id) DO UPDATE SET status = 'running', error = '', updated_at = excluded.updated_at "
             "WHERE chat_generations.status != 'cancelled' "
             "AND chat_generations.owner = excluded.owner "
-            "AND chat_generations.video_id = excluded.video_id",
+            "AND chat_generations.video_id = excluded.video_id AND ?",
             (generation_id, video_id, context_row["owner"], text,
-             json.dumps(context or {}, ensure_ascii=False), now, now),
+             json.dumps(context or {}, ensure_ascii=False), now, now, int(restart_existing)),
         )
         db.execute(
             "DELETE FROM chat_generations WHERE video_id = ? AND id NOT IN "

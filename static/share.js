@@ -1321,9 +1321,9 @@
   }
   function askMemoryText() {
     if (askMemory.enabled) {
-      return "已登入：對話會保存在這個分享連結與影片，只有你看得到；分享者不會看到你的對話。";
+      return "已登入：個人對話保存在這個分享連結與影片，其他觀看者與一般分享者看不到。提問文字另存管理紀錄 90 天，完整管理員可查閱，清除對話不會刪除管理紀錄。";
     }
-    return "目前未登入：對話只保留在這一頁，重新整理後清除。登入 Vidora 後，對話會保存在這個分享連結與影片，只有你看得到。";
+    return "目前未登入：個人對話只留在這一頁，重新整理後清除；提問文字仍以匿名身分另存管理紀錄 90 天，完整管理員可查閱。登入後可跨次查看自己的個人對話。";
   }
   function chatModelLine(metadata) {
     return String(metadata?.model?.model_id || metadata?.model?.provider || "").trim();
