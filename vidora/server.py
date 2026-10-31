@@ -100,9 +100,9 @@ def _safe_filename(value):
 
 
 JOB_STEPS = {
-    "pipeline": ("download", "transcribe", "translate", "assets"),
+    "pipeline": ("download", "transcribe", "translate", "assets", "automatic_chapters"),
     "refetch": ("download",),
-    "transcribe": ("transcribe",),
+    "transcribe": ("transcribe", "automatic_chapters"),
     "translate": ("translate",),
     "translate_preview": ("translate_preview",),
     "summarize": ("assets",),
@@ -873,7 +873,10 @@ def _job_step_download(context):
         if ai.has_api_key():
             context.report("翻譯標題", 13, "正在把影片標題翻譯成台灣繁體中文。")
             _translate_video_title(context.video_id, context.job["owner"], job_id=context.job_id)
-    context.drop_checkpoint("transcribe", "translate", "translated_batches", "assets", "subtitle_revision")
+    context.drop_checkpoint(
+        "transcribe", "translate", "translated_batches", "assets", "subtitle_revision",
+        "automatic_chapters", "automatic_chapters_source", "automatic_chapters_skipped", "chapters_revision",
+    )
     context.save_checkpoint(download=True, source_url=source_url)
     context.report("下載完成", 14, "影片已下載並切換為新的來源版本。")
 
@@ -979,7 +982,10 @@ def _job_step_transcribe(context):
         raise RuntimeError("影片已不存在。")
     _apply_corrections(context)
     refreshed = store.get_video(context.video_id)
-    context.drop_checkpoint("translate", "translated_batches", "assets")
+    context.drop_checkpoint(
+        "translate", "translated_batches", "assets", "automatic_chapters",
+        "automatic_chapters_source", "automatic_chapters_skipped", "chapters_revision",
+    )
     context.save_checkpoint(
         transcribe=True,
         subtitle_revision=int((refreshed or {}).get("current_subtitle_revision") or 0),
@@ -1036,7 +1042,10 @@ def _job_step_translate(context):
             or int(context.checkpoint.get("subtitle_revision") or -1) != revision):
         if resume_from:
             context.note("字幕已在其他流程改寫，翻譯從第一個批次重新開始。", level="warn")
-        context.drop_checkpoint("translate", "translated_batches", "assets")
+        context.drop_checkpoint(
+            "translate", "translated_batches", "assets", "automatic_chapters",
+            "automatic_chapters_source", "automatic_chapters_skipped", "chapters_revision",
+        )
         resume_from = 0
     context.save_checkpoint(segments_digest=digest, subtitle_revision=revision)
     done = max(0, min(total, resume_from))
@@ -1126,7 +1135,10 @@ def _job_step_assets(context):
         return
     _require_ai(context, "生成簡介與摘要")
     _translate_video_title(context.video_id, context.job["owner"], job_id=context.job_id)
-    context.report("生成簡介與摘要", 88, "開始生成簡介與摘要。")
+    low, high = JOB_STEP_WINDOWS["assets"]
+    if context.kind == "pipeline":
+        high = 95
+    context.report("生成簡介與摘要", low, "開始生成簡介與摘要。")
     refreshed = store.get_video(context.video_id, with_segments=True)
     if refreshed is None:
         raise RuntimeError("影片已不存在。")
@@ -1134,7 +1146,6 @@ def _job_step_assets(context):
         raise RuntimeError("沒有字幕資料，無法生成簡介與摘要。")
     def note_chunk(index, total):
         if total > 1:
-            low, high = JOB_STEP_WINDOWS["assets"]
             context.report(
                 "分段整理逐字稿", low + int((high - low) * (index - 1) / total),
                 f"已完成第 {index}／{total} 段逐字稿整理。",
@@ -1150,7 +1161,8 @@ def _job_step_assets(context):
     if saved is None:
         raise RuntimeError("影片已不存在。")
     context.save_checkpoint(assets=True)
-    context.report("處理完成", 100, f"已生成 {len(saved)} 份閱讀素材。")
+    context.report("摘要已完成" if context.kind == "pipeline" else "處理完成", high,
+                   f"已生成 {len(saved)} 份閱讀素材。")
 
 
 def _job_step_render(context):
@@ -1286,19 +1298,67 @@ def _job_step_embed(context):
     context.report("輸出完成", 100, f"已建立「{label}」字幕副本影片，可在工作紀錄開啟。")
 
 
-def _job_step_chapters(context):
-    _require_ai(context, "產生小節")
-    source = store.chapter_generation_source(context.video_id, context.params, owner=context.job["owner"])
+def _generate_job_chapters(context, source, low=5, high=95):
     provider = ai.chat_provider()
-    context.report("分析字幕主題", 5, "依完整字幕產生小節；原影片不會裁切。")
+    context.report("分析字幕主題", low, "依完整字幕產生小節；原影片不會裁切。")
     values = ai.generate_chapters(
         source["segments"], source["duration_ms"], check=context.check, provider=provider,
-        progress=lambda done, total: context.report("分析字幕主題", 5 + int(90 * done / total)),
+        progress=lambda done, total: context.report("分析字幕主題", low + int((high - low) * done / total)),
     )
     context.check()
     _, context.completed_job = store.publish_chapters(
         context.job_id, context.lease_owner, values, model=provider.get("model", ""),
     )
+
+
+def _job_step_chapters(context):
+    _require_ai(context, "產生小節")
+    source = store.chapter_generation_source(context.video_id, context.params, owner=context.job["owner"])
+    _generate_job_chapters(context, source)
+
+
+def _job_step_automatic_chapters(context):
+    if context.checkpoint.get("automatic_chapters") is True:
+        return
+
+    def skip(reason, message):
+        context.save_checkpoint(automatic_chapters=True, automatic_chapters_skipped=reason)
+        context.report("處理完成", 100, message)
+
+    if not ai.has_api_key():
+        skip("no_chat_provider", "轉錄已完成；未設定對話 AI，略過自動產生小節。")
+        return
+    saved = store.get_chapters(context.video_id, owner=context.job["owner"])
+    if saved is None:
+        raise RuntimeError("影片已不存在。")
+    if saved["manually_edited"]:
+        skip("manually_edited", "已保留人工編修的小節，未自動覆寫。")
+        return
+    params = context.checkpoint.get("automatic_chapters_source")
+    if not params:
+        if saved["chapters"] and not saved["needs_update"]:
+            skip("up_to_date", "目前 AI 小節已是最新版本，無需重複生成。")
+            return
+        params = {"expected_revision": saved["revision"], "overwrite_confirmed": True}
+    try:
+        source = store.chapter_generation_source(context.video_id, params, owner=context.job["owner"])
+    except chapters.ChapterConflict:
+        current = store.get_chapters(context.video_id, owner=context.job["owner"])
+        if current and current["manually_edited"]:
+            skip("manually_edited", "已保留人工編修的小節，未自動覆寫。")
+            return
+        raise
+    if not context.checkpoint.get("automatic_chapters_source"):
+        # Keep the exact source across restarts and retries, not a newer transcript.
+        context.save_checkpoint(automatic_chapters_source={
+            **params, **{key: source[key] for key in
+                         ("source_revision", "source_version", "source_hash", "duration_ms")},
+        })
+    _generate_job_chapters(context, source, low=95 if context.kind == "pipeline" else 50, high=99)
+    if context.completed_job["checkpoint"].get("automatic_chapters_skipped") == "manually_edited":
+        context.note("生成期間小節已被人工編修，已保留編修內容。")
+    else:
+        context.note("已自動產生影片小節。")
 
 
 JOB_STEP_FUNCTIONS = {
@@ -1308,6 +1368,7 @@ JOB_STEP_FUNCTIONS = {
     "translate_preview": _job_step_translate_preview,
     "assets": _job_step_assets,
     "chapters": _job_step_chapters,
+    "automatic_chapters": _job_step_automatic_chapters,
     "render": _job_step_render,
     "embed": _job_step_embed,
 }
@@ -4111,6 +4172,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             search_requested = bool(body.get("google_search"))
             frame_data_url = str(body.get("frame_data_url", ""))
             frame_sent = bool(frame_data_url.strip()) and ai.vision_available()
+            frame_status = "unavailable" if frame_data_url else ""
             generation = store.start_chat_generation(
                 generation_id, video_id, question, owner=owner,
                 context={
@@ -4270,8 +4332,12 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                         {"role": "user", "content": content},
                     ], json_mode=True)
                     answer, suggestions = ask_suggestions.parse_reply(raw_answer, question, answer)
+                    if frame_sent:
+                        frame_status = "sent"
                 except Exception as error:
                     ask_activity.status = "error"
+                    if frame_sent:
+                        frame_status = "failed"
                     if isinstance(error, admin.AdminError) and error.status in {403, 429}:
                         raise
                     notices.append(f"AI 回答暫時不可用，已改用字幕檢索結果：{error}")
@@ -4297,6 +4363,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 "summary_revision": summary_context["revision"],
                 "snapshot_time_ms": snapshot_time_ms,
                 "frame_attachment": bool(frame_sent),
+                "frame_status": frame_status,
                 "search_requested": search_requested,
                 "search_used": bool(web_results),
                 "source_ids": [item["source_id"] for item in citations],

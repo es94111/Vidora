@@ -561,6 +561,52 @@ class AskContextTests(ApiTestCase):
         self.assertEqual(self.prompts[-1][-1]["content"][1]["image_url"]["url"], frame)
         self.assertEqual(payload["context"]["transcript_status"], "unavailable")
         self.assertTrue(payload["context"]["frame_attachment"])
+        self.assertEqual(payload["context"]["frame_status"], "sent")
+        self.assertEqual(payload["messages"][0]["context"]["frame_thumbnail"], frame)
+        self.assertEqual(payload["messages"][0]["context"]["frame_status"], "sent")
+        status, loaded = self.request("GET", f"/api/videos/{self.video['id']}/chat")
+        self.assertEqual(status, 200, loaded)
+        self.assertEqual(loaded["messages"][0]["context"], payload["messages"][0]["context"])
+        self.assertNotIn("frame_thumbnail", loaded["messages"][1]["context"])
+
+    def test_a_failed_model_does_not_claim_the_frame_was_used(self):
+        frame = "data:image/jpeg;base64,YWJj"
+        with mock.patch.object(server.ai, "vision_available", return_value=True), \
+                mock.patch.object(server.ai, "complete", side_effect=RuntimeError("provider failed")) as complete:
+            status, payload = self.ask(snapshot_time_ms=30000, frame_data_url=frame)
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(complete.call_args.args[0][-1]["content"][1]["image_url"]["url"], frame)
+        self.assertEqual(payload["context"]["frame_status"], "failed")
+        self.assertIn("字幕檢索結果", payload["notice"])
+        saved = store.list_chat_messages(self.video["id"], owner=API_OWNER)
+        self.assertEqual(saved[0]["context"]["frame_thumbnail"], frame)
+        self.assertTrue(all(message["context"]["frame_status"] == "failed" for message in saved))
+
+    def test_an_unsupported_frame_is_not_in_the_model_request(self):
+        frame = "data:image/jpeg;base64,YWJj"
+        with mock.patch.object(server.ai, "vision_available", return_value=False):
+            status, payload = self.ask(frame_data_url=frame)
+        self.assertEqual(status, 200, payload)
+        self.assertEqual([part["type"] for part in self.prompts[-1][-1]["content"]], ["text"])
+        self.assertFalse(payload["context"]["frame_attachment"])
+        self.assertEqual(payload["context"]["frame_status"], "unavailable")
+        self.assertEqual(payload["messages"][0]["context"]["frame_thumbnail"], frame)
+        self.assertEqual(payload["messages"][0]["context"]["frame_status"], "unavailable")
+
+    def test_a_frame_without_an_api_key_is_never_claimed_as_sent(self):
+        with mock.patch.object(server.ai, "has_api_key", return_value=False):
+            status, payload = self.ask(frame_data_url="data:image/jpeg;base64,YWJj")
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(self.prompts, [])
+        self.assertFalse(payload["context"]["frame_attachment"])
+        self.assertEqual(payload["context"]["frame_status"], "unavailable")
+
+    def test_a_text_question_does_not_claim_a_frame(self):
+        status, payload = self.ask()
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["context"]["frame_status"], "")
+        self.assertFalse(payload["context"]["frame_attachment"])
+        self.assertEqual(payload["messages"][0]["context"]["frame_thumbnail"], "")
 
     def test_the_context_has_a_length_limit(self):
         with mock.patch.object(server, "MAX_ASK_CONTEXT_CHARS", 40):

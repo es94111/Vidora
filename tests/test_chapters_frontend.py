@@ -24,5 +24,7 @@ class ChapterFrontendTests(unittest.TestCase):
             with self.subTest(page=page):
                 html = (ROOT / "static" / page).read_text(encoding="utf-8")
                 self.assertLess(html.index('src="/static/chapters.js"'), html.index(f'src="/static/{script}"'))
+                self.assertLess(html.index('src="/static/player-controls.js"'), html.index(f'src="/static/{script}"'))
+                self.assertIn('href="/static/player-controls.css"', html)
         html = (ROOT / "static/index.html").read_text(encoding="utf-8")
         self.assertIn('id="shareChaptersEnabled" type="checkbox">', html)

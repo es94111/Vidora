@@ -3672,26 +3672,40 @@ def publish_chapters(job_id, lease_owner, values, model=""):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         job = db.execute("SELECT * FROM processing_jobs WHERE id = ?", (job_id,)).fetchone()
-        if job is None or job["kind"] != "chapters":
+        if job is None or job["kind"] not in {"chapters", "pipeline", "transcribe"}:
             raise JobLeaseLost("找不到小節工作。")
         if job["cancel_requested"]:
             raise JobCancelled("使用者取消工作。")
         if (job["status"] != "running" or job["lease_owner"] != lease_owner
                 or not job["lease_expires_at"] or job["lease_expires_at"] <= now):
             raise JobLeaseLost("執行權已失效。")
-        params = _loads(job["params_json"], {})
-        _chapter_job_params(db, job["video_id"], params, job["owner"])
-        source = _chapter_source(db, job["video_id"], job["owner"])
-        values = chapters.validate(values, source["duration_ms"])
-        result = _insert_chapter_revision(db, source, values, params["expected_revision"] + 1,
-                                          source, False, model, job_id)
+        automatic = job["kind"] != "chapters"
         checkpoint = _loads(job["checkpoint_json"], {})
+        params = checkpoint.get("automatic_chapters_source") if automatic else _loads(job["params_json"], {})
+        if not isinstance(params, dict):
+            raise ValueError("缺少小節來源快照。")
+        source = _chapter_source(db, job["video_id"], job["owner"])
+        if source is None:
+            raise ValueError("找不到影片。")
+        saved = _latest_chapters(db, job["video_id"])
+        # Automatic processing never replaces a manual edit, even one saved
+        # while the model was generating against the preceding chapter revision.
+        if automatic and saved is not None and saved["manually_edited"]:
+            result = _chapter_payload(source, saved)
+            checkpoint["automatic_chapters_skipped"] = "manually_edited"
+        else:
+            _chapter_job_params(db, job["video_id"], params, job["owner"])
+            values = chapters.validate(values, source["duration_ms"])
+            result = _insert_chapter_revision(db, source, values, params["expected_revision"] + 1,
+                                              source, False, model, job_id)
+        if automatic:
+            checkpoint["automatic_chapters"] = True
         checkpoint["chapters_revision"] = result["revision"]
         db.execute(
-            "UPDATE processing_jobs SET status = 'completed', step = '小節已儲存', progress = 100, "
+            "UPDATE processing_jobs SET status = 'completed', step = ?, progress = 100, "
             "checkpoint_json = ?, lease_owner = '', lease_expires_at = NULL, error = '', "
             "updated_at = ?, finished_at = ? WHERE id = ?",
-            (json.dumps(checkpoint, ensure_ascii=False), now, now, job_id),
+            ("處理完成" if automatic else "小節已儲存", json.dumps(checkpoint, ensure_ascii=False), now, now, job_id),
         )
         finished = _decode_job(db.execute("SELECT * FROM processing_jobs WHERE id = ?", (job_id,)).fetchone())
     return result, finished

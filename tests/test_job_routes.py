@@ -597,6 +597,14 @@ class PipelineHandlerTests(StoreTestCase):
         patcher = mock.patch.object(server.ai, "translate_title", return_value="")
         patcher.start()
         self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(server.ai, "generate_chapters", side_effect=self.fake_chapters)
+        self.generate_chapters = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def fake_chapters(segments, duration_ms, **kwargs):
+        return [{"id": "generated", "title": "自動小節", "points": [],
+                 "start_ms": 0, "end_ms": duration_ms}]
 
     def make_service(self):
         service = jobs.JobService(
@@ -738,6 +746,17 @@ class PipelineHandlerTests(StoreTestCase):
         self.assertTrue(checkpoint["transcribe"])
         self.assertTrue(checkpoint["translate"])
         self.assertTrue(checkpoint["assets"])
+        self.assertTrue(checkpoint["automatic_chapters"])
+        self.assertEqual(checkpoint["chapters_revision"], 1)
+        self.generate_chapters.assert_called_once()
+        self.assertEqual(
+            [item["translated_text"] for item in self.generate_chapters.call_args.args[0]],
+            ["譯:hello", "譯:world"],
+        )
+        saved_chapters = store.get_chapters(video["id"], owner=OWNER)
+        self.assertEqual(saved_chapters["chapters"][0]["title"], "自動小節")
+        self.assertFalse(saved_chapters["needs_update"])
+        self.assertFalse(saved_chapters["manually_edited"])
         self.assertEqual(checkpoint["translated_batches"], 1)
         self.assertEqual(checkpoint["subtitle_revision"], 2)  # the batch write bumps it
         segments = store.list_segments(video["id"])
@@ -745,6 +764,108 @@ class PipelineHandlerTests(StoreTestCase):
             [segment["translated_text"] for segment in segments], ["譯:hello", "譯:world"],
         )
         self.assertEqual(store.get_reading_assets(video["id"])["intro_zh"]["body"], "簡介")
+
+    def test_fresh_transcription_generates_chapters_only_when_chat_ai_is_configured(self):
+        for chat_available in (True, False):
+            with self.subTest(chat_available=chat_available):
+                self.generate_chapters.reset_mock()
+                video = self.make_media_video_with_media()
+                job = store.create_processing_job(
+                    video["id"], owner=OWNER, kind="transcribe",
+                    checkpoint={"automatic_chapters": True, "automatic_chapters_source": {"stale": True},
+                                "automatic_chapters_skipped": "up_to_date", "chapters_revision": 99},
+                )
+                segments = [{"start_ms": 0, "end_ms": 1000, "source_text": "new transcription"}]
+                with mock.patch.object(server.ai, "has_api_key", return_value=chat_available), \
+                        mock.patch.object(server.speech, "transcribe_video", return_value=(segments, "en")) as speech, \
+                        mock.patch.object(server.ai, "translate_cue_batch") as translate, \
+                        mock.patch.object(server.ai, "generate_reading_assets") as assets:
+                    finished = self.make_service().run_job(job["id"])
+                self.assertEqual(finished["status"], "completed", finished.get("error"))
+                speech.assert_called_once()
+                translate.assert_not_called()
+                assets.assert_not_called()
+                self.assertTrue(finished["checkpoint"]["transcribe"])
+                self.assertTrue(finished["checkpoint"]["automatic_chapters"])
+                self.assertEqual(store.list_segments(video["id"])[0]["source_text"], "new transcription")
+                if chat_available:
+                    self.generate_chapters.assert_called_once()
+                    self.assertEqual(finished["checkpoint"]["chapters_revision"], 1)
+                    self.assertNotIn("automatic_chapters_skipped", finished["checkpoint"])
+                    self.assertEqual(store.get_chapters(video["id"])["revision"], 1)
+                else:
+                    self.generate_chapters.assert_not_called()
+                    self.assertEqual(finished["checkpoint"]["automatic_chapters_skipped"], "no_chat_provider")
+                    self.assertNotIn("automatic_chapters_source", finished["checkpoint"])
+                    self.assertNotIn("chapters_revision", finished["checkpoint"])
+                    self.assertEqual(store.get_chapters(video["id"])["revision"], 0)
+
+    def test_translation_restart_invalidates_automatic_chapter_checkpoints(self):
+        video = self.make_media_video(self.cues(2))
+        job = store.create_processing_job(
+            video["id"], auto_process=True, owner=OWNER,
+            checkpoint={"download": True, "transcribe": True, "assets": True,
+                        "translated_batches": 1, "segments_digest": "outdated", "subtitle_revision": 0,
+                        "automatic_chapters": True, "automatic_chapters_source": {"stale": True},
+                        "automatic_chapters_skipped": "up_to_date", "chapters_revision": 99},
+        )
+        with mock.patch.object(server.ai, "has_api_key", return_value=True), \
+                mock.patch.object(server.speech, "transcribe_video") as speech, \
+                mock.patch.object(server.ai, "translate_cue_batch", side_effect=self.fake_translate) as translate, \
+                mock.patch.object(server.ai, "generate_reading_assets", return_value={"intro_zh": "簡介"}) as assets:
+            finished = self.make_service().run_job(job["id"])
+        self.assertEqual(finished["status"], "completed", finished.get("error"))
+        speech.assert_not_called()
+        translate.assert_called_once()
+        assets.assert_called_once()
+        self.generate_chapters.assert_called_once()
+        self.assertEqual(finished["checkpoint"]["chapters_revision"], 1)
+        self.assertNotIn("automatic_chapters_skipped", finished["checkpoint"])
+        self.assertFalse(store.get_chapters(video["id"])["needs_update"])
+
+    def test_retranscription_preserves_saved_manual_chapters(self):
+        video = self.make_media_video_with_media()
+        store.replace_segments(video["id"], [{"start_ms": 0, "end_ms": 1000, "source_text": "old text"}])
+        old = store.save_chapters(video["id"], self.fake_chapters([], 1000), 0)
+        job = store.create_processing_job(video["id"], owner=OWNER, kind="transcribe")
+        segments = [{"start_ms": 0, "end_ms": 1000, "source_text": "new text"}]
+        with mock.patch.object(server.ai, "has_api_key", return_value=True), \
+                mock.patch.object(server.speech, "transcribe_video", return_value=(segments, "en")):
+            finished = self.make_service().run_job(job["id"])
+        self.assertEqual(finished["status"], "completed", finished.get("error"))
+        self.assertEqual(finished["checkpoint"]["automatic_chapters_skipped"], "manually_edited")
+        self.generate_chapters.assert_not_called()
+        saved = store.get_chapters(video["id"])
+        self.assertEqual(saved["revision"], old["revision"])
+        self.assertEqual(saved["chapters"], old["chapters"])
+        self.assertTrue(saved["manually_edited"])
+        self.assertTrue(saved["needs_update"])
+
+    def test_chapter_failure_retries_without_repeating_successful_pipeline_stages(self):
+        video = self.make_media_video_with_media()
+        job = store.create_processing_job(video["id"], auto_process=True, owner=OWNER)
+        segments = [{"start_ms": 0, "end_ms": 1000, "source_text": "hello"}]
+        self.generate_chapters.side_effect = [
+            RuntimeError("chapter provider unavailable"), self.fake_chapters(segments, 1000),
+        ]
+        service = self.make_service()
+        with mock.patch.object(server.ai, "has_api_key", return_value=True), \
+                mock.patch.object(server.speech, "transcribe_video", return_value=(segments, "en")) as speech, \
+                mock.patch.object(server.ai, "translate_cue_batch", side_effect=self.fake_translate) as translate, \
+                mock.patch.object(server.ai, "generate_reading_assets", return_value={"intro_zh": "簡介"}) as assets:
+            failed = service.run_job(job["id"])
+            self.assertEqual(failed["status"], "failed")
+            self.assertIn("chapter provider unavailable", failed["error"])
+            self.assertEqual(store.list_segments(video["id"])[0]["translated_text"], "譯:hello")
+            self.assertEqual(store.get_reading_assets(video["id"])["intro_zh"]["body"], "簡介")
+            retried = store.retry_processing_job(job["id"], owner=OWNER)
+            finished = service.run_job(retried["id"])
+        self.assertEqual(finished["status"], "completed", finished.get("error"))
+        speech.assert_called_once()
+        translate.assert_called_once()
+        assets.assert_called_once()
+        self.assertEqual(self.generate_chapters.call_count, 2)
+        self.assertEqual(store.get_chapters(video["id"])["revision"], 1)
 
     def make_media_video_with_media(self):
         self.storage.objects["local/media.mp4"] = b"video-bytes"
@@ -909,7 +1030,8 @@ class PipelineHandlerTests(StoreTestCase):
         self.storage.objects["local/media.mp4"] = b"video-bytes"
         video = store.create_video("影片", owner=OWNER)
         store.update_video(video["id"], {
-            "media_key": "local/media.mp4", "filename": "v.mp4", "duration_ms": 1000,
+            "media_key": "local/media.mp4", "filename": "v.mp4",
+            "duration_ms": max([1000] + [cue["end_ms"] for cue in cues]),
         })
         if cues:
             store.replace_segments(video["id"], cues)

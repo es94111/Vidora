@@ -56,8 +56,15 @@
   let askPromptIndex = -1;
   let askPromptDraft = "";
   let chaptersEnabled = false;
+  const playerControls = window.VidoraPlayerControls.create({
+    player: video, container: wrapper, enabled: () => active, canInteract: checkExpiry,
+    onFullscreen: toggleFullscreen,
+    canFullscreen: () => Boolean(wrapper.requestFullscreen || wrapper.webkitRequestFullscreen || (!watermark?.enabled && video.webkitEnterFullscreen)),
+    onError: (text) => message("sharePlayerMessage", text),
+  });
   const chapterController = window.VidoraChapters.create({
     root: $("shareChaptersContent"), player: video, readOnly: true,
+    onChange: (chapters) => playerControls.setChapters(chapters),
     onSeek: (milliseconds) => {
       if (!chaptersEnabled || !checkExpiry()) return;
       video.currentTime = milliseconds / 1000;
@@ -376,6 +383,7 @@
     }
   }
   function syncPlaybackControls() {
+    playerControls.sync();
     $("shareViewingFields").disabled = !active || $("sharePlayback").hidden;
     $("sharePlayPause").textContent = video.paused ? "播放" : "暫停";
     $("shareSpeed").value = String(video.playbackRate);
@@ -1317,18 +1325,8 @@
     }
     return "目前未登入：對話只保留在這一頁，重新整理後清除。登入 Vidora 後，對話會保存在這個分享連結與影片，只有你看得到。";
   }
-  function chatUsageLine(metadata) {
-    const usage = metadata?.usage && typeof metadata.usage === "object" ? metadata.usage : {};
-    const parts = [];
-    const input = Number(usage.input_tokens) || 0;
-    const output = Number(usage.output_tokens) || 0;
-    if (input || output) {
-      parts.push(`用量 ${input.toLocaleString("en-US")} 輸入 · ${output.toLocaleString("en-US")} 輸出 Token`);
-    }
-    if (usage.cached_tokens) parts.push(`快取 ${(Number(usage.cached_tokens) || 0).toLocaleString("en-US")} Token`);
-    const model = String(metadata?.model?.model_id || metadata?.model?.provider || "").trim();
-    if (model) parts.push(model);
-    return parts.length ? parts.join(" · ") : "用量未提供";
+  function chatModelLine(metadata) {
+    return String(metadata?.model?.model_id || metadata?.model?.provider || "").trim();
   }
   function chatContextLine(context) {
     if (!context || typeof context !== "object") return "";
@@ -1342,9 +1340,6 @@
     if (context.search_requested) parts.push(context.search_used ? "使用網路搜尋" : "要求網路搜尋但未取得資料");
     const sourceCount = Array.isArray(context.source_ids) ? context.source_ids.length : 0;
     if (sourceCount) parts.push(`引用 ${sourceCount} 段字幕`);
-    const used = Number(context.used_tokens) || 0;
-    const budget = Number(context.budget_tokens) || 0;
-    if (used || budget) parts.push(`上下文 ${used.toLocaleString("en-US")} / ${budget.toLocaleString("en-US")} Token`);
     return parts.join(" · ");
   }
   function appendAskSources(parent, sources) {
@@ -1438,12 +1433,12 @@
         }
         appendAskSources(bubble, turn.sources);
         appendAskWebSources(bubble, turn.web_sources);
-        const usageText = chatUsageLine(turn.metadata);
-        if (usageText) {
-          const usage = document.createElement("div");
-          usage.className = "chat-usage";
-          usage.textContent = usageText;
-          bubble.append(usage);
+        const modelText = chatModelLine(turn.metadata);
+        if (modelText) {
+          const model = document.createElement("div");
+          model.className = "chat-usage";
+          model.textContent = modelText;
+          bubble.append(model);
         }
         return bubble;
       }

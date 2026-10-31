@@ -124,6 +124,21 @@ class RequestRoutingTests(unittest.TestCase):
         self.assertEqual(json.loads(args[1])["model"], "chat-model")
         self.assertEqual(kwargs, {"timeout": ai.CHAT_TIMEOUT})
 
+    def test_completion_preserves_the_current_frame_in_the_provider_payload(self):
+        frame = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jL1sAAAAASUVORK5CYII="
+        messages = [{"role": "user", "content": [
+            {"type": "text", "text": "畫面上有什麼？"},
+            {"type": "image_url", "image_url": {"url": frame, "detail": "low"}},
+        ]}]
+        with mock.patch.dict(os.environ, CHAT_ENV, clear=True), \
+                mock.patch.object(ai, "_request", return_value=chat_response("畫面內容")) as request:
+            self.assertEqual(ai.complete(messages, json_mode=True), "畫面內容")
+        payload = json.loads(request.call_args.args[1])
+        self.assertEqual(request.call_args.args[0], "https://chat.example/v1/chat/completions")
+        self.assertEqual(payload["messages"], messages)
+        self.assertEqual(payload["messages"][-1]["content"][1]["image_url"]["url"], frame)
+        self.assertEqual(payload["model"], "chat-model")
+
     def test_transcription_goes_to_the_speech_provider(self):
         with tempfile.TemporaryDirectory() as directory, \
                 mock.patch.dict(os.environ, dict(CHAT_ENV, **SPEECH_ENV), clear=True), \

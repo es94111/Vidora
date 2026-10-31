@@ -422,8 +422,10 @@ class AskAiContractTests(unittest.TestCase):
         self.assertIn("inline-timestamp", self.script)
         self.assertIn("timestampWithinVideo", self.script)
 
-    def test_the_answer_shows_the_model_and_the_usage(self):
-        self.assertIn("function chatUsageLine", self.script)
+    def test_the_answer_shows_the_model_without_token_usage(self):
+        self.assertIn("function chatModelLine", self.script)
+        self.assertNotIn("function chatUsageLine", self.script)
+        self.assertNotIn("用量未提供", self.script)
         self.assertIn("function chatContextLine", self.script)
 
     def test_only_one_generation_runs_at_a_time(self):

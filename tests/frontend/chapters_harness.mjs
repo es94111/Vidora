@@ -9,6 +9,7 @@ class Element {
   constructor(tag) {
     this.tagName = tag.toUpperCase(); this.children = []; this.dataset = {}; this.attributes = {};
     this.listeners = {}; this.value = ""; this.disabled = false; this.hidden = false; this.className = "";
+    this.style = Object.defineProperty({}, "cssText", { set() { assert.fail("No interpolated CSS text"); } });
     this.classList = {
       contains: (name) => this.className.split(/\s+/).includes(name),
       toggle: (name, enabled) => {
@@ -22,7 +23,7 @@ class Element {
   get textContent() { return (this.ownText || "") + this.children.map((child) => child.textContent).join(""); }
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = []; this.ownText = ""; this.append(...children); }
-  setAttribute(key, value) { this.attributes[key] = String(value); }
+  setAttribute(key, value) { assert.notEqual(key, "style"); this.attributes[key] = String(value); }
   getAttribute(key) { return this.attributes[key] ?? null; }
   removeAttribute(key) { delete this.attributes[key]; }
   addEventListener(name, callback) { (this.listeners[name] ||= []).push(callback); }
@@ -35,9 +36,10 @@ class Element {
     walk(this); return result;
   }
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
-  async dispatch(name) {
+  getBoundingClientRect() { return { width: 600, height: 30, left: 100, top: 0 }; }
+  async dispatch(name, properties = {}) {
     if (this.disabled) return;
-    for (const handler of this.listeners[name] || []) await handler({ preventDefault() {} });
+    for (const handler of this.listeners[name] || []) await handler({ preventDefault() {}, ...properties });
     await flush();
   }
 }
@@ -50,13 +52,26 @@ const sample = () => ({ video_id: "A", revision: 1, source_revision: 2, source_v
   ],
 });
 function runtime({ saved = sample(), readOnly = false, available = true, hook } = {}) {
-  const root = new Element("section"); const player = new Element("video"); player.currentTime = 0;
+  const root = new Element("section"); const player = new Element("video");
+  Object.assign(player, { currentTime: 0, duration: 90, readyState: 4, src: "/media/A", controls: true,
+    volume: 1, playbackRate: 1, muted: false, paused: true, playCount: 0,
+    async play() { this.playCount += 1; this.paused = false; await this.dispatch("play"); },
+    pause() { this.paused = true; } });
+  const stage = new Element("div"); stage.append(player);
+  const events = new Element("document");
+  const document = { createElement: (tag) => new Element(tag), createElementNS: (_ns, tag) => new Element(tag),
+    addEventListener: (type, callback) => events.addEventListener(type, callback), fullscreenElement: null,
+    async exitFullscreen() { this.fullscreenElement = null; await events.dispatch("fullscreenchange"); } };
+  stage.requestFullscreen = async () => { document.fullscreenElement = stage; await events.dispatch("fullscreenchange"); };
   const calls = []; const timers = new Map(); let timerId = 0;
-  const context = createContext({ document: { createElement: (tag) => new Element(tag) }, console,
+  const context = createContext({ document, console,
     setTimeout: (callback) => { timers.set(++timerId, callback); return timerId; }, clearTimeout: (id) => timers.delete(id) });
   context.window = context;
   runInContext(source, context);
-  const state = { saved: clone(saved), jobs: [], failSave: false };
+  runInContext(readFileSync(new URL("../../static/player-controls.js", import.meta.url), "utf8"), context);
+  const state = { saved: clone(saved), jobs: [], failSave: false, enabled: true, allowed: true, errors: [] };
+  const playerControls = context.VidoraPlayerControls.create({ player, container: stage,
+    enabled: () => state.enabled, canInteract: () => state.allowed, onError: (error) => state.errors.push(error) });
   async function request(path, options = {}) {
     const method = options.method || "GET";
     const body = options.body ? JSON.parse(options.body) : null;
@@ -75,11 +90,13 @@ function runtime({ saved = sample(), readOnly = false, available = true, hook } 
     }
     return clone(state.saved);
   }
-  const controller = context.VidoraChapters.create({ root, player, request, readOnly, canGenerate: () => available });
+  const controller = context.VidoraChapters.create({ root, player, request, readOnly, canGenerate: () => available,
+    onChange: (chapters) => playerControls.setChapters(chapters) });
   const action = (name) => root.querySelectorAll("button").find((button) => button.dataset.chapterAction === name);
   const click = async (name) => { assert.ok(action(name), `Missing action ${name}`); await action(name).dispatch("click"); };
   const editor = (index) => root.querySelectorAll("fieldset")[index];
-  return { root, player, controller, calls, timers, state, context, action, click, editor,
+  return { root, player, controller, calls, timers, state, context, action, click, editor, stage, playerControls,
+    control: (selector) => stage.querySelector(selector),
     async tick() { const [id, callback] = [...timers][0] || []; assert.ok(callback, "Expected polling timer"); timers.delete(id); await callback(); await flush(); } };
 }
 
@@ -248,6 +265,7 @@ for (const outcome of ["completed", "failed", "cancelled"]) {
   page.controller.setVideo({ id: "B", duration_ms: 90000 });
   finish(sample()); await pending;
   assert.equal(page.root.querySelectorAll(".chapter-item").length, 0, "A late response cannot appear in another video");
+  assert.equal(page.control(".player-current-chapter").textContent, "", "A late response cannot repopulate another video's timeline");
   assert.equal(page.action("generate").disabled, true, "New video must load its own revision first");
 }
 {
@@ -259,4 +277,129 @@ for (const outcome of ["completed", "failed", "cancelled"]) {
   assert.equal(page.calls.length, 0, "Public chapters do not use private APIs");
   page.controller.show({ enabled: false }); assert.equal(page.root.querySelectorAll(".chapter-item").length, 0);
 }
-console.log("CHAPTERS_FRONTEND_HARNESS_OK: rendering, playback, edits, merge/split, provenance, conflicts, jobs, cancellation, persistence, isolation, sharing");
+{
+  let finishJobs;
+  const page = runtime({ hook: ({ path }) => path === "/api/jobs"
+    ? new Promise((resolve) => { finishJobs = resolve; }) : undefined });
+  page.controller.setVideo({ id: "A" });
+  const loading = page.controller.load();
+  await flush();
+  assert.equal(page.stage.querySelectorAll(".player-chapter-segment").length, 3, "Slow job recovery cannot delay saved chapter markers");
+  finishJobs({ jobs: [] }); await loading;
+}
+{
+  const page = runtime(); page.controller.setVideo({ id: "A" }); await page.controller.load();
+  const seek = page.control(".player-seek");
+  assert.equal(page.player.controls, false, "Custom controls replace native controls only after setup");
+  assert.equal(page.control(".player-controls").hidden, false);
+  assert.equal(seek.getAttribute("aria-label"), "影片播放進度");
+  assert.equal(seek.max, "90"); assert.equal(seek.disabled, false);
+  assert.equal(page.stage.querySelectorAll(".player-chapter-segment").length, 3);
+  const segments = page.stage.querySelectorAll(".player-chapter-segment");
+  let sliderValue = seek.value;
+  Object.defineProperty(seek, "value", {
+    get: () => sliderValue,
+    set: (value) => { sliderValue = String(Math.round(Number(value) * 10) / 10); },
+  });
+  assert.equal(segments[1].style.left, `${30 / 90 * 100}%`);
+  assert.equal(segments[1].style.width, `${30 / 90 * 100}%`);
+  for (const [position, title, fill] of [[29.999, sample().chapters[0].title, "0%"], [30, "實作", "0%"], [45, "實作", "50%"], [90, "總結", "100%"]]) {
+    page.player.currentTime = position; await page.player.dispatch("timeupdate");
+    assert.equal(page.control(".player-current-chapter").textContent, title);
+    assert.equal(segments[1].querySelector(".player-chapter-fill").style.width, fill);
+    assert.ok(seek.getAttribute("aria-valuetext").includes(title));
+  }
+  await page.control(".player-timeline").dispatch("pointermove", { clientX: 400 });
+  assert.equal(page.control(".player-seek-preview").textContent, "實作 · 0:45");
+  await page.control(".player-timeline").dispatch("pointermove", { clientX: 100 });
+  assert.equal(page.control(".player-seek-preview").textContent, `${sample().chapters[0].title} · 0:00`);
+  assert.equal(page.stage.querySelectorAll("img").length, 0, "Hover titles are also text, not HTML");
+  await page.control(".player-timeline").dispatch("pointerleave");
+  assert.equal(page.control(".player-seek-preview").hidden, true);
+  seek.value = "40.5"; await seek.dispatch("input");
+  assert.equal(page.player.currentTime, 40.5); assert.equal(page.player.paused, true);
+  assert.equal(page.player.playCount, 0, "Scrubbing never autoplays a paused video");
+  assert.match(page.control(".player-clock").textContent, /^0:40 \/ 1:30$/);
+  await seek.dispatch("change"); assert.equal(page.control(".player-seek-preview").hidden, true);
+  await page.player.play(); seek.value = "60"; await seek.dispatch("input"); await seek.dispatch("change");
+  assert.equal(page.player.paused, false); assert.equal(page.player.playCount, 1, "Playing state is preserved while scrubbing");
+  assert.equal(page.control(".player-current-chapter").textContent, "總結");
+  const buttons = page.stage.querySelectorAll("button");
+  await buttons[0].dispatch("click"); assert.equal(page.player.paused, true);
+  await buttons[0].dispatch("click"); assert.equal(page.player.paused, false);
+  await buttons[1].dispatch("click"); assert.equal(page.player.muted, true);
+  const volume = page.control(".player-volume"); volume.value = "0.35"; await volume.dispatch("input");
+  assert.equal(page.player.volume, 0.35); assert.equal(page.player.muted, false);
+  const speed = page.control(".player-speed"); speed.value = "1.75"; await speed.dispatch("change");
+  assert.equal(page.player.playbackRate, 1.75);
+  await buttons[2].dispatch("click");
+  assert.equal(page.context.document.fullscreenElement, page.stage, "Fullscreen contains timeline and captions, not just the video");
+  assert.equal(buttons[2].getAttribute("aria-label"), "離開全螢幕");
+  await buttons[2].dispatch("click"); assert.equal(page.context.document.fullscreenElement, null);
+}
+{
+  const page = runtime(); page.controller.setVideo({ id: "A" }); await page.controller.load();
+  const oldTitle = page.control(".player-current-chapter").textContent;
+  await page.click("edit"); page.editor(0).querySelector("input").value = "新的小節標題";
+  assert.equal(page.control(".player-current-chapter").textContent, oldTitle, "Unsaved drafts do not replace committed timeline data");
+  page.state.failSave = true; await page.root.querySelector("form").dispatch("submit");
+  assert.equal(page.control(".player-current-chapter").textContent, oldTitle, "A failed save keeps the original timeline");
+  page.state.failSave = false;
+  const end = page.editor(0).querySelectorAll("input")[2]; end.value = "00:00:35.250"; await end.dispatch("change");
+  await page.root.querySelector("form").dispatch("submit");
+  assert.equal(page.control(".player-current-chapter").textContent, "新的小節標題");
+  assert.equal(page.control(".player-chapter-segment").style.width, `${35.25 / 90 * 100}%`);
+  page.controller.setVideo({ id: "B" });
+  assert.equal(page.control(".player-current-chapter").textContent, "", "Switching immediately clears the old chapter names");
+  assert.equal(page.stage.querySelectorAll(".player-chapter-segment").length, 1, "No chapters use a normal progress bar");
+}
+{
+  const page = runtime({ readOnly: true });
+  page.controller.show({ enabled: true, ...sample() });
+  assert.equal(page.stage.querySelectorAll(".player-chapter-segment").length, 3);
+  page.state.allowed = false;
+  const seek = page.control(".player-seek"); seek.value = "55"; await seek.dispatch("input");
+  const volume = page.control(".player-volume"); volume.value = "0.2"; await volume.dispatch("input");
+  const speed = page.control(".player-speed"); speed.value = "2"; await speed.dispatch("change");
+  for (const button of page.stage.querySelectorAll("button")) await button.dispatch("click");
+  await page.player.dispatch("click");
+  assert.equal(page.player.currentTime, 0); assert.equal(page.player.playCount, 0);
+  assert.equal(page.player.volume, 1); assert.equal(page.player.playbackRate, 1); assert.equal(page.player.muted, false);
+  assert.equal(page.context.document.fullscreenElement, null, "Expired access cannot enter fullscreen");
+  page.controller.show({ enabled: false });
+  assert.equal(page.control(".player-current-chapter").textContent, "");
+  assert.equal(page.stage.querySelectorAll(".player-chapter-segment").length, 1);
+  assert.equal(page.calls.length, 0, "Custom public controls never fetch private chapter APIs");
+  page.state.enabled = false; page.playerControls.sync();
+  assert.equal(page.control(".player-controls").hidden, true); assert.equal(seek.disabled, true);
+  assert.equal(page.stage.classList.contains("has-player-controls"), false);
+}
+{
+  const page = runtime(); const seek = page.control(".player-seek");
+  for (const duration of [NaN, Infinity, 0]) {
+    page.player.duration = duration; await page.player.dispatch("durationchange");
+    assert.equal(seek.disabled, true); assert.equal(seek.max, "0");
+    assert.equal(page.control(".player-chapter-segment").style.width, "100%");
+  }
+  page.player.duration = 90; page.player.readyState = 0; await page.player.dispatch("loadedmetadata");
+  assert.equal(seek.disabled, true);
+  page.player.readyState = 1; await page.player.dispatch("loadedmetadata"); assert.equal(seek.disabled, false);
+  seek.value = "40"; await seek.dispatch("input");
+  page.player.currentTime = 0; await page.player.dispatch("emptied");
+  assert.equal(seek.value, "0", "A replaced source ends a stale drag");
+  assert.equal(page.control(".player-seek-preview").hidden, true);
+  page.player.src = ""; await page.player.dispatch("emptied");
+  assert.equal(page.control(".player-controls").hidden, true); assert.equal(seek.disabled, true);
+  page.player.src = "/media/B"; page.player.duration = 3601; page.player.currentTime = 3600;
+  await page.player.dispatch("loadedmetadata");
+  assert.equal(page.control(".player-clock").textContent, "1:00:00 / 1:00:01");
+  page.playerControls.setChapters(Array.from({ length: 200 }, (_, index) => ({ title: `小節 ${index}`,
+    start_ms: index * 18005, end_ms: (index + 1) * 18005 })));
+  const segments = page.stage.querySelectorAll(".player-chapter-segment");
+  assert.equal(segments.length, 200);
+  assert.equal(segments[100].style.left, "50%", "Gaps must not distort actual chapter timestamps, even with many chapters");
+  assert.ok(Math.abs(parseFloat(segments[100].style.width) - 0.5) < 1e-10);
+  page.playerControls.setChapters([null, undefined, { start_ms: NaN, end_ms: 10 }, { start_ms: -1, end_ms: 1 }, { start_ms: 1, end_ms: 0 }]);
+  assert.equal(page.stage.querySelectorAll(".player-chapter-segment").length, 1);
+}
+console.log("CHAPTERS_FRONTEND_HARNESS_OK: rendering, playback, edits, merge/split, provenance, conflicts, jobs, cancellation, persistence, isolation, sharing, chapter timeline, scrubbing, hover, controls, fullscreen");

@@ -163,6 +163,7 @@ function makeDocument(markup) {
   const document = {
     ids: new Map(), hidden: false, fullscreenElement: null, activeElement: null, downloads: [],
     createElement(tag) { return new Element(tag, this); },
+    createElementNS(_namespace, tag) { return new Element(tag, this); },
     createTextNode(text) { const node = new Element("#text", this); node.ownText = text; return node; },
     getElementById(id) { return this.ids.get(id) || this.root.querySelector(`#${id}`); },
     querySelector(selector) { return this.root.querySelector(selector); },
@@ -289,6 +290,7 @@ function runtime(markup, script, fetcher, { storage = new Map(), blockedStorage 
       if (script === "share.js") {
     runInContext(asset("captions.js"), context, { filename: "captions.js" });
     runInContext(asset("chapters.js"), context, { filename: "chapters.js" });
+    runInContext(asset("player-controls.js"), context, { filename: "player-controls.js" });
     runInContext(asset("watch-activity.js"), context, { filename: "watch-activity.js" });
   }
       runInContext(asset(script), context, { filename: script });
@@ -876,6 +878,8 @@ function guestServer({ password = false, email = false, googleAuthorized = false
   let askAnswer = null;
   let askSuggestions = null;
   let askWebSources = [];
+  let askMetadata = {};
+  let askContext = {};
   let viewerEmail = "";
   let savedMessages = [];
   let deleteCalls = 0;
@@ -892,6 +896,7 @@ function guestServer({ password = false, email = false, googleAuthorized = false
     setAskBarrier(value) { askBarrier = value; }, setAskStatus(value) { askStatus = value; },
     setAskAnswer(value, webSources = []) { askAnswer = value; askWebSources = webSources; },
     setAskSuggestions(value) { askSuggestions = value; },
+    setAskMetadata(value, context = {}) { askMetadata = value; askContext = context; },
     setViewer(email) { viewerEmail = email; },
     async fetch(url, options) {
       const payload = options.body ? JSON.parse(options.body) : null;
@@ -929,20 +934,21 @@ function guestServer({ password = false, email = false, googleAuthorized = false
         if (askStatus !== 200) return response({ error: askStatus === 429 ? "這個分享連結的匿名 AI 次數已用完。" : "分享者未開放這個連結使用 AI。" }, askStatus);
         if (aiPolicy?.anonymous?.configured) aiPolicy.anonymous.remaining = Math.max(0, aiPolicy.anonymous.remaining - 1);
         const answer = askAnswer ?? `回答：${payload.question}`;
-        const context = { snapshot_time_ms: payload.snapshot_time_ms, frame_attachment: Boolean(payload.frame_data_url), transcript_status: "full" };
+        const context = { snapshot_time_ms: payload.snapshot_time_ms, frame_attachment: Boolean(payload.frame_data_url), transcript_status: "full", ...askContext };
+        const metadata = { ...askMetadata, ...(askSuggestions ? { suggestions: askSuggestions } : {}) };
         const sources = [{ id: 1, start_ms: 12500, end_ms: 18000, source_text: "Hello", translated_text: "你好" }];
         let messages = [];
         if (memoryState.enabled) {
           const created = new Date(initialTime + requests.length).toISOString();
           messages = [
             { id: `m-${savedMessages.length + 1}`, role: "user", content: payload.question, sources: [], web_sources: [], context: {}, metadata: {}, created_at: created },
-            { id: `m-${savedMessages.length + 2}`, role: "assistant", content: answer, sources, web_sources: askWebSources, context: {}, metadata: askSuggestions ? { suggestions: askSuggestions } : {}, created_at: created },
+            { id: `m-${savedMessages.length + 2}`, role: "assistant", content: answer, sources, web_sources: askWebSources, context: askContext, metadata, created_at: created },
           ];
           savedMessages = [...savedMessages, ...messages];
         }
         return response({
-          answer, suggestions: askSuggestions, sources, web_sources: askWebSources, citations: [], notice: "", cancelled: false, usage: {},
-          messages, memory: memoryState, context,
+          answer, suggestions: askSuggestions, sources, web_sources: askWebSources, citations: [], notice: "", cancelled: false, usage: askMetadata.usage || {},
+          messages, memory: memoryState, context, metadata,
           ai: aiPolicy ? { ...aiPolicy, memory: memoryState } : undefined,
         });
       }
@@ -1595,7 +1601,7 @@ async function guestViewerMemory() {
   assert.equal(server.messages().length, 2, "A signed-in viewer's answer is saved by the server");
   assert.equal(page.el("shareAskHistory").querySelectorAll(".chat-message").length, 2);
   assert.ok(page.el("shareAskHistory").querySelector(".chat-answer"), "The signed-in viewer sees the same answer bubble");
-  assert.ok(page.el("shareAskHistory").querySelector(".chat-usage"), "Usage appears in the same place as the main assistant");
+  assert.equal(page.el("shareAskHistory").querySelector(".chat-usage"), null, "Missing usage is not shown as a fallback notice");
 
   page.el("shareAskQuestion").value = "第二個問題";
   await page.fire("shareAskForm", "submit");
@@ -1622,6 +1628,45 @@ async function guestViewerMemory() {
   await empty.fire("shareUnlockForm", "submit");
   assert.equal(empty.el("shareAskHistory").children.length, 0, "Cleared memory stays cleared after reopening");
   assert.equal(empty.el("shareAskClear").disabled, true);
+}
+
+async function guestAskTokenVisibility() {
+  const variants = [
+    { model: { model_id: "test-model-1" }, usage: { input_tokens: 14019, output_tokens: 1089, total_tokens: 15108, cached_tokens: 8000 } },
+    { usage: { total_tokens: 15108 } },
+    { model: { provider: "test-provider" }, usage: { input_tokens: 0, output_tokens: 0 } },
+    {},
+  ];
+  for (const memory of [false, true]) {
+    for (const metadata of variants) {
+      const policy = { enabled: true, anonymous: { configured: true, limit: 20, remaining: 20 }, revision: 1 };
+      const server = guestServer({ aiPolicy: policy, memory });
+      if (memory) server.setViewer("member@example.test");
+      server.setAskMetadata(metadata, { transcript_status: "full", used_tokens: 6000, budget_tokens: 8000 });
+      const page = await guest(server);
+      await page.fire("shareUnlockForm", "submit");
+      page.el("shareAskQuestion").value = "測試回答";
+      await page.fire("shareAskForm", "submit");
+      const verify = (current) => {
+        const history = current.el("shareAskHistory");
+        assert.match(history.textContent, /回答：測試回答/);
+        assert.match(history.textContent, /整部逐字稿/);
+        assert.doesNotMatch(history.textContent, /token|用量未提供|上下文 [\d,]+ \/ [\d,]+/i);
+        const model = metadata.model?.model_id || metadata.model?.provider;
+        assert.equal(history.querySelector(".chat-usage")?.textContent || null, model || null,
+          "Answers keep only the model label, without input/output, total, cached, or context token counts");
+      };
+      verify(page);
+      if (memory) {
+        assert.deepEqual(server.messages()[1].metadata, metadata, "Hiding usage does not remove saved metadata");
+        const reloaded = await guest(server);
+        await reloaded.fire("shareUnlockForm", "submit");
+        verify(reloaded);
+        await reloaded.window.dispatch("pagehide");
+      }
+      await page.window.dispatch("pagehide");
+    }
+  }
 }
 
 async function guestCaptionDefaultsAndPreferences() {
@@ -2164,6 +2209,9 @@ async function guestFolderLifecycle() {
   assert.equal(page.el("shareChaptersButton").hidden, false);
   assert.ok(page.el("shareChaptersContent").textContent.includes("小節 second"));
   await readyVideo(page);
+  assert.equal(page.el("sharePlayerWrap").querySelector(".player-current-chapter").textContent, "小節 second");
+  assert.equal(page.el("sharePlayerWrap").querySelector(".player-seek").disabled, false);
+  assert.equal(page.el("sharedVideo").controls, false, "Shared playback uses the same chapter-aware controls");
   assert.equal(page.el("shareCaption_font_size").value, "31");
   page.el("shareCaption_font_size").value = "35"; await page.fire("shareCaption_font_size", "input");
   page.el("shareCaptions").value = "translated"; await page.fire("shareCaptions", "change");
@@ -2180,6 +2228,8 @@ async function guestFolderLifecycle() {
   assert.equal(page.el("sharedVideo").src, `${origin}/s/external_token/videos/first/media`);
   assert.equal(page.el("shareChaptersButton").hidden, true);
   assert.equal(page.el("shareChaptersContent").querySelectorAll(".chapter-item").length, 0, "Folder switching clears the previous video's chapters");
+  assert.equal(page.el("sharePlayerWrap").querySelector(".player-current-chapter").textContent, "", "Unpublished chapters never leak into the next video's timeline");
+  assert.equal(page.el("sharePlayerWrap").querySelectorAll(".player-chapter-segment").length, 1);
   assert.equal(page.document.fullscreenElement, null, "switching clears prior fullscreen state");
   assert.equal(page.el("shareDock").hidden, true, "Switching videos closes tools for the previous video");
   assert.equal(page.document.body.classList.contains("ask-ai-open"), false);
@@ -2430,6 +2480,7 @@ if (!process.argv.includes("--owner-only")) {
   await guestAskSuggestions();
   await guestAskAiParity();
   await guestViewerMemory();
+  await guestAskTokenVisibility();
   await guestCaptionDefaultsAndPreferences();
   await guestCaptionPresentationAndCaptures();
   await guestSnapshotAuthorization();
