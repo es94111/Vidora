@@ -15,7 +15,7 @@ const state = {
   playlistImportPreview: null, playlistSelectedIds: new Set(), playlistEntryNodes: [], playlistImportSubmitting: false,
   readingStatus: { revision: 0, needs_update: false, stale_kinds: []}, readingVersions: [],
   languages: [], languageMaxCandidates: 4, subtitleRevisions: [],
-  chatHistory: [], chatToken: 0, activeGenerationId: null, askSnapshot: null,
+  chatHistory: [], chatToken: 0, activeGenerationId: null, activeFramePreview: null, askSnapshot: null,
   askFixedTimeMs: null, askFixedTimeVideoId: "",
   promptHistory: [], promptIndex: -1, promptDraft: "",
   readingDocuments: [], activeReadingKind: "", activeReadingBody: "", editingSegmentId: null,
@@ -1306,8 +1306,10 @@ async function openVideo(videoId) {
     $("#playerPlaceholder").hidden = false;
   }
   applySettings();
+  playerControls.sync();
   // Everything below is optional detail: it loads beside the player instead of
   // holding the switch up.
+  void chapterController.load();
   void loadSubtitleLayouts(videoId, state.subtitleLayoutRequestToken);
   void loadChatHistory(videoId);
   loadVideoJobInBackground(videoId, token);
@@ -1497,7 +1499,7 @@ async function uploadVideo(file) {
     );
     $("#videoUrlDialog").close();
     state.uploadTargetId = null;
-    notify(result.job ? "影片已上傳，背景轉錄／翻譯／摘要已開始" : "影片已上傳；目前只儲存影片，AI 處理尚未啟用");
+    notify(result.job ? "影片已上傳，背景轉錄／翻譯／摘要／小節生成已開始" : "影片已上傳；目前只儲存影片，AI 處理尚未啟用");
     await refreshVideos(state.video.id, { saveProgress: false });
   } catch (error) {
     $("#uploadStatus").textContent = error.message;
@@ -2251,10 +2253,14 @@ function seekTo(milliseconds) {
   player.play().catch(() => {});
 }
 
+const playerControls = window.VidoraPlayerControls.create({
+  player: $("#videoPlayer"), container: $("#playerWrap"), onError: notify,
+});
 const chapterController = window.VidoraChapters.create({
   root: $("#chaptersContent"), player: $("#videoPlayer"), request,
   canGenerate: () => Boolean(state.config.ai_available && activeSegments().length),
   onSeek: seekTo,
+  onChange: (chapters) => playerControls.setChapters(chapters),
 });
 
 const captionEngine = VidoraCaptions.create({
@@ -2391,7 +2397,9 @@ async function runTranscription(button = $("#transcribeButton")) {
   if (!selection) return;
   try {
     await startVideoJob("transcribe", { language_selection: selection });
-    notify("已在背景開始轉錄；完成後字幕會自動更新，可關閉頁面稍後回來");
+    notify(state.config.ai_available
+      ? "已在背景開始轉錄與 AI 小節生成；完成後自動更新，保留人工小節編修"
+      : "已在背景開始轉錄；完成後字幕會自動更新，可關閉頁面稍後回來");
   } catch (error) {
     notify(error.message);
   }
@@ -2485,28 +2493,8 @@ async function applyTranslationPreview() {
   }
 }
 
-/** What the model used for one answer, in the words of the interface. */
-function chatUsageLine(metadata = {}) {
-  const usage = metadata?.usage || {};
-  const model = metadata?.model || {};
-  const parts = [];
-  if (model.model_id) parts.push(model.model_id);
-  const input = usage.input_tokens;
-  const output = usage.output_tokens;
-  const total = usage.total_tokens;
-  if (Number.isInteger(input) || Number.isInteger(output) || Number.isInteger(total)) {
-    const tokens = [];
-    if (Number.isInteger(input)) tokens.push(`輸入 ${input}`);
-    if (Number.isInteger(output)) tokens.push(`輸出 ${output}`);
-    if (Number.isInteger(total) && !Number.isInteger(input) && !Number.isInteger(output)) {
-      tokens.push(`共 ${total}`);
-    }
-    parts.push(`${tokens.join("・")} token`);
-  } else {
-    // The provider did not report a count, so none is invented.
-    parts.push("用量未提供");
-  }
-  return parts.join(" · ");
+function chatModelLine(metadata = {}) {
+  return String(metadata?.model?.model_id || "").trim();
 }
 
 /** The context a question was asked in, so a saved turn stays traceable. */
@@ -2515,7 +2503,18 @@ function chatContextLine(context = {}) {
   if (Number.isInteger(context.snapshot_time_ms)) {
     parts.push(`提問時間 ${formatTime(context.snapshot_time_ms)}`);
   }
-  if (context.frame_attachment) parts.push("附上畫面");
+  const frameLabels = {
+    capturing: "附上目前畫面（擷取中）",
+    capture_cancelled: "擷取已取消，未送出問題",
+    pending: "附上目前畫面（傳送中）",
+    sent: "附上目前畫面（已送交模型）",
+    unavailable: "畫面未送交模型",
+    failed: "畫面未用於本次回答",
+    unconfirmed: "畫面傳送未確認",
+    capture_failed: "擷取失敗，未附上畫面",
+  };
+  if (frameLabels[context.frame_status]) parts.push(frameLabels[context.frame_status]);
+  else if (context.frame_attachment) parts.push("附上畫面");
   const transcriptLabel = { full: "整部逐字稿", partial: "逐字稿已裁切", omitted: "逐字稿未附上", unavailable: "尚無逐字稿" };
   if (transcriptLabel[context.transcript_status]) parts.push(transcriptLabel[context.transcript_status]);
   if (context.search_used) parts.push("使用網路搜尋");
@@ -2574,6 +2573,31 @@ function updateAskPanelDensity() {
   document.body.classList.toggle("ask-ai-compact", hasExchange);
 }
 
+function updateChatContext(message, context = {}) {
+  let container = message.querySelector(".chat-context-content");
+  if (!container) {
+    container = document.createElement("div");
+    container.className = "chat-context-content";
+    container.setAttribute("aria-live", "polite");
+    message.append(container);
+  }
+  container.replaceChildren();
+  const contextText = chatContextLine(context);
+  if (contextText) {
+    const line = document.createElement("div");
+    line.className = "chat-context";
+    line.textContent = contextText;
+    container.append(line);
+  }
+  if (/^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(context.frame_thumbnail || "")) {
+    const thumb = document.createElement("img");
+    thumb.className = "chat-frame-thumbnail";
+    thumb.src = context.frame_thumbnail;
+    thumb.alt = "提問當下的影片畫面";
+    container.append(thumb);
+  }
+}
+
 function addChatMessage(role, content, options = {}) {
   const message = document.createElement("div");
   message.className = `chat-message ${role}`;
@@ -2595,21 +2619,7 @@ function addChatMessage(role, content, options = {}) {
     message.textContent = content;
   }
   $("#chatMessages").append(message);
-  const context = options.context || {};
-  const contextText = chatContextLine(context);
-  if (contextText) {
-    const line = document.createElement("div");
-    line.className = "chat-context";
-    line.textContent = contextText;
-    message.append(line);
-    if (context.frame_thumbnail) {
-      const thumb = document.createElement("img");
-      thumb.className = "chat-frame-thumbnail";
-      thumb.src = context.frame_thumbnail;
-      thumb.alt = "提問當下的影片畫面";
-      message.append(thumb);
-    }
-  }
+  updateChatContext(message, options.context || {});
   if (options.notice) {
     const notice = document.createElement("div");
     notice.className = "chat-notice";
@@ -2658,12 +2668,12 @@ function addChatMessage(role, content, options = {}) {
     });
     message.append(sources);
   }
-  const usageText = chatUsageLine(options.metadata);
-  if (usageText) {
-    const usage = document.createElement("div");
-    usage.className = "chat-usage";
-    usage.textContent = usageText;
-    message.append(usage);
+  const modelText = chatModelLine(options.metadata);
+  if (modelText) {
+    const model = document.createElement("div");
+    model.className = "chat-usage";
+    model.textContent = modelText;
+    message.append(model);
   }
   $("#chatMessages").scrollTop = $("#chatMessages").scrollHeight;
   updateAskPanelDensity();
@@ -2705,18 +2715,45 @@ async function askQuestion(question) {
   const generationId = newGenerationId();
   state.activeGenerationId = generationId;
   setGenerating(true);
-  addChatMessage("user", normalized);
+  const questionMessage = addChatMessage("user", normalized);
   const pending = addPendingMessage();
   let frameDataUrl = "";
   let snapshotTimeMs = askSnapshotTimeMs();
+  const frameController = includeFrame ? new AbortController() : null;
+  let questionContext = {
+    snapshot_time_ms: snapshotTimeMs,
+    frame_status: includeFrame ? "capturing" : "",
+  };
+  updateChatContext(questionMessage, questionContext);
+  state.activeFramePreview = includeFrame
+    ? { message: questionMessage, context: questionContext, controller: frameController } : null;
   try {
     if (includeFrame) {
       try {
-        const snapshot = currentAskSnapshot() || captureFrame({ pin: false });
+        let snapshot = currentAskSnapshot();
+        if (!snapshot) {
+          if (!askFrameReady($("#videoPlayer"))) await waitForAskFrame(frameController.signal);
+          if (token !== state.chatToken || state.video?.id !== videoId) return false;
+          snapshot = captureFrame({ pin: false });
+        }
         frameDataUrl = snapshot.dataUrl;
         snapshotTimeMs = snapshot.timeMs;
-      } catch (_) { notify("無法擷取目前畫面，這次提問會略過影格"); }
+      } catch (_) {
+        if (token !== state.chatToken || state.video?.id !== videoId) return false;
+        questionContext.frame_status = "capture_failed";
+        updateChatContext(questionMessage, questionContext);
+        throw new Error("無法擷取目前畫面，問題尚未送出。請等影片載入完成後重試，或取消勾選「附上目前畫面」。");
+      }
     }
+    questionContext = {
+      snapshot_time_ms: snapshotTimeMs,
+      frame_attachment: Boolean(frameDataUrl),
+      frame_thumbnail: frameDataUrl,
+      frame_status: frameDataUrl ? "pending" : "",
+    };
+    updateChatContext(questionMessage, questionContext);
+    state.activeFramePreview = frameDataUrl
+      ? { message: questionMessage, context: questionContext, controller: frameController } : null;
     const result = await request(`/api/videos/${videoId}/ask`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -2731,17 +2768,24 @@ async function askQuestion(question) {
     pending.remove();
     if (token !== state.chatToken || state.video?.id !== videoId || result.cancelled) return false;
     const metadata = { model: result.model, usage: result.usage };
+    const saved = result.messages || [];
+    const confirmedContext = saved.find((message) => message.role === "user")?.context || result.context || {};
+    questionContext = {
+      ...questionContext, ...confirmedContext,
+      frame_thumbnail: confirmedContext.frame_thumbnail || frameDataUrl,
+      frame_status: confirmedContext.frame_status || (frameDataUrl ? "unconfirmed" : questionContext.frame_status),
+    };
+    updateChatContext(questionMessage, questionContext);
     addChatMessage("assistant", result.answer || "（沒有內容）", {
       notice: result.notice, sources: result.sources, webSources: result.web_sources, metadata,
       context: result.context,
     });
-    const saved = result.messages || [];
     if (saved.length) {
       (state.chatHistory || []).push(...saved);
     } else {
       (state.chatHistory || []).push(
-        { role: "user", content: normalized, sources: [], web_sources: [] },
-        { role: "assistant", content: result.answer, sources: result.sources || [], web_sources: result.web_sources || [], metadata },
+        { role: "user", content: normalized, sources: [], web_sources: [], context: questionContext },
+        { role: "assistant", content: result.answer, sources: result.sources || [], web_sources: result.web_sources || [], context: result.context, metadata },
       );
     }
     return true;
@@ -2756,8 +2800,13 @@ async function askQuestion(question) {
     });
     return false;
   } finally {
+    frameController?.abort();
+    if (questionContext.frame_status === "pending") {
+      updateChatContext(questionMessage, { ...questionContext, frame_status: "unconfirmed" });
+    }
     if (state.activeGenerationId === generationId) {
       state.activeGenerationId = null;
+      state.activeFramePreview = null;
       setGenerating(false);
     }
   }
@@ -2829,6 +2878,16 @@ function setGenerating(active) {
 async function stopGeneration() {
   const generationId = state.activeGenerationId;
   if (!generationId) return;
+  const capturing = state.activeFramePreview?.context.frame_status === "capturing";
+  if (state.activeFramePreview) {
+    const { message, context, controller } = state.activeFramePreview;
+    controller?.abort();
+    updateChatContext(message, {
+      ...context,
+      frame_status: context.frame_status === "capturing" ? "capture_cancelled" : "unconfirmed",
+    });
+    state.activeFramePreview = null;
+  }
   state.activeGenerationId = null;
   setGenerating(false);
   state.chatToken += 1;  // the running answer must not be rendered any more
@@ -2836,6 +2895,10 @@ async function stopGeneration() {
   // without waiting for the server.
   const pending = $("#chatMessages").querySelector(".chat-message.pending");
   if (pending) pending.remove();
+  if (capturing) {
+    notify("已取消擷取畫面，問題尚未送出。");
+    return;
+  }
   try {
     await request(`/api/chat/generations/${generationId}/cancel`, { method: "POST" });
     // The stop ends what this panel shows and saves; the provider may still be
@@ -3253,10 +3316,48 @@ async function generateReading() {
   } catch (error) { notify(error.message); }
 }
 
+function askFrameReady(player) {
+  return !player.hidden && !player.error && !player.seeking &&
+    player.videoWidth > 0 && player.videoHeight > 0 && player.readyState >= 2;
+}
+
+function waitForAskFrame(signal) {
+  const player = $("#videoPlayer");
+  const preload = player.preload;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const events = ["loadeddata", "canplay", "seeked", "resize"];
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      events.forEach((event) => player.removeEventListener(event, check));
+      player.removeEventListener("error", fail);
+      signal.removeEventListener("abort", cancel);
+      if (player.preload === "auto") player.preload = preload;
+      if (error) reject(error); else resolve();
+    };
+    const fail = () => finish(new Error("影片畫面無法載入"));
+    const cancel = () => finish(new Error("已取消擷取畫面"));
+    const check = () => {
+      if (signal.aborted) cancel();
+      else if (player.hidden || player.error) fail();
+      else if (askFrameReady(player)) finish();
+    };
+    const timeout = setTimeout(() => finish(new Error("等待影片畫面逾時")), 5000);
+    events.forEach((event) => player.addEventListener(event, check));
+    player.addEventListener("error", fail);
+    signal.addEventListener("abort", cancel, { once: true });
+    check();
+    // A metadata-only preload may never decode the first frame until asked.
+    if (!settled) player.preload = "auto";
+  });
+}
+
 /** Automatic captures are request-local; only an explicit capture pins time. */
 function captureFrame({ pin = true } = {}) {
   const player = $("#videoPlayer");
-  if (player.hidden || player.seeking || !player.videoWidth || !player.videoHeight || player.readyState < 2) {
+  if (!askFrameReady(player)) {
     throw new Error("影片畫面尚未載入");
   }
   const canvas = pin ? $("#askFramePreview") : document.createElement("canvas");
@@ -3266,6 +3367,7 @@ function captureFrame({ pin = true } = {}) {
   const timeMs = Math.max(0, Math.floor((player.currentTime || 0) * 1000));
   canvas.getContext("2d").drawImage(player, 0, 0, canvas.width, canvas.height);
   const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
+  if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(dataUrl)) throw new Error("無法擷取影片畫面");
   const snapshot = { videoId: state.video?.id || "", timeMs, dataUrl };
   if (!pin) return snapshot;
   state.askSnapshot = snapshot;
@@ -4316,7 +4418,7 @@ function renderJobs() {
   list.replaceChildren();
   const missing = [];
   if (!state.config.transcription_available) missing.push("轉錄");
-  if (!state.config.ai_available) missing.push("翻譯與摘要");
+  if (!state.config.ai_available) missing.push("翻譯、摘要與小節");
   $("#jobCenterNote").textContent = missing.length
     ? `尚未設定 ${missing.join("、")}所需的服務金鑰，這些工作不會啟動；網址匯入仍可在背景下載。`
     : "關閉頁面後，工作仍會繼續執行。";
@@ -4492,7 +4594,7 @@ function renderProcessingStatus(job) {
     ? TRANSCRIPTION_KEY_HINT
     : aiUnavailable
       ? AI_KEY_HINT
-      : active ? "背景工作處理中" : "背景執行轉錄、翻譯與摘要，可離開頁面稍後查看";
+      : active ? "背景工作處理中" : "背景執行轉錄、翻譯、摘要與小節生成，可離開頁面稍後查看";
   $("#transcribeFromMenuButton").disabled = !state.video?.has_media || active || transcriptionUnavailable;
   $("#transcribeButton").disabled = !state.video?.has_media || active || transcriptionUnavailable;
   $("#transcribeButton").title = transcriptionUnavailable ? TRANSCRIPTION_KEY_HINT : "需要 FFmpeg 與轉錄服務金鑰";
@@ -4651,7 +4753,7 @@ async function startVideoProcessing() {
   if (!state.video?.has_media) return notify("請先上傳影片");
   if (!state.config.transcription_available) return notify(TRANSCRIPTION_KEY_HINT);
   if (!state.config.ai_available) return notify(AI_KEY_HINT);
-  if (activeSegments().length && !window.confirm("重新處理會以新的轉錄取代現有字幕，再翻譯並產生摘要。要繼續嗎？")) return;
+  if (activeSegments().length && !window.confirm("重新處理會以新的轉錄取代現有字幕，再翻譯並產生摘要與 AI 小節；人工小節編修會保留。要繼續嗎？")) return;
   const selection = checkedLanguageSelection("video");
   if (!selection) return;
   try {
@@ -4777,17 +4879,20 @@ function renderChatPlaceholder(text, options = {}) {
 }
 
 async function loadChatHistory(videoId) {
+  // A first question can start before the background history fetch finishes.
+  const token = state.chatToken;
   let loaded = true;
   try {
     const payload = await request(`/api/videos/${videoId}/chat`);
-    if (state.video?.id !== videoId) return;
+    if (state.video?.id !== videoId || token !== state.chatToken) return;
     state.chatHistory = payload.messages || [];
   } catch (_) {
+    if (state.video?.id !== videoId || token !== state.chatToken) return;
     // A failed load is not an empty conversation, and it must not look like one.
     loaded = false;
     state.chatHistory = [];
   }
-  if (state.video?.id !== videoId) return;
+  if (state.video?.id !== videoId || token !== state.chatToken) return;
   if (!loaded) {
     renderChatPlaceholder("這次對話載入失敗，請再試一次。", { retry: true });
     return;
@@ -4893,7 +4998,7 @@ function handleShortcuts(event) {
   if ((event.metaKey || event.ctrlKey) && key === "i") {
     event.preventDefault(); toggleAskAiPanel(); return;
   }
-  if (typing) return;
+  if (typing || target?.closest?.(".player-controls")) return;
   // A dialog owns the keyboard: it must not also play, seek or switch videos
   // behind the window the user is working in (G13).
   if (anyDialogOpen() && event.key !== "Escape") return;

@@ -194,6 +194,7 @@ const documentStub = {
     return [...new Set([...elements.values()].flatMap((root) => queryWithin(root, selector)))];
   },
   createElement(tag) { return makeElement(`<${tag}>`); },
+  createElementNS(_namespace, tag) { return makeElement(`<${tag}>`); },
   createTextNode(text) { return { nodeType: 3, textContent: text }; },
   addEventListener(type, handler) { listen(type, handler); },
   removeEventListener(type, handler) { listeners.set(type, (listeners.get(type) || []).filter((item) => item !== handler)); },
@@ -433,6 +434,7 @@ const sandbox = {
   clearTimeout: () => {},
   setInterval: () => 0,
   clearInterval: () => {},
+  AbortController,
   HTMLElement: HTMLElementStub,
   Event: class Event {},
   CustomEvent: class CustomEvent {},
@@ -452,10 +454,22 @@ const sandbox = {
 sandbox.globalThis = sandbox;
 sandbox.self = sandbox;
 
+const initialQuestionButtons = [...readFileSync(new URL("../../static/index.html", import.meta.url), "utf8")
+  .matchAll(/<button[^>]*data-question="([^"]+)"[^>]*>([^<]+)<\/button>/g)]
+  .map(([, question, label]) => {
+    const button = documentStub.createElement("button");
+    button.dataset.question = question;
+    button.textContent = label;
+    byId("assistantCard").append(button);
+    return button;
+  });
+assert.equal(initialQuestionButtons.length, 3);
+
 const context = createContext(sandbox);
 runInContext(readFileSync(new URL("../../static/timezone.js", import.meta.url), "utf8"), context, { filename: "timezone.js" });
 runInContext(captionSource, context, { filename: "captions.js" });
 runInContext(readFileSync(new URL("../../static/chapters.js", import.meta.url), "utf8"), context, { filename: "chapters.js" });
+runInContext(readFileSync(new URL("../../static/player-controls.js", import.meta.url), "utf8"), context, { filename: "player-controls.js" });
 runInContext(readFileSync(new URL("../../static/watch-activity.js", import.meta.url), "utf8"), context, { filename: "watch-activity.js" });
 runInContext(source, context, { filename: "app.js" });
 
@@ -1832,6 +1846,7 @@ byId("urlImportModeSelect").dispatch("change", {});
 assert.equal(byId("submitUrlImportButton").textContent, "匯入此影片");
 previewReply = async () => fakeResponse({ video: VIDEOS[0], job: { id: "single" } });
 await context.importVideoFromUrl(mixedPlaylistUrl);
+await flush(20);
 assert.equal(playlistRequests.find((item) => item.path.endsWith("/api/videos/import-url")).body.import_mode,
   "single", "the current-video choice must be explicit in the request");
 
@@ -2180,9 +2195,29 @@ assert.ok(reading.textContent.includes("沒有可顯示的內容"), "an empty pr
 
 // --- the Ask AI context stays on the moment it was captured (G10) -----------
 const askBodies = [];
+const lastQuestionBubble = () => byId("chatMessages").querySelectorAll(".chat-message.user").at(-1);
 sandbox.fetch = async (url, options = {}) => {
   requests.push(String(url));
-  if (String(url).includes("/ask") && options.body) askBodies.push(JSON.parse(String(options.body)));
+  if (String(url).includes("/ask") && options.body) {
+    const body = JSON.parse(String(options.body));
+    askBodies.push(body);
+    const question = lastQuestionBubble();
+    const thumbnail = question.querySelector(".chat-frame-thumbnail");
+    if (body.frame_data_url) {
+      assert.equal(thumbnail?.src, body.frame_data_url, "the question previews the exact frame before the API responds");
+      assert.match(question.textContent, /附上目前畫面（傳送中）/);
+    } else {
+      assert.equal(thumbnail, null, "a request without an image must not show a stale thumbnail");
+    }
+    return fakeResponse({
+      answer: "回答", sources: [], web_sources: [], messages: [],
+      context: {
+        snapshot_time_ms: body.snapshot_time_ms,
+        frame_attachment: Boolean(body.frame_data_url),
+        frame_status: body.frame_data_url ? "sent" : "",
+      },
+    });
+  }
   return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
 };
 evaluate(`state.video = ${JSON.stringify({
@@ -2219,6 +2254,11 @@ assert.equal(askBodies.length, 1, "the question must reach the API");
 assert.equal(askBodies[0].snapshot_time_ms, 30000, "the question uses the snapshot time, not the playhead");
 assert.equal(askBodies[0].frame_data_url, "data:image/jpeg;base64,AAAA", "the snapshot image is what gets sent");
 assert.ok(!("current_time_ms" in askBodies[0]), "the live playhead must not be sent as the context time");
+assert.equal(lastQuestionBubble().querySelector(".chat-frame-thumbnail")?.src, askBodies[0].frame_data_url);
+assert.match(lastQuestionBubble().textContent, /00:00:30.*附上目前畫面（已送交模型）/);
+assert.equal(lastQuestionBubble().querySelectorAll(".chat-context").length, 1, "confirmation updates, rather than duplicates, the context");
+assert.equal(evaluate("state.chatHistory.at(-2).context.frame_thumbnail"), askBodies[0].frame_data_url,
+  "unpersisted responses also keep their frame in this page's history");
 
 // Removing the picture drops the image, but the fixed moment stays: the two
 // are separate states, and losing the picture must not silently move the
@@ -2262,11 +2302,128 @@ sandbox.document.createElement = function (tag) {
 
 byId("includeFrameInput").checked = true;
 byId("includeFrameInput").dispatch("change");
+
+// Bind and click the real initial suggestions, rather than calling askQuestion
+// directly. The first frame may not be decoded until after the click.
+const readinessListeners = () => ["loadeddata", "canplay", "seeked", "resize", "error", "emptied"]
+  .map((event) => (askPlayer.listeners[event] || []).length);
+for (const [index, button] of initialQuestionButtons.entries()) {
+  byId("chatMessages").replaceChildren();
+  evaluate("state.chatHistory = []");
+  context.updateAskPanelDensity();
+  assert.equal(documentStub.body.classList.contains("ask-ai-compact"), false);
+  const requestCount = askBodies.length;
+  const listenerCounts = readinessListeners();
+  const timeMs = 42000 + index * 1000;
+  askPlayer.currentTime = timeMs / 1000;
+  askPlayer.preload = "metadata";
+  askPlayer.seeking = index === 1;
+  askPlayer.readyState = index === 0 ? 1 : 4;
+  askPlayer.videoWidth = index === 0 ? 0 : 640;
+  askPlayer.videoHeight = index === 0 ? 0 : 360;
+  button.dispatch("click");
+  if (index < 2) {
+    await flush();
+    assert.equal(askBodies.length, requestCount, "an initial question must not be sent without its selected frame");
+    assert.ok(initialQuestionButtons.every((chip) => chip.disabled), "suggestions are locked while capturing");
+    assert.match(lastQuestionBubble().textContent, /附上目前畫面（擷取中）/);
+    assert.equal(askPlayer.preload, "auto", "metadata-only loading is promoted so a first frame can decode");
+    if (index === 0) {
+      askPlayer.dispatch("emptied");
+      await flush();
+      assert.match(lastQuestionBubble().textContent, /擷取中/, "the normal emptied event at initial load is not a media failure");
+    }
+    askPlayer.dispatch("loadeddata");
+    await flush();
+    assert.equal(askBodies.length, requestCount, "readiness events must still check dimensions and seeking state");
+    askPlayer.seeking = false;
+    askPlayer.readyState = 2;
+    askPlayer.videoWidth = 640;
+    askPlayer.videoHeight = 360;
+    askPlayer.dispatch(index === 0 ? "canplay" : "seeked");
+  }
+  await flush();
+  assert.equal(askBodies.length, requestCount + 1, "each initial question is submitted exactly once");
+  assert.equal(askBodies.at(-1).question, button.dataset.question);
+  assert.equal(askBodies.at(-1).frame_data_url, encodedAskFrame(timeMs));
+  assert.equal(askBodies.at(-1).snapshot_time_ms, timeMs);
+  assert.equal(lastQuestionBubble().querySelector(".chat-frame-thumbnail")?.src, encodedAskFrame(timeMs));
+  assert.match(lastQuestionBubble().textContent, /附上目前畫面（已送交模型）/);
+  assert.equal(evaluate("state.askSnapshot"), null, "initial suggestions do not pin the automatic frame");
+  assert.equal(askPlayer.preload, "metadata", "capture restores the original preload policy");
+  assert.deepEqual(readinessListeners(), listenerCounts, "capture removes its temporary media listeners");
+  assert.ok(initialQuestionButtons.every((chip) => !chip.disabled));
+}
+assert.deepEqual(capturedAskTimes, [42000, 43000, 44000]);
+
+const initialHistoryFetch = sandbox.fetch;
+for (const failedLoad of [false, true]) {
+  let completeHistory;
+  sandbox.fetch = (url, options = {}) => {
+    if (String(url).endsWith("/chat")) {
+      return new Promise((resolve, reject) => {
+        completeHistory = () => failedLoad ? reject(new Error("舊對話載入失敗"))
+          : resolve(fakeResponse({ messages: [{ role: "user", content: "過期的舊問題" }] }));
+      });
+    }
+    return initialHistoryFetch(url, options);
+  };
+  byId("chatMessages").replaceChildren();
+  evaluate("state.chatHistory = []");
+  context.updateAskPanelDensity();
+  const loadingHistory = context.loadChatHistory(evaluate("state.video.id"));
+  initialQuestionButtons[0].dispatch("click");
+  await flush();
+  const questionBubble = lastQuestionBubble();
+  const currentHistory = evaluate("JSON.stringify(state.chatHistory)");
+  assert.equal(questionBubble.querySelector(".chat-frame-thumbnail")?.src, encodedAskFrame(44000));
+  completeHistory();
+  await loadingHistory;
+  assert.equal(lastQuestionBubble(), questionBubble, "late initial history loads cannot replace the new question or its frame");
+  assert.equal(evaluate("JSON.stringify(state.chatHistory)"), currentHistory, "late history success or failure cannot reset an active conversation");
+  assert.doesNotMatch(byId("chatMessages").textContent, /過期的舊問題|對話載入失敗/);
+}
+sandbox.fetch = initialHistoryFetch;
+capturedAskTimes.length = 0;
+
+byId("includeFrameInput").checked = false;
+askPlayer.seeking = true;
+const initialTextOnlyCount = askBodies.length;
+initialQuestionButtons[0].dispatch("click");
+await flush();
+assert.equal(askBodies.length, initialTextOnlyCount + 1, "opting out sends an initial question without waiting for a frame");
+assert.equal(askBodies.at(-1).frame_data_url, "");
+assert.deepEqual(capturedAskTimes, []);
+
+byId("includeFrameInput").checked = true;
+const stoppedCaptureCount = askBodies.length;
+const stoppedListenerCounts = readinessListeners();
+initialQuestionButtons[1].dispatch("click");
+await flush();
+const stoppedCaptureBubble = lastQuestionBubble();
+assert.match(stoppedCaptureBubble.textContent, /擷取中/);
+const beforeCaptureStopRequests = requests.length;
+await context.stopGeneration();
+await flush();
+assert.equal(requests.length, beforeCaptureStopRequests, "capture cancellation never calls the server for a generation that has not started");
+assert.match(stoppedCaptureBubble.textContent, /擷取已取消，未送出問題/);
+assert.deepEqual(readinessListeners(), stoppedListenerCounts, "Stop releases the pending capture immediately");
+assert.equal(askPlayer.preload, "metadata");
+assert.equal(evaluate("state.activeGenerationId"), null);
+assert.equal(byId("questionInput").disabled, false);
+askPlayer.seeking = false;
+askPlayer.dispatch("seeked");
+await flush();
+assert.equal(askBodies.length, stoppedCaptureCount, "a late ready frame cannot submit a stopped initial question");
+
 for (const timeMs of [45000, 61000]) {
   askPlayer.currentTime = timeMs / 1000;
   await context.askQuestion(`自動擷取 ${timeMs}？`);
   assert.equal(askBodies.at(-1).snapshot_time_ms, timeMs);
   assert.equal(askBodies.at(-1).frame_data_url, encodedAskFrame(timeMs), "each request gets a fresh frame at its own time");
+  assert.equal(lastQuestionBubble().querySelector(".chat-frame-thumbnail")?.src, encodedAskFrame(timeMs),
+    "each question keeps its own automatic capture after the answer arrives");
+  assert.match(lastQuestionBubble().textContent, /附上目前畫面（已送交模型）/);
   assert.equal(evaluate("state.askSnapshot"), null, "automatic captures never become pinned snapshots");
   assert.equal(evaluate("state.askFixedTimeMs"), null);
   assert.equal(byId("askFrameAttachment").hidden, true, "automatic captures do not open the manual preview");
@@ -2290,11 +2447,54 @@ assert.deepEqual(capturedAskTimes, [45000, 61000], "opting out or lacking vision
 byId("includeFrameInput").disabled = false;
 askPlayer.currentTime = 75;
 askPlayer.seeking = true;
-await context.askQuestion("擷取失敗仍可問逐字稿？");
-assert.equal(askBodies.at(-1).frame_data_url, "");
-assert.equal(askBodies.at(-1).snapshot_time_ms, 75000);
-assert.match(byId("toast").textContent, /無法擷取.*略過影格/);
+const captureFailureCount = askBodies.length;
+const timeoutListenerCounts = readinessListeners();
+const timedOutCapture = context.askQuestion("等待畫面逾時後再試？");
+const captureTimeout = timers.at(-1);
+await flush();
+assert.equal(askBodies.length, captureFailureCount);
+captureTimeout();
+assert.equal(await timedOutCapture, false);
+assert.equal(askBodies.length, captureFailureCount, "capture timeout never silently downgrades an image question to text");
+assert.match(lastQuestionBubble().textContent, /擷取失敗，未附上畫面/);
+assert.equal(lastQuestionBubble().querySelector(".chat-frame-thumbnail"), null);
+assert.match(byId("chatMessages").textContent, /問題尚未送出/);
+assert.equal(byId("includeFrameInput").checked, true, "a failed capture preserves the attachment choice for retry");
+assert.equal(evaluate("state.activeGenerationId"), null);
+assert.equal(byId("questionInput").disabled, false);
+assert.equal(askPlayer.preload, "metadata");
+assert.deepEqual(readinessListeners(), timeoutListenerCounts);
 askPlayer.seeking = false;
+byId("chatMessages").querySelectorAll(".chat-retry-button").at(-1).dispatch("click");
+await flush();
+assert.equal(askBodies.length, captureFailureCount + 1, "the failed question can be retried once the frame is ready");
+assert.equal(askBodies.at(-1).question, "等待畫面逾時後再試？");
+assert.equal(askBodies.at(-1).frame_data_url, encodedAskFrame(75000));
+assert.equal(askBodies.at(-1).snapshot_time_ms, 75000);
+
+const unavailableFrameCount = askBodies.length;
+askPlayer.error = { code: 3 };
+initialQuestionButtons[2].dispatch("click");
+await flush();
+assert.equal(askBodies.length, unavailableFrameCount, "an unreadable initial frame does not submit a text-only question");
+assert.match(lastQuestionBubble().textContent, /擷取失敗，未附上畫面/);
+assert.deepEqual(readinessListeners(), timeoutListenerCounts);
+askPlayer.error = null;
+
+const automaticCaptureElement = sandbox.document.createElement;
+for (const serialization of [() => { throw new Error("Canvas is unavailable"); }, () => "data:,"]) {
+  sandbox.document.createElement = function (tag) {
+    const element = automaticCaptureElement.call(this, tag);
+    if (tag === "canvas") element.toDataURL = serialization;
+    return element;
+  };
+  initialQuestionButtons[0].dispatch("click");
+  await flush();
+  assert.equal(askBodies.length, unavailableFrameCount, "failed canvas serialization cannot submit an initial question without a valid image");
+  assert.match(lastQuestionBubble().textContent, /擷取失敗，未附上畫面/);
+  assert.equal(evaluate("state.activeGenerationId"), null);
+}
+sandbox.document.createElement = automaticCaptureElement;
 
 askPlayer.currentTime = 80;
 context.captureFrame();
@@ -2319,6 +2519,44 @@ assert.equal(evaluate("askFixedTime()"), null, "re-enabling automatic frames rel
 await context.askQuestion("重新附圖使用目前畫面？");
 assert.equal(askBodies.at(-1).snapshot_time_ms, 100000);
 assert.equal(askBodies.at(-1).frame_data_url, encodedAskFrame(100000));
+
+const automaticAskFetch = sandbox.fetch;
+for (const [status, label] of [["sent", "已送交模型"], ["unavailable", "畫面未送交模型"], ["failed", "畫面未用於本次回答"]]) {
+  let savedFrameMessages;
+  sandbox.fetch = async (url, options = {}) => {
+    if (String(url).endsWith("/ask")) {
+      const body = JSON.parse(options.body);
+      const turnContext = {
+        snapshot_time_ms: body.snapshot_time_ms, frame_attachment: status !== "unavailable", frame_status: status,
+      };
+      savedFrameMessages = [
+        { role: "user", content: body.question, context: { ...turnContext, frame_thumbnail: body.frame_data_url } },
+        { role: "assistant", content: "已回答", context: turnContext },
+      ];
+      return fakeResponse({ answer: "已回答", messages: savedFrameMessages, context: turnContext });
+    }
+    if (String(url).endsWith("/chat")) return fakeResponse({ messages: savedFrameMessages });
+    return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
+  };
+  await context.askQuestion(`確認畫面狀態 ${status}`);
+  const question = lastQuestionBubble();
+  assert.ok(question.textContent.includes(label), `the server confirms the frame outcome: ${status}`);
+  assert.equal(question.querySelector(".chat-frame-thumbnail")?.src, encodedAskFrame(100000));
+  assert.equal(question.querySelectorAll(".chat-frame-thumbnail").length, 1);
+  assert.ok(!question.textContent.includes("傳送中"));
+  await context.loadChatHistory(evaluate("state.video.id"));
+  assert.equal(lastQuestionBubble().textContent, question.textContent, "reloading preserves the confirmed frame status");
+  assert.equal(lastQuestionBubble().querySelector(".chat-frame-thumbnail")?.src, encodedAskFrame(100000));
+}
+sandbox.fetch = async () => { throw new Error("連線中斷"); };
+await context.askQuestion("圖片是否送達還不確定？");
+assert.match(lastQuestionBubble().textContent, /畫面傳送未確認/);
+assert.equal(lastQuestionBubble().querySelector(".chat-frame-thumbnail")?.src, encodedAskFrame(100000));
+assert.ok(!lastQuestionBubble().textContent.includes("已送交模型"));
+sandbox.fetch = async () => fakeResponse({ cancelled: true });
+await context.askQuestion("伺服器取消畫面分析？");
+assert.match(lastQuestionBubble().textContent, /畫面傳送未確認/);
+sandbox.fetch = automaticAskFetch;
 sandbox.document.createElement = createAskElement;
 assert.match(context.chatContextLine({ transcript_status: "full" }), /整部逐字稿/);
 assert.match(context.chatContextLine({ transcript_status: "partial" }), /逐字稿已裁切/);
@@ -2338,6 +2576,19 @@ assert.equal(byId("includeFrameInput").checked, false);
 await context.openVideo(VIDEOS[0].id);
 assert.equal(byId("includeFrameInput").disabled, false);
 assert.equal(byId("includeFrameInput").checked, true, "opening a playable video restores the default automatic attachment");
+const switchedCaptureCount = askBodies.length;
+askPlayer.seeking = true;
+initialQuestionButtons[0].dispatch("click");
+await flush();
+assert.match(lastQuestionBubble().textContent, /擷取中/);
+await context.openVideo(VIDEOS[1].id);
+askPlayer.seeking = false;
+askPlayer.dispatch("seeked");
+await flush();
+assert.equal(askBodies.length, switchedCaptureCount, "switching videos cannot send a pending question with another video's frame");
+assert.equal(evaluate("state.activeGenerationId"), null);
+assert.equal(evaluate("state.activeFramePreview"), null);
+assert.equal((askPlayer.listeners.loadeddata || []).length, 0, "switching videos removes the pending capture listener");
 evaluate("state.config.vision_available = false");
 await context.openVideo(VIDEOS[1].id);
 sandbox.fetch = captureFetch;
@@ -2457,7 +2708,7 @@ const markdownAnswer = [
 ].join("\n");
 const answerNode = context.addChatMessage("assistant", markdownAnswer, {
   metadata: { model: { provider: "測試服務", model_id: "test-model-1" },
-               usage: { input_tokens: 120, output_tokens: 45, total_tokens: 165 } },
+               usage: { input_tokens: 14019, output_tokens: 1089, total_tokens: 15108, cached_tokens: 8000 } },
 });
 assert.equal(answerNode.className, "chat-message assistant", "the answer is an assistant turn");
 const answerText = answerNode.textContent;
@@ -2491,16 +2742,17 @@ await flush(2);
 assert.equal(clipboardWrites.length, 1, "the copy button writes to the clipboard");
 assert.ok(clipboardWrites[0].includes("**重要**"), "the copy keeps the original Markdown");
 
-// The model and the usage of one answer are shown.
-const usageText = answerNode.children[answerNode.children.length - 1].textContent;
-assert.ok(usageText.includes("test-model-1"), `the model is named: ${usageText}`);
-assert.ok(usageText.includes("120"), `the input count is shown: ${usageText}`);
-assert.ok(usageText.includes("45"), `the output count is shown: ${usageText}`);
-
-// A provider that reported no count is not given a fake zero.
+// Keep the model name without exposing token counts or missing-usage notices.
+assert.equal(answerNode.querySelector(".chat-usage").textContent, "test-model-1");
+assert.doesNotMatch(answerText, /14019|1089|15108|8000|token|用量未提供/i);
 const noUsage = context.addChatMessage("assistant", "沒有用量資料。", { metadata: { model: { model_id: "m" } } });
-const noUsageText = noUsage.children[noUsage.children.length - 1].textContent;
-assert.ok(noUsageText.includes("未提供"), `a missing count is named as missing: ${noUsageText}`);
+assert.equal(noUsage.querySelector(".chat-usage").textContent, "m");
+assert.doesNotMatch(noUsage.textContent, /token|用量未提供/i);
+for (const usage of [{ total_tokens: 15108 }, { input_tokens: 0, output_tokens: 0, total_tokens: 0 }, {}]) {
+  const turn = context.addChatMessage("assistant", "回答內容。", { metadata: { usage } });
+  assert.equal(turn.querySelector(".chat-usage"), null, "without a model there is no empty usage footer");
+  assert.doesNotMatch(turn.textContent, /15108|token|用量未提供/i);
+}
 
 // --- answers show no follow-up questions; waiting shows an animation, not text ---
 const followupSuggestions = {
@@ -2606,6 +2858,30 @@ await firstAsk;
 await flush(2);
 assert.equal(byId("questionInput").disabled, false, "the input is free again after the answer");
 assert.equal(byId("stopGenerationButton").hidden, true, "the stop control hides again");
+assert.equal(evaluate("state.activeFramePreview"), null, "completed requests release their frame preview");
+
+const frameControlBeforeStop = {
+  checked: byId("includeFrameInput").checked, disabled: byId("includeFrameInput").disabled,
+};
+byId("includeFrameInput").checked = true;
+byId("includeFrameInput").disabled = false;
+const snapshotBeforeStop = evaluate("state.askSnapshot");
+evaluate('state.askSnapshot = { videoId: state.video.id, timeMs: 74000, dataUrl: "data:image/jpeg;base64,AAAA" }');
+const stoppedFrameAsk = context.askQuestion("停止附圖提問");
+await flush(2);
+const stoppedFrameQuestion = lastQuestionBubble();
+assert.match(stoppedFrameQuestion.textContent, /附上目前畫面（傳送中）/);
+assert.ok(stoppedFrameQuestion.querySelector(".chat-frame-thumbnail"));
+await context.stopGeneration();
+assert.match(stoppedFrameQuestion.textContent, /畫面傳送未確認/,
+  "stop updates the frame immediately without waiting for the provider to return");
+assert.equal(evaluate("state.activeFramePreview"), null);
+deferredAsk.shift()();
+await stoppedFrameAsk;
+assert.match(stoppedFrameQuestion.textContent, /畫面傳送未確認/,
+  "a late cancelled answer must not claim that the frame was confirmed");
+Object.assign(byId("includeFrameInput"), frameControlBeforeStop);
+evaluate(`state.askSnapshot = ${JSON.stringify(snapshotBeforeStop)}`);
 
 // --- a failed question keeps its text and can be tried again ----------------
 sandbox.fetch = async (url, options = {}) => {
@@ -2636,6 +2912,14 @@ assert.ok(contextText.includes("00:00:20"), `the moment is named: ${contextText}
 assert.ok(contextText.includes("附上畫面"), "the frame is named");
 assert.ok(contextText.includes("網路搜尋"), "the search is named");
 assert.ok(contextText.includes("r3"), "the subtitle revision is named");
+assert.equal(contextTurn.querySelector(".chat-frame-thumbnail")?.src, "data:image/jpeg;base64,AAAA");
+const thumbnailOnly = context.addChatMessage("user", "舊紀錄只有縮圖", {
+  context: { frame_thumbnail: "data:image/png;base64,AAAA" },
+});
+assert.equal(thumbnailOnly.querySelector(".chat-frame-thumbnail")?.src, "data:image/png;base64,AAAA",
+  "a saved thumbnail does not require a separate context label");
+context.updateChatContext(thumbnailOnly, { frame_thumbnail: "https://example.org/untrusted.png" });
+assert.equal(thumbnailOnly.querySelector(".chat-frame-thumbnail"), null, "only captured data images are rendered");
 
 // --- a conversation that cannot be loaded says so --------------------------
 sandbox.fetch = async (url, options = {}) => {
@@ -2732,6 +3016,76 @@ assert.equal(byId("studyView").classList.contains("assistant-collapsed"), true,
   "an actual outside click still dismisses the floating dock");
 windowStub.matchMedia = originalMatchMedia;
 context.toggleAskAiPanel(false);
+
+// Saved chapters populate the timeline even when the chapter dock stays closed.
+const timelineFetch = sandbox.fetch;
+const timelineRequests = [];
+let timelineTitle = "不開啟面板也看得到的小節";
+let timelineRevision = 1;
+let timelineJob = null;
+sandbox.fetch = async (url, options = {}) => {
+  if (String(url).endsWith("/chat")) return fakeResponse({ messages: [] });
+  if (String(url).endsWith("/job")) return fakeResponse({ job: timelineJob });
+  if (String(url).endsWith("/chapters")) {
+    timelineRequests.push({ url: String(url), method: options.method || "GET" });
+    return fakeResponse({ video_id: chapterVideoId, revision: timelineRevision, chapters: [
+      { id: "timeline-chapter", title: timelineTitle, start_ms: 0, end_ms: 120000, points: [] },
+    ] });
+  }
+  return timelineFetch(url, options);
+};
+await context.openVideo(chapterVideoId);
+await flush(20);
+assert.equal(byId("studyView").classList.contains("assistant-collapsed"), true);
+assert.equal(byId("playerWrap").querySelector(".player-current-chapter").textContent, "不開啟面板也看得到的小節");
+assert.ok(timelineRequests.length > 0);
+assert.ok(timelineRequests.every((item) => item.method === "GET"), "Loading timeline chapters never generates AI chapters");
+const controlButton = byId("playerWrap").querySelector(".player-control-button");
+const controlClosest = controlButton.closest;
+controlButton.closest = () => byId("playerWrap").querySelector(".player-controls");
+const beforeControlKey = byId("videoPlayer").playCount;
+context.handleShortcuts({ key: " ", code: "Space", target: controlButton,
+  preventDefault() { assert.fail("A focused custom button owns its native Space activation"); } });
+assert.equal(byId("videoPlayer").playCount, beforeControlKey);
+controlButton.closest = controlClosest;
+for (const kind of ["pipeline", "transcribe"]) {
+  const running = { id: `automatic-chapters-${kind}`, video_id: chapterVideoId, kind,
+    status: "running", progress: 95, step: "分析字幕主題", attempt: 0 };
+  evaluate(`state.currentJob = ${JSON.stringify(running)}`);
+  timelineTitle = `${kind} 完成後自動產生的小節`;
+  timelineRevision += 1;
+  timelineJob = { ...running, status: "completed", progress: 100,
+    checkpoint: { automatic_chapters: true, chapters_revision: timelineRevision } };
+  await context.refreshProcessingStatus();
+  await flush(20);
+  assert.equal(byId("playerWrap").querySelector(".player-current-chapter").textContent, timelineTitle,
+    `${kind} completion refreshes saved chapter markers without opening the dock`);
+  assert.equal(byId("studyView").classList.contains("assistant-collapsed"), true);
+  const fetched = timelineRequests.length;
+  await context.refreshProcessingStatus();
+  await flush(10);
+  assert.equal(timelineRequests.length, fetched, "A completed job refreshes chapters only once");
+}
+const findChapterAction = (action) => byId("chaptersContent").querySelectorAll("button")
+  .find((button) => button.dataset.chapterAction === action);
+findChapterAction("edit").dispatch("click");
+const chapterDraftTitle = byId("chaptersContent").querySelector("input");
+chapterDraftTitle.value = "尚未儲存的人工編修";
+const draftJob = { id: "automatic-chapters-with-local-draft", video_id: chapterVideoId, kind: "transcribe",
+  status: "running", progress: 95, step: "分析字幕主題", attempt: 0 };
+evaluate(`state.currentJob = ${JSON.stringify(draftJob)}`);
+timelineTitle = "背景完成後的遠端版本";
+timelineRevision += 1;
+timelineJob = { ...draftJob, status: "completed", progress: 100,
+  checkpoint: { automatic_chapters: true, chapters_revision: timelineRevision } };
+await context.refreshProcessingStatus();
+await flush(20);
+assert.equal(evaluate("chapterController.hasDraft()"), true, "Automatic completion preserves unsaved edits");
+assert.equal(byId("chaptersContent").querySelector("input").value, "尚未儲存的人工編修");
+assert.ok(timelineRequests.every((entry) => entry.method === "GET"),
+  "Completion refresh only reads chapters; it never starts another AI generation");
+findChapterAction("discard").dispatch("click");
+sandbox.fetch = timelineFetch;
 
 // --- the actions menu closes after a choice and on Escape, and the focus comes back to its button ---
 const menu = byId("videoActionsMenu");

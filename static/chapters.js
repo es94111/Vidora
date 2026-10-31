@@ -21,7 +21,7 @@
     if (className) element.className = className;
     return element;
   }
-  function create({ root, player, request, canGenerate = () => true, onSeek, readOnly = false }) {
+  function create({ root, player, request, canGenerate = () => true, onSeek, onChange = () => {}, readOnly = false }) {
     let video = null;
     let data = null;
     let draft = null;
@@ -171,6 +171,7 @@
       } finally { if (token === scope) { saving = false; render(); } }
     }
     function render() {
+      onChange(chapters());
       root.replaceChildren(); rows = []; fields = [];
       previousButton = nextButton = null;
       const heading = node("div", undefined, "chapter-heading");
@@ -277,7 +278,7 @@
       try {
         const result = await request(endpoint());
         if (token !== scope || requestId !== loadSequence || draft) return;
-        data = result;
+        data = result; render();
         if (resume && !job) {
           const jobs = await request("/api/jobs");
           if (token !== scope || requestId !== loadSequence) return;
@@ -295,7 +296,6 @@
     function setVideo(value) {
       if (video?.id === value?.id && value) {
         video = value;
-        if (data && !draft && !running()) void load();
         return;
       }
       clear(); video = value; render();

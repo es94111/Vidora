@@ -185,6 +185,11 @@ class CorrectionJobIntegrationTests(ApiTestCase):
         store.update_video(self.video["id"], {
             "media_key": "local/media.mp4", "filename": "v.mp4", "duration_ms": 1000,
         })
+        patcher = mock.patch.object(server.ai, "generate_chapters", return_value=[
+            {"id": "corrected", "title": "校正後的小節", "points": [], "start_ms": 0, "end_ms": 1000},
+        ])
+        self.generate_chapters = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def make_service(self):
         service = jobs.JobService(concurrency=1, poll_seconds=0.01, logger=quiet)
@@ -227,6 +232,8 @@ class CorrectionJobIntegrationTests(ApiTestCase):
         self.assertEqual(
             store.list_segments(self.video["id"], owner=OWNER)[0]["source_text"], "維多拉 很好",
         )
+        self.generate_chapters.assert_called_once()
+        self.assertEqual(self.generate_chapters.call_args.args[0][0]["source_text"], "維多拉 很好")
         messages = [event["message"] for event in store.list_job_events(job["id"], owner=OWNER)]
         self.assertTrue(
             any("轉錄校正詞庫 r1" in message for message in messages),

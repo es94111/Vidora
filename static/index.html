@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/static/timezone.css">
   <script src="/static/timezone.js" defer></script>
   <link rel="stylesheet" href="/static/captions.css" data-vidora-captions>
+  <link rel="stylesheet" href="/static/player-controls.css">
 </head>
 <body>
   <!-- Icon sprite: one stroke family (24px grid, 1.75px stroke, round caps) so every icon shares weight and corners. -->
@@ -168,7 +169,7 @@
                     <button type="button" id="generateSummaryButton">生成／更新完整總結</button>
                     <button type="button" id="translateMenuButton">重新翻譯（先比較）</button>
                     <button type="button" id="transcribeFromMenuButton">重新轉錄語音</button>
-                    <button type="button" id="processVideoButton">重新執行轉錄、翻譯與摘要</button>
+                    <button type="button" id="processVideoButton">重新執行轉錄、翻譯、摘要與小節生成</button>
                   </section>
                   <section class="menu-group menu-settings" role="group" aria-labelledby="menuHeadLanguage">
                     <p class="menu-heading" id="menuHeadLanguage">語音語言</p>
@@ -412,7 +413,7 @@
         <button class="upload-dropzone" id="chooseUploadFileButton" type="button"><span class="dropzone-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-upload"/></svg></span><strong>選擇影片檔案</strong><small id="selectedFileName">MP4、MOV、WebM 等格式</small></button>
         <label for="uploadFolderSelect">儲存到資料夾</label>
         <select id="uploadFolderSelect"></select>
-        <p class="upload-limit-note">檔案上限 2 GB，影片長度上限 3 小時。若已設定 AI，完成後會接續轉錄、翻譯與摘要。</p>
+        <p class="upload-limit-note">檔案上限 2 GB，影片長度上限 3 小時。若已設定 AI，完成後會接續轉錄、翻譯、摘要與小節生成。</p>
         <div class="url-import-status" id="uploadStatus" role="status" hidden></div>
         <button class="small-primary" id="uploadVideoButton" type="submit" disabled>上傳並開始處理</button>
       </form>
@@ -624,7 +625,7 @@
 
   <dialog class="app-dialog job-dialog" id="jobCenterDialog" aria-labelledby="jobCenterTitle">
     <div class="reading-dialog-header">
-      <div><h2 id="jobCenterTitle">處理工作</h2><p>匯入、轉錄、翻譯、摘要與輸出的執行狀態</p></div>
+      <div><h2 id="jobCenterTitle">處理工作</h2><p>匯入、轉錄、翻譯、摘要、小節與輸出的執行狀態</p></div>
       <div class="job-dialog-header-actions">
         <button class="icon-button" id="refreshJobsButton" type="button" aria-label="重新載入工作" title="重新載入"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg></button>
         <button class="icon-button" id="closeJobCenterButton" type="button" aria-label="關閉處理工作"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
@@ -717,6 +718,7 @@
   <script src="/static/share-manager.js" defer></script>
   <script src="/static/captions.js" defer></script>
   <script src="/static/chapters.js" defer></script>
+  <script src="/static/player-controls.js" defer></script>
   <script src="/static/watch-activity.js" defer></script>
   <script src="/static/app.js" defer></script>
 </body>
