@@ -19,7 +19,7 @@ const state = {
   askFixedTimeMs: null, askFixedTimeVideoId: "",
   promptHistory: [], promptIndex: -1, promptDraft: "",
   readingDocuments: [], activeReadingKind: "", activeReadingBody: "", editingSegmentId: null,
-  editingTranslationCueId: null, splittingTranslationCueId: null, uploadTargetId: null,
+  editingTranslationCueId: null, splittingTranslationCueId: null, uploadTargetId: null, uploadSession: null,
   captionOutputMode: "embed",
   activeSubtitleLayout: null, subtitleLayoutHistory: [], subtitleLayoutDraft: null,
   subtitleLayoutPreview: null, subtitleLayoutContentHash: "", subtitleLayoutBaseRevision: null,
@@ -64,24 +64,85 @@ function renderSession() {
   $("#appShell").classList.toggle("authenticated", Boolean(state.session.auth_enabled));
 }
 
-function uploadRequest(path, file, onProgress) {
+function uploadChunk(path, blob, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", path);
-    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    // Bound a stalled chunk so the retry loop can resync instead of hanging forever.
+    xhr.timeout = 300000;
     xhr.upload.addEventListener("progress", (event) => {
-      if (event.lengthComputable) onProgress(Math.round(event.loaded * 100 / event.total));
+      if (event.lengthComputable) onProgress(event.loaded);
     });
     xhr.addEventListener("load", () => {
       let payload = {};
       try { payload = JSON.parse(xhr.responseText || "{}"); } catch (_) { /* Keep the HTTP fallback message. */ }
-      if (xhr.status < 200 || xhr.status >= 300) reject(new Error(payload.error || `Request failed (${xhr.status})`));
-      else resolve(payload);
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const fallback = xhr.status === 413
+          ? "上傳區塊超過伺服器或代理限制，請降低 VIDORA_UPLOAD_CHUNK_BYTES 後重試。"
+          : `Request failed (${xhr.status})`;
+        const error = new Error(payload.error || fallback);
+        error.status = xhr.status;
+        error.payload = payload;
+        reject(error);
+      } else {
+        resolve(payload);
+      }
     });
-    xhr.addEventListener("error", () => reject(new Error("上傳連線中斷，請確認網路後重試。")));
+    xhr.addEventListener("error", () => {
+      const error = new Error("上傳連線中斷，請確認網路後重試。");
+      error.network = true;
+      reject(error);
+    });
+    xhr.addEventListener("timeout", () => {
+      const error = new Error("上傳區塊逾時，正在重試。");
+      error.network = true;
+      reject(error);
+    });
     xhr.addEventListener("abort", () => reject(new Error("上傳已取消。")));
-    xhr.send(file);
+    xhr.send(blob);
   });
+}
+
+async function createUpload(videoId, file) {
+  return request(`/api/videos/${videoId}/uploads`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      filename: file.name,
+      content_type: file.type || "application/octet-stream",
+      size: file.size,
+    }),
+  });
+}
+
+async function getUpload(videoId, uploadId) {
+  return request(`/api/videos/${videoId}/uploads/${uploadId}`);
+}
+
+async function cancelUpload(session) {
+  if (!session) return;
+  try {
+    await request(`/api/videos/${session.videoId}/uploads/${session.uploadId}`, { method: "DELETE" });
+  } catch (_) { /* An expired session is already gone. */ }
+}
+
+async function completeUpload(session, query) {
+  return request(
+    `/api/videos/${session.videoId}/uploads/${session.uploadId}/complete?${query.toString()}`,
+    { method: "POST" },
+  );
+}
+
+function retryDelay(error, retries) {
+  if (error.status === 429) {
+    return Math.min(60, Math.max(1, Number(error.payload?.retry_after) || 5));
+  }
+  return Math.min(8, 2 ** Math.max(0, retries - 1));
+}
+
+function wait(seconds) {
+  return new Promise((resolve) => setTimeout(resolve, seconds * 1000));
 }
 
 /** Open a dialog and remember what to focus when it closes (G13). */
@@ -1476,31 +1537,180 @@ async function uploadVideo(file) {
   $("#uploadStatus").hidden = false;
   $("#uploadStatus").textContent = "準備影片…";
   try {
-    if (!state.uploadTargetId) {
+    let videoId = state.uploadTargetId;
+    if (!videoId) {
       const title = file.name.replace(/\.[^.]+$/, "").trim() || file.name;
       const video = await createVideo(title, activeFolderId($("#uploadFolderSelect").value));
-      state.uploadTargetId = video.id;
-      await refreshVideos(video.id, { saveProgress: false });
-    } else if (state.video?.id !== state.uploadTargetId) {
-      await refreshVideos(state.uploadTargetId, { saveProgress: false });
+      videoId = video.id;
+      state.uploadTargetId = videoId;
+      await refreshVideos(videoId, { saveProgress: false });
+    } else if (state.video?.id !== videoId) {
+      await refreshVideos(videoId, { saveProgress: false });
     }
-    const query = new URLSearchParams({ filename: file.name });
+    const previousMediaKey = state.video?.id === videoId ? state.video.media_key || "" : "";
+    let session = state.uploadSession;
+    const sameFile = session
+      && session.videoId === videoId
+      && session.name === file.name
+      && session.size === file.size
+      && session.lastModified === (file.lastModified || 0);
+    if (session && !sameFile) {
+      await cancelUpload(session);
+      state.uploadSession = null;
+      session = null;
+    }
+    if (session) {
+      try {
+        const current = await getUpload(videoId, session.uploadId);
+        session.offset = current.upload.offset;
+        session.chunkSize = current.upload.chunk_size || session.chunkSize;
+        session.size = current.upload.size;
+      } catch (error) {
+        if (error.status !== 404) throw error;
+        state.uploadSession = null;
+        session = null;
+      }
+    }
+    if (!session) {
+      const created = await createUpload(videoId, file);
+      session = {
+        videoId,
+        uploadId: created.upload.upload_id,
+        offset: created.upload.offset,
+        chunkSize: created.upload.chunk_size || Number(state.config.upload_chunk_bytes) || 4 * 1024 ** 2,
+        name: file.name,
+        size: file.size,
+        lastModified: file.lastModified || 0,
+        previousMediaKey,
+      };
+      state.uploadSession = session;
+    } else {
+      session.previousMediaKey = previousMediaKey;
+    }
+
+    const reportProgress = (loaded) => {
+      const total = Math.min(file.size, session.offset + loaded);
+      const progress = Math.min(100, Math.round(total * 100 / file.size));
+      button.textContent = `正在上傳 ${progress}%…`;
+      $("#uploadStatus").textContent =
+        `影片上傳中：${formatFileSize(total)} / ${formatFileSize(file.size)}（${progress}%）`;
+    };
+    const query = new URLSearchParams();
     if (autoProcess) {
       query.set("auto_process", "1");
       query.set("language_selection", JSON.stringify(selection));
     }
-    const result = await uploadRequest(
-      `/api/videos/${state.uploadTargetId}/media?${query.toString()}`,
-      file,
-      (progress) => {
-        button.textContent = `正在上傳 ${progress}%…`;
-        $("#uploadStatus").textContent = `影片上傳中：${progress}%`;
-      },
-    );
+    reportProgress(0);
+
+    let retries = 0;
+    let result = null;
+    while (!result) {
+      while (session.offset < file.size) {
+        const start = session.offset;
+        const end = Math.min(file.size, start + session.chunkSize);
+        try {
+          const uploaded = await uploadChunk(
+            `/api/videos/${videoId}/uploads/${session.uploadId}?offset=${start}`,
+            file.slice(start, end),
+            reportProgress,
+          );
+          session.offset = uploaded.upload.offset;
+          session.chunkSize = uploaded.upload.chunk_size || session.chunkSize;
+          retries = 0;
+        } catch (error) {
+          const offset = Number(error.payload?.offset);
+          if (error.status === 409 && Number.isFinite(offset)) {
+            session.offset = offset;
+            continue;
+          }
+          if (error.status === 404) {
+            state.uploadSession = null;
+            throw error;
+          }
+          if (!error.network && error.status && error.status !== 429 && error.status < 500) throw error;
+          retries += 1;
+          if (retries > 5) throw error;
+          const delay = retryDelay(error, retries);
+          $("#uploadStatus").textContent = `上傳中斷，${delay} 秒後重試（第 ${retries} 次）…`;
+          await wait(delay);
+          try {
+            const current = await getUpload(videoId, session.uploadId);
+            session.offset = current.upload.offset;
+          } catch (statusError) {
+            if (statusError.status === 404) {
+              state.uploadSession = null;
+              throw statusError;
+            }
+          }
+        }
+      }
+
+      try {
+        result = await completeUpload(session, query);
+      } catch (error) {
+        const offset = Number(error.payload?.offset);
+        if (error.status === 409) {
+          // Only an incomplete upload carries an offset; an active job must not loop.
+          if (!Number.isFinite(offset)) {
+            const candidate = await request(`/api/videos/${videoId}`).catch(() => null);
+            if (candidate?.video?.media_key && candidate.video.media_key !== session.previousMediaKey) {
+              const jobPayload = await request(`/api/videos/${videoId}/job`).catch(() => ({}));
+              result = { video: candidate.video, job: jobPayload.job || null };
+              break;
+            }
+            throw error;
+          }
+          session.offset = offset;
+          continue;
+        }
+        if (error.status === 404) {
+          // The session may be gone because a previous complete request succeeded.
+          const current = await getUpload(videoId, session.uploadId).catch(() => null);
+          if (current) {
+            session.offset = current.upload.offset;
+            continue;
+          }
+          const candidate = await request(`/api/videos/${videoId}`).catch(() => null);
+          if (candidate?.video?.media_key && candidate.video.media_key !== session.previousMediaKey) {
+            const jobPayload = await request(`/api/videos/${videoId}/job`).catch(() => ({}));
+            result = { video: candidate.video, job: jobPayload.job || null };
+            break;
+          }
+          state.uploadSession = null;
+          throw error;
+        }
+        if (!error.network && error.status && error.status !== 429 && error.status < 500) throw error;
+        retries += 1;
+        if (retries > 5) throw error;
+        const delay = retryDelay(error, retries);
+        $("#uploadStatus").textContent = `完成上傳時中斷，${delay} 秒後確認結果…`;
+        await wait(delay);
+        let current = null;
+        try {
+          current = await getUpload(videoId, session.uploadId);
+        } catch (statusError) {
+          if (statusError.status !== 404) throw statusError;
+        }
+        if (current) {
+          session.offset = current.upload.offset;
+          continue;
+        }
+        try {
+          const video = await request(`/api/videos/${videoId}`);
+          if (video.video?.media_key && video.video.media_key !== session.previousMediaKey) {
+            const jobPayload = await request(`/api/videos/${videoId}/job`).catch(() => ({}));
+            result = { video: video.video, job: jobPayload.job || null };
+            break;
+          }
+        } catch (_) { /* Retry through the complete endpoint. */ }
+      }
+    }
+
     $("#videoUrlDialog").close();
     state.uploadTargetId = null;
+    state.uploadSession = null;
     notify(result.job ? "影片已上傳，背景轉錄／翻譯／摘要／小節生成已開始" : "影片已上傳；目前只儲存影片，AI 處理尚未啟用");
-    await refreshVideos(state.video.id, { saveProgress: false });
+    await refreshVideos(videoId, { saveProgress: false }).catch(() => {});
   } catch (error) {
     $("#uploadStatus").textContent = error.message;
     $("#uploadStatus").hidden = false;

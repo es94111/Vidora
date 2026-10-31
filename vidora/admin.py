@@ -1266,12 +1266,13 @@ def maintenance_tick():
 
 
 def start_maintenance():
-    from . import pricing_catalog
+    from . import pricing_catalog, uploads
     stop = threading.Event()
 
     def run():
         while not stop.is_set():
             maintenance_tick()
+            uploads.cleanup()
             pricing_catalog.tick()
             stop.wait(60)
 

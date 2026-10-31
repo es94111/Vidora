@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from http.cookies import SimpleCookie
 
-from . import app_version, admin, ai, auth, backups, budget, captions, chapters, jobs, languages, membership, rag, restore, search, segmentation, share_ai, sharing, speech, store, subtitle_layout, usage
+from . import app_version, admin, ai, auth, backups, budget, captions, chapters, jobs, languages, membership, rag, restore, search, segmentation, share_ai, sharing, speech, store, subtitle_layout, uploads, usage
 from . import activity, ask_suggestions, build_commit, login_activity, login_limits, rate_limits, transport, user_sessions
 from .admin_routes import AdminRoutes
 from .share_routes import ShareRoutes
@@ -57,6 +57,17 @@ LOCAL_OWNER = "local"
 NO_OWNER = "\x00anonymous"
 FOLDER_ID = re.compile(r"^[0-9a-fA-F-]{36}$")
 UPLOAD_EXTENSIONS = {".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".mpg", ".mpeg"}
+UPLOAD_DRAIN_BYTES = 8 * 1024 * 1024
+
+
+class _UploadRejected(Exception):
+    """A media file that passed the transport checks but cannot be stored."""
+
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
 READING_TYPES = {
     "intro_original": "原文簡介",
     "intro_zh": "中文簡介",
@@ -1436,6 +1447,10 @@ def _mutation_request(method):
         # Backup operations acquire operations -> snapshot locks, never the reverse.
         if path.rstrip("/") == "/api/admin/backups" or path.startswith("/api/admin/backups/"):
             return method(handler)
+        # Upload create/append/cancel only touch an isolated temp file. Holding the
+        # global mutation lock while a slow chunk arrives would stall every writer.
+        if re.fullmatch(r"/api/videos/[^/]+/uploads(?:/[^/]+)?", path):
+            return method(handler)
         with backups.mutation_guard():
             return method(handler)
     return dispatch
@@ -1617,12 +1632,16 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
     def log_message(self, format_string, *args):
         print(f"[{self.log_date_time_string()}] {store.redact(format_string % args)}")
 
-    def _json(self, status, payload, cookies=()):
+    def _json(self, status, payload, cookies=(), close=False):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if close:
+            # The rejected request body may still be unread; do not reuse the socket.
+            self.send_header("Connection", "close")
+            self.close_connection = True
         for name, value, max_age, secure in cookies:
             self._set_cookie(name, value, max_age, secure)
         self.end_headers()
@@ -2026,6 +2045,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 "web_search_available": web_search_available,
                 "search": search_status,
                 "max_upload_bytes": int(os.environ.get("VIDORA_MAX_UPLOAD_BYTES", str(2 * 1024**3))),
+                "upload_chunk_bytes": uploads.configured_chunk_size(),
                 "max_duration_seconds": int(os.environ.get("VIDORA_MAX_DURATION_SECONDS", "10800")),
                 # The interface builds its style controls from this schema, so
                 # its bounds are the ones the server enforces (G07).
@@ -2116,6 +2136,9 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             if not self._video(match.group(1)):
                 return self._error(404, "找不到這部影片。")
             return self._json(200, {"job": store.latest_processing_job(match.group(1), owner=self._owner())})
+        match = re.fullmatch(r"/api/videos/([^/]+)/uploads/([^/]+)", path)
+        if match:
+            return self._upload_status(match.group(1), match.group(2))
         match = re.fullmatch(r"/api/videos/([^/]+)/playback", path)
         if match:
             video = self._video(match.group(1))
@@ -2365,6 +2388,12 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 return self._confirm_playlist_import()
             if path == "/api/videos/import-url/cancel":
                 return self._cancel_playlist_import()
+            match = re.fullmatch(r"/api/videos/([^/]+)/uploads", path)
+            if match:
+                return self._create_upload(match.group(1))
+            match = re.fullmatch(r"/api/videos/([^/]+)/uploads/([^/]+)/complete", path)
+            if match:
+                return self._complete_upload(match.group(1), match.group(2), query)
             match = re.fullmatch(r"/api/videos/([^/]+)/subtitle-layouts/(preview|apply|restore)", path)
             if match:
                 video_id, action = match.groups()
@@ -2672,6 +2701,9 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         match = re.fullmatch(r"/api/videos/([^/]+)/media", path)
         if match:
             return self._upload_media(match.group(1), query)
+        match = re.fullmatch(r"/api/videos/([^/]+)/uploads/([^/]+)", path)
+        if match:
+            return self._append_upload(match.group(1), match.group(2), query)
         match = re.fullmatch(r"/api/videos/([^/]+)", path)
         if match:
             video_id = match.group(1)
@@ -2734,6 +2766,9 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             if removed is None:
                 return self._error(404, "找不到這部影片。")
             return self._json(200, {"deleted": removed})
+        match = re.fullmatch(r"/api/videos/([^/]+)/uploads/([^/]+)", path)
+        if match:
+            return self._cancel_upload(match.group(1), match.group(2))
         match = re.fullmatch(r"/api/folders/([^/]+)", path)
         if match:
             return self._delete_folder(match.group(1))
@@ -2747,6 +2782,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         active_job = store.latest_processing_job(video_id, owner=owner)
         if active_job and active_job["status"] in {"queued", "running"}:
             return self._error(409, "影片正在背景處理，完成前不能刪除。")
+        uploads.cancel_for_video(video_id, owner)
         media_keys = store.delete_video(video_id, owner=owner) or []
         removed = 0
         for media_key in media_keys:
@@ -2778,30 +2814,229 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    @_rate_limited("upload")
-    def _upload_media(self, video_id, query):
-        video = self._video(video_id)
-        if not video:
-            return self._error(404, "找不到這部影片。")
+    def _validate_upload(self, filename, content_type, size):
+        max_upload = int(os.environ.get("VIDORA_MAX_UPLOAD_BYTES", str(2 * 1024**3)))
+        if size <= 0:
+            raise _UploadRejected(400, "影片檔案是空的。")
+        if size > max_upload:
+            raise _UploadRejected(413, f"檔案超過上傳上限（{max_upload // 1024**3} GB）。")
+        extension = Path(filename).suffix.lower()
+        if extension not in UPLOAD_EXTENSIONS:
+            raise _UploadRejected(415, "支援 MP4、MOV、WebM、MKV、AVI、MPG 格式。")
+        if not content_type.startswith(("video/", "application/octet-stream")):
+            raise _UploadRejected(415, "請上傳影片檔案。")
+        return content_type_for(filename)
+
+    def _require_upload_video(self, video_id):
+        """Validate the target video for an upload, or send the error response."""
+        if not self._video(video_id):
+            self._error(404, "找不到這部影片。")
+            return False
         active_job = store.latest_processing_job(video_id, owner=self._owner())
         if active_job and active_job["status"] in {"queued", "running"}:
-            return self._error(409, "這部影片正在背景處理，請等待完成後再替換檔案。")
+            self._error(409, "這部影片正在背景處理，請等待完成後再替換檔案。")
+            return False
+        return True
+
+    def _create_upload(self, video_id):
+        if not self._require_upload_video(video_id):
+            return
+        decision = self._rate_limit("upload")
+        if decision is None:
+            return
+        try:
+            body = self._body(limit=64 * 1024)
+            filename = Path(str(body.get("filename") or "video.mp4")).name[:180]
+            try:
+                size = int(body.get("size"))
+            except (TypeError, ValueError):
+                raise _UploadRejected(400, "缺少有效的檔案大小。") from None
+            content_type = str(body.get("content_type") or "")
+            media_type = self._validate_upload(filename, content_type, size)
+            try:
+                session = uploads.create(
+                    video_id, self._owner(), filename, media_type, size, store.DATA_DIR,
+                )
+            except uploads.UploadError as error:
+                return self._json(error.status, {"error": str(error)})
+            return self._json(201, {"upload": session.payload()})
+        except _UploadRejected as error:
+            return self._json(error.status, {"error": str(error)})
+        except (ValueError, TypeError, json.JSONDecodeError) as error:
+            return self._json(400, {"error": str(error)})
+        finally:
+            decision.release()
+
+    def _upload_status(self, video_id, upload_id):
+        if not self._video(video_id):
+            return self._error(404, "找不到這部影片。")
+        session = uploads.get(upload_id, video_id, self._owner())
+        payload = uploads.status(session) if session else None
+        if payload is None:
+            return self._error(404, "找不到這個上傳工作；它可能已完成或已過期。")
+        return self._json(200, {"upload": payload})
+
+    def _discard_upload_body(self, length, cap):
+        """Read a rejected chunk so the client reliably receives the error response."""
+        if length <= 0:
+            return True
+        remaining = min(length, cap)
+        try:
+            while remaining > 0:
+                chunk = self.rfile.read(min(65536, remaining))
+                if not chunk:
+                    return False
+                remaining -= len(chunk)
+        except (OSError, ValueError):
+            return False
+        return length <= cap
+
+    def _append_upload(self, video_id, upload_id, query):
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except (TypeError, ValueError):
+            return self._json(411, {"error": "上傳區塊缺少有效的 Content-Length。"}, close=True)
+        if length <= 0:
+            return self._json(400, {"error": "上傳區塊是空的。"}, close=True)
+        unknown_cap = max(UPLOAD_DRAIN_BYTES, uploads.configured_chunk_size())
+        if not self._video(video_id):
+            drained = self._discard_upload_body(length, unknown_cap)
+            return self._json(404, {"error": "找不到這部影片。"}, close=not drained)
+        session = uploads.get(upload_id, video_id, self._owner())
+        if session is None:
+            drained = self._discard_upload_body(length, unknown_cap)
+            return self._json(
+                404, {"error": "找不到這個上傳工作；它可能已完成或已過期。"}, close=not drained,
+            )
+        try:
+            offset = int(query.get("offset", [""])[0])
+        except (TypeError, ValueError):
+            drained = self._discard_upload_body(length, session.chunk_size)
+            return self._json(400, {"error": "缺少有效的上傳位置。"}, close=not drained)
+        if offset < 0:
+            drained = self._discard_upload_body(length, session.chunk_size)
+            return self._json(400, {"error": "上傳位置不正確。"}, close=not drained)
+        try:
+            uploads.append(session, offset, self.rfile, length)
+        except uploads.UploadError as error:
+            payload = {"error": str(error)}
+            if error.offset is not None:
+                payload["offset"] = error.offset
+            drained = self._discard_upload_body(
+                length, max(UPLOAD_DRAIN_BYTES, session.chunk_size),
+            )
+            return self._json(error.status, payload, close=not drained)
+        except (ConnectionError, OSError) as error:
+            print(f"Upload {upload_id} interrupted: {error}")
+            return self._json(500, {"error": "上傳中斷，請從目前位置續傳。"}, close=True)
+        except Exception as error:
+            print(f"Upload {upload_id} failed: {error}")
+            return self._json(500, {"error": "上傳失敗，請從目前位置續傳。"}, close=True)
+        payload = uploads.status(session)
+        if payload is None:
+            return self._json(404, {"error": "上傳工作已過期，請重新開始。"}, close=True)
+        return self._json(200, {"upload": payload})
+
+    def _cancel_upload(self, video_id, upload_id):
+        if not self._video(video_id):
+            return self._error(404, "找不到這部影片。")
+        try:
+            removed = uploads.cancel(upload_id, video_id, self._owner())
+        except uploads.UploadError as error:
+            return self._json(error.status, {"error": str(error)})
+        if not removed:
+            return self._error(404, "找不到這個上傳工作。")
+        return self._json(200, {"cancelled": True})
+
+    def _complete_upload(self, video_id, upload_id, query):
+        if not self._require_upload_video(video_id):
+            return
+        # Validate the processing options before claiming the file; a bad
+        # selection must not destroy a completed multi-gigabyte upload.
+        try:
+            auto_process = (
+                query.get("auto_process", [""])[0] in {"1", "true"}
+                and ai.has_transcription_key() and ai.has_api_key()
+            )
+            if auto_process:
+                _selection_payload({}, query)
+        except ValueError as error:
+            return self._error(422, error)
+        try:
+            session = uploads.take(upload_id, video_id, self._owner())
+        except uploads.UploadError as error:
+            payload = {"error": str(error)}
+            if error.offset is not None:
+                payload["offset"] = error.offset
+            return self._json(error.status, payload)
+        if session is None:
+            return self._error(404, "找不到這個上傳工作；它可能已完成或已過期。")
+        try:
+            updated, job = self._finalize_upload(
+                video_id, session.path, session.filename, session.media_type, query,
+            )
+            return self._json(201, {"video": updated, "job": job})
+        except _UploadRejected as error:
+            return self._error(error.status, error)
+        except ValueError as error:
+            return self._error(422, error)
+        except Exception as error:
+            return self._error(500, error)
+        finally:
+            try:
+                os.unlink(session.path)
+            except OSError:
+                pass
+
+    def _finalize_upload(self, video_id, temporary_path, filename, media_type, query):
+        auto_process = (
+            query.get("auto_process", [""])[0] in {"1", "true"}
+            and ai.has_transcription_key() and ai.has_api_key()
+        )
+        # Validate the selection before replacing media, so a bad request changes nothing.
+        selection = _selection_payload({}, query) if auto_process else None
+        duration_ms = self._probe_duration_ms(temporary_path)
+        if duration_ms is None:
+            raise _UploadRejected(503, "上傳片長檢查需要安裝 ffprobe。")
+        max_duration_ms = int(os.environ.get("VIDORA_MAX_DURATION_SECONDS", "10800")) * 1000
+        if duration_ms > max_duration_ms:
+            raise _UploadRejected(413, "影片片長超過上傳上限（3 小時）。")
+        try:
+            updated = switch_media(
+                media_storage(), video_id, temporary_path, filename, media_type,
+                {"duration_ms": duration_ms, "source_url": None},
+            )
+        except VideoMissingError:
+            raise _UploadRejected(404, "找不到這部影片。") from None
+        job = None
+        if auto_process:
+            if selection:
+                updated = store.update_language(video_id, selection, owner=self._owner()) or updated
+            job = store.create_processing_job(
+                video_id, languages.summary(selection) if selection else "", auto_process=True,
+                owner=self._owner(),
+                params={"language": selection} if selection else {},
+                corrections=store.correction_snapshot(self._owner()),
+            )
+            if job:
+                _start_processing_job(job, updated)
+        return updated, job
+
+    @_rate_limited("upload")
+    def _upload_media(self, video_id, query):
+        if not self._require_upload_video(video_id):
+            return
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             return self._error(400, "上傳要求缺少有效的 Content-Length。")
-        max_upload = int(os.environ.get("VIDORA_MAX_UPLOAD_BYTES", str(2 * 1024**3)))
-        if length <= 0:
-            return self._error(400, "影片檔案是空的。")
-        if length > max_upload:
-            return self._error(413, f"檔案超過上傳上限（{max_upload // 1024**3} GB）。")
         filename = Path(query.get("filename", ["video.mp4"])[0]).name[:180]
-        extension = Path(filename).suffix.lower()
-        if extension not in UPLOAD_EXTENSIONS:
-            return self._error(415, "支援 MP4、MOV、WebM、MKV、AVI、MPG 格式。")
-        content_type = self.headers.get("Content-Type", "")
-        if not content_type.startswith(("video/", "application/octet-stream")):
-            return self._error(415, "請上傳影片檔案。")
+        try:
+            media_type = self._validate_upload(
+                filename, self.headers.get("Content-Type", ""), length,
+            )
+        except _UploadRejected as error:
+            return self._error(error.status, error)
         store.DATA_DIR.mkdir(parents=True, exist_ok=True)
         fd, temporary_path = tempfile.mkstemp(prefix="vidora-upload-", dir=store.DATA_DIR)
         received = 0
@@ -2813,35 +3048,16 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                         raise ConnectionError("上傳中斷。")
                     target.write(chunk)
                     received += len(chunk)
-            duration_ms = self._probe_duration_ms(temporary_path)
-            if duration_ms is None:
-                os.unlink(temporary_path)
-                return self._error(503, "上傳片長檢查需要安裝 ffprobe。")
-            max_duration_ms = int(os.environ.get("VIDORA_MAX_DURATION_SECONDS", "10800")) * 1000
-            if duration_ms > max_duration_ms:
-                os.unlink(temporary_path)
-                return self._error(413, "影片片長超過上傳上限（3 小時）。")
-            try:
-                updated = switch_media(
-                    media_storage(), video_id, temporary_path, filename, content_type_for(filename),
-                    {"duration_ms": duration_ms, "source_url": None},
-                )
-            except VideoMissingError:
-                return self._error(404, "找不到這部影片。")
-            job = None
-            if query.get("auto_process", [""])[0] in {"1", "true"} and ai.has_transcription_key() and ai.has_api_key():
-                selection = _selection_payload({}, query)
-                if selection:
-                    updated = store.update_language(video_id, selection, owner=self._owner()) or updated
-                job = store.create_processing_job(
-                    video_id, languages.summary(selection) if selection else "", auto_process=True,
-                    owner=self._owner(),
-                    params={"language": selection} if selection else {},
-                    corrections=store.correction_snapshot(self._owner()),
-                )
-                if job:
-                    _start_processing_job(job, updated)
+            updated, job = self._finalize_upload(
+                video_id, temporary_path, filename, media_type, query,
+            )
             return self._json(201, {"video": updated, "job": job})
+        except _UploadRejected as error:
+            try:
+                os.unlink(temporary_path)
+            except OSError:
+                pass
+            return self._error(error.status, error)
         except ValueError as error:
             try:
                 os.unlink(temporary_path)
@@ -4482,6 +4698,7 @@ def _serve():
     if recovered:
         print(f"Recovered an interrupted restore: {', '.join(recovered['restored']) or 'journal only'}.")
     store.initialize()
+    uploads.cleanup_orphans(store.DATA_DIR)
     admin.sync_users()
     port = int(os.environ.get("VIDORA_PORT", "8000"))
     server = VidoraHTTPServer((host, port), VidoraHandler)

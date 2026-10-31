@@ -21,6 +21,8 @@ const captionSheet = {
 const elements = new Map();
 const listeners = new Map();
 const requests = [];
+const chunkUploads = [];
+let chunkConflicts = [];
 let timers = [];
 
 /** The text of one node; an element already sums up its own children. */
@@ -251,6 +253,15 @@ function jsonPayloadFor(url, method = "GET", body = "") {
     };
   }
   if (path.endsWith("/api/session")) return { authenticated: true, auth_enabled: false, email: "" };
+  if (path.endsWith("/api/videos") && method === "POST") {
+    return { video: video("33333333-3333-4333-8333-333333333333", "上傳影片") };
+  }
+  if (/\/api\/videos\/[^/]+\/uploads$/.test(path) && method === "POST") {
+    return { upload: { upload_id: "u".repeat(32), offset: 0, chunk_size: 2, size: 5 } };
+  }
+  if (/\/api\/videos\/[^/]+\/uploads\/[^/]+\/complete$/.test(path) && method === "POST") {
+    return { video: video("33333333-3333-4333-8333-333333333333", "上傳影片"), job: { id: "upload-job" } };
+  }
   if (path.endsWith("/api/config")) {
     return {
       version: "9.9.9", build_commit: "abc1234",
@@ -286,7 +297,8 @@ function jsonPayloadFor(url, method = "GET", body = "") {
       },
       ai_available: true, transcription_available: true, vision_available: false,
       web_search_available: false,
-      max_upload_bytes: 2147483648, max_duration_seconds: 10800,
+      max_upload_bytes: 2147483648, upload_chunk_bytes: 4194304,
+      max_duration_seconds: 10800,
     };
   }
   if (path.endsWith("/api/videos/move-undos")) return { undos: [] };
@@ -440,7 +452,35 @@ const sandbox = {
   CustomEvent: class CustomEvent {},
   Node: HTMLElementStub,
   XMLHttpRequest: class XMLHttpRequest {
-    open() {} setRequestHeader() {} send() {} addEventListener() {}
+    constructor() {
+      this.listeners = {};
+      this.uploadListeners = {};
+      this.upload = {
+        addEventListener: (type, handler) => { this.uploadListeners[type] = handler; },
+      };
+    }
+    open(method, url) { this.method = method; this.url = url; }
+    setRequestHeader() {}
+    addEventListener(type, handler) { this.listeners[type] = handler; }
+    send(blob) {
+      const start = Number((this.url.match(/[?&]offset=(\d+)/) || [])[1] || 0);
+      chunkUploads.push({ url: this.url, start, size: blob.size });
+      queueMicrotask(() => {
+        const conflict = chunkConflicts.shift();
+        if (conflict !== undefined) {
+          this.status = 409;
+          this.responseText = JSON.stringify({ error: "上傳位置已變更，請從目前位置續傳。", offset: conflict });
+          this.listeners.load?.();
+          return;
+        }
+        this.uploadListeners.progress?.({ lengthComputable: true, loaded: blob.size, total: blob.size });
+        this.status = 200;
+        this.responseText = JSON.stringify({
+          upload: { offset: start + blob.size, chunk_size: 2, size: 5 },
+        });
+        this.listeners.load?.();
+      });
+    }
   },
   getComputedStyle: () => ({ getPropertyValue: () => "" }),
   performance: { now: () => 0 },
@@ -3330,5 +3370,41 @@ assert.equal(
   sandbox.localStorage.getItem(`vidora:auto-split:${autoSplitVideo.id}`), "1",
 );
 sandbox.fetch = previousAutoSplitFetch;
+
+// --- chunked uploads keep each request small and resume by offset (G14) ----
+sandbox.fetch = async (url, options = {}) => {
+  requests.push(String(url));
+  return fakeResponse(jsonPayloadFor(String(url), options.method || "GET", options.body || ""));
+};
+evaluate("state.uploadTargetId = null; state.uploadSession = null");
+chunkUploads.length = 0;
+requests.length = 0;
+const uploadFile = {
+  name: "lecture.mp4", size: 5, type: "video/mp4", lastModified: 1234,
+  slice(start, end) { return { size: end - start }; },
+};
+await context.uploadVideo(uploadFile);
+assert.deepEqual(
+  chunkUploads.map((item) => [item.start, item.size]), [[0, 2], [2, 2], [4, 1]],
+  `the browser must send sequential chunks: ${JSON.stringify(chunkUploads)}`,
+);
+const completeRequest = requests.find((url) => url.includes("/uploads/") && url.includes("/complete"));
+assert.ok(completeRequest, `the upload must be completed through the API: ${JSON.stringify(requests)}`);
+assert.ok(completeRequest.includes("auto_process=1"), "the completion must carry the processing choice");
+assert.equal(evaluate("state.uploadTargetId"), null, "a finished upload must release its target video");
+assert.equal(evaluate("state.uploadSession"), null, "a finished upload must release its session");
+
+chunkUploads.length = 0;
+requests.length = 0;
+chunkConflicts = [2];
+await context.uploadVideo({
+  ...uploadFile, name: "resume.mp4",
+  slice(start, end) { return { size: end - start }; },
+});
+assert.deepEqual(
+  chunkUploads.map((item) => item.start), [0, 2, 4],
+  `a 409 offset must resume from the server position: ${JSON.stringify(chunkUploads)}`,
+);
+assert.equal(evaluate("state.uploadSession"), null, "a resumed upload must also release its session");
 
 process.stdout.write("FRONTEND_HARNESS_OK\n");
