@@ -381,6 +381,43 @@ class AiCorrectionStepTests(StoreTestCase):
         self.service.run_job(job["id"])
         self.correct.assert_not_called()
 
+    def test_a_retry_continues_from_the_saved_batch_checkpoint(self):
+        # 三十一段拆成兩批（30＋1）。第一輪在第二批校正時中斷，重試不重跑第一批。
+        self.seed(*(f"台基電{index}" for index in range(31)))
+        cues = store.list_segments(self.video_id, owner=OWNER)
+        late = cues[-1]
+
+        interrupted = {"raised": False}
+
+        def failing(*args, **kwargs):
+            if not interrupted["raised"] and len(self.calls) == 1:
+                interrupted["raised"] = True
+                raise RuntimeError("校正服務中斷")  # 第 1 批已完成，第 2 批校正時服務中斷。
+            return self.fake_correct(*args, **kwargs)
+
+        with mock.patch.dict(os.environ, {"VIDORA_AI_CORRECTION_PASSES": "2"}):
+            self.correct.side_effect = failing
+            first = self.make_job()
+            finished = self.service.run_job(first["id"])
+            self.assertEqual(finished["status"], "failed", finished.get("error"))
+            self.assertEqual(len(self.calls), 1)
+            resumed = store.retry_processing_job(first["id"], owner=OWNER)
+            finished = self.service.run_job(resumed["id"])
+            self.assertEqual(finished["status"], "completed", finished.get("error"))
+            self.assertNotIn("ai_correction_state", finished["checkpoint"])
+        # 批次總數 4；重試接著第 2 批繼續共 4 次呼叫，重來一輪會是 5 次。
+        self.assertEqual(len(self.calls), 4)
+        self.assertEqual([item["id"] for item in self.calls[1]["items"]], [late["id"]])
+        self.assertIsNone(self.calls[1]["kwargs"]["originals"])
+        self.assertEqual(self.calls[1]["items"][0]["text"], "台基電30")
+        # 覆核層照計畫進行：第一批以第一層結果與原始片段比對。
+        self.assertEqual(self.calls[2]["items"][0]["text"], "台積電0")
+        self.assertEqual(self.calls[2]["kwargs"]["originals"][cues[0]["id"]], "台基電0")
+        self.assertEqual([cue["source_text"] for cue in store.list_segments(self.video_id, owner=OWNER)],
+                         [f"台積電{index}" for index in range(31)])
+        versions = store.list_transcript_versions(self.video_id, owner=OWNER)
+        self.assertEqual(len(versions), 1)
+
     def test_transcribe_jobs_without_a_chat_provider_skip_the_correction(self):
         self.seed("台基電很好")
         job = store.create_processing_job(
