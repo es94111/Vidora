@@ -3544,6 +3544,65 @@ def apply_correction_rules(video_id, rules, owner=None):
         }
 
 
+def apply_ai_transcript_correction(video_id, updates, owner=None, expected_sources=None,
+                                   reason="ai-transcript-correction"):
+    """Write AI-corrected transcript cues once, keeping the uncorrected text as a version.
+
+    Returns ``{"changed", "revision", "summary"}``, or None when the video is
+    missing or belongs to someone else. ``updates`` are ``(segment_id, text)``
+    pairs that differ from what was corrected; every pair must still sit on the
+    source text it was produced from, or the call refuses instead of guessing.
+    """
+    cleaned = []
+    for segment_id, text in (updates or []):
+        cleaned.append((int(segment_id), str(text or "").strip()[:10000]))
+    cleaned = [(segment_id, text) for segment_id, text in cleaned if text]
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        context = _owned_context(db, video_id, owner)
+        if context is None:
+            return None
+        current = int(context["current_subtitle_revision"] or 0)
+        if not cleaned:
+            return {"changed": 0, "revision": current}
+        rows = db.execute(
+            "SELECT id, start_ms, end_ms, source_text, translated_text "
+            "FROM transcript_segments WHERE video_id = ? ORDER BY ordinal",
+            (video_id,),
+        ).fetchall()
+        actual = {int(row["id"]): row for row in rows}
+        if expected_sources:
+            stale = [
+                int(segment_id) for segment_id, source in expected_sources.items()
+                if int(segment_id) not in actual or actual[int(segment_id)]["source_text"] != source
+            ]
+            if stale:
+                raise ValueError("字幕原文已在校正期間變更，請重新校正。")
+        changed = [(segment_id, text) for segment_id, text in cleaned
+                   if segment_id in actual and actual[int(segment_id)]["source_text"] != text]
+        if not changed:
+            return {"changed": 0, "revision": current}
+        _archive_subtitles(db, video_id, str(reason)[:80])
+        _archive_reading_assets(db, video_id)
+        # Corrections can shift word boundaries, so retain text but clear stale word timings
+        # and re-anchor any existing translation as one conservative cue per source segment.
+        db.execute("DELETE FROM translation_cues WHERE video_id = ?", (video_id,))
+        for segment_id, text in changed:
+            db.execute(
+                "UPDATE transcript_segments SET source_text = ?, word_timings_json = '[]' WHERE id = ?",
+                (text, segment_id),
+            )
+        for index, segment_id in enumerate(actual):
+            row = actual[int(segment_id)]
+            if row["translated_text"]:
+                _insert_translation_cue(db, video_id, index, {
+                    "start_ms": row["start_ms"], "end_ms": row["end_ms"],
+                    "text": row["translated_text"], "source_segment_ids": [int(segment_id)],
+                })
+        _bump_subtitle_revision(db, video_id)
+        return {"changed": len(changed), "revision": current + 1}
+
+
 def _chapter_source(db, video_id, owner=None):
     video = db.execute(
         "SELECT id, owner, media_key, source_url, duration_ms, current_source_version, current_subtitle_revision "

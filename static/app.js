@@ -4512,6 +4512,7 @@ function closeCorrectionLexicon() {
 const JOB_KIND_LABELS = {
   pipeline: "匯入與處理",
   transcribe: "轉錄",
+  ai_correct: "AI 轉錄校正",
   translate: "翻譯",
   translate_preview: "候選翻譯",
   summarize: "簡介與摘要",

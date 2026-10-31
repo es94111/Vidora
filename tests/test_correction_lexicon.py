@@ -190,6 +190,14 @@ class CorrectionJobIntegrationTests(ApiTestCase):
         ])
         self.generate_chapters = patcher.start()
         self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(
+            server.ai, "correct_transcript_batch",
+            side_effect=lambda items, *args, **kwargs: [
+                {"id": item["id"], "text": item["text"]} for item in items
+            ],
+        )
+        self.correct_transcript = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def make_service(self):
         service = jobs.JobService(concurrency=1, poll_seconds=0.01, logger=quiet)

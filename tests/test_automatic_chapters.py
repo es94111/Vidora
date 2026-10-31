@@ -19,6 +19,14 @@ class AutomaticChapterJobTests(StoreTestCase):
             patcher = mock.patch.object(ai, name, return_value=result)
             patcher.start()
             self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(
+            ai, "correct_transcript_batch",
+            side_effect=lambda items, *args, **kwargs: [
+                {"id": item["id"], "text": item["text"]} for item in items
+            ],
+        )
+        self.correct_transcript = patcher.start()
+        self.addCleanup(patcher.stop)
         patcher = mock.patch.object(ai, "generate_chapters", return_value=values("Automatic"))
         self.generate = patcher.start()
         self.addCleanup(patcher.stop)
