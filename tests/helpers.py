@@ -11,7 +11,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from vidora import login_limits, rate_limits, server, store
+from vidora import login_limits, rate_limits, server, store, uploads
 
 
 class FakeStorage:
@@ -84,6 +84,8 @@ class ApiTestCase(StoreTestCase):
         self.addCleanup(login_limits._buckets.clear)
         rate_limits.reset()
         self.addCleanup(rate_limits.reset)
+        uploads.reset()
+        self.addCleanup(uploads.reset)
         self.storage = FakeStorage()
         patcher = mock.patch.object(server, "storage_instance", self.storage)
         patcher.start()
@@ -141,6 +143,22 @@ class ApiTestCase(StoreTestCase):
         request = urllib.request.Request(
             self.base_url + path, data=data, method=method,
             headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                body = response.read()
+                return response.status, json.loads(body) if body else {}
+        except urllib.error.HTTPError as error:
+            body = error.read()
+            try:
+                return error.code, json.loads(body) if body else {}
+            except ValueError:
+                return error.code, {"raw": body.decode("utf-8", "replace")}
+
+    def request_bytes(self, method, path, data, content_type="application/octet-stream"):
+        request = urllib.request.Request(
+            self.base_url + path, data=data, method=method,
+            headers={"Content-Type": content_type},
         )
         try:
             with urllib.request.urlopen(request, timeout=10) as response:
