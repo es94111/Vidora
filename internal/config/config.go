@@ -46,9 +46,12 @@ type Config struct {
 	// ReadHeaderTimeout and IdleTimeout configure the HTTP server.
 	ReadHeaderTimeout time.Duration
 	IdleTimeout       time.Duration
-	// Version and Revision are substituted into static HTML shells.
-	Version  string
-	Revision string
+	// Version and Revision are substituted into static HTML shells. Revision
+	// stays empty unless overridden, so the server can derive it from the
+	// static bundle exactly like client_build().
+	Version     string
+	Revision    string
+	BuildCommit string
 }
 
 // DatabaseEnabled reports whether this process should open a database.
@@ -65,8 +68,9 @@ func (c Config) DatabasePath() string { return filepath.Join(c.DataDir, "vidora.
 // production data by accident.
 func Load(listen, staticDir, dataDir string) (Config, error) {
 	conf := Config{
-		Version:           firstNonEmpty(os.Getenv("VIDORA_VERSION"), "0.1.0-go"),
-		Revision:          firstNonEmpty(os.Getenv("VIDORA_REVISION"), "dev"),
+		Version:           firstNonEmpty(os.Getenv("VIDORA_VERSION"), "1.42.1"),
+		Revision:          strings.TrimSpace(os.Getenv("VIDORA_REVISION")),
+		BuildCommit:       truncate(strings.TrimSpace(os.Getenv("VIDORA_BUILD_COMMIT")), 40),
 		ShutdownTimeout:   DefaultShutdownTimeout,
 		ReadHeaderTimeout: DefaultReadHeaderTimeout,
 		IdleTimeout:       DefaultIdleTimeout,
@@ -140,6 +144,13 @@ func validateListen(listen string) error {
 	}
 	_ = host
 	return nil
+}
+
+func truncate(value string, limit int) string {
+	if len(value) <= limit {
+		return value
+	}
+	return value[:limit]
 }
 
 func firstNonEmpty(values ...string) string {

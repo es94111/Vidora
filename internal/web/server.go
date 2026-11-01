@@ -47,8 +47,11 @@ type Options struct {
 	StaticDir string
 	// Version replaces __VIDORA_VERSION__ inside index.html.
 	Version string
-	// Revision replaces __VIDORA_APP_REVISION__ inside every HTML shell.
+	// Revision replaces __VIDORA_APP_REVISION__ inside every HTML shell. When
+	// empty it is derived from the static assets, like client_build().
 	Revision string
+	// BuildCommit is reported by /api/app-version and folded into Revision.
+	BuildCommit string
 	// DB is optional; when nil /healthz reports the database as disabled.
 	DB *sql.DB
 	// Policy is the canonical-origin transport policy. When nil it is read from
@@ -66,6 +69,7 @@ type Server struct {
 	staticDir   string
 	version     string
 	revision    string
+	build       ClientBuild
 	db          *sql.DB
 	policy      transport.Policy
 	loginLimits *auth.LoginLimits
@@ -118,11 +122,17 @@ func New(options Options) (*Server, error) {
 		mux:         http.NewServeMux(),
 	}
 	if server.version == "" {
-		server.version = "0.0.0-dev"
+		server.version = "1.42.1"
+	}
+	build, err := ComputeClientBuild(resolved, server.version, strings.TrimSpace(options.BuildCommit))
+	if err != nil {
+		return nil, err
 	}
 	if server.revision == "" {
-		server.revision = "dev"
+		server.revision = build.Revision
 	}
+	build.Revision = server.revision
+	server.build = build
 	server.routes()
 	server.handler = server.withMiddleware(server.withTransport(server.withSecurityHeaders(server.mux)))
 	return server, nil
@@ -141,6 +151,7 @@ func (s *Server) Close() error {
 
 func (s *Server) routes() {
 	s.get("/healthz", s.healthz)
+	s.get("/api/app-version", s.appVersion)
 	s.get("/{$}", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "home.html") })
 	s.get("/workspace", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "index.html") })
 	s.get("/workspace/", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "index.html") })
@@ -165,6 +176,10 @@ func (s *Server) get(pattern string, handler http.HandlerFunc) {
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+}
+
+func (s *Server) appVersion(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.build)
 }
 
 func (s *Server) servePage(w http.ResponseWriter, r *http.Request, name string) {

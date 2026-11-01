@@ -208,6 +208,20 @@ class HealthAndStaticTests(GoServerTestCase):
         self.assertEqual(headers["Content-Type"], "application/json; charset=utf-8")
         self.assertEqual(headers["Cache-Control"], "no-store")
 
+    def test_app_version_matches_python_client_build(self):
+        from vidora import updates
+
+        server = self.start()
+        status, headers, body = server.get("/api/app-version")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        with mock.patch.dict(os.environ, {"VIDORA_VERSION": "", "VIDORA_BUILD_COMMIT": ""}):
+            updates.client_build.cache_clear()
+            try:
+                self.assertEqual(json.loads(body), updates.client_build())
+            finally:
+                updates.client_build.cache_clear()
+
     def test_home_shell_is_served_with_revision_injected(self):
         server = self.start()
         status, headers, body = server.get("/")

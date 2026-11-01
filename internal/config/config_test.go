@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -10,7 +11,7 @@ func clearEnvironment(t *testing.T) {
 	t.Helper()
 	for _, name := range []string{
 		"VIDORA_HOST", "VIDORA_PORT", "VIDORA_DATA_DIR", "VIDORA_DATABASE_KEY",
-		"VIDORA_VERSION", "VIDORA_REVISION",
+		"VIDORA_VERSION", "VIDORA_REVISION", "VIDORA_BUILD_COMMIT",
 	} {
 		t.Setenv(name, "")
 	}
@@ -37,8 +38,29 @@ func TestDefaultsMatchPythonServer(t *testing.T) {
 	if conf.DatabaseEnabled() {
 		t.Fatal("database must stay disabled unless a data directory is configured")
 	}
-	if conf.Version == "" || conf.Revision == "" {
+	if conf.Version != "1.42.1" {
+		t.Fatalf("version = %q", conf.Version)
+	}
+	if conf.Revision != "" || conf.BuildCommit != "" {
+		t.Fatalf("revision/build commit = %q/%q, want empty", conf.Revision, conf.BuildCommit)
+	}
+}
+
+func TestBuildIdentityComesFromTheEnvironment(t *testing.T) {
+	clearEnvironment(t)
+	t.Setenv("VIDORA_VERSION", "1.2.3")
+	t.Setenv("VIDORA_REVISION", "deadbeef")
+	t.Setenv("VIDORA_BUILD_COMMIT", strings.Repeat("a", 50))
+
+	conf, err := Load("", staticDir(t), "")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if conf.Version != "1.2.3" || conf.Revision != "deadbeef" {
 		t.Fatalf("version/revision = %q/%q", conf.Version, conf.Revision)
+	}
+	if len(conf.BuildCommit) != 40 || strings.Trim(conf.BuildCommit, "a") != "" {
+		t.Fatalf("build commit = %q", conf.BuildCommit)
 	}
 }
 

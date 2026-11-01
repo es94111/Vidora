@@ -23,6 +23,7 @@ PR-02 只建立「可以啟動、可以接受 HTTP、可以正常關閉、且碰
 | 方法 | 路徑 | Go 行為 | Python 對照 |
 | --- | --- | --- | --- |
 | GET / HEAD | `/healthz` | `200 {"status":"ok"}` | 完全相同 |
+| GET / HEAD | `/api/app-version` | `200 {"version","build_commit","revision"}` | 完全相同；`revision` 由靜態資產計算 |
 | GET / HEAD | `/` | `home.html` | 完全相同 |
 | GET / HEAD | `/workspace`、`/workspace/` | `index.html`（注入版號） | 相同，但尚未做登入轉址 |
 | GET / HEAD | `/history`、`/history/` | `history.html` | 相同，但尚未做登入轉址 |
@@ -37,6 +38,8 @@ PR-02 只建立「可以啟動、可以接受 HTTP、可以正常關閉、且碰
 - HTML 使用 `Cache-Control: no-store`，其他資產使用 `no-cache`。
 - `text/*`、`application/javascript`、`application/json` 加上 `; charset=utf-8`。
 - `index.html` 的 `__VIDORA_VERSION__`、所有 HTML 的 `__VIDORA_APP_REVISION__` 於回應時置換。
+- `revision` = `sha256(version + NUL + commit + 每個靜態 html/js/css 的 name + NUL + bytes)`，
+  檔案依名稱排序、只取靜態根目錄第一層，與 Python `updates.client_build()` 逐位元組相同。
 - 路徑必須留在靜態根目錄內；`..`、編碼過的 `%2e%2e`、指向根目錄外的符號連結一律 404。
 
 ## 3. 設定
@@ -47,8 +50,9 @@ PR-02 只建立「可以啟動、可以接受 HTTP、可以正常關閉、且碰
 | 靜態目錄 | `-static` | — | `static` | 必須存在且為目錄 |
 | 資料目錄 | `-data-dir` | `VIDORA_DATA_DIR` | **空（不開資料庫）** | 顯式設定才會開啟資料庫 |
 | 資料庫金鑰 | — | `VIDORA_DATABASE_KEY` | 無 | 64 個十六進位字元；只從環境讀取 |
-| 版本 | — | `VIDORA_VERSION` | `0.1.0-go` | 注入 `index.html` |
-| 修訂版 | — | `VIDORA_REVISION` | `dev` | 注入所有 HTML |
+| 版本 | — | `VIDORA_VERSION` | `1.42.1` | 注入 `index.html` 與 `/api/app-version` |
+| 建置提交 | — | `VIDORA_BUILD_COMMIT` | 空 | 取前 40 字元，併入 `revision` |
+| 修訂版覆寫 | — | `VIDORA_REVISION` | 空 | 未設定時由靜態資產計算（同 `updates.client_build()`） |
 | 關閉逾時 | — | — | 10 秒 | `http.Server.Shutdown` 上限 |
 
 ### 為什麼資料目錄預設是空的

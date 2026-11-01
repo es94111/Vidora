@@ -55,11 +55,12 @@ func run() error {
 	}
 
 	server, err := web.New(web.Options{
-		StaticDir: conf.StaticDir,
-		Version:   conf.Version,
-		Revision:  conf.Revision,
-		DB:        handle,
-		Logger:    logger,
+		StaticDir:   conf.StaticDir,
+		Version:     conf.Version,
+		Revision:    conf.Revision,
+		BuildCommit: conf.BuildCommit,
+		DB:          handle,
+		Logger:      logger,
 	})
 	if err != nil {
 		return err
