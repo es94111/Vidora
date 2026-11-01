@@ -198,7 +198,7 @@ func (s *Service) appVersion() string {
 	if value := strings.TrimSpace(s.env("VIDORA_VERSION")); value != "" {
 		return value
 	}
-	return "1.43.0"
+	return "1.44.0"
 }
 
 func (s *Service) buildCommit() string {
