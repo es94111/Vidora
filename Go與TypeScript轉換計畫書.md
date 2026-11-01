@@ -1284,7 +1284,7 @@ flowchart LR
 | PR-02 | 建立最小 Go Server 骨架 | PR-01（DB 部分） | `migration/pr-02-go-skeleton` | S | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-03 | 建立 TypeScript 編譯流程 | PR-00 | `migration/pr-03-tsc` | S | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-04 | 低風險 JavaScript → TypeScript | PR-03 | `migration/pr-04-ts-lowrisk` | S→M | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-05 | 主要前端 TypeScript 遷移 | PR-04 | `migration/pr-05-ts-main` | XL | 未開始 |
+| PR-05 | 主要前端 TypeScript 遷移 | PR-04 | `migration/pr-05-ts-main` | XL | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-06 | 資料庫存取、資料模型與讀取 API | PR-01、PR-02 | `migration/pr-06-data` | XL | 未開始 |
 | PR-07 | 認證、Cookie 與權限管理 | PR-06 | `migration/pr-07-auth` | L | 未開始 |
 | PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 未開始 |
@@ -1298,6 +1298,14 @@ flowchart LR
 `docs/migration/contract.md`（逐 API 契約）、`docs/migration/test-matrix.md`（§6.3 對照與缺口）、
 `docs/migration/baseline.md`（實測基準）、`scripts/export_routes.py`（`--check` 漂移守門）、
 `tests/fixtures/`（黃金樣本與公開路由凍結）、`tests/test_migration_contract.py`（5 個守門測試）。
+
+**PR-05 產出**（拆為 PR-05a～PR-05d）：`static/` 底下 15 支腳本全部改由
+`frontend/src/*.ts` 編譯產生，`docs/migration/typescript.md` 補上進度表與過渡期型別
+政策。轉換順序依實際全域依賴圖排定：`watch-activity`→`player-controls`→`chapters`→
+`captions`→`share-manager`→`share`→`admin-operations`→`admin-updates`→`admin`→`app`。
+等價性以 token 比對驗證（去註解、去空白後與原始 `.js` 相同），差異僅剩 `tsc` 的尾逗號
+與數字分隔線等格式調整。`app.ts` 與 `admin.ts` 各自的 `bootstrap` 以 `@ts-expect-error`
+標示刻意的同名宣告，因為兩個頁面不會同時載入這兩支腳本。
 
 **PR-01 產出**（分支 `es94111-expert-system`）：`internal/db/sqlcipher.go`（Go 連線層，金鑰只走 DSN、
 錯誤一律去識別化）、`cmd/vidora-ciphercheck/main.go`（`selfcheck|create|read|write|verify|replay`）、
