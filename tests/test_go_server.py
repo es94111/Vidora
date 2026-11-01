@@ -278,9 +278,19 @@ class HealthAndStaticTests(GoServerTestCase):
         self.assertNotIn(b"do_GET", body)
 
     def test_unported_api_is_not_silently_successful(self):
+        # /api/correction-lexicon is still Python-only, so the Go server must
+        # answer with its explicit not-found error rather than a 200.
+        server = self.start()
+        status, _, body = server.get("/api/correction-lexicon")
+        self.assertEqual(status, 404)
+        self.assertIn("error", json.loads(body))
+
+    def test_ported_api_reports_the_missing_database(self):
+        # The application routes exist now; without a database they say so
+        # instead of pretending the request succeeded.
         server = self.start()
         status, _, body = server.get("/api/videos")
-        self.assertEqual(status, 404)
+        self.assertGreaterEqual(status, 500)
         self.assertIn("error", json.loads(body))
 
 

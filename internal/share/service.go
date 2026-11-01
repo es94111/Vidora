@@ -327,6 +327,18 @@ func settingsPayload(payload map[string]any) bool {
 	return found
 }
 
+// CarriesSettings reports whether a payload asks for a settings update, which is
+// Python's SETTINGS_FIELDS.intersection test plus expected_settings_revision.
+// The HTTP layer uses it to choose between Update and UpdateAI.
+func CarriesSettings(payload map[string]any) bool {
+	for key := range payload {
+		if key == "expected_settings_revision" || settingFields[key] {
+			return true
+		}
+	}
+	return false
+}
+
 // changedFields compares validated settings with the stored row. Byte equality
 // is correct here because SettingsFromPayload reproduces the stored forms.
 func changedFields(settings Settings, stored row) []string {

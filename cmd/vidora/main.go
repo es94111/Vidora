@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/es94111/vidora/internal/account"
 	"github.com/es94111/vidora/internal/activity"
 	"github.com/es94111/vidora/internal/admin"
+	"github.com/es94111/vidora/internal/ai"
 	"github.com/es94111/vidora/internal/alerts"
 	"github.com/es94111/vidora/internal/archive"
 	"github.com/es94111/vidora/internal/auth"
@@ -132,6 +134,35 @@ func run() error {
 		options.Search = search.New(adminService)
 		options.Activity = activityService
 		options.DataDir = conf.DataDir
+
+		// The application surface: owner-scoped data, the media stores and the
+		// sign-in machinery the /api, /auth, /media and /s routes need.
+		storage, err := media.BuildStorage(conf.DataDir, media.StorageConfig{
+			Bucket: os.Getenv("VIDORA_S3_BUCKET"),
+			Region: os.Getenv("AWS_REGION"),
+		})
+		if err != nil {
+			return fmt.Errorf("無法建立媒體儲存：%w", err)
+		}
+		states := auth.NewStateStore()
+		settings := environment()
+		chatProvider := ai.EnvironmentChatProvider(settings)
+		options.Store = storeHandle
+		options.Media = storage
+		options.Playback = media.NewPlaybackCache(storage, filepath.Join(conf.DataDir, "playback"))
+		options.Storyboards = media.NewStoryboardCache(storage, filepath.Join(conf.DataDir, "storyboards"))
+		options.SignIn = auth.NewSignIn(options.Sessions, storeHandle, auth.WithSignInActivity(loginActivity))
+		options.States = states
+		options.Turnstile = auth.NewVerifier(states, func() (auth.TurnstileConfig, error) {
+			return auth.TurnstileConfigFromEnv(auth.Load())
+		})
+		options.LoginActivity = loginActivity
+		options.GeoIP = locator
+		options.AIAvailable = ai.HasAPIKey(chatProvider)
+		options.VisionAvailable = ai.VisionAvailable(chatProvider, settings)
+		options.TranscriptionAvailable = ai.HasAPIKey(ai.EnvironmentTranscriptionProvider(settings))
+		// Share playback events are authorized through the share service.
+		activityService.Shares = options.Shares
 
 		stopMaintenance := adminService.StartMaintenance(ctx, admin.MaintenanceSteps{
 			Activity: func(ctx context.Context) error {
@@ -275,6 +306,19 @@ func openDatabase(ctx context.Context, conf config.Config, logger *slog.Logger) 
 	}
 	logger.Info("已開啟加密資料庫", "path", conf.DatabasePath())
 	return handle, store.New(handle), key, nil
+}
+
+// environment reads the process environment into the map the provider
+// resolution expects.
+func environment() map[string]string {
+	settings := map[string]string{}
+	for _, entry := range os.Environ() {
+		name, value, found := strings.Cut(entry, "=")
+		if found {
+			settings[name] = value
+		}
+	}
+	return settings
 }
 
 func databaseState(conf config.Config) string {

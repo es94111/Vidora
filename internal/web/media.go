@@ -1,0 +1,435 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"unicode"
+
+	"github.com/es94111/vidora/internal/media"
+)
+
+// Playing back and downloading stored media. The originals, the derived WebM
+// and the storyboard sprite sheet all stream through media.ServeObject, which
+// owns range handling and the periodic authorization re-check.
+
+// derivedSourceID is the 64-hex artifact id the caches publish in their URLs.
+var derivedSourceID = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// mediaStorage returns the configured object store, or nil.
+func (s *Server) mediaStorage() media.Storage { return s.storage }
+
+// apiPlayback returns the playback status, preparing the WebM on demand.
+func (s *Server) apiPlayback(w http.ResponseWriter, r *http.Request, videoID string) {
+	video, err := s.ownedVideo(r, videoID)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	if video == nil || textOf(video["media_key"]) == "" {
+		s.writeError(w, http.StatusNotFound, "找不到影片檔案。")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"playback": s.playbackPayload(video, "", true)})
+}
+
+// apiStoryboards returns the hover-preview status, preparing the sheet on demand.
+func (s *Server) apiStoryboards(w http.ResponseWriter, r *http.Request, videoID string) {
+	video, err := s.ownedVideo(r, videoID)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	if video == nil || textOf(video["media_key"]) == "" {
+		s.writeError(w, http.StatusNotFound, "找不到影片檔案。")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"storyboard": s.storyboardPayload(video, "", true)})
+}
+
+// playbackPayload mirrors _playback_payload: the derived status plus the three
+// URLs the player polls and plays. An empty prefix means the owner's own
+// routes; a guest prefix keeps every URL under the share link.
+func (s *Server) playbackPayload(video map[string]any, prefix string, prepare bool) map[string]any {
+	videoID := textOf(video["id"])
+	mediaKey := textOf(video["media_key"])
+	private := prefix == ""
+	if private {
+		prefix = fmt.Sprintf("/media/%s/", videoID)
+	}
+	payload := map[string]any{
+		"webm_url": prefix + "playback/" + s.playbackSourceID(video) + ".webm",
+	}
+	if private {
+		payload["original_url"] = fmt.Sprintf("/media/%s?v=%s", videoID, quote(mediaKey))
+		payload["status_url"] = fmt.Sprintf("/api/videos/%s/playback", videoID)
+	} else {
+		payload["original_url"] = prefix + "media"
+		payload["status_url"] = prefix + "playback"
+	}
+	if s.playback != nil {
+		for key, value := range derivedStatusPayload(s.playback.Describe(mediaKey, sourceVersion(video), prepare)) {
+			payload[key] = value
+		}
+	} else {
+		for key, value := range derivedStatusPayload(media.DerivedStatus{
+			SourceID: s.playbackSourceID(video), State: "failed", Error: "playback cache unavailable",
+		}) {
+			payload[key] = value
+		}
+	}
+	if private {
+		payload["storyboard"] = s.storyboardPayload(video, "", false)
+	} else {
+		payload["storyboard"] = s.storyboardPayload(video, prefix, false)
+	}
+	return payload
+}
+
+// storyboardPayload mirrors _storyboard_payload: the sprite is only advertised
+// once it exists, because the player must not request a missing image.
+func (s *Server) storyboardPayload(video map[string]any, prefix string, prepare bool) map[string]any {
+	videoID := textOf(video["id"])
+	private := prefix == ""
+	if private {
+		prefix = fmt.Sprintf("/media/%s/", videoID)
+	}
+	var status media.DerivedStatus
+	if s.storyboards != nil {
+		duration := float64(numberOf(video["duration_ms"])) / 1000
+		status = s.storyboards.Describe(textOf(video["media_key"]), sourceVersion(video), duration, prepare)
+	} else {
+		status = media.DerivedStatus{State: "failed"}
+	}
+	statusURL := fmt.Sprintf("/api/videos/%s/storyboards", videoID)
+	if !private {
+		statusURL = prefix + "storyboards"
+	}
+	payload := map[string]any{
+		"state":       status.State,
+		"retry_after": status.RetryAfter,
+		"status_url":  statusURL,
+	}
+	if status.State != "ready" {
+		return payload
+	}
+	payload["url"] = prefix + "storyboards/" + status.SourceID + ".jpg"
+	payload["cols"] = media.StoryboardColumns
+	payload["rows"] = media.StoryboardRows
+	payload["frames"] = media.StoryboardColumns * media.StoryboardRows
+	payload["tile_width"] = media.StoryboardTileWidth
+	payload["tile_height"] = media.StoryboardTileHeight
+	payload["duration_ms"] = numberOf(video["duration_ms"])
+	return payload
+}
+
+// playbackSourceID is the artifact id a ready WebM would carry.
+func (s *Server) playbackSourceID(video map[string]any) string {
+	if s.playback == nil {
+		return ""
+	}
+	return s.playback.Describe(textOf(video["media_key"]), sourceVersion(video), false).SourceID
+}
+
+func derivedStatusPayload(status media.DerivedStatus) map[string]any {
+	payload := map[string]any{
+		"source_id":   status.SourceID,
+		"state":       status.State,
+		"retry_after": status.RetryAfter,
+	}
+	if status.MimeType != "" {
+		payload["mime_type"] = status.MimeType
+	}
+	if status.Error != "" {
+		payload["error"] = status.Error
+	}
+	return payload
+}
+
+// sourceVersion is current_source_version, the revision the caches key on.
+func sourceVersion(video map[string]any) int64 { return numberOf(video["current_source_version"]) }
+
+// mediaRoutes dispatches /media/*.
+func (s *Server) mediaRoutes(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		methodNotAllowed(w, "GET, HEAD")
+		return
+	}
+	path := strings.TrimPrefix(r.URL.Path, "/media/")
+	segments := strings.Split(path, "/")
+	switch len(segments) {
+	case 1:
+		if segments[0] == "" {
+			s.notFound(w, r)
+			return
+		}
+		s.serveMedia(w, r, segments[0], queryFlag(r, "download"))
+	case 3:
+		switch segments[1] {
+		case "playback":
+			name := strings.TrimSuffix(segments[2], ".webm")
+			if !strings.HasSuffix(segments[2], ".webm") || !derivedSourceID.MatchString(name) {
+				s.notFound(w, r)
+				return
+			}
+			s.serveWebM(w, r, segments[0], name)
+		case "storyboards":
+			name := strings.TrimSuffix(segments[2], ".jpg")
+			if !strings.HasSuffix(segments[2], ".jpg") || !derivedSourceID.MatchString(name) {
+				s.notFound(w, r)
+				return
+			}
+			s.serveStoryboard(w, r, segments[0], name)
+		default:
+			s.notFound(w, r)
+		}
+	default:
+		s.notFound(w, r)
+	}
+}
+
+// serveMedia streams the stored original. Without ?download=1 the browser is
+// allowed to play it inline.
+func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request, videoID string, download bool) {
+	storage := s.mediaStorage()
+	if storage == nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	video, err := s.ownedVideo(r, videoID)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	if video == nil || textOf(video["media_key"]) == "" {
+		s.writeError(w, http.StatusNotFound, "找不到影片檔案。")
+		return
+	}
+	filename := ""
+	if download {
+		fallback := textOf(video["title"]) + ".mp4"
+		if stored := textOf(video["filename"]); stored != "" {
+			fallback = stored
+		}
+		filename = safeFilename(fallback)
+	}
+	mimeType := textOf(video["media_type"])
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+	media.ServeObject(w, r, storage, media.ServeOptions{
+		Key:      textOf(video["media_key"]),
+		MimeType: mimeType,
+		Filename: filename,
+		Allowed:  s.mediaStillCurrent(video),
+		ErrorWriter: func(w http.ResponseWriter, status int, message string) {
+			s.writeError(w, status, message)
+		},
+	})
+}
+
+// serveWebM streams the derived WebM, refusing a URL for a superseded source.
+func (s *Server) serveWebM(w http.ResponseWriter, r *http.Request, videoID, sourceID string) {
+	video, err := s.ownedVideo(r, videoID)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	if video == nil || textOf(video["media_key"]) == "" {
+		s.writeError(w, http.StatusNotFound, "找不到影片檔案。")
+		return
+	}
+	if s.playback == nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	revision := sourceVersion(video)
+	status := s.playback.Describe(textOf(video["media_key"]), revision, true)
+	if status.SourceID != sourceID {
+		s.writeError(w, http.StatusConflict, "影片來源已變更，請重新載入播放器。")
+		return
+	}
+	if status.State != "ready" {
+		if status.State == "failed" {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"playback": derivedStatusPayload(status)})
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"playback": derivedStatusPayload(status)})
+		return
+	}
+	media.ServeObject(w, r, &media.LocalStorage{Root: s.playback.Root()}, media.ServeOptions{
+		Key:          sourceID + media.PlaybackExtension,
+		MimeType:     media.PlaybackMimeType,
+		CacheControl: "private, max-age=0, must-revalidate",
+		Allowed:      s.mediaStillCurrent(video),
+		ErrorWriter: func(w http.ResponseWriter, status int, message string) {
+			s.writeError(w, status, message)
+		},
+	})
+}
+
+// serveStoryboard streams the sprite sheet, preparing it on demand.
+func (s *Server) serveStoryboard(w http.ResponseWriter, r *http.Request, videoID, sourceID string) {
+	video, err := s.ownedVideo(r, videoID)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	if video == nil || textOf(video["media_key"]) == "" {
+		s.writeError(w, http.StatusNotFound, "找不到影片檔案。")
+		return
+	}
+	if s.storyboards == nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	revision := sourceVersion(video)
+	duration := float64(numberOf(video["duration_ms"])) / 1000
+	status := s.storyboards.Describe(textOf(video["media_key"]), revision, duration, true)
+	if status.SourceID != sourceID {
+		s.writeError(w, http.StatusConflict, "影片來源已變更，請重新載入播放器。")
+		return
+	}
+	if status.State != "ready" {
+		writeJSON(w, http.StatusAccepted, map[string]any{"storyboard": s.storyboardPayload(video, "", true)})
+		return
+	}
+	media.ServeObject(w, r, &media.LocalStorage{Root: s.storyboards.Root()}, media.ServeOptions{
+		Key:          sourceID + media.StoryboardExtension,
+		MimeType:     media.StoryboardMimeType,
+		CacheControl: "private, max-age=86400",
+		ErrorWriter: func(w http.ResponseWriter, status int, message string) {
+			s.writeError(w, status, message)
+		},
+	})
+}
+
+// mediaStillCurrent stops a stream whose source was replaced or deleted while
+// it was being read.
+func (s *Server) mediaStillCurrent(video map[string]any) func() bool {
+	videoID := textOf(video["id"])
+	mediaKey := textOf(video["media_key"])
+	revision := sourceVersion(video)
+	owner := textOf(video["owner"])
+	return func() bool {
+		if s.store == nil {
+			return false
+		}
+		current, err := s.store.GetVideo(context.Background(), videoID, &owner)
+		if err != nil || current == nil {
+			return false
+		}
+		return textOf(current["media_key"]) == mediaKey && sourceVersion(current) == revision
+	}
+}
+
+// apiVideoItem returns one video with its cues, playback state and exports.
+func (s *Server) apiVideoItem(w http.ResponseWriter, r *http.Request, videoID string) {
+	video, err := s.ownedVideo(r, videoID)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	if video == nil {
+		s.writeError(w, http.StatusNotFound, "找不到這部影片。")
+		return
+	}
+	owner := textOf(video["owner"])
+	segments, err := s.store.ListSegments(r.Context(), videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	cues, err := s.store.ListTranslationCues(r.Context(), videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	payload := make(map[string]any, len(video)+4)
+	for key, value := range video {
+		payload[key] = value
+	}
+	payload["segments"] = segments
+	if len(cues) > 0 {
+		payload["translation_cues"] = cues
+	}
+	payload["exports"] = []any{}
+	if textOf(video["media_key"]) != "" {
+		payload["playback"] = s.playbackPayload(video, "", false)
+	} else {
+		payload["playback"] = nil
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"video": payload})
+}
+
+// safeFilename is _safe_filename: a unicode-safe, length-capped download name.
+func safeFilename(value string) string {
+	var builder strings.Builder
+	lastUnderscore := false
+	for _, char := range value {
+		if unicode.IsLetter(char) || unicode.IsDigit(char) || char == '_' || char == '-' || char == '.' {
+			builder.WriteRune(char)
+			lastUnderscore = false
+			continue
+		}
+		if !lastUnderscore {
+			builder.WriteByte('_')
+			lastUnderscore = true
+		}
+	}
+	name := strings.Trim(builder.String(), "._")
+	if runes := []rune(name); len(runes) > 120 {
+		name = string(runes[:120])
+	}
+	if name == "" {
+		return "video"
+	}
+	return name
+}
+
+// numberOf reads a SQLite integer column that may arrive as any numeric type.
+func numberOf(value any) int64 {
+	switch typed := value.(type) {
+	case int64:
+		return typed
+	case int:
+		return int64(typed)
+	case float64:
+		return int64(typed)
+	case bool:
+		if typed {
+			return 1
+		}
+		return 0
+	default:
+		return 0
+	}
+}
+
+// quote percent-encodes a query value the way urllib.parse.quote(safe="") does.
+func quote(value string) string {
+	var builder strings.Builder
+	for _, char := range []byte(value) {
+		if (char >= 'A' && char <= 'Z') || (char >= 'a' && char <= 'z') ||
+			(char >= '0' && char <= '9') || strings.ContainsRune("-._~", rune(char)) {
+			builder.WriteByte(char)
+			continue
+		}
+		builder.WriteString(fmt.Sprintf("%%%02X", char))
+	}
+	return builder.String()
+}
+
+// textOf reads a SQLite text column.
+func textOf(value any) string {
+	switch typed := value.(type) {
+	case string:
+		return typed
+	case []byte:
+		return string(typed)
+	default:
+		return ""
+	}
+}

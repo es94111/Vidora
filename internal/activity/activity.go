@@ -18,6 +18,7 @@ import (
 
 	"github.com/es94111/vidora/internal/account"
 	"github.com/es94111/vidora/internal/admin"
+	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
 )
 
@@ -53,10 +54,14 @@ var filterFields = []string{
 	"model", "service_name", "ip_address", "device_type", "status", "question",
 }
 
-// Service reads the activity history from the management database.
+// Service reads the activity history from the management database and records
+// explicit playback events.
 type Service struct {
 	Admin *admin.Service
-	// Now supplies the retention boundary; tests freeze it.
+	// Shares authorizes share viewers; watch recording needs it.
+	Shares *share.Service
+	// Now supplies the retention boundary and the session-age checks; tests
+	// freeze it.
 	Now func() time.Time
 }
 

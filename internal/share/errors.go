@@ -43,6 +43,12 @@ func errorf(status int, format string, args ...any) *Error {
 	return &Error{Status: status, Message: fmt.Sprintf(format, args...)}
 }
 
+// NewError builds a ShareError for callers outside this package that need to
+// answer with a share-style status and message.
+func NewError(status int, message string) *Error {
+	return newError(status, message)
+}
+
 // StatusOf unwraps err into its status and message. A non-ShareError reports
 // status 0, which tells the HTTP layer to answer 500 without leaking details.
 func StatusOf(err error) (int, string) {
