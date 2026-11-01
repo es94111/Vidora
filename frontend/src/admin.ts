@@ -1,0 +1,2114 @@
+// 由 frontend/src/admin.ts 編譯產生 static/admin.js；請勿手動編輯 static/admin.js。
+"use strict";
+
+const $admin = (selector: any): any => document.querySelector(selector);
+const SECTIONS: any = {
+  overview: { title: "總覽", eyebrow: "WORKSPACE AT A GLANCE", description: "掌握使用者、AI 請求與背景工作的實際狀態。所有數據來自此工作區。" },
+  users: { title: "使用者管理", eyebrow: "PEOPLE & ACCESS", description: "管理登入授權與每月 AI 請求額度。停用帳號不會刪除既有影片與檔案。", create: "新增使用者" },
+  services: { title: "AI 服務管理", eyebrow: "YOUR AI INFRASTRUCTURE", description: "管理對話與語音轉錄服務，為每種類型選擇一個預設服務。", create: "新增 AI 服務" },
+  keys: { title: "AI 金鑰管理", eyebrow: "SECRETS, KEPT SECRET", description: "集中管理加密金鑰與服務綁定。只顯示遮罩與指紋，不提供金鑰回讀。", create: "新增 AI 金鑰" },
+  activity: { title: "使用者活動紀錄", eyebrow: "WATCH, SIGN IN & ASK", description: "查看最近 90 天的觀看、登入與 AI 使用紀錄；僅完整管理員可存取。", export: true },
+  usage: { title: "AI 使用紀錄", eyebrow: "REQUESTS & UTILIZATION", description: "追蹤請求結果、模型、耗時與可取得的 Token 數量，不記錄提示詞或模型回答。", export: true },
+  errors: { title: "服務錯誤紀錄", eyebrow: "ISSUES TO INVESTIGATE", description: "集中檢查 AI、背景工作與 HTTP 錯誤；確認排除後可標記為已處理。", export: true },
+  audit: { title: "管理稽核紀錄", eyebrow: "AN ACCOUNTABLE WORKSPACE", description: "檢視管理員操作的執行者、時間與變更摘要。稽核紀錄唯讀，匯出操作亦會被記錄。", export: true },
+  jobs: { title: "處理工作", eyebrow: "CROSS-WORKSPACE OPERATIONS", description: "檢視所有使用者的背景工作與處理日誌，可取消進行中的工作或重試失敗的工作。" },
+  health: { title: "系統健康", eyebrow: "LOCAL SYSTEM READINESS", description: "檢查本機設定、儲存空間與必要相依項目。此處不是外部 AI 服務的即時健康探測。" },
+  updates: { title: "系統更新", eyebrow: "UPDATE WITHOUT A SERVER LOGIN", description: "由完整管理員檢查並更新 Vidora Docker 映像，保留資料卷與設定，並追蹤重啟結果。" },
+  retention: { title: "資料保留政策", eyebrow: "KEEP ONLY WHAT YOU NEED", description: "設定紀錄保留期限，讓系統定期維護；必要時也可手動執行清理。" },
+  "login-rate-limit": { title: "登入限流", eyebrow: "LOGIN ADMISSION CONTROL", description: "全站登入與 OAuth callback 保護；僅完整管理員可設定，不影響訪客分享的獨立限流。" },
+  "api-rate-limits": { title: "API 限流", eyebrow: "EXPENSIVE ENDPOINTS, BOUNDED", description: "限制 Ask AI、影片上傳、網址匯入與管理端點的請求頻率與並行數；超限回傳 429 與 Retry-After。" },
+  "web-search": { title: "網路搜尋", eyebrow: "LIVE SOURCES, YOUR KEYS", description: "設定 Ask AI 使用的搜尋供應商與加密金鑰；資料庫金鑰優先於環境變數，只顯示指紋不回讀。" },
+  roles: { title: "管理角色", eyebrow: "LEAST PRIVILEGE BY DESIGN", description: "管理角色僅能由部署環境授予。每次 API 都重新驗證權限，無法在網頁自行升級。" },
+  alerts: { title: "異常通知", eyebrow: "KNOW BEFORE IT ESCALATES", description: "集中追蹤失敗率、卡住工作、請求配額及預算警示；可啟用自訂 HTTPS Webhook。" },
+  backups: { title: "備份與復原", eyebrow: "RECOVERY WITH CONFIDENCE", description: "排程資料庫與本機媒體備份，支援備份檔上傳、驗證、下載與安全還原。", create: "立即備份" },
+  costs: { title: "AI 成本報表", eyebrow: "ESTIMATES, NOT INVOICES", description: "依請求當下單價與供應商回報 Token 估算 USD。未知成本不當作零，預算只告警、不阻擋。" },
+  quality: { title: "服務品質分析", eyebrow: "MEASURE WHAT MATTERS", description: "比較各服務／模型的成功率、平均與 P95 延遲。排除尚未完成及被配額阻擋的請求。" },
+  pricing: { title: "模型單價", eyebrow: "TRANSPARENT TOKEN PRICING", description: "手動單價優先；未匹配時使用自動同步的 models.dev 價格目錄。變更不會追溯重算歷史請求。", create: "新增模型單價" },
+  budgets: { title: "月預算", eyebrow: "WARN, NEVER BLOCK", description: "設定全站與每使用者的 UTC 月預算及警示比例；僅供估算警示，不取代原有請求次數配額。" },
+};
+const SECTION_CAPABILITIES: any = { "login-rate-limit": "settings.read", "api-rate-limits": "settings.read", "web-search": "settings.read", retention: "settings.read", pricing: "pricing.read", budgets: "budgets.read", roles: "users.read" };
+const ROLE_LABELS: any = { admin: "完整管理員", operator: "營運管理", viewer: "唯讀檢視" };
+function can(capability: any) { return adminState.session?.admin_capabilities?.includes(capability) === true; }
+function canView(section: any) {
+  if (section === "activity") return adminState.session?.authenticated === true && adminState.session?.admin_role === "admin" && can("exports.read");
+  return can(SECTION_CAPABILITIES[section] || `${section}.read`);
+}
+function canManageUser(user: any) { return can("users.write") && (adminState.session?.admin_role === "admin" || !user.admin_role && !user.is_admin); }
+const LIST_SECTIONS = new Set(["users", "services", "keys", "usage", "activity", "errors", "audit", "jobs", "alerts", "backups", "pricing"]);
+const FILTERS: any = {
+  users: [
+    { key: "q", label: "搜尋使用者", placeholder: "電子郵件或顯示名稱", type: "search" },
+    { key: "membership_role", label: "會員身分", choices: [["", "所有會員身分"], ["admin", "管理員"], ["user", "使用者"], ["guest", "訪客"]] },
+    { key: "enabled", label: "帳號狀態", choices: [["", "所有狀態"], ["1", "已啟用"], ["0", "已停用"]] },
+  ],
+  services: [], keys: [], backups: [], pricing: [],
+  activity: [
+    { key: "type", label: "活動類型", choices: [["", "全部活動"], ["watch", "觀看紀錄"], ["login", "登入紀錄"], ["ai", "AI 使用紀錄"]] },
+    { key: "owner", label: "使用者", placeholder: "電子郵件、anonymous 或 unknown", type: "text" },
+    { key: "video_id", label: "影片 ID", placeholder: "完整影片 ID", type: "text" },
+    { key: "q", label: "搜尋紀錄", placeholder: "影片、提問、模型、登入 IP 或關鍵字", type: "search" },
+    { key: "from", label: "起始日期（UTC）", type: "date" }, { key: "to", label: "結束日期（UTC）", type: "date" },
+  ],
+  alerts: [{ key: "acknowledged", label: "確認狀態", choices: [["", "全部通知"], ["0", "待確認"], ["1", "已確認"]] }, { key: "active", label: "條件狀態", choices: [["", "全部條件"], ["1", "異常中"], ["0", "已恢復"]] }],
+  costs: [{ key: "month", label: "UTC 月份", type: "month" }],
+  quality: [
+    { key: "start", label: "起始日期（UTC，含）", type: "date" }, { key: "end", label: "結束日期（UTC，不含）", type: "date" },
+    { key: "service_id", label: "服務 ID", type: "text" }, { key: "model", label: "模型", type: "text" },
+  ],
+  usage: [
+    { key: "q", label: "搜尋紀錄", placeholder: "模型、操作、影片或紀錄關鍵字", type: "search" },
+    { key: "owner", label: "使用者", placeholder: "電子郵件", type: "text" },
+    { key: "video_id", label: "影片 ID", placeholder: "完整影片 ID", type: "text" },
+    { key: "kind", label: "服務類型", choices: [["", "所有類型"], ["chat", "對話"], ["transcription", "語音轉錄"]] },
+    { key: "status", label: "請求狀態", choices: [["", "所有狀態"], ["running", "進行中"], ["success", "成功"], ["error", "失敗"], ["blocked", "已阻擋"]] },
+    { key: "from", label: "起始日期（UTC）", type: "date" }, { key: "to", label: "結束日期（UTC）", type: "date" },
+  ],
+  errors: [
+    { key: "q", label: "搜尋錯誤", placeholder: "錯誤摘要或操作關鍵字", type: "search" },
+    { key: "owner", label: "使用者", placeholder: "電子郵件", type: "text" },
+    { key: "source", label: "錯誤來源", choices: [["", "所有來源"], ["ai", "AI 請求"], ["job", "背景工作"], ["http", "HTTP"]] },
+    { key: "resolved", label: "處理狀態", choices: [["", "所有狀態"], ["0", "待處理"], ["1", "已處理"]] },
+    { key: "from", label: "起始日期（UTC）", type: "date" }, { key: "to", label: "結束日期（UTC）", type: "date" },
+  ],
+  audit: [
+    { key: "q", label: "搜尋稽核紀錄", placeholder: "執行者、操作或對象", type: "search" },
+    { key: "from", label: "起始日期（UTC）", type: "date" }, { key: "to", label: "結束日期（UTC）", type: "date" },
+  ],
+  jobs: [
+    { key: "q", label: "搜尋工作", placeholder: "影片標題、工作 ID 或錯誤", type: "search" },
+    { key: "owner", label: "使用者", placeholder: "電子郵件", type: "text" },
+    { key: "status", label: "工作狀態", choices: [["", "所有狀態"], ["queued", "排隊中"], ["running", "進行中"], ["completed", "已完成"], ["failed", "失敗"], ["cancelled", "已取消"]] },
+  ],
+};
+const adminState: any = {
+  authorized: false, session: null, active: "overview", generation: 0, controller: null,
+  pages: Object.fromEntries([...LIST_SECTIONS, "costs", "quality"].map((section) => [section, { filters: {}, limit: 25, offset: 0 }])),
+  editor: null, editorBusy: false, confirm: null, detailGeneration: 0,
+  retentionDirty: false, retentionBusy: false, toastTimer: null, pending: new Set(), dialogOpeners: new Map(),
+  updateTimer: null, updateDeadline: 0, backupTimer: null, backupRunning: false,
+};
+
+function element(tag: any, className: any = "", text: any = null) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== null && text !== undefined) node.textContent = String(text);
+  return node;
+}
+
+function button(label: any, handler: any, className = "button text small") {
+  const node = element("button", className, label);
+  node.type = "button";
+  node.addEventListener("click", handler);
+  return node;
+}
+
+function number(value: any) {
+  return value === null || value === undefined || value === "" || !Number.isFinite(Number(value))
+    ? "—" : Number(value).toLocaleString("zh-TW");
+}
+
+function utcDate(value: any) {
+  return window.VidoraTime.format(value);
+}
+
+function timeLabel() { return window.VidoraTime.label(); }
+function timeHeading(value: any) {
+  return /時間|登入|最後使用|最後更新|最後檢查|操作完成|首次建立|下次嘗試/.test(value) ? value.replace("（UTC）", `（${timeLabel()}）`) : value;
+}
+
+window.addEventListener("vidora:timezone-beforechange", (event) => {
+  if (adminState.editor || adminState.confirm || adminState.pending.size || adminState.retentionDirty || adminState.retentionBusy) {
+    event.preventDefault();
+    notifyAdmin("請先完成目前的編輯或操作，再切換顯示時區。");
+  }
+});
+window.addEventListener("vidora:timezone-change", () => {
+  if (adminState.authorized) { closeDetail(); loadSection(); }
+});
+
+function bytes(value: any) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
+  const amount = Math.max(0, Number(value));
+  for (const [size, unit] of ([[1024 ** 4, "TB"], [1024 ** 3, "GB"], [1024 ** 2, "MB"], [1024, "KB"]] as [number, string][])) {
+    if (amount >= size) return `${(amount / size).toFixed(1)} ${unit}`;
+  }
+  return `${number(amount)} B`;
+}
+
+function duration(value: any) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
+  return Number(value) >= 1000 ? `${(Number(value) / 1000).toFixed(2)} 秒` : `${number(value)} 毫秒`;
+}
+
+function kindLabel(value: any) {
+  return ({ chat: "對話", retrieval: "字幕檢索（未呼叫模型）", transcription: "語音轉錄", process: "完整處理", translate: "翻譯", summary: "摘要", transcribe: "語音轉錄", download: "影片下載", embed_captions: "內嵌字幕", export_captions: "字幕輸出" } as any)[value] || value || "—";
+}
+
+function sourceLabel(value: any) {
+  return ({ environment: "環境設定", database: "後台設定", ai: "AI 請求", job: "背景工作", http: "HTTP" } as any)[value] || value || "—";
+}
+
+const PROTOCOL_CHOICES = [["auto", "自動偵測"], ["openai", "OpenAI"], ["gemini", "Gemini"], ["openai_compatible", "OpenAI 相容"]];
+
+function protocolLabel(value: any) {
+  return Object.fromEntries(PROTOCOL_CHOICES)[value || "auto"] || value;
+}
+
+const LOCAL_ENDPOINT_HOSTS = new Set(["localhost", "host.docker.internal"]);
+const DNS_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
+
+function localEndpointHost(host: any, normalizedHost: any) {
+  if (!/^[\x00-\x7f]+$/.test(host)) return false;
+  const lowerHost = host.toLowerCase();
+  const ipv4 = /^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$/.exec(lowerHost);
+  if (ipv4) return Number(ipv4[1]) === 127 && ipv4.slice(1).every((part) => Number(part) <= 255);
+  if (normalizedHost === "[::1]") return true;
+  const mappedIpv4 = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/i.exec(normalizedHost);
+  if (mappedIpv4) return (parseInt(mappedIpv4[1], 16) >> 8) === 127;
+  if (lowerHost.length > 253 || !DNS_NAME_PATTERN.test(lowerHost) || lowerHost.split(".").some((label: any) => label.length > 63)) return false;
+  return LOCAL_ENDPOINT_HOSTS.has(lowerHost) || (lowerHost.length > 10 && lowerHost.endsWith(".localhost"));
+}
+
+function privateEndpointHost(normalizedHost: any) {
+  let octets;
+  const mappedIpv4 = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/i.exec(normalizedHost);
+  if (mappedIpv4) {
+    const high = parseInt(mappedIpv4[1], 16);
+    const low = parseInt(mappedIpv4[2], 16);
+    octets = [high >> 8, high & 255, low >> 8, low & 255];
+  } else {
+    const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(normalizedHost);
+    if (!ipv4) return false;
+    octets = ipv4.slice(1).map(Number);
+    if (octets.some((octet) => octet > 255)) return false;
+  }
+  const [first, second] = octets;
+  return first === 10 || (first === 172 && second >= 16 && second <= 31)
+    || (first === 192 && second === 168) || (first === 100 && second >= 64 && second <= 127);
+}
+
+function validateApiEndpoint(value: any) {
+  let parsed;
+  try { parsed = new URL(value); } catch (_: any) { throw new Error("請輸入有效的 HTTPS API 端點。"); }
+  const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/([^/?#]*)/.exec(value);
+  if (!match) throw new Error("請輸入有效的 HTTPS API 端點。");
+  const scheme = match[1].toLowerCase();
+  const authority = match[2];
+  const unsafeMessage = "端點不可包含帳號密碼、查詢參數或片段，請勿將金鑰放入網址。";
+  if (parsed.username || parsed.password || authority.includes("@") || /[%\\\\]/.test(authority)
+      || value.includes("?") || value.includes("#")) throw new Error(unsafeMessage);
+  let host;
+  let port = "";
+  if (authority.startsWith("[")) {
+    const end = authority.indexOf("]");
+    if (end < 0) throw new Error("請輸入有效的 HTTPS API 端點。");
+    host = authority.slice(1, end);
+    const remainder = authority.slice(end + 1);
+    if (remainder && !remainder.startsWith(":")) throw new Error("請輸入有效的 HTTPS API 端點。");
+    port = remainder ? remainder.slice(1) : "";
+  } else {
+    const colon = authority.indexOf(":");
+    host = colon < 0 ? authority : authority.slice(0, colon);
+    port = colon < 0 ? "" : authority.slice(colon + 1);
+    if (port.includes(":") || host.includes("[") || host.includes("]")) throw new Error("請輸入有效的 HTTPS API 端點。");
+  }
+  if (!host || (port && (!/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535))) {
+    throw new Error("請輸入有效的 HTTPS API 端點。");
+  }
+  if (scheme !== "https" && scheme !== "http") throw new Error("端點僅支援 HTTPS。");
+  if (scheme === "http" && !localEndpointHost(host, parsed.hostname.toLowerCase()) && !privateEndpointHost(parsed.hostname.toLowerCase())) {
+    throw new Error("端點僅支援 HTTPS；HTTP 僅限本機端點或私有 IPv4 位址（10/8、172.16/12、192.168/16、100.64/10）。");
+  }
+}
+
+function badge(text: any, tone: any = "muted") {
+  return element("span", `badge ${tone}`, text);
+}
+
+function statusBadge(status: any) {
+  const labels: any = {
+    running: ["進行中", "teal"], success: ["成功", "ok"], error: ["失敗", "error"], blocked: ["已阻擋", "warning"],
+    playing: ["播放中", "teal"], paused: ["已暫停", "muted"], ended: ["已結束", "ok"], retrieval: ["字幕檢索", "ok"],
+    queued: ["排隊中", "warning"], completed: ["已完成", "ok"], failed: ["失敗", "error"], cancelled: ["已取消", "muted"],
+    ok: ["正常", "ok"], warning: ["需要留意", "warning"],
+  };
+  return badge(...(((labels as any)[status] || [status || "未知", "muted"]) as [any, any]));
+}
+
+function cellLines(primary: any, secondary?: any, mono: any = false) {
+  const node = element("div");
+  node.append(element("span", mono ? "cell-mono" : "cell-primary", primary || "—"));
+  if (secondary !== null && secondary !== undefined && secondary !== "") node.append(element("span", "cell-secondary", secondary));
+  return node;
+}
+
+function notifyAdmin(message: any, isError = false) {
+  const toast = $admin("#toast");
+  toast.textContent = message;
+  toast.className = isError ? "toast error" : "toast";
+  toast.hidden = false;
+  clearTimeout(adminState.toastTimer);
+  adminState.toastTimer = setTimeout(() => { toast.hidden = true; }, 5500);
+}
+
+function showNotice(message: any): void;
+function showNotice(message: any, tone: any): void;
+function showNotice(message: any) {
+  $admin("#pageNotice").textContent = message;
+  $admin("#pageNotice").hidden = !message;
+}
+
+function showDialog(dialog: any) {
+  adminState.dialogOpeners.set(dialog, document.activeElement);
+  if (!dialog.open) dialog.showModal();
+}
+
+function closeAdminDialog(dialog: any) {
+  const opener = adminState.dialogOpeners.get(dialog);
+  adminState.dialogOpeners.delete(dialog);
+  if (dialog.open) dialog.close();
+  if (opener?.isConnected && typeof opener.focus === "function") opener.focus();
+}
+
+function settleConfirmation(accepted: any) {
+  const resolve = adminState.confirm;
+  adminState.confirm = null;
+  closeAdminDialog($admin("#confirmDialog"));
+  if (resolve) resolve(accepted);
+}
+
+function askConfirm(title: any, message: any, label = "確認", destructive = true) {
+  if (adminState.confirm) return Promise.resolve(false);
+  $admin("#confirmTitle").textContent = title;
+  $admin("#confirmMessage").textContent = message;
+  $admin("#confirmProceedButton").textContent = label;
+  $admin("#confirmProceedButton").className = destructive ? "button danger" : "button primary";
+  return new Promise((resolve: any) => {
+    adminState.confirm = resolve;
+    showDialog($admin("#confirmDialog"));
+    $admin("#confirmCancelButton").focus();
+  });
+}
+
+function closeEditor() {
+  if (adminState.editorBusy) return;
+  adminState.editor = null;
+  [...$admin("#editorForm").elements].filter((field) => field.type === "password" || field.type === "file").forEach((field) => { field.value = ""; });
+  $admin("#editorFields").replaceChildren();
+  $admin("#editorError").textContent = "";
+  $admin("#editorError").hidden = true;
+  $admin("#editorSaveButton").textContent = "儲存變更";
+  closeAdminDialog($admin("#editorDialog"));
+}
+
+function formSnapshot(form: any) {
+  return JSON.stringify([...form.elements].filter((field) => field.name && !field.disabled).map((field) => [
+    field.name, field.type === "checkbox" ? field.checked : field.type === "password" ? Boolean(field.value) : field.value,
+  ]));
+}
+
+function editorDirty() {
+  return Boolean(adminState.editor && formSnapshot($admin("#editorForm")) !== adminState.editor.baseline);
+}
+
+async function requestCloseEditor() {
+  if (adminState.editorBusy) return false;
+  if (editorDirty() && !await askConfirm("放棄尚未儲存的變更？", "這些變更尚未送出，離開後需要重新輸入。新輸入的金鑰也會被清除。", "放棄變更")) return false;
+  closeEditor();
+  return true;
+}
+
+function closeDetail() {
+  adminState.detailGeneration += 1;
+  closeAdminDialog($admin("#detailDialog"));
+  $admin("#detailContent").replaceChildren();
+}
+
+function setAuthGate(message: any, title = "需要管理員權限") {
+  clearTimeout(adminState.backupTimer);
+  adminState.backupTimer = null;
+  clearTimeout(adminState.updateTimer);
+  adminState.updateDeadline = 0;
+  adminState.authorized = false;
+  adminState.generation += 1;
+  adminState.controller?.abort();
+  adminState.retentionDirty = false;
+  adminState.retentionBusy = false;
+  adminState.editorBusy = false;
+  settleConfirmation(false);
+  closeEditor();
+  closeDetail();
+  closeNavigation();
+  $admin("#adminShell").hidden = true;
+  $admin("#pageContent").replaceChildren();
+  $admin("#authGate").hidden = false;
+  $admin("#authGate").setAttribute("aria-busy", "false");
+  $admin("#authTitle").textContent = title;
+  $admin("#authMessage").textContent = message;
+  $admin("#authActions").hidden = false;
+  $admin("#authActions").querySelector("a").focus();
+}
+
+async function api(path: any, options: any = {}) {
+  const requestOptions: any = { method: options.method || "GET", credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } };
+  if (options.signal) requestOptions.signal = options.signal;
+  if (!["GET", "HEAD"].includes(requestOptions.method)) requestOptions.headers["Content-Type"] = options.contentType || "application/json";
+  Object.assign(requestOptions.headers, options.headers || {});
+  if (options.body !== undefined) {
+    requestOptions.body = options.rawBody ? options.body : JSON.stringify(options.body);
+  }
+  let response;
+  try { response = await fetch(path, requestOptions); }
+  catch (error: any) {
+    if (error.name === "AbortError") throw error;
+    throw new Error("無法連線到 Vidora，請檢查網路後重試。");
+  }
+  let payload = null;
+  const isJSON = (response.headers.get("content-type") || "").includes("application/json");
+  if (isJSON) {
+    try { payload = await response.json(); } catch (_: any) { /* The HTTP status remains authoritative. */ }
+  }
+  if (response.status === 401 || response.status === 403) {
+    setAuthGate(response.status === 401 ? "登入已失效，請重新使用 Google 帳號登入，再進入管理員後台。" : "目前角色無權執行此操作，或部署授權已變更。請重新驗證權限；無法在前台自行提升權限。", response.status === 401 ? "請先登入" : "需要管理員權限");
+  }
+  if (!response.ok) {
+    const message = typeof payload?.error === "string" ? payload.error : `操作失敗（HTTP ${response.status}），請重新整理後重試。`;
+    const errorId = typeof payload?.error_id === "string" ? payload.error_id : "";
+    const error: any = new Error(errorId ? `${message}（錯誤代碼：${errorId}）` : message);
+    error.status = response.status;
+    error.errorId = errorId;
+    throw error;
+  }
+  if (response.status === 204) return {};
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("伺服器回傳的資料格式不正確，請重新整理後重試。");
+  return payload;
+}
+
+function currentHash() {
+  const name = window.location.hash.replace(/^#/, "");
+  return Object.hasOwn(SECTIONS, name) && canView(name) ? name : "overview";
+}
+
+function closeNavigation() {
+  $admin("#mainContent").inert = false;
+  $admin("#adminSidebar").inert = window.matchMedia("(max-width: 760px)").matches;
+  document.body.classList.remove("nav-open");
+  $admin("#navScrim").hidden = true;
+  $admin("#openNavButton").setAttribute("aria-expanded", "false");
+}
+
+async function allowDiscardRetention() {
+  if (adminState.retentionBusy) return false;
+  if (!adminState.retentionDirty) return true;
+  const accepted = await askConfirm("放棄尚未儲存的保留政策？", "目前輸入的保留天數尚未儲存，離開或重新整理後將捨棄這些變更。", "放棄變更");
+  if (accepted) adminState.retentionDirty = false;
+  return accepted;
+}
+
+async function navigate(section: any, fromHistory = false) {
+  if (!adminState.authorized || !Object.hasOwn(SECTIONS, section) || !canView(section)) return;
+  if (section === adminState.active && !fromHistory) { closeNavigation(); return; }
+  if (adminState.editor && !await requestCloseEditor() || !await allowDiscardRetention()) {
+    if (fromHistory) window.history.replaceState(null, "", `#${adminState.active}`);
+    return;
+  }
+  if (!adminState.authorized) return;
+  closeDetail();
+  closeNavigation();
+  adminState.active = section;
+  if (!fromHistory) window.history.pushState(null, "", `#${section}`);
+  updateHeading();
+  await loadSection();
+  if (adminState.active === section && adminState.authorized) $admin("#pageTitle").focus();
+}
+
+function updateHeading() {
+  const section = SECTIONS[adminState.active];
+  document.title = `Vidora — ${section.title} · 管理員後台`;
+  $admin("#pageTitle").textContent = section.title;
+  $admin("#breadcrumbSection").textContent = section.title;
+  $admin("#sectionEyebrow").textContent = section.eyebrow;
+  $admin("#pageDescription").textContent = section.description;
+  $admin("#createButton").hidden = !section.create || !can(`${adminState.active}.write`);
+  $admin("#createButton").textContent = section.create || "新增";
+  $admin("#createButton").disabled = adminState.active === "backups" && adminState.backupRunning;
+  document.querySelectorAll("[data-section]").forEach((link: any) => {
+    if (link.dataset.section === adminState.active) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+}
+
+function loading(message = "正在載入資料…") {
+  const node = element("div", "loading-state");
+  const spinner = element("span", "spinner");
+  spinner.setAttribute("aria-hidden", "true");
+  node.append(spinner, element("p", "", message));
+  return node;
+}
+
+function emptyState(title: any = "目前沒有符合條件的紀錄", message: any = "試著調整篩選條件，或稍後重新整理。") {
+  const node = element("div", "empty-state");
+  const symbol = element("span", "empty-symbol", "◫");
+  symbol.setAttribute("aria-hidden", "true");
+  node.append(symbol, element("h2", "", title), element("p", "", message));
+  return node;
+}
+
+function failureState(message: any) {
+  const node = element("div", "failure-state panel");
+  node.append(element("h2", "", "暫時無法載入"), element("p", "", message), button("再試一次", () => loadSection(), "button secondary"));
+  return node;
+}
+
+function queryFor(section: any, pagination = true) {
+  const params = new URLSearchParams();
+  const page = adminState.pages[section];
+  for (const { key } of FILTERS[section] || []) {
+    const value = String(page.filters[key] ?? "").trim();
+    if (value) params.set(key, value);
+  }
+  // Exports stay one row per request, so the group param is only added for the list.
+  if (pagination && section === "usage") params.set("group", "video");
+  if (pagination) { params.set("limit", String(page.limit)); params.set("offset", String(page.offset)); }
+  return params.toString();
+}
+
+function listPayload(payload: any) {
+  if (!Array.isArray(payload.items) || !Number.isInteger(payload.total) || payload.total < 0
+    || !Number.isInteger(payload.limit) || payload.limit <= 0 || !Number.isInteger(payload.offset) || payload.offset < 0) {
+    throw new Error("清單資料格式不正確，請重新整理後重試。");
+  }
+  return payload;
+}
+
+function scheduleBackupPoll() {
+  clearTimeout(adminState.backupTimer);
+  adminState.backupTimer = null;
+  if (!adminState.authorized || adminState.active !== "backups" || !adminState.backupRunning) return;
+  adminState.backupTimer = setTimeout(() => {
+    adminState.backupTimer = null;
+    if (!adminState.authorized || adminState.active !== "backups") return;
+    if (adminState.editor || adminState.pending.size || adminState.confirm || document.hidden) scheduleBackupPoll();
+    else loadSection();
+  }, 3000);
+}
+
+async function loadSection() {
+  if (!adminState.authorized) return;
+  clearTimeout(adminState.backupTimer);
+  adminState.backupTimer = null;
+  clearTimeout(adminState.updateTimer);
+  const section = adminState.active;
+  const generation = ++adminState.generation;
+  adminState.controller?.abort();
+  const controller = new AbortController();
+  adminState.controller = controller;
+  $admin("#refreshButton").disabled = true;
+  $admin("#pageContent").setAttribute("aria-busy", "true");
+  $admin("#pageContent").replaceChildren(loading());
+  $admin("#pageStatus").textContent = "正在載入資料";
+  $admin("#updatedAt").textContent = "";
+  showNotice("");
+  try {
+    const query = adminState.pages[section] ? `?${queryFor(section, LIST_SECTIONS.has(section))}` : "";
+    let data;
+    let membershipSettings = null;
+    if (section === "roles") data = {};
+    else if (section === "users" && adminState.session?.admin_role === "admin") {
+      [data, membershipSettings] = await Promise.all([
+        api(`/api/admin/${section}${query}`, { signal: controller.signal }),
+        api("/api/admin/membership/settings", { signal: controller.signal }),
+      ]);
+    } else data = await api(`/api/admin/${section}${query}`, { signal: controller.signal });
+    if (!adminState.authorized || generation !== adminState.generation || section !== adminState.active) return;
+    let content;
+    if (section === "backups") {
+      adminState.backupRunning = data.running === true || data.items?.some((item: any) => item.status === "running");
+      $admin("#createButton").disabled = adminState.backupRunning;
+    }
+    if (LIST_SECTIONS.has(section)) {
+      listPayload(data);
+      if (data.total > 0 && data.offset >= data.total) {
+        adminState.pages[section].offset = Math.floor((data.total - 1) / data.limit) * data.limit;
+        return loadSection();
+      }
+      content = ["alerts", "backups", "pricing"].includes(section) ? renderOperationList(section, data) : renderList(section, data);
+      if (section === "users" && membershipSettings) content.prepend(renderMembershipSettings(membershipSettings));
+    } else if (["costs", "quality", "budgets"].includes(section)) content = renderOperationReport(section, data);
+    else if (section === "overview") content = renderOverview(data);
+    else if (section === "roles") content = renderRoles();
+    else if (section === "health") content = renderHealth(data);
+    else if (section === "updates") content = renderUpdates(data);
+    else if (section === "login-rate-limit") content = renderLoginRateLimit(data);
+    else if (section === "api-rate-limits") content = renderApiRateLimits(data);
+    else if (section === "web-search") content = renderWebSearch(data);
+    else content = renderRetention(data);
+    $admin("#pageContent").replaceChildren(content);
+    $admin("#updatedAt").textContent = `更新於 ${utcDate(new Date().toISOString())} ${timeLabel()}`;
+    $admin("#pageStatus").textContent = `${SECTIONS[section].title}已載入${LIST_SECTIONS.has(section) ? `，共 ${section === "usage" && data.grouped_by === "video" ? `${number(data.total)} 個影片、${number(data.events)} 筆請求` : `${number(data.total)} 筆`}` : ""}`;
+  } catch (error: any) {
+    if (error.name === "AbortError" || !adminState.authorized || generation !== adminState.generation) return;
+    $admin("#pageContent").replaceChildren(failureState(error.message));
+    $admin("#pageStatus").textContent = "載入失敗";
+  } finally {
+    if (generation === adminState.generation) {
+      $admin("#pageContent").setAttribute("aria-busy", "false");
+      $admin("#refreshButton").disabled = false;
+      scheduleBackupPoll();
+    }
+  }
+}
+
+function panelHeading(title: any, description: any, action?: any) {
+  const heading = element("div", "panel-heading");
+  const copy = element("div");
+  copy.append(element("h2", "", title));
+  if (description) copy.append(element("p", "", description));
+  heading.append(copy);
+  if (action) heading.append(action);
+  return heading;
+}
+
+// A table is a keyboard-focusable, named scroll region only while it really scrolls sideways; as cards (below)
+// or when it fits, it is just a table.
+function describeScroller(wrap: any) {
+  const scrolls = wrap.scrollWidth > wrap.clientWidth + 1;
+  for (const [name, value] of [["tabindex", "0"], ["role", "region"], ["aria-label", `${wrap.dataset.caption}，可水平捲動`]]) {
+    if (scrolls) wrap.setAttribute(name, value);
+    else wrap.removeAttribute(name);
+  }
+}
+const scrollWatcher = new ResizeObserver((entries) => entries.forEach(({ target }: any) => describeScroller(target.closest(".table-scroll"))));
+
+// Below 900px of table width admin.css reflows the rows into cards. That changes their display type, so the
+// table roles are explicit, and each cell carries its column title (data-label) for the card layout.
+function table(headers: any, rows: any, caption?: any) {
+  headers = headers.map(timeHeading);
+  const wrap = element("div", "table-scroll");
+  wrap.dataset.caption = caption;
+  const node = element("table", "data-table");
+  node.setAttribute("role", "table");
+  node.dataset.layout = headers.length > 2 ? "list" : "pairs";
+  node.append(element("caption", "sr-only", caption));
+  const head = element("thead");
+  head.setAttribute("role", "rowgroup");
+  const headRow = element("tr");
+  headRow.setAttribute("role", "row");
+  headers.forEach((title: any) => {
+    const th = element("th", "", title);
+    th.scope = "col";
+    th.setAttribute("role", "columnheader");
+    headRow.append(th);
+  });
+  head.append(headRow);
+  const body: any = element("tbody");
+  body.setAttribute("role", "rowgroup");
+  rows.forEach((cells: any) => {
+    const tr = element("tr");
+    tr.setAttribute("role", "row");
+    cells.forEach((value: any, index: any) => {
+      const td = element("td");
+      td.setAttribute("role", "cell");
+      td.dataset.label = headers[index] || "";
+      if (value && typeof value === "object") {
+        td.append(value);
+        // The cell that holds a row's buttons gets a full-width strip of its own in the card layout.
+        if (value.matches?.(".row-actions, button, a.button")) td.classList.add("cell-actions");
+      } else td.textContent = value === null || value === undefined || value === "" ? "—" : String(value);
+      tr.append(td);
+    });
+    body.append(tr);
+  });
+  node.append(head, body);
+  wrap.append(node);
+  scrollWatcher.observe(wrap);
+  scrollWatcher.observe(node);
+  return wrap;
+}
+
+function sectionLink(section: any, label: any, className = "button text small") {
+  const link: any = element("a", className, label);
+  link.href = `#${section}`;
+  link.addEventListener("click", (event: any) => { event.preventDefault(); navigate(section); });
+  return link;
+}
+
+function renderOverview(data: any) {
+  if (!data.stats || !Array.isArray(data.trend) || !Array.isArray(data.services)) throw new Error("總覽資料格式不正確。");
+  const root = element("div");
+  const stats = data.stats;
+  const metrics = element("div", "metrics-grid");
+  const period = `${number(data.period_days)} 天`;
+  [
+    ["AI 請求", number(stats.requests), `近 ${period} · 包含所有請求狀態`, ""],
+    ["服務錯誤", number(stats.errors), `近 ${period} · 待追蹤與已處理`, "warning"],
+    ["AI 請求成功率", stats.success_rate === null || stats.success_rate === undefined ? "—" : `${number(stats.success_rate)}%`, `近 ${period} · 伺服器彙總`, ""],
+    ["進行中的工作", number(stats.active_jobs), "跨使用者 · 排隊與執行中", ""],
+  ].forEach(([label, value, caption, tone]: any) => {
+    const card = element("div", `metric ${tone}`);
+    const labelNode = element("p", "metric-label");
+    labelNode.append(element("span", "metric-dot"), document.createTextNode(label));
+    card.append(labelNode, element("strong", "metric-value", value), element("p", "metric-caption", caption));
+    metrics.append(card);
+  });
+  root.append(metrics);
+  const grid = element("div", "overview-grid");
+  const trend = element("section", "panel");
+  trend.append(panelHeading("AI 請求趨勢", `近 ${period} · 每日請求與錯誤數`), renderTrend(data.trend));
+  const resources = element("section", "panel");
+  resources.append(panelHeading("工作區資源", "真實用量，不推估 API 費用"));
+  const meta = element("div", "overview-meta");
+  const dl = element("dl");
+  [["使用者總數", stats.users], ["啟用中的使用者", stats.enabled_users], ["輸入 Token", stats.input_tokens], ["輸出 Token", stats.output_tokens]].forEach(([label, value]: any) => {
+    const row = element("div");
+    row.append(element("dt", "", label), element("dd", "", number(value)));
+    dl.append(row);
+  });
+  meta.append(dl, element("p", "inline-note", "Token 僅計入供應商有回報的數據；未提供以「—」表示。不換算或推估實際帳單金額。"));
+  const links = element("div", "quick-links");
+  links.append(sectionLink("usage", "查看使用紀錄 →"), sectionLink("errors", "檢查錯誤 →"));
+  meta.append(links);
+  resources.append(meta);
+  grid.append(trend, resources);
+  root.append(grid);
+  const services = element("section", "panel");
+  services.append(panelHeading("AI 服務配置", "有效的預設服務決定目前可使用的能力", sectionLink("services", "管理服務 →")));
+  if (!data.services.length) services.append(emptyState("尚未設定 AI 服務", "請前往 AI 服務管理新增服務，或檢查部署環境設定。"));
+  else services.append(table(["服務", "類型 / 模型", "設定來源", "目前狀態"], data.services.map((service: any) => [
+    cellLines(service.name, service.base_url), cellLines(kindLabel(service.kind), `${service.model} · ${protocolLabel(service.protocol)}`), sourceLabel(service.source), serviceState(service),
+  ]), "AI 服務配置"));
+  root.append(services);
+  return root;
+}
+
+function renderTrend(items: any) {
+  if (!items.length) return emptyState("尚無每日用量數據", "開始使用 AI 服務後，實際的請求趨勢將顯示於此。 ");
+  const wrap = element("div", "chart-wrap");
+  const legend = element("div", "chart-legend");
+  for (const [label, tone] of [["請求", ""], ["錯誤", "error"]]) {
+    const labelNode = element("span");
+    labelNode.append(element("i", `legend-dot ${tone}`), document.createTextNode(label));
+    legend.append(labelNode);
+  }
+  const maximum = Math.max(1, ...items.flatMap((item: any) => [Number(item.requests) || 0, Number(item.errors) || 0]));
+  const chart = element("div", "trend-chart");
+  chart.setAttribute("aria-hidden", "true");
+  items.forEach((item: any) => {
+    const column = element("div", "trend-column");
+    column.title = `${item.day} UTC：${number(item.requests)} 次請求、${number(item.errors)} 個錯誤`;
+    for (const [key, tone] of [["requests", ""], ["errors", "error"]]) {
+      const bar = element("span", `trend-bar ${tone}`);
+      bar.style.height = `${Math.max(0, Math.min(100, Number(item[key]) / maximum * 100))}%`;
+      column.append(bar);
+    }
+    chart.append(column);
+  });
+  const axis = element("div", "chart-axis");
+  const dates = [items[0].day, items[Math.floor((items.length - 1) / 2)].day, items[items.length - 1].day];
+  dates.forEach((day) => axis.append(element("span", "", `${day} UTC`)));
+  const details = element("details", "chart-data");
+  details.append(element("summary", "", "查看每日數據表"), table(["日期（UTC）", "請求數", "錯誤數"], items.map((item: any) => [item.day, number(item.requests), number(item.errors)]), "每日 AI 請求與錯誤"));
+  wrap.append(legend, chart, axis, element("p", "chart-summary", `每日最高 ${number(Math.max(...items.map((item: any) => Number(item.requests) || 0)))} 次請求；完整數值可展開下方表格。`), details);
+  return wrap;
+}
+
+function serviceState(service: any) {
+  const wrap = element("div", "badge-stack");
+  if (service.effective) wrap.append(badge("目前生效", "ok"));
+  else if (!service.enabled) wrap.append(badge("已停用"));
+  else if (!service.key_available) wrap.append(badge("金鑰不可用", "warning"));
+  else wrap.append(badge("待命"));
+  if (service.is_default) wrap.append(badge("預設", "teal"));
+  return wrap;
+}
+
+function renderFilters(section: any) {
+  if (!FILTERS[section].length) return null;
+  const form = element("form", "filter-bar");
+  form.setAttribute("aria-label", `${SECTIONS[section].title}篩選`);
+  const controls: any = {};
+  FILTERS[section].forEach((spec: any) => {
+    const field = element("label", `filter-field${spec.type === "search" ? " search" : ""}`, spec.label);
+    const input = spec.choices ? element("select") : element("input");
+    input.name = spec.key;
+    if (spec.choices) spec.choices.forEach(([value, label]: any) => {
+      const option = element("option", "", label);
+      option.value = value;
+      input.append(option);
+    });
+    else { input.type = spec.type; input.maxLength = 200; input.placeholder = spec.placeholder || ""; }
+    input.value = adminState.pages[section].filters[spec.key] || "";
+    controls[spec.key] = input;
+    field.append(input);
+    form.append(field);
+  });
+  const error: any = element("p", "filter-validation");
+  error.setAttribute("role", "alert");
+  error.hidden = true;
+  const actions = element("div", "filter-actions");
+  const apply = element("button", "button secondary", "套用篩選");
+  apply.type = "submit";
+  actions.append(apply, button("重設", () => {
+    adminState.pages[section].filters = {};
+    adminState.pages[section].offset = 0;
+    loadSection();
+  }, "button text"));
+  form.append(actions, error);
+  form.addEventListener("submit", (event: any) => {
+    event.preventDefault();
+    const values = Object.fromEntries(Object.entries(controls).map(([key, input]: any) => [key, input.value.trim()]));
+    if (values.start && values.end && values.start >= values.end) {
+      error.textContent = "品質分析起日須早於不含當日的結束日期，最多 93 天。";
+      error.hidden = false;
+      controls.start.focus();
+      return;
+    }
+    if (values.from && values.to && values.from > values.to) {
+      error.textContent = "起始日期不能晚於結束日期。日期範圍以 UTC 計算，包含起訖兩日。";
+      error.hidden = false;
+      controls.from.focus();
+      return;
+    }
+    adminState.pages[section].filters = values;
+    adminState.pages[section].offset = 0;
+    loadSection();
+  });
+  return form;
+}
+
+function renderList(section: any, data: any) {
+  const root = element("div");
+  const notes: any = {
+    activity: "僅完整管理員可查看，保存最近 90 天並自動清理。觀看詳情含開始、暫停、跳轉、結束與播放回報；以實播時間累計，不計暫停或拖曳。AskAI 詳情包含提問全文與處理結果，清除個人對話不會刪除此紀錄。不保存 AI 回答或原始瀏覽器識別資訊。使用者為實際操作者；匿名／未知無法可靠跨工作階段辨識。依最後更新排序；日期篩選依紀錄開始時間，含起訖兩日（UTC）。升級前未收集的事件與提問無法還原。",
+    users: "管理角色由部署環境授權，無法在此授予或移除；營運僅可編輯一般使用者，唯讀角色顯示遮蔽紀錄。額度按 UTC 月份計算；留白代表不限次數，0 代表禁止新 AI 請求。",
+    services: "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。連線測試會讀取 models，並為對話服務送出 SAY HI 測試推論以顯示回覆；推論會計入 AI 使用紀錄與配額，但不保存提示詞或回覆。轉錄服務請使用測試轉錄驗證實際推論，音訊與逐字稿不會保存。",
+    keys: "新增金鑰需要部署設定 VIDORA_KEY_ENCRYPTION_KEY，後端以 AES-GCM 加密儲存。環境金鑰只能檢視狀態；使用中的金鑰無法刪除，請先解除服務綁定。",
+    usage: "僅儲存請求中繼資料，不包含提示詞、模型回答、圖片或音訊。依影片 ID 分組列出；展開影片會載入其 AI 事件，事件可再展開查看完整詳情。Token 未回報時顯示「—」，不推估實際帳單費用。日期為含起訖兩日的 UTC 日期。",
+    errors: "顯示經遮蔽的錯誤摘要，不提供原始追蹤堆疊。標記已處理只更新追蹤狀態，不會重新執行原工作。日期範圍包含起訖兩日（UTC）。",
+    audit: "此清單唯讀；管理員操作與 CSV 匯出會留下紀錄。日期範圍包含起訖兩日（UTC）。",
+    jobs: "這是跨使用者的工作清單，僅提供工作與影片中繼資料，不顯示私人逐字稿。轉錄失敗會依下方管理設定等待後重試，已完成片段會保存供續跑；取消與人工重試仍可能再次使用工作擁有者的 AI 請求額度。",
+  };
+  root.append(element("p", "inline-note", notes[section]));
+  const panel = element("section", "panel");
+  const filters = renderFilters(section);
+  if (filters) panel.append(filters);
+  const toolbar = element("div", "list-toolbar");
+  const first = data.total ? data.offset + 1 : 0;
+  const last = data.offset + data.items.length;
+  const grouped = section === "usage" && data.grouped_by === "video";
+  const summaryText = grouped
+    ? `共 ${number(data.total)} 個影片 · ${number(data.events)} 筆請求${data.total ? ` · 顯示 ${number(first)}–${number(last)} 個影片` : ""}`
+    : `共 ${number(data.total)} 筆${data.total ? ` · 顯示 ${number(first)}–${number(last)} 筆` : ""}`;
+  toolbar.append(element("p", "list-summary", summaryText));
+  if (section === "jobs" && can("settings.write")) {
+    toolbar.append(opsSettingsButton("轉錄重試設定", openTranscriptionRetrySettings));
+  }
+  if (SECTIONS[section].export && can("exports.read")) {
+    const link: any = element("a", "button secondary small", "↓ 匯出 CSV");
+    const query = queryFor(section, false);
+    link.href = `/api/admin/export/${section}${query ? `?${query}` : ""}`;
+    link.setAttribute("download", "");
+    toolbar.append(link);
+  }
+  panel.append(toolbar);
+  if (SECTIONS[section].export && can("exports.read")) panel.append(element("p", "export-note", "匯出已套用的篩選條件，最多 10,000 筆。日期與時間使用 UTC；檔案可能包含個人資料，請妥善保管。"));
+  if (!data.items.length) panel.append(emptyState(section === "keys" ? "尚無可管理的金鑰" : "目前沒有符合條件的紀錄", section === "users" ? "使用「新增使用者」授權帳號，或調整搜尋關鍵字。" : "試著調整篩選條件，或稍後重新整理。"));
+  else if (grouped) panel.append(renderUsageGroups(data));
+  else {
+    const { headers, rows } = listRows(section, data.items);
+    panel.append(table(headers, rows, SECTIONS[section].title));
+  }
+  panel.append(renderPagination(section, data));
+  root.append(panel);
+  return root;
+}
+
+function renderPagination(section: any, data: any) {
+  const node = element("div", "pagination");
+  const sizeLabel = element("label", "page-size", "每頁");
+  const size = element("select");
+  size.setAttribute("aria-label", `${SECTIONS[section].title}每頁筆數`);
+  [25, 50, 100].forEach((value) => {
+    const option = element("option", "", `${value} 筆`);
+    option.value = String(value);
+    size.append(option);
+  });
+  size.value = String(adminState.pages[section].limit);
+  size.addEventListener("change", () => {
+    adminState.pages[section].limit = Number(size.value);
+    adminState.pages[section].offset = 0;
+    loadSection();
+  });
+  sizeLabel.append(size);
+  const controls: any = element("div", "pagination-buttons");
+  const previous = button("← 上一頁", () => {
+    adminState.pages[section].offset = Math.max(0, data.offset - data.limit);
+    loadSection();
+  }, "button secondary small");
+  previous.disabled = data.offset === 0;
+  const next = button("下一頁 →", () => {
+    adminState.pages[section].offset = data.offset + data.limit;
+    loadSection();
+  }, "button secondary small");
+  next.disabled = data.offset + data.items.length >= data.total;
+  controls.append(previous, element("span", "", `${Math.floor(data.offset / data.limit) + 1} / ${Math.max(1, Math.ceil(data.total / data.limit))} 頁`), next);
+  node.append(sizeLabel, controls);
+  return node;
+}
+
+function actionGroup(...actions: any[]) {
+  const node = element("div", "row-actions");
+  node.append(...actions.filter(Boolean));
+  return node;
+}
+
+function quotaCell(user: any) {
+  const node = element("div");
+  const unlimited = user.monthly_limit === null || user.monthly_limit === undefined;
+  node.append(element("span", "quota-label", `${number(user.month_used)} / ${unlimited ? "不限" : number(user.monthly_limit)}`));
+  if (!unlimited && Number.isFinite(Number(user.month_used))) {
+    const track = element("div", "quota-track");
+    const exceeded = Number(user.month_used) >= Number(user.monthly_limit);
+    const fill = element("div", `quota-fill${exceeded ? " exceeded" : ""}`);
+    const percentage = Number(user.monthly_limit) === 0 ? 100 : Math.min(100, Number(user.month_used) / Number(user.monthly_limit) * 100);
+    fill.style.width = `${Math.max(0, percentage)}%`;
+    track.setAttribute("aria-hidden", "true");
+    track.append(fill);
+    node.append(track);
+  }
+  node.append(element("span", "cell-secondary", "UTC 本月 · 請求次數"));
+  return node;
+}
+
+function activityType(type: any) {
+  return ({ watch: "觀看紀錄", login: "登入紀錄", ai: "AI 使用紀錄" } as any)[type] || "未知活動";
+}
+
+function activityOwner(row: any) {
+  return row.viewer_type === "anonymous" ? "匿名訪客" : row.viewer_type === "unknown" ? "未知使用者" : row.owner || "未知使用者";
+}
+
+function activitySeconds(value: any) {
+  if (!Number.isFinite(value)) return "—";
+  const seconds = Math.max(0, Math.floor(value));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function activityFields(row: any) {
+  const fields = [["紀錄 ID", row.id], ["活動類型", activityType(row.type)], ["使用者", activityOwner(row)],
+    ["時間（UTC）", utcDate(row.created_at)], ["最後更新（UTC）", utcDate(row.updated_at)],
+    ["影片名稱", row.video_title], ["影片 ID", row.video_id], ["分享 ID", row.share_id]];
+  if (row.type === "watch") fields.push(["播放狀態", ({ playing: "播放中", paused: "已暫停", ended: "已結束" } as any)[row.status] || row.status],
+    ["累計觀看時間", activitySeconds(row.watch_seconds)], ["播放位置", `${activitySeconds(row.position)} / ${activitySeconds(row.duration)}`],
+    ["播放位置百分比", row.progress == null ? "—" : `${number(row.progress)}%`], ["播放工作階段", row.session_id],
+    ["已接收事件數", number(row.event_count)], ["回報狀態", watchReporting(row)]);
+  else if (row.type === "login") fields.push(["登入結果", row.status === "success" ? "成功" : "失敗"], ["IP 位址", row.ip_address],
+    ["裝置", row.device_type], ["瀏覽器", [row.device?.browser, row.device?.version].filter(Boolean).join(" ")],
+    ["作業系統", row.device?.os], ["風險等級", row.risk], ["失敗原因", row.reason, true]);
+  else fields.push(["請求狀態", ({ success: "成功", error: "失敗", blocked: "已阻擋", running: "進行中", retrieval: "字幕檢索", cancelled: "已取消" } as any)[row.status] || row.status],
+    ["操作", row.operation], ["服務", row.service_name], ["服務類型", kindLabel(row.kind)], ["模型", row.model],
+    ["耗時", duration(row.duration_ms)], ["輸入 Token", number(row.input_tokens)], ["輸出 Token", number(row.output_tokens)], ["總 Token", number(row.total_tokens)],
+    ["提問時影片位置", row.snapshot_time_ms == null ? "—" : activitySeconds(row.snapshot_time_ms / 1000)],
+    ["提問全文", row.question ?? "未收集（舊紀錄或非 AskAI 操作）", true]);
+  return fields;
+}
+
+function watchReporting(row: any) {
+  return row.status === "playing" && Date.now() - Date.parse(row.updated_at) > 60000
+    ? "回報中斷（最後回報為播放中，不代表仍在觀看）" : "以最後收到的事件為準";
+}
+
+async function userActivity(owner: any) {
+  if (!canView("activity")) return;
+  adminState.pages.activity.filters = { owner };
+  adminState.pages.activity.offset = 0;
+  if (adminState.active === "activity") await loadSection();
+  else await navigate("activity");
+}
+
+function showActivity(row: any) {
+  showRecord(activityType(row.type), activityFields(row));
+  if (row.type !== "watch") return;
+  const generation = adminState.detailGeneration;
+  const root = element("section");
+  $admin("#detailContent").append(root);
+  let request = 0;
+  async function load(offset = 0) {
+    const current = ++request;
+    root.replaceChildren(element("p", "inline-note", "正在載入觀看事件…"));
+    try {
+      const data = await api(`/api/admin/activity/watch/${encodeURIComponent(row.id)}/events?limit=100&offset=${offset}`);
+      if (generation !== adminState.detailGeneration || current !== request || !adminState.authorized) return;
+      const labels: any = { start: "開始／恢復播放", heartbeat: "播放回報", pause: "暫停／緩衝", seek: "跳轉", ended: "結束／離開", snapshot: "歷史摘要" };
+      root.replaceChildren(element("h3", "", "觀看事件時間軸"), element("p", "inline-note",
+        `${data.history_complete ? "" : "此紀錄包含升級前摘要，無法還原先前逐次事件。"}僅列出實際接收的事件；瀏覽器強制關閉或離線離頁可能無法回報，不會推測補齊。時間為事件發生時間，接收時間可辨識延遲補送。`));
+      root.append(table(["事件時間（UTC）", "接收時間（UTC）", "事件", "播放位置", "累計實播"], data.items.map((event: any) => [
+        utcDate(event.created_at), utcDate(event.received_at), `${event.sequence == null ? "" : `#${event.sequence + 1} `}${labels[event.event] || event.event}`,
+        `${activitySeconds(event.position)} / ${activitySeconds(event.duration)}`, activitySeconds(event.watch_seconds),
+      ]), "觀看事件"));
+      const previous = button("← 上一頁", () => load(Math.max(0, offset - data.limit)), "button secondary small");
+      const next = button("下一頁 →", () => load(offset + data.limit), "button secondary small");
+      previous.disabled = offset === 0;
+      next.disabled = offset + data.items.length >= data.total;
+      root.append(actionGroup(previous, element("span", "", `共 ${number(data.total)} 筆 · 第 ${Math.floor(offset / data.limit) + 1} 頁`), next));
+    } catch (error: any) {
+      if (generation === adminState.detailGeneration && current === request && adminState.authorized) root.replaceChildren(
+        element("p", "inline-note", error.message), button("重新載入", () => load(offset)));
+    }
+  }
+  load();
+}
+
+function activityRow(row: any) {
+  const activity = cellLines(row.type === "watch" ? "播放影片" : row.type === "login" ? `${row.device?.browser || row.device_type || "登入"} · ${row.ip_address || "—"}` : row.operation || kindLabel(row.kind), row.video_title || row.video_id);
+  const result = element("div", "badge-stack");
+  result.append(statusBadge(row.status));
+  if (row.type === "watch") result.append(element("span", "cell-secondary", `觀看 ${activitySeconds(row.watch_seconds)} · 位置 ${activitySeconds(row.position)} / ${activitySeconds(row.duration)}`));
+  else if (row.type === "ai") result.append(element("span", "cell-secondary", row.kind === "retrieval" ? "未呼叫模型 · 不計 AI 用量" : `${row.model || "—"} · ${duration(row.duration_ms)}`));
+  else if (row.reason) result.append(element("span", "cell-secondary", row.reason));
+  if (row.type === "watch" && watchReporting(row).startsWith("回報中斷")) result.append(badge("回報中斷", "muted"));
+  if (row.type === "ai" && row.question) activity.append(element("span", "cell-secondary cell-summary", row.question.slice(0, 120) + (row.question.length > 120 ? "…" : "")));
+  return [utcDate(row.updated_at), cellLines(activityOwner(row), activityType(row.type)), activity, result,
+    actionGroup(button("詳情", () => showActivity(row)), row.viewer_type === "account" && button("使用者紀錄", () => userActivity(row.owner)))];
+}
+
+function listRows(section: any, items: any) {
+  if (section === "activity") return { headers: ["最後更新（UTC）", "使用者 / 類型", "活動 / 影片", "結果 / 進度", "操作"], rows: items.map(activityRow) };
+  if (section === "users") return {
+    headers: ["使用者", "存取權限", "每月 AI 額度", "影片", "最近登入（UTC）", "操作"],
+    rows: items.map((user: any) => {
+      const identity = cellLines(user.display_name || user.email, user.email);
+      identity.append(element("span", "cell-secondary", sourceLabel(user.source)));
+      const access = element("div", "badge-stack");
+      access.append(badge(user.enabled ? "已啟用" : "已停用", user.enabled ? "ok" : "muted"));
+      if (user.admin_role || user.is_admin) access.append(badge(ROLE_LABELS[user.admin_role] || "完整管理員", "teal"));
+      access.append(badge(({ admin: "產品管理員", user: "使用者", guest: "訪客" } as any)[user.membership_role] || "使用者", "muted"));
+      const quota = quotaCell(user);
+      if (user.membership_role === "guest") {
+        const guestLimit = user.guest_effective_limit == null ? "不限" : number(user.guest_effective_limit);
+        quota.append(element("span", "cell-secondary", `訪客額度 · ${guestLimit} / 月`));
+      }
+      return [identity, access, quota, number(user.video_count), utcDate(user.last_login_at), canManageUser(user) ? actionGroup(
+        button("編輯", () => openUserEditor(user)),
+        canView("activity") && button("活動紀錄", () => userActivity(user.email)),
+        adminState.session?.admin_role === "admin" && button("管理分享", () => openUserShares(user)),
+        button("撤銷登入", (event: any) => runAction(event.currentTarget, {
+          title: "撤銷此使用者的所有登入？", message: `${user.email} 的所有裝置將需要重新登入。此操作不會刪除帳號、影片或檔案。${user.email === adminState.session?.email ? "\n這也包含你目前的管理員工作階段。" : ""}`,
+          path: `/api/admin/users/${encodeURIComponent(user.email)}/revoke-sessions`, success: "已撤銷此帳號的所有登入。",
+          after: user.email === adminState.session?.email ? () => setAuthGate("你已撤銷目前帳號的所有登入，請重新登入。") : null,
+        }), "button text small subtle-danger"),
+      ) : element("span", "cell-secondary", "唯讀")];
+    }),
+  };
+  if (section === "services") return {
+    headers: ["服務 / 端點", "類型 / 模型", "金鑰綁定", "目前狀態", "來源", "操作"],
+    rows: items.map((service: any) => [
+      cellLines(service.name, service.base_url), cellLines(kindLabel(service.kind), `${service.model} · ${protocolLabel(service.protocol)}`),
+      cellLines(service.key_id || "未綁定", service.key_available ? "金鑰可用" : "金鑰未設定或已停用", true),
+      serviceState(service), badge(service.read_only ? "環境 · 唯讀" : sourceLabel(service.source), service.read_only ? "muted" : "teal"),
+      can("services.write") ? actionGroup(
+        button(service.read_only ? "建立自訂設定" : "編輯", () => openServiceEditor(service, Boolean(service.read_only))),
+        button("測試連線", (event: any) => testService(service, event.currentTarget)),
+        service.kind === "transcription" && button("測試轉錄", (event: any) => chooseTranscriptionSample(service, event.currentTarget)),
+        !service.read_only && button("刪除", (event: any) => runAction(event.currentTarget, {
+          title: "刪除這個 AI 服務？", message: `將移除「${service.name}」的後台設定，保留既有紀錄及金鑰。若同類型已無後台服務，可恢復使用環境服務；否則須確認仍有啟用中的預設服務。`,
+          path: `/api/admin/services/${encodeURIComponent(service.id)}`, method: "DELETE", success: "已刪除 AI 服務，請確認預設服務狀態。",
+        }), "button text small subtle-danger"),
+      ) : element("span", "cell-secondary", "唯讀"),
+    ]),
+  };
+  if (section === "keys") return {
+    headers: ["金鑰名稱", "遮罩 / 指紋", "狀態", "服務綁定", "最後使用（UTC）", "操作"],
+    rows: items.map((key: any) => [
+      cellLines(key.name, key.read_only ? "環境設定 · 唯讀" : "AES-GCM 加密儲存"), cellLines(key.masked || "僅顯示狀態", key.fingerprint ? `指紋 ${key.fingerprint}` : "未提供指紋", true),
+      badge(key.enabled ? "已啟用" : "已停用 / 未設定", key.enabled ? "ok" : "muted"), number(key.service_count), utcDate(key.last_used_at),
+      key.read_only ? element("span", "cell-secondary", "請於部署環境變更") : actionGroup(
+        button("編輯 / 輪替", () => openKeyEditor(key)),
+        button("刪除", (event: any) => runAction(event.currentTarget, {
+          title: "永久刪除這把 AI 金鑰？", message: `將刪除「${key.name}」的加密金鑰。刪除後無法還原；使用中的金鑰須先解除服務綁定。`,
+          path: `/api/admin/keys/${encodeURIComponent(key.id)}`, method: "DELETE", success: "已刪除 AI 金鑰。",
+        }), "button text small subtle-danger"),
+      ),
+    ]),
+  };
+  if (section === "usage") return {
+    headers: ["使用者 / 時間（UTC）", "服務 / 模型", "操作", "結果", "Token（輸入 / 輸出）", "耗時", "詳情"],
+    rows: items.map((row: any) => [
+      cellLines(row.owner, utcDate(row.created_at)), cellLines(row.service_name || row.service_id || "未指定服務", `${kindLabel(row.kind)} · ${row.model || "未提供模型"}`),
+      row.operation, statusBadge(row.status), `${number(row.input_tokens)} / ${number(row.output_tokens)}`, duration(row.duration_ms),
+      button("檢視", () => showRecord("AI 請求詳情", usageFields(row))),
+    ]),
+  };
+  if (section === "errors") return {
+    headers: ["錯誤摘要", "來源 / 操作", "使用者", "處理狀態", "發生時間（UTC）", "操作"],
+    rows: items.map((row: any) => [
+      element("span", "cell-summary", row.message || "未提供摘要"), cellLines(sourceLabel(row.source), row.operation), row.owner || "—", badge(row.resolved ? "已處理" : "待處理", row.resolved ? "ok" : "warning"), utcDate(row.created_at),
+      actionGroup(button("詳情", () => showRecord("服務錯誤詳情", errorFields(row))), can("errors.write") && button(row.resolved ? "重新開啟" : "標記已處理", (event: any) => runAction(event.currentTarget, {
+        path: `/api/admin/errors/${encodeURIComponent(row.id)}`, method: "PUT", body: { resolved: !row.resolved }, success: row.resolved ? "已重新開啟此錯誤。" : "已標記為已處理。",
+      }))),
+    ]),
+  };
+  if (section === "audit") return {
+    headers: ["執行者", "操作", "對象", "摘要", "時間（UTC）", "詳情"],
+    rows: items.map((row: any) => [
+      row.actor || "—", row.action, element("span", "cell-mono", row.target || "—"), element("span", "cell-summary", detailText(row.detail)), utcDate(row.created_at),
+      button("檢視", () => showRecord("管理操作詳情", [["紀錄 ID", row.id], ["執行者", row.actor], ["操作", row.action], ["對象", row.target], ["時間（UTC）", utcDate(row.created_at)], ["變更摘要", detailText(row.detail), true]])),
+    ]),
+  };
+  return {
+    headers: ["影片 / 擁有者", "工作", "狀態 / 進度", "嘗試次數", "更新時間（UTC）", "操作"],
+    rows: items.map((job: any) => {
+      const progress = element("div");
+      progress.append(statusBadge(job.status));
+      if (job.progress !== null && job.progress !== undefined && Number.isFinite(Number(job.progress))) {
+        const percent = Math.max(0, Math.min(100, Number(job.progress)));
+        progress.append(element("span", "cell-secondary", `${number(percent)}%${job.step ? ` · ${job.step}` : ""}`));
+        const track = element("div", "job-progress");
+        track.setAttribute("aria-hidden", "true");
+        const fill = element("div", "job-progress-fill");
+        fill.style.width = `${percent}%`;
+        track.append(fill);
+        progress.append(track);
+      }
+      return [cellLines(job.video_title || "未提供影片標題", job.owner), cellLines(kindLabel(job.kind), job.id, true), progress, number(job.attempt), utcDate(job.updated_at), actionGroup(
+        button("詳情 / 日誌", () => showJob(job)),
+        can("jobs.write") && ["queued", "running"].includes(job.status) && button("取消", (event: any) => runAction(event.currentTarget, {
+          title: "取消這個使用者的工作？", message: `擁有者：${job.owner}\n影片：${job.video_title || job.video_id}\n工作將停止繼續處理；已完成的步驟與既有檔案不會被刪除。已送出的 AI 請求可能仍會完成。`,
+          path: `/api/admin/jobs/${encodeURIComponent(job.id)}/cancel`, success: "已送出取消工作要求。",
+        }), "button text small subtle-danger"),
+        can("jobs.write") && ["failed", "cancelled"].includes(job.status) && button("重試", (event: any) => runAction(event.currentTarget, {
+          title: "以原擁有者的身分重試工作？", message: `擁有者：${job.owner}\n影片：${job.video_title || job.video_id}\n重試可能再次送出 AI 請求並計入該使用者的每月額度。`,
+          path: `/api/admin/jobs/${encodeURIComponent(job.id)}/retry`, success: "已將工作加入重試佇列。",
+        })),
+      )];
+    }),
+  };
+}
+
+const USAGE_NO_VIDEO = "__none__";
+
+function renderUsageGroups(data: any) {
+  const list = element("div", "usage-groups");
+  data.items.forEach((group: any) => list.append(usageGroup(group, adminState.generation)));
+  return list;
+}
+
+function usageGroup(group: any, generation: any) {
+  const node = element("details", "usage-group");
+  const summary = element("summary", "usage-group-summary");
+  const identity = element("div", "usage-group-identity");
+  identity.append(
+    element("span", "usage-group-id", group.video_id || "未指定影片"),
+    element("span", "usage-group-title", group.video_title || "尚無影片標題"),
+  );
+  const stats = element("div", "usage-group-stats");
+  stats.append(
+    element("span", "usage-group-count", `${number(group.events)} 筆事件`),
+    group.errors ? badge(`${number(group.errors)} 失敗`, "error") : badge("全部成功", "ok"),
+    element("span", "usage-group-time", `${utcDate(group.first_at)} – ${utcDate(group.last_at)}`),
+  );
+  summary.append(identity, stats);
+  const body: any = element("div", "usage-group-body");
+  node.append(summary, body);
+  node.addEventListener("toggle", () => {
+    if (!node.open || node.dataset.loaded) return;
+    node.dataset.loaded = "1";
+    loadUsageGroup(group, body, generation);
+  });
+  return node;
+}
+
+async function loadUsageGroup(group: any, body: any, generation: any) {
+  const limit = 25;
+  const events = element("div", "usage-events");
+  const footer = element("div", "usage-group-footer");
+  const status = element("span", "usage-group-status", "正在載入事件…");
+  const more = button("載入更多事件", () => void fetchPage());
+  footer.append(status, more);
+  more.hidden = true;
+  body.replaceChildren(events, footer);
+  let offset = 0;
+  let busy = false;
+
+  async function fetchPage() {
+    if (busy || generation !== adminState.generation) return;
+    busy = true;
+    more.disabled = true;
+    const params = new URLSearchParams({
+      video_id: group.video_id ? String(group.video_id) : USAGE_NO_VIDEO,
+      limit: String(limit), offset: String(offset),
+    });
+    try {
+      const data = listPayload(await api(`/api/admin/usage?${params}`));
+      if (generation !== adminState.generation || !adminState.authorized) return;
+      data.items.forEach((row: any) => events.append(usageEvent(row)));
+      offset += data.items.length;
+      more.hidden = offset >= data.total;
+      status.textContent = data.total ? `已載入 ${number(offset)} / ${number(data.total)} 筆事件` : "此影片尚無 AI 事件。";
+    } catch (error: any) {
+      if (generation !== adminState.generation || !adminState.authorized) return;
+      more.hidden = false;
+      status.textContent = `事件載入失敗：${error.message}`;
+    } finally {
+      if (generation === adminState.generation) more.disabled = false;
+      busy = false;
+    }
+  }
+
+  await fetchPage();
+}
+
+function usageEvent(row: any) {
+  const node = element("details", "usage-event");
+  const summary = element("summary", "usage-event-summary");
+  summary.append(
+    element("span", "usage-event-title", `${kindLabel(row.kind)} · ${row.operation || "未指定操作"}`),
+    statusBadge(row.status),
+    element("span", "usage-event-metric", `Token ${number(row.input_tokens)} / ${number(row.output_tokens)}`),
+    element("span", "usage-event-metric", duration(row.duration_ms)),
+    element("time", "usage-event-time", utcDate(row.created_at)),
+  );
+  const body: any = element("div", "usage-event-body");
+  body.append(fieldDetails(usageFields(row)));
+  node.append(summary, body);
+  return node;
+}
+
+function detailText(value: any) {
+  if (value === null || value === undefined || value === "") return "—";
+  return typeof value === "object" ? JSON.stringify(value, null, 2) : String(value);
+}
+
+function usageFields(row: any) {
+  return [["紀錄 ID", row.id], ["使用者", row.owner], ["服務", row.service_name || row.service_id], ["服務類型", kindLabel(row.kind)], ["模型", row.model], ["操作", row.operation], ["結果", row.status], ["耗時", duration(row.duration_ms)], ["輸入 Token", number(row.input_tokens)], ["輸出 Token", number(row.output_tokens)], ["影片 ID", row.video_id], ["工作 ID", row.job_id], ["時間（UTC）", utcDate(row.created_at)], ["錯誤摘要", row.error, true]];
+}
+
+function errorFields(row: any) {
+  return [["紀錄 ID", row.id], ["使用者", row.owner], ["來源", sourceLabel(row.source)], ["操作", row.operation], ["服務 ID", row.service_id], ["工作 ID", row.job_id], ["影片 ID", row.video_id], ["狀態", row.resolved ? "已處理" : "待處理"], ["時間（UTC）", utcDate(row.created_at)], ["錯誤摘要", row.message, true]];
+}
+
+function fieldDetails(fields: any) {
+  const dl = element("dl", "detail-fields");
+  fields.forEach(([label, value, wide]: any) => {
+    const row = element("div", wide ? "wide" : "");
+    row.append(element("dt", "", timeHeading(label)), element("dd", "", value === null || value === undefined || value === "" ? "—" : String(value)));
+    dl.append(row);
+  });
+  return dl;
+}
+
+function showRecord(title: any, fields: any) {
+  adminState.detailGeneration += 1;
+  $admin("#detailTitle").textContent = title;
+  $admin("#detailContent").replaceChildren(fieldDetails(fields));
+  showDialog($admin("#detailDialog"));
+}
+
+async function runAction(trigger: any, options: any) {
+  const key: any = options.path;
+  if (!adminState.authorized || adminState.pending.has(key)) return;
+  const origin = adminState.active;
+  adminState.pending.add(key);
+  trigger.disabled = true;
+  try {
+    if (options.title && !await askConfirm(options.title, options.message, options.method === "DELETE" ? "確認刪除" : "確認執行")) return;
+    if (!adminState.authorized) return;
+    const result = await api(options.path, { method: options.method || "POST", ...(options.body === undefined ? {} : { body: options.body }) });
+    if (!adminState.authorized) return;
+    notifyAdmin(typeof options.success === "function" ? options.success(result) : options.success || "操作已完成。");
+    if (options.after) options.after(result);
+    if (adminState.authorized && adminState.active === origin) await loadSection();
+  } catch (error: any) {
+    if (adminState.authorized) {
+      if (adminState.active === origin) showNotice(error.message);
+      else notifyAdmin(error.message, true);
+    }
+  } finally {
+    adminState.pending.delete(key);
+    trigger.disabled = trigger === $admin("#createButton") && adminState.active === "backups" && adminState.backupRunning;
+  }
+}
+
+async function testService(service: any, trigger: any) {
+  const key: any = `test:${service.id}`;
+  if (adminState.pending.has(key)) return;
+  adminState.pending.add(key);
+  trigger.disabled = true;
+  const inference = service.kind === "chat";
+  showRecord("服務連線測試", [["服務", service.name], ["測試方式", inference ? "GET models，並送出 SAY HI 測試推論。" : "僅 GET models；轉錄推論請使用測試轉錄。"]]);
+  const generation = adminState.detailGeneration;
+  const output = element("div");
+  output.append(loading(inference ? "正在讀取模型清單並送出 SAY HI 測試推論…" : "正在讀取模型清單，檢查端點連線…"));
+  $admin("#detailContent").append(output);
+  try {
+    const result = await api(`/api/admin/services/${encodeURIComponent(service.id)}/test`, { method: "POST" });
+    if (generation !== adminState.detailGeneration || !adminState.authorized) return;
+    const reply = result.reply ? `\n測試回覆：${result.reply}` : "";
+    output.replaceChildren(element("p", `test-result${result.ok ? "" : " error"}`, `${result.ok ? "連線成功" : "連線未成功"}\n${result.message || ""}${reply}\n耗時：${duration(result.latency_ms)}\n這是連線測試，不代表實際推論品質或即時外部服務健康。`));
+  } catch (error: any) {
+    if (generation === adminState.detailGeneration && adminState.authorized) output.replaceChildren(element("p", "test-result error", error.message));
+  } finally { adminState.pending.delete(key); trigger.disabled = false; }
+}
+
+function chooseTranscriptionSample(service: any, trigger: any) {
+  const picker = element("input");
+  picker.type = "file";
+  picker.accept = ".wav,.mp3,.aiff,.aac,.ogg,.flac,.m4a,.opus,.webm";
+  picker.hidden = true;
+  picker.addEventListener("change", () => {
+    const file = picker.files?.[0];
+    picker.remove();
+    if (file) testTranscription(service, file, trigger);
+  }, { once: true });
+  picker.addEventListener("cancel", () => picker.remove(), { once: true });
+  document.body.append(picker);
+  picker.click();
+}
+
+async function testTranscription(service: any, file: any, trigger: any) {
+  const key: any = `transcription-test:${service.id}`;
+  if (adminState.pending.has(key)) return;
+  const dot = file.name.lastIndexOf(".");
+  const extension = dot > 0 ? file.name.slice(dot).toLowerCase() : "";
+  adminState.pending.add(key);
+  trigger.disabled = true;
+  showRecord("轉錄模型測試", [["服務", service.name], ["音訊樣本", file.name], ["資料處理", "使用實際轉錄推論；音訊與逐字稿均不會保存。"]]);
+  const generation = adminState.detailGeneration;
+  const output = element("div");
+  output.append(loading("正在使用所選模型測試音訊轉錄…"));
+  $admin("#detailContent").append(output);
+  try {
+    const result = await api(`/api/admin/services/${encodeURIComponent(service.id)}/test-transcription`, {
+      method: "POST", body: file, rawBody: true, contentType: "application/octet-stream",
+      headers: { "X-Audio-Extension": extension },
+    });
+    if (generation !== adminState.detailGeneration || !adminState.authorized) return;
+    output.replaceChildren(element("p", `test-result${result.ok ? "" : " error"}`, `${result.ok ? "轉錄測試成功" : "轉錄測試未成功"}\n${result.message || ""}\n耗時：${duration(result.latency_ms)} · 字元：${number(result.character_count)} · 片段：${number(result.segment_count)}`));
+  } catch (error: any) {
+    if (generation === adminState.detailGeneration && adminState.authorized) output.replaceChildren(element("p", "test-result error", error.message));
+  } finally { adminState.pending.delete(key); trigger.disabled = false; }
+}
+
+async function showJob(job: any) {
+  showRecord("背景工作詳情與日誌", [["工作 ID", job.id], ["影片 ID", job.video_id], ["影片標題", job.video_title], ["擁有者", job.owner], ["工作類型", kindLabel(job.kind)], ["狀態", job.status], ["處理步驟", job.step], ["嘗試次數", number(job.attempt)], ["建立時間（UTC）", utcDate(job.created_at)], ["更新時間（UTC）", utcDate(job.updated_at)], ["錯誤摘要", job.error, true]]);
+  const generation = adminState.detailGeneration;
+  const heading = element("div", "logs-heading");
+  heading.append(element("h3", "", "工作日誌"));
+  const region = element("div");
+  region.setAttribute("aria-live", "polite");
+  const items: any[] = [];
+  let after = 0;
+  let total = null;
+  let busy = false;
+  const refresh = button("重新載入日誌", () => { items.length = 0; after = 0; fetchLogs(); }, "button text small");
+  heading.append(refresh);
+  $admin("#detailContent").append(heading, region);
+  async function fetchLogs() {
+    if (busy || generation !== adminState.detailGeneration || !adminState.authorized) return;
+    busy = true;
+    refresh.disabled = true;
+    region.replaceChildren(loading("正在載入工作日誌…"));
+    try {
+      const data = listPayload(await api(`/api/admin/jobs/${encodeURIComponent(job.id)}/logs?after=${encodeURIComponent(after)}&limit=100`));
+      if (generation !== adminState.detailGeneration || !adminState.authorized) return;
+      items.push(...data.items);
+      total = data.total;
+      if (data.items.length) after = data.items[data.items.length - 1].id;
+      region.replaceChildren();
+      if (!items.length) { region.append(element("p", "inline-note", "此工作目前沒有日誌。")); return; }
+      const list = element("ol", "log-list");
+      items.forEach((row) => {
+        const li = element("li");
+        li.append(element("span", "log-meta", `${utcDate(row.created_at)} ${timeLabel()} · ${row.level || "info"}${row.stage ? ` · ${row.stage}` : ""}`), document.createTextNode(row.message || "—"));
+        list.append(li);
+      });
+      const pagination = element("div", "logs-pagination");
+      const more = button("載入較後的日誌", fetchLogs, "button secondary small");
+      more.disabled = data.items.length < data.limit;
+      pagination.append(element("span", "", `已載入 ${number(items.length)} 筆 · 伺服器回報 ${number(total)} 筆`), more);
+      region.append(list, pagination);
+    } catch (error: any) {
+      if (generation === adminState.detailGeneration && adminState.authorized) {
+        region.replaceChildren(element("p", "form-error", error.message), button("重試載入日誌", fetchLogs, "button secondary small"));
+      }
+    } finally { busy = false; refresh.disabled = false; }
+  }
+  await fetchLogs();
+}
+
+function inputField(name: any, label: any, value: any = "", options: any = {}) {
+  const node = element("div", "form-field");
+  const id = `editor-${name}`;
+  const labelNode = element("label", "", label);
+  labelNode.htmlFor = id;
+  const input = options.choices ? element("select") : element("input");
+  input.id = id;
+  input.name = name;
+  if (options.choices) options.choices.forEach(([key, text]: any) => {
+    const option = element("option", "", text);
+    option.value = key;
+    input.append(option);
+  });
+  else input.type = options.type || "text";
+  input.value = value ?? "";
+  for (const key of ["required", "maxLength", "min", "max", "step", "placeholder", "disabled", "accept"]) {
+    if (options[key] !== undefined) input[key] = options[key];
+  }
+  if (options.autoComplete) input.autocomplete = options.autoComplete;
+  node.append(labelNode, input);
+  if (options.help) {
+    const help = element("p", "field-help", options.help);
+    help.id = `${id}-help`;
+    input.setAttribute("aria-describedby", help.id);
+    node.append(help);
+  }
+  return { node, input };
+}
+
+function checkboxField(name: any, label: any, checked: any, disabled: any = false) {
+  const node = element("label", "check-field");
+  const input = element("input");
+  input.type = "checkbox";
+  input.name = name;
+  input.checked = Boolean(checked);
+  input.disabled = disabled;
+  node.append(input, document.createTextNode(label));
+  return { node, input };
+}
+
+function showEditor(title: any, description: any, fields: any, submit: any, options: any = {}) {
+  $admin("#editorTitle").textContent = title;
+  $admin("#editorDescription").textContent = description;
+  $admin("#editorFields").replaceChildren(...fields);
+  $admin("#editorError").hidden = true;
+  $admin("#editorError").textContent = "";
+  const saveLabel = options.saveLabel || "儲存變更";
+  $admin("#editorSaveButton").textContent = saveLabel;
+  adminState.editor = {
+    submit,
+    baseline: formSnapshot($admin("#editorForm")),
+    origin: adminState.active,
+    saveLabel,
+    busyLabel: options.busyLabel || "正在儲存…",
+    successMessage: options.successMessage,
+  };
+  showDialog($admin("#editorDialog"));
+}
+
+function parseQuota(input: any) {
+  if (!input.value.trim()) return null;
+  const value = Number(input.value);
+  if (!Number.isSafeInteger(value) || value < 0 || value > 1_000_000_000) throw new Error("每月 AI 請求額度須為 0–1,000,000,000 的整數，或留白表示不限次數。");
+  return value;
+}
+
+function openUserEditor(user: any = null) {
+  const email = inputField("email", "Google 帳號電子郵件", user?.email || "", { type: "email", required: true, disabled: Boolean(user), maxLength: 254, autoComplete: "off" });
+  const name = inputField("display_name", "顯示名稱", user?.display_name || "", { maxLength: 120, autoComplete: "off" });
+  const limit = inputField("monthly_limit", "每月 AI 請求額度", user?.monthly_limit ?? "", { type: "number", min: 0, max: 1_000_000_000, step: 1, placeholder: "不限次數", help: "留白＝不限次數；0＝禁止新 AI 請求。依 UTC 月份計算，清理紀錄不會重設用量。" });
+  const staff = Boolean(user?.admin_role || user?.is_admin);
+  const enabled = checkboxField("enabled", staff ? "部署角色必須維持啟用（唯讀）" : "允許此帳號登入", staff || (user ? user.enabled : true), staff);
+  const roleNote = element("p", "inline-note", staff ? `部署角色：${ROLE_LABELS[user.admin_role] || "完整管理員"}（由部署環境指定，無法在此變更）。` : "部署管理角色只能透過環境設定授予，無法在此提升。");
+  const fields = [email.node, name.node, limit.node, enabled.node, roleNote];
+  const memberRole = inputField("membership_role", "產品會員身分", user?.membership_role || "user", { choices: [["user", "使用者"], ["guest", "登入訪客"]] });
+  const guestQuotaMode = inputField("guest_quota_mode", "訪客個人額度", user?.guest_quota_mode || "inherit", { choices: [["inherit", "沿用全站預設"], ["limited", "自訂每月上限"], ["unlimited", "不限次數"]], help: "訪客額度不影響既有使用者／管理員配額；0 代表禁止新請求。" });
+  const guestQuota = inputField("guest_monthly_limit", "訪客自訂每月上限", user?.guest_monthly_limit ?? "", { type: "number", min: 0, max: 1_000_000_000, step: 1, placeholder: "整數（0 也有效）" });
+  const isFullAdmin = adminState.session?.admin_role === "admin";
+  if (isFullAdmin && !staff) {
+    fields.push(memberRole.node, guestQuotaMode.node, guestQuota.node);
+    const updateGuestLimitVisibility = () => { guestQuota.node.hidden = memberRole.input.value !== "guest" || guestQuotaMode.input.value !== "limited"; };
+    memberRole.input.addEventListener("change", updateGuestLimitVisibility);
+    guestQuotaMode.input.addEventListener("change", updateGuestLimitVisibility);
+    updateGuestLimitVisibility();
+  }
+  showEditor(user ? "編輯使用者" : "新增使用者", "停用不刪除既有資料。一般使用者與管理員保留既有每月 AI 額度；登入訪客另用全站預設或個人覆寫。", fields, async () => {
+    const body: any = { display_name: name.input.value.trim(), enabled: Boolean(enabled.input.checked), monthly_limit: parseQuota(limit.input) };
+    if (isFullAdmin && !staff) {
+      body.membership_role = memberRole.input.value;
+      if (memberRole.input.value === "guest") {
+        body.guest_quota_mode = guestQuotaMode.input.value;
+        if (guestQuotaMode.input.value === "limited") body.guest_monthly_limit = parseQuota(guestQuota.input);
+      }
+    }
+    if (!user) body.email = email.input.value.trim();
+    if (user && !user.is_admin && user.enabled && !body.enabled && !await askConfirm("停用此使用者？", `${user.email} 將無法繼續使用工作區。既有影片與檔案仍會保留，可隨時重新啟用帳號。`, "確認停用")) return false;
+    await api(user ? `/api/admin/users/${encodeURIComponent(user.email)}` : "/api/admin/users", { method: user ? "PUT" : "POST", body });
+    return true;
+  });
+}
+
+function renderMembershipSettings(settings: any) {
+  const panel = element("section", "panel membership-policy");
+  panel.append(panelHeading("註冊與訪客預設", "關閉註冊只會阻擋新帳號；既有啟用帳號仍可登入。"));
+  const fields = element("div", "form-grid");
+  const registration = checkboxField("registration_open", "開放新帳號註冊", settings.registration_open);
+  const limit = inputField("guest_monthly_limit", "訪客全站每月 AI 額度", settings.guest_monthly_limit ?? "", { type: "number", min: 0, max: 1_000_000_000, step: 1, placeholder: "留白代表不限", help: "預設為 10；0 代表不可用，留白代表不限。此批僅保存政策，分享 AI 將於後續批次接入。" });
+  fields.append(registration.node, limit.node);
+  const save = button("儲存會員政策", async (event: any) => {
+    const trigger = event.currentTarget;
+    trigger.disabled = true;
+    try {
+      await api("/api/admin/membership/settings", { method: "POST", body: {
+        registration_open: registration.input.checked, guest_monthly_limit: parseQuota(limit.input),
+      } });
+      showNotice("已更新註冊與訪客額度政策。", "success");
+      loadSection();
+    } catch (error: any) { showNotice(error.message, "error"); }
+    finally { trigger.disabled = false; }
+  }, "button primary small");
+  panel.append(fields, save);
+  return panel;
+}
+
+async function openUserShares(user: any) {
+  if (adminState.session?.admin_role !== "admin") return;
+  const generation = ++adminState.detailGeneration;
+  $admin("#detailTitle").textContent = `${user.email} · 管理分享`;
+  $admin("#detailContent").replaceChildren(loading());
+  showDialog($admin("#detailDialog"));
+  try {
+    const payload = await api(`/api/admin/users/${encodeURIComponent(user.email)}/shares`);
+    if (generation !== adminState.detailGeneration) return;
+    const list = element("div", "detail-fields");
+    payload.shares.forEach((share: any) => {
+      const row = element("div", "wide");
+      const summary = element("p", "", `${share.label || (share.folder ? "資料夾分享" : "影片分享")} · ${share.status}${share.expires_at ? ` · 到期 ${utcDate(share.expires_at)}` : ""}`);
+      row.append(summary);
+      if (!share.revoked_at) row.append(button("撤銷分享", async (event: any) => {
+        if (!await askConfirm("撤銷這個分享連結？", "目前所有持有此連結的觀看者將立即失去授權。影片與其他資料不會刪除。", "撤銷分享", false)) return;
+        event.currentTarget.disabled = true;
+        try {
+          await api(`/api/admin/users/${encodeURIComponent(user.email)}/shares/${encodeURIComponent(share.id)}/revoke`, { method: "POST", body: {} });
+          showNotice("已撤銷分享連結。", "success");
+          await openUserShares(user);
+        } catch (error: any) { event.currentTarget.disabled = false; showNotice(error.message, "error"); }
+      }, "button text small subtle-danger"));
+      list.append(row);
+    });
+    if (!payload.shares.length) list.append(element("p", "inline-note", "此帳號沒有分享連結。"));
+    $admin("#detailContent").replaceChildren(list);
+  } catch (error: any) {
+    if (generation === adminState.detailGeneration) $admin("#detailContent").replaceChildren(element("p", "form-error", error.message));
+  }
+}
+
+function openKeyEditor(key: any = null) {
+  if (key?.read_only) return;
+  const name = inputField("name", "金鑰名稱", key?.name || "", { required: true, maxLength: 120, placeholder: "例如：團隊對話服務", autoComplete: "off" });
+  const secret = inputField("secret", key ? "新金鑰（留白則保留原金鑰）" : "API 金鑰", "", { type: "password", required: !key, autoComplete: "new-password", maxLength: 4096, help: "僅用於這次寫入，不會回讀、顯示或儲存於瀏覽器。關閉此視窗即清除輸入。" });
+  secret.input.setAttribute("spellcheck", "false");
+  secret.input.setAttribute("autocapitalize", "none");
+  const enabled = checkboxField("enabled", "啟用金鑰", key ? key.enabled : true);
+  const note = element("p", "inline-note", "後端以 AES-GCM 加密儲存；須先設定部署環境 VIDORA_KEY_ENCRYPTION_KEY。輪替或停用金鑰會影響所有綁定此金鑰的服務。");
+  showEditor(key ? "編輯 / 輪替 AI 金鑰" : "新增 AI 金鑰", "金鑰內容不會被 API 回傳。請在金鑰供應商管理介面另行妥善備份。", [name.node, secret.node, enabled.node, note], async () => {
+    if (key && (secret.input.value.trim() || key.enabled && !enabled.input.checked) && !await askConfirm("變更服務使用中的金鑰？", `「${key.name}」目前綁定 ${number(key.service_count)} 個服務。輪替或停用後，這些服務的後續請求將立即受到影響。`, "確認變更", false)) return false;
+    const body: any = { name: name.input.value.trim(), enabled: enabled.input.checked };
+    if (secret.input.value.trim()) body.secret = secret.input.value.trim();
+    await api(key ? `/api/admin/keys/${encodeURIComponent(key.id)}` : "/api/admin/keys", { method: key ? "PUT" : "POST", body });
+    secret.input.value = "";
+    return true;
+  });
+}
+
+async function allKeys() {
+  const items: any[] = [];
+  let offset = 0;
+  while (true) {
+    const data = listPayload(await api(`/api/admin/keys?limit=100&offset=${offset}`));
+    items.push(...data.items);
+    if (data.offset + data.items.length >= data.total) return items;
+    if (!data.items.length || data.offset < offset) throw new Error("金鑰清單分頁資料不正確，請稍後重試。");
+    offset = data.offset + data.items.length;
+  }
+}
+
+async function openServiceEditor(service: any = null, clone = false) {
+  const origin = adminState.active;
+  const generation = adminState.generation;
+  $admin("#createButton").disabled = true;
+  let keys;
+  try { keys = await allKeys(); }
+  catch (error: any) { if (adminState.authorized && adminState.active === origin) showNotice(error.message); return; }
+  finally { $admin("#createButton").disabled = false; }
+  if (!adminState.authorized || adminState.active !== origin || generation !== adminState.generation || adminState.editor) return;
+  const editing = service && !clone && !service.read_only;
+  const name = inputField("name", "服務名稱", service ? `${service.name}${clone ? "（自訂）" : ""}` : "", { required: true, maxLength: 120, placeholder: "例如：主要對話服務" });
+  const kind = inputField("kind", "服務類型", service?.kind || "chat", { choices: [["chat", "對話"], ["transcription", "語音轉錄"]], disabled: Boolean(editing), help: editing ? "既有服務無法更改類型；如需不同類型，請新增服務。" : "" });
+  const url = inputField("base_url", "API 端點", service?.base_url || "", { type: "url", required: true, maxLength: 1000, placeholder: "https://api.example.com/v1", help: "公開端點僅支援 HTTPS；HTTP 僅限 localhost、127.x.x.x、::1、*.localhost、host.docker.internal 或私有 IPv4 位址（10/8、172.16/12、192.168/16、100.64/10）。HTTP 不加密，請僅在可信任的區域網路或 VPN 使用。Vidora 在 Docker 內執行時，本機位址會自動改走 Docker 主機。不要把金鑰放在網址、帳號密碼或查詢參數內。" });
+  const protocol = inputField("protocol", "API 格式", service?.protocol || "auto", { choices: PROTOCOL_CHOICES, help: "自動偵測會依端點網址判斷。若金鑰回應 401 / 403，請改選與供應商相符的格式（OpenAI、Gemini 或 OpenAI 相容）。" });
+  const choices = [["", "選擇金鑰（不顯示內容）"], ...keys.map((key) => [key.id, `${key.name} · ${key.read_only ? "環境" : "後台"}${key.enabled ? "" : " · 已停用 / 未設定"}`])];
+  if (service?.key_id && !keys.some((key) => key.id === service.key_id)) choices.push([service.key_id, `${service.key_id} · 目前綁定（不可用）`]);
+  const key = inputField("key_id", "綁定 API 金鑰", service?.key_id || "", { required: true, choices, help: "下拉清單只包含金鑰名稱與狀態，不會讀取金鑰內容。請先在 AI 金鑰管理新增或設定環境金鑰。" });
+  const model = inputField("model", "模型名稱", service?.model || "", { required: true, maxLength: 160, placeholder: "輸入或選擇供應商提供的模型 ID", help: "可直接輸入模型 ID，或按下方「讀取可用模型」從供應商清單選擇；清單會依服務類型過濾，用途未確認的模型會列在「其他模型」。" });
+  const modelPicker = element("div", "form-field");
+  const modelPickerLabel = element("label", "", "供應商模型清單");
+  modelPickerLabel.htmlFor = "editor-model-options";
+  const modelSelect = element("select");
+  modelSelect.id = "editor-model-options";
+  modelSelect.disabled = true;
+  const modelPlaceholder = element("option", "", "請先讀取模型清單");
+  modelPlaceholder.value = "";
+  modelSelect.append(modelPlaceholder);
+  const fetchModelsButton = button("讀取可用模型", () => { void loadModels(); }, "button secondary small");
+  const modelPickerActions = element("div", "model-picker-actions");
+  modelPickerActions.append(modelSelect, fetchModelsButton);
+  const temporaryKey = inputField("secret", "臨時 API Key（選填）", "", { type: "password", autoComplete: "new-password", maxLength: 4096, help: "留白時使用上方綁定金鑰。填寫時只隨本次讀取送出，不會儲存或寫入稽核；儲存服務仍需綁定已建立的金鑰。" });
+  temporaryKey.input.removeAttribute("name");
+  temporaryKey.input.setAttribute("spellcheck", "false");
+  temporaryKey.input.setAttribute("autocapitalize", "none");
+  const modelStatus = element("p", "field-help model-status", "尚未讀取模型清單。");
+  modelStatus.setAttribute("role", "status");
+  modelStatus.setAttribute("aria-live", "polite");
+  modelPicker.append(modelPickerLabel, modelPickerActions, temporaryKey.node, modelStatus);
+  let modelGeneration = 0;
+
+  function setModelStatus(message: any, isError = false) {
+    const className = isError ? "field-help model-status error" : "field-help model-status";
+    if (modelStatus.textContent !== message) modelStatus.textContent = message;
+    if (modelStatus.className !== className) modelStatus.className = className;
+  }
+
+  function resetModelOptions(message = "端點或 API 格式已變更，請重新讀取模型清單。") {
+    modelGeneration += 1;
+    modelSelect.replaceChildren();
+    const option = element("option", "", "請先讀取模型清單");
+    option.value = "";
+    modelSelect.append(option);
+    modelSelect.disabled = true;
+    fetchModelsButton.disabled = false;
+    fetchModelsButton.textContent = "讀取可用模型";
+    setModelStatus(message);
+  }
+
+  async function loadModels() {
+    if (adminState.editorBusy || !adminState.authorized) return;
+    const generation = ++modelGeneration;
+    const baseUrl = url.input.value.trim();
+    try {
+      validateApiEndpoint(baseUrl);
+    } catch (error: any) {
+      setModelStatus(error.message, true);
+      url.input.focus();
+      return;
+    }
+    const secret = temporaryKey.input.value.trim();
+    const keyId = key.input.value;
+    if (!secret && !keyId) {
+      setModelStatus("請先選擇綁定金鑰，或輸入臨時 API Key。", true);
+      key.input.focus();
+      return;
+    }
+    fetchModelsButton.disabled = true;
+    fetchModelsButton.textContent = "讀取中…";
+    modelSelect.disabled = true;
+    setModelStatus("正在向供應商讀取模型清單…");
+    try {
+      const result = await api("/api/admin/services/models", {
+        method: "POST",
+        body: { base_url: baseUrl, protocol: protocol.input.value, kind: kind.input.value, key_id: keyId, ...(secret ? { secret } : {}) },
+      });
+      if (generation !== modelGeneration || !adminState.authorized || !model.input.isConnected) return;
+      if (!Array.isArray(result.models)) throw new Error("伺服器回傳的模型清單格式不正確。");
+      const clean = (items: any) => items.filter((item: any) => item && typeof item.id === "string" && item.id);
+      const recommended = clean(result.models);
+      const other = Array.isArray(result.other) ? clean(result.other) : [];
+      const models = [...recommended, ...other];
+      const total = Number.isInteger(result.total) && result.total >= 0 ? result.total : recommended.length;
+      const otherTotal = Number.isInteger(result.other_total) && result.other_total >= 0 ? result.other_total : other.length;
+      const filtered = Number.isInteger(result.filtered) && result.filtered > 0 ? result.filtered : 0;
+      modelSelect.replaceChildren();
+      if (!models.length) {
+        const empty = element("option", "", "沒有適用於此服務的模型");
+        empty.value = "";
+        modelSelect.append(empty);
+        if (filtered) setModelStatus(`供應商回傳的 ${number(filtered)} 個模型都不適用於${kindLabel(kind.input.value)}（已隱藏）。請確認服務類型，或直接輸入模型 ID。`, true);
+        else setModelStatus("供應商未回傳可用模型；請確認 API 格式、端點與金鑰權限。", true);
+        return;
+      }
+      const placeholder = element("option", "", "選擇讀取到的模型");
+      placeholder.value = "";
+      modelSelect.append(placeholder);
+      const appendGroup = (label: any, items: any) => {
+        if (!items.length) return;
+        const group = element("optgroup");
+        group.label = label;
+        items.forEach((item: any) => {
+          const text = typeof item.label === "string" && item.label && item.label !== item.id ? `${item.label}（${item.id}）` : item.id;
+          const option = element("option", "", text);
+          option.value = item.id;
+          group.append(option);
+        });
+        modelSelect.append(group);
+      };
+      appendGroup(kind.input.value === "transcription" ? "適用於語音轉錄" : "適用於對話", recommended);
+      appendGroup("其他模型（用途未確認，請自行判斷）", other);
+      modelSelect.disabled = false;
+      const current = model.input.value.trim();
+      if (models.some((item) => item.id === current)) modelSelect.value = current;
+      else if (!current && recommended.length === 1) {
+        model.input.value = recommended[0].id;
+        modelSelect.value = recommended[0].id;
+      }
+      let message = recommended.length
+        ? `已讀取 ${number(total)} 個適用於${kindLabel(kind.input.value)}的模型`
+        : `未找到明確標示為${kindLabel(kind.input.value)}的模型`;
+      if (otherTotal) message += `${recommended.length ? "，" : "；"}另有 ${number(otherTotal)} 個用途未確認的模型，請自行判斷`;
+      if (filtered) message += `；已隱藏 ${number(filtered)} 個不相容此服務的模型`;
+      if (result.truncated) message += `，僅顯示前 ${number(models.length)} 個`;
+      setModelStatus(`${message}。請從選單選擇，或直接編輯模型名稱。`);
+    } catch (error: any) {
+      if (generation === modelGeneration && adminState.authorized && model.input.isConnected) setModelStatus(error.message, true);
+    } finally {
+      if (generation === modelGeneration && model.input.isConnected) {
+        fetchModelsButton.disabled = false;
+        fetchModelsButton.textContent = "讀取可用模型";
+      }
+    }
+  }
+
+  modelSelect.addEventListener("change", () => {
+    if (!modelSelect.value) return;
+    model.input.value = modelSelect.value;
+    model.input.focus();
+  });
+  url.input.addEventListener("input", () => resetModelOptions());
+  protocol.input.addEventListener("change", () => resetModelOptions());
+  kind.input.addEventListener("change", () => resetModelOptions("服務類型已變更，請重新讀取模型清單。"));
+  key.input.addEventListener("change", () => resetModelOptions("金鑰已變更，請重新讀取模型清單。"));
+  const enabled = checkboxField("enabled", "啟用服務", service ? service.enabled : true);
+  const isDefault = checkboxField("is_default", "設為此類型的預設服務", service ? service.is_default : false);
+  const note = element("p", "inline-note warning", "同一類型只會保留一個預設服務。已有後台設定、但未啟用預設服務時，該能力會停用，不會自動回退到環境設定。環境服務本身無法編輯或刪除。");
+  showEditor(editing ? "編輯 AI 服務" : clone ? "建立自訂服務設定" : "新增 AI 服務", "先綁定金鑰、指定模型，再選擇是否設為預設。儲存後可執行連線測試；對話服務會送出 SAY HI 測試推論。", [name.node, kind.node, url.node, protocol.node, key.node, model.node, modelPicker, enabled.node, isDefault.node, note], async () => {
+    validateApiEndpoint(url.input.value.trim());
+    if ((!editing || isDefault.input.checked || service?.is_default) && !await askConfirm("確認 AI 服務設定？", `類型：${kindLabel(kind.input.value)}\n${isDefault.input.checked && enabled.input.checked ? "此服務將成為該類型的預設服務，取代原本的預設選擇。" : "此變更可能使該類型沒有啟用中的預設服務，並停用對應 AI 能力；不會自動回退到環境服務。"}`, "確認儲存", false)) return false;
+    await api(editing ? `/api/admin/services/${encodeURIComponent(service.id)}` : "/api/admin/services", {
+      method: editing ? "PUT" : "POST", body: { name: name.input.value.trim(), kind: kind.input.value, base_url: url.input.value.trim(), protocol: protocol.input.value, model: model.input.value.trim(), key_id: key.input.value, enabled: enabled.input.checked, is_default: isDefault.input.checked },
+    });
+    return true;
+  });
+}
+
+async function saveEditor(event: any) {
+  event.preventDefault();
+  const editor = adminState.editor;
+  if (!editor || adminState.editorBusy || !adminState.authorized || !$admin("#editorForm").reportValidity()) return;
+  adminState.editorBusy = true;
+  const editable = [...$admin("#editorForm").elements].filter((field) => field.name && !field.disabled);
+  editable.forEach((field) => { field.disabled = true; });
+  $admin("#editorForm").setAttribute("aria-busy", "true");
+  $admin("#editorError").hidden = true;
+  $admin("#editorSaveButton").disabled = true;
+  $admin("#editorSaveButton").textContent = editor.busyLabel || "正在儲存…";
+  $admin("#editorCancelButton").disabled = true;
+  $admin("#editorCloseButton").disabled = true;
+  try {
+    const saved = await editor.submit();
+    if (!saved || !adminState.authorized || adminState.editor !== editor) return;
+    adminState.editorBusy = false;
+    closeEditor();
+    notifyAdmin(typeof saved === "string" ? saved : (editor.successMessage || "變更已儲存。"));
+    if (adminState.active === editor.origin) await loadSection();
+  } catch (error: any) {
+    if (adminState.authorized && adminState.editor === editor) {
+      $admin("#editorError").textContent = error.message;
+      $admin("#editorError").hidden = false;
+    }
+  } finally {
+    adminState.editorBusy = false;
+    editable.forEach((field) => { field.disabled = false; });
+    $admin("#editorForm").setAttribute("aria-busy", "false");
+    $admin("#editorSaveButton").disabled = false;
+    $admin("#editorSaveButton").textContent = editor?.saveLabel || "儲存變更";
+    $admin("#editorCancelButton").disabled = false;
+    $admin("#editorCloseButton").disabled = false;
+  }
+}
+
+function renderHealth(data: any) {
+  if (!Array.isArray(data.checks) || !data.storage) throw new Error("系統健康資料格式不正確。");
+  const root = element("div");
+  const summary = element("section", "panel health-summary");
+  summary.append(element("span", `health-orb${data.status === "ok" ? "" : " warning"}`, data.status === "ok" ? "✓" : "!"));
+  const copy = element("div");
+  copy.append(element("h2", "", data.status === "ok" ? "本機系統檢查正常" : "有設定或資源需要留意"), element("p", "", `檢查時間：${utcDate(data.checked_at)} ${timeLabel()} · 僅檢查本機狀態，不會執行外部推論。`));
+  summary.append(copy);
+  root.append(summary);
+  const storage = element("div", "storage-grid");
+  [["儲存空間總計", data.storage.total_bytes, "部署所在磁碟"], ["可用空間", data.storage.free_bytes, "剩餘容量"], ["SQLite 資料庫", data.storage.database_bytes, "目前資料庫檔案大小"]].forEach(([title, value, description]: any) => {
+    const card = element("section", "panel storage-card");
+    card.append(element("h3", "", title), element("strong", "", bytes(value)), element("p", "", description));
+    storage.append(card);
+  });
+  root.append(storage);
+  const panel = element("section", "panel");
+  panel.append(panelHeading("檢查項目", "外部 AI 端點如需驗證，請至 AI 服務執行連線測試", sectionLink("services", "AI 服務 →")));
+  const checks = element("div", "health-checks");
+  data.checks.forEach((check: any) => {
+    const row = element("div", "health-check");
+    const content = element("div");
+    content.append(element("h3", "", check.name), element("p", "", check.detail));
+    row.append(content, statusBadge(check.status));
+    checks.append(row);
+  });
+  panel.append(data.checks.length ? checks : emptyState("尚無檢查結果", "請稍後重新整理。"));
+  root.append(panel);
+  return root;
+}
+
+function renderLoginRateLimit(data: any) {
+  const panel = element("section", "panel");
+  panel.append(panelHeading("全站登入限流", "成功與失敗都計數；登入啟動與 callback 各自計算，超限請求不延長冷卻。"));
+  panel.append(element("p", "panel-copy", "預設以 TCP 來源 IP 分組，代理訪客共享額度；部署者可依文件明確啟用可信代理來源 IP，依訪客分開計數。政策存於加密資料庫，下一次要求生效；既有冷卻不提前解除。"));
+  const form = element("form", "retention-form");
+  const fields = element("div", "form-fields");
+  const controls: any = {};
+  [["attempts", "時間窗內允許次數", 1, 100], ["window_seconds", "時間窗（秒）", 60, 3600], ["cooldown_seconds", "冷卻（秒）", 30, 86400]].forEach(([key, label, min, max]: any) => {
+    const field = inputField(key, label, data[key], { type: "number", min, max, step: 1, required: true, help: `${min}–${max}` });
+    field.input.id = `login-limit-${key}`;
+    field.node.querySelector("label").htmlFor = field.input.id;
+    controls[key] = field.input;
+    fields.append(field.node);
+  });
+  const save = element("button", "button primary", "儲存登入限流");
+  save.type = "submit";
+  save.disabled = !can("settings.write");
+  form.addEventListener("submit", async (event: any) => {
+    event.preventDefault();
+    if (save.disabled || !can("settings.write") || !form.reportValidity()) return;
+    save.disabled = true;
+    try {
+      const body = Object.fromEntries(Object.entries(controls).map(([key, input]: any) => [key, Number(input.value)]));
+      await api("/api/admin/login-rate-limit", { method: "PUT", body });
+      notifyAdmin("登入限流政策已儲存，後續要求立即套用。");
+    } catch (error: any) { notifyAdmin(error.message, true); }
+    finally { save.disabled = !can("settings.write"); }
+  });
+  const actions = element("div", "form-actions");
+  actions.append(save);
+  form.append(fields, actions);
+  panel.append(form);
+  return panel;
+}
+
+function renderApiRateLimits(data: any) {
+  if (!Array.isArray(data.policies) || data.policies.length === 0) throw new Error("API 限流設定格式不正確。");
+  const writable = can("settings.write");
+  const form = element("form", "retention-form");
+  const controls: any = {};
+  const root = element("div", "retention-layout");
+  const panel = element("section", "panel");
+  panel.append(panelHeading("高耗能與機敏 API 限流", "政策存於加密資料庫，下一次要求生效；超限請求不會延長既有冷卻。"));
+  data.policies.forEach((policy: any) => {
+    const block = element("div");
+    block.append(element("h3", "", policy.title), element("p", "panel-copy", policy.description));
+    const fields = element("div", "form-fields");
+    const enabled = checkboxField(`enabled-${policy.id}`, "啟用此政策", policy.enabled, !writable);
+    fields.append(enabled.node);
+    const numeric = [["attempts", "時間窗內允許次數", 1, 10000], ["window_seconds", "時間窗（秒）", 10, 86400], ["cooldown_seconds", "冷卻（秒）", 10, 86400]];
+    if (policy.concurrency_supported) numeric.push(["concurrency", "同時進行上限", 0, 5]);
+    const policyControls: any = { enabled: enabled.input };
+    numeric.forEach(([key, label, min, max]: any) => {
+      const field = inputField(`${policy.id}-${key}`, label, policy[key], { type: "number", min, max, step: 1, required: true, help: `${min}–${max}` });
+      field.input.id = `api-limit-${policy.id}-${key}`;
+      field.node.querySelector("label").htmlFor = field.input.id;
+      field.input.disabled = !writable;
+      policyControls[key] = field.input;
+      fields.append(field.node);
+    });
+    controls[policy.id] = policyControls;
+    block.append(fields);
+    panel.append(block);
+  });
+  const save = element("button", "button primary", "儲存 API 限流");
+  save.type = "submit";
+  save.disabled = !writable;
+  form.addEventListener("submit", async (event: any) => {
+    event.preventDefault();
+    if (save.disabled || !writable || !form.reportValidity()) return;
+    save.disabled = true;
+    try {
+      const body: any = {};
+      for (const policy of data.policies) {
+        const values = controls[policy.id];
+        body[policy.id] = { enabled: values.enabled.checked };
+        for (const key of ["attempts", "window_seconds", "cooldown_seconds", "concurrency"]) {
+          body[policy.id][key] = policy.concurrency_supported || key !== "concurrency" ? Number(values[key].value) : 0;
+        }
+      }
+      await api("/api/admin/api-rate-limits", { method: "PUT", body });
+      notifyAdmin("API 限流政策已儲存，後續要求立即套用。");
+    } catch (error: any) { notifyAdmin(error.message, true); }
+    finally { save.disabled = !writable; }
+  });
+  const actions = element("div", "form-actions");
+  actions.append(save);
+  form.append(actions);
+  panel.append(form);
+  const note = element("section", "panel");
+  note.append(panelHeading("最近 24 小時", "僅統計被拒絕的請求"),
+    element("p", "panel-copy", `冷卻期間共記錄 ${number(data.recent_blocks)} 次超限請求。連續觸發會進入「異常通知」的 API 限流警示。`),
+    element("p", "panel-copy", "限流以單一程序內的記憶體計數為準；Vidora 重啟後計數歸零，設定與告警紀錄仍保留。"));
+  root.append(panel, note);
+  return root;
+}
+
+function renderWebSearch(data: any) {
+  if (!Array.isArray(data.providers) || data.providers.length === 0) throw new Error("網路搜尋設定格式不正確。");
+  const writable = can("settings.write");
+  const root = element("div", "retention-layout");
+  const panel = element("section", "panel");
+  panel.append(panelHeading("搜尋供應商與金鑰", "資料庫中的加密金鑰優先於環境變數；儲存後下一次 Ask AI 即生效。"));
+  if (data.notice) panel.append(element("p", "form-error", data.notice));
+  if (!data.encryption_ready) {
+    panel.append(element("p", "form-error", "目前無法加密金鑰，請確認部署已設定 VIDORA_KEY_ENCRYPTION_KEY；仍可調整供應商與備援。"));
+  }
+  const form = element("form", "retention-form");
+  const fields = element("div", "form-fields");
+  const provider = inputField("provider", "主要供應商", data.provider, {
+    choices: data.providers.map((item: any) => [item.id, item.label]),
+    disabled: !writable,
+  });
+  provider.input.id = "web-search-provider";
+  provider.node.querySelector("label").htmlFor = provider.input.id;
+  const fallback = checkboxField("fallback_enabled", "主要供應商無法使用時，自動改用另一個供應商", data.fallback_enabled, !writable);
+  fields.append(provider.node, fallback.node);
+  const keyInputs: any = {};
+  const clearInputs: any = {};
+  data.providers.forEach((item: any) => {
+    const block = element("div");
+    const source = item.source === "database" ? "資料庫（加密）" : item.source === "environment" ? "環境變數" : "未設定";
+    block.append(element("h3", "", item.label), element("p", "panel-copy",
+      `狀態：${item.configured ? "已設定" : "未設定"}｜來源：${source}${item.fingerprint ? `｜指紋：${item.fingerprint}` : ""}${item.environment_configured ? "｜環境變數亦有設定" : ""}`));
+    if (item.error) block.append(element("p", "form-error", item.error));
+    const key = inputField(`${item.id}_key`, `${item.label} API 金鑰`, "", {
+      type: "password",
+      maxLength: 512,
+      placeholder: item.configured ? "留空以保留現有金鑰" : "貼上 API 金鑰",
+      help: `也可由部署環境的 ${item.env} 提供；留空不會變更目前已儲存的金鑰。`,
+      disabled: !writable || !data.encryption_ready,
+      autoComplete: "new-password",
+    });
+    key.input.id = `web-search-${item.id}-key`;
+    key.node.querySelector("label").htmlFor = key.input.id;
+    keyInputs[item.id] = key.input;
+    block.append(key.node);
+    const clear = checkboxField(`clear_${item.id}`, `清除已儲存的 ${item.label} 金鑰`, false, !writable || !item.stored);
+    clearInputs[item.id] = clear.input;
+    block.append(clear.node);
+    fields.append(block);
+  });
+  const docs = element("p", "panel-copy");
+  docs.append(
+    element("a", "", "SerpKite 文件"), document.createTextNode("、"),
+    element("a", "", "Exa 文件"),
+    document.createTextNode("。金鑰僅以加密形式儲存，畫面不會回讀明文。"),
+  );
+  const links = docs.querySelectorAll("a");
+  links[0].href = "https://serpkite.com/docs";
+  links[1].href = "https://exa.ai/docs";
+  links.forEach((link: any) => { link.target = "_blank"; link.rel = "noreferrer"; });
+  fields.append(docs);
+  const save = element("button", "button primary", "儲存網路搜尋設定");
+  save.type = "submit";
+  save.disabled = !writable;
+  form.addEventListener("submit", async (event: any) => {
+    event.preventDefault();
+    if (save.disabled || !writable || !form.reportValidity()) return;
+    const body: any = { provider: provider.input.value, fallback_enabled: fallback.input.checked };
+    for (const item of data.providers) {
+      const value = keyInputs[item.id].value.trim();
+      if (value) body[`${item.id}_key`] = value;
+      if (clearInputs[item.id].checked) body[`clear_${item.id}`] = true;
+    }
+    save.disabled = true;
+    try {
+      await api("/api/admin/web-search", { method: "PUT", body });
+      notifyAdmin("網路搜尋設定已儲存，下一次 Ask AI 即會使用。");
+      if (adminState.active === "web-search") await loadSection();
+    } catch (error: any) { notifyAdmin(error.message, true); }
+    finally { save.disabled = !writable; }
+  });
+  const actions = element("div", "form-actions");
+  actions.append(save);
+  form.append(fields, actions);
+  panel.append(form);
+  root.append(panel);
+  return root;
+}
+
+function renderRetention(data: any) {
+  for (const key of ["usage_days", "error_days", "audit_days"]) if (!Number.isInteger(data[key])) throw new Error("資料保留政策格式不正確。");
+  adminState.retentionDirty = false;
+  const root = element("div", "retention-layout");
+  const panel = element("section", "panel");
+  panel.append(panelHeading("紀錄保留期限", "期限以天計算；超過期限的紀錄會在維護時清理"));
+  const form = element("form", "retention-form");
+  const fields = element("div", "form-fields");
+  const controls: any = {};
+  const minAudit = Math.max(30, Number(data.minimum_audit_days) || 30);
+  [["usage_days", "AI 使用紀錄", 7, "7–3,650 天；不會清除每月請求額度計數器。"], ["error_days", "服務錯誤紀錄", 7, "7–3,650 天，包含已處理與未處理的錯誤。"], ["audit_days", "管理稽核紀錄", minAudit, `至少保留 ${number(minAudit)} 天，最多 3,650 天。`]].forEach(([key, label, minimum, help]: any) => {
+    const field = inputField(key, `${label}（天）`, data[key], { type: "number", min: minimum, max: 3650, step: 1, required: true, help });
+    field.input.id = `retention-${key}`;
+    field.node.querySelector("label").htmlFor = field.input.id;
+    controls[key] = field.input;
+    fields.append(field.node);
+  });
+  const error = element("p", "form-error");
+  error.hidden = true;
+  error.setAttribute("role", "alert");
+  const actions = element("div", "form-actions");
+  const dirty = element("span", "dirty-label", "有尚未儲存的變更");
+  dirty.hidden = true;
+  const save = element("button", "button primary", "儲存政策");
+  save.type = "submit";
+  save.disabled = true;
+  actions.append(dirty, save);
+  form.append(fields, error, actions);
+  const baseline = () => Object.entries(controls).some(([key, input]: any) => input.value !== String(data[key]));
+  form.addEventListener("input", () => {
+    adminState.retentionDirty = baseline();
+    dirty.hidden = !adminState.retentionDirty;
+    save.disabled = !adminState.retentionDirty;
+    error.hidden = true;
+  });
+  form.addEventListener("submit", async (event: any) => {
+    event.preventDefault();
+    if (adminState.retentionBusy || !form.reportValidity()) return;
+    const body = Object.fromEntries(Object.entries(controls).map(([key, input]: any) => [key, Number(input.value)]));
+    if (Object.values(body).some((value) => !Number.isInteger(value))) return;
+    adminState.retentionBusy = true;
+    Object.values(controls).forEach((input: any) => { input.disabled = true; });
+    form.setAttribute("aria-busy", "true");
+    save.disabled = true;
+    try {
+      if (!await askConfirm("套用新的紀錄保留政策？", "縮短保留期限後，超過期限的紀錄可能在下一次自動維護被永久刪除。這不影響使用者影片、檔案與每月 AI 額度計數。", "確認套用", false)) return;
+      if (!adminState.authorized) return;
+      await api("/api/admin/retention", { method: "PUT", body });
+      adminState.retentionDirty = false;
+      notifyAdmin("資料保留政策已儲存。");
+      if (adminState.active === "retention") await loadSection();
+    } catch (failure: any) {
+      if (adminState.authorized) { error.textContent = failure.message; error.hidden = false; }
+    } finally {
+      adminState.retentionBusy = false;
+      Object.values(controls).forEach((input: any) => { input.disabled = false; });
+      form.setAttribute("aria-busy", "false");
+      save.disabled = !adminState.retentionDirty;
+    }
+  });
+  panel.append(form);
+  const note = element("section", "panel");
+  note.append(panelHeading("維護與清理", "自動維護會定期套用已儲存的政策"));
+  const content = element("div", "retention-note");
+  content.append(element("p", "", `上次清理：${data.last_cleanup_at ? `${utcDate(data.last_cleanup_at)} ${timeLabel()}` : "尚未執行或未提供"}`));
+  const list = element("ul");
+  ["手動清理使用伺服器上已儲存的期限，不使用未儲存的欄位值。", "清理後無法還原紀錄，請先依需求匯出 CSV。", "保留使用者、影片、檔案與每月 AI 額度計數，不會因清理而重新取得額度。"].forEach((text) => list.append(element("li", "", text)));
+  const cleanup = button("立即清理過期紀錄", async (event: any) => {
+    if (adminState.retentionBusy) return;
+    if (adminState.retentionDirty) { notifyAdmin("請先儲存政策，或重新整理並放棄變更後再執行清理。", true); return; }
+    adminState.retentionBusy = true;
+    Object.values(controls).forEach((input: any) => { input.disabled = true; });
+    try {
+      await runAction(event.currentTarget, {
+        title: "永久清理過期紀錄？", message: `將依已儲存的政策刪除：\nAI 使用紀錄：${number(data.usage_days)} 天以前\n服務錯誤紀錄：${number(data.error_days)} 天以前\n管理稽核紀錄：${number(data.audit_days)} 天以前\n\n此操作無法還原，不影響影片、檔案或每月 AI 額度。`,
+        path: "/api/admin/retention/cleanup", success: (result: any) => `清理完成：使用 ${number(result.deleted?.usage)} 筆、錯誤 ${number(result.deleted?.errors)} 筆、稽核 ${number(result.deleted?.audit)} 筆。`,
+      });
+    } finally {
+      adminState.retentionBusy = false;
+      Object.values(controls).forEach((input: any) => { input.disabled = false; });
+    }
+  }, "button danger");
+  content.append(list, cleanup);
+  note.append(content);
+  root.append(panel, note);
+  return root;
+}
+
+function renderRoles() {
+  const root = element("section", "panel");
+  root.append(panelHeading("部署授權與權限範圍", "目前角色：" + (ROLE_LABELS[adminState.session?.admin_role] || "未授權")));
+  root.append(table(["角色", "環境變數", "權限範圍"], [
+    ["完整管理員", "VIDORA_ADMIN_EMAILS", "全部功能，包括金鑰、系統設定、備份、單價、預算與 CSV 匯出。"],
+    ["營運管理", "VIDORA_OPERATOR_EMAILS", "檢視報表；管理一般使用者、工作、錯誤及確認告警。不得修改部署角色、金鑰或系統設定，不能匯出 CSV。"],
+    ["唯讀檢視", "VIDORA_VIEWER_EMAILS", "檢視報表與遮蔽紀錄；不得修改資料、確認告警、取得金鑰或匯出 CSV。"],
+  ], "管理角色權限矩陣"));
+  root.append(element("p", "inline-note", "使用逗號分隔 Google 電子郵件；重複授權依完整管理員 → 營運 → 唯讀優先。修改部署環境並重啟後，每個 API 即時重新判斷角色。角色移除不等於刪除帳號；一般使用者授權仍依允許清單與帳號狀態判斷。"));
+  return root;
+}
+
+async function bootstrap() {
+  $admin("#retryAuthButton").disabled = true;
+  $admin("#authGate").setAttribute("aria-busy", "true");
+  try {
+    const session = await api("/api/session");
+    adminState.session = session;
+    if (!session.authenticated || !session.admin_role || !Array.isArray(session.admin_capabilities)) {
+      setAuthGate(session.authenticated ? "目前帳號未獲部署者授予管理角色，請返回工作區或聯絡部署者。" : "請使用部署者授權的 Google 帳號登入。此後台需要管理角色。", session.authenticated ? "需要管理員權限" : "請先登入");
+      return;
+    }
+    adminState.authorized = true;
+    adminState.active = currentHash();
+    $admin("#adminEmail").textContent = `${ROLE_LABELS[session.admin_role] || "管理角色"} · ${session.email || "已驗證"}`;
+    document.querySelectorAll("[data-section]").forEach((link: any) => { link.hidden = !canView(link.dataset.section); });
+    $admin("#authGate").hidden = true;
+    $admin("#authGate").setAttribute("aria-busy", "false");
+    $admin("#adminShell").hidden = false;
+    closeNavigation();
+    updateHeading();
+    await loadSection();
+  } catch (error: any) {
+    if (error.status !== 401 && error.status !== 403) setAuthGate(error.message, "無法驗證管理員權限");
+  } finally { $admin("#retryAuthButton").disabled = false; }
+}
+
+document.querySelectorAll("[data-section]").forEach((link: any) => link.addEventListener("click", (event: any) => {
+  event.preventDefault();
+  navigate(link.dataset.section);
+}));
+$admin("#refreshButton").addEventListener("click", async () => { if (await allowDiscardRetention()) await loadSection(); });
+$admin("#createButton").addEventListener("click", () => {
+  if (!adminState.authorized || adminState.editor) return;
+  if (adminState.active === "users") openUserEditor();
+  else if (adminState.active === "keys") openKeyEditor();
+  else if (adminState.active === "services") openServiceEditor();
+  else if (adminState.active === "pricing" && can("pricing.write")) openPricingEditor();
+  else if (adminState.active === "backups" && can("backups.write")) createBackup();
+});
+$admin("#retryAuthButton").addEventListener("click", bootstrap);
+$admin("#openNavButton").addEventListener("click", () => {
+  $admin("#adminSidebar").inert = false;
+  $admin("#mainContent").inert = true;
+  document.body.classList.add("nav-open");
+  $admin("#navScrim").hidden = false;
+  $admin("#openNavButton").setAttribute("aria-expanded", "true");
+  $admin("#closeNavButton").focus();
+});
+$admin("#closeNavButton").addEventListener("click", () => { closeNavigation(); $admin("#openNavButton").focus(); });
+$admin("#navScrim").addEventListener("click", closeNavigation);
+$admin("#editorForm").addEventListener("submit", saveEditor);
+$admin("#editorCloseButton").addEventListener("click", requestCloseEditor);
+$admin("#editorCancelButton").addEventListener("click", requestCloseEditor);
+$admin("#editorDialog").addEventListener("cancel", (event: any) => { event.preventDefault(); requestCloseEditor(); });
+$admin("#confirmCancelButton").addEventListener("click", () => settleConfirmation(false));
+$admin("#confirmProceedButton").addEventListener("click", () => settleConfirmation(true));
+$admin("#confirmDialog").addEventListener("cancel", (event: any) => { event.preventDefault(); settleConfirmation(false); });
+$admin("#detailCloseButton").addEventListener("click", closeDetail);
+$admin("#detailDoneButton").addEventListener("click", closeDetail);
+$admin("#detailDialog").addEventListener("cancel", (event: any) => { event.preventDefault(); closeDetail(); });
+document.addEventListener("keydown", (event) => {
+  if (!document.body.classList.contains("nav-open")) return;
+  if (event.key === "Escape") { closeNavigation(); $admin("#openNavButton").focus(); }
+  if (event.key === "Tab") {
+    const links = [...$admin("#adminSidebar").querySelectorAll("a[href], button:not(:disabled)")];
+    const first = links[0];
+    const last = links[links.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  }
+});
+window.matchMedia("(max-width: 760px)").addEventListener("change", closeNavigation);
+window.addEventListener("hashchange", () => navigate(currentHash(), true));
+window.addEventListener("beforeunload", (event) => {
+  if (adminState.retentionDirty || adminState.retentionBusy || adminState.editorBusy || editorDirty()) { event.preventDefault(); event.returnValue = ""; }
+});
+bootstrap();
