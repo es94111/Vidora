@@ -56,11 +56,14 @@
   let askPromptIndex = -1;
   let askPromptDraft = "";
   let chaptersEnabled = false;
+  let shareStoryboard = null;
   const playerControls = window.VidoraPlayerControls.create({
     player: video, container: wrapper, enabled: () => active, canInteract: checkExpiry,
     onFullscreen: toggleFullscreen,
     canFullscreen: () => Boolean(wrapper.requestFullscreen || wrapper.webkitRequestFullscreen || (!watermark?.enabled && video.webkitEnterFullscreen)),
     onError: (text) => message("sharePlayerMessage", text),
+    storyboards: () => shareStoryboard,
+    fetchStoryboard: (url) => request(new URL(protectedUrl(url)).pathname.slice(base.length)),
   });
   const chapterController = window.VidoraChapters.create({
     root: $("shareChaptersContent"), player: video, readOnly: true,
@@ -943,6 +946,7 @@
     video.removeEventListener("canplay", sharePlayback.onCanPlay);
     if (sharePlayback.restore) video.removeEventListener("loadedmetadata", sharePlayback.restore);
     sharePlayback = null;
+    shareStoryboard = null;
     sharePlaybackNotice("");
   }
 
@@ -958,6 +962,7 @@
     const selection = selectedVideo;
     const context = { sourceId: info.source_id, timer: null, restore: null, webm: false, disabled: false };
     sharePlayback = context;
+    shareStoryboard = info.storyboard || null;
     const current = () => sharePlayback === context && active && generation === scope && selectedVideo === selection;
     context.onCanPlay = () => { if (current()) sharePlaybackNotice(""); };
     const switchSource = (url, webm) => {
@@ -1025,6 +1030,7 @@
           switchSource(protectedUrl(playback.webm_url), true);
           return;
         }
+        if (playback.storyboard && playback.storyboard.state !== shareStoryboard?.state) shareStoryboard = playback.storyboard;
         delay = Math.max(2, Math.min(300, Number(playback.retry_after) || 5));
       } catch (error) {
         if (!current()) return;

@@ -28,7 +28,7 @@
     return svg;
   }
   function create({ player, container, enabled = () => true, canInteract = () => true,
-    onFullscreen, canFullscreen, onError = () => {} }) {
+    onFullscreen, canFullscreen, onError = () => {}, storyboards, fetchStoryboard }) {
     const controls = element("div", "player-controls");
     controls.setAttribute("role", "group");
     controls.setAttribute("aria-label", "影片播放控制");
@@ -41,6 +41,10 @@
     const preview = element("output", "player-seek-preview");
     preview.setAttribute("aria-hidden", "true");
     preview.hidden = true;
+    const frame = element("span", "player-seek-frame");
+    frame.hidden = true;
+    const label = element("span", "player-seek-label");
+    preview.append(frame, label);
     const playhead = element("span", "player-playhead");
     playhead.setAttribute("aria-hidden", "true");
     timeline.append(track, playhead, slider, preview);
@@ -76,6 +80,48 @@
     let scrubbing = false;
     let playIcon = "";
     let muteIcon = "";
+    let board = null;
+    let boardSprite = null;
+    let boardTimer = null;
+    let boardAttempts = 0;
+    let boardHosted;
+    function adoptStoryboard(next) {
+      board = next || null;
+      boardSprite = null;
+      boardAttempts = 0;
+      frame.hidden = true;
+      clearTimeout(boardTimer); boardTimer = null;
+      if (board?.url) preloadBoard();
+      scheduleBoardPoll(board?.retry_after);
+    }
+    function adoptHostedStoryboard(next) {
+      // Only a different video (or a ready url the poll has not seen) resets
+      // the adopted meta, so the host's idle payload never discards progress.
+      if (next && board && next.status_url === board.status_url
+        && !(next.state === "ready" && next.url && next.url !== board.url)) return;
+      adoptStoryboard(next);
+    }
+    function preloadBoard() {
+      boardSprite = { url: board.url, loaded: true };
+      if (typeof Image !== "function") return;
+      const image = new Image();
+      boardSprite = { url: board.url, loaded: false };
+      image.onload = () => { if (boardSprite?.url === board.url) boardSprite.loaded = true; };
+      image.onerror = () => {
+        if (boardSprite?.url !== board.url) return;
+        boardSprite.failed = true;
+        boardAttempts = 0;
+        scheduleBoardPoll(30);
+      };
+      image.src = board.url;
+    }
+    function boardPollable() {
+      if (!board?.status_url) return false;
+      if (!["idle", "preparing", "busy", "failed", "ready"].includes(board.state)) return false;
+      if (board.state !== "ready") return true;
+      // A ready sprite is done; only a failed preload warrants one more poll.
+      return Boolean(boardSprite?.failed);
+    }
     const available = () => enabled() && !player.hidden && Boolean(player.src);
     const mediaDuration = () => Number.isFinite(player.duration) && player.duration > 0 ? player.duration : 0;
     const timelineDuration = () => mediaDuration() || Math.max(0, ...chapters.map((item) => item.end_ms / 1000));
@@ -123,6 +169,8 @@
       const usable = available();
       controls.hidden = !usable;
       container.classList.toggle("has-player-controls", usable);
+      const hosted = typeof storyboards === "function" ? storyboards() : null;
+      if (hosted !== boardHosted) { boardHosted = hosted; adoptHostedStoryboard(hosted); }
       if (timelineDuration() !== duration) renderTrack();
       slider.disabled = !usable || !mediaDuration() || player.readyState < 1;
       slider.max = String(Math.max(0, mediaDuration()));
@@ -167,11 +215,52 @@
     }
     function showPreview(position, fraction) {
       const current = chapterAt(position);
-      preview.textContent = `${current?.title ? `${current.title} · ` : ""}${time(position)}`;
+      label.textContent = `${current?.title ? `${current.title} · ` : ""}${time(position)}`;
+      const cell = boardCell(position);
+      preview.classList.toggle("has-frame", Boolean(cell));
+      frame.hidden = !cell;
+      if (cell) {
+        const cols = cell.cols, row = Math.floor(cell.index / cols), col = cell.index % cols;
+        frame.style.backgroundImage = `url("${boardSprite.url}")`;
+        frame.style.backgroundSize = `${cols * 100}% ${cell.rows * 100}%`;
+        frame.style.backgroundPosition = `${cols > 1 ? col / (cols - 1) * 100 : 0}% ${cell.rows > 1 ? row / (cell.rows - 1) * 100 : 0}%`;
+      }
       preview.hidden = false;
       const width = timeline.getBoundingClientRect().width;
       const half = Math.min(width, preview.getBoundingClientRect().width) / 2;
       preview.style.left = `${Math.max(half, Math.min(width - half, fraction * width))}px`;
+    }
+    function boardCell(position) {
+      if (!boardSprite?.loaded || !board) return null;
+      const frames = Math.floor(Number(board.frames) || 0);
+      const cols = Math.floor(Number(board.cols) || 0);
+      const rows = Math.floor(Number(board.rows) || 0);
+      if (frames <= 0 || cols <= 0 || rows <= 0) return null;
+      const total = Number(board.duration_ms) > 0 ? Number(board.duration_ms) / 1000 : duration;
+      if (total <= 0) return null;
+      const index = Math.max(0, Math.min(frames - 1, Math.floor(position / (total / frames))));
+      return { index, cols, rows };
+    }
+    function scheduleBoardPoll(delay) {
+      clearTimeout(boardTimer); boardTimer = null;
+      if (typeof fetchStoryboard !== "function" || !boardPollable() || boardAttempts >= 24) return;
+      const seconds = Math.max(2, Math.min(300, Math.floor(Number(delay) || 2)));
+      boardTimer = setTimeout(() => { void pollBoard(); }, seconds * 1000);
+    }
+    async function pollBoard() {
+      if (!boardPollable()) return;
+      boardAttempts += 1;
+      let next;
+      try {
+        const payload = await fetchStoryboard(board.status_url);
+        next = payload && typeof payload === "object" ? (payload.storyboard || payload) : null;
+        if (!next || next.status_url !== board.status_url) return;
+      } catch (_) {
+        scheduleBoardPoll(30);
+        return;
+      }
+      if (next.state !== board.state || next.url !== board.url) adoptStoryboard(next);
+      else scheduleBoardPoll(Number(next.retry_after) >= 0 ? next.retry_after : 5);
     }
     timeline.addEventListener("pointermove", (event) => {
       if (slider.disabled) return;
