@@ -95,7 +95,21 @@ fixture：`internal/archive/testdata/archive.json`（`scripts/export_archive.py`
 9. **`RecoverPending` 無 journal 時回傳零值結果**：Python 回 `None`；Go 回傳
    `&RecoveryResult{Restored: []string{}}`，讓呼叫端不必區分 nil 與空集合，JSON 輸出也穩定。
 
-## 尚未接線
+## HTTP 與排程接線
 
-PR-11a 只交付套件與 CLI。HTTP 路由（`/api/admin/backups*`）、管理員 UI、排程 worker 的啟動
-都留給 PR-11d；在那之前 `Service` 不會被 `cmd/vidora` 匯入，因此對外行為與 Python 版相同。
+PR-11d 把 `/api/admin/backups*` 全部接上 `internal/web`：`GET backups` 與
+`GET backups/{id}/download` 走 `backups.read`、`POST backups`（202）與
+`POST backups/upload`（201）走 `backups.write`、`POST backups/{id}/validate`、
+`POST backups/{id}/restore`、`DELETE backups/{id}` 走 `backups.write`，
+`GET`／`PUT backups/settings` 走 `settings.read`／`settings.write`。非 UUID 的 id 先被
+`checkID` 擋成 400 `Invalid backup ID`，找不到才是 404 `Backup not found`，與 Python 相同。
+`cmd/vidora` 建立 `archive.Service` 後注入 `Handle`／`Store`／`ErrorID`／`SyncUsers`／`Redact`，
+並把 `Service.Tick` 排進 `maintenance_tick` 的 backups 步驟，線上還原後由 Go 關閉再重開
+`Service.Handle`（見上方第 8 點）。管理員 UI（`static/admin-operations.js`）原本就送這些請求，
+接線後才真的有人回應。
+
+`cmd/vidora` 在開啟資料庫**之前**先跑一次 `RecoverPending(ctx, "server-startup")`，對齊 Python
+`_serve` 的 `restore.recover_pending`：中斷的線上還原會搬回 rollback 目錄裡的檔案，才不會用
+半套資料目錄開機。`auditFresh` 在資料庫檔不存在時直接跳過稽核——`db.Open` 會建立新檔，
+而新檔會被下一次啟動的 `db.Open` 以 empty database 拒絕；Python 是把同一段稽核包在
+`try/except` 裡忽略。

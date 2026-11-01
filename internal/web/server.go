@@ -23,12 +23,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/es94111/vidora/internal/activity"
 	"github.com/es94111/vidora/internal/admin"
 	"github.com/es94111/vidora/internal/alerts"
+	"github.com/es94111/vidora/internal/archive"
 	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/costs"
+	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/pricing"
 	"github.com/es94111/vidora/internal/quality"
+	"github.com/es94111/vidora/internal/search"
+	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/transport"
 )
 
@@ -75,6 +80,17 @@ type Options struct {
 	Quality *quality.Service
 	Alerts  *alerts.Service
 	Pricing *pricing.Service
+	// Backups, Shares, Search and Activity back the PR-11d admin routes. A nil
+	// service answers 503 like an unwired database.
+	Backups  *archive.Service
+	Shares   *share.Service
+	Search   *search.Service
+	Activity *activity.Service
+	// Jobs submits a retried processing job. Until the pipeline is ported it may
+	// stay nil and the retry route only reports the queued row.
+	Jobs *jobs.Service
+	// DataDir holds the temporary audio sample during a transcription test.
+	DataDir string
 	// Logger receives request logs. A discard logger is used when nil.
 	Logger *slog.Logger
 }
@@ -95,6 +111,12 @@ type Server struct {
 	quality     *quality.Service
 	alerts      *alerts.Service
 	pricing     *pricing.Service
+	backups     *archive.Service
+	shares      *share.Service
+	search      *search.Service
+	activity    *activity.Service
+	jobs        *jobs.Service
+	dataDir     string
 	logger      *slog.Logger
 	mux         *http.ServeMux
 	handler     http.Handler
@@ -145,6 +167,12 @@ func New(options Options) (*Server, error) {
 		quality:     options.Quality,
 		alerts:      options.Alerts,
 		pricing:     options.Pricing,
+		backups:     options.Backups,
+		shares:      options.Shares,
+		search:      options.Search,
+		activity:    options.Activity,
+		jobs:        options.Jobs,
+		dataDir:     options.DataDir,
 		logger:      logger,
 		mux:         http.NewServeMux(),
 	}

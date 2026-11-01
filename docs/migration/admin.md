@@ -129,8 +129,14 @@ PR-11d 讓 `internal/web` 直接使用 `internal/admin` 的服務層，不再只
 `application/json`（含 DELETE）與錯誤訊息都照 `vidora/admin_routes.py`；`access.EndpointCapability`
 仍是最後一道權限檢查，viewer 看到的 owner 會遮罩、非 admin 不會拿到預算。
 
-尚未接線的是 `web-search` 設定、備份全系列（上傳／下載／驗證／還原）、觀看活動與匯出、
-工作重試／取消、使用者分享撤銷、`services/<id>/test-transcription` 上傳，以及
-`start_maintenance` 的 60 秒排程、`uploads.cleanup()`／`pricing_catalog.tick()` 的背景 tick。
+PR-11d 補上其餘路由：`web-search` 設定（GET／PUT）、備份全系列（列表、設定、上傳、下載、
+驗證、還原、刪除）、觀看活動與 CSV 匯出、工作重試／取消、使用者分享撤銷，以及
+`services/<id>/test-transcription` 上傳。`cmd/vidora` 用 `admin.Service.StartMaintenance`
+每 60 秒跑一次 `maintenance_tick`（retention、activity、alerts、rate_limits、user_sessions、
+login_activity、geoip、backups），接著 `pricing_catalog.tick`，順序與 Python
+`start_maintenance` 相同；單一步驟失敗只記錄並在下個 tick 重試，不會中斷其他步驟。
+唯一沒排程的是 `uploads.cleanup()`：Go 的可續傳上傳端點還沒接線（`internal/media` 只有
+註冊表，沒有 live session 可清），因此 `MaintenanceSteps.Uploads` 目前留空，
+`media.CleanupOrphans` 等上傳端點接線時一併呼叫。
 `Completer`／`Transcriber` 目前仍由呼叫端注入，正式切換時換成 `internal/ai` 實作，並把
 `Provider.ServiceID`／`ServiceName`／`KeyID` 接到 `usage.Tracker`。

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/es94111/vidora/internal/activity"
 	"github.com/es94111/vidora/internal/admin"
 	"github.com/es94111/vidora/internal/alerts"
 	"github.com/es94111/vidora/internal/auth"
@@ -21,6 +22,8 @@ import (
 	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/pricing"
 	"github.com/es94111/vidora/internal/quality"
+	"github.com/es94111/vidora/internal/search"
+	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/transport"
 )
@@ -32,6 +35,13 @@ const (
 )
 
 func adminTestServer(t *testing.T) (*Server, *auth.Manager, *admin.Service) {
+	t.Helper()
+	return adminTestServerWith(t, nil)
+}
+
+// adminTestServerWith lets one test adjust the options before the server is
+// built, so a case can inject or omit an optional PR-11d service.
+func adminTestServerWith(t *testing.T, mutate func(*Options)) (*Server, *auth.Manager, *admin.Service) {
 	t.Helper()
 	root := t.TempDir()
 	for name, body := range map[string]string{
@@ -86,7 +96,7 @@ func adminTestServer(t *testing.T) (*Server, *auth.Manager, *admin.Service) {
 		auth.WithAllow(func(context.Context, string, map[string]bool) (bool, error) { return true, nil }),
 	)
 	pricingService := &pricing.Service{DB: handle, Store: storeHandle}
-	server, err := New(Options{
+	options := Options{
 		StaticDir:   root,
 		Version:     "1.2.3",
 		Revision:    "rev",
@@ -100,7 +110,15 @@ func adminTestServer(t *testing.T) (*Server, *auth.Manager, *admin.Service) {
 		Quality:     &quality.Service{DB: handle},
 		Alerts:      alerts.New(handle),
 		Pricing:     pricingService,
-	})
+		Shares:      share.New(storeHandle),
+		Search:      search.New(service),
+		Activity:    activity.New(service),
+		DataDir:     t.TempDir(),
+	}
+	if mutate != nil {
+		mutate(&options)
+	}
+	server, err := New(options)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

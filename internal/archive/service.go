@@ -67,6 +67,9 @@ type Service struct {
 	// ErrorID persists an unexpected failure and returns its public id. PR-11c
 	// wires this to admin.record_error; a nil hook only drops the id suffix.
 	ErrorID func(kind, detail, owner, operation string) (string, error)
+	// Redact strips known credentials from a failure detail before it is
+	// recorded. A nil hook keeps the already-redacted generic text.
+	Redact func(string) string
 	// SyncUsers re-installs operator accounts after an online restore.
 	SyncUsers func(ctx context.Context) error
 
@@ -91,6 +94,7 @@ func New(cfg config.Config, key []byte) *Service {
 		Activity: NewActivity(cfg.DataDir),
 		Now:      time.Now,
 		Mode:     StorageMode,
+		Redact:   store.Redact,
 	}
 }
 

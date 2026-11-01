@@ -138,6 +138,10 @@ PATH=/opt/homebrew/bin:$PATH .venv/bin/python -m unittest tests.test_go_media
 - **HTTP 路由**：`/media/<id>`、`/api/videos/<id>/download`、`/api/videos/<id>/playback`、
   `/api/videos/<id>/storyboard`、上傳端點都隨 PR-11 接上；PR-09 只提供 handler 需要的
   函式與 header 契約。
+- **`uploads.cleanup()` 的排程**：`CleanupOrphans` 已在 `cmd/vidora` 啟動時呼叫（等同
+  `server.py` 的 `uploads.cleanup_orphans(store.DATA_DIR)`），但 `UploadRegistry.Cleanup`
+  還沒排程：上傳端點未接線，沒有註冊表可放進 `MaintenanceSteps.Uploads`。上傳路由上線時
+  要建立一個註冊表，同時掛進啟動與 60 秒排程。
 - **真實 S3**：`s3_test.go` 用 `httptest` 假伺服器驗證請求形狀，不對真實 bucket 發送。
   真實環境的驗證留給部署後的冒煙測試。
 - **真實瀏覽器播放**：`TestRangeResponsesMatchPython` 涵蓋瀏覽器實際會送的 header 組合
