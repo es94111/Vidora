@@ -4,8 +4,9 @@
 **目標儲存庫：** https://github.com/es94111/Vidora  
 **盤點基準：** `main` commit `53d61b50886ac9fefc191ee7bade169bef24651d`（v1.42.1）  
 **文件日期：** 2026-11-01  
-**實施狀態：** 待開發，尚未修改正式程式碼  
-**文件版本：** v1.1（補齊實測盤點、風險登錄、里程碑與 PR 追蹤）
+**實施狀態：** 進行中。PR-00～PR-11c 已在分支完成並提交；PR-11d 的管理 API 主要路由與 `/api/app-version` 已接線；PR-12～PR-13 未開始。所有變更尚待 PR 與 CI 驗收。
+
+**文件版本：** v1.2（同步 PR-11d 管理路由接線進度與目前驗證結果）
 
 ### 文件版本紀錄
 
@@ -13,6 +14,7 @@
 | --- | --- | --- |
 | v1.0 | 2026-11-01 | 初稿：目標、策略、PR-00～PR-13、測試與安全標準 |
 | v1.1 | 2026-11-01 | 新增 §3.5、附錄 A（實測盤點）、附錄 B（風險登錄）、附錄 C（里程碑）、附錄 D（PR 追蹤）、附錄 E（決策紀錄）、附錄 F（未決問題）、附錄 G（文件驗證方式），並回填 PR-00、PR-01、PR-12 與 §8.1 |
+| v1.2 | 2026-11-01 | 同步目前實施狀態：PR-00～PR-11c 完成、PR-11d 主要管理路由接線、PR-12～PR-13 未開始；補上驗證結果與 PR-11d 待辦 |
 
 ### 導讀
 
@@ -541,6 +543,18 @@ AI Provider 測試使用 Mock，不應將真實 API 金鑰或實際計費請求�
 - **PR-11b**：使用量、成本、定價、品質、告警、活動與登入紀錄。
 - **PR-11c**：管理後台、MCP 錯誤查詢工具與 Docker Updater。
 - **PR-11d**：管理 API 的 HTTP 路由接線與管理員 UI。
+
+**目前狀態（2026-11-01）**
+
+PR-11a～PR-11c 已完成並提交。PR-11d 已接線使用者、服務、金鑰、紀錄與 CSV 匯出、
+登入限流與 API 限流、會員政策、成本、預算、價格目錄、品質、告警、更新器，以及
+`/api/app-version`；管理 API 沿用 `vidora/admin_routes.py` 的狀態碼、錯誤訊息、
+`application/json` 要求（含 DELETE）與 `access.EndpointCapability` 權限映射。
+驗證結果：`go test -tags 'sqlite_fts5 sqlite_json1' ./...`、`go vet ./...`、`gofmt -l internal cmd` 全綠，Python 全套
+2,273 tests OK。尚未接線的是 `web-search` 設定、備份全系列、觀看活動與匯出、工作
+重試／取消、使用者分享撤銷、`test-transcription` 上傳，以及 `start_maintenance`、
+`uploads.cleanup()`、`pricing_catalog.tick()` 的背景排程；這些完成前 PR-11 仍為
+「進行中」，不得標示為已驗收。
 
 遷移：
 
@@ -1303,9 +1317,13 @@ flowchart LR
 | PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 進行中（本分支已完成 PR-10a Job/Lease／Checkpoint；PR-10b B1 文字層、B2 排版與分段、B3 Provider／轉錄／摘要／翻譯／章節；PR-10c 影片匯入與 SSRF 防護） |
-| PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 進行中（本分支已完成 PR-11a 加密備份、封存驗證與還原；PR-11b B1 價格目錄、品質報表；PR-11b B2 用量歸屬與成本估算；PR-11b B3 告警與登入紀錄；PR-11c C1–C6 管理主控台、儀表板、MCP 錯誤查詢、Docker Updater 與管理端更新橋接；PR-11d 管理 API 路由接線與 `/api/app-version`） |
+| PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 進行中（PR-11a 加密備份、封存驗證與還原；PR-11b B1 價格目錄、品質報表；B2 用量歸屬與成本估算；B3 告警與登入紀錄；PR-11c C1–C6 管理主控台、儀表板、MCP 錯誤查詢、Docker Updater 與管理端更新橋接；PR-11d 已接線主要管理路由與 `/api/app-version`，備份、活動匯出、工作重試／取消與背景排程待完成） |
 | PR-12 | Go Docker 建置與 CI/CD | PR-05、PR-09 | `migration/pr-12-docker` | M | 未開始 |
 | PR-13 | 正式切換與移除舊程式 | 全部 | `migration/pr-13-cutover` | M | 未開始 |
+
+追蹤表以分支 `es94111-expert-system` 的最新提交為準；目前 HEAD 為 `c1332ff`。各 PR 在
+分支上已有提交，但尚未開 PR、也未經 CI 驗收，因此全部維持「進行中」，不提前標示
+「已驗收」或「已合併」。
 
 **PR-00 產出**（分支 `es94111-expert-system`）：`docs/migration/routes.md`（生成式路由與分派鏈）、
 `docs/migration/contract.md`（逐 API 契約）、`docs/migration/test-matrix.md`（§6.3 對照與缺口）、
@@ -1532,9 +1550,19 @@ allowlist 與操作橋接）；`internal/mcperrors/`（唯讀搜尋、redaction�
 journal 狀態機、HTTP 契約）與 `cmd/vidora-updater`。**跨語言驗證**：`tests/test_go_mcp_errors.py`
 在同一顆資料庫上逐欄比對搜尋與取得；Updater 以 `internal/updater/testdata/cross.json`
 鎖住純函式輸出，`spec_test.go` 8、`updater_test.go` 7、`server_test.go` 5 組、
-`engine_test.go` 8 個情境。`go.mod` 仍**沒有新增第三方依賴**。層次對照、刻意差異與尚未接線
-（`start_maintenance` 的排程、`client_build`、HTTP 路由）見 `docs/migration/admin.md` 與
-`docs/migration/updater.md`。
+`engine_test.go` 8 個情境。`go.mod` 仍**沒有新增第三方依賴**。層次對照與刻意差異見
+`docs/migration/admin.md` 與 `docs/migration/updater.md`；當時尚未接線的 HTTP 路由已由
+PR-11d 接上主要管理 API，`client_build` 的 revision 也已由 Go server 提供。
+
+**PR-11d 產出（管理 API 路由接線）**（分支 `es94111-expert-system`，commit `c1332ff`）：
+`internal/web/admin.go`（管理 API adapter、路由分派、CSV 匯出、限流／會員／告警設定）、
+`internal/admin/membership.go`（會員政策讀寫與 audit）、`internal/auth/limits.go` 的
+`SaveLoginSettings`／`SavePolicies`，以及 `cmd/vidora/main.go` 的 admin／auth／limits／
+costs／quality／alerts／pricing 接線。已接線路由涵蓋使用者、服務、金鑰、紀錄、匯出、
+限流、會員政策、成本、預算、價格目錄、品質、告警與更新器；`internal/web/admin_test.go`
+12 個案例守住往返、遮罩與拒絕路徑，`tests/test_go_server.py` 16 個案例包含
+`/api/app-version` 與管理 API 401 契約。完整 Go 測試、`go vet`、`gofmt` 與 Python 全套
+2,273 tests 皆通過。尚未接線清單見 §5 PR-11 的「目前狀態」。
 
 **PR-01 產出**（分支 `es94111-expert-system`）：`internal/db/sqlcipher.go`（Go 連線層，金鑰只走 DSN、
 錯誤一律去識別化）、`cmd/vidora-ciphercheck/main.go`（`selfcheck|create|read|write|verify|replay`）、
