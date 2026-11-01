@@ -2245,7 +2245,7 @@ sandbox.fetch = async (url, options = {}) => {
     const thumbnail = question.querySelector(".chat-frame-thumbnail");
     if (body.frame_data_url) {
       assert.equal(thumbnail?.src, body.frame_data_url, "the question previews the exact frame before the API responds");
-      assert.match(question.textContent, /附上目前畫面（傳送中）/);
+      assert.ok(!question.textContent.includes("提問時間"), "the frame arrives as the image alone, no meta text");
     } else {
       assert.equal(thumbnail, null, "a request without an image must not show a stale thumbnail");
     }
@@ -2295,8 +2295,8 @@ assert.equal(askBodies[0].snapshot_time_ms, 30000, "the question uses the snapsh
 assert.equal(askBodies[0].frame_data_url, "data:image/jpeg;base64,AAAA", "the snapshot image is what gets sent");
 assert.ok(!("current_time_ms" in askBodies[0]), "the live playhead must not be sent as the context time");
 assert.equal(lastQuestionBubble().querySelector(".chat-frame-thumbnail")?.src, askBodies[0].frame_data_url);
-assert.match(lastQuestionBubble().textContent, /00:00:30.*附上目前畫面（已送交模型）/);
-assert.equal(lastQuestionBubble().querySelectorAll(".chat-context").length, 1, "confirmation updates, rather than duplicates, the context");
+assert.ok(!lastQuestionBubble().textContent.includes("提問時間"), "the confirmed context shows only the frame, no meta text");
+assert.equal(lastQuestionBubble().querySelectorAll(".chat-context-content").length, 1, "confirmation updates, rather than duplicates, the frame preview");
 assert.equal(evaluate("state.chatHistory.at(-2).context.frame_thumbnail"), askBodies[0].frame_data_url,
   "unpersisted responses also keep their frame in this page's history");
 
@@ -2366,12 +2366,12 @@ for (const [index, button] of initialQuestionButtons.entries()) {
     await flush();
     assert.equal(askBodies.length, requestCount, "an initial question must not be sent without its selected frame");
     assert.ok(initialQuestionButtons.every((chip) => chip.disabled), "suggestions are locked while capturing");
-    assert.match(lastQuestionBubble().textContent, /附上目前畫面（擷取中）/);
+    assert.equal(lastQuestionBubble().textContent, button.dataset.question, "the staged question stays plain while the frame is captured");
     assert.equal(askPlayer.preload, "auto", "metadata-only loading is promoted so a first frame can decode");
     if (index === 0) {
       askPlayer.dispatch("emptied");
       await flush();
-      assert.match(lastQuestionBubble().textContent, /擷取中/, "the normal emptied event at initial load is not a media failure");
+      assert.ok(!byId("chatMessages").textContent.includes("問題尚未送出"), "the normal emptied event at initial load is not a media failure");
     }
     askPlayer.dispatch("loadeddata");
     await flush();
@@ -2388,7 +2388,7 @@ for (const [index, button] of initialQuestionButtons.entries()) {
   assert.equal(askBodies.at(-1).frame_data_url, encodedAskFrame(timeMs));
   assert.equal(askBodies.at(-1).snapshot_time_ms, timeMs);
   assert.equal(lastQuestionBubble().querySelector(".chat-frame-thumbnail")?.src, encodedAskFrame(timeMs));
-  assert.match(lastQuestionBubble().textContent, /附上目前畫面（已送交模型）/);
+  assert.ok(!lastQuestionBubble().textContent.includes("提問時間"), "the confirmed frame stays image-only, without meta text");
   assert.equal(evaluate("state.askSnapshot"), null, "initial suggestions do not pin the automatic frame");
   assert.equal(askPlayer.preload, "metadata", "capture restores the original preload policy");
   assert.deepEqual(readinessListeners(), listenerCounts, "capture removes its temporary media listeners");
@@ -2441,12 +2441,13 @@ const stoppedListenerCounts = readinessListeners();
 initialQuestionButtons[1].dispatch("click");
 await flush();
 const stoppedCaptureBubble = lastQuestionBubble();
-assert.match(stoppedCaptureBubble.textContent, /擷取中/);
+assert.equal(stoppedCaptureBubble.textContent, initialQuestionButtons[1].dataset.question, "the staged question stays plain while its frame is captured");
 const beforeCaptureStopRequests = requests.length;
 await context.stopGeneration();
 await flush();
 assert.equal(requests.length, beforeCaptureStopRequests, "capture cancellation never calls the server for a generation that has not started");
-assert.match(stoppedCaptureBubble.textContent, /擷取已取消，未送出問題/);
+assert.equal(stoppedCaptureBubble.textContent, initialQuestionButtons[1].dataset.question, "a cancelled capture leaves the plain question, with no frame");
+assert.equal(stoppedCaptureBubble.querySelector(".chat-frame-thumbnail"), null, "cancellation shows no frame");
 assert.deepEqual(readinessListeners(), stoppedListenerCounts, "Stop releases the pending capture immediately");
 assert.equal(askPlayer.preload, "metadata");
 assert.equal(evaluate("state.activeGenerationId"), null);
@@ -2463,7 +2464,7 @@ for (const timeMs of [45000, 61000]) {
   assert.equal(askBodies.at(-1).frame_data_url, encodedAskFrame(timeMs), "each request gets a fresh frame at its own time");
   assert.equal(lastQuestionBubble().querySelector(".chat-frame-thumbnail")?.src, encodedAskFrame(timeMs),
     "each question keeps its own automatic capture after the answer arrives");
-  assert.match(lastQuestionBubble().textContent, /附上目前畫面（已送交模型）/);
+  assert.ok(!lastQuestionBubble().textContent.includes("提問時間"), "the confirmed frame stays image-only, without meta text");
   assert.equal(evaluate("state.askSnapshot"), null, "automatic captures never become pinned snapshots");
   assert.equal(evaluate("state.askFixedTimeMs"), null);
   assert.equal(byId("askFrameAttachment").hidden, true, "automatic captures do not open the manual preview");
@@ -2496,7 +2497,7 @@ assert.equal(askBodies.length, captureFailureCount);
 captureTimeout();
 assert.equal(await timedOutCapture, false);
 assert.equal(askBodies.length, captureFailureCount, "capture timeout never silently downgrades an image question to text");
-assert.match(lastQuestionBubble().textContent, /擷取失敗，未附上畫面/);
+assert.equal(lastQuestionBubble().textContent, "等待畫面逾時後再試？", "a failed capture leaves the plain question on screen");
 assert.equal(lastQuestionBubble().querySelector(".chat-frame-thumbnail"), null);
 assert.match(byId("chatMessages").textContent, /問題尚未送出/);
 assert.equal(byId("includeFrameInput").checked, true, "a failed capture preserves the attachment choice for retry");
@@ -2517,7 +2518,7 @@ askPlayer.error = { code: 3 };
 initialQuestionButtons[2].dispatch("click");
 await flush();
 assert.equal(askBodies.length, unavailableFrameCount, "an unreadable initial frame does not submit a text-only question");
-assert.match(lastQuestionBubble().textContent, /擷取失敗，未附上畫面/);
+assert.equal(lastQuestionBubble().textContent, initialQuestionButtons[2].dataset.question, "an unreadable frame leaves the plain question on screen");
 assert.deepEqual(readinessListeners(), timeoutListenerCounts);
 askPlayer.error = null;
 
@@ -2531,7 +2532,7 @@ for (const serialization of [() => { throw new Error("Canvas is unavailable"); }
   initialQuestionButtons[0].dispatch("click");
   await flush();
   assert.equal(askBodies.length, unavailableFrameCount, "failed canvas serialization cannot submit an initial question without a valid image");
-  assert.match(lastQuestionBubble().textContent, /擷取失敗，未附上畫面/);
+  assert.equal(lastQuestionBubble().textContent, initialQuestionButtons[0].dataset.question, "failed canvas serialization leaves the plain question on screen");
   assert.equal(evaluate("state.activeGenerationId"), null);
 }
 sandbox.document.createElement = automaticCaptureElement;
@@ -2561,7 +2562,7 @@ assert.equal(askBodies.at(-1).snapshot_time_ms, 100000);
 assert.equal(askBodies.at(-1).frame_data_url, encodedAskFrame(100000));
 
 const automaticAskFetch = sandbox.fetch;
-for (const [status, label] of [["sent", "已送交模型"], ["unavailable", "畫面未送交模型"], ["failed", "畫面未用於本次回答"]]) {
+for (const status of ["sent", "unavailable", "failed"]) {
   let savedFrameMessages;
   sandbox.fetch = async (url, options = {}) => {
     if (String(url).endsWith("/ask")) {
@@ -2580,7 +2581,7 @@ for (const [status, label] of [["sent", "已送交模型"], ["unavailable", "畫
   };
   await context.askQuestion(`確認畫面狀態 ${status}`);
   const question = lastQuestionBubble();
-  assert.ok(question.textContent.includes(label), `the server confirms the frame outcome: ${status}`);
+  assert.ok(!question.textContent.includes("提問時間"), `the server-confirmed outcome never renders as meta text: ${status}`);
   assert.equal(question.querySelector(".chat-frame-thumbnail")?.src, encodedAskFrame(100000));
   assert.equal(question.querySelectorAll(".chat-frame-thumbnail").length, 1);
   assert.ok(!question.textContent.includes("傳送中"));
@@ -2590,16 +2591,14 @@ for (const [status, label] of [["sent", "已送交模型"], ["unavailable", "畫
 }
 sandbox.fetch = async () => { throw new Error("連線中斷"); };
 await context.askQuestion("圖片是否送達還不確定？");
-assert.match(lastQuestionBubble().textContent, /畫面傳送未確認/);
+assert.ok(!lastQuestionBubble().textContent.includes("提問時間"), "an unconfirmed frame stays image-only, no meta text");
 assert.equal(lastQuestionBubble().querySelector(".chat-frame-thumbnail")?.src, encodedAskFrame(100000));
 assert.ok(!lastQuestionBubble().textContent.includes("已送交模型"));
 sandbox.fetch = async () => fakeResponse({ cancelled: true });
 await context.askQuestion("伺服器取消畫面分析？");
-assert.match(lastQuestionBubble().textContent, /畫面傳送未確認/);
+assert.ok(!lastQuestionBubble().textContent.includes("已送交模型"), "a cancelled confirmation must not claim the frame was sent");
 sandbox.fetch = automaticAskFetch;
 sandbox.document.createElement = createAskElement;
-assert.match(context.chatContextLine({ transcript_status: "full" }), /整部逐字稿/);
-assert.match(context.chatContextLine({ transcript_status: "partial" }), /逐字稿已裁切/);
 
 // A snapshot belongs to one video, so switching videos must not carry it over.
 byId("includeFrameInput").checked = true;
@@ -2620,7 +2619,7 @@ const switchedCaptureCount = askBodies.length;
 askPlayer.seeking = true;
 initialQuestionButtons[0].dispatch("click");
 await flush();
-assert.match(lastQuestionBubble().textContent, /擷取中/);
+assert.equal(lastQuestionBubble().querySelector(".chat-frame-thumbnail"), null, "the staged question waits for its frame before anything is sent");
 await context.openVideo(VIDEOS[1].id);
 askPlayer.seeking = false;
 askPlayer.dispatch("seeked");
@@ -2910,15 +2909,15 @@ evaluate('state.askSnapshot = { videoId: state.video.id, timeMs: 74000, dataUrl:
 const stoppedFrameAsk = context.askQuestion("停止附圖提問");
 await flush(2);
 const stoppedFrameQuestion = lastQuestionBubble();
-assert.match(stoppedFrameQuestion.textContent, /附上目前畫面（傳送中）/);
+assert.ok(!stoppedFrameQuestion.textContent.includes("提問時間"), "the staged frame shows as the image alone");
 assert.ok(stoppedFrameQuestion.querySelector(".chat-frame-thumbnail"));
 await context.stopGeneration();
-assert.match(stoppedFrameQuestion.textContent, /畫面傳送未確認/,
+assert.ok(!stoppedFrameQuestion.textContent.includes("已送交模型"),
   "stop updates the frame immediately without waiting for the provider to return");
 assert.equal(evaluate("state.activeFramePreview"), null);
 deferredAsk.shift()();
 await stoppedFrameAsk;
-assert.match(stoppedFrameQuestion.textContent, /畫面傳送未確認/,
+assert.ok(!stoppedFrameQuestion.textContent.includes("已送交模型"),
   "a late cancelled answer must not claim that the frame was confirmed");
 Object.assign(byId("includeFrameInput"), frameControlBeforeStop);
 evaluate(`state.askSnapshot = ${JSON.stringify(snapshotBeforeStop)}`);
@@ -2942,16 +2941,16 @@ sandbox.fetch = async (url, options = {}) => {
   return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
 };
 
-// --- the context of a question is shown with the question ------------------
+// --- a turn shows the frame it carried, and no context meta text -----------
 const contextTurn = context.addChatMessage("user", "這是問題", {
   context: { snapshot_time_ms: 20000, frame_attachment: true, search_used: true,
              subtitle_revision: 3, summary_revision: 3, frame_thumbnail: "data:image/jpeg;base64,AAAA" },
 });
 const contextText = contextTurn.textContent;
-assert.ok(contextText.includes("00:00:20"), `the moment is named: ${contextText}`);
-assert.ok(contextText.includes("附上畫面"), "the frame is named");
-assert.ok(contextText.includes("網路搜尋"), "the search is named");
-assert.ok(contextText.includes("r3"), "the subtitle revision is named");
+assert.ok(contextText.includes("這是問題"), `the question text stays: ${contextText}`);
+assert.ok(!contextText.includes("提問時間") && !contextText.includes("附上畫面")
+  && !contextText.includes("網路搜尋") && !contextText.includes("r3"),
+  "times, framing and revisions stay out of the visible text");
 assert.equal(contextTurn.querySelector(".chat-frame-thumbnail")?.src, "data:image/jpeg;base64,AAAA");
 const thumbnailOnly = context.addChatMessage("user", "舊紀錄只有縮圖", {
   context: { frame_thumbnail: "data:image/png;base64,AAAA" },

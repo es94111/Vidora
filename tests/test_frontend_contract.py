@@ -426,7 +426,8 @@ class AskAiContractTests(unittest.TestCase):
         self.assertIn("function chatModelLine", self.script)
         self.assertNotIn("function chatUsageLine", self.script)
         self.assertNotIn("用量未提供", self.script)
-        self.assertIn("function chatContextLine", self.script)
+        self.assertNotIn("function chatContextLine", self.script,
+                         "the ask context line is no longer part of the answer")
 
     def test_only_one_generation_runs_at_a_time(self):
         self.assertIn("state.activeGenerationId", self.script)
@@ -448,7 +449,7 @@ class AskAiContractTests(unittest.TestCase):
     def test_the_dark_theme_gives_every_chat_text_its_own_colour(self):
         dark = self.css[self.css.find("--surface:#12191b"):]
         self.assertTrue(dark, "the dark theme must exist")
-        for selector in (".chat-message", ".chat-context", ".chat-usage", ".chat-notice"):
+        for selector in (".chat-message", ".chat-usage", ".chat-notice"):
             self.assertRegex(dark, re.escape(selector) + r"\{[^}]*color:", selector)
 
     def test_the_chat_text_is_not_tiny(self):

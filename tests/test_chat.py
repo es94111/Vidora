@@ -700,7 +700,7 @@ class AskContextTests(ApiTestCase):
         self.assertEqual(generation["context"]["summary_revision"], 1)
         self.assertEqual(generation["context"]["summary_kind"], "summary_full_original")
 
-    def test_a_stale_summary_is_refused_and_reported(self):
+    def test_a_stale_summary_is_refused_and_not_reported(self):
         store.save_reading_assets(
             self.video["id"], {"summary_full_original": "舊的總結"},
             owner=API_OWNER, source_revision=1,
@@ -711,7 +711,8 @@ class AskContextTests(ApiTestCase):
         status, payload = self.ask(snapshot_time_ms=0)
         self.assertEqual(status, 200, payload)
         self.assertNotIn("舊的總結", self.prompt_text(), "a stale summary must never be sent")
-        self.assertIn("較舊的字幕", payload["notice"] or "")
+        self.assertNotIn("較舊的字幕", payload["notice"] or "",
+                         "stale summaries are handled silently, not announced in the answer")
         generation = store.get_chat_generation(payload["generation"]["id"], owner=API_OWNER)
         self.assertEqual(generation["context"]["summary_revision"], 0)
         self.assertEqual(generation["context"]["summary_kind"], "")

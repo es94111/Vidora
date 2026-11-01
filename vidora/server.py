@@ -4483,11 +4483,6 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                     f"影片原文摘要（來源字幕修訂 r{summary_context['revision']}）：\n"
                     f"{summary_context['body']}\n\n"
                 )
-            elif summary_context["stale"]:
-                notices.append(
-                    "這部影片的摘要是在較舊的字幕上產生的（"
-                    f"r{summary_context['stale_revision']}），這次只用目前字幕檢索。"
-                )
             request_budget = budget.Budget()
             request_budget.add("question", question, required=True)
             request_budget.add("history", "\n".join(
@@ -4779,11 +4774,6 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 summary_note = (
                     f"影片原文摘要（來源字幕修訂 r{summary_context['revision']}）：\n"
                     f"{summary_context['body']}\n\n"
-                )
-            elif summary_context["stale"]:
-                notices.append(
-                    "這部影片的摘要是在較舊的字幕上產生的（"
-                    f"r{summary_context['stale_revision']}），這次只用目前字幕檢索。"
                 )
             # One shared budget: the question, the history, the summary, the
             # cues, the web results and the frame may not fill the window

@@ -258,7 +258,7 @@ class SharingFrontendContractTests(unittest.TestCase):
         for token in (
             "requestDelete(", 'method: "DELETE"', "normalizeAskMemory", "applyShareAi",
             "appendAskMessage", "normalizeAskMessages(result.messages)", "chat-message", "chat-answer",
-            "chat-usage", "chat-context", "chat-copy-button", "source-list",
+            "chat-usage", "chat-copy-button", "source-list",
             "已登入：個人對話保存在這個分享連結與影片", "其他觀看者與一般分享者看不到",
             "目前未登入：個人對話只留在這一頁",
         ):
@@ -284,7 +284,7 @@ class SharingFrontendContractTests(unittest.TestCase):
         shared_css = (STATIC / "app.css").read_text(encoding="utf-8")
         for selector in (
             ".assistant-heading", ".ai-badge", ".suggestion-chips", ".chat-messages",
-            ".chat-message", ".chat-answer", ".chat-copy-button", ".chat-context",
+            ".chat-message", ".chat-answer", ".chat-copy-button",
             ".chat-usage", ".source-list", ".source-link", ".ask-form",
             ".ask-context-controls", ".privacy-note", ".ask-bottom",
         ):

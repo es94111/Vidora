@@ -1330,20 +1330,6 @@
   function chatModelLine(metadata) {
     return String(metadata?.model?.model_id || metadata?.model?.provider || "").trim();
   }
-  function chatContextLine(context) {
-    if (!context || typeof context !== "object") return "";
-    const parts = [];
-    if (Number.isFinite(Number(context.snapshot_time_ms))) {
-      parts.push(`提問時間 ${askTime(Number(context.snapshot_time_ms))}`);
-    }
-    if (context.frame_attachment) parts.push("附上影片畫面");
-    const transcriptLabel = { full: "整部逐字稿", partial: "逐字稿已裁切", omitted: "逐字稿未附上", unavailable: "尚無逐字稿" };
-    if (transcriptLabel[context.transcript_status]) parts.push(transcriptLabel[context.transcript_status]);
-    if (context.search_requested) parts.push(context.search_used ? "使用網路搜尋" : "要求網路搜尋但未取得資料");
-    const sourceCount = Array.isArray(context.source_ids) ? context.source_ids.length : 0;
-    if (sourceCount) parts.push(`引用 ${sourceCount} 段字幕`);
-    return parts.join(" · ");
-  }
   function appendAskSources(parent, sources) {
     const items = (Array.isArray(sources) ? sources : []).slice(0, 8);
     if (!items.length) return;
@@ -1426,13 +1412,6 @@
         copy.setAttribute("aria-label", "複製這則回答");
         copy.addEventListener("click", () => copyAskAnswer(turn.content));
         bubble.append(answer, copy);
-        const contextText = chatContextLine(turn.context);
-        if (contextText) {
-          const line = document.createElement("div");
-          line.className = "chat-context";
-          line.textContent = contextText;
-          bubble.append(line);
-        }
         appendAskSources(bubble, turn.sources);
         appendAskWebSources(bubble, turn.web_sources);
         const modelText = chatModelLine(turn.metadata);
