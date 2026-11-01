@@ -38,7 +38,7 @@ func TestDefaultsMatchPythonServer(t *testing.T) {
 	if conf.DatabaseEnabled() {
 		t.Fatal("database must stay disabled unless a data directory is configured")
 	}
-	if conf.Version != "1.42.1" {
+	if conf.Version != "1.43.0" {
 		t.Fatalf("version = %q", conf.Version)
 	}
 	if conf.Revision != "" || conf.BuildCommit != "" {

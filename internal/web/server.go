@@ -149,7 +149,7 @@ func New(options Options) (*Server, error) {
 		mux:         http.NewServeMux(),
 	}
 	if server.version == "" {
-		server.version = "1.42.1"
+		server.version = "1.43.0"
 	}
 	build, err := ComputeClientBuild(resolved, server.version, strings.TrimSpace(options.BuildCommit))
 	if err != nil {

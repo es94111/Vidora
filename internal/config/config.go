@@ -68,7 +68,7 @@ func (c Config) DatabasePath() string { return filepath.Join(c.DataDir, "vidora.
 // production data by accident.
 func Load(listen, staticDir, dataDir string) (Config, error) {
 	conf := Config{
-		Version:           firstNonEmpty(os.Getenv("VIDORA_VERSION"), "1.42.1"),
+		Version:           firstNonEmpty(os.Getenv("VIDORA_VERSION"), "1.43.0"),
 		Revision:          strings.TrimSpace(os.Getenv("VIDORA_REVISION")),
 		BuildCommit:       truncate(strings.TrimSpace(os.Getenv("VIDORA_BUILD_COMMIT")), 40),
 		ShutdownTimeout:   DefaultShutdownTimeout,
