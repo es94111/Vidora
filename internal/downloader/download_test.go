@@ -1,0 +1,318 @@
+package downloader_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/es94111/vidora/internal/downloader"
+)
+
+// fakeScript writes a stand-in yt-dlp that records how it was called and creates
+// the media file a real download would have left behind.
+//
+// It finds its own directory from $0 because the fetcher deliberately passes a
+// minimal environment, which is exactly what the env assertions then check.
+func fakeScript(t *testing.T, metadata string, media map[string]int) *fakeExtractor {
+	t.Helper()
+	directory := t.TempDir()
+	script := filepath.Join(directory, "yt-dlp")
+	if err := os.WriteFile(filepath.Join(directory, "metadata.json"), []byte(metadata), 0o644); err != nil {
+		t.Fatalf("write metadata: %v", err)
+	}
+	body := `#!/bin/sh
+set -eu
+HERE=$(cd "$(dirname "$0")" && pwd)
+COUNT=$(cat "$HERE/count" 2>/dev/null || echo 0)
+COUNT=$((COUNT + 1))
+echo "$COUNT" > "$HERE/count"
+for arg in "$@"; do printf '%s\n' "$arg"; done > "$HERE/args-$COUNT.txt"
+env | sort > "$HERE/env-$COUNT.txt"
+case " $* " in
+  *" --dump-single-json "*)
+    cat "$HERE/metadata.json"
+    ;;
+  *)
+    OUT=""
+    PREV=""
+    for arg in "$@"; do
+      if [ "$PREV" = "--output" ]; then OUT="$arg"; fi
+      PREV="$arg"
+    done
+    mkdir -p "$(dirname "$OUT")"
+    DIR=$(dirname "$OUT")
+` + mediaLines(media) + `    ;;
+esac
+`
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+	return &fakeExtractor{directory: directory, script: script}
+}
+
+func mediaLines(media map[string]int) string {
+	lines := ""
+	for name, size := range media {
+		lines += "    head -c " + itoa(size) + ` /dev/zero | tr '\0' 'x' > "$DIR/` + name + `"` + "\n"
+	}
+	if lines == "" {
+		return "    :\n"
+	}
+	return lines
+}
+
+type fakeExtractor struct {
+	directory string
+	script    string
+}
+
+func (fake *fakeExtractor) count(t *testing.T) int {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(fake.directory, "count"))
+	if err != nil {
+		return 0
+	}
+	return int(body[0] - '0')
+}
+
+func (fake *fakeExtractor) args(t *testing.T, invocation int) []string {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(fake.directory, "args-"+itoa(invocation)+".txt"))
+	if err != nil {
+		t.Fatalf("read args %d: %v", invocation, err)
+	}
+	return strings.Split(strings.TrimRight(string(body), "\n"), "\n")
+}
+
+func (fake *fakeExtractor) env(t *testing.T, invocation int) string {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(fake.directory, "env-"+itoa(invocation)+".txt"))
+	if err != nil {
+		t.Fatalf("read env %d: %v", invocation, err)
+	}
+	return string(body)
+}
+
+// origin is a public-looking target the guard is told to allow, standing in for
+// YouTube while the extractor itself is faked.
+func origin(t *testing.T) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Type", "text/plain")
+		_, _ = io.WriteString(writer, "probe")
+	}))
+	t.Cleanup(server.Close)
+	return server.URL + "/playlist?list=PL1234567890"
+}
+
+func allowLoopback() *downloader.Guard {
+	return &downloader.Guard{Public: allowAll}
+}
+
+// TestPlaylistRunsExtractorBehindProxy checks the request path a real import
+// takes: the extractor is pointed at a loopback proxy and given nothing else.
+func TestPlaylistRunsExtractorBehindProxy(t *testing.T) {
+	output := `{"title":"清單","playlist_count":2,"entries":[
+	  {"id":"abcdefghijk","title":"一","duration":10},
+	  {"id":"bcdefghijkl","title":"二","availability":"private"}]}`
+	fake := fakeScript(t, output, nil)
+	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+
+	playlist, err := fetcher.Playlist(context.Background(), origin(t))
+	if err != nil {
+		t.Fatalf("Playlist: %v", err)
+	}
+	if len(playlist.Entries) != 1 || len(playlist.Skipped) != 1 {
+		t.Fatalf("want one importable and one skipped, got %+v", playlist)
+	}
+	if *playlist.Entries[0].DurationMS != 10_000 {
+		t.Fatalf("want 10s, got %d", *playlist.Entries[0].DurationMS)
+	}
+
+	args := fake.args(t, 1)
+	for _, want := range []string{"--ignore-config", "--no-cache-dir", "--flat-playlist", "--dump-single-json", "--skip-download"} {
+		if !contains(args, want) {
+			t.Fatalf("missing %s in %v", want, args)
+		}
+	}
+	proxyValue := valueOf(args, "--proxy")
+	if !strings.HasPrefix(proxyValue, "http://127.0.0.1:") {
+		t.Fatalf("want a loopback proxy, got %q", proxyValue)
+	}
+	if env := fake.env(t, 1); strings.Contains(strings.ToLower(env), "proxy=") {
+		t.Fatalf("an inherited proxy variable reached the extractor:\n%s", env)
+	}
+}
+
+// TestPlaylistWithoutExtractor reports the message the settings page shows.
+func TestPlaylistWithoutExtractor(t *testing.T) {
+	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: filepath.Join(t.TempDir(), "absent")}
+	_, err := fetcher.Playlist(context.Background(), origin(t))
+	if !errors.Is(err, downloader.ErrMissingYtDlp) {
+		t.Fatalf("want ErrMissingYtDlp, got %v", err)
+	}
+}
+
+// TestPlaylistRejectsExtractorFailure treats an unusable extraction as a non
+// playlist rather than leaking the extractor's stderr to the user.
+func TestPlaylistRejectsExtractorFailure(t *testing.T) {
+	fake := fakeScript(t, `{"title":"沒有項目"}`, nil)
+	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+	_, err := fetcher.Playlist(context.Background(), origin(t))
+	if !errors.Is(err, downloader.ErrNotPlaylist) {
+		t.Fatalf("want ErrNotPlaylist, got %v", err)
+	}
+}
+
+// TestPlaylistSurvivesNonFiniteJSON is why the sanitiser exists: yt-dlp writes
+// NaN, which encoding/json rejects.
+func TestPlaylistSurvivesNonFiniteJSON(t *testing.T) {
+	fake := fakeScript(t, `{"title":"NaN","entries":[{"id":"abcdefghijk","title":"一","duration":NaN}]}`, nil)
+	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+	playlist, err := fetcher.Playlist(context.Background(), origin(t))
+	if err != nil {
+		t.Fatalf("Playlist: %v", err)
+	}
+	if playlist.Entries[0].DurationMS != nil {
+		t.Fatalf("want an unknown duration, got %d", *playlist.Entries[0].DurationMS)
+	}
+}
+
+// TestDownloadRefusesOversizeBeforeFetching checks the metadata pass stops the
+// download, so an oversized video never starts.
+func TestDownloadRefusesOversizeBeforeFetching(t *testing.T) {
+	fake := fakeScript(t, `{"title":"大檔案","duration":10,"filesize":5000}`, map[string]int{"video.mp4": 32})
+	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+	_, err := fetcher.Download(context.Background(), origin(t), t.TempDir(), 1000, 0)
+	var limit *downloader.SizeLimitError
+	if !errors.As(err, &limit) {
+		t.Fatalf("want SizeLimitError, got %v", err)
+	}
+	if fake.count(t) != 1 {
+		t.Fatalf("the download should not start, extractor ran %d times", fake.count(t))
+	}
+}
+
+// TestDownloadRefusesLongDuration checks the duration limit is applied from the
+// same metadata pass.
+func TestDownloadRefusesLongDuration(t *testing.T) {
+	fake := fakeScript(t, `{"title":"長片","duration":601,"filesize":10}`, map[string]int{"video.mp4": 32})
+	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+	_, err := fetcher.Download(context.Background(), origin(t), t.TempDir(), 1<<20, 600_000)
+	var limit *downloader.DurationLimitError
+	if !errors.As(err, &limit) {
+		t.Fatalf("want DurationLimitError, got %v", err)
+	}
+	if fake.count(t) != 1 {
+		t.Fatalf("the download should not start, extractor ran %d times", fake.count(t))
+	}
+}
+
+// TestDownloadStoresLargestVideo checks the resulting file and the caps passed
+// to the download pass.
+func TestDownloadStoresLargestVideo(t *testing.T) {
+	fake := fakeScript(t, `{"title":"  一支  影片 ","duration":12.5}`, map[string]int{
+		"small.webm": 4, "video.mp4": 64, "video.mp4.part": 4096,
+	})
+	directory := t.TempDir()
+	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+	result, err := fetcher.Download(context.Background(), origin(t), directory, 1000, 600_000)
+	if err != nil {
+		t.Fatalf("Download: %v", err)
+	}
+	if result.Title != "一支 影片" {
+		t.Fatalf("want a collapsed title, got %q", result.Title)
+	}
+	if result.DurationMS != 12_500 {
+		t.Fatalf("want 12500ms, got %d", result.DurationMS)
+	}
+	if filepath.Base(result.Path) != "video.mp4" {
+		t.Fatalf("want the biggest video file, got %q", result.Path)
+	}
+	if value := valueOf(fake.args(t, 2), "--max-filesize"); value != "1000" {
+		t.Fatalf("want --max-filesize 1000, got %q", value)
+	}
+}
+
+// TestDownloadFallsBackToGenericTitle matches the Python default title.
+func TestDownloadFallsBackToGenericTitle(t *testing.T) {
+	fake := fakeScript(t, `{"duration":1}`, map[string]int{"video.mp4": 8})
+	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+	result, err := fetcher.Download(context.Background(), origin(t), t.TempDir(), 1000, 0)
+	if err != nil {
+		t.Fatalf("Download: %v", err)
+	}
+	if result.Title != "網路影片" {
+		t.Fatalf("want 網路影片, got %q", result.Title)
+	}
+}
+
+// TestDownloadChecksSizeOnDisk catches a download that reported a small size and
+// wrote a large file.
+func TestDownloadChecksSizeOnDisk(t *testing.T) {
+	fake := fakeScript(t, `{"title":"謊報","duration":1,"filesize":1}`, map[string]int{"video.mp4": 64})
+	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+	_, err := fetcher.Download(context.Background(), origin(t), t.TempDir(), 10, 0)
+	var limit *downloader.SizeLimitError
+	if !errors.As(err, &limit) {
+		t.Fatalf("want SizeLimitError, got %v", err)
+	}
+}
+
+// TestDownloadWithoutPlayableFile reports the message for an audio-only result.
+func TestDownloadWithoutPlayableFile(t *testing.T) {
+	fake := fakeScript(t, `{"title":"音訊","duration":1}`, map[string]int{"audio.m4a": 64})
+	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+	_, err := fetcher.Download(context.Background(), origin(t), t.TempDir(), 1000, 0)
+	if !errors.Is(err, downloader.ErrNoPlayableFile) {
+		t.Fatalf("want ErrNoPlayableFile, got %v", err)
+	}
+}
+
+// TestDownloadWithoutExtractor reports the same message the playlist path does.
+func TestDownloadWithoutExtractor(t *testing.T) {
+	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: filepath.Join(t.TempDir(), "absent")}
+	_, err := fetcher.Download(context.Background(), origin(t), t.TempDir(), 1000, 0)
+	if !errors.Is(err, downloader.ErrMissingYtDlp) {
+		t.Fatalf("want ErrMissingYtDlp, got %v", err)
+	}
+}
+
+// TestDownloadRefusesBlockedTarget checks the guard runs before the extractor
+// does, so a private URL never reaches it.
+func TestDownloadRefusesBlockedTarget(t *testing.T) {
+	fake := fakeScript(t, `{"title":"不該執行"}`, nil)
+	fetcher := &downloader.Fetcher{Guard: downloader.NewGuard(), Binary: fake.script}
+	_, err := fetcher.Download(context.Background(), "http://169.254.169.254/latest/meta-data/", t.TempDir(), 1000, 0)
+	if !downloader.IsBlocked(err) {
+		t.Fatalf("want a blocked error, got %v", err)
+	}
+	if fake.count(t) != 0 {
+		t.Fatalf("the extractor ran %d times", fake.count(t))
+	}
+}
+
+func contains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+// valueOf returns the argument after flag.
+func valueOf(values []string, flag string) string {
+	for index, value := range values {
+		if value == flag && index+1 < len(values) {
+			return values[index+1]
+		}
+	}
+	return ""
+}

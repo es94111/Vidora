@@ -21,6 +21,7 @@ import ipaddress
 import json
 import socket
 import sys
+import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -317,6 +318,165 @@ def limits_section():
     return rows
 
 
+PLAYLIST_URL = "https://www.youtube.com/playlist?list=PL1234567890"
+
+
+@contextlib.contextmanager
+def public_target():
+    """Pin the redirect probe so a playlist case never touches the network."""
+    original = downloader._follow_public_url
+    downloader._follow_public_url = lambda _url: PLAYLIST_URL
+    try:
+        yield
+    finally:
+        downloader._follow_public_url = original
+
+
+class FakeYoutubeDL:
+    """Stand-in for yt_dlp.YoutubeDL, recording the options it is given."""
+
+    payload = None
+    options = None
+
+    def __init__(self, options):
+        self.options = options
+        FakeYoutubeDL.options = options
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exception):
+        return False
+
+    def extract_info(self, _url, download=False):
+        assert download is False
+        return self.payload
+
+
+@contextlib.contextmanager
+def fake_yt_dlp():
+    """Install a yt_dlp module, so the guarded subclass falls back to YoutubeDL.
+
+    The fake has no `networking` attribute, which makes `_guarded_youtube_dl`
+    return the plain class the way an old yt-dlp would.
+    """
+    module = types.ModuleType("yt_dlp")
+    module.YoutubeDL = FakeYoutubeDL
+    saved = sys.modules.get("yt_dlp")
+    sys.modules["yt_dlp"] = module
+    try:
+        yield
+    finally:
+        if saved is None:
+            sys.modules.pop("yt_dlp", None)
+        else:
+            sys.modules["yt_dlp"] = saved
+
+
+def playlist_cases():
+    """Payloads shaped like a flat `--dump-single-json` playlist result."""
+    return [
+        ("basic", {
+            "title": "  長片   清單 ",
+            "playlist_count": 3,
+            "entries": [
+                {"id": "abcdefghijk", "title": "第一支", "duration": 12.5,
+                 "thumbnail": "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"},
+                {"id": "bcdefghijkl", "title": "  第二支\t 影片 ", "duration": 0,
+                 "thumbnails": [{"url": ""}, {"url": "https://i.ytimg.com/vi/bcdefghijkl/mq.jpg"}]},
+                {"id": "cdefghijklm", "title": None, "duration": None,
+                 "thumbnails": [{"url": "http://i.ytimg.com/vi/cdefghijklm/hq.jpg"}]},
+            ],
+        }),
+        ("skip_reasons", {
+            "title": "跳過",
+            "playlist_count": 6,
+            "entries": [
+                {"id": "abcdefghijk", "title": "保留"},
+                {"id": "abcdefghijk", "title": "重複"},
+                {"id": "bad", "title": "短 id"},
+                {"id": "", "title": "沒有 id"},
+                {"id": "bcdefghijkl", "title": "私人", "availability": "private"},
+                {"id": "cdefghijklm", "title": "[Deleted Video]"},
+            ],
+        }),
+        ("availability", {
+            "title": "各種授權",
+            "entries": [
+                {"id": "abcdefghijk", "title": "會員", "availability": "premium_only"},
+                {"id": "bcdefghijkl", "title": "訂閱", "availability": "subscriber_only"},
+                {"id": "cdefghijklm", "title": "需登入", "availability": "needs_auth"},
+                {"id": "defghijklmn", "title": "下架", "availability": "unavailable"},
+                {"id": "efghijklmno", "title": "公開", "availability": "public"},
+                {"id": "fghijklmnop", "title": "未知", "availability": None},
+            ],
+        }),
+        ("titles", {
+            "title": None,
+            "entries": [
+                {"id": "abcdefghijk", "title": "  多個\n空白\t字元  "},
+                {"id": "bcdefghijkl", "title": "長" * 200},
+                {"id": "cdefghijklm", "title": "é" * 161},
+                {"id": "defghijklmn", "title": ""},
+                {"id": "efghijklmno", "title": 42},
+            ],
+        }),
+        ("durations", {
+            "title": "片長",
+            "entries": [
+                {"id": "abcdefghijk", "duration": 1.0005},
+                {"id": "bcdefghijkl", "duration": -1},
+                {"id": "cdefghijklm", "duration": "12.5"},
+                {"id": "defghijklmn", "duration": float("nan")},
+                {"id": "efghijklmno", "duration": float("inf")},
+                {"id": "fghijklmnop", "duration": float("-inf")},
+                {"id": "ghijklmnopq", "duration": "not a number"},
+            ],
+        }),
+        ("counts_truncated", {"title": "截斷", "playlist_count": 99, "entries": [
+            {"id": "abcdefghijk", "title": "一"},
+            {"id": "bcdefghijkl", "title": "二"},
+        ]}),
+        ("counts_below", {"title": "少於", "playlist_count": 1, "entries": [
+            {"id": "abcdefghijk", "title": "一"},
+            {"id": "bcdefghijkl", "title": "二"},
+        ]}),
+        ("counts_absent", {"title": "沒有總數", "entries": [
+            {"id": "abcdefghijk", "title": "一"},
+        ]}),
+        ("counts_none", {"title": "總數為空", "playlist_count": None, "entries": [
+            {"id": "abcdefghijk", "title": "一"},
+        ]}),
+        ("counts_text", {"title": "字串總數", "playlist_count": "7", "entries": [
+            {"id": "abcdefghijk", "title": "一"},
+        ]}),
+        ("counts_negative", {"title": "負數", "playlist_count": -3, "entries": [
+            {"id": "abcdefghijk", "title": "一"},
+        ]}),
+        ("null_entry", {"title": "空位", "playlist_count": 2, "entries": [
+            None,
+            {"id": "abcdefghijk", "title": "實際影片"},
+        ]}),
+        ("empty_entries", {"title": "全空", "entries": []}),
+        ("entries_none", {"title": "沒有清單", "entries": None}),
+        ("missing_entries", {"title": "缺欄位"}),
+    ]
+
+
+def playlists_section():
+    rows = []
+    with fake_yt_dlp(), public_target():
+        for name, payload in playlist_cases():
+            FakeYoutubeDL.payload = payload
+            rows.append({
+                "name": name,
+                "stdout": json.dumps(payload),
+                "outcome": outcome(lambda: downloader.extract_youtube_playlist(PLAYLIST_URL)),
+            })
+        FakeYoutubeDL.payload = payload
+    return rows
+
+
 def build():
     return {
         "downloader": {
@@ -335,6 +495,7 @@ def build():
             "youtube": youtube_section(),
             "thumbnails": thumbnail_section(),
             "limits": limits_section(),
+            "playlists": playlists_section(),
         }
     }
 

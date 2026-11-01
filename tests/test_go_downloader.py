@@ -1,4 +1,4 @@
-"""Guards for the Go video-import guard (PR-10c C1).
+"""Guards for the Go video-import guard (PR-10c).
 
 ``internal/downloader/testdata/downloader.json`` is generated from
 ``vidora/downloader.py``, so this module protects two things a green Go suite
@@ -23,7 +23,8 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "internal" / "downloader" / "testdata" / "downloader.json"
 EXPORTER = ROOT / "scripts" / "export_downloader.py"
 BUILD_TAGS = "sqlite_fts5 sqlite_json1"
-SECTIONS = ["addresses", "constants", "limits", "location", "thumbnails", "validate", "youtube"]
+SECTIONS = ["addresses", "constants", "limits", "location", "playlists", "thumbnails",
+            "validate", "youtube"]
 
 
 def go_binary():
@@ -250,6 +251,115 @@ class LimitFixtureTest(unittest.TestCase):
         }
         self.assertIn("影片超過匯入上限。", messages)
         self.assertIn("影片片長超過匯入上限。", messages)
+
+
+class PlaylistFixtureTest(unittest.TestCase):
+    """A flat playlist result becomes the preview the API returns."""
+
+    def rows(self):
+        return {row["name"]: row for row in load()["playlists"]}
+
+    def test_every_case_is_recorded(self):
+        # Each name is a rule the Go builder has to reproduce.
+        self.assertEqual(sorted(self.rows()), [
+            "availability", "basic", "counts_absent", "counts_below", "counts_negative",
+            "counts_none", "counts_text", "counts_truncated", "durations", "empty_entries",
+            "entries_none", "missing_entries", "null_entry", "skip_reasons", "titles",
+        ])
+
+    def test_positions_are_one_based_and_duplicates_are_skipped(self):
+        value = self.rows()["skip_reasons"]["outcome"]["value"]
+        self.assertEqual([entry["position"] for entry in value["entries"]], [1])
+        self.assertEqual([entry["position"] for entry in value["skipped_entries"]], [2, 3, 4, 5, 6])
+        reasons = [entry["reason"] for entry in value["skipped_entries"]]
+        self.assertEqual(reasons, [
+            "重複的影片，僅保留第一次出現的項目。",
+            "YouTube 未提供可匯入的影片識別碼。",
+            "YouTube 未提供可匯入的影片識別碼。",
+            "私人、已刪除或需要額外授權的影片，無法匯入。",
+            "私人、已刪除或需要額外授權的影片，無法匯入。",
+        ])
+
+    def test_restricted_availability_is_skipped(self):
+        value = self.rows()["availability"]["outcome"]["value"]
+        self.assertEqual([entry["id"] for entry in value["entries"]], ["efghijklmno", "fghijklmnop"])
+        self.assertEqual(value["skipped_count"], 4)
+
+    def test_titles_are_collapsed_and_capped(self):
+        value = self.rows()["titles"]["outcome"]["value"]
+        titles = [entry["title"] for entry in value["entries"]]
+        self.assertEqual(titles[0], "多個 空白 字元")
+        self.assertEqual(len(titles[1]), 160)
+        self.assertEqual(len(titles[2]), 160)
+        self.assertEqual(titles[3], "YouTube 影片 defghijklmn")
+        self.assertEqual(titles[4], "42")
+
+    def test_non_finite_durations_become_unknown(self):
+        entries = {entry["id"]: entry["duration_ms"]
+                   for entry in self.rows()["durations"]["outcome"]["value"]["entries"]}
+        self.assertEqual(entries["abcdefghijk"], 1000)
+        self.assertEqual(entries["cdefghijklm"], 12500)
+        for unknown in ("bcdefghijkl", "defghijklmn", "efghijklmno", "fghijklmnop", "ghijklmnopq"):
+            self.assertIsNone(entries[unknown])
+
+    def test_the_recorded_stdout_uses_python_float_tokens(self):
+        # yt-dlp writes NaN and Infinity, which are valid for Python's decoder
+        # and invalid JSON for encoding/json. The Go runner rewrites them before
+        # decoding, so the fixture has to keep the original tokens.
+        recorded = self.rows()["durations"]["stdout"]
+        self.assertIn("NaN", recorded)
+        self.assertIn("-Infinity", recorded)
+        durations = [entry.get("duration") for entry in json.loads(recorded)["entries"]]
+        nan = [value for value in durations if isinstance(value, float) and value != value]
+        self.assertEqual(len(nan), 1)
+        self.assertIn(float("inf"), durations)
+
+    def test_truncation_follows_the_reported_total(self):
+        rows = self.rows()
+        self.assertEqual(rows["counts_truncated"]["outcome"]["value"]["total_count"], 99)
+        self.assertTrue(rows["counts_truncated"]["outcome"]["value"]["truncated"])
+        self.assertFalse(rows["counts_below"]["outcome"]["value"]["truncated"])
+        self.assertEqual(rows["counts_below"]["outcome"]["value"]["total_count"], 1)
+        self.assertEqual(rows["counts_text"]["outcome"]["value"]["total_count"], 7)
+        self.assertTrue(rows["counts_text"]["outcome"]["value"]["truncated"])
+        self.assertEqual(rows["counts_negative"]["outcome"]["value"]["total_count"], 0)
+        self.assertEqual(rows["counts_absent"]["outcome"]["value"]["total_count"], 1)
+        self.assertEqual(rows["counts_none"]["outcome"]["value"]["total_count"], 1)
+
+    def test_an_empty_position_is_skipped_not_numbered_away(self):
+        value = self.rows()["null_entry"]["outcome"]["value"]
+        self.assertEqual(value["entries"][0]["position"], 2)
+        self.assertEqual(value["skipped_entries"][0],
+                         {"position": 1, "title": "無法提供的影片",
+                          "reason": "YouTube 未提供可匯入的影片識別碼。"})
+
+    def test_unusable_results_are_refused(self):
+        rows = self.rows()
+        self.assertEqual(rows["empty_entries"]["outcome"]["error"]["message"],
+                         "播放清單中沒有可匯入的影片。")
+        for name in ("entries_none", "missing_entries"):
+            self.assertEqual(rows[name]["outcome"]["error"]["message"],
+                             "這個網址不是可讀取的 YouTube 播放清單。")
+
+
+class GoImportRunnerTest(unittest.TestCase):
+    """The Go runner keeps every extractor request behind the guard proxy."""
+
+    def test_the_proxy_replaces_the_python_monkey_patch(self):
+        # The Go port cannot subclass yt-dlp's request handlers, so the subprocess
+        # is pointed at a loopback proxy instead. Both files must agree on that.
+        source = (ROOT / "internal" / "downloader" / "ytdlp.go").read_text(encoding="utf-8")
+        self.assertIn("--proxy", source)
+        self.assertIn("--ignore-config", source)
+        proxy = (ROOT / "internal" / "downloader" / "proxy.go").read_text(encoding="utf-8")
+        self.assertIn("MethodConnect", proxy)
+        self.assertIn("guardedDial", proxy)
+        self.assertNotIn("InsecureSkipVerify", proxy)
+
+    def test_the_python_guard_is_still_the_baseline(self):
+        source = (ROOT / "vidora" / "downloader.py").read_text(encoding="utf-8")
+        self.assertIn("def _guarded_youtube_dl", source)
+        self.assertIn("_ValidatingRedirectHandler", source)
 
 
 class GoDownloaderTest(unittest.TestCase):

@@ -1295,7 +1295,7 @@ flowchart LR
 | PR-07 | 認證、Cookie 與權限管理 | PR-06 | `migration/pr-07-auth` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 進行中（PR-10a 已完成；PR-10b 的 B1 文字層、B2 排版與分段、B3 Provider／轉錄／摘要／翻譯／章節已完成；PR-10c 未開始） |
+| PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 進行中（本分支已完成 PR-10a Job/Lease／Checkpoint；PR-10b B1 文字層、B2 排版與分段、B3 Provider／轉錄／摘要／翻譯／章節；PR-10c 影片匯入與 SSRF 防護） |
 | PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 未開始 |
 | PR-12 | Go Docker 建置與 CI/CD | PR-05、PR-09 | `migration/pr-12-docker` | M | 未開始 |
 | PR-13 | 正式切換與移除舊程式 | 全部 | `migration/pr-13-cutover` | M | 未開始 |
@@ -1426,7 +1426,23 @@ B2 的 Unicode 版本綁定與三種 `_is_extend` 的差異見 `docs/migration/t
 `go mod tidy` 後 `go.mod`／`go.sum` 與 PR-09 基準相同（**沒有新增第三方依賴**）：
 即時轉錄的 WebSocket 連線屬於 PR-11，B3 只移植 URL 與訊息整形。
 B3 的層次對照與刻意差異見 `docs/migration/ai.md` 第 9–12 節。
-PR-10c（影片匯入與 SSRF 防護）待續。
+**PR-10c 產出（影片匯入與 SSRF 防護）**（分支 `es94111-expert-system`）：
+`internal/downloader/address.go`（`IsPublicAddress`，逐位元對齊 CPython 3.12 的
+private／reserved／shared 表與例外）、`pyurl.go`（`urllib.parse` 等價的拆分與組合）、
+`guard.go`（`Guard.Validate`／`Follow`／`NewClient`／`guardedDial`／`IsBlocked`）、
+`proxy.go`（本機正向代理：`CONNECT` 隧道與絕對 URI 轉發）、`ytdlp.go`（`Fetcher`、
+淨化環境變數、`sanitizeJSON`）、`playlist.go`（`BuildPlaylist` 與拒絕理由）、
+`youtube.go`（YouTube 網址判定與 `LimitFilter`）、`download.go`（先取 metadata 再下載的
+兩階段流程）。計畫書 §7 的 R-08 風險以**代理而非白名單**處理：`yt-dlp` 只能連本機代理，
+代理對每個請求、每一跳重新導向、每個 manifest 與 fragment 重跑同一道檢查，並在 socket
+連上後複驗 peer 位址，因此 DNS rebinding 無效。等價性由 `scripts/export_downloader.py`
+產生的 `internal/downloader/testdata/downloader.json`（8 個區段）與
+`internal/downloader` 的 5 支測試（golden 7、guard 11、proxy 10、download 12、playlist 15+4）
+釘住，`tests/test_go_downloader.py` 的 32 個案例守住樣本同步並確認套件真的被執行。
+移植過程修掉：`Guard` 少了可注入的位址判定而讓 loopback 測試無法進行、`BuildPlaylist`
+的 `title` 為數字時被誤判為空、`durationMilliseconds` 需用 `RoundToEven` 才對得上 Python
+的 `round()`。`go.mod` 與 PR-10b 基準相同（**沒有新增第三方依賴**）。
+層次對照與刻意差異見 `docs/migration/downloader.md`。
 
 **PR-01 產出**（分支 `es94111-expert-system`）：`internal/db/sqlcipher.go`（Go 連線層，金鑰只走 DSN、
 錯誤一律去識別化）、`cmd/vidora-ciphercheck/main.go`（`selfcheck|create|read|write|verify|replay`）、

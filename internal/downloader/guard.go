@@ -132,6 +132,10 @@ type Doer interface {
 type Guard struct {
 	// Resolve answers hostname lookups. Nil means DefaultResolver.
 	Resolve Resolver
+	// Public decides whether an address may be contacted. Nil means
+	// IsPublicAddress. It is a field so a test can reach a loopback server
+	// without weakening the shipped policy.
+	Public func(address string) bool
 
 	mutex  sync.Mutex
 	client *http.Client
@@ -140,6 +144,13 @@ type Guard struct {
 // NewGuard returns a guard that uses the process resolver.
 func NewGuard() *Guard {
 	return &Guard{Resolve: DefaultResolver}
+}
+
+func (guard *Guard) public(address string) bool {
+	if guard == nil || guard.Public == nil {
+		return IsPublicAddress(address)
+	}
+	return guard.Public(address)
 }
 
 func (guard *Guard) resolver() Resolver {
@@ -182,7 +193,7 @@ func (guard *Guard) Validate(ctx context.Context, raw string) (string, error) {
 		return "", newBlockedError()
 	}
 	for _, address := range addresses {
-		if !IsPublicAddress(address) {
+		if !guard.public(address) {
 			return "", newBlockedError()
 		}
 	}
@@ -277,42 +288,56 @@ func (guard *Guard) httpClient() *http.Client {
 	return guard.client
 }
 
-// NewClient returns an HTTP client whose dials and redirects both go through
-// the guard.
+// newTransport is the transport every guarded client shares.
 //
 // The peer check happens after the connection is made and reads the address the
 // socket actually reached, so a name that resolves to a public address during
 // validation and to a private one during the request is still refused.
-func (guard *Guard) NewClient() *http.Client {
+func (guard *Guard) newTransport() *http.Transport {
 	dialer := &net.Dialer{Timeout: requestTimeout}
-	transport := &http.Transport{
+	return &http.Transport{
 		// No proxy: an environment proxy would make the request from somewhere
 		// the peer check cannot see.
 		Proxy:               nil,
-		DialContext:         guardedDial(dialer),
+		DialContext:         guardedDial(dialer, guard.public),
 		TLSHandshakeTimeout: requestTimeout,
-	}
-	return &http.Client{
-		Transport: transport,
-		Timeout:   requestTimeout,
-		CheckRedirect: func(request *http.Request, via []*http.Request) error {
-			if len(via) >= MaxRedirects {
-				return &ValidationError{Message: tooManyRedirectsMessage}
-			}
-			_, err := guard.Validate(request.Context(), request.URL.String())
-			return err
-		},
 	}
 }
 
-func guardedDial(dialer *net.Dialer) func(ctx context.Context, network, address string) (net.Conn, error) {
+// checkRedirect validates every hop before it is followed.
+func (guard *Guard) checkRedirect(request *http.Request, via []*http.Request) error {
+	if len(via) >= MaxRedirects {
+		return &ValidationError{Message: tooManyRedirectsMessage}
+	}
+	_, err := guard.Validate(request.Context(), request.URL.String())
+	return err
+}
+
+// NewClient returns an HTTP client whose dials and redirects both go through
+// the guard.
+func (guard *Guard) NewClient() *http.Client {
+	return &http.Client{
+		Transport:     guard.newTransport(),
+		Timeout:       requestTimeout,
+		CheckRedirect: guard.checkRedirect,
+	}
+}
+
+// IsBlocked reports whether a validated URL was refused for its address rather
+// than for its shape or the network.
+func IsBlocked(err error) bool {
+	var blocked *BlockedError
+	return errors.As(err, &blocked)
+}
+
+func guardedDial(dialer *net.Dialer, allow func(string) bool) func(ctx context.Context, network, address string) (net.Conn, error) {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		connection, err := dialer.DialContext(ctx, network, address)
 		if err != nil {
 			return nil, err
 		}
 		peer, ok := connection.RemoteAddr().(*net.TCPAddr)
-		if !ok || !IsPublicAddress(peer.IP.String()) {
+		if !ok || !allow(peer.IP.String()) {
 			connection.Close()
 			return nil, newBlockedError()
 		}

@@ -42,6 +42,7 @@ Go 版每個 PR 驗收時，必須在「Go 對應測試」欄填入實際測試�
 | 字幕 | `test_subtitle_editing.py`、`test_subtitle_versions.py` | `test_subtitle_consistency.py`（舊 revision 不得覆寫）、`test_subtitle_layout.py` | PR-06／PR-10b | `internal/store` 讀寫層（PR-06）；排版與分段見 `internal/textlayout/golden_test.go`、`internal/segmentation/golden_test.go`、`tests/test_go_text.py` |
 | 分享 | `test_sharing.py`、`test_folder_sharing.py`、`test_share_google.py` | `test_sharing.py`（額滿／過期／撤銷）、`test_share_changes.py`、`test_share_ai_routes.py`（併發） | PR-08 | `internal/share/golden_test.go`、`internal/share/scenario_test.go`、`tests/test_go_sharing.py` |
 | AI | `test_chat.py`、`test_ai_providers.py`、`test_ask_suggestions.py` | `test_ai_providers.py`（429／超時／錯誤回應）、`test_chat.py`（取消） | PR-10b | `internal/ai/golden_test.go`（預算／檢索／追問）、`internal/corrections/golden_test.go`、`internal/store/language_golden_test.go`、`tests/test_go_ai.py`、`internal/textlayout/golden_test.go`、`internal/segmentation/golden_test.go`、`tests/test_go_text.py`；Provider／協定／整形／摘要／翻譯／校正見 `internal/ai/*_test.go`，章節見 `internal/chapters/chapters_test.go`，轉錄見 `internal/speech/speech_test.go`，Python 守門為 `tests/test_go_ai3.py` |
+| 影片匯入 | `test_import_url.py`、`test_downloader.py`（YouTube 網址正規化、播放清單列舉、上限過濾） | `test_downloader.py`（內網／metadata 端點、重新導向、`file://` 等 scheme、大小與片長上限）、`test_import_url.py`（非播放清單網址） | PR-10c | `internal/downloader/golden_test.go`（位址政策 292 筆、訊息與限制）、`guard_test.go`（11 情境）、`proxy_test.go`（10 情境：重新導向、`CONNECT`、hop-by-hop）、`download_test.go`（12 情境）、`playlist_internal_test.go`（15 個 fixture 案例）、`tests/test_go_downloader.py` |
 | Jobs | `test_jobs.py`、`test_job_routes.py` | `test_jobs.py::LeaseTests`（重複領取、lease 過期、release） | PR-10a | `internal/store/job_golden_test.go`、`internal/jobs/scenario_test.go`、`tests/test_go_jobs.py` |
 | S3 | `test_streaming.py`、`test_storage_encryption.py`（以 `FakeStorage` 驗流程） | `internal/media/s3_test.go`（假 S3：500 時來源保留、404 刪除冪等、缺憑據拒建） | PR-09 | `internal/media/s3_test.go` |
 | FFmpeg | `test_exports.py`、`test_embed_captions.py`、`test_storyboards.py`、`test_speech.py` | **缺口**：無「中斷／Timeout／錯誤輸入」的明確案例 | PR-09／PR-10 | `internal/media/playback_test.go`、`storyboard_test.go`（Timeout 公式、缺編碼器、壞輸出、失敗記憶） |
@@ -84,7 +85,7 @@ Go 版必須以 `go test -race` 重跑同一批案例；PR-09／PR-10 另需真�
 | SQL Injection | 參數化查詢 + `test_library.py` 的查詢字串案例 | PR-06 |
 | XSS | `test_frontend_contract.py`、`test_sharing_frontend.py` | PR-04／PR-05 |
 | Path Traversal | `test_exports.py`、`test_admin_backups.py` | PR-09／PR-11 |
-| SSRF／URL Scheme | `test_downloader.py`、`test_import_url` 相關案例 | PR-10 |
+| SSRF／URL Scheme | `test_downloader.py`、`test_import_url` 相關案例 | PR-10c（`guard_test.go`、`proxy_test.go`） |
 | 請求大小限制 | `test_uploads.py`、`test_login_transport.py` | PR-09 |
 | JSON 型別／非法輸入 | 各 API 測試的 400 案例（見 `contract.md`） | 各 PR |
 | SQLCipher 金鑰缺失 | `test_storage_encryption.py`、`test_migrations.py` | PR-01 |
@@ -128,6 +129,15 @@ B3 首次引入併發：`TranscribeVideo` 以 worker pool 平行轉錄，`go tes
 `TestGoogleIdentityCookieRoundTrip` 在 B3 期間修正了一個機率性失敗：原本把憑證最後一個字元換成
 `0`，但 base64 尾字元只有部分位元有效（且可能本來就是 `0`），改為翻轉中段字元後以 `-count=20`
 壓測通過。
+
+PR-10c 補上影片匯入與 SSRF 防護：`scripts/export_downloader.py` 產生
+`internal/downloader/testdata/downloader.json`（8 個區段）。`golden_test.go` 逐筆比對 292 個位址的
+公網判定與五條使用者訊息；`guard_test.go` 覆蓋 scheme、憑證、連接埠、重新解析與重新導向；
+`proxy_test.go` 是這一節的重點——它證明 `yt-dlp` 走的本機代理會擋下內網目標、metadata 端點、
+`CONNECT` 到 loopback 與鏈式重新導向，且被封鎖的目標連一次連線都沒收到，回應 403／502 分級正確；
+`download_test.go` 以假 `yt-dlp` 腳本驗證 metadata 階段就先拒絕超量、下載後再檢查磁碟實際大小、
+播放清單失敗原因與缺 `yt-dlp` 的訊息。`tests/test_go_downloader.py` 守住樣本同步並確認套件真的被執行。
+刻意差異（代理取代 monkey-patch、`sanitizeJSON` 處理 `NaN`）見 `docs/migration/downloader.md`。
 
 ## 5. 維護規則
 

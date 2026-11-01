@@ -151,6 +151,9 @@ PR-12 把 Go 測試併入同一個 job 之前，先確認總時數不超過 15 �
 5. **背景工作的外部相依仍有缺口**：PR-10a 只覆蓋 job lifecycle 與 worker pool；真實的
    `yt-dlp` 下載、FFmpeg 轉錄與 AI Provider 皆不在本基準內，改以 Mock 驗證（PR-10b／PR-10c）。
    lease 存活判斷在跨主機時一律視為活著（無法區分 crash 與網路分區），此為刻意的保守取捨。
+   PR-10c 的 `download_test.go` 用一支假 `yt-dlp` shell 腳本取代真實二進位，因此驗證的是
+   「參數、環境變數、透過代理、輸出解析」的契約，不是 `yt-dlp` 自己的行為；真實
+   `yt-dlp`／`googlevideo` CDN 的端到端下載屬部署後冒煙測試。
 
 ## 6. 更新規則
 
