@@ -1283,7 +1283,7 @@ flowchart LR
 | PR-01 | SQLCipher 4 的 Go 相容性驗證 | PR-00 | `migration/pr-01-sqlcipher` | M | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-02 | 建立最小 Go Server 骨架 | PR-01（DB 部分） | `migration/pr-02-go-skeleton` | S | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-03 | 建立 TypeScript 編譯流程 | PR-00 | `migration/pr-03-tsc` | S | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-04 | 低風險 JavaScript → TypeScript | PR-03 | `migration/pr-04-ts-lowrisk` | S→M | 未開始 |
+| PR-04 | 低風險 JavaScript → TypeScript | PR-03 | `migration/pr-04-ts-lowrisk` | S→M | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-05 | 主要前端 TypeScript 遷移 | PR-04 | `migration/pr-05-ts-main` | XL | 未開始 |
 | PR-06 | 資料庫存取、資料模型與讀取 API | PR-01、PR-02 | `migration/pr-06-data` | XL | 未開始 |
 | PR-07 | 認證、Cookie 與權限管理 | PR-06 | `migration/pr-07-auth` | L | 未開始 |
@@ -1320,6 +1320,14 @@ flowchart LR
 `docs/migration/typescript.md`（管線、產出物政策、重現指令）。`static/home.js` 自此為編譯產物，
 檔頭帶「請勿手動編輯」標記。TS 7 已移除 `module: none`，改用 `preserve`，並由測試斷言產出物
 不得出現 `import`／`export`／`require`，以維持傳統 script 載入順序（D-07）。
+
+**PR-04 產出**（分支 `es94111-expert-system`）：`frontend/src/timezone.ts`、`history.ts`、`login.ts`、
+`update-notice.ts`，對應的 `static/*.js` 改為編譯產物；行為、載入順序與全域物件
+（`window.VidoraTime`、`window.VidoraUpdates`）皆未改變。轉換只加型別：DOM 查詢以
+`!` 斷言、API 回應用 `as` 轉型、計時器改以 `undefined` 表示未排程（TS 7 的
+`clearTimeout` 不接受 `null`）。驗證：`timezone_harness.mjs`、`login_harness.mjs`、
+`update_notice_harness.mjs`、`home-harness.mjs`、`streaming_harness.mjs` 全數通過，
+相關 Python 測試 102 項 OK。
 
 ### D.2 追蹤規則
 

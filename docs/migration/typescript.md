@@ -58,6 +58,23 @@ npm run watch   # 開發時持續編譯
 
 ## 目前進度
 
-PR-03 只遷移了一個檔案作為管線驗證：`static/home.js`（把舊的 `#video=<uuid>` 連結
-導向 `/workspace#video=…`）。其餘 `static/*.js` 由 PR-04 起分批遷移，遷移時必須保持
-既有載入順序與行為，並同步更新對應的 Node harness。
+| 檔案 | 完成於 | 備註 |
+| --- | --- | --- |
+| `home.js` | PR-03 | 管線驗證；舊 `#video=<uuid>` 連結導向 `/workspace#video=…` |
+| `timezone.js` | PR-04 | `window.VidoraTime`；含 `timezone_harness.mjs` |
+| `history.js` | PR-04 | GET `/api/session`、`/api/user/history`、POST `/auth/logout` |
+| `login.js` | PR-04 | Turnstile、429 冷卻、分享連結登入；含 `login_harness.mjs` |
+| `update-notice.js` | PR-04 | 版本檢查與播放位置保留；含 `update_notice_harness.mjs` |
+
+其餘 10 個檔案（`app.js`、`share.js`、`player-controls.js` 等）由 PR-05 依計畫書
+順序遷移。每次遷移都必須保持載入順序與行為不變，並同步更新對應的 Node harness。
+
+### 轉換時實際需要的型別調整
+
+- 全域介面（`Window.VidoraTime`、`Window.VidoraUpdates`）以 `interface Window` 合併
+  宣告，執行期物件形狀不變。
+- DOM 查詢用 `document.getElementById(...)!` 直接斷言，缺少節點時的失敗點與原本的
+  手寫 JavaScript 相同，不會提前拋錯。
+- `new URLSearchParams(new FormData(form))` 在瀏覽器可用，但 `lib.dom` 沒有這個多載，
+  以 `as unknown as Record<string, string>` 保留原本的執行期行為。
+- `clearTimeout` 在 TS 7 的 DOM 型別不接受 `null`，計時器改以 `undefined` 表示未排程。

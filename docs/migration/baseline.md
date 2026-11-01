@@ -56,11 +56,12 @@ time .venv/bin/python -m unittest discover -s tests -t .
 | `python -m unittest discover -s tests -t .`（PR-02 之後） | **2,088 tests，340.071 秒，OK** |
 | `tests/test_frontend_build.py`（PR-03） | 5 tests，OK；型別檢查通過、重新編譯與 `static/home.js` 逐位元組相同 |
 | `python -m unittest discover -s tests -t .`（PR-03 之後） | **2,093 tests，336.749 秒，OK** |
+| `python -m unittest discover -s tests -t .`（PR-04 之後） | **2,093 tests，328.690 秒，OK** |
 | `go test -tags 'sqlite_fts5 sqlite_json1' ./...`（PR-02） | OK；`config`/`web` 共 23 個測試項目 |
 
 2,057 是 PR-00 之前的基線；PR-00 新增 `tests/test_migration_contract.py` 的 5 個案例後為
 **2,062**。兩次皆為 OK，且舊案例沒有被刪除或跳過。
-PR-03 只新增 5 個建置守門測試，沒有改動其他案例。
+PR-03 只新增 5 個建置守門測試，沒有改動其他案例；PR-04 未新增測試，改由既有 harness 驗證行為不變。
 
 > 為什麼重要：Go 版每個 PR 都必須證明「不是靠刪測試變綠」。
 > 判準是通過數只增不減，且 `test-matrix.md` 的每一列都仍指向存在的檔案。
