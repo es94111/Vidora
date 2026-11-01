@@ -42,6 +42,18 @@
   `SAY HI` 並把回覆截到 500 rune；`test_transcription` 只接受 kind 為 transcription 的
   供應商。成功與失敗都寫 `service.test`／`service.transcription_test`（失敗再加
   `_failed`），detail 只有 `reply_chars=N` 或 `stage=inference`，不含供應商原文。
+- **儀表板是 30 天滾動視窗**：`overview` 先同步帳號，再從「今天 00:00 UTC」往前 29 天
+  取整段 30 天；`requests`／`failures` 以 `substr(created_at,1,10)` 分組，`trend` 由
+  第 29 天往回逐日補 0。`success_rate` 的分母是 `successes+errors`，沒有完成任何工作時
+  是 `null` 而不是 0。`TestOverview*` 以固定 `Now` 驗證邊界與服務列表。
+- **健康檢查固定 9 項、三種狀態**：SQLite、儲存空間（>1 GiB）、FFmpeg、FFprobe、
+  Google 登入／管理員、AI 金鑰加密、對話服務、轉錄服務、媒體儲存。任何 `error` 讓整體
+  變 `error`，否則任何 `warning` 變 `warning`。`database.check` 只有
+  `StorageEncryptionError` 算失敗；其他 SQLite 錯誤仍是 warning，避免把暫時性鎖定誤報成
+  硬碟或金鑰損壞。
+- **維護 tick 的順序就是契約**：保留政策、觀看活動、告警、速率限制、登入活動、GeoIP、
+  備份；單項失敗只印固定訊息並繼續，下一輪會重試。背景執行緒每 60 秒再跑
+  `uploads.cleanup()` 與 `pricing_catalog.tick()`，這兩個留給 PR-11d 的啟動器接線。
 - **紀錄查詢的預設值就是契約**：`_page` 預設 25、上限 100；日期只收嚴格 `YYYY-MM-DD`，
   `to` 會加一天，`from > to` 回 400；`usage` 的空 `video_id` 以 `__none__` 表示；
   `q` 用 `LIKE ... ESCAPE '\'`；匯出 CSV 上限 10,000 列、開頭加 BOM、公式字元前置單引號，
@@ -61,6 +73,10 @@
 | `internal/admin/endpoint.go` | `_base_url`、`_safe_endpoint` | `BaseURL`、`SafeEndpoint`、`splitEndpointAuthority`、`urlUnsplit` |
 | `internal/admin/services.go` | `list_services`、`save_service`、`delete_service`、`_providers` | `ListServices`、`SaveService`、`DeleteService`、`ManagedProvider` |
 | `internal/admin/models.go` | `_model_role`、`_parse_models`、`_public_model`、`list_models`、`test_service`、`test_transcription` | `ModelRole`、`ParseModels`、`ListModels`、`TestService`、`TestTranscription`、注入式 `Completer`／`Transcriber` |
+| `internal/admin/overview.go` | `overview` | `Overview`：30 天統計、趨勢、服務列表 |
+| `internal/admin/health.go` | `health` | `Health`：9 項檢查、整體狀態、儲存空間與資料庫大小 |
+| `internal/admin/maintenance.go` | `maintenance_tick` | `MaintenanceTick`：七項清理依序執行、單項失敗隔離 |
+| `internal/admin/updates.go` | `updates.py` | `UpdatesStatus`、`RequestUpdateOperation`、`publicUpdateStatus`、不跟隨 redirect 的 HTTP client |
 | `internal/access/access.go`（追加） | `access.emails` | `Emails(role)` |
 | `internal/ai/provider.go`（追加） | 無 | `Provider` 新增 `ServiceID`／`ServiceName`／`KeyID` 供用量歸屬 |
 | `internal/admin/cross_test.go` | 無（跨語言用） | `TestCrossLanguageHelpers`、`TestCrossLanguageLists`、`TestCrossInputFixtureIsCurrent` |
@@ -68,14 +84,18 @@
 
 ## 測試
 
-`internal/admin` 共 30 個測試（`TestCrossLanguage*` 未設環境變數時 skip）：
+`internal/admin` 共 44 個測試（`TestCrossLanguage*` 未設環境變數時 skip）：
 
 | 檔案 | 數量 | 重點 |
 | --- | --- | --- |
 | `internal/admin/scenario_test.go` | 15 | 帳號列表的身分投影與停用篩選、寫入順序、部署角色保護、金鑰加解密與環境列、紀錄篩選（日期／owner／resolved）、CSV 匯出與 audit、保留政策下限、清理 |
 | `internal/admin/services_test.go` | 12 | `_base_url` 21 個案例與訊息、`_safe_endpoint` 位址重寫、`_model_role` 18 個案例、`_parse_models` 四種 payload、服務列表合併環境、`save_service` 驗證與預設切換、模型目錄（Bearer／302／1 MiB／壞 JSON）、chat 與 transcription 測試（含 audit 與 attribution） |
+| `internal/admin/dashboard_test.go` | 7 | `overview` 的 30 天視窗與趨勢、`health` 的 9 項與狀態升級、`maintenance_tick` 的順序與失敗隔離 |
+| `internal/admin/updates_test.go` | 7 | 更新狀態 allowlist／截斷／`can_update`、設定錯誤訊息、URL 驗證、check／install 驗證與 audit、409／503／redirect／過大回應 |
 | `internal/admin/cross_test.go` | 3 | 跨語言 helper 輸出、跨語言資料庫列表輸出、fixture 新鮮度 |
 
+`tests/test_go_mcp_errors.py` 另有 3 個 Python 案例驗證 `internal/mcperrors` 與
+`mcp_errors.py` 的搜尋／取得結果逐欄相等（含 redaction、截斷、`has_more`、不輸出 owner）。
 `tests/test_go_admin.py` 另加 6 個 Python 案例：fixture 存在、helper 逐欄比對、`_base_url`
 拒絕訊息、同一資料庫快照的 `list_users`／`list_services`／`list_records` 比對、四種會員角色、
 以及 `internal/admin` 實跑。列表比對涵蓋 admin／user／guest／停用帳號、當月用量、影片數、
@@ -102,8 +122,10 @@
 
 ## 尚未接線
 
-`overview`、`health`、`maintenance_tick`／`start_maintenance`、`docker_updater.py` 與
-`mcp_errors.py` 尚未移植；`internal/admin` 也還沒有 HTTP handler。把 `/api/admin/*` 路由接上、
-把注入的 `Completer`／`Transcriber` 換成 `internal/ai` 的實作、以及 `share.Error`／
-`admin.Error` 對 HTTP 狀態的映射，屬於 PR-11d（HTTP 接線）。PR-11d 也會把
+C6 已補上 `overview`／`health`／`maintenance_tick`、`mcp_errors.py`（`internal/mcperrors`）、
+`docker_updater.py`（`internal/updater`／`cmd/vidora-updater`）與管理端更新橋接
+（`internal/admin/updates.go`）；Docker Updater 的細節見 `docs/migration/updater.md`。
+`start_maintenance` 的背景執行緒、`uploads.cleanup()`／`pricing_catalog.tick()` 的排程、
+`internal/admin` 的 HTTP handler、`client_build` 的 static revision，以及把注入的
+`Completer`／`Transcriber` 換成 `internal/ai` 實作，屬於 PR-11d（HTTP 接線）。PR-11d 也會把
 `Provider.ServiceID`／`ServiceName`／`KeyID` 接到 `usage.Tracker`。

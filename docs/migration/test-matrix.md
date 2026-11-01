@@ -50,7 +50,8 @@ Go 版每個 PR 驗收時，必須在「Go 對應測試」欄填入實際測試�
 | 價格目錄與品質統計 | `test_pricing_catalog.py`（目錄解析、`MIN_ROWS`、同步狀態）、`test_admin_quality.py`（分組、抽樣、p95） | `test_pricing_catalog.py`（304、超量 payload、壞 URL、`MIN_ROWS` 取消更新、`q` 過長／控制字元）、`test_admin_quality.py`（嚴格日期、1–93 天、群組與抽樣上限、錯誤 `duration_ms`） | PR-11b | `internal/pricing/golden_test.go`、`sync_test.go`、`cross_test.go`（跨語言）、`internal/quality/golden_test.go`、`tests/test_go_pricing.py` |
 | 用量歸屬與成本 | `test_admin_costs.py`（四捨五入、快照、月報、`estimate_complete`）、`test_admin_usage.py`（記帳、配額、匿名額度） | `test_admin_costs.py`（缺價格／缺 token 一律 unknown、保留期、重複 finalize、併發 finalize）、`test_admin_usage.py`（停用帳號、訪客無分享、重複提問 409、缺金鑰、失敗不含供應商文字）、`test_share_ai_routes.py`（匿名額度用盡） | PR-11b | `internal/costs/golden_test.go`（`exact`／`_micro`／`_usd`／`_month`／`_paging`／`_warning`／`_coverage`）、`internal/costs/scenario_test.go`（17 情境）、`internal/costs/cross_test.go`（跨語言）、`internal/usage/usage_test.go`（19）、`internal/usage/scenario_test.go`（14）、`tests/test_go_costs.py` |
 | 營運告警與登入活動 | `test_admin_alerts.py`（22 案例：設定型別、分頁、ack、`evaluate` 的去重與 resolve）、`test_login_activity.py`（裝置、網路、風險旗標、prune） | `test_admin_alerts.py`（webhook 目標的 `_global` 邊界、5 次退避後 `failed`、逾時 claim 回收）、`test_login_activity.py`（多地址 `many_ips`、跨洲 `impossible_travel`、`days`／`limit` clamp） | PR-11b | `internal/alerts/golden_test.go`（10 個 fixture 區段：設定、分頁、ack、29 個 URL、34 個位址、payload 簽章、退避）、`internal/alerts/scenario_test.go`（14 情境）、`internal/alerts/cross_test.go`（跨語言）、`internal/account/activity_test.go`、`internal/account/activity_scenario_test.go`（9 情境）、`tests/test_go_alerts.py` |
-| Docker 更新 | `test_docker_updater.py`、`test_docker_ci.py` | `test_docker_updater.py`（中斷、權限不足、回滾）、`test_docker_credential_store.py` | PR-12 | TBD-Go |
+| Docker 更新 | `test_docker_updater.py`、`test_docker_ci.py` | `test_docker_updater.py`（中斷、權限不足、回滾）、`test_docker_credential_store.py` | PR-11c／PR-12 | `internal/updater/spec_test.go`（跨語言 fixture）、`updater_test.go`（7 情境）、`server_test.go`（5 組 HTTP 契約）、`engine_test.go`（8 個 Unix socket 情境）、`internal/admin/updates_test.go`（7 組橋接） |
+| MCP 錯誤查詢 | `test_mcp_errors.py` | `test_mcp_errors.py`（未初始化、壞金鑰、redaction、`has_more`） | PR-11c | `internal/mcperrors/mcperrors_test.go`（6 情境）、`cross_test.go`（1）、`tests/test_go_mcp_errors.py`（3 案例） |
 
 **缺口處理規則**：上表標「缺口」的兩列，不要求在 PR-00 補齊（會變成範圍蔓延）；
 但對應 PR 開工前必須先補一個會失敗的測試，再實作。缺口以本文件為準，不得只在 PR 說明裡口頭提及。
@@ -209,6 +210,16 @@ PR-11c 把 `admin.py` 的服務層搬過來，跨語言驗證分兩條線。第�
 「netloc 為空且 path 不以 `/` 開頭」與「path 以 `//` 開頭」兩個分支釘住，
 `not a url` 必須原樣回來，不能被補成 `https://not a url`。刻意差異（時間注入、
 `Completer`／`Transcriber` 介面、audit 用真實時鐘）見 `docs/migration/admin.md`。
+
+C6 補上儀表板、MCP 錯誤查詢與 Docker Updater。`internal/admin/dashboard_test.go` 用固定
+`Now` 驗證 30 天視窗、趨勢補 0、`success_rate` 的 `null`、9 項健康檢查的狀態升級，以及
+維護 tick 的順序與失敗隔離。`internal/mcperrors` 在 Python 種好的同一顆資料庫上搜尋與取得，
+`tests/test_go_mcp_errors.py` 逐欄比對 redaction、截斷、`has_more` 與「不輸出 owner」。
+Updater 沒有跨語言資料庫，改用 `internal/updater/testdata/cross.json` 鎖住 split image、
+canonical repository、network endpoints、fingerprint、image 版本／平台與掛載保留；
+狀態機以假的 Engine 跑 7 個情境，HTTP 契約與 Unix socket Engine client 各自用
+`httptest`／假 daemon 驗證。管理端橋接的 `can_update` 重算、409／503、redirect 拒絕與
+audit 由 `internal/admin/updates_test.go` 守住。細節見 `docs/migration/updater.md`。
 
 ## 5. 維護規則
 

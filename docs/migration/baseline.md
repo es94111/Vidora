@@ -103,9 +103,15 @@ time .venv/bin/python -m unittest discover -s tests -t .
 | `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/account/`（PR-11b B3） | OK；`activity_test.go` 3 個＋`activity_scenario_test.go` 9 個案例 |
 | `scripts/export_alerts.py --check`（PR-11b B3） | current；`internal/alerts/testdata/alerts.json` 10 個區段，`acknowledge` 的時間以 `mock.patch` 凍結 |
 | `tests/test_go_alerts.py`（PR-11b B3） | 4 tests，OK；產生器漂移守門、`internal/alerts` 實跑、同一資料庫的首次評估與第二輪（冷卻遞增／resolve）快照比對 |
-| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/admin/`（PR-11c） | OK；`scenario_test.go` 15 個、`services_test.go` 12 個、`cross_test.go` 3 個案例，其中 2 個跨語言案例在無環境變數時 skip |
-| `tests/test_go_admin.py`（PR-11c） | 6 tests，OK；helper fixture 逐欄比對、`_base_url` 拒絕訊息、同一資料庫快照的 users／services／errors／audit 比對、四種會員角色、`internal/admin` 實跑 |
-| `python -m unittest discover -s tests -t .`（PR-11c 之後） | **2,268 tests，413.887 秒，OK**；新增 `tests/test_go_admin.py` 的 6 個案例 |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/admin/`（PR-11c C1–C5） | OK；`scenario_test.go` 15 個、`services_test.go` 12 個、`cross_test.go` 3 個案例，其中 2 個跨語言案例在無環境變數時 skip |
+| `tests/test_go_admin.py`（PR-11c C1–C5） | 6 tests，OK；helper fixture 逐欄比對、`_base_url` 拒絕訊息、同一資料庫快照的 users／services／errors／audit 比對、四種會員角色、`internal/admin` 實跑 |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/admin/`（PR-11c C6） | OK；新增 `dashboard_test.go` 7 個、`updates_test.go` 7 個，共 44 個案例（2 個跨語言案例在無環境變數時 skip） |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/mcperrors/`（PR-11c C6） | OK；`mcperrors_test.go` 6 個、`cross_test.go` 1 個，共 7 個案例（跨語言在無環境變數時 skip） |
+| `tests/test_go_mcp_errors.py`（PR-11c C6） | 3 tests，OK；未初始化、redaction／截斷／`has_more`、同一資料庫的搜尋與取得逐欄比對 |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/updater/`（PR-11c C6） | OK；`spec_test.go` 8 個、`updater_test.go` 7 個、`server_test.go` 5 組、`engine_test.go` 8 個案例 |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./...`（PR-11c C6） | OK；`go vet` 無輸出、`gofmt -l internal cmd` 無輸出 |
+| `python -m unittest discover -s tests -t .`（PR-11c C6 之後） | **2,271 tests，410.682 秒，OK**；新增 `tests/test_go_mcp_errors.py` 的 3 個案例 |
+| `python -m unittest discover -s tests -t .`（PR-11c C1–C5 之後） | **2,268 tests，413.887 秒，OK**；新增 `tests/test_go_admin.py` 的 6 個案例 |
 | `python -m unittest discover -s tests -t .`（PR-11b B3 之後） | **2,262 tests，398.701 秒，OK**；新增 `tests/test_go_alerts.py` 的 4 個案例 |
 | `python -m unittest discover -s tests -t .`（PR-11b B2 之後） | **2,258 tests，396.563 秒，OK**；新增 `tests/test_go_costs.py` 的 5 個案例 |
 

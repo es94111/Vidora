@@ -11,6 +11,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"regexp"
 	"strings"
 
@@ -304,6 +305,11 @@ func SyncUsers(ctx context.Context, handle *store.Store) error {
 	emails := map[string]bool{}
 	for email := range access.StaffEmails() {
 		emails[strings.ToLower(email)] = true
+	}
+	for _, value := range strings.Split(os.Getenv("VIDORA_AUTH_ALLOWED_EMAILS"), ",") {
+		if email := strings.ToLower(strings.TrimSpace(value)); email != "" {
+			emails[email] = true
+		}
 	}
 	now := handle.Timestamp()
 	tx, err := handle.DB().BeginTx(ctx, nil)
