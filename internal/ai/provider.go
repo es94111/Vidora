@@ -18,6 +18,10 @@ type Provider struct {
 	// ModelIsExplicit records that an operator chose the model, so the Gemini
 	// transcription fallback must not replace it.
 	ModelIsExplicit bool
+	// Attribution fields identify the managed service for usage accounting.
+	ServiceID   string
+	ServiceName string
+	KeyID       string
 }
 
 // InContainer reports whether Vidora itself runs in a container rather than on

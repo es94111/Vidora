@@ -196,6 +196,20 @@ PR-11b 也把營運告警與登入活動搬過來：`scripts/export_alerts.py` �
 由 `internal/account/activity_scenario_test.go` 的 9 個情境守住。刻意差異（`Sender` 介面、
 `math.RoundToEven`、sweeper 必須 commit）見 `docs/migration/alerts.md`。
 
+PR-11c 把 `admin.py` 的服務層搬過來，跨語言驗證分兩條線。第一條是**純函式 fixture**：
+`internal/admin/testdata/cross_input.json` 有 15 個 API 網址、4 個顯示端點、11 個模型與
+4 種模型目錄 payload；`internal/admin/cross_test.go` 輸出 `_base_url`／`_safe_endpoint`／
+`_model_role`／`_parse_models` 的結果，`tests/test_go_admin.py` 用 Python 的同一組函式逐欄
+比對（含 400 的訊息與 `filtered` 的定義）。第二條是**同一顆加密資料庫**：
+`tests/test_go_admin.py` 以原生 SQL 種出四種會員角色（admin／user／guest／停用）、當月用量、
+影片數、壞掉的金鑰、DB 與環境服務列、已解與未解錯誤及 audit，快照後讓 Go 的
+`TestCrossLanguageLists` 跑 `ListUsers`／`ListServices`／`ListRecords("errors")`／
+`ListRecords("audit")`，四份 JSON 與 Python 的 `admin.list_users`／`list_services`／
+`list_records` 完全相等。`TestSafeEndpoint` 另外把 CPython `urlunsplit` 的
+「netloc 為空且 path 不以 `/` 開頭」與「path 以 `//` 開頭」兩個分支釘住，
+`not a url` 必須原樣回來，不能被補成 `https://not a url`。刻意差異（時間注入、
+`Completer`／`Transcriber` 介面、audit 用真實時鐘）見 `docs/migration/admin.md`。
+
 ## 5. 維護規則
 
 1. 新增功能 → 先在此表新增一列（含預期測試檔名），再寫測試。

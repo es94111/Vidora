@@ -1303,7 +1303,7 @@ flowchart LR
 | PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 進行中（本分支已完成 PR-10a Job/Lease／Checkpoint；PR-10b B1 文字層、B2 排版與分段、B3 Provider／轉錄／摘要／翻譯／章節；PR-10c 影片匯入與 SSRF 防護） |
-| PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 進行中（本分支已完成 PR-11a 加密備份、封存驗證與還原；PR-11b B1 價格目錄、品質報表；PR-11b B2 用量歸屬與成本估算；PR-11b B3 告警與登入紀錄；PR-11c 管理後台與更新器；PR-11d HTTP 路由接線） |
+| PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 進行中（本分支已完成 PR-11a 加密備份、封存驗證與還原；PR-11b B1 價格目錄、品質報表；PR-11b B2 用量歸屬與成本估算；PR-11b B3 告警與登入紀錄；PR-11c 管理主控台服務層 C1–C5 已完成、更新器與健康檢查待做；PR-11d HTTP 路由接線） |
 | PR-12 | Go Docker 建置與 CI/CD | PR-05、PR-09 | `migration/pr-12-docker` | M | 未開始 |
 | PR-13 | 正式切換與移除舊程式 | 全部 | `migration/pr-13-cutover` | M | 未開始 |
 
@@ -1509,6 +1509,22 @@ resolve。等價性由 `scripts/export_alerts.py` 產生的 `internal/alerts/tes
 `TestDeliverDueSweepsExhaustedClaims` 另外守住「sweeper 的更新必須 commit」這個 Go 專屬的
 交易陷阱。`go.mod` 與 PR-11b B2 基準相同（**沒有新增第三方依賴**）。層次對照與刻意差異見
 `docs/migration/alerts.md`。
+
+**PR-11c 產出（管理主控台服務層）**（分支 `es94111-expert-system`）：
+`internal/admin/` 的 `service.go`（帳號列表／寫入／撤銷、部署角色與會員身分的投影、分頁與
+嚴格型別驗證）、`keys.go`（AES-256-GCM、AAD 綁 key id、環境金鑰唯讀）、`records.go`
+（五張紀錄表的篩選、redact、CSV 匯出與 `logs.export` audit）、`settings.go`（保留政策與
+轉錄重試設定、清理）、`endpoint.go`（`_base_url` 的 SSRF 邊界與 `_safe_endpoint` 的
+`urlunsplit` 等價重寫）、`services.go`（DB／環境服務列合流、預設切換、刪除保護）、
+`models.go`（供應商模型目錄、`_parse_models`、chat 與轉錄連線測試、注入式
+`Completer`／`Transcriber`）。**跨語言驗證**：`tests/test_go_admin.py` 以 helper fixture 逐欄
+比對 `_base_url`／`_safe_endpoint`／`_model_role`／`_parse_models`，並在同一顆加密資料庫
+快照上比對 `list_users`／`list_services`／`list_records`，涵蓋四種會員角色、當月用量、
+壞掉的金鑰、DB／環境服務列與 audit。等價性由 `internal/admin` 的 30 個測試
+（`scenario_test.go` 15、`services_test.go` 12、`cross_test.go` 3）釘住。
+`go.mod` 與 PR-11b B3 基準相同（**沒有新增第三方依賴**）。層次對照、刻意差異與尚未接線
+（`overview`／`health`／`docker_updater.py`／`mcp_errors.py`、HTTP 路由）見
+`docs/migration/admin.md`。
 
 **PR-01 產出**（分支 `es94111-expert-system`）：`internal/db/sqlcipher.go`（Go 連線層，金鑰只走 DSN、
 錯誤一律去識別化）、`cmd/vidora-ciphercheck/main.go`（`selfcheck|create|read|write|verify|replay`）、

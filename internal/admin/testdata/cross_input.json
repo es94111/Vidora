@@ -1,0 +1,54 @@
+{
+  "base_urls": [
+    "https://api.example.com/v1/",
+    "http://localhost:11434/v1",
+    "http://127.0.0.1:8080",
+    "http://[::1]:9000",
+    "http://10.1.2.3:8000",
+    "http://100.64.0.1",
+    "https://api.example.com:8443/v1/chat",
+    "http://api.example.com",
+    "http://8.8.8.8",
+    "ftp://localhost/x",
+    "https://user:pw@api.example.com",
+    "https://api.example.com/v1?key=x",
+    "https://api.example.com/v1#frag",
+    "https://api.example.com:99999",
+    "https://[::1"
+  ],
+  "safe_endpoints": [
+    "https://user:pw@API.example.com:8443/v1/chat?key=secret#x",
+    "https://[2001:db8::1]:443/v1",
+    "https://api.example.com:bad/v1",
+    "not a url"
+  ],
+  "models": [
+    {"id": "whisper-1"},
+    {"id": "gemini-3.5-transcribe-live"},
+    {"id": "gpt-4o-mini"},
+    {"id": "o3-mini"},
+    {"id": "gemini-2.5-flash"},
+    {"id": "my-custom-model"},
+    {"id": "text-embedding-3-small"},
+    {"id": "gemini-2.5-pro-preview-tts"},
+    {"id": "speech-02-hd"},
+    {"id": "mystery", "methods": ["generateContent"]},
+    {"id": "mystery", "methods": ["bidiGenerateContent"]}
+  ],
+  "payloads": [
+    {"wire": "openai", "body": {"data": [
+      {"id": "whisper-1"},
+      {"id": "gpt-4o-mini", "display_name": "GPT 4o mini"},
+      {"id": "gpt-4o-mini"},
+      {"id": ""},
+      42
+    ]}},
+    {"wire": "gemini", "body": {"models": [
+      {"name": "models/gemini-2.5-flash", "displayName": "Gemini 2.5 Flash",
+       "supportedGenerationMethods": ["generateContent", 7, "  "]},
+      {"name": "models/text-embedding-004"}
+    ]}},
+    {"wire": "openai", "body": ["zeta", "Alpha"]},
+    {"wire": "openai", "body": "nope"}
+  ]
+}

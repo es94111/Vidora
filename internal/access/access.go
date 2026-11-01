@@ -83,6 +83,11 @@ func emails(role string) map[string]bool {
 	return result
 }
 
+// Emails is the allowlisted addresses for one deployment role. The admin port
+// needs it to protect staff accounts from edits that only the environment may
+// make.
+func Emails(role string) map[string]bool { return emails(role) }
+
 // StaffEmails is the union of every role's allowlist.
 func StaffEmails() map[string]bool {
 	result := map[string]bool{}
