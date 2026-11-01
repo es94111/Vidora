@@ -1497,6 +1497,19 @@ interop 2）釘住；`go test -race ./internal/archive/` 為必要步驟。移�
 `internal/costs` 的 25 個測試、`internal/usage` 的 33 個測試釘住。`go.mod` 與 PR-11b B1 基準相同
 （**沒有新增第三方依賴**）。層次對照與刻意差異見 `docs/migration/costs.md`。
 
+**PR-11b B3 產出（營運告警與登入紀錄）**（分支 `es94111-expert-system`）：
+`internal/alerts/`（`alerts.go` 的 19 個設定、嚴格整數型別、分頁與 ack；`url.go` 的
+`_global` 位址表與 webhook URL 驗證；`collect.go` 的五個來源、冷卻去重與 resolve；
+`deliver.go` 的 `Sender` 介面、簽章 payload、claim／退避／sweeper 與 `Tick`），以及
+`internal/account/activity.go` 的邊界修正（`ListFor`／`Summary`／`Prune` 改為 Python 的 clamp）。
+**跨語言驗證**：`tests/test_go_alerts.py` 先讓 Python 在加密資料庫上種出 5 類告警，再讓 Go 的
+`cross_test.go` 在同一份快照上連續評估兩輪，逐欄比對 `evaluated`、`occurrences`、ack 重置與
+resolve。等價性由 `scripts/export_alerts.py` 產生的 `internal/alerts/testdata/alerts.json`
+（10 個區段）與 `internal/alerts` 的 24 個測試、`internal/account` 的 12 個測試釘住；
+`TestDeliverDueSweepsExhaustedClaims` 另外守住「sweeper 的更新必須 commit」這個 Go 專屬的
+交易陷阱。`go.mod` 與 PR-11b B2 基準相同（**沒有新增第三方依賴**）。層次對照與刻意差異見
+`docs/migration/alerts.md`。
+
 **PR-01 產出**（分支 `es94111-expert-system`）：`internal/db/sqlcipher.go`（Go 連線層，金鑰只走 DSN、
 錯誤一律去識別化）、`cmd/vidora-ciphercheck/main.go`（`selfcheck|create|read|write|verify|replay`）、
 `internal/db/sqlcipher_test.go`（9 個 Go 單元測試）、`tests/test_go_sqlcipher.py`（12 個跨語言測試）、

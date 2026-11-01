@@ -1,0 +1,1387 @@
+{
+ "acknowledge": [
+  {
+   "acknowledged_at": null,
+   "acknowledged_by": null,
+   "id": "alert-1",
+   "message": "Only acknowledgement is supported.",
+   "payload": {
+    "x": 1
+   }
+  },
+  {
+   "acknowledged_at": null,
+   "acknowledged_by": null,
+   "id": "alert-1",
+   "message": "Only acknowledgement is supported.",
+   "payload": {
+    "acknowledged": 1
+   }
+  },
+  {
+   "acknowledged_at": null,
+   "acknowledged_by": null,
+   "id": "alert-1",
+   "message": "Only acknowledgement is supported.",
+   "payload": {
+    "acknowledged": false
+   }
+  },
+  {
+   "acknowledged_at": "2026-02-01T12:00:00+00:00",
+   "acknowledged_by": "tester",
+   "id": "alert-1",
+   "message": null,
+   "payload": {}
+  },
+  {
+   "acknowledged_at": "2026-02-01T12:00:00+00:00",
+   "acknowledged_by": "tester",
+   "id": "alert-1",
+   "message": null,
+   "payload": {
+    "acknowledged": true
+   }
+  },
+  {
+   "acknowledged_at": null,
+   "acknowledged_by": null,
+   "id": "missing",
+   "message": "Alert not found.",
+   "payload": {}
+  }
+ ],
+ "addresses": [
+  {
+   "address": "8.8.8.8",
+   "global": true,
+   "is_global": true
+  },
+  {
+   "address": "1.1.1.1",
+   "global": true,
+   "is_global": true
+  },
+  {
+   "address": "127.0.0.1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "10.0.0.1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "192.168.1.1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "172.16.0.1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "169.254.1.1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "100.64.0.1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "192.0.2.1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "198.51.100.1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "203.0.113.1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "198.18.0.1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "192.0.0.1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "192.0.0.170",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "224.0.0.1",
+   "global": false,
+   "is_global": true
+  },
+  {
+   "address": "240.0.0.1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "255.255.255.255",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "0.0.0.0",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "::1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "::",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "2001:db8::1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "fe80::1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "fc00::1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "fec0::1",
+   "global": true,
+   "is_global": true
+  },
+  {
+   "address": "2001:2::1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "2001:10::1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "100::1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "2002::1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "64:ff9b::1",
+   "global": false,
+   "is_global": true
+  },
+  {
+   "address": "3fff::1",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "ff00::1",
+   "global": false,
+   "is_global": true
+  },
+  {
+   "address": "::ffff:8.8.8.8",
+   "global": true,
+   "is_global": true
+  },
+  {
+   "address": "::ffff:169.254.169.254",
+   "global": false,
+   "is_global": false
+  },
+  {
+   "address": "2606:4700::1111",
+   "global": true,
+   "is_global": true
+  }
+ ],
+ "backoff": [
+  {
+   "attempts": 1,
+   "delay_seconds": 60
+  },
+  {
+   "attempts": 2,
+   "delay_seconds": 120
+  },
+  {
+   "attempts": 3,
+   "delay_seconds": 240
+  },
+  {
+   "attempts": 4,
+   "delay_seconds": 480
+  },
+  {
+   "attempts": 5,
+   "delay_seconds": 960
+  },
+  {
+   "attempts": 6,
+   "delay_seconds": 1920
+  },
+  {
+   "attempts": 7,
+   "delay_seconds": 3600
+  }
+ ],
+ "bounds": {
+  "cooldown_minutes": [
+   1,
+   10080
+  ],
+  "failure_lookback_minutes": [
+   1,
+   10080
+  ],
+  "failure_min_samples": [
+   1,
+   100000
+  ],
+  "failure_threshold_percent": [
+   1,
+   100
+  ],
+  "login_risk_min_events": [
+   1,
+   1000
+  ],
+  "quota_percent": [
+   1,
+   100
+  ],
+  "rate_limit_min_samples": [
+   1,
+   100000
+  ],
+  "stuck_minutes": [
+   1,
+   10080
+  ]
+ },
+ "collect": [
+  {
+   "candidates": [],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "failure-under-min",
+   "settings": {}
+  },
+  {
+   "candidates": [
+    {
+     "key": "failure",
+     "kind": "failure",
+     "message": "Completed AI requests exceed the failure threshold.",
+     "metadata": {
+      "failures": 2,
+      "percent": 20.0,
+      "samples": 10
+     },
+     "severity": "warning",
+     "title": "AI failure rate elevated"
+    }
+   ],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "failure-at-threshold",
+   "settings": {}
+  },
+  {
+   "candidates": [],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "failure-below-threshold",
+   "settings": {}
+  },
+  {
+   "candidates": [],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "failure-disabled",
+   "settings": {
+    "failure_enabled": false
+   }
+  },
+  {
+   "candidates": [],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "failure-old-samples",
+   "settings": {}
+  },
+  {
+   "candidates": [],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "stuck-none",
+   "settings": {}
+  },
+  {
+   "candidates": [
+    {
+     "key": "stuck",
+     "kind": "stuck",
+     "message": "Active jobs have not progressed within the configured interval.",
+     "metadata": {
+      "count": 2
+     },
+     "severity": "warning",
+     "title": "Jobs require attention"
+    }
+   ],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "stuck-two",
+   "settings": {}
+  },
+  {
+   "candidates": [],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "stuck-disabled",
+   "settings": {
+    "stuck_enabled": false
+   }
+  },
+  {
+   "candidates": [],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "quota-under",
+   "settings": {}
+  },
+  {
+   "candidates": [
+    {
+     "key": "quota",
+     "kind": "quota",
+     "message": "Accounts are nearing or have reached their monthly request quota.",
+     "metadata": {
+      "count": 1
+     },
+     "severity": "warning",
+     "title": "Request quota warning"
+    }
+   ],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "quota-warning",
+   "settings": {}
+  },
+  {
+   "candidates": [
+    {
+     "key": "quota",
+     "kind": "quota",
+     "message": "Accounts are nearing or have reached their monthly request quota.",
+     "metadata": {
+      "count": 1
+     },
+     "severity": "critical",
+     "title": "Request quota warning"
+    }
+   ],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "quota-exceeded",
+   "settings": {}
+  },
+  {
+   "candidates": [
+    {
+     "key": "quota",
+     "kind": "quota",
+     "message": "Accounts are nearing or have reached their monthly request quota.",
+     "metadata": {
+      "count": 1
+     },
+     "severity": "critical",
+     "title": "Request quota warning"
+    }
+   ],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "quota-zero-limit",
+   "settings": {}
+  },
+  {
+   "candidates": [],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "quota-disabled",
+   "settings": {
+    "quota_enabled": false
+   }
+  },
+  {
+   "candidates": [],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "rate-limit-below",
+   "settings": {}
+  },
+  {
+   "candidates": [
+    {
+     "key": "rate_limit",
+     "kind": "rate_limit",
+     "message": "Expensive or sensitive endpoints rejected repeated requests within the last 15 minutes.",
+     "metadata": {
+      "actors": 2,
+      "blocked": 10
+     },
+     "severity": "warning",
+     "title": "API rate limits triggered"
+    }
+   ],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "rate-limit-hit",
+   "settings": {}
+  },
+  {
+   "candidates": [],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "rate-limit-disabled",
+   "settings": {
+    "rate_limit_enabled": false
+   }
+  },
+  {
+   "candidates": [],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "login-risk-none",
+   "settings": {}
+  },
+  {
+   "candidates": [
+    {
+     "key": "login_risk",
+     "kind": "login_risk",
+     "message": "Recent sign-ins matched a high-risk device, location or rate pattern.",
+     "metadata": {
+      "accounts": 1,
+      "events": 2
+     },
+     "severity": "critical",
+     "title": "Suspicious sign-in activity detected"
+    }
+   ],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "login-risk-travel",
+   "settings": {}
+  },
+  {
+   "candidates": [
+    {
+     "key": "login_risk",
+     "kind": "login_risk",
+     "message": "Recent sign-ins matched a high-risk device, location or rate pattern.",
+     "metadata": {
+      "accounts": 1,
+      "events": 1
+     },
+     "severity": "warning",
+     "title": "Suspicious sign-in activity detected"
+    }
+   ],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "login-risk-flag",
+   "settings": {}
+  },
+  {
+   "candidates": [],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:rate_limit",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "rate_limit",
+    "stuck"
+   ],
+   "name": "login-risk-disabled",
+   "settings": {
+    "login_risk_enabled": false
+   }
+  },
+  {
+   "candidates": [
+    {
+     "key": "diagnostic:rate_limit",
+     "kind": "diagnostic",
+     "message": "An operational alert source could not be evaluated.",
+     "metadata": {
+      "source": "rate_limit"
+     },
+     "severity": "warning",
+     "title": "Alert evaluation unavailable"
+    }
+   ],
+   "evaluated": [
+    "diagnostic:failure",
+    "diagnostic:login_risk",
+    "diagnostic:quota",
+    "diagnostic:stuck",
+    "failure",
+    "login_risk",
+    "quota",
+    "stuck"
+   ],
+   "name": "diagnostic-rate-limit",
+   "settings": {}
+  }
+ ],
+ "defaults": {
+  "budget_enabled": true,
+  "cooldown_minutes": 60,
+  "enabled": true,
+  "failure_enabled": true,
+  "failure_lookback_minutes": 60,
+  "failure_min_samples": 10,
+  "failure_threshold_percent": 20,
+  "login_risk_enabled": true,
+  "login_risk_min_events": 1,
+  "quota_enabled": true,
+  "quota_percent": 80,
+  "rate_limit_enabled": true,
+  "rate_limit_min_samples": 10,
+  "stuck_enabled": true,
+  "stuck_minutes": 30,
+  "webhook_enabled": false,
+  "webhook_url": ""
+ },
+ "delivery": {
+  "body": "{\"id\":\"alert-1\",\"kind\":\"quota\",\"occurred_at\":\"2026-02-01T12:00:00+00:00\",\"occurrence\":3,\"severity\":\"critical\"}",
+  "idempotency_key": "alert-1:3",
+  "signature": "sha256=9dfacde571290ae582d46f85889cb2c1aa0e5ac8ca8a4def9093afac731b03be",
+  "timestamp": "1769947200"
+ },
+ "paging": [
+  {
+   "filters": {},
+   "limit": 25,
+   "message": null,
+   "offset": 0,
+   "page": 1,
+   "page_size": 25,
+   "total": 0
+  },
+  {
+   "filters": {
+    "page": 0
+   },
+   "limit": null,
+   "message": "Invalid pagination.",
+   "offset": null,
+   "page": null,
+   "page_size": null,
+   "total": null
+  },
+  {
+   "filters": {
+    "page": "x"
+   },
+   "limit": null,
+   "message": "Invalid pagination.",
+   "offset": null,
+   "page": null,
+   "page_size": null,
+   "total": null
+  },
+  {
+   "filters": {
+    "offset": -1
+   },
+   "limit": null,
+   "message": "Invalid pagination.",
+   "offset": null,
+   "page": null,
+   "page_size": null,
+   "total": null
+  },
+  {
+   "filters": {
+    "limit": 0
+   },
+   "limit": null,
+   "message": "Invalid pagination.",
+   "offset": null,
+   "page": null,
+   "page_size": null,
+   "total": null
+  },
+  {
+   "filters": {
+    "limit": 101
+   },
+   "limit": null,
+   "message": "Invalid pagination.",
+   "offset": null,
+   "page": null,
+   "page_size": null,
+   "total": null
+  },
+  {
+   "filters": {
+    "limit": 100
+   },
+   "limit": 100,
+   "message": null,
+   "offset": 0,
+   "page": 1,
+   "page_size": 100,
+   "total": 0
+  },
+  {
+   "filters": {
+    "page_size": "30"
+   },
+   "limit": 30,
+   "message": null,
+   "offset": 0,
+   "page": 1,
+   "page_size": 30,
+   "total": 0
+  },
+  {
+   "filters": {
+    "limit": "10",
+    "page": "2"
+   },
+   "limit": 10,
+   "message": null,
+   "offset": 10,
+   "page": 2,
+   "page_size": 10,
+   "total": 0
+  },
+  {
+   "filters": {
+    "limit": "10",
+    "offset": "5"
+   },
+   "limit": 10,
+   "message": null,
+   "offset": 5,
+   "page": 1,
+   "page_size": 10,
+   "total": 0
+  },
+  {
+   "filters": {
+    "active": "maybe"
+   },
+   "limit": null,
+   "message": "Invalid alert filter.",
+   "offset": null,
+   "page": null,
+   "page_size": null,
+   "total": null
+  },
+  {
+   "filters": {
+    "acknowledged": 2
+   },
+   "limit": null,
+   "message": "Invalid alert filter.",
+   "offset": null,
+   "page": null,
+   "page_size": null,
+   "total": null
+  },
+  {
+   "filters": {
+    "acknowledged": 0
+   },
+   "limit": 25,
+   "message": null,
+   "offset": 0,
+   "page": 1,
+   "page_size": 25,
+   "total": 0
+  },
+  {
+   "filters": {
+    "active": false,
+    "kind": "quota",
+    "severity": "warning"
+   },
+   "limit": 25,
+   "message": null,
+   "offset": 0,
+   "page": 1,
+   "page_size": 25,
+   "total": 0
+  },
+  {
+   "filters": {
+    "active": "true"
+   },
+   "limit": 25,
+   "message": null,
+   "offset": 0,
+   "page": 1,
+   "page_size": 25,
+   "total": 0
+  }
+ ],
+ "settings": [
+  {
+   "message": "Unknown alert setting.",
+   "payload": {
+    "unknown": 1
+   },
+   "public": null
+  },
+  {
+   "message": "Enable flags must be booleans.",
+   "payload": {
+    "enabled": 1
+   },
+   "public": null
+  },
+  {
+   "message": "Enable flags must be booleans.",
+   "payload": {
+    "enabled": "yes"
+   },
+   "public": null
+  },
+  {
+   "message": "failure_min_samples must be an integer between 1 and 100000.",
+   "payload": {
+    "failure_min_samples": 0
+   },
+   "public": null
+  },
+  {
+   "message": "failure_min_samples must be an integer between 1 and 100000.",
+   "payload": {
+    "failure_min_samples": 20.0
+   },
+   "public": null
+  },
+  {
+   "message": "failure_min_samples must be an integer between 1 and 100000.",
+   "payload": {
+    "failure_min_samples": true
+   },
+   "public": null
+  },
+  {
+   "message": null,
+   "payload": {
+    "failure_min_samples": 20
+   },
+   "public": {
+    "budget_enabled": true,
+    "cooldown_minutes": 60,
+    "enabled": true,
+    "failure_enabled": true,
+    "failure_lookback_minutes": 60,
+    "failure_min_samples": 20,
+    "failure_threshold_percent": 20,
+    "login_risk_enabled": true,
+    "login_risk_min_events": 1,
+    "quota_enabled": true,
+    "quota_percent": 80,
+    "rate_limit_enabled": true,
+    "rate_limit_min_samples": 10,
+    "stuck_enabled": true,
+    "stuck_minutes": 30,
+    "webhook_enabled": false,
+    "webhook_secret_ready": false,
+    "webhook_url_configured": false
+   }
+  },
+  {
+   "message": "failure_min_samples must be an integer between 1 and 100000.",
+   "payload": {
+    "failure_min_samples": "20"
+   },
+   "public": null
+  },
+  {
+   "message": "cooldown_minutes must be an integer between 1 and 10080.",
+   "payload": {
+    "cooldown_minutes": 10081
+   },
+   "public": null
+  },
+  {
+   "message": "cooldown_minutes must be an integer between 1 and 10080.",
+   "payload": {
+    "cooldown_minutes": "60"
+   },
+   "public": null
+  },
+  {
+   "message": "Configure a webhook URL before enabling delivery.",
+   "payload": {
+    "webhook_enabled": true
+   },
+   "public": null
+  },
+  {
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "payload": {
+    "webhook_url": "http://example.com/hook"
+   },
+   "public": null
+  },
+  {
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "payload": {
+    "webhook_url": "https://127.0.0.1/hook"
+   },
+   "public": null
+  },
+  {
+   "message": null,
+   "payload": {
+    "webhook_url": "https://example.com/hook"
+   },
+   "public": {
+    "budget_enabled": true,
+    "cooldown_minutes": 60,
+    "enabled": true,
+    "failure_enabled": true,
+    "failure_lookback_minutes": 60,
+    "failure_min_samples": 10,
+    "failure_threshold_percent": 20,
+    "login_risk_enabled": true,
+    "login_risk_min_events": 1,
+    "quota_enabled": true,
+    "quota_percent": 80,
+    "rate_limit_enabled": true,
+    "rate_limit_min_samples": 10,
+    "stuck_enabled": true,
+    "stuck_minutes": 30,
+    "webhook_enabled": false,
+    "webhook_secret_ready": false,
+    "webhook_url_configured": true
+   }
+  },
+  {
+   "message": null,
+   "payload": {
+    "webhook_enabled": true,
+    "webhook_url": "https://example.com/hook"
+   },
+   "public": {
+    "budget_enabled": true,
+    "cooldown_minutes": 60,
+    "enabled": true,
+    "failure_enabled": true,
+    "failure_lookback_minutes": 60,
+    "failure_min_samples": 10,
+    "failure_threshold_percent": 20,
+    "login_risk_enabled": true,
+    "login_risk_min_events": 1,
+    "quota_enabled": true,
+    "quota_percent": 80,
+    "rate_limit_enabled": true,
+    "rate_limit_min_samples": 10,
+    "stuck_enabled": true,
+    "stuck_minutes": 30,
+    "webhook_enabled": true,
+    "webhook_secret_ready": false,
+    "webhook_url_configured": true
+   }
+  },
+  {
+   "message": null,
+   "payload": {
+    "login_risk_min_events": 2,
+    "rate_limit_min_samples": 5
+   },
+   "public": {
+    "budget_enabled": true,
+    "cooldown_minutes": 60,
+    "enabled": true,
+    "failure_enabled": true,
+    "failure_lookback_minutes": 60,
+    "failure_min_samples": 10,
+    "failure_threshold_percent": 20,
+    "login_risk_enabled": true,
+    "login_risk_min_events": 2,
+    "quota_enabled": true,
+    "quota_percent": 80,
+    "rate_limit_enabled": true,
+    "rate_limit_min_samples": 5,
+    "stuck_enabled": true,
+    "stuck_minutes": 30,
+    "webhook_enabled": false,
+    "webhook_secret_ready": false,
+    "webhook_url_configured": false
+   }
+  },
+  {
+   "message": null,
+   "payload": {
+    "budget_enabled": false,
+    "quota_percent": 100
+   },
+   "public": {
+    "budget_enabled": false,
+    "cooldown_minutes": 60,
+    "enabled": true,
+    "failure_enabled": true,
+    "failure_lookback_minutes": 60,
+    "failure_min_samples": 10,
+    "failure_threshold_percent": 20,
+    "login_risk_enabled": true,
+    "login_risk_min_events": 1,
+    "quota_enabled": true,
+    "quota_percent": 100,
+    "rate_limit_enabled": true,
+    "rate_limit_min_samples": 10,
+    "stuck_enabled": true,
+    "stuck_minutes": 30,
+    "webhook_enabled": false,
+    "webhook_secret_ready": false,
+    "webhook_url_configured": false
+   }
+  },
+  {
+   "message": "Unknown alert setting.",
+   "payload": [],
+   "public": null
+  },
+  {
+   "message": "Unknown alert setting.",
+   "payload": null,
+   "public": null
+  },
+  {
+   "message": null,
+   "payload": {
+    "secret": true,
+    "webhook_url": "https://example.com/hook"
+   },
+   "public": {
+    "budget_enabled": true,
+    "cooldown_minutes": 60,
+    "enabled": true,
+    "failure_enabled": true,
+    "failure_lookback_minutes": 60,
+    "failure_min_samples": 10,
+    "failure_threshold_percent": 20,
+    "login_risk_enabled": true,
+    "login_risk_min_events": 1,
+    "quota_enabled": true,
+    "quota_percent": 80,
+    "rate_limit_enabled": true,
+    "rate_limit_min_samples": 10,
+    "stuck_enabled": true,
+    "stuck_minutes": 30,
+    "webhook_enabled": false,
+    "webhook_secret_ready": true,
+    "webhook_url_configured": true
+   }
+  }
+ ],
+ "urls": [
+  {
+   "host": "example.com",
+   "message": null,
+   "path": "/hook",
+   "url": "https://example.com/hook"
+  },
+  {
+   "host": "example.com",
+   "message": null,
+   "path": "/",
+   "url": "https://example.com"
+  },
+  {
+   "host": "example.com",
+   "message": null,
+   "path": "/hook",
+   "url": "https://example.com:443/hook"
+  },
+  {
+   "host": "8.8.8.8",
+   "message": null,
+   "path": "/hook",
+   "url": "https://8.8.8.8/hook"
+  },
+  {
+   "host": "2606:4700::1111",
+   "message": null,
+   "path": "/hook",
+   "url": "https://[2606:4700::1111]/hook"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://example.com/hook?"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://example.com/hook#"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://example.com\\hook"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "http://example.com/hook"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://user@example.com/hook"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://user:pass@example.com/hook"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://example.com/hook?a=1"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://example.com/hook#frag"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://example.com:8443/hook"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://localhost/hook"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://example.localhost/hook"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://metadata.google.internal/computeMetadata/v1"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://127.0.0.1/hook"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://[::1]/hook"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://10.0.0.1/hook"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://100.64.0.1/hook"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://169.254.169.254/latest/meta-data"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://[::ffff:169.254.169.254]/hook"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://192.0.2.10/hook"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://example.com/a b"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": ""
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "https://"
+  },
+  {
+   "host": null,
+   "message": "Webhook must be a public HTTPS URL on port 443 without userinfo, query or fragment.",
+   "path": null,
+   "url": "example.com/hook"
+  }
+ ]
+}

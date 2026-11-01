@@ -183,13 +183,9 @@ func (a *ActivityStore) RecordFailure(ctx context.Context, email, reason, ipAddr
 
 // ListFor returns an account's recent sign-ins, newest first.
 func (a *ActivityStore) ListFor(ctx context.Context, email string, days, limit int) ([]Activity, error) {
-	if days <= 0 {
-		days = ActivityLookbackDays
-	}
+	// Python clamps into range rather than resetting to the default, so a zero
+	// or negative lookback means one day, not thirty.
 	days = clamp(days, 1, ActivityRetentionDays)
-	if limit <= 0 {
-		limit = ActivityEventLimit
-	}
 	limit = clamp(limit, 1, 200)
 	since := a.now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
 	rows, err := a.query(ctx,
@@ -230,10 +226,8 @@ func (a *ActivityStore) Summary(ctx context.Context, email string, days int) (Ac
 }
 
 // Prune enforces the retention window; the maintenance tick calls it daily.
+// The window is taken as given, exactly like Python's "-{int(days)} days".
 func (a *ActivityStore) Prune(ctx context.Context, days int) (int64, error) {
-	if days <= 0 {
-		days = ActivityRetentionDays
-	}
 	result, err := a.handle.DB().ExecContext(ctx,
 		"DELETE FROM user_login_activity WHERE julianday(created_at) < julianday('now', ?)",
 		"-"+itoa(days)+" days")

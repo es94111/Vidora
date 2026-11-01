@@ -49,6 +49,7 @@ Go 版每個 PR 驗收時，必須在「Go 對應測試」欄填入實際測試�
 | Backup | `test_admin_backups.py`、`test_archive_crypto.py` | `test_admin_backups.py`（錯密碼、篡改、截斷）、`test_archive_crypto.py` | PR-11a | `internal/archive/crypto_test.go`、`pack.go` 的 `VerifyArchive`（錯金鑰、篡改、截斷、PAX 拒絕）、`internal/archive/backup_test.go`、`restore_test.go`、`lock_test.go`、`interop_test.go`、`tests/test_go_archive.py` |
 | 價格目錄與品質統計 | `test_pricing_catalog.py`（目錄解析、`MIN_ROWS`、同步狀態）、`test_admin_quality.py`（分組、抽樣、p95） | `test_pricing_catalog.py`（304、超量 payload、壞 URL、`MIN_ROWS` 取消更新、`q` 過長／控制字元）、`test_admin_quality.py`（嚴格日期、1–93 天、群組與抽樣上限、錯誤 `duration_ms`） | PR-11b | `internal/pricing/golden_test.go`、`sync_test.go`、`cross_test.go`（跨語言）、`internal/quality/golden_test.go`、`tests/test_go_pricing.py` |
 | 用量歸屬與成本 | `test_admin_costs.py`（四捨五入、快照、月報、`estimate_complete`）、`test_admin_usage.py`（記帳、配額、匿名額度） | `test_admin_costs.py`（缺價格／缺 token 一律 unknown、保留期、重複 finalize、併發 finalize）、`test_admin_usage.py`（停用帳號、訪客無分享、重複提問 409、缺金鑰、失敗不含供應商文字）、`test_share_ai_routes.py`（匿名額度用盡） | PR-11b | `internal/costs/golden_test.go`（`exact`／`_micro`／`_usd`／`_month`／`_paging`／`_warning`／`_coverage`）、`internal/costs/scenario_test.go`（17 情境）、`internal/costs/cross_test.go`（跨語言）、`internal/usage/usage_test.go`（19）、`internal/usage/scenario_test.go`（14）、`tests/test_go_costs.py` |
+| 營運告警與登入活動 | `test_admin_alerts.py`（22 案例：設定型別、分頁、ack、`evaluate` 的去重與 resolve）、`test_login_activity.py`（裝置、網路、風險旗標、prune） | `test_admin_alerts.py`（webhook 目標的 `_global` 邊界、5 次退避後 `failed`、逾時 claim 回收）、`test_login_activity.py`（多地址 `many_ips`、跨洲 `impossible_travel`、`days`／`limit` clamp） | PR-11b | `internal/alerts/golden_test.go`（10 個 fixture 區段：設定、分頁、ack、29 個 URL、34 個位址、payload 簽章、退避）、`internal/alerts/scenario_test.go`（14 情境）、`internal/alerts/cross_test.go`（跨語言）、`internal/account/activity_test.go`、`internal/account/activity_scenario_test.go`（9 情境）、`tests/test_go_alerts.py` |
 | Docker 更新 | `test_docker_updater.py`、`test_docker_ci.py` | `test_docker_updater.py`（中斷、權限不足、回滾）、`test_docker_credential_store.py` | PR-12 | TBD-Go |
 
 **缺口處理規則**：上表標「缺口」的兩列，不要求在 PR-00 補齊（會變成範圍蔓延）；
@@ -180,6 +181,20 @@ payload。**跨語言是這一節的重點**：`internal/costs/cross_test.go` �
 匿名額度記在連結上、重複提問 409 不留殘列。刻意差異（`contextvars` → 顯式 `*Context`、
 `reflect` 取型別名、`HTTPFailure` 介面取代 `__cause__`、panic 不記 token）見
 `docs/migration/costs.md`。
+
+PR-11b 也把營運告警與登入活動搬過來：`scripts/export_alerts.py` 產生
+`internal/alerts/testdata/alerts.json`（`defaults` 19、`bounds` 8、`settings` 20、`paging` 15、
+`acknowledge` 6、`urls` 29、`addresses` 34、`collect` 21、`delivery` 1、`backoff` 7），
+把「嚴格整數型別」、19 個設定鍵、`_global` 的 composite 判定（`fec0::1` 為真、
+`224.0.0.1` 與 `ff00::1` 只有 `is_global` 為真）與簽章 payload 釘在 Python 的輸出上。
+`scenario_test.go` 的 14 個情境覆蓋五個來源的收集、冷卻內去重、ack 在新一輪重置、
+來源失敗不清舊列、設定在收集期間被改就整輪放棄、5 次退避後 `failed`、live claim 不被搶與
+逾時 claim 回收；`Sender` 介面讓這些案例完全不出網。**跨語言是這一節的重點**：
+`internal/alerts/cross_test.go` 在 Python 種好的同一顆加密資料庫上連續評估兩輪，
+`tests/test_go_alerts.py` 以快照比對首次評估的 5 列與第二輪的 `occurrences`／resolve。
+登入活動同時修正 `ListFor`／`Summary`／`Prune` 的邊界語意（Python 是 clamp，不是「非正數回預設」），
+由 `internal/account/activity_scenario_test.go` 的 9 個情境守住。刻意差異（`Sender` 介面、
+`math.RoundToEven`、sweeper 必須 commit）見 `docs/migration/alerts.md`。
 
 ## 5. 維護規則
 

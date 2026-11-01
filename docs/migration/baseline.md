@@ -99,6 +99,11 @@ time .venv/bin/python -m unittest discover -s tests -t .
 | `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/pricing/`（PR-11b B2） | OK；`Querier`／`LookupIn` 不改變原有 20 個案例的結果 |
 | `scripts/export_costs.py --check`（PR-11b B2） | current；`internal/costs/testdata/costs.json` 8 個區段 |
 | `tests/test_go_costs.py`（PR-11b B2） | 5 tests，OK；產生器漂移守門、`internal/costs` 實跑、同一資料庫的月報／預算／告警逐欄比對、帳本狀態齊備、預算只警告 |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/alerts/`（PR-11b B3） | OK；`golden_test.go` 9 個、`scenario_test.go` 14 個案例，另 1 個跨語言案例在無環境變數時 skip（3.3 秒） |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/account/`（PR-11b B3） | OK；`activity_test.go` 3 個＋`activity_scenario_test.go` 9 個案例 |
+| `scripts/export_alerts.py --check`（PR-11b B3） | current；`internal/alerts/testdata/alerts.json` 10 個區段，`acknowledge` 的時間以 `mock.patch` 凍結 |
+| `tests/test_go_alerts.py`（PR-11b B3） | 4 tests，OK；產生器漂移守門、`internal/alerts` 實跑、同一資料庫的首次評估與第二輪（冷卻遞增／resolve）快照比對 |
+| `python -m unittest discover -s tests -t .`（PR-11b B3 之後） | **2,262 tests，398.701 秒，OK**；新增 `tests/test_go_alerts.py` 的 4 個案例 |
 | `python -m unittest discover -s tests -t .`（PR-11b B2 之後） | **2,258 tests，396.563 秒，OK**；新增 `tests/test_go_costs.py` 的 5 個案例 |
 
 2,057 是 PR-00 之前的基線；PR-00 新增 `tests/test_migration_contract.py` 的 5 個案例後為
