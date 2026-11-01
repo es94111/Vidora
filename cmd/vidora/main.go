@@ -95,8 +95,12 @@ func run() error {
 	}
 	if storeHandle != nil {
 		media.CleanupOrphans(conf.DataDir)
+		uploads := media.NewRegistryFromEnv()
 		pricingService := &pricing.Service{DB: handle, Store: storeHandle}
 		adminService := admin.NewService(storeHandle, nil)
+		if err := adminService.SyncUsers(ctx); err != nil {
+			return fmt.Errorf("無法同步管理員帳號：%w", err)
+		}
 		options.Sessions = auth.NewManager(storeHandle)
 		options.Admin = adminService
 		options.LoginLimits = auth.NewLoginLimits(storeHandle, time.Now)
@@ -157,6 +161,10 @@ func run() error {
 			Backups: func(ctx context.Context) error {
 				_, err := archiveService.Tick(ctx)
 				return err
+			},
+			Uploads: func(context.Context) error {
+				uploads.Cleanup()
+				return nil
 			},
 			Pricing: func(ctx context.Context) error {
 				pricingService.Tick(ctx)

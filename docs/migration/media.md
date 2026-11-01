@@ -33,7 +33,7 @@
 | `internal/media/storage.go` | `storage.py` | `Storage`／`Namer` 介面、`LocalStorage`（含 `ErrInvalidKey` 路徑逃脫防護）、`ContentTypeFor` 固定表、`StorageConfig`、`BuildStorage` |
 | `internal/media/s3.go` | `storage.py` 的 `S3Storage` | 手寫 SigV4：`CredentialsFromEnv`、`NewS3Storage`、`Save`、`OpenRange`、`Size`、`DownloadTo`、`Delete`、`encodePath` |
 | `internal/media/range.go` | `streaming.py` 的 `_parse_range`／`_serve_object` | `ByteRange`、`ParseRange`、`ServeOptions`、`ServeObject`、`contentDisposition` |
-| `internal/media/uploads.go` | `uploads.py` | `UploadRegistry`、`UploadSession`、`Create`、`Append`、`Take`、`Cancel`、`CancelForVideo`、`Reset`、`Cleanup`、`CleanupOrphans`、`EnvInt` |
+| `internal/media/uploads.go` | `uploads.py` | `UploadRegistry`、`UploadSession`、`Create`、`Append`、`Take`、`Cancel`、`CancelForVideo`、`Reset`、`Cleanup`、`CleanupOrphans`、`EnvInt`、`NewRegistryFromEnv` |
 | `internal/media/cache.go` | `streaming.py` 的快取層 | `DerivedStatus`、`derivedID`、`namespaceOf`、`retry` 失敗記憶、`prune`、`pruneWorkDirs`、`RetrySeconds` |
 | `internal/media/playback.go` | `streaming.py` 的 WebM 轉檔 | `PlaybackCache`、`Describe`、`Ensure`、`PlaybackTimeout`、`Prune`、`ValidateWebM`、`PlaybackProfile`／`PlaybackMimeType` |
 | `internal/media/storyboard.go` | `storyboards.py` | `StoryboardCache`、`Describe`、`Ensure`、`StoryboardTimeout`、`ValidateJPEG`、`formatFloat`、10×10 拼版參數 |
@@ -138,13 +138,20 @@ PATH=/opt/homebrew/bin:$PATH .venv/bin/python -m unittest tests.test_go_media
 - **HTTP 路由**：`/media/<id>`、`/api/videos/<id>/download`、`/api/videos/<id>/playback`、
   `/api/videos/<id>/storyboard`、上傳端點都隨 PR-11 接上；PR-09 只提供 handler 需要的
   函式與 header 契約。
-- **`uploads.cleanup()` 的排程**：`CleanupOrphans` 已在 `cmd/vidora` 啟動時呼叫（等同
-  `server.py` 的 `uploads.cleanup_orphans(store.DATA_DIR)`），但 `UploadRegistry.Cleanup`
-  還沒排程：上傳端點未接線，沒有註冊表可放進 `MaintenanceSteps.Uploads`。上傳路由上線時
-  要建立一個註冊表，同時掛進啟動與 60 秒排程。
+- **上傳路由**：`/api/uploads/*` 的 HTTP 端點還沒接線（上傳屬於觀看者介面，不在 PR-11d
+  的管理後台範圍）。`UploadRegistry` 已由 `NewRegistryFromEnv` 建立並掛進排程，路由接上
+  後直接共用同一個註冊表即可。
 - **真實 S3**：`s3_test.go` 用 `httptest` 假伺服器驗證請求形狀，不對真實 bucket 發送。
   真實環境的驗證留給部署後的冒煙測試。
 - **真實瀏覽器播放**：`TestRangeResponsesMatchPython` 涵蓋瀏覽器實際會送的 header 組合
   （Safari 的 `bytes=0-1` 探測、Chrome 的大範圍請求），但「快轉／重新整理／長時間觀看」
   屬於 PR-11 接上路由後的人工驗收。
 - **字幕操作**：`subtitles.apply_operations`（319 行）留給 PR-10。
+
+### 已排程的上傳清理
+
+`uploads.cleanup()` 的兩半都已接上，不再是缺口：`CleanupOrphans` 在 `cmd/vidora` 啟動時
+呼叫（等同 `server.py` 的 `uploads.cleanup_orphans(store.DATA_DIR)`）；`UploadRegistry` 由
+`NewRegistryFromEnv` 依 `VIDORA_UPLOAD_CHUNK_BYTES`／`VIDORA_UPLOAD_SESSION_TTL_SECONDS`
+建立（等同 `uploads.configured_chunk_size`／`configured_ttl`），並掛進 60 秒排程的
+`MaintenanceSteps.Uploads`（等同 `admin.start_maintenance` 的 `uploads.cleanup()`）。

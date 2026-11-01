@@ -105,6 +105,15 @@ func NewUploadRegistry(chunkBytes, ttlSeconds int64) *UploadRegistry {
 	}
 }
 
+// NewRegistryFromEnv builds the registry from the resumable-upload limits, the
+// way uploads.configured_chunk_size and uploads.configured_ttl read them.
+func NewRegistryFromEnv() *UploadRegistry {
+	return NewUploadRegistry(
+		EnvInt(os.Getenv("VIDORA_UPLOAD_CHUNK_BYTES"), DefaultChunkBytes, MinChunkBytes, MaxChunkBytes),
+		EnvInt(os.Getenv("VIDORA_UPLOAD_SESSION_TTL_SECONDS"), DefaultUploadTTL, minUploadTTL, maxUploadTTL),
+	)
+}
+
 func clamp(value, low, high, fallback int64) int64 {
 	if value == 0 {
 		value = fallback
