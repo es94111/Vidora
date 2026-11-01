@@ -1,0 +1,14 @@
+{
+  "name": "vidora-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Vidora browser sources. tsc emits plain scripts into ../static; no bundler, no framework.",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "watch": "tsc -p tsconfig.json --watch"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

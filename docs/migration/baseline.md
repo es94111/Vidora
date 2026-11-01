@@ -15,6 +15,8 @@
 | Python | 3.12.14（`.venv`，由 uv 建立） | CI 亦為 3.12 |
 | uv | 0.13.6（CI 固定版） | 本機版本可能不同，以 CI 為準 |
 | Node.js | 24.20.0 | 前端 harness 與 tsc 流程 |
+| npm | 11.19.0 | 隨 Node 24 提供；`frontend/` 以 `npm ci` 安裝 |
+| TypeScript | 7.0.2（`frontend/package.json` 固定版） | PR-03 起的唯一前端建置工具，無 bundler |
 | `mcp` | 2.3.0 | `requirements-mcp.txt` |
 | `sqlcipher3` | 0.6.4 | 必須為原生 SQLCipher 版本，見 `vidora/cipher_check.py` |
 | Go | 1.27.3（`/opt/homebrew/bin/go`） | PR-01 起需要；建置需 `-tags 'sqlite_fts5 sqlite_json1'` 與 CGO |
@@ -52,10 +54,13 @@ time .venv/bin/python -m unittest discover -s tests -t .
 | `python -m unittest discover -s tests -t .`（PR-00 之後） | **2,062 tests，317.761 秒，OK** |
 | `tests/test_go_server.py`（PR-02） | 14 tests，OK；啟動到可連線中位數 6.4 ms，二進位 13 MB |
 | `python -m unittest discover -s tests -t .`（PR-02 之後） | **2,088 tests，340.071 秒，OK** |
+| `tests/test_frontend_build.py`（PR-03） | 5 tests，OK；型別檢查通過、重新編譯與 `static/home.js` 逐位元組相同 |
+| `python -m unittest discover -s tests -t .`（PR-03 之後） | **2,093 tests，336.749 秒，OK** |
 | `go test -tags 'sqlite_fts5 sqlite_json1' ./...`（PR-02） | OK；`config`/`web` 共 23 個測試項目 |
 
 2,057 是 PR-00 之前的基線；PR-00 新增 `tests/test_migration_contract.py` 的 5 個案例後為
 **2,062**。兩次皆為 OK，且舊案例沒有被刪除或跳過。
+PR-03 只新增 5 個建置守門測試，沒有改動其他案例。
 
 > 為什麼重要：Go 版每個 PR 都必須證明「不是靠刪測試變綠」。
 > 判準是通過數只增不減，且 `test-matrix.md` 的每一列都仍指向存在的檔案。

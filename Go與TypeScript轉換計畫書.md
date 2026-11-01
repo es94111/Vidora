@@ -1282,7 +1282,7 @@ flowchart LR
 | PR-00 | 建立遷移基準與功能契約 | 無 | `migration/pr-00-contract` | M | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-01 | SQLCipher 4 的 Go 相容性驗證 | PR-00 | `migration/pr-01-sqlcipher` | M | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-02 | 建立最小 Go Server 骨架 | PR-01（DB 部分） | `migration/pr-02-go-skeleton` | S | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-03 | 建立 TypeScript 編譯流程 | PR-00 | `migration/pr-03-tsc` | S | 未開始 |
+| PR-03 | 建立 TypeScript 編譯流程 | PR-00 | `migration/pr-03-tsc` | S | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-04 | 低風險 JavaScript → TypeScript | PR-03 | `migration/pr-04-ts-lowrisk` | S→M | 未開始 |
 | PR-05 | 主要前端 TypeScript 遷移 | PR-04 | `migration/pr-05-ts-main` | XL | 未開始 |
 | PR-06 | 資料庫存取、資料模型與讀取 API | PR-01、PR-02 | `migration/pr-06-data` | XL | 未開始 |
@@ -1313,6 +1313,14 @@ flowchart LR
 資料目錄預設為空，未顯式設定 `VIDORA_DATA_DIR` 時完全不開啟資料庫；此設計直接滿足「無權存取正式資料」。
 `/workspace`、`/history`、`/login` 尚未接上登入轉址，PR-07 補齊前不得接公開網路。
 
+**PR-03 產出**（分支 `es94111-expert-system`）：`frontend/package.json`（TypeScript `7.0.2` 固定版本、
+`build`／`typecheck`／`watch` 三個指令）、`frontend/package-lock.json`、`frontend/tsconfig.json`
+（`strict`、`noEmitOnError`、`rootDir: src`、`outDir: ../static`、`target: ES2020`）、
+`frontend/src/home.ts`（第一個遷移檔案）、`tests/test_frontend_build.py`（5 個守門測試）、
+`docs/migration/typescript.md`（管線、產出物政策、重現指令）。`static/home.js` 自此為編譯產物，
+檔頭帶「請勿手動編輯」標記。TS 7 已移除 `module: none`，改用 `preserve`，並由測試斷言產出物
+不得出現 `import`／`export`／`require`，以維持傳統 script 載入順序（D-07）。
+
 ### D.2 追蹤規則
 
 1. 一個 PR 只處理一個編號；跨編號的工作必須拆開。
@@ -1340,6 +1348,7 @@ flowchart LR
 | D-11 | 前端 harness 的 skip 在遷移期視為失敗 | 建議採納 | 附錄 A.4 | CI 政策調整 |
 | D-12 | 是否新增全文搜尋（FTS）功能 | 不在本次範圍 | 附錄 A.5 | 另立 Issue |
 | D-13 | Go 的 HTTP 套件命名為 `internal/web`，不採用計畫書初稿的 `internal/http` | 已決 | PR-02 | 出現必須與標準庫同名的具體理由時 |
+| D-14 | TypeScript 產出物維持傳統 script；TS 7 無 `module: none`，改用 `preserve` 並以測試禁止模組語法 | 已決 | PR-03、`docs/migration/typescript.md` | 決定導入 ES Modules 時一併調整載入方式 |
 
 ---
 
