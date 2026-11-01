@@ -133,6 +133,38 @@ func TestPlaybackFailureKeepsTheErrorForFiveMinutes(t *testing.T) {
 	}
 }
 
+// A pending encode that fails must not leave Ensure spinning on a frozen
+// injectable clock; the wait has to notice the recorded failure.
+func TestEnsureDoesNotHangWhenThePendingEncodeFails(t *testing.T) {
+	storage, _ := newTestStorage(t)
+	seedObject(t, storage, "video-1/a.mp4")
+	cache := NewPlaybackCache(storage, t.TempDir())
+	defer cache.Close()
+	cache.SetFFmpeg(func() (string, error) { return "/usr/bin/true", nil })
+	clock := time.Unix(1_700_000_000, 0)
+	cache.now = func() time.Time { return clock }
+
+	sourceID := derivedID(PlaybackProfile, namespaceOf(cache.originals), "video-1/a.mp4", 1)
+	cache.state.mu.Lock()
+	cache.state.pending[sourceID] = true
+	cache.state.recordFailureLocked(sourceID, "encoding_failed", clock)
+	cache.state.mu.Unlock()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := cache.Ensure("video-1/a.mp4", 1)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatalf("Ensure should report the failed encode")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("Ensure hung waiting for a failed encode")
+	}
+}
+
 func TestPlaybackReportsMissingEncoder(t *testing.T) {
 	storage, _ := newTestStorage(t)
 	seedObject(t, storage, "video-1/a.mp4")
