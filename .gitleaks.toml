@@ -5,4 +5,7 @@ useDefault = true
 description = "The test suite contains fake provider credentials used to exercise redaction and encryption."
 paths = [
   '''tests/''',
+  '''scripts/export_.*\.py''',
+  '''internal/.*_test\.go''',
+  '''internal/.*/testdata/''',
 ]
