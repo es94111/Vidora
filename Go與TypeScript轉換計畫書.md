@@ -1303,7 +1303,7 @@ flowchart LR
 | PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 進行中（本分支已完成 PR-10a Job/Lease／Checkpoint；PR-10b B1 文字層、B2 排版與分段、B3 Provider／轉錄／摘要／翻譯／章節；PR-10c 影片匯入與 SSRF 防護） |
-| PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 進行中（本分支已完成 PR-11a 加密備份、封存驗證與還原；PR-11b B1 價格目錄、品質報表；PR-11b B2 用量歸屬與成本估算；PR-11b B3 告警與登入紀錄；PR-11c C1–C6 管理主控台、儀表板、MCP 錯誤查詢、Docker Updater 與管理端更新橋接；PR-11d HTTP 路由接線） |
+| PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 進行中（本分支已完成 PR-11a 加密備份、封存驗證與還原；PR-11b B1 價格目錄、品質報表；PR-11b B2 用量歸屬與成本估算；PR-11b B3 告警與登入紀錄；PR-11c C1–C6 管理主控台、儀表板、MCP 錯誤查詢、Docker Updater 與管理端更新橋接；PR-11d 管理 API 路由接線與 `/api/app-version`） |
 | PR-12 | Go Docker 建置與 CI/CD | PR-05、PR-09 | `migration/pr-12-docker` | M | 未開始 |
 | PR-13 | 正式切換與移除舊程式 | 全部 | `migration/pr-13-cutover` | M | 未開始 |
 

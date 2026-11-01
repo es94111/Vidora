@@ -433,3 +433,145 @@ func newEventID() string {
 	buffer[8] = buffer[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", buffer[0:4], buffer[4:6], buffer[6:8], buffer[8:10], buffer[10:16])
 }
+
+// SettingsError is a rejected management payload. The HTTP adapter maps it to
+// 400 without treating it as an internal failure.
+type SettingsError struct{ Message string }
+
+func (e *SettingsError) Error() string { return e.Message }
+
+// LoginBounds are the accepted login admission ranges, in Python order.
+var LoginBounds = []struct {
+	Key       string
+	Low, High int
+	Column    string
+}{
+	{"attempts", 1, 100, "attempts"},
+	{"window_seconds", 60, 3600, "window_seconds"},
+	{"cooldown_seconds", 30, 86400, "cooldown_seconds"},
+}
+
+func settingsInt(value any) (int, bool) {
+	switch typed := value.(type) {
+	case int:
+		return typed, true
+	case int64:
+		return int(typed), true
+	case float64:
+		if typed == float64(int(typed)) {
+			return int(typed), true
+		}
+	}
+	return 0, false
+}
+
+// SaveLoginSettings replaces the login admission policy and audits the change.
+func (l *LoginLimits) SaveLoginSettings(ctx context.Context, actor string, payload map[string]any) (LoginSettings, error) {
+	if payload == nil || len(payload) != len(LoginBounds) {
+		return LoginSettings{}, &SettingsError{Message: "必須提供完整登入限流設定。"}
+	}
+	values := make([]int, len(LoginBounds))
+	for index, bound := range LoginBounds {
+		raw, present := payload[bound.Key]
+		if !present {
+			return LoginSettings{}, &SettingsError{Message: "必須提供完整登入限流設定。"}
+		}
+		value, ok := settingsInt(raw)
+		if !ok || value < bound.Low || value > bound.High {
+			return LoginSettings{}, &SettingsError{Message: fmt.Sprintf(
+				"%s 必須是 %d–%d 的整數。", bound.Key, bound.Low, bound.High)}
+		}
+		values[index] = value
+	}
+	if _, err := l.handle.DB().ExecContext(ctx,
+		"UPDATE login_rate_limit_settings SET attempts=?, window_seconds=?, cooldown_seconds=? WHERE id=1",
+		values[0], values[1], values[2]); err != nil {
+		return LoginSettings{}, err
+	}
+	detail := fmt.Sprintf("{'attempts': %d, 'window_seconds': %d, 'cooldown_seconds': %d}",
+		values[0], values[1], values[2])
+	if err := auditSettings(ctx, l.handle, actor, "login_rate_limit.update", "settings", detail); err != nil {
+		return LoginSettings{}, err
+	}
+	return l.Settings(ctx)
+}
+
+// RateBounds are the accepted API limit ranges, in Python order.
+var RateBounds = []struct {
+	Key       string
+	Low, High int
+}{
+	{"attempts", 1, 10000},
+	{"window_seconds", 10, 86400},
+	{"cooldown_seconds", 10, 86400},
+	{"concurrency", 0, 5},
+}
+
+// SavePolicies validates a complete policy document, stores it, resets the
+// in-process counters and audits the update.
+func (r *RateLimits) SavePolicies(ctx context.Context, actor string, payload map[string]any) (map[string]RatePolicy, error) {
+	if payload == nil || len(payload) != len(RatePolicies) {
+		return nil, &SettingsError{Message: "必須提供完整的 API 限流設定。"}
+	}
+	cleaned := map[string]RatePolicy{}
+	for _, entry := range RatePolicies {
+		raw, present := payload[entry.ID]
+		if !present {
+			return nil, &SettingsError{Message: "必須提供完整的 API 限流設定。"}
+		}
+		values, ok := raw.(map[string]any)
+		if !ok || len(values) != 5 {
+			return nil, &SettingsError{Message: fmt.Sprintf("%s 的限流設定欄位不完整。", entry.ID)}
+		}
+		enabled, ok := values["enabled"].(bool)
+		if !ok {
+			return nil, &SettingsError{Message: fmt.Sprintf("%s 的啟用旗標必須是布林值。", entry.ID)}
+		}
+		policy := RatePolicy{Enabled: enabled}
+		for _, bound := range RateBounds {
+			value, present := values[bound.Key]
+			if !present {
+				return nil, &SettingsError{Message: fmt.Sprintf("%s 的限流設定欄位不完整。", entry.ID)}
+			}
+			number, numeric := settingsInt(value)
+			if !entry.Info.Concurrency && bound.Key == "concurrency" && !(numeric && number == 0) {
+				return nil, &SettingsError{Message: fmt.Sprintf("%s 不支援並行數限制。", entry.ID)}
+			}
+			if !numeric || number < bound.Low || number > bound.High {
+				return nil, &SettingsError{Message: fmt.Sprintf("%s.%s 必須是 %d–%d 的整數。",
+					entry.ID, bound.Key, bound.Low, bound.High)}
+			}
+			switch bound.Key {
+			case "attempts":
+				policy.Attempts = number
+			case "window_seconds":
+				policy.WindowSeconds = number
+			case "cooldown_seconds":
+				policy.CooldownSeconds = number
+			case "concurrency":
+				policy.Concurrency = number
+			}
+		}
+		cleaned[entry.ID] = policy
+	}
+	encoded, err := json.Marshal(cleaned)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := r.handle.DB().ExecContext(ctx,
+		"UPDATE api_rate_limit_settings SET payload = ? WHERE id = 1", string(encoded)); err != nil {
+		return nil, err
+	}
+	if err := auditSettings(ctx, r.handle, actor, "api_rate_limits.update", "settings", string(encoded)); err != nil {
+		return nil, err
+	}
+	r.Reset()
+	return r.Policies(ctx)
+}
+
+func auditSettings(ctx context.Context, handle *store.Store, actor, action, target, detail string) error {
+	_, err := handle.DB().ExecContext(ctx,
+		"INSERT INTO admin_audit(id, actor, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+		store.NewUUID(), actor, action, target, store.Redact(detail), store.Now())
+	return err
+}

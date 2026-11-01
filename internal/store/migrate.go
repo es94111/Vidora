@@ -91,6 +91,13 @@ func CurrentVersion(ctx context.Context, handle *sql.DB) (int, error) {
 	return version, nil
 }
 
+// Populated reports whether the database already contains user tables, which
+// decides between creating a fresh schema and leaving an existing one to the
+// Python upgrader until PR-13 retires it.
+func Populated(ctx context.Context, handle *sql.DB) (bool, error) {
+	return hasUserTables(ctx, handle)
+}
+
 func hasUserTables(ctx context.Context, handle *sql.DB) (bool, error) {
 	var marker int
 	err := handle.QueryRowContext(ctx,

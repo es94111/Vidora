@@ -120,12 +120,17 @@
   最小的重寫，只覆蓋 `urlsplit` 會產生的欄位；`uses_netloc` 清單與 `ai` 套件相同
   （http／https／ws／wss／ftp／file）。
 
-## 尚未接線
+## HTTP 接線
 
-C6 已補上 `overview`／`health`／`maintenance_tick`、`mcp_errors.py`（`internal/mcperrors`）、
-`docker_updater.py`（`internal/updater`／`cmd/vidora-updater`）與管理端更新橋接
-（`internal/admin/updates.go`）；Docker Updater 的細節見 `docs/migration/updater.md`。
-`start_maintenance` 的背景執行緒、`uploads.cleanup()`／`pricing_catalog.tick()` 的排程、
-`internal/admin` 的 HTTP handler、`client_build` 的 static revision，以及把注入的
-`Completer`／`Transcriber` 換成 `internal/ai` 實作，屬於 PR-11d（HTTP 接線）。PR-11d 也會把
+PR-11d 讓 `internal/web` 直接使用 `internal/admin` 的服務層，不再只有 Python 能服務管理 API。
+已接線的路由包括：使用者、服務、錯誤與 audit 列表；帳號與服務的建立／更新／刪除；模型目錄；
+服務測試；登入限流與 API 限流（讀寫）；會員政策（讀寫）；成本、預算、品質、告警（讀取、
+設定與確認）與價格目錄（建立／更新／刪除／同步）。回應形狀、狀態碼、`Content-Type` 必須是
+`application/json`（含 DELETE）與錯誤訊息都照 `vidora/admin_routes.py`；`access.EndpointCapability`
+仍是最後一道權限檢查，viewer 看到的 owner 會遮罩、非 admin 不會拿到預算。
+
+尚未接線的是 `web-search` 設定、備份全系列（上傳／下載／驗證／還原）、觀看活動與匯出、
+工作重試／取消、使用者分享撤銷、`services/<id>/test-transcription` 上傳，以及
+`start_maintenance` 的 60 秒排程、`uploads.cleanup()`／`pricing_catalog.tick()` 的背景 tick。
+`Completer`／`Transcriber` 目前仍由呼叫端注入，正式切換時換成 `internal/ai` 實作，並把
 `Provider.ServiceID`／`ServiceName`／`KeyID` 接到 `usage.Tracker`。

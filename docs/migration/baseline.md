@@ -110,7 +110,10 @@ time .venv/bin/python -m unittest discover -s tests -t .
 | `tests/test_go_mcp_errors.py`（PR-11c C6） | 3 tests，OK；未初始化、redaction／截斷／`has_more`、同一資料庫的搜尋與取得逐欄比對 |
 | `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/updater/`（PR-11c C6） | OK；`spec_test.go` 8 個、`updater_test.go` 7 個、`server_test.go` 5 組、`engine_test.go` 8 個案例 |
 | `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./...`（PR-11c C6） | OK；`go vet` 無輸出、`gofmt -l internal cmd` 無輸出 |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./...`（PR-11d 管理路由） | OK；`go vet` 無輸出、`gofmt -l internal cmd` 無輸出 |
+| `tests/test_go_server.py`（PR-11d 管理路由） | 16 tests，OK；`/api/app-version` 與管理 API 401 契約 |
 | `python -m unittest discover -s tests -t .`（PR-11c C6 之後） | **2,271 tests，410.682 秒，OK**；新增 `tests/test_go_mcp_errors.py` 的 3 個案例 |
+| `python -m unittest discover -s tests -t .`（PR-11d 管理路由之後） | **2,273 tests，419.865 秒，OK**；新增 `tests/test_go_server.py` 的 `/api/app-version` 與管理 API 401 案例 |
 | `python -m unittest discover -s tests -t .`（PR-11c C1–C5 之後） | **2,268 tests，413.887 秒，OK**；新增 `tests/test_go_admin.py` 的 6 個案例 |
 | `python -m unittest discover -s tests -t .`（PR-11b B3 之後） | **2,262 tests，398.701 秒，OK**；新增 `tests/test_go_alerts.py` 的 4 個案例 |
 | `python -m unittest discover -s tests -t .`（PR-11b B2 之後） | **2,258 tests，396.563 秒，OK**；新增 `tests/test_go_costs.py` 的 5 個案例 |

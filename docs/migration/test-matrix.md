@@ -221,6 +221,12 @@ canonical repository、network endpoints、fingerprint、image 版本／平台�
 `httptest`／假 daemon 驗證。管理端橋接的 `can_update` 重算、409／503、redirect 拒絕與
 audit 由 `internal/admin/updates_test.go` 守住。細節見 `docs/migration/updater.md`。
 
+PR-11d 把管理 API 接上 `internal/web`。`internal/web/admin_test.go` 的 12 個案例涵蓋
+登入限流與 API 限流的讀寫往返、會員政策、成本（viewer 遮罩 owner、非 admin 移除預算）、
+預算與價格目錄的建立／更新／刪除／同步，以及未登入與非管理員的拒絕路徑。
+`tests/test_go_server.py` 的 16 個案例包含 `/api/app-version` 與 `internal/web` 實跑的
+管理 API 401 契約。細節見 `docs/migration/admin.md`。
+
 ## 5. 維護規則
 
 1. 新增功能 → 先在此表新增一列（含預期測試檔名），再寫測試。

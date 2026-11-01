@@ -225,6 +225,9 @@ func (m *Manager) CreateSession(ctx context.Context, email, subject, userAgent, 
 	return token
 }
 
+// Enabled reports whether Google sign-in is configured, like auth.enabled().
+func (m *Manager) Enabled() bool { return m != nil && m.config().Enabled() }
+
 // ReadSession verifies a cookie. Any structural, cryptographic, expiry,
 // admission or revocation problem yields (nil, nil): callers treat an
 // unverifiable cookie as signed out.

@@ -222,6 +222,18 @@ class HealthAndStaticTests(GoServerTestCase):
             finally:
                 updates.client_build.cache_clear()
 
+    def test_admin_api_requires_sign_in_when_database_is_configured(self):
+        data_dir = Path(self.directory.name) / "fresh-data"
+        data_dir.mkdir()
+        server = self.start(data_dir=data_dir)
+        status, headers, body = server.get("/api/admin/overview")
+        self.assertEqual(status, 401)
+        self.assertEqual(headers["Content-Type"], "application/json; charset=utf-8")
+        self.assertEqual(
+            json.loads(body),
+            {"error": "管理後台需要使用已授權的 Google 帳號登入；本機免登入模式不開放後台。"},
+        )
+
     def test_home_shell_is_served_with_revision_injected(self):
         server = self.start()
         status, headers, body = server.get("/")

@@ -23,7 +23,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/es94111/vidora/internal/admin"
+	"github.com/es94111/vidora/internal/alerts"
 	"github.com/es94111/vidora/internal/auth"
+	"github.com/es94111/vidora/internal/costs"
+	"github.com/es94111/vidora/internal/pricing"
+	"github.com/es94111/vidora/internal/quality"
 	"github.com/es94111/vidora/internal/transport"
 )
 
@@ -60,6 +65,16 @@ type Options struct {
 	// LoginLimits and RateLimits are optional; nil disables that throttle.
 	LoginLimits *auth.LoginLimits
 	RateLimits  *auth.RateLimits
+	// Sessions authenticates the admin console. When nil the console answers
+	// 401, matching a deployment without Google sign-in.
+	Sessions *auth.Manager
+	// Admin is the management service behind /api/admin/*.
+	Admin *admin.Service
+	// Costs, Quality, Alerts and Pricing back the analytics and settings routes.
+	Costs   *costs.Service
+	Quality *quality.Service
+	Alerts  *alerts.Service
+	Pricing *pricing.Service
 	// Logger receives request logs. A discard logger is used when nil.
 	Logger *slog.Logger
 }
@@ -74,6 +89,12 @@ type Server struct {
 	policy      transport.Policy
 	loginLimits *auth.LoginLimits
 	rateLimits  *auth.RateLimits
+	sessions    *auth.Manager
+	admin       *admin.Service
+	costs       *costs.Service
+	quality     *quality.Service
+	alerts      *alerts.Service
+	pricing     *pricing.Service
 	logger      *slog.Logger
 	mux         *http.ServeMux
 	handler     http.Handler
@@ -118,6 +139,12 @@ func New(options Options) (*Server, error) {
 		policy:      policy,
 		loginLimits: options.LoginLimits,
 		rateLimits:  options.RateLimits,
+		sessions:    options.Sessions,
+		admin:       options.Admin,
+		costs:       options.Costs,
+		quality:     options.Quality,
+		alerts:      options.Alerts,
+		pricing:     options.Pricing,
 		logger:      logger,
 		mux:         http.NewServeMux(),
 	}
@@ -161,6 +188,8 @@ func (s *Server) routes() {
 	s.get("/login/", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "login.html") })
 	s.get("/admin", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "admin.html") })
 	s.get("/admin/", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "admin.html") })
+	s.mux.HandleFunc("/api/admin/", s.adminAPI)
+	s.mux.HandleFunc("/api/admin", s.adminAPI)
 	s.get("/static/", s.static)
 	s.mux.HandleFunc("/", s.notFound)
 }
