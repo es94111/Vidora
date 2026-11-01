@@ -1,0 +1,1116 @@
+{
+ "constants": {
+  "default_watermark": "僅供授權觀看",
+  "google_cookie": "vidora_share_google",
+  "history_days": 30,
+  "password_iterations": 600000,
+  "settings_fields": [
+   "allow_chapters",
+   "allowed_emails",
+   "expires_at",
+   "label",
+   "max_views",
+   "password",
+   "subtitles_enabled",
+   "watermark_enabled",
+   "watermark_text"
+  ],
+  "token_pattern": "[A-Za-z0-9_-]{43}",
+  "view_cookie": "vidora_share_view",
+  "view_ttl": 28800
+ },
+ "emails": [
+  {
+   "email": "guest@example.net",
+   "value": "Guest@Example.NET"
+  },
+  {
+   "email": "spaced@example.com",
+   "value": "  spaced@example.com  "
+  },
+  {
+   "email": "guest@example.com",
+   "value": "guest@example.com"
+  },
+  {
+   "email": "guest@example.com",
+   "value": "GUEST@EXAMPLE.COM"
+  },
+  {
+   "message": "電子郵件格式不正確。",
+   "status": 400,
+   "value": "no-at-sign"
+  },
+  {
+   "message": "電子郵件格式不正確。",
+   "status": 400,
+   "value": "guest@example"
+  },
+  {
+   "message": "電子郵件格式不正確。",
+   "status": 400,
+   "value": "guest@example.c"
+  },
+  {
+   "message": "電子郵件格式不正確。",
+   "status": 400,
+   "value": "@example.com"
+  },
+  {
+   "message": "電子郵件格式不正確。",
+   "status": 400,
+   "value": "guest@exa mple.com"
+  },
+  {
+   "message": "電子郵件格式不正確，最多 254 個字元。",
+   "status": 400,
+   "value": "guest@example.com\n"
+  },
+  {
+   "message": "電子郵件格式不正確。",
+   "status": 400,
+   "value": ""
+  },
+  {
+   "message": "電子郵件格式不正確，最多 254 個字元。",
+   "status": 400,
+   "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com"
+  },
+  {
+   "email": "guest+tag@example.co.uk",
+   "value": "guest+tag@example.co.uk"
+  },
+  {
+   "email": "guest@example.technology",
+   "value": "guest@example.technology"
+  }
+ ],
+ "masks": [
+  {
+   "masked": "",
+   "value": ""
+  },
+  {
+   "masked": "g***@example.net",
+   "value": "guest@example.net"
+  },
+  {
+   "masked": "a***@b.co",
+   "value": "a@b.co"
+  },
+  {
+   "masked": "G***@Example.NET",
+   "value": "GUEST@Example.NET"
+  }
+ ],
+ "password": {
+  "attempts": [
+   {
+    "encoded": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$d43390937c8e83be3b33e1fb9596ddf65cec5880a09786837bde9847aadba95e",
+    "matches": true,
+    "password": "correct horse battery"
+   },
+   {
+    "encoded": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$d43390937c8e83be3b33e1fb9596ddf65cec5880a09786837bde9847aadba95e",
+    "matches": false,
+    "password": "correct horse batterY"
+   },
+   {
+    "encoded": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$d43390937c8e83be3b33e1fb9596ddf65cec5880a09786837bde9847aadba95e",
+    "matches": false,
+    "password": ""
+   },
+   {
+    "encoded": "",
+    "matches": true,
+    "password": ""
+   },
+   {
+    "encoded": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$d43390937c8e83be3b33e1fb9596ddf65cec5880a09786837bde9847aadba95e",
+    "matches": false,
+    "password": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   {
+    "encoded": "pbkdf2_sha256$600000$zz$d43390937c8e83be3b33e1fb9596ddf65cec5880a09786837bde9847aadba95e",
+    "matches": false,
+    "password": "correct horse battery"
+   },
+   {
+    "encoded": "pbkdf2_sha256$1000$00112233445566778899aabbccddeeff$d43390937c8e83be3b33e1fb9596ddf65cec5880a09786837bde9847aadba95e",
+    "matches": false,
+    "password": "correct horse battery"
+   },
+   {
+    "encoded": "scrypt$600000$00112233445566778899aabbccddeeff$d43390937c8e83be3b33e1fb9596ddf65cec5880a09786837bde9847aadba95e",
+    "matches": false,
+    "password": "correct horse battery"
+   },
+   {
+    "encoded": "not-a-hash",
+    "matches": false,
+    "password": "correct horse battery"
+   }
+  ],
+  "encoded": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$d43390937c8e83be3b33e1fb9596ddf65cec5880a09786837bde9847aadba95e"
+ },
+ "settings": [
+  {
+   "current": null,
+   "name": "empty",
+   "payload": {},
+   "settings": {
+    "allow_chapters": 0,
+    "allowed_emails_json": "[]",
+    "expires_at": null,
+    "label": "",
+    "max_views": null,
+    "password_hash": "",
+    "subtitles_enabled": 1,
+    "watermark_enabled": 1,
+    "watermark_text": "僅供授權觀看"
+   }
+  },
+  {
+   "current": null,
+   "name": "label_trimmed",
+   "payload": {
+    "label": "  Client copy  "
+   },
+   "settings": {
+    "allow_chapters": 0,
+    "allowed_emails_json": "[]",
+    "expires_at": null,
+    "label": "Client copy",
+    "max_views": null,
+    "password_hash": "",
+    "subtitles_enabled": 1,
+    "watermark_enabled": 1,
+    "watermark_text": "僅供授權觀看"
+   }
+  },
+  {
+   "current": null,
+   "message": "分享名稱格式不正確，最多 80 個字元。",
+   "name": "label_too_long",
+   "payload": {
+    "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "message": "分享名稱格式不正確，最多 80 個字元。",
+   "name": "label_control_character",
+   "payload": {
+    "label": "bad\tlabel"
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "message": "分享名稱格式不正確，最多 80 個字元。",
+   "name": "label_not_string",
+   "payload": {
+    "label": 7
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "message": "分享密碼需為 8–128 個字元。",
+   "name": "password_short",
+   "payload": {
+    "password": "short"
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "message": "分享密碼需為 8–128 個字元。",
+   "name": "password_long",
+   "payload": {
+    "password": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "name": "password_exact_minimum",
+   "payload": {
+    "password": "12345678"
+   },
+   "settings": {
+    "allow_chapters": 0,
+    "allowed_emails_json": "[]",
+    "expires_at": null,
+    "label": "",
+    "max_views": null,
+    "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$d99ced46b8026b145ae6232946defd6f5d46957b39f56e92b21a5f20726fc3da",
+    "subtitles_enabled": 1,
+    "watermark_enabled": 1,
+    "watermark_text": "僅供授權觀看"
+   }
+  },
+  {
+   "current": null,
+   "message": "分享密碼需為 8–128 個字元。",
+   "name": "password_not_string",
+   "payload": {
+    "password": 12345678
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "message": "觀看上限需為 1–1000000 的整數，或留空表示不限。",
+   "name": "max_views_zero",
+   "payload": {
+    "max_views": 0
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "message": "觀看上限需為 1–1000000 的整數，或留空表示不限。",
+   "name": "max_views_too_large",
+   "payload": {
+    "max_views": 1000001
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "message": "觀看上限需為 1–1000000 的整數，或留空表示不限。",
+   "name": "max_views_string",
+   "payload": {
+    "max_views": "5"
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "message": "觀看上限需為 1–1000000 的整數，或留空表示不限。",
+   "name": "max_views_float",
+   "payload": {
+    "max_views": 5.0
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "name": "max_views_one",
+   "payload": {
+    "max_views": 1
+   },
+   "settings": {
+    "allow_chapters": 0,
+    "allowed_emails_json": "[]",
+    "expires_at": null,
+    "label": "",
+    "max_views": 1,
+    "password_hash": "",
+    "subtitles_enabled": 1,
+    "watermark_enabled": 1,
+    "watermark_text": "僅供授權觀看"
+   }
+  },
+  {
+   "current": null,
+   "name": "max_views_cleared",
+   "payload": {
+    "max_views": null
+   },
+   "settings": {
+    "allow_chapters": 0,
+    "allowed_emails_json": "[]",
+    "expires_at": null,
+    "label": "",
+    "max_views": null,
+    "password_hash": "",
+    "subtitles_enabled": 1,
+    "watermark_enabled": 1,
+    "watermark_text": "僅供授權觀看"
+   }
+  },
+  {
+   "current": null,
+   "message": "到期時間必須包含時區。",
+   "name": "expiry_missing_timezone",
+   "payload": {
+    "expires_at": "2030-01-01T00:00:00"
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "message": "到期時間必須晚於現在。",
+   "name": "expiry_past",
+   "payload": {
+    "expires_at": "2020-01-01T00:00:00+00:00"
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "name": "expiry_zulu",
+   "payload": {
+    "expires_at": "2030-01-01T00:00:00Z"
+   },
+   "settings": {
+    "allow_chapters": 0,
+    "allowed_emails_json": "[]",
+    "expires_at": 1893456000,
+    "label": "",
+    "max_views": null,
+    "password_hash": "",
+    "subtitles_enabled": 1,
+    "watermark_enabled": 1,
+    "watermark_text": "僅供授權觀看"
+   }
+  },
+  {
+   "current": null,
+   "name": "expiry_offset",
+   "payload": {
+    "expires_at": "2030-01-01T08:00:00+08:00"
+   },
+   "settings": {
+    "allow_chapters": 0,
+    "allowed_emails_json": "[]",
+    "expires_at": 1893456000,
+    "label": "",
+    "max_views": null,
+    "password_hash": "",
+    "subtitles_enabled": 1,
+    "watermark_enabled": 1,
+    "watermark_text": "僅供授權觀看"
+   }
+  },
+  {
+   "current": null,
+   "name": "expiry_fractional",
+   "payload": {
+    "expires_at": "2030-01-01T00:00:00.250000+00:00"
+   },
+   "settings": {
+    "allow_chapters": 0,
+    "allowed_emails_json": "[]",
+    "expires_at": 1893456000,
+    "label": "",
+    "max_views": null,
+    "password_hash": "",
+    "subtitles_enabled": 1,
+    "watermark_enabled": 1,
+    "watermark_text": "僅供授權觀看"
+   }
+  },
+  {
+   "current": null,
+   "message": "到期時間必須包含時區。",
+   "name": "expiry_garbage",
+   "payload": {
+    "expires_at": "tomorrow"
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "message": "到期時間格式不正確。",
+   "name": "expiry_not_string",
+   "payload": {
+    "expires_at": 1900000000
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "name": "expiry_cleared",
+   "payload": {
+    "expires_at": ""
+   },
+   "settings": {
+    "allow_chapters": 0,
+    "allowed_emails_json": "[]",
+    "expires_at": null,
+    "label": "",
+    "max_views": null,
+    "password_hash": "",
+    "subtitles_enabled": 1,
+    "watermark_enabled": 1,
+    "watermark_text": "僅供授權觀看"
+   }
+  },
+  {
+   "current": null,
+   "name": "emails_sorted_deduplicated",
+   "payload": {
+    "allowed_emails": [
+     "B@example.com",
+     "a@example.com",
+     "A@example.com"
+    ]
+   },
+   "settings": {
+    "allow_chapters": 0,
+    "allowed_emails_json": "[\"a@example.com\", \"b@example.com\"]",
+    "expires_at": null,
+    "label": "",
+    "max_views": null,
+    "password_hash": "",
+    "subtitles_enabled": 1,
+    "watermark_enabled": 1,
+    "watermark_text": "僅供授權觀看"
+   }
+  },
+  {
+   "current": null,
+   "message": "指定觀看者最多 20 個 Google 帳號電子郵件。",
+   "name": "emails_too_many",
+   "payload": {
+    "allowed_emails": [
+     "user0@example.com",
+     "user1@example.com",
+     "user2@example.com",
+     "user3@example.com",
+     "user4@example.com",
+     "user5@example.com",
+     "user6@example.com",
+     "user7@example.com",
+     "user8@example.com",
+     "user9@example.com",
+     "user10@example.com",
+     "user11@example.com",
+     "user12@example.com",
+     "user13@example.com",
+     "user14@example.com",
+     "user15@example.com",
+     "user16@example.com",
+     "user17@example.com",
+     "user18@example.com",
+     "user19@example.com",
+     "user20@example.com"
+    ]
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "message": "指定觀看者最多 20 個 Google 帳號電子郵件。",
+   "name": "emails_not_list",
+   "payload": {
+    "allowed_emails": "guest@example.com"
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "message": "電子郵件格式不正確。",
+   "name": "emails_bad_address",
+   "payload": {
+    "allowed_emails": [
+     "nope"
+    ]
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "name": "watermark_disabled",
+   "payload": {
+    "watermark_enabled": false,
+    "watermark_text": "私人"
+   },
+   "settings": {
+    "allow_chapters": 0,
+    "allowed_emails_json": "[]",
+    "expires_at": null,
+    "label": "",
+    "max_views": null,
+    "password_hash": "",
+    "subtitles_enabled": 1,
+    "watermark_enabled": 0,
+    "watermark_text": "私人"
+   }
+  },
+  {
+   "current": null,
+   "message": "watermark_enabled 必須是布林值。",
+   "name": "watermark_not_boolean",
+   "payload": {
+    "watermark_enabled": 0
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "message": "浮水印文字格式不正確，最多 80 個字元。",
+   "name": "watermark_text_too_long",
+   "payload": {
+    "watermark_text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "status": 400
+  },
+  {
+   "current": null,
+   "name": "subtitles_disabled",
+   "payload": {
+    "subtitles_enabled": false
+   },
+   "settings": {
+    "allow_chapters": 0,
+    "allowed_emails_json": "[]",
+    "expires_at": null,
+    "label": "",
+    "max_views": null,
+    "password_hash": "",
+    "subtitles_enabled": 0,
+    "watermark_enabled": 1,
+    "watermark_text": "僅供授權觀看"
+   }
+  },
+  {
+   "current": null,
+   "name": "chapters_enabled",
+   "payload": {
+    "allow_chapters": true
+   },
+   "settings": {
+    "allow_chapters": 1,
+    "allowed_emails_json": "[]",
+    "expires_at": null,
+    "label": "",
+    "max_views": null,
+    "password_hash": "",
+    "subtitles_enabled": 1,
+    "watermark_enabled": 1,
+    "watermark_text": "僅供授權觀看"
+   }
+  },
+  {
+   "current": null,
+   "message": "分享設定必須是物件。",
+   "name": "empty_payload_is_not_an_object",
+   "payload": null,
+   "status": 400
+  },
+  {
+   "current": {
+    "allow_chapters": 1,
+    "allowed_emails_json": "[\"guest@example.net\"]",
+    "expires_at": 1900000000,
+    "label": "保留名稱",
+    "max_views": 5,
+    "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
+    "subtitles_enabled": 0,
+    "watermark_enabled": 0,
+    "watermark_text": "保留浮水印"
+   },
+   "name": "current_inherited_by_omission",
+   "payload": {},
+   "settings": {
+    "allow_chapters": 1,
+    "allowed_emails_json": "[\"guest@example.net\"]",
+    "expires_at": 1900000000,
+    "label": "保留名稱",
+    "max_views": 5,
+    "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
+    "subtitles_enabled": 0,
+    "watermark_enabled": 0,
+    "watermark_text": "保留浮水印"
+   }
+  },
+  {
+   "current": {
+    "allow_chapters": 1,
+    "allowed_emails_json": "[\"guest@example.net\"]",
+    "expires_at": 1900000000,
+    "label": "保留名稱",
+    "max_views": 5,
+    "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
+    "subtitles_enabled": 0,
+    "watermark_enabled": 0,
+    "watermark_text": "保留浮水印"
+   },
+   "name": "current_password_kept",
+   "payload": {
+    "label": "新名稱"
+   },
+   "settings": {
+    "allow_chapters": 1,
+    "allowed_emails_json": "[\"guest@example.net\"]",
+    "expires_at": 1900000000,
+    "label": "新名稱",
+    "max_views": 5,
+    "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
+    "subtitles_enabled": 0,
+    "watermark_enabled": 0,
+    "watermark_text": "保留浮水印"
+   }
+  },
+  {
+   "current": {
+    "allow_chapters": 1,
+    "allowed_emails_json": "[\"guest@example.net\"]",
+    "expires_at": 1900000000,
+    "label": "保留名稱",
+    "max_views": 5,
+    "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
+    "subtitles_enabled": 0,
+    "watermark_enabled": 0,
+    "watermark_text": "保留浮水印"
+   },
+   "name": "current_password_cleared",
+   "payload": {
+    "password": ""
+   },
+   "settings": {
+    "allow_chapters": 1,
+    "allowed_emails_json": "[\"guest@example.net\"]",
+    "expires_at": 1900000000,
+    "label": "保留名稱",
+    "max_views": 5,
+    "password_hash": "",
+    "subtitles_enabled": 0,
+    "watermark_enabled": 0,
+    "watermark_text": "保留浮水印"
+   }
+  },
+  {
+   "current": {
+    "allow_chapters": 1,
+    "allowed_emails_json": "[\"guest@example.net\"]",
+    "expires_at": 1900000000,
+    "label": "保留名稱",
+    "max_views": 5,
+    "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
+    "subtitles_enabled": 0,
+    "watermark_enabled": 0,
+    "watermark_text": "保留浮水印"
+   },
+   "name": "current_expiry_kept",
+   "payload": {},
+   "settings": {
+    "allow_chapters": 1,
+    "allowed_emails_json": "[\"guest@example.net\"]",
+    "expires_at": 1900000000,
+    "label": "保留名稱",
+    "max_views": 5,
+    "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
+    "subtitles_enabled": 0,
+    "watermark_enabled": 0,
+    "watermark_text": "保留浮水印"
+   }
+  },
+  {
+   "current": {
+    "allow_chapters": 1,
+    "allowed_emails_json": "[\"guest@example.net\"]",
+    "expires_at": 1900000000,
+    "label": "保留名稱",
+    "max_views": 5,
+    "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
+    "subtitles_enabled": 0,
+    "watermark_enabled": 0,
+    "watermark_text": "保留浮水印"
+   },
+   "name": "current_expiry_replaced",
+   "payload": {
+    "expires_at": "2031-01-01T00:00:00+00:00"
+   },
+   "settings": {
+    "allow_chapters": 1,
+    "allowed_emails_json": "[\"guest@example.net\"]",
+    "expires_at": 1924992000,
+    "label": "保留名稱",
+    "max_views": 5,
+    "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
+    "subtitles_enabled": 0,
+    "watermark_enabled": 0,
+    "watermark_text": "保留浮水印"
+   }
+  },
+  {
+   "current": {
+    "allow_chapters": 1,
+    "allowed_emails_json": "[\"guest@example.net\"]",
+    "expires_at": 1900000000,
+    "label": "保留名稱",
+    "max_views": 5,
+    "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
+    "subtitles_enabled": 0,
+    "watermark_enabled": 0,
+    "watermark_text": "保留浮水印"
+   },
+   "name": "current_expiry_cleared",
+   "payload": {
+    "expires_at": null
+   },
+   "settings": {
+    "allow_chapters": 1,
+    "allowed_emails_json": "[\"guest@example.net\"]",
+    "expires_at": null,
+    "label": "保留名稱",
+    "max_views": 5,
+    "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
+    "subtitles_enabled": 0,
+    "watermark_enabled": 0,
+    "watermark_text": "保留浮水印"
+   }
+  },
+  {
+   "current": {
+    "allow_chapters": 1,
+    "allowed_emails_json": "[\"guest@example.net\"]",
+    "expires_at": 1900000000,
+    "label": "保留名稱",
+    "max_views": 5,
+    "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
+    "subtitles_enabled": 0,
+    "watermark_enabled": 0,
+    "watermark_text": "保留浮水印"
+   },
+   "name": "current_max_views_cleared",
+   "payload": {
+    "max_views": null
+   },
+   "settings": {
+    "allow_chapters": 1,
+    "allowed_emails_json": "[\"guest@example.net\"]",
+    "expires_at": 1900000000,
+    "label": "保留名稱",
+    "max_views": null,
+    "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
+    "subtitles_enabled": 0,
+    "watermark_enabled": 0,
+    "watermark_text": "保留浮水印"
+   }
+  },
+  {
+   "current": {
+    "allow_chapters": 1,
+    "allowed_emails_json": "[\"guest@example.net\"]",
+    "expires_at": 1900000000,
+    "label": "保留名稱",
+    "max_views": 5,
+    "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
+    "subtitles_enabled": 0,
+    "watermark_enabled": 0,
+    "watermark_text": "保留浮水印"
+   },
+   "name": "current_emails_kept",
+   "payload": {},
+   "settings": {
+    "allow_chapters": 1,
+    "allowed_emails_json": "[\"guest@example.net\"]",
+    "expires_at": 1900000000,
+    "label": "保留名稱",
+    "max_views": 5,
+    "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
+    "subtitles_enabled": 0,
+    "watermark_enabled": 0,
+    "watermark_text": "保留浮水印"
+   }
+  }
+ ],
+ "status": [
+  {
+   "capacity": true,
+   "name": "active",
+   "now": 1700000000,
+   "row": {
+    "expires_at": null,
+    "folder_archived": null,
+    "folder_id": null,
+    "folder_owner": null,
+    "live_source_version": 3,
+    "max_views": null,
+    "media_key": "owner@example.com/clip.mp4",
+    "owner": "owner@example.com",
+    "revoked_at": null,
+    "source_version": 3,
+    "view_count": 0
+   },
+   "status": "active"
+  },
+  {
+   "capacity": true,
+   "name": "revoked",
+   "now": 1700000000,
+   "row": {
+    "expires_at": null,
+    "folder_archived": null,
+    "folder_id": null,
+    "folder_owner": null,
+    "live_source_version": 3,
+    "max_views": null,
+    "media_key": "owner@example.com/clip.mp4",
+    "owner": "owner@example.com",
+    "revoked_at": 1699999990,
+    "source_version": 3,
+    "view_count": 0
+   },
+   "status": "revoked"
+  },
+  {
+   "capacity": true,
+   "name": "expired_exactly_now",
+   "now": 1700000000,
+   "row": {
+    "expires_at": 1700000000,
+    "folder_archived": null,
+    "folder_id": null,
+    "folder_owner": null,
+    "live_source_version": 3,
+    "max_views": null,
+    "media_key": "owner@example.com/clip.mp4",
+    "owner": "owner@example.com",
+    "revoked_at": null,
+    "source_version": 3,
+    "view_count": 0
+   },
+   "status": "expired"
+  },
+  {
+   "capacity": true,
+   "name": "expired_in_the_past",
+   "now": 1700000000,
+   "row": {
+    "expires_at": 1699999999,
+    "folder_archived": null,
+    "folder_id": null,
+    "folder_owner": null,
+    "live_source_version": 3,
+    "max_views": null,
+    "media_key": "owner@example.com/clip.mp4",
+    "owner": "owner@example.com",
+    "revoked_at": null,
+    "source_version": 3,
+    "view_count": 0
+   },
+   "status": "expired"
+  },
+  {
+   "capacity": true,
+   "name": "expires_in_the_future",
+   "now": 1700000000,
+   "row": {
+    "expires_at": 1700000001,
+    "folder_archived": null,
+    "folder_id": null,
+    "folder_owner": null,
+    "live_source_version": 3,
+    "max_views": null,
+    "media_key": "owner@example.com/clip.mp4",
+    "owner": "owner@example.com",
+    "revoked_at": null,
+    "source_version": 3,
+    "view_count": 0
+   },
+   "status": "active"
+  },
+  {
+   "capacity": true,
+   "name": "source_changed",
+   "now": 1700000000,
+   "row": {
+    "expires_at": null,
+    "folder_archived": null,
+    "folder_id": null,
+    "folder_owner": null,
+    "live_source_version": 4,
+    "max_views": null,
+    "media_key": "owner@example.com/clip.mp4",
+    "owner": "owner@example.com",
+    "revoked_at": null,
+    "source_version": 3,
+    "view_count": 0
+   },
+   "status": "source_changed"
+  },
+  {
+   "capacity": true,
+   "name": "source_missing",
+   "now": 1700000000,
+   "row": {
+    "expires_at": null,
+    "folder_archived": null,
+    "folder_id": null,
+    "folder_owner": null,
+    "live_source_version": null,
+    "max_views": null,
+    "media_key": "owner@example.com/clip.mp4",
+    "owner": "owner@example.com",
+    "revoked_at": null,
+    "source_version": 3,
+    "view_count": 0
+   },
+   "status": "source_changed"
+  },
+  {
+   "capacity": true,
+   "name": "no_media_key",
+   "now": 1700000000,
+   "row": {
+    "expires_at": null,
+    "folder_archived": null,
+    "folder_id": null,
+    "folder_owner": null,
+    "live_source_version": 3,
+    "max_views": null,
+    "media_key": "",
+    "owner": "owner@example.com",
+    "revoked_at": null,
+    "source_version": 3,
+    "view_count": 0
+   },
+   "status": "unavailable"
+  },
+  {
+   "capacity": true,
+   "name": "no_media_key_null",
+   "now": 1700000000,
+   "row": {
+    "expires_at": null,
+    "folder_archived": null,
+    "folder_id": null,
+    "folder_owner": null,
+    "live_source_version": 3,
+    "max_views": null,
+    "media_key": null,
+    "owner": "owner@example.com",
+    "revoked_at": null,
+    "source_version": 3,
+    "view_count": 0
+   },
+   "status": "unavailable"
+  },
+  {
+   "capacity": true,
+   "name": "exhausted",
+   "now": 1700000000,
+   "row": {
+    "expires_at": null,
+    "folder_archived": null,
+    "folder_id": null,
+    "folder_owner": null,
+    "live_source_version": 3,
+    "max_views": 1,
+    "media_key": "owner@example.com/clip.mp4",
+    "owner": "owner@example.com",
+    "revoked_at": null,
+    "source_version": 3,
+    "view_count": 1
+   },
+   "status": "exhausted"
+  },
+  {
+   "capacity": false,
+   "name": "exhausted_without_capacity",
+   "now": 1700000000,
+   "row": {
+    "expires_at": null,
+    "folder_archived": null,
+    "folder_id": null,
+    "folder_owner": null,
+    "live_source_version": 3,
+    "max_views": 1,
+    "media_key": "owner@example.com/clip.mp4",
+    "owner": "owner@example.com",
+    "revoked_at": null,
+    "source_version": 3,
+    "view_count": 1
+   },
+   "status": "active"
+  },
+  {
+   "capacity": true,
+   "name": "under_the_cap",
+   "now": 1700000000,
+   "row": {
+    "expires_at": null,
+    "folder_archived": null,
+    "folder_id": null,
+    "folder_owner": null,
+    "live_source_version": 3,
+    "max_views": 2,
+    "media_key": "owner@example.com/clip.mp4",
+    "owner": "owner@example.com",
+    "revoked_at": null,
+    "source_version": 3,
+    "view_count": 1
+   },
+   "status": "active"
+  },
+  {
+   "capacity": true,
+   "name": "folder_active",
+   "now": 1700000000,
+   "row": {
+    "expires_at": null,
+    "folder_archived": 0,
+    "folder_id": "folder-1",
+    "folder_owner": "owner@example.com",
+    "live_source_version": null,
+    "max_views": null,
+    "media_key": null,
+    "owner": "owner@example.com",
+    "revoked_at": null,
+    "source_version": 0,
+    "view_count": 0
+   },
+   "status": "active"
+  },
+  {
+   "capacity": true,
+   "name": "folder_archived",
+   "now": 1700000000,
+   "row": {
+    "expires_at": null,
+    "folder_archived": 1,
+    "folder_id": "folder-1",
+    "folder_owner": "owner@example.com",
+    "live_source_version": null,
+    "max_views": null,
+    "media_key": null,
+    "owner": "owner@example.com",
+    "revoked_at": null,
+    "source_version": 0,
+    "view_count": 0
+   },
+   "status": "unavailable"
+  },
+  {
+   "capacity": true,
+   "name": "folder_owner_changed",
+   "now": 1700000000,
+   "row": {
+    "expires_at": null,
+    "folder_archived": 0,
+    "folder_id": "folder-1",
+    "folder_owner": "other@example.com",
+    "live_source_version": null,
+    "max_views": null,
+    "media_key": null,
+    "owner": "owner@example.com",
+    "revoked_at": null,
+    "source_version": 0,
+    "view_count": 0
+   },
+   "status": "unavailable"
+  }
+ ],
+ "tokens": [
+  {
+   "share_id": "0b6f9c62-7d2f-4a0e-9f7e-3e5f0f6f6a11",
+   "token": "C2-cYn0vSg6ffj5fD29qEf_eZOtiBvpZs21leCopfCU"
+  },
+  {
+   "share_id": "ffffffff-ffff-4fff-bfff-ffffffffffff",
+   "token": "________T_-__________5V2IyGCTsmjniE9nWzC0lE"
+  },
+  {
+   "share_id": "00000000-0000-4000-8000-000000000000",
+   "token": "AAAAAAAAQACAAAAAAAAAAED_rVHndRGug-7X4tn2QDI"
+  }
+ ]
+}

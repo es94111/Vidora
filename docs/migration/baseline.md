@@ -65,6 +65,9 @@ time .venv/bin/python -m unittest discover -s tests -t .
 | `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./...`（PR-07） | OK；access／account／auth／config／db／geoip／store／transport／web 九個套件 |
 | `scripts/export_auth.py --check`（PR-07） | current；七個區段、16 個 session 案例、61 組 endpoint，樣本 40,674 bytes |
 | `python -m unittest discover -s tests -t .`（PR-07 之後） | **2,108 tests，339.542 秒，OK**；新增 `tests/test_go_auth.py` 的 10 個案例 |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./...`（PR-08） | OK；`share` 套件 4.664 秒（8 個黃金樣本案例 + 26 個情境測試），十個套件全部通過 |
+| `scripts/export_share.py --check`（PR-08） | current；七個區段，樣本 26,937 bytes |
+| `python -m unittest discover -s tests -t .`（PR-08 之後） | **2,120 tests，368.997 秒，OK**；新增 `tests/test_go_sharing.py` 的 12 個案例 |
 
 2,057 是 PR-00 之前的基線；PR-00 新增 `tests/test_migration_contract.py` 的 5 個案例後為
 **2,062**。兩次皆為 OK，且舊案例沒有被刪除或跳過。
@@ -77,6 +80,12 @@ PR-07 同樣不改動 Python 行為，新增 `tests/test_go_auth.py` 的 10 個�
 6 個 Go 套件執行）。`scripts/export_auth.py` 的 `--check` 需要固定 `jti`，因此 exporter 以
 `uuid.UUID(hex=JTI)` 餵給 `auth.uuid.uuid4`；沒有這個補丁，每次產生的樣本都不同、漂移守門
 會永遠紅燈。詳見 `docs/migration/auth.md`。
+PR-08 同樣不改動 Python 行為，新增 `tests/test_go_sharing.py` 的 12 個案例（7 個樣本與契約守門 +
+5 個 Go 套件執行）。Go 端在此階段第一次跑滿 `internal/share` 的資料庫情境測試，因此量到一個
+Python 沒有的死鎖：連線層只有一條連線，交易內若再向池子要連線就會永久阻塞；修法與影響面見
+`docs/migration/sharing.md`。全 Go 測試由 4.3 秒（`auth`）到 5.1 秒（`store`）不等，總計遠低於
+Python 全套，PR-12 併入 CI 的預算仍充足。全套 Python 由 339.5 秒增至 369.0 秒（+8.7%），
+增量幾乎都來自 `tests/test_go_sharing.py` 內啟動 Go 測試的編譯與執行。
 
 > 為什麼重要：Go 版每個 PR 都必須證明「不是靠刪測試變綠」。
 > 判準是通過數只增不減，且 `test-matrix.md` 的每一列都仍指向存在的檔案。

@@ -43,12 +43,19 @@ var guestEndpoints = map[string]bool{
 // Allowed reports whether an email may hold a session, mirroring
 // admin.account_allowed.
 func Allowed(ctx context.Context, handle *store.Store, email string, environment map[string]bool) (bool, error) {
+	return AllowedWithin(ctx, handle.DB(), email, environment)
+}
+
+// AllowedWithin is the same decision on a connection the caller already holds.
+// Callers inside a transaction must use this: the database allows one open
+// connection, so reaching for the pool from inside a transaction deadlocks.
+func AllowedWithin(ctx context.Context, queryer Queryer, email string, environment map[string]bool) (bool, error) {
 	if access.Role(email) != "" {
 		return true, nil
 	}
 	var enabled int
 	var source string
-	err := handle.DB().QueryRowContext(ctx,
+	err := queryer.QueryRowContext(ctx,
 		"SELECT enabled, source FROM admin_users WHERE email = ?", email).Scan(&enabled, &source)
 	if errors.Is(err, sql.ErrNoRows) || missingTable(err) {
 		return environment[email], nil

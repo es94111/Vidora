@@ -1287,7 +1287,7 @@ flowchart LR
 | PR-05 | 主要前端 TypeScript 遷移 | PR-04 | `migration/pr-05-ts-main` | XL | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-06 | 資料庫存取、資料模型與讀取 API | PR-01、PR-02 | `migration/pr-06-data` | XL | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-07 | 認證、Cookie 與權限管理 | PR-06 | `migration/pr-07-auth` | L | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 未開始 |
+| PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 未開始 |
 | PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 未開始 |
 | PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 未開始 |
@@ -1330,6 +1330,19 @@ endpoint 的 capability 對照）、`internal/account/activity.go`（登入活�
 既有 Python 簽發的 Cookie 不需重新登入即可通過 Go 驗證；`issued <= revoked_before`
 的撤銷規則（同秒亦算）也在樣本內。`tests/test_go_auth.py` 守住 fixture 同步與 Go 測試執行。
 登入／登出與裝置管理的 HTTP 路由隨 PR-11 一起接上，細節見 `docs/migration/auth.md`。
+
+**PR-08 產出**：`internal/share/`（`token.go` 連結 token 與 PBKDF2 密碼、`settings.go` 設定正規化與
+修訂號、`share.go` 狀態機與觀看授權、`service.go` 建立／編輯／撤銷與 `AdminRevoke`、`db.go`
+查詢層、`view.go` 開啟授權與續期、`folder.go` 資料夾選片與變更通知、`ai.go` 匿名 Ask AI 政策、
+`mail.go` 變更通知寄送、`errors.go` 錯誤對照）。等價性由 `scripts/export_share.py` 產生
+`internal/share/testdata/share.json`（七個區段：`constants`、`settings`、`password`、`tokens`、
+`emails`、`masks`、`status`），`--check` 作為漂移守門；`internal/share/golden_test.go` 逐欄比對，
+`internal/share/scenario_test.go` 的 26 個情境測試覆蓋額度、續期、撤銷、密碼與白名單變更、來源變更、
+資料夾選片、匿名 AI 與管理員撤銷；`tests/test_go_sharing.py` 守住樣本同步與 Go 測試執行。
+移植過程修掉一個 Python 沒有的死鎖：Go 連線層把 `SetMaxOpenConns` 設為 1，交易內若再向池子要連線
+就會永久阻塞，因此 `account.AllowedWithin` 與交易的 `assertActive` 改為接受 `account.Queryer`。
+`admin_revoke_share` 併入 `share.AdminRevoke`（`internal/admin` 於 PR-11 才建立）。
+細節見 `docs/migration/sharing.md`。
 
 **PR-01 產出**（分支 `es94111-expert-system`）：`internal/db/sqlcipher.go`（Go 連線層，金鑰只走 DSN、
 錯誤一律去識別化）、`cmd/vidora-ciphercheck/main.go`（`selfcheck|create|read|write|verify|replay`）、
