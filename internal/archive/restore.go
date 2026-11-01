@@ -22,6 +22,15 @@ import (
 const RestoreWarning = "Supply the original VIDORA_DATABASE_KEY and separate API-key/environment/session secrets; " +
 	"losing the database key prevents database and backup recovery. S3 objects require separate recovery."
 
+// Refusal marks a restore the service declined before it replaced any file.
+// The HTTP layer answers 400 with the message, matching a Python ValueError,
+// while genuine I/O failures stay 500.
+type Refusal struct{ Message string }
+
+func (r *Refusal) Error() string { return r.Message }
+
+func refuse(message string) error { return &Refusal{Message: message} }
+
 // RestoreIntentBusy is the operator-facing text an online restore returns while
 // a previous one is still pending manual rollback.
 const RestoreIntentBusy = "上一次線上還原未完成，請先執行 python -m vidora.restore --recover 復原後再試。"
@@ -262,11 +271,11 @@ func (s *Service) noActiveJobs(ctx context.Context) error {
 // previous files in a rollback directory until every check has passed.
 func (s *Service) Restore(ctx context.Context, archivePath string, options RestoreOptions) (*RestoreResult, error) {
 	if !options.Confirmed || !options.AcknowledgeSeparateSecrets {
-		return nil, errors.New("Explicit RESTORE confirmation and separate-secret acknowledgement are required")
+		return nil, refuse("Explicit RESTORE confirmation and separate-secret acknowledgement are required")
 	}
 	info, err := os.Lstat(archivePath)
 	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return nil, errors.New("Archive must be a regular local file")
+		return nil, refuse("Archive must be a regular local file")
 	}
 	release, err := s.restoreGuards(ctx, options.Online)
 	if err != nil {
@@ -277,16 +286,16 @@ func (s *Service) Restore(ctx context.Context, archivePath string, options Resto
 	root := s.Config.DataDir
 	pending := s.journalPath()
 	if _, err := os.Lstat(pending); err == nil {
-		return nil, errors.New("Unfinished restore requires manual rollback before proceeding")
+		return nil, refuse("Unfinished restore requires manual rollback before proceeding")
 	}
 	databasePath := s.Config.DatabasePath()
 	if !sameDirectory(filepath.Dir(databasePath), root) {
-		return nil, errors.New("Database must be inside data directory")
+		return nil, refuse("Database must be inside data directory")
 	}
 	media := filepath.Join(root, "media")
 	for _, target := range []string{databasePath, media} {
 		if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
-			return nil, errors.New("Restore targets must not be symlinks")
+			return nil, refuse("Restore targets must not be symlinks")
 		}
 	}
 
@@ -307,11 +316,11 @@ func (s *Service) Restore(ctx context.Context, archivePath string, options Resto
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, refuse(err.Error())
 	}
 	mode := verified.Manifest.StorageMode
 	if mode != s.Mode() {
-		return nil, errors.New("Archive storage mode differs from configured storage; configure matching backend first")
+		return nil, refuse("Archive storage mode differs from configured storage; configure matching backend first")
 	}
 	if err := os.MkdirAll(filepath.Join(stage, "media"), 0o700); err != nil {
 		return nil, err
@@ -442,8 +451,15 @@ func (s *Service) Restore(ctx context.Context, archivePath string, options Resto
 // auditFresh records a restore event through its own connection. The pool may
 // still reference the inode a restore just moved aside, and an offline restore
 // runs with no pool at all, so the audit never borrows the service handle.
+// When the database file is absent the audit is skipped instead of opening a
+// new one: db.Open creates the file, and an empty database would then be
+// refused at the next startup. Python wraps the same audit in try/except.
 func (s *Service) auditFresh(ctx context.Context, actor, action, target, detail string) error {
-	handle, err := db.Open(ctx, s.Config.DatabasePath(), s.Key, db.Options{})
+	path := s.Config.DatabasePath()
+	if _, err := os.Stat(path); err != nil {
+		return err
+	}
+	handle, err := db.Open(ctx, path, s.Key, db.Options{})
 	if err != nil {
 		return err
 	}

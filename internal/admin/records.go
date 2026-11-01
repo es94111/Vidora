@@ -288,7 +288,7 @@ func (s *Service) ExportCSV(ctx context.Context, actor, kind string, query map[s
 	}[kind]
 	var builder strings.Builder
 	builder.WriteString("\ufeff")
-	builder.WriteString(csvLine(fields))
+	builder.WriteString(CSVLine(fields))
 	items, _ := result["items"].([]map[string]any)
 	for _, row := range items {
 		values := make([]string, 0, len(fields))
@@ -303,7 +303,7 @@ func (s *Service) ExportCSV(ctx context.Context, actor, kind string, query map[s
 			}
 			values = append(values, value)
 		}
-		builder.WriteString(csvLine(values))
+		builder.WriteString(CSVLine(values))
 	}
 	if err := Audit(ctx, s.Store.DB(), actor, "logs.export", kind,
 		fmt.Sprintf("rows=%d; max=10000", len(items))); err != nil {
@@ -312,7 +312,8 @@ func (s *Service) ExportCSV(ctx context.Context, actor, kind string, query map[s
 	return []byte(builder.String()), int(numberValue(result["total"])), nil
 }
 
-func csvLine(values []string) string {
+// CSVLine renders one CRLF-terminated CSV record, quoting only when needed.
+func CSVLine(values []string) string {
 	quoted := make([]string, 0, len(values))
 	for _, value := range values {
 		if strings.ContainsAny(value, ",\"\r\n") {

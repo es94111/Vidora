@@ -53,7 +53,8 @@
   硬碟或金鑰損壞。
 - **維護 tick 的順序就是契約**：保留政策、觀看活動、告警、速率限制、登入活動、GeoIP、
   備份；單項失敗只印固定訊息並繼續，下一輪會重試。背景執行緒每 60 秒再跑
-  `uploads.cleanup()` 與 `pricing_catalog.tick()`，這兩個留給 PR-11d 的啟動器接線。
+  `uploads.cleanup()` 與 `pricing_catalog.tick()`，兩者都由 `cmd/vidora` 接上
+  （`MaintenanceSteps.Uploads` 與 `Pricing`）。
 - **紀錄查詢的預設值就是契約**：`_page` 預設 25、上限 100；日期只收嚴格 `YYYY-MM-DD`，
   `to` 會加一天，`from > to` 回 400；`usage` 的空 `video_id` 以 `__none__` 表示；
   `q` 用 `LIKE ... ESCAPE '\'`；匯出 CSV 上限 10,000 列、開頭加 BOM、公式字元前置單引號，
@@ -129,8 +130,14 @@ PR-11d 讓 `internal/web` 直接使用 `internal/admin` 的服務層，不再只
 `application/json`（含 DELETE）與錯誤訊息都照 `vidora/admin_routes.py`；`access.EndpointCapability`
 仍是最後一道權限檢查，viewer 看到的 owner 會遮罩、非 admin 不會拿到預算。
 
-尚未接線的是 `web-search` 設定、備份全系列（上傳／下載／驗證／還原）、觀看活動與匯出、
-工作重試／取消、使用者分享撤銷、`services/<id>/test-transcription` 上傳，以及
-`start_maintenance` 的 60 秒排程、`uploads.cleanup()`／`pricing_catalog.tick()` 的背景 tick。
+PR-11d 補上其餘路由：`web-search` 設定（GET／PUT）、備份全系列（列表、設定、上傳、下載、
+驗證、還原、刪除）、觀看活動與 CSV 匯出、工作重試／取消、使用者分享撤銷，以及
+`services/<id>/test-transcription` 上傳。`cmd/vidora` 用 `admin.Service.StartMaintenance`
+每 60 秒跑一次 `maintenance_tick`（retention、activity、alerts、rate_limits、user_sessions、
+login_activity、geoip、backups），接著 `uploads.cleanup()` 與 `pricing_catalog.tick`，順序與
+Python `start_maintenance` 相同；單一步驟失敗只記錄並在下個 tick 重試，不會中斷其他步驟。
+`maintenance_tick` 前後另外兩件事也照 `server.py`：啟動時 `restore.recover_pending`、
+`media.CleanupOrphans(store.DATA_DIR)`，以及**未包錯誤處理的** `admin.sync_users()`
+（失敗就拒絕啟動，Go 回 `無法同步管理員帳號：...`）。
 `Completer`／`Transcriber` 目前仍由呼叫端注入，正式切換時換成 `internal/ai` 實作，並把
 `Provider.ServiceID`／`ServiceName`／`KeyID` 接到 `usage.Tracker`。

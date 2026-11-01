@@ -13,10 +13,13 @@ import (
 	"strings"
 
 	"github.com/es94111/vidora/internal/access"
+	"github.com/es94111/vidora/internal/account"
 	"github.com/es94111/vidora/internal/admin"
 	"github.com/es94111/vidora/internal/alerts"
 	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/costs"
+	"github.com/es94111/vidora/internal/share"
+	"github.com/es94111/vidora/internal/store"
 )
 
 const (
@@ -27,6 +30,15 @@ const (
 	adminPathMessage   = "找不到後台路徑。"
 	adminBodyMessage   = "後台要求格式不正確。"
 	adminJSONMessage   = "後台修改操作只接受 application/json。"
+
+	adminActivityMessage = "只有完整管理員可以檢視使用者活動紀錄。"
+	adminUploadMessage   = "上傳備份檔必須是二進位檔案 (application/octet-stream)。"
+	adminAudioMessage    = "音訊樣本必須以 application/octet-stream 上傳。"
+	adminNotReadyMessage = "管理資料庫尚未就緒。"
+
+	// activityPageSize is the page ceiling for the record views; the CSV
+	// exports raise it to 10000 themselves.
+	activityPageSize = 100
 )
 
 var (
@@ -37,7 +49,15 @@ var (
 	adminKeyPattern          = regexp.MustCompile(`^keys/([^/]+)$`)
 	adminErrorPattern        = regexp.MustCompile(`^errors/([^/]+)$`)
 	adminJobLogsPattern      = regexp.MustCompile(`^jobs/([^/]+)/logs$`)
-	adminExportPattern       = regexp.MustCompile(`^export/(usage|errors|audit)$`)
+	adminExportPattern       = regexp.MustCompile(`^export/(usage|errors|audit|activity)$`)
+	adminWatchEventsPattern  = regexp.MustCompile(`^activity/watch/([^/]+)/events$`)
+	adminUserSharesPattern   = regexp.MustCompile(`^users/([^/]+)/shares$`)
+	adminShareRevokePattern  = regexp.MustCompile(`^users/([^/]+)/shares/([^/]+)/revoke$`)
+	adminTranscriptionUpload = regexp.MustCompile(`^services/[^/]+/test-transcription$`)
+	adminBackupItemPattern   = regexp.MustCompile(`^backups/([^/]+)$`)
+	adminBackupActionPattern = regexp.MustCompile(`^backups/([^/]+)/(restore|validate)$`)
+	adminBackupDownloadPath  = regexp.MustCompile(`^backups/([^/]+)/download$`)
+	adminJobActionPattern    = regexp.MustCompile(`^jobs/([^/]+)/(retry|cancel)$`)
 	adminAlertPattern        = regexp.MustCompile(`^alerts/([^/]+)$`)
 	adminPricePattern        = regexp.MustCompile(`^pricing/([^/]+)$`)
 )
@@ -75,10 +95,20 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusUnauthorized, adminAuthMessage)
 		return
 	}
+	activityEndpoint := r.Method == http.MethodGet && (suffix == "activity" || suffix == "export/activity" ||
+		adminWatchEventsPattern.MatchString(suffix))
 	capability := access.EndpointCapability(r.Method, suffix)
+	if activityEndpoint {
+		capability = "exports.read"
+	}
 	actor := user.Email
 	if access.Role(actor) == "" {
 		s.writeError(w, http.StatusForbidden, adminRoleMessage)
+		return
+	}
+	if activityEndpoint && s.admin != nil && s.admin.Store != nil &&
+		!account.IsFullAdmin(r.Context(), s.admin.Store, actor) {
+		s.writeError(w, http.StatusForbidden, adminActivityMessage)
 		return
 	}
 	if capability != "" && !access.Can(actor, capability) {
@@ -91,7 +121,19 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		contentType := strings.ToLower(strings.TrimSpace(strings.SplitN(r.Header.Get("Content-Type"), ";", 2)[0]))
-		if contentType != "application/json" {
+		switch {
+		case suffix == "backups/upload":
+			if contentType != "application/octet-stream" && contentType != "application/x-tar" &&
+				contentType != "application/vnd.vidora.backup" {
+				s.writeError(w, http.StatusUnsupportedMediaType, adminUploadMessage)
+				return
+			}
+		case adminTranscriptionUpload.MatchString(suffix):
+			if contentType != "application/octet-stream" {
+				s.writeError(w, http.StatusUnsupportedMediaType, adminAudioMessage)
+				return
+			}
+		case contentType != "application/json":
 			s.writeError(w, http.StatusUnsupportedMediaType, adminJSONMessage)
 			return
 		}
@@ -108,16 +150,26 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var payload map[string]any
+	var status int
+	var result any
 	var err error
-	if r.Method != http.MethodGet {
-		payload, err = readAdminPayload(r)
-		if err != nil {
+	switch {
+	case r.Method == http.MethodGet:
+		status, result, err = s.dispatchAdmin(r, r.Method, suffix, query, nil, actor)
+	case r.Method == http.MethodPost && suffix == "backups/upload":
+		status, result, err = s.adminUploadBackup(r, actor)
+	case r.Method == http.MethodPost && adminTranscriptionUpload.MatchString(suffix):
+		service, _ := strings.CutPrefix(suffix, "services/")
+		service = strings.TrimSuffix(service, "/test-transcription")
+		status, result, err = s.adminTestTranscription(r, actor, service)
+	default:
+		payload, readErr := readAdminPayload(r)
+		if readErr != nil {
 			s.writeError(w, http.StatusBadRequest, adminBodyMessage)
 			return
 		}
+		status, result, err = s.dispatchAdmin(r, r.Method, suffix, query, payload, actor)
 	}
-	status, result, err := s.dispatchAdmin(r.Context(), r.Method, suffix, query, payload, actor)
 	if err != nil {
 		var typed *admin.Error
 		if errors.As(err, &typed) {
@@ -129,6 +181,11 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 			s.writeError(w, http.StatusBadRequest, rejected.Message)
 			return
 		}
+		var denied *share.Error
+		if errors.As(err, &denied) {
+			s.writeError(w, denied.Status, denied.Message)
+			return
+		}
 		s.logger.Error("後台操作失敗", "method", r.Method, "suffix", suffix, "error", err)
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
@@ -138,6 +195,10 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if export, ok := result.(adminCSV); ok {
 		writeAdminCSV(w, export)
+		return
+	}
+	if file, ok := result.(adminFile); ok {
+		writeAdminFile(w, file)
 		return
 	}
 	writeJSON(w, status, result)
@@ -181,18 +242,19 @@ func readAdminPayload(r *http.Request) (map[string]any, error) {
 	return payload, nil
 }
 
-func (s *Server) dispatchAdmin(ctx context.Context, method, suffix string,
+func (s *Server) dispatchAdmin(r *http.Request, method, suffix string,
 	query map[string]string, payload map[string]any, actor string) (int, any, error) {
 	if s.admin == nil {
 		return 0, nil, admin.New(http.StatusServiceUnavailable, "管理資料庫尚未就緒。")
 	}
 	if method == http.MethodGet {
-		return s.adminGet(ctx, suffix, query, actor)
+		return s.adminGet(r, suffix, query, actor)
 	}
-	return s.adminWrite(ctx, method, suffix, payload, actor)
+	return s.adminWrite(r.Context(), method, suffix, payload, actor)
 }
 
-func (s *Server) adminGet(ctx context.Context, suffix string, query map[string]string, actor string) (int, any, error) {
+func (s *Server) adminGet(r *http.Request, suffix string, query map[string]string, actor string) (int, any, error) {
+	ctx := r.Context()
 	service := s.admin
 	switch suffix {
 	case "overview":
@@ -264,6 +326,37 @@ func (s *Server) adminGet(ctx context.Context, suffix string, query map[string]s
 		return adminResult(service.TranscriptionRetrySettings(ctx))
 	case "updates":
 		return http.StatusOK, service.UpdatesStatus(ctx), nil
+	case "activity":
+		if s.activity == nil {
+			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
+		}
+		result, err := s.activity.ListRecords(ctx, actor, query, activityPageSize)
+		return http.StatusOK, result, err
+	case "web-search":
+		if s.search == nil {
+			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
+		}
+		result, err := s.search.Settings(ctx)
+		return http.StatusOK, result, err
+	case "backups/settings":
+		if s.backups == nil {
+			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
+		}
+		result, err := s.backups.Settings(ctx)
+		return http.StatusOK, result, err
+	case "backups":
+		if s.backups == nil {
+			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
+		}
+		result, err := s.backups.ListBackups(ctx, anyQuery(query))
+		if err != nil {
+			return 0, nil, err
+		}
+		record, err := recordMap(result)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, access.RedactRecords(record, suffix, actor), nil
 	case "users":
 		result, err := service.ListUsers(ctx, query)
 		if err != nil {
@@ -283,11 +376,32 @@ func (s *Server) adminGet(ctx context.Context, suffix string, query map[string]s
 		}
 		return http.StatusOK, access.RedactRecords(result, suffix, actor), nil
 	case "usage", "errors", "audit", "jobs":
-		result, err := service.ListRecords(ctx, suffix, query, 0)
+		result, err := service.ListRecords(ctx, suffix, query, activityPageSize)
 		if err != nil {
 			return 0, nil, err
 		}
 		return http.StatusOK, access.RedactRecords(result, suffix, actor), nil
+	}
+	if match := adminWatchEventsPattern.FindStringSubmatch(suffix); match != nil {
+		if s.activity == nil {
+			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
+		}
+		result, err := s.activity.ListWatchEvents(ctx, actor, match[1], query)
+		return http.StatusOK, result, err
+	}
+	if match := adminUserSharesPattern.FindStringSubmatch(suffix); match != nil {
+		if s.shares == nil {
+			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
+		}
+		result, err := s.shares.AdminList(ctx, actor, match[1])
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, map[string]any{"shares": result}, nil
+	}
+	if match := adminBackupDownloadPath.FindStringSubmatch(suffix); match != nil {
+		result, err := s.adminDownloadBackup(r, actor, match[1])
+		return http.StatusOK, result, err
 	}
 	if match := adminJobLogsPattern.FindStringSubmatch(suffix); match != nil {
 		result, err := service.JobLogs(ctx, match[1], query)
@@ -297,6 +411,16 @@ func (s *Server) adminGet(ctx context.Context, suffix string, query map[string]s
 		return http.StatusOK, access.RedactRecords(result, "logs", actor), nil
 	}
 	if match := adminExportPattern.FindStringSubmatch(suffix); match != nil {
+		if match[1] == "activity" {
+			if s.activity == nil {
+				return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
+			}
+			body, total, err := s.activity.ExportCSV(ctx, actor, query)
+			if err != nil {
+				return 0, nil, err
+			}
+			return http.StatusOK, adminCSV{kind: match[1], body: body, total: total}, nil
+		}
 		body, total, err := service.ExportCSV(ctx, actor, match[1], query)
 		if err != nil {
 			return 0, nil, err
@@ -311,6 +435,77 @@ func adminResult(result map[string]any, err error) (int, any, error) {
 		return 0, nil, err
 	}
 	return http.StatusOK, result, nil
+}
+
+func (s *Server) adminJobAction(ctx context.Context, jobID, action, actor string) (int, any, error) {
+	if s.admin == nil || s.admin.Store == nil {
+		return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
+	}
+	job, err := s.admin.Store.GetJob(ctx, jobID, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	if job == nil {
+		return 0, nil, admin.New(http.StatusNotFound, "找不到工作。")
+	}
+	if action == "cancel" {
+		status, _ := job["status"].(string)
+		if status != "queued" && status != "running" {
+			return 0, nil, admin.New(http.StatusConflict, "只有等待或執行中的工作可取消。")
+		}
+	}
+	owner, _ := job["owner"].(string)
+	var scope *string
+	if owner != "" {
+		scope = &owner
+	}
+	status := http.StatusOK
+	var updated map[string]any
+	if action == "retry" {
+		updated, err = s.admin.Store.RetryJob(ctx, jobID, scope)
+		if err != nil {
+			if rule, ok := err.(*store.JobRuleError); ok {
+				return 0, nil, admin.New(http.StatusConflict, rule.Message)
+			}
+			return 0, nil, err
+		}
+		status = http.StatusAccepted
+	} else {
+		updated, err = s.admin.Store.RequestJobCancel(ctx, jobID, scope)
+		if err != nil {
+			if rule, ok := err.(*store.JobRuleError); ok {
+				return 0, nil, admin.New(http.StatusConflict, rule.Message)
+			}
+			return 0, nil, err
+		}
+	}
+	if err := admin.Audit(ctx, s.admin.Store.DB(), actor, "job."+action, jobID, "owner="+owner); err != nil {
+		return 0, nil, err
+	}
+	if action == "retry" && s.jobs != nil {
+		if retried, _ := updated["id"].(string); retried != "" {
+			s.jobs.Submit(retried)
+		}
+	}
+	safe := make(map[string]any, 8)
+	for _, key := range []string{"id", "owner", "video_id", "kind", "status", "step", "progress", "attempt"} {
+		safe[key] = updated[key]
+	}
+	return status, map[string]any{"job": safe}, nil
+}
+
+// recordMap converts a JSON-tagged struct into the generic map shape the shared
+// redaction helpers expect.
+func recordMap(value any) (map[string]any, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var record map[string]any
+	if err := json.Unmarshal(encoded, &record); err != nil {
+		return nil, err
+	}
+	return record, nil
 }
 
 func (s *Server) adminWrite(ctx context.Context, method, suffix string,
@@ -385,6 +580,27 @@ func (s *Server) adminWrite(ctx context.Context, method, suffix string,
 			return 0, nil, err
 		}
 		return http.StatusCreated, map[string]any{"price": result}, nil
+	case method == http.MethodPut && suffix == "web-search":
+		if s.search == nil {
+			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
+		}
+		result, err := s.search.SaveSettings(ctx, actor, payload)
+		return http.StatusOK, result, err
+	case method == http.MethodPut && suffix == "backups/settings":
+		if s.backups == nil {
+			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
+		}
+		result, err := s.backups.SaveSettings(ctx, actor, payload)
+		return http.StatusOK, result, err
+	case method == http.MethodPost && suffix == "backups":
+		if s.backups == nil {
+			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
+		}
+		result, err := s.backups.StartBackup(ctx, actor)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusAccepted, map[string]any{"backup": result}, nil
 	case method == http.MethodPost && suffix == "pricing/sync":
 		if s.pricing == nil {
 			return 0, nil, admin.New(http.StatusServiceUnavailable, "價格目錄尚未就緒。")
@@ -398,6 +614,39 @@ func (s *Server) adminWrite(ctx context.Context, method, suffix string,
 			return 0, nil, err
 		}
 		return http.StatusOK, map[string]any{"sync": result}, nil
+	}
+	if match := adminShareRevokePattern.FindStringSubmatch(suffix); match != nil && method == http.MethodPost {
+		if s.shares == nil {
+			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
+		}
+		result, err := s.shares.AdminRevoke(ctx, actor, match[1], match[2])
+		return http.StatusOK, result, err
+	}
+	if match := adminBackupActionPattern.FindStringSubmatch(suffix); match != nil && method == http.MethodPost {
+		if s.backups == nil {
+			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
+		}
+		if match[2] == "restore" {
+			result, err := s.backups.RestoreBackup(ctx, actor, match[1], payload)
+			return http.StatusOK, result, err
+		}
+		result, err := s.backups.Validate(ctx, actor, match[1])
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, map[string]any{"backup": result}, nil
+	}
+	if match := adminBackupItemPattern.FindStringSubmatch(suffix); match != nil && method == http.MethodDelete {
+		if s.backups == nil {
+			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
+		}
+		if err := s.backups.Delete(ctx, actor, match[1]); err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, map[string]any{"deleted": true}, nil
+	}
+	if match := adminJobActionPattern.FindStringSubmatch(suffix); match != nil && method == http.MethodPost {
+		return s.adminJobAction(ctx, match[1], match[2], actor)
 	}
 	if match := adminUserPattern.FindStringSubmatch(suffix); match != nil && method == http.MethodPut {
 		result, err := service.SaveUser(ctx, actor, payload, &match[1])

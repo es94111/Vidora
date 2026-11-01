@@ -17,17 +17,25 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/es94111/vidora/internal/account"
+	"github.com/es94111/vidora/internal/activity"
 	"github.com/es94111/vidora/internal/admin"
 	"github.com/es94111/vidora/internal/alerts"
+	"github.com/es94111/vidora/internal/archive"
 	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/config"
 	"github.com/es94111/vidora/internal/costs"
 	"github.com/es94111/vidora/internal/db"
+	"github.com/es94111/vidora/internal/geoip"
+	"github.com/es94111/vidora/internal/media"
 	"github.com/es94111/vidora/internal/pricing"
 	"github.com/es94111/vidora/internal/quality"
+	"github.com/es94111/vidora/internal/search"
+	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/web"
 )
@@ -54,7 +62,22 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	handle, storeHandle, err := openDatabase(ctx, conf, logger)
+	// An interrupted online restore leaves a journal behind; roll it back before
+	// the database is opened, like restore.recover_pending in server.py.
+	if conf.DatabaseEnabled() {
+		key, err := db.KeyBytes(conf.DatabaseKey)
+		if err != nil {
+			return err
+		}
+		recovered, err := archive.New(conf, key).RecoverPending(ctx, "server-startup")
+		if err != nil {
+			logger.Error("無法復原中斷的還原", "error", err)
+		} else if recovered.Recovered {
+			logger.Info("已復原中斷的還原", "restored", strings.Join(recovered.Restored, ", "))
+		}
+	}
+
+	handle, storeHandle, key, err := openDatabase(ctx, conf, logger)
 	if err != nil {
 		return err
 	}
@@ -71,15 +94,84 @@ func run() error {
 		Logger:      logger,
 	}
 	if storeHandle != nil {
+		media.CleanupOrphans(conf.DataDir)
+		uploads := media.NewRegistryFromEnv()
 		pricingService := &pricing.Service{DB: handle, Store: storeHandle}
+		adminService := admin.NewService(storeHandle, nil)
+		if err := adminService.SyncUsers(ctx); err != nil {
+			return fmt.Errorf("無法同步管理員帳號：%w", err)
+		}
 		options.Sessions = auth.NewManager(storeHandle)
-		options.Admin = admin.NewService(storeHandle, nil)
+		options.Admin = adminService
 		options.LoginLimits = auth.NewLoginLimits(storeHandle, time.Now)
 		options.RateLimits = auth.NewRateLimits(storeHandle, time.Now)
 		options.Pricing = pricingService
 		options.Costs = costs.New(handle, pricingService)
 		options.Quality = &quality.Service{DB: handle}
 		options.Alerts = alerts.New(handle)
+
+		archiveService := archive.New(conf, key)
+		archiveService.Handle = handle
+		archiveService.Store = storeHandle
+		if err := archiveService.InstallSchema(ctx); err != nil {
+			return fmt.Errorf("無法建立備份資料表：%w", err)
+		}
+		archiveService.ErrorID = func(kind, detail, owner, operation string) (string, error) {
+			return admin.RecordError(context.Background(), handle, kind, detail,
+				admin.ServiceError{Owner: owner, Operation: operation})
+		}
+		archiveService.SyncUsers = adminService.SyncUsers
+		archiveService.Redact = adminService.CredentialRedactor(ctx)
+
+		activityService := activity.New(adminService)
+		locator := geoip.New(geoip.Options{DB: handle, Provider: os.Getenv("VIDORA_GEOIP_PROVIDER")})
+		loginActivity := account.NewActivity(storeHandle, locator, time.Now)
+
+		options.Backups = archiveService
+		options.Shares = share.New(storeHandle)
+		options.Search = search.New(adminService)
+		options.Activity = activityService
+		options.DataDir = conf.DataDir
+
+		stopMaintenance := adminService.StartMaintenance(ctx, admin.MaintenanceSteps{
+			Activity: func(ctx context.Context) error {
+				_, err := activityService.Prune(ctx)
+				return err
+			},
+			Alerts: func(ctx context.Context) error {
+				_, err := options.Alerts.Tick(ctx)
+				return err
+			},
+			RateLimits: func(ctx context.Context) error {
+				_, err := options.RateLimits.Prune(ctx, 30)
+				return err
+			},
+			UserSessions: func(ctx context.Context) error {
+				_, err := storeHandle.PruneDevices(ctx, 30)
+				return err
+			},
+			LoginActivity: func(ctx context.Context) error {
+				_, err := loginActivity.Prune(ctx, account.ActivityRetentionDays)
+				return err
+			},
+			GeoIP: func(ctx context.Context) error {
+				_, err := locator.Prune(ctx, 2)
+				return err
+			},
+			Backups: func(ctx context.Context) error {
+				_, err := archiveService.Tick(ctx)
+				return err
+			},
+			Uploads: func(context.Context) error {
+				uploads.Cleanup()
+				return nil
+			},
+			Pricing: func(ctx context.Context) error {
+				pricingService.Tick(ctx)
+				return nil
+			},
+		}, time.Minute)
+		defer stopMaintenance()
 	}
 	server, err := web.New(options)
 	if err != nil {
@@ -133,42 +225,42 @@ func run() error {
 
 // openDatabase returns nil when no data directory is configured, which keeps a
 // development server from touching production data by accident.
-func openDatabase(ctx context.Context, conf config.Config, logger *slog.Logger) (*sql.DB, *store.Store, error) {
+func openDatabase(ctx context.Context, conf config.Config, logger *slog.Logger) (*sql.DB, *store.Store, []byte, error) {
 	if !conf.DatabaseEnabled() {
 		logger.Warn("未設定資料目錄，這次啟動不會開啟資料庫（骨架模式）")
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	key, err := db.KeyBytes(conf.DatabaseKey)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	handle, err := db.Open(ctx, conf.DatabasePath(), key, db.Options{})
 	if err != nil {
-		return nil, nil, fmt.Errorf("無法開啟資料庫 %s：%w", conf.DatabasePath(), err)
+		return nil, nil, nil, fmt.Errorf("無法開啟資料庫 %s：%w", conf.DatabasePath(), err)
 	}
 	if err := db.Verify(ctx, handle); err != nil {
 		handle.Close()
-		return nil, nil, fmt.Errorf("資料庫驗證失敗 %s：%w", conf.DatabasePath(), err)
+		return nil, nil, nil, fmt.Errorf("資料庫驗證失敗 %s：%w", conf.DatabasePath(), err)
 	}
 	populated, err := store.Populated(ctx, handle)
 	if err != nil {
 		handle.Close()
-		return nil, nil, fmt.Errorf("無法檢查資料庫 %s：%w", conf.DatabasePath(), err)
+		return nil, nil, nil, fmt.Errorf("無法檢查資料庫 %s：%w", conf.DatabasePath(), err)
 	}
 	if populated {
 		version, err := store.CurrentVersion(ctx, handle)
 		if err != nil {
 			handle.Close()
-			return nil, nil, fmt.Errorf("無法讀取資料庫版本 %s：%w", conf.DatabasePath(), err)
+			return nil, nil, nil, fmt.Errorf("無法讀取資料庫版本 %s：%w", conf.DatabasePath(), err)
 		}
 		manifest, err := store.LoadManifest()
 		if err != nil {
 			handle.Close()
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if version > manifest.LatestVersion {
 			handle.Close()
-			return nil, nil, fmt.Errorf(
+			return nil, nil, nil, fmt.Errorf(
 				"資料庫版本 v%d 比程式支援的 v%d 新，請先升級 Vidora", version, manifest.LatestVersion)
 		}
 		if version < manifest.LatestVersion {
@@ -179,10 +271,10 @@ func openDatabase(ctx context.Context, conf config.Config, logger *slog.Logger) 
 		}
 	} else if _, err := store.Apply(ctx, handle); err != nil {
 		handle.Close()
-		return nil, nil, fmt.Errorf("資料庫遷移失敗 %s：%w", conf.DatabasePath(), err)
+		return nil, nil, nil, fmt.Errorf("資料庫遷移失敗 %s：%w", conf.DatabasePath(), err)
 	}
 	logger.Info("已開啟加密資料庫", "path", conf.DatabasePath())
-	return handle, store.New(handle), nil
+	return handle, store.New(handle), key, nil
 }
 
 func databaseState(conf config.Config) string {

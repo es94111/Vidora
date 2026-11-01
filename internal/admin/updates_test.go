@@ -18,7 +18,7 @@ func updateService(t *testing.T, server *httptest.Server) *Service {
 	return adminStore(t, map[string]string{
 		"VIDORA_UPDATER_URL":   server.URL,
 		"VIDORA_UPDATER_TOKEN": updateTestToken,
-		"VIDORA_VERSION":       "1.43.0",
+		"VIDORA_VERSION":       "1.44.0",
 		"VIDORA_BUILD_COMMIT":  strings.Repeat("c", 50),
 	})
 }
@@ -36,7 +36,7 @@ func TestUpdatesStatusAllowlistsAndTruncates(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"phase": "current", "can_update": true, "message": long,
-			"current_version": "1.43.0", "latest_version": 7,
+			"current_version": "1.44.0", "latest_version": 7,
 			"current_image_id": imageID, "latest_image_id": imageID,
 			"operation_id": "op", "private": "secret",
 		})
@@ -47,7 +47,7 @@ func TestUpdatesStatusAllowlistsAndTruncates(t *testing.T) {
 	if result["phase"] != "current" || result["can_update"] != false {
 		t.Fatalf("status = %v", result)
 	}
-	if result["latest_version"] != nil || result["current_version"] != "1.43.0" {
+	if result["latest_version"] != nil || result["current_version"] != "1.44.0" {
 		t.Fatalf("version fields = %v/%v", result["current_version"], result["latest_version"])
 	}
 	if result["message"] != strings.Repeat("錯", 512) {
@@ -59,7 +59,7 @@ func TestUpdatesStatusAllowlistsAndTruncates(t *testing.T) {
 	if result["configured"] != true || result["reachable"] != true {
 		t.Fatalf("flags = %v/%v", result["configured"], result["reachable"])
 	}
-	if result["app_version"] != "1.43.0" || result["build_commit"] != strings.Repeat("c", 40) {
+	if result["app_version"] != "1.44.0" || result["build_commit"] != strings.Repeat("c", 40) {
 		t.Fatalf("build identity = %v/%v", result["app_version"], result["build_commit"])
 	}
 }

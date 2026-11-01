@@ -203,6 +203,34 @@ func (s *Service) List(ctx context.Context, scope Scope, owner string) ([]map[st
 	return result, nil
 }
 
+// AdminList mirrors sharing.admin_list_shares: the deployment admin role alone
+// gates every owner's links, and the payload is the trimmed admin card.
+func (s *Service) AdminList(ctx context.Context, actor, owner string) ([]map[string]any, error) {
+	if access.Role(actor) != "admin" {
+		return nil, newError(StatusForbidden, "只有完整管理員可以管理其他帳號的分享連結。")
+	}
+	entries, err := queryRows(ctx, s.store.DB(),
+		SelectShare+"WHERE s.owner = ? ORDER BY s.created_at DESC", owner)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	result := make([]map[string]any, 0, len(entries))
+	for _, entry := range entries {
+		share := scanShare(entry)
+		result = append(result, map[string]any{
+			"id":         share.ID,
+			"label":      share.Label,
+			"status":     Status(&share, now, true),
+			"created_at": iso(&share.CreatedAt),
+			"expires_at": iso(share.ExpiresAt),
+			"revoked_at": iso(share.RevokedAt),
+			"folder":     share.FolderID != nil,
+		})
+	}
+	return result, nil
+}
+
 // Update edits a link in place without resetting its URL, statistics, or other
 // revisions.
 func (s *Service) Update(ctx context.Context, scope Scope, shareID, owner string, payload map[string]any) (map[string]any, error) {

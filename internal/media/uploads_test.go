@@ -51,6 +51,19 @@ func TestUploadRegistryDefaultsAreClamped(t *testing.T) {
 	}
 }
 
+func TestRegistryFromEnvReadsUploadLimits(t *testing.T) {
+	t.Setenv("VIDORA_UPLOAD_CHUNK_BYTES", "8388608")
+	t.Setenv("VIDORA_UPLOAD_SESSION_TTL_SECONDS", "120")
+	if got := NewRegistryFromEnv(); got.ChunkSize != 8*1024*1024 || got.TTL != 2*time.Minute {
+		t.Fatalf("configured = %d/%s", got.ChunkSize, got.TTL)
+	}
+	t.Setenv("VIDORA_UPLOAD_CHUNK_BYTES", "nope")
+	t.Setenv("VIDORA_UPLOAD_SESSION_TTL_SECONDS", "")
+	if got := NewRegistryFromEnv(); got.ChunkSize != DefaultChunkBytes || got.TTL != DefaultUploadTTL*time.Second {
+		t.Fatalf("defaults = %d/%s", got.ChunkSize, got.TTL)
+	}
+}
+
 func TestUploadCreateRejectsEmptyFile(t *testing.T) {
 	registry, directory := newTestRegistry(t)
 	for _, size := range []int64{0, -1} {
