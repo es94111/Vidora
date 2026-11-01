@@ -783,13 +783,14 @@ def _ask_history_within(history, kept_text):
     return list(reversed(kept))
 
 
-def _ask_search_query(question, matches, frame=""):
+def _ask_search_query(question, matches, frame="", current_time=""):
     """The web-search query for one question: AI-written keywords when possible.
 
     The viewer's question often speaks in pronouns ("this part"), so the
-    retrieval cues give the written query its actual nouns and the frame adds
-    what was on screen. The raw question is the fallback, and the viewer is
-    told when the keywords could not be written. No AI key keeps the old query.
+    retrieval cues give the written query its actual nouns, the current moment
+    anchors it in time, and the frame adds what was on screen. The raw question
+    is the fallback, and the viewer is told when the keywords could not be
+    written. No AI key keeps the old query.
     """
     if not ai.has_api_key():
         return question, ""
@@ -797,6 +798,7 @@ def _ask_search_query(question, matches, frame=""):
         keywords = ai.search_keywords(
             question,
             cues=_ask_subtitle_text(matches)[:1600] if matches else "",
+            current_time=current_time,
             frame=frame,
         )
     except Exception:
@@ -1139,18 +1141,26 @@ def _job_step_ai_correct(context):
     digest = _segments_digest(segments)
     revision = int(video.get("current_subtitle_revision") or 0)
     state = context.checkpoint.get("ai_correction_state")
+    # The identity fields ride in the state itself, so a resumed job continues
+    # from the saved batch instead of silently starting every pass again.
     if (not isinstance(state, dict) or state.get("digest") != digest
-            or int(state.get("revision") or -1) != revision
-            or int(state.get("passes") or 0) != passes):
+            or state.get("revision") != revision
+            or state.get("passes") != passes):
         if state:
             context.note("字幕已在其他流程改寫，AI 轉錄校正從第一層重新開始。", level="warn")
         state = {
             "done": 0,
+            "digest": digest,
+            "revision": revision,
+            "passes": passes,
             "texts": {str(seg["id"]): str(seg["source_text"] or "") for seg in segments},
         }
     else:
         state = {
             "done": int(state.get("done") or 0),
+            "digest": digest,
+            "revision": revision,
+            "passes": passes,
             "texts": {str(key): str(value or "") for key, value in (state.get("texts") or {}).items()},
         }
     batches = [segments[i:i + ai.CORRECTION_BATCH] for i in range(0, len(segments), ai.CORRECTION_BATCH)]
@@ -4404,6 +4414,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 else:
                     query, _notice = _ask_search_query(
                         question, matches, frame_data_url if frame_sent else "",
+                        current_time=rag.timestamp(snapshot_time_ms),
                     )
                     if _notice:
                         notices.append(_notice)
@@ -4697,6 +4708,7 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
                 else:
                     query, _notice = _ask_search_query(
                         question, matches, frame_data_url if frame_sent else "",
+                        current_time=rag.timestamp(snapshot_time_ms),
                     )
                     if _notice:
                         notices.append(_notice)
