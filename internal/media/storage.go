@@ -1,0 +1,255 @@
+// Package media holds the storage, streaming and derived-artifact layers of
+// Vidora: where original media lives, how a byte range is served, how resumable
+// uploads are assembled, and how ffmpeg-generated playback copies and
+// storyboards are cached.
+//
+// Everything here mirrors vidora/storage.py, vidora/streaming.py,
+// vidora/storyboards.py, vidora/uploads.py and the streaming half of
+// vidora/server.py. The derived artifacts are always regenerable and never part
+// of a backup, so a cache may be deleted at any time.
+package media
+
+import (
+	"errors"
+	"io"
+	"mime"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// ErrInvalidKey is returned for a storage key that would escape the storage
+// root, and for any key the backend refuses to resolve.
+var ErrInvalidKey = errors.New("Invalid media key")
+
+// Storage is the media backend. Only routes that already checked authorization
+// may call these methods.
+type Storage interface {
+	// Save moves the source file into storage; the source no longer exists
+	// afterwards.
+	Save(key, sourcePath, contentType string) (string, error)
+	// OpenRange opens a reader positioned at start and reports the object size.
+	// end is ignored by backends that always return the whole object.
+	OpenRange(key string, start, end int64) (io.ReadCloser, int64, error)
+	Size(key string) (int64, error)
+	DownloadTo(key, destination string) error
+	Delete(key string) error
+}
+
+// Namer is implemented by backends that can identify themselves in a cache key.
+type Namer interface {
+	Namespace() string
+}
+
+// LocalStorage keeps originals as files under Root.
+type LocalStorage struct {
+	Root string
+}
+
+// NewLocalStorage creates the root directory if it does not exist yet.
+func NewLocalStorage(root string) (*LocalStorage, error) {
+	resolved, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(resolved, 0o755); err != nil {
+		return nil, err
+	}
+	return &LocalStorage{Root: resolved}, nil
+}
+
+// Namespace identifies the backend in a derived-artifact cache key.
+func (s *LocalStorage) Namespace() string {
+	root, err := filepath.Abs(s.Root)
+	if err != nil {
+		root = s.Root
+	}
+	return "local:" + root
+}
+
+func (s *LocalStorage) resolve(key string) (string, error) {
+	candidate := filepath.Join(s.Root, filepath.FromSlash(key))
+	resolved, err := filepath.Abs(candidate)
+	if err != nil {
+		return "", err
+	}
+	root, err := filepath.Abs(s.Root)
+	if err != nil {
+		return "", err
+	}
+	relative, err := filepath.Rel(root, resolved)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return "", ErrInvalidKey
+	}
+	return resolved, nil
+}
+
+// Save moves the source file into storage.
+func (s *LocalStorage) Save(key, sourcePath, contentType string) (string, error) {
+	destination, err := s.resolve(key)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+		return "", err
+	}
+	if err := os.Rename(sourcePath, destination); err != nil {
+		return "", err
+	}
+	return key, nil
+}
+
+// OpenRange opens the object and seeks to start. It reports the object size.
+func (s *LocalStorage) OpenRange(key string, start, end int64) (io.ReadCloser, int64, error) {
+	path, err := s.resolve(key)
+	if err != nil {
+		return nil, 0, err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, 0, err
+	}
+	if _, err := file.Seek(start, io.SeekStart); err != nil {
+		file.Close()
+		return nil, 0, err
+	}
+	return file, info.Size(), nil
+}
+
+// Size reports the object size.
+func (s *LocalStorage) Size(key string) (int64, error) {
+	path, err := s.resolve(key)
+	if err != nil {
+		return 0, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0, err
+	}
+	return info.Size(), nil
+}
+
+// DownloadTo copies the object to a local path.
+func (s *LocalStorage) DownloadTo(key, destination string) error {
+	path, err := s.resolve(key)
+	if err != nil {
+		return err
+	}
+	source, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	target, err := os.Create(destination)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(target, source); err != nil {
+		target.Close()
+		return err
+	}
+	return target.Close()
+}
+
+// Delete removes the object; a missing object is not an error.
+func (s *LocalStorage) Delete(key string) error {
+	path, err := s.resolve(key)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// contentTypes pins the media types Python's mimetypes module reports for the
+// extensions Vidora accepts. Go's mime package reads the host's mime.types, so
+// relying on it would make the same filename resolve differently on macOS and
+// Linux; uploads store this value, so it must be stable.
+var contentTypes = map[string]string{
+	".mp4":  "video/mp4",
+	".m4v":  "video/x-m4v",
+	".webm": "video/webm",
+	".mkv":  "video/x-matroska",
+	".avi":  "video/x-msvideo",
+	".mov":  "video/quicktime",
+	".wmv":  "video/x-ms-wmv",
+	".flv":  "video/x-flv",
+	".mpg":  "video/mpeg",
+	".mpeg": "video/mpeg",
+	".ts":   "video/mp2t",
+	".m2ts": "video/mp2t",
+	".ogv":  "video/ogg",
+	".3gp":  "video/3gpp",
+	".mp3":  "audio/mpeg",
+	".m4a":  "audio/mp4a-latm",
+	".aac":  "audio/x-aac",
+	".ogg":  "audio/ogg",
+	".oga":  "audio/ogg",
+	".opus": "audio/ogg",
+	".wav":  "audio/x-wav",
+	".flac": "audio/x-flac",
+	".wma":  "audio/x-ms-wma",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".png":  "image/png",
+	".gif":  "image/gif",
+	".webp": "image/webp",
+	".bmp":  "image/bmp",
+	".svg":  "image/svg+xml",
+	".vtt":  "text/vtt",
+	".srt":  "application/x-subrip",
+	// Python reports audio/aac for .ass because the extension is shared with
+	// Apple audio; it is kept for byte-identical parity with the Python API.
+	".ass":  "audio/aac",
+	".txt":  "text/plain",
+	".json": "application/json",
+	".pdf":  "application/pdf",
+	".zip":  "application/zip",
+	".html": "text/html",
+	".css":  "text/css",
+	".js":   "text/javascript",
+}
+
+// ContentTypeFor guesses a media type from a filename, matching Python's
+// mimetypes.guess_type with the octet-stream fallback.
+func ContentTypeFor(filename string) string {
+	extension := strings.ToLower(filepath.Ext(filename))
+	if known, ok := contentTypes[extension]; ok {
+		return known
+	}
+	guessed := mime.TypeByExtension(extension)
+	if guessed == "" {
+		return "application/octet-stream"
+	}
+	// Go appends parameters (for example "; charset=utf-8") that Python only
+	// adds for text types; media types must stay bare.
+	if index := strings.IndexByte(guessed, ';'); index >= 0 {
+		guessed = strings.TrimSpace(guessed[:index])
+	}
+	return guessed
+}
+
+// StorageConfig is the resolved storage selection.
+type StorageConfig struct {
+	Bucket string
+	Region string
+}
+
+// BuildStorage selects S3 when the bucket is set, local media otherwise.
+func BuildStorage(dataDir string, conf StorageConfig) (Storage, error) {
+	if bucket := strings.TrimSpace(conf.Bucket); bucket != "" {
+		region := strings.TrimSpace(conf.Region)
+		if region == "" {
+			region = "us-east-1"
+		}
+		return NewS3Storage(bucket, region, "")
+	}
+	return NewLocalStorage(filepath.Join(dataDir, "media"))
+}

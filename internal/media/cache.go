@@ -1,0 +1,187 @@
+package media
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Derived-artifact states, matching streaming.describe and
+// storyboards.describe.
+const (
+	StateReady       = "ready"
+	StatePreparing   = "preparing"
+	StateIdle        = "idle"
+	StateBusy        = "busy"
+	StateFailed      = "failed"
+	StateUnsupported = "unsupported"
+
+	// RetrySeconds is how long a failed encode stays failed.
+	RetrySeconds = 300
+)
+
+// DerivedStatus is the payload the playback and storyboard routes return.
+type DerivedStatus struct {
+	SourceID   string `json:"source_id"`
+	MimeType   string `json:"mime_type,omitempty"`
+	State      string `json:"state"`
+	Error      string `json:"error,omitempty"`
+	RetryAfter int64  `json:"retry_after"`
+}
+
+type failure struct {
+	until time.Time
+	code  string
+}
+
+// cacheState is the concurrency and bookkeeping shared by both caches. It
+// deliberately knows nothing about ffmpeg; the caches own their own commands.
+type cacheState struct {
+	mu                sync.Mutex
+	pending           map[string]bool
+	failures          map[string]failure
+	processes         map[string]*os.Process
+	closed            bool
+	missingFFmpegTill time.Time
+}
+
+func newCacheState() cacheState {
+	return cacheState{
+		pending:   map[string]bool{},
+		failures:  map[string]failure{},
+		processes: map[string]*os.Process{},
+	}
+}
+
+// derivedID hashes everything that makes an artifact unique: the encoder
+// profile, the storage namespace, the object key and the source revision.
+func derivedID(profile, namespace, key string, revision int64) string {
+	identity := profile + "\x00" + namespace + "\x00" + key + "\x00" + itoa(revision)
+	sum := sha256.Sum256([]byte(identity))
+	return hex.EncodeToString(sum[:])
+}
+
+func itoa(value int64) string {
+	if value == 0 {
+		return "0"
+	}
+	negative := value < 0
+	if negative {
+		value = -value
+	}
+	var digits [20]byte
+	index := len(digits)
+	for value > 0 {
+		index--
+		digits[index] = byte('0' + value%10)
+		value /= 10
+	}
+	if negative {
+		index--
+		digits[index] = '-'
+	}
+	return string(digits[index:])
+}
+
+// namespaceOf names the originals backend so a cache built from one storage is
+// never reused for another.
+func namespaceOf(storage Storage) string {
+	if namer, ok := storage.(Namer); ok {
+		return namer.Namespace()
+	}
+	return strings.TrimSpace(typeName(storage))
+}
+
+func typeName(value any) string {
+	return fmt.Sprintf("%T", value)
+}
+
+// expireFailuresLocked drops failures whose retry window passed. The caller
+// holds the mutex.
+func (s *cacheState) expireFailuresLocked(now time.Time) {
+	for key, value := range s.failures {
+		if !value.until.After(now) {
+			delete(s.failures, key)
+		}
+	}
+}
+
+// recordFailureLocked stores a bounded retry entry. The caller holds the mutex.
+func (s *cacheState) recordFailureLocked(sourceID, code string, now time.Time) {
+	s.failures[sourceID] = failure{until: now.Add(RetrySeconds * time.Second), code: code}
+	if len(s.failures) > 1024 {
+		for key := range s.failures {
+			delete(s.failures, key)
+			break
+		}
+	}
+}
+
+// prune removes artifacts that are past their age and over the byte budget,
+// oldest first, never touching keep.
+func prune(root, extension, keep string, maxBytes int64, maxAge time.Duration) {
+	matches, err := filepath.Glob(filepath.Join(root, "*"+extension))
+	if err != nil {
+		return
+	}
+	type entry struct {
+		modified time.Time
+		size     int64
+		path     string
+	}
+	entries := make([]entry, 0, len(matches))
+	var total int64
+	for _, path := range matches {
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		entries = append(entries, entry{modified: info.ModTime(), size: info.Size(), path: path})
+		total += info.Size()
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if !entries[i].modified.Equal(entries[j].modified) {
+			return entries[i].modified.Before(entries[j].modified)
+		}
+		if entries[i].size != entries[j].size {
+			return entries[i].size < entries[j].size
+		}
+		return entries[i].path < entries[j].path
+	})
+	cutoff := time.Now().Add(-maxAge)
+	for _, item := range entries {
+		if filepath.Base(item.path) == keep+extension {
+			continue
+		}
+		if item.modified.After(cutoff) && total <= maxBytes {
+			continue
+		}
+		if err := os.Remove(item.path); err == nil {
+			total -= item.size
+		}
+	}
+}
+
+// pruneWorkDirs removes work directories a previous process left behind.
+func pruneWorkDirs(root string, olderThan time.Duration) {
+	matches, err := filepath.Glob(filepath.Join(root, ".*.work"))
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-olderThan)
+	for _, path := range matches {
+		info, err := os.Stat(path)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		if info.ModTime().Before(cutoff) {
+			os.RemoveAll(path)
+		}
+	}
+}

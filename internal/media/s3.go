@@ -1,0 +1,358 @@
+package media
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// S3Storage stores originals in an S3 bucket, mirroring S3MediaStorage in
+// vidora/storage.py: upload moves the source out of the temporary directory,
+// range reads pass through as an HTTP Range request, and delete is idempotent.
+type S3Storage struct {
+	Bucket      string
+	Region      string
+	Endpoint    string
+	Credentials Credentials
+	Client      *http.Client
+}
+
+// ErrS3NotConfigured reports an S3 bucket without usable credentials.
+var ErrS3NotConfigured = errors.New("S3 storage requires AWS credentials")
+
+// Credentials are the long-lived AWS keys used to sign requests.
+type Credentials struct {
+	AccessKey    string
+	SecretKey    string
+	SessionToken string
+}
+
+// CredentialsFromEnv reads the standard AWS environment variables.
+func CredentialsFromEnv() Credentials {
+	return Credentials{
+		AccessKey:    strings.TrimSpace(os.Getenv("AWS_ACCESS_KEY_ID")),
+		SecretKey:    strings.TrimSpace(os.Getenv("AWS_SECRET_ACCESS_KEY")),
+		SessionToken: strings.TrimSpace(os.Getenv("AWS_SESSION_TOKEN")),
+	}
+}
+
+// NewS3Storage builds a bucket client. An empty endpoint means real AWS;
+// a non-empty endpoint is used for tests and path-style compatible servers.
+func NewS3Storage(bucket, region, endpoint string) (*S3Storage, error) {
+	if strings.TrimSpace(bucket) == "" {
+		return nil, errors.New("S3 儲存需要 VIDORA_S3_BUCKET。")
+	}
+	if strings.TrimSpace(region) == "" {
+		region = "us-east-1"
+	}
+	credentials := CredentialsFromEnv()
+	if endpoint == "" && (credentials.AccessKey == "" || credentials.SecretKey == "") {
+		return nil, ErrS3NotConfigured
+	}
+	return &S3Storage{
+		Bucket:      bucket,
+		Region:      region,
+		Endpoint:    strings.TrimRight(endpoint, "/"),
+		Credentials: credentials,
+		Client:      &http.Client{Timeout: 0},
+	}, nil
+}
+
+// Namespace identifies the bucket in a derived-artifact cache key.
+func (s *S3Storage) Namespace() string { return "s3:" + s.Bucket }
+
+func (s *S3Storage) objectURL(key string) string {
+	encoded := encodePath(key)
+	if s.Endpoint != "" {
+		return s.Endpoint + "/" + s.Bucket + "/" + encoded
+	}
+	return fmt.Sprintf("https://%s.s3.%s.amazonaws.com/%s", s.Bucket, s.Region, encoded)
+}
+
+// encodePath percent-encodes every byte outside the RFC 3986 unreserved set,
+// keeping the path separators. Signing uses URL.EscapedPath, so the encoding
+// has to be stable rather than merely legal.
+func encodePath(key string) string {
+	var builder strings.Builder
+	builder.Grow(len(key))
+	for index := 0; index < len(key); index++ {
+		character := key[index]
+		switch {
+		case character >= 'A' && character <= 'Z',
+			character >= 'a' && character <= 'z',
+			character >= '0' && character <= '9',
+			character == '-', character == '_', character == '.', character == '~',
+			character == '/':
+			builder.WriteByte(character)
+		default:
+			builder.WriteString(fmt.Sprintf("%%%02X", character))
+		}
+	}
+	return builder.String()
+}
+
+func (s *S3Storage) client() *http.Client {
+	if s.Client != nil {
+		return s.Client
+	}
+	return http.DefaultClient
+}
+
+// sign adds a SigV4 Authorization header to the request. Payloads are signed as
+// UNSIGNED-PAYLOAD, which S3 accepts for streaming uploads over TLS.
+func (s *S3Storage) sign(request *http.Request, payloadHash string) {
+	if payloadHash == "" {
+		payloadHash = "UNSIGNED-PAYLOAD"
+	}
+	now := time.Now().UTC()
+	stamp := now.Format("20060102T150405Z")
+	date := now.Format("20060102")
+	request.Header.Set("x-amz-date", stamp)
+	request.Header.Set("x-amz-content-sha256", payloadHash)
+	if s.Credentials.SessionToken != "" {
+		request.Header.Set("x-amz-security-token", s.Credentials.SessionToken)
+	}
+
+	headers := map[string]string{"host": request.Host}
+	if headers["host"] == "" {
+		headers["host"] = request.URL.Host
+	}
+	for name, values := range request.Header {
+		lower := strings.ToLower(name)
+		if lower == "content-length" || lower == "user-agent" || lower == "authorization" {
+			continue
+		}
+		if lower == "x-amz-date" || lower == "x-amz-content-sha256" || lower == "x-amz-security-token" ||
+			lower == "content-type" || lower == "range" {
+			headers[lower] = strings.TrimSpace(strings.Join(values, ","))
+		}
+	}
+	names := make([]string, 0, len(headers))
+	for name := range headers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var canonicalHeaders strings.Builder
+	for _, name := range names {
+		canonicalHeaders.WriteString(name)
+		canonicalHeaders.WriteString(":")
+		canonicalHeaders.WriteString(headers[name])
+		canonicalHeaders.WriteString("\n")
+	}
+	signedHeaders := strings.Join(names, ";")
+
+	canonicalURI := request.URL.EscapedPath()
+	if canonicalURI == "" {
+		canonicalURI = "/"
+	}
+	canonicalQuery := canonicalQueryString(request.URL.Query())
+	canonicalRequest := strings.Join([]string{
+		request.Method, canonicalURI, canonicalQuery,
+		canonicalHeaders.String(), signedHeaders, payloadHash,
+	}, "\n")
+	scope := strings.Join([]string{date, s.Region, "s3", "aws4_request"}, "/")
+	stringToSign := strings.Join([]string{
+		"AWS4-HMAC-SHA256", stamp, scope, hexDigest([]byte(canonicalRequest)),
+	}, "\n")
+	signature := hex.EncodeToString(s.hmac([]byte("AWS4"+s.Credentials.SecretKey), stringToSign))
+	request.Header.Set("Authorization", fmt.Sprintf(
+		"AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s",
+		s.Credentials.AccessKey, scope, signedHeaders, signature,
+	))
+}
+
+func (s *S3Storage) hmac(secret []byte, payload string) []byte {
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(payload))
+	return mac.Sum(nil)
+}
+
+func hexDigest(payload []byte) string {
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:])
+}
+
+func canonicalQueryString(values url.Values) string {
+	escaped := make([][2]string, 0, len(values))
+	for name, list := range values {
+		encoded := url.QueryEscape(name)
+		for _, value := range list {
+			escaped = append(escaped, [2]string{encoded, url.QueryEscape(value)})
+		}
+	}
+	sort.Slice(escaped, func(i, j int) bool {
+		if escaped[i][0] != escaped[j][0] {
+			return escaped[i][0] < escaped[j][0]
+		}
+		return escaped[i][1] < escaped[j][1]
+	})
+	parts := make([]string, 0, len(escaped))
+	for _, pair := range escaped {
+		parts = append(parts, pair[0]+"="+pair[1])
+	}
+	return strings.Join(parts, "&")
+}
+
+func (s *S3Storage) do(request *http.Request) (*http.Response, error) {
+	s.sign(request, "UNSIGNED-PAYLOAD")
+	response, err := s.client().Do(request)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode >= 300 {
+		// S3 answers DELETE for a missing key with 404, and deleting an object
+		// that is already gone must stay idempotent.
+		if request.Method == http.MethodDelete && response.StatusCode == http.StatusNotFound {
+			return response, nil
+		}
+		io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+		response.Body.Close()
+		return nil, fmt.Errorf("S3 %s 失敗：%d", request.Method, response.StatusCode)
+	}
+	return response, nil
+}
+
+// Save uploads the source file and then removes it locally.
+func (s *S3Storage) Save(key, sourcePath, contentType string) (string, error) {
+	file, err := os.Open(sourcePath)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return "", err
+	}
+	request, err := http.NewRequest(http.MethodPut, s.objectURL(key), file)
+	if err != nil {
+		return "", err
+	}
+	request.ContentLength = info.Size()
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	request.Header.Set("Content-Type", contentType)
+	response, err := s.do(request)
+	if err != nil {
+		return "", err
+	}
+	io.Copy(io.Discard, response.Body)
+	response.Body.Close()
+	if err := os.Remove(sourcePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	return key, nil
+}
+
+// OpenRange reads the requested range and reports the object size. The size
+// comes from the response's Content-Range when the server sent a partial body,
+// and from a HEAD request otherwise.
+func (s *S3Storage) OpenRange(key string, start, end int64) (io.ReadCloser, int64, error) {
+	size := int64(-1)
+	request, err := http.NewRequest(http.MethodGet, s.objectURL(key), nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	if end >= 0 {
+		request.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
+	} else if start > 0 {
+		request.Header.Set("Range", fmt.Sprintf("bytes=%d-", start))
+	}
+	response, err := s.do(request)
+	if err != nil {
+		return nil, 0, err
+	}
+	if contentRange := response.Header.Get("Content-Range"); contentRange != "" {
+		if index := strings.LastIndexByte(contentRange, '/'); index >= 0 {
+			if parsed, err := strconv.ParseInt(contentRange[index+1:], 10, 64); err == nil {
+				size = parsed
+			}
+		}
+	}
+	if size < 0 {
+		// Without a Content-Range the server answered with the whole object, so
+		// its Content-Length is the object size. Skipping the bytes before start
+		// keeps the body readable instead of re-issuing the request.
+		if response.StatusCode == http.StatusOK && response.ContentLength >= 0 {
+			size = response.ContentLength
+			if start > 0 {
+				if _, err := io.CopyN(io.Discard, response.Body, start); err != nil {
+					response.Body.Close()
+					return nil, 0, err
+				}
+			}
+		} else {
+			response.Body.Close()
+			if size, err = s.Size(key); err != nil {
+				return nil, 0, err
+			}
+			return io.NopCloser(strings.NewReader("")), size, nil
+		}
+	}
+	return response.Body, size, nil
+}
+
+// Size reports the object size through a HEAD request.
+func (s *S3Storage) Size(key string) (int64, error) {
+	request, err := http.NewRequest(http.MethodHead, s.objectURL(key), nil)
+	if err != nil {
+		return 0, err
+	}
+	response, err := s.do(request)
+	if err != nil {
+		return 0, err
+	}
+	response.Body.Close()
+	length, err := strconv.ParseInt(response.Header.Get("Content-Length"), 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	return length, nil
+}
+
+// DownloadTo copies the object to a local path.
+func (s *S3Storage) DownloadTo(key, destination string) error {
+	request, err := http.NewRequest(http.MethodGet, s.objectURL(key), nil)
+	if err != nil {
+		return err
+	}
+	response, err := s.do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	target, err := os.Create(destination)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(target, response.Body); err != nil {
+		target.Close()
+		return err
+	}
+	return target.Close()
+}
+
+// Delete removes the object; a missing object is not an error.
+func (s *S3Storage) Delete(key string) error {
+	request, err := http.NewRequest(http.MethodDelete, s.objectURL(key), nil)
+	if err != nil {
+		return err
+	}
+	response, err := s.do(request)
+	if err != nil {
+		return err
+	}
+	io.Copy(io.Discard, response.Body)
+	response.Body.Close()
+	return nil
+}

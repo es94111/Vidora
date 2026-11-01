@@ -1288,7 +1288,7 @@ flowchart LR
 | PR-06 | 資料庫存取、資料模型與讀取 API | PR-01、PR-02 | `migration/pr-06-data` | XL | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-07 | 認證、Cookie 與權限管理 | PR-06 | `migration/pr-07-auth` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 未開始 |
+| PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 未開始 |
 | PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 未開始 |
 | PR-12 | Go Docker 建置與 CI/CD | PR-05、PR-09 | `migration/pr-12-docker` | M | 未開始 |
@@ -1343,6 +1343,20 @@ endpoint 的 capability 對照）、`internal/account/activity.go`（登入活�
 就會永久阻塞，因此 `account.AllowedWithin` 與交易的 `assertActive` 改為接受 `account.Queryer`。
 `admin_revoke_share` 併入 `share.AdminRevoke`（`internal/admin` 於 PR-11 才建立）。
 細節見 `docs/migration/sharing.md`。
+
+**PR-09 產出**：`internal/media/`（`storage.go` 本機儲存與 41 項 MIME 固定表、`s3.go` 手寫 SigV4
+S3 客戶端、`range.go` 的 `ParseRange`／`ServeObject`、`uploads.go` 可續傳上傳註冊表、
+`cache.go` 衍生快取與回收、`playback.go` WebM 轉檔、`storyboard.go` 10×10 拼版、
+`switch.go` 換檔、`diskfree_*`／`lock_*` 的 build tag 分檔）。等價性由
+`scripts/export_media.py` 產生 `internal/media/testdata/media.json`（六個區段：`constants`、
+`content_types`、`derived`、`ranges`、`upload_ids`、`uploads`），`--check` 作為漂移守門；
+`internal/media/golden_test.go` 逐欄比對 17 種 Range 標頭的 status／header／body，
+`tests/test_go_media.py` 守住樣本同步與 Go 測試執行。69 個 Go 測試另有 `s3_test.go` 的假 S3、
+`switch_test.go` 的真實 SQLCipher 情境、`playback_test.go`／`storyboard_test.go` 的逾時與失敗狀態機。
+移植過程修掉四個 Python 沒有的 bug：`url.PathEscape` 保留 `+` 導致簽章與路徑不一致、
+`OpenRange` 在無 `Content-Range` 時先關閉再回傳 body、首次換檔（`previousKey == nil`）
+被誤判成影片不存在、`Describe` 在持鎖時呼叫會再上鎖的 `ffmpegMissing`。
+HTTP 路由隨 PR-11 接上，細節見 `docs/migration/media.md`。
 
 **PR-01 產出**（分支 `es94111-expert-system`）：`internal/db/sqlcipher.go`（Go 連線層，金鑰只走 DSN、
 錯誤一律去識別化）、`cmd/vidora-ciphercheck/main.go`（`selfcheck|create|read|write|verify|replay`）、
