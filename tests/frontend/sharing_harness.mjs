@@ -1458,7 +1458,8 @@ async function guestAskAutoContext() {
   assert.ok(text.includes("Hello") && text.includes("你好"), "Automatic AI frames preserve current captions");
   assert.ok(canvases[0].canvasCommands.some(([action, ...args]) => action === "fillText" && args.at(-1) === "#ffffff9c"),
     "Automatic AI frames retain the share watermark");
-  assert.match(page.el("shareAskHistory").textContent, /整部逐字稿/);
+  assert.doesNotMatch(page.el("shareAskHistory").textContent, /提問時間|整部逐字稿|附上影片畫面/,
+    "the shared ask keeps only the frame, with no context meta line");
 
   video.currentTime = 30;
   await page.fire("shareAskCapture");
@@ -1651,7 +1652,8 @@ async function guestAskTokenVisibility() {
       const verify = (current) => {
         const history = current.el("shareAskHistory");
         assert.match(history.textContent, /回答：測試回答/);
-        assert.match(history.textContent, /整部逐字稿/);
+        assert.doesNotMatch(history.textContent, /提問時間|整部逐字稿|附上影片畫面/,
+          "Answers show the answer, sources and model only, with no context meta line");
         assert.doesNotMatch(history.textContent, /token|用量未提供|上下文 [\d,]+ \/ [\d,]+/i);
         const model = metadata.model?.model_id || metadata.model?.provider;
         assert.equal(history.querySelector(".chat-usage")?.textContent || null, model || null,

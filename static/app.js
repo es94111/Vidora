@@ -2712,37 +2712,6 @@ function chatModelLine(metadata = {}) {
   return String(metadata?.model?.model_id || "").trim();
 }
 
-/** The context a question was asked in, so a saved turn stays traceable. */
-function chatContextLine(context = {}) {
-  const parts = [];
-  if (Number.isInteger(context.snapshot_time_ms)) {
-    parts.push(`提問時間 ${formatTime(context.snapshot_time_ms)}`);
-  }
-  const frameLabels = {
-    capturing: "附上目前畫面（擷取中）",
-    capture_cancelled: "擷取已取消，未送出問題",
-    pending: "附上目前畫面（傳送中）",
-    sent: "附上目前畫面（已送交模型）",
-    unavailable: "畫面未送交模型",
-    failed: "畫面未用於本次回答",
-    unconfirmed: "畫面傳送未確認",
-    capture_failed: "擷取失敗，未附上畫面",
-  };
-  if (frameLabels[context.frame_status]) parts.push(frameLabels[context.frame_status]);
-  else if (context.frame_attachment) parts.push("附上畫面");
-  const transcriptLabel = { full: "整部逐字稿", partial: "逐字稿已裁切", omitted: "逐字稿未附上", unavailable: "尚無逐字稿" };
-  if (transcriptLabel[context.transcript_status]) parts.push(transcriptLabel[context.transcript_status]);
-  if (context.search_used) parts.push("使用網路搜尋");
-  else if (context.search_requested) parts.push("搜尋未取得結果");
-  if (Number.isInteger(context.subtitle_revision)) {
-    parts.push(`字幕 r${context.subtitle_revision}`);
-  }
-  if (Number.isInteger(context.summary_revision) && context.summary_revision > 0) {
-    parts.push(`摘要 r${context.summary_revision}`);
-  }
-  return parts.join(" · ");
-}
-
 /** Copy one answer, as plain text and as rich text when the browser allows it. */
 async function copyChatMessage(message) {
   const source = message?.dataset?.markdown ?? "";
@@ -2789,28 +2758,24 @@ function updateAskPanelDensity() {
 }
 
 function updateChatContext(message, context = {}) {
+  // A turn shows the frame it carried and nothing else; times, transcript
+  // modes and revisions stay in the saved metadata instead of the answer.
+  const thumbnail = context.frame_thumbnail;
+  if (!/^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(thumbnail || "")) {
+    message.querySelector(".chat-context-content")?.remove();
+    return;
+  }
   let container = message.querySelector(".chat-context-content");
   if (!container) {
     container = document.createElement("div");
     container.className = "chat-context-content";
-    container.setAttribute("aria-live", "polite");
     message.append(container);
   }
-  container.replaceChildren();
-  const contextText = chatContextLine(context);
-  if (contextText) {
-    const line = document.createElement("div");
-    line.className = "chat-context";
-    line.textContent = contextText;
-    container.append(line);
-  }
-  if (/^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(context.frame_thumbnail || "")) {
-    const thumb = document.createElement("img");
-    thumb.className = "chat-frame-thumbnail";
-    thumb.src = context.frame_thumbnail;
-    thumb.alt = "提問當下的影片畫面";
-    container.append(thumb);
-  }
+  const thumb = document.createElement("img");
+  thumb.className = "chat-frame-thumbnail";
+  thumb.src = thumbnail;
+  thumb.alt = "提問當下的影片畫面";
+  container.replaceChildren(thumb);
 }
 
 function addChatMessage(role, content, options = {}) {
