@@ -505,6 +505,12 @@ FFmpeg 仍是外部程序，不重新編寫編碼器。
 
 ### PR-10：背景工作、AI 與影片匯入
 
+拆為三個 PR（依 D.2 規則）：
+
+- **PR-10a**：Job Queue / Lease / Checkpoint、失敗重試。
+- **PR-10b**：轉錄、AI Provider、摘要、字幕修正、翻譯、章節與 Ask AI。
+- **PR-10c**：影片匯入預覽與下載、網址匯入的 SSRF 防護。
+
 遷移：
 
 - Job Queue / Lease / Checkpoint。
@@ -1289,7 +1295,7 @@ flowchart LR
 | PR-07 | 認證、Cookie 與權限管理 | PR-06 | `migration/pr-07-auth` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 未開始 |
+| PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 進行中（PR-10a 已完成，PR-10b／PR-10c 待做） |
 | PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 未開始 |
 | PR-12 | Go Docker 建置與 CI/CD | PR-05、PR-09 | `migration/pr-12-docker` | M | 未開始 |
 | PR-13 | 正式切換與移除舊程式 | 全部 | `migration/pr-13-cutover` | M | 未開始 |
@@ -1357,6 +1363,20 @@ S3 客戶端、`range.go` 的 `ParseRange`／`ServeObject`、`uploads.go` 可續
 `OpenRange` 在無 `Content-Range` 時先關閉再回傳 body、首次換檔（`previousKey == nil`）
 被誤判成影片不存在、`Describe` 在持鎖時呼叫會再上鎖的 `ffmpegMissing`。
 HTTP 路由隨 PR-11 接上，細節見 `docs/migration/media.md`。
+
+**PR-10a 產出**：`internal/store/job.go`（job lifecycle：建立／更新／領取／心跳／檢查點／
+完成／釋放／回收／重排／重試，含 2,000 bytes 事件與 16,000 bytes 細節截斷上限）、
+`internal/store/lexicon.go`（glossary 合併與 NOCASE 排序）、`internal/jobs/service.go`
+（worker pool、lease 續約、取消檢查點、錯誤去識別化與 seam：`Guard`／`RestoreIntent`／
+`Redactor`／`RecordError`／`AttributeUsage`）、`internal/jobs/lease_owner.go` 與
+`process_unix.go`／`process_windows.go`（跨平台判斷 lease 擁有者是否仍活著）。等價性由
+`scripts/export_jobs.py` 產生 `internal/store/testdata/jobs.json`（14 個區段），`--check`
+作為漂移守門；`internal/store/job_golden_test.go` 逐欄比對、`internal/jobs/scenario_test.go`
+的 8 個情境測試覆蓋回收、過期 worker 不得覆寫新結果、取消不發布部分結果、restore 意圖、
+未知 kind、去重、lease 存活判斷與心跳續約；`tests/test_go_jobs.py` 守住樣本同步與 Go 測試執行。
+與 Python 的刻意差異共 5 項（`LeaseExpiry` 對 `<=0` 回預設值、JSON 文字緊湊排序、時間戳六位
+小數、`lease_expiry` 的 0 秒、stack trace 取代 traceback），詳見 `docs/migration/jobs.md`。
+重試流程與管理端路由於 PR-10b／PR-11 接上。
 
 **PR-01 產出**（分支 `es94111-expert-system`）：`internal/db/sqlcipher.go`（Go 連線層，金鑰只走 DSN、
 錯誤一律去識別化）、`cmd/vidora-ciphercheck/main.go`（`selfcheck|create|read|write|verify|replay`）、

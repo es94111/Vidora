@@ -68,6 +68,9 @@ time .venv/bin/python -m unittest discover -s tests -t .
 | `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./...`（PR-08） | OK；`share` 套件 4.664 秒（8 個黃金樣本案例 + 26 個情境測試），十個套件全部通過 |
 | `scripts/export_share.py --check`（PR-08） | current；七個區段，樣本 26,937 bytes |
 | `python -m unittest discover -s tests -t .`（PR-08 之後） | **2,120 tests，368.997 秒，OK**；新增 `tests/test_go_sharing.py` 的 12 個案例 |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/jobs/ ./internal/store/`（PR-10a） | OK；`internal/jobs` 8 個情境測試、`internal/store` 的 `TestJobsGolden` 14 個黃金樣本 |
+| `scripts/export_jobs.py --check`（PR-10a） | current；14 個區段，樣本 17,333 bytes |
+| `python -m unittest discover -s tests -t .`（PR-10a 之後） | **2,145 tests，344.175 秒，OK**；新增 `tests/test_go_jobs.py` 的 15 個案例 |
 
 2,057 是 PR-00 之前的基線；PR-00 新增 `tests/test_migration_contract.py` 的 5 個案例後為
 **2,062**。兩次皆為 OK，且舊案例沒有被刪除或跳過。
@@ -86,6 +89,10 @@ Python 沒有的死鎖：連線層只有一條連線，交易內若再向池子�
 `docs/migration/sharing.md`。全 Go 測試由 4.3 秒（`auth`）到 5.1 秒（`store`）不等，總計遠低於
 Python 全套，PR-12 併入 CI 的預算仍充足。全套 Python 由 339.5 秒增至 369.0 秒（+8.7%），
 增量幾乎都來自 `tests/test_go_sharing.py` 內啟動 Go 測試的編譯與執行。
+PR-10a 不改動 Python 行為，新增 `tests/test_go_jobs.py` 的 15 個案例（14 個樣本語意斷言 +
+1 個 Go 套件執行）。全套 2,145 tests、344.2 秒，回到 PR-08 之前的量級：`tests/test_go_jobs.py`
+只跑兩個 Go 套件，編譯快取命中後幾乎不佔時間。`internal/jobs` 的 8 個情境測試以真實 SQLCipher
+資料庫驗證 lease 回收、過期 worker 不得覆寫新結果與取消不發布部分結果，全部在 1 秒內完成。
 
 > 為什麼重要：Go 版每個 PR 都必須證明「不是靠刪測試變綠」。
 > 判準是通過數只增不減，且 `test-matrix.md` 的每一列都仍指向存在的檔案。
@@ -120,6 +127,9 @@ PR-12 把 Go 測試併入同一個 job 之前，先確認總時數不超過 15 �
    中斷情境。PR-09 已補上 `internal/media/s3_test.go`（假 S3 的請求形狀、逾時以外的錯誤路徑）
    與 `playback_test.go`／`storyboard_test.go`（逾時公式、缺編碼器、壞輸出），但**仍不對真實
    S3 端點或真實 ffmpeg 二進位發送**，真實環境屬部署後冒煙測試。
+5. **背景工作的外部相依仍有缺口**：PR-10a 只覆蓋 job lifecycle 與 worker pool；真實的
+   `yt-dlp` 下載、FFmpeg 轉錄與 AI Provider 皆不在本基準內，改以 Mock 驗證（PR-10b／PR-10c）。
+   lease 存活判斷在跨主機時一律視為活著（無法區分 crash 與網路分區），此為刻意的保守取捨。
 
 ## 6. 更新規則
 
