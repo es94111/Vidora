@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/es94111/vidora/internal/geoip"
 )
 
 // Clock is the timestamp source. Python stores ISO-8601 UTC strings with
@@ -30,8 +32,9 @@ func FormatTimestamp(t time.Time) string {
 
 // Store is a handle on an open, migrated database.
 type Store struct {
-	db  *sql.DB
-	now Clock
+	db      *sql.DB
+	now     Clock
+	locator *geoip.Locator
 }
 
 // New wraps an already-open database. The caller keeps ownership of handle.
@@ -49,6 +52,23 @@ func (s *Store) SetClock(clock Clock) {
 }
 
 func (s *Store) timestamp() string { return FormatTimestamp(s.now()) }
+
+// Timestamp renders "now" with the store's clock, for callers that build their
+// own statements (account policy, job bookkeeping) but must still be
+// byte-comparable with Python's timestamps.
+func (s *Store) Timestamp() string { return s.timestamp() }
+
+// DB hands out the underlying handle so a caller can run a transaction that
+// spans several domains. The typed methods remain the preferred entry point.
+func (s *Store) DB() *sql.DB { return s.db }
+
+// SetLocator installs the IP-location resolver used by the device list. It is
+// opt-in so tests and offline runs never reach out to a geolocation provider:
+// without one, devices report an empty location, which is the same payload
+// geoip produces for "unknown".
+func (s *Store) SetLocator(locator *geoip.Locator) {
+	s.locator = locator
+}
 
 // ErrNotFound reports a row that does not exist, or exists outside the caller's
 // owner scope. The two cases are deliberately indistinguishable, mirroring
@@ -70,6 +90,16 @@ func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 		return err
 	}
 	return transaction.Commit()
+}
+
+// Transaction runs fn in a write transaction. It is the exported form of tx for
+// packages that own their statements (account policy, job bookkeeping).
+//
+// The database handle is opened with a single connection, so a deferred
+// BEGIN still excludes concurrent writers exactly like Python's BEGIN
+// IMMEDIATE.
+func (s *Store) Transaction(ctx context.Context, fn func(*sql.Tx) error) error {
+	return s.tx(ctx, fn)
 }
 
 // query runs a read-only statement and passes each row to scan.

@@ -22,6 +22,9 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
+
+	"github.com/es94111/vidora/internal/auth"
+	"github.com/es94111/vidora/internal/transport"
 )
 
 // Error messages kept byte-identical to vidora/server.py.
@@ -48,19 +51,28 @@ type Options struct {
 	Revision string
 	// DB is optional; when nil /healthz reports the database as disabled.
 	DB *sql.DB
+	// Policy is the canonical-origin transport policy. When nil it is read from
+	// the environment, so a misconfigured deployment fails at startup.
+	Policy *transport.Policy
+	// LoginLimits and RateLimits are optional; nil disables that throttle.
+	LoginLimits *auth.LoginLimits
+	RateLimits  *auth.RateLimits
 	// Logger receives request logs. A discard logger is used when nil.
 	Logger *slog.Logger
 }
 
 // Server owns the routes and shared dependencies of the HTTP surface.
 type Server struct {
-	staticDir string
-	version   string
-	revision  string
-	db        *sql.DB
-	logger    *slog.Logger
-	mux       *http.ServeMux
-	handler   http.Handler
+	staticDir   string
+	version     string
+	revision    string
+	db          *sql.DB
+	policy      transport.Policy
+	loginLimits *auth.LoginLimits
+	rateLimits  *auth.RateLimits
+	logger      *slog.Logger
+	mux         *http.ServeMux
+	handler     http.Handler
 }
 
 // New validates the options and builds the router.
@@ -83,13 +95,27 @@ func New(options Options) (*Server, error) {
 		logger = slog.New(slog.DiscardHandler)
 	}
 
+	policy := transport.Policy{}
+	if options.Policy != nil {
+		policy = *options.Policy
+	} else {
+		loaded, err := transport.FromEnv()
+		if err != nil {
+			return nil, err
+		}
+		policy = loaded
+	}
+
 	server := &Server{
-		staticDir: resolved,
-		version:   strings.TrimSpace(options.Version),
-		revision:  strings.TrimSpace(options.Revision),
-		db:        options.DB,
-		logger:    logger,
-		mux:       http.NewServeMux(),
+		staticDir:   resolved,
+		version:     strings.TrimSpace(options.Version),
+		revision:    strings.TrimSpace(options.Revision),
+		db:          options.DB,
+		policy:      policy,
+		loginLimits: options.LoginLimits,
+		rateLimits:  options.RateLimits,
+		logger:      logger,
+		mux:         http.NewServeMux(),
 	}
 	if server.version == "" {
 		server.version = "0.0.0-dev"
@@ -98,7 +124,7 @@ func New(options Options) (*Server, error) {
 		server.revision = "dev"
 	}
 	server.routes()
-	server.handler = server.withMiddleware(server.mux)
+	server.handler = server.withMiddleware(server.withTransport(server.withSecurityHeaders(server.mux)))
 	return server, nil
 }
 

@@ -62,6 +62,9 @@ time .venv/bin/python -m unittest discover -s tests -t .
 | `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/store/`（PR-06） | OK；3 支測試檔、8 個案例，含兩支 Python 黃金樣本比對 |
 | `python -m unittest discover -s tests -t .`（PR-06 之後） | **2,098 tests，332.558 秒，OK**；新增 `tests/test_go_store.py` 的 5 個案例 |
 | `scripts/export_store_writes.py`（PR-06c） | 17 個寫入操作，逐步快照比對通過；Python 基準 136,831 bytes |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./...`（PR-07） | OK；access／account／auth／config／db／geoip／store／transport／web 九個套件 |
+| `scripts/export_auth.py --check`（PR-07） | current；七個區段、16 個 session 案例、61 組 endpoint，樣本 40,674 bytes |
+| `python -m unittest discover -s tests -t .`（PR-07 之後） | **2,108 tests，339.542 秒，OK**；新增 `tests/test_go_auth.py` 的 10 個案例 |
 
 2,057 是 PR-00 之前的基線；PR-00 新增 `tests/test_migration_contract.py` 的 5 個案例後為
 **2,062**。兩次皆為 OK，且舊案例沒有被刪除或跳過。
@@ -70,6 +73,10 @@ PR-05 把剩下的 10 支前端腳本換成 TypeScript，測試數與 PR-04 相�
 行為等價由既有的 Node harness 與 `tests/test_frontend_build.py` 的逐位元組重編譯比對把關。
 PR-06 不改動 Python 行為，只新增 `tests/test_go_store.py` 的 5 個案例；Go 端另以兩支黃金樣本
 證明讀寫結果與 `vidora/store.py` 一致，取代「逐行翻譯」的閱讀式檢查。詳見 `docs/migration/store.md`。
+PR-07 同樣不改動 Python 行為，新增 `tests/test_go_auth.py` 的 10 個案例（4 個樣本同步守門 +
+6 個 Go 套件執行）。`scripts/export_auth.py` 的 `--check` 需要固定 `jti`，因此 exporter 以
+`uuid.UUID(hex=JTI)` 餵給 `auth.uuid.uuid4`；沒有這個補丁，每次產生的樣本都不同、漂移守門
+會永遠紅燈。詳見 `docs/migration/auth.md`。
 
 > 為什麼重要：Go 版每個 PR 都必須證明「不是靠刪測試變綠」。
 > 判準是通過數只增不減，且 `test-matrix.md` 的每一列都仍指向存在的檔案。

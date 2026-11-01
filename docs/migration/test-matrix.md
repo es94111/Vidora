@@ -36,8 +36,8 @@ Go 版每個 PR 驗收時，必須在「Go 對應測試」欄填入實際測試�
 
 | 功能 | 正向（現有測試） | 反向／邊界（現有測試） | 目標 PR | Go 對應測試 |
 | --- | --- | --- | --- | --- |
-| 登入 | `test_login.py`、`test_login_transport.py`（合法身分、cookie 屬性） | `test_login_transport.py`（偽造 state、錯誤簽章）、`test_sessions.py`、`test_login_limits.py`（撤銷、限流） | PR-07 | TBD-Go |
-| 權限 | `test_owner_isolation.py`、`test_membership.py`（本人可存取、訪客白名單） | `test_owner_isolation.py`（跨帳號 IDOR）、`test_admin_roles.py`（角色越權） | PR-06／PR-07 | TBD-Go |
+| 登入 | `test_login.py`、`test_login_transport.py`（合法身分、cookie 屬性） | `test_login_transport.py`（偽造 state、錯誤簽章）、`test_sessions.py`、`test_login_limits.py`（撤銷、限流） | PR-07 | `internal/auth/golden_test.go`、`internal/web/transport_test.go` |
+| 權限 | `test_owner_isolation.py`、`test_membership.py`（本人可存取、訪客白名單） | `test_owner_isolation.py`（跨帳號 IDOR）、`test_admin_roles.py`（角色越權） | PR-06／PR-07 | `internal/access/golden_test.go`（角色矩陣與 61 組 endpoint） |
 | 影片 | `test_library.py`、`test_uploads.py`、`test_streaming.py`（上傳與播放） | `test_uploads.py`（過大／型別）、`test_streaming.py`（Range 錯誤）、`test_owner_isolation.py`（非法路徑） | PR-09 | TBD-Go |
 | 字幕 | `test_subtitle_editing.py`、`test_subtitle_versions.py` | `test_subtitle_consistency.py`（舊 revision 不得覆寫）、`test_subtitle_layout.py` | PR-06 | TBD-Go |
 | 分享 | `test_sharing.py`、`test_folder_sharing.py`、`test_share_google.py` | `test_sharing.py`（額滿／過期／撤銷）、`test_share_changes.py`、`test_share_ai_routes.py`（併發） | PR-08 | TBD-Go |
@@ -93,6 +93,13 @@ Go 版必須以 `go test -race` 重跑同一批案例；PR-09／PR-10 另需真�
 | 正式／測試資料隔離 | `tests/helpers.py`（每案獨立 temp DB） | PR-06 |
 | 金鑰不落 Logs | `test_admin_operations.py`、`test_review_fixes.py` | PR-11 |
 | 工具鏈（Gitleaks／Semgrep／Trivy／zizmor／Dependabot） | `.github/workflows/ci.yml` | PR-12（另加 `govulncheck`） |
+
+PR-07 把前六列（OAuth state、Cookie 簽章、Session 撤銷、Cookie 屬性、CSRF／Origin、登入限流）
+的 Go 對應測試補齊：`internal/auth/golden_test.go` 以 `scripts/export_auth.py` 產生的
+`internal/auth/testdata/auth.json` 逐欄比對 Python 行為（含 16 個撤銷／過期案例與兩種限流序列），
+`internal/transport/golden_test.go` 比對 canonical origin 與信任代理判定，
+`internal/web/transport_test.go` 驗 middleware 的 403／429 與安全性標頭。
+`tests/test_go_auth.py` 守住樣本同步並確認這些 Go 測試真的被執行。
 
 ## 5. 維護規則
 

@@ -1286,7 +1286,7 @@ flowchart LR
 | PR-04 | 低風險 JavaScript → TypeScript | PR-03 | `migration/pr-04-ts-lowrisk` | S→M | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-05 | 主要前端 TypeScript 遷移 | PR-04 | `migration/pr-05-ts-main` | XL | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-06 | 資料庫存取、資料模型與讀取 API | PR-01、PR-02 | `migration/pr-06-data` | XL | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-07 | 認證、Cookie 與權限管理 | PR-06 | `migration/pr-07-auth` | L | 未開始 |
+| PR-07 | 認證、Cookie 與權限管理 | PR-06 | `migration/pr-07-auth` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 未開始 |
 | PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 未開始 |
 | PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 未開始 |
@@ -1316,6 +1316,20 @@ runner）、`store.go`（連線與交易輔助）、`video.go`／`folder.go`／`
 讀取層用 `TestReadLayerMatchesPython`，寫入層用 `TestWriteLayerMatchesPython`（17 個操作，
 含排序衝突與兩次復原）。`subtitles.apply_operations` 的編輯引擎留給 PR-10，PR-06 只做
 修訂號與版本封存。細節見 `docs/migration/store.md`。
+
+**PR-07 產出**：`internal/auth/`（`token.go` session、`state.go` OAuth state、`google.go` OAuth 與
+成員登入、`turnstile.go`、`limits.go` 登入冷卻與 API 限流）、`internal/access/`（角色與 61 組
+endpoint 的 capability 對照）、`internal/account/activity.go`（登入活動與風險旗標）、
+`internal/transport/`（canonical origin、信任代理、`FromEnv` 啟動驗證）、
+`internal/store/session.go`／`device.go`／`redact.go`、`internal/geoip/`，以及
+`internal/web/transport.go`（origin/CSRF 與安全性標頭 middleware、登入與 API 限流的 429）。
+等價性由 `scripts/export_auth.py` 產生 `internal/auth/testdata/auth.json`（七個區段、
+16 個 session 案例、61 組 endpoint、完整角色矩陣），`--check` 作為漂移守門，並由
+`internal/auth/golden_test.go`、`internal/access/golden_test.go`、`internal/account/activity_test.go`、
+`internal/transport/golden_test.go`、`internal/web/transport_test.go` 逐項比對。
+既有 Python 簽發的 Cookie 不需重新登入即可通過 Go 驗證；`issued <= revoked_before`
+的撤銷規則（同秒亦算）也在樣本內。`tests/test_go_auth.py` 守住 fixture 同步與 Go 測試執行。
+登入／登出與裝置管理的 HTTP 路由隨 PR-11 一起接上，細節見 `docs/migration/auth.md`。
 
 **PR-01 產出**（分支 `es94111-expert-system`）：`internal/db/sqlcipher.go`（Go 連線層，金鑰只走 DSN、
 錯誤一律去識別化）、`cmd/vidora-ciphercheck/main.go`（`selfcheck|create|read|write|verify|replay`）、

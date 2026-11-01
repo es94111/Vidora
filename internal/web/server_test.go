@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/es94111/vidora/internal/transport"
 )
 
 func newTestServer(t *testing.T) *Server {
@@ -29,7 +31,14 @@ func newTestServer(t *testing.T) *Server {
 	write("index.html", `<span>v__VIDORA_VERSION__</span><script src="/s.js" data-app-revision="__VIDORA_APP_REVISION__"></script>`)
 	write("app.js", "console.log(1);")
 	write("styles.css", "body{}")
-	server, err := New(Options{StaticDir: root, Version: "9.9.9", Revision: "abc123"})
+	server, err := New(Options{
+		StaticDir: root,
+		Version:   "9.9.9",
+		Revision:  "abc123",
+		// The development policy only accepts loopback requests, which is what a
+		// local browser sends.
+		Policy: &transport.Policy{},
+	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -40,7 +49,10 @@ func newTestServer(t *testing.T) *Server {
 func request(t *testing.T, server *Server, method, target string) *httptest.ResponseRecorder {
 	t.Helper()
 	recorder := httptest.NewRecorder()
-	server.Handler().ServeHTTP(recorder, httptest.NewRequest(method, target, nil))
+	req := httptest.NewRequest(method, target, nil)
+	req.Host = "localhost"
+	req.RemoteAddr = "127.0.0.1:43210"
+	server.Handler().ServeHTTP(recorder, req)
 	return recorder
 }
 
