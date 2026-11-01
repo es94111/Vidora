@@ -291,10 +291,27 @@ func (c *PlaybackCache) fail(sourceID string, err error) error {
 }
 
 func (c *PlaybackCache) waitFor(sourceID string) error {
-	deadline := c.now().Add(PlaybackTimeout(0))
-	for c.now().Before(deadline) {
+	// The deadline has to use the wall clock: `now` is injectable, and a
+	// frozen clock would spin here until the test binary's own timeout.
+	deadline := time.Now().Add(PlaybackTimeout(0))
+	for time.Now().Before(deadline) {
 		if _, err := os.Stat(c.path(sourceID)); err == nil {
 			return nil
+		}
+		c.state.mu.Lock()
+		entry, failed := c.state.failures[sourceID]
+		closed := c.state.closed
+		pending := c.state.pending[sourceID]
+		if failed && entry.until.After(c.now()) {
+			c.state.mu.Unlock()
+			return fmt.Errorf("%w: %s", ErrEncodedUnavailable, entry.code)
+		}
+		c.state.mu.Unlock()
+		if closed {
+			return fmt.Errorf("%w: cache closed", ErrEncodedUnavailable)
+		}
+		if !pending {
+			return fmt.Errorf("%w: encoder produced no artifact", ErrEncodedUnavailable)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
