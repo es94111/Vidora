@@ -2173,6 +2173,7 @@ function renderRoles() {
     root.append(element("p", "inline-note", "使用逗號分隔 Google 電子郵件；重複授權依完整管理員 → 營運 → 唯讀優先。修改部署環境並重啟後，每個 API 即時重新判斷角色。角色移除不等於刪除帳號；一般使用者授權仍依允許清單與帳號狀態判斷。"));
     return root;
 }
+// @ts-expect-error 與 app.ts 的同名函式共存（admin.html 不載入 app.js）
 async function bootstrap() {
     $admin("#retryAuthButton").disabled = true;
     $admin("#authGate").setAttribute("aria-busy", "true");

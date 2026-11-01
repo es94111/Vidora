@@ -2036,6 +2036,7 @@ function renderRoles() {
   return root;
 }
 
+// @ts-expect-error 與 app.ts 的同名函式共存（admin.html 不載入 app.js）
 async function bootstrap() {
   $admin("#retryAuthButton").disabled = true;
   $admin("#authGate").setAttribute("aria-busy", "true");
