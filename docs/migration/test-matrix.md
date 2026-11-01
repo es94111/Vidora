@@ -48,6 +48,7 @@ Go 版每個 PR 驗收時，必須在「Go 對應測試」欄填入實際測試�
 | FFmpeg | `test_exports.py`、`test_embed_captions.py`、`test_storyboards.py`、`test_speech.py` | **缺口**：無「中斷／Timeout／錯誤輸入」的明確案例 | PR-09／PR-10 | `internal/media/playback_test.go`、`storyboard_test.go`（Timeout 公式、缺編碼器、壞輸出、失敗記憶） |
 | Backup | `test_admin_backups.py`、`test_archive_crypto.py` | `test_admin_backups.py`（錯密碼、篡改、截斷）、`test_archive_crypto.py` | PR-11a | `internal/archive/crypto_test.go`、`pack.go` 的 `VerifyArchive`（錯金鑰、篡改、截斷、PAX 拒絕）、`internal/archive/backup_test.go`、`restore_test.go`、`lock_test.go`、`interop_test.go`、`tests/test_go_archive.py` |
 | 價格目錄與品質統計 | `test_pricing_catalog.py`（目錄解析、`MIN_ROWS`、同步狀態）、`test_admin_quality.py`（分組、抽樣、p95） | `test_pricing_catalog.py`（304、超量 payload、壞 URL、`MIN_ROWS` 取消更新、`q` 過長／控制字元）、`test_admin_quality.py`（嚴格日期、1–93 天、群組與抽樣上限、錯誤 `duration_ms`） | PR-11b | `internal/pricing/golden_test.go`、`sync_test.go`、`cross_test.go`（跨語言）、`internal/quality/golden_test.go`、`tests/test_go_pricing.py` |
+| 用量歸屬與成本 | `test_admin_costs.py`（四捨五入、快照、月報、`estimate_complete`）、`test_admin_usage.py`（記帳、配額、匿名額度） | `test_admin_costs.py`（缺價格／缺 token 一律 unknown、保留期、重複 finalize、併發 finalize）、`test_admin_usage.py`（停用帳號、訪客無分享、重複提問 409、缺金鑰、失敗不含供應商文字）、`test_share_ai_routes.py`（匿名額度用盡） | PR-11b | `internal/costs/golden_test.go`（`exact`／`_micro`／`_usd`／`_month`／`_paging`／`_warning`／`_coverage`）、`internal/costs/scenario_test.go`（17 情境）、`internal/costs/cross_test.go`（跨語言）、`internal/usage/usage_test.go`（19）、`internal/usage/scenario_test.go`（14）、`tests/test_go_costs.py` |
 | Docker 更新 | `test_docker_updater.py`、`test_docker_ci.py` | `test_docker_updater.py`（中斷、權限不足、回滾）、`test_docker_credential_store.py` | PR-12 | TBD-Go |
 
 **缺口處理規則**：上表標「缺口」的兩列，不要求在 PR-00 補齊（會變成範圍蔓延）；
@@ -163,6 +164,22 @@ PR-11b 補上價格目錄與品質報表：`scripts/export_pricing.py` 產生
 Python 寫入的同一顆加密資料庫上輸出 status／lookup／list，`tests/test_go_pricing.py` 與
 Python 的結果逐欄比對，並另外驗證 `stale` 與壞來源 URL 兩條狀態路徑。刻意差異（時間格式、
 JSON 數字型別、`pyInt` 只收整數）見 `docs/migration/pricing.md` 與 `docs/migration/quality.md`。
+
+PR-11b 後段補上用量歸屬與成本估算：`scripts/export_costs.py` 產生
+`internal/costs/testdata/costs.json`（8 個區段），把 `Decimal` 驗證、`_micro` 的 half-up、
+`_usd` 的 floor、`_month`／`_paging` 與 `_warning` 的門檻釘在 Python 的輸出上。
+`internal/costs/scenario_test.go` 的 17 個情境覆蓋「每筆請求只四捨五入一次」、缺 token／缺價格一律
+`unknown`、快照不可變與保留期後的補價、`reconcile` 結清中斷請求、驗證失敗整筆回滾且 audit 不帶
+payload。**跨語言是這一節的重點**：`internal/costs/cross_test.go` 在 Python 寫下的帳本上輸出三個月的
+報表、budget、alert 與壞月份錯誤，`tests/test_go_costs.py` 與 `costs.report()`／`budget_alerts()`
+逐欄比對，並另外確認帳本狀態齊備（known+unknown／pending／空月份）與「預算只警告不阻擋」。
+`internal/usage` 的 33 個測試守住歸屬本身：`usage_test.go` 檢查 `request_hash` 的九種非法輸入、
+`operation` 以 rune 截斷、`last_usage` 補 `total_tokens`、四種供應商拼法與 falsy 區塊的讀法、
+`safe_error` 的四條路徑；`scenario_test.go` 的 14 個情境以真實交易驗證拒絕順序（停用 403 →
+訪客無分享 403 → 訪客配額 429 → 帳號配額 429 → 缺金鑰 503）、被擋下的請求仍留 `blocked` 列、
+匿名額度記在連結上、重複提問 409 不留殘列。刻意差異（`contextvars` → 顯式 `*Context`、
+`reflect` 取型別名、`HTTPFailure` 介面取代 `__cause__`、panic 不記 token）見
+`docs/migration/costs.md`。
 
 ## 5. 維護規則
 

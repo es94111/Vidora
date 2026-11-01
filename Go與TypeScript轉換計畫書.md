@@ -1303,7 +1303,7 @@ flowchart LR
 | PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 進行中（本分支已完成 PR-10a Job/Lease／Checkpoint；PR-10b B1 文字層、B2 排版與分段、B3 Provider／轉錄／摘要／翻譯／章節；PR-10c 影片匯入與 SSRF 防護） |
-| PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 進行中（本分支已完成 PR-11a 加密備份、封存驗證與還原；PR-11b B1 價格目錄、品質報表；PR-11b B2 使用量與成本；PR-11b B3 告警與登入紀錄；PR-11c 管理後台與更新器；PR-11d HTTP 路由接線） |
+| PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 進行中（本分支已完成 PR-11a 加密備份、封存驗證與還原；PR-11b B1 價格目錄、品質報表；PR-11b B2 用量歸屬與成本估算；PR-11b B3 告警與登入紀錄；PR-11c 管理後台與更新器；PR-11d HTTP 路由接線） |
 | PR-12 | Go Docker 建置與 CI/CD | PR-05、PR-09 | `migration/pr-12-docker` | M | 未開始 |
 | PR-13 | 正式切換與移除舊程式 | 全部 | `migration/pr-13-cutover` | M | 未開始 |
 
@@ -1480,6 +1480,22 @@ interop 2）釘住；`go test -race ./internal/archive/` 為必要步驟。移�
 `json.Number` → `float64` 正規化後比對，避免 `50` 與 `50.0` 的偽差異。`go.mod` 與 PR-11a
 基準相同（**沒有新增第三方依賴**）。層次對照與刻意差異見 `docs/migration/pricing.md` 與
 `docs/migration/quality.md`。
+
+**PR-11b B2 產出（成本估算與用量歸屬）**（分支 `es94111-expert-system`）：
+`internal/costs/`（`decimal.go` 的 `exact` 十進位、`validate.go` 的輸入整形、`ledger.go` 的
+安裝／`Reserve`／`Finalize`／`Reconcile`、`service.go` 的報表／預算／價目表）與
+`internal/usage/`（`usage.go` 的歸屬與 provider、`service.go` 的單一交易 `Reserve` 與
+`Call`／`settle`、`safe.go` 的失敗描述、`tracker.go` 的 token 捕獲），加上
+`internal/admin/text.go`、`internal/pricing` 的 `Querier`／`LookupIn`。金額全程是十進位字串：
+每筆請求一次 half-up 微美元四捨五入（與價格目錄的 half-even 分開實作）、`_usd` 為 floor 配
+非負餘數、`Decimal(str)` 的尾零保留。歸屬在單一 `BEGIN IMMEDIATE` 內完成「分享檢查 → 帳號額度
+→ 本月用量 → 角色 → 訪客上限 → 拒絕理由 → 寫用量 → `costs.reserve`」，被擋下的請求同樣 commit，
+讓管理員看得見；重複提問以 `request_hash` 回 409 且不留半筆帳。**跨語言驗證**：
+`tests/test_go_costs.py` 讓 Python 寫帳本、Go 的 `cross_test.go` 在同一顆加密資料庫上輸出三個月的
+報表／budget／alert／壞月份錯誤，再與 Python 的 `costs.report()`／`budget_alerts()` 逐欄比對。
+等價性由 `scripts/export_costs.py` 產生的 `internal/costs/testdata/costs.json`（8 個區段）與
+`internal/costs` 的 25 個測試、`internal/usage` 的 33 個測試釘住。`go.mod` 與 PR-11b B1 基準相同
+（**沒有新增第三方依賴**）。層次對照與刻意差異見 `docs/migration/costs.md`。
 
 **PR-01 產出**（分支 `es94111-expert-system`）：`internal/db/sqlcipher.go`（Go 連線層，金鑰只走 DSN、
 錯誤一律去識別化）、`cmd/vidora-ciphercheck/main.go`（`selfcheck|create|read|write|verify|replay`）、

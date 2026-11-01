@@ -94,7 +94,12 @@ time .venv/bin/python -m unittest discover -s tests -t .
 | `scripts/export_quality.py --check`（PR-11b B1） | current；`internal/quality/testdata/quality.json` 10 個日期、18 個報表 |
 | `scripts/gen_fold_table.py --check`（PR-11b B1） | up to date；1,427 個折疊碼位與 Python 3.12.14 的 NFKC＋casefold 一致 |
 | `tests/test_go_pricing.py`（PR-11b B1） | 6 tests，OK；三個產生器漂移守門、兩個 Go 套件實跑、同一資料庫的 status／lookup／list 逐欄比對、`stale` 與壞來源 URL |
-| `python -m unittest discover -s tests -t .`（PR-11b B1 之後） | **2,253 tests，390.286 秒，OK**；新增 `tests/test_go_pricing.py` 的 6 個案例 |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/costs/`（PR-11b B2） | OK；`golden_test.go` 7 個、`scenario_test.go` 17 個案例，另 1 個跨語言案例在無環境變數時 skip |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/usage/`（PR-11b B2） | OK；`usage_test.go` 19 個、`scenario_test.go` 14 個案例 |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/pricing/`（PR-11b B2） | OK；`Querier`／`LookupIn` 不改變原有 20 個案例的結果 |
+| `scripts/export_costs.py --check`（PR-11b B2） | current；`internal/costs/testdata/costs.json` 8 個區段 |
+| `tests/test_go_costs.py`（PR-11b B2） | 5 tests，OK；產生器漂移守門、`internal/costs` 實跑、同一資料庫的月報／預算／告警逐欄比對、帳本狀態齊備、預算只警告 |
+| `python -m unittest discover -s tests -t .`（PR-11b B2 之後） | **2,258 tests，396.563 秒，OK**；新增 `tests/test_go_costs.py` 的 5 個案例 |
 
 2,057 是 PR-00 之前的基線；PR-00 新增 `tests/test_migration_contract.py` 的 5 個案例後為
 **2,062**。兩次皆為 OK，且舊案例沒有被刪除或跳過。
@@ -137,6 +142,8 @@ PR-11b B1 同樣不改動 Python 行為，新增 `tests/test_go_pricing.py` 的 
 `50`；樣本比對因此把 `json.Number` 遞迴轉成 `float64`，而不是放寬斷言。`internal/quality` 的
 18 個報表案例要在 10 萬列上跑，逐列隱式交易原本要 80 秒，改成單一交易加預備語句後降到 9.3 秒，
 仍在全套預算內。全套 Python 由 374.426 秒增至 390.286 秒（+4.2%）。
+
+成本層把跨語言驗證推到「同一顆加密資料庫、兩邊各寫一半」：Python 建立 `ai_pricing`、`ai_cost_settings` 與五筆 `ai_usage`（含 `pending`、`unknown` 與完全沒有 token 的三態），Go 的 `cross_test.go` 再跑 `costs.reserve`／`finalize`，輸出三個月的報表、budget、alert 與壞月份錯誤，Python 端用 `costs.report()`／`budget_alerts()` 逐欄比對。金額比對的是字串，不是浮點數；`Decimal` 的尾零、half-up 微美元與 floor 美元三種語意都必須逐字相同。`internal/usage` 不參與跨語言比對，改以 14 個真實交易的情境測試釘住拒絕順序與帳本殘留。全套 Python 由 390.286 秒增至 396.563 秒（+1.6%）。
 
 > 為什麼重要：Go 版每個 PR 都必須證明「不是靠刪測試變綠」。
 > 判準是通過數只增不減，且 `test-matrix.md` 的每一列都仍指向存在的檔案。

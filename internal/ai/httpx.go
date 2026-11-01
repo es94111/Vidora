@@ -105,7 +105,7 @@ func Open(client Doer, request *http.Request, timeoutSeconds float64, retry bool
 				wait = RetryAfter(response.Header.Get("Retry-After"), string(response.Body))
 			}
 			if !retryable || nextHTTP >= len(httpDelays) {
-				return HTTPResponse{}, &PlainError{Message: HTTPErrorText(response.Status)}
+				return HTTPResponse{}, &PlainError{Message: HTTPErrorText(response.Status), Status: response.Status}
 			}
 			delay := httpDelays[nextHTTP]
 			nextHTTP++

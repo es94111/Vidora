@@ -1,6 +1,7 @@
 package ai_test
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -148,6 +149,12 @@ func TestOpenReportsWithoutRetry(t *testing.T) {
 	want := ai.HTTPErrorText(http.StatusServiceUnavailable)
 	if err.Error() != want {
 		t.Fatalf("wanted %q, got %q", want, err)
+	}
+	// The status travels with the error so the usage record can say "HTTP 503"
+	// without quoting the body.
+	var failure interface{ HTTPStatus() int }
+	if !errors.As(err, &failure) || failure.HTTPStatus() != http.StatusServiceUnavailable {
+		t.Fatalf("wanted the provider status on %v", err)
 	}
 }
 

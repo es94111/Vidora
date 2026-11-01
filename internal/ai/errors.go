@@ -6,9 +6,16 @@ import "fmt"
 // RuntimeError the Python service raised on the same paths.
 type PlainError struct {
 	Message string
+	// Status is the provider's HTTP status when the failure came from a
+	// response rather than from the network; 0 means no response arrived.
+	Status int
 }
 
 func (e *PlainError) Error() string { return e.Message }
+
+// HTTPStatus lets the usage recorder describe the failure without quoting the
+// response, which routinely carries user content.
+func (e *PlainError) HTTPStatus() int { return e.Status }
 
 func runtimeErrorf(format string, args ...any) error {
 	return &PlainError{Message: fmt.Sprintf(format, args...)}

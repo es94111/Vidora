@@ -548,11 +548,23 @@ func parsePyInt(text string) (int, error) {
 	return value, nil
 }
 
-// Lookup resolves the price fallback for a model. An exact key wins; a catalog
-// written before namespaced IDs were normalized still stores the vendor
-// prefix, so a miss also matches the legacy key; a reasoning-effort suffix is
-// retried without it.
+// Querier is the query surface a price lookup needs, so a caller inside a
+// transaction resolves prices on the connection it already holds.
+type Querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// Lookup resolves the price fallback for a model against a whole database.
 func Lookup(ctx context.Context, db *sql.DB, model string) (*Price, error) {
+	return LookupIn(ctx, db, model)
+}
+
+// LookupIn is Lookup over any querier, including an open transaction. An exact
+// key wins; a catalog written before namespaced IDs were normalized still
+// stores the vendor prefix, so a miss also matches the legacy key; a
+// reasoning-effort suffix is retried without it.
+func LookupIn(ctx context.Context, db Querier, model string) (*Price, error) {
 	key := ModelKey(model)
 	for {
 		if key == "" {

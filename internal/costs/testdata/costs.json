@@ -1,0 +1,872 @@
+{
+ "constants": {
+  "max_value": "1000000000"
+ },
+ "coverage": [
+  {
+   "known": 0,
+   "micro": 0,
+   "name": "empty",
+   "pending": 0,
+   "result": {
+    "estimate_complete": true,
+    "estimated_usd": "0.000000",
+    "known": 0,
+    "pending": 0,
+    "requests": 0,
+    "unknown": 0
+   },
+   "unknown": 0
+  },
+  {
+   "known": 3,
+   "micro": 1234567,
+   "name": "complete",
+   "pending": 0,
+   "result": {
+    "estimate_complete": true,
+    "estimated_usd": "1.234567",
+    "known": 3,
+    "pending": 0,
+    "requests": 3,
+    "unknown": 0
+   },
+   "unknown": 0
+  },
+  {
+   "known": 2,
+   "micro": 2000000,
+   "name": "unknown",
+   "pending": 0,
+   "result": {
+    "estimate_complete": false,
+    "estimated_usd": "2.000000",
+    "known": 2,
+    "pending": 0,
+    "requests": 3,
+    "unknown": 1
+   },
+   "unknown": 1
+  },
+  {
+   "known": 2,
+   "micro": 2000000,
+   "name": "pending",
+   "pending": 1,
+   "result": {
+    "estimate_complete": false,
+    "estimated_usd": "2.000000",
+    "known": 2,
+    "pending": 1,
+    "requests": 3,
+    "unknown": 0
+   },
+   "unknown": 0
+  },
+  {
+   "known": 1,
+   "micro": 500000,
+   "name": "both",
+   "pending": 3,
+   "result": {
+    "estimate_complete": false,
+    "estimated_usd": "0.500000",
+    "known": 1,
+    "pending": 3,
+    "requests": 6,
+    "unknown": 2
+   },
+   "unknown": 2
+  }
+ ],
+ "decimals": [
+  {
+   "error": null,
+   "kind": "str",
+   "name": "string-integer",
+   "result": "5",
+   "value": "5"
+  },
+  {
+   "error": null,
+   "kind": "str",
+   "name": "string-trailing-zero",
+   "result": "1.50",
+   "value": "1.50"
+  },
+  {
+   "error": null,
+   "kind": "str",
+   "name": "string-six-places",
+   "result": "0.000001",
+   "value": "0.000001"
+  },
+  {
+   "error": "rate: expected finite nonnegative decimal, at most six decimal places",
+   "kind": "str",
+   "name": "string-seven-places",
+   "result": null,
+   "value": "1.0000000"
+  },
+  {
+   "error": null,
+   "kind": "str",
+   "name": "string-exponent",
+   "result": "1000",
+   "value": "1e3"
+  },
+  {
+   "error": "rate: expected finite nonnegative decimal, at most six decimal places",
+   "kind": "str",
+   "name": "string-exponent-too-large",
+   "result": null,
+   "value": "1e10"
+  },
+  {
+   "error": "rate: expected finite nonnegative decimal, at most six decimal places",
+   "kind": "str",
+   "name": "string-exponent-too-small",
+   "result": null,
+   "value": "1e-7"
+  },
+  {
+   "error": null,
+   "kind": "int",
+   "name": "int",
+   "result": "5",
+   "value": 5
+  },
+  {
+   "error": null,
+   "kind": "float",
+   "name": "float",
+   "result": "1.5",
+   "value": 1.5
+  },
+  {
+   "error": null,
+   "kind": "float",
+   "name": "float-zero",
+   "result": "0.0",
+   "value": 0.0
+  },
+  {
+   "error": null,
+   "kind": "float",
+   "name": "float-whole",
+   "result": "2.0",
+   "value": 2.0
+  },
+  {
+   "error": "rate: invalid decimal",
+   "kind": "bool",
+   "name": "bool",
+   "result": null,
+   "value": true
+  },
+  {
+   "error": "rate: invalid decimal",
+   "kind": "none",
+   "name": "none",
+   "result": null,
+   "value": null
+  },
+  {
+   "error": "rate: expected finite nonnegative decimal, at most six decimal places",
+   "kind": "str",
+   "name": "empty",
+   "result": null,
+   "value": ""
+  },
+  {
+   "error": "rate: expected finite nonnegative decimal, at most six decimal places",
+   "kind": "str",
+   "name": "negative",
+   "result": null,
+   "value": "-1"
+  },
+  {
+   "error": "rate: expected finite nonnegative decimal, at most six decimal places",
+   "kind": "str",
+   "name": "over-maximum",
+   "result": null,
+   "value": "1000000001"
+  },
+  {
+   "error": "rate: expected finite nonnegative decimal, at most six decimal places",
+   "kind": "str",
+   "name": "nan",
+   "result": null,
+   "value": "nan"
+  },
+  {
+   "error": "rate: expected finite nonnegative decimal, at most six decimal places",
+   "kind": "str",
+   "name": "infinity",
+   "result": null,
+   "value": "Infinity"
+  },
+  {
+   "error": "rate: invalid decimal",
+   "kind": "str",
+   "name": "too-long",
+   "result": null,
+   "value": "11111111111111111111111111111111111111111111111111111111111111111111111111111111.0"
+  },
+  {
+   "error": null,
+   "kind": "str",
+   "name": "maximum",
+   "result": "1000000000",
+   "value": "1000000000"
+  },
+  {
+   "error": null,
+   "kind": "str",
+   "name": "underscores",
+   "result": "10",
+   "value": "1_0"
+  },
+  {
+   "error": null,
+   "kind": "str",
+   "name": "plus-sign",
+   "result": "2.5",
+   "value": "+2.5"
+  },
+  {
+   "error": "rate: expected finite nonnegative decimal, at most six decimal places",
+   "kind": "str",
+   "name": "seven-places",
+   "result": null,
+   "value": "0.0000001"
+  },
+  {
+   "error": null,
+   "kind": "str",
+   "name": "zero",
+   "result": "0",
+   "value": "0"
+  },
+  {
+   "error": null,
+   "kind": "str",
+   "name": "zero-padded",
+   "result": "7.25",
+   "value": "0007.25"
+  }
+ ],
+ "micro": [
+  {
+   "input_rate": "0",
+   "input_tokens": 0,
+   "name": "zero",
+   "output_rate": "0",
+   "output_tokens": 0,
+   "result": "0"
+  },
+  {
+   "input_rate": "0.000001",
+   "input_tokens": 1,
+   "name": "single-micro",
+   "output_rate": "0",
+   "output_tokens": 0,
+   "result": "0"
+  },
+  {
+   "input_rate": "1.5",
+   "input_tokens": 1,
+   "name": "half-up",
+   "output_rate": "0",
+   "output_tokens": 0,
+   "result": "2"
+  },
+  {
+   "input_rate": "2.5",
+   "input_tokens": 1,
+   "name": "half-up-two",
+   "output_rate": "0",
+   "output_tokens": 0,
+   "result": "3"
+  },
+  {
+   "input_rate": "1.499999",
+   "input_tokens": 1,
+   "name": "below-half",
+   "output_rate": "0",
+   "output_tokens": 0,
+   "result": "1"
+  },
+  {
+   "input_rate": "1",
+   "input_tokens": 1,
+   "name": "both-rates",
+   "output_rate": "1",
+   "output_tokens": 1,
+   "result": "2"
+  },
+  {
+   "input_rate": "0.15",
+   "input_tokens": 1000000,
+   "name": "millions",
+   "output_rate": "0.6",
+   "output_tokens": 1000000,
+   "result": "750000"
+  },
+  {
+   "input_rate": "3.000000",
+   "input_tokens": 7,
+   "name": "trailing-zeros",
+   "output_rate": "0.000000",
+   "output_tokens": 0,
+   "result": "21"
+  },
+  {
+   "input_rate": "0",
+   "input_tokens": 0,
+   "name": "output-only",
+   "output_rate": "2.000000",
+   "output_tokens": 3,
+   "result": "6"
+  },
+  {
+   "input_rate": "1000000000",
+   "input_tokens": 9223372036854775807,
+   "name": "maximum-tokens",
+   "output_rate": "1000000000",
+   "output_tokens": 9223372036854775807,
+   "result": "18446744073709551614000000000"
+  },
+  {
+   "input_rate": "0.999999",
+   "input_tokens": 1,
+   "name": "carry",
+   "output_rate": "0.000001",
+   "output_tokens": 1,
+   "result": "1"
+  }
+ ],
+ "months": [
+  {
+   "error": null,
+   "frozen_now": false,
+   "kind": "str",
+   "name": "month",
+   "result": "2026-02",
+   "value": "2026-02"
+  },
+  {
+   "error": null,
+   "frozen_now": false,
+   "kind": "str",
+   "name": "december",
+   "result": "2026-12",
+   "value": "2026-12"
+  },
+  {
+   "error": null,
+   "frozen_now": false,
+   "kind": "str",
+   "name": "january",
+   "result": "1999-01",
+   "value": "1999-01"
+  },
+  {
+   "error": "month must be YYYY-MM",
+   "frozen_now": false,
+   "kind": "str",
+   "name": "bad-month",
+   "result": null,
+   "value": "2026-13"
+  },
+  {
+   "error": "month must be YYYY-MM",
+   "frozen_now": false,
+   "kind": "str",
+   "name": "bad-month-zero",
+   "result": null,
+   "value": "2026-00"
+  },
+  {
+   "error": "month must be YYYY-MM",
+   "frozen_now": false,
+   "kind": "str",
+   "name": "year-zero",
+   "result": null,
+   "value": "0000-01"
+  },
+  {
+   "error": "month must be YYYY-MM",
+   "frozen_now": false,
+   "kind": "str",
+   "name": "short-month",
+   "result": null,
+   "value": "2026-1"
+  },
+  {
+   "error": "month must be YYYY-MM",
+   "frozen_now": false,
+   "kind": "int",
+   "name": "int",
+   "result": null,
+   "value": 202602
+  },
+  {
+   "error": "month must be YYYY-MM",
+   "frozen_now": false,
+   "kind": "bool",
+   "name": "bool",
+   "result": null,
+   "value": true
+  },
+  {
+   "error": "month must be YYYY-MM",
+   "frozen_now": false,
+   "kind": "str",
+   "name": "blank",
+   "result": null,
+   "value": ""
+  },
+  {
+   "error": null,
+   "frozen_now": true,
+   "kind": "none",
+   "name": "default",
+   "result": "2026-02",
+   "value": null
+  },
+  {
+   "error": null,
+   "frozen_now": false,
+   "kind": "str",
+   "name": "future",
+   "result": "2999-01",
+   "value": "2999-01"
+  }
+ ],
+ "paging": [
+  {
+   "error": null,
+   "filters": {},
+   "frozen_offset": 0,
+   "frozen_size": 50,
+   "name": "defaults",
+   "result": [
+    50,
+    0
+   ]
+  },
+  {
+   "error": null,
+   "filters": {
+    "limit": 10,
+    "offset": 5
+   },
+   "frozen_offset": 5,
+   "frozen_size": 10,
+   "name": "both",
+   "result": [
+    10,
+    5
+   ]
+  },
+  {
+   "error": null,
+   "filters": {
+    "limit": 200
+   },
+   "frozen_offset": 0,
+   "frozen_size": 200,
+   "name": "limit-maximum",
+   "result": [
+    200,
+    0
+   ]
+  },
+  {
+   "error": "offset must be 0–1000000000 and limit 1–200",
+   "filters": {
+    "limit": 201
+   },
+   "frozen_offset": null,
+   "frozen_size": null,
+   "name": "limit-too-large",
+   "result": null
+  },
+  {
+   "error": "offset must be 0–1000000000 and limit 1–200",
+   "filters": {
+    "limit": 0
+   },
+   "frozen_offset": null,
+   "frozen_size": null,
+   "name": "limit-zero",
+   "result": null
+  },
+  {
+   "error": "offset must be 0–1000000000 and limit 1–200",
+   "filters": {
+    "offset": -1
+   },
+   "frozen_offset": null,
+   "frozen_size": null,
+   "name": "offset-negative",
+   "result": null
+  },
+  {
+   "error": null,
+   "filters": {
+    "offset": 1000000000
+   },
+   "frozen_offset": 1000000000,
+   "frozen_size": 50,
+   "name": "offset-maximum",
+   "result": [
+    50,
+    1000000000
+   ]
+  },
+  {
+   "error": "offset must be 0–1000000000 and limit 1–200",
+   "filters": {
+    "offset": 1000000001
+   },
+   "frozen_offset": null,
+   "frozen_size": null,
+   "name": "offset-too-large",
+   "result": null
+  },
+  {
+   "error": null,
+   "filters": {
+    "limit": "7"
+   },
+   "frozen_offset": 0,
+   "frozen_size": 7,
+   "name": "string-limit",
+   "result": [
+    7,
+    0
+   ]
+  },
+  {
+   "error": null,
+   "filters": {
+    "offset": 2.9
+   },
+   "frozen_offset": 2,
+   "frozen_size": 50,
+   "name": "float-offset",
+   "result": [
+    50,
+    2
+   ]
+  },
+  {
+   "error": "offset must be 0–1000000000 and limit 1–200",
+   "filters": {
+    "offset": true
+   },
+   "frozen_offset": null,
+   "frozen_size": null,
+   "name": "bool-offset",
+   "result": null
+  },
+  {
+   "error": "offset must be 0–1000000000 and limit 1–200",
+   "filters": {
+    "limit": false
+   },
+   "frozen_offset": null,
+   "frozen_size": null,
+   "name": "bool-limit",
+   "result": null
+  },
+  {
+   "error": "offset must be 0–1000000000 and limit 1–200",
+   "filters": {
+    "limit": ""
+   },
+   "frozen_offset": null,
+   "frozen_size": null,
+   "name": "blank-limit",
+   "result": null
+  },
+  {
+   "error": "offset must be 0–1000000000 and limit 1–200",
+   "filters": {
+    "limit": "2.0"
+   },
+   "frozen_offset": null,
+   "frozen_size": null,
+   "name": "decimal-string",
+   "result": null
+  },
+  {
+   "error": "offset must be 0–1000000000 and limit 1–200",
+   "filters": {
+    "offset": null
+   },
+   "frozen_offset": null,
+   "frozen_size": null,
+   "name": "none-offset",
+   "result": null
+  }
+ ],
+ "usd": [
+  {
+   "micro": 0,
+   "result": "0.000000"
+  },
+  {
+   "micro": 1,
+   "result": "0.000001"
+  },
+  {
+   "micro": 999999,
+   "result": "0.999999"
+  },
+  {
+   "micro": 1000000,
+   "result": "1.000000"
+  },
+  {
+   "micro": 1234567,
+   "result": "1.234567"
+  },
+  {
+   "micro": 1000000000000,
+   "result": "1000000.000000"
+  },
+  {
+   "micro": -1,
+   "result": "-1.999999"
+  },
+  {
+   "micro": -1234567,
+   "result": "-2.765433"
+  }
+ ],
+ "warnings": [
+  {
+   "budget": null,
+   "coverage": {
+    "estimate_complete": true,
+    "estimated_usd": "1.000000",
+    "known": 1,
+    "pending": 0,
+    "requests": 1,
+    "unknown": 0
+   },
+   "micro": 1000000,
+   "name": "no-budget",
+   "percent": "80",
+   "result": {
+    "budget_usd": null,
+    "coverage_incomplete": false,
+    "enforcement": "warn_only",
+    "exceeded": false,
+    "reached": false,
+    "threshold_usd": null
+   }
+  },
+  {
+   "budget": "10",
+   "coverage": {
+    "estimate_complete": true,
+    "estimated_usd": "1.000000",
+    "known": 1,
+    "pending": 0,
+    "requests": 1,
+    "unknown": 0
+   },
+   "micro": 1000000,
+   "name": "below",
+   "percent": "80",
+   "result": {
+    "budget_usd": "10",
+    "coverage_incomplete": false,
+    "enforcement": "warn_only",
+    "exceeded": false,
+    "reached": false,
+    "threshold_usd": "8"
+   }
+  },
+  {
+   "budget": "10",
+   "coverage": {
+    "estimate_complete": true,
+    "estimated_usd": "8.000000",
+    "known": 1,
+    "pending": 0,
+    "requests": 1,
+    "unknown": 0
+   },
+   "micro": 8000000,
+   "name": "reached",
+   "percent": "80",
+   "result": {
+    "budget_usd": "10",
+    "coverage_incomplete": false,
+    "enforcement": "warn_only",
+    "exceeded": false,
+    "reached": true,
+    "threshold_usd": "8"
+   }
+  },
+  {
+   "budget": "10",
+   "coverage": {
+    "estimate_complete": true,
+    "estimated_usd": "12.000000",
+    "known": 1,
+    "pending": 0,
+    "requests": 1,
+    "unknown": 0
+   },
+   "micro": 12000000,
+   "name": "exceeded",
+   "percent": "80",
+   "result": {
+    "budget_usd": "10",
+    "coverage_incomplete": false,
+    "enforcement": "warn_only",
+    "exceeded": true,
+    "reached": true,
+    "threshold_usd": "8"
+   }
+  },
+  {
+   "budget": "10",
+   "coverage": {
+    "estimate_complete": true,
+    "estimated_usd": "10.000000",
+    "known": 1,
+    "pending": 0,
+    "requests": 1,
+    "unknown": 0
+   },
+   "micro": 10000000,
+   "name": "exact",
+   "percent": "80",
+   "result": {
+    "budget_usd": "10",
+    "coverage_incomplete": false,
+    "enforcement": "warn_only",
+    "exceeded": true,
+    "reached": true,
+    "threshold_usd": "8"
+   }
+  },
+  {
+   "budget": "1",
+   "coverage": {
+    "estimate_complete": true,
+    "estimated_usd": "0.000001",
+    "known": 1,
+    "pending": 0,
+    "requests": 1,
+    "unknown": 0
+   },
+   "micro": 1,
+   "name": "fractional",
+   "percent": "80",
+   "result": {
+    "budget_usd": "1",
+    "coverage_incomplete": false,
+    "enforcement": "warn_only",
+    "exceeded": false,
+    "reached": false,
+    "threshold_usd": "0.8"
+   }
+  },
+  {
+   "budget": "1.000",
+   "coverage": {
+    "estimate_complete": true,
+    "estimated_usd": "0.000001",
+    "known": 1,
+    "pending": 0,
+    "requests": 1,
+    "unknown": 0
+   },
+   "micro": 1,
+   "name": "trailing-zero-budget",
+   "percent": "80",
+   "result": {
+    "budget_usd": "1.000",
+    "coverage_incomplete": false,
+    "enforcement": "warn_only",
+    "exceeded": false,
+    "reached": false,
+    "threshold_usd": "0.800"
+   }
+  },
+  {
+   "budget": "1",
+   "coverage": {
+    "estimate_complete": true,
+    "estimated_usd": "0.999999",
+    "known": 1,
+    "pending": 0,
+    "requests": 1,
+    "unknown": 0
+   },
+   "micro": 999999,
+   "name": "percent-100",
+   "percent": "100",
+   "result": {
+    "budget_usd": "1",
+    "coverage_incomplete": false,
+    "enforcement": "warn_only",
+    "exceeded": false,
+    "reached": false,
+    "threshold_usd": "1"
+   }
+  },
+  {
+   "budget": "0",
+   "coverage": {
+    "estimate_complete": true,
+    "estimated_usd": "0.000000",
+    "known": 1,
+    "pending": 0,
+    "requests": 1,
+    "unknown": 0
+   },
+   "micro": 0,
+   "name": "zero-budget",
+   "percent": "80",
+   "result": {
+    "budget_usd": "0",
+    "coverage_incomplete": false,
+    "enforcement": "warn_only",
+    "exceeded": true,
+    "reached": true,
+    "threshold_usd": "0"
+   }
+  },
+  {
+   "budget": "5",
+   "coverage": {
+    "estimate_complete": true,
+    "estimated_usd": "0.000001",
+    "known": 1,
+    "pending": 0,
+    "requests": 1,
+    "unknown": 0
+   },
+   "micro": 1,
+   "name": "zero-percent",
+   "percent": "0",
+   "result": {
+    "budget_usd": "5",
+    "coverage_incomplete": false,
+    "enforcement": "warn_only",
+    "exceeded": false,
+    "reached": true,
+    "threshold_usd": "0"
+   }
+  }
+ ]
+}
