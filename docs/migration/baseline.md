@@ -50,6 +50,9 @@ time .venv/bin/python -m unittest discover -s tests -t .
 | `scripts/export_routes.py --check` | 通過（`routes.md 的生成區段與程式碼一致`） |
 | PR-00 新增契約測試 | 5 個案例，全數通過 |
 | `python -m unittest discover -s tests -t .`（PR-00 之後） | **2,062 tests，317.761 秒，OK** |
+| `tests/test_go_server.py`（PR-02） | 14 tests，OK；啟動到可連線中位數 6.4 ms，二進位 13 MB |
+| `python -m unittest discover -s tests -t .`（PR-02 之後） | **2,088 tests，340.071 秒，OK** |
+| `go test -tags 'sqlite_fts5 sqlite_json1' ./...`（PR-02） | OK；`config`/`web` 共 23 個測試項目 |
 
 2,057 是 PR-00 之前的基線；PR-00 新增 `tests/test_migration_contract.py` 的 5 個案例後為
 **2,062**。兩次皆為 OK，且舊案例沒有被刪除或跳過。
@@ -74,9 +77,11 @@ PR-12 把 Go 測試併入同一個 job 之前，先確認總時數不超過 15 �
 
 ## 5. 已知限制
 
-1. **Go 工具鏈已安裝但不預設在 PATH**：`go` 位於 `/opt/homebrew/bin/go`；PR-01
-   已用 Go 1.27.3 完成相容性驗證，`tests/test_go_sqlcipher.py` 缺 Go 時會 skip。
-   CI 尚未加入 Go job，該工作屬 PR-12。
+1. **Go 工具鏈已安裝但不預設在 PATH**：`go` 位於 `/opt/homebrew/bin/go`；PR-01／PR-02
+   已用 Go 1.27.3 完成相容性與骨架驗證，`tests/test_go_sqlcipher.py`、`tests/test_go_server.py`
+   缺 Go 時會 skip。CI 尚未加入 Go job，該工作屬 PR-12。
+   另注意：Go 測試必須帶 `-tags 'sqlite_fts5 sqlite_json1'`，否則 FTS5 測試會以
+   `no such module: fts5` 失敗（是建置標籤問題，不是程式缺陷）。
 2. **SQLCipher 二進位相依**：Go 版（PR-01）的相容性驗收只能靠 `cipher_check` 等價測試，
    不能只看「能開啟」。基準輸出即 `vidora/cipher_check.py` 的三項檢查。
 3. **時間量測雜訊**：327 秒是單次量測，±10% 屬正常波動。比較時以「測試數與是否 OK」為準，

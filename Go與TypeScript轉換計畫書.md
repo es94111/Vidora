@@ -1281,7 +1281,7 @@ flowchart LR
 | --- | --- | --- | --- | --- | --- |
 | PR-00 | 建立遷移基準與功能契約 | 無 | `migration/pr-00-contract` | M | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-01 | SQLCipher 4 的 Go 相容性驗證 | PR-00 | `migration/pr-01-sqlcipher` | M | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-02 | 建立最小 Go Server 骨架 | PR-01（DB 部分） | `migration/pr-02-go-skeleton` | S | 未開始 |
+| PR-02 | 建立最小 Go Server 骨架 | PR-01（DB 部分） | `migration/pr-02-go-skeleton` | S | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-03 | 建立 TypeScript 編譯流程 | PR-00 | `migration/pr-03-tsc` | S | 未開始 |
 | PR-04 | 低風險 JavaScript → TypeScript | PR-03 | `migration/pr-04-ts-lowrisk` | S→M | 未開始 |
 | PR-05 | 主要前端 TypeScript 遷移 | PR-04 | `migration/pr-05-ts-main` | XL | 未開始 |
@@ -1304,6 +1304,14 @@ flowchart LR
 `internal/db/sqlcipher_test.go`（9 個 Go 單元測試）、`tests/test_go_sqlcipher.py`（12 個跨語言測試）、
 `docs/migration/sqlcipher.md`（driver 決策與 10 項驗收對照）。第 8 項 Docker 兩平台未執行，移交 PR-12。
 全套 2,062 tests OK。待辦：開 PR、CI 綠燈後改為「已驗收」。
+
+**PR-02 產出**（分支 `es94111-expert-system`）：`cmd/vidora/main.go`（旗標、資料庫開關、SIGTERM
+優雅關閉）、`internal/config/config.go`（`VIDORA_*` 解析與驗證）、`internal/web/server.go`
+（`http.ServeMux`、JSON 錯誤封包、請求日誌、panic 復原、靜態檔案與版號注入）、
+`internal/config/config_test.go` 與 `internal/web/server_test.go`（23 個 Go 測試項目）、
+`tests/test_go_server.py`（14 個跨語言整合測試）、`docs/migration/go-server.md`（行為對照與落差）。
+資料目錄預設為空，未顯式設定 `VIDORA_DATA_DIR` 時完全不開啟資料庫；此設計直接滿足「無權存取正式資料」。
+`/workspace`、`/history`、`/login` 尚未接上登入轉址，PR-07 補齊前不得接公開網路。
 
 ### D.2 追蹤規則
 
@@ -1331,6 +1339,7 @@ flowchart LR
 | D-10 | MCP 錯誤查詢工具是否保留 | 待決（PR-11 前） | PR-11 | 需求確認 |
 | D-11 | 前端 harness 的 skip 在遷移期視為失敗 | 建議採納 | 附錄 A.4 | CI 政策調整 |
 | D-12 | 是否新增全文搜尋（FTS）功能 | 不在本次範圍 | 附錄 A.5 | 另立 Issue |
+| D-13 | Go 的 HTTP 套件命名為 `internal/web`，不採用計畫書初稿的 `internal/http` | 已決 | PR-02 | 出現必須與標準庫同名的具體理由時 |
 
 ---
 

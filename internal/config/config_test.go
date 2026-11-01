@@ -1,0 +1,148 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func clearEnvironment(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{
+		"VIDORA_HOST", "VIDORA_PORT", "VIDORA_DATA_DIR", "VIDORA_DATABASE_KEY",
+		"VIDORA_VERSION", "VIDORA_REVISION",
+	} {
+		t.Setenv(name, "")
+	}
+}
+
+func staticDir(t *testing.T) string {
+	t.Helper()
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, "home.html"), []byte("home"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return directory
+}
+
+func TestDefaultsMatchPythonServer(t *testing.T) {
+	clearEnvironment(t)
+	conf, err := Load("", staticDir(t), "")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if conf.Listen != "127.0.0.1:8000" {
+		t.Fatalf("listen = %q", conf.Listen)
+	}
+	if conf.DatabaseEnabled() {
+		t.Fatal("database must stay disabled unless a data directory is configured")
+	}
+	if conf.Version == "" || conf.Revision == "" {
+		t.Fatalf("version/revision = %q/%q", conf.Version, conf.Revision)
+	}
+}
+
+func TestEnvironmentOverridesHostAndPort(t *testing.T) {
+	clearEnvironment(t)
+	t.Setenv("VIDORA_HOST", "0.0.0.0")
+	t.Setenv("VIDORA_PORT", "9123")
+
+	conf, err := Load("", staticDir(t), "")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if conf.Listen != "0.0.0.0:9123" {
+		t.Fatalf("listen = %q", conf.Listen)
+	}
+}
+
+func TestListenFlagWinsOverEnvironment(t *testing.T) {
+	clearEnvironment(t)
+	t.Setenv("VIDORA_PORT", "9123")
+
+	conf, err := Load("127.0.0.1:0", staticDir(t), "")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if conf.Listen != "127.0.0.1:0" {
+		t.Fatalf("listen = %q", conf.Listen)
+	}
+}
+
+func TestInvalidInputIsRejected(t *testing.T) {
+	cases := map[string]struct {
+		port    string
+		listen  string
+		dataDir string
+		key     string
+	}{
+		"port is not a number": {port: "http"},
+		"port out of range":    {port: "70000"},
+		"listen without port":  {listen: "127.0.0.1"},
+		"data dir without key": {dataDir: "data"},
+		"key without data dir": {key: "aa" + "bb"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			clearEnvironment(t)
+			t.Setenv("VIDORA_PORT", tc.port)
+			key := tc.key
+			if key == "" && tc.dataDir != "" {
+				t.Setenv("VIDORA_DATABASE_KEY", "")
+			}
+			if key != "" {
+				t.Setenv("VIDORA_DATABASE_KEY", key)
+			}
+			dataDir := tc.dataDir
+			if dataDir != "" {
+				dataDir = filepath.Join(t.TempDir(), "data")
+			}
+			if _, err := Load(tc.listen, staticDir(t), dataDir); err == nil {
+				t.Fatalf("expected an error for %s", name)
+			}
+		})
+	}
+}
+
+func TestDataDirectoryIsCreatedAndResolved(t *testing.T) {
+	clearEnvironment(t)
+	key := "a1"
+	for range 31 {
+		key += "a1"
+	}
+	t.Setenv("VIDORA_DATABASE_KEY", key)
+	dataDir := filepath.Join(t.TempDir(), "nested", "data")
+
+	conf, err := Load("", staticDir(t), dataDir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !conf.DatabaseEnabled() {
+		t.Fatal("database should be enabled")
+	}
+	if info, err := os.Stat(conf.DataDir); err != nil || !info.IsDir() {
+		t.Fatalf("data dir was not created: %v", err)
+	}
+	if filepath.Base(conf.DatabasePath()) != "vidora.sqlite3" {
+		t.Fatalf("database path = %q", conf.DatabasePath())
+	}
+	if conf.DataDir != mustAbs(t, dataDir) {
+		t.Fatalf("data dir = %q, want absolute", conf.DataDir)
+	}
+}
+
+func TestMissingStaticDirectoryIsRejected(t *testing.T) {
+	clearEnvironment(t)
+	if _, err := Load("", filepath.Join(t.TempDir(), "missing"), ""); err == nil {
+		t.Fatal("expected an error for a missing static directory")
+	}
+}
+
+func mustAbs(t *testing.T, value string) string {
+	t.Helper()
+	absolute, err := filepath.Abs(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return absolute
+}
