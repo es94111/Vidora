@@ -1,0 +1,8632 @@
+{
+ "constants": {
+  "cjk_phrases": [
+   "不能",
+   "不要",
+   "沒有",
+   "没有",
+   "無法",
+   "不会",
+   "不會",
+   "如果",
+   "因為",
+   "因为",
+   "所以",
+   "不但",
+   "而且",
+   "自然語言處理",
+   "資料庫交易",
+   "台灣大學"
+  ],
+  "clause_end": [
+   ",",
+   ":",
+   ";",
+   "、",
+   "，",
+   "：",
+   "；"
+  ],
+  "dangling_end": [
+   "与",
+   "了",
+   "会",
+   "但",
+   "及",
+   "可",
+   "吗",
+   "吧",
+   "呢",
+   "和",
+   "哦",
+   "啊",
+   "嗎",
+   "在",
+   "地",
+   "就",
+   "应",
+   "得",
+   "應",
+   "或",
+   "是",
+   "會",
+   "的",
+   "而",
+   "能",
+   "與",
+   "著",
+   "要",
+   "過"
+  ],
+  "default_policy": {
+   "font_px": null,
+   "font_size": 22.0,
+   "inter_language_gap": 0.0,
+   "inter_language_gap_px": null,
+   "keep_manual_breaks": true,
+   "line_height": null,
+   "line_height_px": null,
+   "line_spacing": 0.0,
+   "max_duration": 7.0,
+   "max_height": null,
+   "max_height_px": null,
+   "max_height_ratio": 0.3,
+   "max_lines": 2,
+   "max_total_lines": 4,
+   "max_width": 640.0,
+   "min_duration": 1.0,
+   "names": [],
+   "phrases": [],
+   "protect_format_tags": true,
+   "read_speed_limits": {
+    "en": 20.0,
+    "zh": 12.0,
+    "zh-hant": 12.0
+   },
+   "scale_x": 100.0,
+   "spacing": 0.0,
+   "spacing_px": null,
+   "terms": [],
+   "video_height": null,
+   "video_height_px": null,
+   "warn_duration": true
+  },
+  "grapheme_index_unit": "grapheme-cluster",
+  "line_end_forbidden": [
+   "(",
+   "[",
+   "{",
+   "«",
+   "‘",
+   "“",
+   "‹",
+   "〈",
+   "《",
+   "「",
+   "『",
+   "【",
+   "〔",
+   "〖",
+   "〘",
+   "（",
+   "［",
+   "｛"
+  ],
+  "line_start_forbidden": [
+   "!",
+   "%",
+   ")",
+   ",",
+   ".",
+   ":",
+   ";",
+   "?",
+   "]",
+   "}",
+   "»",
+   "’",
+   "”",
+   "‥",
+   "…",
+   "›",
+   "、",
+   "。",
+   "々",
+   "〉",
+   "》",
+   "」",
+   "』",
+   "】",
+   "〕",
+   "〗",
+   "〙",
+   "〞",
+   "ゝ",
+   "ゞ",
+   "・",
+   "ー",
+   "！",
+   "）",
+   "，",
+   "．",
+   "：",
+   "；",
+   "？"
+  ],
+  "policy_version": "subtitle-layout-v1",
+  "sentence_end": [
+   "!",
+   "?",
+   "…",
+   "。",
+   "！",
+   "．",
+   "？"
+  ]
+ },
+ "graphemes": [
+  {
+   "boundaries": [
+    0
+   ],
+   "clusters": [],
+   "protect_format_tags": true,
+   "text": "",
+   "visible": 0,
+   "width_em": []
+  },
+  {
+   "boundaries": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "clusters": [
+    "a",
+    "b",
+    "c"
+   ],
+   "protect_format_tags": true,
+   "text": "abc",
+   "visible": 3,
+   "width_em": [
+    0.55,
+    0.55,
+    0.55
+   ]
+  },
+  {
+   "boundaries": [
+    0,
+    2,
+    3,
+    4
+   ],
+   "clusters": [
+    "á",
+    "b",
+    "c"
+   ],
+   "protect_format_tags": true,
+   "text": "ábc",
+   "visible": 3,
+   "width_em": [
+    0.55,
+    0.55,
+    0.55
+   ]
+  },
+  {
+   "boundaries": [
+    0,
+    2
+   ],
+   "clusters": [
+    "🇹🇼"
+   ],
+   "protect_format_tags": true,
+   "text": "🇹🇼",
+   "visible": 1,
+   "width_em": [
+    1.0
+   ]
+  },
+  {
+   "boundaries": [
+    0,
+    5
+   ],
+   "clusters": [
+    "👨‍👩‍👧"
+   ],
+   "protect_format_tags": true,
+   "text": "👨‍👩‍👧",
+   "visible": 1,
+   "width_em": [
+    1.0
+   ]
+  },
+  {
+   "boundaries": [
+    0,
+    2
+   ],
+   "clusters": [
+    "👍🏽"
+   ],
+   "protect_format_tags": true,
+   "text": "👍🏽",
+   "visible": 1,
+   "width_em": [
+    1.0
+   ]
+  },
+  {
+   "boundaries": [
+    0,
+    7
+   ],
+   "clusters": [
+    "🏴󠁧󠁢󠁳󠁣󠁴󠁿"
+   ],
+   "protect_format_tags": true,
+   "text": "🏴󠁧󠁢󠁳󠁣󠁴󠁿",
+   "visible": 1,
+   "width_em": [
+    1.0
+   ]
+  },
+  {
+   "boundaries": [
+    0,
+    2
+   ],
+   "clusters": [
+    "❤️"
+   ],
+   "protect_format_tags": true,
+   "text": "❤️",
+   "visible": 1,
+   "width_em": [
+    1.0
+   ]
+  },
+  {
+   "boundaries": [
+    0,
+    3
+   ],
+   "clusters": [
+    "1️⃣"
+   ],
+   "protect_format_tags": true,
+   "text": "1️⃣",
+   "visible": 1,
+   "width_em": [
+    0.55
+   ]
+  },
+  {
+   "boundaries": [
+    0,
+    3
+   ],
+   "clusters": [
+    "각"
+   ],
+   "protect_format_tags": true,
+   "text": "각",
+   "visible": 1,
+   "width_em": [
+    1.0
+   ]
+  },
+  {
+   "boundaries": [
+    0,
+    1,
+    2
+   ],
+   "clusters": [
+    "ก",
+    "ำ"
+   ],
+   "protect_format_tags": true,
+   "text": "กำ",
+   "visible": 2,
+   "width_em": [
+    0.55,
+    0.55
+   ]
+  },
+  {
+   "boundaries": [
+    0,
+    2
+   ],
+   "clusters": [
+    "؀١"
+   ],
+   "protect_format_tags": true,
+   "text": "؀١",
+   "visible": 1,
+   "width_em": [
+    0.55
+   ]
+  },
+  {
+   "boundaries": [
+    0,
+    1,
+    3,
+    4
+   ],
+   "clusters": [
+    "a",
+    "\r\n",
+    "b"
+   ],
+   "protect_format_tags": true,
+   "text": "a\r\nb",
+   "visible": 2,
+   "width_em": [
+    0.55,
+    0.0,
+    0.55
+   ]
+  },
+  {
+   "boundaries": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "clusters": [
+    "a",
+    "\r",
+    "b"
+   ],
+   "protect_format_tags": true,
+   "text": "a\rb",
+   "visible": 2,
+   "width_em": [
+    0.55,
+    0.0,
+    0.55
+   ]
+  },
+  {
+   "boundaries": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "clusters": [
+    "a",
+    "\n",
+    "b"
+   ],
+   "protect_format_tags": true,
+   "text": "a\nb",
+   "visible": 2,
+   "width_em": [
+    0.55,
+    0.0,
+    0.55
+   ]
+  },
+  {
+   "boundaries": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "clusters": [
+    "a",
+    "b",
+    "c",
+    "1",
+    "2",
+    "3"
+   ],
+   "protect_format_tags": true,
+   "text": "abc123",
+   "visible": 6,
+   "width_em": [
+    0.55,
+    0.55,
+    0.55,
+    0.55,
+    0.55,
+    0.55
+   ]
+  },
+  {
+   "boundaries": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "clusters": [
+    "ｱ",
+    "ｲ",
+    "ｳ"
+   ],
+   "protect_format_tags": true,
+   "text": "ｱｲｳ",
+   "visible": 3,
+   "width_em": [
+    0.55,
+    0.55,
+    0.55
+   ]
+  },
+  {
+   "boundaries": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "clusters": [
+    "　",
+    "x",
+    "　"
+   ],
+   "protect_format_tags": true,
+   "text": "　x　",
+   "visible": 1,
+   "width_em": [
+    0.3,
+    0.55,
+    0.3
+   ]
+  },
+  {
+   "boundaries": [
+    0,
+    4
+   ],
+   "clusters": [
+    "é̂̃"
+   ],
+   "protect_format_tags": true,
+   "text": "é̂̃",
+   "visible": 1,
+   "width_em": [
+    0.55
+   ]
+  },
+  {
+   "boundaries": [
+    0,
+    1,
+    2
+   ],
+   "clusters": [
+    "​",
+    "x"
+   ],
+   "protect_format_tags": true,
+   "text": "​x",
+   "visible": 2,
+   "width_em": [
+    0.55,
+    0.55
+   ]
+  }
+ ],
+ "language_mode": [
+  {
+   "mode": "bilingual",
+   "result": {
+    "value": {
+     "mode": "bilingual",
+     "source_enabled": true,
+     "translated_enabled": true
+    }
+   }
+  },
+  {
+   "mode": "original",
+   "result": {
+    "value": {
+     "mode": "original",
+     "source_enabled": true,
+     "translated_enabled": false
+    }
+   }
+  },
+  {
+   "mode": "translated",
+   "result": {
+    "value": {
+     "mode": "translated",
+     "source_enabled": false,
+     "translated_enabled": true
+    }
+   }
+  },
+  {
+   "mode": "BILINGUAL",
+   "result": {
+    "value": {
+     "mode": "bilingual",
+     "source_enabled": true,
+     "translated_enabled": true
+    }
+   }
+  },
+  {
+   "mode": " Original ",
+   "result": {
+    "value": {
+     "mode": "original",
+     "source_enabled": true,
+     "translated_enabled": false
+    }
+   }
+  },
+  {
+   "mode": "",
+   "result": {
+    "value": {
+     "mode": "bilingual",
+     "source_enabled": true,
+     "translated_enabled": true
+    }
+   }
+  },
+  {
+   "mode": null,
+   "result": {
+    "value": {
+     "mode": "bilingual",
+     "source_enabled": true,
+     "translated_enabled": true
+    }
+   }
+  },
+  {
+   "mode": "auto",
+   "result": {
+    "value": {
+     "mode": "bilingual",
+     "source_enabled": true,
+     "translated_enabled": true
+    }
+   }
+  },
+  {
+   "mode": 7,
+   "result": {
+    "value": {
+     "mode": "bilingual",
+     "source_enabled": true,
+     "translated_enabled": true
+    }
+   }
+  }
+ ],
+ "policy": [
+  {
+   "mapping": {},
+   "result": {
+    "value": {
+     "font_px": null,
+     "font_size": 22.0,
+     "inter_language_gap": 0.0,
+     "inter_language_gap_px": null,
+     "keep_manual_breaks": true,
+     "line_height": null,
+     "line_height_px": null,
+     "line_spacing": 0.0,
+     "max_duration": 7.0,
+     "max_height": null,
+     "max_height_px": null,
+     "max_height_ratio": 0.3,
+     "max_lines": 2,
+     "max_total_lines": 4,
+     "max_width": 640.0,
+     "min_duration": 1.0,
+     "names": [],
+     "phrases": [],
+     "protect_format_tags": true,
+     "read_speed_limits": {
+      "en": 20.0,
+      "zh": 12.0,
+      "zh-hant": 12.0
+     },
+     "scale_x": 100.0,
+     "spacing": 0.0,
+     "spacing_px": null,
+     "terms": [],
+     "video_height": null,
+     "video_height_px": null,
+     "warn_duration": true
+    }
+   }
+  },
+  {
+   "mapping": {
+    "width": 320
+   },
+   "result": {
+    "value": {
+     "font_px": null,
+     "font_size": 22.0,
+     "inter_language_gap": 0.0,
+     "inter_language_gap_px": null,
+     "keep_manual_breaks": true,
+     "line_height": null,
+     "line_height_px": null,
+     "line_spacing": 0.0,
+     "max_duration": 7.0,
+     "max_height": null,
+     "max_height_px": null,
+     "max_height_ratio": 0.3,
+     "max_lines": 2,
+     "max_total_lines": 4,
+     "max_width": 320,
+     "min_duration": 1.0,
+     "names": [],
+     "phrases": [],
+     "protect_format_tags": true,
+     "read_speed_limits": {
+      "en": 20.0,
+      "zh": 12.0,
+      "zh-hant": 12.0
+     },
+     "scale_x": 100.0,
+     "spacing": 0.0,
+     "spacing_px": null,
+     "terms": [],
+     "video_height": null,
+     "video_height_px": null,
+     "warn_duration": true
+    }
+   }
+  },
+  {
+   "mapping": {
+    "available_width": 100.5,
+    "font": 30
+   },
+   "result": {
+    "value": {
+     "font_px": null,
+     "font_size": 30,
+     "inter_language_gap": 0.0,
+     "inter_language_gap_px": null,
+     "keep_manual_breaks": true,
+     "line_height": null,
+     "line_height_px": null,
+     "line_spacing": 0.0,
+     "max_duration": 7.0,
+     "max_height": null,
+     "max_height_px": null,
+     "max_height_ratio": 0.3,
+     "max_lines": 2,
+     "max_total_lines": 4,
+     "max_width": 100.5,
+     "min_duration": 1.0,
+     "names": [],
+     "phrases": [],
+     "protect_format_tags": true,
+     "read_speed_limits": {
+      "en": 20.0,
+      "zh": 12.0,
+      "zh-hant": 12.0
+     },
+     "scale_x": 100.0,
+     "spacing": 0.0,
+     "spacing_px": null,
+     "terms": [],
+     "video_height": null,
+     "video_height_px": null,
+     "warn_duration": true
+    }
+   }
+  },
+  {
+   "mapping": {
+    "font_size": 18,
+    "scale_x": 90,
+    "spacing": 1.5
+   },
+   "result": {
+    "value": {
+     "font_px": null,
+     "font_size": 18,
+     "inter_language_gap": 0.0,
+     "inter_language_gap_px": null,
+     "keep_manual_breaks": true,
+     "line_height": null,
+     "line_height_px": null,
+     "line_spacing": 0.0,
+     "max_duration": 7.0,
+     "max_height": null,
+     "max_height_px": null,
+     "max_height_ratio": 0.3,
+     "max_lines": 2,
+     "max_total_lines": 4,
+     "max_width": 640.0,
+     "min_duration": 1.0,
+     "names": [],
+     "phrases": [],
+     "protect_format_tags": true,
+     "read_speed_limits": {
+      "en": 20.0,
+      "zh": 12.0,
+      "zh-hant": 12.0
+     },
+     "scale_x": 90,
+     "spacing": 1.5,
+     "spacing_px": null,
+     "terms": [],
+     "video_height": null,
+     "video_height_px": null,
+     "warn_duration": true
+    }
+   }
+  },
+  {
+   "mapping": {
+    "height_ratio": 0.25,
+    "total_max_lines": 3,
+    "video_height": 1080
+   },
+   "result": {
+    "value": {
+     "font_px": null,
+     "font_size": 22.0,
+     "inter_language_gap": 0.0,
+     "inter_language_gap_px": null,
+     "keep_manual_breaks": true,
+     "line_height": null,
+     "line_height_px": null,
+     "line_spacing": 0.0,
+     "max_duration": 7.0,
+     "max_height": null,
+     "max_height_px": null,
+     "max_height_ratio": 0.25,
+     "max_lines": 2,
+     "max_total_lines": 3,
+     "max_width": 640.0,
+     "min_duration": 1.0,
+     "names": [],
+     "phrases": [],
+     "protect_format_tags": true,
+     "read_speed_limits": {
+      "en": 20.0,
+      "zh": 12.0,
+      "zh-hant": 12.0
+     },
+     "scale_x": 100.0,
+     "spacing": 0.0,
+     "spacing_px": null,
+     "terms": [],
+     "video_height": 1080,
+     "video_height_px": null,
+     "warn_duration": true
+    }
+   }
+  },
+  {
+   "mapping": {
+    "max_width": 0
+   },
+   "result": {
+    "error": {
+     "message": "max_width must be positive or None",
+     "type": "ValueError"
+    }
+   }
+  },
+  {
+   "mapping": {
+    "max_width": -1
+   },
+   "result": {
+    "error": {
+     "message": "max_width must be positive or None",
+     "type": "ValueError"
+    }
+   }
+  },
+  {
+   "mapping": {
+    "max_lines": 0
+   },
+   "result": {
+    "error": {
+     "message": "max_lines must be positive or None",
+     "type": "ValueError"
+    }
+   }
+  },
+  {
+   "mapping": {
+    "max_total_lines": -2
+   },
+   "result": {
+    "error": {
+     "message": "max_total_lines must be positive or None",
+     "type": "ValueError"
+    }
+   }
+  },
+  {
+   "mapping": {
+    "max_height_ratio": 0
+   },
+   "result": {
+    "error": {
+     "message": "max_height_ratio must be positive or None",
+     "type": "ValueError"
+    }
+   }
+  },
+  {
+   "mapping": {
+    "min_duration": -1
+   },
+   "result": {
+    "error": {
+     "message": "duration limits must not be negative",
+     "type": "ValueError"
+    }
+   }
+  },
+  {
+   "mapping": {
+    "terms": "Vidora"
+   },
+   "result": {
+    "value": {
+     "font_px": null,
+     "font_size": 22.0,
+     "inter_language_gap": 0.0,
+     "inter_language_gap_px": null,
+     "keep_manual_breaks": true,
+     "line_height": null,
+     "line_height_px": null,
+     "line_spacing": 0.0,
+     "max_duration": 7.0,
+     "max_height": null,
+     "max_height_px": null,
+     "max_height_ratio": 0.3,
+     "max_lines": 2,
+     "max_total_lines": 4,
+     "max_width": 640.0,
+     "min_duration": 1.0,
+     "names": [],
+     "phrases": [],
+     "protect_format_tags": true,
+     "read_speed_limits": {
+      "en": 20.0,
+      "zh": 12.0,
+      "zh-hant": 12.0
+     },
+     "scale_x": 100.0,
+     "spacing": 0.0,
+     "spacing_px": null,
+     "terms": [
+      "Vidora"
+     ],
+     "video_height": null,
+     "video_height_px": null,
+     "warn_duration": true
+    }
+   }
+  },
+  {
+   "mapping": {
+    "names": [
+     "OpenAI"
+    ],
+    "phrases": "人工智慧",
+    "terms": [
+     "Vidora",
+     7
+    ]
+   },
+   "result": {
+    "value": {
+     "font_px": null,
+     "font_size": 22.0,
+     "inter_language_gap": 0.0,
+     "inter_language_gap_px": null,
+     "keep_manual_breaks": true,
+     "line_height": null,
+     "line_height_px": null,
+     "line_spacing": 0.0,
+     "max_duration": 7.0,
+     "max_height": null,
+     "max_height_px": null,
+     "max_height_ratio": 0.3,
+     "max_lines": 2,
+     "max_total_lines": 4,
+     "max_width": 640.0,
+     "min_duration": 1.0,
+     "names": [
+      "OpenAI"
+     ],
+     "phrases": [
+      "人工智慧"
+     ],
+     "protect_format_tags": true,
+     "read_speed_limits": {
+      "en": 20.0,
+      "zh": 12.0,
+      "zh-hant": 12.0
+     },
+     "scale_x": 100.0,
+     "spacing": 0.0,
+     "spacing_px": null,
+     "terms": [
+      "Vidora",
+      "7"
+     ],
+     "video_height": null,
+     "video_height_px": null,
+     "warn_duration": true
+    }
+   }
+  },
+  {
+   "mapping": {
+    "read_speed": {
+     "en": 17,
+     "zh": 9.5
+    }
+   },
+   "result": {
+    "value": {
+     "font_px": null,
+     "font_size": 22.0,
+     "inter_language_gap": 0.0,
+     "inter_language_gap_px": null,
+     "keep_manual_breaks": true,
+     "line_height": null,
+     "line_height_px": null,
+     "line_spacing": 0.0,
+     "max_duration": 7.0,
+     "max_height": null,
+     "max_height_px": null,
+     "max_height_ratio": 0.3,
+     "max_lines": 2,
+     "max_total_lines": 4,
+     "max_width": 640.0,
+     "min_duration": 1.0,
+     "names": [],
+     "phrases": [],
+     "protect_format_tags": true,
+     "read_speed_limits": {
+      "en": 17,
+      "zh": 9.5
+     },
+     "scale_x": 100.0,
+     "spacing": 0.0,
+     "spacing_px": null,
+     "terms": [],
+     "video_height": null,
+     "video_height_px": null,
+     "warn_duration": true
+    }
+   }
+  },
+  {
+   "mapping": {
+    "font_px": 40,
+    "line_height_px": 48,
+    "spacing_px": 2
+   },
+   "result": {
+    "value": {
+     "font_px": 40,
+     "font_size": 22.0,
+     "inter_language_gap": 0.0,
+     "inter_language_gap_px": null,
+     "keep_manual_breaks": true,
+     "line_height": null,
+     "line_height_px": 48,
+     "line_spacing": 0.0,
+     "max_duration": 7.0,
+     "max_height": null,
+     "max_height_px": null,
+     "max_height_ratio": 0.3,
+     "max_lines": 2,
+     "max_total_lines": 4,
+     "max_width": 640.0,
+     "min_duration": 1.0,
+     "names": [],
+     "phrases": [],
+     "protect_format_tags": true,
+     "read_speed_limits": {
+      "en": 20.0,
+      "zh": 12.0,
+      "zh-hant": 12.0
+     },
+     "scale_x": 100.0,
+     "spacing": 0.0,
+     "spacing_px": 2,
+     "terms": [],
+     "video_height": null,
+     "video_height_px": null,
+     "warn_duration": true
+    }
+   }
+  },
+  {
+   "mapping": {
+    "inter_language_gap": 6,
+    "line_height": 30
+   },
+   "result": {
+    "value": {
+     "font_px": null,
+     "font_size": 22.0,
+     "inter_language_gap": 6,
+     "inter_language_gap_px": null,
+     "keep_manual_breaks": true,
+     "line_height": 30,
+     "line_height_px": null,
+     "line_spacing": 0.0,
+     "max_duration": 7.0,
+     "max_height": null,
+     "max_height_px": null,
+     "max_height_ratio": 0.3,
+     "max_lines": 2,
+     "max_total_lines": 4,
+     "max_width": 640.0,
+     "min_duration": 1.0,
+     "names": [],
+     "phrases": [],
+     "protect_format_tags": true,
+     "read_speed_limits": {
+      "en": 20.0,
+      "zh": 12.0,
+      "zh-hant": 12.0
+     },
+     "scale_x": 100.0,
+     "spacing": 0.0,
+     "spacing_px": null,
+     "terms": [],
+     "video_height": null,
+     "video_height_px": null,
+     "warn_duration": true
+    }
+   }
+  },
+  {
+   "mapping": {
+    "max_height": 200,
+    "max_height_px": 210
+   },
+   "result": {
+    "value": {
+     "font_px": null,
+     "font_size": 22.0,
+     "inter_language_gap": 0.0,
+     "inter_language_gap_px": null,
+     "keep_manual_breaks": true,
+     "line_height": null,
+     "line_height_px": null,
+     "line_spacing": 0.0,
+     "max_duration": 7.0,
+     "max_height": 200,
+     "max_height_px": 210,
+     "max_height_ratio": 0.3,
+     "max_lines": 2,
+     "max_total_lines": 4,
+     "max_width": 640.0,
+     "min_duration": 1.0,
+     "names": [],
+     "phrases": [],
+     "protect_format_tags": true,
+     "read_speed_limits": {
+      "en": 20.0,
+      "zh": 12.0,
+      "zh-hant": 12.0
+     },
+     "scale_x": 100.0,
+     "spacing": 0.0,
+     "spacing_px": null,
+     "terms": [],
+     "video_height": null,
+     "video_height_px": null,
+     "warn_duration": true
+    }
+   }
+  },
+  {
+   "mapping": {
+    "keep_manual_breaks": false,
+    "warn_duration": false
+   },
+   "result": {
+    "value": {
+     "font_px": null,
+     "font_size": 22.0,
+     "inter_language_gap": 0.0,
+     "inter_language_gap_px": null,
+     "keep_manual_breaks": false,
+     "line_height": null,
+     "line_height_px": null,
+     "line_spacing": 0.0,
+     "max_duration": 7.0,
+     "max_height": null,
+     "max_height_px": null,
+     "max_height_ratio": 0.3,
+     "max_lines": 2,
+     "max_total_lines": 4,
+     "max_width": 640.0,
+     "min_duration": 1.0,
+     "names": [],
+     "phrases": [],
+     "protect_format_tags": true,
+     "read_speed_limits": {
+      "en": 20.0,
+      "zh": 12.0,
+      "zh-hant": 12.0
+     },
+     "scale_x": 100.0,
+     "spacing": 0.0,
+     "spacing_px": null,
+     "terms": [],
+     "video_height": null,
+     "video_height_px": null,
+     "warn_duration": false
+    }
+   }
+  },
+  {
+   "mapping": {
+    "protect_format_tags": false
+   },
+   "result": {
+    "value": {
+     "font_px": null,
+     "font_size": 22.0,
+     "inter_language_gap": 0.0,
+     "inter_language_gap_px": null,
+     "keep_manual_breaks": true,
+     "line_height": null,
+     "line_height_px": null,
+     "line_spacing": 0.0,
+     "max_duration": 7.0,
+     "max_height": null,
+     "max_height_px": null,
+     "max_height_ratio": 0.3,
+     "max_lines": 2,
+     "max_total_lines": 4,
+     "max_width": 640.0,
+     "min_duration": 1.0,
+     "names": [],
+     "phrases": [],
+     "protect_format_tags": false,
+     "read_speed_limits": {
+      "en": 20.0,
+      "zh": 12.0,
+      "zh-hant": 12.0
+     },
+     "scale_x": 100.0,
+     "spacing": 0.0,
+     "spacing_px": null,
+     "terms": [],
+     "video_height": null,
+     "video_height_px": null,
+     "warn_duration": true
+    }
+   }
+  },
+  {
+   "mapping": {
+    "measure": 12.0
+   },
+   "result": {
+    "value": {
+     "font_px": null,
+     "font_size": 22.0,
+     "inter_language_gap": 0.0,
+     "inter_language_gap_px": null,
+     "keep_manual_breaks": true,
+     "line_height": null,
+     "line_height_px": null,
+     "line_spacing": 0.0,
+     "max_duration": 7.0,
+     "max_height": null,
+     "max_height_px": null,
+     "max_height_ratio": 0.3,
+     "max_lines": 2,
+     "max_total_lines": 4,
+     "max_width": 640.0,
+     "min_duration": 1.0,
+     "names": [],
+     "phrases": [],
+     "protect_format_tags": true,
+     "read_speed_limits": {
+      "en": 20.0,
+      "zh": 12.0,
+      "zh-hant": 12.0
+     },
+     "scale_x": 100.0,
+     "spacing": 0.0,
+     "spacing_px": null,
+     "terms": [],
+     "video_height": null,
+     "video_height_px": null,
+     "warn_duration": true
+    }
+   }
+  },
+  {
+   "mapping": {
+    "font": 26,
+    "unknown_key": "ignored"
+   },
+   "result": {
+    "value": {
+     "font_px": null,
+     "font_size": 26,
+     "inter_language_gap": 0.0,
+     "inter_language_gap_px": null,
+     "keep_manual_breaks": true,
+     "line_height": null,
+     "line_height_px": null,
+     "line_spacing": 0.0,
+     "max_duration": 7.0,
+     "max_height": null,
+     "max_height_px": null,
+     "max_height_ratio": 0.3,
+     "max_lines": 2,
+     "max_total_lines": 4,
+     "max_width": 640.0,
+     "min_duration": 1.0,
+     "names": [],
+     "phrases": [],
+     "protect_format_tags": true,
+     "read_speed_limits": {
+      "en": 20.0,
+      "zh": 12.0,
+      "zh-hant": 12.0
+     },
+     "scale_x": 100.0,
+     "spacing": 0.0,
+     "spacing_px": null,
+     "terms": [],
+     "video_height": null,
+     "video_height_px": null,
+     "warn_duration": true
+    }
+   }
+  }
+ ],
+ "segments": [
+  {
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 1500,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 200,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2
+      ],
+      "raw_lines": [
+       "你好"
+      ],
+      "reading_speed": 1.3333333333333333,
+      "text": "你好",
+      "visible_graphemes": 2,
+      "warnings": [],
+      "widths": [
+       44.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好"
+     ],
+     "source_text": "你好",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 52.8,
+     "total_lines": 2,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Hello"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "raw_lines": [
+       "Hello"
+      ],
+      "reading_speed": 3.3333333333333335,
+      "text": "Hello",
+      "visible_graphemes": 5,
+      "warnings": [],
+      "widths": [
+       60.50000000000001
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Hello"
+     ],
+     "translated_text": "Hello",
+     "warnings": []
+    }
+   },
+   "segment": {
+    "end_ms": 1500,
+    "source_text": "你好",
+    "start_ms": 0,
+    "translated_text": "Hello"
+   }
+  },
+  {
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 20,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 200,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2
+      ],
+      "raw_lines": [
+       "你好"
+      ],
+      "reading_speed": 200.0,
+      "text": "你好",
+      "visible_graphemes": 2,
+      "warnings": [
+       {
+        "code": "reading_speed_exceeded",
+        "details": {
+         "duration_seconds": 0.01,
+         "limit": 12.0,
+         "speed": 200.0
+        },
+        "language": "zh",
+        "message": "This zh field is approximately 200.00 visible graphemes/second, above the configured limit of 12.00.",
+        "severity": "warning"
+       },
+       {
+        "code": "duration_too_short",
+        "details": {
+         "duration_seconds": 0.01,
+         "minimum": 1.0
+        },
+        "language": "zh",
+        "message": "The subtitle is displayed for 0.01 seconds, shorter than the 1.00-second quality-check threshold.",
+        "severity": "warning"
+       }
+      ],
+      "widths": [
+       44.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好"
+     ],
+     "source_text": "你好",
+     "start_ms": 10,
+     "timing_preserved": true,
+     "total_height": 52.8,
+     "total_lines": 2,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Hello"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "raw_lines": [
+       "Hello"
+      ],
+      "reading_speed": 500.0,
+      "text": "Hello",
+      "visible_graphemes": 5,
+      "warnings": [
+       {
+        "code": "reading_speed_exceeded",
+        "details": {
+         "duration_seconds": 0.01,
+         "limit": 20.0,
+         "speed": 500.0
+        },
+        "language": "en",
+        "message": "This en field is approximately 500.00 visible graphemes/second, above the configured limit of 20.00.",
+        "severity": "warning"
+       },
+       {
+        "code": "duration_too_short",
+        "details": {
+         "duration_seconds": 0.01,
+         "minimum": 1.0
+        },
+        "language": "en",
+        "message": "The subtitle is displayed for 0.01 seconds, shorter than the 1.00-second quality-check threshold.",
+        "severity": "warning"
+       }
+      ],
+      "widths": [
+       60.50000000000001
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Hello"
+     ],
+     "translated_text": "Hello",
+     "warnings": [
+      {
+       "code": "reading_speed_exceeded",
+       "details": {
+        "duration_seconds": 0.01,
+        "limit": 12.0,
+        "speed": 200.0
+       },
+       "language": "zh",
+       "message": "This zh field is approximately 200.00 visible graphemes/second, above the configured limit of 12.00.",
+       "severity": "warning"
+      },
+      {
+       "code": "duration_too_short",
+       "details": {
+        "duration_seconds": 0.01,
+        "minimum": 1.0
+       },
+       "language": "zh",
+       "message": "The subtitle is displayed for 0.01 seconds, shorter than the 1.00-second quality-check threshold.",
+       "severity": "warning"
+      },
+      {
+       "code": "reading_speed_exceeded",
+       "details": {
+        "duration_seconds": 0.01,
+        "limit": 20.0,
+        "speed": 500.0
+       },
+       "language": "en",
+       "message": "This en field is approximately 500.00 visible graphemes/second, above the configured limit of 20.00.",
+       "severity": "warning"
+      },
+      {
+       "code": "duration_too_short",
+       "details": {
+        "duration_seconds": 0.01,
+        "minimum": 1.0
+       },
+       "language": "en",
+       "message": "The subtitle is displayed for 0.01 seconds, shorter than the 1.00-second quality-check threshold.",
+       "severity": "warning"
+      }
+     ]
+    }
+   },
+   "segment": {
+    "end": 20,
+    "original_text": "你好",
+    "start": 10,
+    "translated_text": "Hello"
+   }
+  },
+  {
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": null,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 200,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2
+      ],
+      "raw_lines": [
+       "你好"
+      ],
+      "reading_speed": null,
+      "text": "你好",
+      "visible_graphemes": 2,
+      "warnings": [],
+      "widths": [
+       44.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好"
+     ],
+     "source_text": "你好",
+     "start_ms": null,
+     "timing_preserved": true,
+     "total_height": 52.8,
+     "total_lines": 2,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Hello"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "raw_lines": [
+       "Hello"
+      ],
+      "reading_speed": null,
+      "text": "Hello",
+      "visible_graphemes": 5,
+      "warnings": [],
+      "widths": [
+       60.50000000000001
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Hello"
+     ],
+     "translated_text": "Hello",
+     "warnings": []
+    }
+   },
+   "segment": {
+    "text": "你好",
+    "translated_text": "Hello"
+   }
+  },
+  {
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 1000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 200,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2
+      ],
+      "raw_lines": [
+       "你好"
+      ],
+      "reading_speed": 2.0,
+      "text": "你好",
+      "visible_graphemes": 2,
+      "warnings": [],
+      "widths": [
+       44.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好"
+     ],
+     "source_text": "你好",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 26.4,
+     "total_lines": 1,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": null,
+      "lines": [],
+      "python_offsets": [
+       0
+      ],
+      "raw_lines": [],
+      "reading_speed": 0.0,
+      "text": "",
+      "visible_graphemes": 0,
+      "warnings": [],
+      "widths": []
+     },
+     "translated_breaks": [],
+     "translated_lines": [],
+     "translated_text": "",
+     "warnings": []
+    }
+   },
+   "segment": {
+    "end_ms": 1000,
+    "source_text": "你好",
+    "start_ms": 0,
+    "target_text": "Hello"
+   }
+  },
+  {
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": null,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 200,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": null,
+      "lines": [],
+      "python_offsets": [
+       0
+      ],
+      "raw_lines": [],
+      "reading_speed": null,
+      "text": "",
+      "visible_graphemes": 0,
+      "warnings": [],
+      "widths": []
+     },
+     "source_breaks": [],
+     "source_lines": [],
+     "source_text": "",
+     "start_ms": null,
+     "timing_preserved": true,
+     "total_height": 0.0,
+     "total_lines": 0,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": null,
+      "lines": [],
+      "python_offsets": [
+       0
+      ],
+      "raw_lines": [],
+      "reading_speed": null,
+      "text": "",
+      "visible_graphemes": 0,
+      "warnings": [],
+      "widths": []
+     },
+     "translated_breaks": [],
+     "translated_lines": [],
+     "translated_text": "",
+     "warnings": []
+    }
+   },
+   "segment": {}
+  }
+ ],
+ "subtitle": [
+  {
+   "kwargs": {
+    "end_ms": 2000,
+    "start_ms": 0
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 2000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2
+      ],
+      "raw_lines": [
+       "你好"
+      ],
+      "reading_speed": 1.0,
+      "text": "你好",
+      "visible_graphemes": 2,
+      "warnings": [],
+      "widths": [
+       44.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好"
+     ],
+     "source_text": "你好",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 52.8,
+     "total_lines": 2,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Hello"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "raw_lines": [
+       "Hello"
+      ],
+      "reading_speed": 2.5,
+      "text": "Hello",
+      "visible_graphemes": 5,
+      "warnings": [],
+      "widths": [
+       60.50000000000001
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Hello"
+     ],
+     "translated_text": "Hello",
+     "warnings": []
+    }
+   },
+   "source": "你好",
+   "translated": "Hello"
+  },
+  {
+   "kwargs": {
+    "end_ms": 3000,
+    "start_ms": 1000
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 3000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "這是一段很長的中文句子，用來測試雙語字幕的排版行為。"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11,
+       12,
+       13,
+       14,
+       15,
+       16,
+       17,
+       18,
+       19,
+       20,
+       21,
+       22,
+       23,
+       24,
+       25,
+       26
+      ],
+      "raw_lines": [
+       "這是一段很長的中文句子，用來測試雙語字幕的排版行為。"
+      ],
+      "reading_speed": 13.0,
+      "text": "這是一段很長的中文句子，用來測試雙語字幕的排版行為。",
+      "visible_graphemes": 26,
+      "warnings": [
+       {
+        "code": "reading_speed_exceeded",
+        "details": {
+         "duration_seconds": 2.0,
+         "limit": 12.0,
+         "speed": 13.0
+        },
+        "language": "zh",
+        "message": "This zh field is approximately 13.00 visible graphemes/second, above the configured limit of 12.00.",
+        "severity": "warning"
+       }
+      ],
+      "widths": [
+       572.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "這是一段很長的中文句子，用來測試雙語字幕的排版行為。"
+     ],
+     "source_text": "這是一段很長的中文句子，用來測試雙語字幕的排版行為。",
+     "start_ms": 1000,
+     "timing_preserved": true,
+     "total_height": 79.19999999999999,
+     "total_lines": 3,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [
+       32
+      ],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "This is a long English sentence",
+       "used to test bilingual layout."
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11,
+       12,
+       13,
+       14,
+       15,
+       16,
+       17,
+       18,
+       19,
+       20,
+       21,
+       22,
+       23,
+       24,
+       25,
+       26,
+       27,
+       28,
+       29,
+       30,
+       31,
+       32,
+       33,
+       34,
+       35,
+       36,
+       37,
+       38,
+       39,
+       40,
+       41,
+       42,
+       43,
+       44,
+       45,
+       46,
+       47,
+       48,
+       49,
+       50,
+       51,
+       52,
+       53,
+       54,
+       55,
+       56,
+       57,
+       58,
+       59,
+       60,
+       61,
+       62
+      ],
+      "raw_lines": [
+       "This is a long English sentence ",
+       "used to test bilingual layout."
+      ],
+      "reading_speed": 26.0,
+      "text": "This is a long English sentence used to test bilingual layout.",
+      "visible_graphemes": 52,
+      "warnings": [
+       {
+        "code": "reading_speed_exceeded",
+        "details": {
+         "duration_seconds": 2.0,
+         "limit": 20.0,
+         "speed": 26.0
+        },
+        "language": "en",
+        "message": "This en field is approximately 26.00 visible graphemes/second, above the configured limit of 20.00.",
+        "severity": "warning"
+       }
+      ],
+      "widths": [
+       347.6,
+       336.6
+      ]
+     },
+     "translated_breaks": [
+      32
+     ],
+     "translated_lines": [
+      "This is a long English sentence",
+      "used to test bilingual layout."
+     ],
+     "translated_text": "This is a long English sentence used to test bilingual layout.",
+     "warnings": [
+      {
+       "code": "reading_speed_exceeded",
+       "details": {
+        "duration_seconds": 2.0,
+        "limit": 12.0,
+        "speed": 13.0
+       },
+       "language": "zh",
+       "message": "This zh field is approximately 13.00 visible graphemes/second, above the configured limit of 12.00.",
+       "severity": "warning"
+      },
+      {
+       "code": "reading_speed_exceeded",
+       "details": {
+        "duration_seconds": 2.0,
+        "limit": 20.0,
+        "speed": 26.0
+       },
+       "language": "en",
+       "message": "This en field is approximately 26.00 visible graphemes/second, above the configured limit of 20.00.",
+       "severity": "warning"
+      }
+     ]
+    }
+   },
+   "source": "這是一段很長的中文句子，用來測試雙語字幕的排版行為。",
+   "translated": "This is a long English sentence used to test bilingual layout."
+  },
+  {
+   "kwargs": {
+    "end_ms": 1000,
+    "start_ms": 1000
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 1000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2
+      ],
+      "raw_lines": [
+       "你好"
+      ],
+      "reading_speed": null,
+      "text": "你好",
+      "visible_graphemes": 2,
+      "warnings": [],
+      "widths": [
+       44.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好"
+     ],
+     "source_text": "你好",
+     "start_ms": 1000,
+     "timing_preserved": true,
+     "total_height": 52.8,
+     "total_lines": 2,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Hello"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "raw_lines": [
+       "Hello"
+      ],
+      "reading_speed": null,
+      "text": "Hello",
+      "visible_graphemes": 5,
+      "warnings": [],
+      "widths": [
+       60.50000000000001
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Hello"
+     ],
+     "translated_text": "Hello",
+     "warnings": [
+      {
+       "code": "invalid_timing",
+       "details": {
+        "duration_seconds": 0.0,
+        "end_ms": 1000,
+        "start_ms": 1000
+       },
+       "language": null,
+       "message": "Cue timing must have a positive duration for reading-speed checks; the original timing values were preserved.",
+       "severity": "warning"
+      }
+     ]
+    }
+   },
+   "source": "你好",
+   "translated": "Hello"
+  },
+  {
+   "kwargs": {
+    "end_ms": 1000,
+    "start_ms": 3000
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 1000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2
+      ],
+      "raw_lines": [
+       "你好"
+      ],
+      "reading_speed": null,
+      "text": "你好",
+      "visible_graphemes": 2,
+      "warnings": [],
+      "widths": [
+       44.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好"
+     ],
+     "source_text": "你好",
+     "start_ms": 3000,
+     "timing_preserved": true,
+     "total_height": 52.8,
+     "total_lines": 2,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Hello"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "raw_lines": [
+       "Hello"
+      ],
+      "reading_speed": null,
+      "text": "Hello",
+      "visible_graphemes": 5,
+      "warnings": [],
+      "widths": [
+       60.50000000000001
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Hello"
+     ],
+     "translated_text": "Hello",
+     "warnings": [
+      {
+       "code": "invalid_timing",
+       "details": {
+        "duration_seconds": -2.0,
+        "end_ms": 1000,
+        "start_ms": 3000
+       },
+       "language": null,
+       "message": "Cue timing must have a positive duration for reading-speed checks; the original timing values were preserved.",
+       "severity": "warning"
+      }
+     ]
+    }
+   },
+   "source": "你好",
+   "translated": "Hello"
+  },
+  {
+   "kwargs": {},
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": null,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2
+      ],
+      "raw_lines": [
+       "你好"
+      ],
+      "reading_speed": null,
+      "text": "你好",
+      "visible_graphemes": 2,
+      "warnings": [],
+      "widths": [
+       44.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好"
+     ],
+     "source_text": "你好",
+     "start_ms": null,
+     "timing_preserved": true,
+     "total_height": 52.8,
+     "total_lines": 2,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Hello"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "raw_lines": [
+       "Hello"
+      ],
+      "reading_speed": null,
+      "text": "Hello",
+      "visible_graphemes": 5,
+      "warnings": [],
+      "widths": [
+       60.50000000000001
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Hello"
+     ],
+     "translated_text": "Hello",
+     "warnings": []
+    }
+   },
+   "source": "你好",
+   "translated": "Hello"
+  },
+  {
+   "kwargs": {},
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": null,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": null,
+      "lines": [],
+      "python_offsets": [
+       0
+      ],
+      "raw_lines": [],
+      "reading_speed": null,
+      "text": "",
+      "visible_graphemes": 0,
+      "warnings": [],
+      "widths": []
+     },
+     "source_breaks": [],
+     "source_lines": [],
+     "source_text": "",
+     "start_ms": null,
+     "timing_preserved": true,
+     "total_height": 0.0,
+     "total_lines": 0,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": null,
+      "lines": [],
+      "python_offsets": [
+       0
+      ],
+      "raw_lines": [],
+      "reading_speed": null,
+      "text": "",
+      "visible_graphemes": 0,
+      "warnings": [],
+      "widths": []
+     },
+     "translated_breaks": [],
+     "translated_lines": [],
+     "translated_text": "",
+     "warnings": []
+    }
+   },
+   "source": "",
+   "translated": ""
+  },
+  {
+   "kwargs": {
+    "end_ms": 500,
+    "start_ms": 0
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 500,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2
+      ],
+      "raw_lines": [
+       "你好"
+      ],
+      "reading_speed": 4.0,
+      "text": "你好",
+      "visible_graphemes": 2,
+      "warnings": [
+       {
+        "code": "duration_too_short",
+        "details": {
+         "duration_seconds": 0.5,
+         "minimum": 1.0
+        },
+        "language": "zh",
+        "message": "The subtitle is displayed for 0.50 seconds, shorter than the 1.00-second quality-check threshold.",
+        "severity": "warning"
+       }
+      ],
+      "widths": [
+       44.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好"
+     ],
+     "source_text": "你好",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 26.4,
+     "total_lines": 1,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": null,
+      "lines": [],
+      "python_offsets": [
+       0
+      ],
+      "raw_lines": [],
+      "reading_speed": 0.0,
+      "text": "",
+      "visible_graphemes": 0,
+      "warnings": [],
+      "widths": []
+     },
+     "translated_breaks": [],
+     "translated_lines": [],
+     "translated_text": "",
+     "warnings": [
+      {
+       "code": "duration_too_short",
+       "details": {
+        "duration_seconds": 0.5,
+        "minimum": 1.0
+       },
+       "language": "zh",
+       "message": "The subtitle is displayed for 0.50 seconds, shorter than the 1.00-second quality-check threshold.",
+       "severity": "warning"
+      }
+     ]
+    }
+   },
+   "source": "你好",
+   "translated": ""
+  },
+  {
+   "kwargs": {
+    "end_ms": 9000,
+    "start_ms": 0
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 9000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": null,
+      "lines": [],
+      "python_offsets": [
+       0
+      ],
+      "raw_lines": [],
+      "reading_speed": 0.0,
+      "text": "",
+      "visible_graphemes": 0,
+      "warnings": [],
+      "widths": []
+     },
+     "source_breaks": [],
+     "source_lines": [],
+     "source_text": "",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 26.4,
+     "total_lines": 1,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Hello"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "raw_lines": [
+       "Hello"
+      ],
+      "reading_speed": 0.5555555555555556,
+      "text": "Hello",
+      "visible_graphemes": 5,
+      "warnings": [
+       {
+        "code": "duration_too_long",
+        "details": {
+         "duration_seconds": 9.0,
+         "maximum": 7.0
+        },
+        "language": "en",
+        "message": "The subtitle is displayed for 9.00 seconds, longer than the 7.00-second quality-check threshold.",
+        "severity": "warning"
+       }
+      ],
+      "widths": [
+       60.50000000000001
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Hello"
+     ],
+     "translated_text": "Hello",
+     "warnings": [
+      {
+       "code": "duration_too_long",
+       "details": {
+        "duration_seconds": 9.0,
+        "maximum": 7.0
+       },
+       "language": "en",
+       "message": "The subtitle is displayed for 9.00 seconds, longer than the 7.00-second quality-check threshold.",
+       "severity": "warning"
+      }
+     ]
+    }
+   },
+   "source": "",
+   "translated": "Hello"
+  },
+  {
+   "kwargs": {
+    "end_ms": 2000,
+    "language_mode": "original",
+    "start_ms": 0
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 2000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "original",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2
+      ],
+      "raw_lines": [
+       "你好"
+      ],
+      "reading_speed": 1.0,
+      "text": "你好",
+      "visible_graphemes": 2,
+      "warnings": [],
+      "widths": [
+       44.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好"
+     ],
+     "source_text": "你好",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 26.4,
+     "total_lines": 1,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [],
+      "python_offsets": [
+       0
+      ],
+      "raw_lines": [],
+      "reading_speed": 0.0,
+      "text": "",
+      "visible_graphemes": 0,
+      "warnings": [],
+      "widths": []
+     },
+     "translated_breaks": [],
+     "translated_lines": [],
+     "translated_text": "Hello",
+     "warnings": []
+    }
+   },
+   "source": "你好",
+   "translated": "Hello"
+  },
+  {
+   "kwargs": {
+    "end_ms": 2000,
+    "language_mode": "translated",
+    "start_ms": 0
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 2000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "translated",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": null,
+      "lines": [],
+      "python_offsets": [
+       0
+      ],
+      "raw_lines": [],
+      "reading_speed": 0.0,
+      "text": "",
+      "visible_graphemes": 0,
+      "warnings": [],
+      "widths": []
+     },
+     "source_breaks": [],
+     "source_lines": [],
+     "source_text": "你好",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 26.4,
+     "total_lines": 1,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Hello"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "raw_lines": [
+       "Hello"
+      ],
+      "reading_speed": 2.5,
+      "text": "Hello",
+      "visible_graphemes": 5,
+      "warnings": [],
+      "widths": [
+       60.50000000000001
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Hello"
+     ],
+     "translated_text": "Hello",
+     "warnings": []
+    }
+   },
+   "source": "你好",
+   "translated": "Hello"
+  },
+  {
+   "kwargs": {
+    "end_ms": 2000,
+    "language_mode": "weird",
+    "start_ms": 0
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 2000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2
+      ],
+      "raw_lines": [
+       "你好"
+      ],
+      "reading_speed": 1.0,
+      "text": "你好",
+      "visible_graphemes": 2,
+      "warnings": [],
+      "widths": [
+       44.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好"
+     ],
+     "source_text": "你好",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 52.8,
+     "total_lines": 2,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Hello"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "raw_lines": [
+       "Hello"
+      ],
+      "reading_speed": 2.5,
+      "text": "Hello",
+      "visible_graphemes": 5,
+      "warnings": [],
+      "widths": [
+       60.50000000000001
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Hello"
+     ],
+     "translated_text": "Hello",
+     "warnings": []
+    }
+   },
+   "source": "你好",
+   "translated": "Hello"
+  },
+  {
+   "kwargs": {
+    "end_ms": 2000,
+    "language_mode": null,
+    "start_ms": 0
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 2000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2
+      ],
+      "raw_lines": [
+       "你好"
+      ],
+      "reading_speed": 1.0,
+      "text": "你好",
+      "visible_graphemes": 2,
+      "warnings": [],
+      "widths": [
+       44.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好"
+     ],
+     "source_text": "你好",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 52.8,
+     "total_lines": 2,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Hello"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "raw_lines": [
+       "Hello"
+      ],
+      "reading_speed": 2.5,
+      "text": "Hello",
+      "visible_graphemes": 5,
+      "warnings": [],
+      "widths": [
+       60.50000000000001
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Hello"
+     ],
+     "translated_text": "Hello",
+     "warnings": []
+    }
+   },
+   "source": "你好",
+   "translated": "Hello"
+  },
+  {
+   "kwargs": {
+    "end_ms": 4000,
+    "start_ms": 0
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 4000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [
+       3
+      ],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "來源一",
+       "來源二"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7
+      ],
+      "raw_lines": [
+       "來源一",
+       "來源二"
+      ],
+      "reading_speed": 1.5,
+      "text": "來源一\n來源二",
+      "visible_graphemes": 6,
+      "warnings": [],
+      "widths": [
+       66.0,
+       66.0
+      ]
+     },
+     "source_breaks": [
+      3
+     ],
+     "source_lines": [
+      "來源一",
+      "來源二"
+     ],
+     "source_text": "來源一\n來源二",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 105.6,
+     "total_lines": 4,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [
+       8
+      ],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Line one",
+       "Line two"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11,
+       12,
+       13,
+       14,
+       15,
+       16,
+       17
+      ],
+      "raw_lines": [
+       "Line one",
+       "Line two"
+      ],
+      "reading_speed": 3.5,
+      "text": "Line one\nLine two",
+      "visible_graphemes": 14,
+      "warnings": [],
+      "widths": [
+       91.30000000000001,
+       91.30000000000001
+      ]
+     },
+     "translated_breaks": [
+      8
+     ],
+     "translated_lines": [
+      "Line one",
+      "Line two"
+     ],
+     "translated_text": "Line one\nLine two",
+     "warnings": []
+    }
+   },
+   "source": "來源一\n來源二",
+   "translated": "Line one\nLine two"
+  },
+  {
+   "kwargs": {
+    "end_ms": 4000,
+    "source_manual_breaks": [
+     2
+    ],
+    "start_ms": 0
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 4000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": {
+      "source": [
+       2
+      ],
+      "translated": null
+     },
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [
+       2,
+       3
+      ],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "來源",
+       "一",
+       "來源二"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7
+      ],
+      "raw_lines": [
+       "來源",
+       "一",
+       "來源二"
+      ],
+      "reading_speed": 1.5,
+      "text": "來源一\n來源二",
+      "visible_graphemes": 6,
+      "warnings": [
+       {
+        "code": "max_lines_exceeded",
+        "details": {
+         "actual": 3,
+         "maximum": 2
+        },
+        "language": "zh",
+        "message": "This zh field uses 3 lines; the configured maximum is 2.",
+        "severity": "warning"
+       }
+      ],
+      "widths": [
+       44.0,
+       22.0,
+       66.0
+      ]
+     },
+     "source_breaks": [
+      2,
+      3
+     ],
+     "source_lines": [
+      "來源",
+      "一",
+      "來源二"
+     ],
+     "source_text": "來源一\n來源二",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 132.0,
+     "total_lines": 5,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [
+       8
+      ],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Line one",
+       "Line two"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11,
+       12,
+       13,
+       14,
+       15,
+       16,
+       17
+      ],
+      "raw_lines": [
+       "Line one",
+       "Line two"
+      ],
+      "reading_speed": 3.5,
+      "text": "Line one\nLine two",
+      "visible_graphemes": 14,
+      "warnings": [],
+      "widths": [
+       91.30000000000001,
+       91.30000000000001
+      ]
+     },
+     "translated_breaks": [
+      8
+     ],
+     "translated_lines": [
+      "Line one",
+      "Line two"
+     ],
+     "translated_text": "Line one\nLine two",
+     "warnings": [
+      {
+       "code": "max_lines_exceeded",
+       "details": {
+        "actual": 3,
+        "maximum": 2
+       },
+       "language": "zh",
+       "message": "This zh field uses 3 lines; the configured maximum is 2.",
+       "severity": "warning"
+      },
+      {
+       "code": "max_total_lines_exceeded",
+       "details": {
+        "actual": 5,
+        "maximum": 4
+       },
+       "language": null,
+       "message": "The bilingual cue uses 5 lines; the configured total maximum is 4.",
+       "severity": "warning"
+      }
+     ]
+    }
+   },
+   "source": "來源一\n來源二",
+   "translated": "Line one\nLine two"
+  },
+  {
+   "kwargs": {
+    "end_ms": 4000,
+    "manual_breaks": [
+     2
+    ],
+    "start_ms": 0,
+    "translated_manual_breaks": [
+     4
+    ]
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 4000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": {
+      "source": [
+       2
+      ],
+      "translated": [
+       4
+      ]
+     },
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [
+       2,
+       3
+      ],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "來源",
+       "一",
+       "來源二"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7
+      ],
+      "raw_lines": [
+       "來源",
+       "一",
+       "來源二"
+      ],
+      "reading_speed": 1.5,
+      "text": "來源一\n來源二",
+      "visible_graphemes": 6,
+      "warnings": [
+       {
+        "code": "max_lines_exceeded",
+        "details": {
+         "actual": 3,
+         "maximum": 2
+        },
+        "language": "zh",
+        "message": "This zh field uses 3 lines; the configured maximum is 2.",
+        "severity": "warning"
+       }
+      ],
+      "widths": [
+       44.0,
+       22.0,
+       66.0
+      ]
+     },
+     "source_breaks": [
+      2,
+      3
+     ],
+     "source_lines": [
+      "來源",
+      "一",
+      "來源二"
+     ],
+     "source_text": "來源一\n來源二",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 158.39999999999998,
+     "total_lines": 6,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [
+       4,
+       8
+      ],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Line",
+       "one",
+       "Line two"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11,
+       12,
+       13,
+       14,
+       15,
+       16,
+       17
+      ],
+      "raw_lines": [
+       "Line",
+       " one",
+       "Line two"
+      ],
+      "reading_speed": 3.5,
+      "text": "Line one\nLine two",
+      "visible_graphemes": 14,
+      "warnings": [
+       {
+        "code": "max_lines_exceeded",
+        "details": {
+         "actual": 3,
+         "maximum": 2
+        },
+        "language": "en",
+        "message": "This en field uses 3 lines; the configured maximum is 2.",
+        "severity": "warning"
+       }
+      ],
+      "widths": [
+       48.400000000000006,
+       36.300000000000004,
+       91.30000000000001
+      ]
+     },
+     "translated_breaks": [
+      4,
+      8
+     ],
+     "translated_lines": [
+      "Line",
+      "one",
+      "Line two"
+     ],
+     "translated_text": "Line one\nLine two",
+     "warnings": [
+      {
+       "code": "max_lines_exceeded",
+       "details": {
+        "actual": 3,
+        "maximum": 2
+       },
+       "language": "zh",
+       "message": "This zh field uses 3 lines; the configured maximum is 2.",
+       "severity": "warning"
+      },
+      {
+       "code": "max_lines_exceeded",
+       "details": {
+        "actual": 3,
+        "maximum": 2
+       },
+       "language": "en",
+       "message": "This en field uses 3 lines; the configured maximum is 2.",
+       "severity": "warning"
+      },
+      {
+       "code": "max_total_lines_exceeded",
+       "details": {
+        "actual": 6,
+        "maximum": 4
+       },
+       "language": null,
+       "message": "The bilingual cue uses 6 lines; the configured total maximum is 4.",
+       "severity": "warning"
+      }
+     ]
+    }
+   },
+   "source": "來源一\n來源二",
+   "translated": "Line one\nLine two"
+  },
+  {
+   "kwargs": {
+    "end_ms": 2000,
+    "policy": {
+     "max_total_lines": 2
+    },
+    "start_ms": 0
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 2000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 2,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "這是一段很長的中文句子，用來測試雙語字幕的排版行為。"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11,
+       12,
+       13,
+       14,
+       15,
+       16,
+       17,
+       18,
+       19,
+       20,
+       21,
+       22,
+       23,
+       24,
+       25,
+       26
+      ],
+      "raw_lines": [
+       "這是一段很長的中文句子，用來測試雙語字幕的排版行為。"
+      ],
+      "reading_speed": 13.0,
+      "text": "這是一段很長的中文句子，用來測試雙語字幕的排版行為。",
+      "visible_graphemes": 26,
+      "warnings": [
+       {
+        "code": "reading_speed_exceeded",
+        "details": {
+         "duration_seconds": 2.0,
+         "limit": 12.0,
+         "speed": 13.0
+        },
+        "language": "zh",
+        "message": "This zh field is approximately 13.00 visible graphemes/second, above the configured limit of 12.00.",
+        "severity": "warning"
+       }
+      ],
+      "widths": [
+       572.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "這是一段很長的中文句子，用來測試雙語字幕的排版行為。"
+     ],
+     "source_text": "這是一段很長的中文句子，用來測試雙語字幕的排版行為。",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 79.19999999999999,
+     "total_lines": 3,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [
+       32
+      ],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "This is a long English sentence",
+       "used to test bilingual layout."
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11,
+       12,
+       13,
+       14,
+       15,
+       16,
+       17,
+       18,
+       19,
+       20,
+       21,
+       22,
+       23,
+       24,
+       25,
+       26,
+       27,
+       28,
+       29,
+       30,
+       31,
+       32,
+       33,
+       34,
+       35,
+       36,
+       37,
+       38,
+       39,
+       40,
+       41,
+       42,
+       43,
+       44,
+       45,
+       46,
+       47,
+       48,
+       49,
+       50,
+       51,
+       52,
+       53,
+       54,
+       55,
+       56,
+       57,
+       58,
+       59,
+       60,
+       61,
+       62
+      ],
+      "raw_lines": [
+       "This is a long English sentence ",
+       "used to test bilingual layout."
+      ],
+      "reading_speed": 26.0,
+      "text": "This is a long English sentence used to test bilingual layout.",
+      "visible_graphemes": 52,
+      "warnings": [
+       {
+        "code": "reading_speed_exceeded",
+        "details": {
+         "duration_seconds": 2.0,
+         "limit": 20.0,
+         "speed": 26.0
+        },
+        "language": "en",
+        "message": "This en field is approximately 26.00 visible graphemes/second, above the configured limit of 20.00.",
+        "severity": "warning"
+       }
+      ],
+      "widths": [
+       347.6,
+       336.6
+      ]
+     },
+     "translated_breaks": [
+      32
+     ],
+     "translated_lines": [
+      "This is a long English sentence",
+      "used to test bilingual layout."
+     ],
+     "translated_text": "This is a long English sentence used to test bilingual layout.",
+     "warnings": [
+      {
+       "code": "reading_speed_exceeded",
+       "details": {
+        "duration_seconds": 2.0,
+        "limit": 12.0,
+        "speed": 13.0
+       },
+       "language": "zh",
+       "message": "This zh field is approximately 13.00 visible graphemes/second, above the configured limit of 12.00.",
+       "severity": "warning"
+      },
+      {
+       "code": "reading_speed_exceeded",
+       "details": {
+        "duration_seconds": 2.0,
+        "limit": 20.0,
+        "speed": 26.0
+       },
+       "language": "en",
+       "message": "This en field is approximately 26.00 visible graphemes/second, above the configured limit of 20.00.",
+       "severity": "warning"
+      },
+      {
+       "code": "max_total_lines_exceeded",
+       "details": {
+        "actual": 3,
+        "maximum": 2
+       },
+       "language": null,
+       "message": "The bilingual cue uses 3 lines; the configured total maximum is 2.",
+       "severity": "warning"
+      }
+     ]
+    }
+   },
+   "source": "這是一段很長的中文句子，用來測試雙語字幕的排版行為。",
+   "translated": "This is a long English sentence used to test bilingual layout."
+  },
+  {
+   "kwargs": {
+    "end_ms": 2000,
+    "policy": {
+     "max_height_ratio": 0.1,
+     "video_height": 100
+    },
+    "start_ms": 0
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 2000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.1,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": 100,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "這是一段很長的中文句子，用來測試雙語字幕的排版行為。"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11,
+       12,
+       13,
+       14,
+       15,
+       16,
+       17,
+       18,
+       19,
+       20,
+       21,
+       22,
+       23,
+       24,
+       25,
+       26
+      ],
+      "raw_lines": [
+       "這是一段很長的中文句子，用來測試雙語字幕的排版行為。"
+      ],
+      "reading_speed": 13.0,
+      "text": "這是一段很長的中文句子，用來測試雙語字幕的排版行為。",
+      "visible_graphemes": 26,
+      "warnings": [
+       {
+        "code": "reading_speed_exceeded",
+        "details": {
+         "duration_seconds": 2.0,
+         "limit": 12.0,
+         "speed": 13.0
+        },
+        "language": "zh",
+        "message": "This zh field is approximately 13.00 visible graphemes/second, above the configured limit of 12.00.",
+        "severity": "warning"
+       }
+      ],
+      "widths": [
+       572.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "這是一段很長的中文句子，用來測試雙語字幕的排版行為。"
+     ],
+     "source_text": "這是一段很長的中文句子，用來測試雙語字幕的排版行為。",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 79.19999999999999,
+     "total_lines": 3,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [
+       32
+      ],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "This is a long English sentence",
+       "used to test bilingual layout."
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11,
+       12,
+       13,
+       14,
+       15,
+       16,
+       17,
+       18,
+       19,
+       20,
+       21,
+       22,
+       23,
+       24,
+       25,
+       26,
+       27,
+       28,
+       29,
+       30,
+       31,
+       32,
+       33,
+       34,
+       35,
+       36,
+       37,
+       38,
+       39,
+       40,
+       41,
+       42,
+       43,
+       44,
+       45,
+       46,
+       47,
+       48,
+       49,
+       50,
+       51,
+       52,
+       53,
+       54,
+       55,
+       56,
+       57,
+       58,
+       59,
+       60,
+       61,
+       62
+      ],
+      "raw_lines": [
+       "This is a long English sentence ",
+       "used to test bilingual layout."
+      ],
+      "reading_speed": 26.0,
+      "text": "This is a long English sentence used to test bilingual layout.",
+      "visible_graphemes": 52,
+      "warnings": [
+       {
+        "code": "reading_speed_exceeded",
+        "details": {
+         "duration_seconds": 2.0,
+         "limit": 20.0,
+         "speed": 26.0
+        },
+        "language": "en",
+        "message": "This en field is approximately 26.00 visible graphemes/second, above the configured limit of 20.00.",
+        "severity": "warning"
+       }
+      ],
+      "widths": [
+       347.6,
+       336.6
+      ]
+     },
+     "translated_breaks": [
+      32
+     ],
+     "translated_lines": [
+      "This is a long English sentence",
+      "used to test bilingual layout."
+     ],
+     "translated_text": "This is a long English sentence used to test bilingual layout.",
+     "warnings": [
+      {
+       "code": "reading_speed_exceeded",
+       "details": {
+        "duration_seconds": 2.0,
+        "limit": 12.0,
+        "speed": 13.0
+       },
+       "language": "zh",
+       "message": "This zh field is approximately 13.00 visible graphemes/second, above the configured limit of 12.00.",
+       "severity": "warning"
+      },
+      {
+       "code": "reading_speed_exceeded",
+       "details": {
+        "duration_seconds": 2.0,
+        "limit": 20.0,
+        "speed": 26.0
+       },
+       "language": "en",
+       "message": "This en field is approximately 26.00 visible graphemes/second, above the configured limit of 20.00.",
+       "severity": "warning"
+      },
+      {
+       "code": "max_height_exceeded",
+       "details": {
+        "actual": 79.19999999999999,
+        "maximum": 10.0
+       },
+       "language": null,
+       "message": "The bilingual cue is approximately 79.20 px high, above the configured maximum of 10.00 px.",
+       "severity": "warning"
+      }
+     ]
+    }
+   },
+   "source": "這是一段很長的中文句子，用來測試雙語字幕的排版行為。",
+   "translated": "This is a long English sentence used to test bilingual layout."
+  },
+  {
+   "kwargs": {
+    "end_ms": 2000,
+    "locked_ranges": [
+     [
+      0,
+      1
+     ]
+    ],
+    "start_ms": 0
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 2000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": {
+      "source": [
+       [
+        0,
+        1
+       ]
+      ],
+      "translated": null
+     },
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2
+      ],
+      "raw_lines": [
+       "你好"
+      ],
+      "reading_speed": 1.0,
+      "text": "你好",
+      "visible_graphemes": 2,
+      "warnings": [],
+      "widths": [
+       44.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好"
+     ],
+     "source_text": "你好",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 52.8,
+     "total_lines": 2,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Hello"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "raw_lines": [
+       "Hello"
+      ],
+      "reading_speed": 2.5,
+      "text": "Hello",
+      "visible_graphemes": 5,
+      "warnings": [],
+      "widths": [
+       60.50000000000001
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Hello"
+     ],
+     "translated_text": "Hello",
+     "warnings": []
+    }
+   },
+   "source": "你好",
+   "translated": "Hello"
+  },
+  {
+   "kwargs": {
+    "end_ms": 2500.5,
+    "start_ms": "1000"
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 2500.5,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2
+      ],
+      "raw_lines": [
+       "你好"
+      ],
+      "reading_speed": 1.332889036987671,
+      "text": "你好",
+      "visible_graphemes": 2,
+      "warnings": [],
+      "widths": [
+       44.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好"
+     ],
+     "source_text": "你好",
+     "start_ms": "1000",
+     "timing_preserved": true,
+     "total_height": 52.8,
+     "total_lines": 2,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Hello"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "raw_lines": [
+       "Hello"
+      ],
+      "reading_speed": 3.332222592469177,
+      "text": "Hello",
+      "visible_graphemes": 5,
+      "warnings": [],
+      "widths": [
+       60.50000000000001
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Hello"
+     ],
+     "translated_text": "Hello",
+     "warnings": []
+    }
+   },
+   "source": "你好",
+   "translated": "Hello"
+  },
+  {
+   "kwargs": {
+    "end_ms": 2000,
+    "source_language": "zh",
+    "start_ms": 0,
+    "translated_language": "en"
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 2000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2
+      ],
+      "raw_lines": [
+       "你好"
+      ],
+      "reading_speed": 1.0,
+      "text": "你好",
+      "visible_graphemes": 2,
+      "warnings": [],
+      "widths": [
+       44.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好"
+     ],
+     "source_text": "你好",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 52.8,
+     "total_lines": 2,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Hello"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "raw_lines": [
+       "Hello"
+      ],
+      "reading_speed": 2.5,
+      "text": "Hello",
+      "visible_graphemes": 5,
+      "warnings": [],
+      "widths": [
+       60.50000000000001
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Hello"
+     ],
+     "translated_text": "Hello",
+     "warnings": []
+    }
+   },
+   "source": "你好",
+   "translated": "Hello"
+  },
+  {
+   "kwargs": {
+    "end_ms": 2000,
+    "start_ms": 0,
+    "translated_language": ""
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 2000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2
+      ],
+      "raw_lines": [
+       "你好"
+      ],
+      "reading_speed": 1.0,
+      "text": "你好",
+      "visible_graphemes": 2,
+      "warnings": [],
+      "widths": [
+       44.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好"
+     ],
+     "source_text": "你好",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 52.8,
+     "total_lines": 2,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Hello"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "raw_lines": [
+       "Hello"
+      ],
+      "reading_speed": 2.5,
+      "text": "Hello",
+      "visible_graphemes": 5,
+      "warnings": [],
+      "widths": [
+       60.50000000000001
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Hello"
+     ],
+     "translated_text": "Hello",
+     "warnings": []
+    }
+   },
+   "source": "你好",
+   "translated": "Hello"
+  },
+  {
+   "kwargs": {
+    "end_ms": 2000,
+    "start_ms": 0,
+    "translated_language": "fr"
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 2000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2
+      ],
+      "raw_lines": [
+       "你好"
+      ],
+      "reading_speed": 1.0,
+      "text": "你好",
+      "visible_graphemes": 2,
+      "warnings": [],
+      "widths": [
+       44.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好"
+     ],
+     "source_text": "你好",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 52.8,
+     "total_lines": 2,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "fr",
+      "lines": [
+       "Hello"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "raw_lines": [
+       "Hello"
+      ],
+      "reading_speed": 2.5,
+      "text": "Hello",
+      "visible_graphemes": 5,
+      "warnings": [],
+      "widths": [
+       60.50000000000001
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Hello"
+     ],
+     "translated_text": "Hello",
+     "warnings": []
+    }
+   },
+   "source": "你好",
+   "translated": "Hello"
+  },
+  {
+   "kwargs": {
+    "end_ms": 2000,
+    "protected_terms": [
+     "Vidora"
+    ],
+    "source_names": [
+     "Vidora"
+    ],
+    "start_ms": 0,
+    "translated_names": [
+     "Vidora"
+    ]
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 2000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {
+      "source_names": [
+       "Vidora"
+      ],
+      "source_protected_terms": [
+       "Vidora"
+      ],
+      "translated_names": [
+       "Vidora"
+      ],
+      "translated_protected_terms": [
+       "Vidora"
+      ]
+     },
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2
+      ],
+      "raw_lines": [
+       "你好"
+      ],
+      "reading_speed": 1.0,
+      "text": "你好",
+      "visible_graphemes": 2,
+      "warnings": [],
+      "widths": [
+       44.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好"
+     ],
+     "source_text": "你好",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 52.8,
+     "total_lines": 2,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Hello"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "raw_lines": [
+       "Hello"
+      ],
+      "reading_speed": 2.5,
+      "text": "Hello",
+      "visible_graphemes": 5,
+      "warnings": [],
+      "widths": [
+       60.50000000000001
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Hello"
+     ],
+     "translated_text": "Hello",
+     "warnings": []
+    }
+   },
+   "source": "你好",
+   "translated": "Hello"
+  },
+  {
+   "kwargs": {
+    "end_ms": null,
+    "start_ms": null
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": null,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11,
+       12,
+       13,
+       14,
+       15,
+       16,
+       17,
+       18,
+       19,
+       20,
+       21,
+       22,
+       23,
+       24,
+       25,
+       26,
+       27,
+       28,
+       29,
+       30,
+       31,
+       32,
+       33,
+       34,
+       35,
+       36,
+       37,
+       38,
+       39,
+       40,
+       41,
+       42,
+       43,
+       44,
+       45,
+       46,
+       47,
+       48,
+       49,
+       50,
+       51,
+       52,
+       53,
+       54,
+       55,
+       56,
+       57,
+       58,
+       59,
+       60,
+       61,
+       62,
+       63,
+       64,
+       65,
+       66,
+       67,
+       68,
+       69,
+       70,
+       71,
+       72,
+       73,
+       74,
+       75,
+       76,
+       77,
+       78,
+       79,
+       80,
+       81,
+       82,
+       83,
+       84,
+       85,
+       86,
+       87,
+       88,
+       89,
+       90,
+       91,
+       92,
+       93,
+       94,
+       95,
+       96,
+       97,
+       98,
+       99,
+       100,
+       101,
+       102,
+       103,
+       104,
+       105,
+       106,
+       107,
+       108,
+       109,
+       110,
+       111,
+       112,
+       113,
+       114,
+       115,
+       116,
+       117,
+       118,
+       119,
+       120,
+       121,
+       122,
+       123,
+       124,
+       125,
+       126,
+       127,
+       128,
+       129,
+       130,
+       131,
+       132,
+       133,
+       134,
+       135,
+       136,
+       137,
+       138,
+       139,
+       140,
+       141,
+       142,
+       143,
+       144,
+       145,
+       146,
+       147,
+       148,
+       149,
+       150,
+       151,
+       152,
+       153,
+       154,
+       155,
+       156,
+       157,
+       158,
+       159,
+       160,
+       161,
+       162,
+       163,
+       164,
+       165,
+       166,
+       167,
+       168,
+       169,
+       170,
+       171,
+       172,
+       173,
+       174,
+       175,
+       176,
+       177,
+       178,
+       179,
+       180,
+       181,
+       182,
+       183,
+       184,
+       185,
+       186,
+       187,
+       188,
+       189,
+       190,
+       191,
+       192,
+       193,
+       194,
+       195,
+       196,
+       197,
+       198,
+       199,
+       200
+      ],
+      "raw_lines": [
+       "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      ],
+      "reading_speed": null,
+      "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "visible_graphemes": 200,
+      "warnings": [
+       {
+        "code": "no_legal_fit",
+        "details": {
+         "reason": "protected_or_unbreakable_content"
+        },
+        "language": "en",
+        "message": "No legal width-constrained fit exists for at least one protected subtitle unit; no text was truncated.",
+        "severity": "warning"
+       },
+       {
+        "code": "no_legal_fit",
+        "details": {
+         "max_width": 640.0,
+         "reason": "manual_break_or_locked_range",
+         "width": 2420.0000000000005
+        },
+        "language": "en",
+        "message": "The preserved manual/locked layout is wider than the available width; the complete line was retained.",
+        "severity": "warning"
+       }
+      ],
+      "widths": [
+       2420.0000000000005
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+     ],
+     "source_text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+     "start_ms": null,
+     "timing_preserved": true,
+     "total_height": 52.8,
+     "total_lines": 2,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11,
+       12,
+       13,
+       14,
+       15,
+       16,
+       17,
+       18,
+       19,
+       20,
+       21,
+       22,
+       23,
+       24,
+       25,
+       26,
+       27,
+       28,
+       29,
+       30,
+       31,
+       32,
+       33,
+       34,
+       35,
+       36,
+       37,
+       38,
+       39,
+       40,
+       41,
+       42,
+       43,
+       44,
+       45,
+       46,
+       47,
+       48,
+       49,
+       50,
+       51,
+       52,
+       53,
+       54,
+       55,
+       56,
+       57,
+       58,
+       59,
+       60,
+       61,
+       62,
+       63,
+       64,
+       65,
+       66,
+       67,
+       68,
+       69,
+       70,
+       71,
+       72,
+       73,
+       74,
+       75,
+       76,
+       77,
+       78,
+       79,
+       80,
+       81,
+       82,
+       83,
+       84,
+       85,
+       86,
+       87,
+       88,
+       89,
+       90,
+       91,
+       92,
+       93,
+       94,
+       95,
+       96,
+       97,
+       98,
+       99,
+       100,
+       101,
+       102,
+       103,
+       104,
+       105,
+       106,
+       107,
+       108,
+       109,
+       110,
+       111,
+       112,
+       113,
+       114,
+       115,
+       116,
+       117,
+       118,
+       119,
+       120,
+       121,
+       122,
+       123,
+       124,
+       125,
+       126,
+       127,
+       128,
+       129,
+       130,
+       131,
+       132,
+       133,
+       134,
+       135,
+       136,
+       137,
+       138,
+       139,
+       140,
+       141,
+       142,
+       143,
+       144,
+       145,
+       146,
+       147,
+       148,
+       149,
+       150,
+       151,
+       152,
+       153,
+       154,
+       155,
+       156,
+       157,
+       158,
+       159,
+       160,
+       161,
+       162,
+       163,
+       164,
+       165,
+       166,
+       167,
+       168,
+       169,
+       170,
+       171,
+       172,
+       173,
+       174,
+       175,
+       176,
+       177,
+       178,
+       179,
+       180,
+       181,
+       182,
+       183,
+       184,
+       185,
+       186,
+       187,
+       188,
+       189,
+       190,
+       191,
+       192,
+       193,
+       194,
+       195,
+       196,
+       197,
+       198,
+       199,
+       200
+      ],
+      "raw_lines": [
+       "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+      ],
+      "reading_speed": null,
+      "text": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "visible_graphemes": 200,
+      "warnings": [
+       {
+        "code": "no_legal_fit",
+        "details": {
+         "reason": "protected_or_unbreakable_content"
+        },
+        "language": "en",
+        "message": "No legal width-constrained fit exists for at least one protected subtitle unit; no text was truncated.",
+        "severity": "warning"
+       },
+       {
+        "code": "no_legal_fit",
+        "details": {
+         "max_width": 640.0,
+         "reason": "manual_break_or_locked_range",
+         "width": 2420.0000000000005
+        },
+        "language": "en",
+        "message": "The preserved manual/locked layout is wider than the available width; the complete line was retained.",
+        "severity": "warning"
+       }
+      ],
+      "widths": [
+       2420.0000000000005
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+     ],
+     "translated_text": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+     "warnings": [
+      {
+       "code": "no_legal_fit",
+       "details": {
+        "reason": "protected_or_unbreakable_content"
+       },
+       "language": "en",
+       "message": "No legal width-constrained fit exists for at least one protected subtitle unit; no text was truncated.",
+       "severity": "warning"
+      },
+      {
+       "code": "no_legal_fit",
+       "details": {
+        "max_width": 640.0,
+        "reason": "manual_break_or_locked_range",
+        "width": 2420.0000000000005
+       },
+       "language": "en",
+       "message": "The preserved manual/locked layout is wider than the available width; the complete line was retained.",
+       "severity": "warning"
+      }
+     ]
+    }
+   },
+   "source": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "translated": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+  },
+  {
+   "kwargs": {
+    "end_ms": 100,
+    "start_ms": 0
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 100,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 640.0,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "短"
+      ],
+      "python_offsets": [
+       0,
+       1
+      ],
+      "raw_lines": [
+       "短"
+      ],
+      "reading_speed": 10.0,
+      "text": "短",
+      "visible_graphemes": 1,
+      "warnings": [
+       {
+        "code": "duration_too_short",
+        "details": {
+         "duration_seconds": 0.1,
+         "minimum": 1.0
+        },
+        "language": "zh",
+        "message": "The subtitle is displayed for 0.10 seconds, shorter than the 1.00-second quality-check threshold.",
+        "severity": "warning"
+       }
+      ],
+      "widths": [
+       22.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "短"
+     ],
+     "source_text": "短",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 52.8,
+     "total_lines": 2,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Tiny"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4
+      ],
+      "raw_lines": [
+       "Tiny"
+      ],
+      "reading_speed": 40.0,
+      "text": "Tiny",
+      "visible_graphemes": 4,
+      "warnings": [
+       {
+        "code": "reading_speed_exceeded",
+        "details": {
+         "duration_seconds": 0.1,
+         "limit": 20.0,
+         "speed": 40.0
+        },
+        "language": "en",
+        "message": "This en field is approximately 40.00 visible graphemes/second, above the configured limit of 20.00.",
+        "severity": "warning"
+       },
+       {
+        "code": "duration_too_short",
+        "details": {
+         "duration_seconds": 0.1,
+         "minimum": 1.0
+        },
+        "language": "en",
+        "message": "The subtitle is displayed for 0.10 seconds, shorter than the 1.00-second quality-check threshold.",
+        "severity": "warning"
+       }
+      ],
+      "widths": [
+       48.400000000000006
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Tiny"
+     ],
+     "translated_text": "Tiny",
+     "warnings": [
+      {
+       "code": "duration_too_short",
+       "details": {
+        "duration_seconds": 0.1,
+        "minimum": 1.0
+       },
+       "language": "zh",
+       "message": "The subtitle is displayed for 0.10 seconds, shorter than the 1.00-second quality-check threshold.",
+       "severity": "warning"
+      },
+      {
+       "code": "reading_speed_exceeded",
+       "details": {
+        "duration_seconds": 0.1,
+        "limit": 20.0,
+        "speed": 40.0
+       },
+       "language": "en",
+       "message": "This en field is approximately 40.00 visible graphemes/second, above the configured limit of 20.00.",
+       "severity": "warning"
+      },
+      {
+       "code": "duration_too_short",
+       "details": {
+        "duration_seconds": 0.1,
+        "minimum": 1.0
+       },
+       "language": "en",
+       "message": "The subtitle is displayed for 0.10 seconds, shorter than the 1.00-second quality-check threshold.",
+       "severity": "warning"
+      }
+     ]
+    }
+   },
+   "source": "短",
+   "translated": "Tiny"
+  },
+  {
+   "kwargs": {
+    "end_ms": 5000,
+    "policy": {
+     "max_width": 150
+    },
+    "start_ms": 0
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "cue_id": null,
+     "end_ms": 5000,
+     "grapheme_index_unit": "grapheme-cluster",
+     "language_mode": "bilingual",
+     "layout_options": {},
+     "layout_policy": {
+      "font_px": null,
+      "font_size": 22.0,
+      "inter_language_gap": 0.0,
+      "inter_language_gap_px": null,
+      "keep_manual_breaks": true,
+      "line_height": null,
+      "line_height_px": null,
+      "line_spacing": 0.0,
+      "max_duration": 7.0,
+      "max_height": null,
+      "max_height_px": null,
+      "max_height_ratio": 0.3,
+      "max_lines": 2,
+      "max_total_lines": 4,
+      "max_width": 150,
+      "min_duration": 1.0,
+      "names": [],
+      "phrases": [],
+      "protect_format_tags": true,
+      "read_speed_limits": {
+       "en": 20.0,
+       "zh": 12.0,
+       "zh-hant": 12.0
+      },
+      "scale_x": 100.0,
+      "spacing": 0.0,
+      "spacing_px": null,
+      "terms": [],
+      "video_height": null,
+      "video_height_px": null,
+      "warn_duration": true
+     },
+     "locked_ranges": [],
+     "manual_breaks": [],
+     "policy_version": "subtitle-layout-v1",
+     "source": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "zh",
+      "lines": [
+       "你好。世界"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "raw_lines": [
+       "你好。世界"
+      ],
+      "reading_speed": 1.0,
+      "text": "你好。世界",
+      "visible_graphemes": 5,
+      "warnings": [],
+      "widths": [
+       110.0
+      ]
+     },
+     "source_breaks": [],
+     "source_lines": [
+      "你好。世界"
+     ],
+     "source_text": "你好。世界",
+     "start_ms": 0,
+     "timing_preserved": true,
+     "total_height": 52.8,
+     "total_lines": 2,
+     "translated": {
+      "content_preserved": true,
+      "grapheme_breaks": [],
+      "grapheme_index_unit": "grapheme-cluster",
+      "language": "en",
+      "lines": [
+       "Hello. World"
+      ],
+      "python_offsets": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11,
+       12
+      ],
+      "raw_lines": [
+       "Hello. World"
+      ],
+      "reading_speed": 2.2,
+      "text": "Hello. World",
+      "visible_graphemes": 11,
+      "warnings": [],
+      "widths": [
+       135.3
+      ]
+     },
+     "translated_breaks": [],
+     "translated_lines": [
+      "Hello. World"
+     ],
+     "translated_text": "Hello. World",
+     "warnings": []
+    }
+   },
+   "source": "你好。世界",
+   "translated": "Hello. World"
+  }
+ ],
+ "text": [
+  {
+   "kwargs": {},
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": null,
+     "lines": [],
+     "python_offsets": [
+      0
+     ],
+     "raw_lines": [],
+     "reading_speed": null,
+     "text": "",
+     "visible_graphemes": 0,
+     "warnings": [],
+     "widths": []
+    }
+   },
+   "text": ""
+  },
+  {
+   "kwargs": {},
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "你好世界"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4
+     ],
+     "raw_lines": [
+      "你好世界"
+     ],
+     "reading_speed": null,
+     "text": "你好世界",
+     "visible_graphemes": 4,
+     "warnings": [],
+     "widths": [
+      88.0
+     ]
+    }
+   },
+   "text": "你好世界"
+  },
+  {
+   "kwargs": {},
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "這是一段很長的中文句子，用來測試字幕換行的行為是否正確。"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+     ],
+     "raw_lines": [
+      "這是一段很長的中文句子，用來測試字幕換行的行為是否正確。"
+     ],
+     "reading_speed": null,
+     "text": "這是一段很長的中文句子，用來測試字幕換行的行為是否正確。",
+     "visible_graphemes": 28,
+     "warnings": [],
+     "widths": [
+      616.0
+     ]
+    }
+   },
+   "text": "這是一段很長的中文句子，用來測試字幕換行的行為是否正確。"
+  },
+  {
+   "kwargs": {
+    "policy": {
+     "max_width": 200
+    }
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [
+      6,
+      12,
+      20
+     ],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "這是一段很長",
+      "的中文句子，",
+      "用來測試字幕換行",
+      "的行為是否正確。"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+     ],
+     "raw_lines": [
+      "這是一段很長",
+      "的中文句子，",
+      "用來測試字幕換行",
+      "的行為是否正確。"
+     ],
+     "reading_speed": null,
+     "text": "這是一段很長的中文句子，用來測試字幕換行的行為是否正確。",
+     "visible_graphemes": 28,
+     "warnings": [],
+     "widths": [
+      132.0,
+      132.0,
+      176.0,
+      176.0
+     ]
+    }
+   },
+   "text": "這是一段很長的中文句子，用來測試字幕換行的行為是否正確。"
+  },
+  {
+   "kwargs": {},
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "en",
+     "lines": [
+      "The quick brown fox jumps over the lazy dog"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43
+     ],
+     "raw_lines": [
+      "The quick brown fox jumps over the lazy dog"
+     ],
+     "reading_speed": null,
+     "text": "The quick brown fox jumps over the lazy dog",
+     "visible_graphemes": 35,
+     "warnings": [],
+     "widths": [
+      476.30000000000007
+     ]
+    }
+   },
+   "text": "The quick brown fox jumps over the lazy dog"
+  },
+  {
+   "kwargs": {
+    "policy": {
+     "max_width": 120
+    }
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [
+      10,
+      20,
+      26,
+      35
+     ],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "en",
+     "lines": [
+      "The quick",
+      "brown fox",
+      "jumps",
+      "over the",
+      "lazy dog"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43
+     ],
+     "raw_lines": [
+      "The quick ",
+      "brown fox ",
+      "jumps ",
+      "over the ",
+      "lazy dog"
+     ],
+     "reading_speed": null,
+     "text": "The quick brown fox jumps over the lazy dog",
+     "visible_graphemes": 35,
+     "warnings": [],
+     "widths": [
+      103.4,
+      103.4,
+      60.50000000000001,
+      91.30000000000001,
+      91.30000000000001
+     ]
+    }
+   },
+   "text": "The quick brown fox jumps over the lazy dog"
+  },
+  {
+   "kwargs": {
+    "policy": {
+     "max_width": 100
+    }
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [
+      7,
+      14,
+      22
+     ],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "en",
+     "lines": [
+      "Hello,",
+      "world!",
+      "This is",
+      "a test."
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29
+     ],
+     "raw_lines": [
+      "Hello, ",
+      "world! ",
+      "This is ",
+      "a test."
+     ],
+     "reading_speed": null,
+     "text": "Hello, world! This is a test.",
+     "visible_graphemes": 24,
+     "warnings": [],
+     "widths": [
+      68.2,
+      68.2,
+      79.2,
+      74.80000000000001
+     ]
+    }
+   },
+   "text": "Hello, world! This is a test."
+  },
+  {
+   "kwargs": {},
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [
+      3
+     ],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "第一行",
+      "第二行"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+     ],
+     "raw_lines": [
+      "第一行",
+      "第二行"
+     ],
+     "reading_speed": null,
+     "text": "第一行\n第二行",
+     "visible_graphemes": 6,
+     "warnings": [],
+     "widths": [
+      66.0,
+      66.0
+     ]
+    }
+   },
+   "text": "第一行\n第二行"
+  },
+  {
+   "kwargs": {
+    "policy": {
+     "keep_manual_breaks": false
+    }
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "第一行 第二行"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+     ],
+     "raw_lines": [
+      "第一行 第二行"
+     ],
+     "reading_speed": null,
+     "text": "第一行\n第二行",
+     "visible_graphemes": 6,
+     "warnings": [],
+     "widths": [
+      138.6
+     ]
+    }
+   },
+   "text": "第一行\n第二行"
+  },
+  {
+   "kwargs": {
+    "manual_breaks": [
+     0
+    ]
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [
+      3
+     ],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "第一行",
+      "第二行"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+     ],
+     "raw_lines": [
+      "第一行",
+      "第二行"
+     ],
+     "reading_speed": null,
+     "text": "第一行\n第二行",
+     "visible_graphemes": 6,
+     "warnings": [],
+     "widths": [
+      66.0,
+      66.0
+     ]
+    }
+   },
+   "text": "第一行\n第二行"
+  },
+  {
+   "kwargs": {
+    "policy": {
+     "max_width": 120
+    }
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [
+      3,
+      27
+     ],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "mixed",
+     "lines": [
+      "請見",
+      "https://example.com/a/b",
+      "說明"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29
+     ],
+     "raw_lines": [
+      "請見 ",
+      "https://example.com/a/b ",
+      "說明"
+     ],
+     "reading_speed": null,
+     "text": "請見 https://example.com/a/b 說明",
+     "visible_graphemes": 27,
+     "warnings": [
+      {
+       "code": "no_legal_fit",
+       "details": {
+        "reason": "protected_or_unbreakable_content"
+       },
+       "language": "mixed",
+       "message": "No legal width-constrained fit exists for at least one protected subtitle unit; no text was truncated.",
+       "severity": "warning"
+      },
+      {
+       "code": "no_legal_fit",
+       "details": {
+        "max_width": 120,
+        "reason": "manual_break_or_locked_range",
+        "width": 251.90000000000003
+       },
+       "language": "mixed",
+       "message": "The preserved manual/locked layout is wider than the available width; the complete line was retained.",
+       "severity": "warning"
+      }
+     ],
+     "widths": [
+      44.0,
+      251.90000000000003,
+      44.0
+     ]
+    }
+   },
+   "text": "請見 https://example.com/a/b 說明"
+  },
+  {
+   "kwargs": {
+    "policy": {
+     "max_width": 90
+    }
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [
+      3,
+      10
+     ],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "mixed",
+     "lines": [
+      "版本",
+      "v1.2.3",
+      "已發布"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13
+     ],
+     "raw_lines": [
+      "版本 ",
+      "v1.2.3 ",
+      "已發布"
+     ],
+     "reading_speed": null,
+     "text": "版本 v1.2.3 已發布",
+     "visible_graphemes": 11,
+     "warnings": [],
+     "widths": [
+      44.0,
+      63.800000000000004,
+      66.0
+     ]
+    }
+   },
+   "text": "版本 v1.2.3 已發布"
+  },
+  {
+   "kwargs": {
+    "policy": {
+     "max_width": 80
+    }
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [
+      3,
+      12
+     ],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "mixed",
+     "lines": [
+      "價格",
+      "1,234.50",
+      "元"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13
+     ],
+     "raw_lines": [
+      "價格 ",
+      "1,234.50 ",
+      "元"
+     ],
+     "reading_speed": null,
+     "text": "價格 1,234.50 元",
+     "visible_graphemes": 11,
+     "warnings": [
+      {
+       "code": "no_legal_fit",
+       "details": {
+        "reason": "protected_or_unbreakable_content"
+       },
+       "language": "mixed",
+       "message": "No legal width-constrained fit exists for at least one protected subtitle unit; no text was truncated.",
+       "severity": "warning"
+      },
+      {
+       "code": "no_legal_fit",
+       "details": {
+        "max_width": 80,
+        "reason": "manual_break_or_locked_range",
+        "width": 88.0
+       },
+       "language": "mixed",
+       "message": "The preserved manual/locked layout is wider than the available width; the complete line was retained.",
+       "severity": "warning"
+      }
+     ],
+     "widths": [
+      44.0,
+      88.0,
+      22.0
+     ]
+    }
+   },
+   "text": "價格 1,234.50 元"
+  },
+  {
+   "kwargs": {
+    "protected_terms": [
+     "OpenAI"
+    ]
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "mixed",
+     "lines": [
+      "OpenAI 與 Anthropic"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18
+     ],
+     "raw_lines": [
+      "OpenAI 與 Anthropic"
+     ],
+     "reading_speed": null,
+     "text": "OpenAI 與 Anthropic",
+     "visible_graphemes": 16,
+     "warnings": [],
+     "widths": [
+      216.70000000000002
+     ]
+    }
+   },
+   "text": "OpenAI 與 Anthropic"
+  },
+  {
+   "kwargs": {},
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "{\\pos(10,20)}測試文字"
+     ],
+     "python_offsets": [
+      0,
+      13,
+      14,
+      15,
+      16,
+      17
+     ],
+     "raw_lines": [
+      "{\\pos(10,20)}測試文字"
+     ],
+     "reading_speed": null,
+     "text": "{\\pos(10,20)}測試文字",
+     "visible_graphemes": 4,
+     "warnings": [],
+     "widths": [
+      88.0
+     ]
+    }
+   },
+   "text": "{\\pos(10,20)}測試文字"
+  },
+  {
+   "kwargs": {
+    "policy": {
+     "protect_format_tags": false
+    }
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "mixed",
+     "lines": [
+      "{\\pos(10,20)}測試文字"
+     ],
+     "python_offsets": [
+      0,
+      13,
+      14,
+      15,
+      16,
+      17
+     ],
+     "raw_lines": [
+      "{\\pos(10,20)}測試文字"
+     ],
+     "reading_speed": null,
+     "text": "{\\pos(10,20)}測試文字",
+     "visible_graphemes": 17,
+     "warnings": [],
+     "widths": [
+      218.9
+     ]
+    }
+   },
+   "text": "{\\pos(10,20)}測試文字"
+  },
+  {
+   "kwargs": {
+    "policy": {
+     "max_width": 60
+    }
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [
+      2,
+      4,
+      6
+     ],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "（開",
+      "括號",
+      "在行",
+      "首）"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+     ],
+     "raw_lines": [
+      "（開",
+      "括號",
+      "在行",
+      "首）"
+     ],
+     "reading_speed": null,
+     "text": "（開括號在行首）",
+     "visible_graphemes": 8,
+     "warnings": [],
+     "widths": [
+      44.0,
+      44.0,
+      44.0,
+      44.0
+     ]
+    }
+   },
+   "text": "（開括號在行首）"
+  },
+  {
+   "kwargs": {
+    "locked_ranges": [
+     [
+      0,
+      2
+     ]
+    ]
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "這是一個測試。"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+     ],
+     "raw_lines": [
+      "這是一個測試。"
+     ],
+     "reading_speed": null,
+     "text": "這是一個測試。",
+     "visible_graphemes": 7,
+     "warnings": [],
+     "widths": [
+      154.0
+     ]
+    }
+   },
+   "text": "這是一個測試。"
+  },
+  {
+   "kwargs": {
+    "locked_ranges": [
+     {
+      "end": 2,
+      "label": "keep",
+      "start": 0
+     }
+    ]
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "這是一個測試。"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+     ],
+     "raw_lines": [
+      "這是一個測試。"
+     ],
+     "reading_speed": null,
+     "text": "這是一個測試。",
+     "visible_graphemes": 7,
+     "warnings": [],
+     "widths": [
+      154.0
+     ]
+    }
+   },
+   "text": "這是一個測試。"
+  },
+  {
+   "kwargs": {
+    "policy": {
+     "max_width": 110
+    }
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [
+      6,
+      12,
+      17
+     ],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "mixed",
+     "lines": [
+      "Mixed",
+      "中英 文字",
+      "with",
+      "spaces"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23
+     ],
+     "raw_lines": [
+      "Mixed ",
+      "中英 文字 ",
+      "with ",
+      "spaces"
+     ],
+     "reading_speed": null,
+     "text": "Mixed 中英 文字 with spaces",
+     "visible_graphemes": 19,
+     "warnings": [],
+     "widths": [
+      60.50000000000001,
+      94.6,
+      48.400000000000006,
+      72.60000000000001
+     ]
+    }
+   },
+   "text": "Mixed 中英 文字 with spaces"
+  },
+  {
+   "kwargs": {
+    "policy": {
+     "max_width": 5
+    }
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "en",
+     "lines": [
+      "ab"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2
+     ],
+     "raw_lines": [
+      "ab"
+     ],
+     "reading_speed": null,
+     "text": "ab",
+     "visible_graphemes": 2,
+     "warnings": [
+      {
+       "code": "no_legal_fit",
+       "details": {
+        "reason": "protected_or_unbreakable_content"
+       },
+       "language": "en",
+       "message": "No legal width-constrained fit exists for at least one protected subtitle unit; no text was truncated.",
+       "severity": "warning"
+      },
+      {
+       "code": "no_legal_fit",
+       "details": {
+        "max_width": 5,
+        "reason": "manual_break_or_locked_range",
+        "width": 24.200000000000003
+       },
+       "language": "en",
+       "message": "The preserved manual/locked layout is wider than the available width; the complete line was retained.",
+       "severity": "warning"
+      }
+     ],
+     "widths": [
+      24.200000000000003
+     ]
+    }
+   },
+   "text": "ab"
+  },
+  {
+   "kwargs": {
+    "policy": {
+     "max_width": 40
+    }
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "en",
+     "lines": [
+      "supercalifragilisticexpialidocious"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34
+     ],
+     "raw_lines": [
+      "supercalifragilisticexpialidocious"
+     ],
+     "reading_speed": null,
+     "text": "supercalifragilisticexpialidocious",
+     "visible_graphemes": 34,
+     "warnings": [
+      {
+       "code": "no_legal_fit",
+       "details": {
+        "reason": "protected_or_unbreakable_content"
+       },
+       "language": "en",
+       "message": "No legal width-constrained fit exists for at least one protected subtitle unit; no text was truncated.",
+       "severity": "warning"
+      },
+      {
+       "code": "no_legal_fit",
+       "details": {
+        "max_width": 40,
+        "reason": "manual_break_or_locked_range",
+        "width": 411.40000000000003
+       },
+       "language": "en",
+       "message": "The preserved manual/locked layout is wider than the available width; the complete line was retained.",
+       "severity": "warning"
+      }
+     ],
+     "widths": [
+      411.40000000000003
+     ]
+    }
+   },
+   "text": "supercalifragilisticexpialidocious"
+  },
+  {
+   "kwargs": {},
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "❤️👍🏽 表情符號測試"
+     ],
+     "python_offsets": [
+      0,
+      2,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11
+     ],
+     "raw_lines": [
+      "❤️👍🏽 表情符號測試"
+     ],
+     "reading_speed": null,
+     "text": "❤️👍🏽 表情符號測試",
+     "visible_graphemes": 8,
+     "warnings": [],
+     "widths": [
+      182.6
+     ]
+    }
+   },
+   "text": "❤️👍🏽 表情符號測試"
+  },
+  {
+   "kwargs": {},
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [
+      1,
+      3,
+      5
+     ],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "en",
+     "lines": [
+      "a",
+      "b",
+      "c",
+      "d"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+     ],
+     "raw_lines": [
+      "a",
+      "b",
+      "c",
+      "d"
+     ],
+     "reading_speed": null,
+     "text": "a\r\nb\rc\nd",
+     "visible_graphemes": 4,
+     "warnings": [],
+     "widths": [
+      12.100000000000001,
+      12.100000000000001,
+      12.100000000000001,
+      12.100000000000001
+     ]
+    }
+   },
+   "text": "a\r\nb\rc\nd"
+  },
+  {
+   "kwargs": {},
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "前後空白"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+     ],
+     "raw_lines": [
+      "  前後空白  "
+     ],
+     "reading_speed": null,
+     "text": "  前後空白  ",
+     "visible_graphemes": 4,
+     "warnings": [],
+     "widths": [
+      88.0
+     ]
+    }
+   },
+   "text": "  前後空白  "
+  },
+  {
+   "kwargs": {
+    "policy": {
+     "max_width": 70
+    }
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [
+      2,
+      4,
+      6,
+      8
+     ],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "一。",
+      "二。",
+      "三。",
+      "四。",
+      "五。"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+     ],
+     "raw_lines": [
+      "一。",
+      "二。",
+      "三。",
+      "四。",
+      "五。"
+     ],
+     "reading_speed": null,
+     "text": "一。二。三。四。五。",
+     "visible_graphemes": 10,
+     "warnings": [],
+     "widths": [
+      44.0,
+      44.0,
+      44.0,
+      44.0,
+      44.0
+     ]
+    }
+   },
+   "text": "一。二。三。四。五。"
+  },
+  {
+   "kwargs": {
+    "policy": {
+     "max_lines": 1,
+     "max_width": 300
+    }
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [
+      8
+     ],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "這是一個很長的測",
+      "試句子需要換行處理"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17
+     ],
+     "raw_lines": [
+      "這是一個很長的測",
+      "試句子需要換行處理"
+     ],
+     "reading_speed": null,
+     "text": "這是一個很長的測試句子需要換行處理",
+     "visible_graphemes": 17,
+     "warnings": [],
+     "widths": [
+      176.0,
+      198.0
+     ]
+    }
+   },
+   "text": "這是一個很長的測試句子需要換行處理"
+  },
+  {
+   "kwargs": {
+    "policy": {
+     "max_width": 30
+    }
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [
+      1,
+      3,
+      4,
+      5,
+      6,
+      8,
+      9,
+      10,
+      11,
+      12,
+      14,
+      15,
+      16
+     ],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "這",
+      "是一",
+      "個",
+      "很",
+      "長",
+      "的測",
+      "試",
+      "句",
+      "子",
+      "需",
+      "要換",
+      "行",
+      "處",
+      "理"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17
+     ],
+     "raw_lines": [
+      "這",
+      "是一",
+      "個",
+      "很",
+      "長",
+      "的測",
+      "試",
+      "句",
+      "子",
+      "需",
+      "要換",
+      "行",
+      "處",
+      "理"
+     ],
+     "reading_speed": null,
+     "text": "這是一個很長的測試句子需要換行處理",
+     "visible_graphemes": 17,
+     "warnings": [
+      {
+       "code": "no_legal_fit",
+       "details": {
+        "reason": "protected_or_unbreakable_content"
+       },
+       "language": "zh",
+       "message": "No legal width-constrained fit exists for at least one protected subtitle unit; no text was truncated.",
+       "severity": "warning"
+      },
+      {
+       "code": "no_legal_fit",
+       "details": {
+        "max_width": 30,
+        "reason": "manual_break_or_locked_range",
+        "width": 44.0
+       },
+       "language": "zh",
+       "message": "The preserved manual/locked layout is wider than the available width; the complete line was retained.",
+       "severity": "warning"
+      }
+     ],
+     "widths": [
+      22.0,
+      44.0,
+      22.0,
+      22.0,
+      22.0,
+      44.0,
+      22.0,
+      22.0,
+      22.0,
+      22.0,
+      44.0,
+      22.0,
+      22.0,
+      22.0
+     ]
+    }
+   },
+   "text": "這是一個很長的測試句子需要換行處理"
+  },
+  {
+   "kwargs": {
+    "language": ""
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "en",
+     "lines": [
+      "test"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4
+     ],
+     "raw_lines": [
+      "test"
+     ],
+     "reading_speed": null,
+     "text": "test",
+     "visible_graphemes": 4,
+     "warnings": [],
+     "widths": [
+      48.400000000000006
+     ]
+    }
+   },
+   "text": "test"
+  },
+  {
+   "kwargs": {
+    "language": "en"
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "en",
+     "lines": [
+      "test"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4
+     ],
+     "raw_lines": [
+      "test"
+     ],
+     "reading_speed": null,
+     "text": "test",
+     "visible_graphemes": 4,
+     "warnings": [],
+     "widths": [
+      48.400000000000006
+     ]
+    }
+   },
+   "text": "test"
+  },
+  {
+   "kwargs": {
+    "language": "zh"
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "測試"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2
+     ],
+     "raw_lines": [
+      "測試"
+     ],
+     "reading_speed": null,
+     "text": "測試",
+     "visible_graphemes": 2,
+     "warnings": [],
+     "widths": [
+      44.0
+     ]
+    }
+   },
+   "text": "測試"
+  },
+  {
+   "kwargs": {
+    "language": null
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "テスト"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3
+     ],
+     "raw_lines": [
+      "テスト"
+     ],
+     "reading_speed": null,
+     "text": "テスト",
+     "visible_graphemes": 3,
+     "warnings": [],
+     "widths": [
+      66.0
+     ]
+    }
+   },
+   "text": "テスト"
+  },
+  {
+   "kwargs": {},
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "테스트"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3
+     ],
+     "raw_lines": [
+      "테스트"
+     ],
+     "reading_speed": null,
+     "text": "테스트",
+     "visible_graphemes": 3,
+     "warnings": [],
+     "widths": [
+      66.0
+     ]
+    }
+   },
+   "text": "테스트"
+  },
+  {
+   "kwargs": {},
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [
+      21
+     ],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "{\\an8}上字字字字字字字字字字字字字字字字字字字",
+      "字字字字字字字字字字字字字字字字字字字字字"
+     ],
+     "python_offsets": [
+      0,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47
+     ],
+     "raw_lines": [
+      "{\\an8}上字字字字字字字字字字字字字字字字字字字",
+      "字字字字字字字字字字字字字字字字字字字字字"
+     ],
+     "reading_speed": null,
+     "text": "{\\an8}上字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字",
+     "visible_graphemes": 41,
+     "warnings": [],
+     "widths": [
+      440.0,
+      462.0
+     ]
+    }
+   },
+   "text": "{\\an8}上字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字"
+  },
+  {
+   "kwargs": {},
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "en",
+     "lines": [
+      "A B  C   D"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+     ],
+     "raw_lines": [
+      "A B  C   D"
+     ],
+     "reading_speed": null,
+     "text": "A B  C   D",
+     "visible_graphemes": 4,
+     "warnings": [],
+     "widths": [
+      88.0
+     ]
+    }
+   },
+   "text": "A B  C   D"
+  },
+  {
+   "kwargs": {
+    "policy": {
+     "max_width": 150
+    }
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [
+      7,
+      10
+     ],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "zh",
+     "lines": [
+      "這是一個測試,",
+      "帶逗號",
+      "的句子。"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14
+     ],
+     "raw_lines": [
+      "這是一個測試,",
+      "帶逗號",
+      "的句子。"
+     ],
+     "reading_speed": null,
+     "text": "這是一個測試,帶逗號的句子。",
+     "visible_graphemes": 14,
+     "warnings": [],
+     "widths": [
+      139.7,
+      66.0,
+      88.0
+     ]
+    }
+   },
+   "text": "這是一個測試,帶逗號的句子。"
+  },
+  {
+   "kwargs": {
+    "policy": {
+     "max_width": 200
+    }
+   },
+   "result": {
+    "value": {
+     "content_preserved": true,
+     "grapheme_breaks": [
+      15,
+      30,
+      45,
+      60,
+      75,
+      90,
+      105,
+      120,
+      135
+     ],
+     "grapheme_index_unit": "grapheme-cluster",
+     "language": "en",
+     "lines": [
+      "word word word",
+      "word word word",
+      "word word word",
+      "word word word",
+      "word word word",
+      "word word word",
+      "word word word",
+      "word word word",
+      "word word word",
+      "word word word"
+     ],
+     "python_offsets": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56,
+      57,
+      58,
+      59,
+      60,
+      61,
+      62,
+      63,
+      64,
+      65,
+      66,
+      67,
+      68,
+      69,
+      70,
+      71,
+      72,
+      73,
+      74,
+      75,
+      76,
+      77,
+      78,
+      79,
+      80,
+      81,
+      82,
+      83,
+      84,
+      85,
+      86,
+      87,
+      88,
+      89,
+      90,
+      91,
+      92,
+      93,
+      94,
+      95,
+      96,
+      97,
+      98,
+      99,
+      100,
+      101,
+      102,
+      103,
+      104,
+      105,
+      106,
+      107,
+      108,
+      109,
+      110,
+      111,
+      112,
+      113,
+      114,
+      115,
+      116,
+      117,
+      118,
+      119,
+      120,
+      121,
+      122,
+      123,
+      124,
+      125,
+      126,
+      127,
+      128,
+      129,
+      130,
+      131,
+      132,
+      133,
+      134,
+      135,
+      136,
+      137,
+      138,
+      139,
+      140,
+      141,
+      142,
+      143,
+      144,
+      145,
+      146,
+      147,
+      148,
+      149,
+      150
+     ],
+     "raw_lines": [
+      "word word word ",
+      "word word word ",
+      "word word word ",
+      "word word word ",
+      "word word word ",
+      "word word word ",
+      "word word word ",
+      "word word word ",
+      "word word word ",
+      "word word word "
+     ],
+     "reading_speed": null,
+     "text": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ",
+     "visible_graphemes": 120,
+     "warnings": [],
+     "widths": [
+      158.4,
+      158.4,
+      158.4,
+      158.4,
+      158.4,
+      158.4,
+      158.4,
+      158.4,
+      158.4,
+      158.4
+     ]
+    }
+   },
+   "text": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word "
+  }
+ ],
+ "widths": [
+  {
+   "font_px": 22.0,
+   "protect_format_tags": true,
+   "scale_x": 100.0,
+   "spacing_px": 0.0,
+   "text": "Hello world",
+   "width": 127.60000000000001
+  },
+  {
+   "font_px": 22.0,
+   "protect_format_tags": true,
+   "scale_x": 100.0,
+   "spacing_px": 0.0,
+   "text": "你好世界",
+   "width": 88.0
+  },
+  {
+   "font_px": 22.0,
+   "protect_format_tags": true,
+   "scale_x": 90.0,
+   "spacing_px": 1.5,
+   "text": "你好world",
+   "width": 103.05000000000001
+  },
+  {
+   "font_px": 30.0,
+   "protect_format_tags": true,
+   "scale_x": 100.0,
+   "spacing_px": 0.0,
+   "text": "ＡＢＣ！",
+   "width": 120.0
+  },
+  {
+   "font_px": 44.0,
+   "protect_format_tags": true,
+   "scale_x": 80.0,
+   "spacing_px": 2.0,
+   "text": "❤️👍🏽",
+   "width": 72.4
+  },
+  {
+   "font_px": 22.0,
+   "protect_format_tags": true,
+   "scale_x": 100.0,
+   "spacing_px": 0.0,
+   "text": "á",
+   "width": 12.100000000000001
+  },
+  {
+   "font_px": 22.0,
+   "protect_format_tags": true,
+   "scale_x": 100.0,
+   "spacing_px": 0.0,
+   "text": "",
+   "width": 0
+  },
+  {
+   "font_px": 22.0,
+   "protect_format_tags": true,
+   "scale_x": 100.0,
+   "spacing_px": 0.0,
+   "text": "　",
+   "width": 6.6
+  },
+  {
+   "font_px": 22.0,
+   "protect_format_tags": true,
+   "scale_x": 100.0,
+   "spacing_px": 0.0,
+   "text": "{\\pos(1,2)}hi",
+   "width": 24.200000000000003
+  },
+  {
+   "font_px": 22.0,
+   "protect_format_tags": false,
+   "scale_x": 100.0,
+   "spacing_px": 0.0,
+   "text": "{\\pos(1,2)}hi",
+   "width": 130.9
+  }
+ ],
+ "wrap": [
+  {
+   "kwargs": {},
+   "max_width": 200,
+   "result": {
+    "value": {
+     "lines": [
+      "這是一段很長",
+      "的中文句子，",
+      "用來測試字幕換行",
+      "的行為是否正確。"
+     ],
+     "text": "這是一段很長\n的中文句子，\n用來測試字幕換行\n的行為是否正確。"
+    }
+   },
+   "text": "這是一段很長的中文句子，用來測試字幕換行的行為是否正確。"
+  },
+  {
+   "kwargs": {},
+   "max_width": 150,
+   "result": {
+    "value": {
+     "lines": [
+      "The quick",
+      "brown fox",
+      "jumps over",
+      "the lazy dog"
+     ],
+     "text": "The quick\nbrown fox\njumps over\nthe lazy dog"
+    }
+   },
+   "text": "The quick brown fox jumps over the lazy dog"
+  },
+  {
+   "kwargs": {
+    "font_px": 48,
+    "scale_x": 80,
+    "spacing_px": 2
+   },
+   "max_width": 640,
+   "result": {
+    "value": {
+     "lines": [
+      "你好"
+     ],
+     "text": "你好"
+    }
+   },
+   "text": "你好"
+  },
+  {
+   "kwargs": {
+    "protect_format_tags": false
+   },
+   "max_width": 100,
+   "result": {
+    "value": {
+     "lines": [
+      "你好，",
+      "世界"
+     ],
+     "text": "你好，\n世界"
+    }
+   },
+   "text": "你好，世界"
+  },
+  {
+   "kwargs": {},
+   "max_width": 640,
+   "result": {
+    "value": {
+     "lines": [
+      "第一行",
+      "第二行"
+     ],
+     "text": "第一行\n第二行"
+    }
+   },
+   "text": "第一行\n第二行"
+  },
+  {
+   "kwargs": {
+    "protected_terms": [
+     "Vidora"
+    ]
+   },
+   "max_width": 120,
+   "result": {
+    "value": {
+     "lines": [
+      "Vidora",
+      "is great"
+     ],
+     "text": "Vidora\nis great"
+    }
+   },
+   "text": "Vidora is great"
+  }
+ ]
+}

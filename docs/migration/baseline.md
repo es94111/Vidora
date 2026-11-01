@@ -74,6 +74,10 @@ time .venv/bin/python -m unittest discover -s tests -t .
 | `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/ai/ ./internal/corrections/ ./internal/store/`（PR-10b B1） | OK；`TestAIGolden` 14 個、`TestCorrectionsGolden` 7 個、`TestLanguageGolden` 6 個黃金樣本子測試 |
 | `scripts/export_ai.py --check`（PR-10b B1） | current；`internal/ai/testdata/ai.json` 93,959 bytes（四個區段）、`internal/store/testdata/language.json` 13,309 bytes（六個區段） |
 | `python -m unittest discover -s tests -t .`（PR-10b B1 之後） | **2,157 tests，346.972 秒，OK**；新增 `tests/test_go_ai.py` 的 12 個案例 |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/textlayout/ ./internal/segmentation/`（PR-10b B2） | OK；`TestTextLayoutGolden` 9 個區段、`TestSegmentationGolden` 6 個區段，兩者各在 0.1 秒內完成 |
+| `scripts/export_text.py --check`（PR-10b B2） | current；`internal/textlayout/testdata/layout.json` 165,552 bytes（九個區段）、`internal/segmentation/testdata/segmentation.json` 15,131 bytes（六個區段） |
+| `scripts/gen_unicode_tables.py --check`（PR-10b B2） | up to date；東亞寬度 121 段、組合類別 192 段，與 Python 3.12.14 的 Unicode 15.0.0 一致 |
+| `python -m unittest discover -s tests -t .`（PR-10b B2 之後） | **2,176 tests，350.070 秒，OK**；新增 `tests/test_go_text.py` 的 19 個案例 |
 
 2,057 是 PR-00 之前的基線；PR-00 新增 `tests/test_migration_contract.py` 的 5 個案例後為
 **2,062**。兩次皆為 OK，且舊案例沒有被刪除或跳過。
@@ -96,6 +100,13 @@ PR-10a 不改動 Python 行為，新增 `tests/test_go_jobs.py` 的 15 個案例
 1 個 Go 套件執行）。全套 2,145 tests、344.2 秒，回到 PR-08 之前的量級：`tests/test_go_jobs.py`
 只跑兩個 Go 套件，編譯快取命中後幾乎不佔時間。`internal/jobs` 的 8 個情境測試以真實 SQLCipher
 資料庫驗證 lease 回收、過期 worker 不得覆寫新結果與取消不發布部分結果，全部在 1 秒內完成。
+
+PR-10b B2 同樣不改動 Python 行為，新增 `tests/test_go_text.py` 的 19 個案例（16 個樣本語意
+斷言 + 2 個產生器漂移守門 + 1 個 Go 套件執行）。這一批的除錯成本幾乎都在「輸出正確但少了一項」：
+`reading_speed_exceeded` 完全不產生、`manual_breaks.translated` 從 `null` 變成 `[]`、每段 cue 只切
+出一片、中文字被切成半個字。這四種都不會讓程式崩潰，只會讓畫面悄悄變差，因此樣本以逐葉路徑
+diff（`collectDiffs`）回報差異，而不是只說「不相等」。兩支 Go 套件合計不到 0.2 秒，全套 Python
+由 346.972 秒增至 350.070 秒（+0.9%），增量只有編譯 `internal/textlayout` 的時間。
 
 > 為什麼重要：Go 版每個 PR 都必須證明「不是靠刪測試變綠」。
 > 判準是通過數只增不減，且 `test-matrix.md` 的每一列都仍指向存在的檔案。

@@ -8,7 +8,7 @@ PR-10b 把 `vidora/ai.py`（2,506 行）、`speech.py`、`segmentation.py`、`su
 | 切片 | 內容 | 狀態 |
 | --- | --- | --- |
 | B1 | 文字層：預算、檢索、追問正規化、字幕修正、語言選擇 | 完成 |
-| B2 | 文字排版與分段：grapheme、`display_width`、`segmentation` | 待做 |
+| B2 | 文字排版與分段：grapheme、`display_width`、`segmentation` | 完成（見 `text.md`） |
 | B3 | AI Provider、轉錄、摘要、翻譯、章節 | 待做 |
 
 B1 全部是純函式，不碰網路、不碰資料庫，因此可以用產生物件而不是 mock server 來固定契約。
