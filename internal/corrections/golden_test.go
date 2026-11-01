@@ -17,13 +17,13 @@ import (
 func TestCorrectionsGolden(t *testing.T) {
 	fixture := loadSection(t, "corrections")
 	checks := map[string]func(t *testing.T, want any){
-		"constants":      checkConstants,
-		"field_lengths":  checkFieldLengths,
-		"clean":          checkClean,
-		"clean_many":     checkCleanMany,
+		"constants":       checkConstants,
+		"field_lengths":   checkFieldLengths,
+		"clean":           checkClean,
+		"clean_many":      checkCleanMany,
 		"clean_duplicate": checkCleanDuplicate,
-		"apply":          checkApply,
-		"segments":       checkSegments,
+		"apply":           checkApply,
+		"segments":        checkSegments,
 	}
 	// internal/ai reads the other sections of the same fixture.
 	for _, name := range sortedKeys(checks) {
@@ -125,14 +125,14 @@ func checkSegments(t *testing.T, want any) {
 	corrected, totals, changed := corrections.ApplyToSegments(segments(), rules)
 	untouched, emptyTotals, emptyChanged := corrections.ApplyToSegments(segments(), nil)
 	got := map[string]any{
-		"corrected":          corrected,
-		"totals":             totals,
-		"changed":            changed,
-		"summary":            corrections.Summarise(totals, changed),
-		"untouched":          untouched,
-		"untouched_totals":   emptyTotals,
-		"untouched_changed":  emptyChanged,
-		"untouched_summary":  corrections.Summarise(emptyTotals, emptyChanged),
+		"corrected":         corrected,
+		"totals":            totals,
+		"changed":           changed,
+		"summary":           corrections.Summarise(totals, changed),
+		"untouched":         untouched,
+		"untouched_totals":  emptyTotals,
+		"untouched_changed": emptyChanged,
+		"untouched_summary": corrections.Summarise(emptyTotals, emptyChanged),
 	}
 	compare(t, want, got)
 }

@@ -126,7 +126,7 @@ func checkRAG(t *testing.T, want any) {
 			got = append(got, map[string]any{
 				"question": question,
 				"limit":    limit,
-				"matches": idsOf(ai.Retrieve(question, segments, limit)),
+				"matches":  idsOf(ai.Retrieve(question, segments, limit)),
 			})
 		}
 		compare(t, section["retrieved"], got)
@@ -164,8 +164,8 @@ func checkRAG(t *testing.T, want any) {
 	t.Run("answers", func(t *testing.T) {
 		matches := ai.Retrieve("GPU", segments, 6)
 		got := map[string]any{
-			"empty":     ai.AnswerFromContext("q", nil, nil),
-			"matches":   ai.AnswerFromContext("q", matches, nil),
+			"empty":   ai.AnswerFromContext("q", nil, nil),
+			"matches": ai.AnswerFromContext("q", matches, nil),
 			"generated": ai.AnswerFromContext("q", matches, func(question, context string) string {
 				return question + "|" + context
 			}),

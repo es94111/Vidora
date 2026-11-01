@@ -256,18 +256,18 @@ func TestJobsGolden(t *testing.T) {
 			leaseRows = append(leaseRows, []any{"<job>", lease[1]})
 		}
 		compareFixture(t, "lease", fixture, canonical(map[string]any{
-			"claimed":         claimed,
-			"second_claim":    second,
-			"heartbeat":       alive,
-			"stale_heartbeat": staleHeartbeat,
-			"reported":        reported,
-			"stale_update":    staleUpdate,
-			"checkpoint":      checkpoint,
+			"claimed":          claimed,
+			"second_claim":     second,
+			"heartbeat":        alive,
+			"stale_heartbeat":  staleHeartbeat,
+			"reported":         reported,
+			"stale_update":     staleUpdate,
+			"checkpoint":       checkpoint,
 			"stale_checkpoint": staleCheckpoint,
-			"marked":          marked,
-			"leases":          leaseRows,
-			"reclaimed":       []any{"<job>"},
-			"after_reclaim":   after,
+			"marked":           marked,
+			"leases":           leaseRows,
+			"reclaimed":        []any{"<job>"},
+			"after_reclaim":    after,
 		}, h.scrub))
 		if len(reclaimed) != 1 {
 			t.Fatalf("reclaimed = %v, want one id", reclaimed)
@@ -403,10 +403,22 @@ func TestJobsGolden(t *testing.T) {
 		jobID := textValue(job["id"])
 		missing := "00000000-0000-4000-8000-000000000000"
 		compareFixture(t, "retry_rules", fixture, canonical(map[string]any{
-			"queued_job":        h.rule(func() (bool, error) { job, err := h.store.RetryJob(context.Background(), jobID, nil); return job != nil, err }),
-			"missing_job":       h.rule(func() (bool, error) { job, err := h.store.RetryJob(context.Background(), missing, nil); return job != nil, err }),
-			"bad_finish_status": h.rule(func() (bool, error) { job, err := h.store.FinishJob(context.Background(), jobID, "worker-a", "running", "", ""); return job != nil, err }),
-			"missing_video":     h.rule(func() (bool, error) { job, err := h.store.CreateJob(context.Background(), store.JobOptions{VideoID: missing, Owner: jobOwnerPointer()}); return job != nil, err }),
+			"queued_job": h.rule(func() (bool, error) {
+				job, err := h.store.RetryJob(context.Background(), jobID, nil)
+				return job != nil, err
+			}),
+			"missing_job": h.rule(func() (bool, error) {
+				job, err := h.store.RetryJob(context.Background(), missing, nil)
+				return job != nil, err
+			}),
+			"bad_finish_status": h.rule(func() (bool, error) {
+				job, err := h.store.FinishJob(context.Background(), jobID, "worker-a", "running", "", "")
+				return job != nil, err
+			}),
+			"missing_video": h.rule(func() (bool, error) {
+				job, err := h.store.CreateJob(context.Background(), store.JobOptions{VideoID: missing, Owner: jobOwnerPointer()})
+				return job != nil, err
+			}),
 		}, h.scrub))
 	})
 	t.Run("events", func(t *testing.T) {
@@ -455,14 +467,14 @@ func TestJobsGolden(t *testing.T) {
 			t.Fatalf("add orphan event: %v", err)
 		}
 		compareFixture(t, "events", fixture, canonical(map[string]any{
-			"count":          len(listed),
-			"ordered":        ordered,
-			"event_lengths":  lengths,
-			"detail_length":  len([]rune(textValue(detail["message"]))),
-			"detail_stage":   detail["stage"],
-			"limits":         map[string]any{"event": store.MaxJobEventBytes, "detail": store.MaxJobDetailBytes},
-			"limit_clamp":    []any{clamped(0), clamped(5000)},
-			"missing_job":    orphan,
+			"count":         len(listed),
+			"ordered":       ordered,
+			"event_lengths": lengths,
+			"detail_length": len([]rune(textValue(detail["message"]))),
+			"detail_stage":  detail["stage"],
+			"limits":        map[string]any{"event": store.MaxJobEventBytes, "detail": store.MaxJobDetailBytes},
+			"limit_clamp":   []any{clamped(0), clamped(5000)},
+			"missing_job":   orphan,
 		}, h.scrub))
 	})
 	t.Run("lease_expiry", func(t *testing.T) {

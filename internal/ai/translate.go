@@ -1,0 +1,818 @@
+package ai
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// GlossaryTerm is one source → target pair of the per-video glossary.
+type GlossaryTerm struct {
+	Source string
+	Target string
+}
+
+// GlossaryTerms reads the glossary shape the API and the fixtures use.
+func GlossaryTerms(value any) []GlossaryTerm {
+	terms := []GlossaryTerm{}
+	for _, item := range mapList(value) {
+		terms = append(terms, GlossaryTerm{
+			Source: textOf(item["source"]),
+			Target: textOf(item["target"]),
+		})
+	}
+	return terms
+}
+
+// glossaryDictionary renders the glossary block; a glossary with no usable
+// pair still gets a placeholder so the prompt keeps its shape.
+func glossaryDictionary(glossary []GlossaryTerm) string {
+	lines := []string{}
+	for _, term := range glossary {
+		if term.Source != "" && term.Target != "" {
+			lines = append(lines, "- "+term.Source+" → "+term.Target)
+		}
+	}
+	if len(lines) == 0 {
+		return "（未提供）"
+	}
+	return strings.Join(lines, "\n")
+}
+
+// IDList renders a list of ids for an error message.
+func IDList(ids []int) string {
+	shown := ids
+	if len(shown) > TranslationIDLimit {
+		shown = shown[:TranslationIDLimit]
+	}
+	parts := make([]string, 0, len(shown))
+	for _, id := range shown {
+		parts = append(parts, strconv.Itoa(id))
+	}
+	text := strings.Join(parts, ", ")
+	if len(ids) > TranslationIDLimit {
+		text += fmt.Sprintf(" …等共 %d 筆", len(ids))
+	}
+	return text
+}
+
+// TranslationDetail explains a translation reply that did not line up: which
+// ids were asked for, which came back, and what the reply actually said.
+// A nil missingIDs omits the line, matching the stages that never track them.
+func TranslationDetail(expectedIDs, returnedIDs []int, raw string, blankIDs, missingIDs []int) string {
+	clipped := headRunes(raw, TranslationRawLimit)
+	lines := []string{}
+	if len(expectedIDs) > 0 {
+		lines = append(lines, fmt.Sprintf("預期字幕數：%d（id %s）", len(expectedIDs), IDList(expectedIDs)))
+	} else {
+		lines = append(lines, "預期字幕數：0")
+	}
+	lines = append(lines, "收到的 id（依回傳順序）："+orNoIDs(IDList(returnedIDs)))
+	lines = append(lines, "重複的 id："+orNoIDs(IDList(duplicatedIDs(returnedIDs))))
+	if missingIDs != nil {
+		lines = append(lines, "缺少的 id："+orNoIDs(IDList(sortedInts(missingIDs))))
+	}
+	lines = append(lines, "空白譯文的 id："+orNoIDs(IDList(blankIDs)))
+	total := utf8.RuneCountInString(raw)
+	suffix := ""
+	if total > utf8.RuneCountInString(clipped) {
+		suffix = fmt.Sprintf("，已截斷，共 %d 字元", total)
+	}
+	lines = append(lines, fmt.Sprintf("翻譯服務原始回應（%d 字元%s）：", utf8.RuneCountInString(clipped), suffix))
+	if clipped == "" {
+		lines = append(lines, "（空白）")
+	} else {
+		lines = append(lines, clipped)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func orNoIDs(text string) string {
+	if text == "" {
+		return "（無）"
+	}
+	return text
+}
+
+func duplicatedIDs(ids []int) []int {
+	counts := map[int]int{}
+	for _, id := range ids {
+		counts[id]++
+	}
+	result := []int{}
+	for id, count := range counts {
+		if count > 1 {
+			result = append(result, id)
+		}
+	}
+	return sortedInts(result)
+}
+
+func sortedInts(values []int) []int {
+	result := append([]int{}, values...)
+	for index := 1; index < len(result); index++ {
+		for back := index; back > 0 && result[back] < result[back-1]; back-- {
+			result[back], result[back-1] = result[back-1], result[back]
+		}
+	}
+	return result
+}
+
+func intRange(count int) []int {
+	result := make([]int, 0, count)
+	for index := 0; index < count; index++ {
+		result = append(result, index)
+	}
+	return result
+}
+
+// pyStrip is Python's str.strip(): the whitespace set there is wider than Go's.
+func pyStrip(text string) string {
+	return strings.TrimFunc(text, isPythonSpace)
+}
+
+func tailRunes(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	if limit < 0 {
+		limit = 0
+	}
+	return string(runes[len(runes)-limit:])
+}
+
+func splitLines(text string) []string {
+	lines := []string{}
+	start := 0
+	for index := 0; index < len(text); {
+		r, size := utf8.DecodeRuneInString(text[index:])
+		if !isLineBoundary(r) {
+			index += size
+			continue
+		}
+		lines = append(lines, text[start:index])
+		index += size
+		if r == '\r' && index < len(text) && text[index] == '\n' {
+			index++
+		}
+		start = index
+	}
+	if start < len(text) {
+		lines = append(lines, text[start:])
+	}
+	return lines
+}
+
+func isLineBoundary(r rune) bool {
+	switch r {
+	case '\n', '\r', '\v', '\f', 0x1c, 0x1d, 0x1e, 0x85, 0x2028, 0x2029:
+		return true
+	}
+	return false
+}
+
+var titlePrefixRe = regexp.MustCompile(`^(?:繁體中文|中文|標題|翻譯)\s*[：:]\s*`)
+
+// CleanTitleTranslation keeps a title reply to one plain line; models sometimes
+// wrap it in fences or prefix it with a label.
+func CleanTitleTranslation(raw string) string {
+	text := pyStrip(raw)
+	if strings.HasPrefix(text, "```") {
+		lines := splitLines(text)[1:]
+		if len(lines) > 0 && pyStrip(lines[len(lines)-1]) == "```" {
+			lines = lines[:len(lines)-1]
+		}
+		text = strings.Join(lines, "\n")
+	}
+	lines := []string{}
+	for _, line := range splitLines(text) {
+		if stripped := pyStrip(line); stripped != "" {
+			lines = append(lines, stripped)
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	text = titlePrefixRe.ReplaceAllString(lines[0], "")
+	text = strings.Trim(text, "*# \t\"'“”‘’「」『』《》")
+	return pyStrip(headRunes(collapseWhitespace(text), 160))
+}
+
+const translateSystemPrompt = "你是熟悉台灣用語的專業影片字幕譯者。"
+
+const translatePromptPrefix = "將影片逐字稿翻譯成台灣繁體中文。保留人名、產品名、程式碼和語氣；依術語表統一用詞。" +
+	"只回傳 JSON：{\"translations\":[{\"id\":0,\"text\":\"...\"}]}。" +
+	"每一個輸入 id 必須剛好回傳一次，不要合併字幕。" +
+	"每個 id 都有自己的字幕時間，只翻譯該 id 的原文；不得補完原文沒有的後續句子，或把前後 id 的意思挪到這一段。" +
+	"前文僅供判斷人名、指涉和用詞，不是待翻譯內容。若原文是不完整語句，只翻譯該片段，不自行補完。" +
+	"使用簡潔自然的字幕語句，避免解釋或冗詞，通常以約 20 個中文字為目標；仍須保留該段的重要資訊。\n"
+
+const cuePromptPrefix = "將影片字幕翻譯成台灣繁體中文。保留人名、產品名、程式碼和語氣；依術語表統一用詞。" +
+	"只回傳 JSON：{\"translations\":[{\"id\":1,\"text\":\"完整譯文\"," +
+	"\"fragments\":[{\"text\":\"譯文片段\",\"word_start\":0,\"word_end\":3}]}]}。" +
+	"每個輸入 id 必須剛好回傳一次。只翻譯該 id，不要合併不同 id。" +
+	"每個 id 都有自己的字幕時間；前文僅用於判斷語境，不是待翻譯內容。" +
+	"使用簡潔自然的字幕語句，避免解釋或冗詞，通常以約 20 個中文字為目標；仍須保留重要資訊。" +
+	"只有輸入 words 非空時才可回傳 fragments，且須按原文詞序把整段 words 完整、連續、不重疊地分配到 fragments；" +
+	"word_start/word_end 是該 cue 的 words 陣列索引，兩端皆包含。每個 fragment 的文字須完整保留對應原文內容。" +
+	"輸入沒有 words 時，省略 fragments，不得自行估計詞級時間或拆段。\n"
+
+// translatePromptContext is the glossary、context and payload tail both
+// translation prompts share.
+func translatePromptContext(dictionary, precedingContext, payload string) string {
+	return "術語表：\n" + dictionary + "\n" +
+		"前文（用於語境）：\n" + tailRunes(precedingContext, 1200) + "\n" +
+		"待翻譯片段：\n" + payload
+}
+
+type translationPair struct {
+	id   int
+	text string
+}
+
+// translationItem renders one "待翻譯片段" entry: id plus the source text.
+func translationItem(id int, text string) orderedObject {
+	return orderedObject{{"id", id}, {"text", text}}
+}
+
+// translationReplyError explains a reply the parser could not read at all.
+func translationReplyError(items []orderedObject, raw, name, message string) error {
+	ids := make([]int, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, intOf(item[0].value))
+	}
+	return &TranslationFormatError{
+		Message: fmt.Sprintf("翻譯服務回傳的內容無法解析（%s：%s），請稍後重試。", name, message),
+		Detail:  TranslationDetail(ids, []int{}, raw, []int{}, nil),
+	}
+}
+
+// translateReply decodes the “translations“ array into “(id, text)“ pairs.
+func translateReply(raw string, items []orderedObject) ([]translationPair, error) {
+	parsed, err := ParseJSONReply(raw)
+	if err != nil {
+		return nil, translationReplyError(items, raw, "JSONDecodeError", pythonJSONDecodeError(raw))
+	}
+	fields, ok := parsed.(map[string]any)
+	if !ok {
+		return nil, translationReplyError(items, raw, "AttributeError",
+			fmt.Sprintf("'%s' object has no attribute 'get'", pythonTypeName(parsed)))
+	}
+	returned := []translationPair{}
+	for _, entry := range listOf(fields["translations"]) {
+		item, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		rawID, hasID := item["id"]
+		rawText, hasText := item["text"]
+		if !hasID || !hasText {
+			continue
+		}
+		id, ok := optionalInt(rawID)
+		if !ok {
+			return nil, translationReplyError(items, raw, "ValueError",
+				pythonIntErrorMessage(pyTextOrEmpty(rawID)))
+		}
+		returned = append(returned, translationPair{id: id, text: pyStrip(textOf(rawText))})
+	}
+	return returned, nil
+}
+
+func requestTranslations(complete CompleteFunc, items []orderedObject, dictionary, precedingContext string) (string, []translationPair, error) {
+	prompt := translatePromptPrefix + translatePromptContext(dictionary, precedingContext, pyJSONValue(items))
+	raw, err := complete([]Message{
+		{Role: "system", Content: translateSystemPrompt},
+		{Role: "user", Content: prompt},
+	}, true)
+	if err != nil {
+		return "", nil, err
+	}
+	returned, err := translateReply(raw, items)
+	if err != nil {
+		return "", nil, err
+	}
+	return raw, returned, nil
+}
+
+// TranslateBatch translates whole cues and returns the new text per segment.
+func TranslateBatch(complete CompleteFunc, segments []map[string]any, glossary []GlossaryTerm, precedingContext string) ([]string, error) {
+	dictionary := glossaryDictionary(glossary)
+	items := make([]orderedObject, 0, len(segments))
+	for index, segment := range segments {
+		items = append(items, translationItem(index, textOf(segment["source_text"])))
+	}
+	raw, returned, err := requestTranslations(complete, items, dictionary, precedingContext)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[int]string{}
+	returnedIDs := make([]int, 0, len(returned))
+	for _, pair := range returned {
+		returnedIDs = append(returnedIDs, pair.id)
+		byID[pair.id] = pair.text
+	}
+	expected := intRange(len(segments))
+	blank := []int{}
+	// A blank translation is as unusable as a missing one; the cue must never
+	// be written as if its original were the Chinese result.
+	missing := []int{}
+	for _, index := range expected {
+		if text, ok := byID[index]; ok && text == "" {
+			blank = append(blank, index)
+		}
+		if byID[index] == "" {
+			missing = append(missing, index)
+		}
+	}
+	known := map[int]bool{}
+	for _, index := range expected {
+		known[index] = true
+	}
+	extra := []int{}
+	for id := range byID {
+		if !known[id] {
+			extra = append(extra, id)
+		}
+	}
+	unexpected := sortedInts(extra)
+	if len(missing) > 0 || len(unexpected) > 0 {
+		summary := fmt.Sprintf("預期 %d 筆，收到 %d 筆", len(segments), len(returned))
+		if len(missing) > 0 {
+			summary += "；缺少 id：" + IDList(missing)
+		}
+		if len(blank) > 0 {
+			summary += "；空白譯文 id：" + IDList(blank)
+		}
+		if len(unexpected) > 0 {
+			summary += "；多餘 id：" + IDList(unexpected)
+		}
+		recovered := map[int]string{}
+		if len(missing) > 0 && len(unexpected) == 0 && len(byID) == len(returned) {
+			recovered, err = recoverShortReply(complete, items, returned, missing, dictionary, precedingContext)
+			if err != nil {
+				return nil, err
+			}
+		}
+		for _, index := range expected {
+			if byID[index] != "" {
+				continue
+			}
+			if _, ok := recovered[index]; !ok {
+				return nil, &TranslationFormatError{
+					Message: fmt.Sprintf("翻譯服務未依序回傳所有字幕（%s），請稍後重試。", summary),
+					Detail:  TranslationDetail(expected, returnedIDs, raw, blank, missing),
+				}
+			}
+		}
+		for id, text := range recovered {
+			byID[id] = text
+		}
+	}
+	results := make([]string, 0, len(expected))
+	for _, index := range expected {
+		results = append(results, byID[index])
+	}
+	return results, nil
+}
+
+// recoverShortReply re-requests the subtitles a short reply left out; it
+// returns whatever was recovered.
+func recoverShortReply(complete CompleteFunc, items []orderedObject, returned []translationPair, missing []int, dictionary, precedingContext string) (map[int]string, error) {
+	needed := map[int]bool{}
+	wanted := map[int]bool{}
+	for _, id := range missing {
+		needed[id] = true
+		wanted[id] = true
+	}
+	// The reply stopped early, so its last item may be cut off as well and is
+	// asked for again, but only in the first round.
+	if len(returned) > 0 {
+		wanted[returned[len(returned)-1].id] = true
+	}
+	recovered := map[int]string{}
+	for attempt := 0; attempt < TranslationRetryLimit; attempt++ {
+		pending := itemsWhere(items, wanted)
+		_, extra, err := requestTranslations(complete, pending, dictionary, precedingContext)
+		if err != nil {
+			if _, ok := err.(*TranslationFormatError); ok {
+				break
+			}
+			return nil, err
+		}
+		for _, pair := range extra {
+			if wanted[pair.id] && pair.text != "" {
+				recovered[pair.id] = pair.text
+				delete(needed, pair.id)
+			}
+		}
+		if len(needed) == 0 {
+			break
+		}
+		wanted = map[int]bool{}
+		for id := range needed {
+			wanted[id] = true
+		}
+	}
+	return recovered, nil
+}
+
+func itemsWhere(items []orderedObject, wanted map[int]bool) []orderedObject {
+	pending := []orderedObject{}
+	for _, item := range items {
+		if wanted[intOf(item[0].value)] {
+			pending = append(pending, item)
+		}
+	}
+	return pending
+}
+
+// TranslateTitle renders one source title as a short Traditional Chinese
+// title, or "" when the model left it unchanged.
+func TranslateTitle(complete CompleteFunc, title any) (string, error) {
+	source := headRunes(collapseWhitespace(textOf(title)), 160)
+	if source == "" {
+		return "", nil
+	}
+	raw, err := complete([]Message{
+		{Role: "system", Content: "你是熟悉台灣用語的專業影片標題譯者。"},
+		{Role: "user", Content: "把下面的影片標題翻譯成自然、精簡的台灣繁體中文。" +
+			"保留人名、品牌、產品名、程式碼、專有名詞與數字；不要加引號、說明或原始標題。" +
+			"只回傳翻譯後的一行標題。\n" +
+			"標題：" + source},
+	}, false)
+	if err != nil {
+		return "", err
+	}
+	translated := CleanTitleTranslation(raw)
+	if translated == source {
+		return "", nil
+	}
+	return translated, nil
+}
+
+// cueReply keeps the decoded cue translations in reply order, because the last
+// inserted id decides which already-answered cue is asked for again.
+type cueReply struct {
+	byID  map[int]map[string]any
+	order []int
+}
+
+// requestCueTranslations asks the model for cue translations and returns its
+// raw reply with the entries keyed by id.
+func requestCueTranslations(complete CompleteFunc, items []orderedObject, dictionary, precedingContext string) (string, cueReply, error) {
+	reply := cueReply{byID: map[int]map[string]any{}}
+	prompt := cuePromptPrefix + translatePromptContext(dictionary, precedingContext, pyJSONValue(items))
+	raw, err := complete([]Message{
+		{Role: "system", Content: translateSystemPrompt},
+		{Role: "user", Content: prompt},
+	}, true)
+	if err != nil {
+		return "", reply, err
+	}
+	ids := make([]int, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, intOf(item[0].value))
+	}
+	parsed, parseErr := ParseJSONReply(raw)
+	if parseErr != nil {
+		return "", reply, &TranslationFormatError{
+			Message: fmt.Sprintf("翻譯服務回傳的內容無法解析（JSONDecodeError：%s），請稍後重試。",
+				pythonJSONDecodeError(raw)),
+			Detail: TranslationDetail(ids, []int{}, raw, []int{}, nil),
+		}
+	}
+	fields, ok := parsed.(map[string]any)
+	if !ok {
+		return "", reply, &TranslationFormatError{
+			Message: fmt.Sprintf("翻譯服務回傳的內容無法解析（AttributeError：'%s' object has no attribute 'get'），請稍後重試。",
+				pythonTypeName(parsed)),
+			Detail: TranslationDetail(ids, []int{}, raw, []int{}, nil),
+		}
+	}
+	for _, entry := range listOf(fields["translations"]) {
+		item, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		rawID, hasID := item["id"]
+		if !hasID {
+			continue
+		}
+		id, ok := optionalInt(rawID)
+		if !ok {
+			return "", reply, &TranslationFormatError{
+				Message: fmt.Sprintf("翻譯服務回傳的內容無法解析（ValueError：%s），請稍後重試。",
+					pythonIntErrorMessage(pyTextOrEmpty(rawID))),
+				Detail: TranslationDetail(ids, []int{}, raw, []int{}, nil),
+			}
+		}
+		if _, seen := reply.byID[id]; seen {
+			return "", reply, &TranslationFormatError{
+				Message: fmt.Sprintf("翻譯服務回傳的內容無法解析（ValueError：duplicate id %d），請稍後重試。", id),
+				Detail:  TranslationDetail(ids, []int{}, raw, []int{}, nil),
+			}
+		}
+		reply.byID[id] = item
+		reply.order = append(reply.order, id)
+	}
+	return raw, reply, nil
+}
+
+// cueTranslation returns the translated text and its word-aligned cues for one
+// reply entry. A fragment mapping that does not cover the source words exactly
+// is dropped so the caller falls back to one whole-cue mapping.
+func cueTranslation(segment, entry map[string]any) (string, []map[string]any) {
+	segmentID := intOf(segment["id"])
+	text := pyStrip(textOf(entry["text"]))
+	words := mapList(segment["word_timings"])
+	fragments := listOf(entry["fragments"])
+	normalized := []map[string]any{}
+	type validRange struct {
+		start int
+		end   int
+		text  string
+	}
+	valid := []validRange{}
+	if len(words) > 0 && len(fragments) > 0 {
+		for _, raw := range fragments {
+			fragment, ok := raw.(map[string]any)
+			if !ok {
+				valid = nil
+				break
+			}
+			fragmentText := pyStrip(textOf(fragment["text"]))
+			wordStart, startOK := optionalInt(fragment["word_start"])
+			wordEnd, endOK := optionalInt(fragment["word_end"])
+			if !startOK || !endOK {
+				valid = nil
+				break
+			}
+			if fragmentText == "" || wordStart < 0 || wordEnd < wordStart || wordEnd >= len(words) {
+				valid = nil
+				break
+			}
+			valid = append(valid, validRange{start: wordStart, end: wordEnd, text: fragmentText})
+		}
+		if len(valid) > 0 && valid[0].start == 0 && valid[len(valid)-1].end == len(words)-1 {
+			contiguous := true
+			for index := 0; index < len(valid)-1; index++ {
+				if valid[index].end+1 != valid[index+1].start {
+					contiguous = false
+					break
+				}
+			}
+			if contiguous {
+				for _, item := range valid {
+					first, last := words[item.start], words[item.end]
+					start := maxInt(intOf(segment["start_ms"]), intOf(first["start_ms"]))
+					end := minInt(intOf(segment["end_ms"]), intOf(last["end_ms"]))
+					if end <= start {
+						normalized = []map[string]any{}
+						break
+					}
+					normalized = append(normalized, map[string]any{
+						"text":               item.text,
+						"start_ms":           start,
+						"end_ms":             end,
+						"source_segment_ids": []any{segmentID},
+						"source_word_ranges": []any{map[string]any{
+							"segment_id": segmentID,
+							"word_start": item.start,
+							"word_end":   item.end,
+						}},
+					})
+				}
+			}
+		}
+	}
+	if len(normalized) > 0 {
+		parts := make([]string, 0, len(normalized))
+		for _, fragment := range normalized {
+			parts = append(parts, textOf(fragment["text"]))
+		}
+		text = JoinWords(parts)
+	}
+	return text, normalized
+}
+
+func maxInt(left, right int) int {
+	if left > right {
+		return left
+	}
+	return right
+}
+
+func minInt(left, right int) int {
+	if left < right {
+		return left
+	}
+	return right
+}
+
+// recoverCueReply asks again for the cues the model left out or answered with
+// an empty translation. A reply that skipped an id may also have cut off its
+// last cue, which is asked for again in the first round. Cues still unusable
+// after those retries get one simpler text-only request.
+func recoverCueReply(complete CompleteFunc, sourceByID map[int]map[string]any, reply cueReply, items []orderedObject, dictionary, precedingContext, raw string) (cueReply, string, error) {
+	needed := map[int]bool{}
+	for _, item := range items {
+		id := intOf(item[0].value)
+		entry, ok := reply.byID[id]
+		if !ok {
+			needed[id] = true
+			continue
+		}
+		if text, _ := cueTranslation(sourceByID[id], entry); text == "" {
+			needed[id] = true
+		}
+	}
+	wanted := map[int]bool{}
+	for id := range needed {
+		wanted[id] = true
+	}
+	if len(reply.order) > 0 && len(reply.order) < len(items) {
+		wanted[reply.order[len(reply.order)-1]] = true
+	}
+	for attempt := 0; attempt < TranslationRetryLimit; attempt++ {
+		if len(needed) == 0 {
+			break
+		}
+		retriedRaw, extra, err := requestCueTranslations(complete, itemsWhere(items, wanted), dictionary, precedingContext)
+		if err != nil {
+			if _, ok := err.(*TranslationFormatError); ok {
+				break
+			}
+			return reply, raw, err
+		}
+		raw = retriedRaw
+		for segmentID := range wanted {
+			entry, ok := extra.byID[segmentID]
+			if !ok {
+				continue
+			}
+			if text, _ := cueTranslation(sourceByID[segmentID], entry); text == "" {
+				continue
+			}
+			if _, seen := reply.byID[segmentID]; !seen {
+				reply.order = append(reply.order, segmentID)
+			}
+			reply.byID[segmentID] = entry
+			delete(needed, segmentID)
+		}
+		wanted = map[int]bool{}
+		for id := range needed {
+			wanted[id] = true
+		}
+	}
+	if len(needed) == 0 {
+		return reply, raw, nil
+	}
+	// The simpler fallback prompt takes plain text only, so the word timings go.
+	fallbackItems := []orderedObject{}
+	for _, item := range items {
+		id := intOf(item[0].value)
+		if needed[id] {
+			fallbackItems = append(fallbackItems, translationItem(id, textOf(item[1].value)))
+		}
+	}
+	fallbackRaw, fallback, err := requestTranslations(complete, fallbackItems, dictionary, precedingContext)
+	if err != nil {
+		if _, ok := err.(*TranslationFormatError); ok {
+			return reply, raw, nil
+		}
+		return reply, raw, err
+	}
+	raw = fallbackRaw
+	for _, pair := range fallback {
+		if !needed[pair.id] || pair.text == "" {
+			continue
+		}
+		if _, seen := reply.byID[pair.id]; !seen {
+			reply.order = append(reply.order, pair.id)
+		}
+		reply.byID[pair.id] = map[string]any{"id": pair.id, "text": pair.text}
+		delete(needed, pair.id)
+	}
+	return reply, raw, nil
+}
+
+// TranslateCueBatch translates source cues into target-language cues with
+// validated source-time mappings.
+func TranslateCueBatch(complete CompleteFunc, segments []map[string]any, glossary []GlossaryTerm, precedingContext string) ([]map[string]any, error) {
+	dictionary := glossaryDictionary(glossary)
+	items := []orderedObject{}
+	sourceByID := map[int]map[string]any{}
+	order := []int{}
+	untranslated := map[int]bool{}
+	for _, segment := range segments {
+		segmentID := intOf(segment["id"])
+		sourceByID[segmentID] = segment
+		order = append(order, segmentID)
+		if pyStrip(textOf(segment["source_text"])) == "" {
+			// Nothing to translate. Asking anyway invites exactly the blank
+			// reply that used to fail the whole batch.
+			untranslated[segmentID] = true
+			continue
+		}
+		words := []orderedObject{}
+		for index, word := range mapList(segment["word_timings"]) {
+			words = append(words, orderedObject{
+				{"index", index},
+				{"text", textOf(word["text"])},
+				{"start_ms", numberOrNull(word["start_ms"])},
+				{"end_ms", numberOrNull(word["end_ms"])},
+			})
+		}
+		items = append(items, orderedObject{
+			{"id", segmentID},
+			{"text", textOf(segment["source_text"])},
+			{"words", words},
+		})
+	}
+	raw := ""
+	reply := cueReply{byID: map[int]map[string]any{}}
+	var err error
+	if len(items) > 0 {
+		raw, reply, err = requestCueTranslations(complete, items, dictionary, precedingContext)
+		if err != nil {
+			return nil, err
+		}
+		reply, raw, err = recoverCueReply(complete, sourceByID, reply, items, dictionary, precedingContext, raw)
+		if err != nil {
+			return nil, err
+		}
+	}
+	results := []map[string]any{}
+	blank := []int{}
+	missing := []int{}
+	for _, segmentID := range order {
+		segment := sourceByID[segmentID]
+		if untranslated[segmentID] {
+			results = append(results, map[string]any{"id": segmentID, "text": "", "cues": []any{}})
+			continue
+		}
+		entry, ok := reply.byID[segmentID]
+		if !ok {
+			missing = append(missing, segmentID)
+			continue
+		}
+		text, normalized := cueTranslation(segment, entry)
+		if text == "" {
+			blank = append(blank, segmentID)
+			continue
+		}
+		if len(normalized) == 0 {
+			normalized = []map[string]any{{
+				"text":               text,
+				"start_ms":           intOf(segment["start_ms"]),
+				"end_ms":             intOf(segment["end_ms"]),
+				"source_segment_ids": []any{segmentID},
+				"source_word_ranges": []any{},
+			}}
+		}
+		cues := make([]any, 0, len(normalized))
+		for _, cue := range normalized {
+			cues = append(cues, cue)
+		}
+		results = append(results, map[string]any{"id": segmentID, "text": text, "cues": cues})
+	}
+	if len(missing) > 0 || len(blank) > 0 {
+		parts := []string{}
+		if len(missing) > 0 {
+			parts = append(parts, "缺少字幕 id："+IDList(sortedInts(missing)))
+		}
+		if len(blank) > 0 {
+			parts = append(parts, "空白字幕 id："+IDList(blank))
+		}
+		answered := []int{}
+		for _, segmentID := range reply.order {
+			if pyStrip(textOf(reply.byID[segmentID]["text"])) != "" {
+				answered = append(answered, segmentID)
+			}
+		}
+		return nil, &TranslationFormatError{
+			Message: fmt.Sprintf("翻譯服務回傳不完整的譯文（%s），請稍後重試。", strings.Join(parts, "；")),
+			Detail:  TranslationDetail(sortedInts(order), answered, raw, blank, missing),
+		}
+	}
+	return results, nil
+}
+
+// numberOrNull keeps a decoded JSON number as it arrived so a re-serialised
+// prompt spells it the way the original reply file did.
+func numberOrNull(value any) any {
+	switch typed := value.(type) {
+	case nil:
+		return nil
+	case json.Number:
+		return typed
+	case int, int64, float64:
+		return typed
+	}
+	return value
+}

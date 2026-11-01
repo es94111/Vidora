@@ -1295,7 +1295,7 @@ flowchart LR
 | PR-07 | 認證、Cookie 與權限管理 | PR-06 | `migration/pr-07-auth` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 進行中（PR-10a 已完成；PR-10b 的 B1 文字層、B2 排版與分段已完成，B3 待做；PR-10c 未開始） |
+| PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 進行中（PR-10a 已完成；PR-10b 的 B1 文字層、B2 排版與分段、B3 Provider／轉錄／摘要／翻譯／章節已完成；PR-10c 未開始） |
 | PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 未開始 |
 | PR-12 | Go Docker 建置與 CI/CD | PR-05、PR-09 | `migration/pr-12-docker` | M | 未開始 |
 | PR-13 | 正式切換與移除舊程式 | 全部 | `migration/pr-13-cutover` | M | 未開始 |
@@ -1410,7 +1410,23 @@ B1 的刻意差異（全形數字環境變數、非陣列語言清單的拒絕�
 對缺席 key 覆蓋成零值、`limitForLanguage` 只認 `map[string]any` 導致讀速警告永不產生、
 `intsToAny(nil)` 把 `null` 變成 `[]`、`trimmedText` 以 rune 位移切 UTF-8 byte。
 B2 的 Unicode 版本綁定與三種 `_is_extend` 的差異見 `docs/migration/text.md`。
-B3（Provider、轉錄、摘要、翻譯、章節）待續。
+
+**PR-10b 產出（切片 B3：Provider、轉錄、摘要、翻譯、章節）**（分支 `es94111-expert-system`）：
+`internal/ai/urlsplit.go`（`LoopbackHost`、`ReachableURL`）、`protocol.go`（協定正規化與解析、Gemini／Meta 判定、`MetaTranscriptionURL`、逾時與重試上限）、`provider.go`（`Provider`、環境變數來源、`HasAPIKey`、`TranscriptionProtocol`、`CorrectionPasses`）、`errors.go`、`shaping.go`（顯示寬度、詞邊界合併、Gemini／Meta／Live 逐字稿整形）、`httpx.go`（可注入 `Doer` 的 `Open`、`RetryAfter`、`HTTPErrorText`）、`pyjson.go`／`pysemantics.go`（逐字對齊 `json.dumps` 與 Python 的真值、字串、整數語意）、`complete.go`、`translate.go`（批次、標題、逐句翻譯與術語表）、`correct.go`、`summary.go`（關鍵詞、分段摘要、結構化摘要、閱讀素材）、`internal/chapters/chapters.go`（驗證、切段、解析、邊界合併、正規化、`Generate`）、`internal/speech/speech.go`（靜音偵測、語音切段、`NormalizeClip`、`TranscribeVideo` 的 worker pool）、`internal/testsupport/fixture.go`。等價性由 `scripts/export_ai3.py` 產生
+`internal/ai/testdata/provider.json`（380,654 bytes，24 個區段）、
+`internal/chapters/testdata/chapters.json`（767,877 bytes，8 個區段）與
+`internal/speech/testdata/speech.json`（23,969 bytes，6 個區段），`--check` 作為漂移守門；
+`internal/ai` 的六支測試（provider 20、shaping 13、replies 4、translate 7、correct 5、summary 10）、
+`internal/chapters/chapters_test.go`（8 個群組、63 個樣本案例）與 `internal/speech/speech_test.go`
+（5 個區段共 50 個樣本案例 + 5 個 `TranscribeVideo` 情境）逐欄比對，`tests/test_go_ai3.py` 的 29 個案例守住樣本同步
+並確認三個套件真的被執行。移植過程修掉三個缺陷：`ParseJSONReply` 原本接受尾隨第二個 JSON 值
+（Python 的 `json.loads` 不接受）、`TranscribeVideo` 的 tasks channel 無緩衝，worker 全數退出時會死鎖、
+`TestGoogleIdentityCookieRoundTrip` 以尾字元模擬竄改，約 6% 機率竄改後內容不變而失敗。
+`vidora/speech.py` 為了錄樣本把 `_normalize_clip` 抽成獨立純函式，行為不變。
+`go mod tidy` 後 `go.mod`／`go.sum` 與 PR-09 基準相同（**沒有新增第三方依賴**）：
+即時轉錄的 WebSocket 連線屬於 PR-11，B3 只移植 URL 與訊息整形。
+B3 的層次對照與刻意差異見 `docs/migration/ai.md` 第 9–12 節。
+PR-10c（影片匯入與 SSRF 防護）待續。
 
 **PR-01 產出**（分支 `es94111-expert-system`）：`internal/db/sqlcipher.go`（Go 連線層，金鑰只走 DSN、
 錯誤一律去識別化）、`cmd/vidora-ciphercheck/main.go`（`selfcheck|create|read|write|verify|replay`）、

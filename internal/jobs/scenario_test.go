@@ -397,7 +397,7 @@ func itoa(value int) string {
 	return string(digits)
 }
 
-func intPtr(value int) *int   { return &value }
+func intPtr(value int) *int { return &value }
 func toInt(value any) int64 {
 	switch typed := value.(type) {
 	case int64:

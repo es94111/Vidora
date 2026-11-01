@@ -3,6 +3,7 @@ package ai
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"unicode"
 )
@@ -45,22 +46,33 @@ func ParseJSONReply(raw string) (any, error) {
 		}
 		text = strings.Trim(text, invisiblePrefixes+" \t\r\n")
 	}
-	decoder := json.NewDecoder(strings.NewReader(text))
-	decoder.UseNumber()
 	var value any
-	if err := decoder.Decode(&value); err == nil {
+	if err := decodeWholeReply(text, &value); err == nil {
 		return value, nil
 	}
 	start := strings.Index(text, "{")
 	end := strings.LastIndex(text, "}")
 	if start >= 0 && start < end {
-		decoder = json.NewDecoder(strings.NewReader(text[start : end+1]))
-		decoder.UseNumber()
-		if err := decoder.Decode(&value); err == nil {
+		if err := decodeWholeReply(text[start:end+1], &value); err == nil {
 			return value, nil
 		}
 	}
 	return nil, ErrNoJSON
+}
+
+// decodeWholeReply decodes exactly one JSON value: a reply with an extra value
+// after it is rejected, the way json.loads rejects it.
+func decodeWholeReply(text string, value *any) error {
+	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder.UseNumber()
+	if err := decoder.Decode(value); err != nil {
+		return err
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return ErrNoJSON
+	}
+	return nil
 }
 
 // QuestionKey is the comparison form of a question: case and punctuation are

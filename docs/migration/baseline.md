@@ -78,6 +78,11 @@ time .venv/bin/python -m unittest discover -s tests -t .
 | `scripts/export_text.py --check`（PR-10b B2） | current；`internal/textlayout/testdata/layout.json` 165,552 bytes（九個區段）、`internal/segmentation/testdata/segmentation.json` 15,131 bytes（六個區段） |
 | `scripts/gen_unicode_tables.py --check`（PR-10b B2） | up to date；東亞寬度 121 段、組合類別 192 段，與 Python 3.12.14 的 Unicode 15.0.0 一致 |
 | `python -m unittest discover -s tests -t .`（PR-10b B2 之後） | **2,176 tests，350.070 秒，OK**；新增 `tests/test_go_text.py` 的 19 個案例 |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/ai/ ./internal/chapters/ ./internal/speech/`（PR-10b B3） | OK；`internal/ai` 六支測試共 59 個黃金樣本子測試（provider 20、shaping 13、replies 4、translate 7、correct 5、summary 10）、`TestChaptersGolden` 8 個群組、63 個樣本案例、`TestSpeechGolden` 5 個區段，整批 0.3 秒內完成 |
+| `go test -race -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/speech/`（PR-10b B3） | OK；`TranscribeVideo` 的 5 個情境測試在 race detector 下通過 |
+| `scripts/export_ai3.py --check`（PR-10b B3） | current；`internal/ai/testdata/provider.json` 380,654 bytes（24 個區段）、`internal/chapters/testdata/chapters.json` 767,877 bytes（8 個）、`internal/speech/testdata/speech.json` 23,969 bytes（6 個） |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=20 -run TestGoogleIdentityCookieRoundTrip ./internal/share/`（PR-10b B3） | OK；修正機率性失敗後連跑 20 次全綠 |
+| `python -m unittest discover -s tests -t .`（PR-10b B3 之後） | **2,205 tests，396.535 秒，OK**；新增 `tests/test_go_ai3.py` 的 29 個案例 |
 
 2,057 是 PR-00 之前的基線；PR-00 新增 `tests/test_migration_contract.py` 的 5 個案例後為
 **2,062**。兩次皆為 OK，且舊案例沒有被刪除或跳過。
@@ -107,6 +112,8 @@ PR-10b B2 同樣不改動 Python 行為，新增 `tests/test_go_text.py` 的 19 
 出一片、中文字被切成半個字。這四種都不會讓程式崩潰，只會讓畫面悄悄變差，因此樣本以逐葉路徑
 diff（`collectDiffs`）回報差異，而不是只說「不相等」。兩支 Go 套件合計不到 0.2 秒，全套 Python
 由 346.972 秒增至 350.070 秒（+0.9%），增量只有編譯 `internal/textlayout` 的時間。
+
+PR-10b B3 是 PR-10b 裡唯一有併發的一批，也是第一批需要注入 `http.Client` 與 completion 腳本的測試。新增 29 個 Python 案例（26 個樣本語意斷言 + 2 個樣本同步守門 + 1 個 Go 套件執行），三個 Go 套件合計 0.3 秒；全套 Python 由 350.070 秒增至 396.535 秒（+13.3%），增量幾乎都是 `tests/test_go_ai3.py` 啟動 `go test` 時編譯 `internal/ai`（含 380 KB 的樣本）與 `internal/chapters`（768 KB）的時間。這一批也讓一個潛伏的機率性失敗現形：`TestGoogleIdentityCookieRoundTrip` 原本把憑證最後一個字元換成 `0` 來模擬竄改，但尾字元只帶部分有效位元、也可能本來就是 `0`，約有 6% 的機率「竄改」後內容不變；改成翻轉中段字元並以 `-count=20` 驗證。`go mod tidy` 之後 `go.mod`／`go.sum` 與 PR-09 基準完全相同：即時轉錄的 WebSocket 連線屬於 PR-11，B3 只移植 URL 與訊息整形，因此不需要 `github.com/coder/websocket`。
 
 > 為什麼重要：Go 版每個 PR 都必須證明「不是靠刪測試變綠」。
 > 判準是通過數只增不減，且 `test-matrix.md` 的每一列都仍指向存在的檔案。

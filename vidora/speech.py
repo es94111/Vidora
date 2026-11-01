@@ -40,18 +40,8 @@ def _duration_seconds(path, fallback_ms=0):
     return max(1.0, int(fallback_ms) / 1000)
 
 
-def _speech_ranges(path, duration):
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
-        raise RuntimeError("自動轉錄需要安裝 FFmpeg，並將 ffmpeg 與 ffprobe 加入 PATH。")
-    process = subprocess.run(
-        [ffmpeg, "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af", "silencedetect=noise=-36dB:d=0.45", "-f", "null", "-"],
-        capture_output=True,
-        text=True,
-        timeout=max(120, int(duration * 4)),
-        check=False,
-    )
-    log = process.stderr or ""
+def _silence_ranges(log, duration):
+    """The silent spans FFmpeg's silencedetect filter reported, in order."""
     silence_ranges = []
     open_silence = None
     for line in log.splitlines():
@@ -66,10 +56,11 @@ def _speech_ranges(path, duration):
             open_silence = None
     if open_silence is not None:
         silence_ranges.append((open_silence, duration))
-    if process.returncode and not silence_ranges:
-        detail = log[-700:].strip()
-        raise RuntimeError(f"FFmpeg 無法讀取影片音訊。{detail}")
+    return silence_ranges
 
+
+def _speech_spans(silence_ranges, duration):
+    """The spans that carry speech, cutting the silences out of the recording."""
     speech = []
     cursor = 0.0
     for silence_start, silence_end in silence_ranges:
@@ -80,8 +71,27 @@ def _speech_ranges(path, duration):
         cursor = silence_end
     if duration - cursor >= MIN_SPEECH_SECONDS:
         speech.append((cursor, duration))
+    return speech
 
-    return _clip_ranges(speech, _clip_seconds())
+
+def _speech_ranges(path, duration):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("自動轉錄需要安裝 FFmpeg，並將 ffmpeg 與 ffprobe 加入 PATH。")
+    process = subprocess.run(
+        [ffmpeg, "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af", "silencedetect=noise=-36dB:d=0.45", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+        timeout=max(120, int(duration * 4)),
+        check=False,
+    )
+    log = process.stderr or ""
+    silence_ranges = _silence_ranges(log, duration)
+    if process.returncode and not silence_ranges:
+        detail = log[-700:].strip()
+        raise RuntimeError(f"FFmpeg 無法讀取影片音訊。{detail}")
+
+    return _clip_ranges(_speech_spans(silence_ranges, duration), _clip_seconds())
 
 
 def _clip_ranges(speech, limit):
@@ -165,7 +175,15 @@ def _transcribe_clip(video_path, temp_dir, index, start, end, language, ffmpeg):
     """Transcribe one speech range and place its timings on the video clock."""
     audio_path = Path(temp_dir) / f"speech-{index:05}.wav"
     _extract_clip(video_path, audio_path, start, end, ffmpeg)
-    transcription = transcribe_audio(audio_path, language)
+    return _normalize_clip(start, end, transcribe_audio(audio_path, language))
+
+
+def _normalize_clip(start, end, transcription):
+    """Place one clip transcription on the video clock.
+
+    The provider reports timings relative to the clip; ``start`` is where the
+    clip begins in the video, so every value shifts by it.
+    """
     detected = str(transcription.get("language") or "").strip().lower()
     clip_segments = transcription.get("segments") or []
     if not clip_segments and transcription.get("text", "").strip():

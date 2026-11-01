@@ -706,9 +706,17 @@ func TestGoogleIdentityCookieRoundTrip(t *testing.T) {
 	if read == nil || textOf(read["share_id"]) != shareID || textOf(read["email"]) != "guest@example.net" {
 		t.Fatalf("identity = %v", read)
 	}
-	// The payload is signed, so a flipped byte must not buy access.
-	tampered := credential[:len(credential)-1] + "0"
-	if value, err := h.share.ReadGoogleIdentity(h.ctx, token, tampered); err != nil || value != nil {
+	// The payload is signed, so a flipped byte must not buy access. Flip a
+	// character in the middle: the last base64 character only carries a few
+	// significant bits, so replacing it can decode to identical bytes.
+	tampered := []byte(credential)
+	index := len(tampered) / 2
+	if tampered[index] == 'A' {
+		tampered[index] = 'B'
+	} else {
+		tampered[index] = 'A'
+	}
+	if value, err := h.share.ReadGoogleIdentity(h.ctx, token, string(tampered)); err != nil || value != nil {
 		t.Fatalf("tampered identity = %v, %v, want nil", value, err)
 	}
 	// A credential minted for one link must not open another.

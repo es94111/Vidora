@@ -1,0 +1,1298 @@
+{
+  "speech": {
+    "clips": [
+      {
+        "limit": 10,
+        "outcome": {
+          "value": []
+        },
+        "speech": []
+      },
+      {
+        "limit": 240,
+        "outcome": {
+          "value": []
+        },
+        "speech": []
+      },
+      {
+        "limit": 10,
+        "outcome": {
+          "value": [
+            [
+              0.0,
+              10.0
+            ]
+          ]
+        },
+        "speech": [
+          [
+            0.0,
+            10.0
+          ]
+        ]
+      },
+      {
+        "limit": 240,
+        "outcome": {
+          "value": [
+            [
+              0.0,
+              10.0
+            ]
+          ]
+        },
+        "speech": [
+          [
+            0.0,
+            10.0
+          ]
+        ]
+      },
+      {
+        "limit": 10,
+        "outcome": {
+          "value": [
+            [
+              0.0,
+              10.0
+            ],
+            [
+              10.0,
+              20.0
+            ]
+          ]
+        },
+        "speech": [
+          [
+            0.0,
+            10.0
+          ],
+          [
+            11.0,
+            20.0
+          ]
+        ]
+      },
+      {
+        "limit": 240,
+        "outcome": {
+          "value": [
+            [
+              0.0,
+              20.0
+            ]
+          ]
+        },
+        "speech": [
+          [
+            0.0,
+            10.0
+          ],
+          [
+            11.0,
+            20.0
+          ]
+        ]
+      },
+      {
+        "limit": 10,
+        "outcome": {
+          "value": [
+            [
+              0.0,
+              10.0
+            ],
+            [
+              11.6,
+              20.0
+            ]
+          ]
+        },
+        "speech": [
+          [
+            0.0,
+            10.0
+          ],
+          [
+            11.6,
+            20.0
+          ]
+        ]
+      },
+      {
+        "limit": 240,
+        "outcome": {
+          "value": [
+            [
+              0.0,
+              10.0
+            ],
+            [
+              11.6,
+              20.0
+            ]
+          ]
+        },
+        "speech": [
+          [
+            0.0,
+            10.0
+          ],
+          [
+            11.6,
+            20.0
+          ]
+        ]
+      },
+      {
+        "limit": 10,
+        "outcome": {
+          "value": [
+            [
+              0.0,
+              10.0
+            ],
+            [
+              10.0,
+              20.0
+            ],
+            [
+              20.0,
+              30.0
+            ],
+            [
+              30.0,
+              40.0
+            ],
+            [
+              40.0,
+              50.0
+            ],
+            [
+              50.0,
+              60.0
+            ],
+            [
+              60.0,
+              70.0
+            ],
+            [
+              70.0,
+              80.0
+            ],
+            [
+              80.0,
+              90.0
+            ],
+            [
+              90.0,
+              100.0
+            ],
+            [
+              100.0,
+              110.0
+            ],
+            [
+              110.0,
+              120.0
+            ],
+            [
+              120.0,
+              130.0
+            ],
+            [
+              130.0,
+              140.0
+            ],
+            [
+              140.0,
+              150.0
+            ],
+            [
+              150.0,
+              160.0
+            ],
+            [
+              160.0,
+              170.0
+            ],
+            [
+              170.0,
+              180.0
+            ],
+            [
+              180.0,
+              190.0
+            ],
+            [
+              190.0,
+              200.0
+            ],
+            [
+              200.0,
+              210.0
+            ],
+            [
+              210.0,
+              220.0
+            ],
+            [
+              220.0,
+              230.0
+            ],
+            [
+              230.0,
+              240.0
+            ],
+            [
+              240.0,
+              250.0
+            ],
+            [
+              250.0,
+              260.0
+            ],
+            [
+              260.0,
+              270.0
+            ],
+            [
+              270.0,
+              280.0
+            ],
+            [
+              280.0,
+              290.0
+            ],
+            [
+              290.0,
+              300.0
+            ]
+          ]
+        },
+        "speech": [
+          [
+            0.0,
+            300.0
+          ]
+        ]
+      },
+      {
+        "limit": 240,
+        "outcome": {
+          "value": [
+            [
+              0.0,
+              240.0
+            ],
+            [
+              240.0,
+              300.0
+            ]
+          ]
+        },
+        "speech": [
+          [
+            0.0,
+            300.0
+          ]
+        ]
+      },
+      {
+        "limit": 10,
+        "outcome": {
+          "value": [
+            [
+              0.0,
+              10.0
+            ],
+            [
+              10.0,
+              20.0
+            ],
+            [
+              20.0,
+              30.0
+            ],
+            [
+              30.0,
+              40.0
+            ],
+            [
+              40.0,
+              50.0
+            ],
+            [
+              50.0,
+              60.0
+            ],
+            [
+              60.0,
+              70.0
+            ],
+            [
+              70.0,
+              80.0
+            ],
+            [
+              80.0,
+              90.0
+            ],
+            [
+              90.0,
+              100.0
+            ],
+            [
+              100.0,
+              110.0
+            ],
+            [
+              110.0,
+              120.0
+            ],
+            [
+              120.0,
+              130.0
+            ],
+            [
+              130.0,
+              140.0
+            ],
+            [
+              140.0,
+              150.0
+            ],
+            [
+              150.0,
+              160.0
+            ],
+            [
+              160.0,
+              170.0
+            ],
+            [
+              170.0,
+              180.0
+            ],
+            [
+              180.0,
+              190.0
+            ],
+            [
+              190.0,
+              200.0
+            ],
+            [
+              200.0,
+              210.0
+            ],
+            [
+              210.0,
+              220.0
+            ],
+            [
+              220.0,
+              230.0
+            ],
+            [
+              230.0,
+              240.0
+            ],
+            [
+              240.0,
+              250.0
+            ],
+            [
+              250.0,
+              260.0
+            ],
+            [
+              260.0,
+              270.0
+            ],
+            [
+              270.0,
+              280.0
+            ],
+            [
+              280.0,
+              290.0
+            ],
+            [
+              290.0,
+              300.0
+            ],
+            [
+              300.0,
+              310.0
+            ],
+            [
+              310.0,
+              320.0
+            ],
+            [
+              320.0,
+              330.0
+            ],
+            [
+              330.0,
+              340.0
+            ],
+            [
+              340.0,
+              350.0
+            ],
+            [
+              350.0,
+              360.0
+            ],
+            [
+              360.0,
+              370.0
+            ],
+            [
+              370.0,
+              380.0
+            ],
+            [
+              380.0,
+              390.0
+            ],
+            [
+              390.0,
+              400.0
+            ],
+            [
+              400.0,
+              410.0
+            ],
+            [
+              410.0,
+              420.0
+            ],
+            [
+              420.0,
+              430.0
+            ],
+            [
+              430.0,
+              440.0
+            ],
+            [
+              440.0,
+              450.0
+            ],
+            [
+              450.0,
+              460.0
+            ],
+            [
+              460.0,
+              470.0
+            ],
+            [
+              470.0,
+              480.0
+            ]
+          ]
+        },
+        "speech": [
+          [
+            0.0,
+            240.0
+          ],
+          [
+            240.0,
+            480.1
+          ]
+        ]
+      },
+      {
+        "limit": 240,
+        "outcome": {
+          "value": [
+            [
+              0.0,
+              240.0
+            ],
+            [
+              240.0,
+              480.0
+            ]
+          ]
+        },
+        "speech": [
+          [
+            0.0,
+            240.0
+          ],
+          [
+            240.0,
+            480.1
+          ]
+        ]
+      },
+      {
+        "limit": 10,
+        "outcome": {
+          "value": []
+        },
+        "speech": [
+          [
+            0.0,
+            0.1
+          ]
+        ]
+      },
+      {
+        "limit": 240,
+        "outcome": {
+          "value": []
+        },
+        "speech": [
+          [
+            0.0,
+            0.1
+          ]
+        ]
+      },
+      {
+        "limit": 10,
+        "outcome": {
+          "value": [
+            [
+              0.0,
+              10.0
+            ],
+            [
+              10.0,
+              20.0
+            ],
+            [
+              20.0,
+              30.0
+            ]
+          ]
+        },
+        "speech": [
+          [
+            0.0,
+            10.0
+          ],
+          [
+            10.0,
+            20.0
+          ],
+          [
+            20.0,
+            30.0
+          ]
+        ]
+      },
+      {
+        "limit": 240,
+        "outcome": {
+          "value": [
+            [
+              0.0,
+              30.0
+            ]
+          ]
+        },
+        "speech": [
+          [
+            0.0,
+            10.0
+          ],
+          [
+            10.0,
+            20.0
+          ],
+          [
+            20.0,
+            30.0
+          ]
+        ]
+      }
+    ],
+    "constants": {
+      "bridge_seconds": 1.5,
+      "default_clip_seconds": 240,
+      "default_clip_workers": 4,
+      "max_clip_seconds": 240,
+      "min_clip_seconds": 10,
+      "min_speech_seconds": 0.28
+    },
+    "normalize": [
+      {
+        "end": 10.0,
+        "outcome": {
+          "value": [
+            [],
+            ""
+          ]
+        },
+        "start": 0.0,
+        "transcription": {
+          "language": "",
+          "segments": [],
+          "text": "  "
+        }
+      },
+      {
+        "end": 15.0,
+        "outcome": {
+          "value": [
+            [
+              {
+                "end_ms": 7500,
+                "source_text": "你好",
+                "start_ms": 6000,
+                "translated_text": ""
+              }
+            ],
+            "zh-tw"
+          ]
+        },
+        "start": 5.0,
+        "transcription": {
+          "language": " ZH-TW ",
+          "segments": [
+            {
+              "end": 2.5,
+              "start": 1.0,
+              "text": " 你好 "
+            },
+            {
+              "end": 4.0,
+              "start": 3.0,
+              "text": "   "
+            }
+          ]
+        }
+      },
+      {
+        "end": 15.0,
+        "outcome": {
+          "value": [
+            [
+              {
+                "end_ms": 15000,
+                "source_text": "整段文字",
+                "start_ms": 5000,
+                "translated_text": "",
+                "word_timings": [
+                  {
+                    "end_ms": 7000,
+                    "start_ms": 6000,
+                    "text": "整段"
+                  },
+                  {
+                    "end_ms": 8000,
+                    "start_ms": 7000,
+                    "text": "文字"
+                  }
+                ]
+              }
+            ],
+            ""
+          ]
+        },
+        "start": 5.0,
+        "transcription": {
+          "text": "整段文字",
+          "words": [
+            {
+              "end": 2.0,
+              "start": 1.0,
+              "text": "整段"
+            },
+            {
+              "end": 3.0,
+              "start": 2.0,
+              "text": "文字"
+            }
+          ]
+        }
+      },
+      {
+        "end": 4.0,
+        "outcome": {
+          "error": {
+            "message": "could not convert string to float: 'x'",
+            "type": "ValueError"
+          }
+        },
+        "start": 0.0,
+        "transcription": {
+          "language": "en",
+          "segments": [
+            {
+              "end": 1.0,
+              "speaker": {
+                "label": "SPEAKER_00"
+              },
+              "start": -2.0,
+              "text": "a"
+            },
+            {
+              "end": 9.0,
+              "start": 1.0,
+              "text": "b"
+            },
+            {
+              "end": 3.0,
+              "start": 3.0,
+              "text": "c"
+            },
+            {
+              "end": 3.0,
+              "start": "x",
+              "text": "d"
+            }
+          ]
+        }
+      },
+      {
+        "end": 4.0,
+        "outcome": {
+          "value": [
+            [
+              {
+                "end_ms": 1000,
+                "source_text": "a",
+                "speaker": "7",
+                "start_ms": 0,
+                "translated_text": "",
+                "word_timings": [
+                  {
+                    "end_ms": 750,
+                    "start_ms": 500,
+                    "text": "one"
+                  }
+                ]
+              },
+              {
+                "end_ms": 1000,
+                "source_text": "b",
+                "speaker": "Bob",
+                "start_ms": 0,
+                "translated_text": "",
+                "word_timings": [
+                  {
+                    "end_ms": 750,
+                    "start_ms": 500,
+                    "text": "one"
+                  }
+                ]
+              },
+              {
+                "end_ms": 1000,
+                "source_text": "c",
+                "start_ms": 0,
+                "translated_text": "",
+                "word_timings": [
+                  {
+                    "end_ms": 750,
+                    "start_ms": 500,
+                    "text": "one"
+                  }
+                ]
+              },
+              {
+                "end_ms": 1000,
+                "source_text": "d",
+                "speaker": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                "start_ms": 0,
+                "translated_text": "",
+                "word_timings": [
+                  {
+                    "end_ms": 750,
+                    "start_ms": 500,
+                    "text": "one"
+                  }
+                ]
+              }
+            ],
+            "en"
+          ]
+        },
+        "start": 0.0,
+        "transcription": {
+          "language": "en",
+          "segments": [
+            {
+              "end": 1.0,
+              "speaker": {
+                "id": 7
+              },
+              "start": 0.0,
+              "text": "a"
+            },
+            {
+              "end": 1.0,
+              "speaker": {
+                "name": "Bob"
+              },
+              "start": 0.0,
+              "text": "b"
+            },
+            {
+              "end": 1.0,
+              "speaker": "  ",
+              "start": 0.0,
+              "text": "c"
+            },
+            {
+              "end": 1.0,
+              "speaker": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "start": 0.0,
+              "text": "d"
+            }
+          ],
+          "words": [
+            {
+              "end": 0.75,
+              "start": 0.5,
+              "text": " one "
+            },
+            {
+              "end": 1.0,
+              "start": 2.0,
+              "text": "bad"
+            },
+            {
+              "end": 2.0,
+              "start": "y",
+              "text": "bad2"
+            },
+            {
+              "end": 1.0,
+              "start": 0.0,
+              "text": ""
+            }
+          ]
+        }
+      },
+      {
+        "end": 4.0,
+        "outcome": {
+          "value": [
+            [
+              {
+                "end_ms": 1500,
+                "source_text": "a",
+                "start_ms": 0,
+                "translated_text": "",
+                "word_timings": [
+                  {
+                    "end_ms": 400,
+                    "start_ms": 200,
+                    "text": "hi"
+                  }
+                ]
+              }
+            ],
+            "en"
+          ]
+        },
+        "start": 0.0,
+        "transcription": {
+          "language": "en",
+          "segments": [
+            {
+              "end": 1.5,
+              "start": 0.0,
+              "text": "a",
+              "words": [
+                {
+                  "end": 0.4,
+                  "start": 0.2,
+                  "text": "hi"
+                },
+                {
+                  "end": 9.5,
+                  "start": 9.0,
+                  "text": "clipped"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "settings": [
+      {
+        "clip": "",
+        "clip_seconds": {
+          "value": 240
+        },
+        "concurrency": "",
+        "count": 4,
+        "workers": {
+          "value": 4
+        }
+      },
+      {
+        "clip": "120",
+        "clip_seconds": {
+          "value": 120
+        },
+        "concurrency": "",
+        "count": 4,
+        "workers": {
+          "value": 4
+        }
+      },
+      {
+        "clip": "5",
+        "clip_seconds": {
+          "value": 10
+        },
+        "concurrency": "",
+        "count": 4,
+        "workers": {
+          "value": 4
+        }
+      },
+      {
+        "clip": "999",
+        "clip_seconds": {
+          "value": 240
+        },
+        "concurrency": "",
+        "count": 4,
+        "workers": {
+          "value": 4
+        }
+      },
+      {
+        "clip": "abc",
+        "clip_seconds": {
+          "value": 240
+        },
+        "concurrency": "",
+        "count": 4,
+        "workers": {
+          "value": 4
+        }
+      },
+      {
+        "clip": "",
+        "clip_seconds": {
+          "value": 240
+        },
+        "concurrency": "2",
+        "count": 4,
+        "workers": {
+          "value": 2
+        }
+      },
+      {
+        "clip": "",
+        "clip_seconds": {
+          "value": 240
+        },
+        "concurrency": "0",
+        "count": 4,
+        "workers": {
+          "value": 1
+        }
+      },
+      {
+        "clip": "",
+        "clip_seconds": {
+          "value": 240
+        },
+        "concurrency": "abc",
+        "count": 4,
+        "workers": {
+          "value": 4
+        }
+      },
+      {
+        "clip": "",
+        "clip_seconds": {
+          "value": 240
+        },
+        "concurrency": "",
+        "count": 1,
+        "workers": {
+          "value": 1
+        }
+      },
+      {
+        "clip": "",
+        "clip_seconds": {
+          "value": 240
+        },
+        "concurrency": "9",
+        "count": 2,
+        "workers": {
+          "value": 2
+        }
+      },
+      {
+        "clip": "30",
+        "clip_seconds": {
+          "value": 30
+        },
+        "concurrency": "3",
+        "count": 3,
+        "workers": {
+          "value": 3
+        }
+      },
+      {
+        "clip": "-5",
+        "clip_seconds": {
+          "value": 10
+        },
+        "concurrency": "-2",
+        "count": 1,
+        "workers": {
+          "value": 1
+        }
+      }
+    ],
+    "silence": [
+      {
+        "duration": 60.0,
+        "log": "",
+        "outcome": {
+          "value": []
+        }
+      },
+      {
+        "duration": 60.0,
+        "log": "[silencedetect @ 0x1] silence_start: 0\n[silencedetect @ 0x1] silence_end: 5.2 | silence_duration: 5.2\n",
+        "outcome": {
+          "value": [
+            [
+              0.0,
+              5.2
+            ]
+          ]
+        }
+      },
+      {
+        "duration": 60.0,
+        "log": "[silencedetect @ 0x1] silence_start: 3.5\n",
+        "outcome": {
+          "value": [
+            [
+              3.5,
+              60.0
+            ]
+          ]
+        }
+      },
+      {
+        "duration": 60.0,
+        "log": "[silencedetect @ 0x1] silence_start: 5\n[silencedetect @ 0x1] silence_end: 3\n",
+        "outcome": {
+          "value": []
+        }
+      },
+      {
+        "duration": 60.0,
+        "log": "[silencedetect @ 0x1] silence_start: 1\n[silencedetect @ 0x1] silence_start: 2\n[silencedetect @ 0x1] silence_end: 3\n",
+        "outcome": {
+          "value": [
+            [
+              2.0,
+              3.0
+            ]
+          ]
+        }
+      },
+      {
+        "duration": 60.0,
+        "log": "[silencedetect @ 0x1] silence_end: 3\n",
+        "outcome": {
+          "value": []
+        }
+      },
+      {
+        "duration": 60.0,
+        "log": "[silencedetect @ 0x1] silence_start: 1.25\n[silencedetect @ 0x1] silence_end: 1.30\n[silencedetect @ 0x1] silence_start: 30\n[silencedetect @ 0x1] silence_end: 31\n",
+        "outcome": {
+          "value": [
+            [
+              1.25,
+              1.3
+            ],
+            [
+              30.0,
+              31.0
+            ]
+          ]
+        }
+      },
+      {
+        "duration": 60.0,
+        "log": "no markers at all",
+        "outcome": {
+          "value": []
+        }
+      }
+    ],
+    "spans": [
+      {
+        "duration": 60.0,
+        "outcome": {
+          "value": [
+            [
+              0.0,
+              60.0
+            ]
+          ]
+        },
+        "ranges": []
+      },
+      {
+        "duration": 60.0,
+        "outcome": {
+          "value": [
+            [
+              5.0,
+              60.0
+            ]
+          ]
+        },
+        "ranges": [
+          [
+            0.0,
+            5.0
+          ]
+        ]
+      },
+      {
+        "duration": 60.0,
+        "outcome": {
+          "value": []
+        },
+        "ranges": [
+          [
+            0.0,
+            60.0
+          ]
+        ]
+      },
+      {
+        "duration": 60.0,
+        "outcome": {
+          "value": [
+            [
+              0.0,
+              10.0
+            ],
+            [
+              20.0,
+              30.0
+            ],
+            [
+              40.0,
+              60.0
+            ]
+          ]
+        },
+        "ranges": [
+          [
+            10.0,
+            20.0
+          ],
+          [
+            30.0,
+            40.0
+          ]
+        ]
+      },
+      {
+        "duration": 60.0,
+        "outcome": {
+          "value": [
+            [
+              0.2,
+              60.0
+            ]
+          ]
+        },
+        "ranges": [
+          [
+            0.1,
+            0.2
+          ]
+        ]
+      },
+      {
+        "duration": 60.0,
+        "outcome": {
+          "value": [
+            [
+              0.1,
+              59.9
+            ]
+          ]
+        },
+        "ranges": [
+          [
+            0.0,
+            0.1
+          ],
+          [
+            59.9,
+            60.0
+          ]
+        ]
+      },
+      {
+        "duration": 60.0,
+        "outcome": {
+          "value": [
+            [
+              0.0,
+              5.0
+            ],
+            [
+              5.0,
+              60.0
+            ]
+          ]
+        },
+        "ranges": [
+          [
+            5.0,
+            5.0
+          ]
+        ]
+      },
+      {
+        "duration": 60.0,
+        "outcome": {
+          "value": [
+            [
+              0.0,
+              1.0
+            ],
+            [
+              30.0,
+              60.0
+            ]
+          ]
+        },
+        "ranges": [
+          [
+            1.0,
+            30.0
+          ],
+          [
+            2.0,
+            3.0
+          ]
+        ]
+      }
+    ]
+  }
+}

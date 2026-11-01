@@ -1,4 +1,4 @@
-# AI 文字層（PR-10b，切片 B1）
+# AI 層（PR-10b，切片 B1–B3）
 
 PR-10b 把 `vidora/ai.py`（2,506 行）、`speech.py`、`segmentation.py`、`subtitle_layout.py`、
 `languages.py`、`corrections.py`、`quality.py`、`ask_suggestions.py`、`rag.py`、
@@ -9,9 +9,9 @@ PR-10b 把 `vidora/ai.py`（2,506 行）、`speech.py`、`segmentation.py`、`su
 | --- | --- | --- |
 | B1 | 文字層：預算、檢索、追問正規化、字幕修正、語言選擇 | 完成 |
 | B2 | 文字排版與分段：grapheme、`display_width`、`segmentation` | 完成（見 `text.md`） |
-| B3 | AI Provider、轉錄、摘要、翻譯、章節 | 待做 |
+| B3 | AI Provider、轉錄、摘要、翻譯、章節 | 完成（見第 9–12 節） |
 
-B1 全部是純函式，不碰網路、不碰資料庫，因此可以用產生物件而不是 mock server 來固定契約。
+B1 與 B3 都不碰資料庫，樣本因此可以只靠產生物件固定契約；需要網路的地方一律注入 `http.Client` 與 `Script`，測試不連外、不用金鑰。
 
 ## 1. 樣本
 
@@ -110,9 +110,11 @@ true：provider 不支援限制候選語言，與其假裝限制了，不如讓�
 
 ```bash
 PATH=/opt/homebrew/bin:$PATH .venv/bin/python scripts/export_ai.py --check
+PATH=/opt/homebrew/bin:$PATH .venv/bin/python scripts/export_ai3.py --check
 PATH=/opt/homebrew/bin:$PATH go test -tags 'sqlite_fts5 sqlite_json1' -count=1 \
-  ./internal/ai/ ./internal/corrections/ ./internal/store/
-.venv/bin/python -m unittest tests.test_go_ai
+  ./internal/ai/ ./internal/chapters/ ./internal/speech/ \
+  ./internal/corrections/ ./internal/store/
+.venv/bin/python -m unittest tests.test_go_ai tests.test_go_ai3
 ```
 
 `internal/ai/golden_test.go` 與 `internal/corrections/golden_test.go` 共用同一份 `ai.json`，
@@ -120,10 +122,99 @@ PATH=/opt/homebrew/bin:$PATH go test -tags 'sqlite_fts5 sqlite_json1' -count=1 \
 三支測試都是「JSON 正規化後 `reflect.DeepEqual`」，避免 `map[string]any` 的 typed-nil 讓
 `nil` 與 `{}` 互相誤判。
 
-## 8. 與 Python 的刻意差異
+## 8. 與 Python 的刻意差異（B1）
 
 1. `BudgetTokens` 只接受純數字字串（Python 的 `str.isdigit()` 也接受全形數字，Go 端不接受
    全形，因為環境變數不會那樣設定）。
 2. `selectionItemText` 只覆蓋 JSON 會出現的型別；Python 的 `str(item or "")` 對 list／dict
    會產生 `"['a']"` 這種字串，Go 端在 `selectionStrings` 就先以「語言清單必須是陣列。」拒絕。
 3. 其餘輸出一律逐字相同，包含全形引號、句號與 `、` 分隔。
+
+## 9. B3 樣本
+
+`scripts/export_ai3.py` 從 Python 模組算出期望值，寫出三份樣本。它與 `export_ai.py` 分開，是因為
+B3 需要 **注入 `Script`**（依序回放 completion）與 **假的 HTTP client**，錄製方式不同。
+
+| 檔案 | 區段 | 內容 |
+| --- | --- | --- |
+| `internal/ai/testdata/provider.json` | `constants`、`provider`（`defaults` 84、`resolve` 84、`openai_base` 63、`environment` 12、`correction_passes` 20、`transcription_protocol` 12、`vision` 8、`is_gemini`/`is_meta`/`roots` 21、`is_gemini_model`/`is_meta_model`/`is_live_model` 12、`language_map` 16、`language_from_tag` 8、`live_urls` 4、`gemini_provider` 4） | 端點、協定、環境變數、語言映射 |
+| 同上 | `shaping`、`replies`、`summary`、`translate`、`correction`、`normalize` | 轉錄整形、錯誤回覆、摘要、翻譯、校正 |
+| `internal/chapters/testdata/chapters.json` | `constants`、`validate` 20、`timed` 8、`chunks` 5、`parse` 13、`merged_points` 5、`normalize` 7、`generate` 5 | 章節產生流程 |
+| `internal/speech/testdata/speech.json` | `constants`、`silence` 8、`spans` 8、`clips` 16、`settings` 12、`normalize` 6 | 靜音偵測、切段、逐字稿正規化 |
+
+`outcome` 只有兩種形狀：`{"value": ...}` 或 `{"error": {"type", "message", "detail"?}}`。
+Go 端 `testsupport.ExpectOutcome` 只比 `message`；`detail` 由 Python 端的
+`tests/test_go_ai3.py` 認欄位存在性，不逐一比對字串長度。
+
+`chapters.generate` 與 `speech` 的樣本另外錄 `calls`（每次 completion 的 `messages` 與
+`json_mode`）、`replies`（回放的內容）、`checks`（`should_stop` 被呼叫的時機）與 `progress`
+（`(done, total)` 序列）。`run_generate` 用 `long_pair` 這個兩段兩萬字的字幕把 chunk budget
+壓成兩塊，五個案例才真的跨 chunk。
+
+## 10. B3 各層
+
+| 層 | 檔案 | 內容 |
+| --- | --- | --- |
+| 端點 | `internal/ai/urlsplit.go` | `LoopbackHost`、`ReachableURL`（容器內的 `localhost` 換成 `host.docker.internal`） |
+| 協定 | `internal/ai/protocol.go` | `NormalizeProtocol`、`ResolveProtocol`、`IsGemini`/`IsMeta`、`IsGeminiModel`/`IsMetaModel`/`IsLiveModel`、`MetaTranscriptionURL`、`MetaLanguageName`、逾時與重試上限常數 |
+| Provider | `internal/ai/provider.go` | `Provider`、`EnvironmentChatProvider`、`EnvironmentTranscriptionProvider`、`VisionAvailable`、`HasAPIKey`、`TranscriptionProtocol`、`GeminiTranscriptionProvider`、`CorrectionPasses` |
+| 錯誤 | `internal/ai/errors.go` | `PlainError` 與 `CompleteFunc` 的錯誤語意 |
+| 整形 | `internal/ai/shaping.go` | `DisplayWidth`、`JoinWords`、`OffsetSeconds`/`DurationSeconds`、`GeminiSegments`、`GeminiTranscript`、`MetaTranscript`、`LiveTokens`/`LiveWords`/`LiveTranscript`、`LiveMessage` 系列 |
+| HTTP | `internal/ai/httpx.go` | `Open`（逾時、重試、`Doer` 注入）、`RetryAfter`、`HTTPErrorText` |
+| 翻譯 | `internal/ai/translate.go` | `TranslateBatch`、`TranslateTitle`、`TranslateCueBatch`、`GlossaryTerms`、`TranslationDetail`、`CleanTitleTranslation` |
+| 校正 | `internal/ai/correct.go` | `CorrectTranscriptBatch`、`CorrectionUsable`、`CorrectionDictionary`、`CorrectionDetail` |
+| 摘要 | `internal/ai/summary.go` | `SearchKeywords`、`TranscriptLines`、`SplitTranscript`、`SummariseChunks`、`RenderChunkSummaries`、`RenderStructuredSummary`、`CompleteSummaryMarkdown`、`NormalizeReadingAsset`、`GenerateReadingAssets` |
+| 章節 | `internal/chapters/chapters.go` | `ChapterText`、`Validate`、`TimedSegments`、`TranscriptChunks`、`ParseGeneration`、`MergedPoints`、`MergeDrafts`、`NormalizeGenerated`、`Generate` |
+| 語音 | `internal/speech/speech.go` | `SilenceRanges`、`SpeechSpans`、`ClipRanges`、`ClipSeconds`、`ClipWorkers`、`NormalizeClip`、`TranscribeVideo` |
+
+`CompleteFunc`、`Provider` 與 `Script` 都是注入的：`CompleteFunc` 收一組 messages 與
+`jsonMode`，回字串或錯誤。因此 `translate`/`correct`/`summary`/`chapters` 的測試不需要網路，
+`speech.TranscribeVideo` 只要求 `Extract`、`Transcribe`、`ShouldStop` 三個回呼。
+
+### 10.1 章節流程
+
+`Generate` 的順序是：驗證 → 切 chunk → 每 chunk 前後 `check()` → `CompleteFunc` → `ParseGeneration`
+→ 邊界合併（`MergedPoints` + `MergeDrafts`）→ `NormalizeGenerated` → 再 `check()`。
+`check()` 的呼叫次數是契約的一部分（單 chunk 失敗 2 次、成功 4 次；兩 chunk 成功 8 次、
+合併失敗 6 次），樣本把它錄成計數，Go 端逐案例比對。
+
+### 10.2 轉錄流程
+
+`TranscribeVideo` 先用 `SilenceRanges`/`SpeechSpans`/`ClipRanges` 切出音訊，再以
+`ClipWorkers` 個 goroutine 平行處理；每個 clip 走 `Transcribe` → `NormalizeClip`。語言取
+**clip 順序第一個非空偵測值**（不是最後一個），與 Python 相同。任何 clip 用盡重試後就回
+`TranscriptionClipError`，其餘 clip 不再派工。
+
+## 11. B3 驗證
+
+```bash
+PATH=/opt/homebrew/bin:$PATH .venv/bin/python scripts/export_ai3.py --check
+PATH=/opt/homebrew/bin:$PATH go test -tags 'sqlite_fts5 sqlite_json1' -count=1 \
+  ./internal/ai/ ./internal/chapters/ ./internal/speech/
+PATH=/opt/homebrew/bin:$PATH go test -race -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/speech/
+.venv/bin/python -m unittest tests.test_go_ai3
+```
+
+golden 測試分佈：`internal/ai/provider_test.go`（20 區段）、`shaping_test.go`（13 區段）、
+`replies_test.go`（4 區段）、`translate_test.go`（7）、`correct_test.go`（5）、
+`summary_test.go`（10）、`internal/chapters/chapters_test.go`（8 群組、63 個樣本案例）、
+`internal/speech/speech_test.go`（5 區段 + 5 個 `TranscribeVideo` 情境）。
+`tests/test_go_ai3.py` 另外用 29 個測試守住「樣本存在、樣本沒過期、Go 套件真的跑過」。
+
+## 12. 與 Python 的刻意差異（B3）
+
+1. `speech.NormalizeClip` 回 `(segments, language, error)`，不拋例外；錯誤訊息與 Python 相同，
+   呼叫端不需要 `try`。
+2. `speech.TranscribeVideo` 用固定 worker 數量與 channel，而不是 `ThreadPoolExecutor`；
+   取消是透過 `ShouldStop` 輪詢，不是 `Future.cancel`。
+3. `TranscriptionClipError` 的訊息格式相同（`第 N 段音訊（a–b 秒）在 K 次嘗試後仍失敗：...`），
+   但結尾的型別名稱由 Go 的 `errorName` 產生（例如 `errorString`），Python 端是 `RuntimeError`。
+   這是唯一的字串差異，已反映在樣本與測試。
+4. `chapters.MaxEvidence`、`ChunkBudget` 等原本散在函式內的常數改成具名常數；值不變。
+5. chunk 大小以 **rune 數** 計（`ai.PyRuneLen`），對應 Python 的 `len(str)`；Go 的 `len(string)`
+   會多算 UTF-8 位元組。
+6. `vidora/speech.py` 為了錄樣本把 `_normalize_clip(start, end, transcription)` 抽成獨立函式，
+   `_transcribe_clip` 只留 extract + transcribe + 呼叫它；行為不變，Python 測試全綠。
+7. **沒有新增第三方依賴。** `GeminiLive*` 常數與 `LiveTranscript` 系列只處理 URL 與訊息整形，
+   WebSocket 連線屬於 PR-11 的 HTTP 層；因此 `go.mod` 與 PR-09 基準完全相同，
+   `github.com/coder/websocket` 在 `go mod tidy` 後被移除。
