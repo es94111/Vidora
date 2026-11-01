@@ -4,9 +4,9 @@
 **目標儲存庫：** https://github.com/es94111/Vidora  
 **盤點基準：** `main` commit `53d61b50886ac9fefc191ee7bade169bef24651d`（v1.42.1）  
 **文件日期：** 2026-11-01  
-**實施狀態：** 進行中。PR-00～PR-11c 已在分支完成並提交；PR-11d 的管理 API 主要路由與 `/api/app-version` 已接線；PR-12～PR-13 未開始。所有變更尚待 PR 與 CI 驗收。
+**實施狀態：** 進行中。PR-00～PR-11c 已在分支完成並提交；PR-11d 的管理 API 主要路由與 `/api/app-version` 已接線；應用程式 API（登入、分享、影片、媒體）與 `/s/` 公開分享介面已移植（commit `19fe53d`）；PR-12 的 Go 映像檔、CI 與容器掃描已完成並在地驗證；PR-13 未開始。所有變更尚待 PR 與 CI 驗收。
 
-**文件版本：** v1.2（同步 PR-11d 管理路由接線進度與目前驗證結果）
+**文件版本：** v1.3（同步應用程式路由移植與 PR-12 建置、CI/CD 進度）
 
 ### 文件版本紀錄
 
@@ -15,6 +15,7 @@
 | v1.0 | 2026-11-01 | 初稿：目標、策略、PR-00～PR-13、測試與安全標準 |
 | v1.1 | 2026-11-01 | 新增 §3.5、附錄 A（實測盤點）、附錄 B（風險登錄）、附錄 C（里程碑）、附錄 D（PR 追蹤）、附錄 E（決策紀錄）、附錄 F（未決問題）、附錄 G（文件驗證方式），並回填 PR-00、PR-01、PR-12 與 §8.1 |
 | v1.2 | 2026-11-01 | 同步目前實施狀態：PR-00～PR-11c 完成、PR-11d 主要管理路由接線、PR-12～PR-13 未開始；補上驗證結果與 PR-11d 待辦 |
+| v1.3 | 2026-11-01 | 補記應用程式 API 與 `/s/` 公開分享介面移植（`19fe53d`），以及 PR-12 的 `go.Dockerfile`、CI 的 Go／前端工作、Go 映像發佈標籤與雙映像 Trivy 掃描 |
 
 ### 導讀
 
@@ -595,6 +596,14 @@ Docker Updater 必須繼續隔離高權限容器操作，不允許一般 Web Req
 兩個架構均完成 Docker 建置、SQLCipher Smoke Test、Health Check、整合測試與安全掃描。
 
 現有 CI 全部執行於 self-hosted macOS ARM64（附錄 A.8），因此 `linux/amd64` 只能在容器或 QEMU 內驗證，不得以 macOS 原生執行結果代替。若要改為原生雙平台 Runner，必須另案處理。
+
+**目前進度**：`go.Dockerfile` 已建立三階段建置——Node 24 執行 `npm ci`、`npm run typecheck` 與 `npm run build`；`golang` 階段以 `CGO_ENABLED=1`、`-tags 'sqlite_fts5 sqlite_json1'` 編譯 `vidora` 與 `vidora-ciphercheck`；執行階段為 `debian:bookworm-slim`，保留 Go 執行檔、前端產物、FFmpeg、Deno 與 yt-dlp 的 Python 虛擬環境，以非 root 使用者 `vidora` 執行、資料目錄 `/data`、連接埠 8000，並在建置時以隨機測試金鑰執行 `vidora-ciphercheck selfcheck`、以容器內回送的 `/healthz` 作為 healthcheck。SQLCipher 由 CGO 靜態連結，執行階段不需要額外的 libsqlcipher。
+
+在地驗證結果：`linux/arm64` 與 `linux/amd64`（buildx + QEMU）皆建置成功，`selfcheck` 在兩個架構都通過；啟動容器後 `/healthz`、`/api/app-version`、`/api/config`、`/api/session`、`/api/videos`、`/`、`/admin`、`/static/app.js` 全部回應 200，Docker healthcheck 為 `healthy`，程序中使用者為 `vidora`。
+
+CI/CD：`ci.yml` 新增 Go 工作（`gofmt`、`go vet`、建置、`go test -tags 'sqlite_fts5 sqlite_json1'`，以及 `internal/web`、`internal/store`、`internal/share` 的 `-race`）與前端工作（`npm ci`、`npm run typecheck`、`npm run build`，並確認提交的 `static/*.js` 與編譯結果一致）；`docker-publish.yml` 在正式映像之後以 `go` 前綴標籤發佈 `go.Dockerfile` 映像，`latest` 仍屬 Python 映像；`container-security.yml` 對兩個映像檔各執行一次 Trivy 掃描，觸發路徑也納入 `go.Dockerfile`、`go.mod`／`go.sum` 與前端相依檔案；Dependabot 新增 `gomod` 與 `npm`。
+
+PR-12 的驗收仍**未完成**，原因不在建置：Go 伺服器尚未接線 Ask AI、翻譯、摘要、章節、工作建立／重試、備份與匯出等 API，映像檔雖然可以建置、啟動並通過 smoke test，仍不能取代正式映像。這些路由補齊並通過 `PR-13` 的程序前，`latest` 不會切換。
 
 ### PR-13：正式切換與移除舊程式
 
@@ -1318,12 +1327,12 @@ flowchart LR
 | PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 進行中（本分支已完成 PR-10a Job/Lease／Checkpoint；PR-10b B1 文字層、B2 排版與分段、B3 Provider／轉錄／摘要／翻譯／章節；PR-10c 影片匯入與 SSRF 防護） |
 | PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 進行中（PR-11a 加密備份、封存驗證與還原；PR-11b B1 價格目錄、品質報表；B2 用量歸屬與成本估算；B3 告警與登入紀錄；PR-11c C1–C6 管理主控台、儀表板、MCP 錯誤查詢、Docker Updater 與管理端更新橋接；PR-11d 已接線主要管理路由與 `/api/app-version`，備份、活動匯出、工作重試／取消與背景排程待完成） |
-| PR-12 | Go Docker 建置與 CI/CD | PR-05、PR-09 | `migration/pr-12-docker` | M | 未開始 |
+| PR-12 | Go Docker 建置與 CI/CD | PR-05、PR-09 | `migration/pr-12-docker` | M | 進行中（`go.Dockerfile` 三階段建置、兩平台映像與容器 smoke 已在地驗證；CI 的 Go／前端工作、`go` 前綴發佈標籤與雙映像 Trivy 掃描已加入；待 PR 與 CI 驗收） |
 | PR-13 | 正式切換與移除舊程式 | 全部 | `migration/pr-13-cutover` | M | 未開始 |
 
-追蹤表以分支 `es94111-expert-system` 的最新提交為準；目前 HEAD 為 `c1332ff`。各 PR 在
-分支上已有提交，但尚未開 PR、也未經 CI 驗收，因此全部維持「進行中」，不提前標示
-「已驗收」或「已合併」。
+追蹤表以分支 `es94111-port-app-http-routes` 的最新提交為準；目前 HEAD 為 `19fe53d`。PR-11d
+已由 PR #125 合併，其餘 PR 在本分支已有提交，但本分支尚未開 PR、也未經 CI 驗收，因此維持
+「進行中」，不提前標示「已驗收」或「已合併」。
 
 **PR-00 產出**（分支 `es94111-expert-system`）：`docs/migration/routes.md`（生成式路由與分派鏈）、
 `docs/migration/contract.md`（逐 API 契約）、`docs/migration/test-matrix.md`（§6.3 對照與缺口）、
@@ -1567,7 +1576,8 @@ costs／quality／alerts／pricing 接線。已接線路由涵蓋使用者、服
 **PR-01 產出**（分支 `es94111-expert-system`）：`internal/db/sqlcipher.go`（Go 連線層，金鑰只走 DSN、
 錯誤一律去識別化）、`cmd/vidora-ciphercheck/main.go`（`selfcheck|create|read|write|verify|replay`）、
 `internal/db/sqlcipher_test.go`（9 個 Go 單元測試）、`tests/test_go_sqlcipher.py`（12 個跨語言測試）、
-`docs/migration/sqlcipher.md`（driver 決策與 10 項驗收對照）。第 8 項 Docker 兩平台未執行，移交 PR-12。
+`docs/migration/sqlcipher.md`（driver 決策與 10 項驗收對照）。第 8 項 Docker 兩平台已於 PR-12
+執行並通過（`linux/arm64` 原生、`linux/amd64` 經 QEMU，兩者 `selfcheck` 皆通過）。
 全套 2,062 tests OK。待辦：開 PR、CI 綠燈後改為「已驗收」。
 
 **PR-02 產出**（分支 `es94111-expert-system`）：`cmd/vidora/main.go`（旗標、資料庫開關、SIGTERM
@@ -1629,7 +1639,7 @@ costs／quality／alerts／pricing 接線。已接線路由涵蓋使用者、服
 
 | ID | 問題 | 決策點 | 影響 | 建議 |
 | --- | --- | --- | --- | --- |
-| Q-01 | SQLCipher Go driver 選哪一個 | **已決（PR-01）** | 決定整個後端可行性 | 選定 `mutecomm/go-sqlcipher/v4` v4.4.2；9/10 項測試通過，第 8 項 Docker 兩平台移交 PR-12，證據見 `docs/migration/sqlcipher.md` |
+| Q-01 | SQLCipher Go driver 選哪一個 | **已決（PR-01）** | 決定整個後端可行性 | 選定 `mutecomm/go-sqlcipher/v4` v4.4.2；9/10 項測試通過，第 8 項 Docker 兩平台已於 PR-12 補齊（arm64、amd64/QEMU 建置與 `selfcheck` 皆通過），證據見 `docs/migration/sqlcipher.md` |
 | Q-02 | `yt-dlp` 是否、何時替換 | PR-10 結束前 | 影響「無 Python runtime」關卡 | 先完成例外登錄，不在遷移中改寫下載器 |
 | Q-03 | 最終映像是否完全移除 Python | PR-12 後 | 影響 DoD 第 12 項 | 以 Q-02 的結論為前提，不預先承諾 |
 | Q-04 | MCP 錯誤查詢工具是否保留 | PR-11 前 | `mcp_server.py`、`mcp_errors.py` 是否需遷移 | 若無使用者需求則明確標記移除，不留半套 |

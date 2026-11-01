@@ -135,3 +135,38 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Go 映像（go.Dockerfile）以 `go` 前綴標籤發布，保留 `latest` 給 Python 映像，
+      # 切換正式映像屬於 PR-13 的作業。刻意排在 Python 映像之後：即使 Go 映像建置
+      # 失敗，正式映像仍已發布完成。
+      - name: Generate Go image tags
+        id: meta-go
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ secrets.DOCKERHUB_USERNAME }}/vidora
+          flavor: |
+            latest=false
+          tags: |
+            type=ref,event=branch,prefix=go-,enable=${{ inputs.release_tag == '' }}
+            type=ref,event=tag,prefix=go-,enable=${{ inputs.release_tag == '' }}
+            type=raw,value=go-${{ steps.version.outputs.tag }},enable=${{ inputs.release_tag != '' }}
+            type=raw,value=go,enable=${{ github.ref == 'refs/heads/main' && inputs.release_tag == '' }}
+            type=sha,prefix=go-
+          labels: |
+            org.opencontainers.image.revision=${{ steps.version.outputs.revision }}
+            ${{ inputs.release_tag && format('org.opencontainers.image.version={0}', steps.version.outputs.tag) || '' }}
+
+      - name: Build and push Go image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: go.Dockerfile
+          build-args: |
+            BUILD_VERSION=${{ steps.version.outputs.version }}
+            BUILD_COMMIT=${{ steps.version.outputs.revision }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta-go.outputs.tags }}
+          labels: ${{ steps.meta-go.outputs.labels }}
+          cache-from: type=gha,scope=docker-go
+          cache-to: type=gha,mode=max,scope=docker-go

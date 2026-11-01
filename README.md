@@ -283,13 +283,13 @@ python3 -m unittest discover -s tests -t .
 
 | 工作流程 | 觸發條件 | 檢查 |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | 對 `main` 的 Pull Request 與推送 | 安裝 `requirements.txt` 與選用的 `requirements-mcp.txt`，並在 Python 3.12 上執行完整測試套件，前端測試載具使用 Node 24。 |
+| `.github/workflows/ci.yml` | 對 `main` 的 Pull Request 與推送 | 安裝 `requirements.txt` 與選用的 `requirements-mcp.txt`，並在 Python 3.12 上執行完整測試套件；另有 Go 工作（`gofmt`、`go vet`、建置、`go test -tags 'sqlite_fts5 sqlite_json1'`，以及 `internal/web`、`internal/store`、`internal/share` 的 `-race`）與前端工作（`npm ci`、型別檢查、建置，並確認提交的 `static/*.js` 與編譯結果一致）。 |
 | `.github/workflows/security.yml` | Pull Request、對 `main` 的推送，以及每週排程 | 對執行階段與選用 MCP 相依性執行 `pip-audit`、對完整 Git 歷史執行 Gitleaks、Semgrep Python 規則，以及對工作流程檔案執行 zizmor。 |
-| `.github/workflows/container-security.yml` | `Dockerfile` 或 `requirements.txt` 變更、對 `main` 的推送，以及每週排程 | 建置映像檔並以 Trivy 掃描其作業系統與 Python 套件。 |
+| `.github/workflows/container-security.yml` | `Dockerfile`、`go.Dockerfile`、`requirements.txt`、`go.mod`／`go.sum` 或 `frontend/package*.json` 變更、對 `main` 的推送，以及每週排程 | 建置 Python 與 Go 兩個映像檔，並各自以 Trivy 掃描其作業系統與套件。 |
 
 每次掃描都會將報告寫入工作流程執行摘要，並上傳為成品保留 30 天。符合設定門檻的發現（Trivy 為 HIGH/CRITICAL，Semgrep 為 ERROR）會使工作失敗，因此必要的檢查會阻擋有弱點的變更。
 
-Dependabot 設定於 `.github/dependabot.yml`，每週分組更新 pip 套件、GitHub Actions 與 Docker 基礎映像檔。儲存庫已啟用 Dependabot 警示與自動安全性修正，因此一旦發佈安全公告就會提出安全性更新；請在 CI 與安全性檢查通過後合併。
+Dependabot 設定於 `.github/dependabot.yml`，每週分組更新 pip、Go modules、前端 npm 套件、GitHub Actions 與 Docker 基礎映像檔。儲存庫已啟用 Dependabot 警示與自動安全性修正，因此一旦發佈安全公告就會提出安全性更新；請在 CI 與安全性檢查通過後合併。
 
 GitHub 原生的程式碼掃描、相依性審查與機密掃描需要私人儲存庫具備 GitHub Code Security。上述工作流程使用不需要該授權的工具。若要在安全性分頁查看發現、上傳 SARIF 與使用推送保護，請一併啟用 Code Security。Gitleaks Action 對個人帳號免費；組織需要免費的 `GITLEAKS_LICENSE` 機密。
 
@@ -371,6 +371,27 @@ docker run --name vidora --env-file .env -e VIDORA_HOST=0.0.0.0 -e VIDORA_DATA_D
 
 請透過 `VIDORA_PUBLIC_ORIGIN=https://你的主機` 的 HTTPS 代理網址存取，不要改成公開的 `-p 8000:8000`。容器內監聽 `0.0.0.0`，即使主機只發佈至回送位址，仍必須設定 `VIDORA_PUBLIC_ORIGIN` 與精確的 `VIDORA_TRUSTED_PROXIES`（應用程式實際看到的代理 peer IP／CIDR）；代理保留公開 Host 並覆寫 `X-Forwarded-Proto=https`，沒有不安全 LAN 例外。Google OAuth 不要求 Turnstile；未設定 Turnstile 時不啟用，若選擇啟用則需完整 site／secret key，也可用 `VIDORA_TURNSTILE_ENABLED=0` 在公開模式明確停用人機驗證。Docker healthcheck 僅使用容器內 `http://127.0.0.1:8000/healthz` 的直接回送靜態存活探針，不透過代理、也不代表登入／資料庫／AI 已就緒。`--env-file` 會傳入上述設定及資料庫金鑰；`.env` 不可放進資料磁碟區或備份。映像檔內含 FFmpeg、Deno 與自含 SQLCipher wheel，支援兩種 Linux 架構。
 
+### Go 後端映像（遷移驗證）
+
+移植中的 Go 伺服器使用獨立映像檔 `go.Dockerfile`，供遷移驗證與 PR-12 驗收使用；正式 `latest` 仍由 Python 映像提供，切換屬於 PR-13 的程序。
+
+```sh
+docker build -f go.Dockerfile -t vidora:go .
+# 環境變數、連接埠與資料掛載與 Python 映像完全相同
+docker run --name vidora-go --env-file .env -e VIDORA_HOST=0.0.0.0 -e VIDORA_DATA_DIR=/data \
+  -p 127.0.0.1:8000:8000 -v vidora-data:/data vidora:go
+```
+
+建置分成三個階段：Node 24 執行 `npm ci`、型別檢查與 `tsc` 產生前端產物；Go 階段以 `CGO_ENABLED=1` 與 `-tags 'sqlite_fts5 sqlite_json1'` 編譯 `vidora` 與 `vidora-ciphercheck`；執行階段保留 Go 執行檔、前端產物、FFmpeg、Deno，以及 yt-dlp 專用的 Python 虛擬環境（在 Q-03 定案前，`yt-dlp` 本身仍需 Python）。SQLCipher 由 CGO 靜態連結進執行檔，執行階段不需要額外的 libsqlcipher；建置時以隨機測試金鑰執行 `vidora-ciphercheck selfcheck`，確認 FTS5、JSON1、WAL 與明碼拒絕。容器以非 root 使用者 `vidora` 執行、資料目錄為 `/data`、連接埠 8000，healthcheck 與 Python 映像相同（容器內 `/healthz`）。
+
+多架構建置與正式映像相同，只要指定檔案：
+
+```sh
+docker buildx build -f go.Dockerfile --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAME/vidora:go --push .
+```
+
+`container-security.yml` 會同時建置並掃描兩個映像檔。`linux/amd64` 的 Go 映像在 ARM64 runner 上透過 QEMU 執行完整的編譯與 `selfcheck`，因此「可以建置」同時代表該架構的 SQLCipher 函式庫可用。
+
 ### 從網頁更新 Docker Compose
 
 完整管理員可在 **管理後台 → 系統更新** 檢查及更新 Vidora 的 `latest` 映像，不必每次登入伺服器。這不是 Docker Engine 升級，也不會更新其他 Compose 服務。需要 **Docker Engine 20.10 以上**（更新服務會先向 Docker daemon 協商 Engine API 版本，支援 1.41–1.45；較新的引擎一律以 v1.45 呼叫，低於 1.41 會明確拒絕）。因此 Synology Container Manager 內建的 Docker 24.0.2 也能使用；完整流程已在 Docker 26 驗證，較舊引擎建議先在測試環境確認。此協商需要 **v1.28.9 以上**的映像。先部署**包含本功能的 Vidora 映像**並進行一次性設定；沒有 Docker 權限的舊網頁無法自行啟用更新服務。
@@ -424,7 +445,7 @@ docker run --name vidora --env-file .env -e VIDORA_HOST=0.0.0.0 -e VIDORA_DATA_D
 - `DOCKERHUB_USERNAME`：你的 Docker Hub 使用者名稱
 - `DOCKERHUB_TOKEN`：具有讀取與寫入權限的 Docker Hub 存取權杖
 
-`.github/workflows/docker-publish.yml` 中的工作流程會在程式碼推送到 `main` 時建置並發佈 `YOUR_DOCKERHUB_USERNAME/vidora:latest`。推送 `v1.0.0` 之類的 Git 標籤也會發佈該標籤的映像檔。每次執行都會發佈涵蓋 `linux/amd64` 與 `linux/arm64` 的多架構映像 manifest，因此相同標籤可在 Intel/AMD 主機，以及 Apple Silicon 與 ARM 伺服器等 ARM64 主機上使用。Docker Hub 認證會儲存為 GitHub Actions 機密，不應提交到儲存庫。
+`.github/workflows/docker-publish.yml` 中的工作流程會在程式碼推送到 `main` 時建置並發佈 `YOUR_DOCKERHUB_USERNAME/vidora:latest`。推送 `v1.0.0` 之類的 Git 標籤也會發佈該標籤的映像檔。每次執行都會發佈涵蓋 `linux/amd64` 與 `linux/arm64` 的多架構映像 manifest，因此相同標籤可在 Intel/AMD 主機，以及 Apple Silicon 與 ARM 伺服器等 ARM64 主機上使用。同一次執行也會以 `go` 前綴發佈 `go.Dockerfile` 建置的 Go 映像（`go`、`go-<sha>`、標籤版本的 `go-vX.Y.Z`）；`latest` 在 PR-13 切換前仍指向 Python 映像。Docker Hub 認證會儲存為 GitHub Actions 機密，不應提交到儲存庫。
 
 若要在本機建置相同的多架構映像檔，請建立支援兩種平台的建置器，並將結果直接推送到登錄檔：
 
