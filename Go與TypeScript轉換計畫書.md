@@ -1285,7 +1285,7 @@ flowchart LR
 | PR-03 | 建立 TypeScript 編譯流程 | PR-00 | `migration/pr-03-tsc` | S | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-04 | 低風險 JavaScript → TypeScript | PR-03 | `migration/pr-04-ts-lowrisk` | S→M | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-05 | 主要前端 TypeScript 遷移 | PR-04 | `migration/pr-05-ts-main` | XL | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-06 | 資料庫存取、資料模型與讀取 API | PR-01、PR-02 | `migration/pr-06-data` | XL | 未開始 |
+| PR-06 | 資料庫存取、資料模型與讀取 API | PR-01、PR-02 | `migration/pr-06-data` | XL | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-07 | 認證、Cookie 與權限管理 | PR-06 | `migration/pr-07-auth` | L | 未開始 |
 | PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 未開始 |
 | PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 未開始 |
@@ -1306,6 +1306,16 @@ flowchart LR
 等價性以 token 比對驗證（去註解、去空白後與原始 `.js` 相同），差異僅剩 `tsc` 的尾逗號
 與數字分隔線等格式調整。`app.ts` 與 `admin.ts` 各自的 `bootstrap` 以 `@ts-expect-error`
 標示刻意的同名宣告，因為兩個頁面不會同時載入這兩支腳本。
+
+**PR-06 產出**（拆為 PR-06a～PR-06c）：`internal/store/` 底下的 `migrate.go`（migration
+runner）、`store.go`（連線與交易輔助）、`video.go`／`folder.go`／`segment.go`／`language.go`／
+`caption.go`（讀取層）、`write.go`／`order.go`／`revision.go`（寫入層）。`migrations.json` 由
+`scripts/export_migrations.py` 從 `vidora/migrations.py` 產生（43 個步驟、290 條 statement），
+`--check` 作為漂移守門。等價性不靠逐行翻譯，而是 `scripts/export_store_reads.py` 與
+`scripts/export_store_writes.py` 各自在同一份 fixture 上跑出 Python 快照，再由 Go 重跑比對：
+讀取層用 `TestReadLayerMatchesPython`，寫入層用 `TestWriteLayerMatchesPython`（17 個操作，
+含排序衝突與兩次復原）。`subtitles.apply_operations` 的編輯引擎留給 PR-10，PR-06 只做
+修訂號與版本封存。細節見 `docs/migration/store.md`。
 
 **PR-01 產出**（分支 `es94111-expert-system`）：`internal/db/sqlcipher.go`（Go 連線層，金鑰只走 DSN、
 錯誤一律去識別化）、`cmd/vidora-ciphercheck/main.go`（`selfcheck|create|read|write|verify|replay`）、
