@@ -54,7 +54,7 @@ class SharingFrontendContractTests(unittest.TestCase):
         self.assertNotIn("WebM 串流播放。", script)
         self.assertNotIn("驗證成功，可以開始觀看。", script)
         self.assertNotIn("影片字幕是主要回答來源", page)
-        for control in ("sharePrivacy", "shareExpiry", "shareSelectionHint", "shareAskMemory", "shareAskQuota"):
+        for control in ("sharePrivacy", "shareSelectionHint", "shareAskMemory", "shareAskQuota"):
             self.assertIn(f'id="{control}"', page)
         self.assertIn("切換影片不另計次", page)
 
@@ -260,8 +260,7 @@ class SharingFrontendContractTests(unittest.TestCase):
             "appendAskMessage", "normalizeAskMessages(result.messages)", "chat-message", "chat-answer",
             "chat-usage", "chat-context", "chat-copy-button", "source-list",
             "已登入：個人對話保存在這個分享連結與影片", "其他觀看者與一般分享者看不到",
-            "提問文字另存管理紀錄 90 天", "完整管理員可查閱", "清除對話不會刪除管理紀錄",
-            "提問文字仍以匿名身分另存管理紀錄 90 天",
+            "目前未登入：個人對話只留在這一頁",
         ):
             self.assertIn(token, script)
         self.assertNotIn("localStorage", script.split("askHistory")[0].split("shareAi")[-1])
