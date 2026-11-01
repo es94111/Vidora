@@ -1,0 +1,2229 @@
+{
+  "constants": {
+    "default_source_url": "https://models.dev/api.json?type=all",
+    "default_sync_hours": 24,
+    "max_bytes": 16777216,
+    "max_error_length": 300,
+    "max_sync_hours": 168,
+    "max_url_length": 2048,
+    "min_rows": 20,
+    "user_agent": "Vidora-pricing-catalog/2.0"
+  },
+  "due": [
+    {
+      "expected": true,
+      "hours_env": "24",
+      "name": "never-synced",
+      "now": "2026-02-01T12:00:00+00:00",
+      "state": null,
+      "url": "https://models.dev/api.json?type=all"
+    },
+    {
+      "expected": false,
+      "hours_env": "24",
+      "name": "fresh",
+      "now": "2026-02-01T12:00:00+00:00",
+      "state": {
+        "checked_at": "2026-02-01T00:00:00+00:00",
+        "error": null,
+        "etag": "\"abc\"",
+        "fetched_at": "2026-02-01T00:00:00+00:00",
+        "last_modified": "Wed, 21 Oct 2026 07:28:00 GMT",
+        "row_count": 42,
+        "source_url": "https://models.dev/api.json?type=all",
+        "status": "current"
+      },
+      "url": "https://models.dev/api.json?type=all"
+    },
+    {
+      "expected": true,
+      "hours_env": "24",
+      "name": "due",
+      "now": "2026-02-01T12:00:00+00:00",
+      "state": {
+        "checked_at": "2026-01-30T00:00:00+00:00",
+        "error": null,
+        "etag": "\"abc\"",
+        "fetched_at": "2026-02-01T00:00:00+00:00",
+        "last_modified": "Wed, 21 Oct 2026 07:28:00 GMT",
+        "row_count": 42,
+        "source_url": "https://models.dev/api.json?type=all",
+        "status": "current"
+      },
+      "url": "https://models.dev/api.json?type=all"
+    },
+    {
+      "expected": false,
+      "hours_env": "0",
+      "name": "disabled",
+      "now": "2026-02-01T12:00:00+00:00",
+      "state": {
+        "checked_at": "2026-02-01T00:00:00+00:00",
+        "error": null,
+        "etag": "\"abc\"",
+        "fetched_at": "2026-02-01T00:00:00+00:00",
+        "last_modified": "Wed, 21 Oct 2026 07:28:00 GMT",
+        "row_count": 42,
+        "source_url": "https://models.dev/api.json?type=all",
+        "status": "current"
+      },
+      "url": "https://models.dev/api.json?type=all"
+    },
+    {
+      "expected": true,
+      "hours_env": "24",
+      "name": "different-url",
+      "now": "2026-02-01T12:00:00+00:00",
+      "state": {
+        "checked_at": "2026-02-01T00:00:00+00:00",
+        "error": null,
+        "etag": "\"abc\"",
+        "fetched_at": "2026-02-01T00:00:00+00:00",
+        "last_modified": "Wed, 21 Oct 2026 07:28:00 GMT",
+        "row_count": 42,
+        "source_url": "https://elsewhere.test/api.json",
+        "status": "current"
+      },
+      "url": "https://models.dev/api.json?type=all"
+    },
+    {
+      "expected": true,
+      "hours_env": "24",
+      "name": "never-fetched",
+      "now": "2026-02-01T12:00:00+00:00",
+      "state": {
+        "checked_at": "2026-02-01T00:00:00+00:00",
+        "error": null,
+        "etag": "\"abc\"",
+        "fetched_at": null,
+        "last_modified": "Wed, 21 Oct 2026 07:28:00 GMT",
+        "row_count": 42,
+        "source_url": "https://models.dev/api.json?type=all",
+        "status": "current"
+      },
+      "url": "https://models.dev/api.json?type=all"
+    },
+    {
+      "expected": false,
+      "hours_env": "24",
+      "name": "error-recent",
+      "now": "2026-02-01T12:00:00+00:00",
+      "state": {
+        "checked_at": "2026-02-01T11:30:00+00:00",
+        "error": null,
+        "etag": "\"abc\"",
+        "fetched_at": "2026-02-01T00:00:00+00:00",
+        "last_modified": "Wed, 21 Oct 2026 07:28:00 GMT",
+        "row_count": 42,
+        "source_url": "https://models.dev/api.json?type=all",
+        "status": "error"
+      },
+      "url": "https://models.dev/api.json?type=all"
+    },
+    {
+      "expected": true,
+      "hours_env": "24",
+      "name": "error-old",
+      "now": "2026-02-01T12:00:00+00:00",
+      "state": {
+        "checked_at": "2026-02-01T10:00:00+00:00",
+        "error": null,
+        "etag": "\"abc\"",
+        "fetched_at": "2026-02-01T00:00:00+00:00",
+        "last_modified": "Wed, 21 Oct 2026 07:28:00 GMT",
+        "row_count": 42,
+        "source_url": "https://models.dev/api.json?type=all",
+        "status": "error"
+      },
+      "url": "https://models.dev/api.json?type=all"
+    },
+    {
+      "expected": true,
+      "hours_env": "24",
+      "name": "error-unchecked",
+      "now": "2026-02-01T12:00:00+00:00",
+      "state": {
+        "checked_at": null,
+        "error": null,
+        "etag": "\"abc\"",
+        "fetched_at": "2026-02-01T00:00:00+00:00",
+        "last_modified": "Wed, 21 Oct 2026 07:28:00 GMT",
+        "row_count": 42,
+        "source_url": "https://models.dev/api.json?type=all",
+        "status": "error"
+      },
+      "url": "https://models.dev/api.json?type=all"
+    },
+    {
+      "expected": true,
+      "hours_env": "24",
+      "name": "no-checked-at",
+      "now": "2026-02-01T12:00:00+00:00",
+      "state": {
+        "checked_at": null,
+        "error": null,
+        "etag": "\"abc\"",
+        "fetched_at": "2026-01-01T00:00:00+00:00",
+        "last_modified": "Wed, 21 Oct 2026 07:28:00 GMT",
+        "row_count": 42,
+        "source_url": "https://models.dev/api.json?type=all",
+        "status": "current"
+      },
+      "url": "https://models.dev/api.json?type=all"
+    },
+    {
+      "expected": false,
+      "hours_env": "24",
+      "name": "bad-timestamp",
+      "now": "2026-02-01T12:00:00+00:00",
+      "state": {
+        "checked_at": "not-a-time",
+        "error": null,
+        "etag": "\"abc\"",
+        "fetched_at": "2026-02-01T00:00:00+00:00",
+        "last_modified": "Wed, 21 Oct 2026 07:28:00 GMT",
+        "row_count": 42,
+        "source_url": "https://models.dev/api.json?type=all",
+        "status": "current"
+      },
+      "url": "https://models.dev/api.json?type=all"
+    }
+  ],
+  "labels": [
+    {
+      "error": null,
+      "label": "模型 ID",
+      "maximum": 160,
+      "required": true,
+      "result": "gpt-5.4",
+      "value": "gpt-5.4"
+    },
+    {
+      "error": "價格來源的模型 ID格式不正確。",
+      "label": "模型 ID",
+      "maximum": 160,
+      "required": true,
+      "result": null,
+      "value": ""
+    },
+    {
+      "error": "價格來源的模型 ID格式不正確。",
+      "label": "模型 ID",
+      "maximum": 160,
+      "required": true,
+      "result": null,
+      "value": "   "
+    },
+    {
+      "error": null,
+      "label": "模型 ID",
+      "maximum": 160,
+      "required": true,
+      "result": "padded",
+      "value": "  padded  "
+    },
+    {
+      "error": "價格來源的模型 ID格式不正確。",
+      "label": "模型 ID",
+      "maximum": 160,
+      "required": true,
+      "result": null,
+      "value": "bad\u0007name"
+    },
+    {
+      "error": null,
+      "label": "模型 ID",
+      "maximum": 160,
+      "required": true,
+      "result": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "error": "價格來源的模型 ID格式不正確。",
+      "label": "模型 ID",
+      "maximum": 160,
+      "required": true,
+      "result": null,
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "error": "價格來源的模型 ID格式不正確。",
+      "label": "模型 ID",
+      "maximum": 160,
+      "required": true,
+      "result": null,
+      "value": null
+    },
+    {
+      "error": "價格來源的模型 ID格式不正確。",
+      "label": "模型 ID",
+      "maximum": 160,
+      "required": true,
+      "result": null,
+      "value": 5
+    },
+    {
+      "error": null,
+      "label": "供應商 ID",
+      "maximum": 160,
+      "required": false,
+      "result": "",
+      "value": ""
+    }
+  ],
+  "list": [
+    {
+      "filters": {},
+      "name": "default",
+      "result": {
+        "currency": "USD",
+        "items": [
+          {
+            "batch_usd_per_million": null,
+            "cached_input_usd_per_million": "0.125000",
+            "deployment": "Acme",
+            "input_usd_per_million": "1.250000",
+            "model": "100% Model",
+            "model_key": "100%-model",
+            "output_usd_per_million": "10.000000",
+            "updated_at": "2026-02-01T00:00:00.000000+00:00"
+          },
+          {
+            "batch_usd_per_million": null,
+            "cached_input_usd_per_million": "0.125000",
+            "deployment": "Acme",
+            "input_usd_per_million": "1.250000",
+            "model": "Under_Score",
+            "model_key": "under_score",
+            "output_usd_per_million": "10.000000",
+            "updated_at": "2026-02-01T00:00:00.000000+00:00"
+          },
+          {
+            "batch_usd_per_million": null,
+            "cached_input_usd_per_million": "0.125000",
+            "deployment": "Beta",
+            "input_usd_per_million": "1.250000",
+            "model": "Back\\Slash",
+            "model_key": "back\\slash",
+            "output_usd_per_million": "10.000000",
+            "updated_at": "2026-02-01T00:00:00.000000+00:00"
+          },
+          {
+            "batch_usd_per_million": null,
+            "cached_input_usd_per_million": "0.125000",
+            "deployment": "OpenAI",
+            "input_usd_per_million": "1.250000",
+            "model": "GPT-5.4",
+            "model_key": "gpt-5-4",
+            "output_usd_per_million": "10.000000",
+            "updated_at": "2026-02-01T00:00:00.000000+00:00"
+          }
+        ],
+        "limit": 50,
+        "offset": 0,
+        "total": 4,
+        "unit": "per_million_tokens"
+      }
+    },
+    {
+      "filters": {
+        "limit": 2,
+        "offset": 1
+      },
+      "name": "paged",
+      "result": {
+        "currency": "USD",
+        "items": [
+          {
+            "batch_usd_per_million": null,
+            "cached_input_usd_per_million": "0.125000",
+            "deployment": "Acme",
+            "input_usd_per_million": "1.250000",
+            "model": "Under_Score",
+            "model_key": "under_score",
+            "output_usd_per_million": "10.000000",
+            "updated_at": "2026-02-01T00:00:00.000000+00:00"
+          },
+          {
+            "batch_usd_per_million": null,
+            "cached_input_usd_per_million": "0.125000",
+            "deployment": "Beta",
+            "input_usd_per_million": "1.250000",
+            "model": "Back\\Slash",
+            "model_key": "back\\slash",
+            "output_usd_per_million": "10.000000",
+            "updated_at": "2026-02-01T00:00:00.000000+00:00"
+          }
+        ],
+        "limit": 2,
+        "offset": 1,
+        "total": 4,
+        "unit": "per_million_tokens"
+      }
+    },
+    {
+      "filters": {
+        "limit": "2",
+        "offset": "1"
+      },
+      "name": "string-paging",
+      "result": {
+        "currency": "USD",
+        "items": [
+          {
+            "batch_usd_per_million": null,
+            "cached_input_usd_per_million": "0.125000",
+            "deployment": "Acme",
+            "input_usd_per_million": "1.250000",
+            "model": "Under_Score",
+            "model_key": "under_score",
+            "output_usd_per_million": "10.000000",
+            "updated_at": "2026-02-01T00:00:00.000000+00:00"
+          },
+          {
+            "batch_usd_per_million": null,
+            "cached_input_usd_per_million": "0.125000",
+            "deployment": "Beta",
+            "input_usd_per_million": "1.250000",
+            "model": "Back\\Slash",
+            "model_key": "back\\slash",
+            "output_usd_per_million": "10.000000",
+            "updated_at": "2026-02-01T00:00:00.000000+00:00"
+          }
+        ],
+        "limit": 2,
+        "offset": 1,
+        "total": 4,
+        "unit": "per_million_tokens"
+      }
+    },
+    {
+      "filters": {
+        "q": "GPT"
+      },
+      "name": "search-model",
+      "result": {
+        "currency": "USD",
+        "items": [
+          {
+            "batch_usd_per_million": null,
+            "cached_input_usd_per_million": "0.125000",
+            "deployment": "OpenAI",
+            "input_usd_per_million": "1.250000",
+            "model": "GPT-5.4",
+            "model_key": "gpt-5-4",
+            "output_usd_per_million": "10.000000",
+            "updated_at": "2026-02-01T00:00:00.000000+00:00"
+          }
+        ],
+        "limit": 50,
+        "offset": 0,
+        "total": 1,
+        "unit": "per_million_tokens"
+      }
+    },
+    {
+      "filters": {
+        "q": "acme"
+      },
+      "name": "search-deployment",
+      "result": {
+        "currency": "USD",
+        "items": [
+          {
+            "batch_usd_per_million": null,
+            "cached_input_usd_per_million": "0.125000",
+            "deployment": "Acme",
+            "input_usd_per_million": "1.250000",
+            "model": "100% Model",
+            "model_key": "100%-model",
+            "output_usd_per_million": "10.000000",
+            "updated_at": "2026-02-01T00:00:00.000000+00:00"
+          },
+          {
+            "batch_usd_per_million": null,
+            "cached_input_usd_per_million": "0.125000",
+            "deployment": "Acme",
+            "input_usd_per_million": "1.250000",
+            "model": "Under_Score",
+            "model_key": "under_score",
+            "output_usd_per_million": "10.000000",
+            "updated_at": "2026-02-01T00:00:00.000000+00:00"
+          }
+        ],
+        "limit": 50,
+        "offset": 0,
+        "total": 2,
+        "unit": "per_million_tokens"
+      }
+    },
+    {
+      "filters": {
+        "q": "%"
+      },
+      "name": "search-percent",
+      "result": {
+        "currency": "USD",
+        "items": [
+          {
+            "batch_usd_per_million": null,
+            "cached_input_usd_per_million": "0.125000",
+            "deployment": "Acme",
+            "input_usd_per_million": "1.250000",
+            "model": "100% Model",
+            "model_key": "100%-model",
+            "output_usd_per_million": "10.000000",
+            "updated_at": "2026-02-01T00:00:00.000000+00:00"
+          }
+        ],
+        "limit": 50,
+        "offset": 0,
+        "total": 1,
+        "unit": "per_million_tokens"
+      }
+    },
+    {
+      "filters": {
+        "q": "_"
+      },
+      "name": "search-underscore",
+      "result": {
+        "currency": "USD",
+        "items": [
+          {
+            "batch_usd_per_million": null,
+            "cached_input_usd_per_million": "0.125000",
+            "deployment": "Acme",
+            "input_usd_per_million": "1.250000",
+            "model": "Under_Score",
+            "model_key": "under_score",
+            "output_usd_per_million": "10.000000",
+            "updated_at": "2026-02-01T00:00:00.000000+00:00"
+          }
+        ],
+        "limit": 50,
+        "offset": 0,
+        "total": 1,
+        "unit": "per_million_tokens"
+      }
+    },
+    {
+      "filters": {
+        "q": "\\"
+      },
+      "name": "search-backslash",
+      "result": {
+        "currency": "USD",
+        "items": [
+          {
+            "batch_usd_per_million": null,
+            "cached_input_usd_per_million": "0.125000",
+            "deployment": "Beta",
+            "input_usd_per_million": "1.250000",
+            "model": "Back\\Slash",
+            "model_key": "back\\slash",
+            "output_usd_per_million": "10.000000",
+            "updated_at": "2026-02-01T00:00:00.000000+00:00"
+          }
+        ],
+        "limit": 50,
+        "offset": 0,
+        "total": 1,
+        "unit": "per_million_tokens"
+      }
+    },
+    {
+      "filters": {
+        "q": "nothing"
+      },
+      "name": "search-missing",
+      "result": {
+        "currency": "USD",
+        "items": [],
+        "limit": 50,
+        "offset": 0,
+        "total": 0,
+        "unit": "per_million_tokens"
+      }
+    },
+    {
+      "filters": {
+        "q": "  GPT  "
+      },
+      "name": "padded-search",
+      "result": {
+        "currency": "USD",
+        "items": [
+          {
+            "batch_usd_per_million": null,
+            "cached_input_usd_per_million": "0.125000",
+            "deployment": "OpenAI",
+            "input_usd_per_million": "1.250000",
+            "model": "GPT-5.4",
+            "model_key": "gpt-5-4",
+            "output_usd_per_million": "10.000000",
+            "updated_at": "2026-02-01T00:00:00.000000+00:00"
+          }
+        ],
+        "limit": 50,
+        "offset": 0,
+        "total": 1,
+        "unit": "per_million_tokens"
+      }
+    },
+    {
+      "error": "offset 必須是 0–1000000000，limit 必須是 1–200。",
+      "filters": {
+        "offset": 1000000001
+      },
+      "name": "offset-too-big",
+      "result": null
+    },
+    {
+      "error": "offset 必須是 0–1000000000，limit 必須是 1–200。",
+      "filters": {
+        "limit": 201
+      },
+      "name": "limit-too-big",
+      "result": null
+    },
+    {
+      "error": "offset 必須是 0–1000000000，limit 必須是 1–200。",
+      "filters": {
+        "limit": 0
+      },
+      "name": "limit-zero",
+      "result": null
+    },
+    {
+      "error": "offset 必須是 0–1000000000，limit 必須是 1–200。",
+      "filters": {
+        "offset": "abc"
+      },
+      "name": "offset-not-number",
+      "result": null
+    },
+    {
+      "error": "q 格式不正確。",
+      "filters": {
+        "q": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "name": "q-too-long",
+      "result": null
+    },
+    {
+      "error": "q 格式不正確。",
+      "filters": {
+        "q": "bad\u0007query"
+      },
+      "name": "q-control",
+      "result": null
+    }
+  ],
+  "lookup": [
+    {
+      "model": "GPT-5.4",
+      "name": "exact",
+      "row": {
+        "input_usd_per_million": "1.250000",
+        "output_usd_per_million": "10.000000"
+      }
+    },
+    {
+      "model": "google/GPT-5.4",
+      "name": "namespaced",
+      "row": {
+        "input_usd_per_million": "1.250000",
+        "output_usd_per_million": "10.000000"
+      }
+    },
+    {
+      "model": "gpt-5.4-high",
+      "name": "effort-suffix",
+      "row": {
+        "input_usd_per_million": "2.000000",
+        "output_usd_per_million": "20.000000"
+      }
+    },
+    {
+      "model": "gpt-5.4-thinking",
+      "name": "effort-suffix-base",
+      "row": {
+        "input_usd_per_million": "1.250000",
+        "output_usd_per_million": "10.000000"
+      }
+    },
+    {
+      "model": "google/gemini-3.5-transcribe",
+      "name": "legacy-prefix",
+      "row": {
+        "input_usd_per_million": "0.100000",
+        "model": "Gemini 3.5 Transcribe",
+        "output_usd_per_million": "0.200000"
+      }
+    },
+    {
+      "model": "unknown-model",
+      "name": "missing",
+      "row": null
+    },
+    {
+      "model": "   ",
+      "name": "empty",
+      "row": null
+    }
+  ],
+  "model_keys": [
+    {
+      "input": "GPT-5.4",
+      "key": "gpt-5-4"
+    },
+    {
+      "input": "gpt-5.4",
+      "key": "gpt-5-4"
+    },
+    {
+      "input": "google/gemini-3.5-transcribe",
+      "key": "gemini-3-5-transcribe"
+    },
+    {
+      "input": "deepseek-ai/DeepSeek-V3",
+      "key": "deepseek-v3"
+    },
+    {
+      "input": "claude-sonnet-4-5 (high)",
+      "key": "claude-sonnet-4-5"
+    },
+    {
+      "input": "claude-sonnet-4-5 (extra-high)",
+      "key": "claude-sonnet-4-5"
+    },
+    {
+      "input": "gemini-3.8-flash-high",
+      "key": "gemini-3-8-flash-high"
+    },
+    {
+      "input": "gemini-3.8-flash-thinking",
+      "key": "gemini-3-8-flash-thinking"
+    },
+    {
+      "input": "o3 (<128k)",
+      "key": "o3"
+    },
+    {
+      "input": "o3 ( > 32.5k )",
+      "key": "o3"
+    },
+    {
+      "input": "Llama 3.1 8B ( < 128k )",
+      "key": "llama-3-1-8b"
+    },
+    {
+      "input": "  GPT-5.4  ",
+      "key": "gpt-5-4"
+    },
+    {
+      "input": "gpt_5.4",
+      "key": "gpt-5-4"
+    },
+    {
+      "input": "gpt:5.4",
+      "key": "gpt-5-4"
+    },
+    {
+      "input": "gpt..5.4",
+      "key": "gpt-5-4"
+    },
+    {
+      "input": "GPT 5.4",
+      "key": "gpt-5-4"
+    },
+    {
+      "input": "Ｔｅｘｔ－Ｍｏｄｅｌ",
+      "key": "text-model"
+    },
+    {
+      "input": "ﬁle-model",
+      "key": "file-model"
+    },
+    {
+      "input": "café/mocha",
+      "key": "mocha"
+    },
+    {
+      "input": "μ-model²",
+      "key": "model2"
+    },
+    {
+      "input": "a/b/c",
+      "key": "c"
+    },
+    {
+      "input": "/leading",
+      "key": "leading"
+    },
+    {
+      "input": "trailing/",
+      "key": ""
+    },
+    {
+      "input": "／fullwidth-solidus",
+      "key": "fullwidth-solidus"
+    },
+    {
+      "input": "---leading-dashes",
+      "key": "leading-dashes"
+    },
+    {
+      "input": "UPPER--CASE",
+      "key": "upper-case"
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "input": "model name",
+      "key": "model-name"
+    },
+    {
+      "input": "モ デ ル",
+      "key": ""
+    },
+    {
+      "input": "",
+      "key": ""
+    },
+    {
+      "input": "   ",
+      "key": ""
+    }
+  ],
+  "non_string_keys": [
+    {
+      "input": null,
+      "key": ""
+    }
+  ],
+  "parse": [
+    {
+      "error": "價格來源只有 13 筆可用模型，為避免覆蓋既有價格已取消更新。",
+      "name": "wrapped",
+      "payload": "{\"providers\": {\"openai\": {\"id\": \"openai\", \"name\": \"OpenAI\", \"models\": {\"model-0\": {\"id\": \"model-0\", \"name\": \"Model 0\", \"cost\": {\"input\": 0.5, \"output\": 1.5}}, \"model-1\": {\"id\": \"model-1\", \"name\": \"Model 1\", \"cost\": {\"input\": 1.5, \"output\": 2.5}}, \"model-2\": {\"id\": \"model-2\", \"name\": \"Model 2\", \"cost\": {\"input\": 2.5, \"output\": 3.5}}, \"model-3\": {\"id\": \"model-3\", \"name\": \"Model 3\", \"cost\": {\"input\": 3.5, \"output\": 4.5}}, \"model-4\": {\"id\": \"model-4\", \"name\": \"Model 4\", \"cost\": {\"input\": 4.5, \"output\": 5.5}}, \"model-5\": {\"id\": \"model-5\", \"name\": \"Model 5\", \"cost\": {\"input\": 5.5, \"output\": 6.5}}, \"model-6\": {\"id\": \"model-6\", \"name\": \"Model 6\", \"cost\": {\"input\": 6.5, \"output\": 7.5}}, \"model-7\": {\"id\": \"model-7\", \"name\": \"Model 7\", \"cost\": {\"input\": 7.5, \"output\": 8.5}}, \"model-8\": {\"id\": \"model-8\", \"name\": \"Model 8\", \"cost\": {\"input\": 8.5, \"output\": 9.5}}, \"model-9\": {\"id\": \"model-9\", \"name\": \"Model 9\", \"cost\": {\"input\": 9.5, \"output\": 10.5}}, \"model-10\": {\"id\": \"model-10\", \"name\": \"Model 10\", \"cost\": {\"input\": 10.5, \"output\": 11.5}}, \"model-11\": {\"id\": \"model-11\", \"name\": \"Model 11\", \"cost\": {\"input\": 11.5, \"output\": 12.5}}}}, \"gateway\": {\"id\": \"openrouter\", \"name\": \"OpenRouter\", \"models\": {\"model-0\": {\"id\": \"model-0\", \"name\": \"Model 0 (>=200k)\", \"cost\": {\"input\": 9, \"output\": 9, \"cache_read\": 1}}, \"namespaced\": {\"id\": \"google/gemini-3.5-transcribe\", \"name\": \"Gemini 3.5 Transcribe\", \"cost\": {\"input\": 0.1, \"output\": 0.2, \"cache_read\": 0.01}}}}}}",
+      "rows": null
+    },
+    {
+      "error": "價格來源只有 13 筆可用模型，為避免覆蓋既有價格已取消更新。",
+      "name": "bare",
+      "payload": "{\"openai\": {\"id\": \"openai\", \"name\": \"OpenAI\", \"models\": {\"model-0\": {\"id\": \"model-0\", \"name\": \"Model 0\", \"cost\": {\"input\": 0.5, \"output\": 1.5}}, \"model-1\": {\"id\": \"model-1\", \"name\": \"Model 1\", \"cost\": {\"input\": 1.5, \"output\": 2.5}}, \"model-2\": {\"id\": \"model-2\", \"name\": \"Model 2\", \"cost\": {\"input\": 2.5, \"output\": 3.5}}, \"model-3\": {\"id\": \"model-3\", \"name\": \"Model 3\", \"cost\": {\"input\": 3.5, \"output\": 4.5}}, \"model-4\": {\"id\": \"model-4\", \"name\": \"Model 4\", \"cost\": {\"input\": 4.5, \"output\": 5.5}}, \"model-5\": {\"id\": \"model-5\", \"name\": \"Model 5\", \"cost\": {\"input\": 5.5, \"output\": 6.5}}, \"model-6\": {\"id\": \"model-6\", \"name\": \"Model 6\", \"cost\": {\"input\": 6.5, \"output\": 7.5}}, \"model-7\": {\"id\": \"model-7\", \"name\": \"Model 7\", \"cost\": {\"input\": 7.5, \"output\": 8.5}}, \"model-8\": {\"id\": \"model-8\", \"name\": \"Model 8\", \"cost\": {\"input\": 8.5, \"output\": 9.5}}, \"model-9\": {\"id\": \"model-9\", \"name\": \"Model 9\", \"cost\": {\"input\": 9.5, \"output\": 10.5}}, \"model-10\": {\"id\": \"model-10\", \"name\": \"Model 10\", \"cost\": {\"input\": 10.5, \"output\": 11.5}}, \"model-11\": {\"id\": \"model-11\", \"name\": \"Model 11\", \"cost\": {\"input\": 11.5, \"output\": 12.5}}}}, \"gateway\": {\"id\": \"openrouter\", \"name\": \"OpenRouter\", \"models\": {\"model-0\": {\"id\": \"model-0\", \"name\": \"Model 0 (>=200k)\", \"cost\": {\"input\": 9, \"output\": 9, \"cache_read\": 1}}, \"namespaced\": {\"id\": \"google/gemini-3.5-transcribe\", \"name\": \"Gemini 3.5 Transcribe\", \"cost\": {\"input\": 0.1, \"output\": 0.2, \"cache_read\": 0.01}}}}}",
+      "rows": null
+    },
+    {
+      "error": "價格來源不是有效的 JSON。",
+      "name": "empty-string",
+      "payload": "",
+      "rows": null
+    },
+    {
+      "error": "價格來源不是有效的 JSON。",
+      "name": "not-json",
+      "payload": "{",
+      "rows": null
+    },
+    {
+      "error": "價格來源不是 models.dev 的 JSON 物件。",
+      "name": "list-root",
+      "payload": "[]",
+      "rows": null
+    },
+    {
+      "error": "價格來源沒有可用的供應商資料。",
+      "name": "empty-object",
+      "payload": "{}",
+      "rows": null
+    },
+    {
+      "error": "價格來源沒有可用的供應商資料。",
+      "name": "empty-providers",
+      "payload": "{\"providers\": {}}",
+      "rows": null
+    },
+    {
+      "error": "價格來源的供應商格式不正確。",
+      "name": "provider-not-object",
+      "payload": "{\"providers\": {\"a\": 1}}",
+      "rows": null
+    },
+    {
+      "error": "價格來源的 A 模型清單格式不正確。",
+      "name": "models-not-object",
+      "payload": "{\"providers\": {\"a\": {\"id\": \"a\", \"name\": \"A\", \"models\": []}}}",
+      "rows": null
+    },
+    {
+      "error": "價格來源的 A 模型格式不正確。",
+      "name": "model-not-object",
+      "payload": "{\"providers\": {\"a\": {\"id\": \"a\", \"name\": \"A\", \"models\": {\"m\": 1}}}}",
+      "rows": null
+    },
+    {
+      "error": "價格來源只有 0 筆可用模型，為避免覆蓋既有價格已取消更新。",
+      "name": "cost-missing",
+      "payload": "{\"providers\": {\"a\": {\"id\": \"a\", \"name\": \"A\", \"models\": {\"m0\": {\"id\": \"m0\", \"name\": \"M0\", \"cost\": {\"input\": 1}}, \"m1\": {\"id\": \"m1\", \"name\": \"M1\", \"cost\": {\"input\": 1}}, \"m2\": {\"id\": \"m2\", \"name\": \"M2\", \"cost\": {\"input\": 1}}, \"m3\": {\"id\": \"m3\", \"name\": \"M3\", \"cost\": {\"input\": 1}}, \"m4\": {\"id\": \"m4\", \"name\": \"M4\", \"cost\": {\"input\": 1}}, \"m5\": {\"id\": \"m5\", \"name\": \"M5\", \"cost\": {\"input\": 1}}, \"m6\": {\"id\": \"m6\", \"name\": \"M6\", \"cost\": {\"input\": 1}}, \"m7\": {\"id\": \"m7\", \"name\": \"M7\", \"cost\": {\"input\": 1}}, \"m8\": {\"id\": \"m8\", \"name\": \"M8\", \"cost\": {\"input\": 1}}, \"m9\": {\"id\": \"m9\", \"name\": \"M9\", \"cost\": {\"input\": 1}}, \"m10\": {\"id\": \"m10\", \"name\": \"M10\", \"cost\": {\"input\": 1}}, \"m11\": {\"id\": \"m11\", \"name\": \"M11\", \"cost\": {\"input\": 1}}, \"m12\": {\"id\": \"m12\", \"name\": \"M12\", \"cost\": {\"input\": 1}}, \"m13\": {\"id\": \"m13\", \"name\": \"M13\", \"cost\": {\"input\": 1}}, \"m14\": {\"id\": \"m14\", \"name\": \"M14\", \"cost\": {\"input\": 1}}, \"m15\": {\"id\": \"m15\", \"name\": \"M15\", \"cost\": {\"input\": 1}}, \"m16\": {\"id\": \"m16\", \"name\": \"M16\", \"cost\": {\"input\": 1}}, \"m17\": {\"id\": \"m17\", \"name\": \"M17\", \"cost\": {\"input\": 1}}, \"m18\": {\"id\": \"m18\", \"name\": \"M18\", \"cost\": {\"input\": 1}}, \"m19\": {\"id\": \"m19\", \"name\": \"M19\", \"cost\": {\"input\": 1}}, \"m20\": {\"id\": \"m20\", \"name\": \"M20\", \"cost\": {\"input\": 1}}, \"m21\": {\"id\": \"m21\", \"name\": \"M21\", \"cost\": {\"input\": 1}}, \"m22\": {\"id\": \"m22\", \"name\": \"M22\", \"cost\": {\"input\": 1}}, \"m23\": {\"id\": \"m23\", \"name\": \"M23\", \"cost\": {\"input\": 1}}, \"m24\": {\"id\": \"m24\", \"name\": \"M24\", \"cost\": {\"input\": 1}}}}}}",
+      "rows": null
+    },
+    {
+      "error": "價格來源只有 0 筆可用模型，為避免覆蓋既有價格已取消更新。",
+      "name": "no-token-pricing",
+      "payload": "{\"providers\": {\"a\": {\"id\": \"a\", \"name\": \"A\", \"models\": {\"m0\": {\"id\": \"m0\", \"name\": \"M0\"}, \"m1\": {\"id\": \"m1\", \"name\": \"M1\"}, \"m2\": {\"id\": \"m2\", \"name\": \"M2\"}, \"m3\": {\"id\": \"m3\", \"name\": \"M3\"}, \"m4\": {\"id\": \"m4\", \"name\": \"M4\"}, \"m5\": {\"id\": \"m5\", \"name\": \"M5\"}, \"m6\": {\"id\": \"m6\", \"name\": \"M6\"}, \"m7\": {\"id\": \"m7\", \"name\": \"M7\"}, \"m8\": {\"id\": \"m8\", \"name\": \"M8\"}, \"m9\": {\"id\": \"m9\", \"name\": \"M9\"}, \"m10\": {\"id\": \"m10\", \"name\": \"M10\"}, \"m11\": {\"id\": \"m11\", \"name\": \"M11\"}, \"m12\": {\"id\": \"m12\", \"name\": \"M12\"}, \"m13\": {\"id\": \"m13\", \"name\": \"M13\"}, \"m14\": {\"id\": \"m14\", \"name\": \"M14\"}, \"m15\": {\"id\": \"m15\", \"name\": \"M15\"}, \"m16\": {\"id\": \"m16\", \"name\": \"M16\"}, \"m17\": {\"id\": \"m17\", \"name\": \"M17\"}, \"m18\": {\"id\": \"m18\", \"name\": \"M18\"}, \"m19\": {\"id\": \"m19\", \"name\": \"M19\"}, \"m20\": {\"id\": \"m20\", \"name\": \"M20\"}, \"m21\": {\"id\": \"m21\", \"name\": \"M21\"}, \"m22\": {\"id\": \"m22\", \"name\": \"M22\"}, \"m23\": {\"id\": \"m23\", \"name\": \"M23\"}, \"m24\": {\"id\": \"m24\", \"name\": \"M24\"}}}}}",
+      "rows": null
+    },
+    {
+      "error": "價格來源只有 3 筆可用模型，為避免覆蓋既有價格已取消更新。",
+      "name": "too-few-rows",
+      "payload": "{\"providers\": {\"a\": {\"id\": \"a\", \"name\": \"A\", \"models\": {\"m0\": {\"id\": \"m0\", \"name\": \"M0\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m1\": {\"id\": \"m1\", \"name\": \"M1\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m2\": {\"id\": \"m2\", \"name\": \"M2\", \"cost\": {\"input\": 1, \"output\": 2}}}}}}",
+      "rows": null
+    },
+    {
+      "error": "價格來源有無法識別的模型 ID。",
+      "name": "unrecognized-id",
+      "payload": "{\"providers\": {\"a\": {\"id\": \"a\", \"name\": \"A\", \"models\": {\"m0\": {\"id\": \"m0\", \"name\": \"M0\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m1\": {\"id\": \"m1\", \"name\": \"M1\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m2\": {\"id\": \"m2\", \"name\": \"M2\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m3\": {\"id\": \"m3\", \"name\": \"M3\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m4\": {\"id\": \"m4\", \"name\": \"M4\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m5\": {\"id\": \"m5\", \"name\": \"M5\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m6\": {\"id\": \"m6\", \"name\": \"M6\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m7\": {\"id\": \"m7\", \"name\": \"M7\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m8\": {\"id\": \"m8\", \"name\": \"M8\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m9\": {\"id\": \"m9\", \"name\": \"M9\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m10\": {\"id\": \"m10\", \"name\": \"M10\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m11\": {\"id\": \"m11\", \"name\": \"M11\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m12\": {\"id\": \"m12\", \"name\": \"M12\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m13\": {\"id\": \"m13\", \"name\": \"M13\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m14\": {\"id\": \"m14\", \"name\": \"M14\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m15\": {\"id\": \"m15\", \"name\": \"M15\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m16\": {\"id\": \"m16\", \"name\": \"M16\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m17\": {\"id\": \"m17\", \"name\": \"M17\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m18\": {\"id\": \"m18\", \"name\": \"M18\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m19\": {\"id\": \"m19\", \"name\": \"M19\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m20\": {\"id\": \"m20\", \"name\": \"M20\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m21\": {\"id\": \"m21\", \"name\": \"M21\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m22\": {\"id\": \"m22\", \"name\": \"M22\", \"cost\": {\"input\": 1, \"output\": 2}}, \"m23\": {\"id\": \"m23\", \"name\": \"M23\", \"cost\": {\"input\": 1, \"output\": 2}}, \"!!!\": {\"id\": \"!!!\", \"name\": \"Bang\", \"cost\": {\"input\": 1, \"output\": 2}}}}}}",
+      "rows": null
+    },
+    {
+      "error": null,
+      "name": "provider-priority",
+      "payload": "{\"providers\": {\"reseller\": {\"id\": \"openrouter\", \"name\": \"Reseller\", \"models\": {\"gpt-5.4\": {\"id\": \"gpt-5.4\", \"name\": \"GPT-5.4\", \"cost\": {\"input\": 9, \"output\": 9}}}}, \"first-party\": {\"id\": \"openai\", \"name\": \"OpenAI\", \"models\": {\"gpt-5.4\": {\"id\": \"gpt-5.4\", \"name\": \"GPT-5.4\", \"cost\": {\"input\": 1, \"output\": 2, \"cache_read\": 0.25}}}}, \"blank-id\": {\"id\": \"\", \"name\": \"\", \"models\": {\"m0\": {\"id\": \"m0\", \"name\": \"M0\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-0\": {\"id\": \"filler-0\", \"name\": \"Filler 0\", \"models\": {\"x-0\": {\"id\": \"x-0\", \"name\": \"X 0\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-1\": {\"id\": \"filler-1\", \"name\": \"Filler 1\", \"models\": {\"x-1\": {\"id\": \"x-1\", \"name\": \"X 1\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-2\": {\"id\": \"filler-2\", \"name\": \"Filler 2\", \"models\": {\"x-2\": {\"id\": \"x-2\", \"name\": \"X 2\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-3\": {\"id\": \"filler-3\", \"name\": \"Filler 3\", \"models\": {\"x-3\": {\"id\": \"x-3\", \"name\": \"X 3\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-4\": {\"id\": \"filler-4\", \"name\": \"Filler 4\", \"models\": {\"x-4\": {\"id\": \"x-4\", \"name\": \"X 4\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-5\": {\"id\": \"filler-5\", \"name\": \"Filler 5\", \"models\": {\"x-5\": {\"id\": \"x-5\", \"name\": \"X 5\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-6\": {\"id\": \"filler-6\", \"name\": \"Filler 6\", \"models\": {\"x-6\": {\"id\": \"x-6\", \"name\": \"X 6\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-7\": {\"id\": \"filler-7\", \"name\": \"Filler 7\", \"models\": {\"x-7\": {\"id\": \"x-7\", \"name\": \"X 7\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-8\": {\"id\": \"filler-8\", \"name\": \"Filler 8\", \"models\": {\"x-8\": {\"id\": \"x-8\", \"name\": \"X 8\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-9\": {\"id\": \"filler-9\", \"name\": \"Filler 9\", \"models\": {\"x-9\": {\"id\": \"x-9\", \"name\": \"X 9\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-10\": {\"id\": \"filler-10\", \"name\": \"Filler 10\", \"models\": {\"x-10\": {\"id\": \"x-10\", \"name\": \"X 10\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-11\": {\"id\": \"filler-11\", \"name\": \"Filler 11\", \"models\": {\"x-11\": {\"id\": \"x-11\", \"name\": \"X 11\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-12\": {\"id\": \"filler-12\", \"name\": \"Filler 12\", \"models\": {\"x-12\": {\"id\": \"x-12\", \"name\": \"X 12\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-13\": {\"id\": \"filler-13\", \"name\": \"Filler 13\", \"models\": {\"x-13\": {\"id\": \"x-13\", \"name\": \"X 13\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-14\": {\"id\": \"filler-14\", \"name\": \"Filler 14\", \"models\": {\"x-14\": {\"id\": \"x-14\", \"name\": \"X 14\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-15\": {\"id\": \"filler-15\", \"name\": \"Filler 15\", \"models\": {\"x-15\": {\"id\": \"x-15\", \"name\": \"X 15\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-16\": {\"id\": \"filler-16\", \"name\": \"Filler 16\", \"models\": {\"x-16\": {\"id\": \"x-16\", \"name\": \"X 16\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-17\": {\"id\": \"filler-17\", \"name\": \"Filler 17\", \"models\": {\"x-17\": {\"id\": \"x-17\", \"name\": \"X 17\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-18\": {\"id\": \"filler-18\", \"name\": \"Filler 18\", \"models\": {\"x-18\": {\"id\": \"x-18\", \"name\": \"X 18\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-19\": {\"id\": \"filler-19\", \"name\": \"Filler 19\", \"models\": {\"x-19\": {\"id\": \"x-19\", \"name\": \"X 19\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-20\": {\"id\": \"filler-20\", \"name\": \"Filler 20\", \"models\": {\"x-20\": {\"id\": \"x-20\", \"name\": \"X 20\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-21\": {\"id\": \"filler-21\", \"name\": \"Filler 21\", \"models\": {\"x-21\": {\"id\": \"x-21\", \"name\": \"X 21\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-22\": {\"id\": \"filler-22\", \"name\": \"Filler 22\", \"models\": {\"x-22\": {\"id\": \"x-22\", \"name\": \"X 22\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-23\": {\"id\": \"filler-23\", \"name\": \"Filler 23\", \"models\": {\"x-23\": {\"id\": \"x-23\", \"name\": \"X 23\", \"cost\": {\"input\": 1, \"output\": 2}}}}}}",
+      "rows": [
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": "0.250000",
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "GPT-5.4",
+          "model_key": "gpt-5-4",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "blank-id",
+          "input_usd_per_million": "1.000000",
+          "model": "M0",
+          "model_key": "m0",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 0",
+          "input_usd_per_million": "1.000000",
+          "model": "X 0",
+          "model_key": "x-0",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 1",
+          "input_usd_per_million": "1.000000",
+          "model": "X 1",
+          "model_key": "x-1",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 10",
+          "input_usd_per_million": "1.000000",
+          "model": "X 10",
+          "model_key": "x-10",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 11",
+          "input_usd_per_million": "1.000000",
+          "model": "X 11",
+          "model_key": "x-11",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 12",
+          "input_usd_per_million": "1.000000",
+          "model": "X 12",
+          "model_key": "x-12",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 13",
+          "input_usd_per_million": "1.000000",
+          "model": "X 13",
+          "model_key": "x-13",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 14",
+          "input_usd_per_million": "1.000000",
+          "model": "X 14",
+          "model_key": "x-14",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 15",
+          "input_usd_per_million": "1.000000",
+          "model": "X 15",
+          "model_key": "x-15",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 16",
+          "input_usd_per_million": "1.000000",
+          "model": "X 16",
+          "model_key": "x-16",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 17",
+          "input_usd_per_million": "1.000000",
+          "model": "X 17",
+          "model_key": "x-17",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 18",
+          "input_usd_per_million": "1.000000",
+          "model": "X 18",
+          "model_key": "x-18",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 19",
+          "input_usd_per_million": "1.000000",
+          "model": "X 19",
+          "model_key": "x-19",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 2",
+          "input_usd_per_million": "1.000000",
+          "model": "X 2",
+          "model_key": "x-2",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 20",
+          "input_usd_per_million": "1.000000",
+          "model": "X 20",
+          "model_key": "x-20",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 21",
+          "input_usd_per_million": "1.000000",
+          "model": "X 21",
+          "model_key": "x-21",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 22",
+          "input_usd_per_million": "1.000000",
+          "model": "X 22",
+          "model_key": "x-22",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 23",
+          "input_usd_per_million": "1.000000",
+          "model": "X 23",
+          "model_key": "x-23",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 3",
+          "input_usd_per_million": "1.000000",
+          "model": "X 3",
+          "model_key": "x-3",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 4",
+          "input_usd_per_million": "1.000000",
+          "model": "X 4",
+          "model_key": "x-4",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 5",
+          "input_usd_per_million": "1.000000",
+          "model": "X 5",
+          "model_key": "x-5",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 6",
+          "input_usd_per_million": "1.000000",
+          "model": "X 6",
+          "model_key": "x-6",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 7",
+          "input_usd_per_million": "1.000000",
+          "model": "X 7",
+          "model_key": "x-7",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 8",
+          "input_usd_per_million": "1.000000",
+          "model": "X 8",
+          "model_key": "x-8",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 9",
+          "input_usd_per_million": "1.000000",
+          "model": "X 9",
+          "model_key": "x-9",
+          "output_usd_per_million": "2.000000"
+        }
+      ]
+    },
+    {
+      "error": null,
+      "name": "threshold-and-effort",
+      "payload": "{\"providers\": {\"openai\": {\"id\": \"openai\", \"name\": \"OpenAI\", \"models\": {\"o3\": {\"id\": \"o3\", \"name\": \"o3 (<128k)\", \"cost\": {\"input\": 1, \"output\": 2}}, \"o3-2\": {\"id\": \"o3\", \"name\": \"o3 (>128k)\", \"cost\": {\"input\": 3, \"output\": 4}}, \"o3-high\": {\"id\": \"o3\", \"name\": \"o3 (high)\", \"cost\": {\"input\": 5, \"output\": 6}}, \"filler-0\": {\"id\": \"filler-0\", \"name\": \"Filler 0\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-1\": {\"id\": \"filler-1\", \"name\": \"Filler 1\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-2\": {\"id\": \"filler-2\", \"name\": \"Filler 2\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-3\": {\"id\": \"filler-3\", \"name\": \"Filler 3\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-4\": {\"id\": \"filler-4\", \"name\": \"Filler 4\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-5\": {\"id\": \"filler-5\", \"name\": \"Filler 5\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-6\": {\"id\": \"filler-6\", \"name\": \"Filler 6\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-7\": {\"id\": \"filler-7\", \"name\": \"Filler 7\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-8\": {\"id\": \"filler-8\", \"name\": \"Filler 8\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-9\": {\"id\": \"filler-9\", \"name\": \"Filler 9\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-10\": {\"id\": \"filler-10\", \"name\": \"Filler 10\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-11\": {\"id\": \"filler-11\", \"name\": \"Filler 11\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-12\": {\"id\": \"filler-12\", \"name\": \"Filler 12\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-13\": {\"id\": \"filler-13\", \"name\": \"Filler 13\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-14\": {\"id\": \"filler-14\", \"name\": \"Filler 14\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-15\": {\"id\": \"filler-15\", \"name\": \"Filler 15\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-16\": {\"id\": \"filler-16\", \"name\": \"Filler 16\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-17\": {\"id\": \"filler-17\", \"name\": \"Filler 17\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-18\": {\"id\": \"filler-18\", \"name\": \"Filler 18\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-19\": {\"id\": \"filler-19\", \"name\": \"Filler 19\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-20\": {\"id\": \"filler-20\", \"name\": \"Filler 20\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-21\": {\"id\": \"filler-21\", \"name\": \"Filler 21\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-22\": {\"id\": \"filler-22\", \"name\": \"Filler 22\", \"cost\": {\"input\": 1, \"output\": 2}}, \"filler-23\": {\"id\": \"filler-23\", \"name\": \"Filler 23\", \"cost\": {\"input\": 1, \"output\": 2}}}}}}",
+      "rows": [
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 0",
+          "model_key": "filler-0",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 1",
+          "model_key": "filler-1",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 10",
+          "model_key": "filler-10",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 11",
+          "model_key": "filler-11",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 12",
+          "model_key": "filler-12",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 13",
+          "model_key": "filler-13",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 14",
+          "model_key": "filler-14",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 15",
+          "model_key": "filler-15",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 16",
+          "model_key": "filler-16",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 17",
+          "model_key": "filler-17",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 18",
+          "model_key": "filler-18",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 19",
+          "model_key": "filler-19",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 2",
+          "model_key": "filler-2",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 20",
+          "model_key": "filler-20",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 21",
+          "model_key": "filler-21",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 22",
+          "model_key": "filler-22",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 23",
+          "model_key": "filler-23",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 3",
+          "model_key": "filler-3",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 4",
+          "model_key": "filler-4",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 5",
+          "model_key": "filler-5",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 6",
+          "model_key": "filler-6",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 7",
+          "model_key": "filler-7",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 8",
+          "model_key": "filler-8",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.000000",
+          "model": "Filler 9",
+          "model_key": "filler-9",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "OpenAI",
+          "input_usd_per_million": "5.000000",
+          "model": "o3 (high)",
+          "model_key": "o3",
+          "output_usd_per_million": "6.000000"
+        }
+      ]
+    },
+    {
+      "error": null,
+      "name": "first-wins",
+      "payload": "{\"providers\": {\"zeta\": {\"id\": \"zeta\", \"name\": \"Zeta\", \"models\": {\"shared\": {\"id\": \"shared\", \"name\": \"Shared\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"alpha\": {\"id\": \"alpha\", \"name\": \"Alpha\", \"models\": {\"shared\": {\"id\": \"shared\", \"name\": \"Shared\", \"cost\": {\"input\": 3, \"output\": 4}}}}, \"filler-0\": {\"id\": \"filler-0\", \"name\": \"Filler 0\", \"models\": {\"x-0\": {\"id\": \"x-0\", \"name\": \"X 0\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-1\": {\"id\": \"filler-1\", \"name\": \"Filler 1\", \"models\": {\"x-1\": {\"id\": \"x-1\", \"name\": \"X 1\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-2\": {\"id\": \"filler-2\", \"name\": \"Filler 2\", \"models\": {\"x-2\": {\"id\": \"x-2\", \"name\": \"X 2\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-3\": {\"id\": \"filler-3\", \"name\": \"Filler 3\", \"models\": {\"x-3\": {\"id\": \"x-3\", \"name\": \"X 3\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-4\": {\"id\": \"filler-4\", \"name\": \"Filler 4\", \"models\": {\"x-4\": {\"id\": \"x-4\", \"name\": \"X 4\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-5\": {\"id\": \"filler-5\", \"name\": \"Filler 5\", \"models\": {\"x-5\": {\"id\": \"x-5\", \"name\": \"X 5\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-6\": {\"id\": \"filler-6\", \"name\": \"Filler 6\", \"models\": {\"x-6\": {\"id\": \"x-6\", \"name\": \"X 6\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-7\": {\"id\": \"filler-7\", \"name\": \"Filler 7\", \"models\": {\"x-7\": {\"id\": \"x-7\", \"name\": \"X 7\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-8\": {\"id\": \"filler-8\", \"name\": \"Filler 8\", \"models\": {\"x-8\": {\"id\": \"x-8\", \"name\": \"X 8\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-9\": {\"id\": \"filler-9\", \"name\": \"Filler 9\", \"models\": {\"x-9\": {\"id\": \"x-9\", \"name\": \"X 9\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-10\": {\"id\": \"filler-10\", \"name\": \"Filler 10\", \"models\": {\"x-10\": {\"id\": \"x-10\", \"name\": \"X 10\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-11\": {\"id\": \"filler-11\", \"name\": \"Filler 11\", \"models\": {\"x-11\": {\"id\": \"x-11\", \"name\": \"X 11\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-12\": {\"id\": \"filler-12\", \"name\": \"Filler 12\", \"models\": {\"x-12\": {\"id\": \"x-12\", \"name\": \"X 12\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-13\": {\"id\": \"filler-13\", \"name\": \"Filler 13\", \"models\": {\"x-13\": {\"id\": \"x-13\", \"name\": \"X 13\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-14\": {\"id\": \"filler-14\", \"name\": \"Filler 14\", \"models\": {\"x-14\": {\"id\": \"x-14\", \"name\": \"X 14\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-15\": {\"id\": \"filler-15\", \"name\": \"Filler 15\", \"models\": {\"x-15\": {\"id\": \"x-15\", \"name\": \"X 15\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-16\": {\"id\": \"filler-16\", \"name\": \"Filler 16\", \"models\": {\"x-16\": {\"id\": \"x-16\", \"name\": \"X 16\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-17\": {\"id\": \"filler-17\", \"name\": \"Filler 17\", \"models\": {\"x-17\": {\"id\": \"x-17\", \"name\": \"X 17\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-18\": {\"id\": \"filler-18\", \"name\": \"Filler 18\", \"models\": {\"x-18\": {\"id\": \"x-18\", \"name\": \"X 18\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-19\": {\"id\": \"filler-19\", \"name\": \"Filler 19\", \"models\": {\"x-19\": {\"id\": \"x-19\", \"name\": \"X 19\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-20\": {\"id\": \"filler-20\", \"name\": \"Filler 20\", \"models\": {\"x-20\": {\"id\": \"x-20\", \"name\": \"X 20\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-21\": {\"id\": \"filler-21\", \"name\": \"Filler 21\", \"models\": {\"x-21\": {\"id\": \"x-21\", \"name\": \"X 21\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-22\": {\"id\": \"filler-22\", \"name\": \"Filler 22\", \"models\": {\"x-22\": {\"id\": \"x-22\", \"name\": \"X 22\", \"cost\": {\"input\": 1, \"output\": 2}}}}, \"filler-23\": {\"id\": \"filler-23\", \"name\": \"Filler 23\", \"models\": {\"x-23\": {\"id\": \"x-23\", \"name\": \"X 23\", \"cost\": {\"input\": 1, \"output\": 2}}}}}}",
+      "rows": [
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Alpha",
+          "input_usd_per_million": "3.000000",
+          "model": "Shared",
+          "model_key": "shared",
+          "output_usd_per_million": "4.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 0",
+          "input_usd_per_million": "1.000000",
+          "model": "X 0",
+          "model_key": "x-0",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 1",
+          "input_usd_per_million": "1.000000",
+          "model": "X 1",
+          "model_key": "x-1",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 10",
+          "input_usd_per_million": "1.000000",
+          "model": "X 10",
+          "model_key": "x-10",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 11",
+          "input_usd_per_million": "1.000000",
+          "model": "X 11",
+          "model_key": "x-11",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 12",
+          "input_usd_per_million": "1.000000",
+          "model": "X 12",
+          "model_key": "x-12",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 13",
+          "input_usd_per_million": "1.000000",
+          "model": "X 13",
+          "model_key": "x-13",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 14",
+          "input_usd_per_million": "1.000000",
+          "model": "X 14",
+          "model_key": "x-14",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 15",
+          "input_usd_per_million": "1.000000",
+          "model": "X 15",
+          "model_key": "x-15",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 16",
+          "input_usd_per_million": "1.000000",
+          "model": "X 16",
+          "model_key": "x-16",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 17",
+          "input_usd_per_million": "1.000000",
+          "model": "X 17",
+          "model_key": "x-17",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 18",
+          "input_usd_per_million": "1.000000",
+          "model": "X 18",
+          "model_key": "x-18",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 19",
+          "input_usd_per_million": "1.000000",
+          "model": "X 19",
+          "model_key": "x-19",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 2",
+          "input_usd_per_million": "1.000000",
+          "model": "X 2",
+          "model_key": "x-2",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 20",
+          "input_usd_per_million": "1.000000",
+          "model": "X 20",
+          "model_key": "x-20",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 21",
+          "input_usd_per_million": "1.000000",
+          "model": "X 21",
+          "model_key": "x-21",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 22",
+          "input_usd_per_million": "1.000000",
+          "model": "X 22",
+          "model_key": "x-22",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 23",
+          "input_usd_per_million": "1.000000",
+          "model": "X 23",
+          "model_key": "x-23",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 3",
+          "input_usd_per_million": "1.000000",
+          "model": "X 3",
+          "model_key": "x-3",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 4",
+          "input_usd_per_million": "1.000000",
+          "model": "X 4",
+          "model_key": "x-4",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 5",
+          "input_usd_per_million": "1.000000",
+          "model": "X 5",
+          "model_key": "x-5",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 6",
+          "input_usd_per_million": "1.000000",
+          "model": "X 6",
+          "model_key": "x-6",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 7",
+          "input_usd_per_million": "1.000000",
+          "model": "X 7",
+          "model_key": "x-7",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 8",
+          "input_usd_per_million": "1.000000",
+          "model": "X 8",
+          "model_key": "x-8",
+          "output_usd_per_million": "2.000000"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Filler 9",
+          "input_usd_per_million": "1.000000",
+          "model": "X 9",
+          "model_key": "x-9",
+          "output_usd_per_million": "2.000000"
+        }
+      ]
+    }
+  ],
+  "prices": [
+    {
+      "error": null,
+      "label": "輸入價格",
+      "result": "0.000001",
+      "value": "0.000001"
+    },
+    {
+      "error": "價格來源的輸入價格不是有效的非負數（最多六位小數）。",
+      "label": "輸入價格",
+      "result": null,
+      "value": "0.0000001"
+    },
+    {
+      "error": null,
+      "label": "輸入價格",
+      "result": "0.000000",
+      "value": 0
+    },
+    {
+      "error": "價格來源的輸入價格不是有效的非負數（最多六位小數）。",
+      "label": "輸入價格",
+      "result": null,
+      "value": 1e-07
+    },
+    {
+      "error": "價格來源的輸入價格不是有效的非負數（最多六位小數）。",
+      "label": "輸入價格",
+      "result": null,
+      "value": "1.2345675"
+    },
+    {
+      "error": "價格來源的輸入價格不是有效的非負數（最多六位小數）。",
+      "label": "輸入價格",
+      "result": null,
+      "value": "1.2345665"
+    },
+    {
+      "error": "價格來源的輸入價格不是有效的非負數（最多六位小數）。",
+      "label": "輸入價格",
+      "result": null,
+      "value": "1.2345674"
+    },
+    {
+      "error": null,
+      "label": "輸入價格",
+      "result": "1000000000.000000",
+      "value": "1000000000"
+    },
+    {
+      "error": "價格來源的輸入價格不是有效的非負數（最多六位小數）。",
+      "label": "輸入價格",
+      "result": null,
+      "value": "1000000000.000001"
+    },
+    {
+      "error": "價格來源的輸入價格不是有效的非負數（最多六位小數）。",
+      "label": "輸入價格",
+      "result": null,
+      "value": "-1"
+    },
+    {
+      "error": "價格來源的輸入價格不是有效的非負數（最多六位小數）。",
+      "label": "輸入價格",
+      "result": null,
+      "value": "1e-7"
+    },
+    {
+      "error": null,
+      "label": "輸入價格",
+      "result": "0.000001",
+      "value": "1e-6"
+    },
+    {
+      "error": null,
+      "label": "輸入價格",
+      "result": "100.000000",
+      "value": "1E+2"
+    },
+    {
+      "error": null,
+      "label": "輸入價格",
+      "result": "0.100000",
+      "value": "0.100000"
+    },
+    {
+      "error": null,
+      "label": "輸入價格",
+      "result": "2.500000",
+      "value": " 2.5 "
+    },
+    {
+      "error": "價格來源缺少輸入價格。",
+      "label": "輸入價格",
+      "result": null,
+      "value": ""
+    },
+    {
+      "error": "價格來源的輸入價格不是有效的非負數（最多六位小數）。",
+      "label": "輸入價格",
+      "result": null,
+      "value": "abc"
+    },
+    {
+      "error": "價格來源的輸入價格不是有效數字。",
+      "label": "輸入價格",
+      "result": null,
+      "value": true
+    },
+    {
+      "error": "價格來源的輸入價格不是有效數字。",
+      "label": "輸入價格",
+      "result": null,
+      "value": null
+    },
+    {
+      "error": null,
+      "label": "輸入價格",
+      "result": "2.500000",
+      "value": 2.5
+    },
+    {
+      "error": "價格來源的輸入價格不是有效的非負數（最多六位小數）。",
+      "label": "輸入價格",
+      "result": null,
+      "value": 1e-07
+    },
+    {
+      "error": null,
+      "label": "輸入價格",
+      "result": "1000.000000",
+      "value": "1_000"
+    },
+    {
+      "error": "價格來源的輸入價格不是有效的非負數（最多六位小數）。",
+      "label": "輸入價格",
+      "result": null,
+      "value": "NaN"
+    },
+    {
+      "error": "價格來源的輸入價格不是有效的非負數（最多六位小數）。",
+      "label": "輸入價格",
+      "result": null,
+      "value": "Infinity"
+    },
+    {
+      "error": null,
+      "label": "輸入價格",
+      "result": "3.500000",
+      "value": "+3.5"
+    },
+    {
+      "error": null,
+      "label": "輸入價格",
+      "result": "0.500000",
+      "value": ".5"
+    },
+    {
+      "error": null,
+      "label": "輸入價格",
+      "result": "5.000000",
+      "value": "5."
+    }
+  ],
+  "source": {
+    "hours": [
+      {
+        "env": null,
+        "hours": 24
+      },
+      {
+        "env": "",
+        "hours": 24
+      },
+      {
+        "env": "12",
+        "hours": 12
+      },
+      {
+        "env": "0",
+        "hours": 0
+      },
+      {
+        "env": "168",
+        "hours": 168
+      },
+      {
+        "env": "169",
+        "hours": 24
+      },
+      {
+        "env": "-1",
+        "hours": 24
+      },
+      {
+        "env": "abc",
+        "hours": 24
+      },
+      {
+        "env": " 24 ",
+        "hours": 24
+      },
+      {
+        "env": "24.0",
+        "hours": 24
+      }
+    ],
+    "url": [
+      {
+        "env": null,
+        "error": null,
+        "url": "https://models.dev/api.json?type=all"
+      },
+      {
+        "env": "",
+        "error": null,
+        "url": "https://models.dev/api.json?type=all"
+      },
+      {
+        "env": "   ",
+        "error": null,
+        "url": "https://models.dev/api.json?type=all"
+      },
+      {
+        "env": "https://models.dev/api.json?type=all",
+        "error": null,
+        "url": "https://models.dev/api.json?type=all"
+      },
+      {
+        "env": "http://example.test/catalog.json",
+        "error": null,
+        "url": "http://example.test/catalog.json"
+      },
+      {
+        "env": "ftp://example.test/catalog.json",
+        "error": "VIDORA_PRICING_URL 必須是沒有帳密的 HTTP(S) 網址。",
+        "url": null
+      },
+      {
+        "env": "https://user:pass@example.test/catalog.json",
+        "error": "VIDORA_PRICING_URL 必須是沒有帳密的 HTTP(S) 網址。",
+        "url": null
+      },
+      {
+        "env": "https://user@example.test/catalog.json",
+        "error": "VIDORA_PRICING_URL 必須是沒有帳密的 HTTP(S) 網址。",
+        "url": null
+      },
+      {
+        "env": "https:///missing-host",
+        "error": "VIDORA_PRICING_URL 必須是沒有帳密的 HTTP(S) 網址。",
+        "url": null
+      },
+      {
+        "env": "/relative/path",
+        "error": "VIDORA_PRICING_URL 必須是沒有帳密的 HTTP(S) 網址。",
+        "url": null
+      },
+      {
+        "env": " https://example.test/padded ",
+        "error": null,
+        "url": "https://example.test/padded"
+      },
+      {
+        "env": "https://example.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "error": "VIDORA_PRICING_URL 過長。",
+        "url": null
+      }
+    ]
+  },
+  "status": [
+    {
+      "hours_env": null,
+      "name": "never",
+      "result": {
+        "auto_sync_hours": 24,
+        "checked_at": null,
+        "error": null,
+        "fetched_at": null,
+        "last_source_url": null,
+        "row_count": 0,
+        "source_url": "https://models.dev/api.json?type=all",
+        "stale": false,
+        "status": "never"
+      },
+      "rows": [],
+      "state": null,
+      "url_env": null
+    },
+    {
+      "hours_env": null,
+      "name": "current",
+      "result": {
+        "auto_sync_hours": 24,
+        "checked_at": "2999-01-01T00:00:00+00:00",
+        "error": null,
+        "fetched_at": "2999-01-01T00:00:00+00:00",
+        "last_source_url": "https://models.dev/api.json?type=all",
+        "row_count": 4,
+        "source_url": "https://models.dev/api.json?type=all",
+        "stale": false,
+        "status": "current"
+      },
+      "rows": [
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": "0.125000",
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.250000",
+          "model": "GPT-5.4",
+          "model_key": "gpt-5-4",
+          "output_usd_per_million": "10.000000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": "0.125000",
+          "deployment": "OpenAI",
+          "input_usd_per_million": "2.000000",
+          "model": "GPT-5.4",
+          "model_key": "gpt-5-4-high",
+          "output_usd_per_million": "20.000000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": "0.125000",
+          "deployment": "Google",
+          "input_usd_per_million": "0.100000",
+          "model": "Gemini 3.5 Transcribe",
+          "model_key": "google-gemini-3-5-transcribe",
+          "output_usd_per_million": "0.200000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Anthropic",
+          "input_usd_per_million": "1.250000",
+          "model": "Claude Sonnet 4.5",
+          "model_key": "claude-sonnet-4-5",
+          "output_usd_per_million": "10.000000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        }
+      ],
+      "state": {
+        "checked_at": "2999-01-01T00:00:00+00:00",
+        "error": null,
+        "etag": "\"abc\"",
+        "fetched_at": "2999-01-01T00:00:00+00:00",
+        "last_modified": "Wed, 21 Oct 2026 07:28:00 GMT",
+        "row_count": 4,
+        "source_url": "https://models.dev/api.json?type=all",
+        "status": "current"
+      },
+      "url_env": null
+    },
+    {
+      "hours_env": "24",
+      "name": "stale",
+      "result": {
+        "auto_sync_hours": 24,
+        "checked_at": "2000-01-01T00:00:00+00:00",
+        "error": null,
+        "fetched_at": "2000-01-01T00:00:00+00:00",
+        "last_source_url": "https://models.dev/api.json?type=all",
+        "row_count": 4,
+        "source_url": "https://models.dev/api.json?type=all",
+        "stale": true,
+        "status": "current"
+      },
+      "rows": [
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": "0.125000",
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.250000",
+          "model": "GPT-5.4",
+          "model_key": "gpt-5-4",
+          "output_usd_per_million": "10.000000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": "0.125000",
+          "deployment": "OpenAI",
+          "input_usd_per_million": "2.000000",
+          "model": "GPT-5.4",
+          "model_key": "gpt-5-4-high",
+          "output_usd_per_million": "20.000000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": "0.125000",
+          "deployment": "Google",
+          "input_usd_per_million": "0.100000",
+          "model": "Gemini 3.5 Transcribe",
+          "model_key": "google-gemini-3-5-transcribe",
+          "output_usd_per_million": "0.200000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Anthropic",
+          "input_usd_per_million": "1.250000",
+          "model": "Claude Sonnet 4.5",
+          "model_key": "claude-sonnet-4-5",
+          "output_usd_per_million": "10.000000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        }
+      ],
+      "state": {
+        "checked_at": "2000-01-01T00:00:00+00:00",
+        "error": null,
+        "etag": "\"abc\"",
+        "fetched_at": "2000-01-01T00:00:00+00:00",
+        "last_modified": "Wed, 21 Oct 2026 07:28:00 GMT",
+        "row_count": 4,
+        "source_url": "https://models.dev/api.json?type=all",
+        "status": "current"
+      },
+      "url_env": null
+    },
+    {
+      "hours_env": null,
+      "name": "error-state",
+      "result": {
+        "auto_sync_hours": 24,
+        "checked_at": "2999-01-01T00:00:00+00:00",
+        "error": "boom",
+        "fetched_at": "2999-01-01T00:00:00+00:00",
+        "last_source_url": "https://models.dev/api.json?type=all",
+        "row_count": 4,
+        "source_url": "https://models.dev/api.json?type=all",
+        "stale": false,
+        "status": "error"
+      },
+      "rows": [
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": "0.125000",
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.250000",
+          "model": "GPT-5.4",
+          "model_key": "gpt-5-4",
+          "output_usd_per_million": "10.000000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": "0.125000",
+          "deployment": "OpenAI",
+          "input_usd_per_million": "2.000000",
+          "model": "GPT-5.4",
+          "model_key": "gpt-5-4-high",
+          "output_usd_per_million": "20.000000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": "0.125000",
+          "deployment": "Google",
+          "input_usd_per_million": "0.100000",
+          "model": "Gemini 3.5 Transcribe",
+          "model_key": "google-gemini-3-5-transcribe",
+          "output_usd_per_million": "0.200000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Anthropic",
+          "input_usd_per_million": "1.250000",
+          "model": "Claude Sonnet 4.5",
+          "model_key": "claude-sonnet-4-5",
+          "output_usd_per_million": "10.000000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        }
+      ],
+      "state": {
+        "checked_at": "2999-01-01T00:00:00+00:00",
+        "error": "boom",
+        "etag": "\"abc\"",
+        "fetched_at": "2999-01-01T00:00:00+00:00",
+        "last_modified": "Wed, 21 Oct 2026 07:28:00 GMT",
+        "row_count": 4,
+        "source_url": "https://models.dev/api.json?type=all",
+        "status": "error"
+      },
+      "url_env": null
+    },
+    {
+      "hours_env": null,
+      "name": "bad-url",
+      "result": {
+        "auto_sync_hours": 24,
+        "checked_at": "2999-01-01T00:00:00+00:00",
+        "error": "VIDORA_PRICING_URL 必須是沒有帳密的 HTTP(S) 網址。",
+        "fetched_at": "2999-01-01T00:00:00+00:00",
+        "last_source_url": "https://models.dev/api.json?type=all",
+        "row_count": 4,
+        "source_url": "https://models.dev/api.json?type=all",
+        "stale": false,
+        "status": "current"
+      },
+      "rows": [
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": "0.125000",
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.250000",
+          "model": "GPT-5.4",
+          "model_key": "gpt-5-4",
+          "output_usd_per_million": "10.000000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": "0.125000",
+          "deployment": "OpenAI",
+          "input_usd_per_million": "2.000000",
+          "model": "GPT-5.4",
+          "model_key": "gpt-5-4-high",
+          "output_usd_per_million": "20.000000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": "0.125000",
+          "deployment": "Google",
+          "input_usd_per_million": "0.100000",
+          "model": "Gemini 3.5 Transcribe",
+          "model_key": "google-gemini-3-5-transcribe",
+          "output_usd_per_million": "0.200000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Anthropic",
+          "input_usd_per_million": "1.250000",
+          "model": "Claude Sonnet 4.5",
+          "model_key": "claude-sonnet-4-5",
+          "output_usd_per_million": "10.000000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        }
+      ],
+      "state": {
+        "checked_at": "2999-01-01T00:00:00+00:00",
+        "error": null,
+        "etag": "\"abc\"",
+        "fetched_at": "2999-01-01T00:00:00+00:00",
+        "last_modified": "Wed, 21 Oct 2026 07:28:00 GMT",
+        "row_count": 4,
+        "source_url": "https://models.dev/api.json?type=all",
+        "status": "current"
+      },
+      "url_env": "ftp://example.test/api.json"
+    },
+    {
+      "hours_env": "0",
+      "name": "disabled-hours",
+      "result": {
+        "auto_sync_hours": 0,
+        "checked_at": "2999-01-01T00:00:00+00:00",
+        "error": null,
+        "fetched_at": "2999-01-01T00:00:00+00:00",
+        "last_source_url": "https://models.dev/api.json?type=all",
+        "row_count": 4,
+        "source_url": "https://models.dev/api.json?type=all",
+        "stale": false,
+        "status": "current"
+      },
+      "rows": [
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": "0.125000",
+          "deployment": "OpenAI",
+          "input_usd_per_million": "1.250000",
+          "model": "GPT-5.4",
+          "model_key": "gpt-5-4",
+          "output_usd_per_million": "10.000000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": "0.125000",
+          "deployment": "OpenAI",
+          "input_usd_per_million": "2.000000",
+          "model": "GPT-5.4",
+          "model_key": "gpt-5-4-high",
+          "output_usd_per_million": "20.000000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": "0.125000",
+          "deployment": "Google",
+          "input_usd_per_million": "0.100000",
+          "model": "Gemini 3.5 Transcribe",
+          "model_key": "google-gemini-3-5-transcribe",
+          "output_usd_per_million": "0.200000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        },
+        {
+          "batch_usd_per_million": null,
+          "cached_input_usd_per_million": null,
+          "deployment": "Anthropic",
+          "input_usd_per_million": "1.250000",
+          "model": "Claude Sonnet 4.5",
+          "model_key": "claude-sonnet-4-5",
+          "output_usd_per_million": "10.000000",
+          "updated_at": "2026-02-01T00:00:00.000000+00:00"
+        }
+      ],
+      "state": {
+        "checked_at": "2999-01-01T00:00:00+00:00",
+        "error": null,
+        "etag": "\"abc\"",
+        "fetched_at": "2999-01-01T00:00:00+00:00",
+        "last_modified": "Wed, 21 Oct 2026 07:28:00 GMT",
+        "row_count": 4,
+        "source_url": "https://models.dev/api.json?type=all",
+        "status": "current"
+      },
+      "url_env": null
+    }
+  ]
+}

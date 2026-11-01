@@ -88,6 +88,13 @@ time .venv/bin/python -m unittest discover -s tests -t .
 | `go test -race -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/archive/`（PR-11a） | OK；flock 與 `Activity` 的併發案例在 race detector 下通過 |
 | `scripts/export_archive.py --check`（PR-11a） | current；`internal/archive/testdata/archive.json` 4 個區段 |
 | `python -m unittest discover -s tests -t .`（PR-11a 之後） | **2,247 tests，374.426 秒，OK**；PR-10c 的 32 個案例與 PR-11a 的 10 個案例皆已納入 |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/pricing/`（PR-11b B1） | OK；`golden_test.go` 10 個、`sync_test.go` 10 個案例，另 1 個跨語言案例在無環境變數時 skip |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/quality/`（PR-11b B1） | OK；3 支測試共 18 個報表案例，10 萬列樣本以單一交易寫入後 9.3 秒完成 |
+| `scripts/export_pricing.py --check`（PR-11b B1） | current；`internal/pricing/testdata/pricing.json` 11 個區段 |
+| `scripts/export_quality.py --check`（PR-11b B1） | current；`internal/quality/testdata/quality.json` 10 個日期、18 個報表 |
+| `scripts/gen_fold_table.py --check`（PR-11b B1） | up to date；1,427 個折疊碼位與 Python 3.12.14 的 NFKC＋casefold 一致 |
+| `tests/test_go_pricing.py`（PR-11b B1） | 6 tests，OK；三個產生器漂移守門、兩個 Go 套件實跑、同一資料庫的 status／lookup／list 逐欄比對、`stale` 與壞來源 URL |
+| `python -m unittest discover -s tests -t .`（PR-11b B1 之後） | **2,253 tests，390.286 秒，OK**；新增 `tests/test_go_pricing.py` 的 6 個案例 |
 
 2,057 是 PR-00 之前的基線；PR-00 新增 `tests/test_migration_contract.py` 的 5 個案例後為
 **2,062**。兩次皆為 OK，且舊案例沒有被刪除或跳過。
@@ -119,6 +126,17 @@ diff（`collectDiffs`）回報差異，而不是只說「不相等」。兩支 G
 由 346.972 秒增至 350.070 秒（+0.9%），增量只有編譯 `internal/textlayout` 的時間。
 
 PR-10b B3 是 PR-10b 裡唯一有併發的一批，也是第一批需要注入 `http.Client` 與 completion 腳本的測試。新增 29 個 Python 案例（26 個樣本語意斷言 + 2 個樣本同步守門 + 1 個 Go 套件執行），三個 Go 套件合計 0.3 秒；全套 Python 由 350.070 秒增至 396.535 秒（+13.3%），增量幾乎都是 `tests/test_go_ai3.py` 啟動 `go test` 時編譯 `internal/ai`（含 380 KB 的樣本）與 `internal/chapters`（768 KB）的時間。這一批也讓一個潛伏的機率性失敗現形：`TestGoogleIdentityCookieRoundTrip` 原本把憑證最後一個字元換成 `0` 來模擬竄改，但尾字元只帶部分有效位元、也可能本來就是 `0`，約有 6% 的機率「竄改」後內容不變；改成翻轉中段字元並以 `-count=20` 驗證。`go mod tidy` 之後 `go.mod`／`go.sum` 與 PR-09 基準完全相同：即時轉錄的 WebSocket 連線屬於 PR-11，B3 只移植 URL 與訊息整形，因此不需要 `github.com/coder/websocket`。
+
+
+PR-11b B1 同樣不改動 Python 行為，新增 `tests/test_go_pricing.py` 的 6 個案例（3 個產生器漂移
+守門 + 2 個 Go 套件執行 + 1 個跨語言逐欄比對）。這一節第一次出現「Go 讀 Python 寫的資料庫、
+再由 Python 判定結果」的雙向驗證：`internal/pricing/cross_test.go` 由環境變數取得資料庫與案例，
+輸出 status／lookup／list，Python 端用同一份資料算出期望值後逐欄比對，比對的是**字串契約**
+（價格、`model_key`、時間格式），不是結構。品質報表則暴露了 JSON 數字型別的落差：Python 的
+`average_ms`／`success_rate` 是 float，序列化為 `50.0`，Go 若以 `json.Number` 保留原文就是
+`50`；樣本比對因此把 `json.Number` 遞迴轉成 `float64`，而不是放寬斷言。`internal/quality` 的
+18 個報表案例要在 10 萬列上跑，逐列隱式交易原本要 80 秒，改成單一交易加預備語句後降到 9.3 秒，
+仍在全套預算內。全套 Python 由 374.426 秒增至 390.286 秒（+4.2%）。
 
 > 為什麼重要：Go 版每個 PR 都必須證明「不是靠刪測試變綠」。
 > 判準是通過數只增不減，且 `test-matrix.md` 的每一列都仍指向存在的檔案。

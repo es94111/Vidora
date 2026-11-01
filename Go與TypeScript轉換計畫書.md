@@ -1303,7 +1303,7 @@ flowchart LR
 | PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 進行中（本分支已完成 PR-10a Job/Lease／Checkpoint；PR-10b B1 文字層、B2 排版與分段、B3 Provider／轉錄／摘要／翻譯／章節；PR-10c 影片匯入與 SSRF 防護） |
-| PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 進行中（本分支已完成 PR-11a 加密備份、封存驗證與還原；PR-11b 使用量／成本／告警；PR-11c 管理後台與更新器；PR-11d HTTP 路由接線） |
+| PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 進行中（本分支已完成 PR-11a 加密備份、封存驗證與還原；PR-11b B1 價格目錄、品質報表；PR-11b B2 使用量與成本；PR-11b B3 告警與登入紀錄；PR-11c 管理後台與更新器；PR-11d HTTP 路由接線） |
 | PR-12 | Go Docker 建置與 CI/CD | PR-05、PR-09 | `migration/pr-12-docker` | M | 未開始 |
 | PR-13 | 正式切換與移除舊程式 | 全部 | `migration/pr-13-cutover` | M | 未開始 |
 
@@ -1466,6 +1466,20 @@ interop 2）釘住；`go test -race ./internal/archive/` 為必要步驟。移�
 `Acquire` 原本用阻塞 flock 導致 HTTP 409 永遠不出現、`Activity` 把併發 shared 誤判為巢狀
 而共用同一把鎖、還原回滾後舊 WAL 會與回滾後的資料庫配對。`go.mod` 與 PR-10c 基準相同
 （**沒有新增第三方依賴**）。層次對照與刻意差異見 `docs/migration/archive.md`。
+
+**PR-11b B1 產出（價格目錄與品質報表）**（分支 `es94111-expert-system`）：
+`internal/pricing/`（`modelkey.go` 的 NFKC＋casefold、`decimal.go` 的 `Decimal` half-even 量化、
+`json.go` 的寬鬆數字解析、`catalog.go` 的目錄契約、`source.go` 的抓取來源驗證、`fetch.go`
+的條件式 GET、`service.go` 的 status／lookup／list／sync）與 `internal/quality/quality.go`
+（嚴格日期、抽樣、p95、群組上限）。三個產生器 `scripts/gen_fold_table.py`（1,427 個折疊碼位）、
+`scripts/export_pricing.py`（11 個區段）、`scripts/export_quality.py`（10 個日期、18 個報表）
+都以 `--check` 守門。**跨語言驗證**：`tests/test_go_pricing.py` 用 Python 寫入同一顆加密資料庫，
+由 `internal/pricing/cross_test.go` 輸出 status／lookup／list，再與 Python 的結果逐欄比對（6 個案例）；
+`sync_test.go` 以 `httptest` 覆蓋首次安裝、interval、304、`MIN_ROWS` 取消、404／500／逾時、
+超量 body 與 BOM。品質報表的 `average_ms`／`success_rate` 在 Python 是 float，Go 端以
+`json.Number` → `float64` 正規化後比對，避免 `50` 與 `50.0` 的偽差異。`go.mod` 與 PR-11a
+基準相同（**沒有新增第三方依賴**）。層次對照與刻意差異見 `docs/migration/pricing.md` 與
+`docs/migration/quality.md`。
 
 **PR-01 產出**（分支 `es94111-expert-system`）：`internal/db/sqlcipher.go`（Go 連線層，金鑰只走 DSN、
 錯誤一律去識別化）、`cmd/vidora-ciphercheck/main.go`（`selfcheck|create|read|write|verify|replay`）、

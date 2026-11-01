@@ -47,6 +47,7 @@ Go 版每個 PR 驗收時，必須在「Go 對應測試」欄填入實際測試�
 | S3 | `test_streaming.py`、`test_storage_encryption.py`（以 `FakeStorage` 驗流程） | `internal/media/s3_test.go`（假 S3：500 時來源保留、404 刪除冪等、缺憑據拒建） | PR-09 | `internal/media/s3_test.go` |
 | FFmpeg | `test_exports.py`、`test_embed_captions.py`、`test_storyboards.py`、`test_speech.py` | **缺口**：無「中斷／Timeout／錯誤輸入」的明確案例 | PR-09／PR-10 | `internal/media/playback_test.go`、`storyboard_test.go`（Timeout 公式、缺編碼器、壞輸出、失敗記憶） |
 | Backup | `test_admin_backups.py`、`test_archive_crypto.py` | `test_admin_backups.py`（錯密碼、篡改、截斷）、`test_archive_crypto.py` | PR-11a | `internal/archive/crypto_test.go`、`pack.go` 的 `VerifyArchive`（錯金鑰、篡改、截斷、PAX 拒絕）、`internal/archive/backup_test.go`、`restore_test.go`、`lock_test.go`、`interop_test.go`、`tests/test_go_archive.py` |
+| 價格目錄與品質統計 | `test_pricing_catalog.py`（目錄解析、`MIN_ROWS`、同步狀態）、`test_admin_quality.py`（分組、抽樣、p95） | `test_pricing_catalog.py`（304、超量 payload、壞 URL、`MIN_ROWS` 取消更新、`q` 過長／控制字元）、`test_admin_quality.py`（嚴格日期、1–93 天、群組與抽樣上限、錯誤 `duration_ms`） | PR-11b | `internal/pricing/golden_test.go`、`sync_test.go`、`cross_test.go`（跨語言）、`internal/quality/golden_test.go`、`tests/test_go_pricing.py` |
 | Docker 更新 | `test_docker_updater.py`、`test_docker_ci.py` | `test_docker_updater.py`（中斷、權限不足、回滾）、`test_docker_credential_store.py` | PR-12 | TBD-Go |
 
 **缺口處理規則**：上表標「缺口」的兩列，不要求在 PR-00 補齊（會變成範圍蔓延）；
@@ -151,6 +152,17 @@ journal 阻擋與 `RecoverPending`、跨進程 flock 的 timeout 與 `ctx` 取�
 `Activity` 的計數都在併發路徑上）。刻意差異（flock 的 `syscall.Flock`、Windows no-op、
 `Activity` 以進程內狀態近似 thread-local、audit 以獨立連線執行、tar 用 GNU 格式）見
 `docs/migration/archive.md`。
+
+PR-11b 補上價格目錄與品質報表：`scripts/export_pricing.py` 產生
+`internal/pricing/testdata/pricing.json`（11 個區段）、`scripts/export_quality.py` 產生
+`internal/quality/testdata/quality.json`（10 個日期、18 個報表案例）。價格層的重點是**字串契約**：
+`_price` 的 `Decimal` half-even 量化以 `math/big.Int` 重寫，`model_key` 的 NFKC + casefold 由
+`scripts/gen_fold_table.py` 從參考解譯器產生 1,427 個碼位的表，三個產生器都以 `--check` 守門。
+`sync_test.go` 以 `httptest` 覆蓋首次安裝、interval 跳過、304、`MIN_ROWS` 取消、404／500／逾時、
+超量 body、BOM 與錯誤清理。**跨語言是這一節的重點**：`internal/pricing/cross_test.go` 在
+Python 寫入的同一顆加密資料庫上輸出 status／lookup／list，`tests/test_go_pricing.py` 與
+Python 的結果逐欄比對，並另外驗證 `stale` 與壞來源 URL 兩條狀態路徑。刻意差異（時間格式、
+JSON 數字型別、`pyInt` 只收整數）見 `docs/migration/pricing.md` 與 `docs/migration/quality.md`。
 
 ## 5. 維護規則
 
