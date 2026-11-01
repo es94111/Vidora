@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"strings"
 )
 
@@ -17,6 +18,22 @@ const (
 
 // MaxCandidates is the largest candidate list the provider rules allow.
 const MaxCandidates = 4
+
+// LanguageModes lists the modes in presentation order.
+var LanguageModes = []string{LanguageAuto, LanguageFixed, LanguageCandidates}
+
+// LanguageSelectionError reports a selection the transcription request cannot
+// honour. It is a validation failure, only with a name the API layer can map to
+// the message the interface already shows.
+type LanguageSelectionError struct {
+	Reason string
+}
+
+func (e *LanguageSelectionError) Error() string { return e.Reason }
+
+func languagef(format string, args ...any) error {
+	return &LanguageSelectionError{Reason: fmt.Sprintf(format, args...)}
+}
 
 // Language is one catalogue entry: the id the interface sends, the code the
 // transcription provider accepts, and both labels.
@@ -130,7 +147,7 @@ func NormaliseLanguageSelection(mode string, ids []string) (Selection, error) {
 	switch mode {
 	case LanguageAuto, LanguageFixed, LanguageCandidates:
 	default:
-		return Selection{}, validationf("語言模式不正確。")
+		return Selection{}, languagef("語言模式不正確。")
 	}
 	cleaned := make([]string, 0, len(ids))
 	seen := map[string]bool{}
@@ -140,7 +157,7 @@ func NormaliseLanguageSelection(mode string, ids []string) (Selection, error) {
 			continue
 		}
 		if !IsKnownLanguage(value) {
-			return Selection{}, validationf("不支援的語言代碼：%s", value)
+			return Selection{}, languagef("不支援的語言代碼：%s", value)
 		}
 		if seen[value] {
 			continue
@@ -153,15 +170,15 @@ func NormaliseLanguageSelection(mode string, ids []string) (Selection, error) {
 		return Selection{Mode: LanguageAuto, IDs: []string{}}, nil
 	case LanguageFixed:
 		if len(cleaned) != 1 {
-			return Selection{}, validationf("指定單一語言時必須選擇一種語言。")
+			return Selection{}, languagef("指定單一語言時必須選擇一種語言。")
 		}
 		return Selection{Mode: LanguageFixed, IDs: cleaned}, nil
 	default:
 		if len(cleaned) < 2 {
-			return Selection{}, validationf("候選語言至少需要兩種。")
+			return Selection{}, languagef("候選語言至少需要兩種。")
 		}
 		if len(cleaned) > MaxCandidates {
-			return Selection{}, validationf("候選語言最多 %d 種。", MaxCandidates)
+			return Selection{}, languagef("候選語言最多 %d 種。", MaxCandidates)
 		}
 		return Selection{Mode: LanguageCandidates, IDs: cleaned}, nil
 	}
@@ -232,4 +249,162 @@ func DescribeLanguageSelection(mode string, ids []string, detected string) (map[
 		"detected_label":  LabelForCode(detected),
 		"mismatch":        mismatch,
 	}, nil
+}
+
+// NormaliseSelectionValue validates a selection that arrived as JSON.
+//
+// The interface sends “{"mode": ..., "ids": [...]}“, so the mapping form has to
+// be accepted as well as the separate arguments.
+func NormaliseSelectionValue(value any) (Selection, error) {
+	mode := ""
+	rawIDs := any(nil)
+	if fields, ok := value.(map[string]any); ok {
+		if raw, present := fields["mode"]; present {
+			mode = selectionItemText(raw)
+		}
+		if raw, present := fields["ids"]; present {
+			rawIDs = raw
+		} else if raw, present := fields["languages"]; present {
+			rawIDs = raw
+		}
+	}
+	ids, err := selectionStrings(rawIDs)
+	if err != nil {
+		return Selection{}, err
+	}
+	return NormaliseLanguageSelection(mode, ids)
+}
+
+// ResolvedSelection is a selection turned into the provider request and the
+// verification rules.
+type ResolvedSelection struct {
+	Mode           string
+	IDs            []string
+	Code           string
+	CandidateCodes []string
+	// Verify tells the caller to check the detected language itself, because
+	// the provider does not support restricting it to the candidate list.
+	Verify bool
+}
+
+// Map renders the resolved selection for the job record and the API.
+func (r ResolvedSelection) Map() map[string]any {
+	codes := r.CandidateCodes
+	if codes == nil {
+		codes = []string{}
+	}
+	ids := r.IDs
+	if ids == nil {
+		ids = []string{}
+	}
+	return map[string]any{
+		"mode":            r.Mode,
+		"ids":             ids,
+		"code":            r.Code,
+		"candidate_codes": codes,
+		"verify":          r.Verify,
+	}
+}
+
+// ResolveLanguageSelection turns a selection into the provider request.
+func ResolveLanguageSelection(value any) (ResolvedSelection, error) {
+	selection, err := NormaliseSelectionValue(value)
+	if err != nil {
+		return ResolvedSelection{}, err
+	}
+	switch selection.Mode {
+	case LanguageFixed:
+		return ResolvedSelection{
+			Mode: LanguageFixed, IDs: selection.IDs, Code: CodeOf(selection.IDs[0]),
+		}, nil
+	case LanguageCandidates:
+		return ResolvedSelection{
+			Mode: LanguageCandidates, IDs: selection.IDs, CandidateCodes: candidateCodes(selection), Verify: true,
+		}, nil
+	default:
+		return ResolvedSelection{Mode: LanguageAuto}, nil
+	}
+}
+
+// SummaryLanguageSelection is the short string kept in the job record.
+func SummaryLanguageSelection(value any) (string, error) {
+	selection, err := NormaliseSelectionValue(value)
+	if err != nil {
+		return "", err
+	}
+	switch selection.Mode {
+	case LanguageFixed:
+		return clipRunes(selection.IDs[0], 20), nil
+	case LanguageCandidates:
+		return clipRunes(strings.Join(selection.IDs, ","), 20), nil
+	default:
+		return LanguageAuto, nil
+	}
+}
+
+// DescribeSelection renders a selection that arrived as JSON.
+func DescribeSelection(value any, detected string) (map[string]any, error) {
+	selection, err := NormaliseSelectionValue(value)
+	if err != nil {
+		return nil, err
+	}
+	return DescribeLanguageSelection(selection.Mode, selection.IDs, detected)
+}
+
+// selectionStrings converts the ids field of a JSON selection into a list.
+func selectionStrings(value any) ([]string, error) {
+	switch typed := value.(type) {
+	case nil:
+		return nil, nil
+	case string:
+		return []string{typed}, nil
+	case []string:
+		return typed, nil
+	case []any:
+		out := make([]string, 0, len(typed))
+		for _, item := range typed {
+			out = append(out, selectionItemText(item))
+		}
+		return out, nil
+	default:
+		return nil, languagef("語言清單必須是陣列。")
+	}
+}
+
+// selectionItemText is Python's “str(item or "")“ for JSON values.
+func selectionItemText(value any) string {
+	switch typed := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return typed
+	case bool:
+		if !typed {
+			return ""
+		}
+		return "True"
+	case float64:
+		if typed == 0 {
+			return ""
+		}
+		return fmt.Sprintf("%s", strconvFormat(typed))
+	default:
+		return fmt.Sprint(typed)
+	}
+}
+
+// strconvFormat prints a float the way Python's str() does for whole numbers.
+func strconvFormat(value float64) string {
+	if value == float64(int64(value)) {
+		return fmt.Sprintf("%.1f", value)
+	}
+	return fmt.Sprintf("%v", value)
+}
+
+func clipRunes(value string, limit int) string {
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	return string(runes[:limit])
 }

@@ -1295,7 +1295,7 @@ flowchart LR
 | PR-07 | 認證、Cookie 與權限管理 | PR-06 | `migration/pr-07-auth` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 進行中（PR-10a 已完成，PR-10b／PR-10c 待做） |
+| PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 進行中（PR-10a 已完成；PR-10b 的 B1 文字層已完成，B2／B3 待做；PR-10c 未開始） |
 | PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 未開始 |
 | PR-12 | Go Docker 建置與 CI/CD | PR-05、PR-09 | `migration/pr-12-docker` | M | 未開始 |
 | PR-13 | 正式切換與移除舊程式 | 全部 | `migration/pr-13-cutover` | M | 未開始 |
@@ -1377,6 +1377,22 @@ HTTP 路由隨 PR-11 接上，細節見 `docs/migration/media.md`。
 與 Python 的刻意差異共 5 項（`LeaseExpiry` 對 `<=0` 回預設值、JSON 文字緊湊排序、時間戳六位
 小數、`lease_expiry` 的 0 秒、stack trace 取代 traceback），詳見 `docs/migration/jobs.md`。
 重試流程與管理端路由於 PR-10b／PR-11 接上。
+
+**PR-10b 產出（切片 B1：文字層）**（分支 `es94111-expert-system`）：`internal/ai/budget.go`
+（單次請求的 token 預算、`allocate` 的截斷與略過順序、`report` 文案）、`internal/ai/rag.go`
+（停用詞、ASCII／CJK 分詞、`retrieve`／`nearby`／`merge_context`／`answer_from_context`）、
+`internal/ai/suggestions.go`（`ResponseInstructions`、`QuestionKey`、`NormalizeSuggestions`、
+`ParseJSONReply`）、`internal/corrections/corrections.go`（8 條上限與詞界替換規則）、
+`internal/store/language.go`（`resolve`／`summary`／`describe` 與 `LanguageSelectionError`）。
+等價性由 `scripts/export_ai.py` 產生 `internal/ai/testdata/ai.json`（`corrections`、`budget`、
+`rag`、`suggestions` 四個區段）與 `internal/store/testdata/language.json`（`constants`、
+`catalogue`、`summaries`、`resolved`、`described`、`labels` 六個區段），`--check` 作為漂移守門；
+`internal/ai/golden_test.go`、`internal/corrections/golden_test.go`、`internal/store/language_golden_test.go`
+逐欄比對，`tests/test_go_ai.py` 守住樣本同步與 Go 測試執行。
+移植過程修掉一個產生器缺陷：`export_ai.py` 原本只記錄錯誤訊息，成功案例的期望值全部變成
+`null`，等於沒有驗到；改為 `{"value"}`／`{"error"}` 之後 `language.json` 才真正有內容。
+B1 的刻意差異（全形數字環境變數、非陣列語言清單的拒絕方式）與完整對照見
+`docs/migration/ai.md`。B2（文字排版與分段）與 B3（Provider、轉錄、摘要、翻譯、章節）待續。
 
 **PR-01 產出**（分支 `es94111-expert-system`）：`internal/db/sqlcipher.go`（Go 連線層，金鑰只走 DSN、
 錯誤一律去識別化）、`cmd/vidora-ciphercheck/main.go`（`selfcheck|create|read|write|verify|replay`）、

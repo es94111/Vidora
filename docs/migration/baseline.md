@@ -71,6 +71,9 @@ time .venv/bin/python -m unittest discover -s tests -t .
 | `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/jobs/ ./internal/store/`（PR-10a） | OK；`internal/jobs` 8 個情境測試、`internal/store` 的 `TestJobsGolden` 14 個黃金樣本 |
 | `scripts/export_jobs.py --check`（PR-10a） | current；14 個區段，樣本 17,333 bytes |
 | `python -m unittest discover -s tests -t .`（PR-10a 之後） | **2,145 tests，344.175 秒，OK**；新增 `tests/test_go_jobs.py` 的 15 個案例 |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/ai/ ./internal/corrections/ ./internal/store/`（PR-10b B1） | OK；`TestAIGolden` 14 個、`TestCorrectionsGolden` 7 個、`TestLanguageGolden` 6 個黃金樣本子測試 |
+| `scripts/export_ai.py --check`（PR-10b B1） | current；`internal/ai/testdata/ai.json` 93,959 bytes（四個區段）、`internal/store/testdata/language.json` 13,309 bytes（六個區段） |
+| `python -m unittest discover -s tests -t .`（PR-10b B1 之後） | **2,157 tests，346.972 秒，OK**；新增 `tests/test_go_ai.py` 的 12 個案例 |
 
 2,057 是 PR-00 之前的基線；PR-00 新增 `tests/test_migration_contract.py` 的 5 個案例後為
 **2,062**。兩次皆為 OK，且舊案例沒有被刪除或跳過。

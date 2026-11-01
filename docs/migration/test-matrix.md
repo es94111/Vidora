@@ -41,7 +41,7 @@ Go 版每個 PR 驗收時，必須在「Go 對應測試」欄填入實際測試�
 | 影片 | `test_library.py`、`test_uploads.py`、`test_streaming.py`（上傳與播放） | `test_uploads.py`（過大／型別）、`test_streaming.py`（Range 錯誤）、`test_owner_isolation.py`（非法路徑） | PR-09 | `internal/media/golden_test.go`、`range_test.go`、`uploads_test.go`、`tests/test_go_media.py` |
 | 字幕 | `test_subtitle_editing.py`、`test_subtitle_versions.py` | `test_subtitle_consistency.py`（舊 revision 不得覆寫）、`test_subtitle_layout.py` | PR-06 | TBD-Go |
 | 分享 | `test_sharing.py`、`test_folder_sharing.py`、`test_share_google.py` | `test_sharing.py`（額滿／過期／撤銷）、`test_share_changes.py`、`test_share_ai_routes.py`（併發） | PR-08 | `internal/share/golden_test.go`、`internal/share/scenario_test.go`、`tests/test_go_sharing.py` |
-| AI | `test_chat.py`、`test_ai_providers.py`、`test_ask_suggestions.py` | `test_ai_providers.py`（429／超時／錯誤回應）、`test_chat.py`（取消） | PR-10 | TBD-Go |
+| AI | `test_chat.py`、`test_ai_providers.py`、`test_ask_suggestions.py` | `test_ai_providers.py`（429／超時／錯誤回應）、`test_chat.py`（取消） | PR-10b | `internal/ai/golden_test.go`（預算／檢索／追問）、`internal/corrections/golden_test.go`、`internal/store/language_golden_test.go`、`tests/test_go_ai.py`；Provider 與轉錄隨 B3 補上 |
 | Jobs | `test_jobs.py`、`test_job_routes.py` | `test_jobs.py::LeaseTests`（重複領取、lease 過期、release） | PR-10a | `internal/store/job_golden_test.go`、`internal/jobs/scenario_test.go`、`tests/test_go_jobs.py` |
 | S3 | `test_streaming.py`、`test_storage_encryption.py`（以 `FakeStorage` 驗流程） | `internal/media/s3_test.go`（假 S3：500 時來源保留、404 刪除冪等、缺憑據拒建） | PR-09 | `internal/media/s3_test.go` |
 | FFmpeg | `test_exports.py`、`test_embed_captions.py`、`test_storyboards.py`、`test_speech.py` | **缺口**：無「中斷／Timeout／錯誤輸入」的明確案例 | PR-09／PR-10 | `internal/media/playback_test.go`、`storyboard_test.go`（Timeout 公式、缺編碼器、壞輸出、失敗記憶） |
