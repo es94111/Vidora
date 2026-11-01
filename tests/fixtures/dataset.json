@@ -1,0 +1,52 @@
+{
+  "folder": {
+    "name": "遷移測試資料夾",
+    "video_count": 1
+  },
+  "owner": "fixture@example.com",
+  "share": {
+    "access_gate": {
+      "email_required": true,
+      "google_authorized": false,
+      "google_email": "",
+      "google_required": true,
+      "password_required": false
+    },
+    "ai_anonymous_limit": 2,
+    "allow_ai": true,
+    "allow_chapters": true,
+    "allowed_emails": [
+      "guest@example.net"
+    ],
+    "label": "fixture",
+    "max_views": 7,
+    "status": "active",
+    "token_shape": "/s/<token>/",
+    "watermark_text": "僅供授權觀看"
+  },
+  "video": {
+    "media_type": "video/mp4",
+    "segments": [
+      {
+        "end_ms": 1200,
+        "ordinal": 0,
+        "source_text": "Hello world",
+        "speaker": "A",
+        "start_ms": 0,
+        "translated_text": "你好，世界"
+      },
+      {
+        "end_ms": 2600,
+        "ordinal": 1,
+        "source_text": "Second line",
+        "speaker": "",
+        "start_ms": 1200,
+        "translated_text": "第二行"
+      }
+    ],
+    "source_url": "https://example.com/fixture",
+    "subtitle_revision": 2,
+    "title": "Fixture video",
+    "translated_title": "測試影片"
+  }
+}

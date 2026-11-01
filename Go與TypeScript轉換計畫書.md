@@ -10,7 +10,7 @@
 ### 文件版本紀錄
 
 | 版本 | 日期 | 變更內容 |
-|---|---|---|
+| --- | --- | --- |
 | v1.0 | 2026-11-01 | 初稿：目標、策略、PR-00～PR-13、測試與安全標準 |
 | v1.1 | 2026-11-01 | 新增 §3.5、附錄 A（實測盤點）、附錄 B（風險登錄）、附錄 C（里程碑）、附錄 D（PR 追蹤）、附錄 E（決策紀錄）、附錄 F（未決問題）、附錄 G（文件驗證方式），並回填 PR-00、PR-01、PR-12 與 §8.1 |
 
@@ -19,7 +19,7 @@
 本文件有兩種讀者，閱讀路徑不同：
 
 | 讀者 | 建議順序 |
-|---|---|
+| --- | --- |
 | 決策者／審查者 | §1 目標 → §1.2 成功條件 → 附錄 B 風險 → 附錄 C 里程碑 → §14 DoD |
 | 執行者（Coding Agent） | §2 最小實作原則 → §13 執行規則 → 附錄 D 找出被指派的 PR → 該 PR 章節 → §11 完成標準 |
 
@@ -61,7 +61,7 @@
 將 Vidora 轉換為：
 
 | 組件 | 目標技術 | 目標 |
-|---|---|---|
+| --- | --- | --- |
 | HTTP Server / API | Go | 完全取代 Python 核心應用 |
 | 商業邏輯 | Go | 保留完整既有行為 |
 | 身分驗證與權限 | Go | 不降低安全性 |
@@ -112,6 +112,7 @@
 8. 不使用忽略錯誤的方式使 CI 通過。
 9. 不使用 TypeScript `any` 或 Go `interface{}`／`any` 作為常態性逃避型別設計的方法。
 10. 不引入不必要的 Redis、ORM、Message Broker 或背景服務。
+11. 有使用到的套件必須使用最新版本
 
 ### 2.2 程式碼品質標準
 
@@ -128,7 +129,7 @@
 ### 3.1 高風險模組
 
 | 現有 Python 模組 | 原因 | 優先測試項目 |
-|---|---|---|
+| --- | --- | --- |
 | `database.py`、`store.py`、`migrations.py` | 加密、交易、資料完整性 | SQLCipher 相容、Schema、回滾 |
 | `auth.py`、`transport.py` | OAuth、Cookie、反向代理 | 登入、CSRF、Session、代理信任 |
 | `sharing.py`、`share_routes.py` | 對外訪客與權限 | max_views、密碼、Google 名單、撤銷 |
@@ -166,7 +167,7 @@
 上述分類是質性判斷；規模與現況的實測數字、量測方法與可重現指令列於**附錄 A**，作為 PR-00 的輸入與後續進度比對基準。摘要：
 
 | 面向 | 實測值 |
-|---|---|
+| --- | --- |
 | 後端 | 54 個 Python 模組，30,577 行 |
 | 前端 | 15 個 JavaScript 檔，14,237 行；另有 7 個 HTML、10 個 CSS |
 | 測試 | 87 個 Python 測試檔，31,172 行，2,045 個 `def test_*`；14 個 Node harness |
@@ -197,7 +198,7 @@
 ### 4.2 三種環境
 
 | 環境 | Python | Go | 資料庫 |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | 正式環境（切換前） | 正式服務 | 不處理正式流量 | 正式加密 DB |
 | 整合測試 | 參考實作 | 新實作 | 各自獨立的相同測試資料 |
 | 正式環境（切換後） | 停用 | 正式服務 | 經驗證的正式加密 DB |
@@ -595,7 +596,7 @@ Docker Updater 必須繼續隔離高權限容器操作，不允許一般 Web Req
 ### 6.1 測試類型
 
 | 測試類型 | 方法 | 適用場景 |
-|---|---|---|
+| --- | --- | --- |
 | Unit Test | Go `testing` | 計算、轉換、驗證、業務條件 |
 | Integration Test | `httptest` + 測試 SQLCipher | 路由、資料庫、授權 |
 | Contract Test | Golden JSON / HTTP Fixtures | Python 與 Go 行為比較 |
@@ -629,7 +630,7 @@ Docker Updater 必須繼續隔離高權限容器操作，不允許一般 Web Req
 ### 6.3 必要業務邏輯矩陣
 
 | 功能 | 正向測試 | 反向／邊界測試 |
-|---|---|---|
+| --- | --- | --- |
 | 登入 | 合法 Google 身分可登入 | 偽造 State、錯誤簽章、撤銷 Session |
 | 權限 | 合法 Owner 可存取 | 跨帳號 IDOR、角色越權 |
 | 影片 | 正常上傳與播放 | 非法路徑、過大請求、錯誤 Range |
@@ -836,7 +837,7 @@ Go 的 Migration Runner 需能辨識現有 `schema_migrations`，不能重跑已
 ## 11. 各階段完成標準
 
 | 階段 | 完成判定 |
-|---|---|
+| --- | --- |
 | 基準測試 | 舊版完整測試可重現 |
 | SQLCipher | 雙向相容、錯密碼與明文拒絕 |
 | Go 基礎 | HTTP、DB、Shutdown 正常 |
@@ -956,7 +957,7 @@ python -m vidora.cipher_check                 # 既有加密 smoke test
 ### A.2 後端模組與遷移對應（54 檔，30,577 行）
 
 | 模組 | 行數 | 對應 PR |
-|---|---|---|
+| --- | --- | --- |
 | `server.py` | 5,008 | PR-02、PR-07、PR-08（路由整合） |
 | `store.py` | 4,429 | PR-06 |
 | `ai.py` | 2,506 | PR-10 |
@@ -1017,7 +1018,7 @@ python -m vidora.cipher_check                 # 既有加密 smoke test
 ### A.3 前端資產（15 檔 JavaScript，14,237 行）
 
 | 檔案 | 行數 | 對應 PR |
-|---|---|---|
+| --- | --- | --- |
 | `app.js` | 6,081 | PR-05 |
 | `admin.js` | 2,111 | PR-05 |
 | `share.js` | 1,980 | PR-05 |
@@ -1039,7 +1040,7 @@ python -m vidora.cipher_check                 # 既有加密 smoke test
 其他靜態資產：
 
 | 類型 | 檔案數 | 行數 |
-|---|---|---|
+| --- | --- | --- |
 | HTML | 7（`index`、`share`、`admin`、`home`、`history`、`share-login`、`login`） | 1,271 |
 | CSS | 10（`app`、`admin`、`share`、`share-manager`、`home`、`share`、`captions`、`player-controls`、`update-notice`、`timezone`） | 2,006 |
 
@@ -1048,7 +1049,7 @@ CSS 不在 TypeScript 轉換範圍；PR-03 起不得為了型別而改寫既有 
 ### A.4 測試資產
 
 | 項目 | 實測值 |
-|---|---|
+| --- | --- |
 | Python 測試檔 | 87 |
 | Python 測試行數 | 31,172 |
 | 測試方法數（`def test_*`） | 2,045 |
@@ -1061,7 +1062,7 @@ CSS 不在 TypeScript 轉換範圍；PR-03 起不得為了型別而改寫既有 
 ### A.5 資料庫實測
 
 | 項目 | 實測值 |
-|---|---|
+| --- | --- |
 | Schema 版本 | 43（`LATEST_VERSION`，migration 1–43 全部可套用） |
 | 使用者資料表 | 67 |
 | 索引 | 59 |
@@ -1086,7 +1087,7 @@ CSS 不在 TypeScript 轉換範圍；PR-03 起不得為了型別而改寫既有 
 ### A.6 HTTP 介面分佈
 
 | 類別 | 唯一路徑數 | 說明 |
-|---|---|---|
+| --- | --- | --- |
 | `/api/*` | 80 | 主要 API，集中在 `/api/videos`（53） |
 | `/s/*` | 8 | 公開分享與觀看授權 |
 | `/auth/*` | 3 | `google`、`callback`、`logout` |
@@ -1094,10 +1095,12 @@ CSS 不在 TypeScript 轉換範圍；PR-03 起不得為了型別而改寫既有 
 
 分派方式是 `server.py` 內的 `if path == ...` / `path.startswith(...)`（58 個分派條件），沒有集中式路由表。Go 改用 `http.ServeMux` 時沒有現成清單可對照，漏搬一個條件不會有編譯錯誤，只會在執行期變成 404 或錯誤授權。因此 PR-00 必須產出 `docs/migration/routes.md`。
 
+**PR-00 實測取代值**（AST 掃描，非人工估計）：分派條件 191 條（`server.py` 119、`admin_routes.py` 40、`share_routes.py` 32）；去重後路由 195 列（112／59／24）；`/api` 相異樣式 77、`/s/` 2、`/auth/` 3，另有 15 個分享管理動作。以上由 `scripts/export_routes.py` 產生，並有 `--check` 防漂移；本節原始估計值保留作歷史紀錄，實際以 `routes.md` 為準。
+
 ### A.7 建置與執行環境（現行 Dockerfile）
 
 | 項目 | 現況 |
-|---|---|
+| --- | --- |
 | 基底映像 | `python:3.12-slim` |
 | 額外 Runtime | Deno 2.9.8（供 `yt-dlp` 使用）、FFmpeg（apt） |
 | 執行身分 | 非 root，`vidora` 系統使用者 |
@@ -1112,7 +1115,7 @@ CSS 不在 TypeScript 轉換範圍；PR-03 起不得為了型別而改寫既有 
 5 個 workflow，全部 `runs-on: [self-hosted, macOS, ARM64]`：
 
 | Workflow | 主要工作 |
-|---|---|
+| --- | --- |
 | `ci.yml` | uv 0.13.6 建 Python 3.12 venv、Node 24、安裝 `requirements.txt` + `requirements-mcp.txt`、`python -m vidora.cipher_check`、`python -m unittest discover -s tests -t .`（timeout 20 分） |
 | `security.yml` | `dependency-audit`、`secret-scan`、`sast`、`workflow-audit` |
 | `container-security.yml` | 容器掃描（含排程） |
@@ -1122,7 +1125,7 @@ CSS 不在 TypeScript 轉換範圍；PR-03 起不得為了型別而改寫既有 
 ### A.9 第三方依賴
 
 | 檔案 | 內容 |
-|---|---|
+| --- | --- |
 | `requirements.txt` | `boto3>=1.43.121,<2`、`websockets>=15,<18`、`yt-dlp[default]>=2026.10.26`、`cryptography>=50.0.2,<51`、`sqlcipher3==0.6.4` |
 | `requirements-dev.txt` | `pip-audit==2.10.1`、`semgrep==1.182.1` |
 | `requirements-mcp.txt` | `mcp>=2.3.0,<3` |
@@ -1132,7 +1135,7 @@ Go 側的對應：`botocore`/`boto3` 需 S3 相容客戶端、`websockets` 需 W
 ### A.10 盤點對計畫的具體調整
 
 | # | 發現 | 對計畫的調整 |
-|---|---|---|
+| --- | --- | --- |
 | 1 | `server.py` 5,008 行、手寫 `if` 分派、80 個 `/api` 路徑 | PR-00 新增產出 `docs/migration/routes.md`；PR-02 的驗收改為「路由表逐條存在且回應等價」 |
 | 2 | 現有 Schema 沒有 FTS5 虛擬表，只有建置能力檢查 | PR-01 的 FTS5 驗收改為比照 `cipher_check.py` 的臨時表測試，不得假設既有資料表有 FTS |
 | 3 | 應用程式未固定 `journal_mode`，WAL 只在 `cipher_check` 驗證 | PR-01 新增「Go 開啟既有 DB 後 journal_mode 與交易行為不得改變」的斷言 |
@@ -1149,7 +1152,7 @@ Go 側的對應：`botocore`/`boto3` 需 S3 相容客戶端、`websockets` 需 W
 ### B.1 等級定義
 
 | 等級 | 判定 |
-|---|---|
+| --- | --- |
 | 嚴重 | 可能造成資料損毀、未授權存取、無法回滾或加密失效；必須在進入下一里程碑前消除或降級 |
 | 高 | 可能造成功能大幅失效或安全退化；必須有已演練的緩解措施 |
 | 中 | 可回復的功能或流程問題；需排入對應 PR 處理 |
@@ -1158,7 +1161,7 @@ Go 側的對應：`botocore`/`boto3` 需 S3 相容客戶端、`websockets` 需 W
 ### B.2 風險清單
 
 | ID | 風險 | 影響 | 機率 | 等級 | 緩解措施與觸發訊號 | 關卡 |
-|---|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- | --- |
 | R-01 | 找不到能開啟既有 `sqlcipher3==0.6.4` 資料庫的 Go driver，或需變更加密參數 | 極高 | 中 | 嚴重 | 執行 PR-01 全部測試；任一失敗即停止後端遷移，不改用明文或重設 DB | PR-01 |
 | R-02 | Go driver 在無金鑰時退化為一般 SQLite，導致誤判相容或寫出明文 | 極高 | 高 | 嚴重 | 比照 `database.connect()` 的 header 檢查與 `configure()` 的 `cipher_version` 檢查；測試涵蓋明文檔與空檔 | PR-01、PR-02 |
 | R-03 | 金鑰洩漏至 Log、錯誤訊息、程序參數或測試 fixture | 高 | 中 | 高 | 沿用 `StorageEncryptionError` 的無資訊錯誤原則；Gitleaks；測試只用隨機臨時金鑰 | 全程 |
@@ -1195,7 +1198,7 @@ Go 側的對應：`botocore`/`boto3` 需 S3 相容客戶端、`websockets` 需 W
 ### C.1 規模定義
 
 | 規模 | 含義 |
-|---|---|
+| --- | --- |
 | S | 單一模組、少量測試、可單人一次完成 |
 | M | 單一領域，含正反向測試 |
 | L | 跨模組，需契約測試與相容性驗證 |
@@ -1204,7 +1207,7 @@ Go 側的對應：`botocore`/`boto3` 需 S3 相容客戶端、`websockets` 需 W
 ### C.2 里程碑
 
 | 里程碑 | 包含 PR | 進入條件 | 離開條件（可驗證） | 可平行 |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | M0 基準與契約 | PR-00 | 既有測試可重現 | `contract.md`、`test-matrix.md`、`routes.md`、`baseline.md`、fixtures 完成 | 與 M1 的前置研究並行 |
 | M1 加密相容 | PR-01 | M0 完成 | 10 項 SQLCipher 測試全綠；Go driver 選定並記錄 | 與 M3 並行 |
 | M2 骨架與前端管線 | PR-02、PR-03 | PR-03 只需 M0；PR-02 需 M1（DB 部分） | Go `/healthz` 可啟動與關閉；`tsc` 產出可被既有 HTML 載入 | PR-02 與 PR-03 彼此平行 |
@@ -1250,7 +1253,7 @@ flowchart LR
 ### C.5 相對規模
 
 | PR | 規模 | 說明 |
-|---|---|---|
+| --- | --- | --- |
 | PR-00 | M | 產出多但皆為文件與 fixtures |
 | PR-01 | M | 研究 + 相容性測試；成敗決定整個後端計畫 |
 | PR-02 | S | 骨架，刻意最小 |
@@ -1275,8 +1278,8 @@ flowchart LR
 狀態只允許：`未開始`、`進行中`、`已驗收`、`已合併`、`已回退`。不得使用「大致完成」。
 
 | PR | 標題 | 依賴 | 分支建議 | 規模 | 狀態 |
-|---|---|---|---|---|---|
-| PR-00 | 建立遷移基準與功能契約 | 無 | `migration/pr-00-contract` | M | 未開始 |
+| --- | --- | --- | --- | --- | --- |
+| PR-00 | 建立遷移基準與功能契約 | 無 | `migration/pr-00-contract` | M | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-01 | SQLCipher 4 的 Go 相容性驗證 | PR-00 | `migration/pr-01-sqlcipher` | M | 未開始 |
 | PR-02 | 建立最小 Go Server 骨架 | PR-01（DB 部分） | `migration/pr-02-go-skeleton` | S | 未開始 |
 | PR-03 | 建立 TypeScript 編譯流程 | PR-00 | `migration/pr-03-tsc` | S | 未開始 |
@@ -1291,6 +1294,12 @@ flowchart LR
 | PR-12 | Go Docker 建置與 CI/CD | PR-05、PR-09 | `migration/pr-12-docker` | M | 未開始 |
 | PR-13 | 正式切換與移除舊程式 | 全部 | `migration/pr-13-cutover` | M | 未開始 |
 
+**PR-00 產出**（分支 `es94111-expert-system`）：`docs/migration/routes.md`（生成式路由與分派鏈）、
+`docs/migration/contract.md`（逐 API 契約）、`docs/migration/test-matrix.md`（§6.3 對照與缺口）、
+`docs/migration/baseline.md`（實測基準）、`scripts/export_routes.py`（`--check` 漂移守門）、
+`tests/fixtures/`（黃金樣本與公開路由凍結）、`tests/test_migration_contract.py`（5 個守門測試）。
+全套 2,062 tests OK。待辦：開 PR、CI 綠燈後改為「已驗收」。
+
 ### D.2 追蹤規則
 
 1. 一個 PR 只處理一個編號；跨編號的工作必須拆開。
@@ -1304,7 +1313,7 @@ flowchart LR
 ## 附錄 E：決策紀錄
 
 | ID | 決策 | 狀態 | 依據 | 何時可變更 |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | D-01 | Go 使用標準庫 `net/http`/`http.ServeMux`，不引入 Web 框架 | 已決 | §2.1 | 出現標準庫無法滿足的具體需求 |
 | D-02 | 前端只用 `tsc`，不引入框架或打包器 | 已決 | §2.1、PR-03 | 另立需求與獨立 PR |
 | D-03 | SQLCipher Go driver 由實測選定，不預先指定 | 待決（PR-01） | PR-01 | PR-01 測試結果 |
@@ -1323,7 +1332,7 @@ flowchart LR
 ## 附錄 F：未決問題
 
 | ID | 問題 | 決策點 | 影響 | 建議 |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | Q-01 | SQLCipher Go driver 選哪一個 | PR-01 結束前 | 決定整個後端可行性 | 以 A.5 的六項斷言與 10 項測試逐項比較，不只看文件 |
 | Q-02 | `yt-dlp` 是否、何時替換 | PR-10 結束前 | 影響「無 Python runtime」關卡 | 先完成例外登錄，不在遷移中改寫下載器 |
 | Q-03 | 最終映像是否完全移除 Python | PR-12 後 | 影響 DoD 第 12 項 | 以 Q-02 的結論為前提，不預先承諾 |

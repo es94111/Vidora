@@ -1,0 +1,102 @@
+# 測試對照表（PR-00）
+
+把計畫書 §6.3 的十一項業務矩陣、§7 安全驗收，對應到**現有測試檔案**與**目標 PR**。
+Go 版每個 PR 驗收時，必須在「Go 對應測試」欄填入實際測試名稱並貼上通過輸出，
+不得以「有測過」概括（§11、附錄 D.2）。
+
+- 契約規格：`docs/migration/contract.md`
+- 路由清單：`docs/migration/routes.md`
+- 基準數據：`docs/migration/baseline.md`
+
+## 1. 現況基準
+
+| 項目 | 數值 |
+| --- | --- |
+| Python 測試檔 | 86 個 `tests/test_*.py`（含本 PR 新增的 1 個） |
+| 測試案例 | 2,062（`unittest discover`） |
+| 前端 harness | 14 個 `tests/frontend/*.mjs` |
+| 全套耗時 | 約 318～327 秒（見 `baseline.md`） |
+
+### 1.1 PR-00 新增的契約守門測試
+
+`tests/test_migration_contract.py`（5 個案例）：
+
+| 測試 | 守住的東西 |
+| --- | --- |
+| `test_generated_regions_are_fresh` | `docs/migration/routes.md` 的兩張生成表與程式碼一致（`export_routes.py --check`） |
+| `test_public_routes_match_frozen_list` | 公開路由凍結在 `tests/fixtures/public_routes.json` |
+| `test_every_admin_suffix_has_a_capability` | 每個可達的管理員後綴都有 `access.endpoint_capability`（例外須有理由） |
+| `test_dataset_matches_golden_file` | `tests/fixtures/dataset.json` 可重現 |
+| `test_documents_only_reference_existing_test_files` | 本目錄文件不得引用已刪除的測試檔 |
+
+`tests/fixtures/dataset.json` 是跨語言共用的黃金樣本：資料夾 + 影片 + 字幕修訂 + 分享。
+它只包含呼叫端看得見的值（無 UUID／時間／token），Go 測試可以重建同一份資料並逐欄比對。
+
+## 2. §6.3 業務邏輯矩陣
+
+| 功能 | 正向（現有測試） | 反向／邊界（現有測試） | 目標 PR | Go 對應測試 |
+| --- | --- | --- | --- | --- |
+| 登入 | `test_login.py`、`test_login_transport.py`（合法身分、cookie 屬性） | `test_login_transport.py`（偽造 state、錯誤簽章）、`test_sessions.py`、`test_login_limits.py`（撤銷、限流） | PR-07 | TBD-Go |
+| 權限 | `test_owner_isolation.py`、`test_membership.py`（本人可存取、訪客白名單） | `test_owner_isolation.py`（跨帳號 IDOR）、`test_admin_roles.py`（角色越權） | PR-06／PR-07 | TBD-Go |
+| 影片 | `test_library.py`、`test_uploads.py`、`test_streaming.py`（上傳與播放） | `test_uploads.py`（過大／型別）、`test_streaming.py`（Range 錯誤）、`test_owner_isolation.py`（非法路徑） | PR-09 | TBD-Go |
+| 字幕 | `test_subtitle_editing.py`、`test_subtitle_versions.py` | `test_subtitle_consistency.py`（舊 revision 不得覆寫）、`test_subtitle_layout.py` | PR-06 | TBD-Go |
+| 分享 | `test_sharing.py`、`test_folder_sharing.py`、`test_share_google.py` | `test_sharing.py`（額滿／過期／撤銷）、`test_share_changes.py`、`test_share_ai_routes.py`（併發） | PR-08 | TBD-Go |
+| AI | `test_chat.py`、`test_ai_providers.py`、`test_ask_suggestions.py` | `test_ai_providers.py`（429／超時／錯誤回應）、`test_chat.py`（取消） | PR-10 | TBD-Go |
+| Jobs | `test_jobs.py`、`test_job_routes.py` | `test_jobs.py::LeaseTests`（重複領取、lease 過期、release） | PR-10 | TBD-Go |
+| S3 | `test_streaming.py`、`test_storage_encryption.py`（以 `FakeStorage` 驗流程） | **缺口**：無真實 S3 逾時／權限不足測試 | PR-09 | TBD-Go |
+| FFmpeg | `test_exports.py`、`test_embed_captions.py`、`test_storyboards.py`、`test_speech.py` | **缺口**：無「中斷／Timeout／錯誤輸入」的明確案例 | PR-09／PR-10 | TBD-Go |
+| Backup | `test_admin_backups.py`、`test_archive_crypto.py` | `test_admin_backups.py`（錯密碼、篡改、截斷）、`test_archive_crypto.py` | PR-11 | TBD-Go |
+| Docker 更新 | `test_docker_updater.py`、`test_docker_ci.py` | `test_docker_updater.py`（中斷、權限不足、回滾）、`test_docker_credential_store.py` | PR-12 | TBD-Go |
+
+**缺口處理規則**：上表標「缺口」的兩列，不要求在 PR-00 補齊（會變成範圍蔓延）；
+但對應 PR 開工前必須先補一個會失敗的測試，再實作。缺口以本文件為準，不得只在 PR 說明裡口頭提及。
+
+## 3. 併發與競態（§6.3 尾段）
+
+安全關鍵案例必須有 **≥2 個同時執行的請求**，驗證交易不違反不變條件。
+現有以 `ThreadPoolExecutor` 實際併發的測試：
+
+| 檔案 | 併發驗證的不變條件 |
+| --- | --- |
+| `tests/test_sharing.py` | 分享觀看次數上限（不得超額） |
+| `tests/test_share_changes.py` | 內容修訂與通知的競態 |
+| `tests/test_share_google.py` | 允許信箱的併發授權 |
+| `tests/test_library_conflicts.py` | 移動／刪除衝突（`BEGIN IMMEDIATE`） |
+| `tests/test_folder_library.py` | 資料夾排序與移動 |
+| `tests/test_streaming.py` | Range 串流與刪除 |
+| `tests/test_login_limits.py` | 登入限流計數 |
+| `tests/test_admin_usage.py`、`test_admin_alerts.py`、`test_admin_backups.py`、`test_admin_costs.py`、`test_admin_operations.py` | 管理員操作的計數與狀態 |
+| `tests/test_chapters.py` | 章節修訂競態 |
+
+Go 版必須以 `go test -race` 重跑同一批案例；PR-09／PR-10 另需真正的多連線併發測試。
+
+## 4. 安全驗收（§7）
+
+| 項目 | 現有測試 | 目標 PR |
+| --- | --- | --- |
+| OAuth state／callback／身分 | `test_login_transport.py`、`test_login.py` | PR-07 |
+| Cookie 簽章、恆定時間比較 | `test_sessions.py`、`test_user_sessions.py` | PR-07 |
+| Session 過期／撤銷／停用 | `test_sessions.py`、`test_user_sessions.py`、`test_membership.py` | PR-07 |
+| Cookie 屬性（HttpOnly／Secure／SameSite／Path） | `test_login_transport.py`、`test_sessions.py` | PR-07 |
+| CSRF／Origin／Fetch Metadata | `test_login_transport.py`、`test_review_fixes.py` | PR-07 |
+| Owner 隔離、角色越權 | `test_owner_isolation.py`、`test_admin_roles.py` | PR-06／PR-11 |
+| 訪客與正式登入隔離 | `test_membership.py`、`test_sharing.py` | PR-08 |
+| SQL Injection | 參數化查詢 + `test_library.py` 的查詢字串案例 | PR-06 |
+| XSS | `test_frontend_contract.py`、`test_sharing_frontend.py` | PR-04／PR-05 |
+| Path Traversal | `test_exports.py`、`test_admin_backups.py` | PR-09／PR-11 |
+| SSRF／URL Scheme | `test_downloader.py`、`test_import_url` 相關案例 | PR-10 |
+| 請求大小限制 | `test_uploads.py`、`test_login_transport.py` | PR-09 |
+| JSON 型別／非法輸入 | 各 API 測試的 400 案例（見 `contract.md`） | 各 PR |
+| SQLCipher 金鑰缺失 | `test_storage_encryption.py`、`test_migrations.py` | PR-01 |
+| 錯誤金鑰不得建立空 DB | `test_storage_encryption.py` | PR-01 |
+| 備份完整性與還原失敗保護 | `test_admin_backups.py`、`test_archive_crypto.py` | PR-11 |
+| 正式／測試資料隔離 | `tests/helpers.py`（每案獨立 temp DB） | PR-06 |
+| 金鑰不落 Logs | `test_admin_operations.py`、`test_review_fixes.py` | PR-11 |
+| 工具鏈（Gitleaks／Semgrep／Trivy／zizmor／Dependabot） | `.github/workflows/ci.yml` | PR-12（另加 `govulncheck`） |
+
+## 5. 維護規則
+
+1. 新增功能 → 先在此表新增一列（含預期測試檔名），再寫測試。
+2. 刪除或改名測試 → 同一 PR 內更新本表；不得留下指向不存在檔案的列。
+3. 契約變更（`contract.md`）→ 同步更新本表與受影響測試（附錄 D.2 第 5 條）。
+4. 「缺口」列只能由對應 PR 關閉，關閉時把實際測試名稱寫進「Go 對應測試」欄。

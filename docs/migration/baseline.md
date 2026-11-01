@@ -1,0 +1,89 @@
+# 基準線（PR-00）
+
+本文件記錄「Go 重寫前」的實測數字與重現指令。之後每個 PR 驗收都要用同一組指令、
+同一台機器規格重跑，並把新數字補進 PR 說明，才可以把「效能未退化」寫進結果。
+
+- 基準提交：`53d61b5`（v1.42.1）
+- 量測日期：2026-02（本機，macOS arm64）
+- 計畫書：`Go與TypeScript轉換計畫書.md`
+
+## 1. 工具鏈
+
+| 組件 | 版本 | 備註 |
+| --- | --- | --- |
+| macOS | Darwin arm64 | 與 CI runner 同架構 |
+| Python | 3.12.14（`.venv`，由 uv 建立） | CI 亦為 3.12 |
+| uv | 0.13.6（CI 固定版） | 本機版本可能不同，以 CI 為準 |
+| Node.js | 24.20.0 | 前端 harness 與 tsc 流程 |
+| `mcp` | 2.3.0 | `requirements-mcp.txt` |
+| `sqlcipher3` | 0.6.4 | 必須為原生 SQLCipher 版本，見 `vidora/cipher_check.py` |
+| Go | **未安裝** | 因此 PR-01 以後無法在本機驗證，見 §5 |
+
+## 2. 重現指令
+
+```bash
+# 1. 建立乾淨環境
+uv venv --clear --seed --python 3.12 .venv
+.venv/bin/python -m pip install --only-binary=sqlcipher3 -r requirements.txt -r requirements-mcp.txt
+
+# 2. 確認 SQLCipher 原生功能（加密、PRAGMA、備份）
+.venv/bin/python -m vidora.cipher_check
+
+# 3. 全套測試
+time .venv/bin/python -m unittest discover -s tests -t .
+
+# 4. 路由文件與程式碼是否一致（PR-00 新增的守門檢查）
+.venv/bin/python scripts/export_routes.py --check
+
+# 5. 重新產生黃金樣本（僅在契約刻意變更時）
+.venv/bin/python -m tests.fixtures.dataset
+```
+
+## 3. 實測結果
+
+| 項目 | 結果 |
+| --- | --- |
+| `python -m unittest discover -s tests -t .`（PR-00 之前） | **2,057 tests，327.044 秒，OK** |
+| `time` 回報 | real 5m27.518s / user 2m37.662s / sys 1m57.319s |
+| `python -m vidora.cipher_check` | 通過（加密、錯誤金鑰、備份） |
+| `scripts/export_routes.py --check` | 通過（`routes.md 的生成區段與程式碼一致`） |
+| PR-00 新增契約測試 | 5 個案例，全數通過 |
+| `python -m unittest discover -s tests -t .`（PR-00 之後） | **2,062 tests，317.761 秒，OK** |
+
+2,057 是 PR-00 之前的基線；PR-00 新增 `tests/test_migration_contract.py` 的 5 個案例後為
+**2,062**。兩次皆為 OK，且舊案例沒有被刪除或跳過。
+
+> 為什麼重要：Go 版每個 PR 都必須證明「不是靠刪測試變綠」。
+> 判準是通過數只增不減，且 `test-matrix.md` 的每一列都仍指向存在的檔案。
+
+## 4. CI 對照
+
+`.github/workflows/ci.yml` 的 `tests` job（self-hosted macOS ARM64，20 分鐘上限）：
+
+1. `actions/checkout`（`persist-credentials: false`）
+2. `astral-sh/setup-uv`（固定 0.13.6）→ `uv venv --clear --seed --python 3.12`
+3. `actions/setup-node`（Node 24）
+4. `python -m pip install --only-binary=sqlcipher3 -r requirements.txt -r requirements-mcp.txt`
+5. `python -m vidora.cipher_check`
+6. `python -m unittest discover -s tests -t .`
+
+本機 327 秒，CI 有 20 分鐘上限，餘裕約 3.6 倍。**Go 版測試必須維持在同一上限內**；
+PR-12 把 Go 測試併入同一個 job 之前，先確認總時數不超過 15 分鐘。
+所有 action 都以 commit SHA 釘住（與倉庫既有政策一致），新增 action 同樣要比照。
+
+## 5. 已知限制
+
+1. **本機沒有 Go 工具鏈**：`go` 不存在於 PATH。PR-01 以後需要先安裝 Go 1.2x 並在
+   PR 說明貼上 `go version`，否則不得聲稱已驗證。
+2. **SQLCipher 二進位相依**：Go 版（PR-01）的相容性驗收只能靠 `cipher_check` 等價測試，
+   不能只看「能開啟」。基準輸出即 `vidora/cipher_check.py` 的三項檢查。
+3. **時間量測雜訊**：327 秒是單次量測，±10% 屬正常波動。比較時以「測試數與是否 OK」為準，
+   耗時僅作為回歸的輔助訊號。
+4. **S3 與 FFmpeg 缺口**：見 `test-matrix.md` §2 的「缺口」列；本基準不涵蓋真實 S3／FFmpeg
+   中斷情境，PR-09 必須補測，不能沿用本文件的數字假裝已覆蓋。
+
+## 6. 更新規則
+
+- 任何 PR 改動測試數或耗時 → 更新 §3 表格，並保留舊值（附註日期）。
+- 新增 CI 步驟 → 同步更新 §4。
+- 基準提交變更（例如切到 Go 主線）→ 在 §1 記錄新提交，不要覆寫歷史段落。
