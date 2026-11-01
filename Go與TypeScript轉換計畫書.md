@@ -1162,7 +1162,7 @@ Go 側的對應：`botocore`/`boto3` 需 S3 相容客戶端、`websockets` 需 W
 
 | ID | 風險 | 影響 | 機率 | 等級 | 緩解措施與觸發訊號 | 關卡 |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-01 | 找不到能開啟既有 `sqlcipher3==0.6.4` 資料庫的 Go driver，或需變更加密參數 | 極高 | 中 | 嚴重 | 執行 PR-01 全部測試；任一失敗即停止後端遷移，不改用明文或重設 DB | PR-01 |
+| R-01 | 找不到能開啟既有 `sqlcipher3==0.6.4` 資料庫的 Go driver，或需變更加密參數 | 極高 | 中 | 嚴重 | **已解除（PR-01）**：雙向讀寫與明文／錯誤金鑰拒絕皆通過；殘留風險改登錄於 `sqlcipher.md`〈風險與再評估觸發〉 | PR-01 |
 | R-02 | Go driver 在無金鑰時退化為一般 SQLite，導致誤判相容或寫出明文 | 極高 | 高 | 嚴重 | 比照 `database.connect()` 的 header 檢查與 `configure()` 的 `cipher_version` 檢查；測試涵蓋明文檔與空檔 | PR-01、PR-02 |
 | R-03 | 金鑰洩漏至 Log、錯誤訊息、程序參數或測試 fixture | 高 | 中 | 高 | 沿用 `StorageEncryptionError` 的無資訊錯誤原則；Gitleaks；測試只用隨機臨時金鑰 | 全程 |
 | R-04 | Python 與 Go 同時寫入同一正式 DB | 極高 | 中 | 嚴重 | 禁止雙寫；切換程序要求停止所有寫入者與 Job 領取 | PR-13 |
@@ -1280,7 +1280,7 @@ flowchart LR
 | PR | 標題 | 依賴 | 分支建議 | 規模 | 狀態 |
 | --- | --- | --- | --- | --- | --- |
 | PR-00 | 建立遷移基準與功能契約 | 無 | `migration/pr-00-contract` | M | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-01 | SQLCipher 4 的 Go 相容性驗證 | PR-00 | `migration/pr-01-sqlcipher` | M | 未開始 |
+| PR-01 | SQLCipher 4 的 Go 相容性驗證 | PR-00 | `migration/pr-01-sqlcipher` | M | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-02 | 建立最小 Go Server 骨架 | PR-01（DB 部分） | `migration/pr-02-go-skeleton` | S | 未開始 |
 | PR-03 | 建立 TypeScript 編譯流程 | PR-00 | `migration/pr-03-tsc` | S | 未開始 |
 | PR-04 | 低風險 JavaScript → TypeScript | PR-03 | `migration/pr-04-ts-lowrisk` | S→M | 未開始 |
@@ -1298,6 +1298,11 @@ flowchart LR
 `docs/migration/contract.md`（逐 API 契約）、`docs/migration/test-matrix.md`（§6.3 對照與缺口）、
 `docs/migration/baseline.md`（實測基準）、`scripts/export_routes.py`（`--check` 漂移守門）、
 `tests/fixtures/`（黃金樣本與公開路由凍結）、`tests/test_migration_contract.py`（5 個守門測試）。
+
+**PR-01 產出**（分支 `es94111-expert-system`）：`internal/db/sqlcipher.go`（Go 連線層，金鑰只走 DSN、
+錯誤一律去識別化）、`cmd/vidora-ciphercheck/main.go`（`selfcheck|create|read|write|verify|replay`）、
+`internal/db/sqlcipher_test.go`（9 個 Go 單元測試）、`tests/test_go_sqlcipher.py`（12 個跨語言測試）、
+`docs/migration/sqlcipher.md`（driver 決策與 10 項驗收對照）。第 8 項 Docker 兩平台未執行，移交 PR-12。
 全套 2,062 tests OK。待辦：開 PR、CI 綠燈後改為「已驗收」。
 
 ### D.2 追蹤規則
@@ -1316,7 +1321,7 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | D-01 | Go 使用標準庫 `net/http`/`http.ServeMux`，不引入 Web 框架 | 已決 | §2.1 | 出現標準庫無法滿足的具體需求 |
 | D-02 | 前端只用 `tsc`，不引入框架或打包器 | 已決 | §2.1、PR-03 | 另立需求與獨立 PR |
-| D-03 | SQLCipher Go driver 由實測選定，不預先指定 | 待決（PR-01） | PR-01 | PR-01 測試結果 |
+| D-03 | SQLCipher Go driver 由實測選定，不預先指定 | 已決：`mutecomm/go-sqlcipher/v4` v4.4.2 | PR-01、`docs/migration/sqlcipher.md` | bundled SQLite 3.33 不足或出現未修補 CVE 時重評 |
 | D-04 | 保留 `yt-dlp` 作為明確例外 | 已決 | §3.4、§12 | 出現安全等價替代且完成驗證 |
 | D-05 | 禁止雙寫，任何時刻只有一個受控寫入者 | 已決 | §1.2、§4.3 | 不開放 |
 | D-06 | 遷移期間維持 Schema v43，不為語言轉換加表 | 已決 | §9.1 | 另開 PR 並通過相容測試 |
@@ -1333,7 +1338,7 @@ flowchart LR
 
 | ID | 問題 | 決策點 | 影響 | 建議 |
 | --- | --- | --- | --- | --- |
-| Q-01 | SQLCipher Go driver 選哪一個 | PR-01 結束前 | 決定整個後端可行性 | 以 A.5 的六項斷言與 10 項測試逐項比較，不只看文件 |
+| Q-01 | SQLCipher Go driver 選哪一個 | **已決（PR-01）** | 決定整個後端可行性 | 選定 `mutecomm/go-sqlcipher/v4` v4.4.2；9/10 項測試通過，第 8 項 Docker 兩平台移交 PR-12，證據見 `docs/migration/sqlcipher.md` |
 | Q-02 | `yt-dlp` 是否、何時替換 | PR-10 結束前 | 影響「無 Python runtime」關卡 | 先完成例外登錄，不在遷移中改寫下載器 |
 | Q-03 | 最終映像是否完全移除 Python | PR-12 後 | 影響 DoD 第 12 項 | 以 Q-02 的結論為前提，不預先承諾 |
 | Q-04 | MCP 錯誤查詢工具是否保留 | PR-11 前 | `mcp_server.py`、`mcp_errors.py` 是否需遷移 | 若無使用者需求則明確標記移除，不留半套 |

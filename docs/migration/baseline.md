@@ -17,7 +17,8 @@
 | Node.js | 24.20.0 | 前端 harness 與 tsc 流程 |
 | `mcp` | 2.3.0 | `requirements-mcp.txt` |
 | `sqlcipher3` | 0.6.4 | 必須為原生 SQLCipher 版本，見 `vidora/cipher_check.py` |
-| Go | **未安裝** | 因此 PR-01 以後無法在本機驗證，見 §5 |
+| Go | 1.27.3（`/opt/homebrew/bin/go`） | PR-01 起需要；建置需 `-tags 'sqlite_fts5 sqlite_json1'` 與 CGO |
+| SQLCipher（Go driver 內嵌） | 4.4.2 / SQLite 3.33.0 | 由 `github.com/mutecomm/go-sqlcipher/v4` 提供，見 `docs/migration/sqlcipher.md` |
 
 ## 2. 重現指令
 
@@ -73,8 +74,9 @@ PR-12 把 Go 測試併入同一個 job 之前，先確認總時數不超過 15 �
 
 ## 5. 已知限制
 
-1. **本機沒有 Go 工具鏈**：`go` 不存在於 PATH。PR-01 以後需要先安裝 Go 1.2x 並在
-   PR 說明貼上 `go version`，否則不得聲稱已驗證。
+1. **Go 工具鏈已安裝但不預設在 PATH**：`go` 位於 `/opt/homebrew/bin/go`；PR-01
+   已用 Go 1.27.3 完成相容性驗證，`tests/test_go_sqlcipher.py` 缺 Go 時會 skip。
+   CI 尚未加入 Go job，該工作屬 PR-12。
 2. **SQLCipher 二進位相依**：Go 版（PR-01）的相容性驗收只能靠 `cipher_check` 等價測試，
    不能只看「能開啟」。基準輸出即 `vidora/cipher_check.py` 的三項檢查。
 3. **時間量測雜訊**：327 秒是單次量測，±10% 屬正常波動。比較時以「測試數與是否 OK」為準，
