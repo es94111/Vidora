@@ -36,7 +36,6 @@
 #shareUnlockFields:disabled #shareUnlockButton::before{content:"";flex:none;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:share-spin .8s linear infinite}
 @keyframes share-spin{to{transform:rotate(360deg)}}
 #sharePrivacy{padding-top:var(--sp-5);border-top:1px solid var(--line);color:var(--text-3);font-size:var(--fs-13);line-height:1.75}
-.share-expiry{color:var(--text-2);font-size:var(--fs-13);line-height:1.7}
 #shareRetry{margin:var(--sp-4) var(--sp-6)}
 .share-selection-hint{display:grid;place-items:center;min-height:40dvh;padding:var(--sp-6);color:var(--text-2);font-size:var(--fs-14);text-align:center}
 #shareFolderRefresh{width:100%;margin:var(--sp-2) 0}

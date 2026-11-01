@@ -1110,6 +1110,7 @@ function loadVideoJobInBackground(videoId, token) {
 }
 
 let videoPlayback = null;
+let videoStoryboard = null;
 
 function clearVideoPlayback() {
   if (!videoPlayback) return;
@@ -1139,6 +1140,7 @@ function playbackNotice(text) {
 
 function configureVideoPlayback(video) {
   const player = $("#videoPlayer");
+  videoStoryboard = video.playback?.storyboard || null;
   watchActivity.setSource(state.session?.authenticated ? video.id : null, `/api/videos/${encodeURIComponent(video.id)}/watch`);
   const info = video.playback;
   clearVideoPlayback();
@@ -1221,6 +1223,7 @@ function configureVideoPlayback(video) {
         switchSource(playback.webm_url, true, true);
         return;
       }
+      if (playback.storyboard && playback.storyboard.state !== videoStoryboard?.state) videoStoryboard = playback.storyboard;
       delay = Math.max(2, Math.min(300, Number(playback.retry_after) || 5));
     } catch (_) {
       if (!current()) return;
@@ -2465,6 +2468,8 @@ function seekTo(milliseconds) {
 
 const playerControls = window.VidoraPlayerControls.create({
   player: $("#videoPlayer"), container: $("#playerWrap"), onError: notify,
+  storyboards: () => videoStoryboard,
+  fetchStoryboard: (url) => request(url, { cache: "no-store" }),
 });
 const chapterController = window.VidoraChapters.create({
   root: $("#chaptersContent"), player: $("#videoPlayer"), request,

@@ -56,11 +56,14 @@
   let askPromptIndex = -1;
   let askPromptDraft = "";
   let chaptersEnabled = false;
+  let shareStoryboard = null;
   const playerControls = window.VidoraPlayerControls.create({
     player: video, container: wrapper, enabled: () => active, canInteract: checkExpiry,
     onFullscreen: toggleFullscreen,
     canFullscreen: () => Boolean(wrapper.requestFullscreen || wrapper.webkitRequestFullscreen || (!watermark?.enabled && video.webkitEnterFullscreen)),
     onError: (text) => message("sharePlayerMessage", text),
+    storyboards: () => shareStoryboard,
+    fetchStoryboard: (url) => request(new URL(protectedUrl(url)).pathname.slice(base.length)),
   });
   const chapterController = window.VidoraChapters.create({
     root: $("shareChaptersContent"), player: video, readOnly: true,
@@ -104,7 +107,6 @@
     $("shareWatermark").textContent = "";
     $("shareWatermark").hidden = true;
     $("sharePlayback").hidden = true;
-    $("shareExpiry").textContent = "";
     $("shareViewingFields").disabled = true;
     clearSnapshot();
     clearAsk();
@@ -698,9 +700,6 @@
   function setExpiry(value) {
     expiresAt = value == null ? null : new Date(value).getTime();
     if (expiresAt !== null && !Number.isFinite(expiresAt)) throw new Error("觀看期限無效，請重新確認分享。");
-    window.VidoraTime.watch($("shareExpiry"), () => {
-      $("shareExpiry").textContent = expiresAt === null ? "此分享未設定到期時間。" : `本次觀看有效至 ${window.VidoraTime.format(new Date(expiresAt), { withZone: true })}`;
-    });
     scheduleExpiry();
     return active;
   }
@@ -943,6 +942,7 @@
     video.removeEventListener("canplay", sharePlayback.onCanPlay);
     if (sharePlayback.restore) video.removeEventListener("loadedmetadata", sharePlayback.restore);
     sharePlayback = null;
+    shareStoryboard = null;
     sharePlaybackNotice("");
   }
 
@@ -958,6 +958,7 @@
     const selection = selectedVideo;
     const context = { sourceId: info.source_id, timer: null, restore: null, webm: false, disabled: false };
     sharePlayback = context;
+    shareStoryboard = info.storyboard || null;
     const current = () => sharePlayback === context && active && generation === scope && selectedVideo === selection;
     context.onCanPlay = () => { if (current()) sharePlaybackNotice(""); };
     const switchSource = (url, webm) => {
@@ -1025,6 +1026,7 @@
           switchSource(protectedUrl(playback.webm_url), true);
           return;
         }
+        if (playback.storyboard && playback.storyboard.state !== shareStoryboard?.state) shareStoryboard = playback.storyboard;
         delay = Math.max(2, Math.min(300, Number(playback.retry_after) || 5));
       } catch (error) {
         if (!current()) return;
@@ -1321,9 +1323,9 @@
   }
   function askMemoryText() {
     if (askMemory.enabled) {
-      return "已登入：個人對話保存在這個分享連結與影片，其他觀看者與一般分享者看不到。提問文字另存管理紀錄 90 天，完整管理員可查閱，清除對話不會刪除管理紀錄。";
+      return "已登入：個人對話保存在這個分享連結與影片，其他觀看者與一般分享者看不到。";
     }
-    return "目前未登入：個人對話只留在這一頁，重新整理後清除；提問文字仍以匿名身分另存管理紀錄 90 天，完整管理員可查閱。登入後可跨次查看自己的個人對話。";
+    return "目前未登入：個人對話只留在這一頁，重新整理後清除；登入後可跨次查看自己的個人對話。";
   }
   function chatModelLine(metadata) {
     return String(metadata?.model?.model_id || metadata?.model?.provider || "").trim();

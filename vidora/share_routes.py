@@ -5,6 +5,7 @@ import re
 import urllib.parse
 
 from . import activity, admin, ai, auth, captions, membership, search, share_ai, sharing, store
+from . import storyboards
 
 
 class ShareRoutes:
@@ -374,6 +375,40 @@ class ShareRoutes:
             mime_type = "application/octet-stream"
         return self._stream_object(share["media_key"], mime_type, cache_control="no-store", access_check=allowed)
 
+    def _share_storyboards(self, token, video_id=None, source_id=None):
+        access = self._shared_access(token, video_id)
+        share = access["share"]
+        if share.get("folder_id") is not None and video_id is None:
+            raise sharing.ShareError(404, "請先選取分享影片。")
+        session = self._cookie(sharing.VIEW_COOKIE)
+
+        def allowed():
+            try:
+                if video_id:
+                    sharing.authorized_video(token, session, video_id)
+                else:
+                    sharing.authorized_view(token, session)
+                return True
+            except sharing.ShareError:
+                return False
+
+        prefix = f"/s/{token}/" + (f"videos/{video_id}/" if video_id else "")
+        video = self._share_playback_video(share)
+        if source_id:
+            # Deferred to keep the share routes free of the server import cycle.
+            from .server import media_storage
+            cache = storyboards.storyboard_cache(media_storage(), store.DATA_DIR)
+            revision = video.get("current_source_version", 0)
+            if source_id != cache.source_id(video["media_key"], revision):
+                return self._error(409, "影片來源已變更，請重新載入播放器。")
+            status = cache.describe(video["media_key"], revision,
+                                    (video.get("duration_ms") or 0) / 1000, prepare=True)
+            if status["state"] != "ready":
+                return self._json(202, {"storyboard": self._storyboard_payload(video, prefix, prepare=True)})
+            return self._stream_object(f"{source_id}.jpg", "image/jpeg", storage=cache.storage,
+                                       cache_control="no-store", access_check=allowed)
+        return self._json(200, {"storyboard": self._storyboard_payload(video, prefix, prepare=True)})
+
     def _share_watch(self, token, video_id=None):
         if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
             return self._error(415, "觀看事件只接受 application/json。")
@@ -460,7 +495,11 @@ class ShareRoutes:
                 return self._share_ask(token)
             if method == "POST" and action == "ai/stop":
                 return self._share_ask_stop(token)
-            nested = re.fullmatch(r"videos/([A-Za-z0-9-]+)(?:/(media|playback(?:/[0-9a-f]{64}\.webm)?|status|progress|ai|ai/stop|captions/(?:original|translated|bilingual)\.vtt))?", action or "")
+            nested = re.fullmatch(r"videos/([A-Za-z0-9-]+)(?:/(media|playback(?:/[0-9a-f]{64}\.webm)?|status|progress|ai|ai/stop|storyboards(?:/[0-9a-f]{64}\.jpg)?|captions/(?:original|translated|bilingual)\.vtt))?", action or "")
+            if method == "GET" and nested and nested[2] == "storyboards":
+                return self._share_storyboards(token, nested[1])
+            if method == "GET" and nested and nested[2] and nested[2].startswith("storyboards/"):
+                return self._share_storyboards(token, nested[1], nested[2].split("/")[1][:-4])
             if method in {"GET", "POST"} and nested and nested[2] == "progress":
                 return self._share_progress(token, nested[1], method)
             if method in {"GET", "DELETE"} and nested and nested[2] == "ai":
@@ -488,6 +527,9 @@ class ShareRoutes:
             webm = re.fullmatch(r"playback/([0-9a-f]{64})\.webm", action or "")
             if method == "GET" and webm:
                 return self._share_media(token, source_id=webm[1])
+            boards = re.fullmatch(r"storyboards(?:/([0-9a-f]{64})\.jpg)?", action or "")
+            if method == "GET" and boards:
+                return self._share_storyboards(token, source_id=boards[1])
             if method == "GET" and action == "media":
                 return self._share_media(token)
             if method == "GET" and action in {"captions/original.vtt", "captions/translated.vtt", "captions/bilingual.vtt"}:

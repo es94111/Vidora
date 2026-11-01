@@ -136,7 +136,6 @@
               <button class="chip-button format-button" id="shareCaptionFormatButton" type="button" title="切換畫面字幕呈現">VTT</button>
             </div>
           </section>
-          <p class="privacy-note">為提供使用管理與問題追蹤，觀看事件與 AskAI 提問文字會保存 90 天，僅完整管理員可查閱；清除個人對話不會刪除管理紀錄。</p>
           <p class="share-player-message" id="shareCaptionNote" role="status" hidden></p>
           <p class="share-player-message" id="sharePlayerMessage" role="status" aria-live="polite" hidden></p>
           <figure class="share-snapshot card" id="shareSnapshotPreview" hidden aria-labelledby="shareSnapshotTime">
@@ -146,7 +145,6 @@
             <button id="shareClearSnapshot" type="button">清除截圖</button>
           </figure>
           <div class="video-info">
-            <p class="share-expiry" id="shareExpiry"></p>
             <a class="source-link-header" id="shareHistoryLink" href="/history" hidden>個人觀看紀錄</a>
           </div>
             </div>
@@ -184,7 +182,7 @@
                 <label class="toggle-chip" id="shareAskWebSearchToggle" hidden><input id="shareAskWebSearch" type="checkbox"><span>網路搜尋</span></label>
                 <button class="ask-time-badge" id="shareAskTime" type="button" disabled title="跟著目前播放時間">0:00</button>
               </div>
-              <p class="privacy-note share-ask-help" id="shareAskHelp">送出時自動附上整部逐字稿、目前時間與畫面；超出長度上限會提示裁切。可取消附圖；網路搜尋仍需勾選。提問文字與處理結果另存管理紀錄 90 天，僅完整管理員可查閱；清除對話不會刪除管理紀錄。</p>
+            <p class="privacy-note share-ask-help" id="shareAskHelp">送出時自動附上整部逐字稿、目前時間與畫面；超出長度上限會提示裁切。可取消附圖；網路搜尋仍需勾選。</p>
               <div class="ask-bottom">
                 <button class="stop-generation-button" id="shareAskStop" type="button" hidden aria-label="停止生成">■ 停止</button>
                 <button id="shareAskSubmit" type="submit" aria-label="送出提問"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button>

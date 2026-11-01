@@ -14,6 +14,10 @@
 .player-seek::-moz-range-thumb{width:0;height:30px;border:0}
 .player-timeline:focus-within{outline:2px solid var(--accent,#39cbd0);outline-offset:2px;border-radius:3px}
 .player-seek-preview{position:absolute;bottom:calc(100% + 4px);width:max-content;max-width:min(300px,100%);padding:7px 10px;border:1px solid #ffffff40;border-radius:5px;background:#101719f5;color:#fff;transform:translateX(-50%);font-size:13px;line-height:1.5;text-align:center;white-space:pre-wrap;overflow-wrap:anywhere;pointer-events:none;box-shadow:0 2px 12px #0006}
+.player-seek-preview.has-frame{padding:5px}
+.player-seek-frame{display:none;width:160px;height:90px;margin-bottom:4px;border-radius:3px;background-color:#000;background-repeat:no-repeat}
+.player-seek-preview.has-frame .player-seek-frame{display:block}
+.player-seek-label{white-space:pre-wrap}
 .player-control-row{display:flex;align-items:center;gap:8px;min-height:36px}
 .player-control-button{display:grid;flex:none;place-items:center;width:36px;height:36px;padding:7px;border:0;border-radius:5px;background:transparent;color:inherit}
 .player-control-button:hover:not(:disabled){background:#ffffff20}

@@ -39,6 +39,7 @@ from .downloader import (
 )
 from .media import VideoMissingError, switch_media
 from . import streaming
+from . import storyboards
 from .storage import build_storage, content_type_for
 
 
@@ -2349,6 +2350,12 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             if not video or not video.get("media_key"):
                 return self._error(404, "找不到影片檔案。")
             return self._json(200, {"playback": self._playback_payload(video, prepare=True)})
+        match = re.fullmatch(r"/api/videos/([^/]+)/storyboards", path)
+        if match:
+            video = self._video(match.group(1))
+            if not video or not video.get("media_key"):
+                return self._error(404, "找不到影片檔案。")
+            return self._json(200, {"storyboard": self._storyboard_payload(video, prepare=True)})
         match = re.fullmatch(r"/api/videos/([^/]+)", path)
         if match:
             video = self._video(match.group(1), with_segments=True)
@@ -2494,6 +2501,12 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             if not video or not video.get("media_key"):
                 return self._error(404, "找不到影片檔案。")
             return self._serve_webm(video, match.group(2))
+        match = re.fullmatch(r"/media/([^/]+)/storyboards/([0-9a-f]{64})\.jpg", path)
+        if match:
+            video = self._video(match.group(1))
+            if not video or not video.get("media_key"):
+                return self._error(404, "找不到影片檔案。")
+            return self._serve_storyboard(video, match.group(2))
         match = re.fullmatch(r"/media/([^/]+)", path)
         if match:
             return self._serve_media(match.group(1), download=query.get("download", [""])[0] == "1")
@@ -4085,7 +4098,38 @@ class VidoraHandler(ShareRoutes, AdminRoutes, BaseHTTPRequestHandler):
             "original_url": (f"/media/{video['id']}?v={urllib.parse.quote(video['media_key'], safe='')}"
                              if private else prefix + "media"),
             "status_url": f"/api/videos/{video['id']}/playback" if private else prefix + "playback",
+            "storyboard": self._storyboard_payload(video, None if private else prefix),
         }
+
+    def _storyboard_payload(self, video, prefix=None, *, prepare=False):
+        """Describe the hover-preview sprite, keeping URLs under the caller's prefix."""
+        cache = storyboards.storyboard_cache(media_storage(), store.DATA_DIR)
+        revision = video.get("current_source_version", 0)
+        duration = (video.get("duration_ms") or 0) / 1000
+        status = cache.describe(video["media_key"], revision, duration, prepare=prepare)
+        private = prefix is None
+        prefix = prefix or f"/media/{video['id']}/"
+        payload = {"state": status["state"], "retry_after": status["retry_after"],
+                   "status_url": f"/api/videos/{video['id']}/storyboards" if private else f"{prefix}storyboards"}
+        if status["state"] != "ready":
+            return payload
+        return {**payload,
+                "url": f"{prefix}storyboards/{status['source_id']}.jpg",
+                "cols": storyboards.COLS, "rows": storyboards.ROWS, "frames": storyboards.FRAMES,
+                "tile_width": storyboards.TILE_WIDTH, "tile_height": storyboards.TILE_HEIGHT,
+                "duration_ms": video.get("duration_ms") or 0}
+
+    def _serve_storyboard(self, video, source_id):
+        cache = storyboards.storyboard_cache(media_storage(), store.DATA_DIR)
+        revision = video.get("current_source_version", 0)
+        if source_id != cache.source_id(video["media_key"], revision):
+            return self._error(409, "影片來源已變更，請重新載入播放器。")
+        status = cache.describe(video["media_key"], revision, (video.get("duration_ms") or 0) / 1000,
+                                prepare=True)
+        if status["state"] != "ready":
+            return self._json(202, {"storyboard": self._storyboard_payload(video, prepare=True)})
+        return self._stream_object(f"{source_id}.jpg", "image/jpeg", storage=cache.storage,
+                                   cache_control="private, max-age=86400")
 
     def _serve_webm(self, video, source_id, *, access_check=None, cache_control="private, max-age=0, must-revalidate"):
         cache = streaming.playback_cache(media_storage(), store.DATA_DIR)
@@ -4966,6 +5010,7 @@ def _serve():
             if service is not None:
                 shutdown.callback(service.stop, timeout=None)
             shutdown.callback(streaming.close_cache)
+            shutdown.callback(storyboards.close_cache)
             shutdown.callback(server.server_close)
 
 
