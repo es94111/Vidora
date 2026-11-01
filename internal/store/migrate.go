@@ -225,6 +225,10 @@ func (s *substitution) prepare(statement Statement) (string, []any) {
 	return text, params
 }
 
+// NewUUID returns a version 4 UUID rendered exactly like Python's
+// uuid.uuid4(), so identifiers stay comparable across the two implementations.
+func NewUUID() string { return newUUID() }
+
 // newUUID returns a random version 4 UUID in the canonical form Python's
 // uuid.uuid4() renders.
 func newUUID() string {

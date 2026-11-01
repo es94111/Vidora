@@ -535,6 +535,13 @@ AI Provider 測試使用 Mock，不應將真實 API 金鑰或實際計費請求�
 
 ### PR-11：管理後台、備份、還原與更新器
 
+拆為四個 PR（依 D.2 規則）：
+
+- **PR-11a**：加密備份封存、驗證、還原與中斷復原（`backups`／`restore`／`archive_crypto`）。
+- **PR-11b**：使用量、成本、定價、品質、告警、活動與登入紀錄。
+- **PR-11c**：管理後台、MCP 錯誤查詢工具與 Docker Updater。
+- **PR-11d**：管理 API 的 HTTP 路由接線與管理員 UI。
+
 遷移：
 
 - Administrator API。
@@ -1296,7 +1303,7 @@ flowchart LR
 | PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 進行中（本分支已完成 PR-10a Job/Lease／Checkpoint；PR-10b B1 文字層、B2 排版與分段、B3 Provider／轉錄／摘要／翻譯／章節；PR-10c 影片匯入與 SSRF 防護） |
-| PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 未開始 |
+| PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 進行中（本分支已完成 PR-11a 加密備份、封存驗證與還原；PR-11b 使用量／成本／告警；PR-11c 管理後台與更新器；PR-11d HTTP 路由接線） |
 | PR-12 | Go Docker 建置與 CI/CD | PR-05、PR-09 | `migration/pr-12-docker` | M | 未開始 |
 | PR-13 | 正式切換與移除舊程式 | 全部 | `migration/pr-13-cutover` | M | 未開始 |
 
@@ -1443,6 +1450,22 @@ private／reserved／shared 表與例外）、`pyurl.go`（`urllib.parse` 等價
 的 `title` 為數字時被誤判為空、`durationMilliseconds` 需用 `RoundToEven` 才對得上 Python
 的 `round()`。`go.mod` 與 PR-10b 基準相同（**沒有新增第三方依賴**）。
 層次對照與刻意差異見 `docs/migration/downloader.md`。
+
+**PR-11a 產出（加密備份封存與還原）**（分支 `es94111-expert-system`）：
+`internal/archive/crypto.go`（`archive_crypto` v3 分幀 AEAD，含 v2 舊備份相容）、
+`pack.go`（`SafeName`／`WriteArchive`／`VerifyArchive`／`DigestFile`，manifest 契約逐條檢查）、
+`backup.go`（建立、驗證、下載、刪除、保留策略、每日排程、上傳與中斷復原）、
+`service.go`（設定、registry、`CheckDB` 與媒體參照掃描）、`restore.go`（線上／離線還原、
+journal 與回滾）、`lock.go`＋`flock_unix.go`／`flock_windows.go`（跨進程 flock 與
+`Activity` 快照屏障）、`cmd/vidora-archive`（`verify|restore|recover`）。計畫書 §5 的 R-13
+風險以**雙向演練**處理：`tests/test_go_archive.py` 讓 Go 讀 Python 產生的 `.vdb`、
+也讓 Python 的 `backups.verify_archive` 讀 Go 產生的 `.vdb`，並確認被竄改的封存會被拒絕。
+等價性由 `scripts/export_archive.py` 產生的 `internal/archive/testdata/archive.json`
+（4 個區段）與 `internal/archive` 的 5 支測試（crypto 9、backup 15、restore 13、lock 11、
+interop 2）釘住；`go test -race ./internal/archive/` 為必要步驟。移植過程修掉三個真實缺陷：
+`Acquire` 原本用阻塞 flock 導致 HTTP 409 永遠不出現、`Activity` 把併發 shared 誤判為巢狀
+而共用同一把鎖、還原回滾後舊 WAL 會與回滾後的資料庫配對。`go.mod` 與 PR-10c 基準相同
+（**沒有新增第三方依賴**）。層次對照與刻意差異見 `docs/migration/archive.md`。
 
 **PR-01 產出**（分支 `es94111-expert-system`）：`internal/db/sqlcipher.go`（Go 連線層，金鑰只走 DSN、
 錯誤一律去識別化）、`cmd/vidora-ciphercheck/main.go`（`selfcheck|create|read|write|verify|replay`）、

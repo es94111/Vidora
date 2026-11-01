@@ -1,0 +1,224 @@
+{
+  "crypto": {
+    "cases": {
+      "plaintext": {
+        "ciphertext": "bm90IGFuIGFyY2hpdmUgYXQgYWxsLCBkZWZpbml0ZWx5IG5vdCBvbmVub3QgYW4gYXJjaGl2ZSBhdCBhbGwsIGRlZmluaXRlbHkgbm90IG9uZQ==",
+        "python": {
+          "error": "Legacy/plaintext or unsupported backup refused; explicitly convert it offline first."
+        },
+        "size": 82
+      },
+      "short": {
+        "ciphertext": "VklET1JBAAMAAQ==",
+        "python": {
+          "error": "Legacy/plaintext or unsupported backup refused; explicitly convert it offline first."
+        },
+        "size": 10
+      },
+      "v2-legacy": {
+        "ciphertext": "VklET1JBAAIAAQIDBAUGBwgJCgsMDQ4PQEFCQ0RFRkdISUpLQ5u4M3r+namTnrtWKStbn3BBWWY9xijPs9WNfaTWI9kK6TCNCP/nQLzAKY9FO3hccg==",
+        "plaintext": "Vmlkb3JhIGFyY2hpdmUgaW50ZXJvcArnrKzkuozooYwK",
+        "python": {
+          "plaintext": "Vmlkb3JhIGFyY2hpdmUgaW50ZXJvcArnrKzkuozooYwK"
+        },
+        "size": 85
+      },
+      "v2-truncated": {
+        "ciphertext": "VklET1JBAAIAAQIDBAUGBwgJCgsMDQ4PQEFCQ0RFRkdISUpLQ5u4M3r+namTnrtWKStbn3BBWWY9xijPs9WNfaTWI9kK6TCNCP/nQLzAKY9FO3hc",
+        "python": {
+          "error": "Encrypted archive authentication failed: wrong key or damaged archive."
+        },
+        "size": 84
+      },
+      "v3-bad-tag": {
+        "ciphertext": "VklET1JBAAMAAQIDBAUGBwgJCgsMDQ4PQEFCQ0RFRkdISUpLAAAAIZnmbrGrkJzZQlHWbFwFiTMw9AM4Tk8zhzkLKMiqVice1tgJlrpctqXdR3LcoQLUGOgAAAAAEa1/Lh2PKljnNpJLhP79Cg==",
+        "python": {
+          "error": "Encrypted archive authentication failed: wrong key or damaged archive."
+        },
+        "size": 109
+      },
+      "v3-empty": {
+        "ciphertext": "VklET1JBAAMAAQIDBAUGBwgJCgsMDQ4PQEFCQ0RFRkdISUpLAAAAAM6JH5aMwAdf4N2XP1yPRoA=",
+        "plaintext": "",
+        "python": {
+          "plaintext": ""
+        },
+        "size": 56
+      },
+      "v3-frame-too-large": {
+        "ciphertext": "VklET1JBAAMAAQIDBAUGBwgJCgsMDQ4PQEFCQ0RFRkdISUpLABAAAZkZbrGrkJzZQlHWbFwFiTMw9AM4Tk8zhzkLKMiqVice1tgJlrpctqXdR3LcoQLUGOgAAAAAEa1/Lh2PKljnNpJLhP79Cg==",
+        "python": {
+          "error": "Invalid encrypted frame size"
+        },
+        "size": 109
+      },
+      "v3-header-only": {
+        "ciphertext": "VklET1JBAAMAAQIDBAUGBwgJCgsMDQ4PQEFCQ0RFRkdISUpL",
+        "python": {
+          "error": "Truncated encrypted archive"
+        },
+        "size": 36
+      },
+      "v3-single": {
+        "ciphertext": "VklET1JBAAMAAQIDBAUGBwgJCgsMDQ4PQEFCQ0RFRkdISUpLAAAAIZkZbrGrkJzZQlHWbFwFiTMw9AM4Tk8zhzkLKMiqVice1tgJlrpctqXdR3LcoQLUGOgAAAAAEa1/Lh2PKljnNpJLhP79Cg==",
+        "plaintext": "Vmlkb3JhIGFyY2hpdmUgaW50ZXJvcArnrKzkuozooYwK",
+        "python": {
+          "plaintext": "Vmlkb3JhIGFyY2hpdmUgaW50ZXJvcArnrKzkuozooYwK"
+        },
+        "size": 109
+      },
+      "v3-trailing": {
+        "ciphertext": "VklET1JBAAMAAQIDBAUGBwgJCgsMDQ4PQEFCQ0RFRkdISUpLAAAAIZkZbrGrkJzZQlHWbFwFiTMw9AM4Tk8zhzkLKMiqVice1tgJlrpctqXdR3LcoQLUGOgAAAAAEa1/Lh2PKljnNpJLhP79CgA=",
+        "python": {
+          "error": "Trailing encrypted archive content"
+        },
+        "size": 110
+      },
+      "v3-truncated": {
+        "ciphertext": "VklET1JBAAMAAQIDBAUGBwgJCgsMDQ4PQEFCQ0RFRkdISUpLAAAAIZkZbrGrkJzZQlHWbFwFiTMw9AM4Tk8zhzkLKMiqVice1tgJlrpctqXdR3LcoQLUGOgAAAAAEa1/Lh2PKljnNpI=",
+        "python": {
+          "error": "Truncated encrypted archive"
+        },
+        "size": 104
+      }
+    },
+    "chunk": 1048576,
+    "header_size": 36,
+    "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "legacy_magic": "5649444f52410002",
+    "magic": "5649444f52410003",
+    "nonce": "404142434445464748494a4b",
+    "salt": "000102030405060708090a0b0c0d0e0f"
+  },
+  "limits": {
+    "barrier_timeout": 300.0,
+    "chunk": 1048576,
+    "defaults": {
+      "daily_utc": "03:00",
+      "enabled": false,
+      "max_archive_bytes": 107374182400,
+      "retain_count": 7
+    },
+    "hard_bytes": 107374182400,
+    "max_files": 100000,
+    "restore_barrier_timeout": 30.0,
+    "restore_journal": ".restore-pending"
+  },
+  "messages": {
+    "busy": "已有備份、還原或其他維護作業進行中，請稍後再試。",
+    "human": {
+      "0": "0.00 MiB",
+      "1023": "0.00 MiB",
+      "1048576": "1.00 MiB",
+      "107374182400": "100.00 GiB",
+      "1610612736": "1.50 GiB"
+    },
+    "limit": {
+      "1048576": "備份超過設定上限 1.00 MiB。請至「備份設定」調高上限（最高 100 GiB），或先刪除不需要的影片。",
+      "107374182400": "備份超過設定上限 100.00 GiB。請至「備份設定」調高上限（最高 100 GiB），或先刪除不需要的影片。",
+      "1572864000": "備份超過設定上限 1.46 GiB。請至「備份設定」調高上限（最高 100 GiB），或先刪除不需要的影片。"
+    },
+    "manifest": {
+      "database_encryption": "sqlcipher4",
+      "format": 2
+    },
+    "member": {
+      "changed": "Archive source changed size",
+      "checksum": "Invalid manifest or archive checksum mismatch",
+      "collision": "Colliding or excessive archive names",
+      "duplicate": "Duplicate or excessive archive members",
+      "expanded": "Expanded file size mismatch",
+      "limit": "Archive size limit exceeded",
+      "manifest": "Invalid manifest size",
+      "missing_media": "Missing media reference",
+      "schema": "Unsupported database schema",
+      "too_many": "Too many archive files",
+      "unexpected": "Unexpected archive member",
+      "unsafe": "Unsafe archive member",
+      "unsupported": "Unsupported archive member"
+    }
+  },
+  "safe_names": {
+    "": {
+      "error": "Unsafe archive member"
+    },
+    "../x": {
+      "error": "Unsafe archive member"
+    },
+    "./media/x": {
+      "error": "Unsafe archive member"
+    },
+    "/absolute": {
+      "error": "Unsafe archive member"
+    },
+    "CON": {
+      "error": "Unsafe archive member"
+    },
+    "database.sqlite3": {
+      "value": "database.sqlite3"
+    },
+    "manifest.json": {
+      "value": "manifest.json"
+    },
+    "media/": {
+      "error": "Unsafe archive member"
+    },
+    "media/\u0000x": {
+      "error": "Unsafe archive member"
+    },
+    "media/..": {
+      "error": "Unsafe archive member"
+    },
+    "media/./x": {
+      "error": "Unsafe archive member"
+    },
+    "media//x": {
+      "error": "Unsafe archive member"
+    },
+    "media/COM1.tar.gz": {
+      "error": "Unsafe archive member"
+    },
+    "media/abc.mp4": {
+      "value": "media/abc.mp4"
+    },
+    "media/aux": {
+      "error": "Unsafe archive member"
+    },
+    "media/com0": {
+      "value": "media/com0"
+    },
+    "media/com1.mp4": {
+      "error": "Unsafe archive member"
+    },
+    "media/con.txt": {
+      "error": "Unsafe archive member"
+    },
+    "media/console": {
+      "value": "media/console"
+    },
+    "media/lpt9": {
+      "error": "Unsafe archive member"
+    },
+    "media/sub/dir/file.mp4": {
+      "value": "media/sub/dir/file.mp4"
+    },
+    "media/x ": {
+      "error": "Unsafe archive member"
+    },
+    "media/x.": {
+      "error": "Unsafe archive member"
+    },
+    "media/中文 檔名.mp4": {
+      "value": "media/中文 檔名.mp4"
+    },
+    "media:x": {
+      "error": "Unsafe archive member"
+    },
+    "media\\x": {
+      "error": "Unsafe archive member"
+    },
+    "other/file": {
+      "value": "other/file"
+    }
+  }
+}

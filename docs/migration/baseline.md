@@ -83,6 +83,11 @@ time .venv/bin/python -m unittest discover -s tests -t .
 | `scripts/export_ai3.py --check`（PR-10b B3） | current；`internal/ai/testdata/provider.json` 380,654 bytes（24 個區段）、`internal/chapters/testdata/chapters.json` 767,877 bytes（8 個）、`internal/speech/testdata/speech.json` 23,969 bytes（6 個） |
 | `go test -tags 'sqlite_fts5 sqlite_json1' -count=20 -run TestGoogleIdentityCookieRoundTrip ./internal/share/`（PR-10b B3） | OK；修正機率性失敗後連跑 20 次全綠 |
 | `python -m unittest discover -s tests -t .`（PR-10b B3 之後） | **2,205 tests，396.535 秒，OK**；新增 `tests/test_go_ai3.py` 的 29 個案例 |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/downloader/`（PR-10c） | OK；5 支測試檔、55 個案例（golden 7 個區段、guard 11、proxy 10、download 12、playlist 15+4） |
+| `go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/archive/`（PR-11a） | OK；5 支測試檔，43 個案例執行、2 個跨語言案例在無環境變數時 skip |
+| `go test -race -tags 'sqlite_fts5 sqlite_json1' -count=1 ./internal/archive/`（PR-11a） | OK；flock 與 `Activity` 的併發案例在 race detector 下通過 |
+| `scripts/export_archive.py --check`（PR-11a） | current；`internal/archive/testdata/archive.json` 4 個區段 |
+| `python -m unittest discover -s tests -t .`（PR-11a 之後） | **2,247 tests，374.426 秒，OK**；PR-10c 的 32 個案例與 PR-11a 的 10 個案例皆已納入 |
 
 2,057 是 PR-00 之前的基線；PR-00 新增 `tests/test_migration_contract.py` 的 5 個案例後為
 **2,062**。兩次皆為 OK，且舊案例沒有被刪除或跳過。
@@ -150,6 +155,9 @@ PR-12 把 Go 測試併入同一個 job 之前，先確認總時數不超過 15 �
    S3 端點或真實 ffmpeg 二進位發送**，真實環境屬部署後冒煙測試。
 5. **背景工作的外部相依仍有缺口**：PR-10a 只覆蓋 job lifecycle 與 worker pool；真實的
    `yt-dlp` 下載、FFmpeg 轉錄與 AI Provider 皆不在本基準內，改以 Mock 驗證（PR-10b／PR-10c）。
+   PR-11a 的 `internal/archive` 以真實 SQLCipher 檔案測試備份與還原，但**不對真實 S3 端點或
+   真實 Docker 執行**；跨語言互通由 `tests/test_go_archive.py` 以同一把 `VIDORA_ARCHIVE_KEY`
+   雙向驗證，真實環境的備份／還原演練仍屬 PR-13 的切換檢查。
    lease 存活判斷在跨主機時一律視為活著（無法區分 crash 與網路分區），此為刻意的保守取捨。
    PR-10c 的 `download_test.go` 用一支假 `yt-dlp` shell 腳本取代真實二進位，因此驗證的是
    「參數、環境變數、透過代理、輸出解析」的契約，不是 `yt-dlp` 自己的行為；真實

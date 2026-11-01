@@ -46,7 +46,7 @@ Go 版每個 PR 驗收時，必須在「Go 對應測試」欄填入實際測試�
 | Jobs | `test_jobs.py`、`test_job_routes.py` | `test_jobs.py::LeaseTests`（重複領取、lease 過期、release） | PR-10a | `internal/store/job_golden_test.go`、`internal/jobs/scenario_test.go`、`tests/test_go_jobs.py` |
 | S3 | `test_streaming.py`、`test_storage_encryption.py`（以 `FakeStorage` 驗流程） | `internal/media/s3_test.go`（假 S3：500 時來源保留、404 刪除冪等、缺憑據拒建） | PR-09 | `internal/media/s3_test.go` |
 | FFmpeg | `test_exports.py`、`test_embed_captions.py`、`test_storyboards.py`、`test_speech.py` | **缺口**：無「中斷／Timeout／錯誤輸入」的明確案例 | PR-09／PR-10 | `internal/media/playback_test.go`、`storyboard_test.go`（Timeout 公式、缺編碼器、壞輸出、失敗記憶） |
-| Backup | `test_admin_backups.py`、`test_archive_crypto.py` | `test_admin_backups.py`（錯密碼、篡改、截斷）、`test_archive_crypto.py` | PR-11 | TBD-Go |
+| Backup | `test_admin_backups.py`、`test_archive_crypto.py` | `test_admin_backups.py`（錯密碼、篡改、截斷）、`test_archive_crypto.py` | PR-11a | `internal/archive/crypto_test.go`、`pack.go` 的 `VerifyArchive`（錯金鑰、篡改、截斷、PAX 拒絕）、`internal/archive/backup_test.go`、`restore_test.go`、`lock_test.go`、`interop_test.go`、`tests/test_go_archive.py` |
 | Docker 更新 | `test_docker_updater.py`、`test_docker_ci.py` | `test_docker_updater.py`（中斷、權限不足、回滾）、`test_docker_credential_store.py` | PR-12 | TBD-Go |
 
 **缺口處理規則**：上表標「缺口」的兩列，不要求在 PR-00 補齊（會變成範圍蔓延）；
@@ -138,6 +138,19 @@ PR-10c 補上影片匯入與 SSRF 防護：`scripts/export_downloader.py` 產生
 `download_test.go` 以假 `yt-dlp` 腳本驗證 metadata 階段就先拒絕超量、下載後再檢查磁碟實際大小、
 播放清單失敗原因與缺 `yt-dlp` 的訊息。`tests/test_go_downloader.py` 守住樣本同步並確認套件真的被執行。
 刻意差異（代理取代 monkey-patch、`sanitizeJSON` 處理 `NaN`）見 `docs/migration/downloader.md`。
+
+PR-11a 補上加密備份、封存驗證與還原：`scripts/export_archive.py` 產生
+`internal/archive/testdata/archive.json`（`crypto`／`limits`／`messages`／`safe_names` 四區段）。
+`crypto_test.go` 以 Python 產生的密文驗證 Go 解得的明文不變（v2 與 v3 各一），並逐筆比對
+`SafeName` 與 `human`；`backup_test.go`、`restore_test.go`、`lock_test.go` 覆蓋 registry 上限、
+上傳短流／超量、每日排程、保留策略、離線與線上還原、還原失敗回滾（含 `-wal`／`-shm` 清理）、
+journal 阻擋與 `RecoverPending`、跨進程 flock 的 timeout 與 `ctx` 取消、`Activity` 的
+快照屏障與拒絕升級。**跨語言是這一節的重點**：`tests/test_go_archive.py` 讓 Go 讀 Python 的
+`.vdb`、也讓 Python 的 `backups.verify_archive` 讀 Go 的 `.vdb`，並斷言被竄改的封存兩邊都拒絕，
+直接對應計畫書 §5 的 R-13。`go test -race ./internal/archive/` 為必要步驟（flock 與
+`Activity` 的計數都在併發路徑上）。刻意差異（flock 的 `syscall.Flock`、Windows no-op、
+`Activity` 以進程內狀態近似 thread-local、audit 以獨立連線執行、tar 用 GNU 格式）見
+`docs/migration/archive.md`。
 
 ## 5. 維護規則
 
