@@ -1,0 +1,214 @@
+package media
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/es94111/vidora/internal/db"
+	"github.com/es94111/vidora/internal/store"
+)
+
+func openSwitchStore(t *testing.T) *store.Store {
+	t.Helper()
+	key, err := hex.DecodeString(strings.Repeat("3c", 32))
+	if err != nil {
+		t.Fatalf("decode key: %v", err)
+	}
+	ctx := context.Background()
+	handle, err := db.Open(ctx, filepath.Join(t.TempDir(), "vidora.sqlite3"), key, db.Options{})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() { handle.Close() })
+	if _, err := store.Apply(ctx, handle); err != nil {
+		t.Fatalf("apply migrations: %v", err)
+	}
+	return store.New(handle)
+}
+
+func newSwitcher(t *testing.T) (*Switcher, *LocalStorage, string, *store.Store) {
+	t.Helper()
+	storage, root := newTestStorage(t)
+	records := openSwitchStore(t)
+	return &Switcher{Storage: storage, Store: records}, storage, root, records
+}
+
+// toInt64 normalises the numeric types SQLite drivers hand back.
+func toInt64(value any) int64 {
+	switch typed := value.(type) {
+	case int64:
+		return typed
+	case int:
+		return int64(typed)
+	case float64:
+		return int64(typed)
+	}
+	return -1
+}
+
+func mustCreateVideo(t *testing.T, records *store.Store, owner string) string {
+	t.Helper()
+	created, err := records.CreateVideo(context.Background(), "測試影片", nil, nil, owner, "")
+	if err != nil {
+		t.Fatalf("create video: %v", err)
+	}
+	id, _ := created["id"].(string)
+	if id == "" {
+		t.Fatalf("created video has no id: %v", created)
+	}
+	return id
+}
+
+func TestNewKeyShape(t *testing.T) {
+	key, err := NewKey("video-1", "Clip.MP4")
+	if err != nil {
+		t.Fatalf("new key: %v", err)
+	}
+	if !regexp.MustCompile(`^video-1/[0-9a-f]{16}\.mp4$`).MatchString(key) {
+		t.Fatalf("key = %q", key)
+	}
+	// A file without an extension keeps the bare random name.
+	bare, err := NewKey("video-1", "clip")
+	if err != nil {
+		t.Fatalf("new key: %v", err)
+	}
+	if !regexp.MustCompile(`^video-1/[0-9a-f]{16}$`).MatchString(bare) {
+		t.Fatalf("bare key = %q", bare)
+	}
+	// Two calls must not collide, otherwise a re-upload would overwrite itself.
+	first, _ := NewKey("video-1", "clip.mp4")
+	second, _ := NewKey("video-1", "clip.mp4")
+	if first == second {
+		t.Fatalf("keys collided: %q", first)
+	}
+}
+
+func TestSwitchPointsRecordAtNewObject(t *testing.T) {
+	switcher, _, root, records := newSwitcher(t)
+	videoID := mustCreateVideo(t, records, "owner-1")
+
+	source := filepath.Join(t.TempDir(), "first.mp4")
+	writeFile(t, source, "0123456789")
+	updated, err := switcher.Switch(context.Background(), videoID, source, "first.mp4",
+		"video/mp4", map[string]any{"title": "新標題"}, nil)
+	if err != nil {
+		t.Fatalf("switch: %v", err)
+	}
+	if got := updated["title"]; got != "新標題" {
+		t.Fatalf("title = %v", got)
+	}
+	if got := updated["filename"]; got != "first.mp4" {
+		t.Fatalf("filename = %v", got)
+	}
+	if got := updated["media_type"]; got != "video/mp4" {
+		t.Fatalf("media_type = %v", got)
+	}
+	if got := toInt64(updated["media_size_bytes"]); got != 10 {
+		t.Fatalf("media_size_bytes = %v", got)
+	}
+	key, _ := updated["media_key"].(string)
+	if !strings.HasPrefix(key, videoID+"/") {
+		t.Fatalf("media_key = %q", key)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(key))); err != nil {
+		t.Fatalf("stored object is missing: %v", err)
+	}
+	// The storage backend consumes the staging file.
+	if _, err := os.Stat(source); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("source should have been moved away: %v", err)
+	}
+}
+
+func TestSwitchRetiresPreviousObject(t *testing.T) {
+	switcher, _, root, records := newSwitcher(t)
+	videoID := mustCreateVideo(t, records, "owner-1")
+
+	first := filepath.Join(t.TempDir(), "first.mp4")
+	writeFile(t, first, "aaaa")
+	created, err := switcher.Switch(context.Background(), videoID, first, "first.mp4", "video/mp4", nil, nil)
+	if err != nil {
+		t.Fatalf("first switch: %v", err)
+	}
+	oldKey, _ := created["media_key"].(string)
+
+	second := filepath.Join(t.TempDir(), "second.webm")
+	writeFile(t, second, "bbbbbb")
+	updated, err := switcher.Switch(context.Background(), videoID, second, "second.webm", "video/webm", nil, nil)
+	if err != nil {
+		t.Fatalf("second switch: %v", err)
+	}
+	newKey, _ := updated["media_key"].(string)
+	if newKey == oldKey {
+		t.Fatalf("media_key did not change: %q", newKey)
+	}
+	if got := toInt64(updated["media_size_bytes"]); got != 6 {
+		t.Fatalf("media_size_bytes = %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(oldKey))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("previous object should be gone: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(newKey))); err != nil {
+		t.Fatalf("new object is missing: %v", err)
+	}
+}
+
+func TestSwitchMissingVideoDiscardsUpload(t *testing.T) {
+	switcher, _, root, _ := newSwitcher(t)
+	source := filepath.Join(t.TempDir(), "clip.mp4")
+	writeFile(t, source, "0123456789")
+	_, err := switcher.Switch(context.Background(), "does-not-exist", source, "clip.mp4", "video/mp4", nil, nil)
+	if !errors.Is(err, ErrVideoMissing) {
+		t.Fatalf("error = %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "does-not-exist"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("read dir: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("orphan object was kept: %v", entries)
+	}
+}
+
+func TestSwitchOwnerScopesUpdate(t *testing.T) {
+	switcher, _, _, records := newSwitcher(t)
+	videoID := mustCreateVideo(t, records, "owner-1")
+	source := filepath.Join(t.TempDir(), "clip.mp4")
+	writeFile(t, source, "0123456789")
+	other := "owner-2"
+	if _, err := switcher.Switch(context.Background(), videoID, source, "clip.mp4",
+		"video/mp4", map[string]any{"title": "偷改"}, &other); err == nil {
+		t.Fatalf("a foreign owner must not be able to switch")
+	}
+	current, err := records.GetVideo(context.Background(), videoID, nil)
+	if err != nil {
+		t.Fatalf("get video: %v", err)
+	}
+	if got := current["title"]; got == "偷改" {
+		t.Fatalf("title was modified across owners")
+	}
+}
+
+func TestSwitchRequiresConfiguration(t *testing.T) {
+	var empty *Switcher
+	if _, err := empty.Switch(context.Background(), "video-1", "x", "x.mp4", "video/mp4", nil, nil); err == nil {
+		t.Fatalf("nil switcher should fail")
+	}
+	if _, err := (&Switcher{}).Switch(context.Background(), "video-1", "x", "x.mp4", "video/mp4", nil, nil); err == nil {
+		t.Fatalf("empty switcher should fail")
+	}
+}
+
+func TestSwitchMissingSourceIsReported(t *testing.T) {
+	switcher, _, _, records := newSwitcher(t)
+	videoID := mustCreateVideo(t, records, "owner-1")
+	if _, err := switcher.Switch(context.Background(), videoID,
+		filepath.Join(t.TempDir(), "absent.mp4"), "absent.mp4", "video/mp4", nil, nil); err == nil {
+		t.Fatalf("a missing source file should fail")
+	}
+}

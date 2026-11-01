@@ -1,0 +1,953 @@
+{
+ "boundary_ranks": [
+  {
+   "ranks": {
+    "4": 0,
+    "8": 0
+   },
+   "text": "第一句。第二句！"
+  },
+  {
+   "ranks": {
+    "10": 2,
+    "16": 2,
+    "20": 0,
+    "4": 2
+   },
+   "text": "The quick brown fox."
+  },
+  {
+   "ranks": {
+    "10": 2,
+    "15": 2,
+    "18": 2,
+    "29": 0,
+    "4": 2
+   },
+   "text": "Mr. Smith went to Washington."
+  },
+  {
+   "ranks": {
+    "2": 1,
+    "4": 0,
+    "6": 1
+   },
+   "text": "a,b;c:d"
+  },
+  {
+   "ranks": {
+    "2": 2,
+    "5": 2
+   },
+   "text": "x y  z"
+  },
+  {
+   "ranks": {},
+   "text": "沒有標點的句子"
+  },
+  {
+   "ranks": {
+    "5": 2
+   },
+   "text": "3.14 是圓周率"
+  },
+  {
+   "ranks": {
+    "5": 0
+   },
+   "text": "「引號。」後面"
+  },
+  {
+   "ranks": {
+    "2": 0,
+    "4": 0
+   },
+   "text": "a\nb\nc"
+  },
+  {
+   "ranks": {
+    "5": 2
+   },
+   "text": "U.S. Army"
+  },
+  {
+   "ranks": {
+    "5": 2
+   },
+   "text": "e.g. 例子"
+  },
+  {
+   "ranks": {
+    "3": 2,
+    "5": 0,
+    "6": 2
+   },
+   "text": "編號 1. 第二項"
+  }
+ ],
+ "constants": {
+  "default_max_seconds": 7.0,
+  "default_max_width": 68,
+  "max_pieces_per_cue": 200,
+  "min_piece_ms": 200,
+  "rank_penalty": {
+   "0": 0,
+   "1": 18,
+   "2": 26,
+   "3": 40
+  }
+ },
+ "cues": [
+  {
+   "cue": {
+    "end_ms": 4000,
+    "id": 7,
+    "source_text": "這是一段很長的中文句子，用來測試字幕分段的行為是否正確。",
+    "start_ms": 0,
+    "translated_text": "This is a long sentence used to test the splitter."
+   },
+   "max_seconds": 7.0,
+   "max_width": 68,
+   "result": {
+    "value": [
+     {
+      "end_ms": 4000,
+      "id": 7,
+      "source_text": "這是一段很長的中文句子，用來測試字幕分段的行為是否正確。",
+      "start_ms": 0,
+      "translated_text": "This is a long sentence used to test the splitter."
+     }
+    ]
+   }
+  },
+  {
+   "cue": {
+    "end_ms": 6000,
+    "id": "x",
+    "source_text": "The quick brown fox jumps over the lazy dog.",
+    "start_ms": 1000,
+    "translated_text": "敏捷的棕色狐狸跳過懶惰的狗。"
+   },
+   "max_seconds": 7.0,
+   "max_width": 68,
+   "result": {
+    "value": [
+     {
+      "end_ms": 6000,
+      "id": "x",
+      "source_text": "The quick brown fox jumps over the lazy dog.",
+      "start_ms": 1000,
+      "translated_text": "敏捷的棕色狐狸跳過懶惰的狗。"
+     }
+    ]
+   }
+  },
+  {
+   "cue": {
+    "end_ms": 700,
+    "source_text": "短句",
+    "start_ms": 0,
+    "translated_text": ""
+   },
+   "max_seconds": 7.0,
+   "max_width": 68,
+   "result": {
+    "value": [
+     {
+      "end_ms": 700,
+      "source_text": "短句",
+      "start_ms": 0,
+      "translated_text": ""
+     }
+    ]
+   }
+  },
+  {
+   "cue": {
+    "end_ms": 4000,
+    "source_text": "這是一段很長的中文句子，用來測試字幕分段的行為是否正確。",
+    "start_ms": 0,
+    "translated_text": "This is a long sentence."
+   },
+   "max_seconds": 2.0,
+   "max_width": 68,
+   "result": {
+    "value": [
+     {
+      "end_ms": 1714,
+      "source_text": "這是一段很長的中文句子，",
+      "start_ms": 0,
+      "translated_text": "This is a",
+      "word_timings": []
+     },
+     {
+      "end_ms": 4000,
+      "id": null,
+      "source_text": "用來測試字幕分段的行為是否正確。",
+      "start_ms": 1714,
+      "translated_text": "long sentence.",
+      "word_timings": []
+     }
+    ]
+   }
+  },
+  {
+   "cue": {
+    "end_ms": 4000,
+    "source_text": "這是一段很長的中文句子，用來測試字幕分段的行為是否正確。",
+    "start_ms": 0,
+    "translated_text": "This is a long sentence."
+   },
+   "max_seconds": 7.0,
+   "max_width": 12,
+   "result": {
+    "value": [
+     {
+      "end_ms": 857,
+      "source_text": "這是一段很長",
+      "start_ms": 0,
+      "translated_text": "This",
+      "word_timings": []
+     },
+     {
+      "end_ms": 1714,
+      "id": null,
+      "source_text": "的中文句子，",
+      "start_ms": 857,
+      "translated_text": "is a",
+      "word_timings": []
+     },
+     {
+      "end_ms": 2571,
+      "id": null,
+      "source_text": "用來測試字幕",
+      "start_ms": 1714,
+      "translated_text": "long",
+      "word_timings": []
+     },
+     {
+      "end_ms": 3429,
+      "id": null,
+      "source_text": "分段的行為是",
+      "start_ms": 2571,
+      "translated_text": "senten",
+      "word_timings": []
+     },
+     {
+      "end_ms": 4000,
+      "id": null,
+      "source_text": "否正確。",
+      "start_ms": 3429,
+      "translated_text": "ce.",
+      "word_timings": []
+     }
+    ]
+   }
+  },
+  {
+   "cue": {
+    "end_ms": 1000,
+    "source_text": "",
+    "start_ms": 0,
+    "translated_text": ""
+   },
+   "max_seconds": 7.0,
+   "max_width": 68,
+   "result": {
+    "value": [
+     {
+      "end_ms": 1000,
+      "source_text": "",
+      "start_ms": 0,
+      "translated_text": ""
+     }
+    ]
+   }
+  },
+  {
+   "cue": {
+    "end_ms": 1500,
+    "source_text": "一二三四五六七八九十",
+    "start_ms": 500,
+    "translated_text": "0123456789"
+   },
+   "max_seconds": 7.0,
+   "max_width": 4,
+   "result": {
+    "value": [
+     {
+      "end_ms": 900,
+      "source_text": "一二三四",
+      "start_ms": 500,
+      "translated_text": "0123",
+      "word_timings": []
+     },
+     {
+      "end_ms": 1300,
+      "id": null,
+      "source_text": "五六七八",
+      "start_ms": 900,
+      "translated_text": "4567",
+      "word_timings": []
+     },
+     {
+      "end_ms": 1500,
+      "id": null,
+      "source_text": "九十",
+      "start_ms": 1300,
+      "translated_text": "89",
+      "word_timings": []
+     }
+    ]
+   }
+  },
+  {
+   "cue": {
+    "end_ms": 10000,
+    "source_text": "a b c d e f g h i j",
+    "start_ms": 0,
+    "translated_text": "甲 乙 丙 丁"
+   },
+   "max_seconds": 1.0,
+   "max_width": 68,
+   "result": {
+    "value": [
+     {
+      "end_ms": 10000,
+      "source_text": "a b c d e f g h i j",
+      "start_ms": 0,
+      "translated_text": "甲 乙 丙 丁"
+     }
+    ]
+   }
+  },
+  {
+   "cue": {
+    "end_ms": 600,
+    "source_text": "這是一個測試。",
+    "start_ms": 0,
+    "translated_text": "This is a test."
+   },
+   "max_seconds": -1.0,
+   "max_width": 1,
+   "result": {
+    "value": [
+     {
+      "end_ms": 343,
+      "source_text": "這是一個",
+      "start_ms": 0,
+      "translated_text": "This is a",
+      "word_timings": []
+     },
+     {
+      "end_ms": 600,
+      "id": null,
+      "source_text": "測試。",
+      "start_ms": 343,
+      "translated_text": "test.",
+      "word_timings": []
+     }
+    ]
+   }
+  },
+  {
+   "cue": {
+    "end_ms": 3000,
+    "source_text": "第一句。第二句！第三句？",
+    "start_ms": 0,
+    "translated_text": "One. Two! Three?"
+   },
+   "max_seconds": 100.0,
+   "max_width": 1000,
+   "result": {
+    "value": [
+     {
+      "end_ms": 1000,
+      "source_text": "第一句。",
+      "start_ms": 0,
+      "translated_text": "One.",
+      "word_timings": []
+     },
+     {
+      "end_ms": 2000,
+      "id": null,
+      "source_text": "第二句！",
+      "start_ms": 1000,
+      "translated_text": "Two!",
+      "word_timings": []
+     },
+     {
+      "end_ms": 3000,
+      "id": null,
+      "source_text": "第三句？",
+      "start_ms": 2000,
+      "translated_text": "Three?",
+      "word_timings": []
+     }
+    ]
+   }
+  },
+  {
+   "cue": {
+    "end_ms": 5000,
+    "source_text": "無翻譯的分段測試，需要切成好幾段才行。",
+    "start_ms": 200,
+    "translated_text": ""
+   },
+   "max_seconds": 7.0,
+   "max_width": 20,
+   "result": {
+    "value": [
+     {
+      "end_ms": 2474,
+      "source_text": "無翻譯的分段測試，",
+      "start_ms": 200,
+      "translated_text": "",
+      "word_timings": []
+     },
+     {
+      "end_ms": 5000,
+      "id": null,
+      "source_text": "需要切成好幾段才行。",
+      "start_ms": 2474,
+      "translated_text": "",
+      "word_timings": []
+     }
+    ]
+   }
+  },
+  {
+   "cue": {
+    "end_ms": 5000,
+    "source_text": "",
+    "start_ms": 300,
+    "translated_text": "Only translation here, split it please."
+   },
+   "max_seconds": 7.0,
+   "max_width": 20,
+   "result": {
+    "value": [
+     {
+      "end_ms": 3065,
+      "source_text": "",
+      "start_ms": 300,
+      "translated_text": "Only translation here,",
+      "word_timings": []
+     },
+     {
+      "end_ms": 5000,
+      "id": null,
+      "source_text": "",
+      "start_ms": 3065,
+      "translated_text": "split it please.",
+      "word_timings": []
+     }
+    ]
+   }
+  },
+  {
+   "cue": {
+    "end_ms": "2000",
+    "source_text": "文字",
+    "start_ms": "1000",
+    "translated_text": "text"
+   },
+   "max_seconds": 7.0,
+   "max_width": 68,
+   "result": {
+    "value": [
+     {
+      "end_ms": "2000",
+      "source_text": "文字",
+      "start_ms": "1000",
+      "translated_text": "text"
+     }
+    ]
+   }
+  },
+  {
+   "cue": {
+    "end_ms": 0,
+    "source_text": "文字",
+    "start_ms": 0,
+    "translated_text": "text"
+   },
+   "max_seconds": 7.0,
+   "max_width": 68,
+   "result": {
+    "value": [
+     {
+      "end_ms": 0,
+      "source_text": "文字",
+      "start_ms": 0,
+      "translated_text": "text"
+     }
+    ]
+   }
+  },
+  {
+   "cue": {
+    "end_ms": 1000,
+    "source_text": "倒轉時間",
+    "start_ms": 5000,
+    "translated_text": "reversed"
+   },
+   "max_seconds": 7.0,
+   "max_width": 68,
+   "result": {
+    "value": [
+     {
+      "end_ms": 1000,
+      "source_text": "倒轉時間",
+      "start_ms": 5000,
+      "translated_text": "reversed"
+     }
+    ]
+   }
+  },
+  {
+   "cue": {
+    "end_ms": "y",
+    "source_text": "壞時間",
+    "start_ms": "x",
+    "translated_text": "bad"
+   },
+   "max_seconds": 7.0,
+   "max_width": 68,
+   "result": {
+    "value": [
+     {
+      "end_ms": "y",
+      "source_text": "壞時間",
+      "start_ms": "x",
+      "translated_text": "bad"
+     }
+    ]
+   }
+  },
+  {
+   "cue": {
+    "end_ms": 4000,
+    "source_text": "帶詞時間的分段測試句子。",
+    "start_ms": 0,
+    "translated_text": "with word timings.",
+    "word_timings": [
+     {
+      "end_ms": 500,
+      "start_ms": 0,
+      "word": "帶"
+     },
+     {
+      "end_ms": 900,
+      "start_ms": 500,
+      "word": "詞"
+     },
+     {
+      "end_ms": 1500,
+      "start_ms": 900,
+      "word": "時間"
+     }
+    ]
+   },
+   "max_seconds": 7.0,
+   "max_width": 10,
+   "result": {
+    "value": [
+     {
+      "end_ms": 1667,
+      "source_text": "帶詞時間的",
+      "start_ms": 0,
+      "translated_text": "with word",
+      "word_timings": []
+     },
+     {
+      "end_ms": 3333,
+      "id": null,
+      "source_text": "分段測試句",
+      "start_ms": 1667,
+      "translated_text": "timin",
+      "word_timings": []
+     },
+     {
+      "end_ms": 4000,
+      "id": null,
+      "source_text": "子。",
+      "start_ms": 3333,
+      "translated_text": "gs.",
+      "word_timings": []
+     }
+    ]
+   }
+  }
+ ],
+ "display_width": [
+  {
+   "text": "",
+   "width": 0
+  },
+  {
+   "text": "abc",
+   "width": 3
+  },
+  {
+   "text": "你好",
+   "width": 4
+  },
+  {
+   "text": "你好world",
+   "width": 9
+  },
+  {
+   "text": "ＡＢＣ",
+   "width": 6
+  },
+  {
+   "text": "ａｂｃ",
+   "width": 6
+  },
+  {
+   "text": "❤️",
+   "width": 1
+  },
+  {
+   "text": "👍🏽",
+   "width": 2
+  },
+  {
+   "text": "á",
+   "width": 1
+  },
+  {
+   "text": "　",
+   "width": 0
+  },
+  {
+   "text": "！",
+   "width": 2
+  },
+  {
+   "text": "アイウ",
+   "width": 6
+  },
+  {
+   "text": "가",
+   "width": 2
+  },
+  {
+   "text": "a b",
+   "width": 2
+  },
+  {
+   "text": "🇹🇼",
+   "width": 1
+  },
+  {
+   "text": "x\r\ny",
+   "width": 2
+  },
+  {
+   "text": "　　",
+   "width": 0
+  }
+ ],
+ "segments": [
+  {
+   "result": {
+    "value": [
+     {
+      "end_ms": 1500,
+      "id": "a",
+      "ordinal": 0,
+      "source_text": "第一句。",
+      "start_ms": 0,
+      "translated_text": "One.",
+      "word_timings": []
+     },
+     {
+      "end_ms": 3000,
+      "id": null,
+      "ordinal": 1,
+      "source_text": "第二句！",
+      "start_ms": 1500,
+      "translated_text": "Two!",
+      "word_timings": []
+     }
+    ]
+   },
+   "segments": [
+    {
+     "end_ms": 3000,
+     "id": "a",
+     "source_text": "第一句。第二句！",
+     "start_ms": 0,
+     "translated_text": "One. Two!"
+    }
+   ]
+  },
+  {
+   "result": {
+    "value": [
+     {
+      "end_ms": 5000,
+      "id": "a",
+      "ordinal": 0,
+      "source_text": "這是一段很長的中文句子，用來測試字幕分段的行為是否正確。",
+      "start_ms": 0,
+      "translated_text": "This is a long sentence."
+     }
+    ]
+   },
+   "segments": [
+    {
+     "end_ms": 5000,
+     "id": "a",
+     "source_text": "這是一段很長的中文句子，用來測試字幕分段的行為是否正確。",
+     "start_ms": 0,
+     "translated_text": "This is a long sentence."
+    }
+   ]
+  },
+  {
+   "result": {
+    "value": [
+     {
+      "end_ms": 1,
+      "id": "a",
+      "ordinal": 0,
+      "source_text": "一",
+      "start_ms": 0,
+      "translated_text": "x"
+     },
+     {
+      "end_ms": 9,
+      "id": "b",
+      "ordinal": 1,
+      "source_text": "",
+      "start_ms": 5,
+      "translated_text": ""
+     }
+    ]
+   },
+   "segments": [
+    {
+     "end_ms": 1,
+     "id": "a",
+     "source_text": "一",
+     "start_ms": 0,
+     "translated_text": "x"
+    },
+    {
+     "end_ms": 9,
+     "id": "b",
+     "source_text": "",
+     "start_ms": 5,
+     "translated_text": ""
+    }
+   ]
+  },
+  {
+   "result": {
+    "value": []
+   },
+   "segments": []
+  }
+ ],
+ "splits": [
+  {
+   "count": 1,
+   "result": {
+    "value": [
+     ""
+    ]
+   },
+   "text": "",
+   "weights": null
+  },
+  {
+   "count": 3,
+   "result": {
+    "value": [
+     "",
+     "",
+     ""
+    ]
+   },
+   "text": "",
+   "weights": null
+  },
+  {
+   "count": 1,
+   "result": {
+    "value": [
+     "你好世界"
+    ]
+   },
+   "text": "你好世界",
+   "weights": null
+  },
+  {
+   "count": 2,
+   "result": {
+    "value": [
+     "這是一段很長的中文句子，",
+     "用來測試字幕分段的行為是否正確。"
+    ]
+   },
+   "text": "這是一段很長的中文句子，用來測試字幕分段的行為是否正確。",
+   "weights": null
+  },
+  {
+   "count": 3,
+   "result": {
+    "value": [
+     "這是一段很長的中文句子，",
+     "用來測試字幕分",
+     "段的行為是否正確。"
+    ]
+   },
+   "text": "這是一段很長的中文句子，用來測試字幕分段的行為是否正確。",
+   "weights": null
+  },
+  {
+   "count": 2,
+   "result": {
+    "value": [
+     "The quick brown fox",
+     "jumps over the lazy dog."
+    ]
+   },
+   "text": "The quick brown fox jumps over the lazy dog.",
+   "weights": null
+  },
+  {
+   "count": 4,
+   "result": {
+    "value": [
+     "The quick",
+     "brown fox",
+     "jumps over the",
+     "lazy dog."
+    ]
+   },
+   "text": "The quick brown fox jumps over the lazy dog.",
+   "weights": null
+  },
+  {
+   "count": 3,
+   "result": {
+    "value": [
+     "第一句。",
+     "第二句！",
+     "第三句？"
+    ]
+   },
+   "text": "第一句。第二句！第三句？",
+   "weights": null
+  },
+  {
+   "count": 2,
+   "result": {
+    "value": [
+     "第一句。第二句！",
+     "第三句？"
+    ]
+   },
+   "text": "第一句。第二句！第三句？",
+   "weights": [
+    3,
+    1
+   ]
+  },
+  {
+   "count": 2,
+   "result": {
+    "value": [
+     "Mr. Smith went",
+     "to Washington."
+    ]
+   },
+   "text": "Mr. Smith went to Washington.",
+   "weights": null
+  },
+  {
+   "count": 3,
+   "result": {
+    "value": [
+     "這是一個沒有標點",
+     "的很長句子需要被",
+     "強制切開處理才行"
+    ]
+   },
+   "text": "這是一個沒有標點的很長句子需要被強制切開處理才行",
+   "weights": null
+  },
+  {
+   "count": 4,
+   "result": {
+    "value": [
+     "a b",
+     "c d",
+     "e f",
+     "g h"
+    ]
+   },
+   "text": "a b c d e f g h",
+   "weights": null
+  },
+  {
+   "count": 3,
+   "result": {
+    "value": [
+     "中文En",
+     "glish混合測",
+     "試句子"
+    ]
+   },
+   "text": "中文English混合測試句子",
+   "weights": [
+    1,
+    2
+   ]
+  },
+  {
+   "count": 5,
+   "result": {
+    "value": [
+     "一二",
+     "三四",
+     "五六",
+     "七八",
+     "九十"
+    ]
+   },
+   "text": "一二三四五六七八九十",
+   "weights": null
+  },
+  {
+   "count": 3,
+   "result": {
+    "value": [
+     "Hello, world!",
+     "How",
+     "are you?"
+    ]
+   },
+   "text": "Hello, world! How are you?",
+   "weights": null
+  },
+  {
+   "count": 5,
+   "result": {
+    "value": [
+     "短",
+     "",
+     "",
+     "",
+     ""
+    ]
+   },
+   "text": "短",
+   "weights": null
+  }
+ ]
+}

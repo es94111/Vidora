@@ -1,0 +1,221 @@
+package downloader
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+// ytDlpTimeout bounds a single extraction. A playlist or a short clip finishes
+// well inside it, and a run that does not is a failure worth reporting.
+const ytDlpTimeout = 30 * time.Minute
+
+// minimalEnv keeps the extractor environment minimal: the proxy is passed
+// explicitly, so an inherited proxy variable would only mean requests that
+// bypass the guard.
+var ytDlpEnv = []string{"PATH", "LANG", "LC_ALL", "TMPDIR", "NO_COLOR"}
+
+// minimalEnv returns only the variables the extractor needs, so an inherited
+// proxy or extractor option cannot route a request around the guard.
+func minimalEnv() []string {
+	env := make([]string, 0, len(ytDlpEnv))
+	for _, name := range ytDlpEnv {
+		if value, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+value)
+		}
+	}
+	return env
+}
+
+// Fetcher runs yt-dlp with every request it makes routed through the guard.
+//
+// The subprocess resolves its own DNS, follows its own redirects and fetches
+// manifests and fragments the caller never names, so it is given a forward
+// proxy rather than a validated URL: a request either leaves through the proxy
+// and reaches a public peer, or it fails.
+type Fetcher struct {
+	// Guard is the address policy. Nil means NewGuard().
+	Guard *Guard
+	// Binary is the yt-dlp executable. Empty means "yt-dlp" on PATH.
+	Binary string
+}
+
+func (fetcher *Fetcher) guard() *Guard {
+	if fetcher == nil || fetcher.Guard == nil {
+		return NewGuard()
+	}
+	return fetcher.Guard
+}
+
+func (fetcher *Fetcher) binary() string {
+	if fetcher == nil || fetcher.Binary == "" {
+		return "yt-dlp"
+	}
+	return fetcher.Binary
+}
+
+// run starts yt-dlp behind a fresh proxy and returns its stdout.
+func (fetcher *Fetcher) run(ctx context.Context, target string, options ...string) ([]byte, error) {
+	guard := fetcher.guard()
+	proxy, err := NewProxy(guard)
+	if err != nil {
+		return nil, &ValidationError{Message: unreachableMessage}
+	}
+	defer proxy.Close()
+
+	ctx, cancel := context.WithTimeout(ctx, ytDlpTimeout)
+	defer cancel()
+
+	args := []string{
+		"--ignore-config",
+		"--no-cache-dir",
+		"--no-warnings",
+		"--quiet",
+		"--socket-timeout", "20",
+		"--retries", "2",
+		"--proxy", proxy.URL(),
+	}
+	args = append(args, options...)
+	args = append(args, "--", target)
+
+	command := exec.CommandContext(ctx, fetcher.binary(), args...)
+	command.Env = minimalEnv()
+	var stdout, stderr bytes.Buffer
+	command.Stdout = &stdout
+	command.Stderr = &stderr
+	if err := command.Run(); err != nil {
+		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+			return nil, ErrMissingYtDlp
+		}
+		return nil, &extractorError{Reason: stderr.String(), Err: err}
+	}
+	return stdout.Bytes(), nil
+}
+
+// extractorError carries the extractor's own diagnosis so Download can tell a
+// size refusal apart from a generic failure.
+type extractorError struct {
+	Reason string
+	Err    error
+}
+
+func (err *extractorError) Error() string {
+	return err.Err.Error()
+}
+
+func (err *extractorError) Unwrap() error {
+	return err.Err
+}
+
+// mentions reports whether the extractor explained the failure with phrase.
+func (err *extractorError) mentions(phrases ...string) bool {
+	lowered := strings.ToLower(err.Reason)
+	for _, phrase := range phrases {
+		if strings.Contains(lowered, strings.ToLower(phrase)) {
+			return true
+		}
+	}
+	return false
+}
+
+// metadata decodes a `--dump-single-json` result. yt-dlp writes NaN and
+// Infinity for non-finite floats, which are not JSON tokens, so they are
+// replaced before decoding.
+func metadata(data []byte) (map[string]any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(sanitizeJSON(data)))
+	decoder.UseNumber()
+	var info any
+	if err := decoder.Decode(&info); err != nil {
+		return nil, err
+	}
+	result, _ := info.(map[string]any)
+	return result, nil
+}
+
+// sanitizeJSON rewrites the non-standard NaN and Infinity tokens yt-dlp emits
+// into null, leaving string contents untouched.
+func sanitizeJSON(data []byte) []byte {
+	out := make([]byte, 0, len(data))
+	inString := false
+	escaped := false
+	for index := 0; index < len(data); index++ {
+		current := data[index]
+		if inString {
+			out = append(out, current)
+			switch {
+			case escaped:
+				escaped = false
+			case current == '\\':
+				escaped = true
+			case current == '"':
+				inString = false
+			}
+			continue
+		}
+		if current == '"' {
+			inString = true
+			out = append(out, current)
+			continue
+		}
+		if width, ok := nonFiniteToken(data[index:]); ok {
+			out = append(out, "null"...)
+			index += width - 1
+			continue
+		}
+		out = append(out, current)
+	}
+	return out
+}
+
+// nonFiniteToken reports the width of a NaN or Infinity token at the start of
+// data, which only counts when it starts a value rather than a word.
+func nonFiniteToken(data []byte) (int, bool) {
+	for _, token := range []string{"-Infinity", "Infinity", "NaN"} {
+		if len(data) < len(token) || string(data[:len(token)]) != token {
+			continue
+		}
+		if len(data) > len(token) {
+			next := data[len(token)]
+			if isWordByte(next) {
+				continue
+			}
+		}
+		return len(token), true
+	}
+	return 0, false
+}
+
+func isWordByte(value byte) bool {
+	return value == '_' || value == '$' ||
+		(value >= '0' && value <= '9') ||
+		(value >= 'A' && value <= 'Z') ||
+		(value >= 'a' && value <= 'z')
+}
+
+// Playlist reads every position of a YouTube playlist without media.
+func (fetcher *Fetcher) Playlist(ctx context.Context, raw string) (*Playlist, error) {
+	target, err := fetcher.guard().Follow(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	output, err := fetcher.run(ctx, target,
+		"--flat-playlist", "--dump-single-json", "--skip-download",
+	)
+	if err != nil {
+		if errors.Is(err, ErrMissingYtDlp) {
+			return nil, err
+		}
+		return nil, ErrNotPlaylist
+	}
+	info, err := metadata(output)
+	if err != nil {
+		return nil, ErrNotPlaylist
+	}
+	return BuildPlaylist(info)
+}

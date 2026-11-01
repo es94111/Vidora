@@ -1,0 +1,261 @@
+// Package ai ports the Ask AI text handling: the one-request context budget,
+// transcript retrieval, follow-up question normalisation, model reply parsing
+// and the provider clients.
+package ai
+
+import (
+	"os"
+	"strconv"
+	"strings"
+)
+
+// Roughly four characters per token for Chinese and English prose, which is
+// close enough to keep a request inside a provider's window without pretending
+// to be an exact tokenizer.
+const CharsPerToken = 4
+
+// DefaultBudgetTokens is the request budget when the environment says nothing.
+const DefaultBudgetTokens = 8000
+
+// ReservedOutputTokens keeps room for the answer itself; the context may never
+// take the whole window.
+const ReservedOutputTokens = 1500
+
+// MinUsefulTokens is the smallest shortened part worth reading; anything
+// shorter is left out whole instead of cut to a stub.
+const MinUsefulTokens = 200
+
+// KeepOrder is the order parts are kept in. Web results are the least tied to
+// this video, so they are given up first.
+var KeepOrder = []string{"cues", "transcript", "summary", "history", "web"}
+
+// PartOrder is the order parts are given up in, the reverse of KeepOrder.
+var PartOrder = reversed(KeepOrder)
+
+// PartLabels are the reader-facing names used by Report.
+var PartLabels = map[string]string{
+	"web":        "網路搜尋結果",
+	"history":    "先前的對話",
+	"summary":    "影片摘要",
+	"transcript": "整部逐字稿",
+	"cues":       "字幕片段",
+}
+
+// BudgetEnv names the environment variable that overrides the budget.
+const BudgetEnv = "VIDORA_ASK_BUDGET_TOKENS"
+
+// EstimateTokens is the likely token count of a piece of text.
+func EstimateTokens(text string) int {
+	length := len([]rune(text))
+	if length == 0 {
+		return 0
+	}
+	return (length + CharsPerToken - 1) / CharsPerToken
+}
+
+// BudgetTokens reads the token budget of one request from the environment.
+func BudgetTokens(total *int) int {
+	value := DefaultBudgetTokens
+	if total != nil {
+		value = *total
+	} else if raw := strings.TrimSpace(os.Getenv(BudgetEnv)); digits(raw) {
+		// A zero budget is not a budget, so it means “unset”.
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			value = parsed
+		}
+	}
+	floor := ReservedOutputTokens + 500
+	if value < floor {
+		return floor
+	}
+	return value
+}
+
+// DroppedPart is one part that did not fit, and why.
+type DroppedPart struct {
+	Part   string `json:"part"`
+	Reason string `json:"reason"`
+}
+
+// Budget is the shared allowance of one request.
+type Budget struct {
+	Total         int
+	ContextLimit  int
+	parts         map[string]budgetPart
+	kept          map[string]string
+	Dropped       []DroppedPart
+	partOrderSeen []string
+}
+
+type budgetPart struct {
+	text     string
+	tokens   int
+	required bool
+}
+
+// NewBudget builds the allowance of one request.
+func NewBudget(total *int) *Budget {
+	value := BudgetTokens(total)
+	limit := value - ReservedOutputTokens
+	if limit < 0 {
+		limit = 0
+	}
+	return &Budget{Total: value, ContextLimit: limit, parts: map[string]budgetPart{}, kept: map[string]string{}}
+}
+
+// Add puts one part into the budget, replacing an earlier text of that name.
+func (b *Budget) Add(name, text string, required bool) *Budget {
+	if _, present := b.parts[name]; !present {
+		b.partOrderSeen = append(b.partOrderSeen, name)
+	}
+	b.parts[name] = budgetPart{text: text, tokens: EstimateTokens(text), required: required}
+	return b
+}
+
+// Allocate fits the parts into the budget and reports what was left out.
+//
+// Required parts are always kept and trimmed only when they alone are larger
+// than the whole request. Optional parts are kept in KeepOrder: one that fits
+// whole is kept, one that is too large is shortened to what is left, and one
+// with no room at all is left out.
+func (b *Budget) Allocate() map[string]string {
+	b.kept = map[string]string{}
+	b.Dropped = []DroppedPart{}
+	room := b.ContextLimit
+	for _, name := range b.partOrderSeen {
+		part := b.parts[name]
+		if !part.required {
+			continue
+		}
+		if part.tokens <= room {
+			b.kept[name] = part.text
+			room -= part.tokens
+			continue
+		}
+		if room > 0 {
+			b.kept[name] = headRunes(part.text, room*CharsPerToken)
+			b.Dropped = append(b.Dropped, DroppedPart{Part: name, Reason: "shortened"})
+		}
+		room = 0
+	}
+	for _, name := range KeepOrder {
+		part, present := b.parts[name]
+		if !present || part.required || part.text == "" {
+			continue
+		}
+		if room <= 0 {
+			b.Dropped = append(b.Dropped, DroppedPart{Part: name, Reason: "omitted"})
+			continue
+		}
+		if part.tokens <= room {
+			b.kept[name] = part.text
+			room -= part.tokens
+			continue
+		}
+		if room >= MinUsefulTokens {
+			b.kept[name] = headRunes(part.text, room*CharsPerToken)
+			room = 0
+			b.Dropped = append(b.Dropped, DroppedPart{Part: name, Reason: "shortened"})
+		} else {
+			b.Dropped = append(b.Dropped, DroppedPart{Part: name, Reason: "omitted"})
+		}
+	}
+	b.sortDropped()
+	return b.kept
+}
+
+// Report is the readable line about what did not fit into the request.
+func (b *Budget) Report() string {
+	if len(b.Dropped) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(b.Dropped))
+	for _, item := range b.Dropped {
+		label, known := PartLabels[item.Part]
+		if !known {
+			label = item.Part
+		}
+		reason := "略過"
+		if item.Reason == "shortened" {
+			reason = "縮短"
+		}
+		parts = append(parts, label+"（"+reason+"）")
+	}
+	return "這次送出的內容超過長度上限，" + strings.Join(parts, "、") + "已被縮短或略過。"
+}
+
+// UsedTokens is how much of the budget the kept parts take.
+func (b *Budget) UsedTokens() int {
+	total := 0
+	for _, text := range b.kept {
+		total += EstimateTokens(text)
+	}
+	return total
+}
+
+// Kept is the text that survived Allocate.
+func (b *Budget) Kept(name string) string { return b.kept[name] }
+
+func (b *Budget) sortDropped() {
+	rank := func(name string) int {
+		for index, part := range PartOrder {
+			if part == name {
+				return index
+			}
+		}
+		return -1
+	}
+	ordered := make([]DroppedPart, len(b.Dropped))
+	copy(ordered, b.Dropped)
+	// Python's sort is stable and unknown names rank 0, so they stay in front.
+	insertionSort(ordered, func(left, right DroppedPart) bool {
+		leftRank, rightRank := rank(left.Part), rank(right.Part)
+		if leftRank < 0 {
+			leftRank = 0
+		}
+		if rightRank < 0 {
+			rightRank = 0
+		}
+		return leftRank < rightRank
+	})
+	b.Dropped = ordered
+}
+
+func insertionSort(items []DroppedPart, less func(left, right DroppedPart) bool) {
+	for index := 1; index < len(items); index++ {
+		for current := index; current > 0 && less(items[current], items[current-1]); current-- {
+			items[current], items[current-1] = items[current-1], items[current]
+		}
+	}
+}
+
+func reversed(values []string) []string {
+	out := make([]string, 0, len(values))
+	for index := len(values) - 1; index >= 0; index-- {
+		out = append(out, values[index])
+	}
+	return out
+}
+
+func digits(value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, r := range value {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func headRunes(value string, limit int) string {
+	runes := []rune(value)
+	if limit >= len(runes) {
+		return value
+	}
+	if limit < 0 {
+		return ""
+	}
+	return string(runes[:limit])
+}

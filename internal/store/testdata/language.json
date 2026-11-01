@@ -1,0 +1,820 @@
+{
+ "language": {
+  "catalogue": [
+   {
+    "code": "en",
+    "id": "en",
+    "label": "英文",
+    "label_en": "English"
+   },
+   {
+    "code": "zh",
+    "id": "zh",
+    "label": "中文",
+    "label_en": "Chinese"
+   },
+   {
+    "code": "ja",
+    "id": "ja",
+    "label": "日文",
+    "label_en": "Japanese"
+   },
+   {
+    "code": "ko",
+    "id": "ko",
+    "label": "韓文",
+    "label_en": "Korean"
+   },
+   {
+    "code": "fr",
+    "id": "fr",
+    "label": "法文",
+    "label_en": "French"
+   },
+   {
+    "code": "de",
+    "id": "de",
+    "label": "德文",
+    "label_en": "German"
+   },
+   {
+    "code": "es",
+    "id": "es-ES",
+    "label": "西班牙文（西班牙）",
+    "label_en": "Spanish (Spain)"
+   },
+   {
+    "code": "es",
+    "id": "es-MX",
+    "label": "西班牙文（墨西哥）",
+    "label_en": "Spanish (Mexico)"
+   },
+   {
+    "code": "pt",
+    "id": "pt-BR",
+    "label": "葡萄牙文（巴西）",
+    "label_en": "Portuguese (Brazil)"
+   },
+   {
+    "code": "pt",
+    "id": "pt-PT",
+    "label": "葡萄牙文（葡萄牙）",
+    "label_en": "Portuguese (Portugal)"
+   },
+   {
+    "code": "it",
+    "id": "it",
+    "label": "義大利文",
+    "label_en": "Italian"
+   },
+   {
+    "code": "ru",
+    "id": "ru",
+    "label": "俄文",
+    "label_en": "Russian"
+   },
+   {
+    "code": "vi",
+    "id": "vi",
+    "label": "越南文",
+    "label_en": "Vietnamese"
+   },
+   {
+    "code": "th",
+    "id": "th",
+    "label": "泰文",
+    "label_en": "Thai"
+   },
+   {
+    "code": "id",
+    "id": "id",
+    "label": "印尼文",
+    "label_en": "Indonesian"
+   },
+   {
+    "code": "ms",
+    "id": "ms",
+    "label": "馬來文",
+    "label_en": "Malay"
+   },
+   {
+    "code": "tl",
+    "id": "tl",
+    "label": "菲律賓文",
+    "label_en": "Filipino"
+   },
+   {
+    "code": "hi",
+    "id": "hi",
+    "label": "印地文",
+    "label_en": "Hindi"
+   },
+   {
+    "code": "ar",
+    "id": "ar",
+    "label": "阿拉伯文",
+    "label_en": "Arabic"
+   },
+   {
+    "code": "tr",
+    "id": "tr",
+    "label": "土耳其文",
+    "label_en": "Turkish"
+   },
+   {
+    "code": "nl",
+    "id": "nl",
+    "label": "荷蘭文",
+    "label_en": "Dutch"
+   },
+   {
+    "code": "pl",
+    "id": "pl",
+    "label": "波蘭文",
+    "label_en": "Polish"
+   },
+   {
+    "code": "sv",
+    "id": "sv",
+    "label": "瑞典文",
+    "label_en": "Swedish"
+   },
+   {
+    "code": "da",
+    "id": "da",
+    "label": "丹麥文",
+    "label_en": "Danish"
+   },
+   {
+    "code": "no",
+    "id": "nb",
+    "label": "挪威文",
+    "label_en": "Norwegian"
+   },
+   {
+    "code": "fi",
+    "id": "fi",
+    "label": "芬蘭文",
+    "label_en": "Finnish"
+   },
+   {
+    "code": "uk",
+    "id": "uk",
+    "label": "烏克蘭文",
+    "label_en": "Ukrainian"
+   },
+   {
+    "code": "cs",
+    "id": "cs",
+    "label": "捷克文",
+    "label_en": "Czech"
+   },
+   {
+    "code": "el",
+    "id": "el",
+    "label": "希臘文",
+    "label_en": "Greek"
+   },
+   {
+    "code": "he",
+    "id": "he",
+    "label": "希伯來文",
+    "label_en": "Hebrew"
+   },
+   {
+    "code": "hu",
+    "id": "hu",
+    "label": "匈牙利文",
+    "label_en": "Hungarian"
+   },
+   {
+    "code": "ro",
+    "id": "ro",
+    "label": "羅馬尼亞文",
+    "label_en": "Romanian"
+   }
+  ],
+  "constants": {
+   "default_mode": "auto",
+   "max_candidates": 4,
+   "modes": [
+    "auto",
+    "fixed",
+    "candidates"
+   ]
+  },
+  "described": [
+   {
+    "detected": "",
+    "outcome": {
+     "value": {
+      "candidate_codes": [
+       "es"
+      ],
+      "code": "",
+      "detected": "",
+      "detected_label": "",
+      "ids": [
+       "es-ES",
+       "es-MX"
+      ],
+      "labels": [
+       "西班牙文（西班牙）",
+       "西班牙文（墨西哥）"
+      ],
+      "mismatch": false,
+      "mode": "candidates"
+     }
+    },
+    "selection": "candidates"
+   },
+   {
+    "detected": "es",
+    "outcome": {
+     "value": {
+      "candidate_codes": [
+       "es"
+      ],
+      "code": "",
+      "detected": "es",
+      "detected_label": "西班牙文（西班牙）",
+      "ids": [
+       "es-ES",
+       "es-MX"
+      ],
+      "labels": [
+       "西班牙文（西班牙）",
+       "西班牙文（墨西哥）"
+      ],
+      "mismatch": false,
+      "mode": "candidates"
+     }
+    },
+    "selection": "candidates"
+   },
+   {
+    "detected": "ja",
+    "outcome": {
+     "value": {
+      "candidate_codes": [
+       "es"
+      ],
+      "code": "",
+      "detected": "ja",
+      "detected_label": "日文",
+      "ids": [
+       "es-ES",
+       "es-MX"
+      ],
+      "labels": [
+       "西班牙文（西班牙）",
+       "西班牙文（墨西哥）"
+      ],
+      "mismatch": true,
+      "mode": "candidates"
+     }
+    },
+    "selection": "candidates"
+   },
+   {
+    "detected": "",
+    "outcome": {
+     "value": {
+      "candidate_codes": [
+       "es"
+      ],
+      "code": "",
+      "detected": "",
+      "detected_label": "",
+      "ids": [
+       "es-ES",
+       "es-MX"
+      ],
+      "labels": [
+       "西班牙文（西班牙）",
+       "西班牙文（墨西哥）"
+      ],
+      "mismatch": false,
+      "mode": "candidates"
+     }
+    },
+    "selection": "candidates"
+   },
+   {
+    "detected": "es",
+    "outcome": {
+     "value": {
+      "candidate_codes": [
+       "es"
+      ],
+      "code": "",
+      "detected": "es",
+      "detected_label": "西班牙文（西班牙）",
+      "ids": [
+       "es-ES",
+       "es-MX"
+      ],
+      "labels": [
+       "西班牙文（西班牙）",
+       "西班牙文（墨西哥）"
+      ],
+      "mismatch": false,
+      "mode": "candidates"
+     }
+    },
+    "selection": "candidates"
+   },
+   {
+    "detected": "ja",
+    "outcome": {
+     "value": {
+      "candidate_codes": [
+       "es"
+      ],
+      "code": "",
+      "detected": "ja",
+      "detected_label": "日文",
+      "ids": [
+       "es-ES",
+       "es-MX"
+      ],
+      "labels": [
+       "西班牙文（西班牙）",
+       "西班牙文（墨西哥）"
+      ],
+      "mismatch": true,
+      "mode": "candidates"
+     }
+    },
+    "selection": "candidates"
+   },
+   {
+    "detected": "",
+    "outcome": {
+     "error": {
+      "message": "指定單一語言時必須選擇一種語言。",
+      "type": "LanguageSelectionError"
+     }
+    },
+    "selection": "fixed"
+   },
+   {
+    "detected": "es",
+    "outcome": {
+     "error": {
+      "message": "指定單一語言時必須選擇一種語言。",
+      "type": "LanguageSelectionError"
+     }
+    },
+    "selection": "fixed"
+   },
+   {
+    "detected": "ja",
+    "outcome": {
+     "error": {
+      "message": "指定單一語言時必須選擇一種語言。",
+      "type": "LanguageSelectionError"
+     }
+    },
+    "selection": "fixed"
+   }
+  ],
+  "labels": {
+   "by_id": [
+    "中文",
+    "西班牙文（墨西哥）",
+    "",
+    "",
+    ""
+   ],
+   "code_of": [
+    "es",
+    "pt",
+    "",
+    ""
+   ],
+   "for_code": [
+    "西班牙文（西班牙）",
+    "西班牙文（西班牙）",
+    "日文",
+    "",
+    ""
+   ]
+  },
+  "resolved": [
+   {
+    "outcome": {
+     "value": {
+      "candidate_codes": [],
+      "code": "",
+      "ids": [],
+      "mode": "auto",
+      "verify": false
+     }
+    },
+    "selection": {}
+   },
+   {
+    "outcome": {
+     "value": {
+      "candidate_codes": [],
+      "code": "",
+      "ids": [],
+      "mode": "auto",
+      "verify": false
+     }
+    },
+    "selection": {
+     "ids": [
+      "zh",
+      "en"
+     ],
+     "mode": "AUTO"
+    }
+   },
+   {
+    "outcome": {
+     "value": {
+      "candidate_codes": [],
+      "code": "zh",
+      "ids": [
+       "zh"
+      ],
+      "mode": "fixed",
+      "verify": false
+     }
+    },
+    "selection": {
+     "ids": [
+      "zh"
+     ],
+     "mode": "fixed"
+    }
+   },
+   {
+    "outcome": {
+     "error": {
+      "message": "指定單一語言時必須選擇一種語言。",
+      "type": "LanguageSelectionError"
+     }
+    },
+    "selection": {
+     "ids": [
+      "zh",
+      "en"
+     ],
+     "mode": "fixed"
+    }
+   },
+   {
+    "outcome": {
+     "error": {
+      "message": "指定單一語言時必須選擇一種語言。",
+      "type": "LanguageSelectionError"
+     }
+    },
+    "selection": {
+     "ids": [],
+     "mode": "fixed"
+    }
+   },
+   {
+    "outcome": {
+     "value": {
+      "candidate_codes": [
+       "zh",
+       "en"
+      ],
+      "code": "",
+      "ids": [
+       "zh",
+       "en"
+      ],
+      "mode": "candidates",
+      "verify": true
+     }
+    },
+    "selection": {
+     "ids": [
+      "zh",
+      "en"
+     ],
+     "mode": "candidates"
+    }
+   },
+   {
+    "outcome": {
+     "error": {
+      "message": "候選語言至少需要兩種。",
+      "type": "LanguageSelectionError"
+     }
+    },
+    "selection": {
+     "ids": [
+      "zh"
+     ],
+     "mode": "candidates"
+    }
+   },
+   {
+    "outcome": {
+     "error": {
+      "message": "候選語言最多 4 種。",
+      "type": "LanguageSelectionError"
+     }
+    },
+    "selection": {
+     "ids": [
+      "zh",
+      "en",
+      "ja",
+      "ko",
+      "fr"
+     ],
+     "mode": "candidates"
+    }
+   },
+   {
+    "outcome": {
+     "value": {
+      "candidate_codes": [
+       "zh",
+       "en"
+      ],
+      "code": "",
+      "ids": [
+       "zh",
+       "en"
+      ],
+      "mode": "candidates",
+      "verify": true
+     }
+    },
+    "selection": {
+     "ids": [
+      "zh",
+      "zh",
+      "en"
+     ],
+     "mode": "candidates"
+    }
+   },
+   {
+    "outcome": {
+     "value": {
+      "candidate_codes": [
+       "es"
+      ],
+      "code": "",
+      "ids": [
+       "es-ES",
+       "es-MX"
+      ],
+      "mode": "candidates",
+      "verify": true
+     }
+    },
+    "selection": {
+     "ids": [
+      "es-ES",
+      "es-MX"
+     ],
+     "mode": "candidates"
+    }
+   },
+   {
+    "outcome": {
+     "error": {
+      "message": "語言模式不正確。",
+      "type": "LanguageSelectionError"
+     }
+    },
+    "selection": {
+     "ids": [],
+     "mode": "weird"
+    }
+   },
+   {
+    "outcome": {
+     "error": {
+      "message": "不支援的語言代碼：xx",
+      "type": "LanguageSelectionError"
+     }
+    },
+    "selection": {
+     "ids": [
+      "xx"
+     ],
+     "mode": "fixed"
+    }
+   },
+   {
+    "outcome": {
+     "value": {
+      "candidate_codes": [],
+      "code": "zh",
+      "ids": [
+       "zh"
+      ],
+      "mode": "fixed",
+      "verify": false
+     }
+    },
+    "selection": {
+     "ids": "zh",
+     "mode": "fixed"
+    }
+   },
+   {
+    "outcome": {
+     "error": {
+      "message": "語言清單必須是陣列。",
+      "type": "LanguageSelectionError"
+     }
+    },
+    "selection": {
+     "ids": {
+      "zh": true
+     },
+     "mode": "fixed"
+    }
+   }
+  ],
+  "summaries": [
+   {
+    "outcome": {
+     "value": "auto"
+    },
+    "selection": {}
+   },
+   {
+    "outcome": {
+     "value": "auto"
+    },
+    "selection": {
+     "ids": [
+      "zh",
+      "en"
+     ],
+     "mode": "AUTO"
+    }
+   },
+   {
+    "outcome": {
+     "value": "zh"
+    },
+    "selection": {
+     "ids": [
+      "zh"
+     ],
+     "mode": "fixed"
+    }
+   },
+   {
+    "outcome": {
+     "error": {
+      "message": "指定單一語言時必須選擇一種語言。",
+      "type": "LanguageSelectionError"
+     }
+    },
+    "selection": {
+     "ids": [
+      "zh",
+      "en"
+     ],
+     "mode": "fixed"
+    }
+   },
+   {
+    "outcome": {
+     "error": {
+      "message": "指定單一語言時必須選擇一種語言。",
+      "type": "LanguageSelectionError"
+     }
+    },
+    "selection": {
+     "ids": [],
+     "mode": "fixed"
+    }
+   },
+   {
+    "outcome": {
+     "value": "zh,en"
+    },
+    "selection": {
+     "ids": [
+      "zh",
+      "en"
+     ],
+     "mode": "candidates"
+    }
+   },
+   {
+    "outcome": {
+     "error": {
+      "message": "候選語言至少需要兩種。",
+      "type": "LanguageSelectionError"
+     }
+    },
+    "selection": {
+     "ids": [
+      "zh"
+     ],
+     "mode": "candidates"
+    }
+   },
+   {
+    "outcome": {
+     "error": {
+      "message": "候選語言最多 4 種。",
+      "type": "LanguageSelectionError"
+     }
+    },
+    "selection": {
+     "ids": [
+      "zh",
+      "en",
+      "ja",
+      "ko",
+      "fr"
+     ],
+     "mode": "candidates"
+    }
+   },
+   {
+    "outcome": {
+     "value": "zh,en"
+    },
+    "selection": {
+     "ids": [
+      "zh",
+      "zh",
+      "en"
+     ],
+     "mode": "candidates"
+    }
+   },
+   {
+    "outcome": {
+     "value": "es-ES,es-MX"
+    },
+    "selection": {
+     "ids": [
+      "es-ES",
+      "es-MX"
+     ],
+     "mode": "candidates"
+    }
+   },
+   {
+    "outcome": {
+     "error": {
+      "message": "語言模式不正確。",
+      "type": "LanguageSelectionError"
+     }
+    },
+    "selection": {
+     "ids": [],
+     "mode": "weird"
+    }
+   },
+   {
+    "outcome": {
+     "error": {
+      "message": "不支援的語言代碼：xx",
+      "type": "LanguageSelectionError"
+     }
+    },
+    "selection": {
+     "ids": [
+      "xx"
+     ],
+     "mode": "fixed"
+    }
+   },
+   {
+    "outcome": {
+     "value": "zh"
+    },
+    "selection": {
+     "ids": "zh",
+     "mode": "fixed"
+    }
+   },
+   {
+    "outcome": {
+     "error": {
+      "message": "語言清單必須是陣列。",
+      "type": "LanguageSelectionError"
+     }
+    },
+    "selection": {
+     "ids": {
+      "zh": true
+     },
+     "mode": "fixed"
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,760 @@
+{
+ "cancel": {
+  "cancelled": null,
+  "claimed": null,
+  "flag": true,
+  "requested": {
+   "attempt": 0,
+   "auto_process": false,
+   "cancel_requested": true,
+   "checkpoint": {},
+   "checkpoint_json": "{}",
+   "created_at": "<ts>",
+   "error": "",
+   "finished_at": "<ts>",
+   "glossary": [
+    {
+     "note": "",
+     "source": "GPU",
+     "target": "圖形處理器"
+    },
+    {
+     "note": "品牌",
+     "source": "Vidora",
+     "target": "維多拉"
+    }
+   ],
+   "glossary_json": "[{\"source\": \"GPU\", \"target\": \"圖形處理器\", \"note\": \"\"}, {\"source\": \"Vidora\", \"target\": \"維多拉\", \"note\": \"品牌\"}]",
+   "id": "<job>",
+   "input_revision": 0,
+   "kind": "pipeline",
+   "language": "",
+   "lease_expires_at": null,
+   "lease_owner": "",
+   "membership_cancel_on_requeue": 0,
+   "owner": "owner@example.com",
+   "params": {},
+   "params_json": "{}",
+   "progress": 0,
+   "result_asset_id": null,
+   "started_at": null,
+   "status": "cancelled",
+   "step": "已取消",
+   "updated_at": "<ts>",
+   "video_id": "<video>"
+  }
+ },
+ "conflict": "這部影片已在處理中。",
+ "constants": {
+  "lease_seconds": 120,
+  "max_job_detail_bytes": 16000,
+  "max_job_event_bytes": 2000,
+  "max_lexicon_entries": 500,
+  "max_lexicon_source": 120,
+  "statuses": [
+   "queued",
+   "running",
+   "completed",
+   "failed",
+   "cancelled"
+  ]
+ },
+ "create": {
+  "active_ids": [
+   "<job>"
+  ],
+  "all_count": 1,
+  "created": {
+   "attempt": 0,
+   "auto_process": true,
+   "cancel_requested": false,
+   "checkpoint": {},
+   "checkpoint_json": "{}",
+   "created_at": "<ts>",
+   "error": "",
+   "finished_at": null,
+   "glossary": [],
+   "glossary_json": "[]",
+   "id": "<job>",
+   "input_revision": 0,
+   "kind": "pipeline",
+   "language": "zh-TW",
+   "lease_expires_at": null,
+   "lease_owner": "",
+   "membership_cancel_on_requeue": 0,
+   "owner": "owner@example.com",
+   "params": {
+    "corrections": {
+     "seg-1": "校正"
+    },
+    "model": "small",
+    "translate": true
+   },
+   "params_json": "{\"model\": \"small\", \"translate\": true, \"corrections\": {\"seg-1\": \"校正\"}}",
+   "progress": 0,
+   "result_asset_id": null,
+   "started_at": null,
+   "status": "queued",
+   "step": "等待處理",
+   "updated_at": "<ts>",
+   "video_id": "<video>"
+  },
+  "event": {
+   "created_at": "<ts>",
+   "id": "<event>",
+   "job_id": "<job>",
+   "level": "info",
+   "message": "工作已排入佇列。",
+   "stage": "等待處理"
+  },
+  "latest": {
+   "attempt": 0,
+   "auto_process": true,
+   "cancel_requested": false,
+   "checkpoint": {},
+   "checkpoint_json": "{}",
+   "created_at": "<ts>",
+   "error": "",
+   "finished_at": null,
+   "glossary": [],
+   "glossary_json": "[]",
+   "id": "<job>",
+   "input_revision": 0,
+   "kind": "pipeline",
+   "language": "zh-TW",
+   "lease_expires_at": null,
+   "lease_owner": "",
+   "membership_cancel_on_requeue": 0,
+   "owner": "owner@example.com",
+   "params": {
+    "corrections": {
+     "seg-1": "校正"
+    },
+    "model": "small",
+    "translate": true
+   },
+   "params_json": "{\"model\": \"small\", \"translate\": true, \"corrections\": {\"seg-1\": \"校正\"}}",
+   "progress": 0,
+   "result_asset_id": null,
+   "started_at": null,
+   "status": "queued",
+   "step": "等待處理",
+   "updated_at": "<ts>",
+   "video_id": "<video>"
+  }
+ },
+ "events": {
+  "count": 6,
+  "detail_length": 5333,
+  "detail_stage": "錯誤詳細資料",
+  "event_lengths": [
+   8,
+   3,
+   7,
+   12,
+   666,
+   5333
+  ],
+  "limit_clamp": [
+   1,
+   6
+  ],
+  "limits": {
+   "detail": 16000,
+   "event": 2000
+  },
+  "missing_job": null,
+  "ordered": [
+   {
+    "length": 8,
+    "level": "info",
+    "stage": "等待處理"
+   },
+   {
+    "length": 3,
+    "level": "info",
+    "stage": ""
+   },
+   {
+    "length": 7,
+    "level": "warn",
+    "stage": ""
+   },
+   {
+    "length": 12,
+    "level": "info",
+    "stage": ""
+   },
+   {
+    "length": 666,
+    "level": "error",
+    "stage": ""
+   },
+   {
+    "length": 5333,
+    "level": "detail",
+    "stage": "錯誤詳細資料"
+   }
+  ]
+ },
+ "finish": {
+  "events": [
+   {
+    "created_at": "<ts>",
+    "id": "<event>",
+    "job_id": "<job>",
+    "level": "info",
+    "message": "工作已排入佇列。",
+    "stage": "等待處理"
+   }
+  ],
+  "finished": {
+   "attempt": 1,
+   "auto_process": false,
+   "cancel_requested": false,
+   "checkpoint": {},
+   "checkpoint_json": "{}",
+   "created_at": "<ts>",
+   "error": "",
+   "finished_at": "<ts>",
+   "glossary": [
+    {
+     "note": "",
+     "source": "GPU",
+     "target": "圖形處理器"
+    },
+    {
+     "note": "品牌",
+     "source": "Vidora",
+     "target": "維多拉"
+    }
+   ],
+   "glossary_json": "[{\"source\": \"GPU\", \"target\": \"圖形處理器\", \"note\": \"\"}, {\"source\": \"Vidora\", \"target\": \"維多拉\", \"note\": \"品牌\"}]",
+   "id": "<job>",
+   "input_revision": 0,
+   "kind": "pipeline",
+   "language": "",
+   "lease_expires_at": null,
+   "lease_owner": "",
+   "membership_cancel_on_requeue": 0,
+   "owner": "owner@example.com",
+   "params": {},
+   "params_json": "{}",
+   "progress": 0,
+   "result_asset_id": null,
+   "started_at": "<ts>",
+   "status": "completed",
+   "step": "處理完成",
+   "updated_at": "<ts>",
+   "video_id": "<video>"
+  },
+  "stale": null
+ },
+ "glossary": {
+  "attempt": 0,
+  "auto_process": false,
+  "cancel_requested": false,
+  "checkpoint": {},
+  "checkpoint_json": "{}",
+  "created_at": "<ts>",
+  "error": "",
+  "finished_at": null,
+  "glossary": [
+   {
+    "note": "",
+    "source": "gpu",
+    "target": "顯示卡"
+   },
+   {
+    "note": "品牌",
+    "source": "Vidora",
+    "target": "維多拉"
+   }
+  ],
+  "glossary_json": "[{\"source\": \"gpu\", \"target\": \"顯示卡\", \"note\": \"\"}, {\"source\": \"Vidora\", \"target\": \"維多拉\", \"note\": \"品牌\"}]",
+  "id": "<job>",
+  "input_revision": 0,
+  "kind": "pipeline",
+  "language": "",
+  "lease_expires_at": null,
+  "lease_owner": "",
+  "membership_cancel_on_requeue": 0,
+  "owner": "owner@example.com",
+  "params": {},
+  "params_json": "{}",
+  "progress": 0,
+  "result_asset_id": null,
+  "started_at": null,
+  "status": "queued",
+  "step": "等待處理",
+  "updated_at": "<ts>",
+  "video_id": "<video>"
+ },
+ "language_limits": {
+  "attempt": 0,
+  "auto_process": false,
+  "cancel_requested": false,
+  "checkpoint": {},
+  "checkpoint_json": "{}",
+  "created_at": "<ts>",
+  "error": "",
+  "finished_at": null,
+  "glossary": [],
+  "glossary_json": "[]",
+  "id": "<job>",
+  "input_revision": 0,
+  "kind": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+  "language": "xxxxxxxxxxxxxxxxxxxx",
+  "lease_expires_at": null,
+  "lease_owner": "",
+  "membership_cancel_on_requeue": 0,
+  "owner": "owner@example.com",
+  "params": {},
+  "params_json": "{}",
+  "progress": 0,
+  "result_asset_id": null,
+  "started_at": null,
+  "status": "queued",
+  "step": "等待處理",
+  "updated_at": "<ts>",
+  "video_id": "<video>"
+ },
+ "lease": {
+  "after_reclaim": {
+   "attempt": 1,
+   "auto_process": false,
+   "cancel_requested": false,
+   "checkpoint": {
+    "transcript": "第一段"
+   },
+   "checkpoint_json": "{\"transcript\": \"第一段\"}",
+   "created_at": "<ts>",
+   "error": "",
+   "finished_at": null,
+   "glossary": [
+    {
+     "note": "",
+     "source": "GPU",
+     "target": "圖形處理器"
+    },
+    {
+     "note": "品牌",
+     "source": "Vidora",
+     "target": "維多拉"
+    }
+   ],
+   "glossary_json": "[{\"source\": \"GPU\", \"target\": \"圖形處理器\", \"note\": \"\"}, {\"source\": \"Vidora\", \"target\": \"維多拉\", \"note\": \"品牌\"}]",
+   "id": "<job>",
+   "input_revision": 0,
+   "kind": "pipeline",
+   "language": "",
+   "lease_expires_at": null,
+   "lease_owner": "",
+   "membership_cancel_on_requeue": 0,
+   "owner": "owner@example.com",
+   "params": {},
+   "params_json": "{}",
+   "progress": 40,
+   "result_asset_id": "asset-1",
+   "started_at": "<ts>",
+   "status": "queued",
+   "step": "等待接續處理",
+   "updated_at": "<ts>",
+   "video_id": "<video>"
+  },
+  "checkpoint": {
+   "attempt": 1,
+   "auto_process": false,
+   "cancel_requested": false,
+   "checkpoint": {
+    "transcript": "第一段"
+   },
+   "checkpoint_json": "{\"transcript\": \"第一段\"}",
+   "created_at": "<ts>",
+   "error": "",
+   "finished_at": null,
+   "glossary": [
+    {
+     "note": "",
+     "source": "GPU",
+     "target": "圖形處理器"
+    },
+    {
+     "note": "品牌",
+     "source": "Vidora",
+     "target": "維多拉"
+    }
+   ],
+   "glossary_json": "[{\"source\": \"GPU\", \"target\": \"圖形處理器\", \"note\": \"\"}, {\"source\": \"Vidora\", \"target\": \"維多拉\", \"note\": \"品牌\"}]",
+   "id": "<job>",
+   "input_revision": 0,
+   "kind": "pipeline",
+   "language": "",
+   "lease_expires_at": "<ts>",
+   "lease_owner": "worker-a",
+   "membership_cancel_on_requeue": 0,
+   "owner": "owner@example.com",
+   "params": {},
+   "params_json": "{}",
+   "progress": 40,
+   "result_asset_id": null,
+   "started_at": "<ts>",
+   "status": "running",
+   "step": "轉錄",
+   "updated_at": "<ts>",
+   "video_id": "<video>"
+  },
+  "claimed": {
+   "attempt": 1,
+   "auto_process": false,
+   "cancel_requested": false,
+   "checkpoint": {},
+   "checkpoint_json": "{}",
+   "created_at": "<ts>",
+   "error": "",
+   "finished_at": null,
+   "glossary": [
+    {
+     "note": "",
+     "source": "GPU",
+     "target": "圖形處理器"
+    },
+    {
+     "note": "品牌",
+     "source": "Vidora",
+     "target": "維多拉"
+    }
+   ],
+   "glossary_json": "[{\"source\": \"GPU\", \"target\": \"圖形處理器\", \"note\": \"\"}, {\"source\": \"Vidora\", \"target\": \"維多拉\", \"note\": \"品牌\"}]",
+   "id": "<job>",
+   "input_revision": 0,
+   "kind": "pipeline",
+   "language": "",
+   "lease_expires_at": "<ts>",
+   "lease_owner": "worker-a",
+   "membership_cancel_on_requeue": 0,
+   "owner": "owner@example.com",
+   "params": {},
+   "params_json": "{}",
+   "progress": 0,
+   "result_asset_id": null,
+   "started_at": "<ts>",
+   "status": "running",
+   "step": "等待處理",
+   "updated_at": "<ts>",
+   "video_id": "<video>"
+  },
+  "heartbeat": true,
+  "leases": [
+   [
+    "<job>",
+    "worker-a"
+   ]
+  ],
+  "marked": {
+   "attempt": 1,
+   "auto_process": false,
+   "cancel_requested": false,
+   "checkpoint": {
+    "transcript": "第一段"
+   },
+   "checkpoint_json": "{\"transcript\": \"第一段\"}",
+   "created_at": "<ts>",
+   "error": "",
+   "finished_at": null,
+   "glossary": [
+    {
+     "note": "",
+     "source": "GPU",
+     "target": "圖形處理器"
+    },
+    {
+     "note": "品牌",
+     "source": "Vidora",
+     "target": "維多拉"
+    }
+   ],
+   "glossary_json": "[{\"source\": \"GPU\", \"target\": \"圖形處理器\", \"note\": \"\"}, {\"source\": \"Vidora\", \"target\": \"維多拉\", \"note\": \"品牌\"}]",
+   "id": "<job>",
+   "input_revision": 0,
+   "kind": "pipeline",
+   "language": "",
+   "lease_expires_at": "<ts>",
+   "lease_owner": "worker-a",
+   "membership_cancel_on_requeue": 0,
+   "owner": "owner@example.com",
+   "params": {},
+   "params_json": "{}",
+   "progress": 40,
+   "result_asset_id": "asset-1",
+   "started_at": "<ts>",
+   "status": "running",
+   "step": "轉錄",
+   "updated_at": "<ts>",
+   "video_id": "<video>"
+  },
+  "reclaimed": [
+   "<job>"
+  ],
+  "reported": {
+   "attempt": 1,
+   "auto_process": false,
+   "cancel_requested": false,
+   "checkpoint": {},
+   "checkpoint_json": "{}",
+   "created_at": "<ts>",
+   "error": "",
+   "finished_at": null,
+   "glossary": [
+    {
+     "note": "",
+     "source": "GPU",
+     "target": "圖形處理器"
+    },
+    {
+     "note": "品牌",
+     "source": "Vidora",
+     "target": "維多拉"
+    }
+   ],
+   "glossary_json": "[{\"source\": \"GPU\", \"target\": \"圖形處理器\", \"note\": \"\"}, {\"source\": \"Vidora\", \"target\": \"維多拉\", \"note\": \"品牌\"}]",
+   "id": "<job>",
+   "input_revision": 0,
+   "kind": "pipeline",
+   "language": "",
+   "lease_expires_at": "<ts>",
+   "lease_owner": "worker-a",
+   "membership_cancel_on_requeue": 0,
+   "owner": "owner@example.com",
+   "params": {},
+   "params_json": "{}",
+   "progress": 40,
+   "result_asset_id": null,
+   "started_at": "<ts>",
+   "status": "running",
+   "step": "轉錄",
+   "updated_at": "<ts>",
+   "video_id": "<video>"
+  },
+  "second_claim": null,
+  "stale_checkpoint": null,
+  "stale_heartbeat": false,
+  "stale_update": null
+ },
+ "lease_expiry": [
+  120.0,
+  1.0,
+  120.0,
+  0.5
+ ],
+ "release": {
+  "job": {
+   "attempt": 1,
+   "auto_process": false,
+   "cancel_requested": false,
+   "checkpoint": {},
+   "checkpoint_json": "{}",
+   "created_at": "<ts>",
+   "error": "",
+   "finished_at": null,
+   "glossary": [
+    {
+     "note": "",
+     "source": "GPU",
+     "target": "圖形處理器"
+    },
+    {
+     "note": "品牌",
+     "source": "Vidora",
+     "target": "維多拉"
+    }
+   ],
+   "glossary_json": "[{\"source\": \"GPU\", \"target\": \"圖形處理器\", \"note\": \"\"}, {\"source\": \"Vidora\", \"target\": \"維多拉\", \"note\": \"品牌\"}]",
+   "id": "<job>",
+   "input_revision": 0,
+   "kind": "pipeline",
+   "language": "",
+   "lease_expires_at": null,
+   "lease_owner": "",
+   "membership_cancel_on_requeue": 0,
+   "owner": "owner@example.com",
+   "params": {},
+   "params_json": "{}",
+   "progress": 0,
+   "result_asset_id": null,
+   "started_at": "<ts>",
+   "status": "queued",
+   "step": "等待處理",
+   "updated_at": "<ts>",
+   "video_id": "<video>"
+  },
+  "released": true,
+  "stale": false
+ },
+ "requeue": {
+  "after": {
+   "attempt": 1,
+   "auto_process": false,
+   "cancel_requested": false,
+   "checkpoint": {},
+   "checkpoint_json": "{}",
+   "created_at": "<ts>",
+   "error": "",
+   "finished_at": null,
+   "glossary": [
+    {
+     "note": "",
+     "source": "GPU",
+     "target": "圖形處理器"
+    },
+    {
+     "note": "品牌",
+     "source": "Vidora",
+     "target": "維多拉"
+    }
+   ],
+   "glossary_json": "[{\"source\": \"GPU\", \"target\": \"圖形處理器\", \"note\": \"\"}, {\"source\": \"Vidora\", \"target\": \"維多拉\", \"note\": \"品牌\"}]",
+   "id": "<job>",
+   "input_revision": 0,
+   "kind": "pipeline",
+   "language": "",
+   "lease_expires_at": null,
+   "lease_owner": "",
+   "membership_cancel_on_requeue": 0,
+   "owner": "owner@example.com",
+   "params": {},
+   "params_json": "{}",
+   "progress": 0,
+   "result_asset_id": null,
+   "started_at": "<ts>",
+   "status": "queued",
+   "step": "等待接續處理",
+   "updated_at": "<ts>",
+   "video_id": "<video>"
+  },
+  "cancelled": [],
+  "cancelled_after": {
+   "attempt": 1,
+   "auto_process": false,
+   "cancel_requested": true,
+   "checkpoint": {},
+   "checkpoint_json": "{}",
+   "created_at": "<ts>",
+   "error": "",
+   "finished_at": "<ts>",
+   "glossary": [
+    {
+     "note": "",
+     "source": "GPU",
+     "target": "圖形處理器"
+    },
+    {
+     "note": "品牌",
+     "source": "Vidora",
+     "target": "維多拉"
+    }
+   ],
+   "glossary_json": "[{\"source\": \"GPU\", \"target\": \"圖形處理器\", \"note\": \"\"}, {\"source\": \"Vidora\", \"target\": \"維多拉\", \"note\": \"品牌\"}]",
+   "id": "<job>",
+   "input_revision": 0,
+   "kind": "pipeline",
+   "language": "",
+   "lease_expires_at": null,
+   "lease_owner": "",
+   "membership_cancel_on_requeue": 1,
+   "owner": "owner@example.com",
+   "params": {},
+   "params_json": "{}",
+   "progress": 0,
+   "result_asset_id": null,
+   "started_at": "<ts>",
+   "status": "cancelled",
+   "step": "會員權限已變更",
+   "updated_at": "<ts>",
+   "video_id": "<video>"
+  },
+  "requeued": [
+   "<job>"
+  ]
+ },
+ "retry": {
+  "events": [
+   {
+    "created_at": "<ts>",
+    "id": "<event>",
+    "job_id": "<source>",
+    "level": "info",
+    "message": "工作已排入佇列。",
+    "stage": "等待處理"
+   },
+   {
+    "created_at": "<ts>",
+    "id": "<event>",
+    "job_id": "<source>",
+    "level": "info",
+    "message": "由工作 <job> 重試，沿用原輸入與已完成階段。",
+    "stage": "等待處理"
+   }
+  ],
+  "retried": {
+   "attempt": 0,
+   "auto_process": false,
+   "cancel_requested": false,
+   "checkpoint": {
+    "transcript": "已完成"
+   },
+   "checkpoint_json": "{\"transcript\": \"已完成\"}",
+   "created_at": "<ts>",
+   "error": "",
+   "finished_at": null,
+   "glossary": [
+    {
+     "note": "",
+     "source": "GPU",
+     "target": "圖形處理器"
+    },
+    {
+     "note": "品牌",
+     "source": "Vidora",
+     "target": "維多拉"
+    }
+   ],
+   "glossary_json": "[{\"source\": \"GPU\", \"target\": \"圖形處理器\", \"note\": \"\"}, {\"source\": \"Vidora\", \"target\": \"維多拉\", \"note\": \"品牌\"}]",
+   "id": "<source>",
+   "input_revision": 3,
+   "kind": "pipeline",
+   "language": "",
+   "lease_expires_at": null,
+   "lease_owner": "",
+   "membership_cancel_on_requeue": 0,
+   "owner": "owner@example.com",
+   "params": {
+    "model": "small"
+   },
+   "params_json": "{\"model\": \"small\"}",
+   "progress": 0,
+   "result_asset_id": null,
+   "started_at": null,
+   "status": "queued",
+   "step": "等待處理",
+   "updated_at": "<ts>",
+   "video_id": "<video>"
+  }
+ },
+ "retry_rules": {
+  "bad_finish_status": {
+   "raised": "工作狀態不正確。"
+  },
+  "missing_job": {
+   "raised": null,
+   "returned": false
+  },
+  "missing_video": {
+   "raised": null,
+   "returned": false
+  },
+  "queued_job": {
+   "raised": "只有失敗或已取消的工作可以重試。"
+  }
+ }
+}

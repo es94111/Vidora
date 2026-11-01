@@ -1,0 +1,1036 @@
+// Package segmentation ports vidora/segmentation.py: it splits a bilingual cue
+// into sentence-sized pieces with monotonic timing.
+package segmentation
+
+import (
+	"encoding/json"
+	"math"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/es94111/vidora/internal/textlayout"
+)
+
+// Constants mirrored from vidora/segmentation.py.
+const (
+	DefaultMaxSeconds = 7.0
+	DefaultMaxWidth   = 68
+	MinPieceMS        = 200
+	MaxPiecesPerCue   = 200
+)
+
+// rankPenalty is _RANK_PENALTY.
+var rankPenalty = map[int]int{0: 0, 1: 18, 2: 26, 3: 40}
+
+var sentenceMarks = makeSet("。！？!?…；;．")
+var clauseMarks = makeSet("，,、：:—–")
+var closers = makeSet("”’」』】〕〉》〗〙〞\"')]}）］｝")
+
+var abbreviations = makeWordSet([]string{
+	"mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "mt", "vs", "etc",
+	"e.g", "i.e", "a.m", "p.m", "no", "fig", "al", "inc", "ltd", "co",
+	"dept", "est", "approx", "jan", "feb", "mar", "apr", "jun", "jul",
+	"aug", "sep", "sept", "oct", "nov", "dec",
+})
+
+func makeSet(text string) map[rune]bool {
+	set := make(map[rune]bool, len(text))
+	for _, value := range text {
+		set[value] = true
+	}
+	return set
+}
+
+func makeWordSet(values []string) map[string]bool {
+	set := make(map[string]bool, len(values))
+	for _, value := range values {
+		set[value] = true
+	}
+	return set
+}
+
+// DisplayWidth estimates the visible width with full-width characters
+// counting as two.
+func DisplayWidth(text string) int {
+	total := 0
+	for _, cluster := range textlayout.GraphemeClusters(text, true) {
+		if cluster == "\n" || cluster == "\r" || cluster == "\r\n" || clusterSpace(cluster) {
+			continue
+		}
+		base := clusterBase(cluster)
+		if textlayout.EastAsianWide(base) {
+			total += 2
+		} else {
+			total++
+		}
+	}
+	return total
+}
+
+// clusterSpace mirrors cluster.isspace(): true only when every rune is
+// whitespace and the cluster is not empty.
+func clusterSpace(cluster string) bool {
+	if cluster == "" {
+		return false
+	}
+	for _, value := range cluster {
+		if !textlayout.IsSpace(value) {
+			return false
+		}
+	}
+	return true
+}
+
+// clusterBase is the first rune that is neither an extension nor a ZWJ.
+func clusterBase(cluster string) rune {
+	runes := []rune(cluster)
+	for _, value := range runes {
+		if !textlayout.IsSplitterExtend(value) && value != 0x200D {
+			return value
+		}
+	}
+	return runes[0]
+}
+
+func isWideRune(value rune) bool {
+	code := int(value)
+	return (code >= 0x2E80 && code <= 0x9FFF) ||
+		(code >= 0xF900 && code <= 0xFAFF) ||
+		(code >= 0xFE30 && code <= 0xFE4F) ||
+		(code >= 0xFF00 && code <= 0xFFEF) ||
+		code >= 0x20000
+}
+
+func isPeriodBoundary(runes []rune, index int) bool {
+	var previous rune
+	if index > 0 {
+		previous = runes[index-1]
+	}
+	var following rune
+	if index+1 < len(runes) {
+		following = runes[index+1]
+	}
+	if unicode.IsDigit(previous) && unicode.IsDigit(following) {
+		return false
+	}
+	if following != 0 && !textlayout.IsSpace(following) && !closers[following] &&
+		!sentenceMarks[following] && !isWideRune(following) {
+		return false
+	}
+	start := index
+	for start > 0 && (unicode.IsLetter(runes[start-1]) || strings.ContainsRune(".'’-", runes[start-1])) {
+		start--
+	}
+	token := strings.Trim(strings.ToLower(string(runes[start:index])), ".")
+	if token != "" {
+		parts := strings.Split(token, ".")
+		last := parts[len(parts)-1]
+		if abbreviations[token] || (isAlphaWord(last) && len([]rune(last)) == 1) {
+			return false
+		}
+	}
+	return true
+}
+
+func isAlphaWord(value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, char := range value {
+		if !unicode.IsLetter(char) {
+			return false
+		}
+	}
+	return true
+}
+
+// boundaryRanks maps a code point offset to 0 (sentence), 1 (clause) or 2
+// (whitespace).
+func boundaryRanks(runes []rune) map[int]int {
+	ranks := make(map[int]int, len(runes)/2+1)
+	length := len(runes)
+	index := 0
+	for index < length {
+		char := runes[index]
+		if char == '\n' {
+			ranks[index+1] = 0
+			index++
+			continue
+		}
+		if sentenceMarks[char] {
+			end := index + 1
+			for end < length && sentenceMarks[runes[end]] {
+				end++
+			}
+			for end < length && closers[runes[end]] {
+				end++
+			}
+			ranks[end] = 0
+			index = end
+			continue
+		}
+		if char == '.' {
+			if isPeriodBoundary(runes, index) {
+				end := index + 1
+				for end < length && runes[end] == '.' {
+					end++
+				}
+				for end < length && closers[runes[end]] {
+					end++
+				}
+				ranks[end] = 0
+				index = end
+				continue
+			}
+			index++
+			continue
+		}
+		if clauseMarks[char] {
+			end := index + 1
+			for end < length && clauseMarks[runes[end]] {
+				end++
+			}
+			for end < length && closers[runes[end]] {
+				end++
+			}
+			if current, present := ranks[end]; !present || current > 1 {
+				ranks[end] = 1
+			}
+			index = end
+			continue
+		}
+		if textlayout.IsSpace(char) {
+			end := index + 1
+			for end < length && textlayout.IsSpace(runes[end]) && runes[end] != '\n' {
+				end++
+			}
+			if _, present := ranks[end]; !present {
+				ranks[end] = 2
+			}
+			index = end
+			continue
+		}
+		index++
+	}
+	return ranks
+}
+
+// textLayout is the _TextLayout helper: grapheme bounds, cumulative widths and
+// split candidates for one text field.
+type textLayout struct {
+	text      string
+	runes     []rune
+	bounds    []int
+	widths    []int
+	ranks     map[int]int
+	positions map[int]int
+}
+
+func newTextLayout(text string) *textLayout {
+	clusters := textlayout.GraphemeClusters(text, true)
+	bounds := make([]int, 1, len(clusters)+1)
+	widths := make([]int, 1, len(clusters)+1)
+	position := 0
+	for _, cluster := range clusters {
+		position += len([]rune(cluster))
+		bounds = append(bounds, position)
+		widths = append(widths, widths[len(widths)-1]+DisplayWidth(cluster))
+	}
+	runes := []rune(text)
+	positions := make(map[int]int, len(bounds))
+	for index, offset := range bounds {
+		positions[offset] = index
+	}
+	return &textLayout{
+		text:      text,
+		runes:     runes,
+		bounds:    bounds,
+		widths:    widths,
+		ranks:     boundaryRanks(runes),
+		positions: positions,
+	}
+}
+
+func (item *textLayout) index(offset int) int {
+	if found, present := item.positions[offset]; present {
+		return found
+	}
+	return bisectLeft(item.bounds, offset)
+}
+
+func (item *textLayout) width(start, end int) int {
+	return item.widths[item.index(end)] - item.widths[item.index(start)]
+}
+
+func (item *textLayout) trim(start, end int) (int, int) {
+	for start < end && textlayout.IsSpace(item.runes[start]) {
+		start++
+	}
+	for end > start && textlayout.IsSpace(item.runes[end-1]) {
+		end--
+	}
+	return start, end
+}
+
+func bisectLeft(values []int, target int) int {
+	return sort.SearchInts(values, target)
+}
+
+func bisectRight(values []int, target, lo, hi int) int {
+	for lo < hi {
+		middle := (lo + hi) / 2
+		if target < values[middle] {
+			hi = middle
+		} else {
+			lo = middle + 1
+		}
+	}
+	return lo
+}
+
+func trimmedText(layout *textLayout, span [2]int) string {
+	return strings.TrimSpace(layout.slice(span[0], span[1]))
+}
+
+func (item *textLayout) slice(start, end int) string {
+	return string(item.runes[start:end])
+}
+
+func (item *textLayout) strip(start, end int) string {
+	return strings.TrimSpace(item.slice(start, end))
+}
+
+func sentenceSpans(layout *textLayout) [][2]int {
+	cuts := make([]int, 0, len(layout.ranks))
+	for offset, rank := range layout.ranks {
+		if rank == 0 && offset > 0 && offset < len(layout.runes) {
+			cuts = append(cuts, offset)
+		}
+	}
+	sort.Ints(cuts)
+	spans := make([][2]int, 0, len(cuts)+1)
+	start := 0
+	for _, cut := range cuts {
+		if cut <= start {
+			continue
+		}
+		left, right := layout.trim(start, cut)
+		if left < right {
+			spans = append(spans, [2]int{left, right})
+		}
+		start = cut
+	}
+	left, right := layout.trim(start, len(layout.runes))
+	if left < right {
+		spans = append(spans, [2]int{left, right})
+	}
+	if len(spans) == 0 {
+		left, right = layout.trim(0, len(layout.runes))
+		return [][2]int{{left, right}}
+	}
+	return spans
+}
+
+func widthLimit(layout *textLayout, span [2]int, startMS, endMS int,
+	maxSeconds float64, maxWidth int) int {
+	totalWidth := layout.width(span[0], span[1])
+	duration := endMS - startMS
+	if duration < 1 {
+		duration = 1
+	}
+	if totalWidth <= 0 {
+		return maxWidth
+	}
+	proportional := int(roundHalfEven(float64(totalWidth) * maxSeconds * 1000.0 / float64(duration)))
+	minimum := maxWidth
+	if half := maxInt(16, maxWidth/2); half < minimum {
+		minimum = half
+	}
+	if proportional < minimum {
+		return minimum
+	}
+	if proportional > maxWidth {
+		return maxWidth
+	}
+	return proportional
+}
+
+func roundHalfEven(value float64) float64 {
+	return math.RoundToEven(value)
+}
+
+func splitSpan(layout *textLayout, span [2]int, limit int) [][2]int {
+	start, end := span[0], span[1]
+	if limit <= 0 || layout.width(start, end) <= limit {
+		return [][2]int{span}
+	}
+	pieces := make([][2]int, 0, 4)
+	for layout.width(start, end) > limit {
+		if len(pieces) >= MaxPiecesPerCue {
+			break
+		}
+		startIndex := layout.index(start)
+		endIndex := layout.index(end)
+		allowed := layout.widths[startIndex] + limit
+		maxIndex := bisectRight(layout.widths, allowed, startIndex+1, endIndex+1) - 1
+		maxIndex = maxInt(startIndex+1, minInt(maxIndex, endIndex-1))
+		maxOffset := layout.bounds[maxIndex]
+		minWidth := maxInt(1, int(float64(limit)*0.35))
+		bestOffset := -1
+		bestRank := 0
+		for offset, rank := range layout.ranks {
+			if offset <= start || offset > maxOffset {
+				continue
+			}
+			if layout.width(start, offset) < minWidth {
+				continue
+			}
+			if bestOffset < 0 || rank < bestRank || (rank == bestRank && offset > bestOffset) {
+				bestOffset, bestRank = offset, rank
+			}
+		}
+		cut := maxOffset
+		if bestOffset >= 0 {
+			cut = bestOffset
+		}
+		if layout.width(cut, end) < minWidth && layout.width(start, end) <= int(float64(limit)*1.35) {
+			cut = end
+		}
+		cut = maxInt(cut, layout.bounds[startIndex+1])
+		left, right := layout.trim(start, cut)
+		if left < right {
+			pieces = append(pieces, [2]int{left, right})
+		}
+		start = cut
+	}
+	left, right := layout.trim(start, end)
+	if left < right {
+		pieces = append(pieces, [2]int{left, right})
+	}
+	if len(pieces) == 0 {
+		return [][2]int{span}
+	}
+	return pieces
+}
+
+func capSpans(spans [][2]int, durationMS int) [][2]int {
+	maximum := maxInt(1, minInt(MaxPiecesPerCue, maxInt(1, durationMS)/MinPieceMS))
+	if len(spans) <= maximum {
+		return spans
+	}
+	merged := append([][2]int(nil), spans[:maximum-1]...)
+	merged = append(merged, [2]int{spans[maximum-1][0], spans[len(spans)-1][1]})
+	return merged
+}
+
+func proportionalTimes(layout *textLayout, spans [][2]int, startMS, endMS int) [][2]int {
+	count := len(spans)
+	if count <= 1 {
+		return [][2]int{{startMS, endMS}}
+	}
+	widths := make([]int, count)
+	total := 0
+	for index, span := range spans {
+		widths[index] = layout.width(span[0], span[1])
+		if widths[index] < 1 {
+			widths[index] = 1
+		}
+		total += widths[index]
+	}
+	times := make([][2]int, 0, count)
+	previous := startMS
+	cumulative := 0
+	for index, width := range widths {
+		cumulative += width
+		var boundary int
+		if index == count-1 {
+			boundary = endMS
+		} else {
+			boundary = startMS + int(roundHalfEven(float64(endMS-startMS)*float64(cumulative)/float64(total)))
+			boundary = maxInt(previous+1, minInt(boundary, endMS-(count-index-1)))
+		}
+		times = append(times, [2]int{previous, boundary})
+		previous = boundary
+	}
+	times[count-1] = [2]int{times[count-1][0], endMS}
+	return times
+}
+
+func wordChar(value rune) bool {
+	return unicode.IsLetter(value) || unicode.IsNumber(value)
+}
+
+func findWord(text, needle string, cursor int) int {
+	lowered := strings.ToLower(text)
+	target := strings.ToLower(needle)
+	position := strings.Index(lowered[cursor:], target)
+	if position >= 0 {
+		position += cursor
+	}
+	ascii := true
+	for _, char := range needle {
+		if char >= 128 {
+			ascii = false
+			break
+		}
+	}
+	if needle == "" || !ascii {
+		return position
+	}
+	needleRunes := []rune(needle)
+	textRunes := []rune(text)
+	for position >= 0 {
+		before := ' '
+		if position > 0 {
+			before = textRunes[position-1]
+		}
+		after := ' '
+		if position+len(needle) < len(textRunes) {
+			after = textRunes[position+len(needle)]
+		}
+		if !(wordChar(before) && wordChar(needleRunes[0])) &&
+			!(wordChar(after) && wordChar(needleRunes[len(needleRunes)-1])) {
+			return position
+		}
+		next := strings.Index(lowered[position+1:], target)
+		if next < 0 {
+			return -1
+		}
+		position += 1 + next
+	}
+	return -1
+}
+
+type wordTiming struct {
+	Text    string
+	StartMS int
+	EndMS   int
+}
+
+func coerceWords(raw any) []wordTiming {
+	words := make([]wordTiming, 0, 4)
+	items, ok := raw.([]any)
+	if !ok {
+		if typed, direct := raw.([]map[string]any); direct {
+			items = make([]any, 0, len(typed))
+			for _, item := range typed {
+				items = append(items, item)
+			}
+		} else {
+			return words
+		}
+	}
+	for _, entry := range items {
+		item, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		text := strings.TrimSpace(stringOr(item["text"], ""))
+		if text == "" {
+			continue
+		}
+		startValue, startOK := item["start_ms"]
+		endValue, endOK := item["end_ms"]
+		if !startOK || !endOK {
+			continue
+		}
+		start, startOK := pyInt(startValue)
+		end, endOK := pyInt(endValue)
+		if !startOK || !endOK {
+			continue
+		}
+		if end > start {
+			words = append(words, wordTiming{Text: text, StartMS: start, EndMS: end})
+		}
+	}
+	sort.SliceStable(words, func(left, right int) bool {
+		if words[left].StartMS != words[right].StartMS {
+			return words[left].StartMS < words[right].StartMS
+		}
+		return words[left].EndMS < words[right].EndMS
+	})
+	return words
+}
+
+func partitionWords(words []wordTiming, layout *textLayout, spans [][2]int) [][]wordTiming {
+	groups := make([][]wordTiming, len(spans))
+	cursor := 0
+	for _, word := range words {
+		position := findWord(layout.text, word.Text, cursor)
+		if position < 0 {
+			continue
+		}
+		cursor = position + len([]rune(word.Text))
+		placed := false
+		for index, span := range spans {
+			if span[0] <= position && position < span[1] {
+				groups[index] = append(groups[index], word)
+				placed = true
+				break
+			}
+		}
+		if placed {
+			continue
+		}
+		for index, span := range spans {
+			if position < span[0] {
+				groups[index] = append(groups[index], word)
+				break
+			}
+		}
+	}
+	return groups
+}
+
+func pieceTimes(layout *textLayout, spans [][2]int, groups [][]wordTiming,
+	startMS, endMS int) [][2]int {
+	count := len(spans)
+	if count <= 1 {
+		return [][2]int{{startMS, endMS}}
+	}
+	fallback := proportionalTimes(layout, spans, startMS, endMS)
+	anyWords := false
+	for _, group := range groups {
+		if len(group) > 0 {
+			anyWords = true
+			break
+		}
+	}
+	if !anyWords {
+		return fallback
+	}
+	boundaries := make([]int, 1, count+1)
+	boundaries[0] = startMS
+	for index := 1; index < count; index++ {
+		found := false
+		candidate := 0
+		for later := index; later < count; later++ {
+			if len(groups[later]) == 0 {
+				continue
+			}
+			candidate = groups[later][0].StartMS
+			for _, word := range groups[later][1:] {
+				if word.StartMS < candidate {
+					candidate = word.StartMS
+				}
+			}
+			found = true
+			break
+		}
+		if !found {
+			for earlier := index - 1; earlier >= 0; earlier-- {
+				if len(groups[earlier]) == 0 {
+					continue
+				}
+				candidate = groups[earlier][0].EndMS
+				for _, word := range groups[earlier][1:] {
+					if word.EndMS > candidate {
+						candidate = word.EndMS
+					}
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fallback
+		}
+		candidate = maxInt(candidate, boundaries[len(boundaries)-1]+1)
+		candidate = minInt(candidate, endMS-(count-index))
+		if candidate <= boundaries[len(boundaries)-1] {
+			return fallback
+		}
+		boundaries = append(boundaries, candidate)
+	}
+	boundaries = append(boundaries, endMS)
+	for index := 1; index < len(boundaries); index++ {
+		if boundaries[index] <= boundaries[index-1] {
+			return fallback
+		}
+	}
+	times := make([][2]int, 0, count)
+	for index := 0; index+1 < len(boundaries); index++ {
+		times = append(times, [2]int{boundaries[index], boundaries[index+1]})
+	}
+	times[0] = [2]int{startMS, times[0][1]}
+	times[len(times)-1] = [2]int{times[len(times)-1][0], endMS}
+	return times
+}
+
+func segment(layout *textLayout, words []wordTiming, startMS, endMS int,
+	maxSeconds float64, maxWidth int) ([][2]int, [][2]int, [][]wordTiming) {
+	limit := widthLimit(layout, [2]int{0, len(layout.runes)}, startMS, endMS, maxSeconds, maxWidth)
+	spans := make([][2]int, 0, 4)
+	for _, span := range sentenceSpans(layout) {
+		spans = append(spans, splitSpan(layout, span, limit)...)
+	}
+	spans = capSpans(spans, endMS-startMS)
+	groups := partitionWords(words, layout, spans)
+	times := pieceTimes(layout, spans, groups, startMS, endMS)
+	return spans, times, groups
+}
+
+func splitToCount(layout *textLayout, count int, weights []int) []string {
+	text := layout.text
+	if count <= 1 {
+		return []string{strings.TrimSpace(text)}
+	}
+	if strings.TrimSpace(text) == "" {
+		return repeatEmpty(count)
+	}
+	bounds := layout.bounds
+	totalWidth := layout.widths[len(layout.widths)-1]
+	if totalWidth <= 0 || len(bounds)-1 < count {
+		return prependEmpty(strings.TrimSpace(text), count)
+	}
+	normalized := make([]int, 0, count)
+	for index := 0; index < count && index < len(weights); index++ {
+		normalized = append(normalized, maxInt(1, weights[index]))
+	}
+	for len(normalized) < count {
+		normalized = append(normalized, 1)
+	}
+	weightTotal := 0
+	for _, value := range normalized {
+		weightTotal += value
+	}
+	cuts := make([]int, 1, count+1)
+	cuts[0] = 0
+	previousIndex := 0
+	cumulative := 0
+	for piece := 1; piece < count; piece++ {
+		cumulative += normalized[piece-1]
+		target := float64(totalWidth) * float64(cumulative) / float64(weightTotal)
+		minIndex := previousIndex + 1
+		maxIndex := len(bounds) - 1 - (count - piece)
+		if minIndex > maxIndex {
+			return prependEmpty(strings.TrimSpace(text), count)
+		}
+		bestIndex := minIndex
+		bestScore := 0.0
+		scored := false
+		for index := minIndex; index <= maxIndex; index++ {
+			if strings.TrimSpace(layout.slice(bounds[previousIndex], bounds[index])) == "" {
+				continue
+			}
+			rank, present := layout.ranks[bounds[index]]
+			if !present {
+				rank = 3
+			}
+			score := math.Abs(float64(layout.widths[index])-target) + float64(rankPenalty[rank])
+			if !scored || score < bestScore || (score == bestScore && index > bestIndex) {
+				bestIndex, bestScore = index, score
+				scored = true
+			}
+		}
+		cuts = append(cuts, bestIndex)
+		previousIndex = bestIndex
+	}
+	cuts = append(cuts, len(bounds)-1)
+	result := make([]string, 0, count)
+	for index := 0; index+1 < len(cuts); index++ {
+		result = append(result, layout.strip(bounds[cuts[index]], bounds[cuts[index+1]]))
+	}
+	return result
+}
+
+func repeatEmpty(count int) []string {
+	result := make([]string, count)
+	return result
+}
+
+func prependEmpty(value string, count int) []string {
+	result := make([]string, 0, count)
+	result = append(result, value)
+	for len(result) < count {
+		result = append(result, "")
+	}
+	return result
+}
+
+// SplitText splits already translated text into count pieces of similar width.
+func SplitText(text string, count int, weights []int) []string {
+	value := strings.TrimSpace(text)
+	if count < 1 {
+		count = 1
+	}
+	if count == 1 || value == "" {
+		return prependEmpty(value, count)
+	}
+	return splitToCount(newTextLayout(value), count, weights)
+}
+
+// SplitCue returns one or more cues with sentence-sized text and monotonic
+// timing.
+func SplitCue(cue map[string]any, maxSeconds float64, maxWidth int) ([]map[string]any, error) {
+	if cue == nil {
+		return nil, &typeError{"cue must be a mapping"}
+	}
+	original := make(map[string]any, len(cue)+4)
+	for key, value := range cue {
+		original[key] = value
+	}
+	source := strings.TrimSpace(stringOr(cue["source_text"], ""))
+	translated := strings.TrimSpace(stringOr(cue["translated_text"], ""))
+	if source == "" && translated == "" {
+		return []map[string]any{original}, nil
+	}
+	startMS, endMS, timingOK := cueTiming(cue)
+	if !timingOK {
+		startMS, endMS = 0, 1
+	}
+	if endMS <= startMS {
+		endMS = startMS + 1
+	}
+	if maxSeconds == 0 {
+		maxSeconds = DefaultMaxSeconds
+	}
+	maxSeconds = math.Max(1.0, math.Min(maxSeconds, 30.0))
+	if maxWidth == 0 {
+		maxWidth = DefaultMaxWidth
+	}
+	maxWidth = maxInt(8, minInt(maxWidth, 200))
+
+	sourceLayout := newTextLayout(source)
+	var sourceSpans [][2]int
+	var sourceTimes [][2]int
+	var wordGroups [][]wordTiming
+	sourceTexts := make([]string, 0, 4)
+	if source != "" {
+		sourceSpans, sourceTimes, wordGroups = segment(
+			sourceLayout, coerceWords(cue["word_timings"]), startMS, endMS, maxSeconds, maxWidth,
+		)
+		for _, span := range sourceSpans {
+			sourceTexts = append(sourceTexts, trimmedText(sourceLayout, span))
+		}
+	}
+
+	translationLayout := newTextLayout(translated)
+	translationTexts := make([]string, 0, 4)
+	translationTimes := make([][2]int, 0, 4)
+	var times [][2]int
+	switch {
+	case translated == "":
+		count := maxInt(1, len(sourceTexts))
+		for index := 0; index < count; index++ {
+			translationTexts = append(translationTexts, "")
+		}
+		if len(sourceTimes) > 0 {
+			translationTimes = append(translationTimes, sourceTimes...)
+		} else {
+			translationTimes = append(translationTimes, [2]int{startMS, endMS})
+		}
+	case len(sourceTexts) > 0:
+		if len(sourceTexts) == 1 {
+			translationTexts = append(translationTexts, translated)
+		} else {
+			weights := make([]int, 0, len(sourceSpans))
+			for _, span := range sourceSpans {
+				weights = append(weights, maxInt(1, sourceLayout.width(span[0], span[1])))
+			}
+			translationTexts = splitToCount(translationLayout, len(sourceTexts), weights)
+		}
+		translationTimes = append(translationTimes, sourceTimes...)
+	default:
+		var translationSpans [][2]int
+		translationSpans, times, _ = segment(
+			translationLayout, nil, startMS, endMS, maxSeconds, maxWidth,
+		)
+		for _, span := range translationSpans {
+			translationTexts = append(translationTexts, trimmedText(translationLayout, span))
+		}
+		translationTimes = append(translationTimes, times...)
+		for range translationTexts {
+			sourceTexts = append(sourceTexts, "")
+		}
+		sourceTimes = append([][2]int(nil), times...)
+		wordGroups = make([][]wordTiming, len(translationTexts))
+	}
+
+	count := maxInt(len(sourceTexts), len(translationTexts))
+	if count <= 1 {
+		return []map[string]any{original}, nil
+	}
+	for len(sourceTexts) < count {
+		sourceTexts = append(sourceTexts, "")
+	}
+	for len(translationTexts) < count {
+		translationTexts = append(translationTexts, "")
+	}
+	for len(sourceTimes) < count {
+		sourceTimes = append(sourceTimes, [2]int{startMS, endMS})
+	}
+	sourceTimes = sourceTimes[:count]
+	for len(wordGroups) < count {
+		wordGroups = append(wordGroups, nil)
+	}
+	wordGroups = wordGroups[:count]
+
+	pieces := make([]map[string]any, 0, count)
+	for index := 0; index < count; index++ {
+		piece := make(map[string]any, len(original)+2)
+		for key, value := range original {
+			piece[key] = value
+		}
+		piece["start_ms"] = sourceTimes[index][0]
+		piece["end_ms"] = sourceTimes[index][1]
+		piece["source_text"] = sourceTexts[index]
+		piece["translated_text"] = translationTexts[index]
+		piece["word_timings"] = wordsToAny(wordGroups[index])
+		if index > 0 {
+			piece["id"] = nil
+		}
+		pieces = append(pieces, piece)
+	}
+	return pieces, nil
+}
+
+func wordsToAny(words []wordTiming) []any {
+	result := make([]any, 0, len(words))
+	for _, word := range words {
+		result = append(result, map[string]any{
+			"text":     word.Text,
+			"start_ms": word.StartMS,
+			"end_ms":   word.EndMS,
+		})
+	}
+	return result
+}
+
+func cueTiming(cue map[string]any) (int, int, bool) {
+	startValue, ok := pyInt(ofDefault(cue["start_ms"], 0))
+	if !ok {
+		return 0, 0, false
+	}
+	endValue, ok := pyInt(ofDefault(cue["end_ms"], 0))
+	if !ok {
+		return 0, 0, false
+	}
+	if startValue < 0 {
+		startValue = 0
+	}
+	return startValue, endValue, true
+}
+
+// SplitSegments splits every cue and renumbers the result.
+func SplitSegments(segments []map[string]any, maxSeconds float64, maxWidth int) ([]map[string]any, error) {
+	result := make([]map[string]any, 0, len(segments))
+	for _, segment := range segments {
+		pieces, err := SplitCue(segment, maxSeconds, maxWidth)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, pieces...)
+	}
+	for ordinal, cue := range result {
+		cue["ordinal"] = ordinal
+	}
+	return result, nil
+}
+
+type typeError struct{ message string }
+
+func (item *typeError) Error() string { return item.message }
+
+// ErrorKind reports "TypeError" for the coercion failures this package can
+// raise and "" otherwise.
+func ErrorKind(err error) string {
+	if _, ok := err.(*typeError); ok {
+		return "TypeError"
+	}
+	return ""
+}
+
+func ofDefault(value, fallback any) any {
+	if truthy(value) {
+		return value
+	}
+	return fallback
+}
+
+func truthy(value any) bool {
+	switch typed := value.(type) {
+	case nil:
+		return false
+	case bool:
+		return typed
+	case string:
+		return typed != ""
+	case int:
+		return typed != 0
+	case int64:
+		return typed != 0
+	case float64:
+		return typed != 0
+	case []any:
+		return len(typed) > 0
+	}
+	return true
+}
+
+func stringOr(value any, fallback string) string {
+	if value == nil {
+		return fallback
+	}
+	if text, ok := value.(string); ok {
+		return text
+	}
+	return fallback
+}
+
+func pyInt(value any) (int, bool) {
+	switch typed := value.(type) {
+	case nil:
+		return 0, false
+	case bool:
+		if typed {
+			return 1, true
+		}
+		return 0, true
+	case int:
+		return typed, true
+	case int64:
+		return int(typed), true
+	case float64:
+		if math.IsNaN(typed) || math.IsInf(typed, 0) {
+			return 0, false
+		}
+		return int(typed), true
+	case string:
+		trimmed := strings.TrimSpace(typed)
+		if trimmed == "" {
+			return 0, false
+		}
+		parsed, err := strconv.ParseInt(trimmed, 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		return int(parsed), true
+	case json.Number:
+		if parsed, err := typed.Int64(); err == nil {
+			return int(parsed), true
+		}
+		parsed, err := typed.Float64()
+		if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) {
+			return 0, false
+		}
+		return int(parsed), true
+	}
+	return 0, false
+}
+
+func maxInt(left, right int) int {
+	if left > right {
+		return left
+	}
+	return right
+}
+
+func minInt(left, right int) int {
+	if left < right {
+		return left
+	}
+	return right
+}

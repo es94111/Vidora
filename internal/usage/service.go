@@ -1,0 +1,367 @@
+package usage
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log"
+	"time"
+
+	"github.com/es94111/vidora/internal/access"
+	"github.com/es94111/vidora/internal/account"
+	"github.com/es94111/vidora/internal/admin"
+	"github.com/es94111/vidora/internal/costs"
+	"github.com/es94111/vidora/internal/share"
+	"github.com/es94111/vidora/internal/store"
+)
+
+// Service records AI requests: quota, ledger reservation, token capture and the
+// final outcome.
+type Service struct {
+	DB    *sql.DB
+	Share *share.Service
+	Costs *costs.Service
+	Now   func() string
+	Epoch func() int64
+	NewID func() string
+	// RecordError writes one admin service-error row; nil disables it.
+	RecordError func(ctx context.Context, exec admin.Execer, source, message string, fields admin.ServiceError) (string, error)
+}
+
+// New wires the service to the store. Both collaborators are optional, so a
+// test can exercise quota decisions without a ledger.
+func New(db *sql.DB, shares *share.Service, ledger *costs.Service) *Service {
+	return &Service{
+		DB:          db,
+		Share:       shares,
+		Costs:       ledger,
+		Now:         store.Now,
+		Epoch:       func() int64 { return time.Now().Unix() },
+		NewID:       store.NewUUID,
+		RecordError: admin.RecordError,
+	}
+}
+
+// Reserve charges one request before it is sent, so a quota can never be
+// overrun by concurrent callers. It returns the ai_usage row id, and it is the
+// only place a request may be refused for quota: the row is written as blocked
+// and committed first, so the refusal is auditable.
+func (s *Service) Reserve(ctx context.Context, c *Context, provider Provider, kind string) (string, error) {
+	usageID := s.NewID()
+	now := s.Now()
+	month := monthOf(now)
+	epoch := s.Epoch()
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	billed := c.Owner
+	if c.ShareID != "" {
+		owner, err := s.shareOwner(ctx, tx, c)
+		if err != nil {
+			return "", err
+		}
+		billed = owner
+	}
+
+	found, enabled, limit, err := s.accountAllowance(ctx, tx, c.Owner)
+	if err != nil {
+		return "", err
+	}
+	used, err := s.monthUsage(ctx, tx, c.Owner, month)
+	if err != nil {
+		return "", err
+	}
+	role, err := account.RoleWithin(ctx, tx, c.Owner)
+	if err != nil {
+		return "", err
+	}
+	var guestLimit *int
+	if !c.Anonymous && role == account.RoleGuest && c.ShareID != "" {
+		guestLimit, err = account.GuestLimitWithin(ctx, tx, c.Owner)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	blocked := s.refusal(c, provider, role, found, enabled, limit, guestLimit, used)
+	status := "running"
+	message := ""
+	if blocked != nil {
+		status = "blocked"
+		message = blocked.Message
+	}
+
+	actor := c.Owner
+	viewer := "account"
+	if c.Anonymous {
+		actor = ""
+		viewer = "anonymous"
+	}
+	operation := c.Operation
+	if operation == "" {
+		operation = kind
+	}
+	if _, err := tx.ExecContext(ctx,
+		"INSERT INTO ai_usage(id, owner, service_id, service_name, kind, model, operation, "+
+			"video_id, job_id, status, error, created_at, activity_actor, activity_share_id, activity_viewer_type) "+
+			"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		usageID, billed, provider.ServiceIDFor(kind), provider.ServiceNameFor(kind), kind, provider.Model,
+		operation, c.VideoID, c.JobID, status, message, now, actor, c.ShareID, viewer); err != nil {
+		return "", err
+	}
+	if c.AskActivityID != "" {
+		// The accepted question merges into the usage row instead of adding a
+		// second activity event.
+		moved, err := tx.ExecContext(ctx,
+			"UPDATE ai_activity_questions SET activity_id = ? WHERE activity_id = ?", usageID, c.AskActivityID)
+		if err != nil {
+			return "", err
+		}
+		rows, err := moved.RowsAffected()
+		if err != nil {
+			return "", err
+		}
+		if rows > 0 {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM ai_activity WHERE id = ?", c.AskActivityID); err != nil {
+				return "", err
+			}
+		}
+	}
+
+	if blocked == nil {
+		if err := s.charge(ctx, tx, c, provider, kind, billed, month, usageID, now, epoch); err != nil {
+			return "", err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	c.ActivityRecorded = true
+	if blocked != nil {
+		return "", blocked
+	}
+	return usageID, nil
+}
+
+// shareOwner re-reads the live share policy inside the charging transaction and
+// returns the account to bill.
+func (s *Service) shareOwner(ctx context.Context, tx *sql.Tx, c *Context) (string, error) {
+	if s.Share == nil {
+		return "", errors.New("usage: 已設定分享連結，但沒有可用的分享服務")
+	}
+	if err := s.Share.RequireOpen(ctx, tx, c.ShareID, s.Epoch(), c.Anonymous); err != nil {
+		return "", err
+	}
+	var owner string
+	if err := tx.QueryRowContext(ctx, "SELECT owner FROM video_shares WHERE id = ?", c.ShareID).Scan(&owner); err != nil {
+		return "", err
+	}
+	return owner, nil
+}
+
+// accountAllowance reads the quota columns; an account with no row is unlimited.
+func (s *Service) accountAllowance(ctx context.Context, tx *sql.Tx, email string) (bool, int64, *int64, error) {
+	var enabled sql.NullInt64
+	var limit sql.NullInt64
+	err := tx.QueryRowContext(ctx,
+		"SELECT enabled, monthly_limit FROM admin_users WHERE email = ?", email).Scan(&enabled, &limit)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, 0, nil, nil
+	}
+	if err != nil {
+		return false, 0, nil, err
+	}
+	var resolved *int64
+	if limit.Valid {
+		value := limit.Int64
+		resolved = &value
+	}
+	return true, enabled.Int64, resolved, nil
+}
+
+// monthUsage is how many requests the account already made this UTC month.
+func (s *Service) monthUsage(ctx context.Context, tx *sql.Tx, email, month string) (int64, error) {
+	var used int64
+	err := tx.QueryRowContext(ctx,
+		"SELECT requests FROM ai_monthly_usage WHERE owner = ? AND month = ?", email, month).Scan(&used)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return used, nil
+}
+
+// refusal decides whether the request may not run. A share request is already
+// charged against the link at this point, so it skips the account quota.
+func (s *Service) refusal(c *Context, provider Provider, role string, found bool, enabled int64, limit *int64, guestLimit *int, used int64) *admin.Error {
+	switch {
+	case c.Anonymous:
+		return nil
+	case found && enabled == 0 && access.Role(c.Owner) == "":
+		return admin.New(403, "此帳號已停用，無法使用 AI 服務。")
+	case role == account.RoleGuest && c.ShareID == "":
+		return admin.New(403, "登入訪客只能在分享者開放 AI 的連結使用 AI。")
+	case role == account.RoleGuest:
+		if guestLimit != nil && used >= int64(*guestLimit) {
+			return admin.New(429, "已達登入訪客每月 AI 請求配額，請聯絡管理員或等待下個月（UTC）重置。")
+		}
+	case found && limit != nil && used >= *limit:
+		return admin.New(429, "已達本月 AI 請求配額，請聯絡管理員或等待下個月（UTC）重置。")
+	case provider.APIKey == "":
+		return admin.New(503, "AI 服務尚未設定金鑰，或服務／金鑰已停用。")
+	}
+	return nil
+}
+
+// charge records what the request costs before it is sent.
+func (s *Service) charge(ctx context.Context, tx *sql.Tx, c *Context, provider Provider, kind, billed, month, usageID, now string, epoch int64) error {
+	if c.ShareID != "" {
+		scope := "personal"
+		if c.Anonymous {
+			scope = "anonymous"
+		}
+		fresh, err := s.Share.Claim(ctx, tx, c.ShareID, c.RequestHash, scope, billed, month, usageID, epoch)
+		if err != nil {
+			return err
+		}
+		if !fresh {
+			return &share.Error{Status: share.StatusConflict, Message: "這個問題已送出，請勿重複送出；請稍候取得結果。"}
+		}
+		if c.Anonymous {
+			if err := share.SpendAnonymous(ctx, tx, c.ShareID); err != nil {
+				return err
+			}
+		}
+	}
+	if s.Costs != nil {
+		if err := s.Costs.Reserve(ctx, tx, usageID, billed, month, provider.ServiceIDFor(kind), provider.Model); err != nil {
+			return err
+		}
+	}
+	if !c.Anonymous {
+		if _, err := tx.ExecContext(ctx,
+			"INSERT INTO ai_monthly_usage(owner, month, requests) VALUES (?, ?, 1) "+
+				"ON CONFLICT(owner, month) DO UPDATE SET requests = requests + 1", c.Owner, month); err != nil {
+			return err
+		}
+	}
+	if key := provider.keyID(); key != "" {
+		if _, err := tx.ExecContext(ctx, "UPDATE ai_keys SET last_used_at = ? WHERE id = ?", now, key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Call runs one inference inside a charged, recorded request. It replaces the
+// Python try/finally: the deferred settle writes the outcome even when the
+// callback fails, and the callback's own error is returned unchanged.
+func (s *Service) Call(ctx context.Context, c *Context, provider Provider, kind string, callback func() (any, error)) (result any, failure error) {
+	if c == nil {
+		return callback()
+	}
+	usageID, err := s.Reserve(ctx, c, provider, kind)
+	if err != nil {
+		return nil, err
+	}
+	c.ClearLast()
+	tracker := &Tracker{}
+	started := time.Now()
+	defer func() {
+		// A panic skips token capture but must not leave the row running.
+		s.settle(ctx, c, provider, kind, usageID, tracker, time.Since(started), failure)
+	}()
+	result, failure = callback()
+	if failure == nil {
+		tracker.Capture(result)
+	}
+	return result, failure
+}
+
+// settle writes the tokens, outcome and duration the callback produced. Every
+// step is best effort: telemetry must never replace the result the caller
+// already has.
+func (s *Service) settle(ctx context.Context, c *Context, provider Provider, kind, usageID string, tracker *Tracker, elapsed time.Duration, failure error) {
+	input, output := tracker.tokens()
+	c.lastUsage = tracker.details()
+	c.lastMetadata = map[string]any{
+		"usage_id":   usageID,
+		"provider":   provider.DisplayName(kind),
+		"service_id": provider.ServiceIDFor(kind),
+		"model":      provider.Model,
+	}
+	message := ""
+	if failure != nil {
+		message = SafeError(failure)
+	}
+	status := "success"
+	if failure != nil {
+		status = "error"
+	}
+	millis := int64(elapsed / time.Millisecond)
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		log.Printf("AI 用量紀錄失敗：%v", err)
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	if s.Costs != nil {
+		if err := s.Costs.Finalize(ctx, tx, usageID, input, output); err != nil {
+			log.Printf("AI 成本結算失敗：%v", err)
+			return
+		}
+	}
+	result, err := tx.ExecContext(ctx,
+		"UPDATE ai_usage SET status = ?, duration_ms = ?, input_tokens = ?, output_tokens = ?, "+
+			"error = ?, finished_at = ? WHERE id = ?",
+		status, millis, input, output, message, s.Now(), usageID)
+	if err != nil {
+		log.Printf("AI 用量紀錄失敗：%v", err)
+		return
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		log.Printf("AI 用量紀錄失敗：%v", err)
+		return
+	}
+	if affected == 0 {
+		// The usage row was pruned by retention; the activity row survives it.
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE ai_activity SET status = ?, duration_ms = ?, input_tokens = ?, output_tokens = ?, "+
+				"updated_at = ? WHERE id = ?",
+			status, millis, input, output, s.Now(), usageID); err != nil {
+			log.Printf("AI 用量紀錄失敗：%v", err)
+			return
+		}
+	}
+	if failure != nil && s.RecordError != nil {
+		if _, err := s.RecordError(ctx, tx, "ai", message, admin.ServiceError{
+			Owner:     c.Owner,
+			Operation: c.Operation,
+			ServiceID: provider.ServiceIDFor(kind),
+			JobID:     c.JobID,
+			VideoID:   c.VideoID,
+		}); err != nil {
+			log.Printf("AI 錯誤紀錄失敗：%v", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		log.Printf("AI 用量紀錄失敗：%v", err)
+	}
+}
+
+// monthOf is the UTC month a request is charged to, so quotas reset at the
+// same instant in every timezone.
+func monthOf(now string) string {
+	if len(now) < 7 {
+		return now
+	}
+	return now[:7]
+}

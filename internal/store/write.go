@@ -1,0 +1,691 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"strings"
+)
+
+// Folder and video writes, mirrored from vidora/store.py.
+//
+// Every write runs in one transaction because the Python contract couples the
+// row change to its folder bookkeeping: a created video and the folder's
+// updated_at must not be able to disagree.
+
+// MaxFolderNameLength is the length the interface accepts for a folder name.
+const MaxFolderNameLength = 120
+
+// cleanLine collapses whitespace and truncates a single-line field.
+func cleanLine(value any, limit int) string {
+	text := strings.Join(strings.Fields(textOf(value)), " ")
+	if limit > 0 {
+		if runes := []rune(text); len(runes) > limit {
+			text = string(runes[:limit])
+		}
+	}
+	return text
+}
+
+// touchFolder stamps a folder and bumps its version.
+//
+// “library_revision“ is deliberately untouched: it is maintained by the
+// database triggers added in migration 32 so a cascade or an unrelated writer
+// cannot bypass the ordering contract.
+func (s *Store) touchFolder(tx *sql.Tx, folderID *string) error {
+	if folderID == nil || *folderID == "" {
+		return nil
+	}
+	_, err := tx.Exec(
+		"UPDATE folders SET updated_at = ?, revision = revision + 1 WHERE id = ?",
+		s.timestamp(), *folderID)
+	return err
+}
+
+// nextFolderPosition appends to the end of a folder's manual order.
+func nextFolderPosition(tx *sql.Tx, folderID string) (int, error) {
+	var position int
+	err := tx.QueryRow(
+		"SELECT COALESCE(MAX(folder_position), -1) + 1 FROM videos WHERE folder_id = ?",
+		folderID).Scan(&position)
+	return position, err
+}
+
+// requireActiveFolder insists on an unarchived folder the owner controls.
+func requireActiveFolder(tx *sql.Tx, folderID, owner string) error {
+	var found int
+	err := tx.QueryRow(
+		"SELECT 1 FROM folders WHERE id = ? AND archived = 0 AND owner = ?",
+		folderID, owner).Scan(&found)
+	if err == sql.ErrNoRows {
+		return validationf("找不到使用中的資料夾。")
+	}
+	return err
+}
+
+// CreateFolder adds a folder owned by the caller.
+func (s *Store) CreateFolder(ctx context.Context, name string, owner string) (map[string]any, error) {
+	cleaned := cleanLine(name, MaxFolderNameLength)
+	if cleaned == "" {
+		return nil, validationf("請輸入資料夾名稱。")
+	}
+	folderID := newUUID()
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var found int
+		err := tx.QueryRow(
+			"SELECT 1 FROM folders WHERE lower(name) = lower(?) AND owner = ?",
+			cleaned, owner).Scan(&found)
+		if err == nil {
+			return validationf("已有同名資料夾。")
+		}
+		if err != sql.ErrNoRows {
+			return err
+		}
+		now := s.timestamp()
+		_, err = tx.Exec(
+			"INSERT INTO folders(id, name, created_at, owner, updated_at) VALUES (?, ?, ?, ?, ?)",
+			folderID, cleaned, now, owner, now)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.GetFolder(ctx, folderID, nil)
+}
+
+// UpdateFolder renames or archives a folder.
+func (s *Store) UpdateFolder(ctx context.Context, folderID string, values map[string]any, owner *string) (map[string]any, error) {
+	updates := map[string]any{}
+	if raw, present := values["name"]; present {
+		name := cleanLine(raw, MaxFolderNameLength)
+		if name == "" {
+			return nil, validationf("資料夾名稱不能空白。")
+		}
+		updates["name"] = name
+	}
+	if raw, present := values["archived"]; present {
+		flag, ok := asBool(raw)
+		if !ok {
+			return nil, validationf("archived 必須是布林值。")
+		}
+		updates["archived"] = boolInt(flag)
+	}
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var currentOwner string
+		err := tx.QueryRow(
+			"SELECT owner FROM folders WHERE id = ?"+ownerClause(owner),
+			append([]any{folderID}, ownerArgs(owner)...)...).Scan(&currentOwner)
+		if err == sql.ErrNoRows {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if len(updates) == 0 {
+			return nil
+		}
+		if name, present := updates["name"]; present {
+			var found int
+			err := tx.QueryRow(
+				"SELECT 1 FROM folders WHERE lower(name) = lower(?) AND id != ? AND owner = ?",
+				name, folderID, currentOwner).Scan(&found)
+			if err == nil {
+				return validationf("已有同名資料夾。")
+			}
+			if err != sql.ErrNoRows {
+				return err
+			}
+		}
+		columns := ""
+		args := make([]any, 0, len(updates)+2)
+		for _, key := range []string{"name", "archived"} {
+			value, present := updates[key]
+			if !present {
+				continue
+			}
+			if columns != "" {
+				columns += ", "
+			}
+			columns += key + " = ?"
+			args = append(args, value)
+		}
+		args = append(args, s.timestamp(), folderID)
+		_, err = tx.Exec("UPDATE folders SET "+columns+", updated_at = ? WHERE id = ?", args...)
+		return err
+	})
+	if err == ErrNotFound {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.GetFolder(ctx, folderID, nil)
+}
+
+// DeleteFolder permanently removes an archived folder and everything in it.
+//
+// It returns the media keys the caller must delete from storage, because the
+// database cannot remove the objects themselves.
+func (s *Store) DeleteFolder(ctx context.Context, folderID string, owner *string) (map[string]any, error) {
+	var result map[string]any
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var name string
+		var archived int
+		err := tx.QueryRow(
+			"SELECT name, archived FROM folders WHERE id = ?"+ownerClause(owner),
+			append([]any{folderID}, ownerArgs(owner)...)...).Scan(&name, &archived)
+		if err == sql.ErrNoRows {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if archived == 0 {
+			return validationf("請先封存資料夾，再永久刪除。")
+		}
+		videoIDs := make([]any, 0, 16)
+		rows, err := tx.Query("SELECT id FROM videos WHERE folder_id = ?", folderID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			videoIDs = append(videoIDs, id)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+
+		placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(videoIDs)), ", ")
+		if placeholders == "" {
+			placeholders = "NULL"
+		}
+		counts := map[string]any{"video_count": len(videoIDs)}
+		for _, pair := range [][2]string{
+			{"segment_count", "transcript_segments"},
+			{"version_count", "transcript_versions"},
+			{"reading_asset_count", "reading_assets"},
+			{"reading_asset_version_count", "reading_asset_versions"},
+			{"job_count", "processing_jobs"},
+		} {
+			var total int
+			if err := tx.QueryRow(
+				"SELECT COUNT(*) FROM "+pair[1]+" WHERE video_id IN ("+placeholders+")",
+				videoIDs...).Scan(&total); err != nil {
+				return err
+			}
+			counts[pair[0]] = total
+		}
+		mediaKeys := []any{}
+		if len(videoIDs) > 0 {
+			args := append(append([]any{}, videoIDs...), videoIDs...)
+			rows, err := tx.Query(
+				"SELECT storage_key FROM media_assets WHERE video_id IN ("+placeholders+") "+
+					"UNION SELECT media_key FROM videos WHERE id IN ("+placeholders+")", args...)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var key sql.NullString
+				if err := rows.Scan(&key); err != nil {
+					rows.Close()
+					return err
+				}
+				if key.Valid && key.String != "" {
+					mediaKeys = append(mediaKeys, key.String)
+				}
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+		}
+		if _, err := tx.Exec("DELETE FROM videos WHERE folder_id = ?", folderID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DELETE FROM folders WHERE id = ?", folderID); err != nil {
+			return err
+		}
+		result = map[string]any{
+			"folder_id":  folderID,
+			"name":       name,
+			"media_keys": mediaKeys,
+		}
+		for key, value := range counts {
+			result[key] = value
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// CreateVideo adds a video to a folder the owner controls.
+//
+// A missing folder means "the first active one", matching the interface where a
+// new import lands in the leftmost folder rather than nowhere.
+func (s *Store) CreateVideo(ctx context.Context, title string, folderID *string, sourceURL *string, owner string, translatedTitle string) (map[string]any, error) {
+	cleanedTitle := cleanLine(title, 160)
+	if cleanedTitle == "" {
+		return nil, validationf("請輸入影片名稱。")
+	}
+	cleanedTranslated := cleanLine(translatedTitle, 160)
+	videoID := newUUID()
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var target string
+		if folderID == nil || *folderID == "" {
+			err := tx.QueryRow(
+				"SELECT id FROM folders WHERE archived = 0 AND owner = ? ORDER BY created_at LIMIT 1",
+				owner).Scan(&target)
+			if err == sql.ErrNoRows {
+				target = newUUID()
+				now := s.timestamp()
+				if _, err := tx.Exec(
+					"INSERT INTO folders(id, name, created_at, owner, updated_at) VALUES (?, ?, ?, ?, ?)",
+					target, "未分類", now, owner, now); err != nil {
+					return err
+				}
+			} else if err != nil {
+				return err
+			}
+		} else {
+			target = *folderID
+			if err := requireActiveFolder(tx, target, owner); err != nil {
+				return err
+			}
+		}
+		position, err := nextFolderPosition(tx, target)
+		if err != nil {
+			return err
+		}
+		settings, err := json.Marshal(DefaultSettings())
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(
+			"INSERT INTO videos(id, title, translated_title, settings_json, created_at, "+
+				"folder_id, source_url, owner, folder_position) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			videoID, cleanedTitle, cleanedTranslated, string(settings), s.timestamp(),
+			target, nullableString(sourceURL), owner, position); err != nil {
+			return err
+		}
+		folder := target
+		return s.touchFolder(tx, &folder)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.GetVideo(ctx, videoID, nil)
+}
+
+// UpdateVideo applies the editable video fields.
+func (s *Store) UpdateVideo(ctx context.Context, videoID string, values map[string]any, owner *string) (map[string]any, error) {
+	allowed := map[string]string{
+		"title": "title", "translated_title": "translated_title", "filename": "filename",
+		"media_size_bytes": "media_size_bytes", "media_key": "media_key",
+		"media_type": "media_type", "duration_ms": "duration_ms", "folder_id": "folder_id",
+		"favorite": "favorite", "last_played_ms": "last_played_ms", "source_url": "source_url",
+	}
+	updates := map[string]any{}
+	for key, column := range allowed {
+		if raw, present := values[key]; present {
+			updates[column] = raw
+		}
+	}
+	if raw, present := values["tags"]; present {
+		tags, ok := raw.([]any)
+		if !ok {
+			return nil, validationf("標籤必須是清單。")
+		}
+		names := make([]string, 0, len(tags))
+		for _, tag := range tags {
+			names = append(names, textOf(tag))
+		}
+		cleaned, err := FilterTags(names)
+		if err != nil {
+			return nil, err
+		}
+		encoded, err := json.Marshal(cleaned)
+		if err != nil {
+			return nil, err
+		}
+		updates["tags_json"] = string(encoded)
+	}
+	if raw, present := updates["title"]; present {
+		title := cleanLine(raw, 160)
+		if title == "" {
+			return nil, validationf("影片名稱不能空白。")
+		}
+		updates["title"] = title
+	}
+	if raw, present := updates["translated_title"]; present {
+		updates["translated_title"] = cleanLine(raw, 160)
+	}
+	for _, key := range []string{"duration_ms", "media_size_bytes", "last_played_ms"} {
+		if raw, present := updates[key]; present {
+			number := toInt(raw)
+			if number < 0 {
+				number = 0
+			}
+			updates[key] = number
+		}
+	}
+	if raw, present := updates["favorite"]; present {
+		flag, ok := asBool(raw)
+		if !ok {
+			return nil, validationf("favorite 必須是布林值。")
+		}
+		updates["favorite"] = boolInt(flag)
+	}
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var currentOwner, currentTitle string
+		var currentFolder sql.NullString
+		err := tx.QueryRow(
+			"SELECT owner, folder_id, title FROM videos WHERE id = ?"+ownerClause(owner),
+			append([]any{videoID}, ownerArgs(owner)...)...).Scan(
+			&currentOwner, &currentFolder, &currentTitle)
+		if err == sql.ErrNoRows {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if title, present := updates["title"]; present {
+			if _, explicit := values["translated_title"]; !explicit {
+				if title == currentTitle {
+					delete(updates, "title")
+				} else {
+					// A translation of the previous title must never outlive it.
+					updates["translated_title"] = ""
+				}
+			}
+		}
+		if raw, present := updates["folder_id"]; present {
+			target := textOf(raw)
+			if err := requireActiveFolder(tx, target, currentOwner); err != nil {
+				return err
+			}
+			if !currentFolder.Valid || target != currentFolder.String {
+				position, err := nextFolderPosition(tx, target)
+				if err != nil {
+					return err
+				}
+				updates["folder_position"] = position
+			}
+		}
+		if len(updates) == 0 {
+			return nil
+		}
+		// Fixed column order keeps the statement stable between runs.
+		columns := []string{"title", "translated_title", "filename", "media_size_bytes",
+			"media_key", "media_type", "duration_ms", "folder_id", "favorite",
+			"last_played_ms", "source_url", "tags_json", "folder_position"}
+		assignments := make([]string, 0, len(updates))
+		args := make([]any, 0, len(updates)+1)
+		for _, column := range columns {
+			value, present := updates[column]
+			if !present {
+				continue
+			}
+			assignments = append(assignments, column+" = ?")
+			args = append(args, value)
+		}
+		args = append(args, videoID)
+		if _, err := tx.Exec(
+			"UPDATE videos SET "+strings.Join(assignments, ", ")+" WHERE id = ?", args...); err != nil {
+			return err
+		}
+		if raw, present := updates["folder_id"]; present {
+			newFolder := textOf(raw)
+			if err := s.touchFolder(tx, &newFolder); err != nil {
+				return err
+			}
+			if !currentFolder.Valid || newFolder != currentFolder.String {
+				oldFolder := currentFolder.String
+				if err := s.touchFolder(tx, &oldFolder); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if currentFolder.Valid {
+			folder := currentFolder.String
+			return s.touchFolder(tx, &folder)
+		}
+		return nil
+	})
+	if err == ErrNotFound {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.GetVideo(ctx, videoID, nil)
+}
+
+// UpdateSettings merges a settings patch into the video's saved settings.
+//
+// The merge happens in Go rather than SQL because the contract is about field
+// validation, not about the column: every style field is re-validated by the
+// shared schema so the stored value is exactly what the player and the export
+// receive.
+func (s *Store) UpdateSettings(ctx context.Context, videoID string, settings map[string]any, owner *string) (map[string]any, error) {
+	current, err := s.GetVideo(ctx, videoID, owner)
+	if err == ErrNotFound {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	merged := map[string]any{}
+	if saved, ok := current["settings"].(map[string]any); ok {
+		for key, value := range saved {
+			merged[key] = value
+		}
+	}
+	for key, value := range settings {
+		merged[key] = value
+	}
+	if _, explicit := settings["caption_language_override"]; !explicit {
+		if raw, present := settings["caption_mode"]; present {
+			mode := textOf(raw)
+			if mode == "original" || mode == "translated" || mode == "bilingual" {
+				merged["caption_language_override"] = mode
+			} else {
+				merged["caption_language_override"] = nil
+			}
+		}
+	}
+	for key, value := range CleanCaptionStyle(merged) {
+		merged[key] = value
+	}
+	if !oneOfString(merged["caption_mode"], "auto", "none", "original", "translated", "bilingual") {
+		merged["caption_mode"] = "bilingual"
+	}
+	if !oneOfStringOrNil(merged["caption_language_override"], "original", "translated", "bilingual") {
+		merged["caption_language_override"] = nil
+	}
+	if !oneOfString(merged["caption_format"], "ass", "vtt") {
+		merged["caption_format"] = "vtt"
+	}
+	merged["glossary"] = cleanGlossary(merged["glossary"])
+	encoded, err := json.Marshal(merged)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec("UPDATE videos SET settings_json = ? WHERE id = ?", string(encoded), videoID)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	return s.GetVideo(ctx, videoID, owner)
+}
+
+// cleanGlossary keeps the usable term pairs and drops everything else.
+func cleanGlossary(value any) []any {
+	items, ok := value.([]any)
+	if !ok {
+		return []any{}
+	}
+	glossary := make([]any, 0, len(items))
+	for _, item := range items {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		source := truncateRunes(textOf(entry["source"]), 100)
+		if strings.TrimSpace(source) == "" {
+			continue
+		}
+		glossary = append(glossary, map[string]any{
+			"source": source,
+			"target": truncateRunes(textOf(entry["target"]), 100),
+		})
+		if len(glossary) >= 100 {
+			break
+		}
+	}
+	return glossary
+}
+
+// DeleteVideo removes a video and reports every stored media key the caller must
+// delete, including retired sources that were replaced earlier.
+func (s *Store) DeleteVideo(ctx context.Context, videoID string, owner *string) ([]string, error) {
+	keys := []string{}
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var mediaKey sql.NullString
+		var folderID sql.NullString
+		err := tx.QueryRow(
+			"SELECT media_key, folder_id FROM videos WHERE id = ?"+ownerClause(owner),
+			append([]any{videoID}, ownerArgs(owner)...)...).Scan(&mediaKey, &folderID)
+		if err == sql.ErrNoRows {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(
+			"SELECT storage_key FROM media_assets WHERE video_id = ? UNION SELECT ?",
+			videoID, nullableString(pointerOf(mediaKey)))
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var key sql.NullString
+			if err := rows.Scan(&key); err != nil {
+				rows.Close()
+				return err
+			}
+			if key.Valid && key.String != "" {
+				keys = append(keys, key.String)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		if _, err := tx.Exec("DELETE FROM videos WHERE id = ?", videoID); err != nil {
+			return err
+		}
+		if folderID.Valid && folderID.String != "" {
+			folder := folderID.String
+			return s.touchFolder(tx, &folder)
+		}
+		return nil
+	})
+	if err == ErrNotFound {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return keys, nil
+}
+
+// ownerClause is the SQL fragment that limits a query to one owner.
+func ownerClause(owner *string) string {
+	if owner == nil {
+		return ""
+	}
+	return " AND owner = ?"
+}
+
+// ownerArgs supplies the matching argument for ownerClause.
+func ownerArgs(owner *string) []any {
+	if owner == nil {
+		return nil
+	}
+	return []any{*owner}
+}
+
+// asBool accepts the booleans and the 0/1 integers a JSON client sends.
+func asBool(value any) (bool, bool) {
+	switch typed := value.(type) {
+	case bool:
+		return typed, true
+	case int:
+		if typed == 0 || typed == 1 {
+			return typed == 1, true
+		}
+	case int64:
+		if typed == 0 || typed == 1 {
+			return typed == 1, true
+		}
+	case float64:
+		if typed == 0 || typed == 1 {
+			return typed == 1, true
+		}
+	}
+	return false, false
+}
+
+func nullableString(value *string) any {
+	if value == nil {
+		return nil
+	}
+	return *value
+}
+
+func pointerOf(value sql.NullString) *string {
+	if !value.Valid {
+		return nil
+	}
+	copy := value.String
+	return &copy
+}
+
+func truncateRunes(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) > limit {
+		return string(runes[:limit])
+	}
+	return text
+}
+
+func oneOfString(value any, choices ...string) bool {
+	text := textOf(value)
+	for _, choice := range choices {
+		if text == choice {
+			return true
+		}
+	}
+	return false
+}
+
+func oneOfStringOrNil(value any, choices ...string) bool {
+	if value == nil {
+		return true
+	}
+	return oneOfString(value, choices...)
+}

@@ -1,0 +1,278 @@
+package ai
+
+import (
+	"net"
+	"os"
+	"strconv"
+	"strings"
+)
+
+// Provider is one service endpoint: where requests go, which model runs and in
+// which wire format. Protocol is empty when the address decides, which is what a
+// saved "auto" setting means.
+type Provider struct {
+	APIKey   string
+	BaseURL  string
+	Model    string
+	Protocol string
+	// ModelIsExplicit records that an operator chose the model, so the Gemini
+	// transcription fallback must not replace it.
+	ModelIsExplicit bool
+	// Attribution fields identify the managed service for usage accounting.
+	ServiceID   string
+	ServiceName string
+	KeyID       string
+}
+
+// InContainer reports whether Vidora itself runs in a container rather than on
+// the host. It is a variable so the golden tests pin the host behaviour.
+var InContainer = detectContainer
+
+var containerMarkers = []string{"docker", "containerd", "kubepods", "podman", "lxc"}
+
+func detectContainer() bool {
+	if _, err := os.Stat("/.dockerenv"); err == nil {
+		return true
+	}
+	for _, name := range []string{"/proc/self/cgroup", "/proc/1/cgroup"} {
+		content, err := os.ReadFile(name)
+		if err != nil {
+			continue
+		}
+		for _, marker := range containerMarkers {
+			if strings.Contains(string(content), marker) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// LoopbackHost reports whether a host name or address reaches this machine only.
+func LoopbackHost(host string) bool {
+	host = strings.ToLower(strings.Trim(host, " \t\r\n"))
+	if host == "" {
+		return false
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if address := net.ParseIP(host); address != nil {
+		return address.IsLoopback()
+	}
+	return false
+}
+
+// ReachableURL sends loopback addresses to the Docker host when Vidora is
+// containerised. A service configured as http://127.0.0.1:<port>/v1 points at
+// the container itself once Vidora is deployed in Docker, which makes every AI
+// call fail although the provider runs fine on the host. Rewriting the host keeps
+// the saved setting meaningful on the host and in the container.
+func ReachableURL(value string) string {
+	text := strings.Trim(value, " \t\r\n")
+	if text == "" || !InContainer() {
+		return value
+	}
+	parts := SplitURL(text)
+	if !LoopbackHost(parts.Hostname()) {
+		return value
+	}
+	netloc := DockerHostAlias
+	if port := parts.Port(); port != 0 {
+		netloc += ":" + strconv.Itoa(port)
+	}
+	parts.Netloc = netloc
+	return parts.String()
+}
+
+// setting is the first non-empty value among the names, so the legacy keys keep
+// working.
+func setting(env map[string]string, names ...string) string {
+	for _, name := range names {
+		if value := strings.Trim(env[name], " \t\r\n"); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+// environmentSettings reads the process environment into a plain map so the
+// resolution below stays a total function.
+func environmentSettings() map[string]string {
+	settings := map[string]string{}
+	for _, entry := range os.Environ() {
+		name, value, found := strings.Cut(entry, "=")
+		if found {
+			settings[name] = value
+		}
+	}
+	return settings
+}
+
+// EnvironmentChatProvider is the legacy chat provider, without persisted
+// administrator overrides.
+func EnvironmentChatProvider(env map[string]string) Provider {
+	protocol := NormalizeProtocol(setting(env, "VIDORA_CHAT_PROTOCOL"))
+	baseURL := OpenAIBase(setting(env, "VIDORA_CHAT_BASE_URL", "OPENAI_BASE_URL"), protocol)
+	if baseURL == "" {
+		baseURL = DefaultBaseURL
+	}
+	model := setting(env, "VIDORA_CHAT_MODEL")
+	if model == "" {
+		model = ChatModelDefault(baseURL, protocol)
+	}
+	provider := Provider{
+		APIKey:  setting(env, "VIDORA_CHAT_API_KEY", "OPENAI_API_KEY"),
+		BaseURL: baseURL,
+		Model:   model,
+	}
+	if protocol != "auto" {
+		provider.Protocol = protocol
+	}
+	return provider
+}
+
+// EnvironmentTranscriptionProvider is the endpoint, key and model used for
+// speech-to-text. Transcription follows the chat provider until it is pointed
+// somewhere else: give it its own key or base URL to send audio to a second
+// service. A Gemini address is transcribed by gemini-3.5-transcribe unless a
+// model is chosen.
+func EnvironmentTranscriptionProvider(env map[string]string) Provider {
+	chat := EnvironmentChatProvider(env)
+	ownBaseURL := strings.TrimRight(setting(env, "VIDORA_TRANSCRIPTION_BASE_URL"), "/")
+	baseURL := ownBaseURL
+	if baseURL == "" {
+		baseURL = chat.BaseURL
+	}
+	protocol := NormalizeProtocol(setting(env, "VIDORA_TRANSCRIPTION_PROTOCOL"))
+	if protocol == "auto" && ownBaseURL == "" {
+		protocol = NormalizeProtocol(chat.Protocol)
+	}
+	apiKey := setting(env, "VIDORA_TRANSCRIPTION_API_KEY")
+	if apiKey == "" {
+		apiKey = chat.APIKey
+	}
+	model := setting(env, "VIDORA_TRANSCRIPTION_MODEL")
+	if model == "" {
+		model = TranscriptionModelDefault(baseURL, protocol)
+	}
+	provider := Provider{APIKey: apiKey, BaseURL: baseURL, Model: model}
+	if protocol != "auto" {
+		provider.Protocol = protocol
+	}
+	return provider
+}
+
+var visionDisabledValues = map[string]bool{"none": true, "off": true, "false": true, "0": true, "no": true}
+
+// VisionAvailable reports whether the configured provider can look at a frame at
+// all. A deployment that only has a text model can say so, so the viewer is told
+// before sending instead of paying for a request that ignores the image.
+func VisionAvailable(provider Provider, env map[string]string) bool {
+	if provider.APIKey == "" {
+		return false
+	}
+	return !visionDisabledValues[strings.ToLower(setting(env, "VIDORA_VISION_MODEL"))]
+}
+
+// HasAPIKey reports whether translation, summaries and Ask AI have a provider key.
+func HasAPIKey(provider Provider) bool {
+	return provider.APIKey != ""
+}
+
+// TranscriptionProtocol is the format speech is sent in. Auto normally reads the
+// address, but naming a Gemini or Muse model is the other sign that a proxy
+// wants the native API.
+func TranscriptionProtocol(provider Provider) string {
+	switch NormalizeProtocol(provider.Protocol) {
+	case "openai", "openai_compatible":
+		return "openai"
+	case "gemini":
+		return "gemini"
+	}
+	if IsMeta(provider.BaseURL) {
+		return "meta"
+	}
+	if IsMetaModel(provider.Model) && !IsGemini(provider.BaseURL) {
+		return "meta"
+	}
+	if IsGeminiModel(provider.Model) {
+		return "gemini"
+	}
+	return ResolveProtocol(provider.BaseURL, provider.Protocol)
+}
+
+// GeminiTranscriptionProvider is the same service read as Gemini, with a model
+// the native API can run. The OpenAI-compatible default is whisper-1, which a
+// Gemini endpoint does not know; only the model is replaced, so the address and
+// key stay.
+func GeminiTranscriptionProvider(provider Provider) Provider {
+	gemini := Provider{
+		APIKey:  provider.APIKey,
+		BaseURL: provider.BaseURL,
+		Model:   provider.Model,
+	}
+	if !provider.ModelIsExplicit && !IsGeminiModel(gemini.Model) {
+		gemini.Model = GeminiTranscriptionModel
+	}
+	return gemini
+}
+
+// CorrectionPasses is the number of AI correction passes. An explicit job
+// setting (nil when the job has none) wins; otherwise the environment pins the
+// deployment default (built-in 2); every value is clamped to 0-4, where 0
+// disables the stage.
+func CorrectionPasses(env map[string]string, jobDefault any) int {
+	if jobDefault != nil {
+		value, ok := intValue(jobDefault)
+		if !ok {
+			return 2
+		}
+		return clampInt(value, 0, 4)
+	}
+	raw := strings.Trim(env["VIDORA_AI_CORRECTION_PASSES"], " \t\r\n")
+	if raw == "" {
+		raw = "2"
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		return 2
+	}
+	return clampInt(value, 0, 4)
+}
+
+// intValue is Python's int(): floats truncate towards zero, booleans count as 0
+// and 1, and text must be a decimal integer.
+func intValue(value any) (int, bool) {
+	switch typed := value.(type) {
+	case bool:
+		if typed {
+			return 1, true
+		}
+		return 0, true
+	case int:
+		return typed, true
+	case int64:
+		return int(typed), true
+	case float64:
+		return int(typed), true
+	case string:
+		parsed, err := strconv.Atoi(strings.Trim(typed, " \t\r\n"))
+		if err != nil {
+			return 0, false
+		}
+		return parsed, true
+	}
+	return 0, false
+}
+
+func clampInt(value, low, high int) int {
+	if value < low {
+		return low
+	}
+	if value > high {
+		return high
+	}
+	return value
+}

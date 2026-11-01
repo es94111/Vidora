@@ -1,0 +1,122 @@
+{
+  "canonical": [
+    "docker.io/es94111/vidora",
+    "docker.io/es94111/vidora",
+    "docker.io/library/x",
+    "localhost:5000/a/b"
+  ],
+  "endpoints": {
+    "bridge": {
+      "Aliases": [
+        "vidora"
+      ],
+      "IPAMConfig": {
+        "IPv4Address": "172.18.0.5"
+      }
+    }
+  },
+  "fingerprint": "bc8b41fcbfc1fd8d382e390b81dfe24659f1b890c1cc0f9c61b38bb02e2d5349",
+  "platform": "linux/amd64",
+  "preserve": {
+    "AutoRemove": false,
+    "Binds": [
+      "cachevol:/cache:ro"
+    ],
+    "Mounts": [
+      {
+        "BindOptions": {
+          "Propagation": "rprivate"
+        },
+        "ReadOnly": false,
+        "Source": "/srv/data",
+        "Target": "/data",
+        "Type": "bind"
+      }
+    ],
+    "NetworkMode": "bridge",
+    "RestartPolicy": {
+      "Name": "unless-stopped"
+    },
+    "Tmpfs": {
+      "/tmp": ""
+    }
+  },
+  "spec": {
+    "Cmd": [],
+    "Entrypoint": [
+      "/app/vidora"
+    ],
+    "Env": [
+      "VIDORA_DATA_DIR=/data",
+      "KEEP=yes",
+      "VIDORA_VERSION=2.0.0"
+    ],
+    "Healthcheck": {
+      "Test": [
+        "CMD",
+        "true"
+      ]
+    },
+    "HostConfig": {
+      "Binds": [
+        "cachevol:/cache:ro"
+      ],
+      "Mounts": [
+        {
+          "BindOptions": {
+            "Propagation": "rprivate"
+          },
+          "ReadOnly": false,
+          "Source": "/srv/data",
+          "Target": "/data",
+          "Type": "bind"
+        }
+      ],
+      "NetworkMode": "bridge",
+      "RestartPolicy": {
+        "Name": "unless-stopped"
+      },
+      "Tmpfs": {
+        "/tmp": ""
+      }
+    },
+    "Image": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "Labels": {
+      "io.vidora.updater.operation": "11111111-2222-4333-8444-555555555555",
+      "org.opencontainers.image.version": "1.2.3",
+      "x": "y"
+    },
+    "NetworkingConfig": {
+      "EndpointsConfig": {
+        "bridge": {
+          "Aliases": [
+            "vidora"
+          ],
+          "IPAMConfig": {
+            "IPv4Address": "172.18.0.5"
+          }
+        }
+      }
+    },
+    "StopTimeout": 20,
+    "Volumes": {
+      "/cache": {},
+      "/data": {}
+    }
+  },
+  "split": [
+    [
+      "es94111/vidora",
+      "latest"
+    ],
+    [
+      "localhost:5000/a/b",
+      "v1.2"
+    ],
+    [
+      "docker.io/library/x",
+      "tag"
+    ]
+  ],
+  "version": "2.0.0"
+}

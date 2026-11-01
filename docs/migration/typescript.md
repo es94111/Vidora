@@ -1,0 +1,131 @@
+# TypeScript 編譯流程（PR-03）
+
+本文件記錄 PR-03 建立的建置管線。目標是在**不改動 HTML Script 載入方式、不引入
+bundler 或框架**的前提下，讓前端原始碼逐步從手寫 JavaScript 換成 TypeScript。
+
+## 管線
+
+```text
+frontend/src/<name>.ts  --tsc-->  static/<name>.js   （由瀏覽器直接載入）
+```
+
+- `tsc` 是唯一的建置工具；沒有 Webpack、Vite、Babel，也沒有 `package.json` 的
+  runtime 依賴。
+- `rootDir` 為 `frontend/src`、`outDir` 為 `static`，因此 `src/home.ts` 一定產出
+  `static/home.js`，檔名與既有 `<script src>` 一致。
+- 產出物維持**傳統 script**（非 ES module）。原因是 HTML 目前以多個 `<script>`
+  標籤依序載入，改成 module 會改變執行時機與全域可見度；ES Modules 留待後續
+  PR 評估。
+- TypeScript 版本固定為 `7.0.2`（`package.json` 無 `^`），避免不同機器編出不同
+  結果。
+
+## 指令
+
+```bash
+cd frontend
+npm ci          # 依 package-lock.json 安裝（CI 與新環境用）
+npm run build   # 編譯並覆寫 static/*.js
+npm run typecheck
+npm run watch   # 開發時持續編譯
+```
+
+## 產出物政策
+
+`static/` 底下凡是從 TypeScript 編譯而來的檔案都是**產出物**：
+
+- 不得手動編輯；要改就改 `frontend/src/<name>.ts` 再 `npm run build`。
+- 原始碼第一行固定帶著 `由 frontend/src/<name>.ts 編譯產生 static/<name>.js；
+  請勿手動編輯 static/<name>.js。`，`removeComments` 保持關閉，確保這段標記會留
+  在產出物裡。
+- 產出物必須與原始碼一起提交，因為部署與 `tests/test_homepage.py` 之類的既有測試
+  都直接讀 `static/`，不會先跑 `npm run build`。
+- 未轉換的 JavaScript 仍照原來的方式維護，新舊可以並存。
+
+編譯失敗時 `noEmitOnError` 會阻止輸出，因此不會出現「原始碼有錯但 static/ 仍是
+舊檔」而誤部署的情況。
+
+## 測試守門
+
+`tests/test_frontend_build.py` 會（在 `frontend/node_modules` 不存在時跳過）：
+
+1. 執行 `tsc --noEmit`，型別檢查必須通過。
+2. 編譯到暫存目錄，逐位元組比對 `static/*.js`；不一致即代表有人改了原始碼卻忘了
+   重新編譯，或手動改了產出物。
+3. 檢查每個 `src/*.ts` 都有對應的產出物，且產出物帶有「請勿手動編輯」標記。
+4. 檢查產出物沒有 `import`／`export`／`require`，確保仍是傳統 script。
+5. 檢查 `tsconfig.json` 的 `strict`、`noEmitOnError`、`rootDir`、`outDir`、`target`
+   沒有被放寬。
+
+## 目前進度
+
+| 檔案 | 完成於 | 備註 |
+| --- | --- | --- |
+| `home.js` | PR-03 | 管線驗證；舊 `#video=<uuid>` 連結導向 `/workspace#video=…` |
+| `timezone.js` | PR-04 | `window.VidoraTime`；含 `timezone_harness.mjs` |
+| `history.js` | PR-04 | GET `/api/session`、`/api/user/history`、POST `/auth/logout` |
+| `login.js` | PR-04 | Turnstile、429 冷卻、分享連結登入；含 `login_harness.mjs` |
+| `update-notice.js` | PR-04 | 版本檢查與播放位置保留；含 `update_notice_harness.mjs` |
+| `player-controls.js` | PR-05a | 播放／暫停、拖曳、鍵盤與畫質控制 |
+| `watch-activity.js` | PR-05a | 觀看事件上報；`VidoraWatch` |
+| `chapters.js` | PR-05a | 章節列表與捲動跟隨；含 `chapters_harness.mjs` |
+| `captions.js` | PR-05b | 字幕排版與雙語顯示；`VidoraCaptions` |
+| `share-manager.js` | PR-05b | 分享連結管理；`VidoraSharing` |
+| `share.js` | PR-05b | 分享頁播放器與 Ask AI；含 `sharing_harness.mjs` |
+| `admin-operations.js` | PR-05c | 管理員列表操作、分頁、定價編輯器 |
+| `admin-updates.js` | PR-05c | 版本與更新流程面板 |
+| `admin.js` | PR-05c | 管理員外殼；含 `admin_harness.mjs` |
+| `app.js` | PR-05d | 工作區主程式（約 6,100 行）；含 `harness.mjs`、`streaming_harness.mjs` |
+
+至此 `static/` 底下每一支腳本都有對應的 `frontend/src/*.ts` 原始檔，PR-05 完成。
+
+### 轉換時實際需要的型別調整
+
+- 全域介面（`Window.VidoraTime`、`Window.VidoraUpdates`）以 `interface Window` 合併
+  宣告，執行期物件形狀不變。
+- DOM 查詢用 `document.getElementById(...)!` 直接斷言，缺少節點時的失敗點與原本的
+  手寫 JavaScript 相同，不會提前拋錯。
+- `new URLSearchParams(new FormData(form))` 在瀏覽器可用，但 `lib.dom` 沒有這個多載，
+  以 `as unknown as Record<string, string>` 保留原本的執行期行為。
+- `clearTimeout` 在 TS 7 的 DOM 型別不接受 `null`，計時器改以 `undefined` 表示未排程。
+
+### PR-05 的過渡期型別政策
+
+PR-05 的目標是**只換語言、不改行為**，所以沒有趁機替既有資料流補上完整模型。實際
+做法是先把「編譯器看得懂但形狀還不確定」的地方放寬成 `any`，讓編譯輸出與原本的
+手寫 JavaScript 逐 token 相同，之後再由 PR-06 之後的資料層 PR 逐步收斂。
+
+- `$` 一律是 `(selector: any): any => document.querySelector(selector)`。若不這樣寫，
+  所有 `$("#x").value` 都會因為 `Element` 沒有 `value` 而失敗，等於被迫在數百處加
+  斷言。
+- 模組層狀態物件（`state`、`adminState`）標為 `any`。它們的鍵在整支檔案中不斷被
+  條件式增刪，逐鍵宣告只會製造維護負擔，等介面穩定後再收斂。
+- 以執行期字串索引的 lookup 表（`SECTIONS`、`JOB_KIND_LABELS`、`CAPTION_FORMAT_LABELS`
+  等）標為 `any`，避免為了 `as keyof typeof` 而改動呼叫端。
+- `catch (error)` 一律寫成 `catch (error: any)`。TypeScript 7 的 `useUnknownInCatchVariables`
+  會把 catch 參數推成 `unknown`，但既有程式碼大量直接讀 `error.payload`／`error.status`，
+  改成 `unknown` 等於要求每一處都先做型別收斂。
+- 參數若原本沒有預設值就不要加上預設值。`param?: any` 會被抹除，`param: any = null`
+  則會在產出物插入 `= null` 並把 `undefined` 變成 `null`，是會改變行為的假等價。
+- 需要 `!`／`as any`／泛型引數的地方優先選用會被抹除的寫法（`document.querySelector<HTMLElement>(...)`、
+  `event.target!`、`new Map<any, any>()`），避免為了型別而讓產出物多出執行期程式碼。
+
+### 全域命名衝撞
+
+轉換後所有 classic script 共用同一個 TypeScript 全域作用域，但瀏覽器端仍是「每個
+頁面只載入自己那幾支腳本」。因此出現兩類刻意的不一致：
+
+- 真正會撞名且必須改的：`admin.js` 的 `$`、`notify`、`closeDialog` 改成 `$admin`、
+  `notifyAdmin`、`closeAdminDialog`，因為 `app.js` 保留了原名。`app.js` 的 `$` 被
+  harness 以裸名求值，不能改。
+- 不會同時載入卻仍撞名的：`app.ts` 與 `admin.ts` 都有 `bootstrap`，兩個頁面各用一份。
+  兩邊以 `@ts-expect-error` 加上說明標示這是刻意的同名宣告，執行期介面與原本相同。
+
+改名前務必確認不是誤傷字面量：`$` 換成 `$admin` 時，用字串取代會連正則表達式的行尾
+錨點（`/^\d+$/`）一起改掉，導致驗證靜默失效。改名後要檢查
+`grep '\$admin' | grep -v '\$admin('` 是否只剩預期位置。
+
+### 縮排不再是穩定介面
+
+`tsc` 以 4 空白縮排輸出，與原本手寫的 2 空白不同。任何以「縮排字串」切片 `static/`
+原始碼的測試都會失去意義，PR-05 期間已把 `tests/test_frontend_contract.py` 的字幕
+堆疊檢查改成括號配對。要斷言原始碼結構時，請用括號配對或 token 比對，不要依賴縮排。

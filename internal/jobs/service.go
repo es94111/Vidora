@@ -1,0 +1,840 @@
+// Package jobs runs the limited-concurrency background worker pool.
+//
+// A job is claimed under a lease, renewed by a heartbeat, and every write-back
+// re-checks both the lease and the cancel flag. Expired leases are requeued, so a
+// restarted process or a wedged worker never leaves a job running forever, and a
+// worker whose lease expired cannot overwrite the results of its successor.
+package jobs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"runtime/debug"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/es94111/vidora/internal/store"
+)
+
+// Error detail limits, matching vidora.jobs.
+const (
+	ErrorDetailStage        = "錯誤詳細資料"
+	ErrorDetailLevel        = "detail"
+	ErrorDetailMessageLimit = 1500
+	ErrorDetailExtraLimit   = 9000
+	ErrorDetailTraceLimit   = 4000
+)
+
+// ErrCancelled reports that the user asked the job to stop.
+var ErrCancelled = errors.New("使用者取消工作。")
+
+// ErrLeaseLost reports that another worker took the job over, so this worker must
+// stop writing.
+var ErrLeaseLost = errors.New("執行權已失效。")
+
+// ErrLeaseLostCheckpoint is the message used while saving progress.
+var ErrLeaseLostCheckpoint = errors.New("執行權已失效，停止保存進度。")
+
+// Handler performs one kind of job. Returning an error fails the job.
+type Handler func(ctx context.Context, job *Context) error
+
+// ErrorDetail renders the full failure report: type and message, an optional
+// "detail" attribute, and the tail of the stack.
+//
+// Python appends a traceback. Go has no exception traceback, so the stack is
+// captured by whoever handles the failure (the run goroutine, which is the same
+// goroutine that failed); the tail is kept so the failure site stays in budget.
+func ErrorDetail(err error) string {
+	lines := []string{truncateRunes(fmt.Sprintf("%T: %s", err, trimSpace(err.Error())), ErrorDetailMessageLimit)}
+	var detailed interface{ Detail() string }
+	if errors.As(err, &detailed) {
+		if extra := trimSpace(detailed.Detail()); extra != "" {
+			lines = append(lines, truncateRunes(extra, ErrorDetailExtraLimit))
+		}
+	}
+	lines = append(lines, "Traceback：\n"+truncateTail(string(debug.Stack()), ErrorDetailTraceLimit))
+	return joinLines(lines)
+}
+
+func trimSpace(value string) string {
+	start, end := 0, len(value)
+	for start < end && isSpace(value[start]) {
+		start++
+	}
+	for end > start && isSpace(value[end-1]) {
+		end--
+	}
+	return value[start:end]
+}
+
+func isSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
+}
+
+func truncateRunes(value string, limit int) string {
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	return string(runes[:limit])
+}
+
+// truncateTail keeps the end of text, which is where the failure site is.
+func truncateTail(value string, limit int) string {
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	return "…" + string(runes[len(runes)-limit:])
+}
+
+func joinLines(lines []string) string {
+	joined := ""
+	for index, line := range lines {
+		if index > 0 {
+			joined += "\n\n"
+		}
+		joined += line
+	}
+	return joined
+}
+
+// Context is everything a handler may touch while it holds the lease.
+type Context struct {
+	Service  *Service
+	Job      map[string]any
+	JobID    string
+	VideoID  string
+	Kind     string
+	Language string
+
+	AutoProcess bool
+	Glossary    []any
+	Params      map[string]any
+	Checkpoint  map[string]any
+
+	LeaseOwner    string
+	Step          string
+	Progress      int
+	ResultAssetID *string
+	CompletedJob  map[string]any
+
+	Logger func(string)
+
+	mu        sync.Mutex
+	cancelled bool
+	leaseLost bool
+}
+
+// Video reloads the job's video through the pool. Call it outside transactions.
+func (c *Context) Video(ctx context.Context) (map[string]any, error) {
+	return c.Service.store().GetVideo(ctx, c.VideoID, nil)
+}
+
+// Check raises once the user cancelled the job or the lease moved on.
+func (c *Context) Check(ctx context.Context) error {
+	c.mu.Lock()
+	leaseLost := c.leaseLost
+	cancelled := c.cancelled
+	c.mu.Unlock()
+	if leaseLost {
+		return ErrLeaseLost
+	}
+	requested, err := c.Service.store().JobCancelRequested(ctx, c.JobID)
+	if err != nil {
+		return err
+	}
+	if cancelled || requested {
+		c.mu.Lock()
+		c.cancelled = true
+		c.mu.Unlock()
+		return ErrCancelled
+	}
+	return nil
+}
+
+// Note appends a log line. Logging must never break a job, so failures are only
+// reported to the service logger.
+func (c *Context) Note(ctx context.Context, message string) map[string]any {
+	return c.noteLevel(ctx, message, "info")
+}
+
+func (c *Context) noteLevel(ctx context.Context, message, level string) map[string]any {
+	event, err := c.Service.store().AddJobEvent(ctx, c.JobID, store.Redact(message), level, c.Step, store.MaxJobEventBytes)
+	if err != nil {
+		c.logf("Vidora job %s log failed: %v", c.JobID, err)
+		return nil
+	}
+	return event
+}
+
+// Report publishes progress. Losing the lease here stops the job immediately.
+func (c *Context) Report(ctx context.Context, step string, progress *int, message string) (map[string]any, error) {
+	return c.reportLevel(ctx, step, progress, message, "info")
+}
+
+func (c *Context) reportLevel(ctx context.Context, step string, progress *int, message, level string) (map[string]any, error) {
+	if err := c.Check(ctx); err != nil {
+		return nil, err
+	}
+	if step != "" {
+		c.Step = truncateRunes(step, 200)
+	}
+	if progress != nil {
+		c.Progress = clamp(*progress, 0, 100)
+	}
+	updated, err := c.Service.store().UpdateLeasedJob(ctx, c.JobID, c.LeaseOwner, map[string]any{
+		"step": c.Step, "progress": c.Progress,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if updated == nil {
+		c.setLeaseLost()
+		return nil, ErrLeaseLost
+	}
+	if message != "" {
+		c.noteLevel(ctx, message, level)
+	}
+	return updated, nil
+}
+
+// SaveCheckpoint persists stage results so a restart resumes instead of redoing
+// the work.
+func (c *Context) SaveCheckpoint(ctx context.Context, values map[string]any) (map[string]any, error) {
+	c.mu.Lock()
+	payload := map[string]any{}
+	for key, value := range c.Checkpoint {
+		payload[key] = value
+	}
+	for key, value := range values {
+		payload[key] = value
+	}
+	c.Checkpoint = payload
+	c.mu.Unlock()
+	return c.writeCheckpoint(ctx, payload)
+}
+
+// DropCheckpoint forgets the named stage results so they run again.
+func (c *Context) DropCheckpoint(ctx context.Context, names ...string) (map[string]any, error) {
+	c.mu.Lock()
+	for _, name := range names {
+		delete(c.Checkpoint, name)
+	}
+	payload := map[string]any{}
+	for key, value := range c.Checkpoint {
+		payload[key] = value
+	}
+	c.mu.Unlock()
+	return c.writeCheckpoint(ctx, payload)
+}
+
+func (c *Context) writeCheckpoint(ctx context.Context, payload map[string]any) (map[string]any, error) {
+	updated, err := c.Service.store().SaveJobCheckpoint(ctx, c.JobID, c.LeaseOwner, payload)
+	if err != nil {
+		return nil, err
+	}
+	if updated == nil {
+		c.setLeaseLost()
+		return nil, ErrLeaseLostCheckpoint
+	}
+	return payload, nil
+}
+
+// MarkResult records the asset the job produced so a finished job can link to it.
+func (c *Context) MarkResult(ctx context.Context, assetID *string) (map[string]any, error) {
+	c.ResultAssetID = assetID
+	updated, err := c.Service.store().UpdateLeasedJob(ctx, c.JobID, c.LeaseOwner, map[string]any{
+		"result_asset_id": assetID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if updated == nil {
+		c.setLeaseLost()
+		return nil, ErrLeaseLost
+	}
+	return updated, nil
+}
+
+func (c *Context) setLeaseLost() {
+	c.mu.Lock()
+	c.leaseLost = true
+	c.mu.Unlock()
+}
+
+func (c *Context) isLeaseLost() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.leaseLost
+}
+
+func (c *Context) logf(format string, args ...any) {
+	if c.Logger != nil {
+		c.Logger(fmt.Sprintf(format, args...))
+	}
+}
+
+func clamp(value, low, high int) int {
+	if value < low {
+		return low
+	}
+	if value > high {
+		return high
+	}
+	return value
+}
+
+// Service is a small in-process worker pool that drains the processing_jobs table.
+type Service struct {
+	Concurrency      int
+	LeaseSeconds     float64
+	HeartbeatSeconds float64
+	PollSeconds      float64
+	Handlers         map[string]Handler
+	Logger           func(string)
+	LeaseOwner       string
+	Store            *store.Store
+
+	// Guard wraps a job run so the online-restore barrier can see that work is in
+	// flight. The backup service installs it; nil runs the job directly.
+	Guard func(run func())
+	// RestoreIntent reports an online restore waiting for the snapshot barrier.
+	// Such a job stays queued so it survives the database swap.
+	RestoreIntent func() bool
+	// Redactor produces the redactor used for failure reports.
+	Redactor func() func(string) string
+	// RecordError records a service error. The admin service installs it.
+	RecordError func(owner, operation, jobID, videoID string, err error)
+	// AttributeUsage scopes AI accounting to this job and returns its cleanup.
+	AttributeUsage func(owner, operation, videoID, jobID string) func()
+
+	mu      sync.Mutex
+	pending []string
+	queued  map[string]bool
+	running sync.WaitGroup
+	stopped chan struct{}
+	wake    chan struct{}
+	cancel  context.CancelFunc
+	started bool
+	stopMu  sync.Mutex
+}
+
+// NewService builds a service with the documented defaults.
+func NewService(database *store.Store, concurrency int, leaseSeconds, pollSeconds float64, logger func(string)) *Service {
+	service := &Service{
+		Concurrency:  intEnv("VIDORA_JOB_CONCURRENCY", 2),
+		LeaseSeconds: floatEnv("VIDORA_JOB_LEASE_SECONDS", 120),
+		PollSeconds:  floatEnv("VIDORA_JOB_POLL_SECONDS", 1.5),
+		Handlers:     map[string]Handler{},
+		Logger:       logger,
+		Store:        database,
+		queued:       map[string]bool{},
+	}
+	if concurrency > 0 {
+		service.Concurrency = concurrency
+	}
+	if leaseSeconds > 0 {
+		service.LeaseSeconds = leaseSeconds
+	}
+	if pollSeconds > 0 {
+		service.PollSeconds = pollSeconds
+	}
+	service.HeartbeatSeconds = math.Max(0.5, service.LeaseSeconds/3.0)
+	if service.Logger == nil {
+		service.Logger = func(string) {}
+	}
+	service.LeaseOwner = defaultLeaseOwner()
+	return service
+}
+
+// SetName replaces the random suffix of the lease owner, which makes logs and
+// tests readable.
+func (s *Service) SetName(name string) {
+	host, _ := os.Hostname()
+	service := name
+	if service == "" {
+		service = "main"
+	}
+	if len(service) > 12 {
+		service = service[:12]
+	}
+	s.LeaseOwner = fmt.Sprintf("%s:%d:%s", host, os.Getpid(), service)
+}
+
+// Register installs a handler for one job kind.
+func (s *Service) Register(kind string, handler Handler) Handler {
+	s.mu.Lock()
+	s.Handlers[kind] = handler
+	s.mu.Unlock()
+	return handler
+}
+
+// Submit queues a job in memory. It reports false when the id is already pending.
+func (s *Service) Submit(jobID string) bool {
+	s.mu.Lock()
+	if s.queued[jobID] {
+		s.mu.Unlock()
+		return false
+	}
+	s.queued[jobID] = true
+	s.pending = append(s.pending, jobID)
+	s.mu.Unlock()
+	s.signal()
+	return true
+}
+
+func (s *Service) takePending() (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.pending) == 0 {
+		return "", false
+	}
+	jobID := s.pending[0]
+	s.pending = s.pending[1:]
+	delete(s.queued, jobID)
+	return jobID, true
+}
+
+// PendingCount reports how many jobs are waiting for a worker.
+func (s *Service) PendingCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.pending)
+}
+
+// Start adopts queued jobs and spawns the workers plus the reclaimer.
+func (s *Service) Start(ctx context.Context, adoptQueued bool) *Service {
+	s.stopMu.Lock()
+	if s.started {
+		s.stopMu.Unlock()
+		return s
+	}
+	s.started = true
+	s.stopped = make(chan struct{})
+	s.wake = make(chan struct{}, 1)
+	s.stopMu.Unlock()
+
+	if adoptQueued {
+		s.Reclaim(ctx)
+		if ids, err := s.Store.QueuedJobIDs(ctx); err == nil {
+			for _, id := range ids {
+				s.Submit(id)
+			}
+		}
+	}
+	workerCtx, cancel := context.WithCancel(ctx)
+	s.cancel = cancel
+	for index := 0; index < s.Concurrency; index++ {
+		s.running.Add(1)
+		go s.worker(workerCtx)
+	}
+	s.running.Add(1)
+	go s.reclaimer(workerCtx)
+	return s
+}
+
+// Stop signals the workers and waits for them to return.
+func (s *Service) Stop(timeout time.Duration) {
+	s.stopMu.Lock()
+	if !s.started {
+		s.stopMu.Unlock()
+		return
+	}
+	close(s.stopped)
+	s.started = false
+	cancel := s.cancel
+	s.stopMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	s.signal()
+	done := make(chan struct{})
+	go func() {
+		s.running.Wait()
+		close(done)
+	}()
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	select {
+	case <-done:
+	case <-time.After(timeout):
+	}
+}
+
+// Reclaim resubmits abandoned jobs and returns the ids that were requeued.
+func (s *Service) Reclaim(ctx context.Context) []string {
+	ids := []string{}
+	expired, err := s.Store.ReclaimExpiredJobs(ctx)
+	if err != nil {
+		s.logf("Vidora job reclaim failed: %s", store.Redact(err.Error()))
+		return ids
+	}
+	ids = append(ids, expired...)
+	leases, err := s.Store.RunningJobLeases(ctx)
+	if err != nil {
+		s.logf("Vidora job reclaim failed: %s", store.Redact(err.Error()))
+		return ids
+	}
+	stale := []string{}
+	for _, lease := range leases {
+		if !LeaseOwnerAlive(lease[1]) {
+			stale = append(stale, lease[0])
+		}
+	}
+	if len(stale) > 0 {
+		requeued, err := s.Store.RequeueJobs(ctx, stale, "原 worker 已結束，工作由新的 worker 接續。")
+		if err != nil {
+			s.logf("Vidora job reclaim failed: %s", store.Redact(err.Error()))
+			return ids
+		}
+		ids = append(ids, requeued...)
+	}
+	for _, id := range ids {
+		s.Submit(id)
+	}
+	return ids
+}
+
+func (s *Service) reclaimer(ctx context.Context) {
+	defer s.running.Done()
+	ticker := time.NewTicker(time.Duration(math.Max(2.0, s.PollSeconds*4) * float64(time.Second)))
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.stopped:
+			return
+		case <-ticker.C:
+			s.Reclaim(ctx)
+		}
+	}
+}
+
+func (s *Service) worker(ctx context.Context) {
+	defer s.running.Done()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.stopped:
+			return
+		default:
+		}
+		jobID, ok := s.takePending()
+		if !ok {
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.stopped:
+				return
+			case <-s.wake:
+			case <-time.After(time.Duration(s.PollSeconds * float64(time.Second))):
+			}
+			continue
+		}
+		if _, err := s.RunJob(ctx, jobID); err != nil {
+			s.logf("Vidora job %s crashed: %s", jobID, store.Redact(err.Error()))
+		}
+	}
+}
+
+// RunJob claims and runs one job. It returns the final job row, or nil when the
+// job was not claimable.
+func (s *Service) RunJob(ctx context.Context, jobID string) (map[string]any, error) {
+	var finished map[string]any
+	var result error
+	run := func() {
+		finished, result = s.runJob(ctx, jobID)
+	}
+	if s.Guard != nil {
+		s.Guard(run)
+	} else {
+		run()
+	}
+	return finished, result
+}
+
+func (s *Service) runJob(ctx context.Context, jobID string) (map[string]any, error) {
+	if s.RestoreIntent != nil && s.RestoreIntent() {
+		// An online restore is waiting for the snapshot barrier. Leave the job
+		// queued so it survives the swap instead of racing the database swap.
+		return nil, nil
+	}
+	job, err := s.Store.ClaimJob(ctx, jobID, s.LeaseOwner, s.LeaseSeconds)
+	if err != nil {
+		return nil, err
+	}
+	if job == nil {
+		return nil, nil
+	}
+	jobContext := newContext(s, job, s.LeaseOwner)
+	heartbeatDone := make(chan struct{})
+	heartbeatStop := make(chan struct{})
+	go s.heartbeat(jobContext, heartbeatDone, heartbeatStop)
+
+	handler := s.handler(jobContext.Kind)
+	if handler == nil {
+		err = fmt.Errorf("不支援的工作類型：%s", jobContext.Kind)
+	} else {
+		release := func() {}
+		if s.AttributeUsage != nil {
+			release = s.AttributeUsage(textOf(job["owner"]), jobContext.Kind, jobContext.VideoID, jobID)
+		}
+		err = handler(ctx, jobContext)
+		release()
+	}
+
+	var finished map[string]any
+	if err == nil {
+		if jobContext.CompletedJob != nil {
+			finished = jobContext.CompletedJob
+		} else if checkErr := jobContext.Check(ctx); checkErr != nil {
+			err = checkErr
+		} else {
+			step := jobContext.Step
+			if step == "" {
+				step = "處理完成"
+			}
+			finished, err = s.Store.FinishJob(ctx, jobID, s.LeaseOwner, "completed", step, "")
+			if err != nil {
+				return nil, err
+			}
+			if finished != nil {
+				jobContext.Step = textOf(finished["step"])
+				if jobContext.Step == "" {
+					jobContext.Step = "處理完成"
+				}
+				jobContext.Note(ctx, "工作完成。")
+			}
+		}
+	}
+
+	switch {
+	case errors.Is(err, ErrCancelled):
+		finished, _ = s.Store.FinishJob(ctx, jobID, s.LeaseOwner, "cancelled", "已取消", "使用者取消工作。")
+		s.Store.AddJobEvent(ctx, jobID, "工作已取消。", "warn", jobContext.Step, store.MaxJobEventBytes)
+	case errors.Is(err, ErrLeaseLost), errors.Is(err, ErrLeaseLostCheckpoint):
+		finished = nil
+		s.Store.AddJobEvent(ctx, jobID, "執行權已失效，停止寫回結果。", "warn", jobContext.Step, store.MaxJobEventBytes)
+	case err != nil:
+		redactFailure := s.redactor()
+		message := truncateRunes(firstNonEmpty(redactFailure(trimSpace(err.Error())), "背景工作失敗。"), 2000)
+		requested, cancelErr := s.Store.JobCancelRequested(ctx, jobID)
+		if cancelErr == nil && requested {
+			finished, _ = s.Store.FinishJob(ctx, jobID, s.LeaseOwner, "cancelled", "已取消", "使用者取消工作。")
+			s.Store.AddJobEvent(ctx, jobID, "已取消；停止前的訊息："+message, "warn", jobContext.Step, store.MaxJobEventBytes)
+		} else {
+			finished, _ = s.Store.FinishJob(ctx, jobID, s.LeaseOwner, "failed", "處理失敗", message)
+			s.Store.AddJobEvent(ctx, jobID, message, "error", jobContext.Step, store.MaxJobEventBytes)
+			s.Store.AddJobEvent(ctx, jobID, redactFailure(ErrorDetail(err)), ErrorDetailLevel, ErrorDetailStage, store.MaxJobDetailBytes)
+			if s.RecordError != nil {
+				s.RecordError(textOf(job["owner"]), jobContext.Kind, jobID, jobContext.VideoID, err)
+			}
+			s.logf("Vidora processing job %s failed: %s", jobID, message)
+		}
+	}
+
+	close(heartbeatStop)
+	<-heartbeatDone
+	return finished, nil
+}
+
+func (s *Service) heartbeat(jobContext *Context, done chan<- struct{}, stop <-chan struct{}) {
+	defer close(done)
+	interval := time.Duration(s.HeartbeatSeconds * float64(time.Second))
+	stopped := s.stopped
+	for {
+		if jobContext.isLeaseLost() {
+			return
+		}
+		select {
+		case <-stop:
+			return
+		case <-stopped:
+			return
+		case <-time.After(interval):
+		}
+		if jobContext.isLeaseLost() {
+			return
+		}
+		ctx := context.Background()
+		alive, err := s.Store.HeartbeatJob(ctx, jobContext.JobID, s.LeaseOwner, s.LeaseSeconds)
+		if err != nil {
+			s.logf("Vidora job %s heartbeat failed: %s", jobContext.JobID, store.Redact(err.Error()))
+			continue
+		}
+		if !alive {
+			jobContext.setLeaseLost()
+			return
+		}
+		if requested, err := s.Store.JobCancelRequested(ctx, jobContext.JobID); err == nil && requested {
+			jobContext.mu.Lock()
+			jobContext.cancelled = true
+			jobContext.mu.Unlock()
+			return
+		}
+	}
+}
+
+func (s *Service) handler(kind string) Handler {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Handlers[kind]
+}
+
+func (s *Service) store() *store.Store { return s.Store }
+
+func (s *Service) redactor() func(string) string {
+	if s.Redactor != nil {
+		if redact := s.Redactor(); redact != nil {
+			return redact
+		}
+	}
+	// Without an admin service there are no stored credentials to hide, so the
+	// generic redaction is the faithful default; the admin service installs the
+	// key-aware redactor once it exists.
+	return store.Redact
+}
+
+func (s *Service) logf(format string, args ...any) {
+	if s.Logger != nil {
+		s.Logger(fmt.Sprintf(format, args...))
+	}
+}
+
+func (s *Service) signal() {
+	s.stopMu.Lock()
+	wake := s.wake
+	s.stopMu.Unlock()
+	if wake == nil {
+		return
+	}
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+}
+
+func newContext(service *Service, job map[string]any, leaseOwner string) *Context {
+	return &Context{
+		Service:       service,
+		Job:           job,
+		JobID:         textOf(job["id"]),
+		VideoID:       textOf(job["video_id"]),
+		Kind:          firstNonEmpty(textOf(job["kind"]), "pipeline"),
+		Language:      textOf(job["language"]),
+		AutoProcess:   truthy(job["auto_process"]),
+		Glossary:      anySliceOf(job["glossary"]),
+		Params:        objectOf(job["params"]),
+		Checkpoint:    objectOf(job["checkpoint"]),
+		LeaseOwner:    leaseOwner,
+		Step:          textOf(job["step"]),
+		Progress:      int(toIntValue(job["progress"])),
+		ResultAssetID: optionalText(job["result_asset_id"]),
+		Logger:        service.Logger,
+	}
+}
+
+func anySliceOf(value any) []any {
+	if list, ok := value.([]any); ok {
+		if list == nil {
+			return []any{}
+		}
+		return list
+	}
+	return []any{}
+}
+
+func objectOf(value any) map[string]any {
+	if object, ok := value.(map[string]any); ok && object != nil {
+		return object
+	}
+	return map[string]any{}
+}
+
+func toIntValue(value any) int64 {
+	switch typed := value.(type) {
+	case int64:
+		return typed
+	case int:
+		return int64(typed)
+	case float64:
+		return int64(typed)
+	}
+	return 0
+}
+
+func optionalText(value any) *string {
+	text := textOf(value)
+	if text == "" {
+		return nil
+	}
+	return &text
+}
+
+func textOf(value any) string {
+	switch typed := value.(type) {
+	case string:
+		return typed
+	case []byte:
+		return string(typed)
+	}
+	return ""
+}
+
+func truthy(value any) bool {
+	switch typed := value.(type) {
+	case bool:
+		return typed
+	case int64:
+		return typed != 0
+	case int:
+		return typed != 0
+	case float64:
+		return typed != 0
+	}
+	return false
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func intEnv(name string, fallback int) int {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(raw)
+	if err != nil {
+		return fallback
+	}
+	if parsed < 1 {
+		return 1
+	}
+	return parsed
+}
+
+func floatEnv(name string, fallback float64) float64 {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}

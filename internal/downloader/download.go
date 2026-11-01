@@ -1,0 +1,156 @@
+package downloader
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// Result is one imported video file.
+type Result struct {
+	Title      string
+	DurationMS int64
+	Path       string
+}
+
+// Download fetches one video into outputDir and returns what it stored.
+//
+// The limits are applied twice on purpose: the metadata pass refuses a video
+// whose size or duration is already known, before any bytes move, and the
+// download itself caps the file so a manifest that understates its size cannot
+// fill the disk. The same two passes are what the Python hook and max_filesize
+// option did.
+func (fetcher *Fetcher) Download(ctx context.Context, raw, outputDir string, maxBytes, maxDurationMS int64) (*Result, error) {
+	target, err := fetcher.guard().Follow(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	directory, err := filepath.Abs(outputDir)
+	if err != nil {
+		return nil, &ValidationError{Message: unreachableMessage}
+	}
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		return nil, &ValidationError{Message: unreachableMessage}
+	}
+
+	before, err := fetcher.inspect(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	if reason := LimitFilter(maxBytes, maxDurationMS)(before); reason != "" {
+		return nil, limitError(reason)
+	}
+
+	if err := fetcher.fetch(ctx, target, directory, maxBytes); err != nil {
+		return nil, fetcher.describe(err)
+	}
+
+	path, size, err := largestVideo(directory)
+	if err != nil {
+		return nil, err
+	}
+	if maxBytes != 0 && size > maxBytes {
+		return nil, &SizeLimitError{}
+	}
+
+	durationMS := int64(0)
+	if duration, ok := durationMilliseconds(before["duration"]); ok {
+		durationMS = duration
+	}
+	if maxDurationMS != 0 && durationMS > maxDurationMS {
+		return nil, &DurationLimitError{}
+	}
+
+	title := truncateRunes(cleanText(before["title"]), maxPlaylistTitle)
+	if title == "" {
+		title = "網路影片"
+	}
+	return &Result{Title: title, DurationMS: durationMS, Path: path}, nil
+}
+
+// inspect reads the metadata without media so the limits can be applied first.
+func (fetcher *Fetcher) inspect(ctx context.Context, target string) (map[string]any, error) {
+	output, err := fetcher.run(ctx, target,
+		"--no-playlist", "--skip-download", "--dump-single-json",
+	)
+	if err != nil {
+		if errors.Is(err, ErrMissingYtDlp) {
+			return nil, err
+		}
+		return nil, ErrNothingDownloaded
+	}
+	info, decodeErr := metadata(output)
+	if decodeErr != nil || len(info) == 0 {
+		return nil, ErrNothingDownloaded
+	}
+	return info, nil
+}
+
+// fetch performs the download itself, capped at maxBytes.
+func (fetcher *Fetcher) fetch(ctx context.Context, target, directory string, maxBytes int64) error {
+	options := []string{
+		"--no-playlist",
+		"--format", "bv*+ba/b",
+		"--output", filepath.Join(directory, "%(id)s.%(ext)s"),
+	}
+	if maxBytes > 0 {
+		options = append(options, "--max-filesize", strconv.FormatInt(maxBytes, 10))
+	}
+	_, err := fetcher.run(ctx, target, options...)
+	return err
+}
+
+// describe turns an extractor failure into the message the importer reports.
+func (fetcher *Fetcher) describe(err error) error {
+	var extractor *extractorError
+	if errors.As(err, &extractor) {
+		switch {
+		case extractor.mentions("max-filesize", "maximum file size", "file is larger"):
+			return &SizeLimitError{}
+		case extractor.mentions(SizeLimitMessage):
+			return &SizeLimitError{}
+		case extractor.mentions(DurationLimitMessage):
+			return &DurationLimitError{}
+		}
+	}
+	return err
+}
+
+// largestVideo picks the biggest file the download left behind.
+func largestVideo(directory string) (string, int64, error) {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return "", 0, ErrNoPlayableFile
+	}
+	path, size := "", int64(-1)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		if !VideoExtensions[strings.ToLower(filepath.Ext(entry.Name()))] {
+			continue
+		}
+		info, statErr := entry.Info()
+		if statErr != nil {
+			continue
+		}
+		if info.Size() > size {
+			path, size = filepath.Join(directory, entry.Name()), info.Size()
+		}
+	}
+	if path == "" {
+		return "", 0, ErrNoPlayableFile
+	}
+	return path, size, nil
+}
+
+// limitError returns the typed error for a match-filter message.
+func limitError(reason string) error {
+	if reason == DurationLimitMessage {
+		return &DurationLimitError{}
+	}
+	return &SizeLimitError{}
+}
