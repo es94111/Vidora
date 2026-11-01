@@ -253,8 +253,17 @@ class MarkupIntegrityTests(unittest.TestCase):
         )
         script = CAPTION_SCRIPT.read_text(encoding="utf-8")
         start = script.index("function nativePayload(")
-        end = script.index("\n  }\n", start) + 4
-        body = script[start:end]
+        # The compiled script is pretty-printed, so match the body by braces rather than indentation.
+        opening = script.index("{", start)
+        depth = 0
+        for index in range(opening, len(script)):
+            if script[index] == "{":
+                depth += 1
+            elif script[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+        body = script[start:index + 1]
         self.assertLess(
             body.index("<c.translation>"),
             body.index("<c.source>"),

@@ -38,7 +38,7 @@ interface ChapterPayload {
 interface ChapterOptions {
   root: HTMLElement;
   player: HTMLVideoElement;
-  request: (url: string, init?: RequestInit) => Promise<Record<string, unknown> & ChapterPayload & { job?: ChapterJob; jobs?: ChapterJob[] }>;
+  request?: (url: string, init?: RequestInit) => Promise<Record<string, unknown> & ChapterPayload & { job?: ChapterJob; jobs?: ChapterJob[] }>;
   canGenerate?: () => boolean;
   onSeek?: (milliseconds: number) => void;
   onChange?: (chapters: ChapterEntry[]) => void;
@@ -225,7 +225,7 @@ interface Window {
       const token = scope;
       saving = true; draft = list; notice = ""; render();
       try {
-        const result = await request(endpoint(), { method: "PUT", headers: { "Content-Type": "application/json" },
+        const result = await request!(endpoint(), { method: "PUT", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ expected_revision: data!.revision, chapters: list }) });
         if (token !== scope) return;
         data = result; draft = null; notice = "小節已儲存。";
@@ -296,7 +296,7 @@ interface Window {
       const token = scope; const id = job.id; const attempt = ++pollSequence;
       clearTimeout(timer);
       try {
-        const result = await request("/api/jobs");
+        const result = await request!("/api/jobs");
         if (token !== scope || job?.id !== id || attempt !== pollSequence) return;
         const latest = (result.jobs || []).find((item) => item.id === id);
         if (!latest) {
@@ -316,7 +316,7 @@ interface Window {
       const token = scope;
       saving = true; confirming = false; notice = ""; render();
       try {
-        const result = await request(`${endpoint()}/generate`, { method: "POST", headers: { "Content-Type": "application/json" },
+        const result = await request!(`${endpoint()}/generate`, { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ expected_revision: data.revision, overwrite_confirmed: overwrite }) });
         if (token !== scope) return;
         if (!result.job?.id) throw new Error("伺服器未回傳生成工作，請重新載入確認。");
@@ -330,7 +330,7 @@ interface Window {
       pollSequence += 1; clearTimeout(timer);
       saving = true; render();
       try {
-        await request(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+        await request!(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
         if (token === scope) notice = "已要求停止生成，正在確認狀態。";
       } catch (error) { if (token === scope) notice = `無法停止：${(error as Error).message}`; }
       finally { if (token === scope) { saving = false; render(); if (job) void poll(); } }
@@ -340,11 +340,11 @@ interface Window {
       const token = scope; const requestId = ++loadSequence;
       loading = true; render();
       try {
-        const result = await request(endpoint());
+        const result = await request!(endpoint());
         if (token !== scope || requestId !== loadSequence || draft) return;
         data = result; render();
         if (resume && !job) {
-          const jobs = await request("/api/jobs");
+          const jobs = await request!("/api/jobs");
           if (token !== scope || requestId !== loadSequence) return;
           job = (jobs.jobs || []).find((item) => item.video_id === video!.id && item.kind === "chapters" && ["queued", "running"].includes(item.status)) || null;
           if (job) { clearTimeout(timer); void poll(); }
