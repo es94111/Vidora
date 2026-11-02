@@ -59,10 +59,10 @@ var (
 	// shareLoginPattern marks the one page allowed to load the challenge.
 	shareLoginPattern = regexp.MustCompile(`^/s/` + share.TokenPattern + `/login/?$`)
 	shareWatchPattern = regexp.MustCompile(`^videos/([A-Za-z0-9-]+)/watch$`)
-	// shareNestedPattern is one video inside a link. The AI sub-resources are
-	// deliberately absent: this server does not answer them.
+	// shareNestedPattern is one video inside a link, with the same
+	// sub-resources the frozen dispatch chain answers.
 	shareNestedPattern = regexp.MustCompile(`^videos/([A-Za-z0-9-]+)(?:/(media|playback(?:/[0-9a-f]{64}\.webm)?|` +
-		`status|progress|storyboards(?:/[0-9a-f]{64}\.jpg)?|captions/(?:original|translated|bilingual)\.vtt))?$`)
+		`status|progress|ai|ai/stop|storyboards(?:/[0-9a-f]{64}\.jpg)?|captions/(?:original|translated|bilingual)\.vtt))?$`)
 	shareWebMPattern   = regexp.MustCompile(`^playback/([0-9a-f]{64})\.webm$`)
 	shareBoardsPattern = regexp.MustCompile(`^storyboards(?:/([0-9a-f]{64})\.jpg)?$`)
 	shareCaptionMode   = regexp.MustCompile(`^captions/(original|translated|bilingual)\.vtt$`)
@@ -167,6 +167,15 @@ func (s *Server) dispatchShare(w http.ResponseWriter, r *http.Request, token, ac
 	if method == http.MethodGet && action == "videos" {
 		return s.shareFolder(w, r, token)
 	}
+	if (method == http.MethodGet || method == http.MethodDelete) && action == "ai" {
+		return s.shareHistory(w, r, token, "", method)
+	}
+	if method == http.MethodPost && action == "ai" {
+		return s.shareAsk(w, r, token, "")
+	}
+	if method == http.MethodPost && action == "ai/stop" {
+		return s.shareAskStop(w, r, token, "")
+	}
 	if match := shareNestedPattern.FindStringSubmatch(action); match != nil {
 		videoID, resource := match[1], match[2]
 		if method == http.MethodGet && resource == "storyboards" {
@@ -178,6 +187,15 @@ func (s *Server) dispatchShare(w http.ResponseWriter, r *http.Request, token, ac
 		}
 		if (method == http.MethodGet || method == http.MethodPost) && resource == "progress" {
 			return s.shareProgress(w, r, token, videoID, method)
+		}
+		if (method == http.MethodGet || method == http.MethodDelete) && resource == "ai" {
+			return s.shareHistory(w, r, token, videoID, method)
+		}
+		if method == http.MethodPost && resource == "ai" {
+			return s.shareAsk(w, r, token, videoID)
+		}
+		if method == http.MethodPost && resource == "ai/stop" {
+			return s.shareAskStop(w, r, token, videoID)
 		}
 		if method == http.MethodGet {
 			switch {
@@ -346,7 +364,12 @@ func (s *Server) shareOpen(w http.ResponseWriter, r *http.Request, token string)
 		if err != nil {
 			return err
 		}
-		// The AI block is intentionally absent: this server does not answer it.
+		access := share.Access{Share: grant.Share, ViewerEmail: grant.ViewerEmail, ExpiresAt: grant.ExpiresAt}
+		aiPayload, err := s.shareAIPayload(r.Context(), r, grant.Share, access)
+		if err != nil {
+			return err
+		}
+		folder["ai"] = aiPayload
 		body = map[string]any{"folder": folder}
 	} else {
 		access := share.Access{Share: grant.Share, ViewerEmail: grant.ViewerEmail, ExpiresAt: grant.ExpiresAt}
@@ -485,8 +508,10 @@ func (s *Server) shareViewPayload(r *http.Request, token string, access share.Ac
 	if err != nil {
 		return nil, err
 	}
-	// The AI block is omitted on purpose; the guest page hides the panel when
-	// the payload does not carry one.
+	aiPayload, err := s.shareAIPayload(r.Context(), r, current, access)
+	if err != nil {
+		return nil, err
+	}
 	return map[string]any{
 		"id":               videoID,
 		"title":            pointerTextAny(current.Title),
@@ -502,6 +527,7 @@ func (s *Server) shareViewPayload(r *http.Request, token string, access share.Ac
 			"text":    current.WatermarkText,
 			"viewer":  access.ViewerEmail,
 		},
+		"ai":         aiPayload,
 		"expires_at": shareISO(access.ExpiresAt),
 	}, nil
 }
@@ -799,15 +825,9 @@ func (s *Server) shareWatch(w http.ResponseWriter, r *http.Request, token, video
 	if s.activity == nil {
 		return admin.New(http.StatusServiceUnavailable, "觀看紀錄服務尚未就緒。")
 	}
-	viewer := ""
-	if s.authEnabled() {
-		session, err := s.sessionOf(r)
-		if err != nil {
-			return err
-		}
-		if session != nil {
-			viewer = strings.ToLower(session.Email)
-		}
+	viewer, err := s.signedInViewer(r)
+	if err != nil {
+		return err
 	}
 	result, err := s.activity.RecordShareWatch(r.Context(), token,
 		cookieValue(r, share.ViewCookie), viewer, payload, videoID)

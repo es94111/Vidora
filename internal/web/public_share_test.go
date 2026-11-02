@@ -230,7 +230,7 @@ func TestShareUnknownLinkAndActionAreNotFound(t *testing.T) {
 	}
 
 	token := fixture.shareLink(share.VideoScope(fixture.seedVideo()), map[string]any{})
-	for _, target := range []string{"/s/" + token + "/ai", "/s/" + token + "/ai/stop", "/s/" + token + "/nonsense"} {
+	for _, target := range []string{"/s/" + token + "/ai/stop", "/s/" + token + "/nonsense"} {
 		recorder := fixture.do(http.MethodGet, target, "", nil)
 		if recorder.Code != http.StatusNotFound {
 			t.Fatalf("%s status = %d, body %s", target, recorder.Code, recorder.Body.String())
@@ -281,7 +281,7 @@ func TestShareInfoAndLoginPageReportRequirements(t *testing.T) {
 	}
 }
 
-func TestShareOpenIssuesAViewCookieAndTheViewHidesAI(t *testing.T) {
+func TestShareOpenIssuesAViewCookieAndDisabledAI(t *testing.T) {
 	fixture := newShareServer(t)
 	token := fixture.shareLink(share.VideoScope(fixture.seedVideo()), map[string]any{"password": "s3cret-pass"})
 
@@ -307,8 +307,10 @@ func TestShareOpenIssuesAViewCookieAndTheViewHidesAI(t *testing.T) {
 	if !ok {
 		t.Fatalf("open payload = %v", payload)
 	}
-	if _, present := view["ai"]; present {
-		t.Fatalf("share view exposes an ai block: %v", view)
+	// A closed link answers with the policy block still present but disabled,
+	// which is what the guest page hides the panel on.
+	if block, ok := view["ai"].(map[string]any); !ok || block["enabled"] != false {
+		t.Fatalf("share view ai block = %v", view["ai"])
 	}
 	cookie := ""
 	for _, header := range opened.Result().Header.Values("Set-Cookie") {
@@ -333,8 +335,12 @@ func TestShareOpenIssuesAViewCookieAndTheViewHidesAI(t *testing.T) {
 	if err := json.Unmarshal(authorized.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode view: %v", err)
 	}
-	if _, present := body["ai"]; present {
-		t.Fatalf("share view payload exposes an ai block: %v", body)
+	view, ok = body["view"].(map[string]any)
+	if !ok {
+		t.Fatalf("view payload = %v", body)
+	}
+	if block, ok := view["ai"].(map[string]any); !ok || block["enabled"] != false {
+		t.Fatalf("share view ai block = %v", view["ai"])
 	}
 }
 

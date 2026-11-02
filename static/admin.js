@@ -1504,7 +1504,7 @@ function renderMembershipSettings(settings) {
     panel.append(panelHeading("註冊與訪客預設", "關閉註冊只會阻擋新帳號；既有啟用帳號仍可登入。"));
     const fields = element("div", "form-grid");
     const registration = checkboxField("registration_open", "開放新帳號註冊", settings.registration_open);
-    const limit = inputField("guest_monthly_limit", "訪客全站每月 AI 額度", settings.guest_monthly_limit ?? "", { type: "number", min: 0, max: 1000000000, step: 1, placeholder: "留白代表不限", help: "預設為 10；0 代表不可用，留白代表不限。此批僅保存政策，分享 AI 將於後續批次接入。" });
+    const limit = inputField("guest_monthly_limit", "訪客全站每月 AI 額度", settings.guest_monthly_limit ?? "", { type: "number", min: 0, max: 1000000000, step: 1, placeholder: "留白代表不限", help: "預設為 10；0 代表不可用，留白代表不限。登入訪客在分享頁使用 Ask AI 時依此額度計算。" });
     fields.append(registration.node, limit.node);
     const save = button("儲存會員政策", async (event) => {
         const trigger = event.currentTarget;
