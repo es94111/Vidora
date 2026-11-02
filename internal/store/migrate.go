@@ -92,8 +92,8 @@ func CurrentVersion(ctx context.Context, handle *sql.DB) (int, error) {
 }
 
 // Populated reports whether the database already contains user tables, which
-// decides between creating a fresh schema and leaving an existing one to the
-// Python upgrader until PR-13 retires it.
+// decides between creating a fresh schema and refusing to touch an existing
+// one that is not already at LatestVersion.
 func Populated(ctx context.Context, handle *sql.DB) (bool, error) {
 	return hasUserTables(ctx, handle)
 }
@@ -118,10 +118,10 @@ func hasUserTables(ctx context.Context, handle *sql.DB) (bool, error) {
 // byte the schema Python produces, including any backfill Python performs while
 // migrating. An in-place upgrade from an older version is deliberately refused:
 // the recorded manifest only contains statements that were reached, so it
-// cannot replay branches that only trigger on existing rows. Until PR-13 removes
-// the Python service, the Python upgrader remains the supported path for
-// existing installations and this refusal keeps a database from being silently
-// left half-migrated.
+// cannot replay branches that only trigger on existing rows. A database older
+// than LatestVersion must first be started once under v1.45.0, the last release
+// that carried the Python upgrader; this refusal keeps a database from being
+// silently left half-migrated.
 func Apply(ctx context.Context, handle *sql.DB) ([]int, error) {
 	manifest, err := LoadManifest()
 	if err != nil {
@@ -144,7 +144,7 @@ func Apply(ctx context.Context, handle *sql.DB) ([]int, error) {
 	}
 	if populated {
 		return nil, fmt.Errorf(
-			"資料庫在 v%d，此版本僅支援建立全新資料庫（v%d）：請先以 Python 版 Vidora 升級既有資料庫",
+			"資料庫在 v%d，此版本僅支援建立全新資料庫（v%d）：請先以 es94111/vidora:v1.45.0 啟動一次升級既有資料庫",
 			current, manifest.LatestVersion)
 	}
 	applied := make([]int, 0, len(manifest.Steps))

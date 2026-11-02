@@ -5,7 +5,7 @@ Go 版每個 PR 驗收時，必須在「Go 對應測試」欄填入實際測試�
 不得以「有測過」概括（§11、附錄 D.2）。
 
 - 契約規格：`docs/migration/contract.md`
-- 路由清單：`docs/migration/routes.md`
+- 路由清單（凍結基準）：`docs/migration/routes.md`
 - 基準數據：`docs/migration/baseline.md`
 
 ## 1. 現況基準
@@ -23,8 +23,8 @@ Go 版每個 PR 驗收時，必須在「Go 對應測試」欄填入實際測試�
 
 | 測試 | 守住的東西 |
 | --- | --- |
-| `test_generated_regions_are_fresh` | `docs/migration/routes.md` 的兩張生成表與程式碼一致（`export_routes.py --check`） |
-| `test_public_routes_match_frozen_list` | 公開路由凍結在 `tests/fixtures/public_routes.json` |
+| `test_generated_regions_are_fresh` | `docs/migration/routes.md` 的兩張生成表與程式碼一致（生成器已於 PR-13 移除，此列僅存歷史紀錄） |
+| `test_public_routes_match_frozen_list` | 公開路由凍結在 `tests/fixtures/public_routes.json`（現由 Go 測試 `internal/web/public_route_freeze_test.go` 繼續守住） |
 | `test_every_admin_suffix_has_a_capability` | 每個可達的管理員後綴都有 `access.endpoint_capability`（例外須有理由） |
 | `test_dataset_matches_golden_file` | `tests/fixtures/dataset.json` 可重現 |
 | `test_documents_only_reference_existing_test_files` | 本目錄文件不得引用已刪除的測試檔 |
