@@ -488,6 +488,7 @@ for (const kind of ["private", "share"]) {
   f.player.readyState = 1;
   f.context.progressAction = () => "progress";
   f.context.progressContextCurrent = (scope: any, action: any, media: any) => scope === f.context.generation && action === "progress" && media === f.player.src;
+  f.context.noteProgress = () => {};
   f.context.window.VidoraUpdates = { restorePlayer: async (player: any) => { player.currentTime = 57; player.playbackRate = 2; return true; } };
   f.respond(async () => ({ position_ms: 10000 }));
   vm.runInContext(`${progressCode}\napi.restoreProgress = restoreProgress;`, f.context);

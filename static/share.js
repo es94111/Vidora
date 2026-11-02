@@ -36,6 +36,7 @@
     let downloadTimer = null;
     let folderMode = false;
     let selectedVideo = null;
+    let currentViewId = "";
     let choosingVideo = false;
     let refreshingFolder = false;
     let sharedVideos = [];
@@ -46,6 +47,8 @@
     const listViewport = window.matchMedia?.("(max-width: 860px)");
     let progressReady = false;
     let progressSaveTimer = null;
+    let videoProgress = new Map();
+    let askFramePlayhead = null;
     let requestedResumeVideo = new URLSearchParams(window.location.search).get("resume");
     let shareAi = null;
     let askHistory = [];
@@ -143,9 +146,10 @@
         $("shareFolderRefresh").removeAttribute("aria-busy");
         $("shareSelectionHint").hidden = true;
         $("shareFolderVideos").replaceChildren();
-        message("shareFolderChanges", "");
         $("shareListToggleLabel").textContent = "影片清單";
         syncListDisclosure();
+        videoProgress.clear();
+        currentViewId = "";
         expiresAt = null;
         clearTimers();
         pending.forEach((timeout, controller) => { clearTimeout(timeout); controller.abort(); });
@@ -240,6 +244,22 @@
     function progressAction() {
         return folderMode && selectedVideo ? `videos/${selectedVideo}/progress` : "progress";
     }
+    function progressVideoId() {
+        return folderMode && selectedVideo ? String(selectedVideo) : currentViewId;
+    }
+    // "看完" reuses the resume rule: a position inside the final 1.5 seconds is
+    // the end of the video, not a place playback will be restored to.
+    function playbackCompleted(positionMs, durationMs) {
+        return Number.isSafeInteger(positionMs) && positionMs > 0 && Number.isSafeInteger(durationMs) &&
+            durationMs > 0 && positionMs >= durationMs - 1500;
+    }
+    function noteProgress(positionMs) {
+        const id = progressVideoId();
+        if (!id || !Number.isSafeInteger(positionMs))
+            return;
+        videoProgress.set(id, positionMs);
+        syncListProgress();
+    }
     function progressContextCurrent(scope, action, media) {
         return scope === generation && active && action === progressAction() && media === video.src;
     }
@@ -252,6 +272,8 @@
             if (!progressContextCurrent(scope, action, media))
                 return;
             const position = result.position_ms;
+            if (Number.isSafeInteger(position) && position > 0)
+                noteProgress(position);
             const restore = async () => {
                 if (!progressContextCurrent(scope, action, media))
                     return;
@@ -280,6 +302,7 @@
         if (!progressReady || !active || video.seeking || video.readyState < 1 || !Number.isFinite(video.currentTime))
             return;
         const payload = { position_ms: Math.max(0, Math.floor(video.currentTime * 1000)) };
+        noteProgress(payload.position_ms);
         const action = context?.action || progressAction();
         if (keepalive) {
             fetch(base + action, {
@@ -739,14 +762,75 @@
             $("shareSnapshotTime").textContent = `影片截圖 · ${askTime(snapshotTimeMs)}（保留目前字幕與浮水印）`;
             $("shareSnapshotPreview").hidden = false;
             updateAskTime();
+            syncAskFramePreview(true);
             message("sharePlayerMessage", document.fullscreenElement === wrapper ? "已擷取截圖，離開全螢幕後可預覽與儲存。" : "已擷取截圖，可於播放器下方預覽與儲存 PNG。");
             return true;
         }
         catch (_) {
             clearSnapshot();
+            syncAskFramePreview(true);
             message("sharePlayerMessage", "此瀏覽器目前無法截圖，請確認影片已載入後重試。");
             return false;
         }
+    }
+    // The Ask AI capture pins the frame for the next question but never opens the
+    // screenshot figure below the player: the frame stays with the question form.
+    function pinAskFrame() {
+        if (!checkExpiry() || video.seeking || video.readyState < 2 || !video.videoWidth || !video.videoHeight)
+            return false;
+        clearSnapshot();
+        try {
+            snapshotTimeMs = drawSnapshot($("shareSnapshotCanvas"));
+            updateAskTime();
+            syncAskFramePreview(true);
+            return true;
+        }
+        catch (_) {
+            clearSnapshot();
+            syncAskFramePreview(true);
+            return false;
+        }
+    }
+    function drawAskFrameCopy(source, canvas) {
+        const scale = Math.min(1, 320 / source.width);
+        canvas.width = Math.max(1, Math.round(source.width * scale));
+        canvas.height = Math.max(1, Math.round(source.height * scale));
+        const context = canvas.getContext("2d");
+        if (!context)
+            throw new Error("Canvas unavailable");
+        context.drawImage(source, 0, 0, canvas.width, canvas.height);
+    }
+    function syncAskFramePreview(force = false) {
+        const attachment = $("shareAskFrameAttachment");
+        const include = $("shareAskIncludeFrame");
+        const canvas = $("shareAskFramePreview");
+        const source = $("shareSnapshotCanvas");
+        const pinned = snapshotTimeMs !== null && source.width > 0 && source.height > 0;
+        const wanted = Boolean(active && shareAi?.enabled && shareAi.vision_available && !include.disabled && include.checked);
+        if (!wanted) {
+            attachment.hidden = true;
+            askFramePlayhead = null;
+            return;
+        }
+        const playhead = Math.round((Number(video.currentTime) || 0) * 1000);
+        if (!force) {
+            if (pinned)
+                return;
+            if (Math.abs(playhead - (askFramePlayhead ?? -1000000)) < 250)
+                return;
+        }
+        try {
+            if (pinned)
+                drawAskFrameCopy(source, canvas);
+            else
+                drawSnapshot(canvas, 320);
+            attachment.hidden = false;
+        }
+        catch (_) {
+            if (!pinned)
+                attachment.hidden = true;
+        }
+        askFramePlayhead = playhead;
     }
     function saveSnapshot() {
         if (!checkExpiry() || $("shareSnapshotPreview").hidden)
@@ -896,15 +980,40 @@
             row.querySelector(".share-video-state").textContent = current ? "已選取" : "選取播放";
         });
     }
+    function syncListProgress() {
+        let completed = 0;
+        $("shareFolderVideos").querySelectorAll(".share-video-row").forEach((row) => {
+            const id = String(row.dataset.sharedVideo || "");
+            const item = sharedVideos.find((entry) => String(entry.id) === id);
+            const durationMs = Number(item?.duration_ms) || 0;
+            const positionMs = Number(videoProgress.get(id)) || 0;
+            const watch = row.querySelector(".share-video-progress");
+            if (!watch)
+                return;
+            const done = playbackCompleted(positionMs, durationMs);
+            if (done)
+                completed += 1;
+            watch.textContent = done ? "✓ 已看完" : positionMs > 0 ? `上次 ${listDuration(positionMs)}` : "";
+            watch.dataset.state = done ? "completed" : positionMs > 0 ? "partial" : "none";
+        });
+        $("shareListToggleLabel").textContent = sharedVideos.length
+            ? `影片清單（${sharedVideos.length}）${completed ? `· 已看完 ${completed}` : ""}`
+            : "影片清單";
+    }
     function renderVideoList(items) {
         sharedVideos = folderMode ? items.filter((item) => item && /^[A-Za-z0-9-]+$/.test(item.id)) : items;
+        sharedVideos.forEach((item) => {
+            const position = Number(item.position_ms);
+            if (Number.isSafeInteger(position) && position > 0)
+                videoProgress.set(String(item.id), position);
+        });
         $("shareFolderVideos").replaceChildren();
         sharedVideos.forEach((item) => {
             const row = document.createElement(folderMode ? "button" : "div");
             row.className = "nav-video share-video-row";
+            row.dataset.sharedVideo = item.id;
             if (folderMode) {
                 row.type = "button";
-                row.dataset.sharedVideo = item.id;
                 row.addEventListener("click", () => selectFolderVideo(item.id));
             }
             const title = document.createElement("span");
@@ -915,9 +1024,11 @@
             const duration = document.createElement("span");
             duration.className = "share-video-duration";
             duration.textContent = listDuration(item.duration_ms);
+            const watch = document.createElement("span");
+            watch.className = "share-video-progress";
             const state = document.createElement("span");
             state.className = "share-video-state";
-            meta.append(duration, state);
+            meta.append(duration, watch, state);
             const thumbnail = document.createElement("span");
             thumbnail.className = "nav-thumb";
             thumbnail.setAttribute("aria-hidden", "true");
@@ -936,6 +1047,7 @@
             $("shareFolderVideos").append(entry);
         }
         $("shareListToggleLabel").textContent = `影片清單（${sharedVideos.length}）`;
+        syncListProgress();
         syncListSelection();
     }
     function renderFolder(folder) {
@@ -946,10 +1058,6 @@
             return;
         const title = String(folder.title || "分享資料夾");
         $("shareFolderTitle").textContent = title;
-        const changes = folder.changes;
-        window.VidoraTime.watch($("shareFolderChanges"), () => {
-            message("shareFolderChanges", changes?.revision ? `分享內容曾變更：累計新增 ${Number(changes.added || 0)} 部、移除 ${Number(changes.removed || 0)} 部；最近更新 ${window.VidoraTime.format(changes.changed_at, { withZone: true })}。僅顯示目前獲准觀看的影片。` : "");
-        });
         renderVideoList(folder.videos);
         applyShareAi(folder.ai);
         if (!selectedVideo) {
@@ -1194,6 +1302,7 @@
             throw new Error("分享內容無效，請重新確認連結。");
         const media = protectedUrl(view.media_url);
         active = true;
+        currentViewId = String(view.id || "");
         if (!setExpiry(view.expires_at))
             return;
         const title = String(view.translated_title || view.title || "分享影片");
@@ -1616,8 +1725,10 @@
     function updateAskControls() {
         const section = $("shareAsk");
         syncShareTools();
-        if (!shareAi?.enabled)
+        if (!shareAi?.enabled) {
+            syncAskFramePreview(true);
             return;
+        }
         section.classList.toggle("has-conversation", askHistory.length > 0);
         const anonymous = askAnonymous();
         const quota = askMemory.authenticated
@@ -1647,6 +1758,7 @@
             button.disabled = askBusy || Boolean(askBlocked);
         });
         updateAskTime();
+        syncAskFramePreview(true);
     }
     function renderAskHistory() {
         const list = $("shareAskHistory");
@@ -2148,13 +2260,21 @@
     $("shareAskCapture").addEventListener("click", () => {
         if (!shareAi?.vision_available || !active)
             return;
-        if (!captureSnapshot()) {
+        if (!pinAskFrame()) {
             message("shareAskNotice", "目前無法擷取畫面，請確認影片已載入後再試。");
             return;
         }
         $("shareAskIncludeFrame").checked = true;
         updateAskTime();
-        message("shareAskNotice", "已固定目前畫面與時間，清除截圖後會恢復自動擷取。");
+        syncAskFramePreview(true);
+        message("shareAskNotice", "已固定目前畫面與時間，送出提問時會附上這張畫面。");
+    });
+    $("shareAskFrameRemove").addEventListener("click", () => {
+        $("shareAskIncludeFrame").checked = false;
+        clearSnapshot();
+        updateAskTime();
+        syncAskFramePreview(true);
+        message("shareAskNotice", "已移除畫面附件，這次提問只使用逐字稿與時間。");
     });
     $("shareAskSuggestions").addEventListener("click", (event) => {
         const button = event.target.closest("button[data-question]");
@@ -2197,14 +2317,19 @@
     ["loadedmetadata", "timeupdate", "seeking", "seeked", "emptied"].forEach((event) => {
         video.addEventListener(event, updateAskTime);
     });
+    video.addEventListener("timeupdate", () => syncAskFramePreview(false));
+    ["loadedmetadata", "loadeddata", "seeked", "emptied"].forEach((event) => {
+        video.addEventListener(event, () => syncAskFramePreview(true));
+    });
     $("shareAskIncludeFrame").addEventListener("change", () => {
         updateAskTime();
+        syncAskFramePreview(true);
         message("shareAskNotice", $("shareAskIncludeFrame").checked
             ? "送出時會附上固定截圖，或自動擷取目前畫面與時間。"
             : "這次只使用逐字稿與時間，不附上畫面。");
     });
     $("shareSaveSnapshot").addEventListener("click", saveSnapshot);
-    $("shareClearSnapshot").addEventListener("click", () => { clearSnapshot(); message("sharePlayerMessage", "截圖已清除。"); });
+    $("shareClearSnapshot").addEventListener("click", () => { clearSnapshot(); syncAskFramePreview(true); message("sharePlayerMessage", "截圖已清除。"); });
     ["play", "pause", "ratechange", "volumechange", "loadedmetadata", "loadeddata", "seeking", "seeked", "emptied", "ended"].forEach((event) => video.addEventListener(event, syncPlaybackControls));
     document.addEventListener("fullscreenchange", syncPlaybackControls);
     document.addEventListener("keydown", viewingAction((event) => {

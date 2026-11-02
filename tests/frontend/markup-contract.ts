@@ -783,11 +783,13 @@ test("the viewer-facing pages never disclose watch-event retention", () => {
   // feature and must not be advertised on the pages a viewer can see. admin.js
   // is exempt because the administrator UI is where the records are explained.
   // The share Ask AI panel copy removed by product decision guards here too,
-  // so none of it is re-added to a viewer-facing page.
+  // so none of it is re-added to a viewer-facing page. The removed share change
+  // summary sentence is guarded the same way.
   const forbidden = ["觀看事件", "管理紀錄", "本次觀看有效至", "保存 90 天", "活動紀錄",
     "已登入：使用自己的每月 AI 額度", "已登入：個人對話保存在這個分享連結",
     "個人對話與管理提問紀錄分開保存", "送出時自動附上整部逐字稿",
-    "目前未登入：個人對話只留在這一頁"];
+    "目前未登入：個人對話只留在這一頁",
+    "分享內容曾變更", "僅顯示目前獲准觀看的影片"];
   for (const name of ["index.html", "share.html", "app.js", "share.js", "share-manager.js", "app.css", "share.css"]) {
     const body = STATIC(name);
     for (const token of forbidden) {

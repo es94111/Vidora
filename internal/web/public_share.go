@@ -370,6 +370,9 @@ func (s *Server) shareOpen(w http.ResponseWriter, r *http.Request, token string)
 			return err
 		}
 		folder["ai"] = aiPayload
+		if err := s.attachFolderProgress(r, grant.Share.ID, folder); err != nil {
+			return err
+		}
 		body = map[string]any{"folder": folder}
 	} else {
 		access := share.Access{Share: grant.Share, ViewerEmail: grant.ViewerEmail, ExpiresAt: grant.ExpiresAt}
@@ -454,7 +457,73 @@ func (s *Server) shareFolder(w http.ResponseWriter, r *http.Request, token strin
 	if err != nil {
 		return err
 	}
+	access, err := s.sharedAccess(r, token, "")
+	if err != nil {
+		return err
+	}
+	if err := s.attachFolderProgress(r, access.Share.ID, folder); err != nil {
+		return err
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"folder": folder})
+	return nil
+}
+
+// shareViewerEmail is the Vidora account behind the request, if any: saved
+// playback positions belong to that account exactly like the resume point.
+func (s *Server) shareViewerEmail(r *http.Request) (string, error) {
+	if !s.authEnabled() {
+		return "", nil
+	}
+	session, err := s.sessionOf(r)
+	if err != nil {
+		return "", err
+	}
+	if session == nil {
+		return "", nil
+	}
+	return session.Email, nil
+}
+
+// shareSavedPosition is the resume position this viewer already saved for one
+// shared video: the lists mark finished playback from the same record.
+func (s *Server) shareSavedPosition(r *http.Request, shareID, videoID string) (any, error) {
+	if s.store == nil || shareID == "" || videoID == "" {
+		return nil, nil
+	}
+	email, err := s.shareViewerEmail(r)
+	if err != nil || email == "" {
+		return nil, err
+	}
+	position, err := s.store.HistoryProgress(r.Context(), email, shareID, videoID)
+	if err != nil || position == nil {
+		return nil, err
+	}
+	return *position, nil
+}
+
+// attachFolderProgress adds the saved resume position of the signed-in viewer
+// to every listed video, so the folder list can show which ones are finished.
+func (s *Server) attachFolderProgress(r *http.Request, shareID string, folder map[string]any) error {
+	if s.store == nil || shareID == "" {
+		return nil
+	}
+	email, err := s.shareViewerEmail(r)
+	if err != nil || email == "" {
+		return err
+	}
+	videos, ok := folder["videos"].([]map[string]any)
+	if !ok || len(videos) == 0 {
+		return nil
+	}
+	positions, err := s.store.ShareHistoryProgress(r.Context(), email, shareID)
+	if err != nil {
+		return err
+	}
+	for _, video := range videos {
+		if position, found := positions[textOf(video["id"])]; found {
+			video["position_ms"] = position
+		}
+	}
 	return nil
 }
 
@@ -512,11 +581,16 @@ func (s *Server) shareViewPayload(r *http.Request, token string, access share.Ac
 	if err != nil {
 		return nil, err
 	}
+	savedPosition, err := s.shareSavedPosition(r, current.ID, videoID)
+	if err != nil {
+		return nil, err
+	}
 	return map[string]any{
 		"id":               videoID,
 		"title":            pointerTextAny(current.Title),
 		"translated_title": pointerTextAny(current.TranslatedTitle),
 		"duration_ms":      pointerIntAny(current.DurationMS),
+		"position_ms":      savedPosition,
 		"media_url":        prefix + "media",
 		"caption_tracks":   tracks,
 		"playback":         s.playbackPayload(video, prefix, true),

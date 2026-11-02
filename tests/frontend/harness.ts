@@ -3177,6 +3177,21 @@ assert.match(handleMarkup[0], /aria-valuenow="\d+"/, "the separator names its cu
 
 assert.ok(!source.includes("innerHTML"), "transcript and model text must never become markup");
 
+// --- the library list shows playback records and finished videos -----------
+evaluate(`state.search = ""; state.tags = []; state.archived = false; state.currentFolderId = null;
+  state.videos = [
+    {id:"done",folder_id:"f1",title:"看完",filename:"d.mp4",media_size_bytes:1024,duration_ms:45000,favorite:0,last_played_ms:44500,tags:[],has_media:true},
+    {id:"half",folder_id:"f1",title:"一半",filename:"h.mp4",media_size_bytes:1024,duration_ms:45000,favorite:0,last_played_ms:20000,tags:[],has_media:true},
+    {id:"fresh",folder_id:"f1",title:"未看",filename:"f.mp4",media_size_bytes:1024,duration_ms:45000,favorite:0,last_played_ms:0,tags:[],has_media:true}];`);
+context.renderVideoNav();
+const playbackMarks = () => [...byId("videoList").children].map((row: any) => row.children[1].children[2]);
+assert.ok(playbackMarks()[0].textContent.includes("✓ 已看完"), "a finished video is marked in the list");
+assert.ok(playbackMarks()[0].title.includes("已看完（上次播放"), "the finished mark keeps the saved record in its details");
+assert.ok(playbackMarks()[1].textContent.includes("上次 00:00:20"), "a half-watched video keeps its resume record");
+assert.ok(!playbackMarks()[1].title.includes("已看完"), "a half-watched video is not marked finished");
+assert.ok(!playbackMarks()[2].textContent.includes("已看完") && !playbackMarks()[2].textContent.includes("上次"),
+  "an unwatched video shows no playback record");
+
 // --- owner folder order and batch moves use complete, explicit lists --------
 const ownerCalls: any[] = [];
 const originalRequest = context.request;

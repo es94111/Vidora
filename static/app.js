@@ -997,6 +997,13 @@ function renderFolderNav() {
     $("#archivedFolderCount").textContent = String(state.archivedFolders.length);
     $("#newFolderButton").hidden = state.archived;
 }
+// A position inside the final 1.5 seconds is the end of the video, not a place
+// playback will be restored to, so the list can mark it as finished.
+function playbackCompleted(positionMs, durationMs) {
+    const position = Number(positionMs), duration = Number(durationMs);
+    return Number.isFinite(position) && position > 0 && Number.isFinite(duration) && duration > 0 &&
+        position >= duration - 1500;
+}
 function renderVideoNav() {
     const nav = $("#videoList");
     nav.replaceChildren();
@@ -1023,14 +1030,18 @@ function renderVideoNav() {
         const details = document.createElement("span");
         details.className = "nav-video-details";
         const extension = video.filename?.includes(".") ? video.filename.split(".").pop().toUpperCase() : "";
-        const lastPlayed = video.last_played_ms > 0 ? `上次 ${formatTime(video.last_played_ms)}` : formatFileSize(video.media_size_bytes);
+        const completed = playbackCompleted(video.last_played_ms, video.duration_ms);
+        const lastPlayed = completed ? "✓ 已看完"
+            : video.last_played_ms > 0 ? `上次 ${formatTime(video.last_played_ms)}` : formatFileSize(video.media_size_bytes);
         const tags = videoTags(video);
         const tagHint = tags.length ? `#${tags.slice(0, 2).join(" #")}${tags.length > 2 ? ` +${tags.length - 2}` : ""}` : "";
         details.textContent = `${video.favorite ? "★ · " : ""}${lastPlayed}${extension ? ` · ${extension}` : ""}${tagHint ? ` · ${tagHint}` : ""}`;
         details.title = [
             formatDuration(video.duration_ms),
             formatFileSize(video.media_size_bytes),
-            video.last_played_ms > 0 ? `上次播放 ${formatTime(video.last_played_ms)}` : "",
+            video.last_played_ms > 0
+                ? (completed ? `已看完（上次播放 ${formatTime(video.last_played_ms)}）` : `上次播放 ${formatTime(video.last_played_ms)}`)
+                : "",
             tags.length ? `標籤：${tags.join("、")}` : "",
         ].filter(Boolean).join(" · ");
         button.append(thumb, title, details);

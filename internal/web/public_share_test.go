@@ -481,6 +481,123 @@ func TestShareProgressValidatesPositions(t *testing.T) {
 	}
 }
 
+// TestSharePlaybackRecordsUseSavedPositions: the view payload and the folder
+// listing carry the saved resume position back, so both video lists can mark
+// finished playback from the same record the resume point uses.
+func TestSharePlaybackRecordsUseSavedPositions(t *testing.T) {
+	fixture := newShareServer(t)
+	ctx := context.Background()
+	viewSession := func(token string) string {
+		fixture.t.Helper()
+		opened := fixture.do(http.MethodPost, "/s/"+token+"/open", `{}`, nil)
+		if opened.Code != http.StatusOK {
+			fixture.t.Fatalf("open status = %d, body %s", opened.Code, opened.Body.String())
+		}
+		for _, header := range opened.Result().Header.Values("Set-Cookie") {
+			if strings.HasPrefix(header, share.ViewCookie+"=") {
+				return strings.SplitN(strings.SplitN(header, ";", 2)[0], "=", 2)[1]
+			}
+		}
+		fixture.t.Fatal("open did not set a view cookie")
+		return ""
+	}
+	signedCookies := func(view string) map[string]string {
+		cookies := map[string]string{share.ViewCookie: view}
+		for name, value := range fixture.cookie() {
+			cookies[name] = value
+		}
+		return cookies
+	}
+
+	videoID := fixture.seedVideo()
+	token := fixture.shareLink(share.VideoScope(videoID), map[string]any{})
+	anonymous := map[string]string{share.ViewCookie: viewSession(token)}
+	signed := signedCookies(anonymous[share.ViewCookie])
+
+	anonymousView := fixture.do(http.MethodGet, "/s/"+token+"/view", "", anonymous)
+	if anonymousView.Code != http.StatusOK {
+		t.Fatalf("anonymous view status = %d, body %s", anonymousView.Code, anonymousView.Body.String())
+	}
+	anonymousBody := map[string]any{}
+	if err := json.Unmarshal(anonymousView.Body.Bytes(), &anonymousBody); err != nil {
+		t.Fatalf("decode anonymous view: %v", err)
+	}
+	anonymousPayload, _ := anonymousBody["view"].(map[string]any)
+	if anonymousPayload["position_ms"] != nil {
+		t.Fatalf("anonymous position_ms = %v", anonymousPayload["position_ms"])
+	}
+
+	save := fixture.do(http.MethodPost, "/s/"+token+"/progress", `{"position_ms":1500}`, signed)
+	if save.Code != http.StatusOK || !strings.Contains(save.Body.String(), `"saved":true`) {
+		t.Fatalf("save = %d %s", save.Code, save.Body.String())
+	}
+	signedView := fixture.do(http.MethodGet, "/s/"+token+"/view", "", signed)
+	if signedView.Code != http.StatusOK {
+		t.Fatalf("signed view status = %d, body %s", signedView.Code, signedView.Body.String())
+	}
+	signedBody := map[string]any{}
+	if err := json.Unmarshal(signedView.Body.Bytes(), &signedBody); err != nil {
+		t.Fatalf("decode signed view: %v", err)
+	}
+	signedPayload, _ := signedBody["view"].(map[string]any)
+	if signedPayload["position_ms"] != float64(1500) {
+		t.Fatalf("signed position_ms = %v", signedPayload["position_ms"])
+	}
+
+	folder, err := fixture.store.CreateFolder(ctx, "課程", shareTestOwner)
+	if err != nil {
+		t.Fatalf("create folder: %v", err)
+	}
+	folderID, _ := folder["id"].(string)
+	folderVideo := func(title string) string {
+		fixture.t.Helper()
+		created, err := fixture.store.CreateVideo(ctx, title, &folderID, nil, shareTestOwner, "")
+		if err != nil {
+			fixture.t.Fatalf("create video: %v", err)
+		}
+		id, _ := created["id"].(string)
+		if _, _, err := fixture.store.ReplaceMedia(ctx, id, "clip.mp4", shareTestOwner+"/clip.mp4", "video/mp4"); err != nil {
+			fixture.t.Fatalf("replace media: %v", err)
+		}
+		return id
+	}
+	first := folderVideo("第一課")
+	second := folderVideo("第二課")
+	folderToken := fixture.shareLink(share.FolderScope(folderID),
+		map[string]any{"video_ids": []any{first, second}})
+	folderCookies := signedCookies(viewSession(folderToken))
+
+	saved := fixture.do(http.MethodPost, "/s/"+folderToken+"/videos/"+first+"/progress", `{"position_ms":119500}`, folderCookies)
+	if saved.Code != http.StatusOK || !strings.Contains(saved.Body.String(), `"saved":true`) {
+		t.Fatalf("folder save = %d %s", saved.Code, saved.Body.String())
+	}
+	listing := fixture.do(http.MethodGet, "/s/"+folderToken+"/videos", "", folderCookies)
+	if listing.Code != http.StatusOK {
+		t.Fatalf("listing status = %d, body %s", listing.Code, listing.Body.String())
+	}
+	listed := map[string]any{}
+	if err := json.Unmarshal(listing.Body.Bytes(), &listed); err != nil {
+		t.Fatalf("decode listing: %v", err)
+	}
+	folderPayload, _ := listed["folder"].(map[string]any)
+	videos, _ := folderPayload["videos"].([]any)
+	if len(videos) != 2 {
+		t.Fatalf("folder videos = %v", folderPayload["videos"])
+	}
+	positions := map[string]any{}
+	for _, entry := range videos {
+		item, _ := entry.(map[string]any)
+		id, _ := item["id"].(string)
+		positions[id] = item["position_ms"]
+	}
+	if positions[first] != float64(119500) {
+		t.Fatalf("finished video position_ms = %v", positions[first])
+	}
+	if positions[second] != nil {
+		t.Fatalf("unwatched video position_ms = %v", positions[second])
+	}
+}
+
 // cookie signs the fixture owner in, so /api requests pass the access gate.
 func (f *shareServer) cookie() map[string]string {
 	f.t.Helper()
