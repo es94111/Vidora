@@ -4,9 +4,9 @@
 **目標儲存庫：** https://github.com/es94111/Vidora  
 **盤點基準：** `main` commit `53d61b50886ac9fefc191ee7bade169bef24651d`（v1.42.1）  
 **文件日期：** 2026-11-01  
-**實施狀態：** 進行中。PR-00～PR-11c 已在分支完成並提交；PR-11d 的管理 API 主要路由與 `/api/app-version` 已接線；應用程式 API（登入、分享、影片、媒體）與 `/s/` 公開分享介面已移植（commit `19fe53d`）；PR-12 的 Go 映像檔、CI 與容器掃描已完成並在地驗證；PR-13 未開始。所有變更尚待 PR 與 CI 驗收。
+**實施狀態：** 進行中。PR-00～PR-11c 已在分支完成並提交；PR-11d 的管理 API 主要路由與 `/api/app-version` 已接線；應用程式 API、`/s/` 公開分享介面（commit `19fe53d`）、字幕／翻譯編輯、AI／聊天、媒體輸出與上傳匯入，以及 PR-10 的背景工作管線皆已移植（commit `f212581`、`d684f35`）；`docs/migration/routes.md` 的 184 條 API 路由已全數由 Go 分派，沒有落回通用 404；PR-12 的 Go 映像檔、CI 與容器掃描已完成並在地驗證；PR-13 未開始。所有變更尚待 PR 與 CI 驗收。
 
-**文件版本：** v1.3（同步應用程式路由移植與 PR-12 建置、CI/CD 進度）
+**文件版本：** v1.4（同步 PR-10 管線與上傳／匯入路由移植完成、184/184 路由對等）
 
 ### 文件版本紀錄
 
@@ -16,6 +16,7 @@
 | v1.1 | 2026-11-01 | 新增 §3.5、附錄 A（實測盤點）、附錄 B（風險登錄）、附錄 C（里程碑）、附錄 D（PR 追蹤）、附錄 E（決策紀錄）、附錄 F（未決問題）、附錄 G（文件驗證方式），並回填 PR-00、PR-01、PR-12 與 §8.1 |
 | v1.2 | 2026-11-01 | 同步目前實施狀態：PR-00～PR-11c 完成、PR-11d 主要管理路由接線、PR-12～PR-13 未開始；補上驗證結果與 PR-11d 待辦 |
 | v1.3 | 2026-11-01 | 補記應用程式 API 與 `/s/` 公開分享介面移植（`19fe53d`），以及 PR-12 的 `go.Dockerfile`、CI 的 Go／前端工作、Go 映像發佈標籤與雙映像 Trivy 掃描 |
+| v1.4 | 2026-11-02 | 補記 PR-10 背景工作管線、上傳與網址／播放清單匯入移植（`f212581`、`d684f35`）；記錄 184 條 API 路由全數由 Go 分派與各層新增的 Go 單元測試 |
 
 ### 導讀
 
@@ -536,6 +537,12 @@ AI Provider 測試使用 Mock，不應將真實 API 金鑰或實際計費請求�
 
 工作重啟後不會永久卡住；Lease 過期的 Worker 不能覆寫新 Worker 結果；取消操作能停止資源消耗，且不會發布部分完成結果。
 
+**目前進度（2026-11-02）**：PR-10a～PR-10c 已全部移植並提交（`f212581`、`d684f35`）。Go 端新增 `internal/jobs` 的種類註冊與 `runVideoJob` 的十個步驟（下載、轉錄、AI 修正、翻譯、翻譯預覽、素材、剪輯、嵌入字幕、自動章節與完成回報），並補上 `internal/ai/transcribe.go`（openai／gemini／meta 與 404 轉 gateway 的退路）、`internal/speech/ffmpeg.go`（ffprobe 片長、靜音偵測、片段抽取）。工作建立、重試／取消、同步的翻譯／轉錄／重取／嵌入字幕／朗讀／字幕／打包／匯出下載，以及可續傳與一次性上傳、網址與播放清單匯入（含預覽、確認、取消）都已接線。播放清單預覽保存於 `playlist_import_previews`，`ConsumePlaylistImportPreview` 在同一個交易內檢查資料夾並匯入影片。
+
+測試：`internal/store/playlist_test.go`（8 個）、`internal/web/import_url_test.go`（8 個）、`internal/web/uploads_test.go`（8 個）新增並全數通過；其中上傳測試以 ffmpeg 產生 1 秒影片，走完「建立、分段續傳、完成、媒體資產寫入」的完整流程。測試過程中修正三個與 Python 契約不符的實際缺陷：續傳衝突原本回 `received` 而非 `offset`，前端無法據以續傳；缺少或負數的區塊位移原本回 409，Python 是 400；取消上傳原本沿用續傳的錯誤文案。
+
+**驗收狀態**：`go build ./...`、`go vet -tags 'sqlite_fts5 sqlite_json1' ./...`、`gofmt -l internal cmd` 全綠，`go test -tags 'sqlite_fts5 sqlite_json1' ./...` 全數通過。工作重啟後不卡住、Lease 過期不覆寫、取消不發布部分結果已由既有的 `internal/jobs` 與 `internal/store` 測試涵蓋；PR-10 仍待開 PR 與 CI 驗收。
+
 ### PR-11：管理後台、備份、還原與更新器
 
 拆為四個 PR（依 D.2 規則）：
@@ -556,6 +563,11 @@ PR-11a～PR-11c 已完成並提交。PR-11d 已接線使用者、服務、金鑰
 重試／取消、使用者分享撤銷、`test-transcription` 上傳，以及 `start_maintenance`、
 `uploads.cleanup()`、`pricing_catalog.tick()` 的背景排程；這些完成前 PR-11 仍為
 「進行中」，不得標示為已驗收。
+
+上表的缺口已於後續提交補上（`f212581`、`d684f35`）：工作重試／取消與備份系列路由都在
+`docs/migration/routes.md` 的 184 條清單內並由 Go 分派，`cmd/vidora/main.go` 也已啟動
+`adminService.StartMaintenance`、`pricingService.Tick` 與 `uploads.Cleanup()` 的排程。
+PR-11 仍維持「進行中」，等 PR 與 CI 驗收。
 
 遷移：
 
@@ -603,7 +615,9 @@ Docker Updater 必須繼續隔離高權限容器操作，不允許一般 Web Req
 
 CI/CD：`ci.yml` 新增 Go 工作（`gofmt`、`go vet`、建置、`go test -tags 'sqlite_fts5 sqlite_json1'`，以及 `internal/web`、`internal/store`、`internal/share` 的 `-race`）與前端工作（`npm ci`、`npm run typecheck`、`npm run build`，並確認提交的 `static/*.js` 與編譯結果一致）；`docker-publish.yml` 在正式映像之後以 `go` 前綴標籤發佈 `go.Dockerfile` 映像，`latest` 仍屬 Python 映像；`container-security.yml` 對兩個映像檔各執行一次 Trivy 掃描，觸發路徑也納入 `go.Dockerfile`、`go.mod`／`go.sum` 與前端相依檔案；Dependabot 新增 `gomod` 與 `npm`。
 
-PR-12 的驗收仍**未完成**，原因不在建置：Go 伺服器尚未接線 Ask AI、翻譯、摘要、章節、工作建立／重試、備份與匯出等 API，映像檔雖然可以建置、啟動並通過 smoke test，仍不能取代正式映像。這些路由補齊並通過 `PR-13` 的程序前，`latest` 不會切換。
+PR-12 原先未驗收的原因是路由缺口：Go 伺服器當時尚未接線 Ask AI、翻譯、摘要、章節、工作建立／重試、備份與匯出等 API。這批路由已於 `f212581`、`d684f35` 補齊，`docs/migration/routes.md` 的 184 條路由全部由 Go 分派，`tests/test_go_server.py::test_every_documented_api_route_is_dispatched` 會逐條確認沒有落回通用 404。
+
+PR-12 的驗收仍**未完成**，剩下的是流程而非程式：本分支尚未開 PR、CI 也還沒在 PR 上跑過。`latest` 仍屬 Python 映像，切換要等 PR 通過 CI 審查並完成 `PR-13` 的程序。
 
 ### PR-13：正式切換與移除舊程式
 
@@ -1325,12 +1339,12 @@ flowchart LR
 | PR-07 | 認證、Cookie 與權限管理 | PR-06 | `migration/pr-07-auth` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 進行中（本分支已完成，待 PR 與 CI） |
 | PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 進行中（本分支已完成 PR-10a Job/Lease／Checkpoint；PR-10b B1 文字層、B2 排版與分段、B3 Provider／轉錄／摘要／翻譯／章節；PR-10c 影片匯入與 SSRF 防護） |
-| PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 進行中（PR-11a 加密備份、封存驗證與還原；PR-11b B1 價格目錄、品質報表；B2 用量歸屬與成本估算；B3 告警與登入紀錄；PR-11c C1–C6 管理主控台、儀表板、MCP 錯誤查詢、Docker Updater 與管理端更新橋接；PR-11d 已接線主要管理路由與 `/api/app-version`，備份、活動匯出、工作重試／取消與背景排程待完成） |
+| PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 進行中（PR-10a Job/Lease／Checkpoint；PR-10b B1 文字層、B2 排版與分段、B3 Provider／轉錄／摘要／翻譯／章節；PR-10c 影片匯入與 SSRF 防護；`f212581`、`d684f35` 補齊管線十步驟、上傳與網址／播放清單匯入，184 條路由全數由 Go 分派；待 PR 與 CI 驗收） |
+| PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 進行中（PR-11a 加密備份、封存驗證與還原；PR-11b B1 價格目錄、品質報表；B2 用量歸屬與成本估算；B3 告警與登入紀錄；PR-11c C1–C6 管理主控台、儀表板、MCP 錯誤查詢、Docker Updater 與管理端更新橋接；PR-11d 主要管理路由、`/api/app-version`，以及備份、工作重試／取消與背景排程皆已接線；待 PR 與 CI 驗收） |
 | PR-12 | Go Docker 建置與 CI/CD | PR-05、PR-09 | `migration/pr-12-docker` | M | 進行中（`go.Dockerfile` 三階段建置、兩平台映像與容器 smoke 已在地驗證；CI 的 Go／前端工作、`go` 前綴發佈標籤與雙映像 Trivy 掃描已加入；待 PR 與 CI 驗收） |
 | PR-13 | 正式切換與移除舊程式 | 全部 | `migration/pr-13-cutover` | M | 未開始 |
 
-追蹤表以分支 `es94111-port-app-http-routes` 的最新提交為準；目前 HEAD 為 `19fe53d`。PR-11d
+追蹤表以分支 `es94111-port-app-http-routes` 的最新提交為準；目前 HEAD 為 `d684f35`。PR-11d
 已由 PR #125 合併，其餘 PR 在本分支已有提交，但本分支尚未開 PR、也未經 CI 驗收，因此維持
 「進行中」，不提前標示「已驗收」或「已合併」。
 
