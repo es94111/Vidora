@@ -1,10 +1,10 @@
 /*
  * Vidora administrator console stylesheet.
  *
- * The console speaks the same design language as the workspace (static/app.css): one dark theme, colour
+ * The console speaks the same design language as the workspace (static/app.css): colour
  * tokens, a 4px spacing grid, a 12-24px type scale and 40px controls (44px on touch). admin.html loads only
- * this file, so the tokens below are a copy of the workspace tokens; keep them in sync (the shared ones are
- * compared by tests/test_admin_frontend.py).
+ * this file, so the tokens below are a copy of the workspace tokens; keep them in sync (theme.css flips them
+ * to the shared light palette).
  *
  * Rules this sheet follows, all pinned by tests/test_admin_frontend.py:
  *   - no text under 12px; body copy is 14px with a line-height of at least 1.5
@@ -12,7 +12,7 @@
  *   - separate buttons sit at least 8px apart; destructive actions come last and are tinted red
  *   - on phones the sidebar is a drawer, dialogs are bottom sheets and tables reflow into cards, so a
  *     primary action never hides behind a horizontal scroll
- *   - the console is dark in every OS theme and honours the reduced-motion setting
+ *   - the console honours the active light/dark theme and the reduced-motion setting
  *   - a dialog never gets a bare `display`: only `[open]` may set one
  *
  * Breakpoints: <= 1200px narrower sidebar and 2-up metrics, <= 960px stacked page heading,
@@ -74,6 +74,14 @@
   --ok-bg:#123b32;
   --ok-line:#285e4b;
 
+  /* literal pairs made themeable (the light values live in theme.css) */
+  --scrollbar:#3c5053;
+  --hover-line:#7a9093;
+  --placeholder-ink:#8a9ca0;
+  --danger-hover-bg:#3d2320;
+  --danger-hover-line:#a05c56;
+  --row-hover-bg:rgba(25,35,38,.7);
+
   /* type scale */
   --fs-12:12px;--fs-13:13px;--fs-14:14px;--fs-15:15px;--fs-16:16px;--fs-18:18px;--fs-20:20px;--fs-24:24px;
 
@@ -106,7 +114,7 @@
 }
 
 /* ---------- base ---------- */
-*{box-sizing:border-box;scrollbar-color:#3c5053 transparent;scrollbar-width:thin}
+*{box-sizing:border-box;scrollbar-color:var(--scrollbar) transparent;scrollbar-width:thin}
 html{-webkit-text-size-adjust:100%;scroll-padding-top:calc(var(--bar-h) + var(--sp-4))}
 body{margin:0;min-width:320px;min-height:100dvh;background:var(--bg);color:var(--text);font:400 var(--fs-14)/1.5 var(--font-sans);font-synthesis:none;text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased}
 h1,h2,h3,h4,p,dl,dd{margin:0}
@@ -131,16 +139,16 @@ a{color:var(--accent-ink);text-underline-offset:3px}
 .button.primary:hover:not(:disabled){background:var(--accent-solid-hover)}
 .button.primary:active:not(:disabled){background:#085a5e}
 .button.secondary{border-color:var(--control-line);background:transparent;color:var(--text)}
-.button.secondary:hover:not(:disabled){border-color:#7a9093;background:var(--raised)}
+.button.secondary:hover:not(:disabled){border-color:var(--hover-line);background:var(--raised)}
 .button.text{background:transparent;color:var(--accent-ink)}
 .button.text:hover:not(:disabled){background:var(--raised);color:var(--on-soft)}
 .button.danger{border-color:var(--danger-line);background:var(--danger-bg);color:var(--danger-text)}
-.button.danger:hover:not(:disabled){border-color:#a05c56;background:#3d2320}
+.button.danger:hover:not(:disabled){border-color:var(--danger-hover-line);background:var(--danger-hover-bg)}
 .button.small{padding:0 var(--sp-3);font-size:var(--fs-13)}
 .button.subtle-danger{color:var(--danger-ink)}
 .button.subtle-danger:hover:not(:disabled){background:var(--danger-bg);color:var(--danger-text)}
 .icon-button{display:inline-grid;place-items:center;flex:none;width:var(--h-control);height:var(--h-control);padding:0;border:1px solid var(--control-line);border-radius:var(--r-md);background:transparent;color:var(--text-2);font-size:var(--fs-20);line-height:1;transition:background-color var(--t-fast),border-color var(--t-fast),color var(--t-fast)}
-.icon-button:hover:not(:disabled){border-color:#7a9093;background:var(--raised);color:var(--text)}
+.icon-button:hover:not(:disabled){border-color:var(--hover-line);background:var(--raised);color:var(--text)}
 .mobile-menu,.mobile-close,.nav-scrim{display:none}
 
 /* ---------- form controls ----------
@@ -148,7 +156,7 @@ a{color:var(--accent-ink);text-underline-offset:3px}
 :where(input:not([type=checkbox]):not([type=radio]),select,textarea){min-width:0;max-width:100%;min-height:var(--h-control);padding:0 var(--sp-3);border:1px solid var(--control-line);border-radius:var(--r-md);background:var(--field);color:var(--text);font-size:var(--fs-14);transition:border-color var(--t-fast),box-shadow var(--t-fast)}
 textarea{min-height:96px;padding:var(--sp-2) var(--sp-3);line-height:1.6;resize:vertical}
 select{padding-right:var(--sp-2)}
-input::placeholder,textarea::placeholder{color:#8a9ca0}
+input::placeholder,textarea::placeholder{color:var(--placeholder-ink)}
 input[type=number]{font-variant-numeric:tabular-nums}
 input[type=checkbox]{flex:none;width:20px;height:20px;margin:0;accent-color:var(--accent)}
 input:focus,select:focus,textarea:focus{border-color:var(--accent-line);box-shadow:0 0 0 3px rgba(23,195,201,.18);outline:none}
@@ -269,7 +277,7 @@ pre.inline-note code{font:inherit}
 .data-table th:first-child,.data-table td:first-child{padding-left:var(--sp-5)}
 .data-table th:last-child,.data-table td:last-child{padding-right:var(--sp-5)}
 .data-table tbody tr:last-child td{border-bottom:0}
-.data-table tbody tr:hover{background:rgba(25,35,38,.7)}
+.data-table tbody tr:hover{background:var(--row-hover-bg)}
 .cell-primary{display:block;color:var(--text);font-weight:600;overflow-wrap:anywhere}
 .cell-secondary{display:block;margin-top:2px;color:var(--text-3);font-size:var(--fs-13);overflow-wrap:anywhere}
 .cell-mono{font-family:var(--font-mono);font-size:var(--fs-13);color:var(--text-2);overflow-wrap:anywhere}
