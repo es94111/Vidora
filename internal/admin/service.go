@@ -279,15 +279,6 @@ func (s *Service) ListUsers(ctx context.Context, query map[string]string) (map[s
 		item["is_admin"] = s.IsAdmin(email)
 		item["admin_role"] = access.Role(email)
 		item["membership_role"] = account.Role(ctx, s.Store, email)
-		limitValue, limitErr := account.EffectiveGuestLimit(ctx, s.Store, email)
-		if limitErr != nil {
-			return nil, limitErr
-		}
-		if limitValue != nil {
-			item["guest_effective_limit"] = *limitValue
-		} else {
-			item["guest_effective_limit"] = nil
-		}
 		allowed, allowErr := s.AccountAllowed(ctx, email)
 		if allowErr != nil {
 			return nil, allowErr
@@ -333,13 +324,13 @@ func (s *Service) SaveUser(ctx context.Context, actor string, payload map[string
 		}
 	}
 	membershipFields := false
-	for _, name := range []string{"membership_role", "guest_quota_mode", "guest_monthly_limit"} {
+	for _, name := range []string{"membership_role"} {
 		if _, ok := payload[name]; ok {
 			membershipFields = true
 		}
 	}
 	if membershipFields && access.Role(actor) != "admin" {
-		return nil, New(403, "只有完整管理員可以變更產品會員身分與訪客額度。")
+		return nil, New(403, "只有完整管理員可以變更產品會員身分。")
 	}
 	creating := email == nil
 	rawEmail := ""
@@ -405,37 +396,17 @@ func (s *Service) SaveUser(ctx context.Context, actor string, payload map[string
 		if access.Role(target) != "" && memberRole == "guest" {
 			return New(409, "部署管理角色不可降級為登入訪客。")
 		}
-		guestMode := stringValue(valueOr(payload, "guest_quota_mode", defaultString(old["guest_quota_mode"], "inherit")))
-		if guestMode != "inherit" && guestMode != "limited" && guestMode != "unlimited" {
-			return New(400, "登入訪客個人額度模式不正確。")
-		}
-		var guestLimit *int
-		if guestMode == "limited" {
-			raw, ok := payload["guest_monthly_limit"]
-			if !ok {
-				raw, ok = old["guest_monthly_limit"]
-			}
-			if !ok || raw == nil {
-				return New(400, "自訂登入訪客額度必須提供每月整數上限。")
-			}
-			value, convErr := Integer(raw, "登入訪客每月額度", 0, 1_000_000_000)
-			if convErr != nil {
-				return convErr
-			}
-			guestLimit = &value
-		}
 		if enabled == 0 && access.Role(target) != "" {
 			return New(409, "管理角色由部署環境管理，不能在後台停用；請先移除環境角色授權。")
 		}
 		now := s.now()
 		if _, err := tx.ExecContext(ctx,
 			"INSERT INTO admin_users(email, display_name, enabled, monthly_limit, membership_role, "+
-				"guest_quota_mode, guest_monthly_limit, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "+
+				"created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) "+
 				"ON CONFLICT(email) DO UPDATE SET display_name = excluded.display_name, enabled = excluded.enabled, "+
 				"monthly_limit = excluded.monthly_limit, membership_role = excluded.membership_role, "+
-				"guest_quota_mode = excluded.guest_quota_mode, guest_monthly_limit = excluded.guest_monthly_limit, "+
 				"updated_at = excluded.updated_at",
-			target, name, enabled, monthly, memberRole, guestMode, guestLimit, now, now); err != nil {
+			target, name, enabled, monthly, memberRole, now, now); err != nil {
 			return err
 		}
 		if stringValue(old["membership_role"]) != "guest" && memberRole == "guest" {
@@ -459,15 +430,12 @@ func (s *Service) SaveUser(ctx context.Context, actor string, payload map[string
 			"enabled", enabled == 1,
 			"monthly_limit", monthly,
 			"membership_role", memberRole,
-			"guest_quota_mode", guestMode,
-			"guest_monthly_limit", guestLimit,
 		)
 		if err := Audit(ctx, tx, actor, action, target, detail); err != nil {
 			return err
 		}
 		result = map[string]any{"email": target, "display_name": name, "enabled": enabled == 1,
-			"monthly_limit": monthly, "membership_role": memberRole, "guest_quota_mode": guestMode,
-			"guest_monthly_limit": guestLimit}
+			"monthly_limit": monthly, "membership_role": memberRole}
 		return nil
 	})
 	if err != nil {

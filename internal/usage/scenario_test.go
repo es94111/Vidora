@@ -97,17 +97,6 @@ func (h *harness) role(email, role string) {
 	}
 }
 
-// membership seeds the shared guest allowance, the value a guest inherits.
-func (h *harness) membership(limit *int) {
-	h.t.Helper()
-	if _, err := h.db.ExecContext(h.ctx,
-		"INSERT INTO membership_settings(id, guest_monthly_limit, updated_at) VALUES (1, ?, ?) "+
-			"ON CONFLICT(id) DO UPDATE SET guest_monthly_limit = excluded.guest_monthly_limit",
-		limit, store.Now()); err != nil {
-		h.t.Fatalf("seed membership: %v", err)
-	}
-}
-
 // monthUsage seeds the number of requests an account already made this month.
 func (h *harness) monthUsage(email, month string, requests int64) {
 	h.t.Helper()
@@ -374,31 +363,38 @@ func TestScenarioDisabledAccountIsRefused(t *testing.T) {
 	}
 }
 
-// TestScenarioGuestNeedsShare keeps a signed-in guest inside a link that opened
-// AI, which is the only place the guest allowance applies.
-func TestScenarioGuestNeedsShare(t *testing.T) {
+// TestScenarioGuestUsesTheAccountQuota pins parity: a signed-in guest draws on
+// the same per-account monthly quota a user has, wherever the question runs.
+func TestScenarioGuestUsesTheAccountQuota(t *testing.T) {
 	h := newHarness(t)
-	h.account(scenarioGuest, 1, nil)
+	h.account(scenarioGuest, 1, int64p(1))
 	h.role(scenarioGuest, "guest")
-	c, err := NewContext(scenarioGuest, "ask", "", "", "", "", false)
+	first, err := NewContext(scenarioGuest, "ask", "", "", "", "guest-question-1", false)
 	if err != nil {
 		t.Fatalf("context: %v", err)
 	}
-	_, err = h.ask(c, h.provider(), map[string]any{})
+	if _, err = h.ask(first, h.provider(), map[string]any{}); err != nil {
+		t.Fatalf("a guest under the account quota may ask: %v", err)
+	}
+	second, err := NewContext(scenarioGuest, "ask", "", "", "", "guest-question-2", false)
+	if err != nil {
+		t.Fatalf("context: %v", err)
+	}
+	_, err = h.ask(second, h.provider(), map[string]any{})
 	status, message := statusOf(err)
-	if status != 403 || message != "登入訪客只能在分享者開放 AI 的連結使用 AI。" {
-		t.Fatalf("wanted the guest refusal, got %d %q", status, message)
+	if status != 429 || message != "已達本月 AI 請求配額，請聯絡管理員或等待下個月（UTC）重置。" {
+		t.Fatalf("wanted the account quota refusal a user gets, got %d %q", status, message)
 	}
 }
 
-// TestScenarioGuestAllowanceIsBilledToTheShare charges a guest question to the
-// share it came from and applies the guest allowance.
-func TestScenarioGuestAllowanceIsBilledToTheShare(t *testing.T) {
+// TestScenarioGuestShareQuotaIsTheAccountQuota refuses a guest question on a
+// share through the account quota and leaves the link's anonymous allowance
+// untouched.
+func TestScenarioGuestShareQuotaIsTheAccountQuota(t *testing.T) {
 	h := newHarness(t)
 	h.account(scenarioOwner, 1, nil)
-	h.account(scenarioGuest, 1, nil)
+	h.account(scenarioGuest, 1, int64p(1))
 	h.role(scenarioGuest, "guest")
-	h.membership(intp(1))
 	h.monthUsage(scenarioGuest, "2024-05", 1)
 	shareID := h.sharedVideo(scenarioOwner, intp(5))
 	requestID := "guest-question-1"
@@ -408,8 +404,8 @@ func TestScenarioGuestAllowanceIsBilledToTheShare(t *testing.T) {
 	}
 	_, err = h.ask(c, h.provider(), map[string]any{})
 	status, message := statusOf(err)
-	if status != 429 || message != "已達登入訪客每月 AI 請求配額，請聯絡管理員或等待下個月（UTC）重置。" {
-		t.Fatalf("wanted the guest allowance refusal, got %d %q", status, message)
+	if status != 429 || message != "已達本月 AI 請求配額，請聯絡管理員或等待下個月（UTC）重置。" {
+		t.Fatalf("wanted the account quota refusal, got %d %q", status, message)
 	}
 	if got := h.anonymousUsed(shareID); got != 0 {
 		t.Fatalf("wanted the anonymous allowance untouched, got %d", got)
@@ -423,7 +419,6 @@ func TestScenarioShareRequestBillsTheShareOwner(t *testing.T) {
 	h.account(scenarioOwner, 1, nil)
 	h.account(scenarioGuest, 1, nil)
 	h.role(scenarioGuest, "guest")
-	h.membership(intp(3))
 	shareID := h.sharedVideo(scenarioOwner, nil)
 	c, err := NewContext(scenarioGuest, "ask", "", "", shareID, "guest-question-2", false)
 	if err != nil {

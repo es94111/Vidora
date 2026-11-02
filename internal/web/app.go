@@ -549,9 +549,8 @@ func (s *Server) sessionPayload(r *http.Request) (map[string]any, error) {
 		"membership_role":         productRole,
 		"google_search_available": webSearchAvailable,
 		"web_search_available":    webSearchAvailable,
-		"ai_available":            productRole != "guest" && s.aiAvailable,
+		"ai_available":            s.aiAvailable,
 	}
-	payload["guest_monthly_limit"] = nil
 	if session == nil {
 		return payload, nil
 	}
@@ -566,15 +565,6 @@ func (s *Server) sessionPayload(r *http.Request) (map[string]any, error) {
 		listed[index] = capability
 	}
 	payload["admin_capabilities"] = listed
-	if productRole == "guest" && s.store != nil {
-		limit, err := account.EffectiveGuestLimit(r.Context(), s.store, email)
-		if err != nil {
-			return nil, err
-		}
-		if limit != nil {
-			payload["guest_monthly_limit"] = *limit
-		}
-	}
 	return payload, nil
 }
 

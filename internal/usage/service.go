@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/es94111/vidora/internal/access"
-	"github.com/es94111/vidora/internal/account"
 	"github.com/es94111/vidora/internal/admin"
 	"github.com/es94111/vidora/internal/costs"
 	"github.com/es94111/vidora/internal/share"
@@ -75,19 +74,7 @@ func (s *Service) Reserve(ctx context.Context, c *Context, provider Provider, ki
 	if err != nil {
 		return "", err
 	}
-	role, err := account.RoleWithin(ctx, tx, c.Owner)
-	if err != nil {
-		return "", err
-	}
-	var guestLimit *int
-	if !c.Anonymous && role == account.RoleGuest && c.ShareID != "" {
-		guestLimit, err = account.GuestLimitWithin(ctx, tx, c.Owner)
-		if err != nil {
-			return "", err
-		}
-	}
-
-	blocked := s.refusal(c, provider, role, found, enabled, limit, guestLimit, used)
+	blocked := s.refusal(c, provider, found, enabled, limit, used)
 	status := "running"
 	message := ""
 	if blocked != nil {
@@ -197,20 +184,16 @@ func (s *Service) monthUsage(ctx context.Context, tx *sql.Tx, email, month strin
 	return used, nil
 }
 
-// refusal decides whether the request may not run. A share request is already
-// charged against the link at this point, so it skips the account quota.
-func (s *Service) refusal(c *Context, provider Provider, role string, found bool, enabled int64, limit *int64, guestLimit *int, used int64) *admin.Error {
+// refusal decides whether the request may not run. Every signed-in member —
+// user or guest — draws on the same per-account monthly quota. An anonymous
+// share request is already charged against the link at this point, so it skips
+// the account quota.
+func (s *Service) refusal(c *Context, provider Provider, found bool, enabled int64, limit *int64, used int64) *admin.Error {
 	switch {
 	case c.Anonymous:
 		return nil
 	case found && enabled == 0 && access.Role(c.Owner) == "":
 		return admin.New(403, "此帳號已停用，無法使用 AI 服務。")
-	case role == account.RoleGuest && c.ShareID == "":
-		return admin.New(403, "登入訪客只能在分享者開放 AI 的連結使用 AI。")
-	case role == account.RoleGuest:
-		if guestLimit != nil && used >= int64(*guestLimit) {
-			return admin.New(429, "已達登入訪客每月 AI 請求配額，請聯絡管理員或等待下個月（UTC）重置。")
-		}
 	case found && limit != nil && used >= *limit:
 		return admin.New(429, "已達本月 AI 請求配額，請聯絡管理員或等待下個月（UTC）重置。")
 	case provider.APIKey == "":
