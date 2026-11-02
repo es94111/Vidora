@@ -112,7 +112,7 @@ func AppVersion() string {
 	if value := strings.TrimSpace(os.Getenv("VIDORA_VERSION")); value != "" {
 		return value
 	}
-	return "1.44.0"
+	return "1.45.0"
 }
 
 // Connect opens the writable database handle and installs the registry schema.

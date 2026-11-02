@@ -50,7 +50,7 @@ PR-02 只建立「可以啟動、可以接受 HTTP、可以正常關閉、且碰
 | 靜態目錄 | `-static` | — | `static` | 必須存在且為目錄 |
 | 資料目錄 | `-data-dir` | `VIDORA_DATA_DIR` | **空（不開資料庫）** | 顯式設定才會開啟資料庫 |
 | 資料庫金鑰 | — | `VIDORA_DATABASE_KEY` | 無 | 64 個十六進位字元；只從環境讀取 |
-| 版本 | — | `VIDORA_VERSION` | `1.44.0` | 注入 `index.html` 與 `/api/app-version` |
+| 版本 | — | `VIDORA_VERSION` | `1.45.0` | 注入 `index.html` 與 `/api/app-version` |
 | 建置提交 | — | `VIDORA_BUILD_COMMIT` | 空 | 取前 40 字元，併入 `revision` |
 | 修訂版覆寫 | — | `VIDORA_REVISION` | 空 | 未設定時由靜態資產計算（同 `updates.client_build()`） |
 | 關閉逾時 | — | — | 10 秒 | `http.Server.Shutdown` 上限 |
