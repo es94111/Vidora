@@ -41,6 +41,7 @@ import (
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/transport"
 	"github.com/es94111/vidora/internal/usage"
+	"github.com/es94111/vidora/internal/version"
 )
 
 // Error messages kept byte-identical to vidora/server.py.
@@ -251,7 +252,7 @@ func New(options Options) (*Server, error) {
 		mux:                    http.NewServeMux(),
 	}
 	if server.version == "" {
-		server.version = "1.45.0"
+		server.version = version.Version
 	}
 	build, err := ComputeClientBuild(resolved, server.version, strings.TrimSpace(options.BuildCommit))
 	if err != nil {

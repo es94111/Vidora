@@ -48,7 +48,7 @@ var (
 	// ErrNothingDownloaded refuses an extraction that returned no information.
 	ErrNothingDownloaded = errors.New("找不到可下載的影片。")
 	// ErrMissingYtDlp reports a host without the extractor installed.
-	ErrMissingYtDlp = errors.New("網址匯入需要 yt-dlp；請重新安裝 requirements.txt。")
+	ErrMissingYtDlp = errors.New("網址匯入需要 yt-dlp；請在部署環境安裝 yt-dlp 或改用內含 yt-dlp 的官方映像。")
 )
 
 // skippedReasons are the user-visible reasons a position is left out.

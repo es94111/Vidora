@@ -17,9 +17,10 @@ import (
 	"github.com/es94111/vidora/internal/store"
 )
 
-// The fixture is emitted by scripts/export_jobs.py from the Python store. Every
-// scenario below replays the same script, so a lease, cancel, requeue or retry
-// rule that drifts from Python fails here before it can strand a real job.
+// The fixture was captured from the Python store during the port and is frozen
+// from v1.46.0 on. Every scenario below replays the same script, so a lease,
+// cancel, requeue or retry rule that drifts from the recorded behaviour fails
+// here before it can strand a real job.
 const (
 	jobFixturePath = "testdata/jobs.json"
 	jobOwner       = "owner@example.com"

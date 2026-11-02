@@ -161,6 +161,7 @@ Go 端 `testsupport.ExpectOutcome` 只比 `message`；`detail` 由 Python 端的
 | 錯誤 | `internal/ai/errors.go` | `PlainError` 與 `CompleteFunc` 的錯誤語意 |
 | 整形 | `internal/ai/shaping.go` | `DisplayWidth`、`JoinWords`、`OffsetSeconds`/`DurationSeconds`、`GeminiSegments`、`GeminiTranscript`、`MetaTranscript`、`LiveTokens`/`LiveWords`/`LiveTranscript`、`LiveMessage` 系列 |
 | HTTP | `internal/ai/httpx.go` | `Open`（逾時、重試、`Doer` 注入）、`RetryAfter`、`HTTPErrorText` |
+| 串流轉錄 | `internal/ai/live.go` | `geminiLiveTranscribe`、`geminiLiveSession`、`LiveTranscript` 工作階段：`setup`／`setupComplete`、3200 bytes PCM 影格、`audioStreamEnd`、`liveCollect` 的定稿收集、`readLiveWAV` 快路徑與 FFmpeg 轉檔 |
 | 翻譯 | `internal/ai/translate.go` | `TranslateBatch`、`TranslateTitle`、`TranslateCueBatch`、`GlossaryTerms`、`TranslationDetail`、`CleanTitleTranslation` |
 | 校正 | `internal/ai/correct.go` | `CorrectTranscriptBatch`、`CorrectionUsable`、`CorrectionDictionary`、`CorrectionDetail` |
 | 摘要 | `internal/ai/summary.go` | `SearchKeywords`、`TranscriptLines`、`SplitTranscript`、`SummariseChunks`、`RenderChunkSummaries`、`RenderStructuredSummary`、`CompleteSummaryMarkdown`、`NormalizeReadingAsset`、`GenerateReadingAssets` |
@@ -215,6 +216,9 @@ golden 測試分佈：`internal/ai/provider_test.go`（20 區段）、`shaping_t
    會多算 UTF-8 位元組。
 6. `vidora/speech.py` 為了錄樣本把 `_normalize_clip(start, end, transcription)` 抽成獨立函式，
    `_transcribe_clip` 只留 extract + transcribe + 呼叫它；行為不變，Python 測試全綠。
-7. **沒有新增第三方依賴。** `GeminiLive*` 常數與 `LiveTranscript` 系列只處理 URL 與訊息整形，
-   WebSocket 連線屬於 PR-11 的 HTTP 層；因此 `go.mod` 與 PR-09 基準完全相同，
-   `github.com/coder/websocket` 在 `go mod tidy` 後被移除。
+7. **唯一的第三方依賴是 `github.com/coder/websocket`。** PR-09 只搬 `GeminiLive*` 常數與
+   `LiveTranscript` 系列（URL 與訊息整形），WebSocket 連線延到 PR-13 才補上：`internal/ai/live.go`
+   實作 `setup` → `setupComplete` → 100 毫秒 PCM 影格 → `audioStreamEnd` → 收集定稿
+   `inputTranscription` 的完整工作階段，對應 Python 的 `_gemini_live_transcribe` 系列；握手 404
+   會改試下一個候選網址，其餘狀態直接回報。`-transcribe-live` 模型因此不再走錯誤路徑，
+   也就不再需要 Python 的 `websockets` 套件。

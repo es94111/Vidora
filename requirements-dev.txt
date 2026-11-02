@@ -1,2 +1,0 @@
-pip-audit==2.10.1
-semgrep==1.182.1

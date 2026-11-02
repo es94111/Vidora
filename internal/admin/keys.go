@@ -29,11 +29,11 @@ func (s *Service) cipher(keyID string) (cipher.AEAD, error) {
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return nil, New(503, "伺服器尚未安裝金鑰加密依賴，請安裝 requirements.txt。")
+		return nil, New(503, "伺服器無法初始化金鑰加密，請確認 VIDORA_KEY_ENCRYPTION_KEY 是 32 bytes 的 URL-safe Base64。")
 	}
 	aead, err := cipher.NewGCM(block)
 	if err != nil {
-		return nil, New(503, "伺服器尚未安裝金鑰加密依賴，請安裝 requirements.txt。")
+		return nil, New(503, "伺服器無法初始化金鑰加密，請確認 VIDORA_KEY_ENCRYPTION_KEY 是 32 bytes 的 URL-safe Base64。")
 	}
 	return aead, nil
 }

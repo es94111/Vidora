@@ -15,8 +15,9 @@ const chrome = process.env.CHROME_BIN || [
   "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome",
 ].find(existsSync);
 assert.ok(chrome, "Set CHROME_BIN to a locally installed Chrome/Chromium; no dependency download is needed");
-const schema = JSON.parse(execFileSync("python3", ["-c",
-  "import json; from vidora.captions import style_schema; print(json.dumps(style_schema()))"], { cwd: root, encoding: "utf8" }));
+// The schema is the Go server's captions.Schema, kept in step by
+// internal/captions/style_fixture_test.go.
+const schema = JSON.parse(readFileSync(join(root, "tests/frontend/fixtures/captions-schema.json"), "utf8"));
 const profile = join(root, `.caption-layout-browser-${process.pid}`);
 const assets = new Map([
   ["/captions.js", ["text/javascript", readFileSync(join(root, "static/captions.js"))]],

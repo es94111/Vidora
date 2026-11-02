@@ -6,8 +6,8 @@ import (
 	"github.com/es94111/vidora/internal/textlayout"
 )
 
-// TestTextLayoutGolden compares the subtitle layout helpers against the Python
-// baseline in testdata/layout.json, which scripts/export_text.py writes.
+// TestTextLayoutGolden compares the subtitle layout helpers against the frozen
+// baseline in testdata/layout.json, captured from the reference during the port.
 func TestTextLayoutGolden(t *testing.T) {
 	fixture := loadFixture(t)
 	checks := map[string]func(t *testing.T, want any){

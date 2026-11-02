@@ -53,7 +53,7 @@ func loadFixture(t *testing.T) *fixture {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", "quality.json"))
 	if err != nil {
-		t.Fatalf("read fixture (run scripts/export_quality.py): %v", err)
+		t.Fatalf("read fixture: %v", err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()

@@ -18,6 +18,7 @@ import (
 	"github.com/es94111/vidora/internal/config"
 	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/version"
 )
 
 // RegistryLimit caps the backup registry so an operator cannot fill the disk
@@ -112,7 +113,7 @@ func AppVersion() string {
 	if value := strings.TrimSpace(os.Getenv("VIDORA_VERSION")); value != "" {
 		return value
 	}
-	return "1.45.0"
+	return version.Version
 }
 
 // Connect opens the writable database handle and installs the registry schema.
@@ -177,7 +178,7 @@ type SettingsView struct {
 	MediaNotice  string `json:"media_notice"`
 }
 
-const restoreGuidance = "Stop server; use python -m vidora.restore ARCHIVE --confirm RESTORE --acknowledge-separate-secrets. " +
+const restoreGuidance = "Stop server; use vidora-archive restore ARCHIVE --confirm RESTORE --acknowledge-separate-secrets. " +
 	"Save encryption master key and environment/session secrets separately; missing or mismatched database keys " +
 	"make the entire database/archive unrecoverable."
 

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/es94111/vidora/internal/version"
 )
 
 // MaxUpdateResponse is the largest status document the updater may return.
@@ -198,7 +200,7 @@ func (s *Service) appVersion() string {
 	if value := strings.TrimSpace(s.env("VIDORA_VERSION")); value != "" {
 		return value
 	}
-	return "1.45.0"
+	return version.Version
 }
 
 func (s *Service) buildCommit() string {

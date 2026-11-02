@@ -14,9 +14,9 @@ import (
 	"testing"
 )
 
-// fixture mirrors scripts/export_archive.py. Every expected value in it was
-// produced by the Python implementation, so a drift here is a real
-// incompatibility, not a stale expectation.
+// fixture was captured from the Python implementation during the port and is
+// frozen from v1.46.0 on. Every expected value in it is real output, so a drift
+// here is a real incompatibility, not a stale expectation.
 type fixture struct {
 	Crypto struct {
 		Key        string `json:"key"`

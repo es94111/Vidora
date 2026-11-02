@@ -17,10 +17,10 @@ import (
 	"github.com/es94111/vidora/internal/store"
 )
 
-// The fixture is written by scripts/export_auth.py: Python answers every
-// question first, Go has to answer it the same way. A changed default, a
-// reordered cookie payload or a dropped check then shows up as a diff naming
-// the case that moved.
+// The fixture was captured from the Python implementation during the port and is
+// frozen from v1.46.0 on: the reference answered every question first and Go has
+// to answer it the same way. A changed default, a reordered cookie payload or a
+// dropped check then shows up as a diff naming the case that moved.
 
 type authFixture struct {
 	Session struct {
@@ -140,7 +140,7 @@ func loadAuthFixture(t *testing.T) *authFixture {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", "auth.json"))
 	if err != nil {
-		t.Fatalf("read fixture (run scripts/export_auth.py): %v", err)
+		t.Fatalf("read fixture: %v", err)
 	}
 	fixture := &authFixture{}
 	if err := json.Unmarshal(data, fixture); err != nil {

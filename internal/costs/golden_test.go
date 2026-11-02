@@ -64,8 +64,8 @@ type fixture struct {
 	} `json:"warnings"`
 }
 
-// loadFixture reads the vectors scripts/export_costs.py produced from the
-// reference implementation.
+// loadFixture reads the cost vectors captured from the reference implementation
+// during the port; they are frozen from v1.46.0 on.
 func loadFixture(t *testing.T) fixture {
 	t.Helper()
 	path := filepath.Join("testdata", "costs.json")

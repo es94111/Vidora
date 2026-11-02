@@ -16,10 +16,10 @@ var migrationsJSON []byte
 
 // Manifest is the generated statement list for every migration step.
 //
-// It is produced by scripts/export_migrations.py, which replays
-// vidora/migrations.py against a fresh database and records every statement.
-// tests/test_go_store.py runs the exporter with --check, so the manifest cannot
-// drift from the Python source it mirrors.
+// It was recorded by replaying vidora/migrations.py against a fresh database
+// during the port and is frozen from v1.46.0 on. TestSchemaMatchesFrozenBaseline
+// pins the schema those statements create, so the manifest cannot drift
+// unnoticed.
 type Manifest struct {
 	GeneratedBy   string            `json:"generated_by"`
 	LatestVersion int               `json:"latest_version"`

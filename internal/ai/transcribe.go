@@ -137,7 +137,7 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 // clip is well below the inline request limit, so no upload step is needed.
 func geminiTranscribe(ctx context.Context, client Doer, provider Provider, audioPath, language string, roots []string) (map[string]any, error) {
 	if IsLiveModel(provider.Model) {
-		return nil, runtimeErrorf("Gemini Live 轉錄模型尚未支援單次轉錄。")
+		return geminiLiveTranscribe(ctx, provider, audioPath, language, roots)
 	}
 	audio, err := os.ReadFile(audioPath)
 	if err != nil {

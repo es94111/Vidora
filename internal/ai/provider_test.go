@@ -14,8 +14,8 @@ import (
 )
 
 // TestProviderGolden compares the endpoint and provider resolution against the
-// Python baseline in testdata/provider.json. The fixture is written by
-// scripts/export_ai3.py.
+// frozen baseline in testdata/provider.json, captured from the reference
+// implementation during the port.
 func TestProviderGolden(t *testing.T) {
 	fixture := loadJSONFixture(t, "provider.json")["provider"].(map[string]any)
 	checks := map[string]func(t *testing.T, want any){

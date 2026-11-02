@@ -12,8 +12,8 @@ import (
 	"github.com/es94111/vidora/internal/ai"
 )
 
-// TestAIGolden compares the Ask AI text helpers against the Python baseline in
-// testdata/ai.json. The fixture is written by scripts/export_ai.py.
+// TestAIGolden compares the Ask AI text helpers against the frozen baseline in
+// testdata/ai.json, captured from the reference implementation during the port.
 func TestAIGolden(t *testing.T) {
 	fixture := loadFixture(t)
 	checks := map[string]func(t *testing.T, want any){
@@ -219,7 +219,7 @@ func groupsMap(groups ai.SuggestionGroups) map[string]any {
 	return map[string]any{"similar": groups.Similar, "related": groups.Related}
 }
 
-// ragSegments is the cue list of scripts/export_ai.py.
+// ragSegments is the cue list the frozen baseline was captured from.
 func ragSegments() []map[string]any {
 	return []map[string]any{
 		{"id": "s1", "start_ms": 0, "end_ms": 4000, "source_text": "Welcome to the show",

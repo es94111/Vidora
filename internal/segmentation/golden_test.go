@@ -4,8 +4,8 @@ import (
 	"testing"
 )
 
-// TestSegmentationGolden compares the cue splitter against the Python baseline
-// in testdata/segmentation.json, which scripts/export_text.py writes.
+// TestSegmentationGolden compares the cue splitter against the frozen baseline
+// in testdata/segmentation.json, captured from the reference during the port.
 func TestSegmentationGolden(t *testing.T) {
 	fixture := loadFixture(t)
 	checks := map[string]func(t *testing.T, want any){

@@ -68,28 +68,28 @@ API 使用 `POST /api/videos/import-url` 建立預覽（`import_mode: "playlist"
 
 ## 在本機執行
 
-需求：Python 3.11 或更新版本（`yt-dlp` 自 2026.10.26 起不再支援 Python 3.10）；建議使用與 CI、Docker 相同的 Python 3.12。自動轉錄需要 FFmpeg 與 ffprobe；FFmpeg 也用於 WebM 播放副本（需支援 `libvpx-vp9`／`libopus`），以及在網址匯入時合併分開的視訊與音訊串流。只有在設定 S3 儲存時才需要 AWS 認證與 `boto3`。網址影片匯入使用 `yt-dlp`，隨 `requirements.txt` 安裝。YouTube 匯入還需要在 `PATH` 中有 Deno 2.3 或更新版本；請依[官方說明](https://docs.deno.com/runtime/getting_started/installation/)安裝。Docker 映像檔已包含 Deno 與 FFmpeg。
+需求：Go 1.27 或更新版本，以及可用的 C 工具鏈（macOS 的 Xcode Command Line Tools 或 Linux 的 `build-essential`），因為 SQLCipher 以 CGO 靜態連結。自動轉錄需要 FFmpeg 與 ffprobe；FFmpeg 也用於 WebM 播放副本（需支援 `libvpx-vp9`／`libopus`），以及在網址匯入時合併分開的視訊與音訊串流。只有在設定 S3 儲存時才需要 AWS 認證。網址影片匯入使用 `yt-dlp`，這是應用程式唯一的外部 Python 工具（`pipx install yt-dlp`），請確認它在 `PATH` 中。YouTube 匯入還需要在 `PATH` 中有 Deno 2.3 或更新版本；請依[官方說明](https://docs.deno.com/runtime/getting_started/installation/)安裝。Docker 映像檔已包含 yt-dlp、Deno 與 FFmpeg。
 
 ```sh
-python -m venv .venv
-source .venv/bin/activate
-pip install --only-binary=sqlcipher3 -r requirements.txt
-cp .env.example .env
-# 產生一次並安全保存：將輸出填入 .env 的 VIDORA_DATABASE_KEY（不要提交）
-python -c "import secrets; print(secrets.token_hex(32))"
-python -m vidora.cipher_check
-python run.py
+# 產生一次並安全保存：兩個變數只放在環境或機密管理工具，不要提交
+export VIDORA_DATA_DIR="$PWD/data"
+export VIDORA_DATABASE_KEY="$(openssl rand -hex 32)"
+vidora_build='-tags sqlite_fts5 sqlite_json1'
+go run $vidora_build ./cmd/vidora-ciphercheck selfcheck
+go run $vidora_build ./cmd/vidora
 ```
+
+Go 伺服器只讀環境變數，不會載入 `.env`；`.env.example` 是給 Docker Compose 的 `env_file` 用的。修改前端時另需 Node 24，並以 `cd frontend && npm ci && npm run build` 重新產生 `static/`。
 
 開啟 <http://127.0.0.1:8000> 瀏覽公開官網首頁，點選 **進入工作區**（`/workspace`）管理影片與開始學習。首頁沿用工作區的深色、青綠色風格，產品畫面為靜態示意，不會請求私人影片資料或載入媒體；不需要 JavaScript 也可閱讀功能介紹與進入工作區。應用程式預設繫結至 localhost，並將 SQLCipher 加密資料庫與媒體存放在 `./data` 下。**啟動前必須設定 `VIDORA_DATABASE_KEY`**，新安裝也不會自動產生金鑰；既有明碼資料請先依下方「明碼資料的停機轉換」處理。
 
 ### 資料庫整體加密
 
-使用 `sqlcipher3==0.6.4` 的 SQLCipher 4，而非只加密 API 金鑰欄位。完整資料庫頁面、rollback journal 與 WAL 的資料頁均加密；SHM 仍含鎖定／索引中繼資料，不含明碼列。SQLite 暫存資料強制放在記憶體（`temp_store=MEMORY`）；此功能不是整台主機的磁碟加密，請另行保護 swap、休眠、core dump、主機快照與程序記憶體。資料庫以 0600 建立，schema 升級前快照也維持 SQLCipher 加密。實體影片／字幕檔的日常儲存方式不變；檔案名稱、大小及一般應用程式紀錄不在資料庫加密保護範圍。
+使用 SQLCipher 4（`github.com/mutecomm/go-sqlcipher/v4` 靜態連結的 libsqlcipher），而非只加密 API 金鑰欄位。完整資料庫頁面、rollback journal 與 WAL 的資料頁均加密；SHM 仍含鎖定／索引中繼資料，不含明碼列。SQLite 暫存資料強制放在記憶體（`temp_store=MEMORY`）；此功能不是整台主機的磁碟加密，請另行保護 swap、休眠、core dump、主機快照與程序記憶體。資料庫以 0600 建立，schema 升級前快照也維持 SQLCipher 加密。實體影片／字幕檔的日常儲存方式不變；檔案名稱、大小及一般應用程式紀錄不在資料庫加密保護範圍。
 
 `VIDORA_DATABASE_KEY` 必須是 64 個十六進位字元（32 個隨機位元組），保存在資料目錄與備份以外的環境設定／機密管理工具，並另行安全備份。它與既有 AI 憑證用的 `VIDORA_KEY_ENCRYPTION_KEY` 是兩把不同金鑰，兩者都需保留。**遺失原始資料庫金鑰，就無法讀取資料庫或還原任何 .vdb 備份**；不要在重啟、升級或搬遷時重新產生。缺少／錯誤金鑰、明碼或既存空資料庫、損壞資料、SQLCipher 不可用都會拒絕存取，不會另建明碼資料庫或靜默清空資料。
 
-使用上游提供的自含原生 binary wheels；已驗證 Python 3.12 的 macOS ARM64 與 Docker `linux/amd64`、`linux/arm64`，保留 FTS5、JSON、外鍵與 WAL 支援，不需自行安裝 Homebrew SQLCipher。其他 Python／平台必須有相容 binary wheel；安裝失敗時不要退回標準 SQLite。`python -m vidora.cipher_check` 只在新建臨時目錄用隨機測試金鑰驗證原生函式庫、FTS／JSON／WAL、重開及標準 SQLite／錯誤金鑰拒絕，不讀取部署資料。Docker 每個目標架構建置時也會執行。
+驅動程式以 CGO 靜態連結上游 libsqlcipher，已驗證 macOS ARM64 與 Docker `linux/amd64`、`linux/arm64`，保留 FTS5、JSON、外鍵與 WAL 支援，不需自行安裝 Homebrew SQLCipher，執行階段也不需要額外的 `libsqlcipher`。`go run -tags 'sqlite_fts5 sqlite_json1' ./cmd/vidora-ciphercheck selfcheck` 只在新建臨時目錄用隨機測試金鑰驗證靜態函式庫、FTS／JSON／WAL、重開及標準 SQLite／錯誤金鑰拒絕，不讀取部署資料。Docker 每個目標架構建置時也會執行。
 
 ### 明碼資料的停機轉換
 
@@ -97,12 +97,14 @@ python run.py
 
 ```sh
 # 實際資料檔名依部署而定；此命令只讀來源，輸出全新的加密檔
-python -m vidora.encrypt_storage database /path/data/vidora.sqlite3 /path/data/vidora.encrypted.sqlite3 --confirm ENCRYPT
+vidora-archive encrypt-storage database /path/data/vidora.sqlite3 /path/data/vidora.encrypted.sqlite3 --confirm ENCRYPT
 # 舊版 ZIP 備份需獨立轉換；正常還原不接受明碼 ZIP
-python -m vidora.encrypt_storage archive /isolated/old-backup.zip /isolated/converted-backup.vdb --confirm ENCRYPT
+vidora-archive encrypt-storage archive /isolated/old-backup.zip /isolated/converted-backup.vdb --confirm ENCRYPT
 ```
 
-轉換會先檢查完整性，保留 schema 版本、FTS、索引、觸發器與已提交的 WAL 資料；輸出在同檔案系統的私有暫存目錄完成加密與驗證後，才以不可覆寫方式發佈。來源保持不變。ZIP 轉換在記憶體處理舊明碼 SQLite，不寫出明碼資料庫或整份明碼 TAR；資料庫成員上限 512 MiB，需足夠可用 RAM。超過上限時請從原始資料庫以 `database` 命令轉換，然後建立新的備份。
+（等價的原始碼執行方式：`go run -tags 'sqlite_fts5 sqlite_json1' ./cmd/vidora-archive …`。）
+
+轉換會先檢查完整性，保留 schema 版本、FTS、索引、觸發器與已提交的 WAL 資料；輸出在同檔案系統的私有暫存目錄完成加密與驗證後，才以不可覆寫方式發佈。來源保持不變。ZIP 轉換會把封存內的資料庫成員解到 0700 的暫存目錄再以頁面等價方式匯出（不會產生明碼 TAR，也不會把整份備份展開到資料目錄）；資料庫成員上限 512 MiB。超過上限時請從原始資料庫以 `database` 命令轉換，然後建立新的備份。
 
 確認轉換成功後，在服務仍停止時，將舊資料庫及其 WAL／SHM **一起移至受限制的隔離目錄**，再將加密輸出放到原資料庫路徑，保持服務帳號擁有權與 0600 權限；絕不能把舊 WAL／SHM 與新加密資料庫配對。以相同金鑰啟動並驗證影片、搜尋、字幕、使用者與新 .vdb 備份的離線還原。舊的 schema migration SQLite 快照也要逐一使用 `database` 命令轉換。
 
@@ -202,13 +204,13 @@ VIDORA_TURNSTILE_SECRET_KEY=<server-only-secret-key>
    }
    ```
 
-   代理必須覆寫（不是追加或轉送瀏覽器提供的）協定與主機標頭，不可重寫 Origin，不可對 `/s/`、媒體、字幕、Range 或 callback 使用會破壞原始路徑／標頭的轉換，也不可快取個人回應。`VIDORA_TRUSTED_PROXIES` 僅列出實際 TCP peer 的精確 IP／最小 CIDR，絕不能設為所有網路。Caddy 預設保留 Range 與回應標頭；不要加入會破壞影片跳轉的自訂轉換。不要關閉瀏覽器、代理或 Python 的憑證驗證。
+   代理必須覆寫（不是追加或轉送瀏覽器提供的）協定與主機標頭，不可重寫 Origin，不可對 `/s/`、媒體、字幕、Range 或 callback 使用會破壞原始路徑／標頭的轉換，也不可快取個人回應。`VIDORA_TRUSTED_PROXIES` 僅列出實際 TCP peer 的精確 IP／最小 CIDR，絕不能設為所有網路。Caddy 預設保留 Range 與回應標頭；不要加入會破壞影片跳轉的自訂轉換。不要關閉瀏覽器或代理的憑證驗證。
 
    要讓登入活動與裝置資訊取得訪客 IP，上例 `header_up X-Forwarded-For {remote_host}` 是必要安全契約，不受登入限流選項影響：只能覆寫為 Caddy 實際看見的 TCP client，不能用傳入 XFF 或自動追加的鏈。`VIDORA_TRUST_PROXY_CLIENT_IP=1` 另會使用此 IP 決定限流 bucket，並強制所有代理請求符合單一 IP 契約。Caddy 前若還有 CDN／另一層代理，`remote_host` 只會是該層代理 IP（登入紀錄也會顯示上游代理 IP，仍會共享額度）；請在可信最外層驗證來源、移除使用者提供值，再將唯一驗證過的 IP 安全傳至最末層，未完成前保留選項 0。其他代理亦必須覆寫而非追加，例如直接面向訪客的 Nginx：`proxy_set_header X-Forwarded-For $remote_addr;`（不要用 `$proxy_add_x_forwarded_for`），並同時保留 canonical Host、覆寫 `X-Forwarded-Proto https`、清空 `Forwarded`；不可隨意啟用 real-IP 重寫來信任未知上游。確保後端只能被明確可信代理連線，否則同一可信網段中的惡意 peer 可偽造訪客 IP。上線前應驗證瀏覽器偽造 XFF 被覆寫、登入紀錄與裝置資訊使用正確訪客 IP，且 `/healthz` 仍只能走原本直接 loopback 例外；啟用選項 1 時另驗證兩個訪客有獨立 bucket，缺少／多值 XFF 被應用拒絕。
 
 4. 公開模式啟動時驗證 HTTPS origin、可信代理、callback 與完整 OAuth 設定；有啟用 Turnstile 時也檢查其完整設定，不符合便拒絕啟動。所有一般請求還須來自可信代理、帶有單一 `X-Forwarded-Proto: https` 及 canonical Host。非可信的 forwarded headers、錯誤 Host／Origin 及跨來源修改會回應 403；沒有 Origin 的非瀏覽器客戶端仍可使用既有 API，但不能用來開始 Turnstile 登入。所有安全模式的 session／state／訪客 cookie 均使用 Secure；另提供 HSTS、nosniff、no-referrer、防嵌框與登入頁專用 CSP。訪客的獨立 CSP、簽署授權及媒體 Range 行為不變。
 
-Docker 本機發布埠也應用 `-p 127.0.0.1:8000:8000`，不能使用不指定主機 IP 的公開 bind。容器內若需 `VIDORA_HOST=0.0.0.0`，同樣需要上面的 HTTPS／可信代理設定，瀏覽器經同機 TLS 代理存取；可信 peer 應是實際容器看見的代理／host gateway IP（依 Docker 平台確認，勿直接複製網段或信任所有容器）。這條路徑僅支援同機／隔離的 backend 通道，不應將明文 backend HTTP 穿越公網或不可信網路。單純 Python localhost 開發不需要代理。
+Docker 本機發布埠也應用 `-p 127.0.0.1:8000:8000`，不能使用不指定主機 IP 的公開 bind。容器內若需 `VIDORA_HOST=0.0.0.0`，同樣需要上面的 HTTPS／可信代理設定，瀏覽器經同機 TLS 代理存取；可信 peer 應是實際容器看見的代理／host gateway IP（依 Docker 平台確認，勿直接複製網段或信任所有容器）。這條路徑僅支援同機／隔離的 backend 通道，不應將明文 backend HTTP 穿越公網或不可信網路。單純以 loopback 開發不需要代理。
 
 健康探針可在主機／容器內執行 `curl --fail http://127.0.0.1:8000/healthz`：只允許直接 loopback、localhost Host、無 forwarded headers 的精確 `GET /healthz`，僅回傳固定 liveness，不授予應用程式／資料庫／管理員存取。公開代理不應發布此探針；它不是資料庫 readiness 檢查。
 
@@ -216,66 +218,40 @@ Docker 本機發布埠也應用 `-p 127.0.0.1:8000:8000`，不能使用不指定
 
 ## 測試
 
-測試執行器使用標準函式庫；請先安裝 `requirements.txt` 以執行已儲存金鑰的加密測試。MCP 協定整合測試需要選用的 `requirements-mcp.txt`，未安裝時會略過該測試；CI 會安裝兩份需求。測試不需要網路存取；每個測試都會建立用完即丟的資料庫，並以模擬物件取代 AI、儲存與下載供應商。前端測試另外需要在 `PATH` 中有 Node，缺少時會自動略過。選用的管理員快速測試會在已安裝的 Chromium 瀏覽器中執行，找不到可啟動的瀏覽器時會自動略過；設定 `VIDORA_TEST_BROWSER` 為瀏覽器執行檔即可明確選擇。資料庫測試也需要 SQLCipher binary wheel；測試 fixture 自動提供合成金鑰，不使用真實部署資料。原生 FTS5／JSON 支援由 `python -m vidora.cipher_check` 驗證。
+測試全部是 Go `testing` 與 Node 腳本，不再需要 Python。Go 測試使用 `httptest` 與用完即丟的 SQLCipher 資料庫，fixture 自動提供合成金鑰，不使用真實部署資料；測試不需要網路，AI、儲存與下載供應商都以模擬物件取代。前端測試需要在 `PATH` 中有 Node，缺少時 `go test` 會略過標記為需要 Node 的案例。原生 FTS5／JSON 支援由 `vidora-ciphercheck selfcheck` 驗證。
 
 ```sh
-python3 -m unittest discover -s tests -t .
+go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./...
+go test -tags 'sqlite_fts5 sqlite_json1' -race -count=1 ./internal/web/ ./internal/store/ ./internal/share/
+node tests/frontend/run-all.mjs           # 所有 DOM harness，含 markup-contract
+node tests/frontend/markup-contract.mjs   # 只跑靜態頁面與文案契約
 ```
 
-| 模組 | 涵蓋範圍 |
+| 套件 | 涵蓋範圍 |
 | --- | --- |
-| `tests/test_login_transport.py` | Turnstile 模擬驗證／重放、OAuth state、可信 HTTPS 代理、來源／cookie／分享媒體與登入前端 |
-| `tests/test_media_switch.py` | 取代來源時正確保留或捨棄已儲存的物件 |
-| `tests/test_migrations.py` | 全新資料庫與從 v0 資料庫升級 |
-| `tests/test_subtitle_versions.py` | 字幕與閱讀素材的修訂版本快照 |
-| `tests/test_owner_isolation.py` | 跨影片、資料夾、字幕、素材與工作的擁有者範圍 |
-| `tests/test_jobs.py` | 租約、心跳、回收、取消、重試與工作日誌 |
-| `tests/test_job_routes.py` | 工作 HTTP 端點與逐階段接續 |
-| `tests/test_downloader.py` | 匯入位址政策、重新導向驗證與大小限制 |
-| `tests/test_library.py` | 標籤、搜尋、分頁、資料夾摘要與資料夾刪除 |
-| `tests/test_lexicon.py` | 帳號術語表、修訂版本衝突與工作快照 |
-| `tests/test_corrections.py` | 轉錄校正規則引擎（大小寫、字詞邊界、最長規則、不連鎖） |
-| `tests/test_correction_lexicon.py` | 校正規則本、其 API，以及在工作期間套用規則 |
-| `tests/test_ai_transcript_correction.py` | AI 逐字稿校正層（多層覆核、批次驗證與檢查點）與 Ask AI 搜尋關鍵字生成 |
-| `tests/test_frontend_contract.py` | 頁面、指令碼與伺服器路由串接 |
-| `tests/test_frontend_runtime.py` | 以 DOM 模擬物件執行 `tests/frontend/harness.mjs`（需要 Node） |
-| `tests/test_chapters.py`、`tests/test_chapter_routes.py` | AI 完整字幕分章、不可變修訂歷史、時間驗證、來源過期與版本衝突、取消／失敗保留、分享權限與影片範圍隔離 |
-| `tests/test_chapters_frontend.py` | 小節呈現／跳播、編修與合併／拆分、版本衝突、背景工作與取消、來源狀態及分享唯讀隔離（需要 Node） |
-| `tests/test_languages.py` | 語言目錄、選擇規則與偵測回報 |
-| `tests/test_speech.py` | 語音片段探索、轉錄與每個片段的進度回呼 |
-| `tests/test_embed_captions.py` | 內嵌字幕副本、格式與語言選擇 |
-| `tests/test_summaries.py` | 逐字稿行、分段切分與分塊摘要產生 |
-| `tests/test_captions.py` | 依字幕設定產生 ASS 樣式、VTT／SRT 輸出 |
-| `tests/frontend/captions-layout-harness.mjs` | 使用 `node tests/frontend/captions-layout-harness.mjs` 執行 21 項真實 Chrome 檢查：跨影片解析度的字幕大小、長字串／雙語、窄畫面、黑邊、ASS 變形、原生字幕與全螢幕的可見範圍（需要本機 Chrome） |
-| `tests/test_subtitle_editing.py` | 批次操作、修訂版本、衝突與編輯 API |
-| `tests/test_reading_exports.py` | 閱讀成品來源追溯與分開下載 |
-| `tests/test_chat.py` | 儲存的對話、生成記錄、取消、視覺能力、問題持續保存與 Ask AI 上下文（快照時間、摘要修訂版本、鄰近片段） |
-| `tests/test_ask_suggestions.py` | Ask AI 結構化回答解析、類似／相關問題各 3 題、去重與備援 |
-| `tests/test_sessions.py` | 工作階段撤銷、登出範圍、媒體清理與私密標頭 |
-| `tests/test_sharing.py`、`tests/test_share_google.py` | 分享授權、觀看上限並行交易、密碼／Google 驗證、分享設定與版本衝突、升級相容、SMTP 通知、唯讀隔離與撤銷串流 |
-| `tests/test_sharing_frontend.py` | 分享管理、Google 訪客驗證、設定編輯、浮水印、字幕、分享版 Ask AI、過期回應防護與播放器生命週期（需要 Node） |
-| `tests/test_streaming.py`、`tests/test_streaming_frontend.py` | 真正 WebM 轉檔、本機／模擬 S3 快取、來源更新、授權與 Range，以及原始格式回退（前端需要 Node，實際轉檔需要 FFmpeg） |
-| `tests/test_storyboards.py`、`tests/test_storyboards_frontend.py` | 進度條懸停縮圖 sprite 快取、所有者／分享路由範圍、來源版本失效與 404／409／410，以及滑鼠預覽的畫格換算與輪詢（前端需要 Node，實際取樣需要 FFmpeg） |
-| `tests/test_docker_updater.py`、`tests/test_update_continuity.py` | 模擬 Docker 更新／復原、多網路與停止寬限、版本提示、手動刷新及斷線續播（前端需要 Node） |
-| `tests/test_share_ai.py` | 分享 AI 政策正規化、匿名累計池、個人額度、防重與撤銷／到期阻擋 |
-| `tests/test_share_ai_routes.py` | 分享 AI 公開路由、擁有者與資料夾政策更新、停止、選擇性網路搜尋、429／403／410 與範圍驗證 |
-| `tests/test_admin.py` | 管理員權限、准入、加密金鑰、受管服務、匯出、保留與跨使用者工作控制 |
-| `tests/test_admin_usage.py` | 並行每月配額、UTC 換月、token 擷取、遙測失敗與 HTTP／工作歸屬 |
-| `tests/test_admin_frontend.py` | 管理員導覽、權限閘門、安全呈現、表單、分頁與過期請求保護；版面契約（最小字級、控制項尺寸、共用 token、表格轉卡片、對話框），並在真實瀏覽器以 1440／1024／390 寬度稽核每個分頁 |
-| `tests/test_activity.py`、`tests/test_watch_activity_frontend.py` | 90 天觀看／登入／AI 活動、完整管理員限定的查詢與匯出、實際操作者歸屬、實播累計、播放工作階段與事件排序（前端需要 Node） |
-| `tests/test_timezone_frontend.py` | 台灣／UTC 預設與記憶、跨分頁同步、日期及每日排程雙向轉換（需要 Node） |
-| `tests/test_admin_roles.py` | 環境管理的角色、每次請求重新驗證、能力閘門與工作人員保護 |
-| `tests/test_admin_alerts.py` | 持續性告警彙整、確認、傳遞租約與簽署的 Webhook 承載資料 |
-| `tests/test_admin_backups.py`、`tests/test_archive_crypto.py` | 背景快照、大小／磁碟預檢、短寫入屏障、失敗保留、分幀加密與舊格式相容、下載串流與離線還原 |
-| `tests/test_admin_costs.py` | 價格快照、每次請求估算、持久每月彙總、預算與遮罩 |
-| `tests/test_admin_quality.py` | UTC 日期界線、依請求加權的成功率、取樣與延遲百分位數 |
-| `tests/test_admin_operations.py` | 新路由的 HTTP 整合、角色／遮罩、防護、加密備份下載與伺服器生命週期 |
-| `tests/test_storage_encryption.py` | SQLCipher／WAL／FTS／JSON、錯誤金鑰及明碼拒絕、.vdb 認證先於解開、損壞還原防護與離線舊資料轉換 |
-| `tests/test_exports.py` | 媒體素材、匯出工作、呈現與依擁有者範圍的下載 |
-| `tests/test_review_fixes.py` | 閱讀成品一致性、片段修訂版本、生成範圍、下載標頭 |
-| `tests/test_subtitle_layout.py` | Unicode 安全、語言感知的字幕換行與閱讀警告 |
-| `tests/test_subtitle_layout_api.py` | 字幕版面配置預覽、套用、還原與衝突契約 |
-| `tests/test_subtitle_layout_store.py` | 版面配置修訂版本、去重、使用中歷史與擁有者隔離 |
+| `internal/transport` | Turnstile 驗證／重放、OAuth state、可信 HTTPS 代理、來源／cookie／安全標頭 |
+| `internal/store` | 遷移（全新與從 v0 升級）、凍結 schema 指紋、擁有者隔離、工作租約／心跳／回收／重試、每月配額、字幕修訂版本、閱讀素材 |
+| `internal/media` | 取代來源時保留或捨棄已儲存的物件、WebM 播放副本、Range／授權與原始格式回退 |
+| `internal/downloader` | 匯入位址政策、重新導向驗證、大小限制與播放清單解析 |
+| `internal/jobs` | 工作 HTTP 端點、逐階段接續、取消與工作日誌 |
+| `internal/search`、`internal/account` | 標籤、搜尋、分頁、資料夾摘要與刪除；90 天活動紀錄與匯出 |
+| `internal/corrections` | 轉錄校正規則引擎（大小寫、字詞邊界、最長規則、不連鎖）與術語表版本衝突 |
+| `internal/ai` | AI 逐字稿校正層（多層覆核、批次驗證、檢查點）、Ask AI 結構化回答、關鍵字生成與供應商抽象 |
+| `internal/chapters` | 完整字幕分章、不可變修訂歷史、時間驗證、來源過期與版本衝突 |
+| `internal/captions`、`internal/subtitles` | ASS 樣式、VTT／SRT 輸出、內嵌字幕、語言選擇；Unicode 安全換行與版面配置預覽／套用／還原 |
+| `internal/speech`、`internal/languages` | 語音片段探索與轉錄進度回呼；語言目錄、選擇規則與偵測回報 |
+| `internal/share` | 分享授權、觀看上限並行交易、密碼／Google 驗證、設定版本衝突、匿名累積池、429／403／410 |
+| `internal/archive` | 分幀加密與舊格式相容、manifest 契約、hostile ZIP、下載串流、離線還原與 legacy 轉換 |
+| `internal/updater` | Docker 更新／復原狀態機、容器規格 allowlist、指紋比對、HTTP 契約 |
+| `internal/admin` | 權限與能力閘門、加密金鑰、受管服務、告警、成本與品質統計、備份 |
+| `internal/legacy` | 明碼資料庫與 v1 ZIP 備份的離線轉換（來源不變、目的地不可覆寫、頁面等價匯出） |
+| `internal/web` | 路由分派、公開路由凍結、頁面占位符替換、靜態檔與 CSP |
+| `cmd/vidora-mcp` | MCP stdio JSON-RPC 協定（工具清單、錯誤查詢、初始化） |
+| `tests/frontend/run-all.mjs` | 18 個案例：播放器續播封套、字幕引擎、字幕版面數學、首頁、登入與 Turnstile、管理台、章節、時區、更新提示、斷線續播、觀看活動回報、分享頁（owner／guest × 時區） |
+| `tests/frontend/captions-layout-harness.mjs` | 真實 Chrome 的 21 項字幕大小檢查：跨解析度、長字串／雙語、窄畫面、黑邊、ASS 變形、原生字幕與全螢幕可見範圍 |
+| `tests/frontend/markup-contract.mjs` | 靜態頁面與指令碼契約，包含「觀看者可見頁面不得出現觀看事件保存說明」（見 `AGENTS.md`） |
+
+需要真實 Chrome 的 `captions-layout-harness.mjs` 與影片轉檔／縮圖測試，在缺少瀏覽器或 FFmpeg 時會明確回報略過。
 
 ## 安全性自動化
 
@@ -283,13 +259,13 @@ python3 -m unittest discover -s tests -t .
 
 | 工作流程 | 觸發條件 | 檢查 |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | 對 `main` 的 Pull Request 與推送 | 安裝 `requirements.txt` 與選用的 `requirements-mcp.txt`，並在 Python 3.12 上執行完整測試套件；另有 Go 工作（`gofmt`、`go vet`、建置、`go test -tags 'sqlite_fts5 sqlite_json1'`，以及 `internal/web`、`internal/store`、`internal/share` 的 `-race`）與前端工作（`npm ci`、型別檢查、建置，並確認提交的 `static/*.js` 與編譯結果一致）。 |
-| `.github/workflows/security.yml` | Pull Request、對 `main` 的推送，以及每週排程 | 對執行階段與選用 MCP 相依性執行 `pip-audit`、對完整 Git 歷史執行 Gitleaks、Semgrep Python 規則，以及對工作流程檔案執行 zizmor。 |
-| `.github/workflows/container-security.yml` | `Dockerfile`、`go.Dockerfile`、`requirements.txt`、`go.mod`／`go.sum` 或 `frontend/package*.json` 變更、對 `main` 的推送，以及每週排程 | 建置 Python 與 Go 兩個映像檔，並各自以 Trivy 掃描其作業系統與套件。 |
+| `.github/workflows/ci.yml` | 對 `main` 的 Pull Request 與推送 | Go 工作（`gofmt`、`go vet`、建置 `vidora`／`vidora-archive`／`vidora-ciphercheck`／`vidora-updater`／`vidora-mcp`、`go test -tags 'sqlite_fts5 sqlite_json1'`，以及 `internal/web`、`internal/store`、`internal/share` 的 `-race`）與前端工作（`npm ci`、型別檢查、建置、確認提交的 `static/*.js` 與編譯結果一致，並執行 `node tests/frontend/run-all.mjs`）。 |
+| `.github/workflows/security.yml` | Pull Request、對 `main` 的推送，以及每週排程 | `govulncheck`（只回報實際被呼叫到的漏洞）、`npm audit --audit-level=high`、對完整 Git 歷史執行 Gitleaks、Semgrep `p/golang` 規則，以及對工作流程檔案執行 zizmor。 |
+| `.github/workflows/container-security.yml` | `Dockerfile`、`go.mod`／`go.sum`、`frontend/package*.json` 或 `.trivyignore.yaml` 變更、對 `main` 的推送，以及每週排程 | 建置唯一的映像檔並以 Trivy 掃描其作業系統與 Go／npm 套件。 |
 
 每次掃描都會將報告寫入工作流程執行摘要，並上傳為成品保留 30 天。符合設定門檻的發現（Trivy 為 HIGH/CRITICAL，Semgrep 為 ERROR）會使工作失敗，因此必要的檢查會阻擋有弱點的變更。
 
-Dependabot 設定於 `.github/dependabot.yml`，每週分組更新 pip、Go modules、前端 npm 套件、GitHub Actions 與 Docker 基礎映像檔。儲存庫已啟用 Dependabot 警示與自動安全性修正，因此一旦發佈安全公告就會提出安全性更新；請在 CI 與安全性檢查通過後合併。
+Dependabot 設定於 `.github/dependabot.yml`，每週分組更新 Go modules、前端 npm 套件、GitHub Actions 與 Docker 基礎映像檔。儲存庫已啟用 Dependabot 警示與自動安全性修正，因此一旦發佈安全公告就會提出安全性更新；請在 CI 與安全性檢查通過後合併。
 
 GitHub 原生的程式碼掃描、相依性審查與機密掃描需要私人儲存庫具備 GitHub Code Security。上述工作流程使用不需要該授權的工具。若要在安全性分頁查看發現、上傳 SARIF 與使用推送保護，請一併啟用 Code Security。Gitleaks Action 對個人帳號免費；組織需要免費的 `GITLEAKS_LICENSE` 機密。
 
@@ -298,9 +274,10 @@ GitHub 原生的程式碼掃描、相依性審查與機密掃描需要私人儲�
 在本機執行相同檢查：
 
 ```sh
-python3 -m pip install -r requirements-dev.txt
-pip-audit -r requirements.txt --strict
-semgrep scan --config p/python --severity ERROR
+go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+"$(go env GOPATH)/bin/govulncheck" -tags 'sqlite_fts5 sqlite_json1' ./...
+(cd frontend && npm audit --audit-level=high)
+uvx semgrep==1.183.0 scan --config p/golang --severity ERROR --error --metrics=off
 gitleaks detect --source . --config .gitleaks.toml
 docker build -t vidora:scan .
 docker run --rm -v "$PWD:/work" aquasec/trivy:0.76.1 image \
@@ -331,7 +308,7 @@ tar xzf runner.tar.gz
 
 同一台機器只註冊一個 runner：再開一個終端機用 `./run.sh` 跑第二個 runner，兩者標籤相同會互相搶工作、共用同一個系統暫存目錄，而且終端機一關工作就中斷，它的工作目錄一旦損壞（例如殘留 `refs/heads/main 2`）還會讓 `actions/checkout` 失敗於 `fatal: bad object`。要移除多餘的 runner，先停掉它的程序，再以 `gh api -X POST repos/es94111/Vidora/actions/runners/remove-token --jq .token` 取得 token 後執行 `./config.sh remove --token "$TOKEN"`。
 
-`actions/setup-python` 在 macOS 上會固定把工具目錄指到 `/Users/runner/hostedtoolcache`（上游 `v7.1.0` 仍是如此），自架 runner 沒有 root 權限建立該目錄而失敗，因此工作流程改用 `astral-sh/setup-uv` 取得 Python 3.12，並在每次執行以 `uv venv --seed` 建立乾淨的虛擬環境，`pip` 快取沿用使用者家目錄，不需要預先在這台 Mac 安裝 Python。
+`actions/setup-python` 在 macOS 上會固定把工具目錄指到 `/Users/runner/hostedtoolcache`（上游 `v7.1.0` 仍是如此），自架 runner 沒有 root 權限建立該目錄而失敗，因此工作流程改用 `astral-sh/setup-uv` 取得 `uv`，以 `uvx semgrep==1.183.0` 執行 Semgrep，不需要預先在這台 Mac 安裝 Python 或 pip 套件。Go 與前端版本分別由 `actions/setup-go`（讀 `go.mod`）與 `actions/setup-node` 提供。
 
 CI、安全性掃描與發版共用固定的 uv `0.13.6`，與最近成功驗證的版本一致。不要省略版本或改為 `latest`：解析最新版會在檢查工具快取前下載版本清單，清單連線失敗時連已快取的工具都無法使用。固定完整版本可直接重用對應的工具快取；全新 runner 或快取清空後仍需要正常的 HTTPS 下載連線與可信任的憑證，不可關閉 TLS 或下載檔案的校驗驗證。
 
@@ -373,28 +350,17 @@ docker run --name vidora --env-file .env -e VIDORA_HOST=0.0.0.0 -e VIDORA_DATA_D
   -p 127.0.0.1:8000:8000 -v vidora-data:/data vidora:latest
 ```
 
-請透過 `VIDORA_PUBLIC_ORIGIN=https://你的主機` 的 HTTPS 代理網址存取，不要改成公開的 `-p 8000:8000`。容器內監聽 `0.0.0.0`，即使主機只發佈至回送位址，仍必須設定 `VIDORA_PUBLIC_ORIGIN` 與精確的 `VIDORA_TRUSTED_PROXIES`（應用程式實際看到的代理 peer IP／CIDR）；代理保留公開 Host 並覆寫 `X-Forwarded-Proto=https`，沒有不安全 LAN 例外。Google OAuth 不要求 Turnstile；未設定 Turnstile 時不啟用，若選擇啟用則需完整 site／secret key，也可用 `VIDORA_TURNSTILE_ENABLED=0` 在公開模式明確停用人機驗證。Docker healthcheck 僅使用容器內 `http://127.0.0.1:8000/healthz` 的直接回送靜態存活探針，不透過代理、也不代表登入／資料庫／AI 已就緒。`--env-file` 會傳入上述設定及資料庫金鑰；`.env` 不可放進資料磁碟區或備份。映像檔內含 FFmpeg、Deno 與自含 SQLCipher wheel，支援兩種 Linux 架構。
+請透過 `VIDORA_PUBLIC_ORIGIN=https://你的主機` 的 HTTPS 代理網址存取，不要改成公開的 `-p 8000:8000`。容器內監聽 `0.0.0.0`，即使主機只發佈至回送位址，仍必須設定 `VIDORA_PUBLIC_ORIGIN` 與精確的 `VIDORA_TRUSTED_PROXIES`（應用程式實際看到的代理 peer IP／CIDR）；代理保留公開 Host 並覆寫 `X-Forwarded-Proto=https`，沒有不安全 LAN 例外。Google OAuth 不要求 Turnstile；未設定 Turnstile 時不啟用，若選擇啟用則需完整 site／secret key，也可用 `VIDORA_TURNSTILE_ENABLED=0` 在公開模式明確停用人機驗證。Docker healthcheck 僅使用容器內 `http://127.0.0.1:8000/healthz` 的直接回送靜態存活探針，不透過代理、也不代表登入／資料庫／AI 已就緒。`--env-file` 會傳入上述設定及資料庫金鑰；`.env` 不可放進資料磁碟區或備份。映像檔內含 FFmpeg、Deno 與靜態連結的 SQLCipher，支援兩種 Linux 架構。
 
-### Go 後端映像（遷移驗證）
+建置分成三個階段：Node 24 執行 `npm ci`、型別檢查與 `tsc` 產生前端產物；Go 階段以 `CGO_ENABLED=1` 與 `-tags 'sqlite_fts5 sqlite_json1'` 編譯 `vidora`、`vidora-archive`、`vidora-ciphercheck`、`vidora-updater` 與 `vidora-mcp`；執行階段保留這些執行檔、前端產物、FFmpeg、Deno，以及 yt-dlp 專用的 Python 虛擬環境（`yt-dlp` 本身仍需 Python，見「明碼資料的停機轉換」）。虛擬環境裝好 yt-dlp 後會移除 `pip` 與 `setuptools`：執行階段用不到它們，而 pip 內附的 `msgpack`、`urllib3` 與 `setuptools` 版本帶著未修補的 CVE，留著只會讓映像掃描永遠失敗；需要 `pip` 時請在該層之前使用。SQLCipher 由 CGO 靜態連結進執行檔，執行階段不需要額外的 libsqlcipher；建置時以隨機測試金鑰執行 `vidora-ciphercheck selfcheck`，確認 FTS5、JSON1、WAL 與明碼拒絕。容器以非 root 使用者 `vidora` 執行、資料目錄為 `/data`、連接埠 8000，healthcheck 以容器內的 `vidora-updater -healthcheck` 檢查服務是否回應。
 
-移植中的 Go 伺服器使用獨立映像檔 `go.Dockerfile`，供遷移驗證與 PR-12 驗收使用；正式 `latest` 仍由 Python 映像提供，切換屬於 PR-13 的程序。
-
-```sh
-docker build -f go.Dockerfile -t vidora:go .
-# 環境變數、連接埠與資料掛載與 Python 映像完全相同
-docker run --name vidora-go --env-file .env -e VIDORA_HOST=0.0.0.0 -e VIDORA_DATA_DIR=/data \
-  -p 127.0.0.1:8000:8000 -v vidora-data:/data vidora:go
-```
-
-建置分成三個階段：Node 24 執行 `npm ci`、型別檢查與 `tsc` 產生前端產物；Go 階段以 `CGO_ENABLED=1` 與 `-tags 'sqlite_fts5 sqlite_json1'` 編譯 `vidora` 與 `vidora-ciphercheck`；執行階段保留 Go 執行檔、前端產物、FFmpeg、Deno，以及 yt-dlp 專用的 Python 虛擬環境（在 Q-03 定案前，`yt-dlp` 本身仍需 Python）。虛擬環境裝好 yt-dlp 後會移除 `pip` 與 `setuptools`：執行階段用不到它們，而 pip 內附的 `msgpack`、`urllib3` 與 `setuptools` 版本帶著未修補的 CVE，留著只會讓映像掃描永遠失敗；需要 `pip` 時請在該層之前使用。SQLCipher 由 CGO 靜態連結進執行檔，執行階段不需要額外的 libsqlcipher；建置時以隨機測試金鑰執行 `vidora-ciphercheck selfcheck`，確認 FTS5、JSON1、WAL 與明碼拒絕。容器以非 root 使用者 `vidora` 執行、資料目錄為 `/data`、連接埠 8000，healthcheck 與 Python 映像相同（容器內 `/healthz`）。
-
-多架構建置與正式映像相同，只要指定檔案：
+多架構建置：
 
 ```sh
-docker buildx build -f go.Dockerfile --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAME/vidora:go --push .
+docker buildx build --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAME/vidora:latest --push .
 ```
 
-`container-security.yml` 會同時建置並掃描兩個映像檔。`linux/amd64` 的 Go 映像在 ARM64 runner 上透過 QEMU 執行完整的編譯與 `selfcheck`，因此「可以建置」同時代表該架構的 SQLCipher 函式庫可用。
+`container-security.yml` 會建置並掃描這個映像檔。`linux/amd64` 映像在 ARM64 runner 上透過 QEMU 執行完整的編譯與 `selfcheck`，因此「可以建置」同時代表該架構的 SQLCipher 函式庫可用。
 
 ### 從網頁更新 Docker Compose
 
@@ -404,7 +370,7 @@ docker buildx build -f go.Dockerfile --platform linux/amd64,linux/arm64 -t YOUR_
 
 1. 在部署用 `.env` 加入獨立、不可預測的 `VIDORA_UPDATER_TOKEN`（32–256 個英數字、`-` 或 `_`），不要重用資料庫／登入金鑰：
    ```sh
-   python3 -c 'import secrets; print(secrets.token_urlsafe(48))'
+   openssl rand -hex 32
    ```
    將產生的值安全填入 `.env`，不要提交到 Git。保留既有 `.env`，**不要用範例覆蓋或重新產生資料庫金鑰**。
 2. 備份資料，完成原有工作，再於**原部署目錄、原 Compose project**啟用（以下 `compose.yaml` 請換成你的原檔名；原本若使用 `-p` 也須加上相同值）：
@@ -418,7 +384,7 @@ docker buildx build -f go.Dockerfile --platform linux/amd64,linux/arm64 -t YOUR_
 部署安全與限制：
 
 - 更新服務啟動後才向 Docker daemon 查詢 `/version` 並協商 Engine API 版本（1.41–1.45），結果快取到容器重啟；低於 API 1.41（Docker 20.10）會在變更任何容器前停止並顯示版本需求。
-- `updater` 重用 Vidora 映像，以 `python -m vidora.docker_updater` 執行，只有它掛載 `/var/run/docker.sock`；主網頁不掛 socket。helper 僅加入 `internal` 網路，**不可 publish 8080、不可讓反向代理轉送其端點**。Docker socket 即使掛成唯讀仍可呼叫寫入 API，權限等同主機管理員；只能在信任的單一主機上啟用。不要在此網路加入不受信任的服務。共用權杖僅供伺服器間驗證，絕不傳給瀏覽器。
+- `updater` 重用 Vidora 映像，以 `vidora-updater` 執行，只有它掛載 `/var/run/docker.sock`；主網頁不掛 socket。helper 僅加入 `internal` 網路，**不可 publish 8080、不可讓反向代理轉送其端點**。Docker socket 即使掛成唯讀仍可呼叫寫入 API，權限等同主機管理員；只能在信任的單一主機上啟用。不要在此網路加入不受信任的服務。共用權杖僅供伺服器間驗證，絕不傳給瀏覽器。
 - helper 不載入主程式 `.env` 或掛載主程式資料卷，僅透過 Docker inspect 保留目標的環境、埠、資料掛載、重新啟動策略與網路；操作狀態存於獨立的 `vidora-updater-state` volume。請保留該狀態卷供中斷復原，並限制存取；復原紀錄可能包含敏感部署資訊，不要貼到公開日誌。既有命名／匿名資料卷沿用其實際名稱，不會換成新空資料卷；新版的 `VIDORA_VERSION`／`VIDORA_BUILD_COMMIT` 則由新映像更新，避免沿用舊版顯示資訊。
 - 檢查與更新前，目標必須已啟動且 Docker healthcheck 為 `healthy`，並使用正規化絕對路徑的 `VIDORA_DATA_DIR`（例如 `/data`），由可寫入的 bind mount 或 volume 覆蓋。相對路徑、唯讀／tmpfs 資料目錄、缺少健康檢查或無法安全重建的設定，會在停機前拒絕。請先備份並透過原 Compose 修正部署，不要刪除既有資料。
 - 目前支援同一 Docker daemon 上指定的單一 Linux Vidora 容器；保留原映像的架構／variant，包括 ARM 主機上指定 amd64 的部署。多個自訂網路採先建立主連線、再逐一接回其他網路，避免舊版 Engine 不接受建立時同時指定多網路；停止容器也會沿用原本的停止寬限。不適用 Swarm／Kubernetes、多副本、`AutoRemove`、`VolumesFrom`、舊式 `Links`、`ContainerIDFile` 或 `container:` namespace 共用。這些部署須先改為獨立容器、明確持久掛載及一般網路／DNS 別名。helper 只更新指定主容器，自己的版本可在維護時以原 Compose 指令更新。`latest` 需為 Docker daemon 可匿名拉取的公開映像；私有 registry 認證不由網頁接收。helper 的健康檢查僅確認內部 API 可連線及權杖有效，不代表目標應用程式或 Docker daemon 已就緒。
@@ -449,7 +415,7 @@ docker buildx build -f go.Dockerfile --platform linux/amd64,linux/arm64 -t YOUR_
 - `DOCKERHUB_USERNAME`：你的 Docker Hub 使用者名稱
 - `DOCKERHUB_TOKEN`：具有讀取與寫入權限的 Docker Hub 存取權杖
 
-`.github/workflows/docker-publish.yml` 中的工作流程會在程式碼推送到 `main` 時建置並發佈 `YOUR_DOCKERHUB_USERNAME/vidora:latest`。推送 `v1.0.0` 之類的 Git 標籤也會發佈該標籤的映像檔。每次執行都會發佈涵蓋 `linux/amd64` 與 `linux/arm64` 的多架構映像 manifest，因此相同標籤可在 Intel/AMD 主機，以及 Apple Silicon 與 ARM 伺服器等 ARM64 主機上使用。同一次執行也會以 `go` 前綴發佈 `go.Dockerfile` 建置的 Go 映像（`go`、`go-<sha>`、標籤版本的 `go-vX.Y.Z`）；`latest` 在 PR-13 切換前仍指向 Python 映像。Docker Hub 認證會儲存為 GitHub Actions 機密，不應提交到儲存庫。
+`.github/workflows/docker-publish.yml` 中的工作流程會在程式碼推送到 `main` 時建置並發佈 `YOUR_DOCKERHUB_USERNAME/vidora:latest`。推送 `v1.0.0` 之類的 Git 標籤也會發佈該標籤的映像檔。每次執行都會發佈涵蓋 `linux/amd64` 與 `linux/arm64` 的多架構映像 manifest，因此相同標籤可在 Intel/AMD 主機，以及 Apple Silicon 與 ARM 伺服器等 ARM64 主機上使用。只有一個映像：`latest`、`<sha>` 與標籤版本的 `vX.Y.Z` 都由同一個 `Dockerfile` 建置。Docker Hub 認證會儲存為 GitHub Actions 機密，不應提交到儲存庫。
 
 若要在本機建置相同的多架構映像檔，請建立支援兩種平台的建置器，並將結果直接推送到登錄檔：
 
@@ -468,7 +434,7 @@ Ask AI 每次送出提問時，會自動使用目前影片的整部逐字稿（�
 
 AI 功能需要環境或 `.env` 中的 API 金鑰。對話功能——翻譯、摘要、影片小節與 Ask AI——使用對話供應商（`VIDORA_CHAT_API_KEY`、`VIDORA_CHAT_BASE_URL`、`VIDORA_CHAT_MODEL`）；自動轉錄使用語音轉文字供應商（`VIDORA_TRANSCRIPTION_API_KEY`、`VIDORA_TRANSCRIPTION_BASE_URL`、`VIDORA_TRANSCRIPTION_MODEL`）。兩者都是相容於 OpenAI 的端點，會回退到 `OPENAI_API_KEY` 與 `OPENAI_BASE_URL`；轉錄會持續沿用對話設定，直到你提供自己的金鑰或基底網址，因此單一金鑰仍可設定兩者，而第二個供應商可接手音訊。API 格式會從網址偵測，`VIDORA_CHAT_PROTOCOL`／`VIDORA_TRANSCRIPTION_PROTOCOL`（`auto`、`openai`、`gemini` 或 `openai_compatible`）可強制指定，例如用於主機名稱無法揭露格式的代理伺服器；管理頁面中的每個 AI 服務都有相同的「API 格式」選項。管理員儲存的服務端點要求 HTTPS，但明確的本機端點與私有 IPv4 網段除外（`localhost`、`127.x.x.x`、`::1`、`*.localhost`、`host.docker.internal`、`10/8`、`172.16/12`、`192.168/16`、`100.64/10`）；HTTP 不加密，僅應在可信任的區域網路或 VPN 使用。查詢字串、片段與認證資訊仍不允許。Vidora 在 Docker 中執行時，回送服務網址（`localhost`、`127.x.x.x`、`::1`、`*.localhost`）會自動改送至 `host.docker.internal`，因此在主機上設定的供應商可在容器內繼續運作（部署指令碼會設定該主機閘道對應）。Google Gemini 網址（`https://generativelanguage.googleapis.com/v1beta`）也會處理：對話會送到其 `/openai` 下的 OpenAI 相容層，語音轉文字則使用原生轉錄 API，每次互動會以 Base64 內嵌接收每個語音片段，並回傳字詞層級時間戳記。Gemini 的代理伺服器同樣不需要 Files API：`auto` 也會將 Gemini 模型名稱視為原生格式，而當 `/audio/transcriptions` 回應 `404` 時，片段會在閘道的 `/v1beta/interactions` 重試一次（會記住該網址，因此後續片段會略過缺少的端點）。因此，以 `http://127.0.0.1:8317/v1` 這類 OpenAI 風格網址設定的代理伺服器，不需要第二個語音服務即可運作。若兩個端點都不存在，錯誤會說明缺少 `/audio/transcriptions`，並建議選擇 Gemini API 格式。未設定模型時會依供應商預設（OpenAI 為 `gpt-4o-mini` 與 `whisper-1`，Gemini 為 Gemini 對話模型與 `gemini-3.5-transcribe`，Meta 為 `muse-voice-transcribe-1.0`）。轉錄需要 FFmpeg，且只送出偵測到的語音片段；翻譯、摘要、小節與產生的回答會將逐字稿文字送至對話供應商。只有在使用者保持啟用「附上目前畫面」並提出問題時，Ask AI 才會送出靜態影像。當設定的模型無法辨識影像時，請設定 `VIDORA_VISION_MODEL=none`：核取方塊會停用、請求會在送出前說明，畫面會被捨棄，而不是送往會忽略它的供應商。儲存的問題會記錄是否實際使用了畫面。網路搜尋上下文為選用，支援 SerpKite 與 Exa；金鑰可在管理頁面或環境變數設定。容器需要可用的 DNS 與對供應商主機的外送 HTTPS；當查詢失敗（`Temporary failure in name resolution`）或在送出任何內容前連線被拒絕時，請求會在 2 秒與 5 秒後重試兩次；持續失敗時會指出無法解析的主機。回應 `429`（速率限制或配額）或 `503`（無法使用）的供應商也會重試，分別在 5 秒、15 秒、30 秒與 60 秒後（`Retry-After` 標頭或 Gemini 的 `retryDelay` 會取代預定等待，上限 60 秒），因為這些回應表示請求未被處理；持續的速率限制會說明已重試，並建議降低同時執行的工作數。對話請求（翻譯、摘要、小節與 Ask AI）單次最多等待 300 秒，讓回應較慢的思考模型有足夠時間完成一整批字幕；若供應商仍未回應，工作會停止並說明原因，重試時從上一個完成的翻譯批次接續，不會重送已完成的部分。若仍持續失敗，請明確設定解析器（Compose 中的 `dns:`，或 `docker run` 的 `--dns`）。
 
-Gemini 的串流轉錄模型（例如 `gemini-3.5-transcribe-live`）改走 Live API 的 WebSocket 工作階段：Vidora 等待 `setupComplete` 後，以 100 毫秒為單位送出 16 kHz 單聲道 PCM，最後送出 `audioStreamEnd`，再收集定稿的 `inputTranscription` 語句。未指定語言時由模型自動辨識，指定語言時會放入 `languageCodes`。Live API 單一工作階段上限為 10 分鐘，而 Vidora 的語音片段最長 240 秒，仍在限制內。Live API 只提供語句層級的時間，不提供字詞時間戳記或說話者分離；有回報 `startOffset`／`endOffset` 時直接採用，否則依文字長度分配該片段的時間，因此字幕時間是估計值，Vidora 不會輸出虛構的字詞時間。此路徑需要 `requirements.txt` 中的 `websockets`，且代理伺服器必須轉送 WebSocket；若服務不支援 Live API，請改用非串流的 `gemini-3.5-transcribe`。
+Gemini 的串流轉錄模型（例如 `gemini-3.5-transcribe-live`）改走 Live API 的 WebSocket 工作階段：Vidora 等待 `setupComplete` 後，以 100 毫秒為單位送出 16 kHz 單聲道 PCM，最後送出 `audioStreamEnd`，再收集定稿的 `inputTranscription` 語句。未指定語言時由模型自動辨識，指定語言時會放入 `languageCodes`。Live API 單一工作階段上限為 10 分鐘，而 Vidora 的語音片段最長 240 秒，仍在限制內。Live API 只提供語句層級的時間，不提供字詞時間戳記或說話者分離；有回報 `startOffset`／`endOffset` 時直接採用，否則依文字長度分配該片段的時間，因此字幕時間是估計值，Vidora 不會輸出虛構的字詞時間。此路徑需要代理伺服器轉送 WebSocket（Vidora 使用 Go 的 WebSocket 用戶端，不需額外套件）；若服務不支援 Live API，請改用非串流的 `gemini-3.5-transcribe`。
 
 Meta Muse 也可作為轉錄供應商：在環境變數將 `VIDORA_TRANSCRIPTION_BASE_URL` 設為 `https://api.meta.ai/v1`（或在管理頁面建立相同網址的轉錄服務，並填入模型 `muse-voice-transcribe-1.0`），環境變數的模型留空時也會自動使用 `muse-voice-transcribe-1.0`。Vidora 會把每個語音片段以 multipart 送到 `/v1/asr/transcribe`，要求 `DIARIZATION` 模式，因此可使用語句層級時間戳記、模型端的自動語音活動偵測與說話者分離；非 WAV 音訊會先以 FFmpeg 轉成單聲道 16 kHz PCM WAV。未指定語言時由模型自動辨識；指定語言時會轉成 Muse 接受的英文名稱放入 `languageBias`，不在支援清單中的語言會在送出前拒絕。Muse 的檔案上傳限制為 32 MB、10 分鐘，Vidora 預設每次最多只送 240 秒，通常遠低於上限。Meta 目前不回報辨識到的語言代碼，因此自動偵測時逐字稿的語言欄位會留空；說話者標籤只屬於單次請求，跨片段可能改變，並非跨影片的固定人物身分。結構化逐字稿與 JSON 匯出保留 `speaker` 欄位供修訂往返，但畫面字幕、預覽及 VTT／SRT／ASS 匯出不會自動加上 `A:`、`B:` 等說話者標籤；原文或譯文本來就有的 `A:` 文字不會被刪除。
 
@@ -476,7 +442,7 @@ Meta Muse 也可作為轉錄供應商：在環境變數將 `VIDORA_TRANSCRIPTION
 
 登出會立即在伺服器上撤銷工作階段：即使 Cookie 被複製也會失效，而 **登出所有裝置** 會使該帳號在該時刻之前簽發的所有工作階段失效。紀錄會在工作階段原本就會到期的時間過後清理，且只儲存 Cookie 的 SHA-256 指紋，絕不儲存權杖本身。媒體回應會標記 `Cache-Control: private`，因此共用快取無法保留另一個帳號的影片。
 
-若要要求受限制的 Google 登入，請設定 `VIDORA_GOOGLE_CLIENT_ID`、`VIDORA_GOOGLE_CLIENT_SECRET`、`VIDORA_GOOGLE_REDIRECT_URI`、`VIDORA_SESSION_SECRET`（至少 32 個字元），並在 `VIDORA_AUTH_ALLOWED_EMAILS` 或 `VIDORA_ADMIN_EMAILS` 中設定至少一個地址（以逗號分隔）。使用 `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'` 產生工作階段密鑰。在 Google OAuth 用戶端中註冊重新導向 URI。Turnstile 為獨立選用功能，不設定其欄位即可只使用 Google OAuth；若有設定 Turnstile 金鑰而要停用，可明確設為 `VIDORA_TURNSTILE_ENABLED=0`。公開部署仍必須使用 HTTPS callback、`VIDORA_PUBLIC_ORIGIN` 與 `VIDORA_TRUSTED_PROXIES`，代理保留 canonical Host 並覆寫協定標頭，完整設定見上方「登入驗證與 HTTPS 部署」。啟動時會拒絕不完整的 OAuth、已啟用但不完整的 Turnstile，或不符要求的公開傳輸設定。OAuth 設定為空時，Vidora 在本機使用時不驗證身分。本機 `run.py` 會載入 `.env`，但不會取代程序中已設定的值；Docker 透過 `--env-file` 讀取同一個檔案。官網首頁 `/` 一律公開。啟用 OAuth 後，沒有有效工作階段就開啟 `/workspace` 會重新導向至 `/login`；登入成功後前往工作區，訪客則前往個人觀看紀錄（`/history`）。登入後側邊欄會顯示帳號的顯示名稱（在管理頁面設定）與電子郵件地址。
+若要要求受限制的 Google 登入，請設定 `VIDORA_GOOGLE_CLIENT_ID`、`VIDORA_GOOGLE_CLIENT_SECRET`、`VIDORA_GOOGLE_REDIRECT_URI`、`VIDORA_SESSION_SECRET`（至少 32 個字元），並在 `VIDORA_AUTH_ALLOWED_EMAILS` 或 `VIDORA_ADMIN_EMAILS` 中設定至少一個地址（以逗號分隔）。使用 `openssl rand -hex 32` 產生工作階段密鑰。在 Google OAuth 用戶端中註冊重新導向 URI。Turnstile 為獨立選用功能，不設定其欄位即可只使用 Google OAuth；若有設定 Turnstile 金鑰而要停用，可明確設為 `VIDORA_TURNSTILE_ENABLED=0`。公開部署仍必須使用 HTTPS callback、`VIDORA_PUBLIC_ORIGIN` 與 `VIDORA_TRUSTED_PROXIES`，代理保留 canonical Host 並覆寫協定標頭，完整設定見上方「登入驗證與 HTTPS 部署」。啟動時會拒絕不完整的 OAuth、已啟用但不完整的 Turnstile，或不符要求的公開傳輸設定。OAuth 設定為空時，Vidora 在本機使用時不驗證身分。Go 伺服器只讀環境變數，不會載入 `.env`，在本機執行時請先 `set -a; . ./.env; set +a`；Docker 透過 `--env-file` 讀取同一個檔案。官網首頁 `/` 一律公開。啟用 OAuth 後，沒有有效工作階段就開啟 `/workspace` 會重新導向至 `/login`；登入成功後前往工作區，訪客則前往個人觀看紀錄（`/history`）。登入後側邊欄會顯示帳號的顯示名稱（在管理頁面設定）與電子郵件地址。
 
 上傳與網址匯入預設限制為 2 GB 與 3 小時。只有在部署有足夠儲存與處理容量時，才調整 `VIDORA_MAX_UPLOAD_BYTES` 與 `VIDORA_MAX_DURATION_SECONDS`。時長驗證需要 `ffprobe`。
 
@@ -660,10 +626,10 @@ Meta Muse 也可作為轉錄供應商：在環境變數將 `VIDORA_TRANSCRIPTION
 
 ### 金鑰加密與服務切換
 
-先安裝 `requirements.txt`，以以下指令產生 32 bytes 隨機主金鑰，設定至 `VIDORA_KEY_ENCRYPTION_KEY`，再重新啟動服務：
+以以下指令產生 32 bytes 隨機主金鑰，設定至 `VIDORA_KEY_ENCRYPTION_KEY`，再重新啟動服務：
 
 ```sh
-python -c "import secrets; print(secrets.token_urlsafe(32))"
+openssl rand -base64 32
 ```
 
 後台輸入的 API 金鑰以 AES-256-GCM 加密後存入 SQLite，每筆使用獨立 nonce 與識別碼驗證；API 只回傳遮罩與不可逆指紋，不能讀回明文。編輯留白保留原金鑰，輸入新值即可輪替；被服務引用的金鑰不能刪除。環境金鑰僅顯示已設定／未設定，不能由後台讀取、編輯或刪除。不設定 AI 憑證主金鑰 `VIDORA_KEY_ENCRYPTION_KEY` 仍可使用原有環境 AI 設定，但完整資料庫金鑰 `VIDORA_DATABASE_KEY` 永遠必填。
@@ -715,7 +681,7 @@ Webhook 內容刻意最小化，只含告警識別碼、類型、嚴重度、發
 也可使用離線 CLI。先停止所有 Vidora 程序，再執行：
 
 ```sh
-python -m vidora.restore ARCHIVE --confirm RESTORE --acknowledge-separate-secrets
+vidora-archive restore ARCHIVE --confirm RESTORE --acknowledge-separate-secrets
 ```
 
 先在環境載入原始 `VIDORA_DATABASE_KEY`。CLI 會在解開任何成員之前驗證整份 `.vdb` 的 GCM 認證，再串流檢查 SHA-256、安全路徑、schema 版本、SQLCipher `quick_check` 與頁面認證。錯誤金鑰、修改、截斷或舊明碼 ZIP 都會拒絕，原始資料不會被替換。解開的資料庫仍加密；還原的實體媒體維持原有儲存方式。保留可回滾的舊資料庫目錄及 WAL／SHM（若原先是舊明碼資料庫，該回滾目錄也需隔離清理）。執行中的服務持有伺服器鎖時會拒絕還原。若上次還原中斷，會留下 `.restore-pending` 紀錄並拒絕自動重試，需依訊息手動完成或回滾。還原後以相同資料庫、AI 憑證及環境／工作階段密鑰啟動。

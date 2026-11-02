@@ -1,4 +1,6 @@
-// Command vidora-ciphercheck is the Go counterpart of `python -m vidora.cipher_check`
+// Command vidora-ciphercheck reports whether the configured database key opens the
+// database. It replaces the `python -m vidora.cipher_check` script that shipped
+// before v1.46.0.
 // and the cross-language probe used by tests/test_go_sqlcipher.py.
 //
 // The database key is read from VIDORA_DATABASE_KEY and never from arguments,

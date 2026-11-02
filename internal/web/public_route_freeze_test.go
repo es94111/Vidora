@@ -1,0 +1,112 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/es94111/vidora/internal/transport"
+)
+
+// frozenPublicRoutes is the PR-00 contract: routes that answer without a
+// session. The JSON fixture stays authoritative for the migration documents and
+// for this test, so a route can only change visibility together with an
+// explicit expectation below.
+const frozenPublicRoutes = "../../tests/fixtures/public_routes.json"
+
+type routeExpectation struct {
+	status int
+	// body is optional; when set the response must contain it.
+	body string
+}
+
+func publicRouteExpectations() map[string]routeExpectation {
+	page := routeExpectation{status: http.StatusOK, body: "<!doctype html"}
+	return map[string]routeExpectation{
+		"GET /":                  page,
+		"GET /admin":             page,
+		"GET /admin/":            page,
+		"GET /history":           page,
+		"GET /history/":          page,
+		"GET /workspace":         page,
+		"GET /workspace/":        page,
+		"GET /static/index.html": page,
+		// The login shell redirects to the challenge page once Google is configured.
+		"GET /login":             {status: http.StatusFound},
+		"GET /login/":            {status: http.StatusFound},
+		"GET /static/login.html": {status: http.StatusFound},
+		"GET /static/":           {status: http.StatusNotFound},
+		"GET /api/app-version":   {status: http.StatusOK, body: `"version":`},
+		"GET /api/auth/config":   {status: http.StatusOK, body: `"action":"login"`},
+		"GET /api/session":       {status: http.StatusOK, body: `"auth_enabled":false`},
+		// These handlers read the caller's own session, so 401 means "no session
+		// yet", not "hidden behind the access gate".
+		"GET /api/user/login-activity": {status: http.StatusUnauthorized},
+		"GET /api/user/sessions":       {status: http.StatusUnauthorized},
+		// Auth routes stay reachable without a session even when unconfigured.
+		"GET /auth/callback": {status: http.StatusNotFound, body: "登入未設定"},
+		"GET /auth/google":   {status: http.StatusNotFound, body: "登入尚未設定"},
+		"POST /auth/google":  {status: http.StatusNotFound, body: "登入尚未設定"},
+	}
+}
+
+func newStaticServer(t *testing.T) *Server {
+	t.Helper()
+	server, err := New(Options{StaticDir: "../../static", Version: "9.9.9", Policy: &transport.Policy{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	return server
+}
+
+func TestPublicRoutesStayPublic(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Clean(frozenPublicRoutes))
+	if err != nil {
+		t.Fatalf("read frozen public routes: %v", err)
+	}
+	var routes [][2]string
+	if err := json.Unmarshal(raw, &routes); err != nil {
+		t.Fatalf("decode frozen public routes: %v", err)
+	}
+	if len(routes) == 0 {
+		t.Fatal("the frozen public route list is empty")
+	}
+	expectations := publicRouteExpectations()
+	server := newStaticServer(t)
+	seen := make(map[string]bool, len(routes))
+	for _, route := range routes {
+		key := route[0] + " " + route[1]
+		seen[key] = true
+		want, ok := expectations[key]
+		if !ok {
+			t.Errorf("%s is frozen as public but has no expectation; add one before shipping", key)
+			continue
+		}
+		recorder := request(t, server, route[0], route[1])
+		if recorder.Code != want.status {
+			t.Errorf("%s status = %d, want %d", key, recorder.Code, want.status)
+		}
+		if want.body != "" && !strings.Contains(recorder.Body.String(), want.body) {
+			t.Errorf("%s body = %q, want it to contain %q", key, recorder.Body.String(), want.body)
+		}
+	}
+	for key := range expectations {
+		if !seen[key] {
+			t.Errorf("%s has an expectation but is no longer in %s", key, frozenPublicRoutes)
+		}
+	}
+}
+
+func TestUnknownAPIPathsAreNotFound(t *testing.T) {
+	server := newStaticServer(t)
+	for _, target := range []string{"/api/does-not-exist", "/api/videos/1/unknown-action"} {
+		recorder := request(t, server, http.MethodGet, target)
+		if recorder.Code != http.StatusNotFound {
+			t.Errorf("%s must be 404, got %d", target, recorder.Code)
+		}
+	}
+}

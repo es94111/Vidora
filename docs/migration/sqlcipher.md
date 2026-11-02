@@ -4,7 +4,7 @@
 
 ## 結論
 
-- **選定 driver：`github.com/mutecomm/go-sqlcipher/v4 v4.4.2`**（module `github.com/es94111/vidora`，`go 1.24`，需要 CGO）。
+- **選定 driver：`github.com/mutecomm/go-sqlcipher/v4 v4.4.2`**（module `github.com/es94111/vidora`，`go 1.27`，需要 CGO）。
 - 與現行 Python 服務（`sqlcipher3==0.6.4` wheel，SQLCipher 4.19.0、SQLite 3.53.4）**雙向互通**：Python 建立的資料庫 Go 可讀寫，Go 建立的資料庫 Python 可讀寫，錯誤金鑰與明文檔均被拒絕。
 - 既有 v43 Schema 的 137 條 DDL 可在 Go driver 內完整重建，代表 bundled SQLite 3.33.0 足以執行目前 Schema。
 - 建置必須帶 `-tags 'sqlite_fts5 sqlite_json1'`（見〈建置需求〉）。
@@ -98,7 +98,7 @@ CGO_ENABLED=1 go test  -tags 'sqlite_fts5 sqlite_json1' ./...
 ## 重現方式
 
 ```bash
-# Go 端（需要 Go 1.24+ 與 C 編譯器）
+# Go 端（需要 Go 1.27+ 與 C 編譯器）
 go vet -tags 'sqlite_fts5 sqlite_json1' ./...
 go test -tags 'sqlite_fts5 sqlite_json1' ./...
 go run -tags 'sqlite_fts5 sqlite_json1' ./cmd/vidora-ciphercheck selfcheck

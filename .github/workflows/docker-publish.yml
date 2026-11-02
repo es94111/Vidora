@@ -37,7 +37,7 @@ jobs:
           if [[ -z "$tag" && "$GITHUB_REF_TYPE" == "tag" ]]; then
             tag="$GITHUB_REF_NAME"
           fi
-          version="$(python3 -c 'import pathlib, re; print(re.search(r"^VERSION = \"([^\"]+)\"", pathlib.Path("vidora/__init__.py").read_text(encoding="utf-8"), re.MULTILINE).group(1))')"
+          version="$(tr -d '[:space:]' < VERSION)"
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::Expected a semantic version like 1.24.5; got: $version"
             exit 1
@@ -56,7 +56,7 @@ jobs:
       # Docker CLI 在 macOS 的預設憑證來源是登入鑰匙圈；由 launchd 啟動的 runner 沒有可互動的
       # session，鑰匙圈一上鎖，任何 pull 都會失敗（keychain cannot be accessed because the
       # current session does not allow user interaction）。因此改用 CI 專用的 DOCKER_CONFIG，
-      # 並把 scripts/ci/docker_credential_store.py 以 docker-credential-osxkeychain 的名稱放進
+      # 並把 scripts/ci/docker-credential-store.mjs 以 docker-credential-osxkeychain 的名稱放進
       # PATH 前面：憑證改存該目錄下的 JSON 檔，pull 走匿名、login 寫檔，全程不碰鑰匙圈。
       - name: Configure Docker client for CI
         if: runner.os == 'macOS'
@@ -72,17 +72,15 @@ jobs:
           bin="$cfg/bin"
           mkdir -p "$bin"
           plugins="$(docker info --format '{{json .ClientInfo.Plugins}}')"
-          python3 - "$plugins" > "$cfg/config.json" <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-
-          plugins = json.loads(sys.argv[1]) or []
-          directories = sorted({str(Path(p["Path"]).parent) for p in plugins
-                                if p.get("Name") == "buildx" and p.get("Path") and not p.get("Err")})
-          json.dump({"auths": {}, "cliPluginsExtraDirs": directories}, sys.stdout)
-          PY
-          install -m 0755 "$GITHUB_WORKSPACE/scripts/ci/docker_credential_store.py" \
+          node -e '
+            const plugins = JSON.parse(process.argv[1] || "[]");
+            const path = require("node:path");
+            const directories = [...new Set(plugins
+              .filter((p) => p.Name === "buildx" && p.Path && !p.Err)
+              .map((p) => path.dirname(p.Path)))].sort();
+            process.stdout.write(JSON.stringify({ auths: {}, cliPluginsExtraDirs: directories }));
+          ' "$plugins" > "$cfg/config.json"
+          install -m 0755 "$GITHUB_WORKSPACE/scripts/ci/docker-credential-store.mjs" \
             "$bin/docker-credential-osxkeychain"
           {
             echo "DOCKER_CONFIG=$cfg"
@@ -126,6 +124,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          file: Dockerfile
           build-args: |
             BUILD_VERSION=${{ steps.version.outputs.version }}
             BUILD_COMMIT=${{ steps.version.outputs.revision }}
@@ -135,38 +134,3 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
-      # Go 映像（go.Dockerfile）以 `go` 前綴標籤發布，保留 `latest` 給 Python 映像，
-      # 切換正式映像屬於 PR-13 的作業。刻意排在 Python 映像之後：即使 Go 映像建置
-      # 失敗，正式映像仍已發布完成。
-      - name: Generate Go image tags
-        id: meta-go
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ secrets.DOCKERHUB_USERNAME }}/vidora
-          flavor: |
-            latest=false
-          tags: |
-            type=ref,event=branch,prefix=go-,enable=${{ inputs.release_tag == '' }}
-            type=ref,event=tag,prefix=go-,enable=${{ inputs.release_tag == '' }}
-            type=raw,value=go-${{ steps.version.outputs.tag }},enable=${{ inputs.release_tag != '' }}
-            type=raw,value=go,enable=${{ github.ref == 'refs/heads/main' && inputs.release_tag == '' }}
-            type=sha,prefix=go-
-          labels: |
-            org.opencontainers.image.revision=${{ steps.version.outputs.revision }}
-            ${{ inputs.release_tag && format('org.opencontainers.image.version={0}', steps.version.outputs.tag) || '' }}
-
-      - name: Build and push Go image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: go.Dockerfile
-          build-args: |
-            BUILD_VERSION=${{ steps.version.outputs.version }}
-            BUILD_COMMIT=${{ steps.version.outputs.revision }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta-go.outputs.tags }}
-          labels: ${{ steps.meta-go.outputs.labels }}
-          cache-from: type=gha,scope=docker-go
-          cache-to: type=gha,mode=max,scope=docker-go
