@@ -488,6 +488,30 @@ func TestTestServiceChat(t *testing.T) {
 	}
 }
 
+type slowProviderError struct{}
+
+func (slowProviderError) Error() string   { return "context deadline exceeded" }
+func (slowProviderError) Timeout() bool   { return true }
+func (slowProviderError) Temporary() bool { return true }
+
+func TestTestServiceChatTimeoutMessage(t *testing.T) {
+	server := modelsServer(t, func(writer http.ResponseWriter, request *http.Request) {
+		_, _ = writer.Write([]byte(`{"data":[{"id":"gpt-4o-mini"}]}`))
+	})
+	service := adminStore(t, map[string]string{
+		"VIDORA_CHAT_API_KEY":  adminSecret,
+		"VIDORA_CHAT_BASE_URL": server.URL + "/v1",
+		"VIDORA_CHAT_MODEL":    "gpt-4o-mini",
+	})
+	service.Complete = func(context.Context, string, string, []map[string]any, ai.Provider) (string, error) {
+		return "", slowProviderError{}
+	}
+	message := statusMessage(t, testServiceErr(service, "env-chat"), 502)
+	if !strings.Contains(message, "逾時") {
+		t.Fatalf("timeout message = %q", message)
+	}
+}
+
 func TestTestServiceEnvironmentAndErrors(t *testing.T) {
 	ctx := context.Background()
 	failing := modelsServer(t, func(writer http.ResponseWriter, request *http.Request) {

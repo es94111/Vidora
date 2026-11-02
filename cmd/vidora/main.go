@@ -164,6 +164,31 @@ func run() error {
 		options.Usage = usage.New(handle, options.Shares, options.Costs)
 		options.Environment = settings
 		wiredUsage := options.Usage
+		adminService.Complete = func(ctx context.Context, owner, operation string,
+			messages []map[string]any, provider ai.Provider) (string, error) {
+			converted := make([]ai.Message, 0, len(messages))
+			for _, message := range messages {
+				converted = append(converted, ai.Message{
+					Role:    fmt.Sprint(message["role"]),
+					Content: message["content"],
+				})
+			}
+			callback := func() (any, error) {
+				client := &http.Client{Timeout: admin.TestCompletionTimeout}
+				chat := ai.ChatClient{Client: client}
+				return chat.Complete(provider, converted, false)
+			}
+			response, failure := wiredUsage.Call(ctx, &usage.Context{Owner: owner, Operation: operation},
+				web.UsageProvider(provider), "chat", callback)
+			if failure != nil {
+				return "", failure
+			}
+			decoded, ok := response.(map[string]any)
+			if !ok {
+				return "", fmt.Errorf("AI 服務沒有傳回任何回答")
+			}
+			return ai.ChatReply(decoded)
+		}
 		adminService.Transcribe = func(ctx context.Context, owner, operation, audioPath string,
 			provider ai.Provider) (map[string]any, error) {
 			callback := func() (any, error) {

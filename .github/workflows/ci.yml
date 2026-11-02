@@ -28,7 +28,9 @@ jobs:
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
-          cache: true
+          # 自架 runner 的 GOMODCACHE 已持久存在磁碟上；還原 Actions 快取反而會
+          # 因 tar 覆寫唯讀模組檔失敗並拖慢工作，直接使用本機模組快取即可。
+          cache: false
 
       - name: Check formatting
         shell: bash
@@ -50,6 +52,8 @@ jobs:
           # the frontend job diffs stays clean.
           go build -tags 'sqlite_fts5 sqlite_json1' -o "$RUNNER_TEMP/vidora" ./cmd/vidora
           go build -tags 'sqlite_fts5 sqlite_json1' -o "$RUNNER_TEMP/vidora-ciphercheck" ./cmd/vidora-ciphercheck
+          go build -tags 'sqlite_fts5 sqlite_json1' -o "$RUNNER_TEMP/vidora-archive" ./cmd/vidora-archive
+          go build -tags 'sqlite_fts5 sqlite_json1' -o "$RUNNER_TEMP/vidora-updater" ./cmd/vidora-updater
           go build -o "$RUNNER_TEMP/vidora-mcp" ./cmd/vidora-mcp
 
       - name: Run test suite
@@ -63,7 +67,7 @@ jobs:
   frontend:
     name: Frontend
     runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,8 +78,8 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          # npm 的 Actions 快取封檔高達數 GB，還原經常超時；自架 runner 的
+          # ~/.npm 已是持久本機快取，不再經 Actions 快取往返。
 
       - name: Install frontend dependencies
         run: npm ci --no-audit --no-fund
