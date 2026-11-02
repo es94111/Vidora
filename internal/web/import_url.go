@@ -1,0 +1,339 @@
+package web
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/es94111/vidora/internal/ai"
+	"github.com/es94111/vidora/internal/downloader"
+	"github.com/es94111/vidora/internal/store"
+)
+
+// importMessages are the refusals the import route shares.
+const (
+	messageMissingURL        = "請貼上影片網址。"
+	messageURITooLong        = "影片網址不能超過 2048 個字元。"
+	messageImportMode        = "請選擇匯入目前影片或預覽播放清單。"
+	messageNotPlaylist       = "這個網址沒有 YouTube 播放清單。"
+	messagePlaylistNoCurrent = "這個播放清單網址沒有目前影片；請預覽播放清單。"
+	messageMissingPreview    = "缺少播放清單預覽識別碼。"
+	messageSelectionShape    = "語音語言設定不正確。"
+)
+
+// apiImportURL is POST /api/import-url: one URL becomes a library entry plus a
+// queued pipeline job, or a playlist preview the interface confirms.
+func (s *Server) apiImportURL(w http.ResponseWriter, r *http.Request) {
+	decision, allowed := s.admitRequest(w, r, "import", "")
+	if !allowed {
+		return
+	}
+	defer decision.Release()
+	body, ok := readJSONBody(w, r, 65536)
+	if !ok {
+		return
+	}
+	raw := strings.TrimSpace(textOf(body["url"]))
+	if raw == "" {
+		s.writeError(w, http.StatusBadRequest, messageMissingURL)
+		return
+	}
+	if len([]rune(raw)) > 2048 {
+		s.writeError(w, http.StatusBadRequest, messageURITooLong)
+		return
+	}
+	ctx := r.Context()
+	safe, err := s.importGuard().Validate(ctx, raw)
+	if err != nil {
+		s.writeImportFailure(w, err, "")
+		return
+	}
+	// Python's import handler reads the selection from the body only.
+	selection, err := selectionPayload(body, nil)
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	owner, err := s.owner(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	importMode := textOf(body["import_mode"])
+	if importMode != "" && importMode != "single" && importMode != "playlist" {
+		s.writeError(w, http.StatusBadRequest, messageImportMode)
+		return
+	}
+	isPlaylist := downloader.IsYouTubePlaylistURL(safe)
+	if importMode == "playlist" && !isPlaylist {
+		s.writeError(w, http.StatusBadRequest, messageNotPlaylist)
+		return
+	}
+	if isPlaylist && importMode == "single" {
+		single, found := downloader.YouTubeSingleVideoURL(safe)
+		if !found {
+			s.writeError(w, http.StatusBadRequest, messagePlaylistNoCurrent)
+			return
+		}
+		safe = single
+	} else if isPlaylist {
+		playlist, err := (&downloader.Fetcher{}).Playlist(ctx, safe)
+		if err != nil {
+			s.writeImportFailure(w, err, "")
+			return
+		}
+		corrections, err := s.store.CorrectionSnapshot(ctx, owner)
+		if err != nil {
+			s.storeFailure(w, err)
+			return
+		}
+		preview, err := s.store.CreatePlaylistImportPreview(ctx, owner, safe, playlistPayload(playlist),
+			optionalFolderID(body["folder_id"]), selection, corrections)
+		if err != nil {
+			s.writeImportStoreFailure(w, err, "無法下載這部影片：")
+			return
+		}
+		writeJSON(w, http.StatusOK, preview)
+		return
+	}
+	autoProcess := s.transcriptionAvailable && s.chatAvailable()
+	corrections, err := s.store.CorrectionSnapshot(ctx, owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	parsed, parseErr := url.Parse(safe)
+	fallback := "網路影片"
+	if parseErr == nil && parsed.Hostname() != "" {
+		fallback = parsed.Hostname()
+	}
+	video, job, err := s.store.CreateURLImportJob(ctx, owner, safe, fallback,
+		optionalFolderID(body["folder_id"]), selection, autoProcess, corrections)
+	if err != nil {
+		s.writeImportStoreFailure(w, err, "無法下載這部影片：")
+		return
+	}
+	s.startJob(job)
+	writeJSON(w, http.StatusAccepted, map[string]any{"video": video, "job": job})
+}
+
+// apiConfirmPlaylistImport is POST /api/import-url/confirm.
+func (s *Server) apiConfirmPlaylistImport(w http.ResponseWriter, r *http.Request) {
+	decision, allowed := s.admitRequest(w, r, "import", "")
+	if !allowed {
+		return
+	}
+	defer decision.Release()
+	body, ok := readJSONBody(w, r, 16*1024*1024)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	previewID := textOf(body["preview_id"])
+	if previewID == "" {
+		s.writeError(w, http.StatusBadRequest, messageMissingPreview)
+		return
+	}
+	owner, err := s.owner(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	options := store.PlaylistImportOptions{}
+	if raw, present := body["folder_id"]; present {
+		options.FolderProvided = true
+		if text := textOf(raw); text != "" {
+			options.FolderID = &text
+		}
+	}
+	if _, present := body["language_selection"]; present {
+		if _, isObject := body["language_selection"].(map[string]any); !isObject {
+			s.writeError(w, http.StatusBadRequest, messageSelectionShape)
+			return
+		}
+		options.SelectionProvided = true
+	} else if _, present := body["language"]; present {
+		options.SelectionProvided = true
+	}
+	if options.SelectionProvided {
+		// Python's import handler reads the selection from the body only.
+		selection, err := selectionPayload(body, nil)
+		if err != nil {
+			s.writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		options.Selection = selection
+	}
+	outcome, replayed, err := s.store.ConsumePlaylistImportPreview(ctx, previewID,
+		body["selected_ids"], owner, s.transcriptionAvailable && s.chatAvailable(), options)
+	if err != nil {
+		s.writeImportStoreFailure(w, err, "無法匯入這份播放清單：")
+		return
+	}
+	for _, raw := range anyListOf(outcome["jobs"]) {
+		if job, ok := raw.(map[string]any); ok {
+			s.startJob(job)
+		}
+	}
+	payload := map[string]any{}
+	for key, value := range outcome {
+		payload[key] = value
+	}
+	payload["replayed"] = replayed
+	writeJSON(w, http.StatusAccepted, payload)
+}
+
+// apiCancelPlaylistImport is POST /api/import-url/cancel.
+func (s *Server) apiCancelPlaylistImport(w http.ResponseWriter, r *http.Request) {
+	decision, allowed := s.admitRequest(w, r, "import", "")
+	if !allowed {
+		return
+	}
+	defer decision.Release()
+	body, ok := readJSONBody(w, r, 65536)
+	if !ok {
+		return
+	}
+	previewID := textOf(body["preview_id"])
+	if previewID == "" {
+		s.writeError(w, http.StatusBadRequest, messageMissingPreview)
+		return
+	}
+	owner, err := s.owner(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	result, err := s.store.CancelPlaylistImportPreview(r.Context(), previewID, owner)
+	if err != nil {
+		s.writeImportStoreFailure(w, err, "無法取消這份播放清單預覽：")
+		return
+	}
+	if result == nil {
+		s.writeError(w, http.StatusNotFound, "找不到這份播放清單預覽。")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// importGuard is the URL policy every fetch goes through.
+func (s *Server) importGuard() *downloader.Guard {
+	if s.importGuardOverride != nil {
+		return s.importGuardOverride
+	}
+	return downloader.NewGuard()
+}
+
+// writeImportFailure maps an extractor refusal onto the status the interface
+// expects.
+func (s *Server) writeImportFailure(w http.ResponseWriter, err error, prefix string) {
+	var blocked *downloader.BlockedError
+	if errors.As(err, &blocked) {
+		s.writeError(w, http.StatusBadRequest, blocked.Error())
+		return
+	}
+	var validation *downloader.ValidationError
+	if errors.As(err, &validation) {
+		s.writeError(w, http.StatusBadRequest, validation.Error())
+		return
+	}
+	var sizeLimit *downloader.SizeLimitError
+	var durationLimit *downloader.DurationLimitError
+	if errors.As(err, &sizeLimit) || errors.As(err, &durationLimit) {
+		s.writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+		return
+	}
+	if errors.Is(err, downloader.ErrMissingYtDlp) {
+		s.writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	if prefix == "" {
+		prefix = "無法下載這部影片："
+	}
+	s.writeError(w, http.StatusUnprocessableEntity, prefix+err.Error())
+}
+
+// writeImportStoreFailure maps a store refusal onto the import status codes.
+func (s *Server) writeImportStoreFailure(w http.ResponseWriter, err error, prefix string) {
+	var missing *store.PlaylistPreviewNotFound
+	if errors.As(err, &missing) {
+		s.writeError(w, http.StatusNotFound, missing.Error())
+		return
+	}
+	var conflict *store.PlaylistPreviewConflict
+	if errors.As(err, &conflict) {
+		s.writeError(w, http.StatusConflict, conflict.Error())
+		return
+	}
+	var validation *store.ValidationError
+	if errors.As(err, &validation) {
+		s.writeError(w, http.StatusBadRequest, validation.Error())
+		return
+	}
+	var rule *store.JobRuleError
+	if errors.As(err, &rule) {
+		s.writeError(w, http.StatusConflict, rule.Message)
+		return
+	}
+	s.writeError(w, http.StatusUnprocessableEntity, prefix+err.Error())
+}
+
+// playlistPayload renders the extractor result the way the store expects it.
+func playlistPayload(playlist *downloader.Playlist) map[string]any {
+	if playlist == nil {
+		return nil
+	}
+	entries := make([]any, 0, len(playlist.Entries))
+	for _, entry := range playlist.Entries {
+		item := map[string]any{
+			"id": entry.ID, "title": entry.Title, "url": entry.URL,
+			"position": entry.Position, "thumbnail_url": entry.ThumbnailURL,
+		}
+		if entry.DurationMS != nil {
+			item["duration_ms"] = *entry.DurationMS
+		}
+		entries = append(entries, item)
+	}
+	skipped := make([]any, 0, len(playlist.Skipped))
+	for _, entry := range playlist.Skipped {
+		skipped = append(skipped, map[string]any{
+			"position": entry.Position, "title": entry.Title, "reason": entry.Reason,
+		})
+	}
+	return map[string]any{
+		"title":           playlist.Title,
+		"entries":         entries,
+		"skipped_entries": skipped,
+		"skipped_count":   playlist.SkippedCount,
+		"truncated":       playlist.Truncated,
+		"total_count":     playlist.TotalCount,
+	}
+}
+
+// optionalFolderID is body.get("folder_id") or None.
+func optionalFolderID(value any) *string {
+	text := strings.TrimSpace(textOf(value))
+	if text == "" {
+		return nil
+	}
+	return &text
+}
+
+// anyListOf reads a decoded JSON array field.
+func anyListOf(value any) []any {
+	items, ok := value.([]any)
+	if !ok {
+		return nil
+	}
+	return items
+}
+
+// transcriptionKeyConfigured reports whether speech requests can run.
+func (s *Server) transcriptionKeyConfigured() bool {
+	provider, err := s.transcriptionProvider(nil)
+	if err != nil {
+		return false
+	}
+	return ai.HasAPIKey(provider)
+}

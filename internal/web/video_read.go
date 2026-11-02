@@ -51,6 +51,16 @@ func (s *Server) videoGet(w http.ResponseWriter, r *http.Request, videoID string
 			s.apiVideoSubtitleRevision(w, r, videoID, segments[1])
 			return
 		}
+	case "uploads":
+		if len(segments) == 2 {
+			s.apiUploadStatus(w, r, videoID, segments[1])
+			return
+		}
+	case "exports":
+		if len(segments) == 2 {
+			s.apiServeExport(w, r, videoID, segments[1])
+			return
+		}
 	case "reading":
 		if len(segments) == 1 {
 			s.apiVideoReading(w, r, videoID)
@@ -96,6 +106,21 @@ func (s *Server) videoGet(w http.ResponseWriter, r *http.Request, videoID string
 	case "chat":
 		if len(segments) == 1 {
 			s.apiVideoChat(w, r, videoID)
+			return
+		}
+	case "captions":
+		if len(segments) == 1 {
+			s.apiVideoCaptions(w, r, videoID)
+			return
+		}
+	case "bundle":
+		if len(segments) == 1 {
+			s.apiVideoBundle(w, r, videoID)
+			return
+		}
+	case "download":
+		if len(segments) == 1 {
+			s.serveMedia(w, r, videoID, true)
 			return
 		}
 	}

@@ -8,10 +8,8 @@ import (
 	"fmt"
 
 	"github.com/es94111/vidora/internal/ai"
-	"github.com/es94111/vidora/internal/chapters"
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/store"
-	"github.com/es94111/vidora/internal/usage"
 )
 
 // startJob hands a freshly created job to the worker pool, exactly like
@@ -29,7 +27,9 @@ func (s *Server) registerJobs() {
 	if s.jobs == nil {
 		return
 	}
-	s.jobs.Register("chapters", s.chaptersJob)
+	for kind := range jobSteps {
+		s.jobs.Register(kind, s.runVideoJob)
+	}
 }
 
 // chaptersJob is _job_step_chapters: generate against the frozen source, then
@@ -60,41 +60,7 @@ func (s *Server) chaptersJob(ctx context.Context, job *jobs.Context) error {
 // generateChapters is _generate_job_chapters.
 func (s *Server) generateChapters(ctx context.Context, job *jobs.Context, provider ai.Provider,
 	source *store.ChapterSource) error {
-	start := 5
-	if _, err := job.Report(ctx, "分析字幕主題", &start, "依完整字幕產生小節；原影片不會裁切。"); err != nil {
-		return err
-	}
-	attribution, err := usage.NewContext(textOf(job.Job["owner"]), "chapters", job.VideoID, job.JobID, "", "", false)
-	if err != nil {
-		return err
-	}
-	complete, err := s.completeFunc(ctx, attribution)
-	if err != nil {
-		return err
-	}
-	values, err := chapters.Generate(source.Segments, source.DurationMS, complete, ai.ParseJSONReply,
-		newRequestUUID, func() error { return job.Check(ctx) },
-		func(done, total int) {
-			if total <= 0 {
-				return
-			}
-			percent := start + (95-start)*done/total
-			_, _ = job.Report(ctx, "分析字幕主題", &percent, "")
-		})
-	if err != nil {
-		return chapterJobError(err)
-	}
-	if err := job.Check(ctx); err != nil {
-		return err
-	}
-	_, finished, err := s.store.PublishChapters(ctx, job.JobID, job.LeaseOwner, values, provider.Model)
-	if err != nil {
-		return chapterJobError(err)
-	}
-	if finished != nil {
-		job.CompletedJob = finished
-	}
-	return nil
+	return s.generateChaptersRange(ctx, job, provider, source, 5, 95)
 }
 
 // chapterJobError maps the store's publish aborts back onto the workers'

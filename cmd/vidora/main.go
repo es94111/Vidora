@@ -100,6 +100,7 @@ func run() error {
 	if storeHandle != nil {
 		media.CleanupOrphans(conf.DataDir)
 		uploads := media.NewRegistryFromEnv()
+		options.Uploads = uploads
 		pricingService := &pricing.Service{DB: handle, Store: storeHandle}
 		adminService := admin.NewService(storeHandle, nil)
 		if err := adminService.SyncUsers(ctx); err != nil {
@@ -162,6 +163,24 @@ func run() error {
 		options.GeoIP = locator
 		options.Usage = usage.New(handle, options.Shares, options.Costs)
 		options.Environment = settings
+		wiredUsage := options.Usage
+		adminService.Transcribe = func(ctx context.Context, owner, operation, audioPath string,
+			provider ai.Provider) (map[string]any, error) {
+			callback := func() (any, error) {
+				client := &http.Client{Timeout: ai.ChatTimeoutSeconds * time.Second}
+				return ai.TranscribeAudio(ctx, client, provider, audioPath, "")
+			}
+			response, failure := wiredUsage.Call(ctx, &usage.Context{Owner: owner, Operation: operation},
+				web.UsageProvider(provider), "transcription", callback)
+			if failure != nil {
+				return nil, failure
+			}
+			decoded, ok := response.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("轉錄服務沒有回傳任何結果")
+			}
+			return decoded, nil
+		}
 		options.Jobs = jobs.NewService(storeHandle, 0, 0, 0, func(message string) {
 			logger.Info(message)
 		})

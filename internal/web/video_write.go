@@ -54,6 +54,17 @@ func (s *Server) videoPut(w http.ResponseWriter, r *http.Request, videoID string
 			s.apiSaveChapters(w, r, videoID)
 			return
 		}
+	case "media":
+		if len(segments) == 1 {
+			s.apiUploadMedia(w, r, videoID)
+			return
+		}
+
+	case "uploads":
+		if len(segments) == 2 {
+			s.apiAppendUpload(w, r, videoID, segments[1])
+			return
+		}
 	}
 	s.notFound(w, r)
 }
@@ -95,6 +106,50 @@ func (s *Server) videoPost(w http.ResponseWriter, r *http.Request, videoID strin
 	case "chapters":
 		if len(segments) == 2 && segments[1] == "generate" {
 			s.apiGenerateChapters(w, r, videoID)
+			return
+		}
+	case "jobs":
+		if len(segments) == 1 {
+			s.apiCreateVideoJob(w, r, videoID)
+			return
+		}
+	case "process":
+		if len(segments) == 1 {
+			s.apiProcessVideo(w, r, videoID)
+			return
+		}
+	case "translate":
+		if len(segments) == 1 {
+			s.apiTranslateVideo(w, r, videoID)
+			return
+		}
+	case "transcribe":
+		if len(segments) == 1 {
+			s.apiTranscribeVideo(w, r, videoID)
+			return
+		}
+	case "refetch":
+		if len(segments) == 1 {
+			s.apiRefetchVideo(w, r, videoID)
+			return
+		}
+	case "embed-captions":
+		if len(segments) == 1 {
+			s.apiEmbedCaptions(w, r, videoID)
+			return
+		}
+	case "reading":
+		if len(segments) == 1 {
+			s.apiGenerateReading(w, r, videoID)
+			return
+		}
+	case "uploads":
+		if len(segments) == 1 {
+			s.apiCreateUpload(w, r, videoID)
+			return
+		}
+		if len(segments) == 3 && segments[2] == "complete" {
+			s.apiCompleteUpload(w, r, videoID, segments[1])
 			return
 		}
 	case "subtitle-layouts", "subtitle-layout":
@@ -599,4 +654,13 @@ func textValue(value any) string {
 // stripBOM removes the byte-order mark a pasted export often starts with.
 func stripBOM(text string) string {
 	return strings.TrimLeft(text, "\ufeff \t\r\n")
+}
+
+// videoDelete serves DELETE below /api/videos/{id}/.
+func (s *Server) videoDelete(w http.ResponseWriter, r *http.Request, videoID string, segments []string) {
+	if segments[0] == "uploads" && len(segments) == 2 {
+		s.apiCancelUpload(w, r, videoID, segments[1])
+		return
+	}
+	s.notFound(w, r)
 }

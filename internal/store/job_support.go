@@ -1,0 +1,453 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/es94111/vidora/internal/corrections"
+)
+
+// Store primitives the background pipeline needs: what language the provider
+// heard, which correction rules a job pinned, how a correction lands on the
+// live cues, and the media and reading products a job produces.
+//
+// They live here rather than in the job runner because every one of them edits
+// video state and must therefore go through the same transactional bookkeeping
+// (snapshot first, bump the revision, archive the reading products).
+
+// ErrStaleCorrection reports that a cue changed while an AI pass was running.
+var ErrStaleCorrection = errors.New("subtitle source changed during correction")
+
+// RecordDetectedLanguage remembers what the transcription provider reported.
+//
+// The interface shows the detected language next to the requested one so a
+// mismatch is visible rather than hidden behind "auto".
+func (s *Store) RecordDetectedLanguage(ctx context.Context, videoID, code string) (string, error) {
+	detected := strings.ToLower(strings.TrimSpace(code))
+	if detected == "" {
+		return "", nil
+	}
+	if len(detected) > 20 {
+		detected = detected[:20]
+	}
+	return detected, s.tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx,
+			"UPDATE videos SET detected_language = ? WHERE id = ?", detected, videoID)
+		return err
+	})
+}
+
+// CorrectionSnapshot pins the rules a new job must apply.
+//
+// A retry reproduces the same output even after the account rules changed,
+// which is why the revision travels with the rules.
+func (s *Store) CorrectionSnapshot(ctx context.Context, owner string) (map[string]any, error) {
+	lexicon, err := s.GetCorrectionLexicon(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"revision": lexicon["revision"],
+		"rules":    lexicon["entries"],
+	}, nil
+}
+
+// ResolveCorrections returns the rules a running job must apply.
+//
+// A job always uses the snapshot taken when it was created; only a job without
+// one falls back to the account's live rules.
+func (s *Store) ResolveCorrections(ctx context.Context, owner string, snapshot any) ([]corrections.Rule, error) {
+	if pinned, ok := snapshot.(map[string]any); ok {
+		if rules, ok := pinned["rules"].([]any); ok {
+			return corrections.Clean(rules)
+		}
+	}
+	lexicon, err := s.GetCorrectionLexicon(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	return corrections.Clean(anySlice(lexicon["entries"]))
+}
+
+// EffectiveGlossary merges the account glossary with the video's own terms.
+func (s *Store) EffectiveGlossary(ctx context.Context, owner string, videoGlossary []any) ([]any, error) {
+	return s.effectiveGlossary(ctx, owner, videoGlossary)
+}
+
+// ApplyCorrectionRules corrects the live cues once, keeping the uncorrected
+// text as a version.
+//
+// When nothing matches, no revision is created, so an unrelated rule book
+// cannot churn the history. A nil result means the video is missing or belongs
+// to someone else.
+func (s *Store) ApplyCorrectionRules(ctx context.Context, videoID string, rules []any, owner *string) (map[string]any, error) {
+	cleaned, err := corrections.Clean(rules)
+	if err != nil {
+		return nil, err
+	}
+	var result map[string]any
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		state, err := ownedContextTx(tx, videoID, owner)
+		if err != nil || state == nil {
+			return err
+		}
+		current := toInt(state["current_subtitle_revision"])
+		if len(cleaned) == 0 {
+			result = map[string]any{
+				"changed":  int64(0),
+				"revision": current,
+				"summary":  corrections.Summarise(map[string]int{}, 0),
+				"matches":  map[string]int{},
+			}
+			return nil
+		}
+		rows, err := liveCuesTx(ctx, tx, videoID)
+		if err != nil {
+			return err
+		}
+		cues, totals, changed := corrections.ApplyToSegments(rows, cleaned)
+		if changed == 0 {
+			result = map[string]any{
+				"changed":  int64(0),
+				"revision": current,
+				"summary":  corrections.Summarise(totals, 0),
+				"matches":  map[string]int{},
+			}
+			return nil
+		}
+		if _, err := s.archiveSubtitles(tx, videoID, "transcription_correction", 0); err != nil {
+			return err
+		}
+		if err := s.archiveReadingAssets(tx, videoID, nil); err != nil {
+			return err
+		}
+		// Corrections can shift word boundaries, so the text is kept but stale
+		// word timings are cleared and any existing translation is re-anchored as
+		// one conservative cue per source segment.
+		if _, err := tx.ExecContext(ctx, "DELETE FROM translation_cues WHERE video_id = ?", videoID); err != nil {
+			return err
+		}
+		for index, cue := range cues {
+			translated := textOf(cue["translated_text"])
+			if _, err := tx.ExecContext(ctx,
+				"UPDATE transcript_segments SET source_text = ?, translated_text = ?, word_timings_json = '[]' WHERE id = ?",
+				textOf(cue["source_text"]), translated, toInt(cue["id"])); err != nil {
+				return err
+			}
+			if translated == "" {
+				continue
+			}
+			if err := insertTranslationCue(tx, videoID, index, TranslationCueInput{
+				StartMs:          pointerTo(toInt(cue["start_ms"])),
+				EndMs:            pointerTo(toInt(cue["end_ms"])),
+				Text:             translated,
+				SourceSegmentIDs: []string{strconv.FormatInt(toInt(cue["id"]), 10)},
+			}); err != nil {
+				return err
+			}
+		}
+		if err := bumpSubtitleRevision(tx, videoID); err != nil {
+			return err
+		}
+		result = map[string]any{
+			"changed":  int64(changed),
+			"revision": current + 1,
+			"matches":  totals,
+			"summary":  corrections.Summarise(totals, changed),
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// ApplyAITranscriptCorrection writes AI-corrected cues once.
+//
+// Every update must still sit on the source text it was produced from;
+// ErrStaleCorrection is returned otherwise instead of guessing.
+func (s *Store) ApplyAITranscriptCorrection(ctx context.Context, videoID string, updates []any, owner *string,
+	expectedSources map[string]string, reason string) (map[string]any, error) {
+	type correction struct {
+		SegmentID int64
+		Text      string
+	}
+	cleaned := make([]correction, 0, len(updates))
+	for _, item := range updates {
+		pair, ok := item.([]any)
+		if !ok || len(pair) < 2 {
+			continue
+		}
+		text := textOf(pair[1])
+		if len(text) > MaxSegmentTextLength {
+			text = text[:MaxSegmentTextLength]
+		}
+		text = strings.TrimSpace(text)
+		if text == "" {
+			continue
+		}
+		cleaned = append(cleaned, correction{SegmentID: toInt(pair[0]), Text: text})
+	}
+	var result map[string]any
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		state, err := ownedContextTx(tx, videoID, owner)
+		if err != nil || state == nil {
+			return err
+		}
+		current := toInt(state["current_subtitle_revision"])
+		if len(cleaned) == 0 {
+			result = map[string]any{"changed": int64(0), "revision": current}
+			return nil
+		}
+		rows, err := liveCuesTx(ctx, tx, videoID)
+		if err != nil {
+			return err
+		}
+		actual := make(map[int64]map[string]any, len(rows))
+		order := make([]int64, 0, len(rows))
+		for _, row := range rows {
+			id := toInt(row["id"])
+			actual[id] = row
+			order = append(order, id)
+		}
+		if len(expectedSources) > 0 {
+			stale := make([]int64, 0, len(expectedSources))
+			for rawID, source := range expectedSources {
+				id := toInt(rawID)
+				row, ok := actual[id]
+				if !ok || textOf(row["source_text"]) != source {
+					stale = append(stale, id)
+				}
+			}
+			if len(stale) > 0 {
+				return ErrStaleCorrection
+			}
+		}
+		changed := make([]correction, 0, len(cleaned))
+		for _, item := range cleaned {
+			row, ok := actual[item.SegmentID]
+			if ok && textOf(row["source_text"]) != item.Text {
+				changed = append(changed, item)
+			}
+		}
+		if len(changed) == 0 {
+			result = map[string]any{"changed": int64(0), "revision": current}
+			return nil
+		}
+		if _, err := s.archiveSubtitles(tx, videoID, truncateRunes(reason, 80), 0); err != nil {
+			return err
+		}
+		if err := s.archiveReadingAssets(tx, videoID, nil); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM translation_cues WHERE video_id = ?", videoID); err != nil {
+			return err
+		}
+		for _, item := range changed {
+			if _, err := tx.ExecContext(ctx,
+				"UPDATE transcript_segments SET source_text = ?, word_timings_json = '[]' WHERE id = ?",
+				item.Text, item.SegmentID); err != nil {
+				return err
+			}
+		}
+		for index, id := range order {
+			row := actual[id]
+			translated := textOf(row["translated_text"])
+			if translated == "" {
+				continue
+			}
+			if err := insertTranslationCue(tx, videoID, index, TranslationCueInput{
+				StartMs:          pointerTo(toInt(row["start_ms"])),
+				EndMs:            pointerTo(toInt(row["end_ms"])),
+				Text:             translated,
+				SourceSegmentIDs: []string{strconv.FormatInt(id, 10)},
+			}); err != nil {
+				return err
+			}
+		}
+		if err := bumpSubtitleRevision(tx, videoID); err != nil {
+			return err
+		}
+		result = map[string]any{"changed": int64(len(changed)), "revision": current + 1}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// SaveReadingAssets writes the summaries and transcripts generated from one
+// subtitle revision.
+//
+// Only kinds whose body actually changed are archived, so regenerating an
+// identical summary does not create history.
+func (s *Store) SaveReadingAssets(ctx context.Context, videoID string, assets map[string]any, owner *string,
+	sourceRevision *int64, model string) (map[string]any, error) {
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		state, err := ownedContextTx(tx, videoID, owner)
+		if err != nil || state == nil {
+			return err
+		}
+		revision := toInt(state["current_subtitle_revision"])
+		if sourceRevision != nil {
+			revision = *sourceRevision
+		}
+		if revision < 0 {
+			revision = 0
+		}
+		rows, err := txRows(ctx, tx,
+			"SELECT kind, body FROM reading_assets WHERE video_id = ?", videoID)
+		if err != nil {
+			return err
+		}
+		existing := make(map[string]string, len(rows))
+		for _, row := range rows {
+			existing[textOf(row["kind"])] = textOf(row["body"])
+		}
+		kinds := make([]string, 0, len(assets))
+		for kind, body := range assets {
+			if previous, ok := existing[kind]; ok && previous != textOf(body) {
+				kinds = append(kinds, kind)
+			}
+		}
+		sort.Strings(kinds)
+		if err := s.archiveReadingAssets(tx, videoID, kinds); err != nil {
+			return err
+		}
+		now := s.timestamp()
+		trimmedModel := truncateRunes(model, 120)
+		names := make([]string, 0, len(assets))
+		for kind := range assets {
+			names = append(names, kind)
+		}
+		sort.Strings(names)
+		for _, kind := range names {
+			if _, err := tx.ExecContext(ctx,
+				"INSERT INTO reading_assets(video_id, kind, body, updated_at, source_revision, model) "+
+					"VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(video_id, kind) DO UPDATE SET body = excluded.body, "+
+					"updated_at = excluded.updated_at, source_revision = excluded.source_revision, model = excluded.model",
+				videoID, kind, textOf(assets[kind]), now, revision, trimmedModel); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.GetReadingAssets(ctx, videoID, owner)
+}
+
+// MediaAssetInput describes one stored object to record against a video.
+type MediaAssetInput struct {
+	VideoID    string
+	StorageKey string
+	Owner      *string
+	Purpose    string
+	MimeType   string
+	SizeBytes  int64
+	DurationMs int64
+	Codec      string
+	Checksum   string
+}
+
+// AddMediaAsset records a stored object as an asset of a video without
+// touching the video's own media.
+//
+// A nil result means the video is missing or belongs to someone else.
+func (s *Store) AddMediaAsset(ctx context.Context, input MediaAssetInput) (map[string]any, error) {
+	storageKey := strings.TrimSpace(input.StorageKey)
+	if storageKey == "" {
+		return nil, ErrMissingStorageKey
+	}
+	purpose := input.Purpose
+	if purpose == "" {
+		purpose = "export"
+	}
+	sizeBytes := input.SizeBytes
+	if sizeBytes < 0 {
+		sizeBytes = 0
+	}
+	durationMs := input.DurationMs
+	if durationMs < 0 {
+		durationMs = 0
+	}
+	assetID := NewUUID()
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		state, err := ownedContextTx(tx, input.VideoID, input.Owner)
+		if err != nil {
+			return err
+		}
+		if state == nil {
+			return errNotFoundSentinel
+		}
+		sourceVersion := toInt(state["current_source_version"])
+		if sourceVersion == 0 {
+			sourceVersion = 1
+		}
+		_, err = tx.ExecContext(ctx,
+			"INSERT INTO media_assets(id, video_id, owner, storage_key, purpose, source_version, "+
+				"mime_type, size_bytes, duration_ms, codec, checksum, created_at) "+
+				"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			assetID, input.VideoID, textOf(state["owner"]), storageKey, truncateRunes(purpose, 40), sourceVersion,
+			truncateRunes(input.MimeType, 120), sizeBytes, durationMs, truncateRunes(input.Codec, 60),
+			truncateRunes(input.Checksum, 120), s.timestamp())
+		return err
+	})
+	if errors.Is(err, errNotFoundSentinel) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.getMediaAsset(ctx, input.VideoID, assetID, input.Owner)
+}
+
+// LatestMediaAssetID is the newest live asset of a video, so a finished job can
+// point at what it produced.
+func (s *Store) LatestMediaAssetID(ctx context.Context, videoID string) (string, error) {
+	row, err := s.getRow(ctx,
+		"SELECT id FROM media_assets WHERE video_id = ? AND retired_at IS NULL "+
+			"ORDER BY created_at DESC, rowid DESC LIMIT 1", videoID)
+	if err != nil || row == nil {
+		return "", err
+	}
+	return textOf(row["id"]), nil
+}
+
+// getMediaAsset reads one asset back so the caller sees what was recorded.
+func (s *Store) getMediaAsset(ctx context.Context, videoID, assetID string, owner *string) (map[string]any, error) {
+	owned, err := s.owns(ctx, videoID, owner)
+	if err != nil || !owned {
+		return nil, err
+	}
+	return s.getRow(ctx, "SELECT * FROM media_assets WHERE video_id = ? AND id = ?", videoID, assetID)
+}
+
+// GetMediaAsset reads one asset, scoped to the video's owner.
+func (s *Store) GetMediaAsset(ctx context.Context, videoID, assetID string, owner *string) (map[string]any, error) {
+	return s.getMediaAsset(ctx, videoID, assetID, owner)
+}
+
+// ErrMissingStorageKey reports an asset without a stored object.
+var ErrMissingStorageKey = errors.New("缺少儲存鍵。")
+
+// errNotFoundSentinel lets a transaction report "absent" without confusing it
+// with a real database failure.
+var errNotFoundSentinel = errors.New("not found")
+
+// liveCuesTx reads the live cues in display order inside a transaction.
+func liveCuesTx(ctx context.Context, tx *sql.Tx, videoID string) ([]map[string]any, error) {
+	return txRows(ctx, tx,
+		"SELECT id, ordinal, start_ms, end_ms, source_text, translated_text "+
+			"FROM transcript_segments WHERE video_id = ? ORDER BY ordinal", videoID)
+}
+
+// pointerTo is the address of a local copy, safe to hand to a struct field.
+func pointerTo(value int64) *int64 { return &value }

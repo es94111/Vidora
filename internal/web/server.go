@@ -30,6 +30,7 @@ import (
 	"github.com/es94111/vidora/internal/archive"
 	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/costs"
+	"github.com/es94111/vidora/internal/downloader"
 	"github.com/es94111/vidora/internal/geoip"
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/media"
@@ -117,8 +118,15 @@ type Options struct {
 	AIAvailable            bool
 	VisionAvailable        bool
 	TranscriptionAvailable bool
-	// DataDir holds the temporary audio sample during a transcription test.
+	// DataDir holds the temporary audio sample during a transcription test and
+	// the in-flight chunks of a resumable upload.
 	DataDir string
+	// Uploads tracks resumable chunked uploads. Nil disables the chunked
+	// protocol, which only a deployment without a data directory reaches.
+	Uploads *media.UploadRegistry
+	// ImportGuard decides which URLs the importer may fetch. Nil builds one
+	// per request, which is fine for a single-process deployment.
+	ImportGuard *downloader.Guard
 	// Usage records every AI request: quota, cost and the activity row. Nil
 	// skips accounting, which only a deployment without a database reaches.
 	Usage *usage.Service
@@ -160,6 +168,8 @@ type Server struct {
 	loginActivity          *account.ActivityStore
 	geoip                  *geoip.Locator
 	usage                  *usage.Service
+	uploads                *media.UploadRegistry
+	importGuardOverride    *downloader.Guard
 	environment            map[string]string
 	aiAvailable            bool
 	visionAvailable        bool
@@ -230,6 +240,8 @@ func New(options Options) (*Server, error) {
 		loginActivity:          options.LoginActivity,
 		geoip:                  options.GeoIP,
 		usage:                  options.Usage,
+		uploads:                options.Uploads,
+		importGuardOverride:    options.ImportGuard,
 		environment:            options.Environment,
 		aiAvailable:            options.AIAvailable,
 		visionAvailable:        options.VisionAvailable,

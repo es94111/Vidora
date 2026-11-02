@@ -1,0 +1,972 @@
+package web
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/es94111/vidora/internal/ai"
+	"github.com/es94111/vidora/internal/captions"
+	"github.com/es94111/vidora/internal/corrections"
+	"github.com/es94111/vidora/internal/downloader"
+	"github.com/es94111/vidora/internal/media"
+	"github.com/es94111/vidora/internal/segmentation"
+	"github.com/es94111/vidora/internal/speech"
+	"github.com/es94111/vidora/internal/store"
+)
+
+// Synchronous per-video work: transcription, translation, re-fetching the source
+// and building an embedded-caption copy. Each one is the interactive twin of a
+// background job step, so they share the same store primitives and providers.
+
+const (
+	messageTranscribeNoMedia     = "請先上傳影片檔案。"
+	messageTranscribeNoSpeech    = "沒有偵測到可轉錄的語音；現有字幕保持不變。"
+	messageTranscribeBusy        = "影片正在背景處理，請稍後再轉錄。"
+	messageTranslateNoSubtitles  = "請先匯入或轉錄字幕。"
+	messageTranslateBusy         = "影片正在背景處理，請稍後再翻譯。"
+	messageRefetchBusy           = "影片正在背景處理，請完成後再重新取得。"
+	messageRefetchNoSource       = "這部影片沒有可重新取得的原始網址。"
+	messageRefetchNoFFprobe      = "重新取得影片需要 ffprobe 進行片長檢查。"
+	messageEmbedBusy             = "影片正在背景處理，請完成後再建立內嵌字幕副本。"
+	messageEmbedNoFFmpeg         = "寫入字幕需要安裝 FFmpeg。"
+	messageCaptionsBadFormat     = "支援的字幕格式為 ASS、VTT、SRT 或 JSON。"
+	messageBundleBadKind         = "下載內容只支援 all、text 或 captions。"
+	messageBundleReadFailure     = "無法建立下載內容。"
+	messageRefetchFailure        = "無法重新取得這部影片：%v"
+	translationBatchSize         = 20
+	translationPrecedentSegments = 4
+)
+
+// activeVideoJob reports whether the video has a queued or running job, which is
+// what every interactive route refuses to race with.
+func (s *Server) activeVideoJob(ctx context.Context, videoID string, owner *string) (bool, error) {
+	job, err := s.store.LatestJob(ctx, videoID, owner)
+	if err != nil || job == nil {
+		return false, err
+	}
+	switch textValue(job["status"]) {
+	case "queued", "running":
+		return true, nil
+	}
+	return false, nil
+}
+
+// apiTranslateVideo is POST /api/videos/{id}/translate: one synchronous
+// translation pass over the current subtitles.
+func (s *Server) apiTranslateVideo(w http.ResponseWriter, r *http.Request, videoID string) {
+	if _, ok := s.requireOwnedVideo(w, r, videoID); !ok {
+		return
+	}
+	owner, err := s.owner(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	ctx := r.Context()
+	segments, err := s.store.ListSegments(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	if len(segments) == 0 {
+		s.writeError(w, http.StatusBadRequest, messageTranslateNoSubtitles)
+		return
+	}
+	busy, err := s.activeVideoJob(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	if busy {
+		s.writeError(w, http.StatusConflict, messageTranslateBusy)
+		return
+	}
+	provider, err := s.chatProvider(ctx)
+	if err != nil {
+		s.writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	complete := s.jobComplete(ctx, provider, &owner, "translate")
+	video, err := s.store.GetVideo(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	glossary, err := s.store.EffectiveGlossary(ctx, owner, glossaryOf(video))
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	terms := ai.GlossaryTerms(glossary)
+	updates := make([]store.TranslationText, 0, len(segments))
+	cues := make([]any, 0, len(segments))
+	for offset := 0; offset < len(segments); offset += translationBatchSize {
+		end := offset + translationBatchSize
+		if end > len(segments) {
+			end = len(segments)
+		}
+		preceding := ""
+		start := offset - translationPrecedentSegments
+		if start < 0 {
+			start = 0
+		}
+		context := make([]string, 0, offset-start)
+		for _, segment := range segments[start:offset] {
+			context = append(context, textValue(segment["source_text"]))
+		}
+		preceding = strings.Join(context, " ")
+		translated, err := ai.TranslateCueBatch(complete, segments[offset:end], terms, preceding)
+		if err != nil {
+			s.writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		for _, result := range translated {
+			updates = append(updates, store.TranslationText{
+				ID: numberOf(result["id"]), Text: textValue(result["text"]),
+			})
+			if produced, ok := result["cues"].([]any); ok {
+				cues = append(cues, produced...)
+			}
+		}
+	}
+	expected := map[int64]string{}
+	for _, segment := range segments {
+		expected[numberOf(segment["id"])] = textValue(segment["source_text"])
+	}
+	saved, err := s.store.UpdateTranslations(ctx, videoID, updates, &owner, expected, cues, nil)
+	if err != nil {
+		if errors.Is(err, store.ErrStaleCorrection) {
+			s.writeError(w, http.StatusConflict, messageTranslateBusy)
+			return
+		}
+		s.writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if saved == nil {
+		s.writeError(w, http.StatusNotFound, messageVideoNotFound)
+		return
+	}
+	revision, err := s.store.SubtitleRevision(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	listed, err := s.store.ListTranslationCues(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"segments": saved, "translation_cues": listed,
+		"revision": revision, "count": len(saved),
+	})
+}
+
+// apiTranscribeVideo is POST /api/videos/{id}/transcribe: one synchronous
+// transcription pass that replaces the subtitles on success only.
+func (s *Server) apiTranscribeVideo(w http.ResponseWriter, r *http.Request, videoID string) {
+	if _, ok := s.requireOwnedVideo(w, r, videoID); !ok {
+		return
+	}
+	owner, err := s.owner(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	ctx := r.Context()
+	video, err := s.store.GetVideo(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	if video == nil || textValue(video["media_key"]) == "" {
+		s.writeError(w, http.StatusNotFound, messageTranscribeNoMedia)
+		return
+	}
+	provider, err := s.transcriptionProvider(ctx)
+	if err != nil {
+		s.writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if !ai.HasAPIKey(provider) {
+		s.writeError(w, http.StatusServiceUnavailable, s.transcriptionKeyHint(provider))
+		return
+	}
+	busy, err := s.activeVideoJob(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	if busy {
+		s.writeError(w, http.StatusConflict, messageTranscribeBusy)
+		return
+	}
+	selection := any(nil)
+	if payload, err := selectionPayload(map[string]any{}, r.URL.Query()); err == nil && payload != nil {
+		selection = payload
+	} else if err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if selection == nil {
+		selection = video["language_selection"]
+	}
+	request, err := store.ResolveLanguageSelection(selection)
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	dir, cleanup, err := s.jobTempDir("vidora-transcribe-")
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	defer cleanup()
+	suffix := filepath.Ext(textValue(video["filename"]))
+	if suffix == "" {
+		suffix = ".mp4"
+	}
+	mediaPath := filepath.Join(dir, "source"+strings.ToLower(suffix))
+	if err := s.mediaStorage().DownloadTo(textValue(video["media_key"]), mediaPath); err != nil {
+		s.writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	segments, detected, err := s.transcribeMedia(ctx, provider, mediaPath, numberOf(video["duration_ms"]),
+		dir, request, nil)
+	if err != nil {
+		s.writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if len(segments) == 0 {
+		s.writeError(w, http.StatusUnprocessableEntity, messageTranscribeNoSpeech)
+		return
+	}
+	split, err := segmentation.SplitSegments(segments,
+		segmentation.DefaultMaxSeconds, segmentation.DefaultMaxWidth)
+	if err != nil {
+		s.writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if request.Verify {
+		if _, err := s.store.RecordDetectedLanguage(ctx, videoID, detected); err != nil {
+			s.storeFailure(w, err)
+			return
+		}
+	}
+	saved, err := s.store.ReplaceSegments(ctx, videoID, split, &owner, nil)
+	if err != nil {
+		s.writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if saved == nil {
+		s.writeError(w, http.StatusNotFound, messageVideoNotFound)
+		return
+	}
+	snapshot, err := s.store.CorrectionSnapshot(ctx, owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	rules, err := s.store.ResolveCorrections(ctx, owner, snapshot)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	corrected, err := s.store.ApplyCorrectionRules(ctx, videoID, correctionRuleValues(rules), &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	if corrected == nil {
+		s.writeError(w, http.StatusNotFound, messageVideoNotFound)
+		return
+	}
+	if truthyValue(corrected["changed"]) {
+		if saved, err = s.store.ListSegments(ctx, videoID, &owner); err != nil {
+			s.storeFailure(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"count": len(saved), "segments": saved, "corrections": corrected,
+	})
+}
+
+// transcribeMedia runs the clip pipeline over one downloaded file. The progress
+// hook is optional so the synchronous route can reuse the job's transcription.
+func (s *Server) transcribeMedia(ctx context.Context, provider ai.Provider, mediaPath string,
+	durationMS int64, dir string, request store.ResolvedSelection,
+	onProgress func(done, total int)) ([]map[string]any, string, error) {
+	retryCount, retryDelay := s.transcriptionRetrySettings()
+	segments, detected, err := speech.TranscribeVideo(speech.TranscribeDeps{
+		Duration: func() (float64, error) {
+			return float64(durationMS) / 1000, nil
+		},
+		Ranges: func(duration float64) ([]speech.Range, error) {
+			return speech.SpeechRanges(ctx, mediaPath, duration, s.getenv)
+		},
+		Extract: func(index int, start, end float64) (string, error) {
+			path := filepath.Join(dir, fmt.Sprintf("clip-%d.wav", index))
+			if err := speech.ExtractClip(ctx, mediaPath, path, start, end); err != nil {
+				return "", err
+			}
+			return path, nil
+		},
+		Transcribe: func(path, language string) (any, error) {
+			return ai.TranscribeAudio(ctx, s.transcriptionClient(), provider, path, language)
+		},
+		Getenv: s.getenv,
+	}, speech.TranscribeOptions{
+		Language:       request.Code,
+		Candidates:     len(request.CandidateCodes) > 0,
+		MaxRetries:     retryCount,
+		RetryDelay:     retryDelay,
+		OnProgress:     onProgress,
+		CheckCancelled: func() error { return ctx.Err() },
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return mapsOf(segments), detected, nil
+}
+
+// transcriptionKeyHint names the variable an unconfigured speech provider needs.
+func (s *Server) transcriptionKeyHint(provider ai.Provider) string {
+	if hint := ai.TranscriptionNotFoundHint; hint != "" && provider.ServiceName != "" {
+		return hint
+	}
+	return ai.TranscriptionNotFoundHint
+}
+
+// correctionRuleValues renders stored rules back into the shape the store's
+// literal rule application expects.
+func correctionRuleValues(rules []corrections.Rule) []any {
+	values := make([]any, 0, len(rules))
+	for _, rule := range rules {
+		values = append(values, map[string]any{"source": rule.Source, "target": rule.Target})
+	}
+	return values
+}
+
+// glossaryOf reads the per-video glossary override out of the settings column.
+func glossaryOf(video map[string]any) []any {
+	if video == nil {
+		return nil
+	}
+	settings, ok := video["settings"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	values, _ := settings["glossary"].([]any)
+	return values
+}
+
+// apiRefetchVideo is POST /api/videos/{id}/refetch: download the source URL
+// again and switch the video to the new file.
+func (s *Server) apiRefetchVideo(w http.ResponseWriter, r *http.Request, videoID string) {
+	if _, ok := s.requireOwnedVideo(w, r, videoID); !ok {
+		return
+	}
+	owner, err := s.owner(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	ctx := r.Context()
+	video, err := s.store.GetVideo(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	if video == nil {
+		s.writeError(w, http.StatusNotFound, messageVideoNotFound)
+		return
+	}
+	busy, err := s.activeVideoJob(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	if busy {
+		s.writeError(w, http.StatusConflict, messageRefetchBusy)
+		return
+	}
+	sourceURL := strings.TrimSpace(textValue(video["source_url"]))
+	if sourceURL == "" {
+		s.writeError(w, http.StatusBadRequest, messageRefetchNoSource)
+		return
+	}
+	maxBytes, maxDurationMS := s.downloadLimits()
+	dir, cleanup, err := s.jobTempDir("vidora-refetch-")
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	defer cleanup()
+	fetched, err := (&downloader.Fetcher{}).Download(ctx, sourceURL, dir, maxBytes, maxDurationMS)
+	if err != nil {
+		s.refetchFailure(w, err)
+		return
+	}
+	durationMS := fetched.DurationMS
+	if durationMS == 0 {
+		durationMS = int64(speech.DurationSeconds(ctx, fetched.Path, 0) * 1000)
+	}
+	if durationMS == 0 {
+		s.writeError(w, http.StatusServiceUnavailable, messageRefetchNoFFprobe)
+		return
+	}
+	if maxDurationMS > 0 && durationMS > maxDurationMS {
+		s.writeError(w, http.StatusRequestEntityTooLarge, "影片片長超過匯入上限（3 小時）。")
+		return
+	}
+	filename := safeFilename(fetched.Title) + filepath.Ext(fetched.Path)
+	updated, err := s.mediaSwitcher().Switch(ctx, videoID, fetched.Path, filename,
+		contentTypeForName(filename), map[string]any{
+			"title": fetched.Title, "duration_ms": durationMS, "source_url": sourceURL,
+		}, &owner)
+	if err != nil {
+		s.refetchFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"video": updated})
+}
+
+// refetchFailure maps a download error onto the status the Python route used.
+func (s *Server) refetchFailure(w http.ResponseWriter, err error) {
+	var blocked *downloader.BlockedError
+	var sizeLimit *downloader.SizeLimitError
+	var durationLimit *downloader.DurationLimitError
+	switch {
+	case errors.As(err, &sizeLimit), errors.As(err, &durationLimit):
+		s.writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+	case errors.As(err, &blocked):
+		s.writeError(w, http.StatusBadRequest, err.Error())
+	default:
+		s.writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf(messageRefetchFailure, err))
+	}
+}
+
+// apiEmbedCaptions is POST /api/videos/{id}/embed-captions: render a copy whose
+// container carries a subtitle track.
+func (s *Server) apiEmbedCaptions(w http.ResponseWriter, r *http.Request, videoID string) {
+	if _, ok := s.requireOwnedVideo(w, r, videoID); !ok {
+		return
+	}
+	owner, err := s.owner(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	ctx := r.Context()
+	video, err := s.store.GetVideo(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	if video == nil || textValue(video["media_key"]) == "" {
+		s.writeError(w, http.StatusNotFound, messageTranscribeNoMedia)
+		return
+	}
+	busy, err := s.activeVideoJob(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	if busy {
+		s.writeError(w, http.StatusConflict, messageEmbedBusy)
+		return
+	}
+	segments, err := s.store.ListSegments(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	query := r.URL.Query()
+	subtitleFormat := strings.ToLower(strings.TrimSpace(query.Get("format")))
+	if subtitleFormat == "" {
+		subtitleFormat = "srt"
+	}
+	layout, err := s.resolveActiveLayout(ctx, videoID, owner, query.Get("layout"))
+	if err != nil {
+		s.writeLayoutFailure(w, err)
+		return
+	}
+	language, err := s.resolveEffectiveLanguageMode(ctx, videoID, owner, query.Get("language"), layout)
+	if err != nil {
+		s.writeLayoutFailure(w, err)
+		return
+	}
+	if status, message := embedProblem(textValue(video["filename"]), len(segments) > 0,
+		subtitleFormat, language); status != 0 {
+		s.writeError(w, status, message)
+		return
+	}
+	if !speech.HasFFmpeg() {
+		s.writeError(w, http.StatusServiceUnavailable, messageEmbedNoFFmpeg)
+		return
+	}
+	extension := strings.ToLower(filepath.Ext(textValue(video["filename"])))
+	dir, cleanup, err := s.jobTempDir("vidora-embed-")
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	defer cleanup()
+	cues := translationCuesOf(video)
+	rendered := captions.Export(segments, subtitleFormat, language, cues)
+	subtitle := filepath.Join(dir, "captions."+subtitleFormat)
+	if err := os.WriteFile(subtitle, []byte(rendered), 0o644); err != nil {
+		s.writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	source := filepath.Join(dir, "source"+extension)
+	if err := s.mediaStorage().DownloadTo(textValue(video["media_key"]), source); err != nil {
+		s.writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	output := filepath.Join(dir, "output"+extension)
+	codec := embedCodecFor(textValue(video["filename"]), subtitleFormat)
+	if err := muxSubtitles(ctx, source, subtitle, output, codec, language, subtitleFormat,
+		numberOf(video["duration_ms"])); err != nil {
+		s.writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	label := embedLanguageLabel(language)
+	copyVideo, err := s.store.CreateVideo(ctx, textValue(video["title"])+"（含字幕·"+label+"）",
+		optionalText(video["folder_id"]), optionalText(video["source_url"]), owner, "")
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	copyID := textValue(copyVideo["id"])
+	mediaType := textValue(video["media_type"])
+	if mediaType == "" {
+		mediaType = contentTypeForName(textValue(video["filename"]))
+	}
+	if _, err := s.mediaSwitcher().Switch(ctx, copyID, output, textValue(video["filename"]),
+		mediaType, nil, &owner); err != nil {
+		s.discardVideo(ctx, copyID, owner)
+		s.writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if _, err := s.store.ReplaceSegments(ctx, copyID, segments, &owner, nil); err != nil {
+		s.discardVideo(ctx, copyID, owner)
+		s.storeFailure(w, err)
+		return
+	}
+	duration := numberOf(video["duration_ms"])
+	updated, err := s.store.UpdateVideo(ctx, copyID, map[string]any{"duration_ms": duration}, &owner)
+	if err != nil {
+		s.discardVideo(ctx, copyID, owner)
+		s.storeFailure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"video": updated, "embedded": true,
+		"format": subtitleFormat, "language": language,
+	})
+}
+
+// optionalText keeps a nullable column nullable instead of storing an empty
+// string where the schema expects NULL.
+func optionalText(value any) *string {
+	text := textValue(value)
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	return &text
+}
+
+// apiGenerateReading is POST /api/videos/{id}/reading: regenerate the reading
+// assets from the current subtitles.
+func (s *Server) apiGenerateReading(w http.ResponseWriter, r *http.Request, videoID string) {
+	video, ok := s.requireOwnedVideo(w, r, videoID)
+	if !ok {
+		return
+	}
+	owner, err := s.owner(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	ctx := r.Context()
+	segments, err := s.store.ListSegments(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	provider, err := s.chatProvider(ctx)
+	if err != nil {
+		s.writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	assets, err := ai.GenerateReadingAssets(s.jobComplete(ctx, provider, &owner, "assets"), segments, nil)
+	if err != nil {
+		s.writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	converted := map[string]any{}
+	for kind, body := range assets {
+		converted[kind] = body
+	}
+	revision := numberOf(video["current_subtitle_revision"])
+	saved, err := s.store.SaveReadingAssets(ctx, videoID, converted, &owner, &revision, provider.Model)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	if saved == nil {
+		s.writeError(w, http.StatusNotFound, messageVideoNotFound)
+		return
+	}
+	documents, err := s.readingDocuments(r, videoID, &owner, segments)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	generated := ""
+	for _, asset := range saved {
+		entry, _ := asset.(map[string]any)
+		if stamp := textValue(entry["updated_at"]); stamp > generated {
+			generated = stamp
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"documents": documents, "generated_at": generated})
+}
+
+// apiVideoCaptions is GET /api/videos/{id}/captions: one subtitle file.
+func (s *Server) apiVideoCaptions(w http.ResponseWriter, r *http.Request, videoID string) {
+	if _, ok := s.requireOwnedVideo(w, r, videoID); !ok {
+		return
+	}
+	owner, err := s.owner(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	ctx := r.Context()
+	query := r.URL.Query()
+	format := strings.ToLower(strings.TrimSpace(query.Get("format")))
+	if format == "" {
+		format = "vtt"
+	}
+	switch format {
+	case "ass", "vtt", "srt", "json":
+	default:
+		s.writeError(w, http.StatusBadRequest, messageCaptionsBadFormat)
+		return
+	}
+	video, err := s.store.GetVideo(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	if video == nil {
+		s.writeError(w, http.StatusNotFound, messageVideoNotFound)
+		return
+	}
+	segments, err := s.store.ListSegments(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	cues, err := s.store.ListTranslationCues(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	language := "bilingual"
+	if format != "json" {
+		layout, err := s.resolveActiveLayout(ctx, videoID, owner, query.Get("layout"))
+		if err != nil {
+			s.writeLayoutFailure(w, err)
+			return
+		}
+		language, err = s.resolveEffectiveLanguageMode(ctx, videoID, owner, query.Get("language"), layout)
+		if err != nil {
+			s.writeLayoutFailure(w, err)
+			return
+		}
+	}
+	var body []byte
+	var contentType string
+	if format == "json" {
+		body, err = json.MarshalIndent(map[string]any{
+			"schema_version": 2, "segments": segments, "translation_cues": cues,
+		}, "", "  ")
+		if err != nil {
+			s.writeError(w, http.StatusInternalServerError, MessageInternal)
+			return
+		}
+		contentType = "application/json; charset=utf-8"
+	} else {
+		body = []byte(captions.Export(segments, format, language, cues))
+		contentType = map[string]string{
+			"vtt": "text/vtt; charset=utf-8",
+			"srt": "application/x-subrip; charset=utf-8",
+			"ass": "text/plain; charset=utf-8",
+		}[format]
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition",
+		fmt.Sprintf(`attachment; filename="vidora-%s.%s"`, language, format))
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
+// apiVideoBundle is GET /api/videos/{id}/bundle: the zip of every text artefact.
+func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID string) {
+	if _, ok := s.requireOwnedVideo(w, r, videoID); !ok {
+		return
+	}
+	owner, err := s.owner(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	ctx := r.Context()
+	query := r.URL.Query()
+	kind := strings.ToLower(strings.TrimSpace(query.Get("kind")))
+	if kind == "" {
+		kind = "all"
+	}
+	switch kind {
+	case "all", "text", "captions":
+	default:
+		s.writeError(w, http.StatusBadRequest, messageBundleBadKind)
+		return
+	}
+	video, err := s.store.GetVideo(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	if video == nil {
+		s.writeError(w, http.StatusNotFound, messageVideoNotFound)
+		return
+	}
+	layout, err := s.resolveActiveLayout(ctx, videoID, owner, query.Get("layout"))
+	if err != nil {
+		s.writeLayoutFailure(w, err)
+		return
+	}
+	segments, err := s.store.ListSegments(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	cues, err := s.store.ListTranslationCues(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	buffer := &bytes.Buffer{}
+	archive := zip.NewWriter(buffer)
+	fail := func(err error) {
+		_ = archive.Close()
+		s.logger.Error("無法建立下載內容", "error", err)
+		s.writeError(w, http.StatusInternalServerError, messageBundleReadFailure)
+	}
+	if kind == "all" || kind == "captions" {
+		for _, variant := range []struct{ name, language string }{
+			{"original", "original"}, {"zh", "translated"}, {"bilingual", "bilingual"},
+		} {
+			if err := writeZipEntry(archive, "captions/transcript-"+variant.name+".vtt",
+				captions.Export(segments, "vtt", variant.language, cues)); err != nil {
+				fail(err)
+				return
+			}
+		}
+		if err := writeZipEntry(archive, "captions/transcript.srt",
+			captions.Export(segments, "srt", "bilingual", cues)); err != nil {
+			fail(err)
+			return
+		}
+		if err := writeZipEntry(archive, "captions/transcript.ass",
+			captions.Export(segments, "ass", "bilingual", cues)); err != nil {
+			fail(err)
+			return
+		}
+		encoded, err := json.MarshalIndent(map[string]any{
+			"schema_version": 2, "segments": segments, "translation_cues": cues,
+		}, "", "  ")
+		if err != nil {
+			fail(err)
+			return
+		}
+		if err := writeZipEntry(archive, "captions/transcript.json", string(encoded)); err != nil {
+			fail(err)
+			return
+		}
+	}
+	if kind == "all" || kind == "text" {
+		status, err := s.store.ReadingStatus(ctx, videoID)
+		if err != nil {
+			fail(err)
+			return
+		}
+		documents, err := s.readingDocuments(r, videoID, &owner, segments)
+		if err != nil {
+			fail(err)
+			return
+		}
+		invalid := make([]string, 0, len(documents))
+		for _, document := range documents {
+			if textValue(document["format_error"]) == "true" || truthyValue(document["format_error"]) {
+				invalid = append(invalid, textValue(document["kind"]))
+			}
+		}
+		revision := numberOf(status["revision"])
+		if err := writeZipEntry(archive, "reading/README.txt", strings.Join([]string{
+			"影片：" + textValue(video["title"]),
+			fmt.Sprintf("字幕修訂：r%d", revision),
+			"需更新的產物：" + joinOrNone(textList(status["stale_kinds"])),
+			"格式待修復的產物：" + joinOrNone(invalid),
+			"",
+			"本壓縮檔由 Vidora 產生，內容忠於字幕，未經人工潤飾。",
+		}, "\n")); err != nil {
+			fail(err)
+			return
+		}
+		for _, document := range documents {
+			if !truthyValue(document["available"]) {
+				continue
+			}
+			documentKind := textValue(document["kind"])
+			suffix := ".txt"
+			if strings.Contains(documentKind, "summary") {
+				suffix = ".md"
+			}
+			if err := writeZipEntry(archive, "reading/"+documentKind+suffix,
+				textValue(document["body"])); err != nil {
+				fail(err)
+				return
+			}
+		}
+	}
+	if err := archive.Close(); err != nil {
+		fail(err)
+		return
+	}
+	suffix := map[string]string{
+		"all": "-reading.zip", "text": "-reading-text.zip", "captions": "-captions.zip",
+	}[kind]
+	name := safeFilename(textValue(video["title"])) + suffix
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(
+		"attachment; filename*=UTF-8''%s", url.PathEscape(name)))
+	w.Header().Set("Content-Length", strconv.Itoa(buffer.Len()))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buffer.Bytes())
+	_ = layout
+}
+
+// writeZipEntry appends one text entry to an archive.
+func writeZipEntry(archive *zip.Writer, name, body string) error {
+	entry, err := archive.Create(name)
+	if err != nil {
+		return err
+	}
+	_, err = entry.Write([]byte(body))
+	return err
+}
+
+// textList reads a stored list of strings.
+func textList(value any) []string {
+	values, _ := value.([]any)
+	out := make([]string, 0, len(values))
+	for _, entry := range values {
+		if text := textValue(entry); text != "" {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// joinOrNone renders an empty list the way the bundle readme does.
+func joinOrNone(values []string) string {
+	if len(values) == 0 {
+		return "無"
+	}
+	return strings.Join(values, "、")
+}
+
+// writeLayoutFailure maps the layout selection errors onto their statuses.
+func (s *Server) writeLayoutFailure(w http.ResponseWriter, err error) {
+	var selection *layoutSelectionError
+	var stale layoutStaleError
+	var invalid validationError
+	switch {
+	case errors.As(err, &stale):
+		s.writeError(w, http.StatusConflict, err.Error())
+	case errors.As(err, &selection):
+		s.writeError(w, http.StatusBadRequest, err.Error())
+	case errors.As(err, &invalid):
+		s.writeError(w, http.StatusBadRequest, err.Error())
+	default:
+		s.logger.Error("字幕排版操作失敗", "error", err)
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+	}
+}
+
+// apiServeExport is GET /api/videos/{id}/exports/{asset}: the rendered subtitle
+// video a job produced.
+func (s *Server) apiServeExport(w http.ResponseWriter, r *http.Request, videoID, assetID string) {
+	if _, ok := s.requireOwnedVideo(w, r, videoID); !ok {
+		return
+	}
+	owner, err := s.owner(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	ctx := r.Context()
+	video, err := s.store.GetVideo(ctx, videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	if video == nil {
+		s.writeError(w, http.StatusNotFound, messageVideoNotFound)
+		return
+	}
+	asset, err := s.store.GetMediaAsset(ctx, videoID, assetID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	if asset == nil || textValue(asset["purpose"]) != "export" || textValue(asset["retired_at"]) != "" {
+		s.writeError(w, http.StatusNotFound, "找不到這個輸出檔案。")
+		return
+	}
+	suffix := filepath.Ext(textValue(asset["storage_key"]))
+	if suffix == "" {
+		suffix = ".mp4"
+	}
+	mimeType := textValue(asset["mime_type"])
+	if mimeType == "" {
+		mimeType = "video/mp4"
+	}
+	media.ServeObject(w, r, s.mediaStorage(), media.ServeOptions{
+		Key:      textValue(asset["storage_key"]),
+		MimeType: mimeType,
+		Filename: safeFilename(textValue(video["title"]) + "-字幕" + suffix),
+		ErrorWriter: func(w http.ResponseWriter, status int, message string) {
+			s.writeError(w, status, message)
+		},
+	})
+}

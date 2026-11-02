@@ -365,11 +365,14 @@ func (s *Server) apiPost(w http.ResponseWriter, r *http.Request, path string) {
 	case "/api/videos":
 		s.apiCreateVideo(w, r)
 		return
-	case "/api/lexicon":
-		s.apiSaveLexicon(w, r)
+	case "/api/videos/import-url":
+		s.apiImportURL(w, r)
 		return
-	case "/api/correction-lexicon":
-		s.apiSaveCorrectionLexicon(w, r)
+	case "/api/videos/import-url/confirm":
+		s.apiConfirmPlaylistImport(w, r)
+		return
+	case "/api/videos/import-url/cancel":
+		s.apiCancelPlaylistImport(w, r)
 		return
 	}
 	if videoID, shareID, ok := sharePath(path, "/api/videos/"); ok {
@@ -385,6 +388,10 @@ func (s *Server) apiPost(w http.ResponseWriter, r *http.Request, path string) {
 			s.apiCancelChatGeneration(w, r, generationID)
 			return
 		}
+	}
+	if jobID, action, ok := jobActionPath(path); ok {
+		s.apiJobAction(w, r, jobID, action)
+		return
 	}
 	if rest, ok := strings.CutPrefix(path, "/api/videos/move-undos/"); ok {
 		if undoID, ok := strings.CutSuffix(rest, "/undo"); ok && !strings.Contains(undoID, "/") {
@@ -412,6 +419,14 @@ func (s *Server) apiPut(w http.ResponseWriter, r *http.Request, path string) {
 	}
 	if folderID, shareID, ok := sharePath(path, "/api/folders/"); ok {
 		s.folderShareManagement(w, r, folderID, shareID)
+		return
+	}
+	switch path {
+	case "/api/lexicon":
+		s.apiSaveLexicon(w, r)
+		return
+	case "/api/correction-lexicon":
+		s.apiSaveCorrectionLexicon(w, r)
 		return
 	}
 	if rest, ok := strings.CutPrefix(path, "/api/folders/"); ok {
@@ -465,6 +480,11 @@ func (s *Server) apiDelete(w http.ResponseWriter, r *http.Request, path string) 
 		}
 		if !strings.Contains(rest, "/") {
 			s.apiDeleteVideo(w, r, rest)
+			return
+		}
+		parts := strings.Split(rest, "/")
+		if parts[0] != "" && len(parts) > 1 {
+			s.videoDelete(w, r, parts[0], parts[1:])
 			return
 		}
 	}

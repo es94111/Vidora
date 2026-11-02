@@ -62,6 +62,10 @@ func (s *Server) transcriptionProvider(ctx context.Context) (ai.Provider, error)
 	return ai.EnvironmentTranscriptionProvider(s.settings()), nil
 }
 
+// UsageProvider converts a resolved provider into the ledger's attribution, for
+// callers outside this package that also bill provider calls.
+func UsageProvider(provider ai.Provider) usage.Provider { return usageProvider(provider) }
+
 // usageProvider converts a resolved provider into the ledger's attribution.
 func usageProvider(provider ai.Provider) usage.Provider {
 	attribution := usage.Provider{APIKey: provider.APIKey, Model: provider.Model}
