@@ -91,7 +91,8 @@ function environment({ revision = A, build = A, href = page, storage = new Memor
 {
   const env = environment({ build: B });
   assert.equal(await env.check(), true);
-  assert.match(env.message, /新版 Vidora/);
+  assert.match(env.message, /新版已就緒/);
+  assert.ok(!env.message.includes("1.2.3"), "the update notice must not show the version number");
   assert.equal(env.reloads, 0);
   let stoppedKeys = 0;
   await env.notice.emit("keydown", { key: " ", stopPropagation: () => { stoppedKeys += 1; } });
@@ -109,7 +110,7 @@ function environment({ revision = A, build = A, href = page, storage = new Memor
 {
   const env = environment({ revision: "__VIDORA_APP_REVISION__" });
   await env.check(); assert.equal(env.notice, undefined);
-  env.build = B; await env.check(); assert.match(env.message, /新版 Vidora/);
+  env.build = B; await env.check(); assert.match(env.message, /新版已就緒/);
 }
 // Connection failures never navigate, clear the media URL, or reset playback.
 {
@@ -126,7 +127,7 @@ function environment({ revision = A, build = A, href = page, storage = new Memor
   assert.equal(await env.check(), false);
   assert.ok([...env.timers.values()].some((timer) => timer.delay === 5000));
   env.build = B; await env.runTimer(5000);
-  assert.match(env.message, /新版 Vidora/); assert.equal(env.buttons[0].disabled, false);
+  assert.match(env.message, /新版已就緒/); assert.equal(env.buttons[0].disabled, false);
   assert.equal(env.reloads, 0);
   for (const status of [401, 403, 404, 410, 422]) assert.equal(env.api.isTransientError({ status }), false);
   for (const status of [408, 429, 500, 502, 503]) assert.equal(env.api.isTransientError({ status }), true);

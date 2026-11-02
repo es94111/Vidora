@@ -203,12 +203,13 @@ interface Window {
     }
     ensureNotice();
     banner!.hidden = false;
-    const text = offline
-      ? "服務暫時無法連線，正在重連；目前畫面與播放位置會保留，不會自動重新整理。"
+    // 產品決策：更新提示只做簡短說明，不對使用者顯示版本號。
+    const resumeHint = " 重新整理會嘗試保留播放位置、速度與暫停狀態；請先儲存尚未提交的編輯。";
+    const message = offline
+      ? `服務暫時無法連線，正在重連；目前畫面與播放位置會保留，不會自動重新整理。${resumeHint}`
       : changed
-        ? `新版 Vidora ${latest?.version || ""} 已就緒。可繼續使用目前畫面，由你決定何時重新整理。`
-        : "服務已重新連線；目前畫面與播放位置已保留，不需要立即重新整理。";
-    const message = `${text} 重新整理會嘗試保留播放位置、速度與暫停狀態；請先儲存尚未提交的編輯。`;
+        ? "新版已就緒，可繼續使用目前畫面，由你決定何時重新整理；請先儲存尚未提交的編輯。"
+        : `服務已重新連線；目前畫面與播放位置已保留，不需要立即重新整理。${resumeHint}`;
     if (bannerMessage!.textContent !== message) bannerMessage!.textContent = message;
     refreshButton!.disabled = disconnected || refreshing;
   }
