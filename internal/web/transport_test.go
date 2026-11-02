@@ -231,16 +231,25 @@ func TestLoginPageUsesTurnstilePolicy(t *testing.T) {
 }
 
 func TestSharePathsKeepTheirOwnPolicy(t *testing.T) {
-	server := newTestServer(t)
-	recorder := request(t, server, http.MethodGet, "/s/some-token")
-	if got := recorder.Header().Get("Referrer-Policy"); got != "" {
-		t.Errorf("referrer-policy = %q, want unset on share pages", got)
+	// The middleware drops the generic Referrer-Policy and nosniff so the guest
+	// routes can install their own stricter set; this mirrors
+	// tests/test_security_headers.py::test_guest_share_routes_keep_their_own_policy.
+	fixture := newShareServer(t)
+	recorder := fixture.do(http.MethodGet, "/s/not-a-real-token", "", nil)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, body %s", recorder.Code, recorder.Body.String())
 	}
-	if got := recorder.Header().Get("X-Content-Type-Options"); got != "" {
-		t.Errorf("x-content-type-options = %q, want unset on share pages", got)
+	if got := recorder.Header().Get("Cross-Origin-Resource-Policy"); got != "same-origin" {
+		t.Errorf("cross-origin-resource-policy = %q", got)
 	}
-	if got := recorder.Header().Get("Content-Security-Policy"); got != "" {
-		t.Errorf("csp = %q, share pages supply their own", got)
+	if got := recorder.Header().Get("Content-Security-Policy"); !strings.Contains(got, "default-src 'none'") {
+		t.Errorf("csp = %q", got)
+	}
+	if got := recorder.Header().Get("Referrer-Policy"); got != "no-referrer" {
+		t.Errorf("referrer-policy = %q", got)
+	}
+	if got := recorder.Header().Get("X-Robots-Tag"); got == "" {
+		t.Error("x-robots-tag is unset")
 	}
 	if got := recorder.Header().Get("X-Frame-Options"); got != "DENY" {
 		t.Errorf("x-frame-options = %q", got)

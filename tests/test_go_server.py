@@ -277,11 +277,61 @@ class HealthAndStaticTests(GoServerTestCase):
         self.assertEqual(status, 404)
         self.assertNotIn(b"do_GET", body)
 
-    def test_unported_api_is_not_silently_successful(self):
+    def test_every_documented_api_route_is_dispatched(self):
+        # The route index is the parity contract: no entry may fall through to
+        # the generic 404. Without a database every ported route fails closed.
+        server = self.start()
+        unported = []
+        for method, pattern in documented_routes():
+            path = route_probe_path(pattern)
+            status, _, body = server.request(method, path)
+            if status == 404 and b"\xe6\x89\xbe\xe4\xb8\x8d\xe5\x88\xb0\xe9\x80\x99\xe5\x80\x8b\xe8\xb7\xaf\xe5\xbe\x91" in body:
+                unported.append(f"{method} {pattern}")
+        self.assertEqual(unported, [])
+
+    def test_ported_api_reports_the_missing_database(self):
+        # The application routes exist now; without a database they say so
+        # instead of pretending the request succeeded.
         server = self.start()
         status, _, body = server.get("/api/videos")
-        self.assertEqual(status, 404)
+        self.assertGreaterEqual(status, 500)
         self.assertIn("error", json.loads(body))
+
+
+# documented_routes reads the generated route index, which is the parity target.
+def documented_routes():
+    text = (ROOT / "docs" / "migration" / "routes.md").read_text(encoding="utf-8")
+    return re.findall(r"^\| (GET|POST|PUT|PATCH|DELETE) \| `([^`]+)` \|", text, re.M)
+
+
+# route_probe_path turns a documented path pattern into a callable path. Every
+# capture group becomes an id the dispatcher accepts but the database rejects,
+# so the response proves dispatch without needing fixtures.
+def route_probe_path(pattern):
+    placeholder = "00000000-0000-4000-8000-000000000000"
+
+    def optional(match):
+        inner = match.group(1).lstrip("/")
+        branch = re.fullmatch(r"\(([^)]*)\)\??", inner)
+        return "/" + branch.group(1).split("|")[0] if branch else inner
+
+    path = re.sub(r"\(\?:([^)]*)\)\?", optional, pattern)
+    path = path.replace("[0-9a-fA-F]{32}", "a" * 32)
+    path = path.replace("[0-9a-f]{64}", "b" * 64)
+    path = path.replace("[0-9a-f]{32}", "a" * 32)
+
+    def group(match):
+        inner = match.group(1)
+        if inner == "[^/]+":
+            return placeholder
+        if inner in ("[0-9]+", "\\d+"):
+            return "1"
+        if inner.startswith(("[", "\\")):
+            return "x"
+        return inner.split("|")[0]
+
+    path = re.sub(r"\(((?:[^()]|\([^)]*\))*)\)", group, path)
+    return path.replace("\\", "")
 
 
 class LifecycleTests(GoServerTestCase):

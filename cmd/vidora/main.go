@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/es94111/vidora/internal/account"
 	"github.com/es94111/vidora/internal/activity"
 	"github.com/es94111/vidora/internal/admin"
+	"github.com/es94111/vidora/internal/ai"
 	"github.com/es94111/vidora/internal/alerts"
 	"github.com/es94111/vidora/internal/archive"
 	"github.com/es94111/vidora/internal/auth"
@@ -31,12 +33,14 @@ import (
 	"github.com/es94111/vidora/internal/costs"
 	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/geoip"
+	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/media"
 	"github.com/es94111/vidora/internal/pricing"
 	"github.com/es94111/vidora/internal/quality"
 	"github.com/es94111/vidora/internal/search"
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/usage"
 	"github.com/es94111/vidora/internal/web"
 )
 
@@ -96,6 +100,7 @@ func run() error {
 	if storeHandle != nil {
 		media.CleanupOrphans(conf.DataDir)
 		uploads := media.NewRegistryFromEnv()
+		options.Uploads = uploads
 		pricingService := &pricing.Service{DB: handle, Store: storeHandle}
 		adminService := admin.NewService(storeHandle, nil)
 		if err := adminService.SyncUsers(ctx); err != nil {
@@ -132,6 +137,58 @@ func run() error {
 		options.Search = search.New(adminService)
 		options.Activity = activityService
 		options.DataDir = conf.DataDir
+
+		// The application surface: owner-scoped data, the media stores and the
+		// sign-in machinery the /api, /auth, /media and /s routes need.
+		storage, err := media.BuildStorage(conf.DataDir, media.StorageConfig{
+			Bucket: os.Getenv("VIDORA_S3_BUCKET"),
+			Region: os.Getenv("AWS_REGION"),
+		})
+		if err != nil {
+			return fmt.Errorf("無法建立媒體儲存：%w", err)
+		}
+		states := auth.NewStateStore()
+		settings := environment()
+		chatProvider := ai.EnvironmentChatProvider(settings)
+		options.Store = storeHandle
+		options.Media = storage
+		options.Playback = media.NewPlaybackCache(storage, filepath.Join(conf.DataDir, "playback"))
+		options.Storyboards = media.NewStoryboardCache(storage, filepath.Join(conf.DataDir, "storyboards"))
+		options.SignIn = auth.NewSignIn(options.Sessions, storeHandle, auth.WithSignInActivity(loginActivity))
+		options.States = states
+		options.Turnstile = auth.NewVerifier(states, func() (auth.TurnstileConfig, error) {
+			return auth.TurnstileConfigFromEnv(auth.Load())
+		})
+		options.LoginActivity = loginActivity
+		options.GeoIP = locator
+		options.Usage = usage.New(handle, options.Shares, options.Costs)
+		options.Environment = settings
+		wiredUsage := options.Usage
+		adminService.Transcribe = func(ctx context.Context, owner, operation, audioPath string,
+			provider ai.Provider) (map[string]any, error) {
+			callback := func() (any, error) {
+				client := &http.Client{Timeout: ai.ChatTimeoutSeconds * time.Second}
+				return ai.TranscribeAudio(ctx, client, provider, audioPath, "")
+			}
+			response, failure := wiredUsage.Call(ctx, &usage.Context{Owner: owner, Operation: operation},
+				web.UsageProvider(provider), "transcription", callback)
+			if failure != nil {
+				return nil, failure
+			}
+			decoded, ok := response.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("轉錄服務沒有回傳任何結果")
+			}
+			return decoded, nil
+		}
+		options.Jobs = jobs.NewService(storeHandle, 0, 0, 0, func(message string) {
+			logger.Info(message)
+		})
+		options.AIAvailable = ai.HasAPIKey(chatProvider)
+		options.VisionAvailable = ai.VisionAvailable(chatProvider, settings)
+		options.TranscriptionAvailable = ai.HasAPIKey(ai.EnvironmentTranscriptionProvider(settings))
+		// Share playback events are authorized through the share service.
+		activityService.Shares = options.Shares
 
 		stopMaintenance := adminService.StartMaintenance(ctx, admin.MaintenanceSteps{
 			Activity: func(ctx context.Context) error {
@@ -178,6 +235,13 @@ func run() error {
 		return err
 	}
 	defer server.Close()
+
+	// Handlers are registered by web.New, so the worker pool only starts once
+	// every kind has somewhere to go.
+	if options.Jobs != nil {
+		options.Jobs.Start(ctx, true)
+		defer options.Jobs.Stop(10 * time.Second)
+	}
 
 	listener, err := net.Listen("tcp", conf.Listen)
 	if err != nil {
@@ -275,6 +339,19 @@ func openDatabase(ctx context.Context, conf config.Config, logger *slog.Logger) 
 	}
 	logger.Info("已開啟加密資料庫", "path", conf.DatabasePath())
 	return handle, store.New(handle), key, nil
+}
+
+// environment reads the process environment into the map the provider
+// resolution expects.
+func environment() map[string]string {
+	settings := map[string]string{}
+	for _, entry := range os.Environ() {
+		name, value, found := strings.Cut(entry, "=")
+		if found {
+			settings[name] = value
+		}
+	}
+	return settings
 }
 
 func databaseState(conf config.Config) string {

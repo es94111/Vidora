@@ -121,6 +121,10 @@ func clamp(value, low, high, fallback int64) int64 {
 	return max(low, min(high, value))
 }
 
+// NowTime exposes the registry clock so handlers render the same expiry the
+// sessions were created with.
+func (r *UploadRegistry) NowTime() time.Time { return r.now() }
+
 func (r *UploadRegistry) now() time.Time {
 	if r.Now != nil {
 		return r.Now()

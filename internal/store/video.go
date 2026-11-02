@@ -252,6 +252,16 @@ func toInt(value any) int64 {
 		return int64(typed)
 	case float64:
 		return int64(typed)
+	case json.Number:
+		// Request bodies keep numbers as json.Number so integer fields can
+		// reject a stray decimal point, so read that form here too.
+		if parsed, err := typed.Int64(); err == nil {
+			return parsed
+		}
+		if parsed, err := typed.Float64(); err == nil {
+			return int64(parsed)
+		}
+		return 0
 	case bool:
 		if typed {
 			return 1

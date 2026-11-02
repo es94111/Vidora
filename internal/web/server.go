@@ -23,18 +23,24 @@ import (
 	"strings"
 	"time"
 
+	"github.com/es94111/vidora/internal/account"
 	"github.com/es94111/vidora/internal/activity"
 	"github.com/es94111/vidora/internal/admin"
 	"github.com/es94111/vidora/internal/alerts"
 	"github.com/es94111/vidora/internal/archive"
 	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/costs"
+	"github.com/es94111/vidora/internal/downloader"
+	"github.com/es94111/vidora/internal/geoip"
 	"github.com/es94111/vidora/internal/jobs"
+	"github.com/es94111/vidora/internal/media"
 	"github.com/es94111/vidora/internal/pricing"
 	"github.com/es94111/vidora/internal/quality"
 	"github.com/es94111/vidora/internal/search"
 	"github.com/es94111/vidora/internal/share"
+	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/transport"
+	"github.com/es94111/vidora/internal/usage"
 )
 
 // Error messages kept byte-identical to vidora/server.py.
@@ -89,37 +95,89 @@ type Options struct {
 	// Jobs submits a retried processing job. Until the pipeline is ported it may
 	// stay nil and the retry route only reports the queued row.
 	Jobs *jobs.Service
-	// DataDir holds the temporary audio sample during a transcription test.
+	// Store is the owner-scoped data layer behind the application routes.
+	Store *store.Store
+	// Media stores the originals; Playback and Storyboards cache the derived
+	// artifacts. /media/* and the playback routes need them.
+	Media       media.Storage
+	Playback    *media.PlaybackCache
+	Storyboards *media.StoryboardCache
+	// SignIn exchanges Google codes and issues session cookies.
+	SignIn *auth.SignIn
+	// States keeps one-time OAuth state and Turnstile nonces.
+	States *auth.StateStore
+	// Turnstile verifies the login challenge. Nil skips verification, which only
+	// a deployment without Turnstile reaches.
+	Turnstile *auth.Verifier
+	// LoginActivity and GeoIP back the signed-in device and sign-in history
+	// views.
+	LoginActivity *account.ActivityStore
+	GeoIP         *geoip.Locator
+	// AIAvailable, VisionAvailable and TranscriptionAvailable describe the
+	// configured providers; /api/config publishes them.
+	AIAvailable            bool
+	VisionAvailable        bool
+	TranscriptionAvailable bool
+	// DataDir holds the temporary audio sample during a transcription test and
+	// the in-flight chunks of a resumable upload.
 	DataDir string
+	// Uploads tracks resumable chunked uploads. Nil disables the chunked
+	// protocol, which only a deployment without a data directory reaches.
+	Uploads *media.UploadRegistry
+	// ImportGuard decides which URLs the importer may fetch. Nil builds one
+	// per request, which is fine for a single-process deployment.
+	ImportGuard *downloader.Guard
+	// Usage records every AI request: quota, cost and the activity row. Nil
+	// skips accounting, which only a deployment without a database reaches.
+	Usage *usage.Service
+	// Environment is the deployment's settings map, which resolves the AI
+	// provider when no managed service is configured. Nil reads os.Environ.
+	Environment map[string]string
 	// Logger receives request logs. A discard logger is used when nil.
 	Logger *slog.Logger
 }
 
 // Server owns the routes and shared dependencies of the HTTP surface.
 type Server struct {
-	staticDir   string
-	version     string
-	revision    string
-	build       ClientBuild
-	db          *sql.DB
-	policy      transport.Policy
-	loginLimits *auth.LoginLimits
-	rateLimits  *auth.RateLimits
-	sessions    *auth.Manager
-	admin       *admin.Service
-	costs       *costs.Service
-	quality     *quality.Service
-	alerts      *alerts.Service
-	pricing     *pricing.Service
-	backups     *archive.Service
-	shares      *share.Service
-	search      *search.Service
-	activity    *activity.Service
-	jobs        *jobs.Service
-	dataDir     string
-	logger      *slog.Logger
-	mux         *http.ServeMux
-	handler     http.Handler
+	staticDir              string
+	version                string
+	revision               string
+	build                  ClientBuild
+	db                     *sql.DB
+	policy                 transport.Policy
+	loginLimits            *auth.LoginLimits
+	rateLimits             *auth.RateLimits
+	sessions               *auth.Manager
+	admin                  *admin.Service
+	costs                  *costs.Service
+	quality                *quality.Service
+	alerts                 *alerts.Service
+	pricing                *pricing.Service
+	backups                *archive.Service
+	shares                 *share.Service
+	search                 *search.Service
+	activity               *activity.Service
+	jobs                   *jobs.Service
+	store                  *store.Store
+	storage                media.Storage
+	playback               *media.PlaybackCache
+	storyboards            *media.StoryboardCache
+	signIn                 *auth.SignIn
+	states                 *auth.StateStore
+	turnstile              *auth.Verifier
+	loginActivity          *account.ActivityStore
+	geoip                  *geoip.Locator
+	usage                  *usage.Service
+	uploads                *media.UploadRegistry
+	importGuardOverride    *downloader.Guard
+	environment            map[string]string
+	aiAvailable            bool
+	visionAvailable        bool
+	transcriptionAvailable bool
+	dataDir                string
+	logger                 *slog.Logger
+	mux                    *http.ServeMux
+	handler                http.Handler
 }
 
 // New validates the options and builds the router.
@@ -154,30 +212,46 @@ func New(options Options) (*Server, error) {
 	}
 
 	server := &Server{
-		staticDir:   resolved,
-		version:     strings.TrimSpace(options.Version),
-		revision:    strings.TrimSpace(options.Revision),
-		db:          options.DB,
-		policy:      policy,
-		loginLimits: options.LoginLimits,
-		rateLimits:  options.RateLimits,
-		sessions:    options.Sessions,
-		admin:       options.Admin,
-		costs:       options.Costs,
-		quality:     options.Quality,
-		alerts:      options.Alerts,
-		pricing:     options.Pricing,
-		backups:     options.Backups,
-		shares:      options.Shares,
-		search:      options.Search,
-		activity:    options.Activity,
-		jobs:        options.Jobs,
-		dataDir:     options.DataDir,
-		logger:      logger,
-		mux:         http.NewServeMux(),
+		staticDir:              resolved,
+		version:                strings.TrimSpace(options.Version),
+		revision:               strings.TrimSpace(options.Revision),
+		db:                     options.DB,
+		policy:                 policy,
+		loginLimits:            options.LoginLimits,
+		rateLimits:             options.RateLimits,
+		sessions:               options.Sessions,
+		admin:                  options.Admin,
+		costs:                  options.Costs,
+		quality:                options.Quality,
+		alerts:                 options.Alerts,
+		pricing:                options.Pricing,
+		backups:                options.Backups,
+		shares:                 options.Shares,
+		search:                 options.Search,
+		activity:               options.Activity,
+		jobs:                   options.Jobs,
+		store:                  options.Store,
+		storage:                options.Media,
+		playback:               options.Playback,
+		storyboards:            options.Storyboards,
+		signIn:                 options.SignIn,
+		states:                 options.States,
+		turnstile:              options.Turnstile,
+		loginActivity:          options.LoginActivity,
+		geoip:                  options.GeoIP,
+		usage:                  options.Usage,
+		uploads:                options.Uploads,
+		importGuardOverride:    options.ImportGuard,
+		environment:            options.Environment,
+		aiAvailable:            options.AIAvailable,
+		visionAvailable:        options.VisionAvailable,
+		transcriptionAvailable: options.TranscriptionAvailable,
+		dataDir:                options.DataDir,
+		logger:                 logger,
+		mux:                    http.NewServeMux(),
 	}
 	if server.version == "" {
-		server.version = "1.44.0"
+		server.version = "1.45.0"
 	}
 	build, err := ComputeClientBuild(resolved, server.version, strings.TrimSpace(options.BuildCommit))
 	if err != nil {
@@ -188,6 +262,7 @@ func New(options Options) (*Server, error) {
 	}
 	build.Revision = server.revision
 	server.build = build
+	server.registerJobs()
 	server.routes()
 	server.handler = server.withMiddleware(server.withTransport(server.withSecurityHeaders(server.mux)))
 	return server, nil
@@ -208,16 +283,22 @@ func (s *Server) routes() {
 	s.get("/healthz", s.healthz)
 	s.get("/api/app-version", s.appVersion)
 	s.get("/{$}", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "home.html") })
-	s.get("/workspace", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "index.html") })
-	s.get("/workspace/", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "index.html") })
-	s.get("/history", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "history.html") })
-	s.get("/history/", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "history.html") })
-	s.get("/login", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "login.html") })
-	s.get("/login/", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "login.html") })
+	s.get("/workspace", s.workspacePage)
+	s.get("/workspace/", s.workspacePage)
+	s.get("/history", s.historyPage)
+	s.get("/history/", s.historyPage)
+	s.get("/login", s.loginPage)
+	s.get("/login/", s.loginPage)
 	s.get("/admin", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "admin.html") })
 	s.get("/admin/", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "admin.html") })
 	s.mux.HandleFunc("/api/admin/", s.adminAPI)
 	s.mux.HandleFunc("/api/admin", s.adminAPI)
+	// The application surface. More specific patterns (the admin console and
+	// /api/app-version) win the mux precedence rules, so these catch the rest.
+	s.mux.HandleFunc("/api/", s.api)
+	s.mux.HandleFunc("/auth/", s.authRoutes)
+	s.mux.HandleFunc("/media/", s.mediaRoutes)
+	s.mux.Handle("/s/", s.shareHeaders(http.HandlerFunc(s.publicShare)))
 	s.get("/static/", s.static)
 	s.mux.HandleFunc("/", s.notFound)
 }
@@ -239,6 +320,51 @@ func (s *Server) appVersion(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.build)
 }
 
+// workspacePage sends a signed-out visitor to the login page and a guest to the
+// share history they are allowed to use.
+func (s *Server) workspacePage(w http.ResponseWriter, r *http.Request) {
+	session, err := s.sessionOf(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	if s.authEnabled() && session == nil {
+		redirect(w, "/login")
+		return
+	}
+	if session != nil && s.store != nil && account.Role(r.Context(), s.store, session.Email) == "guest" {
+		redirect(w, "/history")
+		return
+	}
+	s.servePage(w, r, "index.html")
+}
+
+func (s *Server) historyPage(w http.ResponseWriter, r *http.Request) {
+	session, err := s.sessionOf(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	if s.authEnabled() && session == nil {
+		redirect(w, "/login")
+		return
+	}
+	s.servePage(w, r, "history.html")
+}
+
+func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
+	session, err := s.sessionOf(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	if !s.authEnabled() || session != nil {
+		redirect(w, "/workspace")
+		return
+	}
+	s.servePage(w, r, "login.html")
+}
+
 func (s *Server) servePage(w http.ResponseWriter, r *http.Request, name string) {
 	s.serveFile(w, r, filepath.Join(s.staticDir, name))
 }
@@ -253,6 +379,15 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	clean := path.Clean("/" + relative)
 	if clean == "/" {
 		s.writeError(w, http.StatusNotFound, MessageStaticNotFound)
+		return
+	}
+	// The two HTML shells carry the same access rules as their canonical paths.
+	switch clean {
+	case "/index.html":
+		s.workspacePage(w, r)
+		return
+	case "/login.html":
+		redirect(w, "/login")
 		return
 	}
 	s.serveFile(w, r, filepath.Join(s.staticDir, filepath.FromSlash(strings.TrimPrefix(clean, "/"))))

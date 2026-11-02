@@ -1,0 +1,553 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/es94111/vidora/internal/ai"
+	"github.com/es94111/vidora/internal/media"
+	"github.com/es94111/vidora/internal/speech"
+	"github.com/es94111/vidora/internal/store"
+)
+
+// uploadExtensions is UPLOAD_EXTENSIONS: the container formats the replace
+// routes accept.
+var uploadExtensions = map[string]bool{
+	".mp4": true, ".m4v": true, ".mov": true, ".webm": true,
+	".mkv": true, ".avi": true, ".mpg": true, ".mpeg": true,
+}
+
+// uploadDrainBytes is UPLOAD_DRAIN_BYTES: how much of a rejected chunk body is
+// read back so the client reliably receives the error response.
+const uploadDrainBytes = 8 * 1024 * 1024
+
+// uploadRejected carries the status and message of a refused upload.
+type uploadRejected struct {
+	Status  int
+	Message string
+}
+
+func (e *uploadRejected) Error() string { return e.Message }
+
+func rejectUpload(status int, message string) *uploadRejected {
+	return &uploadRejected{Status: status, Message: message}
+}
+
+// validateUpload mirrors _validate_upload and returns the media type to store.
+func validateUpload(filename, contentType string, size int64) (string, error) {
+	limit, err := maxUploadBytes()
+	if err != nil {
+		return "", rejectUpload(http.StatusInternalServerError, MessageInternal)
+	}
+	if size <= 0 {
+		return "", rejectUpload(http.StatusBadRequest, "影片檔案是空的。")
+	}
+	if size > limit {
+		message := "檔案超過上傳上限（" + strconv.FormatInt(limit/(1024*1024*1024), 10) + " GB）。"
+		return "", rejectUpload(http.StatusRequestEntityTooLarge, message)
+	}
+	extension := strings.ToLower(filepath.Ext(filename))
+	if !uploadExtensions[extension] {
+		return "", rejectUpload(http.StatusUnsupportedMediaType, "支援 MP4、MOV、WebM、MKV、AVI、MPG 格式。")
+	}
+	if !strings.HasPrefix(contentType, "video/") && !strings.HasPrefix(contentType, "application/octet-stream") {
+		return "", rejectUpload(http.StatusUnsupportedMediaType, "請上傳影片檔案。")
+	}
+	return contentTypeForName(filename), nil
+}
+
+// requireUploadVideo is _require_upload_video: the target must exist and must
+// not be mid-job, because replacing media under a running job confuses it.
+func (s *Server) requireUploadVideo(w http.ResponseWriter, r *http.Request, videoID string) (string, bool) {
+	owner, err := s.owner(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return "", false
+	}
+	video, err := s.ownedVideo(r, videoID)
+	if err != nil {
+		s.storeFailure(w, err)
+		return "", false
+	}
+	if video == nil {
+		s.writeError(w, http.StatusNotFound, "找不到這部影片。")
+		return "", false
+	}
+	active, err := s.activeVideoJob(r.Context(), videoID, &owner)
+	if err != nil {
+		s.storeFailure(w, err)
+		return "", false
+	}
+	if active {
+		s.writeError(w, http.StatusConflict, "這部影片正在背景處理，請等待完成後再替換檔案。")
+		return "", false
+	}
+	return owner, true
+}
+
+// apiUploadMedia is PUT /api/videos/{id}/media: one-shot replacement of the
+// source file, optionally starting the pipeline afterwards.
+func (s *Server) apiUploadMedia(w http.ResponseWriter, r *http.Request, videoID string) {
+	owner, ok := s.requireUploadVideo(w, r, videoID)
+	if !ok {
+		return
+	}
+	length, lengthErr := strconv.ParseInt(strings.TrimSpace(r.Header.Get("Content-Length")), 10, 64)
+	if lengthErr != nil {
+		length = 0
+	}
+	query := r.URL.Query()
+	filename := safeBasename(query.Get("filename"), "video.mp4")
+	mediaType, err := validateUpload(filename, r.Header.Get("Content-Type"), length)
+	if err != nil {
+		s.writeUploadRejection(w, err)
+		return
+	}
+	directory := s.uploadDirectory()
+	if directory == "" {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	if mkErr := os.MkdirAll(directory, 0o755); mkErr != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	target, createErr := os.CreateTemp(directory, "vidora-upload-")
+	if createErr != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	temporary := target.Name()
+	written, copyErr := copyExactly(target, r.Body, length)
+	closeErr := target.Close()
+	if copyErr != nil || closeErr != nil || written != length {
+		_ = os.Remove(temporary)
+		s.writeError(w, http.StatusBadRequest, "上傳中斷。")
+		return
+	}
+	updated, job, finalErr := s.finalizeUpload(r, videoID, owner, temporary, filename, mediaType, query)
+	if finalErr != nil {
+		_ = os.Remove(temporary)
+		s.writeUploadRejection(w, finalErr)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"video": updated, "job": job})
+}
+
+// apiCreateUpload is POST /api/videos/{id}/uploads: open a resumable session.
+func (s *Server) apiCreateUpload(w http.ResponseWriter, r *http.Request, videoID string) {
+	owner, ok := s.requireUploadVideo(w, r, videoID)
+	if !ok {
+		return
+	}
+	if s.uploads == nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	decision, allowed := s.admitRequest(w, r, "upload", owner)
+	if !allowed {
+		return
+	}
+	defer decision.Release()
+	body, ok := readJSONBody(w, r, 64*1024)
+	if !ok {
+		return
+	}
+	filename := safeBasename(textValue(body["filename"]), "video.mp4")
+	size, sizeErr := strconv.ParseInt(strings.TrimSpace(textValue(body["size"])), 10, 64)
+	if sizeErr != nil {
+		size = -1
+		if numeric, isNum := body["size"].(json.Number); isNum {
+			size, sizeErr = numeric.Int64()
+		}
+	}
+	if sizeErr != nil {
+		s.writeError(w, http.StatusBadRequest, "缺少有效的檔案大小。")
+		return
+	}
+	mediaType, verr := validateUpload(filename, textValue(body["content_type"]), size)
+	if verr != nil {
+		s.writeUploadRejection(w, verr)
+		return
+	}
+	directory := s.uploadDirectory()
+	if directory == "" {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	session, createErr := s.uploads.Create(videoID, owner, filename, mediaType, size, directory)
+	if createErr != nil {
+		var uploadErr *media.UploadError
+		if errors.As(createErr, &uploadErr) {
+			writeJSON(w, uploadErr.Status, map[string]any{"error": uploadErr.Message})
+			return
+		}
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"upload": session.Payload(time.Now())})
+}
+
+// apiUploadStatus is GET /api/videos/{id}/uploads/{upload}.
+func (s *Server) apiUploadStatus(w http.ResponseWriter, r *http.Request, videoID, uploadID string) {
+	owner, err := s.owner(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	video, err := s.ownedVideo(r, videoID)
+	if err != nil {
+		s.storeFailure(w, err)
+		return
+	}
+	if video == nil {
+		s.writeError(w, http.StatusNotFound, "找不到這部影片。")
+		return
+	}
+	if s.uploads == nil {
+		s.writeError(w, http.StatusNotFound, "找不到這個上傳工作；它可能已完成或已過期。")
+		return
+	}
+	session := s.uploads.Get(uploadID, videoID, owner)
+	if session == nil {
+		s.writeError(w, http.StatusNotFound, "找不到這個上傳工作；它可能已完成或已過期。")
+		return
+	}
+	payload := session.Status(s.uploads.NowTime())
+	if payload == nil {
+		w.Header().Set("Connection", "close")
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "上傳工作已過期，請重新開始。"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"upload": payload})
+}
+
+// apiAppendUpload is PUT /api/videos/{id}/uploads/{upload}: append one chunk.
+func (s *Server) apiAppendUpload(w http.ResponseWriter, r *http.Request, videoID, uploadID string) {
+	length, err := strconv.ParseInt(strings.TrimSpace(r.Header.Get("Content-Length")), 10, 64)
+	if err != nil {
+		w.Header().Set("Connection", "close")
+		writeJSON(w, http.StatusLengthRequired, map[string]any{"error": "上傳區塊缺少有效的 Content-Length。"})
+		return
+	}
+	if length <= 0 {
+		w.Header().Set("Connection", "close")
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "上傳區塊是空的。"})
+		return
+	}
+	owner, err := s.owner(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	drained := true
+	video, vErr := s.ownedVideo(r, videoID)
+	if vErr != nil {
+		s.storeFailure(w, vErr)
+		return
+	}
+	if video == nil {
+		drained = drainUploadBody(r, length)
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "找不到這部影片。"})
+		if !drained {
+			w.Header().Set("Connection", "close")
+		}
+		return
+	}
+	if s.uploads == nil {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "找不到這個上傳工作；它可能已完成或已過期。"})
+		return
+	}
+	session := s.uploads.Get(uploadID, videoID, owner)
+	if session == nil {
+		drained = drainUploadBody(r, length)
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "找不到這個上傳工作；它可能已完成或已過期。"})
+		if !drained {
+			w.Header().Set("Connection", "close")
+		}
+		return
+	}
+	offset, offsetErr := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("offset")), 10, 64)
+	if offsetErr != nil {
+		drained = drainUploadBody(r, length)
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "缺少有效的上傳位置。"})
+		if !drained {
+			w.Header().Set("Connection", "close")
+		}
+		return
+	}
+	if offset < 0 {
+		drained = drainUploadBody(r, length)
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "上傳位置不正確。"})
+		if !drained {
+			w.Header().Set("Connection", "close")
+		}
+		return
+	}
+	_, appendErr := session.Append(offset, length, r.Body)
+	if appendErr != nil {
+		var uploadErr *media.UploadError
+		if errors.As(appendErr, &uploadErr) {
+			payload := map[string]any{"error": uploadErr.Message}
+			if uploadErr.HasOff {
+				payload["offset"] = uploadErr.Offset
+			}
+			drained = drainUploadBody(r, length)
+			writeJSON(w, uploadErr.Status, payload)
+			if !drained {
+				w.Header().Set("Connection", "close")
+			}
+			return
+		}
+		w.Header().Set("Connection", "close")
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "上傳中斷，請從目前位置續傳。"})
+		return
+	}
+	payload := session.Status(s.uploads.NowTime())
+	if payload == nil {
+		w.Header().Set("Connection", "close")
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "上傳工作已過期，請重新開始。"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"upload": payload})
+}
+
+// apiCompleteUpload is POST /api/videos/{id}/uploads/{upload}/complete: commit
+// the assembled file as the video's new media.
+func (s *Server) apiCompleteUpload(w http.ResponseWriter, r *http.Request, videoID, uploadID string) {
+	owner, ok := s.requireUploadVideo(w, r, videoID)
+	if !ok {
+		return
+	}
+	if s.uploads == nil {
+		s.writeError(w, http.StatusNotFound, "找不到這個上傳工作；它可能已完成或已過期。")
+		return
+	}
+	session, err := s.uploads.Take(uploadID, videoID, owner)
+	if err != nil {
+		var uploadErr *media.UploadError
+		if errors.As(err, &uploadErr) {
+			writeJSON(w, uploadErr.Status, map[string]any{"error": uploadErr.Message})
+			return
+		}
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	if session == nil {
+		s.writeError(w, http.StatusNotFound, "找不到這個上傳工作；它可能已完成或已過期。")
+		return
+	}
+	query := r.URL.Query()
+	updated, job, finalErr := s.finalizeUpload(r, videoID, owner, session.SessionPath(), session.Filename, session.MediaType, query)
+	if finalErr != nil {
+		_ = os.Remove(session.SessionPath())
+		s.writeUploadRejection(w, finalErr)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"video": updated, "job": job})
+}
+
+// apiCancelUpload is DELETE /api/videos/{id}/uploads/{upload}.
+func (s *Server) apiCancelUpload(w http.ResponseWriter, r *http.Request, videoID, uploadID string) {
+	owner, err := s.owner(r)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	if s.uploads == nil {
+		s.writeError(w, http.StatusNotFound, "找不到這個上傳工作；它可能已完成或已過期。")
+		return
+	}
+	removed, cancelErr := s.uploads.Cancel(uploadID, videoID, owner)
+	if cancelErr != nil {
+		s.writeError(w, http.StatusInternalServerError, MessageInternal)
+		return
+	}
+	if !removed {
+		s.writeError(w, http.StatusNotFound, "找不到這個上傳工作。")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cancelled": true})
+}
+
+// finalizeUpload validates the recording, swaps it in, and optionally queues the
+// pipeline. The selection is validated before the swap so a bad request changes
+// nothing.
+func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, filename, mediaType string, query url.Values) (map[string]any, map[string]any, error) {
+	ctx := r.Context()
+	autoProcess := firstQueryValue(query, "auto_process") == "1" || firstQueryValue(query, "auto_process") == "true"
+	if autoProcess && (!s.transcriptionAvailable || !s.chatAvailable()) {
+		autoProcess = false
+	}
+	var selection map[string]any
+	if autoProcess {
+		resolved, err := selectionPayload(map[string]any{}, query)
+		if err != nil {
+			return nil, nil, rejectUpload(http.StatusBadRequest, err.Error())
+		}
+		selection = resolved
+	}
+	durationMS, probed := speech.ProbeDurationMS(ctx, temporary)
+	if !probed {
+		return nil, nil, rejectUpload(http.StatusServiceUnavailable, "上傳片長檢查需要安裝 ffprobe。")
+	}
+	if durationMS > maxDurationSeconds()*1000 {
+		return nil, nil, rejectUpload(http.StatusRequestEntityTooLarge, "影片片長超過上傳上限（3 小時）。")
+	}
+	updated, err := s.mediaSwitcher().Switch(ctx, videoID, temporary, filename, mediaType, map[string]any{
+		"duration_ms": durationMS,
+		"source_url":  nil,
+	}, &owner)
+	if err != nil {
+		if err == media.ErrVideoMissing {
+			return nil, nil, rejectUpload(http.StatusNotFound, "找不到這部影片。")
+		}
+		return nil, nil, err
+	}
+	var job map[string]any
+	if autoProcess {
+		if len(selection) > 0 {
+			if replaced, updateErr := s.store.UpdateLanguage(ctx, videoID, selection, &owner); updateErr == nil && replaced != nil {
+				updated = replaced
+			}
+		}
+		params := map[string]any{}
+		summary := ""
+		if len(selection) > 0 {
+			params["language"] = selection
+			summary, _ = store.SummaryLanguageSelection(selection)
+		}
+		snapshot, snapErr := s.store.CorrectionSnapshot(ctx, owner)
+		if snapErr != nil {
+			return nil, nil, snapErr
+		}
+		created, createErr := s.store.CreateJob(ctx, store.JobOptions{
+			VideoID: videoID, Language: summary, AutoProcess: true, Owner: &owner,
+			Kind: "pipeline", Params: params, Corrections: snapshot,
+		})
+		if createErr != nil {
+			return nil, nil, createErr
+		}
+		job = created
+		if created != nil {
+			s.startJob(created)
+		}
+	}
+	return updated, job, nil
+}
+
+// writeUploadRejection renders a refused upload with its own status code.
+func (s *Server) writeUploadRejection(w http.ResponseWriter, err error) {
+	var rejected *uploadRejected
+	if errors.As(err, &rejected) {
+		s.writeError(w, rejected.Status, rejected.Message)
+		return
+	}
+	s.writeError(w, http.StatusUnprocessableEntity, err.Error())
+}
+
+// uploadDirectory is where in-flight chunk files and one-shot uploads land.
+func (s *Server) uploadDirectory() string {
+	if strings.TrimSpace(s.dataDir) != "" {
+		return s.dataDir
+	}
+	return strings.TrimSpace(os.Getenv("VIDORA_DATA_DIR"))
+}
+
+// drainUploadBody reads a rejected chunk back so the client sees the response
+// instead of a reset connection.
+func drainUploadBody(r *http.Request, length int64) bool {
+	limit := int64(uploadDrainBytes)
+	if chunk := configuredChunkSize(); chunk > limit {
+		limit = chunk
+	}
+	remaining := length
+	if remaining > limit {
+		remaining = limit
+	}
+	buffer := make([]byte, 65536)
+	for remaining > 0 {
+		read, err := r.Body.Read(buffer[:minInt(int64(len(buffer)), remaining)])
+		remaining -= int64(read)
+		if err != nil {
+			return false
+		}
+	}
+	return length <= limit
+}
+
+// copyExactly streams exactly length bytes, reporting the shortfall.
+func copyExactly(target *os.File, body io.Reader, length int64) (int64, error) {
+	buffer := make([]byte, 1024*1024)
+	var written int64
+	for written < length {
+		want := int64(len(buffer))
+		if remaining := length - written; remaining < want {
+			want = remaining
+		}
+		read, err := body.Read(buffer[:want])
+		if read > 0 {
+			if _, writeErr := target.Write(buffer[:read]); writeErr != nil {
+				return written, writeErr
+			}
+			written += int64(read)
+		}
+		if err != nil {
+			if err == io.EOF {
+				return written, nil
+			}
+			return written, err
+		}
+	}
+	return written, nil
+}
+
+// safeBasename is Path(...).name[:180]: strip any directory and clamp the name.
+func safeBasename(value, fallback string) string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		trimmed = fallback
+	}
+	base := filepath.Base(filepath.Clean("/" + trimmed))
+	if base == "" || base == "/" || base == "." {
+		base = fallback
+	}
+	if len(base) > 180 {
+		base = base[:180]
+	}
+	return base
+}
+
+func minInt(a, b int64) int64 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+// firstQueryValue is query.get(name, [""])[0].
+func firstQueryValue(query url.Values, name string) string {
+	if values, ok := query[name]; ok && len(values) > 0 {
+		return values[0]
+	}
+	return ""
+}
+
+// chatAvailable reports whether a chat provider is configured, which is what
+// auto_process needs before it can queue a pipeline.
+func (s *Server) chatAvailable() bool {
+	provider, err := s.chatProvider(context.Background())
+	if err != nil {
+		return false
+	}
+	return ai.HasAPIKey(provider)
+}

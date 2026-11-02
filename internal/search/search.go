@@ -61,6 +61,8 @@ type Service struct {
 	Getenv func(string) string
 	// Now supplies updated_at; tests freeze it.
 	Now func() time.Time
+	// Client sends provider requests; nil uses a timeout-bounded default.
+	Client Doer
 }
 
 // New builds a Service over the management database.
@@ -301,6 +303,52 @@ func notice(current state) string {
 			primary.Label)
 	}
 	return "網路搜尋未啟用。管理員可在後台「網路搜尋」設定 SerpKite 或 Exa 的 API 金鑰。"
+}
+
+// labelFrom names the provider that would answer, including fallback.
+func labelFrom(current state) string {
+	order := []string{current.provider}
+	if current.fallback {
+		order = append(order, otherProviders(current)...)
+	}
+	for _, name := range order {
+		if current.keys[name].secret != "" {
+			return providerByID[name].Label
+		}
+	}
+	return providerByID[current.provider].Label
+}
+
+// Available reports whether at least one configured provider can run a query.
+// Like search.available() it never surfaces a configuration error.
+func (s *Service) Available(ctx context.Context) bool {
+	if s.Admin == nil {
+		return false
+	}
+	current := s.state(ctx)
+	return availableFrom(current)
+}
+
+// Status is the viewer-facing description of web search, matching
+// search.status() field for field.
+func (s *Service) Status(ctx context.Context) map[string]any {
+	current := s.state(ctx)
+	items := make([]map[string]any, 0, len(providers))
+	for _, name := range providers {
+		items = append(items, map[string]any{
+			"id":         name.ID,
+			"label":      name.Label,
+			"configured": current.keys[name.ID].secret != "",
+		})
+	}
+	return map[string]any{
+		"provider":         current.provider,
+		"label":            labelFrom(current),
+		"available":        availableFrom(current),
+		"notice":           notice(current),
+		"fallback_enabled": current.fallback,
+		"providers":        items,
+	}
 }
 
 // Settings is the administrator view: key sources and fingerprints, never the

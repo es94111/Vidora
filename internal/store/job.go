@@ -293,7 +293,14 @@ func (s *Store) CreateJob(ctx context.Context, opts JobOptions) (map[string]any,
 }
 
 func anySlice(value any) []any {
-	if items, ok := value.([]any); ok {
+	switch typed := value.(type) {
+	case []any:
+		return typed
+	case []string:
+		items := make([]any, len(typed))
+		for index, item := range typed {
+			items[index] = item
+		}
 		return items
 	}
 	return []any{}

@@ -1,6 +1,9 @@
 package store
 
 import (
+	"context"
+	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -407,4 +410,48 @@ func clipRunes(value string, limit int) string {
 		return value
 	}
 	return string(runes[:limit])
+}
+
+// UpdateLanguage saves a validated selection on a video.
+//
+// An out-of-range video reads as “ErrNotFound“ rather than an error, because
+// the route distinguishes "no such video" from "you sent a bad selection".
+func (s *Store) UpdateLanguage(ctx context.Context, videoID string, value any, owner *string) (map[string]any, error) {
+	selection, err := NormaliseSelectionValue(value)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := json.Marshal(selection.IDs)
+	if err != nil {
+		return nil, err
+	}
+	summary, err := SummaryLanguageSelection(value)
+	if err != nil {
+		return nil, err
+	}
+	saved := false
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		var found int
+		err := tx.QueryRow(
+			"SELECT 1 FROM videos WHERE id = ?"+ownerClause(owner),
+			append([]any{videoID}, ownerArgs(owner)...)...).Scan(&found)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		saved = true
+		_, err = tx.Exec(
+			"UPDATE videos SET language_mode = ?, language_ids_json = ?, language_selection = ? WHERE id = ?",
+			selection.Mode, string(encoded), summary, videoID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !saved {
+		return nil, ErrNotFound
+	}
+	return s.GetVideo(ctx, videoID, nil)
 }

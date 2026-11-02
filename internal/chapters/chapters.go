@@ -120,6 +120,10 @@ func payloads(values []Chapter) []any {
 	return result
 }
 
+// Payloads renders a generated set in the JSON shape Validate and the store
+// read, which is how a published revision is written back.
+func Payloads(values []Chapter) []any { return payloads(values) }
+
 // ChapterText trims and checks one user-facing label.
 func ChapterText(value any, limit int, label string) (string, error) {
 	text, ok := value.(string)

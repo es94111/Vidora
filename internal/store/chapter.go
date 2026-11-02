@@ -43,6 +43,31 @@ func (s *Store) ChapterSource(ctx context.Context, videoID string, owner *string
 	if err != nil {
 		return nil, err
 	}
+	return buildChapterSource(videoID, video, segments)
+}
+
+// chapterSourceTx is ChapterSource inside an open write transaction. The pool
+// holds a single connection, so a chapter validation that runs under a
+// transaction has to read through it rather than deadlock on the handle.
+func chapterSourceTx(ctx context.Context, tx *sql.Tx, videoID string, owner *string) (*ChapterSource, error) {
+	video, err := txRow(ctx, tx, "SELECT id, owner, media_key, source_url, duration_ms, "+
+		"current_source_version, current_subtitle_revision FROM videos WHERE id = ?", videoID)
+	if err != nil || video == nil {
+		return nil, err
+	}
+	if owner != nil && textOf(video["owner"]) != *owner {
+		return nil, nil
+	}
+	segments, err := txRows(ctx, tx,
+		"SELECT id, start_ms, end_ms, source_text, translated_text FROM transcript_segments "+
+			"WHERE video_id = ? ORDER BY start_ms, id", videoID)
+	if err != nil {
+		return nil, err
+	}
+	return buildChapterSource(videoID, video, segments)
+}
+
+func buildChapterSource(videoID string, video map[string]any, segments []map[string]any) (*ChapterSource, error) {
 	source := &ChapterSource{
 		VideoID:        videoID,
 		Owner:          textOf(video["owner"]),
