@@ -434,13 +434,7 @@ body.resizing-panel,body.resizing-panel *{cursor:col-resize!important;user-selec
 
 /* Background job strip */
 .processing-notice{display:flex;flex:none;align-items:center;gap:var(--sp-3);padding:var(--sp-2) var(--sp-6);border-bottom:1px solid var(--tint-line);background:var(--tint);color:var(--text-info);font-size:var(--fs-13);line-height:1.5}
-.processing-notice progress{flex:0 1 220px;min-width:80px}
-.processing-notice #dismissProcessingNoticeButton{flex:none;margin-left:auto}
-.processing-notice #processingError{color:var(--danger-text)}
-.processing-notice.completed{background:var(--tint)}
-.processing-notice.failed{border-color:var(--danger-line);background:var(--danger-bg);color:var(--danger-text)}
-.processing-notice.cancelled{border-color:var(--warn-line);background:var(--warn-bg);color:var(--warn-text)}
-.processing-elapsed,.job-row-elapsed{color:var(--ok-ink);font-weight:600;font-variant-numeric:tabular-nums}
+.job-row-elapsed{color:var(--ok-ink);font-weight:600;font-variant-numeric:tabular-nums}
 
 /* ---------- study view: video column ---------- */
 .study-content{flex:1 1 auto;min-height:0;overflow:hidden}
