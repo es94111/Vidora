@@ -36,6 +36,16 @@ func ShareViewerKey(email string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+// GuestViewerKey is ShareViewerKey for one signed-out visitor's guest cookie,
+// so an anonymous visitor keeps the same kind of unlinkable memory a signed-in
+// viewer has.
+func GuestViewerKey(guestID string) string {
+	if guestID == "" {
+		return ""
+	}
+	return ShareViewerKey("guest:" + guestID)
+}
+
 // ListShareChatMessages is store.list_share_chat_messages: one viewer's saved
 // conversation for exactly one shared video, oldest first.
 func (s *Store) ListShareChatMessages(ctx context.Context, shareID, videoID, viewerKey string, limit int) ([]map[string]any, error) {

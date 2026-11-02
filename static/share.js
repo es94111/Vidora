@@ -1505,12 +1505,6 @@
             ? `固定 ${askTime(snapshotTimeMs)}` : askTime((Number(video.currentTime) || 0) * 1000);
         $("shareAskTime").title = pinned ? "清除截圖後回到目前播放時間" : "跟著目前播放時間";
     }
-    function askMemoryText() {
-        if (askMemory.enabled) {
-            return "已登入：個人對話保存在這個分享連結與影片，其他觀看者與一般分享者看不到。";
-        }
-        return "目前未登入：個人對話只留在這一頁，重新整理後清除；登入後可跨次查看自己的個人對話。";
-    }
     function chatModelLine(metadata) {
         return String(metadata?.model?.model_id || metadata?.model?.provider || "").trim();
     }
@@ -1626,13 +1620,12 @@
             return;
         section.classList.toggle("has-conversation", askHistory.length > 0);
         const anonymous = askAnonymous();
-        const quota = askMemory.enabled
-            ? "已登入：使用自己的每月 AI 額度；這個分享連結的匿名額度不會被使用。"
+        const quota = askMemory.authenticated
+            ? ""
             : anonymous.configured
                 ? `匿名提問剩餘 ${anonymous.remaining} 次（累計上限 ${anonymous.limit} 次，用過不重置）。若你已登入 Vidora，會優先使用自己的每月額度。`
                 : "分享者未開放匿名提問；已登入且具 AI 權限的觀看者仍可使用自己的額度。";
-        $("shareAskQuota").textContent = shareAi.notice ? `${quota} ${shareAi.notice}` : quota;
-        $("shareAskMemory").textContent = askMemoryText();
+        $("shareAskQuota").textContent = [quota, shareAi.notice].filter(Boolean).join(" ");
         const search = shareAi.web_search || {};
         const searchLabel = String(search.label || "").trim();
         $("shareAskWebSearchToggle").hidden = !search.available;

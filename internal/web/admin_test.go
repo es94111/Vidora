@@ -398,7 +398,7 @@ func TestAdminMembershipAndAlertSettings(t *testing.T) {
 		t.Fatalf("membership status = %d, body = %s", recorder.Code, recorder.Body)
 	}
 	recorder = adminRequest(t, server, http.MethodPost, "/api/admin/membership/settings", cookie,
-		"application/json", map[string]any{"registration_open": false, "guest_monthly_limit": 25})
+		"application/json", map[string]any{"registration_open": false})
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("save membership status = %d, body = %s", recorder.Code, recorder.Body)
 	}
@@ -406,8 +406,11 @@ func TestAdminMembershipAndAlertSettings(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &policy); err != nil {
 		t.Fatalf("decode membership: %v", err)
 	}
-	if policy["registration_open"] != false || policy["guest_monthly_limit"] != float64(25) {
+	if policy["registration_open"] != false {
 		t.Fatalf("membership = %v", policy)
+	}
+	if _, retired := policy["guest_monthly_limit"]; retired {
+		t.Fatalf("the retired guest allowance must not come back: %v", policy)
 	}
 	recorder = adminRequest(t, server, http.MethodGet, "/api/admin/alerts/settings", cookie, "", nil)
 	if recorder.Code != http.StatusOK {

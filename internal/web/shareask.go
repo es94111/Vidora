@@ -2,9 +2,12 @@ package web
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/es94111/vidora/internal/activity"
@@ -20,9 +23,10 @@ import (
 // The link's own policy decides whether this is allowed at all. A signed-in
 // visitor pays from their own allowance and keeps a conversation under an
 // unlinkable viewer key; a signed-out visitor spends the link's cumulative
-// pool and keeps no conversation. Retrieval only ever sees this one shared
-// transcript, nothing is written into the owner's chat, and the question
-// itself is recorded like every other Ask AI question.
+// pool and keeps the same kind of conversation under a guest cookie key, so
+// asking works the same way for everyone. Retrieval only ever sees this one
+// shared transcript, nothing is written into the owner's chat, and the
+// question itself is recorded like every other Ask AI question.
 
 // shareAskBodyLimit is _body(limit=4MiB) for one question with its frame.
 const shareAskBodyLimit int64 = 4 * 1024 * 1024
@@ -61,21 +65,87 @@ func (s *Server) shareViewerOf(r *http.Request, access share.Access) (string, er
 	return s.signedInViewer(r)
 }
 
-// shareMemoryPayload is _share_memory_payload: whether this visitor's
-// conversation is saved, without exposing an identity.
-func shareMemoryPayload(viewer string) map[string]any {
-	signedIn := viewer != ""
-	scope := "anonymous"
-	if signedIn {
-		scope = "viewer"
+// guestCookieName is the first-party identity that gives a signed-out visitor
+// one browser-stable shared conversation, the same way a sign-in gives a
+// signed-in viewer one. The value is random and only ever reaches the
+// database hashed.
+const guestCookieName = "vidora_guest"
+
+// guestIDPattern guards the guest cookie value: 16 random bytes in hex.
+var guestIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// guestViewerOf reads the guest cookie without minting one.
+func guestViewerOf(r *http.Request) string {
+	cookie, err := r.Cookie(guestCookieName)
+	if err != nil || !guestIDPattern.MatchString(cookie.Value) {
+		return ""
 	}
-	return map[string]any{"enabled": signedIn, "authenticated": signedIn, "scope": scope}
+	return cookie.Value
+}
+
+// ensureGuestViewer reads or mints the guest cookie for the visitor asking
+// their first question, so that conversation is kept like any signed-in
+// viewer's.
+func (s *Server) ensureGuestViewer(w http.ResponseWriter, r *http.Request) string {
+	if found := guestViewerOf(r); found != "" {
+		return found
+	}
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		return ""
+	}
+	value := hex.EncodeToString(raw)
+	setCookie(w, guestCookieName, value, 60*60*24*400, s.secureAuthCookie(r))
+	return value
+}
+
+// shareMemory is whose saved conversation a request belongs to: the grant's
+// verified e-mail or the signed-in visitor first, else the guest cookie. It
+// carries the hashed storage key; billing still separates accounts from the
+// anonymous pool.
+type shareMemory struct {
+	Key      string
+	SignedIn bool
+}
+
+// payload reports the memory state without exposing an identity.
+func (m shareMemory) payload() map[string]any {
+	scope := "anonymous"
+	switch {
+	case m.SignedIn:
+		scope = "viewer"
+	case m.Key != "":
+		scope = "guest"
+	}
+	return map[string]any{"enabled": m.Key != "", "authenticated": m.SignedIn, "scope": scope}
+}
+
+// shareMemoryOf resolves the visitor's conversation identity from the request.
+func (s *Server) shareMemoryOf(r *http.Request, access share.Access) (shareMemory, error) {
+	viewer, err := s.shareViewerOf(r, access)
+	if err != nil {
+		return shareMemory{}, err
+	}
+	if viewer != "" {
+		return shareMemory{Key: store.ShareViewerKey(viewer), SignedIn: true}, nil
+	}
+	return shareMemory{Key: store.GuestViewerKey(guestViewerOf(r))}, nil
 }
 
 // shareAIPayload is _share_ai_payload: the policy a guest page may know plus
 // this visitor's own memory. Only the provider label travels; configuration
 // details stay inside the administrator pages.
 func (s *Server) shareAIPayload(ctx context.Context, r *http.Request, current *share.Share, access share.Access) (map[string]any, error) {
+	memory, err := s.shareMemoryOf(r, access)
+	if err != nil {
+		return nil, err
+	}
+	return s.shareAIPayloadFor(ctx, current, memory)
+}
+
+// shareAIPayloadFor renders the same block for a memory identity the caller
+// already resolved, so one request never mints two guest identities.
+func (s *Server) shareAIPayloadFor(ctx context.Context, current *share.Share, memory shareMemory) (map[string]any, error) {
 	payload := map[string]any{}
 	if s.shares != nil {
 		policy, err := s.shares.PolicyFor(ctx, current.ID)
@@ -95,15 +165,10 @@ func (s *Server) shareAIPayload(ctx context.Context, r *http.Request, current *s
 	payload["web_search"] = map[string]any{"available": available, "label": label}
 	provider, err := s.chatProvider(ctx)
 	payload["vision_available"] = err == nil && ai.VisionAvailable(provider, s.settings())
-	viewer, err := s.shareViewerOf(r, access)
-	if err != nil {
-		return nil, err
-	}
-	memory := shareMemoryPayload(viewer)
-	payload["memory"] = memory
-	if memory["enabled"] == true && current.VideoID != nil && s.store != nil {
+	payload["memory"] = memory.payload()
+	if memory.Key != "" && current.VideoID != nil && s.store != nil {
 		messages, err := s.store.ListShareChatMessages(ctx, current.ID, *current.VideoID,
-			store.ShareViewerKey(viewer), 0)
+			memory.Key, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -135,31 +200,29 @@ func (s *Server) shareHistory(w http.ResponseWriter, r *http.Request, token, vid
 	if !current.AllowAI {
 		return share.NewError(http.StatusForbidden, "分享者未開放這個連結使用 AI。")
 	}
-	viewer, err := s.shareViewerOf(r, access)
+	memory, err := s.shareMemoryOf(r, access)
 	if err != nil {
 		return err
 	}
-	memory := shareMemoryPayload(viewer)
-	if memory["enabled"] != true {
-		// An anonymous visitor has no conversation and gets none.
-		writeJSON(w, http.StatusOK, map[string]any{"messages": []any{}, "deleted": 0, "memory": memory})
+	if memory.Key == "" {
+		// A visitor who never asked has no conversation to read or clear.
+		writeJSON(w, http.StatusOK, map[string]any{"messages": []any{}, "deleted": 0, "memory": memory.payload()})
 		return nil
 	}
-	viewerKey := store.ShareViewerKey(viewer)
 	selected := pointerTextValue(current.VideoID)
 	if method == http.MethodDelete {
-		deleted, err := s.store.ClearShareChatMessages(r.Context(), current.ID, selected, viewerKey)
+		deleted, err := s.store.ClearShareChatMessages(r.Context(), current.ID, selected, memory.Key)
 		if err != nil {
 			return err
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"messages": []any{}, "deleted": deleted, "memory": memory})
+		writeJSON(w, http.StatusOK, map[string]any{"messages": []any{}, "deleted": deleted, "memory": memory.payload()})
 		return nil
 	}
-	messages, err := s.store.ListShareChatMessages(r.Context(), current.ID, selected, viewerKey, 0)
+	messages, err := s.store.ListShareChatMessages(r.Context(), current.ID, selected, memory.Key, 0)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"messages": messages, "memory": memory})
+	writeJSON(w, http.StatusOK, map[string]any{"messages": messages, "memory": memory.payload()})
 	return nil
 }
 
@@ -283,6 +346,13 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 	viewer, err := s.shareViewerOf(r, access)
 	if err != nil {
 		return err
+	}
+	memoryID, err := s.shareMemoryOf(r, access)
+	if err != nil {
+		return err
+	}
+	if memoryID.Key == "" {
+		memoryID.Key = store.GuestViewerKey(s.ensureGuestViewer(w, r))
 	}
 	subtitleRevision := int64(numberOf(video["current_subtitle_revision"]))
 	summaryContext := s.askSummaryContext(ctx, video, &owner)
@@ -480,7 +550,7 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 		"budget_tokens":     requestBudget.Total,
 		"used_tokens":       requestBudget.UsedTokens(),
 	}
-	memory := shareMemoryPayload(viewer)
+	memory := memoryID.payload()
 	stopped := false
 	if cancelled, err := share.Cancelled(ctx, s.store.DB(), current.ID, requestHash); err == nil {
 		stopped = cancelled
@@ -495,14 +565,14 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 			"model": metadata["model"], "usage": map[string]int64{},
 			"usage_id": metadata["usage_id"], "context": turnContext,
 			"metadata": metadata, "memory": memory,
-			"ai": s.shareAskAIPayload(r, current, access),
+			"ai": s.shareAskAIPayload(r, current, memoryID),
 		})
 		return nil
 	}
 	metadata["suggestions"] = suggestions
 	saved := []map[string]any{}
-	if viewer != "" && strings.TrimSpace(answer) != "" {
-		rows, err := s.store.AppendShareChatTurn(ctx, current.ID, selected, store.ShareViewerKey(viewer),
+	if memoryID.Key != "" && strings.TrimSpace(answer) != "" {
+		rows, err := s.store.AppendShareChatTurn(ctx, current.ID, selected, memoryID.Key,
 			question, answer, requestHash, sources, mapsToAny(webResults), turnContext, metadata)
 		if err != nil {
 			notices = append(notices, "這次回答暫時無法保存到對話紀錄。")
@@ -518,15 +588,15 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 		"model": metadata["model"], "usage": usageDetails,
 		"usage_id": metadata["usage_id"], "context": turnContext,
 		"metadata": metadata, "memory": memory,
-		"ai": s.shareAskAIPayload(r, current, access),
+		"ai": s.shareAskAIPayload(r, current, memoryID),
 	})
 	return nil
 }
 
 // shareAskAIPayload refreshes the policy block a reply carries, so the quota
 // the page shows next is the quota after this question.
-func (s *Server) shareAskAIPayload(r *http.Request, current *share.Share, access share.Access) map[string]any {
-	payload, err := s.shareAIPayload(r.Context(), r, current, access)
+func (s *Server) shareAskAIPayload(r *http.Request, current *share.Share, memory shareMemory) map[string]any {
+	payload, err := s.shareAIPayloadFor(r.Context(), current, memory)
 	if err != nil {
 		// The answer already exists; a stale policy block must not turn it into
 		// an error response.

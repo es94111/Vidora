@@ -868,7 +868,7 @@ function shareCaptionData(id = "video-A", settings = {}): any {
     segments: [{ id: 1, ordinal: 0, start_ms: 0, end_ms: 90000, source_text: "Hello", translated_text: "你好" }],
     translation_cues: [], layout: null };
 }
-function guestServer({ password = false, email = false, googleAuthorized = false, subtitles = true, watermark = true, expiry = 60000, initialStatus = 200, caption = shareCaptionData(), duration = 123000, title = malicious, translatedTitle = "測試分享影片", aiPolicy = null, chapters = { enabled: false }, memory = false }: any = {}) {
+function guestServer({ password = false, email = false, googleAuthorized = false, subtitles = true, watermark = true, expiry = 60000, initialStatus = 200, caption = shareCaptionData(), duration = 123000, title = malicious, translatedTitle = "測試分享影片", aiPolicy = null, chapters = { enabled: false }, memory = false, guestMemory = false }: any = {}) {
   const requests: any[] = [];
   let successfulOpens = 0;
   let status = initialStatus;
@@ -887,7 +887,9 @@ function guestServer({ password = false, email = false, googleAuthorized = false
   const stops: any[] = [];
   const memoryPayload = () => memory && Boolean(viewerEmail)
     ? { enabled: true, authenticated: true, scope: "viewer" }
-    : { enabled: false, authenticated: false, scope: "anonymous" };
+    : guestMemory
+      ? { enabled: true, authenticated: false, scope: "guest" }
+      : { enabled: false, authenticated: false, scope: "anonymous" };
   const server = {
     requests, opens: () => successfulOpens, askCalls: () => askCalls, stops,
     deleteCalls: () => deleteCalls,
@@ -1587,15 +1589,34 @@ async function guestAskAiParity() {
   assert.equal(page.el("shareAskWebSearch").checked, false, "Clearing the conversation resets the search choice");
 }
 
+async function guestAnonymousMemory() {
+  const policy = { enabled: true, anonymous: { configured: true, limit: 4, remaining: 3 }, revision: 1 };
+  const server = guestServer({ aiPolicy: policy, guestMemory: true });
+  const page = await guest(server);
+  await page.fire("shareUnlockForm", "submit");
+  assert.equal(page.el("shareAskMemory").textContent, "");
+  assert.match(page.el("shareAskQuota").textContent, /匿名提問剩餘 3 次/,
+    "an anonymous visitor still sees the link's pool quota while keeping a conversation");
+
+  page.el("shareAskQuestion").value = "訪客的問題";
+  await page.fire("shareAskForm", "submit");
+  assert.equal(server.askCalls(), 1);
+  assert.equal(server.messages().length, 2, "an anonymous visitor's answer is saved like a signed-in one");
+  assert.equal(page.el("shareAskHistory").querySelectorAll(".chat-message").length, 2);
+
+  await page.fire("shareAskClear");
+  assert.equal(server.deleteCalls(), 1, "clearing sends the same server delete a signed-in viewer sends");
+  assert.equal(server.messages().length, 0);
+}
+
 async function guestViewerMemory() {
   const policy = { enabled: true, anonymous: { configured: false, limit: null, remaining: null }, revision: 1 };
   const server = guestServer({ aiPolicy: policy, memory: true });
   server.setViewer("member@example.test");
   const page = await guest(server);
   await page.fire("shareUnlockForm", "submit");
-  assert.match(page.el("shareAskMemory").textContent, /已登入：個人對話保存在這個分享連結與影片/);
-  assert.match(page.el("shareAskMemory").textContent, /其他觀看者與一般分享者看不到/);
-  assert.match(page.el("shareAskQuota").textContent, /自己的每月 AI 額度/);
+  assert.equal(page.el("shareAskMemory").textContent, "", "the signed-in memory note is not shown");
+  assert.equal(page.el("shareAskQuota").textContent, "", "the signed-in quota note is not shown");
   assert.equal(page.el("shareAskHistory").children.length, 0);
 
   page.el("shareAskQuestion").value = "第一個問題";
@@ -2482,6 +2503,7 @@ if (!process.argv.includes("--owner-only")) {
   await guestChapters();
   await guestAskSuggestions();
   await guestAskAiParity();
+  await guestAnonymousMemory();
   await guestViewerMemory();
   await guestAskTokenVisibility();
   await guestCaptionDefaultsAndPreferences();

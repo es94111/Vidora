@@ -145,8 +145,6 @@ func APIAllowed(ctx context.Context, handle *store.Store, email, method, path st
 // Policy is the membership settings row.
 type Policy struct {
 	RegistrationOpen bool
-	// GuestMonthlyLimit is nil when the global guest allowance is unlimited.
-	GuestMonthlyLimit *int
 }
 
 // Settings reads the membership policy.
@@ -157,19 +155,12 @@ func Settings(ctx context.Context, handle *store.Store) (Policy, error) {
 // SettingsWithin reads the membership policy on a caller-held connection.
 func SettingsWithin(ctx context.Context, queryer Queryer) (Policy, error) {
 	var open int
-	var limit sql.NullInt64
 	err := queryer.QueryRowContext(ctx,
-		"SELECT registration_open, guest_monthly_limit FROM membership_settings WHERE id = 1").
-		Scan(&open, &limit)
+		"SELECT registration_open FROM membership_settings WHERE id = 1").Scan(&open)
 	if err != nil {
 		return Policy{}, err
 	}
-	policy := Policy{RegistrationOpen: open != 0}
-	if limit.Valid {
-		value := int(limit.Int64)
-		policy.GuestMonthlyLimit = &value
-	}
-	return policy, nil
+	return Policy{RegistrationOpen: open != 0}, nil
 }
 
 // EnsureAccount atomically admits an existing account, a protected deployment
@@ -239,60 +230,15 @@ func EnsureAccount(ctx context.Context, handle *store.Store, email string, envir
 	return admitted, nil
 }
 
-// GuestLimitWithin resolves the guest monthly allowance on the caller's
-// transaction. A nil limit means unlimited; zero means no AI calls at all.
-func GuestLimitWithin(ctx context.Context, queryer Queryer, email string) (*int, error) {
-	var mode sql.NullString
-	var limit sql.NullInt64
-	err := queryer.QueryRowContext(ctx,
-		"SELECT guest_quota_mode, guest_monthly_limit FROM admin_users WHERE email = ?",
-		strings.ToLower(strings.TrimSpace(email))).Scan(&mode, &limit)
-	switch {
-	case errors.Is(err, sql.ErrNoRows) || missingTable(err):
-		mode = sql.NullString{}
-	case err != nil:
-		return nil, err
-	}
-	var global sql.NullInt64
-	if err := queryer.QueryRowContext(ctx,
-		"SELECT guest_monthly_limit FROM membership_settings WHERE id = 1").Scan(&global); err != nil {
-		return nil, err
-	}
-	if !mode.Valid || mode.String == "inherit" {
-		if !global.Valid {
-			return nil, nil
-		}
-		value := int(global.Int64)
-		return &value, nil
-	}
-	if mode.String == "unlimited" {
-		return nil, nil
-	}
-	value := 0
-	if limit.Valid {
-		value = int(limit.Int64)
-	}
-	return &value, nil
-}
-
-// EffectiveGuestLimit resolves the allowance for an account.
-func EffectiveGuestLimit(ctx context.Context, handle *store.Store, email string) (*int, error) {
-	return GuestLimitWithin(ctx, handle.DB(), email)
-}
-
 // UpdateSettings changes the global membership policy. Only a full admin may.
-func UpdateSettings(ctx context.Context, handle *store.Store, actor string, registrationOpen bool, guestMonthlyLimit *int) (Policy, error) {
+func UpdateSettings(ctx context.Context, handle *store.Store, actor string, registrationOpen bool) (Policy, error) {
 	if !IsFullAdmin(ctx, handle, actor) {
 		return Policy{}, &store.ValidationError{Reason: "只有完整管理員可以變更會員政策。"}
 	}
 	now := handle.Timestamp()
-	var limit any
-	if guestMonthlyLimit != nil {
-		limit = *guestMonthlyLimit
-	}
 	_, err := handle.DB().ExecContext(ctx,
-		"UPDATE membership_settings SET registration_open = ?, guest_monthly_limit = ?, updated_at = ? WHERE id = 1",
-		boolToInt(registrationOpen), limit, now)
+		"UPDATE membership_settings SET registration_open = ?, updated_at = ? WHERE id = 1",
+		boolToInt(registrationOpen), now)
 	if err != nil {
 		return Policy{}, err
 	}

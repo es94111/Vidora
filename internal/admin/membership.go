@@ -26,7 +26,7 @@ func (s *Service) SaveMembershipSettings(ctx context.Context, actor string, payl
 	if !account.IsFullAdmin(ctx, s.Store, actor) {
 		return nil, New(403, "只有完整管理員可以變更會員政策。")
 	}
-	if payload == nil || len(payload) != 2 {
+	if payload == nil || len(payload) != 1 {
 		return nil, New(400, "會員政策格式不正確。")
 	}
 	rawOpen, present := payload["registration_open"]
@@ -37,34 +37,18 @@ func (s *Service) SaveMembershipSettings(ctx context.Context, actor string, payl
 	if !ok {
 		return nil, New(400, "註冊狀態必須是布林值。")
 	}
-	rawLimit, present := payload["guest_monthly_limit"]
-	if !present {
-		return nil, New(400, "會員政策格式不正確。")
-	}
-	var limit *int
-	if rawLimit != nil {
-		value, err := Integer(rawLimit, "登入訪客全站每月額度", 0, 1_000_000_000)
-		if err != nil {
-			return nil, err
-		}
-		limit = &value
-	}
 	now := s.Store.Timestamp()
-	var stored any
-	if limit != nil {
-		stored = *limit
-	}
 	transaction, err := s.Store.DB().BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer transaction.Rollback()
 	if _, err := transaction.ExecContext(ctx,
-		"UPDATE membership_settings SET registration_open = ?, guest_monthly_limit = ?, updated_at = ? WHERE id = 1",
-		booleanInt(open), stored, now); err != nil {
+		"UPDATE membership_settings SET registration_open = ?, updated_at = ? WHERE id = 1",
+		booleanInt(open), now); err != nil {
 		return nil, err
 	}
-	detail := fmt.Sprintf("registration_open=%d; guest_monthly_limit=%s", booleanInt(open), sqlLimit(limit))
+	detail := fmt.Sprintf("registration_open=%d", booleanInt(open))
 	if err := Audit(ctx, transaction, actor, "membership.settings.update", "global", detail); err != nil {
 		return nil, err
 	}
@@ -79,14 +63,7 @@ func (s *Service) SaveMembershipSettings(ctx context.Context, actor string, payl
 }
 
 func membershipView(policy account.Policy) map[string]any {
-	var limit any
-	if policy.GuestMonthlyLimit != nil {
-		limit = *policy.GuestMonthlyLimit
-	}
-	return map[string]any{
-		"registration_open":   policy.RegistrationOpen,
-		"guest_monthly_limit": limit,
-	}
+	return map[string]any{"registration_open": policy.RegistrationOpen}
 }
 
 func booleanInt(value bool) int {
@@ -94,11 +71,4 @@ func booleanInt(value bool) int {
 		return 1
 	}
 	return 0
-}
-
-func sqlLimit(limit *int) string {
-	if limit == nil {
-		return "None"
-	}
-	return fmt.Sprint(*limit)
 }

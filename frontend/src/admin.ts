@@ -984,10 +984,6 @@ function listRows(section: any, items: any) {
       if (user.admin_role || user.is_admin) access.append(badge(ROLE_LABELS[user.admin_role] || "完整管理員", "teal"));
       access.append(badge(({ admin: "產品管理員", user: "使用者", guest: "訪客" } as any)[user.membership_role] || "使用者", "muted"));
       const quota = quotaCell(user);
-      if (user.membership_role === "guest") {
-        const guestLimit = user.guest_effective_limit == null ? "不限" : number(user.guest_effective_limit);
-        quota.append(element("span", "cell-secondary", `訪客額度 · ${guestLimit} / 月`));
-      }
       return [identity, access, quota, number(user.video_count), utcDate(user.last_login_at), canManageUser(user) ? actionGroup(
         button("編輯", () => openUserEditor(user)),
         canView("activity") && button("活動紀錄", () => userActivity(user.email)),
@@ -1411,24 +1407,14 @@ function openUserEditor(user: any = null) {
   const roleNote = element("p", "inline-note", staff ? `部署角色：${ROLE_LABELS[user.admin_role] || "完整管理員"}（由部署環境指定，無法在此變更）。` : "部署管理角色只能透過環境設定授予，無法在此提升。");
   const fields = [email.node, name.node, limit.node, enabled.node, roleNote];
   const memberRole = inputField("membership_role", "產品會員身分", user?.membership_role || "user", { choices: [["user", "使用者"], ["guest", "登入訪客"]] });
-  const guestQuotaMode = inputField("guest_quota_mode", "訪客個人額度", user?.guest_quota_mode || "inherit", { choices: [["inherit", "沿用全站預設"], ["limited", "自訂每月上限"], ["unlimited", "不限次數"]], help: "訪客額度不影響既有使用者／管理員配額；0 代表禁止新請求。" });
-  const guestQuota = inputField("guest_monthly_limit", "訪客自訂每月上限", user?.guest_monthly_limit ?? "", { type: "number", min: 0, max: 1_000_000_000, step: 1, placeholder: "整數（0 也有效）" });
   const isFullAdmin = adminState.session?.admin_role === "admin";
   if (isFullAdmin && !staff) {
-    fields.push(memberRole.node, guestQuotaMode.node, guestQuota.node);
-    const updateGuestLimitVisibility = () => { guestQuota.node.hidden = memberRole.input.value !== "guest" || guestQuotaMode.input.value !== "limited"; };
-    memberRole.input.addEventListener("change", updateGuestLimitVisibility);
-    guestQuotaMode.input.addEventListener("change", updateGuestLimitVisibility);
-    updateGuestLimitVisibility();
+    fields.push(memberRole.node);
   }
-  showEditor(user ? "編輯使用者" : "新增使用者", "停用不刪除既有資料。一般使用者與管理員保留既有每月 AI 額度；登入訪客另用全站預設或個人覆寫。", fields, async () => {
+  showEditor(user ? "編輯使用者" : "新增使用者", "停用不刪除既有資料。所有成員（含登入訪客）共用同一套「每月 AI 請求額度」。", fields, async () => {
     const body: any = { display_name: name.input.value.trim(), enabled: Boolean(enabled.input.checked), monthly_limit: parseQuota(limit.input) };
     if (isFullAdmin && !staff) {
       body.membership_role = memberRole.input.value;
-      if (memberRole.input.value === "guest") {
-        body.guest_quota_mode = guestQuotaMode.input.value;
-        if (guestQuotaMode.input.value === "limited") body.guest_monthly_limit = parseQuota(guestQuota.input);
-      }
     }
     if (!user) body.email = email.input.value.trim();
     if (user && !user.is_admin && user.enabled && !body.enabled && !await askConfirm("停用此使用者？", `${user.email} 將無法繼續使用工作區。既有影片與檔案仍會保留，可隨時重新啟用帳號。`, "確認停用")) return false;
@@ -1439,19 +1425,18 @@ function openUserEditor(user: any = null) {
 
 function renderMembershipSettings(settings: any) {
   const panel = element("section", "panel membership-policy");
-  panel.append(panelHeading("註冊與訪客預設", "關閉註冊只會阻擋新帳號；既有啟用帳號仍可登入。"));
+  panel.append(panelHeading("註冊設定", "關閉註冊只會阻擋新帳號；既有啟用帳號仍可登入。"));
   const fields = element("div", "form-grid");
   const registration = checkboxField("registration_open", "開放新帳號註冊", settings.registration_open);
-  const limit = inputField("guest_monthly_limit", "訪客全站每月 AI 額度", settings.guest_monthly_limit ?? "", { type: "number", min: 0, max: 1_000_000_000, step: 1, placeholder: "留白代表不限", help: "預設為 10；0 代表不可用，留白代表不限。登入訪客在分享頁使用 Ask AI 時依此額度計算。" });
-  fields.append(registration.node, limit.node);
+  fields.append(registration.node);
   const save = button("儲存會員政策", async (event: any) => {
     const trigger = event.currentTarget;
     trigger.disabled = true;
     try {
       await api("/api/admin/membership/settings", { method: "POST", body: {
-        registration_open: registration.input.checked, guest_monthly_limit: parseQuota(limit.input),
+        registration_open: registration.input.checked,
       } });
-      showNotice("已更新註冊與訪客額度政策。", "success");
+      showNotice("已更新註冊政策。", "success");
       loadSection();
     } catch (error: any) { showNotice(error.message, "error"); }
     finally { trigger.disabled = false; }

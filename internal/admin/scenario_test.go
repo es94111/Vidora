@@ -117,8 +117,7 @@ func TestListUsersFilters(t *testing.T) {
 	service := adminStore(t, nil)
 	ctx := context.Background()
 	if _, err := service.SaveUser(ctx, adminStaff, map[string]any{
-		"email": adminOwner, "membership_role": "guest", "guest_quota_mode": "limited",
-		"guest_monthly_limit": 5}, nil); err != nil {
+		"email": adminOwner, "membership_role": "guest"}, nil); err != nil {
 		t.Fatalf("create guest: %v", err)
 	}
 	guests, err := service.ListUsers(ctx, map[string]string{"membership_role": "guest"})
@@ -167,15 +166,12 @@ func TestSaveUserRejectsReservedFieldsAndStaffChanges(t *testing.T) {
 	}
 }
 
-func TestSaveUserValidatesQuotaMode(t *testing.T) {
+func TestSaveUserValidatesMembership(t *testing.T) {
 	t.Setenv("VIDORA_ADMIN_EMAILS", adminStaff)
 	service := adminStore(t, nil)
 	ctx := context.Background()
 	for _, payload := range []map[string]any{
 		{"email": adminOwner, "membership_role": "owner"},
-		{"email": adminOwner, "guest_quota_mode": "sometimes"},
-		{"email": adminOwner, "guest_quota_mode": "limited"},
-		{"email": adminOwner, "guest_quota_mode": "limited", "guest_monthly_limit": true},
 		{"email": "not-an-email"},
 	} {
 		if _, err := service.SaveUser(ctx, adminStaff, payload, nil); StatusOf(err) != 400 {
