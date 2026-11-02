@@ -380,7 +380,7 @@ const server = createServer(async (req: any, res: any) => {
     const url = new URL(req.url, "http://127.0.0.1");
     const path = url.pathname;
     const assets: any = { "/admin": ["admin.html", "text/html; charset=utf-8"], "/static/admin.js": ["admin.js", "text/javascript; charset=utf-8"], "/static/admin-operations.js": ["admin-operations.js", "text/javascript; charset=utf-8"], "/static/admin-updates.js": ["admin-updates.js", "text/javascript; charset=utf-8"], "/static/admin.css": ["admin.css", "text/css; charset=utf-8"], "/static/favicon.svg": ["favicon.svg", "image/svg+xml"] };
-    if (["/static/timezone.js", "/static/timezone.css"].includes(path)) assets[path] = [path.split("/").at(-1), path.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8"];
+    if (["/static/timezone.js", "/static/timezone.css", "/static/theme.js", "/static/theme.css"].includes(path)) assets[path] = [path.split("/").at(-1), path.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8"];
     if (assets[path]) {
       res.writeHead(200, { "Content-Type": assets[path][1] });
       res.end(readFileSync(join(ROOT, "static", assets[path][0])));

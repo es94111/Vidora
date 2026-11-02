@@ -5,6 +5,8 @@
 //   * the viewer-facing pages never re-add watch-event or Ask AI retention
 //     disclosures (see AGENTS.md),
 //   * every element a script touches exists in its page,
+//   * the light/dark theme switch stays wired and every palette keeps its
+//     contrast (the workspace no longer pins "dark in every OS theme"),
 //   * the shared workspace theme and caption engine stay wired.
 // Usage: node tests/frontend/markup-contract.ts
 import assert from "node:assert/strict";
@@ -72,6 +74,32 @@ const idsOf = (markup: any) => new Set(markup.tags.map((node: any) => node.attrs
 
 function cssFontSizes(css: any) {
   return [...css.matchAll(/font-size:(\d+(?:\.\d+)?)px/g)].map((match) => Number(match[1]));
+}
+
+/** Reads `--token:#hex` declarations out of the first block opened by `marker`. */
+function palette(css: string, marker: string): Record<string, string> {
+  const start = css.indexOf(marker);
+  assert.ok(start >= 0, `missing ${marker}`);
+  const open = css.indexOf("{", start);
+  const block = css.slice(open + 1, css.indexOf("}", open));
+  const values: Record<string, string> = {};
+  for (const match of block.matchAll(/(--[a-z0-9-]+):\s*(#[0-9a-fA-F]{3,8})/g)) values[match[1]] = match[2];
+  return values;
+}
+
+/** WCAG relative luminance of a #rgb / #rrggbb / #rrggbbaa colour. */
+function luminance(hex: string): number {
+  const full = hex.length === 4 ? "#" + [...hex.slice(1)].map((c) => c + c).join("") : hex.slice(0, 7);
+  const channels = [1, 3, 5]
+    .map((offset) => parseInt(full.slice(offset, offset + 2), 16) / 255)
+    .map((channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+/** WCAG contrast ratio between two colours. */
+function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
 }
 
 const cases: any[] = [];
@@ -147,8 +175,8 @@ test("the guest login page reuses the shared challenge", () => {
   assert.ok(!source.includes('action="/auth/google"'), "the form must not post before the challenge is ready");
   assert.ok(controls.has("loginChallenge"));
   assert.equal(controls.get("shareLoginBack").attrs.href, "./");
-  const scripts = markup.tags.filter((node) => node.tag === "script").map((node) => node.attrs.src);
-  assert.deepEqual(scripts, ["/static/login.js"]);
+  const scripts = markup.tags.filter((node) => node.tag === "script" && node.attrs.src).map((node) => node.attrs.src);
+  assert.deepEqual(scripts, ["/static/theme.js", "/static/login.js"]);
   assert.ok(source.includes('name="referrer" content="no-referrer"'));
   assert.ok(!source.includes("加入允許名單"), "allow-list copy is not part of the guest flow");
   const script = STATIC("share.js");
@@ -180,9 +208,9 @@ test("the guest page is a separate local read-only page", () => {
   const source = STATIC("share.html");
   const markup = parseMarkup(source);
   assert.ok(source.includes('lang="zh-Hant"'));
-  const scripts = markup.tags.filter((node) => node.tag === "script").map((node) => node.attrs.src);
+  const scripts = markup.tags.filter((node) => node.tag === "script" && node.attrs.src).map((node) => node.attrs.src);
   assert.deepEqual(scripts, [
-    "/static/timezone.js", "/static/update-notice.js", "/static/captions.js", "/static/chapters.js",
+    "/static/timezone.js", "/static/update-notice.js", "/static/theme.js", "/static/captions.js", "/static/chapters.js",
     "/static/player-controls.js", "/static/watch-activity.js", "/static/share.js",
   ]);
   assert.ok(source.includes('href="/static/captions.css" data-vidora-captions'));
@@ -219,6 +247,7 @@ test("the guest page is a separate local read-only page", () => {
   for (const node of markup.tags) {
     if (node.tag !== "link" && node.tag !== "script") continue;
     const url = node.attrs.href ?? node.attrs.src;
+    if (!url) continue; // the inline theme boot carries no URL (and must stay inline, never remote)
     assert.ok(url.startsWith("/static/"), `guest assets must be local: ${url}`);
     assert.ok(readFileSync(join(root, url.replace(/^\//, ""))), `missing asset ${url}`);
   }
@@ -629,7 +658,7 @@ test("the workspace layout keeps its readable type scale and toolbar", () => {
   assert.equal(lastAction.attrs.id, "deleteVideoButton", "the destructive entry comes last");
 });
 
-test("the workspace dock and dialogs share the dark shell", () => {
+test("the workspace dock and dialogs share one theme shell", () => {
   const css = STATIC("app.css");
   const script = STATIC("app.js");
   const elements = parseMarkup(STATIC("index.html")).tags;
@@ -646,8 +675,8 @@ test("the workspace dock and dialogs share the dark shell", () => {
   }
   const settings = elements.find((node) => node.attrs.id === "settingsCard");
   assert.ok("hidden" in settings.attrs, "the chat is the default tab");
-  assert.ok(!css.includes("prefers-color-scheme"),
-    "the workspace is dark in every OS theme; dialogs must not flip to light");
+  assert.ok(!STATIC("share-manager.css").includes("color-scheme"),
+    "the share dialog must follow the page theme instead of forcing one");
   const dialogs = elements.filter((node) => node.tag === "dialog");
   assert.ok(dialogs.length >= 12);
   for (const node of dialogs) {
@@ -689,6 +718,58 @@ test("the workspace scripts avoid unsafe HTML sinks", () => {
       .map((match) => Number(match[1]));
     assert.ok(sizes.length, `${selector} needs a readable size`);
     assert.ok(Math.min(...sizes) >= 12, `${selector} is too small to read`);
+  }
+});
+
+test("every page switches theme with the browser and keeps its contrast", () => {
+  // Product decision: each page offers one 自動 / 亮色 / 暗色 switch (自動 follows
+  // the browser's colour scheme live). The dark palette must carry no light
+  // surfaces, the light palette no dark ones, and body text keeps >= 4.5:1 on
+  // every surface it sits on in both palettes.
+  const pages = ["home.html", "index.html", "share.html", "admin.html", "login.html", "share-login.html", "history.html"];
+  for (const name of pages) {
+    const source = STATIC(name);
+    assert.ok(source.includes('href="/static/theme.css"'), `${name} must load theme.css`);
+    assert.ok(source.includes('src="/static/theme.js"'), `${name} must load theme.js`);
+    assert.ok(source.includes("data-theme-toggle"), `${name} needs the theme switch button`);
+    assert.ok(source.includes('localStorage.getItem("vidora-theme")'),
+      `${name} must apply the saved theme before first paint`);
+    assert.ok(source.includes("(prefers-color-scheme: light)"),
+      `${name} must follow the browser while the mode is 自動`);
+  }
+  const script = STATIC("theme.js");
+  for (const sink of ["innerHTML", "outerHTML", "document.write", "insertAdjacentHTML", "eval("]) {
+    assert.ok(!script.includes(sink), `theme.js must not use ${sink}`);
+  }
+  assert.ok(script.includes('matchMedia("(prefers-color-scheme: light)")'),
+    "theme.js must live-sync with the browser while the mode is 自動");
+  assert.ok(script.includes('addEventListener("change"'), "theme.js must follow OS theme changes");
+  assert.ok(script.includes('"vidora-theme"'), "the theme preference must persist under vidora-theme");
+
+  const dark = palette(STATIC("app.css"), ":root{");
+  const light = palette(STATIC("theme.css"), 'html[data-theme="light"]{');
+  for (const token of ["--bg", "--panel", "--surface", "--raised", "--field", "--sunken",
+    "--chip", "--bubble", "--code-bg", "--toast-bg"]) {
+    assert.ok(luminance(dark[token]) < 0.2, `暗色模式 ${token}=${dark[token]} must stay a dark surface, never white`);
+    assert.ok(luminance(light[token]) > 0.6, `亮色模式 ${token}=${light[token]} must stay a light surface, never dark`);
+  }
+  for (const token of ["--text", "--text-2", "--text-3", "--text-body"]) {
+    assert.ok(luminance(dark[token]) > 0.25, `暗色模式 ${token} must be light ink on dark surfaces`);
+    assert.ok(luminance(light[token]) < 0.25, `亮色模式 ${token} must be dark ink on light surfaces`);
+  }
+  const pairs: Array<[string, string]> = [
+    ["--text", "--bg"], ["--text", "--panel"], ["--text", "--surface"], ["--text", "--raised"], ["--text", "--field"],
+    ["--text-2", "--bg"], ["--text-2", "--panel"], ["--text-2", "--surface"], ["--text-2", "--raised"],
+    ["--text-3", "--bg"], ["--text-3", "--panel"], ["--text-3", "--surface"], ["--text-3", "--raised"],
+    ["--text-body", "--bubble"], ["--text-info", "--tint"], ["--on-soft", "--accent-soft"], ["--on-accent", "--accent-solid"],
+    ["--link-ink", "--surface"], ["--accent-ink", "--panel"], ["--danger-text", "--danger-bg"], ["--warn-text", "--warn-bg"],
+    ["--ok-ink", "--tint"], ["--mark-ink", "--mark-bg"], ["--missing-ink", "--bubble"],
+  ];
+  for (const [mode, values] of [["暗色", dark], ["亮色", light]] as Array<[string, Record<string, string>]>) {
+    for (const [ink, surface] of pairs) {
+      const ratio = contrast(values[ink], values[surface]);
+      assert.ok(ratio >= 4.5, `${mode} ${ink}=${values[ink]} on ${surface}=${values[surface]} is only ${ratio.toFixed(2)}:1`);
+    }
   }
 });
 

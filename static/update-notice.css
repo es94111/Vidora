@@ -1,3 +1,15 @@
+/*
+ * Workspace update notice. The dark values below are local to this widget
+ * (it also appears on pages without app.css); theme.css flips them to light.
+ */
+:root {
+  --notice-bg: #112326;
+  --notice-border: #477c73;
+  --notice-ink: #f4f8f7;
+  --notice-btn-bg: #173d38;
+  --notice-btn-border: #76b9aa;
+  --notice-focus: #c5f5e8;
+}
 .vidora-update-notice {
   position: fixed;
   z-index: 10000;
@@ -5,10 +17,10 @@
   box-sizing: border-box;
   width: min(540px, calc(100vw - 32px));
   padding: 16px;
-  border: 1px solid #477c73;
+  border: 1px solid var(--notice-border);
   border-radius: 12px;
-  background: #112326;
-  color: #f4f8f7;
+  background: var(--notice-bg);
+  color: var(--notice-ink);
   box-shadow: 0 8px 32px #0006;
   font: 14px/1.6 system-ui, sans-serif;
   text-align: start;
@@ -19,14 +31,14 @@
 .vidora-update-actions button {
   min-height: 44px;
   padding: 8px 12px;
-  border: 1px solid #76b9aa;
+  border: 1px solid var(--notice-btn-border);
   border-radius: 8px;
-  background: #173d38;
-  color: #f4f8f7;
+  background: var(--notice-btn-bg);
+  color: var(--notice-ink);
   font: inherit;
   cursor: pointer;
 }
-.vidora-update-actions button:focus-visible { outline: 3px solid #c5f5e8; outline-offset: 3px; }
+.vidora-update-actions button:focus-visible { outline: 3px solid var(--notice-focus); outline-offset: 3px; }
 .vidora-update-actions button:disabled { opacity: .6; cursor: wait; }
 @media (max-width: 480px) {
   .vidora-update-notice { inset-inline: 8px; width: calc(100vw - 16px); padding: 12px; }
