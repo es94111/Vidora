@@ -354,8 +354,7 @@ test("the share Ask AI policy and viewer controls stay wired", () => {
     "frame_data_url: frame", "sequence !== askSeq", "status === 409", "status === 429 || status === 403",
     "requestDelete(", 'method: "DELETE"', "normalizeAskMemory", "applyShareAi",
     "appendAskMessage", "normalizeAskMessages(result.messages)", "chat-message", "chat-answer",
-    "chat-usage", "chat-copy-button", "source-list",
-    "目前未登入：個人對話只留在這一頁"]) {
+    "chat-usage", "chat-copy-button", "source-list"]) {
     assert.ok(script.includes(token), `share.js lost ${token}`);
   }
   assert.ok(!script.split("askHistory")[0].split("shareAi").pop()!.includes("localStorage"),
@@ -780,7 +779,8 @@ test("the viewer-facing pages never disclose watch-event retention", () => {
   // so none of it is re-added to a viewer-facing page.
   const forbidden = ["觀看事件", "管理紀錄", "本次觀看有效至", "保存 90 天", "活動紀錄",
     "已登入：使用自己的每月 AI 額度", "已登入：個人對話保存在這個分享連結",
-    "個人對話與管理提問紀錄分開保存", "送出時自動附上整部逐字稿"];
+    "個人對話與管理提問紀錄分開保存", "送出時自動附上整部逐字稿",
+    "目前未登入：個人對話只留在這一頁"];
   for (const name of ["index.html", "share.html", "app.js", "share.js", "share-manager.js", "app.css", "share.css"]) {
     const body = STATIC(name);
     for (const token of forbidden) {

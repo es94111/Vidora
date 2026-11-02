@@ -163,7 +163,8 @@ func TestShareAskPolicyMemoryAndHistory(t *testing.T) {
 		t.Fatalf("anonymous pool = %v", anonymous)
 	}
 
-	// A signed-out visitor gets an answer but no conversation.
+	// A signed-out visitor keeps the turn under a guest cookie key, exactly
+	// like a signed-in visitor keeps one under their viewer key.
 	guest := fixture.do(http.MethodPost, "/s/"+token+"/ai",
 		`{"question":"匿名的問題","request_id":"request-guest","snapshot_time_ms":0}`,
 		map[string]string{share.ViewCookie: view})
@@ -174,11 +175,21 @@ func TestShareAskPolicyMemoryAndHistory(t *testing.T) {
 	if err := json.Unmarshal(guest.Body.Bytes(), &guestReply); err != nil {
 		t.Fatalf("decode guest reply: %v", err)
 	}
-	if messages, _ := guestReply["messages"].([]any); len(messages) != 0 {
+	if messages, _ := guestReply["messages"].([]any); len(messages) != 2 {
 		t.Fatalf("anonymous memory = %v", messages)
 	}
-	if memory, _ := guestReply["memory"].(map[string]any); memory == nil || memory["enabled"] != false {
+	if memory, _ := guestReply["memory"].(map[string]any); memory == nil || memory["enabled"] != true ||
+		memory["authenticated"] != false || memory["scope"] != "guest" {
 		t.Fatalf("anonymous memory state = %v", guestReply["memory"])
+	}
+	guestID := ""
+	for _, header := range guest.Result().Header.Values("Set-Cookie") {
+		if strings.HasPrefix(header, guestCookieName+"=") {
+			guestID = strings.SplitN(strings.SplitN(header, ";", 2)[0], "=", 2)[1]
+		}
+	}
+	if !guestIDPattern.MatchString(guestID) {
+		t.Fatalf("guest cookie = %q", guestID)
 	}
 
 	// A signed-in visitor keeps the turn under their own viewer key.
@@ -203,8 +214,9 @@ func TestShareAskPolicyMemoryAndHistory(t *testing.T) {
 		t.Fatalf("member memory state = %v", savedReply["memory"])
 	}
 
-	cookies := map[string]string{share.ViewCookie: view, login.Name: login.Value}
-	history := fixture.do(http.MethodGet, "/s/"+token+"/ai", "", cookies)
+	// Each visitor reloads their own conversation after a fresh page load.
+	memberCookies := map[string]string{share.ViewCookie: view, login.Name: login.Value}
+	history := fixture.do(http.MethodGet, "/s/"+token+"/ai", "", memberCookies)
 	if history.Code != http.StatusOK {
 		t.Fatalf("history = %d %s", history.Code, history.Body.String())
 	}
@@ -215,8 +227,16 @@ func TestShareAskPolicyMemoryAndHistory(t *testing.T) {
 	if items, _ := historyReply["messages"].([]any); len(items) != 2 {
 		t.Fatalf("history messages = %v", items)
 	}
+	guestCookies := map[string]string{share.ViewCookie: view, guestCookieName: guestID}
+	guestHistory := fixture.do(http.MethodGet, "/s/"+token+"/ai", "", guestCookies)
+	if err := json.Unmarshal(guestHistory.Body.Bytes(), &historyReply); err != nil {
+		t.Fatalf("decode guest history: %v", err)
+	}
+	if items, _ := historyReply["messages"].([]any); len(items) != 2 {
+		t.Fatalf("restored guest history = %v", items)
+	}
 
-	cleared := fixture.do(http.MethodDelete, "/s/"+token+"/ai", "", cookies)
+	cleared := fixture.do(http.MethodDelete, "/s/"+token+"/ai", "", guestCookies)
 	if cleared.Code != http.StatusOK {
 		t.Fatalf("clear = %d %s", cleared.Code, cleared.Body.String())
 	}
@@ -227,15 +247,23 @@ func TestShareAskPolicyMemoryAndHistory(t *testing.T) {
 	if clearReply["deleted"] != float64(2) {
 		t.Fatalf("deleted = %v", clearReply["deleted"])
 	}
-	after := fixture.do(http.MethodGet, "/s/"+token+"/ai", "", cookies)
+	after := fixture.do(http.MethodGet, "/s/"+token+"/ai", "", guestCookies)
 	if err := json.Unmarshal(after.Body.Bytes(), &historyReply); err != nil {
 		t.Fatalf("decode history: %v", err)
 	}
 	if items, _ := historyReply["messages"].([]any); len(items) != 0 {
-		t.Fatalf("cleared history = %v", items)
+		t.Fatalf("cleared guest history = %v", items)
 	}
 
-	// A signed-out visitor reads and clears nothing.
+	// Clearing one visitor never touches the other, and a visitor who never
+	// asked has nothing to read or clear.
+	memberHistory := fixture.do(http.MethodGet, "/s/"+token+"/ai", "", memberCookies)
+	if err := json.Unmarshal(memberHistory.Body.Bytes(), &historyReply); err != nil {
+		t.Fatalf("decode member history: %v", err)
+	}
+	if items, _ := historyReply["messages"].([]any); len(items) != 2 {
+		t.Fatalf("member history after guest clear = %v", items)
+	}
 	anonymousHistory := fixture.do(http.MethodGet, "/s/"+token+"/ai", "",
 		map[string]string{share.ViewCookie: view})
 	if err := json.Unmarshal(anonymousHistory.Body.Bytes(), &historyReply); err != nil {
