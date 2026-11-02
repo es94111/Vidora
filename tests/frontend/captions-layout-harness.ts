@@ -1,5 +1,5 @@
 // Optional Node 22+ / local Chrome regression (no downloads):
-// CHROME_BIN=/path/to/chrome node tests/frontend/captions-layout-harness.mjs
+// CHROME_BIN=/path/to/chrome node tests/frontend/captions-layout-harness.ts
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -8,6 +8,12 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+
+declare global {
+  var VidoraCaptions: any;
+  var captionNativeFixture: any;
+  var captionNativeCanvas: any;
+}
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const chrome = process.env.CHROME_BIN || [
@@ -19,7 +25,7 @@ assert.ok(chrome, "Set CHROME_BIN to a locally installed Chrome/Chromium; no dep
 // internal/captions/style_fixture_test.go.
 const schema = JSON.parse(readFileSync(join(root, "tests/frontend/fixtures/captions-schema.json"), "utf8"));
 const profile = join(root, `.caption-layout-browser-${process.pid}`);
-const assets = new Map([
+const assets = new Map<any, any>([
   ["/captions.js", ["text/javascript", readFileSync(join(root, "static/captions.js"))]],
   ["/captions.css", ["text/css", readFileSync(join(root, "static/captions.css"))]],
   ["/", ["text/html", '<!doctype html><meta charset="utf-8"><link rel="stylesheet" data-vidora-captions href="/captions.css"><script src="/captions.js"></script>']],
@@ -29,16 +35,16 @@ const server = createServer((request, response) => {
   response.writeHead(asset ? 200 : 404, { "Content-Type": asset?.[0] || "text/plain" });
   response.end(asset?.[1] || "Not found");
 });
-let browser;
-let socket;
+let browser: any;
+let socket: any;
 let profileCreated = false;
 
-async function connect(url) {
+async function connect(url: any) {
   socket = new WebSocket(url);
   await once(socket, "open");
   let nextId = 0;
   const pending = new Map();
-  socket.addEventListener("message", (event) => {
+  socket.addEventListener("message", (event: any) => {
     const message = JSON.parse(event.data);
     if (!pending.has(message.id)) return;
     const { resolve, reject, timer } = pending.get(message.id);
@@ -52,7 +58,7 @@ async function connect(url) {
     }
     pending.clear();
   });
-  return (method, params = {}) => new Promise((resolve, reject) => {
+  return (method: any, params = {}) => new Promise<any>((resolve, reject) => {
     const id = ++nextId;
     const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Chrome timed out: ${method}`)); }, 60000);
     pending.set(id, { resolve, reject, timer });
@@ -60,12 +66,12 @@ async function connect(url) {
   });
 }
 
-async function layoutChecks(schema) {
+async function layoutChecks(schema: any) {
   const checks = [];
-  const require = (condition, message) => { if (!condition) throw new Error(message); };
+  const require = (condition: any, message: any) => { if (!condition) throw new Error(message); };
   const settle = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  const defaults = Object.fromEntries(schema.fields.map((field) => [field.key, field.default]));
-  const fixture = (config = {}) => {
+  const defaults = Object.fromEntries(schema.fields.map((field: any) => [field.key, field.default]));
+  const fixture = (config: any = {}) => {
     const container = document.createElement("div");
     container.id = "caption-layout-fixture";
     Object.assign(container.style, { position: "relative", width: `${config.width || 640}px`,
@@ -91,7 +97,7 @@ async function layoutChecks(schema) {
       segments: [{ id: 1, start_ms: 0, end_ms: 45000, source_text: sourceText, translated_text: translatedText }],
       layout: config.approved ? { layouts: [{ cue_id: 1, source_lines: config.sourceLines || [sourceText],
         translated_lines: config.translatedLines || [translatedText] }] } : null };
-    const track = config.nativeTrack ? document.createElement("track") : null;
+    const track: any = config.nativeTrack ? document.createElement("track") : null;
     if (track) { track.kind = "subtitles"; player.append(track); }
     const engine = VidoraCaptions.create({ player, overlay, source, translation, track, container, schema, data });
     engine.apply();
@@ -106,13 +112,13 @@ async function layoutChecks(schema) {
       return { left: rect.left + left + (width - intrinsicWidth * scale) / 2,
         top: rect.top + top + (height - intrinsicHeight * scale) / 2, width: intrinsicWidth * scale, height: intrinsicHeight * scale };
     };
-    const bounded = (name) => {
+    const bounded = (name: any) => {
       const bounds = picture();
       require(!overlay.hidden, `${name}: captions should be visible`);
       for (const element of [source, translation].filter((node) => !node.hidden)) {
         const range = document.createRange(); range.selectNodeContents(element);
         const rectangles = [element.getBoundingClientRect(), range.getBoundingClientRect(),
-          ...element.querySelectorAll(".caption-line,.caption-inline-run")].map((item) => item.getBoundingClientRect?.() || item);
+          ...element.querySelectorAll(".caption-line,.caption-inline-run")].map((item: any) => item.getBoundingClientRect?.() || item);
         for (const rect of rectangles) {
           if (!rect.width || !rect.height) continue;
           require(rect.left >= bounds.left - 0.5 && rect.top >= bounds.top - 0.5
@@ -122,12 +128,12 @@ async function layoutChecks(schema) {
       }
     };
     return { engine, data, player, overlay, source, translation, track, container, picture, bounded,
-      time(value) { seconds = value; engine.render(); },
-      intrinsic(width, height) { intrinsicWidth = width; intrinsicHeight = height; player.dispatchEvent(new Event("resize")); },
+      time(value: any) { seconds = value; engine.render(); },
+      intrinsic(width: any, height: any) { intrinsicWidth = width; intrinsicHeight = height; player.dispatchEvent(new Event("resize")); },
       destroy() { engine.destroy(); container.remove(); } };
   };
 
-  const cases = [
+  const cases: any[] = [
     ["long unbroken bilingual", {}],
     ["approved long bilingual", { approved: true }],
     ["approved spacing and three-line breaks", { approved: true, sourceLines: ["  first source ", " second ", " third  "],
@@ -168,7 +174,7 @@ async function layoutChecks(schema) {
     const sized = fixture({ nativeTrack: true, source: "Short caption", translation: "清楚但不遮擋畫面的字幕",
       settings: { caption_format: format } });
     const expected = defaults.font_size * 1.9 / 3;
-    const cueRule = [...document.querySelector("link[data-vidora-captions]").sheet.cssRules].find((rule) =>
+    const cueRule: any = [...document.querySelector<HTMLLinkElement>("link[data-vidora-captions]")!.sheet!.cssRules].find((rule: any) =>
       rule.selectorText?.includes(sized.player.getAttribute("data-vidora-caption-engine")) && rule.selectorText.endsWith("::cue"));
     for (const [width, height] of [[320, 180], [640, 360], [1280, 720], [1920, 1080], [3840, 2160]]) {
       sized.intrinsic(width, height); await settle();
@@ -219,7 +225,7 @@ async function layoutChecks(schema) {
   checks.push("real WebVTT parser, timing, line limits and compatible bottom placement");
   const canvas = document.createElement("canvas");
   canvas.width = 1920; canvas.height = 1080;
-  canvas.getContext("2d").fillRect(0, 0, canvas.width, canvas.height);
+  canvas.getContext("2d")!.fillRect(0, 0, canvas.width, canvas.height);
   native.player.srcObject = canvas.captureStream(1);
   native.player.muted = true;
   native.data.settings.caption_format = "vtt"; native.engine.apply();
@@ -236,27 +242,27 @@ async function layoutChecks(schema) {
 
 try {
   mkdirSync(profile); profileCreated = true;
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  await new Promise((resolve: any, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   browser = spawn(chrome, ["--headless=new", "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
     "--disable-sync", "--disable-component-update", "--disable-extensions", "--disable-crash-reporter", "--metrics-recording-only",
     "--password-store=basic", "--use-mock-keychain", "--window-size=1280,900", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"],
   { cwd: root, env: { ...process.env, TMPDIR: profile }, stdio: ["ignore", "ignore", "pipe"] });
-  const browserUrl = await new Promise((resolve, reject) => {
+  const browserUrl = await new Promise<any>((resolve, reject) => {
     let output = "";
     const timer = setTimeout(() => reject(new Error(`Chrome did not start: ${output.slice(-2000)}`)), 30000);
-    browser.stderr.on("data", (chunk) => {
+    browser.stderr.on("data", (chunk: any) => {
       output += String(chunk);
       const match = output.match(/DevTools listening on (ws:\/\/[^\s]+)/);
       if (match) { clearTimeout(timer); resolve(match[1]); }
     });
-    browser.once("error", (error) => { clearTimeout(timer); reject(error); });
-    browser.once("exit", (code) => { clearTimeout(timer); reject(new Error(`Chrome exited (${code}): ${output.slice(-2000)}`)); });
+    browser.once("error", (error: any) => { clearTimeout(timer); reject(error); });
+    browser.once("exit", (code: any) => { clearTimeout(timer); reject(new Error(`Chrome exited (${code}): ${output.slice(-2000)}`)); });
   });
   const address = new URL(browserUrl);
   const tabs = await fetch(`http://${address.host}/json/list`).then((response) => response.json());
-  const cdp = await connect(tabs.find((tab) => tab.type === "page").webSocketDebuggerUrl);
+  const cdp = await connect(tabs.find((tab: any) => tab.type === "page").webSocketDebuggerUrl);
   await cdp("Page.enable");
-  await cdp("Page.navigate", { url: `http://127.0.0.1:${server.address().port}/` });
+  await cdp("Page.navigate", { url: `http://127.0.0.1:${(server.address() as any).port}/` });
   let ready = false;
   for (let attempt = 0; attempt < 60; attempt += 1) {
     const result = await cdp("Runtime.evaluate", { expression: "typeof VidoraCaptions !== 'undefined' && document.readyState === 'complete'" });
@@ -268,10 +274,10 @@ try {
     awaitPromise: true, returnByValue: true, userGesture: true });
   assert.ok(!result.exceptionDetails, result.exceptionDetails?.exception?.description || result.exceptionDetails?.text);
   await cdp("DOM.enable"); await cdp("CSS.enable");
-  const nativeBounds = async (label, languages) => {
+  const nativeBounds = async (label: any, languages: any) => {
     const tree = await cdp("DOM.getDocument", { depth: -1, pierce: true });
-    const nodes = [];
-    const visit = (node, parent, cue = false) => {
+    const nodes: any[] = [];
+    const visit = (node: any, parent?: any, cue = false) => {
       cue ||= node.attributes?.includes("cue");
       if (cue && node.nodeName === "#text") nodes.push({ ...node, parentId: parent.nodeId });
       for (const child of node.children || []) visit(child, node, cue);
@@ -282,7 +288,7 @@ try {
     assert.ok(nodes.length >= languages, `${label}: Chrome should paint all native caption languages`);
     for (const node of nodes) {
       const { computedStyle } = await cdp("CSS.getComputedStyleForNode", { nodeId: node.parentId });
-      const shadows = computedStyle.find((item) => item.name === "text-shadow")?.value || "";
+      const shadows = computedStyle.find((item: any) => item.name === "text-shadow")?.value || "";
       const outset = Math.max(0, ...[...shadows.matchAll(/(-?[\d.]+)px\s+(-?[\d.]+)px\s+([\d.]+)px/g)]
         .map((match) => Math.max(Math.abs(Number(match[1])), Math.abs(Number(match[2]))) + Number(match[3]) * 1.5));
       const { quads } = await cdp("DOM.getContentQuads", { nodeId: node.nodeId });

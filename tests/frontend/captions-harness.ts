@@ -4,9 +4,9 @@ import { createContext, runInContext } from "node:vm";
 
 const moduleSource = readFileSync(new URL("../../static/captions.js", import.meta.url), "utf8");
 const { schema, normalisationCases } = JSON.parse(readFileSync(0, "utf8"));
-const plain = (value) => JSON.parse(JSON.stringify(value));
+const plain = (value: any) => JSON.parse(JSON.stringify(value));
 let checks = 0;
-const check = async (name, action) => {
+const check = async (name: any, action: any) => {
   await action();
   checks += 1;
   console.log(`CAPTIONS_OK ${name}`);
@@ -14,42 +14,46 @@ const check = async (name, action) => {
 
 class Target {
   listeners = new Map();
-  addEventListener(name, listener) {
+  addEventListener(name: any, listener: any) {
     if (!this.listeners.has(name)) this.listeners.set(name, new Set());
     this.listeners.get(name).add(listener);
   }
-  removeEventListener(name, listener) { this.listeners.get(name)?.delete(listener); }
-  dispatch(name, event = {}) { for (const listener of this.listeners.get(name) || []) listener(event); }
+  removeEventListener(name: any, listener: any) { this.listeners.get(name)?.delete(listener); }
+  dispatch(name: any, event = {}) { for (const listener of this.listeners.get(name) || []) listener(event); }
   get listenerCount() { return [...this.listeners.values()].reduce((sum, items) => sum + items.size, 0); }
 }
 
 const safeStyle = () => Object.defineProperty({}, "cssText", { set() { assert.fail("No interpolated CSS text"); } });
 class Element extends Target {
-  constructor(tag, doc) {
+  declare tagName: any; declare ownerDocument: any; declare attributes: any; declare children: any;
+  declare style: any; declare className: any; declare hidden: any; declare value: any;
+  declare id: any; declare width: any; declare height: any; declare classList: any;
+  declare src: any; declare left: any; declare top: any;
+  constructor(tag: any, doc: any) {
     super();
     this.tagName = tag.toUpperCase(); this.ownerDocument = doc;
     this.attributes = new Map(); this.children = []; this.style = safeStyle();
     this.className = ""; this.hidden = false; this.value = ""; this.id = "";
     this.width = 640; this.height = 360;
     this.classList = {
-      contains: (value) => this.className.split(/\s+/).includes(value),
-      add: (...values) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...values])].join(" "); },
-      remove: (...values) => { this.className = this.className.split(/\s+/).filter((name) => !values.includes(name)).join(" "); },
-      toggle: (value, force) => {
+      contains: (value: any) => this.className.split(/\s+/).includes(value),
+      add: (...values: any[]) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...values])].join(" "); },
+      remove: (...values: any[]) => { this.className = this.className.split(/\s+/).filter((name: any) => !values.includes(name)).join(" "); },
+      toggle: (value: any, force: any) => {
         const enabled = force === undefined ? !this.classList.contains(value) : force;
         this.classList[enabled ? "add" : "remove"](value);
         return enabled;
       },
     };
   }
-  setAttribute(name, value) { assert.notEqual(name, "style"); this.attributes.set(name, String(value)); }
-  getAttribute(name) { return this.attributes.get(name) ?? null; }
-  removeAttribute(name) { this.attributes.delete(name); if (name === "src") this.src = ""; }
-  append(...children) { children.forEach((child) => { child.parentElement = this; }); this.children.push(...children); }
-  replaceChildren(...children) { this.children = []; this.append(...children); }
+  setAttribute(name: any, value: any) { assert.notEqual(name, "style"); this.attributes.set(name, String(value)); }
+  getAttribute(name: any) { return this.attributes.get(name) ?? null; }
+  removeAttribute(name: any) { this.attributes.delete(name); if (name === "src") this.src = ""; }
+  append(...children: any[]) { children.forEach((child: any) => { child.parentElement = this; }); this.children.push(...children); }
+  replaceChildren(...children: any[]) { this.children = []; this.append(...children); }
   set textContent(value) { this.children = [{ nodeType: 3, textContent: String(value) }]; }
-  get textContent() { return this.children.map((child) => child.textContent).join(""); }
-  set innerHTML(_) { assert.fail("Caption text must not become HTML"); }
+  get textContent() { return this.children.map((child: any) => child.textContent).join(""); }
+  set innerHTML(_: any) { assert.fail("Caption text must not become HTML"); }
   getBoundingClientRect() {
     const left = this.left || 0; const top = this.top || 0;
     return { left, top, width: this.width, height: this.height, right: left + this.width, bottom: top + this.height };
@@ -57,55 +61,56 @@ class Element extends Target {
 }
 
 function environment({ native = true, blob = true, sheet = true } = {}) {
-  const doc = new Target();
-  const view = new Target();
+  const doc: any = new Target();
+  const view: any = new Target();
   const timers = new Map();
   const frames = new Map();
-  const observers = [];
+  const observers: any[] = [];
   const blobs = new Map();
-  const revoked = [];
+  const revoked: any[] = [];
   let nextTimer = 0;
   let created = 0;
   const styleSheet = {
-    cssRules: [],
-    insertRule(text, index) {
+    cssRules: [] as any,
+    insertRule(text: any, index: any) {
       assert.match(text, /^video\[data-vidora-caption-engine="vc\d+"\]::cue(?:\(\.(?:source|translation)\))? \{\}$/);
       this.cssRules.splice(index, 0, { selectorText: text.split(" {")[0], style: safeStyle() });
       return index;
     },
-    deleteRule(index) { this.cssRules.splice(index, 1); },
+    deleteRule(index: any) { this.cssRules.splice(index, 1); },
   };
   doc.defaultView = view;
   doc.fonts = new Target();
-  view.getComputedStyle = (element) => element.computedStyle || { objectFit: "contain", objectPosition: "50% 50%" };
+  view.getComputedStyle = (element: any) => element.computedStyle || { objectFit: "contain", objectPosition: "50% 50%" };
   doc.fullscreenElement = null;
   doc.webkitFullscreenElement = null;
-  doc.createElement = (tag) => { assert.notEqual(tag.toLowerCase(), "style"); return new Element(tag, doc); };
-  doc.createTextNode = (value) => ({ nodeType: 3, textContent: String(value) });
-  doc.querySelector = (selector) => {
+  doc.createElement = (tag: any) => { assert.notEqual(tag.toLowerCase(), "style"); return new Element(tag, doc); };
+  doc.createTextNode = (value: any) => ({ nodeType: 3, textContent: String(value) });
+  doc.querySelector = (selector: any) => {
     assert.equal(selector, "link[data-vidora-captions]", "no owner DOM lookups");
     return sheet ? { sheet: styleSheet } : null;
   };
-  view.requestAnimationFrame = (callback) => { const id = ++nextTimer; frames.set(id, callback); return id; };
-  view.cancelAnimationFrame = (id) => frames.delete(id);
+  view.requestAnimationFrame = (callback: any) => { const id = ++nextTimer; frames.set(id, callback); return id; };
+  view.cancelAnimationFrame = (id: any) => frames.delete(id);
   const context = createContext({
     document: doc, window: view, Blob: blob ? Blob : undefined,
     URL: blob ? {
-      createObjectURL(value) { const url = `blob:caption-${++created}`; blobs.set(url, value); return url; },
-      revokeObjectURL(url) { revoked.push(url); blobs.delete(url); },
+      createObjectURL(value: any) { const url = `blob:caption-${++created}`; blobs.set(url, value); return url; },
+      revokeObjectURL(url: any) { revoked.push(url); blobs.delete(url); },
     } : undefined,
-    setTimeout(callback) { const id = ++nextTimer; timers.set(id, callback); return id; },
-    clearTimeout(id) { timers.delete(id); },
+    setTimeout(callback: any) { const id = ++nextTimer; timers.set(id, callback); return id; },
+    clearTimeout(id: any) { timers.delete(id); },
     ResizeObserver: class {
-      constructor(callback) { this.callback = callback; this.disconnected = false; observers.push(this); }
-      observe(target) { this.target = target; }
+      declare callback: any; declare disconnected: any; declare target: any;
+      constructor(callback: any) { this.callback = callback; this.disconnected = false; observers.push(this); }
+      observe(target: any) { this.target = target; }
       disconnect() { this.disconnected = true; }
     },
     fetch() { assert.fail("The engine must never fetch owner or share data"); },
     console,
   });
   runInContext(moduleSource, context, { filename: "captions.js" });
-  const create = (data, prefix = "viewer_", extra = {}) => {
+  const create = (data: any, prefix = "viewer_", extra = {}) => {
     const player = doc.createElement("video");
     let time = 0.5;
     Object.defineProperty(player, "currentTime", { get: () => time, set() { assert.fail("Caption changes must not seek"); } });
@@ -128,7 +133,7 @@ function environment({ native = true, blob = true, sheet = true } = {}) {
     overlay.offsetParent = container;
     const engine = context.VidoraCaptions.create({ player, overlay, source, translation, track, panel, container,
       controlPrefix: prefix, schema, data, ...extra });
-    return { engine, player, overlay, source, translation, track, panel, container, setTime(value) { time = value; } };
+    return { engine, player, overlay, source, translation, track, panel, container, setTime(value: any) { time = value; } };
   };
   return { api: context.VidoraCaptions, create, doc, view, timers, frames, observers, blobs, revoked,
     styleSheet, get created() { return created; },
@@ -137,14 +142,14 @@ function environment({ native = true, blob = true, sheet = true } = {}) {
   };
 }
 
-const captionData = () => ({
+const captionData = (): any => ({
   id: "granted-video", revision: 1, duration_ms: 1000,
   settings: { caption_format: "ass", caption_language_override: "bilingual" },
   segments: [{ id: 1, ordinal: 0, start_ms: 0, end_ms: 1000,
     source_text: "A: literal", translated_text: "B: literal", speaker: "PRIVATE SPEAKER" }],
   translation_cues: [], layout: null,
 });
-const descendants = (node) => [node, ...node.children.flatMap((child) => child.children ? descendants(child) : [])];
+const descendants = (node: any) => [node, ...node.children.flatMap((child: any) => child.children ? descendants(child) : [])];
 
 await check("server schema and normalisation parity", () => {
   const { api } = environment();
@@ -166,7 +171,7 @@ await check("server schema and normalisation parity", () => {
       assert.equal(api.playbackMode({ ...settings, caption_mode: "none" }, layout), "none");
     }
   }
-  assert.equal(api.normaliseStyle(null, schema).fontSize, schema.fields.find((field) => field.key === "font_size").default);
+  assert.equal(api.normaliseStyle(null, schema).fontSize, schema.fields.find((field: any) => field.key === "font_size").default);
   assert.equal(api.normaliseValues({ font_size: [48] }, schema).font_size, 22);
   assert.equal(api.normaliseValues({ font_size: "0x20" }, schema).font_size, 22);
   assert.equal(api.styleSchema({ fields: [{ key: "__proto__", type: "text" }] }).fields.length, 0);
@@ -185,7 +190,7 @@ await check("caption sizing follows the picture, not the source resolution", () 
       "a 640×360 picture uses the 1920×1080 style canvas even before metadata loads");
     const appearance = () => ({
       source: view.source.style.fontSize, translation: view.translation.style.fontSize,
-      native: env.styleSheet.cssRules.map((rule) => rule.style.fontSize),
+      native: env.styleSheet.cssRules.map((rule: any) => rule.style.fontSize),
       left: view.overlay.style.left, top: view.overlay.style.top,
       width: view.overlay.style.width, height: view.overlay.style.height,
       payload: view.engine.nativePayload(),
@@ -223,18 +228,18 @@ await check("caption sizing follows the picture, not the source resolution", () 
 await check("configurable controls and isolated instances", () => {
   const env = environment();
   const data = captionData();
-  const changes = [];
-  const first = env.create(() => data, "shareLocal_", { onStyleInput: (values) => changes.push(plain(values)) });
+  const changes: any[] = [];
+  const first = env.create(() => data, "shareLocal_", { onStyleInput: (values: any) => changes.push(plain(values)) });
   const second = env.create(captionData(), "other_");
   first.engine.renderControls(); second.engine.renderControls();
   assert.equal(first.panel.children.length, 6);
   const inputs = descendants(first.panel).filter((node) => /^(INPUT|SELECT)$/.test(node.tagName));
-  assert.deepEqual(inputs.map((node) => node.id).sort(), schema.fields.map((field) => `shareLocal_${field.key}`).sort());
+  assert.deepEqual(inputs.map((node) => node.id).sort(), schema.fields.map((field: any) => `shareLocal_${field.key}`).sort());
   const font = inputs.find((node) => node.id === "shareLocal_font_size");
   font.value = "100000";
   first.panel.dispatch("input", { target: font });
   assert.equal(changes.length, 1);
-  assert.equal(changes[0].font_size, schema.fields.find((field) => field.key === "font_size").max);
+  assert.equal(changes[0].font_size, schema.fields.find((field: any) => field.key === "font_size").max);
   assert.equal(data.settings.font_size, undefined, "hosts own persistence, not the engine");
   assert.equal(second.engine.readControls().font_size, 22);
   first.panel.dispatch("change", { target: { id: "shareLocal_font_size", value: "10" } });
@@ -315,8 +320,8 @@ await check("all four language modes in both formats", async () => {
     const env = environment();
     const data = captionData();
     data.settings.caption_format = format; data.mode = mode;
-    const presentations = [];
-    const view = env.create(data, "viewer_", { onPresentationChange: (info) => presentations.push(info.nativeFullscreen) });
+    const presentations: any[] = [];
+    const view = env.create(data, "viewer_", { onPresentationChange: (info: any) => presentations.push(info.nativeFullscreen) });
     view.engine.apply();
     const payload = await env.blobs.get(view.track.src).text();
     assert.equal(payload.includes("<c.source>"), mode === "original" || mode === "bilingual");
@@ -342,7 +347,7 @@ await check("approved whitespace and independent translation gaps", () => {
     translated: { raw_lines: [" B: ", " literal "] } }] };
   const view = env.create(data);
   view.engine.apply();
-  assert.deepEqual(view.source.children.map((node) => node.textContent), [" A: ", " literal "]);
+  assert.deepEqual(view.source.children.map((node: any) => node.textContent), [" A: ", " literal "]);
   assert.ok(view.engine.nativePayload().includes(" A: \n literal "));
   data.translation_cues = [{ id: 3, start_ms: 250, end_ms: 750, text: "independently timed" }];
   view.engine.apply();
@@ -432,7 +437,7 @@ await check("track invalidation resize and Blob cleanup", () => {
   assert.equal(env.frames.size, 1, "resize work is coalesced");
   env.flushFrames();
   assert.equal(env.created, beforeResize + 1, "letterboxing changes native cue coordinates even when the picture size is unchanged");
-  data.segments = data.segments.map((row) => ({ ...row, source_text: "changed" })); view.engine.apply();
+  data.segments = data.segments.map((row: any) => ({ ...row, source_text: "changed" })); view.engine.apply();
   data.layout = { layouts: [{ cue_id: 1, source_lines: ["layout changed"] }] }; view.engine.apply();
   data.settings.font_color = "#00ff00"; view.engine.apply();
   view.engine.invalidate(); view.engine.apply();
@@ -524,7 +529,7 @@ await check("narrow pagination preserves unbroken text and graphemes", () => {
   assert.ok(narrow.length > 2);
   assert.equal(narrow.join("").replace(/\n/g, ""), text);
   const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  assert.deepEqual(narrow.flatMap((page) => page.split("\n").flatMap((line) => [...segmenter.segment(line)].map((part) => part.segment))),
+  assert.deepEqual(narrow.flatMap((page: any) => page.split("\n").flatMap((line: any) => [...segmenter.segment(line)].map((part) => part.segment))),
     [...segmenter.segment(text)].map((part) => part.segment));
   const first = view.source.textContent;
   view.setTime(44.99); view.player.dispatch("timeupdate");
@@ -544,7 +549,7 @@ await check("painted bilingual bounds fit every alignment without losing approve
   const frame = () => ({ left: Number.parseFloat(view.overlay.style.left), top: Number.parseFloat(view.overlay.style.top),
     width: Number.parseFloat(view.overlay.style.width), height: Number.parseFloat(view.overlay.style.height) });
   view.overlay.getBoundingClientRect = frame;
-  const paint = (relative) => {
+  const paint = (relative: any) => {
     const box = frame();
     const transform = view.overlay.style.transform.match(/^translate\(([-\d.e]+)px, ([-\d.e]+)px\) scale\(([-\d.e]+)\)$/);
     const [, dx, dy, scale] = transform ? transform.map(Number) : [0, 0, 0, 1];
@@ -626,8 +631,8 @@ await check("fonts and wrapper fullscreen refresh picture geometry", () => {
 
 await check("approved CSS wraps without clipping or ellipsizing", () => {
   const css = readFileSync(new URL("../../static/captions.css", import.meta.url), "utf8");
-  const approved = css.match(/\.caption-overlay>span\.approved-layout-lines\{([^}]*)\}/)[1];
-  const line = css.match(/\.caption-overlay \.caption-line\{([^}]*)\}/)[1];
+  const approved = css.match(/\.caption-overlay>span\.approved-layout-lines\{([^}]*)\}/)![1];
+  const line = css.match(/\.caption-overlay \.caption-line\{([^}]*)\}/)![1];
   for (const rule of [approved, line]) {
     assert.ok(rule.includes("overflow-wrap:anywhere"));
     assert.ok(rule.includes("white-space:break-spaces"));

@@ -4,7 +4,8 @@ import { createContext, runInContext } from "node:vm";
 import { setTimeout as delay } from "node:timers/promises";
 
 class Element {
-  constructor(tag) {
+  [key: string]: any;
+  constructor(tag: any) {
     this.tagName = tag.toUpperCase();
     this.children = [];
     this.dataset = {};
@@ -16,8 +17,8 @@ class Element {
     this.className = "";
     this.style = {};
     this.classList = {
-      contains: (name) => this.className.split(/\s+/).includes(name),
-      toggle: (name, enabled) => {
+      contains: (name: any) => this.className.split(/\s+/).includes(name),
+      toggle: (name: any, enabled: any) => {
         const names = new Set(this.className.split(/\s+/).filter(Boolean));
         if (enabled ?? !names.has(name)) names.add(name);
         else names.delete(name);
@@ -25,33 +26,33 @@ class Element {
       },
     };
   }
-  set textContent(value) { this.ownText = String(value); this.children = []; }
-  get textContent() { return (this.ownText || "") + this.children.map((child) => child.textContent).join(""); }
-  append(...children) { this.children.push(...children); }
-  replaceChildren(...children) {
+  set textContent(value: any) { this.ownText = String(value); this.children = []; }
+  get textContent() { return (this.ownText || "") + this.children.map((child: any) => child.textContent).join(""); }
+  append(...children: any[]) { this.children.push(...children); }
+  replaceChildren(...children: any[]) {
     this.children = [];
     this.ownText = "";
     this.append(...children);
   }
-  setAttribute(key, value) { this.attributes[key] = String(value); }
-  getAttribute(key) { return this.attributes[key] ?? null; }
-  removeAttribute(key) { delete this.attributes[key]; }
-  addEventListener(name, callback) { (this.listeners[name] ||= []).push(callback); }
-  removeEventListener(name, callback) {
-    this.listeners[name] = (this.listeners[name] || []).filter((item) => item !== callback);
+  setAttribute(key: any, value: any) { this.attributes[key] = String(value); }
+  getAttribute(key: any) { return this.attributes[key] ?? null; }
+  removeAttribute(key: any) { delete this.attributes[key]; }
+  addEventListener(name: any, callback: any) { (this.listeners[name] ||= []).push(callback); }
+  removeEventListener(name: any, callback: any) {
+    this.listeners[name] = (this.listeners[name] || []).filter((item: any) => item !== callback);
   }
-  querySelectorAll(selector) {
-    const result = [];
-    const walk = (root) => root.children.forEach((child) => {
+  querySelectorAll(selector: any) {
+    const result: any[] = [];
+    const walk = (root: any) => root.children.forEach((child: any) => {
       if (selector.startsWith(".") ? child.classList.contains(selector.slice(1)) : child.tagName === selector.toUpperCase()) result.push(child);
       walk(child);
     });
     walk(this);
     return result;
   }
-  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  querySelector(selector: any) { return this.querySelectorAll(selector)[0] || null; }
   getBoundingClientRect() { return { width: 600, height: 30, left: 100, top: 0 }; }
-  async dispatch(name, properties = {}) {
+  async dispatch(name: any, properties = {}) {
     if (this.disabled) return;
     for (const handler of [...(this.listeners[name] || [])]) await handler({ preventDefault() {}, ...properties });
     await Promise.resolve();
@@ -64,19 +65,19 @@ const BOARD = {
   duration_ms: 60000, status_url: "/api/videos/A/storyboards", retry_after: 0,
 };
 
-function runtime({ board, boardFactory = () => board, fetch } = {}) {
+function runtime({ board, boardFactory = () => board, fetch }: any = {}) {
   const player = new Element("video");
   Object.assign(player, {
     currentTime: 0, duration: 60, readyState: 4, src: "/media/A", controls: true,
     volume: 1, playbackRate: 1, muted: false, paused: true, playCount: 0,
-    async play() { this.playCount += 1; this.paused = false; await this.dispatch("play"); },
+    async play(this: any) { this.playCount += 1; this.paused = false; await this.dispatch("play"); },
     pause() { this.paused = true; },
   });
   const stage = new Element("div");
   stage.append(player);
   const document = {
-    createElement: (tag) => new Element(tag),
-    createElementNS: (_ns, tag) => new Element(tag),
+    createElement: (tag: any) => new Element(tag),
+    createElementNS: (_ns: any, tag: any) => new Element(tag),
     addEventListener: () => {},
     fullscreenElement: null,
   };
@@ -84,21 +85,21 @@ function runtime({ board, boardFactory = () => board, fetch } = {}) {
   let timerId = 0;
   const context = createContext({
     document, console,
-    setTimeout: (callback, ms) => { timers.set(++timerId, { callback, ms }); return timerId; },
-    clearTimeout: (id) => timers.delete(id),
+    setTimeout: (callback: any, ms: any) => { timers.set(++timerId, { callback, ms }); return timerId; },
+    clearTimeout: (id: any) => timers.delete(id),
   });
   context.window = context;
   runInContext(readFileSync(new URL("../../static/player-controls.js", import.meta.url), "utf8"), context);
-  const fetches = [];
+  const fetches: any[] = [];
   const playerControls = context.VidoraPlayerControls.create({
     player, container: stage,
     storyboards: () => (boardFactory === null ? null : boardFactory()),
-    fetchStoryboard: fetch === null ? undefined : async (url) => {
+    fetchStoryboard: fetch === null ? undefined : async (url: any) => {
       fetches.push(url);
       return typeof fetch === "function" ? await fetch(url) : { storyboard: BOARD };
     },
   });
-  const control = (selector) => stage.querySelector(selector);
+  const control = (selector: any) => stage.querySelector(selector);
   return {
     stage, player, control, fetches, timers, playerControls,
     preview: () => control(".player-seek-preview"),
@@ -204,7 +205,7 @@ function runtime({ board, boardFactory = () => board, fetch } = {}) {
   const second = { ...BOARD, url: "/media/B/storyboards/" + "b".repeat(64) + ".jpg",
     status_url: "/api/videos/B/storyboards", duration_ms: 30000 };
   let hosted = first;
-  const page = runtime({ boardFactory: () => hosted, fetch: async (url) => ({ storyboard: url === first.status_url ? first : second }) });
+  const page = runtime({ boardFactory: () => hosted, fetch: async (url: any) => ({ storyboard: url === first.status_url ? first : second }) });
   await page.timeline().dispatch("pointermove", { clientX: 400 });
   assert.equal(page.frame().hidden, false);
   hosted = second;

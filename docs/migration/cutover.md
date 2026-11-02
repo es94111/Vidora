@@ -155,10 +155,10 @@ Python 測試不是被丟掉，而是逐項搬成 Go 或 Node：
 | 原本 | 現在 |
 | --- | --- |
 | `tests/test_go_*.py`（Go 行為斷言） | `internal/**` 的 `*_test.go` |
-| `tests/test_sharing_frontend.py`、`tests/test_frontend_contract.py` | `tests/frontend/markup-contract.mjs` |
-| 其餘 `tests/*_frontend.py` | `tests/frontend/*_harness.mjs`（由 `run-all.mjs` 執行） |
+| `tests/test_sharing_frontend.py`、`tests/test_frontend_contract.py` | `tests/frontend/markup-contract.ts` |
+| 其餘 `tests/*_frontend.py` | `tests/frontend/*_harness.ts`（由 `run-all.ts` 執行） |
 | `scripts/export_*.py`（Python↔Go 契約匯出） | 已凍結在 `internal/**/testdata/*.json` 與 `internal/store/testdata/schema_fingerprint.txt` |
-| `scripts/ci/docker_credential_store.py` | `scripts/ci/docker-credential-store.mjs` |
+| `scripts/ci/docker_credential_store.py` | `scripts/ci/docker-credential-store.ts` |
 | `tests/fixtures/dataset.py` | `tests/fixtures/dataset.json` 與 Go 端產生的 `tests/frontend/fixtures/*.json` |
 
 **Golden fixture 的出處**：`testdata/*.json` 是移植期間由 Python 實作產生的輸出，之後就成為
@@ -176,7 +176,7 @@ Python 測試不是被丟掉，而是逐項搬成 Go 或 Node：
 | `requirements*.txt` | 應用程式不再有 Python 相依 |
 | `tests/*.py`、`tests/helpers.py` | 改寫為 Go／Node |
 | `scripts/export_*.py`、`scripts/gen_*.py` | 契約已凍結，產生的 Go 表已提交 |
-| `scripts/ci/docker_credential_store.py` | 改寫為 `scripts/ci/docker-credential-store.mjs` |
+| `scripts/ci/docker_credential_store.py` | 改寫為 `scripts/ci/docker-credential-store.ts` |
 | `go.Dockerfile` | 只剩一個 `Dockerfile` |
 
 `go.mod`／`go.sum`、`frontend/package.json` 與 `static/` 不受影響。

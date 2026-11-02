@@ -6,7 +6,7 @@
 //     disclosures (see AGENTS.md),
 //   * every element a script touches exists in its page,
 //   * the shared workspace theme and caption engine stay wired.
-// Usage: node tests/frontend/markup-contract.mjs
+// Usage: node tests/frontend/markup-contract.ts
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -14,8 +14,8 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
-const read = (...parts) => readFileSync(join(root, ...parts), "utf8");
-const STATIC = (...name) => read("static", ...name);
+const read = (...parts: any[]) => readFileSync(join(root, ...parts), "utf8");
+const STATIC = (...name: any[]) => read("static", ...name);
 
 const VOID_ELEMENTS = new Set([
   "area", "base", "br", "col", "embed", "hr", "img", "input",
@@ -24,14 +24,14 @@ const VOID_ELEMENTS = new Set([
 
 const TAG = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g;
 
-function stripBodies(html) {
+function stripBodies(html: any) {
   return html
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<(script|style)\b((?:[^>"']|"[^"]*"|'[^']*')*)>[\s\S]*?<\/\1>/gi, "<$1$2></$1>");
 }
 
-function parseAttributes(text) {
-  const attrs = {};
+function parseAttributes(text: any) {
+  const attrs: any = {};
   const pattern = /([^\s=/"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
   for (const match of text.matchAll(pattern)) {
     attrs[match[1].toLowerCase()] = match[2] ?? match[3] ?? match[4] ?? "";
@@ -40,10 +40,10 @@ function parseAttributes(text) {
 }
 
 /** Parses markup into the tag list plus balance problems, mirroring TagBalanceParser. */
-function parseMarkup(html) {
+function parseMarkup(html: any) {
   const source = stripBodies(html);
-  const tags = [];
-  const stack = [];
+  const tags: any[] = [];
+  const stack: any[] = [];
   const problems = [];
   for (const match of source.matchAll(TAG)) {
     const [whole, closing, rawTag, rawAttrs, selfClosing] = match;
@@ -65,17 +65,17 @@ function parseMarkup(html) {
   return { tags, stack, problems };
 }
 
-const byId = (markup, id) => markup.tags.find((node) => node.attrs.id === id);
-const classesOf = (node) => new Set((node.attrs.class || "").split(/\s+/).filter(Boolean));
-const inside = (node, className) => node.ancestors.some((parent) => classesOf(parent).has(className));
-const idsOf = (markup) => new Set(markup.tags.map((node) => node.attrs.id).filter(Boolean));
+const byId = (markup: any, id: any) => markup.tags.find((node: any) => node.attrs.id === id);
+const classesOf = (node: any) => new Set((node.attrs.class || "").split(/\s+/).filter(Boolean));
+const inside = (node: any, className: any) => node.ancestors.some((parent: any) => classesOf(parent).has(className));
+const idsOf = (markup: any) => new Set(markup.tags.map((node: any) => node.attrs.id).filter(Boolean));
 
-function cssFontSizes(css) {
+function cssFontSizes(css: any) {
   return [...css.matchAll(/font-size:(\d+(?:\.\d+)?)px/g)].map((match) => Number(match[1]));
 }
 
-const cases = [];
-const test = (name, fn) => cases.push({ name, fn });
+const cases: any[] = [];
+const test = (name: any, fn: any) => cases.push({ name, fn });
 
 test("both players offer only none, chinese and bilingual in order", () => {
   const expected = [["none", "無"], ["translated", "中文"], ["bilingual", "雙語"]];
@@ -309,7 +309,7 @@ test("the share Ask AI policy and viewer controls stay wired", () => {
   assert.ok(classesOf(history).has("chat-messages"));
   assert.equal(history.attrs.role, "log");
   assert.equal(history.attrs["aria-live"], "polite");
-  const questions = (page) => [...parseMarkup(STATIC(page)).tags
+  const questions = (page: any) => [...parseMarkup(STATIC(page)).tags
     .filter((node) => node.tag === "button" && node.attrs["data-question"])
     .map((node) => node.attrs["data-question"])];
   const guest = questions("share.html");
@@ -330,7 +330,7 @@ test("the share Ask AI policy and viewer controls stay wired", () => {
     "目前未登入：個人對話只留在這一頁"]) {
     assert.ok(script.includes(token), `share.js lost ${token}`);
   }
-  assert.ok(!script.split("askHistory")[0].split("shareAi").pop().includes("localStorage"),
+  assert.ok(!script.split("askHistory")[0].split("shareAi").pop()!.includes("localStorage"),
     "the Ask AI state must not persist viewer questions");
   const manager = STATIC("share-manager.js");
   for (const token of ["allow_ai", "ai_anonymous_limit", "ai_anonymous_used", "ai_revision",
@@ -435,7 +435,7 @@ test("the workspace player keeps its caption and history contracts", () => {
     'languageMode !== "translated"', 'languageMode !== "original"']) {
     assert.ok(script.includes(token), `app.js lost ${token}`);
   }
-  const blockOf = (signature) => {
+  const blockOf = (signature: any) => {
     const start = script.indexOf(signature);
     assert.ok(start >= 0, `app.js lost ${signature}`);
     return script.slice(start, script.indexOf("\n}\n", start) + 3);
@@ -711,7 +711,7 @@ for (const { name, fn } of cases) {
   try {
     fn();
     console.log(`ok   ${name}`);
-  } catch (error) {
+  } catch (error: any) {
     failures += 1;
     console.error(`FAIL ${name}\n${error.message}\n`);
   }

@@ -2,13 +2,15 @@
   "name": "vidora-frontend",
   "version": "1.0.0",
   "private": true,
-  "description": "Vidora browser sources. tsc emits plain scripts into ../static; no bundler, no framework.",
+  "description": "Vidora TypeScript toolchain: tsc emits browser sources into ../static and type-checks the Node-side tests/ scripts (tsconfig.node.json). No bundler, no framework.",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck:node": "tsc -p tsconfig.node.json",
     "watch": "tsc -p tsconfig.json --watch"
   },
   "devDependencies": {
+    "@types/node": "24.19.2",
     "typescript": "7.0.2"
   }
 }

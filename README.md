@@ -218,13 +218,13 @@ Docker 本機發布埠也應用 `-p 127.0.0.1:8000:8000`，不能使用不指定
 
 ## 測試
 
-測試全部是 Go `testing` 與 Node 腳本，不再需要 Python。Go 測試使用 `httptest` 與用完即丟的 SQLCipher 資料庫，fixture 自動提供合成金鑰，不使用真實部署資料；測試不需要網路，AI、儲存與下載供應商都以模擬物件取代。前端測試需要在 `PATH` 中有 Node，缺少時 `go test` 會略過標記為需要 Node 的案例。原生 FTS5／JSON 支援由 `vidora-ciphercheck selfcheck` 驗證。
+測試全部是 Go `testing` 與 Node 執行的 TypeScript 腳本，不再需要 Python。Go 測試使用 `httptest` 與用完即丟的 SQLCipher 資料庫，fixture 自動提供合成金鑰，不使用真實部署資料；測試不需要網路，AI、儲存與下載供應商都以模擬物件取代。前端測試需要在 `PATH` 中有 Node（22.18 以上、可直接執行 `.ts`；CI 固定 Node 24），缺少時 `go test` 會略過標記為需要 Node 的案例。原生 FTS5／JSON 支援由 `vidora-ciphercheck selfcheck` 驗證。
 
 ```sh
 go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./...
 go test -tags 'sqlite_fts5 sqlite_json1' -race -count=1 ./internal/web/ ./internal/store/ ./internal/share/
-node tests/frontend/run-all.mjs           # 所有 DOM harness，含 markup-contract
-node tests/frontend/markup-contract.mjs   # 只跑靜態頁面與文案契約
+node tests/frontend/run-all.ts            # 所有 DOM harness，含 markup-contract
+node tests/frontend/markup-contract.ts    # 只跑靜態頁面與文案契約
 ```
 
 | 套件 | 涵蓋範圍 |
@@ -247,11 +247,11 @@ node tests/frontend/markup-contract.mjs   # 只跑靜態頁面與文案契約
 | `internal/legacy` | 明碼資料庫與 v1 ZIP 備份的離線轉換（來源不變、目的地不可覆寫、頁面等價匯出） |
 | `internal/web` | 路由分派、公開路由凍結、頁面占位符替換、靜態檔與 CSP |
 | `cmd/vidora-mcp` | MCP stdio JSON-RPC 協定（工具清單、錯誤查詢、初始化） |
-| `tests/frontend/run-all.mjs` | 18 個案例：播放器續播封套、字幕引擎、字幕版面數學、首頁、登入與 Turnstile、管理台、章節、時區、更新提示、斷線續播、觀看活動回報、分享頁（owner／guest × 時區） |
-| `tests/frontend/captions-layout-harness.mjs` | 真實 Chrome 的 21 項字幕大小檢查：跨解析度、長字串／雙語、窄畫面、黑邊、ASS 變形、原生字幕與全螢幕可見範圍 |
-| `tests/frontend/markup-contract.mjs` | 靜態頁面與指令碼契約，包含「觀看者可見頁面不得出現觀看事件保存說明」（見 `AGENTS.md`） |
+| `tests/frontend/run-all.ts` | 18 個案例：播放器續播封套、字幕引擎、字幕版面數學、首頁、登入與 Turnstile、管理台、章節、時區、更新提示、斷線續播、觀看活動回報、分享頁（owner／guest × 時區） |
+| `tests/frontend/captions-layout-harness.ts` | 真實 Chrome 的 21 項字幕大小檢查：跨解析度、長字串／雙語、窄畫面、黑邊、ASS 變形、原生字幕與全螢幕可見範圍 |
+| `tests/frontend/markup-contract.ts` | 靜態頁面與指令碼契約，包含「觀看者可見頁面不得出現觀看事件保存說明」（見 `AGENTS.md`） |
 
-需要真實 Chrome 的 `captions-layout-harness.mjs` 與影片轉檔／縮圖測試，在缺少瀏覽器或 FFmpeg 時會明確回報略過。
+需要真實 Chrome 的 `captions-layout-harness.ts` 與影片轉檔／縮圖測試，在缺少瀏覽器或 FFmpeg 時會明確回報略過。
 
 ## 安全性自動化
 
@@ -259,7 +259,7 @@ node tests/frontend/markup-contract.mjs   # 只跑靜態頁面與文案契約
 
 | 工作流程 | 觸發條件 | 檢查 |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | 對 `main` 的 Pull Request 與推送 | Go 工作（`gofmt`、`go vet`、建置 `vidora`／`vidora-archive`／`vidora-ciphercheck`／`vidora-updater`／`vidora-mcp`、`go test -tags 'sqlite_fts5 sqlite_json1'`，以及 `internal/web`、`internal/store`、`internal/share` 的 `-race`）與前端工作（`npm ci`、型別檢查、建置、確認提交的 `static/*.js` 與編譯結果一致，並執行 `node tests/frontend/run-all.mjs`）。 |
+| `.github/workflows/ci.yml` | 對 `main` 的 Pull Request 與推送 | Go 工作（`gofmt`、`go vet`、建置 `vidora`／`vidora-archive`／`vidora-ciphercheck`／`vidora-updater`／`vidora-mcp`、`go test -tags 'sqlite_fts5 sqlite_json1'`，以及 `internal/web`、`internal/store`、`internal/share` 的 `-race`）與前端工作（`npm ci`、型別檢查（前端原始碼與 `tests/`／`scripts/` 的 Node 端 TypeScript）、建置、確認提交的 `static/*.js` 與編譯結果一致，並執行 `node tests/frontend/run-all.ts`）。 |
 | `.github/workflows/security.yml` | Pull Request、對 `main` 的推送，以及每週排程 | `govulncheck`（只回報實際被呼叫到的漏洞）、`npm audit --audit-level=high`、對完整 Git 歷史執行 Gitleaks、Semgrep `p/golang` 規則，以及對工作流程檔案執行 zizmor。 |
 | `.github/workflows/container-security.yml` | `Dockerfile`、`go.mod`／`go.sum`、`frontend/package*.json` 或 `.trivyignore.yaml` 變更、對 `main` 的推送，以及每週排程 | 建置唯一的映像檔並以 Trivy 掃描其作業系統與 Go／npm 套件。 |
 
@@ -314,7 +314,7 @@ CI、安全性掃描與發版共用固定的 uv `0.13.6`，與最近成功驗證
 
 服務是由最小環境啟動，工作需要的工具必須位於 runner 目錄 `.path` 檔案所列的 `PATH` 中（`gh`、`docker`、`git` 等；Homebrew 的 `/opt/homebrew/bin` 與 Docker CLI 所在的 `~/.docker/bin` 都不在預設 `PATH`）。修改 `.path` 或 `.env` 後要 `./svc.sh stop && ./svc.sh start` 才會生效。`gh` 由工作流程提供的 `GH_TOKEN` 認證，不需要在 runner 上登入。
 
-從 launchd 啟動的 runner 沒有可互動的登入 session，Docker CLI 在 macOS 的預設憑證來源又是登入鑰匙圈，鑰匙圈一旦上鎖，任何 `docker pull` 都會失敗於 `keychain cannot be accessed because the current session does not allow user interaction`。只在 `DOCKER_CONFIG` 裡留空的 `credsStore` 沒有用：CLI 找不到設定時會退回 darwin 內建的 `osxkeychain`，實測仍會呼叫 `docker-credential-osxkeychain`。因此 `docker-publish.yml` 與 `container-security.yml` 會先執行「Configure Docker client for CI」，用 `$RUNNER_TEMP` 建立 CI 專用的 `DOCKER_CONFIG` 與 `DOCKER_HOST`，再把 `scripts/ci/docker-credential-store.mjs` 以 `docker-credential-osxkeychain` 的名稱放進 `PATH` 前面。這個檔案版 helper 遵守 Docker 的 helper 協定，查無憑證時回報 `credentials not found in native keychain` 讓 CLI 退回匿名拉取，`docker login` 則把憑證寫進 `$RUNNER_TEMP` 下的 `credentials.json`（權限 600），發佈時再從同一個檔案讀回。不會讀寫使用者的登入憑證或鑰匙圈，也不會修改原有 Docker 設定。
+從 launchd 啟動的 runner 沒有可互動的登入 session，Docker CLI 在 macOS 的預設憑證來源又是登入鑰匙圈，鑰匙圈一旦上鎖，任何 `docker pull` 都會失敗於 `keychain cannot be accessed because the current session does not allow user interaction`。只在 `DOCKER_CONFIG` 裡留空的 `credsStore` 沒有用：CLI 找不到設定時會退回 darwin 內建的 `osxkeychain`，實測仍會呼叫 `docker-credential-osxkeychain`。因此 `docker-publish.yml` 與 `container-security.yml` 會先執行「Configure Docker client for CI」，用 `$RUNNER_TEMP` 建立 CI 專用的 `DOCKER_CONFIG` 與 `DOCKER_HOST`，再把 `scripts/ci/docker-credential-store.ts` 連同以 `docker-credential-osxkeychain` 為名的啟動 wrapper（sh 腳本，以 Node 24 直接執行該 .ts）放進 `PATH` 前面。這個檔案版 helper 遵守 Docker 的 helper 協定，查無憑證時回報 `credentials not found in native keychain` 讓 CLI 退回匿名拉取，`docker login` 則把憑證寫進 `$RUNNER_TEMP` 下的 `credentials.json`（權限 600），發佈時再從同一個檔案讀回。不會讀寫使用者的登入憑證或鑰匙圈，也不會修改原有 Docker 設定。
 
 隔離 `DOCKER_CONFIG` 也會改變 CLI 外掛的搜尋路徑，因此這兩個工作流程會在切換設定前，從 `docker info` 的本機 CLI 外掛資訊取得已安裝 Buildx 的目錄，僅透過 `cliPluginsExtraDirs` 保留該搜尋路徑，不複製原設定的認證資訊。如此 `setup-buildx-action` 可直接使用 Docker Desktop 提供的 Buildx，不會因找不到外掛而額外下載版本清單。僅固定 Buildx 版本不足以避免這次問題：安裝動作在檢查二進位快取之前仍會查詢 release 資料。runner 應先確認 `docker buildx version` 可用；未預裝 Buildx 時，安裝動作仍需要正常的 HTTPS 下載連線，不能關閉憑證驗證。
 

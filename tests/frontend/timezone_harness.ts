@@ -3,14 +3,14 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const source = readFileSync(new URL("../../static/timezone.js", import.meta.url), "utf8");
-function setup(initial, unavailable = false) {
+function setup(initial?: any, unavailable: boolean = false) {
   const storage = new Map(initial ? [["vidora.timezone", initial]] : []);
-  const window = new EventTarget();
-  const nodes = [];
-  const document = { readyState: "loading", addEventListener() {}, querySelectorAll(selector) { return selector === "[data-timezone-aware]" ? nodes : []; } };
+  const window: any = new EventTarget();
+  const nodes: any[] = [];
+  const document = { readyState: "loading", addEventListener() {}, querySelectorAll(selector: any) { return selector === "[data-timezone-aware]" ? nodes : []; } };
   const localStorage = {
-    getItem(key) { if (unavailable) throw Error("blocked"); return storage.get(key) ?? null; },
-    setItem(key, value) { if (unavailable) throw Error("blocked"); storage.set(key, value); },
+    getItem(key: any) { if (unavailable) throw Error("blocked"); return storage.get(key) ?? null; },
+    setItem(key: any, value: any) { if (unavailable) throw Error("blocked"); storage.set(key, value); },
   };
   window.localStorage = localStorage;
   vm.runInNewContext(source, { window, document, localStorage, Intl, Date, CustomEvent });
@@ -45,7 +45,7 @@ assert.equal(time.fromLocal("2026-06-15T20:30"), "2026-06-15T20:30:00.000Z");
 assert.equal(time.daily("20:30"), "20:30");
 assert.equal(setup("UTC").time.zone(), "UTC");
 assert.equal(setup("unsupported").time.zone(), "Asia/Taipei");
-const cancel = (event) => event.preventDefault();
+const cancel = (event: any) => event.preventDefault();
 window.addEventListener("vidora:timezone-beforechange", cancel);
 time.set("Asia/Taipei");
 assert.equal(time.zone(), "UTC");

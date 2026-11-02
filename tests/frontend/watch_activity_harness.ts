@@ -5,20 +5,21 @@ import vm from "node:vm";
 const code = readFileSync("static/watch-activity.js", "utf8");
 const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
 class Events {
+  [key: string]: any;
   constructor() { this.events = new Map(); }
-  addEventListener(name, fn) { this.events.set(name, [...this.events.get(name) || [], fn]); }
-  removeEventListener(name, fn) { this.events.set(name, (this.events.get(name) || []).filter((item) => item !== fn)); }
-  fire(name) { for (const fn of [...this.events.get(name) || []]) fn(); }
+  addEventListener(name: any, fn: any) { this.events.set(name, [...this.events.get(name) || [], fn]); }
+  removeEventListener(name: any, fn: any) { this.events.set(name, (this.events.get(name) || []).filter((item: any) => item !== fn)); }
+  fire(name: any) { for (const fn of [...this.events.get(name) || []]) fn(); }
 }
 function fixture() {
   let clock = 0;
   let counter = 0;
   let intervalId = 0;
-  let reply = async () => ({ ok: true, status: 200 });
+  let reply: any = async () => ({ ok: true, status: 200 });
   const timers = new Map();
   const timeouts = new Map();
   const epoch = Date.now();
-  const calls = [];
+  const calls: any[] = [];
   const player = Object.assign(new Events(), { paused: true, ended: false, seeking: false, readyState: 4, currentTime: 0, duration: 120 });
   const window = new Events();
   window.crypto = { randomUUID: () => `watch-session-${++counter}` };
@@ -26,32 +27,32 @@ function fixture() {
   const context = vm.createContext({
     window, performance: { now: () => clock }, console, AbortController,
     Date: class extends Date { static now() { return epoch + clock; } },
-    setInterval(fn, delay) { const id = ++intervalId; timers.set(id, { fn, delay }); return id; },
-    clearInterval(id) { timers.delete(id); },
-    setTimeout(fn, delay) { const id = ++intervalId; timeouts.set(id, { fn, at: clock + delay }); return id; },
-    clearTimeout(id) { timeouts.delete(id); },
-    async fetch(url, options) { calls.push({ url, options, payload: JSON.parse(options.body) }); return reply(url, options); },
+    setInterval(fn: any, delay: any) { const id = ++intervalId; timers.set(id, { fn, delay }); return id; },
+    clearInterval(id: any) { timers.delete(id); },
+    setTimeout(fn: any, delay: any) { const id = ++intervalId; timeouts.set(id, { fn, at: clock + delay }); return id; },
+    clearTimeout(id: any) { timeouts.delete(id); },
+    async fetch(url: any, options: any) { calls.push({ url, options, payload: JSON.parse(options.body) }); return reply(url, options); },
   });
   vm.runInContext(code, context);
   const tracker = window.VidoraWatch.create({ player });
   return {
     tracker, player, window, calls, timers, timeouts, epoch,
-    advance(ms) { clock += ms; },
-    async runTimeouts(ms) {
+    advance(ms: any) { clock += ms; },
+    async runTimeouts(ms: any) {
       clock += ms;
       for (const [id, item] of [...timeouts]) if (item.at <= clock) { timeouts.delete(id); item.fn(); }
       await flush();
     },
-    reply(fn) { reply = fn; },
+    reply(fn: any) { reply = fn; },
     async play() { player.paused = false; player.ended = false; player.fire("playing"); await flush(); },
     async pause() { player.paused = true; player.fire("pause"); await flush(); },
     async tick(ms = 15000) { clock += ms; for (const { fn } of [...timers.values()]) fn(); await flush(); },
     async end() { player.ended = true; player.paused = true; player.fire("ended"); await flush(); },
   };
 }
-const tests = [];
-function test(name, fn) { tests.push([name, fn]); }
-const payloads = (f) => f.calls.map((call) => call.payload);
+const tests: any[] = [];
+function test(name: any, fn: any) { tests.push([name, fn]); }
+const payloads = (f: any): any[] => f.calls.map((call: any) => call.payload);
 
 test("only actual playback starts a session and sends the exact public contract", async () => {
   const f = fixture();
@@ -126,7 +127,7 @@ test("source changes flush the old video and never mix its time into the next vi
 });
 
 test("requests are serialized, including events captured while the start is pending", async () => {
-  const f = fixture(); let resolve;
+  const f = fixture(); let resolve: any;
   f.reply(() => new Promise((done) => { resolve = done; }));
   f.tracker.setSource("video-1", "/s/token/watch"); await f.play();
   await f.tick(); f.advance(2000); await f.pause();
@@ -216,7 +217,7 @@ test("temporary server errors and rate limits retry with backoff, not permanent 
 
 test("a hung fetch times out and recovers rather than blocking its queue forever", async () => {
   const f = fixture();
-  f.reply((_url, options) => new Promise((_resolve, reject) => options.signal.addEventListener("abort", () => reject(new Error("timeout")))));
+  f.reply((_url: any, options: any) => new Promise((_resolve, reject) => options.signal.addEventListener("abort", () => reject(new Error("timeout")))));
   f.tracker.setSource("video-1", "/s/token/watch"); await f.play();
   await f.runTimeouts(10000);
   f.reply(async () => ({ ok: true, status: 200 }));
@@ -250,7 +251,7 @@ test("an invalid event response can recover with a fresh zero-baseline session",
 });
 
 test("a failing old source cannot block reporting for a new video", async () => {
-  const f = fixture(); f.reply(async (url) => { if (url.includes("old")) throw new Error("offline"); return { ok: true, status: 200 }; });
+  const f = fixture();   f.reply(async (url: any) => { if (url.includes("old")) throw new Error("offline"); return { ok: true, status: 200 }; });
   f.tracker.setSource("video-1", "/s/old/watch"); await f.play(); f.advance(2000);
   f.tracker.setSource("video-2", "/s/new/watch"); await f.play();
   assert.equal(f.calls.at(-1).url, "/s/new/watch");

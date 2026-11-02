@@ -89,6 +89,10 @@ jobs:
         run: npm run typecheck
         working-directory: frontend
 
+      - name: Typecheck Node sources (tests and CI scripts)
+        run: npm run typecheck:node
+        working-directory: frontend
+
       - name: Build
         run: npm run build
         working-directory: frontend
@@ -106,4 +110,4 @@ jobs:
       # 這些 harness 會在 DOM stub 中實際執行 static/ 的程式碼；任何一個沒印出
       # 預期標記都視為失敗（沒有 skip 這種事）。
       - name: Run frontend harnesses
-        run: node tests/frontend/run-all.mjs
+        run: node tests/frontend/run-all.ts

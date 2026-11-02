@@ -5,7 +5,7 @@ import vm from "node:vm";
 const origin = "https://vidora.example";
 const main = fs.readFileSync("static/app.js", "utf8");
 const shared = fs.readFileSync("static/share.js", "utf8");
-const slice = (text, start, end) => {
+const slice = (text: string, start: string, end: string) => {
   const first = text.indexOf(start);
   const last = text.indexOf(end, first);
   assert.ok(first >= 0 && last > first, `Missing playback helper: ${start}`);
@@ -16,7 +16,8 @@ const shareCode = slice(shared, "  let sharePlayback = null;", "  function rende
 const progressCode = slice(shared, "  async function restoreProgress(scope)", "  function saveProgress(");
 
 class Player {
-  constructor(supported) {
+  [key: string]: any;
+  constructor(supported: any) {
     this.supported = supported;
     this.dataset = {};
     this.tagName = "VIDEO";
@@ -32,19 +33,19 @@ class Player {
     this.loads = 0;
     this.raw = "";
   }
-  canPlayType(type) { this.mime = type; return this.supported ? "probably" : ""; }
+  canPlayType(type: any) { this.mime = type; return this.supported ? "probably" : ""; }
   get src() { return this.raw ? new URL(this.raw, origin).href : ""; }
-  set src(value) { this.raw = value; }
-  getAttribute(name) { return name === "src" ? this.raw : null; }
-  addEventListener(name, fn, options = {}) {
+  set src(value: any) { this.raw = value; }
+  getAttribute(name: any) { return name === "src" ? this.raw : null; }
+  addEventListener(name: any, fn: any, options: any = {}) {
     const items = this.listeners.get(name) || [];
     items.push({ fn, once: options.once });
     this.listeners.set(name, items);
   }
-  removeEventListener(name, fn) {
-    this.listeners.set(name, (this.listeners.get(name) || []).filter((item) => item.fn !== fn));
+  removeEventListener(name: any, fn: any) {
+    this.listeners.set(name, (this.listeners.get(name) || []).filter((item: any) => item.fn !== fn));
   }
-  async emit(name) {
+  async emit(name: any) {
     for (const item of [...(this.listeners.get(name) || [])]) {
       if (item.once) this.removeEventListener(name, item.fn);
       await item.fn();
@@ -56,35 +57,35 @@ class Player {
 }
 
 const flush = async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); };
-function fixture(kind, supported = true) {
+function fixture(kind: any, supported = true): any {
   const player = new Player(supported);
   const notice = { textContent: "", hidden: true };
   const timers = new Map();
-  const calls = [];
-  const stopped = [];
-  const watchSources = [];
+  const calls: any[] = [];
+  const stopped: any[] = [];
+  const watchSources: any[] = [];
   let timerId = 0;
-  let reply = () => new Promise(() => {});
+  let reply: any = () => new Promise(() => {});
   let resumeCalls = 0;
-  const nodes = new Map([["shareWebmStatus", notice], ["playbackStatus", notice], ["sharedVideo", player]]);
+  const nodes = new Map<any, any>([["shareWebmStatus", notice], ["playbackStatus", notice], ["sharedVideo", player]]);
   const state = { video: null, videoOpenToken: 1 };
   const context = vm.createContext({
     console, URL, Number, Math, Boolean, String,
     window: { location: { origin, href: `${origin}/s/token/` } },
     document: {
-      getElementById: (id) => nodes.get(id) || null,
-      querySelector: (selector) => nodes.get(selector.replace(/^#/, "")) || null,
+      getElementById: (id: any) => nodes.get(id) || null,
+      querySelector: (selector: any) => nodes.get(selector.replace(/^#/, "")) || null,
     },
-    $: (id) => id === "#videoPlayer" ? player : nodes.get(id.replace(/^#/, "")),
+    $: (id: any) => id === "#videoPlayer" ? player : nodes.get(id.replace(/^#/, "")),
     state, video: player, base: "/s/token/", active: true, generation: 1, selectedVideo: null, folderMode: true,
-    watchActivity: { setSource(...args) { watchSources.push(args); } },
+    watchActivity: { setSource(...args: any[]) { watchSources.push(args); } },
     progressReady: true, progressSaveTimer: null,
-    setTimeout: (fn, delay) => { const id = ++timerId; timers.set(id, { fn, delay }); return id; },
-    clearTimeout: (id) => timers.delete(id),
-    request: async (path) => { calls.push(path); return await reply(path); },
+    setTimeout: (fn: any, delay: any) => { const id = ++timerId; timers.set(id, { fn, delay }); return id; },
+    clearTimeout: (id: any) => timers.delete(id),
+    request: async (path: any) => { calls.push(path); return await reply(path); },
     restoreProgress: async () => { resumeCalls += 1; },
-    stopPlayback: (reason) => { stopped.push(reason); context.active = false; },
-    protectedUrl: (value) => {
+    stopPlayback: (reason: any) => { stopped.push(reason); context.active = false; },
+    protectedUrl: (value: any) => {
       const url = new URL(value, origin);
       if (url.origin !== origin || !url.pathname.startsWith("/s/token/") || url.search || url.hash) throw new Error("Invalid share URL");
       return url.href;
@@ -103,7 +104,7 @@ function fixture(kind, supported = true) {
       status_url: kind === "private" ? `/api/videos/${id}/playback` : prefix + "playback",
     } };
   };
-  const configure = (item) => {
+  const configure = (item: any) => {
     if (kind === "private") {
       state.video = item;
       state.videoOpenToken += 1;
@@ -116,9 +117,9 @@ function fixture(kind, supported = true) {
   };
   return {
     kind, player, notice, timers, calls, stopped, watchSources, state, context, data, configure,
-    respond: (handler) => { reply = handler; },
+    respond: (handler: any) => { reply = handler; },
     cleanup: () => kind === "private" ? context.api.clearVideoPlayback() : context.api.clearSharePlayback(),
-    timer: async (delay) => {
+    timer: async (delay: any) => {
       const entry = [...timers].find(([, timer]) => delay === undefined || timer.delay === delay);
       assert.ok(entry, "Expected a pending playback poll");
       const [id, timer] = entry;
@@ -130,14 +131,14 @@ function fixture(kind, supported = true) {
   };
 }
 
-async function enableUpdates(f) {
+async function enableUpdates(f: any) {
   const listeners = new Map();
   const element = () => ({ hidden: false, textContent: "", setAttribute() {}, addEventListener() {}, append() {} });
   Object.assign(f.context.document, {
     currentScript: { dataset: { appRevision: "a".repeat(64) } },
     head: element(), body: element(), createElement: element,
     querySelectorAll: () => [f.player],
-    addEventListener: (event, listener) => {
+    addEventListener: (event: any, listener: any) => {
       const callbacks = listeners.get(event) || [];
       callbacks.push(listener); listeners.set(event, callbacks);
     },
@@ -149,7 +150,7 @@ async function enableUpdates(f) {
     fetch: async () => ({ ok: true, json: async () => ({ revision: "a".repeat(64), version: "1.30.0" }) }),
   });
   const emit = f.player.emit.bind(f.player);
-  f.player.emit = async (event) => {
+  f.player.emit = async (event: any) => {
     for (const listener of listeners.get(event) || []) await listener({ target: f.player });
     await emit(event);
   };
@@ -262,7 +263,7 @@ for (const kind of ["private", "share"]) {
   {
     const f = fixture(kind);
     const first = f.data();
-    let resolve;
+    let resolve: any;
     f.respond(() => new Promise((done) => { resolve = done; }));
     f.configure(first);
     const stale = resolve;
@@ -298,7 +299,7 @@ for (const kind of ["private", "share"]) {
   {
     const f = fixture(kind);
     const data = f.data();
-    f.respond(async () => { const error = new Error("Unavailable"); error.status = 503; throw error; });
+    f.respond(async () => { const error: any = new Error("Unavailable"); error.status = 503; throw error; });
     f.configure(data);
     await flush();
     assert.equal(f.stopped.length, 0);
@@ -436,7 +437,7 @@ for (const kind of ["private", "share"]) {
 }
 {
   const f = fixture("share");
-  f.respond(async () => { const error = new Error("Revoked"); error.status = 410; throw error; });
+  f.respond(async () => { const error: any = new Error("Revoked"); error.status = 410; throw error; });
   f.configure(f.data());
   await flush();
   assert.deepEqual(f.stopped, ["Revoked"]);
@@ -486,8 +487,8 @@ for (const kind of ["private", "share"]) {
   f.player.src = "/s/token/videos/first/media";
   f.player.readyState = 1;
   f.context.progressAction = () => "progress";
-  f.context.progressContextCurrent = (scope, action, media) => scope === f.context.generation && action === "progress" && media === f.player.src;
-  f.context.window.VidoraUpdates = { restorePlayer: async (player) => { player.currentTime = 57; player.playbackRate = 2; return true; } };
+  f.context.progressContextCurrent = (scope: any, action: any, media: any) => scope === f.context.generation && action === "progress" && media === f.player.src;
+  f.context.window.VidoraUpdates = { restorePlayer: async (player: any) => { player.currentTime = 57; player.playbackRate = 2; return true; } };
   f.respond(async () => ({ position_ms: 10000 }));
   vm.runInContext(`${progressCode}\napi.restoreProgress = restoreProgress;`, f.context);
   await f.context.api.restoreProgress(1);

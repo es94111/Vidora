@@ -18,8 +18,8 @@ for (const [hash, expected] of [
   [`#video=${videoId}`, [`/workspace#video=${videoId}`]],
   [`#video=${videoId.toUpperCase()}`, [`/workspace#video=${videoId.toUpperCase()}`]],
 ]) {
-  const replacements = [];
-  const window = { location: { hash, replace: (url) => replacements.push(url) }, fetch: noPrivateAccess };
+  const replacements: any[] = [];
+  const window = { location: { hash, replace: (url: any) => replacements.push(url) }, fetch: noPrivateAccess };
   Object.defineProperty(window, "localStorage", { get: noPrivateAccess });
   runInNewContext(source, { window, fetch: noPrivateAccess }, { filename: "home.js" });
   assert.deepEqual(replacements, expected, `unexpected navigation for ${JSON.stringify(hash)}`);

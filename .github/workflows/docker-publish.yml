@@ -26,6 +26,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # credential helper 以 TypeScript 提交，由 Node 內建型別剝離直接執行 .ts；
+      # 固定 setup-node 24，不依賴 runner 自行安裝的 node 版本。
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
       - name: Determine application version
         id: version
         shell: bash
@@ -56,8 +63,9 @@ jobs:
       # Docker CLI 在 macOS 的預設憑證來源是登入鑰匙圈；由 launchd 啟動的 runner 沒有可互動的
       # session，鑰匙圈一上鎖，任何 pull 都會失敗（keychain cannot be accessed because the
       # current session does not allow user interaction）。因此改用 CI 專用的 DOCKER_CONFIG，
-      # 並把 scripts/ci/docker-credential-store.mjs 以 docker-credential-osxkeychain 的名稱放進
-      # PATH 前面：憑證改存該目錄下的 JSON 檔，pull 走匿名、login 寫檔，全程不碰鑰匙圈。
+      # 並把 scripts/ci/docker-credential-store.ts 連同以 docker-credential-osxkeychain 為名的
+      # 啟動 wrapper（sh 腳本，以 node 執行該 .ts）放進 PATH 前面：憑證改存該目錄下的 JSON 檔，
+      # pull 走匿名、login 寫檔，全程不碰鑰匙圈。
       - name: Configure Docker client for CI
         if: runner.os == 'macOS'
         shell: bash
@@ -80,8 +88,13 @@ jobs:
               .map((p) => path.dirname(p.Path)))].sort();
             process.stdout.write(JSON.stringify({ auths: {}, cliPluginsExtraDirs: directories }));
           ' "$plugins" > "$cfg/config.json"
-          install -m 0755 "$GITHUB_WORKSPACE/scripts/ci/docker-credential-store.mjs" \
-            "$bin/docker-credential-osxkeychain"
+          install -m 0644 "$GITHUB_WORKSPACE/scripts/ci/docker-credential-store.ts" \
+            "$bin/docker-credential-store.ts"
+          {
+            printf '#!/bin/sh\n'
+            printf 'exec node "%s/docker-credential-store.ts" "$@"\n' "$bin"
+          } > "$bin/docker-credential-osxkeychain"
+          chmod 0755 "$bin/docker-credential-osxkeychain"
           {
             echo "DOCKER_CONFIG=$cfg"
             echo "DOCKER_HOST=$host"
