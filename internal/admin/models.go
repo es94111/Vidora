@@ -39,6 +39,12 @@ const (
 	modelRoleUnsupportedLabel = "unsupported"
 )
 
+// TestCompletionTimeout bounds the SAY HI inference inside an administrator
+// connection test. Models probe plus inference must finish well inside the
+// 60-second read timeout a typical reverse proxy applies, so a slow provider
+// yields a clear timeout message instead of a proxy-generated 502.
+const TestCompletionTimeout = 30 * time.Second
+
 var modelSeparator = regexp.MustCompile(`[^a-z0-9]+`)
 
 var modelChatFamilies = []string{
@@ -579,6 +585,10 @@ func (s *Service) complete() Completer {
 }
 
 func chatTestError(err error) string {
+	var netErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+		return "測試推論逾時，供應商未在時限內回覆；未保存提示詞或供應商回應內容。"
+	}
 	message := err.Error()
 	for _, prefix := range []string{"AI 服務回應", "無法連線至 AI 服務", "AI 服務在 "} {
 		if strings.HasPrefix(message, prefix) {

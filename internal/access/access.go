@@ -300,7 +300,16 @@ func PublicServices(result map[string]any, actor string) map[string]any {
 	visible := setOf([]string{
 		"id", "name", "kind", "model", "enabled", "is_default", "source", "effective", "read_only",
 	})
-	items, _ := result["items"].([]any)
+	var items []any
+	switch value := result["items"].(type) {
+	case []any:
+		items = value
+	case []map[string]any:
+		items = make([]any, 0, len(value))
+		for _, entry := range value {
+			items = append(items, entry)
+		}
+	}
 	trimmed := make([]any, 0, len(items))
 	for _, entry := range items {
 		item, ok := entry.(map[string]any)

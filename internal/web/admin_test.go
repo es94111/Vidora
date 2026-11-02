@@ -189,6 +189,24 @@ func TestAdminOverviewRedactsForStaff(t *testing.T) {
 	}
 }
 
+// The dashboard renderer rejects anything but an array in services; a null
+// field is the whole overview's error state, so the wire shape is contractual.
+func TestAdminOverviewServicesIsArray(t *testing.T) {
+	server, manager, _ := adminTestServer(t)
+	recorder := adminRequest(t, server, http.MethodGet, "/api/admin/overview",
+		signedIn(t, manager, adminTestStaff), "", nil)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if _, ok := payload["services"].([]any); !ok {
+		t.Fatalf("services must be a JSON array, got %T (%v)", payload["services"], payload["services"])
+	}
+}
+
 func TestAdminViewerCannotWrite(t *testing.T) {
 	server, manager, _ := adminTestServer(t)
 	cookie := signedIn(t, manager, adminTestViewer)

@@ -262,8 +262,8 @@ func (s *Server) adminGet(r *http.Request, suffix string, query map[string]strin
 		if err != nil {
 			return 0, nil, err
 		}
-		services, _ := result["services"].([]any)
-		result["services"] = access.PublicServices(map[string]any{"items": services}, actor)["items"]
+		result["services"] = access.PublicServices(
+			map[string]any{"items": result["services"]}, actor)["items"]
 		return http.StatusOK, result, nil
 	case "health":
 		return adminResult(service.Health(ctx, admin.HealthOptions{}))
