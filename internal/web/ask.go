@@ -231,15 +231,21 @@ func headRuneText(value string, limit int) string {
 	return string(runes[:limit])
 }
 
-// apiVideoAsk serves POST /api/videos/{id}/ask.
+// apiVideoAsk serves POST /api/videos/{id}/ask. @_rate_limited("ask") runs
+// first: one account may only ask so often, before the video is even looked up.
 func (s *Server) apiVideoAsk(w http.ResponseWriter, r *http.Request, videoID string) {
-	video, ok := s.requireOwnedVideo(w, r, videoID)
-	if !ok {
-		return
-	}
 	owner, err := s.owner(r)
 	if err != nil {
 		s.storeFailure(w, err)
+		return
+	}
+	decision, allowed := s.admitRequest(w, r, "ask", owner)
+	if !allowed {
+		return
+	}
+	defer decision.Release()
+	video, ok := s.requireOwnedVideo(w, r, videoID)
+	if !ok {
 		return
 	}
 	ctx := r.Context()
@@ -345,7 +351,7 @@ func (s *Server) apiVideoAsk(w http.ResponseWriter, r *http.Request, videoID str
 		askActivity.Finish(ctx, "cancelled")
 		writeJSON(w, http.StatusOK, map[string]any{
 			"answer": "", "sources": []any{}, "web_sources": []any{}, "citations": []any{},
-			"notice":   "這次生成已取消，未產生回答；已提交的提問仍依管理紀錄政策保存。",
+			"notice":   "這次生成已取消，未產生回答。",
 			"messages": []any{}, "cancelled": true, "generation": generation,
 			"model": ai.ChatModelDefault(provider.BaseURL, provider.Protocol), "usage": map[string]int64{},
 		})
@@ -596,7 +602,7 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 			"web_sources": request.webResults,
 			"citations":   citations,
 			"notice": strings.Join(append(request.notices,
-				"已停止生成，這次的回答不會加入個人對話；已提交的提問仍依管理紀錄政策保存。"), " "),
+				"已停止生成，這次的回答不會加入個人對話。"), " "),
 			"messages":   []any{},
 			"cancelled":  true,
 			"generation": s.generationReply(ctx, request.generationID, request.owner),
