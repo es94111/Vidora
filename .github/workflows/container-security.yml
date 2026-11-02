@@ -111,6 +111,7 @@ jobs:
           version: v0.76.1
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
           exit-code: "1"
           format: table
           output: trivy-image.txt
@@ -134,6 +135,7 @@ jobs:
           version: v0.76.1
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
           exit-code: "1"
           format: table
           output: trivy-image-go.txt

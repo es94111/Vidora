@@ -84,9 +84,10 @@ jobs:
 
       - name: Build binaries
         run: |
-          go build -tags 'sqlite_fts5 sqlite_json1' ./cmd/vidora
-          go build -tags 'sqlite_fts5 sqlite_json1' ./cmd/vidora-ciphercheck
-          rm -f vidora vidora-ciphercheck
+          # -o keeps the output out of the repository root, where the Python
+          # package directory `vidora/` would collide with the binary name.
+          go build -tags 'sqlite_fts5 sqlite_json1' -o "$RUNNER_TEMP/vidora" ./cmd/vidora
+          go build -tags 'sqlite_fts5 sqlite_json1' -o "$RUNNER_TEMP/vidora-ciphercheck" ./cmd/vidora-ciphercheck
 
       - name: Run test suite
         run: go test -tags 'sqlite_fts5 sqlite_json1' -count=1 -timeout 300s ./...

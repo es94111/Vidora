@@ -303,8 +303,12 @@ pip-audit -r requirements.txt --strict
 semgrep scan --config p/python --severity ERROR
 gitleaks detect --source . --config .gitleaks.toml
 docker build -t vidora:scan .
-docker run --rm aquasec/trivy:0.76.1 image --severity HIGH,CRITICAL --ignore-unfixed vidora:scan
+docker run --rm -v "$PWD:/work" aquasec/trivy:0.76.1 image \
+  --severity HIGH,CRITICAL --ignore-unfixed \
+  --ignorefile /work/.trivyignore.yaml vidora:scan
 ```
+
+`.trivyignore.yaml` 只列出經過評估的個別檔案，並在 `statement` 寫明理由（目前只有上游 yt-dlp 內建的範例金鑰）；`paths` 讓規則在其他檔案維持生效，不會掩蓋自家的洩漏。
 
 ### 自架 macOS runner
 
@@ -382,7 +386,7 @@ docker run --name vidora-go --env-file .env -e VIDORA_HOST=0.0.0.0 -e VIDORA_DAT
   -p 127.0.0.1:8000:8000 -v vidora-data:/data vidora:go
 ```
 
-建置分成三個階段：Node 24 執行 `npm ci`、型別檢查與 `tsc` 產生前端產物；Go 階段以 `CGO_ENABLED=1` 與 `-tags 'sqlite_fts5 sqlite_json1'` 編譯 `vidora` 與 `vidora-ciphercheck`；執行階段保留 Go 執行檔、前端產物、FFmpeg、Deno，以及 yt-dlp 專用的 Python 虛擬環境（在 Q-03 定案前，`yt-dlp` 本身仍需 Python）。SQLCipher 由 CGO 靜態連結進執行檔，執行階段不需要額外的 libsqlcipher；建置時以隨機測試金鑰執行 `vidora-ciphercheck selfcheck`，確認 FTS5、JSON1、WAL 與明碼拒絕。容器以非 root 使用者 `vidora` 執行、資料目錄為 `/data`、連接埠 8000，healthcheck 與 Python 映像相同（容器內 `/healthz`）。
+建置分成三個階段：Node 24 執行 `npm ci`、型別檢查與 `tsc` 產生前端產物；Go 階段以 `CGO_ENABLED=1` 與 `-tags 'sqlite_fts5 sqlite_json1'` 編譯 `vidora` 與 `vidora-ciphercheck`；執行階段保留 Go 執行檔、前端產物、FFmpeg、Deno，以及 yt-dlp 專用的 Python 虛擬環境（在 Q-03 定案前，`yt-dlp` 本身仍需 Python）。虛擬環境裝好 yt-dlp 後會移除 `pip` 與 `setuptools`：執行階段用不到它們，而 pip 內附的 `msgpack`、`urllib3` 與 `setuptools` 版本帶著未修補的 CVE，留著只會讓映像掃描永遠失敗；需要 `pip` 時請在該層之前使用。SQLCipher 由 CGO 靜態連結進執行檔，執行階段不需要額外的 libsqlcipher；建置時以隨機測試金鑰執行 `vidora-ciphercheck selfcheck`，確認 FTS5、JSON1、WAL 與明碼拒絕。容器以非 root 使用者 `vidora` 執行、資料目錄為 `/data`、連接埠 8000，healthcheck 與 Python 映像相同（容器內 `/healthz`）。
 
 多架構建置與正式映像相同，只要指定檔案：
 

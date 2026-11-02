@@ -1,0 +1,12 @@
+# Findings the container scan accepts on purpose.
+#
+# `paths` keeps every rule active outside the listed files, so this cannot
+# silence a real leak of our own.
+secrets:
+  - id: aws-access-key-id
+    paths:
+      - "**/yt_dlp/extractor/shahid.py"
+    statement: >-
+      Upstream yt-dlp ships an example Shahid API key in this extractor. We
+      install yt-dlp unmodified from PyPI and never use that key, so the
+      finding is a false positive that only a yt-dlp release can remove.

@@ -58,12 +58,19 @@ ENV VIDORA_HOST=0.0.0.0 \
 
 WORKDIR /app
 
+# pip and setuptools are build-time only. yt-dlp does not use them at run time,
+# and pip's vendored copies carry open CVEs, so both are removed afterwards.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates ffmpeg python3 python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/yt-dlp \
     && /opt/yt-dlp/bin/pip install --no-cache-dir --upgrade pip \
     && /opt/yt-dlp/bin/pip install --no-cache-dir "yt-dlp[default]${YTDLP_VERSION:+==$YTDLP_VERSION}" \
+    && /opt/yt-dlp/bin/pip uninstall -y pip setuptools \
+    && rm -rf /opt/yt-dlp/lib/python3*/site-packages/pip \
+              /opt/yt-dlp/lib/python3*/site-packages/setuptools \
+              /opt/yt-dlp/lib/python3*/site-packages/pip-*.dist-info \
+              /opt/yt-dlp/lib/python3*/site-packages/setuptools-*.dist-info \
     && groupadd --system vidora \
     && useradd --system --gid vidora --create-home vidora \
     && mkdir -p /data \
