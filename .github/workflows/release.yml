@@ -42,7 +42,7 @@ jobs:
         run: go test -tags 'sqlite_fts5 sqlite_json1' -count=1 -timeout 300s ./...
 
       - name: Run frontend harnesses
-        run: node tests/frontend/run-all.mjs
+        run: node tests/frontend/run-all.ts
 
   publish:
     name: Tag and publish release

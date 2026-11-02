@@ -3,41 +3,42 @@ import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 
 const source = readFileSync(new URL("../../static/chapters.js", import.meta.url), "utf8");
-const clone = (value) => JSON.parse(JSON.stringify(value));
+const clone = (value: any) => JSON.parse(JSON.stringify(value));
 const flush = async () => { for (let index = 0; index < 20; index += 1) await Promise.resolve(); };
 class Element {
-  constructor(tag) {
+  [key: string]: any;
+  constructor(tag: any) {
     this.tagName = tag.toUpperCase(); this.children = []; this.dataset = {}; this.attributes = {};
     this.listeners = {}; this.value = ""; this.disabled = false; this.hidden = false; this.className = "";
     this.style = Object.defineProperty({}, "cssText", { set() { assert.fail("No interpolated CSS text"); } });
     this.classList = {
-      contains: (name) => this.className.split(/\s+/).includes(name),
-      toggle: (name, enabled) => {
+      contains: (name: any) => this.className.split(/\s+/).includes(name),
+      toggle: (name: any, enabled: any) => {
         const names = new Set(this.className.split(/\s+/).filter(Boolean));
         if (enabled ?? !names.has(name)) names.add(name); else names.delete(name);
         this.className = [...names].join(" ");
       },
     };
   }
-  set textContent(value) { this.ownText = String(value); this.children = []; }
-  get textContent() { return (this.ownText || "") + this.children.map((child) => child.textContent).join(""); }
-  append(...children) { this.children.push(...children); }
-  replaceChildren(...children) { this.children = []; this.ownText = ""; this.append(...children); }
-  setAttribute(key, value) { assert.notEqual(key, "style"); this.attributes[key] = String(value); }
-  getAttribute(key) { return this.attributes[key] ?? null; }
-  removeAttribute(key) { delete this.attributes[key]; }
-  addEventListener(name, callback) { (this.listeners[name] ||= []).push(callback); }
-  querySelectorAll(selector) {
-    const result = [];
-    const walk = (root) => root.children.forEach((child) => {
+  set textContent(value: any) { this.ownText = String(value); this.children = []; }
+  get textContent() { return (this.ownText || "") + this.children.map((child: any) => child.textContent).join(""); }
+  append(...children: any[]) { this.children.push(...children); }
+  replaceChildren(...children: any[]) { this.children = []; this.ownText = ""; this.append(...children); }
+  setAttribute(key: any, value: any) { assert.notEqual(key, "style"); this.attributes[key] = String(value); }
+  getAttribute(key: any) { return this.attributes[key] ?? null; }
+  removeAttribute(key: any) { delete this.attributes[key]; }
+  addEventListener(name: any, callback: any) { (this.listeners[name] ||= []).push(callback); }
+  querySelectorAll(selector: any) {
+    const result: any[] = [];
+    const walk = (root: any) => root.children.forEach((child: any) => {
       if (selector.startsWith(".") ? child.classList.contains(selector.slice(1)) : child.tagName === selector.toUpperCase()) result.push(child);
       walk(child);
     });
     walk(this); return result;
   }
-  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  querySelector(selector: any) { return this.querySelectorAll(selector)[0] || null; }
   getBoundingClientRect() { return { width: 600, height: 30, left: 100, top: 0 }; }
-  async dispatch(name, properties = {}) {
+  async dispatch(name: any, properties = {}) {
     if (this.disabled) return;
     for (const handler of this.listeners[name] || []) await handler({ preventDefault() {}, ...properties });
     await flush();
@@ -51,28 +52,28 @@ const sample = () => ({ video_id: "A", revision: 1, source_revision: 2, source_v
     { id: "three", title: "總結", points: [], start_ms: 60000, end_ms: 90000 },
   ],
 });
-function runtime({ saved = sample(), readOnly = false, available = true, hook } = {}) {
+function runtime({ saved = sample(), readOnly = false, available = true, hook }: any = {}) {
   const root = new Element("section"); const player = new Element("video");
   Object.assign(player, { currentTime: 0, duration: 90, readyState: 4, src: "/media/A", controls: true,
     volume: 1, playbackRate: 1, muted: false, paused: true, playCount: 0,
-    async play() { this.playCount += 1; this.paused = false; await this.dispatch("play"); },
+    async play(this: any) { this.playCount += 1; this.paused = false; await this.dispatch("play"); },
     pause() { this.paused = true; } });
   const stage = new Element("div"); stage.append(player);
   const events = new Element("document");
-  const document = { createElement: (tag) => new Element(tag), createElementNS: (_ns, tag) => new Element(tag),
-    addEventListener: (type, callback) => events.addEventListener(type, callback), fullscreenElement: null,
+  const document: any = { createElement: (tag: any) => new Element(tag), createElementNS: (_ns: any, tag: any) => new Element(tag),
+    addEventListener: (type: any, callback: any) => events.addEventListener(type, callback), fullscreenElement: null,
     async exitFullscreen() { this.fullscreenElement = null; await events.dispatch("fullscreenchange"); } };
   stage.requestFullscreen = async () => { document.fullscreenElement = stage; await events.dispatch("fullscreenchange"); };
-  const calls = []; const timers = new Map(); let timerId = 0;
+  const calls: any[] = []; const timers = new Map(); let timerId = 0;
   const context = createContext({ document, console,
-    setTimeout: (callback) => { timers.set(++timerId, callback); return timerId; }, clearTimeout: (id) => timers.delete(id) });
+    setTimeout: (callback: any) => { timers.set(++timerId, callback); return timerId; }, clearTimeout: (id: any) => timers.delete(id) });
   context.window = context;
   runInContext(source, context);
   runInContext(readFileSync(new URL("../../static/player-controls.js", import.meta.url), "utf8"), context);
-  const state = { saved: clone(saved), jobs: [], failSave: false, enabled: true, allowed: true, errors: [] };
+  const state: any = { saved: clone(saved), jobs: [], failSave: false, enabled: true, allowed: true, errors: [] };
   const playerControls = context.VidoraPlayerControls.create({ player, container: stage,
-    enabled: () => state.enabled, canInteract: () => state.allowed, onError: (error) => state.errors.push(error) });
-  async function request(path, options = {}) {
+    enabled: () => state.enabled, canInteract: () => state.allowed, onError: (error: any) => state.errors.push(error) });
+  async function request(path: any, options: any = {}) {
     const method = options.method || "GET";
     const body = options.body ? JSON.parse(options.body) : null;
     calls.push({ path, method, body });
@@ -91,12 +92,12 @@ function runtime({ saved = sample(), readOnly = false, available = true, hook } 
     return clone(state.saved);
   }
   const controller = context.VidoraChapters.create({ root, player, request, readOnly, canGenerate: () => available,
-    onChange: (chapters) => playerControls.setChapters(chapters) });
-  const action = (name) => root.querySelectorAll("button").find((button) => button.dataset.chapterAction === name);
-  const click = async (name) => { assert.ok(action(name), `Missing action ${name}`); await action(name).dispatch("click"); };
-  const editor = (index) => root.querySelectorAll("fieldset")[index];
+    onChange: (chapters: any) => playerControls.setChapters(chapters) });
+  const action = (name: any) => root.querySelectorAll("button").find((button) => button.dataset.chapterAction === name);
+  const click = async (name: any) => { assert.ok(action(name), `Missing action ${name}`); await action(name).dispatch("click"); };
+  const editor = (index: any) => root.querySelectorAll("fieldset")[index];
   return { root, player, controller, calls, timers, state, context, action, click, editor, stage, playerControls,
-    control: (selector) => stage.querySelector(selector),
+    control: (selector: any) => stage.querySelector(selector),
     async tick() { const [id, callback] = [...timers][0] || []; assert.ok(callback, "Expected polling timer"); timers.delete(id); await callback(); await flush(); } };
 }
 
@@ -220,8 +221,8 @@ for (const outcome of ["completed", "failed", "cancelled"]) {
   page.controller.clear(); assert.equal(page.timers.size, 0);
 }
 {
-  let finishPoll; let finishCancel; let holdPoll = false; let holdCancel = false;
-  const page = runtime({ hook: async ({ path }) => {
+  let finishPoll: any; let finishCancel: any; let holdPoll = false; let holdCancel = false;
+  const page = runtime({ hook: async ({ path }: any) => {
     if (path === "/api/jobs" && holdPoll) {
       holdPoll = false; return await new Promise((resolve) => { finishPoll = resolve; });
     }
@@ -249,7 +250,7 @@ for (const outcome of ["completed", "failed", "cancelled"]) {
   assert.equal(page.root.querySelectorAll(".chapter-item").length, 3);
 }
 {
-  const page = runtime({ hook: async ({ path }) => {
+  const page = runtime({ hook: async ({ path }: any) => {
     if (path.endsWith("/generate")) throw new Error("provider unavailable");
   } });
   page.controller.setVideo({ id: "A", duration_ms: 90000 }); await page.controller.load();
@@ -259,8 +260,8 @@ for (const outcome of ["completed", "failed", "cancelled"]) {
   assert.match(page.root.textContent, /provider unavailable/);
 }
 {
-  let finish;
-  const page = runtime({ hook: async ({ path }) => path.includes("/videos/A/") ? await new Promise((resolve) => { finish = resolve; }) : undefined });
+  let finish: any;
+  const page = runtime({ hook: async ({ path }: any) => path.includes("/videos/A/") ? await new Promise((resolve) => { finish = resolve; }) : undefined });
   page.controller.setVideo({ id: "A", duration_ms: 90000 }); const pending = page.controller.load(); await flush();
   page.controller.setVideo({ id: "B", duration_ms: 90000 });
   finish(sample()); await pending;
@@ -278,8 +279,8 @@ for (const outcome of ["completed", "failed", "cancelled"]) {
   page.controller.show({ enabled: false }); assert.equal(page.root.querySelectorAll(".chapter-item").length, 0);
 }
 {
-  let finishJobs;
-  const page = runtime({ hook: ({ path }) => path === "/api/jobs"
+  let finishJobs: any;
+  const page = runtime({ hook: ({ path }: any) => path === "/api/jobs"
     ? new Promise((resolve) => { finishJobs = resolve; }) : undefined });
   page.controller.setVideo({ id: "A" });
   const loading = page.controller.load();
@@ -299,7 +300,7 @@ for (const outcome of ["completed", "failed", "cancelled"]) {
   let sliderValue = seek.value;
   Object.defineProperty(seek, "value", {
     get: () => sliderValue,
-    set: (value) => { sliderValue = String(Math.round(Number(value) * 10) / 10); },
+    set: (value: any) => { sliderValue = String(Math.round(Number(value) * 10) / 10); },
   });
   assert.equal(segments[1].style.left, `${30 / 90 * 100}%`);
   assert.equal(segments[1].style.width, `${30 / 90 * 100}%`);

@@ -61,20 +61,20 @@ npm run watch   # 開發時持續編譯
 | 檔案 | 完成於 | 備註 |
 | --- | --- | --- |
 | `home.js` | PR-03 | 管線驗證；舊 `#video=<uuid>` 連結導向 `/workspace#video=…` |
-| `timezone.js` | PR-04 | `window.VidoraTime`；含 `timezone_harness.mjs` |
+| `timezone.js` | PR-04 | `window.VidoraTime`；含 `timezone_harness.ts` |
 | `history.js` | PR-04 | GET `/api/session`、`/api/user/history`、POST `/auth/logout` |
-| `login.js` | PR-04 | Turnstile、429 冷卻、分享連結登入；含 `login_harness.mjs` |
-| `update-notice.js` | PR-04 | 版本檢查與播放位置保留；含 `update_notice_harness.mjs` |
+| `login.js` | PR-04 | Turnstile、429 冷卻、分享連結登入；含 `login_harness.ts` |
+| `update-notice.js` | PR-04 | 版本檢查與播放位置保留；含 `update_notice_harness.ts` |
 | `player-controls.js` | PR-05a | 播放／暫停、拖曳、鍵盤與畫質控制 |
 | `watch-activity.js` | PR-05a | 觀看事件上報；`VidoraWatch` |
-| `chapters.js` | PR-05a | 章節列表與捲動跟隨；含 `chapters_harness.mjs` |
+| `chapters.js` | PR-05a | 章節列表與捲動跟隨；含 `chapters_harness.ts` |
 | `captions.js` | PR-05b | 字幕排版與雙語顯示；`VidoraCaptions` |
 | `share-manager.js` | PR-05b | 分享連結管理；`VidoraSharing` |
-| `share.js` | PR-05b | 分享頁播放器與 Ask AI；含 `sharing_harness.mjs` |
+| `share.js` | PR-05b | 分享頁播放器與 Ask AI；含 `sharing_harness.ts` |
 | `admin-operations.js` | PR-05c | 管理員列表操作、分頁、定價編輯器 |
 | `admin-updates.js` | PR-05c | 版本與更新流程面板 |
-| `admin.js` | PR-05c | 管理員外殼；含 `admin_harness.mjs` |
-| `app.js` | PR-05d | 工作區主程式（約 6,100 行）；含 `harness.mjs`、`streaming_harness.mjs` |
+| `admin.js` | PR-05c | 管理員外殼；含 `admin_harness.ts` |
+| `app.js` | PR-05d | 工作區主程式（約 6,100 行）；含 `harness.ts`、`streaming_harness.ts` |
 
 至此 `static/` 底下每一支腳本都有對應的 `frontend/src/*.ts` 原始檔，PR-05 完成。
 
@@ -129,3 +129,26 @@ PR-05 的目標是**只換語言、不改行為**，所以沒有趁機替既有�
 `tsc` 以 4 空白縮排輸出，與原本手寫的 2 空白不同。任何以「縮排字串」切片 `static/`
 原始碼的測試都會失去意義，PR-05 期間已把 `tests/test_frontend_contract.py` 的字幕
 堆疊檢查改成括號配對。要斷言原始碼結構時，請用括號配對或 token 比對，不要依賴縮排。
+
+## Node 端 TypeScript（`tests/` 與 `scripts/`）
+
+`static/` 之外的手寫 JavaScript——`tests/frontend/` 全部 16 支（15 支 harness／契約測試
+與彙整入口 `run-all.ts`）以及 `scripts/ci/docker-credential-store.ts`——已全部改寫成
+TypeScript。型別政策與 PR-05 相同：只加會被抹除的標註、動態形狀保留 `any`、執行期
+輸出與原本逐位元組一致。
+
+- **執行不需要建置**：harness 由 Node 22.18+（23.6 起預設）的內建型別剝離直接執行
+  `.ts`；CI 與文件固定 Node 24。TypeScript 仍只負責型別檢查與瀏覽器端編譯，
+  不引入 bundler 或 runtime 依賴。
+- **型別檢查**：`npm run typecheck:node`（`frontend/tsconfig.node.json`，`strict` +
+  `noEmit`）。沿用 `frontend/` 單一 npm 安裝；`typescript` 固定 `7.0.2`（npm
+  `latest`），`@types/node` 固定完整版本。
+- **語法限制**：只使用可抹除語法（型別註解、`as`、泛型參數、`!`）。禁止 `enum`、
+  `namespace`、參數預設值、參數屬性；不得以 `@ts-ignore`／`@ts-nocheck` 繞過檢查。
+  參數原本沒有預設值就不要補預設值（同 PR-05 原則）。
+- **`run-all.ts` 仍是唯一測試入口**，逐支 spawn `node <harness>.ts`，成功時印出
+  `FRONTEND_HARNESS_SUITE_OK 18`；CI 以 `npm run typecheck:node` 加在建置之前守門。
+- **Docker credential helper**：工作流程把 `docker-credential-store.ts` 與一個名為
+  `docker-credential-osxkeychain` 的 sh 啟動 wrapper（`exec node docker-credential-store.ts "$@"`）
+  一起放進 PATH；`actions/setup-node` 固定 Node 24，確保執行環境具備型別剝離能力，
+  不依賴 runner 自裝的舊版 node。

@@ -10,7 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 // Packaging can leave a launcher behind that only starts when a snap or flatpak
 // runtime is present, so each candidate must answer --version before it is used.
-function runs(path) {
+function runs(path: string) {
   if (!existsSync(path)) return false;
   const probe = spawnSync(path, ["--version"], { timeout: 15000, stdio: "ignore" });
   return probe.status === 0;
@@ -53,13 +53,13 @@ const services = [
   { id: "service-1", name: "主要對話", kind: "chat", base_url: "https://api.example.test/v1", model: "test-model", key_id: "key-1", enabled: true, is_default: true, source: "database", read_only: false, key_available: true, effective: true },
   { id: "env-transcription", name: "環境轉錄", kind: "transcription", base_url: "https://voice.example.test/v1", model: "test-voice", key_id: "environment:chat", enabled: true, is_default: true, source: "environment", read_only: true, key_available: true, effective: true },
 ];
-const usageTitles = { "video-1": "測試影片", "video-2": "另一部影片" };
+const usageTitles: any = { "video-1": "測試影片", "video-2": "另一部影片" };
 const usage = Array.from({ length: 28 }, (_, index) => ({
   id: `usage-${index}`, owner: index % 2 ? "admin@example.test" : "user+tag@example.test", service_id: "service-1", service_name: "主要對話", kind: "chat", model: "test-model", operation: "chat",
   video_id: index < 20 ? "video-1" : index < 26 ? "video-2" : index === 26 ? "video-3" : "", job_id: null, status: index === 1 ? "error" : "success",
   input_tokens: index === 0 ? null : 10, output_tokens: index === 0 ? null : 5, duration_ms: 1500, error: "", created_at: stamp,
 }));
-const activity = [
+const activity: any[] = [
   { id: "watch-1", type: "watch", owner: "user+tag@example.test", viewer_type: "account", created_at: stamp, updated_at: stamp, status: "paused", video_id: "video-1", video_title: malicious, share_id: "", session_id: "watch-session-1", position: 45, duration: 120, watch_seconds: 30, progress: 37.5 },
   { id: "login-1", type: "login", owner: "admin@example.test", viewer_type: "account", created_at: stamp, updated_at: stamp, status: "success", ip_address: "203.0.113.10", device_type: "電腦", risk: "warning", reason: "", device: { browser: "Chrome", version: "120.0", os: "macOS", device: "電腦" } },
   { id: "ai-1", type: "ai", owner: "anonymous", viewer_type: "anonymous", created_at: stamp, updated_at: stamp, status: "success", video_id: "video-1", video_title: "測試影片", share_id: "share-1", operation: "分享連結提問", kind: "chat", service_name: "主要對話", model: "activity-model", input_tokens: null, output_tokens: 15, total_tokens: null, duration_ms: 1200 },
@@ -126,7 +126,7 @@ let backupSettings = {
   consistency: "快照一致性取決於所有寫入活動整合。", media_notice: "包含 DATA_DIR/media；S3 物件需另行備份。",
   restore_guidance: "停止伺服器後使用離線還原 CLI。",
 };
-const backups = [{
+const backups: any[] = [{
   id: "backup-1", status: "complete", created_at: 1781526600, finished_at: 1781526660, size_bytes: 2048,
   sha256: "a".repeat(64), storage_mode: "local", error: "", claim_until: null,
 }];
@@ -156,25 +156,25 @@ const quality = {
 };
 const updateBase = { configured: true, reachable: true, phase: "idle", message: "尚未檢查更新", can_update: false, app_version: "1.0.0", build_commit: "1234567", current_version: "1.0.0", latest_version: "1.1.0", current_image_id: `sha256:${"a".repeat(64)}`, latest_image_id: `sha256:${"b".repeat(64)}`, checked_at: stamp };
 let updateStatus = { ...updateBase };
-const requests = [];
-let session = { ...admin };
-let fault = null;
+const requests: any[] = [];
+let session: any = { ...admin };
+let fault: any = null;
 let keyPaging = false;
 let usageGroupPaging = false;
 const delays = new Map();
-const runtimeErrors = [];
+const runtimeErrors: any[] = [];
 
-function response(res, data, status = 200, type = "application/json") {
+function response(res: any, data: any, status: number = 200, type: string = "application/json") {
   if (res.destroyed) return;
   res.writeHead(status, { "Content-Type": type, "Cache-Control": "no-store" });
   res.end(type.includes("json") ? JSON.stringify(data) : String(data));
 }
-function listed(items, url) {
+function listed(items: any, url: any) {
   const limit = Number(url.searchParams.get("limit") || 25);
   const offset = Number(url.searchParams.get("offset") || 0);
   return { items: items.slice(offset, offset + limit), total: items.length, limit, offset };
 }
-function usageGroups(rows) {
+function usageGroups(rows: any[]) {
   const groups = new Map();
   rows.forEach((row) => {
     const key = row.video_id || "";
@@ -188,7 +188,7 @@ function usageGroups(rows) {
   });
   return [...groups.values()].sort((left, right) => right.last_at.localeCompare(left.last_at) || right.video_id.localeCompare(left.video_id));
 }
-function fixture(path, url, method, body) {
+function fixture(path: any, url: any, method: any, body: any) {
   if (path === "/api/session") return session;
   if (path === "/api/admin/activity") {
     let rows = activity;
@@ -341,7 +341,7 @@ function fixture(path, url, method, body) {
   const match = /^\/api\/admin\/(users|services|keys|usage|errors|audit|jobs)(?:\/([^/]+))?$/.exec(path);
   if (!match) return {};
   const [, section, identifier] = match;
-  let items = { users, services, keys, usage, errors, audit, jobs }[section];
+  let items: any[] = ({ users, services, keys, usage, errors, audit, jobs } as any)[section];
   if (keyPaging && section === "keys") items = [...keys, ...Array.from({ length: 103 }, (_, id) => ({ ...keys[0], id: `extra-key-${id}`, name: `金鑰 ${id}` }))];
   if (method === "GET") {
     if (url.searchParams.has("owner")) items = items.filter((row) => row.owner === url.searchParams.get("owner"));
@@ -375,11 +375,11 @@ function fixture(path, url, method, body) {
   return { ok: true };
 }
 
-const server = createServer(async (req, res) => {
+const server = createServer(async (req: any, res: any) => {
   try {
     const url = new URL(req.url, "http://127.0.0.1");
     const path = url.pathname;
-    const assets = { "/admin": ["admin.html", "text/html; charset=utf-8"], "/static/admin.js": ["admin.js", "text/javascript; charset=utf-8"], "/static/admin-operations.js": ["admin-operations.js", "text/javascript; charset=utf-8"], "/static/admin-updates.js": ["admin-updates.js", "text/javascript; charset=utf-8"], "/static/admin.css": ["admin.css", "text/css; charset=utf-8"], "/static/favicon.svg": ["favicon.svg", "image/svg+xml"] };
+    const assets: any = { "/admin": ["admin.html", "text/html; charset=utf-8"], "/static/admin.js": ["admin.js", "text/javascript; charset=utf-8"], "/static/admin-operations.js": ["admin-operations.js", "text/javascript; charset=utf-8"], "/static/admin-updates.js": ["admin-updates.js", "text/javascript; charset=utf-8"], "/static/admin.css": ["admin.css", "text/css; charset=utf-8"], "/static/favicon.svg": ["favicon.svg", "image/svg+xml"] };
     if (["/static/timezone.js", "/static/timezone.css"].includes(path)) assets[path] = [path.split("/").at(-1), path.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8"];
     if (assets[path]) {
       res.writeHead(200, { "Content-Type": assets[path][1] });
@@ -413,17 +413,20 @@ const server = createServer(async (req, res) => {
       return response(res, { backup }, 201);
     }
     response(res, fixture(path, url, method, body));
-  } catch (error) { response(res, { error: error.message }, 500); }
+  } catch (error: any) { response(res, { error: error.message }, 500); }
 });
-await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const base = `http://127.0.0.1:${server.address().port}`;
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve as any));
+const base = `http://127.0.0.1:${(server.address() as any).port}`;
 const profile = join(ROOT, "tests", "frontend", `.admin-browser-${process.pid}`);
 mkdirSync(profile);
-let processHandle;
-let cdp;
+let processHandle: any;
+let cdp: any;
 
 class CDP {
-  constructor(socket) {
+  declare socket: any;
+  declare nextId: number;
+  declare pending: any;
+  constructor(socket: any) {
     this.socket = socket;
     this.nextId = 1;
     this.pending = new Map();
@@ -431,7 +434,7 @@ class CDP {
       for (const pending of this.pending.values()) pending.reject(new Error("Browser disconnected"));
       this.pending.clear();
     });
-    socket.addEventListener("message", ({ data }) => {
+    socket.addEventListener("message", ({ data }: any) => {
       const message = JSON.parse(String(data));
       if (message.method === "Runtime.exceptionThrown") runtimeErrors.push(message.params.exceptionDetails);
       if (!message.id) return;
@@ -442,21 +445,21 @@ class CDP {
       else pending.resolve(message.result);
     });
   }
-  send(method, params = {}) {
+  send(method: string, params: any = {}) {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
       this.socket.send(JSON.stringify({ id, method, params }));
     });
   }
-  async evaluate(expression) {
-    const result = await this.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: true });
+  async evaluate(expression: string) {
+    const result: any = await this.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: true });
     if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
     return result.result.value;
   }
 }
 
-async function waitFor(expression, label = expression, timeout = 6000) {
+async function waitFor(expression: string, label: string = expression, timeout: number = 6000) {
   const start = Date.now();
   while (Date.now() - start < timeout) {
     if (await cdp.evaluate(`(() => { try { return Boolean(${expression}); } catch (_) { return false; } })()`)) return;
@@ -464,7 +467,7 @@ async function waitFor(expression, label = expression, timeout = 6000) {
   }
   throw new Error(`Timed out: ${label}\n${await cdp.evaluate('document.body.innerText.slice(-2000)')}`);
 }
-async function waitRequest(predicate) {
+async function waitRequest(predicate: (row: any, index: number) => boolean) {
   const start = Date.now();
   while (Date.now() - start < 4000) {
     if (requests.some(predicate)) return;
@@ -473,25 +476,25 @@ async function waitRequest(predicate) {
   throw new Error("Expected request was not sent");
 }
 let reloadCount = 0;
-async function reload(hash = "overview") {
+async function reload(hash: string = "overview") {
   await cdp.evaluate("globalThis.__oldAdminDocument = true");
   await cdp.send("Page.navigate", { url: `${base}/admin?test=${++reloadCount}#${hash}` });
   await waitFor('!globalThis.__oldAdminDocument && typeof adminState !== "undefined" && !document.querySelector("#retryAuthButton").disabled', "bootstrap completes");
 }
-const text = (selector) => cdp.evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`);
-const lastMutation = (path) => requests.filter((row) => row.path === path && row.method !== "GET").at(-1);
-async function clickText(label, scope = "#pageContent") {
+const text = (selector: string) => cdp.evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`);
+const lastMutation = (path: string) => requests.filter((row) => row.path === path && row.method !== "GET").at(-1);
+async function clickText(label: string, scope: string = "#pageContent") {
   const found = await cdp.evaluate(`(() => { const button = [...document.querySelectorAll(${JSON.stringify(`${scope} button`)})].find(node => node.textContent.trim() === ${JSON.stringify(label)}); if (!button) return false; button.click(); return true; })()`);
   assert.equal(found, true, `button ${label} exists in ${scope}`);
 }
-async function confirm(accepted = true) {
+async function confirm(accepted: boolean = true) {
   await waitFor('document.querySelector("#confirmDialog").open', "confirmation opens");
   await cdp.evaluate(`document.querySelector(${JSON.stringify(accepted ? "#confirmProceedButton" : "#confirmCancelButton")}).click()`);
 }
-async function submitEditor(values) {
+async function submitEditor(values: any) {
   await cdp.evaluate(`(() => { const form = document.querySelector("#editorForm"); for (const [key, value] of Object.entries(${JSON.stringify(values)})) { const input = form.elements.namedItem(key); if (input.type === "checkbox") input.checked = value; else input.value = value; } form.requestSubmit(); })()`);
 }
-async function submitFile(field, name, content) {
+async function submitFile(field: string, name: string, content: string) {
   await cdp.evaluate(`(() => {
     const form = document.querySelector("#editorForm");
     const input = form.elements.namedItem(${JSON.stringify(field)});
@@ -501,7 +504,7 @@ async function submitFile(field, name, content) {
     form.requestSubmit();
   })()`);
 }
-async function clickEditorButton(label) {
+async function clickEditorButton(label: string) {
   const found = await cdp.evaluate(`(() => { const button = [...document.querySelectorAll("#editorDialog button")].find(node => node.textContent.trim() === ${JSON.stringify(label)}); if (!button) return false; button.click(); return true; })()`);
   assert.equal(found, true, `button ${label} exists in editor`);
 }
@@ -516,11 +519,11 @@ function layoutAudit() {
   const problems = [];
   const coarse = matchMedia("(pointer:coarse)").matches;
   const minTarget = coarse ? 44 : 40;
-  const describe = (el) => `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}${typeof el.className === "string" && el.className.trim() ? `.${el.className.trim().split(/\s+/)[0]}` : ""}`;
-  const drawer = document.querySelector("#adminSidebar");
-  const dialog = document.querySelector("dialog[open]");
+  const describe = (el: any) => `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}${typeof el.className === "string" && el.className.trim() ? `.${el.className.trim().split(/\s+/)[0]}` : ""}`;
+  const drawer: any = document.querySelector("#adminSidebar");
+  const dialog: any = document.querySelector("dialog[open]");
   const scope = dialog || (document.body.classList.contains("nav-open") ? drawer : document.body);
-  const shown = (el) => {
+  const shown = (el: any) => {
     if (!dialog && drawer.inert && drawer.contains(el)) return false; // a closed drawer is off screen
     for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
       const style = getComputedStyle(node);
@@ -553,7 +556,7 @@ function layoutAudit() {
     if (el.classList.contains("icon-button") && box.width < minTarget - 0.5) problems.push(`${name} is ${Math.round(box.width)}px wide, ${minTarget}px needed`);
     if (box.left < -0.5 || box.right > innerWidth + 0.5) problems.push(`${name} sticks out of the ${innerWidth}px screen`);
   }
-  const scroller = (el) => {
+  const scroller = (el: any) => {
     for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
       const style = getComputedStyle(node);
       if (style.overflowX !== "visible" || style.overflowY !== "visible") return node;
@@ -590,26 +593,26 @@ try {
     stdio: ["ignore", "ignore", "pipe"],
     env: { ...process.env, TEMP: profile, TMP: profile, TMPDIR: profile },
   });
-  let endpoint;
+  let endpoint: any;
   try {
     endpoint = await new Promise((resolve, reject) => {
       let output = "";
       const timeout = setTimeout(() => reject(new Error(`Browser start timed out: ${output.slice(-1000)}`)), 20000);
-      processHandle.once("error", (error) => { clearTimeout(timeout); reject(error); });
-      processHandle.once("exit", (code) => { clearTimeout(timeout); reject(new Error(`Browser exited ${code}: ${output.slice(-1000)}`)); });
-      processHandle.stderr.on("data", (chunk) => {
+      processHandle.once("error", (error: any) => { clearTimeout(timeout); reject(error); });
+      processHandle.once("exit", (code: any) => { clearTimeout(timeout); reject(new Error(`Browser exited ${code}: ${output.slice(-1000)}`)); });
+      processHandle.stderr.on("data", (chunk: any) => {
         output += chunk;
         const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(output);
         if (match) { clearTimeout(timeout); resolve(match[1]); }
       });
     });
-  } catch (error) {
+  } catch (error: any) {
     console.log(`ADMIN_BROWSER_UNAVAILABLE: ${browser} could not start: ${error.message}`);
     process.exit(0);
   }
   const debuggerBase = endpoint.replace(/^ws:/, "http:").split("/devtools/")[0];
   const targets = await (await fetch(`${debuggerBase}/json/list`)).json();
-  const page = targets.find((target) => target.type === "page");
+  const page = targets.find((target: any) => target.type === "page");
   const socket = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.addEventListener("open", resolve, { once: true }); socket.addEventListener("error", reject, { once: true }); });
   cdp = new CDP(socket);
@@ -1318,7 +1321,7 @@ try {
   // Design audit: the console stays readable and operable on a desktop, a tablet and a touch phone.
   const AUDITED_SECTIONS = ["overview", "users", "roles", "jobs", "activity", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "updates", "login-rate-limit", "retention"];
   const audit = `(${layoutAudit.toString()})()`;
-  const settled = (selector) => waitFor(`${selector}.getAnimations().length === 0`, `${selector} stops animating`);
+  const settled = (selector: string) => waitFor(`${selector}.getAnimations().length === 0`, `${selector} stops animating`);
   for (const [width, height, touch] of [[1440, 900, false], [1024, 768, false], [390, 844, true]]) {
     await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: touch });
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: touch, maxTouchPoints: touch ? 5 : 1 });

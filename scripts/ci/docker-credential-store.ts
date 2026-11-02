@@ -10,7 +10,8 @@
  *     error getting credentials - err: exit status 1, out: `keychain cannot be
  *     accessed because the current session does not allow user interaction.`
  *
- * The workflow therefore installs this file as `docker-credential-osxkeychain`
+ * The workflow therefore installs this file plus a `docker-credential-osxkeychain`
+ * launcher (a tiny `sh` wrapper that runs `node docker-credential-store.ts`)
  * earlier in PATH and points `DOCKER_CONFIG` at a clean config directory, so
  * credentials are stored in a JSON file inside that directory: `docker login`
  * writes it, `docker pull`/`docker push` read it, and the keychain is never
@@ -54,7 +55,7 @@ function load() {
   }
 }
 
-function save(data) {
+function save(data: any) {
   const path = storePath();
   const directory = dirname(path) || ".";
   mkdirSync(directory, { recursive: true });
@@ -81,14 +82,14 @@ function readStdin() {
   }
 }
 
-function serverFromInput(argument) {
+function serverFromInput(argument: string | undefined) {
   if (argument) {
     return argument;
   }
   return readStdin().split("\n")[0].trim();
 }
 
-function get(server) {
+function get(server: string) {
   const entry = load()[server];
   if (!entry || typeof entry !== "object" || !entry.Secret) {
     process.stdout.write(`${NOT_FOUND}\n`);
@@ -118,7 +119,7 @@ function store() {
   return 0;
 }
 
-function erase(server) {
+function erase(server: string) {
   const data = load();
   if (Object.hasOwn(data, server)) {
     delete data[server];
@@ -127,7 +128,7 @@ function erase(server) {
   return 0;
 }
 
-function main(argv) {
+function main(argv: string[]) {
   const action = argv[0] ?? "";
   switch (action) {
     case "get":

@@ -9,24 +9,24 @@ import { createContext, runInContext } from "node:vm";
 const source = readFileSync(new URL("../../static/app.js", import.meta.url), "utf8");
 const captionSource = readFileSync(new URL("../../static/captions.js", import.meta.url), "utf8");
 const captionSheet = {
-  cssRules: [],
-  insertRule(selector, index) {
+  cssRules: [] as any,
+  insertRule(selector: any, index: any) {
     const rule = { selectorText: selector.replace(/\s*\{\}$/, ""), style: {} };
     this.cssRules.splice(index, 0, rule);
     return index;
   },
-  deleteRule(index) { this.cssRules.splice(index, 1); },
+  deleteRule(index: any) { this.cssRules.splice(index, 1); },
 };
 
 const elements = new Map();
 const listeners = new Map();
-const requests = [];
-const chunkUploads = [];
-let chunkConflicts = [];
-let timers = [];
+const requests: any[] = [];
+const chunkUploads: any[] = [];
+let chunkConflicts: any[] = [];
+let timers: any[] = [];
 
 /** The text of one node; an element already sums up its own children. */
-const nodeText = (node) => {
+const nodeText = (node: any) => {
   if (typeof node === "string") return node;
   if (!node || typeof node !== "object") return "";
   return typeof node.textContent === "string" ? node.textContent : "";
@@ -35,12 +35,12 @@ const nodeText = (node) => {
 class HTMLElementStub {}
 
 /** The nodes under one element that match a class or an id selector. */
-function queryWithin(root, selector) {
+function queryWithin(root: any, selector: any) {
   const wanted = String(selector || "").replace(/^\./, "");
   const isClass = Boolean(selector) && selector.startsWith(".");
-  const found = [];
-  const walk = (node) => {
-    (node?.children || []).forEach((child) => {
+  const found: any[] = [];
+  const walk = (node: any) => {
+    (node?.children || []).forEach((child: any) => {
       const classes = [...String(child.className || "").split(/\s+/), ...(child.classList?.values() || [])];
       const matches = selector === "[data-question]" ? typeof child.dataset?.question === "string"
         : isClass ? wanted.split(".").every((name) => classes.includes(name))
@@ -53,7 +53,7 @@ function queryWithin(root, selector) {
   return found;
 }
 
-function makeElement(id) {
+function makeElement(id: any): any {
   let ownText = "";
   const element = Object.assign(new HTMLElementStub(), {
     id,
@@ -79,33 +79,33 @@ function makeElement(id) {
     dataset: {},
     style: {
       values: {},
-      setProperty(name, value) { this.values[name] = String(value); },
-      getPropertyValue(name) { return this.values[name] || ""; },
-      removeProperty(name) { delete this.values[name]; },
+      setProperty(this: any, name: any, value: any) { this.values[name] = String(value); },
+      getPropertyValue(this: any, name: any) { return this.values[name] || ""; },
+      removeProperty(this: any, name: any) { delete this.values[name]; },
     },
     classList: (() => {
       const names = new Set();
       return {
-        add(...values) { values.forEach((value) => names.add(value)); },
-        remove(...values) { values.forEach((value) => names.delete(value)); },
-        toggle(value, force) {
+        add(...values: any[]) { values.forEach((value) => names.add(value)); },
+        remove(...values: any[]) { values.forEach((value) => names.delete(value)); },
+        toggle(value: any, force: any) {
           const on = force === undefined ? !names.has(value) : Boolean(force);
           if (on) names.add(value); else names.delete(value);
           return on;
         },
-        contains(value) { return names.has(value); },
+        contains(value: any) { return names.has(value); },
         values() { return [...names]; },
       };
     })(),
     listeners: {},
-    setAttribute(name, value) { this[name] = String(value); },
-    getAttribute(name) { return this[name] ?? null; },
-    removeAttribute(name) { delete this[name]; },
+    setAttribute(this: any, name: any, value: any) { this[name] = String(value); },
+    getAttribute(this: any, name: any) { return this[name] ?? null; },
+    removeAttribute(this: any, name: any) { delete this[name]; },
     hasAttribute() { return false; },
-    addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
-    removeEventListener(type, handler) { this.listeners[type] = (this.listeners[type] || []).filter((item) => item !== handler); },
-    dispatch(type, event = {}) { (this.listeners[type] || []).forEach((handler) => handler(event)); },
-    append(...nodes) {
+    addEventListener(this: any, type: any, handler: any) { (this.listeners[type] ||= []).push(handler); },
+    removeEventListener(this: any, type: any, handler: any) { this.listeners[type] = (this.listeners[type] || []).filter((item: any) => item !== handler); },
+    dispatch(this: any, type: any, event = {}) { (this.listeners[type] || []).forEach((handler: any) => handler(event)); },
+    append(this: any, ...nodes: any[]) {
       for (const node of nodes) {
         if (node && typeof node === "object") {
           node.remove?.();
@@ -115,25 +115,25 @@ function makeElement(id) {
         this.children.push(node);
       }
     },
-    appendChild(node) { this.append(node); return node; },
-    prepend(...nodes) {
+    appendChild(node: any) { this.append(node); return node; },
+    prepend(this: any, ...nodes: any[]) {
       nodes.forEach((node) => { node.remove?.(); node.parentElement = this; });
       this.children.unshift(...nodes);
     },
-    replaceChildren(...nodes) {
-      this.children.forEach((node) => { if (node && typeof node === "object") node.parentElement = null; });
+    replaceChildren(this: any, ...nodes: any[]) {
+      this.children.forEach((node: any) => { if (node && typeof node === "object") node.parentElement = null; });
       this.children = []; ownText = ""; this.append(...nodes);
     },
-    remove() {
+    remove(this: any) {
       if (this.parentElement) {
-        this.parentElement.children = this.parentElement.children.filter((node) => node !== this);
+        this.parentElement.children = this.parentElement.children.filter((node: any) => node !== this);
         this.parentElement = null;
       }
     },
     replaceWith() {},
     closest() { return null; },
-    querySelector(selector) { return queryWithin(element, selector)[0] || null; },
-    querySelectorAll(selector) { return queryWithin(element, selector); },
+    querySelector(selector: any) { return queryWithin(element, selector)[0] || null; },
+    querySelectorAll(selector: any) { return queryWithin(element, selector); },
     focusCount: 0,
     focus() { this.focusCount += 1; }, blur() {}, select() {}, click() {}, scrollIntoView() {},
     requestSubmit() {},
@@ -160,12 +160,12 @@ function makeElement(id) {
   return element;
 }
 
-function byId(id) {
+function byId(id: any) {
   if (!elements.has(id)) elements.set(id, makeElement(id));
   return elements.get(id);
 }
 
-function listen(key, handler) {
+function listen(key: any, handler: any) {
   if (!listeners.has(key)) listeners.set(key, []);
   listeners.get(key).push(handler);
 }
@@ -177,7 +177,7 @@ const documentStub = {
   documentElement: makeElement("html"),
   fullscreenElement: null,
   hidden: false,
-  querySelector(selector) {
+  querySelector(selector: any) {
     if (selector === 'link[data-vidora-captions]') return { sheet: captionSheet };
     if (typeof selector === "string" && selector.startsWith("#")) return byId(selector.slice(1));
     // Enough attribute support for the "is a dialog open?" check.
@@ -192,18 +192,18 @@ const documentStub = {
     }
     return makeElement(String(selector));
   },
-  querySelectorAll(selector) {
+  querySelectorAll(selector: any) {
     return [...new Set([...elements.values()].flatMap((root) => queryWithin(root, selector)))];
   },
-  createElement(tag) { return makeElement(`<${tag}>`); },
-  createElementNS(_namespace, tag) { return makeElement(`<${tag}>`); },
-  createTextNode(text) { return { nodeType: 3, textContent: text }; },
-  addEventListener(type, handler) { listen(type, handler); },
-  removeEventListener(type, handler) { listeners.set(type, (listeners.get(type) || []).filter((item) => item !== handler)); },
+  createElement(tag: any) { return makeElement(`<${tag}>`); },
+  createElementNS(_namespace: any, tag: any) { return makeElement(`<${tag}>`); },
+  createTextNode(text: any) { return { nodeType: 3, textContent: text }; },
+  addEventListener(type: any, handler: any) { listen(type, handler); },
+  removeEventListener(type: any, handler: any) { listeners.set(type, (listeners.get(type) || []).filter((item: any) => item !== handler)); },
   exitFullscreen() { return Promise.resolve(); },
 };
 
-function fakeResponse(payload) {
+function fakeResponse(payload: any) {
   return {
     ok: true,
     status: 200,
@@ -223,7 +223,7 @@ const DEFAULT_SETTINGS = {
   position: "bottom", caption_mode: "bilingual", caption_format: "vtt", glossary: [],
 };
 
-function video(id, title, overrides = {}) {
+function video(id: any, title: any, overrides = {}): any {
   return {
     id, title, folder_id: "f1", folder_name: "課程", folder_archived: false,
     filename: `${id}.mp4`, media_key: `${id}/file.mp4`, media_type: "video/mp4",
@@ -239,7 +239,7 @@ const VIDEOS = [
   video("22222222-2222-4222-8222-222222222222", "烹飪基礎", { has_media: false, media_key: null }),
 ];
 
-function jsonPayloadFor(url, method = "GET", body = "") {
+function jsonPayloadFor(url: any, method = "GET", body = "") {
   const path = url.split("?")[0];
   if (path.endsWith("/subtitles/preview") && String(body).includes('"split_long"')) {
     return {
@@ -407,7 +407,7 @@ const windowStub = {
   location: { hash: "", pathname: "/workspace", search: "" },
   history: {
     calls: [],
-    replaceState(_data, _title, url) {
+    replaceState(this: any, _data: any, _title: any, url: any) {
       const target = String(url ?? "");
       this.calls.push(target);
       const hashIndex = target.indexOf("#");
@@ -415,17 +415,17 @@ const windowStub = {
     },
   },
   matchMedia: () => ({ matches: false }),
-  addEventListener(type, handler) { listen(`window:${type}`, handler); },
-  removeEventListener(type, handler) { listeners.set(`window:${type}`, (listeners.get(`window:${type}`) || []).filter((item) => item !== handler)); },
+  addEventListener(type: any, handler: any) { listen(`window:${type}`, handler); },
+  removeEventListener(type: any, handler: any) { listeners.set(`window:${type}`, (listeners.get(`window:${type}`) || []).filter((item: any) => item !== handler)); },
   localStorage: {
     store: new Map(),
-    getItem(key) { return this.store.has(key) ? this.store.get(key) : null; },
-    setItem(key, value) { this.store.set(key, String(value)); },
-    removeItem(key) { this.store.delete(key); },
+    getItem(key: any) { return this.store.has(key) ? this.store.get(key) : null; },
+    setItem(key: any, value: any) { this.store.set(key, String(value)); },
+    removeItem(key: any) { this.store.delete(key); },
   },
   confirm: () => true,
   prompt: () => null,
-  requestAnimationFrame: (callback) => setTimeout(callback, 0),
+  requestAnimationFrame: (callback: any) => setTimeout(callback, 0),
 };
 
 const sandbox = {
@@ -436,13 +436,13 @@ const sandbox = {
   navigator: { clipboard: { writeText: async () => {} }, userAgent: "node", languages: ["zh-TW"] },
   localStorage: windowStub.localStorage,
   matchMedia: windowStub.matchMedia,
-  fetch: async (url, options = {}) => {
+  fetch: async (url: any, options: any = {}): Promise<any> => {
     requests.push(String(url));
     return fakeResponse(jsonPayloadFor(String(url), options.method || "GET", options.body || ""));
   },
 
   // The debounce runs immediately so the wiring can be asserted without waiting.
-  setTimeout: (callback) => { timers.push(callback); return timers.length; },
+  setTimeout: (callback: any) => { timers.push(callback); return timers.length; },
   clearTimeout: () => {},
   setInterval: () => 0,
   clearInterval: () => {},
@@ -453,16 +453,16 @@ const sandbox = {
   Node: HTMLElementStub,
   XMLHttpRequest: class XMLHttpRequest {
     constructor() {
-      this.listeners = {};
-      this.uploadListeners = {};
-      this.upload = {
-        addEventListener: (type, handler) => { this.uploadListeners[type] = handler; },
+      (this as any).listeners = {};
+      (this as any).uploadListeners = {};
+      (this as any).upload = {
+        addEventListener: (type: any, handler: any) => { (this as any).uploadListeners[type] = handler; },
       };
     }
-    open(method, url) { this.method = method; this.url = url; }
+    open(this: any, method: any, url: any) { this.method = method; this.url = url; }
     setRequestHeader() {}
-    addEventListener(type, handler) { this.listeners[type] = handler; }
-    send(blob) {
+    addEventListener(this: any, type: any, handler: any) { this.listeners[type] = handler; }
+    send(this: any, blob: any) {
       const start = Number((this.url.match(/[?&]offset=(\d+)/) || [])[1] || 0);
       chunkUploads.push({ url: this.url, start, size: blob.size });
       queueMicrotask(() => {
@@ -491,8 +491,8 @@ const sandbox = {
   Date, Math, JSON, Number, String, Boolean, Array, Object, Map, Set, Promise,
   Error, RegExp, Intl, isNaN, parseInt, parseFloat, encodeURIComponent, decodeURIComponent,
 };
-sandbox.globalThis = sandbox;
-sandbox.self = sandbox;
+(sandbox as any).globalThis = sandbox;
+(sandbox as any).self = sandbox;
 
 const initialQuestionButtons = [...readFileSync(new URL("../../static/index.html", import.meta.url), "utf8")
   .matchAll(/<button[^>]*data-question="([^"]+)"[^>]*>([^<]+)<\/button>/g)]
@@ -514,7 +514,7 @@ runInContext(readFileSync(new URL("../../static/watch-activity.js", import.meta.
 runInContext(source, context, { filename: "app.js" });
 
 // `const state` lives in the global lexical scope, so it is read back by evaluation.
-const evaluate = (expression) => runInContext(expression, context);
+const evaluate = (expression: any) => runInContext(expression, context);
 const captionEngine = evaluate("captionEngine");
 
 const flush = async (rounds = 6) => {
@@ -523,7 +523,7 @@ const flush = async (rounds = 6) => {
   }
 };
 
-const fireKey = (key, options = {}) => {
+const fireKey = (key: any, options: any = {}) => {
   const event = {
     key,
     code: options.code || key,
@@ -534,7 +534,7 @@ const fireKey = (key, options = {}) => {
     defaultPrevented: false,
     preventDefault() { this.defaultPrevented = true; },
   };
-  (listeners.get("keydown") || []).forEach((handler) => handler(event));
+  (listeners.get("keydown") || []).forEach((handler: any) => handler(event));
   return event;
 };
 
@@ -681,7 +681,7 @@ assert.equal(byId("languageDetectionNote").hidden, false, "a detected mismatch m
 assert.ok(byId("languageDetectionNote").textContent.includes("英文"), "the note names the detected language");
 
 // --- a late answer must not leak into another video ------------------------
-const deferred = [];
+const deferred: any[] = [];
 sandbox.fetch = async (url, options = {}) => {
   requests.push(String(url));
   if (String(url).includes("/ask")) {
@@ -722,7 +722,7 @@ assert.equal(
 
 // --- a slow switch must not undo a newer click or its captions --------------
 const switchBaseFetch = sandbox.fetch;
-const switchVideos = new Map([
+const switchVideos = new Map<any, any>([
   ["33333333-3333-4333-8333-333333333333", video("33333333-3333-4333-8333-333333333333", "慢速影片", {
     segments: [{ id: 31, ordinal: 0, start_ms: 0, end_ms: 500, source_text: "慢速原文", translated_text: "慢速譯文" }],
   })],
@@ -733,17 +733,17 @@ const switchVideos = new Map([
 const slowVideo = switchVideos.get("33333333-3333-4333-8333-333333333333");
 const fastVideo = switchVideos.get("44444444-4444-4444-8444-444444444444");
 /** Hold one video's detail answer until the test decides when it may land. */
-const holdVideo = (videoId) => ({ videoId, waiting: [], released: false });
+const holdVideo = (videoId: any): any => ({ videoId, waiting: [], released: false });
 const switchGates = [holdVideo(slowVideo.id), holdVideo(fastVideo.id)];
-const releaseVideo = (gate) => {
+const releaseVideo = (gate: any) => {
   gate.released = true;
-  gate.waiting.splice(0).forEach((resolve) => resolve());
+  gate.waiting.splice(0).forEach((resolve: any) => resolve());
 };
 /** Hold the library list, the way a slow poll can. */
-const libraryGate = { waiting: [], released: false };
+const libraryGate: any = { waiting: [], released: false };
 const releaseLibrary = () => {
   libraryGate.released = true;
-  libraryGate.waiting.splice(0).forEach((resolve) => resolve());
+  libraryGate.waiting.splice(0).forEach((resolve: any) => resolve());
 };
 sandbox.fetch = async (url, options = {}) => {
   requests.push(String(url));
@@ -986,8 +986,8 @@ assert.equal(context.playerCaptionMode(), "bilingual");
 // native track and keeps the configured playback position untouched.
 const nativeTrack = byId("nativeCaptionTrack");
 nativeTrack.track = { mode: "disabled" };
-sandbox.Blob = Blob;
-sandbox.URL = URL;
+(sandbox as any).Blob = Blob;
+(sandbox as any).URL = URL;
 evaluate("state.video = " + JSON.stringify({ ...VIDEOS[0], current_subtitle_revision: 7,
   segments: [
     { id: 31, ordinal: 0, start_ms: 0, end_ms: 1000, source_text: "First source.", translated_text: "完整譯文", speaker: "A" },
@@ -1001,7 +1001,7 @@ assert.ok(nativePayload.startsWith("WEBVTT\n"), "the VTT mode builds a proper We
 assert.ok(nativePayload.includes("00:00:00.250 --> 00:00:00.750"), "translation timing boundaries are retained");
 assert.ok(nativePayload.includes("<c.source>First source.</c>"), "source text is placed in a VTT cue class");
 assert.ok(nativePayload.includes("<c.translation>第一段譯文</c>"), "independent translation cues stay separately timed");
-const bilingualCue = nativePayload.split("\n\n").find((block) => block.includes("第一段譯文"));
+const bilingualCue = nativePayload.split("\n\n").find((block: any) => block.includes("第一段譯文"));
 assert.ok(
   bilingualCue.indexOf("<c.translation>") < bilingualCue.indexOf("<c.source>"),
   "the translation line is stacked above the original inside a native VTT cue",
@@ -1014,8 +1014,8 @@ byId("videoPlayer").paused = false;
 assert.equal(captionEngine.syncNativeTrack(), true, "WebVTT mode attaches a native browser track");
 assert.equal(nativeTrack.track.mode, "showing", "the native cue track is enabled");
 assert.match(nativeTrack.src, /^blob:/, "track content stays local in a generated Blob URL");
-const nativeCueFont = (role) => Number.parseFloat(
-  captionSheet.cssRules.find((rule) => rule.selectorText.endsWith(`::cue(.${role})`)).style.fontSize,
+const nativeCueFont = (role: any) => Number.parseFloat(
+  captionSheet.cssRules.find((rule: any) => rule.selectorText.endsWith(`::cue(.${role})`)).style.fontSize,
 );
 assert.ok(nativeCueFont("source") < nativeCueFont("translation"),
   "the native VTT cues keep the original smaller than the translation");
@@ -1033,8 +1033,8 @@ assert.equal(nativeTrack.track.mode, "hidden", "exiting native fullscreen restor
 captionEngine.clear();
 runPendingTimers();
 nativeTrack.track = null;
-delete sandbox.Blob;
-delete sandbox.URL;
+delete (sandbox as any).Blob;
+delete (sandbox as any).URL;
 byId("videoPlayer").currentTime = 0.5;
 byId("videoPlayer").paused = true;
 evaluate("state.activeSubtitleLayout = { layouts: [{ cue_id: 10, source_lines: ['another cue'] }] }");
@@ -1117,16 +1117,16 @@ const longTranslationPages = captionEngine.pages(longTranslation, byId("captionT
 assert.ok(longSourcePages.length > 1, "a long imported source cue must be split into pages");
 assert.ok(longTranslationPages.length > 1, "a long imported translation cue must be split into pages");
 assert.equal(
-  longSourcePages.map((page) => page.replace(/\s+/g, "")).join(""),
+  longSourcePages.map((page: any) => page.replace(/\s+/g, "")).join(""),
   longSource.replace(/\s+/g, ""),
   "pagination must keep every source character",
 );
 assert.equal(
-  longTranslationPages.map((page) => page.replace(/\s+/g, "")).join(""),
+  longTranslationPages.map((page: any) => page.replace(/\s+/g, "")).join(""),
   longTranslation.replace(/\s+/g, ""),
   "pagination must keep every translation character",
 );
-const pageTextAt = (seconds) => {
+const pageTextAt = (seconds: any) => {
   byId("videoPlayer").currentTime = seconds;
   context.renderCurrentCaption();
   return {
@@ -1170,7 +1170,7 @@ for (const wrapper of [null, "layout_json", "layout"]) {
     byId("videoPlayer").currentTime = 0.5;
     context.renderCurrentCaption();
     assert.equal(byId("captionSource").classList.contains("approved-layout-lines"), true);
-    assert.deepEqual(byId("captionSource").children.map((node) => node.textContent), ["AB", "CD"],
+    assert.deepEqual(byId("captionSource").children.map((node: any) => node.textContent), ["AB", "CD"],
       `approved raw lines survive ${wrapper || "direct"}/${key || "standalone"}`);
     assert.equal(context.VidoraCaptions.layoutItems(evaluate("state.activeSubtitleLayout")).length, 1);
     byId("videoPlayer").currentTime = 1.5;
@@ -1193,7 +1193,7 @@ for (const canonical of [approvedCue, { ...approvedCue, cue_id: undefined, id: 9
       evaluate("state.activeSubtitleLayout = " + JSON.stringify(layout));
       byId("videoPlayer").currentTime = 0.5;
       context.renderCurrentCaption();
-      assert.deepEqual(byId("captionSource").children.map((node) => node.textContent), ["AB", "CD"],
+      assert.deepEqual(byId("captionSource").children.map((node: any) => node.textContent), ["AB", "CD"],
         `canonical ${canonical.cue_id ? "cue" : "collection"} takes precedence over ${alias}`);
       byId("videoPlayer").currentTime = 1.5;
       context.renderCurrentCaption();
@@ -1215,9 +1215,9 @@ if (process.argv.includes("--subtitle-layout-fixtures")) {
     evaluate("state.activeSubtitleLayout = " + JSON.stringify(fixture.layout));
     byId("videoPlayer").currentTime = 0.5;
     context.renderCurrentCaption();
-    assert.deepEqual(byId("captionSource").children.map((node) => node.textContent), fixture.source_lines,
+    assert.deepEqual(byId("captionSource").children.map((node: any) => node.textContent), fixture.source_lines,
       `${fixture.label}: public persistence results must render only approved source lines`);
-    assert.deepEqual(byId("captionTranslation").children.map((node) => node.textContent), fixture.translated_lines,
+    assert.deepEqual(byId("captionTranslation").children.map((node: any) => node.textContent), fixture.translated_lines,
       `${fixture.label}: public persistence results must render only approved translated lines`);
     byId("videoPlayer").currentTime = 1.5;
     context.renderCurrentCaption();
@@ -1244,7 +1244,7 @@ for (const layout of [
 for (const cue of [{ ordinal: 0, source_lines: ["AB", "CD"] }, { source_lines: ["AB", "CD"] }]) {
   evaluate("state.activeSubtitleLayout = " + JSON.stringify({ layouts: [cue] }));
   context.renderCurrentCaption();
-  assert.deepEqual(byId("captionSource").children.map((node) => node.textContent), ["AB", "CD"],
+  assert.deepEqual(byId("captionSource").children.map((node: any) => node.textContent), ["AB", "CD"],
     "ordinal-only and unkeyed collection layouts remain supported");
 }
 byId("videoPlayer").currentTime = 0.5;
@@ -1262,7 +1262,7 @@ const restoreHistory = [
 evaluate("state.video.current_subtitle_revision = 7; state.subtitleLayoutBaseRevision = 7; "
   + "state.subtitleLayoutContentHash = 'current-hash'; state.subtitleLayoutHistory = "
   + JSON.stringify(restoreHistory) + "; state.activeSubtitleLayout = state.subtitleLayoutHistory[5]");
-const restoreRequests = [];
+const restoreRequests: any[] = [];
 const previousFetch = sandbox.fetch;
 sandbox.fetch = async (url, options = {}) => {
   if (String(url).includes("/subtitle-layouts")) {
@@ -1722,17 +1722,17 @@ evaluate(`state.video = ${JSON.stringify({
 evaluate("state.editingSegmentId = 12");
 context.renderTranscript();
 const firstCopy = byId("transcriptList").children[0].children[1];
-assert.ok(!firstCopy.children.some((child) => child.className === "speaker-badge"),
+assert.ok(!firstCopy.children.some((child: any) => child.className === "speaker-badge"),
   "the transcript keeps speaker IDs out of its visible text");
-const marked = firstCopy.children.find((child) => child.className === "translation missing-translation");
+const marked = firstCopy.children.find((child: any) => child.className === "translation missing-translation");
 assert.ok(marked, "a cue without a translation must be marked in the transcript");
 assert.equal(marked.textContent, "（尚未翻譯）", "the transcript must never present the source as the translation");
 assert.ok(!marked.textContent.includes("第一段"), "the missing-translation marker replaces the source");
 const editorActions = byId("transcriptList").children[1].children[1]
-  .children.find((child) => child.className === "transcript-editor").children[2];
-const mergePrevious = editorActions.children.find((child) => child.textContent === "合併上一段");
-const mergeNext = editorActions.children.find((child) => child.textContent === "合併下一段");
-const deleteCue = editorActions.children.find((child) => child.textContent === "刪除本段");
+  .children.find((child: any) => child.className === "transcript-editor").children[2];
+const mergePrevious = editorActions.children.find((child: any) => child.textContent === "合併上一段");
+const mergeNext = editorActions.children.find((child: any) => child.textContent === "合併下一段");
+const deleteCue = editorActions.children.find((child: any) => child.textContent === "刪除本段");
 assert.ok(mergePrevious && mergeNext && deleteCue, "a cue editor must offer merge and delete");
 
 requests.length = 0;
@@ -1823,7 +1823,7 @@ assert.equal(byId("importLanguageCandidateList").children.length, 2, "each candi
 
 let refused = null;
 try { context.validateLanguageSelection({ mode: "candidates", ids: ["ja"] }); }
-catch (error) { refused = error.message; }
+catch (error: any) { refused = error.message; }
 assert.ok(refused && refused.includes("至少需要兩種"), `one candidate must be refused: ${refused}`);
 assert.equal(
   JSON.stringify(context.validateLanguageSelection({ mode: "auto", ids: ["ja"] })),
@@ -1832,7 +1832,7 @@ assert.equal(
 );
 
 requests.length = 0;
-const bodies = [];
+const bodies: any[] = [];
 const captureFetch = sandbox.fetch;
 sandbox.fetch = async (url, options = {}) => {
   requests.push(String(url));
@@ -1850,7 +1850,7 @@ evaluate("state.importLanguage = { mode: 'auto', ids: [] }");
 byId("importLanguageMode").value = "auto";
 
 // --- selectable playlist previews: metadata, filters, options and races ----
-sandbox.URL = URL;
+(sandbox as any).URL = URL;
 const playlistUrl = "https://www.youtube.com/playlist?list=PL123";
 const mixedPlaylistUrl = "https://www.youtube.com/watch?v=abcdefghijk&list=PL123";
 const playlistFixture = {
@@ -1864,10 +1864,10 @@ const playlistFixture = {
   ],
   skipped_entries: [{ position: 2, title: "私人影片", reason: "需要授權，已略過。" }],
 };
-const playlistRequests = [];
+const playlistRequests: any[] = [];
 const languageCaptureFetch = sandbox.fetch;
-let previewReply = async () => fakeResponse(playlistFixture);
-let confirmReply = async () => fakeResponse({ videos: [VIDEOS[0]], jobs: [], imported_count: 1 });
+let previewReply: any = async () => fakeResponse(playlistFixture);
+let confirmReply: any = async () => fakeResponse({ videos: [VIDEOS[0]], jobs: [], imported_count: 1 });
 sandbox.fetch = async (url, options = {}) => {
   const path = String(url);
   const body = options.body ? JSON.parse(options.body) : null;
@@ -1902,7 +1902,7 @@ assert.equal(playlistRequests[0].body.import_mode, "playlist");
 assert.equal(byId("playlistImportPreview").hidden, false);
 assert.equal(evaluate("state.playlistSelectedIds.size"), 0, "previewing never preselects entries");
 const playlistRows = evaluate("state.playlistEntryNodes");
-assert.deepEqual(Array.from(playlistRows, (row) => row.selectable), [true, false, true]);
+assert.deepEqual(Array.from(playlistRows, (row: any) => row.selectable), [true, false, true]);
 assert.ok(playlistRows[0].node.textContent.includes("第一課 <img src=x>"), "titles remain literal text");
 assert.ok(playlistRows[0].node.textContent.includes("#1") && playlistRows[0].node.textContent.includes("00:12"));
 assert.equal(playlistRows[0].node.children[1].src, playlistFixture.entries[0].thumbnail_url);
@@ -1936,7 +1936,7 @@ byId("transcriptionLanguageSelect").value = "ja";
 byId("transcriptionLanguageSelect").dispatch("change", {});
 assert.ok(byId("playlistConfirmationOptions").textContent.includes("指定目的地")
   && byId("playlistConfirmationOptions").textContent.includes("日文"));
-let failConfirmation;
+let failConfirmation: any;
 confirmReply = () => new Promise((_resolve, reject) => { failConfirmation = reject; });
 const firstConfirmation = context.importSelectedPlaylistVideos();
 await context.importSelectedPlaylistVideos();
@@ -1953,7 +1953,7 @@ for (const id of ["videoUrlInput", "urlImportModeSelect", "urlImportFolderSelect
   "closeAddVideoButton", "urlImportTab", "fileUploadTab", "importSelectedPlaylistButton"]) {
   assert.equal(byId(id).disabled, true, `${id} must be locked while confirmation is pending`);
 }
-assert.ok(playlistRows.every((row) => row.checkbox.disabled));
+assert.ok(playlistRows.every((row: any) => row.checkbox.disabled));
 let preventedConfirmationClose = false;
 byId("videoUrlDialog").dispatch("cancel", { preventDefault() { preventedConfirmationClose = true; } });
 assert.equal(preventedConfirmationClose, true, "Escape cannot dismiss an in-flight confirmation");
@@ -1980,7 +1980,7 @@ for (const change of ["url", "close", "newer", "mode"]) {
   context.showUrlImportDialog();
   byId("videoUrlInput").value = mixedPlaylistUrl;
   byId("videoUrlInput").dispatch("input", {});
-  let finishOldPreview;
+  let finishOldPreview: any;
   previewReply = () => new Promise((resolve) => { finishOldPreview = resolve; });
   const pendingPreview = context.importVideoFromUrl(mixedPlaylistUrl);
   if (change === "url" || change === "newer") {
@@ -2007,7 +2007,7 @@ for (const change of ["url", "close", "newer", "mode"]) {
 context.discardPlaylistImportPreview();
 byId("videoUrlDialog").close();
 sandbox.fetch = languageCaptureFetch;
-delete sandbox.URL;
+delete (sandbox as any).URL;
 
 // --- long operations go through the shared job service (G09) ----------------
 evaluate(`state.video = ${JSON.stringify({
@@ -2129,7 +2129,7 @@ evaluate("state.jobs = [{ id: 'embed-job', video_id: '11111111-1111-4111-8111-11
          " created_at: new Date().toISOString() }]");
 context.renderJobs();
 const copyActions = byId("jobCenterList").children[0].children[2];
-const openCopy = copyActions.children.find((child) => child.textContent === "開啟字幕副本");
+const openCopy = copyActions.children.find((child: any) => child.textContent === "開啟字幕副本");
 assert.ok(openCopy, "a finished caption copy must be reachable from the job centre");
 openCopy.dispatch("click");
 await flush(3);
@@ -2140,7 +2140,7 @@ assert.ok(
 
 // --- Markdown reading views (G08) -------------------------------------------
 /** Every element tag in a rendered node tree, for structure assertions. */
-const tagsOf = (node) => {
+const tagsOf = (node: any) => {
   if (!node || typeof node !== "object") return [];
   // Elements are made with their tag as the id, so the tag reads back as "<p>".
   const tag = String(node.id || "");
@@ -2173,23 +2173,23 @@ assert.equal(reading.children[0].id, "<h3>", "a level-1 title becomes an h3 insi
 assert.equal(reading.children[0].textContent, "完整總結", "the heading text must render");
 const paragraph = reading.children[1];
 assert.equal(paragraph.id, "<p>", "body text becomes a paragraph");
-const emphasis = paragraph.children.find((child) => child.textContent === "重點");
+const emphasis = paragraph.children.find((child: any) => child.textContent === "重點");
 assert.ok(
   ["<em>", "<strong>"].includes(emphasis.id),
   `emphasis must become an inline element: ${emphasis && emphasis.id}`,
 );
 assert.equal(
-  paragraph.children.find((child) => child.textContent === "code").id, "<code>",
+  paragraph.children.find((child: any) => child.textContent === "code").id, "<code>",
   "backticks render as inline code",
 );
-const lists = reading.children.filter((child) => ["<ul>", "<ol>"].includes(child.id));
+const lists = reading.children.filter((child: any) => ["<ul>", "<ol>"].includes(child.id));
 assert.equal(lists.length, 2, "both list kinds must render as lists");
 assert.equal(lists[0].children.length, 2, "each bullet becomes an item");
 assert.equal(lists[1].id, "<ol>", "an ordered list stays ordered");
-const quote = reading.children.find((child) => child.id === "<blockquote>");
+const quote = reading.children.find((child: any) => child.id === "<blockquote>");
 assert.ok(quote, "a quote must render as a blockquote");
 assert.equal(quote.textContent, "引用重點", "the quote keeps its text");
-const pre = reading.children.find((child) => child.id === "<pre>");
+const pre = reading.children.find((child: any) => child.id === "<pre>");
 assert.ok(pre, "a fenced block must render as pre");
 assert.equal(pre.textContent, "print('hi')", "the code block keeps its body");
 assert.equal(
@@ -2234,7 +2234,7 @@ context.renderReadingBody(byId("readingContent"), "   ", "summary_zh");
 assert.ok(reading.textContent.includes("沒有可顯示的內容"), "an empty product must say so");
 
 // --- the Ask AI context stays on the moment it was captured (G10) -----------
-const askBodies = [];
+const askBodies: any[] = [];
 const lastQuestionBubble = () => byId("chatMessages").querySelectorAll(".chat-message.user").at(-1);
 sandbox.fetch = async (url, options = {}) => {
   requests.push(String(url));
@@ -2324,14 +2324,14 @@ assert.equal(byId("askResetTimeButton").hidden, true, "the release button hides 
 await context.askQuestion("回到目前時間？");
 assert.equal(askBodies.at(-1).snapshot_time_ms, 45000, "the next question uses the live playhead again");
 
-const capturedAskTimes = [];
+const capturedAskTimes: any[] = [];
 const createAskElement = sandbox.document.createElement;
-const encodedAskFrame = (timeMs) => `data:image/jpeg;base64,${Buffer.from(`frame:${timeMs}`).toString("base64")}`;
+const encodedAskFrame = (timeMs: any) => `data:image/jpeg;base64,${Buffer.from(`frame:${timeMs}`).toString("base64")}`;
 sandbox.document.createElement = function (tag) {
   const element = createAskElement.call(this, tag);
   if (tag === "canvas") {
-    let capturedTimeMs;
-    element.getContext = () => ({ drawImage(player) {
+    let capturedTimeMs: any;
+    element.getContext = () => ({ drawImage(player: any) {
       capturedTimeMs = Math.floor(player.currentTime * 1000);
       capturedAskTimes.push(capturedTimeMs);
     } });
@@ -2398,7 +2398,7 @@ assert.deepEqual(capturedAskTimes, [42000, 43000, 44000]);
 
 const initialHistoryFetch = sandbox.fetch;
 for (const failedLoad of [false, true]) {
-  let completeHistory;
+  let completeHistory: any;
   sandbox.fetch = (url, options = {}) => {
     if (String(url).endsWith("/chat")) {
       return new Promise((resolve, reject) => {
@@ -2563,7 +2563,7 @@ assert.equal(askBodies.at(-1).frame_data_url, encodedAskFrame(100000));
 
 const automaticAskFetch = sandbox.fetch;
 for (const status of ["sent", "unavailable", "failed"]) {
-  let savedFrameMessages;
+  let savedFrameMessages: any[];
   sandbox.fetch = async (url, options = {}) => {
     if (String(url).endsWith("/ask")) {
       const body = JSON.parse(options.body);
@@ -2673,7 +2673,7 @@ assert.ok(styleSchema.fields.length >= 20, "the server schema must reach the pag
 context.renderCaptionStylePanel();
 const panel = byId("captionStylePanel");
 assert.equal(panel.children.length, styleSchema.groups.length, "every group gets a section");
-const control = (key) => byId(`captionStyle_${key}`);
+const control = (key: any) => byId(`captionStyle_${key}`);
 assert.ok(control("font_family") && control("caption_alignment") && control("encoding"),
   "fields from every group exist as controls");
 
@@ -2772,10 +2772,10 @@ assert.equal(longAnswer.querySelectorAll(".inline-timestamp").length, 0,
              "a moment outside the video must not become a button");
 
 // The answer can be copied, and the copy keeps the Markdown.
-const clipboardWrites = [];
-sandbox.navigator.clipboard.writeText = async (text) => { clipboardWrites.push(text); };
-sandbox.navigator.clipboard.write = null;
-sandbox.window.ClipboardItem = undefined;
+const clipboardWrites: any[] = [];
+(sandbox.navigator.clipboard as any).writeText = async (text: any) => { clipboardWrites.push(text); };
+(sandbox.navigator.clipboard as any).write = null;
+(sandbox.window as any).ClipboardItem = undefined;
 answerNode.querySelector(".chat-copy-button").dispatch("click");
 await flush(2);
 assert.equal(clipboardWrites.length, 1, "the copy button writes to the clipboard");
@@ -2803,7 +2803,7 @@ evaluate(`state.video = ${JSON.stringify(followupVideo)}; state.chatHistory = []
 answerBox.replaceChildren();
 byId("includeFrameInput").checked = false;
 byId("googleSearchInput").checked = false;
-let resolveFollowup = null;
+let resolveFollowup: any = null;
 sandbox.fetch = async (url, options = {}) => {
   if (String(url).endsWith("/ask")) {
     await new Promise((resolve) => { resolveFollowup = resolve; });
@@ -2856,7 +2856,7 @@ assert.equal(followupButtons().length, 0, "clearing a conversation leaves no fol
 assert.equal(documentStub.body.classList.contains("ask-ai-compact"), false, "clearing restores the three initial questions");
 context.addChatMessage("assistant", "舊影片回答", { metadata: { suggestions: followupSuggestions } });
 assert.equal(followupButtons().length, 0, "answers carrying suggestions render none");
-let resolveSwitchedHistory;
+let resolveSwitchedHistory: any;
 sandbox.fetch = async (url, options = {}) => {
   if (String(url).endsWith("/chat")) return new Promise((resolve) => { resolveSwitchedHistory = resolve; });
   return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
@@ -2871,7 +2871,7 @@ await switchingFollowups;
 const guardVideo = { ...VIDEOS[0], has_media: true, segments: first.segments };
 evaluate(`state.video = ${JSON.stringify(guardVideo)}`);
 evaluate("state.chatToken = 0; state.activeGenerationId = null");
-const deferredAsk = [];
+const deferredAsk: any[] = [];
 sandbox.fetch = async (url, options = {}) => {
   requests.push(String(url));
   if (String(url).includes("/ask")) {
@@ -2995,8 +2995,8 @@ sandbox.fetch = async (url, options = {}) => {
 };
 
 // --- the panel gives the focus back when it closes -------------------------
-const focusLog = [];
-const byIdElement = (id) => byId(id);
+const focusLog: any[] = [];
+const byIdElement = (id: any) => byId(id);
 byId("askAiToggleButton").focus = () => { focusLog.push("toggle"); };
 byId("questionInput").focus = () => { focusLog.push("input"); };
 context.toggleAskAiPanel(true);
@@ -3058,10 +3058,10 @@ context.toggleAskAiPanel(false);
 
 // Saved chapters populate the timeline even when the chapter dock stays closed.
 const timelineFetch = sandbox.fetch;
-const timelineRequests = [];
+const timelineRequests: any[] = [];
 let timelineTitle = "不開啟面板也看得到的小節";
 let timelineRevision = 1;
-let timelineJob = null;
+let timelineJob: any = null;
 sandbox.fetch = async (url, options = {}) => {
   if (String(url).endsWith("/chat")) return fakeResponse({ messages: [] });
   if (String(url).endsWith("/job")) return fakeResponse({ job: timelineJob });
@@ -3105,8 +3105,8 @@ for (const kind of ["pipeline", "transcribe"]) {
   await flush(10);
   assert.equal(timelineRequests.length, fetched, "A completed job refreshes chapters only once");
 }
-const findChapterAction = (action) => byId("chaptersContent").querySelectorAll("button")
-  .find((button) => button.dataset.chapterAction === action);
+const findChapterAction = (action: any) => byId("chaptersContent").querySelectorAll("button")
+  .find((button: any) => button.dataset.chapterAction === action);
 findChapterAction("edit").dispatch("click");
 const chapterDraftTitle = byId("chaptersContent").querySelector("input");
 chapterDraftTitle.value = "尚未儲存的人工編修";
@@ -3130,8 +3130,8 @@ sandbox.fetch = timelineFetch;
 const menu = byId("videoActionsMenu");
 const menuButton = byId("moreActionsButton");
 const openMenu = () => { menu.hidden = false; menuButton.setAttribute("aria-expanded", "true"); };
-const clickOn = (item) => menu.dispatch("click", { target: { closest: () => item } });
-const entry = (id) => ({ id, disabled: false, closest: () => null });
+const clickOn = (item: any) => menu.dispatch("click", { target: { closest: () => item } });
+const entry = (id: any) => ({ id, disabled: false, closest: () => null });
 openMenu();
 clickOn(entry("renameVideoButton"));
 assert.equal(menu.hidden, true, "choosing an action closes the menu");
@@ -3139,7 +3139,7 @@ assert.equal(menuButton["aria-expanded"], "false");
 openMenu();
 clickOn(entry("exportMenuButton"));
 assert.equal(menu.hidden, false, "the export entry opens its formats inside the menu");
-clickOn({ id: "addLanguageCandidateButton", disabled: false, closest: (selector) => selector === "#languageCandidateRow" ? {} : null });
+clickOn({ id: "addLanguageCandidateButton", disabled: false, closest: (selector: any) => selector === "#languageCandidateRow" ? {} : null });
 assert.equal(menu.hidden, false, "language candidates are edited without closing the menu");
 clickOn({ id: "refetchVideoButton", disabled: true, closest: () => null });
 assert.equal(menu.hidden, false, "a disabled entry does nothing");
@@ -3150,7 +3150,7 @@ assert.equal(menu.hidden, true, "Escape closes the menu");
 assert.ok(focusLog.includes("more"), "Escape returns the focus to the menu button");
 // A dialog opened from a menu entry hands the focus back to the menu button, not to the hidden entry.
 focusLog.length = 0;
-const menuEntry = { closest: (selector) => selector === "#videoActionsMenu" ? {} : null, focus() { focusLog.push("entry"); } };
+const menuEntry = { closest: (selector: any) => selector === "#videoActionsMenu" ? {} : null, focus() { focusLog.push("entry"); } };
 context.openDialog(byId("revisionDialog"), menuEntry);
 context.closeDialog(byId("revisionDialog"));
 assert.deepEqual(focusLog, ["more"], "focus lands on the menu button");
@@ -3178,11 +3178,11 @@ assert.match(handleMarkup[0], /aria-valuenow="\d+"/, "the separator names its cu
 assert.ok(!source.includes("innerHTML"), "transcript and model text must never become markup");
 
 // --- owner folder order and batch moves use complete, explicit lists --------
-const ownerCalls = [];
+const ownerCalls: any[] = [];
 const originalRequest = context.request;
 const originalRefresh = context.refreshVideos;
 context.refreshVideos = async () => {};
-context.request = async (path, options = {}) => {
+context.request = async (path: any, options: any = {}) => {
   ownerCalls.push({ path, method: options.method, payload: options.body ? JSON.parse(options.body) : null });
   return { videos: [] };
 };
@@ -3224,12 +3224,12 @@ byId("bulkMoveFolderSelect").value = "f2";
 await context.moveSelectedVideos();
 assert.deepEqual(ownerCalls.at(-1), { path: "/api/videos/move", method: "POST", payload: { video_ids: ["a"], folder_id: "f2" } });
 assert.equal(evaluate("state.selectedVideoIds.size"), 0);
-context.request = async (path) => {
+context.request = async (path: any) => {
   const offset = Number(new URL(path, "https://test.local").searchParams.get("offset"));
   return { videos: [{ id: String(offset) }], total: 3 };
 };
 const paged = await context.fetchLibraryVideos(new URLSearchParams({ folder_id: "f1", q: "term", tags: "one" }));
-assert.equal(paged.videos.map((v) => v.id).join(","), "0,1,2", "order and selection loaders follow pagination");
+assert.equal(paged.videos.map((v: any) => v.id).join(","), "0,1,2", "order and selection loaders follow pagination");
 context.request = async () => { throw new Error("move failed"); };
 evaluate('state.selectedVideoIds.add("b")');
 byId("bulkMoveFolderSelect").value = "f2";
@@ -3239,7 +3239,7 @@ assert.equal(evaluate("state.libraryMutating"), false);
 context.refreshVideos = originalRefresh;
 const originalOpenVideo = context.openVideo;
 context.openVideo = async () => {};
-context.request = async (path) => {
+context.request = async (path: any) => {
   if (path.endsWith("/order")) return { videos: [{ id: "a", folder_id: "f1" }], revision: 8 };
   if (path === "/api/videos/move-undos") return { undos: [{ id: "undo-1", video_count: 2, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 60000).toISOString() }] };
   if (path.startsWith("/api/folders")) return { folders: path.includes("archived=1") ? [] : [{ id: "f1", name: "One" }, { id: "f2", name: "Two" }] };
@@ -3257,8 +3257,8 @@ assert.equal(byId("moveUndoSection").hidden, false, "durable undo appears after 
 assert.equal(byId("moveUndoList").children.length, 1);
 assert.match(byId("moveUndoList").children[0].title, /不恢復分享授權/);
 byId("bulkMoveFolderSelect").value = "f2";
-const visibleMoves = [];
-context.request = async (path, options = {}) => { if (options.method === "POST") visibleMoves.push(JSON.parse(options.body)); return {}; };
+const visibleMoves: any[] = [];
+context.request = async (path: any, options: any = {}) => { if (options.method === "POST") visibleMoves.push(JSON.parse(options.body)); return {}; };
 context.refreshVideos = async () => {};
 await context.moveSelectedVideos();
 assert.deepEqual(visibleMoves, [{ video_ids: ["a"], folder_id: "f2" }], "invisible stale selections cannot be moved");
@@ -3270,7 +3270,7 @@ context.refreshVideos = async () => {
 };
 context.request = async () => {
   conflictWrites += 1;
-  const error = new Error("排序版本衝突"); error.status = 409; throw error;
+  const error: any = new Error("排序版本衝突"); error.status = 409; throw error;
 };
 evaluate('state.currentFolderId = "f1"; state.folderOrderFolderId = "f1"; state.folderOrderRevision = 8; state.folderOrder = ["a", "b"];');
 await context.reorderFolderVideo("a", "b");
@@ -3280,11 +3280,11 @@ assert.equal(evaluate('state.folderOrder.join(",")'), "b,a");
 assert.equal(evaluate("state.folderOrderRevision"), 10);
 assert.equal(evaluate("state.libraryMutating"), false);
 let undoPath = "";
-context.request = async (path, options) => { undoPath = path; assert.equal(options.method, "POST"); return { restored: true }; };
+context.request = async (path: any, options: any) => { undoPath = path; assert.equal(options.method, "POST"); return { restored: true }; };
 await context.undoLibraryMove("undo-1");
 assert.equal(undoPath, "/api/videos/move-undos/undo-1/undo");
 assert.equal(conflictRefreshes, 2, "undo refreshes membership and order");
-context.request = async () => { const error = new Error("無法復原：資料夾已變更"); error.status = 409; throw error; };
+context.request = async () => { const error: any = new Error("無法復原：資料夾已變更"); error.status = 409; throw error; };
 await context.undoLibraryMove("undo-1");
 assert.equal(conflictRefreshes, 3, "undo conflicts also load latest state");
 assert.equal(evaluate("state.libraryMutating"), false);
@@ -3298,7 +3298,7 @@ context.refreshVideos = originalRefresh;
 context.openVideo = originalOpenVideo;
 
 // --- existing long cues are split automatically on first open (P4) --------
-const autoSplitFetch = async (url, options = {}) => {
+const autoSplitFetch = async (url: any, options: any = {}) => {
   requests.push(String(url));
   return fakeResponse(jsonPayloadFor(String(url), options.method || "GET", options.body || ""));
 };
@@ -3380,7 +3380,7 @@ chunkUploads.length = 0;
 requests.length = 0;
 const uploadFile = {
   name: "lecture.mp4", size: 5, type: "video/mp4", lastModified: 1234,
-  slice(start, end) { return { size: end - start }; },
+  slice(start: any, end: any) { return { size: end - start }; },
 };
 await context.uploadVideo(uploadFile);
 assert.deepEqual(
@@ -3398,7 +3398,7 @@ requests.length = 0;
 chunkConflicts = [2];
 await context.uploadVideo({
   ...uploadFile, name: "resume.mp4",
-  slice(start, end) { return { size: end - start }; },
+  slice(start: any, end: any) { return { size: end - start }; },
 });
 assert.deepEqual(
   chunkUploads.map((item) => item.start), [0, 2, 4],

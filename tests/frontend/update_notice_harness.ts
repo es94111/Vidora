@@ -10,20 +10,21 @@ const mediaPath = "/media/private-video-id/video.mp4";
 const page = "https://vidora.example/#video=00000000-0000-0000-0000-000000000001";
 
 class Element {
-  constructor(tag) {
+  [key: string]: any;
+  constructor(tag: any) {
     this.tagName = tag.toUpperCase(); this.children = []; this.attributes = new Map();
     this.listeners = new Map(); this.hidden = false; this.textContent = ""; this.className = "";
     this.dataset = {}; this.isConnected = true; this.parentElement = null;
   }
-  append(...items) { for (const item of items) { item.parentElement = this; this.children.push(item); } }
-  setAttribute(key, value) { this.attributes.set(key, String(value)); }
-  getAttribute(key) { return this.attributes.get(key) || null; }
-  removeAttribute(key) { this.attributes.delete(key); }
-  addEventListener(type, callback) {
+  append(...items: any[]) { for (const item of items) { item.parentElement = this; this.children.push(item); } }
+  setAttribute(key: any, value: any) { this.attributes.set(key, String(value)); }
+  getAttribute(key: any) { return this.attributes.get(key) || null; }
+  removeAttribute(key: any) { this.attributes.delete(key); }
+  addEventListener(type: any, callback: any) {
     if (!this.listeners.has(type)) this.listeners.set(type, []);
     this.listeners.get(type).push(callback);
   }
-  async emit(type, event = {}) {
+  async emit(type: any, event = {}) {
     for (const callback of this.listeners.get(type) || []) await callback({ target: this, ...event });
   }
   closest() { return this.hidden ? this : this.parentElement?.closest() || null; }
@@ -39,28 +40,29 @@ class Player extends Element {
   async play() { this.playCount += 1; if (this.rejectPlay) throw new Error("Autoplay blocked"); this.paused = false; }
 }
 class MemoryStorage {
+  [key: string]: any;
   constructor() { this.items = new Map(); this.blocked = false; }
-  getItem(key) { if (this.blocked) throw new Error("Storage blocked"); return this.items.get(key) || null; }
-  setItem(key, value) { if (this.blocked) throw new Error("Storage blocked"); this.items.set(key, String(value)); }
-  removeItem(key) { if (this.blocked) throw new Error("Storage blocked"); this.items.delete(key); }
+  getItem(key: any) { if (this.blocked) throw new Error("Storage blocked"); return this.items.get(key) || null; }
+  setItem(key: any, value: any) { if (this.blocked) throw new Error("Storage blocked"); this.items.set(key, String(value)); }
+  removeItem(key: any) { if (this.blocked) throw new Error("Storage blocked"); this.items.delete(key); }
 }
-function environment({ revision = A, build = A, href = page, storage = new MemoryStorage(), players = [], crypto = webcrypto } = {}) {
-  const elements = [], timers = new Map(), requests = [], windowEvents = new Map();
+function environment({ revision = A, build = A, href = page, storage = new MemoryStorage(), players = [], crypto = webcrypto }: any = {}): any {
+  const elements: any[] = [], timers = new Map(), requests: any[] = [], windowEvents = new Map();
   let timerId = 0, reloads = 0, responseBuild = build;
-  const replies = [];
+  const replies: any[] = [];
   const document = new Element("document");
   document.currentScript = { dataset: { appRevision: revision } };
   document.head = new Element("head"); document.body = new Element("body");
-  document.createElement = (tag) => { const item = new Element(tag); elements.push(item); return item; };
-  document.querySelectorAll = (selector) => selector === "video" ? players : [];
+  document.createElement = (tag: any) => { const item = new Element(tag); elements.push(item); return item; };
+  document.querySelectorAll = (selector: any) => selector === "video" ? players : [];
   for (const player of players) document.body.append(player);
   const location = { href, origin: new URL(href).origin, reload: () => { reloads += 1; } };
-  const window = {
+  const window: any = {
     location, sessionStorage: storage, crypto,
-    history: { replaceState: (_state, _unused, url) => { location.href = new URL(url, location.href).href; } },
-    addEventListener: (type, callback) => windowEvents.set(type, callback),
+    history: { replaceState: (_state: any, _unused: any, url: any) => { location.href = new URL(url, location.href).href; } },
+    addEventListener: (type: any, callback: any) => windowEvents.set(type, callback),
   };
-  async function fetch(url, options) {
+  async function fetch(url: any, options: any) {
     requests.push({ url, options });
     const reply = replies.shift();
     if (reply instanceof Error) throw reply;
@@ -68,17 +70,17 @@ function environment({ revision = A, build = A, href = page, storage = new Memor
     return { ok: true, json: async () => ({ version: "1.2.3", revision: responseBuild, build_commit: "public-commit" }) };
   }
   const context = vm.createContext({ window, document, fetch, URL, TextEncoder, Uint8Array, AbortController,
-    console, setTimeout: (callback, delay) => { timers.set(++timerId, { callback, delay }); return timerId; },
-    clearTimeout: (id) => timers.delete(id) });
+    console, setTimeout: (callback: any, delay: any) => { timers.set(++timerId, { callback, delay }); return timerId; },
+    clearTimeout: (id: any) => timers.delete(id) });
   vm.runInContext(source, context, { filename: "update-notice.js" });
   return { window, document, elements, players, storage, requests, replies, timers,
     api: window.VidoraUpdates, get reloads() { return reloads; },
-    set build(value) { responseBuild = value; },
+    set build(value: any) { responseBuild = value; },
     get notice() { return elements.find((item) => item.className === "vidora-update-notice"); },
     get message() { return this.notice?.children[0].textContent || ""; },
     get buttons() { return this.notice?.children[1].children || []; },
     async check() { return window.VidoraUpdates.checkNow(); },
-    async runTimer(delay) {
+    async runTimer(delay: any) {
       const match = [...timers].find(([, timer]) => timer.delay === delay);
       assert.ok(match, `Missing ${delay}ms timer`); timers.delete(match[0]); match[1].callback(); await this.check();
     },
@@ -101,7 +103,7 @@ function environment({ revision = A, build = A, href = page, storage = new Memor
   env.build = C; await env.check();
   assert.equal(env.notice.hidden, false);
   assert.equal(env.reloads, 0);
-  assert.ok(env.requests.every(({ url, options }) => url === "/api/app-version" && !options.method
+  assert.ok(env.requests.every(({ url, options }: any) => url === "/api/app-version" && !options.method
     && options.cache === "no-store" && options.redirect === "error"));
 }
 {
@@ -277,11 +279,11 @@ for (const shared of [false, true]) {
   assert.equal(player.currentTime, 0); assert.equal(player.paused, true);
 }
 for (const revoke of [
-  (player) => { player.removeAttribute("src"); },
-  (player) => { player.hidden = true; },
-  (player) => { player.setAttribute("src", "/media/new/video.mp4"); player.currentSrc = "https://vidora.example/media/new/video.mp4"; },
-  (player) => { player.setAttribute("src", "/media/new/video.mp4"); },
-  (player) => { player.setAttribute("src", "https://another.example/video.mp4"); player.currentSrc = "https://another.example/video.mp4"; },
+  (player: any) => { player.removeAttribute("src"); },
+  (player: any) => { player.hidden = true; },
+  (player: any) => { player.setAttribute("src", "/media/new/video.mp4"); player.currentSrc = "https://vidora.example/media/new/video.mp4"; },
+  (player: any) => { player.setAttribute("src", "/media/new/video.mp4"); },
+  (player: any) => { player.setAttribute("src", "https://another.example/video.mp4"); player.currentSrc = "https://another.example/video.mp4"; },
 ]) {
   const player = new Player(); const env = environment({ players: [player] }); await env.check();
   await env.document.emit("timeupdate", { target: player });

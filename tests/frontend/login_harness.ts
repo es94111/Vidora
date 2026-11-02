@@ -6,22 +6,22 @@ const source = readFileSync(new URL("../../static/login.js", import.meta.url), "
 
 async function page({enabled = true, fail = false, limited = false, search = "", shared = false,
   pathname = shared ? "/s/external_token/login" : "/login",
-  authorizationUrl = "https://accounts.google.com/authorize", oauthStatus = limited ? 429 : 200, oauthWait = null} = {}) {
+  authorizationUrl = "https://accounts.google.com/authorize", oauthStatus = limited ? 429 : 200, oauthWait = null}: any = {}) {
   const elements = new Map();
-  const scripts = [];
-  let options;
+  const scripts: any[] = [];
+  let options: any;
   let now = 0;
-  let tick;
+  let tick: any;
   let resets = 0;
   let reloads = 0;
   const events = new Map();
-  const requests = [];
-  const destinations = [];
+  const requests: any[] = [];
+  const destinations: any[] = [];
   for (const id of ["googleLoginButton", "loginForm", "loginError", ...(shared ? ["shareLoginBack"] : [])]) {
     elements.set(id, {
       attributes: {}, handlers: {}, hidden: true, submissions: 0,
-      setAttribute(name, value) { this.attributes[name] = value; },
-      addEventListener(name, handler) { this.handlers[name] = handler; },
+      setAttribute(name: any, value: any) { this.attributes[name] = value; },
+      addEventListener(name: any, handler: any) { this.handlers[name] = handler; },
       submit() { this.submissions += 1; },
     });
   }
@@ -29,22 +29,22 @@ async function page({enabled = true, fail = false, limited = false, search = "",
     URL, URLSearchParams, AbortController,
     FormData: class { *[Symbol.iterator]() { if (enabled) yield ["cf-turnstile-response", "token"]; } },
     Date: {now: () => now},
-    setInterval: (callback) => { tick = callback; return 1; },
+    setInterval: (callback: any) => { tick = callback; return 1; },
     clearInterval: () => { tick = null; },
     window: {
-      addEventListener(name, handler) { events.set(name, handler); },
-      location: {pathname, search, assign: (url) => destinations.push(url), reload() { reloads += 1; }},
+      addEventListener(name: any, handler: any) { events.set(name, handler); },
+      location: {pathname, search, assign: (url: any) => destinations.push(url), reload() { reloads += 1; }},
       turnstile: {
-        render(selector, config) { assert.equal(selector, "#loginChallenge"); options = config; },
+        render(selector: any, config: any) { assert.equal(selector, "#loginChallenge"); options = config; },
         reset() { resets += 1; },
       },
     },
     document: {
-      getElementById(id) { return elements.get(id); },
+      getElementById(id: any) { return elements.get(id); },
       createElement() { return {}; },
-      head: {appendChild(script) { scripts.push(script); }},
+      head: {appendChild(script: any) { scripts.push(script); }},
     },
-    fetch: async (path, config) => {
+    fetch: async (path: any, config: any) => {
       assert.equal(config.credentials, "same-origin");
       assert.equal(config.cache, "no-store");
       if (path === "/api/auth/config") return {ok: !fail, json: async () => ({enabled, site_key: "public-site", action: "login"})};
@@ -77,9 +77,9 @@ async function page({enabled = true, fail = false, limited = false, search = "",
   assert.equal(requests.length, 0);
   await new Promise((resolve) => setImmediate(resolve));
   return {elements, scripts, click, requests, destinations,
-    advance(seconds) { now += seconds * 1000; tick?.(); },
+    advance(seconds: any) { now += seconds * 1000; tick?.(); },
     hide() { events.get("pagehide")(); },
-    show(persisted) { events.get("pageshow")({persisted}); },
+    show(persisted: any) { events.get("pageshow")({persisted}); },
     get reloads() { return reloads; },
     get resets() { return resets; },
     get options() { return options; }};
@@ -239,7 +239,7 @@ for (const authorizationUrl of ["https://evil.example/steal", "http://accounts.g
   assert.match(unsafe.elements.get("loginError").textContent, /Google 驗證網址無效/);
 }
 for (const shared of [false, true]) {
-  let finish;
+  let finish: any;
   const oauthWait = new Promise((resolve) => { finish = resolve; });
   const leaving = await page({shared, oauthWait});
   leaving.scripts[0].onload(); leaving.options.callback("token"); leaving.click();

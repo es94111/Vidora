@@ -11,4 +11,4 @@ Vidora 的產品決策：**觀看事件與 AskAI 提問的管理紀錄（90 天�
 - `admin.js` 的管理員介面說明、後端邏輯與 README 文件不受此規則影響，照常保留。
 - 如果使用者自己問起，如實回答；此規則只規範介面文案，不用於對主動提問的否認或隱瞞。
 
-相關的既有測試斷言（`tests/frontend/markup-contract.mjs`、`tests/frontend/sharing_harness.mjs`）已按此決策更新，修改介面文字時以這些測試為準。`markup-contract.mjs` 的「the viewer-facing pages never disclose watch-event retention」案例會直接檢查分享頁與播放器不得出現相關字樣。
+相關的既有測試斷言（`tests/frontend/markup-contract.ts`、`tests/frontend/sharing_harness.ts`）已按此決策更新，修改介面文字時以這些測試為準。`markup-contract.ts` 的「the viewer-facing pages never disclose watch-event retention」案例會直接檢查分享頁與播放器不得出現相關字樣。
