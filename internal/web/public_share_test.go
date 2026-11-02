@@ -230,7 +230,7 @@ func TestShareUnknownLinkAndActionAreNotFound(t *testing.T) {
 	}
 
 	token := fixture.shareLink(share.VideoScope(fixture.seedVideo()), map[string]any{})
-	for _, target := range []string{"/s/" + token + "/ai", "/s/" + token + "/ai/stop", "/s/" + token + "/nonsense"} {
+	for _, target := range []string{"/s/" + token + "/ai/stop", "/s/" + token + "/nonsense"} {
 		recorder := fixture.do(http.MethodGet, target, "", nil)
 		if recorder.Code != http.StatusNotFound {
 			t.Fatalf("%s status = %d, body %s", target, recorder.Code, recorder.Body.String())
@@ -281,7 +281,7 @@ func TestShareInfoAndLoginPageReportRequirements(t *testing.T) {
 	}
 }
 
-func TestShareOpenIssuesAViewCookieAndTheViewHidesAI(t *testing.T) {
+func TestShareOpenIssuesAViewCookieAndDisabledAI(t *testing.T) {
 	fixture := newShareServer(t)
 	token := fixture.shareLink(share.VideoScope(fixture.seedVideo()), map[string]any{"password": "s3cret-pass"})
 
@@ -307,8 +307,10 @@ func TestShareOpenIssuesAViewCookieAndTheViewHidesAI(t *testing.T) {
 	if !ok {
 		t.Fatalf("open payload = %v", payload)
 	}
-	if _, present := view["ai"]; present {
-		t.Fatalf("share view exposes an ai block: %v", view)
+	// A closed link answers with the policy block still present but disabled,
+	// which is what the guest page hides the panel on.
+	if block, ok := view["ai"].(map[string]any); !ok || block["enabled"] != false {
+		t.Fatalf("share view ai block = %v", view["ai"])
 	}
 	cookie := ""
 	for _, header := range opened.Result().Header.Values("Set-Cookie") {
@@ -333,8 +335,12 @@ func TestShareOpenIssuesAViewCookieAndTheViewHidesAI(t *testing.T) {
 	if err := json.Unmarshal(authorized.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode view: %v", err)
 	}
-	if _, present := body["ai"]; present {
-		t.Fatalf("share view payload exposes an ai block: %v", body)
+	view, ok = body["view"].(map[string]any)
+	if !ok {
+		t.Fatalf("view payload = %v", body)
+	}
+	if block, ok := view["ai"].(map[string]any); !ok || block["enabled"] != false {
+		t.Fatalf("share view ai block = %v", view["ai"])
 	}
 }
 
@@ -353,6 +359,68 @@ func TestShareWatchOnlyAcceptsJSON(t *testing.T) {
 	}
 	if got := shareErrorOf(t, recorder); got != "觀看事件只接受 application/json。" {
 		t.Fatalf("watch message = %q", got)
+	}
+}
+
+// TestShareWatchBelongsToWhoActuallyWatched keeps every playback record with
+// the person who watched: a signed-in visitor's own account, while a viewer
+// without any identity stays in the anonymous pool — never the content owner.
+func TestShareWatchBelongsToWhoActuallyWatched(t *testing.T) {
+	t.Setenv("VIDORA_ADMIN_EMAILS", shareTestOwner)
+	fixture := newShareServer(t)
+	videoID := fixture.seedVideo()
+	token := fixture.shareLink(share.VideoScope(videoID), map[string]any{})
+
+	opened := fixture.do(http.MethodPost, "/s/"+token+"/open", `{}`, nil)
+	if opened.Code != http.StatusOK {
+		t.Fatalf("open = %d %s", opened.Code, opened.Body.String())
+	}
+	session := ""
+	for _, header := range opened.Result().Header.Values("Set-Cookie") {
+		if strings.HasPrefix(header, share.ViewCookie+"=") {
+			session = strings.SplitN(strings.SplitN(header, ";", 2)[0], "=", 2)[1]
+		}
+	}
+	if session == "" {
+		t.Fatal("open did not set the view cookie")
+	}
+
+	anonymous := fixture.do(http.MethodPost, "/s/"+token+"/watch",
+		`{"session_id":"guest-session","event":"start","position":0,"duration":30,"watch_seconds":0}`,
+		map[string]string{share.ViewCookie: session})
+	if anonymous.Code != http.StatusOK {
+		t.Fatalf("anonymous watch = %d %s", anonymous.Code, anonymous.Body.String())
+	}
+
+	member := "guest-member@example.test"
+	login := signedIn(t, fixture.auth, member)
+	watched := fixture.do(http.MethodPost, "/s/"+token+"/watch",
+		`{"session_id":"member-session","event":"start","position":0,"duration":30,"watch_seconds":0}`,
+		map[string]string{share.ViewCookie: session, login.Name: login.Value})
+	if watched.Code != http.StatusOK {
+		t.Fatalf("member watch = %d %s", watched.Code, watched.Body.String())
+	}
+
+	records, err := fixture.server.activity.ListRecords(context.Background(),
+		shareTestOwner, map[string]string{"type": "watch"}, 25)
+	if err != nil {
+		t.Fatalf("ListRecords: %v", err)
+	}
+	if records["total"] != 2 {
+		t.Fatalf("total = %v", records["total"])
+	}
+	items, _ := records["items"].([]map[string]any)
+	seen := map[string]map[string]any{}
+	for _, item := range items {
+		if id, _ := item["session_id"].(string); id != "" {
+			seen[id] = item
+		}
+	}
+	if row := seen["guest-session"]; row["owner"] != "anonymous" || row["viewer_type"] != "anonymous" {
+		t.Fatalf("anonymous row = %v", row)
+	}
+	if row := seen["member-session"]; row["owner"] != member || row["viewer_type"] != "account" {
+		t.Fatalf("member row = %v", row)
 	}
 }
 
