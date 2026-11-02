@@ -785,7 +785,9 @@ func (s *Server) shareStoryboards(w http.ResponseWriter, r *http.Request, token,
 }
 
 // shareWatch records a playback event for a guest, re-authorizing the grant on
-// every event.
+// every event. The record belongs to whoever actually watches: the grant's
+// verified e-mail, else the signed-in visitor, else the anonymous pool — never
+// the content owner.
 func (s *Server) shareWatch(w http.ResponseWriter, r *http.Request, token, videoID string) error {
 	if !isJSONRequest(r) {
 		return share.NewError(http.StatusUnsupportedMediaType, "觀看事件只接受 application/json。")
@@ -797,8 +799,18 @@ func (s *Server) shareWatch(w http.ResponseWriter, r *http.Request, token, video
 	if s.activity == nil {
 		return admin.New(http.StatusServiceUnavailable, "觀看紀錄服務尚未就緒。")
 	}
+	viewer := ""
+	if s.authEnabled() {
+		session, err := s.sessionOf(r)
+		if err != nil {
+			return err
+		}
+		if session != nil {
+			viewer = strings.ToLower(session.Email)
+		}
+	}
 	result, err := s.activity.RecordShareWatch(r.Context(), token,
-		cookieValue(r, share.ViewCookie), "", payload, videoID)
+		cookieValue(r, share.ViewCookie), viewer, payload, videoID)
 	if err != nil {
 		return err
 	}

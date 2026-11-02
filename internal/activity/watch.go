@@ -81,7 +81,9 @@ func (s *Service) RecordWatch(ctx context.Context, videoID, owner string, payloa
 
 // RecordShareWatch is activity.record_share_watch: the viewer is re-authorized
 // on every event, and an anonymous grant is hashed so the record cannot be tied
-// back to the content owner.
+// back to the content owner. The record belongs to whoever actually watches:
+// the grant's verified e-mail, else the viewer a signed-in visitor passes, else
+// the anonymous pool.
 func (s *Service) RecordShareWatch(ctx context.Context, token, session, viewer string, payload map[string]any, videoID string) (map[string]any, error) {
 	if err := s.ready(); err != nil {
 		return nil, err
