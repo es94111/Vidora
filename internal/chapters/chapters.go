@@ -555,6 +555,15 @@ func Generate(segments any, durationMs any, complete ai.CompleteFunc,
 		}
 		current, err := ParseGeneration(payload, chunk)
 		if err != nil {
+			// Unattended generation repairs the mechanical deviations models
+			// actually make, then hands the result to the same strict parser.
+			if repaired, ok := repairGeneration(payload, chunk); ok {
+				if parsed, retry := ParseGeneration(repaired, chunk); retry == nil {
+					current, err = parsed, nil
+				}
+			}
+		}
+		if err != nil {
 			return nil, err
 		}
 		if len(drafts) > 0 {
