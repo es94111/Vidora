@@ -294,10 +294,10 @@ function renderOperationList(section: any, data: any) {
   if (section === "backups") {
     const guidance = element("section", "panel");
     guidance.append(panelHeading("還原與安全復原", "系統支援管理後台安全線上還原，亦可在停止伺服器後於部署主機執行離線指令還原。"));
-    const command = element("code", "", "python -m vidora.restore ARCHIVE --confirm RESTORE --acknowledge-separate-secrets");
+    const command = element("code", "", "vidora-archive restore ARCHIVE --confirm RESTORE --acknowledge-separate-secrets");
     const pre = element("pre", "inline-note");
     pre.append(command);
-    const recover = element("code", "", "python -m vidora.restore --recover");
+    const recover = element("code", "", "vidora-archive recover");
     const recoverPre = element("pre", "inline-note");
     recoverPre.append(recover);
     guidance.append(

@@ -314,7 +314,7 @@ CI、安全性掃描與發版共用固定的 uv `0.13.6`，與最近成功驗證
 
 服務是由最小環境啟動，工作需要的工具必須位於 runner 目錄 `.path` 檔案所列的 `PATH` 中（`gh`、`docker`、`git` 等；Homebrew 的 `/opt/homebrew/bin` 與 Docker CLI 所在的 `~/.docker/bin` 都不在預設 `PATH`）。修改 `.path` 或 `.env` 後要 `./svc.sh stop && ./svc.sh start` 才會生效。`gh` 由工作流程提供的 `GH_TOKEN` 認證，不需要在 runner 上登入。
 
-從 launchd 啟動的 runner 沒有可互動的登入 session，Docker CLI 在 macOS 的預設憑證來源又是登入鑰匙圈，鑰匙圈一旦上鎖，任何 `docker pull` 都會失敗於 `keychain cannot be accessed because the current session does not allow user interaction`。只在 `DOCKER_CONFIG` 裡留空的 `credsStore` 沒有用：CLI 找不到設定時會退回 darwin 內建的 `osxkeychain`，實測仍會呼叫 `docker-credential-osxkeychain`。因此 `docker-publish.yml` 與 `container-security.yml` 會先執行「Configure Docker client for CI」，用 `$RUNNER_TEMP` 建立 CI 專用的 `DOCKER_CONFIG` 與 `DOCKER_HOST`，再把 `scripts/ci/docker_credential_store.py` 以 `docker-credential-osxkeychain` 的名稱放進 `PATH` 前面。這個檔案版 helper 遵守 Docker 的 helper 協定，查無憑證時回報 `credentials not found in native keychain` 讓 CLI 退回匿名拉取，`docker login` 則把憑證寫進 `$RUNNER_TEMP` 下的 `credentials.json`（權限 600），發佈時再從同一個檔案讀回。不會讀寫使用者的登入憑證或鑰匙圈，也不會修改原有 Docker 設定。
+從 launchd 啟動的 runner 沒有可互動的登入 session，Docker CLI 在 macOS 的預設憑證來源又是登入鑰匙圈，鑰匙圈一旦上鎖，任何 `docker pull` 都會失敗於 `keychain cannot be accessed because the current session does not allow user interaction`。只在 `DOCKER_CONFIG` 裡留空的 `credsStore` 沒有用：CLI 找不到設定時會退回 darwin 內建的 `osxkeychain`，實測仍會呼叫 `docker-credential-osxkeychain`。因此 `docker-publish.yml` 與 `container-security.yml` 會先執行「Configure Docker client for CI」，用 `$RUNNER_TEMP` 建立 CI 專用的 `DOCKER_CONFIG` 與 `DOCKER_HOST`，再把 `scripts/ci/docker-credential-store.mjs` 以 `docker-credential-osxkeychain` 的名稱放進 `PATH` 前面。這個檔案版 helper 遵守 Docker 的 helper 協定，查無憑證時回報 `credentials not found in native keychain` 讓 CLI 退回匿名拉取，`docker login` 則把憑證寫進 `$RUNNER_TEMP` 下的 `credentials.json`（權限 600），發佈時再從同一個檔案讀回。不會讀寫使用者的登入憑證或鑰匙圈，也不會修改原有 Docker 設定。
 
 隔離 `DOCKER_CONFIG` 也會改變 CLI 外掛的搜尋路徑，因此這兩個工作流程會在切換設定前，從 `docker info` 的本機 CLI 外掛資訊取得已安裝 Buildx 的目錄，僅透過 `cliPluginsExtraDirs` 保留該搜尋路徑，不複製原設定的認證資訊。如此 `setup-buildx-action` 可直接使用 Docker Desktop 提供的 Buildx，不會因找不到外掛而額外下載版本清單。僅固定 Buildx 版本不足以避免這次問題：安裝動作在檢查二進位快取之前仍會查詢 release 資料。runner 應先確認 `docker buildx version` 可用；未預裝 Buildx 時，安裝動作仍需要正常的 HTTPS 下載連線，不能關閉憑證驗證。
 
@@ -352,7 +352,7 @@ docker run --name vidora --env-file .env -e VIDORA_HOST=0.0.0.0 -e VIDORA_DATA_D
 
 請透過 `VIDORA_PUBLIC_ORIGIN=https://你的主機` 的 HTTPS 代理網址存取，不要改成公開的 `-p 8000:8000`。容器內監聽 `0.0.0.0`，即使主機只發佈至回送位址，仍必須設定 `VIDORA_PUBLIC_ORIGIN` 與精確的 `VIDORA_TRUSTED_PROXIES`（應用程式實際看到的代理 peer IP／CIDR）；代理保留公開 Host 並覆寫 `X-Forwarded-Proto=https`，沒有不安全 LAN 例外。Google OAuth 不要求 Turnstile；未設定 Turnstile 時不啟用，若選擇啟用則需完整 site／secret key，也可用 `VIDORA_TURNSTILE_ENABLED=0` 在公開模式明確停用人機驗證。Docker healthcheck 僅使用容器內 `http://127.0.0.1:8000/healthz` 的直接回送靜態存活探針，不透過代理、也不代表登入／資料庫／AI 已就緒。`--env-file` 會傳入上述設定及資料庫金鑰；`.env` 不可放進資料磁碟區或備份。映像檔內含 FFmpeg、Deno 與靜態連結的 SQLCipher，支援兩種 Linux 架構。
 
-建置分成三個階段：Node 24 執行 `npm ci`、型別檢查與 `tsc` 產生前端產物；Go 階段以 `CGO_ENABLED=1` 與 `-tags 'sqlite_fts5 sqlite_json1'` 編譯 `vidora`、`vidora-archive`、`vidora-ciphercheck`、`vidora-updater` 與 `vidora-mcp`；執行階段保留這些執行檔、前端產物、FFmpeg、Deno，以及 yt-dlp 專用的 Python 虛擬環境（`yt-dlp` 本身仍需 Python，見「明碼資料的停機轉換」）。虛擬環境裝好 yt-dlp 後會移除 `pip` 與 `setuptools`：執行階段用不到它們，而 pip 內附的 `msgpack`、`urllib3` 與 `setuptools` 版本帶著未修補的 CVE，留著只會讓映像掃描永遠失敗；需要 `pip` 時請在該層之前使用。SQLCipher 由 CGO 靜態連結進執行檔，執行階段不需要額外的 libsqlcipher；建置時以隨機測試金鑰執行 `vidora-ciphercheck selfcheck`，確認 FTS5、JSON1、WAL 與明碼拒絕。容器以非 root 使用者 `vidora` 執行、資料目錄為 `/data`、連接埠 8000，healthcheck 以容器內的 `vidora-updater -healthcheck` 檢查服務是否回應。
+建置分成三個階段：Node 24 執行 `npm ci`、型別檢查與 `tsc` 產生前端產物；Go 階段以 `CGO_ENABLED=1` 與 `-tags 'sqlite_fts5 sqlite_json1'` 編譯 `vidora`、`vidora-archive`、`vidora-ciphercheck`、`vidora-updater` 與 `vidora-mcp`；執行階段保留這些執行檔、前端產物、FFmpeg、Deno，以及 yt-dlp 專用的 Python 虛擬環境（`yt-dlp` 本身仍需 Python，見「明碼資料的停機轉換」）。虛擬環境裝好 yt-dlp 後會移除 `pip` 與 `setuptools`：執行階段用不到它們，而 pip 內附的 `msgpack`、`urllib3` 與 `setuptools` 版本帶著未修補的 CVE，留著只會讓映像掃描永遠失敗；需要 `pip` 時請在該層之前使用。SQLCipher 由 CGO 靜態連結進執行檔，執行階段不需要額外的 libsqlcipher；建置時以隨機測試金鑰執行 `vidora-ciphercheck selfcheck`，確認 FTS5、JSON1、WAL 與明碼拒絕。容器以非 root 使用者 `vidora` 執行、資料目錄為 `/data`、連接埠 8000，healthcheck 以映像內的 Deno 執行 `fetch('http://127.0.0.1:8000/healthz')`（Deno 仍需保留給 yt-dlp 使用）；`vidora-updater -healthcheck` 只供 `compose.updates.yaml` 的更新服務探測自己的 `/status`，與應用程式 healthcheck 無關。
 
 多架構建置：
 
@@ -428,7 +428,7 @@ docker buildx build --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAM
 
 ### 自動發版
 
-`vidora/__init__.py` 的 `VERSION` 是唯一的版本來源。變更版號的提交合併到 `main` 後，`.github/workflows/release.yml` 會先執行完整測試，通過後才建立 `vX.Y.Z` 的 annotated tag，並以 `docs/releases/vX.Y.Z.md` 作為發佈說明建立 GitHub Release，最後觸發 `docker-publish.yml` 建置該版本的映像檔。已存在的 tag 或 Release 會自動跳過，重跑不會重複發版；若只有 tag 而沒有 Release，會補上 Release。網頁右下角的版號由伺服器以執行中的版本注入，因此一定與 GitHub Release 一致。
+根目錄的 `VERSION` 檔（由 `internal/version` 讀取）是唯一的版本來源。變更版號的提交合併到 `main` 後，`.github/workflows/release.yml` 會先執行完整測試，通過後才建立 `vX.Y.Z` 的 annotated tag，並以 `docs/releases/vX.Y.Z.md` 作為發佈說明建立 GitHub Release，最後觸發 `docker-publish.yml` 建置該版本的映像檔。已存在的 tag 或 Release 會自動跳過，重跑不會重複發版；若只有 tag 而沒有 Release，會補上 Release。網頁右下角的版號由伺服器以執行中的版本注入，因此一定與 GitHub Release 一致。
 
 Ask AI 每次送出提問時，會自動使用目前影片的整部逐字稿（含原文、譯文與時間碼）、目前播放時間及即時截圖；支援影像且影片可播放時預設附圖，可自行取消。自動截圖不會固定時間，下一題會重新擷取；手動按「擷取畫面」則固定該畫面與時間，主工作區可解除固定，分享頁可清除截圖以恢復自動擷取。畫面擷取失敗或模型不支援影像時，仍可使用逐字稿與時間提問。全文、相關字幕、摘要、對話及選用搜尋共用 `VIDORA_ASK_BUDGET_TOKENS` 長度預算（預設 8000，保留 1500 給回答）；超長逐字稿可能只附上部分或被略過，介面與模型提示都會明確標示，不會宣稱已送出全文。
 
@@ -529,7 +529,7 @@ Meta Muse 也可作為轉錄供應商：在環境變數將 `VIDORA_TRANSCRIPTION
 
 `GET /api/lexicon` 與 `PUT /api/lexicon` 管理翻譯術語。`GET /api/correction-lexicon` 與 `PUT /api/correction-lexicon` 以相同的修訂版本檢查管理轉錄校正規則：承載資料為 `{ "entries": [{ "source": "...", "target": "..." }], "revision": <current> }`，若儲存所依據的修訂版本已過期，會回應 `409` 並在 `correction_lexicon` 下提供目前的規則本，呼叫端則保留其草稿。回應會回報 `limit`（200）與 `max_field_length`（120）。
 
-`GET /api/app-version` 提供公開、不可快取的 `{version, build_commit, revision}`；`revision` 是程式與前端資源的版本指紋，用於提示更新，不暴露帳號或部署憑證。`GET /api/config` 另會回報 `client_build`，以及執行中的 `version`、`build_commit` 與能力旗標（`ai_available`、`transcription_available`、`vision_available`、`web_search_available`）與上傳限制。GitHub Actions 建置 Docker 映像檔時會從發佈 tag（例如 `v1.24.5`）自動取出版本號，並注入 `VIDORA_VERSION`；從 `main` 建置時則讀取 `vidora/__init__.py` 的 `VERSION`。網頁右下角的版號由伺服器在回應頁面時以執行中的版本注入，不寫死在靜態檔，因此一定會與 GitHub Release 一致。本機建置若未提供版本，會使用程式內的開發預設值。映像檔也會記錄建置它的提交（`BUILD_COMMIT`，匯出為 `VIDORA_BUILD_COMMIT`）；空值只表示未記錄提交。
+`GET /api/app-version` 提供公開、不可快取的 `{version, build_commit, revision}`；`revision` 是程式與前端資源的版本指紋，用於提示更新，不暴露帳號或部署憑證。`GET /api/config` 另會回報 `client_build`，以及執行中的 `version`、`build_commit` 與能力旗標（`ai_available`、`transcription_available`、`vision_available`、`web_search_available`）與上傳限制。GitHub Actions 建置 Docker 映像檔時一律讀取根目錄的 `VERSION` 檔作為版本號並注入 `BUILD_VERSION`；有發佈 tag 時會先確認 tag 與 `VERSION` 相符，不相符即拒絕建置。網頁右下角的版號由伺服器在回應頁面時以執行中的版本注入，不寫死在靜態檔，因此一定會與 GitHub Release 一致。本機建置若未提供版本，會使用程式內的開發預設值。映像檔也會記錄建置它的提交（`BUILD_COMMIT`，匯出為 `VIDORA_BUILD_COMMIT`）；空值只表示未記錄提交。
 
 升級前，資料庫會複製到 `VIDORA_DATA_DIR/backups/vidora-v<version>-<timestamp>.sqlite3`，因此結構定義變更可透過還原該檔案回復。
 

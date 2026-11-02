@@ -125,7 +125,7 @@ func TestApplyRefusesPopulatedVersionZero(t *testing.T) {
 		t.Fatalf("seed legacy table: %v", err)
 	}
 	if _, err := store.Apply(ctx, handle); err == nil ||
-		!strings.Contains(err.Error(), "Python 版 Vidora") {
+		!strings.Contains(err.Error(), "v1.45.0") {
 		t.Fatalf("populated v0 database must be refused, got %v", err)
 	}
 }

@@ -4,9 +4,9 @@
 **目標儲存庫：** https://github.com/es94111/Vidora  
 **盤點基準：** `main` commit `53d61b50886ac9fefc191ee7bade169bef24651d`（v1.42.1）  
 **文件日期：** 2026-11-01  
-**實施狀態：** PR-00～PR-12 已由 PR #127 合併並發佈為 `v1.45.0`（多架構映像與 GitHub Release）。PR-13 在本分支完成：`Dockerfile` 收斂為單一 Go 映像（`go.Dockerfile` 刪除）、`VERSION`／`internal/version` 單一版本來源、`cmd/vidora-mcp` 改寫為 Go、前端測試改由 Node harness 驅動、CI 全面改為 Go 與 Node，`vidora/`、`run.py`、`requirements*.txt`、`tests/*.py` 與 `scripts/*.py` 已移除；`encrypt_storage.py` 移植為 `internal/db/convert.go` 與 `vidora-archive encrypt-storage`，`restore` 由 `vidora-archive restore` 接手，Gemini Live API 串流轉錄補上 `internal/ai/live.go`（`github.com/coder/websocket`），切換程序見 `docs/migration/cutover.md` 與 `scripts/cutover-check.sh`。所有變更尚待 PR 與 CI 驗收。
+**實施狀態：** PR-00～PR-12 已由 PR #127 合併並發佈為 `v1.45.0`（多架構映像與 GitHub Release）。PR-13 由 PR #128 合併並發佈為 `v1.46.0`：`Dockerfile` 收斂為單一 Go 映像（`go.Dockerfile` 刪除）、`VERSION`／`internal/version` 單一版本來源、`cmd/vidora-mcp` 改寫為 Go、前端測試改由 Node harness 驅動、CI 全面改為 Go 與 Node，`vidora/`、`run.py`、`requirements*.txt`、`tests/*.py` 與 `scripts/*.py` 已移除；`encrypt_storage.py` 移植為 `internal/db/convert.go` 與 `vidora-archive encrypt-storage`，`restore` 由 `vidora-archive restore` 接手，Gemini Live API 串流轉錄補上 `internal/ai/live.go`（`github.com/coder/websocket`），切換程序見 `docs/migration/cutover.md` 與 `scripts/cutover-check.sh`。全部變更已通過 CI 並合併（PR #127、PR #128）；回退方式與舊資料庫升級路徑（Schema 低於 v43 者先以 `es94111/vidora:v1.45.0` 啟動一次升到 v43）見 `docs/migration/cutover.md`。
 
-**文件版本：** v1.4（同步 PR-10 管線與上傳／匯入路由移植完成、184/184 路由對等）
+**文件版本：** v1.6（同步 PR #127／#128 合併與 `v1.45.0`／`v1.46.0` 發佈狀態，附錄 D 全列改為「已合併」，清理過期敘述與已移除工具的引用）
 
 ### 文件版本紀錄
 
@@ -16,8 +16,9 @@
 | v1.1 | 2026-11-01 | 新增 §3.5、附錄 A（實測盤點）、附錄 B（風險登錄）、附錄 C（里程碑）、附錄 D（PR 追蹤）、附錄 E（決策紀錄）、附錄 F（未決問題）、附錄 G（文件驗證方式），並回填 PR-00、PR-01、PR-12 與 §8.1 |
 | v1.2 | 2026-11-01 | 同步目前實施狀態：PR-00～PR-11c 完成、PR-11d 主要管理路由接線、PR-12～PR-13 未開始；補上驗證結果與 PR-11d 待辦 |
 | v1.3 | 2026-11-01 | 補記應用程式 API 與 `/s/` 公開分享介面移植（`19fe53d`），以及 PR-12 的 `go.Dockerfile`、CI 的 Go／前端工作、Go 映像發佈標籤與雙映像 Trivy 掃描 |
-| v1.5 | 2026-11-02 | 同步 PR #127／`v1.45.0` 的合併狀態；補記 PR-13 完成內容（單一 Go 映像、`VERSION`、Go MCP 伺服器、Node 前端 harness、Python 移除、`encrypt-storage` 與 Live API 串流轉錄）與實際相依選用 |
 | v1.4 | 2026-11-02 | 補記 PR-10 背景工作管線、上傳與網址／播放清單匯入移植（`f212581`、`d684f35`）；記錄 184 條 API 路由全數由 Go 分派與各層新增的 Go 單元測試 |
+| v1.5 | 2026-11-02 | 同步 PR #127／`v1.45.0` 的合併狀態；補記 PR-13 完成內容（單一 Go 映像、`VERSION`、Go MCP 伺服器、Node 前端 harness、Python 移除、`encrypt-storage` 與 Live API 串流轉錄）與實際相依選用 |
+| v1.6 | 2026-11-02 | 同步 PR #128／`v1.46.0` 的合併與發佈狀態，附錄 D 全列改為「已合併」；補記舊資料庫升級路徑（先以 `v1.45.0` 啟動一次，Go 映像拒絕就地升級舊資料庫）與 `routes.md` 凍結基準說明；修正 Docker 映像內容（建置含 `vidora-archive`、`vidora-mcp` 共五個執行檔）與 healthcheck 敘述（仍為 Deno 對 `/healthz` 的探針） |
 
 ### 導讀
 
@@ -235,7 +236,7 @@
 
 - `docs/migration/contract.md`：API 合約（每個路徑的輸入、輸出、錯誤、授權）
 - `docs/migration/test-matrix.md`：功能 × 測試類型 × 驗收條件對照
-- `docs/migration/routes.md`：現有 80 個 `/api`、8 個分享、3 個認證路徑的完整清單與分派順序（`server.py` 為手寫 `if` 分派，沒有現成路由表可依賴）
+- `docs/migration/routes.md`：現有 80 個 `/api`、8 個分享、3 個認證路徑（原始估計；AST 實測數字見附錄 A.6）的完整清單與分派順序（`server.py` 為手寫 `if` 分派，沒有現成路由表可依賴；自 PR-13 起凍結為 Python 基準）
 - `docs/migration/baseline.md`：測試基準結果與效能基準
 - 測試 Fixtures 與固定資料集
 
@@ -542,7 +543,7 @@ AI Provider 測試使用 Mock，不應將真實 API 金鑰或實際計費請求�
 
 測試：`internal/store/playlist_test.go`（8 個）、`internal/web/import_url_test.go`（8 個）、`internal/web/uploads_test.go`（8 個）新增並全數通過；其中上傳測試以 ffmpeg 產生 1 秒影片，走完「建立、分段續傳、完成、媒體資產寫入」的完整流程。測試過程中修正三個與 Python 契約不符的實際缺陷：續傳衝突原本回 `received` 而非 `offset`，前端無法據以續傳；缺少或負數的區塊位移原本回 409，Python 是 400；取消上傳原本沿用續傳的錯誤文案。
 
-**驗收狀態**：`go build ./...`、`go vet -tags 'sqlite_fts5 sqlite_json1' ./...`、`gofmt -l internal cmd` 全綠，`go test -tags 'sqlite_fts5 sqlite_json1' ./...` 全數通過。工作重啟後不卡住、Lease 過期不覆寫、取消不發布部分結果已由既有的 `internal/jobs` 與 `internal/store` 測試涵蓋；PR-10 仍待開 PR 與 CI 驗收。
+**驗收狀態**：`go build ./...`、`go vet -tags 'sqlite_fts5 sqlite_json1' ./...`、`gofmt -l internal cmd` 全綠，`go test -tags 'sqlite_fts5 sqlite_json1' ./...` 全數通過。工作重啟後不卡住、Lease 過期不覆寫、取消不發布部分結果已由既有的 `internal/jobs` 與 `internal/store` 測試涵蓋；PR-10 已隨 PR #127 合併並發佈為 `v1.45.0`。
 
 ### PR-11：管理後台、備份、還原與更新器
 
@@ -553,7 +554,7 @@ AI Provider 測試使用 Mock，不應將真實 API 金鑰或實際計費請求�
 - **PR-11c**：管理後台、MCP 錯誤查詢工具與 Docker Updater。
 - **PR-11d**：管理 API 的 HTTP 路由接線與管理員 UI。
 
-**目前狀態（2026-11-01）**
+**目前狀態（2026-11-02 更新）**
 
 PR-11a～PR-11c 已完成並提交。PR-11d 已接線使用者、服務、金鑰、紀錄與 CSV 匯出、
 登入限流與 API 限流、會員政策、成本、預算、價格目錄、品質、告警、更新器，以及
@@ -568,7 +569,7 @@ PR-11a～PR-11c 已完成並提交。PR-11d 已接線使用者、服務、金鑰
 上表的缺口已於後續提交補上（`f212581`、`d684f35`）：工作重試／取消與備份系列路由都在
 `docs/migration/routes.md` 的 184 條清單內並由 Go 分派，`cmd/vidora/main.go` 也已啟動
 `adminService.StartMaintenance`、`pricingService.Tick` 與 `uploads.Cleanup()` 的排程。
-PR-11 仍維持「進行中」，等 PR 與 CI 驗收。
+PR-11 已通過 CI 驗收並合併（PR-11d 由 PR #125 先行合併，其餘由 PR #127），發佈為 `v1.45.0`。
 
 遷移：
 
@@ -610,15 +611,15 @@ Docker Updater 必須繼續隔離高權限容器操作，不允許一般 Web Req
 
 現有 CI 全部執行於 self-hosted macOS ARM64（附錄 A.8），因此 `linux/amd64` 只能在容器或 QEMU 內驗證，不得以 macOS 原生執行結果代替。若要改為原生雙平台 Runner，必須另案處理。
 
-**目前進度**：`go.Dockerfile` 已建立三階段建置——Node 24 執行 `npm ci`、`npm run typecheck` 與 `npm run build`；`golang` 階段以 `CGO_ENABLED=1`、`-tags 'sqlite_fts5 sqlite_json1'` 編譯 `vidora` 與 `vidora-ciphercheck`；執行階段為 `debian:bookworm-slim`，保留 Go 執行檔、前端產物、FFmpeg、Deno 與 yt-dlp 的 Python 虛擬環境，以非 root 使用者 `vidora` 執行、資料目錄 `/data`、連接埠 8000，並在建置時以隨機測試金鑰執行 `vidora-ciphercheck selfcheck`、以容器內回送的 `/healthz` 作為 healthcheck。SQLCipher 由 CGO 靜態連結，執行階段不需要額外的 libsqlcipher。
+**目前進度（2026-11-02 更新）**：三階段建置——Node 24 執行 `npm ci`、`npm run typecheck` 與 `npm run build`；`golang` 階段以 `CGO_ENABLED=1`、`-tags 'sqlite_fts5 sqlite_json1'` 編譯 `vidora`、`vidora-archive`、`vidora-ciphercheck`、`vidora-updater` 與 `vidora-mcp` 五個執行檔；執行階段為 `debian:bookworm-slim`，保留 Go 執行檔、前端產物、FFmpeg、Deno 與 yt-dlp 的 Python 虛擬環境，以非 root 使用者 `vidora` 執行、資料目錄 `/data`、連接埠 8000，並在建置時以隨機測試金鑰執行 `vidora-ciphercheck selfcheck`、以容器內 Deno 對回送 `/healthz` 的探針作為 healthcheck。SQLCipher 由 CGO 靜態連結，執行階段不需要額外的 libsqlcipher。PR-12 當時以 `go.Dockerfile` 驗證建置；PR-13 已刪除 `go.Dockerfile`，收斂為單一 `Dockerfile`，本段以收斂後的內容為準。
 
 在地驗證結果：`linux/arm64` 與 `linux/amd64`（buildx + QEMU）皆建置成功，`selfcheck` 在兩個架構都通過；啟動容器後 `/healthz`、`/api/app-version`、`/api/config`、`/api/session`、`/api/videos`、`/`、`/admin`、`/static/app.js` 全部回應 200，Docker healthcheck 為 `healthy`，程序中使用者為 `vidora`。
 
-CI/CD：`ci.yml` 新增 Go 工作（`gofmt`、`go vet`、建置、`go test -tags 'sqlite_fts5 sqlite_json1'`，以及 `internal/web`、`internal/store`、`internal/share` 的 `-race`）與前端工作（`npm ci`、`npm run typecheck`、`npm run build`，並確認提交的 `static/*.js` 與編譯結果一致）；`docker-publish.yml` 在正式映像之後以 `go` 前綴標籤發佈 `go.Dockerfile` 映像，`latest` 仍屬 Python 映像；`container-security.yml` 對兩個映像檔各執行一次 Trivy 掃描，觸發路徑也納入 `go.Dockerfile`、`go.mod`／`go.sum` 與前端相依檔案；Dependabot 新增 `gomod` 與 `npm`。
+CI/CD：`ci.yml` 的 Go 工作（`gofmt`、`go vet`、建置、`go test -tags 'sqlite_fts5 sqlite_json1'`，以及 `internal/web`、`internal/store`、`internal/share` 的 `-race`）與前端工作（`npm ci`、`npm run typecheck`、`npm run build`，確認提交的 `static/*.js` 與編譯結果一致，並執行 `tests/frontend/run-all.mjs`）；`docker-publish.yml` 只發佈單一 Go 映像，`latest` 自 `v1.46.0` 起就是 Go 映像；`container-security.yml` 只掃一個映像，觸發路徑盯 `Dockerfile`、`go.mod`／`go.sum` 與前端相依檔案；Dependabot 有 `gomod`、`npm`、`github-actions` 與 `docker`（`pip` 已隨 PR-13 移除）。
 
-PR-12 原先未驗收的原因是路由缺口：Go 伺服器當時尚未接線 Ask AI、翻譯、摘要、章節、工作建立／重試、備份與匯出等 API。這批路由已於 `f212581`、`d684f35` 補齊，`docs/migration/routes.md` 的 184 條路由全部由 Go 分派，`tests/test_go_server.py::test_every_documented_api_route_is_dispatched` 會逐條確認沒有落回通用 404。
+PR-12 原先未驗收的原因是路由缺口：Go 伺服器當時尚未接線 Ask AI、翻譯、摘要、章節、工作建立／重試、備份與匯出等 API。這批路由已於 `f212581`、`d684f35` 補齊，`docs/migration/routes.md` 的 184 條路由全部由 Go 分派（當時由 `tests/test_go_server.py::test_every_documented_api_route_is_dispatched` 逐條確認沒有落回通用 404；該測試已隨 PR-13 移除，公開路由現由 `internal/web/public_route_freeze_test.go` 與各 handler 測試守住）。
 
-PR-12 的驗收仍**未完成**，剩下的是流程而非程式：本分支尚未開 PR、CI 也還沒在 PR 上跑過。`latest` 仍屬 Python 映像，切換要等 PR 通過 CI 審查並完成 `PR-13` 的程序。
+PR-12 已通過 CI 驗收並隨 PR #127 合併（`v1.45.0`）；正式切換由 PR-13（PR #128、`v1.46.0`）完成，`latest` 自該版起就是 Go 映像。
 
 ### PR-13：正式切換與移除舊程式
 
@@ -635,6 +636,10 @@ PR-12 的驗收仍**未完成**，剩下的是流程而非程式：本分支尚�
 7. 執行 Smoke / Security / Business Test。
 8. 確認通過後開放服務。
 9. 在監控期間保留可回退的舊映像檔。
+
+資料庫 Schema 若低於 v43，步驟 5～6 之間先以 `es94111/vidora:v1.45.0`（最後一個內建升級器的版本）
+啟動一次完成升級到 v43，再改用 Go 映像。Go 映像不提供既有資料庫的就地升級，遇到較舊的資料庫會
+拒絕啟動而不是繼續服務（詳見 `docs/migration/cutover.md` 步驟 5）。
 
 最後才移除已無用途的 Python 應用原始碼、Python CI 步驟及依賴。
 
@@ -1005,6 +1010,8 @@ python -m unittest discover -s tests -t .     # 既有測試入口
 python -m vidora.cipher_check                 # 既有加密 smoke test
 ```
 
+（以上指令只能在基準 commit `53d61b5` 的 checkout 重現；Python 程式已隨 PR-13 移除，遷移後的驗證指令見附錄 G。）
+
 ### A.2 後端模組與遷移對應（54 檔，30,577 行）
 
 | 模組 | 行數 | 對應 PR |
@@ -1146,7 +1153,7 @@ CSS 不在 TypeScript 轉換範圍；PR-03 起不得為了型別而改寫既有 
 
 分派方式是 `server.py` 內的 `if path == ...` / `path.startswith(...)`（58 個分派條件），沒有集中式路由表。Go 改用 `http.ServeMux` 時沒有現成清單可對照，漏搬一個條件不會有編譯錯誤，只會在執行期變成 404 或錯誤授權。因此 PR-00 必須產出 `docs/migration/routes.md`。
 
-**PR-00 實測取代值**（AST 掃描，非人工估計）：分派條件 191 條（`server.py` 119、`admin_routes.py` 40、`share_routes.py` 32）；去重後路由 195 列（112／59／24）；`/api` 相異樣式 77、`/s/` 2、`/auth/` 3，另有 15 個分享管理動作。以上由 `scripts/export_routes.py` 產生，並有 `--check` 防漂移；本節原始估計值保留作歷史紀錄，實際以 `routes.md` 為準。
+**PR-00 實測取代值**（AST 掃描，非人工估計）：分派條件 191 條（`server.py` 119、`admin_routes.py` 40、`share_routes.py` 32）；去重後路由 195 列（112／59／24）；`/api` 相異樣式 77、`/s/` 2、`/auth/` 3，另有 15 個分享管理動作。以上由 `scripts/export_routes.py` 產生（生成器與 `--check` 已隨 PR-13 移除，`routes.md` 自此凍結為 Python 基準）；本節原始估計值保留作歷史紀錄，實際以 `routes.md` 的凍結基準為準。
 
 ### A.7 建置與執行環境（現行 Dockerfile）
 
@@ -1331,29 +1338,32 @@ flowchart LR
 
 | PR | 標題 | 依賴 | 分支建議 | 規模 | 狀態 |
 | --- | --- | --- | --- | --- | --- |
-| PR-00 | 建立遷移基準與功能契約 | 無 | `migration/pr-00-contract` | M | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-01 | SQLCipher 4 的 Go 相容性驗證 | PR-00 | `migration/pr-01-sqlcipher` | M | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-02 | 建立最小 Go Server 骨架 | PR-01（DB 部分） | `migration/pr-02-go-skeleton` | S | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-03 | 建立 TypeScript 編譯流程 | PR-00 | `migration/pr-03-tsc` | S | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-04 | 低風險 JavaScript → TypeScript | PR-03 | `migration/pr-04-ts-lowrisk` | S→M | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-05 | 主要前端 TypeScript 遷移 | PR-04 | `migration/pr-05-ts-main` | XL | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-06 | 資料庫存取、資料模型與讀取 API | PR-01、PR-02 | `migration/pr-06-data` | XL | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-07 | 認證、Cookie 與權限管理 | PR-06 | `migration/pr-07-auth` | L | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 進行中（本分支已完成，待 PR 與 CI） |
-| PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 進行中（PR-10a Job/Lease／Checkpoint；PR-10b B1 文字層、B2 排版與分段、B3 Provider／轉錄／摘要／翻譯／章節；PR-10c 影片匯入與 SSRF 防護；`f212581`、`d684f35` 補齊管線十步驟、上傳與網址／播放清單匯入，184 條路由全數由 Go 分派；待 PR 與 CI 驗收） |
-| PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 進行中（PR-11a 加密備份、封存驗證與還原；PR-11b B1 價格目錄、品質報表；B2 用量歸屬與成本估算；B3 告警與登入紀錄；PR-11c C1–C6 管理主控台、儀表板、MCP 錯誤查詢、Docker Updater 與管理端更新橋接；PR-11d 主要管理路由、`/api/app-version`，以及備份、工作重試／取消與背景排程皆已接線；待 PR 與 CI 驗收） |
-| PR-12 | Go Docker 建置與 CI/CD | PR-05、PR-09 | `migration/pr-12-docker` | M | 進行中（`go.Dockerfile` 三階段建置、兩平台映像與容器 smoke 已在地驗證；CI 的 Go／前端工作、`go` 前綴發佈標籤與雙映像 Trivy 掃描已加入；待 PR 與 CI 驗收） |
-| PR-13 | 正式切換與移除舊程式 | 全部 | `migration/pr-13-cutover` | M | 已完成（本分支；舊 Python 應用、測試與相依套件已移除，Live API 串流轉錄補齊；待 PR 與 CI 驗收） |
+| PR-00 | 建立遷移基準與功能契約 | 無 | `migration/pr-00-contract` | M | 已合併（PR #127 → `v1.45.0`） |
+| PR-01 | SQLCipher 4 的 Go 相容性驗證 | PR-00 | `migration/pr-01-sqlcipher` | M | 已合併（PR #127 → `v1.45.0`） |
+| PR-02 | 建立最小 Go Server 骨架 | PR-01（DB 部分） | `migration/pr-02-go-skeleton` | S | 已合併（PR #127 → `v1.45.0`） |
+| PR-03 | 建立 TypeScript 編譯流程 | PR-00 | `migration/pr-03-tsc` | S | 已合併（PR #127 → `v1.45.0`） |
+| PR-04 | 低風險 JavaScript → TypeScript | PR-03 | `migration/pr-04-ts-lowrisk` | S→M | 已合併（PR #127 → `v1.45.0`） |
+| PR-05 | 主要前端 TypeScript 遷移 | PR-04 | `migration/pr-05-ts-main` | XL | 已合併（PR #127 → `v1.45.0`） |
+| PR-06 | 資料庫存取、資料模型與讀取 API | PR-01、PR-02 | `migration/pr-06-data` | XL | 已合併（PR #127 → `v1.45.0`） |
+| PR-07 | 認證、Cookie 與權限管理 | PR-06 | `migration/pr-07-auth` | L | 已合併（PR #127 → `v1.45.0`） |
+| PR-08 | 對外分享與觀看授權 | PR-06、PR-07 | `migration/pr-08-sharing` | L | 已合併（PR #127 → `v1.45.0`） |
+| PR-09 | 媒體串流與儲存 | PR-06 | `migration/pr-09-media` | L | 已合併（PR #127 → `v1.45.0`） |
+| PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 已合併（PR-10a Job/Lease／Checkpoint；PR-10b B1 文字層、B2 排版與分段、B3 Provider／轉錄／摘要／翻譯／章節；PR-10c 影片匯入與 SSRF 防護；`f212581`、`d684f35` 補齊管線十步驟、上傳與網址／播放清單匯入，184 條路由全數由 Go 分派；PR #127 → `v1.45.0`） |
+| PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 已合併（PR-11a 加密備份、封存驗證與還原；PR-11b B1 價格目錄、品質報表；B2 用量歸屬與成本估算；B3 告警與登入紀錄；PR-11c C1–C6 管理主控台、儀表板、MCP 錯誤查詢、Docker Updater 與管理端更新橋接；PR-11d 主要管理路由、`/api/app-version`，以及備份、工作重試／取消與背景排程皆已接線；PR-11d 由 PR #125 先行合併，其餘 PR #127 → `v1.45.0`） |
+| PR-12 | Go Docker 建置與 CI/CD | PR-05、PR-09 | `migration/pr-12-docker` | M | 已合併（三階段建置、兩平台映像與容器 smoke、CI 的 Go／前端工作與單一映像 Trivy 掃描；PR #127 → `v1.45.0`，映像收斂見 PR-13） |
+| PR-13 | 正式切換與移除舊程式 | 全部 | `migration/pr-13-cutover` | M | 已合併（PR #128 → `v1.46.0`；舊 Python 應用、測試與相依套件已移除，Live API 串流轉錄補齊；切換程序見 `docs/migration/cutover.md`） |
 
-追蹤表以分支 `es94111-port-app-http-routes` 的最新提交為準。PR-11d 由 PR #125 合併；PR-00～PR-12 的
-其餘工作由 PR #127 合併並發佈為 `v1.45.0`，上表各列的「待 PR 與 CI 驗收」已在該次合併完成。PR-13 於
-`v1.45.0` 之後在本分支進行，尚未開 PR。
+追蹤表以 `main` 的最新提交為準。PR-11d 由 PR #125 合併；PR-00～PR-12 的其餘工作由 PR #127 合併並
+發佈為 `v1.45.0`；PR-13 由 PR #128 合併並發佈為 `v1.46.0`。回退方式為把映像標籤指回 `v1.45.0`
+（兩版遷移清單相同，資料庫不需轉換），已記錄於 `docs/migration/cutover.md` 步驟 9。既有資料庫若
+Schema 低於 v43，須先以 `es94111/vidora:v1.45.0` 啟動一次升級到 v43 再切換：Go 映像不提供既有
+資料庫的就地升級，遇到較舊的資料庫會拒絕啟動而不是繼續服務。
 
-**PR-00 產出**（分支 `es94111-expert-system`）：`docs/migration/routes.md`（生成式路由與分派鏈）、
+**PR-00 產出**（分支 `es94111-expert-system`）：`docs/migration/routes.md`（生成式路由與分派鏈，自 PR-13 起凍結為 Python 基準）、
 `docs/migration/contract.md`（逐 API 契約）、`docs/migration/test-matrix.md`（§6.3 對照與缺口）、
-`docs/migration/baseline.md`（實測基準）、`scripts/export_routes.py`（`--check` 漂移守門）、
-`tests/fixtures/`（黃金樣本與公開路由凍結）、`tests/test_migration_contract.py`（5 個守門測試）。
+`docs/migration/baseline.md`（實測基準）、`scripts/export_routes.py`（`--check` 漂移守門，已隨 PR-13 移除）、
+`tests/fixtures/`（黃金樣本與公開路由凍結）、`tests/test_migration_contract.py`（5 個守門測試，已隨 PR-13 移除；
+公開路由現由 `internal/web/public_route_freeze_test.go` 繼續守住同一份 `tests/fixtures/public_routes.json`）。
 
 **PR-05 產出**（拆為 PR-05a～PR-05d）：`static/` 底下 15 支腳本全部改由
 `frontend/src/*.ts` 編譯產生，`docs/migration/typescript.md` 補上進度表與過渡期型別
@@ -1594,15 +1604,15 @@ costs／quality／alerts／pricing 接線。已接線路由涵蓋使用者、服
 `internal/db/sqlcipher_test.go`（9 個 Go 單元測試）、`tests/test_go_sqlcipher.py`（12 個跨語言測試）、
 `docs/migration/sqlcipher.md`（driver 決策與 10 項驗收對照）。第 8 項 Docker 兩平台已於 PR-12
 執行並通過（`linux/arm64` 原生、`linux/amd64` 經 QEMU，兩者 `selfcheck` 皆通過）。
-全套 2,062 tests OK。待辦：開 PR、CI 綠燈後改為「已驗收」。
+全套 2,062 tests OK（Python 測試已隨 PR-13 移除）。PR-01 已由 PR #127 合併並發佈為 `v1.45.0`。
 
 **PR-02 產出**（分支 `es94111-expert-system`）：`cmd/vidora/main.go`（旗標、資料庫開關、SIGTERM
 優雅關閉）、`internal/config/config.go`（`VIDORA_*` 解析與驗證）、`internal/web/server.go`
 （`http.ServeMux`、JSON 錯誤封包、請求日誌、panic 復原、靜態檔案與版號注入）、
 `internal/config/config_test.go` 與 `internal/web/server_test.go`（23 個 Go 測試項目）、
-`tests/test_go_server.py`（14 個跨語言整合測試）、`docs/migration/go-server.md`（行為對照與落差）。
+`tests/test_go_server.py`（14 個跨語言整合測試，已隨 PR-13 移除）、`docs/migration/go-server.md`（行為對照與落差）。
 資料目錄預設為空，未顯式設定 `VIDORA_DATA_DIR` 時完全不開啟資料庫；此設計直接滿足「無權存取正式資料」。
-`/workspace`、`/history`、`/login` 尚未接上登入轉址，PR-07 補齊前不得接公開網路。
+當時 `/workspace`、`/history`、`/login` 尚未接上登入轉址（PR-07 已補齊）。
 
 **PR-03 產出**（分支 `es94111-expert-system`）：`frontend/package.json`（TypeScript `7.0.2` 固定版本、
 `build`／`typecheck`／`watch` 三個指令）、`frontend/package-lock.json`、`frontend/tsconfig.json`
@@ -1643,7 +1653,7 @@ costs／quality／alerts／pricing 接線。已接線路由涵蓋使用者、服
 | D-07 | 遷移期間不改成 ES Modules，保留 script 載入順序 | 已決 | PR-03 | 前端另案 |
 | D-08 | 切換採維護窗口，不宣稱零停機 | 已決 | §10.2 | 不開放 |
 | D-09 | 「無 Python runtime」為獨立驗收關卡，不與「自有程式碼去 Python 化」混用 | 已決 | §3.4、§14 | 替代工具驗證完成後 |
-| D-10 | MCP 錯誤查詢工具是否保留 | 待決（PR-11 前） | PR-11 | 需求確認 |
+| D-10 | MCP 錯誤查詢工具是否保留 | 已決：保留並移植為 Go `cmd/vidora-mcp`（PR-13） | PR-11、PR-13 | 無使用者需求時另案移除 |
 | D-11 | 前端 harness 的 skip 在遷移期視為失敗 | 建議採納 | 附錄 A.4 | CI 政策調整 |
 | D-12 | 是否新增全文搜尋（FTS）功能 | 不在本次範圍 | 附錄 A.5 | 另立 Issue |
 | D-13 | Go 的 HTTP 套件命名為 `internal/web`，不採用計畫書初稿的 `internal/http` | 已決 | PR-02 | 出現必須與標準庫同名的具體理由時 |
@@ -1656,9 +1666,9 @@ costs／quality／alerts／pricing 接線。已接線路由涵蓋使用者、服
 | ID | 問題 | 決策點 | 影響 | 建議 |
 | --- | --- | --- | --- | --- |
 | Q-01 | SQLCipher Go driver 選哪一個 | **已決（PR-01）** | 決定整個後端可行性 | 選定 `mutecomm/go-sqlcipher/v4` v4.4.2；9/10 項測試通過，第 8 項 Docker 兩平台已於 PR-12 補齊（arm64、amd64/QEMU 建置與 `selfcheck` 皆通過），證據見 `docs/migration/sqlcipher.md` |
-| Q-02 | `yt-dlp` 是否、何時替換 | PR-10 結束前 | 影響「無 Python runtime」關卡 | 先完成例外登錄，不在遷移中改寫下載器 |
-| Q-03 | 最終映像是否完全移除 Python | PR-12 後 | 影響 DoD 第 12 項 | 以 Q-02 的結論為前提，不預先承諾 |
-| Q-04 | MCP 錯誤查詢工具是否保留 | PR-11 前 | `mcp_server.py`、`mcp_errors.py` 是否需遷移 | 若無使用者需求則明確標記移除，不留半套 |
+| Q-02 | `yt-dlp` 是否、何時替換 | **已決（PR-13）** | 影響「無 Python runtime」關卡 | 保留 `yt-dlp` 例外（D-04）：安裝於映像 `/opt/yt-dlp` 專用虛擬環境，不在遷移中改寫下載器；見 `docs/migration/cutover.md`〈唯一保留的 Python〉 |
+| Q-03 | 最終映像是否完全移除 Python | **已決（PR-13）** | 影響 DoD 第 12 項 | 不以完全去 Python 為目標：保留 Q-02 的 `yt-dlp` 例外（D-09），執行階段不帶 `pip`／`setuptools` |
+| Q-04 | MCP 錯誤查詢工具是否保留 | **已決（PR-13）** | `mcp_server.py`、`mcp_errors.py` 是否需遷移 | 保留並移植為 Go `cmd/vidora-mcp`（stdio JSON-RPC），Python 版已隨 PR-13 移除 |
 | Q-05 | 前端是否改為 ES Modules | PR-05 後 | 影響載入方式與測試 harness | 本次不做，另案評估 |
 | Q-06 | 是否新增 FTS 搜尋 | 非本次範圍 | 影響 Schema 與 `search.py` | 另立 Issue，不併入語言轉換 |
 | Q-07 | 切換維護窗口長度與公告方式 | PR-13 前 | 影響使用者體驗與回滾空間 | 依 §10.2 程序排定，並事先演練一次 |
@@ -1668,12 +1678,15 @@ costs／quality／alerts／pricing 接線。已接線路由涵蓋使用者、服
 
 ## 附錄 G：本文件的驗證方式
 
-本文件的事實性敘述（版本、行數、表數、路徑數、CI 設定）已在基準 commit 上實測；若要重新確認：
+本文件的事實性敘述分兩類：附錄 A 的盤點數字是基準 commit `53d61b5`（v1.42.1）的實測結果，當時的
+Python 程式已隨 PR-13 移除，無法重跑對應的量測指令；遷移後的現況以下列 Go／Node 指令確認：
 
 ```bash
-git rev-parse HEAD                     # 應為 53d61b5...
-wc -l vidora/*.py static/*.js | tail -1
-python -m vidora.cipher_check          # 加密環境可用時
+git rev-parse HEAD                                  # 基準 commit 應為 53d61b5...
+gofmt -l cmd internal                               # 應無輸出
+go vet -tags 'sqlite_fts5 sqlite_json1' ./...
+go test -count=1 -tags 'sqlite_fts5 sqlite_json1' ./...
+node tests/frontend/run-all.mjs                     # FRONTEND_HARNESS_SUITE_OK 18
 ```
 
 文件本身不取代 `docs/migration/contract.md`。PR-00 完成後，以 `docs/migration/` 的內容為準，並回頭更新本文件附錄 A 的數字。

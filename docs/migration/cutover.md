@@ -11,7 +11,9 @@ SQLCipher 存取、備份封存、Docker Updater 與前端全部移植到 Go／T
   虛擬環境（見〈唯一保留的 Python〉）。
 - **舊資料不必先轉檔**：`vidora` 讀的就是既有的 SQLCipher 資料庫，`sqlite_schema` 由
   `internal/store` 以凍結的遷移清單套用（`internal/store/migrations.json`）。切換不需要
-  匯出／匯入資料庫。
+  匯出／匯入資料庫。前提是資料庫已是最終版（v43）或是全新建立：**版本較舊的既有資料庫
+  必須先以 `es94111/vidora:v1.45.0` 啟動一次**讓它升級到 v43，v1.46.0 起遇到較舊的資料庫
+  會拒絕啟動而不是就地升級。
 - **明文資料庫與 v1 舊備份要另外轉**：`vidora/encrypt_storage.py` 的離線轉換移植為
   `vidora-archive encrypt-storage`（`internal/legacy` + `internal/db.ConvertPlaintext`），
   語意逐條保留：來源永不修改、目的地必須不存在、頁面等價匯出、明文來源警告不變。
@@ -87,8 +89,10 @@ VIDORA_DATABASE_KEY=... vidora-ciphercheck verify /data/vidora.sqlite3
 ```
 
 `verify` 會用同一組 SQLCipher 參數開啟資料庫並回報 schema 版本。預期版本必須等於
-`internal/store/migrations.json` 的最後一筆（`store.LatestVersion()`），否則新映像會在啟動
-時自行套用缺少的遷移；若版本**高於**執行檔支援的版本，伺服器會拒絕啟動而不是降級寫入。
+`internal/store/migrations.json` 的最後一筆（`store.LatestVersion()`，v43）。若版本**低於**
+v43，請先以 `es94111/vidora:v1.45.0`（最後一個內建升級器的版本）啟動一次讓它自行套用缺少
+的遷移、升到 v43，再改用新映像；若版本**高於**執行檔支援的版本，伺服器同樣會拒絕啟動，
+而不是降級寫入。Go 映像不提供既有資料庫的就地升級，只會建立全新資料庫。
 
 ### 6. 使用新 Go 映像檔啟動
 

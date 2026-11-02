@@ -288,10 +288,10 @@ function renderOperationList(section, data) {
     if (section === "backups") {
         const guidance = element("section", "panel");
         guidance.append(panelHeading("還原與安全復原", "系統支援管理後台安全線上還原，亦可在停止伺服器後於部署主機執行離線指令還原。"));
-        const command = element("code", "", "python -m vidora.restore ARCHIVE --confirm RESTORE --acknowledge-separate-secrets");
+        const command = element("code", "", "vidora-archive restore ARCHIVE --confirm RESTORE --acknowledge-separate-secrets");
         const pre = element("pre", "inline-note");
         pre.append(command);
-        const recover = element("code", "", "python -m vidora.restore --recover");
+        const recover = element("code", "", "vidora-archive recover");
         const recoverPre = element("pre", "inline-note");
         recoverPre.append(recover);
         guidance.append(element("p", "inline-note", "【線上還原】點擊備份清單中「還原」按鈕，系統會在無進行中背景工作且取得安全排他鎖定後，建立 restore-rollback-* 復原點並線上還原資料庫與媒體檔案；排他屏障最多等待 30 秒，逾時即以 409 拒絕。"), pre, element("p", "inline-note", "【中斷復原】線上還原中途若服務停止，下次啟動會自動回滾未完成的還原；亦可手動執行離線復原指令："), recoverPre, element("p", "inline-note", "先以原始 VIDORA_DATABASE_KEY 驗證整份 .vdb 的認證標記，再解開並檢查雜湊、結構與 SQLCipher 完整性；錯誤金鑰、損壞或舊明碼 ZIP 均拒絕。伺服器仍執行或上次還原留下的日誌尚未復原時也會拒絕。請分開保存資料庫、AI 憑證及環境／工作階段密鑰。"));

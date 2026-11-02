@@ -1,7 +1,7 @@
 # Go Server 骨架（PR-02）
 
 本文件記錄 PR-02 的實作範圍、與 `vidora/server.py` 的可觀察差異，以及重現方式。
-路由的完整清單仍以 `docs/migration/routes.md` 為準；本文件只描述 **Go 版目前實際擁有的路由**。
+路由的完整清單以 `docs/migration/routes.md` 的凍結基準為準；本文件只描述 **Go 版目前實際擁有的路由**。
 
 ## 1. 範圍
 

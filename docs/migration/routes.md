@@ -1,18 +1,20 @@
-# 路由與分派契約（現況基準）
+# 路由與分派契約（Python 版凍結基準）
 
 本文件凍結 Vidora HTTP 介面在遷移前的**實際**分派行為，作為 Go 重寫（PR-05～PR-08）
-與前後端契約測試（PR-09）的唯一依據。
+與前後端契約測試（PR-09）的唯一依據。自 PR-13 起它只是**凍結的 Python 基準紀錄**，
+不再隨 Go 程式更新。
 
 | 項目 | 值 |
 | --- | --- |
 | 基準版本 | v1.42.1（commit `53d61b5`） |
 | 分派來源 | `vidora/server.py`、`vidora/admin_routes.py`、`vidora/share_routes.py` |
-| 產生器 | `scripts/export_routes.py` |
-| 新鮮度檢查 | `python scripts/export_routes.py --check`（CI 需執行） |
-| 重新產生 | `python scripts/export_routes.py --write` |
+| 原產生器 | `scripts/export_routes.py`（PR-13 已隨 Python 程式移除） |
+| 現行守門 | `internal/web/public_route_freeze_test.go`＋`tests/fixtures/public_routes.json` |
+| 重新產生 | 不可；生成器已移除，本文件內容自此凍結 |
 
-> 兩個生成區塊（路由索引、分派鏈）由 `scripts/export_routes.py` 直接從 AST 取出，
-> **不要手改**；手改會被 `--check` 判定為過期。段落外的說明文字則由人工維護。
+> 兩個生成區塊（路由索引、分派鏈）是 `scripts/export_routes.py` 當初從 AST 取出的
+> **凍結輸出**，請勿手改，以保存遷移基準；生成器與 `--check` 已在 PR-13 移除。段落外的
+> 說明文字由人工維護。路由變動的實際守門見 §6。
 
 ## 1. 為什麼需要這份文件
 
@@ -108,7 +110,7 @@ Vidora 沒有路由表。每個 `do_*` 方法都是一條**依序求值**的 `if
    （POST/PUT/DELETE）
 
 因此 `/api/admin/*` 的授權結果只取決於 `access.endpoint_capability`，路由索引的「授權」欄
-即由此函式解析；帶正規表示式群組的路徑無法靜態解析，標為「管理員 capability（多值）」。
+即記錄此函式的結果；帶正規表示式群組的路徑無法靜態解析，標為「管理員 capability（多值）」。
 
 ### 2.6 回應格式
 
@@ -122,7 +124,7 @@ Vidora 沒有路由表。每個 `do_*` 方法都是一條**依序求值**的 `if
 每列是一個**可獨立呼叫的端點**；同一路徑的多方法分開列出。`授權` 欄說明通過 2.2 檢查點之後
 還需要什麼。
 
-<!-- BEGIN ROUTE INDEX (由 scripts/export_routes.py 產生，請勿手改) -->
+<!-- BEGIN ROUTE INDEX (凍結的 Python 基準輸出，請勿手改) -->
 #### `vidora/server.py`
 
 | 方法 | 路徑樣式 | 授權 | 行 |
@@ -340,7 +342,7 @@ Vidora 沒有路由表。每個 `do_*` 方法都是一條**依序求值**的 `if
 第幾條條件，`行` 為原始碼行號，`處理器` 為命中的分支入口。Go 版的分派器必須保持相同的
 求值順序。
 
-<!-- BEGIN DISPATCH CHAIN (由 scripts/export_routes.py 產生，請勿手改) -->
+<!-- BEGIN DISPATCH CHAIN (凍結的 Python 基準輸出，請勿手改) -->
 #### `vidora/server.py`（119 條分派條件）
 
 | 序 | 行 | 方法 | 分派條件 | 進入的處理 |
@@ -563,14 +565,18 @@ Vidora 沒有路由表。每個 `do_*` 方法都是一條**依序求值**的 `if
 | 分派條件總數 | — | 191 | server.py 119（含 5 條守衛）、admin_routes.py 40、share_routes.py 32（含 1 條守衛） |
 | 路由索引列數 | — | 195 | server.py 112、admin_routes.py 59、share_routes.py 24；同一路徑的多方法分開計 |
 
-差異原因是計畫書用字串 grep 估計，本文件改用 AST 取出**真正會被求值**的條件。遷移驗收
-以本表為準。
+差異原因是計畫書用字串 grep 估計，本文件改用 AST 取出**真正會被求值**的條件。以上數字是
+Python 基準的量測結果，供遷移驗收比對；Go 版的實際清單以 `tests/fixtures/public_routes.json`
+與 Go 測試為準。
 
 ## 6. 維護規則
 
-1. 新增或修改路由時，必須在同一個 commit 內執行 `python scripts/export_routes.py --write`
-   並提交 `routes.md` 的變更。
-2. CI 執行 `python scripts/export_routes.py --check`，過期即失敗。
+1. 本文件自 PR-13 起凍結為 Python 基準紀錄，不再隨路由變動更新；新增或修改路由時改由
+   Go 測試守門：`internal/web/public_route_freeze_test.go`（搭配
+   `tests/fixtures/public_routes.json` 與 `TestUnknownAPIPathsAreNotFound`）及各路由的
+   handler 測試。
+2. CI 執行 `go test -tags 'sqlite_fts5 sqlite_json1' ./...`。公開路由凍結清單若有變動，
+   必須在同一個 commit 更新 `tests/fixtures/public_routes.json` 並在 PR 說明理由。
 3. `contract.md` 的端點清單必須是本文件的子集；本文件有任何端點沒有對應契約時，PR-00 視為未完成。
 4. 分派順序是契約的一部分。若 Go 版改變求值順序（例如改用路由庫的最長前綴比對），
    必須在 PR 說明中列出受影響的路徑並補測試。

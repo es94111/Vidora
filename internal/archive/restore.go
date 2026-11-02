@@ -481,9 +481,10 @@ func sameDirectory(left, right string) bool {
 	return resolvedLeft == resolvedRight
 }
 
-// reload re-opens the database after its file was replaced, then upgrades it.
-// An archive may carry an older schema, so the restore runs migrations before
-// the server can serve traffic again.
+// reload re-opens the database after its file was replaced, then verifies it is
+// at LatestVersion. An archive carrying an older schema is refused here: the Go
+// build only creates fresh schemas and never migrates an existing database in
+// place, so the server cannot serve traffic on a stale one.
 func (s *Service) reload(ctx context.Context) error {
 	path := s.Config.DatabasePath()
 	if s.Handle != nil {

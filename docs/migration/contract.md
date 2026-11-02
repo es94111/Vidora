@@ -4,7 +4,7 @@
 既有的 Python 行為與對應測試，Go 版只允許在「回應欄位是既有超集」的前提下增加
 欄位，不得改變既有欄位名稱、狀態碼或錯誤語意。
 
-- 路由清單（生成、不可手改）：`docs/migration/routes.md`
+- 路由清單（凍結的 Python 基準、不可手改）：`docs/migration/routes.md`
 - 測試對照表：`docs/migration/test-matrix.md`
 - 基準數據：`docs/migration/baseline.md`
 - 資料集：`tests/fixtures/dataset.json`（由 `tests/fixtures/dataset.py` 產生）
@@ -96,8 +96,10 @@ Connection: close
 | 管理員 | `_admin_api` | **先**速率限制、再 401、再角色、再 `access.endpoint_capability` | 401 / 403 |
 | 分享 | `_public_share` | token 解析 → 同源（非 GET）→ 存取條件（密碼／信箱／Google） | 403 / 404 / 429 |
 
-> 公開路由（不需登入）凍結在 `tests/fixtures/public_routes.json`，由
-> `tests/test_migration_contract.py::test_public_routes_match_frozen_list` 守住。
+> 公開路由（不需登入）凍結在 `tests/fixtures/public_routes.json`；遷移前由
+> `tests/test_migration_contract.py::test_public_routes_match_frozen_list` 守住，
+> 該測試已隨 Python 程式移除，現由 Go 測試 `internal/web/public_route_freeze_test.go`
+> 繼續守住同一份清單。
 
 ## 3. 認證與工作階段
 
@@ -339,7 +341,7 @@ Connection: close
 
 1. 改動任一關鍵 API 的欄位或狀態碼 → 先改本文件與 `tests/fixtures/dataset.json`，
    再改程式碼與測試。
-2. 新增／刪除路由 → 執行 `python scripts/export_routes.py --write`，並確認
-   `tests/test_migration_contract.py` 全綠。
+2. 新增／刪除路由 → 更新 Go 路由與對應測試，確認 `go test ./internal/web/` 全綠
+   （含 `public_route_freeze_test.go` 的路由凍結比對）。
 3. 公開路由變動 → 更新 `tests/fixtures/public_routes.json`（需在 PR 說明理由）。
 4. Go 版對齊時，逐列把「既有測試」換成 Go 測試名稱，**不得**只做字串比對。
