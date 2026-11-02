@@ -1,13 +1,33 @@
 package chapters
 
 import (
-	"errors"
+	"fmt"
 
 	"github.com/es94111/vidora/internal/ai"
 )
 
+// Invalid reports a user-correctable validation failure: the exact class
+// vidora/chapters.py raises ValueError for. The HTTP layer answers these with
+// 400 and their message; only unexpected failures deserve the internal-error
+// envelope.
+type Invalid struct {
+	Message string
+}
+
+func (e *Invalid) Error() string { return e.Message }
+
+// invalid builds one validation error with a fixed message.
+func invalid(message string) error {
+	return &Invalid{Message: message}
+}
+
+// invalidf builds one validation error with a formatted message.
+func invalidf(format string, args ...any) error {
+	return &Invalid{Message: fmt.Sprintf(format, args...)}
+}
+
 // ErrRevision is the exact message vidora.chapters.revision raises.
-var ErrRevision = errors.New("expected_revision 必須是非負整數。")
+var ErrRevision = invalid("expected_revision 必須是非負整數。")
 
 // Conflict messages shared by the store and the HTTP layer.
 const (

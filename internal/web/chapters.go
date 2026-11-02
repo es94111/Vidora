@@ -99,12 +99,14 @@ func (s *Server) createChaptersJob(w http.ResponseWriter, r *http.Request, video
 	writeJSON(w, http.StatusAccepted, map[string]any{"job": job})
 }
 
-// writeChapterRequestError renders the plain validation errors chapters.revision
-// and chapters.timed_segments raise, which Python answers with 400.
+// writeChapterRequestError renders the chapters module's validation errors,
+// the ValueError class Python answers with 400 and its message. Conflicts map
+// to 409 in the callers; only unexpected failures deserve the internal-error
+// envelope.
 func (s *Server) writeChapterRequestError(w http.ResponseWriter, err error) bool {
-	if errors.Is(err, chapters.ErrRevision) || errors.Is(err, chapters.ErrVideoLength) ||
-		errors.Is(err, chapters.ErrVideoLengthGenerate) {
-		s.writeError(w, http.StatusBadRequest, err.Error())
+	var invalid *chapters.Invalid
+	if errors.As(err, &invalid) {
+		s.writeError(w, http.StatusBadRequest, invalid.Error())
 		return true
 	}
 	return false

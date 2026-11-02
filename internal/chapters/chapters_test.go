@@ -276,3 +276,18 @@ func callsToAny(calls []any) any {
 
 // unused keeps the json import honest when a case has no numbers to read.
 var _ = json.Number("")
+
+// TestTimedSegmentValidationErrorsAreTyped pins the ValueError class the HTTP
+// layer answers with 400: a broken cue must not surface as an internal error.
+func TestTimedSegmentValidationErrorsAreTyped(t *testing.T) {
+	_, err := chapters.TimedSegments([]any{map[string]any{
+		"id": 1, "start_ms": 500, "end_ms": 500, "source_text": "零長度",
+	}}, 2000)
+	var invalid *chapters.Invalid
+	if !errors.As(err, &invalid) {
+		t.Fatalf("error = %v (%T), want *chapters.Invalid", err, err)
+	}
+	if invalid.Message != "字幕時間不正確，請先修正字幕。" {
+		t.Fatalf("message = %q", invalid.Message)
+	}
+}

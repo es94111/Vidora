@@ -214,3 +214,82 @@ func TestChapterRevisionParsing(t *testing.T) {
 		}
 	}
 }
+
+// TestSaveChaptersRejectsAGapWithTheValidationMessage pins the ValueError
+// mapping: a validation refusal answers 400 with its message, never the
+// internal-error envelope.
+func TestSaveChaptersRejectsAGapWithTheValidationMessage(t *testing.T) {
+	server, manager := videoTestServer(t)
+	cookie := signedIn(t, manager, adminTestStaff)
+	videoID := seedChapterVideo(t, server)
+
+	body := map[string]any{
+		"expected_revision": json.Number("0"),
+		"chapters": []any{
+			map[string]any{"id": "part-a", "title": "第一節", "points": []any{"重點"},
+				"start_ms": 0, "end_ms": 500},
+			map[string]any{"id": "part-b", "title": "第二節", "points": []any{"重點"},
+				"start_ms": 600, "end_ms": 2000},
+		},
+	}
+	recorder := adminRequest(t, server, http.MethodPut, "/api/videos/"+videoID+"/chapters", cookie,
+		"application/json", body)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 (%s)", recorder.Code, recorder.Body)
+	}
+	message := textValue(decodeJSON(t, recorder)["error"])
+	if message != "小節時間必須依序完整涵蓋影片，不可重疊、留空或超出影片長度。" {
+		t.Fatalf("error = %q", message)
+	}
+}
+
+// TestGenerateChaptersQueuesAJobForValidSubtitles pins the store-to-module
+// boundary: the segment rows the store hands over must be read as cues, so a
+// healthy video queues its generation instead of failing the request.
+func TestGenerateChaptersQueuesAJobForValidSubtitles(t *testing.T) {
+	server, manager := videoTestServer(t)
+	cookie := signedIn(t, manager, adminTestStaff)
+	videoID := seedChapterVideo(t, server)
+	server.environment = map[string]string{"VIDORA_CHAT_API_KEY": "test-key"}
+	if _, err := server.db.ExecContext(context.Background(),
+		"UPDATE videos SET media_key = ? WHERE id = ?", "media/test.mkv", videoID); err != nil {
+		t.Fatalf("set media key: %v", err)
+	}
+
+	recorder := adminRequest(t, server, http.MethodPost, "/api/videos/"+videoID+"/chapters/generate", cookie,
+		"application/json", map[string]any{"expected_revision": json.Number("0")})
+	if recorder.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202 (%s)", recorder.Code, recorder.Body)
+	}
+	if job := decodeJSON(t, recorder)["job"]; job == nil {
+		t.Fatalf("no job in the response: %s", recorder.Body)
+	}
+}
+
+// TestGenerateChaptersReportsBrokenSubtitleTiming pins the generate route: a
+// cue with invalid timing answers 400 with the fix-it message instead of the
+// generic internal error.
+func TestGenerateChaptersReportsBrokenSubtitleTiming(t *testing.T) {
+	server, manager := videoTestServer(t)
+	cookie := signedIn(t, manager, adminTestStaff)
+	videoID := seedChapterVideo(t, server)
+	server.environment = map[string]string{"VIDORA_CHAT_API_KEY": "test-key"}
+	ctx := context.Background()
+	if _, err := server.db.ExecContext(ctx,
+		"UPDATE videos SET media_key = ? WHERE id = ?", "media/test.mkv", videoID); err != nil {
+		t.Fatalf("set media key: %v", err)
+	}
+	if _, err := server.db.ExecContext(ctx,
+		"UPDATE transcript_segments SET end_ms = start_ms WHERE video_id = ? AND start_ms = 0", videoID); err != nil {
+		t.Fatalf("break a cue: %v", err)
+	}
+
+	recorder := adminRequest(t, server, http.MethodPost, "/api/videos/"+videoID+"/chapters/generate", cookie,
+		"application/json", map[string]any{"expected_revision": json.Number("0")})
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 (%s)", recorder.Code, recorder.Body)
+	}
+	if message := textValue(decodeJSON(t, recorder)["error"]); message != "字幕時間不正確，請先修正字幕。" {
+		t.Fatalf("error = %q", message)
+	}
+}
