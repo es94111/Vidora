@@ -1387,93 +1387,20 @@ assert.match(runningDetail, /已執行 01:2\d/,
              `a running job must show elapsed MM:SS from its start: ${runningDetail}`);
 assert.ok(!runningDetail.includes("分鐘前"), "elapsed time must replace the relative 'minutes ago' label");
 
-// The same label must appear in the notice above the player, and tick forward.
-evaluate("state.currentJob = { ...state.jobs[0], id: 'notice-job', status: 'queued', started_at: ''," +
-         " created_at: new Date(Date.now() - 5000).toISOString() }");
-context.renderProcessingStatus(evaluate("state.currentJob"));
-assert.match(byId("processingStep").textContent, /已等待 00:0\d/,
-             "the processing notice shows the same elapsed clock");
-const beforeTick = byId("processingStep").textContent;
+// The one-second ticker keeps the job-centre elapsed labels moving.
+evaluate("state.currentJob = { ...state.jobs[0] }");
 context.tickElapsedLabels();
 assert.match(byId("jobCenterList").children[0].children[1].textContent, /已執行 01:2\d/,
              "the one-second ticker must keep the elapsed label in MM:SS");
-assert.match(byId("processingStep").textContent, /已等待 00:0\d/,
-             `the ticker also updates the notice above the player: ${beforeTick}`);
-evaluate("state.currentJob = null");
-
-// A completed notice can be dismissed once for this account and job.
-evaluate("state.session = { auth_enabled: true, email: 'viewer@example.com' }");
-const completedNotice = {
-  id: "completed-notice-job", status: "completed", step: "處理完成", progress: 100,
-  error: "", created_at: "2024-01-01T00:00:00Z", finished_at: "2024-01-01T00:01:00Z",
-};
-evaluate(`state.currentJob = ${JSON.stringify(completedNotice)}`);
-context.renderProcessingStatus(evaluate("state.currentJob"));
-assert.equal(byId("processingNotice").hidden, false, "a completed notice remains visible until closed");
-const dismissNoticeButton = byId("dismissProcessingNoticeButton");
-assert.equal(dismissNoticeButton.hidden, false, "only a completed notice offers the close control");
-dismissNoticeButton.dispatch("click", { currentTarget: dismissNoticeButton });
-assert.equal(byId("processingNotice").hidden, true, "closing hides the completed notice");
-context.renderProcessingStatus(evaluate("state.currentJob"));
-assert.equal(byId("processingNotice").hidden, true, "polling cannot reopen a dismissed notice");
-
-evaluate("state.currentJob = null");
-context.renderProcessingStatus(null);
-evaluate(`state.currentJob = ${JSON.stringify(completedNotice)}`);
-context.renderProcessingStatus(evaluate("state.currentJob"));
-assert.equal(byId("processingNotice").hidden, true, "switching away and back keeps the notice dismissed");
-evaluate("processingNoticeDismissedInMemory.clear()");
-context.renderProcessingStatus(evaluate("state.currentJob"));
-assert.equal(byId("processingNotice").hidden, true,
-  "a fresh in-memory dismissal set still reads the persisted per-account value");
-
-evaluate("state.session.email = 'other@example.com'");
-context.renderProcessingStatus(evaluate("state.currentJob"));
-assert.equal(byId("processingNotice").hidden, false, "another account sees the completed notice");
-evaluate("state.session.email = 'viewer@example.com'; state.currentJob.id = 'retried-notice-job'");
-context.renderProcessingStatus(evaluate("state.currentJob"));
-assert.equal(byId("processingNotice").hidden, false, "a retry with a new job id is shown normally");
-
-evaluate("state.session = { auth_enabled: false, email: '' }");
-evaluate(`state.currentJob = ${JSON.stringify({ ...completedNotice, id: "local-owner-notice" })}`);
-context.renderProcessingStatus(evaluate("state.currentJob"));
-dismissNoticeButton.dispatch("click", { currentTarget: dismissNoticeButton });
-assert.equal(byId("processingNotice").hidden, true, "the local owner can dismiss its completed notice");
-evaluate("processingNoticeDismissedInMemory.clear()");
-context.renderProcessingStatus(evaluate("state.currentJob"));
-assert.equal(byId("processingNotice").hidden, true, "local-owner dismissal survives a fresh in-memory state");
-evaluate("state.session = { auth_enabled: true, email: 'viewer@example.com' }");
-context.renderProcessingStatus(evaluate("state.currentJob"));
-assert.equal(byId("processingNotice").hidden, false, "local-owner dismissal does not hide an account notice");
-evaluate("state.currentJob.id = 'retried-notice-job'");
-
-evaluate("state.currentJob.status = 'running'; state.currentJob.progress = 50");
-context.renderProcessingStatus(evaluate("state.currentJob"));
-assert.equal(byId("processingNotice").hidden, false, "a running job is never hidden by completed-job dismissal");
-assert.equal(dismissNoticeButton.hidden, true, "an active job cannot be dismissed with the completed control");
-evaluate("state.currentJob.status = 'failed'; state.currentJob.error = '處理失敗'");
-context.renderProcessingStatus(evaluate("state.currentJob"));
-assert.equal(byId("processingNotice").hidden, false, "a failed job error remains visible");
-assert.equal(byId("processingError").textContent, "處理失敗");
-evaluate("state.currentJob.status = 'cancelled'; state.currentJob.error = '已取消'");
-context.renderProcessingStatus(evaluate("state.currentJob"));
-assert.equal(byId("processingNotice").hidden, false, "a cancelled job remains visible");
-assert.equal(byId("processingError").textContent, "已取消");
-
-const savedGetItem = sandbox.localStorage.getItem;
-const savedSetItem = sandbox.localStorage.setItem;
-sandbox.localStorage.getItem = () => { throw new Error("storage unavailable"); };
-sandbox.localStorage.setItem = () => { throw new Error("storage unavailable"); };
-evaluate(`state.currentJob = ${JSON.stringify({ ...completedNotice, id: "storage-fallback-job" })}`);
-context.renderProcessingStatus(evaluate("state.currentJob"));
-assert.equal(byId("processingNotice").hidden, false, "unavailable storage does not crash rendering");
-dismissNoticeButton.dispatch("click", { currentTarget: dismissNoticeButton });
-assert.equal(byId("processingNotice").hidden, true,
-  "the in-memory fallback keeps a dismissed notice hidden when storage throws");
-sandbox.localStorage.getItem = savedGetItem;
-sandbox.localStorage.setItem = savedSetItem;
 evaluate("state.currentJob = null; state.session = { auth_enabled: false, email: '' }");
-context.renderProcessingStatus(null);
+
+// Processing status lives in the job centre only: the workspace shows no AI
+// transcription or chapter status line above the player any more.
+const workspaceMarkup = readFileSync(new URL("../../static/index.html", import.meta.url), "utf8");
+assert.ok(!workspaceMarkup.includes('id="processingNotice"'),
+          "the player area must not carry a processing notice");
+assert.ok(!source.includes("processingStep") && !source.includes("dismissProcessingNotice"),
+          "the script no longer renders a processing notice");
 
 // --- saved conversations ----------------------------------------------------
 const chatVideo = { ...VIDEOS[0], segments: first.segments };
@@ -3176,6 +3103,21 @@ assert.match(handleMarkup[0], /aria-valuemax="\d+"/, "the separator has an upper
 assert.match(handleMarkup[0], /aria-valuenow="\d+"/, "the separator names its current width");
 
 assert.ok(!source.includes("innerHTML"), "transcript and model text must never become markup");
+
+// --- the library list shows playback records and finished videos -----------
+evaluate(`state.search = ""; state.tags = []; state.archived = false; state.currentFolderId = null;
+  state.videos = [
+    {id:"done",folder_id:"f1",title:"看完",filename:"d.mp4",media_size_bytes:1024,duration_ms:45000,favorite:0,last_played_ms:44500,tags:[],has_media:true},
+    {id:"half",folder_id:"f1",title:"一半",filename:"h.mp4",media_size_bytes:1024,duration_ms:45000,favorite:0,last_played_ms:20000,tags:[],has_media:true},
+    {id:"fresh",folder_id:"f1",title:"未看",filename:"f.mp4",media_size_bytes:1024,duration_ms:45000,favorite:0,last_played_ms:0,tags:[],has_media:true}];`);
+context.renderVideoNav();
+const playbackMarks = () => [...byId("videoList").children].map((row: any) => row.children[1].children[2]);
+assert.ok(playbackMarks()[0].textContent.includes("✓ 已看完"), "a finished video is marked in the list");
+assert.ok(playbackMarks()[0].title.includes("已看完（上次播放"), "the finished mark keeps the saved record in its details");
+assert.ok(playbackMarks()[1].textContent.includes("上次 00:00:20"), "a half-watched video keeps its resume record");
+assert.ok(!playbackMarks()[1].title.includes("已看完"), "a half-watched video is not marked finished");
+assert.ok(!playbackMarks()[2].textContent.includes("已看完") && !playbackMarks()[2].textContent.includes("上次"),
+  "an unwatched video shows no playback record");
 
 // --- owner folder order and batch moves use complete, explicit lists --------
 const ownerCalls: any[] = [];

@@ -33,8 +33,6 @@ const watchActivity = window.VidoraWatch.create({ player: $("#videoPlayer") });
 const AI_KEY_HINT = "請先設定 AI 服務金鑰（VIDORA_CHAT_API_KEY 或 OPENAI_API_KEY）";
 const TRANSCRIPTION_KEY_HINT = "請先設定轉錄服務金鑰（VIDORA_TRANSCRIPTION_API_KEY 或 OPENAI_API_KEY）";
 const MISSING_TRANSLATION = VidoraCaptions.MISSING_TRANSLATION;
-const PROCESSING_NOTICE_DISMISSAL_PREFIX = "vidora:processing-notice-dismissed:";
-const processingNoticeDismissedInMemory = new Set();
 async function request(path, options = {}) {
     const response = await fetch(path, options);
     const type = response.headers.get("content-type") || "";
@@ -997,6 +995,13 @@ function renderFolderNav() {
     $("#archivedFolderCount").textContent = String(state.archivedFolders.length);
     $("#newFolderButton").hidden = state.archived;
 }
+// A position inside the final 1.5 seconds is the end of the video, not a place
+// playback will be restored to, so the list can mark it as finished.
+function playbackCompleted(positionMs, durationMs) {
+    const position = Number(positionMs), duration = Number(durationMs);
+    return Number.isFinite(position) && position > 0 && Number.isFinite(duration) && duration > 0 &&
+        position >= duration - 1500;
+}
 function renderVideoNav() {
     const nav = $("#videoList");
     nav.replaceChildren();
@@ -1023,14 +1028,18 @@ function renderVideoNav() {
         const details = document.createElement("span");
         details.className = "nav-video-details";
         const extension = video.filename?.includes(".") ? video.filename.split(".").pop().toUpperCase() : "";
-        const lastPlayed = video.last_played_ms > 0 ? `上次 ${formatTime(video.last_played_ms)}` : formatFileSize(video.media_size_bytes);
+        const completed = playbackCompleted(video.last_played_ms, video.duration_ms);
+        const lastPlayed = completed ? "✓ 已看完"
+            : video.last_played_ms > 0 ? `上次 ${formatTime(video.last_played_ms)}` : formatFileSize(video.media_size_bytes);
         const tags = videoTags(video);
         const tagHint = tags.length ? `#${tags.slice(0, 2).join(" #")}${tags.length > 2 ? ` +${tags.length - 2}` : ""}` : "";
         details.textContent = `${video.favorite ? "★ · " : ""}${lastPlayed}${extension ? ` · ${extension}` : ""}${tagHint ? ` · ${tagHint}` : ""}`;
         details.title = [
             formatDuration(video.duration_ms),
             formatFileSize(video.media_size_bytes),
-            video.last_played_ms > 0 ? `上次播放 ${formatTime(video.last_played_ms)}` : "",
+            video.last_played_ms > 0
+                ? (completed ? `已看完（上次播放 ${formatTime(video.last_played_ms)}）` : `上次播放 ${formatTime(video.last_played_ms)}`)
+                : "",
             tags.length ? `標籤：${tags.join("、")}` : "",
         ].filter(Boolean).join(" · ");
         button.append(thumb, title, details);
@@ -4704,7 +4713,7 @@ function elapsedLabelNode(job, className = "job-row-elapsed") {
 }
 /** Every rendered elapsed label, whether in the job list or under the player. */
 function elapsedLabelNodes() {
-    return [$("#jobCenterList"), $("#processingStep")]
+    return [$("#jobCenterList")]
         .filter((root) => root && typeof root.querySelectorAll === "function")
         .flatMap((root) => [...root.querySelectorAll(".elapsed-label")]);
 }
@@ -4892,54 +4901,8 @@ async function jobAction(jobId, action) {
         notify(error.message);
     }
 }
-function processingNoticeDismissalKey(job) {
-    const email = String(state.session.email || "").trim().toLocaleLowerCase();
-    const owner = state.session.auth_enabled ? `account:${email || "unknown"}` : "local";
-    return `${PROCESSING_NOTICE_DISMISSAL_PREFIX}${encodeURIComponent(owner)}:${encodeURIComponent(String(job.id))}`;
-}
-function isProcessingNoticeDismissed(job) {
-    const key = processingNoticeDismissalKey(job);
-    if (processingNoticeDismissedInMemory.has(key))
-        return true;
-    try {
-        return window.localStorage.getItem(key) === "1";
-    }
-    catch (_) {
-        return false;
-    }
-}
-function dismissProcessingNotice() {
-    const job = state.currentJob;
-    if (job?.status !== "completed" || !job.id)
-        return;
-    const key = processingNoticeDismissalKey(job);
-    processingNoticeDismissedInMemory.add(key);
-    try {
-        window.localStorage.setItem(key, "1");
-    }
-    catch (_) { /* Keep the notice dismissed for this page when storage is unavailable. */ }
-    renderProcessingStatus(job);
-}
 function renderProcessingStatus(job) {
-    const notice = $("#processingNotice");
     const active = Boolean(job && ["queued", "running"].includes(job.status));
-    const completed = job?.status === "completed";
-    const dismissible = completed && Boolean(job.id);
-    notice.hidden = !job || (dismissible && isProcessingNoticeDismissed(job));
-    $("#dismissProcessingNoticeButton").hidden = !dismissible;
-    notice.classList.toggle("failed", job?.status === "failed");
-    notice.classList.toggle("completed", job?.status === "completed");
-    notice.classList.toggle("cancelled", job?.status === "cancelled");
-    const step = $("#processingStep");
-    step.replaceChildren();
-    if (job) {
-        step.append(`${job.step} · ${job.progress}%`);
-        const elapsed = elapsedLabelNode(job, "processing-elapsed");
-        if (elapsed.textContent)
-            step.append(" · ", elapsed);
-    }
-    $("#processingProgress").value = Number(job?.progress || 0);
-    $("#processingError").textContent = job?.error || "";
     const aiUnavailable = !state.config.ai_available;
     const transcriptionUnavailable = !state.config.transcription_available;
     $("#processVideoButton").disabled = !state.video?.has_media || aiUnavailable || transcriptionUnavailable || active;
@@ -5542,7 +5505,6 @@ function wireEvents() {
     $("#transcribeButton").addEventListener("click", runTranscription);
     $("#transcribeFromMenuButton").addEventListener("click", (event) => runTranscription(event.currentTarget));
     $("#processVideoButton").addEventListener("click", startVideoProcessing);
-    $("#dismissProcessingNoticeButton").addEventListener("click", dismissProcessingNotice);
     $("#translateButton").addEventListener("click", runTranslation);
     $("#transcriptSearch").addEventListener("input", renderTranscript);
     $("#videoPlayer").addEventListener("timeupdate", () => {

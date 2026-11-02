@@ -7,8 +7,11 @@
 package chapters
 
 import (
+	"encoding/json"
+	"errors"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -536,32 +539,44 @@ func Generate(segments any, durationMs any, complete ai.CompleteFunc,
 	chunks := TranscriptChunks(cues, nil)
 	drafts := make([]Draft, 0, len(cues))
 	for index, chunk := range chunks {
-		if err := runCheck(check); err != nil {
-			return nil, err
-		}
-		raw, err := complete([]ai.Message{
+		messages := []ai.Message{
 			{Role: "system", Content: ChapterSystem},
 			{Role: "user", Content: transcriptPrompt(chunk)},
-		}, true)
-		if err != nil {
-			return nil, err
 		}
-		if err := runCheck(check); err != nil {
-			return nil, err
-		}
-		payload, err := parseJSON(raw)
-		if err != nil {
-			return nil, err
-		}
-		current, err := ParseGeneration(payload, chunk)
-		if err != nil {
-			return nil, err
-		}
-		if len(drafts) > 0 {
-			current, err = mergeAtBoundary(drafts, current, complete, parseJSON, check)
+		var current []Draft
+		for attempt := 0; ; attempt++ {
+			if err := runCheck(check); err != nil {
+				return nil, err
+			}
+			raw, err := complete(messages, true)
 			if err != nil {
 				return nil, err
 			}
+			if err := runCheck(check); err != nil {
+				return nil, err
+			}
+			payload, err := parseJSON(raw)
+			if err == nil {
+				current, err = generationDrafts(payload, chunk)
+			}
+			if err == nil {
+				break
+			}
+			if attempt+1 >= generationAttempts {
+				return nil, err
+			}
+			// A corrective retry shows the model its rejected reply and the
+			// rule it broke, so the next answer fixes the shape.
+			messages = append(messages,
+				ai.Message{Role: "assistant", Content: clipReply(raw)},
+				ai.Message{Role: "user", Content: generationCorrection(err)})
+		}
+		if len(drafts) > 0 {
+			merged, err := mergeAtBoundary(drafts, current, complete, parseJSON, check)
+			if err != nil {
+				return nil, err
+			}
+			current = merged
 		}
 		drafts = append(drafts, current...)
 		if progress != nil {
@@ -595,6 +610,51 @@ func Generate(segments any, durationMs any, complete ai.CompleteFunc,
 	return Validate(payloads(result), duration)
 }
 
+// generationAttempts bounds one chunk's model calls: the first answer plus
+// corrective retries for a reply that cannot be used.
+const generationAttempts = 3
+
+// generationDrafts parses one chunk's reply, repairing the mechanical
+// deviations models actually make and handing the result to the same strict
+// parser, so a repair can never smuggle in data the parser would reject.
+func generationDrafts(payload any, chunk []Cue) ([]Draft, error) {
+	current, err := ParseGeneration(payload, chunk)
+	if err == nil {
+		return current, nil
+	}
+	repaired, ok := repairGeneration(payload, chunk)
+	if !ok {
+		return nil, err
+	}
+	parsed, retry := ParseGeneration(repaired, chunk)
+	if retry != nil {
+		return nil, err
+	}
+	return parsed, nil
+}
+
+// generationCorrection names the rule a rejected reply broke, so a corrective
+// retry fixes the shape instead of repeating it.
+func generationCorrection(err error) string {
+	reason := err.Error()
+	if errors.Is(err, ai.ErrNoJSON) {
+		reason = "回應不是有效 JSON"
+	}
+	return "上一則輸出未通過檢查，未儲存：" + reason + "\n" +
+		"請重新只輸出 JSON：章節以真實字幕 ID 依序完整涵蓋每個字幕 ID 一次（含頭尾、不重疊、不遺漏），" +
+		"每個重點的 segment_ids 只能引用本節範圍內的字幕 ID。"
+}
+
+// clipReply bounds the rejected reply echoed inside a corrective retry.
+func clipReply(raw string) string {
+	const limit = 4000
+	runes := []rune(raw)
+	if len(runes) > limit {
+		return string(runes[:limit])
+	}
+	return raw
+}
+
 // mergeAtBoundary asks whether the last draft and the new chunk's first chapter
 // are one chapter and merges them when the model says so.
 func mergeAtBoundary(drafts []Draft, current []Draft, complete ai.CompleteFunc,
@@ -617,15 +677,26 @@ func mergeAtBoundary(drafts []Draft, current []Draft, complete ai.CompleteFunc,
 	}
 	payload, err := parseJSON(raw)
 	if err != nil {
-		return nil, err
+		return current, nil
 	}
 	fields, ok := payload.(map[string]any)
 	if !ok {
-		return nil, invalid("AI 小節銜接格式不正確。")
+		return current, nil
 	}
-	decision, ok := fields["merge"].(bool)
-	if !ok {
-		return nil, invalid("AI 小節銜接格式不正確。")
+	// A merge happens only on a definite "same topic", so an unreadable
+	// decision keeps the two chapters apart instead of failing the job.
+	decision := false
+	switch typed := fields["merge"].(type) {
+	case bool:
+		decision = typed
+	case string:
+		decision, _ = strconv.ParseBool(strings.TrimSpace(typed))
+	case json.Number:
+		decision, _ = strconv.ParseBool(typed.String())
+	case int:
+		decision = typed != 0
+	case float64:
+		decision = typed != 0
 	}
 	if !decision {
 		return current, nil

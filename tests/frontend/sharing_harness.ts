@@ -1356,6 +1356,8 @@ async function guestAskAi() {
 
   assert.equal(page.el("shareAskIncludeFrame").disabled, true, "Models without vision keep the attachment disabled");
   assert.equal(page.el("shareAskIncludeFrame").checked, false);
+  assert.equal(page.el("shareAskFrameAttachment").hidden, true,
+    "Without a frame attachment the question form shows no preview");
   page.el("shareAskQuestion").value = "這段在說什麼？";
   await page.fire("shareAskForm", "submit");
   assert.equal(server.askCalls(), 1);
@@ -1416,6 +1418,10 @@ async function guestAskAutoContext() {
   assert.equal(page.el("shareAskIncludeFrame").checked, true, "Vision models attach the current frame by default");
   assert.equal(page.el("shareAskIncludeFrame").disabled, false);
   assert.equal(page.el("shareAskCapture").disabled, false, "Manual capture becomes available as soon as the video is ready");
+  assert.equal(page.el("shareAskFrameAttachment").hidden, false,
+    "The question form shows the frame an attached question will carry");
+  assert.ok(page.el("shareAskFramePreview").canvasCommands.some(([action]: any) => action === "drawImage"),
+    "The attachment preview draws the current frame");
   const canvases: any[] = [];
   let failEncoding = false;
   const encodedFrame = (timeMs: any) => `data:image/jpeg;base64,${Buffer.from(`frame:${timeMs}`).toString("base64")}`;
@@ -1469,6 +1475,9 @@ async function guestAskAutoContext() {
   video.currentTime = 42;
   await page.fire("sharedVideo", "timeupdate");
   assert.equal(page.el("shareAskTime").textContent, "固定 0:30");
+  assert.equal(page.el("shareSnapshotPreview").hidden, true,
+    "An Ask AI capture stays in the question form instead of below the player");
+  assert.equal(page.el("shareAskFrameAttachment").hidden, false, "The pinned frame shows as the question's attachment");
   const pinned = await ask("手動固定的畫面？");
   assert.equal(pinned.snapshot_time_ms, 30000);
   assert.equal(pinned.frame_data_url, encodedFrame(30000), "A manually pinned frame keeps its original time, not the later playhead");
@@ -1477,6 +1486,10 @@ async function guestAskAutoContext() {
   const released = await ask("解除固定後？");
   assert.equal(released.snapshot_time_ms, 42000);
   assert.equal(released.frame_data_url, encodedFrame(42000));
+  await page.fire("shareAskFrameRemove");
+  assert.equal(page.el("shareAskIncludeFrame").checked, false, "Removing the frame attachment turns the attachment off");
+  assert.equal(page.el("shareAskFrameAttachment").hidden, true);
+  assert.equal(page.el("shareAskTime").textContent, "0:42", "A removed attachment falls back to the playhead time");
 
   page.el("shareAskIncludeFrame").checked = false;
   await page.fire("shareAskIncludeFrame", "change");
@@ -2220,7 +2233,10 @@ async function guestFolderLifecycle() {
   assert.equal(page.document.body.classList.contains("library-open"), true, "A folder without a selected video starts with its mobile drawer open");
   assert.equal(page.el("shareAsk").hidden, true, "Ask AI waits for a selected folder video");
   assert.equal(page.el("shareFolderTitle").children.length, 0, "folder titles are rendered as text");
-  assert.ok(page.el("shareFolderChanges").textContent.includes("新增 2 部、移除 1 部"));
+  assert.equal(page.document.getElementById("shareFolderChanges"), null,
+    "the viewer list no longer announces share change summaries");
+  assert.ok(!page.document.root.textContent.includes("分享內容曾變更"),
+    "share change counts stay out of the viewer-facing pages");
   assert.equal(page.el("shareFolderVideos").querySelectorAll("button").length, 2);
   await page.el("shareFolderVideos").querySelectorAll("button")[1].dispatch("click");
   await flush();
@@ -2302,6 +2318,57 @@ async function guestFolderLifecycle() {
   assert.equal(page.el("shareFolderVideos").children.length, 0);
   assert.equal(page.el("shareRetry").hidden, false);
   assert.ok(requests.every((entry) => entry.url.startsWith("/s/external_token/") && !entry.url.includes("/api/")));
+}
+
+/* The folder list shows each video's playback record: finished videos carry a
+   check mark, half-watched ones keep their resume position. The record is the
+   same saved position the resume point comes from. */
+async function guestFolderPlaybackRecords() {
+  const requests: any[] = [];
+  let videos = [
+    { id: "first", title: "First", duration_ms: 120000, position_ms: 119500 },
+    { id: "second", title: "Second", duration_ms: 120000, position_ms: 30000 },
+    { id: "third", title: "Third", duration_ms: 120000 },
+  ];
+  const expiry = new Date(initialTime + 60000).toISOString();
+  const folder = () => ({ title: "Playback records", videos, expires_at: expiry });
+  const page = await guest({ async fetch(url: any, options: any) {
+    requests.push({ url, ...options, payload: options.body ? JSON.parse(options.body) : null });
+    const action = url.split("/").at(-1);
+    if (action === "viewer") return response({ authenticated: true, email: "member@example.test" });
+    if (action === "info") return response({ password_required: false, email_required: false });
+    if (action === "open" || action === "videos") return response({ folder: folder() });
+    if (action === "status") return response({ active: true, expires_at: expiry });
+    if (action === "progress") return options.method === "POST" ? response({ saved: true }) : response({ position_ms: null });
+    const id = url.split("/").at(-1);
+    return response({ view: { id, title: id, duration_ms: 120000, media_url: `/s/external_token/videos/${id}/media`,
+      caption_tracks: [], captions: { enabled: false }, chapters: { enabled: false },
+      watermark: { enabled: false }, ai: { enabled: false }, expires_at: expiry } });
+  } });
+  const rows = () => page.el("shareFolderVideos").querySelectorAll(".share-video-row");
+  const marks = () => rows().map((row: any) => row.querySelector(".share-video-progress"));
+  assert.deepEqual(marks().map((mark: any) => mark.textContent), ["✓ 已看完", "上次 0:30", ""]);
+  assert.deepEqual(marks().map((mark: any) => mark.dataset.state), ["completed", "partial", "none"]);
+  assert.equal(page.el("shareListToggleLabel").textContent, "影片清單（3）· 已看完 1");
+  assert.ok(!page.document.root.textContent.includes("分享內容曾變更"));
+  await rows()[1].dispatch("click");
+  await flush();
+  const video = await readyVideo(page);
+  assert.deepEqual(marks().map((mark: any) => mark.textContent), ["✓ 已看完", "上次 0:30", ""],
+    "The saved position is the row's playback record before playback resumes");
+  video.currentTime = 120;
+  await page.fire("sharedVideo", "ended");
+  await flush();
+  const saved = requests.filter((entry: any) => entry.url.endsWith("/videos/second/progress") && entry.method === "POST").at(-1);
+  assert.deepEqual(saved.payload, { position_ms: 120000 });
+  assert.deepEqual(marks().map((mark: any) => mark.textContent), ["✓ 已看完", "✓ 已看完", ""]);
+  assert.equal(page.el("shareListToggleLabel").textContent, "影片清單（3）· 已看完 2");
+  videos = [{ id: "third", title: "Third", duration_ms: 120000, position_ms: 60000 }];
+  await page.fire("shareFolderRefresh");
+  assert.deepEqual(marks().map((mark: any) => mark.textContent), ["上次 1:00"],
+    "A refreshed list trusts the positions the server reports");
+  await page.window.dispatch("pagehide"); await flush();
+  assert.equal(page.timers.size, 0);
 }
 
 async function guestWorkspaceLayout() {
@@ -2491,6 +2558,7 @@ await managerSettingsStatusesAndConflicts();
 await managerSettingsScopeIsolation();
 if (!process.argv.includes("--owner-only")) {
   await guestFolderLifecycle();
+  await guestFolderPlaybackRecords();
   await guestCredentials();
   await guestGoogleFailures();
   await guestOpenCounting();

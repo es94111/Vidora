@@ -27,6 +27,32 @@ func (s *Store) HistoryProgress(ctx context.Context, email, shareID, videoID str
 	return &position, nil
 }
 
+// ShareHistoryProgress is every saved position of one viewer inside one share
+// link, so a folder listing can show which videos are already finished.
+func (s *Store) ShareHistoryProgress(ctx context.Context, email, shareID string) (map[string]int64, error) {
+	result := map[string]int64{}
+	if shareID == "" {
+		return result, nil
+	}
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT video_id, position_ms FROM shared_video_history "+
+			"WHERE viewer_email = ? AND share_id = ?",
+		normalizeViewer(email), shareID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var videoID string
+		var position int64
+		if err := rows.Scan(&videoID, &position); err != nil {
+			return nil, err
+		}
+		result[videoID] = position
+	}
+	return result, rows.Err()
+}
+
 // SaveHistory is membership.save_history: an upsert that reports whether the
 // input was usable at all.
 func (s *Store) SaveHistory(ctx context.Context, email, shareID, videoID string, positionMS int64) (bool, error) {
