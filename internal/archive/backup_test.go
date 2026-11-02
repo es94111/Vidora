@@ -107,6 +107,42 @@ func TestSaveSettingsRejectsOutOfRangeValues(t *testing.T) {
 	}
 }
 
+func TestListBackupsAcceptsQueryStringPagination(t *testing.T) {
+	service := openService(t)
+	ctx := context.Background()
+	// The HTTP query adapter hands every filter over as a string.
+	result, err := service.ListBackups(ctx, map[string]any{"limit": "25", "offset": "0"})
+	if err != nil {
+		t.Fatalf("list backups: %v", err)
+	}
+	if result.Limit != 25 || result.Offset != 0 || result.Page != 1 || len(result.Items) != 0 {
+		t.Fatalf("unexpected page: %+v", result)
+	}
+	result, err = service.ListBackups(ctx, map[string]any{"limit": "10", "page": "2"})
+	if err != nil {
+		t.Fatalf("list backups: %v", err)
+	}
+	if result.Limit != 10 || result.Offset != 10 || result.Page != 2 {
+		t.Fatalf("unexpected page: %+v", result)
+	}
+	result, err = service.ListBackups(ctx, map[string]any{"page_size": "30", "offset": "3"})
+	if err != nil {
+		t.Fatalf("list backups: %v", err)
+	}
+	if result.PageSize != 30 || result.Offset != 3 {
+		t.Fatalf("unexpected page: %+v", result)
+	}
+	for _, filters := range []map[string]any{
+		{"limit": "x"}, {"limit": ""}, {"offset": "-1"}, {"limit": "101"}, {"page": "0"},
+	} {
+		if _, err := service.ListBackups(ctx, filters); err == nil {
+			t.Fatalf("accepted invalid pagination %v", filters)
+		} else if status := admin.StatusOf(err); status != 400 {
+			t.Fatalf("status for %v = %d, want 400", filters, status)
+		}
+	}
+}
+
 func TestCreateBackupRoundTrip(t *testing.T) {
 	service := openService(t)
 	ctx := context.Background()

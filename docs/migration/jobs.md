@@ -49,6 +49,11 @@
   語意相同，因此黃金樣本比對 `params`／`glossary`／`checkpoint` 的**解碼值**，並跳過
   `params_json`／`glossary_json`／`checkpoint_json` 原文。若日後有外部工具直接讀這三欄的
   字串，需要先決定 canonical 形式。
+- **解碼保留數字的整數形態**：`decodeJSONObject`／`decodeJSONArray` 以 `UseNumber` 解碼，
+  數字一律是 `json.Number`，與 Python `json.loads` 的 int／float 區分及 web 層
+  `readJSONBody` 一致；黃金樣本比對時才正規化成 `float64`。若解碼成 Go `float64`，
+  整數欄位（如 chapters 的 `expected_revision`）會把自己的凍結輸入拒成
+  「expected_revision 必須是非負整數。」。
 - **`LeaseExpiry(0)` 代表預設值**：Python 是 `LEASE_SECONDS if seconds is None else float(seconds)`，
   傳 `0` 會得到「已過期」的租約；Go 的 `float64` 沒有 `None`，所以 `<= 0` 一律回
   `LeaseSeconds`。檢查過全部呼叫端（`vidora/jobs.py` 傳設定值、測試傳 60／600），

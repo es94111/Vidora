@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -351,6 +352,20 @@ func integral(value any) (int64, bool) {
 	}
 }
 
+// filterInt reads an integer list filter from either JSON number shapes or the
+// strings the HTTP query adapter always delivers. Settings payloads keep using
+// the stricter integral.
+func filterInt(value any) (int64, bool) {
+	if text, ok := value.(string); ok {
+		parsed, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		return parsed, true
+	}
+	return integral(value)
+}
+
 // Root is the directory holding registered archives.
 func (s *Service) Root() (string, error) {
 	path := filepath.Join(s.Config.DataDir, "admin-backups")
@@ -450,13 +465,13 @@ var backupStatuses = map[string]bool{"running": true, "complete": true, "invalid
 func (s *Service) ListBackups(ctx context.Context, filters map[string]any) (ListResult, error) {
 	size := int64(25)
 	if value, ok := filters["limit"]; ok {
-		parsed, ok := integral(value)
+		parsed, ok := filterInt(value)
 		if !ok {
 			return ListResult{}, admin.New(400, "Invalid pagination")
 		}
 		size = parsed
 	} else if value, ok := filters["page_size"]; ok {
-		parsed, ok := integral(value)
+		parsed, ok := filterInt(value)
 		if !ok {
 			return ListResult{}, admin.New(400, "Invalid pagination")
 		}
@@ -464,7 +479,7 @@ func (s *Service) ListBackups(ctx context.Context, filters map[string]any) (List
 	}
 	var offset int64
 	if value, ok := filters["offset"]; ok {
-		parsed, ok := integral(value)
+		parsed, ok := filterInt(value)
 		if !ok {
 			return ListResult{}, admin.New(400, "Invalid pagination")
 		}
@@ -472,7 +487,7 @@ func (s *Service) ListBackups(ctx context.Context, filters map[string]any) (List
 	} else {
 		page := int64(1)
 		if value, ok := filters["page"]; ok {
-			parsed, ok := integral(value)
+			parsed, ok := filterInt(value)
 			if !ok {
 				return ListResult{}, admin.New(400, "Invalid pagination")
 			}

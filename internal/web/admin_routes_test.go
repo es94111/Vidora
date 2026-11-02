@@ -375,6 +375,27 @@ func TestAdminBackupRoutes(t *testing.T) {
 		t.Fatalf("items = %v", items)
 	}
 
+	// The admin UI always paginates, and query values reach the service as strings.
+	recorder = adminRequest(t, server, http.MethodGet, "/api/admin/backups?limit=25&offset=0", cookie, "", nil)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("paginated status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	listing := decodeError(t, recorder)
+	if items, _ := listing["items"].([]any); len(items) != 0 {
+		t.Fatalf("items = %v", items)
+	}
+	if listing["limit"] != float64(25) || listing["offset"] != float64(0) || listing["page"] != float64(1) {
+		t.Fatalf("listing = %v", listing)
+	}
+
+	recorder = adminRequest(t, server, http.MethodGet, "/api/admin/backups?limit=x", cookie, "", nil)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("invalid status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	if got := decodeError(t, recorder)["error"]; got != "Invalid pagination" {
+		t.Fatalf("error = %v", got)
+	}
+
 	recorder = adminRequest(t, server, http.MethodPost, "/api/admin/backups/upload", cookie,
 		"application/json", map[string]any{})
 	if recorder.Code != http.StatusUnsupportedMediaType {

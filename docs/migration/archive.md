@@ -53,7 +53,7 @@ fixture：`internal/archive/testdata/archive.json`（`scripts/export_archive.py`
 | 檔案 | 數量 | 重點 |
 | --- | --- | --- |
 | `crypto_test.go` | 9 | 常數、Python 密文不變、v2／v3 可讀、錯金鑰、多幀往返、超量拒絕、`Abort` 清檔、`SafeName`／`human` 對齊 fixture |
-| `backup_test.go` | 15 | 設定預設值與範圍、建立／驗證／刪除、registry 上限、超量封存、上傳往返與短流／超量／壞檔、每日排程、`Retain`、`Recover` |
+| `backup_test.go` | 15 | 設定預設值與範圍、建立／驗證／刪除、registry 上限、超量封存、上傳往返與短流／超量／壞檔、每日排程、`Retain`、`Recover`、`ListBackups` 字串分頁參數（HTTP 查詢值） |
 | `restore_test.go` | 13 | 確認旗標、離線還原（回滾目錄＋journal 清除）、儲存模式不符、symlink／壞檔拒絕、線上還原 reload、線上失敗回滾（含 WAL 清理）、journal 阻擋、`RecoverPending` 成功與 no-op、`safeJournalName` |
 | `lock_test.go` | 11 | 同進程獨佔、`ServerGuard`、`Probe`、`OperationsOrBusy`、`AcquireBlocking` 等待、拒絕升級、巢狀計數、外部持有者造成的 timeout／ctx 取消、併發 shared 獨立性、symlink 拒絕 |
 | `interop_test.go` | 2 | `TestWriteArchiveForPython`（需 `VIDORA_ARCHIVE_OUT_DIR`）與 `TestReadsAPythonArchive`（需 `VIDORA_ARCHIVE_IN`） |

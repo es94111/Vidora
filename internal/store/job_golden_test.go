@@ -756,6 +756,12 @@ func canonical(value any, scrub map[string]string) any {
 		return float64(typed)
 	case float64:
 		return typed
+	case json.Number:
+		parsed, err := typed.Float64()
+		if err != nil {
+			return value
+		}
+		return parsed
 	case bool:
 		return typed
 	case nil:

@@ -102,25 +102,35 @@ func JobPayload(row map[string]any) map[string]any {
 	return payload
 }
 
+// decodeJSONObject parses a stored JSON object with numbers kept as
+// json.Number, exactly like the request bodies the web layer decodes and
+// Python's json.loads int/float distinction. A JSON integer must survive the
+// row round-trip as an integer, or strict fields such as a chapter's
+// expected_revision reject their own frozen input.
 func decodeJSONObject(value any) map[string]any {
 	decoded := map[string]any{}
 	raw := textOf(value)
 	if raw == "" {
 		return decoded
 	}
-	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&decoded); err != nil {
 		return map[string]any{}
 	}
 	return decoded
 }
 
+// decodeJSONArray is decodeJSONObject for a stored JSON list.
 func decodeJSONArray(value any) []any {
 	var decoded []any
 	raw := textOf(value)
 	if raw == "" {
 		return []any{}
 	}
-	if err := json.Unmarshal([]byte(raw), &decoded); err != nil || decoded == nil {
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&decoded); err != nil || decoded == nil {
 		return []any{}
 	}
 	return decoded
