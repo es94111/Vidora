@@ -10,21 +10,7 @@
   <link rel="stylesheet" href="/static/history.css">
   <link rel="stylesheet" href="/static/timezone.css">
   <link rel="stylesheet" href="/static/theme.css">
-  <script>
-    /* Apply the saved theme before first paint so the page never flashes the wrong one; theme.js keeps it live. */
-    (function () {
-      var root = document.documentElement;
-      var mode = "auto";
-      try {
-        mode = localStorage.getItem("vidora-theme") || "auto";
-        if (mode !== "light" && mode !== "dark" && mode !== "auto") mode = "auto";
-      } catch (error) { mode = "auto"; }
-      root.dataset.themeMode = mode;
-      root.dataset.theme = mode === "auto"
-        ? (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
-        : mode;
-    })();
-  </script>
+  <script src="/static/theme-boot.js"></script>
   <script src="/static/theme.js" defer></script>
   <script src="/static/timezone.js" defer></script>
   <script src="/static/update-notice.js" data-app-revision="__VIDORA_APP_REVISION__" defer></script>

@@ -176,7 +176,7 @@ test("the guest login page reuses the shared challenge", () => {
   assert.ok(controls.has("loginChallenge"));
   assert.equal(controls.get("shareLoginBack").attrs.href, "./");
   const scripts = markup.tags.filter((node) => node.tag === "script" && node.attrs.src).map((node) => node.attrs.src);
-  assert.deepEqual(scripts, ["/static/theme.js", "/static/login.js"]);
+  assert.deepEqual(scripts, ["/static/theme-boot.js", "/static/theme.js", "/static/login.js"]);
   assert.ok(source.includes('name="referrer" content="no-referrer"'));
   assert.ok(!source.includes("加入允許名單"), "allow-list copy is not part of the guest flow");
   const script = STATIC("share.js");
@@ -210,8 +210,9 @@ test("the guest page is a separate local read-only page", () => {
   assert.ok(source.includes('lang="zh-Hant"'));
   const scripts = markup.tags.filter((node) => node.tag === "script" && node.attrs.src).map((node) => node.attrs.src);
   assert.deepEqual(scripts, [
-    "/static/timezone.js", "/static/update-notice.js", "/static/theme.js", "/static/captions.js", "/static/chapters.js",
-    "/static/player-controls.js", "/static/watch-activity.js", "/static/share.js",
+    "/static/theme-boot.js", "/static/timezone.js", "/static/update-notice.js", "/static/theme.js",
+    "/static/captions.js", "/static/chapters.js", "/static/player-controls.js", "/static/watch-activity.js",
+    "/static/share.js",
   ]);
   assert.ok(source.includes('href="/static/captions.css" data-vidora-captions'));
   const links = markup.tags.filter((node) => node.tag === "a").map((node) => node.attrs.href);
@@ -247,7 +248,7 @@ test("the guest page is a separate local read-only page", () => {
   for (const node of markup.tags) {
     if (node.tag !== "link" && node.tag !== "script") continue;
     const url = node.attrs.href ?? node.attrs.src;
-    if (!url) continue; // the inline theme boot carries no URL (and must stay inline, never remote)
+    if (!url) continue; // only non-asset nodes lack a URL; every asset must stay a local /static file
     assert.ok(url.startsWith("/static/"), `guest assets must be local: ${url}`);
     assert.ok(readFileSync(join(root, url.replace(/^\//, ""))), `missing asset ${url}`);
   }
@@ -730,11 +731,17 @@ test("every page switches theme with the browser and keeps its contrast", () => 
     assert.ok(source.includes('href="/static/theme.css"'), `${name} must load theme.css`);
     assert.ok(source.includes('src="/static/theme.js"'), `${name} must load theme.js`);
     assert.ok(source.includes("data-theme-toggle"), `${name} needs the theme switch button`);
-    assert.ok(source.includes('localStorage.getItem("vidora-theme")'),
-      `${name} must apply the saved theme before first paint`);
-    assert.ok(source.includes("(prefers-color-scheme: light)"),
-      `${name} must follow the browser while the mode is 自動`);
+    const boot = source.indexOf('src="/static/theme-boot.js"');
+    assert.ok(boot >= 0 && boot < source.indexOf("<body"),
+      `${name} must load theme-boot.js in <head>, before first paint`);
+    assert.ok(!/<script[^>]*src="\/static\/theme-boot\.js"[^>]*(?:defer|async)/.test(source),
+      `${name} theme-boot.js must stay synchronous so it runs before first paint`);
   }
+  const bootScript = STATIC("theme-boot.js");
+  assert.ok(bootScript.includes('localStorage.getItem("vidora-theme")'),
+    "theme-boot.js must apply the saved theme before first paint");
+  assert.ok(bootScript.includes("(prefers-color-scheme: light)"),
+    "theme-boot.js must follow the browser while the mode is 自動");
   const script = STATIC("theme.js");
   for (const sink of ["innerHTML", "outerHTML", "document.write", "insertAdjacentHTML", "eval("]) {
     assert.ok(!script.includes(sink), `theme.js must not use ${sink}`);
