@@ -17,60 +17,74 @@ concurrency:
 
 jobs:
   dependency-audit:
-    name: Python dependency audit
+    name: Dependency audit
     runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # actions/setup-python 在 macOS 上固定使用 /Users/runner 當工具目錄，自架 runner 需要 root
-      # 才建立得起來，因此改用 uv 取得 Python 並在每次執行建立乾淨的虛擬環境。
-      - name: Set up Python
-        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
-          version: "0.13.6"
+          go-version-file: go.mod
+          cache: true
 
-      - name: Create Python 3.12 virtual environment
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # govulncheck 只回報「實際被呼叫到」的漏洞，因此不必為了它壓低敏銳度。
+      # 工具本身需要比 go.mod 更新的 Toolchain，交給 GOTOOLCHAIN=auto 下載（會進 Module Cache）。
+      - name: Audit Go dependencies
+        shell: bash
+        env:
+          GOTOOLCHAIN: auto
+        run: |
+          set -euo pipefail
+          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          "$(go env GOPATH)/bin/govulncheck" -tags 'sqlite_fts5 sqlite_json1' ./... 2>&1 | tee govulncheck.txt
+
+      - name: Audit frontend dependencies
         shell: bash
         run: |
           set -euo pipefail
-          uv venv --clear --seed --python 3.12 "$RUNNER_TEMP/venv"
-          printf '%s\n' "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
-
-      - name: Install audit tooling
-        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
-
-      - name: Audit runtime dependencies
-        run: |
-          set -o pipefail
-          python -m pip_audit -r requirements.txt -r requirements-mcp.txt --strict --progress-spinner off --format columns | tee pip-audit.txt
-        env:
-          PIP_AUDIT_CACHE_DIR: ${{ runner.temp }}/pip-audit-cache
+          npm audit --audit-level=high --no-fund 2>&1 | tee npm-audit.txt
+        working-directory: frontend
 
       - name: Publish report
         if: always()
         run: |
           {
-            echo "## Python dependency audit"
+            echo "## Dependency audit"
             echo
-            echo '```'
-            if [ -s pip-audit.txt ]; then
-              cat pip-audit.txt
-            else
-              echo "No report was produced."
-            fi
-            echo '```'
+            for report in govulncheck.txt npm-audit.txt; do
+              echo "### $report"
+              echo
+              echo '```'
+              if [ -s "$report" ]; then
+                cat "$report"
+              else
+                echo "No report was produced."
+              fi
+              echo '```'
+              echo
+            done
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pip-audit-report
-          path: pip-audit.txt
+          name: dependency-audit-report
+          path: |
+            govulncheck.txt
+            npm-audit.txt
           if-no-files-found: ignore
           retention-days: 30
 
@@ -102,36 +116,27 @@ jobs:
   sast:
     name: Semgrep SAST
     runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # actions/setup-python 在 macOS 上固定使用 /Users/runner 當工具目錄，自架 runner 需要 root
-      # 才建立得起來，因此改用 uv 取得 Python 並在每次執行建立乾淨的虛擬環境。
-      - name: Set up Python
+      # Semgrep 是遷移後唯一仍以 Python 發行的工具，但只在 CI 的臨時環境執行，
+      # 不屬於應用程式或發行映像的相依性；版本固定在 semgrep 這個工具上。
+      - name: Set up uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           version: "0.13.6"
 
-      - name: Create Python 3.12 virtual environment
-        shell: bash
-        run: |
-          set -euo pipefail
-          uv venv --clear --seed --python 3.12 "$RUNNER_TEMP/venv"
-          printf '%s\n' "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
-
-      - name: Install Semgrep
-        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
-
-      - name: Scan Python sources
+      - name: Scan Go sources
         env:
           SEMGREP_SEND_METRICS: "off"
+          UV_PYTHON: "3.12"
         run: |
-          semgrep scan \
-            --config p/python \
+          uvx semgrep==1.183.0 scan \
+            --config p/golang \
             --severity ERROR \
             --error \
             --metrics=off \

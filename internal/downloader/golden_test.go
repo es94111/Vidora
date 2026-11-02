@@ -11,8 +11,8 @@ import (
 )
 
 // TestDownloaderGolden compares the importer's URL policy and YouTube helpers
-// against the Python baseline in testdata/downloader.json. The fixture is
-// written by scripts/export_downloader.py.
+// against the frozen baseline in testdata/downloader.json, captured from the
+// reference implementation during the port.
 func TestDownloaderGolden(t *testing.T) {
 	section := testsupport.MustMap(t, testsupport.Load(t, "testdata/downloader.json")["downloader"])
 	checks := map[string]func(t *testing.T, want any){

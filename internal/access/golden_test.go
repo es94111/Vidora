@@ -9,9 +9,10 @@ import (
 	"testing"
 )
 
-// The fixture is authored by scripts/export_auth.py: vidora/access.py answers
-// every question first, this package has to answer it the same way. The file
-// lives beside the auth goldens because both packages read the same snapshot.
+// The fixture was captured from vidora/access.py during the port: that module
+// answered every question first and this package has to answer it the same way.
+// The file lives beside the auth goldens because both packages read the same
+// snapshot.
 
 type accessFixture struct {
 	StaffEmails  []string            `json:"staff_emails"`

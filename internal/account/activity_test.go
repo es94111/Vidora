@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-// The fixture is authored by scripts/export_auth.py from vidora/account.py.
-// distanceKM and locationLabel are unexported, so this parity test has to live
-// in the package rather than beside the exported API.
+// The fixture was captured from vidora/account.py during the port and is frozen
+// from v1.46.0 on. distanceKM and locationLabel are unexported, so this parity
+// test has to live in the package rather than beside the exported API.
 
 type activityFixture struct {
 	RetentionDays          int     `json:"retention_days"`

@@ -9,9 +9,9 @@ import (
 	"github.com/es94111/vidora/internal/store"
 )
 
-// The fixture is emitted by scripts/export_ai.py from vidora/languages.py. The
-// labels and the rejection messages are user-facing, so the only honest test is
-// a byte-for-byte comparison with the Python result.
+// The fixture was captured from vidora/languages.py during the port and is frozen
+// from v1.46.0 on. The labels and the rejection messages are user-facing, so the
+// only honest test is a byte-for-byte comparison with the recorded result.
 func TestLanguageGolden(t *testing.T) {
 	fixture := loadLanguageFixture(t)
 	t.Run("constants", func(t *testing.T) {

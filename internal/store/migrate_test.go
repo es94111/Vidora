@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -149,96 +148,44 @@ func TestPlaceholdersBecomeConcreteValues(t *testing.T) {
 	}
 }
 
-// TestSchemaMatchesPythonBaseline compares the schema this build creates with
-// the schema vidora/migrations.py creates, statement by statement. This is the
-// PR-06 acceptance criterion for "已部署資料庫的 Schema 意義不變".
-func TestSchemaMatchesPythonBaseline(t *testing.T) {
-	root := repoRoot(t)
-	python := filepath.Join(root, ".venv", "bin", "python")
-	if _, err := os.Stat(python); err != nil {
-		t.Skip("no .venv python; run .venv/bin/python -m pip install -r requirements.txt")
-	}
+// TestSchemaMatchesFrozenBaseline pins the schema this build creates to
+// testdata/schema_fingerprint.txt, statement by statement. The file was
+// captured from the Python implementation during the port (PR-06, "已部署資料庫
+// 的 Schema 意義不變") and is the authority from v1.46.0 on: a migration that
+// changes the deployed schema without saying so now fails here.
+//
+// Run the test with UPDATE_FIXTURES=1 to re-record it after an intentional
+// schema change.
+func TestSchemaMatchesFrozenBaseline(t *testing.T) {
 	ctx := context.Background()
 	handle, _ := openStore(t)
 	if _, err := store.Apply(ctx, handle); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
-	goSchema, err := store.SchemaFingerprint(ctx, handle)
+	current, err := store.SchemaFingerprint(ctx, handle)
 	if err != nil {
-		t.Fatalf("read Go schema: %v", err)
+		t.Fatalf("read schema: %v", err)
 	}
 
-	// Build the same database with the Python implementation.
-	directory := t.TempDir()
-	script := filepath.Join(directory, "build.py")
-	if err := os.WriteFile(script, []byte(pythonSchemaScript), 0o600); err != nil {
-		t.Fatalf("write helper: %v", err)
-	}
-	command := exec.Command(python, script, filepath.Join(directory, "python.sqlite3"))
-	command.Dir = root
-	command.Env = append(os.Environ(),
-		"VIDORA_DATABASE_KEY="+hex.EncodeToString(testKey),
-		"VIDORA_DATA_DIR="+directory,
-		"PYTHONPATH="+root,
-	)
-	output, err := command.CombinedOutput()
-	if err != nil {
-		t.Fatalf("python schema build failed: %v\n%s", err, output)
-	}
-	pythonSchema := splitFingerprint(string(output))
-
-	if len(goSchema) != len(pythonSchema) {
-		t.Fatalf("schema object count: Go %d, Python %d", len(goSchema), len(pythonSchema))
-	}
-	for index, line := range pythonSchema {
-		if goSchema[index] != line {
-			t.Fatalf("schema mismatch at %d:\n Python: %s\n Go:     %s", index, line, goSchema[index])
+	const baselinePath = "testdata/schema_fingerprint.txt"
+	rendered := strings.Join(current, "\n") + "\n"
+	if os.Getenv("UPDATE_FIXTURES") == "1" {
+		if err := os.WriteFile(baselinePath, []byte(rendered), 0o644); err != nil {
+			t.Fatalf("write baseline: %v", err)
 		}
 	}
-}
-
-// pythonSchemaScript prints the same fingerprint SchemaFingerprint produces.
-const pythonSchemaScript = `
-import os, sys
-from vidora import database, migrations
-
-path = sys.argv[1]
-connection = database.connect(path, isolation_level=None)
-try:
-    connection.execute("PRAGMA foreign_keys = ON")
-    migrations.upgrade(connection, os.path.join(os.path.dirname(path), "backups"), "local")
-    rows = connection.execute(
-        "SELECT type || ' ' || name || ' ' || COALESCE(sql, '') FROM sqlite_master "
-        "WHERE name NOT LIKE 'sqlite_%' AND name != 'schema_migrations' ORDER BY type, name"
-    ).fetchall()
-    for row in rows:
-        sys.stdout.write(row[0].replace("\n", " ") + "\n")
-finally:
-    connection.close()
-`
-
-func splitFingerprint(output string) []string {
-	lines := strings.Split(strings.TrimRight(output, "\n"), "\n")
-	for index, line := range lines {
-		lines[index] = strings.TrimSpace(strings.ReplaceAll(line, "\n", " "))
-	}
-	return lines
-}
-
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	directory, err := os.Getwd()
+	raw, err := os.ReadFile(baselinePath)
 	if err != nil {
-		t.Fatalf("getwd: %v", err)
+		t.Fatalf("read baseline (run UPDATE_FIXTURES=1 go test ./internal/store): %v", err)
 	}
-	for {
-		if _, err := os.Stat(filepath.Join(directory, "go.mod")); err == nil {
-			return directory
+	want := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+
+	if len(current) != len(want) {
+		t.Fatalf("schema object count: got %d, baseline %d", len(current), len(want))
+	}
+	for index, line := range want {
+		if current[index] != strings.TrimSpace(line) {
+			t.Fatalf("schema mismatch at %d:\n baseline: %s\n current:  %s", index, line, current[index])
 		}
-		parent := filepath.Dir(directory)
-		if parent == directory {
-			t.Fatalf("cannot find go.mod above %s", directory)
-		}
-		directory = parent
 	}
 }

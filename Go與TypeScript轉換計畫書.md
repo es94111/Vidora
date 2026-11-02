@@ -4,7 +4,7 @@
 **目標儲存庫：** https://github.com/es94111/Vidora  
 **盤點基準：** `main` commit `53d61b50886ac9fefc191ee7bade169bef24651d`（v1.42.1）  
 **文件日期：** 2026-11-01  
-**實施狀態：** 進行中。PR-00～PR-11c 已在分支完成並提交；PR-11d 的管理 API 主要路由與 `/api/app-version` 已接線；應用程式 API、`/s/` 公開分享介面（commit `19fe53d`）、字幕／翻譯編輯、AI／聊天、媒體輸出與上傳匯入，以及 PR-10 的背景工作管線皆已移植（commit `f212581`、`d684f35`）；`docs/migration/routes.md` 的 184 條 API 路由已全數由 Go 分派，沒有落回通用 404；PR-12 的 Go 映像檔、CI 與容器掃描已完成並在地驗證；PR-13 未開始。所有變更尚待 PR 與 CI 驗收。
+**實施狀態：** PR-00～PR-12 已由 PR #127 合併並發佈為 `v1.45.0`（多架構映像與 GitHub Release）。PR-13 在本分支完成：`Dockerfile` 收斂為單一 Go 映像（`go.Dockerfile` 刪除）、`VERSION`／`internal/version` 單一版本來源、`cmd/vidora-mcp` 改寫為 Go、前端測試改由 Node harness 驅動、CI 全面改為 Go 與 Node，`vidora/`、`run.py`、`requirements*.txt`、`tests/*.py` 與 `scripts/*.py` 已移除；`encrypt_storage.py` 移植為 `internal/db/convert.go` 與 `vidora-archive encrypt-storage`，`restore` 由 `vidora-archive restore` 接手，Gemini Live API 串流轉錄補上 `internal/ai/live.go`（`github.com/coder/websocket`），切換程序見 `docs/migration/cutover.md` 與 `scripts/cutover-check.sh`。所有變更尚待 PR 與 CI 驗收。
 
 **文件版本：** v1.4（同步 PR-10 管線與上傳／匯入路由移植完成、184/184 路由對等）
 
@@ -16,6 +16,7 @@
 | v1.1 | 2026-11-01 | 新增 §3.5、附錄 A（實測盤點）、附錄 B（風險登錄）、附錄 C（里程碑）、附錄 D（PR 追蹤）、附錄 E（決策紀錄）、附錄 F（未決問題）、附錄 G（文件驗證方式），並回填 PR-00、PR-01、PR-12 與 §8.1 |
 | v1.2 | 2026-11-01 | 同步目前實施狀態：PR-00～PR-11c 完成、PR-11d 主要管理路由接線、PR-12～PR-13 未開始；補上驗證結果與 PR-11d 待辦 |
 | v1.3 | 2026-11-01 | 補記應用程式 API 與 `/s/` 公開分享介面移植（`19fe53d`），以及 PR-12 的 `go.Dockerfile`、CI 的 Go／前端工作、Go 映像發佈標籤與雙映像 Trivy 掃描 |
+| v1.5 | 2026-11-02 | 同步 PR #127／`v1.45.0` 的合併狀態；補記 PR-13 完成內容（單一 Go 映像、`VERSION`、Go MCP 伺服器、Node 前端 harness、Python 移除、`encrypt-storage` 與 Live API 串流轉錄）與實際相依選用 |
 | v1.4 | 2026-11-02 | 補記 PR-10 背景工作管線、上傳與網址／播放清單匯入移植（`f212581`、`d684f35`）；記錄 184 條 API 路由全數由 Go 分派與各層新增的 Go 單元測試 |
 
 ### 導讀
@@ -1181,6 +1182,7 @@ CSS 不在 TypeScript 轉換範圍；PR-03 起不得為了型別而改寫既有 
 | `requirements-mcp.txt` | `mcp>=2.3.0,<3` |
 
 Go 側的對應：`botocore`/`boto3` 需 S3 相容客戶端、`websockets` 需 WebSocket、`cryptography` 需 AES/HMAC 等、`sqlcipher3` 需 SQLCipher driver。這些都不能用「之後再說」處理，PR-09、PR-10、PR-11 必須明確列出替代方案與授權條款。
+實際選用：`websockets` → `github.com/coder/websocket`（Apache-2.0，`internal/ai/live.go` 的 Live API 工作階段）、`sqlcipher3` → `github.com/mutecomm/go-sqlcipher/v4`、S3 與加密沿用標準函式庫與既有的簽章實作；`requirements*.txt` 已隨 PR-13 移除，`go.mod` 只剩這兩個第三方模組。
 
 ### A.10 盤點對計畫的具體調整
 
@@ -1342,11 +1344,11 @@ flowchart LR
 | PR-10 | 背景工作、AI 與影片匯入 | PR-06 | `migration/pr-10-jobs-ai` | XL | 進行中（PR-10a Job/Lease／Checkpoint；PR-10b B1 文字層、B2 排版與分段、B3 Provider／轉錄／摘要／翻譯／章節；PR-10c 影片匯入與 SSRF 防護；`f212581`、`d684f35` 補齊管線十步驟、上傳與網址／播放清單匯入，184 條路由全數由 Go 分派；待 PR 與 CI 驗收） |
 | PR-11 | 管理後台、備份、還原與更新器 | PR-07 | `migration/pr-11-admin` | L | 進行中（PR-11a 加密備份、封存驗證與還原；PR-11b B1 價格目錄、品質報表；B2 用量歸屬與成本估算；B3 告警與登入紀錄；PR-11c C1–C6 管理主控台、儀表板、MCP 錯誤查詢、Docker Updater 與管理端更新橋接；PR-11d 主要管理路由、`/api/app-version`，以及備份、工作重試／取消與背景排程皆已接線；待 PR 與 CI 驗收） |
 | PR-12 | Go Docker 建置與 CI/CD | PR-05、PR-09 | `migration/pr-12-docker` | M | 進行中（`go.Dockerfile` 三階段建置、兩平台映像與容器 smoke 已在地驗證；CI 的 Go／前端工作、`go` 前綴發佈標籤與雙映像 Trivy 掃描已加入；待 PR 與 CI 驗收） |
-| PR-13 | 正式切換與移除舊程式 | 全部 | `migration/pr-13-cutover` | M | 未開始 |
+| PR-13 | 正式切換與移除舊程式 | 全部 | `migration/pr-13-cutover` | M | 已完成（本分支；舊 Python 應用、測試與相依套件已移除，Live API 串流轉錄補齊；待 PR 與 CI 驗收） |
 
-追蹤表以分支 `es94111-port-app-http-routes` 的最新提交為準；目前 HEAD 為 `d684f35`。PR-11d
-已由 PR #125 合併，其餘 PR 在本分支已有提交，但本分支尚未開 PR、也未經 CI 驗收，因此維持
-「進行中」，不提前標示「已驗收」或「已合併」。
+追蹤表以分支 `es94111-port-app-http-routes` 的最新提交為準。PR-11d 由 PR #125 合併；PR-00～PR-12 的
+其餘工作由 PR #127 合併並發佈為 `v1.45.0`，上表各列的「待 PR 與 CI 驗收」已在該次合併完成。PR-13 於
+`v1.45.0` 之後在本分支進行，尚未開 PR。
 
 **PR-00 產出**（分支 `es94111-expert-system`）：`docs/migration/routes.md`（生成式路由與分派鏈）、
 `docs/migration/contract.md`（逐 API 契約）、`docs/migration/test-matrix.md`（§6.3 對照與缺口）、

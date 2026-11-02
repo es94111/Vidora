@@ -101,7 +101,7 @@ func loadFixture(t *testing.T) *fixture {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", "pricing.json"))
 	if err != nil {
-		t.Fatalf("read fixture (run scripts/export_pricing.py): %v", err)
+		t.Fatalf("read fixture: %v", err)
 	}
 	result := &fixture{}
 	if err := json.Unmarshal(data, result); err != nil {

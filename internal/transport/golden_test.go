@@ -12,9 +12,10 @@ import (
 	"github.com/es94111/vidora/internal/transport"
 )
 
-// The fixture is produced by scripts/export_transport.py from vidora/transport.py.
-// Replaying it here is the whole point of the port: the Go policy and the Python
-// policy must agree on every case, including the rejected ones.
+// The fixture was captured from vidora/transport.py during the port and is frozen
+// from v1.46.0 on, when that module was removed. Replaying it here is the whole
+// point: every case, including the rejected ones, must keep the answer the
+// reference policy gave.
 type fixture struct {
 	Origin []struct {
 		Input  string `json:"input"`
@@ -72,7 +73,7 @@ func load(t *testing.T) fixture {
 	path := filepath.Join("testdata", "transport.json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("read %s: %v (regenerate with scripts/export_transport.py)", path, err)
+		t.Fatalf("read %s: %v (the fixture is a frozen golden; restore it from version control)", path, err)
 	}
 	var parsed fixture
 	if err := json.Unmarshal(raw, &parsed); err != nil {

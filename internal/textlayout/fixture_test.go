@@ -14,7 +14,8 @@ import (
 	"github.com/es94111/vidora/internal/textlayout"
 )
 
-// loadFixture reads testdata/layout.json, written by scripts/export_text.py.
+// loadFixture reads testdata/layout.json, captured from the reference layout pass
+// during the port.
 func loadFixture(t *testing.T) map[string]any {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join("testdata", "layout.json"))

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/es94111/vidora/internal/version"
 )
 
 func clearEnvironment(t *testing.T) {
@@ -38,8 +40,8 @@ func TestDefaultsMatchPythonServer(t *testing.T) {
 	if conf.DatabaseEnabled() {
 		t.Fatal("database must stay disabled unless a data directory is configured")
 	}
-	if conf.Version != "1.45.0" {
-		t.Fatalf("version = %q", conf.Version)
+	if conf.Version != version.Version {
+		t.Fatalf("version = %q, want %q", conf.Version, version.Version)
 	}
 	if conf.Revision != "" || conf.BuildCommit != "" {
 		t.Fatalf("revision/build commit = %q/%q, want empty", conf.Revision, conf.BuildCommit)

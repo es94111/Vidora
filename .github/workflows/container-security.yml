@@ -4,26 +4,30 @@ on:
   pull_request:
     paths:
       - "Dockerfile"
-      - "go.Dockerfile"
-      - "requirements.txt"
+      - "VERSION"
       - "go.mod"
       - "go.sum"
+      - "cmd/**"
+      - "internal/**"
       - "frontend/package.json"
       - "frontend/package-lock.json"
       - ".dockerignore"
+      - ".trivyignore.yaml"
       - "scripts/ci/**"
       - ".github/workflows/container-security.yml"
   push:
     branches: [main]
     paths:
       - "Dockerfile"
-      - "go.Dockerfile"
-      - "requirements.txt"
+      - "VERSION"
       - "go.mod"
       - "go.sum"
+      - "cmd/**"
+      - "internal/**"
       - "frontend/package.json"
       - "frontend/package-lock.json"
       - ".dockerignore"
+      - ".trivyignore.yaml"
       - "scripts/ci/**"
       - ".github/workflows/container-security.yml"
   schedule:
@@ -51,7 +55,7 @@ jobs:
       # Docker CLI 在 macOS 的預設憑證來源是登入鑰匙圈；由 launchd 啟動的 runner 沒有可互動的
       # session，鑰匙圈一上鎖，任何 pull 都會失敗（keychain cannot be accessed because the
       # current session does not allow user interaction）。因此改用 CI 專用的 DOCKER_CONFIG，
-      # 並把 scripts/ci/docker_credential_store.py 以 docker-credential-osxkeychain 的名稱放進
+      # 並把 scripts/ci/docker-credential-store.mjs 以 docker-credential-osxkeychain 的名稱放進
       # PATH 前面：憑證改存該目錄下的 JSON 檔，pull 走匿名、login 寫檔，全程不碰鑰匙圈。
       - name: Configure Docker client for CI
         if: runner.os == 'macOS'
@@ -67,17 +71,15 @@ jobs:
           bin="$cfg/bin"
           mkdir -p "$bin"
           plugins="$(docker info --format '{{json .ClientInfo.Plugins}}')"
-          python3 - "$plugins" > "$cfg/config.json" <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-
-          plugins = json.loads(sys.argv[1]) or []
-          directories = sorted({str(Path(p["Path"]).parent) for p in plugins
-                                if p.get("Name") == "buildx" and p.get("Path") and not p.get("Err")})
-          json.dump({"auths": {}, "cliPluginsExtraDirs": directories}, sys.stdout)
-          PY
-          install -m 0755 "$GITHUB_WORKSPACE/scripts/ci/docker_credential_store.py" \
+          node -e '
+            const plugins = JSON.parse(process.argv[1] || "[]");
+            const path = require("node:path");
+            const directories = [...new Set(plugins
+              .filter((p) => p.Name === "buildx" && p.Path && !p.Err)
+              .map((p) => path.dirname(p.Path)))].sort();
+            process.stdout.write(JSON.stringify({ auths: {}, cliPluginsExtraDirs: directories }));
+          ' "$plugins" > "$cfg/config.json"
+          install -m 0755 "$GITHUB_WORKSPACE/scripts/ci/docker-credential-store.mjs" \
             "$bin/docker-credential-osxkeychain"
           {
             echo "DOCKER_CONFIG=$cfg"
@@ -86,7 +88,6 @@ jobs:
           echo "$bin" >> "$GITHUB_PATH"
 
       # 這台自架 runner 是 ARM64，掃描對象仍是 linux/amd64，因此需要 QEMU 模擬。
-
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
@@ -116,48 +117,19 @@ jobs:
           format: table
           output: trivy-image.txt
 
-      - name: Build Go image for scanning
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: go.Dockerfile
-          platforms: linux/amd64
-          load: true
-          push: false
-          tags: vidora-go:security-scan
-          cache-from: type=gha,scope=container-security-go
-          cache-to: type=gha,mode=max,scope=container-security-go
-
-      - name: Scan Go image
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: vidora-go:security-scan
-          version: v0.76.1
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          trivyignores: .trivyignore.yaml
-          exit-code: "1"
-          format: table
-          output: trivy-image-go.txt
-
       - name: Publish report
         if: always()
         run: |
           {
             echo "## Container image scan"
             echo
-            for report in trivy-image.txt trivy-image-go.txt; do
-              echo "### $report"
-              echo
-              echo '```'
-              if [ -s "$report" ]; then
-                cat "$report"
-              else
-                echo "No report was produced."
-              fi
-              echo '```'
-              echo
-            done
+            echo '```'
+            if [ -s trivy-image.txt ]; then
+              cat trivy-image.txt
+            else
+              echo "No report was produced."
+            fi
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload report
@@ -165,8 +137,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trivy-image-report
-          path: |
-            trivy-image.txt
-            trivy-image-go.txt
+          path: trivy-image.txt
           if-no-files-found: ignore
           retention-days: 30

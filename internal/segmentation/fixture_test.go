@@ -12,7 +12,8 @@ import (
 	"testing"
 )
 
-// loadFixture reads testdata/segmentation.json, written by scripts/export_text.py.
+// loadFixture reads testdata/segmentation.json, captured from the reference
+// splitter during the port.
 func loadFixture(t *testing.T) map[string]any {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join("testdata", "segmentation.json"))

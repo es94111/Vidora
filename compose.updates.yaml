@@ -15,7 +15,7 @@ services:
     image: ${VIDORA_DOCKER_IMAGE:-es94111/vidora:latest}
     container_name: ${VIDORA_CONTAINER_NAME:-vidora}-updater
     user: "0:0"
-    entrypoint: ["python", "-m", "vidora.docker_updater"]
+    entrypoint: ["/usr/local/bin/vidora-updater"]
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
@@ -35,11 +35,7 @@ services:
     networks:
       vidora-updates: {}
     healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - "import os, urllib.request; r = urllib.request.Request('http://127.0.0.1:8080/status', headers={'Authorization': 'Bearer ' + os.environ['VIDORA_UPDATER_TOKEN']}); urllib.request.urlopen(r, timeout=3).close()"
+      test: ["CMD", "/usr/local/bin/vidora-updater", "-healthcheck"]
       interval: 30s
       timeout: 5s
       start_period: 10s

@@ -79,7 +79,7 @@ func TestSettingsDefaultsMatchPython(t *testing.T) {
 	if view.StorageMode != ModeLocal {
 		t.Fatalf("storage mode = %q, want %q", view.StorageMode, ModeLocal)
 	}
-	if !strings.Contains(view.RestoreGuide, "python -m vidora.restore") {
+	if !strings.Contains(view.RestoreGuide, "vidora-archive restore") {
 		t.Fatalf("restore guidance lost the manual command: %q", view.RestoreGuide)
 	}
 }

@@ -16,37 +16,33 @@ jobs:
   tests:
     name: Tests
     runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # actions/setup-python 在 macOS 上固定使用 /Users/runner 當工具目錄，自架 runner 需要 root
-      # 才建立得起來，因此改用 uv 取得 Python 並在每次執行建立乾淨的虛擬環境。
-      - name: Set up Python
-        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
-          version: "0.13.6"
-
-      - name: Create Python 3.12 virtual environment
-        shell: bash
-        run: |
-          set -euo pipefail
-          uv venv --clear --seed --python 3.12 "$RUNNER_TEMP/venv"
-          printf '%s\n' "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          go-version-file: go.mod
+          cache: true
 
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
 
-      - name: Install Python dependencies
-        run: python -m pip install --disable-pip-version-check --only-binary=sqlcipher3 -r requirements.txt -r requirements-mcp.txt
+      # 發版前先確認 VERSION 與 Go 常數一致，否則標籤、二進位與安裝說明會各說各話。
+      - name: Verify the version is consistent
+        run: go test -count=1 ./internal/version
 
-      - name: Run test suite
-        run: python -m unittest discover -s tests -t .
+      - name: Run Go test suite
+        run: go test -tags 'sqlite_fts5 sqlite_json1' -count=1 -timeout 300s ./...
+
+      - name: Run frontend harnesses
+        run: node tests/frontend/run-all.mjs
 
   publish:
     name: Tag and publish release
@@ -62,11 +58,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Read the version from the source
+      - name: Read the version from VERSION
         id: version
         shell: bash
         run: |
-          version="$(python3 -c 'import pathlib, re; print(re.search(r"^VERSION = \"([^\"]+)\"", pathlib.Path("vidora/__init__.py").read_text(encoding="utf-8"), re.MULTILINE).group(1))')"
+          version="$(tr -d '[:space:]' < VERSION)"
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::Expected a semantic version like 1.24.5; got: $version"
             exit 1

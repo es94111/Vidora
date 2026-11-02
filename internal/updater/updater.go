@@ -507,7 +507,8 @@ func (u *Updater) validateTarget(container, image map[string]any) error {
 		return safeFailure("更新服務不可更新自身容器。")
 	}
 	for _, argument := range command {
-		if strings.Contains(fmt.Sprint(argument), "vidora.docker_updater") {
+		if marker := fmt.Sprint(argument); strings.Contains(marker, "vidora.docker_updater") ||
+			strings.Contains(marker, "vidora-updater") {
 			return safeFailure("更新服務不可更新自身容器。")
 		}
 	}

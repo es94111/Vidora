@@ -1,5 +1,6 @@
-// Command vidora-archive is the Go counterpart of `python -m vidora.restore`
-// plus the archive inspection the Python CLI never exposed.
+// Command vidora-archive restores and inspects Vidora backup archives. It
+// replaces the `python -m vidora.restore` CLI that shipped before v1.46.0 and
+// adds the archive inspection that CLI never exposed.
 //
 // The database key is read from VIDORA_DATABASE_KEY and never from arguments,
 // so it cannot leak through the process list.
@@ -17,14 +18,18 @@ import (
 	"github.com/es94111/vidora/internal/archive"
 	"github.com/es94111/vidora/internal/config"
 	"github.com/es94111/vidora/internal/db"
+	"github.com/es94111/vidora/internal/legacy"
+	"github.com/es94111/vidora/internal/version"
 )
 
 const (
-	usage       = "usage: vidora-archive <verify|restore|recover> [archive] [--confirm RESTORE] [--acknowledge-separate-secrets]"
-	exitFailure = 1
-	exitUsage   = 2
-	restoreWord = "RESTORE"
-	timeLimit   = 30 * time.Minute
+	usage          = "usage: vidora-archive <verify|restore|recover|encrypt-storage> [archive] [--confirm RESTORE] [--acknowledge-separate-secrets]\n       vidora-archive encrypt-storage <database|archive> SOURCE DESTINATION --confirm ENCRYPT"
+	exitFailure    = 1
+	exitUsage      = 2
+	restoreWord    = "RESTORE"
+	encryptWord    = "ENCRYPT"
+	timeLimit      = 30 * time.Minute
+	encryptFailMsg = "Encryption conversion refused/failed; source preserved. Check key, source integrity/format, destination and available space."
 )
 
 func main() {
@@ -33,46 +38,50 @@ func main() {
 		os.Exit(exitUsage)
 	}
 	command := os.Args[1]
-	archivePath, flags := parse(os.Args[2:])
+	positional, flags := parse(os.Args[2:])
 	ctx, cancel := context.WithTimeout(context.Background(), timeLimit)
 	defer cancel()
 
 	switch command {
 	case "recover":
-		if archivePath != "" {
+		if len(positional) != 0 {
 			fmt.Fprintln(os.Stderr, "vidora-archive: --recover does not accept an archive path")
 			os.Exit(exitUsage)
 		}
 		recoverArchive(ctx)
 	case "verify":
-		if archivePath == "" {
+		if len(positional) != 1 {
 			fmt.Fprintln(os.Stderr, "vidora-archive: verify requires an archive path")
 			os.Exit(exitUsage)
 		}
-		verifyArchive(ctx, archivePath)
+		verifyArchive(ctx, positional[0])
 	case "restore":
-		if archivePath == "" || flags["confirm"] != restoreWord {
+		if len(positional) != 1 || flags["confirm"] != restoreWord {
 			fmt.Fprintln(os.Stderr, "vidora-archive: an archive path and --confirm RESTORE are required")
 			os.Exit(exitUsage)
 		}
-		restoreArchive(ctx, archivePath, flags)
+		restoreArchive(ctx, positional[0], flags)
+	case "encrypt-storage":
+		if len(positional) != 3 || flags["confirm"] != encryptWord {
+			fmt.Fprintln(os.Stderr, "vidora-archive: a kind, source, destination and --confirm ENCRYPT are required")
+			os.Exit(exitUsage)
+		}
+		encryptStorage(ctx, positional[0], positional[1], positional[2])
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(exitUsage)
 	}
 }
 
-// parse splits the positional archive from the long flags the CLI accepts, so
-// "--confirm RESTORE" and "--confirm=RESTORE" behave the same.
-func parse(arguments []string) (string, map[string]string) {
+// parse splits the positional arguments from the long flags the CLI accepts,
+// so "--confirm RESTORE" and "--confirm=RESTORE" behave the same.
+func parse(arguments []string) ([]string, map[string]string) {
 	flags := map[string]string{}
-	positional := ""
+	positional := []string{}
 	for index := 0; index < len(arguments); index++ {
 		argument := arguments[index]
 		if !strings.HasPrefix(argument, "--") {
-			if positional == "" {
-				positional = argument
-			}
+			positional = append(positional, argument)
 			continue
 		}
 		name := strings.TrimPrefix(argument, "--")
@@ -141,6 +150,32 @@ func restoreArchive(ctx context.Context, archivePath string, flags map[string]st
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Restore refused/failed: "+err.Error())
+		os.Exit(exitFailure)
+	}
+	emit(result)
+}
+
+// encryptStorage converts a stopped deployment's plaintext SQLite database or a
+// pre-v1.46.0 legacy ZIP backup into the encrypted format. The source is never
+// modified, which is why the conversion is a separate explicit command.
+func encryptStorage(ctx context.Context, kind, source, destination string) {
+	key, err := db.KeyBytes(os.Getenv("VIDORA_DATABASE_KEY"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, encryptFailMsg)
+		os.Exit(exitFailure)
+	}
+	var result legacy.Result
+	switch kind {
+	case "database":
+		result, err = legacy.ConvertDatabase(ctx, source, destination, key)
+	case "archive":
+		result, err = legacy.ConvertArchive(ctx, source, destination, key, version.Version)
+	default:
+		fmt.Fprintln(os.Stderr, "vidora-archive: kind must be database or archive")
+		os.Exit(exitUsage)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, encryptFailMsg)
 		os.Exit(exitFailure)
 	}
 	emit(result)

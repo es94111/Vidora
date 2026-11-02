@@ -33,7 +33,7 @@ func refuse(message string) error { return &Refusal{Message: message} }
 
 // RestoreIntentBusy is the operator-facing text an online restore returns while
 // a previous one is still pending manual rollback.
-const RestoreIntentBusy = "上一次線上還原未完成，請先執行 python -m vidora.restore --recover 復原後再試。"
+const RestoreIntentBusy = "上一次線上還原未完成，請先執行 vidora-archive recover 復原後再試。"
 
 // RestoreJobsBusy is returned when a processing job still owns the pipeline.
 const RestoreJobsBusy = "背景處理工作執行中，請等待工作完成或取消後再執行還原。"

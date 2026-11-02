@@ -1,5 +1,5 @@
 {
- "generated_by": "scripts/export_migrations.py",
+ "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
  "latest_version": 43,
  "placeholders": {
   "now": "{{now}}",
