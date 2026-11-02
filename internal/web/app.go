@@ -257,6 +257,9 @@ func (s *Server) apiGet(w http.ResponseWriter, r *http.Request, path string) {
 	case "/api/user/login-activity":
 		s.apiUserLoginActivity(w, r)
 		return
+	case "/api/user/history":
+		s.apiUserHistory(w, r)
+		return
 	}
 	if !s.requireAPIAccess(w, r) {
 		return
@@ -280,6 +283,9 @@ func (s *Server) apiGet(w http.ResponseWriter, r *http.Request, path string) {
 		return
 	case "/api/lexicon":
 		s.apiLexicon(w, r)
+		return
+	case "/api/correction-lexicon":
+		s.apiCorrectionLexicon(w, r)
 		return
 	case "/api/jobs":
 		s.apiJobsList(w, r)
@@ -309,6 +315,12 @@ func (s *Server) apiGet(w http.ResponseWriter, r *http.Request, path string) {
 			return
 		}
 	}
+	if rest, ok := strings.CutPrefix(path, "/api/chat/generations/"); ok && rest != "" {
+		if generationID, cancel, ok := chatGenerationPath(path); ok && !cancel {
+			s.apiChatGeneration(w, r, generationID)
+			return
+		}
+	}
 	if rest, ok := strings.CutPrefix(path, "/api/videos/"); ok && rest != "" {
 		segments := strings.Split(rest, "/")
 		if len(segments) == 2 {
@@ -321,10 +333,12 @@ func (s *Server) apiGet(w http.ResponseWriter, r *http.Request, path string) {
 				return
 			}
 		}
-		if len(segments) == 1 {
-			s.apiVideoItem(w, r, segments[0])
+		if len(segments) > 1 {
+			s.videoGet(w, r, segments[0], segments[1:])
 			return
 		}
+		s.apiVideoItem(w, r, segments[0])
+		return
 	}
 	s.notFound(w, r)
 }
@@ -351,6 +365,12 @@ func (s *Server) apiPost(w http.ResponseWriter, r *http.Request, path string) {
 	case "/api/videos":
 		s.apiCreateVideo(w, r)
 		return
+	case "/api/lexicon":
+		s.apiSaveLexicon(w, r)
+		return
+	case "/api/correction-lexicon":
+		s.apiSaveCorrectionLexicon(w, r)
+		return
 	}
 	if videoID, shareID, ok := sharePath(path, "/api/videos/"); ok {
 		s.shareManagement(w, r, videoID, shareID)
@@ -360,9 +380,22 @@ func (s *Server) apiPost(w http.ResponseWriter, r *http.Request, path string) {
 		s.folderShareManagement(w, r, folderID, shareID)
 		return
 	}
+	if rest, ok := strings.CutPrefix(path, "/api/chat/generations/"); ok && rest != "" {
+		if generationID, cancel, ok := chatGenerationPath(path); ok && cancel {
+			s.apiCancelChatGeneration(w, r, generationID)
+			return
+		}
+	}
 	if rest, ok := strings.CutPrefix(path, "/api/videos/move-undos/"); ok {
 		if undoID, ok := strings.CutSuffix(rest, "/undo"); ok && !strings.Contains(undoID, "/") {
 			s.apiUndoMove(w, r, undoID)
+			return
+		}
+	}
+	if rest, ok := strings.CutPrefix(path, "/api/videos/"); ok {
+		parts := strings.Split(rest, "/")
+		if len(parts) > 1 && parts[0] != "" {
+			s.videoPost(w, r, parts[0], parts[1:])
 			return
 		}
 	}
@@ -391,9 +424,16 @@ func (s *Server) apiPut(w http.ResponseWriter, r *http.Request, path string) {
 			return
 		}
 	}
-	if rest, ok := strings.CutPrefix(path, "/api/videos/"); ok && rest != "" && !strings.Contains(rest, "/") {
-		s.apiUpdateVideo(w, r, rest)
-		return
+	if rest, ok := strings.CutPrefix(path, "/api/videos/"); ok && rest != "" {
+		if !strings.Contains(rest, "/") {
+			s.apiUpdateVideo(w, r, rest)
+			return
+		}
+		parts := strings.Split(rest, "/")
+		if parts[0] != "" {
+			s.videoPut(w, r, parts[0], parts[1:])
+			return
+		}
 	}
 	s.notFound(w, r)
 }
@@ -418,15 +458,19 @@ func (s *Server) apiDelete(w http.ResponseWriter, r *http.Request, path string) 
 		s.apiDeleteFolder(w, r, rest)
 		return
 	}
-	if rest, ok := strings.CutPrefix(path, "/api/videos/"); ok && rest != "" && !strings.Contains(rest, "/") {
-		s.apiDeleteVideo(w, r, rest)
-		return
+	if rest, ok := strings.CutPrefix(path, "/api/videos/"); ok && rest != "" {
+		if videoID, ok := strings.CutSuffix(rest, "/chat"); ok && videoID != "" && !strings.Contains(videoID, "/") {
+			s.apiClearChat(w, r, videoID)
+			return
+		}
+		if !strings.Contains(rest, "/") {
+			s.apiDeleteVideo(w, r, rest)
+			return
+		}
 	}
 	s.notFound(w, r)
 }
 
-// sharePath splits /api/{kind}/{id}/shares/{share}. A link id may be empty,
-// which is Python's optional group for the collection path.
 // sharePath splits /api/{videos|folders}/{id}/shares[/{shareID}]. The
 // collection form lists or creates links; the item form updates or revokes one.
 func sharePath(path, prefix string) (string, string, bool) {
@@ -581,6 +625,24 @@ func (s *Server) apiUserLoginActivity(w http.ResponseWriter, r *http.Request) {
 		"events": listed,
 		"days":   account.ActivityLookbackDays,
 	})
+}
+
+// apiUserHistory is GET /api/user/history: the viewer's resumable shared links.
+func (s *Server) apiUserHistory(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.requireSession(w, r)
+	if !ok {
+		return
+	}
+	items := []map[string]any{}
+	if s.shares != nil {
+		var err error
+		items, err = s.shares.History(r.Context(), session.Email)
+		if err != nil {
+			s.writeError(w, http.StatusInternalServerError, MessageInternal)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 // loginActivityEventLimit is login_activity.EVENT_LIMIT.

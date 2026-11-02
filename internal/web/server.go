@@ -39,6 +39,7 @@ import (
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/transport"
+	"github.com/es94111/vidora/internal/usage"
 )
 
 // Error messages kept byte-identical to vidora/server.py.
@@ -118,6 +119,12 @@ type Options struct {
 	TranscriptionAvailable bool
 	// DataDir holds the temporary audio sample during a transcription test.
 	DataDir string
+	// Usage records every AI request: quota, cost and the activity row. Nil
+	// skips accounting, which only a deployment without a database reaches.
+	Usage *usage.Service
+	// Environment is the deployment's settings map, which resolves the AI
+	// provider when no managed service is configured. Nil reads os.Environ.
+	Environment map[string]string
 	// Logger receives request logs. A discard logger is used when nil.
 	Logger *slog.Logger
 }
@@ -152,6 +159,8 @@ type Server struct {
 	turnstile              *auth.Verifier
 	loginActivity          *account.ActivityStore
 	geoip                  *geoip.Locator
+	usage                  *usage.Service
+	environment            map[string]string
 	aiAvailable            bool
 	visionAvailable        bool
 	transcriptionAvailable bool
@@ -220,6 +229,8 @@ func New(options Options) (*Server, error) {
 		turnstile:              options.Turnstile,
 		loginActivity:          options.LoginActivity,
 		geoip:                  options.GeoIP,
+		usage:                  options.Usage,
+		environment:            options.Environment,
 		aiAvailable:            options.AIAvailable,
 		visionAvailable:        options.VisionAvailable,
 		transcriptionAvailable: options.TranscriptionAvailable,
@@ -239,6 +250,7 @@ func New(options Options) (*Server, error) {
 	}
 	build.Revision = server.revision
 	server.build = build
+	server.registerJobs()
 	server.routes()
 	server.handler = server.withMiddleware(server.withTransport(server.withSecurityHeaders(server.mux)))
 	return server, nil

@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -398,6 +399,14 @@ func numberOf(value any) int64 {
 		return int64(typed)
 	case float64:
 		return int64(typed)
+	case json.Number:
+		if parsed, err := typed.Int64(); err == nil {
+			return parsed
+		}
+		if parsed, err := typed.Float64(); err == nil {
+			return int64(parsed)
+		}
+		return 0
 	case bool:
 		if typed {
 			return 1

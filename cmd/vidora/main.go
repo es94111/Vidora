@@ -33,12 +33,14 @@ import (
 	"github.com/es94111/vidora/internal/costs"
 	"github.com/es94111/vidora/internal/db"
 	"github.com/es94111/vidora/internal/geoip"
+	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/media"
 	"github.com/es94111/vidora/internal/pricing"
 	"github.com/es94111/vidora/internal/quality"
 	"github.com/es94111/vidora/internal/search"
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/usage"
 	"github.com/es94111/vidora/internal/web"
 )
 
@@ -158,6 +160,11 @@ func run() error {
 		})
 		options.LoginActivity = loginActivity
 		options.GeoIP = locator
+		options.Usage = usage.New(handle, options.Shares, options.Costs)
+		options.Environment = settings
+		options.Jobs = jobs.NewService(storeHandle, 0, 0, 0, func(message string) {
+			logger.Info(message)
+		})
 		options.AIAvailable = ai.HasAPIKey(chatProvider)
 		options.VisionAvailable = ai.VisionAvailable(chatProvider, settings)
 		options.TranscriptionAvailable = ai.HasAPIKey(ai.EnvironmentTranscriptionProvider(settings))
@@ -209,6 +216,13 @@ func run() error {
 		return err
 	}
 	defer server.Close()
+
+	// Handlers are registered by web.New, so the worker pool only starts once
+	// every kind has somewhere to go.
+	if options.Jobs != nil {
+		options.Jobs.Start(ctx, true)
+		defer options.Jobs.Stop(10 * time.Second)
+	}
 
 	listener, err := net.Listen("tcp", conf.Listen)
 	if err != nil {

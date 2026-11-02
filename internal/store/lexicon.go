@@ -3,9 +3,16 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"sort"
 	"strings"
+
+	"github.com/es94111/vidora/internal/corrections"
 )
+
+// ErrStaleRevision reports a save based on a revision someone else has already
+// replaced. Python signals it by returning None, which the handler renders as 409.
+var ErrStaleRevision = errors.New("store: stale revision")
 
 // Glossary limits, matching vidora.store's MAX_LEXICON_* constants.
 const (
@@ -152,4 +159,112 @@ func mergeGlossary(account, video []any) []any {
 		entries = append(entries, merged[key])
 	}
 	return entries
+}
+
+// GetCorrectionLexicon reads the account's transcription correction rules.
+//
+// Unlike the glossary the source is compared case-sensitively, so "cat" and
+// "Cat" are two rules and both are returned.
+func (s *Store) GetCorrectionLexicon(ctx context.Context, owner string) (map[string]any, error) {
+	rows, err := s.getRows(ctx,
+		"SELECT source, target, note FROM correction_lexicon WHERE owner = ? ORDER BY source ASC", owner)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]any, 0, len(rows))
+	for _, row := range rows {
+		entries = append(entries, map[string]any{
+			"source": textOf(row["source"]),
+			"target": textOf(row["target"]),
+			"note":   textOf(row["note"]),
+		})
+	}
+	state, err := s.getRow(ctx, "SELECT revision FROM correction_lexicon_state WHERE owner = ?", owner)
+	if err != nil {
+		return nil, err
+	}
+	revision := int64(0)
+	if state != nil {
+		revision = toInt(state["revision"])
+	}
+	return map[string]any{
+		"entries":          entries,
+		"revision":         revision,
+		"limit":            corrections.MaxRules,
+		"max_field_length": corrections.MaxFieldLength,
+	}, nil
+}
+
+// SaveLexicon replaces the account glossary and bumps its revision.
+//
+// It returns ErrStaleRevision when baseRevision is set and no longer current, so
+// two tabs cannot silently overwrite each other.
+func (s *Store) SaveLexicon(ctx context.Context, owner string, entries []any, baseRevision *int64) (map[string]any, error) {
+	cleaned := cleanLexicon(entries)
+	if err := s.storeLexicon(ctx, "lexicon", "lexicon_state", owner, baseRevision, func(tx *sql.Tx, revision int64, now string) error {
+		for _, item := range cleaned {
+			entry := item.(map[string]any)
+			if _, err := tx.ExecContext(ctx,
+				"INSERT INTO lexicon(id, owner, source, target, note, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+				NewUUID(), owner, entry["source"], entry["target"], entry["note"], revision, now, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return s.GetLexicon(ctx, owner)
+}
+
+// SaveCorrectionLexicon replaces the correction rules and bumps their revision.
+func (s *Store) SaveCorrectionLexicon(ctx context.Context, owner string, entries []any, baseRevision *int64) (map[string]any, error) {
+	rules, err := corrections.Clean(entries)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.storeLexicon(ctx, "correction_lexicon", "correction_lexicon_state", owner, baseRevision, func(tx *sql.Tx, revision int64, now string) error {
+		for _, rule := range rules {
+			if _, err := tx.ExecContext(ctx,
+				"INSERT INTO correction_lexicon(id, owner, source, target, note, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+				NewUUID(), owner, rule.Source, rule.Target, rule.Note, revision, now, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return s.GetCorrectionLexicon(ctx, owner)
+}
+
+// storeLexicon is the shared replace-and-bump of both lexicons. The table names
+// are constants from this file, never request data.
+func (s *Store) storeLexicon(ctx context.Context, table, stateTable, owner string, baseRevision *int64,
+	insert func(*sql.Tx, int64, string) error) error {
+	now := s.timestamp()
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		state, err := txRow(ctx, tx, "SELECT revision FROM "+stateTable+" WHERE owner = ?", owner)
+		if err != nil {
+			return err
+		}
+		current := int64(0)
+		if state != nil {
+			current = toInt(state["revision"])
+		}
+		if baseRevision != nil && *baseRevision != current {
+			return ErrStaleRevision
+		}
+		revision := current + 1
+		if _, err := tx.ExecContext(ctx,
+			"INSERT INTO "+stateTable+"(owner, revision, updated_at) VALUES (?, ?, ?) "+
+				"ON CONFLICT(owner) DO UPDATE SET revision = excluded.revision, updated_at = excluded.updated_at",
+			owner, revision, now); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE owner = ?", owner); err != nil {
+			return err
+		}
+		return insert(tx, revision, now)
+	})
 }

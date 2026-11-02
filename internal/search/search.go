@@ -61,6 +61,8 @@ type Service struct {
 	Getenv func(string) string
 	// Now supplies updated_at; tests freeze it.
 	Now func() time.Time
+	// Client sends provider requests; nil uses a timeout-bounded default.
+	Client Doer
 }
 
 // New builds a Service over the management database.

@@ -24,6 +24,7 @@ const (
 	ArchiveSourceSwitch = "source-switch"
 	ArchiveReplace      = "replace"
 	ArchiveManualBatch  = "manual_batch"
+	ArchiveRetranslate  = "retranslate"
 )
 
 // MaxSegmentTextLength bounds one source or translated segment.
