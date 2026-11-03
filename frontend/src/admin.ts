@@ -1235,6 +1235,10 @@ async function loadSection() {
         api(`/api/admin/${section}${query}`, { signal: controller.signal }),
         api("/api/admin/membership/settings", { signal: controller.signal }),
       ]);
+    } else if (section === "google-drive") {
+      // 區塊識別碼是 google-drive，後台路由卻是 gdrive；直接把識別碼當路徑
+      // 會打到不存在的 /api/admin/google-drive（後台 404「找不到後台路徑。」）。
+      data = await api("/api/admin/gdrive", { signal: controller.signal });
     } else data = await api(`/api/admin/${section}${query}`, { signal: controller.signal });
     if (!adminState.authorized || generation !== adminState.generation || section !== adminState.active) return;
     let content: HTMLElement;

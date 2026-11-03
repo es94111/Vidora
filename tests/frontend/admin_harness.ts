@@ -298,6 +298,8 @@ const quality = {
 };
 const updateBase = { configured: true, reachable: true, phase: "idle", message: "尚未檢查更新", can_update: false, app_version: "1.0.0", build_commit: "1234567", current_version: "1.0.0", latest_version: "1.1.0", current_image_id: `sha256:${"a".repeat(64)}`, latest_image_id: `sha256:${"b".repeat(64)}`, checked_at: stamp };
 let updateStatus = { ...updateBase };
+// Google 顯示名稱與同步摘要都是外部字串；摘要刻意用惡意樣本，驗證只當純文字繪製。
+let gdrive = { connected: true, email: "admin@example.test", folder_id: "folder-1", folder_name: "Vidora 影片備份", last_sync_at: stamp, last_sync: malicious, syncing: false, file_count: 3 };
 const requests: AdminHarnessRequestRecord[] = [];
 let session: AdminHarnessSession = { ...admin };
 let fault: AdminHarnessFault | null = null;
@@ -378,6 +380,8 @@ function fixture(path: string, url: URL, method: string | undefined, body: Admin
     }
     return webSearchSettings;
   }
+  if (path === "/api/admin/gdrive") return gdrive;
+  if (path === "/api/admin/gdrive/sync" && method === "POST") return { accepted: true, total: 3 };
   if (path === "/api/admin/retention") {
     if (method === "PUT") retention = { ...retention, ...body } as typeof retention;
     return retention;
@@ -792,7 +796,7 @@ try {
   // re-enables it explicitly. The stored choice also covers later reloads.
   await cdp.evaluate('localStorage.setItem("vidora.admin-auto-refresh", "0"); adminState.autoRefreshMs = 0; scheduleAutoRefresh()');
 
-  for (const section of ["users", "roles", "jobs", "activity", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "updates", "retention", "login-rate-limit", "api-rate-limits", "web-search"]) {
+  for (const section of ["users", "roles", "jobs", "activity", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "updates", "retention", "login-rate-limit", "api-rate-limits", "web-search", "google-drive"]) {
     await cdp.evaluate(`navigate(${JSON.stringify(section)})`);
     assert.equal(await cdp.evaluate('document.querySelector("#pageContent").getAttribute("aria-busy")'), "false");
     assert.equal(await cdp.evaluate('document.querySelector(".failure-state") !== null'), false, `${section} renders`);
@@ -805,6 +809,20 @@ try {
   assert.match(await text("#pageContent"), /SerpKite.*Exa/s);
   assert.match(await text("#pageContent"), /0123456789abcdef/);
   assert.equal(await cdp.evaluate('document.querySelectorAll("#pageContent input[type=password]").length'), 2);
+
+  // 區塊識別碼 google-drive 對應的後台路由是 gdrive：載入與操作都必須打
+  // gdrive 路徑。把識別碼當路徑打會 404「找不到後台路徑。」，而 stub 對未登記
+  // 的路徑回 {}，所以要明確斷言實際請求路徑才能擋住這個回歸。
+  const driveStart = requests.length;
+  await cdp.evaluate("navigate('google-drive')");
+  assert.match(await text("#pageContent"), /已連接：admin@example\.test/);
+  assert.match(await text("#pageContent"), /已備份檔案：3 個/);
+  assert.equal(requests.slice(driveStart).some((row) => row.path === "/api/admin/gdrive"), true, "google-drive section loads through the gdrive route");
+  assert.equal(requests.slice(driveStart).some((row) => row.path === "/api/admin/google-drive"), false, "google-drive is never sent as an API path");
+  await clickText("立即備份影片");
+  await confirm();
+  await waitFor("adminState.pending.size === 0");
+  assert.ok(lastMutation("/api/admin/gdrive/sync"), "the sync button posts the gdrive/sync route");
 
   await cdp.evaluate("navigate('activity')");
   assert.match(await text("#pageContent"), /最近 90 天.*自動清理/s);
