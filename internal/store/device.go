@@ -259,19 +259,28 @@ func (d DeviceSignals) Evidence() map[string]any {
 		}
 	}
 	evidence := map[string]any{
-		"model":               strings.TrimSpace(d.Model),
-		"platform":            strings.Trim(strings.TrimSpace(d.Platform), `"`),
-		"platform_version":    strings.Trim(strings.TrimSpace(d.PlatformVersion), `"`),
-		"arch":                strings.TrimSpace(d.Arch),
-		"bitness":             strings.TrimSpace(d.Bitness),
-		"device_memory":       strings.TrimSpace(d.DeviceMemory),
-		"mobile":              strings.TrimSpace(d.Mobile),
+		"model":               hintValue(d.Model),
+		"platform":            hintValue(d.Platform),
+		"platform_version":    hintValue(d.PlatformVersion),
+		"arch":                hintValue(d.Arch),
+		"bitness":             hintValue(d.Bitness),
+		"device_memory":       hintValue(d.DeviceMemory),
+		"mobile":              hintValue(d.Mobile),
 		"hint_count":          hints,
 		"tls":                 strings.TrimSpace(d.TLSFingerprint),
 		"tls_terminated_here": d.TerminationDirect,
 		"mismatch":            d.Mismatches(),
 	}
 	return evidence
+}
+
+// hintValue strips the structured-header quoting of one Client Hint: values
+// arrive as `"arm"`, and an unreported model is the literal `""`. The stored
+// evidence and every screen then read the same plain values; screens also run
+// their display through this shape because rows recorded before v1.57.4 kept
+// the quotes.
+func hintValue(value string) string {
+	return strings.Trim(strings.TrimSpace(value), `"`)
 }
 
 func (d DeviceSignals) field(key string) string {

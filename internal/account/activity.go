@@ -593,19 +593,11 @@ func activityLocation(geo *geoip.Location) ActivityLocation {
 	}
 }
 
-// locationLabel shows "city · country", falling back to the region.
+// locationLabel shows "city · country", falling back to the region. It is
+// geoip.Label — one implementation, so the device list and the sign-in history
+// render the same label for the same address.
 func locationLabel(country, region, city string) string {
-	primary := city
-	if primary == "" {
-		primary = region
-	}
-	parts := make([]string, 0, 2)
-	for _, part := range []string{primary, country} {
-		if part != "" {
-			parts = append(parts, part)
-		}
-	}
-	return strings.Join(parts, " · ")
+	return geoip.Label(country, region, city)
 }
 
 // parseTimestamp accepts the ISO-8601 variants Python's fromisoformat handles.

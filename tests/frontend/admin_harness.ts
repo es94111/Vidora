@@ -68,6 +68,8 @@ type AdminHarnessActivityRecord = {
   risk?: string;
   reason?: string;
   device?: { browser: string; version: string; os: string; device: string };
+  device_fp?: string;
+  device_signals?: { model?: string; platform?: string; platform_version?: string; arch?: string; bitness?: string; device_memory?: string; mobile?: string; hint_count?: number; tls?: string; mismatch?: string[] };
   question?: string;
   snapshot_time_ms?: number;
   operation?: string;
@@ -203,7 +205,7 @@ const usage = Array.from({ length: 28 }, (_, index) => ({
 }));
 const activity: AdminHarnessActivityRecord[] = [
   { id: "watch-1", type: "watch", owner: "user+tag@example.test", viewer_type: "account", created_at: stamp, updated_at: stamp, status: "paused", video_id: "video-1", video_title: malicious, share_id: "", session_id: "watch-session-1", position: 45, duration: 120, watch_seconds: 30, progress: 37.5 },
-  { id: "login-1", type: "login", owner: "admin@example.test", viewer_type: "account", created_at: stamp, updated_at: stamp, status: "success", ip_address: "203.0.113.10", device_type: "電腦", risk: "warning", reason: "", device: { browser: "Chrome", version: "120.0", os: "macOS", device: "電腦" } },
+  { id: "login-1", type: "login", owner: "admin@example.test", viewer_type: "account", created_at: stamp, updated_at: stamp, status: "success", ip_address: "203.0.113.10", device_type: "電腦", risk: "warning", reason: "", device: { browser: "Chrome", version: "120.0", os: "macOS", device: "電腦" }, device_fp: "fee5274ef17f907c8a476865b1718abd20f72d9cc472438931c256e3e3754b38", device_signals: { model: '""', platform: "macOS", platform_version: "27.2.0", arch: '"arm"', bitness: '"64"', device_memory: "8", mobile: "?0", hint_count: 5, tls: "", mismatch: [] } },
   { id: "ai-1", type: "ai", owner: "anonymous", viewer_type: "anonymous", created_at: stamp, updated_at: stamp, status: "success", video_id: "video-1", video_title: "測試影片", share_id: "share-1", operation: "分享連結提問", kind: "chat", service_name: "主要對話", model: "activity-model", input_tokens: null, output_tokens: 15, total_tokens: null, duration_ms: 1200 },
 ];
 activity[0].event_count = 101;
@@ -298,6 +300,8 @@ const quality = {
 };
 const updateBase = { configured: true, reachable: true, phase: "idle", message: "尚未檢查更新", can_update: false, app_version: "1.0.0", build_commit: "1234567", current_version: "1.0.0", latest_version: "1.1.0", current_image_id: `sha256:${"a".repeat(64)}`, latest_image_id: `sha256:${"b".repeat(64)}`, checked_at: stamp };
 let updateStatus = { ...updateBase };
+// Google 顯示名稱與同步摘要都是外部字串；摘要刻意用惡意樣本，驗證只當純文字繪製。
+let gdrive = { connected: true, email: "admin@example.test", folder_id: "folder-1", folder_name: "Vidora 影片備份", last_sync_at: stamp, last_sync: malicious, syncing: false, file_count: 3 };
 const requests: AdminHarnessRequestRecord[] = [];
 let session: AdminHarnessSession = { ...admin };
 let fault: AdminHarnessFault | null = null;
@@ -378,6 +382,8 @@ function fixture(path: string, url: URL, method: string | undefined, body: Admin
     }
     return webSearchSettings;
   }
+  if (path === "/api/admin/gdrive") return gdrive;
+  if (path === "/api/admin/gdrive/sync" && method === "POST") return { accepted: true, total: 3 };
   if (path === "/api/admin/retention") {
     if (method === "PUT") retention = { ...retention, ...body } as typeof retention;
     return retention;
@@ -792,7 +798,7 @@ try {
   // re-enables it explicitly. The stored choice also covers later reloads.
   await cdp.evaluate('localStorage.setItem("vidora.admin-auto-refresh", "0"); adminState.autoRefreshMs = 0; scheduleAutoRefresh()');
 
-  for (const section of ["users", "roles", "jobs", "activity", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "updates", "retention", "login-rate-limit", "api-rate-limits", "web-search"]) {
+  for (const section of ["users", "roles", "jobs", "activity", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "updates", "retention", "login-rate-limit", "api-rate-limits", "web-search", "google-drive"]) {
     await cdp.evaluate(`navigate(${JSON.stringify(section)})`);
     assert.equal(await cdp.evaluate('document.querySelector("#pageContent").getAttribute("aria-busy")'), "false");
     assert.equal(await cdp.evaluate('document.querySelector(".failure-state") !== null'), false, `${section} renders`);
@@ -805,6 +811,20 @@ try {
   assert.match(await text("#pageContent"), /SerpKite.*Exa/s);
   assert.match(await text("#pageContent"), /0123456789abcdef/);
   assert.equal(await cdp.evaluate('document.querySelectorAll("#pageContent input[type=password]").length'), 2);
+
+  // 區塊識別碼 google-drive 對應的後台路由是 gdrive：載入與操作都必須打
+  // gdrive 路徑。把識別碼當路徑打會 404「找不到後台路徑。」，而 stub 對未登記
+  // 的路徑回 {}，所以要明確斷言實際請求路徑才能擋住這個回歸。
+  const driveStart = requests.length;
+  await cdp.evaluate("navigate('google-drive')");
+  assert.match(await text("#pageContent"), /已連接：admin@example\.test/);
+  assert.match(await text("#pageContent"), /已備份檔案：3 個/);
+  assert.equal(requests.slice(driveStart).some((row) => row.path === "/api/admin/gdrive"), true, "google-drive section loads through the gdrive route");
+  assert.equal(requests.slice(driveStart).some((row) => row.path === "/api/admin/google-drive"), false, "google-drive is never sent as an API path");
+  await clickText("立即備份影片");
+  await confirm();
+  await waitFor("adminState.pending.size === 0");
+  assert.ok(lastMutation("/api/admin/gdrive/sync"), "the sync button posts the gdrive/sync route");
 
   await cdp.evaluate("navigate('activity')");
   assert.match(await text("#pageContent"), /最近 90 天.*自動清理/s);
@@ -848,6 +868,13 @@ try {
   await cdp.evaluate("closeDetail()");
   await clickText("詳情", "tbody tr:nth-child(2)");
   assert.match(await text("#detailContent"), /203\.0\.113\.10.*Chrome 120\.0.*macOS/s);
+  // Client Hints 存的是 structured header 引號字串（型號未回報時甚至是 ""）；
+  // 詳情必須顯示去引號後的值，不能把 `"arm" "64"-bit` 這類原始字串漏給使用者。
+  const signalField = (label: string) =>
+    `[...document.querySelectorAll("#detailContent dd")].find(node => node.previousElementSibling.textContent === ${JSON.stringify(label)}).textContent`;
+  assert.equal(await cdp.evaluate(signalField("硬體型號")), "瀏覽器未回報");
+  assert.equal(await cdp.evaluate(signalField("平台 / 版本")), "macOS 27.2.0");
+  assert.equal(await cdp.evaluate(signalField("架構 / 記憶體")), "arm 64-bit · 8 GB");
   await cdp.evaluate("closeDetail()");
   await clickText("詳情", "tbody tr:nth-child(3)");
   assert.match(await text("#detailContent"), /匿名訪客.*分享連結提問.*activity-model/s);
@@ -908,8 +935,11 @@ try {
   const autoStart = requests.length;
   await cdp.evaluate("adminState.autoRefreshMs = 150; scheduleAutoRefresh()");
   await waitRequest((row, index) => index >= autoStart && row.path === "/api/admin/users");
-  assert.equal(await cdp.evaluate('document.querySelector("#refreshButton").disabled'), false, "auto refresh leaves the manual button enabled");
+  // 先停表並等載入收尾再斷言：loadSection 載入中本來就會暫時停用「重新整理」
+  // （手動重新整理也一樣），request 一送達就斷言會撞上這個過渡狀態。
   await cdp.evaluate("adminState.autoRefreshMs = 0; scheduleAutoRefresh()");
+  await waitFor('document.querySelector("#pageContent").getAttribute("aria-busy") === "false"');
+  assert.equal(await cdp.evaluate('document.querySelector("#refreshButton").disabled'), false, "auto refresh leaves the manual button enabled");
   await sleep(300);
   // Unsubmitted filter input defers the reload instead of being wiped by it.
   await cdp.evaluate('document.querySelector("#pageContent .filter-bar input[name=q]").value = "draft"');

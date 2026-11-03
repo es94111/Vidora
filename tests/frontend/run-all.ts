@@ -81,7 +81,8 @@ const cases: RunAllCase[] = [
     name: "admin console",
     file: "admin_harness.ts",
     expect: "ADMIN_FRONTEND_HARNESS_OK",
-    timeout: 60_000,
+    // Chromium 啟動加全套後台流程在忙碌機器上常態 45–60 秒，時限留 2 倍餘裕。
+    timeout: 120_000,
   },
   {
     name: "chapters and player controls",

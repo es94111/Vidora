@@ -314,7 +314,7 @@ func parseIPWhoIs(payload map[string]any) Location {
 	result.City = text(payload["city"])
 	result.Latitude = bounded(payload["latitude"], -90, 90)
 	result.Longitude = bounded(payload["longitude"], -180, 180)
-	result.Label = label(result.Country, result.Region, result.City)
+	result.Label = Label(result.Country, result.Region, result.City)
 	return result
 }
 
@@ -327,19 +327,25 @@ func parseIPInfo(payload map[string]any) Location {
 		result.Latitude = bounded(location[0], -90, 90)
 		result.Longitude = bounded(location[1], -180, 180)
 	}
-	result.Label = label(result.Country, result.Region, result.City)
+	result.Label = Label(result.Country, result.Region, result.City)
 	return result
 }
 
-func label(country, region, city string) string {
-	parts := make([]string, 0, 3)
-	for _, part := range []string{city, region, country} {
+// Label renders the display label every account screen shows for one location:
+// "city · country", falling back to the region when the city is unknown. The
+// format is pinned by the auth.json activity.labels fixture (captured from
+// vidora/account.py v1.46.0); account.locationLabel delegates here so the
+// device list and the sign-in history cannot drift apart again.
+func Label(country, region, city string) string {
+	primary := city
+	if primary == "" {
+		primary = region
+	}
+	parts := make([]string, 0, 2)
+	for _, part := range []string{primary, country} {
 		if part != "" {
 			parts = append(parts, part)
 		}
-	}
-	if len(parts) > 2 {
-		parts = parts[:2]
 	}
 	return strings.Join(parts, " · ")
 }

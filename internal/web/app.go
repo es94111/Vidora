@@ -721,10 +721,12 @@ func (s *Server) deviceSessions(ctx context.Context, session *auth.Session) ([]a
 
 func (s *Server) devicePayload(ctx context.Context, row store.DeviceSession, currentJTI string) map[string]any {
 	payload := map[string]any{
-		"jti":            row.JTI,
-		"current":        row.JTI == currentJTI,
-		"user_agent":     row.UserAgent,
-		"device":         store.DescribeAgent(row.UserAgent),
+		"jti":        row.JTI,
+		"current":    row.JTI == currentJTI,
+		"user_agent": row.UserAgent,
+		// .Payload() carries the lowercase keys the UI reads; the bare struct
+		// marshals PascalCase and renders 「未知瀏覽器 · 未知系統」 instead.
+		"device":         store.DescribeAgent(row.UserAgent).Payload(),
 		"ip_address":     row.IPAddress,
 		"created_at":     row.CreatedAt,
 		"last_active_at": row.LastActiveAt,
