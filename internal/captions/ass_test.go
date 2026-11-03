@@ -87,6 +87,39 @@ func TestAssStyleColumns(t *testing.T) {
 	}
 }
 
+func TestLegacySettingsBlobs(t *testing.T) {
+	// A settings blob from before the nine-grid and before later fields
+	// existed: the position choice maps onto its alignment, missing fields
+	// fall back to the schema defaults, and stored strings are coerced the way
+	// the Python validators did.
+	style := cleanStyleValues(map[string]any{
+		"position": "top", "font_size": "30", "bold": "yes",
+		"font_family": "Noto Sans TC, Sans",
+	})
+	if got := style["caption_alignment"]; got != 8 {
+		t.Errorf("caption_alignment = %v, want 8 from the legacy top position", got)
+	}
+	if got := style["font_size"]; got != 30 {
+		t.Errorf("font_size = %v, want the stored string coerced to 30", got)
+	}
+	if got := style["bold"]; got != true {
+		t.Errorf("bold = %v, want true", got)
+	}
+	if got := style["margin_v"]; got != 55 {
+		t.Errorf("margin_v = %v, want the schema default", got)
+	}
+	columns := assStyleColumns(style)
+	if got := columns["Alignment"]; got != 8 {
+		t.Errorf("Alignment = %v, want 8", got)
+	}
+	if got := columns["Fontsize"]; got != 57 {
+		t.Errorf("Fontsize = %v, want 57 (30 x 1.9)", got)
+	}
+	if got := columns["Fontname"]; got != "Noto Sans TC Sans" {
+		t.Errorf("Fontname = %v, want the comma stripped", got)
+	}
+}
+
 func TestExportAssBraces(t *testing.T) {
 	segments := []map[string]any{
 		{"start_ms": 0, "end_ms": 1000, "source_text": "字{級}測試", "translated_text": ""},
