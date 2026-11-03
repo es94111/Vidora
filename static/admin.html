@@ -89,7 +89,7 @@
       <div class="page-wrap">
         <div class="page-heading">
           <div><p class="eyebrow" id="sectionEyebrow">CONTROL CENTER</p><h1 id="pageTitle" tabindex="-1">總覽</h1><p class="page-description" id="pageDescription"></p></div>
-          <div class="page-actions"><button class="button secondary" id="refreshButton" type="button"><span aria-hidden="true">↻</span> 重新整理</button><button class="button primary" id="createButton" type="button" hidden>新增</button></div>
+          <div class="page-actions"><button class="button secondary" id="refreshButton" type="button"><span aria-hidden="true">↻</span> 重新整理</button><label class="auto-refresh" for="autoRefreshSelect">自動重新整理<select id="autoRefreshSelect"><option value="0">關閉</option><option value="15">每 15 秒</option><option value="30" selected>每 30 秒</option><option value="60">每 1 分鐘</option><option value="300">每 5 分鐘</option></select></label><button class="button primary" id="createButton" type="button" hidden>新增</button></div>
         </div>
         <p class="page-notice" id="pageNotice" role="alert" hidden></p>
         <section class="page-content" id="pageContent" aria-labelledby="pageTitle" aria-busy="false"></section>

@@ -788,6 +788,9 @@ try {
   assert.match(await text("#pageContent"), /96\.43%/);
   assert.equal(await cdp.evaluate('document.querySelectorAll(".trend-column").length'), 2);
   assert.match(await text(".chart-data"), /2026-06-14.*12.*1/);
+  // Pin 自動重新整理 off for the request-count assertions below; its own block
+  // re-enables it explicitly. The stored choice also covers later reloads.
+  await cdp.evaluate('localStorage.setItem("vidora.admin-auto-refresh", "0"); adminState.autoRefreshMs = 0; scheduleAutoRefresh()');
 
   for (const section of ["users", "roles", "jobs", "activity", "services", "keys", "usage", "costs", "quality", "pricing", "budgets", "alerts", "backups", "errors", "audit", "health", "updates", "retention", "login-rate-limit", "api-rate-limits", "web-search"]) {
     await cdp.evaluate(`navigate(${JSON.stringify(section)})`);
@@ -892,6 +895,49 @@ try {
   await cdp.evaluate('window.VidoraTime.set("Asia/Taipei")');
   await waitFor('document.querySelector("#pageContent").getAttribute("aria-busy") === "false"');
   assert.match(await text("#pageContent"), /完成時間（台灣時間）/);
+
+  // --- 自動重新整理 reloads on its own and never replaces the manual button ---
+  await cdp.evaluate("navigate('users')");
+  await waitFor('document.querySelector("#pageContent").getAttribute("aria-busy") === "false"');
+  assert.equal(await cdp.evaluate('document.querySelector("#refreshButton").hidden'), false, "the manual 重新整理 button stays");
+  await cdp.evaluate('localStorage.removeItem("vidora.admin-auto-refresh")');
+  assert.equal(await cdp.evaluate("storedAutoRefreshSeconds()"), 30, "auto refresh defaults to every 30 秒");
+  await cdp.evaluate('(() => { const select = document.querySelector("#autoRefreshSelect"); select.value = "15"; select.dispatchEvent(new Event("change")); })()');
+  assert.equal(await cdp.evaluate("adminState.autoRefreshMs"), 15000, "the picker drives the timer");
+  assert.equal(await cdp.evaluate('localStorage.getItem("vidora.admin-auto-refresh")'), "15", "the interval choice is remembered");
+  const autoStart = requests.length;
+  await cdp.evaluate("adminState.autoRefreshMs = 150; scheduleAutoRefresh()");
+  await waitRequest((row, index) => index >= autoStart && row.path === "/api/admin/users");
+  assert.equal(await cdp.evaluate('document.querySelector("#refreshButton").disabled'), false, "auto refresh leaves the manual button enabled");
+  await cdp.evaluate("adminState.autoRefreshMs = 0; scheduleAutoRefresh()");
+  await sleep(300);
+  // Unsubmitted filter input defers the reload instead of being wiped by it.
+  await cdp.evaluate('document.querySelector("#pageContent .filter-bar input[name=q]").value = "draft"');
+  const blockedStart = requests.length;
+  await cdp.evaluate("adminState.autoRefreshMs = 150; scheduleAutoRefresh()");
+  await sleep(600);
+  assert.equal(requests.slice(blockedStart).some((row) => row.path === "/api/admin/users"), false, "unsubmitted filter input defers auto refresh");
+  await cdp.evaluate('document.querySelector("#pageContent .filter-bar input[name=q]").value = ""');
+  await waitRequest((row, index) => index >= blockedStart && row.path === "/api/admin/users");
+  await cdp.evaluate("adminState.autoRefreshMs = 0; scheduleAutoRefresh()");
+  await sleep(300);
+  // An open editor defers it the same way, so typing is never interrupted.
+  await cdp.evaluate("openUserEditor()");
+  await waitFor('document.querySelector("#editorDialog").open');
+  const editorStart = requests.length;
+  await cdp.evaluate("adminState.autoRefreshMs = 150; scheduleAutoRefresh()");
+  await sleep(600);
+  assert.equal(requests.slice(editorStart).some((row) => row.path === "/api/admin/users"), false, "an open editor defers auto refresh");
+  await cdp.evaluate("closeEditor(); adminState.autoRefreshMs = 0; scheduleAutoRefresh()");
+  await sleep(300);
+  // 關閉 stops the timer, and the manual button keeps reloading on demand.
+  await cdp.evaluate('(() => { const select = document.querySelector("#autoRefreshSelect"); select.value = "0"; select.dispatchEvent(new Event("change")); })()');
+  assert.equal(await cdp.evaluate("adminState.autoRefreshMs"), 0, "關閉 turns auto refresh off");
+  const manualStart = requests.length;
+  await sleep(500);
+  assert.equal(requests.slice(manualStart).some((row) => row.path === "/api/admin/users"), false, "關閉 leaves the page quiet");
+  await cdp.evaluate('document.querySelector("#refreshButton").click()');
+  await waitRequest((row, index) => index >= manualStart && row.path === "/api/admin/users");
 
   updateStatus = { ...updateBase, configured: false, reachable: false, phase: "unavailable", message: "尚未啟用網頁更新" };
   await cdp.evaluate("navigate('updates')");
