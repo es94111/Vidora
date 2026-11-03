@@ -364,15 +364,10 @@ func openDatabase(ctx context.Context, conf config.Config, logger *slog.Logger) 
 			return nil, nil, nil, fmt.Errorf(
 				"資料庫版本 v%d 比程式支援的 v%d 新，請先升級 Vidora", version, manifest.LatestVersion)
 		}
-		if version < manifest.LatestVersion {
-			// The Go build only creates fresh schemas; the in-place upgrader
-			// shipped with v1.45.0 and was removed afterwards.
-			handle.Close()
-			return nil, nil, nil, fmt.Errorf(
-				"資料庫版本 v%d 比程式要求的 v%d 舊：請先以 es94111/vidora:v1.45.0 啟動一次，待它升級到 v%d 後再改用此版本",
-				version, manifest.LatestVersion, manifest.LatestVersion)
-		}
-	} else if _, err := store.Apply(ctx, handle); err != nil {
+	}
+	// Apply creates fresh schemas step by step and brings a populated database
+	// through the pending steps that are safe to replay on existing rows.
+	if _, err := store.Apply(ctx, handle); err != nil {
 		handle.Close()
 		return nil, nil, nil, fmt.Errorf("資料庫遷移失敗 %s：%w", conf.DatabasePath(), err)
 	}

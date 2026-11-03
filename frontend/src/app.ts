@@ -4380,13 +4380,17 @@ function updateAskTimeBadge() {
   const fixed = askFixedTime();
   const timeMs = fixed !== null ? fixed : ($<HTMLVideoElement>("#videoPlayer").currentTime || 0) * 1000;
   const badge = $<HTMLButtonElement>("#askTimeBadge");
-  badge.textContent = fixed !== null ? `固定 ${formatTime(timeMs)}` : formatTime(timeMs);
-  badge.title = fixed !== null
+  const text = fixed !== null ? `固定 ${formatTime(timeMs)}` : formatTime(timeMs);
+  const title = fixed !== null
     ? "點一下回到固定的時間"
     : "跟著目前播放時間；擷取畫面後會固定在該時間";
-  badge.disabled = fixed === null;
+  // Called on every timeupdate; only rewrite the badge when it actually changed.
+  if (badge.textContent !== text) badge.textContent = text;
+  if (badge.title !== title) badge.title = title;
+  const disabled = fixed === null;
+  if (badge.disabled !== disabled) badge.disabled = disabled;
   const reset = $<HTMLButtonElement>("#askResetTimeButton");
-  if (reset) reset.hidden = fixed === null;
+  if (reset && reset.hidden !== disabled) reset.hidden = disabled;
 }
 
 async function updateVideo(values: AppVideoUpdate, successMessage: string = "已儲存") {

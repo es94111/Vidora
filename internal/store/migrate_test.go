@@ -130,6 +130,68 @@ func TestApplyRefusesPopulatedVersionZero(t *testing.T) {
 	}
 }
 
+// TestApplyUpgradesPopulatedDatabaseThroughInPlaceSteps covers the path every
+// existing deployment takes on upgrade: a populated database at v45 (the schema
+// the frozen Python upgrader last produced) must reach v46 through the pending
+// step flagged safe for existing rows, and the upgraded schema must be
+// identical to what a fresh build produces.
+func TestApplyUpgradesPopulatedDatabaseThroughInPlaceSteps(t *testing.T) {
+	ctx := context.Background()
+	handle, _ := openStore(t)
+	if _, err := store.Apply(ctx, handle); err != nil {
+		t.Fatalf("apply migrations: %v", err)
+	}
+	// Roll the schema back to v45: drop the v46 indexes and its version row so
+	// the database looks exactly like one v1.45.0 last upgraded.
+	for _, name := range []string{"idx_segments_video_ordinal", "idx_translation_cues_video_ordinal",
+		"idx_version_translation_cues", "idx_processing_jobs_queued", "idx_processing_jobs_running"} {
+		if _, err := handle.ExecContext(ctx, "DROP INDEX "+name); err != nil {
+			t.Fatalf("drop %s: %v", name, err)
+		}
+	}
+	if _, err := handle.ExecContext(ctx, "DELETE FROM schema_migrations WHERE version = 46"); err != nil {
+		t.Fatalf("roll back version row: %v", err)
+	}
+	version, err := store.CurrentVersion(ctx, handle)
+	if err != nil || version != 45 {
+		t.Fatalf("rolled-back version = %d (%v), want 45", version, err)
+	}
+
+	applied, err := store.Apply(ctx, handle)
+	if err != nil {
+		t.Fatalf("in-place upgrade must apply the step flagged safe: %v", err)
+	}
+	if len(applied) != 1 || applied[0] != 46 {
+		t.Fatalf("applied %v, want exactly [46]", applied)
+	}
+	version, err = store.CurrentVersion(ctx, handle)
+	if err != nil || version != 46 {
+		t.Fatalf("upgraded version = %d (%v), want 46", version, err)
+	}
+
+	upgraded, err := store.SchemaFingerprint(ctx, handle)
+	if err != nil {
+		t.Fatalf("read upgraded schema: %v", err)
+	}
+	freshHandle, _ := openStore(t)
+	if _, err := store.Apply(ctx, freshHandle); err != nil {
+		t.Fatalf("build fresh schema: %v", err)
+	}
+	fresh, err := store.SchemaFingerprint(ctx, freshHandle)
+	if err != nil {
+		t.Fatalf("read fresh schema: %v", err)
+	}
+	if len(upgraded) != len(fresh) {
+		t.Fatalf("schema object count: upgraded %d, fresh %d", len(upgraded), len(fresh))
+	}
+	for index := range fresh {
+		if upgraded[index] != fresh[index] {
+			t.Fatalf("upgraded schema differs from fresh build at %d:\n fresh:    %s\n upgraded: %s",
+				index, fresh[index], upgraded[index])
+		}
+	}
+}
+
 func TestPlaceholdersBecomeConcreteValues(t *testing.T) {
 	ctx := context.Background()
 	handle, _ := openStore(t)

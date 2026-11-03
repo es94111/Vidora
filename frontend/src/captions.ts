@@ -424,17 +424,46 @@ interface CaptionsGlobalApi {
     return value.id != null || value.ordinal != null ? [value] : [];
   }
 
+  // Per-array lookup tables so playback ticks do not re-scan layout rows.
+  // Layout rows are replaced (never mutated in place) by the hosts, so the
+  // first-match semantics of the original scans stay exact.
+  interface LayoutCueIndex {
+    byId: Map<string, CaptionsLayoutItem>;
+    byOrdinal: Map<string, CaptionsLayoutItem>;
+    byOrdinalBare: Map<string, CaptionsLayoutItem>;
+    anonymous: boolean;
+  }
+  const layoutCueIndices = new WeakMap<object, LayoutCueIndex>();
+
+  function layoutCueIndex(items: CaptionsLayoutItem[]): LayoutCueIndex {
+    const cached = layoutCueIndices.get(items);
+    if (cached) return cached;
+    const index: LayoutCueIndex = { byId: new Map(), byOrdinal: new Map(), byOrdinalBare: new Map(), anonymous: items.length > 0 };
+    for (const item of items) {
+      if (!item) { index.anonymous = false; continue; }
+      const id = String(item.cue_id ?? item.id ?? "");
+      if (!index.byId.has(id)) index.byId.set(id, item);
+      if (item.ordinal != null) {
+        const ordinal = String(item.ordinal);
+        if (!index.byOrdinal.has(ordinal)) index.byOrdinal.set(ordinal, item);
+        if (item.cue_id == null && item.id == null && !index.byOrdinalBare.has(ordinal)) index.byOrdinalBare.set(ordinal, item);
+      }
+      if (item.id != null || item.cue_id != null || item.ordinal != null) index.anonymous = false;
+    }
+    layoutCueIndices.set(items, index);
+    return index;
+  }
+
   function layoutCueFor(segment: CaptionsSegment | null | undefined, index: number, layout: CaptionsLayoutValue): CaptionsLayoutItem | null {
     const items = layoutItems(layout);
     const id = segment?.id ?? segment?.cue_id;
     const ordinal = segment?.ordinal;
-    let match = items.find((item) => item && id != null && String(item.cue_id ?? item.id ?? "") === String(id));
+    const lookup = layoutCueIndex(items);
+    let match = id != null ? lookup.byId.get(String(id)) || null : null;
     if (!match && ordinal != null) {
-      match = items.find((item) => item && item.ordinal != null
-        && (id == null || (item.cue_id == null && item.id == null)) && String(item.ordinal) === String(ordinal));
+      match = (id == null ? lookup.byOrdinal : lookup.byOrdinalBare).get(String(ordinal)) || null;
     }
-    if (!match && items[index] && items.every((item) => item
-      && item.id == null && item.cue_id == null && item.ordinal == null)) match = items[index];
+    if (!match && items[index] && lookup.anonymous) match = items[index];
     return match || null;
   }
 
@@ -451,15 +480,43 @@ interface CaptionsGlobalApi {
       ? data!.mode as CaptionsDisplayMode : captionMode(data?.settings, data?.layout);
   }
 
+  // Playback ticks re-select the active cue every ~250 ms. Remembering the last
+  // hit keeps steady-state selection at O(1); the exact first-match scan remains
+  // the fallback, so out-of-order payloads behave as before. Generated caption
+  // segments and translation cues are time-ordered and non-overlapping.
+  interface ActiveCueCache { index: number; from: number; until: number }
+  const activeCueCaches = new WeakMap<object, ActiveCueCache>();
+
+  function findActiveIndex<T extends CaptionsTiming>(items: T[], milliseconds: number, durationMs: number | undefined): number {
+    const active = (cue: T) => milliseconds >= cue.start_ms && (milliseconds < cue.end_ms
+      || (milliseconds === durationMs && milliseconds === cue.end_ms));
+    const cached = activeCueCaches.get(items);
+    if (cached) {
+      if (cached.index >= 0) {
+        if (cached.index < items.length && active(items[cached.index])) return cached.index;
+      } else if (milliseconds >= cached.from && milliseconds < cached.until && milliseconds !== durationMs) return -1;
+    }
+    const index = items.findIndex(active);
+    if (index >= 0) {
+      activeCueCaches.set(items, { index, from: milliseconds, until: milliseconds });
+      return index;
+    }
+    // A miss holds until the next cue could begin; cues that already ended stay
+    // inactive, except the exact end-of-duration edge which forces a rescan.
+    let until = Infinity;
+    for (const cue of items) if (cue && cue.start_ms > milliseconds && cue.start_ms < until) until = cue.start_ms;
+    activeCueCaches.set(items, { index: -1, from: milliseconds, until });
+    return -1;
+  }
+
   /** A renderer-independent snapshot, also usable by a host's frame capture. */
   function selectCaption(data: CaptionsData | null | undefined, milliseconds: number): CaptionsSnapshot {
     const segments = Array.isArray(data?.segments) ? data.segments : [];
     const cues = Array.isArray(data?.translation_cues) ? data.translation_cues : [];
-    const active = (cue: CaptionsTiming) => milliseconds >= cue.start_ms && (milliseconds < cue.end_ms
-      || (milliseconds === data?.duration_ms && milliseconds === cue.end_ms));
-    const index = segments.findIndex(active);
+    const durationMs = data?.duration_ms;
+    const index = findActiveIndex(segments, milliseconds, durationMs);
     const segment = segments[index] || null;
-    const translationCue = cues.find(active) || null;
+    const translationCue = cues[findActiveIndex(cues, milliseconds, durationMs)] || null;
     const row = segment ? layoutCueFor(segment, index, data?.layout) : null;
     const mode = dataMode(data);
     const sourceText = String(segment?.source_text || "");
@@ -1104,9 +1161,10 @@ interface CaptionsGlobalApi {
       return parts[parts.length - 1];
     }
 
-    function renderLines(element: HTMLElement, lines: string[], approved: boolean, timing: CaptionsTiming | null | undefined, milliseconds: number, currentStyle: CaptionsStyle, paginateApproved = false) {
+    function renderLines(element: HTMLElement, lines: string[], approved: boolean, timing: CaptionsTiming | null | undefined, milliseconds: number, currentStyle: CaptionsStyle, paginateApproved = false): string {
       element.replaceChildren();
       element.classList.toggle("approved-layout-lines", approved);
+      let painted: string;
       if (approved) {
         const displayed = paginateApproved
           ? pageText(lines.join("\n"), element, timing, milliseconds).split("\n") : lines;
@@ -1116,27 +1174,59 @@ interface CaptionsGlobalApi {
           appendAssText(node, line, currentStyle);
           element.append(node);
         }
-      } else appendAssText(element, pageText(lines.join("\n"), element, timing, milliseconds), currentStyle);
+        painted = displayed.join("\n");
+      } else {
+        painted = pageText(lines.join("\n"), element, timing, milliseconds);
+        appendAssText(element, painted, currentStyle);
+      }
       element.hidden = !lines.join("");
+      return painted;
     }
 
     // Playback ticks skip rendering while the visible cue, settings and size are unchanged.
     // Every other caller goes through render(), which always redraws and refreshes the cache.
-    let tickCache: { key: string; data: unknown; layout: unknown; segment: unknown; cue: unknown } | null = null;
+    let tickCache: { key: string; id: unknown; revision: unknown; layout: unknown; durationMs: unknown;
+      segments: unknown; cues: unknown; segment: unknown; cue: unknown; pages: [string, string] | null } | null = null;
     let pagedThisRender = false;
 
     function tickKey(data: CaptionsData, snapshot: CaptionsSnapshot): string {
-      return [dataMode(data), JSON.stringify(data.settings ?? null), player.clientWidth, player.clientHeight,
-        nativeEventFullscreen, snapshot.sourceLines.join("\n"), snapshot.translatedLines.join("\n"),
+      // Size is deliberately absent: size changes arrive through the
+      // ResizeObserver/resize listeners that re-render, while reading
+      // clientWidth here would force layout on every tick because the player
+      // controls rewrite timeline styles first.
+      return [dataMode(data), JSON.stringify(data.settings ?? null), nativeEventFullscreen,
+        snapshot.sourceLines.join("\n"), snapshot.translatedLines.join("\n"),
         snapshot.sourceApproved, snapshot.translatedApproved].join("\u0000");
+    }
+
+    // The exact strings renderLines paints for plain (non-approved) content;
+    // pagination interpolates pages over time, so ticks compare against these.
+    function elementPages(snapshot: CaptionsSnapshot, milliseconds: number): [string, string] {
+      const translatedOnly = snapshot.mode === "translated";
+      return [pageText((translatedOnly ? snapshot.translatedLines : snapshot.sourceLines).join("\n"), source,
+        translatedOnly ? snapshot.translationTiming : snapshot.sourceTiming, milliseconds),
+      pageText(snapshot.translatedLines.join("\n"), translation, snapshot.translationTiming, milliseconds)];
     }
 
     function tick() {
       const data = getData();
-      if (tickCache && data && !destroyed && !pagedThisRender && data === tickCache.data && !player.hidden) {
-        const snapshot = selectCaption(data, player.currentTime * 1000);
+      if (tickCache && data && !destroyed && !player.hidden
+          && data.layout === tickCache.layout && data.duration_ms === tickCache.durationMs
+          && data.id === tickCache.id
+          && (data.revision ?? data.current_subtitle_revision ?? 0) === tickCache.revision
+          && (data.segments?.length ? data.segments : null) === tickCache.segments
+          && (data.translation_cues?.length ? data.translation_cues : null) === tickCache.cues) {
+        const milliseconds = player.currentTime * 1000;
+        const snapshot = selectCaption(data, milliseconds);
         if (snapshot.segment === tickCache.segment && snapshot.translationCue === tickCache.cue
-            && data.layout === tickCache.layout && tickKey(data, snapshot) === tickCache.key) return;
+            && tickKey(data, snapshot) === tickCache.key) {
+          if (!pagedThisRender) return;
+          const pages = tickCache.pages;
+          if (pages) {
+            const current = elementPages(snapshot, milliseconds);
+            if (current[0] === pages[0] && current[1] === pages[1]) return;
+          }
+        }
       }
       render();
     }
@@ -1160,27 +1250,36 @@ interface CaptionsGlobalApi {
         presentationKey = nextPresentationKey;
         options.onPresentationChange?.(info);
       }
-      if (syncNativeTrack(data, currentStyle) || mode === "none") { overlay.hidden = true; return; }
       const milliseconds = player.currentTime * 1000;
       const snapshot = selectCaption(data, milliseconds);
+      const cacheTick = (pages: [string, string] | null) => {
+        tickCache = { key: tickKey(data, snapshot), id: data.id, revision: data.revision ?? data.current_subtitle_revision ?? 0,
+          layout: data.layout, durationMs: data.duration_ms,
+          segments: data.segments?.length ? data.segments : null,
+          cues: data.translation_cues?.length ? data.translation_cues : null,
+          segment: snapshot.segment, cue: snapshot.translationCue, pages };
+      };
+      if (syncNativeTrack(data, currentStyle) || mode === "none") { overlay.hidden = true; cacheTick(null); return; }
       const translatedOnly = mode === "translated";
-      const renderText = (paginateApproved = false) => {
-        renderLines(source, translatedOnly ? snapshot.translatedLines : snapshot.sourceLines,
+      const renderText = (paginateApproved = false): [string, string] => {
+        const sourceText = renderLines(source, translatedOnly ? snapshot.translatedLines : snapshot.sourceLines,
           translatedOnly ? snapshot.translatedApproved : snapshot.sourceApproved,
           translatedOnly ? snapshot.translationTiming : snapshot.sourceTiming, milliseconds, currentStyle, paginateApproved);
-        renderLines(translation, snapshot.translatedLines, snapshot.translatedApproved,
+        const translationText = renderLines(translation, snapshot.translatedLines, snapshot.translatedApproved,
           snapshot.translationTiming, milliseconds, currentStyle, paginateApproved);
         translation.hidden = mode !== "bilingual" || translation.hidden;
+        return [sourceText, translationText];
       };
-      renderText();
+      let painted = renderText();
       overlay.hidden = source.hidden && translation.hidden;
       if (!overlay.hidden && fitOverlay(currentStyle)! < 0.75 && (snapshot.sourceApproved || snapshot.translatedApproved)) {
         // Keep approved breaks unless fitting would make them hard to read.
         // Pagination changes playback only, never the saved layout or snapshot.
-        renderText(true);
+        painted = renderText(true);
         fitOverlay(currentStyle);
       }
-      tickCache = { key: tickKey(data, snapshot), data, layout: data.layout, segment: snapshot.segment, cue: snapshot.translationCue };
+      // Only plain content paginates over time; approved layouts repaint fully.
+      cacheTick(!snapshot.sourceApproved && !snapshot.translatedApproved ? painted : null);
     }
 
     function apply() { if (!destroyed) { syncControls(); render(); } }
