@@ -28,10 +28,13 @@ jobs:
 
       # credential helper 以 TypeScript 提交，由 Node 內建型別剝離直接執行 .ts；
       # 固定 setup-node 24，不依賴 runner 自行安裝的 node 版本。
+      # 發佈流程只跑腳本、不裝依賴；明確關閉套件管理器快取，避免發佈工作
+      # 載入可被污染的快取（zizmor cache-poisoning）。
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
+          package-manager-cache: false
 
       - name: Determine application version
         id: version

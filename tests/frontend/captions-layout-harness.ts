@@ -369,5 +369,11 @@ try {
     if (!stopped) { browser.kill("SIGKILL"); await exited; }
   }
   await new Promise((resolve) => server.close(resolve));
-  if (profileCreated) rmSync(profile, { recursive: true, force: true });
+  if (profileCreated) {
+    // Chrome 輔助行程退出前可能仍寫入 profile，rmSync 會偶發 ENOTEMPTY；重試清除。
+    for (let attempt = 0; attempt < 8; attempt++) {
+      try { rmSync(profile, { recursive: true, force: true }); break; }
+      catch (error) { if (attempt === 7) throw error; await delay(250); }
+    }
+  }
 }
