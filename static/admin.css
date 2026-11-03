@@ -202,7 +202,8 @@ input[type=checkbox]:focus-visible{outline:2px solid var(--focus);outline-offset
 .eyebrow{margin:0 0 var(--sp-2);color:var(--accent-ink);font-size:var(--fs-12);font-weight:650;letter-spacing:.1em}
 .page-heading h1{margin:0 0 var(--sp-2);font-size:var(--fs-24);font-weight:650;line-height:1.3;letter-spacing:-.01em;outline:none}
 .page-description{max-width:68ch;color:var(--text-2);font-size:var(--fs-14);line-height:1.7}
-.page-actions{display:flex;flex:none;align-items:center;gap:var(--sp-2)}
+.page-actions{display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:var(--sp-2)}
+.auto-refresh{display:flex;align-items:center;gap:var(--sp-2);color:var(--text-2);font-size:var(--fs-13);white-space:nowrap}
 .page-notice{margin:0 0 var(--sp-5);padding:var(--sp-3) var(--sp-4);border:1px solid var(--danger-line);border-radius:var(--r-md);background:var(--danger-bg);color:var(--danger-text);font-size:var(--fs-14);line-height:1.7;overflow-wrap:anywhere}
 .page-content{min-height:280px}
 /* Every page renders one unclassed root div; it stacks its panels with one even gap. */

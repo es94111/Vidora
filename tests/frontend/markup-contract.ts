@@ -619,6 +619,24 @@ test("the login and history pages keep the challenge contract", () => {
   assert.ok(STATIC("share.html").includes('href="/history"'));
 });
 
+test("the admin console keeps manual refresh beside the auto-refresh picker", () => {
+  // Product decision: 自動重新整理 is an opt-in interval picker next to the
+  // manual 「↻ 重新整理」 button, which must never be replaced or hidden.
+  const page = STATIC("admin.html");
+  const script = STATIC("admin.js");
+  assert.match(page, /<button[^>]+id="refreshButton"[^>]*><span aria-hidden="true">↻<\/span> 重新整理<\/button>/);
+  const select = /<select[^>]+id="autoRefreshSelect"[^>]*>([\s\S]*?)<\/select>/.exec(page);
+  assert.ok(select, "admin.html is missing #autoRefreshSelect");
+  const options = [...select[1].matchAll(/<option value="([^"]+)"[^>]*>([^<]+)<\/option>/g)]
+    .map((match) => [match[1], match[2]]);
+  assert.deepEqual(options, [["0", "關閉"], ["15", "每 15 秒"], ["30", "每 30 秒"], ["60", "每 1 分鐘"], ["300", "每 5 分鐘"]]);
+  assert.match(select[1], /<option value="30"[^>]*selected/, "auto refresh defaults to every 30 秒");
+  assert.ok(page.includes('for="autoRefreshSelect"'), "the interval picker keeps its label");
+  assert.ok(script.includes("vidora.admin-auto-refresh"), "the interval choice must persist");
+  assert.ok(script.includes("scheduleAutoRefresh"), "admin.js must keep driving the timer");
+  assert.ok(script.includes("inlineFormsDirty"), "auto refresh must defer to unsubmitted input");
+});
+
 test("the workspace layout keeps its readable type scale and toolbar", () => {
   const css = STATIC("app.css");
   const script = STATIC("app.js");

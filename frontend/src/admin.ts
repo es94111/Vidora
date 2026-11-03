@@ -123,6 +123,8 @@ interface AdminState {
   updateDeadline: number;
   backupTimer: ReturnType<typeof setTimeout> | null;
   backupRunning: boolean;
+  autoRefreshTimer: ReturnType<typeof setTimeout> | null;
+  autoRefreshMs: number;
 }
 type AdminDetailField = [string, AdminValue, boolean?];
 interface AdminActivityDevice {
@@ -729,12 +731,25 @@ const FILTERS: Record<string, AdminFilterSpec[]> = {
     { key: "status", label: "工作狀態", choices: [["", "所有狀態"], ["queued", "排隊中"], ["running", "進行中"], ["completed", "已完成"], ["failed", "失敗"], ["cancelled", "已取消"]] },
   ],
 };
+const AUTO_REFRESH_KEY = "vidora.admin-auto-refresh";
+const AUTO_REFRESH_SECONDS = [0, 15, 30, 60, 300];
+const DEFAULT_AUTO_REFRESH_SECONDS = 30;
+// The interval picker persists its choice; a missing or stale value falls back to 30 秒.
+function storedAutoRefreshSeconds() {
+  try {
+    const stored = window.localStorage.getItem(AUTO_REFRESH_KEY);
+    const seconds = Number(stored);
+    return stored !== null && AUTO_REFRESH_SECONDS.includes(seconds) ? seconds : DEFAULT_AUTO_REFRESH_SECONDS;
+  } catch (_) { return DEFAULT_AUTO_REFRESH_SECONDS; }
+}
+
 const adminState: AdminState = {
   authorized: false, session: null, active: "overview", generation: 0, controller: null,
   pages: Object.fromEntries([...LIST_SECTIONS, "costs", "quality"].map((section) => [section, { filters: {}, limit: 25, offset: 0 }] as [string, AdminPageState])),
   editor: null, editorBusy: false, confirm: null, detailGeneration: 0,
   retentionDirty: false, retentionBusy: false, toastTimer: null, pending: new Set(), dialogOpeners: new Map(),
   updateTimer: null, updateDeadline: 0, backupTimer: null, backupRunning: false,
+  autoRefreshTimer: null, autoRefreshMs: storedAutoRefreshSeconds() * 1000,
 };
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text: AdminValue = null): HTMLElementTagNameMap[K] {
@@ -977,6 +992,8 @@ function setAuthGate(message: string, title = "需要管理員權限") {
   clearTimeout(adminState.backupTimer!);
   adminState.backupTimer = null;
   clearTimeout(adminState.updateTimer!);
+  clearTimeout(adminState.autoRefreshTimer!);
+  adminState.autoRefreshTimer = null;
   adminState.updateDeadline = 0;
   adminState.authorized = false;
   adminState.generation += 1;
@@ -1142,6 +1159,56 @@ function scheduleBackupPoll() {
   }, 3000);
 }
 
+// 自動重新整理：每 N 秒重載目前區塊。手動「↻ 重新整理」按鈕不受影響，任何時候都可立即重載。
+// 編輯視窗、確認對話框、進行中的操作、未送出的表單／篩選輸入與背景分頁都會讓本輪跳過，
+// 不會以重新載入覆寫使用者正在輸入的內容。
+const inlineFormBaselines = new WeakMap<AdminFormControl, string>();
+function formFieldState(field: AdminFormControl): string {
+  // Password values are never captured; only whether they carry an entry.
+  const value = field instanceof HTMLInputElement && field.type === "password" ? Boolean(field.value) : field.value;
+  return JSON.stringify([value, field instanceof HTMLInputElement ? field.checked : null]) ?? "";
+}
+// 每次成功繪製後記住表單的已提交內容；之後任何差異都代表尚未送出的輸入。
+function snapshotInlineForms() {
+  for (const field of $admin("#pageContent").querySelectorAll<AdminFormControl>("input, textarea, select")) {
+    inlineFormBaselines.set(field, formFieldState(field));
+  }
+}
+function inlineFormsDirty() {
+  for (const field of $admin("#pageContent").querySelectorAll<AdminFormControl>("input, textarea, select")) {
+    const state = formFieldState(field);
+    const baseline = inlineFormBaselines.get(field);
+    // A field added after the last render (lazy panels) starts clean at first sight.
+    if (baseline === undefined) { inlineFormBaselines.set(field, state); continue; }
+    if (baseline !== state) return true;
+  }
+  return false;
+}
+
+function autoRefreshBlocked() {
+  if (adminState.editor || adminState.editorBusy || adminState.confirm || adminState.pending.size
+    || adminState.retentionDirty || adminState.retentionBusy || document.hidden) return true;
+  // A load is already in flight; the next tick after it settles will refresh.
+  if ($admin("#pageContent").getAttribute("aria-busy") === "true") return true;
+  // Busy updates and running backups already poll on their own and survive restarts.
+  if (adminState.updateTimer || adminState.active === "backups" && adminState.backupRunning) return true;
+  if (inlineFormsDirty()) return true;
+  const active = document.activeElement;
+  return Boolean(active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) && $admin("#pageContent").contains(active));
+}
+
+function scheduleAutoRefresh() {
+  clearTimeout(adminState.autoRefreshTimer!);
+  adminState.autoRefreshTimer = null;
+  if (!adminState.authorized || adminState.autoRefreshMs <= 0) return;
+  adminState.autoRefreshTimer = setTimeout(() => {
+    adminState.autoRefreshTimer = null;
+    if (!adminState.authorized || adminState.autoRefreshMs <= 0) return;
+    if (autoRefreshBlocked()) scheduleAutoRefresh();
+    else loadSection();
+  }, adminState.autoRefreshMs);
+}
+
 async function loadSection() {
   if (!adminState.authorized) return;
   clearTimeout(adminState.backupTimer!);
@@ -1194,6 +1261,7 @@ async function loadSection() {
     else if (section === "google-drive") content = renderGoogleDrive(data as unknown as AdminGDriveStatus);
     else content = renderRetention(data);
     $admin("#pageContent").replaceChildren(content);
+    snapshotInlineForms();
     $admin("#updatedAt").textContent = `更新於 ${utcDate(new Date().toISOString())} ${timeLabel()}`;
     $admin("#pageStatus").textContent = `${SECTIONS[section].title}已載入${LIST_SECTIONS.has(section) ? `，共 ${section === "usage" && data.grouped_by === "video" ? `${number(data.total)} 個影片、${number(data.events)} 筆請求` : `${number(data.total)} 筆`}` : ""}`;
   } catch (error) {
@@ -1205,6 +1273,7 @@ async function loadSection() {
       $admin("#pageContent").setAttribute("aria-busy", "false");
       $admin<HTMLButtonElement>("#refreshButton").disabled = false;
       scheduleBackupPoll();
+      scheduleAutoRefresh();
     }
   }
 }
@@ -2811,6 +2880,16 @@ document.querySelectorAll<HTMLElement>("[data-section]").forEach((link) => link.
   navigate(link.dataset.section!);
 }));
 $admin<HTMLButtonElement>("#refreshButton").addEventListener("click", async () => { if (await allowDiscardRetention()) await loadSection(); });
+const autoRefreshSelect = $admin<HTMLSelectElement>("#autoRefreshSelect");
+autoRefreshSelect.value = String(storedAutoRefreshSeconds());
+autoRefreshSelect.addEventListener("change", () => {
+  const seconds = Number(autoRefreshSelect.value);
+  const chosen = AUTO_REFRESH_SECONDS.includes(seconds) ? seconds : DEFAULT_AUTO_REFRESH_SECONDS;
+  autoRefreshSelect.value = String(chosen);
+  adminState.autoRefreshMs = chosen * 1000;
+  try { window.localStorage.setItem(AUTO_REFRESH_KEY, String(chosen)); } catch (_) { /* The timer still runs without browser storage. */ }
+  scheduleAutoRefresh();
+});
 $admin<HTMLButtonElement>("#createButton").addEventListener("click", () => {
   if (!adminState.authorized || adminState.editor) return;
   if (adminState.active === "users") openUserEditor();
