@@ -668,11 +668,6 @@ interface AppSharingWindow {
   VidoraSharing?: AppSharingApi;
 }
 
-interface AppLibrarySelection {
-  folderId: string;
-  archived: boolean;
-}
-
 interface AppState {
   videos: AppVideo[];
   folders: AppFolder[];
@@ -3958,19 +3953,6 @@ function appendTextWithTimestamps(parent: HTMLElement, text: string) {
     match = INLINE_TIMESTAMP.exec(source);
   }
   if (index < source.length) parent.append(document.createTextNode(source.slice(index)));
-}
-
-/** Render the plain text of an answer, with the moments in it turned into buttons. */
-function appendPlainText(parent: HTMLElement, text: string | null | undefined) {
-  String(text ?? "").split("\n").forEach((line, position) => {
-    if (position) parent.append(document.createElement("br"));
-    if (line) appendTextWithTimestamps(parent, line);
-  });
-}
-
-/** The plain text of an answer, used when it is copied somewhere else. */
-function plainTextOf(markdown: string | null | undefined) {
-  return String(markdown ?? "");
 }
 
 /** The HTML of an answer, for a rich text target.
