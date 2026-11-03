@@ -3303,6 +3303,8 @@ byId("resetCaptionStyleButton").dispatch("click");
 await flush(3);
 const resetCall = requests.find((url) => /\/api\/videos\/[0-9a-z-]+$/.test(url.split("?")[0]));
 assert.ok(resetCall, `resetting the style must save it: ${JSON.stringify(requests)}`);
+assert.ok(byId("toast").textContent.includes("字幕樣式已重設為預設值"),
+  "the one-click reset reports itself without a confirmation step");
 
 // --- an answer is structured, and its moments jump to the video -------------
 const answerVideo = { ...VIDEOS[0], has_media: true, duration_ms: 600000 };

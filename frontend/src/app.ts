@@ -3337,12 +3337,11 @@ function settingsFromForm() {
   };
 }
 
-/** Back to the schema defaults without touching anything else (G07). */
+/** Back to the schema defaults without touching anything else (G07). One click: */
 async function resetCaptionStyle() {
   if (!state.video) return;
-  if (!window.confirm("把字幕樣式重設為預設值？字幕文字不會改變。")) return;
   const defaults = captionEngine.defaults();
-  await updateVideo({ settings: { ...state.video.settings, ...defaults } }, "字幕樣式已重設為預設值");
+  await updateVideo({ settings: { ...state.video.settings, ...defaults } }, "字幕樣式已重設為預設值，字幕文字未變更");
   applySettings();
 }
 

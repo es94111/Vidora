@@ -419,8 +419,11 @@ test("scripts render text safely and styles stay responsive", () => {
     } else {
       assert.deepEqual([...new Set([...source.matchAll(/localStorage\.(\w+)\((\w+)/g)]
         .map((match) => `${match[1]}:${match[2]}`))].sort(),
-      ["getItem:captionPreferenceKey", "removeItem:captionPreferenceKey", "setItem:captionPreferenceKey"],
+      ["getItem:key", "removeItem:key", "setItem:key"],
       "only the caption preference may be persisted on the shared page");
+      for (const prefix of ["vidora:share-captions:v1:", "vidora:share-caption-last:v1:"]) {
+        assert.ok(source.includes(prefix), `${name} persists caption preferences under ${prefix}`);
+      }
     }
     assert.ok(!source.includes("document.write"), `${name} must not stream markup`);
     assert.ok(source.includes('credentials: "same-origin"'));

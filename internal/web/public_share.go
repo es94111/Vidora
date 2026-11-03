@@ -723,7 +723,7 @@ func (s *Server) shareCaptions(w http.ResponseWriter, r *http.Request, token, vi
 	if err != nil {
 		return err
 	}
-	body := captions.Export(segments, "vtt", mode, cues)
+	body := captions.Export(segments, "vtt", mode, cues, nil)
 	// A revocation that lands mid-render must still stop the download.
 	if _, err := s.sharedAccess(r, token, videoID); err != nil {
 		return err

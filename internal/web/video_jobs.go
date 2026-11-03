@@ -358,6 +358,16 @@ func correctionRuleValues(rules []corrections.Rule) []any {
 	return values
 }
 
+// settingsOf reads the video's settings blob, which carries the caption style
+// the ASS exporter writes into its style line.
+func settingsOf(video map[string]any) map[string]any {
+	if video == nil {
+		return nil
+	}
+	settings, _ := video["settings"].(map[string]any)
+	return settings
+}
+
 // glossaryOf reads the per-video glossary override out of the settings column.
 func glossaryOf(video map[string]any) []any {
 	if video == nil {
@@ -524,7 +534,7 @@ func (s *Server) apiEmbedCaptions(w http.ResponseWriter, r *http.Request, videoI
 	}
 	defer cleanup()
 	cues := translationCuesOf(video)
-	rendered := captions.Export(segments, subtitleFormat, language, cues)
+	rendered := captions.Export(segments, subtitleFormat, language, cues, settingsOf(video))
 	subtitle := filepath.Join(dir, "captions."+subtitleFormat)
 	if err := os.WriteFile(subtitle, []byte(rendered), 0o644); err != nil {
 		s.writeError(w, http.StatusUnprocessableEntity, err.Error())
@@ -711,7 +721,7 @@ func (s *Server) apiVideoCaptions(w http.ResponseWriter, r *http.Request, videoI
 		}
 		contentType = "application/json; charset=utf-8"
 	} else {
-		body = []byte(captions.Export(segments, format, language, cues))
+		body = []byte(captions.Export(segments, format, language, cues, settingsOf(video)))
 		contentType = map[string]string{
 			"vtt": "text/vtt; charset=utf-8",
 			"srt": "application/x-subrip; charset=utf-8",
@@ -785,18 +795,18 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 			{"original", "original"}, {"zh", "translated"}, {"bilingual", "bilingual"},
 		} {
 			if err := writeZipEntry(archive, "captions/transcript-"+variant.name+".vtt",
-				captions.Export(segments, "vtt", variant.language, cues)); err != nil {
+				captions.Export(segments, "vtt", variant.language, cues, settingsOf(video))); err != nil {
 				fail(err)
 				return
 			}
 		}
 		if err := writeZipEntry(archive, "captions/transcript.srt",
-			captions.Export(segments, "srt", "bilingual", cues)); err != nil {
+			captions.Export(segments, "srt", "bilingual", cues, settingsOf(video))); err != nil {
 			fail(err)
 			return
 		}
 		if err := writeZipEntry(archive, "captions/transcript.ass",
-			captions.Export(segments, "ass", "bilingual", cues)); err != nil {
+			captions.Export(segments, "ass", "bilingual", cues, settingsOf(video))); err != nil {
 			fail(err)
 			return
 		}

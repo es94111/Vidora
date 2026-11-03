@@ -294,6 +294,7 @@ interface ShareWebkitVideo {
   let captionData: ShareCaptionData | null = null;
   let captionOverrides: ShareCaptionOverrides = {};
   let captionPreferenceKey = "";
+  let captionLastUsedKey = "";
   const captionPreferences = new Map<string, ShareCaptionOverrides>();
   const CAPTION_MODES = ["none", "translated", "bilingual"];
   const CAPTION_PREFIX = "shareCaption_";
@@ -704,21 +705,30 @@ interface ShareWebkitVideo {
     if (["vtt", "ass"].includes(value.caption_format as string)) result.caption_format = value.caption_format;
     return result;
   }
-  function readCaptionPreferences() {
-    if (!captionPreferenceKey) return {};
-    if (captionPreferences.has(captionPreferenceKey)) return normaliseCaptionOverrides(captionPreferences.get(captionPreferenceKey));
+  function readStoredOverrides(key: string): ShareCaptionOverrides | null {
+    if (!key) return null;
+    if (captionPreferences.has(key)) return normaliseCaptionOverrides(captionPreferences.get(key)!);
     try {
-      const raw = window.localStorage.getItem(captionPreferenceKey);
-      return raw && raw.length <= 16384 ? normaliseCaptionOverrides(JSON.parse(raw) as ShareCaptionOverrides) : {};
-    } catch (_) { return {}; }
+      const raw = window.localStorage.getItem(key);
+      return raw && raw.length <= 16384 ? normaliseCaptionOverrides(JSON.parse(raw) as ShareCaptionOverrides) : null;
+    } catch (_) { return null; }
+  }
+  function readCaptionPreferences() {
+    // A video's own adjustments win; a video that never had any opens with the
+    // last values this guest used, so a new video does not start from scratch.
+    return readStoredOverrides(captionPreferenceKey) ?? readStoredOverrides(captionLastUsedKey) ?? {};
   }
   function saveCaptionPreferences(clear = false) {
     if (!captionPreferenceKey) return;
-    captionPreferences.set(captionPreferenceKey, { ...captionOverrides });
-    try {
-      if (clear) window.localStorage.removeItem(captionPreferenceKey);
-      else window.localStorage.setItem(captionPreferenceKey, JSON.stringify(captionOverrides));
-    } catch (_) { /* Caption adjustments still work in memory when storage is blocked. */ }
+    const write = (key: string) => {
+      captionPreferences.set(key, { ...captionOverrides });
+      try {
+        if (clear) window.localStorage.removeItem(key);
+        else window.localStorage.setItem(key, JSON.stringify(captionOverrides));
+      } catch (_) { /* Caption adjustments still work in memory when storage is blocked. */ }
+    };
+    write(captionPreferenceKey);
+    write(captionLastUsedKey);
   }
   function captionSettings() {
     const defaults: ShareCaptionSettings = captionData?.settings || {};
@@ -753,6 +763,7 @@ interface ShareWebkitVideo {
     captionEngine = captionData = null;
     captionOverrides = {};
     captionPreferenceKey = "";
+    captionLastUsedKey = "";
     lastCaption = "bilingual";
     $<HTMLSelectElement>("shareCaptions").value = "none";
     $<HTMLSelectElement>("shareCaptionFormat").value = "vtt";
@@ -767,6 +778,7 @@ interface ShareWebkitVideo {
     const scope = payload.preference_scope;
     if (/^[A-Za-z0-9-]{1,80}$/.test(scope?.share_id || "") && /^[A-Za-z0-9-]{1,80}$/.test(scope?.video_id || "") && scope!.video_id === payload.id) {
       captionPreferenceKey = `vidora:share-captions:v1:${scope!.share_id}:${scope!.video_id}`;
+      captionLastUsedKey = `vidora:share-caption-last:v1:${scope!.share_id}`;
     }
     captionOverrides = readCaptionPreferences();
     const track = document.createElement("track");
@@ -799,7 +811,7 @@ interface ShareWebkitVideo {
     captionOverrides = {};
     saveCaptionPreferences(true);
     applyCaptionSettings();
-    message("sharePlayerMessage", "已清除我的字幕調整，恢復目前分享者的預設；播放設定未變更。");
+    message("sharePlayerMessage", "已清除我的字幕調整與記住的設定值，恢復目前分享者的預設；播放設定未變更。");
   }
   function seekBy(seconds: number) {
     if (Number.isFinite(video.duration)) video.currentTime = Math.min(video.duration, Math.max(0, video.currentTime + seconds));

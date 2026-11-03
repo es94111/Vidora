@@ -10,9 +10,9 @@ import (
 
 // Transcript parsing, mirrored from vidora/captions.py.
 //
-// The importer accepts the four things people actually have: a Vidora JSON
-// export, WebVTT, SRT, or a plain text file. Anything that yields no text is
-// rejected rather than imported as an empty transcript.
+// The importer accepts the five things people actually have: a Vidora JSON
+// export, ASS/SSA, WebVTT, SRT, or a plain text file. Anything that yields no
+// text is rejected rather than imported as an empty transcript.
 
 // timecode matches an SRT/WebVTT cue header.
 var timecode = regexp.MustCompile(
@@ -25,7 +25,7 @@ var blankLine = regexp.MustCompile(`\n\s*\n`)
 // maxParsedSegments caps how much of a file is kept.
 const maxParsedSegments = 20000
 
-// ParseTranscript reads JSON segments, WebVTT, SRT, or plain text.
+// ParseTranscript reads JSON segments, ASS/SSA, WebVTT, SRT, or plain text.
 func ParseTranscript(text, mediaFormat string, durationMS int64) ([]map[string]any, error) {
 	extension := ""
 	if index := strings.LastIndex(mediaFormat, "."); index >= 0 {
@@ -34,10 +34,14 @@ func ParseTranscript(text, mediaFormat string, durationMS int64) ([]map[string]a
 		extension = strings.ToLower(mediaFormat)
 	}
 	stripped := strings.TrimLeft(text, "\ufeff\n\r \t")
+	if extension == "ass" || extension == "ssa" || looksLikeAss(stripped) {
+		return parseAssTranscript(stripped)
+	}
 	if extension == "json" || strings.HasPrefix(stripped, "[") || strings.HasPrefix(stripped, "{") {
 		return parseJSONTranscript(stripped)
 	}
-	if segments, ok := parseTimecodedTranscript(stripped); ok {
+	decodeEntities := extension == "vtt" || strings.HasPrefix(stripped, "WEBVTT")
+	if segments, ok := parseTimecodedTranscript(stripped, decodeEntities); ok {
 		return NormaliseParsedSegments(segments)
 	}
 	paragraphs := make([]string, 0, 8)
@@ -50,7 +54,7 @@ func ParseTranscript(text, mediaFormat string, durationMS int64) ([]map[string]a
 		paragraphs = append(paragraphs, strings.TrimSpace(stripped))
 	}
 	if len(paragraphs) == 0 {
-		return nil, fmt.Errorf("找不到字幕內容。請使用 SRT、VTT、JSON 或文字檔。")
+		return nil, fmt.Errorf("找不到字幕內容。請使用 ASS、SRT、VTT、JSON 或文字檔。")
 	}
 	end := durationMS
 	if end == 0 {
@@ -122,7 +126,8 @@ func parseJSONTranscript(text string) ([]map[string]any, error) {
 
 // parseTimecodedTranscript reads the SRT/WebVTT form. The boolean reports
 // whether any cue was found at all, which is what decides the fallback.
-func parseTimecodedTranscript(text string) ([]map[string]any, bool) {
+// WebVTT input additionally has its character references decoded.
+func parseTimecodedTranscript(text string, decodeEntities bool) ([]map[string]any, bool) {
 	type cue struct {
 		Start, End int64
 		Lines      []string
@@ -155,7 +160,17 @@ func parseTimecodedTranscript(text string) ([]map[string]any, bool) {
 			}
 		case isDigits(value), strings.HasPrefix(value, "NOTE"), strings.HasPrefix(value, "STYLE"):
 		default:
-			current.Lines = append(current.Lines, value)
+			line := value
+			if decodeEntities {
+				if line == "\u200b" {
+					// The zero-width space that keeps a blank line inside a cue
+					// block is an export artefact, not text.
+					line = ""
+				} else {
+					line = decodeVttEntities(line)
+				}
+			}
+			current.Lines = append(current.Lines, line)
 		}
 	}
 	if current != nil && len(current.Lines) > 0 {
@@ -188,6 +203,41 @@ func timecodeMillis(hours, minutes, seconds, fraction string) int64 {
 	minutesValue, _ := strconv.ParseInt(minutes, 10, 64)
 	secondsValue, _ := strconv.ParseInt(seconds, 10, 64)
 	return ((total*60+minutesValue)*60+secondsValue)*1000 + millis
+}
+
+// vttReference matches the character references WebVTT cue text allows.
+var vttReference = regexp.MustCompile(`&(?:amp|lt|gt|nbsp|lrm|rlm|#\d+|#x[0-9a-fA-F]+);`)
+
+// decodeVttEntities resolves one layer of WebVTT character references — the
+// import-side inverse of escapeVttCueText. Unknown references stay as typed.
+func decodeVttEntities(text string) string {
+	return vttReference.ReplaceAllStringFunc(text, func(match string) string {
+		body := match[1 : len(match)-1]
+		switch body {
+		case "amp":
+			return "&"
+		case "lt":
+			return "<"
+		case "gt":
+			return ">"
+		case "nbsp":
+			return "\u00a0"
+		case "lrm":
+			return "\u200e"
+		case "rlm":
+			return "\u200f"
+		}
+		number := body[1:]
+		base := 10
+		if strings.HasPrefix(number, "x") || strings.HasPrefix(number, "X") {
+			number, base = number[1:], 16
+		}
+		value, err := strconv.ParseInt(number, base, 32)
+		if err != nil || value <= 0 || value > 0x10FFFF {
+			return match
+		}
+		return string(rune(value))
+	})
 }
 
 // isDigits reports whether the line is a pure cue number.
