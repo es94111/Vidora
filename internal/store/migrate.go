@@ -29,11 +29,13 @@ type Manifest struct {
 
 // MigrationStep is one versioned step: a name and the statements it applies.
 //
-// InPlace marks a step that is safe to apply to a populated database. Only
-// hand-written steps added after the v1.46.0 manifest freeze carry it: their
-// statements are idempotent on existing rows (CREATE INDEX IF NOT EXISTS and
-// similar), unlike the recorded steps 1..45 whose replay cannot reproduce
-// Python's data-dependent backfill branches.
+// InPlace marks a step that is safe to apply to a populated database. Only the
+// hand-written steps appended after the recorded manifest (44 onward) carry
+// it: their statements are exactly what an existing database needs — a
+// constant-default ADD COLUMN or CREATE ... IF NOT EXISTS — applied once under
+// the schema_migrations guard. The recorded steps 1..43 only contain statements
+// a fresh replay reached, so they cannot reproduce Python's data-dependent
+// backfill branches on existing rows.
 type MigrationStep struct {
 	Version    int         `json:"version"`
 	Name       string      `json:"name"`
@@ -123,14 +125,13 @@ func hasUserTables(ctx context.Context, handle *sql.DB) (bool, error) {
 //
 // A fresh database is created step by step so the resulting schema is byte-for-
 // byte the schema Python produces, including any backfill Python performs while
-// migrating. On a populated database only steps flagged InPlace may run — those
-// are hand-written after the v1.46.0 freeze to be idempotent on existing rows
-// (index-only migrations), which makes the upgrade they promise possible in
-// place. The recorded steps 1..45 only contain statements a fresh replay
-// reached, so they cannot reproduce branches that trigger on existing rows and
-// stay refused there: such a database must first be started once under v1.45.0,
-// the last release that carried the Python upgrader. This refusal keeps a
-// database from being silently left half-migrated.
+// migrating. On a populated database only steps flagged InPlace may run — the
+// hand-written steps (44 onward) whose statements are exactly right for
+// existing rows. The recorded steps 1..43 only contain statements a fresh
+// replay reached, so they cannot reproduce branches that trigger on existing
+// rows and stay refused there: such a database must first be started once under
+// v1.45.0, the last release that carried the Python upgrader (which reaches
+// v43). This refusal keeps a database from being silently left half-migrated.
 func Apply(ctx context.Context, handle *sql.DB) ([]int, error) {
 	manifest, err := LoadManifest()
 	if err != nil {
