@@ -214,13 +214,18 @@ interface Window {
       playhead.style.left = `${duration ? Math.max(0, Math.min(100, position / duration * 100)) : 0}%`;
       const current = chapterAt(position);
       segments.forEach((item) => {
-        item.fill.style.width = `${Math.max(0, Math.min(100, (position - item.start) / (item.end - item.start) * 100))}%`;
+        const width = `${Math.max(0, Math.min(100, (position - item.start) / (item.end - item.start) * 100))}%`;
+        // Past and upcoming fills stay constant between ticks; only rewrite
+        // the value that actually moved so playback does not restyle the track.
+        if (item.fill.style.width !== width) item.fill.style.width = width;
         item.node.classList.toggle("is-current", item === current);
       });
       const title = current?.title || "";
-      chapter.textContent = title; chapter.title = title;
-      clock.textContent = `${time(position)} / ${time(duration)}`;
-      slider.setAttribute("aria-valuetext", `${time(position)} / ${time(duration)}${title ? ` · ${title}` : ""}`);
+      if (chapter.textContent !== title || chapter.title !== title) { chapter.textContent = title; chapter.title = title; }
+      const clockText = `${time(position)} / ${time(duration)}`;
+      const ariaText = `${clockText}${title ? ` · ${title}` : ""}`;
+      if (clock.textContent !== clockText) clock.textContent = clockText;
+      if (slider.getAttribute("aria-valuetext") !== ariaText) slider.setAttribute("aria-valuetext", ariaText);
     }
     function sync() {
       const usable = available();

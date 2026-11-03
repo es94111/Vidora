@@ -101,6 +101,7 @@ interface Window {
     let sequence = 0;
     let current = -1;
     let rows: HTMLElement[] = [];
+    let appliedRows: HTMLElement[] | null = null;
     let previousButton: HTMLButtonElement | null;
     let nextButton: HTMLButtonElement | null;
     const running = () => saving || ["queued", "running"].includes(job?.status as string);
@@ -127,8 +128,13 @@ interface Window {
     }
     function updateCurrent() {
       const now = Math.round((Number(player.currentTime) || 0) * 1000);
-      current = chapters().findIndex((item, index, list) => now >= item.start_ms
+      const active = chapters().findIndex((item, index, list) => now >= item.start_ms
         && (now < item.end_ms || (index === list.length - 1 && now === item.end_ms)));
+      // Playback fires this several times a second; only a chapter change (or a
+      // rebuilt list) may touch the DOM.
+      if (active === current && rows === appliedRows) return;
+      current = active;
+      appliedRows = rows;
       rows.forEach((row, index) => {
         row.classList.toggle("is-current", index === current);
         const target = row.querySelector(".chapter-seek");
