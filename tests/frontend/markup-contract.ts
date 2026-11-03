@@ -669,6 +669,27 @@ test("the workspace layout keeps its readable type scale and toolbar", () => {
   assert.equal(lastAction.attrs.id, "deleteVideoButton", "the destructive entry comes last");
 });
 
+test("short desktop windows compact the sidebar instead of crushing the library", () => {
+  const css = STATIC("app.css");
+  assert.match(css, /@media \(pointer:fine\) and \(max-height:800px\)\{/,
+    "low-resolution screens (short windows) need a compact sidebar mode");
+  const block = /@media \(pointer:fine\) and \(max-height:800px\)\{([\s\S]*?)\n\}/.exec(css);
+  assert.ok(block, "the compact sidebar block must close on its own line");
+  const rules = block[1];
+  assert.ok(rules.includes(".sidebar-bottom{gap:var(--sp-1);padding-block:var(--sp-2)}"),
+    "the sidebar foot must yield its padding and gaps to the library");
+  assert.ok(rules.includes(".sidebar-bottom>.timezone-toggle select{min-height:var(--h-control-sm)}"),
+    "the time-zone select may shrink only inside this fine-pointer block");
+  assert.ok(rules.includes(".tool-tile{min-height:44px"),
+    "the tool tiles compact but keep 44px targets");
+  assert.ok(rules.includes(".folder-nav{max-height:"),
+    "the folder list must cap its height so video rows stay in view");
+  assert.ok(rules.includes(".app-version{display:none}"),
+    "the version line is the first chrome to go");
+  assert.ok(!rules.includes("font-size"),
+    "compaction must not shrink the 12px type floor");
+});
+
 test("the workspace dock and dialogs share one theme shell", () => {
   const css = STATIC("app.css");
   const script = STATIC("app.js");
