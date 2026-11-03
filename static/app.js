@@ -2591,8 +2591,37 @@ function seekTo(milliseconds) {
     player.currentTime = Math.max(0, milliseconds / 1000);
     player.play().catch(() => { });
 }
+/* iPhone Safari has no element fullscreen: fall back to the video's native
+   fullscreen so the F key and the control bar always do something useful. */
+async function toggleWorkspaceFullscreen() {
+    const wrap = $("#playerWrap");
+    const player = $("#videoPlayer");
+    try {
+        if (document.fullscreenElement === wrap)
+            await document.exitFullscreen();
+        else if (document.webkitFullscreenElement === wrap && document.webkitExitFullscreen)
+            await document.webkitExitFullscreen();
+        else if (player.webkitDisplayingFullscreen)
+            player.webkitExitFullscreen?.();
+        else if (wrap.requestFullscreen)
+            await wrap.requestFullscreen();
+        else if (wrap.webkitRequestFullscreen)
+            await wrap.webkitRequestFullscreen();
+        else if (player.webkitEnterFullscreen)
+            player.webkitEnterFullscreen();
+        else
+            notify("此瀏覽器不支援全螢幕播放。");
+    }
+    catch (_) {
+        notify("無法開啟全螢幕，請繼續使用頁內播放器。");
+    }
+}
 const playerControls = window.VidoraPlayerControls.create({
     player: $("#videoPlayer"), container: $("#playerWrap"), onError: notify,
+    onFullscreen: toggleWorkspaceFullscreen,
+    // Stay tappable where element fullscreen is missing (iPhone Safari): the tap
+    // then explains itself instead of a dead disabled button no tooltip can reach.
+    canFullscreen: () => true,
     storyboards: () => videoStoryboard,
     fetchStoryboard: (url) => request(url, { cache: "no-store" }),
 });
@@ -5359,10 +5388,7 @@ function handleShortcuts(event) {
         return;
     }
     if (key === "f" && !player.hidden) {
-        if (document.fullscreenElement)
-            document.exitFullscreen?.();
-        else
-            $("#playerWrap").requestFullscreen?.();
+        void playerControls.toggleFullscreen();
         return;
     }
     if (key === "t") {

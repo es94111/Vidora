@@ -65,7 +65,9 @@
     const playerControls = window.VidoraPlayerControls.create({
         player: video, container: wrapper, enabled: () => active, canInteract: checkExpiry,
         onFullscreen: toggleFullscreen,
-        canFullscreen: () => Boolean(wrapper.requestFullscreen || wrapper.webkitRequestFullscreen || (!watermark?.enabled && video.webkitEnterFullscreen)),
+        // Keep the button tappable even where the watermark blocks native fullscreen:
+        // on touch there is no hover tooltip, so toggleFullscreen explains on tap.
+        canFullscreen: () => true,
         onError: (text) => message("sharePlayerMessage", text),
         storyboards: () => shareStoryboard,
         fetchStoryboard: (url) => request(new URL(protectedUrl(url)).pathname.slice(base.length)),
@@ -455,9 +457,10 @@
         $("shareVolume").value = String(Math.round((video.muted ? 0 : video.volume) * 100));
         $("shareSnapshot").disabled = !active || video.seeking || video.readyState < 2 || !video.videoWidth || !video.videoHeight;
         $("shareAskCapture").disabled = $("shareSnapshot").disabled || !shareAi?.enabled || !shareAi.vision_available;
-        $("shareFullscreen").disabled = !active || !(wrapper.requestFullscreen || wrapper.webkitRequestFullscreen || (!watermark?.enabled && video.webkitEnterFullscreen));
-        $("shareFullscreen").textContent = document.fullscreenElement === wrapper ? "離開全螢幕" : "全螢幕";
-        $("shareFullscreen").title = $("shareFullscreen").disabled ? "此瀏覽器不支援包含浮水印的全螢幕播放。" : "全螢幕保留視覺浮水印（F）";
+        const fullscreenPossible = Boolean(wrapper.requestFullscreen || wrapper.webkitRequestFullscreen || (!watermark?.enabled && video.webkitEnterFullscreen));
+        const full = document.fullscreenElement === wrapper || document.webkitFullscreenElement === wrapper;
+        $("shareFullscreen").textContent = full ? "離開全螢幕" : "全螢幕";
+        $("shareFullscreen").title = fullscreenPossible ? "全螢幕保留視覺浮水印（F）" : "此瀏覽器不支援包含浮水印的全螢幕播放。";
     }
     function normaliseCaptionOverrides(value) {
         if (!value || typeof value !== "object" || Array.isArray(value))

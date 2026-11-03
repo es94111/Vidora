@@ -11,6 +11,9 @@
  *   <= 1180px  the AI dock floats over the page instead of squeezing the video
  *   <=  860px  the library becomes an off-canvas drawer
  *   <=  720px  tools move to a bottom bar, dock and dialogs become sheets
+ *   short landscape (<= 520px tall)  the control bar rides over the video
+ *   (player-controls.css) and the surrounding chrome compacts so the whole
+ *   player card fits on screen.
  *
  * Contracts pinned by tests/frontend/markup-contract.ts: `--surface:#12191b` stays
  * a literal, the chat/source text sizes are literal px, no rule gives a dialog a
@@ -881,6 +884,7 @@ body.ask-ai-compact .assistant-intro-block{display:none}
   .tag-remove{width:32px;height:32px}
   .folder-actions{width:44px;height:44px}
   .tool-tile{min-height:60px}
+  .source-link-header{display:inline-flex;align-items:center;min-height:var(--h-control-sm)}
 }
 
 /* The dock stops squeezing the video and floats over it. */
@@ -904,22 +908,22 @@ body.ask-ai-compact .assistant-intro-block{display:none}
 /* Phone: tools sit in a bottom bar within thumb reach; the dock and dialogs become sheets. */
 @media (max-width:720px){
   .study-view{--chrome-h:0px}
-  .topbar{min-height:56px;padding:var(--sp-2) var(--sp-3) var(--sp-2) 64px}
+  .topbar{min-height:56px;gap:var(--sp-2);padding:var(--sp-3) var(--sp-3) var(--sp-3) 64px}
   .workspace-info h1{font-size:var(--fs-16)}
   .video-original-title{display:none}
   .workspace-toolbar{position:fixed;right:0;bottom:0;left:0;z-index:var(--z-bar);display:grid;grid-template-columns:repeat(5,1fr);gap:0;height:calc(var(--bar-h) + env(safe-area-inset-bottom));padding:0 var(--sp-2) env(safe-area-inset-bottom);border-top:1px solid var(--line);background:var(--panel)}
-  .tool-button,.tool-more,#readingButton,#shareVideoButton{flex-direction:column;gap:2px;width:100%;height:var(--bar-h);min-height:0;padding:0;border:0;border-radius:0;background:transparent;color:var(--text-2);font-size:var(--fs-12)}
+  .tool-button,.tool-more,#readingButton,#shareVideoButton{flex-direction:column;gap:var(--sp-1);width:100%;height:var(--bar-h);min-height:0;padding:0;border:0;border-radius:0;background:transparent;color:var(--text-2);font-size:var(--fs-12)}
   .tool-button .tool-label,#readingButton .tool-label,#shareVideoButton .tool-label{display:block}
   .tool-button:hover{background:transparent;color:var(--text)}
   .tool-primary,.tool-primary:hover{background:transparent;color:var(--accent-ink)}
   .tool-button[aria-expanded=true],.tool-primary[aria-expanded=true]{background:transparent;color:var(--accent-ink)}
   .video-actions-menu{position:fixed;top:auto;right:var(--sp-2);bottom:calc(var(--bar-h) + env(safe-area-inset-bottom) + var(--sp-2));left:var(--sp-2);grid-template-columns:1fr;width:auto;max-height:calc(100dvh - var(--bar-h) - 96px)}
   .video-actions-menu button,.video-actions-menu a{min-height:var(--h-control)}
-  .study-column{gap:var(--sp-3);padding:0 0 calc(var(--bar-h) + env(safe-area-inset-bottom) + var(--sp-6))}
+  .study-column{gap:var(--sp-4);padding:0 0 calc(var(--bar-h) + env(safe-area-inset-bottom) + var(--sp-6))}
   .study-column>*{max-width:none}
   .study-column>.player-card{width:100%;border-radius:0;border-inline:0}
   .study-column>:not(.player-card){width:auto;margin-inline:var(--sp-4)}
-  .caption-bar{gap:var(--sp-2)}
+  .caption-bar{gap:var(--sp-2);padding:var(--sp-3) var(--sp-4)}
   .caption-bar-label{display:none}
   .caption-mode-segments{flex:1}
   .caption-mode-button{flex:1;min-width:0;padding:0 var(--sp-2)}
@@ -938,4 +942,23 @@ body.ask-ai-compact .assistant-intro-block{display:none}
   .translation-cue-row{grid-template-columns:1fr;gap:var(--sp-1)}
   .subtitle-editor-dialog .transcript-list{max-height:38vh}
   .reading-content{max-height:50dvh}
+}
+
+/* Short landscape windows (phones turned sideways, squat desktop windows): the
+   old sizing left either a tiny centred player or a video taller than the
+   screen with the control bar below the fold. player-controls.css now rides the
+   control bar over the video bottom and this block compacts the surrounding
+   chrome so the whole card always fits on screen. Kept after the phone block so
+   it also wins at <= 720px. */
+@media (orientation:landscape) and (max-height:520px){
+  .study-view{--chrome-h:172px}
+  .topbar{min-height:48px;padding-block:var(--sp-2)}
+  .study-column{padding-top:0}
+  .study-column>.player-card{width:min(100%,calc((100dvh - var(--chrome-h)) * 16 / 9));border-radius:var(--r-lg);border-inline:1px solid var(--line)}
+  .caption-bar{min-height:44px;padding:var(--sp-1) var(--sp-3)}
+}
+/* Above 720px the tool bar lives in the topbar and no phone bar is reserved,
+   so the video can use the reclaimed height. */
+@media (min-width:721px) and (orientation:landscape) and (max-height:520px){
+  .study-view{--chrome-h:120px}
 }

@@ -31,3 +31,8 @@
 @media (max-width:720px){
   .caption-style-grid{grid-template-columns:1fr 1fr}
 }
+/* Short landscape: the control bar rides over the video bottom, so lift the
+   captions clear of it instead of letting the chrome cover the subtitles. */
+@media (orientation:landscape) and (max-height:520px){
+  .caption-overlay{bottom:100px}
+}

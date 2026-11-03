@@ -46,6 +46,20 @@
 .player-wrap.has-player-controls:fullscreen video{flex:1;min-height:0;height:0;max-height:none;aspect-ratio:auto}
 .player-wrap.has-player-controls:-webkit-full-screen{display:flex;flex-direction:column;width:100%;height:100%;aspect-ratio:auto;background:#000}
 .player-wrap.has-player-controls:-webkit-full-screen video{flex:1;min-height:0;height:0;max-height:none;aspect-ratio:auto}
-@media(max-width:600px){.player-controls{padding-inline:8px}.player-control-row{gap:2px}.player-controls .player-volume{display:none}.player-control-button{width:40px;height:40px}.player-clock{flex-shrink:1;white-space:normal}.player-current-chapter{font-size:12px}.player-controls .player-speed{min-width:48px}}
-@container(max-width:600px){.player-control-row{gap:2px}.player-controls .player-volume{display:none}.player-control-button{width:40px;height:40px}.player-clock{flex-shrink:1;white-space:normal}.player-current-chapter{font-size:12px}.player-controls .player-speed{min-width:48px}}
-@media(pointer:coarse){.player-control-button{width:44px;height:44px}.player-controls .player-speed{min-height:44px;height:44px;font-size:16px}.player-timeline,.player-controls .player-seek{height:44px}.player-chapter-track{inset-block:20px}.player-timeline:hover .player-chapter-track,.player-timeline:focus-within .player-chapter-track{inset-block:19px}.player-playhead{top:16px}}
+/* Phones: the clock stays on one line (shrinking with an ellipsis for long
+   durations) and the buttons keep breathing room instead of a 2px squeeze. */
+@media(max-width:600px){.player-controls{padding-inline:var(--sp-2,8px)}.player-control-row{gap:6px}.player-controls .player-volume{display:none}.player-control-button{width:40px;height:40px}.player-clock{flex-shrink:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.player-current-chapter{font-size:12px}.player-controls .player-speed{min-width:48px}}
+@container(max-width:600px){.player-control-row{gap:6px}.player-controls .player-volume{display:none}.player-control-button{width:40px;height:40px}.player-clock{flex-shrink:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.player-current-chapter{font-size:12px}.player-controls .player-speed{min-width:48px}}
+/* Narrow phones: the chapter title takes its own line under the buttons so it
+   never becomes an unreadable sliver between the clock and the speed select. */
+@container(max-width:430px){.player-control-row{flex-wrap:wrap}.player-current-chapter{order:9;flex:1 0 100%;min-width:0;padding-top:2px}.player-current-chapter:empty{display:none}}
+@media(pointer:coarse){.player-control-row{min-height:44px}.player-control-button{width:44px;height:44px}.player-controls .player-speed{min-height:44px;height:44px;font-size:16px}.player-timeline,.player-controls .player-seek{height:44px}.player-chapter-track{inset-block:20px}.player-timeline:hover .player-chapter-track,.player-timeline:focus-within .player-chapter-track{inset-block:19px}.player-playhead{top:16px}}
+/* Short landscape windows (phones sideways, squat desktop windows): the control
+   bar rides over the video bottom — like native players — so the whole card
+   fits on screen instead of a tiny letterboxed player or controls below the
+   fold. app.css compacts the surrounding chrome to match. */
+@media (orientation:landscape) and (max-height:520px){
+  .player-wrap.has-player-controls{aspect-ratio:16/9}
+  .player-wrap.has-player-controls video{height:100%;aspect-ratio:16/9}
+  .player-controls{position:absolute;inset:auto 0 0;padding-bottom:max(6px,env(safe-area-inset-bottom));background:linear-gradient(rgba(5,8,9,0),rgba(5,8,9,.82))}
+}
