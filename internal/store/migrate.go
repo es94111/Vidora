@@ -28,9 +28,16 @@ type Manifest struct {
 }
 
 // MigrationStep is one versioned step: a name and the statements it applies.
+//
+// InPlace marks a step that is safe to apply to a populated database. Only
+// hand-written steps added after the v1.46.0 manifest freeze carry it: their
+// statements are idempotent on existing rows (CREATE INDEX IF NOT EXISTS and
+// similar), unlike the recorded steps 1..45 whose replay cannot reproduce
+// Python's data-dependent backfill branches.
 type MigrationStep struct {
 	Version    int         `json:"version"`
 	Name       string      `json:"name"`
+	InPlace    bool        `json:"in_place"`
 	Statements []Statement `json:"statements"`
 }
 
@@ -116,12 +123,14 @@ func hasUserTables(ctx context.Context, handle *sql.DB) (bool, error) {
 //
 // A fresh database is created step by step so the resulting schema is byte-for-
 // byte the schema Python produces, including any backfill Python performs while
-// migrating. An in-place upgrade from an older version is deliberately refused:
-// the recorded manifest only contains statements that were reached, so it
-// cannot replay branches that only trigger on existing rows. A database older
-// than LatestVersion must first be started once under v1.45.0, the last release
-// that carried the Python upgrader; this refusal keeps a database from being
-// silently left half-migrated.
+// migrating. On a populated database only steps flagged InPlace may run — those
+// are hand-written after the v1.46.0 freeze to be idempotent on existing rows
+// (index-only migrations), which makes the upgrade they promise possible in
+// place. The recorded steps 1..45 only contain statements a fresh replay
+// reached, so they cannot reproduce branches that trigger on existing rows and
+// stay refused there: such a database must first be started once under v1.45.0,
+// the last release that carried the Python upgrader. This refusal keeps a
+// database from being silently left half-migrated.
 func Apply(ctx context.Context, handle *sql.DB) ([]int, error) {
 	manifest, err := LoadManifest()
 	if err != nil {
@@ -142,13 +151,23 @@ func Apply(ctx context.Context, handle *sql.DB) ([]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	if populated {
-		return nil, fmt.Errorf(
-			"資料庫在 v%d，此版本僅支援建立全新資料庫（v%d）：請先以 es94111/vidora:v1.45.0 啟動一次升級既有資料庫",
-			current, manifest.LatestVersion)
-	}
-	applied := make([]int, 0, len(manifest.Steps))
+	pending := make([]MigrationStep, 0, len(manifest.Steps))
 	for _, step := range manifest.Steps {
+		if step.Version > current {
+			pending = append(pending, step)
+		}
+	}
+	if populated {
+		for _, step := range pending {
+			if !step.InPlace {
+				return nil, fmt.Errorf(
+					"資料庫在 v%d，升級步驟 v%d（%s）無法在既有資料上安全重放：凍結的既有資料庫升級請先以 es94111/vidora:v1.45.0 啟動一次，完成後再改用此版本",
+					current, step.Version, step.Name)
+			}
+		}
+	}
+	applied := make([]int, 0, len(pending))
+	for _, step := range pending {
 		if err := applyStep(ctx, handle, manifest, step); err != nil {
 			return applied, err
 		}

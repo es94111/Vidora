@@ -1494,6 +1494,7 @@
   {
    "version": 46,
    "name": "performance indexes",
+   "in_place": true,
    "statements": [
     {
      "sql": "CREATE INDEX IF NOT EXISTS idx_segments_video_ordinal ON transcript_segments(video_id, ordinal)",
