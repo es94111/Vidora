@@ -1270,7 +1270,7 @@ func (s *Server) jobStepRender(ctx context.Context, job *jobs.Context) error {
 		return err
 	}
 	translationCues := translationCuesOf(video)
-	rendered := captions.Export(segments, subtitleFormat, language, translationCues)
+	rendered := captions.Export(segments, subtitleFormat, language, translationCues, settingsOf(video))
 	if err := os.WriteFile(subtitle, []byte(rendered), 0o644); err != nil {
 		return err
 	}
@@ -1443,7 +1443,7 @@ func (s *Server) jobStepEmbed(ctx context.Context, job *jobs.Context) error {
 		return err
 	}
 	if err := os.WriteFile(subtitle,
-		[]byte(captions.Export(segments, subtitleFormat, language, translationCuesOf(video))), 0o644); err != nil {
+		[]byte(captions.Export(segments, subtitleFormat, language, translationCuesOf(video), settingsOf(video))), 0o644); err != nil {
 		cleanupCopy()
 		return err
 	}

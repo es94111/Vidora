@@ -8,9 +8,9 @@ import (
 	"strings"
 )
 
-// The subtitle exporter half of vidora/captions.py. Only the WebVTT and SRT
-// paths are ported: they are what share links and downloads ask for, and the
-// ASS path needs the full style matrix that no Go route serves yet.
+// The subtitle exporter half of vidora/captions.py: WebVTT, SRT and ASS.
+// Cue layouts are not consumed yet, so the approved-layout branch of the
+// original exporter never applies.
 
 // MissingTranslation is the placeholder written where a cue has no translation.
 const MissingTranslation = "（尚未翻譯）"
@@ -44,41 +44,14 @@ func FormatTimestamp(ms int64, srt bool) string {
 	return fmt.Sprintf("%02d:%02d:%02d%s%03d", hours, minutes, seconds, separator, millis)
 }
 
-// Export is captions.export_captions for the vtt and srt formats. Cue layouts
-// are not stored in Go yet, so the approved-layout branch never applies.
-func Export(segments []map[string]any, format, language string, translationCues []map[string]any) string {
-	srt := strings.ToLower(format) == "srt"
-	records, independent := independentTranslationRecords(segments, translationCues, language)
-	var cues []Cue
-	if independent && language != "original" {
-		cues = records
-	} else {
-		for _, segment := range segments {
-			source := strings.TrimSpace(stringOf(segment["source_text"]))
-			translated := strings.TrimSpace(stringOf(segment["translated_text"]))
-			var content string
-			switch language {
-			case "original":
-				content = source
-			case "translated":
-				content = translated
-				if content == "" && source != "" {
-					content = MissingTranslation
-				}
-			default:
-				if translated == "" && source != "" {
-					translated = MissingTranslation
-				}
-				content = joinNonEmpty(source, translated)
-			}
-			if content == "" {
-				continue
-			}
-			start, _ := toInt64(segment["start_ms"])
-			end, _ := toInt64(segment["end_ms"])
-			cues = append(cues, Cue{StartMS: start, EndMS: end, Text: content})
-		}
+// Export renders one subtitle document as "vtt", "srt" or "ass"; the caption
+// style settings feed the ASS style line only.
+func Export(segments []map[string]any, format, language string, translationCues []map[string]any, style map[string]any) string {
+	if strings.ToLower(format) == "ass" {
+		return exportAss(segments, language, style, translationCues)
 	}
+	srt := strings.ToLower(format) == "srt"
+	cues := buildCues(segments, language, translationCues)
 
 	rendered := make([]string, 0, len(cues))
 	for index, cue := range cues {
@@ -87,12 +60,72 @@ func Export(segments []map[string]any, format, language string, translationCues 
 			rendered = append(rendered, strings.TrimSpace(fmt.Sprintf("%d\n%s\n%s", index+1, times, cue.Text)))
 			continue
 		}
-		rendered = append(rendered, times+"\n"+cue.Text)
+		rendered = append(rendered, times+"\n"+escapeVttCueText(cue.Text))
 	}
 	if srt {
 		return strings.Join(rendered, "\n\n") + "\n"
 	}
 	return "WEBVTT\n\n" + strings.Join(rendered, "\n\n") + "\n"
+}
+
+// escapeVttCueText renders cue text for a WebVTT payload the way the
+// player's native track builder does: markup characters become character
+// references so author text is never parsed as cue markup, and a blank line —
+// which would end the cue block — is hidden behind a zero-width space.
+func escapeVttCueText(value string) string {
+	text := strings.ReplaceAll(value, "\x00", "")
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	text = strings.ReplaceAll(text, "&", "&amp;")
+	text = strings.ReplaceAll(text, "<", "&lt;")
+	text = strings.ReplaceAll(text, ">", "&gt;")
+	var builder strings.Builder
+	previous := ' '
+	for _, char := range text {
+		if char == '\n' && previous == '\n' {
+			builder.WriteRune('\u200b')
+		}
+		builder.WriteRune(char)
+		previous = char
+	}
+	return builder.String()
+}
+
+// buildCues resolves the exported cue list for one language mode: independent
+// translation cues win over the segment translations they replace, and
+// untranslated segments keep the placeholder.
+func buildCues(segments []map[string]any, language string, translationCues []map[string]any) []Cue {
+	records, independent := independentTranslationRecords(segments, translationCues, language)
+	if independent && language != "original" {
+		return records
+	}
+	var cues []Cue
+	for _, segment := range segments {
+		source := strings.TrimSpace(stringOf(segment["source_text"]))
+		translated := strings.TrimSpace(stringOf(segment["translated_text"]))
+		var content string
+		switch language {
+		case "original":
+			content = source
+		case "translated":
+			content = translated
+			if content == "" && source != "" {
+				content = MissingTranslation
+			}
+		default:
+			if translated == "" && source != "" {
+				translated = MissingTranslation
+			}
+			content = joinNonEmpty(source, translated)
+		}
+		if content == "" {
+			continue
+		}
+		start, _ := toInt64(segment["start_ms"])
+		end, _ := toInt64(segment["end_ms"])
+		cues = append(cues, Cue{StartMS: start, EndMS: end, Text: content})
+	}
+	return cues
 }
 
 // independentTranslationRecords is _independent_translation_records: a cue list

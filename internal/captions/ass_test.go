@@ -1,0 +1,157 @@
+package captions
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestAssTime(t *testing.T) {
+	cases := []struct {
+		milliseconds int64
+		want         string
+	}{
+		{0, "0:00:00.00"},
+		{4, "0:00:00.00"},
+		{5, "0:00:00.01"}, // round-half-up at the centisecond boundary
+		{1504, "0:00:01.50"},
+		{1505, "0:00:01.51"},
+		{59999, "0:01:00.00"},
+		{3600000, "1:00:00.00"},
+		{3601230, "1:00:01.23"},
+		{359999999, "100:00:00.00"}, // the hour field is not capped at two digits
+		{-5, "0:00:00.00"},
+	}
+	for _, testCase := range cases {
+		if got := assTime(testCase.milliseconds); got != testCase.want {
+			t.Errorf("assTime(%d) = %q, want %q", testCase.milliseconds, got, testCase.want)
+		}
+	}
+}
+
+func TestAssColours(t *testing.T) {
+	if got := assColour("#ffffff", "#000000"); got != "&H00FFFFFF" {
+		t.Errorf("assColour white = %q", got)
+	}
+	if got := assColour("#0f0", "#000000"); got != "&H0000FF00" {
+		t.Errorf("assColour short form = %q", got)
+	}
+	if got := assColour("nonsense", "#123456"); got != "&H00563412" {
+		t.Errorf("assColour fallback = %q", got)
+	}
+	if got := assBackground("#111827", 78); got != "&H38271811" {
+		t.Errorf("assBackground default = %q", got)
+	}
+	if got := assBackground("#111827", 100); got != "&H00271811" {
+		t.Errorf("assBackground opaque = %q", got)
+	}
+	if got := assBackground("#111827", 0); got != "&HFF271811" {
+		t.Errorf("assBackground transparent = %q", got)
+	}
+	if assBorderStyleValue("outline") != 1 || assBorderStyleValue("box") != 3 || assBorderStyleValue("other") != 3 {
+		t.Error("border style mapping is wrong")
+	}
+}
+
+func TestAssStyleColumns(t *testing.T) {
+	// The default line cross-checks the parity fixture's style row.
+	defaults := assStyleColumns(cleanStyleValues(nil))
+	want := "Default,Arial,42,&H00FFFFFF,&H00FF0000,&H00000000,&H38271811," +
+		"0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1"
+	if got := assStyleLine(defaults); got != want {
+		t.Errorf("default style line\n got %q\nwant %q", got, want)
+	}
+
+	custom := assStyleColumns(cleanStyleValues(map[string]any{
+		"font_size": 15, "bold": true, "border_style": "outline",
+		"font_family": "Noto Sans TC, Bold{", "style_name": "標題,名{",
+		"background_opacity": 0,
+	}))
+	if got := custom["Fontsize"]; got != 29 {
+		t.Errorf("Fontsize = %v, want 29 (round half up from 28.5)", got)
+	}
+	if got := custom["Bold"]; got != -1 {
+		t.Errorf("Bold = %v, want -1", got)
+	}
+	if got := custom["BorderStyle"]; got != 1 {
+		t.Errorf("BorderStyle = %v, want 1", got)
+	}
+	if got := custom["Fontname"]; got != "Noto Sans TC Bold" {
+		t.Errorf("Fontname = %v, want the comma and brace stripped", got)
+	}
+	if got := custom["Name"]; got != "標題名" {
+		t.Errorf("Name = %v, want the comma and brace stripped", got)
+	}
+	if got := custom["BackColour"]; got != "&HFF271811" {
+		t.Errorf("BackColour = %v, want a fully transparent box", got)
+	}
+}
+
+func TestExportAssBraces(t *testing.T) {
+	segments := []map[string]any{
+		{"start_ms": 0, "end_ms": 1000, "source_text": "字{級}測試", "translated_text": ""},
+	}
+	escaped := Export(segments, "ass", "original", nil, nil)
+	if !strings.Contains(escaped, `字\{級\}測試`) {
+		t.Errorf("default export must escape braces:\n%s", escaped)
+	}
+
+	segments[0]["source_text"] = "normal{\\fs40}large"
+	live := Export(segments, "ass", "original", nil, map[string]any{"inline_font_scale": true})
+	if !strings.Contains(live, `normal{\fs40}large`) {
+		t.Errorf("inline font sizes must stay live:\n%s", live)
+	}
+}
+
+var assTimestamp = regexp.MustCompile(`^\d+:\d{2}:\d{2}\.\d{2}$`)
+
+// TestExportAssRoundTrip re-parses a generated document the way a consumer
+// splits it: fixed header, 23 style columns, and events split on their first
+// nine commas only, so commas inside the text survive.
+func TestExportAssRoundTrip(t *testing.T) {
+	segments := []map[string]any{
+		{"start_ms": 1000, "end_ms": 2500, "source_text": "甲,乙,丙", "translated_text": "上\n下"},
+	}
+	rendered := Export(segments, "ass", "bilingual", nil,
+		map[string]any{"style_name": "MyStyle", "outline_width": 99})
+	for _, header := range []string{
+		"[Script Info]", "ScriptType: v4.00+", "WrapStyle: 2", "ScaledBorderAndShadow: yes",
+		"PlayResX: 1920", "PlayResY: 1080", "[V4+ Styles]", "[Events]", assEventsFormat,
+	} {
+		if !strings.Contains(rendered, header) {
+			t.Errorf("missing %q in\n%s", header, rendered)
+		}
+	}
+	styleLine := ""
+	dialogue := ""
+	for _, line := range strings.Split(rendered, "\n") {
+		if strings.HasPrefix(line, "Style: ") {
+			styleLine = line
+		}
+		if strings.HasPrefix(line, "Dialogue: ") {
+			dialogue = line
+		}
+	}
+	if got := len(strings.Split(strings.TrimPrefix(styleLine, "Style: "), ",")); got != 23 {
+		t.Errorf("style line has %d columns, want 23", got)
+	}
+	if !strings.Contains(styleLine, ",3,6,0,2,") {
+		t.Errorf("the style line must carry BorderStyle, Outline, Shadow, Alignment: %q", styleLine)
+	}
+	fields := strings.SplitN(strings.TrimPrefix(dialogue, "Dialogue: "), ",", 10)
+	if len(fields) != 10 {
+		t.Fatalf("dialogue splits into %d fields, want 10: %q", len(fields), dialogue)
+	}
+	if !assTimestamp.MatchString(fields[1]) || !assTimestamp.MatchString(fields[2]) {
+		t.Errorf("dialogue times %q / %q are not h:mm:ss.cc", fields[1], fields[2])
+	}
+	if fields[3] != "MyStyle" || fields[8] != "" {
+		t.Errorf("dialogue style/effect columns wrong: %q", dialogue)
+	}
+	if fields[9] != `甲,乙,丙\N上\N下` {
+		t.Errorf("text field = %q, want commas kept and newlines as \\N", fields[9])
+	}
+	if rebuilt := "Dialogue: " + strings.Join(fields, ","); rebuilt != dialogue {
+		t.Errorf("round trip changed the line:\n got %q\nwant %q", rebuilt, dialogue)
+	}
+}
