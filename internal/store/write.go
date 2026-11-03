@@ -307,7 +307,20 @@ func (s *Store) CreateVideo(ctx context.Context, title string, folderID *string,
 		if err != nil {
 			return err
 		}
-		settings, err := json.Marshal(DefaultSettings())
+		// New videos start from the owner's remembered caption parameters so
+		// a fresh upload does not need the same style adjustments again.
+		defaults := DefaultSettings()
+		remembered, err := captionDefaultsForTx(ctx, tx, owner)
+		if err != nil {
+			return err
+		}
+		for key, value := range remembered {
+			defaults[key] = value
+		}
+		for key, value := range CleanCaptionStyle(defaults) {
+			defaults[key] = value
+		}
+		settings, err := json.Marshal(defaults)
 		if err != nil {
 			return err
 		}
@@ -518,13 +531,32 @@ func (s *Store) UpdateSettings(ctx context.Context, videoID string, settings map
 		merged["caption_format"] = "vtt"
 	}
 	merged["glossary"] = cleanGlossary(merged["glossary"])
+	// The remembered caption parameters only follow a save that actually
+	// changes them, so a glossary or playback-mode edit on an older video
+	// never steals the style memory of another video.
+	previous := map[string]any{}
+	if saved, ok := current["settings"].(map[string]any); ok {
+		for key, value := range saved {
+			previous[key] = value
+		}
+	}
+	remember := !equalCaptionDefaults(captionDefaultsPayload(previous), captionDefaultsPayload(merged))
+	ownerKey := textOf(current["owner"])
+	if owner != nil && *owner != "" {
+		ownerKey = *owner
+	}
 	encoded, err := json.Marshal(merged)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.Exec("UPDATE videos SET settings_json = ? WHERE id = ?", string(encoded), videoID)
-		return err
+		if _, err := tx.Exec("UPDATE videos SET settings_json = ? WHERE id = ?", string(encoded), videoID); err != nil {
+			return err
+		}
+		if remember {
+			return rememberCaptionDefaultsTx(ctx, tx, ownerKey, captionDefaultsPayload(merged))
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}

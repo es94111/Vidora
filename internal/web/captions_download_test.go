@@ -61,4 +61,19 @@ func TestVideoCaptionsDownloadFormats(t *testing.T) {
 	if strings.Contains(text, "<b>") {
 		t.Errorf("vtt body leaks raw markup:\n%s", text)
 	}
+
+	// A brand new video inherits the remembered caption parameters: the
+	// font_size 25 saved above must reach its ASS style line too.
+	created, err := server.store.CreateVideo(ctx, "新影片", nil, nil, owner, "")
+	if err != nil {
+		t.Fatalf("create video: %v", err)
+	}
+	inherited := adminRequest(t, server, http.MethodGet,
+		"/api/videos/"+textValue(created["id"])+"/captions?format=ass&language=bilingual", cookie, "", nil)
+	if inherited.Code != http.StatusOK {
+		t.Fatalf("inherited ass status = %d (%s)", inherited.Code, inherited.Body)
+	}
+	if !strings.Contains(inherited.Body.String(), "Style: Default,Arial,48,") {
+		t.Errorf("a new video must inherit the remembered style:\n%s", inherited.Body.String())
+	}
 }

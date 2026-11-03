@@ -2239,8 +2239,11 @@ async function guestCaptionDefaultsAndPreferences() {
   assert.deepEqual(playback(), before);
   const permitted = new Set([...captionSchema.fields.map((field: SharingCaptionFieldStub) => field.key), "caption_mode", "caption_format"]);
   assert.ok(Object.keys(JSON.parse(storage.get(key)!)).every((field) => permitted.has(field)));
-  assert.ok(page.storageReads.every((entry) => entry === key || entry === "vidora.timezone"));
-  assert.ok(page.storageWrites.every((entry) => entry.key === key && !/external_token|password|challenge|cookie|Hello|你好/.test(entry.value || "")));
+  const lastKey = "vidora:share-caption-last:v1:share-1";
+  assert.ok(page.storageReads.every((entry) => entry === key || entry === lastKey || entry === "vidora.timezone"),
+    "the shared page reads only its own caption preference keys");
+  assert.ok(page.storageWrites.every((entry) => (entry.key === key || entry.key === lastKey)
+    && !/external_token|password|challenge|cookie|Hello|你好/.test(entry.value || "")));
   assert.ok(server.requests.every((request) => !request.url.includes("/api/") && request.method !== "PUT"));
   assert.equal(caption.settings.font_size, 32, "Engine changes cannot mutate owner defaults");
   await page.fire("shareResetSettings");
@@ -2737,6 +2740,8 @@ async function guestFolderLifecycle() {
   page.el("shareCaption_font_size").value = "35"; await page.fire("shareCaption_font_size", "input");
   page.el("shareCaptions").value = "translated"; await page.fire("shareCaptions", "change");
   assert.deepEqual(JSON.parse(storage.get("vidora:share-captions:v1:folder-share:second")), { font_size: 35, caption_mode: "translated" });
+  assert.deepEqual(JSON.parse(storage.get("vidora:share-caption-last:v1:folder-share")), { font_size: 35, caption_mode: "translated" },
+    "the last used values are remembered for the next video");
   const oldTrack = page.el("sharedVideo").querySelector("track")!;
   const oldUrls = [...page.blobs.keys()];
   const oldListeners = listenerCount(page.el("sharedVideo"));
@@ -2754,8 +2759,8 @@ async function guestFolderLifecycle() {
   assert.equal(page.document.fullscreenElement, null, "switching clears prior fullscreen state");
   assert.equal(page.el("shareDock").hidden, true, "Switching videos closes tools for the previous video");
   assert.equal(page.document.body.classList.contains("ask-ai-open"), false);
-  assert.equal(page.el("shareCaption_font_size").value, "27", "Folder video preferences do not bleed across videos");
-  assert.equal(page.el("shareCaptions").value, "bilingual");
+  assert.equal(page.el("shareCaption_font_size").value, "35", "A folder video without its own adjustments carries the guest's last used values");
+  assert.equal(page.el("shareCaptions").value, "translated");
   assert.equal(oldTrack.src, ""); assert.equal(oldTrack.track.mode, "disabled"); assert.equal(listenerCount(oldTrack), 0);
   assert.ok(oldUrls.every((url) => !page.blobs.has(url)));
   assert.equal(page.styleSheet.cssRules.length, 3);
@@ -2771,6 +2776,11 @@ async function guestFolderLifecycle() {
   await flush();
   assert.equal(page.el("shareCaption_font_size").value, "35", "Returning to a folder video restores only its own overrides");
   assert.equal(page.el("shareCaptions").value, "translated");
+  await page.fire("shareResetSettings");
+  assert.equal(page.el("shareCaption_font_size").value, "31", "the one-click reset restores the sharer's settings");
+  assert.equal(storage.has("vidora:share-captions:v1:folder-share:second"), false, "reset clears the video's own adjustments");
+  assert.equal(storage.has("vidora:share-caption-last:v1:folder-share"), false, "reset also clears the remembered values");
+  assert.ok(page.el("sharePlayerMessage").textContent.includes("記住的設定值"), "the reset explains what it cleared");
   await page.advance(4000);
   assert.ok(!requests.some((entry) => entry.url.endsWith("/videos/first/progress") && entry.method === "POST"),
     "a pending save for a switched-out video is canceled and cannot write stale progress");
@@ -2791,7 +2801,8 @@ async function guestFolderLifecycle() {
   assert.equal(page.el("sharedVideo").src, "");
   assert.equal(page.blobs.size, 0); assert.equal(page.styleSheet.cssRules.length, 0);
   assert.ok(page.observers.every((observer) => observer.disconnected));
-  assert.ok([...storage.keys()].every((key) => /^vidora:share-captions:v1:folder-share:(first|second)$/.test(key)));
+  assert.ok([...storage.keys()].every((key) => /^vidora:share-captions:v1:folder-share:(first|second)$/.test(key)
+    || key === "vidora:share-caption-last:v1:folder-share"));
   assert.equal(page.el("shareFolderVideos").querySelectorAll("button").length, 1);
   revoked = true;
   await page.interval(15000);
