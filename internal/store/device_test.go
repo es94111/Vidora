@@ -134,3 +134,20 @@ func TestDeviceEvidenceRecordsAuditTrail(t *testing.T) {
 		t.Fatalf("mismatch = %v", mismatch)
 	}
 }
+
+// TestDeviceEvidenceStripsStructuredHeaderQuotes pins the display contract for
+// raw Client Hints: real browsers send `"arm"`/`"64"`, and an unreported model
+// is the literal `""`, which screens must read as empty (瀏覽器未回報) rather
+// than as a two-character value.
+func TestDeviceEvidenceStripsStructuredHeaderQuotes(t *testing.T) {
+	quoted := desktopChrome
+	quoted.Model = `""`
+	quoted.Arch = `"arm"`
+	quoted.Bitness = `"64"`
+	quoted.PlatformVersion = `"27.2.0"`
+	evidence := quoted.Evidence()
+	if evidence["model"] != "" || evidence["arch"] != "arm" || evidence["bitness"] != "64" ||
+		evidence["platform"] != "macOS" || evidence["platform_version"] != "27.2.0" {
+		t.Fatalf("evidence = %v", evidence)
+	}
+}

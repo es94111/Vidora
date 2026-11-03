@@ -1628,13 +1628,19 @@ function activityFields(row: AdminActivityRow) {
   else if (row.type === "login") {
     const signals = loginSignals(row);
     const mismatch = loginMismatchReasons(row);
+    // Client Hints 是 structured header 的引號字串（`"arm"`；型號未回報時是
+    // `""`）。v1.57.4 前的舊紀錄存的就是未清洗值，顯示前一律去引號再判空。
+    const model = signalText(signals.model);
+    const platform = [signalText(signals.platform), signalText(signals.platform_version)].filter(Boolean).join(" ");
+    const arch = signalText(signals.arch);
+    const bitness = signalText(signals.bitness);
     fields.push(["登入結果", row.status === "success" ? "成功" : "失敗"], ["IP 位址", row.ip_address],
       ["裝置", row.device_type], ["瀏覽器", [row.device?.browser, row.device?.version].filter(Boolean).join(" ")],
       ["作業系統", row.device?.os],
       ["硬體指紋（HMAC 雜湊）", row.device_fp || "（升級前的舊紀錄未擷取）", true],
-      ["硬體型號", signals.model || "瀏覽器未回報"],
-      ["平台 / 版本", [signals.platform, signals.platform_version].filter(Boolean).join(" ") || "—"],
-      ["架構 / 記憶體", [[signals.arch, signals.bitness ? `${signals.bitness}-bit` : ""].filter(Boolean).join(" "),
+      ["硬體型號", model || "瀏覽器未回報"],
+      ["平台 / 版本", platform || "—"],
+      ["架構 / 記憶體", [[arch, bitness ? `${bitness}-bit` : ""].filter(Boolean).join(" "),
         signals.device_memory ? `${signals.device_memory} GB` : ""].filter(Boolean).join(" · ") || "—"],
       ["TLS 連線指紋", signals.tls
         ? `${signals.tls}${signals.tls_terminated_here ? "（TLS 在本程序終止，伺服器實測）" : ""}`
@@ -1667,6 +1673,12 @@ function loginSignals(row: AdminActivityRow): AdminLoginSignals {
     try { return JSON.parse(row.device_signals) as AdminLoginSignals; } catch { return {}; }
   }
   return row.device_signals;
+}
+
+// signalText 去掉 Client Hint 的 structured header 引號（`"arm"`；型號未回報
+// 時是 `""`）；舊紀錄存的是未清洗值，顯示前一律先去引號再判空。
+function signalText(value: string | undefined): string {
+  return (value || "").trim().replace(/^"(.*)"$/, "$1").trim();
 }
 
 function loginMismatchReasons(row: AdminActivityRow): string[] {

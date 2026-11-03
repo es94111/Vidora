@@ -68,6 +68,8 @@ type AdminHarnessActivityRecord = {
   risk?: string;
   reason?: string;
   device?: { browser: string; version: string; os: string; device: string };
+  device_fp?: string;
+  device_signals?: { model?: string; platform?: string; platform_version?: string; arch?: string; bitness?: string; device_memory?: string; mobile?: string; hint_count?: number; tls?: string; mismatch?: string[] };
   question?: string;
   snapshot_time_ms?: number;
   operation?: string;
@@ -203,7 +205,7 @@ const usage = Array.from({ length: 28 }, (_, index) => ({
 }));
 const activity: AdminHarnessActivityRecord[] = [
   { id: "watch-1", type: "watch", owner: "user+tag@example.test", viewer_type: "account", created_at: stamp, updated_at: stamp, status: "paused", video_id: "video-1", video_title: malicious, share_id: "", session_id: "watch-session-1", position: 45, duration: 120, watch_seconds: 30, progress: 37.5 },
-  { id: "login-1", type: "login", owner: "admin@example.test", viewer_type: "account", created_at: stamp, updated_at: stamp, status: "success", ip_address: "203.0.113.10", device_type: "電腦", risk: "warning", reason: "", device: { browser: "Chrome", version: "120.0", os: "macOS", device: "電腦" } },
+  { id: "login-1", type: "login", owner: "admin@example.test", viewer_type: "account", created_at: stamp, updated_at: stamp, status: "success", ip_address: "203.0.113.10", device_type: "電腦", risk: "warning", reason: "", device: { browser: "Chrome", version: "120.0", os: "macOS", device: "電腦" }, device_fp: "fee5274ef17f907c8a476865b1718abd20f72d9cc472438931c256e3e3754b38", device_signals: { model: '""', platform: "macOS", platform_version: "27.2.0", arch: '"arm"', bitness: '"64"', device_memory: "8", mobile: "?0", hint_count: 5, tls: "", mismatch: [] } },
   { id: "ai-1", type: "ai", owner: "anonymous", viewer_type: "anonymous", created_at: stamp, updated_at: stamp, status: "success", video_id: "video-1", video_title: "測試影片", share_id: "share-1", operation: "分享連結提問", kind: "chat", service_name: "主要對話", model: "activity-model", input_tokens: null, output_tokens: 15, total_tokens: null, duration_ms: 1200 },
 ];
 activity[0].event_count = 101;
@@ -866,6 +868,13 @@ try {
   await cdp.evaluate("closeDetail()");
   await clickText("詳情", "tbody tr:nth-child(2)");
   assert.match(await text("#detailContent"), /203\.0\.113\.10.*Chrome 120\.0.*macOS/s);
+  // Client Hints 存的是 structured header 引號字串（型號未回報時甚至是 ""）；
+  // 詳情必須顯示去引號後的值，不能把 `"arm" "64"-bit` 這類原始字串漏給使用者。
+  const signalField = (label: string) =>
+    `[...document.querySelectorAll("#detailContent dd")].find(node => node.previousElementSibling.textContent === ${JSON.stringify(label)}).textContent`;
+  assert.equal(await cdp.evaluate(signalField("硬體型號")), "瀏覽器未回報");
+  assert.equal(await cdp.evaluate(signalField("平台 / 版本")), "macOS 27.2.0");
+  assert.equal(await cdp.evaluate(signalField("架構 / 記憶體")), "arm 64-bit · 8 GB");
   await cdp.evaluate("closeDetail()");
   await clickText("詳情", "tbody tr:nth-child(3)");
   assert.match(await text("#detailContent"), /匿名訪客.*分享連結提問.*activity-model/s);
@@ -926,8 +935,11 @@ try {
   const autoStart = requests.length;
   await cdp.evaluate("adminState.autoRefreshMs = 150; scheduleAutoRefresh()");
   await waitRequest((row, index) => index >= autoStart && row.path === "/api/admin/users");
-  assert.equal(await cdp.evaluate('document.querySelector("#refreshButton").disabled'), false, "auto refresh leaves the manual button enabled");
+  // 先停表並等載入收尾再斷言：loadSection 載入中本來就會暫時停用「重新整理」
+  // （手動重新整理也一樣），request 一送達就斷言會撞上這個過渡狀態。
   await cdp.evaluate("adminState.autoRefreshMs = 0; scheduleAutoRefresh()");
+  await waitFor('document.querySelector("#pageContent").getAttribute("aria-busy") === "false"');
+  assert.equal(await cdp.evaluate('document.querySelector("#refreshButton").disabled'), false, "auto refresh leaves the manual button enabled");
   await sleep(300);
   // Unsubmitted filter input defers the reload instead of being wiped by it.
   await cdp.evaluate('document.querySelector("#pageContent .filter-bar input[name=q]").value = "draft"');
