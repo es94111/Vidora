@@ -46,19 +46,20 @@ func activityStore(t *testing.T, now time.Time) *ActivityStore {
 	if _, err := store.Apply(context.Background(), handle); err != nil {
 		t.Fatalf("apply schema: %v", err)
 	}
-	return NewActivity(store.New(handle), nil, func() time.Time { return now })
+	return NewActivity(store.New(handle), nil, func() time.Time { return now },
+		store.DevicePepper("activity-test-pepper"))
 }
 
-func mustRecord(t *testing.T, activity *ActivityStore, status, ipAddress, userAgent string,
-	geo *geoip.Location, at time.Time) *Activity {
+func mustRecordDevice(t *testing.T, activity *ActivityStore, status, ipAddress string,
+	device store.DeviceSignals, geo *geoip.Location, at time.Time) *Activity {
 	t.Helper()
 	var event *Activity
 	var err error
 	if status == StatusSuccess {
-		event, err = activity.RecordSuccess(context.Background(), activityOwner, ipAddress, userAgent, geo, at)
+		event, err = activity.RecordSuccess(context.Background(), activityOwner, ipAddress, device, geo, at)
 	} else {
 		event, err = activity.RecordFailure(context.Background(), activityOwner, "failed",
-			ipAddress, userAgent, geo, at)
+			ipAddress, device, geo, at)
 	}
 	if err != nil {
 		t.Fatalf("record %s: %v", status, err)
@@ -67,6 +68,13 @@ func mustRecord(t *testing.T, activity *ActivityStore, status, ipAddress, userAg
 		t.Fatalf("record %s: event was rejected", status)
 	}
 	return event
+}
+
+func mustRecord(t *testing.T, activity *ActivityStore, status, ipAddress, userAgent string,
+	geo *geoip.Location, at time.Time) *Activity {
+	t.Helper()
+	return mustRecordDevice(t, activity, status, ipAddress,
+		store.DeviceSignals{UserAgent: userAgent}, geo, at)
 }
 
 func hasFlag(event *Activity, flag string) bool {
@@ -282,5 +290,110 @@ func TestListForClampsLikePython(t *testing.T) {
 	}
 	if len(empty) != 1 || empty[0].ID != inside.ID {
 		t.Fatalf("limit=0 returned %+v", empty)
+	}
+}
+
+// activityMacSignals is one real desktop Chrome sign-in's worth of evidence.
+var activityMacSignals = store.DeviceSignals{
+	UserAgent:       activityChrome,
+	UA:              `"Chromium";v="120", "Google Chrome";v="120"`,
+	Mobile:          "?0",
+	Platform:        `"macOS"`,
+	PlatformVersion: `"14.2.1"`,
+	Arch:            "arm",
+	Bitness:         "64",
+	DeviceMemory:    "8",
+}
+
+// TestFingerprintSurvivesUpdatesButNotSpoofing pins the anti-forgery contract:
+// routine browser/OS updates keep one hardware fingerprint, while edited
+// headers can only mint a new fingerprint (new_device) and expose the forgery
+// (device_mismatch). The HMAC key never leaves the server, so no header set can
+// replay a known device's recorded hash.
+func TestFingerprintSurvivesUpdatesButNotSpoofing(t *testing.T) {
+	now := time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
+	activity := activityStore(t, now)
+	first := mustRecordDevice(t, activity, StatusSuccess, "203.0.113.10", activityMacSignals, &activityTokyo, now)
+	if len(first.DeviceFP) != 64 {
+		t.Fatalf("device_fp = %q, want 64 hex characters", first.DeviceFP)
+	}
+	if !hasFlag(first, "new_device") {
+		t.Fatalf("first sign-in flags = %v", first.Flags)
+	}
+	upgraded := activityMacSignals
+	upgraded.UserAgent = strings.Replace(activityChrome, "Chrome/120.0", "Chrome/126.0.6478.127", 1)
+	upgraded.PlatformVersion = `"14.5"`
+	same := mustRecordDevice(t, activity, StatusSuccess, "203.0.113.10", upgraded, &activityTokyo, now.Add(time.Minute))
+	if same.DeviceFP != first.DeviceFP {
+		t.Fatalf("version-only update changed fingerprint: %q vs %q", same.DeviceFP, first.DeviceFP)
+	}
+	if hasFlag(same, "new_device") {
+		t.Errorf("same hardware flagged as new: %v", same.Flags)
+	}
+	// The same User-Agent with forged hints: a "phone" that speaks desktop macOS.
+	spoofed := activityMacSignals
+	spoofed.Mobile = "?1"
+	forged := mustRecordDevice(t, activity, StatusSuccess, "203.0.113.10", spoofed, &activityTokyo, now.Add(2*time.Minute))
+	if forged.DeviceFP == first.DeviceFP {
+		t.Fatal("spoofed headers reproduced a known fingerprint")
+	}
+	if !hasFlag(forged, "new_device") || !hasFlag(forged, "device_mismatch") {
+		t.Fatalf("forged flags = %v", forged.Flags)
+	}
+	if forged.Risk != RiskWarning {
+		t.Fatalf("forged risk = %q, want %q", forged.Risk, RiskWarning)
+	}
+	// The listed payload keeps the audit trail the administrator reads.
+	events, err := activity.ListFor(context.Background(), activityOwner, ActivityLookbackDays, ActivityEventLimit)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(events) != 3 {
+		t.Fatalf("events = %d, want 3", len(events))
+	}
+	latest := events[0]
+	if latest.DeviceFP != forged.DeviceFP || latest.Signals["mobile"] != "?1" {
+		t.Fatalf("listed signals = %v fp = %q", latest.Signals, latest.DeviceFP)
+	}
+	mismatch, _ := latest.Signals["mismatch"].([]any)
+	if len(mismatch) != 1 || mismatch[0] != "mobile_hint_vs_ua" {
+		t.Fatalf("listed mismatch = %v", latest.Signals["mismatch"])
+	}
+}
+
+// TestHardwareChangeIsANewDevice: a fingerprint is a hardware identity, so a
+// different model or architecture is a different device even with one UA.
+func TestHardwareChangeIsANewDevice(t *testing.T) {
+	now := time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
+	activity := activityStore(t, now)
+	base := mustRecordDevice(t, activity, StatusSuccess, "203.0.113.10", activityMacSignals, &activityTokyo, now)
+	other := activityMacSignals
+	other.Arch = "x86"
+	changed := mustRecordDevice(t, activity, StatusSuccess, "203.0.113.10", other, &activityTokyo, now.Add(time.Minute))
+	if changed.DeviceFP == base.DeviceFP || !hasFlag(changed, "new_device") {
+		t.Fatalf("hardware change flags = %v fp = %q", changed.Flags, changed.DeviceFP)
+	}
+}
+
+// TestDeviceClassificationRecordsPhoneTabletDesktop proves the admin record
+// answers "which device signed in" from hardware hints, not UA guesswork.
+func TestDeviceClassificationRecordsPhoneTabletDesktop(t *testing.T) {
+	now := time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
+	activity := activityStore(t, now)
+	desktop := mustRecordDevice(t, activity, StatusSuccess, "203.0.113.10", activityMacSignals, &activityTokyo, now)
+	phone := activityMacSignals
+	phone.Mobile = "?1"
+	phone.Model = "Pixel 8"
+	phone.Platform = `"android"`
+	phoneEvent := mustRecordDevice(t, activity, StatusSuccess, "203.0.113.11", phone, &activityTokyo, now.Add(time.Minute))
+	tablet := activityMacSignals
+	tablet.Model = "SM-X710"
+	tablet.Platform = `"android"`
+	tabletEvent := mustRecordDevice(t, activity, StatusSuccess, "203.0.113.12", tablet, &activityTokyo, now.Add(2*time.Minute))
+	if desktop.DeviceType != "電腦" || phoneEvent.DeviceType != "手機" || tabletEvent.DeviceType != "平板" {
+		t.Fatalf("device types = %q %q %q", desktop.DeviceType, phoneEvent.DeviceType, tabletEvent.DeviceType)
+	}
+	if phoneEvent.Signals["model"] != "Pixel 8" {
+		t.Fatalf("model evidence = %v", phoneEvent.Signals)
 	}
 }

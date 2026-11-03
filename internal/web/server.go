@@ -363,6 +363,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		redirect(w, "/workspace")
 		return
 	}
+	requestDeviceHints(w)
 	s.servePage(w, r, "login.html")
 }
 

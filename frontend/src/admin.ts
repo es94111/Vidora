@@ -130,6 +130,22 @@ interface AdminActivityDevice {
   version?: string | null;
   os?: string | null;
 }
+// AdminLoginSignals is the stored device evidence behind one sign-in's
+// hardware fingerprint: the User-Agent Client Hints and TLS state the server
+// hashed, plus the spoof-contradiction verdict.
+interface AdminLoginSignals {
+  model?: string;
+  platform?: string;
+  platform_version?: string;
+  arch?: string;
+  bitness?: string;
+  device_memory?: string;
+  mobile?: string;
+  hint_count?: number;
+  tls?: string;
+  tls_terminated_here?: boolean;
+  mismatch?: string[];
+}
 interface AdminUserRow {
   id: string;
   email: string;
@@ -257,6 +273,8 @@ interface AdminActivityRow {
   device: AdminActivityDevice | null;
   ip_address: string | null;
   device_type: string | null;
+  device_fp: string | null;
+  device_signals: AdminLoginSignals | string | null;
   risk: string | null;
   reason: string | null;
   operation: string | null;
@@ -462,6 +480,8 @@ interface AdminListItem {
   device: AdminActivityDevice;
   ip_address: string;
   device_type: string;
+  device_fp: string;
+  device_signals: AdminLoginSignals | string;
   risk: string;
   reason: string;
   total_tokens: number;
@@ -1520,9 +1540,23 @@ function activityFields(row: AdminActivityRow) {
     ["累計觀看時間", activitySeconds(row.watch_seconds)], ["播放位置", `${activitySeconds(row.position)} / ${activitySeconds(row.duration)}`],
     ["播放位置百分比", row.progress == null ? "—" : `${number(row.progress)}%`], ["播放工作階段", row.session_id],
     ["已接收事件數", number(row.event_count)], ["回報狀態", watchReporting(row)]);
-  else if (row.type === "login") fields.push(["登入結果", row.status === "success" ? "成功" : "失敗"], ["IP 位址", row.ip_address],
-    ["裝置", row.device_type], ["瀏覽器", [row.device?.browser, row.device?.version].filter(Boolean).join(" ")],
-    ["作業系統", row.device?.os], ["風險等級", row.risk], ["失敗原因", row.reason, true]);
+  else if (row.type === "login") {
+    const signals = loginSignals(row);
+    const mismatch = loginMismatchReasons(row);
+    fields.push(["登入結果", row.status === "success" ? "成功" : "失敗"], ["IP 位址", row.ip_address],
+      ["裝置", row.device_type], ["瀏覽器", [row.device?.browser, row.device?.version].filter(Boolean).join(" ")],
+      ["作業系統", row.device?.os],
+      ["硬體指紋（HMAC 雜湊）", row.device_fp || "（升級前的舊紀錄未擷取）", true],
+      ["硬體型號", signals.model || "瀏覽器未回報"],
+      ["平台 / 版本", [signals.platform, signals.platform_version].filter(Boolean).join(" ") || "—"],
+      ["架構 / 記憶體", [[signals.arch, signals.bitness ? `${signals.bitness}-bit` : ""].filter(Boolean).join(" "),
+        signals.device_memory ? `${signals.device_memory} GB` : ""].filter(Boolean).join(" · ") || "—"],
+      ["TLS 連線指紋", signals.tls
+        ? `${signals.tls}${signals.tls_terminated_here ? "（TLS 在本程序終止，伺服器實測）" : ""}`
+        : "反向代理終止 TLS，未採集；其餘訊號仍經伺服器加簽"],
+      ["訊號一致性", mismatch.length ? `⚠ 訊號矛盾，疑似偽造：${mismatch.join("、")}` : "一致", true],
+      ["風險等級", row.risk], ["失敗原因", row.reason, true]);
+  }
   else fields.push(["請求狀態", ({ success: "成功", error: "失敗", blocked: "已阻擋", running: "進行中", retrieval: "字幕檢索", cancelled: "已取消" } as Record<string, string>)[row.status] || row.status],
     ["操作", row.operation], ["服務", row.service_name], ["服務類型", kindLabel(row.kind)], ["模型", row.model],
     ["耗時", duration(row.duration_ms)], ["輸入 Token", number(row.input_tokens)], ["輸出 Token", number(row.output_tokens)], ["總 Token", number(row.total_tokens)],
@@ -1534,6 +1568,25 @@ function activityFields(row: AdminActivityRow) {
 function watchReporting(row: AdminActivityRow) {
   return row.status === "playing" && Date.now() - Date.parse(row.updated_at) > 60000
     ? "回報中斷（最後回報為播放中，不代表仍在觀看）" : "以最後收到的事件為準";
+}
+
+const MISMATCH_LABELS: Record<string, string> = {
+  mobile_hint_vs_ua: "宣稱行動裝置但 UA 是桌面系統",
+  desktop_hint_vs_ua: "宣稱桌面但 UA 是 iPhone",
+  model_vs_platform: "硬體型號與宣稱平台矛盾",
+};
+
+function loginSignals(row: AdminActivityRow): AdminLoginSignals {
+  if (!row.device_signals) return {};
+  if (typeof row.device_signals === "string") {
+    try { return JSON.parse(row.device_signals) as AdminLoginSignals; } catch { return {}; }
+  }
+  return row.device_signals;
+}
+
+function loginMismatchReasons(row: AdminActivityRow): string[] {
+  const reasons = loginSignals(row).mismatch || [];
+  return reasons.map((reason) => MISMATCH_LABELS[reason] || reason);
 }
 
 async function userActivity(owner: string) {
@@ -1578,13 +1631,16 @@ function showActivity(row: AdminActivityRow) {
 }
 
 function activityRow(row: AdminActivityRow) {
-  const activity = cellLines(row.type === "watch" ? "播放影片" : row.type === "login" ? `${row.device?.browser || row.device_type || "登入"} · ${row.ip_address || "—"}` : row.operation || kindLabel(row.kind), row.video_title || row.video_id);
+  const activity = cellLines(row.type === "watch" ? "播放影片" : row.type === "login"
+    ? `${row.device_type || "登入"} · ${row.device?.browser || "未知瀏覽器"} · ${row.ip_address || "—"}`
+    : row.operation || kindLabel(row.kind), row.video_title || row.video_id);
   const result = element("div", "badge-stack");
   result.append(statusBadge(row.status));
   if (row.type === "watch") result.append(element("span", "cell-secondary", `觀看 ${activitySeconds(row.watch_seconds)} · 位置 ${activitySeconds(row.position)} / ${activitySeconds(row.duration)}`));
   else if (row.type === "ai") result.append(element("span", "cell-secondary", row.kind === "retrieval" ? "未呼叫模型 · 不計 AI 用量" : `${row.model || "—"} · ${duration(row.duration_ms)}`));
   else if (row.reason) result.append(element("span", "cell-secondary", row.reason));
   if (row.type === "watch" && watchReporting(row).startsWith("回報中斷")) result.append(badge("回報中斷", "muted"));
+  if (row.type === "login" && loginMismatchReasons(row).length) result.append(badge("裝置訊號矛盾", "warning"));
   if (row.type === "ai" && row.question) activity.append(element("span", "cell-secondary cell-summary", row.question.slice(0, 120) + (row.question.length > 120 ? "…" : "")));
   return [utcDate(row.updated_at), cellLines(activityOwner(row), activityType(row.type)), activity, result,
     actionGroup(button("詳情", () => showActivity(row)), row.viewer_type === "account" && button("使用者紀錄", () => userActivity(row.owner)))];

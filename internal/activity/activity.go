@@ -9,6 +9,7 @@ package activity
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
@@ -35,7 +36,7 @@ var commonFields = []string{
 
 var detailFields = map[string][]string{
 	"watch": {"session_id", "position", "duration", "watch_seconds", "progress", "event_count"},
-	"login": {"ip_address", "device_type", "reason", "risk", "_user_agent"},
+	"login": {"ip_address", "device_type", "reason", "risk", "_user_agent", "device_fp", "device_signals"},
 	"ai": {"operation", "kind", "service_name", "model", "input_tokens",
 		"output_tokens", "total_tokens", "duration_ms", "question", "snapshot_time_ms"},
 }
@@ -51,7 +52,7 @@ var allFields = func() []string {
 
 var filterFields = []string{
 	"owner", "video_title", "id", "video_id", "operation",
-	"model", "service_name", "ip_address", "device_type", "status", "question",
+	"model", "service_name", "ip_address", "device_type", "device_fp", "status", "question",
 }
 
 // Service reads the activity history from the management database and records
@@ -290,6 +291,12 @@ func (s *Service) ListRecords(ctx context.Context, actor string, query map[strin
 			agent, _ := item["_user_agent"].(string)
 			delete(item, "_user_agent")
 			item["device"] = store.DescribeAgent(agent).Payload()
+			if raw, _ := item["device_signals"].(string); raw != "" {
+				signals := map[string]any{}
+				if err := json.Unmarshal([]byte(raw), &signals); err == nil {
+					item["device_signals"] = signals
+				}
+			}
 		}
 		items = append(items, item)
 	}

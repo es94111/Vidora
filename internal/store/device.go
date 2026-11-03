@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"net/http"
 	"net/netip"
 	"regexp"
 	"strings"
@@ -43,6 +45,10 @@ func CleanIP(value string) string {
 
 var digitRun = regexp.MustCompile(`\d+`)
 
+// versionRun matches whole dotted version runs (Chrome/126.0.6478.127,
+// 14.2.1), so a routine update never changes the hashed identity.
+var versionRun = regexp.MustCompile(`\d+(?:\.\d+)*`)
+
 // AgentHash hashes a version-stripped User-Agent so routine browser updates
 // still look like the same device.
 func AgentHash(userAgent string) string {
@@ -53,6 +59,242 @@ func AgentHash(userAgent string) string {
 	}
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:])
+}
+
+// DeviceSignals is everything the server can observe about the hardware behind
+// one request: the User-Agent plus the User-Agent Client Hints the browser
+// volunteered and the negotiated TLS parameters when this process terminates
+// TLS. The values are evidence, not identity: headers are client-controlled,
+// so they only become a device identity after DeviceFingerprint mixes them
+// under a server-side key.
+type DeviceSignals struct {
+	UserAgent         string
+	UA                string // Sec-CH-UA brand list
+	Mobile            string // Sec-CH-UA-Mobile: "?0", "?1" or ""
+	Model             string // Sec-CH-UA-Model: the hardware model where the browser reports one
+	Platform          string // Sec-CH-UA-Platform
+	PlatformVersion   string // Sec-CH-UA-Platform-Version
+	Arch              string // Sec-CH-UA-Arch
+	Bitness           string // Sec-CH-UA-Bitness
+	DeviceMemory      string // Sec-CH-Device-Memory
+	TLSFingerprint    string // negotiated version/cipher when TLS terminates here, else ""
+	TerminationDirect bool   // true when TLS terminated in this process
+}
+
+// deviceHintHeaders are the User-Agent Client Hints DeviceSignalsFromHeader
+// reads. The login pages request them with Accept-CH so the callback that
+// proves the identity carries the hardware answers.
+var deviceHintHeaders = []struct {
+	field string
+	key   string
+}{
+	{"Sec-CH-UA", "ua"},
+	{"Sec-CH-UA-Mobile", "mobile"},
+	{"Sec-CH-UA-Model", "model"},
+	{"Sec-CH-UA-Platform", "platform"},
+	{"Sec-CH-UA-Platform-Version", "platform_version"},
+	{"Sec-CH-UA-Arch", "arch"},
+	{"Sec-CH-UA-Bitness", "bitness"},
+	{"Sec-CH-Device-Memory", "device_memory"},
+}
+
+// DeviceHintRequest is the Accept-CH value the login pages send so later
+// same-origin requests (the OAuth callback above all) carry the hardware hints.
+const DeviceHintRequest = "Sec-CH-UA-Model, Sec-CH-UA-Platform-Version, " +
+	"Sec-CH-UA-Arch, Sec-CH-UA-Bitness, Sec-CH-Device-Memory"
+
+// DeviceSignalsFromHeader collects the device evidence one request carries.
+func DeviceSignalsFromHeader(header http.Header) DeviceSignals {
+	return DeviceSignals{
+		UserAgent:       header.Get("User-Agent"),
+		UA:              header.Get("Sec-CH-UA"),
+		Mobile:          header.Get("Sec-CH-UA-Mobile"),
+		Model:           header.Get("Sec-CH-UA-Model"),
+		Platform:        header.Get("Sec-CH-UA-Platform"),
+		PlatformVersion: header.Get("Sec-CH-UA-Platform-Version"),
+		Arch:            header.Get("Sec-CH-UA-Arch"),
+		Bitness:         header.Get("Sec-CH-UA-Bitness"),
+		DeviceMemory:    header.Get("Sec-CH-Device-Memory"),
+	}
+}
+
+// WithTLS records the negotiated TLS parameters observed on the connection.
+// A reverse-proxy deployment leaves them empty; fingerprinting still works but
+// loses the one signal an application-layer client cannot forge.
+func (d DeviceSignals) WithTLS(fingerprint string, direct bool) DeviceSignals {
+	d.TLSFingerprint = fingerprint
+	d.TerminationDirect = direct
+	return d
+}
+
+// DevicePepper derives the device-hash key from the deployment's session
+// secret. The HMAC key never reaches a client or the database, so nobody who
+// only sees request headers or stored rows can compute a valid fingerprint for
+// hardware the server has not observed. Rotating the session secret rotates
+// every fingerprint, which correctly looks like all-new devices.
+func DevicePepper(secret string) []byte {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte("vidora-device-hash-v1"))
+	return mac.Sum(nil)
+}
+
+// canonical renders the hashed identity. Routine updates must not change it
+// (browser and OS versions are version-stripped), but hardware must: the model,
+// architecture, bitness and memory stay literal, so a different phone or a
+// 32-bit build is a different device.
+func (d DeviceSignals) canonical() string {
+	parts := []string{
+		"vidora-device-v1",
+		versionRun.ReplaceAllString(strings.ToLower(CleanUserAgent(d.UserAgent)), "#"),
+		versionRun.ReplaceAllString(strings.ToLower(strings.TrimSpace(d.UA)), "#"),
+		strings.TrimSpace(d.Mobile),
+		strings.ToLower(strings.TrimSpace(d.Model)),
+		strings.ToLower(strings.TrimSpace(d.Platform)),
+		versionRun.ReplaceAllString(strings.ToLower(strings.TrimSpace(d.PlatformVersion)), "#"),
+		strings.ToLower(strings.TrimSpace(d.Arch)),
+		strings.TrimSpace(d.Bitness),
+		strings.TrimSpace(d.DeviceMemory),
+		strings.TrimSpace(d.TLSFingerprint),
+	}
+	return strings.Join(parts, "\x1f")
+}
+
+// Fingerprint is the keyed hardware hash (硬體雜湊) recorded at sign-in. It is
+// an HMAC, not a plain digest, so a user cannot forge another device's
+// fingerprint without the server key; changing any signal simply yields a new,
+// previously unseen fingerprint that trips the new_device risk flag.
+func (d DeviceSignals) Fingerprint(pepper []byte) string {
+	canonical := d.canonical()
+	if strings.Trim(canonical, "\x1f") == "vidora-device-v1" {
+		return ""
+	}
+	mac := hmac.New(sha256.New, pepper)
+	mac.Write([]byte(canonical))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+var (
+	tabletModelPattern = regexp.MustCompile(`(?i)^iPad|Tablet|SM-[TXP]\d|Tab\b|Kindle|Silk`)
+	phoneModelPattern  = regexp.MustCompile(`(?i)^iPhone|Pixel \d|SM-[A-Z]\d|Redmi|Moto \w`)
+	desktopUAHint      = regexp.MustCompile(`(?i)Windows NT|Macintosh|CrOS|X11`)
+)
+
+// Classify merges the User-Agent parse with the hardware hints: the browser's
+// own mobile bit and reported model outrank UA guesswork, so an iPad reports
+// 平板 and Android tablets stop depending on one UA token. Contradictions keep
+// the hint's verdict and are flagged by Mismatches.
+func (d DeviceSignals) Classify() DeviceDescription {
+	description := DescribeAgent(d.UserAgent)
+	model := strings.TrimSpace(d.Model)
+	switch {
+	case tabletModelPattern.MatchString(model):
+		description.Device = "平板"
+	case phoneModelPattern.MatchString(model):
+		description.Device = "手機"
+	case d.Mobile == "?1":
+		description.Device = "手機"
+	case d.Mobile == "?0" && description.Device == "未知":
+		description.Device = "電腦"
+	}
+	if platform := platformLabel(d.Platform); platform != "" {
+		description.OS = platform
+	}
+	return description
+}
+
+func platformLabel(platform string) string {
+	switch strings.ToLower(strings.Trim(platform, `" `)) {
+	case "windows":
+		return "Windows"
+	case "macos":
+		return "macOS"
+	case "android":
+		return "Android"
+	case "ios":
+		return "iOS"
+	case "ipados":
+		return "iPadOS"
+	case "chrome os", "chromeos", "chromium os":
+		return "ChromeOS"
+	case "linux":
+		return "Linux"
+	default:
+		return ""
+	}
+}
+
+// Mismatches reports contradictions between the header-claimed hints and the
+// User-Agent: exactly what a spoofed sign-in produces. The stored flags let an
+// administrator see that a "device" was assembled from edited headers instead
+// of reported by a real browser.
+func (d DeviceSignals) Mismatches() []string {
+	reasons := []string{}
+	ua := strings.ToLower(d.UserAgent)
+	if d.Mobile == "?1" && desktopUAHint.MatchString(d.UserAgent) &&
+		!strings.Contains(ua, "android") && !strings.Contains(ua, "iphone") {
+		reasons = append(reasons, "mobile_hint_vs_ua")
+	}
+	if d.Mobile == "?0" && strings.Contains(ua, "iphone") {
+		reasons = append(reasons, "desktop_hint_vs_ua")
+	}
+	if model := strings.ToLower(strings.TrimSpace(d.Model)); model != "" {
+		platform := strings.ToLower(strings.Trim(d.Platform, `" `))
+		tablet := tabletModelPattern.MatchString(d.Model)
+		if (tablet || phoneModelPattern.MatchString(d.Model)) &&
+			(platform == "windows" || platform == "macos" || platform == "linux") {
+			reasons = append(reasons, "model_vs_platform")
+		}
+	}
+	return reasons
+}
+
+// Evidence is the JSON column shape behind user_login_activity.device_signals:
+// the hints that produced the fingerprint plus its verification verdict, so an
+// administrator can audit why two sign-ins share or differ in a fingerprint.
+func (d DeviceSignals) Evidence() map[string]any {
+	hints := 0
+	for _, header := range deviceHintHeaders {
+		if strings.TrimSpace(d.field(header.key)) != "" {
+			hints++
+		}
+	}
+	evidence := map[string]any{
+		"model":               strings.TrimSpace(d.Model),
+		"platform":            strings.Trim(strings.TrimSpace(d.Platform), `"`),
+		"platform_version":    strings.Trim(strings.TrimSpace(d.PlatformVersion), `"`),
+		"arch":                strings.TrimSpace(d.Arch),
+		"bitness":             strings.TrimSpace(d.Bitness),
+		"device_memory":       strings.TrimSpace(d.DeviceMemory),
+		"mobile":              strings.TrimSpace(d.Mobile),
+		"hint_count":          hints,
+		"tls":                 strings.TrimSpace(d.TLSFingerprint),
+		"tls_terminated_here": d.TerminationDirect,
+		"mismatch":            d.Mismatches(),
+	}
+	return evidence
+}
+
+func (d DeviceSignals) field(key string) string {
+	switch key {
+	case "ua":
+		return d.UA
+	case "mobile":
+		return d.Mobile
+	case "model":
+		return d.Model
+	case "platform":
+		return d.Platform
+	case "platform_version":
+		return d.PlatformVersion
+	case "arch":
+		return d.Arch
+	case "bitness":
+		return d.Bitness
+	case "device_memory":
+		return d.DeviceMemory
+	default:
+		return ""
+	}
 }
 
 // Network renders the /24 (or /48 for IPv6) block a peer address belongs to, or

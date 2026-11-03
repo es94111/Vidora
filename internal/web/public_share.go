@@ -255,6 +255,7 @@ func (s *Server) shareLogin(w http.ResponseWriter, r *http.Request, token, actio
 		redirect(w, "/s/"+token+"/login")
 		return nil
 	}
+	requestDeviceHints(w)
 	s.servePage(w, r, "share-login.html")
 	return nil
 }

@@ -130,7 +130,10 @@ func run() error {
 
 		activityService := activity.New(adminService)
 		locator := geoip.New(geoip.Options{DB: handle, Provider: os.Getenv("VIDORA_GEOIP_PROVIDER")})
-		loginActivity := account.NewActivity(storeHandle, locator, time.Now)
+		// The device fingerprint HMAC key derives from the session secret: no
+		// extra configuration, and rotating the secret rotates every fingerprint.
+		loginActivity := account.NewActivity(storeHandle, locator, time.Now,
+			store.DevicePepper(auth.Load().SessionSecret))
 
 		options.Backups = archiveService
 		options.Shares = share.New(storeHandle)

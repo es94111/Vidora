@@ -54,6 +54,8 @@ type Activity struct {
 	UserAgent  string           `json:"user_agent"`
 	Device     map[string]any   `json:"device"`
 	DeviceType string           `json:"device_type"`
+	DeviceFP   string           `json:"device_fp"`
+	Signals    map[string]any   `json:"device_signals"`
 	Status     string           `json:"status"`
 	Reason     string           `json:"reason"`
 	Location   ActivityLocation `json:"location"`
@@ -82,23 +84,26 @@ type ActivitySummary struct {
 type ActivityStore struct {
 	handle  *store.Store
 	locator *geoip.Locator
+	pepper  []byte
 	now     func() time.Time
 }
 
 // NewActivity builds a recorder. The locator may be nil, in which case new
 // events carry an empty location; tests inject both the locator and the clock.
-func NewActivity(handle *store.Store, locator *geoip.Locator, now func() time.Time) *ActivityStore {
+// The pepper (store.DevicePepper) keys the hardware fingerprint HMAC so stored
+// device hashes cannot be forged or replayed from request headers alone.
+func NewActivity(handle *store.Store, locator *geoip.Locator, now func() time.Time, pepper []byte) *ActivityStore {
 	if now == nil {
 		now = func() time.Time { return time.Now() }
 	}
-	return &ActivityStore{handle: handle, locator: locator, now: now}
+	return &ActivityStore{handle: handle, locator: locator, pepper: pepper, now: now}
 }
 
 // Record stores one event and returns its payload, or nil when the event is
 // unusable (no address, unknown status). History is informative, so the caller
 // treats an error as "not recorded" rather than failing the sign-in.
-func (a *ActivityStore) Record(ctx context.Context, email, status, reason, ipAddress, userAgent string,
-	geo *geoip.Location, at time.Time) (*Activity, error) {
+func (a *ActivityStore) Record(ctx context.Context, email, status, reason, ipAddress string,
+	device store.DeviceSignals, geo *geoip.Location, at time.Time) (*Activity, error) {
 	email = truncateRunes(strings.ToLower(strings.TrimSpace(email)), 320)
 	if email == "" || (status != StatusSuccess && status != StatusFailed) {
 		return nil, nil
@@ -108,7 +113,7 @@ func (a *ActivityStore) Record(ctx context.Context, email, status, reason, ipAdd
 	}
 	at = at.UTC()
 	ipAddress = store.CleanIP(ipAddress)
-	userAgent = store.CleanUserAgent(userAgent)
+	device.UserAgent = store.CleanUserAgent(device.UserAgent)
 	if geo == nil {
 		location := geoip.Empty("")
 		if a.locator != nil {
@@ -117,7 +122,14 @@ func (a *ActivityStore) Record(ctx context.Context, email, status, reason, ipAdd
 		geo = &location
 	}
 	location := activityLocation(geo)
-	deviceHash := store.AgentHash(userAgent)
+	// Two identities per event: the legacy UA hash keeps the Python-era
+	// continuity checks working, while device_fp is the keyed hardware hash
+	// the administrator interface shows. A spoofed header set can only mint a
+	// fresh fingerprint (and a mismatch flag), never replay a known one.
+	deviceHash := store.AgentHash(device.UserAgent)
+	deviceFP := device.Fingerprint(a.pepper)
+	description := device.Classify()
+	mismatches := device.Mismatches()
 	network := store.Network(ipAddress)
 	created := store.FormatTimestamp(at)
 
@@ -139,7 +151,8 @@ func (a *ActivityStore) Record(ctx context.Context, email, status, reason, ipAdd
 	if status == StatusSuccess {
 		window = travel
 	}
-	flags, err := a.flags(ctx, window, email, status, ipAddress, deviceHash, network, at, geo, previous)
+	flags, err := a.flags(ctx, window, email, status, ipAddress,
+		deviceHash, deviceFP, network, at, geo, previous, len(mismatches) > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -149,36 +162,43 @@ func (a *ActivityStore) Record(ctx context.Context, email, status, reason, ipAdd
 	if err != nil {
 		return nil, err
 	}
-	_, err = a.handle.DB().ExecContext(ctx,
-		"INSERT INTO user_login_activity (id, email, created_at, ip_address, user_agent, device_type, "+
-			"status, reason, country, region, city, latitude, longitude, device_hash, network, risk, flags) "+
-			"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		eventID, email, created, ipAddress, userAgent,
-		store.DescribeAgent(userAgent).Device, status, truncateRunes(reason, 120),
-		location.Country, location.Region, location.City,
-		location.Latitude, location.Longitude, deviceHash, network, risk, string(encoded))
+	encodedSignals, err := json.Marshal(device.Evidence())
 	if err != nil {
 		return nil, err
 	}
-	description := store.DescribeAgent(userAgent)
+	_, err = a.handle.DB().ExecContext(ctx,
+		"INSERT INTO user_login_activity (id, email, created_at, ip_address, user_agent, device_type, "+
+			"status, reason, country, region, city, latitude, longitude, device_hash, network, risk, flags, "+
+			"device_fp, device_signals) "+
+			"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		eventID, email, created, ipAddress, device.UserAgent,
+		description.Device, status, truncateRunes(reason, 120),
+		location.Country, location.Region, location.City,
+		location.Latitude, location.Longitude, deviceHash, network, risk, string(encoded),
+		deviceFP, string(encodedSignals))
+	if err != nil {
+		return nil, err
+	}
 	location.Label = locationLabel(location.Country, location.Region, location.City)
 	return &Activity{
-		ID: eventID, CreatedAt: created, IPAddress: ipAddress, UserAgent: userAgent,
-		Device: description.Payload(), DeviceType: description.Device, Status: status,
+		ID: eventID, CreatedAt: created, IPAddress: ipAddress, UserAgent: device.UserAgent,
+		Device: description.Payload(), DeviceType: description.Device,
+		DeviceFP: deviceFP, Signals: device.Evidence(),
+		Status: status,
 		Reason: truncateRunes(reason, 120), Location: location, Risk: risk, Flags: flags,
 	}, nil
 }
 
 // RecordSuccess stores an admitted sign-in.
-func (a *ActivityStore) RecordSuccess(ctx context.Context, email, ipAddress, userAgent string,
-	geo *geoip.Location, at time.Time) (*Activity, error) {
-	return a.Record(ctx, email, StatusSuccess, "", ipAddress, userAgent, geo, at)
+func (a *ActivityStore) RecordSuccess(ctx context.Context, email, ipAddress string,
+	device store.DeviceSignals, geo *geoip.Location, at time.Time) (*Activity, error) {
+	return a.Record(ctx, email, StatusSuccess, "", ipAddress, device, geo, at)
 }
 
 // RecordFailure stores a rejected sign-in for a known address.
-func (a *ActivityStore) RecordFailure(ctx context.Context, email, reason, ipAddress, userAgent string,
-	geo *geoip.Location, at time.Time) (*Activity, error) {
-	return a.Record(ctx, email, StatusFailed, reason, ipAddress, userAgent, geo, at)
+func (a *ActivityStore) RecordFailure(ctx context.Context, email, reason, ipAddress string,
+	device store.DeviceSignals, geo *geoip.Location, at time.Time) (*Activity, error) {
+	return a.Record(ctx, email, StatusFailed, reason, ipAddress, device, geo, at)
 }
 
 // ListFor returns an account's recent sign-ins, newest first.
@@ -239,16 +259,20 @@ func (a *ActivityStore) Prune(ctx context.Context, days int) (int64, error) {
 
 // flags derives the risk signals Python's _flags appends, in the same order.
 func (a *ActivityStore) flags(ctx context.Context, rows []activityRow, email, status, ipAddress,
-	deviceHash, network string, now time.Time, geo *geoip.Location, previous *activityRow) ([]string, error) {
+	deviceHash, deviceFP, network string, now time.Time, geo *geoip.Location, previous *activityRow,
+	deviceMismatch bool) ([]string, error) {
 	flags := []string{}
 	if status == StatusSuccess {
-		known, err := a.knownDevice(ctx, email, deviceHash)
+		known, err := a.knownDevice(ctx, email, deviceHash, deviceFP)
 		if err != nil {
 			return nil, err
 		}
 		if !known {
 			flags = append(flags, "new_device")
 		}
+	}
+	if deviceMismatch {
+		flags = append(flags, "device_mismatch")
 	}
 	if status == StatusSuccess && network != "" && previous != nil &&
 		previous.Network != "" && previous.Network != network {
@@ -283,9 +307,35 @@ func (a *ActivityStore) flags(ctx context.Context, rows []activityRow, email, st
 	return flags, nil
 }
 
-// knownDevice answers "have we seen this browser before?". An empty hash is
-// treated as known so a missing User-Agent cannot raise an alert on every visit.
-func (a *ActivityStore) knownDevice(ctx context.Context, email, deviceHash string) (bool, error) {
+// knownDevice answers "have we seen this hardware before?". The keyed
+// device_fp is authoritative once the account has any fingerprint history: a
+// header set that hashes to a new fingerprint is a new device even when its
+// User-Agent matches a known one, which is exactly what a spoofed header run
+// produces. While history predates the fingerprints, the legacy User-Agent
+// match keeps continuity; signal-less requests are treated as known so a
+// missing User-Agent cannot raise an alert on every visit.
+func (a *ActivityStore) knownDevice(ctx context.Context, email, deviceHash, deviceFP string) (bool, error) {
+	if deviceFP != "" {
+		var found int
+		err := a.handle.DB().QueryRowContext(ctx,
+			"SELECT 1 FROM user_login_activity WHERE email = ? AND status = 'success' "+
+				"AND device_fp = ? LIMIT 1", email, deviceFP).Scan(&found)
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+		err = a.handle.DB().QueryRowContext(ctx,
+			"SELECT 1 FROM user_login_activity WHERE email = ? AND device_fp != '' LIMIT 1",
+			email).Scan(&found)
+		if err == nil {
+			return false, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+	}
 	if deviceHash == "" {
 		return true, nil
 	}
@@ -392,6 +442,8 @@ type activityRow struct {
 	Latitude   *float64
 	Longitude  *float64
 	DeviceHash string
+	DeviceFP   string
+	Signals    string
 	Network    string
 	Risk       string
 	Flags      string
@@ -431,6 +483,10 @@ func scanActivity(columns []string, values []any) activityRow {
 			row.Longitude = floatOf(holder.String)
 		case "device_hash":
 			row.DeviceHash = holder.String
+		case "device_fp":
+			row.DeviceFP = holder.String
+		case "device_signals":
+			row.Signals = holder.String
 		case "network":
 			row.Network = holder.String
 		case "risk":
@@ -453,6 +509,10 @@ func (r activityRow) payload() Activity {
 			}
 		}
 	}
+	signals := map[string]any{}
+	if err := json.Unmarshal([]byte(r.Signals), &signals); err != nil {
+		signals = map[string]any{}
+	}
 	description := store.DescribeAgent(r.UserAgent)
 	deviceType := r.DeviceType
 	if deviceType == "" {
@@ -460,7 +520,8 @@ func (r activityRow) payload() Activity {
 	}
 	return Activity{
 		ID: r.ID, CreatedAt: r.CreatedAt, IPAddress: r.IPAddress, UserAgent: r.UserAgent,
-		Device: description.Payload(), DeviceType: deviceType, Status: r.Status,
+		Device: description.Payload(), DeviceType: deviceType,
+		DeviceFP: r.DeviceFP, Signals: signals, Status: r.Status,
 		Reason: r.Reason,
 		Location: ActivityLocation{
 			Label: locationLabel(r.Country, r.Region, r.City), Country: r.Country, Region: r.Region,
@@ -515,7 +576,7 @@ func riskOf(flags []string) string {
 		}
 	}
 	for _, flag := range flags {
-		if flag == "new_device" {
+		if flag == "new_device" || flag == "device_mismatch" {
 			return RiskWarning
 		}
 	}
