@@ -261,7 +261,7 @@ node tests/frontend/markup-contract.ts    # 只跑靜態頁面與文案契約
 
 | 工作流程 | 觸發條件 | 檢查 |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | 對 `main` 的 Pull Request 與推送 | Go 工作（`gofmt`、`go vet`、建置 `vidora`／`vidora-archive`／`vidora-ciphercheck`／`vidora-updater`／`vidora-mcp`、`go test -tags 'sqlite_fts5 sqlite_json1'`，以及 `internal/web`、`internal/store`、`internal/share` 的 `-race`）與前端工作（`npm ci`、型別檢查（前端原始碼與 `tests/`／`scripts/` 的 Node 端 TypeScript）、建置、確認提交的 `static/*.js` 與編譯結果一致，並執行 `node tests/frontend/run-all.ts`）。 |
+| `.github/workflows/ci.yml` | 對 `main` 的 Pull Request 與推送 | Go 工作（`gofmt`、`go vet`、建置 `vidora`／`vidora-archive`／`vidora-ciphercheck`／`vidora-updater`／`vidora-mcp`、`go test -tags 'sqlite_fts5 sqlite_json1'`，以及 `internal/web`、`internal/store`、`internal/share` 的 `-race`）與前端工作（`npm ci`、型別檢查（前端原始碼與 `tests/`／`scripts/` 的 Node 端 TypeScript）、禁止明示 `any`（`npm run check:no-any`，見 `scripts/ci/check-no-any.ts`）、建置、確認提交的 `static/*.js` 與編譯結果一致，並執行 `node tests/frontend/run-all.ts`）。 |
 | `.github/workflows/security.yml` | Pull Request、對 `main` 的推送，以及每週排程 | `govulncheck`（只回報實際被呼叫到的漏洞）、`npm audit --audit-level=high`、對完整 Git 歷史執行 Gitleaks、Semgrep `p/golang` 規則，以及對工作流程檔案執行 zizmor。 |
 | `.github/workflows/container-security.yml` | `Dockerfile`、`go.mod`／`go.sum`、`frontend/package*.json` 或 `.trivyignore.yaml` 變更、對 `main` 的推送，以及每週排程 | 建置唯一的映像檔並以 Trivy 掃描其作業系統與 Go／npm 套件。 |
 

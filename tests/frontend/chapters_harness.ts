@@ -2,49 +2,216 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 
+type ChaptersHarnessCallback = () => void;
+interface ChaptersHarnessStyle {
+  cssText: string;
+  left: string;
+  width: string;
+  [key: string]: string;
+}
+interface ChaptersHarnessClassList {
+  contains(name: string): boolean;
+  toggle(name: string, enabled?: boolean): void;
+}
+interface ChaptersHarnessEventProperties {
+  clientX?: number;
+}
+interface ChaptersHarnessEvent extends ChaptersHarnessEventProperties {
+  preventDefault(): void;
+}
+type ChaptersHarnessHandler = (event: ChaptersHarnessEvent) => unknown;
+type ChaptersHarnessElement = Element;
+interface ChaptersHarnessVideoPlayer extends ChaptersHarnessElement {
+  currentTime: number;
+  duration: number;
+  readyState: number;
+  src: string;
+  controls: boolean;
+  volume: number;
+  playbackRate: number;
+  muted: boolean;
+  paused: boolean;
+  playCount: number;
+  play(): Promise<void>;
+  pause(): void;
+}
+interface ChaptersHarnessDocumentStub {
+  createElement(tag: string): ChaptersHarnessElement;
+  createElementNS(namespace: string, tag: string): ChaptersHarnessElement;
+  addEventListener(type: string, callback: ChaptersHarnessHandler): void;
+  fullscreenElement: ChaptersHarnessElement | null;
+  exitFullscreen(): Promise<void>;
+}
+interface ChaptersHarnessChapter {
+  id: string;
+  title: string;
+  points: string[];
+  start_ms: number;
+  end_ms: number;
+}
+interface ChaptersHarnessSaved {
+  video_id: string;
+  revision: number;
+  source_revision: number;
+  source_version: string;
+  needs_update: boolean;
+  manually_edited: boolean;
+  model: string;
+  updated_at: string;
+  chapters: ChaptersHarnessChapter[];
+}
+interface ChaptersHarnessJob {
+  id: string;
+  kind: string;
+  video_id: string;
+  status: string;
+}
+interface ChaptersHarnessJobsPayload {
+  jobs: ChaptersHarnessJob[];
+}
+interface ChaptersHarnessJobPayload {
+  job: ChaptersHarnessJob;
+}
+type ChaptersHarnessResponse = ChaptersHarnessSaved | ChaptersHarnessJobsPayload | ChaptersHarnessJobPayload;
+type ChaptersHarnessHookResult = ChaptersHarnessResponse | undefined;
+interface ChaptersHarnessRequestBody {
+  expected_revision?: number;
+  chapters?: ChaptersHarnessChapter[];
+  overwrite_confirmed?: boolean;
+}
+interface ChaptersHarnessRequestOptions {
+  method?: string;
+  body?: string;
+}
+interface ChaptersHarnessCall {
+  path: string;
+  method: string;
+  body: ChaptersHarnessRequestBody;
+}
+interface ChaptersHarnessState {
+  saved: ChaptersHarnessSaved;
+  jobs: ChaptersHarnessJob[];
+  failSave: boolean;
+  enabled: boolean;
+  allowed: boolean;
+  errors: Error[];
+}
+interface ChaptersHarnessHookInput {
+  path: string;
+  method: string;
+  body: ChaptersHarnessRequestBody;
+  state: ChaptersHarnessState;
+}
+interface ChaptersHarnessRuntimeOptions {
+  saved?: ChaptersHarnessSaved;
+  readOnly?: boolean;
+  available?: boolean;
+  hook?: (input: ChaptersHarnessHookInput) => ChaptersHarnessHookResult | Promise<ChaptersHarnessHookResult>;
+}
+interface ChaptersHarnessTimelineChapter {
+  title?: string;
+  start_ms: number;
+  end_ms: number;
+}
+interface ChaptersHarnessPlayerControls {
+  setChapters(chapters: (ChaptersHarnessTimelineChapter | null | undefined)[]): void;
+  sync(): void;
+}
+interface ChaptersHarnessPlayerControlsOptions {
+  player: ChaptersHarnessVideoPlayer;
+  container: ChaptersHarnessElement;
+  enabled: () => boolean;
+  canInteract: () => boolean;
+  onError: (error: Error) => void;
+}
+interface ChaptersHarnessPlayerControlsApi {
+  create(options: ChaptersHarnessPlayerControlsOptions): ChaptersHarnessPlayerControls;
+}
+interface ChaptersHarnessShowOptions extends Partial<ChaptersHarnessSaved> {
+  enabled: boolean;
+}
+interface ChaptersHarnessController {
+  setVideo(video: { id: string; duration_ms?: number }): void;
+  load(): Promise<void>;
+  hasDraft(): boolean;
+  show(data: ChaptersHarnessShowOptions): void;
+  clear(): void;
+}
+interface ChaptersHarnessCreateOptions {
+  root: ChaptersHarnessElement;
+  player: ChaptersHarnessVideoPlayer;
+  request(path: string, options?: ChaptersHarnessRequestOptions): Promise<ChaptersHarnessResponse>;
+  readOnly: boolean;
+  canGenerate: () => boolean;
+  onChange: (chapters: ChaptersHarnessTimelineChapter[]) => void;
+}
+interface ChaptersHarnessApi {
+  time(ms: number, withMilliseconds?: boolean): string;
+  parseTime(text: string): number;
+  create(options: ChaptersHarnessCreateOptions): ChaptersHarnessController;
+}
+interface ChaptersHarnessVmContext {
+  VidoraChapters: ChaptersHarnessApi;
+  VidoraPlayerControls: ChaptersHarnessPlayerControlsApi;
+  document: ChaptersHarnessDocumentStub;
+}
+
 const source = readFileSync(new URL("../../static/chapters.js", import.meta.url), "utf8");
-const clone = (value: any) => JSON.parse(JSON.stringify(value));
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const flush = async () => { for (let index = 0; index < 20; index += 1) await Promise.resolve(); };
 class Element {
-  [key: string]: any;
-  constructor(tag: any) {
+  declare tagName: string;
+  declare children: ChaptersHarnessElement[];
+  declare dataset: Record<string, string>;
+  declare attributes: Record<string, string>;
+  declare listeners: Record<string, ChaptersHarnessHandler[]>;
+  declare value: string;
+  declare disabled: boolean;
+  declare hidden: boolean;
+  declare className: string;
+  declare style: ChaptersHarnessStyle;
+  declare classList: ChaptersHarnessClassList;
+  declare ownText?: string;
+  declare max: string;
+  declare requestFullscreen?: () => Promise<void>;
+  constructor(tag: string) {
     this.tagName = tag.toUpperCase(); this.children = []; this.dataset = {}; this.attributes = {};
     this.listeners = {}; this.value = ""; this.disabled = false; this.hidden = false; this.className = "";
-    this.style = Object.defineProperty({}, "cssText", { set() { assert.fail("No interpolated CSS text"); } });
+    this.style = Object.defineProperty({}, "cssText", { set() { assert.fail("No interpolated CSS text"); } }) as ChaptersHarnessStyle;
     this.classList = {
-      contains: (name: any) => this.className.split(/\s+/).includes(name),
-      toggle: (name: any, enabled: any) => {
+      contains: (name: string) => this.className.split(/\s+/).includes(name),
+      toggle: (name: string, enabled?: boolean) => {
         const names = new Set(this.className.split(/\s+/).filter(Boolean));
         if (enabled ?? !names.has(name)) names.add(name); else names.delete(name);
         this.className = [...names].join(" ");
       },
     };
   }
-  set textContent(value: any) { this.ownText = String(value); this.children = []; }
-  get textContent() { return (this.ownText || "") + this.children.map((child: any) => child.textContent).join(""); }
-  append(...children: any[]) { this.children.push(...children); }
-  replaceChildren(...children: any[]) { this.children = []; this.ownText = ""; this.append(...children); }
-  setAttribute(key: any, value: any) { assert.notEqual(key, "style"); this.attributes[key] = String(value); }
-  getAttribute(key: any) { return this.attributes[key] ?? null; }
-  removeAttribute(key: any) { delete this.attributes[key]; }
-  addEventListener(name: any, callback: any) { (this.listeners[name] ||= []).push(callback); }
-  querySelectorAll(selector: any) {
-    const result: any[] = [];
-    const walk = (root: any) => root.children.forEach((child: any) => {
+  set textContent(value: string) { this.ownText = String(value); this.children = []; }
+  get textContent() { return (this.ownText || "") + this.children.map((child) => child.textContent).join(""); }
+  append(...children: ChaptersHarnessElement[]) { this.children.push(...children); }
+  replaceChildren(...children: ChaptersHarnessElement[]) { this.children = []; this.ownText = ""; this.append(...children); }
+  setAttribute(key: string, value: string | number) { assert.notEqual(key, "style"); this.attributes[key] = String(value); }
+  getAttribute(key: string) { return this.attributes[key] ?? null; }
+  removeAttribute(key: string) { delete this.attributes[key]; }
+  addEventListener(name: string, callback: ChaptersHarnessHandler) { (this.listeners[name] ||= []).push(callback); }
+  querySelectorAll(selector: string) {
+    const result: ChaptersHarnessElement[] = [];
+    const walk = (root: ChaptersHarnessElement) => root.children.forEach((child) => {
       if (selector.startsWith(".") ? child.classList.contains(selector.slice(1)) : child.tagName === selector.toUpperCase()) result.push(child);
       walk(child);
     });
     walk(this); return result;
   }
-  querySelector(selector: any) { return this.querySelectorAll(selector)[0] || null; }
+  querySelector(selector: string) { return this.querySelectorAll(selector)[0] || null; }
   getBoundingClientRect() { return { width: 600, height: 30, left: 100, top: 0 }; }
-  async dispatch(name: any, properties = {}) {
+  async dispatch(name: string, properties: ChaptersHarnessEventProperties = {}) {
     if (this.disabled) return;
     for (const handler of this.listeners[name] || []) await handler({ preventDefault() {}, ...properties });
     await flush();
   }
 }
-const sample = () => ({ video_id: "A", revision: 1, source_revision: 2, source_version: "source-1",
+const sample = (): ChaptersHarnessSaved => ({ video_id: "A", revision: 1, source_revision: 2, source_version: "source-1",
   needs_update: false, manually_edited: false, model: "test-model", updated_at: "2026-01-01",
   chapters: [
     { id: "one", title: "<img src=x onerror=alert(1)>", points: ["第一點", "第二點", "第三點"], start_ms: 0, end_ms: 30000 },
@@ -52,30 +219,30 @@ const sample = () => ({ video_id: "A", revision: 1, source_revision: 2, source_v
     { id: "three", title: "總結", points: [], start_ms: 60000, end_ms: 90000 },
   ],
 });
-function runtime({ saved = sample(), readOnly = false, available = true, hook }: any = {}) {
-  const root = new Element("section"); const player = new Element("video");
+function runtime({ saved = sample(), readOnly = false, available = true, hook }: ChaptersHarnessRuntimeOptions = {}) {
+  const root = new Element("section"); const player = new Element("video") as ChaptersHarnessVideoPlayer;
   Object.assign(player, { currentTime: 0, duration: 90, readyState: 4, src: "/media/A", controls: true,
     volume: 1, playbackRate: 1, muted: false, paused: true, playCount: 0,
-    async play(this: any) { this.playCount += 1; this.paused = false; await this.dispatch("play"); },
+    async play(this: ChaptersHarnessVideoPlayer) { this.playCount += 1; this.paused = false; await this.dispatch("play"); },
     pause() { this.paused = true; } });
   const stage = new Element("div"); stage.append(player);
   const events = new Element("document");
-  const document: any = { createElement: (tag: any) => new Element(tag), createElementNS: (_ns: any, tag: any) => new Element(tag),
-    addEventListener: (type: any, callback: any) => events.addEventListener(type, callback), fullscreenElement: null,
+  const document: ChaptersHarnessDocumentStub = { createElement: (tag: string) => new Element(tag), createElementNS: (_ns: string, tag: string) => new Element(tag),
+    addEventListener: (type: string, callback: ChaptersHarnessHandler) => events.addEventListener(type, callback), fullscreenElement: null,
     async exitFullscreen() { this.fullscreenElement = null; await events.dispatch("fullscreenchange"); } };
   stage.requestFullscreen = async () => { document.fullscreenElement = stage; await events.dispatch("fullscreenchange"); };
-  const calls: any[] = []; const timers = new Map(); let timerId = 0;
+  const calls: ChaptersHarnessCall[] = []; const timers = new Map<number, ChaptersHarnessCallback>(); let timerId = 0;
   const context = createContext({ document, console,
-    setTimeout: (callback: any) => { timers.set(++timerId, callback); return timerId; }, clearTimeout: (id: any) => timers.delete(id) });
+    setTimeout: (callback: ChaptersHarnessCallback) => { timers.set(++timerId, callback); return timerId; }, clearTimeout: (id: number) => timers.delete(id) });
   context.window = context;
   runInContext(source, context);
   runInContext(readFileSync(new URL("../../static/player-controls.js", import.meta.url), "utf8"), context);
-  const state: any = { saved: clone(saved), jobs: [], failSave: false, enabled: true, allowed: true, errors: [] };
-  const playerControls = context.VidoraPlayerControls.create({ player, container: stage,
-    enabled: () => state.enabled, canInteract: () => state.allowed, onError: (error: any) => state.errors.push(error) });
-  async function request(path: any, options: any = {}) {
+  const state: ChaptersHarnessState = { saved: clone(saved), jobs: [], failSave: false, enabled: true, allowed: true, errors: [] };
+  const playerControls = (context.VidoraPlayerControls as ChaptersHarnessPlayerControlsApi).create({ player, container: stage,
+    enabled: () => state.enabled, canInteract: () => state.allowed, onError: (error: Error) => state.errors.push(error) });
+  async function request(path: string, options: ChaptersHarnessRequestOptions = {}): Promise<ChaptersHarnessResponse> {
     const method = options.method || "GET";
-    const body = options.body ? JSON.parse(options.body) : null;
+    const body: ChaptersHarnessRequestBody = options.body ? JSON.parse(options.body) : null;
     calls.push({ path, method, body });
     if (hook) { const value = await hook({ path, method, body, state }); if (value !== undefined) return value; }
     if (path === "/api/jobs") return { jobs: clone(state.jobs) };
@@ -87,17 +254,17 @@ function runtime({ saved = sample(), readOnly = false, available = true, hook }:
     if (method === "PUT") {
       if (state.failSave) throw Object.assign(new Error("revision conflict"), { status: 409 });
       assert.equal(body.expected_revision, state.saved.revision);
-      state.saved = { ...state.saved, chapters: clone(body.chapters), revision: state.saved.revision + 1, manually_edited: true };
+      state.saved = { ...state.saved, chapters: clone(body.chapters!), revision: state.saved.revision + 1, manually_edited: true };
     }
     return clone(state.saved);
   }
-  const controller = context.VidoraChapters.create({ root, player, request, readOnly, canGenerate: () => available,
-    onChange: (chapters: any) => playerControls.setChapters(chapters) });
-  const action = (name: any) => root.querySelectorAll("button").find((button) => button.dataset.chapterAction === name);
-  const click = async (name: any) => { assert.ok(action(name), `Missing action ${name}`); await action(name).dispatch("click"); };
-  const editor = (index: any) => root.querySelectorAll("fieldset")[index];
-  return { root, player, controller, calls, timers, state, context, action, click, editor, stage, playerControls,
-    control: (selector: any) => stage.querySelector(selector),
+  const controller = (context.VidoraChapters as ChaptersHarnessApi).create({ root, player, request, readOnly, canGenerate: () => available,
+    onChange: (chapters: ChaptersHarnessTimelineChapter[]) => playerControls.setChapters(chapters) });
+  const action = (name: string) => root.querySelectorAll("button").find((button) => button.dataset.chapterAction === name)!;
+  const click = async (name: string) => { assert.ok(action(name), `Missing action ${name}`); await action(name).dispatch("click"); };
+  const editor = (index: number) => root.querySelectorAll("fieldset")[index];
+  return { root, player, controller, calls, timers, state, context: context as ChaptersHarnessVmContext, action, click, editor, stage, playerControls,
+    control: (selector: string) => stage.querySelector(selector)!,
     async tick() { const [id, callback] = [...timers][0] || []; assert.ok(callback, "Expected polling timer"); timers.delete(id); await callback(); await flush(); } };
 }
 
@@ -129,7 +296,7 @@ function runtime({ saved = sample(), readOnly = false, available = true, hook }:
   const end = page.editor(0).querySelectorAll("input")[2]; end.value = "00:00:35.250"; await end.dispatch("change");
   assert.equal(page.editor(1).querySelectorAll("input")[1].value, "00:00:35.250");
   page.editor(0).querySelectorAll("input")[0].value = "已修改的名稱";
-  await page.root.querySelector("form").dispatch("submit");
+  await page.root.querySelector("form")!.dispatch("submit");
   assert.equal(page.controller.hasDraft(), false);
   assert.equal(page.state.saved.chapters[0].end_ms, 35250);
   assert.equal(page.state.saved.chapters[1].start_ms, 35250);
@@ -143,16 +310,16 @@ function runtime({ saved = sample(), readOnly = false, available = true, hook }:
   const page = runtime(); page.controller.setVideo({ id: "A", duration_ms: 90000 }); await page.controller.load();
   await page.click("edit"); await page.click("merge-0");
   assert.equal(page.root.querySelectorAll("fieldset").length, 2);
-  assert.equal(page.editor(0).querySelector("textarea").value.split("\n").length, 6, "Merging must not silently truncate points");
-  await page.root.querySelector("form").dispatch("submit");
+  assert.equal(page.editor(0).querySelector("textarea")!.value.split("\n").length, 6, "Merging must not silently truncate points");
+  await page.root.querySelector("form")!.dispatch("submit");
   assert.equal(page.calls.filter((call) => call.method === "PUT").length, 0);
   assert.match(page.root.textContent, /最多 5 個重點/);
-  page.editor(0).querySelector("textarea").value = "合併重點一\n合併重點二";
-  await page.root.querySelector("form").dispatch("submit");
+  page.editor(0).querySelector("textarea")!.value = "合併重點一\n合併重點二";
+  await page.root.querySelector("form")!.dispatch("submit");
   assert.equal(page.state.saved.chapters.length, 2); assert.equal(page.state.saved.chapters[0].end_ms, 60000);
   await page.click("edit"); page.player.currentTime = 25.125; await page.click("split-0");
   assert.equal(page.root.querySelectorAll("fieldset").length, 3);
-  await page.root.querySelector("form").dispatch("submit");
+  await page.root.querySelector("form")!.dispatch("submit");
   assert.equal(page.state.saved.chapters[0].end_ms, 25125);
   assert.equal(page.state.saved.chapters[1].start_ms, 25125);
   assert.notEqual(page.state.saved.chapters[0].id, page.state.saved.chapters[1].id);
@@ -166,10 +333,10 @@ function runtime({ saved = sample(), readOnly = false, available = true, hook }:
   page.controller.setVideo({ id: "A", duration_ms: 90000 });
   assert.equal(page.editor(0).querySelectorAll("input")[0].value, "保留草稿", "Same-video refresh retains unsaved fields");
   page.state.failSave = true;
-  await page.root.querySelector("form").dispatch("submit");
+  await page.root.querySelector("form")!.dispatch("submit");
   assert.equal(page.editor(0).querySelectorAll("input")[0].value, "保留草稿");
   assert.match(page.root.textContent, /你的編修仍保留/);
-  page.state.failSave = false; await page.root.querySelector("form").dispatch("submit");
+  page.state.failSave = false; await page.root.querySelector("form")!.dispatch("submit");
   assert.equal(page.state.saved.needs_update, true, "Editing must not remove stale provenance");
   assert.match(page.root.textContent, /需重新生成/);
 }
@@ -179,7 +346,7 @@ function runtime({ saved = sample(), readOnly = false, available = true, hook }:
   assert.equal(page.calls.filter((call) => call.method === "POST").length, 0);
   await page.click("edit");
   page.editor(0).querySelectorAll("input")[2].value = "00:00:00.000";
-  await page.root.querySelector("form").dispatch("submit");
+  await page.root.querySelector("form")!.dispatch("submit");
   assert.equal(page.calls.filter((call) => call.method === "PUT").length, 0);
   assert.match(page.root.textContent, /時間必須連續/);
 }
@@ -187,7 +354,7 @@ for (const action of ["save", "split-0", "merge-0"]) {
   const page = runtime(); page.controller.setVideo({ id: "A", duration_ms: 90000 }); await page.controller.load();
   await page.click("edit");
   page.editor(0).querySelectorAll("input")[2].value = "bad-time";
-  if (action === "save") await page.root.querySelector("form").dispatch("submit");
+  if (action === "save") await page.root.querySelector("form")!.dispatch("submit");
   else await page.click(action);
   assert.equal(page.editor(0).querySelectorAll("input")[2].value, "bad-time", "Invalid time input remains available to correct");
   assert.equal(page.calls.filter((call) => call.method === "PUT").length, 0);
@@ -198,7 +365,7 @@ for (const outcome of ["completed", "failed", "cancelled"]) {
   await page.click("generate"); await page.click("confirm-generate");
   await page.click("generate");
   assert.equal(page.calls.filter((call) => call.path.endsWith("/generate")).length, 1, "Busy generation cannot be enqueued twice");
-  assert.equal(page.calls.find((call) => call.path.endsWith("/generate")).body.overwrite_confirmed, true);
+  assert.equal(page.calls.find((call) => call.path.endsWith("/generate"))!.body.overwrite_confirmed, true);
   assert.equal(page.root.querySelectorAll(".chapter-item").length, 3, "Old chapters stay visible while generating");
   if (outcome === "cancelled") {
     await page.click("cancel-job");
@@ -221,13 +388,13 @@ for (const outcome of ["completed", "failed", "cancelled"]) {
   page.controller.clear(); assert.equal(page.timers.size, 0);
 }
 {
-  let finishPoll: any; let finishCancel: any; let holdPoll = false; let holdCancel = false;
-  const page = runtime({ hook: async ({ path }: any) => {
+  let finishPoll!: (jobs: ChaptersHarnessJobsPayload) => void; let finishCancel!: () => void; let holdPoll = false; let holdCancel = false;
+  const page = runtime({ hook: async ({ path }: ChaptersHarnessHookInput) => {
     if (path === "/api/jobs" && holdPoll) {
-      holdPoll = false; return await new Promise((resolve) => { finishPoll = resolve; });
+      holdPoll = false; return await new Promise<ChaptersHarnessJobsPayload>((resolve) => { finishPoll = resolve; });
     }
     if (path.endsWith("/cancel") && holdCancel) {
-      holdCancel = false; await new Promise((resolve) => { finishCancel = resolve; });
+      holdCancel = false; await new Promise<void>((resolve) => { finishCancel = resolve; });
     }
   } });
   page.controller.setVideo({ id: "A", duration_ms: 90000 }); await page.controller.load();
@@ -250,7 +417,7 @@ for (const outcome of ["completed", "failed", "cancelled"]) {
   assert.equal(page.root.querySelectorAll(".chapter-item").length, 3);
 }
 {
-  const page = runtime({ hook: async ({ path }: any) => {
+  const page = runtime({ hook: async ({ path }: ChaptersHarnessHookInput): Promise<undefined> => {
     if (path.endsWith("/generate")) throw new Error("provider unavailable");
   } });
   page.controller.setVideo({ id: "A", duration_ms: 90000 }); await page.controller.load();
@@ -260,8 +427,8 @@ for (const outcome of ["completed", "failed", "cancelled"]) {
   assert.match(page.root.textContent, /provider unavailable/);
 }
 {
-  let finish: any;
-  const page = runtime({ hook: async ({ path }: any) => path.includes("/videos/A/") ? await new Promise((resolve) => { finish = resolve; }) : undefined });
+  let finish!: (value: ChaptersHarnessSaved) => void;
+  const page = runtime({ hook: async ({ path }: ChaptersHarnessHookInput) => path.includes("/videos/A/") ? await new Promise<ChaptersHarnessSaved>((resolve) => { finish = resolve; }) : undefined });
   page.controller.setVideo({ id: "A", duration_ms: 90000 }); const pending = page.controller.load(); await flush();
   page.controller.setVideo({ id: "B", duration_ms: 90000 });
   finish(sample()); await pending;
@@ -279,9 +446,9 @@ for (const outcome of ["completed", "failed", "cancelled"]) {
   page.controller.show({ enabled: false }); assert.equal(page.root.querySelectorAll(".chapter-item").length, 0);
 }
 {
-  let finishJobs: any;
-  const page = runtime({ hook: ({ path }: any) => path === "/api/jobs"
-    ? new Promise((resolve) => { finishJobs = resolve; }) : undefined });
+  let finishJobs!: (value: ChaptersHarnessJobsPayload) => void;
+  const page = runtime({ hook: ({ path }: ChaptersHarnessHookInput) => path === "/api/jobs"
+    ? new Promise<ChaptersHarnessJobsPayload>((resolve) => { finishJobs = resolve; }) : undefined });
   page.controller.setVideo({ id: "A" });
   const loading = page.controller.load();
   await flush();
@@ -300,15 +467,15 @@ for (const outcome of ["completed", "failed", "cancelled"]) {
   let sliderValue = seek.value;
   Object.defineProperty(seek, "value", {
     get: () => sliderValue,
-    set: (value: any) => { sliderValue = String(Math.round(Number(value) * 10) / 10); },
+    set: (value: string) => { sliderValue = String(Math.round(Number(value) * 10) / 10); },
   });
   assert.equal(segments[1].style.left, `${30 / 90 * 100}%`);
   assert.equal(segments[1].style.width, `${30 / 90 * 100}%`);
-  for (const [position, title, fill] of [[29.999, sample().chapters[0].title, "0%"], [30, "實作", "0%"], [45, "實作", "50%"], [90, "總結", "100%"]]) {
+  for (const [position, title, fill] of [[29.999, sample().chapters[0].title, "0%"], [30, "實作", "0%"], [45, "實作", "50%"], [90, "總結", "100%"]] as const) {
     page.player.currentTime = position; await page.player.dispatch("timeupdate");
     assert.equal(page.control(".player-current-chapter").textContent, title);
-    assert.equal(segments[1].querySelector(".player-chapter-fill").style.width, fill);
-    assert.ok(seek.getAttribute("aria-valuetext").includes(title));
+    assert.equal(segments[1].querySelector(".player-chapter-fill")!.style.width, fill);
+    assert.ok(seek.getAttribute("aria-valuetext")!.includes(title));
   }
   await page.control(".player-timeline").dispatch("pointermove", { clientX: 400 });
   assert.equal(page.control(".player-seek-preview").textContent, "實作 · 0:45");
@@ -341,13 +508,13 @@ for (const outcome of ["completed", "failed", "cancelled"]) {
 {
   const page = runtime(); page.controller.setVideo({ id: "A" }); await page.controller.load();
   const oldTitle = page.control(".player-current-chapter").textContent;
-  await page.click("edit"); page.editor(0).querySelector("input").value = "新的小節標題";
+  await page.click("edit"); page.editor(0).querySelector("input")!.value = "新的小節標題";
   assert.equal(page.control(".player-current-chapter").textContent, oldTitle, "Unsaved drafts do not replace committed timeline data");
-  page.state.failSave = true; await page.root.querySelector("form").dispatch("submit");
+  page.state.failSave = true; await page.root.querySelector("form")!.dispatch("submit");
   assert.equal(page.control(".player-current-chapter").textContent, oldTitle, "A failed save keeps the original timeline");
   page.state.failSave = false;
   const end = page.editor(0).querySelectorAll("input")[2]; end.value = "00:00:35.250"; await end.dispatch("change");
-  await page.root.querySelector("form").dispatch("submit");
+  await page.root.querySelector("form")!.dispatch("submit");
   assert.equal(page.control(".player-current-chapter").textContent, "新的小節標題");
   assert.equal(page.control(".player-chapter-segment").style.width, `${35.25 / 90 * 100}%`);
   page.controller.setVideo({ id: "B" });

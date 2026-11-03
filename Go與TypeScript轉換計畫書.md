@@ -19,6 +19,7 @@
 | v1.4 | 2026-11-02 | 補記 PR-10 背景工作管線、上傳與網址／播放清單匯入移植（`f212581`、`d684f35`）；記錄 184 條 API 路由全數由 Go 分派與各層新增的 Go 單元測試 |
 | v1.5 | 2026-11-02 | 同步 PR #127／`v1.45.0` 的合併狀態；補記 PR-13 完成內容（單一 Go 映像、`VERSION`、Go MCP 伺服器、Node 前端 harness、Python 移除、`encrypt-storage` 與 Live API 串流轉錄）與實際相依選用 |
 | v1.6 | 2026-11-02 | 同步 PR #128／`v1.46.0` 的合併與發佈狀態，附錄 D 全列改為「已合併」；補記舊資料庫升級路徑（先以 `v1.45.0` 啟動一次，Go 映像拒絕就地升級舊資料庫）與 `routes.md` 凍結基準說明；修正 Docker 映像內容（建置含 `vidora-archive`、`vidora-mcp` 共五個執行檔）與 healthcheck 敘述（仍為 Deno 對 `/healthz` 的探針） |
+| v1.7 | 2026-11-03 | JavaScript→TypeScript 強型別化收官：`frontend/src`、`tests/frontend`、`scripts/ci` 約 2,300 處明示 `any` 全數以真實型別（介面、泛型、精確 DOM 型別）取代，§2.1 第 9 點達成；tsc 無 `noExplicitAny` 選項，新增 `scripts/ci/check-no-any.ts` 並以 `npm run check:no-any` 接入 CI 防止回歸。行為不變（`static/*.js` 編譯差異僅 catch 綁定與等價括號），18 項前端 harness 與 `go test -tags 'sqlite_fts5 sqlite_json1' ./...` 全綠 |
 
 ### 導讀
 

@@ -3,40 +3,518 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 
+/** One synthetic event as dispatch() assembles it. */
+interface SharingEventStub {
+  [key: string]: unknown;
+  type?: string;
+  target?: Element;
+  key?: string;
+  matches?: boolean;
+  persisted?: boolean;
+  defaultPrevented?: boolean;
+  isComposing?: boolean;
+  ctrlKey?: boolean;
+  preventDefault?(): void;
+}
+
+/** One stub listener as the tested scripts register them. */
+type SharingListenerStub = (event: SharingEventStub) => unknown;
+
+/** A promise resolver the tests capture and call without a value. */
+type SharingResolveStub = (value?: never) => void;
+
+/** One held-up request the tests release at a chosen moment. */
+interface SharingDeferredStub {
+  promise: Promise<unknown>;
+  resolve: SharingResolveStub;
+}
+
+/** The class-list shim every stub element carries. */
+interface SharingClassListStub {
+  contains(name: string): boolean;
+  add(...names: string[]): void;
+  remove(...names: string[]): void;
+  toggle(name: string, force?: boolean): boolean;
+}
+
+/** The location shim installed on the stub window. */
+interface SharingLocationStub {
+  origin: string;
+  pathname: string;
+  search: string;
+  href?: string;
+  assign(url: string): void;
+}
+
+/** The share-manager handle the page script installs on window. */
+interface SharingManagerApiStub {
+  init(options: SharingManagerOptionsStub): void;
+}
+
+/** The options the share-manager test injects. */
+interface SharingManagerOptionsStub {
+  dialog: Element;
+  getVideo(): SharingVideoTargetStub;
+  getFolder(): SharingFolderTargetStub | null;
+  request(path: string, options: SharingRequestOptionsStub): Promise<SharingJsonPayloadStub>;
+  openDialog(dialog: Element, opener: Element): void;
+  closeDialog(dialog: Element): void;
+}
+
+/** The video handle the share manager reads on demand. */
+interface SharingVideoTargetStub {
+  id: string;
+  title: string;
+  translated_title: string;
+}
+
+/** The folder handle the share manager reads on demand. */
+interface SharingFolderTargetStub {
+  id: string;
+  name: string;
+}
+
+/** The timezone helper the sharing scripts install on window. */
+interface SharingTimeApiStub {
+  fromLocal(value: string): string;
+}
+
+/** One decoded JSON value at a stub or vm boundary. */
+interface SharingJsonPayloadStub {
+  [key: string]: unknown;
+}
+
+/** One request as the harness issues it. */
+interface SharingRequestOptionsStub {
+  method?: string;
+  body?: string;
+  headers?: Record<string, string>;
+  credentials?: string;
+  cache?: string;
+  signal?: SharingAbortSignalStub;
+}
+
+/** The abort signal passed along with a request. */
+interface SharingAbortSignalStub {
+  addEventListener(type: string, handler: () => void, options?: { once?: boolean }): void;
+}
+
+/** One fetch response as the tested scripts consume it. */
+interface SharingResponseStub {
+  ok: boolean;
+  status: number;
+  json(): Promise<SharingJsonPayloadStub>;
+}
+
+/** One fetch implementation the tests hand to the runtime. */
+type SharingFetchStub = (url: string, options: SharingRequestOptionsStub) => Promise<SharingResponseStub>;
+
+/** One request handler as the share manager receives it. */
+type SharingRequestHandlerStub = (path: string, options: SharingRequestOptionsStub) => Promise<SharingJsonPayloadStub>;
+
+/** One request recorded by the stub fetch. */
+interface SharingGuestRequestStub extends SharingRequestOptionsStub {
+  url: string;
+  payload?: SharingJsonPayloadStub | null;
+}
+
+/** One request recorded by the share manager. */
+interface SharingManagerRequestStub extends SharingRequestOptionsStub {
+  path: string;
+  payload: SharingJsonPayloadStub | null;
+}
+
+/** One stub share server as the guest tests hand it in. */
+interface SharingServerStub {
+  fetch(url: string, options: SharingRequestOptionsStub): Promise<SharingResponseStub>;
+}
+
+/** One storage write recorded by the stub localStorage. */
+interface SharingStorageWriteStub {
+  key: string;
+  value?: string;
+  removed?: boolean;
+}
+
+/** One pending timer as the fake clock keeps it. */
+interface SharingTimerEntryStub {
+  callback: SharingTimerCallbackStub;
+  delay: number;
+  at: number;
+  interval: boolean;
+}
+
+/** One timer callback as the tested scripts register them. */
+type SharingTimerCallbackStub = () => unknown;
+
+/** One resize observer as the runtime records it. */
+interface SharingResizeObserverStub {
+  callback: SharingResizeObserverCallbackStub;
+  target: Element;
+  disconnected: boolean;
+}
+
+/** One resize-observer callback as the tested scripts register them. */
+type SharingResizeObserverCallbackStub = (entries: unknown[]) => void;
+
+/** One canvas command value: a string label, a number or an element. */
+type SharingCanvasValueStub = string | number | Element | undefined;
+
+/** The 2-D canvas shim getContext returns. */
+interface SharingCanvasContextStub {
+  fillStyle?: string;
+  drawImage(...args: SharingCanvasValueStub[]): void;
+  measureText(text: string): { width: number };
+  fillText(text: string, ...args: SharingCanvasValueStub[]): void;
+  fillRect(...args: number[]): void;
+  strokeText(...args: SharingCanvasValueStub[]): void;
+  save(): void;
+  restore(): void;
+}
+
+/** One toBlob callback as the canvas shim stores it. */
+type SharingBlobCallbackStub = (blob: { type: string }) => void;
+
+/** One generated caption CSS rule as the sheet stores it. */
+interface SharingCssRuleStub {
+  style: Record<string, string>;
+}
+
+/** The live text-track list the shared player observes. */
+interface SharingTextTrackListStub extends Array<SharingTrackStub> {
+  addEventListener(type: string, handler: SharingListenerStub): void;
+}
+
+/** One native text track as the stub track element carries it. */
+interface SharingTrackStub {
+  mode: string;
+  cues: SharingJsonPayloadStub[];
+}
+
+/** The document stub built from the actual markup. */
+interface SharingDocumentStub {
+  [key: string]: unknown;
+  ids: Map<string, Element>;
+  hidden: boolean;
+  fullscreenElement: Element | null;
+  activeElement: Element | null;
+  downloads: SharingDownloadStub[];
+  root: Element;
+  body: Element;
+  defaultView: Element;
+  createElement(tag: string): Element;
+  createElementNS(namespace: string, tag: string): Element;
+  createTextNode(text: string): Element;
+  getElementById(id: string): Element | null;
+  querySelector(selector: string): Element | null;
+  querySelectorAll(selector: string): Element[];
+  addEventListener(type: string, handler: SharingListenerStub): void;
+  removeEventListener(type: string, handler: SharingListenerStub): void;
+  dispatch(type: string, properties?: SharingEventStub): Promise<SharingEventStub>;
+  exitFullscreen(): Promise<void>;
+  execCommand(command?: string): boolean;
+}
+
+/** One recorded download. */
+interface SharingDownloadStub {
+  href: string;
+  download: string;
+}
+
+/** The navigator shim on the stub window. */
+interface SharingNavigatorStub {
+  clipboard?: SharingClipboardStub;
+}
+
+/** The clipboard shim the copy tests swap in. */
+interface SharingClipboardStub {
+  writeText(text: string): Promise<void>;
+}
+
+/** The runtime settings shared by the page tests. */
+interface SharingRuntimeSettingsStub {
+  storage?: Map<string, string>;
+  blockedStorage?: boolean;
+  width?: number;
+  search?: string;
+}
+
+/** One page produced by the runtime harness. */
+type SharingPageStub = ReturnType<typeof runtime>;
+
+/** One share-link row as the manager fixtures assemble it. */
+interface SharingShareRowStub {
+  [key: string]: unknown;
+  id: string;
+  path: string;
+  label: string;
+  created_at: string;
+  expires_at: string | null;
+  revoked_at: string | null;
+  max_views: number | null;
+  view_count: number;
+  last_view_at: string | null;
+  password_protected: boolean;
+  allowed_emails: string[];
+  watermark_enabled: boolean;
+  watermark_text: string;
+  subtitles_enabled: boolean;
+  allow_ai: boolean;
+  ai_anonymous_limit: number | null;
+  ai_anonymous_used: number;
+  ai_anonymous_remaining: number | null;
+  ai_revision: number;
+  settings_revision: number;
+  status: string;
+  daily_views: { day: string; views: number }[];
+  recent_views: { started_at: string; email: string }[];
+}
+
+/** One caption style schema field. */
+interface SharingCaptionFieldStub {
+  [key: string]: unknown;
+  key: string;
+  type: string;
+  default: unknown;
+  max?: number;
+  choices?: [string, string][];
+}
+
+/** The caption style schema read from stdin. */
+interface SharingCaptionSchemaStub {
+  fields: SharingCaptionFieldStub[];
+  groups?: string[];
+}
+
+/** One captioned cue in a caption payload. */
+interface SharingCaptionSegmentStub {
+  id: number;
+  ordinal: number;
+  start_ms: number;
+  end_ms: number;
+  source_text: string;
+  translated_text: string;
+}
+
+/** One independent translation cue in a caption payload. */
+interface SharingTranslationCueStub {
+  id: number;
+  ordinal: number;
+  start_ms: number;
+  end_ms: number;
+  text: string;
+}
+
+/** The approved layout block of a caption payload. */
+interface SharingCaptionLayoutStub {
+  [key: string]: unknown;
+  language_mode: string;
+  layouts: SharingJsonPayloadStub[];
+}
+
+/** The caption settings block of a caption payload. */
+interface SharingCaptionSettingsStub {
+  [key: string]: unknown;
+}
+
+/** One whole caption payload as the tests assemble it. */
+interface SharingCaptionDataStub {
+  [key: string]: unknown;
+  enabled: boolean;
+  id: string;
+  revision: number;
+  duration_ms: number;
+  preference_scope: { share_id: string; video_id: string };
+  schema: SharingCaptionSchemaStub;
+  settings: SharingCaptionSettingsStub;
+  segments: SharingCaptionSegmentStub[];
+  translation_cues: SharingTranslationCueStub[];
+  layout: SharingCaptionLayoutStub | null;
+}
+
+/** One guest-server scenario as the tests enable it. */
+interface SharingServerOptionsStub {
+  password?: boolean;
+  email?: boolean;
+  googleAuthorized?: boolean;
+  subtitles?: boolean;
+  watermark?: boolean;
+  expiry?: number | null;
+  initialStatus?: number;
+  caption?: SharingCaptionDataStub;
+  duration?: number;
+  title?: string;
+  translatedTitle?: string;
+  aiPolicy?: SharingAiPolicyStub | null;
+  chapters?: SharingChaptersStub;
+  memory?: boolean;
+  guestMemory?: boolean;
+}
+
+/** One Ask AI policy block as the stub server serves it. */
+interface SharingAiPolicyStub {
+  [key: string]: unknown;
+  enabled: boolean;
+  revision?: number;
+  vision_available?: boolean;
+  anonymous?: SharingAiAnonymousStub;
+  web_search?: { available: boolean; label?: string };
+  memory?: SharingMemoryStateStub;
+  messages?: SharingSavedMessageStub[];
+}
+
+/** The anonymous-quota block of an Ask AI policy. */
+interface SharingAiAnonymousStub {
+  configured: boolean;
+  limit?: number | null;
+  remaining?: number | null;
+}
+
+/** The memory block of an Ask AI policy. */
+interface SharingMemoryStateStub {
+  enabled: boolean;
+  authenticated: boolean;
+  scope: string;
+}
+
+/** One saved Ask AI message as the stub server stores it. */
+interface SharingSavedMessageStub {
+  [key: string]: unknown;
+  id: string;
+  role: string;
+  content: string;
+  sources: SharingSourceStub[];
+  web_sources: SharingWebSourceStub[];
+  context: SharingJsonPayloadStub;
+  metadata: SharingJsonPayloadStub;
+  created_at: string;
+}
+
+/** One transcript source cited by an answer. */
+interface SharingSourceStub {
+  id: number;
+  start_ms: number;
+  end_ms: number;
+  source_text: string;
+  translated_text: string;
+}
+
+/** One external reference cited by an answer. */
+interface SharingWebSourceStub {
+  source_id: string;
+  title: string;
+  url: string;
+}
+
+/** The follow-up suggestion lists a saved answer may carry. */
+interface SharingSuggestionsStub {
+  similar: string[];
+  related: string[];
+}
+
+/** The shared chapters block served to a guest. */
+interface SharingChaptersStub {
+  enabled: boolean;
+  video_id?: string;
+  revision?: number;
+  chapters?: SharingChapterStub[];
+}
+
+/** One shared chapter as the tests build it. */
+interface SharingChapterStub {
+  id: string;
+  title: string;
+  points: string[];
+  start_ms: number;
+  end_ms: number;
+}
+
 process.env.TZ = process.env.VIDORA_SHARING_TEST_TZ || "Asia/Taipei";
-const asset = (name: any) => readFileSync(new URL(`../../static/${name}`, import.meta.url), "utf8");
-const { schema: captionSchema } = JSON.parse(readFileSync(0, "utf8"));
+const asset = (name: string) => readFileSync(new URL(`../../static/${name}`, import.meta.url), "utf8");
+const { schema: captionSchema } = JSON.parse(readFileSync(0, "utf8")) as { schema: SharingCaptionSchemaStub };
 const malicious = '<img src=x onerror="globalThis.injected=true">';
 const safeStyle = () => Object.defineProperty({}, "cssText", { set() { assert.fail("No interpolated CSS text"); } });
-const listenerCount = (element: any) => [...element.listeners.values()].reduce((sum, handlers) => sum + handlers.length, 0);
+const listenerCount = (element: Element) => [...element.listeners.values()].reduce((sum, handlers) => sum + handlers.length, 0);
 const origin = "https://vidora.example.test";
 const initialTime = Date.parse("2026-10-23T12:00:00Z");
 const flush = async () => { for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
-const deferred = () => { let resolve: any; const promise = new Promise((done) => { resolve = done; }); return { promise, resolve }; };
+const deferred = (): SharingDeferredStub => { let resolve: SharingResolveStub | undefined; const promise = new Promise((done) => { resolve = done; }); return { promise, resolve: resolve! }; };
 
-function matches(element: any, selector: any): any {
+function matches(element: Element, selector: string): boolean {
   const combined = /^([\w-]+)(\[data-[\w-]+\])$/.exec(selector);
   if (combined) return matches(element, combined[1]) && matches(element, combined[2]);
   if (selector.startsWith("#")) return element.id === selector.slice(1);
   if (selector.startsWith(".")) return element.className.split(/\s+/).includes(selector.slice(1));
   if (selector.startsWith("[data-")) {
-    const name = selector.slice(6, -1).replace(/-([a-z])/g, (_: any, letter: any) => letter.toUpperCase());
+    const name = selector.slice(6, -1).replace(/-([a-z])/g, (_: string, letter: string) => letter.toUpperCase());
     return name in element.dataset;
   }
   return element.tagName === selector.toUpperCase();
 }
-interface Element { [key: string]: any; }
+interface Element {
+  [key: string]: unknown;
+  location: SharingLocationStub;
+  VidoraSharing: SharingManagerApiStub;
+  VidoraTime: SharingTimeApiStub;
+}
 class Element {
-  constructor(tagName: any, document: any) {
+  declare tagName: string;
+  declare document: SharingDocumentStub;
+  declare ownerDocument: SharingDocumentStub;
+  declare style: Record<string, string>;
+  declare width: number;
+  declare height: number;
+  declare classList: SharingClassListStub;
+  declare id: string;
+  declare className: string;
+  declare value: string;
+  declare src: string;
+  declare href: string;
+  declare download: string;
+  declare ownText: string;
+  declare children: Element[];
+  declare parentElement: Element | null;
+  declare attributes: Map<string, string>;
+  declare dataset: Record<string, string>;
+  declare listeners: Map<string, SharingListenerStub[]>;
+  declare disabled: boolean;
+  declare hidden: boolean;
+  declare checked: boolean;
+  declare required: boolean;
+  declare open: boolean;
+  declare defaultChecked: boolean;
+  declare defaultValue: string;
+  declare paused: boolean;
+  declare loadCount: number;
+  declare focusCount: number;
+  declare selectionCount: number;
+  declare playbackRate: number;
+  declare volume: number;
+  declare currentTime: number;
+  declare readyState: number;
+  declare videoWidth: number;
+  declare videoHeight: number;
+  declare seeking: boolean;
+  declare duration: number;
+  declare muted: boolean;
+  declare loop: boolean;
+  declare canvasCommands: SharingCanvasValueStub[][];
+  declare track: SharingTrackStub;
+  declare frameTimeMs: number;
+  declare innerWidth: number;
+  declare maxWidth: number;
+  declare title: string;
+  declare blobCallback: SharingBlobCallbackStub;
+  constructor(tagName: string, document: SharingDocumentStub) {
     this.tagName = tagName.toUpperCase();
     this.document = this.ownerDocument = document;
     this.style = safeStyle();
     this.width = 640; this.height = 360;
     this.classList = {
-      contains: (name: any) => this.className.split(/\s+/).includes(name),
-      add: (...names: any[]) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...names])].join(" "); },
-      remove: (...names: any[]) => { this.className = this.className.split(/\s+/).filter((name: any) => !names.includes(name)).join(" "); },
-      toggle: (name: any, force: any) => { const enabled = force ?? !this.classList.contains(name); this.classList[enabled ? "add" : "remove"](name); return enabled; },
+      contains: (name: string) => this.className.split(/\s+/).includes(name),
+      add: (...names: string[]) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...names])].join(" "); },
+      remove: (...names: string[]) => { this.className = this.className.split(/\s+/).filter((name: string) => !names.includes(name)).join(" "); },
+      toggle: (name: string, force?: boolean) => { const enabled = force ?? !this.classList.contains(name); this.classList[enabled ? "add" : "remove"](name); return enabled; },
     };
     this.id = this.className = this.value = this.src = this.ownText = "";
     this.children = [];
@@ -57,28 +535,28 @@ class Element {
     this.canvasCommands = [];
     if (this.tagName === "TRACK") this.track = { mode: "disabled", cues: [] };
   }
-  get textContent() { return this.ownText + this.children.map((child: any) => child.textContent).join(""); }
-  set textContent(value) { this.replaceChildren(); this.ownText = String(value ?? ""); }
-  set innerHTML(_: any) { throw new Error("Unsafe HTML rendering"); }
-  set outerHTML(_: any) { throw new Error("Unsafe HTML rendering"); }
+  get textContent() { return this.ownText + this.children.map((child: Element) => child.textContent).join(""); }
+  set textContent(value: string) { this.replaceChildren(); this.ownText = String(value ?? ""); }
+  set innerHTML(_: string) { throw new Error("Unsafe HTML rendering"); }
+  set outerHTML(_: string) { throw new Error("Unsafe HTML rendering"); }
   get textTracks() {
-    const tracks: any = this.querySelectorAll("track").map((track) => track.track);
-    tracks.addEventListener = (type: any, handler: any) => this.addEventListener(`tracks:${type}`, handler);
+    const tracks = this.querySelectorAll("track").map((track) => track.track) as SharingTextTrackListStub;
+    tracks.addEventListener = (type: string, handler: SharingListenerStub) => this.addEventListener(`tracks:${type}`, handler);
     return tracks;
   }
-  setAttribute(name: any, value: any) {
+  setAttribute(name: string, value: string) {
     assert.notEqual(name, "style", "CSP integration must not create inline style attributes");
     this.attributes.set(name, String(value));
     if (["hidden", "checked", "disabled", "required", "open"].includes(name)) this[name] = true;
-    else if (name.startsWith("data-")) this.dataset[name.slice(5).replace(/-([a-z])/g, (_: any, letter: any) => letter.toUpperCase())] = String(value);
+    else if (name.startsWith("data-")) this.dataset[name.slice(5).replace(/-([a-z])/g, (_: string, letter: string) => letter.toUpperCase())] = String(value);
     else this[name] = String(value);
     if (name === "id") this.document.ids.set(String(value), this);
     if (name === "checked") this.defaultChecked = true;
     if (name === "value") this.defaultValue = String(value);
   }
-  getAttribute(name: any) { return this.attributes.get(name) ?? null; }
-  removeAttribute(name: any) { this.attributes.delete(name); if (name === "src") this.src = ""; }
-  append(...nodes: any[]) {
+  getAttribute(name: string) { return this.attributes.get(name) ?? null; }
+  removeAttribute(name: string) { this.attributes.delete(name); if (name === "src") this.src = ""; }
+  append(...nodes: (Element | string)[]) {
     nodes.forEach((entry) => {
       const element = typeof entry === "string" ? this.document.createTextNode(entry) : entry;
       element.remove();
@@ -86,72 +564,72 @@ class Element {
       this.children.push(element);
     });
   }
-  replaceChildren(...nodes: any[]) {
-    this.children.forEach((child: any) => { child.parentElement = null; });
+  replaceChildren(...nodes: (Element | string)[]) {
+    this.children.forEach((child: Element) => { child.parentElement = null; });
     this.children = [];
     this.ownText = "";
     this.append(...nodes);
   }
   remove() {
-    if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((child: any) => child !== this);
+    if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((child: Element) => child !== this);
     this.parentElement = null;
   }
-  querySelectorAll(selector: any) {
-    const selectors = selector.split(",").map((part: any) => part.trim());
-    const found: any[] = [];
-    const visit = (parent: any) => parent.children.forEach((child: any) => {
-      if (selectors.some((part: any) => matches(child, part))) found.push(child);
+  querySelectorAll(selector: string): Element[] {
+    const selectors = selector.split(",").map((part: string) => part.trim());
+    const found: Element[] = [];
+    const visit = (parent: Element): void => parent.children.forEach((child: Element) => {
+      if (selectors.some((part: string) => matches(child, part))) found.push(child);
       visit(child);
     });
     visit(this);
     return found;
   }
-  querySelector(selector: any) { return this.querySelectorAll(selector)[0] || null; }
-  closest(selector: any) {
-    if (selector.split(",").some((part: any) => matches(this, part.trim()))) return this;
+  querySelector(selector: string): Element | null { return this.querySelectorAll(selector)[0] || null; }
+  closest(selector: string): Element | null {
+    if (selector.split(",").some((part: string) => matches(this, part.trim()))) return this;
     return this.parentElement?.closest(selector) || null;
   }
-  contains(element: any) {
-    return element === this || this.children.some((child: any) => child.contains(element));
+  contains(element: Element): boolean {
+    return element === this || this.children.some((child: Element) => child.contains(element));
   }
-  scrollIntoView(options: any) { this.lastScroll = options; }
+  scrollIntoView(options?: object) { this.lastScroll = options; }
   click() {
     if (this.tagName === "A") this.document.downloads.push({ href: this.href, download: this.download });
     return this.dispatch("click");
   }
-  getContext() {
+  getContext(): SharingCanvasContextStub {
     const commands = this.canvasCommands;
     return {
-      drawImage: (...args: any[]) => { if (this.tainted) throw new Error("Tainted canvas"); commands.push(["drawImage", ...args.slice(1)]); },
-      measureText: (text: any) => ({ width: String(text).length * 10 }),
-      fillText(this: any, text: any, ...args: any[]) { commands.push(["fillText", text, ...args, this.fillStyle]); },
-      fillRect: (...args: any[]) => commands.push(["fillRect", ...args]),
-      strokeText: (...args: any[]) => commands.push(["strokeText", ...args]),
+      drawImage: (...args: SharingCanvasValueStub[]) => { if (this.tainted) throw new Error("Tainted canvas"); commands.push(["drawImage", ...args.slice(1)]); },
+      measureText: (text: string) => ({ width: String(text).length * 10 }),
+      fillText(this: SharingCanvasContextStub, text: string, ...args: SharingCanvasValueStub[]) { commands.push(["fillText", text, ...args, this.fillStyle]); },
+      fillRect: (...args: number[]) => commands.push(["fillRect", ...args]),
+      strokeText: (...args: SharingCanvasValueStub[]) => commands.push(["strokeText", ...args]),
       save() {}, restore() {},
     };
   }
-  toBlob(callback: any) { if (this.deferBlob) this.blobCallback = callback; else callback({ type: "image/png" }); }
-  addEventListener(type: any, handler: any, options: any = {}) {
+  toBlob(callback: SharingBlobCallbackStub) { if (this.deferBlob) this.blobCallback = callback; else callback({ type: "image/png" }); }
+  addEventListener(type: string, handler: SharingListenerStub, options: { once?: boolean } = {}) {
     if (!this.listeners.has(type)) this.listeners.set(type, []);
-    const once = (event: any) => { this.removeEventListener(type, once); return handler(event); };
-    this.listeners.get(type).push(options.once ? once : handler);
+    const once = (event: SharingEventStub) => { this.removeEventListener(type, once); return handler(event); };
+    this.listeners.get(type)!.push(options.once ? once : handler);
   }
-  removeEventListener(type: any, handler: any) { this.listeners.set(type, (this.listeners.get(type) || []).filter((entry: any) => entry !== handler)); }
-  async dispatch(type: any, properties: any = {}) {
-    const event = { type, target: this, preventDefault(this: any) { this.defaultPrevented = true; }, ...properties };
+  removeEventListener(type: string, handler: SharingListenerStub) { this.listeners.set(type, (this.listeners.get(type) || []).filter((entry: SharingListenerStub) => entry !== handler)); }
+  async dispatch(type: string, properties: SharingEventStub = {}): Promise<SharingEventStub> {
+    const event = { type, target: this, preventDefault(this: SharingEventStub) { this.defaultPrevented = true; }, ...properties };
     await Promise.all([...(this.listeners.get(type) || [])].map((handler) => handler(event)));
     if (["input", "change", "click"].includes(type) && this.parentElement) await this.parentElement.dispatch(type, event);
     return event;
   }
   getBoundingClientRect() { return { width: this.width, height: this.height }; }
   focus() {
-    let cursor = this;
+    let cursor: Element | null = this;
     while (cursor) { if (cursor.disabled) return; cursor = cursor.parentElement; }
     this.focusCount += 1;
     this.document.activeElement = this;
   }
   select() { this.selectionCount += 1; }
-  setSelectionRange(start: any, end: any) { this.selection = [start, end]; }
+  setSelectionRange(start: number, end: number) { this.selection = [start, end]; }
   showModal() { this.open = true; }
   close() { this.open = false; this.dispatch("close"); }
   reset() { this.querySelectorAll("input, textarea").forEach((input) => { input.value = input.defaultValue; input.checked = input.defaultChecked; }); }
@@ -160,21 +638,21 @@ class Element {
   load() { this.loadCount += 1; }
   async requestFullscreen() { this.document.fullscreenElement = this; await this.document.dispatch("fullscreenchange"); }
 }
-function makeDocument(markup: any) {
-  const document: any = {
-    ids: new Map(), hidden: false, fullscreenElement: null, activeElement: null, downloads: [],
-    createElement(tag: any) { return new Element(tag, this); },
-    createElementNS(_namespace: any, tag: any) { return new Element(tag, this); },
-    createTextNode(text: any) { const node = new Element("#text", this); node.ownText = text; return node; },
-    getElementById(this: any, id: any) { return this.ids.get(id) || this.root.querySelector(`#${id}`); },
-    querySelector(this: any, selector: any) { return this.root.querySelector(selector); },
-    querySelectorAll(this: any, selector: any) { return this.root.querySelectorAll(selector); },
-    addEventListener(this: any, type: any, handler: any) { this.root.addEventListener(type, handler); },
-    removeEventListener(this: any, type: any, handler: any) { this.root.removeEventListener(type, handler); },
-    dispatch(this: any, type: any, properties?: any) { return this.root.dispatch(type, properties); },
-    async exitFullscreen() { this.fullscreenElement = null; await this.dispatch("fullscreenchange"); },
+function makeDocument(markup: string): SharingDocumentStub {
+  const document = {
+    ids: new Map<string, Element>(), hidden: false, fullscreenElement: null as Element | null, activeElement: null as Element | null, downloads: [] as SharingDownloadStub[],
+    createElement(this: SharingDocumentStub, tag: string) { return new Element(tag, this); },
+    createElementNS(this: SharingDocumentStub, _namespace: string, tag: string) { return new Element(tag, this); },
+    createTextNode(this: SharingDocumentStub, text: string) { const node = new Element("#text", this); node.ownText = text; return node; },
+    getElementById(this: SharingDocumentStub, id: string) { return this.ids.get(id) || this.root.querySelector(`#${id}`); },
+    querySelector(this: SharingDocumentStub, selector: string) { return this.root.querySelector(selector); },
+    querySelectorAll(this: SharingDocumentStub, selector: string) { return this.root.querySelectorAll(selector); },
+    addEventListener(this: SharingDocumentStub, type: string, handler: SharingListenerStub) { this.root.addEventListener(type, handler); },
+    removeEventListener(this: SharingDocumentStub, type: string, handler: SharingListenerStub) { this.root.removeEventListener(type, handler); },
+    dispatch(this: SharingDocumentStub, type: string, properties?: SharingEventStub) { return this.root.dispatch(type, properties); },
+    async exitFullscreen(this: SharingDocumentStub) { this.fullscreenElement = null; await this.dispatch("fullscreenchange"); },
     execCommand() { return false; },
-  };
+  } as SharingDocumentStub;
   document.root = document.createElement("document");
   const stack = [document.root];
   const voids = new Set(["meta", "link", "input", "track", "br", "hr", "img", "source"]);
@@ -182,31 +660,31 @@ function makeDocument(markup: any) {
     const text = token[0];
     if (text.startsWith("<!")) continue;
     if (text.startsWith("</")) { stack.pop(); continue; }
-    if (!text.startsWith("<")) { stack.at(-1).append(document.createTextNode(text)); continue; }
+    if (!text.startsWith("<")) { stack.at(-1)!.append(document.createTextNode(text)); continue; }
     const tag = /^<([\w-]+)/.exec(text)![1];
     const element = document.createElement(tag);
     const attrs = text.slice(tag.length + 1, -1);
     for (const match of attrs.matchAll(/([\w-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) element.setAttribute(match[1], match[2] ?? match[3] ?? match[4] ?? "");
-    stack.at(-1).append(element);
+    stack.at(-1)!.append(element);
     if (!voids.has(tag) && !text.endsWith("/>")) stack.push(element);
   }
   document.body = document.root.querySelector("body") || document.root;
-  document.root.querySelectorAll("select").forEach((select: any) => {
-    select.value = (select.querySelectorAll("option").find((option: any) => option.getAttribute("selected") !== null) || select.querySelector("option"))?.value || "";
+  document.root.querySelectorAll("select").forEach((select: Element) => {
+    select.value = (select.querySelectorAll("option").find((option: Element) => option.getAttribute("selected") !== null) || select.querySelector("option"))?.value || "";
   });
   return document;
 }
-function runtime(markup: any, script: any, fetcher?: any, { storage = new Map(), blockedStorage = false, width = 1280, search = "" } = {}) {
+function runtime(markup: string, script: string, fetcher?: SharingFetchStub, { storage = new Map<string, string>(), blockedStorage = false, width = 1280, search = "" }: SharingRuntimeSettingsStub = {}) {
   const document = makeDocument(markup);
   let now = initialTime;
   let nextTimer = 1;
-  const timers = new Map();
-  const timer = (callback: any, delay: any, interval: any) => { const id = nextTimer++; timers.set(id, { callback, delay, at: now + delay, interval }); return id; };
+  const timers = new Map<number, SharingTimerEntryStub>();
+  const timer = (callback: SharingTimerCallbackStub, delay: number, interval: boolean) => { const id = nextTimer++; timers.set(id, { callback, delay, at: now + delay, interval }); return id; };
   const window = new Element("window", document);
-  window.location = { origin, pathname: "/s/external_token/", search, assign(url: any) { this.href = String(url); } };
+  window.location = { origin, pathname: "/s/external_token/", search, assign(url: string) { this.href = String(url); } };
   window.innerWidth = width;
-  const mediaQueries = new Map();
-  window.matchMedia = (query: any) => {
+  const mediaQueries = new Map<string, Element>();
+  window.matchMedia = (query: string) => {
     const maxWidth = Number(/^\(max-width:\s*(\d+)px\)$/.exec(query)?.[1]);
     assert.ok(Number.isFinite(maxWidth), `Unsupported media query: ${query}`);
     if (!mediaQueries.has(query)) {
@@ -216,58 +694,61 @@ function runtime(markup: any, script: any, fetcher?: any, { storage = new Map(),
       media.media = query;
       mediaQueries.set(query, media);
     }
-    return mediaQueries.get(query);
+    return mediaQueries.get(query)!;
   };
   document.defaultView = window;
-  const storageReads: any[] = [], storageWrites: any[] = [];
+  const storageReads: string[] = [], storageWrites: SharingStorageWriteStub[] = [];
   window.localStorage = {
-    getItem(key: any) { storageReads.push(key); if (blockedStorage) throw new Error("Storage blocked"); return storage.get(key) ?? null; },
-    setItem(key: any, value: any) { storageWrites.push({ key, value }); if (blockedStorage) throw new Error("Storage blocked"); storage.set(key, value); },
-    removeItem(key: any) { storageWrites.push({ key, removed: true }); if (blockedStorage) throw new Error("Storage blocked"); storage.delete(key); },
+    getItem(key: string) { storageReads.push(key); if (blockedStorage) throw new Error("Storage blocked"); return storage.get(key) ?? null; },
+    setItem(key: string, value: string) { storageWrites.push({ key, value }); if (blockedStorage) throw new Error("Storage blocked"); storage.set(key, value); },
+    removeItem(key: string) { storageWrites.push({ key, removed: true }); if (blockedStorage) throw new Error("Storage blocked"); storage.delete(key); },
   };
   const styleSheet = {
-    cssRules: [] as any,
-    insertRule(this: any, text: any, index: any) { assert.match(text, /^video\[data-vidora-caption-engine="vc\d+"\]::cue/); this.cssRules.splice(index, 0, { style: safeStyle() }); return index; },
-    deleteRule(index: any) { this.cssRules.splice(index, 1); },
+    cssRules: [] as SharingCssRuleStub[],
+    insertRule(text: string, index: number) { assert.match(text, /^video\[data-vidora-caption-engine="vc\d+"\]::cue/); this.cssRules.splice(index, 0, { style: safeStyle() }); return index; },
+    deleteRule(index: number) { this.cssRules.splice(index, 1); },
   };
   const link = document.querySelector("link[data-vidora-captions]");
   if (link) link.sheet = styleSheet;
-  const observers: any[] = [];
-  const navigator: any = {};
+  const observers: SharingResizeObserverStub[] = [];
+  const navigator: SharingNavigatorStub = {};
   class Clock extends Date {
-    constructor(...args: any[]) { super(...(args.length ? args : [now]) as unknown as [any]); }
+    constructor(...args: (string | number | Date)[]) { super(...(args.length ? args : [now]) as [string | number | Date]); }
     static now() { return now; }
   }
-  const blobs = new Map();
+  const blobs = new Map<string, Blob>();
   let nextBlob = 0;
   class LocalURL extends URL {
-    static createObjectURL(blob: any) { const url = `blob:test-${++nextBlob}`; blobs.set(url, blob); return url; }
-    static revokeObjectURL(url: any) { blobs.delete(url); }
+    static createObjectURL(blob: Blob) { const url = `blob:test-${++nextBlob}`; blobs.set(url, blob); return url; }
+    static revokeObjectURL(url: string) { blobs.delete(url); }
   }
-  function Option(text: any, value: any) { const option = document.createElement("option"); option.textContent = text; option.value = value; return option; }
+  function Option(text: string, value: string) { const option = document.createElement("option"); option.textContent = text; option.value = value; return option; }
   const context = createContext({
     window, document, navigator, URL: LocalURL, URLSearchParams, Option, Intl, AbortController, Date: Clock, console, Blob, queueMicrotask,
     performance: { now: () => now },
     ResizeObserver: class {
-      constructor(callback: any) { (this as any).callback = callback; observers.push(this); }
-      observe(this: any, target: any) { this.target = target; }
-      disconnect(this: any) { this.disconnected = true; }
+      declare callback: SharingResizeObserverCallbackStub;
+      declare target: Element;
+      declare disconnected: boolean;
+      constructor(callback: SharingResizeObserverCallbackStub) { this.callback = callback; observers.push(this); }
+      observe(target: Element) { this.target = target; }
+      disconnect() { this.disconnected = true; }
     },
-    fetch: async (url: any, options: any) => {
-      const operation = Promise.resolve().then(() => fetcher(url, options));
+    fetch: async (url: string, options: SharingRequestOptionsStub) => {
+      const operation = Promise.resolve().then(() => fetcher!(url, options));
       return new Promise((resolve, reject) => {
         options.signal?.addEventListener("abort", () => reject(new Error("Aborted")), { once: true });
         operation.then(resolve, reject);
       });
     },
-    setTimeout: (callback: any, delay: any) => timer(callback, delay, false), clearTimeout: (id: any) => timers.delete(id),
-    setInterval: (callback: any, delay: any) => timer(callback, delay, true), clearInterval: (id: any) => timers.delete(id),
+    setTimeout: (callback: SharingTimerCallbackStub, delay: number) => timer(callback, delay, false), clearTimeout: (id: number) => timers.delete(id),
+    setInterval: (callback: SharingTimerCallbackStub, delay: number) => timer(callback, delay, true), clearInterval: (id: number) => timers.delete(id),
   });
   const page = {
     document, window, navigator, timers, blobs, context, styleSheet, observers, storage, storageReads, storageWrites, now: () => now,
-    el(id: any) { const found = document.getElementById(id); assert.ok(found, `Missing actual markup #${id}`); return found; },
-    async fire(id: any, type = "click", event?: any) { await this.el(id).dispatch(type, event); await flush(); },
-    async resize(width: any) {
+    el(id: string) { const found = document.getElementById(id); assert.ok(found, `Missing actual markup #${id}`); return found; },
+    async fire(id: string, type = "click", event?: SharingEventStub) { await this.el(id).dispatch(type, event); await flush(); },
+    async resize(width: number) {
       window.innerWidth = width;
       for (const media of mediaQueries.values()) {
         const next = width <= media.maxWidth;
@@ -275,7 +756,7 @@ function runtime(markup: any, script: any, fetcher?: any, { storage = new Map(),
       }
       await window.dispatch("resize"); await flush();
     },
-    async activateButton(id: any, key: any) {
+    async activateButton(id: string, key: string) {
       const button = this.el(id);
       assert.equal(button.tagName, "BUTTON");
       assert.equal(button.type, "button");
@@ -296,18 +777,18 @@ function runtime(markup: any, script: any, fetcher?: any, { storage = new Map(),
   }
       runInContext(asset(script), context, { filename: script });
     },
-    async interval(delay: any) {
+    async interval(delay: number) {
       const entry = [...timers.values()].find((value) => value.interval && value.delay === delay);
       assert.ok(entry, `No ${delay}ms interval`);
       await entry.callback(); await flush();
     },
-    async advance(milliseconds: any) {
+    async advance(milliseconds: number) {
       const end = now + milliseconds;
       while (true) {
         const [id, next] = [...timers].filter(([, value]) => value.at <= end).sort(([, a], [, b]) => a.at - b.at)[0] || [];
         if (!next) break;
         now = next.at;
-        if (next.interval) next.at += next.delay; else timers.delete(id);
+        if (next.interval) next.at += next.delay; else timers.delete(id!);
         await next.callback(); await flush();
       }
       now = end;
@@ -315,27 +796,27 @@ function runtime(markup: any, script: any, fetcher?: any, { storage = new Map(),
   };
   return page;
 }
-const response = (data: any, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => data });
-function row(id = "share-1", extra = {}): any {
-  return { id, path: `/s/${id}_token/`, label: `連結 ${id}`, created_at: "2026-10-20T00:00:00Z", expires_at: null, revoked_at: null, max_views: null, view_count: 2, last_view_at: "2026-10-21T12:00:00Z", password_protected: true, allowed_emails: [], watermark_enabled: true, watermark_text: "僅供授權觀看", subtitles_enabled: true, allow_ai: false, ai_anonymous_limit: null, ai_anonymous_used: 0, ai_anonymous_remaining: null, ai_revision: 0, settings_revision: 0, status: "active", daily_views: [{ day: "2026-10-21", views: 2 }], recent_views: [{ started_at: "2026-10-21T12:00:00Z", email: "a***@example.test" }], ...extra };
+const response = (data: SharingJsonPayloadStub, status = 200): SharingResponseStub => ({ ok: status >= 200 && status < 300, status, json: async () => data });
+function row(id = "share-1", extra: Partial<SharingShareRowStub> = {}): SharingShareRowStub {
+  return { id, path: `/s/${id}_token/`, label: `連結 ${id}`, created_at: "2026-10-20T00:00:00Z", expires_at: null, revoked_at: null, max_views: null, view_count: 2, last_view_at: "2026-10-21T12:00:00Z", password_protected: true, allowed_emails: [], watermark_enabled: true, watermark_text: "僅供授權觀看", subtitles_enabled: true, allow_ai: false, ai_anonymous_limit: null, ai_anonymous_used: 0, ai_anonymous_remaining: null, ai_revision: 0, settings_revision: 0, status: "active", daily_views: [{ day: "2026-10-21", views: 2 }], recent_views: [{ started_at: "2026-10-21T12:00:00Z", email: "a***@example.test" }], ...extra } as SharingShareRowStub;
 }
-function manager(handler: any, folder: any = null) {
+function manager(handler: SharingRequestHandlerStub, folder: SharingFolderTargetStub | null = null) {
   const html = '<button id="shareFolderButton" type="button">資料夾分享</button><button id="shareVideoButton" type="button">分享</button>' + asset("index.html").match(/<dialog class="share-manager-dialog"[\s\S]*?<\/dialog>/)![0];
   const page = runtime(html, "share-manager.js");
-  const requests: any[] = [];
-  const video = { id: "video-A", title: malicious, translated_title: "" };
+  const requests: SharingManagerRequestStub[] = [];
+  const video: SharingVideoTargetStub = { id: "video-A", title: malicious, translated_title: "" };
   page.start();
   let closeCount = 0;
   page.window.VidoraSharing.init({
     dialog: page.el("shareManagerDialog"), getVideo: () => video, getFolder: () => folder,
-    request: async (path: any, options: any) => { requests.push({ path, ...options, payload: options.body ? JSON.parse(options.body) : null }); return handler(path, options); },
-    openDialog(dialog: any, opener: any) { dialog.showModal(); assert.equal(opener.id, folder ? "shareFolderButton" : "shareVideoButton"); },
-    closeDialog(dialog: any) { closeCount += 1; dialog.close(); page.el("shareVideoButton").focus(); },
+    request: async (path: string, options: SharingRequestOptionsStub) => { requests.push({ path, ...options, payload: options.body ? JSON.parse(options.body!) as SharingJsonPayloadStub : null }); return handler(path, options); },
+    openDialog(dialog: Element, opener: Element) { dialog.showModal(); assert.equal(opener.id, folder ? "shareFolderButton" : "shareVideoButton"); },
+    closeDialog(dialog: Element) { closeCount += 1; dialog.close(); page.el("shareVideoButton").focus(); },
   });
   return Object.assign(page, { requests, video, closeCount: () => closeCount });
 }
-function clickByText(root: any, text: any) {
-  const button = root.querySelectorAll("button").find((entry: any) => entry.textContent === text);
+function clickByText(root: Element, text: string): Promise<SharingEventStub> {
+  const button = root.querySelectorAll("button").find((entry: Element) => entry.textContent === text);
   assert.ok(button, `Missing button ${text}`);
   return button.dispatch("click");
 }
@@ -343,28 +824,28 @@ function clickByText(root: any, text: any) {
 async function managerLifecycle() {
   const shares = [row("existing", { label: malicious, password: "must-not-render" })];
   let count = 0;
-  let postBarrier: any = null;
+  let postBarrier: SharingDeferredStub | null = null;
   let failDelete = false;
   let failAi = false;
-  const page = manager(async (path: any, options: any) => {
+  const page = manager(async (path: string, options: SharingRequestOptionsStub) => {
     if (options.method === "POST") {
       if (postBarrier) await postBarrier.promise;
-      const payload = JSON.parse(options.body);
-      const created = row(`new-${++count}`, { ...payload, password: undefined, password_protected: Boolean(payload.password), path: `/s/new_token_${count}/` });
+      const payload = JSON.parse(options.body!) as SharingJsonPayloadStub;
+      const created = row(`new-${++count}`, { ...payload, password: undefined, password_protected: Boolean(payload!.password), path: `/s/new_token_${count}/` });
       shares.unshift(created);
       return { share: created };
     }
     if (options.method === "PUT") {
       if (failAi) throw Object.assign(new Error("設定已變更"), { status: 409 });
-      const payload = JSON.parse(options.body);
-      const target = shares.find((entry) => entry.id === path.split("/").at(-1));
-      Object.assign(target, { allow_ai: payload.allow_ai, ai_anonymous_limit: payload.ai_anonymous_limit,
-        ai_anonymous_remaining: payload.ai_anonymous_limit, ai_revision: Number(target.ai_revision || 0) + 1 });
+      const payload = JSON.parse(options.body!) as SharingJsonPayloadStub;
+      const target = shares.find((entry) => entry.id === path.split("/").at(-1))!;
+      Object.assign(target, { allow_ai: payload!.allow_ai, ai_anonymous_limit: payload!.ai_anonymous_limit,
+        ai_anonymous_remaining: payload!.ai_anonymous_limit, ai_revision: Number(target.ai_revision || 0) + 1 });
       return { share: target };
     }
     if (options.method === "DELETE") {
       if (failDelete) throw new Error("取消測試錯誤");
-      Object.assign(shares.find((entry) => entry.id === path.split("/").at(-1)), { status: "revoked", revoked_at: "2026-10-23T12:00:00Z" });
+      Object.assign(shares.find((entry) => entry.id === path.split("/").at(-1))!, { status: "revoked", revoked_at: "2026-10-23T12:00:00Z" });
       return { revoked: true };
     }
     return { shares: [...shares], email_available: true, sharing_enabled: true };
@@ -398,32 +879,32 @@ async function managerLifecycle() {
   postBarrier.resolve();
   await first;
   postBarrier = null;
-  const sent = page.requests.find((entry) => entry.method === "POST");
+  const sent = page.requests.find((entry) => entry.method === "POST")!;
   assert.deepEqual(sent.payload, {
     label: "審閱一", password: "  StrongPassword!  ", expires_at: "2099-01-20T07:45:00.000Z", max_views: 4,
     allowed_emails: ["alice@example.test", "bob@example.test"], watermark_enabled: true, watermark_text: malicious, subtitles_enabled: false, allow_chapters: true,
   });
-  assert.equal(sent.headers["Content-Type"], "application/json");
+  assert.equal(sent.headers!["Content-Type"], "application/json");
   assert.equal(sent.credentials, "same-origin");
   assert.equal(sent.cache, "no-store");
   assert.equal(page.el("sharePassword").value, "");
   assert.match(page.el("shareManagerStatus").textContent, /隨時重新開啟/);
-  assert.equal(page.el("shareLinkList").querySelector("input").value, `${origin}/s/new_token_1/`);
-  assert.equal(page.el("shareLinkList").querySelectorAll("input").filter((input: any) => input.readOnly).length, 2);
+  assert.equal(page.el("shareLinkList").querySelector("input")!.value, `${origin}/s/new_token_1/`);
+  assert.equal(page.el("shareLinkList").querySelectorAll("input").filter((input: Element) => input.readOnly).length, 2);
 
-  let aiCard = page.el("shareLinkList").children.find((entry: any) => entry.textContent.includes("審閱一"));
-  const aiToggle = aiCard.querySelector(".share-ai-settings").querySelectorAll("input").find((input: any) => input.type === "checkbox");
+  let aiCard = page.el("shareLinkList").children.find((entry: Element) => entry.textContent.includes("審閱一"))!;
+  const aiToggle = aiCard.querySelector(".share-ai-settings")!.querySelectorAll("input").find((input: Element) => input.type === "checkbox")!;
   assert.ok(aiToggle, "Ask AI toggle is rendered per share");
-  const aiLimit = aiCard.querySelector(".share-ai-settings").querySelectorAll("input").find((input: any) => input.type === "number");
+  const aiLimit = aiCard.querySelector(".share-ai-settings")!.querySelectorAll("input").find((input: Element) => input.type === "number")!;
   assert.equal(aiLimit.value, "", "Anonymous limit must never be prefilled");
   assert.match(aiCard.textContent, /留空＝不開放匿名提問/);
   aiToggle.checked = true;
   aiLimit.value = "5";
   await clickByText(aiCard, "儲存 Ask AI 設定");
-  const put = page.requests.find((entry) => entry.method === "PUT");
+  const put = page.requests.find((entry) => entry.method === "PUT")!;
   assert.deepEqual(put.payload, { allow_ai: true, ai_anonymous_limit: 5, expected_revision: 0 });
   assert.ok(page.el("shareLinkList").textContent.includes("匿名剩餘 5 次"));
-  aiCard = page.el("shareLinkList").children.find((entry: any) => entry.textContent.includes("審閱一"));
+  aiCard = page.el("shareLinkList").children.find((entry: Element) => entry.textContent.includes("審閱一"))!;
   failAi = true;
   await clickByText(aiCard, "儲存 Ask AI 設定");
   assert.match(page.el("shareManagerError").textContent, /其他視窗更新/);
@@ -431,16 +912,16 @@ async function managerLifecycle() {
 
   page.navigator.clipboard = { async writeText() { throw new Error("Permission denied"); } };
   await clickByText(page.el("shareLinkList"), "複製網址");
-  const linkInput = page.el("shareLinkList").querySelector("input");
+  const linkInput = page.el("shareLinkList").querySelector("input")!;
   assert.equal(linkInput.selectionCount, 1);
   assert.deepEqual(linkInput.selection, [0, linkInput.value.length]);
   assert.match(page.el("shareManagerStatus").textContent, /無法自動複製/);
   let copied = "";
-  page.navigator.clipboard.writeText = async (text: any) => { copied = text; };
+  page.navigator.clipboard!.writeText = async (text: string) => { copied = text; };
   await clickByText(page.el("shareLinkList"), "複製網址");
   assert.equal(copied, `${origin}/s/new_token_1/`);
   page.navigator.clipboard = undefined;
-  page.document.execCommand = (command: any) => command === "copy";
+  page.document.execCommand = (command: string) => command === "copy";
   await clickByText(page.el("shareLinkList"), "複製網址");
   assert.match(page.el("shareManagerStatus").textContent, /網址已複製/);
 
@@ -472,14 +953,14 @@ async function managerLifecycle() {
   await page.fire("shareWatermarkEnabled", "change");
   assert.equal(page.el("shareWatermarkText").disabled, true);
   await page.fire("shareCreateForm", "submit");
-  assert.equal(page.el("shareLinkList").querySelectorAll("input").filter((input: any) => input.readOnly).length, 3);
-  const secondPayload = page.requests.filter((entry) => entry.method === "POST").at(-1).payload;
+  assert.equal(page.el("shareLinkList").querySelectorAll("input").filter((input: Element) => input.readOnly).length, 3);
+  const secondPayload = page.requests.filter((entry) => entry.method === "POST").at(-1)!.payload!;
   assert.equal(secondPayload.expires_at, null);
   assert.equal(secondPayload.max_views, null);
   assert.equal(secondPayload.watermark_enabled, false);
   assert.ok(!("password" in secondPayload));
 
-  let card = page.el("shareLinkList").children.find((entry: any) => entry.textContent.includes("審閱一"));
+  let card = page.el("shareLinkList").children.find((entry: Element) => entry.textContent.includes("審閱一"))!;
   await clickByText(card, "取消分享");
   failDelete = true;
   await clickByText(card, "確定取消");
@@ -488,7 +969,7 @@ async function managerLifecycle() {
   failDelete = false;
   await clickByText(card, "確定取消");
   assert.ok(page.requests.some((entry) => entry.method === "DELETE" && entry.path.endsWith("/new-1")));
-  assert.equal(page.el("shareLinkList").querySelectorAll("input").filter((input: any) => input.readOnly).length, 3);
+  assert.equal(page.el("shareLinkList").querySelectorAll("input").filter((input: Element) => input.readOnly).length, 3);
   assert.ok(page.el("shareLinkList").textContent.includes("已取消"));
   await page.fire("shareManagerClose");
   assert.equal(page.closeCount(), 1);
@@ -496,7 +977,7 @@ async function managerLifecycle() {
   assert.equal(page.el("shareManagerDialog").open, false);
   assert.ok(page.el("shareVideoButton").focusCount > 0);
   await page.fire("shareVideoButton");
-  assert.deepEqual(page.el("shareLinkList").querySelectorAll("input").filter((input: any) => input.readOnly).map((input: any) => input.value), [`${origin}/s/new_token_2/`, `${origin}/s/new_token_1/`, `${origin}/s/existing_token/`]);
+  assert.deepEqual(page.el("shareLinkList").querySelectorAll("input").filter((input: Element) => input.readOnly).map((input: Element) => input.value), [`${origin}/s/new_token_2/`, `${origin}/s/new_token_1/`, `${origin}/s/existing_token/`]);
   assert.match(page.el("shareLinkList").textContent, /複製網址不會恢復授權/);
   await clickByText(page.el("shareLinkList"), "複製網址");
   assert.match(page.el("shareManagerStatus").textContent, /網址已複製/);
@@ -508,7 +989,7 @@ async function managerIsolation() {
   let delayFirst = true;
   let enabled = true;
   let fail = false;
-  const page = manager(async (path: any) => {
+  const page = manager(async (path: string) => {
     if (fail) throw new Error("清單測試錯誤");
     if (path.includes("video-A") && delayFirst) { delayFirst = false; await staleList.promise; return { shares: [row("A")], sharing_enabled: true, email_available: true }; }
     return { shares: [row("B")], sharing_enabled: enabled, email_available: false };
@@ -534,7 +1015,7 @@ async function managerIsolation() {
   assert.equal(page.el("shareManagerDialog").open, false);
 
   const stalePost = deferred();
-  const postPage = manager(async (path: any, options: any) => {
+  const postPage = manager(async (path: string, options: SharingRequestOptionsStub) => {
     if (options.method === "POST") { await stalePost.promise; return { share: row("stale", { path: "/s/do_not_show/" }) }; }
     return { shares: [], email_available: true, sharing_enabled: true };
   });
@@ -548,11 +1029,11 @@ async function managerIsolation() {
 }
 async function managerRecipientsWithoutSmtp() {
   for (const folder of [null, { id: "folder-A", name: "Google 分享" }]) {
-    let saved: any[] = [];
-    const page = manager(async (path: any, options: any) => {
+    let saved: SharingShareRowStub[] = [];
+    const page = manager(async (path: string, options: SharingRequestOptionsStub) => {
       if (path.startsWith("/api/videos?")) return { videos: [], total: 0 };
       if (options.method === "POST") {
-        const payload = JSON.parse(options.body);
+        const payload = JSON.parse(options.body!) as SharingJsonPayloadStub;
         saved = [row("google-only", { ...payload, password_protected: false })];
         return { share: saved[0] };
       }
@@ -566,18 +1047,18 @@ async function managerRecipientsWithoutSmtp() {
     await page.fire("shareRefreshButton");
     assert.match(page.el("shareEmails").value, /Alice/, "SMTP availability must never discard a draft Google allowlist");
     await page.fire("shareCreateForm", "submit");
-    const post = page.requests.find((request) => request.method === "POST");
+    const post = page.requests.find((request) => request.method === "POST")!;
     assert.equal(post.path, `/api/${folder ? "folders/folder-A" : "videos/video-A"}/shares`);
-    assert.deepEqual(post.payload.allowed_emails, ["alice@example.test", "bob@example.test"]);
+    assert.deepEqual(post.payload!.allowed_emails, ["alice@example.test", "bob@example.test"]);
     assert.ok(page.el("shareLinkList").textContent.includes("alice@example.test"));
     assert.equal(page.el("shareCreateForm").querySelectorAll("form").length, 0);
     assert.equal(page.el("shareLinkList").querySelectorAll("form").length, 0, "Settings editors never introduce nested forms");
     if (folder) {
       assert.equal(page.el("shareEmailUnavailable").hidden, false);
       assert.match(page.el("shareEmailUnavailable").textContent, /不影響限定 Google/);
-      const history = page.el("shareLinkList").querySelectorAll("details").find((entry: any) => entry.textContent.includes("分享內容變更與自選通知"));
-      assert.equal(history.querySelectorAll("input").find((input: any) => input.type === "text").disabled, true);
-      const send = history.querySelectorAll("button").find((button: any) => button.textContent === "寄送所選變更通知");
+      const history = page.el("shareLinkList").querySelectorAll("details").find((entry: Element) => entry.textContent.includes("分享內容變更與自選通知"))!;
+      assert.equal(history.querySelectorAll("input").find((input: Element) => input.type === "text")!.disabled, true);
+      const send = history.querySelectorAll("button").find((button: Element) => button.textContent === "寄送所選變更通知")!;
       assert.equal(send.disabled, true, "Only optional change notification emails depend on SMTP");
       await send.click();
       assert.equal(page.requests.filter((request) => request.method === "PUT").length, 0);
@@ -590,28 +1071,28 @@ async function managerGeneralSettings(folderMode = false) {
   const share = row("settings-link", { label: malicious, expires_at: "2099-01-20T07:45:12.500Z", max_views: 10,
     allowed_emails: ["old@example.test"], settings_revision: 7, video_ids: ["video-in-folder"],
     changes: { revision: 42, added: 1, removed: 0 }, password: "must-not-render", password_hash: "must-not-render-hash" });
-  const original = JSON.parse(JSON.stringify(share));
-  let barrier: any = null;
-  const page = manager(async (path: any, options: any) => {
+  const original = JSON.parse(JSON.stringify(share)) as SharingShareRowStub;
+  let barrier: SharingDeferredStub | null = null;
+  const page = manager(async (path: string, options: SharingRequestOptionsStub) => {
     if (path.startsWith("/api/videos?")) return { videos: [{ id: "video-in-folder", title: malicious, has_media: true }], total: 1 };
     if (options.method === "PUT") {
-      const payload = JSON.parse(options.body);
-      assert.equal(payload.expected_settings_revision, share.settings_revision);
+      const payload = JSON.parse(options.body!) as SharingJsonPayloadStub;
+      assert.equal(payload!.expected_settings_revision, share.settings_revision);
       assert.ok(!["allow_ai", "ai_anonymous_limit", "expected_revision", "video_ids", "notification"].some((key) => key in payload), "General settings use a dedicated request and revision");
       if (barrier) await barrier.promise;
       const { expected_settings_revision, password, ...settings } = payload;
-      Object.assign(share, settings, { settings_revision: expected_settings_revision + 1 });
+      Object.assign(share, settings, { settings_revision: (expected_settings_revision as number) + 1 });
       if (password !== undefined) share.password_protected = Boolean(password);
       return { share: JSON.parse(JSON.stringify(share)) };
     }
     return { sharing_enabled: true, email_available: false, shares: [JSON.parse(JSON.stringify(share))] };
   }, folder);
-  const editor = () => page.el("shareLinkList").querySelector(".share-general-settings");
-  const field = (name: any) => editor().querySelector(`.share-settings-${name}`);
+  const editor = () => page.el("shareLinkList").querySelector(".share-general-settings")!;
+  const field = (name: string) => editor().querySelector(`.share-settings-${name}`)!;
   const save = () => clickByText(editor(), "儲存一般分享設定");
   const puts = () => page.requests.filter((request) => request.method === "PUT");
   await page.fire(folder ? "shareFolderButton" : "shareVideoButton");
-  assert.match(editor().querySelector("summary").textContent, /一般分享設定/);
+  assert.match(editor().querySelector("summary")!.textContent, /一般分享設定/);
   assert.equal(field("label").value, malicious);
   assert.equal(field("emails").value, "old@example.test");
   assert.equal(field("max-views").value, "10");
@@ -623,12 +1104,12 @@ async function managerGeneralSettings(folderMode = false) {
   assert.ok(editor().textContent.includes("台灣時間"), "Expiry explicitly uses the selected display timezone, not the browser-local timezone");
   assert.equal(editor().querySelectorAll("img").length, 0);
   assert.ok(!page.el("shareLinkList").textContent.includes("must-not-render"));
-  assert.ok(!editor().querySelectorAll("input, textarea, select").some((input: any) => input.value.includes("must-not-render")), "Neither hashes nor old passwords enter controls");
-  editor().querySelectorAll("input, textarea, select").forEach((input: any) => {
-    assert.equal(input.closest("label").getAttribute("for"), input.id, "Every edit control has an associated label");
+  assert.ok(!editor().querySelectorAll("input, textarea, select").some((input: Element) => input.value.includes("must-not-render")), "Neither hashes nor old passwords enter controls");
+  editor().querySelectorAll("input, textarea, select").forEach((input: Element) => {
+    assert.equal(input.closest("label")!.getAttribute("for"), input.id, "Every edit control has an associated label");
   });
   const expiryDescription = field("expires").getAttribute("aria-describedby");
-  assert.ok(page.document.getElementById(expiryDescription).textContent.includes("台灣時間"));
+  assert.ok(page.document.getElementById(expiryDescription!)!.textContent.includes("台灣時間"));
   const label = `更新 ${malicious}`;
   field("label").value = ` ${label} `;
   field("expires").value = "2099-06-20T15:45";
@@ -645,7 +1126,7 @@ async function managerGeneralSettings(folderMode = false) {
   oldPassword.value = "never-send-hidden-password";
   barrier = deferred();
   const saving = save();
-  assert.equal(editor().querySelector("fieldset").disabled, true);
+  assert.equal(editor().querySelector("fieldset")!.disabled, true);
   assert.equal(page.el("shareCreateFields").disabled, true);
   await save();
   assert.equal(puts().length, 1, "Repeated clicks cannot double-submit general settings");
@@ -659,7 +1140,7 @@ async function managerGeneralSettings(folderMode = false) {
   assert.equal(puts()[0].path, `/api/${folder ? "folders/folder-A" : "videos/video-A"}/shares/settings-link`);
   assert.equal(puts()[0].credentials, "same-origin");
   assert.equal(puts()[0].cache, "no-store");
-  assert.equal(puts()[0].headers["Content-Type"], "application/json");
+  assert.equal(puts()[0].headers!["Content-Type"], "application/json");
   assert.match(page.el("shareManagerStatus").textContent, /原網址與累計觀看統計保留不變/);
   assert.equal(page.document.activeElement, editor().querySelector("summary"));
   assert.equal(page.el("shareCreateFields").disabled, false);
@@ -667,20 +1148,20 @@ async function managerGeneralSettings(folderMode = false) {
   field("password-mode").value = "change";
   await field("password-mode").dispatch("change");
   assert.equal(field("password").disabled, false);
-  assert.equal(field("password").closest("label").hidden, false);
+  assert.equal(field("password").closest("label")!.hidden, false);
   field("password").value = "";
   await save();
   assert.equal(puts().length, 1, "Changing a password to blank is not the remove-password action");
-  assert.match(editor().querySelector(".share-settings-status").textContent, /8–128/);
+  assert.match(editor().querySelector(".share-settings-status")!.textContent, /8–128/);
   field("password").value = "short";
   await save();
   assert.equal(puts().length, 1);
   field("password").value = "  NewPassword!  ";
   const newPassword = field("password");
   await save();
-  assert.equal(puts().at(-1).payload.password, "  NewPassword!  ", "Password whitespace is preserved");
-  assert.equal(puts().at(-1).payload.expected_settings_revision, 8);
-  assert.ok(!("expires_at" in puts().at(-1).payload), "An unchanged expiration instant is kept exact");
+  assert.equal(puts().at(-1)!.payload!.password, "  NewPassword!  ", "Password whitespace is preserved");
+  assert.equal(puts().at(-1)!.payload!.expected_settings_revision, 8);
+  assert.ok(!("expires_at" in puts().at(-1)!.payload!), "An unchanged expiration instant is kept exact");
   assert.equal(newPassword.value, "");
   assert.equal(field("password").value, "");
   field("password-mode").value = "remove";
@@ -694,15 +1175,15 @@ async function managerGeneralSettings(folderMode = false) {
   assert.equal(field("watermark-text").disabled, false);
   field("subtitles-enabled").checked = true;
   await save();
-  assert.equal(puts().at(-1).payload.password, "");
-  assert.equal(puts().at(-1).payload.expected_settings_revision, 9);
-  assert.equal(puts().at(-1).payload.expires_at, null);
-  assert.equal(puts().at(-1).payload.max_views, null);
-  assert.deepEqual(puts().at(-1).payload.allowed_emails, []);
+  assert.equal(puts().at(-1)!.payload!.password, "");
+  assert.equal(puts().at(-1)!.payload!.expected_settings_revision, 9);
+  assert.equal(puts().at(-1)!.payload!.expires_at, null);
+  assert.equal(puts().at(-1)!.payload!.max_views, null);
+  assert.deepEqual(puts().at(-1)!.payload!.allowed_emails, []);
   assert.equal(share.password_protected, false);
   assert.equal(share.path, original.path);
   for (const key of ["view_count", "last_view_at", "daily_views", "recent_views", "video_ids", "changes", "ai_revision", "allow_ai"]) assert.deepEqual(share[key], original[key]);
-  assert.equal(page.el("shareLinkList").querySelector("input").value, origin + original.path);
+  assert.equal(page.el("shareLinkList").querySelector("input")!.value, origin + original.path);
   assert.equal(page.el("shareLinkList").querySelectorAll("img").length, 0, "Labels and watermark text remain inert");
   await page.fire("shareManagerClose");
   await page.fire(folder ? "shareFolderButton" : "shareVideoButton");
@@ -713,19 +1194,19 @@ async function managerGeneralSettings(folderMode = false) {
 }
 async function managerSettingsValidationAndClosure() {
   let fail = false;
-  const page = manager(async (path: any, options: any) => {
+  const page = manager(async (path: string, options: SharingRequestOptionsStub) => {
     if (options.method === "PUT" && fail) throw new Error("設定測試錯誤");
     return { sharing_enabled: true, email_available: false, shares: [row("validation", { expires_at: "2099-11-01T06:30:00.123Z" })] };
   });
   await page.fire("shareVideoButton");
-  const editor = () => page.el("shareLinkList").querySelector(".share-general-settings");
-  const field = (name: any) => editor().querySelector(`.share-settings-${name}`);
+  const editor = () => page.el("shareLinkList").querySelector(".share-general-settings")!;
+  const field = (name: string) => editor().querySelector(`.share-settings-${name}`)!;
   const save = () => clickByText(editor(), "儲存一般分享設定");
-  const invalid = async (name: any, value: any, expected: any) => {
+  const invalid = async (name: string, value: string, expected: RegExp) => {
     const original = field(name).value;
     field(name).value = value;
     await save();
-    assert.match(editor().querySelector(".share-settings-status").textContent, expected);
+    assert.match(editor().querySelector(".share-settings-status")!.textContent, expected);
     assert.equal(page.requests.filter((request) => request.method === "PUT").length, 0);
     field(name).value = original;
   };
@@ -759,7 +1240,7 @@ async function managerSettingsValidationAndClosure() {
   fail = true;
   await save();
   assert.equal(password.value, "", "Passwords are erased even after a failed request");
-  assert.match(editor().querySelector(".share-settings-status").textContent, /設定測試錯誤/);
+  assert.match(editor().querySelector(".share-settings-status")!.textContent, /設定測試錯誤/);
   assert.equal(page.el("shareCreateFields").disabled, false);
   await change();
   page.el("sharePassword").value = "CreatePassword!";
@@ -772,9 +1253,9 @@ async function managerSettingsStatusesAndConflicts() {
     row("exhausted", { max_views: 2, status: "exhausted" }), row("revoked", { revoked_at: "2026-10-22T00:00:00Z", status: "revoked" }),
     row("conflict", { settings_revision: 3 }), row("revoked-while-editing")];
   let stale = true;
-  const page = manager(async (path: any, options: any) => {
+  const page = manager(async (path: string, options: SharingRequestOptionsStub) => {
     if (options.method === "PUT") {
-      const share = shares.find((entry) => path.endsWith(`/${entry.id}`));
+      const share = shares.find((entry) => path.endsWith(`/${entry.id}`))!;
       if (share.id === "conflict" && stale) {
         stale = false;
         Object.assign(share, { label: `其他視窗 ${malicious}`, settings_revision: 4 });
@@ -784,22 +1265,22 @@ async function managerSettingsStatusesAndConflicts() {
         Object.assign(share, { status: "revoked", revoked_at: "2026-10-23T12:00:00Z" });
         throw Object.assign(new Error("已取消"), { status: 410 });
       }
-      const { expected_settings_revision, ...settings } = JSON.parse(options.body);
-      Object.assign(share, settings, { settings_revision: expected_settings_revision + 1 });
+      const { expected_settings_revision, ...settings } = JSON.parse(options.body!) as SharingJsonPayloadStub;
+      Object.assign(share, settings, { settings_revision: (expected_settings_revision as number) + 1 });
       if ((share.expires_at == null || Date.parse(share.expires_at) > initialTime) && (share.max_views == null || share.max_views > share.view_count)) share.status = "active";
       return { share: JSON.parse(JSON.stringify(share)) };
     }
     return { sharing_enabled: true, email_available: false, shares: JSON.parse(JSON.stringify(shares)) };
   });
   await page.fire("shareVideoButton");
-  const editor = (id: any) => page.el("shareLinkList").querySelectorAll(".share-general-settings").find((entry: any) => entry.dataset.shareId === id);
-  const field = (id: any, name: any) => editor(id).querySelector(`.share-settings-${name}`);
-  const save = (id: any) => clickByText(editor(id), "儲存一般分享設定");
+  const editor = (id: string) => page.el("shareLinkList").querySelectorAll(".share-general-settings").find((entry: Element) => entry.dataset.shareId === id)!;
+  const field = (id: string, name: string) => editor(id).querySelector(`.share-settings-${name}`)!;
+  const save = (id: string) => clickByText(editor(id), "儲存一般分享設定");
   assert.equal(editor("revoked").querySelectorAll("input, textarea, select, button").length, 0, "A revoked share has no mutable settings");
   assert.match(editor("revoked").textContent, /不能恢復/);
   field("expired", "label").value = "過期仍可管理";
   await save("expired");
-  assert.ok(!("expires_at" in page.requests.filter((request) => request.method === "PUT").at(-1).payload), "Untouched past expiry is not revalidated or silently extended");
+  assert.ok(!("expires_at" in page.requests.filter((request) => request.method === "PUT").at(-1)!.payload!), "Untouched past expiry is not revalidated or silently extended");
   assert.equal(shares[0].status, "expired");
   field("expired", "expires").value = "2099-01-20T15:45";
   await save("expired");
@@ -819,7 +1300,7 @@ async function managerSettingsStatusesAndConflicts() {
   assert.equal(oldPassword.value, "");
   assert.equal(page.requests.slice(before).filter((request) => request.method === "PUT").length, 1, "Conflicts refresh instead of automatically overwriting newer settings");
   await save("conflict");
-  assert.equal(page.requests.filter((request) => request.method === "PUT").at(-1).payload.expected_settings_revision, 4);
+  assert.equal(page.requests.filter((request) => request.method === "PUT").at(-1)!.payload!.expected_settings_revision, 4);
   await save("revoked-while-editing");
   assert.match(page.el("shareManagerError").textContent, /已取消.*不會恢復/);
   assert.equal(editor("revoked-while-editing").querySelectorAll("button").length, 0);
@@ -827,24 +1308,24 @@ async function managerSettingsStatusesAndConflicts() {
 }
 async function managerSettingsScopeIsolation() {
   const barrier = deferred();
-  const page = manager(async (path: any, options: any) => {
+  const page = manager(async (path: string, options: SharingRequestOptionsStub) => {
     if (options.method === "PUT") { await barrier.promise; return { share: row("stale-settings", { label: "不可顯示的舊設定" }) }; }
     return { sharing_enabled: true, email_available: false, shares: [row(path.includes("video-A") ? "settings-A" : "settings-B")] };
   });
   await page.fire("shareVideoButton");
-  const editor = () => page.el("shareLinkList").querySelector(".share-general-settings");
+  const editor = () => page.el("shareLinkList").querySelector(".share-general-settings")!;
   const oldEditor = editor();
-  oldEditor.querySelector(".share-settings-password-mode").value = "change";
-  await oldEditor.querySelector(".share-settings-password-mode").dispatch("change");
-  const oldPassword = oldEditor.querySelector(".share-settings-password");
+  oldEditor.querySelector(".share-settings-password-mode")!.value = "change";
+  await oldEditor.querySelector(".share-settings-password-mode")!.dispatch("change");
+  const oldPassword = oldEditor.querySelector(".share-settings-password")!;
   oldPassword.value = "OldScopePassword!";
   const saving = clickByText(oldEditor, "儲存一般分享設定");
   page.video.id = "video-B";
   await page.fire("shareVideoButton");
   assert.equal(oldPassword.value, "", "Switching targets clears the previous editor immediately");
-  editor().querySelector(".share-settings-password-mode").value = "change";
-  await editor().querySelector(".share-settings-password-mode").dispatch("change");
-  const newPassword = editor().querySelector(".share-settings-password");
+  editor().querySelector(".share-settings-password-mode")!.value = "change";
+  await editor().querySelector(".share-settings-password-mode")!.dispatch("change");
+  const newPassword = editor().querySelector(".share-settings-password")!;
   newPassword.value = "NewScopePassword!";
   barrier.resolve(); await saving;
   assert.ok(!page.el("shareLinkList").textContent.includes("不可顯示的舊設定"));
@@ -860,31 +1341,31 @@ async function managerSettingsScopeIsolation() {
   assert.equal(page.requests.length, refreshedCount, "Replaced editors in the same dialog scope cannot submit stale revisions");
   assert.equal(newPassword.value, "");
 }
-function shareCaptionData(id = "video-A", settings = {}): any {
+function shareCaptionData(id = "video-A", settings: SharingCaptionSettingsStub = {}): SharingCaptionDataStub {
   return { enabled: true, id, revision: 1, duration_ms: 120000,
     preference_scope: { share_id: "share-1", video_id: id }, schema: captionSchema,
-    settings: { ...Object.fromEntries(captionSchema.fields.map((field: any) => [field.key, field.default])),
+    settings: { ...Object.fromEntries(captionSchema.fields.map((field: SharingCaptionFieldStub) => [field.key, field.default])),
       caption_mode: "bilingual", caption_language_override: "bilingual", caption_format: "vtt", ...settings },
     segments: [{ id: 1, ordinal: 0, start_ms: 0, end_ms: 90000, source_text: "Hello", translated_text: "你好" }],
     translation_cues: [], layout: null };
 }
-function guestServer({ password = false, email = false, googleAuthorized = false, subtitles = true, watermark = true, expiry = 60000, initialStatus = 200, caption = shareCaptionData(), duration = 123000, title = malicious, translatedTitle = "測試分享影片", aiPolicy = null, chapters = { enabled: false }, memory = false, guestMemory = false }: any = {}) {
-  const requests: any[] = [];
+function guestServer({ password = false, email = false, googleAuthorized = false, subtitles = true, watermark = true, expiry = 60000, initialStatus = 200, caption = shareCaptionData(), duration = 123000, title = malicious, translatedTitle = "測試分享影片", aiPolicy = null, chapters = { enabled: false }, memory = false, guestMemory = false }: SharingServerOptionsStub = {}) {
+  const requests: SharingGuestRequestStub[] = [];
   let successfulOpens = 0;
   let status = initialStatus;
   let googleEmail = googleAuthorized ? "guest@example.test" : "";
-  let askBarrier: any = null;
+  let askBarrier: SharingDeferredStub | null = null;
   let askStatus = 200;
   let askCalls = 0;
-  let askAnswer: any = null;
-  let askSuggestions: any = null;
-  let askWebSources: any[] = [];
-  let askMetadata: any = {};
-  let askContext = {};
+  let askAnswer: string | null = null;
+  let askSuggestions: SharingSuggestionsStub | null = null;
+  let askWebSources: SharingWebSourceStub[] = [];
+  let askMetadata: SharingJsonPayloadStub = {};
+  let askContext: SharingJsonPayloadStub = {};
   let viewerEmail = "";
-  let savedMessages: any[] = [];
+  let savedMessages: SharingSavedMessageStub[] = [];
   let deleteCalls = 0;
-  const stops: any[] = [];
+  const stops: string[] = [];
   const memoryPayload = () => memory && Boolean(viewerEmail)
     ? { enabled: true, authenticated: true, scope: "viewer" }
     : guestMemory
@@ -894,22 +1375,22 @@ function guestServer({ password = false, email = false, googleAuthorized = false
     requests, opens: () => successfulOpens, askCalls: () => askCalls, stops,
     deleteCalls: () => deleteCalls,
     messages: () => savedMessages.map((entry) => ({ ...entry })),
-    setStatus(value: any) { status = value; },
-    setGoogle(value: any, email = "guest@example.test") { googleAuthorized = value; googleEmail = email; },
-    setAskBarrier(value: any) { askBarrier = value; }, setAskStatus(value: any) { askStatus = value; },
-    setAskAnswer(value: any, webSources: any[] = []) { askAnswer = value; askWebSources = webSources; },
-    setAskSuggestions(value: any) { askSuggestions = value; },
-    setAskMetadata(value: any, context = {}) { askMetadata = value; askContext = context; },
-    setViewer(email: any) { viewerEmail = email; },
-    async fetch(url: any, options: any) {
-      const payload = options.body ? JSON.parse(options.body) : null;
+    setStatus(value: number) { status = value; },
+    setGoogle(value: boolean, email = "guest@example.test") { googleAuthorized = value; googleEmail = email; },
+    setAskBarrier(value: SharingDeferredStub | null) { askBarrier = value; }, setAskStatus(value: number) { askStatus = value; },
+    setAskAnswer(value: string, webSources: SharingWebSourceStub[] = []) { askAnswer = value; askWebSources = webSources; },
+    setAskSuggestions(value: SharingSuggestionsStub | null) { askSuggestions = value; },
+    setAskMetadata(value: SharingJsonPayloadStub, context: SharingJsonPayloadStub = {}) { askMetadata = value; askContext = context; },
+    setViewer(email: string) { viewerEmail = email; },
+    async fetch(url: string, options: SharingRequestOptionsStub): Promise<SharingResponseStub> {
+      const payload = options.body ? JSON.parse(options.body!) as SharingJsonPayloadStub : null;
       requests.push({ url, ...options, payload });
       const action = url.split("/").at(-1);
       if (action === "viewer") return response({ authenticated: Boolean(viewerEmail), email: viewerEmail });
       if (action === "info") return response({ password_required: password, email_required: email,
         google_required: email, google_authorized: googleAuthorized, google_email: googleEmail });
       if (action === "open") {
-        if ((password && payload.password !== "correct password") || (email && !googleAuthorized)) return response({ error: "驗證未完成，請確認資料。" }, 403);
+        if ((password && payload!.password !== "correct password") || (email && !googleAuthorized)) return response({ error: "驗證未完成，請確認資料。" }, 403);
         successfulOpens += 1;
         const memoryState = memoryPayload();
         const ai = aiPolicy ? { ...aiPolicy, memory: memoryState } : {
@@ -921,7 +1402,7 @@ function guestServer({ password = false, email = false, googleAuthorized = false
       }
       if (action === "status") return status === 200 ? response({ active: true, expires_at: expiry == null ? null : new Date(initialTime + expiry).toISOString() }) : response({ error: `授權已失效（${status}）` }, status);
       if (action === "progress") return options.method === "POST" ? response({ saved: true }) : response({ position_ms: null });
-      if (action === "stop") { stops.push(payload.request_id); return response({ cancelled: true }); }
+      if (action === "stop") { stops.push(payload!.request_id as string); return response({ cancelled: true }); }
       if (action === "ai") {
         const method = options.method || "GET";
         const memoryState = memoryPayload();
@@ -935,16 +1416,16 @@ function guestServer({ password = false, email = false, googleAuthorized = false
         askCalls += 1;
         if (askBarrier) await askBarrier.promise;
         if (askStatus !== 200) return response({ error: askStatus === 429 ? "這個分享連結的匿名 AI 次數已用完。" : "分享者未開放這個連結使用 AI。" }, askStatus);
-        if (aiPolicy?.anonymous?.configured) aiPolicy.anonymous.remaining = Math.max(0, aiPolicy.anonymous.remaining - 1);
-        const answer = askAnswer ?? `回答：${payload.question}`;
-        const context = { snapshot_time_ms: payload.snapshot_time_ms, frame_attachment: Boolean(payload.frame_data_url), transcript_status: "full", ...askContext };
+        if (aiPolicy?.anonymous?.configured) aiPolicy.anonymous.remaining = Math.max(0, aiPolicy.anonymous.remaining! - 1);
+        const answer = askAnswer ?? `回答：${payload!.question}`;
+        const context = { snapshot_time_ms: payload!.snapshot_time_ms, frame_attachment: Boolean(payload!.frame_data_url), transcript_status: "full", ...askContext };
         const metadata = { ...askMetadata, ...(askSuggestions ? { suggestions: askSuggestions } : {}) };
         const sources = [{ id: 1, start_ms: 12500, end_ms: 18000, source_text: "Hello", translated_text: "你好" }];
-        let messages: any[] = [];
+        let messages: SharingSavedMessageStub[] = [];
         if (memoryState.enabled) {
           const created = new Date(initialTime + requests.length).toISOString();
           messages = [
-            { id: `m-${savedMessages.length + 1}`, role: "user", content: payload.question, sources: [], web_sources: [], context: {}, metadata: {}, created_at: created },
+            { id: `m-${savedMessages.length + 1}`, role: "user", content: payload!.question as string, sources: [], web_sources: [], context: {}, metadata: {}, created_at: created },
             { id: `m-${savedMessages.length + 2}`, role: "assistant", content: answer, sources, web_sources: askWebSources, context: askContext, metadata, created_at: created },
           ];
           savedMessages = [...savedMessages, ...messages];
@@ -960,8 +1441,8 @@ function guestServer({ password = false, email = false, googleAuthorized = false
   };
   return server;
 }
-async function guest(server: any, settings = {}) {
-  const page = runtime(asset("share.html"), "share.js", (url: any, options: any) => server.fetch(url, options), settings);
+async function guest(server: SharingServerStub, settings: SharingRuntimeSettingsStub = {}): Promise<SharingPageStub> {
+  const page = runtime(asset("share.html"), "share.js", (url: string, options: SharingRequestOptionsStub) => server.fetch(url, options), settings);
   page.start(); await flush();
   return page;
 }
@@ -979,8 +1460,8 @@ async function guestCredentials() {
   await page.fire("shareUnlockForm", "submit");
   assert.match(page.el("shareError").textContent, /Google/);
   assert.equal(server.requests.filter((entry) => entry.url.endsWith("/open")).length, 0);
-  const destinations: any[] = [];
-  page.window.location.assign = (url: any) => { destinations.push(url); page.window.location.href = url; };
+  const destinations: string[] = [];
+  page.window.location.assign = (url: string) => { destinations.push(url); page.window.location.href = url; };
   await page.fire("shareGoogleLogin");
   await page.fire("shareGoogleLogin");
   assert.equal(page.el("shareUnlockFields").disabled, true);
@@ -1004,7 +1485,7 @@ async function guestCredentials() {
   await Promise.all([page.fire("shareUnlockForm", "submit"), page.fire("shareUnlockForm", "submit")]);
   assert.equal(server.opens(), 1);
   assert.equal(server.requests.filter((entry) => entry.url.endsWith("/open")).length, 2);
-  const opened = server.requests.filter((entry) => entry.url.endsWith("/open")).at(-1);
+  const opened = server.requests.filter((entry) => entry.url.endsWith("/open")).at(-1)!;
   assert.deepEqual(opened.payload, { password: "correct password" });
   assert.equal(page.el("shareGuestPassword").value, "");
   assert.equal(page.el("sharedVideo").src, `${origin}/s/external_token/media`);
@@ -1022,7 +1503,7 @@ async function guestCredentials() {
   await page.interval(10000);
   assert.notEqual(mark.dataset.corner, oldPosition);
   const tracks = page.el("sharedVideo").querySelectorAll("track");
-  assert.deepEqual(tracks.map((track: any) => track.label), ["目前字幕"]);
+  assert.deepEqual(tracks.map((track: Element) => track.label), ["目前字幕"]);
   assert.equal(page.el("shareCaptions").value, "bilingual");
   await tracks[0].dispatch("load");
   assert.equal(tracks[0].track.mode, "showing");
@@ -1034,7 +1515,7 @@ async function guestCredentials() {
   assert.equal(page.document.fullscreenElement, page.el("sharePlayerWrap"));
   assert.equal(mark.parentElement, page.el("sharePlayerWrap"));
   assert.equal(page.el("sharePlayerWrap").querySelector("fieldset"), null, "fullscreen contains only video stage, not settings");
-  assert.ok(page.el("sharePlayerWrap").parentElement.children.indexOf(page.el("shareViewingFields")) < page.el("sharePlayerWrap").parentElement.children.indexOf(page.el("sharePlayerWrap")), "settings precede video");
+  assert.ok(page.el("sharePlayerWrap").parentElement!.children.indexOf(page.el("shareViewingFields")) < page.el("sharePlayerWrap").parentElement!.children.indexOf(page.el("sharePlayerWrap")), "settings precede video");
   for (let i = 0; i < 4; i += 1) { await page.fire("sharedVideo", "play"); await page.fire("sharedVideo", "timeupdate"); }
   await page.interval(15000);
   assert.equal(server.opens(), 1, "Playback, subtitle load and status checks do not count another view");
@@ -1072,7 +1553,7 @@ async function guestOpenCounting() {
   protectedPage.el("shareGuestPassword").value = "correct password";
   await protectedPage.fire("shareUnlockForm", "submit");
   assert.equal(passwordOnly.opens(), 1);
-  assert.deepEqual(passwordOnly.requests.find((entry) => entry.url.endsWith("/open")).payload, { password: "correct password" });
+  assert.deepEqual(passwordOnly.requests.find((entry) => entry.url.endsWith("/open"))!.payload, { password: "correct password" });
   await protectedPage.window.dispatch("pagehide");
   const googleOnly = guestServer({ email: true });
   const googlePage = await guest(googleOnly);
@@ -1085,14 +1566,14 @@ async function guestOpenCounting() {
   googleOnly.setGoogle(true);
   const verifiedPage = await guest(googleOnly);
   assert.equal(googleOnly.opens(), 1, "A Google-only share opens after server-verified identity is available");
-  assert.deepEqual(googleOnly.requests.find((entry) => entry.url.endsWith("/open")).payload, {});
+  assert.deepEqual(googleOnly.requests.find((entry) => entry.url.endsWith("/open"))!.payload, {});
   await verifiedPage.window.dispatch("pagehide");
 }
 async function guestGoogleFailures() {
   for (const [outcome, notice] of [["cancelled", /已取消/], ["failed", /未完成/], ["denied", /未獲准/]]) {
     const server = guestServer({ email: true });
     const page = await guest(server, { search: `?google=${outcome}` });
-    assert.match(page.el("shareError").textContent, notice as any);
+    assert.match(page.el("shareError").textContent, notice as RegExp);
     assert.equal(page.el("shareGoogleRow").hidden, false);
     assert.equal(server.opens(), 0);
     await page.window.dispatch("pagehide");
@@ -1109,7 +1590,7 @@ async function guestGoogleFailures() {
   assert.equal(server.opens(), 0);
   await page.window.dispatch("pagehide");
 }
-async function readyVideo(page: any) {
+async function readyVideo(page: SharingPageStub): Promise<Element> {
   const video = page.el("sharedVideo");
   Object.assign(video, { readyState: 3, videoWidth: 640, videoHeight: 360, duration: 120, currentTime: 12.5 });
   for (const track of video.querySelectorAll("track")) await track.dispatch("load");
@@ -1134,7 +1615,7 @@ async function guestViewingControls() {
       await page.advance(1000);
     }
     assert.equal(progressWrites().length, start === 10 ? 1 : 2, "active playback saves at four-second intervals despite frequent timeupdate events");
-    assert.equal(progressWrites().at(-1).payload.position_ms, (start + 4) * 1000);
+    assert.equal(progressWrites().at(-1)!.payload!.position_ms, (start + 4) * 1000);
   }
   video.currentTime = 12.5;
   video.seeking = true;
@@ -1176,7 +1657,7 @@ async function guestViewingControls() {
   assert.equal(page.el("sharePage").dataset.theater, "true");
   page.el("shareCaptions").value = "translated";
   await page.fire("shareCaptions", "change");
-  assert.deepEqual(video.textTracks.map((track: any) => track.mode), ["showing"]);
+  assert.deepEqual(video.textTracks.map((track: SharingTrackStub) => track.mode), ["showing"]);
   assert.equal(page.el("shareCaptions").value, "translated");
   page.el("shareCaptions").value = "bilingual";
   await page.fire("shareCaptions", "change");
@@ -1189,10 +1670,10 @@ async function guestViewingControls() {
   assert.ok(Math.abs(Number.parseFloat(page.el("shareCaptionOverlay").style.top) - 55 / 3) < 0.001,
     "shared captions scale their margin from the 1920×1080 style canvas to the 640×360 picture");
   assert.equal(page.styleSheet.cssRules[0].style.color, "#ffef70");
-  const key = (value: any, extra = {}) => page.document.dispatch("keydown", { key: value, target: video, ...extra });
+  const key = (value: string, extra: SharingEventStub = {}) => page.document.dispatch("keydown", { key: value, target: video, ...extra });
   await key("9"); assert.equal(video.currentTime, 108);
   await key("ArrowLeft"); assert.equal(video.currentTime, 98);
-  await key("C"); assert.ok(video.textTracks.every((track: any) => track.mode === "disabled"));
+  await key("C"); assert.ok(video.textTracks.every((track: SharingTrackStub) => track.mode === "disabled"));
   await key("C"); assert.equal(video.textTracks[0].mode, "showing");
   await key("."); assert.equal(video.playbackRate, 2.25);
   video.playbackRate = 3;
@@ -1212,20 +1693,20 @@ async function guestViewingControls() {
   assert.equal(page.el("shareSnapshotPreview").hidden, false);
   assert.equal(canvas.width, 640);
   assert.equal(canvas.height, 360);
-  assert.ok(canvas.canvasCommands.some(([action]: any) => action === "drawImage"));
-  const text = canvas.canvasCommands.filter(([action]: any) => action === "fillText").map((entry: any) => entry[1]);
+  assert.ok(canvas.canvasCommands.some(([action]: SharingCanvasValueStub[]) => action === "drawImage"));
+  const text = canvas.canvasCommands.filter(([action]: SharingCanvasValueStub[]) => action === "fillText").map((entry: SharingCanvasValueStub[]) => entry[1]);
   assert.ok(text.includes("Hello") && text.includes("你好"));
   assert.ok(text.join("").includes(malicious), "Screenshots retain the complete watermark as plain text even when wrapped");
   assert.equal(page.context.injected, undefined);
   assert.match(page.el("shareSnapshotTime").textContent, /0:12/);
   await page.fire("shareSaveSnapshot");
   assert.equal([...page.blobs.values()].filter((blob) => blob.type === "image/png").length, 1);
-  assert.ok(page.blobs.has(video.querySelector("track").src), "The common-engine track remains live while a capture is saved");
+  assert.ok(page.blobs.has(video.querySelector("track")!.src), "The common-engine track remains live while a capture is saved");
   assert.equal(page.document.downloads[0].download, "vidora-screenshot.png");
   assert.ok(page.document.downloads[0].href.startsWith("blob:"));
   await page.fire("shareClearSnapshot");
   assert.equal([...page.blobs.values()].filter((blob) => blob.type === "image/png").length, 0);
-  assert.ok(page.blobs.has(video.querySelector("track").src));
+  assert.ok(page.blobs.has(video.querySelector("track")!.src));
   assert.equal(canvas.width, 0);
   assert.equal(page.el("shareSnapshotPreview").hidden, true);
   await page.fire("shareResetSettings");
@@ -1323,7 +1804,7 @@ async function guestChapters() {
     assert.equal(content.querySelectorAll("img").length, 0);
     assert.ok(content.textContent.includes(malicious));
     assert.ok(!content.textContent.includes("編修")); assert.ok(!content.textContent.includes("生成"));
-    const seek = content.querySelectorAll("button").find((button: any) => button.dataset.chapterAction === "seek-1");
+    const seek = content.querySelectorAll("button").find((button: Element) => button.dataset.chapterAction === "seek-1")!;
     await seek.dispatch("click");
     assert.equal(page.el("sharedVideo").currentTime, 60);
     assert.equal(page.el("sharedVideo").paused, false, "Chapter selection starts continuous playback");
@@ -1362,18 +1843,18 @@ async function guestAskAi() {
   await page.fire("shareAskForm", "submit");
   assert.equal(server.askCalls(), 1);
   const sent = server.requests.filter((entry) => entry.url.endsWith("/ai")).at(-1);
-  assert.equal(sent.payload.question, "這段在說什麼？");
-  assert.match(sent.payload.request_id, /^ask-/);
-  assert.deepEqual(sent.payload.history, []);
-  assert.equal(sent.payload.snapshot_time_ms, 0);
-  assert.ok(!("frame_data_url" in sent.payload));
+  assert.equal(sent!.payload!.question, "這段在說什麼？");
+  assert.match(sent!.payload!.request_id as string, /^ask-/);
+  assert.deepEqual(sent!.payload!.history, []);
+  assert.equal(sent!.payload!.snapshot_time_ms, 0);
+  assert.ok(!("frame_data_url" in sent!.payload!));
   assert.match(page.el("shareAskHistory").textContent, /你的問題/);
   assert.match(page.el("shareAskHistory").textContent, /回答：這段在說什麼？/);
   assert.match(page.el("shareAskQuota").textContent, /剩餘 1 次/, "The charged response refreshes the remaining anonymous allowance");
   assert.equal(page.el("shareAskSources").children.length, 1);
   assert.match(page.el("shareAskSources").textContent, /0:12/);
 
-  await page.el("shareAskSources").querySelector("button").dispatch("click");
+  await page.el("shareAskSources").querySelector("button")!.dispatch("click");
   assert.equal(page.el("sharedVideo").currentTime, 12.5, "Source timestamps seek the shared player");
   page.el("shareAskClear");
   await page.fire("shareAskClear");
@@ -1398,8 +1879,8 @@ async function guestAskAi() {
   stopPage.el("shareAskStop");
   await stopPage.fire("shareAskStop");
   assert.equal(stopServer.stops.length, 1);
-  const stopRequest = stopServer.requests.find((entry) => entry.url.endsWith("/ai"));
-  assert.equal(stopServer.stops[0], stopRequest.payload.request_id);
+  const stopRequest = stopServer.requests.find((entry) => entry.url.endsWith("/ai"))!;
+  assert.equal(stopServer.stops[0], stopRequest.payload!.request_id);
   barrier.resolve();
   await generating;
   assert.match(stopPage.el("shareAskHistory").textContent, /停止中的問題/);
@@ -1420,17 +1901,17 @@ async function guestAskAutoContext() {
   assert.equal(page.el("shareAskCapture").disabled, false, "Manual capture becomes available as soon as the video is ready");
   assert.equal(page.el("shareAskFrameAttachment").hidden, false,
     "The question form shows the frame an attached question will carry");
-  assert.ok(page.el("shareAskFramePreview").canvasCommands.some(([action]: any) => action === "drawImage"),
+  assert.ok(page.el("shareAskFramePreview").canvasCommands.some(([action]: SharingCanvasValueStub[]) => action === "drawImage"),
     "The attachment preview draws the current frame");
-  const canvases: any[] = [];
+  const canvases: Element[] = [];
   let failEncoding = false;
-  const encodedFrame = (timeMs: any) => `data:image/jpeg;base64,${Buffer.from(`frame:${timeMs}`).toString("base64")}`;
-  const instrumentCanvas = (canvas: any) => {
+  const encodedFrame = (timeMs: number) => `data:image/jpeg;base64,${Buffer.from(`frame:${timeMs}`).toString("base64")}`;
+  const instrumentCanvas = (canvas: Element) => {
     const originalContext = canvas.getContext.bind(canvas);
-    canvas.getContext = (...args: any[]) => {
+    canvas.getContext = (...args: []) => {
       const context = originalContext(...args);
       const originalDraw = context.drawImage;
-      context.drawImage = (source: any, ...dimensions: any[]) => {
+      context.drawImage = (source: Element, ...dimensions: SharingCanvasValueStub[]) => {
         originalDraw(source, ...dimensions);
         canvas.frameTimeMs = source.tagName === "VIDEO" ? Math.round(source.currentTime * 1000) : source.frameTimeMs;
       };
@@ -1444,15 +1925,15 @@ async function guestAskAutoContext() {
   };
   instrumentCanvas(page.el("shareSnapshotCanvas"));
   const createElement = page.document.createElement.bind(page.document);
-  page.document.createElement = (tag: any) => {
+  page.document.createElement = (tag: string) => {
     const element = createElement(tag);
     if (tag === "canvas") canvases.push(instrumentCanvas(element));
     return element;
   };
-  const ask = async (question: any) => {
+  const ask = async (question: string): Promise<SharingJsonPayloadStub> => {
     page.el("shareAskQuestion").value = question;
     await page.fire("shareAskForm", "submit");
-    return server.requests.filter((entry) => entry.url.endsWith("/ai") && entry.method === "POST").at(-1).payload;
+    return server.requests.filter((entry) => entry.url.endsWith("/ai") && entry.method === "POST").at(-1)!.payload!;
   };
   for (const timeMs of [12500, 20500]) {
     video.currentTime = timeMs / 1000;
@@ -1463,9 +1944,9 @@ async function guestAskAutoContext() {
     assert.ok(!page.el("shareAskTime").textContent.includes("固定"));
     assert.equal(page.el("shareAskIncludeFrame").checked, true);
   }
-  const text = canvases[0].canvasCommands.filter(([action]: any) => action === "fillText").map((entry: any) => entry[1]);
+  const text = canvases[0].canvasCommands.filter(([action]: SharingCanvasValueStub[]) => action === "fillText").map((entry: SharingCanvasValueStub[]) => entry[1]);
   assert.ok(text.includes("Hello") && text.includes("你好"), "Automatic AI frames preserve current captions");
-  assert.ok(canvases[0].canvasCommands.some(([action, ...args]: any) => action === "fillText" && args.at(-1) === "#ffffff9c"),
+  assert.ok(canvases[0].canvasCommands.some(([action, ...args]: SharingCanvasValueStub[]) => action === "fillText" && args.at(-1) === "#ffffff9c"),
     "Automatic AI frames retain the share watermark");
   assert.doesNotMatch(page.el("shareAskHistory").textContent, /提問時間|整部逐字稿|附上影片畫面/,
     "the shared ask keeps only the frame, with no context meta line");
@@ -1542,8 +2023,8 @@ async function guestAskAiParity() {
 
   page.el("shareAskQuestion").value = "這段在說什麼？";
   await page.fire("shareAskForm", "submit");
-  const plain = server.requests.filter((entry) => entry.url.endsWith("/ai")).at(-1);
-  assert.ok(!("google_search" in plain.payload), "Search stays off unless the guest asks for it");
+  const plain = server.requests.filter((entry) => entry.url.endsWith("/ai")).at(-1)!;
+  assert.ok(!("google_search" in plain!.payload!), "Search stays off unless the guest asks for it");
 
   server.setAskAnswer([
     "# 重點",
@@ -1568,19 +2049,19 @@ async function guestAskAiParity() {
   page.el("shareAskWebSearch").checked = true;
   await page.fire("shareAskForm", "submit");
   const sent = server.requests.filter((entry) => entry.url.endsWith("/ai")).at(-1);
-  assert.equal(sent.payload.google_search, true, "The guest's search choice reaches the server");
+  assert.equal(sent!.payload!.google_search, true, "The guest's search choice reaches the server");
 
-  const answer = page.el("shareAskHistory").querySelectorAll(".share-ask-rich").at(-1);
+  const answer = page.el("shareAskHistory").querySelectorAll(".share-ask-rich").at(-1)!;
   assert.ok(answer, "The answer is rendered as blocks");
-  assert.equal(answer.querySelector("h3").textContent, "重點", "A level-1 title renders below the panel heading");
-  assert.equal(answer.querySelector("strong").textContent, "粗體");
-  assert.equal(answer.querySelector("code").textContent, "const x = 1");
+  assert.equal(answer.querySelector("h3")!.textContent, "重點", "A level-1 title renders below the panel heading");
+  assert.equal(answer.querySelector("strong")!.textContent, "粗體");
+  assert.equal(answer.querySelector("code")!.textContent, "const x = 1");
   assert.equal(answer.querySelectorAll("li").length, 2);
-  assert.equal(answer.querySelector("blockquote").textContent, "引言");
-  assert.equal(answer.querySelector("pre").querySelector("code").textContent, "const y = 2;");
+  assert.equal(answer.querySelector("blockquote")!.textContent, "引言");
+  assert.equal(answer.querySelector("pre")!.querySelector("code")!.textContent, "const y = 2;");
   assert.equal(answer.querySelectorAll("a").length, 1, "Only an http(s) address becomes a link");
-  assert.equal(answer.querySelector("a").href, "https://example.test/doc");
-  assert.equal(answer.querySelector("a").rel, "noopener noreferrer");
+  assert.equal(answer.querySelector("a")!.href, "https://example.test/doc");
+  assert.equal(answer.querySelector("a")!.rel, "noopener noreferrer");
   assert.ok(answer.textContent.includes("javascript:alert(1)"), "An unsafe address stays readable plain text");
 
   const moments = answer.querySelectorAll(".share-ask-timestamp");
@@ -1591,7 +2072,7 @@ async function guestAskAiParity() {
 
   assert.equal(page.el("shareAskWebSources").hidden, false);
   assert.equal(page.el("shareAskWebSources").children.length, 1, "An unsafe source address is dropped");
-  const link = page.el("shareAskWebSources").querySelector("a");
+  const link = page.el("shareAskWebSources").querySelector("a")!;
   assert.equal(link.href, "https://example.test/doc");
   assert.equal(link.textContent, "外部說明");
 
@@ -1643,7 +2124,7 @@ async function guestViewerMemory() {
   page.el("shareAskQuestion").value = "第二個問題";
   await page.fire("shareAskForm", "submit");
   const second = server.requests.filter((entry) => entry.url.endsWith("/ai")).at(-1);
-  assert.deepEqual(second.payload.history, [
+  assert.deepEqual(second!.payload!.history, [
     { role: "user", content: "第一個問題" },
     { role: "assistant", content: "回答：第一個問題" },
   ], "The saved conversation is sent as context on the next question");
@@ -1684,7 +2165,7 @@ async function guestAskTokenVisibility() {
       await page.fire("shareUnlockForm", "submit");
       page.el("shareAskQuestion").value = "測試回答";
       await page.fire("shareAskForm", "submit");
-      const verify = (current: any) => {
+      const verify = (current: SharingPageStub) => {
         const history = current.el("shareAskHistory");
         assert.match(history.textContent, /回答：測試回答/);
         assert.doesNotMatch(history.textContent, /提問時間|整部逐字稿|附上影片畫面/,
@@ -1718,22 +2199,22 @@ async function guestCaptionDefaultsAndPreferences() {
   const video = await readyVideo(page);
   assert.equal(page.el("shareCaptionStylePanel").children.length, 6);
   const controls = page.el("shareCaptionStylePanel").querySelectorAll("input,select");
-  assert.deepEqual(controls.map((control: any) => control.id).sort(), captionSchema.fields.map((field: any) => `shareCaption_${field.key}`).sort());
+  assert.deepEqual(controls.map((control: Element) => control.id).sort(), captionSchema.fields.map((field: SharingCaptionFieldStub) => `shareCaption_${field.key}`).sort());
   assert.equal(page.el("shareCaption_font_size").value, "32", "Old global preferences never override an owner's new defaults");
   assert.equal(page.el("shareCaptions").value, "translated", "Approved language context supplies the default when there is no explicit override");
   assert.equal(page.el("shareCaptionFormat").value, "ass");
   assert.equal(page.el("shareCaptionSource").textContent, "你好");
   assert.match(page.el("shareCaptionNote").textContent, /ASS.*近似/);
   assert.equal(page.el("shareCaptionOverlay").hidden, false);
-  assert.equal(video.querySelector("track").track.mode, "hidden");
+  assert.equal(video.querySelector("track")!.track.mode, "hidden");
   Object.assign(video, { playbackRate: 1.25, volume: 0.41, muted: true, loop: true });
   const playback = () => [video.src, video.currentTime, video.paused, video.playbackRate, video.volume, video.muted, video.loop, video.loadCount];
   const before = playback();
   for (const field of captionSchema.fields) {
     const input = page.el(`shareCaption_${field.key}`);
     const value = field.type === "int" ? field.max : field.type === "bool" ? !field.default
-      : field.type === "colour" ? "#123456" : field.type === "choice" ? field.choices.at(-1)[0] : "Viewer choice";
-    if (field.type === "bool") input.checked = value; else input.value = String(value);
+      : field.type === "colour" ? "#123456" : field.type === "choice" ? field.choices!.at(-1)![0] : "Viewer choice";
+    if (field.type === "bool") input.checked = value as boolean; else input.value = String(value);
     await page.fire(input.id, field.type === "int" ? "input" : "change");
     const expected = page.context.VidoraCaptions.normaliseValues({ [field.key]: value }, captionSchema)[field.key];
     assert.equal(field.type === "bool" ? input.checked : input.value, field.type === "bool" ? expected : String(expected), field.key);
@@ -1741,7 +2222,7 @@ async function guestCaptionDefaultsAndPreferences() {
     assert.deepEqual(playback(), before, `${field.key} cannot reload or alter playback`);
   }
   for (const mode of ["none", "translated", "bilingual"]) {
-    page.el("shareCaptions").value = mode; await page.fire("shareCaptions", "change");
+    page.el("shareCaptions").value = mode as string; await page.fire("shareCaptions", "change");
     assert.equal(page.el("shareCaptions").value, mode);
     assert.equal(JSON.parse(storage.get(key)!).caption_mode, mode);
     assert.equal(page.el("shareCaptionOverlay").hidden, mode === "none");
@@ -1751,12 +2232,12 @@ async function guestCaptionDefaultsAndPreferences() {
   }
   page.el("shareCaptions").value = "none"; await page.fire("shareCaptions", "change");
   page.el("shareCaptionFormat").value = "vtt"; await page.fire("shareCaptionFormat", "change");
-  assert.equal(video.querySelector("track").track.mode, "disabled", "none remains off when formats change");
+  assert.equal(video.querySelector("track")!.track.mode, "disabled", "none remains off when formats change");
   page.el("shareCaptions").value = "bilingual"; await page.fire("shareCaptions", "change");
-  assert.equal(video.querySelector("track").track.mode, "showing");
+  assert.equal(video.querySelector("track")!.track.mode, "showing");
   assert.equal(page.el("shareCaptionOverlay").hidden, true);
   assert.deepEqual(playback(), before);
-  const permitted = new Set([...captionSchema.fields.map((field: any) => field.key), "caption_mode", "caption_format"]);
+  const permitted = new Set([...captionSchema.fields.map((field: SharingCaptionFieldStub) => field.key), "caption_mode", "caption_format"]);
   assert.ok(Object.keys(JSON.parse(storage.get(key)!)).every((field) => permitted.has(field)));
   assert.ok(page.storageReads.every((entry) => entry === key || entry === "vidora.timezone"));
   assert.ok(page.storageWrites.every((entry) => entry.key === key && !/external_token|password|challenge|cookie|Hello|你好/.test(entry.value || "")));
@@ -1790,7 +2271,7 @@ async function guestCaptionDefaultsAndPreferences() {
     const legacy = await guest(server, { storage: legacyStorage });
     assert.equal(legacy.el("shareCaptions").value, expected);
     const selected = legacy.document.querySelectorAll("[data-share-caption-mode]")
-      .filter((button: any) => button.getAttribute("aria-pressed") === "true");
+      .filter((button: Element) => button.getAttribute("aria-pressed") === "true");
     assert.equal(selected.length, 1, "legacy preferences still select exactly one supported button");
     assert.equal(selected[0].dataset.shareCaptionMode, expected);
     legacy.el("shareCaption_font_size").value = "34"; await legacy.fire("shareCaption_font_size", "input");
@@ -1838,9 +2319,9 @@ async function guestCaptionPresentationAndCaptures() {
   const video = await readyVideo(page);
   Object.assign(video, { playbackRate: 1.25, volume: 0.41 });
   const before = [video.src, video.currentTime, video.paused, video.playbackRate, video.volume, video.loadCount];
-  const track = video.querySelector("track");
+  const track = video.querySelector("track")!;
   assert.equal(track.track.mode, "hidden");
-  assert.deepEqual(page.el("shareCaptionSource").children.map((line: any) => line.textContent), ["A: literal", "  source"]);
+  assert.deepEqual(page.el("shareCaptionSource").children.map((line: Element) => line.textContent), ["A: literal", "  source"]);
   const sourceSize = Number.parseFloat(page.el("shareCaptionSource").style.fontSize);
   const translatedSize = Number.parseFloat(page.el("shareCaptionTranslation").style.fontSize);
   assert.ok(Math.abs(sourceSize / translatedSize - 0.72) < 1e-9);
@@ -1848,7 +2329,7 @@ async function guestCaptionPresentationAndCaptures() {
     const canvas = page.el("shareSnapshotCanvas"); canvas.canvasCommands = [];
     await page.fire("shareSnapshot");
     assert.equal(page.el("shareSnapshotPreview").hidden, false);
-    return canvas.canvasCommands.filter(([action]: any) => action === "fillText").map((entry: any) => entry[1]);
+    return canvas.canvasCommands.filter(([action]: SharingCanvasValueStub[]) => action === "fillText").map((entry: SharingCanvasValueStub[]) => entry[1]);
   };
   assert.deepEqual(await capture(), ["B: 字面", "  翻譯", "A: literal", "  source"]);
   page.el("shareCaptions").value = "translated"; await page.fire("shareCaptions", "change");
@@ -1860,14 +2341,14 @@ async function guestCaptionPresentationAndCaptures() {
   page.el("shareCaptionFormat").value = "vtt"; await page.fire("shareCaptionFormat", "change");
   for (const [mode, expected] of [["none", []], ["translated", ["B: 字面", "  翻譯"]],
     ["bilingual", ["B: 字面", "  翻譯", "A: literal", "  source"]]]) {
-    page.el("shareCaptions").value = mode; await page.fire("shareCaptions", "change");
+    page.el("shareCaptions").value = mode as string; await page.fire("shareCaptions", "change");
     assert.deepEqual(await capture(), expected, `VTT capture follows the common ${mode} selection`);
   }
   page.el("shareCaptionFormat").value = "ass"; await page.fire("shareCaptionFormat", "change");
   page.el("shareCaptions").value = "bilingual"; await page.fire("shareCaptions", "change");
   await track.dispatch("load");
-  const payload = await page.blobs.get(track.src).text();
-  assert.ok(payload.includes("A: literal\n  source") && payload.includes("B: 字面\n  翻譯"));
+  const payload = await page.blobs.get(track.src)!.text();
+  assert.ok(payload!.includes("A: literal\n  source") && payload!.includes("B: 字面\n  翻譯"));
   await video.requestFullscreen();
   assert.equal(page.document.fullscreenElement, video);
   assert.equal(track.track.mode, "showing");
@@ -1918,7 +2399,7 @@ async function guestCaptionPresentationAndCaptures() {
   const gaps = await guest(guestServer({ caption: independent, watermark: false })); const gapVideo = await readyVideo(gaps);
   assert.equal(gaps.el("shareCaptionTranslation").textContent, "（尚未翻譯）", "Independent cue gaps must not reuse per-segment or approved translations");
   await gaps.fire("shareSnapshot");
-  assert.ok(gaps.el("shareSnapshotCanvas").canvasCommands.some(([action, text]: any) => action === "fillText" && text === "（尚未翻譯）"));
+  assert.ok(gaps.el("shareSnapshotCanvas").canvasCommands.some(([action, text]: SharingCanvasValueStub[]) => action === "fillText" && text === "（尚未翻譯）"));
   gapVideo.currentTime = 24; await gaps.fire("sharedVideo", "timeupdate");
   assert.equal(gaps.el("shareCaptionSource").hidden, true);
   assert.equal(gaps.el("shareCaptionTranslation").textContent, "獨立譯文二", "Translations remain visible independently after the source cue ends");
@@ -1936,7 +2417,7 @@ async function guestCaptionPresentationAndCaptures() {
   const currentPage = paged.el("shareCaptionSource").textContent;
   assert.notEqual(currentPage, firstPage); assert.ok(currentPage.length < long.segments[0].source_text.length);
   await paged.fire("shareSnapshot");
-  const drawn = paged.el("shareSnapshotCanvas").canvasCommands.filter(([action]: any) => action === "fillText").map((entry: any) => entry[1]);
+  const drawn = paged.el("shareSnapshotCanvas").canvasCommands.filter(([action]: SharingCanvasValueStub[]) => action === "fillText").map((entry: SharingCanvasValueStub[]) => entry[1]);
   assert.equal(drawn.join("\n"), `${paged.el("shareCaptionTranslation").textContent}\n${currentPage}`,
     "ASS captures the visible bilingual engine page, not all pages or stale native cues");
   await paged.window.dispatch("pagehide");
@@ -1945,7 +2426,7 @@ async function guestSnapshotAuthorization() {
   const server = guestServer();
   const page = await guest(server);
   const video = await readyVideo(page);
-  const oldTrack = video.querySelector("track");
+  const oldTrack = video.querySelector("track")!;
   Object.assign(video, { videoWidth: 3840, videoHeight: 2160 });
   await page.fire("shareSnapshot");
   const canvas = page.el("shareSnapshotCanvas");
@@ -2004,7 +2485,7 @@ async function guestSnapshotAuthorization() {
   assert.equal(withoutCaptions.el("shareCaptions").value, "none");
   await withoutCaptions.fire("shareSnapshot");
   assert.equal(withoutCaptions.el("shareWatermark").hidden, true);
-  assert.ok(withoutCaptions.el("shareSnapshotCanvas").canvasCommands.every(([action]: any) => action !== "fillText"));
+  assert.ok(withoutCaptions.el("shareSnapshotCanvas").canvasCommands.every(([action]: SharingCanvasValueStub[]) => action !== "fillText"));
   await withoutCaptions.window.dispatch("pagehide");
 }
 async function guestAuthorization() {
@@ -2017,13 +2498,13 @@ async function guestAuthorization() {
     assert.equal(page.el("sharedVideo").src, "", `HTTP ${status} clears the source`);
     assert.equal(page.el("sharedVideo").paused, true);
     assert.equal(page.el("sharedVideo").querySelectorAll("track").length, 0);
-    assert.ok(tracks.every((track: any) => track.src === "" && track.track.mode === "disabled"));
+    assert.ok(tracks.every((track: Element) => track.src === "" && track.track.mode === "disabled"));
     assert.equal(page.el("shareWatermark").textContent, "");
     assert.equal(page.el("sharePlayback").hidden, true);
     assert.equal(page.timers.size, 0, `HTTP ${status} clears all timers`);
     assert.equal(page.blobs.size, 0); assert.equal(page.styleSheet.cssRules.length, 0);
     assert.ok(page.observers.every((observer) => observer.disconnected));
-    assert.ok(tracks.every((track: any) => listenerCount(track) === 0));
+    assert.ok(tracks.every((track: Element) => listenerCount(track) === 0));
     assert.equal(page.el("shareCaptionSource").textContent, "");
     assert.equal(page.el("shareCaptionTranslation").textContent, "");
     assert.match(page.el("shareError").textContent, new RegExp(String(status)));
@@ -2056,23 +2537,23 @@ async function folderManagerLifecycle() {
   const videos = [{ id: "a", title: "A", has_media: true }, { id: "b", title: malicious, has_media: true }, { id: "c", title: "No media", has_media: false }];
   let shares = [row("folder-link", { video_ids: ["a"] })];
   let createCount = 0;
-  const updates: any[] = [];
-  const page = manager(async (path: any, options: any) => {
+  const updates: SharingJsonPayloadStub[] = [];
+  const page = manager(async (path: string, options: SharingRequestOptionsStub) => {
     if (path.startsWith("/api/videos?")) {
       const offset = Number(new URL(path, origin).searchParams.get("offset"));
       return { videos: videos.slice(offset, offset + 1), total: videos.length };
     }
     assert.ok(path.startsWith("/api/folders/folder-A/shares"));
     if (options.method === "POST") {
-      const payload = JSON.parse(options.body);
-      assert.deepEqual(payload.video_ids, createCount === 0 ? [] : ["b"]);
-      shares.unshift(row(createCount++ === 0 ? "empty-folder-link" : "new-folder-link", { video_ids: payload.video_ids }));
+      const payload = JSON.parse(options.body!) as SharingJsonPayloadStub;
+      assert.deepEqual(payload!.video_ids, createCount === 0 ? [] : ["b"]);
+      shares.unshift(row(createCount++ === 0 ? "empty-folder-link" : "new-folder-link", { video_ids: payload!.video_ids }));
       return { share: shares[0] };
     }
     if (options.method === "PUT") {
-      const payload = JSON.parse(options.body);
+      const payload = JSON.parse(options.body!) as SharingJsonPayloadStub;
       updates.push(payload);
-      shares = shares.map((share) => path.endsWith(share.id) ? { ...share, video_ids: payload.video_ids } : share);
+      shares = shares.map((share) => path.endsWith(share.id) ? { ...share, video_ids: payload!.video_ids } : share);
       return { share: shares[0] };
     }
     if (options.method === "DELETE") { shares = shares.filter((share) => !path.endsWith(share.id)); return {}; }
@@ -2081,24 +2562,24 @@ async function folderManagerLifecycle() {
   await page.el("shareFolderButton").click();
   assert.equal(page.el("shareManagerVideo").textContent, malicious);
   const picker = page.el("shareFolderVideos");
-  const pickerList = () => picker.querySelector(".folder-share-video-list");
+  const pickerList = () => picker.querySelector(".folder-share-video-list")!;
   const pickerInputs = () => pickerList().querySelectorAll("input");
-  const pickerCount = () => picker.querySelector(".folder-share-selection-count").textContent;
-  const pickerSearch = () => picker.querySelector(".folder-share-search");
-  const pickerSelectAll = () => picker.querySelector(".folder-share-select-all-input");
+  const pickerCount = () => picker.querySelector(".folder-share-selection-count")!.textContent;
+  const pickerSearch = () => picker.querySelector(".folder-share-search")!;
+  const pickerSelectAll = () => picker.querySelector(".folder-share-select-all-input")!;
   assert.equal(pickerInputs().length, 2, "all pages loaded, non-playable videos excluded");
-  assert.ok(pickerInputs().every((input: any) => !input.checked), "nothing implicitly shared");
+  assert.ok(pickerInputs().every((input: Element) => !input.checked), "nothing implicitly shared");
   assert.equal(pickerCount(), "已選取 0 / 2 部影片");
   assert.equal(pickerSelectAll().indeterminate, false);
-  assert.equal(picker.querySelector(".folder-share-clear").disabled, true);
+  assert.equal(picker.querySelector(".folder-share-clear")!.disabled, true);
   pickerInputs()[0].checked = true;
   await pickerInputs()[0].dispatch("change");
   assert.equal(pickerCount(), "已選取 1 / 2 部影片");
   assert.equal(pickerSelectAll().indeterminate, true, "partial selection shows an indeterminate master checkbox");
-  const secondTitle = pickerInputs()[1].closest("li").querySelector(".folder-share-video-title").textContent;
+  const secondTitle = pickerInputs()[1].closest("li")!.querySelector(".folder-share-video-title")!.textContent;
   pickerSearch().value = secondTitle.slice(0, 2);
   await pickerSearch().dispatch("input");
-  assert.equal(pickerInputs().filter((input: any) => !input.closest("li").hidden).length, 1, "search narrows the visible rows");
+  assert.equal(pickerInputs().filter((input: Element) => !input.closest("li")!.hidden).length, 1, "search narrows the visible rows");
   assert.equal(pickerInputs()[0].checked, true, "filtering keeps selections that scroll out of view");
   await pickerSearch().dispatch("input");
   pickerSelectAll().checked = true;
@@ -2107,21 +2588,21 @@ async function folderManagerLifecycle() {
   assert.equal(pickerInputs()[0].checked, true);
   pickerSearch().value = "";
   await pickerSearch().dispatch("input");
-  assert.equal(pickerInputs().filter((input: any) => !input.closest("li").hidden).length, 2);
-  await picker.querySelector(".folder-share-clear").dispatch("click");
+  assert.equal(pickerInputs().filter((input: Element) => !input.closest("li")!.hidden).length, 2);
+  await picker.querySelector(".folder-share-clear")!.dispatch("click");
   assert.equal(pickerCount(), "已選取 0 / 2 部影片");
-  assert.ok(pickerInputs().every((input: any) => !input.checked), "clear empties every selection");
+  assert.ok(pickerInputs().every((input: Element) => !input.checked), "clear empties every selection");
   assert.equal(pickerSelectAll().checked, false);
   await page.el("shareCreateForm").dispatch("submit");
   assert.equal(page.el("shareManagerError").textContent, "");
-  assert.deepEqual(page.requests.find((request) => request.method === "POST").payload.video_ids, [], "empty folder link can be created");
-  assert.equal(page.requests.find((request) => request.method === "POST").payload.expires_at, null, "a blank expiry keeps the link valid until revoked");
+  assert.deepEqual(page.requests.find((request) => request.method === "POST")!.payload!.video_ids, [], "empty folder link can be created");
+  assert.equal(page.requests.find((request) => request.method === "POST")!.payload!.expires_at, null, "a blank expiry keeps the link valid until revoked");
   pickerInputs()[1].checked = true;
   await pickerInputs()[1].dispatch("change");
   await page.el("shareCreateForm").dispatch("submit");
   assert.equal(page.el("shareLinkList").querySelectorAll("article").length, 3);
   let editor = page.el("shareLinkList").querySelectorAll(".folder-share-editor")[2];
-  const editorInputs = () => editor.querySelector(".folder-share-video-list").querySelectorAll("input");
+  const editorInputs = () => editor.querySelector(".folder-share-video-list")!.querySelectorAll("input");
   assert.equal(editorInputs()[0].checked, true);
   assert.equal(editorInputs()[1].checked, false);
   editorInputs()[0].checked = false;
@@ -2130,22 +2611,22 @@ async function folderManagerLifecycle() {
   assert.deepEqual(updates[0], { video_ids: ["b"], expected_revision: 0 });
   assert.ok(page.el("shareManagerStatus").textContent.includes("未寄信"));
   editor = page.el("shareLinkList").querySelectorAll(".folder-share-editor")[2];
-  editorInputs().forEach((input: any) => { input.checked = false; });
-  const originalPath = shares.find((share) => share.id === "folder-link").path;
+  editorInputs().forEach((input: Element) => { input.checked = false; });
+  const originalPath = shares.find((share) => share.id === "folder-link")!.path;
   await clickByText(editor, "儲存影片選取（不寄送通知）");
   assert.deepEqual(updates[1], { video_ids: [], expected_revision: 0 }, "all videos can be removed without revoking the link");
-  assert.equal(shares.find((share) => share.id === "folder-link").path, originalPath);
+  assert.equal(shares.find((share) => share.id === "folder-link")!.path, originalPath);
   editor = page.el("shareLinkList").querySelectorAll(".folder-share-editor")[2];
-  assert.ok(editorInputs().every((input: any) => !input.checked));
+  assert.ok(editorInputs().every((input: Element) => !input.checked));
   editorInputs()[0].checked = true;
   await clickByText(editor, "儲存影片選取（不寄送通知）");
   assert.deepEqual(updates[2], { video_ids: ["a"], expected_revision: 0 }, "the same empty link can share videos again");
-  assert.equal(shares.find((share) => share.id === "folder-link").path, originalPath);
+  assert.equal(shares.find((share) => share.id === "folder-link")!.path, originalPath);
   await page.el("shareManagerClose").click();
   await page.el("shareFolderButton").click();
-  const urls = page.el("shareLinkList").querySelectorAll("input").filter((input: any) => input.readOnly);
+  const urls = page.el("shareLinkList").querySelectorAll("input").filter((input: Element) => input.readOnly);
   assert.equal(urls.length, 3, "multiple permanent links redisplay on reopen");
-  assert.ok(urls.every((input: any) => input.value.startsWith(origin + "/s/")));
+  assert.ok(urls.every((input: Element) => input.value.startsWith(origin + "/s/")));
   const card = page.el("shareLinkList").querySelectorAll("article")[0];
   await clickByText(card, "取消分享");
   await clickByText(card, "確定取消");
@@ -2161,11 +2642,11 @@ async function changeNotificationLifecycle() {
   const share = row("changes-link", { video_ids: [], changes: { added: 1, removed: 1, revision: 42 },
     change_history: [{ id: 41, action: "removed", title: malicious, created_at: new Date(initialTime).toISOString() },
       { id: 42, action: "added", title: "Synthetic", created_at: new Date(initialTime).toISOString() }] });
-  const page = manager(async (path: any, options: any) => {
+  const page = manager(async (path: string, options: SharingRequestOptionsStub) => {
     if (path.startsWith("/api/videos?")) return { videos: [], total: 0 };
     if (options.method === "PUT") {
       sends += 1;
-      const payload = JSON.parse(options.body);
+      const payload = JSON.parse(options.body!) as SharingJsonPayloadStub;
       assert.deepEqual(payload, { notification: { change_ids: [41], recipients: ["viewer@example.test"] } });
       if (fail) throw new Error("Synthetic response lost");
       return { content_saved: true, deliveries: [{ change_id: 41, recipient: "viewer@example.test", status: "unknown" }] };
@@ -2173,12 +2654,12 @@ async function changeNotificationLifecycle() {
     return { sharing_enabled: true, email_available: true, shares: [share] };
   }, { id: "folder-A", name: "Synthetic" });
   await page.el("shareFolderButton").click();
-  const history = () => page.el("shareLinkList").querySelectorAll("details").find((entry: any) => entry.textContent.includes("分享內容變更與自選通知"));
+  const history = () => page.el("shareLinkList").querySelectorAll("details").find((entry: Element) => entry.textContent.includes("分享內容變更與自選通知"))!;
   await clickByText(history(), "寄送所選變更通知");
   assert.equal(sends, 0, "no implicit recipients or selected changes");
   const choose = () => {
-    history().querySelectorAll("input").find((input: any) => input.type === "checkbox").checked = true;
-    history().querySelectorAll("input").find((input: any) => input.type === "text").value = "viewer@example.test";
+    history().querySelectorAll("input").find((input: Element) => input.type === "checkbox")!.checked = true;
+    history().querySelectorAll("input").find((input: Element) => input.type === "text")!.value = "viewer@example.test";
   };
   choose();
   await clickByText(history(), "寄送所選變更通知");
@@ -2195,9 +2676,9 @@ async function changeNotificationLifecycle() {
 async function guestFolderLifecycle() {
   let opens = 0;
   let revoked = false;
-  const requests: any[] = [];
+  const requests: SharingGuestRequestStub[] = [];
   const storage = new Map();
-  const captionFor = (id: any) => {
+  const captionFor = (id: string) => {
     const data = shareCaptionData(id, { font_size: id === "second" ? 31 : 27, caption_format: "ass" });
     data.preference_scope.share_id = "folder-share";
     return data;
@@ -2212,7 +2693,7 @@ async function guestFolderLifecycle() {
   });
   const folder = () => ({ title: malicious, videos, expires_at: expiry, ai: ai(),
     changes: { revision: 42, added: 2, removed: 1, changed_at: new Date(initialTime).toISOString() } });
-  const page = await guest({ async fetch(url: any, options: any) {
+  const page = await guest({ async fetch(url: string, options: SharingRequestOptionsStub) {
     requests.push({ url, ...options });
     if (url.endsWith("/viewer")) return response({ authenticated: false, email: "" });
     if (url.endsWith("/info")) return response({ password_required: false, email_required: false });
@@ -2221,7 +2702,7 @@ async function guestFolderLifecycle() {
     if (url.endsWith("/videos")) return response({ folder: folder() });
     if (url.endsWith("/status")) return response({ active: true, expires_at: expiry });
     if (url.endsWith("/progress")) return options.method === "POST" ? response({ saved: true }) : response({ position_ms: null });
-    const id = url.split("/").at(-1);
+    const id = url.split("/").at(-1)!;
     return response({ view: { title: id, media_url: `/s/external_token/videos/${id}/media`, caption_tracks: [], captions: captionFor(id),
       chapters: id === "second" ? { enabled: true, video_id: id, chapters: [{ id: "shared-chapter", title: "小節 second", points: [], start_ms: 0, end_ms: 120000 }] } : { enabled: false }, watermark: { enabled: true, text: "Authorized" }, ai: ai(), expires_at: expiry } });
   } }, { storage });
@@ -2249,14 +2730,14 @@ async function guestFolderLifecycle() {
   assert.equal(page.el("shareChaptersButton").hidden, false);
   assert.ok(page.el("shareChaptersContent").textContent.includes("小節 second"));
   await readyVideo(page);
-  assert.equal(page.el("sharePlayerWrap").querySelector(".player-current-chapter").textContent, "小節 second");
-  assert.equal(page.el("sharePlayerWrap").querySelector(".player-seek").disabled, false);
+  assert.equal(page.el("sharePlayerWrap").querySelector(".player-current-chapter")!.textContent, "小節 second");
+  assert.equal(page.el("sharePlayerWrap").querySelector(".player-seek")!.disabled, false);
   assert.equal(page.el("sharedVideo").controls, false, "Shared playback uses the same chapter-aware controls");
   assert.equal(page.el("shareCaption_font_size").value, "31");
   page.el("shareCaption_font_size").value = "35"; await page.fire("shareCaption_font_size", "input");
   page.el("shareCaptions").value = "translated"; await page.fire("shareCaptions", "change");
   assert.deepEqual(JSON.parse(storage.get("vidora:share-captions:v1:folder-share:second")), { font_size: 35, caption_mode: "translated" });
-  const oldTrack = page.el("sharedVideo").querySelector("track");
+  const oldTrack = page.el("sharedVideo").querySelector("track")!;
   const oldUrls = [...page.blobs.keys()];
   const oldListeners = listenerCount(page.el("sharedVideo"));
   await page.fire("shareCaptionSettingsButton");
@@ -2268,7 +2749,7 @@ async function guestFolderLifecycle() {
   assert.equal(page.el("sharedVideo").src, `${origin}/s/external_token/videos/first/media`);
   assert.equal(page.el("shareChaptersButton").hidden, true);
   assert.equal(page.el("shareChaptersContent").querySelectorAll(".chapter-item").length, 0, "Folder switching clears the previous video's chapters");
-  assert.equal(page.el("sharePlayerWrap").querySelector(".player-current-chapter").textContent, "", "Unpublished chapters never leak into the next video's timeline");
+  assert.equal(page.el("sharePlayerWrap").querySelector(".player-current-chapter")!.textContent, "", "Unpublished chapters never leak into the next video's timeline");
   assert.equal(page.el("sharePlayerWrap").querySelectorAll(".player-chapter-segment").length, 1);
   assert.equal(page.document.fullscreenElement, null, "switching clears prior fullscreen state");
   assert.equal(page.el("shareDock").hidden, true, "Switching videos closes tools for the previous video");
@@ -2324,7 +2805,7 @@ async function guestFolderLifecycle() {
    check mark, half-watched ones keep their resume position. The record is the
    same saved position the resume point comes from. */
 async function guestFolderPlaybackRecords() {
-  const requests: any[] = [];
+  const requests: SharingGuestRequestStub[] = [];
   let videos = [
     { id: "first", title: "First", duration_ms: 120000, position_ms: 119500 },
     { id: "second", title: "Second", duration_ms: 120000, position_ms: 30000 },
@@ -2332,47 +2813,47 @@ async function guestFolderPlaybackRecords() {
   ];
   const expiry = new Date(initialTime + 60000).toISOString();
   const folder = () => ({ title: "Playback records", videos, expires_at: expiry });
-  const page = await guest({ async fetch(url: any, options: any) {
-    requests.push({ url, ...options, payload: options.body ? JSON.parse(options.body) : null });
+  const page = await guest({ async fetch(url: string, options: SharingRequestOptionsStub) {
+    requests.push({ url, ...options, payload: options.body ? JSON.parse(options.body!) as SharingJsonPayloadStub : null });
     const action = url.split("/").at(-1);
     if (action === "viewer") return response({ authenticated: true, email: "member@example.test" });
     if (action === "info") return response({ password_required: false, email_required: false });
     if (action === "open" || action === "videos") return response({ folder: folder() });
     if (action === "status") return response({ active: true, expires_at: expiry });
     if (action === "progress") return options.method === "POST" ? response({ saved: true }) : response({ position_ms: null });
-    const id = url.split("/").at(-1);
+    const id = url.split("/").at(-1)!;
     return response({ view: { id, title: id, duration_ms: 120000, media_url: `/s/external_token/videos/${id}/media`,
       caption_tracks: [], captions: { enabled: false }, chapters: { enabled: false },
       watermark: { enabled: false }, ai: { enabled: false }, expires_at: expiry } });
   } });
   const rows = () => page.el("shareFolderVideos").querySelectorAll(".share-video-row");
-  const marks = () => rows().map((row: any) => row.querySelector(".share-video-progress"));
-  assert.deepEqual(marks().map((mark: any) => mark.textContent), ["✓ 已看完", "上次 0:30", ""]);
-  assert.deepEqual(marks().map((mark: any) => mark.dataset.state), ["completed", "partial", "none"]);
+  const marks = () => rows().map((row: Element) => row.querySelector(".share-video-progress")!);
+  assert.deepEqual(marks().map((mark: Element) => mark.textContent), ["✓ 已看完", "上次 0:30", ""]);
+  assert.deepEqual(marks().map((mark: Element) => mark.dataset.state), ["completed", "partial", "none"]);
   assert.equal(page.el("shareListToggleLabel").textContent, "影片清單（3）· 已看完 1");
   assert.ok(!page.document.root.textContent.includes("分享內容曾變更"));
   await rows()[1].dispatch("click");
   await flush();
   const video = await readyVideo(page);
-  assert.deepEqual(marks().map((mark: any) => mark.textContent), ["✓ 已看完", "上次 0:30", ""],
+  assert.deepEqual(marks().map((mark: Element) => mark.textContent), ["✓ 已看完", "上次 0:30", ""],
     "The saved position is the row's playback record before playback resumes");
   video.currentTime = 120;
   await page.fire("sharedVideo", "ended");
   await flush();
-  const saved = requests.filter((entry: any) => entry.url.endsWith("/videos/second/progress") && entry.method === "POST").at(-1);
+  const saved = requests.filter((entry: SharingGuestRequestStub) => entry.url.endsWith("/videos/second/progress") && entry.method === "POST").at(-1)!;
   assert.deepEqual(saved.payload, { position_ms: 120000 });
-  assert.deepEqual(marks().map((mark: any) => mark.textContent), ["✓ 已看完", "✓ 已看完", ""]);
+  assert.deepEqual(marks().map((mark: Element) => mark.textContent), ["✓ 已看完", "✓ 已看完", ""]);
   assert.equal(page.el("shareListToggleLabel").textContent, "影片清單（3）· 已看完 2");
   videos = [{ id: "third", title: "Third", duration_ms: 120000, position_ms: 60000 }];
   await page.fire("shareFolderRefresh");
-  assert.deepEqual(marks().map((mark: any) => mark.textContent), ["上次 1:00"],
+  assert.deepEqual(marks().map((mark: Element) => mark.textContent), ["上次 1:00"],
     "A refreshed list trusts the positions the server reports");
   await page.window.dispatch("pagehide"); await flush();
   assert.equal(page.timers.size, 0);
 }
 
 async function guestWorkspaceLayout() {
-  const shown = (element: any) => {
+  const shown = (element: Element | null) => {
     for (let node = element; node; node = node.parentElement) if (node.hidden) return false;
     return true;
   };

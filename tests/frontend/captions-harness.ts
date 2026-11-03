@@ -2,115 +2,366 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 
+interface CaptionsHarnessSchemaField {
+  key: string;
+  type: string;
+  default?: number | string | boolean;
+  min?: number;
+  max?: number;
+}
+interface CaptionsHarnessSchema {
+  fields: CaptionsHarnessSchemaField[];
+  groups: string[];
+}
+interface CaptionsHarnessSchemaFields {
+  fields: CaptionsHarnessSchemaField[];
+}
+interface CaptionsHarnessNormalisationCase {
+  settings: Record<string, unknown>;
+  expected: Record<string, unknown>;
+}
+interface CaptionsHarnessFixtures {
+  schema: CaptionsHarnessSchema;
+  normalisationCases: CaptionsHarnessNormalisationCase[];
+}
+interface CaptionsHarnessCaptionSettings {
+  caption_format?: string;
+  caption_language_override?: string;
+  caption_mode?: string;
+  font_size?: number | string | number[];
+  font_family?: string;
+  font_color?: string;
+  outline_color?: string;
+  background_color?: string;
+  outline_width?: number;
+  shadow_depth?: number;
+  margin_l?: number;
+  margin_r?: number;
+  margin_v?: number;
+  rotation?: number | string;
+  scale_x?: number;
+  scale_y?: number;
+  spacing?: number;
+  inline_font_scale?: boolean;
+  caption_alignment?: number;
+  [key: string]: unknown;
+}
+interface CaptionsHarnessCaptionSegment {
+  id: number;
+  ordinal?: number;
+  start_ms: number;
+  end_ms: number;
+  source_text: string;
+  translated_text?: string;
+  speaker?: string;
+}
+interface CaptionsHarnessTranslationCue {
+  id: number;
+  start_ms: number;
+  end_ms: number;
+  text: string;
+}
+interface CaptionsHarnessLayoutEntry {
+  cue_id: number;
+  source?: { raw_lines: string[] };
+  translated?: { raw_lines: string[] };
+  source_lines?: string[];
+  translated_lines?: string[];
+}
+interface CaptionsHarnessCaptionData {
+  id: string;
+  revision: number;
+  duration_ms: number;
+  settings: CaptionsHarnessCaptionSettings;
+  segments: CaptionsHarnessCaptionSegment[];
+  translation_cues: CaptionsHarnessTranslationCue[];
+  layout: { layouts: CaptionsHarnessLayoutEntry[] } | null;
+  mode?: string;
+  enabled?: boolean;
+}
+interface CaptionsHarnessLanguageLayout {
+  language_mode: string;
+}
+interface CaptionsHarnessTextStyle {
+  fontSize: string;
+}
+interface CaptionsHarnessSnapshot {
+  mode: string;
+  sourceLines: string[];
+  translatedLines: string[];
+}
+interface CaptionsHarnessPresentation {
+  note: string;
+  nativeFullscreen: boolean;
+}
+interface CaptionsHarnessEngineHooks {
+  onStyleInput?: (values: CaptionsHarnessCaptionSettings) => void;
+  onPresentationChange?: (info: CaptionsHarnessPresentation) => void;
+}
+interface CaptionsHarnessCreateOptions extends CaptionsHarnessEngineHooks {
+  player: CaptionsHarnessElement;
+  overlay: CaptionsHarnessElement;
+  source: CaptionsHarnessElement;
+  translation: CaptionsHarnessElement;
+  track: CaptionsHarnessElement;
+  panel: CaptionsHarnessElement;
+  container: CaptionsHarnessElement;
+  controlPrefix: string;
+  schema: CaptionsHarnessSchema;
+  data: CaptionsHarnessCaptionData | (() => CaptionsHarnessCaptionData);
+}
+interface CaptionsHarnessEngine {
+  apply(): void;
+  destroy(): void;
+  invalidate(): void;
+  render(): void;
+  renderControls(): void;
+  clear(): void;
+  setData(data: CaptionsHarnessCaptionData): void;
+  nativePayload(): string;
+  pages(text: string, element: CaptionsHarnessElement): string[];
+  readControls(): CaptionsHarnessCaptionSettings;
+  snapshot(ms?: number): CaptionsHarnessSnapshot;
+  presentation(): CaptionsHarnessPresentation;
+}
+interface CaptionsHarnessCaptionsApi {
+  create(options: CaptionsHarnessCreateOptions): CaptionsHarnessEngine;
+  normaliseValues(settings: Record<string, unknown>, schema: CaptionsHarnessSchema): CaptionsHarnessCaptionSettings;
+  normaliseStyle(settings: CaptionsHarnessCaptionSettings | null, schema: CaptionsHarnessSchema): CaptionsHarnessTextStyle;
+  captionMode(settings: CaptionsHarnessCaptionSettings | null, layout: CaptionsHarnessLanguageLayout | null): string;
+  playbackMode(settings: CaptionsHarnessCaptionSettings | null, layout: CaptionsHarnessLanguageLayout | null): string;
+  styleSchema(schema: CaptionsHarnessSchemaFields): CaptionsHarnessSchemaFields;
+}
+type CaptionsHarnessCallback = () => void;
+type CaptionsHarnessElement = Element;
+interface CaptionsHarnessEventInit {
+  target?: CaptionsHarnessElement | { id: string; value: string };
+}
+type CaptionsHarnessListener = (event: CaptionsHarnessEventInit) => void;
+interface CaptionsHarnessEventTarget {
+  addEventListener(name: string, listener: CaptionsHarnessListener): void;
+  removeEventListener(name: string, listener: CaptionsHarnessListener): void;
+  dispatch(name: string, event?: CaptionsHarnessEventInit): void;
+  readonly listenerCount: number;
+}
+interface CaptionsHarnessTextNode {
+  nodeType: number;
+  textContent: string;
+  children?: undefined;
+  className?: string;
+  style?: CaptionsHarnessStyle;
+  parentElement?: CaptionsHarnessElement;
+}
+type CaptionsHarnessChild = CaptionsHarnessElement | CaptionsHarnessTextNode;
+interface CaptionsHarnessClassList {
+  contains(value: string): boolean;
+  add(...values: string[]): void;
+  remove(...values: string[]): void;
+  toggle(value: string, force?: boolean): boolean;
+}
+interface CaptionsHarnessStyle {
+  cssText: string;
+  color: string;
+  fontFamily: string;
+  fontSize: string;
+  transform: string;
+  left: string;
+  top: string;
+  width: string;
+  height: string;
+  [key: string]: string;
+}
+interface CaptionsHarnessRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  right?: number;
+  bottom?: number;
+}
+interface CaptionsHarnessComputedStyle {
+  objectFit: string;
+  objectPosition: string;
+}
+interface CaptionsHarnessTextTrack {
+  mode: string;
+}
+interface CaptionsHarnessRangeStub {
+  selectNodeContents(node?: CaptionsHarnessChild): void;
+  getBoundingClientRect(): CaptionsHarnessRect;
+}
+interface CaptionsHarnessStyleSheetRule {
+  selectorText: string;
+  style: CaptionsHarnessStyle;
+}
+interface CaptionsHarnessStyleSheet {
+  cssRules: CaptionsHarnessStyleSheetRule[];
+  insertRule(text: string, index: number): number;
+  deleteRule(index: number): void;
+}
+interface CaptionsHarnessWindow {
+  addEventListener(name: string, listener: CaptionsHarnessListener): void;
+  removeEventListener(name: string, listener: CaptionsHarnessListener): void;
+  dispatch(name: string, event?: CaptionsHarnessEventInit): void;
+  readonly listenerCount: number;
+  getComputedStyle(element: CaptionsHarnessElement): CaptionsHarnessComputedStyle;
+  requestAnimationFrame(callback: CaptionsHarnessCallback): number;
+  cancelAnimationFrame(id: number): void;
+}
+interface CaptionsHarnessDocument {
+  addEventListener(name: string, listener: CaptionsHarnessListener): void;
+  removeEventListener(name: string, listener: CaptionsHarnessListener): void;
+  dispatch(name: string, event?: CaptionsHarnessEventInit): void;
+  readonly listenerCount: number;
+  defaultView: CaptionsHarnessWindow;
+  fonts: CaptionsHarnessEventTarget;
+  fullscreenElement: CaptionsHarnessElement | null;
+  webkitFullscreenElement: CaptionsHarnessElement | null;
+  createElement(tag: string): CaptionsHarnessElement;
+  createTextNode(value: string): CaptionsHarnessTextNode;
+  querySelector(selector: string): { sheet: CaptionsHarnessStyleSheet } | null;
+  createRange?: () => CaptionsHarnessRangeStub;
+  [key: string]: unknown;
+}
+interface CaptionsHarnessResizeObserver {
+  callback: CaptionsHarnessCallback;
+  disconnected: boolean;
+  target?: CaptionsHarnessElement;
+  observe(target: CaptionsHarnessElement): void;
+  disconnect(): void;
+}
+interface CaptionsHarnessUrlApi {
+  createObjectURL(value: Blob): string;
+  revokeObjectURL(url: string): void;
+}
+interface CaptionsHarnessSandbox {
+  document: CaptionsHarnessDocument;
+  window: CaptionsHarnessWindow;
+  Blob?: typeof Blob;
+  URL?: CaptionsHarnessUrlApi;
+  setTimeout(callback: CaptionsHarnessCallback): number;
+  clearTimeout(id: number): void;
+  ResizeObserver: new (callback: CaptionsHarnessCallback) => CaptionsHarnessResizeObserver;
+  fetch(): never;
+  console: typeof console;
+}
+
 const moduleSource = readFileSync(new URL("../../static/captions.js", import.meta.url), "utf8");
-const { schema, normalisationCases } = JSON.parse(readFileSync(0, "utf8"));
-const plain = (value: any) => JSON.parse(JSON.stringify(value));
+const { schema, normalisationCases } = JSON.parse(readFileSync(0, "utf8")) as CaptionsHarnessFixtures;
+const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 let checks = 0;
-const check = async (name: any, action: any) => {
+const check = async (name: string, action: () => void | Promise<void>) => {
   await action();
   checks += 1;
   console.log(`CAPTIONS_OK ${name}`);
 };
 
-class Target {
-  listeners = new Map();
-  addEventListener(name: any, listener: any) {
+class Target implements CaptionsHarnessEventTarget {
+  listeners = new Map<string, Set<CaptionsHarnessListener>>();
+  addEventListener(name: string, listener: CaptionsHarnessListener) {
     if (!this.listeners.has(name)) this.listeners.set(name, new Set());
-    this.listeners.get(name).add(listener);
+    this.listeners.get(name)!.add(listener);
   }
-  removeEventListener(name: any, listener: any) { this.listeners.get(name)?.delete(listener); }
-  dispatch(name: any, event = {}) { for (const listener of this.listeners.get(name) || []) listener(event); }
+  removeEventListener(name: string, listener: CaptionsHarnessListener) { this.listeners.get(name)?.delete(listener); }
+  dispatch(name: string, event: CaptionsHarnessEventInit = {}) { for (const listener of this.listeners.get(name) || []) listener(event); }
   get listenerCount() { return [...this.listeners.values()].reduce((sum, items) => sum + items.size, 0); }
 }
 
-const safeStyle = () => Object.defineProperty({}, "cssText", { set() { assert.fail("No interpolated CSS text"); } });
+const safeStyle = (): CaptionsHarnessStyle => Object.defineProperty({}, "cssText", { set() { assert.fail("No interpolated CSS text"); } }) as CaptionsHarnessStyle;
 class Element extends Target {
-  declare tagName: any; declare ownerDocument: any; declare attributes: any; declare children: any;
-  declare style: any; declare className: any; declare hidden: any; declare value: any;
-  declare id: any; declare width: any; declare height: any; declare classList: any;
-  declare src: any; declare left: any; declare top: any;
-  constructor(tag: any, doc: any) {
+  declare tagName: string; declare ownerDocument: CaptionsHarnessDocument; declare attributes: Map<string, string>; declare children: CaptionsHarnessChild[];
+  declare style: CaptionsHarnessStyle; declare className: string; declare hidden: boolean; declare value: string;
+  declare id: string; declare width: number; declare height: number; declare classList: CaptionsHarnessClassList;
+  declare src: string; declare left: number; declare top: number;
+  declare videoWidth: number; declare videoHeight: number;
+  declare track: CaptionsHarnessTextTrack;
+  declare computedStyle?: CaptionsHarnessComputedStyle;
+  declare offsetParent?: CaptionsHarnessElement;
+  declare parentElement?: CaptionsHarnessElement;
+  declare webkitPresentationMode?: string;
+  declare webkitDisplayingFullscreen?: boolean;
+  constructor(tag: string, doc: CaptionsHarnessDocument) {
     super();
     this.tagName = tag.toUpperCase(); this.ownerDocument = doc;
     this.attributes = new Map(); this.children = []; this.style = safeStyle();
     this.className = ""; this.hidden = false; this.value = ""; this.id = "";
     this.width = 640; this.height = 360;
     this.classList = {
-      contains: (value: any) => this.className.split(/\s+/).includes(value),
-      add: (...values: any[]) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...values])].join(" "); },
-      remove: (...values: any[]) => { this.className = this.className.split(/\s+/).filter((name: any) => !values.includes(name)).join(" "); },
-      toggle: (value: any, force: any) => {
+      contains: (value: string) => this.className.split(/\s+/).includes(value),
+      add: (...values: string[]) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...values])].join(" "); },
+      remove: (...values: string[]) => { this.className = this.className.split(/\s+/).filter((name) => !values.includes(name)).join(" "); },
+      toggle: (value: string, force?: boolean) => {
         const enabled = force === undefined ? !this.classList.contains(value) : force;
         this.classList[enabled ? "add" : "remove"](value);
         return enabled;
       },
     };
   }
-  setAttribute(name: any, value: any) { assert.notEqual(name, "style"); this.attributes.set(name, String(value)); }
-  getAttribute(name: any) { return this.attributes.get(name) ?? null; }
-  removeAttribute(name: any) { this.attributes.delete(name); if (name === "src") this.src = ""; }
-  append(...children: any[]) { children.forEach((child: any) => { child.parentElement = this; }); this.children.push(...children); }
-  replaceChildren(...children: any[]) { this.children = []; this.append(...children); }
-  set textContent(value) { this.children = [{ nodeType: 3, textContent: String(value) }]; }
-  get textContent() { return this.children.map((child: any) => child.textContent).join(""); }
-  set innerHTML(_: any) { assert.fail("Caption text must not become HTML"); }
-  getBoundingClientRect() {
+  setAttribute(name: string, value: string | number) { assert.notEqual(name, "style"); this.attributes.set(name, String(value)); }
+  getAttribute(name: string) { return this.attributes.get(name) ?? null; }
+  removeAttribute(name: string) { this.attributes.delete(name); if (name === "src") this.src = ""; }
+  append(...children: CaptionsHarnessChild[]) { children.forEach((child) => { child.parentElement = this; }); this.children.push(...children); }
+  replaceChildren(...children: CaptionsHarnessChild[]) { this.children = []; this.append(...children); }
+  set textContent(value: string) { this.children = [{ nodeType: 3, textContent: String(value) }]; }
+  get textContent() { return this.children.map((child) => child.textContent).join(""); }
+  set innerHTML(_: string) { assert.fail("Caption text must not become HTML"); }
+  getBoundingClientRect(): CaptionsHarnessRect {
     const left = this.left || 0; const top = this.top || 0;
     return { left, top, width: this.width, height: this.height, right: left + this.width, bottom: top + this.height };
   }
 }
 
-function environment({ native = true, blob = true, sheet = true } = {}) {
-  const doc: any = new Target();
-  const view: any = new Target();
-  const timers = new Map();
-  const frames = new Map();
-  const observers: any[] = [];
-  const blobs = new Map();
-  const revoked: any[] = [];
+function environment({ native = true, blob = true, sheet = true }: { native?: boolean; blob?: boolean; sheet?: boolean } = {}) {
+  const doc = new Target() as unknown as CaptionsHarnessDocument;
+  const view = new Target() as unknown as CaptionsHarnessWindow;
+  const timers = new Map<number, CaptionsHarnessCallback>();
+  const frames = new Map<number, CaptionsHarnessCallback>();
+  const observers: CaptionsHarnessResizeObserver[] = [];
+  const blobs = new Map<string, Blob>();
+  const revoked: string[] = [];
   let nextTimer = 0;
   let created = 0;
-  const styleSheet = {
-    cssRules: [] as any,
-    insertRule(text: any, index: any) {
+  const styleSheet: CaptionsHarnessStyleSheet = {
+    cssRules: [],
+    insertRule(text: string, index: number) {
       assert.match(text, /^video\[data-vidora-caption-engine="vc\d+"\]::cue(?:\(\.(?:source|translation)\))? \{\}$/);
       this.cssRules.splice(index, 0, { selectorText: text.split(" {")[0], style: safeStyle() });
       return index;
     },
-    deleteRule(index: any) { this.cssRules.splice(index, 1); },
+    deleteRule(index: number) { this.cssRules.splice(index, 1); },
   };
   doc.defaultView = view;
   doc.fonts = new Target();
-  view.getComputedStyle = (element: any) => element.computedStyle || { objectFit: "contain", objectPosition: "50% 50%" };
+  view.getComputedStyle = (element: CaptionsHarnessElement) => element.computedStyle || { objectFit: "contain", objectPosition: "50% 50%" };
   doc.fullscreenElement = null;
   doc.webkitFullscreenElement = null;
-  doc.createElement = (tag: any) => { assert.notEqual(tag.toLowerCase(), "style"); return new Element(tag, doc); };
-  doc.createTextNode = (value: any) => ({ nodeType: 3, textContent: String(value) });
-  doc.querySelector = (selector: any) => {
+  doc.createElement = (tag: string) => { assert.notEqual(tag.toLowerCase(), "style"); return new Element(tag, doc); };
+  doc.createTextNode = (value: string) => ({ nodeType: 3, textContent: String(value) });
+  doc.querySelector = (selector: string) => {
     assert.equal(selector, "link[data-vidora-captions]", "no owner DOM lookups");
     return sheet ? { sheet: styleSheet } : null;
   };
-  view.requestAnimationFrame = (callback: any) => { const id = ++nextTimer; frames.set(id, callback); return id; };
-  view.cancelAnimationFrame = (id: any) => frames.delete(id);
+  view.requestAnimationFrame = (callback: CaptionsHarnessCallback) => { const id = ++nextTimer; frames.set(id, callback); return id; };
+  view.cancelAnimationFrame = (id: number) => frames.delete(id);
   const context = createContext({
     document: doc, window: view, Blob: blob ? Blob : undefined,
     URL: blob ? {
-      createObjectURL(value: any) { const url = `blob:caption-${++created}`; blobs.set(url, value); return url; },
-      revokeObjectURL(url: any) { revoked.push(url); blobs.delete(url); },
+      createObjectURL(value: Blob) { const url = `blob:caption-${++created}`; blobs.set(url, value); return url; },
+      revokeObjectURL(url: string) { revoked.push(url); blobs.delete(url); },
     } : undefined,
-    setTimeout(callback: any) { const id = ++nextTimer; timers.set(id, callback); return id; },
-    clearTimeout(id: any) { timers.delete(id); },
+    setTimeout(callback: CaptionsHarnessCallback) { const id = ++nextTimer; timers.set(id, callback); return id; },
+    clearTimeout(id: number) { timers.delete(id); },
     ResizeObserver: class {
-      declare callback: any; declare disconnected: any; declare target: any;
-      constructor(callback: any) { this.callback = callback; this.disconnected = false; observers.push(this); }
-      observe(target: any) { this.target = target; }
+      declare callback: CaptionsHarnessCallback; declare disconnected: boolean; declare target?: CaptionsHarnessElement;
+      constructor(callback: CaptionsHarnessCallback) { this.callback = callback; this.disconnected = false; observers.push(this); }
+      observe(target: CaptionsHarnessElement) { this.target = target; }
       disconnect() { this.disconnected = true; }
     },
     fetch() { assert.fail("The engine must never fetch owner or share data"); },
     console,
-  });
+  } satisfies CaptionsHarnessSandbox);
   runInContext(moduleSource, context, { filename: "captions.js" });
-  const create = (data: any, prefix = "viewer_", extra = {}) => {
+  const create = (data: CaptionsHarnessCaptionData | (() => CaptionsHarnessCaptionData), prefix = "viewer_", extra: CaptionsHarnessEngineHooks = {}) => {
     const player = doc.createElement("video");
     let time = 0.5;
     Object.defineProperty(player, "currentTime", { get: () => time, set() { assert.fail("Caption changes must not seek"); } });
@@ -118,7 +369,7 @@ function environment({ native = true, blob = true, sheet = true } = {}) {
       playbackRate: 1.25, volume: 0.6, muted: false, videoWidth: 640, videoHeight: 360 })) {
       Object.defineProperty(player, key, { value, writable: ["videoWidth", "videoHeight"].includes(key) });
     }
-    for (const name of ["load", "play", "pause"]) player[name] = () => assert.fail(`No player.${name}()`);
+    for (const name of ["load", "play", "pause"]) (player as unknown as Record<string, unknown>)[name] = () => assert.fail(`No player.${name}()`);
     player.webkitPresentationMode = "inline";
     player.webkitDisplayingFullscreen = false;
     const overlay = doc.createElement("div");
@@ -126,30 +377,30 @@ function environment({ native = true, blob = true, sheet = true } = {}) {
     const translation = doc.createElement("span");
     const panel = doc.createElement("div");
     const track = doc.createElement("track");
-    track.track = native ? { mode: "disabled" } : null;
+    track.track = (native ? { mode: "disabled" } : null) as CaptionsHarnessTextTrack;
     overlay.append(translation, source);
     const container = doc.createElement("div");
     container.append(player, overlay);
     overlay.offsetParent = container;
-    const engine = context.VidoraCaptions.create({ player, overlay, source, translation, track, panel, container,
+    const engine = (context.VidoraCaptions as CaptionsHarnessCaptionsApi).create({ player, overlay, source, translation, track, panel, container,
       controlPrefix: prefix, schema, data, ...extra });
-    return { engine, player, overlay, source, translation, track, panel, container, setTime(value: any) { time = value; } };
+    return { engine, player, overlay, source, translation, track, panel, container, setTime(value: number) { time = value; } };
   };
-  return { api: context.VidoraCaptions, create, doc, view, timers, frames, observers, blobs, revoked,
+  return { api: context.VidoraCaptions as CaptionsHarnessCaptionsApi, create, doc, view, timers, frames, observers, blobs, revoked,
     styleSheet, get created() { return created; },
     flushFrames() { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach((callback) => callback()); },
     flushTimers() { const callbacks = [...timers.values()]; timers.clear(); callbacks.forEach((callback) => callback()); },
   };
 }
 
-const captionData = (): any => ({
+const captionData = (): CaptionsHarnessCaptionData => ({
   id: "granted-video", revision: 1, duration_ms: 1000,
   settings: { caption_format: "ass", caption_language_override: "bilingual" },
   segments: [{ id: 1, ordinal: 0, start_ms: 0, end_ms: 1000,
     source_text: "A: literal", translated_text: "B: literal", speaker: "PRIVATE SPEAKER" }],
   translation_cues: [], layout: null,
 });
-const descendants = (node: any) => [node, ...node.children.flatMap((child: any) => child.children ? descendants(child) : [])];
+const descendants = (node: CaptionsHarnessElement): CaptionsHarnessElement[] => [node, ...node.children.flatMap((child) => child.children ? descendants(child as CaptionsHarnessElement) : [])];
 
 await check("server schema and normalisation parity", () => {
   const { api } = environment();
@@ -171,7 +422,7 @@ await check("server schema and normalisation parity", () => {
       assert.equal(api.playbackMode({ ...settings, caption_mode: "none" }, layout), "none");
     }
   }
-  assert.equal(api.normaliseStyle(null, schema).fontSize, schema.fields.find((field: any) => field.key === "font_size").default);
+  assert.equal(api.normaliseStyle(null, schema).fontSize, schema.fields.find((field) => field.key === "font_size")!.default);
   assert.equal(api.normaliseValues({ font_size: [48] }, schema).font_size, 22);
   assert.equal(api.normaliseValues({ font_size: "0x20" }, schema).font_size, 22);
   assert.equal(api.styleSchema({ fields: [{ key: "__proto__", type: "text" }] }).fields.length, 0);
@@ -190,7 +441,7 @@ await check("caption sizing follows the picture, not the source resolution", () 
       "a 640×360 picture uses the 1920×1080 style canvas even before metadata loads");
     const appearance = () => ({
       source: view.source.style.fontSize, translation: view.translation.style.fontSize,
-      native: env.styleSheet.cssRules.map((rule: any) => rule.style.fontSize),
+      native: env.styleSheet.cssRules.map((rule) => rule.style.fontSize),
       left: view.overlay.style.left, top: view.overlay.style.top,
       width: view.overlay.style.width, height: view.overlay.style.height,
       payload: view.engine.nativePayload(),
@@ -228,18 +479,18 @@ await check("caption sizing follows the picture, not the source resolution", () 
 await check("configurable controls and isolated instances", () => {
   const env = environment();
   const data = captionData();
-  const changes: any[] = [];
-  const first = env.create(() => data, "shareLocal_", { onStyleInput: (values: any) => changes.push(plain(values)) });
+  const changes: CaptionsHarnessCaptionSettings[] = [];
+  const first = env.create(() => data, "shareLocal_", { onStyleInput: (values: CaptionsHarnessCaptionSettings) => changes.push(plain(values)) });
   const second = env.create(captionData(), "other_");
   first.engine.renderControls(); second.engine.renderControls();
   assert.equal(first.panel.children.length, 6);
   const inputs = descendants(first.panel).filter((node) => /^(INPUT|SELECT)$/.test(node.tagName));
-  assert.deepEqual(inputs.map((node) => node.id).sort(), schema.fields.map((field: any) => `shareLocal_${field.key}`).sort());
-  const font = inputs.find((node) => node.id === "shareLocal_font_size");
+  assert.deepEqual(inputs.map((node) => node.id).sort(), schema.fields.map((field) => `shareLocal_${field.key}`).sort());
+  const font = inputs.find((node) => node.id === "shareLocal_font_size")!;
   font.value = "100000";
   first.panel.dispatch("input", { target: font });
   assert.equal(changes.length, 1);
-  assert.equal(changes[0].font_size, schema.fields.find((field: any) => field.key === "font_size").max);
+  assert.equal(changes[0].font_size, schema.fields.find((field) => field.key === "font_size")!.max);
   assert.equal(data.settings.font_size, undefined, "hosts own persistence, not the engine");
   assert.equal(second.engine.readControls().font_size, 22);
   first.panel.dispatch("change", { target: { id: "shareLocal_font_size", value: "10" } });
@@ -260,7 +511,7 @@ await check("ASS native fallback prepared before entry", async () => {
   assert.equal(view.overlay.hidden, false);
   assert.equal(view.source.textContent, "A: literal");
   assert.equal(view.translation.textContent, "B: literal");
-  assert.match(await env.blobs.get(prepared).text(), /<c.translation>B: literal<\/c>\n<c.source>A: literal<\/c>/);
+  assert.match(await env.blobs.get(prepared)!.text(), /<c.translation>B: literal<\/c>\n<c.source>A: literal<\/c>/);
   view.player.dispatch("webkitbeginfullscreen");
   assert.equal(view.track.track.mode, "showing");
   assert.equal(view.overlay.hidden, true);
@@ -320,10 +571,10 @@ await check("all four language modes in both formats", async () => {
     const env = environment();
     const data = captionData();
     data.settings.caption_format = format; data.mode = mode;
-    const presentations: any[] = [];
-    const view = env.create(data, "viewer_", { onPresentationChange: (info: any) => presentations.push(info.nativeFullscreen) });
+    const presentations: boolean[] = [];
+    const view = env.create(data, "viewer_", { onPresentationChange: (info: CaptionsHarnessPresentation) => presentations.push(info.nativeFullscreen) });
     view.engine.apply();
-    const payload = await env.blobs.get(view.track.src).text();
+    const payload = await env.blobs.get(view.track.src)!.text();
     assert.equal(payload.includes("<c.source>"), mode === "original" || mode === "bilingual");
     assert.equal(payload.includes("<c.translation>"), mode === "translated" || mode === "bilingual");
     assert.ok(!payload.includes("PRIVATE SPEAKER"));
@@ -347,7 +598,7 @@ await check("approved whitespace and independent translation gaps", () => {
     translated: { raw_lines: [" B: ", " literal "] } }] };
   const view = env.create(data);
   view.engine.apply();
-  assert.deepEqual(view.source.children.map((node: any) => node.textContent), [" A: ", " literal "]);
+  assert.deepEqual(view.source.children.map((node) => node.textContent), [" A: ", " literal "]);
   assert.ok(view.engine.nativePayload().includes(" A: \n literal "));
   data.translation_cues = [{ id: 3, start_ms: 250, end_ms: 750, text: "independently timed" }];
   view.engine.apply();
@@ -407,8 +658,8 @@ await check("ASS inline font runs and honest native fallback", () => {
   view.engine.apply();
   assert.equal(view.source.textContent, "normallargebounded");
   assert.equal(view.source.children[1].className, "caption-inline-run");
-  assert.ok(Math.abs(Number.parseFloat(view.source.children[1].style.fontSize) - 40 * 1.9 / 3) < 0.001);
-  assert.ok(Math.abs(Number.parseFloat(view.source.children[2].style.fontSize) - 400 * 1.9 / 3) < 0.001);
+  assert.ok(Math.abs(Number.parseFloat(view.source.children[1].style!.fontSize) - 40 * 1.9 / 3) < 0.001);
+  assert.ok(Math.abs(Number.parseFloat(view.source.children[2].style!.fontSize) - 400 * 1.9 / 3) < 0.001);
   assert.ok(!view.engine.nativePayload().includes("{\\fs"));
   view.engine.destroy();
 });
@@ -437,7 +688,7 @@ await check("track invalidation resize and Blob cleanup", () => {
   assert.equal(env.frames.size, 1, "resize work is coalesced");
   env.flushFrames();
   assert.equal(env.created, beforeResize + 1, "letterboxing changes native cue coordinates even when the picture size is unchanged");
-  data.segments = data.segments.map((row: any) => ({ ...row, source_text: "changed" })); view.engine.apply();
+  data.segments = data.segments.map((row) => ({ ...row, source_text: "changed" })); view.engine.apply();
   data.layout = { layouts: [{ cue_id: 1, source_lines: ["layout changed"] }] }; view.engine.apply();
   data.settings.font_color = "#00ff00"; view.engine.apply();
   view.engine.invalidate(); view.engine.apply();
@@ -529,7 +780,7 @@ await check("narrow pagination preserves unbroken text and graphemes", () => {
   assert.ok(narrow.length > 2);
   assert.equal(narrow.join("").replace(/\n/g, ""), text);
   const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  assert.deepEqual(narrow.flatMap((page: any) => page.split("\n").flatMap((line: any) => [...segmenter.segment(line)].map((part) => part.segment))),
+  assert.deepEqual(narrow.flatMap((page) => page.split("\n").flatMap((line) => [...segmenter.segment(line)].map((part) => part.segment))),
     [...segmenter.segment(text)].map((part) => part.segment));
   const first = view.source.textContent;
   view.setTime(44.99); view.player.dispatch("timeupdate");
@@ -549,7 +800,7 @@ await check("painted bilingual bounds fit every alignment without losing approve
   const frame = () => ({ left: Number.parseFloat(view.overlay.style.left), top: Number.parseFloat(view.overlay.style.top),
     width: Number.parseFloat(view.overlay.style.width), height: Number.parseFloat(view.overlay.style.height) });
   view.overlay.getBoundingClientRect = frame;
-  const paint = (relative: any) => {
+  const paint = (relative: CaptionsHarnessRect) => {
     const box = frame();
     const transform = view.overlay.style.transform.match(/^translate\(([-\d.e]+)px, ([-\d.e]+)px\) scale\(([-\d.e]+)\)$/);
     const [, dx, dy, scale] = transform ? transform.map(Number) : [0, 0, 0, 1];
@@ -590,7 +841,7 @@ await check("native long tokens wrap and page without dropping text", async () =
   const view = env.create(data);
   view.player.width = 160; view.player.height = 90;
   view.engine.apply();
-  const payload = await env.blobs.get(view.track.src).text();
+  const payload = await env.blobs.get(view.track.src)!.text();
   const parts = [...payload.matchAll(/<c.source>([\s\S]*?)<\/c>/g)].map((match) => match[1]);
   assert.ok(parts.length > 2);
   assert.equal(parts.join("").replace(/\n/g, ""), text);

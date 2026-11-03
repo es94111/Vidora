@@ -1,5 +1,283 @@
 /* Shared caption controls and playback. No owner/session state or network access. */
 // 由 frontend/src/captions.ts 編譯產生 static/captions.js；請勿手動編輯 static/captions.js。
+
+type CaptionsFieldValue = string | number | boolean;
+type CaptionsFieldKind = "int" | "bool" | "choice" | "colour" | "text";
+type CaptionsLanguageMode = "original" | "translated" | "bilingual";
+type CaptionsDisplayMode = CaptionsLanguageMode | "none";
+type CaptionsPlaybackMode = "none" | "translated" | "bilingual";
+type CaptionsFormat = "vtt" | "ass";
+type CaptionsPosition = "top" | "middle" | "bottom";
+type CaptionsCaptionLine = "source" | "translated";
+type CaptionsLanguageValue = string | number | boolean | CaptionsLayoutItem | null | undefined;
+type CaptionsLayoutValue = CaptionsLayoutItem | CaptionsLayoutItem[] | null | undefined;
+type CaptionsDataProvider = () => CaptionsData | null | undefined;
+
+interface CaptionsStyleFieldInput {
+  key: string;
+  type: string;
+  group: string;
+  label: string;
+  default: CaptionsFieldValue | null;
+  min?: number | null;
+  max?: number | null;
+  max_length?: number | null;
+  suffix?: string | null;
+  safe_name?: boolean | null;
+  choices?: [string, string][] | null;
+}
+
+interface CaptionsStyleField extends CaptionsStyleFieldInput {
+  type: CaptionsFieldKind;
+  default: CaptionsFieldValue;
+}
+
+interface CaptionsStyleSchemaSource {
+  fields?: CaptionsStyleFieldInput[] | null;
+  groups?: string[] | null;
+}
+
+interface CaptionsStyleSchema {
+  groups: string[];
+  fields: CaptionsStyleField[];
+}
+
+interface CaptionsValues {
+  [key: string]: CaptionsFieldValue;
+  caption_alignment: number;
+  font_size: number;
+  font_color: string;
+  background_color: string;
+  background_opacity: number;
+  border_style: string;
+  outline_width: number;
+  shadow_depth: number;
+  margin_l: number;
+  margin_r: number;
+  margin_v: number;
+  spacing: number;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strikeout: boolean;
+  outline_color: string;
+  font_family: string;
+  inline_font_scale: boolean;
+  scale_x: number;
+  scale_y: number;
+  rotation: number;
+}
+
+interface CaptionsSettings {
+  [key: string]: string | number | boolean | null | undefined;
+}
+
+interface CaptionsStyle {
+  values: CaptionsValues;
+  alignment: number;
+  fontSize: number;
+  fontColor: string;
+  background: string;
+  position: CaptionsPosition;
+  horizontal: number;
+  borderStyle: string;
+  outline: number;
+  shadow: number;
+  marginLeft: number;
+  marginRight: number;
+  marginVertical: number;
+  format: CaptionsFormat;
+}
+
+interface CaptionsTiming {
+  start_ms: number;
+  end_ms: number;
+}
+
+interface CaptionsSegment extends CaptionsTiming {
+  id?: string | number | null;
+  cue_id?: string | number | null;
+  ordinal?: string | number | null;
+  source_text?: string | null;
+  translated_text?: string | null;
+}
+
+interface CaptionsTranslationCue extends CaptionsTiming {
+  text?: string | null;
+}
+
+interface CaptionsLayoutLineDetail {
+  raw_lines?: string[] | null;
+  lines?: string[] | null;
+}
+
+interface CaptionsLayoutItem {
+  [key: string]: unknown;
+  mode?: CaptionsLanguageValue;
+  language_mode?: CaptionsLanguageValue;
+  layout_context?: CaptionsLayoutItem | null;
+  metadata?: CaptionsLayoutItem | null;
+  layout_json?: CaptionsLayoutItem | null;
+  layout?: CaptionsLayoutItem | null;
+  layout_revision?: unknown;
+  cue_id?: string | number | null;
+  id?: string | number | null;
+  ordinal?: string | number | null;
+  source_text?: string | null;
+  translated_text?: string | null;
+  source?: unknown;
+  translated?: unknown;
+  source_lines?: unknown;
+  translated_lines?: unknown;
+}
+
+interface CaptionsData {
+  enabled?: boolean;
+  mode?: CaptionsDisplayMode;
+  settings?: CaptionsSettings;
+  layout?: CaptionsLayoutItem | null;
+  segments?: CaptionsSegment[] | null;
+  translation_cues?: CaptionsTranslationCue[] | null;
+  duration_ms?: number;
+  id?: string | number | null;
+  revision?: number | null;
+  current_subtitle_revision?: number | null;
+}
+
+interface CaptionsSnapshot {
+  mode: CaptionsDisplayMode;
+  segment: CaptionsSegment | null;
+  translationCue: CaptionsTranslationCue | null;
+  sourceLines: string[];
+  translatedLines: string[];
+  sourceApproved: boolean;
+  translatedApproved: boolean;
+  sourceTiming: CaptionsSegment | null;
+  translationTiming: CaptionsTranslationCue | CaptionsSegment | null;
+}
+
+interface CaptionsViewport {
+  [key: string]: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+interface CaptionsPicture {
+  width: number;
+  height: number;
+  scale: number;
+  viewport?: CaptionsViewport;
+}
+
+interface CaptionsPictureBounds extends CaptionsPicture {
+  left: number;
+  top: number;
+  viewport: CaptionsViewport;
+}
+
+interface CaptionsNativeLayout {
+  fontSize: number;
+  height: number;
+  vertical: number;
+  viewport: CaptionsViewport;
+  maxEm: number;
+  maxLines: number;
+}
+
+interface CaptionsNativeCue {
+  start: number;
+  end: number;
+  text: string;
+  sourceLines: number;
+  translatedLines: number;
+}
+
+interface CaptionsCaptionPage {
+  text: string;
+  start: number;
+  end: number;
+}
+
+interface CaptionsPresentation {
+  format: CaptionsFormat;
+  approximate: boolean;
+  nativeFullscreen: boolean;
+  note: string;
+}
+
+interface CaptionsOverlayBounds {
+  width: number;
+  height: number;
+  scale: number;
+}
+
+interface CaptionsVideoElement extends HTMLVideoElement {
+  webkitPresentationMode?: string;
+  webkitDisplayingFullscreen?: boolean;
+}
+
+interface CaptionsDocument extends Document {
+  webkitFullscreenElement?: Element | null;
+}
+
+interface CaptionsCreateOptions {
+  player: CaptionsVideoElement;
+  overlay: HTMLElement;
+  source: HTMLElement;
+  translation: HTMLElement;
+  track?: HTMLTrackElement | null;
+  panel?: HTMLElement | null;
+  container?: HTMLElement | null;
+  document?: Document | null;
+  data?: CaptionsData | CaptionsDataProvider | null;
+  schema?: CaptionsStyleSchemaSource | (() => CaptionsStyleSchemaSource | null | undefined) | null;
+  controlPrefix?: string;
+  styleSheet?: CSSStyleSheet | null;
+  groupLabels?: Record<string, string>;
+  onStyleInput?: (values: CaptionsValues, event: Event) => void;
+  onPresentationChange?: (info: CaptionsPresentation) => void;
+}
+
+interface CaptionsEngine {
+  schema: () => CaptionsStyleSchema;
+  style: (settings?: CaptionsSettings) => CaptionsStyle;
+  presentation: () => CaptionsPresentation;
+  renderControls: () => void;
+  syncControls: (settings?: CaptionsSettings) => void;
+  readControls: () => CaptionsValues;
+  apply: () => void;
+  render: () => void;
+  clear: () => void;
+  defaults: () => Record<string, CaptionsFieldValue>;
+  setData: (data: CaptionsData | CaptionsDataProvider | null | undefined) => void;
+  invalidate: () => void;
+  snapshot: (milliseconds?: number) => CaptionsSnapshot;
+  nativePayload: () => string;
+  syncNativeTrack: (data?: CaptionsData | null, currentStyle?: CaptionsStyle) => boolean;
+  pages: (text: string, element: HTMLElement) => string[];
+  destroy: () => void;
+}
+
+interface CaptionsGlobalApi {
+  create: (options: CaptionsCreateOptions) => CaptionsEngine;
+  styleSchema: (value: CaptionsStyleSchemaSource | null | undefined) => CaptionsStyleSchema;
+  normaliseValues: (settings: CaptionsSettings, schema: CaptionsStyleSchemaSource | null | undefined) => CaptionsValues;
+  normaliseStyle: (settings: CaptionsSettings | undefined, schema: CaptionsStyleSchemaSource | null | undefined) => CaptionsStyle;
+  captionMode: (settings: CaptionsSettings | undefined, layout: CaptionsLayoutItem | null | undefined) => CaptionsDisplayMode;
+  playbackMode: (settings: CaptionsSettings | undefined, layout: CaptionsLayoutItem | null | undefined) => CaptionsPlaybackMode;
+  canonicalLanguage: (value: CaptionsLanguageValue) => CaptionsLanguageMode | null;
+  layoutLanguage: (value: CaptionsLayoutItem | null | undefined) => CaptionsLanguageMode | null;
+  layoutItems: (value: CaptionsLayoutValue) => CaptionsLayoutItem[];
+  layoutCueFor: (segment: CaptionsSegment | null | undefined, index: number, layout: CaptionsLayoutValue) => CaptionsLayoutItem | null;
+  layoutLines: (row: CaptionsLayoutItem | null | undefined, language: CaptionsCaptionLine, fallback?: string) => string[];
+  selectCaption: (data: CaptionsData | null | undefined, milliseconds: number) => CaptionsSnapshot;
+  nativePayload: (data: CaptionsData | null | undefined, style: CaptionsStyle, layout?: CaptionsNativeLayout) => string;
+  SOURCE_FONT_SCALE: number;
+  MISSING_TRANSLATION: string;
+}
+
 (() => {
   "use strict";
 
@@ -13,25 +291,25 @@
   const COLOUR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
   let instanceCount = 0;
 
-  function styleSchema(value: any) {
-    const fields = Array.isArray(value?.fields) ? value.fields.filter((field: any) => (
+  function styleSchema(value: CaptionsStyleSchemaSource | null | undefined): CaptionsStyleSchema {
+    const fields = Array.isArray(value?.fields) ? value.fields.filter((field): field is CaptionsStyleField => (
       field && /^[a-z][a-z0-9_]*$/.test(field.key)
       && !["constructor", "prototype", "__proto__"].includes(field.key)
       && ["int", "bool", "choice", "colour", "text"].includes(field.type)
     )) : [];
-    const groups = Array.isArray(value?.groups) ? value.groups : [...new Set(fields.map((field: any) => field.group))];
+    const groups = Array.isArray(value?.groups) ? value.groups : [...new Set(fields.map((field) => field.group))];
     return { groups, fields };
   }
 
-  function boundedInt(raw: any, fallback: any, low: any, high: any) {
+  function boundedInt<T>(raw: string | number | boolean | null | undefined, fallback: T, low: number, high: number): number | T {
     const numeric = typeof raw === "number" || typeof raw === "boolean"
       || (typeof raw === "string" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw.trim()));
     const number = numeric ? Number(raw) : NaN;
     return Number.isFinite(number) ? Math.max(low, Math.min(high, Math.trunc(number))) : fallback;
   }
 
-  function normaliseValues(settings: any, schema: any) {
-    const values: Record<string, any> = {};
+  function normaliseValues(settings: CaptionsSettings, schema: CaptionsStyleSchemaSource | null | undefined): CaptionsValues {
+    const values = {} as CaptionsValues;
     for (const field of styleSchema(schema).fields) {
       const raw = settings?.[field.key];
       const fallback = field.default;
@@ -45,31 +323,31 @@
         values[field.key] = COLOUR.test(text) ? text.toLowerCase() : fallback;
       } else if (field.type === "choice") {
         const text = String(raw ?? "").trim().toLowerCase();
-        values[field.key] = (field.choices || []).some(([value]: any) => value === text) ? text : fallback;
+        values[field.key] = (field.choices || []).some(([value]) => value === text) ? text : fallback;
       } else {
         let text = String(raw ?? "").replace(/\s+/gu, " ").trim();
-        text = [...text].slice(0, field.max_length ?? 64).join("") || fallback;
+        text = [...text].slice(0, field.max_length ?? 64).join("") || (fallback as string);
         if (field.safe_name || ["font_family", "style_name"].includes(field.key)) {
-          text = text.replace(/[,{}\\]/g, "").trim() || fallback;
+          text = text.replace(/[,{}\\]/g, "").trim() || (fallback as string);
         }
         values[field.key] = text;
       }
     }
     if (Object.hasOwn(values, "caption_alignment")) {
-      const legacy = { top: 8, middle: 5, bottom: 2 }[String(settings?.position || "").trim().toLowerCase()] || 2;
+      const legacy = ({ top: 8, middle: 5, bottom: 2 } as Record<string, number>)[String(settings?.position || "").trim().toLowerCase()] || 2;
       values.caption_alignment = boundedInt(settings?.caption_alignment, legacy, 1, 9);
     }
     return values;
   }
 
-  function hexToRgba(hex: any, alpha: any) {
+  function hexToRgba(hex: string, alpha: number): string {
     const value = COLOUR.test(String(hex)) ? String(hex).slice(1) : "111827";
     const full = value.length === 3 ? value.split("").map((part) => part + part).join("") : value;
     const number = Number.parseInt(full, 16);
     return `rgba(${(number >> 16) & 255},${(number >> 8) & 255},${number & 255},${alpha})`;
   }
 
-  function normaliseStyle(settings: any = {}, schema: any) {
+  function normaliseStyle(settings: CaptionsSettings | undefined = {}, schema: CaptionsStyleSchemaSource | null | undefined): CaptionsStyle {
     settings = settings || {};
     const values = normaliseValues(settings, schema);
     const alignment = values.caption_alignment || 2;
@@ -90,18 +368,18 @@
     };
   }
 
-  function fontStack(family: any) {
+  function fontStack(family: string): string {
     const chosen = String(family || "").replace(/[^\p{L}\p{N}\s._-]/gu, "").trim();
     return chosen ? `"${chosen}", ${FALLBACK_FONTS}` : FALLBACK_FONTS;
   }
 
-  function canonicalLanguage(value: any) {
+  function canonicalLanguage(value: CaptionsLanguageValue): CaptionsLanguageMode | null {
     if (value && typeof value === "object") return canonicalLanguage(value.mode ?? value.language_mode);
     const mode = String(value ?? "").trim().toLowerCase();
-    return ["original", "translated", "bilingual"].includes(mode) ? mode : null;
+    return ["original", "translated", "bilingual"].includes(mode) ? mode as CaptionsLanguageMode : null;
   }
 
-  function layoutLanguage(value: any) {
+  function layoutLanguage(value: CaptionsLayoutItem | null | undefined): CaptionsLanguageMode | null {
     if (!value || typeof value !== "object") return null;
     for (const candidate of [value.language_mode, value.layout_context?.language_mode,
       value.layout_json?.language_mode, value.layout?.language_mode, value.metadata?.language_mode,
@@ -112,21 +390,21 @@
     return null;
   }
 
-  function captionMode(settings: any = {}, layout: any) {
+  function captionMode(settings: CaptionsSettings | undefined = {}, layout: CaptionsLayoutItem | null | undefined): CaptionsDisplayMode {
     if (settings?.caption_mode === "none") return "none";
     return canonicalLanguage(settings?.caption_language_override) || layoutLanguage(layout) || "bilingual";
   }
 
-  function playbackMode(settings: any = {}, layout: any) {
+  function playbackMode(settings: CaptionsSettings | undefined = {}, layout: CaptionsLayoutItem | null | undefined): CaptionsPlaybackMode {
     const mode = captionMode(settings, layout);
     return mode === "original" ? "bilingual" : mode;
   }
 
-  function layoutItems(value: any): any[] {
+  function layoutItems(value: CaptionsLayoutValue): CaptionsLayoutItem[] {
     if (!value || typeof value !== "object") return [];
     if (Array.isArray(value)) return value;
     for (const key of ["layouts", "layout_results", "results", "cues", "segments", "items"]) {
-      if (Array.isArray(value[key])) return value[key];
+      if (Array.isArray(value[key])) return value[key] as CaptionsLayoutItem[];
     }
     const history = value.layout_revision != null && value.cue_id == null
       && value.source_text == null && value.translated_text == null
@@ -138,7 +416,7 @@
     if (cue && !history) return [value];
     for (const nested of [value.layout_json, value.layout]) {
       if (nested && typeof nested === "object" && nested !== value) {
-        const items: any[] = layoutItems(nested);
+        const items: CaptionsLayoutItem[] = layoutItems(nested);
         if (items.length) return items;
       }
     }
@@ -146,38 +424,38 @@
     return value.id != null || value.ordinal != null ? [value] : [];
   }
 
-  function layoutCueFor(segment: any, index: any, layout: any) {
+  function layoutCueFor(segment: CaptionsSegment | null | undefined, index: number, layout: CaptionsLayoutValue): CaptionsLayoutItem | null {
     const items = layoutItems(layout);
     const id = segment?.id ?? segment?.cue_id;
     const ordinal = segment?.ordinal;
-    let match = items.find((item: any) => item && id != null && String(item.cue_id ?? item.id ?? "") === String(id));
+    let match = items.find((item) => item && id != null && String(item.cue_id ?? item.id ?? "") === String(id));
     if (!match && ordinal != null) {
-      match = items.find((item: any) => item && item.ordinal != null
+      match = items.find((item) => item && item.ordinal != null
         && (id == null || (item.cue_id == null && item.id == null)) && String(item.ordinal) === String(ordinal));
     }
-    if (!match && items[index] && items.every((item: any) => item
+    if (!match && items[index] && items.every((item) => item
       && item.id == null && item.cue_id == null && item.ordinal == null)) match = items[index];
     return match || null;
   }
 
-  function layoutLines(row: any, language: any, fallback = "") {
+  function layoutLines(row: CaptionsLayoutItem | null | undefined, language: CaptionsCaptionLine, fallback = ""): string[] {
     if (!row) return fallback ? [fallback] : [];
-    const detail = row[language] || {};
-    const lines = detail.raw_lines || detail.lines || row[`${language}_raw_lines`] || row[`${language}_lines`];
+    const detail = (row[language] || {}) as CaptionsLayoutLineDetail;
+    const lines = (detail.raw_lines || detail.lines || row[`${language}_raw_lines`] || row[`${language}_lines`]) as string[] | null | undefined;
     return Array.isArray(lines) && lines.length ? lines.map((line) => String(line ?? "")) : (fallback ? [fallback] : []);
   }
 
-  function dataMode(data: any) {
+  function dataMode(data: CaptionsData | null | undefined): CaptionsDisplayMode {
     if (data?.enabled === false) return "none";
-    return ["original", "translated", "bilingual", "none"].includes(data?.mode)
-      ? data.mode : captionMode(data?.settings, data?.layout);
+    return ["original", "translated", "bilingual", "none"].includes(data?.mode as string)
+      ? data!.mode as CaptionsDisplayMode : captionMode(data?.settings, data?.layout);
   }
 
   /** A renderer-independent snapshot, also usable by a host's frame capture. */
-  function selectCaption(data: any, milliseconds: any) {
+  function selectCaption(data: CaptionsData | null | undefined, milliseconds: number): CaptionsSnapshot {
     const segments = Array.isArray(data?.segments) ? data.segments : [];
     const cues = Array.isArray(data?.translation_cues) ? data.translation_cues : [];
-    const active = (cue: any) => milliseconds >= cue.start_ms && (milliseconds < cue.end_ms
+    const active = (cue: CaptionsTiming) => milliseconds >= cue.start_ms && (milliseconds < cue.end_ms
       || (milliseconds === data?.duration_ms && milliseconds === cue.end_ms));
     const index = segments.findIndex(active);
     const segment = segments[index] || null;
@@ -199,12 +477,12 @@
     };
   }
 
-  function nativeVttEscape(value: any) {
+  function nativeVttEscape(value: string): string {
     return String(value ?? "").replace(/\0/g, "").replace(/&/g, "&amp;")
       .replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r\n?/g, "\n").replace(/\n(?=\n)/g, "\n\u200b");
   }
 
-  function nativeVttTime(milliseconds: any) {
+  function nativeVttTime(milliseconds: number): string {
     const value = Math.max(0, Math.round(Number(milliseconds) || 0));
     const hours = Math.floor(value / 3600000);
     const minutes = Math.floor(value / 60000) % 60;
@@ -212,7 +490,7 @@
     return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${String(value % 1000).padStart(3, "0")}`;
   }
 
-  function nativeCueSettings(style: any, layout: any, cue: any) {
+  function nativeCueSettings(style: CaptionsStyle, layout: CaptionsNativeLayout, cue: CaptionsNativeCue): string {
     const left = Math.max(0, Math.min(20, style.marginLeft / 1920 * 100));
     const right = Math.max(0, Math.min(20, style.marginRight / 1920 * 100));
     const vertical = layout.vertical;
@@ -232,7 +510,7 @@
     return `line:${line.toFixed(2)}%,start position:${position.toFixed(2)}% align:${align} size:${size.toFixed(2)}%`;
   }
 
-  function nativeLayout(style: any, mode: any, picture: any = { width: 1920, height: 1080, scale: 1 }) {
+  function nativeLayout(style: CaptionsStyle, mode: CaptionsDisplayMode, picture: CaptionsPicture = { width: 1920, height: 1080, scale: 1 }): CaptionsNativeLayout {
     const fontSize = Math.max(1, Math.min(Math.max(12, style.fontSize * 1.9 * picture.scale), picture.height * 0.12, picture.width * 0.2));
     const width = picture.width * (1 - Math.min(0.2, style.marginLeft / 1920) - Math.min(0.2, style.marginRight / 1920));
     const stroke = Math.min(12, style.outline, fontSize * 0.1);
@@ -249,23 +527,23 @@
     };
   }
 
-  function captionPagePlan(parts: any, timing: any) {
+  function captionPagePlan(parts: string[], timing: CaptionsTiming | null | undefined): CaptionsCaptionPage[] {
     const start = Number(timing?.start_ms) || 0;
     const duration = Math.max(0, (Number(timing?.end_ms) || start) - start);
-    const weights = parts.map((part: any) => Math.max(1, captionMeasure(part)));
-    const total = weights.reduce((sum: any, value: any) => sum + value, 0);
+    const weights = parts.map((part) => Math.max(1, captionMeasure(part)));
+    const total = weights.reduce((sum, value) => sum + value, 0);
     let elapsed = 0;
-    return parts.map((text: any, index: any) => {
+    return parts.map((text, index) => {
       const from = start + duration * elapsed / total;
       elapsed += weights[index];
       return { text, start: from, end: start + duration * elapsed / total };
     });
   }
 
-  function nativePayload(data: any, style: any, layout = nativeLayout(style, dataMode(data))) {
+  function nativePayload(data: CaptionsData | null | undefined, style: CaptionsStyle, layout: CaptionsNativeLayout = nativeLayout(style, dataMode(data))): string {
     if (!data || dataMode(data) === "none") return "WEBVTT\n\n";
     const mode = dataMode(data);
-    const boundaries = new Set();
+    const boundaries = new Set<number>();
     const segments = Array.isArray(data.segments) ? data.segments : [];
     const translations = Array.isArray(data.translation_cues) ? data.translation_cues : [];
     for (const cue of [...segments, ...(mode === "original" ? [] : translations)]) {
@@ -273,9 +551,9 @@
       boundaries.add(Number(cue.start_ms));
       boundaries.add(Number(cue.end_ms));
     }
-    const times: any[] = [...boundaries].filter((time: any) => Number.isFinite(time) && time >= 0).sort((a: any, b: any) => a - b);
-    const cues = [];
-    const plan = (lines: any, timing: any, source: any) => {
+    const times: number[] = [...boundaries].filter((time) => Number.isFinite(time) && time >= 0).sort((a, b) => a - b);
+    const cues: CaptionsNativeCue[] = [];
+    const plan = (lines: string[], timing: CaptionsTiming | null | undefined, source: boolean) => {
       let text = lines.join("\n");
       // Native fullscreen cannot implement ASS transforms/inline font runs.
       if (style.format === "ass" && style.values.inline_font_scale) text = text.replace(/\{\\fs\d+(?:\.\d+)?\}/g, "");
@@ -288,14 +566,14 @@
       const source = plan(snapshot.sourceLines, snapshot.sourceTiming, true);
       const translation = plan(snapshot.translatedLines, snapshot.translationTiming, false);
       const pageTimes = [...new Set([start, end, ...[...source, ...translation].flatMap((page) => [page.start, page.end])
-        .filter((time: any) => time > start && time < end)])].sort((a: any, b: any) => a - b);
+        .filter((time) => time > start && time < end)])].sort((a, b) => a - b);
       for (let page = 0; page + 1 < pageTimes.length; page += 1) {
         const from = pageTimes[page];
         const to = pageTimes[page + 1];
         if (Math.round(to) <= Math.round(from)) continue;
         const at = from + (to - from) / 2;
-        const textAt = (pages: any) => pages.find((item: any) => at >= item.start && at < item.end)?.text || "";
-        const parts = [];
+        const textAt = (pages: CaptionsCaptionPage[]) => pages.find((item) => at >= item.start && at < item.end)?.text || "";
+        const parts: string[] = [];
         const translatedText = textAt(translation);
         const sourceText = textAt(source);
         if (translatedText) parts.push(`<c.translation>${nativeVttEscape(translatedText)}</c>`);
@@ -313,14 +591,14 @@
   const CJK = /[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]/;
   const graphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
 
-  function captionCharWidth(character: any) {
+  function captionCharWidth(character: string): number {
     if (character === " " || character === "\t") return 0.3;
     if (/\p{Extended_Pictographic}/u.test(character)) return 1.4;
     if (CJK.test(character) || /[\p{Script=Han}MWmw@%—–]/u.test(character)) return 1;
     return /[A-Z0-9]/.test(character) ? 0.62 : 0.6;
   }
 
-  function captionMeasure(text: any, protectInline = false) {
+  function captionMeasure(text: string, protectInline = false): number {
     let width = 0;
     const raw = protectInline ? String(text ?? "").replace(/\{\\fs\d+(?:\.\d+)?\}/g, "") : String(text ?? "");
     for (const character of raw) {
@@ -329,9 +607,9 @@
     return width;
   }
 
-  function captionTokens(text: any, protectInline: any) {
+  function captionTokens(text: string, protectInline: boolean): string[] {
     const raw = String(text ?? "").match(protectInline ? /\{\\fs\d+(?:\.\d+)?\}|[^\s{}]+|\s+|[{}]/g : /\S+|\s+/g) || [];
-    const tokens = [];
+    const tokens: string[] = [];
     for (const token of raw) {
       if (/^\s+$/.test(token) || (protectInline && /^\{\\fs\d+(?:\.\d+)?\}$/.test(token))) {
         tokens.push(token);
@@ -346,8 +624,8 @@
     return tokens;
   }
 
-  function captionWrapParagraph(paragraph: any, maxWidth: any, protectInline: any) {
-    const lines = [];
+  function captionWrapParagraph(paragraph: string, maxWidth: number, protectInline: boolean): string[] {
+    const lines: string[] = [];
     let line = "";
     let width = 0;
     let pendingSpace = false;
@@ -358,7 +636,7 @@
       const tokenWidth = captionMeasure(token);
       if (width > 0 && width + (pendingSpace ? 0.3 : 0) + tokenWidth > maxWidth) pushLine();
       if (tokenWidth > maxWidth) {
-        const characters = graphemes ? Array.from(graphemes.segment(token), (part: any) => part.segment) : Array.from(token);
+        const characters = graphemes ? Array.from(graphemes.segment(token), (part) => part.segment) : Array.from(token);
         for (const character of characters) {
           const characterWidth = captionMeasure(character);
           if (width > 0 && width + characterWidth > maxWidth) pushLine();
@@ -377,9 +655,9 @@
     return lines;
   }
 
-  function captionPages(text: any, maxEm: any, maxLines: any, protectInline = false) {
-    const result = [];
-    let lines = [];
+  function captionPages(text: string, maxEm: number, maxLines: number, protectInline = false): string[] {
+    const result: string[] = [];
+    let lines: string[] = [];
     for (const paragraph of String(text ?? "").replace(/\r\n?/g, "\n").split("\n")) {
       const wrapped = captionMeasure(paragraph, protectInline) <= maxEm ? [paragraph] : captionWrapParagraph(paragraph, maxEm, protectInline);
       for (const line of wrapped) {
@@ -391,16 +669,16 @@
     return result;
   }
 
-  function styleReadout(field: any, value: any) {
+  function styleReadout(field: CaptionsStyleField, value: CaptionsFieldValue): string {
     if (field.type === "bool") return value ? "開" : "關";
-    if (field.type === "choice") return (field.choices || []).find(([option]: any) => option === value)?.[1] || "";
+    if (field.type === "choice") return (field.choices || []).find(([option]) => option === value)?.[1] || "";
     return field.type === "text" ? "" : `${value}${field.suffix || ""}`;
   }
 
-  function create(options: any) {
+  function create(options: CaptionsCreateOptions): CaptionsEngine {
     const { player, overlay, source, translation, track, panel } = options;
     if (!player || !overlay || !source || !translation) throw new TypeError("Caption player, overlay and both text elements are required");
-    const doc = options.document || player.ownerDocument || globalThis.document;
+    const doc = (options.document || player.ownerDocument || globalThis.document) as CaptionsDocument;
     const view = doc.defaultView || globalThis.window || globalThis;
     const prefix = options.controlPrefix ?? "captionStyle_";
     if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(prefix)) throw new TypeError("Invalid caption control prefix");
@@ -409,36 +687,36 @@
     overlay.classList.add("caption-overlay");
     let dataSource = options.data;
     let destroyed = false;
-    let nativeEventFullscreen: any = null;
+    let nativeEventFullscreen: boolean | null = null;
     let trackUrl = "";
     let trackKey = "";
-    let trackInputs: any[] = [];
+    let trackInputs: Array<CaptionsSegment[] | CaptionsTranslationCue[] | CaptionsLayoutItem | null | undefined> = [];
     let overlayKey = "";
-    let overlayBounds: any = null;
-    let cueSheet: any = null;
-    let cueRules: any[] = [];
+    let overlayBounds: CaptionsOverlayBounds | null = null;
+    let cueSheet: CSSStyleSheet | null = null;
+    let cueRules: Array<CSSStyleRule | null> = [];
     let presentationKey = "";
-    let pendingResize: any = null;
-    const pendingUrls = new Map();
-    const controls = new Map();
-    const paginationCache = new Map();
-    const removers: any[] = [];
-    const getData = () => typeof dataSource === "function" ? dataSource() : dataSource;
-    const schema = () => styleSchema(typeof options.schema === "function" ? options.schema() : options.schema);
-    const style = (settings = getData()?.settings || {}) => normaliseStyle(settings, schema());
-    const listen = (target: any, event: any, callback: any) => {
+    let pendingResize: number | null = null;
+    const pendingUrls = new Map<string, number>();
+    const controls = new Map<string, { input: HTMLInputElement; readout: HTMLElement }>();
+    const paginationCache = new Map<string, string[]>();
+    const removers: Array<() => void> = [];
+    const getData = (): CaptionsData | null | undefined => typeof dataSource === "function" ? dataSource() : dataSource;
+    const schema = (): CaptionsStyleSchema => styleSchema(typeof options.schema === "function" ? options.schema() : options.schema);
+    const style = (settings: CaptionsSettings | undefined = getData()?.settings || {}) => normaliseStyle(settings, schema());
+    const listen = (target: EventTarget | null | undefined, event: string, callback: EventListener) => {
       target?.addEventListener?.(event, callback);
       removers.push(() => target?.removeEventListener?.(event, callback));
     };
     const nativeFullscreen = () => nativeEventFullscreen ?? (doc.fullscreenElement === player || doc.webkitFullscreenElement === player
       || player.webkitPresentationMode === "fullscreen" || Boolean(player.webkitDisplayingFullscreen));
 
-    function pictureBounds() {
-      const rect = player.getBoundingClientRect?.() || {};
+    function pictureBounds(): CaptionsPictureBounds {
+      const rect = (player.getBoundingClientRect?.() || {}) as Partial<DOMRect>;
       const parent = overlay.offsetParent || options.container || player.parentElement;
-      const parentRect = parent?.getBoundingClientRect?.() || {};
+      const parentRect = (parent?.getBoundingClientRect?.() || {}) as Partial<DOMRect>;
       const css = view.getComputedStyle?.(player);
-      const px = (value: any) => Number.parseFloat(value) || 0;
+      const px = (value: string | undefined): number => Number.parseFloat(value!) || 0;
       const borderLeft = px(css?.borderLeftWidth) + px(css?.paddingLeft);
       const borderTop = px(css?.borderTopWidth) + px(css?.paddingTop);
       const width = Math.max(1, (Number(rect.width) || player.clientWidth || 640)
@@ -455,7 +733,7 @@
       let position = String(css?.objectPosition || "50% 50%").split(/\s+/);
       if (position.length === 1) position = /^(top|bottom)$/.test(position[0]) ? ["50%", position[0]] : [position[0], "50%"];
       if (/^(top|bottom)$/.test(position[0]) || /^(left|right)$/.test(position[1])) position.reverse();
-      const offset = (space: any, value: any) => value?.endsWith("%") ? space * px(value) / 100
+      const offset = (space: number, value: string) => value?.endsWith("%") ? space * px(value) / 100
         : value === "center" ? space / 2 : /^(right|bottom)$/.test(value) ? space : /^(left|top)$/.test(value) ? 0 : px(value);
       const x = offset(width - renderedWidth, position[0]);
       const y = offset(height - renderedHeight, position[1]);
@@ -474,7 +752,7 @@
       };
     }
 
-    function presentation() {
+    function presentation(): CaptionsPresentation {
       if (style().format === "ass") {
         return {
           format: "ass", approximate: true, nativeFullscreen: nativeFullscreen(),
@@ -494,7 +772,7 @@
       controls.clear();
       const definition = schema();
       for (const group of definition.groups) {
-        const fields = definition.fields.filter((field: any) => field.group === group);
+        const fields = definition.fields.filter((field) => field.group === group);
         if (!fields.length) continue;
         const section = doc.createElement("div");
         section.className = "caption-style-group";
@@ -512,7 +790,7 @@
           const readout = doc.createElement("span");
           readout.className = "caption-style-value";
           readout.id = `${prefix}${field.key}Value`;
-          const input = doc.createElement(field.type === "choice" ? "select" : "input");
+          const input = doc.createElement(field.type === "choice" ? "select" : "input") as HTMLInputElement;
           input.id = `${prefix}${field.key}`;
           if (field.type === "choice") {
             for (const [value, text] of field.choices || []) {
@@ -542,7 +820,7 @@
       syncControls();
     }
 
-    function syncControls(settings: any = getData()?.settings || {}) {
+    function syncControls(settings: CaptionsSettings | undefined = getData()?.settings || {}) {
       const values = style(settings).values;
       for (const field of schema().fields) {
         const nodes = controls.get(field.key);
@@ -553,8 +831,8 @@
       }
     }
 
-    function readControls() {
-      const values: Record<string, any> = {};
+    function readControls(): CaptionsValues {
+      const values = {} as CaptionsValues;
       for (const field of schema().fields) {
         const input = controls.get(field.key)?.input;
         if (input) values[field.key] = field.type === "bool" ? Boolean(input.checked) : input.value;
@@ -562,10 +840,10 @@
       return normaliseValues(values, schema());
     }
 
-    function reactToStyleInput(event: any) {
-      if (!event.target?.id?.startsWith(prefix) || destroyed) return;
-      const key = event.target.id.slice(prefix.length);
-      const field = schema().fields.find((item: any) => item.key === key);
+    function reactToStyleInput(event: Event) {
+      if (!(event.target as HTMLInputElement | null)?.id?.startsWith(prefix) || destroyed) return;
+      const key = (event.target as HTMLInputElement).id.slice(prefix.length);
+      const field = schema().fields.find((item) => item.key === key);
       const nodes = controls.get(key);
       if (!field || nodes?.input !== event.target) return;
       const values = readControls();
@@ -576,7 +854,7 @@
     function removeCueRules() {
       if (cueSheet) {
         for (let index = cueSheet.cssRules.length - 1; index >= 0; index -= 1) {
-          if (cueRules.includes(cueSheet.cssRules[index])) cueSheet.deleteRule(index);
+          if (cueRules.includes(cueSheet.cssRules[index] as CSSStyleRule)) cueSheet.deleteRule(index);
         }
       }
       cueRules = [];
@@ -586,19 +864,19 @@
     function ensureCueRules() {
       // A self-hosted stylesheet is editable through CSSOM under style-src 'self'.
       // Never create an inline <style>, interpolate user CSS, or use cssText.
-      const sheet = options.styleSheet || doc.querySelector('link[data-vidora-captions]')?.sheet;
+      const sheet = options.styleSheet || doc.querySelector<HTMLLinkElement>('link[data-vidora-captions]')?.sheet;
       if (!sheet || sheet === cueSheet) return;
       removeCueRules();
       cueSheet = sheet;
       for (const suffix of ["", "(.source)", "(.translation)"]) {
         try {
           const index = sheet.insertRule(`video[data-vidora-caption-engine="${instanceId}"]::cue${suffix} {}`, sheet.cssRules.length);
-          cueRules.push(sheet.cssRules[index]);
-        } catch (_) { cueRules.push(null); } // Some native players only support the base ::cue selector.
+          cueRules.push(sheet.cssRules[index] as CSSStyleRule);
+        } catch { cueRules.push(null); } // Some native players only support the base ::cue selector.
       }
     }
 
-    function applyNativeStyle(currentStyle: any, layout: any) {
+    function applyNativeStyle(currentStyle: CaptionsStyle, layout: CaptionsNativeLayout) {
       ensureCueRules();
       const size = layout.fontSize;
       const outline = COLOUR.test(currentStyle.values.outline_color) ? currentStyle.values.outline_color : "#000000";
@@ -625,7 +903,7 @@
       if (cueRules[2]?.style) Object.assign(cueRules[2].style, { color: currentStyle.fontColor, fontSize: `${size.toFixed(2)}px` });
     }
 
-    function revokePending(url: any) {
+    function revokePending(url: string) {
       const timer = pendingUrls.get(url);
       if (timer !== undefined) globalThis.clearTimeout(timer);
       pendingUrls.delete(url);
@@ -642,7 +920,7 @@
       for (const url of pendingUrls.keys()) revokePending(url);
     }
 
-    function syncNativeTrack(data = getData(), currentStyle = style()) {
+    function syncNativeTrack(data: CaptionsData | null | undefined = getData(), currentStyle: CaptionsStyle = style()): boolean {
       if (destroyed || !track?.track || !data || data.enabled === false || player.hidden) {
         clearNativeTrack();
         return false;
@@ -654,7 +932,7 @@
         data.translation_cues?.length ? data.translation_cues : null, data.layout];
       const key = JSON.stringify([data.id, data.revision ?? data.current_subtitle_revision ?? 0,
         mode, currentStyle.format, currentStyle.values, layout.maxEm.toFixed(2), layout.maxLines,
-        (layout.fontSize / layout.height).toFixed(4), Object.values(layout.viewport).map((value: any) => value.toFixed(3))]);
+        (layout.fontSize / layout.height).toFixed(4), Object.values(layout.viewport).map((value) => value.toFixed(3))]);
       const useNative = currentStyle.format === "vtt" || nativeFullscreen();
       if (key !== trackKey || inputs.some((value, index) => value !== trackInputs[index])) {
         const nextUrl = globalThis.URL.createObjectURL(new globalThis.Blob([nativePayload(data, currentStyle, layout)], { type: "text/vtt;charset=utf-8" }));
@@ -673,7 +951,7 @@
       return useNative;
     }
 
-    function applyOverlayStyle(currentStyle: any, mode: any) {
+    function applyOverlayStyle(currentStyle: CaptionsStyle, mode: CaptionsDisplayMode) {
       const picture = pictureBounds();
       const key = JSON.stringify([currentStyle.values, mode, picture]);
       if (key === overlayKey) return;
@@ -714,25 +992,25 @@
       });
     }
 
-    function fitOverlay(currentStyle: any): number | undefined {
+    function fitOverlay(currentStyle: CaptionsStyle): number | undefined {
       // Measure painted text, not just the flex boxes: inline ASS sizes and
       // transforms can extend beyond their wrapping boxes in either direction.
       overlay.style.transform = "none";
       const frame = overlay.getBoundingClientRect?.();
       if (!frame?.width || !frame.height) return;
-      const cssScaleX = frame.width / overlayBounds.width;
-      const cssScaleY = frame.height / overlayBounds.height;
+      const cssScaleX = frame.width / overlayBounds!.width;
+      const cssScaleY = frame.height / overlayBounds!.height;
       // DOM rectangles omit strokes and shadows, including their transforms.
-      const stroke = currentStyle.borderStyle === "outline" ? currentStyle.outline * overlayBounds.scale : 0;
-      const shadow = currentStyle.shadow * overlayBounds.scale;
+      const stroke = currentStyle.borderStyle === "outline" ? currentStyle.outline * overlayBounds!.scale : 0;
+      const shadow = currentStyle.shadow * overlayBounds!.scale;
       const effects = stroke + (shadow ? shadow + 2 * Math.max(1, shadow) : 0);
       const rotation = (currentStyle.values.rotation || 0) * Math.PI / 180;
       const effectScale = Math.max(currentStyle.values.scale_x ?? 100, currentStyle.values.scale_y ?? 100) / 100
         * (Math.abs(Math.cos(rotation)) + Math.abs(Math.sin(rotation)));
       const outsetX = effects * effectScale * cssScaleX;
       const outsetY = effects * effectScale * cssScaleY;
-      const rects: any[] = [];
-      const include = (rect: any) => {
+      const rects: Array<{ left: number; top: number; right: number; bottom: number }> = [];
+      const include = (rect: DOMRect | undefined) => {
         if (rect?.width && rect.height) rects.push({ left: rect.left - outsetX, top: rect.top - outsetY,
           right: rect.left + rect.width + outsetX, bottom: rect.top + rect.height + outsetY });
       };
@@ -748,8 +1026,8 @@
       if (!rects.length) return;
       const left = Math.min(...rects.map((rect) => rect.left));
       const top = Math.min(...rects.map((rect) => rect.top));
-      const width = Math.max(...rects.map((rect) => rect.right ?? rect.left + rect.width)) - left;
-      const height = Math.max(...rects.map((rect) => rect.bottom ?? rect.top + rect.height)) - top;
+      const width = Math.max(...rects.map((rect) => rect.right ?? rect.left + (rect as DOMRect).width)) - left;
+      const height = Math.max(...rects.map((rect) => rect.bottom ?? rect.top + (rect as DOMRect).height)) - top;
       if (![left, top, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return;
       const scale = Math.min(1, frame.width / width, frame.height / height);
       const x = (frame.width - width * scale) * currentStyle.horizontal / 2 - (left - frame.left) * scale;
@@ -759,14 +1037,14 @@
       return scale;
     }
 
-    function appendAssText(parent: any, text: any, currentStyle: any) {
+    function appendAssText(parent: HTMLElement, text: string, currentStyle: CaptionsStyle) {
       const raw = String(text ?? "");
       const pattern = currentStyle.format === "ass" && currentStyle.values.inline_font_scale ? /\{\\fs(\d+(?:\.\d+)?)\}/g : null;
       if (!pattern) { parent.append(doc.createTextNode(raw)); return; }
       const scale = pictureBounds().scale;
       let cursor = 0;
-      let size: any = null;
-      const append = (text: any) => {
+      let size: string | null = null;
+      const append = (text: string) => {
         if (size == null) parent.append(doc.createTextNode(text));
         else {
           const span = doc.createElement("span");
@@ -784,7 +1062,7 @@
       if (cursor < raw.length) append(raw.slice(cursor));
     }
 
-    function pages(text: any, element: any) {
+    function pages(text: string, element: HTMLElement): string[] {
       const raw = String(text ?? "");
       if (!raw) return [""];
       const picture = pictureBounds();
@@ -803,21 +1081,21 @@
       const currentStyle = style();
       const protectInline = currentStyle.format === "ass" && currentStyle.values.inline_font_scale;
       const key = `${maxEm.toFixed(2)}\u0000${maxLines}\u0000${protectInline}\u0000${raw}`;
-      if (paginationCache.has(key)) return paginationCache.get(key);
+      if (paginationCache.has(key)) return paginationCache.get(key)!;
       const result = captionPages(raw, maxEm, maxLines, protectInline);
       if (paginationCache.size >= 160) paginationCache.clear();
       paginationCache.set(key, result);
       return result;
     }
 
-    function pageText(text: any, element: any, timing: any, milliseconds: any) {
+    function pageText(text: string, element: HTMLElement, timing: CaptionsTiming | null | undefined, milliseconds: number): string {
       if (!text || !Number.isFinite(Number(timing?.start_ms)) || !Number.isFinite(Number(timing?.end_ms))
-          || timing.end_ms <= timing.start_ms) return text;
+          || timing!.end_ms <= timing!.start_ms) return text;
       const parts = pages(text, element);
       if (parts.length <= 1) return text;
-      const weights = parts.map((part: any) => Math.max(1, captionMeasure(part)));
-      let remaining = Math.max(0, Math.min(1, (milliseconds - timing.start_ms) / (timing.end_ms - timing.start_ms)))
-        * weights.reduce((sum: any, value: any) => sum + value, 0);
+      const weights = parts.map((part) => Math.max(1, captionMeasure(part)));
+      let remaining = Math.max(0, Math.min(1, (milliseconds - timing!.start_ms) / (timing!.end_ms - timing!.start_ms)))
+        * weights.reduce((sum, value) => sum + value, 0);
       for (let index = 0; index < parts.length; index += 1) {
         if (remaining < weights[index]) return parts[index];
         remaining -= weights[index];
@@ -825,7 +1103,7 @@
       return parts[parts.length - 1];
     }
 
-    function renderLines(element: any, lines: any, approved: any, timing: any, milliseconds: any, currentStyle: any, paginateApproved = false) {
+    function renderLines(element: HTMLElement, lines: string[], approved: boolean, timing: CaptionsTiming | null | undefined, milliseconds: number, currentStyle: CaptionsStyle, paginateApproved = false) {
       element.replaceChildren();
       element.classList.toggle("approved-layout-lines", approved);
       if (approved) {
@@ -922,8 +1200,8 @@
 
     return Object.freeze({
       schema, style, presentation, renderControls, syncControls, readControls, apply, render, clear,
-      defaults: () => Object.fromEntries(schema().fields.map((field: any) => [field.key, field.default])),
-      setData(data: any) { dataSource = data; apply(); },
+      defaults: (): Record<string, CaptionsFieldValue> => Object.fromEntries(schema().fields.map((field): [string, CaptionsFieldValue] => [field.key, field.default])),
+      setData(data: CaptionsData | CaptionsDataProvider | null | undefined) { dataSource = data; apply(); },
       invalidate() { trackKey = ""; overlayKey = ""; paginationCache.clear(); },
       snapshot: (milliseconds = player.currentTime * 1000) => selectCaption(getData(), milliseconds),
       nativePayload: () => nativePayload(getData(), style(), nativeLayout(style(), dataMode(getData()), pictureBounds())),
@@ -944,7 +1222,7 @@
     });
   }
 
-  (globalThis as any).VidoraCaptions = Object.freeze({
+  (globalThis as typeof globalThis & { VidoraCaptions: CaptionsGlobalApi }).VidoraCaptions = Object.freeze({
     create, styleSchema, normaliseValues, normaliseStyle, captionMode, playbackMode, canonicalLanguage, layoutLanguage,
     layoutItems, layoutCueFor, layoutLines, selectCaption, nativePayload, SOURCE_FONT_SCALE, MISSING_TRANSLATION,
   });

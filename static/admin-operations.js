@@ -201,7 +201,7 @@ function opsCatalogPanel(catalog) {
         path: "/api/admin/pricing/sync",
         method: "POST",
         success: (result) => {
-            const sync = result.sync || {};
+            const sync = (result.sync || {});
             const backfill = sync.backfilled > 0 ? `，並補算 ${number(sync.backfilled)} 筆歷史請求金額` : "";
             if (sync.status === "not_modified")
                 return `價格目錄已是最新，無需更新${backfill}。`;
@@ -649,7 +649,7 @@ function openBackupUploadModal() {
                 body: selected,
             });
         }
-        catch (_) {
+        catch {
             throw new Error("無法連線到伺服器上傳備份檔，請檢查網路後重試。");
         }
         let payload = null;
@@ -658,7 +658,7 @@ function openBackupUploadModal() {
             try {
                 payload = await response.json();
             }
-            catch (_) { }
+            catch { }
         }
         if (!response.ok) {
             const message = typeof payload?.error === "string" ? payload.error : `上傳失敗（HTTP ${response.status}）`;

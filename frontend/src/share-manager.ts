@@ -1,38 +1,230 @@
 // 由 frontend/src/share-manager.ts 編譯產生 static/share-manager.js；請勿手動編輯 static/share-manager.js。
+
+type ShareManagerFieldKind = "text" | "password" | "datetime-local" | "number" | "checkbox" | "textarea" | "select";
+type ShareManagerFieldElement<T extends ShareManagerFieldKind> =
+  T extends "textarea" ? HTMLTextAreaElement : T extends "select" ? HTMLSelectElement : HTMLInputElement;
+type ShareManagerMessageId = "shareManagerError" | "shareManagerStatus";
+
+interface ShareManagerElementMap {
+  sharePassword: HTMLInputElement;
+  shareEmails: HTMLTextAreaElement;
+  shareLinkList: HTMLDivElement;
+  shareCreateFields: HTMLFieldSetElement;
+  shareCreateButton: HTMLButtonElement;
+  shareRefreshButton: HTMLButtonElement;
+  shareWatermarkText: HTMLInputElement;
+  shareWatermarkEnabled: HTMLInputElement;
+  shareManagerDialog: HTMLDialogElement;
+  shareManagerError: HTMLParagraphElement;
+  shareManagerStatus: HTMLParagraphElement;
+  shareMaxViews: HTMLInputElement;
+  shareLabel: HTMLInputElement;
+  shareExpires: HTMLInputElement;
+  shareFolderVideos: ShareManagerPicker;
+  shareCreateForm: HTMLFormElement;
+  shareManagerVideo: HTMLParagraphElement;
+  shareManagerTitle: HTMLHeadingElement;
+  shareFolderSelection: HTMLElement;
+  shareTimezone: HTMLElement;
+  shareManagerUnavailable: HTMLElement;
+  shareEmailUnavailable: HTMLParagraphElement;
+  shareVideoButton: HTMLButtonElement;
+  shareFolderButton: HTMLButtonElement;
+  shareManagerClose: HTMLButtonElement;
+  shareSubtitlesEnabled: HTMLInputElement;
+  shareChaptersEnabled: HTMLInputElement;
+}
+
+interface ShareManagerPicker extends HTMLElement {
+  __vidoraPicker?: { values: () => string[] };
+}
+
+interface ShareManagerDailyView {
+  day: string;
+  views?: number | string | null;
+}
+
+interface ShareManagerRecentView {
+  started_at?: string | null;
+  email?: string | null;
+}
+
+interface ShareManagerDelivery {
+  recipient: string;
+  status: string;
+}
+
+interface ShareManagerChange {
+  id: string;
+  created_at?: string | null;
+  action?: string | null;
+  title?: string | null;
+  deliveries?: ShareManagerDelivery[] | null;
+}
+
+interface ShareManagerChangeSummary {
+  revision?: number | null;
+  added?: number | null;
+  removed?: number | null;
+}
+
+interface ShareManagerItem {
+  id: string;
+  label?: string | null;
+  status: string;
+  path?: string | null;
+  view_count?: number | string | null;
+  max_views?: number | null;
+  created_at?: string | null;
+  expires_at?: string | null;
+  last_view_at?: string | null;
+  revoked_at?: string | null;
+  password_protected?: boolean | null;
+  allowed_emails?: string[] | null;
+  watermark_enabled?: boolean | null;
+  watermark_text?: string | null;
+  subtitles_enabled?: boolean | null;
+  allow_chapters?: boolean | null;
+  allow_ai?: boolean | null;
+  ai_anonymous_limit?: number | null;
+  ai_anonymous_used?: number | null;
+  settings_revision?: number | null;
+  ai_revision?: number | null;
+  video_ids?: string[] | null;
+  daily_views?: ShareManagerDailyView[] | null;
+  recent_views?: ShareManagerRecentView[] | null;
+  changes?: ShareManagerChangeSummary | null;
+  change_history?: ShareManagerChange[] | null;
+}
+
+interface ShareManagerVideo {
+  id?: string | number | null;
+  title?: string | null;
+  translated_title?: string | null;
+  duration_ms?: number | null;
+  favorite?: boolean | null;
+  has_media?: boolean | null;
+  archived?: boolean | null;
+  folder_archived?: boolean | null;
+}
+
+interface ShareManagerTarget {
+  id?: string | number | null;
+  name?: string | null;
+  title?: string | null;
+  translated_title?: string | null;
+}
+
+interface ShareManagerRequestOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  credentials?: RequestCredentials;
+  cache?: RequestCache;
+}
+
+interface ShareManagerApiResponse {
+  share?: ShareManagerItem | null;
+  shares?: ShareManagerItem[] | null;
+  deliveries?: ShareManagerDelivery[] | null;
+  sharing_enabled?: boolean | null;
+  email_available?: boolean | null;
+  videos?: ShareManagerVideo[] | null;
+  total?: number | null;
+}
+
+interface ShareManagerRequestError extends Error {
+  status?: number;
+}
+
+interface ShareManagerSettingsFields {
+  label: HTMLInputElement;
+  passwordMode: HTMLSelectElement;
+  password: HTMLInputElement;
+  expires: HTMLInputElement;
+  initialExpiry: string;
+  max: HTMLInputElement;
+  emails: HTMLTextAreaElement;
+  watermark: HTMLInputElement;
+  watermarkText: HTMLInputElement;
+  subtitles: HTMLInputElement;
+  chapters: HTMLInputElement;
+  clearPassword: () => void;
+}
+
+interface ShareManagerSettingsPayload {
+  expected_settings_revision: number;
+  label: string;
+  max_views: number | null;
+  allowed_emails: string[];
+  watermark_enabled: boolean;
+  watermark_text: string;
+  subtitles_enabled: boolean;
+  allow_chapters: boolean;
+  expires_at?: string | null;
+  password?: string;
+}
+
+interface ShareManagerCreatePayload {
+  video_ids?: string[] | null;
+  label: string;
+  password?: string;
+  expires_at: string | null;
+  max_views: number | null;
+  allowed_emails: string[];
+  watermark_enabled: boolean;
+  watermark_text: string;
+  subtitles_enabled: boolean;
+  allow_chapters: boolean;
+}
+
+interface ShareManagerInitOptions {
+  dialog: HTMLDialogElement | null;
+  request: (path: string, options?: ShareManagerRequestOptions) => Promise<ShareManagerApiResponse>;
+  getVideo: () => ShareManagerTarget | null | undefined;
+  getFolder?: () => ShareManagerTarget | null | undefined;
+  openDialog: (dialog: HTMLDialogElement, trigger?: HTMLElement | null) => void;
+  closeDialog: (dialog: HTMLDialogElement) => void;
+}
+
+interface ShareManagerGlobalApi {
+  init: (options: ShareManagerInitOptions) => void;
+}
+
 (() => {
   "use strict";
-  const $ = (id: any): any => document.getElementById(id);
+  const $ = <K extends keyof ShareManagerElementMap>(id: K): ShareManagerElementMap[K] => document.getElementById(id) as ShareManagerElementMap[K];
   const statuses = { active: "分享中", expired: "已到期", revoked: "已取消", exhausted: "觀看次數已用完", source_changed: "影片已變更，請重建連結", unavailable: "目前無法觀看" };
-  let hooks: any;
-  let dialog: any;
+  let hooks!: ShareManagerInitOptions;
+  let dialog!: HTMLDialogElement;
   let revision = 0;
   let listRevision = 0;
   let videoId = "";
   let folderMode = false;
-  let folderVideos: any[] = [];
+  let folderVideos: ShareManagerVideo[] = [];
   let folderVideosLoaded = false;
   let sharingEnabled = false;
   let emailAvailable = false;
   let loading = false;
   let submitting = false;
-  let shares: any[] = [];
+  let shares: ShareManagerItem[] = [];
   let settingsSequence = 0;
 
-  function node(tag: any, text?: any, className?: any) {
+  function node<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string | null, className?: string): HTMLElementTagNameMap[K] {
     const element = document.createElement(tag);
     if (text !== undefined) element.textContent = String(text);
     if (className) element.className = className;
     return element;
   }
-  function message(id: any, text: any) {
+  function message(id: ShareManagerMessageId, text: string) {
     $(id).textContent = text;
     $(id).hidden = !text;
   }
-  function formatDate(value: any) {
+  function formatDate(value: string | null | undefined) {
     return window.VidoraTime.format(value, { withZone: true, empty: "未設定" });
   }
   function clearSettingsSecrets() {
-    dialog?.querySelectorAll("[data-share-secret]").forEach((input: any) => { input.value = ""; });
+    dialog?.querySelectorAll<HTMLInputElement>("[data-share-secret]").forEach((input) => { input.value = ""; });
   }
   function clearSecrets() {
     $("sharePassword").value = "";
@@ -56,7 +248,7 @@
     reset();
     hooks.closeDialog(dialog);
   }
-  function current(scope: any) {
+  function current(scope: number) {
     if (scope !== revision || !dialog.open) return false;
     if (String((folderMode ? hooks.getFolder?.() : hooks.getVideo())?.id || "") !== videoId) {
       dismiss();
@@ -70,20 +262,20 @@
     $("shareCreateButton").textContent = submitting ? "處理中…" : "建立分享連結";
     $("shareRefreshButton").disabled = loading || submitting;
     $("shareWatermarkText").disabled = !$("shareWatermarkEnabled").checked;
-    dialog.querySelectorAll("[data-share-mutation]").forEach((control: any) => {
+    dialog.querySelectorAll<HTMLButtonElement | HTMLFieldSetElement | HTMLInputElement>("[data-share-mutation]").forEach((control) => {
       control.disabled = loading || submitting || !sharingEnabled || (control.dataset.shareEmailRequired === "true" && !emailAvailable);
     });
   }
   function endpoint() {
     return `/api/${folderMode ? "folders" : "videos"}/${encodeURIComponent(videoId)}/shares`;
   }
-  async function api(path: any, options = {}) {
+  async function api(path: string, options: ShareManagerRequestOptions = {}): Promise<ShareManagerApiResponse> {
     return hooks.request(path, { credentials: "same-origin", cache: "no-store", ...options });
   }
-  function pair(list: any, label: any, value: any) {
+  function pair(list: HTMLElement, label: string, value: string) {
     list.append(node("dt", label), node("dd", value));
   }
-  function renderList(scope: any) {
+  function renderList(scope: number) {
     const list = $("shareLinkList");
     clearSettingsSecrets();
     list.replaceChildren();
@@ -112,10 +304,10 @@
       const details = node("details");
       details.append(node("summary", "觀看統計與最近紀錄"), node("p", "每次成功解鎖新頁面計一次觀看；每日日期依 UTC 統計，觀看時間依選取的顯示時區。"));
       const daily = node("ul");
-      (share.daily_views || []).forEach((row: any) => daily.append(node("li", `${row.day}：${Number(row.views || 0)} 次`)));
+      (share.daily_views || []).forEach((row) => daily.append(node("li", `${row.day}：${Number(row.views || 0)} 次`)));
       details.append(node("h5", "每日觀看"), daily.children.length ? daily : node("p", "尚無每日紀錄。"));
       const recent = node("ul");
-      (share.recent_views || []).forEach((row: any) => recent.append(node("li", `${formatDate(row.started_at)} · ${row.email || "未驗證電子郵件的訪客"}`)));
+      (share.recent_views || []).forEach((row) => recent.append(node("li", `${formatDate(row.started_at)} · ${row.email || "未驗證電子郵件的訪客"}`)));
       details.append(node("h5", "最近觀看（電子郵件已遮罩）"), recent.children.length ? recent : node("p", "尚無觀看紀錄。"));
       card.append(heading, linkControls(share, scope), generalSettings(share, scope), aiSettings(share, scope), facts, details);
       if (folderMode) card.append(folderSelectionEditor(share, scope), changeHistory(share, scope));
@@ -143,7 +335,7 @@
     });
     updateControls();
   }
-  function localDateTime(value: any) {
+  function localDateTime(value: string | null | undefined) {
     return window.VidoraTime.localInput(value);
   }
   function timezoneHelp() {
@@ -155,21 +347,21 @@
       message("shareManagerError", "請先關閉分享管理，再切換顯示時區。");
     }
   });
-  function allowedEmails(value: any) {
-    const emails = [...new Set<string>(value.split(/[\s,;，；]+/).filter(Boolean).map((email: any) => (email as string).toLowerCase()))];
+  function allowedEmails(value: string) {
+    const emails = [...new Set<string>(value.split(/[\s,;，；]+/).filter(Boolean).map((email) => email.toLowerCase()))];
     if (emails.length > 20 || emails.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new Error("請提供有效的電子郵件，最多 20 位收件者。這些電子郵件須能以 Google 帳號登入。");
     return emails;
   }
-  function viewLimit(value: any) {
+  function viewLimit(value: string) {
     const max = value.trim();
     if (max && (!/^\d+$/.test(max) || !Number.isSafeInteger(Number(max)) || Number(max) < 1 || Number(max) > 1000000)) throw new Error("觀看次數上限須為 1–1,000,000 的正整數。");
     return max ? Number(max) : null;
   }
-  function settingsPayload(share: any, fields: any) {
+  function settingsPayload(share: ShareManagerItem, fields: ShareManagerSettingsFields) {
     const label = fields.label.value.trim();
     const watermark = fields.watermarkText.value.trim() || "僅供授權觀看";
     if (label.length > 80 || watermark.length > 80) throw new Error("連結名稱與浮水印文字不可超過 80 個字元。");
-    const payload: any = {
+    const payload: ShareManagerSettingsPayload = {
       expected_settings_revision: share.settings_revision ?? 0,
       label, max_views: viewLimit(fields.max.value), allowed_emails: allowedEmails(fields.emails.value),
       watermark_enabled: fields.watermark.checked, watermark_text: watermark, subtitles_enabled: fields.subtitles.checked,
@@ -185,14 +377,14 @@
     else if (fields.passwordMode.value !== "keep") throw new Error("請選擇保留、更換或移除觀看密碼。");
     return payload;
   }
-  function focusSettings(id: any) {
-    [...$("shareLinkList").querySelectorAll(".share-general-settings")].find((section) => section.dataset.shareId === String(id))?.querySelector("summary")?.focus();
+  function focusSettings(id: string | number) {
+    [...$("shareLinkList").querySelectorAll<HTMLElement>(".share-general-settings")].find((section) => section.dataset.shareId === String(id))?.querySelector("summary")?.focus();
   }
-  async function saveSettings(share: any, scope: any, editor: any, fields: any, status: any) {
+  async function saveSettings(share: ShareManagerItem, scope: number, editor: HTMLElement, fields: ShareManagerSettingsFields, status: HTMLElement) {
     if (!current(scope) || loading || submitting || !sharingEnabled || !$("shareLinkList").contains(editor)) return;
     let payload;
     try { payload = settingsPayload(share, fields); }
-    catch (error) { status.textContent = (error as any).message; status.hidden = false; return; }
+    catch (error) { status.textContent = (error as Error).message; status.hidden = false; return; }
     submitting = true;
     updateControls();
     message("shareManagerError", "");
@@ -212,7 +404,7 @@
     } catch (error) {
       if (!current(scope)) return;
       status.hidden = true;
-      if ((error as any).status === 409) {
+      if ((error as ShareManagerRequestError).status === 409) {
         const refreshed = await refresh(scope);
         if (current(scope)) {
           message("shareManagerError", refreshed
@@ -222,21 +414,21 @@
         }
         return;
       }
-      if ((error as any).status === 410) {
+      if ((error as ShareManagerRequestError).status === 410) {
         shares = shares.map((row) => String(row.id) === String(share.id) ? { ...row, status: "revoked" } : row);
         renderList(scope);
         await refresh(scope);
         if (current(scope)) message("shareManagerError", "這個分享連結已取消，無法再調整設定；修改設定不會恢復已取消的連結。");
         return;
       }
-      status.textContent = `一般分享設定未確認儲存：${(error as any).message}。請重新整理確認結果後再操作。`;
+      status.textContent = `一般分享設定未確認儲存：${(error as Error).message}。請重新整理確認結果後再操作。`;
       status.hidden = false;
     } finally {
       fields.clearPassword();
       if (current(scope)) { submitting = false; updateControls(); }
     }
   }
-  function generalSettings(share: any, scope: any) {
+  function generalSettings(share: ShareManagerItem, scope: number) {
     const editor = node("details", undefined, "share-general-settings");
     editor.dataset.shareId = String(share.id);
     const summary = node("summary", "調整一般分享設定");
@@ -249,10 +441,10 @@
     const group = node("fieldset", undefined, "share-settings-fields");
     group.dataset.shareMutation = "true";
     group.append(node("legend", "此連結的觀看設定"));
-    const field = (name: any, text: any, type: any, value = "") => {
+    const field = <T extends ShareManagerFieldKind>(name: string, text: string, type: T, value = "") => {
       const label = node("label", text);
-      const input = node(type === "textarea" || type === "select" ? type : "input", undefined, `share-settings-${name}`);
-      if (input.tagName === "INPUT") input.type = type;
+      const input = node(type === "textarea" || type === "select" ? type : "input", undefined, `share-settings-${name}`) as ShareManagerFieldElement<T>;
+      if (input.tagName === "INPUT") (input as HTMLInputElement).type = type;
       input.value = value;
       input.id = `${prefix}-${name}`;
       label.setAttribute("for", input.id);
@@ -341,7 +533,7 @@
     editor.append(group);
     return editor;
   }
-  async function saveAi(share: any, revisionValue: any, scope: any, allow: any, limitInput: any, status: any, button: any) {
+  async function saveAi(share: ShareManagerItem, revisionValue: number | null | undefined, scope: number, allow: HTMLInputElement, limitInput: HTMLInputElement, status: HTMLElement, button: HTMLButtonElement) {
     if (!current(scope) || loading || submitting) return;
     const raw = limitInput.value.trim();
     let limit = null;
@@ -375,20 +567,20 @@
       message("shareManagerStatus", "Ask AI 設定已更新。匿名上限採累計次數，調高不會重設已用量。");
     } catch (error) {
       if (!current(scope)) return;
-      if ((error as any).status === 409) {
+      if ((error as ShareManagerRequestError).status === 409) {
         await refresh(scope);
         if (current(scope)) message("shareManagerError", "Ask AI 設定已被其他視窗更新，已重新載入最新內容，請確認後再儲存。");
         return;
       }
-      status.textContent = (error as any).status === 410
+      status.textContent = (error as ShareManagerRequestError).status === 410
         ? "這個分享連結已取消，無法再變更 Ask AI 設定。"
-        : `Ask AI 設定未儲存：${(error as any).message}`;
+        : `Ask AI 設定未儲存：${(error as Error).message}`;
       status.hidden = false;
     } finally {
       if (current(scope)) { submitting = false; updateControls(); }
     }
   }
-  function aiSettings(share: any, scope: any) {
+  function aiSettings(share: ShareManagerItem, scope: number) {
     const section = node("section", undefined, "share-ai-settings");
     section.append(node("h5", "Ask AI 提問"));
     if (share.revoked_at || share.status === "revoked" || share.status === "expired") {
@@ -431,18 +623,18 @@
     section.append(toggle, limitLabel, facts, help, actions, status);
     return section;
   }
-  function formatDuration(milliseconds: any) {
-    if (!Number.isFinite(milliseconds) || milliseconds <= 0) return "時長未提供";
-    const seconds = Math.floor(milliseconds / 1000);
+  function formatDuration(milliseconds: number | null | undefined) {
+    if (!Number.isFinite(milliseconds) || milliseconds! <= 0) return "時長未提供";
+    const seconds = Math.floor(milliseconds! / 1000);
     const minutes = Math.floor(seconds / 60);
     return minutes >= 60
       ? `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`
       : `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
   }
-  function videoTitle(video: any) {
+  function videoTitle(video: ShareManagerVideo | null | undefined) {
     return String(video?.translated_title || video?.title || "影片");
   }
-  function mountFolderChoices(container: any, selectedIds: any) {
+  function mountFolderChoices(container: ShareManagerPicker, selectedIds: Array<string | number> | null | undefined) {
     const selected = new Set((selectedIds || []).map(String));
     const known = new Set(folderVideos.map((video) => String(video.id)));
     container.replaceChildren();
@@ -503,7 +695,7 @@
     }
     function sync() {
       const query = search.value.trim().toLowerCase();
-      entries.forEach((entry) => { entry.input.closest("li").hidden = Boolean(query) && !entry.title.toLowerCase().includes(query); });
+      entries.forEach((entry) => { entry.input.closest("li")!.hidden = Boolean(query) && !entry.title.toLowerCase().includes(query); });
       const visible = visibleEntries();
       const checked = visible.filter((entry) => entry.input.checked);
       selectAllInput.disabled = !visible.length;
@@ -521,7 +713,7 @@
         if (selectAllInput.checked) selected.add(entry.id);
         else selected.delete(entry.id);
         const video = folderVideos.find((item) => String(item.id) === entry.id);
-        entry.input.closest("li").querySelector(".folder-share-video-meta").textContent = [formatDuration(video?.duration_ms), video?.favorite ? "已收藏" : "", selectAllInput.checked ? "" : "未選取"].filter(Boolean).join(" · ");
+        entry.input.closest("li")!.querySelector(".folder-share-video-meta")!.textContent = [formatDuration(video?.duration_ms), video?.favorite ? "已收藏" : "", selectAllInput.checked ? "" : "未選取"].filter(Boolean).join(" · ");
       });
       sync();
     });
@@ -530,7 +722,7 @@
       entries.forEach((entry) => { entry.input.checked = false; });
       entries.forEach((entry) => {
         const video = folderVideos.find((item) => String(item.id) === entry.id);
-        entry.input.closest("li").querySelector(".folder-share-video-meta").textContent = [formatDuration(video?.duration_ms), video?.favorite ? "已收藏" : "", "未選取"].filter(Boolean).join(" · ");
+        entry.input.closest("li")!.querySelector(".folder-share-video-meta")!.textContent = [formatDuration(video?.duration_ms), video?.favorite ? "已收藏" : "", "未選取"].filter(Boolean).join(" · ");
       });
       sync();
     });
@@ -538,16 +730,16 @@
       values: () => {
         const result = entries.filter((entry) => entry.input.checked).map((entry) => entry.id);
         const seen = new Set(result);
-        [...(selected as Set<any>)].forEach((id) => { if (!known.has(id) && !seen.has(id)) result.push(id); });
+        [...(selected as Set<string>)].forEach((id) => { if (!known.has(id) && !seen.has(id)) result.push(id); });
         return result;
       },
     };
     sync();
   }
-  function checkedVideoIds(container: any) {
+  function checkedVideoIds(container: ShareManagerPicker) {
     return container.__vidoraPicker ? container.__vidoraPicker.values() : [];
   }
-  function folderSelectionEditor(share: any, scope: any) {
+  function folderSelectionEditor(share: ShareManagerItem, scope: number) {
     const group = node("fieldset", undefined, "folder-share-editor");
     group.append(node("legend", "此連結可觀看的影片"));
     const choices = node("div");
@@ -574,22 +766,22 @@
           const removed = (result.share?.changes?.removed ?? 0) - (share.changes?.removed ?? 0);
           message("shareManagerStatus", `已儲存，未寄信。最近變更：新增 ${added} 部、移除 ${removed} 部；可在變更紀錄明確選取通知與收件者。新影片不會自動分享。`);
           await refresh(scope);
-        } catch (error) { if (current(scope)) message("shareManagerError", `無法確認分享更新結果：${(error as any).message}。請重新整理確認已儲存內容再操作；尚未寄送通知。`); }
+        } catch (error) { if (current(scope)) message("shareManagerError", `無法確認分享更新結果：${(error as Error).message}。請重新整理確認已儲存內容再操作；尚未寄送通知。`); }
         finally { if (current(scope)) { submitting = false; updateControls(); } }
       });
       group.append(save);
     }
     return group;
   }
-  function changeHistory(share: any, scope: any) {
+  function changeHistory(share: ShareManagerItem, scope: number) {
     const group = node("details");
     group.append(node("summary", "分享內容變更與自選通知"));
     const summary = share.changes || {};
     group.append(node("p", `累計新增 ${summary.added || 0} 部、移除 ${summary.removed || 0} 部（不含建立時選取）。移出、來源／擁有者變更與封存的自動撤回也會記錄。`));
     group.append(node("p", "以下保留最近 1000 筆逐片變更；累計數不受清理影響。儲存不寄信；每次最多勾選 100 筆、每筆最多通知 20 位不同收件者，指定後才寄出數量摘要。不包含影片標題、密碼或驗證碼，也不訂閱後續通知。"));
-    const choices: any[] = [];
+    const choices: Array<{ checkbox: HTMLInputElement; id: string }> = [];
     const statuses = { sent: "已交付 SMTP", unknown: "失敗或結果不明（不自動重寄）", attempted: "處理中或結果不明（不自動重寄）" };
-    (share.change_history || []).forEach((change: any) => {
+    (share.change_history || []).forEach((change) => {
       const label = node("label", undefined, "folder-share-choice");
       const checkbox = node("input");
       checkbox.type = "checkbox";
@@ -597,7 +789,7 @@
       choices.push({ checkbox, id: change.id });
       label.append(checkbox, node("span", `${formatDate(change.created_at)} · ${change.action === "added" ? "新增" : "移除"}：${change.title || "影片"}`));
       group.append(label);
-      (change.deliveries || []).forEach((delivery: any) => group.append(node("p", `${delivery.recipient}：${statuses[delivery.status as keyof typeof statuses] || "結果不明"}`, "share-manager-help")));
+      (change.deliveries || []).forEach((delivery) => group.append(node("p", `${delivery.recipient}：${statuses[delivery.status as keyof typeof statuses] || "結果不明"}`, "share-manager-help")));
     });
     if (!choices.length) group.append(node("p", "尚無內容變更。"));
     const label = node("label", "本次通知收件者（最多 20 位，以逗號分隔；不改變觀看權限）");
@@ -613,7 +805,7 @@
     send.addEventListener("click", async () => {
       if (!current(scope) || submitting || loading) return;
       if (!emailAvailable) { message("shareManagerError", "SMTP 尚未設定，內容已保留；未嘗試寄信。"); return; }
-      const emails = [...new Set<string>(recipients.value.split(/[\s,;，；]+/).filter(Boolean).map((email: any) => (email as string).toLowerCase()))];
+      const emails = [...new Set<string>(recipients.value.split(/[\s,;，；]+/).filter(Boolean).map((email) => email.toLowerCase()))];
       const ids = choices.filter((choice) => choice.checkbox.checked).map((choice) => choice.id);
       if (!ids.length || !emails.length || emails.length > 20 || emails.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
         message("shareManagerError", "請勾選變更，並輸入 1–20 位有效收件者。"); return;
@@ -627,17 +819,17 @@
           body: JSON.stringify({ notification: { change_ids: ids, recipients: emails } }),
         });
         if (!current(scope)) return;
-        const uncertain = (result.deliveries || []).some((delivery: any) => delivery.status !== "sent");
+        const uncertain = (result.deliveries || []).some((delivery) => delivery.status !== "sent");
         message("shareManagerStatus", uncertain ? "內容已保留；部分通知失敗、處理中或結果不明。為避免重複寄信，不會重寄相同紀錄給相同收件者。詳見紀錄。" : "內容已保留；通知已交付 SMTP（不保證送達信箱）。相同變更與收件者不會重複寄送。");
         await refresh(scope);
       } catch (error) {
-        if (current(scope)) message("shareManagerError", `分享內容不受影響；通知未完成或回應遺失：${(error as any).message}。重新整理查看寄送紀錄；重送相同選擇不會重複寄信。`);
+        if (current(scope)) message("shareManagerError", `分享內容不受影響；通知未完成或回應遺失：${(error as Error).message}。重新整理查看寄送紀錄；重送相同選擇不會重複寄信。`);
       } finally { if (current(scope)) { submitting = false; updateControls(); } }
     });
     group.append(label, send);
     return group;
   }
-  async function refresh(scope: any) {
+  async function refresh(scope: number) {
     if (!current(scope)) return;
     const requestRevision = ++listRevision;
     loading = true;
@@ -669,18 +861,18 @@
       renderList(scope);
       return true;
     } catch (error) {
-      if (current(scope) && requestRevision === listRevision) message("shareManagerError", `無法載入分享清單：${(error as any).message}`);
+      if (current(scope) && requestRevision === listRevision) message("shareManagerError", `無法載入分享清單：${(error as Error).message}`);
     } finally {
       if (current(scope) && requestRevision === listRevision) { loading = false; updateControls(); }
     }
   }
-  function localExpiry(value: any) {
+  function localExpiry(value: string | null | undefined) {
     if (!value) return null;
     const date = new Date(window.VidoraTime.fromLocal(value)!);
     if (date.getTime() <= Date.now()) throw new Error("到期時間必須晚於現在。");
     return date.toISOString();
   }
-  function createPayload() {
+  function createPayload(): ShareManagerCreatePayload {
     const password = $("sharePassword").value;
     if (password && (password.length < 8 || password.length > 128)) throw new Error("觀看密碼須為 8–128 個字元。");
     const max = viewLimit($("shareMaxViews").value);
@@ -691,18 +883,18 @@
     const video_ids = folderMode ? checkedVideoIds($("shareFolderVideos")) : null;
     return { ...(folderMode ? { video_ids } : {}), label, ...(password ? { password } : {}), expires_at: localExpiry($("shareExpires").value), max_views: max, allowed_emails: emails, watermark_enabled: $("shareWatermarkEnabled").checked, watermark_text: watermark, subtitles_enabled: $("shareSubtitlesEnabled").checked, allow_chapters: $("shareChaptersEnabled").checked };
   }
-  function absoluteShareUrl(path: any) {
+  function absoluteShareUrl(path: string) {
     const url = new URL(path, window.location.origin);
     if (url.origin !== window.location.origin || !/^\/s\/[A-Za-z0-9_-]+\/$/.test(url.pathname) || url.search || url.hash) throw new Error("未取得有效分享網址，請重新整理清單或聯絡管理員。");
     return url.href;
   }
-  function linkControls(share: any, scope: any) {
+  function linkControls(share: ShareManagerItem, scope: number) {
     const group = node("div", undefined, "share-link-copy");
-    let url;
+    let url: string;
     try {
       if (!share.path) throw new Error("分享目前無法使用，請確認登入設定或聯絡管理員。");
       url = absoluteShareUrl(share.path);
-    } catch (error) { group.append(node("p", (error as any).message, "share-manager-help")); return group; }
+    } catch (error) { group.append(node("p", (error as Error).message, "share-manager-help")); return group; }
     const label = node("label", "分享網址");
     const row = node("div", undefined, "share-created-copy");
     const input = node("input");
@@ -718,13 +910,13 @@
       let copied = false;
       try {
         if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(url); copied = true; }
-      } catch (_) { /* A selected read-only field remains usable without clipboard permission. */ }
+      } catch { /* A selected read-only field remains usable without clipboard permission. */ }
       if (!current(scope)) return;
       if (!copied) {
         input.focus();
         input.select();
         input.setSelectionRange(0, input.value.length);
-        try { copied = Boolean(document.execCommand?.("copy")); } catch (_) { copied = false; }
+        try { copied = Boolean(document.execCommand?.("copy")); } catch { copied = false; }
       }
       message("shareManagerStatus", copied ? "分享網址已複製。若有設定密碼，請另外傳送。" : "無法自動複製，網址已選取。請按 Ctrl+C（Mac：⌘C），或長按複製。");
       copy.disabled = false;
@@ -735,13 +927,13 @@
     if (share.status !== "active") group.append(node("p", "此連結目前無法讓新訪客入場；複製網址不會恢復授權。", "share-manager-help"));
     return group;
   }
-  async function create(event: any) {
+  async function create(event: Event) {
     event.preventDefault();
     const scope = revision;
     if (!current(scope) || loading || submitting || !sharingEnabled || (folderMode && !folderVideosLoaded)) return;
     message("shareManagerError", "");
     let payload;
-    try { payload = createPayload(); } catch (error) { message("shareManagerError", (error as any).message); return; }
+    try { payload = createPayload(); } catch (error) { message("shareManagerError", (error as Error).message); return; }
     submitting = true;
     updateControls();
     try {
@@ -755,12 +947,12 @@
       message("shareManagerStatus", "分享已建立。可隨時重新開啟分享清單，查看與複製完整網址。");
       await refresh(scope);
     } catch (error) {
-      if (current(scope)) message("shareManagerError", `建立分享失敗：${(error as any).message}`);
+      if (current(scope)) message("shareManagerError", `建立分享失敗：${(error as Error).message}`);
     } finally {
       if (current(scope)) { $("sharePassword").value = ""; submitting = false; updateControls(); }
     }
   }
-  async function revokeShare(id: any, scope: any) {
+  async function revokeShare(id: string, scope: number) {
     if (!current(scope) || submitting || loading) return;
     submitting = true;
     updateControls();
@@ -773,7 +965,7 @@
       message("shareManagerStatus", "已取消此分享連結。已開啟的播放頁會於下一次授權檢查停止（最遲約 15 秒）。");
       await refresh(scope);
     } catch (error) {
-      if (current(scope)) message("shareManagerError", `取消分享失敗：${(error as any).message}`);
+      if (current(scope)) message("shareManagerError", `取消分享失敗：${(error as Error).message}`);
     } finally {
       if (current(scope)) { submitting = false; updateControls(); }
     }
@@ -787,7 +979,7 @@
     videoId = String(video.id);
     sharingEnabled = emailAvailable = false;
     $("shareCreateForm").reset();
-    $("shareManagerVideo").textContent = folderMode ? video.name : (video.translated_title || video.title || "影片");
+    $("shareManagerVideo").textContent = folderMode ? video.name! : (video.translated_title || video.title || "影片");
     $("shareManagerTitle").textContent = folderMode ? "資料夾分享" : "外部影片分享";
     $("shareFolderSelection").hidden = !folderMode;
     $("shareFolderVideos").replaceChildren();
@@ -800,19 +992,19 @@
     await refresh(scope);
     if (current(scope)) message("shareManagerStatus", "");
   }
-  function init(options: any) {
+  function init(options: ShareManagerInitOptions) {
     if (hooks) return;
     hooks = options;
-    dialog = options.dialog;
+    dialog = options.dialog!;
     if (!dialog) return;
     $("shareVideoButton").addEventListener("click", () => open(false));
     $("shareFolderButton")?.addEventListener("click", () => open(true));
     $("shareManagerClose").addEventListener("click", dismiss);
-    dialog.addEventListener("cancel", (event: any) => { event.preventDefault(); dismiss(); });
+    dialog.addEventListener("cancel", (event) => { event.preventDefault(); dismiss(); });
     dialog.addEventListener("close", reset);
     $("shareCreateForm").addEventListener("submit", create);
     $("shareRefreshButton").addEventListener("click", () => { if (!loading && !submitting) refresh(revision); });
     $("shareWatermarkEnabled").addEventListener("change", updateControls);
   }
-  (window as any).VidoraSharing = { init };
+  (window as unknown as { VidoraSharing: ShareManagerGlobalApi }).VidoraSharing = { init };
 })();

@@ -16,8 +16,17 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
-const read = (...parts: any[]) => readFileSync(join(root, ...parts), "utf8");
-const STATIC = (...name: any[]) => read("static", ...name);
+const read = (...parts: string[]) => readFileSync(join(root, ...parts), "utf8");
+const STATIC = (...name: string[]) => read("static", ...name);
+
+type MarkupContractAttributes = Record<string, string>;
+type MarkupContractNode = { tag: string; attrs: MarkupContractAttributes };
+type MarkupContractTag = MarkupContractNode & { ancestors: MarkupContractNode[]; raw: string };
+type MarkupContractTagList = { tags: MarkupContractTag[] };
+type MarkupContractParseResult = MarkupContractTagList & { stack: MarkupContractNode[]; problems: string[] };
+type MarkupContractCase = { name: string; fn: () => void };
+type MarkupContractCaptionSchemaField = { key: string; label: string; type: string };
+type MarkupContractCaptionSchema = { groups: string[]; fields: MarkupContractCaptionSchemaField[] };
 
 const VOID_ELEMENTS = new Set([
   "area", "base", "br", "col", "embed", "hr", "img", "input",
@@ -26,14 +35,14 @@ const VOID_ELEMENTS = new Set([
 
 const TAG = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g;
 
-function stripBodies(html: any) {
+function stripBodies(html: string) {
   return html
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<(script|style)\b((?:[^>"']|"[^"]*"|'[^']*')*)>[\s\S]*?<\/\1>/gi, "<$1$2></$1>");
 }
 
-function parseAttributes(text: any) {
-  const attrs: any = {};
+function parseAttributes(text: string) {
+  const attrs: MarkupContractAttributes = {};
   const pattern = /([^\s=/"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
   for (const match of text.matchAll(pattern)) {
     attrs[match[1].toLowerCase()] = match[2] ?? match[3] ?? match[4] ?? "";
@@ -42,11 +51,11 @@ function parseAttributes(text: any) {
 }
 
 /** Parses markup into the tag list plus balance problems, mirroring TagBalanceParser. */
-function parseMarkup(html: any) {
+function parseMarkup(html: string): MarkupContractParseResult {
   const source = stripBodies(html);
-  const tags: any[] = [];
-  const stack: any[] = [];
-  const problems = [];
+  const tags: MarkupContractTag[] = [];
+  const stack: MarkupContractNode[] = [];
+  const problems: string[] = [];
   for (const match of source.matchAll(TAG)) {
     const [whole, closing, rawTag, rawAttrs, selfClosing] = match;
     const tag = rawTag.toLowerCase();
@@ -67,12 +76,12 @@ function parseMarkup(html: any) {
   return { tags, stack, problems };
 }
 
-const byId = (markup: any, id: any) => markup.tags.find((node: any) => node.attrs.id === id);
-const classesOf = (node: any) => new Set((node.attrs.class || "").split(/\s+/).filter(Boolean));
-const inside = (node: any, className: any) => node.ancestors.some((parent: any) => classesOf(parent).has(className));
-const idsOf = (markup: any) => new Set(markup.tags.map((node: any) => node.attrs.id).filter(Boolean));
+const byId = (markup: MarkupContractTagList, id: string) => markup.tags.find((node: MarkupContractTag) => node.attrs.id === id);
+const classesOf = (node: MarkupContractNode) => new Set((node.attrs.class || "").split(/\s+/).filter(Boolean));
+const inside = (node: MarkupContractTag, className: string) => node.ancestors.some((parent: MarkupContractNode) => classesOf(parent).has(className));
+const idsOf = (markup: MarkupContractTagList) => new Set(markup.tags.map((node: MarkupContractTag) => node.attrs.id).filter(Boolean));
 
-function cssFontSizes(css: any) {
+function cssFontSizes(css: string) {
   return [...css.matchAll(/font-size:(\d+(?:\.\d+)?)px/g)].map((match) => Number(match[1]));
 }
 
@@ -102,8 +111,8 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-const cases: any[] = [];
-const test = (name: any, fn: any) => cases.push({ name, fn });
+const cases: MarkupContractCase[] = [];
+const test = (name: string, fn: () => void) => cases.push({ name, fn });
 
 test("both players offer only none, chinese and bilingual in order", () => {
   const expected = [["none", "無"], ["translated", "中文"], ["bilingual", "雙語"]];
@@ -141,7 +150,7 @@ test("viewer copy omits duplicate information but preserves access guidance", ()
 });
 
 test("balanced markup, unique ids and resolved label references", () => {
-  for (const page of ["index.html", "share.html", "share-login.html"]) {
+  for (const page of ["index.html", "share.html", "share-login.html"] as const) {
     const markup = parseMarkup(STATIC(page));
     assert.deepEqual(markup.problems, [], `${page} has unbalanced or misordered tags`);
     assert.deepEqual(markup.stack.map((node) => node.tag), [], `${page} leaves elements unclosed`);
@@ -165,16 +174,16 @@ test("balanced markup, unique ids and resolved label references", () => {
 test("the guest login page reuses the shared challenge", () => {
   const source = STATIC("share-login.html");
   const markup = parseMarkup(source);
-  const controls = new Map(markup.tags.filter((node) => node.attrs.id).map((node) => [node.attrs.id, node]));
-  const button = controls.get("googleLoginButton");
+  const controls = new Map(markup.tags.filter((node) => node.attrs.id).map((node) => [node.attrs.id, node] as const));
+  const button = controls.get("googleLoginButton")!;
   assert.equal(button.tag, "button");
   assert.equal(button.attrs.type, "submit");
   assert.ok("disabled" in button.attrs, "the button must start disabled until the challenge loads");
   assert.equal(button.attrs["aria-disabled"], "true");
-  assert.equal(controls.get("loginForm").attrs.method, "post");
+  assert.equal(controls.get("loginForm")!.attrs.method, "post");
   assert.ok(!source.includes('action="/auth/google"'), "the form must not post before the challenge is ready");
   assert.ok(controls.has("loginChallenge"));
-  assert.equal(controls.get("shareLoginBack").attrs.href, "./");
+  assert.equal(controls.get("shareLoginBack")!.attrs.href, "./");
   const scripts = markup.tags.filter((node) => node.tag === "script" && node.attrs.src).map((node) => node.attrs.src);
   assert.deepEqual(scripts, ["/static/theme-boot.js", "/static/theme.js", "/static/login.js"]);
   assert.ok(source.includes('name="referrer" content="no-referrer"'));
@@ -224,7 +233,7 @@ test("the guest page is a separate local read-only page", () => {
     "shareCaptionTranslation", "shareCaptionNote"]) {
     assert.ok(source.includes(`id="${control}"`), `share.html lost #${control}`);
   }
-  const schema = JSON.parse(read("tests", "frontend", "fixtures", "captions-schema.json"));
+  const schema = JSON.parse(read("tests", "frontend", "fixtures", "captions-schema.json")) as MarkupContractCaptionSchema;
   assert.equal(schema.groups.length, 6, "the caption style schema groups are part of the page contract");
   assert.equal(schema.fields.length, 25, "the caption style schema fields are part of the page contract");
   assert.ok(source.includes('id="shareSaveSnapshot"'));
@@ -236,7 +245,7 @@ test("the guest page is a separate local read-only page", () => {
   for (const required of ["shareUnlockForm", "sharePlayback", "shareWatermark"]) {
     assert.ok(ids.has(required), `share.html lost #${required}`);
   }
-  const video = markup.tags.find((node) => node.tag === "video");
+  const video = markup.tags.find((node) => node.tag === "video")!;
   for (const name of ["controls", "playsinline", "disablepictureinpicture", "disableremoteplayback"]) {
     assert.ok(name in video.attrs, `<video> lost the ${name} attribute`);
   }
@@ -294,23 +303,23 @@ test("the viewer reuses the workspace and permission scoped tools", () => {
     shareAsk: "assistant-card", shareCaptionSettings: "settings-card",
   };
   for (const [id, className] of Object.entries(shared)) {
-    assert.ok(classesOf(byId(markup, id)).has(className), `#${id} must keep the shared .${className}`);
+    assert.ok(classesOf(byId(markup, id)!).has(className), `#${id} must keep the shared .${className}`);
   }
   for (const id of ["shareWorkspaceToolbar", "shareAskToggleButton", "shareCaptionSettingsButton",
     "shareDockTabAsk", "shareDockTabStyle", "shareCaptionBar", "shareDock",
     "shareHistoryLink", "shareActionsMenu"]) {
-    assert.ok("hidden" in byId(markup, id).attrs, `#${id} must start hidden until the share payload arrives`);
+    assert.ok("hidden" in byId(markup, id)!.attrs, `#${id} must start hidden until the share payload arrives`);
   }
-  const toggle = byId(markup, "shareListToggle");
+  const toggle = byId(markup, "shareListToggle")!;
   assert.equal(toggle.tag, "button");
   assert.equal(toggle.attrs.type, "button");
   assert.equal(toggle.attrs["aria-controls"], "shareFolder");
   assert.equal(toggle.attrs["aria-expanded"], "false");
   assert.ok("hidden" in toggle.attrs);
-  assert.equal(byId(markup, "shareSidebarToggle").attrs["aria-controls"], "shareListContent");
-  assert.equal(byId(markup, "shareFolderVideos").tag, "ul");
-  assert.equal(byId(markup, "shareDockTabStyle").attrs.role, "tab");
-  assert.equal(byId(markup, "shareCaptionSettings").attrs.role, "tabpanel");
+  assert.equal(byId(markup, "shareSidebarToggle")!.attrs["aria-controls"], "shareListContent");
+  assert.equal(byId(markup, "shareFolderVideos")!.tag, "ul");
+  assert.equal(byId(markup, "shareDockTabStyle")!.attrs.role, "tab");
+  assert.equal(byId(markup, "shareCaptionSettings")!.attrs.role, "tabpanel");
   const modes = new Set(markup.tags.filter((node) => "data-share-caption-mode" in node.attrs)
     .map((node) => node.attrs["data-share-caption-mode"]));
   assert.deepEqual([...modes].sort(), ["bilingual", "none", "translated"]);
@@ -333,19 +342,19 @@ test("the share Ask AI policy and viewer controls stay wired", () => {
     "shareAskNotice", "shareAskSources", "shareAskTime", "shareAskWebSearchToggle", "shareAskWebSearch"]) {
     assert.ok(ids.has(id), `share.html lost #${id}`);
   }
-  const form = byId(markup, "shareAskForm");
+  const form = byId(markup, "shareAskForm")!;
   assert.ok(classesOf(form).has("ask-form"));
-  const history = byId(markup, "shareAskHistory");
+  const history = byId(markup, "shareAskHistory")!;
   assert.ok(classesOf(history).has("chat-messages"));
   assert.equal(history.attrs.role, "log");
   assert.equal(history.attrs["aria-live"], "polite");
-  const questions = (page: any) => [...parseMarkup(STATIC(page)).tags
+  const questions = (page: string) => [...parseMarkup(STATIC(page)).tags
     .filter((node) => node.tag === "button" && node.attrs["data-question"])
     .map((node) => node.attrs["data-question"])];
   const guest = questions("share.html");
   assert.equal(guest.length, 3, "the viewer gets three starter questions");
   assert.deepEqual(guest, questions("index.html"), "the guest suggestions must match the workspace ones");
-  const section = byId(markup, "shareAsk");
+  const section = byId(markup, "shareAsk")!;
   assert.ok("hidden" in section.attrs, "Ask AI stays hidden until the share policy enables it");
   assert.equal(section.attrs["aria-labelledby"], "shareAskTitle");
   assert.equal(section.attrs["aria-describedby"], "shareAskQuota");
@@ -463,7 +472,7 @@ test("the workspace player keeps its caption and history contracts", () => {
     'languageMode !== "translated"', 'languageMode !== "original"']) {
     assert.ok(script.includes(token), `app.js lost ${token}`);
   }
-  const blockOf = (signature: any) => {
+  const blockOf = (signature: string) => {
     const start = script.indexOf(signature);
     assert.ok(start >= 0, `app.js lost ${signature}`);
     return script.slice(start, script.indexOf("\n}\n", start) + 3);
@@ -651,9 +660,9 @@ test("the workspace layout keeps its readable type scale and toolbar", () => {
     assert.ok((label && ids.has(label)) || group.attrs["aria-label"],
       `${node.attrs.id} sits in an unlabelled group`);
   }
-  const remove = elements.find((node) => node.attrs.id === "deleteVideoButton");
+  const remove = elements.find((node) => node.attrs.id === "deleteVideoButton")!;
   assert.ok(inside(remove, "menu-danger-zone"));
-  const lastAction = actions.filter((node) => ["button", "a"].includes(node.tag)).pop();
+  const lastAction = actions.filter((node) => ["button", "a"].includes(node.tag)).pop()!;
   assert.equal(lastAction.attrs.id, "deleteVideoButton", "the destructive entry comes last");
 });
 
@@ -663,16 +672,16 @@ test("the workspace dock and dialogs share one theme shell", () => {
   const elements = parseMarkup(STATIC("index.html")).tags;
   const tabs = new Map(elements
     .filter((node) => node.attrs.role === "tab" && (node.attrs.id || "").startsWith("dockTab"))
-    .map((node) => [node.attrs.id, node]));
+    .map((node) => [node.attrs.id, node] as const));
   assert.deepEqual([...tabs.keys()].sort(), ["dockTabAsk", "dockTabChapters", "dockTabStyle"]);
   for (const [tabId, panelId] of [["dockTabAsk", "assistantCard"], ["dockTabChapters", "chaptersCard"],
     ["dockTabStyle", "settingsCard"]]) {
-    assert.equal(tabs.get(tabId).attrs["aria-controls"], panelId);
-    const panel = elements.find((node) => node.attrs.id === panelId);
+    assert.equal(tabs.get(tabId)!.attrs["aria-controls"], panelId);
+    const panel = elements.find((node) => node.attrs.id === panelId)!;
     assert.equal(panel.attrs.role, "tabpanel");
     assert.equal(panel.attrs["aria-labelledby"], tabId);
   }
-  const settings = elements.find((node) => node.attrs.id === "settingsCard");
+  const settings = elements.find((node) => node.attrs.id === "settingsCard")!;
   assert.ok("hidden" in settings.attrs, "the chat is the default tab");
   assert.ok(!STATIC("share-manager.css").includes("color-scheme"),
     "the share dialog must follow the page theme instead of forcing one");
@@ -685,7 +694,7 @@ test("the workspace dock and dialogs share one theme shell", () => {
   assert.match(css, /\.app-dialog\{[^}]*background:var\(--surface\)/);
   assert.ok(script.includes('$("#libraryBulkActions").dataset.count'));
   assert.ok(css.includes('#libraryBulkActions[data-count="0"]{display:none}'));
-  const version = elements.find((node) => classesOf(node).has("app-version"));
+  const version = elements.find((node) => classesOf(node).has("app-version"))!;
   assert.ok(inside(version, "sidebar-bottom"), "the floating version pill used to cover the content");
   assert.ok(!/\.app-version\{[^}]*position:fixed/.test(css));
   const phone = css.slice(css.indexOf("@media (max-width:720px){\n  .study-view"));
@@ -804,9 +813,9 @@ for (const { name, fn } of cases) {
   try {
     fn();
     console.log(`ok   ${name}`);
-  } catch (error: any) {
+  } catch (error) {
     failures += 1;
-    console.error(`FAIL ${name}\n${error.message}\n`);
+    console.error(`FAIL ${name}\n${(error as Error).message}\n`);
   }
 }
 if (failures) {

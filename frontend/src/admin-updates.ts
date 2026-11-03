@@ -1,15 +1,32 @@
 // 由 frontend/src/admin-updates.ts 編譯產生 static/admin-updates.js；請勿手動編輯 static/admin-updates.js。
 "use strict";
+interface AdminUpdateStatus {
+  phase: string;
+  reachable: boolean;
+  configured: boolean;
+  can_update: boolean;
+  message: string;
+  app_version: string | null;
+  build_commit: string | null;
+  current_version: string | null;
+  latest_version: string | null;
+  current_image_id: string | null;
+  latest_image_id: string | null;
+  checked_at: string | null;
+  finished_at: string | null;
+}
+type AdminUpdateOperation = "check" | "install";
+
 
 const UPDATE_BUSY_PHASES = new Set(["checking", "updating", "restarting"]);
-const UPDATE_PHASE_LABELS: any = {
+const UPDATE_PHASE_LABELS: Record<string, [string, string]> = {
   idle: ["尚未檢查", "muted"], checking: ["正在下載並檢查", "teal"], current: ["已是最新版", "ok"],
   available: ["有可用更新", "warning"], updating: ["正在更新", "teal"], restarting: ["等待新版啟動", "teal"],
   succeeded: ["更新完成", "ok"], rolled_back: ["已切回舊容器", "warning"], failed: ["更新失敗", "error"],
   unavailable: ["更新服務未就緒", "warning"],
 };
 
-function renderUpdates(data: any) {
+function renderUpdates(data: AdminUpdateStatus) {
   const busy = UPDATE_BUSY_PHASES.has(data.phase);
   if (busy && !adminState.updateDeadline) adminState.updateDeadline = Date.now() + 15 * 60 * 1000;
   if (data.reachable && !busy) adminState.updateDeadline = 0;
@@ -18,7 +35,7 @@ function renderUpdates(data: any) {
   const state = element("div", "update-status");
   state.setAttribute("role", "status");
   state.setAttribute("aria-live", "polite");
-  state.append(badge(...((UPDATE_PHASE_LABELS[data.phase] || ["狀態未提供", "muted"]) as [any, any])),
+  state.append(badge(...((UPDATE_PHASE_LABELS[data.phase] || ["狀態未提供", "muted"]) as [string, string])),
     element("p", "inline-note", data.message || "按「檢查最新版」下載並比對映像，檢查不會重啟目前服務。"));
   panel.append(state, fieldDetails([
     ["目前網頁版本", data.app_version], ["目前程式提交", data.build_commit],
@@ -32,8 +49,8 @@ function renderUpdates(data: any) {
       : "需要一次性部署設定：依 README「從網頁更新 Docker Compose」加入獨立 updater 服務，設定 VIDORA_UPDATER_URL 與 VIDORA_UPDATER_TOKEN。不要把 Docker socket 掛入 Vidora 網頁容器。"));
   }
   panel.append(element("p", "inline-note", "更新時服務會短暫重連，但不會強制重新整理使用者畫面；更新完成後可自行決定何時刷新，並嘗試保留播放位置與速度。進行中的背景工作仍可能中斷，請先儲存編輯並建立備份；保留資料卷與設定，但切回舊容器不會還原資料庫。"));
-  const check = button("檢查最新版", (event: any) => requestDockerUpdate(event.currentTarget, "check", data), "button secondary");
-  const install = button("更新至最新版", (event: any) => requestDockerUpdate(event.currentTarget, "install", data), "button primary");
+  const check = button("檢查最新版", (event) => requestDockerUpdate(event.currentTarget as HTMLButtonElement, "check", data), "button secondary");
+  const install = button("更新至最新版", (event) => requestDockerUpdate(event.currentTarget as HTMLButtonElement, "install", data), "button primary");
   check.disabled = !can("updates.write") || !data.reachable || busy || adminState.pending.has("docker-update");
   install.disabled = check.disabled || data.can_update !== true;
   const actions = actionGroup(check, install);
@@ -48,18 +65,18 @@ function renderUpdates(data: any) {
   return panel;
 }
 
-function scheduleUpdatePoll(previous: any) {
-  clearTimeout(adminState.updateTimer);
+function scheduleUpdatePoll(previous: AdminUpdateStatus) {
+  clearTimeout(adminState.updateTimer!);
   if (!adminState.authorized || adminState.active !== "updates"
     || !UPDATE_BUSY_PHASES.has(previous.phase) && !(adminState.updateDeadline && !previous.reachable)) return;
   const generation = adminState.generation;
   adminState.updateTimer = setTimeout(async () => {
     if (!adminState.authorized || adminState.active !== "updates" || generation !== adminState.generation) return;
-    let data;
+    let data: AdminUpdateStatus;
     try {
       data = await api("/api/admin/updates", { signal: adminState.controller?.signal });
-    } catch (error: any) {
-      if (error.name === "AbortError" || !adminState.authorized) return;
+    } catch (error) {
+      if ((error as Error).name === "AbortError" || !adminState.authorized) return;
       if (window.VidoraUpdates?.isTransientError(error)) window.VidoraUpdates.noteUnavailable();
       data = { ...previous, phase: "unavailable", reachable: false, can_update: false,
         message: "更新期間服務暫時無法連線，正在等待重新啟動；不會重複送出更新要求。" };
@@ -71,7 +88,7 @@ function scheduleUpdatePoll(previous: any) {
   }, 2000);
 }
 
-async function requestDockerUpdate(trigger: any, operation: any, previous: any) {
+async function requestDockerUpdate(trigger: HTMLButtonElement, operation: AdminUpdateOperation, previous: AdminUpdateStatus) {
   if (!adminState.authorized || !can("updates.write") || trigger.disabled || adminState.pending.has("docker-update")) return;
   adminState.pending.add("docker-update");
   trigger.disabled = true;
@@ -81,16 +98,16 @@ async function requestDockerUpdate(trigger: any, operation: any, previous: any) 
     if (!adminState.authorized || adminState.active !== "updates") return;
     const generation = adminState.generation;
     adminState.updateDeadline = Date.now() + 15 * 60 * 1000;
-    clearTimeout(adminState.updateTimer);
+    clearTimeout(adminState.updateTimer!);
     const body = operation === "check" ? {} : { confirm: "UPDATE", expected_image_id: previous.latest_image_id };
-    let data;
+    let data: AdminUpdateStatus;
     try {
       data = await api(`/api/admin/updates/${operation}`, { method: "POST", body });
-    } catch (error: any) {
+    } catch (error) {
       if (!adminState.authorized) return;
       if (window.VidoraUpdates?.isTransientError(error)) window.VidoraUpdates.noteUnavailable();
       data = { ...previous, reachable: false, phase: "unavailable", can_update: false,
-        message: `${error.message} 將重新讀取狀態，不會自動重送要求。` };
+        message: `${(error as Error).message} 將重新讀取狀態，不會自動重送要求。` };
     }
     adminState.pending.delete("docker-update");
     if (adminState.authorized && adminState.active === "updates" && generation === adminState.generation) {

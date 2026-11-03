@@ -824,7 +824,7 @@
                     copied = true;
                 }
             }
-            catch (_) { /* A selected read-only field remains usable without clipboard permission. */ }
+            catch { /* A selected read-only field remains usable without clipboard permission. */ }
             if (!current(scope))
                 return;
             if (!copied) {
@@ -834,7 +834,7 @@
                 try {
                     copied = Boolean(document.execCommand?.("copy"));
                 }
-                catch (_) {
+                catch {
                     copied = false;
                 }
             }

@@ -2,10 +2,152 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
+
+type AdminHarnessJsonValue = string | number | boolean | null | AdminHarnessJsonValue[] | AdminHarnessJsonObject;
+interface AdminHarnessJsonObject { [key: string]: AdminHarnessJsonValue }
+interface AdminHarnessRequestBody {
+  [key: string]: AdminHarnessJsonValue | undefined;
+  acknowledged?: boolean;
+  webhook_url?: string;
+  clear_webhook_url?: boolean;
+  provider?: string;
+  fallback_enabled?: boolean;
+  kind?: string;
+  secret?: AdminHarnessJsonValue;
+  enabled?: boolean;
+}
+type AdminHarnessResponseData = object | string;
+type AdminHarnessTableRow = {
+  [key: string]: AdminHarnessJsonValue | undefined;
+  id?: AdminHarnessJsonValue;
+  email?: string;
+  owner?: string;
+  video_id?: string;
+  resolved?: boolean;
+  created_at?: AdminHarnessJsonValue;
+  status?: string;
+};
+type AdminHarnessUsageRow = {
+  video_id?: string;
+  created_at: string;
+  status?: string;
+};
+type AdminHarnessUsageGroup = {
+  video_id: string;
+  events: number;
+  successes: number;
+  errors: number;
+  first_at: string;
+  last_at: string;
+  video_title: string | null;
+};
+type AdminHarnessActivityRecord = {
+  id: string;
+  type: string;
+  owner: string;
+  viewer_type: string;
+  created_at: string;
+  updated_at: string;
+  status: string;
+  video_id?: string;
+  video_title?: string;
+  share_id?: string;
+  session_id?: string;
+  position?: number;
+  duration?: number;
+  watch_seconds?: number;
+  progress?: number;
+  event_count?: number;
+  ip_address?: string;
+  device_type?: string;
+  risk?: string;
+  reason?: string;
+  device?: { browser: string; version: string; os: string; device: string };
+  question?: string;
+  snapshot_time_ms?: number;
+  operation?: string;
+  kind?: string;
+  service_name?: string;
+  model?: string;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  total_tokens?: number | null;
+  duration_ms?: number;
+};
+type AdminHarnessWatchEvent = {
+  id: string;
+  sequence: number | null;
+  created_at: string;
+  received_at: string;
+  event: string;
+  position: number;
+  duration: number;
+  watch_seconds: number;
+};
+type AdminHarnessBackup = {
+  id: string;
+  status: string;
+  created_at: number;
+  finished_at: number | null;
+  size_bytes: number;
+  sha256: string;
+  storage_mode: string;
+  error: string;
+  claim_until: number | null;
+};
+type AdminHarnessPriceRow = {
+  id: string;
+  service_id: string;
+  model: string;
+  input_usd_per_million: string;
+  output_usd_per_million: string;
+  updated_at: string;
+};
+type AdminHarnessSession = {
+  authenticated: boolean;
+  admin_role?: string;
+  admin_capabilities?: string[] | string;
+  email?: string;
+};
+type AdminHarnessFault = {
+  path: string;
+  method?: string;
+  status?: number;
+  type?: string;
+  payload?: AdminHarnessResponseData;
+};
+type AdminHarnessRequestRecord = {
+  path: string;
+  url: URL;
+  method: string | undefined;
+  body?: AdminHarnessRequestBody;
+  raw: Buffer;
+  headers: NodeJS.Dict<string | string[]>;
+};
+type AdminHarnessCdpParams = Record<string, string | number | boolean>;
+type AdminHarnessCdpExceptionDetails = { exception?: { description?: string }; text?: string };
+type AdminHarnessCdpResult = {
+  exceptionDetails?: AdminHarnessCdpExceptionDetails;
+  result?: { value?: unknown };
+};
+type AdminHarnessCdpMessage = {
+  id?: number;
+  method?: string;
+  error?: { message?: string };
+  params?: { exceptionDetails: AdminHarnessCdpExceptionDetails };
+  result: AdminHarnessCdpResult;
+};
+type AdminHarnessCdpPending = {
+  resolve: (value: AdminHarnessCdpResult) => void;
+  reject: (reason?: unknown) => void;
+};
+type AdminHarnessCdpTarget = { type: string; webSocketDebuggerUrl: string };
+type AdminHarnessEditorValues = Record<string, string | number | boolean>;
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 // Packaging can leave a launcher behind that only starts when a snap or flatpak
@@ -53,13 +195,13 @@ const services = [
   { id: "service-1", name: "主要對話", kind: "chat", base_url: "https://api.example.test/v1", model: "test-model", key_id: "key-1", enabled: true, is_default: true, source: "database", read_only: false, key_available: true, effective: true },
   { id: "env-transcription", name: "環境轉錄", kind: "transcription", base_url: "https://voice.example.test/v1", model: "test-voice", key_id: "environment:chat", enabled: true, is_default: true, source: "environment", read_only: true, key_available: true, effective: true },
 ];
-const usageTitles: any = { "video-1": "測試影片", "video-2": "另一部影片" };
+const usageTitles: Record<string, string> = { "video-1": "測試影片", "video-2": "另一部影片" };
 const usage = Array.from({ length: 28 }, (_, index) => ({
   id: `usage-${index}`, owner: index % 2 ? "admin@example.test" : "user+tag@example.test", service_id: "service-1", service_name: "主要對話", kind: "chat", model: "test-model", operation: "chat",
   video_id: index < 20 ? "video-1" : index < 26 ? "video-2" : index === 26 ? "video-3" : "", job_id: null, status: index === 1 ? "error" : "success",
   input_tokens: index === 0 ? null : 10, output_tokens: index === 0 ? null : 5, duration_ms: 1500, error: "", created_at: stamp,
 }));
-const activity: any[] = [
+const activity: AdminHarnessActivityRecord[] = [
   { id: "watch-1", type: "watch", owner: "user+tag@example.test", viewer_type: "account", created_at: stamp, updated_at: stamp, status: "paused", video_id: "video-1", video_title: malicious, share_id: "", session_id: "watch-session-1", position: 45, duration: 120, watch_seconds: 30, progress: 37.5 },
   { id: "login-1", type: "login", owner: "admin@example.test", viewer_type: "account", created_at: stamp, updated_at: stamp, status: "success", ip_address: "203.0.113.10", device_type: "電腦", risk: "warning", reason: "", device: { browser: "Chrome", version: "120.0", os: "macOS", device: "電腦" } },
   { id: "ai-1", type: "ai", owner: "anonymous", viewer_type: "anonymous", created_at: stamp, updated_at: stamp, status: "success", video_id: "video-1", video_title: "測試影片", share_id: "share-1", operation: "分享連結提問", kind: "chat", service_name: "主要對話", model: "activity-model", input_tokens: null, output_tokens: 15, total_tokens: null, duration_ms: 1200 },
@@ -67,7 +209,7 @@ const activity: any[] = [
 activity[0].event_count = 101;
 Object.assign(activity[2], { question: activityQuestion, snapshot_time_ms: 45000 });
 activity.push(...Array.from({ length: 26 }, (_, index) => ({ ...activity[0], id: `watch-extra-${index}`, owner: "unknown", viewer_type: "unknown", video_title: "歷史觀看", event_count: 1 })));
-const watchEvents = Array.from({ length: 101 }, (_, index) => ({
+const watchEvents: AdminHarnessWatchEvent[] = Array.from({ length: 101 }, (_, index) => ({
   id: `event-${index}`, sequence: index,
   created_at: new Date(Date.parse(stamp) + index * 15000).toISOString(),
   received_at: new Date(Date.parse(stamp) + 2000000).toISOString(),
@@ -126,11 +268,11 @@ let backupSettings = {
   consistency: "快照一致性取決於所有寫入活動整合。", media_notice: "包含 DATA_DIR/media；S3 物件需另行備份。",
   restore_guidance: "停止伺服器後使用離線還原 CLI。",
 };
-const backups: any[] = [{
+const backups: AdminHarnessBackup[] = [{
   id: "backup-1", status: "complete", created_at: 1781526600, finished_at: 1781526660, size_bytes: 2048,
   sha256: "a".repeat(64), storage_mode: "local", error: "", claim_until: null,
 }];
-const pricing = [{ id: "price-1", service_id: "service-1", model: "test-model", input_usd_per_million: "0.150000", output_usd_per_million: "0.600000", updated_at: stamp }];
+const pricing: AdminHarnessPriceRow[] = [{ id: "price-1", service_id: "service-1", model: "test-model", input_usd_per_million: "0.150000", output_usd_per_million: "0.600000", updated_at: stamp }];
 const pricingCatalog = {
   source_url: "https://models.dev/api.json?type=all",
   last_source_url: "https://models.dev/api.json?type=all",
@@ -156,26 +298,26 @@ const quality = {
 };
 const updateBase = { configured: true, reachable: true, phase: "idle", message: "尚未檢查更新", can_update: false, app_version: "1.0.0", build_commit: "1234567", current_version: "1.0.0", latest_version: "1.1.0", current_image_id: `sha256:${"a".repeat(64)}`, latest_image_id: `sha256:${"b".repeat(64)}`, checked_at: stamp };
 let updateStatus = { ...updateBase };
-const requests: any[] = [];
-let session: any = { ...admin };
-let fault: any = null;
+const requests: AdminHarnessRequestRecord[] = [];
+let session: AdminHarnessSession = { ...admin };
+let fault: AdminHarnessFault | null = null;
 let keyPaging = false;
 let usageGroupPaging = false;
-const delays = new Map();
-const runtimeErrors: any[] = [];
+const delays = new Map<string, number>();
+const runtimeErrors: AdminHarnessCdpExceptionDetails[] = [];
 
-function response(res: any, data: any, status: number = 200, type: string = "application/json") {
+function response(res: ServerResponse, data: AdminHarnessResponseData, status = 200, type = "application/json") {
   if (res.destroyed) return;
   res.writeHead(status, { "Content-Type": type, "Cache-Control": "no-store" });
   res.end(type.includes("json") ? JSON.stringify(data) : String(data));
 }
-function listed(items: any, url: any) {
+function listed<T>(items: T[], url: URL) {
   const limit = Number(url.searchParams.get("limit") || 25);
   const offset = Number(url.searchParams.get("offset") || 0);
   return { items: items.slice(offset, offset + limit), total: items.length, limit, offset };
 }
-function usageGroups(rows: any[]) {
-  const groups = new Map();
+function usageGroups(rows: AdminHarnessUsageRow[]) {
+  const groups = new Map<string, AdminHarnessUsageGroup>();
   rows.forEach((row) => {
     const key = row.video_id || "";
     const group = groups.get(key) || { video_id: key, events: 0, successes: 0, errors: 0, first_at: row.created_at, last_at: row.created_at, video_title: usageTitles[key] || null };
@@ -188,12 +330,12 @@ function usageGroups(rows: any[]) {
   });
   return [...groups.values()].sort((left, right) => right.last_at.localeCompare(left.last_at) || right.video_id.localeCompare(left.video_id));
 }
-function fixture(path: any, url: any, method: any, body: any) {
+function fixture(path: string, url: URL, method: string | undefined, body: AdminHarnessRequestBody) {
   if (path === "/api/session") return session;
   if (path === "/api/admin/activity") {
     let rows = activity;
-    for (const field of ["type", "owner", "video_id"]) if (url.searchParams.get(field)) rows = rows.filter((row) => row[field] === url.searchParams.get(field));
-    if (url.searchParams.get("q")) rows = rows.filter((row) => JSON.stringify(row).toLowerCase().includes(url.searchParams.get("q").toLowerCase()));
+    for (const field of ["type", "owner", "video_id"] as const) if (url.searchParams.get(field)) rows = rows.filter((row) => row[field] === url.searchParams.get(field));
+    if (url.searchParams.get("q")) rows = rows.filter((row) => JSON.stringify(row).toLowerCase().includes(url.searchParams.get("q")!.toLowerCase()));
     return { ...listed(rows, url), retention_days: 90 };
   }
   if (/^\/api\/admin\/activity\/watch\/[^/]+\/events$/.test(path)) {
@@ -207,14 +349,14 @@ function fixture(path: any, url: any, method: any, body: any) {
   if (path === "/api/admin/updates/install") return (updateStatus = { ...updateBase, phase: "updating", message: "正在更新容器" });
   if (path === "/api/admin/health") return health;
   if (path === "/api/admin/login-rate-limit") {
-    if (method === "PUT") loginRateLimit = { ...body };
+    if (method === "PUT") loginRateLimit = { ...body } as typeof loginRateLimit;
     return loginRateLimit;
   }
   if (path === "/api/admin/api-rate-limits") {
     if (method === "PUT") {
       apiRateLimits = {
         ...apiRateLimits,
-        policies: apiRateLimits.policies.map((policy) => ({ ...policy, ...(body[policy.id] || {}) })),
+        policies: apiRateLimits.policies.map((policy) => ({ ...policy, ...((body[policy.id] || {}) as { enabled?: boolean; attempts?: number; window_seconds?: number; cooldown_seconds?: number; concurrency?: number }) })),
       };
     }
     return apiRateLimits;
@@ -223,9 +365,9 @@ function fixture(path: any, url: any, method: any, body: any) {
     if (method === "PUT") {
       webSearchSettings = {
         ...webSearchSettings,
-        provider: body.provider,
-        provider_saved: body.provider,
-        fallback_enabled: body.fallback_enabled,
+        provider: body.provider!,
+        provider_saved: body.provider!,
+        fallback_enabled: body.fallback_enabled!,
         providers: webSearchSettings.providers.map((item) => {
           if (body[`clear_${item.id}`]) return { ...item, configured: false, source: "", fingerprint: "", stored: false };
           if (body[`${item.id}_key`]) return { ...item, configured: true, source: "database", fingerprint: "fedcba9876543210", stored: true };
@@ -237,11 +379,11 @@ function fixture(path: any, url: any, method: any, body: any) {
     return webSearchSettings;
   }
   if (path === "/api/admin/retention") {
-    if (method === "PUT") retention = { ...retention, ...body };
+    if (method === "PUT") retention = { ...retention, ...body } as typeof retention;
     return retention;
   }
   if (path === "/api/admin/transcription-retries") {
-    if (method === "PUT") transcriptionRetrySettings = { ...body };
+    if (method === "PUT") transcriptionRetrySettings = { ...body } as typeof transcriptionRetrySettings;
     return transcriptionRetrySettings;
   }
   if (path === "/api/admin/retention/cleanup") return { deleted: { usage: 2, errors: 1, audit: 0 } };
@@ -258,7 +400,7 @@ function fixture(path: any, url: any, method: any, body: any) {
     return backupSettings;
   }
   if (path === "/api/admin/budgets") {
-    if (method === "PUT") budgets = { ...body };
+    if (method === "PUT") budgets = { ...body } as typeof budgets;
     return budgets;
   }
   if (path === "/api/admin/costs") return costs;
@@ -270,7 +412,7 @@ function fixture(path: any, url: any, method: any, body: any) {
     return listed(items, url);
   }
   if (/^\/api\/admin\/alerts\/[^/]+$/.test(path) && method === "PUT") {
-    const alert = alerts.find((row) => row.id === decodeURIComponent(path.split("/").at(-1)));
+    const alert = alerts.find((row) => row.id === decodeURIComponent(path.split("/").at(-1)!));
     if (alert && body?.acknowledged) Object.assign(alert, { acknowledged_at: stamp, acknowledged_by: session.email });
     return { alert };
   }
@@ -295,13 +437,13 @@ function fixture(path: any, url: any, method: any, body: any) {
     return { download: true };
   }
   if (/^\/api\/admin\/backups\/[^/]+$/.test(path) && method === "DELETE") {
-    const index = backups.findIndex((row) => row.id === decodeURIComponent(path.split("/").at(-1)));
+    const index = backups.findIndex((row) => row.id === decodeURIComponent(path.split("/").at(-1)!));
     if (index >= 0) backups.splice(index, 1);
     return { deleted: true };
   }
   if (path === "/api/admin/pricing") {
     if (method === "POST") {
-      const price = { ...pricing[0], id: "price-created", ...body, updated_at: stamp };
+      const price = { ...pricing[0], id: "price-created", ...body, updated_at: stamp } as AdminHarnessPriceRow;
       pricing.unshift(price);
       return { price };
     }
@@ -312,9 +454,9 @@ function fixture(path: any, url: any, method: any, body: any) {
     return { sync: { ...pricingCatalog, status: "unchanged", checked_at: stamp } };
   }
   if (/^\/api\/admin\/pricing\/[^/]+$/.test(path)) {
-    const index = pricing.findIndex((row) => row.id === decodeURIComponent(path.split("/").at(-1)));
+    const index = pricing.findIndex((row) => row.id === decodeURIComponent(path.split("/").at(-1)!));
     if (method === "PUT" && index >= 0) {
-      pricing[index] = { ...pricing[index], ...body, updated_at: stamp };
+      pricing[index] = { ...pricing[index], ...body, updated_at: stamp } as AdminHarnessPriceRow;
       return { price: pricing[index] };
     }
     if (method === "DELETE") {
@@ -341,7 +483,7 @@ function fixture(path: any, url: any, method: any, body: any) {
   const match = /^\/api\/admin\/(users|services|keys|usage|errors|audit|jobs)(?:\/([^/]+))?$/.exec(path);
   if (!match) return {};
   const [, section, identifier] = match;
-  let items: any[] = ({ users, services, keys, usage, errors, audit, jobs } as any)[section];
+  let items = (({ users, services, keys, usage, errors, audit, jobs }) as Record<string, AdminHarnessTableRow[]>)[section];
   if (keyPaging && section === "keys") items = [...keys, ...Array.from({ length: 103 }, (_, id) => ({ ...keys[0], id: `extra-key-${id}`, name: `金鑰 ${id}` }))];
   if (method === "GET") {
     if (url.searchParams.has("owner")) items = items.filter((row) => row.owner === url.searchParams.get("owner"));
@@ -351,7 +493,7 @@ function fixture(path: any, url: any, method: any, body: any) {
       items = items.filter((row) => (row.video_id || "__none__") === wanted);
     }
     if (section === "usage" && url.searchParams.get("group") === "video") {
-      let groups = usageGroups(items);
+      let groups = usageGroups(items as AdminHarnessUsageRow[]);
       if (usageGroupPaging) groups = [...groups, ...Array.from({ length: 120 }, (_, id) => ({ video_id: `extra-video-${id}`, events: 1, successes: 1, errors: 0, first_at: stamp, last_at: stamp, video_title: null }))];
       const limit = Number(url.searchParams.get("limit") || 25);
       const offset = Number(url.searchParams.get("offset") || 0);
@@ -375,18 +517,18 @@ function fixture(path: any, url: any, method: any, body: any) {
   return { ok: true };
 }
 
-const server = createServer(async (req: any, res: any) => {
+const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
   try {
-    const url = new URL(req.url, "http://127.0.0.1");
+    const url = new URL(req.url!, "http://127.0.0.1");
     const path = url.pathname;
-    const assets: any = { "/admin": ["admin.html", "text/html; charset=utf-8"], "/static/admin.js": ["admin.js", "text/javascript; charset=utf-8"], "/static/admin-operations.js": ["admin-operations.js", "text/javascript; charset=utf-8"], "/static/admin-updates.js": ["admin-updates.js", "text/javascript; charset=utf-8"], "/static/admin.css": ["admin.css", "text/css; charset=utf-8"], "/static/favicon.svg": ["favicon.svg", "image/svg+xml"] };
-    if (["/static/timezone.js", "/static/timezone.css", "/static/theme.js", "/static/theme.css"].includes(path)) assets[path] = [path.split("/").at(-1), path.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8"];
+    const assets: Record<string, [string, string]> = { "/admin": ["admin.html", "text/html; charset=utf-8"], "/static/admin.js": ["admin.js", "text/javascript; charset=utf-8"], "/static/admin-operations.js": ["admin-operations.js", "text/javascript; charset=utf-8"], "/static/admin-updates.js": ["admin-updates.js", "text/javascript; charset=utf-8"], "/static/admin.css": ["admin.css", "text/css; charset=utf-8"], "/static/favicon.svg": ["favicon.svg", "image/svg+xml"] };
+    if (["/static/timezone.js", "/static/timezone.css", "/static/theme.js", "/static/theme.css"].includes(path)) assets[path] = [path.split("/").at(-1)!, path.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8"];
     if (assets[path]) {
       res.writeHead(200, { "Content-Type": assets[path][1] });
       res.end(readFileSync(join(ROOT, "static", assets[path][0])));
       return;
     }
-    const chunks = [];
+    const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
     const raw = Buffer.concat(chunks);
     const method = req.method;
@@ -395,7 +537,7 @@ const server = createServer(async (req: any, res: any) => {
     // Binary uploads are intentionally not JSON; everything else must be.
     const isUpload = path === "/api/admin/backups/upload" && method === "POST" && contentType === "application/octet-stream";
     const isTranscriptionUpload = /^\/api\/admin\/services\/[^/]+\/test-transcription$/.test(path) && method === "POST" && contentType === "application/octet-stream";
-    const body = !raw.length || isUpload || isTranscriptionUpload ? (raw.length ? raw : undefined) : isJSON ? JSON.parse(raw.toString("utf8")) : undefined;
+    const body: AdminHarnessRequestBody = !raw.length || isUpload || isTranscriptionUpload ? (raw.length ? raw : undefined) : isJSON ? JSON.parse(raw.toString("utf8")) : undefined;
     requests.push({ path, url, method, body, raw, headers: req.headers });
     const injected = fault && fault.path === path && (!fault.method || fault.method === method) ? fault : null;
     if (injected) fault = null;
@@ -413,20 +555,20 @@ const server = createServer(async (req: any, res: any) => {
       return response(res, { backup }, 201);
     }
     response(res, fixture(path, url, method, body));
-  } catch (error: any) { response(res, { error: error.message }, 500); }
+  } catch (error) { response(res, { error: (error as Error).message }, 500); }
 });
-await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve as any));
-const base = `http://127.0.0.1:${(server.address() as any).port}`;
+await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 const profile = join(ROOT, "tests", "frontend", `.admin-browser-${process.pid}`);
 mkdirSync(profile);
-let processHandle: any;
-let cdp: any;
+let processHandle!: ReturnType<typeof spawn>;
+let cdp!: CDP;
 
 class CDP {
-  declare socket: any;
+  declare socket: WebSocket;
   declare nextId: number;
-  declare pending: any;
-  constructor(socket: any) {
+  declare pending: Map<number, AdminHarnessCdpPending>;
+  constructor(socket: WebSocket) {
     this.socket = socket;
     this.nextId = 1;
     this.pending = new Map();
@@ -434,9 +576,9 @@ class CDP {
       for (const pending of this.pending.values()) pending.reject(new Error("Browser disconnected"));
       this.pending.clear();
     });
-    socket.addEventListener("message", ({ data }: any) => {
-      const message = JSON.parse(String(data));
-      if (message.method === "Runtime.exceptionThrown") runtimeErrors.push(message.params.exceptionDetails);
+    socket.addEventListener("message", ({ data }: MessageEvent) => {
+      const message = JSON.parse(String(data)) as AdminHarnessCdpMessage;
+      if (message.method === "Runtime.exceptionThrown") runtimeErrors.push(message.params!.exceptionDetails);
       if (!message.id) return;
       const pending = this.pending.get(message.id);
       if (!pending) return;
@@ -445,17 +587,17 @@ class CDP {
       else pending.resolve(message.result);
     });
   }
-  send(method: string, params: any = {}) {
+  send(method: string, params: AdminHarnessCdpParams = {}) {
     const id = this.nextId++;
-    return new Promise((resolve, reject) => {
+    return new Promise<AdminHarnessCdpResult>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
       this.socket.send(JSON.stringify({ id, method, params }));
     });
   }
-  async evaluate(expression: string) {
-    const result: any = await this.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: true });
+  async evaluate<T = unknown>(expression: string): Promise<T> {
+    const result = await this.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: true });
     if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
-    return result.result.value;
+    return result.result!.value as T;
   }
 }
 
@@ -467,7 +609,7 @@ async function waitFor(expression: string, label: string = expression, timeout: 
   }
   throw new Error(`Timed out: ${label}\n${await cdp.evaluate('document.body.innerText.slice(-2000)')}`);
 }
-async function waitRequest(predicate: (row: any, index: number) => boolean) {
+async function waitRequest(predicate: (row: AdminHarnessRequestRecord, index: number) => boolean) {
   const start = Date.now();
   while (Date.now() - start < 4000) {
     if (requests.some(predicate)) return;
@@ -481,8 +623,8 @@ async function reload(hash: string = "overview") {
   await cdp.send("Page.navigate", { url: `${base}/admin?test=${++reloadCount}#${hash}` });
   await waitFor('!globalThis.__oldAdminDocument && typeof adminState !== "undefined" && !document.querySelector("#retryAuthButton").disabled', "bootstrap completes");
 }
-const text = (selector: string) => cdp.evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`);
-const lastMutation = (path: string) => requests.filter((row) => row.path === path && row.method !== "GET").at(-1);
+const text = (selector: string) => cdp.evaluate<string>(`document.querySelector(${JSON.stringify(selector)}).textContent`);
+const lastMutation = (path: string) => requests.filter((row) => row.path === path && row.method !== "GET").at(-1)!;
 async function clickText(label: string, scope: string = "#pageContent") {
   const found = await cdp.evaluate(`(() => { const button = [...document.querySelectorAll(${JSON.stringify(`${scope} button`)})].find(node => node.textContent.trim() === ${JSON.stringify(label)}); if (!button) return false; button.click(); return true; })()`);
   assert.equal(found, true, `button ${label} exists in ${scope}`);
@@ -491,7 +633,7 @@ async function confirm(accepted: boolean = true) {
   await waitFor('document.querySelector("#confirmDialog").open', "confirmation opens");
   await cdp.evaluate(`document.querySelector(${JSON.stringify(accepted ? "#confirmProceedButton" : "#confirmCancelButton")}).click()`);
 }
-async function submitEditor(values: any) {
+async function submitEditor(values: AdminHarnessEditorValues) {
   await cdp.evaluate(`(() => { const form = document.querySelector("#editorForm"); for (const [key, value] of Object.entries(${JSON.stringify(values)})) { const input = form.elements.namedItem(key); if (input.type === "checkbox") input.checked = value; else input.value = value; } form.requestSubmit(); })()`);
 }
 async function submitFile(field: string, name: string, content: string) {
@@ -519,13 +661,13 @@ function layoutAudit() {
   const problems = [];
   const coarse = matchMedia("(pointer:coarse)").matches;
   const minTarget = coarse ? 44 : 40;
-  const describe = (el: any) => `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}${typeof el.className === "string" && el.className.trim() ? `.${el.className.trim().split(/\s+/)[0]}` : ""}`;
-  const drawer: any = document.querySelector("#adminSidebar");
-  const dialog: any = document.querySelector("dialog[open]");
+  const describe = (el: Element) => `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}${typeof el.className === "string" && el.className.trim() ? `.${el.className.trim().split(/\s+/)[0]}` : ""}`;
+  const drawer = document.querySelector("#adminSidebar") as HTMLElement;
+  const dialog = document.querySelector("dialog[open]") as HTMLDialogElement | null;
   const scope = dialog || (document.body.classList.contains("nav-open") ? drawer : document.body);
-  const shown = (el: any) => {
+  const shown = (el: Element) => {
     if (!dialog && drawer.inert && drawer.contains(el)) return false; // a closed drawer is off screen
-    for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
+    for (let node: Element | null = el; node && node !== document.documentElement; node = node.parentElement) {
       const style = getComputedStyle(node);
       if (style.display === "none" || style.visibility === "hidden") return false;
     }
@@ -556,15 +698,15 @@ function layoutAudit() {
     if (el.classList.contains("icon-button") && box.width < minTarget - 0.5) problems.push(`${name} is ${Math.round(box.width)}px wide, ${minTarget}px needed`);
     if (box.left < -0.5 || box.right > innerWidth + 0.5) problems.push(`${name} sticks out of the ${innerWidth}px screen`);
   }
-  const scroller = (el: any) => {
-    for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
+  const scroller = (el: Element) => {
+    for (let node: Element | null = el.parentElement; node && node !== document.body; node = node.parentElement) {
       const style = getComputedStyle(node);
       if (style.overflowX !== "visible" || style.overflowY !== "visible") return node;
     }
     return document.body;
   };
   const targets = [...scope.querySelectorAll("button, a[href], input:not([type=hidden]), select, textarea, summary")].filter((el) => shown(el)
-    && !(el.tagName === "INPUT" && el.type === "checkbox" && el.closest("label.check-field")) && !(el.tagName === "A" && !el.classList.contains("button") && getComputedStyle(el).display === "inline"));
+    && !(el.tagName === "INPUT" && (el as HTMLInputElement).type === "checkbox" && el.closest("label.check-field")) && !(el.tagName === "A" && !el.classList.contains("button") && getComputedStyle(el).display === "inline"));
   for (let first = 0; first < targets.length; first++) {
     for (let second = first + 1; second < targets.length; second++) {
       const a = targets[first], b = targets[second];
@@ -581,7 +723,7 @@ function layoutAudit() {
   }
   if (dialog) {
     const box = dialog.getBoundingClientRect();
-    const footer = dialog.querySelector(".dialog-footer").getBoundingClientRect();
+    const footer = dialog.querySelector(".dialog-footer")!.getBoundingClientRect();
     if (box.top < -0.5 || box.bottom > innerHeight + 0.5) problems.push("the dialog does not fit the screen");
     if (footer.bottom > innerHeight + 0.5) problems.push("the dialog footer is below the fold");
   }
@@ -593,26 +735,26 @@ try {
     stdio: ["ignore", "ignore", "pipe"],
     env: { ...process.env, TEMP: profile, TMP: profile, TMPDIR: profile },
   });
-  let endpoint: any;
+  let endpoint!: string;
   try {
-    endpoint = await new Promise((resolve, reject) => {
+    endpoint = await new Promise<string>((resolve, reject) => {
       let output = "";
       const timeout = setTimeout(() => reject(new Error(`Browser start timed out: ${output.slice(-1000)}`)), 20000);
-      processHandle.once("error", (error: any) => { clearTimeout(timeout); reject(error); });
-      processHandle.once("exit", (code: any) => { clearTimeout(timeout); reject(new Error(`Browser exited ${code}: ${output.slice(-1000)}`)); });
-      processHandle.stderr.on("data", (chunk: any) => {
+      processHandle.once("error", (error: Error) => { clearTimeout(timeout); reject(error); });
+      processHandle.once("exit", (code: number | null) => { clearTimeout(timeout); reject(new Error(`Browser exited ${code}: ${output.slice(-1000)}`)); });
+      processHandle.stderr!.on("data", (chunk: Buffer) => {
         output += chunk;
         const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(output);
         if (match) { clearTimeout(timeout); resolve(match[1]); }
       });
     });
-  } catch (error: any) {
-    console.log(`ADMIN_BROWSER_UNAVAILABLE: ${browser} could not start: ${error.message}`);
+  } catch (error) {
+    console.log(`ADMIN_BROWSER_UNAVAILABLE: ${browser} could not start: ${(error as Error).message}`);
     process.exit(0);
   }
   const debuggerBase = endpoint.replace(/^ws:/, "http:").split("/devtools/")[0];
-  const targets = await (await fetch(`${debuggerBase}/json/list`)).json();
-  const page = targets.find((target: any) => target.type === "page");
+  const targets = await (await fetch(`${debuggerBase}/json/list`)).json() as AdminHarnessCdpTarget[];
+  const page = targets.find((target) => target.type === "page")!;
   const socket = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.addEventListener("open", resolve, { once: true }); socket.addEventListener("error", reject, { once: true }); });
   cdp = new CDP(socket);
@@ -677,7 +819,7 @@ try {
   await clickText("下一頁 →", "#detailContent");
   await waitFor('document.querySelectorAll("#detailContent tbody tr").length === 1');
   assert.match(await text("#detailContent"), /#101 結束／離開.*第 2 頁/s);
-  assert.equal(requests.filter((row) => row.path.endsWith("/watch-1/events")).at(-1).url.searchParams.get("offset"), "100");
+  assert.equal(requests.filter((row) => row.path.endsWith("/watch-1/events")).at(-1)!.url.searchParams.get("offset"), "100");
   await cdp.evaluate("closeDetail()");
   await clickText("詳情", "tbody tr:nth-child(4)");
   await waitFor('document.querySelector("#detailContent h3")?.textContent === "觀看事件時間軸"');
@@ -715,10 +857,10 @@ try {
   await cdp.evaluate("closeDetail()");
   await clickText("下一頁 →");
   await waitFor('document.querySelectorAll("tbody tr").length === 4');
-  assert.equal(requests.filter((row) => row.path === "/api/admin/activity").at(-1).url.searchParams.get("offset"), "25");
+  assert.equal(requests.filter((row) => row.path === "/api/admin/activity").at(-1)!.url.searchParams.get("offset"), "25");
   await cdp.evaluate('for (const [name,value] of Object.entries({type:"ai",owner:"anonymous",video_id:"video-1",q:"activity-model",from:"2026-06-15",to:"2026-06-15"})) document.querySelector(`.filter-bar [name=${name}]`).value=value; document.querySelector(".filter-bar").requestSubmit()');
   await waitFor('document.querySelectorAll("tbody tr").length === 1');
-  const activityQuery = requests.filter((row) => row.path === "/api/admin/activity").at(-1).url.searchParams;
+  const activityQuery = requests.filter((row) => row.path === "/api/admin/activity").at(-1)!.url.searchParams;
   for (const [name, value] of Object.entries({ type: "ai", owner: "anonymous", video_id: "video-1", q: "activity-model", from: "2026-06-15", to: "2026-06-15", offset: "0" })) assert.equal(activityQuery.get(name), value);
   const activityExport = new URL(await cdp.evaluate('document.querySelector("a[download]").href'));
   assert.equal(activityExport.pathname, "/api/admin/export/activity");
@@ -726,7 +868,7 @@ try {
   await cdp.evaluate("navigate('users')");
   await clickText("活動紀錄", "tbody tr:nth-child(2)");
   await waitFor('adminState.active === "activity" && document.querySelectorAll("tbody tr").length === 1');
-  const userActivityQuery = requests.filter((row) => row.path === "/api/admin/activity").at(-1).url.searchParams;
+  const userActivityQuery = requests.filter((row) => row.path === "/api/admin/activity").at(-1)!.url.searchParams;
   assert.equal(userActivityQuery.get("owner"), "user+tag@example.test");
   assert.equal(userActivityQuery.get("offset"), "0");
   for (const name of ["type", "video_id", "q", "from", "to"]) assert.equal(userActivityQuery.has(name), false, "user navigation clears unrelated filters");
@@ -734,7 +876,7 @@ try {
   await waitFor('document.querySelectorAll("tbody tr").length === 25');
   await clickText("使用者紀錄", "tbody tr:nth-child(2)");
   await waitFor('document.querySelectorAll("tbody tr").length === 1');
-  assert.equal(requests.filter((row) => row.path === "/api/admin/activity").at(-1).url.searchParams.get("owner"), "admin@example.test");
+  assert.equal(requests.filter((row) => row.path === "/api/admin/activity").at(-1)!.url.searchParams.get("owner"), "admin@example.test");
   await clickText("重設");
   await waitFor('document.querySelectorAll("tbody tr").length === 25');
 
@@ -760,7 +902,7 @@ try {
   await clickText("檢查最新版");
   await waitRequest((row) => row.path === "/api/admin/updates/check");
   await waitFor('document.querySelector(".update-status").textContent.includes("正在檢查更新")');
-  assert.deepEqual(lastMutation("/api/admin/updates/check").body, {});
+  assert.deepEqual(lastMutation("/api/admin/updates/check").body!, {});
   assert.equal(await cdp.evaluate('[...document.querySelectorAll("#pageContent button")].every(node => node.disabled)'), true);
   updateStatus = { ...updateBase, phase: "available", can_update: true, message: "已有新版本" };
   await waitFor('document.querySelector(".update-status").textContent.includes("已有新版本")');
@@ -774,7 +916,7 @@ try {
   assert.match(await text("#confirmDialog"), /切回舊容器不會還原資料庫/);
   await confirm();
   await waitFor('document.querySelector(".update-status").textContent.includes("正在更新容器")');
-  assert.deepEqual(lastMutation("/api/admin/updates/install").body, { confirm: "UPDATE", expected_image_id: updateBase.latest_image_id });
+  assert.deepEqual(lastMutation("/api/admin/updates/install").body!, { confirm: "UPDATE", expected_image_id: updateBase.latest_image_id });
   fault = { path: "/api/admin/updates", status: 503 };
   await waitFor('document.querySelector(".update-status").textContent.includes("正在等待重新啟動")');
   assert.equal(await cdp.evaluate('document.querySelector("#authGate").hidden'), true, "a restarting container does not sign out the admin");
@@ -807,7 +949,7 @@ try {
   await cdp.evaluate("closeDetail()");
   await clickText("確認");
   await waitFor("adminState.pending.size === 0");
-  assert.deepEqual(lastMutation("/api/admin/alerts/alert-1").body, { acknowledged: true });
+  assert.deepEqual(lastMutation("/api/admin/alerts/alert-1").body!, { acknowledged: true });
 
   await waitFor('document.querySelector("#pageContent").getAttribute("aria-busy") === "false"');
   await clickText("通知設定");
@@ -817,12 +959,12 @@ try {
   await submitEditor({ webhook_enabled: false });
   await editorClosed();
   const omittedUrl = lastMutation("/api/admin/alerts/settings");
-  assert.equal(Object.hasOwn(omittedUrl.body, "webhook_url"), false, "blank webhook field preserves the stored URL");
+  assert.equal(Object.hasOwn(omittedUrl.body!, "webhook_url"), false, "blank webhook field preserves the stored URL");
   await clickText("通知設定");
   await waitFor('document.querySelector("#editorDialog").open');
   await submitEditor({ webhook_enabled: false, clear_webhook_url: true });
   await editorClosed();
-  assert.equal(lastMutation("/api/admin/alerts/settings").body.webhook_url, "");
+  assert.equal(lastMutation("/api/admin/alerts/settings").body!.webhook_url, "");
   await clickText("通知設定");
   await waitFor('document.querySelector("#editorDialog").open');
   const beforeInvalidWebhook = requests.length;
@@ -852,7 +994,7 @@ try {
   await cdp.evaluate('document.querySelector("#createButton").click()');
   await confirm();
   await waitFor("adminState.pending.size === 0");
-  assert.deepEqual(lastMutation("/api/admin/backups").body, {});
+  assert.deepEqual(lastMutation("/api/admin/backups").body!, {});
   assert.equal(await cdp.evaluate('document.querySelector("#createButton").disabled'), true);
   assert.match(await text("#pageContent"), /進行中/);
   assert.equal(await cdp.evaluate('document.querySelectorAll(\'a[download][href*="/download"]\').length'), 0);
@@ -863,7 +1005,7 @@ try {
   await sleep(3200);
   assert.equal(requests.filter((row) => row.path === "/api/admin/backups").length, readsAfterLeaving);
   await cdp.evaluate("navigate('backups')");
-  backups.find((row) => row.id === "backup-created").status = "complete";
+  backups.find((row) => row.id === "backup-created")!.status = "complete";
   await waitFor('!document.querySelector("#createButton").disabled', "Backup completion is picked up without refreshing", 8000);
   assert.equal(await cdp.evaluate("adminState.backupTimer"), null);
   await clickText("驗證");
@@ -876,7 +1018,7 @@ try {
   await cdp.evaluate('document.querySelector("#createButton").click()');
   await confirm();
   await waitFor("adminState.pending.size === 0");
-  Object.assign(backups.find((row) => row.id === "backup-created"), { status: "failed", error: "預估備份大小超過設定上限。" });
+  Object.assign(backups.find((row) => row.id === "backup-created")!, { status: "failed", error: "預估備份大小超過設定上限。" });
   await waitFor('!document.querySelector("#createButton").disabled', "Failure stops polling and allows retry", 8000);
   assert.match(await text("#pageContent"), /預估備份大小超過設定上限/);
   assert.equal(await cdp.evaluate("adminState.backupTimer"), null);
@@ -888,12 +1030,12 @@ try {
   assert.equal(await cdp.evaluate('window.VidoraTime.zone()'), "Asia/Taipei", "An open editor blocks timezone changes");
   await submitEditor({ enabled: true, daily_utc: "04:05", retain_count: "5", max_archive_gib: "1" });
   await editorClosed();
-  assert.deepEqual(lastMutation("/api/admin/backups/settings").body, {
+  assert.deepEqual(lastMutation("/api/admin/backups/settings").body!, {
     enabled: true, daily_utc: "20:05", retain_count: 5, max_archive_bytes: 1024 ** 3,
   });
 
   await clickText("上傳備份");
-  const backupRows = await cdp.evaluate('[...document.querySelectorAll("tbody tr")].length');
+  const backupRows = await cdp.evaluate<number>('[...document.querySelectorAll("tbody tr")].length');
   await waitFor('document.querySelector("#editorDialog").open');
   assert.equal(await text("#editorTitle"), "上傳備份檔案");
   await submitFile("backup_file", "backup.zip", "VDBA-not-a-real-archive");
@@ -915,7 +1057,7 @@ try {
   await submitEditor({ confirm: "RESTORE", acknowledge_separate_secrets: true });
   await confirm();
   await editorClosed();
-  assert.deepEqual(lastMutation("/api/admin/backups/backup-1/restore").body, {
+  assert.deepEqual(lastMutation("/api/admin/backups/backup-1/restore").body!, {
     confirm: "RESTORE", acknowledge_separate_secrets: true,
   });
 
@@ -930,13 +1072,13 @@ try {
   await waitFor('document.querySelector("#editorDialog").open');
   await submitEditor({ service_id: "service-2", model: "priced-model", input_usd_per_million: "0.25", output_usd_per_million: "1.5" });
   await editorClosed();
-  assert.deepEqual(lastMutation("/api/admin/pricing").body, { service_id: "service-2", model: "priced-model", input_usd_per_million: "0.25", output_usd_per_million: "1.5" });
+  assert.deepEqual(lastMutation("/api/admin/pricing").body!, { service_id: "service-2", model: "priced-model", input_usd_per_million: "0.25", output_usd_per_million: "1.5" });
   await clickText("編輯");
   await waitFor('document.querySelector("#editorDialog").open');
   assert.equal(await cdp.evaluate('document.querySelector("#editor-service_id").disabled'), true);
   await submitEditor({ input_usd_per_million: "0.3", output_usd_per_million: "1.75" });
   await editorClosed();
-  assert.deepEqual(lastMutation("/api/admin/pricing/price-created").body, { service_id: "service-2", model: "priced-model", input_usd_per_million: "0.3", output_usd_per_million: "1.75" });
+  assert.deepEqual(lastMutation("/api/admin/pricing/price-created").body!, { service_id: "service-2", model: "priced-model", input_usd_per_million: "0.3", output_usd_per_million: "1.75" });
   await clickText("刪除");
   await confirm();
   await waitFor("adminState.pending.size === 0");
@@ -948,7 +1090,7 @@ try {
   await waitFor('document.querySelector("#editorDialog").open');
   await submitEditor({ global_usd: "20.5", warn_percent: "75", per_owner_usd: "user+tag@example.test=5\nother@example.test=3.25" });
   await editorClosed();
-  assert.deepEqual(lastMutation("/api/admin/budgets").body, {
+  assert.deepEqual(lastMutation("/api/admin/budgets").body!, {
     currency: "USD", global_usd: "20.5", per_owner_usd: { "user+tag@example.test": "5", "other@example.test": "3.25" }, warn_percent: "75", enforcement: "warn_only",
   });
 
@@ -977,7 +1119,7 @@ try {
   }
   session = operator;
   await reload();
-  const operatorNav = await cdp.evaluate("Object.fromEntries([...document.querySelectorAll('[data-section]')].map(link => [link.dataset.section, link.hidden]))");
+  const operatorNav = await cdp.evaluate<Record<string, boolean>>("Object.fromEntries([...document.querySelectorAll('[data-section]')].map(link => [link.dataset.section, link.hidden]))");
   for (const hidden of ["activity", "backups", "pricing", "budgets", "keys", "retention", "login-rate-limit", "updates"]) assert.equal(operatorNav[hidden], true, `operator cannot open ${hidden}`);
   for (const visible of ["overview", "users", "roles", "alerts", "costs", "quality"]) assert.equal(operatorNav[visible], false, `operator can open ${visible}`);
   await cdp.evaluate("navigate('alerts')");
@@ -1003,7 +1145,7 @@ try {
   const groupStart = requests.length;
   await cdp.evaluate('[...document.querySelectorAll(".usage-group")].find(node => node.querySelector(".usage-group-id").textContent === "video-1").querySelector("summary").click()');
   await waitFor('document.querySelectorAll(".usage-event").length === 20', "video group events load");
-  const groupRequest = requests.slice(groupStart).find((row) => row.path === "/api/admin/usage");
+  const groupRequest = requests.slice(groupStart).find((row) => row.path === "/api/admin/usage")!;
   assert.equal(groupRequest.url.searchParams.get("video_id"), "video-1");
   assert.equal(groupRequest.url.searchParams.get("limit"), "25");
   assert.match(await cdp.evaluate('[...document.querySelectorAll(".usage-group")].find(node => node.querySelector(".usage-group-id").textContent === "video-1").textContent'), /已載入 20 \/ 20 筆事件/);
@@ -1015,7 +1157,7 @@ try {
   const orphanStart = requests.length;
   await cdp.evaluate('[...document.querySelectorAll(".usage-group")].find(node => node.querySelector(".usage-group-id").textContent === "未指定影片").querySelector("summary").click()');
   await waitFor('document.querySelectorAll(".usage-event").length === 21', "orphan group events load");
-  assert.equal(requests.slice(orphanStart).find((row) => row.path === "/api/admin/usage").url.searchParams.get("video_id"), "__none__");
+  assert.equal(requests.slice(orphanStart).find((row) => row.path === "/api/admin/usage")!.url.searchParams.get("video_id"), "__none__");
   await cdp.evaluate('document.querySelector(".filter-bar [name=from]").value="2026-06-20"; document.querySelector(".filter-bar [name=to]").value="2026-06-01"; document.querySelector(".filter-bar").requestSubmit()');
   assert.match(await text(".filter-validation"), /起始日期不能晚於結束日期/);
   await cdp.evaluate('document.querySelector(".filter-bar [name=owner]").value="user+tag@example.test"; document.querySelector(".filter-bar [name=q]").value="test&model"; document.querySelector(".filter-bar [name=from]").value="2026-06-01"; document.querySelector(".filter-bar [name=to]").value="2026-06-30"; document.querySelector(".filter-bar").requestSubmit()');
@@ -1036,18 +1178,18 @@ try {
   assert.match(await text(".list-summary"), /共 124 個影片 · 28 筆請求 · 顯示 1–25 個影片/);
   await clickText("下一頁 →");
   await waitFor('document.querySelector(".list-summary").textContent.includes("26–50")', "grouped pagination page two");
-  assert.equal(requests.filter((row) => row.path === "/api/admin/usage" && row.url.searchParams.get("group") === "video").at(-1).url.searchParams.get("offset"), "25");
+  assert.equal(requests.filter((row) => row.path === "/api/admin/usage" && row.url.searchParams.get("group") === "video").at(-1)!.url.searchParams.get("offset"), "25");
   usageGroupPaging = false;
 
   await cdp.evaluate("(async () => { await navigate('users'); openUserEditor(); })()");
   await submitEditor({ email: "new@example.test", display_name: "新使用者", monthly_limit: "" });
   await editorClosed();
-  assert.equal(lastMutation("/api/admin/users").body.monthly_limit, null);
-  assert.equal(Object.hasOwn(lastMutation("/api/admin/users").body, "is_admin"), false);
+  assert.equal(lastMutation("/api/admin/users").body!.monthly_limit, null);
+  assert.equal(Object.hasOwn(lastMutation("/api/admin/users").body!, "is_admin"), false);
   await cdp.evaluate("openUserEditor()");
   await submitEditor({ email: "blocked@example.test", monthly_limit: "0" });
   await editorClosed();
-  assert.equal(lastMutation("/api/admin/users").body.monthly_limit, 0);
+  assert.equal(lastMutation("/api/admin/users").body!.monthly_limit, 0);
   await clickText("編輯");
   assert.equal(await cdp.evaluate('document.querySelector("#editorForm [name=enabled]").disabled'), true, "admin cannot be disabled");
   assert.equal(await cdp.evaluate('document.querySelector("#editorForm [name=email]").disabled'), true);
@@ -1065,7 +1207,7 @@ try {
   await waitRequest((row) => row.path === userPath && row.method === "PUT");
   assert.equal(await cdp.evaluate('document.querySelector("#editorForm [name=display_name]").disabled'), true, "save freezes editable fields");
   await editorClosed();
-  assert.equal(lastMutation(userPath).body.enabled, false);
+  assert.equal(lastMutation(userPath).body!.enabled, false);
   await clickText("撤銷登入");
   await confirm(false);
   await waitFor("adminState.pending.size === 0");
@@ -1080,12 +1222,12 @@ try {
   await cdp.evaluate("openKeyEditor()");
   await submitEditor({ name: "新的金鑰", secret: "new-test-secret" });
   await editorClosed();
-  assert.equal(lastMutation("/api/admin/keys").body.secret, "new-test-secret");
+  assert.equal(lastMutation("/api/admin/keys").body!.secret, "new-test-secret");
   assert.equal(await cdp.evaluate('document.body.textContent.includes("new-test-secret")'), false);
   await clickText("編輯 / 輪替");
   await submitEditor({ name: "更新名稱", secret: "" });
   await editorClosed();
-  assert.equal(Object.hasOwn(lastMutation("/api/admin/keys/key-1").body, "secret"), false, "blank rotation leaves existing secret unchanged");
+  assert.equal(Object.hasOwn(lastMutation("/api/admin/keys/key-1").body!, "secret"), false, "blank rotation leaves existing secret unchanged");
   const environmentRow = await cdp.evaluate('[...document.querySelectorAll("tbody tr")].find(row => row.textContent.includes("環境對話金鑰")).querySelectorAll("button").length');
   assert.equal(environmentRow, 0, "environment key metadata is read-only");
   fault = { path: "/api/admin/keys/key-1", method: "DELETE", status: 409, payload: { error: "金鑰使用中，請先解除綁定" } };
@@ -1094,7 +1236,7 @@ try {
   await waitFor('!document.querySelector("#pageNotice").hidden');
   assert.match(await text("#pageNotice"), /金鑰使用中/);
   assert.equal(lastMutation("/api/admin/keys/key-1").headers["content-type"], "application/json");
-  assert.equal(lastMutation("/api/admin/keys/key-1").body, undefined);
+  assert.equal(lastMutation("/api/admin/keys/key-1").body!, undefined);
 
   await cdp.evaluate("navigate('services')");
   assert.match(await text("#pageContent"), /不會自動改回環境服務/);
@@ -1110,7 +1252,7 @@ try {
   await clickEditorButton("讀取可用模型");
   await waitRequest((row, index) => index >= catalogueStart && row.path === "/api/admin/services/models");
   await waitFor('!document.querySelector("#editor-model-options").disabled', "model catalogue is populated");
-  const catalogueRequest = requests.slice(catalogueStart).find((row) => row.path === "/api/admin/services/models");
+  const catalogueRequest = requests.slice(catalogueStart).find((row) => row.path === "/api/admin/services/models")!;
   assert.equal(catalogueRequest.method, "POST");
   assert.deepEqual(catalogueRequest.body, { base_url: "https://managed.example.test/v1", protocol: "auto", kind: "transcription", key_id: "key-1" });
   assert.equal(catalogueRequest.headers["content-type"], "application/json");
@@ -1127,9 +1269,9 @@ try {
   await clickEditorButton("讀取可用模型");
   await waitRequest((row, index) => index >= temporaryStart && row.path === "/api/admin/services/models");
   await waitFor('!document.querySelector("#editor-model-options").disabled', "temporary-key model catalogue is populated");
-  const temporaryRequest = requests.slice(temporaryStart).find((row) => row.path === "/api/admin/services/models");
-  assert.equal(temporaryRequest.body.secret, "temporary-key-not-stored");
-  assert.equal(temporaryRequest.body.kind, "transcription");
+  const temporaryRequest = requests.slice(temporaryStart).find((row) => row.path === "/api/admin/services/models")!;
+  assert.equal(temporaryRequest.body!.secret, "temporary-key-not-stored");
+  assert.equal(temporaryRequest.body!.kind, "transcription");
   assert.equal(await cdp.evaluate('document.body.textContent.includes("temporary-key-not-stored")'), false);
   assert.equal(await cdp.evaluate('document.querySelector("#editor-model-options").value'), "picked-model");
   await cdp.evaluate(`(() => { const select = document.querySelector("#editor-kind"); select.value = "chat"; select.dispatchEvent(new Event("change")); })()`);
@@ -1140,8 +1282,8 @@ try {
   await clickEditorButton("讀取可用模型");
   await waitRequest((row, index) => index >= chatCatalogueStart && row.path === "/api/admin/services/models");
   await waitFor('!document.querySelector("#editor-model-options").disabled', "chat model catalogue is populated");
-  const chatRequest = requests.slice(chatCatalogueStart).find((row) => row.path === "/api/admin/services/models");
-  assert.equal(chatRequest.body.kind, "chat", "the picker re-reads models for the selected service kind");
+  const chatRequest = requests.slice(chatCatalogueStart).find((row) => row.path === "/api/admin/services/models")!;
+  assert.equal(chatRequest.body!.kind, "chat", "the picker re-reads models for the selected service kind");
   assert.match(await text(".model-status"), /適用於對話的模型/);
   assert.equal(await cdp.evaluate('JSON.stringify([...document.querySelectorAll("#editor-model-options optgroup")].map((group) => group.label))'), JSON.stringify(["適用於對話", "其他模型（用途未確認，請自行判斷）"]));
   await cdp.evaluate(`(() => { const select = document.querySelector("#editor-kind"); select.value = "transcription"; select.dispatchEvent(new Event("change")); })()`);
@@ -1166,10 +1308,10 @@ try {
   await submitEditor({ base_url: "http://100.110.146.34:8317/v1", name: "自訂轉錄", key_id: "key-1" });
   await confirm();
   await editorClosed();
-  assert.equal(lastMutation("/api/admin/services").body.base_url, "http://100.110.146.34:8317/v1", "private HTTP endpoints are saved");
-  assert.equal(lastMutation("/api/admin/services").body.kind, "transcription");
-  assert.equal(Object.hasOwn(lastMutation("/api/admin/services").body, "read_only"), false);
-  assert.equal(lastMutation("/api/admin/services").body.protocol, "auto", "protocol defaults to auto");
+  assert.equal(lastMutation("/api/admin/services").body!.base_url, "http://100.110.146.34:8317/v1", "private HTTP endpoints are saved");
+  assert.equal(lastMutation("/api/admin/services").body!.kind, "transcription");
+  assert.equal(Object.hasOwn(lastMutation("/api/admin/services").body!, "read_only"), false);
+  assert.equal(lastMutation("/api/admin/services").body!.protocol, "auto", "protocol defaults to auto");
   keyPaging = false;
   await clickText("編輯");
   await waitFor('document.querySelector("#editorDialog").open');
@@ -1232,10 +1374,10 @@ try {
   await cdp.evaluate("navigate('errors')");
   await cdp.evaluate('document.querySelector(".filter-bar [name=resolved]").value="0"; document.querySelector(".filter-bar").requestSubmit()');
   await waitFor('document.querySelector(".list-summary") !== null');
-  assert.equal(requests.filter((row) => row.path === "/api/admin/errors").at(-1).url.searchParams.get("resolved"), "0");
+  assert.equal(requests.filter((row) => row.path === "/api/admin/errors").at(-1)!.url.searchParams.get("resolved"), "0");
   await clickText("標記已處理");
   await waitFor("adminState.pending.size === 0");
-  assert.equal(lastMutation("/api/admin/errors/error-1").body.resolved, true);
+  assert.equal(lastMutation("/api/admin/errors/error-1").body!.resolved, true);
   assert.equal(await cdp.evaluate('document.querySelector(".empty-state") !== null'), true);
 
   await cdp.evaluate("navigate('jobs')");
@@ -1244,14 +1386,14 @@ try {
   assert.equal(await cdp.evaluate('document.querySelector("#editor-transcription_retry_count").value'), "3");
   await submitEditor({ transcription_retry_count: "2", transcription_retry_delay_seconds: "45" });
   await editorClosed();
-  assert.deepEqual(lastMutation("/api/admin/transcription-retries").body, {
+  assert.deepEqual(lastMutation("/api/admin/transcription-retries").body!, {
     transcription_retry_count: 2, transcription_retry_delay_seconds: 45,
   });
   await clickText("詳情 / 日誌");
   await waitFor('document.querySelectorAll(".log-list li").length === 100');
   await clickText("載入較後的日誌", "#detailContent");
   await waitFor('document.querySelectorAll(".log-list li").length === 102');
-  assert.equal(requests.filter((row) => /\/logs$/.test(row.path)).at(-1).url.searchParams.get("after"), "100");
+  assert.equal(requests.filter((row) => /\/logs$/.test(row.path)).at(-1)!.url.searchParams.get("after"), "100");
   await cdp.evaluate("closeDetail()");
   await clickText("取消");
   await confirm();
@@ -1266,7 +1408,7 @@ try {
   assert.equal(await cdp.evaluate('document.querySelector("#login-limit-attempts").value'), "10");
   await cdp.evaluate('document.querySelector("#login-limit-attempts").value="5"; document.querySelector(".retention-form").requestSubmit(); document.querySelector(".retention-form").requestSubmit()');
   await waitFor('!document.querySelector(".retention-form button").disabled');
-  assert.equal(lastMutation("/api/admin/login-rate-limit").body.attempts, 5);
+  assert.equal(lastMutation("/api/admin/login-rate-limit").body!.attempts, 5);
   assert.equal(requests.filter((row) => row.path === "/api/admin/login-rate-limit" && row.method === "PUT").length, 1, "login policy blocks duplicate submissions");
   await cdp.evaluate("loadSection()");
   assert.equal(await cdp.evaluate('document.querySelector("#login-limit-attempts").value'), "5");
@@ -1282,7 +1424,7 @@ try {
   assert.equal(await cdp.evaluate('document.querySelector("#retention-usage_days").disabled'), true);
   await confirm();
   await waitFor('!adminState.retentionBusy && !adminState.retentionDirty && document.querySelector("#retention-usage_days").value === "60"');
-  assert.equal(lastMutation("/api/admin/retention").body.usage_days, 60);
+  assert.equal(lastMutation("/api/admin/retention").body!.usage_days, 60);
   await clickText("立即清理過期紀錄");
   await confirm();
   await waitFor("!adminState.retentionBusy");
