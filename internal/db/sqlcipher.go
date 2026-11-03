@@ -68,6 +68,12 @@ func register() {
 					"PRAGMA cipher_memory_security = ON",
 					"PRAGMA temp_store = MEMORY",
 					"PRAGMA foreign_keys = ON",
+					// Wait out a concurrent writer (the archive tool opens the
+					// same file) instead of failing a statement immediately.
+					"PRAGMA busy_timeout = 5000",
+					// 8 MiB of page cache keeps hot transcript and cue pages
+					// out of the per-query cipher round trips.
+					"PRAGMA cache_size = -8000",
 				} {
 					if _, err := conn.Exec(pragma, nil); err != nil {
 						return err
@@ -114,6 +120,18 @@ func Open(ctx context.Context, path string, key []byte, options Options) (*sql.D
 	if err := handle.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master").Scan(&objects); err != nil {
 		handle.Close()
 		return nil, ErrUnavailable
+	}
+	// WAL keeps writers from blocking readers and collapses the per-commit
+	// fsync of the rollback journal into an append. The mode persists in the
+	// file, so later read-only connections inherit it. Two cases skip the
+	// switch: read-only opens (switching needs write access), and databases
+	// without content — a connection that never wrote must leave a
+	// zero-length file so the next open can refuse it. A failure here
+	// degrades to the slower defaults instead of refusing to start.
+	if !options.ReadOnly && objects > 0 {
+		if _, err := handle.ExecContext(ctx, "PRAGMA journal_mode = WAL"); err == nil {
+			_, _ = handle.ExecContext(ctx, "PRAGMA synchronous = NORMAL")
+		}
 	}
 	if options.ReadOnly {
 		if _, err := handle.ExecContext(ctx, "PRAGMA query_only = ON"); err != nil {

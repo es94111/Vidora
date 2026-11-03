@@ -154,12 +154,25 @@ func TestVerifyAndJournalModeReportRealState(t *testing.T) {
 	if err != nil || !strings.HasPrefix(version, "4.") {
 		t.Fatalf("CipherVersion=%q err=%v", version, err)
 	}
-	mode, err := db.JournalMode(ctx, handle)
-	if err != nil || mode != "delete" {
+	// The journal switch needs existing content: an untouched database must
+	// stay zero-length, which the unused-database test pins separately.
+	if _, err := handle.ExecContext(ctx, "CREATE TABLE t (id INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	handle.Close()
+	used, err := db.Open(ctx, path, key(t, testKey), db.Options{})
+	if err != nil {
+		t.Fatalf("reopen used database: %v", err)
+	}
+	defer used.Close()
+	// Read-write opens of a used database switch it to WAL so writers never
+	// block readers; the mode persists in the file and reports back here.
+	mode, err := db.JournalMode(ctx, used)
+	if err != nil || mode != "wal" {
 		t.Fatalf("JournalMode=%q err=%v", mode, err)
 	}
 	var foreignKeys int
-	if err := handle.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&foreignKeys); err != nil || foreignKeys != 1 {
+	if err := used.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&foreignKeys); err != nil || foreignKeys != 1 {
 		t.Fatalf("foreign_keys=%d err=%v", foreignKeys, err)
 	}
 }

@@ -84,20 +84,32 @@ func refreshSegmentTranslationText(tx *sql.Tx, videoID string, sourceIDs []int64
 		return err
 	}
 	rows.Close()
+	// One pass over the cues builds each segment's text in cue order; the
+	// previous nested scan walked every cue for every segment.
+	wanted := make(map[int64]bool, len(sourceIDs))
 	for _, segmentID := range sourceIDs {
-		var builder strings.Builder
-		for _, cue := range cues {
-			for _, covered := range cue.IDs {
-				if covered == segmentID {
-					builder.WriteString(cue.Text)
-					break
-				}
+		wanted[segmentID] = true
+	}
+	parts := make(map[int64][]string, len(sourceIDs))
+	for _, cue := range cues {
+		covered := make(map[int64]bool, len(cue.IDs))
+		for _, id := range cue.IDs {
+			if covered[id] || !wanted[id] {
+				continue
 			}
+			covered[id] = true
+			parts[id] = append(parts[id], cue.Text)
 		}
-		text := clipRunes(builder.String(), 10000)
-		if _, err := tx.Exec(
-			"UPDATE transcript_segments SET translated_text = ? WHERE video_id = ? AND id = ?",
-			text, videoID, segmentID); err != nil {
+	}
+	update, err := tx.Prepare(
+		"UPDATE transcript_segments SET translated_text = ? WHERE video_id = ? AND id = ?")
+	if err != nil {
+		return err
+	}
+	defer update.Close()
+	for _, segmentID := range sourceIDs {
+		text := clipRunes(strings.Join(parts[segmentID], ""), 10000)
+		if _, err := update.Exec(text, videoID, segmentID); err != nil {
 			return err
 		}
 	}

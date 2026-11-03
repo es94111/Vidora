@@ -3091,12 +3091,40 @@ function renderTranslationCues(query = "") {
   return matches.length;
 }
 
+const visibleIntervals = new Map<number, () => void>();
+
+function setVisibleInterval(fn: () => void, ms: number): number {
+  const id = setInterval(() => { if (!document.hidden) fn(); }, ms) as unknown as number;
+  visibleIntervals.set(id, fn);
+  return id;
+}
+
+function clearVisibleInterval(id: number | null | undefined) {
+  if (id == null) return;
+  visibleIntervals.delete(id);
+  clearInterval(id);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  visibleIntervals.forEach((fn) => fn());
+});
+
+function debounced(fn: () => void, ms: number): () => void {
+  let timer: number | undefined;
+  return () => {
+    clearTimeout(timer);
+    timer = setTimeout(fn, ms) as unknown as number;
+  };
+}
+
 function renderTranscript() {
   const segments = activeSegments();
   const translationCues = activeTranslationCues();
   const query = $<HTMLInputElement>("#transcriptSearch").value.trim();
+  const lowerQuery = query.toLocaleLowerCase();
   const filtered = query
-    ? segments.filter((item: AppSegment) => `${item.speaker || ""} ${item.source_text} ${translationCues.length ? "" : item.translated_text}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+    ? segments.filter((item: AppSegment) => `${item.speaker || ""} ${item.source_text} ${translationCues.length ? "" : item.translated_text}`.toLocaleLowerCase().includes(lowerQuery))
     : segments;
   $<HTMLSpanElement>("#segmentCount").textContent = segments.length as unknown as string;
   $<HTMLDivElement>("#transcriptEmpty").hidden = segments.length > 0;
@@ -5307,12 +5335,12 @@ function tickElapsedLabels() {
 async function openJobCenter() {
   openDialogById("#jobCenterDialog", $<HTMLButtonElement>("#openJobCenterButton"));
   await refreshJobs();
-  clearInterval(state.jobCenterTimer!);
-  state.jobCenterTimer = setInterval(refreshJobs, 3000);
+  clearVisibleInterval(state.jobCenterTimer);
+  state.jobCenterTimer = setVisibleInterval(refreshJobs, 3000);
 }
 
 function closeJobCenter() {
-  clearInterval(state.jobCenterTimer!);
+  clearVisibleInterval(state.jobCenterTimer);
   state.jobCenterTimer = null;
   closeDialogById("#jobCenterDialog");
 }
@@ -6043,7 +6071,7 @@ function wireEvents() {
   $<HTMLButtonElement>("#transcribeFromMenuButton").addEventListener("click", (event) => runTranscription(event.currentTarget));
   $<HTMLButtonElement>("#processVideoButton").addEventListener("click", startVideoProcessing);
   $<HTMLButtonElement>("#translateButton").addEventListener("click", runTranslation);
-  $<HTMLInputElement>("#transcriptSearch").addEventListener("input", renderTranscript);
+  $<HTMLInputElement>("#transcriptSearch").addEventListener("input", debounced(renderTranscript, 200));
   $<HTMLVideoElement>("#videoPlayer").addEventListener("timeupdate", () => {
     updateAskTimeBadge();
     schedulePlaybackProgress();
@@ -6140,9 +6168,10 @@ function wireEvents() {
     state.archived = true; state.currentFolderId = null;
     try { await refreshVideos(); } catch (error: unknown) { notify((error as Error).message); }
   });
+  const renderLibrarySearch = debounced(() => { renderFolderNav(); renderVideoNav(); }, 150);
   $<HTMLInputElement>("#librarySearch").addEventListener("input", (event) => {
     state.search = (event.target as HTMLInputElement).value;
-    renderFolderNav(); renderVideoNav();
+    renderLibrarySearch();
   });
   $<HTMLButtonElement>("#bulkMoveButton").addEventListener("click", moveSelectedVideos);
   $<HTMLButtonElement>("#clearVideoSelection").addEventListener("click", () => { state.selectedVideoIds.clear(); renderVideoNav(); });
@@ -6348,7 +6377,7 @@ function wireEvents() {
   $<HTMLButtonElement>("#refreshJobsButton").addEventListener("click", () => refreshJobs());
   $<HTMLButtonElement>("#closeJobCenterButton").addEventListener("click", closeJobCenter);
   $<HTMLDialogElement>("#jobCenterDialog").addEventListener("close", () => {
-    clearInterval(state.jobCenterTimer!);
+    clearVisibleInterval(state.jobCenterTimer);
     state.jobCenterTimer = null;
   });
   $<HTMLButtonElement>("#closeFolderDialogButton").addEventListener("click", () => closeDialogById("#folderDialog"));
@@ -6792,11 +6821,11 @@ async function bootstrap() {
     const authError = new URLSearchParams(window.location.search).get("auth_error");
     if (authError) notify(authError === "cancelled" ? "已取消 Google 登入" : "Google 登入未完成");
     if (!await openVideoFromHash() && !await restoreLibrarySelection()) await refreshVideos(null);
-    clearInterval(state.processingTimer!);
-    state.processingTimer = setInterval(refreshProcessingStatus, 2500);
+    clearVisibleInterval(state.processingTimer);
+    state.processingTimer = setVisibleInterval(refreshProcessingStatus, 2500);
     refreshProcessingStatus();
-    clearInterval(state.jobBadgeTimer!);
-    state.jobBadgeTimer = setInterval(refreshJobBadge, 10000);
+    clearVisibleInterval(state.jobBadgeTimer);
+    state.jobBadgeTimer = setVisibleInterval(refreshJobBadge, 10000);
     refreshJobBadge();
     clearInterval(state.elapsedTimer!);
     state.elapsedTimer = setInterval(tickElapsedLabels, 1000);

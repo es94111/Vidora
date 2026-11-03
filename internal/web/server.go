@@ -8,7 +8,9 @@ package web
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -20,7 +22,9 @@ import (
 	"path"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/es94111/vidora/internal/account"
@@ -184,6 +188,8 @@ type Server struct {
 	logger                 *slog.Logger
 	mux                    *http.ServeMux
 	handler                http.Handler
+	assetMu                sync.Mutex
+	assets                 map[string]*cachedAsset
 }
 
 // New validates the options and builds the router.
@@ -256,6 +262,7 @@ func New(options Options) (*Server, error) {
 		dataDir:                options.DataDir,
 		logger:                 logger,
 		mux:                    http.NewServeMux(),
+		assets:                 map[string]*cachedAsset{},
 	}
 	if server.version == "" {
 		server.version = version.Version
@@ -401,6 +408,128 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	s.serveFile(w, r, filepath.Join(s.staticDir, filepath.FromSlash(strings.TrimPrefix(clean, "/"))))
 }
 
+// cachedAsset is an in-memory copy of one static file: the served body plus a
+// precompressed variant. It is refreshed whenever the file's size or mtime
+// changes, so an edited file still shows up on the next request.
+type cachedAsset struct {
+	size     int64
+	modTime  time.Time
+	etag     string
+	etagGzip string
+	body     []byte
+	gzipped  []byte // nil when the type is not worth compressing
+}
+
+// loadAsset reads a static file through the in-memory cache and keeps a gzip
+// variant of compressible types ready, so repeat hits avoid both the disk read
+// and the per-request compression.
+func (s *Server) loadAsset(resolved string, info os.FileInfo) (*cachedAsset, error) {
+	s.assetMu.Lock()
+	defer s.assetMu.Unlock()
+	if cached, ok := s.assets[resolved]; ok &&
+		cached.size == info.Size() && cached.modTime.Equal(info.ModTime()) {
+		return cached, nil
+	}
+	body, err := os.ReadFile(resolved)
+	if err != nil {
+		return nil, err
+	}
+	extension := strings.ToLower(filepath.Ext(resolved))
+	if extension == ".html" {
+		body = bytes.ReplaceAll(body, []byte(revisionPlaceholder), []byte(s.revision))
+		if info.Name() == "index.html" {
+			body = bytes.ReplaceAll(body, []byte(versionPlaceholder), []byte(s.version))
+		}
+	}
+	asset := &cachedAsset{
+		size:    info.Size(),
+		modTime: info.ModTime(),
+		etag:    contentETag(body),
+		body:    body,
+	}
+	if compressibleExtension(extension) && len(body) > 512 {
+		var compressed bytes.Buffer
+		writer, err := gzip.NewWriterLevel(&compressed, gzip.BestCompression)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := writer.Write(body); err != nil {
+			return nil, err
+		}
+		if err := writer.Close(); err != nil {
+			return nil, err
+		}
+		asset.gzipped = compressed.Bytes()
+		// Each representation carries its own ETag so a revalidation can
+		// never confirm one variant with the other's fingerprint.
+		asset.etagGzip = contentETag(asset.gzipped)
+	}
+	s.assets[resolved] = asset
+	return asset, nil
+}
+
+// contentETag fingerprints a served body for If-None-Match revalidation.
+func contentETag(body []byte) string {
+	digest := sha256.Sum256(body)
+	return `"` + hex.EncodeToString(digest[:8]) + `"`
+}
+
+// compressibleExtension lists text types gzip shrinks meaningfully; media and
+// already-compressed formats stay untouched.
+func compressibleExtension(extension string) bool {
+	switch extension {
+	case ".html", ".css", ".js", ".mjs", ".json", ".svg", ".txt", ".map",
+		".xml", ".webmanifest", ".vtt", ".srt", ".ass":
+		return true
+	}
+	return false
+}
+
+// acceptsGzip reports whether the request allows a gzip-encoded response,
+// honouring explicit q=0 rejection.
+func acceptsGzip(r *http.Request) bool {
+	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+		name, parameters, _ := strings.Cut(strings.TrimSpace(part), ";")
+		token := strings.TrimSpace(name)
+		if !strings.EqualFold(token, "gzip") && token != "*" {
+			continue
+		}
+		quality := 1.0
+		for _, parameter := range strings.Split(parameters, ";") {
+			name, value, found := strings.Cut(strings.TrimSpace(parameter), "=")
+			if !found || !strings.EqualFold(name, "q") {
+				continue
+			}
+			if parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil {
+				quality = parsed
+			}
+		}
+		return quality > 0
+	}
+	return false
+}
+
+// matchesETag reports whether an If-None-Match header names one of the etags
+// using the weak comparison RFC 9110 prescribes for If-None-Match.
+func matchesETag(header string, etags ...string) bool {
+	if header == "" {
+		return false
+	}
+	for _, candidate := range strings.Split(header, ",") {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "*" {
+			return true
+		}
+		candidate = strings.TrimPrefix(candidate, "W/")
+		for _, etag := range etags {
+			if candidate == etag {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, candidate string) {
 	resolved, err := filepath.EvalSymlinks(candidate)
 	if err != nil {
@@ -416,7 +545,7 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, candidate str
 		s.writeError(w, http.StatusNotFound, MessageStaticNotFound)
 		return
 	}
-	body, err := os.ReadFile(resolved)
+	asset, err := s.loadAsset(resolved, info)
 	if err != nil {
 		s.logger.Error("讀取靜態檔案失敗", "path", resolved, "error", err)
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
@@ -424,16 +553,9 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, candidate str
 	}
 
 	extension := strings.ToLower(filepath.Ext(resolved))
-	if extension == ".html" {
-		body = bytes.ReplaceAll(body, []byte(revisionPlaceholder), []byte(s.revision))
-		if info.Name() == "index.html" {
-			body = bytes.ReplaceAll(body, []byte(versionPlaceholder), []byte(s.version))
-		}
-	}
-
 	contentType := mime.TypeByExtension(extension)
 	if contentType == "" {
-		contentType = http.DetectContentType(body)
+		contentType = http.DetectContentType(asset.body)
 	}
 	if mediaType, params, err := mime.ParseMediaType(contentType); err == nil {
 		if _, ok := params["charset"]; !ok &&
@@ -446,9 +568,26 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, candidate str
 	if extension == ".html" {
 		cacheControl = "no-store"
 	}
+	body := asset.body
+	etag := asset.etag
+	useGzip := asset.gzipped != nil && acceptsGzip(r)
+	if asset.gzipped != nil {
+		w.Header().Add("Vary", "Accept-Encoding")
+	}
+	if useGzip {
+		body = asset.gzipped
+		etag = asset.etagGzip
+		w.Header().Set("Content-Encoding", "gzip")
+	}
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(body)))
 	w.Header().Set("Cache-Control", cacheControl)
+	w.Header().Set("ETag", etag)
+	if matchesETag(r.Header.Get("If-None-Match"), asset.etag, asset.etagGzip) {
+		// The body is unchanged; headers alone finish the revalidation.
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(body)))
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(body)
@@ -484,10 +623,69 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	_, _ = w.Write(body)
 }
 
+// compressJSON gzip-compresses application/json responses when the client
+// accepts gzip. The decision is made at WriteHeader, after the JSON envelope
+// writer has set Content-Type; every other content type streams through
+// untouched so media ranges and websocket upgrades keep their bytes.
+type compressJSON struct {
+	http.ResponseWriter
+	acceptsGzip bool
+	gzipWriter  *gzip.Writer
+	wroteHeader bool
+}
+
+func (c *compressJSON) WriteHeader(status int) {
+	if c.wroteHeader {
+		return
+	}
+	c.wroteHeader = true
+	mediaType, _, _ := mime.ParseMediaType(c.Header().Get("Content-Type"))
+	if mediaType == "application/json" {
+		c.Header().Add("Vary", "Accept-Encoding")
+		if status == http.StatusOK && c.acceptsGzip && c.Header().Get("Content-Encoding") == "" {
+			// The compressed length differs from writeJSON's; chunked
+			// transfer sizes the response instead.
+			c.Header().Del("Content-Length")
+			c.Header().Set("Content-Encoding", "gzip")
+			c.gzipWriter = gzip.NewWriter(c.ResponseWriter)
+		}
+	}
+	c.ResponseWriter.WriteHeader(status)
+}
+
+func (c *compressJSON) Write(body []byte) (int, error) {
+	if !c.wroteHeader {
+		c.WriteHeader(http.StatusOK)
+	}
+	if c.gzipWriter != nil {
+		if _, err := c.gzipWriter.Write(body); err != nil {
+			return 0, err
+		}
+		return len(body), nil
+	}
+	return c.ResponseWriter.Write(body)
+}
+
+// Close flushes a pending gzip stream once the handler chain has returned.
+func (c *compressJSON) Close() {
+	if c.gzipWriter != nil {
+		_ = c.gzipWriter.Close()
+	}
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer, which is
+// how websocket upgrades hijack the connection.
+func (c *compressJSON) Unwrap() http.ResponseWriter { return c.ResponseWriter }
+
 func (s *Server) withMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
-		recorder := &statusRecorder{ResponseWriter: w}
+		compressor := &compressJSON{ResponseWriter: w, acceptsGzip: acceptsGzip(r)}
+		recorder := &statusRecorder{ResponseWriter: compressor}
+		// Registered first so it runs last: the recovery below may still write
+		// the JSON error envelope, which must reach the gzip stream before it
+		// closes.
+		defer compressor.Close()
 		defer func() {
 			recovered := recover()
 			if recovered != nil {

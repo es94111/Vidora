@@ -708,34 +708,12 @@ func dedupeWarnings(warnings []LayoutWarning) []LayoutWarning {
 	return result
 }
 
-func compareCuts(left, right []int) int {
-	length := len(left)
-	if len(right) < length {
-		length = len(right)
-	}
-	for index := 0; index < length; index++ {
-		if left[index] < right[index] {
-			return -1
-		}
-		if left[index] > right[index] {
-			return 1
-		}
-	}
-	switch {
-	case len(left) < len(right):
-		return -1
-	case len(left) > len(right):
-		return 1
-	}
-	return 0
-}
-
 type dpChoice struct {
 	overflow   int
 	lines      int
 	negQuality float64
 	deficit    float64
-	cuts       []int
+	boundary   int
 }
 
 func (item dpChoice) less(other dpChoice) bool {
@@ -751,7 +729,11 @@ func (item dpChoice) less(other dpChoice) bool {
 	if item.deficit != other.deficit {
 		return item.deficit < other.deficit
 	}
-	return compareCuts(item.cuts, other.cuts) < 0
+	// The cut lists the old tie-break compared always started with their
+	// distinct transition boundary, so the first element decided every tie.
+	// Comparing boundaries directly is the same ordering without building the
+	// lists.
+	return item.boundary < other.boundary
 }
 
 func chooseIntervalCuts(clusters []string, start, end int, maxWidth *float64, measure func(string) float64, protected []protectedRange) ([]int, []LayoutWarning) {
@@ -771,17 +753,17 @@ func chooseIntervalCuts(clusters []string, start, end int, maxWidth *float64, me
 
 	for index := len(positions) - 2; index >= 0; index-- {
 		position := positions[index]
-		candidates := make([]int, 0, len(legal))
-		for _, boundary := range legal {
-			if boundary > position {
-				candidates = append(candidates, boundary)
-			}
-		}
+		// legal is sorted and positions walks it backwards, so every boundary
+		// past position is the tail slice legal[index:].
+		candidates := legal[index:]
+		widths := make(map[int]float64, len(candidates))
 		fitting := candidates
 		if maxWidth != nil {
 			filtered := make([]int, 0, len(candidates))
 			for _, boundary := range candidates {
-				if measure(displaySlice(clusters, position, boundary)) <= *maxWidth+1e-7 {
+				width := measure(displaySlice(clusters, position, boundary))
+				widths[boundary] = width
+				if width <= *maxWidth+1e-7 {
 					filtered = append(filtered, boundary)
 				}
 			}
@@ -802,7 +784,10 @@ func chooseIntervalCuts(clusters []string, start, end int, maxWidth *float64, me
 			if !found {
 				continue
 			}
-			width := measure(displaySlice(clusters, position, boundary))
+			width, measured := widths[boundary]
+			if !measured {
+				width = measure(displaySlice(clusters, position, boundary))
+			}
 			overflow := 0
 			if maxWidth != nil && width > *maxWidth+1e-7 {
 				overflow = 1
@@ -820,15 +805,12 @@ func chooseIntervalCuts(clusters []string, start, end int, maxWidth *float64, me
 				}
 				deficit *= deficit
 			}
-			cuts := make([]int, 0, len(tail.cuts)+1)
-			cuts = append(cuts, boundary)
-			cuts = append(cuts, tail.cuts...)
 			candidate := dpChoice{
 				overflow:   overflow + tail.overflow,
 				lines:      1 + tail.lines,
 				negQuality: -quality + tail.negQuality,
 				deficit:    deficit + tail.deficit,
-				cuts:       cuts,
+				boundary:   boundary,
 			}
 			if !hasChoice || candidate.less(chosen) {
 				chosen = candidate
@@ -849,6 +831,17 @@ func chooseIntervalCuts(clusters []string, start, end int, maxWidth *float64, me
 			Details:  map[string]any{"reason": "no_boundary"},
 		}}
 	}
+	// Walk the chosen boundaries back into the cut list; the chain strictly
+	// advances toward end, so it fits in one pass over the positions.
+	cuts := make([]int, 0, 8)
+	position := choice.boundary
+	for range positions {
+		cuts = append(cuts, position)
+		if position == end {
+			break
+		}
+		position = best[position].boundary
+	}
 	warnings := make([]LayoutWarning, 0, 1)
 	if overflowStarts || choice.overflow != 0 {
 		warnings = append(warnings, LayoutWarning{
@@ -858,7 +851,7 @@ func chooseIntervalCuts(clusters []string, start, end int, maxWidth *float64, me
 			Details:  map[string]any{"reason": "protected_or_unbreakable_content"},
 		})
 	}
-	return choice.cuts, warnings
+	return cuts, warnings
 }
 
 func readingSpeed(layout TextLayout, durationSeconds *float64) *float64 {

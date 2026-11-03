@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 45,
+ "latest_version": 46,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -1487,6 +1487,32 @@
     },
     {
      "sql": "CREATE INDEX IF NOT EXISTS gdrive_media_video ON gdrive_media(video_id)",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 46,
+   "name": "performance indexes",
+   "statements": [
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS idx_segments_video_ordinal ON transcript_segments(video_id, ordinal)",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS idx_translation_cues_video_ordinal ON translation_cues(video_id, ordinal)",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS idx_version_translation_cues ON transcript_version_translation_cues(version_id, ordinal)",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS idx_processing_jobs_queued ON processing_jobs(created_at) WHERE status = 'queued'",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS idx_processing_jobs_running ON processing_jobs(lease_expires_at) WHERE status = 'running'",
      "params": []
     }
    ]
