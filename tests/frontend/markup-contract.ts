@@ -728,6 +728,18 @@ test("the workspace dock and dialogs share one theme shell", () => {
   assert.ok(phone.includes("grid-template-columns:repeat(5,1fr)"));
 });
 
+test("the reading dialog hides the kept old versions", () => {
+  // Product decision: the 摘要與逐字稿 dialog no longer exposes 保留的舊版本.
+  // The server keeps retaining readable copies (GET reading-versions); the
+  // viewer-facing dialog simply has no entry for them.
+  const ids = idsOf({ tags: parseMarkup(STATIC("index.html")).tags });
+  assert.ok(!ids.has("readingVersions"), "the reading dialog must not host a kept-versions row");
+  assert.ok(!ids.has("readingVersionList"), "the reading dialog must not host kept-version chips");
+  const script = STATIC("app.js");
+  assert.ok(!script.includes("reading-versions"), "the dialog must not fetch kept versions");
+  assert.ok(!script.includes("readingVersionList"), "the dialog must not build kept-version chips");
+});
+
 test("the workspace scripts avoid unsafe HTML sinks", () => {
   const script = STATIC("app.js");
   for (const sink of ["innerHTML", "outerHTML", "document.write", "insertAdjacentHTML", "eval("]) {

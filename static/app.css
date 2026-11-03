@@ -735,7 +735,6 @@ body.ask-ai-compact .assistant-intro-block{display:none}
 
 /* reading */
 .reading-status{margin-bottom:var(--sp-2);padding:var(--sp-2) var(--sp-3);border:1px solid var(--warn-line);border-radius:var(--r-md);background:var(--warn-bg);color:var(--warn-text);font-size:var(--fs-13);line-height:1.6}
-.reading-versions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:var(--sp-2);padding:var(--sp-2) var(--sp-3);border:1px solid var(--line-strong);border-radius:var(--r-md);background:var(--panel);color:var(--text-2);font-size:var(--fs-13)}
 .reading-dialog-actions{display:flex;justify-content:flex-end;gap:var(--sp-2);margin:var(--sp-3) 0}
 .reading-tabs{display:flex;gap:6px;padding:var(--sp-1) 0 var(--sp-3);overflow-x:auto;border-bottom:1px solid var(--line)}
 .reading-tab{flex:none;min-height:var(--h-control-sm);padding:0 var(--sp-3);border:1px solid var(--line-strong);border-radius:var(--r-md);background:var(--panel);color:var(--text-2);font-size:var(--fs-14)}
