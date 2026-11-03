@@ -635,10 +635,33 @@
   <dialog class="app-dialog shortcuts-dialog" id="shortcutsDialog" aria-labelledby="shortcutsTitle">
     <div class="reading-dialog-header"><div><h2 id="shortcutsTitle">快速鍵說明</h2><p>播放、字幕與影片導覽</p></div><button class="icon-button" id="closeShortcutsButton" type="button" aria-label="關閉快速鍵說明"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button></div>
     <div class="shortcut-groups">
-      <section><h3>播放與進度</h3><p><kbd>Space</kbd> 播放／暫停</p><p><kbd>←</kbd> <kbd>→</kbd> 快退／快進 5 秒，連按會加速到 10／20／40 秒</p><p><kbd>0</kbd>–<kbd>9</kbd> 跳至 0%–90%</p><p><kbd>&lt;</kbd> <kbd>&gt;</kbd> 調整速度</p><p><kbd>F</kbd> 全螢幕 · <kbd>T</kbd> 劇院 · <kbd>M</kbd> 靜音</p></section>
-      <section><h3>影片與字幕</h3><p><kbd>P</kbd> 上一部 · <kbd>N</kbd> 下一部</p><p><kbd>C</kbd> 切換字幕模式 · <kbd>R</kbd> 只重新載入字幕與樣式</p></section>
-      <section><h3>介面與問答</h3><p><kbd>⌘B</kbd> 收合側邊欄 · <kbd>⌘I</kbd> 開啟／收合 Ask AI</p><p><kbd>?</kbd> 顯示快速鍵 · <kbd>Esc</kbd> 關閉視窗、選單或浮動面板</p><p>Ask AI：<kbd>Enter</kbd> 送出 · <kbd>Shift+Enter</kbd> 換行 · <kbd>↑</kbd> <kbd>↓</kbd> 切換之前的提問 · <kbd>Esc</kbd> 停止生成或清除草稿</p><p>中文輸入組字時不會觸發送出、歷史或播放快捷鍵。</p></section>
+      <section><h3>播放與進度</h3>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd>Space</kbd><kbd>K</kbd></span><span class="shortcut-desc">播放／暫停</span></div>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd>←</kbd><kbd>→</kbd><kbd>J</kbd><kbd>L</kbd></span><span class="shortcut-desc">快退／快進 5 秒，連按會加速到 10／20／40 秒</span></div>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd>0</kbd>–<kbd>9</kbd></span><span class="shortcut-desc">跳至 0%–90%</span></div>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd>&lt;</kbd><kbd>&gt;</kbd></span><span class="shortcut-desc">減速／加速（或 <kbd>,</kbd> <kbd>.</kbd>）</span></div>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd>F</kbd></span><span class="shortcut-desc">全螢幕</span></div>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd>T</kbd></span><span class="shortcut-desc">劇院模式</span></div>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd>M</kbd></span><span class="shortcut-desc">靜音</span></div>
+      </section>
+      <section><h3>影片與字幕</h3>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd>P</kbd><kbd>N</kbd></span><span class="shortcut-desc">上一部／下一部</span></div>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd>C</kbd></span><span class="shortcut-desc">切換字幕模式</span></div>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd>R</kbd></span><span class="shortcut-desc">只重新載入字幕與樣式</span></div>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd>/</kbd></span><span class="shortcut-desc">聚焦媒體庫搜尋</span></div>
+      </section>
+      <section><h3>介面與問答</h3>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd data-mod="cmd">⌘B</kbd></span><span class="shortcut-desc">收合側邊欄</span></div>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd data-mod="cmd">⌘I</kbd></span><span class="shortcut-desc">開啟／收合 Ask AI</span></div>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd>?</kbd></span><span class="shortcut-desc">顯示快速鍵說明</span></div>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd>Esc</kbd></span><span class="shortcut-desc">關閉視窗、選單或浮動面板</span></div>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd>Enter</kbd></span><span class="shortcut-desc">Ask AI 送出提問</span></div>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd>Shift</kbd><kbd>Enter</kbd></span><span class="shortcut-desc">Ask AI 換行</span></div>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd>↑</kbd><kbd>↓</kbd></span><span class="shortcut-desc">Ask AI 切換之前的提問</span></div>
+        <div class="shortcut-row"><span class="shortcut-keys"><kbd>Esc</kbd></span><span class="shortcut-desc">Ask AI 停止生成或清除草稿</span></div>
+      </section>
     </div>
+    <p class="shortcut-hint">隨時按 <kbd>?</kbd> 可開啟本說明。輸入文字、中文組字或操作播放控制項時，快速鍵不會觸發；瀏覽器的組合鍵（重新整理、列印、尋找等）不受影響。</p>
   </dialog>
   <dialog class="app-dialog security-dialog" id="securityDialog" aria-labelledby="securityTitle">
     <div class="reading-dialog-header">

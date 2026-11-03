@@ -43,6 +43,7 @@ interface HarnessEventStub {
   code?: string;
   metaKey?: boolean;
   ctrlKey?: boolean;
+  altKey?: boolean;
   isComposing?: boolean;
   defaultPrevented?: boolean;
   lengthComputable?: boolean;
@@ -1181,10 +1182,11 @@ const fireKey = (key: string, options: HarnessEventStub = {}) => {
     key,
     code: options.code || key,
     target: options.target || documentStub.body,
-    metaKey: false,
-    ctrlKey: false,
-    isComposing: false,
-    defaultPrevented: false,
+    metaKey: Boolean(options.metaKey),
+    ctrlKey: Boolean(options.ctrlKey),
+    altKey: Boolean(options.altKey),
+    isComposing: Boolean(options.isComposing),
+    defaultPrevented: Boolean(options.defaultPrevented),
     preventDefault() { this.defaultPrevented = true; },
   };
   (listeners.get("keydown") || []).forEach((handler: HarnessListenerStub) => handler(event));
@@ -1259,6 +1261,32 @@ const before = player.currentTime;
 const typed = fireKey("ArrowRight", { target: typingTarget });
 assert.equal(player.currentTime, before, "arrow keys inside a text field must not seek");
 assert.equal(typed.defaultPrevented, false, "typing must not be swallowed");
+
+// J/K/L mirror the video-service conventions and share the arrow acceleration.
+player.currentTime = 30;
+fireKey("j");
+assert.equal(player.currentTime, 25, "J must rewind like ←");
+fireKey("l");
+assert.equal(player.currentTime, 30, "L must seek forward like →");
+player.paused = false;
+fireKey("k");
+assert.equal(player.paused, true, "K must pause like space");
+fireKey("k");
+assert.equal(player.paused, false, "K must resume");
+
+// Browser-owned chords (⌘R reload, ⌘P print, Alt+…) must never fall through
+// to the single-key shortcuts.
+player.muted = false;
+fireKey("m", { metaKey: true });
+assert.equal(player.muted, false, "⌘M must stay with the browser");
+fireKey("m", { altKey: true });
+assert.equal(player.muted, false, "Alt+M must stay with the browser");
+
+// "/" is the universal "jump to search" key.
+let searchFocused = false;
+byId("librarySearch").focus = () => { searchFocused = true; };
+fireKey("/");
+assert.ok(searchFocused, "/ must focus the library search");
 
 // --- library search and tag filters ----------------------------------------
 requests.length = 0;

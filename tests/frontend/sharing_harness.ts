@@ -1673,6 +1673,8 @@ async function guestViewingControls() {
   const key = (value: string, extra: SharingEventStub = {}) => page.document.dispatch("keydown", { key: value, target: video, ...extra });
   await key("9"); assert.equal(video.currentTime, 108);
   await key("ArrowLeft"); assert.equal(video.currentTime, 98);
+  await key("j"); assert.equal(video.currentTime, 88, "J rewinds like ←");
+  await key("l"); assert.equal(video.currentTime, 98, "L seeks forward like →");
   await key("C"); assert.ok(video.textTracks.every((track: SharingTrackStub) => track.mode === "disabled"));
   await key("C"); assert.equal(video.textTracks[0].mode, "showing");
   await key("."); assert.equal(video.playbackRate, 2.25);
@@ -1681,6 +1683,8 @@ async function guestViewingControls() {
   await key(","); assert.equal(video.playbackRate, 2.75);
   await key(" "); assert.equal(video.paused, false);
   await key(" "); assert.equal(video.paused, true);
+  await key("k"); assert.equal(video.paused, false, "K toggles playback like space");
+  await key("k"); assert.equal(video.paused, true);
   const time = video.currentTime;
   for (const target of [page.el("shareVolume"), page.el("shareCaptions"), page.el("sharePlayPause"), page.document.querySelectorAll("summary")[0]]) await key("0", { target });
   await key("0", { isComposing: true });

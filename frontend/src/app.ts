@@ -5930,16 +5930,24 @@ function handleShortcuts(event: KeyboardEvent) {
   if ((event.metaKey || event.ctrlKey) && key === "i") {
     event.preventDefault(); toggleAskAiPanel(); return;
   }
+  // Browser-owned chords (⌘R reload, ⌘P print, ⌘F find …) must keep their
+  // browser behaviour: single-key shortcuts only fire on unmodified keys
+  // (Shift stays available for ? and < >).
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
   if (typing || target?.closest?.(".player-controls")) return;
   // A dialog owns the keyboard: it must not also play, seek or switch videos
   // behind the window the user is working in (G13).
   if (anyDialogOpen() && event.key !== "Escape") return;
   const player = $<HTMLVideoElement>("#videoPlayer");
-  if (event.code === "Space" && !player.hidden) { event.preventDefault(); player.paused ? player.play().catch(() => {}) : player.pause(); return; }
-  if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && !player.hidden) {
+  if ((event.code === "Space" || key === "k") && !player.hidden) { event.preventDefault(); player.paused ? player.play().catch(() => {}) : player.pause(); return; }
+  // J/L mirror ←/→ (the video-service convention) and share their acceleration
+  // counter, so holding either key — or mixing them — keeps stepping up.
+  const seekDirection = event.key === "ArrowRight" || key === "l" ? 1
+    : event.key === "ArrowLeft" || key === "j" ? -1 : 0;
+  if (seekDirection !== 0 && !player.hidden) {
     event.preventDefault();
-    const step = seekStep(event.key);
-    const target = player.currentTime + (event.key === "ArrowRight" ? step : -step);
+    const step = seekStep(seekDirection > 0 ? "ArrowRight" : "ArrowLeft");
+    const target = player.currentTime + seekDirection * step;
     const limit = Number.isFinite(player.duration) ? player.duration : target;
     player.currentTime = Math.min(limit, Math.max(0, target));
     return;
@@ -5948,6 +5956,7 @@ function handleShortcuts(event: KeyboardEvent) {
     player.currentTime = player.duration * Number(event.key) / 10; return;
   }
   if (event.key === "?" ) { openDialogById("#shortcutsDialog", $<HTMLButtonElement>("#openShortcutsButton")); return; }
+  if (key === "/") { event.preventDefault(); $<HTMLInputElement>("#librarySearch").focus(); return; }
   if (key === "p") return changeVideoByOffset(-1);
   if (key === "n") return changeVideoByOffset(1);
   if (key === "c") return cycleCaptionMode();
@@ -5962,7 +5971,19 @@ function handleShortcuts(event: KeyboardEvent) {
   if (key === ">" || key === ".") { event.preventDefault(); changePlaybackRate(0.25); return; }
 }
 
+// The shortcuts dialog ships with ⌘ because Apple keyboards label the chord
+// that way; everywhere else the same chord is Ctrl and the help must say so.
+function localiseShortcutModifiers() {
+  const apple = typeof navigator !== "undefined"
+    && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || "");
+  if (apple) return;
+  document.querySelectorAll<HTMLElement>('#shortcutsDialog kbd[data-mod="cmd"]').forEach((chip) => {
+    chip.textContent = (chip.textContent || "").replace(/⌘/g, "Ctrl");
+  });
+}
+
 function wireEvents() {
+  localiseShortcutModifiers();
   $<HTMLButtonElement>("#newVideoButton").addEventListener("click", () => showUrlImportDialog());
   $<HTMLButtonElement>("#emptyCreateButton").addEventListener("click", () => showUrlImportDialog());
   $<HTMLButtonElement>("#emptyUrlImportButton").addEventListener("click", () => showUrlImportDialog());
