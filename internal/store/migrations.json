@@ -1462,6 +1462,7 @@
   {
    "version": 44,
    "name": "login_device_fingerprint",
+   "in_place": true,
    "statements": [
     {
      "sql": "ALTER TABLE user_login_activity ADD COLUMN device_fp TEXT NOT NULL DEFAULT ''",
@@ -1476,6 +1477,7 @@
   {
    "version": 45,
    "name": "google_drive_backup",
+   "in_place": true,
    "statements": [
     {
      "sql": "CREATE TABLE IF NOT EXISTS gdrive_settings (\n        id INTEGER PRIMARY KEY CHECK(id=1),\n        payload TEXT NOT NULL DEFAULT '{}',\n        updated_at TEXT NOT NULL DEFAULT ''\n    )",
