@@ -669,6 +669,27 @@ test("the workspace layout keeps its readable type scale and toolbar", () => {
   assert.equal(lastAction.attrs.id, "deleteVideoButton", "the destructive entry comes last");
 });
 
+test("short desktop windows compact the sidebar instead of crushing the library", () => {
+  const css = STATIC("app.css");
+  assert.match(css, /@media \(pointer:fine\) and \(max-height:800px\)\{/,
+    "low-resolution screens (short windows) need a compact sidebar mode");
+  const block = /@media \(pointer:fine\) and \(max-height:800px\)\{([\s\S]*?)\n\}/.exec(css);
+  assert.ok(block, "the compact sidebar block must close on its own line");
+  const rules = block[1];
+  assert.ok(rules.includes(".sidebar-bottom{gap:var(--sp-1);padding-block:var(--sp-2)}"),
+    "the sidebar foot must yield its padding and gaps to the library");
+  assert.ok(rules.includes(".sidebar-bottom>.timezone-toggle select{min-height:var(--h-control-sm)}"),
+    "the time-zone select may shrink only inside this fine-pointer block");
+  assert.ok(rules.includes(".tool-tile{min-height:44px"),
+    "the tool tiles compact but keep 44px targets");
+  assert.ok(rules.includes(".folder-nav{max-height:"),
+    "the folder list must cap its height so video rows stay in view");
+  assert.ok(rules.includes(".app-version{display:none}"),
+    "the version line is the first chrome to go");
+  assert.ok(!rules.includes("font-size"),
+    "compaction must not shrink the 12px type floor");
+});
+
 test("the workspace dock and dialogs share one theme shell", () => {
   const css = STATIC("app.css");
   const script = STATIC("app.js");
@@ -705,6 +726,18 @@ test("the workspace dock and dialogs share one theme shell", () => {
   assert.match(phone, /\.workspace-toolbar\{position:fixed;right:0;bottom:0;left:0/);
   assert.ok(phone.includes("env(safe-area-inset-bottom)"));
   assert.ok(phone.includes("grid-template-columns:repeat(5,1fr)"));
+});
+
+test("the reading dialog hides the kept old versions", () => {
+  // Product decision: the 摘要與逐字稿 dialog no longer exposes 保留的舊版本.
+  // The server keeps retaining readable copies (GET reading-versions); the
+  // viewer-facing dialog simply has no entry for them.
+  const ids = idsOf({ tags: parseMarkup(STATIC("index.html")).tags });
+  assert.ok(!ids.has("readingVersions"), "the reading dialog must not host a kept-versions row");
+  assert.ok(!ids.has("readingVersionList"), "the reading dialog must not host kept-version chips");
+  const script = STATIC("app.js");
+  assert.ok(!script.includes("reading-versions"), "the dialog must not fetch kept versions");
+  assert.ok(!script.includes("readingVersionList"), "the dialog must not build kept-version chips");
 });
 
 test("the workspace scripts avoid unsafe HTML sinks", () => {

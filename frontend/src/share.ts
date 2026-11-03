@@ -2319,10 +2319,10 @@ interface ShareWebkitVideo {
   document.addEventListener("keydown", viewingAction((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || (event.target as HTMLElement)?.isContentEditable || (event.target as HTMLElement)?.closest?.("input, textarea, select, button, summary, [contenteditable]")) return;
     const key = event.key.toLowerCase();
-    if (![" ", "arrowleft", "arrowright", "m", "c", "f", "t", ",", "."].includes(key) && !/^[0-9]$/.test(key)) return;
+    if (![" ", "arrowleft", "arrowright", "j", "k", "l", "m", "c", "f", "t", ",", "."].includes(key) && !/^[0-9]$/.test(key)) return;
     event.preventDefault();
-    if (key === " ") return togglePlayback();
-    if (key === "arrowleft" || key === "arrowright") seekBy(key === "arrowleft" ? -10 : 10);
+    if (key === " " || key === "k") return togglePlayback();
+    if (key === "arrowleft" || key === "arrowright" || key === "j" || key === "l") seekBy(key === "arrowleft" || key === "j" ? -10 : 10);
     else if (/^[0-9]$/.test(key) && Number.isFinite(video.duration)) video.currentTime = video.duration * Number(key) / 10;
     else if (key === "m") video.muted = !video.muted;
     else if (key === "c" && captionEngine) { $<HTMLSelectElement>("shareCaptions").value = $<HTMLSelectElement>("shareCaptions").value === "none" ? lastCaption : "none"; chooseCaptions(); }

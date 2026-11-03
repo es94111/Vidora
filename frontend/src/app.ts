@@ -425,14 +425,6 @@ interface AppReadingDocument {
   format_error?: boolean;
 }
 
-interface AppReadingVersion {
-  kind: string;
-  version: number;
-  created_at: string;
-  body: string;
-  format_error?: boolean;
-}
-
 interface AppReadingStatus {
   revision?: number;
   needs_update?: boolean;
@@ -446,10 +438,6 @@ interface AppReadingResponse {
   needs_update?: boolean;
   stale_kinds?: string[];
   invalid_format_kinds?: string[];
-}
-
-interface AppReadingVersionsResponse {
-  versions: AppReadingVersion[];
 }
 
 interface AppLexiconEntry {
@@ -716,7 +704,6 @@ interface AppState {
   playlistEntryNodes: AppPlaylistEntryNode[];
   playlistImportSubmitting: boolean;
   readingStatus: AppReadingStatus;
-  readingVersions: AppReadingVersion[];
   languages: AppLanguage[];
   languageMaxCandidates: number;
   subtitleRevisions: AppSubtitleRevision[];
@@ -767,7 +754,7 @@ const state: AppState = {
   importLanguage: { mode: "auto", ids: [] },
   playlistPreviewRequestToken: 0, playlistPreviewRequestUrl: "",
   playlistImportPreview: null, playlistSelectedIds: new Set(), playlistEntryNodes: [], playlistImportSubmitting: false,
-  readingStatus: { revision: 0, needs_update: false, stale_kinds: []}, readingVersions: [],
+  readingStatus: { revision: 0, needs_update: false, stale_kinds: []},
   languages: [], languageMaxCandidates: 4, subtitleRevisions: [],
   chatHistory: [], chatToken: 0, activeGenerationId: null, activeFramePreview: null, askSnapshot: null,
   askFixedTimeMs: null, askFixedTimeVideoId: "",
@@ -4186,40 +4173,8 @@ async function openReading() {
       stale_kinds: result.stale_kinds || [],
       invalid_format_kinds: result.invalid_format_kinds || [],
     };
-    state.readingVersions = [];
-    request<AppReadingVersionsResponse>(`/api/videos/${videoId}/reading-versions`)
-      .then((versions) => {
-        if (state.video?.id !== videoId) return;
-        state.readingVersions = versions.versions || [];
-        renderReadingVersions();
-      })
-      .catch(() => { /* the kept copies are optional */ });
     renderReading();
   } catch (error: unknown) { $("#readingContent").textContent = (error as Error).message; }
-}
-
-function renderReadingVersions() {
-  const box = $<HTMLDivElement>("#readingVersions");
-  const list = $<HTMLSpanElement>("#readingVersionList");
-  if (!box || !list) return;
-  const versions = state.readingVersions || [];
-  const readableVersions = versions.filter((version: AppReadingVersion) => !version.format_error);
-  box.hidden = !readableVersions.length;
-  list.replaceChildren();
-  readableVersions.slice(0, 12).forEach((version: AppReadingVersion) => {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "tag-chip";
-    window.VidoraTime.watch(chip, () => { chip.textContent = `${version.kind} r${version.version}（${formatRelativeDate(version.created_at)}）`; });
-    chip.title = "載入這個保留版本，只供對照";
-    chip.addEventListener("click", () => {
-      const documentItem = state.readingDocuments.find((item: AppReadingDocument) => item.kind === version.kind);
-      state.activeReadingKind = version.kind;
-      renderReading(version.body!);
-      notify(documentItem ? `已載入 r${version.version} 的舊版本內容` : "已載入舊版本內容");
-    });
-    list.append(chip);
-  });
 }
 
 function renderReadingStatus() {
@@ -4278,7 +4233,6 @@ function renderReading(overrideBody: string | null = null) {
   $<HTMLButtonElement>("#readingGenerateButton").disabled = !activeSegments().length || !state.config.ai_available;
   $<HTMLButtonElement>("#readingGenerateButton").title = state.config.ai_available ? "依字幕生成六種簡介與摘要" : AI_KEY_HINT;
   renderReadingStatus();
-  renderReadingVersions();
 }
 
 async function generateReading() {
@@ -5930,16 +5884,24 @@ function handleShortcuts(event: KeyboardEvent) {
   if ((event.metaKey || event.ctrlKey) && key === "i") {
     event.preventDefault(); toggleAskAiPanel(); return;
   }
+  // Browser-owned chords (⌘R reload, ⌘P print, ⌘F find …) must keep their
+  // browser behaviour: single-key shortcuts only fire on unmodified keys
+  // (Shift stays available for ? and < >).
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
   if (typing || target?.closest?.(".player-controls")) return;
   // A dialog owns the keyboard: it must not also play, seek or switch videos
   // behind the window the user is working in (G13).
   if (anyDialogOpen() && event.key !== "Escape") return;
   const player = $<HTMLVideoElement>("#videoPlayer");
-  if (event.code === "Space" && !player.hidden) { event.preventDefault(); player.paused ? player.play().catch(() => {}) : player.pause(); return; }
-  if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && !player.hidden) {
+  if ((event.code === "Space" || key === "k") && !player.hidden) { event.preventDefault(); player.paused ? player.play().catch(() => {}) : player.pause(); return; }
+  // J/L mirror ←/→ (the video-service convention) and share their acceleration
+  // counter, so holding either key — or mixing them — keeps stepping up.
+  const seekDirection = event.key === "ArrowRight" || key === "l" ? 1
+    : event.key === "ArrowLeft" || key === "j" ? -1 : 0;
+  if (seekDirection !== 0 && !player.hidden) {
     event.preventDefault();
-    const step = seekStep(event.key);
-    const target = player.currentTime + (event.key === "ArrowRight" ? step : -step);
+    const step = seekStep(seekDirection > 0 ? "ArrowRight" : "ArrowLeft");
+    const target = player.currentTime + seekDirection * step;
     const limit = Number.isFinite(player.duration) ? player.duration : target;
     player.currentTime = Math.min(limit, Math.max(0, target));
     return;
@@ -5948,6 +5910,7 @@ function handleShortcuts(event: KeyboardEvent) {
     player.currentTime = player.duration * Number(event.key) / 10; return;
   }
   if (event.key === "?" ) { openDialogById("#shortcutsDialog", $<HTMLButtonElement>("#openShortcutsButton")); return; }
+  if (key === "/") { event.preventDefault(); $<HTMLInputElement>("#librarySearch").focus(); return; }
   if (key === "p") return changeVideoByOffset(-1);
   if (key === "n") return changeVideoByOffset(1);
   if (key === "c") return cycleCaptionMode();
@@ -5962,7 +5925,19 @@ function handleShortcuts(event: KeyboardEvent) {
   if (key === ">" || key === ".") { event.preventDefault(); changePlaybackRate(0.25); return; }
 }
 
+// The shortcuts dialog ships with ⌘ because Apple keyboards label the chord
+// that way; everywhere else the same chord is Ctrl and the help must say so.
+function localiseShortcutModifiers() {
+  const apple = typeof navigator !== "undefined"
+    && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || "");
+  if (apple) return;
+  document.querySelectorAll<HTMLElement>('#shortcutsDialog kbd[data-mod="cmd"]').forEach((chip) => {
+    chip.textContent = (chip.textContent || "").replace(/⌘/g, "Ctrl");
+  });
+}
+
 function wireEvents() {
+  localiseShortcutModifiers();
   $<HTMLButtonElement>("#newVideoButton").addEventListener("click", () => showUrlImportDialog());
   $<HTMLButtonElement>("#emptyCreateButton").addEventListener("click", () => showUrlImportDialog());
   $<HTMLButtonElement>("#emptyUrlImportButton").addEventListener("click", () => showUrlImportDialog());

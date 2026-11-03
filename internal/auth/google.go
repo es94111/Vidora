@@ -142,7 +142,7 @@ func (s *SignIn) AuthorizationURL(state string, selectAccount bool) string {
 
 // ExchangeIdentity verifies Google ownership without admitting the account to
 // the application.
-func (s *SignIn) ExchangeIdentity(ctx context.Context, code, userAgent, ipAddress string) (Identity, error) {
+func (s *SignIn) ExchangeIdentity(ctx context.Context, code string, device store.DeviceSignals, ipAddress string) (Identity, error) {
 	config := s.config()
 	form := url.Values{
 		"code":          {code},
@@ -172,7 +172,7 @@ func (s *SignIn) ExchangeIdentity(ctx context.Context, code, userAgent, ipAddres
 	verified, _ := identity["email_verified"].(bool)
 	subject := textOf(identity["sub"])
 	if email == "" || !verified || !truthy(identity["sub"]) {
-		s.recordActivity(ctx, account.StatusFailed, email, "unverified_email", ipAddress, userAgent)
+		s.recordActivity(ctx, account.StatusFailed, email, "unverified_email", ipAddress, device)
 		return Identity{}, ErrUnverifiedEmail
 	}
 	return Identity{Email: email, Subject: subject, EmailVerified: true}, nil
@@ -180,8 +180,8 @@ func (s *SignIn) ExchangeIdentity(ctx context.Context, code, userAgent, ipAddres
 
 // ExchangeCode completes a sign-in: the account must already be admitted, so a
 // new Google account cannot register through the callback.
-func (s *SignIn) ExchangeCode(ctx context.Context, code, userAgent, ipAddress string) (string, error) {
-	identity, err := s.ExchangeIdentity(ctx, code, userAgent, ipAddress)
+func (s *SignIn) ExchangeCode(ctx context.Context, code string, device store.DeviceSignals, ipAddress string) (string, error) {
+	identity, err := s.ExchangeIdentity(ctx, code, device, ipAddress)
 	if err != nil {
 		return "", err
 	}
@@ -191,20 +191,20 @@ func (s *SignIn) ExchangeCode(ctx context.Context, code, userAgent, ipAddress st
 		return "", err
 	}
 	if !admitted {
-		s.recordActivity(ctx, account.StatusFailed, identity.Email, "not_allowed", ipAddress, userAgent)
+		s.recordActivity(ctx, account.StatusFailed, identity.Email, "not_allowed", ipAddress, device)
 		return "", ErrNotAllowed
 	}
 	_ = account.RecordLogin(ctx, s.handle, identity.Email)
 	// Record the event before the cookie exists so the brand-new session does not
 	// make this browser look like a device the account already knows.
-	s.recordActivity(ctx, account.StatusSuccess, identity.Email, "", ipAddress, userAgent)
-	return s.manager.CreateSession(ctx, identity.Email, identity.Subject, userAgent, ipAddress), nil
+	s.recordActivity(ctx, account.StatusSuccess, identity.Email, "", ipAddress, device)
+	return s.manager.CreateSession(ctx, identity.Email, identity.Subject, device.UserAgent, ipAddress), nil
 }
 
 // SignInMember starts a session for an identity proven on a share page. A share
 // verifies ownership without admitting anybody, so this only signs in accounts
 // the allowlist already knows; it never creates one.
-func (s *SignIn) SignInMember(ctx context.Context, identity Identity, userAgent, ipAddress string,
+func (s *SignIn) SignInMember(ctx context.Context, identity Identity, device store.DeviceSignals, ipAddress string,
 	recordActivity bool) (string, error) {
 	email := strings.ToLower(textOf(identity.Email))
 	if email == "" || !identity.EmailVerified || identity.Subject == "" {
@@ -221,26 +221,26 @@ func (s *SignIn) SignInMember(ctx context.Context, identity Identity, userAgent,
 	// Account metadata is a convenience; it must never block signing in.
 	_ = account.RecordLogin(ctx, s.handle, email)
 	if recordActivity {
-		s.recordActivity(ctx, account.StatusSuccess, email, "", ipAddress, userAgent)
+		s.recordActivity(ctx, account.StatusSuccess, email, "", ipAddress, device)
 	}
-	return s.manager.CreateSession(ctx, email, identity.Subject, userAgent, ipAddress), nil
+	return s.manager.CreateSession(ctx, email, identity.Subject, device.UserAgent, ipAddress), nil
 }
 
 // RecordActivity writes one sign-in event, dropping failures the way Python's
 // broad except does: history must never block signing in.
-func (s *SignIn) RecordActivity(ctx context.Context, status, email, reason, ipAddress, userAgent string) {
-	s.recordActivity(ctx, status, email, reason, ipAddress, userAgent)
+func (s *SignIn) RecordActivity(ctx context.Context, status, email, reason, ipAddress string, device store.DeviceSignals) {
+	s.recordActivity(ctx, status, email, reason, ipAddress, device)
 }
 
-func (s *SignIn) recordActivity(ctx context.Context, status, email, reason, ipAddress, userAgent string) {
+func (s *SignIn) recordActivity(ctx context.Context, status, email, reason, ipAddress string, device store.DeviceSignals) {
 	if s.activity == nil || email == "" {
 		return
 	}
 	var err error
 	if status == account.StatusSuccess {
-		_, err = s.activity.RecordSuccess(ctx, email, ipAddress, userAgent, nil, s.now())
+		_, err = s.activity.RecordSuccess(ctx, email, ipAddress, device, nil, s.now())
 	} else {
-		_, err = s.activity.RecordFailure(ctx, email, reason, ipAddress, userAgent, nil, s.now())
+		_, err = s.activity.RecordFailure(ctx, email, reason, ipAddress, device, nil, s.now())
 	}
 	_ = err
 }

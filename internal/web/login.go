@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"mime"
 	"net/http"
@@ -12,10 +13,35 @@ import (
 
 	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/share"
+	"github.com/es94111/vidora/internal/store"
 )
 
 // Google sign-in: /auth/google, /auth/callback and /auth/logout. The three
 // routes share one dispatcher because the OAuth state cookie ties them together.
+
+// deviceSignals collects the hardware evidence one request presents: the
+// User-Agent plus the Client Hints the login pages asked for, and the
+// negotiated TLS parameters when this process terminates TLS (the one
+// application-layer signal a header forger cannot rewrite). The values are
+// hashed into the recorded device fingerprint by store.DeviceSignals.
+func (s *Server) deviceSignals(r *http.Request) store.DeviceSignals {
+	signals := store.DeviceSignalsFromHeader(r.Header)
+	if r.TLS != nil {
+		return signals.WithTLS(
+			fmt.Sprintf("%04x/%04x", r.TLS.Version, r.TLS.CipherSuite), true)
+	}
+	return signals
+}
+
+// requestDeviceHints asks the browser to volunteer its hardware hints on the
+// next same-origin requests, so the OAuth callback that proves the identity
+// carries the model, platform and architecture answers. Critical-CH makes the
+// browser retry this GET with the hints; it is never set on the callback,
+// where a retry would replay a single-use code.
+func requestDeviceHints(w http.ResponseWriter) {
+	w.Header().Add("Accept-CH", store.DeviceHintRequest)
+	w.Header().Add("Critical-CH", store.DeviceHintRequest)
+}
 
 // authRoutes dispatches /auth/*.
 func (s *Server) authRoutes(w http.ResponseWriter, r *http.Request) {
@@ -206,7 +232,7 @@ func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _, activityIP, _ := RequestInfo(r)
-	token, err := s.signIn.ExchangeCode(r.Context(), code, r.UserAgent(), activityIP)
+	token, err := s.signIn.ExchangeCode(r.Context(), code, s.deviceSignals(r), activityIP)
 	if err != nil {
 		if errors.Is(err, auth.ErrNotAllowed) {
 			writeHTML(w, http.StatusForbidden, "<!doctype html><meta charset=utf-8><title>未獲授權</title><p>"+
@@ -243,8 +269,8 @@ func (s *Server) completeShareGoogleLogin(w http.ResponseWriter, r *http.Request
 		return
 	}
 	_, _, activityIP, _ := RequestInfo(r)
-	userAgent := r.UserAgent()
-	identity, err := s.signIn.ExchangeIdentity(r.Context(), code, userAgent, activityIP)
+	device := s.deviceSignals(r)
+	identity, err := s.signIn.ExchangeIdentity(r.Context(), code, device, activityIP)
 	if err != nil {
 		s.logger.Error("分享連結的 Google 驗證失敗", "error", err)
 		s.shareCallbackFailure(w, page+"?google=failed", secure)
@@ -259,14 +285,14 @@ func (s *Server) completeShareGoogleLogin(w http.ResponseWriter, r *http.Request
 		}
 		if identity.EmailVerified && identity.Email != "" {
 			s.signIn.RecordActivity(r.Context(), "failure", identity.Email, "share_not_allowed",
-				activityIP, userAgent)
+				activityIP, device)
 		}
 		s.shareCallbackFailure(w, page+"?google=denied", secure)
 		return
 	}
-	s.signIn.RecordActivity(r.Context(), "success", identity.Email, "", activityIP, userAgent)
+	s.signIn.RecordActivity(r.Context(), "success", identity.Email, "", activityIP, device)
 	memberSession := ""
-	if issued, err := s.signIn.SignInMember(r.Context(), identity, userAgent, activityIP, false); err != nil {
+	if issued, err := s.signIn.SignInMember(r.Context(), identity, device, activityIP, false); err != nil {
 		s.logger.Error("分享驗證後無法登入會員", "error", err)
 	} else {
 		memberSession = issued

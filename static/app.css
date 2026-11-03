@@ -14,6 +14,8 @@
  *   short landscape (<= 520px tall)  the control bar rides over the video
  *   (player-controls.css) and the surrounding chrome compacts so the whole
  *   player card fits on screen.
+ *   short windows (<= 800px tall, fine pointers)  the library sidebar compacts
+ *   so a low-resolution screen keeps a usable folder and video list.
  *
  * Contracts pinned by tests/frontend/markup-contract.ts: `--surface:#12191b` stays
  * a literal, the chat/source text sizes are literal px, no rule gives a dialog a
@@ -733,7 +735,6 @@ body.ask-ai-compact .assistant-intro-block{display:none}
 
 /* reading */
 .reading-status{margin-bottom:var(--sp-2);padding:var(--sp-2) var(--sp-3);border:1px solid var(--warn-line);border-radius:var(--r-md);background:var(--warn-bg);color:var(--warn-text);font-size:var(--fs-13);line-height:1.6}
-.reading-versions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:var(--sp-2);padding:var(--sp-2) var(--sp-3);border:1px solid var(--line-strong);border-radius:var(--r-md);background:var(--panel);color:var(--text-2);font-size:var(--fs-13)}
 .reading-dialog-actions{display:flex;justify-content:flex-end;gap:var(--sp-2);margin:var(--sp-3) 0}
 .reading-tabs{display:flex;gap:6px;padding:var(--sp-1) 0 var(--sp-3);overflow-x:auto;border-bottom:1px solid var(--line)}
 .reading-tab{flex:none;min-height:var(--h-control-sm);padding:0 var(--sp-3);border:1px solid var(--line-strong);border-radius:var(--r-md);background:var(--panel);color:var(--text-2);font-size:var(--fs-14)}
@@ -759,7 +760,12 @@ body.ask-ai-compact .assistant-intro-block{display:none}
 .shortcut-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:var(--sp-3)}
 .shortcut-groups section{padding:var(--sp-4);border:1px solid var(--line);border-radius:var(--r-lg);background:var(--panel)}
 .shortcut-groups h3{margin-bottom:var(--sp-3);font-size:var(--fs-14);font-weight:650}
-.shortcut-groups p{margin:var(--sp-2) 0;color:var(--text-2);font-size:var(--fs-14);line-height:1.8}
+/* One action per row: a fixed key column keeps the descriptions on one axis,
+   so the eye scans keys first and reads only the row it needs. */
+.shortcut-row{display:grid;grid-template-columns:minmax(88px,auto) 1fr;gap:var(--sp-3);align-items:baseline;margin:var(--sp-2) 0}
+.shortcut-keys{display:inline-flex;flex-wrap:wrap;gap:4px;justify-content:flex-start}
+.shortcut-desc{color:var(--text-2);font-size:var(--fs-14);line-height:1.7}
+.shortcut-hint{margin-top:var(--sp-4);color:var(--text-3);font-size:var(--fs-13);line-height:1.8}
 
 /* subtitle editor */
 .subtitle-editor-dialog[open]{display:flex;flex-direction:column}
@@ -961,4 +967,32 @@ body.ask-ai-compact .assistant-intro-block{display:none}
    so the video can use the reclaimed height. */
 @media (min-width:721px) and (orientation:landscape) and (max-height:520px){
   .study-view{--chrome-h:120px}
+}
+
+/* Low-resolution screens (a maximised 1366×768 or 1280×800 laptop runs the
+   workspace about 600–700px tall): the sidebar head and foot are fixed chrome
+   and together ate 488px, crushing the folder and video lists into a sliver
+   where the rows stacked up below the fold. Compact that chrome and the list
+   rows — tighter foot, 44px tool tiles, smaller thumbnails, one-line titles, a
+   height-capped folder list — so the video rows stay in view. Fine pointers
+   only: coarse pointers keep the 44px targets and their drawer layout above. */
+@media (pointer:fine) and (max-height:800px){
+  .sidebar-brand-row{min-height:36px;margin-bottom:var(--sp-2)}
+  .library-controls,.tag-filter-bar{margin-top:var(--sp-2)}
+  .library-body{margin-top:var(--sp-2)}
+  .folder-tab{min-height:30px}
+  .folder-nav{max-height:clamp(56px,11dvh,180px)}
+  .library-hint{padding-bottom:var(--sp-1)}
+  .sidebar-heading{min-height:28px}
+  .nav-video{grid-template-columns:32px minmax(0,1fr);min-height:48px;padding:var(--sp-1) var(--sp-2)}
+  .nav-thumb{width:32px;height:32px}
+  .nav-video-title{-webkit-line-clamp:1}
+  .sidebar-bottom{gap:var(--sp-1);padding-block:var(--sp-2)}
+  .sidebar-bottom>.timezone-toggle{margin-bottom:0}
+  .sidebar-bottom>.timezone-toggle select{min-height:var(--h-control-sm)}
+  .tool-tile{min-height:44px;padding-block:var(--sp-1)}
+  .admin-link{min-height:28px}
+  .global-session{gap:var(--sp-1);padding:6px var(--sp-2)}
+  .global-session .session-name{display:none}
+  .app-version{display:none}
 }

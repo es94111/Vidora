@@ -1,0 +1,394 @@
+package gdrive
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/es94111/vidora/internal/db"
+	"github.com/es94111/vidora/internal/store"
+)
+
+// stubGoogle is the fake OAuth + Drive surface: token exchange, userinfo,
+// folder lookup/create and resumable uploads with a 308/200 dance.
+type stubGoogle struct {
+	server *httptest.Server
+
+	mu             sync.Mutex
+	folderLookups  int
+	folderCreated  int
+	tokenGrants    []string
+	authorizations []string
+	chunks         []int
+	deleteCalls    int
+	failUpload     bool
+	expectedSize   int64
+	received       int64
+}
+
+func newStubGoogle(t *testing.T) *stubGoogle {
+	t.Helper()
+	stub := &stubGoogle{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		stub.mu.Lock()
+		stub.tokenGrants = append(stub.tokenGrants, r.PostForm.Get("grant_type"))
+		stub.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"access-token","refresh_token":"refresh-token","expires_in":3600}`))
+	})
+	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
+		stub.recordAuth(r)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"email":"owner@example.test"}`))
+	})
+	mux.HandleFunc("/drive/v3/files", func(w http.ResponseWriter, r *http.Request) {
+		stub.recordAuth(r)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodGet:
+			stub.mu.Lock()
+			stub.folderLookups++
+			first := stub.folderLookups == 1
+			stub.mu.Unlock()
+			if first {
+				_, _ = w.Write([]byte(`{"files":[]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"files":[{"id":"folder-1"}]}`))
+		case http.MethodPost:
+			stub.mu.Lock()
+			stub.folderCreated++
+			stub.mu.Unlock()
+			_, _ = w.Write([]byte(`{"id":"folder-1"}`))
+		case http.MethodDelete:
+			stub.mu.Lock()
+			stub.deleteCalls++
+			stub.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
+	mux.HandleFunc("/upload/drive/v3/files", func(w http.ResponseWriter, r *http.Request) {
+		stub.recordAuth(r)
+		stub.mu.Lock()
+		stub.expectedSize = parseInt(r.Header.Get("X-Upload-Content-Length"))
+		stub.received = 0
+		stub.mu.Unlock()
+		w.Header().Set("Location", stub.server.URL+"/chunk")
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/chunk", func(w http.ResponseWriter, r *http.Request) {
+		stub.recordAuth(r)
+		body, _ := io.ReadAll(r.Body)
+		stub.mu.Lock()
+		stub.chunks = append(stub.chunks, len(body))
+		stub.received += int64(len(body))
+		failed := stub.failUpload
+		done := stub.received >= stub.expectedSize
+		stub.mu.Unlock()
+		if failed {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if !done {
+			w.WriteHeader(http.StatusPermanentRedirect)
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"file-1"}`))
+	})
+	stub.server = httptest.NewServer(mux)
+	t.Cleanup(stub.server.Close)
+	return stub
+}
+
+func parseInt(value string) int64 {
+	total := int64(0)
+	for _, char := range value {
+		if char < '0' || char > '9' {
+			continue
+		}
+		total = total*10 + int64(char-'0')
+	}
+	return total
+}
+
+func (s *stubGoogle) recordAuth(r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.authorizations = append(s.authorizations, r.Header.Get("Authorization"))
+}
+
+// testService wires a Service against the stub with a transforming cipher so
+// tests can prove the tokens are sealed, not stored in the clear.
+func testService(t *testing.T, stub *stubGoogle) (*Service, func() time.Time) {
+	t.Helper()
+	key, err := hex.DecodeString(strings.Repeat("5a", 32))
+	if err != nil {
+		t.Fatalf("decode key: %v", err)
+	}
+	handle, err := db.Open(context.Background(), filepath.Join(t.TempDir(), "vidora.sqlite3"), key, db.Options{})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() { _ = handle.Close() })
+	if _, err := store.Apply(context.Background(), handle); err != nil {
+		t.Fatalf("apply schema: %v", err)
+	}
+	seal := func(plain string) (string, error) {
+		return "SEALED(" + base64.StdEncoding.EncodeToString([]byte(plain)) + ")", nil
+	}
+	open := func(ciphertext string) (string, error) {
+		trimmed := strings.TrimSuffix(strings.TrimPrefix(ciphertext, "SEALED("), ")")
+		decoded, err := base64.StdEncoding.DecodeString(trimmed)
+		return string(decoded), err
+	}
+	clock := time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
+	service := New(handle, "client-id", "client-secret", seal, open)
+	service.HTTP = stub.server.Client()
+	service.Endpoints = Endpoints{
+		Auth: stub.server.URL + "/auth", Token: stub.server.URL + "/token",
+		API: stub.server.URL + "/drive/v3", Upload: stub.server.URL + "/upload/drive/v3",
+		UserInfo: stub.server.URL + "/userinfo",
+	}
+	service.Now = func() time.Time { return clock }
+	return service, func() time.Time { return clock }
+}
+
+func TestBeginConnectBuildsConsentURL(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, _ := testService(t, stub)
+	target, err := service.BeginConnect(context.Background(), "https://vidora.test/api/admin/gdrive/callback")
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	for _, want := range []string{stub.server.URL + "/auth?", "client_id=client-id", "scope=", "state=",
+		"redirect_uri=https%3A%2F%2Fvidora.test%2Fapi%2Fadmin%2Fgdrive%2Fcallback", "access_type=offline"} {
+		if !strings.Contains(target, want) {
+			t.Fatalf("authorize url %q misses %q", target, want)
+		}
+	}
+	if !strings.Contains(target, "drive.file") {
+		t.Fatalf("authorize url %q misses the drive.file scope", target)
+	}
+}
+
+func TestConnectSealsTokensAndCreatesFolder(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, _ := testService(t, stub)
+	ctx := context.Background()
+	authorize, err := service.BeginConnect(ctx, "https://vidora.test/api/admin/gdrive/callback")
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	state := authorize[strings.Index(authorize, "state=")+6:]
+	if index := strings.Index(state, "&"); index >= 0 {
+		state = state[:index]
+	}
+	status, err := service.Connect(ctx, state, "auth-code", "https://vidora.test/api/admin/gdrive/callback")
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	if !status.Connected || status.Email != "owner@example.test" || status.FolderID != "folder-1" {
+		t.Fatalf("status = %+v", status)
+	}
+	if stub.folderCreated != 1 {
+		t.Fatalf("folder created = %d, want 1", stub.folderCreated)
+	}
+	var payload string
+	if err := handleOf(service).QueryRowContext(ctx,
+		"SELECT payload FROM gdrive_settings WHERE id = 1").Scan(&payload); err != nil {
+		t.Fatalf("read payload: %v", err)
+	}
+	if !strings.Contains(payload, "SEALED(") || strings.Contains(payload, "refresh-token") {
+		t.Fatalf("tokens must be stored sealed: %s", payload)
+	}
+	// The state is single-use.
+	if _, err := service.Connect(ctx, state, "auth-code", "https://vidora.test/api/admin/gdrive/callback"); err == nil {
+		t.Fatal("a consumed state must not connect twice")
+	}
+}
+
+func TestConnectRejectsUnknownState(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, _ := testService(t, stub)
+	if _, err := service.Connect(context.Background(), "forged", "auth-code", "https://x/"); err == nil {
+		t.Fatal("an unknown state must be refused")
+	}
+	if len(stub.tokenGrants) != 0 {
+		t.Fatalf("no token exchange may happen for a forged state: %v", stub.tokenGrants)
+	}
+}
+
+func TestExpiredTokensRefreshBeforeUse(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, clock := testService(t, stub)
+	ctx := context.Background()
+	if _, err := service.BeginConnect(ctx, "https://x/callback"); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	stored := settings{Tokens: mustSeal(t, service, tokensJSON(Tokens{
+		AccessToken: "stale", RefreshToken: "refresh-token", ExpiresAt: clock().Add(-time.Hour),
+	}))}
+	if err := service.saveSettings(ctx, stored); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	folderID, err := service.FindOrCreateFolder(ctx, DefaultFolderName)
+	if err != nil || folderID != "folder-1" {
+		t.Fatalf("folder = %q, %v", folderID, err)
+	}
+	if len(stub.tokenGrants) != 1 || stub.tokenGrants[0] != "refresh_token" {
+		t.Fatalf("grants = %v, want one refresh_token", stub.tokenGrants)
+	}
+	if got := stub.authorizations[len(stub.authorizations)-1]; got != "Bearer access-token" {
+		t.Fatalf("authorization = %q", got)
+	}
+}
+
+func TestResumableUploadChunksAndFinishes(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, _ := testService(t, stub)
+	service.ChunkBytes = 4
+	if _, err := service.ConnectSeeded(context.Background()); err != nil {
+		t.Fatalf("seed connection: %v", err)
+	}
+	blob := strings.Repeat("a", 10)
+	id, err := service.UploadFile(context.Background(), "folder-1", "clip.mp4", "video/mp4", int64(len(blob)),
+		func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(blob)), nil })
+	if err != nil || id != "file-1" {
+		t.Fatalf("upload = %q, %v", id, err)
+	}
+	stub.mu.Lock()
+	defer stub.mu.Unlock()
+	if len(stub.chunks) != 3 || stub.chunks[0] != 4 || stub.chunks[1] != 4 || stub.chunks[2] != 2 {
+		t.Fatalf("chunks = %v, want [4 4 2]", stub.chunks)
+	}
+}
+
+func TestSyncSkipsUnchangedUploadsAndRecordsFailures(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, _ := testService(t, stub)
+	ctx := context.Background()
+	if _, err := service.ConnectSeeded(ctx); err != nil {
+		t.Fatalf("seed connection: %v", err)
+	}
+	root := t.TempDir()
+	writeFile := func(name, body string) SyncFile {
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return SyncFile{MediaKey: name, VideoID: "video-" + name, Name: name, Path: path, Size: int64(len(body))}
+	}
+	first := writeFile("first.mp4", "first")
+	second := writeFile("second.mp4", "second-content")
+
+	report, err := service.Sync(ctx, []SyncFile{first, second}, nil)
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if report.Uploaded != 2 || report.Failed != 0 {
+		t.Fatalf("report = %+v", report)
+	}
+	again, err := service.Sync(ctx, []SyncFile{first, second}, nil)
+	if err != nil {
+		t.Fatalf("resync: %v", err)
+	}
+	if again.Skipped != 2 || again.Uploaded != 0 {
+		t.Fatalf("unchanged files must be skipped: %+v", again)
+	}
+	// A changed size re-uploads; a failed upload is recorded and never aborts.
+	third := writeFile("third.mp4", "third")
+	stub.mu.Lock()
+	stub.failUpload = true
+	stub.mu.Unlock()
+	final, err := service.Sync(ctx, []SyncFile{third}, nil)
+	if err != nil {
+		t.Fatalf("failed sync must not abort: %v", err)
+	}
+	if final.Failed != 1 || len(final.Errors) != 1 {
+		t.Fatalf("failure report = %+v", final)
+	}
+	var status, message string
+	if err := handleOf(service).QueryRowContext(ctx,
+		"SELECT status, error FROM gdrive_media WHERE media_key = 'third.mp4'").Scan(&status, &message); err != nil {
+		t.Fatalf("read row: %v", err)
+	}
+	if status != "failed" || message == "" {
+		t.Fatalf("row = %q %q", status, message)
+	}
+	stub.mu.Lock()
+	defer stub.mu.Unlock()
+	if stub.deleteCalls != 0 {
+		t.Fatal("a backup must never delete from Drive")
+	}
+}
+
+func TestDisconnectClearsTokensKeepsRegistry(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, _ := testService(t, stub)
+	ctx := context.Background()
+	if _, err := service.ConnectSeeded(ctx); err != nil {
+		t.Fatalf("seed connection: %v", err)
+	}
+	if err := service.recordFileForTest(ctx); err != nil {
+		t.Fatalf("seed row: %v", err)
+	}
+	if err := service.Disconnect(ctx); err != nil {
+		t.Fatalf("disconnect: %v", err)
+	}
+	status, err := service.Status(ctx)
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if status.Connected || status.Email != "" {
+		t.Fatalf("status after disconnect = %+v", status)
+	}
+	if status.FileCount != 1 {
+		t.Fatalf("registry must survive a disconnect: %+v", status)
+	}
+}
+
+// ---- test helpers on the service -------------------------------------------
+
+func handleOf(service *Service) *sql.DB { return service.Handle }
+
+func mustSeal(t *testing.T, service *Service, plain string) string {
+	t.Helper()
+	sealed, err := service.Seal(plain)
+	if err != nil {
+		t.Fatalf("seal: %v", err)
+	}
+	return sealed
+}
+
+// ConnectSeeded drives the full connect once against the stub.
+func (s *Service) ConnectSeeded(ctx context.Context) (Status, error) {
+	authorize, err := s.BeginConnect(ctx, "https://x/callback")
+	if err != nil {
+		return Status{}, err
+	}
+	state := authorize[strings.Index(authorize, "state=")+6:]
+	if index := strings.Index(state, "&"); index >= 0 {
+		state = state[:index]
+	}
+	return s.Connect(ctx, state, "auth-code", "https://x/callback")
+}
+
+// recordFileForTest seeds one synced registry row.
+func (s *Service) recordFileForTest(ctx context.Context) error {
+	s.recordFile(ctx, SyncFile{MediaKey: "seed.mp4", VideoID: "video-1", Name: "seed.mp4", Size: 1},
+		"file-seed", "synced", s.now().Format(time.RFC3339), "")
+	return nil
+}

@@ -43,6 +43,7 @@ interface HarnessEventStub {
   code?: string;
   metaKey?: boolean;
   ctrlKey?: boolean;
+  altKey?: boolean;
   isComposing?: boolean;
   defaultPrevented?: boolean;
   lengthComputable?: boolean;
@@ -986,13 +987,6 @@ function jsonPayloadFor(url: string, method = "GET", body = ""): HarnessJsonPayl
       ],
     };
   }
-  if (path.endsWith("/reading-versions")) {
-    return {
-      revision: 3, needs_update: true, stale_kinds: ["intro_zh"],
-      versions: [{ kind: "intro_zh", version: 1, body: "舊的簡介", status: "superseded",
-                   created_at: new Date().toISOString() }],
-    };
-  }
   if (path.endsWith("/reading")) {
     return {
       revision: 3, needs_update: true, stale_kinds: ["intro_zh"],
@@ -1181,10 +1175,11 @@ const fireKey = (key: string, options: HarnessEventStub = {}) => {
     key,
     code: options.code || key,
     target: options.target || documentStub.body,
-    metaKey: false,
-    ctrlKey: false,
-    isComposing: false,
-    defaultPrevented: false,
+    metaKey: Boolean(options.metaKey),
+    ctrlKey: Boolean(options.ctrlKey),
+    altKey: Boolean(options.altKey),
+    isComposing: Boolean(options.isComposing),
+    defaultPrevented: Boolean(options.defaultPrevented),
     preventDefault() { this.defaultPrevented = true; },
   };
   (listeners.get("keydown") || []).forEach((handler: HarnessListenerStub) => handler(event));
@@ -1259,6 +1254,32 @@ const before = player.currentTime;
 const typed = fireKey("ArrowRight", { target: typingTarget });
 assert.equal(player.currentTime, before, "arrow keys inside a text field must not seek");
 assert.equal(typed.defaultPrevented, false, "typing must not be swallowed");
+
+// J/K/L mirror the video-service conventions and share the arrow acceleration.
+player.currentTime = 30;
+fireKey("j");
+assert.equal(player.currentTime, 25, "J must rewind like ←");
+fireKey("l");
+assert.equal(player.currentTime, 30, "L must seek forward like →");
+player.paused = false;
+fireKey("k");
+assert.equal(player.paused, true, "K must pause like space");
+fireKey("k");
+assert.equal(player.paused, false, "K must resume");
+
+// Browser-owned chords (⌘R reload, ⌘P print, Alt+…) must never fall through
+// to the single-key shortcuts.
+player.muted = false;
+fireKey("m", { metaKey: true });
+assert.equal(player.muted, false, "⌘M must stay with the browser");
+fireKey("m", { altKey: true });
+assert.equal(player.muted, false, "Alt+M must stay with the browser");
+
+// "/" is the universal "jump to search" key.
+let searchFocused = false;
+byId("librarySearch").focus = () => { searchFocused = true; };
+fireKey("/");
+assert.ok(searchFocused, "/ must focus the library search");
 
 // --- library search and tag filters ----------------------------------------
 requests.length = 0;
@@ -2098,15 +2119,15 @@ assert.equal(
   "a stopped answer must not enter the conversation",
 );
 
-// --- kept reading copies are reachable -------------------------------------
+// --- kept reading copies stay server-side ----------------------------------
+// The reading dialog no longer lists the retained old versions (product
+// decision); openReading must not even ask for them.
+requests.length = 0;
 await context.openReading();
 await flush(4);
-assert.equal(evaluate("state.readingVersions.length"), 1, "kept copies must be listed");
-assert.equal(byId("readingVersions").hidden, false, "the kept-copy row must show");
-assert.equal(byId("readingVersionList").children.length, 1, "each kept copy becomes a chip");
-byId("readingVersionList").children[0].dispatch("click");
-await flush(2);
-assert.equal(byId("readingContent").textContent, "舊的簡介", "a kept copy must be readable");
+assert.ok(!requests.some((url: string) => url.includes("reading-versions")),
+  "the dialog must not request kept versions");
+assert.equal(evaluate("state.readingVersions"), undefined, "the dialog keeps no version state");
 
 // --- asking back through the conversation ----------------------------------
 evaluate("state.chatHistory = [{ role: 'user', content: '第一個問題', sources: [], web_sources: [] }," +

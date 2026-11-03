@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 43,
+ "latest_version": 45,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -1455,6 +1455,38 @@
     },
     {
      "sql": "CREATE TABLE IF NOT EXISTS ai_activity_questions (\n        activity_id TEXT PRIMARY KEY REFERENCES ai_activity(id) ON DELETE CASCADE,\n        request_key TEXT NOT NULL UNIQUE,\n        question TEXT NOT NULL,\n        snapshot_time_ms INTEGER NOT NULL CHECK(snapshot_time_ms >= 0)\n    )",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 44,
+   "name": "login_device_fingerprint",
+   "statements": [
+    {
+     "sql": "ALTER TABLE user_login_activity ADD COLUMN device_fp TEXT NOT NULL DEFAULT ''",
+     "params": []
+    },
+    {
+     "sql": "ALTER TABLE user_login_activity ADD COLUMN device_signals TEXT NOT NULL DEFAULT '{}'",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 45,
+   "name": "google_drive_backup",
+   "statements": [
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS gdrive_settings (\n        id INTEGER PRIMARY KEY CHECK(id=1),\n        payload TEXT NOT NULL DEFAULT '{}',\n        updated_at TEXT NOT NULL DEFAULT ''\n    )",
+     "params": []
+    },
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS gdrive_media (\n        media_key TEXT PRIMARY KEY,\n        video_id TEXT NOT NULL DEFAULT '',\n        drive_file_id TEXT NOT NULL DEFAULT '',\n        name TEXT NOT NULL DEFAULT '',\n        size INTEGER NOT NULL DEFAULT 0,\n        status TEXT NOT NULL DEFAULT 'synced',\n        synced_at TEXT NOT NULL DEFAULT '',\n        error TEXT NOT NULL DEFAULT ''\n    )",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS gdrive_media_video ON gdrive_media(video_id)",
      "params": []
     }
    ]

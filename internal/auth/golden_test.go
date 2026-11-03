@@ -347,7 +347,7 @@ func TestSignInMemberMatchesPython(t *testing.T) {
 			identity.Subject, _ = testCase.Identity["sub"].(string)
 			// Only a JSON boolean is accepted, exactly like `is True`.
 			identity.EmailVerified, _ = testCase.Identity["email_verified"].(bool)
-			token, err := sign.SignInMember(context.Background(), identity, "", "", true)
+			token, err := sign.SignInMember(context.Background(), identity, store.DeviceSignals{}, "", true)
 			if err != nil {
 				t.Fatalf("sign in: %v", err)
 			}

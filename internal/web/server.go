@@ -31,6 +31,7 @@ import (
 	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/costs"
 	"github.com/es94111/vidora/internal/downloader"
+	"github.com/es94111/vidora/internal/gdrive"
 	"github.com/es94111/vidora/internal/geoip"
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/media"
@@ -114,6 +115,9 @@ type Options struct {
 	// views.
 	LoginActivity *account.ActivityStore
 	GeoIP         *geoip.Locator
+	// GDrive backs the Google Drive backup and its admin routes. Nil disables
+	// them, which only a deployment without a database reaches.
+	GDrive *gdrive.Service
 	// AIAvailable, VisionAvailable and TranscriptionAvailable describe the
 	// configured providers; /api/config publishes them.
 	AIAvailable            bool
@@ -168,6 +172,7 @@ type Server struct {
 	turnstile              *auth.Verifier
 	loginActivity          *account.ActivityStore
 	geoip                  *geoip.Locator
+	gdrive                 *gdrive.Service
 	usage                  *usage.Service
 	uploads                *media.UploadRegistry
 	importGuardOverride    *downloader.Guard
@@ -240,6 +245,7 @@ func New(options Options) (*Server, error) {
 		turnstile:              options.Turnstile,
 		loginActivity:          options.LoginActivity,
 		geoip:                  options.GeoIP,
+		gdrive:                 options.GDrive,
 		usage:                  options.Usage,
 		uploads:                options.Uploads,
 		importGuardOverride:    options.ImportGuard,
@@ -363,6 +369,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		redirect(w, "/workspace")
 		return
 	}
+	requestDeviceHints(w)
 	s.servePage(w, r, "login.html")
 }
 
