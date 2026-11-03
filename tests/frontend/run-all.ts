@@ -3,12 +3,19 @@
 // stub, so a green run proves the browser code executes, not just that Node
 // started. Usage: node tests/frontend/run-all.ts
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
+
+// static/*.js is build output (not committed), so fail fast with the fix
+// instead of letting every harness hit its own ENOENT.
+if (!existsSync(join(root, "static", "app.js"))) {
+  console.error("static/app.js is missing: run `cd frontend && npm ci && npm run build` first.");
+  process.exit(1);
+}
 
 type RunAllJsonValue =
   | string

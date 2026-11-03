@@ -37,11 +37,12 @@ npm run watch   # 開發時持續編譯
 - 原始碼第一行固定帶著 `由 frontend/src/<name>.ts 編譯產生 static/<name>.js；
   請勿手動編輯 static/<name>.js。`，`removeComments` 保持關閉，確保這段標記會留
   在產出物裡。
-- 產出物必須與原始碼一起提交：Docker 映像在建置階段重新編譯，但本地 `go run` 與前端
-  harness 都直接讀 `static/`，本身不會先跑 `npm run build`。CI 的「Verify committed
-  build output is current」步驟在 `npm run build` 後以 `git diff --exit-code -- static`
-  保證提交內容與編譯結果一致。
-- 未轉換的 JavaScript 仍照原來的方式維護，新舊可以並存。
+- 產物**不入版控**（`.gitignore` 的 `/static/*.js`，2026-11-03 起）：Docker 映像在
+  建置階段編譯，CI 先 `npm run build` 再跑 harness 與建置映像；本地開發在 `go run`
+  前先 `cd frontend && npm ci && npm run build`。缺少產物時伺服器仍會啟動，但頁面
+  只會有靜態內容，`tests/frontend/run-all.ts` 會快速失敗並提示建置指令。
+- 沒有未轉換的 JavaScript：前端原始碼、Node 端測試與 CI 腳本全為 TypeScript，
+  git 倉庫內唯一的 `.js` 只會是本機建置出來、被 `.gitignore` 排除的產物。
 
 編譯失敗時 `noEmitOnError` 會阻止輸出，因此不會出現「原始碼有錯但 static/ 仍是
 舊檔」而誤部署的情況。
@@ -54,8 +55,8 @@ npm run watch   # 開發時持續編譯
 1. `npm run typecheck`（`tsc --noEmit`）與 `npm run typecheck:node`（`tests/frontend`、
    `scripts/ci` 的 Node 端 TypeScript），型別檢查必須通過。
 2. `npm run check:no-any`（`scripts/ci/check-no-any.ts`）確保明示 `any` 不會回流。
-3. `npm run build` 後 `git diff --exit-code -- static`，逐位元組比對 `static/*.js`；
-   不一致即代表有人改了原始碼卻忘了重新編譯，或手動改了產出物。
+3. `npm run build` 在同一工作流程內先產生 `static/*.js`，harness 直接執行剛建置的
+   產物（產物不入版控，不存在「提交內容與編譯結果不一致」的問題）。
 4. `node tests/frontend/run-all.ts` 在 DOM stub 中實際執行 `static/` 的程式碼，
    18 項 harness 逐項印出預期標記才算通過。
 
@@ -96,6 +97,8 @@ npm run watch   # 開發時持續編譯
 - 唯一剩下的 JavaScript 是 `static/*.js` 編譯產物——瀏覽器只能執行 JavaScript，HTML
   以傳統 `<script>` 載入，原始碼一律是 `frontend/src/*.ts`。Go 測試與
   `internal/downloader/testdata` 內的 JS 字樣是測試字串常數（fixture），不是程式碼。
+- 編譯產物已移出版控（2026-11-03，`.gitignore` 的 `/static/*.js`）：git 倉庫內零
+  `.js` 檔，JavaScript 只在建置產物與執行期存在。
 
 ### 轉換時實際需要的型別調整
 

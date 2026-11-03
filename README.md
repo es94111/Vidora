@@ -81,7 +81,7 @@ go run $vidora_build ./cmd/vidora-ciphercheck selfcheck
 go run $vidora_build ./cmd/vidora
 ```
 
-Go 伺服器只讀環境變數，不會載入 `.env`；`.env.example` 是給 Docker Compose 的 `env_file` 用的。修改前端時另需 Node 24，並以 `cd frontend && npm ci && npm run build` 重新產生 `static/`。
+Go 伺服器只讀環境變數，不會載入 `.env`；`.env.example` 是給 Docker Compose 的 `env_file` 用的。前端執行檔 `static/*.js` 是編譯產物、**不入版控**：本機首次執行前（以及每次更新前端原始碼後）需另裝 Node 24，以 `cd frontend && npm ci && npm run build` 產生；缺少產物時伺服器仍會啟動，但頁面只會有靜態內容、沒有互動功能。開發前端時可改用 `npm run watch` 持續編譯。
 
 開啟 <http://127.0.0.1:8000> 瀏覽公開官網首頁，點選 **進入工作區**（`/workspace`）管理影片與開始學習。首頁沿用工作區的深色、青綠色風格，產品畫面為靜態示意，不會請求私人影片資料或載入媒體；不需要 JavaScript 也可閱讀功能介紹與進入工作區。應用程式預設繫結至 localhost，並將 SQLCipher 加密資料庫與媒體存放在 `./data` 下。**啟動前必須設定 `VIDORA_DATABASE_KEY`**，新安裝也不會自動產生金鑰；既有明碼資料請先依下方「明碼資料的停機轉換」處理。
 
@@ -261,7 +261,7 @@ node tests/frontend/markup-contract.ts    # 只跑靜態頁面與文案契約
 
 | 工作流程 | 觸發條件 | 檢查 |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | 對 `main` 的 Pull Request 與推送 | Go 工作（`gofmt`、`go vet`、建置 `vidora`／`vidora-archive`／`vidora-ciphercheck`／`vidora-updater`／`vidora-mcp`、`go test -tags 'sqlite_fts5 sqlite_json1'`，以及 `internal/web`、`internal/store`、`internal/share` 的 `-race`）與前端工作（`npm ci`、型別檢查（前端原始碼與 `tests/`／`scripts/` 的 Node 端 TypeScript）、禁止明示 `any`（`npm run check:no-any`，見 `scripts/ci/check-no-any.ts`）、建置、確認提交的 `static/*.js` 與編譯結果一致，並執行 `node tests/frontend/run-all.ts`）。 |
+| `.github/workflows/ci.yml` | 對 `main` 的 Pull Request 與推送 | Go 工作（`gofmt`、`go vet`、建置 `vidora`／`vidora-archive`／`vidora-ciphercheck`／`vidora-updater`／`vidora-mcp`、`go test -tags 'sqlite_fts5 sqlite_json1'`，以及 `internal/web`、`internal/store`、`internal/share` 的 `-race`）與前端工作（`npm ci`、型別檢查（前端原始碼與 `tests/`／`scripts/` 的 Node 端 TypeScript）、禁止明示 `any`（`npm run check:no-any`，見 `scripts/ci/check-no-any.ts`）、建置（`static/*.js` 編譯產物不入版控，建置後直接供 harness 與映像使用），並執行 `node tests/frontend/run-all.ts`）。 |
 | `.github/workflows/security.yml` | Pull Request、對 `main` 的推送，以及每週排程 | `govulncheck`（只回報實際被呼叫到的漏洞）、`npm audit --audit-level=high`、對完整 Git 歷史執行 Gitleaks、Semgrep `p/golang` 規則，以及對工作流程檔案執行 zizmor。 |
 | `.github/workflows/container-security.yml` | `Dockerfile`、`go.mod`／`go.sum`、`frontend/package*.json` 或 `.trivyignore.yaml` 變更、對 `main` 的推送，以及每週排程 | 建置唯一的映像檔並以 Trivy 掃描其作業系統與 Go／npm 套件。 |
 

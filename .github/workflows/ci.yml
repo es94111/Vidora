@@ -103,17 +103,8 @@ jobs:
         run: npm run build
         working-directory: frontend
 
-      # static/*.js 是提交進版控的編譯產物；重新編譯後必須與版控內容一致。
-      - name: Verify committed build output is current
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! git diff --exit-code -- static; then
-            echo "::error::static/ is stale; run 'npm run build' in frontend/ and commit the output."
-            exit 1
-          fi
-
-      # 這些 harness 會在 DOM stub 中實際執行 static/ 的程式碼；任何一個沒印出
-      # 預期標記都視為失敗（沒有 skip 這種事）。
+      # static/*.js 是建置產物（不入版控）；上一步 npm run build 剛產生的產物直接
+      # 交給 harness 在 DOM stub 中實際執行；任何一個沒印出預期標記都視為失敗
+      # （沒有 skip 這種事）。
       - name: Run frontend harnesses
         run: node tests/frontend/run-all.ts
