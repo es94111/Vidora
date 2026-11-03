@@ -155,6 +155,7 @@ var readSuffixes = setOf([]string{
 var settingsSuffixes = setOf([]string{
 	"retention", "alerts/settings", "backups/settings", "login-rate-limit",
 	"api-rate-limits", "transcription-retries", "web-search",
+	"gdrive", "gdrive/callback",
 })
 
 // EndpointCapability is the default-deny mapping from an HTTP request to the
@@ -210,6 +211,9 @@ func EndpointCapability(method, suffix string) string {
 			return "pricing.write"
 		}
 		if suffix == "retention/cleanup" {
+			return "settings.write"
+		}
+		if suffix == "gdrive/connect" || suffix == "gdrive/disconnect" || suffix == "gdrive/sync" {
 			return "settings.write"
 		}
 		if suffix == "services/models" {

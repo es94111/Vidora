@@ -74,6 +74,17 @@ func (s *Service) providers() map[string]ai.Provider {
 	}
 }
 
+// SealSecret encrypts a small secret (for example a Google Drive OAuth token
+// bundle) with the deployment key, bound to label as additional data.
+func (s *Service) SealSecret(plain, label string) (string, error) {
+	return s.encrypt(plain, label)
+}
+
+// OpenSecret reverses SealSecret under the same label.
+func (s *Service) OpenSecret(ciphertext, label string) (string, error) {
+	return s.decrypt(ciphertext, label, label)
+}
+
 // KeyValue resolves the secret bound to a key id, including environment keys.
 func (s *Service) KeyValue(ctx context.Context, keyID string) (string, error) {
 	if kind, ok := strings.CutPrefix(keyID, "environment:"); ok {

@@ -154,6 +154,11 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 	var result any
 	var err error
 	switch {
+	case suffix == "gdrive/callback" && r.Method == http.MethodGet:
+		s.adminGDriveCallback(w, r)
+		return
+	case suffix == "gdrive" || strings.HasPrefix(suffix, "gdrive/"):
+		status, result, err = s.adminGDrive(r, r.Method, suffix)
 	case r.Method == http.MethodGet:
 		status, result, err = s.dispatchAdmin(r, r.Method, suffix, query, nil, actor)
 	case r.Method == http.MethodPost && suffix == "backups/upload":

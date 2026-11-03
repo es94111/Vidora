@@ -146,6 +146,16 @@ interface AdminLoginSignals {
   tls_terminated_here?: boolean;
   mismatch?: string[];
 }
+interface AdminGDriveStatus {
+  connected: boolean;
+  email: string;
+  folder_id: string;
+  folder_name: string;
+  last_sync_at: string;
+  last_sync: string;
+  syncing: boolean;
+  file_count: number;
+}
 interface AdminUserRow {
   id: string;
   email: string;
@@ -659,12 +669,13 @@ const SECTIONS: Record<string, AdminSectionSpec> = {
   roles: { title: "管理角色", eyebrow: "LEAST PRIVILEGE BY DESIGN", description: "管理角色僅能由部署環境授予。每次 API 都重新驗證權限，無法在網頁自行升級。" },
   alerts: { title: "異常通知", eyebrow: "KNOW BEFORE IT ESCALATES", description: "集中追蹤失敗率、卡住工作、請求配額及預算警示；可啟用自訂 HTTPS Webhook。" },
   backups: { title: "備份與復原", eyebrow: "RECOVERY WITH CONFIDENCE", description: "排程資料庫與本機媒體備份，支援備份檔上傳、驗證、下載與安全還原。", create: "立即備份" },
+  "google-drive": { title: "Google Drive 備份", eyebrow: "VIDEOS, OFF-SITE", description: "連接 Google 帳號，把影片原檔複製到雲端硬碟的 Vidora 資料夾；Drive 裡是一般可播放的影片檔。" },
   costs: { title: "AI 成本報表", eyebrow: "ESTIMATES, NOT INVOICES", description: "依請求當下單價與供應商回報 Token 估算 USD。未知成本不當作零，預算只告警、不阻擋。" },
   quality: { title: "服務品質分析", eyebrow: "MEASURE WHAT MATTERS", description: "比較各服務／模型的成功率、平均與 P95 延遲。排除尚未完成及被配額阻擋的請求。" },
   pricing: { title: "模型單價", eyebrow: "TRANSPARENT TOKEN PRICING", description: "手動單價優先；未匹配時使用自動同步的 models.dev 價格目錄。變更不會追溯重算歷史請求。", create: "新增模型單價" },
   budgets: { title: "月預算", eyebrow: "WARN, NEVER BLOCK", description: "設定全站與每使用者的 UTC 月預算及警示比例；僅供估算警示，不取代原有請求次數配額。" },
 };
-const SECTION_CAPABILITIES: Record<string, string> = { "login-rate-limit": "settings.read", "api-rate-limits": "settings.read", "web-search": "settings.read", retention: "settings.read", pricing: "pricing.read", budgets: "budgets.read", roles: "users.read" };
+const SECTION_CAPABILITIES: Record<string, string> = { "login-rate-limit": "settings.read", "api-rate-limits": "settings.read", "web-search": "settings.read", retention: "settings.read", "google-drive": "settings.read", pricing: "pricing.read", budgets: "budgets.read", roles: "users.read" };
 const ROLE_LABELS: Record<string, string> = { admin: "完整管理員", operator: "營運管理", viewer: "唯讀檢視" };
 function can(capability: string) { return adminState.session?.admin_capabilities?.includes(capability) === true; }
 function canView(section: string) {
@@ -1180,6 +1191,7 @@ async function loadSection() {
     else if (section === "login-rate-limit") content = renderLoginRateLimit(data);
     else if (section === "api-rate-limits") content = renderApiRateLimits(data);
     else if (section === "web-search") content = renderWebSearch(data);
+    else if (section === "google-drive") content = renderGoogleDrive(data as unknown as AdminGDriveStatus);
     else content = renderRetention(data);
     $admin("#pageContent").replaceChildren(content);
     $admin("#updatedAt").textContent = `更新於 ${utcDate(new Date().toISOString())} ${timeLabel()}`;
@@ -2449,6 +2461,75 @@ function renderLoginRateLimit(data: AdminLoginRateLimitData) {
   return panel;
 }
 
+function renderGoogleDrive(data: AdminGDriveStatus) {
+  const panel = element("section", "panel");
+  panel.append(panelHeading(data.connected ? `已連接：${data.email || "Google 帳號"}` : "尚未連接 Google 帳號",
+    `備份目的地：${data.folder_name}（雲端硬碟資料夾）`));
+  panel.append(element("p", "panel-copy",
+    "「立即備份影片」把影片原檔（上傳的原始檔）複製到雲端硬碟的 Vidora 資料夾，Drive 裡是一般可播放的 mp4／mov 檔。" +
+    "已備份且大小未變的檔案會略過；本機來源移除後，雲端副本保留。新增影片時，直接貼 Google Drive 的「知道連結的人」分享連結即可匯入。"));
+  const fields = element("div", "form-fields");
+  const line = (label: string, value: string) => {
+    const node = element("p", "panel-copy", `${label}：${value || "—"}`);
+    node.style.margin = "0";
+    return node;
+  };
+  fields.append(line("已備份檔案", data.file_count ? `${data.file_count} 個` : "尚無"));
+  fields.append(line("上次備份", data.last_sync_at ? `${utcDate(data.last_sync_at)}　${data.last_sync || ""}` : "尚未執行"));
+  panel.append(fields);
+  const actions = element("div", "form-actions");
+  const reload = async () => { if (adminState.active === "google-drive") await loadSection(); };
+  const pollUntilDone = async () => {
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      if (adminState.active !== "google-drive" || !adminState.authorized) return;
+      const current = await api("/api/admin/gdrive").catch(() => null) as AdminGDriveStatus | null;
+      if (!current || current.syncing !== true) { await reload(); return; }
+    }
+    await reload();
+  };
+  if (data.connected) {
+    const sync = element("button", "button primary", data.syncing ? "備份進行中…" : "立即備份影片");
+    sync.type = "button";
+    sync.disabled = !can("settings.write") || data.syncing;
+    sync.addEventListener("click", () => runAction(sync, {
+      title: "備份影片到 Google Drive？", message: "會把尚未備份的影片原檔複製到雲端硬碟的 Vidora 資料夾；已備份的檔案略過。",
+      path: "/api/admin/gdrive/sync", method: "POST", success: "備份已開始，完成後此頁會更新結果。",
+      after: () => void pollUntilDone(),
+    }));
+    const disconnect = element("button", "button secondary", "中斷連接");
+    disconnect.type = "button";
+    disconnect.disabled = !can("settings.write") || data.syncing;
+    disconnect.addEventListener("click", () => runAction(disconnect, {
+      title: "中斷 Google 帳號連接？", message: "會移除授權權杖；已備份到雲端硬碟的檔案不受影響，重新連接後可續傳。",
+      path: "/api/admin/gdrive/disconnect", method: "POST", success: "已中斷 Google 帳號連接。",
+    }));
+    actions.append(sync, disconnect);
+  } else {
+    const connect = element("button", "button primary", "連接 Google 帳號");
+    connect.type = "button";
+    connect.disabled = !can("settings.write");
+    connect.addEventListener("click", async () => {
+      if (connect.disabled) return;
+      connect.disabled = true;
+      try {
+        const result = await api("/api/admin/gdrive/connect", { method: "POST", body: {} }) as { authorize_url?: string };
+        const target = String(result.authorize_url || "");
+        if (target) window.location.assign(target);
+        else notifyAdmin("Google 未回傳授權網址。", true);
+      } catch (error) { notifyAdmin((error as Error).message, true); }
+      finally { connect.disabled = !can("settings.write"); }
+    });
+    actions.append(connect);
+  }
+  panel.append(actions);
+  panel.append(element("p", "inline-note",
+    "首次連接請在 Google Cloud 主控台的 OAuth 用戶端加入重新導向 URI：" +
+    `${window.location.origin}/api/admin/gdrive/callback。授權範圍只有 drive.file（本程式建立的檔案）與電子郵件；` +
+    "私有檔案請使用「知道連結的人」分享連結匯入。影片存放在 S3 的部署請用「備份與復原」保存內容。"));
+  return panel;
+}
+
 function renderApiRateLimits(data: AdminApiRateLimitsData) {
   if (!Array.isArray(data.policies) || data.policies.length === 0) throw new Error("API 限流設定格式不正確。");
   const writable = can("settings.write");
@@ -2716,6 +2797,10 @@ async function bootstrap() {
     closeNavigation();
     updateHeading();
     await loadSection();
+    const connectParams = new URLSearchParams(window.location.search);
+    if (connectParams.get("gdrive") === "connected") notifyAdmin("Google Drive 已連接，可開始備份影片。");
+    const connectError = connectParams.get("gdrive_error");
+    if (connectError) notifyAdmin(connectError, true);
   } catch (error) {
     if ((error as AdminRequestError).status !== 401 && (error as AdminRequestError).status !== 403) setAuthGate((error as AdminRequestError).message, "無法驗證管理員權限");
   } finally { $admin<HTMLButtonElement>("#retryAuthButton").disabled = false; }

@@ -32,6 +32,7 @@ import (
 	"github.com/es94111/vidora/internal/config"
 	"github.com/es94111/vidora/internal/costs"
 	"github.com/es94111/vidora/internal/db"
+	"github.com/es94111/vidora/internal/gdrive"
 	"github.com/es94111/vidora/internal/geoip"
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/media"
@@ -134,6 +135,14 @@ func run() error {
 		// extra configuration, and rotating the secret rotates every fingerprint.
 		loginActivity := account.NewActivity(storeHandle, locator, time.Now,
 			store.DevicePepper(auth.Load().SessionSecret))
+
+		// Google Drive backup reuses the deployment's Google sign-in OAuth
+		// project; the token bundle is sealed with the AI key encryption key
+		// and never leaves the server in a response.
+		googleAuth := auth.Load()
+		options.GDrive = gdrive.New(handle, googleAuth.ClientID, googleAuth.ClientSecret,
+			func(plain string) (string, error) { return adminService.SealSecret(plain, gdrive.TokenLabel) },
+			func(ciphertext string) (string, error) { return adminService.OpenSecret(ciphertext, gdrive.TokenLabel) })
 
 		options.Backups = archiveService
 		options.Shares = share.New(storeHandle)
