@@ -26,18 +26,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # 自架 runner 的 GOMODCACHE 與 ~/.npm 已持久存在磁碟上；經 Actions 快取
+      # 往返反而會因 tar 覆寫唯讀模組檔失敗、還原與儲存數 GB 封檔而拖慢工作，
+      # 甚至吃掉整個 timeout 預算，直接使用本機快取即可（與 ci.yml 相同處理）。
       - name: Set up Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
 
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          package-manager-cache: false
 
       # govulncheck 只回報「實際被呼叫到」的漏洞，因此不必為了它壓低敏銳度。
       # 工具本身需要比 go.mod 更新的 Toolchain，交給 GOTOOLCHAIN=auto 下載（會進 Module Cache）。
