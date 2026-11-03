@@ -192,7 +192,7 @@ function validateApiEndpoint(value) {
     try {
         parsed = new URL(value);
     }
-    catch (_) {
+    catch {
         throw new Error("請輸入有效的 HTTPS API 端點。");
     }
     const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/([^/?#]*)/.exec(value);
@@ -360,7 +360,7 @@ async function api(path, options = {}) {
         requestOptions.headers["Content-Type"] = options.contentType || "application/json";
     Object.assign(requestOptions.headers, options.headers || {});
     if (options.body !== undefined) {
-        requestOptions.body = options.rawBody ? options.body : JSON.stringify(options.body);
+        requestOptions.body = (options.rawBody ? options.body : JSON.stringify(options.body));
     }
     let response;
     try {
@@ -377,7 +377,7 @@ async function api(path, options = {}) {
         try {
             payload = await response.json();
         }
-        catch (_) { /* The HTTP status remains authoritative. */ }
+        catch { /* The HTTP status remains authoritative. */ }
     }
     if (response.status === 401 || response.status === 403) {
         setAuthGate(response.status === 401 ? "登入已失效，請重新使用 Google 帳號登入，再進入管理員後台。" : "目前角色無權執行此操作，或部署授權已變更。請重新驗證權限；無法在前台自行提升權限。", response.status === 401 ? "請先登入" : "需要管理員權限");
@@ -1406,7 +1406,7 @@ function inputField(name, label, value = "", options = {}) {
         });
     else
         input.type = options.type || "text";
-    input.value = value ?? "";
+    input.value = (value ?? "");
     for (const key of ["required", "maxLength", "min", "max", "step", "placeholder", "disabled", "accept"]) {
         if (options[key] !== undefined)
             input[key] = options[key];

@@ -7,6 +7,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "typecheck:node": "tsc -p tsconfig.node.json",
+    "check:no-any": "node ../scripts/ci/check-no-any.ts",
     "watch": "tsc -p tsconfig.json --watch"
   },
   "devDependencies": {

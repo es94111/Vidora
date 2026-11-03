@@ -1,46 +1,241 @@
 // 由 frontend/src/admin-operations.ts 編譯產生 static/admin-operations.js；請勿手動編輯 static/admin-operations.js。
 "use strict";
+interface AdminOpBudgetState {
+  budget_usd: string | null;
+  exceeded: boolean;
+  reached: boolean;
+  coverage_incomplete?: boolean;
+}
+interface AdminOpAlertRow {
+  id: string;
+  title?: string | null;
+  message?: string | null;
+  kind: string;
+  severity: string;
+  active?: boolean;
+  occurrences?: number;
+  created_at?: string | null;
+  updated_at?: string | null;
+  acknowledged_at?: string | null;
+  acknowledged_by?: string | null;
+  webhook_state?: string | null;
+  attempts?: number;
+  next_attempt_at?: string | null;
+  delivered_at?: string | null;
+  delivery_error?: string | null;
+  metadata?: AdminJsonValue;
+}
+interface AdminOpBackupRow {
+  id: string;
+  created_at?: string | null;
+  status: string;
+  size_bytes?: number | null;
+  sha256?: string | null;
+  error?: string | null;
+  finished_at?: string | null;
+  storage_mode?: string | null;
+}
+interface AdminOpPricingRow {
+  id: string;
+  service_id: string;
+  model: string;
+  input_usd_per_million?: string | null;
+  output_usd_per_million?: string | null;
+  updated_at?: string | null;
+}
+interface AdminOpCatalog {
+  status: string;
+  stale: boolean;
+  source_url: string | null;
+  row_count: number;
+  fetched_at: string | null;
+  checked_at: string | null;
+  auto_sync_hours: number | null;
+  last_source_url: string | null;
+  error: string | null;
+}
+interface AdminOpCostsTotals {
+  estimated_usd: string | null;
+  requests: number;
+  known: number;
+  unknown: number;
+  pending: number;
+  estimate_complete: boolean;
+  budget?: AdminOpBudgetState | null;
+}
+interface AdminOpCostsOwner {
+  owner: string;
+  requests: number;
+  known: number;
+  unknown: number;
+  pending: number;
+  estimated_usd: string | null;
+  estimate_complete: boolean;
+  budget?: AdminOpBudgetState | null;
+}
+interface AdminOpUnpricedRow {
+  model: string | null;
+  service_id: string | null;
+  requests: number;
+}
+interface AdminOpQualityItem {
+  service_name: string | null;
+  service_id: string | null;
+  model: string | null;
+  kind: string;
+  successes: number;
+  failures: number;
+  success_rate: number | null;
+  latency_samples: number;
+  invalid_durations: number;
+  average_ms: number | null;
+  p95_ms: number | null;
+  completed_attempts: number;
+}
+interface AdminOpQualityExcluded {
+  running?: number;
+  blocked?: number;
+  other_status?: number;
+  invalid_duration?: number;
+}
+interface AdminOpCostsData {
+  month?: string | null;
+  currency?: string | null;
+  source?: string | null;
+  rounding?: string | null;
+  coverage?: string | null;
+  totals?: AdminOpCostsTotals | null;
+  owners: AdminOpCostsOwner[];
+  unpriced: AdminOpUnpricedRow[];
+}
+interface AdminOpQualityData {
+  items: AdminOpQualityItem[];
+  excluded?: AdminOpQualityExcluded | null;
+  start?: string | null;
+  end?: string | null;
+  timezone?: string | null;
+  p95_method?: string | null;
+  success_rate_unit?: string | null;
+  matched_records?: number;
+  sampled_records?: number;
+  sampled?: boolean;
+  sample_limit?: number;
+  omitted_completed_attempts?: number;
+  group_limit?: number;
+  oldest_retained_at?: string | null;
+  coverage?: string | null;
+}
+interface AdminOpBudgetsData {
+  per_owner_usd?: Record<string, string> | null;
+  global_usd?: string | null;
+  warn_percent?: number | null;
+}
+interface AdminOpReportData {
+  month?: string | null;
+  currency?: string | null;
+  source?: string | null;
+  rounding?: string | null;
+  coverage?: string | null;
+  totals?: AdminOpCostsTotals | null;
+  owners: AdminOpCostsOwner[];
+  unpriced: AdminOpUnpricedRow[];
+  items: AdminOpQualityItem[];
+  excluded?: AdminOpQualityExcluded | null;
+  start?: string | null;
+  end?: string | null;
+  timezone?: string | null;
+  p95_method?: string | null;
+  success_rate_unit?: string | null;
+  matched_records?: number;
+  sampled_records?: number;
+  sampled?: boolean;
+  sample_limit?: number;
+  omitted_completed_attempts?: number;
+  group_limit?: number;
+  oldest_retained_at?: string | null;
+  per_owner_usd?: Record<string, string> | null;
+  global_usd?: string | null;
+  warn_percent?: number | null;
+}
+interface AdminOpDecimalOptions {
+  allowBlank?: boolean;
+  maximum?: number;
+}
+interface AdminOpTextAreaOptions {
+  rows?: number;
+  placeholder?: string;
+  help?: string;
+}
+interface AdminOpValueField {
+  value: string;
+}
+interface AdminOpAlertSettingsBody {
+  enabled: boolean;
+  failure_enabled: boolean;
+  failure_lookback_minutes: number;
+  failure_threshold_percent: number;
+  failure_min_samples: number;
+  stuck_enabled: boolean;
+  stuck_minutes: number;
+  quota_enabled: boolean;
+  quota_percent: number;
+  rate_limit_enabled: boolean;
+  rate_limit_min_samples: number;
+  login_risk_enabled: boolean;
+  login_risk_min_events: number;
+  budget_enabled: boolean;
+  cooldown_minutes: number;
+  webhook_enabled: boolean;
+  webhook_url?: string;
+}
+interface AdminOpPricingBody {
+  service_id: string;
+  model: string;
+  input_usd_per_million: string | null;
+  output_usd_per_million: string | null;
+}
 
-const OPERATIONS_ALERT_KINDS: any = {
+
+const OPERATIONS_ALERT_KINDS: Record<string, string> = {
   failure: "AI 失敗率", stuck: "工作停滯", quota: "請求額度", budget: "月預算", diagnostic: "診斷來源",
 };
-const OPERATIONS_SEVERITIES: any = {
+const OPERATIONS_SEVERITIES: Record<string, [string, string]> = {
   info: ["資訊", "muted"], warning: ["警告", "warning"], critical: ["嚴重", "error"],
 };
-const OPERATIONS_BACKUP_STATUS: any = {
+const OPERATIONS_BACKUP_STATUS: Record<string, [string, string]> = {
   running: ["進行中", "teal"], complete: ["可用", "ok"], failed: ["失敗", "error"], invalid: ["驗證失敗", "warning"],
 };
 
-function opsAlertKind(value: any) {
-  return (OPERATIONS_ALERT_KINDS as any)[value] || value || "—";
+function opsAlertKind(value: string) {
+  return (OPERATIONS_ALERT_KINDS as Record<string, string>)[value] || value || "—";
 }
 
-function opsSeverity(value: any) {
-  return badge(...(((OPERATIONS_SEVERITIES as any)[value] || [value || "未知", "muted"]) as [any, any]));
+function opsSeverity(value: string) {
+  return badge(...(((OPERATIONS_SEVERITIES as Record<string, [string, string]>)[value] || [value || "未知", "muted"]) as [string, string]));
 }
 
-function opsBackupBadge(value: any) {
-  return badge(...((OPERATIONS_BACKUP_STATUS[value] || [value || "未知", "muted"]) as [any, any]));
+function opsBackupBadge(value: string) {
+  return badge(...((OPERATIONS_BACKUP_STATUS[value] || [value || "未知", "muted"]) as [string, string]));
 }
 
-function opsUnixDate(value: any) {
+function opsUnixDate(value: AdminValue) {
   if (value === null || value === undefined || value === "") return "—";
   const seconds = Number(value);
   if (!Number.isFinite(seconds)) return "時間未提供";
   return utcDate(new Date(seconds * 1000).toISOString());
 }
 
-function opsUsd(value: any) {
+function opsUsd(value: AdminValue) {
   if (value === null || value === undefined || value === "") return "—";
   return `US$ ${String(value)}`;
 }
 
-function opsRate(value: any) {
+function opsRate(value: AdminValue) {
   if (value === null || value === undefined || value === "" || !Number.isFinite(Number(value))) return "—";
   return `${(Number(value) * 100).toFixed(1)}%`;
 }
 
-function opsMetric(label: any, value: any, caption: any, tone = "") {
+function opsMetric(label: string, value: AdminValue, caption: string, tone = "") {
   const card = element("div", `metric ${tone}`.trim());
   const labelNode = element("p", "metric-label");
   labelNode.append(element("span", "metric-dot"), document.createTextNode(label));
@@ -48,47 +243,47 @@ function opsMetric(label: any, value: any, caption: any, tone = "") {
   return card;
 }
 
-function opsMetrics(cards: any) {
+function opsMetrics(cards: HTMLDivElement[]) {
   const grid = element("div", "metrics-grid");
-  cards.forEach((card: any) => grid.append(card));
+  cards.forEach((card) => grid.append(card));
   return grid;
 }
 
-function opsBudgetBadge(budget: any, compact = false) {
+function opsBudgetBadge(budget: AdminOpBudgetState | null | undefined, compact = false) {
   if (!budget || budget.budget_usd === null || budget.budget_usd === undefined) return badge("未設定預算");
   if (budget.exceeded) return badge(compact ? "已達預算" : "已達月預算", "error");
   if (budget.reached) return badge(compact ? "已達門檻" : "已達警示門檻", "warning");
   return badge("預算內", "ok");
 }
 
-function opsBudgetValue(budget: any) {
+function opsBudgetValue(budget: AdminOpBudgetState | null | undefined) {
   if (!budget || budget.budget_usd === null || budget.budget_usd === undefined) return "未設定";
   return budget.reached ? "已警示" : "未達門檻";
 }
 
-function opsBudgetCell(budget: any) {
+function opsBudgetCell(budget: AdminOpBudgetState | null | undefined) {
   const stack = element("div", "badge-stack");
   stack.append(opsBudgetBadge(budget, true));
   if (budget?.coverage_incomplete) stack.append(badge("成本涵蓋不完整", "warning"));
   return stack;
 }
 
-function opsSettingsButton(label: any, loader: any) {
-  return button(label, async (event: any) => {
-    const trigger = event.currentTarget;
+function opsSettingsButton(label: string, loader: () => void | Promise<void>) {
+  return button(label, async (event) => {
+    const trigger = event.currentTarget as HTMLButtonElement;
     if (!adminState.authorized || trigger.disabled) return;
     trigger.disabled = true;
     try {
       await loader();
-    } catch (error: any) {
-      if (adminState.authorized) notifyAdmin(error.message, true);
+    } catch (error) {
+      if (adminState.authorized) notifyAdmin((error as Error).message, true);
     } finally {
       trigger.disabled = false;
     }
   }, "button secondary small");
 }
 
-function opsToolbar(data: any, actions: any) {
+function opsToolbar(data: AdminListData, actions: HTMLButtonElement[]) {
   const toolbar = element("div", "list-toolbar");
   const first = data.total ? data.offset + 1 : 0;
   const last = data.offset + data.items.length;
@@ -101,11 +296,11 @@ function opsToolbar(data: any, actions: any) {
   return toolbar;
 }
 
-function opsAlertDetail(alert: any) {
-  const fields = [
+function opsAlertDetail(alert: AdminOpAlertRow) {
+  const fields: AdminDetailField[] = [
     ["通知 ID", alert.id],
     ["類型", opsAlertKind(alert.kind)],
-    ["嚴重度", ((OPERATIONS_SEVERITIES as any)[alert.severity] || [alert.severity || "—"])[0]],
+    ["嚴重度", ((OPERATIONS_SEVERITIES as Record<string, [string, string]>)[alert.severity] || [alert.severity || "—"])[0]],
     ["條件狀態", alert.active ? "異常中" : "已恢復"],
     ["發生次數", number(alert.occurrences)],
     ["首次建立（UTC）", utcDate(alert.created_at)],
@@ -123,9 +318,9 @@ function opsAlertDetail(alert: any) {
   showRecord("通知詳情", fields);
 }
 
-function opsAlertRow(alert: any) {
+function opsAlertRow(alert: AdminOpAlertRow) {
   const title = cellLines(alert.title || "—", alert.message || "");
-  title.querySelector(".cell-primary").className = "cell-primary alert-title";
+  title.querySelector(".cell-primary")!.className = "cell-primary alert-title";
   const state = element("div", "badge-stack");
   state.append(alert.active ? badge("異常中", "warning") : badge("已恢復", "ok"));
   if (alert.acknowledged_at) state.append(badge("已確認", "ok"));
@@ -137,7 +332,7 @@ function opsAlertRow(alert: any) {
     title, state, time, delivery,
     actionGroup(
       button("詳情", () => opsAlertDetail(alert)),
-      !alert.acknowledged_at && can("alerts.ack") && button("確認", (event: any) => runAction(event.currentTarget, {
+      !alert.acknowledged_at && can("alerts.ack") && button("確認", (event) => runAction(event.currentTarget as HTMLButtonElement, {
         path: `/api/admin/alerts/${encodeURIComponent(alert.id)}`,
         method: "PUT",
         body: { acknowledged: true },
@@ -147,7 +342,7 @@ function opsAlertRow(alert: any) {
   ];
 }
 
-function opsBackupRow(backup: any) {
+function opsBackupRow(backup: AdminOpBackupRow) {
   const created = cellLines(`${opsUnixDate(backup.created_at)} ${timeLabel()}`);
   created.prepend(opsBackupBadge(backup.status));
   const artifact = cellLines(bytes(backup.size_bytes), backup.sha256 || "尚未產生雜湊", true);
@@ -156,10 +351,10 @@ function opsBackupRow(backup: any) {
   const storage = cellLines(backup.storage_mode === "s3" ? "S3（物件需另行備份）" : "本機",
     backup.storage_mode === "s3" ? "不含 S3 物件" : "SQLCipher＋本機媒體");
   const actions = actionGroup(
-    can("backups.write") && ["complete", "invalid"].includes(backup.status) && button("驗證", (event: any) => runAction(event.currentTarget, {
+    can("backups.write") && ["complete", "invalid"].includes(backup.status) && button("驗證", (event) => runAction(event.currentTarget as HTMLButtonElement, {
       path: `/api/admin/backups/${encodeURIComponent(backup.id)}/validate`,
       method: "POST",
-      success: (result: any) => result.backup?.status === "complete" ? "備份驗證通過。" : "備份驗證失敗，已標示為無效。",
+      success: (result) => result.backup?.status === "complete" ? "備份驗證通過。" : "備份驗證失敗，已標示為無效。",
     }), "button text small"),
     can("backups.read") && backup.status === "complete" && (() => {
       const link = element("a", "button text small", "下載");
@@ -169,7 +364,7 @@ function opsBackupRow(backup: any) {
       return link;
     })(),
     can("backups.write") && backup.status === "complete" && button("還原", () => openRestoreModal(backup), "button text small subtle-danger"),
-    can("backups.write") && backup.status !== "running" && button("刪除", (event: any) => runAction(event.currentTarget, {
+    can("backups.write") && backup.status !== "running" && button("刪除", (event) => runAction(event.currentTarget as HTMLButtonElement, {
       title: "永久刪除這份備份？",
       message: "備份檔將從伺服器刪除，此操作無法復原。若仍需保留，請先下載。",
       path: `/api/admin/backups/${encodeURIComponent(backup.id)}`,
@@ -178,17 +373,17 @@ function opsBackupRow(backup: any) {
     }), "button text small subtle-danger"),
   );
   if (adminState.backupRunning) {
-    actions.querySelectorAll("button, a").forEach((action: any) => {
+    actions.querySelectorAll<HTMLButtonElement | HTMLAnchorElement>("button, a").forEach((action) => {
       if (action.tagName === "A") {
         action.removeAttribute("href");
         action.setAttribute("aria-disabled", "true");
-      } else action.disabled = true;
+      } else (action as HTMLButtonElement).disabled = true;
     });
   }
   return [created, artifact, storage, finished, actions];
 }
 
-function opsPricingRow(price: any) {
+function opsPricingRow(price: AdminOpPricingRow) {
   const identity = cellLines(price.service_id, price.model);
   return [
     identity,
@@ -197,7 +392,7 @@ function opsPricingRow(price: any) {
     cellLines(utcDate(price.updated_at), price.updated_at ? timeLabel() : "尚未提供"),
     actionGroup(
       can("pricing.write") && button("編輯", () => openPricingEditor(price), "button text small"),
-      can("pricing.write") && button("刪除", (event: any) => runAction(event.currentTarget, {
+      can("pricing.write") && button("刪除", (event) => runAction(event.currentTarget as HTMLButtonElement, {
         title: "刪除這筆模型單價？",
         message: "未來的請求若沒有其他完全符合的單價，將被標示為未知成本，不會以零計價。既有估算保留請求當下的單價快照，不會變更。",
         path: `/api/admin/pricing/${encodeURIComponent(price.id)}`,
@@ -208,13 +403,13 @@ function opsPricingRow(price: any) {
   ];
 }
 
-function opsCatalogPanel(catalog: any) {
+function opsCatalogPanel(catalog: AdminOpCatalog) {
   const panel = element("section", "panel");
-  const syncAction = can("pricing.write") && button("立即同步", (event: any) => runAction(event.currentTarget, {
+  const syncAction = can("pricing.write") && button("立即同步", (event) => runAction(event.currentTarget as HTMLButtonElement, {
     path: "/api/admin/pricing/sync",
     method: "POST",
-    success: (result: any) => {
-      const sync = result.sync || {};
+    success: (result) => {
+      const sync = (result.sync || {}) as AdminSyncResult;
       const backfill = sync.backfilled > 0 ? `，並補算 ${number(sync.backfilled)} 筆歷史請求金額` : "";
       if (sync.status === "not_modified") return `價格目錄已是最新，無需更新${backfill}。`;
       if (sync.status === "unchanged") return `價格目錄已重新檢查，共 ${number(sync.row_count)} 筆${backfill}。`;
@@ -222,8 +417,8 @@ function opsCatalogPanel(catalog: any) {
     },
   }), "button secondary small");
   panel.append(panelHeading("自動價格目錄", "定期同步 models.dev 價格目錄；手動單價優先，未匹配時才使用目錄價格。", syncAction));
-  const tones: any = { current: "ok", error: "error", never: "muted" };
-  const labels: any = { current: "已同步", error: "同步失敗", never: "尚未同步" };
+  const tones: Record<string, string> = { current: "ok", error: "error", never: "muted" };
+  const labels: Record<string, string> = { current: "已同步", error: "同步失敗", never: "尚未同步" };
   const state = element("div", "badge-stack");
   state.append(badge(labels[catalog.status] || "等待同步", tones[catalog.status] || "warning"));
   if (catalog.stale) state.append(badge("已超過更新間隔", "warning"));
@@ -248,8 +443,8 @@ function opsCatalogPanel(catalog: any) {
   return panel;
 }
 
-function renderOperationList(section: any, data: any) {
-  const notes: any = {
+function renderOperationList(section: string, data: AdminListData) {
+  const notes: Record<string, string> = {
     alerts: "通知會保留於後台，Webhook 為選用功能。URL 不會回讀，簽章密鑰由部署環境設定；Webhook 採 at-least-once 傳遞，接收端請以 Idempotency-Key 去重。唯讀角色只會看見遮蔽後的內容。",
     backups: "備份在背景執行，完成後自動更新。加密 .vdb 包含 SQLCipher 資料庫與本機媒體，排程預設停用；支援上傳、驗證、下載與安全還原，拒絕舊明碼 ZIP。VIDORA_DATABASE_KEY 與其他密鑰不會備份，必須另行保存；遺失資料庫金鑰即無法恢復。",
     pricing: "手動單價以服務 ID＋模型完全匹配並優先使用；未匹配時才以正規化模型名稱查詢自動目錄。目錄定期同步 models.dev（美元／每百萬 token）；快取輸入採 cache_read，批次價格未提供時留空；長內容分級價格目前採基礎級距。變更只影響後續請求，歷史估算保留寫入當下快照，不會追溯重算。沒有匹配單價的請求標示為未知，不視為零。",
@@ -260,7 +455,7 @@ function renderOperationList(section: any, data: any) {
   const panel = element("section", "panel");
   const filters = renderFilters(section);
   if (filters) panel.append(filters);
-  const actions: any[] = [];
+  const actions: HTMLButtonElement[] = [];
   if (section === "alerts" && can("settings.write")) actions.push(opsSettingsButton("通知設定", openAlertSettings));
   if (section === "backups") {
     if (can("backups.write")) {
@@ -273,7 +468,7 @@ function renderOperationList(section: any, data: any) {
   if (section === "pricing") panel.append(panelHeading("手動單價", "完全匹配的服務 ID＋模型優先於自動目錄，適合覆寫特定服務的價格。"));
   panel.append(opsToolbar(data, actions));
   if (!data.items.length) {
-    const messages: any = {
+    const messages: Record<string, [string, string]> = {
       alerts: ["目前沒有符合條件的通知", "系統會依設定定期檢查失敗率、停滯工作、請求配額與月預算；調整篩選條件或稍後重新整理。"],
       backups: ["尚無備份紀錄", "可先檢查備份設定並啟用排程，或使用「立即備份」建立第一份快照。"],
       pricing: ["尚未設定手動模型單價", "未匹配手動單價時會使用自動價格目錄；也可使用「新增模型單價」覆寫特定服務與模型。"],
@@ -312,7 +507,7 @@ function renderOperationList(section: any, data: any) {
   return root;
 }
 
-function opsCostsReport(data: any) {
+function opsCostsReport(data: AdminOpCostsData) {
   if (!data.totals || !Array.isArray(data.owners)) throw new Error("成本報表格式不正確，請重新整理後重試。");
   const totals = data.totals;
   const root = element("div");
@@ -331,7 +526,7 @@ function opsCostsReport(data: any) {
   const list = element("section", "panel");
   list.append(panelHeading("每位使用者的估算", "所有者電子郵件由伺服器依角色遮蔽。"));
   if (!data.owners.length) list.append(emptyState("本月尚無成本資料", "AI 請求完成後，若已設定完全符合的服務／模型單價，估算會顯示於此。"));
-  else list.append(table(["使用者", "請求", "已定價 / 未知 / 待完成", "估算（USD）", "預算狀態"], data.owners.map((owner: any) => [
+  else list.append(table(["使用者", "請求", "已定價 / 未知 / 待完成", "估算（USD）", "預算狀態"], data.owners.map((owner) => [
     owner.owner,
     number(owner.requests),
     `${number(owner.known)} / ${number(owner.unknown)} / ${number(owner.pending)}`,
@@ -343,7 +538,7 @@ function opsCostsReport(data: any) {
   if (unpriced.length) {
     const missing = element("section", "panel");
     missing.append(panelHeading("缺少單價的模型", "這些請求建立時找不到單價，因此不列入金額；新增對應單價或價格目錄更新後會自動補算。"));
-    missing.append(table(["模型", "服務", "未知請求"], unpriced.map((row: any) => [
+    missing.append(table(["模型", "服務", "未知請求"], unpriced.map((row: AdminOpUnpricedRow) => [
       row.model || "模型未回報",
       row.service_id || "—",
       number(row.requests),
@@ -358,14 +553,14 @@ function opsCostsReport(data: any) {
   [
     ["幣別", data.currency || "USD"], ["來源", data.source || "—"], ["進位方式", data.rounding || "—"],
     ["涵蓋說明", data.coverage || "—"], ["已定價", number(totals.known)], ["未知", number(totals.unknown)], ["待完成", number(totals.pending)],
-  ].forEach(([label, value]: any) => { const row = element("div"); row.append(element("dt", "", label), element("dd", "", value)); dl.append(row); });
+  ].forEach(([label, value]) => { const row = element("div"); row.append(element("dt", "", label), element("dd", "", value)); dl.append(row); });
   note.append(dl);
   note.append(element("p", "inline-note", "金額以十進位字串傳回，介面不重新四捨五入或轉成浮點數。單價變更不會追溯重算；已定價請求保留寫入當下的價格快照。"));
   root.append(note);
   return root;
 }
 
-function opsQualityReport(data: any) {
+function opsQualityReport(data: AdminOpQualityData) {
   if (!Array.isArray(data.items)) throw new Error("品質報表格式不正確，請重新整理後重試。");
   const excluded = data.excluded || {};
   const root = element("div");
@@ -374,7 +569,7 @@ function opsQualityReport(data: any) {
   const filters = renderFilters("quality");
   if (filters) panel.append(filters);
   panel.append(opsMetrics([
-    opsMetric("符合請求", number(data.matched_records), `完成嘗試 ${number(data.items.reduce((sum: any, item: any) => sum + (Number(item.completed_attempts) || 0), 0))}`),
+    opsMetric("符合請求", number(data.matched_records), `完成嘗試 ${number(data.items.reduce((sum: number, item: AdminOpQualityItem) => sum + (Number(item.completed_attempts) || 0), 0))}`),
     opsMetric("取樣筆數", number(data.sampled_records), data.sampled ? `超過 ${number(data.sample_limit)} 筆上限，僅取最新樣本` : "未超過樣本上限", data.sampled ? "warning" : ""),
     opsMetric("分組數", number(data.items.length), data.omitted_completed_attempts ? `另有 ${number(data.omitted_completed_attempts)} 筆因分組上限未列出` : `分組上限 ${number(data.group_limit)}`, data.omitted_completed_attempts ? "warning" : ""),
     opsMetric("成功率單位", "0–1", "以成功數 ÷ 完成嘗試計算"),
@@ -383,7 +578,7 @@ function opsQualityReport(data: any) {
   const list = element("section", "panel");
   list.append(panelHeading("服務／模型品質", "P95 使用 nearest-rank；延遲樣本為供應商回報且有效的完成嘗試。"));
   if (!data.items.length) list.append(emptyState("此區間沒有可分析的完成請求", "調整日期或服務／模型條件；進行中、已阻擋或無效耗時的請求不列入完成嘗試。"));
-  else list.append(table(["服務 / 模型", "類型", "成功 / 失敗", "成功率", "延遲樣本", "平均延遲", "P95 延遲"], data.items.map((item: any) => [
+  else list.append(table(["服務 / 模型", "類型", "成功 / 失敗", "成功率", "延遲樣本", "平均延遲", "P95 延遲"], data.items.map((item: AdminOpQualityItem) => [
     cellLines(item.service_name || item.service_id, `${item.service_id || "—"} · ${item.model || "—"}`),
     kindLabel(item.kind), `${number(item.successes)} / ${number(item.failures)}`, cellLines(opsRate(item.success_rate), "成功數 ÷ 完成嘗試", true),
     cellLines(number(item.latency_samples), item.invalid_durations ? `排除 ${number(item.invalid_durations)} 筆無效耗時` : ""),
@@ -399,14 +594,14 @@ function opsQualityReport(data: any) {
     ["進行中排除", number(excluded.running)], ["已阻擋排除", number(excluded.blocked)], ["其他狀態排除", number(excluded.other_status)],
     ["無效耗時排除", number(excluded.invalid_duration)], ["最舊保留紀錄", data.oldest_retained_at ? `${utcDate(data.oldest_retained_at)} ${timeLabel()}` : "—"],
     ["涵蓋說明", data.coverage || "—"],
-  ].forEach(([label, value]: any) => { const row = element("div"); row.append(element("dt", "", label), element("dd", "", value)); dl.append(row); });
+  ].forEach(([label, value]) => { const row = element("div"); row.append(element("dt", "", label), element("dd", "", value)); dl.append(row); });
   note.append(dl);
   root.append(note);
   return root;
 }
 
-function opsBudgetsReport(data: any) {
-  const owners = data.per_owner_usd && typeof data.per_owner_usd === "object" ? Object.entries(data.per_owner_usd) : [];
+function opsBudgetsReport(data: AdminOpBudgetsData) {
+  const owners: [string, string][] = data.per_owner_usd && typeof data.per_owner_usd === "object" ? Object.entries(data.per_owner_usd) : [];
   const root = element("div");
   const panel = element("section", "panel");
   panel.append(panelHeading("月預算設定", "依 UTC 月份計算；只告警，永遠不會阻擋 AI 推論。",
@@ -421,7 +616,7 @@ function opsBudgetsReport(data: any) {
   const list = element("section", "panel");
   list.append(panelHeading("每位使用者的月預算", "僅比較估算金額；成本未知時會標示涵蓋不完整。"));
   if (!owners.length) list.append(emptyState("尚未設定個人月預算", "使用「編輯預算」新增使用者電子郵件與 USD 金額；留白代表不設定。"));
-  else list.append(table(["使用者", "月預算（USD）"], owners.sort(([a], [b]) => a.localeCompare(b)).map(([owner, amount]: any) => [owner, opsUsd(amount)]), "每位使用者月預算"));
+  else list.append(table(["使用者", "月預算（USD）"], owners.sort(([a], [b]) => a.localeCompare(b)).map(([owner, amount]) => [owner, opsUsd(amount)]), "每位使用者月預算"));
   root.append(list);
   const note = element("section", "panel");
   note.append(panelHeading("預算注意事項", "預算警示與每月 AI 請求次數配額是兩套獨立機制。"));
@@ -430,14 +625,14 @@ function opsBudgetsReport(data: any) {
   return root;
 }
 
-function renderOperationReport(section: any, data: any) {
+function renderOperationReport(section: string, data: AdminOpReportData) {
   if (section === "costs") return opsCostsReport(data);
   if (section === "quality") return opsQualityReport(data);
   if (section === "budgets") return opsBudgetsReport(data);
   throw new Error("未知的報表類型。");
 }
 
-function opsInteger(input: any, label: any, minimum: any, maximum: any) {
+function opsInteger(input: AdminOpValueField, label: string, minimum: number, maximum: number) {
   const value = Number(input.value);
   if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
     throw new Error(`${label} 須為 ${minimum}–${maximum} 的整數。`);
@@ -445,7 +640,7 @@ function opsInteger(input: any, label: any, minimum: any, maximum: any) {
   return value;
 }
 
-function opsDecimal(input: any, label: any, options: any = {}) {
+function opsDecimal(input: AdminOpValueField, label: string, options: AdminOpDecimalOptions = {}) {
   const text = String(input.value ?? "").trim();
   if (!text) {
     if (options.allowBlank) return null;
@@ -457,7 +652,7 @@ function opsDecimal(input: any, label: any, options: any = {}) {
   return text;
 }
 
-function opsTextArea(name: any, label: any, value: any, options: any = {}) {
+function opsTextArea(name: string, label: string, value: string, options: AdminOpTextAreaOptions = {}) {
   const node = element("div", "form-field");
   const id = `editor-${name}`;
   const labelNode = element("label", "", label);
@@ -478,9 +673,9 @@ function opsTextArea(name: any, label: any, value: any, options: any = {}) {
   return { node, input };
 }
 
-function opsOwnerBudgets(input: any) {
-  const result: any = {};
-  input.value.split(/\r?\n/).forEach((line: any, index: any) => {
+function opsOwnerBudgets(input: HTMLTextAreaElement) {
+  const result: Record<string, string | null> = {};
+  input.value.split(/\r?\n/).forEach((line, index) => {
     const text = line.trim();
     if (!text) return;
     const separator = text.indexOf("=");
@@ -559,7 +754,7 @@ async function openAlertSettings() {
     const url = webhookUrl.input.value.trim();
     if (url && clearUrl.input.checked) throw new Error("請勿同時輸入新 URL 與勾選清除。");
     if (clearUrl.input.checked && webhookEnabled.input.checked) throw new Error("請先停用 Webhook，才能清除已設定的 URL。");
-    const body: any = {
+    const body: AdminOpAlertSettingsBody = {
       enabled: enabled.input.checked,
       failure_enabled: failureEnabled.input.checked,
       failure_lookback_minutes: opsInteger(failureLookback.input, "失敗率回看區間", 1, 10080),
@@ -627,7 +822,7 @@ function openBackupUploadModal() {
   const note = element("p", "inline-note", "伺服器將以目前部署之 VIDORA_DATABASE_KEY 驗證封存完整性與密鑰相符性，通過後登錄至備份清單。上傳過程不影響既有服務運作。");
 
   showEditor("上傳備份檔案", "上傳已存在的 .vdb 加密備份封存檔。伺服器會串流接收並自動驗證。", [file.node, note], async () => {
-    const input = file.input;
+    const input = file.input as HTMLInputElement;
     if (!input.files || input.files.length === 0) {
       throw new Error("請選擇欲上傳的 .vdb 備份檔案。");
     }
@@ -650,13 +845,13 @@ function openBackupUploadModal() {
         },
         body: selected,
       });
-    } catch (_: any) {
+    } catch {
       throw new Error("無法連線到伺服器上傳備份檔，請檢查網路後重試。");
     }
-    let payload = null;
+    let payload: AdminApiPayload | null = null;
     const isJSON = (response.headers.get("content-type") || "").includes("application/json");
     if (isJSON) {
-      try { payload = await response.json(); } catch (_: any) {}
+      try { payload = await response.json(); } catch {}
     }
     if (!response.ok) {
       const message = typeof payload?.error === "string" ? payload.error : `上傳失敗（HTTP ${response.status}）`;
@@ -670,7 +865,7 @@ function openBackupUploadModal() {
   });
 }
 
-function openRestoreModal(backup: any) {
+function openRestoreModal(backup: AdminOpBackupRow) {
   if (!can("backups.write")) return;
   const warning = element("p", "inline-note warning", "警告：線上還原將覆蓋目前的資料庫與本機媒體檔案！系統會在還原前自動建立復原點（restore-rollback-*）。若有正在處理中的背景工作（如轉錄或對話），或屏障於 30 秒內無法取得，系統將拒絕還原以防止資料不一致。若還原中途服務停止，下次啟動會自動復原被覆蓋的檔案。");
   const info = element("p", "inline-note", `準備還原之備份 ID：${backup.id} · 大小：${bytes(backup.size_bytes)} · 建立時間：${opsUnixDate(backup.created_at)} ${timeLabel()}`);
@@ -714,7 +909,7 @@ function openRestoreModal(backup: any) {
   });
 }
 
-function openPricingEditor(price: any = null) {
+function openPricingEditor(price: AdminOpPricingRow | null = null) {
   if (!can("pricing.write")) return;
   const service = inputField("service_id", "服務 ID", price?.service_id || "", {
     required: true, maxLength: 160, disabled: Boolean(price), autoComplete: "off",
@@ -736,7 +931,7 @@ function openPricingEditor(price: any = null) {
   showEditor(price ? "編輯模型單價" : "新增模型單價", "輸入與輸出 Token 分開計價，單位皆為每百萬 Token 的 USD。", [
     service.node, model.node, input.node, output.node, note,
   ], async () => {
-    const body: any = {
+    const body: AdminOpPricingBody = {
       service_id: service.input.value.trim(), model: model.input.value.trim(),
       input_usd_per_million: opsDecimal(input.input, "輸入單價"),
       output_usd_per_million: opsDecimal(output.input, "輸出單價"),
@@ -760,7 +955,7 @@ async function openBudgetEditor() {
     type: "number", min: 0, max: 100, step: 0.000001, required: true,
     help: "估算達到月預算的此比例時產生警示；僅告警，永不阻擋推論。",
   });
-  const owners = Object.entries(data.per_owner_usd || {}).sort(([a], [b]) => a.localeCompare(b)).map(([owner, amount]: any) => `${owner}=${amount}`).join("\n");
+  const owners = Object.entries(data.per_owner_usd || {}).sort(([a], [b]) => a.localeCompare(b)).map(([owner, amount]) => `${owner}=${amount}`).join("\n");
   const perOwner = opsTextArea("per_owner_usd", "每位使用者的月預算", owners, {
     rows: 8, placeholder: "user@example.com=50\nanother@example.com=100.5",
     help: "每行「電子郵件=USD 金額」；留白代表不設定。最多 10,000 位。儲存會以此清單完整取代現有個人預算。",
@@ -782,12 +977,12 @@ async function openBudgetEditor() {
 
 async function createBackup() {
   if (!can("backups.write") || !adminState.authorized || adminState.backupRunning) return;
-  await runAction($admin("#createButton"), {
+  await runAction($admin<HTMLButtonElement>("#createButton"), {
     title: "立即建立備份？",
     message: "開始前會檢查預估大小與磁碟空間。建立快照後在背景壓縮加密；支援硬連結的檔案系統上，網站可照常使用。S3 物件與部署密鑰不包含在內，請另行保存原始 VIDORA_DATABASE_KEY。" ,
     path: "/api/admin/backups",
     method: "POST",
     body: {},
-    success: (result: any) => result.backup?.status === "complete" ? "備份已建立並完成。" : "備份已開始，完成後會自動更新狀態。",
+    success: (result) => result.backup?.status === "complete" ? "備份已建立並完成。" : "備份已開始，完成後會自動更新狀態。",
   });
 }

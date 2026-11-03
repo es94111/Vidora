@@ -93,6 +93,12 @@ jobs:
         run: npm run typecheck:node
         working-directory: frontend
 
+      # tsc 無法禁止明示 any（noExplicitAny 不是 tsc 選項），改以檢查腳本守住
+      # 遷移計畫書 §2.1 rule 9：程式中不得再出現 any 型別。
+      - name: Ban explicit any
+        run: npm run check:no-any
+        working-directory: frontend
+
       - name: Build
         run: npm run build
         working-directory: frontend

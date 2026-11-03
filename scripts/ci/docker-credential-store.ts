@@ -37,6 +37,19 @@ import { dirname, join } from "node:path";
 
 const NOT_FOUND = "credentials not found in native keychain";
 
+interface DockerCredentialEntry {
+  Username?: string;
+  Secret?: string;
+}
+
+interface DockerCredentialPayload {
+  ServerURL?: string;
+  Username?: string;
+  Secret?: string;
+}
+
+type DockerCredentialStore = Record<string, DockerCredentialEntry>;
+
 function storePath() {
   const override = process.env.DOCKER_CREDENTIAL_FILE;
   if (override) {
@@ -46,16 +59,16 @@ function storePath() {
   return join(directory, "credentials.json");
 }
 
-function load() {
+function load(): DockerCredentialStore {
   try {
-    const data = JSON.parse(readFileSync(storePath(), "utf8"));
+    const data = JSON.parse(readFileSync(storePath(), "utf8")) as DockerCredentialStore | null;
     return data && typeof data === "object" && !Array.isArray(data) ? data : {};
   } catch {
     return {};
   }
 }
 
-function save(data: any) {
+function save(data: DockerCredentialStore) {
   const path = storePath();
   const directory = dirname(path) || ".";
   mkdirSync(directory, { recursive: true });
@@ -107,14 +120,14 @@ function get(server: string) {
 }
 
 function store() {
-  const payload = JSON.parse(readStdin());
+  const payload = JSON.parse(readStdin()) as DockerCredentialPayload | null;
   const server = payload?.ServerURL ?? "";
   if (!server) {
     process.stderr.write("missing ServerURL\n");
     return 1;
   }
   const data = load();
-  data[server] = { Username: payload.Username ?? "", Secret: payload.Secret ?? "" };
+  data[server] = { Username: payload!.Username ?? "", Secret: payload!.Secret ?? "" };
   save(data);
   return 0;
 }

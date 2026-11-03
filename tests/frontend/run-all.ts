@@ -9,14 +9,34 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
-const fixture = (name: string) => JSON.parse(readFileSync(join(here, "fixtures", name), "utf8"));
+
+type RunAllJsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | RunAllJsonValue[]
+  | { [key: string]: RunAllJsonValue };
+
+interface RunAllCase {
+  name: string;
+  file: string;
+  args?: string[];
+  stdin?: () => string;
+  env?: Record<string, string>;
+  expect: string;
+  timeout: number;
+}
+
+const fixture = (name: string): RunAllJsonValue =>
+  JSON.parse(readFileSync(join(here, "fixtures", name), "utf8")) as RunAllJsonValue;
 
 const schema = fixture("captions-schema.json");
 const normalisationCases = fixture("captions-normalisation.json");
 const subtitleLayoutFixtures = fixture("subtitle-layout-fixtures.json");
 const captionPayload = () => JSON.stringify({ schema, normalisationCases });
 
-const cases: any[] = [
+const cases: RunAllCase[] = [
   {
     name: "workspace player persistence envelopes",
     file: "harness.ts",

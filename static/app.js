@@ -39,9 +39,9 @@ async function request(path, options = {}) {
     let payload = {};
     if (type.includes("application/json")) {
         try {
-            payload = await response.json();
+            payload = (await response.json());
         }
-        catch (_) {
+        catch {
             payload = {};
         }
     }
@@ -82,7 +82,7 @@ function uploadChunk(path, blob, onProgress) {
             try {
                 payload = JSON.parse(xhr.responseText || "{}");
             }
-            catch (_) { /* Keep the HTTP fallback message. */ }
+            catch { /* Keep the HTTP fallback message. */ }
             if (xhr.status < 200 || xhr.status >= 300) {
                 const fallback = xhr.status === 413
                     ? "上傳區塊超過伺服器或代理限制，請降低 VIDORA_UPLOAD_CHUNK_BYTES 後重試。"
@@ -130,7 +130,7 @@ async function cancelUpload(session) {
     try {
         await request(`/api/videos/${session.videoId}/uploads/${session.uploadId}`, { method: "DELETE" });
     }
-    catch (_) { /* An expired session is already gone. */ }
+    catch { /* An expired session is already gone. */ }
 }
 async function completeUpload(session, query) {
     return request(`/api/videos/${session.videoId}/uploads/${session.uploadId}/complete?${query.toString()}`, { method: "POST" });
@@ -334,7 +334,7 @@ function subtitleLayoutItems(value) {
     return VidoraCaptions.layoutItems(value);
 }
 function normaliseSubtitleLayoutPayload(payload) {
-    const source = payload && typeof payload === "object" ? payload : {};
+    const source = (payload && typeof payload === "object" ? payload : {});
     const nested = source.preview && typeof source.preview === "object" ? source.preview : null;
     const active = source.active || source.layout?.active || nested?.active || null;
     const layouts = Array.isArray(source.layouts) ? source.layouts
@@ -1135,7 +1135,7 @@ function refreshFolderOrderInBackground(folderId, token) {
             state.folderOrderFolderId = folderId;
             renderVideoNav();
         }
-        catch (_) { /* the videos already rendered, in whatever order they arrived */ }
+        catch { /* the videos already rendered, in whatever order they arrived */ }
     })();
 }
 function loadVideoJobInBackground(videoId, token) {
@@ -1147,7 +1147,7 @@ function loadVideoJobInBackground(videoId, token) {
             state.currentJob = jobPayload.job;
             renderProcessingStatus(state.currentJob);
         }
-        catch (_) { /* Video viewing remains available if job status cannot be loaded. */ }
+        catch { /* Video viewing remains available if job status cannot be loaded. */ }
     })();
 }
 let videoPlayback = null;
@@ -1281,7 +1281,7 @@ function configureVideoPlayback(video) {
                 videoStoryboard = playback.storyboard;
             delay = Math.max(2, Math.min(300, Number(playback.retry_after) || 5));
         }
-        catch (_) {
+        catch {
             if (!current())
                 return;
             delay = 30;
@@ -1790,7 +1790,7 @@ async function uploadVideo(file) {
                         break;
                     }
                 }
-                catch (_) { /* Retry through the complete endpoint. */ }
+                catch { /* Retry through the complete endpoint. */ }
             }
         }
         $("#videoUrlDialog").close();
@@ -2831,7 +2831,7 @@ async function applyTranslationPreview() {
             const result = await request(`/api/videos/${preview.video_id}/translation-previews/${preview.id}`);
             renderTranslationPreview(result.preview);
         }
-        catch (_) { /* Keep the actionable apply error in the open dialog. */ }
+        catch { /* Keep the actionable apply error in the open dialog. */ }
     }
     finally {
         if (state.translationPreview && !state.translationPreview.stale)
@@ -2869,14 +2869,14 @@ async function copyChatMessage(message) {
         }
         notify("已複製這則回答");
     }
-    catch (_) {
+    catch {
         // A browser that refuses the clipboard, or a target without a rich text
         // editor, still gets the plain text.
         try {
             await navigator.clipboard.writeText(plain);
             notify("已複製這則回答（純文字）");
         }
-        catch (__) {
+        catch {
             notify("瀏覽器未授權剪貼簿存取，請手動選取文字複製");
         }
     }
@@ -2971,10 +2971,10 @@ function addChatMessage(role, content, options = {}) {
         options.webSources.forEach((source) => {
             const link = document.createElement("a");
             link.className = "source-link";
-            link.href = source.url || source.link;
+            link.href = (source.url || source.link);
             link.target = "_blank";
             link.rel = "noopener noreferrer";
-            link.textContent = source.title || source.url || source.link;
+            link.textContent = (source.title || source.url || source.link);
             sources.append(link);
         });
         message.append(sources);
@@ -3052,7 +3052,7 @@ async function askQuestion(question) {
                 frameDataUrl = snapshot.dataUrl;
                 snapshotTimeMs = snapshot.timeMs;
             }
-            catch (_) {
+            catch {
                 if (token !== state.chatToken || state.video?.id !== videoId)
                     return false;
                 questionContext.frame_status = "capture_failed";
@@ -3177,7 +3177,7 @@ function newGenerationId() {
         if (window.crypto?.randomUUID)
             return window.crypto.randomUUID();
     }
-    catch (_) { /* fall through to a manual identifier */ }
+    catch { /* fall through to a manual identifier */ }
     const hex = () => Math.floor(Math.random() * 0x10000).toString(16).padStart(4, "0");
     return `${hex()}${hex()}-${hex()}-4${hex().slice(1)}-a${hex().slice(1)}-${hex()}${hex()}${hex()}`;
 }
@@ -3804,7 +3804,7 @@ function readLibrarySelection() {
             archived: Boolean(parsed.archived),
         };
     }
-    catch (_) {
+    catch {
         return null;
     }
 }
@@ -3815,7 +3815,7 @@ function saveLibrarySelection() {
             archived: Boolean(state.archived),
         }));
     }
-    catch (_) { /* private mode must not break the library */ }
+    catch { /* private mode must not break the library */ }
 }
 async function restoreLibrarySelection() {
     const saved = readLibrarySelection();
@@ -3827,7 +3827,7 @@ async function restoreLibrarySelection() {
         await refreshVideos(null);
         return true;
     }
-    catch (_) {
+    catch {
         return false;
     }
 }
@@ -4029,7 +4029,7 @@ function autoSplitHandled(videoId) {
     try {
         return window.localStorage.getItem(AUTO_SPLIT_MARKER_PREFIX + videoId) === "1";
     }
-    catch (_) {
+    catch {
         return false;
     }
 }
@@ -4037,13 +4037,13 @@ function markAutoSplitHandled(videoId) {
     try {
         window.localStorage.setItem(AUTO_SPLIT_MARKER_PREFIX + videoId, "1");
     }
-    catch (_) { /* private mode must not break subtitle rendering */ }
+    catch { /* private mode must not break subtitle rendering */ }
 }
 function clearAutoSplitHandled(videoId) {
     try {
         window.localStorage.removeItem(AUTO_SPLIT_MARKER_PREFIX + videoId);
     }
-    catch (_) { /* private mode must not break subtitle import */ }
+    catch { /* private mode must not break subtitle import */ }
 }
 /** Approximate visible width so a CJK cue is not mistaken for a short one. */
 function subtitleVisibleWidth(text) {
@@ -4148,7 +4148,7 @@ async function autoSplitExistingSubtitles(videoId) {
         if (result?.applied)
             markAutoSplitHandled(videoId);
     }
-    catch (_) {
+    catch {
         // A background convenience must never prevent a video from opening.
     }
     finally {
@@ -4520,7 +4520,7 @@ async function saveLexicon() {
             state.lexicon = await request("/api/lexicon");
             renderLexicon("詞庫已被其他分頁更新，已重新載入。");
         }
-        catch (_) { /* keep the local copy visible */ }
+        catch { /* keep the local copy visible */ }
     }
 }
 const CORRECTION_FIELD_LIMIT = 120;
@@ -4761,7 +4761,7 @@ async function refreshJobBadge() {
         const payload = await request("/api/jobs?active=1");
         updateJobBadge(payload.jobs || []);
     }
-    catch (_) { /* the badge is optional */ }
+    catch { /* the badge is optional */ }
 }
 function updateJobBadge(activeJobs = null) {
     const active = (activeJobs || state.jobs).filter((job) => ["queued", "running"].includes(job.status));
@@ -4955,7 +4955,7 @@ async function refreshProcessingStatus() {
             }
         }
     }
-    catch (_) { /* Polling errors should not interrupt playback. */ }
+    catch { /* Polling errors should not interrupt playback. */ }
     finally {
         state.jobPolling = false;
     }
@@ -5096,7 +5096,7 @@ async function toggleFavorite() {
         $("#favoriteButton").setAttribute("aria-pressed", String(state.video.favorite));
         $("#favoriteButton").title = state.video.favorite ? "移除我的最愛" : "加入我的最愛";
     }
-    catch (_) { /* The shared updater reports the error. */ }
+    catch { /* The shared updater reports the error. */ }
 }
 function schedulePlaybackProgress() {
     if (!state.video || $("#videoPlayer").hidden)
@@ -5209,7 +5209,7 @@ async function loadChatHistory(videoId) {
             return;
         state.chatHistory = payload.messages || [];
     }
-    catch (_) {
+    catch {
         if (state.video?.id !== videoId || token !== state.chatToken)
             return;
         // A failed load is not an empty conversation, and it must not look like one.
@@ -5536,7 +5536,7 @@ function wireEvents() {
                 method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ duration_ms: durationMs }),
             });
         }
-        catch (_) { /* Playback should remain usable if metadata could not be saved. */ }
+        catch { /* Playback should remain usable if metadata could not be saved. */ }
     });
     $("#captionSettingsButton").addEventListener("click", () => toggleAskAiPanel(true, "style"));
     $("#dockTabAsk").addEventListener("click", () => { selectDockTab("ask"); $("#questionInput").focus({ preventScroll: true }); });
@@ -5670,7 +5670,7 @@ function wireEvents() {
     };
     // Choosing an action closes the menu; the entries that work inside it (export formats, language candidates) stay open.
     $("#videoActionsMenu").addEventListener("click", (event) => {
-        const item = event.target.closest?.("button, a");
+        const item = event.target.closest("button, a");
         if (!item || item.disabled || item.id === "exportMenuButton" || item.closest("#languageCandidateRow"))
             return;
         closeActionsMenu();
@@ -5700,7 +5700,7 @@ function wireEvents() {
             await updateVideo({ title: title.trim() }, "影片名稱已更新");
             renderVideoTitle();
         }
-        catch (_) { /* The shared updater reports the error. */ }
+        catch { /* The shared updater reports the error. */ }
     });
     $("#moveVideoFolderSelect").addEventListener("change", async (event) => {
         if (!state.video || !event.target.value || event.target.value === state.video.folder_id)
@@ -5711,7 +5711,7 @@ function wireEvents() {
             state.currentFolderId = event.target.value;
             await refreshVideos(videoId);
         }
-        catch (_) {
+        catch {
             event.target.value = state.video.folder_id;
         }
     });
@@ -5916,7 +5916,7 @@ function wireEvents() {
             await navigator.clipboard.writeText(state.activeReadingBody || $("#readingContent").textContent);
             notify("已複製原始內容");
         }
-        catch (_) {
+        catch {
             notify("瀏覽器未授權剪貼簿存取");
         }
     });
@@ -6325,7 +6325,7 @@ async function bootstrap() {
             state.languages = catalogue.languages || [];
             state.languageMaxCandidates = catalogue.max_candidates || 4;
         }
-        catch (_) { /* the built-in short list keeps the pickers usable */ }
+        catch { /* the built-in short list keeps the pickers usable */ }
         renderLanguageOptions();
         renderLanguagePicker("import", state.importLanguage);
         // The style controls come from the schema the server just sent (G07).

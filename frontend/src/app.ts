@@ -1,6 +1,764 @@
+interface AppErrorPayload {
+  error?: string;
+  message?: string;
+  retry_after?: number;
+  offset?: number;
+}
+
+interface AppRequestError extends Error {
+  status: number;
+  payload: AppErrorPayload;
+  response: Response;
+}
+
+interface AppUploadError extends Error {
+  status?: number;
+  payload?: AppErrorPayload;
+  response?: Response;
+  network?: boolean;
+}
+
+interface AppUploadInfo {
+  upload_id: string;
+  offset: number;
+  chunk_size?: number;
+  size: number;
+}
+
+interface AppUploadStatus {
+  upload: AppUploadInfo;
+}
+
+interface AppUploadSession {
+  videoId: string;
+  uploadId: string;
+  offset: number;
+  chunkSize: number;
+  name: string;
+  size: number;
+  lastModified: number;
+  previousMediaKey: string;
+}
+
+interface AppUploadResult {
+  video: AppVideo;
+  job: AppJob | null;
+}
+
+interface AppSession {
+  email?: string;
+  display_name?: string;
+  auth_enabled?: boolean;
+  authenticated?: boolean;
+  admin_role?: boolean;
+}
+
+interface AppSearchStatus {
+  label?: string;
+}
+
+interface AppConfig {
+  search?: AppSearchStatus;
+  web_search_available?: boolean;
+  google_search_available?: boolean;
+  vision_available?: boolean;
+  max_upload_bytes?: number;
+  upload_chunk_bytes?: number;
+  ai_available?: boolean;
+  transcription_available?: boolean;
+  caption_style?: CaptionsStyleSchemaSource;
+  version?: string;
+  build_commit?: string;
+}
+
+interface AppGlossaryTerm {
+  source: string;
+  target: string;
+}
+
+interface AppVideoSettings {
+  caption_format?: string;
+  caption_mode?: string;
+  caption_language_override?: string | null;
+  glossary?: AppGlossaryTerm[];
+}
+
+interface AppWordRange {
+  segment_id: string | number;
+  word_start: number;
+  word_end: number;
+}
+
+interface AppSegment {
+  id: string;
+  start_ms: number;
+  end_ms: number;
+  source_text: string;
+  translated_text: string;
+  speaker?: string;
+}
+
+interface AppTranslationCue {
+  id: string;
+  start_ms: number;
+  end_ms: number;
+  text: string;
+  source_segment_ids?: Array<string | number>;
+  source_word_ranges?: AppWordRange[];
+}
+
+interface AppLanguageSelection {
+  mode?: string;
+  ids?: string[];
+  detected?: string;
+  detected_label?: string;
+  mismatch?: boolean;
+}
+
+interface AppLanguageChoice {
+  mode: string;
+  ids: string[];
+}
+
+interface AppVideo {
+  id: string;
+  title: string;
+  translated_title?: string;
+  filename?: string;
+  folder_id: string | null;
+  folder_archived?: boolean;
+  has_media: boolean;
+  duration_ms: number;
+  media_size_bytes: number;
+  media_key: string;
+  last_played_ms: number;
+  favorite: boolean;
+  source_url: string | null;
+  tags: string[];
+  segments: AppSegment[];
+  translation_cues: AppTranslationCue[];
+  settings: AppVideoSettings;
+  current_subtitle_revision: number | null;
+  segment_count: number;
+  language: AppLanguageSelection;
+  playback?: AppPlaybackInfo;
+}
+
+interface AppPlaybackInfo {
+  state: string;
+  webm_url: string;
+  original_url?: string;
+  mime_type?: string;
+  source_id?: string;
+  status_url: string;
+  retry_after?: number;
+  storyboard?: PlayerStoryboard | null;
+}
+
+interface AppFolder {
+  id: string;
+  name: string;
+  archived: boolean;
+  video_count: number;
+  playable_count?: number;
+  total_duration_ms?: number;
+  media_size_bytes?: number;
+  updated_at?: string;
+}
+
+interface AppFolderUpdate {
+  name?: string;
+  archived?: boolean;
+}
+
+interface AppVideoJobRequest {
+  language_selection?: AppLanguageChoice;
+}
+
+interface AppJobList {
+  jobs: AppJob[];
+}
+
+interface AppFolderList {
+  folders: AppFolder[];
+}
+
+interface AppFolderResponse {
+  folder: AppFolder;
+}
+
+interface AppFolderDeleteResult {
+  name: string;
+  video_count: number;
+}
+
+interface AppMoveUndoList {
+  undos: AppMoveUndo[];
+}
+
+interface AppFolderOrder {
+  videos: Array<{ id: string }>;
+  revision: number | null;
+}
+
+interface AppMoveUndo {
+  id: string;
+  video_count: number;
+  created_at: string;
+  expires_at: string;
+}
+
+interface AppJobCheckpoint {
+  embed_video?: string;
+  translation_preview_id?: string;
+}
+
+interface AppJob {
+  id: string;
+  kind: string;
+  status: string;
+  video_id: string;
+  video_title?: string;
+  step?: string;
+  progress: number;
+  attempt: number;
+  error?: string;
+  created_at: string;
+  started_at?: string;
+  finished_at?: string;
+  result_asset_id?: string;
+  checkpoint?: AppJobCheckpoint;
+}
+
+interface AppVideoPage {
+  videos: AppVideo[];
+  total: number;
+}
+
+interface AppVideoResponse {
+  video: AppVideo;
+}
+
+interface AppJobResponse {
+  job: AppJob | null;
+}
+
+interface AppVideoUpdate {
+  title?: string;
+  favorite?: boolean;
+  folder_id?: string;
+  last_played_ms?: number;
+  duration_ms?: number;
+  settings?: AppVideoSettings;
+}
+
+interface AppSubtitleRevision {
+  id: string;
+  revision: number;
+  kind: string;
+  reason: string;
+  segment_count: number;
+  created_at: string;
+}
+
+interface AppSubtitleRevisionDetail extends AppSubtitleRevision {
+  segments: AppSegment[];
+}
+
+interface AppSubtitleRevisionList {
+  revisions: AppSubtitleRevision[];
+  current_revision?: number;
+}
+
+interface AppSubtitleRevisionDetailResponse {
+  revision: AppSubtitleRevisionDetail | null;
+}
+
+interface AppSubtitleBatchChange {
+  type: string;
+  pieces?: boolean;
+  before?: number;
+  after?: number;
+}
+
+interface AppSubtitleBatchPreview {
+  segments?: AppSegment[];
+  summary?: string;
+  conflict?: boolean;
+  revision?: number;
+  changes?: AppSubtitleBatchChange[];
+}
+
+interface AppSubtitleBatchResult {
+  applied: boolean;
+  segments: AppSegment[];
+  translation_cues?: AppTranslationCue[];
+  summary: string;
+  revision: number;
+}
+
+interface AppTranslationCueMutation {
+  cue_ids?: Array<string | number>;
+  first_text?: string;
+  second_text?: string;
+  split_at_ms?: number;
+}
+
+interface AppTranslationCueResponse {
+  translation_cues?: AppTranslationCue[];
+  revision?: number;
+}
+
+interface AppTranscriptImportResult {
+  count: number;
+}
+
+interface AppTranscriptSaveResponse {
+  segment: AppSegment;
+  translation_cues?: AppTranslationCue[];
+  revision?: number;
+}
+
+interface AppTranslationPreviewItem {
+  start_ms: number;
+  end_ms: number;
+  source_text: string;
+  current_text?: string;
+  candidate_text: string;
+}
+
+interface AppTranslationPreview {
+  id: string;
+  video_id: string;
+  base_revision: number;
+  stale: boolean;
+  items: AppTranslationPreviewItem[];
+}
+
+interface AppTranslationPreviewResponse {
+  preview: AppTranslationPreview;
+}
+
+interface AppChatSource {
+  start_ms: number;
+  source_text: string;
+  translated_text?: string;
+}
+
+interface AppChatWebSource {
+  url?: string;
+  link?: string;
+  title?: string;
+}
+
+interface AppChatContext {
+  snapshot_time_ms?: number;
+  frame_status?: string;
+  frame_attachment?: boolean;
+  frame_thumbnail?: string;
+}
+
+interface AppChatModelInfo {
+  model_id?: string;
+}
+
+interface AppChatUsage {
+  [key: string]: unknown;
+}
+
+interface AppChatMetadata {
+  model?: AppChatModelInfo;
+  usage?: AppChatUsage;
+}
+
+interface AppChatMessage {
+  role: string;
+  content: string;
+  sources?: AppChatSource[];
+  web_sources?: AppChatWebSource[];
+  context?: AppChatContext;
+  metadata?: AppChatMetadata;
+}
+
+interface AppChatMessageOptions {
+  context?: AppChatContext;
+  notice?: string;
+  retry?: string;
+  sources?: AppChatSource[];
+  webSources?: AppChatWebSource[];
+  metadata?: AppChatMetadata;
+}
+
+interface AppAskResponse {
+  cancelled?: boolean;
+  answer?: string;
+  notice?: string;
+  sources?: AppChatSource[];
+  web_sources?: AppChatWebSource[];
+  context?: AppChatContext;
+  model?: AppChatModelInfo;
+  usage?: AppChatUsage;
+  messages?: AppChatMessage[];
+}
+
+interface AppChatHistoryResponse {
+  messages: AppChatMessage[];
+}
+
+interface AppFramePreview {
+  message: HTMLElement;
+  context: AppChatContext;
+  controller: AbortController | null;
+}
+
+interface AppAskSnapshot {
+  videoId: string;
+  timeMs: number;
+  dataUrl: string;
+}
+
+interface AppReadingDocument {
+  kind: string;
+  title: string;
+  available: boolean;
+  body: string;
+  format_error?: boolean;
+}
+
+interface AppReadingVersion {
+  kind: string;
+  version: number;
+  created_at: string;
+  body: string;
+  format_error?: boolean;
+}
+
+interface AppReadingStatus {
+  revision?: number;
+  needs_update?: boolean;
+  stale_kinds?: string[];
+  invalid_format_kinds?: string[];
+}
+
+interface AppReadingResponse {
+  documents: AppReadingDocument[];
+  revision?: number;
+  needs_update?: boolean;
+  stale_kinds?: string[];
+  invalid_format_kinds?: string[];
+}
+
+interface AppReadingVersionsResponse {
+  versions: AppReadingVersion[];
+}
+
+interface AppLexiconEntry {
+  source: string;
+  target: string;
+  note?: string;
+}
+
+interface AppLexicon {
+  entries: AppLexiconEntry[];
+  revision: number;
+  limit: number;
+  max_source_length: number;
+}
+
+interface AppCorrectionRule {
+  source: string;
+  target: string;
+  note?: string;
+}
+
+interface AppCorrectionLexiconPayload {
+  entries: AppCorrectionRule[];
+  revision: number;
+  limit: number;
+  max_field_length: number;
+}
+
+interface AppCorrectionLexicon extends AppCorrectionLexiconPayload {
+  dirty: boolean;
+}
+
+interface AppLanguage {
+  id: string;
+  code: string;
+  label: string;
+}
+
+interface AppLanguageCatalogue {
+  languages: AppLanguage[];
+  max_candidates?: number;
+}
+
+interface AppLanguagePicker {
+  mode: string;
+  select: string;
+  candidateRow: string;
+  candidateList: string;
+  note: string;
+  hint: string;
+}
+
+interface AppDeviceSummary {
+  browser?: string;
+  version?: string;
+  os?: string;
+}
+
+interface AppGeoLocation {
+  label?: string;
+}
+
+interface AppUserSession {
+  jti: string;
+  current: boolean;
+  device?: AppDeviceSummary;
+  ip_address?: string;
+  location?: AppGeoLocation;
+  last_active_at?: string;
+  created_at?: string;
+}
+
+interface AppUserSessionList {
+  sessions: AppUserSession[];
+}
+
+interface AppLoginActivity {
+  status?: string;
+  risk?: string;
+  reason?: string;
+  device?: AppDeviceSummary;
+  ip_address?: string;
+  location?: AppGeoLocation;
+  created_at?: string;
+  flags?: string[];
+}
+
+interface AppLoginActivityList {
+  events: AppLoginActivity[];
+}
+
+interface AppRevokeResult {
+  revoked: number;
+}
+
+interface AppPlaylistEntry {
+  id?: string | number;
+  title?: string;
+  thumbnail_url?: string;
+  duration_ms?: number | null;
+  position?: number | null;
+  reason?: string;
+}
+
+interface AppPlaylistPreview {
+  preview_id?: string;
+  playlist_title?: string;
+  entries?: AppPlaylistEntry[];
+  skipped_entries?: AppPlaylistEntry[];
+  skipped_count?: number;
+  total_count?: number;
+  truncated?: boolean;
+  expires_at?: string;
+}
+
+interface AppPlaylistEntryNode {
+  id: string;
+  title: string;
+  node: HTMLElement;
+  checkbox: HTMLInputElement;
+  selectable: boolean;
+}
+
+interface AppUrlImportResult extends AppPlaylistPreview {
+  video?: AppVideo;
+}
+
+interface AppPlaylistConfirmResult {
+  videos: AppVideo[];
+  imported_count?: number;
+  skipped_count?: number;
+}
+
+interface AppBatchOperation {
+  type: string;
+  find?: string;
+  replace?: string;
+  field?: string;
+  case_sensitive?: boolean;
+  regex?: boolean;
+  limit?: number;
+}
+
+interface AppCueOperation {
+  type: string;
+  id?: string;
+  ids?: Array<string | number>;
+}
+
+interface AppCaptionOutputMode {
+  title: string;
+  subtitle: string;
+  submit: string;
+}
+
+interface AppSubtitleLayoutPayload {
+  preview?: AppSubtitleLayoutPayload | null;
+  active?: CaptionsLayoutItem | null;
+  layout?: { active?: CaptionsLayoutItem | null } | null;
+  layouts?: CaptionsLayoutItem[] | null;
+  current_revision?: number | null;
+  base_subtitle_revision?: number | null;
+  content_hash?: string | null;
+  warnings?: string[] | null;
+  reasons?: string[] | null;
+  language_mode?: string | null;
+}
+
+interface AppSubtitleLayoutNormalised {
+  currentRevision: number | null;
+  contentHash: string;
+  active: CaptionsLayoutItem | null;
+  layouts: CaptionsLayoutItem[];
+  warnings: string[];
+  reasons: string[];
+  preview: AppSubtitleLayoutPayload | null;
+}
+
+interface AppSubtitleLayoutPolicy {
+  max_width: number;
+  max_lines: number;
+  max_total_lines: number;
+  keep_manual_breaks: boolean;
+  protect_format_tags: boolean;
+}
+
+interface AppSubtitleLayoutDraft {
+  policy: AppSubtitleLayoutPolicy;
+  language_mode: string;
+  base_subtitle_revision: number;
+  content_hash?: string;
+}
+
+interface AppHtmlNode {
+  nodeType?: number;
+  tagName?: string;
+  textContent?: string | null;
+  children?: AppHtmlNode[];
+  getAttribute(name: string): string | null;
+}
+
+interface AppSharingInitOptions {
+  request: typeof request;
+  getVideo: () => AppVideo | null;
+  openDialog: typeof openDialog;
+  closeDialog: typeof closeDialog;
+  dialog: HTMLDialogElement;
+  getFolder: () => AppFolder | null | undefined;
+}
+
+interface AppSharingApi {
+  init: (options: AppSharingInitOptions) => void;
+}
+
+interface AppSharingWindow {
+  VidoraSharing?: AppSharingApi;
+}
+
+interface AppLibrarySelection {
+  folderId: string;
+  archived: boolean;
+}
+
+interface AppState {
+  videos: AppVideo[];
+  folders: AppFolder[];
+  activeFolders: AppFolder[];
+  archivedFolders: AppFolder[];
+  video: AppVideo | null;
+  currentFolderId: string | null;
+  archived: boolean;
+  search: string;
+  tags: string[];
+  libraryTotal: number;
+  refreshToken: number;
+  videoOpenToken: number;
+  searchTimer: number | null;
+  selectedVideoIds: Set<string>;
+  folderOrder: string[];
+  folderOrderRevision: number | null;
+  folderOrderFolderId: string | null;
+  moveUndos: AppMoveUndo[];
+  libraryMutating: boolean;
+  draggedVideoId: string | null;
+  config: AppConfig;
+  session: AppSession;
+  toastTimer: number | null;
+  saveTimer: number | null;
+  progressTimer: number | null;
+  currentJob: AppJob | null;
+  jobPolling: boolean;
+  refreshedJobIds: Set<string>;
+  openedTranslationPreviewIds: Set<string>;
+  translationPreview: AppTranslationPreview | null;
+  translationPreviewOpener: Event | EventTarget | null;
+  jobs: AppJob[];
+  jobCenterTimer: number | null;
+  jobBadgeTimer: number | null;
+  elapsedTimer: number | null;
+  processingTimer?: number | null;
+  folderDialogId: string | null;
+  lexicon: AppLexicon;
+  correctionLexicon: AppCorrectionLexicon;
+  importLanguage: AppLanguageChoice;
+  playlistPreviewRequestToken: number;
+  playlistPreviewRequestUrl: string;
+  playlistImportPreview: AppPlaylistPreview | null;
+  playlistSelectedIds: Set<string>;
+  playlistEntryNodes: AppPlaylistEntryNode[];
+  playlistImportSubmitting: boolean;
+  readingStatus: AppReadingStatus;
+  readingVersions: AppReadingVersion[];
+  languages: AppLanguage[];
+  languageMaxCandidates: number;
+  subtitleRevisions: AppSubtitleRevision[];
+  chatHistory: AppChatMessage[];
+  chatToken: number;
+  activeGenerationId: string | null;
+  activeFramePreview: AppFramePreview | null;
+  askSnapshot: AppAskSnapshot | null;
+  askFixedTimeMs: number | null;
+  askFixedTimeVideoId: string;
+  promptHistory: string[];
+  promptIndex: number;
+  promptDraft: string;
+  readingDocuments: AppReadingDocument[];
+  activeReadingKind: string;
+  activeReadingBody: string;
+  editingSegmentId: string | null;
+  editingTranslationCueId: string | null;
+  splittingTranslationCueId: string | null;
+  uploadTargetId: string | null;
+  uploadSession: AppUploadSession | null;
+  captionOutputMode: string;
+  activeSubtitleLayout: CaptionsLayoutItem | null;
+  subtitleLayoutHistory: CaptionsLayoutItem[];
+  subtitleLayoutDraft: AppSubtitleLayoutDraft | null;
+  subtitleLayoutPreview: AppSubtitleLayoutPayload | null;
+  subtitleLayoutContentHash: string;
+  subtitleLayoutBaseRevision: number | null;
+  subtitleLayoutActiveRevision: unknown;
+  subtitleLayoutRequestToken: number;
+  subtitleLayoutSelectedCue: CaptionsLayoutItem | null;
+  subtitleLayoutDialogVideoId: string | null;
+}
+
 // 由 frontend/src/app.ts 編譯產生 static/app.js；請勿手動編輯 static/app.js。
-const $ = (selector: any): any => document.querySelector(selector);
-const state: any = {
+const $ = <T extends Element = HTMLElement>(selector: string): T => document.querySelector(selector) as T;
+const state: AppState = {
   videos: [], folders: [], activeFolders: [], archivedFolders: [], video: null, currentFolderId: null, archived: false, search: "",
   tags: [], libraryTotal: 0, refreshToken: 0, videoOpenToken: 0, searchTimer: null,
   selectedVideoIds: new Set(), folderOrder: [], folderOrderRevision: null, folderOrderFolderId: null,
@@ -27,45 +785,45 @@ const state: any = {
   subtitleLayoutActiveRevision: null, subtitleLayoutRequestToken: 0,
   subtitleLayoutSelectedCue: null, subtitleLayoutDialogVideoId: null,
 };
-const libraryVideoButtons = new Map();
-const watchActivity = window.VidoraWatch.create({ player: $("#videoPlayer") });
+const libraryVideoButtons = new Map<string, HTMLButtonElement>();
+const watchActivity = window.VidoraWatch.create({ player: $<HTMLVideoElement>("#videoPlayer") });
 
 const AI_KEY_HINT = "請先設定 AI 服務金鑰（VIDORA_CHAT_API_KEY 或 OPENAI_API_KEY）";
 const TRANSCRIPTION_KEY_HINT = "請先設定轉錄服務金鑰（VIDORA_TRANSCRIPTION_API_KEY 或 OPENAI_API_KEY）";
-declare const VidoraCaptions: any;
+declare const VidoraCaptions: CaptionsGlobalApi;
 const MISSING_TRANSLATION = VidoraCaptions.MISSING_TRANSLATION;
 
-async function request(path: any, options: any = {}) {
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(path, options);
   const type = response.headers.get("content-type") || "";
-  let payload : any = {};
+  let payload: AppErrorPayload = {};
   if (type.includes("application/json")) {
-    try { payload = await response.json(); } catch (_: any) { payload = {}; }
+    try { payload = (await response.json()) as AppErrorPayload; } catch { payload = {}; }
   }
   if (!response.ok) {
     if (response.status === 401) window.location.assign("/login");
-    const error : any = new Error(payload.error || payload.message || `Request failed (${response.status})`);
+    const error = new Error(payload.error || payload.message || `Request failed (${response.status})`) as AppRequestError;
     error.status = response.status;
     error.payload = payload;
     error.response = response;
     throw error;
   }
-  return payload;
+  return payload as unknown as T;
 }
 
 function renderSession() {
   const email = state.session.email || "";
   const name = state.session.display_name || "";
-  $("#sessionName").textContent = name;
-  $("#sessionName").hidden = !name;
-  $("#sessionEmail").textContent = email;
-  $("#globalSession").title = email ? `已登入：${email}` : "";
-  $("#globalSession").hidden = !state.session.auth_enabled;
-  $("#appShell").classList.toggle("authenticated", Boolean(state.session.auth_enabled));
+  $<HTMLSpanElement>("#sessionName").textContent = name;
+  $<HTMLSpanElement>("#sessionName").hidden = !name;
+  $<HTMLSpanElement>("#sessionEmail").textContent = email;
+  $<HTMLDivElement>("#globalSession").title = email ? `已登入：${email}` : "";
+  $<HTMLDivElement>("#globalSession").hidden = !state.session.auth_enabled;
+  $<HTMLDivElement>("#appShell").classList.toggle("authenticated", Boolean(state.session.auth_enabled));
 }
 
-function uploadChunk(path: any, blob: any, onProgress: any) {
-  return new Promise((resolve, reject) => {
+function uploadChunk(path: string, blob: Blob, onProgress: (loaded: number) => void) {
+  return new Promise<AppUploadStatus>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", path);
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
@@ -75,13 +833,13 @@ function uploadChunk(path: any, blob: any, onProgress: any) {
       if (event.lengthComputable) onProgress(event.loaded);
     });
     xhr.addEventListener("load", () => {
-      let payload : any = {};
-      try { payload = JSON.parse(xhr.responseText || "{}"); } catch (_: any) { /* Keep the HTTP fallback message. */ }
+      let payload: AppUploadStatus & AppErrorPayload = {} as AppUploadStatus & AppErrorPayload;
+      try { payload = JSON.parse(xhr.responseText || "{}") as AppUploadStatus & AppErrorPayload; } catch { /* Keep the HTTP fallback message. */ }
       if (xhr.status < 200 || xhr.status >= 300) {
         const fallback = xhr.status === 413
           ? "上傳區塊超過伺服器或代理限制，請降低 VIDORA_UPLOAD_CHUNK_BYTES 後重試。"
           : `Request failed (${xhr.status})`;
-        const error : any = new Error(payload.error || fallback);
+        const error = new Error(payload.error || fallback) as AppUploadError;
         error.status = xhr.status;
         error.payload = payload;
         reject(error);
@@ -90,12 +848,12 @@ function uploadChunk(path: any, blob: any, onProgress: any) {
       }
     });
     xhr.addEventListener("error", () => {
-      const error : any = new Error("上傳連線中斷，請確認網路後重試。");
+      const error = new Error("上傳連線中斷，請確認網路後重試。") as AppUploadError;
       error.network = true;
       reject(error);
     });
     xhr.addEventListener("timeout", () => {
-      const error : any = new Error("上傳區塊逾時，正在重試。");
+      const error = new Error("上傳區塊逾時，正在重試。") as AppUploadError;
       error.network = true;
       reject(error);
     });
@@ -104,8 +862,8 @@ function uploadChunk(path: any, blob: any, onProgress: any) {
   });
 }
 
-async function createUpload(videoId: any, file: any) {
-  return request(`/api/videos/${videoId}/uploads`, {
+async function createUpload(videoId: string, file: File) {
+  return request<AppUploadStatus>(`/api/videos/${videoId}/uploads`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -116,79 +874,79 @@ async function createUpload(videoId: any, file: any) {
   });
 }
 
-async function getUpload(videoId: any, uploadId: any) {
-  return request(`/api/videos/${videoId}/uploads/${uploadId}`);
+async function getUpload(videoId: string, uploadId: string) {
+  return request<AppUploadStatus>(`/api/videos/${videoId}/uploads/${uploadId}`);
 }
 
-async function cancelUpload(session: any) {
+async function cancelUpload(session: AppUploadSession | null) {
   if (!session) return;
   try {
-    await request(`/api/videos/${session.videoId}/uploads/${session.uploadId}`, { method: "DELETE" });
-  } catch (_: any) { /* An expired session is already gone. */ }
+    await request<void>(`/api/videos/${session.videoId}/uploads/${session.uploadId}`, { method: "DELETE" });
+  } catch { /* An expired session is already gone. */ }
 }
 
-async function completeUpload(session: any, query: any) {
-  return request(
+async function completeUpload(session: AppUploadSession, query: URLSearchParams) {
+  return request<AppUploadResult>(
     `/api/videos/${session.videoId}/uploads/${session.uploadId}/complete?${query.toString()}`,
     { method: "POST" },
   );
 }
 
-function retryDelay(error: any, retries: any) {
+function retryDelay(error: AppUploadError, retries: number) {
   if (error.status === 429) {
     return Math.min(60, Math.max(1, Number(error.payload?.retry_after) || 5));
   }
   return Math.min(8, 2 ** Math.max(0, retries - 1));
 }
 
-function wait(seconds: any) {
-  return new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+function wait(seconds: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, seconds * 1000));
 }
 
 /** Open a dialog and remember what to focus when it closes (G13). */
-const DIALOG_OPENERS = new Map();
+const DIALOG_OPENERS = new Map<HTMLDialogElement, Event | EventTarget | null>();
 
-function openDialog(dialog: any, opener: any) {
+function openDialog(dialog: HTMLDialogElement | null, opener?: Event | EventTarget | null) {
   if (!dialog) return;
-  DIALOG_OPENERS.set(dialog, opener || (typeof document.activeElement !== "undefined" ? document.activeElement : null));
+  DIALOG_OPENERS.set(dialog, opener || (typeof document.activeElement !== "undefined" ? document.activeElement as HTMLElement : null));
   if (!dialog.open) dialog.showModal();
 }
 
-function closeDialog(dialog: any) {
+function closeDialog(dialog: HTMLDialogElement | null) {
   if (!dialog) return;
-  const opener = DIALOG_OPENERS.get(dialog);
+  const opener = DIALOG_OPENERS.get(dialog) as HTMLElement | null | undefined;
   DIALOG_OPENERS.delete(dialog);
   if (dialog.open) dialog.close();
   // A menu item closes its menu, so the focus goes back to the button that opened that menu.
-  const target : any = opener?.closest?.("#videoActionsMenu") ? $("#moreActionsButton") : opener;
+  const target: HTMLElement | null | undefined = opener?.closest?.("#videoActionsMenu") ? $<HTMLButtonElement>("#moreActionsButton") : opener;
   if (target && typeof target.focus === "function") target.focus();
 }
 
-function openDialogById(id: any, opener: any) {
-  return openDialog($(id), opener);
+function openDialogById(id: string, opener?: Event | EventTarget | null) {
+  return openDialog($<HTMLDialogElement>(id), opener);
 }
 
-function closeDialogById(id: any) {
-  return closeDialog($(id));
+function closeDialogById(id: string) {
+  return closeDialog($<HTMLDialogElement>(id));
 }
 
 function anyDialogOpen() {
   return typeof document.querySelector === "function" && document.querySelector("dialog[open]") !== null;
 }
 
-function notify(message: any) {
-  const toast = $("#toast");
+function notify(message: string) {
+  const toast = $<HTMLDivElement>("#toast");
   toast.textContent = message;
   toast.classList.add("show");
-  clearTimeout(state.toastTimer);
+  clearTimeout(state.toastTimer!);
   state.toastTimer = setTimeout(() => toast.classList.remove("show"), 3000);
 }
 
-function escapeText(value: any) {
+function escapeText(value: string) {
   return String(value || "");
 }
 
-function formatTime(milliseconds: any) {
+function formatTime(milliseconds: number | null | undefined) {
   const total = Math.max(0, Math.floor(Number(milliseconds || 0) / 1000));
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60);
@@ -197,14 +955,14 @@ function formatTime(milliseconds: any) {
 }
 
 /** Elapsed run time as MM:SS; minutes keep counting past 59 for long jobs. */
-function formatElapsed(milliseconds: any) {
+function formatElapsed(milliseconds: number | null | undefined) {
   const total = Math.max(0, Math.floor(Number(milliseconds || 0) / 1000));
   const minutes = Math.floor(total / 60);
   const seconds = total % 60;
   return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
-function formatDuration(milliseconds: any) {
+function formatDuration(milliseconds: number | null | undefined) {
   if (!milliseconds) return "時間長將在影片載入後更新";
   const total = Math.floor(milliseconds / 1000);
   const minutes = Math.floor(total / 60);
@@ -212,7 +970,7 @@ function formatDuration(milliseconds: any) {
   return `${minutes} 分 ${String(seconds).padStart(2, "0")} 秒`;
 }
 
-function formatFileSize(bytes: any) {
+function formatFileSize(bytes: number | null | undefined) {
   const value = Number(bytes || 0);
   if (value <= 0) return "大小未提供";
   if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(2)} GB`;
@@ -220,7 +978,7 @@ function formatFileSize(bytes: any) {
   return `${Math.max(1, Math.round(value / 1024))} KB`;
 }
 
-function formatRelativeDate(value: any) {
+function formatRelativeDate(value: string | null | undefined) {
   if (!value) return "";
   const then = window.VidoraTime.parse(value);
   if (!then) return "";
@@ -235,14 +993,14 @@ function formatRelativeDate(value: any) {
   return window.VidoraTime.format(then, { dateOnly: true });
 }
 
-function videoTags(video: any) {
+function videoTags(video: AppVideo | null | undefined) {
   return Array.isArray(video?.tags) ? video.tags : [];
 }
 
 function allKnownTags() {
-  const seen = new Map();
-  state.videos.forEach((video: any) => {
-    videoTags(video).forEach((tag: any) => {
+  const seen = new Map<string, string>();
+  state.videos.forEach((video: AppVideo) => {
+    videoTags(video).forEach((tag: string) => {
       const key = tag.toLocaleLowerCase();
       if (!seen.has(key)) seen.set(key, tag);
     });
@@ -262,11 +1020,11 @@ function libraryRequestParams() {
   return params;
 }
 
-function collapseSpaces(value: any) {
+function collapseSpaces(value: string | null | undefined) {
   return String(value ?? "").trim().replace(/\s+/g, " ");
 }
 
-function videoTitleText(video = state.video) {
+function videoTitleText(video: AppVideo | null = state.video) {
   return collapseSpaces(video?.translated_title) || collapseSpaces(video?.title) || "影片標題";
 }
 
@@ -275,19 +1033,19 @@ function renderVideoTitle() {
   const original = collapseSpaces(state.video.title);
   const shown = videoTitleText();
   const differs = Boolean(original) && original !== shown;
-  const heading = $("#videoTitle");
+  const heading = $<HTMLHeadingElement>("#videoTitle");
   if (heading) {
     heading.textContent = shown;
     heading.title = differs ? `原文：${original}` : "";
   }
-  const breadcrumb = $("#breadcrumbTitle");
+  const breadcrumb = $<HTMLSpanElement>("#breadcrumbTitle");
   if (breadcrumb) breadcrumb.textContent = differs ? `${shown}（原文：${original}）` : shown;
-  const originalLine = $("#videoOriginalTitle");
+  const originalLine = $<HTMLParagraphElement>("#videoOriginalTitle");
   if (originalLine) {
     originalLine.hidden = !differs;
     originalLine.textContent = differs ? `原文：${original}` : "";
   }
-  const readingTitle = $("#readingTitle");
+  const readingTitle = $<HTMLHeadingElement>("#readingTitle");
   if (readingTitle) readingTitle.textContent = `${shown}｜摘要與逐字稿`;
 }
 
@@ -299,7 +1057,7 @@ function activeTranslationCues() {
   return Array.isArray(state.video?.translation_cues) ? state.video.translation_cues : [];
 }
 
-function setTranslationCues(cues: any, revision = null) {
+function setTranslationCues(cues: AppTranslationCue[] | null | undefined, revision: number | null | undefined = null) {
   if (!state.video || !Array.isArray(cues)) return;
   state.video = {
     ...state.video,
@@ -313,8 +1071,8 @@ function setTranslationCues(cues: any, revision = null) {
 function clearSubtitleLayoutPreview() {
   state.subtitleLayoutDraft = null;
   state.subtitleLayoutPreview = null;
-  const preview : any = $("#subtitleLayoutPreview");
-  const summary = $("#subtitleLayoutSummary");
+  const preview = $<HTMLDivElement>("#subtitleLayoutPreview");
+  const summary = $<HTMLDivElement>("#subtitleLayoutSummary");
   if (preview) preview.replaceChildren();
   if (summary) {
     summary.hidden = true;
@@ -332,12 +1090,12 @@ function clearSubtitleLayoutState() {
   clearSubtitleLayoutPreview();
 }
 
-function subtitleLayoutItems(value: any) {
-  return VidoraCaptions.layoutItems(value);
+function subtitleLayoutItems(value: unknown) {
+  return VidoraCaptions.layoutItems(value as CaptionsLayoutValue);
 }
 
-function normaliseSubtitleLayoutPayload(payload: any) {
-  const source : any = payload && typeof payload === "object" ? payload : {};
+function normaliseSubtitleLayoutPayload(payload: unknown): AppSubtitleLayoutNormalised {
+  const source = (payload && typeof payload === "object" ? payload : {}) as AppSubtitleLayoutPayload;
   const nested = source.preview && typeof source.preview === "object" ? source.preview : null;
   const active = source.active || source.layout?.active || nested?.active || null;
   const layouts = Array.isArray(source.layouts) ? source.layouts
@@ -354,12 +1112,12 @@ function normaliseSubtitleLayoutPayload(payload: any) {
   };
 }
 
-function canonicalCaptionLanguage(value: any) {
-  return VidoraCaptions.canonicalLanguage(value);
+function canonicalCaptionLanguage(value: unknown) {
+  return VidoraCaptions.canonicalLanguage(value as CaptionsLanguageValue);
 }
 
-function subtitleLayoutLanguageMode(value: any) {
-  return VidoraCaptions.layoutLanguage(value);
+function subtitleLayoutLanguageMode(value: unknown) {
+  return VidoraCaptions.layoutLanguage(value as CaptionsLayoutItem | null | undefined);
 }
 
 function activeCaptionLanguageDefault() {
@@ -367,31 +1125,31 @@ function activeCaptionLanguageDefault() {
 }
 
 function playerCaptionMode() {
-  return VidoraCaptions.playbackMode(state.video?.settings, state.activeSubtitleLayout);
+  return VidoraCaptions.playbackMode(state.video?.settings as unknown as CaptionsSettings, state.activeSubtitleLayout);
 }
 
 function playerCaptionSelection() {
   return playerCaptionMode();
 }
 
-function selectPlayerCaptionMode(mode: any) {
+function selectPlayerCaptionMode(mode: string) {
   if (!state.video || !["none", "translated", "bilingual"].includes(mode)) return;
   state.video.settings = { ...state.video.settings,
     caption_language_override: canonicalCaptionLanguage(mode) };
-  $("#captionModeSelect").value = mode;
+  $<HTMLSelectElement>("#captionModeSelect").value = mode;
   saveSettings();
   syncCaptionModeButtons();
 }
 
-function subtitleLayoutCueFor(segment: any, index: any, layout = state.activeSubtitleLayout) {
-  return VidoraCaptions.layoutCueFor(segment, index, layout);
+function subtitleLayoutCueFor(segment: unknown, index: number, layout: CaptionsLayoutValue = state.activeSubtitleLayout) {
+  return VidoraCaptions.layoutCueFor(segment as CaptionsSegment | null | undefined, index, layout);
 }
 
-function explicitSubtitleLines(cue: any, language: any) {
+function explicitSubtitleLines(cue: CaptionsLayoutItem, language: "source" | "translated") {
   if (!cue || typeof cue !== "object") return [];
   const direct = language === "source" ? cue.source_lines : cue.translated_lines;
-  const nested = cue[language]?.lines;
-  const lines : any = Array.isArray(direct) ? direct : nested;
+  const nested = (cue[language] as CaptionsLayoutLineDetail | undefined)?.lines;
+  const lines = Array.isArray(direct) ? direct as string[] : nested;
   return Array.isArray(lines) ? lines.map((line) => String(line ?? "")) : [];
 }
 
@@ -400,14 +1158,14 @@ function currentSubtitleLayoutRevision() {
 }
 
 function subtitleLayoutBaseBody() {
-  const body : any = {
+  const body: { base_subtitle_revision: number; content_hash?: string } = {
     base_subtitle_revision: currentSubtitleLayoutRevision(),
   };
   if (state.subtitleLayoutContentHash) body.content_hash = state.subtitleLayoutContentHash;
   return body;
 }
 
-function subtitleLayoutIsCurrent(layout: any) {
+function subtitleLayoutIsCurrent(layout: CaptionsLayoutItem | null | undefined) {
   if (!layout) return false;
   const revision = Number(layout.base_subtitle_revision);
   if (Number.isFinite(revision) && state.subtitleLayoutBaseRevision != null
@@ -417,9 +1175,9 @@ function subtitleLayoutIsCurrent(layout: any) {
   return true;
 }
 
-function renderSubtitleLayoutPreview(payload: any) {
-  const preview : any = $("#subtitleLayoutPreview");
-  const summary = $("#subtitleLayoutSummary");
+function renderSubtitleLayoutPreview(payload: AppSubtitleLayoutPayload | null | undefined) {
+  const preview = $<HTMLDivElement>("#subtitleLayoutPreview");
+  const summary = $<HTMLDivElement>("#subtitleLayoutSummary");
   if (!preview || !summary) return;
   preview.replaceChildren();
   const normalised = normaliseSubtitleLayoutPayload(payload);
@@ -428,7 +1186,7 @@ function renderSubtitleLayoutPreview(payload: any) {
   const languageMode = normalised.preview?.language_mode || payload?.language_mode || "bilingual";
   summary.hidden = false;
   summary.textContent = `${rows.length} 個字幕片段 · ${languageMode === "original" ? "原文" : languageMode === "translated" ? "繁中" : "雙語"} · ${warnings.length ? `有 ${warnings.length} 個閱讀提示，仍保留完整內容` : "未發現排版警告"}`;
-  rows.forEach((cue: any, index: any) => {
+  rows.forEach((cue: CaptionsLayoutItem, index: number) => {
     const item = document.createElement("div");
     item.className = "subtitle-layout-preview-item";
     item.setAttribute("role", "listitem");
@@ -436,10 +1194,10 @@ function renderSubtitleLayoutPreview(payload: any) {
     title.textContent = `字幕 ${cue.ordinal ?? index + 1}`;
     item.append(title);
     const languageMode = normalised.preview?.language_mode || payload?.language_mode || "bilingual";
-    const sections: any = [];
+    const sections: Array<[string, string[]]> = [];
     if (languageMode !== "translated") sections.push(["原文", explicitSubtitleLines(cue, "source")]);
     if (languageMode !== "original") sections.push(["繁中", explicitSubtitleLines(cue, "translated")]);
-    sections.forEach(([label, lines]: any) => {
+    sections.forEach(([label, lines]) => {
       if (!lines.length) return;
       const text = document.createElement("pre");
       text.textContent = `${label}：${lines.join("\n")}`;
@@ -448,12 +1206,12 @@ function renderSubtitleLayoutPreview(payload: any) {
     preview.append(item);
   });
 }
-async function loadSubtitleLayouts(videoId: any, token = state.subtitleLayoutRequestToken) {
+async function loadSubtitleLayouts(videoId: string, token: number = state.subtitleLayoutRequestToken) {
   const base = `/api/videos/${videoId}/subtitle-layouts`;
   try {
     const [collectionPayload, activePayload] = await Promise.all([
-      request(base),
-      request(`${base}/active`),
+      request<AppSubtitleLayoutPayload>(base),
+      request<AppSubtitleLayoutPayload>(`${base}/active`),
     ]);
     if (token !== state.subtitleLayoutRequestToken || state.video?.id !== videoId) return;
     const collection = normaliseSubtitleLayoutPayload(collectionPayload);
@@ -462,13 +1220,13 @@ async function loadSubtitleLayouts(videoId: any, token = state.subtitleLayoutReq
       ?? state.video?.current_subtitle_revision ?? 0;
     state.subtitleLayoutContentHash = collection.contentHash || activeResult.contentHash || "";
     state.subtitleLayoutHistory = collection.layouts || [];
-    const candidate : any = activeResult.active || collection.active;
+    const candidate = activeResult.active || collection.active;
     state.activeSubtitleLayout = subtitleLayoutIsCurrent(candidate) ? candidate : null;
     state.subtitleLayoutActiveRevision = state.activeSubtitleLayout?.layout_revision ?? null;
-    $("#captionModeSelect").value = playerCaptionSelection();
+    $<HTMLSelectElement>("#captionModeSelect").value = playerCaptionSelection();
     syncCaptionModeButtons();
     renderCurrentCaption();
-  } catch (error: any) {
+  } catch (error: unknown) {
     if (token !== state.subtitleLayoutRequestToken || state.video?.id !== videoId) return;
     // Layout support is additive; a legacy server must not make the player unusable.
     state.activeSubtitleLayout = null;
@@ -476,28 +1234,28 @@ async function loadSubtitleLayouts(videoId: any, token = state.subtitleLayoutReq
     state.subtitleLayoutContentHash = "";
     state.subtitleLayoutBaseRevision = state.video?.current_subtitle_revision ?? 0;
     state.subtitleLayoutActiveRevision = null;
-    $("#captionModeSelect").value = playerCaptionSelection();
+    $<HTMLSelectElement>("#captionModeSelect").value = playerCaptionSelection();
     syncCaptionModeButtons();
     renderCurrentCaption();
-    if (error.status !== 404) notify(`字幕排版載入失敗：${error.message}`);
+    if ((error as AppRequestError).status !== 404) notify(`字幕排版載入失敗：${(error as Error).message}`);
   }
 }
 
-async function refreshSubtitleLayoutsAfterMutation(videoId: any) {
+async function refreshSubtitleLayoutsAfterMutation(videoId: string) {
   if (!state.video || state.video.id !== videoId) return;
   state.subtitleLayoutRequestToken += 1;
   clearSubtitleLayoutState();
   await loadSubtitleLayouts(videoId, state.subtitleLayoutRequestToken);
 }
 
-async function fetchLibraryVideos(params: any) {
+async function fetchLibraryVideos(params: URLSearchParams) {
   const query = new URLSearchParams(params);
   query.set("limit", "200");
-  const videos: any = [];
+  const videos: AppVideo[] = [];
   let total;
   do {
     query.set("offset", String(videos.length));
-    const page : any = await request(`/api/videos?${query}`);
+    const page = await request<AppVideoPage>(`/api/videos?${query}`);
     const batch = page.videos || [];
     videos.push(...batch);
     total = page.total ?? videos.length;
@@ -506,15 +1264,15 @@ async function fetchLibraryVideos(params: any) {
   return { videos, total };
 }
 
-async function refreshVideos(preferredId = state.video?.id, options: any = {}) {
+async function refreshVideos(preferredId: string | null | undefined = state.video?.id, options: { saveProgress?: boolean } = {}) {
   if (options.saveProgress !== false) persistPlaybackProgress();
   const token = ++state.refreshToken;
   const openToken = state.videoOpenToken;
   const [activeFolderPayload, archivedFolderPayload, videoPayload, undoPayload] = await Promise.all([
-    request("/api/folders?archived=0"),
-    request("/api/folders?archived=1"),
+    request<AppFolderList>("/api/folders?archived=0"),
+    request<AppFolderList>("/api/folders?archived=1"),
     fetchLibraryVideos(libraryRequestParams()),
-    request("/api/videos/move-undos"),
+    request<AppMoveUndoList>("/api/videos/move-undos"),
   ]);
   if (token !== state.refreshToken) return;  // a newer refresh already rendered
   state.activeFolders = activeFolderPayload.folders || [];
@@ -522,17 +1280,17 @@ async function refreshVideos(preferredId = state.video?.id, options: any = {}) {
   state.folders = state.archived ? state.archivedFolders : state.activeFolders;
   state.videos = videoPayload.videos || [];
   state.libraryTotal = videoPayload.total ?? state.videos.length;
-  if (!state.folders.some((folder: any) => folder.id === state.currentFolderId)) {
+  if (!state.folders.some((folder: AppFolder) => folder.id === state.currentFolderId)) {
     state.currentFolderId = state.folders[0]?.id || null;
   }
   const folderId = state.currentFolderId;
-  const ordered : any = folderId ? await request(`/api/folders/${encodeURIComponent(folderId)}/order`) : { videos: [], revision: null };
+  const ordered: AppFolderOrder = folderId ? await request<AppFolderOrder>(`/api/folders/${encodeURIComponent(folderId)}/order`) : { videos: [], revision: null };
   if (token !== state.refreshToken) return;
-  state.folderOrder = ordered.videos.map((video: any) => video.id);
+  state.folderOrder = ordered.videos.map((video) => video.id);
   state.folderOrderRevision = ordered.revision;
   state.folderOrderFolderId = folderId;
   state.moveUndos = undoPayload.undos || [];
-  const visibleIds = new Set(visibleLibraryVideos().map((video: any) => video.id));
+  const visibleIds = new Set(visibleLibraryVideos().map((video) => video.id));
   state.selectedVideoIds = new Set([...state.selectedVideoIds].filter((id) => visibleIds.has(id)));
   populateFolderSelect();
   renderFolderNav();
@@ -543,7 +1301,7 @@ async function refreshVideos(preferredId = state.video?.id, options: any = {}) {
   // choice wins over the video that was open when the refresh started.
   const userSwitched = openToken !== state.videoOpenToken;
   if (userSwitched) return;
-  const nextId = preferredId && visibleVideos.some((video: any) => video.id === preferredId)
+  const nextId = preferredId && visibleVideos.some((video) => video.id === preferredId)
     ? preferredId
     : null;
   if (nextId) {
@@ -560,7 +1318,7 @@ async function refreshVideos(preferredId = state.video?.id, options: any = {}) {
     state.askFixedTimeMs = null;
     state.askFixedTimeVideoId = "";
     clearVideoPlayback();
-    const player = $("#videoPlayer");
+    const player = $<HTMLVideoElement>("#videoPlayer");
     player.pause();
     player.removeAttribute("src");
     delete player.dataset.mediaKey;
@@ -575,32 +1333,32 @@ async function refreshVideos(preferredId = state.video?.id, options: any = {}) {
     showVideoInAddressBar("");
     highlightLibraryVideo(null);
     saveLibrarySelection();
-    $("#emptyState").hidden = false;
+    $<HTMLDivElement>("#emptyState").hidden = false;
     $("#studyView").hidden = true;
-    $("#videoTitle").textContent = "影片標題";
-    $("#videoCount").textContent = String(visibleVideos.length);
+    $<HTMLHeadingElement>("#videoTitle").textContent = "影片標題";
+    $<HTMLSpanElement>("#videoCount").textContent = String(visibleVideos.length);
   }
 }
 
 function populateFolderSelect() {
-  const selects = [$("#urlImportFolderSelect"), $("#uploadFolderSelect"), $("#moveVideoFolderSelect")].filter(Boolean);
+  const selects = [$<HTMLSelectElement>("#urlImportFolderSelect"), $<HTMLSelectElement>("#uploadFolderSelect"), $<HTMLSelectElement>("#moveVideoFolderSelect")].filter(Boolean);
   selects.forEach((target) => {
     target.replaceChildren();
-    state.activeFolders.filter((folder: any) => !folder.archived).forEach((folder: any) => {
+    state.activeFolders.filter((folder: AppFolder) => !folder.archived).forEach((folder: AppFolder) => {
       const option = document.createElement("option");
       option.value = folder.id;
       option.textContent = folder.name;
       target.append(option);
     });
   });
-  $("#urlImportFolderSelect").value = activeFolderId(state.currentFolderId) || "";
-  $("#uploadFolderSelect").value = activeFolderId(state.currentFolderId) || "";
-  if (state.video?.folder_id) $("#moveVideoFolderSelect").value = state.video.folder_id;
+  $<HTMLSelectElement>("#urlImportFolderSelect").value = activeFolderId(state.currentFolderId) || "";
+  $<HTMLSelectElement>("#uploadFolderSelect").value = activeFolderId(state.currentFolderId) || "";
+  if (state.video?.folder_id) $<HTMLSelectElement>("#moveVideoFolderSelect").value = state.video.folder_id;
   $(".move-video-action").hidden = state.archived || !state.activeFolders.length;
 }
 
-function activeFolderId(preferredId = state.currentFolderId) {
-  return state.activeFolders.find((folder: any) => folder.id === preferredId)?.id
+function activeFolderId(preferredId: string | null = state.currentFolderId) {
+  return state.activeFolders.find((folder: AppFolder) => folder.id === preferredId)?.id
     || state.activeFolders[0]?.id
     || null;
 }
@@ -609,24 +1367,24 @@ async function createFolder() {
   const name = window.prompt("新資料夾名稱");
   if (!name?.trim()) return;
   try {
-    const result : any = await request("/api/folders", {
+    const result = await request<AppFolderResponse>("/api/folders", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: name.trim() }),
     });
     state.currentFolderId = result.folder.id;
     await refreshVideos();
     notify("資料夾已建立");
-  } catch (error: any) { notify(error.message); }
+  } catch (error: unknown) { notify((error as Error).message); }
 }
 
 function renderVideoTags() {
-  const editor = $("#tagEditor");
-  const list = $("#videoTagList");
+  const editor = $<HTMLDivElement>("#tagEditor");
+  const list = $<HTMLSpanElement>("#videoTagList");
   const tags = videoTags(state.video);
   editor.hidden = !state.video;
   list.replaceChildren();
-  tags.forEach((tag: any) => {
-    const chip : any = document.createElement("span");
+  tags.forEach((tag: string) => {
+    const chip = document.createElement("span");
     chip.className = "tag-chip";
     const label = document.createElement("button");
     label.type = "button";
@@ -639,11 +1397,11 @@ function renderVideoTags() {
     remove.className = "tag-remove";
     remove.textContent = "×";
     remove.setAttribute("aria-label", `移除標籤 ${tag}`);
-    remove.addEventListener("click", () => saveVideoTags(tags.filter((item: any) => item !== tag)));
+    remove.addEventListener("click", () => saveVideoTags(tags.filter((item: string) => item !== tag)));
     chip.append(label, remove);
     list.append(chip);
   });
-  const suggestions = $("#tagSuggestions");
+  const suggestions = $<HTMLDataListElement>("#tagSuggestions");
   suggestions.replaceChildren();
   allKnownTags()
     .filter((tag) => !tags.includes(tag))
@@ -655,12 +1413,12 @@ function renderVideoTags() {
 }
 
 function renderTagFilter() {
-  const bar = $("#tagFilterBar");
-  const list = $("#activeTagList");
+  const bar = $<HTMLDivElement>("#tagFilterBar");
+  const list = $<HTMLSpanElement>("#activeTagList");
   bar.hidden = !state.tags.length;
   list.replaceChildren();
-  state.tags.forEach((tag: any) => {
-    const chip : any = document.createElement("button");
+  state.tags.forEach((tag: string) => {
+    const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "tag-chip active";
     chip.textContent = `${tag} ×`;
@@ -670,23 +1428,23 @@ function renderTagFilter() {
   });
 }
 
-async function toggleTagFilter(tag: any) {
+async function toggleTagFilter(tag: string) {
   const key = tag.toLocaleLowerCase();
-  const existing = state.tags.some((item: any) => item.toLocaleLowerCase() === key);
+  const existing = state.tags.some((item: string) => item.toLocaleLowerCase() === key);
   state.tags = existing
-    ? state.tags.filter((item: any) => item.toLocaleLowerCase() !== key)
+    ? state.tags.filter((item: string) => item.toLocaleLowerCase() !== key)
     : [...state.tags, tag];
   await refreshVideos(undefined, { saveProgress: false });
 }
 
-async function saveVideoTags(tags: any) {
+async function saveVideoTags(tags: string[]) {
   if (!state.video) return;
   try {
-    const payload : any = await request(`/api/videos/${state.video.id}`, {
+    const payload = await request<AppVideoResponse>(`/api/videos/${state.video.id}`, {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ tags }),
     });
-    const index = state.videos.findIndex((video: any) => video.id === state.video.id);
+    const index = state.videos.findIndex((video: AppVideo) => video.id === state.video!.id);
     if (index >= 0) state.videos[index] = { ...state.videos[index], tags: payload.video.tags };
     state.video = { ...state.video, tags: payload.video.tags };
     renderVideoTags();
@@ -695,22 +1453,22 @@ async function saveVideoTags(tags: any) {
       // A tag edit can move the video in or out of the active filter.
       await refreshVideos(state.video.id, { saveProgress: false });
     }
-  } catch (error: any) { notify(error.message); }
+  } catch (error: unknown) { notify((error as Error).message); }
 }
 
 async function commitTagInput() {
-  const input = $("#tagInput");
+  const input = $<HTMLInputElement>("#tagInput");
   const value = collapseSpaces(input.value).slice(0, 40);
   input.value = "";
   if (!value || !state.video) return;
   const tags = videoTags(state.video);
-  if (tags.some((tag: any) => tag.toLocaleLowerCase() === value.toLocaleLowerCase())) return;
+  if (tags.some((tag: string) => tag.toLocaleLowerCase() === value.toLocaleLowerCase())) return;
   await saveVideoTags([...tags, value]);
 }
 
-function folderScopeText(folder: any) {
-  const videos = state.videos.filter((video: any) => video.folder_id === folder.id);
-  const playable = videos.filter((video: any) => video.has_media).length;
+function folderScopeText(folder: AppFolder) {
+  const videos = state.videos.filter((video: AppVideo) => video.folder_id === folder.id);
+  const playable = videos.filter((video: AppVideo) => video.has_media).length;
   return [
     `${videos.length} 部影片`,
     playable ? `其中 ${playable} 部有媒體檔案` : "沒有媒體檔案",
@@ -719,26 +1477,26 @@ function folderScopeText(folder: any) {
   ].filter(Boolean).join(" · ");
 }
 
-function openFolderDialog(folder: any) {
+function openFolderDialog(folder: AppFolder) {
   state.folderDialogId = folder.id;
-  const dialog = $("#folderDialog");
+  const dialog = $<HTMLDialogElement>("#folderDialog");
   const archived = Boolean(folder.archived);
-  $("#folderDialogTitle").textContent = folder.name;
-  $("#folderDialogMeta").textContent = archived ? "已封存資料夾" : "使用中的資料夾";
-  $("#folderNameInput").value = folder.name;
-  $("#folderDialogScope").textContent = folderScopeText(folder);
-  $("#folderDialogError").hidden = true;
-  $("#folderRestoreButton").hidden = !archived;
-  $("#folderArchiveButton").hidden = archived;
-  $("#folderDeleteButton").hidden = !archived;
-  $("#folderSaveButton").hidden = archived;
-  $("#folderNameInput").disabled = archived;
+  $<HTMLHeadingElement>("#folderDialogTitle").textContent = folder.name;
+  $<HTMLParagraphElement>("#folderDialogMeta").textContent = archived ? "已封存資料夾" : "使用中的資料夾";
+  $<HTMLInputElement>("#folderNameInput").value = folder.name;
+  $<HTMLParagraphElement>("#folderDialogScope").textContent = folderScopeText(folder);
+  $<HTMLParagraphElement>("#folderDialogError").hidden = true;
+  $<HTMLButtonElement>("#folderRestoreButton").hidden = !archived;
+  $<HTMLButtonElement>("#folderArchiveButton").hidden = archived;
+  $<HTMLButtonElement>("#folderDeleteButton").hidden = !archived;
+  $<HTMLButtonElement>("#folderSaveButton").hidden = archived;
+  $<HTMLInputElement>("#folderNameInput").disabled = archived;
   dialog.showModal();
-  if (!archived) $("#folderNameInput").select();
+  if (!archived) $<HTMLInputElement>("#folderNameInput").select();
 }
 
-function folderDialogError(message: any) {
-  const box = $("#folderDialogError");
+function folderDialogError(message: string) {
+  const box = $<HTMLParagraphElement>("#folderDialogError");
   box.textContent = message;
   box.hidden = !message;
 }
@@ -748,34 +1506,34 @@ function currentFolderDialogFolder() {
     .find((folder) => folder.id === state.folderDialogId) || null;
 }
 
-async function updateFolder(folderId: any, values: any, message: any, apply?: any) {
+async function updateFolder(folderId: string, values: AppFolderUpdate, message: string, apply?: () => void) {
   try {
     await request(`/api/folders/${folderId}`, {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(values),
     });
     if (apply) apply();
-    $("#folderDialog").close();
+    $<HTMLDialogElement>("#folderDialog").close();
     await refreshVideos();
     notify(message);
     return true;
-  } catch (error: any) {
-    folderDialogError(error.message);
+  } catch (error: unknown) {
+    folderDialogError((error as Error).message);
     return false;
   }
 }
 
-async function deleteFolder(folder: any) {
+async function deleteFolder(folder: AppFolder) {
   const scope = folderScopeText(folder);
   if (!window.confirm(`永久刪除「${folder.name}」？\n\n刪除範圍：${scope}，以及這些影片的字幕版本、閱讀素材與工作紀錄。磁碟或 S3 中的媒體檔案會一併清除，無法復原。`)) return;
   try {
-    const result : any = await request(`/api/folders/${folder.id}`, { method: "DELETE" });
-    $("#folderDialog").close();
+    const result = await request<AppFolderDeleteResult>(`/api/folders/${folder.id}`, { method: "DELETE" });
+    $<HTMLDialogElement>("#folderDialog").close();
     if (state.currentFolderId === folder.id) state.currentFolderId = null;
     await refreshVideos();
     notify(`已刪除「${result.name}」與 ${result.video_count} 部影片`);
-  } catch (error: any) {
-    folderDialogError(error.message);
+  } catch (error: unknown) {
+    folderDialogError((error as Error).message);
   }
 }
 
@@ -783,10 +1541,10 @@ function visibleLibraryVideos() {
   // Searching and tag filtering happen on the server, which matches a video's own
   // title and file name; a parent folder name never makes a video match.
   if (libraryFilterActive()) return state.videos;
-  const videos = state.videos.filter((video: any) => !state.currentFolderId || video.folder_id === state.currentFolderId);
+  const videos = state.videos.filter((video: AppVideo) => !state.currentFolderId || video.folder_id === state.currentFolderId);
   if (!state.currentFolderId) return videos;
-  const positions = new Map<any, any>(state.folderOrder.map((id: any, index: any) => [id, index]));
-  return videos.sort((a: any, b: any) => (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity));
+  const positions = new Map<string, number>(state.folderOrder.map((id, index) => [id, index] as [string, number]));
+  return videos.sort((a, b) => (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity));
 }
 
 function canReorderLibrary() {
@@ -796,37 +1554,37 @@ function canReorderLibrary() {
 }
 
 function renderLibraryActions() {
-  const select = $("#bulkMoveFolderSelect");
+  const select = $<HTMLSelectElement>("#bulkMoveFolderSelect");
   if (!select) return;
   const previous = select.value;
   select.replaceChildren();
-  state.activeFolders.filter((folder: any) => !folder.archived).forEach((folder: any) => {
+  state.activeFolders.filter((folder: AppFolder) => !folder.archived).forEach((folder: AppFolder) => {
     const option = document.createElement("option");
     option.value = folder.id;
     option.textContent = folder.name;
     select.append(option);
   });
-  if (state.activeFolders.some((folder: any) => folder.id === previous)) select.value = previous;
-  $("#librarySelectionCount").textContent = `已選 ${state.selectedVideoIds.size} 部`;
-  $("#libraryBulkActions").dataset.count = String(state.selectedVideoIds.size);
-  $("#libraryBulkActions").hidden = state.archived;
+  if (state.activeFolders.some((folder: AppFolder) => folder.id === previous)) select.value = previous;
+  $<HTMLSpanElement>("#librarySelectionCount").textContent = `已選 ${state.selectedVideoIds.size} 部`;
+  $<HTMLDivElement>("#libraryBulkActions").dataset.count = String(state.selectedVideoIds.size);
+  $<HTMLDivElement>("#libraryBulkActions").hidden = state.archived;
   select.disabled = state.libraryMutating;
-  $("#bulkMoveButton").disabled = state.libraryMutating || !state.selectedVideoIds.size || !state.activeFolders.length;
-  $("#clearVideoSelection").disabled = state.libraryMutating || !state.selectedVideoIds.size;
-  $("#shareFolderButton").hidden = state.archived || !state.currentFolderId;
-  $("#shareFolderButton").disabled = state.libraryMutating;
-  $("#folderOrderHelp").hidden = !state.currentFolderId || state.archived;
-  $("#folderOrderHelp").textContent = libraryFilterActive() ? "清除搜尋與標籤篩選後可調整順序。" : state.folderOrder.length > 1000 ? "資料夾超過 1,000 部影片，無法一次調整完整排序。" : "拖曳或用 ↑ ↓ 調整順序（自動儲存）";
+  $<HTMLButtonElement>("#bulkMoveButton").disabled = state.libraryMutating || !state.selectedVideoIds.size || !state.activeFolders.length;
+  $<HTMLButtonElement>("#clearVideoSelection").disabled = state.libraryMutating || !state.selectedVideoIds.size;
+  $<HTMLButtonElement>("#shareFolderButton").hidden = state.archived || !state.currentFolderId;
+  $<HTMLButtonElement>("#shareFolderButton").disabled = state.libraryMutating;
+  $<HTMLParagraphElement>("#folderOrderHelp").hidden = !state.currentFolderId || state.archived;
+  $<HTMLParagraphElement>("#folderOrderHelp").textContent = libraryFilterActive() ? "清除搜尋與標籤篩選後可調整順序。" : state.folderOrder.length > 1000 ? "資料夾超過 1,000 部影片，無法一次調整完整排序。" : "拖曳或用 ↑ ↓ 調整順序（自動儲存）";
   renderMoveUndos();
 }
 
 function renderMoveUndos() {
-  const list = $("#moveUndoList");
+  const list = $<HTMLDivElement>("#moveUndoList");
   list.replaceChildren();
-  const undos = state.moveUndos.filter((undo: any) => Date.parse(undo.expires_at) > Date.now());
+  const undos = state.moveUndos.filter((undo: AppMoveUndo) => Date.parse(undo.expires_at) > Date.now());
   $("#moveUndoSection").hidden = !undos.length;
-  undos.forEach((undo: any) => {
-    const button : any = document.createElement("button");
+  undos.forEach((undo: AppMoveUndo) => {
+    const button = document.createElement("button");
     button.type = "button";
     button.className = "text-button";
     window.VidoraTime.watch(button, () => {
@@ -839,7 +1597,7 @@ function renderMoveUndos() {
   });
 }
 
-async function undoLibraryMove(undoId: any) {
+async function undoLibraryMove(undoId: string) {
   if (state.libraryMutating) return;
   state.libraryMutating = true;
   renderVideoNav();
@@ -848,13 +1606,13 @@ async function undoLibraryMove(undoId: any) {
     state.selectedVideoIds.clear();
     await refreshVideos(undefined, { saveProgress: false });
     notify("已還原原資料夾與排序；分享授權不會自動恢復");
-  } catch (error: any) {
-    if (error.status === 409) await refreshVideos(undefined, { saveProgress: false }).catch(() => {});
-    notify(error.message);
+  } catch (error: unknown) {
+    if ((error as AppRequestError).status === 409) await refreshVideos(undefined, { saveProgress: false }).catch(() => {});
+    notify((error as Error).message);
   } finally { state.libraryMutating = false; renderVideoNav(); }
 }
 
-async function reorderFolderVideo(videoId: any, targetId: any) {
+async function reorderFolderVideo(videoId: string, targetId: string) {
   if (!canReorderLibrary() || videoId === targetId) return;
   const folderId = state.currentFolderId;
   const order = [...state.folderOrder];
@@ -866,18 +1624,18 @@ async function reorderFolderVideo(videoId: any, targetId: any) {
   state.libraryMutating = true;
   renderVideoNav();
   try {
-    await request(`/api/folders/${encodeURIComponent(folderId)}/order`, {
+    await request<void>(`/api/folders/${encodeURIComponent(folderId!)}/order`, {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ video_ids: order, expected_revision: state.folderOrderRevision }),
     });
     await refreshVideos(state.video?.id, { saveProgress: false });
     notify("影片順序已儲存");
-  } catch (error: any) {
-    if (error.status === 409) {
+  } catch (error: unknown) {
+    if ((error as AppRequestError).status === 409) {
       state.folderOrderRevision = null;
       await refreshVideos(state.video?.id, { saveProgress: false }).catch(() => {});
     }
-    notify(error.message);
+    notify((error as Error).message);
   }
   finally {
     state.libraryMutating = false;
@@ -887,19 +1645,19 @@ async function reorderFolderVideo(videoId: any, targetId: any) {
 }
 
 async function moveSelectedVideos() {
-  const folderId = $("#bulkMoveFolderSelect").value;
-  if (state.libraryMutating || !state.selectedVideoIds.size || !state.activeFolders.some((folder: any) => folder.id === folderId && !folder.archived)) return;
+  const folderId = $<HTMLSelectElement>("#bulkMoveFolderSelect").value;
+  if (state.libraryMutating || !state.selectedVideoIds.size || !state.activeFolders.some((folder: AppFolder) => folder.id === folderId && !folder.archived)) return;
   state.libraryMutating = true;
   renderVideoNav();
   try {
-    await request("/api/videos/move", {
+    await request<void>("/api/videos/move", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ video_ids: [...state.selectedVideoIds], folder_id: folderId }),
     });
     state.selectedVideoIds.clear();
     await refreshVideos(undefined, { saveProgress: false });
     notify("已移動所選影片，24 小時內可復原；不自動恢復分享授權");
-  } catch (error: any) { notify(error.message); }
+  } catch (error: unknown) { notify((error as Error).message); }
   finally { state.libraryMutating = false; renderVideoNav(); }
 }
 
@@ -907,8 +1665,8 @@ function renderFolderNav() {
   const nav = $("#folderList");
   nav.replaceChildren();
   const query = state.search.trim().toLocaleLowerCase();
-  const folders = state.folders.filter((folder: any) => !query || folder.name.toLocaleLowerCase().includes(query));
-  folders.forEach((folder: any) => {
+  const folders = state.folders.filter((folder: AppFolder) => !query || folder.name.toLocaleLowerCase().includes(query));
+  folders.forEach((folder: AppFolder) => {
     const row = document.createElement("div");
     row.className = `folder-row${state.currentFolderId === folder.id ? " active" : ""}`;
     const select = document.createElement("button");
@@ -943,7 +1701,7 @@ function renderFolderNav() {
       state.selectedVideoIds.clear();
       state.folderOrder = [];
       saveLibrarySelection();
-      refreshVideos(null).catch((error) => notify(error.message));
+      refreshVideos(null).catch((error: unknown) => notify((error as Error).message));
     });
     const actions = document.createElement("button");
     actions.type = "button";
@@ -964,18 +1722,18 @@ function renderFolderNav() {
     empty.textContent = query ? "沒有符合的資料夾" : "目前沒有資料夾";
     nav.append(empty);
   }
-  $("#activeFolderTab").classList.toggle("active", !state.archived);
-  $("#activeFolderTab").setAttribute("aria-selected", String(!state.archived));
-  $("#archivedFolderTab").classList.toggle("active", state.archived);
-  $("#archivedFolderTab").setAttribute("aria-selected", String(state.archived));
-  $("#activeFolderCount").textContent = String(state.activeFolders.length);
-  $("#archivedFolderCount").textContent = String(state.archivedFolders.length);
-  $("#newFolderButton").hidden = state.archived;
+  $<HTMLButtonElement>("#activeFolderTab").classList.toggle("active", !state.archived);
+  $<HTMLButtonElement>("#activeFolderTab").setAttribute("aria-selected", String(!state.archived));
+  $<HTMLButtonElement>("#archivedFolderTab").classList.toggle("active", state.archived);
+  $<HTMLButtonElement>("#archivedFolderTab").setAttribute("aria-selected", String(state.archived));
+  $<HTMLSpanElement>("#activeFolderCount").textContent = String(state.activeFolders.length);
+  $<HTMLSpanElement>("#archivedFolderCount").textContent = String(state.archivedFolders.length);
+  $<HTMLButtonElement>("#newFolderButton").hidden = state.archived;
 }
 
 // A position inside the final 1.5 seconds is the end of the video, not a place
 // playback will be restored to, so the list can mark it as finished.
-function playbackCompleted(positionMs: any, durationMs: any) {
+function playbackCompleted(positionMs: number | null | undefined, durationMs: number | null | undefined) {
   const position = Number(positionMs), duration = Number(durationMs);
   return Number.isFinite(position) && position > 0 && Number.isFinite(duration) && duration > 0 &&
     position >= duration - 1500;
@@ -987,9 +1745,9 @@ function renderVideoNav() {
   libraryVideoButtons.clear();
   const videos = visibleLibraryVideos();
   renderLibraryActions();
-  $("#videoCount").textContent = videos.length;
-  videos.forEach((video: any, index: any) => {
-    const button : any = document.createElement("button");
+  $<HTMLSpanElement>("#videoCount").textContent = videos.length as unknown as string;
+  videos.forEach((video: AppVideo, index: number) => {
+    const button = document.createElement("button");
     button.className = `nav-video${state.video?.id === video.id ? " active" : ""}`;
     button.type = "button";
     button.dataset.libraryVideo = video.id;
@@ -1006,7 +1764,7 @@ function renderVideoNav() {
       : video.title;
     const details = document.createElement("span");
     details.className = "nav-video-details";
-    const extension = video.filename?.includes(".") ? video.filename.split(".").pop().toUpperCase() : "";
+    const extension = video.filename?.includes(".") ? video.filename.split(".").pop()!.toUpperCase() : "";
     const completed = playbackCompleted(video.last_played_ms, video.duration_ms);
     const lastPlayed = completed ? "✓ 已看完"
       : video.last_played_ms > 0 ? `上次 ${formatTime(video.last_played_ms)}` : formatFileSize(video.media_size_bytes);
@@ -1022,11 +1780,11 @@ function renderVideoNav() {
       tags.length ? `標籤：${tags.join("、")}` : "",
     ].filter(Boolean).join(" · ");
     button.append(thumb, title, details);
-    button.addEventListener("click", () => openVideo(video.id).catch((error) => notify(error.message)));
+    button.addEventListener("click", () => openVideo(video.id).catch((error: unknown) => notify((error as Error).message)));
     const row = document.createElement("div");
     row.className = "library-video-row";
     if (!state.archived) {
-      const selection : any = document.createElement("input");
+      const selection = document.createElement("input");
       selection.type = "checkbox";
       selection.checked = state.selectedVideoIds.has(video.id);
       selection.disabled = state.libraryMutating;
@@ -1063,7 +1821,7 @@ function renderVideoNav() {
       row.addEventListener("dragover", (event) => { if (canReorderLibrary() && state.draggedVideoId) event.preventDefault(); });
       row.addEventListener("drop", (event) => {
         event.preventDefault();
-        const source : any = state.draggedVideoId;
+        const source = state.draggedVideoId;
         state.draggedVideoId = null;
         if (source) reorderFolderVideo(source, video.id);
       });
@@ -1079,64 +1837,81 @@ function renderVideoNav() {
   }
 }
 
-function videoLocationHash(videoId: any) {
+function videoLocationHash(videoId: string) {
   return `#video=${videoId}`;
 }
 
 /** The address bar follows the click, not the network. */
-function showVideoInAddressBar(videoId: any) {
+function showVideoInAddressBar(videoId: string) {
   const hash = videoId ? videoLocationHash(videoId) : "";
   if (window.location.hash === hash) return;
   window.history.replaceState(null, "", hash || window.location.pathname + window.location.search);
 }
 
 /** Move the highlight without waiting for the sidebar to be re-rendered. */
-function highlightLibraryVideo(videoId: any) {
+function highlightLibraryVideo(videoId: string | null | undefined) {
   libraryVideoButtons.forEach((button, id) => button.classList.toggle("active", id === videoId));
 }
 
 /** Load the folder order in the background; it only re-sorts the sidebar. */
-function refreshFolderOrderInBackground(folderId: any, token: any) {
+function refreshFolderOrderInBackground(folderId: string | null, token: number) {
   if (!folderId) return;
   void (async () => {
     try {
-      const ordered : any = await request(`/api/folders/${encodeURIComponent(folderId)}/order`);
+      const ordered = await request<AppFolderOrder>(`/api/folders/${encodeURIComponent(folderId!)}/order`);
       if (token !== state.videoOpenToken || state.currentFolderId !== folderId) return;
-      state.folderOrder = ordered.videos.map((video: any) => video.id);
+      state.folderOrder = ordered.videos.map((video: { id: string }) => video.id);
       state.folderOrderRevision = ordered.revision;
       state.folderOrderFolderId = folderId;
       renderVideoNav();
-    } catch (_: any) { /* the videos already rendered, in whatever order they arrived */ }
+    } catch { /* the videos already rendered, in whatever order they arrived */ }
   })();
 }
 
-function loadVideoJobInBackground(videoId: any, token: any) {
+function loadVideoJobInBackground(videoId: string, token: number) {
   void (async () => {
     try {
-      const jobPayload : any = await request(`/api/videos/${videoId}/job`);
+      const jobPayload = await request<AppJobResponse>(`/api/videos/${videoId}/job`);
       if (token !== state.videoOpenToken) return;
       state.currentJob = jobPayload.job;
       renderProcessingStatus(state.currentJob);
-    } catch (_: any) { /* Video viewing remains available if job status cannot be loaded. */ }
+    } catch { /* Video viewing remains available if job status cannot be loaded. */ }
   })();
 }
 
-let videoPlayback: any = null;
-let videoStoryboard: any = null;
+interface AppVideoPlaybackContext {
+  videoId: string;
+  mediaKey: string;
+  sourceId?: string;
+  scope: number;
+  timer: number | null;
+  restore: (() => void) | null;
+  webm: boolean;
+  disabled: boolean;
+  onCanPlay?: () => void;
+  onError?: () => void;
+}
+
+interface AppVideoPlaybackStatus {
+  playback?: AppPlaybackInfo;
+}
+
+let videoPlayback: AppVideoPlaybackContext | null = null;
+let videoStoryboard: PlayerStoryboard | null = null;
 
 function clearVideoPlayback() {
   if (!videoPlayback) return;
-  clearTimeout(videoPlayback.timer);
-  const player = $("#videoPlayer");
+  clearTimeout(videoPlayback.timer!);
+  const player = $<HTMLVideoElement>("#videoPlayer");
   delete player.dataset.playbackSource;
-  player.removeEventListener("error", videoPlayback.onError);
-  player.removeEventListener("canplay", videoPlayback.onCanPlay);
+  player.removeEventListener("error", videoPlayback.onError!);
+  player.removeEventListener("canplay", videoPlayback.onCanPlay!);
   if (videoPlayback.restore) player.removeEventListener("loadedmetadata", videoPlayback.restore);
   videoPlayback = null;
 }
 
-function playbackNotice(text: any) {
-  let notice : any = document.querySelector("#playbackStatus");
+function playbackNotice(text: string) {
+  let notice = document.querySelector("#playbackStatus") as HTMLParagraphElement | null;
   if (!notice) {
     if (!text) return;
     notice = document.createElement("p");
@@ -1144,14 +1919,14 @@ function playbackNotice(text: any) {
     notice.className = "video-meta";
     notice.setAttribute("role", "status");
     notice.setAttribute("aria-live", "polite");
-    $("#videoPlayer").parentElement?.parentElement?.append(notice);
+    $<HTMLVideoElement>("#videoPlayer").parentElement?.parentElement?.append(notice);
   }
   notice.textContent = text;
   notice.hidden = !text;
 }
 
-function configureVideoPlayback(video: any) {
-  const player = $("#videoPlayer");
+function configureVideoPlayback(video: AppVideo) {
+  const player = $<HTMLVideoElement>("#videoPlayer");
   videoStoryboard = video.playback?.storyboard || null;
   watchActivity.setSource(state.session?.authenticated ? video.id : null, `/api/videos/${encodeURIComponent(video.id)}/watch`);
   const info = video.playback;
@@ -1160,15 +1935,15 @@ function configureVideoPlayback(video: any) {
   const original = info?.original_url || `/media/${video.id}?v=${encodeURIComponent(video.media_key)}`;
   const supported = Boolean(info && player.canPlayType?.(info.mime_type || 'video/webm; codecs="vp9, opus"'));
   if (info) player.dataset.playbackSource = new URL(info.webm_url, window.location.href).href;
-  const context : any = {
+  const context: AppVideoPlaybackContext = {
     videoId: video.id, mediaKey: video.media_key, sourceId: info?.source_id,
     scope: state.videoOpenToken, timer: null, restore: null, webm: false, disabled: false,
   };
   videoPlayback = context;
-  const current : any = () => videoPlayback === context && context.scope === state.videoOpenToken &&
+  const current = () => videoPlayback === context && context.scope === state.videoOpenToken &&
     state.video?.id === video.id && state.video?.media_key === video.media_key;
   context.onCanPlay = () => { if (current()) playbackNotice(""); };
-  const switchSource = (url: any, webm: any, preserve = false) => {
+  const switchSource = (url: string, webm: boolean, preserve = false) => {
     if (!current()) return;
     if (context.restore) player.removeEventListener("loadedmetadata", context.restore);
     const position = Number(player.currentTime) || 0;
@@ -1199,7 +1974,7 @@ function configureVideoPlayback(video: any) {
     }
     if (context.webm) {
       context.disabled = true;
-      clearTimeout(context.timer);
+      clearTimeout(context.timer!);
       playbackNotice("正在重試播放…");
       switchSource(original, false, true);
     } else {
@@ -1211,8 +1986,8 @@ function configureVideoPlayback(video: any) {
   player.addEventListener("error", context.onError);
   player.addEventListener("canplay", context.onCanPlay);
   if (player.dataset.mediaKey !== video.media_key) player.dataset.resumeApplied = "";
-  const ready = supported && info.state === "ready";
-  const url = ready ? info.webm_url : original;
+  const ready = supported && info!.state === "ready";
+  const url = ready ? info!.webm_url : original;
   if (player.dataset.mediaKey !== video.media_key || player.getAttribute("src") !== url) {
     switchSource(url, ready, player.dataset.mediaKey === video.media_key);
   }
@@ -1223,11 +1998,11 @@ function configureVideoPlayback(video: any) {
     if (!current() || context.disabled) return;
     let delay = 5;
     try {
-      const result : any = await request(info.status_url, { cache: "no-store" });
+      const result = await request<AppVideoPlaybackStatus>(info!.status_url, { cache: "no-store" });
       if (!current() || context.disabled) return;
       const playback = result.playback;
       if (!playback || playback.source_id !== context.sourceId) {
-        player.removeEventListener("canplay", context.onCanPlay);
+        player.removeEventListener("canplay", context.onCanPlay!);
         playbackNotice("影片來源已變更，請重新開啟影片。");
         return;
       }
@@ -1237,7 +2012,7 @@ function configureVideoPlayback(video: any) {
       }
       if (playback.storyboard && playback.storyboard.state !== videoStoryboard?.state) videoStoryboard = playback.storyboard;
       delay = Math.max(2, Math.min(300, Number(playback.retry_after) || 5));
-    } catch (_: any) {
+    } catch {
       if (!current()) return;
       delay = 30;
     }
@@ -1246,7 +2021,7 @@ function configureVideoPlayback(video: any) {
   void poll();
 }
 
-async function openVideo(videoId: any) {
+async function openVideo(videoId: string) {
   if (state.video?.id !== videoId && chapterController.hasDraft()
     && !window.confirm("小節編修尚未儲存，確定離開這部影片？")) {
     showVideoInAddressBar(state.video?.id || "");
@@ -1267,10 +2042,10 @@ async function openVideo(videoId: any) {
   // immediate feedback even when the network is slow.
   showVideoInAddressBar(videoId);
   highlightLibraryVideo(videoId);
-  let payload;
+  let payload: AppVideoResponse;
   try {
-    payload = await request(`/api/videos/${videoId}`);
-  } catch (error: any) {
+    payload = await request<AppVideoResponse>(`/api/videos/${videoId}`);
+  } catch (error: unknown) {
     if (token === state.videoOpenToken) {
       showVideoInAddressBar(previousVideoId);
       highlightLibraryVideo(previousVideoId);
@@ -1288,18 +2063,18 @@ async function openVideo(videoId: any) {
   chapterController.setVideo(state.video);
   captionEngine.clear();
   document.body.classList.remove("library-open");
-  $("#mobileLibraryButton").setAttribute("aria-expanded", "false");
+  $<HTMLButtonElement>("#mobileLibraryButton").setAttribute("aria-expanded", "false");
   if (!keepChapterDock) {
-    $("#chaptersButton").setAttribute("aria-expanded", "false");
+    $<HTMLButtonElement>("#chaptersButton").setAttribute("aria-expanded", "false");
     $("#studyView").classList.add("assistant-collapsed");
     document.body.classList.remove("ask-ai-open");
-    $("#askAiToggleButton").setAttribute("aria-expanded", "false");
-    $("#askAiToggleButton").title = "開啟 Ask AI";
+    $<HTMLButtonElement>("#askAiToggleButton").setAttribute("aria-expanded", "false");
+    $<HTMLButtonElement>("#askAiToggleButton").title = "開啟 Ask AI";
   }
-  $("#videoActionsMenu").hidden = true;
-  $("#moreActionsButton").setAttribute("aria-expanded", "false");
-  $("#exportMenu").hidden = true;
-  $("#exportMenuButton").setAttribute("aria-expanded", "false");
+  $<HTMLDivElement>("#videoActionsMenu").hidden = true;
+  $<HTMLButtonElement>("#moreActionsButton").setAttribute("aria-expanded", "false");
+  $<HTMLDivElement>("#exportMenu").hidden = true;
+  $<HTMLButtonElement>("#exportMenuButton").setAttribute("aria-expanded", "false");
   state.chatHistory = [];
   renderChatPlaceholder("");
   state.chatToken += 1;  // a late answer must never land in another video's panel
@@ -1317,59 +2092,59 @@ async function openVideo(videoId: any) {
   state.askSnapshot = null;  // a snapshot belongs to the video it was taken on
   state.askFixedTimeMs = null;  // and so does the moment it fixed
   state.askFixedTimeVideoId = "";
-  $("#emptyState").hidden = true;
+  $<HTMLDivElement>("#emptyState").hidden = true;
   $("#studyView").hidden = false;
   renderVideoTitle();
-  $("#sourceLink").hidden = !state.video.source_url;
-  $("#sourceLink").href = state.video.source_url || "#";
+  $<HTMLAnchorElement>("#sourceLink").hidden = !state.video.source_url;
+  $<HTMLAnchorElement>("#sourceLink").href = state.video.source_url || "#";
   renderVideoTags();
   renderLanguageSelection();
   showVideoInAddressBar(state.video.id);
-  $("#favoriteButton").textContent = state.video.favorite ? "★" : "☆";
-  $("#favoriteButton").setAttribute("aria-pressed", String(state.video.favorite));
-  $("#favoriteButton").title = state.video.favorite ? "移除我的最愛" : "加入我的最愛";
-  $("#downloadVideoLink").href = `/api/videos/${state.video.id}/download`;
-  $("#downloadVideoLink").hidden = !state.video.has_media;
-  $("#downloadBundleLink").href = `/api/videos/${state.video.id}/bundle?kind=all`;
-  $("#downloadTextBundleLink").href = `/api/videos/${state.video.id}/bundle?kind=text`;
-  $("#downloadCaptionsBundleLink").href = `/api/videos/${state.video.id}/bundle?kind=captions`;
-  $("#openSourceLink").hidden = !state.video.source_url;
-  $("#openSourceLink").href = state.video.source_url || "#";
-  $("#refetchVideoButton").disabled = !state.video.source_url;
-  $("#refetchVideoButton").title = state.video.source_url ? "重新下載原始網址影片" : "只有網址匯入的影片可以重新取得";
-  $("#embedCaptionsButton").disabled = !state.video.has_media || !state.video.segments.length;
-  $("#moveVideoFolderSelect").value = state.video.folder_id || "";
+  $<HTMLButtonElement>("#favoriteButton").textContent = state.video.favorite ? "★" : "☆";
+  $<HTMLButtonElement>("#favoriteButton").setAttribute("aria-pressed", String(state.video.favorite));
+  $<HTMLButtonElement>("#favoriteButton").title = state.video.favorite ? "移除我的最愛" : "加入我的最愛";
+  $<HTMLAnchorElement>("#downloadVideoLink").href = `/api/videos/${state.video.id}/download`;
+  $<HTMLAnchorElement>("#downloadVideoLink").hidden = !state.video.has_media;
+  $<HTMLAnchorElement>("#downloadBundleLink").href = `/api/videos/${state.video.id}/bundle?kind=all`;
+  $<HTMLAnchorElement>("#downloadTextBundleLink").href = `/api/videos/${state.video.id}/bundle?kind=text`;
+  $<HTMLAnchorElement>("#downloadCaptionsBundleLink").href = `/api/videos/${state.video.id}/bundle?kind=captions`;
+  $<HTMLAnchorElement>("#openSourceLink").hidden = !state.video.source_url;
+  $<HTMLAnchorElement>("#openSourceLink").href = state.video.source_url || "#";
+  $<HTMLButtonElement>("#refetchVideoButton").disabled = !state.video.source_url;
+  $<HTMLButtonElement>("#refetchVideoButton").title = state.video.source_url ? "重新下載原始網址影片" : "只有網址匯入的影片可以重新取得";
+  $<HTMLButtonElement>("#embedCaptionsButton").disabled = !state.video.has_media || !state.video.segments.length;
+  $<HTMLSelectElement>("#moveVideoFolderSelect").value = state.video.folder_id || "";
   renderSession();
   renderFolderNav();
   renderVideoNav();
   renderTranscript();
   renderGlossary();
-  $("#transcriptSearch").value = "";
-  $("#askFrameAttachment").hidden = true;
+  $<HTMLInputElement>("#transcriptSearch").value = "";
+  $<HTMLDivElement>("#askFrameAttachment").hidden = true;
   state.promptIndex = -1;
   state.promptDraft = "";
-  const searchStatus = state.config.search || {};
+  const searchStatus: AppSearchStatus = state.config.search || {};
   const googleSearchAvailable = Boolean(state.config.web_search_available ?? state.config.google_search_available);
-  $("#googleSearchInput").disabled = !googleSearchAvailable;
-  $("#googleSearchInput").title = googleSearchAvailable
+  $<HTMLInputElement>("#googleSearchInput").disabled = !googleSearchAvailable;
+  $<HTMLInputElement>("#googleSearchInput").title = googleSearchAvailable
     ? `使用${searchStatus.label || "網路"}搜尋`
     : "目前未啟用網路搜尋";
-  const googleSearchStatus = $("#googleSearchStatus");
+  const googleSearchStatus = $<HTMLParagraphElement>("#googleSearchStatus");
   googleSearchStatus.hidden = googleSearchAvailable;
   googleSearchStatus.textContent = googleSearchAvailable ? "" : "網路搜尋尚未開放，請聯絡管理員。";
   googleSearchStatus.title = googleSearchStatus.textContent;  // the row is one line; the full notice stays one hover away
   const vision = Boolean(state.config.vision_available);
-  $("#includeFrameInput").disabled = !vision || !state.video.has_media;
-  $("#includeFrameInput").title = vision ? "每次提問自動擷取目前畫面；手動擷取可固定畫面" : "目前設定的模型不支援畫面";
-  $("#includeFrameInput").checked = vision && Boolean(state.video.has_media);
-  $("#refreshFrameButton").disabled = !vision || !state.video.has_media;
-  $("#refreshFrameButton").title = vision ? "手動擷取並固定畫面與時間；未固定時，每次提問會自動擷取目前畫面" : "目前設定的模型不支援畫面";
+  $<HTMLInputElement>("#includeFrameInput").disabled = !vision || !state.video.has_media;
+  $<HTMLInputElement>("#includeFrameInput").title = vision ? "每次提問自動擷取目前畫面；手動擷取可固定畫面" : "目前設定的模型不支援畫面";
+  $<HTMLInputElement>("#includeFrameInput").checked = vision && Boolean(state.video.has_media);
+  $<HTMLButtonElement>("#refreshFrameButton").disabled = !vision || !state.video.has_media;
+  $<HTMLButtonElement>("#refreshFrameButton").title = vision ? "手動擷取並固定畫面與時間；未固定時，每次提問會自動擷取目前畫面" : "目前設定的模型不支援畫面";
   updateAskTimeBadge();
-  const player = $("#videoPlayer");
+  const player = $<HTMLVideoElement>("#videoPlayer");
   if (state.video.has_media) {
     configureVideoPlayback(state.video);
     player.hidden = false;
-    $("#playerPlaceholder").hidden = true;
+    $<HTMLDivElement>("#playerPlaceholder").hidden = true;
   } else {
     watchActivity.setSource(null);
     clearVideoPlayback();
@@ -1379,7 +2154,7 @@ async function openVideo(videoId: any) {
     delete player.dataset.mediaKey;
     player.load();
     player.hidden = true;
-    $("#playerPlaceholder").hidden = false;
+    $<HTMLDivElement>("#playerPlaceholder").hidden = false;
   }
   applySettings();
   playerControls.sync();
@@ -1392,9 +2167,9 @@ async function openVideo(videoId: any) {
   void autoSplitExistingSubtitles(videoId);
 }
 
-function subtitleLayoutFormPayload() {
-  const value = (id: any, fallback: any) => {
-    const input = $(id);
+function subtitleLayoutFormPayload(): AppSubtitleLayoutDraft {
+  const value = (id: string, fallback: number) => {
+    const input = $<HTMLInputElement>(id);
     return input?.value === "" ? fallback : input?.value;
   };
   const maxWidth = Number(value("#subtitleLayoutMaxWidth", 640));
@@ -1405,20 +2180,20 @@ function subtitleLayoutFormPayload() {
       max_width: Number.isFinite(maxWidth) ? maxWidth : 640,
       max_lines: Number.isFinite(maxLines) ? maxLines : 2,
       max_total_lines: Number.isFinite(maxTotalLines) ? maxTotalLines : 4,
-      keep_manual_breaks: Boolean($("#subtitleLayoutKeepManual")?.checked),
-      protect_format_tags: Boolean($("#subtitleLayoutProtectTags")?.checked),
+      keep_manual_breaks: Boolean($<HTMLInputElement>("#subtitleLayoutKeepManual")?.checked),
+      protect_format_tags: Boolean($<HTMLInputElement>("#subtitleLayoutProtectTags")?.checked),
     },
-    language_mode: $("#subtitleLayoutMode")?.value || "bilingual",
+    language_mode: $<HTMLSelectElement>("#subtitleLayoutMode")?.value || "bilingual",
     ...subtitleLayoutBaseBody(),
   };
 }
 
 async function previewSubtitleLayout() {
   if (!state.video) return;
-  const status = $("#subtitleLayoutStatus");
+  const status = $<HTMLParagraphElement>("#subtitleLayoutStatus");
   try {
     if (status) status.textContent = "正在計算符合閱讀習慣的換行…";
-    const payload : any = await request(`/api/videos/${state.video.id}/subtitle-layouts/preview`, {
+    const payload = await request<AppSubtitleLayoutPayload>(`/api/videos/${state.video.id}/subtitle-layouts/preview`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(subtitleLayoutFormPayload()),
@@ -1430,25 +2205,25 @@ async function previewSubtitleLayout() {
     state.subtitleLayoutBaseRevision = normalised.currentRevision ?? state.subtitleLayoutBaseRevision;
     renderSubtitleLayoutPreview(payload);
     if (status) status.textContent = "預覽完成；確認後按「套用排版」。";
-  } catch (error: any) {
-    if (status) status.textContent = error.message;
-    notify(error.message);
+  } catch (error: unknown) {
+    if (status) status.textContent = (error as Error).message;
+    notify((error as Error).message);
   }
 }
 
-async function applySubtitleLayout(event: any) {
+async function applySubtitleLayout(event?: Event) {
   event?.preventDefault();
   if (!state.video) return;
   if (!state.subtitleLayoutPreview) return notify("請先預覽字幕排版。");
-  const status = $("#subtitleLayoutStatus");
+  const status = $<HTMLParagraphElement>("#subtitleLayoutStatus");
   try {
     if (status) status.textContent = "正在套用排版…";
-    const preview : any = state.subtitleLayoutPreview;
+    const preview = state.subtitleLayoutPreview;
     const previewMeta = normaliseSubtitleLayoutPayload(preview);
-    const body : any = { ...subtitleLayoutFormPayload(), layout: preview };
+    const body: AppSubtitleLayoutDraft & { layout: AppSubtitleLayoutPayload | null; base_subtitle_revision?: number; content_hash?: string } = { ...subtitleLayoutFormPayload(), layout: preview };
     if (previewMeta.currentRevision != null) body.base_subtitle_revision = previewMeta.currentRevision;
     if (previewMeta.contentHash) body.content_hash = previewMeta.contentHash;
-    const payload : any = await request(`/api/videos/${state.video.id}/subtitle-layouts/apply`, {
+    const payload = await request<AppSubtitleLayoutPayload>(`/api/videos/${state.video.id}/subtitle-layouts/apply`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -1457,32 +2232,32 @@ async function applySubtitleLayout(event: any) {
     renderSubtitleLayoutPreview(payload);
     if (status) status.textContent = "已套用；字幕文字與時間軸未變更。";
     notify("智慧換行已套用");
-  } catch (error: any) {
-    if (status) status.textContent = error.message;
-    notify(error.message);
+  } catch (error: unknown) {
+    if (status) status.textContent = (error as Error).message;
+    notify((error as Error).message);
   }
 }
 
 function previousSubtitleLayout() {
   const activeRevision = Number(state.activeSubtitleLayout?.layout_revision);
   return state.subtitleLayoutHistory
-    .filter((item: any) => item && subtitleLayoutIsCurrent(item)
+    .filter((item: CaptionsLayoutItem) => item && subtitleLayoutIsCurrent(item)
       && Number.isFinite(Number(item.layout_revision))
       && (!Number.isFinite(activeRevision) || Number(item.layout_revision) < activeRevision))
-    .sort((left: any, right: any) => Number(right.layout_revision) - Number(left.layout_revision))[0] || null;
+    .sort((left, right) => Number(right.layout_revision) - Number(left.layout_revision))[0] || null;
 }
 
 async function restoreSubtitleLayout(layout = previousSubtitleLayout()) {
   if (!state.video || !layout) return notify("目前沒有可回復的字幕排版");
-  const status = $("#subtitleLayoutStatus");
+  const status = $<HTMLParagraphElement>("#subtitleLayoutStatus");
   try {
     if (status) status.textContent = "正在回復字幕排版…";
-    const body : any = {
+    const body: { base_subtitle_revision: number; content_hash?: string; layout_id: string | number | null | undefined; layout_revision: unknown } = {
       ...subtitleLayoutBaseBody(),
       layout_id: layout.id,
       layout_revision: layout.layout_revision,
     };
-    const payload : any = await request(`/api/videos/${state.video.id}/subtitle-layouts/restore`, {
+    const payload = await request<AppSubtitleLayoutPayload>(`/api/videos/${state.video.id}/subtitle-layouts/restore`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -1491,9 +2266,9 @@ async function restoreSubtitleLayout(layout = previousSubtitleLayout()) {
     renderSubtitleLayoutPreview(payload);
     if (status) status.textContent = "已建立回復排版的新版本。";
     notify("已回復上一個字幕排版版本");
-  } catch (error: any) {
-    if (status) status.textContent = error.message;
-    notify(error.message);
+  } catch (error: unknown) {
+    if (status) status.textContent = (error as Error).message;
+    notify((error as Error).message);
   }
 }
 
@@ -1501,30 +2276,30 @@ function openSubtitleLayoutDialog() {
   if (!state.video) return notify("請先選擇影片");
   state.subtitleLayoutDialogVideoId = state.video.id;
   clearSubtitleLayoutPreview();
-  $("#subtitleLayoutStatus").textContent = "先按預覽，系統不會修改字幕原文或時間。";
-  openDialogById("#subtitleLayoutDialog", $("#subtitleLayoutButton"));
+  $<HTMLParagraphElement>("#subtitleLayoutStatus").textContent = "先按預覽，系統不會修改字幕原文或時間。";
+  openDialogById("#subtitleLayoutDialog", $<HTMLButtonElement>("#subtitleLayoutButton"));
 }
 async function reloadSubtitles() {
   if (!state.video) return;
   const videoId = state.video.id;
   try {
-    const payload : any = await request(`/api/videos/${videoId}`);
+    const payload = await request<AppVideoResponse>(`/api/videos/${videoId}`);
     if (state.video?.id !== videoId) return;
     state.video = { ...state.video, ...payload.video };
     renderTranscript();
     renderGlossary();
     applySettings();
     renderLanguageSelection();
-    $("#favoriteButton").textContent = state.video.favorite ? "★" : "☆";
-    $("#favoriteButton").setAttribute("aria-pressed", String(state.video.favorite));
+    $<HTMLButtonElement>("#favoriteButton").textContent = state.video.favorite ? "★" : "☆";
+    $<HTMLButtonElement>("#favoriteButton").setAttribute("aria-pressed", String(state.video.favorite));
     notify(`已重新載入字幕（修訂 r${state.video.current_subtitle_revision ?? 0}），播放與對話不會被重設`);
-  } catch (error: any) {
-    notify(error.message);
+  } catch (error: unknown) {
+    notify((error as Error).message);
   }
 }
 
-async function createVideo(title: any, folderId = state.currentFolderId) {
-  const result : any = await request("/api/videos", {
+async function createVideo(title: string, folderId: string | null = state.currentFolderId) {
+  const result = await request<AppVideoResponse>("/api/videos", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ title, folder_id: folderId }),
@@ -1532,30 +2307,30 @@ async function createVideo(title: any, folderId = state.currentFolderId) {
   return result.video;
 }
 
-async function uploadVideo(file: any) {
+async function uploadVideo(file: File | null | undefined) {
   if (!file) return;
   const maxBytes = Number(state.config.max_upload_bytes || 2 * 1024 ** 3);
   if (file.size > maxBytes) {
-    $("#uploadStatus").hidden = false;
-    $("#uploadStatus").textContent = `檔案超過上傳上限（${Math.floor(maxBytes / 1024 ** 3)} GB），請選擇較小的影片。`;
-    $("#uploadVideoButton").disabled = true;
+    $<HTMLDivElement>("#uploadStatus").hidden = false;
+    $<HTMLDivElement>("#uploadStatus").textContent = `檔案超過上傳上限（${Math.floor(maxBytes / 1024 ** 3)} GB），請選擇較小的影片。`;
+    $<HTMLButtonElement>("#uploadVideoButton").disabled = true;
     return;
   }
-  const button : any = $("#uploadVideoButton");
+  const button = $<HTMLButtonElement>("#uploadVideoButton");
   const autoProcess = Boolean(state.config.ai_available && state.config.transcription_available);
   // Validate before the target video is created so a bad selection leaves no trace.
-  const selection : any = autoProcess ? checkedLanguageSelection("import") : null;
+  const selection = autoProcess ? checkedLanguageSelection("import") : null;
   if (autoProcess && !selection) return;
   button.disabled = true;
-  $("#cancelUrlImportButton").disabled = true;
-  $("#closeAddVideoButton").disabled = true;
-  $("#uploadStatus").hidden = false;
-  $("#uploadStatus").textContent = "準備影片…";
+  $<HTMLButtonElement>("#cancelUrlImportButton").disabled = true;
+  $<HTMLButtonElement>("#closeAddVideoButton").disabled = true;
+  $<HTMLDivElement>("#uploadStatus").hidden = false;
+  $<HTMLDivElement>("#uploadStatus").textContent = "準備影片…";
   try {
     let videoId = state.uploadTargetId;
     if (!videoId) {
       const title = file.name.replace(/\.[^.]+$/, "").trim() || file.name;
-      const video : any = await createVideo(title, activeFolderId($("#uploadFolderSelect").value));
+      const video = await createVideo(title, activeFolderId($<HTMLSelectElement>("#uploadFolderSelect").value));
       videoId = video.id;
       state.uploadTargetId = videoId;
       await refreshVideos(videoId, { saveProgress: false });
@@ -1576,18 +2351,18 @@ async function uploadVideo(file: any) {
     }
     if (session) {
       try {
-        const current : any = await getUpload(videoId, session.uploadId);
+        const current = await getUpload(videoId, session.uploadId);
         session.offset = current.upload.offset;
         session.chunkSize = current.upload.chunk_size || session.chunkSize;
         session.size = current.upload.size;
-      } catch (error: any) {
-        if (error.status !== 404) throw error;
+      } catch (error: unknown) {
+        if ((error as AppRequestError).status !== 404) throw error;
         state.uploadSession = null;
         session = null;
       }
     }
     if (!session) {
-      const created : any = await createUpload(videoId, file);
+      const created = await createUpload(videoId, file!);
       session = {
         videoId,
         uploadId: created.upload.upload_id,
@@ -1603,11 +2378,11 @@ async function uploadVideo(file: any) {
       session.previousMediaKey = previousMediaKey;
     }
 
-    const reportProgress = (loaded: any) => {
+    const reportProgress = (loaded: number) => {
       const total = Math.min(file.size, session.offset + loaded);
       const progress = Math.min(100, Math.round(total * 100 / file.size));
       button.textContent = `正在上傳 ${progress}%…`;
-      $("#uploadStatus").textContent =
+      $<HTMLDivElement>("#uploadStatus").textContent =
         `影片上傳中：${formatFileSize(total)} / ${formatFileSize(file.size)}（${progress}%）`;
     };
     const query = new URLSearchParams();
@@ -1618,13 +2393,13 @@ async function uploadVideo(file: any) {
     reportProgress(0);
 
     let retries = 0;
-    let result : any = null;
+    let result: AppUploadResult | null = null;
     while (!result) {
       while (session.offset < file.size) {
         const start = session.offset;
         const end = Math.min(file.size, start + session.chunkSize);
         try {
-          const uploaded: any = await uploadChunk(
+          const uploaded = await uploadChunk(
             `/api/videos/${videoId}/uploads/${session.uploadId}?offset=${start}`,
             file.slice(start, end),
             reportProgress,
@@ -1632,27 +2407,27 @@ async function uploadVideo(file: any) {
           session.offset = uploaded.upload.offset;
           session.chunkSize = uploaded.upload.chunk_size || session.chunkSize;
           retries = 0;
-        } catch (error: any) {
-          const offset = Number(error.payload?.offset);
-          if (error.status === 409 && Number.isFinite(offset)) {
+        } catch (error: unknown) {
+          const offset = Number((error as AppUploadError).payload?.offset);
+          if ((error as AppUploadError).status === 409 && Number.isFinite(offset)) {
             session.offset = offset;
             continue;
           }
-          if (error.status === 404) {
+          if ((error as AppUploadError).status === 404) {
             state.uploadSession = null;
             throw error;
           }
-          if (!error.network && error.status && error.status !== 429 && error.status < 500) throw error;
+          if (!(error as AppUploadError).network && (error as AppUploadError).status && (error as AppUploadError).status !== 429 && (error as AppUploadError).status! < 500) throw error;
           retries += 1;
           if (retries > 5) throw error;
-          const delay = retryDelay(error, retries);
-          $("#uploadStatus").textContent = `上傳中斷，${delay} 秒後重試（第 ${retries} 次）…`;
+          const delay = retryDelay(error as AppUploadError, retries);
+          $<HTMLDivElement>("#uploadStatus").textContent = `上傳中斷，${delay} 秒後重試（第 ${retries} 次）…`;
           await wait(delay);
           try {
-            const current : any = await getUpload(videoId, session.uploadId);
+            const current = await getUpload(videoId, session.uploadId);
             session.offset = current.upload.offset;
-          } catch (statusError: any) {
-            if (statusError.status === 404) {
+          } catch (statusError: unknown) {
+            if ((statusError as AppRequestError).status === 404) {
               state.uploadSession = null;
               throw statusError;
             }
@@ -1662,14 +2437,14 @@ async function uploadVideo(file: any) {
 
       try {
         result = await completeUpload(session, query);
-      } catch (error: any) {
-        const offset = Number(error.payload?.offset);
-        if (error.status === 409) {
+      } catch (error: unknown) {
+        const offset = Number((error as AppUploadError).payload?.offset);
+        if ((error as AppUploadError).status === 409) {
           // Only an incomplete upload carries an offset; an active job must not loop.
           if (!Number.isFinite(offset)) {
-            const candidate : any = await request(`/api/videos/${videoId}`).catch(() => null);
+            const candidate = await request<AppVideoResponse>(`/api/videos/${videoId}`).catch(() => null);
             if (candidate?.video?.media_key && candidate.video.media_key !== session.previousMediaKey) {
-              const jobPayload : any = await request(`/api/videos/${videoId}/job`).catch(() => ({}));
+              const jobPayload = await request<AppJobResponse>(`/api/videos/${videoId}/job`).catch(() => ({}) as AppJobResponse);
               result = { video: candidate.video, job: jobPayload.job || null };
               break;
             }
@@ -1678,77 +2453,77 @@ async function uploadVideo(file: any) {
           session.offset = offset;
           continue;
         }
-        if (error.status === 404) {
+        if ((error as AppUploadError).status === 404) {
           // The session may be gone because a previous complete request succeeded.
-          const current : any = await getUpload(videoId, session.uploadId).catch(() => null);
+          const current = await getUpload(videoId, session.uploadId).catch(() => null);
           if (current) {
             session.offset = current.upload.offset;
             continue;
           }
-          const candidate : any = await request(`/api/videos/${videoId}`).catch(() => null);
+          const candidate = await request<AppVideoResponse>(`/api/videos/${videoId}`).catch(() => null);
           if (candidate?.video?.media_key && candidate.video.media_key !== session.previousMediaKey) {
-            const jobPayload : any = await request(`/api/videos/${videoId}/job`).catch(() => ({}));
+            const jobPayload = await request<AppJobResponse>(`/api/videos/${videoId}/job`).catch(() => ({}) as AppJobResponse);
             result = { video: candidate.video, job: jobPayload.job || null };
             break;
           }
           state.uploadSession = null;
           throw error;
         }
-        if (!error.network && error.status && error.status !== 429 && error.status < 500) throw error;
+        if (!(error as AppUploadError).network && (error as AppUploadError).status && (error as AppUploadError).status !== 429 && (error as AppUploadError).status! < 500) throw error;
         retries += 1;
         if (retries > 5) throw error;
-        const delay = retryDelay(error, retries);
-        $("#uploadStatus").textContent = `完成上傳時中斷，${delay} 秒後確認結果…`;
+        const delay = retryDelay(error as AppUploadError, retries);
+        $<HTMLDivElement>("#uploadStatus").textContent = `完成上傳時中斷，${delay} 秒後確認結果…`;
         await wait(delay);
-        let current : any = null;
+        let current: AppUploadStatus | null = null;
         try {
           current = await getUpload(videoId, session.uploadId);
-        } catch (statusError: any) {
-          if (statusError.status !== 404) throw statusError;
+        } catch (statusError: unknown) {
+          if ((statusError as AppRequestError).status !== 404) throw statusError;
         }
         if (current) {
           session.offset = current.upload.offset;
           continue;
         }
         try {
-          const video : any = await request(`/api/videos/${videoId}`);
+          const video = await request<AppVideoResponse>(`/api/videos/${videoId}`);
           if (video.video?.media_key && video.video.media_key !== session.previousMediaKey) {
-            const jobPayload : any = await request(`/api/videos/${videoId}/job`).catch(() => ({}));
+            const jobPayload = await request<AppJobResponse>(`/api/videos/${videoId}/job`).catch(() => ({}) as AppJobResponse);
             result = { video: video.video, job: jobPayload.job || null };
             break;
           }
-        } catch (_: any) { /* Retry through the complete endpoint. */ }
+        } catch { /* Retry through the complete endpoint. */ }
       }
     }
 
-    $("#videoUrlDialog").close();
+    $<HTMLDialogElement>("#videoUrlDialog").close();
     state.uploadTargetId = null;
     state.uploadSession = null;
     notify(result.job ? "影片已上傳，背景轉錄／翻譯／摘要／小節生成已開始" : "影片已上傳；目前只儲存影片，AI 處理尚未啟用");
     await refreshVideos(videoId, { saveProgress: false }).catch(() => {});
-  } catch (error: any) {
-    $("#uploadStatus").textContent = error.message;
-    $("#uploadStatus").hidden = false;
+  } catch (error: unknown) {
+    $<HTMLDivElement>("#uploadStatus").textContent = (error as Error).message;
+    $<HTMLDivElement>("#uploadStatus").hidden = false;
   } finally {
     button.disabled = false;
     button.textContent = "上傳並開始處理";
-    $("#cancelUrlImportButton").disabled = false;
-    $("#closeAddVideoButton").disabled = false;
+    $<HTMLButtonElement>("#cancelUrlImportButton").disabled = false;
+    $<HTMLButtonElement>("#closeAddVideoButton").disabled = false;
     renderProcessingStatus(state.currentJob);
   }
 }
 
-function switchAddVideoTab(tab: any) {
+function switchAddVideoTab(tab: string) {
   const onUrl = tab === "url";
-  $("#urlImportTab").setAttribute("aria-selected", String(onUrl));
-  $("#fileUploadTab").setAttribute("aria-selected", String(!onUrl));
+  $<HTMLButtonElement>("#urlImportTab").setAttribute("aria-selected", String(onUrl));
+  $<HTMLButtonElement>("#fileUploadTab").setAttribute("aria-selected", String(!onUrl));
   $("#urlImportPanel").hidden = !onUrl;
   $("#fileUploadPanel").hidden = onUrl;
-  if (onUrl) $("#videoUrlInput").focus();
-  else $("#chooseUploadFileButton").focus();
+  if (onUrl) $<HTMLInputElement>("#videoUrlInput").focus();
+  else $<HTMLButtonElement>("#chooseUploadFileButton").focus();
 }
 
-function youtubeImportChoices(url: any) {
+function youtubeImportChoices(url: string) {
   try {
     const parsed = new URL(url);
     const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
@@ -1760,78 +2535,78 @@ function youtubeImportChoices(url: any) {
 }
 
 function updateUrlImportModeChoice() {
-  const choices = youtubeImportChoices($("#videoUrlInput").value.trim());
-  $("#urlImportModeChoice").hidden = !choices.single;
-  if (!choices.single) $("#urlImportModeSelect").value = "playlist";
+  const choices = youtubeImportChoices($<HTMLInputElement>("#videoUrlInput").value.trim());
+  $<HTMLDivElement>("#urlImportModeChoice").hidden = !choices.single;
+  if (!choices.single) $<HTMLSelectElement>("#urlImportModeSelect").value = "playlist";
   if (!state.playlistImportPreview) {
-    $("#submitUrlImportButton").textContent = choices.playlist && $("#urlImportModeSelect").value !== "single"
+    $<HTMLButtonElement>("#submitUrlImportButton").textContent = choices.playlist && $<HTMLSelectElement>("#urlImportModeSelect").value !== "single"
       ? "預覽播放清單" : "匯入此影片";
   }
 }
 
-function setPlaylistImportOptionsDisabled(disabled: any) {
+function setPlaylistImportOptionsDisabled(disabled: boolean) {
   ["#urlImportFolderSelect", "#importLanguageMode", "#addImportLanguageCandidateButton"]
-    .forEach((selector) => { const control = $(selector); if (control) control.disabled = disabled; });
-  const language = $("#transcriptionLanguageSelect");
-  if (language) language.disabled = disabled || $("#importLanguageMode").value === "auto";
-  $("#importLanguageCandidateList")?.querySelectorAll("button").forEach((button: any) => { button.disabled = disabled; });
+    .forEach((selector) => { const control = $<HTMLSelectElement | HTMLButtonElement>(selector); if (control) control.disabled = disabled; });
+  const language = $<HTMLSelectElement>("#transcriptionLanguageSelect");
+  if (language) language.disabled = disabled || $<HTMLSelectElement>("#importLanguageMode").value === "auto";
+  $<HTMLSpanElement>("#importLanguageCandidateList")?.querySelectorAll<HTMLButtonElement>("button").forEach((button) => { button.disabled = disabled; });
 }
 
-function setPlaylistConfirmationPending(pending: any) {
+function setPlaylistConfirmationPending(pending: boolean) {
   state.playlistImportSubmitting = pending;
   ["#videoUrlInput", "#urlImportModeSelect", "#playlistSearchInput", "#selectAllPlaylistEntriesButton",
     "#deselectAllPlaylistEntriesButton", "#cancelPlaylistPreviewButton", "#cancelUrlImportButton",
     "#closeAddVideoButton", "#urlImportTab", "#fileUploadTab"]
-    .forEach((selector) => { $(selector).disabled = pending; });
-  state.playlistEntryNodes.forEach(({ checkbox, selectable }: any) => { checkbox.disabled = pending || !selectable; });
+    .forEach((selector) => { $<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>(selector).disabled = pending; });
+  state.playlistEntryNodes.forEach(({ checkbox, selectable }) => { checkbox.disabled = pending || !selectable; });
   setPlaylistImportOptionsDisabled(pending);
   updatePlaylistSelectionCount();
 }
 
 function updatePlaylistConfirmationOptions() {
   if (!state.playlistImportPreview) return;
-  const folderId = activeFolderId($("#urlImportFolderSelect").value);
-  const folder = state.activeFolders.find((item: any) => item.id === folderId);
-  const selection : any = languageSelectionFrom("import");
+  const folderId = activeFolderId($<HTMLSelectElement>("#urlImportFolderSelect").value);
+  const folder = state.activeFolders.find((item: AppFolder) => item.id === folderId);
+  const selection = languageSelectionFrom("import");
   const language = selection.mode === "auto" ? "自動偵測" : selection.ids.map(languageLabel).join("、");
-  $("#playlistConfirmationOptions").textContent = `確認後才會下載所選影片。資料夾：${folder?.name || "預設資料夾"}；語音語言：${language || "請選擇語言"}。可在上方調整設定。`;
+  $<HTMLParagraphElement>("#playlistConfirmationOptions").textContent = `確認後才會下載所選影片。資料夾：${folder?.name || "預設資料夾"}；語音語言：${language || "請選擇語言"}。可在上方調整設定。`;
 }
 
 function resetPlaylistImportPanel() {
   const panel = $("#playlistImportPreview");
   if (panel) panel.hidden = true;
-  const list = $("#playlistEntryList");
+  const list = $<HTMLDivElement>("#playlistEntryList");
   if (list) list.replaceChildren();
-  const description = $("#playlistPreviewDescription");
+  const description = $<HTMLParagraphElement>("#playlistPreviewDescription");
   if (description) description.textContent = "";
-  const count = $("#playlistSelectionCount");
+  const count = $<HTMLSpanElement>("#playlistSelectionCount");
   if (count) count.textContent = "";
-  const search = $("#playlistSearchInput");
+  const search = $<HTMLInputElement>("#playlistSearchInput");
   if (search) search.value = "";
-  const submit = $("#submitUrlImportButton");
+  const submit = $<HTMLButtonElement>("#submitUrlImportButton");
   if (submit) {
     submit.hidden = false;
     submit.disabled = false;
     submit.textContent = "預覽播放清單／開始處理";
   }
-  const confirm = $("#importSelectedPlaylistButton");
+  const confirm = $<HTMLButtonElement>("#importSelectedPlaylistButton");
   if (confirm) {
     confirm.disabled = true;
     confirm.textContent = "匯入所選影片";
   }
-  const cancel = $("#cancelUrlImportButton");
+  const cancel = $<HTMLButtonElement>("#cancelUrlImportButton");
   if (cancel) cancel.disabled = false;
-  const close = $("#closeAddVideoButton");
+  const close = $<HTMLButtonElement>("#closeAddVideoButton");
   if (close) close.disabled = false;
   state.playlistEntryNodes = [];
   state.playlistSelectedIds = new Set();
   setPlaylistConfirmationPending(false);
-  const options : any = $("#playlistConfirmationOptions");
+  const options = $<HTMLParagraphElement>("#playlistConfirmationOptions");
   if (options) options.textContent = "";
 }
 
 function discardPlaylistImportPreview(message = "") {
-  const preview : any = state.playlistImportPreview;
+  const preview = state.playlistImportPreview;
   state.playlistPreviewRequestToken += 1;
   state.playlistPreviewRequestUrl = "";
   state.playlistImportPreview = null;
@@ -1843,39 +2618,39 @@ function discardPlaylistImportPreview(message = "") {
     }).catch(() => {});
   }
   if (message) {
-    const status = $("#urlImportStatus");
+    const status = $<HTMLDivElement>("#urlImportStatus");
     status.textContent = message;
     status.hidden = false;
   }
 }
 
 function updatePlaylistSelectionCount() {
-  const count = $("#playlistSelectionCount");
-  const confirm = $("#importSelectedPlaylistButton");
+  const count = $<HTMLSpanElement>("#playlistSelectionCount");
+  const confirm = $<HTMLButtonElement>("#importSelectedPlaylistButton");
   const selected = state.playlistSelectedIds.size;
-  const available = state.playlistEntryNodes.filter((entry: any) => entry.selectable).length;
+  const available = state.playlistEntryNodes.filter((entry: AppPlaylistEntryNode) => entry.selectable).length;
   if (count) count.textContent = `已選 ${selected} 部影片（共 ${available} 部可匯入影片）`;
   if (confirm) confirm.disabled = selected === 0 || state.playlistImportSubmitting;
   updatePlaylistConfirmationOptions();
 }
 
 function filterPlaylistEntries() {
-  const query = String($("#playlistSearchInput")?.value || "").trim().toLocaleLowerCase();
+  const query = String($<HTMLInputElement>("#playlistSearchInput")?.value || "").trim().toLocaleLowerCase();
   let visible = 0;
-  state.playlistEntryNodes.forEach(({ node, title, id }: any) => {
+  state.playlistEntryNodes.forEach(({ node, title, id }: AppPlaylistEntryNode) => {
     node.hidden = !!query && !`${title} ${id}`.toLocaleLowerCase().includes(query);
     if (!node.hidden) visible += 1;
   });
-  const noResults = $("#playlistNoSearchResults");
+  const noResults = $<HTMLParagraphElement>("#playlistNoSearchResults");
   if (noResults) noResults.hidden = visible > 0 || !query;
 }
 
-function renderPlaylistImportPreview(preview: any) {
+function renderPlaylistImportPreview(preview: AppPlaylistPreview) {
   state.playlistImportPreview = preview;
   state.playlistSelectedIds = new Set();
   state.playlistEntryNodes = [];
   const panel = $("#playlistImportPreview");
-  const list = $("#playlistEntryList");
+  const list = $<HTMLDivElement>("#playlistEntryList");
   list.replaceChildren();
   const entries = Array.isArray(preview.entries) ? preview.entries : [];
   const skipped = Number(preview.skipped_count) || 0;
@@ -1885,10 +2660,10 @@ function renderPlaylistImportPreview(preview: any) {
   if (skipped) notes.push(`${skipped} 個無法提供或重複的項目已略過`);
   if (preview.truncated) notes.push("YouTube 回報清單內容不完整；僅能選取以下已讀取的項目");
   if (preview.expires_at) notes.push("預覽有效 30 分鐘");
-  $("#playlistPreviewDescription").textContent = `${preview.playlist_title || "YouTube 播放清單"} · ${notes.join("；")}（共 ${total} 個項目）`;
+  $<HTMLParagraphElement>("#playlistPreviewDescription").textContent = `${preview.playlist_title || "YouTube 播放清單"} · ${notes.join("；")}（共 ${total} 個項目）`;
   const rows = [
-    ...entries.map((entry: any, index: any) => ({ ...entry, position: entry.position || index + 1, selectable: true })),
-    ...(Array.isArray(preview.skipped_entries) ? preview.skipped_entries : []).map((entry: any) => ({ ...entry, selectable: false })),
+    ...entries.map((entry: AppPlaylistEntry, index: number) => ({ ...entry, position: entry.position || index + 1, selectable: true })),
+    ...(Array.isArray(preview.skipped_entries) ? preview.skipped_entries : []).map((entry: AppPlaylistEntry) => ({ ...entry, selectable: false })),
   ].sort((a, b) => (a.position || Infinity) - (b.position || Infinity));
   rows.forEach((entry) => {
     const id = entry.selectable ? String(entry.id || "") : "";
@@ -1931,45 +2706,45 @@ function renderPlaylistImportPreview(preview: any) {
     state.playlistEntryNodes.push({ id, title, node: label, checkbox, selectable: entry.selectable });
   });
   panel.hidden = false;
-  $("#submitUrlImportButton").hidden = true;
-  $("#urlImportStatus").hidden = true;
-  $("#urlImportStatus").textContent = "";
+  $<HTMLButtonElement>("#submitUrlImportButton").hidden = true;
+  $<HTMLDivElement>("#urlImportStatus").hidden = true;
+  $<HTMLDivElement>("#urlImportStatus").textContent = "";
   setPlaylistConfirmationPending(false);
   filterPlaylistEntries();
 }
 
-async function cancelStalePlaylistPreview(previewId: any) {
+async function cancelStalePlaylistPreview(previewId: string) {
   if (!previewId) return;
   try {
-    await request("/api/videos/import-url/cancel", {
+    await request<void>("/api/videos/import-url/cancel", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ preview_id: previewId }),
     });
   } catch {}
 }
 
-function showUrlImportDialog(initialTab = "url", targetVideoId = null) {
+function showUrlImportDialog(initialTab: string = "url", targetVideoId: string | null = null) {
   discardPlaylistImportPreview();
-  const dialog = $("#videoUrlDialog");
+  const dialog = $<HTMLDialogElement>("#videoUrlDialog");
   state.uploadTargetId = targetVideoId;
-  $("#videoUrlForm").reset();
-  $("#fileUploadForm").reset();
+  $<HTMLFormElement>("#videoUrlForm").reset();
+  $<HTMLFormElement>("#fileUploadForm").reset();
   const destinationFolderId = activeFolderId(state.currentFolderId) || "";
-  $("#urlImportFolderSelect").value = destinationFolderId;
-  $("#uploadFolderSelect").value = destinationFolderId;
+  $<HTMLSelectElement>("#urlImportFolderSelect").value = destinationFolderId;
+  $<HTMLSelectElement>("#uploadFolderSelect").value = destinationFolderId;
   $("#selectedFileName").textContent = "MP4、MOV、WebM 等格式";
-  $("#uploadStatus").hidden = true;
-  $("#uploadStatus").textContent = "";
-  $("#uploadVideoButton").disabled = true;
-  $("#videoUrlInput").value = "";
-  $("#urlImportModeSelect").value = "playlist";
+  $<HTMLDivElement>("#uploadStatus").hidden = true;
+  $<HTMLDivElement>("#uploadStatus").textContent = "";
+  $<HTMLButtonElement>("#uploadVideoButton").disabled = true;
+  $<HTMLInputElement>("#videoUrlInput").value = "";
+  $<HTMLSelectElement>("#urlImportModeSelect").value = "playlist";
   updateUrlImportModeChoice();
-  $("#urlImportStatus").hidden = true;
-  $("#urlImportStatus").textContent = "";
-  $("#submitUrlImportButton").disabled = false;
-  $("#submitUrlImportButton").textContent = "預覽播放清單／開始處理";
-  $("#cancelUrlImportButton").disabled = false;
-  $("#closeAddVideoButton").disabled = false;
+  $<HTMLDivElement>("#urlImportStatus").hidden = true;
+  $<HTMLDivElement>("#urlImportStatus").textContent = "";
+  $<HTMLButtonElement>("#submitUrlImportButton").disabled = false;
+  $<HTMLButtonElement>("#submitUrlImportButton").textContent = "預覽播放清單／開始處理";
+  $<HTMLButtonElement>("#cancelUrlImportButton").disabled = false;
+  $<HTMLButtonElement>("#closeAddVideoButton").disabled = false;
   resetPlaylistImportPanel();
   // A new import starts from automatic detection, not from the last video.
   state.importLanguage = { mode: "auto", ids: [] };
@@ -1978,15 +2753,15 @@ function showUrlImportDialog(initialTab = "url", targetVideoId = null) {
   switchAddVideoTab(initialTab);
 }
 
-async function importVideoFromUrl(url: any) {
+async function importVideoFromUrl(url: string) {
   if (state.playlistImportSubmitting || state.playlistImportPreview) return;
-  const submit = $("#submitUrlImportButton");
-  const cancel = $("#cancelUrlImportButton");
-  const status = $("#urlImportStatus");
-  const selection : any = checkedLanguageSelection("import");
+  const submit = $<HTMLButtonElement>("#submitUrlImportButton");
+  const cancel = $<HTMLButtonElement>("#cancelUrlImportButton");
+  const status = $<HTMLDivElement>("#urlImportStatus");
+  const selection = checkedLanguageSelection("import");
   if (!selection) return;
   const choices = youtubeImportChoices(url);
-  const importMode = choices.single && $("#urlImportModeSelect").value === "single" ? "single" : "playlist";
+  const importMode = choices.single && $<HTMLSelectElement>("#urlImportModeSelect").value === "single" ? "single" : "playlist";
   const potentialPlaylist = choices.playlist && importMode === "playlist";
   const requestToken = ++state.playlistPreviewRequestToken;
   state.playlistPreviewRequestUrl = potentialPlaylist ? url : "";
@@ -1998,32 +2773,32 @@ async function importVideoFromUrl(url: any) {
     : "正在加入影片；下載與後續處理會在背景執行。";
   status.hidden = false;
   try {
-    const result : any = await request("/api/videos/import-url", {
+    const result = await request<AppUrlImportResult>("/api/videos/import-url", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        url, folder_id: activeFolderId($("#urlImportFolderSelect").value),
+        url, folder_id: activeFolderId($<HTMLSelectElement>("#urlImportFolderSelect").value),
         language_selection: selection, ...(choices.playlist ? { import_mode: importMode } : {}),
       }),
     });
     if (result.preview_id) {
       if (requestToken !== state.playlistPreviewRequestToken
           || state.playlistPreviewRequestUrl !== url
-          || !$("#videoUrlDialog").open
-          || $("#videoUrlInput").value.trim() !== url) {
+          || !$<HTMLDialogElement>("#videoUrlDialog").open
+          || $<HTMLInputElement>("#videoUrlInput").value.trim() !== url) {
         await cancelStalePlaylistPreview(result.preview_id);
         return;
       }
       renderPlaylistImportPreview(result);
       return;
     }
-    $("#videoUrlDialog").close();
-    const importedVideos = [result.video].filter(Boolean);
+    $<HTMLDialogElement>("#videoUrlDialog").close();
+    const importedVideos = [result.video].filter(Boolean) as AppVideo[];
     if (importedVideos.length) await refreshVideos(importedVideos[0].id);
     notify("影片已加入清單，背景下載與處理已開始");
-  } catch (error: any) {
+  } catch (error: unknown) {
     if (potentialPlaylist && requestToken !== state.playlistPreviewRequestToken) return;
-    status.textContent = error.message;
+    status.textContent = (error as Error).message;
     status.hidden = false;
     submit.disabled = false;
     cancel.disabled = false;
@@ -2032,24 +2807,24 @@ async function importVideoFromUrl(url: any) {
 }
 
 async function importSelectedPlaylistVideos() {
-  const preview : any = state.playlistImportPreview;
+  const preview = state.playlistImportPreview;
   if (!preview?.preview_id || state.playlistSelectedIds.size === 0 || state.playlistImportSubmitting) return;
-  const selection : any = checkedLanguageSelection("import");
+  const selection = checkedLanguageSelection("import");
   if (!selection) return;
   const requestToken = state.playlistPreviewRequestToken;
   const selectedIds = [...state.playlistSelectedIds];
-  const folderId = activeFolderId($("#urlImportFolderSelect").value);
+  const folderId = activeFolderId($<HTMLSelectElement>("#urlImportFolderSelect").value);
   setPlaylistConfirmationPending(true);
-  const status = $("#urlImportStatus");
-  const confirm = $("#importSelectedPlaylistButton");
+  const status = $<HTMLDivElement>("#urlImportStatus");
+  const confirm = $<HTMLButtonElement>("#importSelectedPlaylistButton");
   confirm.disabled = true;
   confirm.textContent = "正在匯入所選影片…";
-  $("#cancelUrlImportButton").disabled = true;
-  $("#closeAddVideoButton").disabled = true;
+  $<HTMLButtonElement>("#cancelUrlImportButton").disabled = true;
+  $<HTMLButtonElement>("#closeAddVideoButton").disabled = true;
   status.textContent = `正在建立 ${selectedIds.length} 部所選影片的背景工作…`;
   status.hidden = false;
   try {
-    const result : any = await request("/api/videos/import-url/confirm", {
+    const result = await request<AppPlaylistConfirmResult>("/api/videos/import-url/confirm", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         preview_id: preview.preview_id, selected_ids: selectedIds,
@@ -2057,33 +2832,33 @@ async function importSelectedPlaylistVideos() {
       }),
     });
     if (requestToken !== state.playlistPreviewRequestToken || state.playlistImportPreview?.preview_id !== preview.preview_id) return;
-    const importedVideos = Array.isArray(result.videos) ? result.videos : [];
+    const importedVideos = Array.isArray(result.videos) ? result.videos : [] as AppVideo[];
     state.playlistImportPreview = null;
     state.playlistPreviewRequestUrl = "";
     state.playlistPreviewRequestToken += 1;
     resetPlaylistImportPanel();
-    $("#videoUrlDialog").close();
+    $<HTMLDialogElement>("#videoUrlDialog").close();
     if (importedVideos.length) await refreshVideos(importedVideos[0].id);
     const count = Number(result.imported_count) || importedVideos.length;
     const skipped = Number(result.skipped_count) || 0;
     const message = [`已加入 ${count} 部所選影片，背景下載與處理已開始`];
     if (skipped) message.push(`${skipped} 個無法提供的播放清單項目已略過`);
     notify(message.join("；"));
-  } catch (error: any) {
+  } catch (error: unknown) {
     if (requestToken !== state.playlistPreviewRequestToken || state.playlistImportPreview?.preview_id !== preview.preview_id) return;
-    status.textContent = error.message;
+    status.textContent = (error as Error).message;
     status.hidden = false;
     confirm.textContent = "匯入所選影片";
     setPlaylistConfirmationPending(false);
   }
 }
 
-async function importTranscript(file: any) {
+async function importTranscript(file: File | null | undefined) {
   if (!state.video || !file) return;
   const videoId = state.video.id;
   try {
     const text = await file.text();
-    const result : any = await request(`/api/videos/${videoId}/transcript`, {
+    const result = await request<AppTranscriptImportResult>(`/api/videos/${videoId}/transcript`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text, format: file.name }),
@@ -2091,15 +2866,15 @@ async function importTranscript(file: any) {
     notify(`已匯入 ${result.count} 個字幕片段`);
     clearAutoSplitHandled(videoId);
     await refreshVideos(videoId);
-  } catch (error: any) {
-    notify(error.message);
+  } catch (error: unknown) {
+    notify((error as Error).message);
   } finally {
-    $("#transcriptFileInput").value = "";
+    $<HTMLInputElement>("#transcriptFileInput").value = "";
   }
 }
 
-function appendHighlighted(parent: any, text: any, query: any) {
-  const source : any = escapeText(text);
+function appendHighlighted(parent: HTMLElement, text: string, query: string) {
+  const source = escapeText(text);
   if (!query) {
     parent.textContent = source;
     return;
@@ -2119,19 +2894,19 @@ function appendHighlighted(parent: any, text: any, query: any) {
   parent.append(document.createTextNode(source.slice(cursor)));
 }
 
-function subtitleCueMutation(path: any, body: any, message: any) {
+function subtitleCueMutation(path: string, body: AppTranslationCueMutation, message: string) {
   const videoId = state.video?.id;
   if (!videoId) return Promise.resolve();
-  return request(path.replace(":videoId", encodeURIComponent(videoId)), {
+  return request<AppTranslationCueResponse>(path.replace(":videoId", encodeURIComponent(videoId)), {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then((result) => {
     if (state.video?.id !== videoId) return;
     setTranslationCues(result.translation_cues || [], result.revision);
     notify(message);
-  }).catch((error) => notify(error.message));
+  }).catch((error: unknown) => notify((error as Error).message));
 }
 
-function translationSplitIndex(text: any) {
+function translationSplitIndex(text: string) {
   const value = String(text || "");
   const middle = Math.floor(value.length / 2);
   const punctuation = /[，。！？；：、,.!?;:\s]/g;
@@ -2148,20 +2923,20 @@ function translationSplitIndex(text: any) {
 
 function renderTranslationCues(query = "") {
   const section = $("#translationCuesSection");
-  const list = $("#translationCueList");
+  const list = $<HTMLDivElement>("#translationCueList");
   const cues = activeTranslationCues();
   const segments = activeSegments();
-  const sourceById = new Map<any, any>(segments.map((segment: any) => [String(segment.id), segment]));
+  const sourceById = new Map<string, AppSegment>(segments.map((segment: AppSegment) => [String(segment.id), segment] as [string, AppSegment]));
   const needle = query.toLocaleLowerCase();
-  const matches = cues.filter((cue: any) => {
+  const matches = cues.filter((cue: AppTranslationCue) => {
     if (!needle) return true;
-    const sourceText = (cue.source_segment_ids || []).map((id: any) => sourceById.get(String(id))?.source_text || "").join(" ");
+    const sourceText = (cue.source_segment_ids || []).map((id: string | number) => sourceById.get(String(id))?.source_text || "").join(" ");
     return `${cue.text} ${sourceText}`.toLocaleLowerCase().includes(needle);
   });
   section.hidden = cues.length === 0;
-  $("#translationCueCount").textContent = cues.length;
+  $<HTMLSpanElement>("#translationCueCount").textContent = cues.length as unknown as string;
   list.replaceChildren();
-  matches.forEach((cue: any, cueIndex: any) => {
+  matches.forEach((cue: AppTranslationCue, cueIndex: number) => {
     const row = document.createElement("article");
     row.className = "translation-cue-row";
     const seek = document.createElement("button");
@@ -2176,13 +2951,13 @@ function renderTranslationCues(query = "") {
 
     const sources = document.createElement("div");
     sources.className = "translation-cue-sources";
-    (cue.source_segment_ids || []).forEach((sourceId: any) => {
-      const source : any = sourceById.get(String(sourceId));
+    (cue.source_segment_ids || []).forEach((sourceId: string | number) => {
+      const source = sourceById.get(String(sourceId));
       const link = document.createElement("button");
       link.type = "button";
       link.className = "translation-cue-source";
       const excerpt = source?.source_text || `原文片段 ${sourceId}`;
-      const range = (cue.source_word_ranges || []).find((item: any) => String(item.segment_id) === String(sourceId));
+      const range = (cue.source_word_ranges || []).find((item: AppWordRange) => String(item.segment_id) === String(sourceId));
       link.textContent = `${formatTime(source?.start_ms ?? cue.start_ms)} · ${excerpt.slice(0, 26)}${excerpt.length > 26 ? "…" : ""}${range ? `（詞 ${range.word_start + 1}–${range.word_end + 1}）` : ""}`;
       link.title = source?.source_text || "來源字幕已不存在";
       link.disabled = !source;
@@ -2198,8 +2973,8 @@ function renderTranslationCues(query = "") {
 
     const actions = document.createElement("div");
     actions.className = "translation-cue-actions";
-    const addAction = (label: any, handler: any, disabled = false) => {
-      const button : any = document.createElement("button");
+    const addAction = (label: string, handler: () => void, disabled = false) => {
+      const button = document.createElement("button");
       button.type = "button";
       button.className = "text-button";
       button.textContent = label;
@@ -2217,10 +2992,10 @@ function renderTranslationCues(query = "") {
     const previous = cueIndex > 0 ? matches[cueIndex - 1] : null;
     const following = cueIndex + 1 < matches.length ? matches[cueIndex + 1] : null;
     addAction("合併上一段", () => subtitleCueMutation(
-      "/api/videos/:videoId/translation-cues/merge", { cue_ids: [previous.id, cue.id] }, "已合併譯文字幕",
+      "/api/videos/:videoId/translation-cues/merge", { cue_ids: [previous!.id, cue.id] }, "已合併譯文字幕",
     ), !previous || Boolean(query));
     addAction("合併下一段", () => subtitleCueMutation(
-      "/api/videos/:videoId/translation-cues/merge", { cue_ids: [cue.id, following.id] }, "已合併譯文字幕",
+      "/api/videos/:videoId/translation-cues/merge", { cue_ids: [cue.id, following!.id] }, "已合併譯文字幕",
     ), !following || Boolean(query));
     const canSplit = (cue.source_segment_ids || []).length === 1
       && String(cue.text || "").length >= 2 && cue.end_ms - cue.start_ms >= 2;
@@ -2235,7 +3010,7 @@ function renderTranslationCues(query = "") {
     if (editing) {
       const form = document.createElement("form");
       form.className = "translation-cue-editor";
-      const timeInput = (labelText: any, value: any) => {
+      const timeInput = (labelText: string, value: number) => {
         const label = document.createElement("label");
         label.textContent = labelText;
         const input = document.createElement("input");
@@ -2273,7 +3048,7 @@ function renderTranslationCues(query = "") {
         save.disabled = true;
         const videoId = state.video?.id;
         try {
-          const result : any = await request(`/api/videos/${videoId}/translation-cues/${cue.id}`, {
+          const result = await request<AppTranslationCueResponse>(`/api/videos/${videoId}/translation-cues/${cue.id}`, {
             method: "PUT", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ start_ms: startMs, end_ms: endMs, text: text.value }),
           });
@@ -2281,7 +3056,7 @@ function renderTranslationCues(query = "") {
           state.editingTranslationCueId = null;
           setTranslationCues(result.translation_cues || [], result.revision);
           notify("譯文字幕已儲存");
-        } catch (error: any) { notify(error.message); save.disabled = false; }
+        } catch (error: unknown) { notify((error as Error).message); save.disabled = false; }
       });
       copy.append(form);
     }
@@ -2337,16 +3112,16 @@ function renderTranslationCues(query = "") {
 function renderTranscript() {
   const segments = activeSegments();
   const translationCues = activeTranslationCues();
-  const query = $("#transcriptSearch").value.trim();
+  const query = $<HTMLInputElement>("#transcriptSearch").value.trim();
   const filtered = query
-    ? segments.filter((item: any) => `${item.speaker || ""} ${item.source_text} ${translationCues.length ? "" : item.translated_text}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+    ? segments.filter((item: AppSegment) => `${item.speaker || ""} ${item.source_text} ${translationCues.length ? "" : item.translated_text}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
     : segments;
-  $("#segmentCount").textContent = segments.length;
-  $("#transcriptEmpty").hidden = segments.length > 0;
-  $("#transcriptFooter").hidden = segments.length === 0;
-  const list = $("#transcriptList");
+  $<HTMLSpanElement>("#segmentCount").textContent = segments.length as unknown as string;
+  $<HTMLDivElement>("#transcriptEmpty").hidden = segments.length > 0;
+  $<HTMLDivElement>("#transcriptFooter").hidden = segments.length === 0;
+  const list = $<HTMLDivElement>("#transcriptList");
   list.replaceChildren();
-  filtered.forEach((segment: any) => {
+  filtered.forEach((segment: AppSegment) => {
     const row = document.createElement("article");
     row.className = "transcript-row";
     const seek = document.createElement("button");
@@ -2398,11 +3173,11 @@ function renderTranscript() {
       actions.append(save);
       // Merging and deleting reuse the existing batch endpoint: the cue ids and
       // the source cue of a merge stay attached, and the edit creates one revision.
-      const position = segments.findIndex((item: any) => item.id === segment.id);
+      const position = segments.findIndex((item: AppSegment) => item.id === segment.id);
       const previous = position > 0 ? segments[position - 1] : null;
       const following = position >= 0 && position + 1 < segments.length ? segments[position + 1] : null;
-      const cueAction = (label: any, handler: any, enabled = true) => {
-        const button : any = document.createElement("button");
+      const cueAction = (label: string, handler: () => void, enabled = true) => {
+        const button = document.createElement("button");
         button.type = "button";
         button.className = "text-button";
         button.textContent = label;
@@ -2431,17 +3206,17 @@ function renderTranscript() {
         save.disabled = true;
         const sourceWasEdited = sourceInput.value !== segment.source_text;
         const hadTranslation = Boolean(segment.translated_text)
-          || translationCues.some((cue: any) => (cue.source_segment_ids || []).some((id: any) => String(id) === String(segment.id)));
-        const body : any = { source_text: sourceInput.value };
+          || translationCues.some((cue: AppTranslationCue) => (cue.source_segment_ids || []).some((id: string | number) => String(id) === String(segment.id)));
+        const body: { source_text: string; translated_text?: string } = { source_text: sourceInput.value };
         if (translationInput) body.translated_text = translationInput.value;
-        const videoId = state.video.id;
+        const videoId = state.video!.id;
         try {
-          const result : any = await request(`/api/videos/${videoId}/transcript/${segment.id}`, {
+          const result = await request<AppTranscriptSaveResponse>(`/api/videos/${videoId}/transcript/${segment.id}`, {
             method: "PUT", headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body),
           });
           if (state.video?.id !== videoId) return;
-          const position = state.video.segments.findIndex((item: any) => item.id === segment.id);
+          const position = state.video!.segments.findIndex((item: AppSegment) => item.id === segment.id);
           if (position >= 0) state.video.segments[position] = result.segment;
           if (Array.isArray(result.translation_cues)) state.video.translation_cues = result.translation_cues;
           if (typeof result.revision === "number") state.video.current_subtitle_revision = result.revision;
@@ -2452,7 +3227,7 @@ function renderTranscript() {
           notify(sourceWasEdited && translationCleared
             ? "字幕校正已儲存；原文已變更，舊譯文已清除，請重新翻譯"
             : "字幕校正已儲存");
-        } catch (error: any) { notify(error.message); save.disabled = false; }
+        } catch (error: unknown) { notify((error as Error).message); save.disabled = false; }
       });
       copy.append(editor);
     }
@@ -2468,8 +3243,8 @@ function renderTranscript() {
   }
 }
 
-function seekTo(milliseconds: any) {
-  const player = $("#videoPlayer");
+function seekTo(milliseconds: number) {
+  const player = $<HTMLVideoElement>("#videoPlayer");
   if (player.hidden || !Number.isFinite(player.duration)) {
     notify("請先上傳並載入影片");
     return;
@@ -2479,33 +3254,33 @@ function seekTo(milliseconds: any) {
 }
 
 const playerControls = window.VidoraPlayerControls.create({
-  player: $("#videoPlayer"), container: $("#playerWrap"), onError: notify,
+  player: $<HTMLVideoElement>("#videoPlayer"), container: $<HTMLDivElement>("#playerWrap"), onError: notify,
   storyboards: () => videoStoryboard,
   fetchStoryboard: (url) => request(url, { cache: "no-store" }),
 });
 const chapterController = window.VidoraChapters.create({
-  root: $("#chaptersContent"), player: $("#videoPlayer"), request,
+  root: $<HTMLDivElement>("#chaptersContent"), player: $<HTMLVideoElement>("#videoPlayer"), request,
   canGenerate: () => Boolean(state.config.ai_available && activeSegments().length),
   onSeek: seekTo,
   onChange: (chapters) => playerControls.setChapters(chapters),
 });
 
 const captionEngine = VidoraCaptions.create({
-  player: $("#videoPlayer"), container: $("#playerWrap"),
-  overlay: $("#captionOverlay"), source: $("#captionSource"), translation: $("#captionTranslation"),
-  track: $("#nativeCaptionTrack"), panel: $("#captionStylePanel"), controlPrefix: "captionStyle_",
+  player: $<HTMLVideoElement>("#videoPlayer"), container: $<HTMLDivElement>("#playerWrap"),
+  overlay: $<HTMLDivElement>("#captionOverlay"), source: $<HTMLSpanElement>("#captionSource"), translation: $<HTMLSpanElement>("#captionTranslation"),
+  track: $<HTMLTrackElement>("#nativeCaptionTrack"), panel: $<HTMLDivElement>("#captionStylePanel"), controlPrefix: "captionStyle_",
   schema: () => state.config.caption_style,
   data: () => state.video ? {
     id: state.video.id, revision: state.video.current_subtitle_revision || 0,
-    duration_ms: state.video.duration_ms, settings: state.video.settings, mode: playerCaptionMode(),
+    duration_ms: state.video.duration_ms, settings: state.video.settings as unknown as CaptionsSettings, mode: playerCaptionMode(),
     segments: activeSegments(), translation_cues: activeTranslationCues(), layout: state.activeSubtitleLayout,
   } : null,
   onStyleInput: () => saveSettings(),
-  onPresentationChange: (presentation: any) => {
-    $("#captionFormatNote").textContent = presentation.note;
-    $("#captionFormatNote").hidden = !presentation.note;
+  onPresentationChange: (presentation: CaptionsPresentation) => {
+    $<HTMLParagraphElement>("#captionFormatNote").textContent = presentation.note;
+    $<HTMLParagraphElement>("#captionFormatNote").hidden = !presentation.note;
   },
-});
+} satisfies CaptionsCreateOptions);
 
 function captionStyleSchema() {
   return captionEngine.schema();
@@ -2521,12 +3296,12 @@ function captionPresentation() {
 
 function applySettings() {
   captionEngine.apply();
-  $("#captionModeSelect").value = playerCaptionSelection();
-  $("#captionFormatButton").textContent = captionEngine.style().format.toUpperCase();
+  $<HTMLSelectElement>("#captionModeSelect").value = playerCaptionSelection();
+  $<HTMLButtonElement>("#captionFormatButton").textContent = captionEngine.style().format.toUpperCase();
   syncCaptionModeButtons();
   const note = captionPresentation().note;
-  $("#captionFormatNote").textContent = note;
-  $("#captionFormatNote").hidden = !note;
+  $<HTMLParagraphElement>("#captionFormatNote").textContent = note;
+  $<HTMLParagraphElement>("#captionFormatNote").hidden = !note;
 }
 
 function renderCurrentCaption() {
@@ -2536,7 +3311,7 @@ function renderCurrentCaption() {
 function settingsFromForm() {
   return {
     ...captionEngine.readControls(),
-    caption_mode: $("#captionModeSelect").value,
+    caption_mode: $<HTMLSelectElement>("#captionModeSelect").value,
     caption_format: state.video?.settings?.caption_format || "vtt",
   };
 }
@@ -2556,7 +3331,7 @@ function saveSettings() {
   const videoId = state.video.id;
   const settings = { ...state.video.settings };
   applySettings();
-  clearTimeout(state.saveTimer);
+  clearTimeout(state.saveTimer!);
   state.saveTimer = setTimeout(async () => {
     try {
       await request(`/api/videos/${videoId}`, {
@@ -2564,17 +3339,17 @@ function saveSettings() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ settings }),
       });
-    } catch (error: any) {
-      notify(error.message);
+    } catch (error: unknown) {
+      notify((error as Error).message);
     }
   }, 350);
 }
 
 function renderGlossary() {
-  const list = $("#glossaryList");
+  const list = $<HTMLDivElement>("#glossaryList");
   list.replaceChildren();
-  (state.video?.settings?.glossary || []).forEach((term: any, index: any) => {
-    const chip : any = document.createElement("span");
+  (state.video?.settings?.glossary || []).forEach((term: AppGlossaryTerm, index: number) => {
+    const chip = document.createElement("span");
     chip.className = "glossary-term";
     chip.append(document.createTextNode(`${term.source} → ${term.target}`));
     const remove = document.createElement("button");
@@ -2587,28 +3362,28 @@ function renderGlossary() {
   });
 }
 
-async function updateGlossary(removeIndex = -1, addTerm: any = null) {
+async function updateGlossary(removeIndex = -1, addTerm: AppGlossaryTerm | null = null) {
   const glossary = [...(state.video?.settings?.glossary || [])];
   if (removeIndex >= 0) glossary.splice(removeIndex, 1);
   if (addTerm) glossary.push(addTerm);
-  state.video.settings = { ...state.video.settings, glossary };
+  state.video!.settings = { ...state.video!.settings, glossary };
   try {
-    const result : any = await request(`/api/videos/${state.video.id}`, {
+    const result = await request<AppVideoResponse>(`/api/videos/${state.video!.id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ settings: state.video.settings }),
+      body: JSON.stringify({ settings: state.video!.settings }),
     });
     state.video = result.video;
     renderGlossary();
     notify("術語對照已儲存");
-  } catch (error: any) {
-    notify(error.message);
+  } catch (error: unknown) {
+    notify((error as Error).message);
   }
 }
 
 /** Queue one background job through the shared job service (G09). */
-async function startVideoJob(kind: any, body: any = {}, query = "") {
-  const result : any = await request(`/api/videos/${state.video.id}/jobs?kind=${kind}${query}`, {
+async function startVideoJob(kind: string, body: AppVideoJobRequest = {}, query = "") {
+  const result = await request<AppJobResponse>(`/api/videos/${state.video!.id}/jobs?kind=${kind}${query}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   state.currentJob = result.job;
@@ -2617,39 +3392,39 @@ async function startVideoJob(kind: any, body: any = {}, query = "") {
   return result.job;
 }
 
-async function runTranscription(button: any = $("#transcribeButton")) {
+async function runTranscription(button: Event | EventTarget | null = $<HTMLButtonElement>("#transcribeButton")) {
   void button; // 選單呼叫端會傳入觸發元素；目前流程不需要它，保留參數以免改動呼叫端。
   if (!state.video?.has_media) return notify("請先上傳影片");
   if (!state.config.transcription_available) return notify(TRANSCRIPTION_KEY_HINT);
-  const selection : any = checkedLanguageSelection("video");
+  const selection = checkedLanguageSelection("video");
   if (!selection) return;
   try {
     await startVideoJob("transcribe", { language_selection: selection });
     notify(state.config.ai_available
       ? "已在背景開始轉錄與 AI 小節生成；完成後自動更新，保留人工小節編修"
       : "已在背景開始轉錄；完成後字幕會自動更新，可關閉頁面稍後回來");
-  } catch (error: any) {
-    notify(error.message);
+  } catch (error: unknown) {
+    notify((error as Error).message);
   }
 }
 
-async function runTranslation(opener = $("#translateButton")) {
+async function runTranslation(opener: Event | EventTarget | null = $<HTMLButtonElement>("#translateButton")) {
   if (!state.video || !activeSegments().length) return;
   if (!state.config.ai_available) return notify(AI_KEY_HINT);
   try {
     await startVideoJob("translate_preview");
     state.translationPreviewOpener = opener;
     notify("已在背景產生候選翻譯；完成後可逐段比較，再選擇是否套用");
-  } catch (error: any) {
-    notify(error.message);
+  } catch (error: unknown) {
+    notify((error as Error).message);
   }
 }
 
-function renderTranslationPreview(preview: any) {
+function renderTranslationPreview(preview: AppTranslationPreview) {
   state.translationPreview = preview;
-  const list = $("#translationPreviewList");
+  const list = $<HTMLDivElement>("#translationPreviewList");
   list.replaceChildren();
-  (preview.items || []).forEach((item: any) => {
+  (preview.items || []).forEach((item: AppTranslationPreviewItem) => {
     const row = document.createElement("div");
     row.className = "translation-preview-row";
     row.setAttribute("role", "listitem");
@@ -2676,57 +3451,57 @@ function renderTranslationPreview(preview: any) {
     row.append(columns);
     list.append(row);
   });
-  const status = $("#translationPreviewStatus");
+  const status = $<HTMLParagraphElement>("#translationPreviewStatus");
   status.textContent = preview.stale
     ? `這份候選是根據字幕修訂 r${preview.base_revision} 產生；目前字幕已更新，為保護新修改，不能套用。`
     : `候選根據字幕修訂 r${preview.base_revision} 產生，共 ${preview.items?.length || 0} 段。檢視完成後可套用，套用會保留目前字幕版本。`;
-  $("#applyTranslationPreviewButton").disabled = Boolean(preview.stale) || !(preview.items || []).length;
-  openDialogById("#translationPreviewDialog", state.translationPreviewOpener || $("#translateButton"));
+  $<HTMLButtonElement>("#applyTranslationPreviewButton").disabled = Boolean(preview.stale) || !(preview.items || []).length;
+  openDialogById("#translationPreviewDialog", state.translationPreviewOpener || $<HTMLButtonElement>("#translateButton"));
 }
 
-async function openTranslationPreview(videoId: any, previewId: any, force = false) {
+async function openTranslationPreview(videoId: string, previewId: string, force = false) {
   const key = `${videoId}:${previewId}`;
   if ((!force && state.openedTranslationPreviewIds.has(key)) || state.video?.id !== videoId) return;
   state.openedTranslationPreviewIds.add(key);
   try {
-    const result : any = await request(`/api/videos/${videoId}/translation-previews/${previewId}`);
+    const result = await request<AppTranslationPreviewResponse>(`/api/videos/${videoId}/translation-previews/${previewId}`);
     if (state.video?.id !== videoId) return;
     renderTranslationPreview(result.preview);
-  } catch (error: any) {
+  } catch (error: unknown) {
     state.openedTranslationPreviewIds.delete(key);
-    notify(`候選翻譯無法載入：${error.message}`);
+    notify(`候選翻譯無法載入：${(error as Error).message}`);
   }
 }
 
 async function applyTranslationPreview() {
   const preview = state.translationPreview;
   if (!preview || preview.stale || state.video?.id !== preview.video_id) return;
-  const button : any = $("#applyTranslationPreviewButton");
+  const button = $<HTMLButtonElement>("#applyTranslationPreviewButton");
   button.disabled = true;
-  $("#translationPreviewStatus").textContent = "正在檢查字幕修訂並套用候選譯文…";
+  $<HTMLParagraphElement>("#translationPreviewStatus").textContent = "正在檢查字幕修訂並套用候選譯文…";
   try {
     await request(`/api/videos/${preview.video_id}/translation-previews/${preview.id}/apply`, { method: "POST" });
     closeDialogById("#translationPreviewDialog");
     state.translationPreview = null;
     await refreshVideos(preview.video_id, { saveProgress: false });
     notify("候選譯文已套用，原字幕已保留為可回復版本");
-  } catch (error: any) {
-    $("#translationPreviewStatus").textContent = error.message;
+  } catch (error: unknown) {
+    $<HTMLParagraphElement>("#translationPreviewStatus").textContent = (error as Error).message;
     try {
-      const result : any = await request(`/api/videos/${preview.video_id}/translation-previews/${preview.id}`);
+      const result = await request<AppTranslationPreviewResponse>(`/api/videos/${preview.video_id}/translation-previews/${preview.id}`);
       renderTranslationPreview(result.preview);
-    } catch (_: any) { /* Keep the actionable apply error in the open dialog. */ }
+    } catch { /* Keep the actionable apply error in the open dialog. */ }
   } finally {
     if (state.translationPreview && !state.translationPreview.stale) button.disabled = false;
   }
 }
 
-function chatModelLine(metadata: any = {}) {
+function chatModelLine(metadata: AppChatMetadata | undefined = {}) {
   return String(metadata?.model?.model_id || "").trim();
 }
 
 /** Copy one answer, as plain text and as rich text when the browser allows it. */
-async function copyChatMessage(message: any) {
+async function copyChatMessage(message: HTMLElement) {
   const source = message?.dataset?.markdown ?? "";
   const body = message?.querySelector(".chat-answer") || message;
   const plain = source || body?.textContent || "";
@@ -2744,19 +3519,19 @@ async function copyChatMessage(message: any) {
     } else {
       throw new Error("no clipboard");
     }
-    const button : any = message?.querySelector(".chat-copy-button");
+    const button = message?.querySelector<HTMLButtonElement>(".chat-copy-button");
     if (button) {
       button.textContent = "已複製";
       setTimeout(() => { button.textContent = "複製"; }, 1500);
     }
     notify("已複製這則回答");
-  } catch (_: any) {
+  } catch {
     // A browser that refuses the clipboard, or a target without a rich text
     // editor, still gets the plain text.
     try {
       await navigator.clipboard.writeText(plain);
       notify("已複製這則回答（純文字）");
-    } catch (__: any) {
+    } catch {
       notify("瀏覽器未授權剪貼簿存取，請手動選取文字複製");
     }
   }
@@ -2766,11 +3541,11 @@ function updateAskPanelDensity() {
   // A long conversation needs the room more than the introduction does, so
   // the introduction and the suggestions step aside once there is a real
   // exchange to read.
-  const hasExchange = Boolean($("#chatMessages").querySelector(".chat-message"));
+  const hasExchange = Boolean($<HTMLDivElement>("#chatMessages").querySelector(".chat-message"));
   document.body.classList.toggle("ask-ai-compact", hasExchange);
 }
 
-function updateChatContext(message: any, context: any = {}) {
+function updateChatContext(message: HTMLElement, context: AppChatContext = {}) {
   // A turn shows the frame it carried and nothing else; times, transcript
   // modes and revisions stay in the saved metadata instead of the answer.
   const thumbnail = context.frame_thumbnail;
@@ -2778,7 +3553,7 @@ function updateChatContext(message: any, context: any = {}) {
     message.querySelector(".chat-context-content")?.remove();
     return;
   }
-  let container = message.querySelector(".chat-context-content");
+  let container = message.querySelector<HTMLDivElement>(".chat-context-content");
   if (!container) {
     container = document.createElement("div");
     container.className = "chat-context-content";
@@ -2786,12 +3561,12 @@ function updateChatContext(message: any, context: any = {}) {
   }
   const thumb = document.createElement("img");
   thumb.className = "chat-frame-thumbnail";
-  thumb.src = thumbnail;
+  thumb.src = thumbnail!;
   thumb.alt = "提問當下的影片畫面";
   container.replaceChildren(thumb);
 }
 
-function addChatMessage(role: any, content: any, options: any = {}) {
+function addChatMessage(role: string, content: string, options: AppChatMessageOptions = {}) {
   const message = document.createElement("div");
   message.className = `chat-message ${role}`;
   if (role === "assistant") {
@@ -2811,7 +3586,7 @@ function addChatMessage(role: any, content: any, options: any = {}) {
   } else {
     message.textContent = content;
   }
-  $("#chatMessages").append(message);
+  $<HTMLDivElement>("#chatMessages").append(message);
   updateChatContext(message, options.context || {});
   if (options.notice) {
     const notice = document.createElement("div");
@@ -2834,7 +3609,7 @@ function addChatMessage(role: any, content: any, options: any = {}) {
     label.textContent = "參考片段";
     label.className = "source-list-label";
     sources.append(label);
-    options.sources.forEach((source: any) => {
+    options.sources.forEach((source: AppChatSource) => {
       const link = document.createElement("button");
       link.type = "button";
       link.className = "source-link";
@@ -2850,13 +3625,13 @@ function addChatMessage(role: any, content: any, options: any = {}) {
     const label = document.createElement("span");
     label.textContent = "外部搜尋資料";
     sources.append(label);
-    options.webSources.forEach((source: any) => {
+    options.webSources.forEach((source: AppChatWebSource) => {
       const link = document.createElement("a");
       link.className = "source-link";
-      link.href = source.url || source.link;
+      link.href = (source.url || source.link)!;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
-      link.textContent = source.title || source.url || source.link;
+      link.textContent = (source.title || source.url || source.link)!;
       sources.append(link);
     });
     message.append(sources);
@@ -2868,7 +3643,7 @@ function addChatMessage(role: any, content: any, options: any = {}) {
     model.textContent = modelText;
     message.append(model);
   }
-  $("#chatMessages").scrollTop = $("#chatMessages").scrollHeight;
+  $<HTMLDivElement>("#chatMessages").scrollTop = $<HTMLDivElement>("#chatMessages").scrollHeight;
   updateAskPanelDensity();
   return message;
 }
@@ -2885,13 +3660,13 @@ function addPendingMessage() {
   label.className = "sr-only";
   label.textContent = "AI 正在回答";
   message.append(typing, label);
-  $("#chatMessages").append(message);
-  $("#chatMessages").scrollTop = $("#chatMessages").scrollHeight;
+  $<HTMLDivElement>("#chatMessages").append(message);
+  $<HTMLDivElement>("#chatMessages").scrollTop = $<HTMLDivElement>("#chatMessages").scrollHeight;
   updateAskPanelDensity();
   return message;
 }
 
-async function askQuestion(question: any) {
+async function askQuestion(question: string | undefined) {
   const normalized = String(question ?? "").trim();
   if (!normalized || !state.video) return;
   // One generation per video at a time. A second question waits instead of
@@ -2900,8 +3675,8 @@ async function askQuestion(question: any) {
     notify("上一個問題還在生成中，請先等待或按「停止」。");
     return false;
   }
-  const includeFrame = $("#includeFrameInput").checked && !$("#includeFrameInput").disabled;
-  const googleSearch = $("#googleSearchInput").checked && !$("#googleSearchInput").disabled;
+  const includeFrame = $<HTMLInputElement>("#includeFrameInput").checked && !$<HTMLInputElement>("#includeFrameInput").disabled;
+  const googleSearch = $<HTMLInputElement>("#googleSearchInput").checked && !$<HTMLInputElement>("#googleSearchInput").disabled;
   if (!activeSegments().length && !includeFrame && !googleSearch) return notify("請先匯入字幕或完成語音轉錄");
   const videoId = state.video.id;
   const token = ++state.chatToken;
@@ -2913,7 +3688,7 @@ async function askQuestion(question: any) {
   let frameDataUrl = "";
   let snapshotTimeMs = askSnapshotTimeMs();
   const frameController = includeFrame ? new AbortController() : null;
-  let questionContext: any = {
+  let questionContext: AppChatContext = {
     snapshot_time_ms: snapshotTimeMs,
     frame_status: includeFrame ? "capturing" : "",
   };
@@ -2925,13 +3700,13 @@ async function askQuestion(question: any) {
       try {
         let snapshot = currentAskSnapshot();
         if (!snapshot) {
-          if (!askFrameReady($("#videoPlayer"))) await waitForAskFrame(frameController!.signal);
+          if (!askFrameReady($<HTMLVideoElement>("#videoPlayer"))) await waitForAskFrame(frameController!.signal);
           if (token !== state.chatToken || state.video?.id !== videoId) return false;
           snapshot = captureFrame({ pin: false });
         }
         frameDataUrl = snapshot.dataUrl;
         snapshotTimeMs = snapshot.timeMs;
-      } catch (_: any) {
+      } catch {
         if (token !== state.chatToken || state.video?.id !== videoId) return false;
         questionContext.frame_status = "capture_failed";
         updateChatContext(questionMessage, questionContext);
@@ -2947,7 +3722,7 @@ async function askQuestion(question: any) {
     updateChatContext(questionMessage, questionContext);
     state.activeFramePreview = frameDataUrl
       ? { message: questionMessage, context: questionContext, controller: frameController } : null;
-    const result : any = await request(`/api/videos/${videoId}/ask`, {
+    const result = await request<AppAskResponse>(`/api/videos/${videoId}/ask`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -2962,7 +3737,7 @@ async function askQuestion(question: any) {
     if (token !== state.chatToken || state.video?.id !== videoId || result.cancelled) return false;
     const metadata = { model: result.model, usage: result.usage };
     const saved = result.messages || [];
-    const confirmedContext = saved.find((message: any) => message.role === "user")?.context || result.context || {};
+    const confirmedContext: AppChatContext = saved.find((message: AppChatMessage) => message.role === "user")?.context || result.context || {};
     questionContext = {
       ...questionContext, ...confirmedContext,
       frame_thumbnail: confirmedContext.frame_thumbnail || frameDataUrl,
@@ -2978,16 +3753,16 @@ async function askQuestion(question: any) {
     } else {
       (state.chatHistory || []).push(
         { role: "user", content: normalized, sources: [], web_sources: [], context: questionContext },
-        { role: "assistant", content: result.answer, sources: result.sources || [], web_sources: result.web_sources || [], context: result.context, metadata },
+        { role: "assistant", content: result.answer!, sources: result.sources || [], web_sources: result.web_sources || [], context: result.context, metadata },
       );
     }
     return true;
-  } catch (error: any) {
+  } catch (error: unknown) {
     pending.remove();
     if (token !== state.chatToken || state.video?.id !== videoId) return false;
     // The question stays on screen, so a failure can be tried again without
     // typing it a second time.
-    addChatMessage("assistant", error.message, {
+    addChatMessage("assistant", (error as Error).message, {
       notice: "這次詢問沒有完成，請再試一次。",
       retry: normalized,
     });
@@ -3007,8 +3782,8 @@ async function askQuestion(question: any) {
 
 function promptHistory() {
   return (state.chatHistory || [])
-    .filter((message: any) => message.role === "user" && message.content)
-    .map((message: any) => message.content);
+    .filter((message: AppChatMessage) => message.role === "user" && message.content)
+    .map((message: AppChatMessage) => message.content);
 }
 
 /** Whether an arrow key may walk through the question history.
@@ -3017,18 +3792,18 @@ function promptHistory() {
  * the history is only reached when the caret sits on the first or the last
  * line, which is where a walk through the questions belongs.
  */
-function caretCanMove(input: any) {
+function caretCanMove(input: HTMLTextAreaElement) {
   const text = String(input?.value ?? "");
   if (!text.includes("\n")) return true;
   const caret = Number.isInteger(input.selectionStart) ? input.selectionStart : text.length;
   const before = text.slice(0, caret);
-  const lines : any = before.split("\n");
+  const lines = before.split("\n");
   if (lines.length <= 1) return true;
   return false;
 }
 
-function recallPrompt(direction: any) {
-  const input = $("#questionInput");
+function recallPrompt(direction: number) {
+  const input = $<HTMLTextAreaElement>("#questionInput");
   const history = promptHistory();
   if (!history.length) return;
   if (state.promptIndex === -1) state.promptDraft = input.value;
@@ -3049,21 +3824,21 @@ function recallPrompt(direction: any) {
 function newGenerationId() {
   try {
     if (window.crypto?.randomUUID) return window.crypto.randomUUID();
-  } catch (_: any) { /* fall through to a manual identifier */ }
+  } catch { /* fall through to a manual identifier */ }
   const hex = () => Math.floor(Math.random() * 0x10000).toString(16).padStart(4, "0");
   return `${hex()}${hex()}-${hex()}-4${hex().slice(1)}-a${hex().slice(1)}-${hex()}${hex()}${hex()}`;
 }
 
-function setGenerating(active: any) {
-  const button : any = $("#stopGenerationButton");
+function setGenerating(active: boolean) {
+  const button = $<HTMLButtonElement>("#stopGenerationButton");
   if (button) button.hidden = !active;
   // The form, the enter key and the suggestion chips share one guard, so a
   // second question cannot be started while one is running.
-  const input = $("#questionInput");
+  const input = $<HTMLTextAreaElement>("#questionInput");
   if (input) input.disabled = Boolean(active);
-  const submit = $("#askForm button[type=submit]");
+  const submit = $<HTMLButtonElement>("#askForm button[type=submit]");
   if (submit) submit.disabled = Boolean(active);
-  document.querySelectorAll("[data-question]").forEach((chip: any) => {
+  document.querySelectorAll<HTMLButtonElement>("[data-question]").forEach((chip) => {
     chip.disabled = Boolean(active);
   });
 }
@@ -3086,7 +3861,7 @@ async function stopGeneration() {
   state.chatToken += 1;  // the running answer must not be rendered any more
   // The pending answer leaves the panel at once, so the panel is usable again
   // without waiting for the server.
-  const pending = $("#chatMessages").querySelector(".chat-message.pending");
+  const pending = $<HTMLDivElement>("#chatMessages").querySelector(".chat-message.pending");
   if (pending) pending.remove();
   if (capturing) {
     notify("已取消擷取畫面，問題尚未送出。");
@@ -3097,12 +3872,12 @@ async function stopGeneration() {
     // The stop ends what this panel shows and saves; the provider may still be
     // working, so the note says so instead of claiming the cost was avoided.
     notify("已停止生成，這次的內容不會保存。供應商可能仍在處理這次請求。");
-  } catch (error: any) {
-    notify(error.message);
+  } catch (error: unknown) {
+    notify((error as Error).message);
   }
 }
 
-function downloadExport(format: any) {
+function downloadExport(format: string) {
   if (!state.video) return;
   const link = document.createElement("a");
   const language = activeCaptionLanguageDefault();
@@ -3125,7 +3900,7 @@ const MARKDOWN_READING_KINDS = new Set([
 ]);
 
 /** Only an absolute http(s) address becomes a link; anything else stays text. */
-function safeLinkTarget(value: any) {
+function safeLinkTarget(value: string | null | undefined) {
   const text = String(value ?? "").trim();
   return /^https?:\/\/[^\s]+$/i.test(text) ? text : null;
 }
@@ -3138,14 +3913,14 @@ function safeLinkTarget(value: any) {
 const INLINE_TIMESTAMP = /(?<![\d:.])((?:\d{1,2}:)?\d{1,2}:\d{2})(?![\d:])/g;
 
 /** Whether a moment is inside the video, so a button never seeks nowhere. */
-function timestampWithinVideo(milliseconds: any) {
+function timestampWithinVideo(milliseconds: number) {
   const duration = Number(state.video?.duration_ms || 0);
   if (!duration) return true;
   return milliseconds >= 0 && milliseconds <= duration;
 }
 
 /** Turn "01:14" or "1:02:03" into the milliseconds it names. */
-function parseTimestamp(text: any) {
+function parseTimestamp(text: string) {
   const parts = String(text ?? "").split(":").map((part) => Number(part));
   if (parts.some((part) => !Number.isInteger(part) || part < 0)) return null;
   if (parts.length === 2) return (parts[0] * 60 + parts[1]) * 1000;
@@ -3154,13 +3929,13 @@ function parseTimestamp(text: any) {
 }
 
 /** Add a seek button for a moment written in the text of an answer. */
-function appendTimestampNode(parent: any, text: any) {
+function appendTimestampNode(parent: HTMLElement, text: string) {
   const milliseconds = parseTimestamp(text);
   if (milliseconds === null || !timestampWithinVideo(milliseconds)) {
     parent.append(document.createTextNode(text));
     return;
   }
-  const button : any = document.createElement("button");
+  const button = document.createElement("button");
   button.type = "button";
   button.className = "inline-timestamp";
   button.textContent = text;
@@ -3171,7 +3946,7 @@ function appendTimestampNode(parent: any, text: any) {
 }
 
 /** Write text into a node, turning the moments in it into seek buttons. */
-function appendTextWithTimestamps(parent: any, text: any) {
+function appendTextWithTimestamps(parent: HTMLElement, text: string) {
   const source = String(text ?? "");
   let index = 0;
   INLINE_TIMESTAMP.lastIndex = 0;
@@ -3186,7 +3961,7 @@ function appendTextWithTimestamps(parent: any, text: any) {
 }
 
 /** Render the plain text of an answer, with the moments in it turned into buttons. */
-function appendPlainText(parent: any, text: any) {
+function appendPlainText(parent: HTMLElement, text: string | null | undefined) {
   String(text ?? "").split("\n").forEach((line, position) => {
     if (position) parent.append(document.createElement("br"));
     if (line) appendTextWithTimestamps(parent, line);
@@ -3194,7 +3969,7 @@ function appendPlainText(parent: any, text: any) {
 }
 
 /** The plain text of an answer, used when it is copied somewhere else. */
-function plainTextOf(markdown: any) {
+function plainTextOf(markdown: string | null | undefined) {
   return String(markdown ?? "");
 }
 
@@ -3204,11 +3979,11 @@ function plainTextOf(markdown: any) {
  * as markup, so nothing the model wrote can become executable on the way to
  * the clipboard.
  */
-function htmlOf(container: any) {
+function htmlOf(container: Element | null) {
   if (!container) return "";
-  const escape = (text: any) => String(text ?? "")
+  const escape = (text: string | null | undefined) => String(text ?? "")
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const walk = (node: any) => {
+  const walk = (node: AppHtmlNode): string => {
     if (!node) return "";
     if (node.nodeType === 3) return escape(node.textContent);
     const tag = String(node.tagName || "").toLowerCase();
@@ -3227,20 +4002,20 @@ function htmlOf(container: any) {
     }
     return `<${tag}>${inner}</${tag}>`;
   };
-  return (container.children || []).map(walk).join("");
+  return ((container.children || []) as unknown as AppHtmlNode[]).map(walk).join("");
 }
 
 const INLINE_MARKDOWN = /(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\*[^*\n]+\*|_[^_\n]+_|\[[^\]\n]+\]\([^)\s]+\))/g;
 
 /** Render one line of inline Markdown as DOM nodes, never as markup. */
-function appendInlineMarkdown(parent: any, text: any, options: any = {}) {
+function appendInlineMarkdown(parent: HTMLElement, text: string | null | undefined, options: { timestamps?: boolean } = {}) {
   const timestamps = Boolean(options.timestamps);
   String(text ?? "").split(INLINE_MARKDOWN).forEach((piece) => {
     if (!piece) return;
     const link = /^\[([^\]\n]+)\]\(([^)\s]+)\)$/.exec(piece);
     const wrapped = /^(\*\*|__|`|\*|_)([\s\S]+)\1$/.exec(piece);
     if (link) {
-      const target : any = safeLinkTarget(link[2]);
+      const target = safeLinkTarget(link[2]);
       if (!target) {
         // A javascript: or data: address must never become a clickable link.
         parent.append(document.createTextNode(piece));
@@ -3281,7 +4056,7 @@ function appendInlineMarkdown(parent: any, text: any, options: any = {}) {
   });
 }
 
-function appendParagraph(parent: any, lines: any, options: any = {}) {
+function appendParagraph(parent: HTMLElement, lines: string[], options: { timestamps?: boolean } = {}) {
   const paragraph = document.createElement("p");
   appendInlineMarkdown(paragraph, lines.join("\n"), { timestamps: Boolean(options.timestamps) });
   parent.append(paragraph);
@@ -3294,10 +4069,10 @@ const RULE = /^\s*((?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/;
 const FENCE = /^\s*```\s*([A-Za-z0-9_+-]*)\s*$/;
 
 /** Build a controlled reading view. `markdown: false` keeps plain text lines. */
-function renderReadingInto(parent: any, text: any, markdown = true, options: any = {}) {
+function renderReadingInto(parent: HTMLElement, text: string | null | undefined, markdown: boolean = true, options: { timestamps?: boolean } = {}) {
   const timestamps = Boolean(options.timestamps);
-  const inline = (target: any, value: any) => appendInlineMarkdown(target, value, { timestamps });
-  const lines : any = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const inline = (target: HTMLElement, value: string) => appendInlineMarkdown(target, value, { timestamps });
+  const lines = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");
   let index = 0;
   while (index < lines.length) {
     const line = lines[index];
@@ -3307,7 +4082,7 @@ function renderReadingInto(parent: any, text: any, markdown = true, options: any
     }
     const fence = markdown ? FENCE.exec(line) : null;
     if (fence) {
-      const body: any = [];
+      const body: string[] = [];
       index += 1;
       while (index < lines.length && !/^\s*```\s*$/.test(lines[index])) {
         body.push(lines[index]);
@@ -3338,7 +4113,7 @@ function renderReadingInto(parent: any, text: any, markdown = true, options: any
       continue;
     }
     if (markdown && /^\s*>/.test(line)) {
-      const body: any = [];
+      const body: string[] = [];
       while (index < lines.length && /^\s*>/.test(lines[index])) {
         body.push(lines[index].replace(/^\s*>\s?/, ""));
         index += 1;
@@ -3350,7 +4125,7 @@ function renderReadingInto(parent: any, text: any, markdown = true, options: any
     }
     const item = markdown ? LIST_ITEM.exec(line) : null;
     if (item) {
-      const ordered : any = item[2].endsWith(".") || item[2].endsWith(")");
+      const ordered = item[2].endsWith(".") || item[2].endsWith(")");
       const list = document.createElement(ordered ? "ol" : "ul");
       while (index < lines.length) {
         const next = LIST_ITEM.exec(lines[index]);
@@ -3364,9 +4139,9 @@ function renderReadingInto(parent: any, text: any, markdown = true, options: any
       parent.append(list);
       continue;
     }
-    const paragraph: any = [];
+    const paragraph: string[] = [];
     while (index < lines.length && lines[index].trim()) {
-      const candidate : any = lines[index];
+      const candidate = lines[index];
       if (markdown && (HEADING.test(candidate) || RULE.test(candidate) || FENCE.test(candidate)
         || /^\s*>/.test(candidate) || LIST_ITEM.test(candidate))) break;
       paragraph.push(candidate);
@@ -3380,7 +4155,7 @@ function renderReadingInto(parent: any, text: any, markdown = true, options: any
   }
 }
 
-function renderReadingBody(parent: any, text: any, kind = state.activeReadingKind) {
+function renderReadingBody(parent: HTMLElement, text: string | null | undefined, kind: string = state.activeReadingKind) {
   parent.replaceChildren();
   if (!String(text ?? "").trim()) {
     parent.textContent = "目前沒有可顯示的內容。請先匯入字幕，或使用「生成摘要」。";
@@ -3392,11 +4167,11 @@ function renderReadingBody(parent: any, text: any, kind = state.activeReadingKin
 async function openReading() {
   if (!state.video) return;
   const videoId = state.video.id;
-  $("#readingTitle").textContent = `${videoTitleText()}｜摘要與逐字稿`;
+  $<HTMLHeadingElement>("#readingTitle").textContent = `${videoTitleText()}｜摘要與逐字稿`;
   $("#readingContent").textContent = "載入中…";
-  openDialogById("#readingDialog", $("#readingButton"));
+  openDialogById("#readingDialog", $<HTMLButtonElement>("#readingButton"));
   try {
-    const result : any = await request(`/api/videos/${videoId}/reading`);
+    const result = await request<AppReadingResponse>(`/api/videos/${videoId}/reading`);
     state.readingDocuments = result.documents || [];
     state.readingStatus = {
       revision: result.revision ?? 0,
@@ -3405,7 +4180,7 @@ async function openReading() {
       invalid_format_kinds: result.invalid_format_kinds || [],
     };
     state.readingVersions = [];
-    request(`/api/videos/${videoId}/reading-versions`)
+    request<AppReadingVersionsResponse>(`/api/videos/${videoId}/reading-versions`)
       .then((versions) => {
         if (state.video?.id !== videoId) return;
         state.readingVersions = versions.versions || [];
@@ -3413,27 +4188,27 @@ async function openReading() {
       })
       .catch(() => { /* the kept copies are optional */ });
     renderReading();
-  } catch (error: any) { $("#readingContent").textContent = error.message; }
+  } catch (error: unknown) { $("#readingContent").textContent = (error as Error).message; }
 }
 
 function renderReadingVersions() {
-  const box = $("#readingVersions");
-  const list = $("#readingVersionList");
+  const box = $<HTMLDivElement>("#readingVersions");
+  const list = $<HTMLSpanElement>("#readingVersionList");
   if (!box || !list) return;
-  const versions : any = state.readingVersions || [];
-  const readableVersions = versions.filter((version: any) => !version.format_error);
+  const versions = state.readingVersions || [];
+  const readableVersions = versions.filter((version: AppReadingVersion) => !version.format_error);
   box.hidden = !readableVersions.length;
   list.replaceChildren();
-  readableVersions.slice(0, 12).forEach((version: any) => {
-    const chip : any = document.createElement("button");
+  readableVersions.slice(0, 12).forEach((version: AppReadingVersion) => {
+    const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "tag-chip";
     window.VidoraTime.watch(chip, () => { chip.textContent = `${version.kind} r${version.version}（${formatRelativeDate(version.created_at)}）`; });
     chip.title = "載入這個保留版本，只供對照";
     chip.addEventListener("click", () => {
-      const documentItem : any = state.readingDocuments.find((item: any) => item.kind === version.kind);
+      const documentItem = state.readingDocuments.find((item: AppReadingDocument) => item.kind === version.kind);
       state.activeReadingKind = version.kind;
-      renderReading(version.body);
+      renderReading(version.body!);
       notify(documentItem ? `已載入 r${version.version} 的舊版本內容` : "已載入舊版本內容");
     });
     list.append(chip);
@@ -3441,22 +4216,22 @@ function renderReadingVersions() {
 }
 
 function renderReadingStatus() {
-  const note = $("#readingStatus");
+  const note = $<HTMLParagraphElement>("#readingStatus");
   if (!note) return;
   const status = state.readingStatus || {};
   const invalidKinds = status.invalid_format_kinds?.length
     ? status.invalid_format_kinds
-    : (state.readingDocuments || []).filter((item: any) => item.format_error).map((item: any) => item.kind);
+    : (state.readingDocuments || []).filter((item: AppReadingDocument) => item.format_error).map((item: AppReadingDocument) => item.kind);
   if (!status.needs_update && !invalidKinds.length) {
     note.hidden = true;
     note.textContent = "";
     return;
   }
   const names = (status.stale_kinds || [])
-    .map((kind: any) => state.readingDocuments.find((item: any) => item.kind === kind)?.title || kind);
+    .map((kind: string) => state.readingDocuments.find((item: AppReadingDocument) => item.kind === kind)?.title || kind);
   const invalidNames = invalidKinds
-    .map((kind: any) => state.readingDocuments.find((item: any) => item.kind === kind)?.title || kind);
-  const messages: any = [];
+    .map((kind: string) => state.readingDocuments.find((item: AppReadingDocument) => item.kind === kind)?.title || kind);
+  const messages: string[] = [];
   if (status.needs_update) {
     messages.push(`目前字幕修訂 r${status.revision}，以下內容是在較舊字幕上產生的，建議重新生成：${names.join("、")}`);
   }
@@ -3467,15 +4242,15 @@ function renderReadingStatus() {
   note.textContent = messages.join(" ");
 }
 
-function renderReading(overrideBody = null) {
+function renderReading(overrideBody: string | null = null) {
   const nav = $("#readingTabs");
   nav.replaceChildren();
-  const documents = new Map<any, any>(state.readingDocuments.map((item: any) => [item.kind, item]));
+  const documents = new Map<string, AppReadingDocument>(state.readingDocuments.map((item: AppReadingDocument) => [item.kind, item] as [string, AppReadingDocument]));
   if (!documents.get(state.activeReadingKind)?.available) {
     state.activeReadingKind = READING_KINDS.find((kind) => documents.get(kind)?.available) || "";
   }
   READING_KINDS.forEach((kind) => {
-    const documentItem : any = documents.get(kind);
+    const documentItem = documents.get(kind);
     if (!documentItem) return;
     const tab = document.createElement("button");
     tab.type = "button";
@@ -3492,9 +4267,9 @@ function renderReading(overrideBody = null) {
   // The rendered view is layout; the copy must round-trip the original text.
   state.activeReadingBody = body;
   renderReadingBody($("#readingContent"), body, state.activeReadingKind);
-  $("#copyReadingButton").disabled = !active?.available && !overrideBody;
-  $("#readingGenerateButton").disabled = !activeSegments().length || !state.config.ai_available;
-  $("#readingGenerateButton").title = state.config.ai_available ? "依字幕生成六種簡介與摘要" : AI_KEY_HINT;
+  $<HTMLButtonElement>("#copyReadingButton").disabled = !active?.available && !overrideBody;
+  $<HTMLButtonElement>("#readingGenerateButton").disabled = !activeSegments().length || !state.config.ai_available;
+  $<HTMLButtonElement>("#readingGenerateButton").title = state.config.ai_available ? "依字幕生成六種簡介與摘要" : AI_KEY_HINT;
   renderReadingStatus();
   renderReadingVersions();
 }
@@ -3506,21 +4281,21 @@ async function generateReading() {
   try {
     await startVideoJob("summarize");
     notify("已在背景生成簡介與摘要；完成後「閱讀」會顯示最新內容");
-  } catch (error: any) { notify(error.message); }
+  } catch (error: unknown) { notify((error as Error).message); }
 }
 
-function askFrameReady(player: any) {
+function askFrameReady(player: HTMLVideoElement) {
   return !player.hidden && !player.error && !player.seeking &&
     player.videoWidth > 0 && player.videoHeight > 0 && player.readyState >= 2;
 }
 
-function waitForAskFrame(signal: any) {
-  const player = $("#videoPlayer");
+function waitForAskFrame(signal: AbortSignal) {
+  const player = $<HTMLVideoElement>("#videoPlayer");
   const preload = player.preload;
   return new Promise<void>((resolve, reject) => {
     let settled = false;
     const events = ["loadeddata", "canplay", "seeked", "resize"];
-    const finish = (error?: any) => {
+    const finish = (error?: Error) => {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
@@ -3549,16 +4324,16 @@ function waitForAskFrame(signal: any) {
 
 /** Automatic captures are request-local; only an explicit capture pins time. */
 function captureFrame({ pin = true } = {}) {
-  const player = $("#videoPlayer");
+  const player = $<HTMLVideoElement>("#videoPlayer");
   if (!askFrameReady(player)) {
     throw new Error("影片畫面尚未載入");
   }
-  const canvas = pin ? $("#askFramePreview") : document.createElement("canvas");
+  const canvas = pin ? $<HTMLCanvasElement>("#askFramePreview") : document.createElement("canvas");
   const scale = Math.min(1, 640 / player.videoWidth);
   canvas.width = Math.max(1, Math.round(player.videoWidth * scale));
   canvas.height = Math.max(1, Math.round(player.videoHeight * scale));
   const timeMs = Math.max(0, Math.floor((player.currentTime || 0) * 1000));
-  canvas.getContext("2d").drawImage(player, 0, 0, canvas.width, canvas.height);
+  canvas.getContext("2d")!.drawImage(player, 0, 0, canvas.width, canvas.height);
   const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
   if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(dataUrl)) throw new Error("無法擷取影片畫面");
   const snapshot = { videoId: state.video?.id || "", timeMs, dataUrl };
@@ -3569,8 +4344,8 @@ function captureFrame({ pin = true } = {}) {
   // viewer was looking at.
   state.askFixedTimeMs = timeMs;
   state.askFixedTimeVideoId = state.video?.id || "";
-  $("#askFrameAttachment").hidden = false;
-  $("#includeFrameInput").checked = true;
+  $<HTMLDivElement>("#askFrameAttachment").hidden = false;
+  $<HTMLInputElement>("#includeFrameInput").checked = true;
   updateAskTimeBadge();
   return snapshot;
 }
@@ -3578,8 +4353,8 @@ function captureFrame({ pin = true } = {}) {
 /** Drop the picture, preserving its fixed time until explicitly released. */
 function clearAskSnapshot() {
   state.askSnapshot = null;
-  $("#askFrameAttachment").hidden = true;
-  $("#includeFrameInput").checked = false;
+  $<HTMLDivElement>("#askFrameAttachment").hidden = true;
+  $<HTMLInputElement>("#includeFrameInput").checked = false;
   updateAskTimeBadge();
 }
 
@@ -3602,40 +4377,40 @@ function clearAskFixedTime() {
   state.askFixedTimeMs = null;
   state.askFixedTimeVideoId = "";
   state.askSnapshot = null;
-  $("#askFrameAttachment").hidden = true;
+  $<HTMLDivElement>("#askFrameAttachment").hidden = true;
   updateAskTimeBadge();
 }
 
 function askSnapshotTimeMs() {
   const fixed = askFixedTime();
   if (fixed !== null) return fixed;
-  return Math.max(0, Math.floor(($("#videoPlayer").currentTime || 0) * 1000));
+  return Math.max(0, Math.floor(($<HTMLVideoElement>("#videoPlayer").currentTime || 0) * 1000));
 }
 
 function updateAskTimeBadge() {
   const fixed = askFixedTime();
-  const timeMs = fixed !== null ? fixed : ($("#videoPlayer").currentTime || 0) * 1000;
-  const badge = $("#askTimeBadge");
+  const timeMs = fixed !== null ? fixed : ($<HTMLVideoElement>("#videoPlayer").currentTime || 0) * 1000;
+  const badge = $<HTMLButtonElement>("#askTimeBadge");
   badge.textContent = fixed !== null ? `固定 ${formatTime(timeMs)}` : formatTime(timeMs);
   badge.title = fixed !== null
     ? "點一下回到固定的時間"
     : "跟著目前播放時間；擷取畫面後會固定在該時間";
   badge.disabled = fixed === null;
-  const reset = $("#askResetTimeButton");
+  const reset = $<HTMLButtonElement>("#askResetTimeButton");
   if (reset) reset.hidden = fixed === null;
 }
 
-async function updateVideo(values: any, successMessage = "已儲存") {
+async function updateVideo(values: AppVideoUpdate, successMessage: string = "已儲存") {
   if (!state.video) return;
   try {
-    const result : any = await request(`/api/videos/${state.video.id}`, {
+    const result = await request<AppVideoResponse>(`/api/videos/${state.video.id}`, {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values),
     });
     state.video = { ...state.video, ...result.video };
     renderVideoNav();
     if (successMessage) notify(successMessage);
     return result.video;
-  } catch (error: any) { notify(error.message); throw error; }
+  } catch (error: unknown) { notify((error as Error).message); throw error; }
 }
 
 const LEXICON_SOURCE_LIMIT = 120;
@@ -3650,7 +4425,7 @@ function readLibrarySelection() {
       folderId: typeof parsed.folderId === "string" ? parsed.folderId : "",
       archived: Boolean(parsed.archived),
     };
-  } catch (_: any) {
+  } catch {
     return null;
   }
 }
@@ -3661,7 +4436,7 @@ function saveLibrarySelection() {
       folderId: state.currentFolderId || "",
       archived: Boolean(state.archived),
     }));
-  } catch (_: any) { /* private mode must not break the library */ }
+  } catch { /* private mode must not break the library */ }
 }
 
 async function restoreLibrarySelection() {
@@ -3672,12 +4447,12 @@ async function restoreLibrarySelection() {
   try {
     await refreshVideos(null);
     return true;
-  } catch (_: any) {
+  } catch {
     return false;
   }
 }
 
-const REVISION_KIND_LABELS: any = {
+const REVISION_KIND_LABELS: Record<string, string> = {
   legacy: "升級前字幕", archived: "被取代的字幕",
   manual_batch: "批次校正前", replace: "重新匯入前", retranslate: "重新翻譯前",
   edit: "手動修改前", "source-switch": "更換來源前",
@@ -3685,29 +4460,29 @@ const REVISION_KIND_LABELS: any = {
 };
 
 /** The reason is more specific than the kind, so it wins when both exist. */
-function revisionLabel(revision: any) {
+function revisionLabel(revision: AppSubtitleRevision) {
   return REVISION_KIND_LABELS[revision?.reason]
     || REVISION_KIND_LABELS[revision?.kind]
     || revision?.kind || revision?.revision || "字幕版本";
 }
 
 function batchOperations() {
-  const operations: any = [];
-  const find = $("#batchFind").value;
-  const field = $("#batchField").value || "both";
-  if (find || $("#batchRegex").checked) {
+  const operations: AppBatchOperation[] = [];
+  const find = $<HTMLInputElement>("#batchFind").value;
+  const field = $<HTMLSelectElement>("#batchField").value || "both";
+  if (find || $<HTMLInputElement>("#batchRegex").checked) {
     operations.push({
       type: "replace",
       find,
-      replace: $("#batchReplace").value,
+      replace: $<HTMLInputElement>("#batchReplace").value,
       field,
-      case_sensitive: $("#batchCaseSensitive").checked,
-      regex: $("#batchRegex").checked,
+      case_sensitive: $<HTMLInputElement>("#batchCaseSensitive").checked,
+      regex: $<HTMLInputElement>("#batchRegex").checked,
     });
-    const limit = Number($("#batchLimit").value || 0);
+    const limit = Number($<HTMLInputElement>("#batchLimit").value || 0);
     if (limit > 0) operations[0].limit = limit;
   }
-  if ($("#batchStripLineBreaks").checked) {
+  if ($<HTMLInputElement>("#batchStripLineBreaks").checked) {
     // Some subtitle files keep the literal two-character "\N" instead of a line
     // break; removing it is a plain literal replacement, never a regex.
     operations.push({
@@ -3717,18 +4492,18 @@ function batchOperations() {
   return operations;
 }
 
-function batchStatus(message: any) {
-  $("#batchEditStatus").textContent = message;
+function batchStatus(message: string) {
+  $<HTMLParagraphElement>("#batchEditStatus").textContent = message;
 }
 
-function renderBatchPreview(result: any, title: any) {
-  const list = $("#batchPreviewList");
+function renderBatchPreview(result: AppSubtitleBatchPreview | null | undefined, title: string) {
+  const list = $<HTMLDivElement>("#batchPreviewList");
   list.replaceChildren();
   const heading = document.createElement("p");
   heading.className = "batch-preview-heading";
   heading.textContent = title;
   list.append(heading);
-  (result?.segments || []).slice(0, 20).forEach((segment: any) => {
+  (result?.segments || []).slice(0, 20).forEach((segment: AppSegment) => {
     const row = document.createElement("div");
     row.className = "batch-preview-row";
     const time = document.createElement("span");
@@ -3749,22 +4524,22 @@ function renderBatchPreview(result: any, title: any) {
   }
 }
 
-function openSubtitleEditor(opener = $("#subtitleEditorButton")) {
+function openSubtitleEditor(opener = $<HTMLButtonElement>("#subtitleEditorButton")) {
   if (!state.video) return notify("請先開啟影片");
   state.editingSegmentId = null;
   state.editingTranslationCueId = null;
   state.splittingTranslationCueId = null;
-  $("#transcriptSearch").value = "";
+  $<HTMLInputElement>("#transcriptSearch").value = "";
   renderTranscript();
   openDialogById("#subtitleEditorDialog", opener);
 }
 
-function openBatchEdit(opener = $("#batchEditButton")) {
+function openBatchEdit(opener = $<HTMLButtonElement>("#batchEditButton")) {
   if (!state.video) return notify("請先開啟影片");
-  $("#batchPreviewList").replaceChildren();
+  $<HTMLDivElement>("#batchPreviewList").replaceChildren();
   batchStatus(`目前字幕修訂 r${state.video.current_subtitle_revision ?? 0}；套用後會保留舊版本。`);
   openDialogById("#batchEditDialog", opener);
-  $("#batchFind").focus();
+  $<HTMLInputElement>("#batchFind").focus();
 }
 
 function batchRequired() {
@@ -3777,7 +4552,7 @@ async function previewBatchEdit() {
   if (!state.video) return;
   if (!batchRequired()) return;
   try {
-    const result : any = await request(`/api/videos/${state.video.id}/subtitles/preview`, {
+    const result = await request<AppSubtitleBatchPreview>(`/api/videos/${state.video!.id}/subtitles/preview`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         operations: batchOperations(),
@@ -3788,8 +4563,8 @@ async function previewBatchEdit() {
     batchStatus(result.conflict
       ? `字幕已被其他分頁更新（目前 r${result.revision}），套用前請重新載入。`
       : `預覽完成：${result.summary || "沒有需要變更的內容。"}`);
-  } catch (error: any) {
-    batchStatus(error.message);
+  } catch (error: unknown) {
+    batchStatus((error as Error).message);
   }
 }
 
@@ -3797,7 +4572,7 @@ async function applyBatchEdit() {
   if (!state.video) return;
   if (!batchRequired()) return;
   try {
-    const result : any = await request(`/api/videos/${state.video.id}/subtitles`, {
+    const result = await request<AppSubtitleBatchResult>(`/api/videos/${state.video!.id}/subtitles`, {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         operations: batchOperations(),
@@ -3821,18 +4596,18 @@ async function applyBatchEdit() {
     renderBatchPreview(result, `已套用：${result.summary}`);
     batchStatus(`已建立修訂 r${result.revision}，舊版本仍保留在「版本」清單。`);
     notify(`批次校正完成：${result.summary}`);
-  } catch (error: any) {
-    batchStatus(error.message);
+  } catch (error: unknown) {
+    batchStatus((error as Error).message);
   }
 }
 
 /** One cue edit (merge or delete) as its own subtitle revision. */
-async function applyCueOperations(operations: any, description: any, targetVideoId = null) {
+async function applyCueOperations(operations: AppCueOperation[], description: string, targetVideoId: string | null = null) {
   if (!state.video) return null;
   const videoId = targetVideoId || state.video.id;
   if (state.video.id !== videoId) return null;
   try {
-    const result : any = await request(`/api/videos/${videoId}/subtitles`, {
+    const result = await request<AppSubtitleBatchResult>(`/api/videos/${videoId}/subtitles`, {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         operations, base_revision: state.video.current_subtitle_revision ?? 0,
@@ -3858,8 +4633,8 @@ async function applyCueOperations(operations: any, description: any, targetVideo
     renderCurrentCaption();
     notify(`${description}：${result.summary}（修訂 r${result.revision}，可從「版本」對照）`);
     return result;
-  } catch (error: any) {
-    notify(error.message);
+  } catch (error: unknown) {
+    notify((error as Error).message);
     return null;
   }
 }
@@ -3869,28 +4644,28 @@ const AUTO_SPLIT_MAX_MS = 7000;
 const AUTO_SPLIT_MAX_WIDTH = 68;
 const autoSplitInFlight = new Set();
 
-function autoSplitHandled(videoId: any) {
+function autoSplitHandled(videoId: string) {
   try {
     return window.localStorage.getItem(AUTO_SPLIT_MARKER_PREFIX + videoId) === "1";
-  } catch (_: any) {
+  } catch {
     return false;
   }
 }
 
-function markAutoSplitHandled(videoId: any) {
+function markAutoSplitHandled(videoId: string) {
   try {
     window.localStorage.setItem(AUTO_SPLIT_MARKER_PREFIX + videoId, "1");
-  } catch (_: any) { /* private mode must not break subtitle rendering */ }
+  } catch { /* private mode must not break subtitle rendering */ }
 }
 
-function clearAutoSplitHandled(videoId: any) {
+function clearAutoSplitHandled(videoId: string) {
   try {
     window.localStorage.removeItem(AUTO_SPLIT_MARKER_PREFIX + videoId);
-  } catch (_: any) { /* private mode must not break subtitle import */ }
+  } catch { /* private mode must not break subtitle import */ }
 }
 
 /** Approximate visible width so a CJK cue is not mistaken for a short one. */
-function subtitleVisibleWidth(text: any) {
+function subtitleVisibleWidth(text: string) {
   let total = 0;
   for (const char of String(text ?? "")) {
     if (/\s/u.test(char)) continue;
@@ -3899,15 +4674,15 @@ function subtitleVisibleWidth(text: any) {
   return total;
 }
 
-function hasSentenceBreak(text: any) {
+function hasSentenceBreak(text: string) {
   const value = String(text ?? "").trim();
   return /[。！？!?…；;](?=\s*\S)/u.test(value)
     || /[.!?](?=\s+["“'「『（(]?[A-Z0-9])/u.test(value)
     || /\n\s*\S/u.test(value);
 }
 
-function hasLongSubtitleCue(segments: any) {
-  return (segments || []).some((segment: any) => {
+function hasLongSubtitleCue(segments: AppSegment[] | null | undefined) {
+  return (segments || []).some((segment: AppSegment) => {
     const duration = Number(segment.end_ms) - Number(segment.start_ms);
     return (Number.isFinite(duration) && duration > AUTO_SPLIT_MAX_MS)
       || subtitleVisibleWidth(segment.source_text) > AUTO_SPLIT_MAX_WIDTH
@@ -3927,11 +4702,11 @@ async function splitLongCues() {
   const videoId = state.video.id;
   const operations = [{ type: "split_long" }];
   try {
-    const preview = await request(`/api/videos/${videoId}/subtitles/preview`, {
+    const preview = await request<AppSubtitleBatchPreview>(`/api/videos/${videoId}/subtitles/preview`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         operations,
-        base_revision: state.video.current_subtitle_revision ?? 0,
+        base_revision: state.video!.current_subtitle_revision ?? 0,
       }),
     });
     if (state.video?.id !== videoId) return;
@@ -3939,7 +4714,7 @@ async function splitLongCues() {
       notify(`字幕已被其他分頁更新（目前 r${preview.revision}），請重新載入後再試`);
       return;
     }
-    const change = (preview.changes || []).find((item: any) => item.type === "split_long");
+    const change = (preview.changes || []).find((item: AppSubtitleBatchChange) => item.type === "split_long");
     if (!change || !change.pieces) {
       markAutoSplitHandled(videoId);
       notify("目前字幕都已是短句");
@@ -3948,10 +4723,10 @@ async function splitLongCues() {
     const message = `要把 ${change.before} 段字幕切成 ${change.after} 段短句嗎？\n`
       + "會保留舊版本，可從「版本」對照或回復。";
     if (!window.confirm(message)) return;
-    const result : any = await applyCueOperations(operations, "已切成短句", videoId);
+    const result = await applyCueOperations(operations, "已切成短句", videoId);
     if (result?.applied) markAutoSplitHandled(videoId);
-  } catch (error: any) {
-    notify(error.message);
+  } catch (error: unknown) {
+    notify((error as Error).message);
   }
 }
 
@@ -3959,54 +4734,54 @@ async function splitLongCues() {
  * Existing videos may still carry paragraph-sized cues.  Split them on first
  * open, without repeating after the user merges cues deliberately.
  */
-async function autoSplitExistingSubtitles(videoId: any) {
+async function autoSplitExistingSubtitles(videoId: string) {
   if (!videoId || autoSplitHandled(videoId) || autoSplitInFlight.has(videoId)) return;
   if (state.video?.id !== videoId || !hasLongSubtitleCue(state.video.segments)) return;
   if (subtitleJobActive()) return;
   autoSplitInFlight.add(videoId);
   const operations = [{ type: "split_long" }];
   try {
-    const preview = await request(`/api/videos/${videoId}/subtitles/preview`, {
+    const preview = await request<AppSubtitleBatchPreview>(`/api/videos/${videoId}/subtitles/preview`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         operations,
-        base_revision: state.video.current_subtitle_revision ?? 0,
+        base_revision: state.video!.current_subtitle_revision ?? 0,
       }),
     });
     if (state.video?.id !== videoId) return;
     if (preview.conflict) return;
-    const change = (preview.changes || []).find((item: any) => item.type === "split_long");
+    const change = (preview.changes || []).find((item: AppSubtitleBatchChange) => item.type === "split_long");
     if (!change || !change.pieces) {
       markAutoSplitHandled(videoId);
       return;
     }
     if (subtitleJobActive()) return;
-    const result : any = await applyCueOperations(operations, "已自動切成短句", videoId);
+    const result = await applyCueOperations(operations, "已自動切成短句", videoId);
     if (result?.applied) markAutoSplitHandled(videoId);
-  } catch (_: any) {
+  } catch {
     // A background convenience must never prevent a video from opening.
   } finally {
     autoSplitInFlight.delete(videoId);
   }
 }
 
-async function openRevisions(opener = $("#subtitleRevisionButton")) {
+async function openRevisions(opener = $<HTMLButtonElement>("#subtitleRevisionButton")) {
   if (!state.video) return notify("請先開啟影片");
-  $("#revisionList").replaceChildren();
-  $("#revisionCurrent").textContent = `目前修訂 r${state.video.current_subtitle_revision ?? 0}`;
+  $<HTMLDivElement>("#revisionList").replaceChildren();
+  $<HTMLParagraphElement>("#revisionCurrent").textContent = `目前修訂 r${state.video.current_subtitle_revision ?? 0}`;
   openDialogById("#revisionDialog", opener);
   try {
-    const payload : any = await request(`/api/videos/${state.video.id}/subtitle-revisions`);
+    const payload = await request<AppSubtitleRevisionList>(`/api/videos/${state.video!.id}/subtitle-revisions`);
     state.subtitleRevisions = payload.revisions || [];
-    $("#revisionCurrent").textContent = `目前修訂 r${payload.current_revision ?? 0}，共保留 ${state.subtitleRevisions.length} 個版本`;
+    $<HTMLParagraphElement>("#revisionCurrent").textContent = `目前修訂 r${payload.current_revision ?? 0}，共保留 ${state.subtitleRevisions.length} 個版本`;
     renderRevisions();
-  } catch (error: any) {
-    $("#revisionCurrent").textContent = error.message;
+  } catch (error: unknown) {
+    $<HTMLParagraphElement>("#revisionCurrent").textContent = (error as Error).message;
   }
 }
 
 function renderRevisions() {
-  const list = $("#revisionList");
+  const list = $<HTMLDivElement>("#revisionList");
   list.replaceChildren();
   if (!state.subtitleRevisions.length) {
     const empty = document.createElement("p");
@@ -4015,7 +4790,7 @@ function renderRevisions() {
     list.append(empty);
     return;
   }
-  state.subtitleRevisions.forEach((revision: any) => {
+  state.subtitleRevisions.forEach((revision: AppSubtitleRevision) => {
     const row = document.createElement("article");
     row.className = "job-row";
     row.setAttribute("role", "listitem");
@@ -4041,9 +4816,9 @@ function renderRevisions() {
   });
 }
 
-async function viewRevision(revision: any) {
+async function viewRevision(revision: AppSubtitleRevision) {
   try {
-    const payload : any = await request(`/api/videos/${state.video.id}/subtitle-revisions/${revision.id}`);
+    const payload = await request<AppSubtitleRevisionDetailResponse>(`/api/videos/${state.video!.id}/subtitle-revisions/${revision.id}`);
     const version = payload.revision;
     if (!version) return notify("找不到這個字幕版本");
     closeDialogById("#revisionDialog");
@@ -4053,8 +4828,8 @@ async function viewRevision(revision: any) {
       `r${version.revision} · ${revisionLabel(version)}（唯讀）`,
     );
     batchStatus("這是保留的舊版本內容，僅供對照；要回復請用批次校正重新套用。");
-  } catch (error: any) {
-    notify(error.message);
+  } catch (error: unknown) {
+    notify((error as Error).message);
   }
 }
 const FALLBACK_LANGUAGES = [
@@ -4068,18 +4843,18 @@ function languageCatalogue() {
   return state.languages.length ? state.languages : FALLBACK_LANGUAGES;
 }
 
-function languageEntry(languageId: any) {
+function languageEntry(languageId: string | null | undefined) {
   const wanted = String(languageId || "").toLocaleLowerCase();
-  return languageCatalogue().find((entry: any) => entry.id.toLocaleLowerCase() === wanted) || null;
+  return languageCatalogue().find((entry: AppLanguage) => entry.id.toLocaleLowerCase() === wanted) || null;
 }
 
-function languageLabel(languageId: any) {
+function languageLabel(languageId: string | null | undefined) {
   return languageEntry(languageId)?.label || String(languageId || "");
 }
 
 /* Two pickers share one catalogue and one `{mode, ids}` contract: the one in
    the add-video dialog (before a video exists) and the one in the video menu. */
-const LANGUAGE_PICKERS: any = {
+const LANGUAGE_PICKERS: Record<string, AppLanguagePicker> = {
   import: {
     mode: "#importLanguageMode", select: "#transcriptionLanguageSelect",
     candidateRow: "#importLanguageCandidateRow", candidateList: "#importLanguageCandidateList",
@@ -4093,17 +4868,17 @@ const LANGUAGE_PICKERS: any = {
   },
 };
 
-function languagePicker(kind: any) {
+function languagePicker(kind: string) {
   return LANGUAGE_PICKERS[kind] || LANGUAGE_PICKERS.video;
 }
 
 function renderLanguageOptions() {
-  Object.values(LANGUAGE_PICKERS).forEach((picker: any) => {
-    const select = $(picker.select);
+  Object.values(LANGUAGE_PICKERS).forEach((picker: AppLanguagePicker) => {
+    const select = $<HTMLSelectElement>(picker.select);
     if (!select) return;
     const previous = select.value;
     select.replaceChildren();
-    languageCatalogue().forEach((entry: any) => {
+    languageCatalogue().forEach((entry: AppLanguage) => {
       const option = document.createElement("option");
       option.value = entry.id;
       option.textContent = entry.code === entry.id ? entry.label : `${entry.label} · ${entry.code}`;
@@ -4113,13 +4888,13 @@ function renderLanguageOptions() {
   });
 }
 
-function renderLanguagePicker(kind: any, selection: any = {}) {
+function renderLanguagePicker(kind: string, selection: AppLanguageSelection = {}) {
   const picker = languagePicker(kind);
   const ids = Array.isArray(selection.ids) ? selection.ids : [];
-  const mode = ["auto", "fixed", "candidates"].includes(selection.mode) ? selection.mode : "auto";
-  const modeSelect = $(picker.mode);
+  const mode = ["auto", "fixed", "candidates"].includes(selection.mode!) ? selection.mode! : "auto";
+  const modeSelect = $<HTMLSelectElement>(picker.mode);
   if (modeSelect) modeSelect.value = mode;
-  const languageSelect = $(picker.select);
+  const languageSelect = $<HTMLSelectElement>(picker.select);
   if (languageSelect) {
     if (ids.length) languageSelect.value = ids[0];
     languageSelect.disabled = mode === "auto";
@@ -4129,8 +4904,8 @@ function renderLanguagePicker(kind: any, selection: any = {}) {
   const candidateList = $(picker.candidateList);
   if (candidateList) {
     candidateList.replaceChildren();
-    ids.forEach((languageId: any) => {
-      const chip : any = document.createElement("span");
+    ids.forEach((languageId: string) => {
+      const chip = document.createElement("span");
       chip.className = "tag-chip";
       const label = document.createElement("span");
       label.textContent = languageLabel(languageId);
@@ -4147,7 +4922,7 @@ function renderLanguagePicker(kind: any, selection: any = {}) {
   }
   const note = $(picker.note);
   if (note) {
-    const parts: any = [];
+    const parts: string[] = [];
     if (selection.detected) parts.push(`上次偵測結果：${selection.detected_label || selection.detected}`);
     if (selection.mismatch) parts.push("偵測結果不在候選語言內，字幕以實際偵測結果為準。");
     if (mode === "candidates") parts.push(picker.hint);
@@ -4161,15 +4936,15 @@ function renderLanguagePicker(kind: any, selection: any = {}) {
 }
 
 /** The current `{mode, ids}` value of one picker, ready for the API. */
-function languageSelectionFrom(kind: any) {
+function languageSelectionFrom(kind: string) {
   const picker = languagePicker(kind);
-  const mode = $(picker.mode)?.value || "auto";
+  const mode = $<HTMLSelectElement>(picker.mode)?.value || "auto";
   if (mode === "fixed") {
-    const chosen = $(picker.select)?.value;
+    const chosen = $<HTMLSelectElement>(picker.select)?.value;
     return { mode: "fixed", ids: chosen ? [chosen] : [] };
   }
   if (mode === "candidates") {
-    const current : any = kind === "import" ? state.importLanguage : state.video?.language || {};
+    const current: AppLanguageSelection = kind === "import" ? state.importLanguage : state.video?.language || {};
     return { mode: "candidates", ids: [...(current.ids || [])] };
   }
   return { mode: "auto", ids: [] };
@@ -4177,7 +4952,7 @@ function languageSelectionFrom(kind: any) {
 
 function addImportLanguageCandidate() {
   if (state.playlistImportSubmitting) return;
-  const chosen = $("#transcriptionLanguageSelect")?.value;
+  const chosen = $<HTMLSelectElement>("#transcriptionLanguageSelect")?.value;
   if (!chosen) return;
   const ids = state.importLanguage.ids || [];
   if (ids.includes(chosen)) return notify(`${languageLabel(chosen)}已在候選清單中`);
@@ -4185,21 +4960,21 @@ function addImportLanguageCandidate() {
     return notify(`候選語言最多 ${state.languageMaxCandidates || 4} 種`);
   }
   state.importLanguage = { mode: "candidates", ids: [...ids, chosen] };
-  $("#importLanguageMode").value = "candidates";
+  $<HTMLSelectElement>("#importLanguageMode").value = "candidates";
   renderLanguagePicker("import", state.importLanguage);
 }
 
-function chooseLanguageCandidate(kind: any, languageId: any) {
+function chooseLanguageCandidate(kind: string, languageId: string) {
   if (kind === "import" && state.playlistImportSubmitting) return;
   if (kind === "import") {
     state.importLanguage = {
       mode: "candidates",
-      ids: (state.importLanguage.ids || []).filter((item: any) => item !== languageId),
+      ids: (state.importLanguage.ids || []).filter((item: string) => item !== languageId),
     };
     renderLanguagePicker(kind, state.importLanguage);
     return;
   }
-  const ids = (state.video?.language?.ids || []).filter((item: any) => item !== languageId);
+  const ids = (state.video?.language?.ids || []).filter((item: string) => item !== languageId);
   saveLanguageSelection(ids.length ? ids : null);
 }
 
@@ -4208,7 +4983,7 @@ function renderLanguageSelection() {
 }
 
 /** The same rules the server applies, so a bad selection never leaves the page. */
-function validateLanguageSelection(selection: any, maxCandidates = null) {
+function validateLanguageSelection(selection: AppLanguageChoice, maxCandidates: number | null = null) {
   const limit = maxCandidates || state.languageMaxCandidates || 4;
   if (selection.mode === "auto") return { mode: "auto", ids: [] };
   if (selection.mode === "fixed") {
@@ -4221,23 +4996,23 @@ function validateLanguageSelection(selection: any, maxCandidates = null) {
 }
 
 /** A validated `{mode, ids}` for one picker, or null after telling the user why. */
-function checkedLanguageSelection(kind: any) {
+function checkedLanguageSelection(kind: string) {
   try {
     return validateLanguageSelection(languageSelectionFrom(kind));
-  } catch (error: any) {
-    notify(error.message);
+  } catch (error: unknown) {
+    notify((error as Error).message);
     return null;
   }
 }
 
-async function saveLanguageSelection(candidates: any = null) {
+async function saveLanguageSelection(candidates: string[] | null = null) {
   if (!state.video) return;
-  const mode = $("#processingLanguageMode")?.value || "auto";
-  let ids: any = [];
-  if (mode === "fixed") ids = [$("#processingLanguageSelect")?.value].filter(Boolean);
+  const mode = $<HTMLSelectElement>("#processingLanguageMode")?.value || "auto";
+  let ids: string[] = [];
+  if (mode === "fixed") ids = [$<HTMLSelectElement>("#processingLanguageSelect")?.value].filter(Boolean);
   else if (mode === "candidates") ids = candidates ?? (state.video.language?.ids || []);
   try {
-    const payload : any = await request(`/api/videos/${state.video.id}/language`, {
+    const payload = await request<AppVideoResponse>(`/api/videos/${state.video!.id}/language`, {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ mode, ids }),
     });
@@ -4246,15 +5021,15 @@ async function saveLanguageSelection(candidates: any = null) {
     notify(mode === "auto" ? "已改為自動偵測語言"
       : mode === "fixed" ? `已指定${languageLabel(ids[0])}`
       : `已設定 ${ids.length} 種候選語言`);
-  } catch (error: any) {
-    notify(error.message);
+  } catch (error: unknown) {
+    notify((error as Error).message);
     renderLanguageSelection();
   }
 }
 
 function addLanguageCandidate() {
   const current = state.video?.language?.ids || [];
-  const chosen = $("#processingLanguageSelect")?.value;
+  const chosen = $<HTMLSelectElement>("#processingLanguageSelect")?.value;
   if (!chosen) return;
   if (current.includes(chosen)) return notify(`${languageLabel(chosen)}已在候選清單中`);
   if (current.length >= (state.languageMaxCandidates || 4)) {
@@ -4267,27 +5042,27 @@ function lexiconEntries() {
 }
 
 async function openLexicon() {
-  openDialogById("#lexiconDialog", $("#openLexiconButton"));
-  $("#lexiconStatus").textContent = "載入中…";
+  openDialogById("#lexiconDialog", $<HTMLButtonElement>("#openLexiconButton"));
+  $<HTMLParagraphElement>("#lexiconStatus").textContent = "載入中…";
   try {
-    state.lexicon = await request("/api/lexicon");
+    state.lexicon = await request<AppLexicon>("/api/lexicon");
     renderLexicon("詞庫載入完成。");
-  } catch (error: any) {
-    $("#lexiconStatus").textContent = `無法載入詞庫：${error.message}`;
+  } catch (error: unknown) {
+    $<HTMLParagraphElement>("#lexiconStatus").textContent = `無法載入詞庫：${(error as Error).message}`;
   }
 }
 
 function renderLexicon(message = "") {
-  const list = $("#lexiconList");
+  const list = $<HTMLDivElement>("#lexiconList");
   list.replaceChildren();
-  lexiconEntries().forEach((entry: any, index: any) => {
+  lexiconEntries().forEach((entry: AppLexiconEntry, index: number) => {
     const row = document.createElement("div");
     row.className = "lexicon-row";
     row.setAttribute("role", "listitem");
     const source = document.createElement("span");
     source.className = "lexicon-source";
     source.textContent = entry.source;
-    const target : any = document.createElement("span");
+    const target = document.createElement("span");
     target.className = "lexicon-target";
     target.textContent = entry.target;
     const remove = document.createElement("button");
@@ -4310,42 +5085,42 @@ function renderLexicon(message = "") {
   }
   const limit = state.lexicon.limit || 500;
   const sourceLimit = state.lexicon.max_source_length || LEXICON_SOURCE_LIMIT;
-  $("#lexiconStatus").textContent = message || `共 ${lexiconEntries().length}／${limit} 筆，原文最多 ${sourceLimit} 個字元。`;
+  $<HTMLParagraphElement>("#lexiconStatus").textContent = message || `共 ${lexiconEntries().length}／${limit} 筆，原文最多 ${sourceLimit} 個字元。`;
 }
 
 function addLexiconEntry() {
-  const source = collapseSpaces($("#lexiconSource").value).slice(0, LEXICON_SOURCE_LIMIT);
-  const target : any = collapseSpaces($("#lexiconTarget").value).slice(0, LEXICON_SOURCE_LIMIT);
+  const source = collapseSpaces($<HTMLInputElement>("#lexiconSource").value).slice(0, LEXICON_SOURCE_LIMIT);
+  const target = collapseSpaces($<HTMLInputElement>("#lexiconTarget").value).slice(0, LEXICON_SOURCE_LIMIT);
   if (!source || !target) return notify("請輸入原文與對應譯名");
   const entries = lexiconEntries();
   if (entries.length >= (state.lexicon.limit || 500)) return notify("詞庫已達數量上限");
-  const existing = entries.findIndex((entry: any) => entry.source.toLocaleLowerCase() === source.toLocaleLowerCase());
+  const existing = entries.findIndex((entry: AppLexiconEntry) => entry.source.toLocaleLowerCase() === source.toLocaleLowerCase());
   if (existing >= 0) {
     // Keep the wording the account already uses and only change the translation.
     entries[existing] = { ...entries[existing], target };
   } else {
     entries.push({ source, target, note: "" });
   }
-  entries.sort((left: any, right: any) => left.source.localeCompare(right.source, "zh-Hant"));
-  $("#lexiconSource").value = "";
-  $("#lexiconTarget").value = "";
+  entries.sort((left: AppLexiconEntry, right: AppLexiconEntry) => left.source.localeCompare(right.source, "zh-Hant"));
+  $<HTMLInputElement>("#lexiconSource").value = "";
+  $<HTMLInputElement>("#lexiconTarget").value = "";
   renderLexicon(existing >= 0 ? `已更新「${source}」，記得儲存。` : `已新增「${source}」，記得儲存。`);
 }
 
 async function saveLexicon() {
   try {
-    state.lexicon = await request("/api/lexicon", {
+    state.lexicon = await request<AppLexicon>("/api/lexicon", {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ entries: lexiconEntries(), revision: state.lexicon.revision ?? 0 }),
     });
     renderLexicon(`詞庫已儲存，共 ${lexiconEntries().length} 筆。`);
     notify("翻譯術語已儲存");
-  } catch (error: any) {
-    notify(error.message);
+  } catch (error: unknown) {
+    notify((error as Error).message);
     try {
-      state.lexicon = await request("/api/lexicon");
+      state.lexicon = await request<AppLexicon>("/api/lexicon");
       renderLexicon("詞庫已被其他分頁更新，已重新載入。");
-    } catch (_: any) { /* keep the local copy visible */ }
+    } catch { /* keep the local copy visible */ }
   }
 }
 
@@ -4358,27 +5133,27 @@ function correctionRules() {
 function sortCorrectionRules() {
   // The server orders the same way (SQLite binary collation), so a draft and a
   // reloaded copy always read in the same order.
-  state.correctionLexicon.entries.sort((left: any, right: any) => (
+  state.correctionLexicon.entries.sort((left: AppCorrectionRule, right: AppCorrectionRule) => (
     left.source < right.source ? -1 : left.source > right.source ? 1 : 0
   ));
 }
 
 async function openCorrectionLexicon() {
-  openDialogById("#correctionLexiconDialog", $("#openCorrectionLexiconButton"));
-  $("#discardCorrectionDraftButton").hidden = true;
-  $("#correctionLexiconStatus").textContent = "載入中…";
+  openDialogById("#correctionLexiconDialog", $<HTMLButtonElement>("#openCorrectionLexiconButton"));
+  $<HTMLButtonElement>("#discardCorrectionDraftButton").hidden = true;
+  $<HTMLParagraphElement>("#correctionLexiconStatus").textContent = "載入中…";
   try {
-    state.correctionLexicon = { ...(await request("/api/correction-lexicon")), dirty: false };
+    state.correctionLexicon = { ...(await request<AppCorrectionLexiconPayload>("/api/correction-lexicon")), dirty: false };
     renderCorrectionLexicon("詞庫載入完成。");
-  } catch (error: any) {
-    $("#correctionLexiconStatus").textContent = `無法載入轉錄校正詞庫：${error.message}`;
+  } catch (error: unknown) {
+    $<HTMLParagraphElement>("#correctionLexiconStatus").textContent = `無法載入轉錄校正詞庫：${(error as Error).message}`;
   }
 }
 
 function renderCorrectionLexicon(message = "") {
-  const list = $("#correctionLexiconList");
+  const list = $<HTMLDivElement>("#correctionLexiconList");
   list.replaceChildren();
-  correctionRules().forEach((rule: any, index: any) => {
+  correctionRules().forEach((rule: AppCorrectionRule, index: number) => {
     const row = document.createElement("div");
     row.className = "lexicon-row";
     row.setAttribute("role", "listitem");
@@ -4388,15 +5163,15 @@ function renderCorrectionLexicon(message = "") {
     source.textContent = rule.source;
     source.title = "載入到上方欄位修改";
     source.addEventListener("click", () => {
-      $("#correctionSource").value = rule.source;
-      $("#correctionTarget").value = rule.target;
-      $("#correctionSource").focus();
+      $<HTMLInputElement>("#correctionSource").value = rule.source;
+      $<HTMLInputElement>("#correctionTarget").value = rule.target;
+      $<HTMLInputElement>("#correctionSource").focus();
       setCorrectionStatus(`正在編輯「${rule.source}」，按「新增」會用新內容取代。`);
     });
     const arrow = document.createElement("span");
     arrow.className = "correction-rule-arrow";
     arrow.textContent = "→";
-    const target : any = document.createElement("span");
+    const target = document.createElement("span");
     target.className = "lexicon-target";
     target.textContent = rule.target;
     const remove = document.createElement("button");
@@ -4407,7 +5182,7 @@ function renderCorrectionLexicon(message = "") {
     remove.addEventListener("click", () => {
       state.correctionLexicon.entries.splice(index, 1);
       state.correctionLexicon.dirty = true;
-      $("#discardCorrectionDraftButton").hidden = false;
+      $<HTMLButtonElement>("#discardCorrectionDraftButton").hidden = false;
       renderCorrectionLexicon(`已移除「${rule.source}」，記得儲存。`);
     });
     row.append(source, arrow, target, remove);
@@ -4425,17 +5200,17 @@ function renderCorrectionLexicon(message = "") {
     + "比對分辨英文大小寫、英數底線需完整符合、長詞優先，且只替換一次不連鎖。");
 }
 
-function setCorrectionStatus(message: any) {
-  $("#correctionLexiconStatus").textContent = message;
+function setCorrectionStatus(message: string) {
+  $<HTMLParagraphElement>("#correctionLexiconStatus").textContent = message;
 }
 
 function addCorrectionRule() {
-  const source = collapseSpaces($("#correctionSource").value).slice(0, CORRECTION_FIELD_LIMIT);
-  const target : any = collapseSpaces($("#correctionTarget").value).slice(0, CORRECTION_FIELD_LIMIT);
+  const source = collapseSpaces($<HTMLInputElement>("#correctionSource").value).slice(0, CORRECTION_FIELD_LIMIT);
+  const target = collapseSpaces($<HTMLInputElement>("#correctionTarget").value).slice(0, CORRECTION_FIELD_LIMIT);
   if (!source || !target) return notify("請輸入辨識原文與校正後的寫法");
   const rules = correctionRules();
   // Case matters, so only an identical source replaces an existing rule.
-  const existing = rules.findIndex((rule: any) => rule.source === source);
+  const existing = rules.findIndex((rule: AppCorrectionRule) => rule.source === source);
   if (existing < 0 && rules.length >= (state.correctionLexicon.limit || 200)) {
     return notify("校正詞庫已達數量上限");
   }
@@ -4446,42 +5221,42 @@ function addCorrectionRule() {
   }
   sortCorrectionRules();
   state.correctionLexicon.dirty = true;
-  $("#discardCorrectionDraftButton").hidden = false;
-  $("#correctionSource").value = "";
-  $("#correctionTarget").value = "";
+  $<HTMLButtonElement>("#discardCorrectionDraftButton").hidden = false;
+  $<HTMLInputElement>("#correctionSource").value = "";
+  $<HTMLInputElement>("#correctionTarget").value = "";
   renderCorrectionLexicon(existing >= 0 ? `已更新「${source}」，記得儲存。` : `已新增「${source}」，記得儲存。`);
 }
 
 async function saveCorrectionLexicon() {
   try {
-    const saved = await request("/api/correction-lexicon", {
+    const saved = await request<AppCorrectionLexiconPayload>("/api/correction-lexicon", {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         entries: correctionRules(), revision: state.correctionLexicon.revision ?? 0,
       }),
     });
     state.correctionLexicon = { ...saved, dirty: false };
-    $("#discardCorrectionDraftButton").hidden = true;
+    $<HTMLButtonElement>("#discardCorrectionDraftButton").hidden = true;
     renderCorrectionLexicon(`規則已儲存，共 ${correctionRules().length} 組；之後開始的轉錄工作會使用這個版本。`);
     notify("轉錄校正詞庫已儲存");
-  } catch (error: any) {
+  } catch (error: unknown) {
     // Keep the draft: the other tab's rules are readable, but nothing is lost.
     state.correctionLexicon.dirty = true;
-    $("#discardCorrectionDraftButton").hidden = false;
-    setCorrectionStatus(`儲存失敗：${error.message} 你的草稿仍保留在畫面上；可先「放棄未儲存的變更」重新載入遠端版本。`);
-    notify(error.message);
+    $<HTMLButtonElement>("#discardCorrectionDraftButton").hidden = false;
+    setCorrectionStatus(`儲存失敗：${(error as Error).message} 你的草稿仍保留在畫面上；可先「放棄未儲存的變更」重新載入遠端版本。`);
+    notify((error as Error).message);
   }
 }
 
 async function discardCorrectionDraft() {
-  $("#correctionSource").value = "";
-  $("#correctionTarget").value = "";
+  $<HTMLInputElement>("#correctionSource").value = "";
+  $<HTMLInputElement>("#correctionTarget").value = "";
   try {
-    state.correctionLexicon = { ...(await request("/api/correction-lexicon")), dirty: false };
-    $("#discardCorrectionDraftButton").hidden = true;
+    state.correctionLexicon = { ...(await request<AppCorrectionLexiconPayload>("/api/correction-lexicon")), dirty: false };
+    $<HTMLButtonElement>("#discardCorrectionDraftButton").hidden = true;
     renderCorrectionLexicon("已重新載入遠端版本。");
-  } catch (error: any) {
-    setCorrectionStatus(`無法載入遠端版本：${error.message}`);
+  } catch (error: unknown) {
+    setCorrectionStatus(`無法載入遠端版本：${(error as Error).message}`);
   }
 }
 
@@ -4492,7 +5267,7 @@ function closeCorrectionLexicon() {
   closeDialogById("#correctionLexiconDialog");
 }
 
-const JOB_KIND_LABELS: any = {
+const JOB_KIND_LABELS: Record<string, string> = {
   pipeline: "匯入與處理",
   transcribe: "轉錄",
   ai_correct: "AI 轉錄校正",
@@ -4504,7 +5279,7 @@ const JOB_KIND_LABELS: any = {
   export: "輸出字幕影片",
   embed: "字幕副本影片",
 };
-const JOB_STATUS_LABELS: any = {
+const JOB_STATUS_LABELS: Record<string, string> = {
   queued: "排隊中",
   running: "處理中",
   completed: "已完成",
@@ -4512,11 +5287,11 @@ const JOB_STATUS_LABELS: any = {
   cancelled: "已取消",
 };
 
-function jobKindLabel(kind: any) {
+function jobKindLabel(kind: string) {
   return JOB_KIND_LABELS[kind] || kind || "工作";
 }
 
-function jobStatusLabel(status: any) {
+function jobStatusLabel(status: string) {
   return JOB_STATUS_LABELS[status] || status || "未知";
 }
 
@@ -4525,7 +5300,7 @@ function jobStatusLabel(status: any) {
  * Queued jobs count from when they were queued; running and finished jobs
  * count from the moment a worker first picked them up.
  */
-function jobElapsedText(job: any, now = Date.now()) {
+function jobElapsedText(job: AppJob | null | undefined, now: number = Date.now()) {
   if (!job) return "";
   const started = Date.parse(job.started_at || job.created_at || "");
   if (Number.isNaN(started)) return "";
@@ -4538,7 +5313,7 @@ function jobElapsedText(job: any, now = Date.now()) {
   return `${label} ${formatElapsed(Math.max(0, end - started))}`;
 }
 
-function elapsedLabelNode(job: any, className = "job-row-elapsed") {
+function elapsedLabelNode(job: AppJob, className: string = "job-row-elapsed") {
   const node = document.createElement("span");
   node.className = `elapsed-label ${className}`;
   node.dataset.jobElapsed = job.id;
@@ -4548,9 +5323,9 @@ function elapsedLabelNode(job: any, className = "job-row-elapsed") {
 
 /** Every rendered elapsed label, whether in the job list or under the player. */
 function elapsedLabelNodes() {
-  return [$("#jobCenterList")]
+  return [$<HTMLDivElement>("#jobCenterList")]
     .filter((root) => root && typeof root.querySelectorAll === "function")
-    .flatMap((root) => [...root.querySelectorAll(".elapsed-label")]);
+    .flatMap((root) => [...root.querySelectorAll<HTMLElement>(".elapsed-label")]);
 }
 
 /** Keep MM:SS labels moving without re-fetching the job list every second. */
@@ -4558,35 +5333,35 @@ function tickElapsedLabels() {
   if (!state.currentJob && !state.jobCenterTimer) return;
   const nodes = elapsedLabelNodes();
   nodes.forEach((node) => {
-    const id = node.dataset.jobElapsed;
+    const id = (node as HTMLElement).dataset.jobElapsed;
     // The notice above the player holds the freshest data for the open video.
     const job = state.currentJob?.id === id
       ? state.currentJob
-      : state.jobs.find((item: any) => item.id === id) || null;
+      : state.jobs.find((item: AppJob) => item.id === id) || null;
     const text = jobElapsedText(job);
     if (text && node.textContent !== text) node.textContent = text;
   });
 }
 
 async function openJobCenter() {
-  openDialogById("#jobCenterDialog", $("#openJobCenterButton"));
+  openDialogById("#jobCenterDialog", $<HTMLButtonElement>("#openJobCenterButton"));
   await refreshJobs();
-  clearInterval(state.jobCenterTimer);
+  clearInterval(state.jobCenterTimer!);
   state.jobCenterTimer = setInterval(refreshJobs, 3000);
 }
 
 function closeJobCenter() {
-  clearInterval(state.jobCenterTimer);
+  clearInterval(state.jobCenterTimer!);
   state.jobCenterTimer = null;
   closeDialogById("#jobCenterDialog");
 }
 
 async function refreshJobs() {
   try {
-    const payload : any = await request("/api/jobs");
+    const payload = await request<AppJobList>("/api/jobs");
     state.jobs = payload.jobs || [];
-  } catch (error: any) {
-    $("#jobCenterNote").textContent = `無法載入工作：${error.message}`;
+  } catch (error: unknown) {
+    $<HTMLParagraphElement>("#jobCenterNote").textContent = `無法載入工作：${(error as Error).message}`;
     return;
   }
   renderJobs();
@@ -4595,25 +5370,25 @@ async function refreshJobs() {
 
 async function refreshJobBadge() {
   try {
-    const payload : any = await request("/api/jobs?active=1");
+    const payload = await request<AppJobList>("/api/jobs?active=1");
     updateJobBadge(payload.jobs || []);
-  } catch (_: any) { /* the badge is optional */ }
+  } catch { /* the badge is optional */ }
 }
 
-function updateJobBadge(activeJobs = null) {
-  const active = (activeJobs || state.jobs).filter((job: any) => ["queued", "running"].includes(job.status));
-  const badge = $("#activeJobBadge");
+function updateJobBadge(activeJobs: AppJob[] | null = null) {
+  const active = (activeJobs || state.jobs).filter((job: AppJob) => ["queued", "running"].includes(job.status));
+  const badge = $<HTMLSpanElement>("#activeJobBadge");
   badge.hidden = !active.length;
   badge.textContent = active.length ? `${active.length} 進行中` : "";
 }
 
 function renderJobs() {
-  const list = $("#jobCenterList");
+  const list = $<HTMLDivElement>("#jobCenterList");
   list.replaceChildren();
-  const missing: any = [];
+  const missing: string[] = [];
   if (!state.config.transcription_available) missing.push("轉錄");
   if (!state.config.ai_available) missing.push("翻譯、摘要與小節");
-  $("#jobCenterNote").textContent = missing.length
+  $<HTMLParagraphElement>("#jobCenterNote").textContent = missing.length
     ? `尚未設定 ${missing.join("、")}所需的服務金鑰，這些工作不會啟動；網址匯入仍可在背景下載。`
     : "關閉頁面後，工作仍會繼續執行。";
   if (!state.jobs.length) {
@@ -4623,7 +5398,7 @@ function renderJobs() {
     list.append(empty);
     return;
   }
-  state.jobs.forEach((job: any) => {
+  state.jobs.forEach((job: AppJob) => {
     const row = document.createElement("article");
     row.className = `job-row ${job.status}`;
     row.setAttribute("role", "listitem");
@@ -4659,7 +5434,7 @@ function renderJobs() {
       open.textContent = "開啟影片";
       open.addEventListener("click", () => {
         closeJobCenter();
-        openVideo(job.video_id).catch((error) => notify(error.message));
+        openVideo(job.video_id).catch((error: unknown) => notify((error as Error).message));
       });
       actions.append(open);
     }
@@ -4679,7 +5454,7 @@ function renderJobs() {
       copy.textContent = "開啟字幕副本";
       copy.addEventListener("click", () => {
         closeJobCenter();
-        openVideo(copyId).catch((error) => notify(error.message));
+        openVideo(copyId).catch((error: unknown) => notify((error as Error).message));
       });
       actions.append(copy);
     }
@@ -4694,7 +5469,7 @@ function renderJobs() {
         try {
           await openVideo(job.video_id);
           await openTranslationPreview(job.video_id, previewId, true);
-        } catch (error: any) { notify(error.message); }
+        } catch (error: unknown) { notify((error as Error).message); }
       });
       actions.append(review);
     }
@@ -4724,42 +5499,42 @@ function renderJobs() {
   });
 }
 
-async function jobAction(jobId: any, action: any) {
+async function jobAction(jobId: string, action: string) {
   try {
     await request(`/api/jobs/${jobId}/${action}`, { method: "POST" });
     notify(action === "cancel" ? "已送出取消要求；工作會在下一個階段邊界停止" : "已重新排入工作");
     await refreshJobs();
     if (state.video) await refreshProcessingStatus();
-  } catch (error: any) {
-    notify(error.message);
+  } catch (error: unknown) {
+    notify((error as Error).message);
   }
 }
 
-function renderProcessingStatus(job: any) {
+function renderProcessingStatus(job: AppJob | null) {
   const active = Boolean(job && ["queued", "running"].includes(job.status));
   const aiUnavailable = !state.config.ai_available;
   const transcriptionUnavailable = !state.config.transcription_available;
-  $("#processVideoButton").disabled = !state.video?.has_media || aiUnavailable || transcriptionUnavailable || active;
-  $("#processVideoButton").title = transcriptionUnavailable
+  $<HTMLButtonElement>("#processVideoButton").disabled = !state.video?.has_media || aiUnavailable || transcriptionUnavailable || active;
+  $<HTMLButtonElement>("#processVideoButton").title = transcriptionUnavailable
     ? TRANSCRIPTION_KEY_HINT
     : aiUnavailable
       ? AI_KEY_HINT
       : active ? "背景工作處理中" : "背景執行轉錄、翻譯、摘要與小節生成，可離開頁面稍後查看";
-  $("#transcribeFromMenuButton").disabled = !state.video?.has_media || active || transcriptionUnavailable;
-  $("#transcribeButton").disabled = !state.video?.has_media || active || transcriptionUnavailable;
-  $("#transcribeButton").title = transcriptionUnavailable ? TRANSCRIPTION_KEY_HINT : "需要 FFmpeg 與轉錄服務金鑰";
-  $("#translateButton").disabled = !activeSegments().length || active || aiUnavailable;
-  $("#translateButton").title = aiUnavailable ? AI_KEY_HINT : "";
-  $("#translateMenuButton").disabled = !activeSegments().length || active || aiUnavailable;
-  $("#translateMenuButton").title = aiUnavailable ? AI_KEY_HINT : "";
-  $("#importTranscriptMenuButton").disabled = !state.video || active;
-  $("#batchEditMenuButton").disabled = !activeSegments().length || active;
-  $("#subtitleRevisionMenuButton").disabled = !state.video || active;
-  $("#exportMenuButton").disabled = !state.video;
-  $("#generateSummaryButton").disabled = !state.config.ai_available || !activeSegments().length;
-  $("#refetchVideoButton").disabled = !state.video?.source_url || active;
-  $("#embedCaptionsButton").disabled = !state.video?.has_media || !activeSegments().length || active;
-  $("#deleteVideoButton").disabled = active;
+  $<HTMLButtonElement>("#transcribeFromMenuButton").disabled = !state.video?.has_media || active || transcriptionUnavailable;
+  $<HTMLButtonElement>("#transcribeButton").disabled = !state.video?.has_media || active || transcriptionUnavailable;
+  $<HTMLButtonElement>("#transcribeButton").title = transcriptionUnavailable ? TRANSCRIPTION_KEY_HINT : "需要 FFmpeg 與轉錄服務金鑰";
+  $<HTMLButtonElement>("#translateButton").disabled = !activeSegments().length || active || aiUnavailable;
+  $<HTMLButtonElement>("#translateButton").title = aiUnavailable ? AI_KEY_HINT : "";
+  $<HTMLButtonElement>("#translateMenuButton").disabled = !activeSegments().length || active || aiUnavailable;
+  $<HTMLButtonElement>("#translateMenuButton").title = aiUnavailable ? AI_KEY_HINT : "";
+  $<HTMLButtonElement>("#importTranscriptMenuButton").disabled = !state.video || active;
+  $<HTMLButtonElement>("#batchEditMenuButton").disabled = !activeSegments().length || active;
+  $<HTMLButtonElement>("#subtitleRevisionMenuButton").disabled = !state.video || active;
+  $<HTMLButtonElement>("#exportMenuButton").disabled = !state.video;
+  $<HTMLButtonElement>("#generateSummaryButton").disabled = !state.config.ai_available || !activeSegments().length;
+  $<HTMLButtonElement>("#refetchVideoButton").disabled = !state.video?.source_url || active;
+  $<HTMLButtonElement>("#embedCaptionsButton").disabled = !state.video?.has_media || !activeSegments().length || active;
+  $<HTMLButtonElement>("#deleteVideoButton").disabled = active;
 }
 
 async function refreshProcessingStatus() {
@@ -4767,7 +5542,7 @@ async function refreshProcessingStatus() {
   if (!videoId || state.jobPolling) return;
   state.jobPolling = true;
   try {
-    const payload : any = await request(`/api/videos/${videoId}/job`);
+    const payload = await request<AppJobResponse>(`/api/videos/${videoId}/job`);
     if (state.video?.id !== videoId) return;
     const previous = state.currentJob;
     state.currentJob = payload.job;
@@ -4775,30 +5550,30 @@ async function refreshProcessingStatus() {
     const terminal = state.currentJob
       && ["completed", "failed", "cancelled"].includes(state.currentJob.status);
     const changedToTerminal = terminal && (
-      previous?.id !== state.currentJob.id || ["queued", "running"].includes(previous?.status)
+      previous?.id !== state.currentJob!.id || ["queued", "running"].includes(previous?.status!)
     );
-    if (changedToTerminal && !state.refreshedJobIds.has(state.currentJob.id)) {
-      state.refreshedJobIds.add(state.currentJob.id);
+    if (changedToTerminal && !state.refreshedJobIds.has(state.currentJob!.id)) {
+      state.refreshedJobIds.add(state.currentJob!.id);
       await refreshVideos(videoId, { saveProgress: false });
       // An open reading dialog would otherwise keep showing the previous assets.
-      if ($("#readingDialog").open && state.video?.id === videoId) await openReading();
-      const previewId = state.currentJob.kind === "translate_preview"
-        ? state.currentJob.checkpoint?.translation_preview_id : null;
-      if (state.currentJob.status === "completed" && previewId) {
+      if ($<HTMLDialogElement>("#readingDialog").open && state.video?.id === videoId) await openReading();
+      const previewId = state.currentJob!.kind === "translate_preview"
+        ? state.currentJob!.checkpoint?.translation_preview_id : null;
+      if (state.currentJob!.status === "completed" && previewId) {
         await openTranslationPreview(videoId, previewId);
       }
     }
-  } catch (_: any) { /* Polling errors should not interrupt playback. */ }
+  } catch { /* Polling errors should not interrupt playback. */ }
   finally { state.jobPolling = false; }
 }
 
 /** Which caption formats the current container can actually hold (G12). */
-const CAPTION_FORMAT_LABELS: any = { srt: "SRT", vtt: "WebVTT", ass: "ASS" };
-const CAPTION_LANGUAGE_LABELS: any = { original: "原文", translated: "中文", bilingual: "雙語" };
-const CAPTION_CONTAINER_FORMATS: any = {
+const CAPTION_FORMAT_LABELS: Record<string, string> = { srt: "SRT", vtt: "WebVTT", ass: "ASS" };
+const CAPTION_LANGUAGE_LABELS: Record<string, string> = { original: "原文", translated: "中文", bilingual: "雙語" };
+const CAPTION_CONTAINER_FORMATS: Record<string, string[]> = {
   ".mp4": ["srt"], ".m4v": ["srt"], ".mov": ["srt"], ".mkv": ["srt", "vtt", "ass"],
 };
-const CAPTION_OUTPUT_MODES: any = {
+const CAPTION_OUTPUT_MODES: Record<string, AppCaptionOutputMode> = {
   embed: {
     title: "建立內嵌字幕副本",
     subtitle: "輸出成一部新的字幕影片，原影片不會被修改。",
@@ -4812,7 +5587,7 @@ const CAPTION_OUTPUT_MODES: any = {
 };
 
 function captionFormatSupport() {
-  const extension = `.${(state.video?.filename || "").split(".").pop().toLowerCase()}`;
+  const extension = `.${(state.video?.filename || "").split(".").pop()!.toLowerCase()}`;
   return { extension, formats: CAPTION_CONTAINER_FORMATS[extension] || [] };
 }
 
@@ -4826,13 +5601,13 @@ function openCaptionOutput(mode = "embed") {
   state.captionOutputMode = CAPTION_OUTPUT_MODES[mode] ? mode : "embed";
   const config = CAPTION_OUTPUT_MODES[state.captionOutputMode];
   const support = captionFormatSupport();
-  $("#captionOutputTitle").textContent = config.title;
-  $("#captionOutputSubtitle").textContent = config.subtitle;
-  $("#captionOutputSubmit").textContent = config.submit;
-  $("#captionOutputLanguage").value = captionLanguageDefault();
-  const formatSelect = $("#captionOutputFormat");
+  $<HTMLHeadingElement>("#captionOutputTitle").textContent = config.title;
+  $<HTMLParagraphElement>("#captionOutputSubtitle").textContent = config.subtitle;
+  $<HTMLButtonElement>("#captionOutputSubmit").textContent = config.submit;
+  $<HTMLSelectElement>("#captionOutputLanguage").value = captionLanguageDefault();
+  const formatSelect = $<HTMLSelectElement>("#captionOutputFormat");
   formatSelect.replaceChildren();
-  support.formats.forEach((value: any) => {
+  support.formats.forEach((value: string) => {
     const option = document.createElement("option");
     option.value = value;
     option.textContent = CAPTION_FORMAT_LABELS[value] || value;
@@ -4842,19 +5617,19 @@ function openCaptionOutput(mode = "embed") {
   // Always land on a format the container can actually hold.
   formatSelect.value = support.formats.includes(preferred) ? preferred : (support.formats[0] || "");
   formatSelect.disabled = !support.formats.length;
-  $("#captionOutputSubmit").disabled = !support.formats.length;
+  $<HTMLButtonElement>("#captionOutputSubmit").disabled = !support.formats.length;
   renderCaptionOutputNote();
-  openDialogById("#captionOutputDialog", state.captionOutputMode === "export" ? $("#exportCaptionsJobButton") : $("#embedCaptionsButton"));
+  openDialogById("#captionOutputDialog", state.captionOutputMode === "export" ? $<HTMLButtonElement>("#exportCaptionsJobButton") : $<HTMLButtonElement>("#embedCaptionsButton"));
 }
 
 function renderCaptionOutputNote() {
   const support = captionFormatSupport();
-  const parts: any = [];
+  const parts: string[] = [];
   if (!support.formats.length) {
     parts.push(`目前容器（${support.extension || "未知"}）不支援寫入字幕，支援 MP4、M4V、MOV 與 MKV。`);
   } else {
     parts.push("支援容器：MKV 可選 SRT、WebVTT、ASS；MP4、M4V 與 MOV 只支援 SRT。");
-    const chosen = $("#captionOutputFormat").value;
+    const chosen = $<HTMLSelectElement>("#captionOutputFormat").value;
     if (chosen && !support.formats.includes(chosen)) {
       parts.push(`${CAPTION_FORMAT_LABELS[chosen] || chosen} 不適用於這個容器，會改用 ${CAPTION_FORMAT_LABELS[support.formats[0]]}。`);
     } else if (support.formats.length === 1) {
@@ -4867,13 +5642,13 @@ function renderCaptionOutputNote() {
   parts.push(state.captionOutputMode === "export"
     ? "影片本身不會被修改。"
     : "原影片會保留，副本是媒體庫中的另一部影片。");
-  $("#captionOutputNote").textContent = parts.join(" ");
+  $<HTMLParagraphElement>("#captionOutputNote").textContent = parts.join(" ");
 }
 
-async function queueCaptionOutput(mode: any, format: any, language: any) {
+async function queueCaptionOutput(mode: string, format: string, language: string) {
   const support = captionFormatSupport();
   if (!support.formats.includes(format)) {
-    notify(`這個影片容器只能輸出 ${support.formats.map((item: any) => CAPTION_FORMAT_LABELS[item]).join("、") || "不支援寫入字幕"}`);
+    notify(`這個影片容器只能輸出 ${support.formats.map((item: string) => CAPTION_FORMAT_LABELS[item]).join("、") || "不支援寫入字幕"}`);
     return null;
   }
   const label = CAPTION_LANGUAGE_LABELS[language] || language;
@@ -4886,15 +5661,15 @@ async function queueCaptionOutput(mode: any, format: any, language: any) {
       ? `已排入背景輸出（${label}${CAPTION_FORMAT_LABELS[format]}）；可在「處理工作」下載成品`
       : `已在背景建立${label}字幕副本；完成後可在「處理工作」開啟`);
     return job;
-  } catch (error: any) {
-    notify(error.message);
+  } catch (error: unknown) {
+    notify((error as Error).message);
     return null;
   }
 }
 
 async function submitCaptionOutput() {
-  const format = $("#captionOutputFormat").value;
-  const language = $("#captionOutputLanguage").value;
+  const format = $<HTMLSelectElement>("#captionOutputFormat").value;
+  const language = $<HTMLSelectElement>("#captionOutputLanguage").value;
   await queueCaptionOutput(state.captionOutputMode || "embed", format, language);
   closeDialogById("#captionOutputDialog");
 }
@@ -4904,45 +5679,45 @@ async function startVideoProcessing() {
   if (!state.config.transcription_available) return notify(TRANSCRIPTION_KEY_HINT);
   if (!state.config.ai_available) return notify(AI_KEY_HINT);
   if (activeSegments().length && !window.confirm("重新處理會以新的轉錄取代現有字幕，再翻譯並產生摘要與 AI 小節；人工小節編修會保留。要繼續嗎？")) return;
-  const selection : any = checkedLanguageSelection("video");
+  const selection = checkedLanguageSelection("video");
   if (!selection) return;
   try {
-    const result : any = await request(`/api/videos/${state.video.id}/process`, {
+    const result = await request<AppJobResponse>(`/api/videos/${state.video!.id}/process`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ language_selection: selection }),
     });
     state.currentJob = result.job;
     renderProcessingStatus(state.currentJob);
     notify("背景處理已開始；你可以離開頁面稍後回來查看");
-  } catch (error: any) { notify(error.message); }
+  } catch (error: unknown) { notify((error as Error).message); }
 }
 
 async function toggleFavorite() {
   if (!state.video) return;
   try {
     await updateVideo({ favorite: !state.video.favorite }, state.video.favorite ? "已從我的最愛移除" : "已加入我的最愛");
-    $("#favoriteButton").textContent = state.video.favorite ? "★" : "☆";
-    $("#favoriteButton").setAttribute("aria-pressed", String(state.video.favorite));
-    $("#favoriteButton").title = state.video.favorite ? "移除我的最愛" : "加入我的最愛";
-  } catch (_: any) { /* The shared updater reports the error. */ }
+    $<HTMLButtonElement>("#favoriteButton").textContent = state.video.favorite ? "★" : "☆";
+    $<HTMLButtonElement>("#favoriteButton").setAttribute("aria-pressed", String(state.video.favorite));
+    $<HTMLButtonElement>("#favoriteButton").title = state.video.favorite ? "移除我的最愛" : "加入我的最愛";
+  } catch { /* The shared updater reports the error. */ }
 }
 
 function schedulePlaybackProgress() {
-  if (!state.video || $("#videoPlayer").hidden) return;
-  clearTimeout(state.progressTimer);
+  if (!state.video || $<HTMLVideoElement>("#videoPlayer").hidden) return;
+  clearTimeout(state.progressTimer!);
   state.progressTimer = setTimeout(() => {
     persistPlaybackProgress();
   }, 1400);
 }
 
 function persistPlaybackProgress() {
-  clearTimeout(state.progressTimer);
+  clearTimeout(state.progressTimer!);
   const videoId = state.video?.id;
-  const player = $("#videoPlayer");
+  const player = $<HTMLVideoElement>("#videoPlayer");
   if (!videoId || player.hidden) return;
   const milliseconds = Math.max(0, Math.floor(player.currentTime * 1000));
-  if (Math.abs(milliseconds - Number(state.video.last_played_ms || 0)) < 1000) return;
-  state.video.last_played_ms = milliseconds;
+  if (Math.abs(milliseconds - Number(state.video!.last_played_ms || 0)) < 1000) return;
+  state.video!.last_played_ms = milliseconds;
   request(`/api/videos/${videoId}`, {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ last_played_ms: milliseconds }),
@@ -4951,29 +5726,29 @@ function persistPlaybackProgress() {
 
 function cycleCaptionMode() {
   const modes = ["none", "translated", "bilingual"];
-  const select = $("#captionModeSelect");
+  const select = $<HTMLSelectElement>("#captionModeSelect");
   selectPlayerCaptionMode(modes[(modes.indexOf(select.value) + 1) % modes.length]);
 }
 
 function syncCaptionModeButtons() {
-  document.querySelectorAll("[data-caption-mode]").forEach((button: any) => {
-    const selected = button.dataset.captionMode === $("#captionModeSelect").value;
+  document.querySelectorAll<HTMLElement>("[data-caption-mode]").forEach((button) => {
+    const selected = button.dataset.captionMode === $<HTMLSelectElement>("#captionModeSelect").value;
     button.setAttribute("aria-pressed", String(selected));
   });
 }
 
-function selectDockTab(name: any) {
+function selectDockTab(name: string) {
   [["ask", "#dockTabAsk", "#assistantCard"], ["chapters", "#dockTabChapters", "#chaptersCard"], ["style", "#dockTabStyle", "#settingsCard"]].forEach(([tab, id, panel]) => {
     const selected = name === tab;
     $(panel).hidden = !selected;
     $(id).setAttribute("aria-selected", String(selected));
     $(id).tabIndex = selected ? 0 : -1;
   });
-  $("#chaptersButton").setAttribute("aria-expanded", String(name === "chapters" && !$("#studyView").classList.contains("assistant-collapsed")));
+  $<HTMLButtonElement>("#chaptersButton").setAttribute("aria-expanded", String(name === "chapters" && !$("#studyView").classList.contains("assistant-collapsed")));
   if (name === "chapters") void chapterController.load();
 }
 
-function toggleAskAiPanel(open: any = null, tab = "ask") {
+function toggleAskAiPanel(open: boolean | null = null, tab: string = "ask") {
   const studyView = $("#studyView");
   const shouldOpen = open === null ? studyView.classList.contains("assistant-collapsed") : Boolean(open);
   if (shouldOpen) {
@@ -4982,32 +5757,32 @@ function toggleAskAiPanel(open: any = null, tab = "ask") {
   }
   studyView.classList.toggle("assistant-collapsed", !shouldOpen);
   document.body.classList.toggle("ask-ai-open", shouldOpen);
-  $("#askAiToggleButton").setAttribute("aria-expanded", String(shouldOpen));
-  $("#askAiToggleButton").title = shouldOpen ? "關閉 Ask AI" : "開啟 Ask AI";
-  $("#chaptersButton").setAttribute("aria-expanded", String(shouldOpen && !$("#chaptersCard").hidden));
+  $<HTMLButtonElement>("#askAiToggleButton").setAttribute("aria-expanded", String(shouldOpen));
+  $<HTMLButtonElement>("#askAiToggleButton").title = shouldOpen ? "關閉 Ask AI" : "開啟 Ask AI";
+  $<HTMLButtonElement>("#chaptersButton").setAttribute("aria-expanded", String(shouldOpen && !$("#chaptersCard").hidden));
   if (shouldOpen) {
-    (tab === "style" ? $("#dockTabStyle") : tab === "chapters" ? $("#dockTabChapters") : $("#questionInput")).focus({ preventScroll: true });
+    (tab === "style" ? $<HTMLButtonElement>("#dockTabStyle") : tab === "chapters" ? $<HTMLButtonElement>("#dockTabChapters") : $<HTMLTextAreaElement>("#questionInput")).focus({ preventScroll: true });
   } else {
     // Closing the panel puts the focus back where the panel was opened, so a
     // keyboard user is never left in the middle of a hidden area.
-    $("#askAiToggleButton").focus({ preventScroll: true });
+    $<HTMLButtonElement>("#askAiToggleButton").focus({ preventScroll: true });
   }
 }
 
 function toggleSidebar() {
   if (window.matchMedia("(max-width: 860px)").matches) {
     const expanded = document.body.classList.toggle("library-open");
-    $("#mobileLibraryButton").setAttribute("aria-expanded", String(expanded));
+    $<HTMLButtonElement>("#mobileLibraryButton").setAttribute("aria-expanded", String(expanded));
     return;
   }
   const collapsed = document.body.classList.toggle("sidebar-collapsed");
-  $("#sidebarToggleButton").setAttribute("aria-expanded", String(!collapsed));
-  $("#sidebarToggleButton").setAttribute("aria-label", collapsed ? "展開媒體庫" : "收合媒體庫");
-  $("#sidebarToggleButton").title = collapsed ? "展開媒體庫" : "收合媒體庫";
+  $<HTMLButtonElement>("#sidebarToggleButton").setAttribute("aria-expanded", String(!collapsed));
+  $<HTMLButtonElement>("#sidebarToggleButton").setAttribute("aria-label", collapsed ? "展開媒體庫" : "收合媒體庫");
+  $<HTMLButtonElement>("#sidebarToggleButton").title = collapsed ? "展開媒體庫" : "收合媒體庫";
 }
 
-function renderChatPlaceholder(text: any, options: any = {}) {
-  $("#chatMessages").replaceChildren();
+function renderChatPlaceholder(text: string, options: { retry?: boolean } = {}) {
+  $<HTMLDivElement>("#chatMessages").replaceChildren();
   if (!text) { updateAskPanelDensity(); return; }
   const welcome = document.createElement("div");
   welcome.className = "assistant-welcome";
@@ -5024,19 +5799,19 @@ function renderChatPlaceholder(text: any, options: any = {}) {
     retry.addEventListener("click", () => loadChatHistory(state.video?.id));
     welcome.append(retry);
   }
-  $("#chatMessages").append(welcome);
+  $<HTMLDivElement>("#chatMessages").append(welcome);
   updateAskPanelDensity();
 }
 
-async function loadChatHistory(videoId: any) {
+async function loadChatHistory(videoId: string | null | undefined) {
   // A first question can start before the background history fetch finishes.
   const token = state.chatToken;
   let loaded = true;
   try {
-    const payload : any = await request(`/api/videos/${videoId}/chat`);
+    const payload = await request<AppChatHistoryResponse>(`/api/videos/${videoId}/chat`);
     if (state.video?.id !== videoId || token !== state.chatToken) return;
     state.chatHistory = payload.messages || [];
-  } catch (_: any) {
+  } catch {
     if (state.video?.id !== videoId || token !== state.chatToken) return;
     // A failed load is not an empty conversation, and it must not look like one.
     loaded = false;
@@ -5051,8 +5826,8 @@ async function loadChatHistory(videoId: any) {
     renderChatPlaceholder(activeSegments().length ? "" : "匯入字幕後，就可以開始詢問影片內容。");
     return;
   }
-  $("#chatMessages").replaceChildren();
-  state.chatHistory.forEach((message: any) => {
+  $<HTMLDivElement>("#chatMessages").replaceChildren();
+  state.chatHistory.forEach((message: AppChatMessage) => {
     addChatMessage(message.role, message.content, {
       sources: message.sources, webSources: message.web_sources,
       context: message.context, metadata: message.metadata,
@@ -5068,36 +5843,36 @@ async function clearChatHistory() {
   // failed delete never looks like a conversation that is really gone.
   try {
     await request(`/api/videos/${videoId}/chat`, { method: "DELETE" });
-  } catch (error: any) {
-    notify(`清除失敗，這些對話仍然存在：${error.message}`);
+  } catch (error: unknown) {
+    notify(`清除失敗，這些對話仍然存在：${(error as Error).message}`);
     return;
   }
   state.chatHistory = [];
   state.chatToken += 1;
   renderChatPlaceholder(activeSegments().length ? "" : "匯入字幕後，就可以開始詢問影片內容。");
-  $("#questionInput").value = "";
+  $<HTMLTextAreaElement>("#questionInput").value = "";
 }
 
-function bindPanelResize(handle: any, onResize: any, reverseKeyboard = false) {
-  let activePointer: any = null;
-  handle.addEventListener("pointerdown", (event: any) => {
+function bindPanelResize(handle: HTMLElement, onResize: (clientX: number) => void, reverseKeyboard: boolean = false) {
+  let activePointer: number | null = null;
+  handle.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     event.preventDefault();
     activePointer = event.pointerId;
     handle.setPointerCapture(activePointer);
     document.body.classList.add("resizing-panel");
   });
-  handle.addEventListener("pointermove", (event: any) => {
+  handle.addEventListener("pointermove", (event) => {
     if (event.pointerId === activePointer) onResize(event.clientX);
   });
-  const finish = (event: any) => {
+  const finish = (event: PointerEvent) => {
     if (event.pointerId !== activePointer) return;
     activePointer = null;
     document.body.classList.remove("resizing-panel");
   };
   handle.addEventListener("pointerup", finish);
   handle.addEventListener("pointercancel", finish);
-  handle.addEventListener("keydown", (event: any) => {
+  handle.addEventListener("keydown", (event) => {
     if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
     event.preventDefault();
     const direction = event.key === "ArrowRight" ? 1 : -1;
@@ -5105,18 +5880,18 @@ function bindPanelResize(handle: any, onResize: any, reverseKeyboard = false) {
   });
 }
 
-function changeVideoByOffset(offset: any) {
+function changeVideoByOffset(offset: number) {
   const videos = visibleLibraryVideos();
-  const index = videos.findIndex((video: any) => video.id === state.video?.id);
+  const index = videos.findIndex((video: AppVideo) => video.id === state.video?.id);
   const next = videos[index + offset];
-  if (next) openVideo(next.id).catch((error) => notify(error.message));
+  if (next) openVideo(next.id).catch((error: unknown) => notify((error as Error).message));
 }
 
 const SEEK_STEPS = [5, 10, 20, 40];
 const SEEK_ACCELERATION_MS = 1200;
 const seekAcceleration = { key: "", count: 0, at: 0 };
 
-function seekStep(key: any) {
+function seekStep(key: string) {
   const now = Date.now();
   if (seekAcceleration.key !== key || now - seekAcceleration.at > SEEK_ACCELERATION_MS) {
     seekAcceleration.count = 0;
@@ -5128,8 +5903,8 @@ function seekStep(key: any) {
   return step;
 }
 
-function changePlaybackRate(delta: any) {
-  const player = $("#videoPlayer");
+function changePlaybackRate(delta: number) {
+  const player = $<HTMLVideoElement>("#videoPlayer");
   if (player.hidden) return;
   const rate = Math.min(3, Math.max(0.25, Math.round((player.playbackRate + delta) * 100) / 100));
   if (rate === player.playbackRate) return;
@@ -5137,9 +5912,9 @@ function changePlaybackRate(delta: any) {
   notify(`播放速度 ${rate}×`);
 }
 
-function handleShortcuts(event: any) {
+function handleShortcuts(event: KeyboardEvent) {
   if (event.isComposing || event.defaultPrevented || $("#authGate").hidden === false) return;
-  const target : any = event.target;
+  const target = event.target as HTMLElement | null;
   const typing = target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
   const key = event.key.toLowerCase();
   if ((event.metaKey || event.ctrlKey) && key === "b") {
@@ -5152,12 +5927,12 @@ function handleShortcuts(event: any) {
   // A dialog owns the keyboard: it must not also play, seek or switch videos
   // behind the window the user is working in (G13).
   if (anyDialogOpen() && event.key !== "Escape") return;
-  const player = $("#videoPlayer");
+  const player = $<HTMLVideoElement>("#videoPlayer");
   if (event.code === "Space" && !player.hidden) { event.preventDefault(); player.paused ? player.play().catch(() => {}) : player.pause(); return; }
   if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && !player.hidden) {
     event.preventDefault();
     const step = seekStep(event.key);
-    const target : any = player.currentTime + (event.key === "ArrowRight" ? step : -step);
+    const target = player.currentTime + (event.key === "ArrowRight" ? step : -step);
     const limit = Number.isFinite(player.duration) ? player.duration : target;
     player.currentTime = Math.min(limit, Math.max(0, target));
     return;
@@ -5165,14 +5940,14 @@ function handleShortcuts(event: any) {
   if (/^[0-9]$/.test(event.key) && !player.hidden && Number.isFinite(player.duration)) {
     player.currentTime = player.duration * Number(event.key) / 10; return;
   }
-  if (event.key === "?" ) { openDialogById("#shortcutsDialog", $("#openShortcutsButton")); return; }
+  if (event.key === "?" ) { openDialogById("#shortcutsDialog", $<HTMLButtonElement>("#openShortcutsButton")); return; }
   if (key === "p") return changeVideoByOffset(-1);
   if (key === "n") return changeVideoByOffset(1);
   if (key === "c") return cycleCaptionMode();
   if (key === "r" && state.video) return reloadSubtitles();
   if (key === "m" && !player.hidden) { player.muted = !player.muted; return; }
   if (key === "f" && !player.hidden) {
-    if (document.fullscreenElement) document.exitFullscreen?.(); else $("#playerWrap").requestFullscreen?.();
+    if (document.fullscreenElement) document.exitFullscreen?.(); else $<HTMLDivElement>("#playerWrap").requestFullscreen?.();
     return;
   }
   if (key === "t") { $("#studyView").classList.toggle("theater-mode"); return; }
@@ -5181,39 +5956,39 @@ function handleShortcuts(event: any) {
 }
 
 function wireEvents() {
-  $("#newVideoButton").addEventListener("click", () => showUrlImportDialog());
-  $("#emptyCreateButton").addEventListener("click", () => showUrlImportDialog());
-  $("#emptyUrlImportButton").addEventListener("click", () => showUrlImportDialog());
-  $("#urlImportTab").addEventListener("click", () => switchAddVideoTab("url"));
-  $("#fileUploadTab").addEventListener("click", () => switchAddVideoTab("file"));
-  $("#chooseUploadFileButton").addEventListener("click", () => $("#videoFileInput").click());
-  $("#videoFileInput").addEventListener("change", (event: any) => {
-    const file = event.target.files[0];
+  $<HTMLButtonElement>("#newVideoButton").addEventListener("click", () => showUrlImportDialog());
+  $<HTMLButtonElement>("#emptyCreateButton").addEventListener("click", () => showUrlImportDialog());
+  $<HTMLButtonElement>("#emptyUrlImportButton").addEventListener("click", () => showUrlImportDialog());
+  $<HTMLButtonElement>("#urlImportTab").addEventListener("click", () => switchAddVideoTab("url"));
+  $<HTMLButtonElement>("#fileUploadTab").addEventListener("click", () => switchAddVideoTab("file"));
+  $<HTMLButtonElement>("#chooseUploadFileButton").addEventListener("click", () => $<HTMLInputElement>("#videoFileInput").click());
+  $<HTMLInputElement>("#videoFileInput").addEventListener("change", (event) => {
+    const file = (event.target as HTMLInputElement).files![0];
     $("#selectedFileName").textContent = file ? `${file.name} · ${formatFileSize(file.size)}` : "MP4、MOV、WebM 等格式";
     const maxBytes = Number(state.config.max_upload_bytes || 2 * 1024 ** 3);
     const tooLarge = file && file.size > maxBytes;
-    $("#uploadVideoButton").disabled = !file || tooLarge;
-    $("#uploadStatus").hidden = !tooLarge;
-    $("#uploadStatus").textContent = tooLarge ? `檔案超過上傳上限（${Math.floor(maxBytes / 1024 ** 3)} GB），請選擇較小的影片。` : "";
+    $<HTMLButtonElement>("#uploadVideoButton").disabled = !file || tooLarge;
+    $<HTMLDivElement>("#uploadStatus").hidden = !tooLarge;
+    $<HTMLDivElement>("#uploadStatus").textContent = tooLarge ? `檔案超過上傳上限（${Math.floor(maxBytes / 1024 ** 3)} GB），請選擇較小的影片。` : "";
   });
-  $("#transcriptionLanguageSelect").addEventListener("change", () => {
+  $<HTMLSelectElement>("#transcriptionLanguageSelect").addEventListener("change", () => {
     state.importLanguage = languageSelectionFrom("import");
     updatePlaylistConfirmationOptions();
   });
-  $("#urlImportFolderSelect").addEventListener("change", updatePlaylistConfirmationOptions);
-  $("#importLanguageMode").addEventListener("change", () => {
+  $<HTMLSelectElement>("#urlImportFolderSelect").addEventListener("change", updatePlaylistConfirmationOptions);
+  $<HTMLSelectElement>("#importLanguageMode").addEventListener("change", () => {
     state.importLanguage = languageSelectionFrom("import");
     renderLanguagePicker("import", state.importLanguage);
   });
-  $("#addImportLanguageCandidateButton").addEventListener("click", addImportLanguageCandidate);
-  $("#processingLanguageSelect").addEventListener("change", () => {
-    if (state.video && $("#processingLanguageMode").value === "fixed") saveLanguageSelection();
+  $<HTMLButtonElement>("#addImportLanguageCandidateButton").addEventListener("click", addImportLanguageCandidate);
+  $<HTMLSelectElement>("#processingLanguageSelect").addEventListener("change", () => {
+    if (state.video && $<HTMLSelectElement>("#processingLanguageMode").value === "fixed") saveLanguageSelection();
   });
-  $("#processingLanguageMode").addEventListener("change", (event: any) => {
-    if (event.target.value === "candidates") {
+  $<HTMLSelectElement>("#processingLanguageMode").addEventListener("change", (event) => {
+    if ((event.target as HTMLSelectElement).value === "candidates") {
       const current = state.video?.language?.ids || [];
       if (current.length < 2) {
-        const fallback = [$("#processingLanguageSelect").value, "en"].filter(
+        const fallback = [$<HTMLSelectElement>("#processingLanguageSelect").value, "en"].filter(
           (value, index, list) => value && list.indexOf(value) === index,
         );
         return saveLanguageSelection(fallback.slice(0, 2));
@@ -5221,88 +5996,88 @@ function wireEvents() {
     }
     saveLanguageSelection();
   });
-  $("#addLanguageCandidateButton").addEventListener("click", addLanguageCandidate);
-  $("#fileUploadForm").addEventListener("submit", (event: any) => {
+  $<HTMLButtonElement>("#addLanguageCandidateButton").addEventListener("click", addLanguageCandidate);
+  $<HTMLFormElement>("#fileUploadForm").addEventListener("submit", (event) => {
     event.preventDefault();
-    uploadVideo($("#videoFileInput").files[0]);
+    uploadVideo($<HTMLInputElement>("#videoFileInput").files![0]);
   });
-  $("#cancelUrlImportButton").addEventListener("click", () => {
+  $<HTMLButtonElement>("#cancelUrlImportButton").addEventListener("click", () => {
     state.uploadTargetId = null;
-    $("#videoUrlDialog").close();
+    $<HTMLDialogElement>("#videoUrlDialog").close();
   });
-  $("#closeAddVideoButton").addEventListener("click", () => {
+  $<HTMLButtonElement>("#closeAddVideoButton").addEventListener("click", () => {
     state.uploadTargetId = null;
-    $("#videoUrlDialog").close();
+    $<HTMLDialogElement>("#videoUrlDialog").close();
   });
-  $("#videoUrlDialog").addEventListener("cancel", (event: any) => {
-    if ($("#cancelUrlImportButton").disabled) event.preventDefault();
+  $<HTMLDialogElement>("#videoUrlDialog").addEventListener("cancel", (event) => {
+    if ($<HTMLButtonElement>("#cancelUrlImportButton").disabled) event.preventDefault();
   });
-  $("#videoUrlDialog").addEventListener("close", () => {
+  $<HTMLDialogElement>("#videoUrlDialog").addEventListener("close", () => {
     if (state.playlistImportPreview || state.playlistPreviewRequestUrl) discardPlaylistImportPreview();
     else state.playlistPreviewRequestToken += 1;
   });
-  $("#videoUrlInput").addEventListener("input", () => {
-    const value = $("#videoUrlInput").value.trim();
+  $<HTMLInputElement>("#videoUrlInput").addEventListener("input", () => {
+    const value = $<HTMLInputElement>("#videoUrlInput").value.trim();
     if (state.playlistPreviewRequestUrl && value !== state.playlistPreviewRequestUrl) {
       discardPlaylistImportPreview("播放清單網址已變更，舊預覽已取消；請重新預覽。");
     }
     updateUrlImportModeChoice();
   });
-  $("#urlImportModeSelect").addEventListener("change", () => {
+  $<HTMLSelectElement>("#urlImportModeSelect").addEventListener("change", () => {
     if (state.playlistImportPreview || state.playlistPreviewRequestUrl) discardPlaylistImportPreview();
     updateUrlImportModeChoice();
   });
-  $("#playlistSearchInput").addEventListener("input", filterPlaylistEntries);
-  $("#selectAllPlaylistEntriesButton").addEventListener("click", () => {
+  $<HTMLInputElement>("#playlistSearchInput").addEventListener("input", filterPlaylistEntries);
+  $<HTMLButtonElement>("#selectAllPlaylistEntriesButton").addEventListener("click", () => {
     if (state.playlistImportSubmitting) return;
-    state.playlistEntryNodes.forEach(({ id, checkbox, node, selectable }: any) => {
+    state.playlistEntryNodes.forEach(({ id, checkbox, node, selectable }: AppPlaylistEntryNode) => {
       if (!selectable || node.hidden) return;
       checkbox.checked = true;
       state.playlistSelectedIds.add(id);
     });
     updatePlaylistSelectionCount();
   });
-  $("#deselectAllPlaylistEntriesButton").addEventListener("click", () => {
+  $<HTMLButtonElement>("#deselectAllPlaylistEntriesButton").addEventListener("click", () => {
     if (state.playlistImportSubmitting) return;
-    state.playlistEntryNodes.forEach(({ id, checkbox }: any) => {
+    state.playlistEntryNodes.forEach(({ id, checkbox }: AppPlaylistEntryNode) => {
       checkbox.checked = false;
       state.playlistSelectedIds.delete(id);
     });
     updatePlaylistSelectionCount();
   });
-  $("#cancelPlaylistPreviewButton").addEventListener("click", () => {
+  $<HTMLButtonElement>("#cancelPlaylistPreviewButton").addEventListener("click", () => {
     if (state.playlistImportSubmitting) return;
     discardPlaylistImportPreview("已取消播放清單匯入；尚未建立影片或背景工作。");
   });
-  $("#importSelectedPlaylistButton").addEventListener("click", importSelectedPlaylistVideos);
-  $("#videoUrlForm").addEventListener("submit", (event: any) => {
+  $<HTMLButtonElement>("#importSelectedPlaylistButton").addEventListener("click", importSelectedPlaylistVideos);
+  $<HTMLFormElement>("#videoUrlForm").addEventListener("submit", (event) => {
     event.preventDefault();
-    importVideoFromUrl($("#videoUrlInput").value.trim());
+    importVideoFromUrl($<HTMLInputElement>("#videoUrlInput").value.trim());
   });
-  $("#placeholderUploadButton").addEventListener("click", () => showUrlImportDialog("file", state.video?.id || null));
-  $("#importTranscriptButton").addEventListener("click", () => $("#transcriptFileInput").click());
-  $("#transcriptFileInput").addEventListener("change", (event: any) => importTranscript(event.target.files[0]));
-  $("#transcribeButton").addEventListener("click", runTranscription);
-  $("#transcribeFromMenuButton").addEventListener("click", (event: any) => runTranscription(event.currentTarget));
-  $("#processVideoButton").addEventListener("click", startVideoProcessing);
-  $("#translateButton").addEventListener("click", runTranslation);
-  $("#transcriptSearch").addEventListener("input", renderTranscript);
-  $("#videoPlayer").addEventListener("timeupdate", () => {
+  $<HTMLButtonElement>("#placeholderUploadButton").addEventListener("click", () => showUrlImportDialog("file", state.video?.id || null));
+  $<HTMLButtonElement>("#importTranscriptButton").addEventListener("click", () => $<HTMLInputElement>("#transcriptFileInput").click());
+  $<HTMLInputElement>("#transcriptFileInput").addEventListener("change", (event) => importTranscript((event.target as HTMLInputElement).files![0]));
+  $<HTMLButtonElement>("#transcribeButton").addEventListener("click", runTranscription);
+  $<HTMLButtonElement>("#transcribeFromMenuButton").addEventListener("click", (event) => runTranscription(event.currentTarget));
+  $<HTMLButtonElement>("#processVideoButton").addEventListener("click", startVideoProcessing);
+  $<HTMLButtonElement>("#translateButton").addEventListener("click", runTranslation);
+  $<HTMLInputElement>("#transcriptSearch").addEventListener("input", renderTranscript);
+  $<HTMLVideoElement>("#videoPlayer").addEventListener("timeupdate", () => {
     updateAskTimeBadge();
     schedulePlaybackProgress();
   });
-  $("#videoPlayer").addEventListener("pause", schedulePlaybackProgress);
-  $("#videoPlayer").addEventListener("loadedmetadata", async (event: any) => {
-    if (!state.video || !Number.isFinite(event.target.duration)) return;
-    const durationMs = Math.round(event.target.duration * 1000);
+  $<HTMLVideoElement>("#videoPlayer").addEventListener("pause", schedulePlaybackProgress);
+  $<HTMLVideoElement>("#videoPlayer").addEventListener("loadedmetadata", async (event) => {
+    if (!state.video || !Number.isFinite((event.target as HTMLVideoElement).duration)) return;
+    const durationMs = Math.round((event.target as HTMLVideoElement).duration * 1000);
     const videoId = state.video.id;
     applySettings();
-    const updateResume = window.VidoraUpdates ? await window.VidoraUpdates.restorePlayer(event.target) : false;
+    const updateResume = window.VidoraUpdates ? await window.VidoraUpdates.restorePlayer(event.target as HTMLVideoElement) : false;
     if (state.video?.id !== videoId) return;
-    if (event.target.dataset.resumeApplied !== videoId) {
-      event.target.dataset.resumeApplied = videoId;
+    if ((event.target as HTMLVideoElement).dataset.resumeApplied !== videoId) {
+      (event.target as HTMLVideoElement).dataset.resumeApplied = videoId;
       const resumeMs = Number(state.video.last_played_ms || 0);
-      if (!updateResume && resumeMs > 0 && resumeMs < durationMs - 1000) event.target.currentTime = resumeMs / 1000;
+      if (!updateResume && resumeMs > 0 && resumeMs < durationMs - 1000) (event.target as HTMLVideoElement).currentTime = resumeMs / 1000;
     }
     updateAskTimeBadge();
     if (Math.abs(durationMs - (state.video.duration_ms || 0)) < 100) return;
@@ -5311,300 +6086,300 @@ function wireEvents() {
       await request(`/api/videos/${state.video.id}`, {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ duration_ms: durationMs }),
       });
-    } catch (_: any) { /* Playback should remain usable if metadata could not be saved. */ }
+    } catch { /* Playback should remain usable if metadata could not be saved. */ }
   });
-  $("#captionSettingsButton").addEventListener("click", () => toggleAskAiPanel(true, "style"));
-  $("#dockTabAsk").addEventListener("click", () => { selectDockTab("ask"); $("#questionInput").focus({ preventScroll: true }); });
-  $("#dockTabStyle").addEventListener("click", () => selectDockTab("style"));
-  $("#chaptersButton").addEventListener("click", () => toggleAskAiPanel($("#studyView").classList.contains("assistant-collapsed") || $("#chaptersCard").hidden, "chapters"));
-  $("#dockTabChapters").addEventListener("click", () => selectDockTab("chapters"));
+  $<HTMLButtonElement>("#captionSettingsButton").addEventListener("click", () => toggleAskAiPanel(true, "style"));
+  $<HTMLButtonElement>("#dockTabAsk").addEventListener("click", () => { selectDockTab("ask"); $<HTMLTextAreaElement>("#questionInput").focus({ preventScroll: true }); });
+  $<HTMLButtonElement>("#dockTabStyle").addEventListener("click", () => selectDockTab("style"));
+  $<HTMLButtonElement>("#chaptersButton").addEventListener("click", () => toggleAskAiPanel($("#studyView").classList.contains("assistant-collapsed") || ($("#chaptersCard").hidden as boolean), "chapters"));
+  $<HTMLButtonElement>("#dockTabChapters").addEventListener("click", () => selectDockTab("chapters"));
   const dockTabs = [["#dockTabAsk", "ask"], ["#dockTabChapters", "chapters"], ["#dockTabStyle", "style"]];
   dockTabs.forEach(([id], index) => {
-    $(id).addEventListener("keydown", (event: any) => {
+    $(id).addEventListener("keydown", (event) => {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
-      const target : any = event.key === "Home" ? 0 : event.key === "End" ? dockTabs.length - 1
+      const target = event.key === "Home" ? 0 : event.key === "End" ? dockTabs.length - 1
         : (index + (event.key === "ArrowRight" ? 1 : -1) + dockTabs.length) % dockTabs.length;
       selectDockTab(dockTabs[target][1]);
       $(dockTabs[target][0]).focus();
     });
   });
-  $("#settingsToggle").addEventListener("click", (event: any) => {
-    const button : any = event.currentTarget;
+  $<HTMLButtonElement>("#settingsToggle").addEventListener("click", (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
     const expanded = button.getAttribute("aria-expanded") === "true";
     button.setAttribute("aria-expanded", String(!expanded));
-    $("#settingsBody").hidden = expanded;
+    $<HTMLDivElement>("#settingsBody").hidden = expanded;
   });
-  $("#resetCaptionStyleButton").addEventListener("click", resetCaptionStyle);
-  $("#captionModeSelect").addEventListener("change", () => selectPlayerCaptionMode($("#captionModeSelect").value));
-  document.querySelectorAll("[data-caption-mode]").forEach((button: any) => button.addEventListener("click", () => {
-    selectPlayerCaptionMode(button.dataset.captionMode);
+  $<HTMLButtonElement>("#resetCaptionStyleButton").addEventListener("click", resetCaptionStyle);
+  $<HTMLSelectElement>("#captionModeSelect").addEventListener("change", () => selectPlayerCaptionMode($<HTMLSelectElement>("#captionModeSelect").value));
+  document.querySelectorAll<HTMLElement>("[data-caption-mode]").forEach((button) => button.addEventListener("click", () => {
+    selectPlayerCaptionMode(button.dataset.captionMode!);
   }));
-  $("#captionFormatButton").addEventListener("click", () => {
+  $<HTMLButtonElement>("#captionFormatButton").addEventListener("click", () => {
     if (!state.video) return;
     // Presentation only: it must not download a file, touch the playhead, the
     // paused state or the volume (G06).
     const next = state.video.settings.caption_format === "ass" ? "vtt" : "ass";
     state.video.settings = { ...state.video.settings, caption_format: next };
-    $("#captionFormatButton").textContent = next.toUpperCase();
+    $<HTMLButtonElement>("#captionFormatButton").textContent = next.toUpperCase();
     applySettings();
     saveSettings();
     notify(captionPresentation().note);
   });
-  $("#favoriteButton").addEventListener("click", toggleFavorite);
-  $("#askAiToggleButton").addEventListener("click", () => {
+  $<HTMLButtonElement>("#favoriteButton").addEventListener("click", toggleFavorite);
+  $<HTMLButtonElement>("#askAiToggleButton").addEventListener("click", () => {
     const open = !$("#studyView").classList.contains("assistant-collapsed");
     if (open && $("#assistantCard").hidden) {
       selectDockTab("ask");
-      $("#questionInput").focus({ preventScroll: true });
+      $<HTMLTextAreaElement>("#questionInput").focus({ preventScroll: true });
       return;
     }
     toggleAskAiPanel();
   });
-  $("#closeAskAiButton").addEventListener("click", () => toggleAskAiPanel(false));
-  $("#clearChatButton").addEventListener("click", clearChatHistory);
-  $("#removeFrameButton").addEventListener("click", () => clearAskSnapshot());
-  $("#includeFrameInput").addEventListener("change", () => {
-    if ($("#includeFrameInput").checked && !currentAskSnapshot()) clearAskFixedTime();
+  $<HTMLButtonElement>("#closeAskAiButton").addEventListener("click", () => toggleAskAiPanel(false));
+  $<HTMLButtonElement>("#clearChatButton").addEventListener("click", clearChatHistory);
+  $<HTMLButtonElement>("#removeFrameButton").addEventListener("click", () => clearAskSnapshot());
+  $<HTMLInputElement>("#includeFrameInput").addEventListener("change", () => {
+    if ($<HTMLInputElement>("#includeFrameInput").checked && !currentAskSnapshot()) clearAskFixedTime();
   });
-  $("#askTimeBadge").addEventListener("click", () => {
+  $<HTMLButtonElement>("#askTimeBadge").addEventListener("click", () => {
     const fixed = askFixedTime();
     if (fixed !== null) seekTo(fixed);
   });
-  $("#askResetTimeButton").addEventListener("click", () => clearAskFixedTime());
-  $("#newFolderButton").addEventListener("click", createFolder);
-  $("#activeFolderTab").addEventListener("click", async () => {
+  $<HTMLButtonElement>("#askResetTimeButton").addEventListener("click", () => clearAskFixedTime());
+  $<HTMLButtonElement>("#newFolderButton").addEventListener("click", createFolder);
+  $<HTMLButtonElement>("#activeFolderTab").addEventListener("click", async () => {
     if (!state.archived) return;
     state.archived = false; state.currentFolderId = null;
-    try { await refreshVideos(); } catch (error: any) { notify(error.message); }
+    try { await refreshVideos(); } catch (error: unknown) { notify((error as Error).message); }
   });
-  $("#archivedFolderTab").addEventListener("click", async () => {
+  $<HTMLButtonElement>("#archivedFolderTab").addEventListener("click", async () => {
     if (state.archived) return;
     state.archived = true; state.currentFolderId = null;
-    try { await refreshVideos(); } catch (error: any) { notify(error.message); }
+    try { await refreshVideos(); } catch (error: unknown) { notify((error as Error).message); }
   });
-  $("#librarySearch").addEventListener("input", (event: any) => {
-    state.search = event.target.value;
+  $<HTMLInputElement>("#librarySearch").addEventListener("input", (event) => {
+    state.search = (event.target as HTMLInputElement).value;
     renderFolderNav(); renderVideoNav();
   });
-  $("#bulkMoveButton").addEventListener("click", moveSelectedVideos);
-  $("#clearVideoSelection").addEventListener("click", () => { state.selectedVideoIds.clear(); renderVideoNav(); });
-  $("#refreshLibraryButton").addEventListener("click", () => refreshVideos().catch((error) => notify(error.message)));
-  $("#mobileLibraryButton").addEventListener("click", () => {
+  $<HTMLButtonElement>("#bulkMoveButton").addEventListener("click", moveSelectedVideos);
+  $<HTMLButtonElement>("#clearVideoSelection").addEventListener("click", () => { state.selectedVideoIds.clear(); renderVideoNav(); });
+  $<HTMLButtonElement>("#refreshLibraryButton").addEventListener("click", () => refreshVideos().catch((error: unknown) => notify((error as Error).message)));
+  $<HTMLButtonElement>("#mobileLibraryButton").addEventListener("click", () => {
     const expanded = document.body.classList.toggle("library-open");
-    $("#mobileLibraryButton").setAttribute("aria-expanded", String(expanded));
+    $<HTMLButtonElement>("#mobileLibraryButton").setAttribute("aria-expanded", String(expanded));
   });
-  $("#sidebarToggleButton").addEventListener("click", toggleSidebar);
-  bindPanelResize($("#sidebarResizeHandle"), (clientX: any) => {
+  $<HTMLButtonElement>("#sidebarToggleButton").addEventListener("click", toggleSidebar);
+  bindPanelResize($<HTMLDivElement>("#sidebarResizeHandle"), (clientX: number) => {
     if (document.body.classList.contains("sidebar-collapsed") || window.matchMedia("(max-width: 860px)").matches) return;
     const width = Math.max(250, Math.min(420, clientX));
-    $("#appShell").style.setProperty("--sidebar-width", `${width}px`);
-    $("#sidebarResizeHandle").setAttribute("aria-valuenow", String(Math.round(width)));
+    $<HTMLDivElement>("#appShell").style.setProperty("--sidebar-width", `${width}px`);
+    $<HTMLDivElement>("#sidebarResizeHandle").setAttribute("aria-valuenow", String(Math.round(width)));
   });
-  bindPanelResize($("#assistantResizeHandle"), (clientX: any) => {
+  bindPanelResize($<HTMLDivElement>("#assistantResizeHandle"), (clientX: number) => {
     const maxWidth = Math.min(620, window.innerWidth * 0.48);
     const width = Math.max(320, Math.min(maxWidth, window.innerWidth - clientX));
-    $("#appShell").style.setProperty("--assistant-width", `${width}px`);
-    const handle = $("#assistantResizeHandle");
+    $<HTMLDivElement>("#appShell").style.setProperty("--assistant-width", `${width}px`);
+    const handle = $<HTMLDivElement>("#assistantResizeHandle");
     // The separator says how far it may go, so a screen reader hears the
     // same limits the pointer does.
     handle.setAttribute("aria-valuemin", "320");
     handle.setAttribute("aria-valuemax", String(Math.round(maxWidth)));
     handle.setAttribute("aria-valuenow", String(Math.round(width)));
   }, true);
-  $("#moreActionsButton").addEventListener("click", () => {
-    const menu = $("#videoActionsMenu");
+  $<HTMLButtonElement>("#moreActionsButton").addEventListener("click", () => {
+    const menu = $<HTMLDivElement>("#videoActionsMenu");
     menu.hidden = !menu.hidden;
-    $("#moreActionsButton").setAttribute("aria-expanded", String(!menu.hidden));
+    $<HTMLButtonElement>("#moreActionsButton").setAttribute("aria-expanded", String(!menu.hidden));
   });
   const closeActionsMenu = (restoreFocus = false) => {
-    $("#videoActionsMenu").hidden = true;
-    $("#moreActionsButton").setAttribute("aria-expanded", "false");
-    if (restoreFocus) $("#moreActionsButton").focus();
+    $<HTMLDivElement>("#videoActionsMenu").hidden = true;
+    $<HTMLButtonElement>("#moreActionsButton").setAttribute("aria-expanded", "false");
+    if (restoreFocus) $<HTMLButtonElement>("#moreActionsButton").focus();
   };
   // Choosing an action closes the menu; the entries that work inside it (export formats, language candidates) stay open.
-  $("#videoActionsMenu").addEventListener("click", (event: any) => {
-    const item = event.target.closest?.("button, a");
+  $<HTMLDivElement>("#videoActionsMenu").addEventListener("click", (event) => {
+    const item = (event.target as Element).closest<HTMLElement & { disabled?: boolean }>("button, a");
     if (!item || item.disabled || item.id === "exportMenuButton" || item.closest("#languageCandidateRow")) return;
     closeActionsMenu();
   });
-  [$("#videoActionsMenu"), $("#moreActionsButton")].forEach((node) => node.addEventListener("keydown", (event: any) => {
-    if (event.key !== "Escape" || $("#videoActionsMenu").hidden) return;
+  [$<HTMLDivElement>("#videoActionsMenu"), $<HTMLButtonElement>("#moreActionsButton")].forEach((node) => node.addEventListener("keydown", (event) => {
+    if ((event as KeyboardEvent).key !== "Escape" || $<HTMLDivElement>("#videoActionsMenu").hidden) return;
     event.preventDefault();
     closeActionsMenu(true);
   }));
   // The dock floats over the page at narrow widths, so Esc dismisses it there (in the question field Esc keeps its own meaning).
-  $("#assistantPanel").addEventListener("keydown", (event: any) => {
-    if (event.key !== "Escape" || event.target.id === "questionInput") return;
+  $("#assistantPanel").addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || (event.target as HTMLElement).id === "questionInput") return;
     if (window.matchMedia("(max-width: 1180px)").matches) { event.preventDefault(); toggleAskAiPanel(false); }
   });
-  $("#renameVideoButton").addEventListener("click", async () => {
+  $<HTMLButtonElement>("#renameVideoButton").addEventListener("click", async () => {
     if (!state.video) return;
     const title = window.prompt("影片名稱", state.video.title);
     if (!title?.trim() || title.trim() === state.video.title) return;
     try {
       await updateVideo({ title: title.trim() }, "影片名稱已更新");
       renderVideoTitle();
-    } catch (_: any) { /* The shared updater reports the error. */ }
+    } catch { /* The shared updater reports the error. */ }
   });
-  $("#moveVideoFolderSelect").addEventListener("change", async (event: any) => {
-    if (!state.video || !event.target.value || event.target.value === state.video.folder_id) return;
+  $<HTMLSelectElement>("#moveVideoFolderSelect").addEventListener("change", async (event) => {
+    if (!state.video || !(event.target as HTMLSelectElement).value || (event.target as HTMLSelectElement).value === state.video.folder_id) return;
     const videoId = state.video.id;
     try {
-      await updateVideo({ folder_id: event.target.value }, "影片已移至新資料夾");
-      state.currentFolderId = event.target.value;
+      await updateVideo({ folder_id: (event.target as HTMLSelectElement).value }, "影片已移至新資料夾");
+      state.currentFolderId = (event.target as HTMLSelectElement).value;
       await refreshVideos(videoId);
-    } catch (_: any) { event.target.value = state.video.folder_id; }
+    } catch { (event.target as HTMLSelectElement).value = state.video!.folder_id!; }
   });
-  $("#refetchVideoButton").addEventListener("click", async () => {
+  $<HTMLButtonElement>("#refetchVideoButton").addEventListener("click", async () => {
     if (!state.video?.source_url || !window.confirm("重新下載原始網址的影片？既有字幕與摘要會被清除。")) return;
     try {
-      const result : any = await request(`/api/videos/${state.video.id}/refetch`, { method: "POST" });
+      const result = await request<AppVideoResponse>(`/api/videos/${state.video!.id}/refetch`, { method: "POST" });
       await refreshVideos(result.video.id, { saveProgress: false });
       notify("影片已重新取得");
-    } catch (error: any) { notify(error.message); }
+    } catch (error: unknown) { notify((error as Error).message); }
   });
-  $("#generateSummaryButton").addEventListener("click", () => openReading().then(generateReading));
-  $("#editTranscriptButton").addEventListener("click", () => {
-    if (!activeSegments().length) { $("#importTranscriptButton").click(); return; }
-    openSubtitleEditor($("#editTranscriptButton"));
+  $<HTMLButtonElement>("#generateSummaryButton").addEventListener("click", () => openReading().then(generateReading));
+  $<HTMLButtonElement>("#editTranscriptButton").addEventListener("click", () => {
+    if (!activeSegments().length) { $<HTMLButtonElement>("#importTranscriptButton").click(); return; }
+    openSubtitleEditor($<HTMLButtonElement>("#editTranscriptButton"));
     state.editingSegmentId = activeSegments()[0].id;
     renderTranscript();
-    $("#transcriptList").scrollIntoView({ behavior: "smooth", block: "start" });
+    $<HTMLDivElement>("#transcriptList").scrollIntoView({ behavior: "smooth", block: "start" });
   });
-  $("#subtitleEditorButton").addEventListener("click", () => openSubtitleEditor($("#subtitleEditorButton")));
-  $("#closeSubtitleEditorButton").addEventListener("click", () => closeDialogById("#subtitleEditorDialog"));
-  $("#importTranscriptMenuButton").addEventListener("click", () => {
+  $<HTMLButtonElement>("#subtitleEditorButton").addEventListener("click", () => openSubtitleEditor($<HTMLButtonElement>("#subtitleEditorButton")));
+  $<HTMLButtonElement>("#closeSubtitleEditorButton").addEventListener("click", () => closeDialogById("#subtitleEditorDialog"));
+  $<HTMLButtonElement>("#importTranscriptMenuButton").addEventListener("click", () => {
     if (!state.video) return notify("請先開啟影片");
-    openSubtitleEditor($("#importTranscriptMenuButton"));
-    $("#transcriptFileInput").click();
+    openSubtitleEditor($<HTMLButtonElement>("#importTranscriptMenuButton"));
+    $<HTMLInputElement>("#transcriptFileInput").click();
   });
-  $("#translateMenuButton").addEventListener("click", () => runTranslation($("#translateMenuButton")));
-  $("#batchEditMenuButton").addEventListener("click", () => openBatchEdit($("#batchEditMenuButton")));
-  $("#subtitleRevisionMenuButton").addEventListener("click", () => openRevisions($("#subtitleRevisionMenuButton")));
-  $("#exportMenuButton").addEventListener("click", (event: any) => {
+  $<HTMLButtonElement>("#translateMenuButton").addEventListener("click", () => runTranslation($<HTMLButtonElement>("#translateMenuButton")));
+  $<HTMLButtonElement>("#batchEditMenuButton").addEventListener("click", () => openBatchEdit($<HTMLButtonElement>("#batchEditMenuButton")));
+  $<HTMLButtonElement>("#subtitleRevisionMenuButton").addEventListener("click", () => openRevisions($<HTMLButtonElement>("#subtitleRevisionMenuButton")));
+  $<HTMLButtonElement>("#exportMenuButton").addEventListener("click", (event) => {
     event.stopPropagation();
-    const menu = $("#exportMenu");
+    const menu = $<HTMLDivElement>("#exportMenu");
     menu.hidden = !menu.hidden;
-    $("#exportMenuButton").setAttribute("aria-expanded", String(!menu.hidden));
+    $<HTMLButtonElement>("#exportMenuButton").setAttribute("aria-expanded", String(!menu.hidden));
   });
-  $("#embedCaptionsButton").addEventListener("click", () => openCaptionOutput("embed"));
-  $("#librarySearch").addEventListener("input", (event: any) => {
-    state.search = event.target.value;
-    clearTimeout(state.searchTimer);
+  $<HTMLButtonElement>("#embedCaptionsButton").addEventListener("click", () => openCaptionOutput("embed"));
+  $<HTMLInputElement>("#librarySearch").addEventListener("input", (event) => {
+    state.search = (event.target as HTMLInputElement).value;
+    clearTimeout(state.searchTimer!);
     state.searchTimer = setTimeout(() => {
-      refreshVideos(undefined, { saveProgress: false }).catch((error) => notify(error.message));
+      refreshVideos(undefined, { saveProgress: false }).catch((error: unknown) => notify((error as Error).message));
     }, 220);
   });
-  $("#librarySearch").addEventListener("search", () => {
-    clearTimeout(state.searchTimer);
-    refreshVideos(undefined, { saveProgress: false }).catch((error) => notify(error.message));
+  $<HTMLInputElement>("#librarySearch").addEventListener("search", () => {
+    clearTimeout(state.searchTimer!);
+    refreshVideos(undefined, { saveProgress: false }).catch((error: unknown) => notify((error as Error).message));
   });
-  $("#clearTagFilterButton").addEventListener("click", () => {
+  $<HTMLButtonElement>("#clearTagFilterButton").addEventListener("click", () => {
     state.tags = [];
-    refreshVideos(undefined, { saveProgress: false }).catch((error) => notify(error.message));
+    refreshVideos(undefined, { saveProgress: false }).catch((error: unknown) => notify((error as Error).message));
   });
-  $("#tagInput").addEventListener("keydown", (event: any) => {
+  $<HTMLInputElement>("#tagInput").addEventListener("keydown", (event) => {
     if (event.isComposing) return;
     if (event.key === "Enter" || event.key === ",") {
       event.preventDefault();
       commitTagInput();
-    } else if (event.key === "Backspace" && !event.target.value) {
+    } else if (event.key === "Backspace" && !(event.target as HTMLInputElement).value) {
       const tags = videoTags(state.video);
       if (tags.length) saveVideoTags(tags.slice(0, -1));
     }
   });
-  $("#tagInput").addEventListener("blur", () => {
-    if ($("#tagInput").value.trim()) commitTagInput();
+  $<HTMLInputElement>("#tagInput").addEventListener("blur", () => {
+    if ($<HTMLInputElement>("#tagInput").value.trim()) commitTagInput();
   });
   document.querySelectorAll("[data-open-job-center]").forEach((button) => {
     button.addEventListener("click", () => openJobCenter());
   });
-  $("#splitLongButton").addEventListener("click", splitLongCues);
-  $("#batchEditButton").addEventListener("click", () => openBatchEdit());
-  $("#subtitleRevisionButton").addEventListener("click", () => openRevisions());
-  $("#subtitleLayoutButton").addEventListener("click", openSubtitleLayoutDialog);
-  $("#closeSubtitleLayoutButton").addEventListener("click", () => closeDialogById("#subtitleLayoutDialog"));
-  $("#previewSubtitleLayoutButton").addEventListener("click", previewSubtitleLayout);
-  $("#restoreSubtitleLayoutButton").addEventListener("click", () => restoreSubtitleLayout());
-  $("#subtitleLayoutForm").addEventListener("submit", applySubtitleLayout);
-  $("#closeBatchEditButton").addEventListener("click", () => closeDialogById("#batchEditDialog"));
-  $("#closeRevisionButton").addEventListener("click", () => closeDialogById("#revisionDialog"));
-  $("#previewBatchEditButton").addEventListener("click", () => previewBatchEdit());
-  $("#batchEditForm").addEventListener("submit", (event: any) => {
+  $<HTMLButtonElement>("#splitLongButton").addEventListener("click", splitLongCues);
+  $<HTMLButtonElement>("#batchEditButton").addEventListener("click", () => openBatchEdit());
+  $<HTMLButtonElement>("#subtitleRevisionButton").addEventListener("click", () => openRevisions());
+  $<HTMLButtonElement>("#subtitleLayoutButton").addEventListener("click", openSubtitleLayoutDialog);
+  $<HTMLButtonElement>("#closeSubtitleLayoutButton").addEventListener("click", () => closeDialogById("#subtitleLayoutDialog"));
+  $<HTMLButtonElement>("#previewSubtitleLayoutButton").addEventListener("click", previewSubtitleLayout);
+  $<HTMLButtonElement>("#restoreSubtitleLayoutButton").addEventListener("click", () => restoreSubtitleLayout());
+  $<HTMLFormElement>("#subtitleLayoutForm").addEventListener("submit", applySubtitleLayout);
+  $<HTMLButtonElement>("#closeBatchEditButton").addEventListener("click", () => closeDialogById("#batchEditDialog"));
+  $<HTMLButtonElement>("#closeRevisionButton").addEventListener("click", () => closeDialogById("#revisionDialog"));
+  $<HTMLButtonElement>("#previewBatchEditButton").addEventListener("click", () => previewBatchEdit());
+  $<HTMLFormElement>("#batchEditForm").addEventListener("submit", (event) => {
     event.preventDefault();
     applyBatchEdit();
   });
-  $("#batchFind").addEventListener("keydown", (event: any) => {
+  $<HTMLInputElement>("#batchFind").addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
       previewBatchEdit();
     }
   });
-  $("#exportCaptionsJobButton").addEventListener("click", () => openCaptionOutput("export"));
-  $("#closeTranslationPreviewButton").addEventListener("click", () => closeDialogById("#translationPreviewDialog"));
-  $("#cancelTranslationPreviewButton").addEventListener("click", () => closeDialogById("#translationPreviewDialog"));
-  $("#applyTranslationPreviewButton").addEventListener("click", applyTranslationPreview);
-  $("#closeCaptionOutputButton").addEventListener("click", () => closeDialogById("#captionOutputDialog"));
-  $("#cancelCaptionOutputButton").addEventListener("click", () => closeDialogById("#captionOutputDialog"));
-  $("#captionOutputFormat").addEventListener("change", renderCaptionOutputNote);
-  $("#captionOutputForm").addEventListener("submit", (event: any) => {
+  $<HTMLButtonElement>("#exportCaptionsJobButton").addEventListener("click", () => openCaptionOutput("export"));
+  $<HTMLButtonElement>("#closeTranslationPreviewButton").addEventListener("click", () => closeDialogById("#translationPreviewDialog"));
+  $<HTMLButtonElement>("#cancelTranslationPreviewButton").addEventListener("click", () => closeDialogById("#translationPreviewDialog"));
+  $<HTMLButtonElement>("#applyTranslationPreviewButton").addEventListener("click", applyTranslationPreview);
+  $<HTMLButtonElement>("#closeCaptionOutputButton").addEventListener("click", () => closeDialogById("#captionOutputDialog"));
+  $<HTMLButtonElement>("#cancelCaptionOutputButton").addEventListener("click", () => closeDialogById("#captionOutputDialog"));
+  $<HTMLSelectElement>("#captionOutputFormat").addEventListener("change", renderCaptionOutputNote);
+  $<HTMLFormElement>("#captionOutputForm").addEventListener("submit", (event) => {
     event.preventDefault();
     submitCaptionOutput();
   });
-  $("#openLexiconButton").addEventListener("click", () => openLexicon());
-  $("#closeLexiconButton").addEventListener("click", () => closeDialogById("#lexiconDialog"));
-  $("#addLexiconButton").addEventListener("click", addLexiconEntry);
-  $("#lexiconTarget").addEventListener("keydown", (event: any) => {
+  $<HTMLButtonElement>("#openLexiconButton").addEventListener("click", () => openLexicon());
+  $<HTMLButtonElement>("#closeLexiconButton").addEventListener("click", () => closeDialogById("#lexiconDialog"));
+  $<HTMLButtonElement>("#addLexiconButton").addEventListener("click", addLexiconEntry);
+  $<HTMLInputElement>("#lexiconTarget").addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
       addLexiconEntry();
     }
   });
-  $("#lexiconForm").addEventListener("submit", (event: any) => {
+  $<HTMLFormElement>("#lexiconForm").addEventListener("submit", (event) => {
     event.preventDefault();
     saveLexicon();
   });
-  $("#openCorrectionLexiconButton").addEventListener("click", () => openCorrectionLexicon());
-  $("#closeCorrectionLexiconButton").addEventListener("click", closeCorrectionLexicon);
-  $("#addCorrectionRuleButton").addEventListener("click", addCorrectionRule);
-  $("#discardCorrectionDraftButton").addEventListener("click", discardCorrectionDraft);
+  $<HTMLButtonElement>("#openCorrectionLexiconButton").addEventListener("click", () => openCorrectionLexicon());
+  $<HTMLButtonElement>("#closeCorrectionLexiconButton").addEventListener("click", closeCorrectionLexicon);
+  $<HTMLButtonElement>("#addCorrectionRuleButton").addEventListener("click", addCorrectionRule);
+  $<HTMLButtonElement>("#discardCorrectionDraftButton").addEventListener("click", discardCorrectionDraft);
   ["#correctionSource", "#correctionTarget"].forEach((selector) => {
-    $(selector).addEventListener("keydown", (event: any) => {
+    $(selector).addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
         event.preventDefault();
         addCorrectionRule();
       }
     });
   });
-  $("#correctionLexiconForm").addEventListener("submit", (event: any) => {
+  $<HTMLFormElement>("#correctionLexiconForm").addEventListener("submit", (event) => {
     event.preventDefault();
     saveCorrectionLexicon();
   });
-  $("#correctionLexiconDialog").addEventListener("cancel", (event: any) => {
+  $<HTMLDialogElement>("#correctionLexiconDialog").addEventListener("cancel", (event) => {
     if (state.correctionLexicon.dirty && !window.confirm("轉錄校正詞庫有未儲存的變更，要放棄嗎？")) {
       event.preventDefault();
     } else {
       state.correctionLexicon.dirty = false;
     }
   });
-  $("#refreshJobsButton").addEventListener("click", () => refreshJobs());
-  $("#closeJobCenterButton").addEventListener("click", closeJobCenter);
-  $("#jobCenterDialog").addEventListener("close", () => {
-    clearInterval(state.jobCenterTimer);
+  $<HTMLButtonElement>("#refreshJobsButton").addEventListener("click", () => refreshJobs());
+  $<HTMLButtonElement>("#closeJobCenterButton").addEventListener("click", closeJobCenter);
+  $<HTMLDialogElement>("#jobCenterDialog").addEventListener("close", () => {
+    clearInterval(state.jobCenterTimer!);
     state.jobCenterTimer = null;
   });
-  $("#closeFolderDialogButton").addEventListener("click", () => closeDialogById("#folderDialog"));
-  $("#folderForm").addEventListener("submit", (event: any) => {
+  $<HTMLButtonElement>("#closeFolderDialogButton").addEventListener("click", () => closeDialogById("#folderDialog"));
+  $<HTMLFormElement>("#folderForm").addEventListener("submit", (event) => {
     event.preventDefault();
     const folder = currentFolderDialogFolder();
     if (!folder) return folderDialogError("找不到這個資料夾。");
-    const name = collapseSpaces($("#folderNameInput").value);
+    const name = collapseSpaces($<HTMLInputElement>("#folderNameInput").value);
     if (!name) return folderDialogError("請輸入資料夾名稱。");
-    if (name === folder.name) return $("#folderDialog").close();
+    if (name === folder.name) return $<HTMLDialogElement>("#folderDialog").close();
     updateFolder(folder.id, { name }, "資料夾名稱已更新");
   });
-  $("#folderArchiveButton").addEventListener("click", () => {
+  $<HTMLButtonElement>("#folderArchiveButton").addEventListener("click", () => {
     const folder = currentFolderDialogFolder();
     if (!folder) return folderDialogError("找不到這個資料夾。");
     if (!window.confirm(`封存「${folder.name}」？資料夾中的影片會移到已封存清單。`)) return;
@@ -5613,7 +6388,7 @@ function wireEvents() {
       state.currentFolderId = null;
     });
   });
-  $("#folderRestoreButton").addEventListener("click", () => {
+  $<HTMLButtonElement>("#folderRestoreButton").addEventListener("click", () => {
     const folder = currentFolderDialogFolder();
     if (!folder) return folderDialogError("找不到這個資料夾。");
     updateFolder(folder.id, { archived: false }, "資料夾已還原", () => {
@@ -5622,40 +6397,40 @@ function wireEvents() {
       saveLibrarySelection();
     });
   });
-  $("#folderDeleteButton").addEventListener("click", () => {
+  $<HTMLButtonElement>("#folderDeleteButton").addEventListener("click", () => {
     const folder = currentFolderDialogFolder();
     if (folder) deleteFolder(folder);
   });
-  $("#openShortcutsButton").addEventListener("click", () => openDialogById("#shortcutsDialog", $("#openShortcutsButton")));
-  $("#readingButton").addEventListener("click", openReading);
-  $("#readingButton").title = "閱讀摘要與逐字稿";
-  $("#readingGenerateButton").addEventListener("click", generateReading);
-  $("#closeReadingButton").addEventListener("click", () => closeDialogById("#readingDialog"));
-  $("#closeShortcutsButton").addEventListener("click", () => closeDialogById("#shortcutsDialog"));
-  $("#copyReadingButton").addEventListener("click", async () => {
+  $<HTMLButtonElement>("#openShortcutsButton").addEventListener("click", () => openDialogById("#shortcutsDialog", $<HTMLButtonElement>("#openShortcutsButton")));
+  $<HTMLButtonElement>("#readingButton").addEventListener("click", openReading);
+  $<HTMLButtonElement>("#readingButton").title = "閱讀摘要與逐字稿";
+  $<HTMLButtonElement>("#readingGenerateButton").addEventListener("click", generateReading);
+  $<HTMLButtonElement>("#closeReadingButton").addEventListener("click", () => closeDialogById("#readingDialog"));
+  $<HTMLButtonElement>("#closeShortcutsButton").addEventListener("click", () => closeDialogById("#shortcutsDialog"));
+  $<HTMLButtonElement>("#copyReadingButton").addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(state.activeReadingBody || $("#readingContent").textContent);
       notify("已複製原始內容");
-    } catch (_: any) { notify("瀏覽器未授權剪貼簿存取"); }
+    } catch { notify("瀏覽器未授權剪貼簿存取"); }
   });
-  $("#refreshFrameButton").addEventListener("click", () => {
-    try { captureFrame(); notify(`已擷取 ${$("#askTimeBadge").textContent} 的畫面`); }
-    catch (error: any) { notify(error.message); }
+  $<HTMLButtonElement>("#refreshFrameButton").addEventListener("click", () => {
+    try { captureFrame(); notify(`已擷取 ${$<HTMLButtonElement>("#askTimeBadge").textContent} 的畫面`); }
+    catch (error: unknown) { notify((error as Error).message); }
   });
-  $("#questionInput").addEventListener("keydown", (event: any) => {
-    const input = $("#questionInput");
+  $<HTMLTextAreaElement>("#questionInput").addEventListener("keydown", (event) => {
+    const input = $<HTMLTextAreaElement>("#questionInput");
     // While a Chinese input method is composing, every key belongs to it. The
     // arrow keys move the caret inside the composition, and the enter key
     // confirms the candidate, so none of them may reach the panel.
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault(); $("#askForm").requestSubmit();
+      event.preventDefault(); $<HTMLFormElement>("#askForm").requestSubmit();
       return;
     }
     if (event.key === "Escape") {
       event.preventDefault();
       if (state.activeGenerationId) stopGeneration();
-      else { $("#questionInput").value = ""; state.promptIndex = -1; }
+      else { $<HTMLTextAreaElement>("#questionInput").value = ""; state.promptIndex = -1; }
       return;
     }
     // The arrow keys walk back through earlier questions, but only when the
@@ -5672,80 +6447,80 @@ function wireEvents() {
       recallPrompt(1);
     }
   });
-  $("#questionInput").addEventListener("input", () => {
+  $<HTMLTextAreaElement>("#questionInput").addEventListener("input", () => {
     if (state.promptIndex !== -1) state.promptIndex = -1;
   });
-  $("#stopGenerationButton").addEventListener("click", () => stopGeneration());
-  $("#logoutButton").addEventListener("click", () => signOut(false));
-  $("#securityButton").addEventListener("click", (event: any) => {
-    openSecurityDialog(event.currentTarget).catch((error) => notify(error.message));
+  $<HTMLButtonElement>("#stopGenerationButton").addEventListener("click", () => stopGeneration());
+  $<HTMLButtonElement>("#logoutButton").addEventListener("click", () => signOut(false));
+  $<HTMLButtonElement>("#securityButton").addEventListener("click", (event) => {
+    openSecurityDialog(event.currentTarget as HTMLElement | null).catch((error: unknown) => notify((error as Error).message));
   });
-  $("#closeSecurityButton").addEventListener("click", () => closeDialogById("#securityDialog"));
-  $("#revokeOtherSessionsButton").addEventListener("click", () => revokeOtherSessions());
-  $("#userSessionsList").addEventListener("click", (event: any) => {
-    const button : any = (event.target as any).closest("[data-revoke-session]");
-    if (button) revokeUserSession(button.dataset.revokeSession);
+  $<HTMLButtonElement>("#closeSecurityButton").addEventListener("click", () => closeDialogById("#securityDialog"));
+  $<HTMLButtonElement>("#revokeOtherSessionsButton").addEventListener("click", () => revokeOtherSessions());
+  $<HTMLUListElement>("#userSessionsList").addEventListener("click", (event) => {
+    const button = (event.target as Element).closest<HTMLElement>("[data-revoke-session]");
+    if (button) revokeUserSession(button.dataset.revokeSession!);
   });
-  $("#logoutEverywhereButton").addEventListener("click", () => {
+  $<HTMLButtonElement>("#logoutEverywhereButton").addEventListener("click", () => {
     if (window.confirm("登出所有裝置？目前在其他瀏覽器開啟的 Vidora 也需要重新登入。")) signOut(true);
   });
   document.addEventListener("keydown", handleShortcuts);
   document.addEventListener("click", (event) => {
     // A control can be detached by its handler; the original path still marks an inside click.
     const clickedDock = event.composedPath?.().some((node) => node === $("#assistantPanel")
-      || node === $("#askAiToggleButton") || node === $("#chaptersButton"));
+      || node === $<HTMLButtonElement>("#askAiToggleButton") || node === $<HTMLButtonElement>("#chaptersButton"));
     if (document.body.classList.contains("ask-ai-open")
       && window.matchMedia("(max-width: 1180px)").matches && !clickedDock
-      && !(event.target as any).closest(".assistant-column, #askAiToggleButton, #chaptersButton")) {
+      && !(event.target as Element).closest(".assistant-column, #askAiToggleButton, #chaptersButton")) {
       toggleAskAiPanel(false);
     }
-    if (document.body.classList.contains("library-open") && !(event.target as any).closest(".sidebar, #mobileLibraryButton")) {
+    if (document.body.classList.contains("library-open") && !(event.target as Element).closest(".sidebar, #mobileLibraryButton")) {
       document.body.classList.remove("library-open");
-      $("#mobileLibraryButton").setAttribute("aria-expanded", "false");
+      $<HTMLButtonElement>("#mobileLibraryButton").setAttribute("aria-expanded", "false");
     }
-    if (!(event.target as any).closest(".actions-menu-wrap, .video-actions-menu")) {
-      $("#videoActionsMenu").hidden = true;
-      $("#moreActionsButton").setAttribute("aria-expanded", "false");
+    if (!(event.target as Element).closest(".actions-menu-wrap, .video-actions-menu")) {
+      $<HTMLDivElement>("#videoActionsMenu").hidden = true;
+      $<HTMLButtonElement>("#moreActionsButton").setAttribute("aria-expanded", "false");
     }
   });
-  $("#glossaryToggleButton").addEventListener("click", () => {
-    $("#glossaryPanel").hidden = !$("#glossaryPanel").hidden;
+  $<HTMLButtonElement>("#glossaryToggleButton").addEventListener("click", () => {
+    $<HTMLDivElement>("#glossaryPanel").hidden = !$<HTMLDivElement>("#glossaryPanel").hidden;
   });
-  $("#addGlossaryButton").addEventListener("click", async () => {
-    const source = $("#glossarySource").value.trim();
-    const target : any = $("#glossaryTarget").value.trim();
+  $<HTMLButtonElement>("#addGlossaryButton").addEventListener("click", async () => {
+    const source = $<HTMLInputElement>("#glossarySource").value.trim();
+    const target = $<HTMLInputElement>("#glossaryTarget").value.trim();
     if (!source || !target) return notify("請輸入原文與對應譯名");
     await updateGlossary(-1, { source, target });
-    $("#glossarySource").value = "";
-    $("#glossaryTarget").value = "";
+    $<HTMLInputElement>("#glossarySource").value = "";
+    $<HTMLInputElement>("#glossaryTarget").value = "";
   });
-  $("#askForm").addEventListener("submit", (event: any) => {
+  $<HTMLFormElement>("#askForm").addEventListener("submit", (event) => {
     event.preventDefault();
-    const input = $("#questionInput");
+    const input = $<HTMLTextAreaElement>("#questionInput");
     const question = input.value;
     input.value = "";
     askQuestion(question);
   });
-  document.querySelectorAll("[data-question]").forEach((button: any) => {
+  document.querySelectorAll<HTMLElement>("[data-question]").forEach((button) => {
     button.addEventListener("click", () => askQuestion(button.dataset.question));
   });
-  $("#exportMenu").querySelectorAll("[data-format]").forEach((link: any) => {
-    link.addEventListener("click", (event: any) => {
+  $<HTMLDivElement>("#exportMenu").querySelectorAll<HTMLElement>("[data-format]").forEach((link) => {
+    link.addEventListener("click", (event) => {
       event.preventDefault();
-      $("#exportMenu").hidden = true;
-      $("#exportMenuButton").setAttribute("aria-expanded", "false");
-      $("#videoActionsMenu").hidden = true;
-      $("#moreActionsButton").setAttribute("aria-expanded", "false");
-      downloadExport(link.dataset.format);
+      $<HTMLDivElement>("#exportMenu").hidden = true;
+      $<HTMLButtonElement>("#exportMenuButton").setAttribute("aria-expanded", "false");
+      $<HTMLDivElement>("#videoActionsMenu").hidden = true;
+      $<HTMLButtonElement>("#moreActionsButton").setAttribute("aria-expanded", "false");
+      downloadExport(link.dataset.format!);
     });
   });
   document.addEventListener("click", (event) => {
-    if (!(event.target as any).closest(".export-menu-wrap")) {
-      $("#exportMenu").hidden = true;
-      $("#exportMenuButton").setAttribute("aria-expanded", "false");
+    if (!(event.target as Element).closest(".export-menu-wrap")) {
+      $<HTMLDivElement>("#exportMenu").hidden = true;
+      $<HTMLButtonElement>("#exportMenuButton").setAttribute("aria-expanded", "false");
     }
   });
-  $("#deleteVideoButton").addEventListener("click", async () => {
+  $<HTMLButtonElement>("#deleteVideoButton").addEventListener("click", async () => {
     if (!state.video || !window.confirm(`要刪除「${state.video.title}」與它的字幕嗎？`)) return;
     try {
       await request(`/api/videos/${state.video.id}`, { method: "DELETE" });
@@ -5753,26 +6528,26 @@ function wireEvents() {
       chapterController.clear();
       await refreshVideos();
       notify("影片已刪除");
-    } catch (error: any) {
-      notify(error.message);
+    } catch (error: unknown) {
+      notify((error as Error).message);
     }
   });
 }
 
-function deviceSummary(device: any) {
+function deviceSummary(device: AppDeviceSummary | null | undefined) {
   const browser = device?.browser || "未知瀏覽器";
   const version = device?.version ? ` ${device.version}` : "";
   const platform = device?.os || "未知系統";
   return `${browser}${version} · ${platform}`;
 }
 
-function sessionMetaLine(item: any) {
+function sessionMetaLine(item: AppUserSession) {
   const location = item.location?.label || "位置未知";
   const address = item.ip_address || "IP 未記錄";
   return `${address} · ${location}`;
 }
 
-function sessionListItem(item: any) {
+function sessionListItem(item: AppUserSession) {
   const row = document.createElement("li");
   row.className = "security-item";
   const main = document.createElement("div");
@@ -5805,20 +6580,20 @@ function sessionListItem(item: any) {
   return row;
 }
 
-const LOGIN_ACTIVITY_FLAGS: any = {
+const LOGIN_ACTIVITY_FLAGS: Record<string, string> = {
   new_device: "新裝置",
   new_network: "新來源網段",
   impossible_travel: "地理位置異常",
   many_ips: "多個來源 IP",
   repeated_failures: "連續登入失敗",
 };
-const LOGIN_ACTIVITY_REASONS: any = {
+const LOGIN_ACTIVITY_REASONS: Record<string, string> = {
   not_allowed: "帳號未獲授權",
   share_not_allowed: "帳號未獲授權存取此分享",
   unverified_email: "電子郵件未驗證",
 };
 
-function loginActivityItem(item: any) {
+function loginActivityItem(item: AppLoginActivity) {
   const row = document.createElement("li");
   row.className = "security-item";
   if (item.risk === "high") row.classList.add("security-risk-high");
@@ -5837,7 +6612,7 @@ function loginActivityItem(item: any) {
   device.textContent = `${deviceSummary(item.device)} · ${item.ip_address || "IP 未記錄"} · ${item.location?.label || "位置未知"}`;
   const when = document.createElement("span");
   window.VidoraTime.watch(when, () => { when.textContent = window.VidoraTime.format(item.created_at, { withZone: true }); });
-  const flags = Array.isArray(item.flags) ? item.flags.filter((flag: any) => LOGIN_ACTIVITY_FLAGS[flag]) : [];
+  const flags = Array.isArray(item.flags) ? item.flags.filter((flag: string) => LOGIN_ACTIVITY_FLAGS[flag]) : [];
   if (item.status === "failed" && item.reason) {
     const reason = document.createElement("span");
     reason.textContent = `原因：${LOGIN_ACTIVITY_REASONS[item.reason] || item.reason}`;
@@ -5848,7 +6623,7 @@ function loginActivityItem(item: any) {
   if (flags.length) {
     const tags = document.createElement("span");
     tags.className = "security-flags";
-    flags.forEach((flag: any) => {
+    flags.forEach((flag: string) => {
       const tag = document.createElement("span");
       tag.className = "security-flag";
       tag.textContent = LOGIN_ACTIVITY_FLAGS[flag];
@@ -5860,8 +6635,8 @@ function loginActivityItem(item: any) {
   return row;
 }
 
-function renderLoginActivity(events: any) {
-  const list = $("#loginActivityList");
+function renderLoginActivity(events: AppLoginActivity[]) {
+  const list = $<HTMLUListElement>("#loginActivityList");
   list.replaceChildren();
   if (!events.length) {
     const empty = document.createElement("li");
@@ -5869,27 +6644,27 @@ function renderLoginActivity(events: any) {
     empty.textContent = "最近 30 天沒有登入紀錄。";
     list.append(empty);
   } else {
-    events.forEach((item: any) => list.append(loginActivityItem(item)));
+    events.forEach((item: AppLoginActivity) => list.append(loginActivityItem(item)));
   }
 }
 
 async function loadLoginActivity() {
-  const list = $("#loginActivityList");
+  const list = $<HTMLUListElement>("#loginActivityList");
   list.setAttribute("aria-busy", "true");
-  $("#loginActivityStatus").textContent = "正在載入登入活動…";
+  $<HTMLParagraphElement>("#loginActivityStatus").textContent = "正在載入登入活動…";
   try {
-    const payload : any = await request("/api/user/login-activity");
+    const payload = await request<AppLoginActivityList>("/api/user/login-activity");
     renderLoginActivity(payload.events || []);
-    $("#loginActivityStatus").textContent = "";
-  } catch (error: any) {
-    $("#loginActivityStatus").textContent = error.message;
+    $<HTMLParagraphElement>("#loginActivityStatus").textContent = "";
+  } catch (error: unknown) {
+    $<HTMLParagraphElement>("#loginActivityStatus").textContent = (error as Error).message;
   } finally {
     list.setAttribute("aria-busy", "false");
   }
 }
 
-function renderUserSessions(sessions: any) {
-  const list = $("#userSessionsList");
+function renderUserSessions(sessions: AppUserSession[]) {
+  const list = $<HTMLUListElement>("#userSessionsList");
   list.replaceChildren();
   if (!sessions.length) {
     const empty = document.createElement("li");
@@ -5897,62 +6672,62 @@ function renderUserSessions(sessions: any) {
     empty.textContent = "目前沒有其他已登入的裝置。";
     list.append(empty);
   } else {
-    sessions.forEach((item: any) => list.append(sessionListItem(item)));
+    sessions.forEach((item: AppUserSession) => list.append(sessionListItem(item)));
   }
-  $("#revokeOtherSessionsButton").disabled = sessions.filter((item: any) => !item.current).length === 0;
+  $<HTMLButtonElement>("#revokeOtherSessionsButton").disabled = sessions.filter((item: AppUserSession) => !item.current).length === 0;
 }
 
 async function loadUserSessions() {
-  const list = $("#userSessionsList");
+  const list = $<HTMLUListElement>("#userSessionsList");
   list.setAttribute("aria-busy", "true");
-  $("#securityStatus").textContent = "正在載入已登入的裝置…";
+  $<HTMLParagraphElement>("#securityStatus").textContent = "正在載入已登入的裝置…";
   try {
-    const payload : any = await request("/api/user/sessions");
+    const payload = await request<AppUserSessionList>("/api/user/sessions");
     renderUserSessions(payload.sessions || []);
-    $("#securityStatus").textContent = "";
-  } catch (error: any) {
-    $("#securityStatus").textContent = error.message;
+    $<HTMLParagraphElement>("#securityStatus").textContent = "";
+  } catch (error: unknown) {
+    $<HTMLParagraphElement>("#securityStatus").textContent = (error as Error).message;
   } finally {
     list.setAttribute("aria-busy", "false");
   }
 }
 
-async function openSecurityDialog(opener: any) {
+async function openSecurityDialog(opener: HTMLElement | null) {
   openDialogById("#securityDialog", opener);
   await Promise.all([loadUserSessions(), loadLoginActivity()]);
 }
 
 async function revokeOtherSessions() {
   if (!window.confirm("登出其他裝置？其他瀏覽器開啟的 Vidora 需要重新登入。")) return;
-  const button : any = $("#revokeOtherSessionsButton");
+  const button = $<HTMLButtonElement>("#revokeOtherSessionsButton");
   button.disabled = true;
   try {
-    const payload : any = await request("/api/user/sessions/revoke-others", { method: "POST" });
+    const payload = await request<AppRevokeResult>("/api/user/sessions/revoke-others", { method: "POST" });
     notify(payload.revoked ? `已登出 ${payload.revoked} 個其他裝置` : "沒有其他需要登出的裝置");
     await loadUserSessions();
-  } catch (error: any) {
-    notify(error.message);
+  } catch (error: unknown) {
+    notify((error as Error).message);
     button.disabled = false;
   }
 }
 
-async function revokeUserSession(jti: any) {
+async function revokeUserSession(jti: string) {
   if (!window.confirm("登出這個裝置？該裝置需要重新登入才能繼續使用。")) return;
   try {
     await request(`/api/user/sessions/${encodeURIComponent(jti)}`, { method: "DELETE" });
     notify("裝置已登出");
     await loadUserSessions();
-  } catch (error: any) {
-    notify(error.message);
+  } catch (error: unknown) {
+    notify((error as Error).message);
   }
 }
 
-async function signOut(everywhere: any) {
+async function signOut(everywhere: boolean) {
   try {
     await request(`/auth/logout${everywhere ? "?all=1" : ""}`, { method: "POST" });
     window.location.reload();
-  } catch (error: any) {
-    notify(error.message);
+  } catch (error: unknown) {
+    notify((error as Error).message);
   }
 }
 
@@ -5960,13 +6735,13 @@ async function openVideoFromHash() {
   const match = /^#video=([0-9a-fA-F-]{36})$/.exec(window.location.hash);
   if (!match) return false;
   try {
-    const payload : any = await request(`/api/videos/${match[1]}`);
-    const video : any = payload.video;
+    const payload = await request<AppVideoResponse>(`/api/videos/${match[1]}`);
+    const video = payload.video;
     state.archived = Boolean(video.folder_archived);
     state.currentFolderId = video.folder_id || null;
     await refreshVideos(video.id);
     return true;
-  } catch (error: any) {
+  } catch (error: unknown) {
     if (window.VidoraUpdates?.isTransientError(error)) {
       window.VidoraUpdates.noteUnavailable();
       throw error;
@@ -5986,12 +6761,12 @@ window.addEventListener("beforeunload", (event) => {
 window.addEventListener("hashchange", () => {
   const match = /^#video=([0-9a-fA-F-]{36})$/.exec(window.location.hash);
   if (!match || match[1] === state.video?.id) return;
-  openVideo(match[1]).catch((error) => notify(error.message));
+  openVideo(match[1]).catch((error: unknown) => notify((error as Error).message));
 });
 
-(window as any).VidoraSharing?.init({
-  request, getVideo: () => state.video, openDialog, closeDialog, dialog: $("#shareManagerDialog"),
-  getFolder: () => state.archived ? null : state.activeFolders.find((folder: any) => folder.id === state.currentFolderId),
+(window as unknown as AppSharingWindow).VidoraSharing?.init({
+  request, getVideo: () => state.video, openDialog, closeDialog, dialog: $<HTMLDialogElement>("#shareManagerDialog"),
+  getFolder: () => state.archived ? null : state.activeFolders.find((folder: AppFolder) => folder.id === state.currentFolderId),
 });
 wireEvents();
 /** Keep the page, the service information and the running build in agreement (G01). */
@@ -6011,42 +6786,42 @@ function renderBuildInfo() {
 // @ts-expect-error 與 admin.ts 的同名函式共存（兩者不會同時載入）
 async function bootstrap() {
   try {
-    state.session = await request("/api/session");
-    $("#adminNavLink").hidden = !state.session.authenticated || !state.session.admin_role;
+    state.session = await request<AppSession>("/api/session");
+    $<HTMLAnchorElement>("#adminNavLink").hidden = !state.session.authenticated || !state.session.admin_role;
     if (!state.session.authenticated) {
       $("#authGate").hidden = false;
-      $("#appShell").hidden = true;
+      $<HTMLDivElement>("#appShell").hidden = true;
       return;
     }
-    state.config = await request("/api/config");
+    state.config = await request<AppConfig>("/api/config");
     try {
-      const catalogue : any = await request("/api/languages");
+      const catalogue = await request<AppLanguageCatalogue>("/api/languages");
       state.languages = catalogue.languages || [];
       state.languageMaxCandidates = catalogue.max_candidates || 4;
-    } catch (_: any) { /* the built-in short list keeps the pickers usable */ }
+    } catch { /* the built-in short list keeps the pickers usable */ }
     renderLanguageOptions();
     renderLanguagePicker("import", state.importLanguage);
     // The style controls come from the schema the server just sent (G07).
     renderCaptionStylePanel();
     renderBuildInfo();
-    $("#appShell").hidden = false;
+    $<HTMLDivElement>("#appShell").hidden = false;
     $("#authGate").hidden = true;
     renderSession();
     const authError = new URLSearchParams(window.location.search).get("auth_error");
     if (authError) notify(authError === "cancelled" ? "已取消 Google 登入" : "Google 登入未完成");
     if (!await openVideoFromHash() && !await restoreLibrarySelection()) await refreshVideos(null);
-    clearInterval(state.processingTimer);
+    clearInterval(state.processingTimer!);
     state.processingTimer = setInterval(refreshProcessingStatus, 2500);
     refreshProcessingStatus();
-    clearInterval(state.jobBadgeTimer);
+    clearInterval(state.jobBadgeTimer!);
     state.jobBadgeTimer = setInterval(refreshJobBadge, 10000);
     refreshJobBadge();
-    clearInterval(state.elapsedTimer);
+    clearInterval(state.elapsedTimer!);
     state.elapsedTimer = setInterval(tickElapsedLabels, 1000);
-  } catch (error: any) {
+  } catch (error: unknown) {
     $("#authGate").hidden = false;
-    $("#appShell").hidden = true;
-    $("#authMessage").textContent = `Vidora 無法連線：${error.message}`;
+    $<HTMLDivElement>("#appShell").hidden = true;
+    $<HTMLParagraphElement>("#authMessage").textContent = `Vidora 無法連線：${(error as Error).message}`;
   }
 }
 bootstrap();

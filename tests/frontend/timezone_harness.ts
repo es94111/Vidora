@@ -3,14 +3,40 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const source = readFileSync(new URL("../../static/timezone.js", import.meta.url), "utf8");
-function setup(initial?: any, unavailable: boolean = false) {
-  const storage = new Map(initial ? [["vidora.timezone", initial]] : []);
-  const window: any = new EventTarget();
-  const nodes: any[] = [];
-  const document = { readyState: "loading", addEventListener() {}, querySelectorAll(selector: any) { return selector === "[data-timezone-aware]" ? nodes : []; } };
-  const localStorage = {
-    getItem(key: any) { if (unavailable) throw Error("blocked"); return storage.get(key) ?? null; },
-    setItem(key: any, value: any) { if (unavailable) throw Error("blocked"); storage.set(key, value); },
+
+type TimezoneTestNode = { dataset: Record<string, string>; textContent: string };
+type TimezoneTestStorage = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+};
+type TimezoneTestApi = {
+  zone(): string;
+  format(value: string | null, options?: { dateOnly?: boolean }): string;
+  localInput(value: string): string;
+  fromLocal(value: string): string | null;
+  daily(value: string, reverse?: boolean): string;
+  watch(node: TimezoneTestNode, render: () => void): void;
+  set(zone: string): void;
+};
+type TimezoneTestWindow = EventTarget & {
+  VidoraTime: TimezoneTestApi;
+  localStorage: TimezoneTestStorage;
+};
+type TimezoneTestSetup = {
+  time: TimezoneTestApi;
+  window: TimezoneTestWindow;
+  storage: Map<string, string>;
+  nodes: TimezoneTestNode[];
+};
+
+function setup(initial?: string | null, unavailable: boolean = false): TimezoneTestSetup {
+  const storage = new Map<string, string>(initial ? [["vidora.timezone", initial]] : []);
+  const window = new EventTarget() as TimezoneTestWindow;
+  const nodes: TimezoneTestNode[] = [];
+  const document = { readyState: "loading", addEventListener() {}, querySelectorAll(selector: string) { return selector === "[data-timezone-aware]" ? nodes : []; } };
+  const localStorage: TimezoneTestStorage = {
+    getItem(key: string) { if (unavailable) throw Error("blocked"); return storage.get(key) ?? null; },
+    setItem(key: string, value: string) { if (unavailable) throw Error("blocked"); storage.set(key, value); },
   };
   window.localStorage = localStorage;
   vm.runInNewContext(source, { window, document, localStorage, Intl, Date, CustomEvent });
@@ -45,7 +71,7 @@ assert.equal(time.fromLocal("2026-06-15T20:30"), "2026-06-15T20:30:00.000Z");
 assert.equal(time.daily("20:30"), "20:30");
 assert.equal(setup("UTC").time.zone(), "UTC");
 assert.equal(setup("unsupported").time.zone(), "Asia/Taipei");
-const cancel = (event: any) => event.preventDefault();
+const cancel = (event: Event) => event.preventDefault();
 window.addEventListener("vidora:timezone-beforechange", cancel);
 time.set("Asia/Taipei");
 assert.equal(time.zone(), "UTC");

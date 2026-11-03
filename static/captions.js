@@ -163,8 +163,8 @@
     function layoutLines(row, language, fallback = "") {
         if (!row)
             return fallback ? [fallback] : [];
-        const detail = row[language] || {};
-        const lines = detail.raw_lines || detail.lines || row[`${language}_raw_lines`] || row[`${language}_lines`];
+        const detail = (row[language] || {});
+        const lines = (detail.raw_lines || detail.lines || row[`${language}_raw_lines`] || row[`${language}_lines`]);
         return Array.isArray(lines) && lines.length ? lines.map((line) => String(line ?? "")) : (fallback ? [fallback] : []);
     }
     function dataMode(data) {
@@ -414,7 +414,7 @@
         const { player, overlay, source, translation, track, panel } = options;
         if (!player || !overlay || !source || !translation)
             throw new TypeError("Caption player, overlay and both text elements are required");
-        const doc = options.document || player.ownerDocument || globalThis.document;
+        const doc = (options.document || player.ownerDocument || globalThis.document);
         const view = doc.defaultView || globalThis.window || globalThis;
         const prefix = options.controlPrefix ?? "captionStyle_";
         if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(prefix))
@@ -448,9 +448,9 @@
         const nativeFullscreen = () => nativeEventFullscreen ?? (doc.fullscreenElement === player || doc.webkitFullscreenElement === player
             || player.webkitPresentationMode === "fullscreen" || Boolean(player.webkitDisplayingFullscreen));
         function pictureBounds() {
-            const rect = player.getBoundingClientRect?.() || {};
+            const rect = (player.getBoundingClientRect?.() || {});
             const parent = overlay.offsetParent || options.container || player.parentElement;
-            const parentRect = parent?.getBoundingClientRect?.() || {};
+            const parentRect = (parent?.getBoundingClientRect?.() || {});
             const css = view.getComputedStyle?.(player);
             const px = (value) => Number.parseFloat(value) || 0;
             const borderLeft = px(css?.borderLeftWidth) + px(css?.paddingLeft);
@@ -618,7 +618,7 @@
                     const index = sheet.insertRule(`video[data-vidora-caption-engine="${instanceId}"]::cue${suffix} {}`, sheet.cssRules.length);
                     cueRules.push(sheet.cssRules[index]);
                 }
-                catch (_) {
+                catch {
                     cueRules.push(null);
                 } // Some native players only support the base ::cue selector.
             }

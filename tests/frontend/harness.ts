@@ -6,27 +6,673 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createContext, runInContext } from "node:vm";
 
+/** One text node as the document stub creates it. */
+interface HarnessTextNodeStub {
+  nodeType: number;
+  textContent: string;
+}
+
+/** A node under a stub element: an element, a text node or bare text. */
+type HarnessNodeStub = HarnessElement | HarnessTextNodeStub | string;
+
+/** The class-list shim every stub element carries. */
+interface HarnessClassListStub {
+  add(...values: string[]): void;
+  remove(...values: string[]): void;
+  toggle(value: string, force?: boolean): boolean;
+  contains(value: string): boolean;
+  values(): string[];
+}
+
+/** The inline-style shim: assignments land beside the recorded `values`. */
+interface HarnessStyleStub {
+  values: Record<string, string>;
+  fontSize: string;
+  webkitTextStroke: string;
+  transform: string;
+  letterSpacing: string;
+  setProperty(name: string, value: string): void;
+  getPropertyValue(name: string): string;
+  removeProperty(name: string): void;
+}
+
+/** One synthetic event handed to a stub listener. */
+interface HarnessEventStub {
+  type?: string;
+  key?: string;
+  code?: string;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  isComposing?: boolean;
+  defaultPrevented?: boolean;
+  lengthComputable?: boolean;
+  loaded?: number;
+  total?: number;
+  target?: HarnessEventTargetStub;
+  dataTransfer?: HarnessDataTransferStub;
+  composedPath?(): HarnessElement[];
+  preventDefault?(): void;
+}
+
+/** What a synthetic event may point at. */
+type HarnessEventTargetStub = HarnessElement | HarnessOpenerStub | HarnessTypingTargetStub;
+
+/** The text-field stand-in that must swallow no keyboard shortcuts. */
+interface HarnessTypingTargetStub {
+  tagName: string;
+  isContentEditable: boolean;
+}
+
+/** One actions-menu row or dialog opener: only what the focus logic reads. */
+interface HarnessOpenerStub {
+  id?: string;
+  disabled?: boolean;
+  closest(selector: string): object | null;
+  focus?(): void;
+}
+
+/** The drag payload stand-in used by the reorder tests. */
+interface HarnessDataTransferStub {
+  setData?(format: string, data: string): void;
+}
+
+/** One stub listener as the tested scripts register them. */
+type HarnessListenerStub = (event: HarnessEventStub) => unknown;
+
+/** One zero-argument callback: a timer, a deferred reply or a plain task. */
+type HarnessTimerStub = () => void;
+
+/** A promise resolver the tests capture and call with a response. */
+type HarnessResolveStub = (value: HarnessResponseStub | PromiseLike<HarnessResponseStub>) => void;
+
+/** A promise resolver the tests capture and call without a value. */
+type HarnessVoidResolveStub = (value?: HarnessResponseStub) => void;
+
+/** A promise rejecter the tests capture. */
+type HarnessRejectStub = (reason?: Error) => void;
+
+/** The 2-D canvas shim returned by getContext. */
+interface HarnessCanvasStub {
+  drawImage(source: HarnessElement, ...dimensions: number[]): void;
+}
+
+/** The bounding box returned by getBoundingClientRect. */
+interface HarnessRectStub {
+  width: number;
+  height: number;
+  left: number;
+  top: number;
+}
+
+/** The native text track recorded on a stub track element. */
+interface HarnessTextTrackStub {
+  mode: string;
+}
+
+/** The media error assigned to the stub player. */
+interface HarnessMediaErrorStub {
+  code: number;
+}
+
+/** One file staged on a stub file input. */
+interface HarnessFileStub {
+  name: string;
+  size: number;
+  type: string;
+}
+
+/** One blob handed to the stub XMLHttpRequest. */
+interface HarnessBlobStub {
+  size: number;
+}
+
+/** One DOM stub element: the members the harness and the tested scripts touch. */
+interface HarnessElement {
+  [key: string]: unknown;
+  id: string;
+  className: string;
+  hidden: boolean;
+  disabled: boolean;
+  checked: boolean;
+  open: boolean;
+  value: string;
+  title: string;
+  href: string;
+  src: string;
+  muted: boolean;
+  paused: boolean;
+  seeking: boolean;
+  preload: string;
+  currentTime: number;
+  duration: number;
+  playbackRate: number;
+  readyState: number;
+  videoWidth: number;
+  videoHeight: number;
+  width: number;
+  height: number;
+  files: HarnessFileStub[];
+  children: HarnessElement[];
+  parentElement: HarnessElement | null;
+  dataset: Record<string, string | undefined>;
+  style: HarnessStyleStub;
+  classList: HarnessClassListStub;
+  listeners: Record<string, HarnessListenerStub[]>;
+  error: HarnessMediaErrorStub | null;
+  track: HarnessTextTrackStub | null;
+  textContent: string;
+  focusCount: number;
+  playCount: number;
+  setAttribute(name: string, value: string): void;
+  getAttribute(name: string): unknown;
+  removeAttribute(name: string): void;
+  hasAttribute(): boolean;
+  addEventListener(type: string, handler: HarnessListenerStub): void;
+  removeEventListener(type: string, handler: HarnessListenerStub): void;
+  dispatch(type: string, event?: HarnessEventStub): void;
+  append(...nodes: HarnessElement[]): void;
+  appendChild(node: HarnessElement): HarnessElement;
+  prepend(...nodes: HarnessElement[]): void;
+  replaceChildren(...nodes: HarnessElement[]): void;
+  remove(): void;
+  replaceWith(): void;
+  closest(selector?: string): HarnessElement | null;
+  querySelector(selector: string): HarnessElement | null;
+  querySelectorAll(selector: string): HarnessElement[];
+  focus(): void;
+  blur(): void;
+  select(): void;
+  click(): void;
+  scrollIntoView(): void;
+  requestSubmit(): void;
+  reset(): void;
+  showModal(): void;
+  close(): void;
+  play(): Promise<void>;
+  pause(): void;
+  load(): void;
+  requestFullscreen(): Promise<void>;
+  getContext(): HarnessCanvasStub;
+  toDataURL(): string;
+  getBoundingClientRect(): HarnessRectStub;
+}
+
+/** The style object of one generated caption CSS rule. */
+interface HarnessCaptionRuleStyleStub {
+  fontSize: string;
+}
+
+/** One generated caption CSS rule as the sheet stores it. */
+interface HarnessCaptionRuleStub {
+  selectorText: string;
+  style: HarnessCaptionRuleStyleStub;
+}
+
+/** The replaceState side of the window stub. */
+interface HarnessHistoryStub {
+  calls: string[];
+  replaceState(this: HarnessHistoryStub, data: object | null, title: string | null, url?: string | null): void;
+}
+
+/** One stub XMLHttpRequest handler. */
+type HarnessXhrHandlerStub = (event?: HarnessEventStub) => void;
+
+/** The upload shim on the stub XMLHttpRequest. */
+interface HarnessXhrUploadStub {
+  addEventListener(type: string, handler: HarnessXhrHandlerStub): void;
+}
+
+/** The clipboard shim on the window stub. */
+interface HarnessClipboardStub {
+  writeText(text: string): Promise<void>;
+  write?: (() => Promise<void>) | null;
+}
+
+/** One decoded JSON value at a stub or vm boundary. */
+interface HarnessJsonPayloadStub {
+  [key: string]: unknown;
+}
+
+/** One request as the harness issues it. */
+interface HarnessRequestOptionsStub {
+  method?: string;
+  body?: string;
+  headers?: Record<string, string>;
+}
+
+/** The response headers the tested scripts read. */
+interface HarnessHeadersStub {
+  get(name: string): string;
+}
+
+/** The fetch response shape the tested scripts consume. */
+interface HarnessResponseStub {
+  ok: boolean;
+  status: number;
+  headers: HarnessHeadersStub;
+  json(): Promise<HarnessJsonPayloadStub>;
+  text?(): Promise<string>;
+}
+
+/** The caption engine handle exported by captions.js for the tests. */
+interface HarnessCaptionEngineStub {
+  nativePayload(): string;
+  syncNativeTrack(): boolean;
+  clear(): void;
+  pages(text: string, container: HarnessElement): string[];
+}
+
+/** The layout helpers exposed as window.VidoraCaptions. */
+interface HarnessCaptionsApiStub {
+  layoutItems(layout: HarnessJsonPayloadStub | null): HarnessJsonPayloadStub[];
+}
+
+/** One subtitle cue as the fixture builder assembles it. */
+interface HarnessSegmentStub {
+  id?: number;
+  ordinal?: number;
+  start_ms: number;
+  end_ms?: number;
+  source_text: string;
+  translated_text?: string;
+  speaker?: string;
+}
+
+/** The caption settings object stored on a video row. */
+interface HarnessCaptionSettingsStub {
+  font_size: number;
+  font_color: string;
+  background_color: string;
+  background_opacity: number;
+  position: string;
+  caption_mode: string;
+  caption_format: string;
+  glossary: string[];
+  caption_language_override?: string | null;
+}
+
+/** One library video row as the fixture builder assembles it. */
+interface HarnessVideoStub {
+  id: string;
+  title: string;
+  folder_id: string;
+  folder_name: string;
+  folder_archived: boolean;
+  filename: string;
+  media_key: string | null;
+  media_type: string;
+  media_size_bytes: number;
+  duration_ms: number;
+  favorite: number;
+  last_played_ms: number;
+  source_url: null;
+  has_media: boolean;
+  segment_count: number;
+  segments: HarnessSegmentStub[];
+  tags: string[];
+  settings: HarnessCaptionSettingsStub;
+  current_subtitle_revision?: number;
+}
+
+/** The per-video overrides the fixture builder spreads over the base row. */
+interface HarnessVideoPatchStub {
+  tags?: string[];
+  has_media?: boolean;
+  media_key?: string | null;
+  filename?: string;
+  duration_ms?: number;
+  segments?: HarnessSegmentStub[];
+  current_subtitle_revision?: number;
+}
+
+/** One folder row as the dialog test builds it. */
+interface HarnessFolderStub {
+  id: string;
+  name: string;
+  archived: boolean;
+  video_count: number;
+  total_duration_ms: number;
+  media_size_bytes: number;
+  playable_count: number;
+  updated_at: string;
+}
+
+/** One job row as the job-centre tests build it. */
+interface HarnessJobStub {
+  id: string;
+  video_id: string;
+  kind: string;
+  status: string;
+  step: string;
+  progress: number;
+  attempt: number;
+  error: string;
+  created_at: string;
+  started_at: string;
+  finished_at?: string;
+}
+
+/** The job fields the badge counts. */
+interface HarnessJobSummaryStub {
+  status: string;
+}
+
+/** One cue key as the layout lookup receives it. */
+interface HarnessCueKeyStub {
+  id: number;
+  ordinal: number;
+}
+
+/** One batch-edit preview as the dialog renders it. */
+interface HarnessBatchPreviewStub {
+  segments: HarnessSegmentStub[];
+}
+
+/** One translation candidate row. */
+interface HarnessTranslationItemStub {
+  id: number;
+  start_ms: number;
+  end_ms: number;
+  source_text: string;
+  current_text: string;
+  candidate_text: string;
+}
+
+/** One completed translation candidate review. */
+interface HarnessTranslationPreviewStub {
+  id: string;
+  video_id: string;
+  base_revision: number;
+  stale: boolean;
+  items: HarnessTranslationItemStub[];
+}
+
+/** One saved subtitle revision as the list supplies it. */
+interface HarnessRevisionStub {
+  id: string;
+  kind: string;
+  revision: number;
+  segment_count: number;
+}
+
+/** One language selection as the pickers exchange it. */
+interface HarnessLanguageSelectionStub {
+  mode: string;
+  ids: string[];
+}
+
+/** One chat turn's optional extras as the harness supplies them. */
+interface HarnessChatOptionsStub {
+  metadata?: HarnessChatMetadataStub;
+  context?: HarnessChatContextStub;
+}
+
+/** The model and usage metadata recorded on a chat turn. */
+interface HarnessChatMetadataStub {
+  model?: { provider?: string; model_id: string };
+  usage?: HarnessChatUsageStub;
+  suggestions?: HarnessSuggestionStub;
+}
+
+/** The token usage recorded on a chat turn. */
+interface HarnessChatUsageStub {
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+  cached_tokens?: number;
+}
+
+/** The follow-up suggestion lists a saved answer may carry. */
+interface HarnessSuggestionStub {
+  similar: string[];
+  related: string[];
+}
+
+/** The per-turn context metadata recorded alongside a chat message. */
+interface HarnessChatContextStub {
+  snapshot_time_ms?: number;
+  frame_attachment?: boolean;
+  frame_status?: string;
+  search_used?: boolean;
+  subtitle_revision?: number;
+  summary_revision?: number;
+  frame_thumbnail?: string;
+}
+
+/** One saved chat message as the history endpoint returns it. */
+interface HarnessSavedMessageStub {
+  role: string;
+  content: string;
+  context?: HarnessChatContextStub;
+}
+
+/** One /ask request body as the tests inspect it. */
+interface HarnessAskBodyStub {
+  question: string;
+  snapshot_time_ms: number;
+  frame_data_url: string;
+  current_time_ms?: number;
+}
+
+/** One playlist preview row as the import dialog builds it. */
+interface HarnessPlaylistRowStub {
+  selectable: boolean;
+  node: HarnessElement;
+  checkbox: HarnessElement;
+}
+
+/** One import request body as the playlist tests inspect it. */
+interface HarnessImportRequestBodyStub {
+  import_mode?: string;
+  preview_id?: string;
+}
+
+/** One recorded playlist request. */
+interface HarnessPlaylistRequestStub {
+  path: string;
+  body: HarnessImportRequestBodyStub | null;
+}
+
+/** One request body captured from a fetch call. */
+interface HarnessCapturedBodyStub {
+  url: string;
+  body: string;
+}
+
+/** One playlist preview reply as the tests swap it in. */
+type HarnessPreviewReply = (body: HarnessImportRequestBodyStub | null) => Promise<HarnessResponseStub>;
+
+/** One playlist confirmation reply as the tests swap it in. */
+type HarnessConfirmReply = (body: HarnessImportRequestBodyStub | null) => Promise<HarnessResponseStub>;
+
+/** One recorded timeline chapter request. */
+interface HarnessTimelineRequestStub {
+  url: string;
+  method: string;
+}
+
+/** One recorded owner-folder order call. */
+interface HarnessOwnerCallStub {
+  path: string;
+  method: string | undefined;
+  payload: HarnessJsonPayloadStub | null;
+}
+
+/** One recorded subtitle-layout restore request. */
+interface HarnessRestoreRequestStub {
+  url: string;
+  body: HarnessJsonPayloadStub;
+}
+
+/** One uploaded chunk as the stub XMLHttpRequest records it. */
+interface HarnessChunkUploadStub {
+  url: string;
+  start: number;
+  size: number;
+}
+
+/** One page of the library as the pagination tests receive it. */
+interface HarnessLibraryPageStub {
+  videos: HarnessVideoIdStub[];
+  total: number;
+}
+
+/** The id field of one paginated library row. */
+interface HarnessVideoIdStub {
+  id: string;
+}
+
+/** The saved library selection as the restore test reads it. */
+interface HarnessLibrarySelectionStub {
+  videoId?: string;
+  folderId?: string;
+  archived?: boolean;
+}
+
+/** One pending video switch gate as the race tests hold it. */
+interface HarnessGateStub {
+  videoId?: string;
+  waiting: HarnessVoidResolveStub[];
+  released: boolean;
+}
+
+/** The validated style schema the panel renders from. */
+interface HarnessStyleSchemaStub {
+  groups: string[];
+  fields: { key: string }[];
+}
+
+/** An error carrying an HTTP status, as the request helper throws it. */
+interface HarnessStatusErrorStub extends Error {
+  status: number;
+}
+
+/** One file handed to the chunked uploader. */
+interface HarnessUploadFileStub {
+  name: string;
+  size: number;
+  type: string;
+  lastModified: number;
+  slice(start: number, end: number): HarnessBlobStub;
+}
+
+/** The document stub as the chat panel reads it back. */
+interface HarnessDocumentStub {
+  body: HarnessElement;
+}
+
+/** The library, player and chat functions the tested scripts expose. */
+interface HarnessContext {
+  document: HarnessDocumentStub;
+  VidoraCaptions: HarnessCaptionsApiStub;
+  request(path: string, options?: HarnessRequestOptionsStub): Promise<HarnessJsonPayloadStub>;
+  bootstrap(): Promise<void>;
+  restoreLibrarySelection(): Promise<boolean>;
+  refreshVideos(preferredVideoId?: string | null, options?: { saveProgress?: boolean }): Promise<void>;
+  fetchLibraryVideos(params: URLSearchParams): Promise<HarnessLibraryPageStub>;
+  openVideo(videoId: string): Promise<void>;
+  openVideoFromHash(): Promise<boolean>;
+  toggleTagFilter(tag: string): Promise<void>;
+  reorderFolderVideo(videoId: string, beforeVideoId: string): Promise<void>;
+  moveSelectedVideos(): Promise<void>;
+  undoLibraryMove(undoId: string): Promise<void>;
+  renderMoveUndos(): void;
+  renderVideoNav(): void;
+  renderChatPlaceholder(content: string, options: HarnessChatOptionsStub): void;
+  updateJobBadge(jobs: HarnessJobSummaryStub[]): void;
+  renderJobs(): void;
+  jobElapsedText(job: HarnessJobStub, nowMs: number): string;
+  formatElapsed(milliseconds: number): string;
+  tickElapsedLabels(): void;
+  refreshProcessingStatus(): Promise<void>;
+  openFolderDialog(folder: HarnessFolderStub): void;
+  openJobCenter(): void;
+  closeJobCenter(): void;
+  renderLanguageSelection(): void;
+  saveLanguageSelection(): Promise<void>;
+  renderLanguagePicker(target: string, selection: HarnessLanguageSelectionStub): void;
+  addImportLanguageCandidate(): void;
+  validateLanguageSelection(selection: HarnessLanguageSelectionStub): HarnessLanguageSelectionStub;
+  applySettings(): void;
+  playerCaptionMode(): string;
+  selectPlayerCaptionMode(mode: string): void;
+  activeCaptionLanguageDefault(): string;
+  cycleCaptionMode(): void;
+  renderCaptionStylePanel(): void;
+  renderCurrentCaption(): void;
+  subtitleLayoutCueFor(cue: HarnessCueKeyStub, index: number): HarnessJsonPayloadStub | null;
+  openCaptionOutput(kind: string): void;
+  submitCaptionOutput(): Promise<void>;
+  renderBatchPreview(preview: HarnessBatchPreviewStub, title: string): void;
+  openBatchEdit(): void;
+  previewBatchEdit(): Promise<void>;
+  applyBatchEdit(): Promise<void>;
+  openRevisions(): Promise<void>;
+  viewRevision(revision: HarnessRevisionStub): Promise<void>;
+  renderTranscript(): void;
+  openSubtitleEditor(): void;
+  openLexicon(): void;
+  addLexiconEntry(): void;
+  saveLexicon(): Promise<void>;
+  openCorrectionLexicon(): Promise<void>;
+  addCorrectionRule(): void;
+  saveCorrectionLexicon(): Promise<void>;
+  discardCorrectionDraft(): Promise<void>;
+  renderBuildInfo(): void;
+  showUrlImportDialog(): void;
+  importVideoFromUrl(url: string): Promise<void>;
+  populateFolderSelect(): void;
+  importSelectedPlaylistVideos(): Promise<void>;
+  discardPlaylistImportPreview(): void;
+  runTranscription(): Promise<void>;
+  runTranslation(): Promise<void>;
+  renderTranslationPreview(preview: HarnessTranslationPreviewStub): void;
+  generateReading(): Promise<void>;
+  openReading(): Promise<void>;
+  renderReading(): void;
+  renderReadingBody(container: HarnessElement, body: string, kind: string): void;
+  askQuestion(question: string): Promise<boolean>;
+  stopGeneration(): Promise<void>;
+  loadChatHistory(videoId: string): Promise<void>;
+  clearChatHistory(): Promise<void>;
+  addChatMessage(role: string, content: string, options: HarnessChatOptionsStub): HarnessElement;
+  updateChatContext(message: HarnessElement, turnContext: HarnessChatContextStub): void;
+  recallPrompt(direction: number): void;
+  captureFrame(): void;
+  clearAskSnapshot(): void;
+  clearAskFixedTime(): void;
+  updateAskTimeBadge(): void;
+  updateAskPanelDensity(): void;
+  toggleAskAiPanel(open: boolean, tab?: string): void;
+  handleShortcuts(event: HarnessEventStub): void;
+  openDialogById(selector: string, opener?: HarnessOpenerStub): void;
+  closeDialogById(selector: string): void;
+  openDialog(dialog: HarnessElement, opener: HarnessOpenerStub): void;
+  closeDialog(dialog: HarnessElement): void;
+  uploadVideo(file: HarnessUploadFileStub): Promise<void>;
+}
+
 const source = readFileSync(new URL("../../static/app.js", import.meta.url), "utf8");
 const captionSource = readFileSync(new URL("../../static/captions.js", import.meta.url), "utf8");
 const captionSheet = {
-  cssRules: [] as any,
-  insertRule(selector: any, index: any) {
-    const rule = { selectorText: selector.replace(/\s*\{\}$/, ""), style: {} };
+  cssRules: [] as HarnessCaptionRuleStub[],
+  insertRule(selector: string, index: number) {
+    const rule = { selectorText: selector.replace(/\s*\{\}$/, ""), style: {} as HarnessCaptionRuleStyleStub };
     this.cssRules.splice(index, 0, rule);
     return index;
   },
-  deleteRule(index: any) { this.cssRules.splice(index, 1); },
+  deleteRule(index: number) { this.cssRules.splice(index, 1); },
 };
 
-const elements = new Map();
-const listeners = new Map();
-const requests: any[] = [];
-const chunkUploads: any[] = [];
-let chunkConflicts: any[] = [];
-let timers: any[] = [];
+const elements = new Map<string, HarnessElement>();
+const listeners = new Map<string, HarnessListenerStub[]>();
+const requests: string[] = [];
+const chunkUploads: HarnessChunkUploadStub[] = [];
+let chunkConflicts: number[] = [];
+let timers: HarnessTimerStub[] = [];
 
 /** The text of one node; an element already sums up its own children. */
-const nodeText = (node: any) => {
+const nodeText = (node: HarnessNodeStub) => {
   if (typeof node === "string") return node;
   if (!node || typeof node !== "object") return "";
   return typeof node.textContent === "string" ? node.textContent : "";
@@ -35,12 +681,12 @@ const nodeText = (node: any) => {
 class HTMLElementStub {}
 
 /** The nodes under one element that match a class or an id selector. */
-function queryWithin(root: any, selector: any) {
+function queryWithin(root: HarnessElement, selector: string) {
   const wanted = String(selector || "").replace(/^\./, "");
   const isClass = Boolean(selector) && selector.startsWith(".");
-  const found: any[] = [];
-  const walk = (node: any) => {
-    (node?.children || []).forEach((child: any) => {
+  const found: HarnessElement[] = [];
+  const walk = (node: HarnessElement) => {
+    (node?.children || []).forEach((child: HarnessElement) => {
       const classes = [...String(child.className || "").split(/\s+/), ...(child.classList?.values() || [])];
       const matches = selector === "[data-question]" ? typeof child.dataset?.question === "string"
         : isClass ? wanted.split(".").every((name) => classes.includes(name))
@@ -53,7 +699,7 @@ function queryWithin(root: any, selector: any) {
   return found;
 }
 
-function makeElement(id: any): any {
+function makeElement(id: string): HarnessElement {
   let ownText = "";
   const element = Object.assign(new HTMLElementStub(), {
     id,
@@ -74,38 +720,38 @@ function makeElement(id: any): any {
     videoHeight: 360,
     width: 0,
     height: 0,
-    files: [],
-    children: [],
-    dataset: {},
+    files: [] as HarnessFileStub[],
+    children: [] as HarnessElement[],
+    dataset: {} as Record<string, string | undefined>,
     style: {
-      values: {},
-      setProperty(this: any, name: any, value: any) { this.values[name] = String(value); },
-      getPropertyValue(this: any, name: any) { return this.values[name] || ""; },
-      removeProperty(this: any, name: any) { delete this.values[name]; },
+      values: {} as Record<string, string>,
+      setProperty(this: HarnessStyleStub, name: string, value: string) { this.values[name] = String(value); },
+      getPropertyValue(this: HarnessStyleStub, name: string) { return this.values[name] || ""; },
+      removeProperty(this: HarnessStyleStub, name: string) { delete this.values[name]; },
     },
     classList: (() => {
-      const names = new Set();
+      const names = new Set<string>();
       return {
-        add(...values: any[]) { values.forEach((value) => names.add(value)); },
-        remove(...values: any[]) { values.forEach((value) => names.delete(value)); },
-        toggle(value: any, force: any) {
+        add(...values: string[]) { values.forEach((value) => names.add(value)); },
+        remove(...values: string[]) { values.forEach((value) => names.delete(value)); },
+        toggle(value: string, force?: boolean) {
           const on = force === undefined ? !names.has(value) : Boolean(force);
           if (on) names.add(value); else names.delete(value);
           return on;
         },
-        contains(value: any) { return names.has(value); },
+        contains(value: string) { return names.has(value); },
         values() { return [...names]; },
       };
     })(),
     listeners: {},
-    setAttribute(this: any, name: any, value: any) { this[name] = String(value); },
-    getAttribute(this: any, name: any) { return this[name] ?? null; },
-    removeAttribute(this: any, name: any) { delete this[name]; },
+    setAttribute(this: HarnessElement, name: string, value: string) { this[name] = String(value); },
+    getAttribute(this: HarnessElement, name: string): unknown { return this[name] ?? null; },
+    removeAttribute(this: HarnessElement, name: string) { delete this[name]; },
     hasAttribute() { return false; },
-    addEventListener(this: any, type: any, handler: any) { (this.listeners[type] ||= []).push(handler); },
-    removeEventListener(this: any, type: any, handler: any) { this.listeners[type] = (this.listeners[type] || []).filter((item: any) => item !== handler); },
-    dispatch(this: any, type: any, event = {}) { (this.listeners[type] || []).forEach((handler: any) => handler(event)); },
-    append(this: any, ...nodes: any[]) {
+    addEventListener(this: HarnessElement, type: string, handler: HarnessListenerStub) { (this.listeners[type] ||= []).push(handler); },
+    removeEventListener(this: HarnessElement, type: string, handler: HarnessListenerStub) { this.listeners[type] = (this.listeners[type] || []).filter((item: HarnessListenerStub) => item !== handler); },
+    dispatch(this: HarnessElement, type: string, event: HarnessEventStub = {}) { (this.listeners[type] || []).forEach((handler: HarnessListenerStub) => handler(event)); },
+    append(this: HarnessElement, ...nodes: HarnessElement[]) {
       for (const node of nodes) {
         if (node && typeof node === "object") {
           node.remove?.();
@@ -115,38 +761,38 @@ function makeElement(id: any): any {
         this.children.push(node);
       }
     },
-    appendChild(node: any) { this.append(node); return node; },
-    prepend(this: any, ...nodes: any[]) {
+    appendChild(this: HarnessElement, node: HarnessElement) { this.append(node); return node; },
+    prepend(this: HarnessElement, ...nodes: HarnessElement[]) {
       nodes.forEach((node) => { node.remove?.(); node.parentElement = this; });
       this.children.unshift(...nodes);
     },
-    replaceChildren(this: any, ...nodes: any[]) {
-      this.children.forEach((node: any) => { if (node && typeof node === "object") node.parentElement = null; });
+    replaceChildren(this: HarnessElement, ...nodes: HarnessElement[]) {
+      this.children.forEach((node: HarnessElement) => { if (node && typeof node === "object") node.parentElement = null; });
       this.children = []; ownText = ""; this.append(...nodes);
     },
-    remove(this: any) {
+    remove(this: HarnessElement) {
       if (this.parentElement) {
-        this.parentElement.children = this.parentElement.children.filter((node: any) => node !== this);
+        this.parentElement.children = this.parentElement.children.filter((node: HarnessElement) => node !== this);
         this.parentElement = null;
       }
     },
     replaceWith() {},
-    closest() { return null; },
-    querySelector(selector: any) { return queryWithin(element, selector)[0] || null; },
-    querySelectorAll(selector: any) { return queryWithin(element, selector); },
+    closest(): HarnessElement | null { return null; },
+    querySelector(selector: string) { return queryWithin(element as HarnessElement, selector)[0] || null; },
+    querySelectorAll(selector: string) { return queryWithin(element as HarnessElement, selector); },
     focusCount: 0,
-    focus() { this.focusCount += 1; }, blur() {}, select() {}, click() {}, scrollIntoView() {},
+    focus(this: HarnessElement) { this.focusCount += 1; }, blur() {}, select() {}, click() {}, scrollIntoView() {},
     requestSubmit() {},
     reset() {},
-    showModal() { this.open = true; },
-    close() { this.open = false; },
+    showModal(this: HarnessElement) { this.open = true; },
+    close(this: HarnessElement) { this.open = false; },
     playCount: 0,
-    play() { this.playCount += 1; this.paused = false; return Promise.resolve(); },
-    pause() { this.paused = true; },
+    play(this: HarnessElement) { this.playCount += 1; this.paused = false; return Promise.resolve(); },
+    pause(this: HarnessElement) { this.paused = true; },
     load() {},
     requestFullscreen() { return Promise.resolve(); },
     // Enough of a canvas for the frame snapshot to be captured and previewed.
-    getContext() { return { drawImage() {} }; },
+    getContext(): HarnessCanvasStub { return { drawImage() {} }; },
     toDataURL() { return "data:image/jpeg;base64,AAAA"; },
     getBoundingClientRect() { return { width: 320, height: 180, left: 0, top: 0 }; },
   });
@@ -157,27 +803,27 @@ function makeElement(id: any): any {
     set(value) { ownText = String(value ?? ""); element.children = []; },
     configurable: true,
   });
-  return element;
+  return element as HarnessElement;
 }
 
-function byId(id: any) {
+function byId(id: string): HarnessElement {
   if (!elements.has(id)) elements.set(id, makeElement(id));
-  return elements.get(id);
+  return elements.get(id)!;
 }
 
-function listen(key: any, handler: any) {
+function listen(key: string, handler: HarnessListenerStub) {
   if (!listeners.has(key)) listeners.set(key, []);
-  listeners.get(key).push(handler);
+  listeners.get(key)!.push(handler);
 }
 
-const selectorElements = new Map();
+const selectorElements = new Map<string, HarnessElement>();
 
 const documentStub = {
   body: makeElement("body"),
   documentElement: makeElement("html"),
   fullscreenElement: null,
   hidden: false,
-  querySelector(selector: any) {
+  querySelector(selector: string) {
     if (selector === 'link[data-vidora-captions]') return { sheet: captionSheet };
     if (typeof selector === "string" && selector.startsWith("#")) return byId(selector.slice(1));
     // Enough attribute support for the "is a dialog open?" check.
@@ -188,22 +834,22 @@ const documentStub = {
     // Class selectors are cached so a test can read back what the page wrote.
     if (typeof selector === "string") {
       if (!selectorElements.has(selector)) selectorElements.set(selector, makeElement(selector));
-      return selectorElements.get(selector);
+      return selectorElements.get(selector)!;
     }
     return makeElement(String(selector));
   },
-  querySelectorAll(selector: any) {
+  querySelectorAll(selector: string) {
     return [...new Set([...elements.values()].flatMap((root) => queryWithin(root, selector)))];
   },
-  createElement(tag: any) { return makeElement(`<${tag}>`); },
-  createElementNS(_namespace: any, tag: any) { return makeElement(`<${tag}>`); },
-  createTextNode(text: any) { return { nodeType: 3, textContent: text }; },
-  addEventListener(type: any, handler: any) { listen(type, handler); },
-  removeEventListener(type: any, handler: any) { listeners.set(type, (listeners.get(type) || []).filter((item: any) => item !== handler)); },
+  createElement(tag: string) { return makeElement(`<${tag}>`); },
+  createElementNS(_namespace: string, tag: string) { return makeElement(`<${tag}>`); },
+  createTextNode(text: string) { return { nodeType: 3, textContent: text }; },
+  addEventListener(type: string, handler: HarnessListenerStub) { listen(type, handler); },
+  removeEventListener(type: string, handler: HarnessListenerStub) { listeners.set(type, (listeners.get(type) || []).filter((item: HarnessListenerStub) => item !== handler)); },
   exitFullscreen() { return Promise.resolve(); },
 };
 
-function fakeResponse(payload: any) {
+function fakeResponse(payload: HarnessJsonPayloadStub) {
   return {
     ok: true,
     status: 200,
@@ -223,7 +869,7 @@ const DEFAULT_SETTINGS = {
   position: "bottom", caption_mode: "bilingual", caption_format: "vtt", glossary: [],
 };
 
-function video(id: any, title: any, overrides = {}): any {
+function video(id: string, title: string, overrides: HarnessVideoPatchStub = {}): HarnessVideoStub {
   return {
     id, title, folder_id: "f1", folder_name: "課程", folder_archived: false,
     filename: `${id}.mp4`, media_key: `${id}/file.mp4`, media_type: "video/mp4",
@@ -239,7 +885,7 @@ const VIDEOS = [
   video("22222222-2222-4222-8222-222222222222", "烹飪基礎", { has_media: false, media_key: null }),
 ];
 
-function jsonPayloadFor(url: any, method = "GET", body = "") {
+function jsonPayloadFor(url: string, method = "GET", body = ""): HarnessJsonPayloadStub {
   const path = url.split("?")[0];
   if (path.endsWith("/subtitles/preview") && String(body).includes('"split_long"')) {
     return {
@@ -407,7 +1053,7 @@ const windowStub = {
   location: { hash: "", pathname: "/workspace", search: "" },
   history: {
     calls: [],
-    replaceState(this: any, _data: any, _title: any, url: any) {
+    replaceState(this: HarnessHistoryStub, _data: object | null, _title: string | null, url?: string | null) {
       const target = String(url ?? "");
       this.calls.push(target);
       const hashIndex = target.indexOf("#");
@@ -415,17 +1061,17 @@ const windowStub = {
     },
   },
   matchMedia: () => ({ matches: false }),
-  addEventListener(type: any, handler: any) { listen(`window:${type}`, handler); },
-  removeEventListener(type: any, handler: any) { listeners.set(`window:${type}`, (listeners.get(`window:${type}`) || []).filter((item: any) => item !== handler)); },
+  addEventListener(type: string, handler: HarnessListenerStub) { listen(`window:${type}`, handler); },
+  removeEventListener(type: string, handler: HarnessListenerStub) { listeners.set(`window:${type}`, (listeners.get(`window:${type}`) || []).filter((item: HarnessListenerStub) => item !== handler)); },
   localStorage: {
-    store: new Map(),
-    getItem(key: any) { return this.store.has(key) ? this.store.get(key) : null; },
-    setItem(key: any, value: any) { this.store.set(key, String(value)); },
-    removeItem(key: any) { this.store.delete(key); },
+    store: new Map<string, string>(),
+    getItem(key: string) { return this.store.has(key) ? this.store.get(key) : null; },
+    setItem(key: string, value: string) { this.store.set(key, String(value)); },
+    removeItem(key: string) { this.store.delete(key); },
   },
   confirm: () => true,
   prompt: () => null,
-  requestAnimationFrame: (callback: any) => setTimeout(callback, 0),
+  requestAnimationFrame: (callback: HarnessTimerStub) => setTimeout(callback, 0),
 };
 
 const sandbox = {
@@ -436,13 +1082,13 @@ const sandbox = {
   navigator: { clipboard: { writeText: async () => {} }, userAgent: "node", languages: ["zh-TW"] },
   localStorage: windowStub.localStorage,
   matchMedia: windowStub.matchMedia,
-  fetch: async (url: any, options: any = {}): Promise<any> => {
+  fetch: async (url: string, options: HarnessRequestOptionsStub = {}): Promise<HarnessResponseStub> => {
     requests.push(String(url));
     return fakeResponse(jsonPayloadFor(String(url), options.method || "GET", options.body || ""));
   },
 
   // The debounce runs immediately so the wiring can be asserted without waiting.
-  setTimeout: (callback: any) => { timers.push(callback); return timers.length; },
+  setTimeout: (callback: HarnessTimerStub) => { timers.push(callback); return timers.length; },
   clearTimeout: () => {},
   setInterval: () => 0,
   clearInterval: () => {},
@@ -452,17 +1098,24 @@ const sandbox = {
   CustomEvent: class CustomEvent {},
   Node: HTMLElementStub,
   XMLHttpRequest: class XMLHttpRequest {
+    declare listeners: Record<string, HarnessXhrHandlerStub>;
+    declare uploadListeners: Record<string, HarnessXhrHandlerStub>;
+    declare upload: HarnessXhrUploadStub;
+    declare method: string;
+    declare url: string;
+    declare status: number;
+    declare responseText: string;
     constructor() {
-      (this as any).listeners = {};
-      (this as any).uploadListeners = {};
-      (this as any).upload = {
-        addEventListener: (type: any, handler: any) => { (this as any).uploadListeners[type] = handler; },
+      this.listeners = {};
+      this.uploadListeners = {};
+      this.upload = {
+        addEventListener: (type: string, handler: HarnessXhrHandlerStub) => { this.uploadListeners[type] = handler; },
       };
     }
-    open(this: any, method: any, url: any) { this.method = method; this.url = url; }
+    open(method: string, url: string) { this.method = method; this.url = url; }
     setRequestHeader() {}
-    addEventListener(this: any, type: any, handler: any) { this.listeners[type] = handler; }
-    send(this: any, blob: any) {
+    addEventListener(type: string, handler: HarnessXhrHandlerStub) { this.listeners[type] = handler; }
+    send(blob: HarnessBlobStub) {
       const start = Number((this.url.match(/[?&]offset=(\d+)/) || [])[1] || 0);
       chunkUploads.push({ url: this.url, start, size: blob.size });
       queueMicrotask(() => {
@@ -491,8 +1144,8 @@ const sandbox = {
   Date, Math, JSON, Number, String, Boolean, Array, Object, Map, Set, Promise,
   Error, RegExp, Intl, isNaN, parseInt, parseFloat, encodeURIComponent, decodeURIComponent,
 };
-(sandbox as any).globalThis = sandbox;
-(sandbox as any).self = sandbox;
+(sandbox as Record<string, unknown>).globalThis = sandbox;
+(sandbox as Record<string, unknown>).self = sandbox;
 
 const initialQuestionButtons = [...readFileSync(new URL("../../static/index.html", import.meta.url), "utf8")
   .matchAll(/<button[^>]*data-question="([^"]+)"[^>]*>([^<]+)<\/button>/g)]
@@ -505,7 +1158,7 @@ const initialQuestionButtons = [...readFileSync(new URL("../../static/index.html
   });
 assert.equal(initialQuestionButtons.length, 3);
 
-const context = createContext(sandbox);
+const context = createContext(sandbox) as HarnessContext;
 runInContext(readFileSync(new URL("../../static/timezone.js", import.meta.url), "utf8"), context, { filename: "timezone.js" });
 runInContext(captionSource, context, { filename: "captions.js" });
 runInContext(readFileSync(new URL("../../static/chapters.js", import.meta.url), "utf8"), context, { filename: "chapters.js" });
@@ -514,8 +1167,8 @@ runInContext(readFileSync(new URL("../../static/watch-activity.js", import.meta.
 runInContext(source, context, { filename: "app.js" });
 
 // `const state` lives in the global lexical scope, so it is read back by evaluation.
-const evaluate = (expression: any) => runInContext(expression, context);
-const captionEngine = evaluate("captionEngine");
+const evaluate = <T = unknown>(expression: string): T => runInContext(expression, context) as T;
+const captionEngine = evaluate<HarnessCaptionEngineStub>("captionEngine");
 
 const flush = async (rounds = 6) => {
   for (let index = 0; index < rounds; index += 1) {
@@ -523,7 +1176,7 @@ const flush = async (rounds = 6) => {
   }
 };
 
-const fireKey = (key: any, options: any = {}) => {
+const fireKey = (key: string, options: HarnessEventStub = {}) => {
   const event = {
     key,
     code: options.code || key,
@@ -534,7 +1187,7 @@ const fireKey = (key: any, options: any = {}) => {
     defaultPrevented: false,
     preventDefault() { this.defaultPrevented = true; },
   };
-  (listeners.get("keydown") || []).forEach((handler: any) => handler(event));
+  (listeners.get("keydown") || []).forEach((handler: HarnessListenerStub) => handler(event));
   return event;
 };
 
@@ -656,7 +1309,7 @@ context.closeJobCenter();
 assert.equal(byId("jobCenterDialog").open, false, "the job centre must close");
 
 // --- language selection ----------------------------------------------------
-assert.ok(evaluate("state.languages.length") >= 4, "the language catalogue must load");
+assert.ok(evaluate<number>("state.languages.length") >= 4, "the language catalogue must load");
 assert.equal(byId("processingLanguageSelect").children.length, 4, "the picker lists the catalogue");
 assert.equal(byId("transcriptionLanguageSelect").children.length, 4, "both pickers share one catalogue");
 
@@ -681,7 +1334,7 @@ assert.equal(byId("languageDetectionNote").hidden, false, "a detected mismatch m
 assert.ok(byId("languageDetectionNote").textContent.includes("英文"), "the note names the detected language");
 
 // --- a late answer must not leak into another video ------------------------
-const deferred: any[] = [];
+const deferred: HarnessTimerStub[] = [];
 sandbox.fetch = async (url, options = {}) => {
   requests.push(String(url));
   if (String(url).includes("/ask")) {
@@ -708,7 +1361,7 @@ assert.equal(deferred.length, 1, "the answer must still be in flight");
 evaluate(`state.video = ${JSON.stringify(second)}`);
 evaluate("state.chatHistory = []; state.chatToken += 1;");
 const renderedBefore = evaluate("$('#chatMessages').children.filter((child) => !child.classList.contains('pending')).length");
-deferred.shift()();
+deferred.shift()!();
 await askPromise;
 await flush(2);
 assert.equal(
@@ -722,7 +1375,7 @@ assert.equal(
 
 // --- a slow switch must not undo a newer click or its captions --------------
 const switchBaseFetch = sandbox.fetch;
-const switchVideos = new Map<any, any>([
+const switchVideos = new Map<string, HarnessVideoStub>([
   ["33333333-3333-4333-8333-333333333333", video("33333333-3333-4333-8333-333333333333", "慢速影片", {
     segments: [{ id: 31, ordinal: 0, start_ms: 0, end_ms: 500, source_text: "慢速原文", translated_text: "慢速譯文" }],
   })],
@@ -730,26 +1383,26 @@ const switchVideos = new Map<any, any>([
     segments: [{ id: 41, ordinal: 0, start_ms: 0, end_ms: 500, source_text: "快速原文", translated_text: "快速譯文" }],
   })],
 ]);
-const slowVideo = switchVideos.get("33333333-3333-4333-8333-333333333333");
-const fastVideo = switchVideos.get("44444444-4444-4444-8444-444444444444");
+const slowVideo = switchVideos.get("33333333-3333-4333-8333-333333333333")!;
+const fastVideo = switchVideos.get("44444444-4444-4444-8444-444444444444")!;
 /** Hold one video's detail answer until the test decides when it may land. */
-const holdVideo = (videoId: any): any => ({ videoId, waiting: [], released: false });
+const holdVideo = (videoId: string): HarnessGateStub => ({ videoId, waiting: [], released: false });
 const switchGates = [holdVideo(slowVideo.id), holdVideo(fastVideo.id)];
-const releaseVideo = (gate: any) => {
+const releaseVideo = (gate: HarnessGateStub) => {
   gate.released = true;
-  gate.waiting.splice(0).forEach((resolve: any) => resolve());
+  gate.waiting.splice(0).forEach((resolve: HarnessVoidResolveStub) => resolve());
 };
 /** Hold the library list, the way a slow poll can. */
-const libraryGate: any = { waiting: [], released: false };
+const libraryGate: HarnessGateStub = { waiting: [], released: false };
 const releaseLibrary = () => {
   libraryGate.released = true;
-  libraryGate.waiting.splice(0).forEach((resolve: any) => resolve());
+  libraryGate.waiting.splice(0).forEach((resolve: HarnessVoidResolveStub) => resolve());
 };
 sandbox.fetch = async (url, options = {}) => {
   requests.push(String(url));
   const href = String(url);
   const path = href.split("?")[0];
-  const videoId = path.split("/").pop();
+  const videoId = path.split("/").pop()!;
   if (switchVideos.has(videoId) && path === `/api/videos/${videoId}`) {
     const gate = switchGates.find((entry) => entry.videoId === videoId);
     if (gate && !gate.released) await new Promise((resolve) => gate.waiting.push(resolve));
@@ -879,7 +1532,7 @@ assert.equal(await context.restoreLibrarySelection(), false, "invalid storage mu
 windowStub.localStorage.removeItem("vidora:library-selection");
 
 await context.openVideo(VIDEOS[0].id);
-const stored = JSON.parse(windowStub.localStorage.getItem("vidora:library-selection") || "{}");
+const stored = JSON.parse(windowStub.localStorage.getItem("vidora:library-selection") || "{}") as HarnessLibrarySelectionStub;
 assert.equal(stored.videoId, undefined, "opening a video must only remember the library context");
 assert.equal(stored.folderId, "f1", "opening a video must remember its folder");
 assert.equal(stored.archived, false, "the archived tab must be remembered too");
@@ -986,8 +1639,8 @@ assert.equal(context.playerCaptionMode(), "bilingual");
 // native track and keeps the configured playback position untouched.
 const nativeTrack = byId("nativeCaptionTrack");
 nativeTrack.track = { mode: "disabled" };
-(sandbox as any).Blob = Blob;
-(sandbox as any).URL = URL;
+(sandbox as Record<string, unknown>).Blob = Blob;
+(sandbox as Record<string, unknown>).URL = URL;
 evaluate("state.video = " + JSON.stringify({ ...VIDEOS[0], current_subtitle_revision: 7,
   segments: [
     { id: 31, ordinal: 0, start_ms: 0, end_ms: 1000, source_text: "First source.", translated_text: "完整譯文", speaker: "A" },
@@ -1001,7 +1654,7 @@ assert.ok(nativePayload.startsWith("WEBVTT\n"), "the VTT mode builds a proper We
 assert.ok(nativePayload.includes("00:00:00.250 --> 00:00:00.750"), "translation timing boundaries are retained");
 assert.ok(nativePayload.includes("<c.source>First source.</c>"), "source text is placed in a VTT cue class");
 assert.ok(nativePayload.includes("<c.translation>第一段譯文</c>"), "independent translation cues stay separately timed");
-const bilingualCue = nativePayload.split("\n\n").find((block: any) => block.includes("第一段譯文"));
+const bilingualCue = nativePayload.split("\n\n").find((block: string) => block.includes("第一段譯文"))!;
 assert.ok(
   bilingualCue.indexOf("<c.translation>") < bilingualCue.indexOf("<c.source>"),
   "the translation line is stacked above the original inside a native VTT cue",
@@ -1012,10 +1665,10 @@ assert.ok(!nativePayload.includes("A: First source") && !nativePayload.includes(
 byId("videoPlayer").currentTime = 2.5;
 byId("videoPlayer").paused = false;
 assert.equal(captionEngine.syncNativeTrack(), true, "WebVTT mode attaches a native browser track");
-assert.equal(nativeTrack.track.mode, "showing", "the native cue track is enabled");
+assert.equal(nativeTrack.track!.mode, "showing", "the native cue track is enabled");
 assert.match(nativeTrack.src, /^blob:/, "track content stays local in a generated Blob URL");
-const nativeCueFont = (role: any) => Number.parseFloat(
-  captionSheet.cssRules.find((rule: any) => rule.selectorText.endsWith(`::cue(.${role})`)).style.fontSize,
+const nativeCueFont = (role: string) => Number.parseFloat(
+  captionSheet.cssRules.find((rule: HarnessCaptionRuleStub) => rule.selectorText.endsWith(`::cue(.${role})`))!.style.fontSize,
 );
 assert.ok(nativeCueFont("source") < nativeCueFont("translation"),
   "the native VTT cues keep the original smaller than the translation");
@@ -1024,17 +1677,17 @@ assert.equal(byId("videoPlayer").paused, false, "changing to native cues does no
 byId("videoPlayer").paused = true;
 evaluate("state.video.settings.caption_format = 'ass'");
 assert.equal(captionEngine.syncNativeTrack(), false, "ASS inline playback uses the DOM renderer");
-assert.equal(nativeTrack.track.mode, "hidden", "ASS prepares a loaded native fallback before fullscreen");
+assert.equal(nativeTrack.track!.mode, "hidden", "ASS prepares a loaded native fallback before fullscreen");
 byId("videoPlayer").dispatch("webkitbeginfullscreen");
-assert.equal(nativeTrack.track.mode, "showing", "native VIDEO fullscreen shows the prepared ASS fallback");
+assert.equal(nativeTrack.track!.mode, "showing", "native VIDEO fullscreen shows the prepared ASS fallback");
 assert.equal(byId("captionOverlay").hidden, true, "native fullscreen must not duplicate the DOM caption");
 byId("videoPlayer").dispatch("webkitendfullscreen");
-assert.equal(nativeTrack.track.mode, "hidden", "exiting native fullscreen restores the ASS overlay path");
+assert.equal(nativeTrack.track!.mode, "hidden", "exiting native fullscreen restores the ASS overlay path");
 captionEngine.clear();
 runPendingTimers();
 nativeTrack.track = null;
-delete (sandbox as any).Blob;
-delete (sandbox as any).URL;
+delete (sandbox as Record<string, unknown>).Blob;
+delete (sandbox as Record<string, unknown>).URL;
 byId("videoPlayer").currentTime = 0.5;
 byId("videoPlayer").paused = true;
 evaluate("state.activeSubtitleLayout = { layouts: [{ cue_id: 10, source_lines: ['another cue'] }] }");
@@ -1117,16 +1770,16 @@ const longTranslationPages = captionEngine.pages(longTranslation, byId("captionT
 assert.ok(longSourcePages.length > 1, "a long imported source cue must be split into pages");
 assert.ok(longTranslationPages.length > 1, "a long imported translation cue must be split into pages");
 assert.equal(
-  longSourcePages.map((page: any) => page.replace(/\s+/g, "")).join(""),
+  longSourcePages.map((page: string) => page.replace(/\s+/g, "")).join(""),
   longSource.replace(/\s+/g, ""),
   "pagination must keep every source character",
 );
 assert.equal(
-  longTranslationPages.map((page: any) => page.replace(/\s+/g, "")).join(""),
+  longTranslationPages.map((page: string) => page.replace(/\s+/g, "")).join(""),
   longTranslation.replace(/\s+/g, ""),
   "pagination must keep every translation character",
 );
-const pageTextAt = (seconds: any) => {
+const pageTextAt = (seconds: number) => {
   byId("videoPlayer").currentTime = seconds;
   context.renderCurrentCaption();
   return {
@@ -1170,9 +1823,9 @@ for (const wrapper of [null, "layout_json", "layout"]) {
     byId("videoPlayer").currentTime = 0.5;
     context.renderCurrentCaption();
     assert.equal(byId("captionSource").classList.contains("approved-layout-lines"), true);
-    assert.deepEqual(byId("captionSource").children.map((node: any) => node.textContent), ["AB", "CD"],
+    assert.deepEqual(byId("captionSource").children.map((node: HarnessElement) => node.textContent), ["AB", "CD"],
       `approved raw lines survive ${wrapper || "direct"}/${key || "standalone"}`);
-    assert.equal(context.VidoraCaptions.layoutItems(evaluate("state.activeSubtitleLayout")).length, 1);
+    assert.equal(context.VidoraCaptions.layoutItems(evaluate<HarnessJsonPayloadStub | null>("state.activeSubtitleLayout")).length, 1);
     byId("videoPlayer").currentTime = 1.5;
     context.renderCurrentCaption();
     assert.equal(byId("captionSource").textContent, "unrelated");
@@ -1193,7 +1846,7 @@ for (const canonical of [approvedCue, { ...approvedCue, cue_id: undefined, id: 9
       evaluate("state.activeSubtitleLayout = " + JSON.stringify(layout));
       byId("videoPlayer").currentTime = 0.5;
       context.renderCurrentCaption();
-      assert.deepEqual(byId("captionSource").children.map((node: any) => node.textContent), ["AB", "CD"],
+      assert.deepEqual(byId("captionSource").children.map((node: HarnessElement) => node.textContent), ["AB", "CD"],
         `canonical ${canonical.cue_id ? "cue" : "collection"} takes precedence over ${alias}`);
       byId("videoPlayer").currentTime = 1.5;
       context.renderCurrentCaption();
@@ -1215,9 +1868,9 @@ if (process.argv.includes("--subtitle-layout-fixtures")) {
     evaluate("state.activeSubtitleLayout = " + JSON.stringify(fixture.layout));
     byId("videoPlayer").currentTime = 0.5;
     context.renderCurrentCaption();
-    assert.deepEqual(byId("captionSource").children.map((node: any) => node.textContent), fixture.source_lines,
+    assert.deepEqual(byId("captionSource").children.map((node: HarnessElement) => node.textContent), fixture.source_lines,
       `${fixture.label}: public persistence results must render only approved source lines`);
-    assert.deepEqual(byId("captionTranslation").children.map((node: any) => node.textContent), fixture.translated_lines,
+    assert.deepEqual(byId("captionTranslation").children.map((node: HarnessElement) => node.textContent), fixture.translated_lines,
       `${fixture.label}: public persistence results must render only approved translated lines`);
     byId("videoPlayer").currentTime = 1.5;
     context.renderCurrentCaption();
@@ -1244,7 +1897,7 @@ for (const layout of [
 for (const cue of [{ ordinal: 0, source_lines: ["AB", "CD"] }, { source_lines: ["AB", "CD"] }]) {
   evaluate("state.activeSubtitleLayout = " + JSON.stringify({ layouts: [cue] }));
   context.renderCurrentCaption();
-  assert.deepEqual(byId("captionSource").children.map((node: any) => node.textContent), ["AB", "CD"],
+  assert.deepEqual(byId("captionSource").children.map((node: HarnessElement) => node.textContent), ["AB", "CD"],
     "ordinal-only and unkeyed collection layouts remain supported");
 }
 byId("videoPlayer").currentTime = 0.5;
@@ -1262,11 +1915,11 @@ const restoreHistory = [
 evaluate("state.video.current_subtitle_revision = 7; state.subtitleLayoutBaseRevision = 7; "
   + "state.subtitleLayoutContentHash = 'current-hash'; state.subtitleLayoutHistory = "
   + JSON.stringify(restoreHistory) + "; state.activeSubtitleLayout = state.subtitleLayoutHistory[5]");
-const restoreRequests: any[] = [];
+const restoreRequests: HarnessRestoreRequestStub[] = [];
 const previousFetch = sandbox.fetch;
 sandbox.fetch = async (url, options = {}) => {
   if (String(url).includes("/subtitle-layouts")) {
-    if (options.method === "POST") restoreRequests.push({ url: String(url), body: JSON.parse(options.body) });
+    if (options.method === "POST") restoreRequests.push({ url: String(url), body: JSON.parse(options.body!) as HarnessJsonPayloadStub });
     return fakeResponse({ current_revision: 7, content_hash: "current-hash", layouts: restoreHistory,
       active: restoreHistory[2] });
   }
@@ -1321,7 +1974,7 @@ assert.ok(byId("captionOutputNote").textContent.includes("只能輸出 SRT"),
 requests.length = 0;
 await context.submitCaptionOutput();
 const mp4Call = requests.find((url) => url.includes("kind=export"));
-assert.ok(mp4Call.includes("subtitle_format=srt"), "an MP4 output falls back to SRT");
+assert.ok(mp4Call!.includes("subtitle_format=srt"), "an MP4 output falls back to SRT");
 
 // A container that cannot carry captions at all is refused up front.
 evaluate("state.video = { ...state.video, filename: 'v.webm' }");
@@ -1437,7 +2090,7 @@ assert.equal(byId("stopGenerationButton").hidden, true, "the stop control hides 
 
 // The answer still arrives, but a stopped generation must not be rendered or saved.
 const historyBeforeLateAnswer = evaluate("state.chatHistory.length");
-while (deferred.length) deferred.shift()();
+while (deferred.length) deferred.shift()!();
 await pendingAsk;
 await flush(2);
 assert.equal(
@@ -1558,7 +2211,7 @@ assert.ok(save, `saving the lexicon must call the API: ${JSON.stringify(requests
 requests.length = 0;
 byId("correctionLexiconDialog").open = false;
 context.renderBuildInfo();
-const footer = documentStub.querySelector(".app-version");
+const footer = documentStub.querySelector(".app-version") as HarnessElement;
 assert.equal(footer.textContent, "v9.9.9", "the footer version must come from the service");
 assert.ok(footer.title.includes("abc1234"), "the footer must expose the build commit");
 assert.equal(footer["aria-label"], "Vidora 版本 9.9.9，建置 abc1234", "the footer must name both version and build");
@@ -1649,17 +2302,17 @@ evaluate(`state.video = ${JSON.stringify({
 evaluate("state.editingSegmentId = 12");
 context.renderTranscript();
 const firstCopy = byId("transcriptList").children[0].children[1];
-assert.ok(!firstCopy.children.some((child: any) => child.className === "speaker-badge"),
+assert.ok(!firstCopy.children.some((child: HarnessElement) => child.className === "speaker-badge"),
   "the transcript keeps speaker IDs out of its visible text");
-const marked = firstCopy.children.find((child: any) => child.className === "translation missing-translation");
+const marked = firstCopy.children.find((child: HarnessElement) => child.className === "translation missing-translation");
 assert.ok(marked, "a cue without a translation must be marked in the transcript");
 assert.equal(marked.textContent, "（尚未翻譯）", "the transcript must never present the source as the translation");
 assert.ok(!marked.textContent.includes("第一段"), "the missing-translation marker replaces the source");
 const editorActions = byId("transcriptList").children[1].children[1]
-  .children.find((child: any) => child.className === "transcript-editor").children[2];
-const mergePrevious = editorActions.children.find((child: any) => child.textContent === "合併上一段");
-const mergeNext = editorActions.children.find((child: any) => child.textContent === "合併下一段");
-const deleteCue = editorActions.children.find((child: any) => child.textContent === "刪除本段");
+  .children.find((child: HarnessElement) => child.className === "transcript-editor")!.children[2];
+const mergePrevious = editorActions.children.find((child: HarnessElement) => child.textContent === "合併上一段");
+const mergeNext = editorActions.children.find((child: HarnessElement) => child.textContent === "合併下一段");
+const deleteCue = editorActions.children.find((child: HarnessElement) => child.textContent === "刪除本段");
 assert.ok(mergePrevious && mergeNext && deleteCue, "a cue editor must offer merge and delete");
 
 requests.length = 0;
@@ -1748,9 +2401,9 @@ context.addImportLanguageCandidate();
 assert.equal(evaluate("state.importLanguage.ids.length"), 2, "the import picker collects its candidates");
 assert.equal(byId("importLanguageCandidateList").children.length, 2, "each candidate becomes a chip");
 
-let refused = null;
+let refused: string | null = null;
 try { context.validateLanguageSelection({ mode: "candidates", ids: ["ja"] }); }
-catch (error: any) { refused = error.message; }
+catch (error: unknown) { refused = (error as Error).message; }
 assert.ok(refused && refused.includes("至少需要兩種"), `one candidate must be refused: ${refused}`);
 assert.equal(
   JSON.stringify(context.validateLanguageSelection({ mode: "auto", ids: ["ja"] })),
@@ -1759,7 +2412,7 @@ assert.equal(
 );
 
 requests.length = 0;
-const bodies: any[] = [];
+const bodies: HarnessCapturedBodyStub[] = [];
 const captureFetch = sandbox.fetch;
 sandbox.fetch = async (url, options = {}) => {
   requests.push(String(url));
@@ -1777,7 +2430,7 @@ evaluate("state.importLanguage = { mode: 'auto', ids: [] }");
 byId("importLanguageMode").value = "auto";
 
 // --- selectable playlist previews: metadata, filters, options and races ----
-(sandbox as any).URL = URL;
+(sandbox as Record<string, unknown>).URL = URL;
 const playlistUrl = "https://www.youtube.com/playlist?list=PL123";
 const mixedPlaylistUrl = "https://www.youtube.com/watch?v=abcdefghijk&list=PL123";
 const playlistFixture = {
@@ -1791,13 +2444,13 @@ const playlistFixture = {
   ],
   skipped_entries: [{ position: 2, title: "私人影片", reason: "需要授權，已略過。" }],
 };
-const playlistRequests: any[] = [];
+const playlistRequests: HarnessPlaylistRequestStub[] = [];
 const languageCaptureFetch = sandbox.fetch;
-let previewReply: any = async () => fakeResponse(playlistFixture);
-let confirmReply: any = async () => fakeResponse({ videos: [VIDEOS[0]], jobs: [], imported_count: 1 });
+let previewReply: HarnessPreviewReply = async () => fakeResponse(playlistFixture);
+let confirmReply: HarnessConfirmReply = async () => fakeResponse({ videos: [VIDEOS[0]], jobs: [], imported_count: 1 });
 sandbox.fetch = async (url, options = {}) => {
   const path = String(url);
-  const body = options.body ? JSON.parse(options.body) : null;
+  const body = options.body ? JSON.parse(options.body) as HarnessImportRequestBodyStub : null;
   playlistRequests.push({ path, body });
   if (path.endsWith("/api/videos/import-url")) return previewReply(body);
   if (path.endsWith("/api/videos/import-url/confirm")) return confirmReply(body);
@@ -1814,7 +2467,7 @@ assert.equal(byId("submitUrlImportButton").textContent, "匯入此影片");
 previewReply = async () => fakeResponse({ video: VIDEOS[0], job: { id: "single" } });
 await context.importVideoFromUrl(mixedPlaylistUrl);
 await flush(20);
-assert.equal(playlistRequests.find((item) => item.path.endsWith("/api/videos/import-url")).body.import_mode,
+assert.equal(playlistRequests.find((item) => item.path.endsWith("/api/videos/import-url"))!.body!.import_mode,
   "single", "the current-video choice must be explicit in the request");
 
 context.showUrlImportDialog();
@@ -1825,11 +2478,11 @@ previewReply = async () => fakeResponse(playlistFixture);
 playlistRequests.length = 0;
 await context.importVideoFromUrl(playlistUrl);
 assert.equal(playlistRequests.length, 1, "previewing cannot schedule any selected jobs");
-assert.equal(playlistRequests[0].body.import_mode, "playlist");
+assert.equal(playlistRequests[0].body!.import_mode, "playlist");
 assert.equal(byId("playlistImportPreview").hidden, false);
 assert.equal(evaluate("state.playlistSelectedIds.size"), 0, "previewing never preselects entries");
-const playlistRows = evaluate("state.playlistEntryNodes");
-assert.deepEqual(Array.from(playlistRows, (row: any) => row.selectable), [true, false, true]);
+const playlistRows = evaluate<HarnessPlaylistRowStub[]>("state.playlistEntryNodes");
+assert.deepEqual(Array.from(playlistRows, (row: HarnessPlaylistRowStub) => row.selectable), [true, false, true]);
 assert.ok(playlistRows[0].node.textContent.includes("第一課 <img src=x>"), "titles remain literal text");
 assert.ok(playlistRows[0].node.textContent.includes("#1") && playlistRows[0].node.textContent.includes("00:12"));
 assert.equal(playlistRows[0].node.children[1].src, playlistFixture.entries[0].thumbnail_url);
@@ -1863,13 +2516,13 @@ byId("transcriptionLanguageSelect").value = "ja";
 byId("transcriptionLanguageSelect").dispatch("change", {});
 assert.ok(byId("playlistConfirmationOptions").textContent.includes("指定目的地")
   && byId("playlistConfirmationOptions").textContent.includes("日文"));
-let failConfirmation: any;
+let failConfirmation: HarnessRejectStub | undefined;
 confirmReply = () => new Promise((_resolve, reject) => { failConfirmation = reject; });
 const firstConfirmation = context.importSelectedPlaylistVideos();
 await context.importSelectedPlaylistVideos();
 assert.equal(playlistRequests.filter((item) => item.path.endsWith("/confirm")).length, 1,
   "double confirmation clicks share a single pending request");
-const confirmationBody = playlistRequests.find((item) => item.path.endsWith("/confirm")).body;
+const confirmationBody = playlistRequests.find((item) => item.path.endsWith("/confirm"))!.body;
 assert.deepEqual(confirmationBody, {
   preview_id: "preview-1", selected_ids: ["lmnopqrstuv"], folder_id: "f2",
   language_selection: { mode: "fixed", ids: ["ja"] },
@@ -1880,11 +2533,11 @@ for (const id of ["videoUrlInput", "urlImportModeSelect", "urlImportFolderSelect
   "closeAddVideoButton", "urlImportTab", "fileUploadTab", "importSelectedPlaylistButton"]) {
   assert.equal(byId(id).disabled, true, `${id} must be locked while confirmation is pending`);
 }
-assert.ok(playlistRows.every((row: any) => row.checkbox.disabled));
+assert.ok(playlistRows.every((row: HarnessPlaylistRowStub) => row.checkbox.disabled));
 let preventedConfirmationClose = false;
 byId("videoUrlDialog").dispatch("cancel", { preventDefault() { preventedConfirmationClose = true; } });
 assert.equal(preventedConfirmationClose, true, "Escape cannot dismiss an in-flight confirmation");
-failConfirmation(new Error("連線中斷，請重試"));
+failConfirmation!(new Error("連線中斷，請重試"));
 await firstConfirmation;
 assert.equal(evaluate("state.playlistImportSubmitting"), false);
 assert.equal(byId("importSelectedPlaylistButton").disabled, false);
@@ -1901,13 +2554,13 @@ await context.importVideoFromUrl(playlistUrl);
 byId("cancelPlaylistPreviewButton").dispatch("click", {});
 assert.equal(byId("playlistImportPreview").hidden, true);
 assert.equal(evaluate("state.playlistImportPreview"), null);
-assert.ok(playlistRequests.some((item) => item.path.endsWith("/cancel") && item.body.preview_id === "preview-1"));
+assert.ok(playlistRequests.some((item) => item.path.endsWith("/cancel") && item.body!.preview_id === "preview-1"));
 
 for (const change of ["url", "close", "newer", "mode"]) {
   context.showUrlImportDialog();
   byId("videoUrlInput").value = mixedPlaylistUrl;
   byId("videoUrlInput").dispatch("input", {});
-  let finishOldPreview: any;
+  let finishOldPreview: HarnessResolveStub | undefined;
   previewReply = () => new Promise((resolve) => { finishOldPreview = resolve; });
   const pendingPreview = context.importVideoFromUrl(mixedPlaylistUrl);
   if (change === "url" || change === "newer") {
@@ -1924,17 +2577,17 @@ for (const change of ["url", "close", "newer", "mode"]) {
     byId("urlImportModeSelect").value = "single";
     byId("urlImportModeSelect").dispatch("change", {});
   }
-  finishOldPreview(fakeResponse({ ...playlistFixture, preview_id: `stale-${change}` }));
+  finishOldPreview!(fakeResponse({ ...playlistFixture, preview_id: `stale-${change}` }));
   await pendingPreview;
   assert.equal(evaluate("state.playlistImportPreview?.preview_id || null"),
     change === "newer" ? "new-preview" : null, `${change}: stale results never replace current UI`);
-  assert.ok(playlistRequests.some((item) => item.path.endsWith("/cancel") && item.body.preview_id === `stale-${change}`),
+  assert.ok(playlistRequests.some((item) => item.path.endsWith("/cancel") && item.body!.preview_id === `stale-${change}`),
     `${change}: discarded snapshots must be cancelled`);
 }
 context.discardPlaylistImportPreview();
 byId("videoUrlDialog").close();
 sandbox.fetch = languageCaptureFetch;
-delete (sandbox as any).URL;
+delete (sandbox as Record<string, unknown>).URL;
 
 // --- long operations go through the shared job service (G09) ----------------
 evaluate(`state.video = ${JSON.stringify({
@@ -1997,7 +2650,7 @@ evaluate("state.chatHistory = [{ role: 'user', content: '還沒送出的問題',
 evaluate("state.chatToken = 5");
 byId("questionInput").value = "打到一半的草稿";
 byId("transcriptSearch").value = "舊";
-byId("chatMessages").children = [{ placeholder: true }];
+byId("chatMessages").children = [{ placeholder: true }] as unknown as HarnessElement[];
 // A dialog owns the keyboard: nothing behind it may play, seek or switch videos.
 for (const element of elements.values()) if (element.open) element.open = false;
 context.openDialogById("#videoUrlDialog");
@@ -2056,7 +2709,7 @@ evaluate("state.jobs = [{ id: 'embed-job', video_id: '11111111-1111-4111-8111-11
          " created_at: new Date().toISOString() }]");
 context.renderJobs();
 const copyActions = byId("jobCenterList").children[0].children[2];
-const openCopy = copyActions.children.find((child: any) => child.textContent === "開啟字幕副本");
+const openCopy = copyActions.children.find((child: HarnessElement) => child.textContent === "開啟字幕副本");
 assert.ok(openCopy, "a finished caption copy must be reachable from the job centre");
 openCopy.dispatch("click");
 await flush(3);
@@ -2067,7 +2720,7 @@ assert.ok(
 
 // --- Markdown reading views (G08) -------------------------------------------
 /** Every element tag in a rendered node tree, for structure assertions. */
-const tagsOf = (node: any) => {
+const tagsOf = (node: HarnessElement): string[] => {
   if (!node || typeof node !== "object") return [];
   // Elements are made with their tag as the id, so the tag reads back as "<p>".
   const tag = String(node.id || "");
@@ -2100,23 +2753,23 @@ assert.equal(reading.children[0].id, "<h3>", "a level-1 title becomes an h3 insi
 assert.equal(reading.children[0].textContent, "完整總結", "the heading text must render");
 const paragraph = reading.children[1];
 assert.equal(paragraph.id, "<p>", "body text becomes a paragraph");
-const emphasis = paragraph.children.find((child: any) => child.textContent === "重點");
+const emphasis = paragraph.children.find((child: HarnessElement) => child.textContent === "重點");
 assert.ok(
-  ["<em>", "<strong>"].includes(emphasis.id),
+  ["<em>", "<strong>"].includes(emphasis!.id),
   `emphasis must become an inline element: ${emphasis && emphasis.id}`,
 );
 assert.equal(
-  paragraph.children.find((child: any) => child.textContent === "code").id, "<code>",
+  paragraph.children.find((child: HarnessElement) => child.textContent === "code")!.id, "<code>",
   "backticks render as inline code",
 );
-const lists = reading.children.filter((child: any) => ["<ul>", "<ol>"].includes(child.id));
+const lists = reading.children.filter((child: HarnessElement) => ["<ul>", "<ol>"].includes(child.id));
 assert.equal(lists.length, 2, "both list kinds must render as lists");
 assert.equal(lists[0].children.length, 2, "each bullet becomes an item");
 assert.equal(lists[1].id, "<ol>", "an ordered list stays ordered");
-const quote = reading.children.find((child: any) => child.id === "<blockquote>");
+const quote = reading.children.find((child: HarnessElement) => child.id === "<blockquote>");
 assert.ok(quote, "a quote must render as a blockquote");
 assert.equal(quote.textContent, "引用重點", "the quote keeps its text");
-const pre = reading.children.find((child: any) => child.id === "<pre>");
+const pre = reading.children.find((child: HarnessElement) => child.id === "<pre>");
 assert.ok(pre, "a fenced block must render as pre");
 assert.equal(pre.textContent, "print('hi')", "the code block keeps its body");
 assert.equal(
@@ -2161,12 +2814,12 @@ context.renderReadingBody(byId("readingContent"), "   ", "summary_zh");
 assert.ok(reading.textContent.includes("沒有可顯示的內容"), "an empty product must say so");
 
 // --- the Ask AI context stays on the moment it was captured (G10) -----------
-const askBodies: any[] = [];
-const lastQuestionBubble = () => byId("chatMessages").querySelectorAll(".chat-message.user").at(-1);
+const askBodies: HarnessAskBodyStub[] = [];
+const lastQuestionBubble = () => byId("chatMessages").querySelectorAll(".chat-message.user").at(-1)!;
 sandbox.fetch = async (url, options = {}) => {
   requests.push(String(url));
   if (String(url).includes("/ask") && options.body) {
-    const body = JSON.parse(String(options.body));
+    const body = JSON.parse(String(options.body)) as HarnessAskBodyStub;
     askBodies.push(body);
     const question = lastQuestionBubble();
     const thumbnail = question.querySelector(".chat-frame-thumbnail");
@@ -2249,16 +2902,16 @@ assert.equal(byId("askTimeBadge").textContent, "00:00:45", "without a fixed mome
 assert.equal(byId("askTimeBadge").disabled, true, "there is nothing to jump back to any more");
 assert.equal(byId("askResetTimeButton").hidden, true, "the release button hides again");
 await context.askQuestion("回到目前時間？");
-assert.equal(askBodies.at(-1).snapshot_time_ms, 45000, "the next question uses the live playhead again");
+assert.equal(askBodies.at(-1)!.snapshot_time_ms, 45000, "the next question uses the live playhead again");
 
-const capturedAskTimes: any[] = [];
+const capturedAskTimes: number[] = [];
 const createAskElement = sandbox.document.createElement;
-const encodedAskFrame = (timeMs: any) => `data:image/jpeg;base64,${Buffer.from(`frame:${timeMs}`).toString("base64")}`;
+const encodedAskFrame = (timeMs: number) => `data:image/jpeg;base64,${Buffer.from(`frame:${timeMs}`).toString("base64")}`;
 sandbox.document.createElement = function (tag) {
   const element = createAskElement.call(this, tag);
   if (tag === "canvas") {
-    let capturedTimeMs: any;
-    element.getContext = () => ({ drawImage(player: any) {
+    let capturedTimeMs: number;
+    element.getContext = () => ({ drawImage(player: HarnessElement) {
       capturedTimeMs = Math.floor(player.currentTime * 1000);
       capturedAskTimes.push(capturedTimeMs);
     } });
@@ -2311,9 +2964,9 @@ for (const [index, button] of initialQuestionButtons.entries()) {
   }
   await flush();
   assert.equal(askBodies.length, requestCount + 1, "each initial question is submitted exactly once");
-  assert.equal(askBodies.at(-1).question, button.dataset.question);
-  assert.equal(askBodies.at(-1).frame_data_url, encodedAskFrame(timeMs));
-  assert.equal(askBodies.at(-1).snapshot_time_ms, timeMs);
+  assert.equal(askBodies.at(-1)!.question, button.dataset.question);
+  assert.equal(askBodies.at(-1)!.frame_data_url, encodedAskFrame(timeMs));
+  assert.equal(askBodies.at(-1)!.snapshot_time_ms, timeMs);
   assert.equal(lastQuestionBubble().querySelector(".chat-frame-thumbnail")?.src, encodedAskFrame(timeMs));
   assert.ok(!lastQuestionBubble().textContent.includes("提問時間"), "the confirmed frame stays image-only, without meta text");
   assert.equal(evaluate("state.askSnapshot"), null, "initial suggestions do not pin the automatic frame");
@@ -2325,7 +2978,7 @@ assert.deepEqual(capturedAskTimes, [42000, 43000, 44000]);
 
 const initialHistoryFetch = sandbox.fetch;
 for (const failedLoad of [false, true]) {
-  let completeHistory: any;
+  let completeHistory: HarnessTimerStub | undefined;
   sandbox.fetch = (url, options = {}) => {
     if (String(url).endsWith("/chat")) {
       return new Promise((resolve, reject) => {
@@ -2338,13 +2991,13 @@ for (const failedLoad of [false, true]) {
   byId("chatMessages").replaceChildren();
   evaluate("state.chatHistory = []");
   context.updateAskPanelDensity();
-  const loadingHistory = context.loadChatHistory(evaluate("state.video.id"));
+  const loadingHistory = context.loadChatHistory(evaluate<string>("state.video.id"));
   initialQuestionButtons[0].dispatch("click");
   await flush();
   const questionBubble = lastQuestionBubble();
   const currentHistory = evaluate("JSON.stringify(state.chatHistory)");
   assert.equal(questionBubble.querySelector(".chat-frame-thumbnail")?.src, encodedAskFrame(44000));
-  completeHistory();
+  completeHistory!();
   await loadingHistory;
   assert.equal(lastQuestionBubble(), questionBubble, "late initial history loads cannot replace the new question or its frame");
   assert.equal(evaluate("JSON.stringify(state.chatHistory)"), currentHistory, "late history success or failure cannot reset an active conversation");
@@ -2359,7 +3012,7 @@ const initialTextOnlyCount = askBodies.length;
 initialQuestionButtons[0].dispatch("click");
 await flush();
 assert.equal(askBodies.length, initialTextOnlyCount + 1, "opting out sends an initial question without waiting for a frame");
-assert.equal(askBodies.at(-1).frame_data_url, "");
+assert.equal(askBodies.at(-1)!.frame_data_url, "");
 assert.deepEqual(capturedAskTimes, []);
 
 byId("includeFrameInput").checked = true;
@@ -2387,8 +3040,8 @@ assert.equal(askBodies.length, stoppedCaptureCount, "a late ready frame cannot s
 for (const timeMs of [45000, 61000]) {
   askPlayer.currentTime = timeMs / 1000;
   await context.askQuestion(`自動擷取 ${timeMs}？`);
-  assert.equal(askBodies.at(-1).snapshot_time_ms, timeMs);
-  assert.equal(askBodies.at(-1).frame_data_url, encodedAskFrame(timeMs), "each request gets a fresh frame at its own time");
+  assert.equal(askBodies.at(-1)!.snapshot_time_ms, timeMs);
+  assert.equal(askBodies.at(-1)!.frame_data_url, encodedAskFrame(timeMs), "each request gets a fresh frame at its own time");
   assert.equal(lastQuestionBubble().querySelector(".chat-frame-thumbnail")?.src, encodedAskFrame(timeMs),
     "each question keeps its own automatic capture after the answer arrives");
   assert.ok(!lastQuestionBubble().textContent.includes("提問時間"), "the confirmed frame stays image-only, without meta text");
@@ -2404,12 +3057,12 @@ byId("includeFrameInput").checked = false;
 byId("includeFrameInput").dispatch("change");
 askPlayer.currentTime = 70;
 await context.askQuestion("只用逐字稿與時間？");
-assert.equal(askBodies.at(-1).frame_data_url, "");
-assert.equal(askBodies.at(-1).snapshot_time_ms, 70000);
+assert.equal(askBodies.at(-1)!.frame_data_url, "");
+assert.equal(askBodies.at(-1)!.snapshot_time_ms, 70000);
 byId("includeFrameInput").checked = true;
 byId("includeFrameInput").disabled = true;
 await context.askQuestion("文字模型不附圖？");
-assert.equal(askBodies.at(-1).frame_data_url, "");
+assert.equal(askBodies.at(-1)!.frame_data_url, "");
 assert.deepEqual(capturedAskTimes, [45000, 61000], "opting out or lacking vision performs no capture");
 
 byId("includeFrameInput").disabled = false;
@@ -2418,10 +3071,10 @@ askPlayer.seeking = true;
 const captureFailureCount = askBodies.length;
 const timeoutListenerCounts = readinessListeners();
 const timedOutCapture = context.askQuestion("等待畫面逾時後再試？");
-const captureTimeout = timers.at(-1);
+const captureTimeout = timers.at(-1)!;
 await flush();
 assert.equal(askBodies.length, captureFailureCount);
-captureTimeout();
+captureTimeout!();
 assert.equal(await timedOutCapture, false);
 assert.equal(askBodies.length, captureFailureCount, "capture timeout never silently downgrades an image question to text");
 assert.equal(lastQuestionBubble().textContent, "等待畫面逾時後再試？", "a failed capture leaves the plain question on screen");
@@ -2433,12 +3086,12 @@ assert.equal(byId("questionInput").disabled, false);
 assert.equal(askPlayer.preload, "metadata");
 assert.deepEqual(readinessListeners(), timeoutListenerCounts);
 askPlayer.seeking = false;
-byId("chatMessages").querySelectorAll(".chat-retry-button").at(-1).dispatch("click");
+byId("chatMessages").querySelectorAll(".chat-retry-button").at(-1)!.dispatch("click");
 await flush();
 assert.equal(askBodies.length, captureFailureCount + 1, "the failed question can be retried once the frame is ready");
-assert.equal(askBodies.at(-1).question, "等待畫面逾時後再試？");
-assert.equal(askBodies.at(-1).frame_data_url, encodedAskFrame(75000));
-assert.equal(askBodies.at(-1).snapshot_time_ms, 75000);
+assert.equal(askBodies.at(-1)!.question, "等待畫面逾時後再試？");
+assert.equal(askBodies.at(-1)!.frame_data_url, encodedAskFrame(75000));
+assert.equal(askBodies.at(-1)!.snapshot_time_ms, 75000);
 
 const unavailableFrameCount = askBodies.length;
 askPlayer.error = { code: 3 };
@@ -2468,13 +3121,13 @@ askPlayer.currentTime = 80;
 context.captureFrame();
 askPlayer.currentTime = 90;
 await context.askQuestion("手動固定之後？");
-assert.equal(askBodies.at(-1).snapshot_time_ms, 80000);
-assert.equal(askBodies.at(-1).frame_data_url, "data:image/jpeg;base64,AAAA");
+assert.equal(askBodies.at(-1)!.snapshot_time_ms, 80000);
+assert.equal(askBodies.at(-1)!.frame_data_url, "data:image/jpeg;base64,AAAA");
 context.clearAskFixedTime();
 assert.equal(evaluate("state.askSnapshot"), null, "releasing a pinned time also drops the old picture");
 await context.askQuestion("解除固定之後？");
-assert.equal(askBodies.at(-1).snapshot_time_ms, 90000);
-assert.equal(askBodies.at(-1).frame_data_url, encodedAskFrame(90000));
+assert.equal(askBodies.at(-1)!.snapshot_time_ms, 90000);
+assert.equal(askBodies.at(-1)!.frame_data_url, encodedAskFrame(90000));
 
 askPlayer.currentTime = 95;
 context.captureFrame();
@@ -2485,15 +3138,15 @@ byId("includeFrameInput").checked = true;
 byId("includeFrameInput").dispatch("change");
 assert.equal(evaluate("askFixedTime()"), null, "re-enabling automatic frames releases an old image-less fixed time");
 await context.askQuestion("重新附圖使用目前畫面？");
-assert.equal(askBodies.at(-1).snapshot_time_ms, 100000);
-assert.equal(askBodies.at(-1).frame_data_url, encodedAskFrame(100000));
+assert.equal(askBodies.at(-1)!.snapshot_time_ms, 100000);
+assert.equal(askBodies.at(-1)!.frame_data_url, encodedAskFrame(100000));
 
 const automaticAskFetch = sandbox.fetch;
 for (const status of ["sent", "unavailable", "failed"]) {
-  let savedFrameMessages: any[];
+  let savedFrameMessages: HarnessSavedMessageStub[];
   sandbox.fetch = async (url, options = {}) => {
     if (String(url).endsWith("/ask")) {
-      const body = JSON.parse(options.body);
+      const body = JSON.parse(options.body!) as HarnessAskBodyStub;
       const turnContext = {
         snapshot_time_ms: body.snapshot_time_ms, frame_attachment: status !== "unavailable", frame_status: status,
       };
@@ -2512,7 +3165,7 @@ for (const status of ["sent", "unavailable", "failed"]) {
   assert.equal(question.querySelector(".chat-frame-thumbnail")?.src, encodedAskFrame(100000));
   assert.equal(question.querySelectorAll(".chat-frame-thumbnail").length, 1);
   assert.ok(!question.textContent.includes("傳送中"));
-  await context.loadChatHistory(evaluate("state.video.id"));
+  await context.loadChatHistory(evaluate<string>("state.video.id"));
   assert.equal(lastQuestionBubble().textContent, question.textContent, "reloading preserves the confirmed frame status");
   assert.equal(lastQuestionBubble().querySelector(".chat-frame-thumbnail")?.src, encodedAskFrame(100000));
 }
@@ -2595,12 +3248,12 @@ assert.equal(byId("captionFormatNote").textContent, "", "standard VTT playback n
 assert.equal(byId("captionFormatNote").hidden, true, "an empty caption note must not occupy space");
 
 // --- one validated style schema drives playback and the export (G07) --------
-const styleSchema = evaluate("captionStyleSchema()");
+const styleSchema = evaluate<HarnessStyleSchemaStub>("captionStyleSchema()");
 assert.ok(styleSchema.fields.length >= 20, "the server schema must reach the page");
 context.renderCaptionStylePanel();
 const panel = byId("captionStylePanel");
 assert.equal(panel.children.length, styleSchema.groups.length, "every group gets a section");
-const control = (key: any) => byId(`captionStyle_${key}`);
+const control = (key: string) => byId(`captionStyle_${key}`);
 assert.ok(control("font_family") && control("caption_alignment") && control("encoding"),
   "fields from every group exist as controls");
 
@@ -2625,7 +3278,7 @@ control("border_style").value = "box";
 control("font_family").value = "Noto Sans TC";
 control("encoding").value = "134";
 control("inline_font_scale").checked = true;
-const payload = evaluate("JSON.stringify(settingsFromForm())");
+const payload = evaluate<string>("JSON.stringify(settingsFromForm())");
 for (const expected of ['"outline_width":5', '"shadow_depth":1', '"border_style":"box"',
   '"font_family":"Noto Sans TC"', '"encoding":134', '"inline_font_scale":true']) {
   assert.ok(payload.includes(expected), `${expected} must be saved: ${payload}`);
@@ -2699,20 +3352,20 @@ assert.equal(longAnswer.querySelectorAll(".inline-timestamp").length, 0,
              "a moment outside the video must not become a button");
 
 // The answer can be copied, and the copy keeps the Markdown.
-const clipboardWrites: any[] = [];
-(sandbox.navigator.clipboard as any).writeText = async (text: any) => { clipboardWrites.push(text); };
-(sandbox.navigator.clipboard as any).write = null;
-(sandbox.window as any).ClipboardItem = undefined;
-answerNode.querySelector(".chat-copy-button").dispatch("click");
+const clipboardWrites: string[] = [];
+(sandbox.navigator.clipboard as HarnessClipboardStub).writeText = async (text: string) => { clipboardWrites.push(text); };
+(sandbox.navigator.clipboard as HarnessClipboardStub).write = null;
+(sandbox.window as Record<string, unknown>).ClipboardItem = undefined;
+answerNode.querySelector(".chat-copy-button")!.dispatch("click");
 await flush(2);
 assert.equal(clipboardWrites.length, 1, "the copy button writes to the clipboard");
 assert.ok(clipboardWrites[0].includes("**重要**"), "the copy keeps the original Markdown");
 
 // Keep the model name without exposing token counts or missing-usage notices.
-assert.equal(answerNode.querySelector(".chat-usage").textContent, "test-model-1");
+assert.equal(answerNode.querySelector(".chat-usage")!.textContent, "test-model-1");
 assert.doesNotMatch(answerText, /14019|1089|15108|8000|token|用量未提供/i);
 const noUsage = context.addChatMessage("assistant", "沒有用量資料。", { metadata: { model: { model_id: "m" } } });
-assert.equal(noUsage.querySelector(".chat-usage").textContent, "m");
+assert.equal(noUsage.querySelector(".chat-usage")!.textContent, "m");
 assert.doesNotMatch(noUsage.textContent, /token|用量未提供/i);
 for (const usage of [{ total_tokens: 15108 }, { input_tokens: 0, output_tokens: 0, total_tokens: 0 }, {}]) {
   const turn = context.addChatMessage("assistant", "回答內容。", { metadata: { usage } });
@@ -2730,7 +3383,7 @@ evaluate(`state.video = ${JSON.stringify(followupVideo)}; state.chatHistory = []
 answerBox.replaceChildren();
 byId("includeFrameInput").checked = false;
 byId("googleSearchInput").checked = false;
-let resolveFollowup: any = null;
+let resolveFollowup: HarnessVoidResolveStub | null = null;
 sandbox.fetch = async (url, options = {}) => {
   if (String(url).endsWith("/ask")) {
     await new Promise((resolve) => { resolveFollowup = resolve; });
@@ -2745,10 +3398,10 @@ const waitingBubbles = answerBox.querySelectorAll(".chat-message.pending");
 assert.equal(waitingBubbles.length, 1, "a waiting answer shows one pending bubble");
 assert.equal(waitingBubbles[0].querySelectorAll(".ask-typing")[0].children.length, 3, "waiting is shown as animated dots");
 assert.ok(!answerBox.textContent.includes("正在搜尋"), "no placeholder text while waiting");
-resolveFollowup();
+resolveFollowup!();
 await waitingAnswer;
 assert.equal(answerBox.querySelectorAll(".chat-message.pending").length, 0, "the animation is replaced by the answer");
-assert.equal(answerBox.querySelectorAll(".chat-answer").at(-1).textContent, "這是回答正文。");
+assert.equal(answerBox.querySelectorAll(".chat-answer").at(-1)!.textContent, "這是回答正文。");
 assert.equal(answerBox.querySelectorAll(".ask-followups").length, 0, "answers never offer follow-up questions");
 assert.equal(followupButtons().length, 0);
 assert.equal(evaluate("state.chatHistory.at(-1)?.metadata?.suggestions"), undefined, "suggestions are not kept in history");
@@ -2756,7 +3409,7 @@ assert.equal(evaluate("state.chatHistory.at(-1)?.metadata?.suggestions"), undefi
 const stoppedFollowup = context.askQuestion("這次要停止");
 await flush(2);
 await context.stopGeneration();
-resolveFollowup();
+resolveFollowup!();
 await stoppedFollowup;
 assert.equal(answerBox.querySelectorAll(".chat-message.pending").length, 0, "stopping removes the animation");
 assert.equal(followupButtons().length, 0, "late cancelled responses cannot add questions");
@@ -2783,7 +3436,7 @@ assert.equal(followupButtons().length, 0, "clearing a conversation leaves no fol
 assert.equal(documentStub.body.classList.contains("ask-ai-compact"), false, "clearing restores the three initial questions");
 context.addChatMessage("assistant", "舊影片回答", { metadata: { suggestions: followupSuggestions } });
 assert.equal(followupButtons().length, 0, "answers carrying suggestions render none");
-let resolveSwitchedHistory: any;
+let resolveSwitchedHistory: HarnessResolveStub | undefined;
 sandbox.fetch = async (url, options = {}) => {
   if (String(url).endsWith("/chat")) return new Promise((resolve) => { resolveSwitchedHistory = resolve; });
   return fakeResponse(jsonPayloadFor(String(url), options.method || "GET"));
@@ -2791,14 +3444,14 @@ sandbox.fetch = async (url, options = {}) => {
 const switchingFollowups = context.openVideo(VIDEOS[1].id);
 await flush();
 assert.ok(!answerBox.textContent.includes("舊影片回答"), "switching videos clears the old conversation before history loads");
-resolveSwitchedHistory(fakeResponse({ messages: [] }));
+resolveSwitchedHistory!(fakeResponse({ messages: [] }));
 await switchingFollowups;
 
 // --- one question at a time ------------------------------------------------
 const guardVideo = { ...VIDEOS[0], has_media: true, segments: first.segments };
 evaluate(`state.video = ${JSON.stringify(guardVideo)}`);
 evaluate("state.chatToken = 0; state.activeGenerationId = null");
-const deferredAsk: any[] = [];
+const deferredAsk: HarnessTimerStub[] = [];
 sandbox.fetch = async (url, options = {}) => {
   requests.push(String(url));
   if (String(url).includes("/ask")) {
@@ -2819,7 +3472,7 @@ assert.equal(secondAsk, false, "a second question is refused while one runs");
 assert.equal(deferredAsk.length, 1, "only one request is made");
 assert.equal(evaluate("state.chatToken"), 1, "the refused question does not start a second generation");
 
-deferredAsk.shift()();
+deferredAsk.shift()!();
 await firstAsk;
 await flush(2);
 assert.equal(byId("questionInput").disabled, false, "the input is free again after the answer");
@@ -2842,7 +3495,7 @@ await context.stopGeneration();
 assert.ok(!stoppedFrameQuestion.textContent.includes("已送交模型"),
   "stop updates the frame immediately without waiting for the provider to return");
 assert.equal(evaluate("state.activeFramePreview"), null);
-deferredAsk.shift()();
+deferredAsk.shift()!();
 await stoppedFrameAsk;
 assert.ok(!stoppedFrameQuestion.textContent.includes("已送交模型"),
   "a late cancelled answer must not claim that the frame was confirmed");
@@ -2922,8 +3575,8 @@ sandbox.fetch = async (url, options = {}) => {
 };
 
 // --- the panel gives the focus back when it closes -------------------------
-const focusLog: any[] = [];
-const byIdElement = (id: any) => byId(id);
+const focusLog: string[] = [];
+const byIdElement = (id: string) => byId(id);
 byId("askAiToggleButton").focus = () => { focusLog.push("toggle"); };
 byId("questionInput").focus = () => { focusLog.push("input"); };
 context.toggleAskAiPanel(true);
@@ -2962,7 +3615,7 @@ context.toggleAskAiPanel(false);
 
 // Chapter jobs refresh the same video without dismissing the tool being used.
 context.toggleAskAiPanel(true, "chapters");
-const chapterVideoId = evaluate("state.video.id");
+const chapterVideoId = evaluate<string>("state.video.id");
 await context.openVideo(chapterVideoId);
 assert.equal(byId("studyView").classList.contains("assistant-collapsed"), false);
 assert.equal(byId("chaptersCard").hidden, false);
@@ -2985,10 +3638,10 @@ context.toggleAskAiPanel(false);
 
 // Saved chapters populate the timeline even when the chapter dock stays closed.
 const timelineFetch = sandbox.fetch;
-const timelineRequests: any[] = [];
+const timelineRequests: HarnessTimelineRequestStub[] = [];
 let timelineTitle = "不開啟面板也看得到的小節";
 let timelineRevision = 1;
-let timelineJob: any = null;
+let timelineJob: HarnessJsonPayloadStub | null = null;
 sandbox.fetch = async (url, options = {}) => {
   if (String(url).endsWith("/chat")) return fakeResponse({ messages: [] });
   if (String(url).endsWith("/job")) return fakeResponse({ job: timelineJob });
@@ -3003,10 +3656,10 @@ sandbox.fetch = async (url, options = {}) => {
 await context.openVideo(chapterVideoId);
 await flush(20);
 assert.equal(byId("studyView").classList.contains("assistant-collapsed"), true);
-assert.equal(byId("playerWrap").querySelector(".player-current-chapter").textContent, "不開啟面板也看得到的小節");
+assert.equal(byId("playerWrap").querySelector(".player-current-chapter")!.textContent, "不開啟面板也看得到的小節");
 assert.ok(timelineRequests.length > 0);
 assert.ok(timelineRequests.every((item) => item.method === "GET"), "Loading timeline chapters never generates AI chapters");
-const controlButton = byId("playerWrap").querySelector(".player-control-button");
+const controlButton = byId("playerWrap").querySelector(".player-control-button")!;
 const controlClosest = controlButton.closest;
 controlButton.closest = () => byId("playerWrap").querySelector(".player-controls");
 const beforeControlKey = byId("videoPlayer").playCount;
@@ -3024,7 +3677,7 @@ for (const kind of ["pipeline", "transcribe"]) {
     checkpoint: { automatic_chapters: true, chapters_revision: timelineRevision } };
   await context.refreshProcessingStatus();
   await flush(20);
-  assert.equal(byId("playerWrap").querySelector(".player-current-chapter").textContent, timelineTitle,
+  assert.equal(byId("playerWrap").querySelector(".player-current-chapter")!.textContent, timelineTitle,
     `${kind} completion refreshes saved chapter markers without opening the dock`);
   assert.equal(byId("studyView").classList.contains("assistant-collapsed"), true);
   const fetched = timelineRequests.length;
@@ -3032,10 +3685,10 @@ for (const kind of ["pipeline", "transcribe"]) {
   await flush(10);
   assert.equal(timelineRequests.length, fetched, "A completed job refreshes chapters only once");
 }
-const findChapterAction = (action: any) => byId("chaptersContent").querySelectorAll("button")
-  .find((button: any) => button.dataset.chapterAction === action);
-findChapterAction("edit").dispatch("click");
-const chapterDraftTitle = byId("chaptersContent").querySelector("input");
+const findChapterAction = (action: string) => byId("chaptersContent").querySelectorAll("button")
+  .find((button: HarnessElement) => button.dataset.chapterAction === action)!;
+findChapterAction("edit")!.dispatch("click");
+const chapterDraftTitle = byId("chaptersContent").querySelector("input")!;
 chapterDraftTitle.value = "尚未儲存的人工編修";
 const draftJob = { id: "automatic-chapters-with-local-draft", video_id: chapterVideoId, kind: "transcribe",
   status: "running", progress: 95, step: "分析字幕主題", attempt: 0 };
@@ -3047,18 +3700,18 @@ timelineJob = { ...draftJob, status: "completed", progress: 100,
 await context.refreshProcessingStatus();
 await flush(20);
 assert.equal(evaluate("chapterController.hasDraft()"), true, "Automatic completion preserves unsaved edits");
-assert.equal(byId("chaptersContent").querySelector("input").value, "尚未儲存的人工編修");
+assert.equal(byId("chaptersContent").querySelector("input")!.value, "尚未儲存的人工編修");
 assert.ok(timelineRequests.every((entry) => entry.method === "GET"),
   "Completion refresh only reads chapters; it never starts another AI generation");
-findChapterAction("discard").dispatch("click");
+findChapterAction("discard")!.dispatch("click");
 sandbox.fetch = timelineFetch;
 
 // --- the actions menu closes after a choice and on Escape, and the focus comes back to its button ---
 const menu = byId("videoActionsMenu");
 const menuButton = byId("moreActionsButton");
 const openMenu = () => { menu.hidden = false; menuButton.setAttribute("aria-expanded", "true"); };
-const clickOn = (item: any) => menu.dispatch("click", { target: { closest: () => item } });
-const entry = (id: any) => ({ id, disabled: false, closest: () => null });
+const clickOn = (item: HarnessOpenerStub) => menu.dispatch("click", { target: { closest: () => item } });
+const entry = (id: string) => ({ id, disabled: false, closest: () => null });
 openMenu();
 clickOn(entry("renameVideoButton"));
 assert.equal(menu.hidden, true, "choosing an action closes the menu");
@@ -3066,7 +3719,7 @@ assert.equal(menuButton["aria-expanded"], "false");
 openMenu();
 clickOn(entry("exportMenuButton"));
 assert.equal(menu.hidden, false, "the export entry opens its formats inside the menu");
-clickOn({ id: "addLanguageCandidateButton", disabled: false, closest: (selector: any) => selector === "#languageCandidateRow" ? {} : null });
+clickOn({ id: "addLanguageCandidateButton", disabled: false, closest: (selector: string) => selector === "#languageCandidateRow" ? {} : null });
 assert.equal(menu.hidden, false, "language candidates are edited without closing the menu");
 clickOn({ id: "refetchVideoButton", disabled: true, closest: () => null });
 assert.equal(menu.hidden, false, "a disabled entry does nothing");
@@ -3077,7 +3730,7 @@ assert.equal(menu.hidden, true, "Escape closes the menu");
 assert.ok(focusLog.includes("more"), "Escape returns the focus to the menu button");
 // A dialog opened from a menu entry hands the focus back to the menu button, not to the hidden entry.
 focusLog.length = 0;
-const menuEntry = { closest: (selector: any) => selector === "#videoActionsMenu" ? {} : null, focus() { focusLog.push("entry"); } };
+const menuEntry = { closest: (selector: string) => selector === "#videoActionsMenu" ? {} : null, focus() { focusLog.push("entry"); } };
 context.openDialog(byId("revisionDialog"), menuEntry);
 context.closeDialog(byId("revisionDialog"));
 assert.deepEqual(focusLog, ["more"], "focus lands on the menu button");
@@ -3111,7 +3764,7 @@ evaluate(`state.search = ""; state.tags = []; state.archived = false; state.curr
     {id:"half",folder_id:"f1",title:"一半",filename:"h.mp4",media_size_bytes:1024,duration_ms:45000,favorite:0,last_played_ms:20000,tags:[],has_media:true},
     {id:"fresh",folder_id:"f1",title:"未看",filename:"f.mp4",media_size_bytes:1024,duration_ms:45000,favorite:0,last_played_ms:0,tags:[],has_media:true}];`);
 context.renderVideoNav();
-const playbackMarks = () => [...byId("videoList").children].map((row: any) => row.children[1].children[2]);
+const playbackMarks = () => [...byId("videoList").children].map((row: HarnessElement) => row.children[1].children[2]);
 assert.ok(playbackMarks()[0].textContent.includes("✓ 已看完"), "a finished video is marked in the list");
 assert.ok(playbackMarks()[0].title.includes("已看完（上次播放"), "the finished mark keeps the saved record in its details");
 assert.ok(playbackMarks()[1].textContent.includes("上次 00:00:20"), "a half-watched video keeps its resume record");
@@ -3120,12 +3773,12 @@ assert.ok(!playbackMarks()[2].textContent.includes("已看完") && !playbackMark
   "an unwatched video shows no playback record");
 
 // --- owner folder order and batch moves use complete, explicit lists --------
-const ownerCalls: any[] = [];
+const ownerCalls: HarnessOwnerCallStub[] = [];
 const originalRequest = context.request;
 const originalRefresh = context.refreshVideos;
 context.refreshVideos = async () => {};
-context.request = async (path: any, options: any = {}) => {
-  ownerCalls.push({ path, method: options.method, payload: options.body ? JSON.parse(options.body) : null });
+context.request = async (path: string, options: HarnessRequestOptionsStub = {}) => {
+  ownerCalls.push({ path, method: options.method, payload: options.body ? JSON.parse(options.body) as HarnessJsonPayloadStub : null });
   return { videos: [] };
 };
 evaluate(`state.search = ""; state.tags = []; state.archived = false;
@@ -3161,17 +3814,17 @@ ownerRows = byId("videoList").children;
 ownerRows[0].dispatch("dragstart", { dataTransfer: { setData() {} } });
 ownerRows[2].dispatch("drop", { preventDefault() {} });
 await flush();
-assert.deepEqual(ownerCalls.at(-1).payload.video_ids, ["a", "b", "c"], "drag drop persists full folder membership");
+assert.deepEqual(ownerCalls.at(-1)!.payload!.video_ids, ["a", "b", "c"], "drag drop persists full folder membership");
 byId("bulkMoveFolderSelect").value = "f2";
 await context.moveSelectedVideos();
 assert.deepEqual(ownerCalls.at(-1), { path: "/api/videos/move", method: "POST", payload: { video_ids: ["a"], folder_id: "f2" } });
 assert.equal(evaluate("state.selectedVideoIds.size"), 0);
-context.request = async (path: any) => {
+context.request = async (path: string) => {
   const offset = Number(new URL(path, "https://test.local").searchParams.get("offset"));
   return { videos: [{ id: String(offset) }], total: 3 };
 };
 const paged = await context.fetchLibraryVideos(new URLSearchParams({ folder_id: "f1", q: "term", tags: "one" }));
-assert.equal(paged.videos.map((v: any) => v.id).join(","), "0,1,2", "order and selection loaders follow pagination");
+assert.equal(paged.videos.map((v: HarnessVideoIdStub) => v.id).join(","), "0,1,2", "order and selection loaders follow pagination");
 context.request = async () => { throw new Error("move failed"); };
 evaluate('state.selectedVideoIds.add("b")');
 byId("bulkMoveFolderSelect").value = "f2";
@@ -3181,7 +3834,7 @@ assert.equal(evaluate("state.libraryMutating"), false);
 context.refreshVideos = originalRefresh;
 const originalOpenVideo = context.openVideo;
 context.openVideo = async () => {};
-context.request = async (path: any) => {
+context.request = async (path: string) => {
   if (path.endsWith("/order")) return { videos: [{ id: "a", folder_id: "f1" }], revision: 8 };
   if (path === "/api/videos/move-undos") return { undos: [{ id: "undo-1", video_count: 2, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 60000).toISOString() }] };
   if (path.startsWith("/api/folders")) return { folders: path.includes("archived=1") ? [] : [{ id: "f1", name: "One" }, { id: "f2", name: "Two" }] };
@@ -3199,8 +3852,8 @@ assert.equal(byId("moveUndoSection").hidden, false, "durable undo appears after 
 assert.equal(byId("moveUndoList").children.length, 1);
 assert.match(byId("moveUndoList").children[0].title, /不恢復分享授權/);
 byId("bulkMoveFolderSelect").value = "f2";
-const visibleMoves: any[] = [];
-context.request = async (path: any, options: any = {}) => { if (options.method === "POST") visibleMoves.push(JSON.parse(options.body)); return {}; };
+const visibleMoves: HarnessJsonPayloadStub[] = [];
+context.request = async (path: string, options: HarnessRequestOptionsStub = {}) => { if (options.method === "POST") visibleMoves.push(JSON.parse(options.body!) as HarnessJsonPayloadStub); return {}; };
 context.refreshVideos = async () => {};
 await context.moveSelectedVideos();
 assert.deepEqual(visibleMoves, [{ video_ids: ["a"], folder_id: "f2" }], "invisible stale selections cannot be moved");
@@ -3212,7 +3865,7 @@ context.refreshVideos = async () => {
 };
 context.request = async () => {
   conflictWrites += 1;
-  const error: any = new Error("排序版本衝突"); error.status = 409; throw error;
+  const error = new Error("排序版本衝突") as HarnessStatusErrorStub; error.status = 409; throw error;
 };
 evaluate('state.currentFolderId = "f1"; state.folderOrderFolderId = "f1"; state.folderOrderRevision = 8; state.folderOrder = ["a", "b"];');
 await context.reorderFolderVideo("a", "b");
@@ -3222,11 +3875,11 @@ assert.equal(evaluate('state.folderOrder.join(",")'), "b,a");
 assert.equal(evaluate("state.folderOrderRevision"), 10);
 assert.equal(evaluate("state.libraryMutating"), false);
 let undoPath = "";
-context.request = async (path: any, options: any) => { undoPath = path; assert.equal(options.method, "POST"); return { restored: true }; };
+context.request = async (path: string, options: HarnessRequestOptionsStub) => { undoPath = path; assert.equal(options.method, "POST"); return { restored: true }; };
 await context.undoLibraryMove("undo-1");
 assert.equal(undoPath, "/api/videos/move-undos/undo-1/undo");
 assert.equal(conflictRefreshes, 2, "undo refreshes membership and order");
-context.request = async () => { const error: any = new Error("無法復原：資料夾已變更"); error.status = 409; throw error; };
+context.request = async () => { const error = new Error("無法復原：資料夾已變更") as HarnessStatusErrorStub; error.status = 409; throw error; };
 await context.undoLibraryMove("undo-1");
 assert.equal(conflictRefreshes, 3, "undo conflicts also load latest state");
 assert.equal(evaluate("state.libraryMutating"), false);
@@ -3240,7 +3893,7 @@ context.refreshVideos = originalRefresh;
 context.openVideo = originalOpenVideo;
 
 // --- existing long cues are split automatically on first open (P4) --------
-const autoSplitFetch = async (url: any, options: any = {}) => {
+const autoSplitFetch = async (url: string, options: HarnessRequestOptionsStub = {}) => {
   requests.push(String(url));
   return fakeResponse(jsonPayloadFor(String(url), options.method || "GET", options.body || ""));
 };
@@ -3322,7 +3975,7 @@ chunkUploads.length = 0;
 requests.length = 0;
 const uploadFile = {
   name: "lecture.mp4", size: 5, type: "video/mp4", lastModified: 1234,
-  slice(start: any, end: any) { return { size: end - start }; },
+  slice(start: number, end: number) { return { size: end - start }; },
 };
 await context.uploadVideo(uploadFile);
 assert.deepEqual(
@@ -3340,7 +3993,7 @@ requests.length = 0;
 chunkConflicts = [2];
 await context.uploadVideo({
   ...uploadFile, name: "resume.mp4",
-  slice(start: any, end: any) { return { size: end - start }; },
+  slice(start: number, end: number) { return { size: end - start }; },
 });
 assert.deepEqual(
   chunkUploads.map((item) => item.start), [0, 2, 4],
