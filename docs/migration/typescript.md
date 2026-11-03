@@ -37,8 +37,10 @@ npm run watch   # 開發時持續編譯
 - 原始碼第一行固定帶著 `由 frontend/src/<name>.ts 編譯產生 static/<name>.js；
   請勿手動編輯 static/<name>.js。`，`removeComments` 保持關閉，確保這段標記會留
   在產出物裡。
-- 產出物必須與原始碼一起提交，因為部署與 `tests/test_homepage.py` 之類的既有測試
-  都直接讀 `static/`，不會先跑 `npm run build`。
+- 產出物必須與原始碼一起提交：Docker 映像在建置階段重新編譯，但本地 `go run` 與前端
+  harness 都直接讀 `static/`，本身不會先跑 `npm run build`。CI 的「Verify committed
+  build output is current」步驟在 `npm run build` 後以 `git diff --exit-code -- static`
+  保證提交內容與編譯結果一致。
 - 未轉換的 JavaScript 仍照原來的方式維護，新舊可以並存。
 
 編譯失敗時 `noEmitOnError` 會阻止輸出，因此不會出現「原始碼有錯但 static/ 仍是
@@ -46,15 +48,20 @@ npm run watch   # 開發時持續編譯
 
 ## 測試守門
 
-`tests/test_frontend_build.py` 會（在 `frontend/node_modules` 不存在時跳過）：
+舊 `tests/test_frontend_build.py` 的守門已隨 PR-13 的 Python 移除一併退場，現在由
+`.github/workflows/ci.yml` 的前端工作接手：
 
-1. 執行 `tsc --noEmit`，型別檢查必須通過。
-2. 編譯到暫存目錄，逐位元組比對 `static/*.js`；不一致即代表有人改了原始碼卻忘了
-   重新編譯，或手動改了產出物。
-3. 檢查每個 `src/*.ts` 都有對應的產出物，且產出物帶有「請勿手動編輯」標記。
-4. 檢查產出物沒有 `import`／`export`／`require`，確保仍是傳統 script。
-5. 檢查 `tsconfig.json` 的 `strict`、`noEmitOnError`、`rootDir`、`outDir`、`target`
-   沒有被放寬。
+1. `npm run typecheck`（`tsc --noEmit`）與 `npm run typecheck:node`（`tests/frontend`、
+   `scripts/ci` 的 Node 端 TypeScript），型別檢查必須通過。
+2. `npm run check:no-any`（`scripts/ci/check-no-any.ts`）確保明示 `any` 不會回流。
+3. `npm run build` 後 `git diff --exit-code -- static`，逐位元組比對 `static/*.js`；
+   不一致即代表有人改了原始碼卻忘了重新編譯，或手動改了產出物。
+4. `node tests/frontend/run-all.ts` 在 DOM stub 中實際執行 `static/` 的程式碼，
+   18 項 harness 逐項印出預期標記才算通過。
+
+產出物必須仍是傳統 script（不得有 `import`／`export`／`require`，D-07），目前以原始碼
+不寫模組語法維持；`tsconfig.json` 的 `strict`、`noEmitOnError`、`rootDir`、`outDir`、
+`target` 是刻意的管線保證，見上方「管線」。
 
 ## 目前進度
 
@@ -77,6 +84,18 @@ npm run watch   # 開發時持續編譯
 | `app.js` | PR-05d | 工作區主程式（約 6,100 行）；含 `harness.ts`、`streaming_harness.ts` |
 
 至此 `static/` 底下每一支腳本都有對應的 `frontend/src/*.ts` 原始檔，PR-05 完成。
+
+### 收官狀態（2026-11-03）
+
+- 強型別化完成：`frontend/src`、`tests/frontend`、`scripts/ci` 的明示 `any` 全數以
+  真實型別取代（遷移計畫書 v1.7），`npm run check:no-any` 防止回歸。
+- 倉庫內已無手寫 JavaScript：`.github/workflows/docker-publish.yml`、
+  `container-security.yml` 內嵌的 `node -e` 片段改寫為 `scripts/ci/docker-config-init.ts`
+  （與 `docker-credential-store.ts`、`check-no-any.ts` 一樣由 Node 24 型別剝離直接執行，
+  輸出與原片段逐位元組等價）。
+- 唯一剩下的 JavaScript 是 `static/*.js` 編譯產物——瀏覽器只能執行 JavaScript，HTML
+  以傳統 `<script>` 載入，原始碼一律是 `frontend/src/*.ts`。Go 測試與
+  `internal/downloader/testdata` 內的 JS 字樣是測試字串常數（fixture），不是程式碼。
 
 ### 轉換時實際需要的型別調整
 

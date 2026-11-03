@@ -20,6 +20,7 @@
 | v1.5 | 2026-11-02 | 同步 PR #127／`v1.45.0` 的合併狀態；補記 PR-13 完成內容（單一 Go 映像、`VERSION`、Go MCP 伺服器、Node 前端 harness、Python 移除、`encrypt-storage` 與 Live API 串流轉錄）與實際相依選用 |
 | v1.6 | 2026-11-02 | 同步 PR #128／`v1.46.0` 的合併與發佈狀態，附錄 D 全列改為「已合併」；補記舊資料庫升級路徑（先以 `v1.45.0` 啟動一次，Go 映像拒絕就地升級舊資料庫）與 `routes.md` 凍結基準說明；修正 Docker 映像內容（建置含 `vidora-archive`、`vidora-mcp` 共五個執行檔）與 healthcheck 敘述（仍為 Deno 對 `/healthz` 的探針） |
 | v1.7 | 2026-11-03 | JavaScript→TypeScript 強型別化收官：`frontend/src`、`tests/frontend`、`scripts/ci` 約 2,300 處明示 `any` 全數以真實型別（介面、泛型、精確 DOM 型別）取代，§2.1 第 9 點達成；tsc 無 `noExplicitAny` 選項，新增 `scripts/ci/check-no-any.ts` 並以 `npm run check:no-any` 接入 CI 防止回歸。行為不變（`static/*.js` 編譯差異僅 catch 綁定與等價括號），18 項前端 harness 與 `go test -tags 'sqlite_fts5 sqlite_json1' ./...` 全綠 |
+| v1.8 | 2026-11-03 | 手寫 JavaScript 清零：`.github/workflows/docker-publish.yml`、`container-security.yml` 內嵌的 `node -e` JavaScript 改寫為 `scripts/ci/docker-config-init.ts`（Node 24 型別剝離執行，輸出與原片段逐位元組等價），移除 `tests/frontend/harness.ts` 兩處死碼（`seekBefore`、`byIdElement`）。至此倉庫無手寫 JavaScript，唯一的 JavaScript 為 `static/*.js` 編譯產物；`docs/migration/typescript.md` 同步產出物政策與守門描述（過期的 Python 測試引用移除）。驗證：雙 typecheck、`check:no-any`、`static/` 編譯同步、18 項前端 harness 全綠 |
 
 ### 導讀
 
@@ -616,7 +617,7 @@ Docker Updater 必須繼續隔離高權限容器操作，不允許一般 Web Req
 
 在地驗證結果：`linux/arm64` 與 `linux/amd64`（buildx + QEMU）皆建置成功，`selfcheck` 在兩個架構都通過；啟動容器後 `/healthz`、`/api/app-version`、`/api/config`、`/api/session`、`/api/videos`、`/`、`/admin`、`/static/app.js` 全部回應 200，Docker healthcheck 為 `healthy`，程序中使用者為 `vidora`。
 
-CI/CD：`ci.yml` 的 Go 工作（`gofmt`、`go vet`、建置、`go test -tags 'sqlite_fts5 sqlite_json1'`，以及 `internal/web`、`internal/store`、`internal/share` 的 `-race`）與前端工作（`npm ci`、`npm run typecheck`、`npm run build`，確認提交的 `static/*.js` 與編譯結果一致，並執行 `tests/frontend/run-all.mjs`）；`docker-publish.yml` 只發佈單一 Go 映像，`latest` 自 `v1.46.0` 起就是 Go 映像；`container-security.yml` 只掃一個映像，觸發路徑盯 `Dockerfile`、`go.mod`／`go.sum` 與前端相依檔案；Dependabot 有 `gomod`、`npm`、`github-actions` 與 `docker`（`pip` 已隨 PR-13 移除）。
+CI/CD：`ci.yml` 的 Go 工作（`gofmt`、`go vet`、建置、`go test -tags 'sqlite_fts5 sqlite_json1'`，以及 `internal/web`、`internal/store`、`internal/share` 的 `-race`）與前端工作（`npm ci`、`npm run typecheck`、`npm run build`，確認提交的 `static/*.js` 與編譯結果一致，並執行 `tests/frontend/run-all.ts`）；`docker-publish.yml` 只發佈單一 Go 映像，`latest` 自 `v1.46.0` 起就是 Go 映像；`container-security.yml` 只掃一個映像，觸發路徑盯 `Dockerfile`、`go.mod`／`go.sum` 與前端相依檔案；Dependabot 有 `gomod`、`npm`、`github-actions` 與 `docker`（`pip` 已隨 PR-13 移除）。
 
 PR-12 原先未驗收的原因是路由缺口：Go 伺服器當時尚未接線 Ask AI、翻譯、摘要、章節、工作建立／重試、備份與匯出等 API。這批路由已於 `f212581`、`d684f35` 補齊，`docs/migration/routes.md` 的 184 條路由全部由 Go 分派（當時由 `tests/test_go_server.py::test_every_documented_api_route_is_dispatched` 逐條確認沒有落回通用 404；該測試已隨 PR-13 移除，公開路由現由 `internal/web/public_route_freeze_test.go` 與各 handler 測試守住）。
 
@@ -1618,7 +1619,7 @@ costs／quality／alerts／pricing 接線。已接線路由涵蓋使用者、服
 **PR-03 產出**（分支 `es94111-expert-system`）：`frontend/package.json`（TypeScript `7.0.2` 固定版本、
 `build`／`typecheck`／`watch` 三個指令）、`frontend/package-lock.json`、`frontend/tsconfig.json`
 （`strict`、`noEmitOnError`、`rootDir: src`、`outDir: ../static`、`target: ES2020`）、
-`frontend/src/home.ts`（第一個遷移檔案）、`tests/test_frontend_build.py`（5 個守門測試）、
+`frontend/src/home.ts`（第一個遷移檔案）、`tests/test_frontend_build.py`（5 個守門測試，已隨 PR-13 移除，守門由 CI 前端工作接手）、
 `docs/migration/typescript.md`（管線、產出物政策、重現指令）。`static/home.js` 自此為編譯產物，
 檔頭帶「請勿手動編輯」標記。TS 7 已移除 `module: none`，改用 `preserve`，並由測試斷言產出物
 不得出現 `import`／`export`／`require`，以維持傳統 script 載入順序（D-07）。
@@ -1687,7 +1688,7 @@ git rev-parse HEAD                                  # 基準 commit 應為 53d61
 gofmt -l cmd internal                               # 應無輸出
 go vet -tags 'sqlite_fts5 sqlite_json1' ./...
 go test -count=1 -tags 'sqlite_fts5 sqlite_json1' ./...
-node tests/frontend/run-all.mjs                     # FRONTEND_HARNESS_SUITE_OK 18
+node tests/frontend/run-all.ts                       # FRONTEND_HARNESS_SUITE_OK 18
 ```
 
 文件本身不取代 `docs/migration/contract.md`。PR-00 完成後，以 `docs/migration/` 的內容為準，並回頭更新本文件附錄 A 的數字。

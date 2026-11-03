@@ -3342,7 +3342,6 @@ assert.ok(answerText.includes("外部連結"), "the link keeps its text");
 const stampButtons = answerNode.querySelectorAll(".inline-timestamp");
 assert.equal(stampButtons.length, 1, `only a real moment becomes a button: ${answerNode.querySelectorAll(".inline-timestamp").length}`);
 assert.equal(stampButtons[0].textContent, "01:14", "the button names the moment");
-const seekBefore = byId("videoPlayer").currentTime;
 stampButtons[0].dispatch("click");
 assert.equal(byId("videoPlayer").currentTime, 74, "the button seeks to the moment it names");
 
@@ -3576,7 +3575,6 @@ sandbox.fetch = async (url, options = {}) => {
 
 // --- the panel gives the focus back when it closes -------------------------
 const focusLog: string[] = [];
-const byIdElement = (id: string) => byId(id);
 byId("askAiToggleButton").focus = () => { focusLog.push("toggle"); };
 byId("questionInput").focus = () => { focusLog.push("input"); };
 context.toggleAskAiPanel(true);

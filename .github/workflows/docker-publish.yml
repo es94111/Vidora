@@ -26,8 +26,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # credential helper 以 TypeScript 提交，由 Node 內建型別剝離直接執行 .ts；
-      # 固定 setup-node 24，不依賴 runner 自行安裝的 node 版本。
+      # credential helper 與 Docker 設定產生器（scripts/ci/docker-config-init.ts）都以
+      # TypeScript 提交，由 Node 內建型別剝離直接執行 .ts；固定 setup-node 24，
+      # 不依賴 runner 自行安裝的 node 版本。
       # 發佈流程只跑腳本、不裝依賴；明確關閉套件管理器快取，避免發佈工作
       # 載入可被污染的快取（zizmor cache-poisoning）。
       - name: Set up Node
@@ -83,14 +84,7 @@ jobs:
           bin="$cfg/bin"
           mkdir -p "$bin"
           plugins="$(docker info --format '{{json .ClientInfo.Plugins}}')"
-          node -e '
-            const plugins = JSON.parse(process.argv[1] || "[]");
-            const path = require("node:path");
-            const directories = [...new Set(plugins
-              .filter((p) => p.Name === "buildx" && p.Path && !p.Err)
-              .map((p) => path.dirname(p.Path)))].sort();
-            process.stdout.write(JSON.stringify({ auths: {}, cliPluginsExtraDirs: directories }));
-          ' "$plugins" > "$cfg/config.json"
+          node "$GITHUB_WORKSPACE/scripts/ci/docker-config-init.ts" "$plugins" > "$cfg/config.json"
           install -m 0644 "$GITHUB_WORKSPACE/scripts/ci/docker-credential-store.ts" \
             "$bin/docker-credential-store.ts"
           {
