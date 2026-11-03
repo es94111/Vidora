@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
@@ -88,10 +89,13 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 	if _, ok := GeminiAudioTypes[suffix]; !ok {
 		suffix = ".wav"
 	}
-	audio, err := os.ReadFile(audioPath)
+	// Stream the clip straight into the multipart body: the buffer below is
+	// the only in-memory copy, which the retry path rewinds and reuses.
+	audio, err := os.Open(audioPath)
 	if err != nil {
 		return nil, runtimeErrorf("無法讀取音訊檔案。")
 	}
+	defer audio.Close()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	fields := [][2]string{
@@ -114,7 +118,7 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 	if err != nil {
 		return nil, runtimeErrorf("無法組裝轉錄請求。")
 	}
-	if _, err := part.Write(audio); err != nil {
+	if _, err := io.Copy(part, audio); err != nil {
 		return nil, runtimeErrorf("無法組裝轉錄請求。")
 	}
 	if err := writer.Close(); err != nil {

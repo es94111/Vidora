@@ -90,13 +90,23 @@ func (s *Store) UpdateSubtitles(ctx context.Context, videoID string, operations 
 		// Cue ids are kept so a client (or another tab) can still address them.
 		// Insert the retained ids first so an automatic id can never collide
 		// with one that is about to be restored.
+		inserts, err := prepareSegmentInserts(tx)
+		if err != nil {
+			return err
+		}
+		defer inserts.close()
+		cueInsert, err := tx.Prepare(insertTranslationCueSQL)
+		if err != nil {
+			return err
+		}
+		defer cueInsert.Close()
 		assigned := make(map[int]int64, len(cues))
 		for index, cue := range cues {
 			cueID := toInt(cue["id"])
 			if cueID <= 0 {
 				continue
 			}
-			if err := insertBatchCue(tx, videoID, index, cue, &cueID); err != nil {
+			if err := insertBatchCue(inserts, videoID, index, cue, &cueID); err != nil {
 				return err
 			}
 			assigned[index] = cueID
@@ -106,7 +116,7 @@ func (s *Store) UpdateSubtitles(ctx context.Context, videoID string, operations 
 				continue
 			}
 			var cueID int64
-			if err := insertBatchCue(tx, videoID, index, cue, &cueID); err != nil {
+			if err := insertBatchCue(inserts, videoID, index, cue, &cueID); err != nil {
 				return err
 			}
 			assigned[index] = cueID
@@ -117,7 +127,7 @@ func (s *Store) UpdateSubtitles(ctx context.Context, videoID string, operations 
 				continue
 			}
 			start, end := int64(toInt(cue["start_ms"])), int64(toInt(cue["end_ms"]))
-			err := insertTranslationCue(tx, videoID, index, TranslationCueInput{
+			err := insertPreparedCue(cueInsert, videoID, index, TranslationCueInput{
 				StartMs:          &start,
 				EndMs:            &end,
 				Text:             textOf(cue["translated_text"]),
@@ -168,27 +178,51 @@ func readBatchCues(tx *sql.Tx, videoID string) ([]map[string]any, error) {
 	return cues, rows.Err()
 }
 
+// batchSegmentInserts are the two prepared inserts a bulk cue rewrite repeats
+// per row, with and without a caller-supplied id.
+type batchSegmentInserts struct {
+	withID    *sql.Stmt
+	withoutID *sql.Stmt
+}
+
+// prepareSegmentInserts prepares both variants once per transaction.
+func prepareSegmentInserts(tx *sql.Tx) (batchSegmentInserts, error) {
+	const columns = "video_id, ordinal, start_ms, end_ms, source_text, translated_text, " +
+		"word_timings_json, speaker"
+	inserts := batchSegmentInserts{}
+	var err error
+	if inserts.withID, err = tx.Prepare(
+		"INSERT INTO transcript_segments(id, " + columns + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"); err != nil {
+		return batchSegmentInserts{}, err
+	}
+	if inserts.withoutID, err = tx.Prepare(
+		"INSERT INTO transcript_segments(" + columns + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?)"); err != nil {
+		inserts.withID.Close()
+		return batchSegmentInserts{}, err
+	}
+	return inserts, nil
+}
+
+func (inserts batchSegmentInserts) close() {
+	inserts.withID.Close()
+	inserts.withoutID.Close()
+}
+
 // insertBatchCue writes one cue, reusing cueID when the caller kept the id.
-func insertBatchCue(tx *sql.Tx, videoID string, ordinal int, cue map[string]any, cueID *int64) error {
+func insertBatchCue(inserts batchSegmentInserts, videoID string, ordinal int, cue map[string]any, cueID *int64) error {
 	start, end := toInt(cue["start_ms"]), toInt(cue["end_ms"])
 	encoded, err := json.Marshal(NormalizedWordTimings(cue["word_timings"], start, end))
 	if err != nil {
 		encoded = []byte("[]")
 	}
 	speaker := clipRunes(strings.TrimSpace(textOf(cue["speaker"])), 40)
-	const columns = "video_id, ordinal, start_ms, end_ms, source_text, translated_text, " +
-		"word_timings_json, speaker"
 	values := []any{videoID, ordinal, start, end, textOf(cue["source_text"]),
 		textOf(cue["translated_text"]), string(encoded), speaker}
 	var result sql.Result
 	if cueID != nil && *cueID > 0 {
-		result, err = tx.Exec(
-			"INSERT INTO transcript_segments(id, "+columns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			append([]any{*cueID}, values...)...)
+		result, err = inserts.withID.Exec(append([]any{*cueID}, values...)...)
 	} else {
-		result, err = tx.Exec(
-			"INSERT INTO transcript_segments("+columns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-			values...)
+		result, err = inserts.withoutID.Exec(values...)
 	}
 	if err != nil {
 		return err

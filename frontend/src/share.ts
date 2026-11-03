@@ -354,6 +354,10 @@ interface ShareWebkitVideo {
     $(id).textContent = text;
     $(id).hidden = !text;
   }
+  // The visibilitychange handler near the end of this module refreshes status on return.
+  function pollStatus() {
+    if (!document.hidden) checkStatus();
+  }
   function clearTimers() {
     clearInterval(pollTimer!);
     clearTimeout(expiryTimer!);
@@ -1228,7 +1232,7 @@ interface ShareWebkitVideo {
     clearSecrets();
     message("shareStatus", "");
     clearInterval(pollTimer!);
-    pollTimer = setInterval(checkStatus, 15000);
+    pollTimer = setInterval(pollStatus, 15000);
     const resumeVideo = requestedResumeVideo;
     requestedResumeVideo = null;
     if (resumeVideo && sharedVideos.some((item) => item.id === resumeVideo)) {
@@ -1440,7 +1444,7 @@ interface ShareWebkitVideo {
     restoreProgress(scope);
     renderWatermark();
     if (watermark.enabled) watermarkTimer = setInterval(renderWatermark, 10000);
-    pollTimer = setInterval(checkStatus, 15000);
+    pollTimer = setInterval(pollStatus, 15000);
     $("shareUnlockForm").hidden = true;
     $("sharePlayback").hidden = false;
     $("shareSelectionHint").hidden = true;

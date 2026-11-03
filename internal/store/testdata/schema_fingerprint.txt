@@ -23,8 +23,11 @@ index idx_media_assets_video CREATE INDEX idx_media_assets_video ON media_assets
 index idx_playlist_import_previews_owner_expiry CREATE INDEX idx_playlist_import_previews_owner_expiry ON playlist_import_previews(owner, expires_at)
 index idx_processing_jobs_one_active CREATE UNIQUE INDEX idx_processing_jobs_one_active ON processing_jobs(video_id) WHERE status IN ('queued', 'running')
 index idx_processing_jobs_owner CREATE INDEX idx_processing_jobs_owner ON processing_jobs(owner, created_at)
+index idx_processing_jobs_queued CREATE INDEX idx_processing_jobs_queued ON processing_jobs(created_at) WHERE status = 'queued'
+index idx_processing_jobs_running CREATE INDEX idx_processing_jobs_running ON processing_jobs(lease_expires_at) WHERE status = 'running'
 index idx_processing_jobs_video_created CREATE INDEX idx_processing_jobs_video_created         ON processing_jobs(video_id, created_at DESC)
 index idx_rate_limit_events_time CREATE INDEX idx_rate_limit_events_time ON api_rate_limit_events(created_at, category)
+index idx_segments_video_ordinal CREATE INDEX idx_segments_video_ordinal ON transcript_segments(video_id, ordinal)
 index idx_segments_video_time CREATE INDEX idx_segments_video_time ON transcript_segments(video_id, start_ms)
 index idx_service_errors_time CREATE INDEX idx_service_errors_time ON service_errors(created_at)
 index idx_share_ai_requests_owner_month CREATE INDEX idx_share_ai_requests_owner_month ON share_ai_requests(owner, month)
@@ -40,9 +43,11 @@ index idx_subtitle_layouts_one_active CREATE UNIQUE INDEX idx_subtitle_layouts_o
 index idx_subtitle_layouts_owner_video CREATE INDEX idx_subtitle_layouts_owner_video ON subtitle_layouts(owner, video_id, layout_revision DESC)
 index idx_subtitle_layouts_video_revision CREATE INDEX idx_subtitle_layouts_video_revision ON subtitle_layouts(video_id, layout_revision DESC)
 index idx_transcript_versions_video CREATE INDEX idx_transcript_versions_video ON transcript_versions(video_id, created_at)
+index idx_translation_cues_video_ordinal CREATE INDEX idx_translation_cues_video_ordinal ON translation_cues(video_id, ordinal)
 index idx_translation_cues_video_time CREATE INDEX idx_translation_cues_video_time ON translation_cues(video_id, start_ms)
 index idx_translation_previews_video_owner CREATE INDEX idx_translation_previews_video_owner ON translation_previews(video_id, owner, expires_at)
 index idx_version_segments CREATE INDEX idx_version_segments ON transcript_version_segments(version_id, ordinal)
+index idx_version_translation_cues CREATE INDEX idx_version_translation_cues ON transcript_version_translation_cues(version_id, ordinal)
 index idx_video_shares_folder CREATE INDEX idx_video_shares_folder ON video_shares(owner, folder_id, created_at)
 index idx_video_shares_owner CREATE INDEX idx_video_shares_owner ON video_shares(owner, video_id, created_at)
 index idx_videos_folder_created CREATE INDEX idx_videos_folder_created ON videos(folder_id, created_at DESC)

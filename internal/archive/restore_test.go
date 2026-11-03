@@ -200,8 +200,14 @@ func TestOnlineRestoreRollsBackWhenPostInstallFails(t *testing.T) {
 	if _, ok := service.PendingJournal(); ok {
 		t.Fatal("journal survived a rolled back restore")
 	}
-	if _, err := os.Stat(filepath.Join(service.Config.DataDir, "vidora.sqlite3-wal")); err == nil {
-		t.Fatal("stale WAL left next to the rolled back database")
+	// WAL mode keeps a write-ahead log beside an open database, so the absence
+	// of -wal is no longer the invariant. What must hold is that the file pair
+	// left behind recovers as one coherent database: the failed install's log
+	// is removed before the rename back, so any surviving WAL belongs to the
+	// restored file and recovery keeps serving the pre-restore rows.
+	var coherence string
+	if err := service.Handle.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&coherence); err != nil || coherence != "ok" {
+		t.Fatalf("rolled back database failed quick_check: %q, %v", coherence, err)
 	}
 }
 

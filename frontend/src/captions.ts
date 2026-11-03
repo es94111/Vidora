@@ -1093,6 +1093,7 @@ interface CaptionsGlobalApi {
           || timing!.end_ms <= timing!.start_ms) return text;
       const parts = pages(text, element);
       if (parts.length <= 1) return text;
+      pagedThisRender = true;
       const weights = parts.map((part) => Math.max(1, captionMeasure(part)));
       let remaining = Math.max(0, Math.min(1, (milliseconds - timing!.start_ms) / (timing!.end_ms - timing!.start_ms)))
         * weights.reduce((sum, value) => sum + value, 0);
@@ -1119,8 +1120,31 @@ interface CaptionsGlobalApi {
       element.hidden = !lines.join("");
     }
 
+    // Playback ticks skip rendering while the visible cue, settings and size are unchanged.
+    // Every other caller goes through render(), which always redraws and refreshes the cache.
+    let tickCache: { key: string; data: unknown; layout: unknown; segment: unknown; cue: unknown } | null = null;
+    let pagedThisRender = false;
+
+    function tickKey(data: CaptionsData, snapshot: CaptionsSnapshot): string {
+      return [dataMode(data), JSON.stringify(data.settings ?? null), player.clientWidth, player.clientHeight,
+        nativeEventFullscreen, snapshot.sourceLines.join("\n"), snapshot.translatedLines.join("\n"),
+        snapshot.sourceApproved, snapshot.translatedApproved].join("\u0000");
+    }
+
+    function tick() {
+      const data = getData();
+      if (tickCache && data && !destroyed && !pagedThisRender && data === tickCache.data && !player.hidden) {
+        const snapshot = selectCaption(data, player.currentTime * 1000);
+        if (snapshot.segment === tickCache.segment && snapshot.translationCue === tickCache.cue
+            && data.layout === tickCache.layout && tickKey(data, snapshot) === tickCache.key) return;
+      }
+      render();
+    }
+
     function render() {
+      tickCache = null;
       if (destroyed) return;
+      pagedThisRender = false;
       const data = getData();
       if (!data || data.enabled === false || player.hidden) {
         clearNativeTrack();
@@ -1156,6 +1180,7 @@ interface CaptionsGlobalApi {
         renderText(true);
         fitOverlay(currentStyle);
       }
+      tickCache = { key: tickKey(data, snapshot), data, layout: data.layout, segment: snapshot.segment, cue: snapshot.translationCue };
     }
 
     function apply() { if (!destroyed) { syncControls(); render(); } }
@@ -1163,6 +1188,7 @@ interface CaptionsGlobalApi {
       clearNativeTrack();
       paginationCache.clear();
       overlayKey = "";
+      tickCache = null;
       overlay.hidden = true;
       source.replaceChildren();
       translation.replaceChildren();
@@ -1175,7 +1201,7 @@ interface CaptionsGlobalApi {
     };
     listen(panel, "input", reactToStyleInput);
     listen(panel, "change", reactToStyleInput);
-    listen(player, "timeupdate", render);
+    listen(player, "timeupdate", tick);
     listen(player, "seeked", render);
     listen(player, "loadedmetadata", render);
     listen(player, "resize", render);
@@ -1202,7 +1228,7 @@ interface CaptionsGlobalApi {
       schema, style, presentation, renderControls, syncControls, readControls, apply, render, clear,
       defaults: (): Record<string, CaptionsFieldValue> => Object.fromEntries(schema().fields.map((field): [string, CaptionsFieldValue] => [field.key, field.default])),
       setData(data: CaptionsData | CaptionsDataProvider | null | undefined) { dataSource = data; apply(); },
-      invalidate() { trackKey = ""; overlayKey = ""; paginationCache.clear(); },
+      invalidate() { trackKey = ""; overlayKey = ""; tickCache = null; paginationCache.clear(); },
       snapshot: (milliseconds = player.currentTime * 1000) => selectCaption(getData(), milliseconds),
       nativePayload: () => nativePayload(getData(), style(), nativeLayout(style(), dataMode(getData()), pictureBounds())),
       syncNativeTrack, pages,

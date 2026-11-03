@@ -390,8 +390,23 @@ func firstPresent(item map[string]any, keys ...string) string {
 	return ""
 }
 
+// insertTranslationCueSQL writes one translated cue row; callers that insert
+// many cues in a loop prepare it once and use insertPreparedCue.
+const insertTranslationCueSQL = "INSERT INTO translation_cues(video_id, ordinal, start_ms, end_ms, text, " +
+	"source_segment_ids_json, source_word_ranges_json) VALUES (?, ?, ?, ?, ?, ?, ?)"
+
 // insertTranslationCue writes one translated cue.
 func insertTranslationCue(tx *sql.Tx, videoID string, ordinal int, cue TranslationCueInput) error {
+	statement, err := tx.Prepare(insertTranslationCueSQL)
+	if err != nil {
+		return err
+	}
+	defer statement.Close()
+	return insertPreparedCue(statement, videoID, ordinal, cue)
+}
+
+// insertPreparedCue writes one cue through an already prepared statement.
+func insertPreparedCue(statement *sql.Stmt, videoID string, ordinal int, cue TranslationCueInput) error {
 	start := int64(0)
 	if cue.StartMs != nil {
 		start = *cue.StartMs
@@ -408,10 +423,7 @@ func insertTranslationCue(tx *sql.Tx, videoID string, ordinal int, cue Translati
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(
-		"INSERT INTO translation_cues(video_id, ordinal, start_ms, end_ms, text, "+
-			"source_segment_ids_json, source_word_ranges_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		videoID, ordinal, start, end, cue.Text, string(segments), string(ranges))
+	_, err = statement.Exec(videoID, ordinal, start, end, cue.Text, string(segments), string(ranges))
 	return err
 }
 
@@ -436,9 +448,13 @@ func normalizeCueOrdinals(tx *sql.Tx, videoID string) error {
 		return err
 	}
 	rows.Close()
+	update, err := tx.Prepare("UPDATE translation_cues SET ordinal = ? WHERE id = ?")
+	if err != nil {
+		return err
+	}
+	defer update.Close()
 	for ordinal, id := range ids {
-		if _, err := tx.Exec(
-			"UPDATE translation_cues SET ordinal = ? WHERE id = ?", ordinal, id); err != nil {
+		if _, err := update.Exec(ordinal, id); err != nil {
 			return err
 		}
 	}
@@ -479,10 +495,15 @@ func (s *Store) ReplaceSegments(ctx context.Context, videoID string, segments []
 		byExternalID := map[string]int64{}
 		byOrdinal := map[int]int64{}
 		sourceInfo := map[int64]SegmentInput{}
+		segmentInsert, err := tx.Prepare(
+			"INSERT INTO transcript_segments(video_id, ordinal, start_ms, end_ms, source_text, " +
+				"translated_text, word_timings_json, speaker) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+		if err != nil {
+			return err
+		}
+		defer segmentInsert.Close()
 		for _, segment := range normalized {
-			result, err := tx.Exec(
-				"INSERT INTO transcript_segments(video_id, ordinal, start_ms, end_ms, source_text, "+
-					"translated_text, word_timings_json, speaker) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			result, err := segmentInsert.Exec(
 				videoID, segment.Ordinal, segment.StartMs, segment.EndMs, segment.SourceText,
 				segment.TranslatedText, segment.WordTimings, segment.Speaker)
 			if err != nil {
@@ -523,6 +544,11 @@ func (s *Store) ReplaceSegments(ctx context.Context, videoID string, segments []
 			pending = cues
 		}
 		cueOrdinal := 0
+		cueInsert, err := tx.Prepare(insertTranslationCueSQL)
+		if err != nil {
+			return err
+		}
+		defer cueInsert.Close()
 		for _, cue := range pending {
 			if len(cue.SourceSegmentIDs) == 0 {
 				return validationf("譯文片段必須保留至少一個原文來源。")
@@ -592,7 +618,7 @@ func (s *Store) ReplaceSegments(ctx context.Context, videoID string, segments []
 				})
 			}
 			startCopy, endCopy := start, end
-			if err := insertTranslationCue(tx, videoID, cueOrdinal, TranslationCueInput{
+			if err := insertPreparedCue(cueInsert, videoID, cueOrdinal, TranslationCueInput{
 				StartMs:          &startCopy,
 				EndMs:            &endCopy,
 				Text:             text,
