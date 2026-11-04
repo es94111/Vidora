@@ -146,6 +146,7 @@ interface AdminLoginSignals {
   hint_count?: number;
   tls?: string;
   tls_terminated_here?: boolean;
+  ja4?: string;
   mismatch?: string[];
 }
 interface AdminGDriveStatus {
@@ -1645,6 +1646,7 @@ function activityFields(row: AdminActivityRow) {
       ["TLS 連線指紋", signals.tls
         ? `${signals.tls}${signals.tls_terminated_here ? "（TLS 在本程序終止，伺服器實測）" : ""}`
         : "反向代理終止 TLS，未採集；其餘訊號仍經伺服器加簽"],
+      ["JA4 指紋", signals.ja4 || "未採集（僅在 Cloudflare Enterprise Bot Management 轉送 cf-ja4 時有值）"],
       ["訊號一致性", mismatch.length ? `⚠ 訊號矛盾，疑似偽造：${mismatch.join("、")}` : "一致", true],
       ["風險等級", row.risk], ["失敗原因", row.reason, true]);
   }

@@ -244,7 +244,7 @@ func TestValidateConfigMatchesPython(t *testing.T) {
 func withEnv(t *testing.T, values map[string]string) {
 	t.Helper()
 	keys := []string{
-		"VIDORA_PUBLIC_ORIGIN", "VIDORA_TRUSTED_PROXIES",
+		"VIDORA_PUBLIC_ORIGIN", "VIDORA_TRUSTED_PROXIES", "VIDORA_TRUST_CLOUDFLARE_IPS",
 		"VIDORA_TRUST_PROXY_CLIENT_IP", "VIDORA_GOOGLE_REDIRECT_URI",
 	}
 	for _, key := range keys {

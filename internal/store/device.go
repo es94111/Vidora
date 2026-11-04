@@ -79,6 +79,7 @@ type DeviceSignals struct {
 	DeviceMemory      string // Sec-CH-Device-Memory
 	TLSFingerprint    string // negotiated version/cipher when TLS terminates here, else ""
 	TerminationDirect bool   // true when TLS terminated in this process
+	JA4               string // trusted-proxy JA4 ClientHello hash; evidence only, never hashed
 }
 
 // deviceHintHeaders are the User-Agent Client Hints DeviceSignalsFromHeader
@@ -124,6 +125,14 @@ func DeviceSignalsFromHeader(header http.Header) DeviceSignals {
 func (d DeviceSignals) WithTLS(fingerprint string, direct bool) DeviceSignals {
 	d.TLSFingerprint = fingerprint
 	d.TerminationDirect = direct
+	return d
+}
+
+// WithJA4 records the JA4 ClientHello hash a trusted proxy forwarded. It is
+// audit evidence only: Fingerprint and Mismatches never read it, because a
+// routine browser update changes the hash and must not look like a new device.
+func (d DeviceSignals) WithJA4(ja4 string) DeviceSignals {
+	d.JA4 = ja4
 	return d
 }
 
@@ -269,6 +278,7 @@ func (d DeviceSignals) Evidence() map[string]any {
 		"hint_count":          hints,
 		"tls":                 strings.TrimSpace(d.TLSFingerprint),
 		"tls_terminated_here": d.TerminationDirect,
+		"ja4":                 strings.TrimSpace(d.JA4),
 		"mismatch":            d.Mismatches(),
 	}
 	return evidence

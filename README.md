@@ -123,7 +123,7 @@ vidora-archive encrypt-storage archive /isolated/old-backup.zip /isolated/conver
 
 登入啟動（啟用 Turnstile 時包含 Siteverify）與 OAuth callback 各自使用獨立的固定時間窗 bucket；所有被接受的成功、失敗、缺碼／無效 state 嘗試均計數，不因成功重設。超過次數的要求先回應 `429`、整數秒 `Retry-After` 與 `Cache-Control: no-store`，不發出 Cloudflare／Google 驗證要求、不消耗 callback state；超限要求不延長冷卻。登入頁顯示倒數、阻止重複提交，callback 限流頁提供回登入頁的冷卻提示。格式／傳輸／來源檢查先行拒絕的請求不計數；已登入使用者的啟動導回首頁、本機免登入與 `/healthz` 不消耗額度。訪客分享 password／OTP 保留原本獨立限流。
 
-預設 `VIDORA_TRUST_PROXY_CLIENT_IP=0`，限流僅用實際 TCP peer IP（IPv4／IPv6 正規化、IPv4-mapped IPv6 合併），不使用 XFF／X-Real-IP 決定 bucket，因此代理後所有訪客共享該代理額度，適合保持舊部署相容；登入活動與裝置資訊的 IP 則獨立解析，見下方說明。若需依訪客計數，必須先完成下方代理覆寫契約，再設定 `VIDORA_TRUST_PROXY_CLIENT_IP=1`：只支援已配置 canonical HTTPS origin 及可信 TCP proxy 的公開模式；啟用後每個代理請求必須有**恰好一個純 IP 的 `X-Forwarded-For`**，缺漏、重複標頭、逗號鏈、空值、port、IPv6 zone ID 或畸形值一律 403。`Forwarded` 仍禁止，`X-Real-IP` 不作來源依據；本機 HTTP 仍拒絕 forwarded 標頭。不要讓任意瀏覽器提供的 XFF 決定 bucket。此選項只接受 `0`／`1`，需重啟套用。
+預設 `VIDORA_TRUST_PROXY_CLIENT_IP=0`，限流僅用實際 TCP peer IP（IPv4／IPv6 正規化、IPv4-mapped IPv6 合併），不使用 XFF／X-Real-IP 決定 bucket，因此代理後所有訪客共享該代理額度，適合保持舊部署相容；登入活動與裝置資訊的 IP 則獨立解析，見下方說明。若需依訪客計數，必須先完成下方代理覆寫契約，再設定 `VIDORA_TRUST_PROXY_CLIENT_IP=1`：只支援已配置 canonical HTTPS origin 及可信 TCP proxy 的公開模式；啟用後每個代理請求必須有**恰好一個純 IP 的 `X-Forwarded-For`**，缺漏、重複標頭、逗號鏈、空值、port、IPv6 zone ID 或畸形值一律 403。`Forwarded` 仍禁止，`X-Real-IP` 不作來源依據；本機 HTTP 仍拒絕 forwarded 標頭。不要讓任意瀏覽器提供的 XFF 決定 bucket。啟用 `VIDORA_TRUST_CLOUDFLARE_IPS=1` 且 TCP peer 位於 Cloudflare 邊緣網段時，訪客 IP 改取**唯一且 canonical 的 `CF-Connecting-IP`**，僅在該標頭完全缺少時才回退為上述單一純 IP 的 `X-Forwarded-For`；`CF-Connecting-IP` 重複或畸形時選項 1 同樣回應 403，且不會改用 `X-Forwarded-For` 補救，詳見「選用：信任 Cloudflare 邊緣網段與 JA4」。此選項只接受 `0`／`1`，需重啟套用。
 
 計數與冷卻由單程序 lock 原子保護，最多 8192 個來源／階段 bucket；容量滿時先清理失效項目，仍滿就拒絕新來源（不淘汰有效冷卻或計數）。重啟會清空計數／冷卻，但不清除政策。與既有 OAuth state／Turnstile replay cache 相同，**只支援單一服務程序**，不提供多副本共享限流；不能依賴 sticky session 實現全站額度。多副本／重啟間強制防濫用應在可信入口加獨立共享限流；這不是 DDoS 防護。政策被設得很嚴格可能使共用 IP 的管理員也暫時無法登入，請先評估 NAT／代理拓撲。
 
@@ -154,9 +154,9 @@ VIDORA_GEOIP_CACHE_SECONDS=86400 # 300–2592000
 
 每次 Google 登入成功，以及已完成電子郵件驗證但未獲授權、或電子郵件未驗證的失敗，都會寫入 `user_login_activity`（migration 30）：時間、IP、User-Agent、裝置類型、狀態與原因，並保存當時的概略位置。帳號擁有者可在「安全性」對話框查看最近 30 天、最多 50 筆紀錄；`GET /api/user/login-activity` 回傳同樣範圍。紀錄保留 90 日，由定期維護刪除。缺少 state、使用者取消或根本沒有 code 的失敗沒有可歸屬帳號，因此不寫入。
 
-每筆登入另記錄（migration 44）不可偽造的**裝置硬體指紋** `device_fp` 與來源證據 `device_signals`，供後台「使用者活動紀錄」回答「該使用者是用哪台裝置登入」：裝置分類（電腦／手機／平板）由 User-Agent 與 Client Hints 的行動標記、硬體型號（`Sec-CH-UA-Model` 等）仲裁；硬體指紋是 HMAC-SHA256 加簽雜湊，金鑰由 `VIDORA_SESSION_SECRET` 經網域分離派生且永不離開伺服器，雜湊輸入涵蓋版本剝除的 User-Agent、品牌列表、行動標記、硬體型號、平台、架構、位元、裝置記憶體與（TLS 在本程序終止時的）連線層參數。防偽造性質：使用者改動任何 header 只會得到一個全新的「新裝置」指紋並觸發 `new_device` 警示，無法計算或重放已知裝置的指紋值；一般瀏覽器／OS 更新不改變指紋，換手機、換架構才是新裝置；訊號彼此矛盾（例如宣稱行動裝置卻是桌面 UA、型號與平台不合）時標記 `device_mismatch` 並在後台顯示「裝置訊號矛盾」警示。登入頁以 `Accept-CH`／`Critical-CH` 向瀏覽器索取硬體提示，使 OAuth callback 攜帶完整證據；轉動 `VIDORA_SESSION_SECRET` 會使所有指紋重置為新裝置。**能力上限**：瀏覽器不對網頁提供真正的硬體序號（MAC／CPU ID），同型硬體＋同版瀏覽器會得到相同指紋；反向代理終止 TLS 時無法採集握手層（JA3 類）訊號，此部署下完全複製受害者全部 header 的進階使用者可產生相同指紋，須由既有 IP／網路／旅行風險旗標與可選的 Turnstile 登入驗證補足（TLS 於本程序終止時，連線層參數自動納入雜湊，此類複製亦會失敗）。
+每筆登入另記錄（migration 44）不可偽造的**裝置硬體指紋** `device_fp` 與來源證據 `device_signals`，供後台「使用者活動紀錄」回答「該使用者是用哪台裝置登入」：裝置分類（電腦／手機／平板）由 User-Agent 與 Client Hints 的行動標記、硬體型號（`Sec-CH-UA-Model` 等）仲裁；硬體指紋是 HMAC-SHA256 加簽雜湊，金鑰由 `VIDORA_SESSION_SECRET` 經網域分離派生且永不離開伺服器，雜湊輸入涵蓋版本剝除的 User-Agent、品牌列表、行動標記、硬體型號、平台、架構、位元、裝置記憶體與（TLS 在本程序終止時的）連線層參數。防偽造性質：使用者改動任何 header 只會得到一個全新的「新裝置」指紋並觸發 `new_device` 警示，無法計算或重放已知裝置的指紋值；一般瀏覽器／OS 更新不改變指紋，換手機、換架構才是新裝置；訊號彼此矛盾（例如宣稱行動裝置卻是桌面 UA、型號與平台不合）時標記 `device_mismatch` 並在後台顯示「裝置訊號矛盾」警示。登入頁以 `Accept-CH`／`Critical-CH` 向瀏覽器索取硬體提示，使 OAuth callback 攜帶完整證據；轉動 `VIDORA_SESSION_SECRET` 會使所有指紋重置為新裝置。**能力上限**：瀏覽器不對網頁提供真正的硬體序號（MAC／CPU ID），同型硬體＋同版瀏覽器會得到相同指紋；反向代理終止 TLS 時本程序無法自行採集握手層（JA3／JA4 類）訊號，此部署下完全複製受害者全部 header 的進階使用者可產生相同指紋，須由既有 IP／網路／旅行風險旗標與可選的 Turnstile 登入驗證補足（TLS 於本程序終止時，連線層參數自動納入雜湊，此類複製亦會失敗）。若可信代理或 Cloudflare 邊緣 peer（`cf-ja4` 需 Enterprise 與 Bot Management）轉送 `cf-ja4`，登入紀錄會把它存為 `device_signals.ja4`，並在管理後台顯示為「JA4 指紋」；它**僅供稽核**，不納入 `device_fp`（瀏覽器更新就會改變 JA4，納入會讓同一台裝置被誤判為新裝置），單獨的 JA4 也不會建立裝置身分，未採集時為空字串。
 
-登入活動與新建立的裝置工作階段，會獨立於登入限流設定解析訪客 IP：只接受 canonical HTTPS 模式、實際 TCP peer 位於 `VIDORA_TRUSTED_PROXIES`，且代理覆寫為**唯一、單一純 IP 的 `X-Forwarded-For`**。即使 `VIDORA_TRUST_PROXY_CLIENT_IP=0`，有效的訪客 IP 仍會寫入紀錄並用於概略位置查詢，限流仍以代理 TCP peer 計數。缺漏、重複、逗號鏈、port、zone 或畸形值不作來源依據，選項 0 時回退為 TCP peer；選項 1 仍依既有嚴格規則回應 403。不信任 `X-Real-IP` 或未設定的代理，也不從伺服器對外查詢 IP 來冒充訪客。代理必須遵守下方覆寫契約，否則無法取得可信訪客 IP；若仍顯示 `172.26.0.1` 等 Docker gateway，請檢查代理是否送出單一訪客 IP，而非擴大可信網段。舊紀錄無法還原當時未保存的公共 IP；更新並重新登入後，新紀錄與裝置才會使用修正後的 IP。
+登入活動與新建立的裝置工作階段，會獨立於登入限流設定解析訪客 IP：只接受 canonical HTTPS 模式、實際 TCP peer 位於 `VIDORA_TRUSTED_PROXIES`，且代理覆寫為**唯一、單一純 IP 的 `X-Forwarded-For`**；啟用 `VIDORA_TRUST_CLOUDFLARE_IPS=1` 時，peer 位於 Cloudflare 邊緣網段同樣視為可信，並優先採用唯一的 `CF-Connecting-IP`，缺少時才回退為上述 `X-Forwarded-For`。即使 `VIDORA_TRUST_PROXY_CLIENT_IP=0`，有效的訪客 IP 仍會寫入紀錄並用於概略位置查詢，限流仍以代理 TCP peer 計數。缺漏、重複、逗號鏈、port、zone 或畸形值不作來源依據，選項 0 時回退為 TCP peer；選項 1 仍依既有嚴格規則回應 403。不信任 `X-Real-IP` 或未設定的代理，也不從伺服器對外查詢 IP 來冒充訪客。代理必須遵守下方覆寫契約，否則無法取得可信訪客 IP；若仍顯示 `172.26.0.1` 等 Docker gateway，請檢查代理是否送出單一訪客 IP，而非擴大可信網段。舊紀錄無法還原當時未保存的公共 IP；更新並重新登入後，新紀錄與裝置才會使用修正後的 IP。
 
 系統以版本無關的裝置指紋比對既有工作階段；首次使用的裝置標記「新裝置」。同一帳號 15 分鐘內出現 3 個以上不同來源 IP 標記「多個來源 IP」；15 分鐘內累積 5 次失敗標記「連續登入失敗」。若與最近一次成功登入相距 24 小時內、直線距離超過 500 公里且換算速度超過 900 km/h，標記「地理位置異常」。新裝置標記為 `warning`；新來源網段會留下標記，但不單獨提高風險等級；地理位置異常、多來源 IP 與連續失敗為 `high`。GeoIP 為近似城市定位，行動網路、VPN 與 CGNAT 可能造成誤判，標籤僅供使用者自行判斷，不會自動封鎖帳號。
 
@@ -211,7 +211,7 @@ VIDORA_TURNSTILE_SECRET_KEY=<server-only-secret-key>
 
    代理必須覆寫（不是追加或轉送瀏覽器提供的）協定與主機標頭，不可重寫 Origin，不可對 `/s/`、媒體、字幕、Range 或 callback 使用會破壞原始路徑／標頭的轉換，也不可快取個人回應。`VIDORA_TRUSTED_PROXIES` 僅列出實際 TCP peer 的精確 IP／最小 CIDR，絕不能設為所有網路。Caddy 預設保留 Range 與回應標頭；不要加入會破壞影片跳轉的自訂轉換。不要關閉瀏覽器或代理的憑證驗證。
 
-   要讓登入活動與裝置資訊取得訪客 IP，上例 `header_up X-Forwarded-For {remote_host}` 是必要安全契約，不受登入限流選項影響：只能覆寫為 Caddy 實際看見的 TCP client，不能用傳入 XFF 或自動追加的鏈。`VIDORA_TRUST_PROXY_CLIENT_IP=1` 另會使用此 IP 決定限流 bucket，並強制所有代理請求符合單一 IP 契約。Caddy 前若還有 CDN／另一層代理，`remote_host` 只會是該層代理 IP（登入紀錄也會顯示上游代理 IP，仍會共享額度）；請在可信最外層驗證來源、移除使用者提供值，再將唯一驗證過的 IP 安全傳至最末層，未完成前保留選項 0。其他代理亦必須覆寫而非追加，例如直接面向訪客的 Nginx：`proxy_set_header X-Forwarded-For $remote_addr;`（不要用 `$proxy_add_x_forwarded_for`），並同時保留 canonical Host、覆寫 `X-Forwarded-Proto https`、清空 `Forwarded`；不可隨意啟用 real-IP 重寫來信任未知上游。確保後端只能被明確可信代理連線，否則同一可信網段中的惡意 peer 可偽造訪客 IP。上線前應驗證瀏覽器偽造 XFF 被覆寫、登入紀錄與裝置資訊使用正確訪客 IP，且 `/healthz` 仍只能走原本直接 loopback 例外；啟用選項 1 時另驗證兩個訪客有獨立 bucket，缺少／多值 XFF 被應用拒絕。
+   要讓登入活動與裝置資訊取得訪客 IP，上例 `header_up X-Forwarded-For {remote_host}` 是必要安全契約，不受登入限流選項影響：只能覆寫為 Caddy 實際看見的 TCP client，不能用傳入 XFF 或自動追加的鏈。`VIDORA_TRUST_PROXY_CLIENT_IP=1` 另會使用此 IP 決定限流 bucket，並強制所有代理請求符合單一 IP 契約。Caddy 前若還有 CDN／另一層代理，`remote_host` 只會是該層代理 IP（登入紀錄也會顯示上游代理 IP，仍會共享額度）；請在可信最外層驗證來源、移除使用者提供值，再將唯一驗證過的 IP 安全傳至最末層，未完成前保留選項 0。若 Vidora 直接看到的 TCP peer 就是 Cloudflare 邊緣，可改用 `VIDORA_TRUST_CLOUDFLARE_IPS=1`，見下方「選用：信任 Cloudflare 邊緣網段與 JA4」。其他代理亦必須覆寫而非追加，例如直接面向訪客的 Nginx：`proxy_set_header X-Forwarded-For $remote_addr;`（不要用 `$proxy_add_x_forwarded_for`），並同時保留 canonical Host、覆寫 `X-Forwarded-Proto https`、清空 `Forwarded`；不可隨意啟用 real-IP 重寫來信任未知上游。確保後端只能被明確可信代理連線，否則同一可信網段中的惡意 peer 可偽造訪客 IP。上線前應驗證瀏覽器偽造 XFF 被覆寫、登入紀錄與裝置資訊使用正確訪客 IP，且 `/healthz` 仍只能走原本直接 loopback 例外；啟用選項 1 時另驗證兩個訪客有獨立 bucket，缺少／多值 XFF 被應用拒絕。
 
 4. 公開模式啟動時驗證 HTTPS origin、可信代理、callback 與完整 OAuth 設定；有啟用 Turnstile 時也檢查其完整設定，不符合便拒絕啟動。所有一般請求還須來自可信代理、帶有單一 `X-Forwarded-Proto: https` 及 canonical Host。非可信的 forwarded headers、錯誤 Host／Origin 及跨來源修改會回應 403；沒有 Origin 的非瀏覽器客戶端仍可使用既有 API，但不能用來開始 Turnstile 登入。所有安全模式的 session／state／訪客 cookie 均使用 Secure；另提供 HSTS、nosniff、no-referrer、防嵌框與登入頁專用 CSP。訪客的獨立 CSP、簽署授權及媒體 Range 行為不變。
 
@@ -220,6 +220,30 @@ Docker 本機發布埠也應用 `-p 127.0.0.1:8000:8000`，不能使用不指定
 健康探針可在主機／容器內執行 `curl --fail http://127.0.0.1:8000/healthz`：只允許直接 loopback、localhost Host、無 forwarded headers 的精確 `GET /healthz`，僅回傳固定 liveness，不授予應用程式／資料庫／管理員存取。公開代理不應發布此探針；它不是資料庫 readiness 檢查。
 
 **維運者上線前必做驗證：** 測試 Google callback、有效 TLS 憑證／HTTP→HTTPS 導向、Secure cookie、分享影片 Range／字幕與代理來源 IP；有啟用 Turnstile 時，另使用真實 widget key／允許網域測試人機驗證。儲存庫測試只使用模擬 Siteverify，不會向 Cloudflare／Google 傳送真實憑證；通過模擬測試不代表已完成真實網域整合。另需驗證登入限流後台政策、429／Retry-After 與可信來源 IP 選項；可用性與共享額度限制見上方說明。
+
+### 選用：信任 Cloudflare 邊緣網段與 JA4
+
+目前沒有公開部署；以下說明 Vidora 的 TCP peer 直接是 Cloudflare 邊緣時的行為與建議，尚未經真實部署驗證。
+
+```dotenv
+VIDORA_PUBLIC_ORIGIN=https://video.example.com
+VIDORA_GOOGLE_REDIRECT_URI=https://video.example.com/auth/callback
+VIDORA_TRUST_CLOUDFLARE_IPS=1
+# 建議：讓登入限流依訪客分桶；須先完成上方的代理契約
+VIDORA_TRUST_PROXY_CLIENT_IP=1
+```
+
+- **信任範圍**：`VIDORA_TRUST_CLOUDFLARE_IPS=1` 把 Cloudflare 公布的邊緣網段（[IPv4](https://www.cloudflare.com/ips-v4/)、[IPv6](https://www.cloudflare.com/ips-v6/)）視為可信代理，可與 `VIDORA_TRUSTED_PROXIES` 並用，任一命中即為可信 peer。此選項只接受 `0`／`1`，必須同時設定 `VIDORA_PUBLIC_ORIGIN`，需重啟套用。
+- **訪客 IP**：peer 位於 Cloudflare 網段時，優先採用唯一、canonical 的 `CF-Connecting-IP`（Cloudflare 會把訪客 IP 附加在瀏覽器自帶的 `X-Forwarded-For` 之後，後者可能是一條鏈），缺少時才回退為單一純 IP 的 `X-Forwarded-For`；位於 `VIDORA_TRUSTED_PROXIES` 的 peer 仍只看 `X-Forwarded-For`，忽略 `CF-Connecting-IP`。其餘請求規則不變：恰好一個 `X-Forwarded-Proto: https`、不得有 `Forwarded`、Host 必須是 canonical origin，否則 403。
+- **自動更新**：程式內建一份官方清單快照作為起點，啟動後立即抓取一次，之後約每 24 小時（±10% 抖動）在背景更新；失敗時從 1 分鐘起倍增退避、上限 1 小時，並沿用上一份有效名單。抓取只走 https、不跟隨重新導向、只接受 200、本文上限 64 KiB、逾時 10 秒；任何一行格式錯誤、範圍過大、與私有／保留位址重疊或超過 256 筆，整份清單都會被拒絕，IPv4 與 IPv6 皆成功才會一起替換。連續 7 天未成功只會把日誌由 Warn 升為 Error，**不會改變信任範圍**。主機需能以 HTTPS 連到 `www.cloudflare.com`。
+- **JA4**：只有 Cloudflare Enterprise 搭配 Bot Management，並啟用 Managed Transform「Add bot protection headers」時才會送出 `cf-ja4`；非 TLS 流量、TLS session resumption 等情況也可能沒有。Vidora 只在已設定 `VIDORA_PUBLIC_ORIGIN` 且 peer 可信（Cloudflare 網段或 `VIDORA_TRUSTED_PROXIES`）時，接受**唯一、不超過 64 字元、只含英數字與底線**的 `Cf-Ja4`，其餘一律視為未採集。它只寫入登入紀錄的稽核證據，不進 `device_fp`（見上方登入活動說明）。
+
+**拓撲與安全限制：**
+
+- 網段信任只在 Vidora 實際看到的 TCP peer 本身就是 Cloudflare 邊緣 IP 時才有作用。Vidora 後端只提供 HTTP，邊緣直連後端的那一跳是明文，與上方「不應將明文 backend HTTP 穿越公網或不可信網路」的要求相衝突；網段信任不提供任何傳輸加密，請自行評估風險。
+- 若前面還有同機 Caddy／Nginx 或 Cloudflare Tunnel，peer 是本機位址，請改用 `VIDORA_TRUSTED_PROXIES`；此時 `CF-Connecting-IP` 會被忽略，訪客 IP 仍須符合上方單一純 IP 的 `X-Forwarded-For` 契約（Cloudflare 會附加在瀏覽器自帶的值之後，需先由代理覆寫）。`cf-ja4` 同樣會被這類可信代理轉送的請求接受，代理應只轉送來自 Cloudflare 的值，否則移除。
+- 網段信任只證明對端是「某個」Cloudflare 邊緣，不代表請求經過你自己的 zone；請以來源防火牆只放行 Cloudflare 網段，若前面有自己的 TLS 代理，建議在該代理啟用 Authenticated Origin Pulls。
+- 不要啟用 Managed Transform「Remove visitor IP headers」：它會移除 `CF-Connecting-IP`／`True-Client-IP` 等訪客 IP 標頭，Vidora 便取不到訪客 IP。
 
 ## 測試
 
@@ -348,14 +372,14 @@ gh workflow run docker-publish.yml --ref main -f release_tag=v1.33.0
 
 ```sh
 docker build -t vidora:latest .
-# .env 必須設定原始資料庫金鑰、PUBLIC_ORIGIN 及精確的 TRUSTED_PROXIES
+# .env 必須設定原始資料庫金鑰、PUBLIC_ORIGIN 及精確的 TRUSTED_PROXIES（或 VIDORA_TRUST_CLOUDFLARE_IPS=1）
 # HTTPS 代理需先設定完成；詳見登入驗證與 HTTPS 部署說明
 # 容器路徑需覆寫 .env.example 的本機預設值
 docker run --name vidora --env-file .env -e VIDORA_HOST=0.0.0.0 -e VIDORA_DATA_DIR=/data \
   -p 127.0.0.1:8000:8000 -v vidora-data:/data vidora:latest
 ```
 
-請透過 `VIDORA_PUBLIC_ORIGIN=https://你的主機` 的 HTTPS 代理網址存取，不要改成公開的 `-p 8000:8000`。容器內監聽 `0.0.0.0`，即使主機只發佈至回送位址，仍必須設定 `VIDORA_PUBLIC_ORIGIN` 與精確的 `VIDORA_TRUSTED_PROXIES`（應用程式實際看到的代理 peer IP／CIDR）；代理保留公開 Host 並覆寫 `X-Forwarded-Proto=https`，沒有不安全 LAN 例外。代理的讀取逾時（如 nginx 的 `proxy_read_timeout`）請設為至少 300 秒：Ask AI 與測試轉錄等單一請求最長等待 300 秒，被代理切斷會在介面顯示 HTTP 502／504。Google OAuth 不要求 Turnstile；未設定 Turnstile 時不啟用，若選擇啟用則需完整 site／secret key，也可用 `VIDORA_TURNSTILE_ENABLED=0` 在公開模式明確停用人機驗證。Docker healthcheck 僅使用容器內 `http://127.0.0.1:8000/healthz` 的直接回送靜態存活探針，不透過代理、也不代表登入／資料庫／AI 已就緒。`--env-file` 會傳入上述設定及資料庫金鑰；`.env` 不可放進資料磁碟區或備份。映像檔內含 FFmpeg、Deno 與靜態連結的 SQLCipher，支援兩種 Linux 架構。
+請透過 `VIDORA_PUBLIC_ORIGIN=https://你的主機` 的 HTTPS 代理網址存取，不要改成公開的 `-p 8000:8000`。容器內監聽 `0.0.0.0`，即使主機只發佈至回送位址，仍必須設定 `VIDORA_PUBLIC_ORIGIN` 與精確的 `VIDORA_TRUSTED_PROXIES`（應用程式實際看到的代理 peer IP／CIDR；若 peer 直接是 Cloudflare 邊緣，則改設 `VIDORA_TRUST_CLOUDFLARE_IPS=1`，見「選用：信任 Cloudflare 邊緣網段與 JA4」）；代理保留公開 Host 並覆寫 `X-Forwarded-Proto=https`，沒有不安全 LAN 例外。代理的讀取逾時（如 nginx 的 `proxy_read_timeout`）請設為至少 300 秒：Ask AI 與測試轉錄等單一請求最長等待 300 秒，被代理切斷會在介面顯示 HTTP 502／504。Google OAuth 不要求 Turnstile；未設定 Turnstile 時不啟用，若選擇啟用則需完整 site／secret key，也可用 `VIDORA_TURNSTILE_ENABLED=0` 在公開模式明確停用人機驗證。Docker healthcheck 僅使用容器內 `http://127.0.0.1:8000/healthz` 的直接回送靜態存活探針，不透過代理、也不代表登入／資料庫／AI 已就緒。`--env-file` 會傳入上述設定及資料庫金鑰；`.env` 不可放進資料磁碟區或備份。映像檔內含 FFmpeg、Deno 與靜態連結的 SQLCipher，支援兩種 Linux 架構。
 
 建置分成三個階段：Node 24 執行 `npm ci`、型別檢查與 `tsc` 產生前端產物；Go 階段以 `CGO_ENABLED=1` 與 `-tags 'sqlite_fts5 sqlite_json1'` 編譯 `vidora`、`vidora-archive`、`vidora-ciphercheck`、`vidora-updater` 與 `vidora-mcp`；執行階段保留這些執行檔、前端產物、FFmpeg、Deno，以及 yt-dlp 專用的 Python 虛擬環境（`yt-dlp` 本身仍需 Python，見「明碼資料的停機轉換」）。虛擬環境裝好 yt-dlp 後會移除 `pip` 與 `setuptools`：執行階段用不到它們，而 pip 內附的 `msgpack`、`urllib3` 與 `setuptools` 版本帶著未修補的 CVE，留著只會讓映像掃描永遠失敗；需要 `pip` 時請在該層之前使用。SQLCipher 由 CGO 靜態連結進執行檔，執行階段不需要額外的 libsqlcipher；建置時以隨機測試金鑰執行 `vidora-ciphercheck selfcheck`，確認 FTS5、JSON1、WAL 與明碼拒絕。容器以非 root 使用者 `vidora` 執行、資料目錄為 `/data`、連接埠 8000，healthcheck 以映像內的 Deno 執行 `fetch('http://127.0.0.1:8000/healthz')`（Deno 仍需保留給 yt-dlp 使用）；`vidora-updater -healthcheck` 只供 `compose.updates.yaml` 的更新服務探測自己的 `/status`，與應用程式 healthcheck 無關。
 
@@ -447,7 +471,7 @@ Meta Muse 也可作為轉錄供應商：在環境變數將 `VIDORA_TRANSCRIPTION
 
 登出會立即在伺服器上撤銷工作階段：即使 Cookie 被複製也會失效，而 **登出所有裝置** 會使該帳號在該時刻之前簽發的所有工作階段失效。紀錄會在工作階段原本就會到期的時間過後清理，且只儲存 Cookie 的 SHA-256 指紋，絕不儲存權杖本身。媒體回應會標記 `Cache-Control: private`，因此共用快取無法保留另一個帳號的影片。
 
-若要要求受限制的 Google 登入，請設定 `VIDORA_GOOGLE_CLIENT_ID`、`VIDORA_GOOGLE_CLIENT_SECRET`、`VIDORA_GOOGLE_REDIRECT_URI`、`VIDORA_SESSION_SECRET`（至少 32 個字元），並在 `VIDORA_AUTH_ALLOWED_EMAILS` 或 `VIDORA_ADMIN_EMAILS` 中設定至少一個地址（以逗號分隔）。使用 `openssl rand -hex 32` 產生工作階段密鑰。在 Google OAuth 用戶端中註冊重新導向 URI。Turnstile 為獨立選用功能，不設定其欄位即可只使用 Google OAuth；若有設定 Turnstile 金鑰而要停用，可明確設為 `VIDORA_TURNSTILE_ENABLED=0`。公開部署仍必須使用 HTTPS callback、`VIDORA_PUBLIC_ORIGIN` 與 `VIDORA_TRUSTED_PROXIES`，代理保留 canonical Host 並覆寫協定標頭，完整設定見上方「登入驗證與 HTTPS 部署」。啟動時會拒絕不完整的 OAuth、已啟用但不完整的 Turnstile，或不符要求的公開傳輸設定。OAuth 設定為空時，Vidora 在本機使用時不驗證身分。Go 伺服器只讀環境變數，不會載入 `.env`，在本機執行時請先 `set -a; . ./.env; set +a`；Docker 透過 `--env-file` 讀取同一個檔案。官網首頁 `/` 一律公開。啟用 OAuth 後，沒有有效工作階段就開啟 `/workspace` 會重新導向至 `/login`；登入成功後前往工作區，訪客則前往個人觀看紀錄（`/history`）。登入後側邊欄會顯示帳號的顯示名稱（在管理頁面設定）與電子郵件地址。
+若要要求受限制的 Google 登入，請設定 `VIDORA_GOOGLE_CLIENT_ID`、`VIDORA_GOOGLE_CLIENT_SECRET`、`VIDORA_GOOGLE_REDIRECT_URI`、`VIDORA_SESSION_SECRET`（至少 32 個字元），並在 `VIDORA_AUTH_ALLOWED_EMAILS` 或 `VIDORA_ADMIN_EMAILS` 中設定至少一個地址（以逗號分隔）。使用 `openssl rand -hex 32` 產生工作階段密鑰。在 Google OAuth 用戶端中註冊重新導向 URI。Turnstile 為獨立選用功能，不設定其欄位即可只使用 Google OAuth；若有設定 Turnstile 金鑰而要停用，可明確設為 `VIDORA_TURNSTILE_ENABLED=0`。公開部署仍必須使用 HTTPS callback、`VIDORA_PUBLIC_ORIGIN` 與 `VIDORA_TRUSTED_PROXIES`（或在 peer 直接是 Cloudflare 邊緣時改用 `VIDORA_TRUST_CLOUDFLARE_IPS=1`），代理保留 canonical Host 並覆寫協定標頭，完整設定見上方「登入驗證與 HTTPS 部署」。啟動時會拒絕不完整的 OAuth、已啟用但不完整的 Turnstile，或不符要求的公開傳輸設定。OAuth 設定為空時，Vidora 在本機使用時不驗證身分。Go 伺服器只讀環境變數，不會載入 `.env`，在本機執行時請先 `set -a; . ./.env; set +a`；Docker 透過 `--env-file` 讀取同一個檔案。官網首頁 `/` 一律公開。啟用 OAuth 後，沒有有效工作階段就開啟 `/workspace` 會重新導向至 `/login`；登入成功後前往工作區，訪客則前往個人觀看紀錄（`/history`）。登入後側邊欄會顯示帳號的顯示名稱（在管理頁面設定）與電子郵件地址。
 
 上傳與網址匯入預設限制為 2 GB 與 3 小時。只有在部署有足夠儲存與處理容量時，才調整 `VIDORA_MAX_UPLOAD_BYTES` 與 `VIDORA_MAX_DURATION_SECONDS`。時長驗證需要 `ffprobe`。
 

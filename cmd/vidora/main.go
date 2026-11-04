@@ -41,6 +41,7 @@ import (
 	"github.com/es94111/vidora/internal/search"
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/transport"
 	"github.com/es94111/vidora/internal/usage"
 	"github.com/es94111/vidora/internal/web"
 )
@@ -267,6 +268,16 @@ func run() error {
 		}, time.Minute)
 		defer stopMaintenance()
 	}
+
+	// The refresher and the server must share one Policy so a Cloudflare range
+	// update is visible to request handling without a restart.
+	policy, err := transport.FromEnv()
+	if err != nil {
+		return err
+	}
+	policy.StartCloudflareRefresh(ctx, logger)
+	options.Policy = &policy
+
 	server, err := web.New(options)
 	if err != nil {
 		return err
