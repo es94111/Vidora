@@ -316,12 +316,28 @@ func TestSyncSkipsUnchangedUploadsAndRecordsFailures(t *testing.T) {
 	first := writeFile("first.mp4", "first")
 	second := writeFile("second.mp4", "second-content")
 
-	report, err := service.Sync(ctx, []SyncFile{first, second}, nil)
+	var progressUpdates []SyncProgress
+	report, err := service.Sync(ctx, []SyncFile{first, second}, func(report SyncReport) {
+		progressUpdates = append(progressUpdates, report.Progress)
+	})
 	if err != nil {
 		t.Fatalf("sync: %v", err)
 	}
 	if report.Uploaded != 2 || report.Failed != 0 {
 		t.Fatalf("report = %+v", report)
+	}
+	if report.Progress.Total != 2 || report.Progress.Completed != 2 || report.Progress.Uploaded != 2 {
+		t.Fatalf("final progress = %+v, want 2 completed uploads", report.Progress)
+	}
+	chunkProgressReported := false
+	for _, update := range progressUpdates {
+		if update.CurrentFile != "" && update.CurrentFileBytes > 0 && update.CurrentBytes > 0 {
+			chunkProgressReported = true
+			break
+		}
+	}
+	if !chunkProgressReported {
+		t.Fatalf("progress updates did not report upload bytes: %+v", progressUpdates)
 	}
 	again, err := service.Sync(ctx, []SyncFile{first, second}, nil)
 	if err != nil {

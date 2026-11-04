@@ -90,14 +90,18 @@ func (s *Server) startGDriveSync(ctx context.Context) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	if err := s.gdrive.MarkSyncing(ctx, true); err != nil {
+	if err := s.gdrive.BeginSync(ctx, len(files)); err != nil {
 		return 0, nil, err
 	}
 	go func() {
 		// The request is gone by now; one run owns the registry flag until it
 		// records its summary, success or failure.
 		background := context.Background()
-		report, runErr := s.gdrive.Sync(background, files, nil)
+		report, runErr := s.gdrive.Sync(background, files, func(report gdrive.SyncReport) {
+			if err := s.gdrive.UpdateSyncProgress(background, report.Progress); err != nil {
+				s.logger.Error("Google Drive 備份進度寫入失敗", "error", err)
+			}
+		})
 		if err := s.gdrive.FinishSync(background, report, runErr); err != nil {
 			s.logger.Error("Google Drive 備份狀態寫入失敗", "error", err)
 		}

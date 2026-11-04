@@ -38,6 +38,8 @@ interface AdminSyncResult {
   removed: number;
 }
 interface AdminActionResult {
+  accepted?: boolean;
+  total?: number;
   backup?: { status?: string | null } | null;
   deleted?: { usage?: number | null; errors?: number | null; audit?: number | null } | null;
   sync?: AdminSyncResult | null;
@@ -123,6 +125,9 @@ interface AdminState {
   updateDeadline: number;
   backupTimer: ReturnType<typeof setTimeout> | null;
   backupRunning: boolean;
+  gdriveTimer: ReturnType<typeof setTimeout> | null;
+  gdriveStatus: AdminGDriveStatus | null;
+  gdriveProgressDialog: HTMLDialogElement | null;
   autoRefreshTimer: ReturnType<typeof setTimeout> | null;
   autoRefreshMs: number;
 }
@@ -149,6 +154,16 @@ interface AdminLoginSignals {
   ja4?: string;
   mismatch?: string[];
 }
+interface AdminGDriveProgress {
+  total: number;
+  completed: number;
+  uploaded: number;
+  skipped: number;
+  failed: number;
+  current_file: string;
+  current_bytes: number;
+  current_file_bytes: number;
+}
 interface AdminGDriveStatus {
   connected: boolean;
   email: string;
@@ -157,6 +172,7 @@ interface AdminGDriveStatus {
   last_sync_at: string;
   last_sync: string;
   syncing: boolean;
+  progress: AdminGDriveProgress;
   file_count: number;
 }
 interface AdminUserRow {
@@ -750,6 +766,7 @@ const adminState: AdminState = {
   editor: null, editorBusy: false, confirm: null, detailGeneration: 0,
   retentionDirty: false, retentionBusy: false, toastTimer: null, pending: new Set(), dialogOpeners: new Map(),
   updateTimer: null, updateDeadline: 0, backupTimer: null, backupRunning: false,
+  gdriveTimer: null, gdriveStatus: null, gdriveProgressDialog: null,
   autoRefreshTimer: null, autoRefreshMs: storedAutoRefreshSeconds() * 1000,
 };
 
@@ -992,6 +1009,9 @@ function closeDetail() {
 function setAuthGate(message: string, title = "需要管理員權限") {
   clearTimeout(adminState.backupTimer!);
   adminState.backupTimer = null;
+  clearTimeout(adminState.gdriveTimer!);
+  adminState.gdriveTimer = null;
+  if (adminState.gdriveProgressDialog?.open) closeAdminDialog(adminState.gdriveProgressDialog);
   clearTimeout(adminState.updateTimer!);
   clearTimeout(adminState.autoRefreshTimer!);
   adminState.autoRefreshTimer = null;
@@ -2548,7 +2568,126 @@ function renderLoginRateLimit(data: AdminLoginRateLimitData) {
   return panel;
 }
 
+const GDRIVE_POLL_INTERVAL_MS = 2000;
+
+function gdriveProgress(status: AdminGDriveStatus): AdminGDriveProgress {
+  return status.progress || { total: 0, completed: 0, uploaded: 0, skipped: 0, failed: 0, current_file: "", current_bytes: 0, current_file_bytes: 0 };
+}
+
+function gdriveByteLabel(value: number) {
+  const bytes = Math.max(0, Number(value) || 0);
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let size = bytes / 1024;
+  let unit = 0;
+  while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit += 1; }
+  return `${size.toFixed(1)} ${units[unit]}`;
+}
+
+function createGDriveProgressView(withReopen: boolean) {
+  const view = element("div", "gdrive-progress-view");
+  view.append(element("p", "gdrive-progress-summary"));
+  const progress = element("progress", "gdrive-progress-bar");
+  progress.max = 100;
+  progress.setAttribute("aria-label", "Google Drive 備份進度");
+  view.append(progress, element("p", "gdrive-progress-file"), element("p", "gdrive-progress-counts"));
+  if (withReopen) view.append(button("查看備份進度", openGDriveProgress, "button secondary"));
+  return view;
+}
+
+function updateGDriveProgressView(view: HTMLElement, status: AdminGDriveStatus) {
+  const progress = gdriveProgress(status);
+  const total = Math.max(0, Number(progress.total) || 0);
+  const completed = Math.min(total, Math.max(0, Number(progress.completed) || 0));
+  const fileSize = Math.max(0, Number(progress.current_file_bytes) || 0);
+  const fileBytes = Math.min(fileSize, Math.max(0, Number(progress.current_bytes) || 0));
+  const fraction = fileSize > 0 ? fileBytes / fileSize : 0;
+  const percent = total > 0 ? Math.min(100, Math.round(((completed + fraction) / total) * 100)) : 0;
+  const bar = view.querySelector<HTMLProgressElement>("progress");
+  if (bar) {
+    if (status.syncing && total === 0) bar.removeAttribute("value");
+    else bar.value = percent;
+  }
+  const summary = view.querySelector<HTMLElement>(".gdrive-progress-summary");
+  if (summary) summary.textContent = status.syncing
+    ? total > 0 ? `已處理 ${completed} / ${total} 個檔案 · ${percent}%` : "正在準備備份清單…"
+    : `備份已完成：共 ${number(progress.total)} 個檔案`;
+  const current = view.querySelector<HTMLElement>(".gdrive-progress-file");
+  if (current) current.textContent = progress.current_file
+    ? `目前檔案：${progress.current_file}${fileSize > 0 ? `（${gdriveByteLabel(fileBytes)} / ${gdriveByteLabel(fileSize)}）` : ""}`
+    : status.syncing ? "正在整理檔案…" : status.last_sync || "備份已結束。";
+  const counts = view.querySelector<HTMLElement>(".gdrive-progress-counts");
+  if (counts) counts.textContent = `新增 ${number(progress.uploaded)} · 略過 ${number(progress.skipped)} · 失敗 ${number(progress.failed)}`;
+}
+
+function updateGDriveProgressUI(status: AdminGDriveStatus) {
+  adminState.gdriveStatus = status;
+  const inline = document.getElementById("gdriveProgressInline");
+  if (inline) {
+    inline.hidden = !status.syncing;
+    const view = inline.querySelector<HTMLElement>(".gdrive-progress-view");
+    if (view) updateGDriveProgressView(view, status);
+  }
+  const dialogView = adminState.gdriveProgressDialog?.querySelector<HTMLElement>(".gdrive-progress-view");
+  if (dialogView) updateGDriveProgressView(dialogView, status);
+  const sync = document.getElementById("gdriveSync") as HTMLButtonElement | null;
+  if (sync) {
+    sync.textContent = status.syncing ? "備份進行中…" : "立即備份影片與字幕";
+    sync.disabled = !can("settings.write") || status.syncing;
+  }
+  const disconnect = document.getElementById("gdriveDisconnect") as HTMLButtonElement | null;
+  if (disconnect) disconnect.disabled = !can("settings.write") || status.syncing;
+}
+
+function ensureGDriveProgressDialog() {
+  if (adminState.gdriveProgressDialog) return adminState.gdriveProgressDialog;
+  const dialog = element("dialog", "gdrive-progress-dialog");
+  dialog.id = "gdriveProgressDialog";
+  dialog.setAttribute("aria-labelledby", "gdriveProgressTitle");
+  const heading = element("div", "dialog-heading");
+  const title = element("h2", "", "Google Drive 備份進度");
+  title.id = "gdriveProgressTitle";
+  const close = button("×", () => closeAdminDialog(dialog), "icon-button");
+  close.setAttribute("aria-label", "關閉備份進度視窗");
+  heading.append(title, close);
+  const body = element("div", "dialog-body");
+  body.append(element("p", "dialog-description", "備份會在背景持續執行；關閉此視窗不會中斷備份。"), createGDriveProgressView(false));
+  const footer = element("div", "dialog-footer");
+  footer.append(button("關閉視窗", () => closeAdminDialog(dialog), "button secondary"));
+  dialog.append(heading, body, footer);
+  dialog.addEventListener("close", () => adminState.dialogOpeners.delete(dialog));
+  document.body.append(dialog);
+  adminState.gdriveProgressDialog = dialog;
+  return dialog;
+}
+
+function openGDriveProgress() {
+  const status = adminState.gdriveStatus;
+  if (!status) return;
+  const dialog = ensureGDriveProgressDialog();
+  updateGDriveProgressView(dialog.querySelector<HTMLElement>(".gdrive-progress-view")!, status);
+  showDialog(dialog);
+}
+
+function scheduleGDrivePoll() {
+  clearTimeout(adminState.gdriveTimer!);
+  adminState.gdriveTimer = null;
+  if (!adminState.authorized || adminState.gdriveStatus?.syncing !== true) return;
+  adminState.gdriveTimer = setTimeout(async () => {
+    adminState.gdriveTimer = null;
+    if (!adminState.authorized) return;
+    const status = await api("/api/admin/gdrive").catch(() => null) as AdminGDriveStatus | null;
+    if (!adminState.authorized) return;
+    if (!status) { scheduleGDrivePoll(); return; }
+    updateGDriveProgressUI(status);
+    if (status.syncing) scheduleGDrivePoll();
+    else if (adminState.active === "google-drive") void loadSection();
+  }, GDRIVE_POLL_INTERVAL_MS);
+}
+
 function renderGoogleDrive(data: AdminGDriveStatus) {
+  updateGDriveProgressUI(data);
+  scheduleGDrivePoll();
   const panel = element("section", "panel");
   panel.append(panelHeading(data.connected ? `已連接：${data.email || "Google 帳號"}` : "尚未連接 Google 帳號",
     `備份目的地：${data.folder_name}（雲端硬碟資料夾）`));
@@ -2564,27 +2703,35 @@ function renderGoogleDrive(data: AdminGDriveStatus) {
   fields.append(line("已備份檔案", data.file_count ? `${data.file_count} 個` : "尚無"));
   fields.append(line("上次備份", data.last_sync_at ? `${utcDate(data.last_sync_at)}　${data.last_sync || ""}` : "尚未執行"));
   panel.append(fields);
+  const inlineProgress = element("section", "gdrive-progress-inline");
+  inlineProgress.id = "gdriveProgressInline";
+  const inlineView = createGDriveProgressView(true);
+  inlineProgress.append(inlineView);
+  inlineProgress.hidden = !data.syncing;
+  updateGDriveProgressView(inlineView, data);
+  panel.append(inlineProgress);
   const actions = element("div", "form-actions");
-  const reload = async () => { if (adminState.active === "google-drive") await loadSection(); };
-  const pollUntilDone = async () => {
-    for (let attempt = 0; attempt < 120; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 2500));
-      if (adminState.active !== "google-drive" || !adminState.authorized) return;
-      const current = await api("/api/admin/gdrive").catch(() => null) as AdminGDriveStatus | null;
-      if (!current || current.syncing !== true) { await reload(); return; }
-    }
-    await reload();
-  };
   if (data.connected) {
     const sync = element("button", "button primary", data.syncing ? "備份進行中…" : "立即備份影片與字幕");
+    sync.id = "gdriveSync";
     sync.type = "button";
     sync.disabled = !can("settings.write") || data.syncing;
     sync.addEventListener("click", () => runAction(sync, {
       title: "備份影片與字幕到 Google Drive？", message: "會把尚未備份或內容已變更的影片原檔與字幕檔複製到雲端硬碟的 Vidora 資料夾。",
       path: "/api/admin/gdrive/sync", method: "POST", success: "備份已開始，完成後此頁會更新結果。",
-      after: () => void pollUntilDone(),
+      after: (result) => {
+        const current = adminState.gdriveStatus || data;
+        const progress: AdminGDriveProgress = {
+          total: Math.max(0, Number(result.total) || 0), completed: 0, uploaded: 0, skipped: 0, failed: 0,
+          current_file: "", current_bytes: 0, current_file_bytes: 0,
+        };
+        updateGDriveProgressUI({ ...current, syncing: true, progress });
+        openGDriveProgress();
+        scheduleGDrivePoll();
+      },
     }));
     const disconnect = element("button", "button secondary", "中斷連接");
+    disconnect.id = "gdriveDisconnect";
     disconnect.type = "button";
     disconnect.disabled = !can("settings.write") || data.syncing;
     disconnect.addEventListener("click", () => runAction(disconnect, {

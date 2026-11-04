@@ -404,6 +404,20 @@ pre.inline-note code{font:inherit}
 .model-picker-actions{display:flex;align-items:center;gap:var(--sp-2)}
 .model-picker-actions select{flex:1;min-width:0}
 .model-status.error{color:var(--danger-ink)}
+.gdrive-progress-inline{display:grid;gap:var(--sp-2);margin:var(--sp-5) var(--sp-5) 0;padding:var(--sp-4);border:1px solid var(--line-strong);border-radius:var(--r-md);background:var(--panel)}
+.gdrive-progress-view{display:grid;gap:var(--sp-3);min-width:0}
+.gdrive-progress-summary{color:var(--text);font-size:var(--fs-14);font-weight:650;font-variant-numeric:tabular-nums}
+.gdrive-progress-bar{display:block;width:100%;height:12px;overflow:hidden;border:0;border-radius:var(--r-pill);background:var(--line-strong);accent-color:var(--accent)}
+.gdrive-progress-bar::-webkit-progress-bar{border-radius:var(--r-pill);background:var(--line-strong)}
+.gdrive-progress-bar::-webkit-progress-value{border-radius:var(--r-pill);background:var(--accent);transition:width var(--t-base) var(--ease)}
+.gdrive-progress-bar::-moz-progress-bar{border-radius:var(--r-pill);background:var(--accent)}
+.gdrive-progress-file,.gdrive-progress-counts{color:var(--text-2);font-size:var(--fs-13);line-height:1.6;overflow-wrap:anywhere}
+.gdrive-progress-dialog{--dialog-w:520px;width:min(var(--dialog-w),calc(100% - 32px));max-height:min(88dvh,880px);margin:auto;padding:0;overflow:hidden;border:1px solid var(--line-strong);border-radius:var(--r-xl);background:var(--surface);color:var(--text);box-shadow:var(--shadow-dialog);overscroll-behavior:contain}
+.gdrive-progress-dialog[open]{display:flex;flex-direction:column;animation:dialog-in var(--t-base) var(--ease)}
+.gdrive-progress-dialog::backdrop{background:rgba(2,7,8,.72);backdrop-filter:blur(3px)}
+.gdrive-progress-dialog .gdrive-progress-view{padding:var(--sp-3) 0}
+.gdrive-progress-dialog .gdrive-progress-bar{height:16px}
+.gdrive-progress-dialog .dialog-footer .button{min-width:140px}
 .test-result{padding:var(--sp-3) var(--sp-4);border:1px solid var(--ok-line);border-radius:var(--r-md);background:var(--ok-bg);color:var(--ok-ink);font-size:var(--fs-14);line-height:1.8;white-space:pre-wrap}
 .test-result.error{border-color:var(--danger-line);background:var(--danger-bg);color:var(--danger-text)}
 
@@ -515,7 +529,7 @@ pre.inline-note code{font:inherit}
   .auth-card{padding:var(--sp-8) var(--sp-5)}
 
   /* Dialogs become bottom sheets within thumb reach. */
-  .admin-dialog,.confirm-dialog,.detail-dialog{width:100%;max-width:none;max-height:92dvh;margin:auto 0 0;border-bottom:0;border-radius:var(--r-xl) var(--r-xl) 0 0}
+  .admin-dialog,.confirm-dialog,.detail-dialog,.gdrive-progress-dialog{width:100%;max-width:none;max-height:92dvh;margin:auto 0 0;border-bottom:0;border-radius:var(--r-xl) var(--r-xl) 0 0}
   .dialog-heading{padding:var(--sp-4) var(--sp-4) var(--sp-3)}
   .dialog-body{padding:var(--sp-4)}
   .dialog-footer{padding:var(--sp-3) var(--sp-4) calc(var(--sp-3) + env(safe-area-inset-bottom))}

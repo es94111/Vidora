@@ -301,7 +301,7 @@ const quality = {
 const updateBase = { configured: true, reachable: true, phase: "idle", message: "尚未檢查更新", can_update: false, app_version: "1.0.0", build_commit: "1234567", current_version: "1.0.0", latest_version: "1.1.0", current_image_id: `sha256:${"a".repeat(64)}`, latest_image_id: `sha256:${"b".repeat(64)}`, checked_at: stamp };
 let updateStatus = { ...updateBase };
 // Google 顯示名稱與同步摘要都是外部字串；摘要刻意用惡意樣本，驗證只當純文字繪製。
-let gdrive = { connected: true, email: "admin@example.test", folder_id: "folder-1", folder_name: "Vidora 影片備份", last_sync_at: stamp, last_sync: malicious, syncing: false, file_count: 3 };
+let gdrive = { connected: true, email: "admin@example.test", folder_id: "folder-1", folder_name: "Vidora 影片備份", last_sync_at: stamp, last_sync: malicious, syncing: false, progress: { total: 0, completed: 0, uploaded: 0, skipped: 0, failed: 0, current_file: "", current_bytes: 0, current_file_bytes: 0 }, file_count: 3 };
 const requests: AdminHarnessRequestRecord[] = [];
 let session: AdminHarnessSession = { ...admin };
 let fault: AdminHarnessFault | null = null;
@@ -383,7 +383,10 @@ function fixture(path: string, url: URL, method: string | undefined, body: Admin
     return webSearchSettings;
   }
   if (path === "/api/admin/gdrive") return gdrive;
-  if (path === "/api/admin/gdrive/sync" && method === "POST") return { accepted: true, total: 3 };
+  if (path === "/api/admin/gdrive/sync" && method === "POST") {
+    gdrive = { ...gdrive, syncing: true, progress: { total: 3, completed: 0, uploaded: 0, skipped: 0, failed: 0, current_file: "", current_bytes: 0, current_file_bytes: 0 } };
+    return { accepted: true, total: 3 };
+  }
   if (path === "/api/admin/retention") {
     if (method === "PUT") retention = { ...retention, ...body } as typeof retention;
     return retention;
@@ -825,8 +828,20 @@ try {
   await confirm();
   await waitFor("adminState.pending.size === 0");
   assert.ok(lastMutation("/api/admin/gdrive/sync"), "the sync button posts the gdrive/sync route");
-
+  assert.equal(await cdp.evaluate('document.querySelector("#gdriveProgressDialog")?.open'), true, "starting a backup opens the progress dialog");
+  assert.match(await text("#gdriveProgressDialog"), /備份會在背景持續執行/);
+  await clickText("關閉視窗", "#gdriveProgressDialog");
+  assert.equal(await cdp.evaluate('document.querySelector("#gdriveProgressDialog")?.open'), false, "the progress dialog can be dismissed");
+  const continued = await cdp.evaluate<{ syncing: boolean }>("api('/api/admin/gdrive')");
+  assert.equal(continued.syncing, true, "dismissing the dialog does not cancel the server-side backup");
+  const gdriveRequestsBeforeNavigation = requests.length;
   await cdp.evaluate("navigate('activity')");
+  await waitRequest((row, index) => index >= gdriveRequestsBeforeNavigation && row.path === "/api/admin/gdrive" && row.method === "GET");
+  assert.equal(await cdp.evaluate('adminState.active'), "activity", "progress polling continues after leaving the Google Drive section");
+  gdrive = { ...gdrive, syncing: false };
+  await sleep(2100);
+
+
   assert.match(await text("#pageContent"), /最近 90 天.*自動清理/s);
   assert.match(await text("#pageContent"), /觀看 0:30 · 位置 0:45 \/ 2:00/);
   assert.match(await text("#pageContent"), /匿名訪客/);
