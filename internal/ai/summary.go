@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -28,6 +29,17 @@ var readingAssetKeys = []string{
 	"intro_original", "intro_zh", "summary_original", "summary_zh",
 	"summary_full_original", "summary_full_zh",
 }
+
+// summaryRepairAttempts caps the extra model calls spent re-asking for a
+// complete summary whose format was unusable.
+const summaryRepairAttempts = 2
+
+// readingAssetSystemPrompt frames both the first reading-asset request and any
+// repair request, so a repaired body is written under the same instructions.
+const readingAssetSystemPrompt = "你是影片學習編輯。根據提供的逐字稿產生可讀、忠於原文的閱讀材料。" +
+	"不可補造逐字稿沒有支持的事實。完整總結須有核心結論、章節重點、" +
+	"關鍵引述與行動項目。原文版本使用逐字稿主要語言，中文版本使用台灣繁體中文。" +
+	"只回傳 JSON 物件。"
 
 // SearchKeywords writes one short web-search query for the viewer's question,
 // returning "" when no provider is configured or the reply is unusable.
@@ -265,7 +277,27 @@ var summaryHeadingAliases = map[string][]string{
 // order the rendered Markdown uses.
 var summarySections = []string{"conclusion", "chapters", "quotes", "actions"}
 
-var summaryHeadingRe = regexp.MustCompile(`(?m)^\s*(?:#{1,6}\s+(.+?)\s*#*|\*\*(.+?)\*\*)\s*$`)
+// summarySectionLabels names each section the way the Chinese headings do, for
+// repair prompts and job logs.
+var summarySectionLabels = map[string]string{
+	"conclusion": "核心結論",
+	"chapters":   "章節重點",
+	"quotes":     "關鍵引述",
+	"actions":    "行動項目",
+}
+
+// The line a summary carries under its key-quotes heading when the recording
+// has nothing worth quoting.
+const (
+	missingQuoteEN = "No verifiable direct quote was provided."
+	missingQuoteZH = "未提供可核對的直接引述。"
+)
+
+func isFullSummaryKey(key string) bool {
+	return key == "summary_full_original" || key == "summary_full_zh"
+}
+
+var summaryHeadingRe = regexp.MustCompile(`(?m)^\s*(?:#{1,6}\s+(.+?)\s*#*|\*\*(.+?)\*\*[:：]?)\s*$`)
 
 // summaryKey normalises a payload key or heading for comparison.
 func summaryKey(value string) string {
@@ -369,11 +401,11 @@ func RenderStructuredSummary(payload map[string]any, kind string) (string, error
 		return "", errors.New("完整總結缺少章節重點或行動項目。")
 	}
 	headings := [4]string{"Core conclusion", "Chapter highlights", "Key quotes", "Action items"}
-	missingQuote := "No verifiable direct quote was provided."
+	missingQuote := missingQuoteEN
 	missingAction := "No action items were provided."
 	if strings.HasSuffix(kind, "_zh") {
 		headings = [4]string{"核心結論", "章節重點", "關鍵引述", "行動項目"}
-		missingQuote = "未提供可核對的直接引述。"
+		missingQuote = missingQuoteZH
 		missingAction = "未提供行動項目。"
 	}
 	quoteBlock := missingQuote
@@ -401,9 +433,133 @@ func bulletList(items []string) string {
 	return strings.Join(lines, "\n")
 }
 
+// summaryHeadingMatch returns the section a normalised heading names. A leading
+// number such as "1." or "一、" is ignored.
+func summaryHeadingMatch(key string) string {
+	key = strings.TrimLeft(key, "0123456789一二三四五六七八九十")
+	if key == "" {
+		return ""
+	}
+	for _, name := range summarySections {
+		for _, alias := range summaryHeadingAliases[name] {
+			if key == summaryKey(alias) {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+// summaryHeadingSection maps a heading to the section it names. A bilingual
+// heading such as "Core conclusion／核心結論" counts when both halves name the
+// same section.
+func summaryHeadingSection(heading string) string {
+	key := summaryKey(heading)
+	if section := summaryHeadingMatch(key); section != "" {
+		return section
+	}
+	var latin, cjk strings.Builder
+	for _, char := range key {
+		if char >= 0x3400 {
+			cjk.WriteRune(char)
+		} else {
+			latin.WriteRune(char)
+		}
+	}
+	if section := summaryHeadingMatch(latin.String()); section != "" && section == summaryHeadingMatch(cjk.String()) {
+		return section
+	}
+	return ""
+}
+
+// summaryHeadingText returns the heading text of one summaryHeadingRe match:
+// group 1 for the "#" form and group 2 for the bold form.
+func summaryHeadingText(text string, match []int) string {
+	if match[2] >= 0 {
+		return text[match[2]:match[3]]
+	}
+	if match[4] >= 0 {
+		return text[match[4]:match[5]]
+	}
+	return ""
+}
+
+// summaryHeading is one recognised section heading. The body is
+// text[start:end], which runs to the next recognised heading.
+type summaryHeading struct {
+	section    string
+	start, end int
+	empty      bool
+}
+
+// scanSummaryHeadings lists the recognised section headings in order. Other
+// headings inside a body, such as a sub-heading under the chapters, count as
+// part of that body.
+func scanSummaryHeadings(text string) []summaryHeading {
+	var found []summaryHeading
+	for _, match := range summaryHeadingRe.FindAllStringSubmatchIndex(text, -1) {
+		section := summaryHeadingSection(summaryHeadingText(text, match))
+		if section == "" {
+			continue
+		}
+		if len(found) > 0 {
+			found[len(found)-1].end = match[0]
+		}
+		found = append(found, summaryHeading{section: section, start: match[1], end: len(text)})
+	}
+	for index := range found {
+		found[index].empty = pyStrip(text[found[index].start:found[index].end]) == ""
+	}
+	return found
+}
+
+// summarySectionGaps lists, in section order, the sections without a heading
+// and the sections whose body is blank.
+func summarySectionGaps(headings []summaryHeading) (missing, empty []string) {
+	seen := map[string]bool{}
+	blank := map[string]bool{}
+	for _, heading := range headings {
+		seen[heading.section] = true
+		if heading.empty {
+			blank[heading.section] = true
+		}
+	}
+	for _, name := range summarySections {
+		if !seen[name] {
+			missing = append(missing, name)
+		} else if blank[name] {
+			empty = append(empty, name)
+		}
+	}
+	return missing, empty
+}
+
+// fillEmptyQuotes writes the no-quote line under every blank key-quotes
+// heading, the same line the structured renderer uses for a recording without
+// quotes.
+func fillEmptyQuotes(text string, headings []summaryHeading, kind string) string {
+	placeholder := missingQuoteEN
+	if strings.HasSuffix(kind, "_zh") {
+		placeholder = missingQuoteZH
+	}
+	for index := len(headings) - 1; index >= 0; index-- {
+		heading := headings[index]
+		if heading.section != "quotes" || !heading.empty {
+			continue
+		}
+		filled := strings.TrimRight(text[:heading.start], " \t\r\n") + "\n\n" + placeholder
+		if tail := strings.TrimLeft(text[heading.end:], " \t\r\n"); tail != "" {
+			filled += "\n\n" + tail
+		}
+		text = filled
+	}
+	return text
+}
+
 // CompleteSummaryMarkdown validates one complete-summary body, normalising the
 // documented section object to Markdown and checking that the text really has
-// all four sections with content.
+// all four sections with content. A key-quotes section left blank is not an
+// error: a recording can have nothing worth quoting.
 func CompleteSummaryMarkdown(value any, kind string, allowLegacy bool) (string, error) {
 	switch typed := value.(type) {
 	case map[string]any:
@@ -423,38 +579,13 @@ func CompleteSummaryMarkdown(value any, kind string, allowLegacy bool) (string, 
 				}
 			}
 		}
-		matches := summaryHeadingRe.FindAllStringSubmatchIndex(text, -1)
-		seen := map[string]bool{}
-		empty := map[string]bool{}
-		for index, match := range matches {
-			heading := ""
-			if match[2] >= 0 {
-				heading = text[match[2]:match[3]]
-			} else if match[4] >= 0 {
-				heading = text[match[4]:match[5]]
-			}
-			section := ""
-			normalised := summaryKey(heading)
-			for _, name := range summarySections {
-				for _, alias := range summaryHeadingAliases[name] {
-					if normalised == summaryKey(alias) {
-						section = name
-					}
-				}
-			}
-			if section == "" {
-				continue
-			}
-			seen[section] = true
-			end := len(text)
-			if index+1 < len(matches) {
-				end = matches[index+1][0]
-			}
-			if pyStrip(text[match[1]:end]) == "" {
-				empty[section] = true
-			}
+		headings := scanSummaryHeadings(text)
+		missing, empty := summarySectionGaps(headings)
+		if len(missing) == 0 && len(empty) == 1 && empty[0] == "quotes" {
+			text = fillEmptyQuotes(text, headings, kind)
+			empty = nil
 		}
-		if text == "" || len(seen) != len(summarySections) || len(empty) > 0 {
+		if text == "" || len(missing) > 0 || len(empty) > 0 {
 			return "", errors.New("完整總結必須包含核心結論、章節重點、關鍵引述及行動項目。")
 		}
 		return text, nil
@@ -465,7 +596,7 @@ func CompleteSummaryMarkdown(value any, kind string, allowLegacy bool) (string, 
 // NormalizeReadingAsset returns one validated reading asset body and whether it
 // is usable. Complete summaries accept the documented section object.
 func NormalizeReadingAsset(kind string, value any, allowLegacy bool) (string, bool) {
-	if kind == "summary_full_original" || kind == "summary_full_zh" {
+	if isFullSummaryKey(kind) {
 		text, err := CompleteSummaryMarkdown(value, kind, allowLegacy)
 		if err != nil {
 			return "", false
@@ -479,7 +610,9 @@ func NormalizeReadingAsset(kind string, value any, allowLegacy bool) (string, bo
 }
 
 // GenerateReadingAssets produces the six reading bodies a viewer reads beside
-// the video. onProgress reports chunk summarising for long recordings.
+// the video. onProgress reports chunk summarising for long recordings. A
+// complete summary the model formats badly is re-requested up to
+// summaryRepairAttempts times before the call fails.
 func GenerateReadingAssets(complete CompleteFunc, segments []map[string]any, onProgress func(done, total int)) (map[string]string, error) {
 	if len(segments) == 0 {
 		return nil, errors.New("請先匯入或轉錄字幕，再產生閱讀內容。")
@@ -499,10 +632,7 @@ func GenerateReadingAssets(complete CompleteFunc, segments []map[string]any, onP
 		transcript = RenderChunkSummaries(summaries)
 	}
 	raw, err := complete([]Message{
-		{Role: "system", Content: "你是影片學習編輯。根據提供的逐字稿產生可讀、忠於原文的閱讀材料。" +
-			"不可補造逐字稿沒有支持的事實。完整總結須有核心結論、章節重點、" +
-			"關鍵引述與行動項目。原文版本使用逐字稿主要語言，中文版本使用台灣繁體中文。" +
-			"只回傳 JSON 物件。"},
+		{Role: "system", Content: readingAssetSystemPrompt},
 		{Role: "user", Content: "產生以下六個欄位：intro_original（一段原文簡介）、intro_zh（一段繁中簡介）、" +
 			"summary_original（原文精簡總結）、summary_zh（繁中精簡總結），以上四欄必須是非空字串。" +
 			"summary_full_original 與 summary_full_zh 也必須是 Markdown 字串，並各自以四個二級標題分節：" +
@@ -523,15 +653,218 @@ func GenerateReadingAssets(complete CompleteFunc, segments []map[string]any, onP
 		return nil, runtimeErrorf("'%s' object has no attribute 'get'", pythonTypeName(parsed))
 	}
 	result := map[string]string{}
+	var invalid []string
 	for _, key := range readingAssetKeys {
 		text, ok := NormalizeReadingAsset(key, payload[key], false)
-		if !ok {
-			return nil, runtimeErrorf(
-				"摘要服務回傳的「%s」格式不正確或內容不完整，請稍後重試。", key)
+		switch {
+		case ok:
+			result[key] = text
+		case isFullSummaryKey(key):
+			invalid = append(invalid, key)
+		default:
+			return nil, readingAssetError(key, describeAsset(key, payload[key]))
 		}
-		result[key] = text
+	}
+	if len(invalid) == 0 {
+		return result, nil
+	}
+	return repairFullSummaries(complete, transcript, payload, result, invalid)
+}
+
+func readingAssetError(key, info string) error {
+	return &PlainError{
+		Message: fmt.Sprintf("摘要服務回傳的「%s」格式不正確或內容不完整，請稍後重試。", key),
+		Info:    info,
+	}
+}
+
+// describeAsset reports only structural facts, never the model's text.
+func describeAsset(key string, value any) string {
+	if text, ok := value.(string); ok && pyStrip(text) == "" {
+		return key + "：內容為空白"
+	}
+	return fmt.Sprintf("%s：型別 %s", key, pythonTypeName(value))
+}
+
+// summaryFault explains why one complete summary was rejected: reason goes
+// back to the model, facts stay in the job log.
+type summaryFault struct {
+	reason string
+	facts  string
+}
+
+// repairFullSummaries asks the model to reformat only the complete summaries
+// it got wrong, keeping every field that already passed.
+func repairFullSummaries(complete CompleteFunc, transcript string, payload map[string]any, result map[string]string, invalid []string) (map[string]string, error) {
+	current := map[string]any{}
+	faults := map[string]summaryFault{}
+	var notes []string
+	for _, key := range invalid {
+		current[key] = payload[key]
+		faults[key] = inspectSummary(key, payload[key])
+		notes = append(notes, "首次回覆："+faults[key].facts)
+	}
+	for attempt := 1; attempt <= summaryRepairAttempts && len(invalid) > 0; attempt++ {
+		reply, err := complete([]Message{
+			{Role: "system", Content: readingAssetSystemPrompt},
+			{Role: "user", Content: summaryRepairPrompt(invalid, current, faults, transcript)},
+		}, true)
+		if err != nil {
+			return nil, err
+		}
+		parsed, parseErr := ParseJSONReply(reply)
+		fixed, isObject := parsed.(map[string]any)
+		if parseErr != nil || !isObject {
+			notes = append(notes, fmt.Sprintf("第 %d 次修復：回覆不是 JSON 物件", attempt))
+			continue
+		}
+		var remaining []string
+		for _, key := range invalid {
+			if text, ok := NormalizeReadingAsset(key, fixed[key], false); ok {
+				result[key] = text
+				continue
+			}
+			current[key] = fixed[key]
+			faults[key] = inspectSummary(key, fixed[key])
+			notes = append(notes, fmt.Sprintf("第 %d 次修復：%s", attempt, faults[key].facts))
+			remaining = append(remaining, key)
+		}
+		invalid = remaining
+	}
+	if len(invalid) > 0 {
+		return nil, readingAssetError(invalid[0], strings.Join(notes, "\n"))
 	}
 	return result, nil
+}
+
+func summaryRepairPrompt(keys []string, current map[string]any, faults map[string]summaryFault, transcript string) string {
+	var b strings.Builder
+	b.WriteString("你上一次的回覆中，下列欄位的格式不符合要求，請只重新產生這些欄位：\n")
+	for _, key := range keys {
+		fmt.Fprintf(&b, "- %s：%s\n", key, faults[key].reason)
+	}
+	b.WriteString("\n上一次的內容（僅供對照格式，事實一律以逐字稿為準）：\n")
+	for _, key := range keys {
+		fmt.Fprintf(&b, "%s：\n%s\n\n", key, summaryPrevious(current[key]))
+	}
+	b.WriteString("格式要求：\n" +
+		"- 每個欄位的值都必須是單一 Markdown 字串，不可是巢狀 JSON 物件或陣列。\n" +
+		"- 依序包含四個二級標題，每個標題各自獨立一行，文字必須與下列指定完全相同，" +
+		"不可加編號、符號、冒號，也不可中英並列。\n" +
+		"- 四個段落都必須有內容；章節重點與行動項目使用「- 」清單。\n" +
+		"- 不可補造逐字稿沒有支持的事實。\n")
+	for _, key := range keys {
+		b.WriteString(summaryFormatRule(key))
+	}
+	b.WriteString("\n只回傳 JSON 物件，且只包含上列欄位。\n\n逐字稿或分段摘要：\n")
+	b.WriteString(transcript)
+	return b.String()
+}
+
+// summaryFormatRule pins the headings the validator recognises with certainty.
+// An original-language body keeps the English headings whatever language it
+// is written in, matching RenderStructuredSummary.
+func summaryFormatRule(key string) string {
+	if strings.HasSuffix(key, "_zh") {
+		return fmt.Sprintf("- %s：使用台灣繁體中文，四個標題依序為「## 核心結論」「## 章節重點」"+
+			"「## 關鍵引述」「## 行動項目」；若沒有可核對的引述，在「## 關鍵引述」下寫「%s」。\n",
+			key, missingQuoteZH)
+	}
+	return fmt.Sprintf("- %s：內文使用逐字稿原文的語言，但四個標題仍必須是固定的英文「## Core conclusion」"+
+		"「## Chapter highlights」「## Key quotes」「## Action items」；若沒有可核對的引述，"+
+		"在「## Key quotes」下寫「%s」。\n", key, missingQuoteEN)
+}
+
+func summaryPrevious(value any) string {
+	switch typed := value.(type) {
+	case nil:
+		return "（沒有提供）"
+	case string:
+		if pyStrip(typed) == "" {
+			return "（空白）"
+		}
+		return headRunes(typed, 3000)
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return "（無法顯示）"
+	}
+	return headRunes(string(encoded), 3000)
+}
+
+func inspectSummary(key string, value any) summaryFault {
+	reason := "內容不完整或格式不正確"
+	if _, err := CompleteSummaryMarkdown(value, key, false); err != nil {
+		reason = strings.TrimSuffix(err.Error(), "。")
+	}
+	facts := []string{fmt.Sprintf("%s：型別 %s", key, pythonTypeName(value))}
+	switch typed := value.(type) {
+	case string:
+		text := pyStrip(typed)
+		missing, empty := summarySectionGaps(scanSummaryHeadings(text))
+		facts = append(facts,
+			fmt.Sprintf("長度 %d 字", utf8.RuneCountInString(text)),
+			"標題 "+describeSummaryHeadings(text))
+		var gaps []string
+		if len(missing) > 0 {
+			gaps = append(gaps, "缺少："+summarySectionList(missing))
+			facts = append(facts, "缺少章節："+summarySectionList(missing))
+		}
+		if len(empty) > 0 {
+			gaps = append(gaps, "空白："+summarySectionList(empty))
+			facts = append(facts, "空白章節："+summarySectionList(empty))
+		}
+		if len(gaps) > 0 {
+			reason += "（" + strings.Join(gaps, "；") + "）"
+		}
+	case map[string]any:
+		names := make([]string, 0, len(typed))
+		for name := range typed {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		if len(names) > 12 {
+			names = names[:12]
+		}
+		for i, name := range names {
+			names[i] = headRunes(name, 40)
+		}
+		facts = append(facts, "頂層鍵 "+strings.Join(names, "、"))
+	case []any:
+		facts = append(facts, fmt.Sprintf("共 %d 項", len(typed)))
+	}
+	return summaryFault{reason: reason, facts: strings.Join(facts, "，")}
+}
+
+// describeSummaryHeadings lists the headings the model wrote and the section
+// each one resolved to, so a log reader can see which one was not understood.
+func describeSummaryHeadings(text string) string {
+	matches := summaryHeadingRe.FindAllStringSubmatchIndex(text, -1)
+	if len(matches) == 0 {
+		return "未找到任何標題"
+	}
+	var parts []string
+	for _, match := range matches {
+		if len(parts) == 12 {
+			parts = append(parts, "…")
+			break
+		}
+		heading := summaryHeadingText(text, match)
+		label := "（未對應）"
+		if section := summaryHeadingSection(heading); section != "" {
+			label = summarySectionLabels[section]
+		}
+		parts = append(parts, fmt.Sprintf("「%s」→%s", headRunes(heading, 80), label))
+	}
+	return strings.Join(parts, "、")
+}
+
+func summarySectionList(ids []string) string {
+	labels := make([]string, 0, len(ids))
+	for _, id := range ids {
+		labels = append(labels, summarySectionLabels[id])
+	}
+	return strings.Join(labels, "、")
 }
 
 // pyIterable reads a JSON array the way a Python “for“ loop over the value

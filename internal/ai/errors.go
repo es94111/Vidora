@@ -9,9 +9,16 @@ type PlainError struct {
 	// Status is the provider's HTTP status when the failure came from a
 	// response rather than from the network; 0 means no response arrived.
 	Status int
+	// Info is operator-only diagnostic text surfaced through Detail; it never
+	// changes Message.
+	Info string
 }
 
 func (e *PlainError) Error() string { return e.Message }
+
+// Detail exposes Info to the job log without altering the message shown to
+// users.
+func (e *PlainError) Detail() string { return e.Info }
 
 // HTTPStatus lets the usage recorder describe the failure without quoting the
 // response, which routinely carries user content.
@@ -29,6 +36,10 @@ type TranslationFormatError struct {
 }
 
 func (e *TranslationFormatError) Error() string { return e.Message }
+
+// Evidence returns Detail for the job log. The field keeps the name the
+// golden fixtures read, so the accessor needs another one.
+func (e *TranslationFormatError) Evidence() string { return e.Detail }
 
 // TranscriptCorrectionFormatError reports a correction reply that did not
 // cover every cue; Detail carries the evidence.
