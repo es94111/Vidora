@@ -154,6 +154,7 @@ type CaptionsLayoutCdpParams = Record<string, string | number | boolean>;
 
 declare global {
   var VidoraCaptions: CaptionsLayoutCaptionsApi;
+  var captionWrapperFixture: CaptionsLayoutFixture;
   var captionNativeFixture: CaptionsLayoutFixture;
   var captionNativeCanvas: HTMLCanvasElement;
 }
@@ -344,12 +345,8 @@ async function layoutChecks(schema: CaptionsLayoutSchema) {
   view.container.style.width = "200px"; view.container.style.height = "120px";
   await settle(); view.bounded("ResizeObserver");
   document.fonts.dispatchEvent(new Event("loadingdone")); await settle(); view.bounded("font loading");
-  await view.container.requestFullscreen();
-  await new Promise((resolve) => setTimeout(resolve, 300)); await settle(); view.bounded("wrapper fullscreen");
-  require(document.fullscreenElement === view.container, "wrapper actually entered fullscreen");
-  await document.exitFullscreen();
-  await new Promise((resolve) => setTimeout(resolve, 300)); await settle(); view.bounded("fullscreen exit");
-  view.destroy(); checks.push("metadata, resize, fonts and actual wrapper fullscreen");
+  globalThis.captionWrapperFixture = view;
+  checks.push("metadata, resize and fonts");
   const native = fixture({ nativeTrack: true, width: 160, height: 90 });
   for (let attempt = 0; attempt < 50 && native.track!.readyState !== 2; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -416,6 +413,37 @@ try {
   const result = await cdp("Runtime.evaluate", { expression: `(${layoutChecks})(${JSON.stringify(schema)})`,
     awaitPromise: true, returnByValue: true, userGesture: true }) as CaptionsLayoutChecksRun;
   assert.ok(!result.exceptionDetails, result.exceptionDetails?.exception?.description || result.exceptionDetails?.text);
+  const wrapperPointResult = await cdp("Runtime.evaluate", { expression: `(() => {
+    const view = captionWrapperFixture;
+    globalThis.captionWrapperFullscreenError = null;
+    view.container.addEventListener("click", () => {
+      view.container.requestFullscreen().catch(error => { globalThis.captionWrapperFullscreenError = String(error); });
+    }, { once: true });
+    const rect = view.container.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  })()`, returnByValue: true });
+  const wrapperPoint = wrapperPointResult.result!.value as { x: number; y: number };
+  await cdp("Page.bringToFront");
+  await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: wrapperPoint.x, y: wrapperPoint.y, button: "left", clickCount: 1 });
+  await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: wrapperPoint.x, y: wrapperPoint.y, button: "left", clickCount: 1 });
+  const wrapperFullscreen = await cdp("Runtime.evaluate", { expression: `(async () => {
+    const view = captionWrapperFixture;
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (globalThis.captionWrapperFullscreenError) throw new Error(globalThis.captionWrapperFullscreenError);
+    view.bounded("wrapper fullscreen");
+    if (document.fullscreenElement !== view.container) throw new Error("wrapper actually entered fullscreen");
+    await document.exitFullscreen();
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    view.bounded("fullscreen exit");
+    view.destroy();
+    delete globalThis.captionWrapperFixture;
+    return true;
+  })()`, awaitPromise: true, returnByValue: true });
+  assert.ok(!wrapperFullscreen.exceptionDetails, wrapperFullscreen.exceptionDetails?.exception?.description || wrapperFullscreen.exceptionDetails?.text);
+  assert.equal(wrapperFullscreen.result!.value, true, "wrapper fullscreen checks should complete");
+  result.result.value.push("actual wrapper fullscreen");
   await cdp("DOM.enable"); await cdp("CSS.enable");
   const nativeBounds = async (label: string, languages: number) => {
     const tree = await cdp("DOM.getDocument", { depth: -1, pierce: true });
