@@ -821,7 +821,7 @@ try {
   assert.match(await text("#pageContent"), /已備份檔案：3 個/);
   assert.equal(requests.slice(driveStart).some((row) => row.path === "/api/admin/gdrive"), true, "google-drive section loads through the gdrive route");
   assert.equal(requests.slice(driveStart).some((row) => row.path === "/api/admin/google-drive"), false, "google-drive is never sent as an API path");
-  await clickText("立即備份影片");
+  await clickText("立即備份影片與字幕");
   await confirm();
   await waitFor("adminState.pending.size === 0");
   assert.ok(lastMutation("/api/admin/gdrive/sync"), "the sync button posts the gdrive/sync route");
