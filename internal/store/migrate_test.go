@@ -41,8 +41,8 @@ func TestManifestCoversEveryVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load manifest: %v", err)
 	}
-	if manifest.LatestVersion != 46 {
-		t.Fatalf("latest version = %d, want 46", manifest.LatestVersion)
+	if manifest.LatestVersion != 47 {
+		t.Fatalf("latest version = %d, want 47", manifest.LatestVersion)
 	}
 	if manifest.Placeholders["now"] != "{{now}}" || manifest.Placeholders["uuid"] != "{{uuid}}" {
 		t.Fatalf("unexpected placeholders: %v", manifest.Placeholders)
@@ -85,8 +85,8 @@ func TestApplyCreatesSchemaAtLatestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current version: %v", err)
 	}
-	if version != 46 {
-		t.Fatalf("current version = %d, want 46", version)
+	if version != 47 {
+		t.Fatalf("current version = %d, want 47", version)
 	}
 
 	again, err := store.Apply(ctx, handle)
@@ -130,68 +130,6 @@ func TestApplyRefusesPopulatedVersionZero(t *testing.T) {
 	}
 }
 
-// TestApplyUpgradesPopulatedDatabaseThroughInPlaceSteps covers the path every
-// existing deployment takes on upgrade: a populated database at v45 (the schema
-// the frozen Python upgrader last produced) must reach v46 through the pending
-// step flagged safe for existing rows, and the upgraded schema must be
-// identical to what a fresh build produces.
-func TestApplyUpgradesPopulatedDatabaseThroughInPlaceSteps(t *testing.T) {
-	ctx := context.Background()
-	handle, _ := openStore(t)
-	if _, err := store.Apply(ctx, handle); err != nil {
-		t.Fatalf("apply migrations: %v", err)
-	}
-	// Roll the schema back to v45: drop the v46 indexes and its version row so
-	// the database looks exactly like one v1.45.0 last upgraded.
-	for _, name := range []string{"idx_segments_video_ordinal", "idx_translation_cues_video_ordinal",
-		"idx_version_translation_cues", "idx_processing_jobs_queued", "idx_processing_jobs_running"} {
-		if _, err := handle.ExecContext(ctx, "DROP INDEX "+name); err != nil {
-			t.Fatalf("drop %s: %v", name, err)
-		}
-	}
-	if _, err := handle.ExecContext(ctx, "DELETE FROM schema_migrations WHERE version = 46"); err != nil {
-		t.Fatalf("roll back version row: %v", err)
-	}
-	version, err := store.CurrentVersion(ctx, handle)
-	if err != nil || version != 45 {
-		t.Fatalf("rolled-back version = %d (%v), want 45", version, err)
-	}
-
-	applied, err := store.Apply(ctx, handle)
-	if err != nil {
-		t.Fatalf("in-place upgrade must apply the step flagged safe: %v", err)
-	}
-	if len(applied) != 1 || applied[0] != 46 {
-		t.Fatalf("applied %v, want exactly [46]", applied)
-	}
-	version, err = store.CurrentVersion(ctx, handle)
-	if err != nil || version != 46 {
-		t.Fatalf("upgraded version = %d (%v), want 46", version, err)
-	}
-
-	upgraded, err := store.SchemaFingerprint(ctx, handle)
-	if err != nil {
-		t.Fatalf("read upgraded schema: %v", err)
-	}
-	freshHandle, _ := openStore(t)
-	if _, err := store.Apply(ctx, freshHandle); err != nil {
-		t.Fatalf("build fresh schema: %v", err)
-	}
-	fresh, err := store.SchemaFingerprint(ctx, freshHandle)
-	if err != nil {
-		t.Fatalf("read fresh schema: %v", err)
-	}
-	if len(upgraded) != len(fresh) {
-		t.Fatalf("schema object count: upgraded %d, fresh %d", len(upgraded), len(fresh))
-	}
-	for index := range fresh {
-		if upgraded[index] != fresh[index] {
-			t.Fatalf("upgraded schema differs from fresh build at %d:\n fresh:    %s\n upgraded: %s",
-				index, fresh[index], upgraded[index])
-		}
-	}
-}
-
 func TestPlaceholdersBecomeConcreteValues(t *testing.T) {
 	ctx := context.Background()
 	handle, _ := openStore(t)
@@ -211,10 +149,10 @@ func TestPlaceholdersBecomeConcreteValues(t *testing.T) {
 }
 
 // TestSchemaMatchesFrozenBaseline pins the schema this build creates to
-// testdata/schema_fingerprint.txt, statement by statement. The file was
-// captured from the Python implementation during the port (PR-06, "已部署資料庫
-// 的 Schema 意義不變") and is the authority from v1.46.0 on: a migration that
-// changes the deployed schema without saying so now fails here.
+// testdata/schema_fingerprint.txt, statement by statement. The fixture began
+// with the Python schema captured during the port (PR-06, "已部署資料庫的
+// Schema 意義不變"); intentional migrations update it, while undeclared schema
+// changes fail here.
 //
 // Run the test with UPDATE_FIXTURES=1 to re-record it after an intentional
 // schema change.

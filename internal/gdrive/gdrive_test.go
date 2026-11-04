@@ -2,9 +2,11 @@ package gdrive
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -34,6 +36,9 @@ type stubGoogle struct {
 	failUpload     bool
 	expectedSize   int64
 	received       int64
+	uploadParents  [][]string
+	uploadNames    []string
+	uploadStarts   int
 }
 
 func newStubGoogle(t *testing.T) *stubGoogle {
@@ -81,9 +86,20 @@ func newStubGoogle(t *testing.T) *stubGoogle {
 	})
 	mux.HandleFunc("/upload/drive/v3/files", func(w http.ResponseWriter, r *http.Request) {
 		stub.recordAuth(r)
+		var metadata struct {
+			Name    string   `json:"name"`
+			Parents []string `json:"parents"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&metadata); err != nil {
+			http.Error(w, "invalid metadata", http.StatusBadRequest)
+			return
+		}
 		stub.mu.Lock()
 		stub.expectedSize = parseInt(r.Header.Get("X-Upload-Content-Length"))
 		stub.received = 0
+		stub.uploadParents = append(stub.uploadParents, metadata.Parents)
+		stub.uploadNames = append(stub.uploadNames, metadata.Name)
+		stub.uploadStarts++
 		stub.mu.Unlock()
 		w.Header().Set("Location", stub.server.URL+"/chunk")
 		w.WriteHeader(http.StatusOK)
@@ -274,6 +290,12 @@ func TestResumableUploadChunksAndFinishes(t *testing.T) {
 	if len(stub.chunks) != 3 || stub.chunks[0] != 4 || stub.chunks[1] != 4 || stub.chunks[2] != 2 {
 		t.Fatalf("chunks = %v, want [4 4 2]", stub.chunks)
 	}
+	if len(stub.uploadParents) != 1 || len(stub.uploadParents[0]) != 1 || stub.uploadParents[0][0] != "folder-1" {
+		t.Fatalf("upload parents = %v, want [folder-1]", stub.uploadParents)
+	}
+	if len(stub.uploadNames) != 1 || stub.uploadNames[0] != "clip.mp4" {
+		t.Fatalf("upload names = %v, want [clip.mp4]", stub.uploadNames)
+	}
 }
 
 func TestSyncSkipsUnchangedUploadsAndRecordsFailures(t *testing.T) {
@@ -332,6 +354,51 @@ func TestSyncSkipsUnchangedUploadsAndRecordsFailures(t *testing.T) {
 	defer stub.mu.Unlock()
 	if stub.deleteCalls != 0 {
 		t.Fatal("a backup must never delete from Drive")
+	}
+}
+
+func TestSyncReuploadsSameSizeSubtitleWhenContentChanges(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, _ := testService(t, stub)
+	ctx := context.Background()
+	if _, err := service.ConnectSeeded(ctx); err != nil {
+		t.Fatalf("seed connection: %v", err)
+	}
+
+	file := SyncFile{
+		MediaKey: "caption:video-1", VideoID: "video-1", Name: "clip.vtt",
+		Content: []byte("subtitle A"), ContentType: "text/vtt; charset=utf-8", Size: int64(len("subtitle A")),
+	}
+	first, err := service.Sync(ctx, []SyncFile{file}, nil)
+	if err != nil || first.Uploaded != 1 {
+		t.Fatalf("first sync = %+v, %v", first, err)
+	}
+	unchanged, err := service.Sync(ctx, []SyncFile{file}, nil)
+	if err != nil || unchanged.Skipped != 1 {
+		t.Fatalf("unchanged sync = %+v, %v", unchanged, err)
+	}
+
+	file.Content = []byte("subtitle B")
+	if int64(len(file.Content)) != file.Size {
+		t.Fatal("test subtitles must have the same size")
+	}
+	updated, err := service.Sync(ctx, []SyncFile{file}, nil)
+	if err != nil || updated.Uploaded != 1 || updated.Skipped != 0 {
+		t.Fatalf("updated sync = %+v, %v", updated, err)
+	}
+	digest := sha256.Sum256(file.Content)
+	var checksum string
+	if err := handleOf(service).QueryRowContext(ctx,
+		"SELECT checksum FROM gdrive_media WHERE media_key = ?", file.MediaKey).Scan(&checksum); err != nil {
+		t.Fatalf("read checksum: %v", err)
+	}
+	if checksum != hex.EncodeToString(digest[:]) {
+		t.Fatalf("checksum = %q, want %q", checksum, hex.EncodeToString(digest[:]))
+	}
+	stub.mu.Lock()
+	defer stub.mu.Unlock()
+	if stub.uploadStarts != 2 {
+		t.Fatalf("upload starts = %d, want 2", stub.uploadStarts)
 	}
 }
 

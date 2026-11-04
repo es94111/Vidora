@@ -1,6 +1,5 @@
 // Package gdrive backs the Google Drive integration: one connected Google
-// account whose Drive folder receives the local media originals as plain,
-// playable video files.
+// account whose Drive folder receives local media originals and subtitle files.
 //
 // Three contracts shape the code:
 //   - The OAuth tokens are secrets. They are sealed with the deployment key
@@ -12,8 +11,10 @@
 package gdrive
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -100,13 +101,16 @@ type Status struct {
 	FileCount  int    `json:"file_count"`
 }
 
-// SyncFile is one local media original queued for Drive.
+// SyncFile is one local media original or generated subtitle queued for Drive.
 type SyncFile struct {
-	MediaKey string
-	VideoID  string
-	Name     string
-	Path     string
-	Size     int64
+	MediaKey    string
+	VideoID     string
+	Name        string
+	Path        string
+	Content     []byte
+	ContentType string
+	Checksum    string
+	Size        int64
 }
 
 // SyncReport summarises one backup run.
@@ -120,7 +124,7 @@ type SyncReport struct {
 
 // Summary renders the report the status line shows.
 func (r SyncReport) Summary() string {
-	text := fmt.Sprintf("共 %d 個影片檔：新增 %d、已備份 %d、失敗 %d", r.Total, r.Uploaded, r.Skipped, r.Failed)
+	text := fmt.Sprintf("共 %d 個檔案：新增 %d、已備份 %d、失敗 %d", r.Total, r.Uploaded, r.Skipped, r.Failed)
 	if len(r.Errors) > 0 {
 		text += "；" + r.Errors[0]
 	}
@@ -368,7 +372,7 @@ func (s *Service) FindOrCreateFolder(ctx context.Context, name string) (string, 
 // request never reads a half-consumed stream.
 func (s *Service) UploadFile(ctx context.Context, folderID, name, mime string, size int64,
 	open func() (io.ReadCloser, error)) (string, error) {
-	metadata, err := json.Marshal(map[string]string{"name": name, "parents": folderID})
+	metadata, err := json.Marshal(map[string]any{"name": name, "parents": []string{folderID}})
 	if err != nil {
 		return "", err
 	}
@@ -436,9 +440,9 @@ func (s *Service) UploadFile(ctx context.Context, folderID, name, mime string, s
 	}
 }
 
-// Sync copies the queued originals into the folder. Files already recorded at
-// the same size are skipped; failures are recorded per file and never abort
-// the run, so one unreadable file cannot block the rest of the backup.
+// Sync copies queued originals and subtitles into the folder. Files already
+// recorded at the same size and checksum are skipped; failures are recorded per
+// file and never abort the run, so one unreadable file cannot block the backup.
 func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(SyncReport)) (SyncReport, error) {
 	report := SyncReport{Total: len(files)}
 	mark := func() {
@@ -454,12 +458,16 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}
-		var driveID, status, rowTime, rowError string
+		if file.Content != nil && file.Checksum == "" {
+			digest := sha256.Sum256(file.Content)
+			file.Checksum = hex.EncodeToString(digest[:])
+		}
+		var driveID, status, rowTime, rowError, checksum string
 		var size int64
 		err := s.Handle.QueryRowContext(ctx,
-			"SELECT drive_file_id, size, status, synced_at, error FROM gdrive_media WHERE media_key = ?",
-			file.MediaKey).Scan(&driveID, &size, &status, &rowTime, &rowError)
-		if err == nil && status == "synced" && size == file.Size && driveID != "" {
+			"SELECT drive_file_id, size, checksum, status, synced_at, error FROM gdrive_media WHERE media_key = ?",
+			file.MediaKey).Scan(&driveID, &size, &checksum, &status, &rowTime, &rowError)
+		if err == nil && status == "synced" && size == file.Size && checksum == file.Checksum && driveID != "" {
 			report.Skipped++
 			mark()
 			continue
@@ -480,10 +488,17 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 				return report, err
 			}
 		}
-		path := file.Path
-		id, err := s.UploadFile(ctx, stored.FolderID, file.Name, "video/mp4", file.Size, func() (io.ReadCloser, error) {
-			return os.Open(filepath.Clean(path))
-		})
+		contentType := file.ContentType
+		if contentType == "" {
+			contentType = "video/mp4"
+		}
+		open := func() (io.ReadCloser, error) {
+			if file.Content != nil {
+				return io.NopCloser(bytes.NewReader(file.Content)), nil
+			}
+			return os.Open(filepath.Clean(file.Path))
+		}
+		id, err := s.UploadFile(ctx, stored.FolderID, file.Name, contentType, file.Size, open)
 		rowTime = s.now().Format(time.RFC3339)
 		if err != nil {
 			report.Failed++
@@ -503,12 +518,12 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 
 func (s *Service) recordFile(ctx context.Context, file SyncFile, driveID, status, syncedAt, message string) {
 	_, _ = s.Handle.ExecContext(ctx,
-		"INSERT INTO gdrive_media (media_key, video_id, drive_file_id, name, size, status, synced_at, error) "+
-			"VALUES (?, ?, ?, ?, ?, ?, ?, ?) "+
+		"INSERT INTO gdrive_media (media_key, video_id, drive_file_id, name, size, checksum, status, synced_at, error) "+
+			"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "+
 			"ON CONFLICT(media_key) DO UPDATE SET video_id = excluded.video_id, drive_file_id = excluded.drive_file_id, "+
-			"name = excluded.name, size = excluded.size, status = excluded.status, "+
+			"name = excluded.name, size = excluded.size, checksum = excluded.checksum, status = excluded.status, "+
 			"synced_at = excluded.synced_at, error = excluded.error",
-		file.MediaKey, file.VideoID, driveID, file.Name, file.Size, status, syncedAt, truncate(message, 500))
+		file.MediaKey, file.VideoID, driveID, file.Name, file.Size, file.Checksum, status, syncedAt, truncate(message, 500))
 }
 
 // FinishSync stores the run summary the status line shows.
