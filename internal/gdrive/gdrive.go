@@ -79,26 +79,40 @@ type Tokens struct {
 
 // settings is the gdrive_settings payload.
 type settings struct {
-	Tokens     string    `json:"tokens"`
-	Email      string    `json:"email"`
-	FolderID   string    `json:"folder_id"`
-	ConnectKey string    `json:"connect_key"`
-	ConnectDue time.Time `json:"connect_due"`
-	LastSyncAt string    `json:"last_sync_at"`
-	LastSync   string    `json:"last_sync"`
-	Syncing    bool      `json:"syncing"`
+	Tokens     string       `json:"tokens"`
+	Email      string       `json:"email"`
+	FolderID   string       `json:"folder_id"`
+	ConnectKey string       `json:"connect_key"`
+	ConnectDue time.Time    `json:"connect_due"`
+	LastSyncAt string       `json:"last_sync_at"`
+	LastSync   string       `json:"last_sync"`
+	Syncing    bool         `json:"syncing"`
+	Progress   SyncProgress `json:"progress"`
 }
 
 // Status is what GET /api/admin/gdrive reports.
 type Status struct {
-	Connected  bool   `json:"connected"`
-	Email      string `json:"email"`
-	FolderID   string `json:"folder_id"`
-	FolderName string `json:"folder_name"`
-	LastSyncAt string `json:"last_sync_at"`
-	LastSync   string `json:"last_sync"`
-	Syncing    bool   `json:"syncing"`
-	FileCount  int    `json:"file_count"`
+	Connected  bool         `json:"connected"`
+	Email      string       `json:"email"`
+	FolderID   string       `json:"folder_id"`
+	FolderName string       `json:"folder_name"`
+	LastSyncAt string       `json:"last_sync_at"`
+	LastSync   string       `json:"last_sync"`
+	Syncing    bool         `json:"syncing"`
+	Progress   SyncProgress `json:"progress"`
+	FileCount  int          `json:"file_count"`
+}
+
+// SyncProgress describes completed files and the resumable upload currently in flight.
+type SyncProgress struct {
+	Total            int    `json:"total"`
+	Completed        int    `json:"completed"`
+	Uploaded         int    `json:"uploaded"`
+	Skipped          int    `json:"skipped"`
+	Failed           int    `json:"failed"`
+	CurrentFile      string `json:"current_file"`
+	CurrentBytes     int64  `json:"current_bytes"`
+	CurrentFileBytes int64  `json:"current_file_bytes"`
 }
 
 // SyncFile is one local media original or generated subtitle queued for Drive.
@@ -115,11 +129,12 @@ type SyncFile struct {
 
 // SyncReport summarises one backup run.
 type SyncReport struct {
-	Total    int      `json:"total"`
-	Uploaded int      `json:"uploaded"`
-	Skipped  int      `json:"skipped"`
-	Failed   int      `json:"failed"`
-	Errors   []string `json:"errors"`
+	Total    int          `json:"total"`
+	Uploaded int          `json:"uploaded"`
+	Skipped  int          `json:"skipped"`
+	Failed   int          `json:"failed"`
+	Errors   []string     `json:"errors"`
+	Progress SyncProgress `json:"progress"`
 }
 
 // Summary renders the report the status line shows.
@@ -330,6 +345,7 @@ func (s *Service) render(ctx context.Context, stored settings) (Status, error) {
 		LastSyncAt: stored.LastSyncAt,
 		LastSync:   stored.LastSync,
 		Syncing:    stored.Syncing,
+		Progress:   stored.Progress,
 	}
 	if err := s.Handle.QueryRowContext(ctx,
 		"SELECT COUNT(*) FROM gdrive_media WHERE status = 'synced'").Scan(&status.FileCount); err != nil {
@@ -372,6 +388,11 @@ func (s *Service) FindOrCreateFolder(ctx context.Context, name string) (string, 
 // request never reads a half-consumed stream.
 func (s *Service) UploadFile(ctx context.Context, folderID, name, mime string, size int64,
 	open func() (io.ReadCloser, error)) (string, error) {
+	return s.uploadFile(ctx, folderID, name, mime, size, open, nil)
+}
+
+func (s *Service) uploadFile(ctx context.Context, folderID, name, mime string, size int64,
+	open func() (io.ReadCloser, error), progress func(int64)) (string, error) {
 	metadata, err := json.Marshal(map[string]any{"name": name, "parents": []string{folderID}})
 	if err != nil {
 		return "", err
@@ -420,6 +441,9 @@ func (s *Service) UploadFile(ctx context.Context, folderID, name, mime string, s
 			return "", err
 		}
 		sent += int64(read)
+		if progress != nil {
+			progress(sent)
+		}
 		payload, _ := io.ReadAll(response.Body)
 		response.Body.Close()
 		final := sent >= size
@@ -444,12 +468,23 @@ func (s *Service) UploadFile(ctx context.Context, folderID, name, mime string, s
 // recorded at the same size and checksum are skipped; failures are recorded per
 // file and never abort the run, so one unreadable file cannot block the backup.
 func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(SyncReport)) (SyncReport, error) {
-	report := SyncReport{Total: len(files)}
+	report := SyncReport{Total: len(files), Progress: SyncProgress{Total: len(files)}}
 	mark := func() {
+		report.Progress.Uploaded = report.Uploaded
+		report.Progress.Skipped = report.Skipped
+		report.Progress.Failed = report.Failed
 		if progress != nil {
 			progress(report)
 		}
 	}
+	completeFile := func() {
+		report.Progress.Completed++
+		report.Progress.CurrentFile = ""
+		report.Progress.CurrentBytes = 0
+		report.Progress.CurrentFileBytes = 0
+		mark()
+	}
+	mark()
 	stored, err := s.readSettings(ctx)
 	if err != nil {
 		return report, err
@@ -458,6 +493,10 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}
+		report.Progress.CurrentFile = file.Name
+		report.Progress.CurrentBytes = 0
+		report.Progress.CurrentFileBytes = file.Size
+		mark()
 		if file.Content != nil && file.Checksum == "" {
 			digest := sha256.Sum256(file.Content)
 			file.Checksum = hex.EncodeToString(digest[:])
@@ -469,7 +508,7 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 			file.MediaKey).Scan(&driveID, &size, &checksum, &status, &rowTime, &rowError)
 		if err == nil && status == "synced" && size == file.Size && checksum == file.Checksum && driveID != "" {
 			report.Skipped++
-			mark()
+			completeFile()
 			continue
 		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -498,7 +537,10 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 			}
 			return os.Open(filepath.Clean(file.Path))
 		}
-		id, err := s.UploadFile(ctx, stored.FolderID, file.Name, contentType, file.Size, open)
+		id, err := s.uploadFile(ctx, stored.FolderID, file.Name, contentType, file.Size, open, func(sent int64) {
+			report.Progress.CurrentBytes = sent
+			mark()
+		})
 		rowTime = s.now().Format(time.RFC3339)
 		if err != nil {
 			report.Failed++
@@ -506,12 +548,12 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 				report.Errors = append(report.Errors, fmt.Sprintf("%s：%v", file.Name, err))
 			}
 			s.recordFile(ctx, file, driveID, "failed", rowTime, err.Error())
-			mark()
+			completeFile()
 			continue
 		}
 		report.Uploaded++
 		s.recordFile(ctx, file, id, "synced", rowTime, "")
-		mark()
+		completeFile()
 	}
 	return report, nil
 }
@@ -526,6 +568,30 @@ func (s *Service) recordFile(ctx context.Context, file SyncFile, driveID, status
 		file.MediaKey, file.VideoID, driveID, file.Name, file.Size, file.Checksum, status, syncedAt, truncate(message, 500))
 }
 
+// BeginSync stores the initial progress before the background worker starts.
+func (s *Service) BeginSync(ctx context.Context, total int) error {
+	stored, err := s.readSettings(ctx)
+	if err != nil {
+		return err
+	}
+	stored.Syncing = true
+	stored.Progress = SyncProgress{Total: total}
+	return s.saveSettings(ctx, stored)
+}
+
+// UpdateSyncProgress persists progress so status polling survives page navigation and reloads.
+func (s *Service) UpdateSyncProgress(ctx context.Context, progress SyncProgress) error {
+	stored, err := s.readSettings(ctx)
+	if err != nil {
+		return err
+	}
+	if !stored.Syncing {
+		return nil
+	}
+	stored.Progress = progress
+	return s.saveSettings(ctx, stored)
+}
+
 // FinishSync stores the run summary the status line shows.
 func (s *Service) FinishSync(ctx context.Context, report SyncReport, runErr error) error {
 	stored, err := s.readSettings(ctx)
@@ -533,6 +599,10 @@ func (s *Service) FinishSync(ctx context.Context, report SyncReport, runErr erro
 		return err
 	}
 	stored.Syncing = false
+	stored.Progress = report.Progress
+	stored.Progress.CurrentFile = ""
+	stored.Progress.CurrentBytes = 0
+	stored.Progress.CurrentFileBytes = 0
 	stored.LastSyncAt = s.now().Format(time.RFC3339)
 	stored.LastSync = report.Summary()
 	if runErr != nil {

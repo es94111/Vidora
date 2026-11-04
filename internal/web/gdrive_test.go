@@ -277,6 +277,10 @@ func TestGDriveSyncCopiesLocalOriginalsAndSubtitles(t *testing.T) {
 		var status map[string]any
 		_ = json.Unmarshal(recorder.Body.Bytes(), &status)
 		if status["syncing"] == false {
+			progress, ok := status["progress"].(map[string]any)
+			if !ok || progress["total"] != float64(3) || progress["completed"] != float64(3) || progress["uploaded"] != float64(3) {
+				t.Fatalf("final progress = %v, want 3 completed uploads", status["progress"])
+			}
 			if count, _ := status["file_count"].(float64); count != 3 {
 				t.Fatalf("file_count = %v, want 3 (%v)", status["file_count"], status)
 			}
