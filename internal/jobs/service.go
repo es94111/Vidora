@@ -50,14 +50,28 @@ type Handler func(ctx context.Context, job *Context) error
 // goroutine that failed); the tail is kept so the failure site stays in budget.
 func ErrorDetail(err error) string {
 	lines := []string{truncateRunes(fmt.Sprintf("%T: %s", err, trimSpace(err.Error())), ErrorDetailMessageLimit)}
-	var detailed interface{ Detail() string }
-	if errors.As(err, &detailed) {
-		if extra := trimSpace(detailed.Detail()); extra != "" {
-			lines = append(lines, truncateRunes(extra, ErrorDetailExtraLimit))
-		}
+	if extra := errorExtra(err); extra != "" {
+		lines = append(lines, truncateRunes(extra, ErrorDetailExtraLimit))
 	}
 	lines = append(lines, "Traceback：\n"+truncateTail(string(debug.Stack()), ErrorDetailTraceLimit))
 	return joinLines(lines)
+}
+
+// errorExtra returns the operator-only text an error carries beyond its
+// message. Errors whose Detail field cannot be a method expose it as
+// Evidence; Detail wins so an error offering both is not printed twice.
+func errorExtra(err error) string {
+	var detailed interface{ Detail() string }
+	if errors.As(err, &detailed) {
+		if extra := trimSpace(detailed.Detail()); extra != "" {
+			return extra
+		}
+	}
+	var evidenced interface{ Evidence() string }
+	if errors.As(err, &evidenced) {
+		return trimSpace(evidenced.Evidence())
+	}
+	return ""
 }
 
 func trimSpace(value string) string {

@@ -1,0 +1,297 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/es94111/vidora/internal/ai"
+	"github.com/es94111/vidora/internal/jobs"
+)
+
+const (
+	batchValidReply      = `{"translations":[{"id":0,"text":"你好"}]}`
+	batchIncompleteReply = `{"translations":[]}`
+)
+
+func batchSegments() []map[string]any {
+	return []map[string]any{{"id": 0, "source_text": "Hello", "start_ms": 0, "end_ms": 1000}}
+}
+
+// batchScript answers each model call in order. repeatLast keeps answering
+// with the final reply so a run that would otherwise over-call still ends.
+type batchScript struct {
+	t          *testing.T
+	replies    []string
+	repeatLast bool
+	failures   map[int]error
+	calls      int
+}
+
+func newBatchScript(t *testing.T, replies ...string) *batchScript {
+	return &batchScript{t: t, replies: replies}
+}
+
+func (s *batchScript) complete(_ []ai.Message, _ bool) (string, error) {
+	index := s.calls
+	s.calls++
+	if err, ok := s.failures[index]; ok {
+		return "", err
+	}
+	if index < len(s.replies) {
+		return s.replies[index], nil
+	}
+	if s.repeatLast && len(s.replies) > 0 {
+		return s.replies[len(s.replies)-1], nil
+	}
+	s.t.Errorf("unexpected model call %d", index+1)
+	return "", errors.New("batchScript exhausted")
+}
+
+type batchRetry struct {
+	attempt, replyRunes int
+	err                 error
+}
+
+func runBatch(script *batchScript) ([]map[string]any, []batchRetry, error) {
+	var retries []batchRetry
+	got, err := translateCueBatch(context.Background(), script.complete, batchSegments(), nil, "", func(attempt, replyRunes int, err error) {
+		retries = append(retries, batchRetry{attempt, replyRunes, err})
+	})
+	return got, retries, err
+}
+
+func batchUnreadableThenValid(unreadable int) []string {
+	replies := make([]string, 0, unreadable+1)
+	for range unreadable {
+		replies = append(replies, "not json")
+	}
+	return append(replies, batchValidReply)
+}
+
+func batchWantedCues(t *testing.T) []map[string]any {
+	t.Helper()
+	want, err := ai.TranslateCueBatch(newBatchScript(t, batchValidReply).complete, batchSegments(), nil, "")
+	if err != nil {
+		t.Fatalf("reference translation failed: %v", err)
+	}
+	if len(want) != 1 || want[0]["text"] != "你好" {
+		t.Fatalf("reference translation = %#v", want)
+	}
+	return want
+}
+
+var batchUnreadableReplies = []struct {
+	name  string
+	reply string
+}{
+	{"empty", ""},
+	{"whitespace", "   "},
+	{"prose", "not json"},
+	{"multibyte prose", "翻譯失敗，沒有 JSON"},
+	{"array", "[1]"},
+	{"non-numeric id", `{"translations":[{"id":"abc","text":"x"}]}`},
+	{"duplicate id", `{"translations":[{"id":0,"text":"a"},{"id":0,"text":"b"}]}`},
+	{"truncated", `{"translations":[{"id":0,"text":"你`},
+}
+
+func TestTranslateCueBatchRetriesUnreadableFirstReply(t *testing.T) {
+	want := batchWantedCues(t)
+	for _, tc := range batchUnreadableReplies {
+		t.Run(tc.name, func(t *testing.T) {
+			script := newBatchScript(t, tc.reply, batchValidReply)
+			got, retries, err := runBatch(script)
+			if err != nil {
+				t.Fatalf("translateCueBatch() error = %v after %d calls", err, script.calls)
+			}
+			if script.calls != 2 {
+				t.Fatalf("model calls = %d, want 2", script.calls)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("translateCueBatch() = %#v, want %#v", got, want)
+			}
+			if len(retries) != 1 || retries[0].attempt != 1 || retries[0].replyRunes != utf8.RuneCountInString(tc.reply) {
+				t.Fatalf("retries = %+v, want one attempt-1 retry reporting %d runes", retries, utf8.RuneCountInString(tc.reply))
+			}
+			var format *ai.TranslationFormatError
+			if !errors.As(retries[0].err, &format) {
+				t.Errorf("retry error = %T, want *ai.TranslationFormatError", retries[0].err)
+			}
+		})
+	}
+}
+
+func TestTranslateCueBatchRecoversOnLastAttempt(t *testing.T) {
+	want := batchWantedCues(t)
+	script := newBatchScript(t, batchUnreadableThenValid(ai.TranslationRetryLimit)...)
+	got, retries, err := runBatch(script)
+	if err != nil {
+		t.Fatalf("translateCueBatch() error = %v after %d calls", err, script.calls)
+	}
+	if script.calls != ai.TranslationRetryLimit+1 {
+		t.Errorf("model calls = %d, want %d", script.calls, ai.TranslationRetryLimit+1)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("translateCueBatch() = %#v, want %#v", got, want)
+	}
+	if len(retries) != ai.TranslationRetryLimit {
+		t.Fatalf("retries = %+v, want %d", retries, ai.TranslationRetryLimit)
+	}
+	for index, retry := range retries {
+		if retry.attempt != index+1 {
+			t.Errorf("retries[%d].attempt = %d, want %d", index, retry.attempt, index+1)
+		}
+	}
+}
+
+func TestTranslateCueBatchGivesUpAfterRetryLimit(t *testing.T) {
+	reference := &batchScript{t: t, replies: []string{"not json"}, repeatLast: true}
+	_, referenceErr := ai.TranslateCueBatch(reference.complete, batchSegments(), nil, "")
+	var referenceFormat *ai.TranslationFormatError
+	if !errors.As(referenceErr, &referenceFormat) || reference.calls != 1 {
+		t.Fatalf("reference run = %v after %d calls, want one *ai.TranslationFormatError", referenceErr, reference.calls)
+	}
+
+	script := &batchScript{t: t, replies: []string{"not json"}, repeatLast: true}
+	_, retries, err := runBatch(script)
+	if script.calls != ai.TranslationRetryLimit+1 {
+		t.Errorf("model calls = %d, want %d", script.calls, ai.TranslationRetryLimit+1)
+	}
+	var format *ai.TranslationFormatError
+	if !errors.As(err, &format) {
+		t.Fatalf("error = %v (%T), want *ai.TranslationFormatError", err, err)
+	}
+	if err.Error() != referenceErr.Error() {
+		t.Errorf("error message = %q, want %q", err.Error(), referenceErr.Error())
+	}
+	if len(retries) != ai.TranslationRetryLimit {
+		t.Fatalf("retries = %+v, want %d", retries, ai.TranslationRetryLimit)
+	}
+	for index, retry := range retries {
+		if retry.attempt != index+1 {
+			t.Errorf("retries[%d].attempt = %d, want %d", index, retry.attempt, index+1)
+		}
+	}
+}
+
+func TestTranslateCueBatchDoesNotRetryIncompleteReply(t *testing.T) {
+	reference := &batchScript{t: t, replies: []string{batchIncompleteReply}, repeatLast: true}
+	_, referenceErr := ai.TranslateCueBatch(reference.complete, batchSegments(), nil, "")
+	if referenceErr == nil || reference.calls < 2 {
+		t.Fatalf("reference run = %v after %d calls, want a failure after the recovery calls", referenceErr, reference.calls)
+	}
+
+	script := &batchScript{t: t, replies: []string{batchIncompleteReply}, repeatLast: true}
+	_, retries, err := runBatch(script)
+	if script.calls != reference.calls {
+		t.Errorf("model calls = %d, want %d (same as without the wrapper)", script.calls, reference.calls)
+	}
+	if len(retries) != 0 {
+		t.Errorf("retries = %+v, want none", retries)
+	}
+	if fmt.Sprint(err) != fmt.Sprint(referenceErr) {
+		t.Errorf("error = %v, want %v", err, referenceErr)
+	}
+}
+
+func TestTranslateCueBatchDoesNotRetryTransportError(t *testing.T) {
+	boom := errors.New("無法連線至 AI 服務")
+
+	t.Run("first call", func(t *testing.T) {
+		script := &batchScript{t: t, failures: map[int]error{0: boom}}
+		_, retries, err := runBatch(script)
+		if !errors.Is(err, boom) {
+			t.Errorf("error = %v, want %v", err, boom)
+		}
+		if script.calls != 1 || len(retries) != 0 {
+			t.Errorf("calls = %d, retries = %+v, want 1 call and no retries", script.calls, retries)
+		}
+	})
+
+	t.Run("during a retry", func(t *testing.T) {
+		script := &batchScript{t: t, replies: []string{"not json"}, failures: map[int]error{1: boom}}
+		_, retries, err := runBatch(script)
+		if !errors.Is(err, boom) {
+			t.Errorf("error = %v, want %v", err, boom)
+		}
+		if script.calls != 2 || len(retries) != 1 {
+			t.Errorf("calls = %d, retries = %+v, want 2 calls and one retry", script.calls, retries)
+		}
+	})
+}
+
+func TestTranslateCueBatchStopsWhenCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls, retried := 0, false
+	complete := func([]ai.Message, bool) (string, error) {
+		calls++
+		cancel()
+		return "not json", nil
+	}
+	_, err := translateCueBatch(ctx, complete, batchSegments(), nil, "", func(int, int, error) { retried = true })
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want context.Canceled", err)
+	}
+	if calls != 1 || retried {
+		t.Errorf("calls = %d, retried = %v, want 1 call and no retry", calls, retried)
+	}
+}
+
+func TestTranslateCueBatchAllowsNilCallback(t *testing.T) {
+	want := batchWantedCues(t)
+	script := newBatchScript(t, "not json", batchValidReply)
+	got, err := translateCueBatch(context.Background(), script.complete, batchSegments(), nil, "", nil)
+	if err != nil {
+		t.Fatalf("translateCueBatch() error = %v", err)
+	}
+	if script.calls != 2 || !reflect.DeepEqual(got, want) {
+		t.Errorf("calls = %d, got = %#v, want 2 calls and %#v", script.calls, got, want)
+	}
+}
+
+func TestTranslateCueBatchFailureEvidenceReachesJobLog(t *testing.T) {
+	const marker = "模型沒有回 JSON：標記-7f3a"
+	script := &batchScript{t: t, replies: []string{marker}, repeatLast: true}
+	_, _, err := runBatch(script)
+	if err == nil {
+		t.Fatal("translateCueBatch() succeeded, want a format error")
+	}
+	detail := jobs.ErrorDetail(err)
+	for _, want := range []string{"JSONDecodeError", "預期字幕數：1", marker} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("job log detail is missing %q:\n%s", want, detail)
+		}
+	}
+}
+
+func TestTranslateRetryMessage(t *testing.T) {
+	cause := errors.New("翻譯服務回傳的內容無法解析")
+	got := translateRetryMessage(3, 49, 2, 17, cause)
+	for _, want := range []string{"第 3／49 批", "回應 17 字元", "第 2 次額外重試", cause.Error()} {
+		if !strings.Contains(got, want) {
+			t.Errorf("translateRetryMessage() = %q, missing %q", got, want)
+		}
+	}
+}
+
+func TestTranslateRetryMessageKeepsReplyOutOfTheLine(t *testing.T) {
+	const marker = "標記-9c1d"
+	reply := marker + " not json"
+	script := newBatchScript(t, reply, batchValidReply)
+	_, retries, err := runBatch(script)
+	if err != nil || len(retries) != 1 {
+		t.Fatalf("runBatch() = %v, retries = %+v, want one retry", err, retries)
+	}
+	got := translateRetryMessage(1, 1, retries[0].attempt, retries[0].replyRunes, retries[0].err)
+	if strings.Contains(got, marker) {
+		t.Errorf("retry line quotes the reply: %q", got)
+	}
+	if want := fmt.Sprintf("回應 %d 字元", utf8.RuneCountInString(reply)); !strings.Contains(got, want) {
+		t.Errorf("retry line = %q, missing %q", got, want)
+	}
+}

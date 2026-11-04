@@ -992,7 +992,9 @@ func (s *Server) jobStepTranslate(ctx context.Context, job *jobs.Context) error 
 		for _, item := range segments[precedentStart:offset] {
 			parts = append(parts, textValue(item["source_text"]))
 		}
-		translated, err := ai.TranslateCueBatch(complete, batch, terms, strings.Join(parts, " "))
+		translated, err := translateCueBatch(ctx, complete, batch, terms, strings.Join(parts, " "), func(attempt, replyRunes int, retryErr error) {
+			warn(ctx, job, translateRetryMessage(index+1, total, attempt, replyRunes, retryErr))
+		})
 		if err != nil {
 			return err
 		}
@@ -1099,7 +1101,9 @@ func (s *Server) jobStepTranslatePreview(ctx context.Context, job *jobs.Context)
 		for _, item := range segments[precedentStart:offset] {
 			parts = append(parts, textValue(item["source_text"]))
 		}
-		translated, err := ai.TranslateCueBatch(complete, batch, terms, strings.Join(parts, " "))
+		translated, err := translateCueBatch(ctx, complete, batch, terms, strings.Join(parts, " "), func(attempt, replyRunes int, retryErr error) {
+			warn(ctx, job, translateRetryMessage(index+1, total, attempt, replyRunes, retryErr))
+		})
 		if err != nil {
 			return err
 		}

@@ -125,7 +125,7 @@ func (s *Server) apiTranslateVideo(w http.ResponseWriter, r *http.Request, video
 			context = append(context, textValue(segment["source_text"]))
 		}
 		preceding = strings.Join(context, " ")
-		translated, err := ai.TranslateCueBatch(complete, segments[offset:end], terms, preceding)
+		translated, err := translateCueBatch(ctx, complete, segments[offset:end], terms, preceding, nil)
 		if err != nil {
 			s.writeError(w, http.StatusBadGateway, err.Error())
 			return
