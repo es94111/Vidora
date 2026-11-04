@@ -44,6 +44,7 @@ type requestInfo struct {
 	origin   string
 	loginIP  string
 	activity string
+	ja4      string
 	secure   bool
 }
 
@@ -53,6 +54,13 @@ type requestInfoKey struct{}
 func RequestInfo(r *http.Request) (origin, loginIP, activityIP string, secure bool) {
 	info, _ := r.Context().Value(requestInfoKey{}).(requestInfo)
 	return info.origin, info.loginIP, info.activity, info.secure
+}
+
+// requestJA4 returns the JA4 hash a trusted proxy forwarded for a request, or
+// "" when none arrived or the peer is not trusted.
+func requestJA4(r *http.Request) string {
+	info, _ := r.Context().Value(requestInfoKey{}).(requestInfo)
+	return info.ja4
 }
 
 // withTransport resolves the origin and enforces the same-origin rule.
@@ -88,7 +96,13 @@ func (s *Server) withTransport(next http.Handler) http.Handler {
 			writeJSON(w, http.StatusForbidden, map[string]any{"error": MessageCrossOrigin})
 			return
 		}
-		info := requestInfo{origin: origin, loginIP: loginIP, activity: activityIP, secure: policy.Secure()}
+		info := requestInfo{
+			origin:   origin,
+			loginIP:  loginIP,
+			activity: activityIP,
+			ja4:      policy.TrustedJA4(headers, peer),
+			secure:   policy.Secure(),
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestInfoKey{}, info)))
 	})
 }

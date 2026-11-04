@@ -23,14 +23,16 @@ import (
 // User-Agent plus the Client Hints the login pages asked for, and the
 // negotiated TLS parameters when this process terminates TLS (the one
 // application-layer signal a header forger cannot rewrite). The values are
-// hashed into the recorded device fingerprint by store.DeviceSignals.
+// hashed into the recorded device fingerprint by store.DeviceSignals. A JA4
+// hash forwarded by a trusted proxy rides along as audit evidence only; it is
+// never part of that hash, so a browser update cannot mint a new device.
 func (s *Server) deviceSignals(r *http.Request) store.DeviceSignals {
 	signals := store.DeviceSignalsFromHeader(r.Header)
 	if r.TLS != nil {
-		return signals.WithTLS(
+		signals = signals.WithTLS(
 			fmt.Sprintf("%04x/%04x", r.TLS.Version, r.TLS.CipherSuite), true)
 	}
-	return signals
+	return signals.WithJA4(requestJA4(r))
 }
 
 // requestDeviceHints asks the browser to volunteer its hardware hints on the

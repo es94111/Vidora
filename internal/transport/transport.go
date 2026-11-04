@@ -70,6 +70,7 @@ type Policy struct {
 	Origin        string
 	Proxies       []net.IPNet
 	TrustClientIP bool
+	Cloudflare    *CloudflareRanges
 }
 
 // Secure reports whether the deployment terminates TLS at the trusted proxy.
@@ -110,6 +111,17 @@ func (p Policy) forwardedIP(headers http.Header, peer net.IP) (net.IP, error) {
 		return nil, errors.New("client IP forwarding requires a trusted HTTPS proxy")
 	}
 	values := headers.Values("X-Forwarded-For")
+	if p.Cloudflare.Contains(peer) {
+		// Cloudflare appends to a client-supplied X-Forwarded-For, so that
+		// header can be a chain; CF-Connecting-IP is always the one visitor.
+		if connecting := headers.Values("Cf-Connecting-Ip"); len(connecting) > 0 {
+			values = connecting
+		}
+	}
+	return singleHeaderIP(values)
+}
+
+func singleHeaderIP(values []string) (net.IP, error) {
 	if len(values) != 1 || values[0] == "" || values[0] != strings.TrimSpace(values[0]) ||
 		strings.Contains(values[0], "%") {
 		return nil, errors.New("exactly one canonical client IP header is required")
@@ -218,8 +230,8 @@ func SameOrigin(headers http.Header, origin string) bool {
 	return candidate == origin
 }
 
-// FromEnv reads and validates VIDORA_PUBLIC_ORIGIN, VIDORA_TRUSTED_PROXIES and
-// VIDORA_TRUST_PROXY_CLIENT_IP.
+// FromEnv reads and validates VIDORA_PUBLIC_ORIGIN, VIDORA_TRUSTED_PROXIES,
+// VIDORA_TRUST_CLOUDFLARE_IPS and VIDORA_TRUST_PROXY_CLIENT_IP.
 func FromEnv() (Policy, error) {
 	raw := strings.TrimSpace(os.Getenv("VIDORA_PUBLIC_ORIGIN"))
 	rawProxies := strings.TrimSpace(os.Getenv("VIDORA_TRUSTED_PROXIES"))
@@ -249,7 +261,14 @@ func FromEnv() (Policy, error) {
 		}
 		networks = append(networks, *network)
 	}
-	if (origin != "") != (len(networks) > 0) {
+	cloudflare, err := cloudflareFromEnv()
+	if err != nil {
+		return Policy{}, err
+	}
+	if cloudflare && origin == "" {
+		return Policy{}, errors.New("VIDORA_TRUST_CLOUDFLARE_IPS requires VIDORA_PUBLIC_ORIGIN")
+	}
+	if (origin != "") != (len(networks) > 0 || cloudflare) {
 		return Policy{}, errors.New("VIDORA_PUBLIC_ORIGIN and VIDORA_TRUSTED_PROXIES must be configured together")
 	}
 	// Python reads os.environ.get(..., "0"), so an unset key means "0" while a
@@ -264,7 +283,11 @@ func FromEnv() (Policy, error) {
 	if trust == "1" && origin == "" {
 		return Policy{}, errors.New("client IP forwarding requires the trusted HTTPS proxy deployment configuration")
 	}
-	return Policy{Origin: origin, Proxies: networks, TrustClientIP: trust == "1"}, nil
+	policy := Policy{Origin: origin, Proxies: networks, TrustClientIP: trust == "1"}
+	if cloudflare {
+		policy.Cloudflare = NewCloudflareRanges()
+	}
+	return policy, nil
 }
 
 // ValidateConfig rejects deployments whose bind address, OAuth callback and
@@ -304,7 +327,7 @@ func (p Policy) trustedPeer(peer net.IP) bool {
 			return true
 		}
 	}
-	return false
+	return p.Cloudflare.Contains(peer)
 }
 
 func parsePeer(peer string) (net.IP, error) {
