@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 46,
+ "latest_version": 47,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -1516,6 +1516,17 @@
     },
     {
      "sql": "CREATE INDEX IF NOT EXISTS idx_processing_jobs_running ON processing_jobs(lease_expires_at) WHERE status = 'running'",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 47,
+   "name": "google_drive_subtitle_checksums",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "ALTER TABLE gdrive_media ADD COLUMN checksum TEXT NOT NULL DEFAULT ''",
      "params": []
     }
    ]

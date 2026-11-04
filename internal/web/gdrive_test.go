@@ -15,13 +15,24 @@ import (
 	"time"
 
 	"github.com/es94111/vidora/internal/gdrive"
+	"github.com/es94111/vidora/internal/store"
 )
 
 // googleStub is a minimal OAuth + Drive surface for the route tests.
 type googleStub struct {
-	server *httptest.Server
-	mu     sync.Mutex
-	codes  []string
+	server   *httptest.Server
+	mu       sync.Mutex
+	codes    []string
+	uploads  []googleUpload
+	expected int64
+	received int64
+}
+
+type googleUpload struct {
+	Name     string
+	MimeType string
+	Parents  []string
+	Content  []byte
 }
 
 func newGoogleStub(t *testing.T) *googleStub {
@@ -48,15 +59,34 @@ func newGoogleStub(t *testing.T) *googleStub {
 		}
 		_, _ = w.Write([]byte(`{"id":"folder-1"}`))
 	})
-	var expected int64
 	mux.HandleFunc("/upload/drive/v3/files", func(w http.ResponseWriter, r *http.Request) {
-		expected = parseInt64(r.Header.Get("X-Upload-Content-Length"))
+		var metadata struct {
+			Name    string   `json:"name"`
+			Parents []string `json:"parents"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&metadata); err != nil {
+			http.Error(w, "invalid metadata", http.StatusBadRequest)
+			return
+		}
+		stub.mu.Lock()
+		stub.expected = parseInt64(r.Header.Get("X-Upload-Content-Length"))
+		stub.received = 0
+		stub.uploads = append(stub.uploads, googleUpload{
+			Name: metadata.Name, MimeType: r.Header.Get("X-Upload-Content-Type"), Parents: metadata.Parents,
+		})
+		stub.mu.Unlock()
 		w.Header().Set("Location", stub.server.URL+"/chunk")
 	})
 	mux.HandleFunc("/chunk", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		stub.mu.Lock()
+		index := len(stub.uploads) - 1
+		stub.uploads[index].Content = append(stub.uploads[index].Content, body...)
+		stub.received += int64(len(body))
+		done := stub.received >= stub.expected
+		stub.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		if int64(len(body)) < expected {
+		if !done {
 			w.WriteHeader(http.StatusPermanentRedirect)
 			return
 		}
@@ -80,6 +110,7 @@ func parseInt64(value string) int64 {
 // gdriveOptions installs the service against the stub.
 func gdriveOptions(stub *googleStub, now func() time.Time) func(*Options) {
 	return func(options *Options) {
+		options.Store = store.New(options.DB)
 		seal := func(plain string) (string, error) {
 			return "SEALED(" + base64.StdEncoding.EncodeToString([]byte(plain)) + ")", nil
 		}
@@ -183,14 +214,15 @@ func TestGDriveConnectCallbackAndDisconnect(t *testing.T) {
 	}
 }
 
-func TestGDriveSyncCopiesLocalOriginals(t *testing.T) {
+func TestGDriveSyncCopiesLocalOriginalsAndSubtitles(t *testing.T) {
 	stub := newGoogleStub(t)
 	server, manager, _ := adminTestServerWith(t, gdriveOptions(stub, time.Now))
 	cookie := signedIn(t, manager, adminTestStaff)
 	ctx := context.Background()
 
 	// Two videos with local originals plus one whose file is missing: the run
-	// backs up the two and skips the third without failing.
+	// backs up both originals and the first video's subtitle, then skips the
+	// missing original without failing.
 	media := filepath.Join(server.dataDir, "media")
 	if err := os.MkdirAll(media, 0o700); err != nil {
 		t.Fatalf("media dir: %v", err)
@@ -216,6 +248,10 @@ func TestGDriveSyncCopiesLocalOriginals(t *testing.T) {
 	seedVideo("v1", "第一部", "first.mp4", "first.mp4", "first-content")
 	seedVideo("v2", "", "", "second.mp4", "second-content")
 	seedVideo("v3", "遺失", "missing.mp4", "missing.mp4", "")
+	if _, err := server.db.ExecContext(ctx,
+		"INSERT INTO transcript_segments(video_id, ordinal, start_ms, end_ms, source_text) VALUES ('v1', 0, 0, 1500, 'Hello subtitles')"); err != nil {
+		t.Fatalf("seed subtitle: %v", err)
+	}
 
 	// Connect first: the sync refuses to run against the air.
 	recorder := adminRequest(t, server, http.MethodPost, "/api/admin/gdrive/connect", cookie, "application/json", map[string]any{})
@@ -241,10 +277,10 @@ func TestGDriveSyncCopiesLocalOriginals(t *testing.T) {
 		var status map[string]any
 		_ = json.Unmarshal(recorder.Body.Bytes(), &status)
 		if status["syncing"] == false {
-			if count, _ := status["file_count"].(float64); count != 2 {
-				t.Fatalf("file_count = %v, want 2 (%v)", status["file_count"], status)
+			if count, _ := status["file_count"].(float64); count != 3 {
+				t.Fatalf("file_count = %v, want 3 (%v)", status["file_count"], status)
 			}
-			if summary, _ := status["last_sync"].(string); !strings.Contains(summary, "新增 2") {
+			if summary, _ := status["last_sync"].(string); !strings.Contains(summary, "新增 3") {
 				t.Fatalf("summary = %q", summary)
 			}
 			break
@@ -253,5 +289,31 @@ func TestGDriveSyncCopiesLocalOriginals(t *testing.T) {
 			t.Fatalf("sync never finished: %v", status)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+
+	stub.mu.Lock()
+	defer stub.mu.Unlock()
+	if len(stub.uploads) != 3 {
+		t.Fatalf("uploads = %+v, want original files and one subtitle", stub.uploads)
+	}
+	byName := make(map[string]googleUpload, len(stub.uploads))
+	for _, upload := range stub.uploads {
+		byName[upload.Name] = upload
+		if len(upload.Parents) != 1 || upload.Parents[0] != "folder-1" {
+			t.Errorf("%s parents = %v, want [folder-1]", upload.Name, upload.Parents)
+		}
+	}
+	if got := string(byName["first.mp4"].Content); got != "first-content" {
+		t.Errorf("first.mp4 content = %q", got)
+	}
+	subtitle, ok := byName["first.vtt"]
+	if !ok {
+		t.Fatalf("subtitle upload missing: %v", byName)
+	}
+	if subtitle.MimeType != "text/vtt; charset=utf-8" || !strings.Contains(string(subtitle.Content), "Hello subtitles") {
+		t.Errorf("subtitle upload = %+v", subtitle)
+	}
+	if _, ok := byName["second.vtt"]; ok {
+		t.Errorf("video without transcript got an empty subtitle: %+v", byName["second.vtt"])
 	}
 }

@@ -1,11 +1,13 @@
 // Google Drive backup routes: the administrator connects one Google account
-// and the local media originals are copied into its Drive folder as plain
-// video files. Everything here is admin-only (the dispatch already enforced the
-// session, role and settings capability before these handlers run).
+// and local media originals and subtitle files are copied into its Drive folder.
+// Everything here is admin-only (the dispatch already enforced the session,
+// role and settings capability before these handlers run).
 package web
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/es94111/vidora/internal/admin"
 	"github.com/es94111/vidora/internal/archive"
+	"github.com/es94111/vidora/internal/captions"
 	"github.com/es94111/vidora/internal/gdrive"
 )
 
@@ -65,9 +68,9 @@ func (s *Server) adminGDrive(r *http.Request, method, suffix string) (int, any, 
 	return 0, nil, admin.New(http.StatusNotFound, adminPathMessage)
 }
 
-// startGDriveSync queues one backup run over the local media originals. S3
-// deployments keep their originals in the bucket and need their own egress, so
-// the route refuses them instead of silently backing up nothing.
+// startGDriveSync queues one backup run over local media originals and subtitle
+// exports. S3 deployments keep their originals in the bucket and need their own
+// egress, so the route refuses them instead of silently backing up nothing.
 func (s *Server) startGDriveSync(ctx context.Context) (int, any, error) {
 	if archive.StorageMode() == archive.ModeS3 {
 		return 0, nil, admin.New(http.StatusBadRequest,
@@ -102,49 +105,145 @@ func (s *Server) startGDriveSync(ctx context.Context) (int, any, error) {
 	return http.StatusAccepted, map[string]any{"accepted": true, "total": len(files)}, nil
 }
 
-// gdriveSyncFiles assembles the queue: one entry per library video that still
-// has a local original. The display name prefers the uploaded filename so the
-// Drive folder reads like the library.
+type gdriveVideo struct {
+	id, title, filename, mediaKey string
+}
+
+// gdriveSyncFiles assembles the queue from library videos with local originals,
+// then adds a generated subtitle sidecar when the video has transcript content.
+// Media names prefer the uploaded filename; subtitles use its base name.
 func (s *Server) gdriveSyncFiles(ctx context.Context) ([]gdrive.SyncFile, error) {
-	if s.db == nil {
+	if s.db == nil || s.store == nil {
 		return nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
 	}
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT id, title, filename, media_key, media_size_bytes FROM videos WHERE media_key <> ''")
+		"SELECT id, title, filename, media_key FROM videos WHERE media_key <> ''")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var files []gdrive.SyncFile
+	var videos []gdriveVideo
 	for rows.Next() {
-		var id, title, filename, mediaKey string
-		var declared int64
-		if err := rows.Scan(&id, &title, &filename, &mediaKey, &declared); err != nil {
+		var video gdriveVideo
+		if err := rows.Scan(&video.id, &video.title, &video.filename, &video.mediaKey); err != nil {
 			return nil, err
 		}
-		path := filepath.Join(s.dataDir, "media", filepath.FromSlash(mediaKey))
+		videos = append(videos, video)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+
+	var files []gdrive.SyncFile
+	for _, video := range videos {
+		path := filepath.Join(s.dataDir, "media", filepath.FromSlash(video.mediaKey))
 		info, err := os.Stat(path)
 		if err != nil || info.IsDir() {
 			// A referenced original that is not on disk is the archive's
 			// missing-media case; the Drive run skips it and keeps going.
 			continue
 		}
-		name := strings.TrimSpace(filename)
+		name := strings.TrimSpace(video.filename)
 		if name == "" {
-			name = strings.TrimSpace(title) + filepath.Ext(mediaKey)
+			name = strings.TrimSpace(video.title) + filepath.Ext(video.mediaKey)
 		}
 		name = gdriveNameCleaner.Replace(name)
 		if name == "" {
-			name = "video" + filepath.Ext(mediaKey)
+			name = "video" + filepath.Ext(video.mediaKey)
 		}
 		if runes := []rune(name); len(runes) > 200 {
 			name = string(runes[:200])
 		}
 		files = append(files, gdrive.SyncFile{
-			MediaKey: mediaKey, VideoID: id, Name: name, Path: path, Size: info.Size(),
+			MediaKey: video.mediaKey, VideoID: video.id, Name: name, Path: path, Size: info.Size(),
+		})
+
+		ownerless, err := s.store.GetVideo(ctx, video.id, nil)
+		if err != nil {
+			return nil, err
+		}
+		segments, err := s.store.ListSegments(ctx, video.id, nil)
+		if err != nil {
+			return nil, err
+		}
+		if len(segments) == 0 {
+			continue
+		}
+		cues, err := s.store.ListTranslationCues(ctx, video.id, nil)
+		if err != nil {
+			return nil, err
+		}
+		settings := settingsOf(ownerless)
+		format := gdriveSubtitleFormat(textValue(settings["caption_format"]))
+		language := gdriveSubtitleLanguage(settings)
+		subtitle := captions.Export(segments, format, language, cues, settings)
+		if !gdriveSubtitleHasCues(subtitle, format) {
+			continue
+		}
+		digest := sha256.Sum256([]byte(subtitle))
+		files = append(files, gdrive.SyncFile{
+			MediaKey: "caption:" + video.id, VideoID: video.id,
+			Name: gdriveSubtitleName(name, format), Content: []byte(subtitle),
+			ContentType: gdriveSubtitleContentType(format), Checksum: hex.EncodeToString(digest[:]),
+			Size: int64(len(subtitle)),
 		})
 	}
-	return files, rows.Err()
+	return files, nil
+}
+
+func gdriveSubtitleFormat(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "ass", "srt":
+		return strings.ToLower(strings.TrimSpace(value))
+	default:
+		return "vtt"
+	}
+}
+
+func gdriveSubtitleLanguage(settings map[string]any) string {
+	for _, key := range []string{"caption_language_override", "caption_mode"} {
+		switch value := strings.TrimSpace(textValue(settings[key])); value {
+		case "original", "translated", "bilingual":
+			return value
+		}
+	}
+	return "bilingual"
+}
+
+func gdriveSubtitleContentType(format string) string {
+	switch format {
+	case "ass":
+		return "text/plain; charset=utf-8"
+	case "srt":
+		return "application/x-subrip; charset=utf-8"
+	default:
+		return "text/vtt; charset=utf-8"
+	}
+}
+
+func gdriveSubtitleHasCues(content, format string) bool {
+	if format == "ass" {
+		return strings.Contains(content, "\nDialogue:")
+	}
+	if format == "vtt" {
+		content = strings.TrimPrefix(content, "WEBVTT")
+	}
+	return strings.TrimSpace(content) != ""
+}
+
+func gdriveSubtitleName(videoName, format string) string {
+	base := strings.TrimSuffix(videoName, filepath.Ext(videoName))
+	if base == "" {
+		base = "video"
+	}
+	extension := "." + format
+	if runes := []rune(base); len(runes)+len([]rune(extension)) > 200 {
+		base = string(runes[:200-len([]rune(extension))])
+	}
+	return base + extension
 }
 
 // adminGDriveCallback consumes the Google consent redirect. It always answers
