@@ -24,8 +24,15 @@ type googleStub struct {
 	mu       sync.Mutex
 	codes    []string
 	uploads  []googleUpload
+	folders  []googleFolder
 	expected int64
 	received int64
+}
+
+type googleFolder struct {
+	ID      string
+	Name    string
+	Parents []string
 }
 
 type googleUpload struct {
@@ -57,7 +64,29 @@ func newGoogleStub(t *testing.T) *googleStub {
 			_, _ = w.Write([]byte(`{"files":[]}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"id":"folder-1"}`))
+		var metadata struct {
+			Name    string   `json:"name"`
+			Parents []string `json:"parents"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&metadata); err != nil {
+			http.Error(w, "invalid folder metadata", http.StatusBadRequest)
+			return
+		}
+		id := "folder-1"
+		if len(metadata.Parents) > 0 {
+			switch {
+			case strings.Contains(metadata.Name, "v1"):
+				id = "folder-v1"
+			case strings.Contains(metadata.Name, "v2"):
+				id = "folder-v2"
+			default:
+				id = "folder-child"
+			}
+		}
+		stub.mu.Lock()
+		stub.folders = append(stub.folders, googleFolder{ID: id, Name: metadata.Name, Parents: metadata.Parents})
+		stub.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": id})
 	})
 	mux.HandleFunc("/upload/drive/v3/files", func(w http.ResponseWriter, r *http.Request) {
 		var metadata struct {
@@ -303,12 +332,27 @@ func TestGDriveSyncCopiesLocalOriginalsAndSubtitles(t *testing.T) {
 	byName := make(map[string]googleUpload, len(stub.uploads))
 	for _, upload := range stub.uploads {
 		byName[upload.Name] = upload
-		if len(upload.Parents) != 1 || upload.Parents[0] != "folder-1" {
-			t.Errorf("%s parents = %v, want [folder-1]", upload.Name, upload.Parents)
+		wantParent := "folder-v1"
+		if upload.Name == "video.mp4" {
+			wantParent = "folder-v2"
+		}
+		if len(upload.Parents) != 1 || upload.Parents[0] != wantParent {
+			t.Errorf("%s parents = %v, want [%s]", upload.Name, upload.Parents, wantParent)
+		}
+	}
+	if len(stub.folders) != 3 {
+		t.Fatalf("created folders = %+v, want root plus one folder per video", stub.folders)
+	}
+	for _, folder := range stub.folders[1:] {
+		if len(folder.Parents) != 1 || folder.Parents[0] != "folder-1" {
+			t.Errorf("video folder %q parents = %v, want [folder-1]", folder.Name, folder.Parents)
 		}
 	}
 	if got := string(byName["first.mp4"].Content); got != "first-content" {
 		t.Errorf("first.mp4 content = %q", got)
+	}
+	if got := string(byName["video.mp4"].Content); got != "second-content" {
+		t.Errorf("video.mp4 content = %q", got)
 	}
 	subtitle, ok := byName["first.vtt"]
 	if !ok {

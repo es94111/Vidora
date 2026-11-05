@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -38,12 +39,14 @@ type stubGoogle struct {
 	received       int64
 	uploadParents  [][]string
 	uploadNames    []string
+	uploadIDs      []string
+	fileParents    map[string][]string
 	uploadStarts   int
 }
 
 func newStubGoogle(t *testing.T) *stubGoogle {
 	t.Helper()
-	stub := &stubGoogle{}
+	stub := &stubGoogle{fileParents: make(map[string][]string)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
@@ -63,6 +66,10 @@ func newStubGoogle(t *testing.T) *stubGoogle {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method {
 		case http.MethodGet:
+			if strings.Contains(r.URL.Query().Get("q"), " in parents") {
+				_, _ = w.Write([]byte(`{"files":[]}`))
+				return
+			}
 			stub.mu.Lock()
 			stub.folderLookups++
 			first := stub.folderLookups == 1
@@ -73,10 +80,21 @@ func newStubGoogle(t *testing.T) *stubGoogle {
 			}
 			_, _ = w.Write([]byte(`{"files":[{"id":"folder-1"}]}`))
 		case http.MethodPost:
+			var metadata struct {
+				Parents []string `json:"parents"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&metadata); err != nil {
+				http.Error(w, "invalid folder metadata", http.StatusBadRequest)
+				return
+			}
 			stub.mu.Lock()
 			stub.folderCreated++
 			stub.mu.Unlock()
-			_, _ = w.Write([]byte(`{"id":"folder-1"}`))
+			id := "folder-1"
+			if len(metadata.Parents) > 0 {
+				id = "folder-child"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"id": id})
 		case http.MethodDelete:
 			stub.mu.Lock()
 			stub.deleteCalls++
@@ -100,9 +118,42 @@ func newStubGoogle(t *testing.T) *stubGoogle {
 		stub.uploadParents = append(stub.uploadParents, metadata.Parents)
 		stub.uploadNames = append(stub.uploadNames, metadata.Name)
 		stub.uploadStarts++
+		uploadID := fmt.Sprintf("file-%d", stub.uploadStarts)
+		stub.uploadIDs = append(stub.uploadIDs, uploadID)
+		stub.fileParents[uploadID] = append([]string(nil), metadata.Parents...)
 		stub.mu.Unlock()
 		w.Header().Set("Location", stub.server.URL+"/chunk")
 		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/drive/v3/files/", func(w http.ResponseWriter, r *http.Request) {
+		stub.recordAuth(r)
+		fileID := strings.TrimPrefix(r.URL.Path, "/drive/v3/files/")
+		stub.mu.Lock()
+		defer stub.mu.Unlock()
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string][]string{"parents": stub.fileParents[fileID]})
+		case http.MethodPatch:
+			parents := stub.fileParents[fileID]
+			for _, parent := range strings.Split(r.URL.Query().Get("removeParents"), ",") {
+				if parent == "" {
+					continue
+				}
+				for i, existing := range parents {
+					if existing == parent {
+						parents = append(parents[:i], parents[i+1:]...)
+						break
+					}
+				}
+			}
+			if added := r.URL.Query().Get("addParents"); added != "" {
+				parents = append(parents, added)
+			}
+			stub.fileParents[fileID] = parents
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
 	})
 	mux.HandleFunc("/chunk", func(w http.ResponseWriter, r *http.Request) {
 		stub.recordAuth(r)
@@ -112,6 +163,7 @@ func newStubGoogle(t *testing.T) *stubGoogle {
 		stub.received += int64(len(body))
 		failed := stub.failUpload
 		done := stub.received >= stub.expectedSize
+		uploadID := stub.uploadIDs[len(stub.uploadIDs)-1]
 		stub.mu.Unlock()
 		if failed {
 			w.WriteHeader(http.StatusInternalServerError)
@@ -122,7 +174,7 @@ func newStubGoogle(t *testing.T) *stubGoogle {
 			w.WriteHeader(http.StatusPermanentRedirect)
 			return
 		}
-		_, _ = w.Write([]byte(`{"id":"file-1"}`))
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": uploadID})
 	})
 	stub.server = httptest.NewServer(mux)
 	t.Cleanup(stub.server.Close)
@@ -370,6 +422,38 @@ func TestSyncSkipsUnchangedUploadsAndRecordsFailures(t *testing.T) {
 	defer stub.mu.Unlock()
 	if stub.deleteCalls != 0 {
 		t.Fatal("a backup must never delete from Drive")
+	}
+}
+
+func TestSyncMovesExistingFlatBackupIntoVideoFolder(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, _ := testService(t, stub)
+	ctx := context.Background()
+	if _, err := service.ConnectSeeded(ctx); err != nil {
+		t.Fatalf("seed connection: %v", err)
+	}
+
+	file := SyncFile{
+		MediaKey: "video-1", VideoID: "video-1", Name: "clip.mp4",
+		Content: []byte("video content"), ContentType: "video/mp4", Size: int64(len("video content")),
+	}
+	first, err := service.Sync(ctx, []SyncFile{file}, nil)
+	if err != nil || first.Uploaded != 1 {
+		t.Fatalf("initial flat backup = %+v, %v", first, err)
+	}
+	file.FolderName = "clip-video-1"
+	migrated, err := service.Sync(ctx, []SyncFile{file}, nil)
+	if err != nil || migrated.Skipped != 1 || migrated.Failed != 0 {
+		t.Fatalf("move existing backup = %+v, %v", migrated, err)
+	}
+
+	stub.mu.Lock()
+	defer stub.mu.Unlock()
+	if stub.uploadStarts != 1 {
+		t.Fatalf("uploads = %d, want existing backup moved without reupload", stub.uploadStarts)
+	}
+	if got := stub.fileParents[stub.uploadIDs[0]]; len(got) != 1 || got[0] != "folder-child" {
+		t.Fatalf("existing file parents = %v, want [folder-child]", got)
 	}
 }
 
