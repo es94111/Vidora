@@ -204,12 +204,21 @@ func CleanTitleTranslation(raw string) string {
 
 const translateSystemPrompt = "你是熟悉台灣用語的專業影片字幕譯者。"
 
+// translateStyleRules is the subtitle style both translation prompts share.
+const translateStyleRules = "參考前文理解語境，譯成通順自然、符合台灣用語的繁體中文；專業術語採用台灣學界常用譯名，同一術語全片一致。" +
+	"原文是縮寫就保留縮寫，例如 NA、PSF、STED；原文是全名就只譯全名，不要用括號附註縮寫、原文或補充說明。" +
+	"字幕結尾不加句號、逗號、頓號、分號或冒號，但可保留問號與驚嘆號；句中可用逗號。" +
+	"不要使用引號「」『』或刪節號……。" +
+	"中文與英文、數字或希臘字母之間加半形空格；" +
+	"數字依原文寫法：原文的阿拉伯數字與帶單位的數值保留阿拉伯數字，原文拼寫的少量數目可用中文數字（例如兩倍、三種）。"
+
 const translatePromptPrefix = "將影片逐字稿翻譯成台灣繁體中文。保留人名、產品名、程式碼和語氣；依術語表統一用詞。" +
 	"只回傳 JSON：{\"translations\":[{\"id\":0,\"text\":\"...\"}]}。" +
 	"每一個輸入 id 必須剛好回傳一次，不要合併字幕。" +
 	"每個 id 都有自己的字幕時間，只翻譯該 id 的原文；不得補完原文沒有的後續句子，或把前後 id 的意思挪到這一段。" +
 	"前文僅供判斷人名、指涉和用詞，不是待翻譯內容。若原文是不完整語句，只翻譯該片段，不自行補完。" +
-	"使用簡潔自然的字幕語句，避免解釋或冗詞，通常以約 20 個中文字為目標；仍須保留該段的重要資訊。\n"
+	"使用簡潔自然的字幕語句，避免解釋或冗詞，通常以約 20 個中文字為目標；仍須保留該段的重要資訊。" +
+	translateStyleRules + "\n"
 
 const cuePromptPrefix = "將影片字幕翻譯成台灣繁體中文。保留人名、產品名、程式碼和語氣；依術語表統一用詞。" +
 	"只回傳 JSON：{\"translations\":[{\"id\":1,\"text\":\"完整譯文\"," +
@@ -217,6 +226,7 @@ const cuePromptPrefix = "將影片字幕翻譯成台灣繁體中文。保留人�
 	"每個輸入 id 必須剛好回傳一次。只翻譯該 id，不要合併不同 id。" +
 	"每個 id 都有自己的字幕時間；前文僅用於判斷語境，不是待翻譯內容。" +
 	"使用簡潔自然的字幕語句，避免解釋或冗詞，通常以約 20 個中文字為目標；仍須保留重要資訊。" +
+	translateStyleRules +
 	"只有輸入 words 非空時才可回傳 fragments，且須按原文詞序把整段 words 完整、連續、不重疊地分配到 fragments；" +
 	"word_start/word_end 是該 cue 的 words 陣列索引，兩端皆包含。每個 fragment 的文字須完整保留對應原文內容。" +
 	"輸入沒有 words 時，省略 fragments，不得自行估計詞級時間或拆段。\n"
