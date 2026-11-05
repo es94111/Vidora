@@ -116,13 +116,25 @@ func correctionPrompt(request CorrectionRequest, items []orderedObject) string {
 	rulesBlock, termsBlock := CorrectionDictionary(request.Dictionary, request.Terms)
 	steps := []string{
 		"校正影片語音轉錄的辨識錯誤，讓字幕忠實、通順、易讀。",
-		"依影片主題與前後文修正同音字、近音字、拼寫錯誤與誤辨的專有名詞；同一術語全片採用一致寫法，縮寫使用標準大寫。",
-		"補上正確的標點、逗號與句首大寫；英文代名詞 I 一律大寫；說話中途改口可用破折號（—）銜接。",
-		"刪除口吃、無意的重複字詞與 um、uh、嗯、呃 之類的填充音（若整段只有填充音則原樣回傳）；" +
+		"依影片主題與前後文修正同音字、近音字、拼寫錯誤與誤辨的專有名詞；同一術語全片採用一致寫法，縮寫使用標準大寫，" +
+			"英文採美式拼字（例如 colour→color、disc→disk）；指單一峰值、第一個極小值等單一個體用單數" +
+			"（例如 a bright central maximum、the first minimum、the intensity of the maximum、immersion medium）。",
+		"補上正確的標點、逗號與句首大寫；長句在語意完整處斷句，用句號連接句首大寫的新句子；插入語（如 on the other hand）、" +
+			"非限定的 which、連接句子的 so 與 and、同位語數字的兩側要加逗號；When、If 等引導子句與主要子句在同一段時，" +
+			"引導子句後加逗號，但不要只因句子延續到下一段就在段尾留逗號，若下一段另起新句子則改用句號；" +
+			"英文代名詞 I 一律大寫；句中誤用的大寫改成小寫；說話中途改口可用破折號（—）銜接。",
+		"刪除口吃、無意的重複字詞（含連續重複的多字詞、片語與數字：the the → the、" +
+			"point spread spread function → point spread function、ability to ability to → ability to、" +
+			"the image of the image of the sample → the image of the sample、30 30 times → 30 times）" +
+			"與 um、uh、嗯、呃 之類的填充音（若整段只有填充音則原樣回傳）；" +
+			"若某段開頭重複前文結尾的字詞，刪除重複的部分，但整段都是重複時原樣保留、不要回傳空白；" +
+			"另起新句子的刻意重複要保留（例如前文結尾 …diatoms.，這段 Diatoms have… 屬新句子）；" +
 			"保留 so、like、actually、basically、you know、I mean、kind of、sort of 等口語用語與原意。",
-		"複合詞與作修飾語的數字加單位使用標準連字號寫法（例如 super-resolution、two-fold、10-nanometer）。",
+		"複合詞與作修飾語的數字加單位使用標準連字號寫法（例如 super-resolution、two-fold、10-nanometer、" +
+			"three-dimensional、diffraction-limited、high-NA、double-slit、real-world、lower-resolution、Gaussian-like、half-maximum）。",
 		"公式、百分比與帶單位的數值使用阿拉伯數字（例如 lambda over 2 NA、250 nanometers、50%）；" +
-			"一般敘述中的少量數目保留英文拼寫（例如 two to three times）。",
+			"百萬以上的數目與次方的序數用阿拉伯數字（例如 three million → 3 million、minus ninth → minus 9th）；" +
+			"一般敘述中的少量數目保留英文拼寫（例如 two to three times、two times the wavelength）。",
 		"不要改寫、摘要或增添內容，不要合併或拆分字幕，不要翻譯。",
 		"只回傳 JSON：{\"corrections\":[{\"id\":0,\"text\":\"...\"}]}。" +
 			"每一個輸入 id 必須剛好回傳一次，即使該段沒有錯誤也要原樣回傳，不要回傳空白文字。",
@@ -148,7 +160,7 @@ func correctionPrompt(request CorrectionRequest, items []orderedObject) string {
 			originals = append(originals, translationItem(id, request.Originals[id]))
 		}
 		steps = append(steps, "這些片段已經過前一輪 AI 校正。請與原始片段比對後覆核："+
-			"補上仍殘留的辨識錯字；刪除填充音與口吃重複、修正標點與大小寫屬於正常校正，請保留；"+
+			"補上仍殘留的辨識錯字；刪除填充音與口吃重複（含跨段重複的字詞）、修正標點與大小寫屬於正常校正，請保留；"+
 			"若前一輪增添或刪除了實質內容、改寫了意思，請還原成原始片段的意思；"+
 			"已經正確的片段原樣回傳。原始片段：\n"+
 			pyJSONValue(originals))
