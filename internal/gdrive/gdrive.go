@@ -119,6 +119,7 @@ type SyncProgress struct {
 type SyncFile struct {
 	MediaKey    string
 	VideoID     string
+	FolderName  string
 	Name        string
 	Path        string
 	Content     []byte
@@ -356,8 +357,25 @@ func (s *Service) render(ctx context.Context, stored settings) (Status, error) {
 
 // FindOrCreateFolder resolves the backup folder by name under My Drive.
 func (s *Service) FindOrCreateFolder(ctx context.Context, name string) (string, error) {
+	return s.findOrCreateFolder(ctx, "", name)
+}
+
+// FindOrCreateChildFolder resolves a named folder directly under parentID.
+func (s *Service) FindOrCreateChildFolder(ctx context.Context, parentID, name string) (string, error) {
+	if parentID == "" {
+		return "", errors.New("Google Drive 父資料夾識別碼不得為空。")
+	}
+	return s.findOrCreateFolder(ctx, parentID, name)
+}
+
+func (s *Service) findOrCreateFolder(ctx context.Context, parentID, name string) (string, error) {
 	query := "mimeType = '" + FolderMime + "' and trashed = false and name = '" +
-		strings.ReplaceAll(name, "'", "\\'") + "'"
+		escapeDriveQueryValue(name) + "'"
+	metadata := map[string]any{"name": name, "mimeType": FolderMime}
+	if parentID != "" {
+		query += " and '" + escapeDriveQueryValue(parentID) + "' in parents"
+		metadata["parents"] = []string{parentID}
+	}
 	var listing struct {
 		Files []struct {
 			ID string `json:"id"`
@@ -373,14 +391,47 @@ func (s *Service) FindOrCreateFolder(ctx context.Context, name string) (string, 
 	var folder struct {
 		ID string `json:"id"`
 	}
-	if err := s.doJSON(ctx, http.MethodPost, s.Endpoints.API+"/files",
-		map[string]string{"name": name, "mimeType": FolderMime}, "application/json", &folder); err != nil {
+	if err := s.doJSON(ctx, http.MethodPost, s.Endpoints.API+"/files", metadata, "application/json", &folder); err != nil {
 		return "", err
 	}
 	if folder.ID == "" {
 		return "", errors.New("Google Drive 未回傳資料夾識別碼。")
 	}
 	return folder.ID, nil
+}
+
+func escapeDriveQueryValue(value string) string {
+	value = strings.ReplaceAll(value, "\\", "\\\\")
+	return strings.ReplaceAll(value, "'", "\\'")
+}
+
+// MoveFileToFolder puts an existing backup file in its video's folder without
+// deleting it, which also organizes files created by earlier flat backups.
+func (s *Service) MoveFileToFolder(ctx context.Context, fileID, folderID string) error {
+	if fileID == "" || folderID == "" {
+		return errors.New("Google Drive 檔案與資料夾識別碼不得為空。")
+	}
+	var file struct {
+		Parents []string `json:"parents"`
+	}
+	fileURL := s.Endpoints.API + "/files/" + url.PathEscape(fileID)
+	if err := s.doJSON(ctx, http.MethodGet, fileURL+"?fields=parents", nil, "", &file); err != nil {
+		return err
+	}
+	query := url.Values{"addParents": {folderID}}
+	var remove []string
+	for _, parentID := range file.Parents {
+		if parentID == folderID {
+			return nil
+		}
+		if parentID != "" {
+			remove = append(remove, parentID)
+		}
+	}
+	if len(remove) > 0 {
+		query.Set("removeParents", strings.Join(remove, ","))
+	}
+	return s.doJSON(ctx, http.MethodPatch, fileURL+"?"+query.Encode(), nil, "", nil)
 }
 
 // UploadFile streams one file into the folder with the resumable protocol and
@@ -464,9 +515,9 @@ func (s *Service) uploadFile(ctx context.Context, folderID, name, mime string, s
 	}
 }
 
-// Sync copies queued originals and subtitles into the folder. Files already
-// recorded at the same size and checksum are skipped; failures are recorded per
-// file and never abort the run, so one unreadable file cannot block the backup.
+// Sync copies queued originals and subtitles into per-video folders when named.
+// Files already recorded at the same size and checksum are skipped; failures
+// are recorded per file and never abort the run.
 func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(SyncReport)) (SyncReport, error) {
 	report := SyncReport{Total: len(files), Progress: SyncProgress{Total: len(files)}}
 	mark := func() {
@@ -489,6 +540,7 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 	if err != nil {
 		return report, err
 	}
+	videoFolders := make(map[string]string)
 	for _, file := range files {
 		if err := ctx.Err(); err != nil {
 			return report, err
@@ -506,19 +558,63 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 		err := s.Handle.QueryRowContext(ctx,
 			"SELECT drive_file_id, size, checksum, status, synced_at, error FROM gdrive_media WHERE media_key = ?",
 			file.MediaKey).Scan(&driveID, &size, &checksum, &status, &rowTime, &rowError)
-		if err == nil && status == "synced" && size == file.Size && checksum == file.Checksum && driveID != "" {
+		rowFound := err == nil
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return report, err
+		}
+		failFile := func(err error) {
+			rowTime := s.now().Format(time.RFC3339)
+			report.Failed++
+			if len(report.Errors) < 3 {
+				report.Errors = append(report.Errors, fmt.Sprintf("%s：%v", file.Name, err))
+			}
+			s.recordFile(ctx, file, driveID, "failed", rowTime, err.Error())
+			completeFile()
+		}
+
+		folderID := stored.FolderID
+		if file.FolderName != "" {
+			if stored.Tokens == "" {
+				return report, ErrNotConnected
+			}
+			if folderID == "" {
+				folderID, err = s.FindOrCreateFolder(ctx, DefaultFolderName)
+				if err != nil {
+					return report, err
+				}
+				stored.FolderID = folderID
+				if err := s.saveSettings(ctx, stored); err != nil {
+					return report, err
+				}
+			}
+			if cached, found := videoFolders[file.FolderName]; found {
+				folderID = cached
+			} else {
+				folderID, err = s.FindOrCreateChildFolder(ctx, stored.FolderID, file.FolderName)
+				if err != nil {
+					failFile(err)
+					continue
+				}
+				videoFolders[file.FolderName] = folderID
+			}
+		}
+
+		if driveID != "" && file.FolderName != "" {
+			if err := s.MoveFileToFolder(ctx, driveID, folderID); err != nil {
+				failFile(err)
+				continue
+			}
+		}
+		if rowFound && status == "synced" && size == file.Size && checksum == file.Checksum && driveID != "" {
 			report.Skipped++
 			completeFile()
 			continue
 		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return report, err
-		}
 		if stored.Tokens == "" {
 			return report, ErrNotConnected
 		}
-		if stored.FolderID == "" {
-			folderID, err := s.FindOrCreateFolder(ctx, DefaultFolderName)
+		if folderID == "" {
+			folderID, err = s.FindOrCreateFolder(ctx, DefaultFolderName)
 			if err != nil {
 				return report, err
 			}
@@ -537,18 +633,13 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 			}
 			return os.Open(filepath.Clean(file.Path))
 		}
-		id, err := s.uploadFile(ctx, stored.FolderID, file.Name, contentType, file.Size, open, func(sent int64) {
+		id, err := s.uploadFile(ctx, folderID, file.Name, contentType, file.Size, open, func(sent int64) {
 			report.Progress.CurrentBytes = sent
 			mark()
 		})
 		rowTime = s.now().Format(time.RFC3339)
 		if err != nil {
-			report.Failed++
-			if len(report.Errors) < 3 {
-				report.Errors = append(report.Errors, fmt.Sprintf("%s：%v", file.Name, err))
-			}
-			s.recordFile(ctx, file, driveID, "failed", rowTime, err.Error())
-			completeFile()
+			failFile(err)
 			continue
 		}
 		report.Uploaded++

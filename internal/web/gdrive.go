@@ -1,5 +1,5 @@
 // Google Drive backup routes: the administrator connects one Google account
-// and local media originals and subtitle files are copied into its Drive folder.
+// and each local video's original and subtitle files are copied into its own Drive subfolder.
 // Everything here is admin-only (the dispatch already enforced the session,
 // role and settings capability before these handlers run).
 package web
@@ -114,8 +114,8 @@ type gdriveVideo struct {
 }
 
 // gdriveSyncFiles assembles the queue from library videos with local originals,
-// then adds a generated subtitle sidecar when the video has transcript content.
-// Media names prefer the uploaded filename; subtitles use its base name.
+// then adds a generated subtitle when the video has transcript content. Each
+// video's files share a stable, unique subfolder under the backup folder.
 func (s *Server) gdriveSyncFiles(ctx context.Context) ([]gdrive.SyncFile, error) {
 	if s.db == nil || s.store == nil {
 		return nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
@@ -152,7 +152,11 @@ func (s *Server) gdriveSyncFiles(ctx context.Context) ([]gdrive.SyncFile, error)
 		}
 		name := strings.TrimSpace(video.filename)
 		if name == "" {
-			name = strings.TrimSpace(video.title) + filepath.Ext(video.mediaKey)
+			base := strings.TrimSpace(video.title)
+			if base == "" {
+				base = "video"
+			}
+			name = base + filepath.Ext(video.mediaKey)
 		}
 		name = gdriveNameCleaner.Replace(name)
 		if name == "" {
@@ -161,8 +165,10 @@ func (s *Server) gdriveSyncFiles(ctx context.Context) ([]gdrive.SyncFile, error)
 		if runes := []rune(name); len(runes) > 200 {
 			name = string(runes[:200])
 		}
+		folderName := gdriveVideoFolderName(video.id, name)
 		files = append(files, gdrive.SyncFile{
-			MediaKey: video.mediaKey, VideoID: video.id, Name: name, Path: path, Size: info.Size(),
+			MediaKey: video.mediaKey, VideoID: video.id, FolderName: folderName,
+			Name: name, Path: path, Size: info.Size(),
 		})
 
 		ownerless, err := s.store.GetVideo(ctx, video.id, nil)
@@ -189,7 +195,7 @@ func (s *Server) gdriveSyncFiles(ctx context.Context) ([]gdrive.SyncFile, error)
 		}
 		digest := sha256.Sum256([]byte(subtitle))
 		files = append(files, gdrive.SyncFile{
-			MediaKey: "caption:" + video.id, VideoID: video.id,
+			MediaKey: "caption:" + video.id, VideoID: video.id, FolderName: folderName,
 			Name: gdriveSubtitleName(name, format), Content: []byte(subtitle),
 			ContentType: gdriveSubtitleContentType(format), Checksum: hex.EncodeToString(digest[:]),
 			Size: int64(len(subtitle)),
@@ -236,6 +242,14 @@ func gdriveSubtitleHasCues(content, format string) bool {
 		content = strings.TrimPrefix(content, "WEBVTT")
 	}
 	return strings.TrimSpace(content) != ""
+}
+
+func gdriveVideoFolderName(videoID, videoName string) string {
+	base := strings.TrimSuffix(videoName, filepath.Ext(videoName))
+	if base == "" {
+		base = "video"
+	}
+	return base + " (" + videoID + ")"
 }
 
 func gdriveSubtitleName(videoName, format string) string {

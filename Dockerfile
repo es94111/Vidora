@@ -68,8 +68,9 @@ WORKDIR /app
 
 # pip and setuptools are build-time only. yt-dlp does not use them at run time,
 # and pip's vendored copies carry open CVEs, so both are removed afterwards.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates ffmpeg python3 python3-venv \
+# Disable retries while updating APT, then install its security-fixed package version.
+RUN apt-get -o Acquire::Retries=0 update \
+    && apt-get -o Acquire::Retries=0 install -y --no-install-recommends apt libapt-pkg6.0 ca-certificates ffmpeg python3 python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/yt-dlp \
     && /opt/yt-dlp/bin/pip install --no-cache-dir --upgrade pip \
