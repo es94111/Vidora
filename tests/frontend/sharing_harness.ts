@@ -1750,7 +1750,7 @@ async function guestAskSuggestions() {
   server.setViewer("viewer@example.test");
   server.setAskSuggestions(ASK_SUGGESTIONS);
   const page = await guest(server);
-  assert.equal(page.el("shareAskSuggestions").querySelectorAll("button").length, 3);
+  assert.equal(page.el("shareAskSuggestions").querySelectorAll("button").length, 4);
   assert.equal(server.askCalls(), 0, "initial questions require no AI request");
   assert.equal(page.el("shareAsk").classList.contains("has-conversation"), false);
   const history = page.el("shareAskHistory");

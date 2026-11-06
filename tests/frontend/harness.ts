@@ -1150,7 +1150,7 @@ const initialQuestionButtons = [...readFileSync(new URL("../../static/index.html
     byId("assistantCard").append(button);
     return button;
   });
-assert.equal(initialQuestionButtons.length, 3);
+assert.equal(initialQuestionButtons.length, 4);
 
 const context = createContext(sandbox) as HarnessContext;
 runInContext(readFileSync(new URL("../../static/timezone.js", import.meta.url), "utf8"), context, { filename: "timezone.js" });
@@ -2995,7 +2995,7 @@ for (const [index, button] of initialQuestionButtons.entries()) {
   assert.deepEqual(readinessListeners(), listenerCounts, "capture removes its temporary media listeners");
   assert.ok(initialQuestionButtons.every((chip) => !chip.disabled));
 }
-assert.deepEqual(capturedAskTimes, [42000, 43000, 44000]);
+assert.deepEqual(capturedAskTimes, [42000, 43000, 44000, 45000]);
 
 const initialHistoryFetch = sandbox.fetch;
 for (const failedLoad of [false, true]) {
@@ -3017,7 +3017,7 @@ for (const failedLoad of [false, true]) {
   await flush();
   const questionBubble = lastQuestionBubble();
   const currentHistory = evaluate("JSON.stringify(state.chatHistory)");
-  assert.equal(questionBubble.querySelector(".chat-frame-thumbnail")?.src, encodedAskFrame(44000));
+  assert.equal(questionBubble.querySelector(".chat-frame-thumbnail")?.src, encodedAskFrame(45000));
   completeHistory!();
   await loadingHistory;
   assert.equal(lastQuestionBubble(), questionBubble, "late initial history loads cannot replace the new question or its frame");

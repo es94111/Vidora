@@ -352,7 +352,7 @@ test("the share Ask AI policy and viewer controls stay wired", () => {
     .filter((node) => node.tag === "button" && node.attrs["data-question"])
     .map((node) => node.attrs["data-question"])];
   const guest = questions("share.html");
-  assert.equal(guest.length, 3, "the viewer gets three starter questions");
+  assert.equal(guest.length, 4, "the viewer gets four starter questions");
   assert.deepEqual(guest, questions("index.html"), "the guest suggestions must match the workspace ones");
   const section = byId(markup, "shareAsk")!;
   assert.ok("hidden" in section.attrs, "Ask AI stays hidden until the share policy enables it");
@@ -462,7 +462,7 @@ test("the workspace page keeps its copy and library hooks", () => {
     assert.ok(page.includes(`id="${hook}"`), `index.html lost #${hook}`);
   }
   const questions = [...page.matchAll(/<button[^>]*data-question="([^"]+)"[^>]*>([^<]+)<\/button>/g)];
-  assert.deepEqual(questions.map((match) => match[2]), ["核心觀念", "目前段落", "關鍵步驟"]);
+  assert.deepEqual(questions.map((match) => match[2]), ["核心內容", "目前畫面", "關鍵步驟", "常見問題"]);
   assert.ok(!page.includes("ask-suggestions.js"));
   assert.ok(!STATIC("app.css").includes("ask-followups"));
 });
