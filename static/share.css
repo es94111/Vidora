@@ -8,7 +8,7 @@
 .share-status:empty{display:none}
 .share-error{margin:var(--sp-4) var(--sp-6);padding:var(--sp-3) var(--sp-4);border:1px solid var(--danger-line);border-radius:var(--r-md);background:var(--danger-bg);color:var(--danger-text);font-size:var(--fs-14);overflow-wrap:anywhere}
 .share-access:has(.share-unlock:not([hidden])) .share-error{width:min(520px,calc(100% - 32px));margin-inline:auto}
-.share-unlock{width:min(520px,calc(100% - 32px));margin:var(--sp-8) auto;padding:var(--sp-8);border:1px solid var(--line);border-radius:var(--r-xl);background:var(--surface);box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.share-unlock{width:min(520px,calc(100% - 32px));margin:var(--sp-8) auto;padding:var(--sp-8);border:1px solid var(--line);border-radius:var(--r-xl);background:var(--surface);box-shadow:var(--shadow-pop)}
 .share-unlock-head{display:flex;align-items:center;gap:var(--sp-4);margin-bottom:var(--sp-6)}
 .share-unlock-badge{display:grid;flex:none;place-items:center;width:44px;height:44px;border:1px solid var(--tint-line);border-radius:var(--r-lg);background:var(--accent-soft);color:var(--accent-ink)}
 .share-unlock-badge .icon{width:24px;height:24px}
@@ -30,7 +30,7 @@
 #shareGoogleLogin::before{content:"G";content:"G" / "";display:grid;flex:none;place-items:center;width:24px;height:24px;border-radius:50%;background:#fff;color:#4285f4;font-size:var(--fs-14);font-weight:700;line-height:1}
 #shareGoogleStatus:not([data-state=ok]) ~ #shareGoogleLogin{border-color:transparent;background:var(--accent-solid);color:var(--on-accent)}
 #shareGoogleStatus:not([data-state=ok]) ~ #shareGoogleLogin:hover{border-color:transparent;background:var(--accent-solid-hover)}
-#shareGoogleStatus:not([data-state=ok]) ~ #shareGoogleLogin:active{background:#085a5e}
+#shareGoogleStatus:not([data-state=ok]) ~ #shareGoogleLogin:active{background:#0a666b}
 #shareUnlockButton{width:100%;min-height:48px;font-size:var(--fs-15)}
 #shareUnlockButton:disabled{background:var(--chip);color:var(--text-3);opacity:1}
 #shareUnlockFields:disabled #shareUnlockButton::before{content:"";flex:none;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:share-spin .8s linear infinite}
