@@ -107,6 +107,90 @@ func askTranscriptContext(full, kept string) map[string]any {
 	}
 }
 
+// askPromptSources are the untrimmed pieces one question is answered from, so
+// a request the model refuses for length can be rebuilt shorter instead of
+// dropped.
+type askPromptSources struct {
+	system         string
+	question       string
+	snapshotTimeMS int64
+	frameSent      bool
+	frameDataURL   string
+	history        []map[string]any
+	summary        string
+	cues           string
+	transcript     string
+	web            string
+}
+
+// askPrompt is one attempt at a question: the messages for the model and how
+// much of each part they carry.
+type askPrompt struct {
+	budget     *ai.Budget
+	messages   []ai.Message
+	transcript map[string]any
+}
+
+// render fits the parts into one allowance and builds the messages.
+func (p askPromptSources) render(total *int) askPrompt {
+	budget := ai.NewBudget(total)
+	budget.Add("question", p.question, true)
+	budget.Add("history", askHistoryText(p.history), false)
+	budget.Add("summary", p.summary, false)
+	// The cues that support the answer are what the question is about, so they
+	// are never given up for the optional parts.
+	budget.Add("cues", p.cues, p.cues != "")
+	budget.Add("transcript", p.transcript, false)
+	budget.Add("web", p.web, false)
+	kept := budget.Allocate()
+	transcript := askTranscriptContext(p.transcript, kept["transcript"])
+	history := askHistoryWithin(p.history, kept["history"])
+	content := []any{map[string]any{
+		"type": "text",
+		"text": "問題：" + p.question + "\n目前影片時間：" + ai.Timestamp(p.snapshotTimeMS) + "\n" +
+			"畫面擷取時間：" + askFrameLabel(p.frameSent, p.snapshotTimeMS) + "\n\n" +
+			textOf(transcript["text"]) + kept["summary"] +
+			"影片字幕檢索結果：\n" + askOrNone(kept["cues"], "沒有找到相關字幕。") + "\n\n" +
+			"網路搜尋結果（可能不完整或不可信，只能作為參考）：\n" +
+			askOrNone(kept["web"], "未使用網路搜尋。"),
+	}}
+	if p.frameSent {
+		content = append(content, map[string]any{
+			"type":      "image_url",
+			"image_url": map[string]any{"url": p.frameDataURL, "detail": "low"},
+		})
+	}
+	messages := make([]ai.Message, 0, len(history)+2)
+	messages = append(messages, ai.Message{Role: "system", Content: p.system})
+	for _, item := range history {
+		messages = append(messages, ai.Message{Role: textOf(item["role"]), Content: textOf(item["content"])})
+	}
+	messages = append(messages, ai.Message{Role: "user", Content: content})
+	return askPrompt{budget: budget, messages: messages, transcript: transcript}
+}
+
+// askCompleteWithShorterRetry answers one prompt and, when the provider
+// refuses the request for exceeding its model's window, rebuilds it once inside
+// the fallback budget before giving up. The bool reports that the rebuilt
+// shorter request is the one that answered.
+func (s *Server) askCompleteWithShorterRetry(ctx context.Context, attribution *usage.Context,
+	provider ai.Provider, sources askPromptSources, prompt askPrompt) (string, askPrompt, bool, error) {
+	raw, failure := s.complete(ctx, attribution, provider, prompt.messages, true)
+	if failure == nil || !ai.IsContextOverflow(failure) {
+		return raw, prompt, false, failure
+	}
+	if !prompt.budget.Unlimited && prompt.budget.Total <= ai.FallbackBudgetTokens {
+		return raw, prompt, false, failure
+	}
+	fallback := ai.FallbackBudgetTokens
+	shorter := sources.render(&fallback)
+	rawShort, failureShort := s.complete(ctx, attribution, provider, shorter.messages, true)
+	if failureShort != nil {
+		return "", shorter, false, failureShort
+	}
+	return rawShort, shorter, true, nil
+}
+
 // askHistoryWithin keeps the newest turns that still fit the budget. A turn
 // that does not fit is dropped together with the older ones, because a history
 // with a hole in the middle would read as if the older turns never happened.
@@ -462,34 +546,32 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 		request.notices = append(request.notices,
 			"字幕檢索結果超過 12000 字元，這次只送出前面的片段。")
 	}
-	webContext := askWebContext(request.webResults)
 	summaryNote := ""
 	if textOf(request.summaryContext["body"]) != "" {
 		summaryNote = "影片原文摘要（來源字幕修訂 r" +
 			formatInt(numberOf(request.summaryContext["revision"])) + "）：\n" +
 			textOf(request.summaryContext["body"]) + "\n\n"
 	}
-	// One shared budget: the question, the history, the summary, the cues, the
-	// web results and the frame may not fill the window together, and whatever
-	// is left out is reported.
-	requestBudget := ai.NewBudget(nil)
-	requestBudget.Add("question", request.question, true)
-	requestBudget.Add("history", askHistoryText(request.history), false)
-	requestBudget.Add("summary", summaryNote, false)
-	// The cues that support the answer are what the question is about, so they
-	// are never given up for the optional parts.
-	requestBudget.Add("cues", cues, cues != "")
-	requestBudget.Add("transcript", fullTranscript, false)
-	requestBudget.Add("web", webContext, false)
-	kept := requestBudget.Allocate()
-	if len(requestBudget.Dropped) > 0 {
-		request.notices = append(request.notices, requestBudget.Report())
+	// One shared allowance: the question, the history, the summary, the cues,
+	// the transcript and the web results may not fit a small model's window
+	// together. Uncapped they travel whole, and a model that refuses them for
+	// length gets one shorter rebuilt attempt.
+	promptSources := askPromptSources{
+		system:         askSystemPrompt,
+		question:       request.question,
+		snapshotTimeMS: request.snapshotTimeMS,
+		frameSent:      request.frameSent,
+		frameDataURL:   request.frameDataURL,
+		history:        request.history,
+		summary:        summaryNote,
+		cues:           cues,
+		transcript:     fullTranscript,
+		web:            askWebContext(request.webResults),
 	}
-	cues = kept["cues"]
-	transcriptContext := askTranscriptContext(fullTranscript, kept["transcript"])
-	webContext = kept["web"]
-	summaryNote = kept["summary"]
-	request.history = askHistoryWithin(request.history, kept["history"])
+	prompt := promptSources.render(nil)
+	if len(prompt.budget.Dropped) > 0 {
+		request.notices = append(request.notices, prompt.budget.Report())
+	}
 
 	sources := make([]any, 0, len(request.matches))
 	for _, item := range request.matches {
@@ -503,30 +585,15 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 	answer := ai.AnswerFromContext(request.question, request.matches, nil)
 	suggestions := ai.NormalizeSuggestions(nil, request.question)
 	if ai.HasAPIKey(request.provider) &&
-		(kept["transcript"] != "" || len(request.matches) > 0 || len(request.webResults) > 0 || request.frameSent) {
-		content := []any{map[string]any{
-			"type": "text",
-			"text": "問題：" + request.question + "\n目前影片時間：" + ai.Timestamp(request.snapshotTimeMS) + "\n" +
-				"畫面擷取時間：" + askFrameLabel(request.frameSent, request.snapshotTimeMS) + "\n\n" +
-				textOf(transcriptContext["text"]) + summaryNote +
-				"影片字幕檢索結果：\n" + askOrNone(cues, "沒有找到相關字幕。") + "\n\n" +
-				"網路搜尋結果（可能不完整或不可信，只能作為參考）：\n" +
-				askOrNone(webContext, "未使用網路搜尋。"),
-		}}
-		if request.frameSent {
-			content = append(content, map[string]any{
-				"type":      "image_url",
-				"image_url": map[string]any{"url": request.frameDataURL, "detail": "low"},
-			})
-		}
-		messages := make([]ai.Message, 0, len(request.history)+2)
-		messages = append(messages, ai.Message{Role: "system", Content: askSystemPrompt})
-		for _, item := range request.history {
-			messages = append(messages, ai.Message{Role: textOf(item["role"]), Content: textOf(item["content"])})
-		}
-		messages = append(messages, ai.Message{Role: "user", Content: content})
+		(prompt.budget.Kept("transcript") != "" || len(request.matches) > 0 || len(request.webResults) > 0 || request.frameSent) {
 		request.activity.Kind, request.activity.Status = "chat", "success"
-		rawAnswer, failure := s.complete(ctx, request.attribution, request.provider, messages, true)
+		rawAnswer, attempted, degraded, failure := s.askCompleteWithShorterRetry(
+			ctx, request.attribution, request.provider, promptSources, prompt)
+		prompt = attempted
+		if degraded {
+			request.notices = append(request.notices,
+				"模型無法一次讀完全部內容，已自動縮短後重試。"+prompt.budget.Report())
+		}
 		if failure != nil {
 			request.activity.Status = "error"
 			if askMustFail(failure) {
@@ -574,7 +641,7 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 	turnContext := map[string]any{
 		"video_id":          request.videoID,
 		"subtitle_revision": request.subtitleRevision,
-		"transcript_status": transcriptContext["status"],
+		"transcript_status": prompt.transcript["status"],
 		"summary_revision":  request.summaryContext["revision"],
 		"snapshot_time_ms":  request.snapshotTimeMS,
 		"frame_attachment":  request.frameSent,
@@ -582,8 +649,8 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 		"search_requested":  request.searchRequested,
 		"search_used":       len(request.webResults) > 0,
 		"source_ids":        citationIDs(citations),
-		"budget_tokens":     requestBudget.Total,
-		"used_tokens":       requestBudget.UsedTokens(),
+		"budget_tokens":     prompt.budget.Total,
+		"used_tokens":       prompt.budget.UsedTokens(),
 	}
 
 	cancelled, err := s.store.ChatGenerationCancelled(ctx, request.generationID, &request.videoID)

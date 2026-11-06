@@ -435,32 +435,32 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 		cues = headRuneText(cues, maxAskContextChars)
 		notices = append(notices, "字幕檢索結果超過 12000 字元，這次只送出前面的片段。")
 	}
-	webContext := askWebContext(webResults)
 	summaryNote := ""
 	if textOf(summaryContext["body"]) != "" {
 		summaryNote = "影片原文摘要（來源字幕修訂 r" +
 			formatInt(numberOf(summaryContext["revision"])) + "）：\n" +
 			textOf(summaryContext["body"]) + "\n\n"
 	}
-	// One shared budget: the question, the history, the summary, the cues, the
-	// transcript and the web results may not fill the window together, and
-	// whatever is left out is reported.
-	requestBudget := ai.NewBudget(nil)
-	requestBudget.Add("question", question, true)
-	requestBudget.Add("history", askHistoryText(history), false)
-	requestBudget.Add("summary", summaryNote, false)
-	requestBudget.Add("cues", cues, cues != "")
-	requestBudget.Add("transcript", fullTranscript, false)
-	requestBudget.Add("web", webContext, false)
-	kept := requestBudget.Allocate()
-	if len(requestBudget.Dropped) > 0 {
-		notices = append(notices, requestBudget.Report())
+	// One shared allowance: the question, the history, the summary, the cues,
+	// the transcript and the web results may not fit a small model's window
+	// together. Uncapped they travel whole, and a model that refuses them for
+	// length gets one shorter rebuilt attempt.
+	promptSources := askPromptSources{
+		system:         shareAskSystemPrompt,
+		question:       question,
+		snapshotTimeMS: snapshotTimeMS,
+		frameSent:      frameSent,
+		frameDataURL:   frameDataURL,
+		history:        history,
+		summary:        summaryNote,
+		cues:           cues,
+		transcript:     fullTranscript,
+		web:            askWebContext(webResults),
 	}
-	cues = kept["cues"]
-	transcriptContext := askTranscriptContext(fullTranscript, kept["transcript"])
-	webContext = kept["web"]
-	summaryNote = kept["summary"]
-	history = askHistoryWithin(history, kept["history"])
+	prompt := promptSources.render(nil)
+	if len(prompt.budget.Dropped) > 0 {
+		notices = append(notices, prompt.budget.Report())
+	}
 
 	sources := make([]any, 0, len(matches))
 	for _, item := range matches {
@@ -474,30 +474,15 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 	answer := ai.AnswerFromContext(question, matches, nil)
 	suggestions := ai.NormalizeSuggestions(nil, question)
 	if ai.HasAPIKey(provider) &&
-		(kept["transcript"] != "" || len(matches) > 0 || len(webResults) > 0 || frameSent) {
-		content := []any{map[string]any{
-			"type": "text",
-			"text": "問題：" + question + "\n目前影片時間：" + ai.Timestamp(snapshotTimeMS) + "\n" +
-				"畫面擷取時間：" + askFrameLabel(frameSent, snapshotTimeMS) + "\n\n" +
-				textOf(transcriptContext["text"]) + summaryNote +
-				"影片字幕檢索結果：\n" + askOrNone(cues, "沒有找到相關字幕。") + "\n\n" +
-				"網路搜尋結果（可能不完整或不可信，只能作為參考）：\n" +
-				askOrNone(webContext, "未使用網路搜尋。"),
-		}}
-		if frameSent {
-			content = append(content, map[string]any{
-				"type":      "image_url",
-				"image_url": map[string]any{"url": frameDataURL, "detail": "low"},
-			})
-		}
-		messages := make([]ai.Message, 0, len(history)+2)
-		messages = append(messages, ai.Message{Role: "system", Content: shareAskSystemPrompt})
-		for _, item := range history {
-			messages = append(messages, ai.Message{Role: textOf(item["role"]), Content: textOf(item["content"])})
-		}
-		messages = append(messages, ai.Message{Role: "user", Content: content})
+		(prompt.budget.Kept("transcript") != "" || len(matches) > 0 || len(webResults) > 0 || frameSent) {
 		askRecord.Kind, askRecord.Status = "chat", "success"
-		rawAnswer, failure := s.complete(ctx, attribution, provider, messages, true)
+		rawAnswer, attempted, degraded, failure := s.askCompleteWithShorterRetry(
+			ctx, attribution, provider, promptSources, prompt)
+		prompt = attempted
+		if degraded {
+			notices = append(notices,
+				"模型無法一次讀完全部內容，已自動縮短後重試。"+prompt.budget.Report())
+		}
 		if failure != nil {
 			if code, text := share.StatusOf(failure); code != 0 {
 				// A refused reservation: a resend adds no activity, anything
@@ -549,15 +534,15 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 	turnContext := map[string]any{
 		"video_id":          selected,
 		"subtitle_revision": subtitleRevision,
-		"transcript_status": transcriptContext["status"],
+		"transcript_status": prompt.transcript["status"],
 		"summary_revision":  summaryContext["revision"],
 		"snapshot_time_ms":  snapshotTimeMS,
 		"frame_attachment":  frameSent,
 		"search_requested":  searchRequested,
 		"search_used":       len(webResults) > 0,
 		"source_ids":        citationIDs(citations),
-		"budget_tokens":     requestBudget.Total,
-		"used_tokens":       requestBudget.UsedTokens(),
+		"budget_tokens":     prompt.budget.Total,
+		"used_tokens":       prompt.budget.UsedTokens(),
 	}
 	memory := memoryID.payload()
 	stopped := false

@@ -37,16 +37,19 @@ Python 測試套件裡執行。任何一邊改了行為卻沒有重跑產生器�
 | 常數 | 值 | 意義 |
 | --- | --- | --- |
 | `CharsPerToken` | 4 | `len(text) / 4` 向上取整，字元數以 rune 計 |
-| `DefaultBudgetTokens` | 8,000 | 環境變數未設定時使用 |
+| `FallbackBudgetTokens` | 8,000 | 長度超限重試時的縮短預算 |
 | `ReservedOutputTokens` | 1,500 | 保留給模型輸出 |
 | `MinUsefulTokens` | 200 | 低於此值就不再截斷，直接略過 |
 | `BudgetEnv` | `VIDORA_ASK_BUDGET_TOKENS` | 覆寫來源 |
 
-`BudgetTokens` 的規則是「非正整數等於未設定」：`"0"`、`"not-a-number"`、空字串、未設定全部
-回 8,000；下限是 `ReservedOutputTokens + 500 = 2,000`，所以 `VIDORA_ASK_BUDGET_TOKENS=1234`
-實際是 2,000，`context_limit` 是 500。明確傳入 `total = 0` 也走同一個下限。
+`BudgetTokens` 自 v1.58.9 起刻意偏離 Python 對照基準：`"0"`、`"not-a-number"`、空字串、未設定與
+明確的 `total <= 0` 全部回 0，表示**不設上限**（`Budget.Unlimited`），所有區段全文送出，
+`Total` 與 `ContextLimit` 回報 0。設定正整數時下限是 `ReservedOutputTokens + 500 = 2,000`，
+所以 `VIDORA_ASK_BUDGET_TOKENS=1234` 實際是 2,000，`context_limit` 是 500。供應商回應指出
+請求超過模型視窗時（`ai.IsContextOverflow`），以 `FallbackBudgetTokens` 重建縮短請求重試一次。
 
-`Allocate` 先滿足必要區段（按加入順序，超出就截斷並記 `shortened`），再按
+`Allocate` 在不設上限時保留全部區段（空白選用區段照舊不算）；有上限時先滿足必要區段（按加入
+順序，超出就截斷並記 `shortened`），再按
 `cues → transcript → summary → history → web` 的順序配選用區段；剩餘空間不夠 200 tokens 時
 直接 `omitted`，不會產生一句被切成兩半的提示。`dropped` 依同一個順序穩定排序，未知區段名稱
 排在最後（以既有順序為準），因此同一組輸入永遠得到同一份 `report`。

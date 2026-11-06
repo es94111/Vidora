@@ -41,7 +41,7 @@ func checkBudget(t *testing.T, want any) {
 	t.Run("constants", func(t *testing.T) {
 		compare(t, constants, map[string]any{
 			"chars_per_token":        ai.CharsPerToken,
-			"default_budget_tokens":  ai.DefaultBudgetTokens,
+			"fallback_budget_tokens": ai.FallbackBudgetTokens,
 			"reserved_output_tokens": ai.ReservedOutputTokens,
 			"min_useful_tokens":      ai.MinUsefulTokens,
 			"keep_order":             ai.KeepOrder,

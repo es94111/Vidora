@@ -1,6 +1,10 @@
 package ai
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
 
 // PlainError is a failure the operator can be shown as-is. It stands in for the
 // RuntimeError the Python service raised on the same paths.
@@ -9,6 +13,10 @@ type PlainError struct {
 	// Status is the provider's HTTP status when the failure came from a
 	// response rather than from the network; 0 means no response arrived.
 	Status int
+	// Overflow marks a request the provider refused for exceeding its model's
+	// window, so a caller may rebuild the prompt shorter and retry. Only the
+	// marker travels: the provider's body is never kept.
+	Overflow bool
 	// Info is operator-only diagnostic text surfaced through Detail; it never
 	// changes Message.
 	Info string
@@ -26,6 +34,25 @@ func (e *PlainError) HTTPStatus() int { return e.Status }
 
 func runtimeErrorf(format string, args ...any) error {
 	return &PlainError{Message: fmt.Sprintf(format, args...)}
+}
+
+// IsContextOverflow reports a failure that says the request was longer than
+// the model's window. Such a request may succeed rebuilt shorter.
+func IsContextOverflow(err error) bool {
+	if err == nil {
+		return false
+	}
+	var plain *PlainError
+	if errors.As(err, &plain) && plain.Overflow {
+		return true
+	}
+	text := strings.ToLower(err.Error())
+	for _, marker := range contextOverflowMarkers {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 // TranslationFormatError reports a translation reply that did not cover every

@@ -2,8 +2,8 @@
  "budget": {
   "cases": [
    {
-    "budget_tokens": 8000,
-    "context_limit": 6500,
+    "budget_tokens": 0,
+    "context_limit": 0,
     "dropped": [],
     "env": null,
     "kept": {},
@@ -24,8 +24,8 @@
     "used_tokens": 0
    },
    {
-    "budget_tokens": 2000,
-    "context_limit": 500,
+    "budget_tokens": 0,
+    "context_limit": 0,
     "dropped": [],
     "env": null,
     "kept": {},
@@ -76,8 +76,8 @@
     "used_tokens": 10
    },
    {
-    "budget_tokens": 8000,
-    "context_limit": 6500,
+    "budget_tokens": 0,
+    "context_limit": 0,
     "dropped": [],
     "env": "not-a-number",
     "kept": {
@@ -95,8 +95,8 @@
     "used_tokens": 10
    },
    {
-    "budget_tokens": 8000,
-    "context_limit": 6500,
+    "budget_tokens": 0,
+    "context_limit": 0,
     "dropped": [],
     "env": "0",
     "kept": {
@@ -305,7 +305,7 @@
   ],
   "constants": {
    "chars_per_token": 4,
-   "default_budget_tokens": 8000,
+   "fallback_budget_tokens": 8000,
    "keep_order": [
     "cues",
     "transcript",

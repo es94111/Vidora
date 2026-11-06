@@ -14,8 +14,9 @@ import (
 // to be an exact tokenizer.
 const CharsPerToken = 4
 
-// DefaultBudgetTokens is the request budget when the environment says nothing.
-const DefaultBudgetTokens = 8000
+// FallbackBudgetTokens is the cap a rebuilt request takes after the model
+// refuses an unbounded one for exceeding its context window.
+const FallbackBudgetTokens = 8000
 
 // ReservedOutputTokens keeps room for the answer itself; the context may never
 // take the whole window.
@@ -54,15 +55,20 @@ func EstimateTokens(text string) int {
 }
 
 // BudgetTokens reads the token budget of one request from the environment.
+// Zero means no cap: every part travels whole, and a model that refuses the
+// request for length gets one shorter rebuilt attempt instead. A cap below
+// ReservedOutputTokens + 500 is raised to that floor.
 func BudgetTokens(total *int) int {
-	value := DefaultBudgetTokens
+	value := 0
 	if total != nil {
 		value = *total
 	} else if raw := strings.TrimSpace(os.Getenv(BudgetEnv)); digits(raw) {
-		// A zero budget is not a budget, so it means “unset”.
 		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
 			value = parsed
 		}
+	}
+	if value <= 0 {
+		return 0
 	}
 	floor := ReservedOutputTokens + 500
 	if value < floor {
@@ -77,10 +83,12 @@ type DroppedPart struct {
 	Reason string `json:"reason"`
 }
 
-// Budget is the shared allowance of one request.
+// Budget is the shared allowance of one request. Total and ContextLimit report
+// 0 when the allowance is unbounded.
 type Budget struct {
 	Total         int
 	ContextLimit  int
+	Unlimited     bool
 	parts         map[string]budgetPart
 	kept          map[string]string
 	Dropped       []DroppedPart
@@ -93,14 +101,16 @@ type budgetPart struct {
 	required bool
 }
 
-// NewBudget builds the allowance of one request.
+// NewBudget builds the allowance of one request. A zero total is unbounded and
+// keeps every part whole.
 func NewBudget(total *int) *Budget {
 	value := BudgetTokens(total)
 	limit := value - ReservedOutputTokens
 	if limit < 0 {
 		limit = 0
 	}
-	return &Budget{Total: value, ContextLimit: limit, parts: map[string]budgetPart{}, kept: map[string]string{}}
+	return &Budget{Total: value, ContextLimit: limit, Unlimited: value == 0,
+		parts: map[string]budgetPart{}, kept: map[string]string{}}
 }
 
 // Add puts one part into the budget, replacing an earlier text of that name.
@@ -114,13 +124,24 @@ func (b *Budget) Add(name, text string, required bool) *Budget {
 
 // Allocate fits the parts into the budget and reports what was left out.
 //
-// Required parts are always kept and trimmed only when they alone are larger
-// than the whole request. Optional parts are kept in KeepOrder: one that fits
-// whole is kept, one that is too large is shortened to what is left, and one
-// with no room at all is left out.
+// An unbounded budget keeps every part whole. Otherwise required parts are
+// always kept and trimmed only when they alone are larger than the whole
+// request. Optional parts are kept in KeepOrder: one that fits whole is kept,
+// one that is too large is shortened to what is left, and one with no room at
+// all is left out.
 func (b *Budget) Allocate() map[string]string {
 	b.kept = map[string]string{}
 	b.Dropped = []DroppedPart{}
+	if b.Unlimited {
+		for _, name := range b.partOrderSeen {
+			part := b.parts[name]
+			if !part.required && part.text == "" {
+				continue
+			}
+			b.kept[name] = part.text
+		}
+		return b.kept
+	}
 	room := b.ContextLimit
 	for _, name := range b.partOrderSeen {
 		part := b.parts[name]

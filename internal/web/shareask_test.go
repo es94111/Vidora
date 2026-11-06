@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/es94111/vidora/internal/ai"
 	"github.com/es94111/vidora/internal/share"
 )
 
@@ -361,4 +362,49 @@ func TestShareFolderAskNeedsASelectedVideo(t *testing.T) {
 		t.Fatalf("activity rows = %d", count)
 	}
 	assertNoDisclosure(t, nested.Body.String())
+}
+
+// The shared question degrades the same way: one shorter rebuilt request after
+// a length refusal, with an operational notice and no policy error.
+func TestShareAskDegradesWhenTheModelRefusesLongRequest(t *testing.T) {
+	provider, calls := refuseOnceProvider(t)
+	fixture := newShareServer(t)
+	videoID := fixture.seedVideo()
+	seedLongTranscript(t, fixture, videoID)
+	fixture.server.environment = map[string]string{
+		"VIDORA_CHAT_API_KEY":  "test-key",
+		"VIDORA_CHAT_BASE_URL": provider.URL,
+	}
+	token := fixture.shareLink(share.VideoScope(videoID), map[string]any{"allow_ai": true})
+	view, _ := openShareView(t, fixture, token, `{}`)
+
+	ask := fixture.do(http.MethodPost, "/s/"+token+"/ai",
+		`{"question":"請簡介這部影片的核心內容與重點","request_id":"request-degrade","snapshot_time_ms":0}`,
+		map[string]string{share.ViewCookie: view})
+	if ask.Code != http.StatusOK {
+		t.Fatalf("ask = %d %s", ask.Code, ask.Body.String())
+	}
+	assertNoDisclosure(t, ask.Body.String())
+	payload := map[string]any{}
+	if err := json.Unmarshal(ask.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode reply: %v", err)
+	}
+	if payload["answer"] != "簡介完成" {
+		t.Fatalf("answer = %v", payload["answer"])
+	}
+	notice, _ := payload["notice"].(string)
+	if !strings.Contains(notice, "已自動縮短後重試") {
+		t.Fatalf("notice = %q", notice)
+	}
+	count, sizes := calls()
+	if count != 2 {
+		t.Fatalf("provider calls = %d, want 2", count)
+	}
+	if len(sizes) != 2 || sizes[1] >= sizes[0] {
+		t.Fatalf("payload sizes = %v, the rebuilt request must send less", sizes)
+	}
+	turn, _ := payload["context"].(map[string]any)
+	if turn["budget_tokens"] != float64(ai.FallbackBudgetTokens) {
+		t.Fatalf("budget_tokens = %v", turn["budget_tokens"])
+	}
 }

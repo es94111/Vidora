@@ -61,6 +61,41 @@ func RetryAfter(header, body string) *float64 {
 	return &limited
 }
 
+// contextOverflowMarkers are the provider phrases that mean the request was
+// longer than the model's window.
+var contextOverflowMarkers = []string{
+	"context_length_exceeded",
+	"context length",
+	"context window",
+	"too many tokens",
+	"token limit",
+	"prompt is too long",
+	"prompt too long",
+	"input is too long",
+	"reduce the length",
+	"maximum number of tokens",
+	"input token count",
+	"exceeds the maximum",
+	"request too large",
+	"payload too large",
+}
+
+// looksLikeContextOverflow scans a refused response for the phrases that mean
+// the request was too long for the model. Only the answer matters; the body is
+// not kept.
+func looksLikeContextOverflow(body []byte) bool {
+	if len(body) > 8192 {
+		body = body[:8192]
+	}
+	text := strings.ToLower(string(body))
+	for _, marker := range contextOverflowMarkers {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // HTTPErrorText explains a rejected request without repeating the provider
 // body, which is never kept.
 func HTTPErrorText(code int) string {
@@ -105,7 +140,13 @@ func Open(client Doer, request *http.Request, timeoutSeconds float64, retry bool
 				wait = RetryAfter(response.Header.Get("Retry-After"), string(response.Body))
 			}
 			if !retryable || nextHTTP >= len(httpDelays) {
-				return HTTPResponse{}, &PlainError{Message: HTTPErrorText(response.Status), Status: response.Status}
+				failure := &PlainError{Message: HTTPErrorText(response.Status), Status: response.Status}
+				if response.Status == http.StatusRequestEntityTooLarge || looksLikeContextOverflow(response.Body) {
+					// The body only tells a request past the model's window apart,
+					// then is discarded like every provider body.
+					failure.Overflow = true
+				}
+				return HTTPResponse{}, failure
 			}
 			delay := httpDelays[nextHTTP]
 			nextHTTP++
