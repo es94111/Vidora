@@ -456,7 +456,11 @@ func (s *Service) uploadFile(ctx context.Context, folderID, name, mime string, s
 	if err != nil {
 		return "", err
 	}
+	startPayload, _ := io.ReadAll(start.Body)
 	start.Body.Close()
+	if start.StatusCode < 200 || start.StatusCode > 299 {
+		return "", apiError(start.StatusCode, startPayload)
+	}
 	location := start.Header.Get("Location")
 	if location == "" {
 		return "", errors.New("Google Drive 未回傳上傳位置。")
@@ -517,7 +521,9 @@ func (s *Service) uploadFile(ctx context.Context, folderID, name, mime string, s
 
 // Sync copies queued originals and subtitles into per-video folders when named.
 // Files already recorded at the same size and checksum are skipped; failures
-// are recorded per file and never abort the run.
+// are recorded per file and never abort the run. A remembered Drive id that
+// now answers 404 heals within the run: a vanished backup folder is recreated
+// and a vanished cloud copy is re-uploaded; the backup still never deletes.
 func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(SyncReport)) (SyncReport, error) {
 	report := SyncReport{Total: len(files), Progress: SyncProgress{Total: len(files)}}
 	mark := func() {
@@ -591,6 +597,22 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 				folderID = cached
 			} else {
 				folderID, err = s.FindOrCreateChildFolder(ctx, stored.FolderID, file.FolderName)
+				if isNotFound(err) {
+					// The remembered backup folder is gone (deleted in Drive or
+					// created outside this grant's visibility). Re-resolve the
+					// root once and retry, so one dead id cannot fail every file.
+					videoFolders = make(map[string]string)
+					stored.FolderID = ""
+					folderID, err = s.FindOrCreateFolder(ctx, DefaultFolderName)
+					if err != nil {
+						return report, err
+					}
+					stored.FolderID = folderID
+					if err := s.saveSettings(ctx, stored); err != nil {
+						return report, err
+					}
+					folderID, err = s.FindOrCreateChildFolder(ctx, stored.FolderID, file.FolderName)
+				}
 				if err != nil {
 					failFile(err)
 					continue
@@ -601,8 +623,14 @@ func (s *Service) Sync(ctx context.Context, files []SyncFile, progress func(Sync
 
 		if driveID != "" && file.FolderName != "" {
 			if err := s.MoveFileToFolder(ctx, driveID, folderID); err != nil {
-				failFile(err)
-				continue
+				if !isNotFound(err) {
+					failFile(err)
+					continue
+				}
+				// The remembered Drive copy is gone (deleted or trashed in
+				// Drive). Forget the dead id and re-upload below; the backup
+				// still never deletes and simply re-creates the vanished copy.
+				driveID = ""
 			}
 		}
 		if rowFound && status == "synced" && size == file.Size && checksum == file.Checksum && driveID != "" {
@@ -837,6 +865,44 @@ func (s *Service) do(ctx context.Context, method, target string, body func() (io
 	return nil, errors.New("Google 憑證遭拒，請重新連接 Google 帳號。")
 }
 
+// APIError is one non-2xx Google Drive response. A 404 means a remembered id
+// (the backup folder or an uploaded file) no longer exists, which the sync
+// recovers from instead of failing every later run against the dead id.
+type APIError struct {
+	StatusCode int
+	Reason     string
+}
+
+func (e *APIError) Error() string {
+	if e.Reason != "" {
+		return fmt.Sprintf("Google Drive 要求失敗（HTTP %d）：%s。", e.StatusCode, e.Reason)
+	}
+	return fmt.Sprintf("Google Drive 要求失敗（HTTP %d）。", e.StatusCode)
+}
+
+// isNotFound reports whether err is a Drive 404 for a remembered id.
+func isNotFound(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound
+}
+
+// apiError keeps Google's own reason text when the body carries one, so the
+// admin sees why the request failed, not just the status code.
+func apiError(status int, payload []byte) *APIError {
+	apiErr := &APIError{StatusCode: status}
+	var wire struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(payload, &wire) == nil {
+		reason := strings.TrimSpace(wire.Error.Message)
+		reason = strings.NewReplacer("\n", " ", "\r", " ").Replace(reason)
+		apiErr.Reason = strings.TrimRight(truncate(reason, 200), ".。 ")
+	}
+	return apiErr
+}
+
 // doJSON performs one JSON request against the API surface.
 func (s *Service) doJSON(ctx context.Context, method, target string, body any,
 	contentType string, out any) error {
@@ -855,7 +921,7 @@ func (s *Service) doJSON(ctx context.Context, method, target string, body any,
 	defer response.Body.Close()
 	raw, _ := io.ReadAll(response.Body)
 	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return fmt.Errorf("Google Drive 要求失敗（HTTP %d）。", response.StatusCode)
+		return apiError(response.StatusCode, raw)
 	}
 	if out != nil {
 		return json.Unmarshal(raw, out)

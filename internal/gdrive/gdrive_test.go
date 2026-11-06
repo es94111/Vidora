@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,13 +41,14 @@ type stubGoogle struct {
 	uploadParents  [][]string
 	uploadNames    []string
 	uploadIDs      []string
-	fileParents    map[string][]string
 	uploadStarts   int
+	fileParents    map[string][]string
+	deadParents    map[string]bool
 }
 
 func newStubGoogle(t *testing.T) *stubGoogle {
 	t.Helper()
-	stub := &stubGoogle{fileParents: make(map[string][]string)}
+	stub := &stubGoogle{fileParents: make(map[string][]string), deadParents: make(map[string]bool)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
@@ -88,8 +90,16 @@ func newStubGoogle(t *testing.T) *stubGoogle {
 				return
 			}
 			stub.mu.Lock()
-			stub.folderCreated++
+			deadParent := len(metadata.Parents) > 0 && stub.deadParents[metadata.Parents[0]]
+			if !deadParent {
+				stub.folderCreated++
+			}
 			stub.mu.Unlock()
+			if deadParent {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = fmt.Fprintf(w, `{"error":{"code":404,"message":"File not found: %s"}}`, metadata.Parents[0])
+				return
+			}
 			id := "folder-1"
 			if len(metadata.Parents) > 0 {
 				id = "folder-child"
@@ -130,6 +140,11 @@ func newStubGoogle(t *testing.T) *stubGoogle {
 		fileID := strings.TrimPrefix(r.URL.Path, "/drive/v3/files/")
 		stub.mu.Lock()
 		defer stub.mu.Unlock()
+		if _, known := stub.fileParents[fileID]; !known {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprintf(w, `{"error":{"code":404,"message":"File not found: %s"}}`, fileID)
+			return
+		}
 		switch r.Method {
 		case http.MethodGet:
 			_ = json.NewEncoder(w).Encode(map[string][]string{"parents": stub.fileParents[fileID]})
@@ -499,6 +514,104 @@ func TestSyncReuploadsSameSizeSubtitleWhenContentChanges(t *testing.T) {
 	defer stub.mu.Unlock()
 	if stub.uploadStarts != 2 {
 		t.Fatalf("upload starts = %d, want 2", stub.uploadStarts)
+	}
+}
+
+func TestSyncRecreatesBackupFolderWhenRememberedRootVanishes(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, clock := testService(t, stub)
+	ctx := context.Background()
+	// The registry remembers a backup folder Drive no longer knows: the run
+	// must mint a fresh root and keep uploading instead of failing every file.
+	stub.mu.Lock()
+	stub.deadParents["ghost-folder"] = true
+	stub.mu.Unlock()
+	if err := service.saveSettings(ctx, settings{
+		Email: "owner@example.test", FolderID: "ghost-folder",
+		Tokens: mustSeal(t, service, tokensJSON(Tokens{
+			AccessToken: "access-token", RefreshToken: "refresh-token", ExpiresAt: clock().Add(time.Hour),
+		})),
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	file := SyncFile{
+		MediaKey: "video-1", VideoID: "video-1", FolderName: "clip-video-1", Name: "clip.mp4",
+		Content: []byte("video content"), ContentType: "video/mp4", Size: int64(len("video content")),
+	}
+	report, err := service.Sync(ctx, []SyncFile{file}, nil)
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if report.Uploaded != 1 || report.Failed != 0 {
+		t.Fatalf("report = %+v, want one healed upload", report)
+	}
+	status, err := service.Status(ctx)
+	if err != nil || status.FolderID != "folder-1" {
+		t.Fatalf("backup folder = %q, %v; want the recreated root", status.FolderID, err)
+	}
+	stub.mu.Lock()
+	defer stub.mu.Unlock()
+	if parents := stub.fileParents[stub.uploadIDs[0]]; len(parents) != 1 || parents[0] != "folder-child" {
+		t.Fatalf("upload parents = %v, want [folder-child]", parents)
+	}
+}
+
+func TestSyncReuploadsWhenRememberedDriveCopyVanishes(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, _ := testService(t, stub)
+	ctx := context.Background()
+	if _, err := service.ConnectSeeded(ctx); err != nil {
+		t.Fatalf("seed connection: %v", err)
+	}
+	file := SyncFile{
+		MediaKey: "video-1", VideoID: "video-1", FolderName: "clip-video-1", Name: "clip.mp4",
+		Content: []byte("video content"), ContentType: "video/mp4", Size: int64(len("video content")),
+	}
+	first, err := service.Sync(ctx, []SyncFile{file}, nil)
+	if err != nil || first.Uploaded != 1 {
+		t.Fatalf("initial backup = %+v, %v", first, err)
+	}
+	stub.mu.Lock()
+	delete(stub.fileParents, stub.uploadIDs[0]) // the cloud copy is gone
+	stub.mu.Unlock()
+
+	second, err := service.Sync(ctx, []SyncFile{file}, nil)
+	if err != nil || second.Uploaded != 1 || second.Failed != 0 {
+		t.Fatalf("vanished copy must re-upload = %+v, %v", second, err)
+	}
+	stub.mu.Lock()
+	defer stub.mu.Unlock()
+	if stub.uploadStarts != 2 {
+		t.Fatalf("uploads = %d, want the vanished copy re-uploaded", stub.uploadStarts)
+	}
+}
+
+func TestDriveAPIErrorCarriesGoogleReason(t *testing.T) {
+	stub := newStubGoogle(t)
+	service, clock := testService(t, stub)
+	ctx := context.Background()
+	stub.mu.Lock()
+	stub.deadParents["ghost-folder"] = true
+	stub.mu.Unlock()
+	if err := service.saveSettings(ctx, settings{
+		Email: "owner@example.test",
+		Tokens: mustSeal(t, service, tokensJSON(Tokens{
+			AccessToken: "access-token", ExpiresAt: clock().Add(time.Hour),
+		})),
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	_, err := service.FindOrCreateChildFolder(ctx, "ghost-folder", "clip-video-1")
+	if err == nil {
+		t.Fatal("creating a folder under a vanished parent must fail")
+	}
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusNotFound {
+		t.Fatalf("error = %v, want a typed HTTP 404", err)
+	}
+	if !strings.Contains(err.Error(), "HTTP 404") || !strings.Contains(err.Error(), "File not found") {
+		t.Fatalf("message = %q, want the status and Google's reason", err)
 	}
 }
 
