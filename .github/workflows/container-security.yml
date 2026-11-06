@@ -53,12 +53,12 @@ jobs:
           persist-credentials: false
 
       # credential helper 與 Docker 設定產生器（scripts/ci/docker-config-init.ts）都以
-      # TypeScript 提交，由 Node 內建型別剝離直接執行 .ts；固定 setup-node 24，
+      # TypeScript 提交，由 Node 內建型別剝離直接執行 .ts；固定 setup-node 26，
       # 不依賴 runner 自行安裝的 node 版本。
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "24"
+          node-version: "26"
 
       # Docker CLI 在 macOS 的預設憑證來源是登入鑰匙圈；由 launchd 啟動的 runner 沒有可互動的
       # session，鑰匙圈一上鎖，任何 pull 都會失敗（keychain cannot be accessed because the

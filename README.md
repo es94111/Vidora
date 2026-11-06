@@ -82,7 +82,7 @@ go run $vidora_build ./cmd/vidora-ciphercheck selfcheck
 go run $vidora_build ./cmd/vidora
 ```
 
-Go 伺服器只讀環境變數，不會載入 `.env`；`.env.example` 是給 Docker Compose 的 `env_file` 用的。前端執行檔 `static/*.js` 是編譯產物、**不入版控**：本機首次執行前（以及每次更新前端原始碼後）需另裝 Node 24，以 `cd frontend && npm ci && npm run build` 產生；缺少產物時伺服器仍會啟動，但頁面只會有靜態內容、沒有互動功能。開發前端時可改用 `npm run watch` 持續編譯。
+Go 伺服器只讀環境變數，不會載入 `.env`；`.env.example` 是給 Docker Compose 的 `env_file` 用的。前端執行檔 `static/*.js` 是編譯產物、**不入版控**：本機首次執行前（以及每次更新前端原始碼後）需另裝 Node 26，以 `cd frontend && npm ci && npm run build` 產生；缺少產物時伺服器仍會啟動，但頁面只會有靜態內容、沒有互動功能。開發前端時可改用 `npm run watch` 持續編譯。
 
 開啟 <http://127.0.0.1:8000> 瀏覽公開官網首頁，點選 **進入工作區**（`/workspace`）管理影片與開始學習。首頁沿用工作區的深色、青綠色風格，產品畫面為靜態示意，不會請求私人影片資料或載入媒體；不需要 JavaScript 也可閱讀功能介紹與進入工作區。應用程式預設繫結至 localhost，並將 SQLCipher 加密資料庫與媒體存放在 `./data` 下。**啟動前必須設定 `VIDORA_DATABASE_KEY`**，新安裝也不會自動產生金鑰；既有明碼資料請先依下方「明碼資料的停機轉換」處理。
 
@@ -247,7 +247,7 @@ VIDORA_TRUST_PROXY_CLIENT_IP=1
 
 ## 測試
 
-測試全部是 Go `testing` 與 Node 執行的 TypeScript 腳本，不再需要 Python。Go 測試使用 `httptest` 與用完即丟的 SQLCipher 資料庫，fixture 自動提供合成金鑰，不使用真實部署資料；測試不需要網路，AI、儲存與下載供應商都以模擬物件取代。前端測試需要在 `PATH` 中有 Node（22.18 以上、可直接執行 `.ts`；CI 固定 Node 24），缺少時 `go test` 會略過標記為需要 Node 的案例。原生 FTS5／JSON 支援由 `vidora-ciphercheck selfcheck` 驗證。
+測試全部是 Go `testing` 與 Node 執行的 TypeScript 腳本，不再需要 Python。Go 測試使用 `httptest` 與用完即丟的 SQLCipher 資料庫，fixture 自動提供合成金鑰，不使用真實部署資料；測試不需要網路，AI、儲存與下載供應商都以模擬物件取代。前端測試需要在 `PATH` 中有 Node（22.18 以上、可直接執行 `.ts`；CI 固定 Node 26），缺少時 `go test` 會略過標記為需要 Node 的案例。原生 FTS5／JSON 支援由 `vidora-ciphercheck selfcheck` 驗證。
 
 ```sh
 go test -tags 'sqlite_fts5 sqlite_json1' -count=1 ./...
@@ -343,7 +343,7 @@ CI、安全性掃描與發版共用固定的 uv `0.13.6`，與最近成功驗證
 
 服務是由最小環境啟動，工作需要的工具必須位於 runner 目錄 `.path` 檔案所列的 `PATH` 中（`gh`、`docker`、`git` 等；Homebrew 的 `/opt/homebrew/bin` 與 Docker CLI 所在的 `~/.docker/bin` 都不在預設 `PATH`）。修改 `.path` 或 `.env` 後要 `./svc.sh stop && ./svc.sh start` 才會生效。`gh` 由工作流程提供的 `GH_TOKEN` 認證，不需要在 runner 上登入。
 
-從 launchd 啟動的 runner 沒有可互動的登入 session，Docker CLI 在 macOS 的預設憑證來源又是登入鑰匙圈，鑰匙圈一旦上鎖，任何 `docker pull` 都會失敗於 `keychain cannot be accessed because the current session does not allow user interaction`。只在 `DOCKER_CONFIG` 裡留空的 `credsStore` 沒有用：CLI 找不到設定時會退回 darwin 內建的 `osxkeychain`，實測仍會呼叫 `docker-credential-osxkeychain`。因此 `docker-publish.yml` 與 `container-security.yml` 會先執行「Configure Docker client for CI」，用 `$RUNNER_TEMP` 建立 CI 專用的 `DOCKER_CONFIG` 與 `DOCKER_HOST`，再把 `scripts/ci/docker-credential-store.ts` 連同以 `docker-credential-osxkeychain` 為名的啟動 wrapper（sh 腳本，以 Node 24 直接執行該 .ts）放進 `PATH` 前面。這個檔案版 helper 遵守 Docker 的 helper 協定，查無憑證時回報 `credentials not found in native keychain` 讓 CLI 退回匿名拉取，`docker login` 則把憑證寫進 `$RUNNER_TEMP` 下的 `credentials.json`（權限 600），發佈時再從同一個檔案讀回。不會讀寫使用者的登入憑證或鑰匙圈，也不會修改原有 Docker 設定。
+從 launchd 啟動的 runner 沒有可互動的登入 session，Docker CLI 在 macOS 的預設憑證來源又是登入鑰匙圈，鑰匙圈一旦上鎖，任何 `docker pull` 都會失敗於 `keychain cannot be accessed because the current session does not allow user interaction`。只在 `DOCKER_CONFIG` 裡留空的 `credsStore` 沒有用：CLI 找不到設定時會退回 darwin 內建的 `osxkeychain`，實測仍會呼叫 `docker-credential-osxkeychain`。因此 `docker-publish.yml` 與 `container-security.yml` 會先執行「Configure Docker client for CI」，用 `$RUNNER_TEMP` 建立 CI 專用的 `DOCKER_CONFIG` 與 `DOCKER_HOST`，再把 `scripts/ci/docker-credential-store.ts` 連同以 `docker-credential-osxkeychain` 為名的啟動 wrapper（sh 腳本，以 Node 26 直接執行該 .ts）放進 `PATH` 前面。這個檔案版 helper 遵守 Docker 的 helper 協定，查無憑證時回報 `credentials not found in native keychain` 讓 CLI 退回匿名拉取，`docker login` 則把憑證寫進 `$RUNNER_TEMP` 下的 `credentials.json`（權限 600），發佈時再從同一個檔案讀回。不會讀寫使用者的登入憑證或鑰匙圈，也不會修改原有 Docker 設定。
 
 隔離 `DOCKER_CONFIG` 也會改變 CLI 外掛的搜尋路徑，因此這兩個工作流程會在切換設定前，從 `docker info` 的本機 CLI 外掛資訊取得已安裝 Buildx 的目錄，僅透過 `cliPluginsExtraDirs` 保留該搜尋路徑，不複製原設定的認證資訊。如此 `setup-buildx-action` 可直接使用 Docker Desktop 提供的 Buildx，不會因找不到外掛而額外下載版本清單。僅固定 Buildx 版本不足以避免這次問題：安裝動作在檢查二進位快取之前仍會查詢 release 資料。runner 應先確認 `docker buildx version` 可用；未預裝 Buildx 時，安裝動作仍需要正常的 HTTPS 下載連線，不能關閉憑證驗證。
 
@@ -381,7 +381,7 @@ docker run --name vidora --env-file .env -e VIDORA_HOST=0.0.0.0 -e VIDORA_DATA_D
 
 請透過 `VIDORA_PUBLIC_ORIGIN=https://你的主機` 的 HTTPS 代理網址存取，不要改成公開的 `-p 8000:8000`。容器內監聽 `0.0.0.0`，即使主機只發佈至回送位址，仍必須設定 `VIDORA_PUBLIC_ORIGIN` 與精確的 `VIDORA_TRUSTED_PROXIES`（應用程式實際看到的代理 peer IP／CIDR；若 peer 直接是 Cloudflare 邊緣，則改設 `VIDORA_TRUST_CLOUDFLARE_IPS=1`，見「選用：信任 Cloudflare 邊緣網段與 JA4」）；代理保留公開 Host 並覆寫 `X-Forwarded-Proto=https`，沒有不安全 LAN 例外。代理的讀取逾時（如 nginx 的 `proxy_read_timeout`）請設為至少 300 秒：Ask AI 與測試轉錄等單一請求最長等待 300 秒，被代理切斷會在介面顯示 HTTP 502／504。Google OAuth 不要求 Turnstile；未設定 Turnstile 時不啟用，若選擇啟用則需完整 site／secret key，也可用 `VIDORA_TURNSTILE_ENABLED=0` 在公開模式明確停用人機驗證。Docker healthcheck 僅使用容器內 `http://127.0.0.1:8000/healthz` 的直接回送靜態存活探針，不透過代理、也不代表登入／資料庫／AI 已就緒。`--env-file` 會傳入上述設定及資料庫金鑰；`.env` 不可放進資料磁碟區或備份。映像檔內含 FFmpeg、Deno 與靜態連結的 SQLCipher，支援兩種 Linux 架構。
 
-建置分成三個階段：Node 24 執行 `npm ci`、型別檢查與 `tsc` 產生前端產物；Go 階段以 `CGO_ENABLED=1` 與 `-tags 'sqlite_fts5 sqlite_json1'` 編譯 `vidora`、`vidora-archive`、`vidora-ciphercheck`、`vidora-updater` 與 `vidora-mcp`；執行階段保留這些執行檔、前端產物、FFmpeg、Deno，以及 yt-dlp 專用的 Python 虛擬環境（`yt-dlp` 本身仍需 Python，見「明碼資料的停機轉換」）。虛擬環境裝好 yt-dlp 後會移除 `pip` 與 `setuptools`：執行階段用不到它們，而 pip 內附的 `msgpack`、`urllib3` 與 `setuptools` 版本帶著未修補的 CVE，留著只會讓映像掃描永遠失敗；需要 `pip` 時請在該層之前使用。SQLCipher 由 CGO 靜態連結進執行檔，執行階段不需要額外的 libsqlcipher；建置時以隨機測試金鑰執行 `vidora-ciphercheck selfcheck`，確認 FTS5、JSON1、WAL 與明碼拒絕。容器以非 root 使用者 `vidora` 執行、資料目錄為 `/data`、連接埠 8000，healthcheck 以映像內的 Deno 執行 `fetch('http://127.0.0.1:8000/healthz')`（Deno 仍需保留給 yt-dlp 使用）；`vidora-updater -healthcheck` 只供 `compose.updates.yaml` 的更新服務探測自己的 `/status`，與應用程式 healthcheck 無關。
+建置分成三個階段：Node 26 執行 `npm ci`、型別檢查與 `tsc` 產生前端產物；Go 階段以 `CGO_ENABLED=1` 與 `-tags 'sqlite_fts5 sqlite_json1'` 編譯 `vidora`、`vidora-archive`、`vidora-ciphercheck`、`vidora-updater` 與 `vidora-mcp`；執行階段保留這些執行檔、前端產物、FFmpeg、Deno，以及 yt-dlp 專用的 Python 虛擬環境（`yt-dlp` 本身仍需 Python，見「明碼資料的停機轉換」）。虛擬環境裝好 yt-dlp 後會移除 `pip` 與 `setuptools`：執行階段用不到它們，而 pip 內附的 `msgpack`、`urllib3` 與 `setuptools` 版本帶著未修補的 CVE，留著只會讓映像掃描永遠失敗；需要 `pip` 時請在該層之前使用。SQLCipher 由 CGO 靜態連結進執行檔，執行階段不需要額外的 libsqlcipher；建置時以隨機測試金鑰執行 `vidora-ciphercheck selfcheck`，確認 FTS5、JSON1、WAL 與明碼拒絕。容器以非 root 使用者 `vidora` 執行、資料目錄為 `/data`、連接埠 8000，healthcheck 以映像內的 Deno 執行 `fetch('http://127.0.0.1:8000/healthz')`（Deno 仍需保留給 yt-dlp 使用）；`vidora-updater -healthcheck` 只供 `compose.updates.yaml` 的更新服務探測自己的 `/status`，與應用程式 healthcheck 無關。
 
 多架構建置：
 

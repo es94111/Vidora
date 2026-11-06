@@ -92,7 +92,7 @@ npm run watch   # 開發時持續編譯
   真實型別取代（遷移計畫書 v1.7），`npm run check:no-any` 防止回歸。
 - 倉庫內已無手寫 JavaScript：`.github/workflows/docker-publish.yml`、
   `container-security.yml` 內嵌的 `node -e` 片段改寫為 `scripts/ci/docker-config-init.ts`
-  （與 `docker-credential-store.ts`、`check-no-any.ts` 一樣由 Node 24 型別剝離直接執行，
+  （與 `docker-credential-store.ts`、`check-no-any.ts` 一樣由 Node 26 型別剝離直接執行，
   輸出與原片段逐位元組等價）。
 - 唯一剩下的 JavaScript 是 `static/*.js` 編譯產物——瀏覽器只能執行 JavaScript，HTML
   以傳統 `<script>` 載入，原始碼一律是 `frontend/src/*.ts`。Go 測試與
@@ -160,7 +160,7 @@ TypeScript。型別政策與 PR-05 相同：只加會被抹除的標註、動態
 輸出與原本逐位元組一致。
 
 - **執行不需要建置**：harness 由 Node 22.18+（23.6 起預設）的內建型別剝離直接執行
-  `.ts`；CI 與文件固定 Node 24。TypeScript 仍只負責型別檢查與瀏覽器端編譯，
+  `.ts`；CI 與文件固定 Node 26。TypeScript 仍只負責型別檢查與瀏覽器端編譯，
   不引入 bundler 或 runtime 依賴。
 - **型別檢查**：`npm run typecheck:node`（`frontend/tsconfig.node.json`，`strict` +
   `noEmit`）。沿用 `frontend/` 單一 npm 安裝；`typescript` 固定 `7.0.2`（npm
@@ -172,5 +172,5 @@ TypeScript。型別政策與 PR-05 相同：只加會被抹除的標註、動態
   `FRONTEND_HARNESS_SUITE_OK 18`；CI 以 `npm run typecheck:node` 加在建置之前守門。
 - **Docker credential helper**：工作流程把 `docker-credential-store.ts` 與一個名為
   `docker-credential-osxkeychain` 的 sh 啟動 wrapper（`exec node docker-credential-store.ts "$@"`）
-  一起放進 PATH；`actions/setup-node` 固定 Node 24，確保執行環境具備型別剝離能力，
+  一起放進 PATH；`actions/setup-node` 固定 Node 26，確保執行環境具備型別剝離能力，
   不依賴 runner 自裝的舊版 node。

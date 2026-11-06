@@ -2,7 +2,7 @@
 # TypeScript frontend. The Python image that shipped until v1.45.0 was removed
 # by the PR-13 cutover; see docs/migration/cutover.md.
 ARG DENO_VERSION=2.9.8
-ARG NODE_VERSION=24
+ARG NODE_VERSION=26
 ARG GO_VERSION=1.27
 
 FROM denoland/deno:bin-${DENO_VERSION} AS deno

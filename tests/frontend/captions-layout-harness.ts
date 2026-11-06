@@ -412,7 +412,7 @@ try {
   assert.ok(ready, "Local caption fixture should load");
   const result = await cdp("Runtime.evaluate", { expression: `(${layoutChecks})(${JSON.stringify(schema)})`,
     awaitPromise: true, returnByValue: true, userGesture: true }) as CaptionsLayoutChecksRun;
-  assert.ok(!result.exceptionDetails, result.exceptionDetails?.exception?.description || result.exceptionDetails?.text);
+  assert.ok(!result.exceptionDetails, result.exceptionDetails?.exception?.description || result.exceptionDetails?.text || "Runtime.evaluate failed");
   const wrapperPointResult = await cdp("Runtime.evaluate", { expression: `(() => {
     const view = captionWrapperFixture;
     globalThis.captionWrapperFullscreenError = null;
@@ -441,7 +441,7 @@ try {
     delete globalThis.captionWrapperFixture;
     return true;
   })()`, awaitPromise: true, returnByValue: true });
-  assert.ok(!wrapperFullscreen.exceptionDetails, wrapperFullscreen.exceptionDetails?.exception?.description || wrapperFullscreen.exceptionDetails?.text);
+  assert.ok(!wrapperFullscreen.exceptionDetails, wrapperFullscreen.exceptionDetails?.exception?.description || wrapperFullscreen.exceptionDetails?.text || "Runtime.evaluate failed");
   assert.equal(wrapperFullscreen.result!.value, true, "wrapper fullscreen checks should complete");
   result.result.value.push("actual wrapper fullscreen");
   await cdp("DOM.enable"); await cdp("CSS.enable");
@@ -485,7 +485,7 @@ try {
     }
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   })()`, awaitPromise: true });
-  assert.ok(!nativeResize.exceptionDetails, nativeResize.exceptionDetails?.exception?.description);
+  assert.ok(!nativeResize.exceptionDetails, nativeResize.exceptionDetails?.exception?.description || "Runtime.evaluate failed");
   await nativeBounds("letterboxed native short caption", 1);
   result.result.value.push("letterboxed native short caption painted bounds");
   const nativeFullscreen = await cdp("Runtime.evaluate", { expression: `(async () => {
@@ -515,7 +515,7 @@ try {
     await new Promise(resolve => setTimeout(resolve, 1100));
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   })()`, awaitPromise: true });
-  assert.ok(!portrait.exceptionDetails, portrait.exceptionDetails?.exception?.description);
+  assert.ok(!portrait.exceptionDetails, portrait.exceptionDetails?.exception?.description || "Runtime.evaluate failed");
   for (let alignment = 1; alignment <= 9; alignment += 1) {
     const aligned = await cdp("Runtime.evaluate", { expression: `(async () => {
       const native = captionNativeFixture;
@@ -525,7 +525,7 @@ try {
       }
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     })()`, awaitPromise: true });
-    assert.ok(!aligned.exceptionDetails, aligned.exceptionDetails?.exception?.description);
+    assert.ok(!aligned.exceptionDetails, aligned.exceptionDetails?.exception?.description || "Runtime.evaluate failed");
     await nativeBounds(`native portrait picture, alignment ${alignment}`, 2);
   }
   result.result.value.push("native portrait picture painted bounds, all nine alignments");

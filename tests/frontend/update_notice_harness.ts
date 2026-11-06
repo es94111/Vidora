@@ -23,7 +23,7 @@ type UpdateNoticeTestStorage = {
   removeItem(key: string): void;
 };
 type UpdateNoticeTestCrypto = {
-  subtle: { digest(algorithm: string, data: Uint8Array): Promise<ArrayBuffer> };
+  subtle: { digest(algorithm: string, data: BufferSource): Promise<ArrayBuffer> };
   randomUUID?(): string;
 };
 type UpdateNoticeTestFetchOptions = {

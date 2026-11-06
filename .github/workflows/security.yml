@@ -38,7 +38,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "24"
+          node-version: "26"
           package-manager-cache: false
 
       # govulncheck 只回報「實際被呼叫到」的漏洞，因此不必為了它壓低敏銳度。
