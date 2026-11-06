@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"strings"
 )
 
 var errMailUnavailable = newError(StatusUnavailable,
@@ -12,6 +13,10 @@ var errMailUnavailable = newError(StatusUnavailable,
 
 // NotifyFolderChanges emails the selected change records to the selected
 // recipients.
+//
+// The notification audience may never exceed the viewing audience: when the
+// link names an allowlist, every recipient must already be on it. An empty
+// allowlist is an open link, where the owner may address anyone.
 //
 // Every event/recipient pair is claimed as "attempted" before SMTP runs, and an
 // attempt that fails is recorded as "unknown" rather than retried: the server may
@@ -45,6 +50,20 @@ func (s *Service) NotifyFolderChanges(ctx context.Context, folderID, shareID, ow
 		}
 		if !found {
 			return newError(StatusNotFound, "找不到這個分享連結。")
+		}
+		// Enforced here, inside the transaction and before any delivery row is
+		// claimed, so a settings change cannot widen the audience mid-request
+		// and the SMTP relay can only be aimed at addresses the share trusts.
+		if allowed, ok := decodeEmails(textOf(current["allowed_emails_json"])); ok && len(allowed) > 0 {
+			vetted := make(map[string]bool, len(allowed))
+			for _, address := range allowed {
+				vetted[strings.ToLower(address)] = true
+			}
+			for _, recipient := range recipients {
+				if !vetted[recipient] {
+					return newError(StatusBadRequest, "通知收件者必須是此分享的指定觀看者。")
+				}
+			}
 		}
 		changes := make([]row, 0, len(ids))
 		for _, changeID := range ids {
@@ -105,7 +124,6 @@ func (s *Service) NotifyFolderChanges(ctx context.Context, folderID, shareID, ow
 			}
 			jobs = append(jobs, job{recipient: recipient, changes: pending})
 		}
-		_ = current
 		return nil
 	})
 	if err != nil {

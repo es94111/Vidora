@@ -15,6 +15,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -247,7 +248,8 @@ func (s *Service) Connect(ctx context.Context, state, code, redirectURI string) 
 	if err != nil {
 		return Status{}, err
 	}
-	if stored.ConnectKey == "" || state == "" || state != stored.ConnectKey ||
+	if stored.ConnectKey == "" || state == "" ||
+		subtle.ConstantTimeCompare([]byte(state), []byte(stored.ConnectKey)) != 1 ||
 		s.now().After(stored.ConnectDue) {
 		return Status{}, errors.New("Google 連線狀態驗證失敗，請從後台重新連接。")
 	}

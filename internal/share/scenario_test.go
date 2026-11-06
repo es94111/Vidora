@@ -854,6 +854,63 @@ func TestNotifyFolderChangesRecordsUnknownOnTransportFailure(t *testing.T) {
 	}
 }
 
+func TestNotifyFolderChangesStaysInsideTheAllowlist(t *testing.T) {
+	h := newHarness(t)
+	folder := h.seedFolder(testOwner, "Series")
+	first := h.seedVideo(testOwner, "Episode one")
+	second := h.seedVideo(testOwner, "Episode two")
+	h.addToFolder(first, folder, testOwner)
+	h.addToFolder(second, folder, testOwner)
+	created, _ := h.create(FolderScope(folder), map[string]any{
+		"video_ids":      []any{first},
+		"allowed_emails": []any{"Guest@Example.NET"},
+	})
+	shareID := textOf(created["id"])
+	if _, err := h.share.UpdateSelection(h.ctx, folder, shareID, testOwner,
+		[]any{first, second}, nil); err != nil {
+		t.Fatalf("update selection: %v", err)
+	}
+	changeID := intOf(h.changes(shareID)[0]["id"])
+	mailer := &recordingMailer{}
+	h.share.SetMailer(mailer)
+
+	// A recipient outside the link's allowlist is refused before anything is
+	// claimed or sent: the notification audience may never exceed the audience
+	// allowed to view the link.
+	_, err := h.share.NotifyFolderChanges(h.ctx, folder, shareID, testOwner, map[string]any{
+		"change_ids": []any{changeID},
+		"recipients": []any{"stranger@example.net"},
+	})
+	expectStatus(t, err, StatusBadRequest, "通知收件者必須是此分享的指定觀看者。")
+	if count := h.rowCount(
+		"SELECT COUNT(*) FROM share_change_deliveries WHERE change_id = ?", changeID); count != 0 {
+		t.Fatalf("a refused request claimed %d deliveries", count)
+	}
+	// One stray address vetoes the whole request, even beside a valid one.
+	_, err = h.share.NotifyFolderChanges(h.ctx, folder, shareID, testOwner, map[string]any{
+		"change_ids": []any{changeID},
+		"recipients": []any{"guest@example.net", "stranger@example.net"},
+	})
+	expectStatus(t, err, StatusBadRequest, "通知收件者必須是此分享的指定觀看者。")
+	if mailer.sent != 0 {
+		t.Fatalf("mailer was called %d times for refused recipients", mailer.sent)
+	}
+	// The allowlisted address — matched case-insensitively, like Google
+	// sign-in does — still receives the notification.
+	delivered, err := h.share.NotifyFolderChanges(h.ctx, folder, shareID, testOwner, map[string]any{
+		"change_ids": []any{changeID},
+		"recipients": []any{"guest@example.net"},
+	})
+	if err != nil {
+		t.Fatalf("notify allowlisted recipient: %v", err)
+	}
+	entries, _ := delivered["deliveries"].([]map[string]any)
+	if len(entries) != 1 || textOf(entries[0]["status"]) != "sent" || mailer.sent != 1 {
+		t.Fatalf("deliveries = %v, sends = %d, want one sent delivery",
+			delivered["deliveries"], mailer.sent)
+	}
+}
+
 // recordingMailer counts messages and can simulate a broken transport.
 type recordingMailer struct {
 	sent int
