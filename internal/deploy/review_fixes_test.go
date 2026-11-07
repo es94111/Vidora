@@ -257,3 +257,27 @@ func TestResumeRefusesUnknownPhases(t *testing.T) {
 		t.Fatalf("unknown-phase resume touched containers: %v", stager.calls)
 	}
 }
+
+// TestAdoptBootstrapsTheFirstActive pins the onboarding verb (plan PR-12): it
+// records the first active with a committed journal and hands over roles, and
+// refuses to run over an open transaction.
+func TestAdoptBootstrapsTheFirstActive(t *testing.T) {
+	c, stager := newUpdateController(t, map[string]int{"green": 0})
+	journal, err := c.Adopt(ColourBlue, stager)
+	if err != nil || journal == nil || journal.Phase != PhaseCommitted ||
+		journal.From != ColourBlue || journal.To != ColourBlue {
+		t.Fatalf("adopt = %+v, %v", journal, err)
+	}
+	if got := joinCalls(stager.calls); got != "signal:vidora-blue:SIGUSR2|signal:vidora-green:SIGUSR1" {
+		t.Fatalf("role signals = %s", got)
+	}
+
+	// An open transaction blocks adoption.
+	open := NewTransaction("open", ColourBlue, ColourGreen, "a", "b")
+	if err := c.Journal.Save(open); err != nil {
+		t.Fatalf("seed open: %v", err)
+	}
+	if _, err := c.Adopt(ColourBlue, stager); !errors.Is(err, ErrTransactionOpen) {
+		t.Fatalf("adopt over an open transaction = %v, want ErrTransactionOpen", err)
+	}
+}

@@ -54,6 +54,17 @@ func main() {
 			fatal(err)
 		}
 		fmt.Print(report.Render())
+	case "adopt":
+		if len(os.Args) < 3 {
+			usage()
+		}
+		journal, err := controller.Adopt(os.Args[2], stager)
+		if journal != nil {
+			fmt.Printf("已登記現役顏色 %s（交易 %s）\n", journal.From, journal.TxnID)
+		}
+		if err != nil {
+			fatal(err)
+		}
 	case "resume":
 		journal, err := controller.Resume(stager, hooks)
 		if journal != nil {
@@ -209,7 +220,7 @@ func envOr(name, fallback string) string {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "用法：vidora-deploy status|recover|resume|update <image>|check <image>")
+	fmt.Fprintln(os.Stderr, "用法：vidora-deploy status|recover|resume|adopt <colour>|update <image>|check <image>")
 	os.Exit(2)
 }
 

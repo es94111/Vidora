@@ -469,6 +469,42 @@ func (c *Controller) beginLocked(from, to, fromImage, toImage string, verdict Ch
 	return journal, nil
 }
 
+// Adopt bootstraps the journal for a stack that predates the controller — the
+// onboarding path (plan PR-12): it names the first active colour with an
+// already-committed record and re-establishes the role handover. Refuses while
+// a transaction is open.
+func (c *Controller) Adopt(colour string, stager Stager) (*Journal, error) {
+	if colour != ColourBlue && colour != ColourGreen {
+		return nil, fmt.Errorf("未知的顏色 %q", colour)
+	}
+	release, err := c.Lock.Acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	existing, err := c.Journal.Load()
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil && !TerminalPhase(existing.Phase) {
+		return nil, ErrTransactionOpen
+	}
+	adopted := NewTransaction(NewTxnID(), colour, colour, "", "")
+	if state, err := InspectColour(c.Engine, c.Settings.container(colour)); err == nil {
+		adopted.FromImage = state.Image
+		adopted.ToImage = state.Image
+	}
+	if err := adopted.Transition(PhaseCommitted); err != nil {
+		return nil, err
+	}
+	if err := c.Journal.Save(adopted); err != nil {
+		return nil, err
+	}
+	report, _ := c.reconcileUnlocked()
+	c.syncRoles(stager, colour, report)
+	return adopted, nil
+}
+
 // Finish records a terminal outcome with its error, if any.
 func (c *Controller) Finish(journal *Journal, phase, lastError string) error {
 	release, err := c.Lock.Acquire()
