@@ -31,11 +31,15 @@ func TestProviderGolden(t *testing.T) {
 		"language_from_tag":      checkLanguageFromTag,
 		"is_gemini":              checkIsGemini,
 		"is_meta":                checkIsMeta,
+		"is_mai":                 checkIsMAI,
 		"is_gemini_model":        checkIsGeminiModel,
 		"is_meta_model":          checkIsMetaModel,
+		"is_mai_model":           checkIsMAIModel,
 		"is_live_model":          checkIsLiveModel,
 		"transcription_protocol": checkTranscriptionProtocol,
 		"live_urls":              checkLiveURLs,
+		"mai_urls":               checkMAIURLs,
+		"mai_language":           checkMAILanguage,
 		"vision":                 checkVision,
 		"correction_passes":      checkCorrectionPasses,
 	}
@@ -185,6 +189,14 @@ func checkProviderConstants(t *testing.T, want any) {
 		"gemini_chat_model":            ai.GeminiChatModel,
 		"gemini_transcription_model":   ai.GeminiTranscriptionModel,
 		"meta_transcription_model":     ai.MetaTranscriptionModel,
+		"mai_host":                     ai.MAIHost,
+		"mai_transcription_model":      ai.MAITranscriptionModel,
+		"mai_realtime_path":            ai.MAIRealtimePath,
+		"mai_chunk_bytes":              ai.MAIChunkBytes,
+		"mai_silence_peak":             ai.MAISilencePeak,
+		"mai_commit_silence_seconds":   ai.MAICommitSilenceSeconds,
+		"mai_commit_max_seconds":       ai.MAICommitMaxSeconds,
+		"mai_language_codes":           ai.MAILanguageCodes,
 		"gemini_openai_suffix":         ai.GeminiOpenAISuffix,
 		"gemini_base_version":          ai.GeminiBaseVersion,
 		"gemini_live_path":             ai.GeminiLivePath,
@@ -317,6 +329,13 @@ func checkIsMeta(t *testing.T, want any) {
 	}
 }
 
+func checkIsMAI(t *testing.T, want any) {
+	for _, item := range mustSlice(t, want) {
+		fields := mustMap(t, item)
+		compareJSON(t, mustMap(t, fields["outcome"])["value"], ai.IsMAI(stringField(t, fields, "base_url")))
+	}
+}
+
 func checkIsGeminiModel(t *testing.T, want any) {
 	for _, item := range mustSlice(t, want) {
 		fields := mustMap(t, item)
@@ -328,6 +347,13 @@ func checkIsMetaModel(t *testing.T, want any) {
 	for _, item := range mustSlice(t, want) {
 		fields := mustMap(t, item)
 		compareJSON(t, mustMap(t, fields["outcome"])["value"], ai.IsMetaModel(stringField(t, fields, "model")))
+	}
+}
+
+func checkIsMAIModel(t *testing.T, want any) {
+	for _, item := range mustSlice(t, want) {
+		fields := mustMap(t, item)
+		compareJSON(t, mustMap(t, fields["outcome"])["value"], ai.IsMAIModel(stringField(t, fields, "model")))
 	}
 }
 
@@ -357,6 +383,25 @@ func checkLiveURLs(t *testing.T, want any) {
 		}
 		compareJSON(t, mustMap(t, fields["outcome"])["value"],
 			ai.GeminiLiveURLs(roots, stringField(t, fields, "api_key")))
+	}
+}
+
+func checkMAIURLs(t *testing.T, want any) {
+	previous := ai.InContainer
+	ai.InContainer = func() bool { return false }
+	t.Cleanup(func() { ai.InContainer = previous })
+	for _, item := range mustSlice(t, want) {
+		fields := mustMap(t, item)
+		compareJSON(t, mustMap(t, fields["outcome"])["value"],
+			ai.MAIRealtimeURLs(stringField(t, fields, "base_url")))
+	}
+}
+
+func checkMAILanguage(t *testing.T, want any) {
+	for _, item := range mustSlice(t, want) {
+		fields := mustMap(t, item)
+		compareJSON(t, mustMap(t, fields["outcome"])["value"],
+			ai.MAILanguageCode(stringField(t, fields, "language")))
 	}
 }
 

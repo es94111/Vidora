@@ -268,7 +268,7 @@ func NormalizeClip(start, end float64, transcription any) ([]any, string, error)
 		return nil, "", fmt.Errorf("轉錄結果格式不正確：%T", transcription)
 	}
 	detected := strings.ToLower(pyText(payload["language"]))
-	clipSegments, _ := payload["segments"].([]any)
+	clipSegments := segmentList(payload["segments"])
 	if len(clipSegments) == 0 {
 		if text := pyText(payload["text"]); text != "" {
 			clipSegments = []any{map[string]any{"start": 0.0, "end": end - start, "text": text}}
@@ -322,6 +322,23 @@ func NormalizeClip(start, end float64, transcription any) ([]any, string, error)
 		segments = append(segments, segment)
 	}
 	return segments, detected, nil
+}
+
+// segmentList reads a provider segment list in either shape the AI layer
+// builds: the []any of a JSON-decoded reply or the hand-built []map[string]any
+// of the shaped Gemini, Meta and streaming transcripts.
+func segmentList(value any) []any {
+	switch typed := value.(type) {
+	case []any:
+		return typed
+	case []map[string]any:
+		items := make([]any, 0, len(typed))
+		for _, fields := range typed {
+			items = append(items, fields)
+		}
+		return items
+	}
+	return nil
 }
 
 // speakerOf reads the label a provider attached to one segment.

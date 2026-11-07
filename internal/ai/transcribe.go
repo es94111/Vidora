@@ -40,6 +40,9 @@ func TranscribeAudio(ctx context.Context, client Doer, provider Provider, audioP
 	if TranscriptionProtocol(provider) == "meta" {
 		return metaTranscribe(ctx, client, provider, audioPath, language)
 	}
+	if TranscriptionProtocol(provider) == "mai" {
+		return maiRealtimeTranscribe(ctx, provider, audioPath, language)
+	}
 	if _, seen := geminiGateways.Load(baseURL); seen {
 		return geminiTranscribe(ctx, client, GeminiTranscriptionProvider(provider), audioPath, language,
 			[]string{GeminiGatewayRoot(baseURL)})

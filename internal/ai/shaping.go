@@ -649,6 +649,19 @@ func LiveHTTPMessage(status int) string {
 	return message
 }
 
+// MAIHTTPMessage explains a rejected MAI Realtime handshake without repeating
+// the provider body.
+func MAIHTTPMessage(status int) string {
+	message := "MAI 串流轉錄連線失敗（HTTP " + strconv.Itoa(status) + "）；供應商回應內容未保存。"
+	switch status {
+	case 401, 403:
+		message += AuthFailureHint
+	case 404:
+		message += "請確認資源已部署 MAI-Transcribe-2-Streaming，且支援 /mai/v1/realtime 即時轉錄 API。"
+	}
+	return message
+}
+
 func camelToSnake(name string) string {
 	var builder strings.Builder
 	for index, character := range name {

@@ -50,7 +50,7 @@ func geminiLiveTranscribe(ctx context.Context, provider Provider, audioPath, lan
 	if !strings.HasPrefix(wireModel, "models/") {
 		wireModel = "models/" + wireModel
 	}
-	pcm, duration, err := livePCM(ctx, audioPath)
+	pcm, duration, err := livePCM(ctx, audioPath, "Gemini Live 轉錄")
 	if err != nil {
 		return nil, err
 	}
@@ -332,15 +332,16 @@ func liveCloseIsClean(err error) bool {
 	return websocket.CloseStatus(err) == websocket.StatusNormalClosure
 }
 
-// livePCM is raw 16 kHz mono 16-bit PCM for the Live API, converted with FFmpeg
-// unless the clip already is that format.
-func livePCM(ctx context.Context, audioPath string) ([]byte, float64, error) {
+// livePCM is raw 16 kHz mono 16-bit PCM for a streaming session, converted with
+// FFmpeg unless the clip already is that format. The service label names the
+// streaming path in the operator-facing failure.
+func livePCM(ctx context.Context, audioPath, service string) ([]byte, float64, error) {
 	if pcm, ok := readLiveWAV(audioPath); ok {
 		return pcm, float64(len(pcm)) / (livePCMRate * 2), nil
 	}
 	ffmpeg, err := exec.LookPath("ffmpeg")
 	if err != nil {
-		return nil, 0, runtimeErrorf("Gemini Live 轉錄需要 16 kHz 單聲道 WAV；找不到 FFmpeg 可轉換其他音訊。")
+		return nil, 0, runtimeErrorf("%s需要 16 kHz 單聲道 WAV；找不到 FFmpeg 可轉換其他音訊。", service)
 	}
 	convertCtx, cancel := context.WithTimeout(ctx, liveFFmpegTimeout)
 	defer cancel()

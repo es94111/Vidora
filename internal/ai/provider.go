@@ -182,7 +182,7 @@ func HasAPIKey(provider Provider) bool {
 }
 
 // TranscriptionProtocol is the format speech is sent in. Auto normally reads the
-// address, but naming a Gemini or Muse model is the other sign that a proxy
+// address, but naming a Gemini, Muse or MAI model is the other sign that a proxy
 // wants the native API.
 func TranscriptionProtocol(provider Provider) string {
 	switch NormalizeProtocol(provider.Protocol) {
@@ -196,6 +196,12 @@ func TranscriptionProtocol(provider Provider) string {
 	}
 	if IsMetaModel(provider.Model) && !IsGemini(provider.BaseURL) {
 		return "meta"
+	}
+	if IsMAIModel(provider.Model) && !IsGemini(provider.BaseURL) && !IsMeta(provider.BaseURL) {
+		return "mai"
+	}
+	if IsMAI(provider.BaseURL) && strings.TrimSpace(provider.Model) == "" {
+		return "mai"
 	}
 	if IsGeminiModel(provider.Model) {
 		return "gemini"

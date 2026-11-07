@@ -77,6 +77,77 @@
       "live_chunk_bytes": 3200,
       "live_idle_seconds": 5.0,
       "live_setup_timeout": 30,
+      "mai_chunk_bytes": 3200,
+      "mai_commit_max_seconds": 8.0,
+      "mai_commit_silence_seconds": 0.45,
+      "mai_host": "services.ai.azure.com",
+      "mai_language_codes": {
+        "af": "af",
+        "ar": "ar",
+        "as": "as",
+        "az": "az",
+        "bg": "bg",
+        "bn": "bn",
+        "bs": "bs",
+        "ca": "ca",
+        "cs": "cs",
+        "da": "da",
+        "de": "de",
+        "el": "el",
+        "en": "en",
+        "es": "es",
+        "et": "et",
+        "fa": "fa",
+        "fi": "fi",
+        "fil": "fil",
+        "fr": "fr",
+        "gl": "gl",
+        "gu": "gu",
+        "he": "he",
+        "hi": "hi",
+        "hu": "hu",
+        "hy": "hy",
+        "id": "id",
+        "is": "is",
+        "it": "it",
+        "ja": "ja",
+        "kk": "kk",
+        "kn": "kn",
+        "ko": "ko",
+        "lt": "lt",
+        "lv": "lv",
+        "mk": "mk",
+        "ml": "ml",
+        "mr": "mr",
+        "ms": "ms",
+        "nb": "nb",
+        "ne": "ne",
+        "nl": "nl",
+        "no": "nb",
+        "or": "or",
+        "pa": "pa",
+        "pl": "pl",
+        "pt": "pt",
+        "ro": "ro",
+        "ru": "ru",
+        "sk": "sk",
+        "sl": "sl",
+        "sv": "sv",
+        "sw": "sw",
+        "ta": "ta",
+        "te": "te",
+        "th": "th",
+        "tl": "fil",
+        "tr": "tr",
+        "uk": "uk",
+        "ur": "ur",
+        "vi": "vi",
+        "yue": "yue",
+        "zh": "zh"
+      },
+      "mai_realtime_path": "/mai/v1/realtime",
+      "mai_silence_peak": 519,
+      "mai_transcription_model": "MAI-Transcribe-2-Streaming",
       "meta_asr_path": "/asr/transcribe",
       "meta_language_names": {
         "ar": "Arabic",
@@ -1562,6 +1633,36 @@
         "transcription": {
           "value": "whisper-1"
         }
+      },
+      {
+        "base_url": "https://my-resource.services.ai.azure.com",
+        "chat": {
+          "value": "gpt-4o-mini"
+        },
+        "protocol": "auto",
+        "transcription": {
+          "value": "MAI-Transcribe-2-Streaming"
+        }
+      },
+      {
+        "base_url": "https://my-resource.services.ai.azure.com",
+        "chat": {
+          "value": "gpt-4o-mini"
+        },
+        "protocol": "openai",
+        "transcription": {
+          "value": "whisper-1"
+        }
+      },
+      {
+        "base_url": "https://my-resource.services.ai.azure.com/mai/v1",
+        "chat": {
+          "value": "gpt-4o-mini"
+        },
+        "protocol": "auto",
+        "transcription": {
+          "value": "MAI-Transcribe-2-Streaming"
+        }
       }
     ],
     "environment": [
@@ -2177,6 +2278,142 @@
         }
       }
     ],
+    "is_mai": [
+      {
+        "base_url": "",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "base_url": "https://api.openai.com/v1",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "base_url": "https://generativelanguage.googleapis.com/v1beta",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "base_url": "https://api.meta.ai/v1",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "base_url": "https://proxy.test/v1",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "base_url": "https://services.ai.azure.com",
+        "outcome": {
+          "value": true
+        }
+      },
+      {
+        "base_url": "https://my-resource.services.ai.azure.com",
+        "outcome": {
+          "value": true
+        }
+      },
+      {
+        "base_url": "https://my-resource.services.ai.azure.com/mai/v1",
+        "outcome": {
+          "value": true
+        }
+      },
+      {
+        "base_url": "https://MY-RESOURCE.Services.AI.Azure.COM",
+        "outcome": {
+          "value": true
+        }
+      },
+      {
+        "base_url": "https://services.ai.azure.com.evil.test",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "base_url": "https://my-resource.services.ai.azure.com.evil.test/v1",
+        "outcome": {
+          "value": false
+        }
+      }
+    ],
+    "is_mai_model": [
+      {
+        "model": "",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "model": "whisper-1",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "model": "gpt-4o-transcribe",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "model": "gemini-3.5-transcribe-live",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "model": "muse-voice-transcribe-1.0",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "model": "stt-streaming-prod",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "model": "MAI-Transcribe-2",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "model": "MAI-Transcribe-2-Streaming",
+        "outcome": {
+          "value": true
+        }
+      },
+      {
+        "model": "models/MAI-Transcribe-2-Streaming",
+        "outcome": {
+          "value": true
+        }
+      },
+      {
+        "model": "mai-transcribe-2-streaming",
+        "outcome": {
+          "value": true
+        }
+      },
+      {
+        "model": "MAI-TRANSCRIBE-2-STREAMING-PROD",
+        "outcome": {
+          "value": true
+        }
+      }
+    ],
     "is_meta": [
       {
         "base_url": "",
@@ -2617,6 +2854,137 @@
           "value": []
         },
         "roots": []
+      }
+    ],
+    "mai_language": [
+      {
+        "language": "",
+        "outcome": {
+          "value": ""
+        }
+      },
+      {
+        "language": "zh",
+        "outcome": {
+          "value": "zh"
+        }
+      },
+      {
+        "language": "zh-TW",
+        "outcome": {
+          "value": "zh"
+        }
+      },
+      {
+        "language": "pt-BR",
+        "outcome": {
+          "value": "pt"
+        }
+      },
+      {
+        "language": "  ja-JP ",
+        "outcome": {
+          "value": "ja"
+        }
+      },
+      {
+        "language": "tl",
+        "outcome": {
+          "value": "fil"
+        }
+      },
+      {
+        "language": "fil",
+        "outcome": {
+          "value": "fil"
+        }
+      },
+      {
+        "language": "no",
+        "outcome": {
+          "value": "nb"
+        }
+      },
+      {
+        "language": "nb",
+        "outcome": {
+          "value": "nb"
+        }
+      },
+      {
+        "language": "yue",
+        "outcome": {
+          "value": "yue"
+        }
+      },
+      {
+        "language": "xx",
+        "outcome": {
+          "value": ""
+        }
+      },
+      {
+        "language": "cmn-Hans-CN",
+        "outcome": {
+          "value": ""
+        }
+      }
+    ],
+    "mai_urls": [
+      {
+        "base_url": "",
+        "outcome": {
+          "value": []
+        }
+      },
+      {
+        "base_url": "https://my-resource.services.ai.azure.com",
+        "outcome": {
+          "value": [
+            "wss://my-resource.services.ai.azure.com/mai/v1/realtime?intent=transcription"
+          ]
+        }
+      },
+      {
+        "base_url": "https://my-resource.services.ai.azure.com/",
+        "outcome": {
+          "value": [
+            "wss://my-resource.services.ai.azure.com/mai/v1/realtime?intent=transcription"
+          ]
+        }
+      },
+      {
+        "base_url": "https://my-resource.services.ai.azure.com/mai/v1",
+        "outcome": {
+          "value": [
+            "wss://my-resource.services.ai.azure.com/mai/v1/realtime?intent=transcription"
+          ]
+        }
+      },
+      {
+        "base_url": "https://my-resource.services.ai.azure.com/mai/v1/realtime",
+        "outcome": {
+          "value": [
+            "wss://my-resource.services.ai.azure.com/mai/v1/realtime?intent=transcription"
+          ]
+        }
+      },
+      {
+        "base_url": "https://proxy.test/azure",
+        "outcome": {
+          "value": [
+            "wss://proxy.test/azure/mai/v1/realtime?intent=transcription",
+            "wss://proxy.test/mai/v1/realtime?intent=transcription"
+          ]
+        }
+      },
+      {
+        "base_url": "http://127.0.0.1:8317",
+        "outcome": {
+          "value": [
+            "ws://127.0.0.1:8317/mai/v1/realtime?intent=transcription"
+          ]
+        }
       }
     ],
     "normalize": [
@@ -8310,6 +8678,70 @@
         "model": "",
         "outcome": {
           "value": "openai"
+        },
+        "protocol": "auto"
+      },
+      {
+        "base_url": "https://my-resource.services.ai.azure.com",
+        "model": "MAI-Transcribe-2-Streaming",
+        "outcome": {
+          "value": "mai"
+        },
+        "protocol": null
+      },
+      {
+        "base_url": "https://my-resource.services.ai.azure.com",
+        "model": "",
+        "outcome": {
+          "value": "mai"
+        },
+        "protocol": "auto"
+      },
+      {
+        "base_url": "https://my-resource.services.ai.azure.com",
+        "model": "whisper-1",
+        "outcome": {
+          "value": "openai"
+        },
+        "protocol": "auto"
+      },
+      {
+        "base_url": "https://my-resource.services.ai.azure.com",
+        "model": "MAI-Transcribe-2",
+        "outcome": {
+          "value": "openai"
+        },
+        "protocol": "auto"
+      },
+      {
+        "base_url": "https://proxy.test/v1",
+        "model": "MAI-Transcribe-2-Streaming",
+        "outcome": {
+          "value": "mai"
+        },
+        "protocol": "auto"
+      },
+      {
+        "base_url": "https://proxy.test/v1",
+        "model": "MAI-Transcribe-2-Streaming",
+        "outcome": {
+          "value": "openai"
+        },
+        "protocol": "openai"
+      },
+      {
+        "base_url": "https://api.meta.ai/v1",
+        "model": "MAI-Transcribe-2-Streaming",
+        "outcome": {
+          "value": "meta"
+        },
+        "protocol": "auto"
+      },
+      {
+        "base_url": "https://generativelanguage.googleapis.com/v1beta",
+        "model": "MAI-Transcribe-2-Streaming",
+        "outcome": {
+          "value": "gemini"
         },
         "protocol": "auto"
       }
