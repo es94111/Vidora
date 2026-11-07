@@ -35,10 +35,13 @@ func TestProviderGolden(t *testing.T) {
 		"is_gemini_model":        checkIsGeminiModel,
 		"is_meta_model":          checkIsMetaModel,
 		"is_mai_model":           checkIsMAIModel,
+		"is_mai_streaming_model": checkIsMAIStreamingModel,
+		"is_mai_batch_model":     checkIsMAIBatchModel,
 		"is_live_model":          checkIsLiveModel,
 		"transcription_protocol": checkTranscriptionProtocol,
 		"live_urls":              checkLiveURLs,
 		"mai_urls":               checkMAIURLs,
+		"mai_batch_url":          checkMAIBatchURL,
 		"mai_language":           checkMAILanguage,
 		"vision":                 checkVision,
 		"correction_passes":      checkCorrectionPasses,
@@ -192,6 +195,9 @@ func checkProviderConstants(t *testing.T, want any) {
 		"mai_host":                     ai.MAIHost,
 		"mai_transcription_model":      ai.MAITranscriptionModel,
 		"mai_realtime_path":            ai.MAIRealtimePath,
+		"mai_batch_path":               ai.MAIBatchPath,
+		"mai_batch_api_version":        ai.MAIBatchAPIVersion,
+		"mai_batch_timeout":            ai.MAIBatchTimeout,
 		"mai_chunk_bytes":              ai.MAIChunkBytes,
 		"mai_silence_peak":             ai.MAISilencePeak,
 		"mai_commit_silence_seconds":   ai.MAICommitSilenceSeconds,
@@ -357,6 +363,20 @@ func checkIsMAIModel(t *testing.T, want any) {
 	}
 }
 
+func checkIsMAIStreamingModel(t *testing.T, want any) {
+	for _, item := range mustSlice(t, want) {
+		fields := mustMap(t, item)
+		compareJSON(t, mustMap(t, fields["outcome"])["value"], ai.IsMAIStreamingModel(stringField(t, fields, "model")))
+	}
+}
+
+func checkIsMAIBatchModel(t *testing.T, want any) {
+	for _, item := range mustSlice(t, want) {
+		fields := mustMap(t, item)
+		compareJSON(t, mustMap(t, fields["outcome"])["value"], ai.IsMAIBatchModel(stringField(t, fields, "model")))
+	}
+}
+
 func checkIsLiveModel(t *testing.T, want any) {
 	for _, item := range mustSlice(t, want) {
 		fields := mustMap(t, item)
@@ -394,6 +414,17 @@ func checkMAIURLs(t *testing.T, want any) {
 		fields := mustMap(t, item)
 		compareJSON(t, mustMap(t, fields["outcome"])["value"],
 			ai.MAIRealtimeURLs(stringField(t, fields, "base_url")))
+	}
+}
+
+func checkMAIBatchURL(t *testing.T, want any) {
+	previous := ai.InContainer
+	ai.InContainer = func() bool { return false }
+	t.Cleanup(func() { ai.InContainer = previous })
+	for _, item := range mustSlice(t, want) {
+		fields := mustMap(t, item)
+		compareJSON(t, mustMap(t, fields["outcome"])["value"],
+			ai.MAIBatchURL(stringField(t, fields, "base_url")))
 	}
 }
 

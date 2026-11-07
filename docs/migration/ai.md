@@ -159,13 +159,14 @@ Go 端 `testsupport.ExpectOutcome` 只比 `message`；`detail` 由 Python 端的
 | 層 | 檔案 | 內容 |
 | --- | --- | --- |
 | 端點 | `internal/ai/urlsplit.go` | `LoopbackHost`、`ReachableURL`（容器內的 `localhost` 換成 `host.docker.internal`） |
-| 協定 | `internal/ai/protocol.go` | `NormalizeProtocol`、`ResolveProtocol`、`IsGemini`/`IsMeta`/`IsMAI`、`IsGeminiModel`/`IsMetaModel`/`IsMAIModel`/`IsLiveModel`、`MetaTranscriptionURL`、`MetaLanguageName`/`MAILanguageCode`、`MAIRealtimeURLs`、逾時與重試上限常數 |
+| 協定 | `internal/ai/protocol.go` | `NormalizeProtocol`、`ResolveProtocol`、`IsGemini`/`IsMeta`/`IsMAI`、`IsGeminiModel`/`IsMetaModel`/`IsMAIModel`/`IsMAIStreamingModel`/`IsMAIBatchModel`/`IsLiveModel`、`MetaTranscriptionURL`、`MetaLanguageName`/`MAILanguageCode`、`MAIRealtimeURLs`/`MAIBatchURL`、逾時與重試上限常數 |
 | Provider | `internal/ai/provider.go` | `Provider`、`EnvironmentChatProvider`、`EnvironmentTranscriptionProvider`、`VisionAvailable`、`HasAPIKey`、`TranscriptionProtocol`、`GeminiTranscriptionProvider`、`CorrectionPasses` |
 | 錯誤 | `internal/ai/errors.go` | `PlainError` 與 `CompleteFunc` 的錯誤語意 |
-| 整形 | `internal/ai/shaping.go` | `DisplayWidth`、`JoinWords`、`OffsetSeconds`/`DurationSeconds`、`GeminiSegments`、`GeminiTranscript`、`MetaTranscript`、`LiveTokens`/`LiveWords`/`LiveTranscript`、`LiveMessage` 系列 |
+| 整形 | `internal/ai/shaping.go` | `DisplayWidth`、`JoinWords`、`OffsetSeconds`/`DurationSeconds`、`GeminiSegments`、`GeminiTranscript`、`MetaTranscript`、`MAITranscript`（批次 phrases／words／speaker 整形）、`LiveTokens`/`LiveWords`/`LiveTranscript`、`LiveMessage` 系列 |
 | HTTP | `internal/ai/httpx.go` | `Open`（逾時、重試、`Doer` 注入）、`RetryAfter`、`HTTPErrorText` |
 | 串流轉錄 | `internal/ai/live.go` | `geminiLiveTranscribe`、`geminiLiveSession`、`LiveTranscript` 工作階段：`setup`／`setupComplete`、3200 bytes PCM 影格、`audioStreamEnd`、`liveCollect` 的定稿收集、`readLiveWAV` 快路徑與 FFmpeg 轉檔 |
 | MAI 串流轉錄 | `internal/ai/realtime.go` | `maiRealtimeTranscribe`、`maiRealtimeSession` 的 `session.created`／`session.update`／`session.updated`、100 毫秒 PCM 影格、停頓／秒數上限的 `input_audio_buffer.commit`、`maiCollect` 對 `delta` 累積與 `completed` 的區間對應（未完成時以累積 delta 兜底）、`MAIHTTPMessage` 握手錯誤 |
+| MAI 批次轉錄 | `internal/ai/transcribe.go` | `maiBatchTranscribe` 的 Fast Transcription multipart（`definition`：`enhancedMode.model`＋`modelOptions.timestamps: "word"`＋`diarization`＋`locales`），回應交 `MAITranscript` 保留詞級時間戳記、說話者與偵測語言 |
 | 翻譯 | `internal/ai/translate.go` | `TranslateBatch`、`TranslateTitle`、`TranslateCueBatch`、`GlossaryTerms`、`TranslationDetail`、`CleanTitleTranslation` |
 | 校正 | `internal/ai/correct.go` | `CorrectTranscriptBatch`、`CorrectionUsable`、`CorrectionDictionary`、`CorrectionDetail` |
 | 摘要 | `internal/ai/summary.go` | `SearchKeywords`、`TranscriptLines`、`SplitTranscript`、`SummariseChunks`、`RenderChunkSummaries`、`RenderStructuredSummary`、`CompleteSummaryMarkdown`、`NormalizeReadingAsset`、`GenerateReadingAssets` |
@@ -200,7 +201,7 @@ PATH=/opt/homebrew/bin:$PATH go test -race -tags 'sqlite_fts5 sqlite_json1' -cou
 .venv/bin/python -m unittest tests.test_go_ai3
 ```
 
-golden 測試分佈：`internal/ai/provider_test.go`（24 區段）、`shaping_test.go`（13 區段）、
+golden 測試分佈：`internal/ai/provider_test.go`（27 區段）、`shaping_test.go`（13 區段）、
 `replies_test.go`（4 區段）、`translate_test.go`（7）、`correct_test.go`（5）、
 `summary_test.go`（10）、`internal/chapters/chapters_test.go`（8 群組、63 個樣本案例）、
 `internal/speech/speech_test.go`（5 區段 + 5 個 `TranscribeVideo` 情境）。

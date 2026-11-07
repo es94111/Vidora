@@ -46,7 +46,9 @@ const (
 
 // Microsoft's MAI Realtime API: MAI-Transcribe-2-Streaming transcribes a
 // WebSocket stream under /mai/v1/realtime in an OpenAI Realtime-like protocol.
-// The model name doubles as the Foundry deployment name.
+// The batch MAI-Transcribe models answer the synchronous Fast Transcription
+// API under /speechtotext/transcriptions:transcribe with word-level
+// timestamps. The streaming name doubles as the Foundry deployment name.
 const (
 	MAIHost               = "services.ai.azure.com"
 	MAIModelMarker        = "mai-transcribe"
@@ -59,6 +61,10 @@ const (
 	MAISetupTimeout       = 30
 	MAIIdleSeconds        = 5.0
 	MAICollectSeconds     = 300
+
+	MAIBatchPath       = "/speechtotext/transcriptions:transcribe"
+	MAIBatchAPIVersion = "2025-10-15"
+	MAIBatchTimeout    = 300
 )
 
 // Timeouts and retry policy.
@@ -261,14 +267,30 @@ func IsMetaModel(model string) bool {
 	return strings.HasPrefix(name, MetaModelPrefix)
 }
 
-// IsMAIModel reports whether a model name is Microsoft's MAI streaming
-// transcription family (MAI-Transcribe-2-Streaming). The name is also the
-// Foundry deployment name, so a deployment keeps these words for the format to
-// be recognised behind a proxy.
+// IsMAIModel reports whether a model name belongs to Microsoft's MAI
+// transcription family: the streaming model or the batch Fast Transcription
+// models. The name is also the Foundry deployment name, so a deployment keeps
+// these words for the format to be recognised behind a proxy.
 func IsMAIModel(model string) bool {
 	name := strings.ToLower(strings.Trim(model, " \t\r\n"))
 	name = strings.TrimPrefix(name, "models/")
+	return strings.Contains(name, MAIModelMarker)
+}
+
+// IsMAIStreamingModel reports whether a model name is the Realtime streaming
+// variant (MAI-Transcribe-2-Streaming), whose WebSocket events carry no
+// timestamps.
+func IsMAIStreamingModel(model string) bool {
+	name := strings.ToLower(strings.Trim(model, " \t\r\n"))
+	name = strings.TrimPrefix(name, "models/")
 	return strings.Contains(name, MAIModelMarker) && strings.Contains(name, MAIStreamingMarker)
+}
+
+// IsMAIBatchModel reports whether a model name is one of the Fast
+// Transcription models (MAI-Transcribe-2, MAI-Transcribe-1.5), which answer
+// one-shot with real word-level timestamps and diarization.
+func IsMAIBatchModel(model string) bool {
+	return IsMAIModel(model) && !IsMAIStreamingModel(model)
 }
 
 // IsLiveModel reports whether a Gemini model is the Live API streaming
@@ -321,6 +343,26 @@ func MAILanguageCode(language string) string {
 	}
 	code := strings.ToLower(strings.SplitN(strings.ReplaceAll(value, "_", "-"), "-", 2)[0])
 	return MAILanguageCodes[code]
+}
+
+// MAIBatchURL is the file transcription endpoint behind a resource address:
+// the synchronous Fast Transcription API the MAI batch models answer.
+func MAIBatchURL(baseURL string) string {
+	if strings.TrimRight(baseURL, " \t\r\n/") == "" {
+		return ""
+	}
+	parts := SplitURL(ReachableURL(baseURL))
+	address := strings.TrimRight(parts.Path, "/")
+	address = strings.TrimSuffix(address, MAIBatchPath)
+	if strings.HasSuffix(address, "/speechtotext") {
+		address += "/transcriptions:transcribe"
+	} else {
+		address += MAIBatchPath
+	}
+	parts.Path = address
+	parts.Query = "api-version=" + MAIBatchAPIVersion
+	parts.Fragment = ""
+	return parts.String()
 }
 
 // MetaLanguageName is the English language name Muse accepts in languageBias. An
