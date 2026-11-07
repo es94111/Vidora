@@ -17,6 +17,9 @@ type Edge interface {
 	Weight(server string) (int, error)
 	// SetWeight changes a server's weight (0 = receives no new connections).
 	SetWeight(server string, weight int) error
+	// Connections returns the server's current session count (scur), which is
+	// what drain waits on before a colour may stop.
+	Connections(server string) (int, error)
 }
 
 // EdgeError marks a runtime-socket failure.
@@ -93,4 +96,43 @@ func (e *EdgeSocket) SetWeight(server string, weight int) error {
 	defer cancel()
 	_, err := e.command(ctx, fmt.Sprintf("set server %s weight %d", e.serverRef(server), weight))
 	return err
+}
+
+// Connections reads one server's current session count (scur) from the stats
+// table — the number drain watches reach zero.
+func (e *EdgeSocket) Connections(server string) (int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	reply, err := e.command(ctx, "show stat")
+	if err != nil {
+		return 0, err
+	}
+	lines := strings.Split(reply, "\n")
+	scurColumn := -1
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "# ") {
+			continue
+		}
+		for index, field := range strings.Split(strings.TrimPrefix(line, "# "), ",") {
+			if field == "scur" {
+				scurColumn = index
+			}
+		}
+		break
+	}
+	for _, line := range lines {
+		fields := strings.Split(line, ",")
+		if len(fields) < 2 || fields[0] != e.backend || fields[1] != server {
+			continue
+		}
+		if scurColumn < 0 || scurColumn >= len(fields) {
+			return 0, &EdgeError{Detail: "unreadable stats row"}
+		}
+		connections, err := strconv.Atoi(fields[scurColumn])
+		if err != nil {
+			return 0, &EdgeError{Detail: "unreadable session count"}
+		}
+		return connections, nil
+	}
+	return 0, &EdgeError{Detail: "server missing from stats"}
 }

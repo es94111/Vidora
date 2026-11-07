@@ -313,6 +313,8 @@ func run() error {
 			options.Jobs.Drain()
 			options.Jobs.Start(ctx, false)
 		}
+		// The deploy controller flips roles at cutover with SIGUSR1/SIGUSR2.
+		forwardDeploySignals(ctx, options.Jobs.Drain, func() { options.Jobs.Activate(ctx) })
 		defer options.Jobs.Stop(10 * time.Second)
 	}
 

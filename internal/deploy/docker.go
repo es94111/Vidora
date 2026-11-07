@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -241,6 +242,152 @@ type ContainerState struct {
 	Name    string
 	Running bool
 	Image   string
+}
+
+// PullImage pulls one reference and fails on the first error event.
+func (e *DockerEngine) PullImage(image string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 1800*time.Second)
+	defer cancel()
+	response, err := e.request(ctx, http.MethodPost,
+		"/images/create?fromImage="+url.QueryEscape(image), nil)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
+		return &EngineError{Status: response.StatusCode}
+	}
+	scanner := bufio.NewReader(io.LimitReader(response.Body, 64<<20))
+	for {
+		line, readErr := scanner.ReadString('\n')
+		if strings.Contains(line, `"error"`) {
+			return &EngineError{}
+		}
+		if readErr != nil {
+			return nil
+		}
+	}
+}
+
+// CreateContainer creates one container from a Docker specification.
+func (e *DockerEngine) CreateContainer(name string, specification map[string]any, platform string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	path := "/containers/create?name=" + url.QueryEscape(name)
+	if platform != "" {
+		path += "&platform=" + url.QueryEscape(platform)
+	}
+	response, err := e.request(ctx, http.MethodPost, path, specification)
+	if err != nil {
+		return "", err
+	}
+	payload := map[string]any{}
+	if err := decodeObject(response, &payload); err != nil {
+		return "", err
+	}
+	id, _ := payload["Id"].(string)
+	if id == "" {
+		return "", &EngineError{}
+	}
+	return id, nil
+}
+
+// StartContainer starts one created container.
+func (e *DockerEngine) StartContainer(id string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	response, err := e.request(ctx, http.MethodPost,
+		"/containers/"+url.PathEscape(id)+"/start", nil)
+	if err != nil {
+		return err
+	}
+	io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
+	response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return &EngineError{Status: response.StatusCode}
+	}
+	return nil
+}
+
+// RemoveContainer removes one container by name or id.
+func (e *DockerEngine) RemoveContainer(name string, force bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	response, err := e.request(ctx, http.MethodDelete,
+		"/containers/"+url.PathEscape(name)+"?force="+boolQuery(force), nil)
+	if err != nil {
+		return err
+	}
+	io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
+	response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return &EngineError{Status: response.StatusCode}
+	}
+	return nil
+}
+
+// StopContainer gracefully stops one container, bounded by timeout seconds.
+func (e *DockerEngine) StopContainer(name string, timeout int) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout+30)*time.Second)
+	defer cancel()
+	response, err := e.request(ctx, http.MethodPost,
+		"/containers/"+url.PathEscape(name)+"/stop?t="+strconv.Itoa(timeout), nil)
+	if err != nil {
+		return err
+	}
+	io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
+	response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return &EngineError{Status: response.StatusCode}
+	}
+	return nil
+}
+
+// KillSignal delivers one signal (e.g. USR1/USR2 role transitions) to a
+// container without stopping it.
+func (e *DockerEngine) KillSignal(name, signal string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	response, err := e.request(ctx, http.MethodPost,
+		"/containers/"+url.PathEscape(name)+"/kill?signal="+url.QueryEscape(signal), nil)
+	if err != nil {
+		return err
+	}
+	io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
+	response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return &EngineError{Status: response.StatusCode}
+	}
+	return nil
+}
+
+// ConnectNetwork attaches one container to a network with an endpoint config.
+func (e *DockerEngine) ConnectNetwork(network, id string, endpoint map[string]any) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	body := map[string]any{"Container": id}
+	if len(endpoint) > 0 {
+		body["EndpointConfig"] = endpoint
+	}
+	response, err := e.request(ctx, http.MethodPost,
+		"/networks/"+url.PathEscape(network)+"/connect", body)
+	if err != nil {
+		return err
+	}
+	io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
+	response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return &EngineError{Status: response.StatusCode}
+	}
+	return nil
+}
+
+func boolQuery(value bool) string {
+	if value {
+		return "true"
+	}
+	return "false"
 }
 
 // InspectColour summarises a colour container; a missing container is a state

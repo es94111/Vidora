@@ -51,6 +51,8 @@ func (f *fakeEdge) SetWeight(server string, weight int) error {
 	return nil
 }
 
+func (f *fakeEdge) Connections(server string) (int, error) { return 0, nil }
+
 func itoaInt(value int) string {
 	if value == 0 {
 		return "0"
