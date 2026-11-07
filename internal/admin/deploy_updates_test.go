@@ -142,3 +142,34 @@ func TestDeployInstallRequiresConfirmAndTarget(t *testing.T) {
 		t.Fatal("install without a pinned target image must be refused")
 	}
 }
+
+// TestDeployAutoSwitch pins the unattended-schedule gate (plan PR-13): the
+// switch is a deliberate, audited admin act and falls back to one-click.
+func TestDeployAutoSwitch(t *testing.T) {
+	stateDir := t.TempDir()
+	command := stubCommand(t, "exit 0")
+	service := deployService(t, stateDir, map[string]string{"VIDORA_DEPLOY_COMMAND": command})
+
+	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "auto",
+		map[string]any{}); err == nil {
+		t.Fatal("auto without an explicit confirm must be refused")
+	}
+	result, err := service.RequestUpdateOperation(context.Background(), "admin", "auto",
+		map[string]any{"confirm": "AUTO", "enabled": true})
+	if err != nil {
+		t.Fatalf("auto enable: %v", err)
+	}
+	if !deploy.AutoUpdateEnabled(stateDir) {
+		t.Fatal("switch file was not written")
+	}
+	if result["auto_update"] != true {
+		t.Fatalf("status after enable = %v", result["auto_update"])
+	}
+	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "auto",
+		map[string]any{"confirm": "AUTO", "enabled": false}); err != nil {
+		t.Fatalf("auto disable: %v", err)
+	}
+	if deploy.AutoUpdateEnabled(stateDir) {
+		t.Fatal("switch file was not cleared")
+	}
+}

@@ -6,6 +6,7 @@ interface AdminUpdateStatus {
   from_colour?: string | null;
   to_colour?: string | null;
   target_configured?: boolean;
+  auto_update?: boolean;
   phase: string;
   reachable: boolean;
   configured: boolean;
@@ -58,7 +59,8 @@ function renderUpdates(data: AdminUpdateStatus) {
   ];
   if (bluegreen) {
     fields.push(["部署交易", data.txn_id ?? null],
-      ["顏色", data.from_colour && data.to_colour ? `${data.from_colour} → ${data.to_colour}` : null]);
+      ["顏色", data.from_colour && data.to_colour ? `${data.from_colour} → ${data.to_colour}` : null],
+      ["排程自動更新", data.auto_update ? "已啟用" : "已停用"]);
   }
   panel.append(state, fieldDetails(fields));
   if (!data.reachable) {
@@ -79,6 +81,12 @@ function renderUpdates(data: AdminUpdateStatus) {
   install.disabled = check.disabled || data.can_update !== true;
   const actions = actionGroup(check, install);
   actions.classList.add("update-actions");
+  if (bluegreen && can("updates.write")) {
+    const auto = button(data.auto_update ? "停用排程自動更新" : "啟用排程自動更新",
+      (event) => requestAutoSchedule(event.currentTarget as HTMLButtonElement, !data.auto_update), "button secondary");
+    auto.disabled = adminState.pending.has("docker-update");
+    actions.append(auto);
+  }
   if (data.phase === "succeeded") actions.append(button("重新載入新版頁面", () => window.VidoraUpdates
     ? window.VidoraUpdates.refresh() : window.location.reload(), "button secondary"));
   panel.append(actions);
@@ -110,6 +118,25 @@ function scheduleUpdatePoll(previous: AdminUpdateStatus) {
     $admin("#pageStatus").textContent = data.message || "更新狀態已重新整理";
     $admin("#updatedAt").textContent = `更新於 ${utcDate(new Date().toISOString())} ${timeLabel()}`;
   }, 2000);
+}
+
+async function requestAutoSchedule(trigger: HTMLButtonElement, enabled: boolean) {
+  if (!adminState.authorized || !can("updates.write") || trigger.disabled || adminState.pending.has("docker-update")) return;
+  adminState.pending.add("docker-update");
+  trigger.disabled = true;
+  try {
+    const data: AdminUpdateStatus = await api("/api/admin/updates/auto",
+      { method: "POST", body: { confirm: "AUTO", enabled } });
+    if (adminState.authorized && adminState.active === "updates") {
+      $admin("#pageContent").replaceChildren(renderUpdates(data));
+      $admin("#pageStatus").textContent = data.auto_update ? "排程自動更新已啟用" : "排程自動更新已停用";
+    }
+  } catch (error) {
+    if (adminState.authorized) $admin("#pageStatus").textContent = (error as Error).message;
+  } finally {
+    adminState.pending.delete("docker-update");
+    trigger.disabled = false;
+  }
 }
 
 async function requestDockerUpdate(trigger: HTMLButtonElement, operation: AdminUpdateOperation, previous: AdminUpdateStatus) {

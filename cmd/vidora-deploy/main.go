@@ -79,6 +79,30 @@ func main() {
 			usage()
 		}
 		runUpdate(controller, stager, hooks, os.Args[2])
+	case "auto":
+		if len(os.Args) < 3 {
+			fatal(deploy.ErrAutoSwitch)
+		}
+		switch os.Args[2] {
+		case "enable":
+			if err := deploy.SetAutoUpdate(settings.StateDir, true); err != nil {
+				fatal(err)
+			}
+			fmt.Println("auto-update: enabled")
+		case "disable":
+			if err := deploy.SetAutoUpdate(settings.StateDir, false); err != nil {
+				fatal(err)
+			}
+			fmt.Println("auto-update: disabled")
+		case "status":
+			if deploy.AutoUpdateEnabled(settings.StateDir) {
+				fmt.Println("auto-update: enabled")
+			} else {
+				fmt.Println("auto-update: disabled")
+			}
+		default:
+			fatal(deploy.ErrAutoSwitch)
+		}
 	case "check":
 		if len(os.Args) < 3 {
 			usage()

@@ -91,6 +91,7 @@ func (s *Service) deployUpdatesStatus() map[string]any {
 	busy := running || (journal != nil && !deploy.TerminalPhase(journal.Phase))
 	result["can_update"] = !busy && strings.TrimSpace(s.env("VIDORA_DEPLOY_TARGET_IMAGE")) != ""
 	result["target_configured"] = strings.TrimSpace(s.env("VIDORA_DEPLOY_TARGET_IMAGE")) != ""
+	result["auto_update"] = deploy.AutoUpdateEnabled(s.deployStateDir())
 	return result
 }
 
@@ -123,6 +124,28 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 		if len(object) != 0 {
 			return nil, New(400, "檢查更新不接受額外參數。")
 		}
+		return s.deployUpdatesStatus(), nil
+	case "auto":
+		// The unattended-schedule switch (plan PR-13): enabling automation is
+		// always a deliberate admin act; disabling falls back to one-click.
+		confirm, _ := object["confirm"].(string)
+		enabled, isBool := object["enabled"].(bool)
+		if confirm != "AUTO" || !isBool || len(object) != 2 {
+			return nil, New(400, "請明確確認排程自動更新的開關變更。")
+		}
+		verb := "disable"
+		action := "update.auto.disabled"
+		if enabled {
+			verb = "enable"
+			action = "update.auto.enabled"
+		}
+		if err := Audit(ctx, s.Store.DB(), actor, action, "schedule", ""); err != nil {
+			return nil, err
+		}
+		if err := deploy.SetAutoUpdate(s.deployStateDir(), enabled); err != nil {
+			return nil, New(503, "無法寫入排程開關；請確認 deploy-state volume。")
+		}
+		_ = verb
 		return s.deployUpdatesStatus(), nil
 	case "install":
 		confirm, _ := object["confirm"].(string)

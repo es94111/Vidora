@@ -281,3 +281,24 @@ func TestAdoptBootstrapsTheFirstActive(t *testing.T) {
 		t.Fatalf("adopt over an open transaction = %v, want ErrTransactionOpen", err)
 	}
 }
+
+// TestAutoUpdateSwitchRoundTrip pins the unattended-schedule gate (plan
+// PR-13): the switch is explicit, atomic and off until enabled.
+func TestAutoUpdateSwitchRoundTrip(t *testing.T) {
+	stateDir := t.TempDir()
+	if AutoUpdateEnabled(stateDir) {
+		t.Fatal("automation must never start enabled")
+	}
+	if err := SetAutoUpdate(stateDir, true); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	if !AutoUpdateEnabled(stateDir) {
+		t.Fatal("switch did not enable")
+	}
+	if err := SetAutoUpdate(stateDir, false); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	if AutoUpdateEnabled(stateDir) {
+		t.Fatal("switch did not disable")
+	}
+}
