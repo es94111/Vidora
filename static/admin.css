@@ -543,6 +543,8 @@ pre.inline-note code{font:inherit}
 }
 @media (max-width:560px){
   .breadcrumb>span:first-of-type,.breadcrumb-divider,.admin-badge{display:none}
+  .topbar{gap:var(--sp-2);padding:var(--sp-2) var(--sp-3)}
+  .breadcrumb{gap:var(--sp-2)}
   .storage-card{display:grid;grid-template-columns:1fr auto;align-items:center;gap:2px var(--sp-3)}
   .storage-card strong{grid-column:2;grid-row:1/3;margin:0;font-size:var(--fs-20)}
   .storage-card p{grid-column:1}
