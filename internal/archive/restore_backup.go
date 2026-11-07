@@ -14,6 +14,11 @@ import (
 // exact operator-facing text, and an unexpected failure is recorded as a
 // service error before the generic 500 is returned.
 func (s *Service) RestoreBackup(ctx context.Context, actor, backupID string, payload map[string]any) (map[string]any, error) {
+	// A confirmed destructive restore runs to completion (or journals its
+	// rollback) even when the operator's connection drops mid-way: the request
+	// context dies with the response, and a half-swapped database whose
+	// failure record was also lost is the worst outcome.
+	ctx = context.WithoutCancel(ctx)
 	if payload == nil {
 		return nil, admin.New(400, "要求格式不正確。")
 	}

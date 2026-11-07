@@ -301,6 +301,9 @@ func (s *Store) ListChatGenerations(ctx context.Context, videoID string, owner *
 // FinishChatGeneration records how one generation ended. It returns the row
 // afterwards whether or not it moved, so a cancelled generation still reports.
 func (s *Store) FinishChatGeneration(ctx context.Context, generationID, status, failure string, answerMessageID *string, videoID *string) (map[string]any, error) {
+	// The outcome must land even when the asking request has disconnected: a
+	// generation left running can never be finished by its client again.
+	ctx = context.WithoutCancel(ctx)
 	valid := false
 	for _, candidate := range ChatGenerationStatuses {
 		if candidate == status && status != "running" {

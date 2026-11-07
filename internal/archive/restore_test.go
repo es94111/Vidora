@@ -118,6 +118,33 @@ func TestRestoreInstallsTheArchiveAndKeepsRollback(t *testing.T) {
 	}
 }
 
+// TestRestoreBackupSurvivesCallerCancellation pins the online restore to the
+// service, not the request: a confirmed restore must finish even when the
+// operator's connection (and its context) dies before the work starts.
+func TestRestoreBackupSurvivesCallerCancellation(t *testing.T) {
+	service := openService(t)
+	row, err := service.CreateBackup(context.Background(), "tester")
+	if err != nil {
+		t.Fatalf("create backup: %v", err)
+	}
+	markDatabase(t, service)
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	result, err := service.RestoreBackup(canceled, "tester", row.ID, map[string]any{
+		"confirm":                      "RESTORE",
+		"acknowledge_separate_secrets": true,
+	})
+	if err != nil {
+		t.Fatalf("restore backup: %v", err)
+	}
+	if restored, _ := result["restored"].(bool); !restored {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	if hasMarker(t, service) {
+		t.Fatal("restore kept the post-backup marker")
+	}
+}
+
 func TestRestoreRefusesAStorageModeMismatch(t *testing.T) {
 	service := openService(t)
 	archive := buildBackup(t, service)
