@@ -43,7 +43,11 @@ RUN go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
     && go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
         -ldflags '-s -w' -o /out/vidora-archive ./cmd/vidora-archive \
     && go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
-        -ldflags '-s -w' -o /out/vidora-mcp ./cmd/vidora-mcp
+        -ldflags '-s -w' -o /out/vidora-mcp ./cmd/vidora-mcp \
+    && go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
+        -ldflags '-s -w' -o /out/vidora-compat ./cmd/vidora-compat \
+    && go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
+        -ldflags '-s -w' -o /out/vidora-deploy ./cmd/vidora-deploy
 
 FROM debian:bookworm-slim
 
@@ -87,6 +91,12 @@ RUN apt-get -o Acquire::Retries=0 update \
 
 COPY --from=backend /out/ /usr/local/bin/
 COPY --from=frontend --chown=vidora:vidora /src/static ./static
+
+# The deploy controller judges an image before booting it, so the compatibility
+# manifest ships as a file next to the /api/compat endpoint the server serves.
+# It is generated with the build version baked into this image.
+RUN mkdir -p /usr/local/share/vidora \
+    && vidora-compat > /usr/local/share/vidora/compat.json
 
 USER vidora
 

@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -54,6 +55,11 @@ func main() {
 }
 
 func run() error {
+	// Register the deployment role signals before any slow startup work: an
+	// unregistered SIGUSR1/2 would terminate the process, and deploy-recover
+	// legitimately signals colours while they are still booting (review NEW-1).
+	signals := newDeploySignalTarget()
+
 	listen := flag.String("listen", "", "監聽位址（host:port）；預設讀取 VIDORA_HOST / VIDORA_PORT")
 	staticDir := flag.String("static", "", "靜態檔案目錄；預設為 static")
 	dataDir := flag.String("data-dir", "", "資料目錄；未設定時不開啟資料庫，預設不讀寫正式資料")
@@ -63,14 +69,18 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	gates := gatesFor(conf.DeployRole)
+	var deployDrain, deployActivate func()
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	// An interrupted online restore leaves a journal behind; roll it back before
-	// the database is opened, like restore.recover_pending in server.py.
-	if conf.DatabaseEnabled() {
+	// the database is opened, like restore.recover_pending in server.py. Only the
+	// active role may touch the shared data directory this way; candidate and
+	// draining leave recovery to the current active instance.
+	if conf.DatabaseEnabled() && gates.recoverPending {
 		key, err := db.KeyBytes(conf.DatabaseKey)
 		if err != nil {
 			return err
@@ -100,13 +110,17 @@ func run() error {
 		Logger:      logger,
 	}
 	if storeHandle != nil {
-		media.CleanupOrphans(conf.DataDir)
-		uploads := media.NewRegistryFromEnv()
+		if gates.cleanupOrphans {
+			media.ReclaimOrphans(ctx, storeHandle, conf.DataDir)
+		}
+		uploads := media.NewRegistryFromEnv(storeHandle)
 		options.Uploads = uploads
 		pricingService := &pricing.Service{DB: handle, Store: storeHandle}
 		adminService := admin.NewService(storeHandle, nil)
-		if err := adminService.SyncUsers(ctx); err != nil {
-			return fmt.Errorf("無法同步管理員帳號：%w", err)
+		if gates.syncUsers {
+			if err := adminService.SyncUsers(ctx); err != nil {
+				return fmt.Errorf("無法同步管理員帳號：%w", err)
+			}
 		}
 		options.Sessions = auth.NewManager(storeHandle)
 		options.Admin = adminService
@@ -120,8 +134,10 @@ func run() error {
 		archiveService := archive.New(conf, key)
 		archiveService.Handle = handle
 		archiveService.Store = storeHandle
-		if err := archiveService.InstallSchema(ctx); err != nil {
-			return fmt.Errorf("無法建立備份資料表：%w", err)
+		if gates.migrateSchema {
+			if err := archiveService.InstallSchema(ctx); err != nil {
+				return fmt.Errorf("無法建立備份資料表：%w", err)
+			}
 		}
 		archiveService.ErrorID = func(kind, detail, owner, operation string) (string, error) {
 			return admin.RecordError(context.Background(), handle, kind, detail,
@@ -160,7 +176,7 @@ func run() error {
 		if err != nil {
 			return fmt.Errorf("無法建立媒體儲存：%w", err)
 		}
-		states := auth.NewStateStore()
+		states := auth.NewStateStore(storeHandle)
 		settings := environment()
 		chatProvider := ai.EnvironmentChatProvider(settings)
 		options.Store = storeHandle
@@ -169,6 +185,8 @@ func run() error {
 		options.Storyboards = media.NewStoryboardCache(storage, filepath.Join(conf.DataDir, "storyboards"))
 		options.SignIn = auth.NewSignIn(options.Sessions, storeHandle, auth.WithSignInActivity(loginActivity))
 		options.States = states
+		options.DeployMode = string(conf.DeployMode)
+		options.DeployRole = string(conf.DeployRole)
 		options.Turnstile = auth.NewVerifier(states, func() (auth.TurnstileConfig, error) {
 			return auth.TurnstileConfigFromEnv(auth.Load())
 		})
@@ -228,7 +246,7 @@ func run() error {
 		// Share playback events are authorized through the share service.
 		activityService.Shares = options.Shares
 
-		stopMaintenance := adminService.StartMaintenance(ctx, admin.MaintenanceSteps{
+		maintenance := admin.MaintenanceSteps{
 			Activity: func(ctx context.Context) error {
 				_, err := activityService.Prune(ctx)
 				return err
@@ -257,6 +275,9 @@ func run() error {
 				_, err := archiveService.Tick(ctx)
 				return err
 			},
+			AuthEphemeral: func(ctx context.Context) error {
+				return states.Prune(ctx)
+			},
 			Uploads: func(context.Context) error {
 				uploads.Cleanup()
 				return nil
@@ -265,8 +286,38 @@ func run() error {
 				pricingService.Tick(ctx)
 				return nil
 			},
-		}, time.Minute)
-		defer stopMaintenance()
+		}
+		// deployDuties owns the runtime "active" duties beyond the job pool:
+		// the maintenance loop and account sync follow the role too, so a
+		// cutover hands them over instead of leaving them with the retired
+		// colour (review issue 2).
+		var stopMaintenance func()
+		duties := &deployDuties{
+			startWork: func() {
+				stopMaintenance = adminService.StartMaintenance(ctx, maintenance, time.Minute)
+			},
+			stopWork: func() {
+				if stopMaintenance != nil {
+					stopMaintenance()
+					stopMaintenance = nil
+				}
+			},
+		}
+		if gates.maintenance {
+			duties.start()
+		}
+		defer duties.stop()
+		deployDrain = func() {
+			options.Jobs.Drain()
+			duties.stop()
+			logger.Info("部署訊號：停止採納新工作（draining）")
+		}
+		deployActivate = func() {
+			options.Jobs.Activate(ctx)
+			duties.start()
+			_ = adminService.SyncUsers(ctx)
+			logger.Info("部署訊號：恢復採納工作（active）")
+		}
 	}
 
 	// The refresher and the server must share one Policy so a Cloudflare range
@@ -287,9 +338,19 @@ func run() error {
 	// Handlers are registered by web.New, so the worker pool only starts once
 	// every kind has somewhere to go.
 	if options.Jobs != nil {
-		options.Jobs.Start(ctx, true)
+		if gates.claimJobs {
+			options.Jobs.Start(ctx, true)
+		} else {
+			// candidate and draining run the pool drained: no adoption, no new
+			// claims. Activate (the cutover transition) reopens it.
+			options.Jobs.Drain()
+			options.Jobs.Start(ctx, false)
+		}
 		defer options.Jobs.Stop(10 * time.Second)
 	}
+	// Wire the role handlers once the pool and duties exist; a transition that
+	// arrived during boot is replayed here instead of being lost.
+	signals.set(deployDrain, deployActivate)
 
 	listener, err := net.Listen("tcp", conf.Listen)
 	if err != nil {
@@ -310,6 +371,7 @@ func run() error {
 		"addr", listener.Addr().String(),
 		"static", conf.StaticDir,
 		"database", databaseState(conf),
+		"role", string(conf.DeployRole),
 	)
 
 	select {
@@ -333,6 +395,60 @@ func run() error {
 	}
 	logger.Info("vidora backend 已關閉")
 	return nil
+}
+
+// deployDuties serialises the runtime "active" duties so repeated role
+// signals stay idempotent: start runs the work once, stop tears it down once.
+type deployDuties struct {
+	mu        sync.Mutex
+	started   bool
+	startWork func()
+	stopWork  func()
+}
+
+func (d *deployDuties) start() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.started {
+		return
+	}
+	d.startWork()
+	d.started = true
+}
+
+func (d *deployDuties) stop() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.started {
+		return
+	}
+	d.stopWork()
+	d.started = false
+}
+
+// startupGates lists the startup side effects a deployment role may perform.
+// Every side effect gets its own gate so tests can pin each one per role: only
+// active mutates shared data or takes work at startup; candidate and draining
+// start read-only with a drained worker pool (see gatesFor).
+type startupGates struct {
+	recoverPending bool // archive.RecoverPending: rolls interrupted restores back
+	migrateSchema  bool // store.Apply + archive.InstallSchema: schema writes
+	syncUsers      bool // admin.SyncUsers: account rows
+	cleanupOrphans bool // media.ReclaimOrphans: deletes unowned/expired upload temp files
+	maintenance    bool // admin.StartMaintenance: prune/backup/alerts ticks
+	claimJobs      bool // jobs adoption and claims
+}
+
+func gatesFor(role config.DeployRole) startupGates {
+	active := role == config.DeployActive
+	return startupGates{
+		recoverPending: active,
+		migrateSchema:  active,
+		syncUsers:      active,
+		cleanupOrphans: active,
+		maintenance:    active,
+		claimJobs:      active,
+	}
 }
 
 // openDatabase returns nil when no data directory is configured, which keeps a
@@ -359,28 +475,45 @@ func openDatabase(ctx context.Context, conf config.Config, logger *slog.Logger) 
 		handle.Close()
 		return nil, nil, nil, fmt.Errorf("無法檢查資料庫 %s：%w", conf.DatabasePath(), err)
 	}
+	manifest, err := store.LoadManifest()
+	if err != nil {
+		handle.Close()
+		return nil, nil, nil, err
+	}
+	gates := gatesFor(conf.DeployRole)
 	if populated {
 		version, err := store.CurrentVersion(ctx, handle)
 		if err != nil {
 			handle.Close()
 			return nil, nil, nil, fmt.Errorf("無法讀取資料庫版本 %s：%w", conf.DatabasePath(), err)
 		}
-		manifest, err := store.LoadManifest()
-		if err != nil {
-			handle.Close()
-			return nil, nil, nil, err
-		}
 		if version > manifest.LatestVersion {
 			handle.Close()
 			return nil, nil, nil, fmt.Errorf(
 				"資料庫版本 v%d 比程式支援的 v%d 新，請先升級 Vidora", version, manifest.LatestVersion)
 		}
+		if !gates.migrateSchema && version < manifest.LatestVersion {
+			// candidate and draining never migrate shared data: a candidate that
+			// upgraded the schema before cutover would strand the active instance
+			// on rollback, so refuse to start instead.
+			handle.Close()
+			return nil, nil, nil, fmt.Errorf(
+				"部署角色 %s 不執行資料庫遷移（v%d → v%d），請由 active 角色或維護流程完成升級",
+				conf.DeployRole, version, manifest.LatestVersion)
+		}
+	} else if !gates.migrateSchema {
+		handle.Close()
+		return nil, nil, nil, fmt.Errorf(
+			"部署角色 %s 不建立新資料庫：資料目錄 %s 沒有既有資料，請確認資料掛載與現役狀態",
+			conf.DeployRole, conf.DatabasePath())
 	}
 	// Apply creates fresh schemas step by step and brings a populated database
 	// through the pending steps that are safe to replay on existing rows.
-	if _, err := store.Apply(ctx, handle); err != nil {
-		handle.Close()
-		return nil, nil, nil, fmt.Errorf("資料庫遷移失敗 %s：%w", conf.DatabasePath(), err)
+	if gates.migrateSchema {
+		if _, err := store.Apply(ctx, handle); err != nil {
+			handle.Close()
+			return nil, nil, nil, fmt.Errorf("資料庫遷移失敗 %s：%w", conf.DatabasePath(), err)
+		}
 	}
 	logger.Info("已開啟加密資料庫", "path", conf.DatabasePath())
 	return handle, store.New(handle), key, nil

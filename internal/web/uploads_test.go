@@ -49,7 +49,7 @@ func uploadTestServer(t *testing.T) (*Server, *auth.Manager) {
 		options.Store = store.New(options.DB)
 		options.DataDir = directory
 		options.Media = storage
-		options.Uploads = media.NewUploadRegistry(0, 0)
+		options.Uploads = media.NewUploadRegistry(options.Store, 0, 0)
 	})
 	return server, manager
 }

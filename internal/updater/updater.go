@@ -642,6 +642,12 @@ func (u *Updater) stage(stage string) error {
 }
 
 func (u *Updater) update(expectedImageID string) error {
+	if !u.settings.InPlaceUpdateAllowed() {
+		// Blue-green deployments replace containers through the deploy
+		// controller; an in-place stop-and-recreate would race it and cut the
+		// service the controller is keeping alive (plan T10).
+		return safeFailure(BluegreenRefusal)
+	}
 	container, current, err := u.current()
 	if err != nil {
 		return err

@@ -13,7 +13,8 @@ func clearEnvironment(t *testing.T) {
 	t.Helper()
 	for _, name := range []string{
 		"VIDORA_HOST", "VIDORA_PORT", "VIDORA_DATA_DIR", "VIDORA_DATABASE_KEY",
-		"VIDORA_VERSION", "VIDORA_REVISION", "VIDORA_BUILD_COMMIT",
+		"VIDORA_VERSION", "VIDORA_REVISION", "VIDORA_BUILD_COMMIT", "VIDORA_DEPLOY_ROLE",
+		"VIDORA_DEPLOY_MODE",
 	} {
 		t.Setenv(name, "")
 	}
@@ -46,6 +47,80 @@ func TestDefaultsMatchPythonServer(t *testing.T) {
 	if conf.Revision != "" || conf.BuildCommit != "" {
 		t.Fatalf("revision/build commit = %q/%q, want empty", conf.Revision, conf.BuildCommit)
 	}
+}
+
+func TestDeployRoleDefaultsToActive(t *testing.T) {
+	clearEnvironment(t)
+	conf, err := Load("", staticDir(t), "")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if conf.DeployRole != DeployActive {
+		t.Fatalf("deploy role = %q, want %q", conf.DeployRole, DeployActive)
+	}
+}
+
+func TestDeployRoleComesFromTheEnvironment(t *testing.T) {
+	for _, value := range []string{"candidate", "draining", " active "} {
+		clearEnvironment(t)
+		t.Setenv("VIDORA_DEPLOY_ROLE", value)
+		conf, err := Load("", staticDir(t), "")
+		if err != nil {
+			t.Fatalf("Load(%q): %v", value, err)
+		}
+		want := DeployRole(trimSpaceRole(value))
+		if conf.DeployRole != want {
+			t.Fatalf("deploy role = %q, want %q", conf.DeployRole, want)
+		}
+	}
+}
+
+func TestDeployRoleRejectsUnknownValues(t *testing.T) {
+	clearEnvironment(t)
+	t.Setenv("VIDORA_DEPLOY_ROLE", "canary")
+	if _, err := Load("", staticDir(t), ""); err == nil ||
+		!strings.Contains(err.Error(), "VIDORA_DEPLOY_ROLE") {
+		t.Fatalf("Load error = %v, want VIDORA_DEPLOY_ROLE complaint", err)
+	}
+}
+
+func TestDeployModeDefaultsToSingle(t *testing.T) {
+	clearEnvironment(t)
+	conf, err := Load("", staticDir(t), "")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if conf.DeployMode != DeployModeSingle {
+		t.Fatalf("deploy mode = %q, want %q", conf.DeployMode, DeployModeSingle)
+	}
+}
+
+func TestDeployModeComesFromTheEnvironment(t *testing.T) {
+	for _, value := range []string{"bluegreen", " single "} {
+		clearEnvironment(t)
+		t.Setenv("VIDORA_DEPLOY_MODE", value)
+		conf, err := Load("", staticDir(t), "")
+		if err != nil {
+			t.Fatalf("Load(%q): %v", value, err)
+		}
+		want := DeployMode(strings.TrimSpace(value))
+		if conf.DeployMode != want {
+			t.Fatalf("deploy mode = %q, want %q", conf.DeployMode, want)
+		}
+	}
+}
+
+func TestDeployModeRejectsUnknownValues(t *testing.T) {
+	clearEnvironment(t)
+	t.Setenv("VIDORA_DEPLOY_MODE", "rolling")
+	if _, err := Load("", staticDir(t), ""); err == nil ||
+		!strings.Contains(err.Error(), "VIDORA_DEPLOY_MODE") {
+		t.Fatalf("Load error = %v, want VIDORA_DEPLOY_MODE complaint", err)
+	}
+}
+
+func trimSpaceRole(value string) string {
+	return strings.TrimSpace(value)
 }
 
 func TestBuildIdentityComesFromTheEnvironment(t *testing.T) {

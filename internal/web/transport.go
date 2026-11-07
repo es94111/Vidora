@@ -67,10 +67,14 @@ func requestJA4(r *http.Request) string {
 func (s *Server) withTransport(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		policy := s.policy
-		if r.Method == http.MethodGet && r.URL.Path == "/healthz" {
-			// Health checks come from the orchestrator, not a browser, so they
-			// carry neither a public Host nor proxy headers.
-			policy = transport.Policy{}
+		if r.Method == http.MethodGet && (r.URL.Path == "/healthz" || r.URL.Path == "/readyz") {
+			// Probes answer anyone on purpose: the orchestrator, the deploy
+			// controller and operator checks may arrive directly or through the
+			// proxy chain, and both responses carry no user data. That also
+			// means forwarded headers are fine here — enforcing the browser
+			// transport rules would 403 every probe the proxy chain relays.
+			next.ServeHTTP(w, r)
+			return
 		}
 		peer := peerAddress(r)
 		headers := requestHeaders(r)

@@ -30,6 +30,11 @@ func FormatTimestamp(t time.Time) string {
 	return t.UTC().Format("2006-01-02T15:04:05.000000+00:00")
 }
 
+// ParseTimestamp reads the format FormatTimestamp writes.
+func ParseTimestamp(raw string) (time.Time, error) {
+	return time.Parse("2006-01-02T15:04:05.000000+00:00", raw)
+}
+
 // Store is a handle on an open, migrated database.
 type Store struct {
 	db      *sql.DB

@@ -46,6 +46,11 @@ jobs:
       - name: Vet
         run: go vet -tags 'sqlite_fts5 sqlite_json1' ./...
 
+      - name: Check deployment configuration
+        run: |
+          ./scripts/check-compose.sh
+          ./scripts/edge-smoke.sh
+
       - name: Build binaries
         run: |
           # -o keeps the build artifacts out of the checkout so the tree that
