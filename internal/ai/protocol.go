@@ -44,6 +44,23 @@ const (
 	MetaTimeout            = 300
 )
 
+// Microsoft's MAI Realtime API: MAI-Transcribe-2-Streaming transcribes a
+// WebSocket stream under /mai/v1/realtime in an OpenAI Realtime-like protocol.
+// The model name doubles as the Foundry deployment name.
+const (
+	MAIHost               = "services.ai.azure.com"
+	MAIModelMarker        = "mai-transcribe"
+	MAIStreamingMarker    = "streaming"
+	MAITranscriptionModel = "MAI-Transcribe-2-Streaming"
+	MAIRealtimeRoot       = "/mai/v1"
+	MAIRealtimePath       = "/mai/v1/realtime"
+	MAIRealtimeIntent     = "transcription"
+	MAIChunkBytes         = 3200 // 100 ms of 16 kHz mono PCM16.
+	MAISetupTimeout       = 30
+	MAIIdleSeconds        = 5.0
+	MAICollectSeconds     = 300
+)
+
 // Timeouts and retry policy.
 const (
 	ChatTimeout            = 300
@@ -68,6 +85,16 @@ const (
 	GeminiSegmentMaxWidth     = 68
 	GeminiSegmentBreakChars   = ".,;:!?…，、；：？！。"
 	GeminiSegmentBreaksSorted = "!,.:;?…、。！，：；？"
+)
+
+// MAI commit policy: the audio buffer is committed where the pipeline's own
+// silence filter sees a pause, so each completed transcript covers one natural
+// utterance and its voiced span gives the cue times. A run without pauses is
+// committed on a bound instead of drifting for a whole clip.
+const (
+	MAISilencePeak          = 519 // -36 dBFS, the floor speech.SilenceFilter cuts at.
+	MAICommitSilenceSeconds = 0.45
+	MAICommitMaxSeconds     = 8.0
 )
 
 // DockerHostAlias replaces a loopback host when Vidora itself is containerised.
@@ -145,6 +172,23 @@ var MetaLanguageNames = map[string]string{
 	"zh": "Mandarin Chinese",
 }
 
+// MAILanguageCodes maps a catalogue or provider language code to the code the
+// MAI transcription model accepts; the aliases keep the catalogue's spellings
+// working (Filipino is fil, Norwegian is nb).
+var MAILanguageCodes = map[string]string{
+	"af": "af", "ar": "ar", "as": "as", "az": "az", "bg": "bg", "bn": "bn",
+	"bs": "bs", "ca": "ca", "cs": "cs", "da": "da", "de": "de", "el": "el",
+	"en": "en", "es": "es", "et": "et", "fa": "fa", "fi": "fi", "fil": "fil",
+	"fr": "fr", "gl": "gl", "gu": "gu", "he": "he", "hi": "hi", "hu": "hu",
+	"hy": "hy", "id": "id", "is": "is", "it": "it", "ja": "ja", "kk": "kk",
+	"kn": "kn", "ko": "ko", "lt": "lt", "lv": "lv", "mk": "mk", "ml": "ml",
+	"mr": "mr", "ms": "ms", "nb": "nb", "ne": "ne", "nl": "nl", "no": "nb",
+	"or": "or", "pa": "pa", "pl": "pl", "pt": "pt", "ro": "ro", "ru": "ru",
+	"sk": "sk", "sl": "sl", "sv": "sv", "sw": "sw", "ta": "ta", "te": "te",
+	"th": "th", "tl": "fil", "tr": "tr", "uk": "uk", "ur": "ur", "vi": "vi",
+	"yue": "yue", "zh": "zh",
+}
+
 var (
 	geminiModelPrefixes = []string{"gemini", "gemma", "models/gemini", "models/gemma"}
 	versionSegment      = regexp.MustCompile(`^v[0-9]+[a-z]*$`)
@@ -190,6 +234,13 @@ func IsMeta(baseURL string) bool {
 	return host == MetaHost || strings.HasSuffix(host, "."+MetaHost)
 }
 
+// IsMAI reports whether an address points at a Microsoft Foundry resource,
+// which is where the MAI models are served.
+func IsMAI(baseURL string) bool {
+	host := SplitURL(baseURL).Hostname()
+	return host == MAIHost || strings.HasSuffix(host, "."+MAIHost)
+}
+
 // IsGeminiModel reports whether a model name is only served by the native Gemini
 // API; a proxy address says nothing about its format, so the name is the other
 // sign that the native API is wanted.
@@ -208,6 +259,16 @@ func IsMetaModel(model string) bool {
 	name := strings.ToLower(strings.Trim(model, " \t\r\n"))
 	name = strings.TrimPrefix(name, "models/")
 	return strings.HasPrefix(name, MetaModelPrefix)
+}
+
+// IsMAIModel reports whether a model name is Microsoft's MAI streaming
+// transcription family (MAI-Transcribe-2-Streaming). The name is also the
+// Foundry deployment name, so a deployment keeps these words for the format to
+// be recognised behind a proxy.
+func IsMAIModel(model string) bool {
+	name := strings.ToLower(strings.Trim(model, " \t\r\n"))
+	name = strings.TrimPrefix(name, "models/")
+	return strings.Contains(name, MAIModelMarker) && strings.Contains(name, MAIStreamingMarker)
 }
 
 // IsLiveModel reports whether a Gemini model is the Live API streaming
@@ -248,6 +309,18 @@ func MetaTranscriptionURL(baseURL string) string {
 		parts.Path = address + MetaASRPath
 	}
 	return parts.String()
+}
+
+// MAILanguageCode is the code the MAI transcription model accepts for a
+// catalogue language. An empty result means the model does not support it; the
+// caller decides whether that is an error or detection should be left on.
+func MAILanguageCode(language string) string {
+	value := strings.Trim(language, " \t\r\n")
+	if value == "" {
+		return ""
+	}
+	code := strings.ToLower(strings.SplitN(strings.ReplaceAll(value, "_", "-"), "-", 2)[0])
+	return MAILanguageCodes[code]
 }
 
 // MetaLanguageName is the English language name Muse accepts in languageBias. An
@@ -326,8 +399,8 @@ func OpenAIBase(baseURL, protocol string) string {
 }
 
 // TranscriptionModelDefault is the model a transcription endpoint is called with
-// when none was chosen. Gemini and Meta transcribe with models of their own
-// instead of whisper-1.
+// when none was chosen. Gemini, Meta and Microsoft Foundry transcribe with
+// models of their own instead of whisper-1.
 func TranscriptionModelDefault(baseURL, protocol string) string {
 	switch NormalizeProtocol(protocol) {
 	case "gemini":
@@ -337,6 +410,9 @@ func TranscriptionModelDefault(baseURL, protocol string) string {
 	}
 	if IsMeta(baseURL) {
 		return MetaTranscriptionModel
+	}
+	if IsMAI(baseURL) {
+		return MAITranscriptionModel
 	}
 	if ResolveProtocol(baseURL, protocol) == "gemini" {
 		return GeminiTranscriptionModel
@@ -429,6 +505,34 @@ func GeminiLiveURLs(roots []string, apiKey string) []string {
 				urls = append(urls, candidateURL)
 			}
 		}
+	}
+	return urls
+}
+
+// MAIRealtimeURLs are the WebSocket candidates behind a resource address, with
+// the transcription intent kept in the query string. A proxy may mount the API
+// under a prefix, so a mounted candidate comes first and the documented root
+// path is the second try.
+func MAIRealtimeURLs(baseURL string) []string {
+	if strings.TrimRight(baseURL, " \t\r\n/") == "" {
+		return []string{}
+	}
+	parts := SplitURL(ReachableURL(baseURL))
+	scheme := "ws"
+	if parts.Scheme == "https" || parts.Scheme == "wss" {
+		scheme = "wss"
+	}
+	address := strings.TrimRight(parts.Path, "/")
+	address = strings.TrimSuffix(address, MAIRealtimePath)
+	address = strings.TrimSuffix(address, MAIRealtimeRoot)
+	query := url.Values{"intent": {MAIRealtimeIntent}}.Encode()
+	urls := []string{}
+	if mount := strings.TrimRight(address, "/"); mount != "" {
+		urls = append(urls, scheme+"://"+parts.Netloc+mount+MAIRealtimePath+"?"+query)
+	}
+	root := scheme + "://" + parts.Netloc + MAIRealtimePath + "?" + query
+	if !containsString(urls, root) {
+		urls = append(urls, root)
 	}
 	return urls
 }

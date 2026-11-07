@@ -148,6 +148,42 @@ func toAnySlice(values []any) []any {
 	return values
 }
 
+// TestNormalizeClipShapedSegments keeps the shaped replies of the Gemini, Meta
+// and streaming paths readable: their segment lists are hand-built
+// []map[string]any, not the []any a JSON-decoded reply carries, and must keep
+// their timings instead of collapsing into one whole-clip segment.
+func TestNormalizeClipShapedSegments(t *testing.T) {
+	transcription := map[string]any{
+		"text":     "第一段。\n第二段。",
+		"language": "zh",
+		"segments": []map[string]any{
+			{"start": 0.0, "end": 1.5, "text": "第一段。"},
+			{"start": 2.0, "end": 3.5, "text": "第二段。"},
+		},
+	}
+	segments, detected, err := speech.NormalizeClip(10.0, 15.0, transcription)
+	if err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	if detected != "zh" {
+		t.Fatalf("detected = %q", detected)
+	}
+	if len(segments) != 2 {
+		t.Fatalf("segments = %d, want 2", len(segments))
+	}
+	first, _ := segments[0].(map[string]any)
+	second, _ := segments[1].(map[string]any)
+	if first["start_ms"] != 10000 || first["end_ms"] != 11500 {
+		t.Fatalf("first = %#v", first)
+	}
+	if second["start_ms"] != 12000 || second["end_ms"] != 13500 {
+		t.Fatalf("second = %#v", second)
+	}
+	if first["source_text"] != "第一段。" || second["source_text"] != "第二段。" {
+		t.Fatalf("texts = %#v %#v", first["source_text"], second["source_text"])
+	}
+}
+
 // TestTranscribeVideo covers the orchestration seams the baseline has no
 // fixture for: it needs ffmpeg, so the behaviour is asserted here instead.
 func TestTranscribeVideo(t *testing.T) {

@@ -112,6 +112,7 @@ func TestModelRole(t *testing.T) {
 		{identifier: "whisper-1", want: "transcription"},
 		{identifier: "whisper-large-v3-turbo", want: "transcription"},
 		{identifier: "gemini-3.5-transcribe-live", want: "transcription"},
+		{identifier: "MAI-Transcribe-2-Streaming", want: "transcription"},
 		{identifier: "gpt-4o-mini", want: "chat"},
 		{identifier: "o3-mini", want: "chat"},
 		{identifier: "grok-4", want: "chat"},

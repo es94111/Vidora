@@ -509,7 +509,8 @@ func transcriptionTestError(err error) string {
 		}
 		return message
 	}
-	for _, prefix := range []string{"Gemini 轉錄服務沒有收到音訊", "Gemini 轉錄服務沒有回傳文字", ai.MissingAudioHint} {
+	for _, prefix := range []string{"Gemini 轉錄服務沒有收到音訊", "Gemini 轉錄服務沒有回傳文字", ai.MissingAudioHint,
+		"MAI 串流轉錄沒有收到可傳送的音訊", "MAI 串流轉錄服務沒有回傳文字", "MAI 轉錄模型不支援語言"} {
 		if strings.HasPrefix(message, prefix) {
 			return message
 		}
@@ -518,6 +519,12 @@ func transcriptionTestError(err error) string {
 		return "無法連線至 Gemini Live 轉錄服務；請檢查服務網址、金鑰與網路 WebSocket 連線。"
 	}
 	if strings.HasPrefix(message, "Gemini Live 轉錄") {
+		return message
+	}
+	if strings.HasPrefix(message, "無法連線 MAI 串流轉錄") {
+		return "無法連線至 MAI 串流轉錄服務；請檢查服務網址、金鑰與網路 WebSocket 連線。"
+	}
+	if strings.HasPrefix(message, "MAI 串流轉錄") {
 		return message
 	}
 	if strings.HasPrefix(message, "無法連線至 AI 服務：") {
