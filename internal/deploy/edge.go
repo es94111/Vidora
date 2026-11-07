@@ -20,6 +20,9 @@ type Edge interface {
 	// Connections returns the server's current session count (scur), which is
 	// what drain waits on before a colour may stop.
 	Connections(server string) (int, error)
+	// Healthy reports whether the edge's health checks call the server UP —
+	// weight alone never routes to a DOWN server (review issue 9).
+	Healthy(server string) (bool, error)
 }
 
 // EdgeError marks a runtime-socket failure.
@@ -98,24 +101,27 @@ func (e *EdgeSocket) SetWeight(server string, weight int) error {
 	return err
 }
 
-// Connections reads one server's current session count (scur) from the stats
-// table — the number drain watches reach zero.
-func (e *EdgeSocket) Connections(server string) (int, error) {
+// stat reads one server's session count (scur) and health status from the
+// stats table — the numbers drain and the pre-switch gate watch.
+func (e *EdgeSocket) stat(server string) (int, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	reply, err := e.command(ctx, "show stat")
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	lines := strings.Split(reply, "\n")
-	scurColumn := -1
+	scurColumn, statusColumn := -1, -1
 	for _, line := range lines {
 		if !strings.HasPrefix(line, "# ") {
 			continue
 		}
 		for index, field := range strings.Split(strings.TrimPrefix(line, "# "), ",") {
-			if field == "scur" {
+			switch field {
+			case "scur":
 				scurColumn = index
+			case "status":
+				statusColumn = index
 			}
 		}
 		break
@@ -125,14 +131,30 @@ func (e *EdgeSocket) Connections(server string) (int, error) {
 		if len(fields) < 2 || fields[0] != e.backend || fields[1] != server {
 			continue
 		}
-		if scurColumn < 0 || scurColumn >= len(fields) {
-			return 0, &EdgeError{Detail: "unreadable stats row"}
+		if scurColumn < 0 || scurColumn >= len(fields) || statusColumn < 0 || statusColumn >= len(fields) {
+			return 0, "", &EdgeError{Detail: "unreadable stats row"}
 		}
 		connections, err := strconv.Atoi(fields[scurColumn])
 		if err != nil {
-			return 0, &EdgeError{Detail: "unreadable session count"}
+			return 0, "", &EdgeError{Detail: "unreadable session count"}
 		}
-		return connections, nil
+		return connections, fields[statusColumn], nil
 	}
-	return 0, &EdgeError{Detail: "server missing from stats"}
+	return 0, "", &EdgeError{Detail: "server missing from stats"}
+}
+
+// Connections reads one server's current session count (scur) — the number
+// drain watches reach zero.
+func (e *EdgeSocket) Connections(server string) (int, error) {
+	connections, _, err := e.stat(server)
+	return connections, err
+}
+
+// Healthy reports whether the edge's health checks call the server UP.
+func (e *EdgeSocket) Healthy(server string) (bool, error) {
+	_, status, err := e.stat(server)
+	if err != nil {
+		return false, err
+	}
+	return status == "UP", nil
 }

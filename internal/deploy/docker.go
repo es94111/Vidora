@@ -265,7 +265,12 @@ func (e *DockerEngine) PullImage(image string) error {
 			return &EngineError{}
 		}
 		if readErr != nil {
-			return nil
+			// Only a clean EOF ends a successful pull; a truncated progress
+			// stream means the pull did not finish (review issue 8).
+			if errors.Is(readErr, io.EOF) {
+				return nil
+			}
+			return &EngineError{}
 		}
 	}
 }
@@ -304,7 +309,8 @@ func (e *DockerEngine) StartContainer(id string) error {
 	}
 	io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 	response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
+	// 304 = already started: an idempotent success.
+	if (response.StatusCode < 200 || response.StatusCode >= 300) && response.StatusCode != http.StatusNotModified {
 		return &EngineError{Status: response.StatusCode}
 	}
 	return nil
@@ -321,7 +327,8 @@ func (e *DockerEngine) RemoveContainer(name string, force bool) error {
 	}
 	io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 	response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
+	// 404 = already removed: an idempotent success.
+	if (response.StatusCode < 200 || response.StatusCode >= 300) && response.StatusCode != http.StatusNotFound {
 		return &EngineError{Status: response.StatusCode}
 	}
 	return nil
@@ -338,7 +345,8 @@ func (e *DockerEngine) StopContainer(name string, timeout int) error {
 	}
 	io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 	response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
+	// 304 = already stopped: an idempotent success (review issue 7).
+	if (response.StatusCode < 200 || response.StatusCode >= 300) && response.StatusCode != http.StatusNotModified {
 		return &EngineError{Status: response.StatusCode}
 	}
 	return nil
@@ -356,7 +364,9 @@ func (e *DockerEngine) KillSignal(name, signal string) error {
 	}
 	io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 	response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
+	// 409 = not running: the role signal has nothing to wake, and an already
+	// exited colour must not fail a recovery.
+	if (response.StatusCode < 200 || response.StatusCode >= 300) && response.StatusCode != http.StatusConflict {
 		return &EngineError{Status: response.StatusCode}
 	}
 	return nil

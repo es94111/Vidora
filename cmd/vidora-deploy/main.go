@@ -7,6 +7,7 @@
 //	vidora-deploy status     # read-only picture + classification
 //	vidora-deploy reconcile  # alias of status (both are read-only)
 //	vidora-deploy recover    # apply the deterministic repair, idempotent
+//	vidora-deploy resume     # continue an interrupted transaction to its end
 //	vidora-deploy check IMG  # compatibility gate for an image, no data touched
 package main
 
@@ -29,6 +30,8 @@ func main() {
 	edge := deploy.NewEdgeSocket(
 		envOr("VIDORA_HAPROXY_SOCKET", "/var/lib/haproxy/haproxy.sock"), settings.Backend)
 	controller := deploy.New(settings, engine, edge)
+	stager := &deploy.DockerStager{Engine: engine}
+	hooks := deploy.Hooks{Webhook: strings.TrimSpace(os.Getenv("VIDORA_DEPLOY_WEBHOOK"))}
 
 	if len(os.Args) < 2 {
 		usage()
@@ -41,12 +44,21 @@ func main() {
 		}
 		fmt.Print(report.Render())
 	case "recover":
-		report, err := controller.Recover()
+		report, err := controller.Recover(stager)
 		if err != nil {
 			fmt.Print(report.Render())
 			fatal(err)
 		}
 		fmt.Print(report.Render())
+	case "resume":
+		journal, err := controller.Resume(stager, hooks)
+		if journal != nil {
+			fmt.Printf("交易 %s 結束於 %s（%s → %s）\n",
+				journal.TxnID, journal.Phase, journal.From, journal.To)
+		}
+		if err != nil {
+			fatal(err)
+		}
 	case "check":
 		if len(os.Args) < 3 {
 			usage()
@@ -96,7 +108,7 @@ func envOr(name, fallback string) string {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "用法：vidora-deploy status|recover|check <image>")
+	fmt.Fprintln(os.Stderr, "用法：vidora-deploy status|recover|resume|check <image>")
 	os.Exit(2)
 }
 

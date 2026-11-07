@@ -2,9 +2,16 @@ package deploy
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/es94111/vidora/internal/updater"
 )
+
+// asSlice normalises a decoded JSON array.
+func asSlice(value any) []any {
+	result, _ := value.([]any)
+	return result
+}
 
 // Stager owns the container-level verbs of one update. The choreography in
 // switch.go drives them; tests fake them. Signals carry the app's role
@@ -59,6 +66,7 @@ func (s *DockerStager) PrepareStandby(name, image string) error {
 	if err != nil {
 		return fmt.Errorf("重建 %s 設定失敗：%w", name, err)
 	}
+	forceCandidateRole(specification)
 	endpoints, err := updater.NetworkEndpoints(container)
 	if err != nil {
 		return fmt.Errorf("讀取 %s 網路失敗：%w", name, err)
@@ -79,6 +87,23 @@ func (s *DockerStager) PrepareStandby(name, image string) error {
 		}
 	}
 	return nil
+}
+
+// forceCandidateRole rewrites the boot role of a rebuilt standby to candidate
+// (review issue 1): ReplacementSpecification copies the replaced container's
+// environment verbatim into the flat Docker create payload, and the first
+// active's environment must never make a future standby boot as a second
+// active — that would run every active-only startup side effect against the
+// live instance's data.
+func forceCandidateRole(specification map[string]any) {
+	environment := []any{}
+	for _, entry := range asSlice(specification["Env"]) {
+		if text, _ := entry.(string); !strings.HasPrefix(text, "VIDORA_DEPLOY_ROLE=") {
+			environment = append(environment, entry)
+		}
+	}
+	environment = append(environment, "VIDORA_DEPLOY_ROLE=candidate")
+	specification["Env"] = environment
 }
 
 // Signal delivers one role-transition signal without disturbing requests.

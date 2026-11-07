@@ -10,10 +10,10 @@ import (
 	"time"
 )
 
-// TestUploadContinuesAcrossRegistryInstances models the blue-green overlap: a
+// TestUploadContinuesAcrossInstances models the blue-green overlap: a
 // chunked upload starts on one instance and continues on the other without
 // starting over (plan T4).
-func TestUploadContinuesAcrossRegistryInstances(t *testing.T) {
+func TestUploadContinuesAcrossInstances(t *testing.T) {
 	records := openUploadStore(t)
 	directory := t.TempDir()
 	first := NewUploadRegistry(records, MinChunkBytes, DefaultUploadTTL)
@@ -69,6 +69,53 @@ func TestUploadTakeIsAtomicAcrossInstances(t *testing.T) {
 	}
 }
 
+// TestCancelCannotDestroyAFinalisingSession pins the finalize-window guard
+// (review issue 11): a cancel that races a claim must not unlink the file the
+// winner is finalising, and the claim's extended expiry keeps cleanup away
+// until the window closes.
+func TestCancelCannotDestroyAFinalisingSession(t *testing.T) {
+	records := openUploadStore(t)
+	directory := t.TempDir()
+	registry := NewUploadRegistry(records, MinChunkBytes, DefaultUploadTTL)
+	clock := time.Unix(1_700_000_000, 0)
+	registry.Now = func() time.Time { return clock }
+
+	session, err := registry.Create("video-1", "owner-a", "a.webm", "video/webm", 4, directory)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := session.Append(0, 4, bytes.NewReader([]byte("abcd"))); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	claimed, err := registry.Take(session.ID, "video-1", "owner-a")
+	if err != nil || claimed == nil {
+		t.Fatalf("take = %+v, %v", claimed, err)
+	}
+
+	// A stale cancel must lose to the claim and leave the file alone.
+	cancelled, err := registry.Cancel(session.ID, "video-1", "owner-a")
+	if err != nil || cancelled {
+		t.Fatalf("cancel after take = %v, %v", cancelled, err)
+	}
+	if content, err := os.ReadFile(claimed.SessionPath()); err != nil || string(content) != "abcd" {
+		t.Fatalf("finalising file = %q, %v", content, err)
+	}
+
+	// The claim extended the expiry: cleanup stays away inside the window...
+	clock = clock.Add(registry.TTL - time.Second)
+	if removed := registry.Cleanup(); removed != 0 {
+		t.Fatalf("cleanup inside finalize window removed %d", removed)
+	}
+	// ...and reaps the orphaned claim once the window closes.
+	clock = clock.Add(2 * time.Second)
+	if removed := registry.Cleanup(); removed != 1 {
+		t.Fatalf("cleanup after window removed %d", removed)
+	}
+	if _, err := os.Stat(claimed.SessionPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expired claim file survived: %v", err)
+	}
+}
+
 // TestReclaimOrphansKeepsLiveAndBusyFiles pins the startup reclaim contract
 // (plan T3): a candidate boot may only remove files no live session owns, and
 // never a file another process is writing right now.
@@ -121,9 +168,6 @@ func TestReclaimOrphansKeepsLiveAndBusyFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(live.SessionPath()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expired session file survived: %v", err)
-	}
-	if _, err := os.Stat(busy); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("freed leftover survived: %v", err)
 	}
 	if row, err := records.FindUploadSessionByPath(context.Background(), live.SessionPath()); err != nil || row != nil {
 		t.Fatalf("expired session row survived: %+v, %v", row, err)

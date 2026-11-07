@@ -145,13 +145,15 @@ func (s *Store) TouchUploadSession(ctx context.Context, id string, expiresAt tim
 	return err
 }
 
-// TakeUploadSession atomically moves one active session to taken. The state
-// transition is the cross-process claim: a second Take finds no active row and
-// gets nil instead of the same session.
-func (s *Store) TakeUploadSession(ctx context.Context, id string) (*UploadRecord, error) {
+// TakeUploadSession atomically moves one active session to taken and extends
+// its expiry: the fresh window covers the finalisation that follows the claim,
+// so cleanup cannot reap the file mid-probe. The state transition is the
+// cross-process claim: a second Take finds no active row and gets nil instead
+// of the same session.
+func (s *Store) TakeUploadSession(ctx context.Context, id string, expiresAt time.Time) (*UploadRecord, error) {
 	result, err := s.db.ExecContext(ctx,
-		"UPDATE upload_sessions SET state = ? WHERE id = ? AND state = ?",
-		UploadStateTaken, id, UploadStateActive)
+		"UPDATE upload_sessions SET state = ?, expires_at = ? WHERE id = ? AND state = ?",
+		UploadStateTaken, FormatTimestamp(expiresAt), id, UploadStateActive)
 	if err != nil {
 		return nil, err
 	}
@@ -166,8 +168,32 @@ func (s *Store) TakeUploadSession(ctx context.Context, id string) (*UploadRecord
 		"SELECT "+uploadColumns+" FROM upload_sessions WHERE id = ?", id))
 }
 
-// DeleteUploadSession removes one row.
-func (s *Store) DeleteUploadSession(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM upload_sessions WHERE id = ?", id)
-	return err
+// DeleteUploadSession removes one row in any state and reports whether the
+// delete landed. Callers may only unlink the temp file when it did.
+func (s *Store) DeleteUploadSession(ctx context.Context, id string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, "DELETE FROM upload_sessions WHERE id = ?", id)
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return affected == 1, nil
+}
+
+// DeleteActiveUploadSession removes one active row only. The state guard keeps
+// a cancel from destroying a session another process claimed with Take between
+// the lookup and the delete — the finalisation owns that file now.
+func (s *Store) DeleteActiveUploadSession(ctx context.Context, id string) (bool, error) {
+	result, err := s.db.ExecContext(ctx,
+		"DELETE FROM upload_sessions WHERE id = ? AND state = ?", id, UploadStateActive)
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return affected == 1, nil
 }

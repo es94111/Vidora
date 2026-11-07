@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -54,6 +55,11 @@ func main() {
 }
 
 func run() error {
+	// Register the deployment role signals before any slow startup work: an
+	// unregistered SIGUSR1/2 would terminate the process, and deploy-recover
+	// legitimately signals colours while they are still booting (review NEW-1).
+	signals := newDeploySignalTarget()
+
 	listen := flag.String("listen", "", "監聽位址（host:port）；預設讀取 VIDORA_HOST / VIDORA_PORT")
 	staticDir := flag.String("static", "", "靜態檔案目錄；預設為 static")
 	dataDir := flag.String("data-dir", "", "資料目錄；未設定時不開啟資料庫，預設不讀寫正式資料")
@@ -64,6 +70,7 @@ func run() error {
 		return err
 	}
 	gates := gatesFor(conf.DeployRole)
+	var deployDrain, deployActivate func()
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -280,11 +287,37 @@ func run() error {
 				return nil
 			},
 		}
-		stopMaintenance := func() {}
-		if gates.maintenance {
-			stopMaintenance = adminService.StartMaintenance(ctx, maintenance, time.Minute)
+		// deployDuties owns the runtime "active" duties beyond the job pool:
+		// the maintenance loop and account sync follow the role too, so a
+		// cutover hands them over instead of leaving them with the retired
+		// colour (review issue 2).
+		var stopMaintenance func()
+		duties := &deployDuties{
+			startWork: func() {
+				stopMaintenance = adminService.StartMaintenance(ctx, maintenance, time.Minute)
+			},
+			stopWork: func() {
+				if stopMaintenance != nil {
+					stopMaintenance()
+					stopMaintenance = nil
+				}
+			},
 		}
-		defer stopMaintenance()
+		if gates.maintenance {
+			duties.start()
+		}
+		defer duties.stop()
+		deployDrain = func() {
+			options.Jobs.Drain()
+			duties.stop()
+			logger.Info("部署訊號：停止採納新工作（draining）")
+		}
+		deployActivate = func() {
+			options.Jobs.Activate(ctx)
+			duties.start()
+			_ = adminService.SyncUsers(ctx)
+			logger.Info("部署訊號：恢復採納工作（active）")
+		}
 	}
 
 	// The refresher and the server must share one Policy so a Cloudflare range
@@ -313,10 +346,11 @@ func run() error {
 			options.Jobs.Drain()
 			options.Jobs.Start(ctx, false)
 		}
-		// The deploy controller flips roles at cutover with SIGUSR1/SIGUSR2.
-		forwardDeploySignals(ctx, options.Jobs.Drain, func() { options.Jobs.Activate(ctx) })
 		defer options.Jobs.Stop(10 * time.Second)
 	}
+	// Wire the role handlers once the pool and duties exist; a transition that
+	// arrived during boot is replayed here instead of being lost.
+	signals.set(deployDrain, deployActivate)
 
 	listener, err := net.Listen("tcp", conf.Listen)
 	if err != nil {
@@ -361,6 +395,35 @@ func run() error {
 	}
 	logger.Info("vidora backend 已關閉")
 	return nil
+}
+
+// deployDuties serialises the runtime "active" duties so repeated role
+// signals stay idempotent: start runs the work once, stop tears it down once.
+type deployDuties struct {
+	mu        sync.Mutex
+	started   bool
+	startWork func()
+	stopWork  func()
+}
+
+func (d *deployDuties) start() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.started {
+		return
+	}
+	d.startWork()
+	d.started = true
+}
+
+func (d *deployDuties) stop() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.started {
+		return
+	}
+	d.stopWork()
+	d.started = false
 }
 
 // startupGates lists the startup side effects a deployment role may perform.

@@ -229,7 +229,8 @@ func (r *UploadRegistry) reclaimExpired() int {
 		if !lockProbe(row.Path) {
 			continue // a chunk is being written right now
 		}
-		if err := r.Store.DeleteUploadSession(uploadContext(), row.ID); err != nil {
+		deleted, err := r.Store.DeleteUploadSession(uploadContext(), row.ID)
+		if err != nil || !deleted {
 			continue
 		}
 		os.Remove(row.Path)
@@ -328,8 +329,10 @@ func (r *UploadRegistry) Create(videoID, owner, filename, mediaType string, size
 		return nil, uploadError(507, "伺服器暫存空間不足，請稍後再試。")
 	}
 	for _, row := range replaced {
-		_ = r.Store.DeleteUploadSession(ctx, row.ID)
-		os.Remove(row.Path)
+		deleted, err := r.Store.DeleteActiveUploadSession(ctx, row.ID)
+		if err == nil && deleted {
+			os.Remove(row.Path)
+		}
 	}
 
 	// Create the temp file and hold its lock across the row insert: a reclaim
@@ -496,7 +499,9 @@ func (r *UploadRegistry) Take(id, videoID, owner string) (*UploadSession, error)
 	if session.received != session.Size {
 		return nil, uploadErrorAt(409, "影片尚未上傳完整。", session.received)
 	}
-	claimed, err := r.Store.TakeUploadSession(uploadContext(), id)
+	// The claim extends the expiry: the finalisation that follows Take owns a
+	// fresh TTL window, so cleanup can never reap the file mid-probe.
+	claimed, err := r.Store.TakeUploadSession(uploadContext(), id, r.now().Add(r.TTL))
 	if err != nil {
 		return nil, uploadError(500, "無法建立上傳工作，請稍後再試。")
 	}
@@ -524,8 +529,14 @@ func (r *UploadRegistry) Cancel(id, videoID, owner string) (bool, error) {
 		return false, uploadError(409, "上傳仍在進行，請稍後再取消。")
 	}
 	defer unlockSessionFile(file)
-	if err := r.Store.DeleteUploadSession(uploadContext(), id); err != nil {
+	// The state guard keeps a concurrent Take alive: whoever claimed the
+	// session owns its file through finalisation.
+	deleted, err := r.Store.DeleteActiveUploadSession(uploadContext(), id)
+	if err != nil {
 		return false, uploadError(500, "無法建立上傳工作，請稍後再試。")
+	}
+	if !deleted {
+		return false, nil
 	}
 	os.Remove(row.Path)
 	return true, nil
@@ -561,8 +572,9 @@ func (r *UploadRegistry) Reset() {
 		return
 	}
 	for _, row := range rows {
-		_ = r.Store.DeleteUploadSession(ctx, row.ID)
-		os.Remove(row.Path)
+		if deleted, err := r.Store.DeleteUploadSession(ctx, row.ID); err == nil && deleted {
+			os.Remove(row.Path)
+		}
 	}
 }
 
@@ -601,7 +613,11 @@ func ReclaimOrphans(ctx context.Context, records *store.Store, directory string)
 			continue // an operation is in flight (or the file vanished)
 		}
 		if row != nil {
-			_ = records.DeleteUploadSession(ctx, row.ID)
+			deleted, err := records.DeleteUploadSession(ctx, row.ID)
+			if err != nil || !deleted {
+				unlockSessionFile(file)
+				continue
+			}
 		}
 		if os.Remove(path) == nil {
 			removed++

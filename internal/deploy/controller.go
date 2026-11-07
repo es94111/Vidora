@@ -94,6 +94,7 @@ func NewTxnID() string {
 type ColourStatus struct {
 	Name      string
 	Weight    int
+	Healthy   bool
 	Container ContainerState
 }
 
@@ -105,6 +106,7 @@ type Report struct {
 	Blue        ColourStatus
 	Green       ColourStatus
 	EdgeActive  string   `json:"edge_active"`
+	Active      string   `json:"active"`
 	Divergences []string `json:"divergences,omitempty"`
 	Recovery    string   `json:"recovery,omitempty"`
 	Safe        bool     `json:"safe"`
@@ -152,6 +154,14 @@ func (c *Controller) gather() (*Report, error) {
 			report.EdgeActive = "unknown"
 			return report, nil
 		}
+		if healthy, err := c.Edge.Healthy(c.Settings.server(colour)); err == nil {
+			status.Healthy = healthy
+		} else {
+			report.Divergences = append(report.Divergences,
+				fmt.Sprintf("%s edge 健康讀取失敗：%v", colour, err))
+			report.EdgeActive = "unknown"
+			return report, nil
+		}
 		if colour == ColourBlue {
 			report.Blue = status
 		} else {
@@ -183,6 +193,18 @@ func (c *Controller) Reconcile() (*Report, error) {
 	return report, nil
 }
 
+func (c *Controller) reconcileUnlocked() (*Report, error) {
+	return c.Reconcile()
+}
+
+// colourHealthy reads the gathered health for one colour.
+func colourHealthy(report *Report, colour string) bool {
+	if colour == ColourBlue {
+		return report.Blue.Healthy
+	}
+	return report.Green.Healthy
+}
+
 // classify computes the deterministic verdict and repair plan for one picture.
 func (c *Controller) classify(report *Report) {
 	if report.broken {
@@ -206,6 +228,7 @@ func (c *Controller) classify(report *Report) {
 	case journal == nil:
 		if (report.EdgeActive == ColourBlue || report.EdgeActive == ColourGreen) &&
 			containerRunning(report.EdgeActive) {
+			report.Active = report.EdgeActive
 			report.Safe = true
 			report.Recovery = "無交易紀錄，現役明確；可開始新的部署交易"
 			return
@@ -214,11 +237,35 @@ func (c *Controller) classify(report *Report) {
 			fmt.Sprintf("無交易紀錄但 edge 狀態為 %q", report.EdgeActive))
 		report.Recovery = "先手動確認現役顏色（bootstrap 或人工恢復），再寫入交易紀錄"
 
+	case journal.Phase == PhaseDeferred:
+		// Deferred means the switch and observation already completed: traffic
+		// lives on To and From is kept only to retire it. Routing repairs point
+		// at To — never back at the retiring colour (review issue 3) — and the
+		// plan blocks the next deploy until the retirement finishes.
+		report.Active = journal.To
+		if drifted(journal.To) {
+			report.Divergences = append(report.Divergences,
+				fmt.Sprintf("deferred 交易的 edge 指向 %q，應為 %q", report.EdgeActive, journal.To))
+			report.Recovery = "recover 將重建 " + journal.To + "=100（不回退流量）"
+			report.repair.weights = weightsFor(journal.To)
+		}
+		if containerRunning(journal.From) {
+			report.Divergences = append(report.Divergences,
+				fmt.Sprintf("舊色 %s 仍在執行中（退役延後）", journal.From))
+			report.Recovery += "；舊色退役完成前暫緩新交易"
+			report.Safe = false
+		} else if len(report.repair.weights) == 0 {
+			report.Recovery = "退役已完成；可開始新的部署交易"
+			report.Safe = true
+		}
+		return
+
 	case TerminalPhase(journal.Phase):
 		active := journal.From
 		if journal.Phase == PhaseCommitted {
 			active = journal.To
 		}
+		report.Active = active
 		if !containerRunning(active) {
 			report.Divergences = append(report.Divergences,
 				fmt.Sprintf("交易 %s 已 %s 但 %s 容器未運行", journal.TxnID, journal.Phase, active))
@@ -238,6 +285,7 @@ func (c *Controller) classify(report *Report) {
 		return
 
 	case journal.Phase == PhasePreparing:
+		report.Active = journal.From
 		// The switch never started: the from colour must still be active.
 		if drifted(journal.From) {
 			report.Divergences = append(report.Divergences,
@@ -251,6 +299,7 @@ func (c *Controller) classify(report *Report) {
 		report.repair.terminal = true
 
 	case journal.Phase == PhaseCommitting:
+		report.Active = journal.To
 		// The decision was made and verified: finish the transaction.
 		if drifted(journal.To) {
 			report.Divergences = append(report.Divergences,
@@ -262,16 +311,29 @@ func (c *Controller) classify(report *Report) {
 		report.repair.terminal = true
 
 	case journal.Phase == PhaseSwitching:
-		// The intent is recorded before any weight moves. "both" or "to"
-		// means the forward switch had started — finish it; "from" means it
-		// never really began — roll back. Neither touches the database.
+		// The intent is recorded before any weight moves. "to" — or "both"
+		// with a healthy target — means the forward switch had started and
+		// can finish; "both" with a DOWN target or "from" means roll back.
+		// Neither touches the database.
+		if report.EdgeActive == "both" && !colourHealthy(report, journal.To) {
+			report.Active = journal.From
+			report.Divergences = append(report.Divergences,
+				fmt.Sprintf("切換中斷且 %s 未通過健康檢查，完成切換會造成空窗", journal.To))
+			report.Recovery = "recover 將回復未完成的切換（" + journal.From + "=100、rolled_back）"
+			report.repair.weights = weightsFor(journal.From)
+			report.repair.nextPhase = PhaseRolledBack
+			report.repair.terminal = true
+			return
+		}
 		switch report.EdgeActive {
 		case journal.To, "both":
+			report.Active = journal.To
 			report.Recovery = "recover 將完成已開始的切換（" + journal.To + "=100、" +
 				journal.From + "=0、進入 observing）"
 			report.repair.weights = weightsFor(journal.To)
 			report.repair.nextPhase = PhaseObserving
 		case journal.From:
+			report.Active = journal.From
 			report.Recovery = "recover 將回復未開始的切換（rolled_back）"
 			report.repair.weights = weightsFor(journal.From)
 			report.repair.nextPhase = PhaseRolledBack
@@ -283,6 +345,7 @@ func (c *Controller) classify(report *Report) {
 		}
 
 	case journal.Phase == PhaseObserving || journal.Phase == PhaseDraining:
+		report.Active = journal.To
 		// The switch completed; only the choreography is unfinished. The world
 		// is consistent either way — safe to continue, never safe to Begin a
 		// second transaction on top (the open-transaction guard blocks that).
@@ -299,13 +362,20 @@ func (c *Controller) classify(report *Report) {
 }
 
 // Recover applies the deterministic repair classify computed and persists the
-// journal outcome. Running it twice is a no-op (plan: 重跑腳本冪等).
-func (c *Controller) Recover() (*Report, error) {
+// journal outcome. Running it twice is a no-op (plan: 重跑腳本冪等). With a
+// stager it also re-establishes the role handover (active takes work, the
+// other drains) — recover is the one repair verb after any reboot or crash
+// (review issue 2).
+func (c *Controller) Recover(stager Stager) (*Report, error) {
 	release, err := c.Lock.Acquire()
 	if err != nil {
 		return nil, err
 	}
 	defer release()
+	return c.recoverLocked(stager)
+}
+
+func (c *Controller) recoverLocked(stager Stager) (*Report, error) {
 	report, err := c.gather()
 	if err != nil {
 		return nil, err
@@ -315,6 +385,7 @@ func (c *Controller) Recover() (*Report, error) {
 		if !report.Safe {
 			return report, ErrUnsafe
 		}
+		c.syncRoles(stager, report.Active, report)
 		return report, nil
 	}
 	for _, colour := range []string{ColourBlue, ColourGreen} {
@@ -338,19 +409,28 @@ func (c *Controller) Recover() (*Report, error) {
 			return report, err
 		}
 	}
-	updated, err := c.Reconcile()
+	updated, err := c.reconcileUnlocked()
 	if err != nil {
 		return report, err
 	}
+	c.syncRoles(stager, updated.Active, updated)
 	return updated, nil
+}
+
+// syncRoles (re-)establishes the job-role handover: the active colour takes
+// work, the standby drains. Best-effort — the weight repair is what protects
+// users, and a later recover retries the signals.
+func (c *Controller) syncRoles(stager Stager, active string, report *Report) {
+	if stager == nil || active == "" {
+		return
+	}
+	_ = stager.Signal(c.Settings.container(active), SignalActivate)
+	_ = stager.Signal(c.Settings.container(otherColour(active)), SignalDrain)
 }
 
 // Begin starts one update transaction. It refuses while reality is ambiguous
 // or another transaction is unfinished, so two mechanisms can never overlap.
 func (c *Controller) Begin(from, to, fromImage, toImage string, verdict CheckVerdict) (*Journal, error) {
-	if !verdict.OK {
-		return nil, fmt.Errorf("%w：%s", ErrIncompatible, verdict.Note)
-	}
 	release, err := c.Lock.Acquire()
 	if err != nil {
 		return nil, err
@@ -366,6 +446,15 @@ func (c *Controller) Begin(from, to, fromImage, toImage string, verdict CheckVer
 	}
 	if !report.Safe {
 		return nil, ErrUnsafe
+	}
+	return c.beginLocked(from, to, fromImage, toImage, verdict)
+}
+
+func (c *Controller) beginLocked(from, to, fromImage, toImage string, verdict CheckVerdict) (*Journal, error) {
+	if !verdict.OK {
+		// The compatibility gate refuses before anything is recorded or
+		// touched (plan T8) — every entry point shares this core.
+		return nil, fmt.Errorf("%w：%s", ErrIncompatible, verdict.Note)
 	}
 	journal := NewTransaction(NewTxnID(), from, to, fromImage, toImage)
 	journal.CompatOK = verdict.OK
@@ -383,11 +472,7 @@ func (c *Controller) Finish(journal *Journal, phase, lastError string) error {
 		return err
 	}
 	defer release()
-	journal.LastError = lastError
-	if err := journal.Transition(phase); err != nil {
-		return err
-	}
-	return c.Journal.Save(journal)
+	return c.finishLocked(journal, phase, lastError)
 }
 
 // NoteTransition persists one forward phase change.
@@ -397,6 +482,38 @@ func (c *Controller) NoteTransition(journal *Journal, phase string) error {
 		return err
 	}
 	defer release()
+	return c.noteLocked(journal, phase)
+}
+
+// checkStale refuses a write from a caller whose transaction no longer matches
+// the durable record — a stale driver must never overwrite a newer journal.
+func (c *Controller) checkStale(journal *Journal) error {
+	onDisk, err := c.Journal.Load()
+	if err != nil {
+		return err
+	}
+	if onDisk == nil || onDisk.TxnID != journal.TxnID {
+		return fmt.Errorf("部署交易 %s 已被取代，拒絕寫入過期狀態", journal.TxnID)
+	}
+	*journal = *onDisk
+	return nil
+}
+
+func (c *Controller) finishLocked(journal *Journal, phase, lastError string) error {
+	if err := c.checkStale(journal); err != nil {
+		return err
+	}
+	journal.LastError = lastError
+	if err := journal.Transition(phase); err != nil {
+		return err
+	}
+	return c.Journal.Save(journal)
+}
+
+func (c *Controller) noteLocked(journal *Journal, phase string) error {
+	if err := c.checkStale(journal); err != nil {
+		return err
+	}
 	if err := journal.Transition(phase); err != nil {
 		return err
 	}

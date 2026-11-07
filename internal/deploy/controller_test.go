@@ -39,6 +39,7 @@ func (f *fakeEngine) ReadImageFile(image, path string) ([]byte, error) {
 type fakeEdge struct {
 	weights map[string]int
 	calls   []string
+	health  map[string]bool // nil map = everything healthy
 }
 
 func (f *fakeEdge) Weight(server string) (int, error) {
@@ -52,6 +53,13 @@ func (f *fakeEdge) SetWeight(server string, weight int) error {
 }
 
 func (f *fakeEdge) Connections(server string) (int, error) { return 0, nil }
+
+func (f *fakeEdge) Healthy(server string) (bool, error) {
+	if f.health == nil {
+		return true, nil
+	}
+	return f.health[server], nil
+}
 
 func itoaInt(value int) string {
 	if value == 0 {
@@ -112,7 +120,7 @@ func TestRecoverClassifiesEveryPhase(t *testing.T) {
 		if err != nil || report.Safe {
 			t.Fatalf("report = %+v, %v", report, err)
 		}
-		if _, err := c.Recover(); !errors.Is(err, ErrUnsafe) {
+		if _, err := c.Recover(nil); !errors.Is(err, ErrUnsafe) {
 			t.Fatalf("recover = %v, want ErrUnsafe", err)
 		}
 	})
@@ -165,7 +173,7 @@ func TestRecoverClassifiesEveryPhase(t *testing.T) {
 			}
 			c := newTestController(t, journal, true, true, weights)
 
-			report, err := c.Recover()
+			report, err := c.Recover(nil)
 			if err != nil {
 				t.Fatalf("recover: %v (%+v)", err, report)
 			}
@@ -181,7 +189,7 @@ func TestRecoverClassifiesEveryPhase(t *testing.T) {
 			// Recover is idempotent: a second run changes nothing and reports
 			// the recovered state (mid-flight phases stay resumable, not safe).
 			before := append([]string{}, c.Edge.(*fakeEdge).calls...)
-			again, err := c.Recover()
+			again, err := c.Recover(nil)
 			if err != nil {
 				t.Fatalf("second recover: %v", err)
 			}

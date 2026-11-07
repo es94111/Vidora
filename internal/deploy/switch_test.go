@@ -155,7 +155,7 @@ func TestUpdatePartialSwitchIsRecoverable(t *testing.T) {
 	if err == nil || journal == nil || journal.Phase != PhaseSwitching {
 		t.Fatalf("update = %+v, %v", journal, err)
 	}
-	report, err := c.Recover()
+	report, err := c.Recover(stager)
 	if err != nil {
 		t.Fatalf("recover: %v (%+v)", err, report)
 	}

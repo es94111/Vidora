@@ -48,6 +48,41 @@ services:
     networks:
       default: {}
 
+  # One-shot recovery at stack start (review issue 10): a NAS reboot or edge
+  # restart resets HAProxy's in-memory 100/0 split to the config defaults, so
+  # every boot re-derives the true active from the journal and repairs the
+  # weights and role signals. The loop retries while the edge comes up and
+  # never blocks the stack: a fresh install without a journal is left alone.
+  deploy-recover:
+    image: ${VIDORA_BLUE_IMAGE:?Set a pinned VIDORA_BLUE_IMAGE (tag or digest)}
+    container_name: ${VIDORA_DEPLOY_RECOVER_CONTAINER:-vidora-deploy-recover}
+    restart: "no"
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        for i in 1 2 3 4 5 6 7 8 9 10; do
+          vidora-deploy recover && exit 0;
+          sleep 3;
+        done;
+        exit 0
+    environment:
+      VIDORA_DEPLOY_STATE_DIR: /state
+      VIDORA_DOCKER_SOCKET: /var/run/docker.sock
+      VIDORA_HAPROXY_SOCKET: /var/lib/haproxy/haproxy.sock
+    volumes:
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+      - type: volume
+        source: haproxy-state
+        target: /var/lib/haproxy
+      - type: volume
+        source: deploy-state
+        target: /state
+    networks:
+      default: {}
+
   vidora-blue:
     image: ${VIDORA_BLUE_IMAGE:?Set a pinned VIDORA_BLUE_IMAGE (tag or digest)}
     container_name: ${VIDORA_BLUE_CONTAINER:-vidora-blue}
@@ -94,5 +129,11 @@ services:
     networks:
       default: {}
 
+# Explicit volume names keep the journal and the runtime socket addressable
+# across project renames: operator CLI runs mount the same names into
+# vidora-deploy (see docs/deploy runbook).
 volumes:
-  haproxy-state: {}
+  haproxy-state:
+    name: vidora-haproxy-state
+  deploy-state:
+    name: vidora-deploy-state

@@ -46,8 +46,8 @@ def fail(message):
     print("FAIL", message)
 
 
-if set(services) != {"edge", "vidora-blue", "vidora-green"}:
-    fail(f"services must be exactly edge/vidora-blue/vidora-green, got {sorted(services)}")
+if set(services) != {"deploy-recover", "edge", "vidora-blue", "vidora-green"}:
+    fail(f"services must be exactly edge/vidora-blue/vidora-green/deploy-recover, got {sorted(services)}")
 
 
 def host_ports(name):
@@ -95,6 +95,8 @@ for name in ("vidora-blue", "vidora-green"):
         fail(f"{name} must declare VIDORA_DEPLOY_ROLE")
     if environment.get("VIDORA_DATA_DIR") != "/data":
         fail(f"{name} must point VIDORA_DATA_DIR at /data")
+    if not service.get("stop_grace_period"):
+        fail(f"{name} must keep a stop_grace_period for graceful shutdown")
     env_files = [str(entry.get("path", entry)) for entry in service.get("env_file", []) or []]
     if not env_files:
         # `compose config` normalises env_file away (values fold into
@@ -112,8 +114,12 @@ if source.count("env_file:") != 2:
     fail("both colours must declare env_file for secrets")
 if re.search(r"^\s*VIDORA_DATABASE_KEY\s*[:=]", source, re.M):
     fail("secrets must never be inlined in compose.bluegreen.yaml")
-    if not service.get("stop_grace_period"):
-        fail(f"{name} must keep a stop_grace_period for graceful shutdown")
+
+# The recovery volumes need stable names so operator CLI runs can mount them.
+for volume, want in (("haproxy-state", "vidora-haproxy-state"), ("deploy-state", "vidora-deploy-state")):
+    declared = (config.get("volumes", {}) or {}).get(volume, {}) or {}
+    if declared.get("name") != want:
+        fail(f"volume {volume} must pin name {want}, got {declared.get('name')}")
 
 
 edge_volumes = services.get("edge", {}).get("volumes", []) or []
