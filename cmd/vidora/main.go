@@ -169,7 +169,7 @@ func run() error {
 		if err != nil {
 			return fmt.Errorf("無法建立媒體儲存：%w", err)
 		}
-		states := auth.NewStateStore()
+		states := auth.NewStateStore(storeHandle)
 		settings := environment()
 		chatProvider := ai.EnvironmentChatProvider(settings)
 		options.Store = storeHandle
@@ -265,6 +265,9 @@ func run() error {
 			Backups: func(ctx context.Context) error {
 				_, err := archiveService.Tick(ctx)
 				return err
+			},
+			AuthEphemeral: func(ctx context.Context) error {
+				return states.Prune(ctx)
 			},
 			Uploads: func(context.Context) error {
 				uploads.Cleanup()

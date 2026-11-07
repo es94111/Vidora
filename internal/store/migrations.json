@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 48,
+ "latest_version": 49,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -1546,6 +1546,21 @@
     },
     {
      "sql": "CREATE INDEX IF NOT EXISTS idx_upload_sessions_expires ON upload_sessions(expires_at)",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 49,
+   "name": "auth_ephemeral",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS auth_ephemeral (key TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '', expires_at TEXT NOT NULL, PRIMARY KEY (key, kind))",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS idx_auth_ephemeral_kind_expires ON auth_ephemeral(kind, expires_at)",
      "params": []
     }
    ]
