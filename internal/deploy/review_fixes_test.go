@@ -257,3 +257,98 @@ func TestResumeRefusesUnknownPhases(t *testing.T) {
 		t.Fatalf("unknown-phase resume touched containers: %v", stager.calls)
 	}
 }
+
+// TestAdoptBootstrapsTheFirstActive pins the onboarding verb (plan PR-12): it
+// records the first active with a committed journal and hands over roles, and
+// refuses to run over an open transaction.
+func TestAdoptBootstrapsTheFirstActive(t *testing.T) {
+	c, stager := newUpdateController(t, map[string]int{"green": 0})
+	journal, err := c.Adopt(ColourBlue, stager)
+	if err != nil || journal == nil || journal.Phase != PhaseCommitted ||
+		journal.From != ColourBlue || journal.To != ColourBlue {
+		t.Fatalf("adopt = %+v, %v", journal, err)
+	}
+	if got := joinCalls(stager.calls); got != "signal:vidora-blue:SIGUSR2|signal:vidora-green:SIGUSR1" {
+		t.Fatalf("role signals = %s", got)
+	}
+
+	// An open transaction blocks adoption.
+	open := NewTransaction("open", ColourBlue, ColourGreen, "a", "b")
+	if err := c.Journal.Save(open); err != nil {
+		t.Fatalf("seed open: %v", err)
+	}
+	if _, err := c.Adopt(ColourBlue, stager); !errors.Is(err, ErrTransactionOpen) {
+		t.Fatalf("adopt over an open transaction = %v, want ErrTransactionOpen", err)
+	}
+}
+
+// TestAutoUpdateSwitchRoundTrip pins the unattended-schedule gate (plan
+// PR-13): the switch is explicit, atomic and off until enabled.
+func TestAutoUpdateSwitchRoundTrip(t *testing.T) {
+	stateDir := t.TempDir()
+	if AutoUpdateEnabled(stateDir) {
+		t.Fatal("automation must never start enabled")
+	}
+	if err := SetAutoUpdate(stateDir, true); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	if !AutoUpdateEnabled(stateDir) {
+		t.Fatal("switch did not enable")
+	}
+	if err := SetAutoUpdate(stateDir, false); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	if AutoUpdateEnabled(stateDir) {
+		t.Fatal("switch did not disable")
+	}
+}
+
+// TestUpdatePullsBeforeGating pins review issue 1 (critical): create-container
+// never pulls, so the compatibility gate and the version pin must judge the
+// pulled content — a freshly released tag can actually be deployed.
+func TestUpdatePullsBeforeGating(t *testing.T) {
+	c, stager := newUpdateController(t, map[string]int{"green": 0})
+	engine := c.Engine.(*fakeEngine)
+	if _, err := c.Update("img-target", stager, Hooks{
+		Verify:  func(string) error { return nil },
+		Observe: func(string) error { return nil },
+	}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if len(engine.pulled) == 0 || engine.pulled[0] != "img-target" {
+		t.Fatalf("pull order = %v, want img-target first", engine.pulled)
+	}
+
+	// A pull failure refuses the transaction before anything is recorded.
+	again := newTestController2(t)
+	if _, err := again.Update("img-target", stager, Hooks{}); err == nil {
+		t.Fatal("pull failure must refuse the update")
+	}
+	if journal, _ := again.Journal.Load(); journal != nil {
+		t.Fatalf("refused update wrote a journal: %+v", journal)
+	}
+}
+
+// newTestController2 returns a controller whose pulls fail.
+func newTestController2(t *testing.T) *Controller {
+	t.Helper()
+	c, _ := newUpdateController(t, map[string]int{"green": 0})
+	c.Engine.(*fakeEngine).pullFail = true
+	return c
+}
+
+// TestAdoptRefusesDeferredRetirement pins review issue 5: a deferred record
+// carries a live retirement and must never be erased by adoption.
+func TestAdoptRefusesDeferredRetirement(t *testing.T) {
+	journal := NewTransaction("txn", ColourBlue, ColourGreen, "img-a", "img-b")
+	journal.Phase = PhaseDeferred
+	c := newTestController(t, journal, true, true, map[string]int{ColourBlue: 0, ColourGreen: 100})
+	stager := &fakeStager{fail: map[string]bool{}}
+	if _, err := c.Adopt(ColourBlue, stager); !errors.Is(err, ErrTransactionOpen) {
+		t.Fatalf("adopt over deferred = %v, want refusal", err)
+	}
+	loaded, _ := c.Journal.Load()
+	if loaded.TxnID != "txn" || loaded.Phase != PhaseDeferred {
+		t.Fatalf("deferred record was touched: %+v", loaded)
+	}
+}

@@ -47,6 +47,10 @@ func DefaultSettings(stateDir string) Settings {
 	}
 }
 
+// Container returns the container name for one colour — the compose service
+// name is also the Docker-network DNS name the verification hooks dial.
+func (s Settings) Container(colour string) string { return s.container(colour) }
+
 func (s Settings) container(colour string) string {
 	if colour == ColourBlue {
 		return s.BlueContainer
@@ -463,6 +467,49 @@ func (c *Controller) beginLocked(from, to, fromImage, toImage string, verdict Ch
 		return nil, err
 	}
 	return journal, nil
+}
+
+// Adopt bootstraps the journal for a stack that predates the controller — the
+// onboarding path (plan PR-12): it names the first active colour with an
+// already-committed record and re-establishes the role handover. Refuses while
+// a transaction is open.
+func (c *Controller) Adopt(colour string, stager Stager) (*Journal, error) {
+	if colour != ColourBlue && colour != ColourGreen {
+		return nil, fmt.Errorf("未知的顏色 %q", colour)
+	}
+	release, err := c.Lock.Acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	existing, err := c.Journal.Load()
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil && !TerminalPhase(existing.Phase) {
+		return nil, ErrTransactionOpen
+	}
+	if existing != nil && existing.Phase == PhaseDeferred {
+		// Deferred is terminal for locking but carries a live retirement —
+		// overwriting it would erase the obligation and licence a force-remove
+		// of the still-draining colour (review issue 5).
+		return nil, fmt.Errorf("%w：%s", ErrTransactionOpen,
+			"deferred 交易的舊色退役未完成，adopt 不得覆寫")
+	}
+	adopted := NewTransaction(NewTxnID(), colour, colour, "", "")
+	if state, err := InspectColour(c.Engine, c.Settings.container(colour)); err == nil {
+		adopted.FromImage = state.Image
+		adopted.ToImage = state.Image
+	}
+	if err := adopted.Transition(PhaseCommitted); err != nil {
+		return nil, err
+	}
+	if err := c.Journal.Save(adopted); err != nil {
+		return nil, err
+	}
+	report, _ := c.reconcileUnlocked()
+	c.syncRoles(stager, colour, report)
+	return adopted, nil
 }
 
 // Finish records a terminal outcome with its error, if any.

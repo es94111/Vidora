@@ -48,24 +48,24 @@ services:
     networks:
       default: {}
 
-  # One-shot recovery at stack start (review issue 10): a NAS reboot or edge
-  # restart resets HAProxy's in-memory 100/0 split to the config defaults, so
-  # every boot re-derives the true active from the journal and repairs the
-  # weights and role signals. The loop retries while the edge comes up and
-  # never blocks the stack: a fresh install without a journal is left alone.
+  # Recovery watch (review issue 10 / plan PR-13): an edge restart resets
+  # HAProxy's in-memory 100/0 split to the config defaults, so this keeper
+  # re-derives the true active from the journal every minute and repairs the
+  # weights and role signals. `recover` is idempotent and refuses ambiguous
+  # states without touching anything — a fresh install without a journal is
+  # left alone, and the loop never blocks the stack.
   deploy-recover:
     image: ${VIDORA_BLUE_IMAGE:?Set a pinned VIDORA_BLUE_IMAGE (tag or digest)}
     container_name: ${VIDORA_DEPLOY_RECOVER_CONTAINER:-vidora-deploy-recover}
-    restart: "no"
+    restart: unless-stopped
     user: "0:0"
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >-
-        for i in 1 2 3 4 5 6 7 8 9 10; do
-          vidora-deploy recover && exit 0;
-          sleep 3;
-        done;
-        exit 0
+        while :; do
+          vidora-deploy recover >/dev/null 2>&1 || true;
+          sleep 60;
+        done
     environment:
       VIDORA_DEPLOY_STATE_DIR: /state
       VIDORA_DOCKER_SOCKET: /var/run/docker.sock
@@ -101,6 +101,12 @@ services:
       - type: bind
         source: ${VIDORA_DATA_DIR_HOST:-./data}
         target: /data
+      # deploy-state backs the admin panel's journal status and the schedule
+      # switch (review issue 4); the install action additionally needs a
+      # documented controller channel — see docs/deploy/runbook.md §0.
+      - type: volume
+        source: deploy-state
+        target: /state
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:
@@ -124,6 +130,9 @@ services:
       - type: bind
         source: ${VIDORA_DATA_DIR_HOST:-./data}
         target: /data
+      - type: volume
+        source: deploy-state
+        target: /state
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:

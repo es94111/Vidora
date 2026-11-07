@@ -298,7 +298,10 @@ const quality = {
   group_limit: 500, omitted_completed_attempts: 0, excluded: { running: 1, blocked: 1, other_status: 0, invalid_duration: 1 },
   oldest_retained_at: "2026-03-01T00:00:00Z", coverage: "只涵蓋保留中的紀錄。", p95_method: "nearest_rank", success_rate_unit: "fraction",
 };
-const updateBase = { configured: true, reachable: true, phase: "idle", message: "尚未檢查更新", can_update: false, app_version: "1.0.0", build_commit: "1234567", current_version: "1.0.0", latest_version: "1.1.0", current_image_id: `sha256:${"a".repeat(64)}`, latest_image_id: `sha256:${"b".repeat(64)}`, checked_at: stamp };
+const updateBase = { configured: true, reachable: true, phase: "idle", message: "尚未檢查更新", can_update: false, app_version: "1.0.0", build_commit: "1234567", current_version: "1.0.0", latest_version: "1.1.0", current_image_id: `sha256:${"a".repeat(64)}`, latest_image_id: `sha256:${"b".repeat(64)}`, checked_at: stamp,
+  mode: undefined as string | undefined, txn_id: undefined as string | undefined,
+  from_colour: undefined as string | undefined, to_colour: undefined as string | undefined,
+  auto_update: undefined as boolean | undefined };
 let updateStatus = { ...updateBase };
 // Google 顯示名稱與同步摘要都是外部字串；摘要刻意用惡意樣本，驗證只當純文字繪製。
 let gdrive = { connected: true, email: "admin@example.test", folder_id: "folder-1", folder_name: "Vidora 影片備份", last_sync_at: stamp, last_sync: malicious, syncing: false, progress: { total: 0, completed: 0, uploaded: 0, skipped: 0, failed: 0, current_file: "", current_bytes: 0, current_file_bytes: 0 }, file_count: 3 };
@@ -351,6 +354,7 @@ function fixture(path: string, url: URL, method: string | undefined, body: Admin
   if (path === "/api/admin/updates") return updateStatus;
   if (path === "/api/admin/updates/check") return (updateStatus = { ...updateBase, phase: "checking", message: "正在檢查更新" });
   if (path === "/api/admin/updates/install") return (updateStatus = { ...updateBase, phase: "updating", message: "正在更新容器" });
+  if (path === "/api/admin/updates/auto") return (updateStatus = { ...updateStatus, auto_update: !(updateStatus as { auto_update?: boolean }).auto_update });
   if (path === "/api/admin/health") return health;
   if (path === "/api/admin/login-rate-limit") {
     if (method === "PUT") loginRateLimit = { ...body } as typeof loginRateLimit;
@@ -1030,6 +1034,23 @@ try {
   await cdp.evaluate("navigate('updates')");
   await cdp.evaluate("adminState.updateDeadline = Date.now() - 1; loadSection()");
   assert.match(await text("#pageContent"), /尚未確認完成/);
+  updateStatus = { ...updateBase };
+  await cdp.evaluate("loadSection()");
+
+  // 藍綠（零中斷）更新面板：交易階段、忙碌鎖定與退役延後的呈現。
+  updateStatus = { ...updateBase, mode: "bluegreen", txn_id: "txn-1", from_colour: "blue",
+    to_colour: "green", phase: "draining", can_update: false, message: "排空舊色" };
+  await cdp.evaluate("loadSection()");
+  assert.match(await text("#pageContent"), /零中斷更新（藍綠）/);
+  assert.match(await text("#pageContent"), /blue → green/);
+  assert.match(await text("#pageContent"), /排空舊色/);
+  assert.equal(await cdp.evaluate('[...document.querySelectorAll("#pageContent button")].filter(node => !String(node.textContent).includes("排程自動更新")).every(node => node.disabled)'), true, "an in-flight transaction blocks every update action");
+  updateStatus = { ...updateBase, mode: "bluegreen", txn_id: "txn-1", phase: "deferred",
+    can_update: false, message: "舊色退役已延後", from_colour: "blue", to_colour: "green", auto_update: true };
+  await cdp.evaluate("loadSection()");
+  assert.match(await text("#pageContent"), /退役已延後/);
+  assert.match(await text("#pageContent"), /排程自動更新[\s\S]*已啟用/);
+  assert.equal(await cdp.evaluate('[...document.querySelectorAll("#pageContent button")].find(node => node.textContent === "更新至目標版本").disabled'), true, "deferred blocks the next deploy");
   updateStatus = { ...updateBase };
   await cdp.evaluate("loadSection()");
 

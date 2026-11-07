@@ -25,12 +25,13 @@ var switchHealthTimeout = 30 * time.Second
 // Hooks customise one update run. The CLI wires the real verification and
 // observation; tests wire fakes.
 type Hooks struct {
-	// Verify checks the prepared standby before any traffic moves (readiness
-	// plus the cutover smoke against its direct address).
-	Verify func() error
-	// Observe runs the post-switch observation window. A failure triggers the
-	// rollback path while the old colour is still alive.
-	Observe func() error
+	// Verify checks the prepared standby (named by colour) before any traffic
+	// moves — readiness and build identity against its direct address.
+	Verify func(colour string) error
+	// Observe runs the post-switch observation window against the new active
+	// colour. A failure triggers the rollback path while the old colour is
+	// still alive.
+	Observe func(colour string) error
 	// DrainDeadline bounds the drain wait; zero means one minute.
 	DrainDeadline time.Duration
 	// Webhook receives best-effort JSON event notifications when set.
@@ -123,6 +124,12 @@ func (c *Controller) Update(targetImage string, stager Stager, hooks Hooks) (*Jo
 		fromImage = report.Green.Container.Image
 	}
 
+	// Pull first: a freshly released tag is not local yet, and both the
+	// compatibility gate and the version pin must judge the pulled content —
+	// reading a stale local manifest mis-gates moving tags (review issue 1).
+	if err := c.Engine.PullImage(targetImage); err != nil {
+		return nil, fmt.Errorf("拉取目標映像失敗：%w", err)
+	}
 	current, err := LoadManifest(c.Engine, fromImage)
 	if err != nil {
 		return nil, fmt.Errorf("讀不到現役 manifest：%w", err)
@@ -207,7 +214,7 @@ func (c *Controller) runFrom(journal *Journal, phase string, stager Stager, hook
 			return c.abort(hooks, journal, fmt.Errorf("候選準備失敗：%w", err))
 		}
 		if hooks.Verify != nil {
-			if err := hooks.Verify(); err != nil {
+			if err := hooks.Verify(to); err != nil {
 				return c.abort(hooks, journal, fmt.Errorf("候選驗證失敗：%w", err))
 			}
 		}
@@ -237,7 +244,7 @@ func (c *Controller) runFrom(journal *Journal, phase string, stager Stager, hook
 	if phase == PhaseObserving {
 		// observing: a failed window rolls back while the old colour is alive.
 		if hooks.Observe != nil {
-			if err := hooks.Observe(); err != nil {
+			if err := hooks.Observe(to); err != nil {
 				return c.rollback(hooks, stager, journal, fmt.Errorf("觀察期失敗：%w", err))
 			}
 		}
