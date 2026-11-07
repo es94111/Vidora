@@ -45,7 +45,9 @@ RUN go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
     && go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
         -ldflags '-s -w' -o /out/vidora-mcp ./cmd/vidora-mcp \
     && go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
-        -ldflags '-s -w' -o /out/vidora-compat ./cmd/vidora-compat
+        -ldflags '-s -w' -o /out/vidora-compat ./cmd/vidora-compat \
+    && go build -trimpath -tags 'sqlite_fts5 sqlite_json1' \
+        -ldflags '-s -w' -o /out/vidora-deploy ./cmd/vidora-deploy
 
 FROM debian:bookworm-slim
 

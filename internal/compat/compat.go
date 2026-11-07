@@ -74,3 +74,12 @@ func Current(appVersion string) Manifest {
 func (m Manifest) Marshal() ([]byte, error) {
 	return json.Marshal(m)
 }
+
+// Decode reads a manifest from the compact JSON compat.json carries.
+func Decode(raw []byte) (*Manifest, error) {
+	manifest := &Manifest{}
+	if err := json.Unmarshal(raw, manifest); err != nil {
+		return nil, err
+	}
+	return manifest, nil
+}
