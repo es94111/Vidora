@@ -335,6 +335,10 @@ type Service struct {
 	wake    chan struct{}
 	cancel  context.CancelFunc
 	started bool
+	// drained freezes the pool: no new claims, no reclaim writes. Guarded by mu.
+	// Set by the deployment "draining" role and by candidate startup; cleared by
+	// Activate. Running jobs keep their lease and finish normally.
+	drained bool
 	stopMu  sync.Mutex
 }
 
@@ -405,6 +409,9 @@ func (s *Service) Submit(jobID string) bool {
 func (s *Service) takePending() (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.drained {
+		return "", false
+	}
 	if len(s.pending) == 0 {
 		return "", false
 	}
@@ -434,12 +441,7 @@ func (s *Service) Start(ctx context.Context, adoptQueued bool) *Service {
 	s.stopMu.Unlock()
 
 	if adoptQueued {
-		s.Reclaim(ctx)
-		if ids, err := s.Store.QueuedJobIDs(ctx); err == nil {
-			for _, id := range ids {
-				s.Submit(id)
-			}
-		}
+		s.adopt(ctx)
 	}
 	workerCtx, cancel := context.WithCancel(ctx)
 	s.cancel = cancel
@@ -450,6 +452,50 @@ func (s *Service) Start(ctx context.Context, adoptQueued bool) *Service {
 	s.running.Add(1)
 	go s.reclaimer(workerCtx)
 	return s
+}
+
+// adopt recovers abandoned jobs and queues every database-queued job.
+func (s *Service) adopt(ctx context.Context) {
+	s.Reclaim(ctx)
+	if ids, err := s.Store.QueuedJobIDs(ctx); err == nil {
+		for _, id := range ids {
+			s.Submit(id)
+		}
+	}
+}
+
+// Drain freezes the pool without stopping it: pending ids and queued rows stay
+// for the next adopt, reclaim stops touching the table, and jobs already
+// running keep their lease and finish normally. This is the deployment
+// "draining" role transition, not a shutdown — use Stop to shut down.
+func (s *Service) Drain() {
+	s.mu.Lock()
+	s.drained = true
+	s.mu.Unlock()
+}
+
+// Activate reopens the pool for work after Drain (or starts it when the pool
+// was left stopped): the database queue is adopted and workers resume taking
+// pending ids. This is the candidate -> active deployment transition.
+func (s *Service) Activate(ctx context.Context) {
+	s.mu.Lock()
+	s.drained = false
+	s.mu.Unlock()
+	s.stopMu.Lock()
+	started := s.started
+	s.stopMu.Unlock()
+	if !started {
+		s.Start(ctx, true)
+		return
+	}
+	s.adopt(ctx)
+	s.signal()
+}
+
+func (s *Service) isDrained() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.drained
 }
 
 // Stop signals the workers and waits for them to return.
@@ -481,9 +527,14 @@ func (s *Service) Stop(timeout time.Duration) {
 	}
 }
 
-// Reclaim resubmits abandoned jobs and returns the ids that were requeued.
+// Reclaim resubmits abandoned jobs and returns the ids that were requeued. A
+// drained pool leaves the job table untouched so the next active instance owns
+// recovery instead of two processes fighting over stale leases.
 func (s *Service) Reclaim(ctx context.Context) []string {
 	ids := []string{}
+	if s.isDrained() {
+		return ids
+	}
 	expired, err := s.Store.ReclaimExpiredJobs(ctx)
 	if err != nil {
 		s.logf("Vidora job reclaim failed: %s", store.Redact(err.Error()))

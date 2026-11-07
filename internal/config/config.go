@@ -32,6 +32,22 @@ const (
 	DefaultIdleTimeout = 120 * time.Second
 )
 
+// DeployRole is the deployment lifecycle role of this process (VIDORA_DEPLOY_ROLE).
+//
+// active runs every startup side effect, like a single-container deployment.
+// candidate is a proposed replacement that must not touch shared data before
+// cutover: no restore recovery, no schema changes, no orphan cleanup, no user
+// sync, no maintenance and no background-work claims. draining is an instance
+// on its way out: it keeps serving what it already accepted but takes no new
+// work, sharing candidate's data-mutation restrictions.
+type DeployRole string
+
+const (
+	DeployActive    DeployRole = "active"
+	DeployCandidate DeployRole = "candidate"
+	DeployDraining  DeployRole = "draining"
+)
+
 // Config is the resolved, validated backend configuration.
 type Config struct {
 	// Listen is the host:port the server binds to.
@@ -54,6 +70,8 @@ type Config struct {
 	Version     string
 	Revision    string
 	BuildCommit string
+	// DeployRole selects which startup side effects this process may perform.
+	DeployRole DeployRole
 }
 
 // DatabaseEnabled reports whether this process should open a database.
@@ -76,6 +94,17 @@ func Load(listen, staticDir, dataDir string) (Config, error) {
 		ShutdownTimeout:   DefaultShutdownTimeout,
 		ReadHeaderTimeout: DefaultReadHeaderTimeout,
 		IdleTimeout:       DefaultIdleTimeout,
+	}
+
+	role := strings.TrimSpace(os.Getenv("VIDORA_DEPLOY_ROLE"))
+	switch role {
+	case "", string(DeployActive):
+		conf.DeployRole = DeployActive
+	case string(DeployCandidate), string(DeployDraining):
+		conf.DeployRole = DeployRole(role)
+	default:
+		return Config{}, fmt.Errorf(
+			"VIDORA_DEPLOY_ROLE 必須是 active、candidate 或 draining，收到 %q", role)
 	}
 
 	host := firstNonEmpty(os.Getenv("VIDORA_HOST"), DefaultHost)
