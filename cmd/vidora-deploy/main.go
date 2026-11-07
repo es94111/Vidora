@@ -8,14 +8,18 @@
 //	vidora-deploy reconcile  # alias of status (both are read-only)
 //	vidora-deploy recover    # apply the deterministic repair, idempotent
 //	vidora-deploy resume     # continue an interrupted transaction to its end
+//	vidora-deploy update IMG # full zero-downtime update to one pinned image
 //	vidora-deploy check IMG  # compatibility gate for an image, no data touched
 package main
 
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/es94111/vidora/internal/compat"
 	"github.com/es94111/vidora/internal/deploy"
@@ -59,6 +63,11 @@ func main() {
 		if err != nil {
 			fatal(err)
 		}
+	case "update":
+		if len(os.Args) < 3 {
+			usage()
+		}
+		runUpdate(controller, stager, hooks, os.Args[2])
 	case "check":
 		if len(os.Args) < 3 {
 			usage()
@@ -67,6 +76,98 @@ func main() {
 	default:
 		usage()
 	}
+}
+
+// runUpdate drives one complete zero-downtime update. The verify hook proves
+// the candidate answers readiness with the expected build identity before any
+// traffic moves; the observe hook watches the new active's health for the
+// configured window and triggers the rollback path on failure (plan T2/T11).
+func runUpdate(controller *deploy.Controller, stager deploy.Stager, hooks deploy.Hooks, image string) {
+	expected, err := deploy.LoadManifest(controller.Engine, image)
+	if err != nil {
+		fatal(fmt.Errorf("讀不到目標 manifest：%w", err))
+	}
+	baseURL := func(colour string) string {
+		return "http://" + controller.Settings.Container(colour) + ":8000"
+	}
+	hooks.Verify = func(colour string) error {
+		return verifyColour(baseURL(colour), expected.AppVersion, 60*time.Second)
+	}
+	observeSeconds := 60
+	if raw := strings.TrimSpace(os.Getenv("VIDORA_DEPLOY_OBSERVE_SECONDS")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 {
+			observeSeconds = parsed
+		}
+	}
+	hooks.Observe = func(colour string) error {
+		return observeColour(baseURL(colour), time.Duration(observeSeconds)*time.Second)
+	}
+
+	journal, err := controller.Update(image, stager, hooks)
+	if journal != nil {
+		fmt.Printf("交易 %s 結束於 %s（%s → %s）\n",
+			journal.TxnID, journal.Phase, journal.From, journal.To)
+	}
+	if err != nil {
+		fatal(err)
+	}
+}
+
+// verifyColour polls readiness until the candidate answers, then pins its
+// build identity against the target manifest.
+func verifyColour(baseURL, expectedVersion string, deadline time.Duration) error {
+	limit := time.Now().Add(deadline)
+	client := &http.Client{Timeout: 5 * time.Second}
+	for {
+		response, err := client.Get(baseURL + "/readyz")
+		if err == nil {
+			response.Body.Close()
+			if response.StatusCode == http.StatusOK {
+				break
+			}
+		}
+		if time.Now().After(limit) {
+			return fmt.Errorf("候選 %s 未在期限內就緒", baseURL)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	response, err := client.Get(baseURL + "/api/compat")
+	if err != nil {
+		return fmt.Errorf("候選 manifest 讀取失敗：%w", err)
+	}
+	defer response.Body.Close()
+	payload := struct {
+		AppVersion string `json:"app_version"`
+	}{}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		return fmt.Errorf("候選 manifest 解析失敗：%w", err)
+	}
+	if payload.AppVersion != expectedVersion {
+		return fmt.Errorf("候選版本 %q 與目標 %q 不符", payload.AppVersion, expectedVersion)
+	}
+	return nil
+}
+
+// observeColour watches the new active's health for the whole window; one
+// failed poll triggers the rollback path while the old colour is alive.
+func observeColour(baseURL string, window time.Duration) error {
+	if window <= 0 {
+		return nil
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	deadline := time.Now().Add(window)
+	for time.Now().Before(deadline) {
+		response, err := client.Get(baseURL + "/healthz")
+		if err != nil {
+			return fmt.Errorf("觀察期健康檢查失敗：%w", err)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			return fmt.Errorf("觀察期健康檢查回應 %d", response.StatusCode)
+		}
+		time.Sleep(5 * time.Second)
+	}
+	return nil
 }
 
 // runCheck applies the compatibility gate to one target image. The verdict is
@@ -108,7 +209,7 @@ func envOr(name, fallback string) string {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "用法：vidora-deploy status|recover|resume|check <image>")
+	fmt.Fprintln(os.Stderr, "用法：vidora-deploy status|recover|resume|update <image>|check <image>")
 	os.Exit(2)
 }
 

@@ -70,8 +70,8 @@ func newUpdateController(t *testing.T, edgeConnections map[string]int) (*Control
 func TestUpdateHappyPath(t *testing.T) {
 	c, stager := newUpdateController(t, map[string]int{"green": 0})
 	journal, err := c.Update("img-target", stager, Hooks{
-		Verify:  func() error { return nil },
-		Observe: func() error { return nil },
+		Verify:  func(string) error { return nil },
+		Observe: func(string) error { return nil },
 	})
 	if err != nil {
 		t.Fatalf("update: %v (%+v)", err, journal)
@@ -101,8 +101,8 @@ func TestUpdateHappyPath(t *testing.T) {
 func TestUpdateObserveFailureRollsBackWhileOldIsAlive(t *testing.T) {
 	c, stager := newUpdateController(t, map[string]int{"green": 0})
 	journal, err := c.Update("img-target", stager, Hooks{
-		Verify: func() error { return nil },
-		Observe: func() error {
+		Verify: func(string) error { return nil },
+		Observe: func(string) error {
 			return errors.New("業務探針失敗")
 		},
 	})
@@ -128,8 +128,8 @@ func TestUpdateObserveFailureRollsBackWhileOldIsAlive(t *testing.T) {
 func TestUpdateDrainTimeoutKeepsOldColour(t *testing.T) {
 	c, stager := newUpdateController(t, map[string]int{"green": 0, "blue": 3})
 	journal, err := c.Update("img-target", stager, Hooks{
-		Verify:        func() error { return nil },
-		Observe:       func() error { return nil },
+		Verify:        func(string) error { return nil },
+		Observe:       func(string) error { return nil },
 		DrainDeadline: 50 * time.Millisecond,
 	})
 	if !errors.Is(err, ErrDrainTimeout) || journal == nil || journal.Phase != PhaseDeferred {

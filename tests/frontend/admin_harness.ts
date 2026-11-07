@@ -1033,6 +1033,22 @@ try {
   updateStatus = { ...updateBase };
   await cdp.evaluate("loadSection()");
 
+  // 藍綠（零中斷）更新面板：交易階段、忙碌鎖定與退役延後的呈現。
+  updateStatus = { ...updateBase, mode: "bluegreen", txn_id: "txn-1", from_colour: "blue",
+    to_colour: "green", phase: "draining", can_update: false, message: "排空舊色" };
+  await cdp.evaluate("loadSection()");
+  assert.match(await text("#pageContent"), /零中斷更新（藍綠）/);
+  assert.match(await text("#pageContent"), /blue → green/);
+  assert.match(await text("#pageContent"), /排空舊色/);
+  assert.equal(await cdp.evaluate('[...document.querySelectorAll("#pageContent button")].every(node => node.disabled)'), true, "an in-flight transaction blocks every action");
+  updateStatus = { ...updateBase, mode: "bluegreen", txn_id: "txn-1", phase: "deferred",
+    can_update: false, message: "舊色退役已延後", from_colour: "blue", to_colour: "green" };
+  await cdp.evaluate("loadSection()");
+  assert.match(await text("#pageContent"), /退役已延後/);
+  assert.equal(await cdp.evaluate('[...document.querySelectorAll("#pageContent button")].find(node => node.textContent === "更新至目標版本").disabled'), true, "deferred blocks the next deploy");
+  updateStatus = { ...updateBase };
+  await cdp.evaluate("loadSection()");
+
   await cdp.evaluate("navigate('alerts')");
   assert.match(await text("#pageContent"), /AI 失敗率超過門檻/);
   assert.match(await text("#pageContent"), /發生 3 次/);

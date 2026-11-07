@@ -25,12 +25,13 @@ var switchHealthTimeout = 30 * time.Second
 // Hooks customise one update run. The CLI wires the real verification and
 // observation; tests wire fakes.
 type Hooks struct {
-	// Verify checks the prepared standby before any traffic moves (readiness
-	// plus the cutover smoke against its direct address).
-	Verify func() error
-	// Observe runs the post-switch observation window. A failure triggers the
-	// rollback path while the old colour is still alive.
-	Observe func() error
+	// Verify checks the prepared standby (named by colour) before any traffic
+	// moves — readiness and build identity against its direct address.
+	Verify func(colour string) error
+	// Observe runs the post-switch observation window against the new active
+	// colour. A failure triggers the rollback path while the old colour is
+	// still alive.
+	Observe func(colour string) error
 	// DrainDeadline bounds the drain wait; zero means one minute.
 	DrainDeadline time.Duration
 	// Webhook receives best-effort JSON event notifications when set.
@@ -207,7 +208,7 @@ func (c *Controller) runFrom(journal *Journal, phase string, stager Stager, hook
 			return c.abort(hooks, journal, fmt.Errorf("候選準備失敗：%w", err))
 		}
 		if hooks.Verify != nil {
-			if err := hooks.Verify(); err != nil {
+			if err := hooks.Verify(to); err != nil {
 				return c.abort(hooks, journal, fmt.Errorf("候選驗證失敗：%w", err))
 			}
 		}
@@ -237,7 +238,7 @@ func (c *Controller) runFrom(journal *Journal, phase string, stager Stager, hook
 	if phase == PhaseObserving {
 		// observing: a failed window rolls back while the old colour is alive.
 		if hooks.Observe != nil {
-			if err := hooks.Observe(); err != nil {
+			if err := hooks.Observe(to); err != nil {
 				return c.rollback(hooks, stager, journal, fmt.Errorf("觀察期失敗：%w", err))
 			}
 		}

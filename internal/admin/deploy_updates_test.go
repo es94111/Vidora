@@ -1,0 +1,144 @@
+package admin
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/es94111/vidora/internal/deploy"
+)
+
+// The blue-green admin surface (plan PR-09): the durable journal is the phase
+// of record, one controller run at a time, and every trigger lands on the
+// controller's own transaction lock.
+
+func deployService(t *testing.T, stateDir string, extra map[string]string) *Service {
+	t.Helper()
+	env := map[string]string{
+		"VIDORA_DEPLOY_MODE":         "bluegreen",
+		"VIDORA_DEPLOY_STATE_DIR":    stateDir,
+		"VIDORA_DEPLOY_TARGET_IMAGE": "es94111/vidora:v-next",
+	}
+	for key, value := range extra {
+		if value == "" {
+			delete(env, key)
+		} else {
+			env[key] = value
+		}
+	}
+	return adminStore(t, env)
+}
+
+// stubCommand writes an executable stand-in for vidora-deploy.
+func stubCommand(t *testing.T, script string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "vidora-deploy")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatalf("write stub: %v", err)
+	}
+	return path
+}
+
+func TestDeployUpdatesStatusFollowsTheJournal(t *testing.T) {
+	stateDir := t.TempDir()
+	service := deployService(t, stateDir, nil)
+
+	status := service.UpdatesStatus(context.Background())
+	if status["mode"] != "bluegreen" || status["phase"] != "idle" || status["can_update"] != true {
+		t.Fatalf("empty status = %v", status)
+	}
+
+	journal := deploy.NewTransaction("txn-1", deploy.ColourBlue, deploy.ColourGreen, "img-old", "img-new")
+	if err := journal.Transition(deploy.PhaseSwitching); err != nil {
+		t.Fatalf("transition: %v", err)
+	}
+	if err := deploy.NewJournalStore(stateDir).Save(journal); err != nil {
+		t.Fatalf("save journal: %v", err)
+	}
+	status = service.UpdatesStatus(context.Background())
+	if status["phase"] != deploy.PhaseSwitching || status["can_update"] != false ||
+		status["txn_id"] != "txn-1" || status["from_colour"] != deploy.ColourBlue ||
+		status["to_colour"] != deploy.ColourGreen {
+		t.Fatalf("in-flight status = %v", status)
+	}
+
+	// A terminal record unblocks the next deploy and reports its outcome.
+	journal.Phase = deploy.PhaseCommitted
+	if err := deploy.NewJournalStore(stateDir).Save(journal); err != nil {
+		t.Fatalf("save terminal: %v", err)
+	}
+	status = service.UpdatesStatus(context.Background())
+	if status["phase"] != deploy.PhaseCommitted || status["can_update"] != true ||
+		status["finished_at"] == nil {
+		t.Fatalf("terminal status = %v", status)
+	}
+	if message, _ := status["message"].(string); !strings.Contains(message, "部署完成") {
+		t.Fatalf("terminal message = %v", status["message"])
+	}
+}
+
+func TestDeployUpdatesStatusUnreadableStateDir(t *testing.T) {
+	service := deployService(t, filepath.Join(t.TempDir(), "missing"), nil)
+	status := service.UpdatesStatus(context.Background())
+	if status["reachable"] != false || status["phase"] != "idle" || status["can_update"] != false {
+		t.Fatalf("unreadable status = %v", status)
+	}
+}
+
+func TestDeployInstallRunsOneController(t *testing.T) {
+	stateDir := t.TempDir()
+	command := stubCommand(t, "sleep 2")
+	service := deployService(t, stateDir, map[string]string{"VIDORA_DEPLOY_COMMAND": command})
+
+	// check never mutates and needs no arguments.
+	checked, err := service.RequestUpdateOperation(context.Background(), "admin", "check", map[string]any{})
+	if err != nil || checked["mode"] != "bluegreen" {
+		t.Fatalf("check = %v, %v", checked, err)
+	}
+	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "check",
+		map[string]any{"extra": 1}); err == nil {
+		t.Fatal("check with parameters must be refused")
+	}
+
+	// install needs the explicit confirmation (shared contract).
+	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
+		map[string]any{"confirm": "UPDATE"}); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	status := service.UpdatesStatus(context.Background())
+	if status["phase"] != "updating" {
+		t.Fatalf("running status = %v", status)
+	}
+
+	// A second trigger while the run lives is refused (plan T10).
+	_, err = service.RequestUpdateOperation(context.Background(), "admin", "install",
+		map[string]any{"confirm": "UPDATE"})
+	if err == nil || !strings.Contains(err.Error(), "另一筆部署交易進行中") {
+		t.Fatalf("second install = %v, want the busy answer", err)
+	}
+}
+
+func TestDeployInstallRequiresConfirmAndTarget(t *testing.T) {
+	stateDir := t.TempDir()
+	command := stubCommand(t, "exit 0")
+	service := deployService(t, stateDir, map[string]string{"VIDORA_DEPLOY_COMMAND": command})
+	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
+		map[string]any{}); err == nil {
+		t.Fatal("install without confirm must be refused")
+	}
+	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "bogus",
+		map[string]any{}); err == nil {
+		t.Fatal("unknown operation must be refused")
+	}
+
+	noTarget := deployService(t, t.TempDir(), map[string]string{
+		"VIDORA_DEPLOY_TARGET_IMAGE": "",
+		"VIDORA_DEPLOY_COMMAND":      command,
+	})
+	if _, err := noTarget.RequestUpdateOperation(context.Background(), "admin", "install",
+		map[string]any{"confirm": "UPDATE"}); err == nil {
+		t.Fatal("install without a pinned target image must be refused")
+	}
+}

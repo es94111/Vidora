@@ -1,0 +1,181 @@
+package admin
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"strings"
+
+	"github.com/es94111/vidora/internal/deploy"
+)
+
+// Blue-green deployment updates (plan PR-09): the admin console drives the
+// deploy controller instead of the in-place updater. The response keeps the
+// updater's status shape so the frontend panel is shared; the extra fields
+// (mode/txn/colours) let it render the transaction. Mutations shell out to
+// `vidora-deploy`, whose flock is the single transaction — concurrent
+// triggers surface its busy answer instead of starting a second run.
+
+// deployMode reports whether this deployment routes updates through the
+// deploy controller.
+func (s *Service) deployMode() bool {
+	return strings.TrimSpace(s.env("VIDORA_DEPLOY_MODE")) == "bluegreen"
+}
+
+func (s *Service) deployStateDir() string {
+	if value := strings.TrimSpace(s.env("VIDORA_DEPLOY_STATE_DIR")); value != "" {
+		return value
+	}
+	return "/state"
+}
+
+func (s *Service) deployCommand() string {
+	if value := strings.TrimSpace(s.env("VIDORA_DEPLOY_COMMAND")); value != "" {
+		return value
+	}
+	return "vidora-deploy"
+}
+
+// deployUpdatesStatus is the never-throwing status read: the durable journal
+// is the phase of record, plus this process's async run bookkeeping.
+func (s *Service) deployUpdatesStatus() map[string]any {
+	result := map[string]any{
+		"mode":         "bluegreen",
+		"configured":   true,
+		"reachable":    false,
+		"phase":        "idle",
+		"can_update":   false,
+		"message":      "尚無部署交易；可開始零中斷更新。",
+		"app_version":  s.appVersion(),
+		"build_commit": s.buildCommit(),
+		"txn_id":       nil,
+		"from_colour":  nil,
+		"to_colour":    nil,
+	}
+	if _, err := os.Stat(s.deployStateDir()); err != nil {
+		result["message"] = "找不到部署狀態目錄；請確認 VIDORA_DEPLOY_STATE_DIR 與 deploy-state volume。"
+		return result
+	}
+	result["reachable"] = true
+
+	s.deployMu.Lock()
+	running, message := s.deployRunning, s.deployMessage
+	s.deployMu.Unlock()
+
+	journal, err := deploy.NewJournalStore(s.deployStateDir()).Load()
+	if err != nil {
+		result["phase"] = "unavailable"
+		result["message"] = "部署交易紀錄無法解析；請執行 vidora-deploy status。"
+		return result
+	}
+	if journal != nil {
+		result["txn_id"] = journal.TxnID
+		result["from_colour"] = journal.From
+		result["to_colour"] = journal.To
+		result["current_version"] = journal.FromImage
+		result["latest_version"] = journal.ToImage
+		result["checked_at"] = journal.UpdatedAt
+		result["phase"] = journal.Phase
+		result["message"] = deployPhaseMessage(journal)
+		if deploy.TerminalPhase(journal.Phase) {
+			result["finished_at"] = journal.UpdatedAt
+		}
+	}
+	if target := strings.TrimSpace(s.env("VIDORA_DEPLOY_TARGET_IMAGE")); target != "" {
+		result["latest_version"] = target
+	}
+	if running {
+		result["phase"] = "updating"
+		result["message"] = message
+	}
+	busy := running || (journal != nil && !deploy.TerminalPhase(journal.Phase))
+	result["can_update"] = !busy && strings.TrimSpace(s.env("VIDORA_DEPLOY_TARGET_IMAGE")) != ""
+	result["target_configured"] = strings.TrimSpace(s.env("VIDORA_DEPLOY_TARGET_IMAGE")) != ""
+	return result
+}
+
+func deployPhaseMessage(journal *deploy.Journal) string {
+	if journal.LastError != "" {
+		return journal.LastError
+	}
+	switch journal.Phase {
+	case deploy.PhaseCommitted:
+		return "部署完成：" + journal.From + " → " + journal.To
+	case deploy.PhaseRolledBack:
+		return "已回切 " + journal.From + "；切換後寫入保留"
+	case deploy.PhaseDeferred:
+		return "舊色退役已延後，仍保留執行中；完成退役前暫緩新交易"
+	default:
+		return "部署交易進行中（" + journal.Phase + "）"
+	}
+}
+
+// requestDeployOperation validates, audits and drives the controller. "check"
+// refreshes the status; "install" starts one `vidora-deploy update` run and
+// returns immediately — the journal carries progress from there.
+func (s *Service) requestDeployOperation(ctx context.Context, actor, operation string, payload any) (map[string]any, error) {
+	object, ok := payload.(map[string]any)
+	if !ok {
+		return nil, New(400, "更新要求必須是 JSON 物件。")
+	}
+	switch operation {
+	case "check":
+		if len(object) != 0 {
+			return nil, New(400, "檢查更新不接受額外參數。")
+		}
+		return s.deployUpdatesStatus(), nil
+	case "install":
+		confirm, _ := object["confirm"].(string)
+		if confirm != "UPDATE" {
+			return nil, New(400, "請明確確認要執行零中斷更新。")
+		}
+	default:
+		return nil, New(404, "找不到更新操作。")
+	}
+
+	target := strings.TrimSpace(s.env("VIDORA_DEPLOY_TARGET_IMAGE"))
+	if target == "" {
+		return nil, New(503, "尚未設定更新目標；請在部署環境設定 VIDORA_DEPLOY_TARGET_IMAGE（固定 tag 或 digest）。")
+	}
+	if err := Audit(ctx, s.Store.DB(), actor, "update.install.requested", target, ""); err != nil {
+		return nil, err
+	}
+
+	s.deployMu.Lock()
+	if s.deployRunning {
+		s.deployMu.Unlock()
+		return nil, New(409, "另一筆部署交易進行中，請稍後再試。")
+	}
+	s.deployRunning = true
+	s.deployMessage = "正在啟動零中斷更新：" + target
+	s.deployMu.Unlock()
+
+	// The run outlives this request on purpose: progress lives in the journal
+	// and the frontend polls status (mirroring the updater's async install).
+	command := exec.Command(s.deployCommand(), "update", target)
+	command.Stdout = nil
+	command.Stderr = nil
+	if err := command.Start(); err != nil {
+		s.deployMu.Lock()
+		s.deployRunning = false
+		s.deployMessage = "無法啟動部署控制器：" + err.Error()
+		s.deployMu.Unlock()
+		return nil, New(503, "無法啟動部署控制器；請確認 VIDORA_DEPLOY_COMMAND 可執行。")
+	}
+	go func() {
+		err := command.Wait()
+		s.deployMu.Lock()
+		s.deployRunning = false
+		if err != nil {
+			s.deployMessage = "部署控制器結束於錯誤：" + err.Error()
+		} else {
+			s.deployMessage = "部署控制器已完成"
+		}
+		s.deployMu.Unlock()
+	}()
+
+	result := s.deployUpdatesStatus()
+	result["phase"] = "updating"
+	result["message"] = "零中斷更新已啟動：" + target
+	return result, nil
+}

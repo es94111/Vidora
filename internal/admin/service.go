@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/es94111/vidora/internal/access"
@@ -21,9 +22,14 @@ import (
 // Service owns the operator-facing reads and writes. Environment is injected
 // so tests control the allowlists and key material the process would see.
 type Service struct {
-	Store       *store.Store
-	Environment map[string]string
-	Now         func() time.Time
+	// deployMu guards the one asynchronous vidora-deploy run this process
+	// drives (PR-09). The controller's lock is still the cross-process truth.
+	deployMu      sync.Mutex
+	deployRunning bool
+	deployMessage string
+	Store         *store.Store
+	Environment   map[string]string
+	Now           func() time.Time
 	// Complete and Transcribe are wired to the provider HTTP layer in PR-11d;
 	// tests inject them so the administrator interface needs no network.
 	Complete   Completer

@@ -213,6 +213,9 @@ func (s *Service) buildCommit() string {
 
 // UpdatesStatus is the administrator-facing, never-throwing status read.
 func (s *Service) UpdatesStatus(ctx context.Context) map[string]any {
+	if s.deployMode() {
+		return s.deployUpdatesStatus()
+	}
 	result, err := s.updateRequest(ctx, "/status", nil)
 	if err == nil {
 		return result
@@ -234,6 +237,9 @@ func (s *Service) UpdatesStatus(ctx context.Context) map[string]any {
 
 // RequestUpdateOperation validates, audits, and forwards a check/install.
 func (s *Service) RequestUpdateOperation(ctx context.Context, actor, operation string, payload any) (map[string]any, error) {
+	if s.deployMode() {
+		return s.requestDeployOperation(ctx, actor, operation, payload)
+	}
 	object, ok := payload.(map[string]any)
 	if !ok {
 		return nil, New(400, "更新要求必須是 JSON 物件。")

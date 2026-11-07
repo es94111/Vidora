@@ -47,6 +47,10 @@ func DefaultSettings(stateDir string) Settings {
 	}
 }
 
+// Container returns the container name for one colour — the compose service
+// name is also the Docker-network DNS name the verification hooks dial.
+func (s Settings) Container(colour string) string { return s.container(colour) }
+
 func (s Settings) container(colour string) string {
 	if colour == ColourBlue {
 		return s.BlueContainer
