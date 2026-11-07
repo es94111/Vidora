@@ -295,7 +295,9 @@ func (s *Server) Close() error {
 
 func (s *Server) routes() {
 	s.get("/healthz", s.healthz)
+	s.get("/readyz", s.readyz)
 	s.get("/api/app-version", s.appVersion)
+	s.get("/api/compat", s.compatManifest)
 	s.get("/{$}", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "home.html") })
 	s.get("/workspace", s.workspacePage)
 	s.get("/workspace/", s.workspacePage)

@@ -12,6 +12,18 @@ set -eu
 base=${1:-http://127.0.0.1:8000}
 expected=${2:-$(cat "$(dirname "$0")/../VERSION")}
 base=${base%/}
+
+# CUTOVER_CHECK_PUBLIC_ORIGIN (for example https://vidora.example.com) makes
+# direct probes carry the Host and X-Forwarded-* headers the trusted proxy
+# sends, so the production transport policy can be exercised over an internal
+# address. Leave it unset to probe through the real public chain instead.
+proxy_headers=""
+if [ -n "${CUTOVER_CHECK_PUBLIC_ORIGIN:-}" ]; then
+    proxy_host=${CUTOVER_CHECK_PUBLIC_ORIGIN#*://}
+    proxy_host=${proxy_host%%/*}
+    proxy_headers="-H Host:${proxy_host} -H X-Forwarded-Host:${proxy_host} -H X-Forwarded-Proto:https"
+fi
+
 body=$(mktemp)
 headers=$(mktemp)
 trap 'rm -f "$body" "$headers"' EXIT INT TERM
@@ -26,7 +38,8 @@ fail() {
 # fetch PATH records the status code and leaves the response body in $body. The
 # header file is normalised to LF so the anchored header greps actually match.
 fetch() {
-    status=$(curl -sS -o "$body" -D "$headers" -w '%{http_code}' --max-time 10 "$base$1" 2>/dev/null || echo 000)
+    # $proxy_headers expands to zero or three -H arguments (see above).
+    status=$(curl -sS -o "$body" -D "$headers" -w '%{http_code}' --max-time 10 $proxy_headers "$base$1" 2>/dev/null || echo 000)
     tr -d '\r' < "$headers" > "$headers.lf"
     mv "$headers.lf" "$headers"
 }
@@ -72,7 +85,20 @@ expect_headers() {
 }
 
 expect_body /healthz 200 '"status"'
-expect_body /api/app-version 200 "$expected"
+expect_body /readyz 200 '"status"'
+
+# Version checks parse the compact JSON field and compare the full value; a
+# substring match would accept a response that merely mentions the version.
+expect_status /api/app-version 200
+actual=$(sed -n 's/^{"version":"\([^"]*\)".*/\1/p' "$body")
+if [ "$actual" != "$expected" ]; then
+    fail "/api/app-version reports $actual, want $expected"
+fi
+expect_status /api/compat 200
+compat_version=$(sed -n 's/^{"app_version":"\([^"]*\)".*/\1/p' "$body")
+if [ "$compat_version" != "$expected" ]; then
+    fail "/api/compat reports $compat_version, want $expected"
+fi
 expect_absent / 200 '__VIDORA_VERSION__'
 expect_body /api/config 200 '{'
 expect_body /api/session 200 '{'

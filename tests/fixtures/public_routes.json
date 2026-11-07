@@ -17,6 +17,10 @@
   ],
   [
     "GET",
+    "/api/compat"
+  ],
+  [
+    "GET",
     "/api/auth/config"
   ],
   [
@@ -54,6 +58,10 @@
   [
     "GET",
     "/login/"
+  ],
+  [
+    "GET",
+    "/readyz"
   ],
   [
     "GET",
