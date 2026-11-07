@@ -120,6 +120,8 @@ func pyTruthy(value any) bool {
 		return typed != 0
 	case []any:
 		return len(typed) > 0
+	case []map[string]any:
+		return len(typed) > 0
 	case map[string]any:
 		return len(typed) > 0
 	}
@@ -268,7 +270,7 @@ func NormalizeClip(start, end float64, transcription any) ([]any, string, error)
 		return nil, "", fmt.Errorf("轉錄結果格式不正確：%T", transcription)
 	}
 	detected := strings.ToLower(pyText(payload["language"]))
-	clipSegments := segmentList(payload["segments"])
+	clipSegments := listOfMaps(payload["segments"])
 	if len(clipSegments) == 0 {
 		if text := pyText(payload["text"]); text != "" {
 			clipSegments = []any{map[string]any{"start": 0.0, "end": end - start, "text": text}}
@@ -324,10 +326,10 @@ func NormalizeClip(start, end float64, transcription any) ([]any, string, error)
 	return segments, detected, nil
 }
 
-// segmentList reads a provider segment list in either shape the AI layer
-// builds: the []any of a JSON-decoded reply or the hand-built []map[string]any
-// of the shaped Gemini, Meta and streaming transcripts.
-func segmentList(value any) []any {
+// listOfMaps reads a provider list in either shape the AI layer builds: the
+// []any of a JSON-decoded reply or the hand-built []map[string]any of the
+// shaped Gemini, Meta, MAI and streaming transcripts.
+func listOfMaps(value any) []any {
 	switch typed := value.(type) {
 	case []any:
 		return typed
@@ -370,9 +372,8 @@ func truncateRunes(text string, limit int) string {
 func clipWords(own any, whole any, relativeStart, relativeEnd, clipDuration, offset float64) []any {
 	words := own
 	if !pyTruthy(words) {
-		source, _ := whole.([]any)
 		filtered := []any{}
-		for _, word := range source {
+		for _, word := range listOfMaps(whole) {
 			fields, ok := word.(map[string]any)
 			if !ok {
 				continue
@@ -391,7 +392,7 @@ func clipWords(own any, whole any, relativeStart, relativeEnd, clipDuration, off
 		}
 		words = filtered
 	}
-	candidates, _ := words.([]any)
+	candidates := listOfMaps(words)
 	normalized := []any{}
 	for _, word := range candidates {
 		fields, ok := word.(map[string]any)

@@ -77,6 +77,9 @@
       "live_chunk_bytes": 3200,
       "live_idle_seconds": 5.0,
       "live_setup_timeout": 30,
+      "mai_batch_api_version": "2025-10-15",
+      "mai_batch_path": "/speechtotext/transcriptions:transcribe",
+      "mai_batch_timeout": 300,
       "mai_chunk_bytes": 3200,
       "mai_commit_max_seconds": 8.0,
       "mai_commit_silence_seconds": 0.45,
@@ -2346,6 +2349,50 @@
         }
       }
     ],
+    "is_mai_batch_model": [
+      {
+        "model": "",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "model": "whisper-1",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "model": "MAI-Transcribe-2-Streaming",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "model": "MAI-Transcribe-2",
+        "outcome": {
+          "value": true
+        }
+      },
+      {
+        "model": "MAI-Transcribe-1.5",
+        "outcome": {
+          "value": true
+        }
+      },
+      {
+        "model": "models/mai-transcribe-1.5",
+        "outcome": {
+          "value": true
+        }
+      },
+      {
+        "model": "gemini-3.5-transcribe-live",
+        "outcome": {
+          "value": false
+        }
+      }
+    ],
     "is_mai_model": [
       {
         "model": "",
@@ -2386,7 +2433,7 @@
       {
         "model": "MAI-Transcribe-2",
         "outcome": {
-          "value": false
+          "value": true
         }
       },
       {
@@ -2403,6 +2450,68 @@
       },
       {
         "model": "mai-transcribe-2-streaming",
+        "outcome": {
+          "value": true
+        }
+      },
+      {
+        "model": "MAI-TRANSCRIBE-2-STREAMING-PROD",
+        "outcome": {
+          "value": true
+        }
+      },
+      {
+        "model": "MAI-Transcribe-1.5",
+        "outcome": {
+          "value": true
+        }
+      },
+      {
+        "model": "models/mai-transcribe-1.5",
+        "outcome": {
+          "value": true
+        }
+      }
+    ],
+    "is_mai_streaming_model": [
+      {
+        "model": "",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "model": "whisper-1",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "model": "MAI-Transcribe-2",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "model": "MAI-Transcribe-1.5",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "model": "gemini-3.5-transcribe-live",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "model": "MAI-Transcribe-2-Streaming",
+        "outcome": {
+          "value": true
+        }
+      },
+      {
+        "model": "models/MAI-Transcribe-2-Streaming",
         "outcome": {
           "value": true
         }
@@ -2854,6 +2963,50 @@
           "value": []
         },
         "roots": []
+      }
+    ],
+    "mai_batch_url": [
+      {
+        "base_url": "",
+        "outcome": {
+          "value": ""
+        }
+      },
+      {
+        "base_url": "https://my-resource.cognitiveservices.azure.com",
+        "outcome": {
+          "value": "https://my-resource.cognitiveservices.azure.com/speechtotext/transcriptions:transcribe?api-version=2025-10-15"
+        }
+      },
+      {
+        "base_url": "https://my-resource.cognitiveservices.azure.com/",
+        "outcome": {
+          "value": "https://my-resource.cognitiveservices.azure.com/speechtotext/transcriptions:transcribe?api-version=2025-10-15"
+        }
+      },
+      {
+        "base_url": "https://my-resource.cognitiveservices.azure.com/speechtotext",
+        "outcome": {
+          "value": "https://my-resource.cognitiveservices.azure.com/speechtotext/transcriptions:transcribe?api-version=2025-10-15"
+        }
+      },
+      {
+        "base_url": "https://my-resource.cognitiveservices.azure.com/speechtotext/transcriptions:transcribe",
+        "outcome": {
+          "value": "https://my-resource.cognitiveservices.azure.com/speechtotext/transcriptions:transcribe?api-version=2025-10-15"
+        }
+      },
+      {
+        "base_url": "https://proxy.test/azure",
+        "outcome": {
+          "value": "https://proxy.test/azure/speechtotext/transcriptions:transcribe?api-version=2025-10-15"
+        }
+      },
+      {
+        "base_url": "http://127.0.0.1:8317/v1",
+        "outcome": {
+          "value": "http://127.0.0.1:8317/v1/speechtotext/transcriptions:transcribe?api-version=2025-10-15"
+        }
       }
     ],
     "mai_language": [
@@ -8709,7 +8862,7 @@
         "base_url": "https://my-resource.services.ai.azure.com",
         "model": "MAI-Transcribe-2",
         "outcome": {
-          "value": "openai"
+          "value": "mai"
         },
         "protocol": "auto"
       },
@@ -8744,6 +8897,38 @@
           "value": "gemini"
         },
         "protocol": "auto"
+      },
+      {
+        "base_url": "https://proxy.test/v1",
+        "model": "MAI-Transcribe-2",
+        "outcome": {
+          "value": "mai"
+        },
+        "protocol": "auto"
+      },
+      {
+        "base_url": "https://my-resource.services.ai.azure.com",
+        "model": "MAI-Transcribe-2",
+        "outcome": {
+          "value": "mai"
+        },
+        "protocol": "auto"
+      },
+      {
+        "base_url": "https://api.meta.ai/v1",
+        "model": "MAI-Transcribe-2",
+        "outcome": {
+          "value": "meta"
+        },
+        "protocol": "auto"
+      },
+      {
+        "base_url": "https://my-resource.cognitiveservices.azure.com",
+        "model": "MAI-Transcribe-1.5",
+        "outcome": {
+          "value": "openai"
+        },
+        "protocol": "openai"
       }
     ],
     "translate": {

@@ -184,6 +184,43 @@ func TestNormalizeClipShapedSegments(t *testing.T) {
 	}
 }
 
+// TestNormalizeClipShapedWords keeps the real word-level timestamps of a
+// shaped reply on the transcript: the hand-built []map[string]any word list
+// must survive into word_timings instead of being dropped by a type
+// assertion.
+func TestNormalizeClipShapedWords(t *testing.T) {
+	transcription := map[string]any{
+		"text": "你好 世界",
+		"segments": []map[string]any{{
+			"start": 1.0, "end": 3.0, "text": "你好 世界",
+			"words": []map[string]any{
+				{"text": "你好", "start": 1.0, "end": 1.8},
+				{"text": "世界", "start": 2.0, "end": 2.9},
+			},
+		}},
+	}
+	segments, _, err := speech.NormalizeClip(10.0, 15.0, transcription)
+	if err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	if len(segments) != 1 {
+		t.Fatalf("segments = %d, want 1", len(segments))
+	}
+	first, _ := segments[0].(map[string]any)
+	timings, ok := first["word_timings"].([]any)
+	if !ok || len(timings) != 2 {
+		t.Fatalf("word_timings = %#v", first["word_timings"])
+	}
+	head, _ := timings[0].(map[string]any)
+	tail, _ := timings[1].(map[string]any)
+	if head["text"] != "你好" || head["start_ms"] != 11000 || head["end_ms"] != 11800 {
+		t.Fatalf("head = %#v", head)
+	}
+	if tail["text"] != "世界" || tail["start_ms"] != 12000 || tail["end_ms"] != 12900 {
+		t.Fatalf("tail = %#v", tail)
+	}
+}
+
 // TestTranscribeVideo covers the orchestration seams the baseline has no
 // fixture for: it needs ffmpeg, so the behaviour is asserted here instead.
 func TestTranscribeVideo(t *testing.T) {

@@ -41,6 +41,9 @@ func TranscribeAudio(ctx context.Context, client Doer, provider Provider, audioP
 		return metaTranscribe(ctx, client, provider, audioPath, language)
 	}
 	if TranscriptionProtocol(provider) == "mai" {
+		if IsMAIBatchModel(provider.Model) {
+			return maiBatchTranscribe(ctx, client, provider, audioPath, language)
+		}
 		return maiRealtimeTranscribe(ctx, provider, audioPath, language)
 	}
 	if _, seen := geminiGateways.Load(baseURL); seen {
@@ -219,6 +222,82 @@ func geminiTranscribe(ctx context.Context, client Doer, provider Provider, audio
 		lastErr = runtimeErrorf("Gemini 轉錄服務位址無法解析。")
 	}
 	return nil, lastErr
+}
+
+// maiBatchTranscribe sends one clip to the Fast Transcription API that serves
+// the MAI batch models, asking for word-level timestamps and diarization: the
+// phrases come back with real word times, speakers and the detected locale.
+func maiBatchTranscribe(ctx context.Context, client Doer, provider Provider, audioPath, language string) (map[string]any, error) {
+	code := MAILanguageCode(language)
+	if strings.TrimSpace(language) != "" && code == "" {
+		return nil, runtimeErrorf("MAI 轉錄模型不支援語言「%s」；請改用自動偵測，或選擇模型支援的語言。", strings.TrimSpace(language))
+	}
+	definition := map[string]any{
+		"enhancedMode": map[string]any{
+			"enabled": true,
+			"model":   strings.TrimSpace(provider.Model),
+			"modelOptions": map[string]any{
+				"timestamps": "word",
+			},
+		},
+		"diarization": map[string]any{"enabled": true},
+	}
+	if code != "" {
+		definition["locales"] = []any{code}
+	}
+	requestJSON, err := json.Marshal(definition)
+	if err != nil {
+		return nil, runtimeErrorf("無法組裝 MAI 轉錄請求。")
+	}
+	suffix := strings.ToLower(filepath.Ext(audioPath))
+	if _, ok := GeminiAudioTypes[suffix]; !ok {
+		suffix = ".wav"
+	}
+	audio, err := os.Open(audioPath)
+	if err != nil {
+		return nil, runtimeErrorf("無法讀取音訊檔案。")
+	}
+	defer audio.Close()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	header := make(textproto.MIMEHeader)
+	header.Set("Content-Disposition", `form-data; name="definition"`)
+	header.Set("Content-Type", "application/json")
+	part, err := writer.CreatePart(header)
+	if err != nil {
+		return nil, runtimeErrorf("無法組裝 MAI 轉錄請求。")
+	}
+	if _, err := part.Write(requestJSON); err != nil {
+		return nil, runtimeErrorf("無法組裝 MAI 轉錄請求。")
+	}
+	audioHeader := make(textproto.MIMEHeader)
+	audioHeader.Set("Content-Disposition", `form-data; name="audio"; filename="speech`+suffix+`"`)
+	audioHeader.Set("Content-Type", GeminiAudioTypes[suffix])
+	audioPart, err := writer.CreatePart(audioHeader)
+	if err != nil {
+		return nil, runtimeErrorf("無法組裝 MAI 轉錄請求。")
+	}
+	if _, err := io.Copy(audioPart, audio); err != nil {
+		return nil, runtimeErrorf("無法組裝 MAI 轉錄請求。")
+	}
+	if err := writer.Close(); err != nil {
+		return nil, runtimeErrorf("無法組裝 MAI 轉錄請求。")
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, MAIBatchURL(provider.BaseURL), &body)
+	if err != nil {
+		return nil, runtimeErrorf("MAI 轉錄服務位址無法解析。")
+	}
+	request.Header.Set("Ocp-Apim-Subscription-Key", provider.APIKey)
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	response, err := Open(client, request, MAIBatchTimeout, true)
+	if err != nil {
+		return nil, err
+	}
+	reply, err := decodeTranscriptionReply(response.Body, "MAI 轉錄服務回應無法解析")
+	if err != nil {
+		return nil, err
+	}
+	return MAITranscript(reply)
 }
 
 // metaTranscribe sends one clip to Meta's Muse file transcription endpoint.

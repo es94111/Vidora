@@ -438,6 +438,103 @@ func metaSpeaker(turn map[string]any) string {
 	return strings.TrimSpace(textOf(speaker))
 }
 
+// MAITranscript shapes a Fast Transcription reply like the verbose JSON an
+// OpenAI endpoint returns. The phrases carry the real word-level timestamps
+// and diarization labels, which are kept as the service reports them.
+func MAITranscript(response map[string]any) (map[string]any, error) {
+	segments := []map[string]any{}
+	language := ""
+	for _, phrase := range mapList(response["phrases"]) {
+		text := strings.TrimSpace(textOf(phrase["text"]))
+		if text == "" {
+			continue
+		}
+		if language == "" {
+			language = LanguageFromTag(textOf(phrase["locale"]))
+		}
+		start := 0.0
+		if value := metaTurnSeconds(phrase, "offsetMilliseconds", "offset_ms"); value != nil {
+			start = *value
+		}
+		end := start
+		if value := metaTurnSeconds(phrase, "durationMilliseconds", "duration_ms"); value != nil {
+			end = start + *value
+		}
+		if end <= start {
+			adjusted := start + 0.05
+			end = adjusted
+		}
+		segment := map[string]any{"start": roundTo(start, 3), "end": roundTo(end, 3), "text": text}
+		words := []map[string]any{}
+		for _, word := range mapList(phrase["words"]) {
+			wordText := strings.TrimSpace(textOf(word["text"]))
+			if wordText == "" {
+				continue
+			}
+			wordStart := 0.0
+			if value := metaTurnSeconds(word, "offsetMilliseconds", "offset_ms"); value != nil {
+				wordStart = *value
+			}
+			wordEnd := wordStart
+			if value := metaTurnSeconds(word, "durationMilliseconds", "duration_ms"); value != nil {
+				wordEnd = wordStart + *value
+			}
+			if wordEnd <= wordStart {
+				adjusted := wordStart + 0.01
+				wordEnd = adjusted
+			}
+			words = append(words, map[string]any{
+				"text":  wordText,
+				"start": roundTo(wordStart, 3),
+				"end":   roundTo(wordEnd, 3),
+			})
+		}
+		if len(words) > 0 {
+			segment["words"] = words
+		}
+		if speaker := maiSpeaker(phrase["speaker"]); speaker != "" {
+			segment["speaker"] = speaker
+		}
+		segments = append(segments, segment)
+	}
+
+	text := ""
+	for _, combined := range mapList(response["combinedPhrases"]) {
+		if value := strings.TrimSpace(textOf(combined["text"])); value != "" {
+			text = value
+			break
+		}
+	}
+	if text == "" && len(segments) > 0 {
+		lines := make([]string, 0, len(segments))
+		for _, segment := range segments {
+			lines = append(lines, textOf(segment["text"]))
+		}
+		text = strings.Join(lines, "\n")
+	}
+	if text == "" && len(segments) == 0 {
+		return nil, runtimeErrorf("MAI 轉錄服務沒有回傳文字，請稍後重試。")
+	}
+	// The reply reports the locale per phrase, so detection is read from it
+	// instead of being invented.
+	return map[string]any{"text": text, "language": language, "segments": segments}, nil
+}
+
+// maiSpeaker renders the integer label diarization assigns within one request.
+func maiSpeaker(value any) string {
+	switch typed := value.(type) {
+	case nil:
+		return ""
+	case float64:
+		return strconv.FormatInt(int64(typed), 10)
+	case int:
+		return strconv.Itoa(typed)
+	case int64:
+		return strconv.FormatInt(typed, 10)
+	}
+	return strings.TrimSpace(textOf(value))
+}
+
 // LiveTokens splits a finalized utterance into word-like pieces for cue
 // building: CJK has no spaces, so each such character is a piece.
 func LiveTokens(text string) []string {
