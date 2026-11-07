@@ -4,3 +4,12 @@
 .timezone-toggle select:focus-visible { outline: 2px solid var(--focus, #3fd6da); outline-offset: 2px; }
 .sidebar-bottom > .timezone-toggle { margin-bottom: .6rem; }
 .topbar > .timezone-toggle { flex-shrink: 0; margin-left: auto; }
+/* Narrow screens: the select alone (it keeps its aria-label) leaves the topbar
+   room for the title, and 16px stops iOS zooming the whole page on focus. */
+@media (max-width: 720px) {
+  .timezone-toggle > span { display: none; }
+  .timezone-toggle select { padding: .25rem .4rem; }
+}
+@media (max-width: 720px), (pointer: coarse) {
+  .timezone-toggle select { font-size: 16px; }
+}

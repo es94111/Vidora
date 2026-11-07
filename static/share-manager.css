@@ -66,6 +66,8 @@
 .folder-share-video-meta{font-size:12px;color:var(--text-2);font-variant-numeric:tabular-nums}
 .folder-share-empty{margin:4px 0!important;font-size:12px;color:var(--text-2)}
 @media(max-width:640px){.share-manager-dialog .folder-share-toolbar .folder-share-search{flex-basis:100%}.folder-share-video-list{max-height:220px}}
+/* iOS zooms the page when a focused field is under 16px; the dialog fields follow the workspace policy. */
+@media(max-width:720px),(pointer:coarse){.share-manager-dialog input:not([type=checkbox]),.share-manager-dialog textarea,.share-manager-dialog select{font-size:16px}}
 @media(prefers-reduced-motion:reduce){.share-manager-dialog .folder-share-picker label.folder-share-choice{transition:none}}
 
 .share-general-settings{padding:12px 14px;border:1px solid var(--accent-line);border-radius:var(--r-md);background:var(--accent-soft)}

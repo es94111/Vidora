@@ -485,7 +485,8 @@ body.resizing-panel,body.resizing-panel *{cursor:col-resize!important;user-selec
 .import-copy strong{font-size:var(--fs-14);font-weight:650}
 .import-copy span{color:var(--text-2);font-size:var(--fs-13);line-height:1.5}
 .import-card>.text-button{flex:none;white-space:nowrap}
-.glossary-panel{flex-basis:100%;padding-top:var(--sp-3);border-top:1px solid var(--line)}
+/* min-width:0 keeps the panel's intrinsic inputs from stretching the card past the column. */
+.glossary-panel{flex-basis:100%;min-width:0;padding-top:var(--sp-3);border-top:1px solid var(--line)}
 .glossary-inputs{display:flex;align-items:center;gap:var(--sp-2)}
 .glossary-inputs input{flex:1;min-width:0}
 .glossary-inputs>span{color:var(--text-3)}
@@ -797,9 +798,9 @@ body.ask-ai-compact .assistant-intro-block{display:none}
 .transcript-editor textarea{width:100%;min-height:64px;background:var(--field);color:var(--text-body);font-size:var(--fs-14);line-height:1.6}
 .transcript-editor-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--sp-2)}
 .transcript-editor .small-primary{min-height:var(--h-control-sm);margin:0}
-.transcript-footer{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3);margin-top:var(--sp-3);padding:var(--sp-3) 0 0;border-top:1px solid var(--line);color:var(--text-2);font-size:var(--fs-13)}
+.transcript-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sp-3);margin-top:var(--sp-3);padding:var(--sp-3) 0 0;border-top:1px solid var(--line);color:var(--text-2);font-size:var(--fs-13)}
 .translation-cues-section{margin-top:var(--sp-4);padding-top:var(--sp-3);border-top:1px solid var(--line)}
-.translation-cues-heading{display:flex;align-items:baseline;justify-content:space-between;gap:var(--sp-2);margin-bottom:var(--sp-2)}
+.translation-cues-heading{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:var(--sp-2);margin-bottom:var(--sp-2)}
 .translation-cues-heading h3{color:var(--text-info);font-size:var(--fs-14);font-weight:650}
 .translation-cues-heading>span{color:var(--text-3);font-size:var(--fs-13)}
 .translation-cue-row{display:grid;grid-template-columns:90px minmax(0,1fr);gap:var(--sp-3);padding:var(--sp-3) var(--sp-1);border-top:1px solid var(--line)}
@@ -886,7 +887,8 @@ body.ask-ai-compact .assistant-intro-block{display:none}
 /* iOS zooms the page when a focused field is under 16px. */
 @media (max-width:720px),(pointer:coarse){
   input[type=text],input[type=url],input[type=search],input[type=number],input[type=password],input[type=datetime-local],select,textarea,
-  .search-box input,.ask-form textarea,.add-video-panel input[type=url]{font-size:16px}
+  .search-box input,.ask-form textarea,.add-video-panel input[type=url],
+  .transcript-editor textarea,.translation-cue-editor input,.translation-cue-editor textarea{font-size:16px}
 }
 @media (pointer:coarse){
   .nav-video{min-height:60px}
@@ -938,6 +940,8 @@ body.ask-ai-compact .assistant-intro-block{display:none}
   .caption-mode-segments{flex:1}
   .caption-mode-button{flex:1;min-width:0;padding:0 var(--sp-2)}
   .caption-bar .format-button{margin-left:0}
+  .glossary-inputs{flex-wrap:wrap}
+  .glossary-inputs button{flex:1 0 100%}
   .assistant-column{position:fixed;inset:0;width:100%;padding-bottom:calc(var(--sp-3) + env(safe-area-inset-bottom));border-left:0;box-shadow:none}
   .assistant-resize-handle{display:none}
   body.ask-ai-open::after{display:none}
@@ -967,6 +971,12 @@ body.ask-ai-compact .assistant-intro-block{display:none}
   .study-column>.player-card{width:min(100%,calc((100dvh - var(--chrome-h)) * 16 / 9));border-radius:var(--r-lg);border-inline:1px solid var(--line)}
   .caption-bar{min-height:44px;padding:var(--sp-1) var(--sp-3)}
 }
+/* Phone sign-in cards: the padding yields so the copy keeps a readable measure. */
+@media (max-width:720px){
+  .auth-gate{padding:var(--sp-4)}
+  .auth-card{padding:var(--sp-8) var(--sp-5)}
+}
+
 /* Above 720px the tool bar lives in the topbar and no phone bar is reserved,
    so the video can use the reclaimed height. */
 @media (min-width:721px) and (orientation:landscape) and (max-height:520px){
