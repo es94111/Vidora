@@ -350,18 +350,21 @@ func (s *Service) Produce(ctx context.Context, actor, id string, settings Settin
 	if err != nil {
 		return nil, s.produceFailed(ctx, actor, id, settings, err, reraise)
 	}
-	if _, err := s.Handle.ExecContext(ctx,
+	// Registry bookkeeping must survive a caller whose context died
+	// mid-build; otherwise the finished archive leaves a running row.
+	record := context.WithoutCancel(ctx)
+	if _, err := s.Handle.ExecContext(record,
 		"UPDATE admin_backups SET status='complete',finished_at=?,size_bytes=?,sha256=?,claim_until=0 WHERE id=?",
 		s.timestamp(), size, digest, id); err != nil {
 		return nil, s.produceFailed(ctx, actor, id, settings, err, reraise)
 	}
-	if err := admin.Audit(ctx, s.Handle, actor, "backup.complete", id, ""); err != nil {
+	if err := admin.Audit(record, s.Handle, actor, "backup.complete", id, ""); err != nil {
 		return nil, s.produceFailed(ctx, actor, id, settings, err, reraise)
 	}
-	if err := s.Retain(ctx, settings.RetainCount); err != nil {
+	if err := s.Retain(record, settings.RetainCount); err != nil {
 		return nil, err
 	}
-	return s.Registered(ctx, id)
+	return s.Registered(record, id)
 }
 
 func (s *Service) produceFile(ctx context.Context, id string, settings Settings, mode string) (int64, string, error) {
@@ -405,12 +408,16 @@ func (s *Service) produceFailed(ctx context.Context, actor, id string, settings 
 			message += "（錯誤代碼：" + errorID + "）"
 		}
 	}
-	if _, err := s.Handle.ExecContext(ctx,
+	// The failure record must land even when the build died because the
+	// caller's context was cancelled; a stranded running row would later
+	// surface as the misleading "interrupted" recovery message.
+	record := context.WithoutCancel(ctx)
+	if _, err := s.Handle.ExecContext(record,
 		"UPDATE admin_backups SET status='failed',finished_at=?,error=?,claim_until=0 WHERE id=?",
 		s.timestamp(), message, id); err != nil {
 		return err
 	}
-	if err := admin.Audit(ctx, s.Handle, actor, "backup.failed", id, message); err != nil {
+	if err := admin.Audit(record, s.Handle, actor, "backup.failed", id, message); err != nil {
 		return err
 	}
 	if !reraise {
@@ -639,6 +646,10 @@ func (s *Service) StartBackup(ctx context.Context, actor string) (*Backup, error
 			s.workerBusy = false
 			s.workerMu.Unlock()
 		}()
+		// The build must outlive the request that started it: the caller's
+		// context is cancelled the moment StartBackup answers 202, which
+		// would strand the registry row as running for Recover to sweep.
+		ctx = context.WithoutCancel(ctx)
 		release, err := s.Locks.OperationsOrBusy()
 		if err != nil {
 			startErr = err

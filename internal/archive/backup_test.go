@@ -195,6 +195,58 @@ func TestCreateBackupRoundTrip(t *testing.T) {
 	}
 }
 
+// TestStartBackupSurvivesCallerCancellation pins that the background build
+// outlives the request context: the HTTP handler answers 202 and its context
+// is cancelled at once, which must not abort the running build.
+func TestStartBackupSurvivesCallerCancellation(t *testing.T) {
+	service := openService(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	row, err := service.StartBackup(ctx, "tester")
+	if err != nil {
+		t.Fatalf("start backup: %v", err)
+	}
+	if row.Status != "running" {
+		t.Fatalf("initial status = %q, want running", row.Status)
+	}
+	cancel()
+	if err := service.WaitForWorker(context.Background()); err != nil {
+		t.Fatalf("wait for worker: %v", err)
+	}
+	finished, err := service.Registered(context.Background(), row.ID)
+	if err != nil {
+		t.Fatalf("registered: %v", err)
+	}
+	if finished.Status != "complete" || finished.SizeBytes <= 0 || len(finished.SHA256) != 64 {
+		t.Fatalf("background backup did not survive caller cancellation: %+v", finished)
+	}
+}
+
+// TestProduceRecordsFailureAfterCancellation pins that a build killed by
+// caller cancellation records its failure instead of leaving a running row
+// for Recover to relabel as an interrupted-by-restart backup.
+func TestProduceRecordsFailureAfterCancellation(t *testing.T) {
+	service := openService(t)
+	id, settings, mode, ready, err := service.Begin(context.Background(), "tester", false)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	if !ready {
+		t.Fatal("begin was not ready")
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := service.Produce(canceled, "tester", id, settings, mode, false); err != nil {
+		t.Fatalf("produce: %v", err)
+	}
+	row, err := service.Registered(context.Background(), id)
+	if err != nil {
+		t.Fatalf("registered: %v", err)
+	}
+	if row.Status != "failed" || row.Error != messageFailed {
+		t.Fatalf("unexpected row after cancelled build: %+v", row)
+	}
+}
+
 func TestValidateMarksCorruptArchiveInvalid(t *testing.T) {
 	service := openService(t)
 	ctx := context.Background()
