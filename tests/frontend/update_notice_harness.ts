@@ -80,6 +80,8 @@ type UpdateNoticeTestEnvironment = {
   buttons: Element[];
   check(): Promise<boolean>;
   runTimer(delay: number): Promise<void>;
+  advance(ms: number): void;
+  emitWindow(type: string): Promise<void>;
 };
 
 class Element {
@@ -149,6 +151,7 @@ class MemoryStorage {
 function environment({ revision = A, build = A, href = page, storage = new MemoryStorage(), players = [], crypto = webcrypto }: UpdateNoticeTestEnvironmentOptions = {}): UpdateNoticeTestEnvironment {
   const elements: Element[] = [], timers = new Map<number, UpdateNoticeTestTimer>(), requests: UpdateNoticeTestRequest[] = [], windowEvents = new Map<string, UpdateNoticeTestListener>();
   let timerId = 0, reloads = 0, responseBuild = build;
+  let now = Date.now();
   const replies: UpdateNoticeTestReply[] = [];
   const document = new Element("document");
   document.currentScript = { dataset: { appRevision: revision } };
@@ -170,6 +173,7 @@ function environment({ revision = A, build = A, href = page, storage = new Memor
     return { ok: true, json: async () => ({ version: "1.2.3", revision: responseBuild, build_commit: "public-commit" }) };
   }
   const context = vm.createContext({ window, document, fetch, URL, TextEncoder, Uint8Array, AbortController,
+    Date: { now: () => now },
     console, setTimeout: (callback: UpdateNoticeTestTimerCallback, delay: number) => { timers.set(++timerId, { callback, delay }); return timerId; },
     clearTimeout: (id: number) => timers.delete(id) });
   vm.runInContext(source, context, { filename: "update-notice.js" });
@@ -180,6 +184,11 @@ function environment({ revision = A, build = A, href = page, storage = new Memor
     get message() { return this.notice?.children[0].textContent || ""; },
     get buttons() { return this.notice?.children[1].children || []; },
     async check() { return window.VidoraUpdates!.checkNow(); },
+    advance(ms: number) { now += ms; },
+    async emitWindow(type: string) {
+      const listener = windowEvents.get(type);
+      if (listener) await listener({ target: document });
+    },
     async runTimer(delay: number) {
       const match = [...timers].find(([, timer]) => timer.delay === delay);
       assert.ok(match, `Missing ${delay}ms timer`); timers.delete(match[0]); match[1].callback(); await this.check();
@@ -395,5 +404,44 @@ for (const revoke of [
   const player = new Player(); const env = environment({ players: [player] }); await env.check();
   player.error = { code: 4 }; await env.document.emit("error", { target: player });
   await env.check(); assert.equal(player.loadCount, 0); assert.equal(env.notice, undefined);
+}
+// A momentary probe failure recovers silently instead of leaving a reconnect notice.
+{
+  const env = environment(); await env.check();
+  env.replies.push({ ok: false, status: 503 });
+  assert.equal(await env.check(), false);
+  assert.match(env.message, /正在重連/);
+  assert.equal(await env.check(), true);
+  assert.equal(env.notice!.hidden, true, "A momentary blip must not report a reconnection");
+}
+// A sustained outage confirms reconnection once, then the confirmation retires itself.
+{
+  const env = environment(); await env.check();
+  env.replies.push({ ok: false, status: 503 });
+  assert.equal(await env.check(), false);
+  env.advance(8500);
+  assert.equal(await env.check(), true);
+  assert.match(env.message, /已重新連線/);
+  assert.equal(env.notice!.hidden, false);
+  assert.equal(env.buttons[0].disabled, false);
+  await env.runTimer(10000);
+  assert.equal(env.notice!.hidden, true, "The reconnection confirmation must not linger");
+}
+// Failures accumulated while asleep or in a background tab stay silent on return.
+{
+  const env = environment(); await env.check();
+  env.replies.push({ ok: false, status: 503 });
+  assert.equal(await env.check(), false);
+  env.advance(60 * 60 * 1000);
+  await env.emitWindow("pageshow");
+  assert.equal(await env.check(), true);
+  assert.equal(env.notice!.hidden, true);
+  env.replies.push({ ok: false, status: 503 });
+  assert.equal(await env.check(), false);
+  env.document.hidden = true; await env.document.emit("visibilitychange");
+  env.advance(60 * 60 * 1000);
+  env.document.hidden = false; await env.document.emit("visibilitychange");
+  assert.equal(await env.check(), true);
+  assert.equal(env.notice!.hidden, true, "Background-time failures must not confirm on return");
 }
 console.log("update continuity assertions passed");

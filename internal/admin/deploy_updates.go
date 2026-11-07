@@ -82,7 +82,7 @@ func (s *Service) deployUpdatesStatus() map[string]any {
 	journal, err := deploy.NewJournalStore(s.deployStateDir()).Load()
 	if err != nil {
 		result["phase"] = "unavailable"
-		result["message"] = "部署交易紀錄無法解析；請執行 vidora-deploy status。"
+		result["message"] = "部署交易紀錄無法解析；請執行 vidora-deploy recover 封存損壞紀錄後重建狀態。"
 		return result
 	}
 	if journal != nil {
@@ -190,8 +190,11 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 	// run driven by the CLI or the schedule already holds the lock, and the
 	// admin must get the busy answer here — not a doomed child process. A
 	// deferred record blocks too: its retirement is still live.
-	if journal, err := deploy.NewJournalStore(s.deployStateDir()).Load(); err == nil &&
-		journal != nil && (!deploy.TerminalPhase(journal.Phase) || journal.Phase == deploy.PhaseDeferred) {
+	journal, err := deploy.NewJournalStore(s.deployStateDir()).Load()
+	if err != nil {
+		return nil, New(503, "部署交易紀錄無法解析；請先執行 vidora-deploy recover 封存損壞紀錄後重建狀態。")
+	}
+	if journal != nil && (!deploy.TerminalPhase(journal.Phase) || journal.Phase == deploy.PhaseDeferred) {
 		return nil, New(409, "另一筆部署交易進行中，請稍後再試。")
 	}
 

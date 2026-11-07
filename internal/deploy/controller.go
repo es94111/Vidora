@@ -135,7 +135,7 @@ func (c *Controller) gather() (*Report, error) {
 	if err != nil {
 		report.Divergences = append(report.Divergences, err.Error())
 		report.EdgeActive = "unknown"
-		report.Recovery = "交易紀錄無法解析；人工確認 journal 內容後再執行 recover"
+		report.Recovery = "交易紀錄無法解析；recover 會先封存損壞紀錄（內容保留供人工確認），再依現況重建"
 		report.broken = true
 		return report, nil
 	}
@@ -383,6 +383,22 @@ func (c *Controller) recoverLocked(stager Stager) (*Report, error) {
 	report, err := c.gather()
 	if err != nil {
 		return nil, err
+	}
+	if report.broken {
+		// A record that cannot be read is never guessed at (撕裂紀錄視為
+		// 「不明」絕不猜測): its bytes are archived for inspection and the
+		// rebuild below works only from Docker and edge reality.
+		archived, err := c.Journal.Archive()
+		if err != nil {
+			return report, err
+		}
+		report, err = c.gather()
+		if err != nil {
+			return nil, err
+		}
+		if archived != "" {
+			report.Divergences = append(report.Divergences, "損壞的部署交易紀錄已封存："+archived)
+		}
 	}
 	c.classify(report)
 	if report.repair.empty() {

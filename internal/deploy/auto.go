@@ -27,6 +27,13 @@ func SetAutoUpdate(stateDir string, enabled bool) error {
 		return err
 	}
 	tempName := temp.Name()
+	// Readable across the uids that share the state volume (the root recovery
+	// watch and the app's `vidora` user).
+	if err := temp.Chmod(0o644); err != nil {
+		temp.Close()
+		os.Remove(tempName)
+		return err
+	}
 	if _, err := temp.WriteString(value); err != nil {
 		temp.Close()
 		os.Remove(tempName)

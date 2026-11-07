@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -67,6 +68,73 @@ func TestJournalTornFileSurfacesAsError(t *testing.T) {
 	}
 	if journal, err := NewJournalStore(stateDir).Load(); err == nil || journal != nil {
 		t.Fatalf("torn journal = %+v, %v; want an error", journal, err)
+	}
+}
+
+// TestJournalEmptyFileIsNoRecord: a zero-byte artifact (crash, external
+// touch) records no transaction and must not wedge the readers.
+func TestJournalEmptyFileIsNoRecord(t *testing.T) {
+	stateDir := t.TempDir()
+	path := filepath.Join(stateDir, "deploy-journal.json")
+	for _, body := range []string{"", " \n\t"} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatalf("write empty: %v", err)
+		}
+		if journal, err := NewJournalStore(stateDir).Load(); err != nil || journal != nil {
+			t.Fatalf("empty journal = %+v, %v; want no record", journal, err)
+		}
+	}
+}
+
+// TestJournalSavedReadableAcrossUids: the state volume is shared by the root
+// recovery watch and the app's user — a saved journal and schedule switch must
+// stay readable regardless of which uid wrote them.
+func TestJournalSavedReadableAcrossUids(t *testing.T) {
+	stateDir := t.TempDir()
+	store := NewJournalStore(stateDir)
+	if err := store.Save(NewTransaction("txn-1", ColourBlue, ColourGreen, "a", "b")); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if err := SetAutoUpdate(stateDir, true); err != nil {
+		t.Fatalf("auto switch: %v", err)
+	}
+	for _, name := range []string{"deploy-journal.json", "auto-update.enabled"} {
+		info, err := os.Stat(filepath.Join(stateDir, name))
+		if err != nil {
+			t.Fatalf("stat %s: %v", name, err)
+		}
+		if info.Mode().Perm() != 0o644 {
+			t.Fatalf("%s mode = %o, want 644", name, info.Mode().Perm())
+		}
+	}
+}
+
+// TestJournalArchivePreservesTheBytes: retiring an unreadable record keeps its
+// content for inspection and frees the live path for the deterministic rebuild.
+func TestJournalArchivePreservesTheBytes(t *testing.T) {
+	stateDir := t.TempDir()
+	path := filepath.Join(stateDir, "deploy-journal.json")
+	torn := []byte("{\"txn_id\": \"torn")
+	if err := os.WriteFile(path, torn, 0o600); err != nil {
+		t.Fatalf("write torn: %v", err)
+	}
+	store := NewJournalStore(stateDir)
+	archived, err := store.Archive()
+	if err != nil || archived == "" {
+		t.Fatalf("archive = %q, %v", archived, err)
+	}
+	raw, err := os.ReadFile(archived)
+	if err != nil || string(raw) != string(torn) {
+		t.Fatalf("archive bytes = %q, %v; want the torn content preserved", raw, err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("live path still present: %v", err)
+	}
+	if journal, err := store.Load(); err != nil || journal != nil {
+		t.Fatalf("load after archive = %+v, %v", journal, err)
+	}
+	if again, err := store.Archive(); err != nil || again != "" {
+		t.Fatalf("second archive = %q, %v; want a no-op", again, err)
 	}
 }
 

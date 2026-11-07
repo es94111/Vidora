@@ -88,6 +88,36 @@ func TestDeployUpdatesStatusUnreadableStateDir(t *testing.T) {
 	}
 }
 
+// TestDeployUpdatesStatusBrokenJournal: an unreadable record must name the
+// command that actually repairs it, and a doomed update must not be spawned.
+func TestDeployUpdatesStatusBrokenJournal(t *testing.T) {
+	stateDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(stateDir, "deploy-journal.json"),
+		[]byte("{\"txn_id\": \"torn"), 0o600); err != nil {
+		t.Fatalf("seed torn: %v", err)
+	}
+	marker := filepath.Join(t.TempDir(), "ran")
+	command := stubCommand(t, "touch "+marker)
+	service := deployService(t, stateDir, map[string]string{"VIDORA_DEPLOY_COMMAND": command})
+
+	status := service.UpdatesStatus(context.Background())
+	if status["phase"] != "unavailable" || status["can_update"] != false {
+		t.Fatalf("broken status = %v", status)
+	}
+	if message, _ := status["message"].(string); !strings.Contains(message, "vidora-deploy recover") {
+		t.Fatalf("broken message = %v; want the recover guidance", status["message"])
+	}
+
+	_, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
+		map[string]any{"confirm": "UPDATE"})
+	if err == nil || !strings.Contains(err.Error(), "vidora-deploy recover") {
+		t.Fatalf("install over a broken journal = %v, want the recover guidance", err)
+	}
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Fatal("broken journal still spawned the controller")
+	}
+}
+
 func TestDeployInstallRunsOneController(t *testing.T) {
 	stateDir := t.TempDir()
 	command := stubCommand(t, "sleep 2")
