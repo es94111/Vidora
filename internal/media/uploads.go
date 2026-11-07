@@ -1,6 +1,7 @@
 package media
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/es94111/vidora/internal/store"
 )
 
 // Resumable upload defaults, matching vidora/uploads.py.
@@ -52,24 +55,24 @@ func uploadErrorAt(status int, message string, offset int64) *UploadError {
 	return &UploadError{Status: status, Message: message, Offset: offset, HasOff: true}
 }
 
-// UploadSession is one resumable upload.
+// UploadSession is one resumable upload. The upload_sessions row (migration
+// v48) is the cross-process source of truth and the temporary file holds the
+// bytes; an advisory flock on that file serialises writers across processes, so
+// one upload survives a blue-green switch mid-transfer. On Windows the lock
+// falls back to single-process semantics (see lock_windows.go).
 type UploadSession struct {
-	ID         string
-	VideoID    string
-	Owner      string
-	Filename   string
-	MediaType  string
-	Size       int64
-	Path       string
-	ChunkSize  int64
-	received   int64
-	createdAt  time.Time
-	expiresAt  time.Time
-	closed     bool
-	lock       sync.Mutex
-	registry   *UploadRegistry
-	finished   bool
-	registered bool
+	ID        string
+	VideoID   string
+	Owner     string
+	Filename  string
+	MediaType string
+	Size      int64
+	Path      string
+	ChunkSize int64
+	received  int64
+	expiresAt time.Time
+	finished  bool
+	registry  *UploadRegistry
 }
 
 // Payload is the JSON body the upload routes return.
@@ -84,21 +87,24 @@ func (s *UploadSession) Payload(now time.Time) map[string]any {
 	}
 }
 
-// UploadRegistry owns the in-process upload sessions. Vidora runs as one
-// process against SQLite, so a restart makes clients start over.
+// UploadRegistry owns resumable upload sessions. Sessions persist in the
+// upload_sessions table so two processes sharing the data directory — the
+// blue-green overlap — hand one upload between them. The registry lock
+// serialises create/replace inside this process; rows and file locks arbitrate
+// across processes. Store must be wired before use.
 type UploadRegistry struct {
 	mu        sync.Mutex
-	sessions  map[string]*UploadSession
+	Store     *store.Store
 	ChunkSize int64
 	TTL       time.Duration
 	Now       func() time.Time
 }
 
-// NewUploadRegistry builds a registry from the configured chunk size and TTL,
-// clamped to the same bounds Python applies.
-func NewUploadRegistry(chunkBytes, ttlSeconds int64) *UploadRegistry {
+// NewUploadRegistry builds a registry on the shared upload_sessions table from
+// the configured chunk size and TTL, clamped to the same bounds Python applies.
+func NewUploadRegistry(records *store.Store, chunkBytes, ttlSeconds int64) *UploadRegistry {
 	return &UploadRegistry{
-		sessions:  map[string]*UploadSession{},
+		Store:     records,
 		ChunkSize: clamp(chunkBytes, MinChunkBytes, MaxChunkBytes, DefaultChunkBytes),
 		TTL:       time.Duration(clamp(ttlSeconds, minUploadTTL, maxUploadTTL, DefaultUploadTTL)) * time.Second,
 		Now:       time.Now,
@@ -107,8 +113,9 @@ func NewUploadRegistry(chunkBytes, ttlSeconds int64) *UploadRegistry {
 
 // NewRegistryFromEnv builds the registry from the resumable-upload limits, the
 // way uploads.configured_chunk_size and uploads.configured_ttl read them.
-func NewRegistryFromEnv() *UploadRegistry {
+func NewRegistryFromEnv(records *store.Store) *UploadRegistry {
 	return NewUploadRegistry(
+		records,
 		EnvInt(os.Getenv("VIDORA_UPLOAD_CHUNK_BYTES"), DefaultChunkBytes, MinChunkBytes, MaxChunkBytes),
 		EnvInt(os.Getenv("VIDORA_UPLOAD_SESSION_TTL_SECONDS"), DefaultUploadTTL, minUploadTTL, maxUploadTTL),
 	)
@@ -116,7 +123,7 @@ func NewRegistryFromEnv() *UploadRegistry {
 
 func clamp(value, low, high, fallback int64) int64 {
 	if value == 0 {
-		value = fallback
+		return fallback
 	}
 	return max(low, min(high, value))
 }
@@ -132,6 +139,11 @@ func (r *UploadRegistry) now() time.Time {
 	return time.Now()
 }
 
+// uploadContext is the persistence context: upload operations arrive over HTTP
+// without a caller-supplied context and every store call is a bounded local
+// SQLite statement (busy_timeout 5s), so the background context is safe here.
+func uploadContext() context.Context { return context.Background() }
+
 func newUploadID() (string, error) {
 	// 24 bytes base64url-encodes to the 32 characters Python's
 	// secrets.token_urlsafe(24) produces.
@@ -144,31 +156,86 @@ func newUploadID() (string, error) {
 
 func validUploadID(id string) bool { return uploadIDPattern.MatchString(id) }
 
-func (r *UploadRegistry) unlink(session *UploadSession) {
-	os.Remove(session.Path)
-}
-
-func (r *UploadRegistry) dropLocked(session *UploadSession) {
-	session.closed = true
-	delete(r.sessions, session.ID)
-	r.unlink(session)
-}
-
-func (r *UploadRegistry) cleanupLocked() {
-	now := r.now()
-	for _, session := range r.sessions {
-		if session.expiresAt.After(now) {
-			continue
-		}
-		// Never wait for a session that is currently appending a chunk.
-		if !session.lock.TryLock() {
-			continue
-		}
-		if !session.expiresAt.After(now) {
-			r.dropLocked(session)
-		}
-		session.lock.Unlock()
+// lockSessionFile opens the session's temp file and takes the cross-process
+// exclusive lock without blocking. ok=false with a nil error means another
+// operation holds the file right now.
+func lockSessionFile(path string) (file *os.File, ok bool, err error) {
+	file, err = os.OpenFile(path, os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, false, err
 	}
+	locked, err := tryLock(file)
+	if err != nil {
+		file.Close()
+		return nil, false, err
+	}
+	if !locked {
+		file.Close()
+		return nil, false, nil
+	}
+	return file, true, nil
+}
+
+func unlockSessionFile(file *os.File) {
+	unlock(file)
+	file.Close()
+}
+
+// lockProbe reports whether the file is free — nobody is appending, replacing
+// or claiming it in this or any other process.
+func lockProbe(path string) bool {
+	file, ok, err := lockSessionFile(path)
+	if err != nil || !ok {
+		return false
+	}
+	unlockSessionFile(file)
+	return true
+}
+
+func (r *UploadRegistry) sessionFromRow(row *store.UploadRecord) *UploadSession {
+	session := &UploadSession{
+		ID: row.ID, VideoID: row.VideoID, Owner: row.Owner,
+		Filename: row.Filename, MediaType: row.MediaType, Size: row.Size,
+		Path: row.Path, ChunkSize: row.ChunkSize,
+		expiresAt: row.ExpiresAt, registry: r,
+	}
+	reconcile(session)
+	return session
+}
+
+func (r *UploadRegistry) loadActive(id, videoID, owner string) *store.UploadRecord {
+	if r.Store == nil {
+		return nil
+	}
+	row, err := r.Store.GetUploadSession(uploadContext(), id, videoID, owner)
+	if err != nil {
+		return nil
+	}
+	return row
+}
+
+// reclaimExpired drops expired sessions and their files unless a writer holds
+// the file right now, and reports how many were dropped.
+func (r *UploadRegistry) reclaimExpired() int {
+	if r.Store == nil {
+		return 0
+	}
+	expired, err := r.Store.ListExpiredUploadSessions(uploadContext(), r.now())
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, row := range expired {
+		if !lockProbe(row.Path) {
+			continue // a chunk is being written right now
+		}
+		if err := r.Store.DeleteUploadSession(uploadContext(), row.ID); err != nil {
+			continue
+		}
+		os.Remove(row.Path)
+		removed++
+	}
+	return removed
 }
 
 // diskFreeFn is a seam so tests can model a full disk without filling one.
@@ -187,6 +254,9 @@ func (r *UploadRegistry) Create(videoID, owner, filename, mediaType string, size
 	if size <= 0 {
 		return nil, uploadError(400, "影片檔案是空的。")
 	}
+	if r.Store == nil {
+		return nil, uploadError(500, "無法建立上傳工作，請稍後再試。")
+	}
 	if err := os.MkdirAll(directory, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 		// A missing directory is the only hard failure; everything else is
 		// reported later by the temporary file creation.
@@ -198,52 +268,52 @@ func (r *UploadRegistry) Create(videoID, owner, filename, mediaType string, size
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.cleanupLocked()
-	var replaced []*UploadSession
-	for _, session := range r.sessions {
-		if session.VideoID == videoID && session.Owner == owner {
-			replaced = append(replaced, session)
+	r.reclaimExpired()
+	ctx := uploadContext()
+	rows, err := r.Store.ListActiveUploadSessions(ctx)
+	if err != nil {
+		return nil, uploadError(500, "無法建立上傳工作，請稍後再試。")
+	}
+	var replaced []*store.UploadRecord
+	var remaining []*store.UploadRecord
+	for index := range rows {
+		row := &rows[index]
+		if row.VideoID == videoID && row.Owner == owner {
+			replaced = append(replaced, row)
+		} else {
+			remaining = append(remaining, row)
 		}
 	}
-	claimed := make([]*UploadSession, 0, len(replaced))
+	claimed := make([]*os.File, 0, len(replaced))
 	defer func() {
-		for _, session := range claimed {
-			session.lock.Unlock()
+		for _, file := range claimed {
+			unlockSessionFile(file)
 		}
 	}()
 	// Keep the locks through the checks so an append cannot start before
 	// replacement.
-	for _, existing := range replaced {
-		if !existing.lock.TryLock() {
+	for _, row := range replaced {
+		file, locked, lockErr := lockSessionFile(row.Path)
+		if lockErr != nil || !locked {
 			return nil, uploadError(409, "這部影片已有上傳正在進行，請稍後再試。")
 		}
-		claimed = append(claimed, existing)
-	}
-	inReplaced := func(candidate *UploadSession) bool {
-		for _, existing := range replaced {
-			if existing == candidate {
-				return true
-			}
-		}
-		return false
-	}
-	var remaining []*UploadSession
-	for _, session := range r.sessions {
-		if !inReplaced(session) {
-			remaining = append(remaining, session)
-		}
+		claimed = append(claimed, file)
 	}
 	ownerCount := 0
 	var declared, projected int64 = size, size
-	for _, session := range remaining {
-		if session.Owner == owner {
+	for _, row := range remaining {
+		if row.Owner == owner {
 			ownerCount++
 		}
 		// The hard cap counts each declared size in full, while the disk
 		// projection only reserves the bytes an outstanding session may still
 		// write; append never re-checks free space.
-		declared += session.Size
-		projected += max(0, session.Size-session.received)
+		declared += row.Size
+		received := int64(0)
+		if info, statErr := os.Stat(row.Path); statErr == nil {
+			received = info.Size()
+		}
+		projected += max(0, row.Size-received)
 	}
 	if ownerCount >= MaxOwnerSessions {
 		return nil, uploadError(409, "已有其他上傳正在進行，請先完成或取消。")
@@ -257,43 +327,49 @@ func (r *UploadRegistry) Create(videoID, owner, filename, mediaType string, size
 	if hasFree && projected+DiskReserveBytes > free {
 		return nil, uploadError(507, "伺服器暫存空間不足，請稍後再試。")
 	}
-	for _, existing := range replaced {
-		r.dropLocked(existing)
+	for _, row := range replaced {
+		_ = r.Store.DeleteUploadSession(ctx, row.ID)
+		os.Remove(row.Path)
 	}
+
+	// Create the temp file and hold its lock across the row insert: a reclaim
+	// in another process must never see a row-less file it would delete.
 	target, err := os.CreateTemp(directory, uploadTempTemplate)
 	if err != nil {
 		return nil, uploadError(507, "無法建立暫存檔，請稍後再試。")
 	}
 	path := target.Name()
-	target.Close()
+	locked, err := tryLock(target)
+	if err != nil || !locked {
+		target.Close()
+		os.Remove(path)
+		return nil, uploadError(507, "無法建立暫存檔，請稍後再試。")
+	}
 	id, err := newUploadID()
 	if err != nil {
+		unlock(target)
+		target.Close()
 		os.Remove(path)
 		return nil, uploadError(500, "無法建立上傳工作，請稍後再試。")
 	}
 	now := r.now()
-	session := &UploadSession{
+	record := store.UploadRecord{
 		ID: id, VideoID: videoID, Owner: owner, Filename: filename,
 		MediaType: mediaType, Size: size, Path: path, ChunkSize: r.ChunkSize,
-		createdAt: now, expiresAt: now.Add(r.TTL), registry: r,
+		CreatedAt: now, ExpiresAt: now.Add(r.TTL),
 	}
-	r.sessions[session.ID] = session
-	return session, nil
-}
-
-// Get returns the session for this video and owner.
-func (r *UploadRegistry) Get(id, videoID, owner string) *UploadSession {
-	if !validUploadID(id) {
-		return nil
+	err = r.Store.InsertUploadSession(ctx, record)
+	unlock(target)
+	target.Close()
+	if err != nil {
+		os.Remove(path)
+		return nil, uploadError(500, "無法建立上傳工作，請稍後再試。")
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.cleanupLocked()
-	session := r.sessions[id]
-	if session == nil || session.VideoID != videoID || session.Owner != owner {
-		return nil
-	}
-	return session
+	return &UploadSession{
+		ID: id, VideoID: videoID, Owner: owner, Filename: filename,
+		MediaType: mediaType, Size: size, Path: path, ChunkSize: r.ChunkSize,
+		expiresAt: record.ExpiresAt, registry: r,
+	}, nil
 }
 
 func reconcile(session *UploadSession) {
@@ -305,11 +381,23 @@ func reconcile(session *UploadSession) {
 	session.received = info.Size()
 }
 
-// Status reports the current offset, or nil once the session expired.
+// Get returns the active session for this video and owner.
+func (r *UploadRegistry) Get(id, videoID, owner string) *UploadSession {
+	if !validUploadID(id) {
+		return nil
+	}
+	r.reclaimExpired()
+	row := r.loadActive(id, videoID, owner)
+	if row == nil || !row.ExpiresAt.After(r.now()) {
+		return nil
+	}
+	return r.sessionFromRow(row)
+}
+
+// Status reports the current offset, or nil once the session expired. The
+// snapshot may race a concurrent cancel; the next mutating call fails closed.
 func (s *UploadSession) Status(now time.Time) map[string]any {
-	s.lock.Lock()
-	defer s.lock.Unlock()
-	if s.closed || !s.expiresAt.After(now) {
+	if s.finished || !s.expiresAt.After(now) {
 		return nil
 	}
 	reconcile(s)
@@ -317,14 +405,25 @@ func (s *UploadSession) Status(now time.Time) map[string]any {
 }
 
 // Append writes one chunk. The offset is authoritative: a caller that lost a
-// chunk is told where to resume.
+// chunk is told where to resume. The file lock serialises writers across
+// processes, so chunks can continue on another instance mid-upload.
 func (s *UploadSession) Append(offset, length int64, body io.Reader) (int64, error) {
-	s.lock.Lock()
-	defer s.lock.Unlock()
-	now := s.registry.now()
-	if s.closed || !s.expiresAt.After(now) {
+	r := s.registry
+	row := r.loadActive(s.ID, s.VideoID, s.Owner)
+	if row == nil || !row.ExpiresAt.After(r.now()) {
 		return 0, uploadError(404, "上傳工作已過期，請重新開始。")
 	}
+	file, locked, err := lockSessionFile(row.Path)
+	if err != nil {
+		return s.received, uploadError(507, "無法建立暫存檔，請稍後再試。")
+	}
+	if !locked {
+		// Another process is writing this session right now; the offset check
+		// below would race its write, so answer with the resume point.
+		reconcile(s)
+		return s.received, uploadErrorAt(409, "上傳位置已變更，請從目前位置續傳。", s.received)
+	}
+	defer unlockSessionFile(file)
 	reconcile(s)
 	if offset != s.received {
 		return s.received, uploadErrorAt(409, "上傳位置已變更，請從目前位置續傳。", s.received)
@@ -338,8 +437,7 @@ func (s *UploadSession) Append(offset, length int64, body io.Reader) (int64, err
 	if s.received+length > s.Size {
 		return s.received, uploadErrorAt(413, "上傳區塊超過檔案大小。", s.received)
 	}
-	target, err := os.OpenFile(s.Path, os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
+	if _, err := file.Seek(0, io.SeekEnd); err != nil {
 		return s.received, uploadError(507, "無法建立暫存檔，請稍後再試。")
 	}
 	remaining := length
@@ -348,7 +446,7 @@ func (s *UploadSession) Append(offset, length int64, body io.Reader) (int64, err
 		chunk := make([]byte, min(uploadReadBytes, remaining))
 		read, err := body.Read(chunk)
 		if read > 0 {
-			if _, writeErr := target.Write(chunk[:read]); writeErr != nil {
+			if _, writeErr := file.Write(chunk[:read]); writeErr != nil {
 				copyErr = writeErr
 				break
 			}
@@ -364,43 +462,48 @@ func (s *UploadSession) Append(offset, length int64, body io.Reader) (int64, err
 			break
 		}
 	}
-	target.Close()
 	// A dropped connection is resumable: remember exactly what reached disk.
 	reconcile(s)
-	s.expiresAt = s.registry.now().Add(s.registry.TTL)
+	s.expiresAt = r.now().Add(r.TTL)
+	_ = r.Store.TouchUploadSession(uploadContext(), s.ID, s.expiresAt)
 	if copyErr != nil {
 		return s.received, uploadErrorAt(400, "上傳中斷。", s.received)
 	}
 	return s.received, nil
 }
 
-// Take claims a complete session for finalisation.
+// Take claims a complete session for finalisation. The active→taken row
+// transition is the cross-process claim: two instances racing on one session
+// yield exactly one winner. The file stays for the caller to finalise.
 func (r *UploadRegistry) Take(id, videoID, owner string) (*UploadSession, error) {
 	if !validUploadID(id) {
 		return nil, nil
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.cleanupLocked()
-	session := r.sessions[id]
-	if session == nil || session.VideoID != videoID || session.Owner != owner {
+	r.reclaimExpired()
+	row := r.loadActive(id, videoID, owner)
+	if row == nil || !row.ExpiresAt.After(r.now()) {
 		return nil, nil
 	}
-	if !session.lock.TryLock() {
+	file, locked, err := lockSessionFile(row.Path)
+	if err != nil {
+		return nil, uploadError(507, "無法建立暫存檔，請稍後再試。")
+	}
+	if !locked {
 		return nil, uploadError(409, "上傳仍在進行，請稍後再完成。")
 	}
-	defer session.lock.Unlock()
-	now := r.now()
-	if session.closed || !session.expiresAt.After(now) {
-		return nil, nil
-	}
-	reconcile(session)
+	defer unlockSessionFile(file)
+	session := r.sessionFromRow(row)
 	if session.received != session.Size {
 		return nil, uploadErrorAt(409, "影片尚未上傳完整。", session.received)
 	}
-	session.closed = true
+	claimed, err := r.Store.TakeUploadSession(uploadContext(), id)
+	if err != nil {
+		return nil, uploadError(500, "無法建立上傳工作，請稍後再試。")
+	}
+	if claimed == nil {
+		return nil, nil // another instance claimed it first
+	}
 	session.finished = true
-	delete(r.sessions, session.ID)
 	return session, nil
 }
 
@@ -409,36 +512,37 @@ func (r *UploadRegistry) Cancel(id, videoID, owner string) (bool, error) {
 	if !validUploadID(id) {
 		return false, nil
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	session := r.sessions[id]
-	if session == nil || session.VideoID != videoID || session.Owner != owner {
+	row := r.loadActive(id, videoID, owner)
+	if row == nil {
 		return false, nil
 	}
-	if !session.lock.TryLock() {
+	file, locked, err := lockSessionFile(row.Path)
+	if err != nil {
+		return false, uploadError(507, "無法建立暫存檔，請稍後再試。")
+	}
+	if !locked {
 		return false, uploadError(409, "上傳仍在進行，請稍後再取消。")
 	}
-	defer session.lock.Unlock()
-	if session.closed {
-		return false, nil
+	defer unlockSessionFile(file)
+	if err := r.Store.DeleteUploadSession(uploadContext(), id); err != nil {
+		return false, uploadError(500, "無法建立上傳工作，請稍後再試。")
 	}
-	r.dropLocked(session)
+	os.Remove(row.Path)
 	return true, nil
 }
 
-// CancelForVideo drops every session for this video and owner.
+// CancelForVideo drops every active session for this video and owner.
 func (r *UploadRegistry) CancelForVideo(videoID, owner string) int {
-	r.mu.Lock()
-	var candidates []string
-	for _, session := range r.sessions {
-		if session.VideoID == videoID && session.Owner == owner {
-			candidates = append(candidates, session.ID)
-		}
+	if r.Store == nil {
+		return 0
 	}
-	r.mu.Unlock()
+	rows, err := r.Store.ListUploadSessions(uploadContext(), videoID, owner)
+	if err != nil {
+		return 0
+	}
 	removed := 0
-	for _, id := range candidates {
-		cancelled, err := r.Cancel(id, videoID, owner)
+	for _, row := range rows {
+		cancelled, err := r.Cancel(row.ID, videoID, owner)
 		if err == nil && cancelled {
 			removed++
 		}
@@ -448,28 +552,35 @@ func (r *UploadRegistry) CancelForVideo(videoID, owner string) int {
 
 // Reset drops every session; used by tests and process-level maintenance.
 func (r *UploadRegistry) Reset() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, session := range r.sessions {
-		session.closed = true
-		r.unlink(session)
+	if r.Store == nil {
+		return
 	}
-	r.sessions = map[string]*UploadSession{}
+	ctx := uploadContext()
+	rows, err := r.Store.ListAllUploadSessions(ctx)
+	if err != nil {
+		return
+	}
+	for _, row := range rows {
+		_ = r.Store.DeleteUploadSession(ctx, row.ID)
+		os.Remove(row.Path)
+	}
 }
 
 // Cleanup expires abandoned sessions and reports how many were dropped.
 func (r *UploadRegistry) Cleanup() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	before := len(r.sessions)
-	r.cleanupLocked()
-	return before - len(r.sessions)
+	return r.reclaimExpired()
 }
 
-// CleanupOrphans removes temporary files left by a previous process.
-func CleanupOrphans(directory string) int {
+// ReclaimOrphans removes temporary files no live session owns: files without a
+// row (a crash between file creation and insert) and files whose row expired.
+// A file whose flock is held belongs to an in-flight operation in this or
+// another process and stays. The startup caller is role-gated (cmd/vidora), so
+// only the active instance runs this at boot.
+func ReclaimOrphans(ctx context.Context, records *store.Store, directory string) int {
 	matches, err := filepath.Glob(filepath.Join(directory, uploadTempTemplate))
-	if err != nil {
+	if err != nil || records == nil {
 		return 0
 	}
 	removed := 0
@@ -478,9 +589,24 @@ func CleanupOrphans(directory string) int {
 		if err != nil || info.IsDir() {
 			continue
 		}
+		row, err := records.FindUploadSessionByPath(ctx, path)
+		if err != nil {
+			continue
+		}
+		if row != nil && row.ExpiresAt.After(time.Now()) {
+			continue // a session still owns this file
+		}
+		file, locked, err := lockSessionFile(path)
+		if err != nil || !locked {
+			continue // an operation is in flight (or the file vanished)
+		}
+		if row != nil {
+			_ = records.DeleteUploadSession(ctx, row.ID)
+		}
 		if os.Remove(path) == nil {
 			removed++
 		}
+		unlockSessionFile(file)
 	}
 	return removed
 }
@@ -491,15 +617,15 @@ func (s *UploadSession) SessionPath() string { return s.Path }
 // Finished reports whether the session was claimed by Take.
 func (s *UploadSession) Finished() bool { return s.finished }
 
-// Received reports the number of bytes on disk. It is only meaningful while
-// the caller owns the session lock, which Take and Append both guarantee.
+// Received reports the number of bytes on disk. It is only meaningful after
+// Status, Append or Take has reconciled it.
 func (s *UploadSession) Received() int64 { return s.received }
 
 // EnvInt parses an environment override, clamped like uploads._env_int.
 func EnvInt(raw string, fallback, low, high int64) int64 {
 	value, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 	if err != nil {
-		value = fallback
+		return fallback
 	}
 	return max(low, min(high, value))
 }

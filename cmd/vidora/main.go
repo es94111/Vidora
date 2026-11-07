@@ -104,9 +104,9 @@ func run() error {
 	}
 	if storeHandle != nil {
 		if gates.cleanupOrphans {
-			media.CleanupOrphans(conf.DataDir)
+			media.ReclaimOrphans(ctx, storeHandle, conf.DataDir)
 		}
-		uploads := media.NewRegistryFromEnv()
+		uploads := media.NewRegistryFromEnv(storeHandle)
 		options.Uploads = uploads
 		pricingService := &pricing.Service{DB: handle, Store: storeHandle}
 		adminService := admin.NewService(storeHandle, nil)
@@ -364,7 +364,7 @@ type startupGates struct {
 	recoverPending bool // archive.RecoverPending: rolls interrupted restores back
 	migrateSchema  bool // store.Apply + archive.InstallSchema: schema writes
 	syncUsers      bool // admin.SyncUsers: account rows
-	cleanupOrphans bool // media.CleanupOrphans: deletes upload temp files
+	cleanupOrphans bool // media.ReclaimOrphans: deletes unowned/expired upload temp files
 	maintenance    bool // admin.StartMaintenance: prune/backup/alerts ticks
 	claimJobs      bool // jobs adoption and claims
 }

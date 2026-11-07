@@ -2,17 +2,41 @@ package media
 
 import (
 	"bytes"
+	"context"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/es94111/vidora/internal/db"
+	"github.com/es94111/vidora/internal/store"
 )
+
+// openUploadStore builds the shared upload_sessions database the registry
+// persists to — the same shape two processes share during a blue-green overlap.
+func openUploadStore(t *testing.T) *store.Store {
+	t.Helper()
+	key, err := hex.DecodeString(strings.Repeat("3c", 32))
+	if err != nil {
+		t.Fatalf("decode key: %v", err)
+	}
+	handle, err := db.Open(context.Background(), filepath.Join(t.TempDir(), "vidora.sqlite3"), key, db.Options{})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() { handle.Close() })
+	if _, err := store.Apply(context.Background(), handle); err != nil {
+		t.Fatalf("apply migrations: %v", err)
+	}
+	return store.New(handle)
+}
 
 func newTestRegistry(t *testing.T) (*UploadRegistry, string) {
 	t.Helper()
-	registry := NewUploadRegistry(MinChunkBytes, DefaultUploadTTL)
+	registry := NewUploadRegistry(openUploadStore(t), MinChunkBytes, DefaultUploadTTL)
 	directory := t.TempDir()
 	t.Cleanup(registry.Reset)
 	return registry, directory
@@ -34,13 +58,13 @@ func requireUploadError(t *testing.T, err error, status int, message string) *Up
 }
 
 func TestUploadRegistryDefaultsAreClamped(t *testing.T) {
-	if got := NewUploadRegistry(1, 1); got.ChunkSize != MinChunkBytes || got.TTL != 60*time.Second {
+	if got := NewUploadRegistry(nil, 1, 1); got.ChunkSize != MinChunkBytes || got.TTL != 60*time.Second {
 		t.Fatalf("low clamp = %d/%s", got.ChunkSize, got.TTL)
 	}
-	if got := NewUploadRegistry(1<<30, 1<<30); got.ChunkSize != MaxChunkBytes || got.TTL != 7*24*time.Hour {
+	if got := NewUploadRegistry(nil, 1<<30, 1<<30); got.ChunkSize != MaxChunkBytes || got.TTL != 7*24*time.Hour {
 		t.Fatalf("high clamp = %d/%s", got.ChunkSize, got.TTL)
 	}
-	if got := NewUploadRegistry(0, 0); got.ChunkSize != DefaultChunkBytes || got.TTL != DefaultUploadTTL*time.Second {
+	if got := NewUploadRegistry(nil, 0, 0); got.ChunkSize != DefaultChunkBytes || got.TTL != DefaultUploadTTL*time.Second {
 		t.Fatalf("defaults = %d/%s", got.ChunkSize, got.TTL)
 	}
 	if got := EnvInt("nope", 7, 1, 10); got != 7 {
@@ -54,12 +78,12 @@ func TestUploadRegistryDefaultsAreClamped(t *testing.T) {
 func TestRegistryFromEnvReadsUploadLimits(t *testing.T) {
 	t.Setenv("VIDORA_UPLOAD_CHUNK_BYTES", "8388608")
 	t.Setenv("VIDORA_UPLOAD_SESSION_TTL_SECONDS", "120")
-	if got := NewRegistryFromEnv(); got.ChunkSize != 8*1024*1024 || got.TTL != 2*time.Minute {
+	if got := NewRegistryFromEnv(nil); got.ChunkSize != 8*1024*1024 || got.TTL != 2*time.Minute {
 		t.Fatalf("configured = %d/%s", got.ChunkSize, got.TTL)
 	}
 	t.Setenv("VIDORA_UPLOAD_CHUNK_BYTES", "nope")
 	t.Setenv("VIDORA_UPLOAD_SESSION_TTL_SECONDS", "")
-	if got := NewRegistryFromEnv(); got.ChunkSize != DefaultChunkBytes || got.TTL != DefaultUploadTTL*time.Second {
+	if got := NewRegistryFromEnv(nil); got.ChunkSize != DefaultChunkBytes || got.TTL != DefaultUploadTTL*time.Second {
 		t.Fatalf("defaults = %d/%s", got.ChunkSize, got.TTL)
 	}
 }
@@ -320,18 +344,19 @@ func TestUploadResetRemovesTempFiles(t *testing.T) {
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("temp file survived reset: %v", err)
 	}
-	if len(registry.sessions) != 0 {
-		t.Fatalf("sessions after reset = %d", len(registry.sessions))
+	if registry.Get(session.ID, "video-1", "owner-a") != nil {
+		t.Fatalf("session survived reset")
 	}
 }
 
-func TestCleanupOrphansRemovesLeftoverTempFiles(t *testing.T) {
+func TestReclaimOrphansRemovesLeftoverTempFiles(t *testing.T) {
+	records := openUploadStore(t)
 	directory := t.TempDir()
 	kept := filepath.Join(directory, "keep.webm")
 	writeFile(t, kept, "x")
 	orphan := filepath.Join(directory, "vidora-upload-abc")
 	writeFile(t, orphan, "x")
-	if removed := CleanupOrphans(directory); removed != 1 {
+	if removed := ReclaimOrphans(context.Background(), records, directory); removed != 1 {
 		t.Fatalf("removed = %d", removed)
 	}
 	if _, err := os.Stat(kept); err != nil {

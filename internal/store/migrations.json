@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 47,
+ "latest_version": 48,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -1527,6 +1527,25 @@
    "statements": [
     {
      "sql": "ALTER TABLE gdrive_media ADD COLUMN checksum TEXT NOT NULL DEFAULT ''",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 48,
+   "name": "upload_sessions",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS upload_sessions (id TEXT PRIMARY KEY, video_id TEXT NOT NULL, owner TEXT NOT NULL, filename TEXT NOT NULL, media_type TEXT NOT NULL, size INTEGER NOT NULL, path TEXT NOT NULL, chunk_size INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL, expires_at TEXT NOT NULL)",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS idx_upload_sessions_video_owner ON upload_sessions(video_id, owner)",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS idx_upload_sessions_expires ON upload_sessions(expires_at)",
      "params": []
     }
    ]

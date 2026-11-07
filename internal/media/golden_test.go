@@ -258,7 +258,7 @@ func TestUploadRulesMatchPython(t *testing.T) {
 	diskFreeFn = func(string) (int64, error) { return 1 << 50, nil }
 	t.Cleanup(func() { diskFreeFn = original })
 
-	registry := NewUploadRegistry(DefaultChunkBytes, DefaultUploadTTL)
+	registry := NewUploadRegistry(openUploadStore(t), DefaultChunkBytes, DefaultUploadTTL)
 	registry.Now = func() time.Time { return now }
 	directory := t.TempDir()
 	t.Cleanup(registry.Reset)
