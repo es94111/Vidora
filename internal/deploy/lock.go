@@ -41,10 +41,14 @@ func (l *Lock) Acquire() (func(), error) {
 	if info, err := os.Lstat(l.path); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		return nil, errors.New("unsafe lock file")
 	}
-	file, err := os.OpenFile(l.path, os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := os.OpenFile(l.path, os.O_CREATE|os.O_RDWR, 0o666)
 	if err != nil {
 		return nil, err
 	}
+	// Both the root recovery watch and the app's `vidora` user flock this
+	// file; keep it openable across uids. Best-effort: a foreign-owned file is
+	// healed the next time a privileged holder acquires the lock.
+	_ = file.Chmod(0o666)
 	acquired, err := tryFlock(file)
 	if err != nil {
 		file.Close()

@@ -3,6 +3,7 @@ package deploy
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -110,6 +111,51 @@ func newTestController(t *testing.T, journal *Journal, blueRunning, greenRunning
 		}
 	}
 	return controller
+}
+
+// TestRecoverArchivesATornJournal: a record that cannot be parsed is retired
+// to an archive (bytes preserved) and recovery rebuilds from live topology —
+// and still refuses destructive work when that topology is ambiguous.
+func TestRecoverArchivesATornJournal(t *testing.T) {
+	torn := []byte("{\"txn_id\": \"torn")
+	seed := func(t *testing.T, c *Controller) string {
+		t.Helper()
+		path := filepath.Join(c.Settings.StateDir, "deploy-journal.json")
+		if err := os.WriteFile(path, torn, 0o600); err != nil {
+			t.Fatalf("seed torn: %v", err)
+		}
+		return path
+	}
+
+	c := newTestController(t, nil, true, false, map[string]int{ColourBlue: 100, ColourGreen: 0})
+	path := seed(t, c)
+	report, err := c.Recover(nil)
+	if err != nil || !report.Safe {
+		t.Fatalf("recover = %+v, %v; want a safe rebuild", report, err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("torn journal still in place: %v", err)
+	}
+	archives, err := filepath.Glob(filepath.Join(c.Settings.StateDir, "deploy-journal.json.corrupt-*"))
+	if err != nil || len(archives) != 1 {
+		t.Fatalf("archives = %v, %v; want exactly one", archives, err)
+	}
+	if raw, err := os.ReadFile(archives[0]); err != nil || string(raw) != string(torn) {
+		t.Fatalf("archive bytes = %q, %v", raw, err)
+	}
+	again, err := c.Recover(nil)
+	if err != nil || !again.Safe {
+		t.Fatalf("second recover = %+v, %v; want an idempotent no-op", again, err)
+	}
+
+	// Ambiguous reality is never guessed: the record is archived but the
+	// destructive work stays refused.
+	ambiguous := newTestController(t, nil, true, true, map[string]int{ColourBlue: 100, ColourGreen: 100})
+	path = seed(t, ambiguous)
+	report, err = ambiguous.Recover(nil)
+	if !errors.Is(err, ErrUnsafe) || report.Safe {
+		t.Fatalf("ambiguous recover = %+v, %v; want ErrUnsafe", report, err)
+	}
 }
 
 // TestRecoverClassifiesEveryPhase pins plan T9: a crash in any phase leaves a

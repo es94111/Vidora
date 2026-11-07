@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,6 +72,10 @@ func (s *JournalStore) Load() (*Journal, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		// An empty file records no transaction — exactly like no file.
+		return nil, nil
+	}
 	journal := &Journal{}
 	if err := json.Unmarshal(raw, journal); err != nil {
 		// A torn journal is exactly the crash case reconcile must survive:
@@ -96,6 +101,14 @@ func (s *JournalStore) Save(journal *Journal) error {
 		return err
 	}
 	tempName := temp.Name()
+	// The state volume is shared across uids (the root recovery watch and the
+	// app's `vidora` user): a 0600 temp would publish a journal that only its
+	// writer can read. The record holds only colours, images and phases.
+	if err := temp.Chmod(0o644); err != nil {
+		temp.Close()
+		os.Remove(tempName)
+		return err
+	}
 	if _, err := temp.Write(raw); err != nil {
 		temp.Close()
 		os.Remove(tempName)
@@ -114,7 +127,48 @@ func (s *JournalStore) Save(journal *Journal) error {
 		os.Remove(tempName)
 		return err
 	}
+	syncDir(filepath.Dir(s.path))
 	return nil
+}
+
+// syncDir best-effort fsyncs a directory so a rename survives a crash; some
+// filesystems refuse directory syncs, which must not fail the save.
+func syncDir(path string) {
+	handle, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer handle.Close()
+	_ = handle.Sync()
+}
+
+// Archive retires an unreadable record without destroying its bytes: the file
+// is renamed beside itself for later human inspection while the live path is
+// freed for the deterministic rebuild. It returns the archive path, or ""
+// when there is nothing to archive.
+func (s *JournalStore) Archive() (string, error) {
+	if _, err := os.Lstat(s.path); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	stamp := now().UTC().Format("20060102T150405Z")
+	for index := 0; ; index++ {
+		suffix := ""
+		if index > 0 {
+			suffix = fmt.Sprintf("-%d", index+1)
+		}
+		archived := s.path + ".corrupt-" + stamp + suffix
+		if _, err := os.Lstat(archived); err == nil {
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		if err := os.Rename(s.path, archived); err != nil {
+			return "", err
+		}
+		return archived, nil
+	}
 }
 
 // Clear removes the journal (used after a terminal record has been reported).
