@@ -1,0 +1,98 @@
+# Standalone blue-green deployment (plan PR-06 / batch B).
+#
+# Deliberately NOT merged with compose.yaml: the legacy `vidora` service also
+# binds 127.0.0.1:8000, Compose never removes services an override does not
+# mention, and the two updater mechanisms are mutually exclusive (PR-04).
+# Use this file alone:
+#
+#   docker compose -f compose.bluegreen.yaml up -d
+#
+# Environment (shell or an env-file next to this project):
+#   VIDORA_BLUE_IMAGE / VIDORA_GREEN_IMAGE   pinned tag or digest per colour,
+#                                            required — the deploy controller
+#                                            sets the standby's value on update
+#   VIDORA_DATA_DIR_HOST                     the real data mount (default ./data)
+#   VIDORA_BLUE_ROLE / VIDORA_GREEN_ROLE     deploy role at boot (default
+#                                            candidate: zero startup side
+#                                            effects; the bootstrap names the
+#                                            first active explicitly)
+#
+# App secrets (VIDORA_DATABASE_KEY, VIDORA_PUBLIC_ORIGIN,
+# VIDORA_TRUSTED_PROXIES, ...) load from env_file exactly like compose.yaml —
+# .env by default, or any secrets file via VIDORA_ENV_FILE. Set
+# VIDORA_TRUSTED_PROXIES to cover this compose network (the app sees the edge
+# as its peer).
+#
+# Ports: only the edge is reachable through the NAS reverse proxy (loopback
+# 8000). The colours publish loopback 8001/8002 for direct readiness probes
+# and cutover checks from the host — never remotely reachable.
+
+services:
+  edge:
+    image: haproxy:3.4.7-alpine3.24@sha256:5312d37032c079c4937d45ef63758852434351f3b425a3703521fd999837abcf
+    container_name: ${VIDORA_EDGE_CONTAINER:-vidora-edge}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - type: bind
+        source: ./deploy/haproxy.cfg
+        target: /usr/local/etc/haproxy/haproxy.cfg
+        read_only: true
+      # The admin runtime socket lives here (see deploy/haproxy.cfg). The
+      # deploy controller mounts the same volume and drives the switch with a
+      # plain Unix-socket dial — the edge image ships no socket tooling.
+      - type: volume
+        source: haproxy-state
+        target: /var/lib/haproxy
+    networks:
+      default: {}
+
+  vidora-blue:
+    image: ${VIDORA_BLUE_IMAGE:?Set a pinned VIDORA_BLUE_IMAGE (tag or digest)}
+    container_name: ${VIDORA_BLUE_CONTAINER:-vidora-blue}
+    restart: unless-stopped
+    stop_grace_period: 60s
+    env_file: ${VIDORA_ENV_FILE:-.env}
+    environment:
+      VIDORA_HOST: 0.0.0.0
+      VIDORA_PORT: "8000"
+      VIDORA_DATA_DIR: /data
+      VIDORA_DEPLOY_MODE: bluegreen
+      VIDORA_DEPLOY_ROLE: ${VIDORA_BLUE_ROLE:-candidate}
+    ports:
+      - "127.0.0.1:8001:8000"
+    volumes:
+      - type: bind
+        source: ${VIDORA_DATA_DIR_HOST:-./data}
+        target: /data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      default: {}
+
+  vidora-green:
+    image: ${VIDORA_GREEN_IMAGE:?Set a pinned VIDORA_GREEN_IMAGE (tag or digest)}
+    container_name: ${VIDORA_GREEN_CONTAINER:-vidora-green}
+    restart: unless-stopped
+    stop_grace_period: 60s
+    env_file: ${VIDORA_ENV_FILE:-.env}
+    environment:
+      VIDORA_HOST: 0.0.0.0
+      VIDORA_PORT: "8000"
+      VIDORA_DATA_DIR: /data
+      VIDORA_DEPLOY_MODE: bluegreen
+      VIDORA_DEPLOY_ROLE: ${VIDORA_GREEN_ROLE:-candidate}
+    ports:
+      - "127.0.0.1:8002:8000"
+    volumes:
+      - type: bind
+        source: ${VIDORA_DATA_DIR_HOST:-./data}
+        target: /data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      default: {}
+
+volumes:
+  haproxy-state: {}
