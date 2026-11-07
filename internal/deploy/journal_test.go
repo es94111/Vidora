@@ -109,6 +109,44 @@ func TestJournalSavedReadableAcrossUids(t *testing.T) {
 	}
 }
 
+// TestJournalLegacyPrivateModeHealsOnRead: legacy writers published 0600
+// state files on the cross-uid volume, leaving records only their writer's uid
+// could read. Reading must republish the shared mode without touching the
+// record — a valid transaction is never archived away just because its mode
+// drifted.
+func TestJournalLegacyPrivateModeHealsOnRead(t *testing.T) {
+	stateDir := t.TempDir()
+	store := NewJournalStore(stateDir)
+	if err := store.Save(NewTransaction("txn-1", ColourBlue, ColourGreen, "a", "b")); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if err := SetAutoUpdate(stateDir, true); err != nil {
+		t.Fatalf("auto switch: %v", err)
+	}
+	for _, name := range []string{"deploy-journal.json", "auto-update.enabled"} {
+		if err := os.Chmod(filepath.Join(stateDir, name), 0o600); err != nil {
+			t.Fatalf("seed legacy mode on %s: %v", name, err)
+		}
+	}
+
+	loaded, err := store.Load()
+	if err != nil || loaded == nil || loaded.TxnID != "txn-1" {
+		t.Fatalf("load = %+v, %v", loaded, err)
+	}
+	if !AutoUpdateEnabled(stateDir) {
+		t.Fatal("auto switch unreadable after mode drift")
+	}
+	for _, name := range []string{"deploy-journal.json", "auto-update.enabled"} {
+		info, err := os.Stat(filepath.Join(stateDir, name))
+		if err != nil {
+			t.Fatalf("stat %s: %v", name, err)
+		}
+		if info.Mode().Perm() != 0o644 {
+			t.Fatalf("%s mode = %o, want the shared 644 restored", name, info.Mode().Perm())
+		}
+	}
+}
+
 // TestJournalArchivePreservesTheBytes: retiring an unreadable record keeps its
 // content for inspection and frees the live path for the deterministic rebuild.
 func TestJournalArchivePreservesTheBytes(t *testing.T) {

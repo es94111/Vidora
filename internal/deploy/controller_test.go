@@ -158,6 +158,38 @@ func TestRecoverArchivesATornJournal(t *testing.T) {
 	}
 }
 
+// TestRecoverHealsALegacyPrivateJournalWithoutArchiving: a record whose only
+// fault is a legacy 0600 mode is republished as the shared mode — never
+// archived. Archiving valid content would erase the transaction (including a
+// deferred retirement obligation); the heal preserves it exactly.
+func TestRecoverHealsALegacyPrivateJournalWithoutArchiving(t *testing.T) {
+	journal := NewTransaction("txn-1", ColourBlue, ColourGreen, "img-a", "img-b")
+	if err := journal.Transition(PhaseCommitted); err != nil {
+		t.Fatalf("transition: %v", err)
+	}
+	c := newTestController(t, journal, false, true, map[string]int{ColourBlue: 0, ColourGreen: 100})
+	path := filepath.Join(c.Settings.StateDir, "deploy-journal.json")
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatalf("seed legacy mode: %v", err)
+	}
+
+	report, err := c.Recover(nil)
+	if err != nil || !report.Safe {
+		t.Fatalf("recover = %+v, %v; want a safe heal", report, err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o644 {
+		t.Fatalf("journal mode = %v, %v; want the shared 644 restored", info, err)
+	}
+	archives, err := filepath.Glob(filepath.Join(c.Settings.StateDir, "deploy-journal.json.corrupt-*"))
+	if err != nil || len(archives) != 0 {
+		t.Fatalf("archives = %v, %v; a valid record must never be archived", archives, err)
+	}
+	loaded, err := c.Journal.Load()
+	if err != nil || loaded == nil || loaded.TxnID != "txn-1" || loaded.Phase != PhaseCommitted {
+		t.Fatalf("journal = %+v, %v; the transaction must survive the heal", loaded, err)
+	}
+}
+
 // TestRecoverClassifiesEveryPhase pins plan T9: a crash in any phase leaves a
 // journal the controller can classify, and Recover restores one consistent
 // state (or refuses without touching anything when reality is ambiguous).
