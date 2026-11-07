@@ -112,6 +112,10 @@ type Options struct {
 	SignIn *auth.SignIn
 	// States keeps one-time OAuth state and Turnstile nonces.
 	States *auth.StateStore
+	// DeployMode and DeployRole are announced on /api/compat so the deploy
+	// controller can verify them against what it intended to start.
+	DeployMode string
+	DeployRole string
 	// Turnstile verifies the login challenge. Nil skips verification, which only
 	// a deployment without Turnstile reaches.
 	Turnstile *auth.Verifier
@@ -173,6 +177,8 @@ type Server struct {
 	storyboards            *media.StoryboardCache
 	signIn                 *auth.SignIn
 	states                 *auth.StateStore
+	deployMode             string
+	deployRole             string
 	turnstile              *auth.Verifier
 	loginActivity          *account.ActivityStore
 	geoip                  *geoip.Locator
@@ -248,6 +254,8 @@ func New(options Options) (*Server, error) {
 		storyboards:            options.Storyboards,
 		signIn:                 options.SignIn,
 		states:                 options.States,
+		deployMode:             options.DeployMode,
+		deployRole:             options.DeployRole,
 		turnstile:              options.Turnstile,
 		loginActivity:          options.LoginActivity,
 		geoip:                  options.GeoIP,

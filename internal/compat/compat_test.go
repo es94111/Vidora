@@ -47,3 +47,22 @@ func TestMarshalIsCompactAndParsable(t *testing.T) {
 		t.Fatalf("roundtrip = %+v", decoded)
 	}
 }
+
+// TestDeployInfoIsOptionalRuntimeState pins the two manifest shapes: the
+// build-time file never carries deployment facts, the live endpoint does.
+func TestDeployInfoIsOptionalRuntimeState(t *testing.T) {
+	encoded, err := Current("9.9.9").Marshal()
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(encoded), "deploy") {
+		t.Fatalf("build manifest must not carry deployment state: %s", encoded)
+	}
+	encoded, err = Current("9.9.9").WithDeploy("bluegreen", "candidate").Marshal()
+	if err != nil {
+		t.Fatalf("marshal with deploy: %v", err)
+	}
+	if !strings.Contains(string(encoded), `"deploy":{"mode":"bluegreen","role":"candidate"}`) {
+		t.Fatalf("deploy block = %s", encoded)
+	}
+}

@@ -81,4 +81,19 @@ func TestCompatManifestMatchesTheBuild(t *testing.T) {
 	if manifest.Schema.Max != store.LatestVersion() {
 		t.Fatalf("schema window = %+v, want latest %d", manifest.Schema, store.LatestVersion())
 	}
+	if manifest.Deploy != nil {
+		t.Fatalf("build-only server must not announce deployment state: %+v", manifest.Deploy)
+	}
+
+	deployServer, _, _ := adminTestServerWith(t, func(options *Options) {
+		options.DeployMode = "bluegreen"
+		options.DeployRole = "candidate"
+	})
+	recorder = request(t, deployServer, http.MethodGet, "/api/compat")
+	if err := json.Unmarshal(recorder.Body.Bytes(), &manifest); err != nil {
+		t.Fatalf("decode deployed manifest: %v (%s)", err, recorder.Body.String())
+	}
+	if manifest.Deploy == nil || manifest.Deploy.Mode != "bluegreen" || manifest.Deploy.Role != "candidate" {
+		t.Fatalf("deploy block = %+v, want bluegreen/candidate", manifest.Deploy)
+	}
 }

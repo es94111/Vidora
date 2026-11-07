@@ -22,6 +22,14 @@ const (
 	CheckpointVersion  = 1
 )
 
+// DeployInfo is the runtime deployment state. It appears only on the live
+// /api/compat response — the image's build-time compat.json carries no
+// deployment facts because mode and role are per-instance runtime choices.
+type DeployInfo struct {
+	Mode string `json:"mode"`
+	Role string `json:"role"`
+}
+
 // SchemaRange is the database schema window the build supports.
 type SchemaRange struct {
 	Min int `json:"min"`
@@ -36,6 +44,13 @@ type Manifest struct {
 	Schema      SchemaRange `json:"schema"`
 	APIContract int         `json:"api_contract"`
 	Checkpoint  int         `json:"checkpoint"`
+	Deploy      *DeployInfo `json:"deploy,omitempty"`
+}
+
+// WithDeploy attaches the runtime deployment state to a manifest.
+func (m Manifest) WithDeploy(mode, role string) Manifest {
+	m.Deploy = &DeployInfo{Mode: mode, Role: role}
+	return m
 }
 
 // Current builds the manifest for one app version. The schema window is a

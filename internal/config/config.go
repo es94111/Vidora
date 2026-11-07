@@ -48,6 +48,16 @@ const (
 	DeployDraining  DeployRole = "draining"
 )
 
+// DeployMode is the update-mechanism mode (VIDORA_DEPLOY_MODE). single keeps
+// the original in-place Docker updater; bluegreen means the deploy controller
+// owns every container replacement and the in-place updater refuses to run.
+type DeployMode string
+
+const (
+	DeployModeSingle    DeployMode = "single"
+	DeployModeBluegreen DeployMode = "bluegreen"
+)
+
 // Config is the resolved, validated backend configuration.
 type Config struct {
 	// Listen is the host:port the server binds to.
@@ -72,6 +82,8 @@ type Config struct {
 	BuildCommit string
 	// DeployRole selects which startup side effects this process may perform.
 	DeployRole DeployRole
+	// DeployMode selects which update mechanism may replace this container.
+	DeployMode DeployMode
 }
 
 // DatabaseEnabled reports whether this process should open a database.
@@ -105,6 +117,17 @@ func Load(listen, staticDir, dataDir string) (Config, error) {
 	default:
 		return Config{}, fmt.Errorf(
 			"VIDORA_DEPLOY_ROLE 必須是 active、candidate 或 draining，收到 %q", role)
+	}
+
+	mode := strings.TrimSpace(os.Getenv("VIDORA_DEPLOY_MODE"))
+	switch mode {
+	case "", string(DeployModeSingle):
+		conf.DeployMode = DeployModeSingle
+	case string(DeployModeBluegreen):
+		conf.DeployMode = DeployModeBluegreen
+	default:
+		return Config{}, fmt.Errorf(
+			"VIDORA_DEPLOY_MODE 必須是 single 或 bluegreen，收到 %q", mode)
 	}
 
 	host := firstNonEmpty(os.Getenv("VIDORA_HOST"), DefaultHost)

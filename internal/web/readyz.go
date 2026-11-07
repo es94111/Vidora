@@ -60,5 +60,9 @@ func (s *Server) checkReady(ctx context.Context) error {
 // facts already visible in /api/app-version plus the schema window the deploy
 // controller compares before cutover.
 func (s *Server) compatManifest(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, compat.Current(s.version))
+	manifest := compat.Current(s.version)
+	if s.deployMode != "" || s.deployRole != "" {
+		manifest = manifest.WithDeploy(s.deployMode, s.deployRole)
+	}
+	writeJSON(w, http.StatusOK, manifest)
 }

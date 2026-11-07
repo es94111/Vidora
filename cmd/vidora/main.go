@@ -178,6 +178,8 @@ func run() error {
 		options.Storyboards = media.NewStoryboardCache(storage, filepath.Join(conf.DataDir, "storyboards"))
 		options.SignIn = auth.NewSignIn(options.Sessions, storeHandle, auth.WithSignInActivity(loginActivity))
 		options.States = states
+		options.DeployMode = string(conf.DeployMode)
+		options.DeployRole = string(conf.DeployRole)
 		options.Turnstile = auth.NewVerifier(states, func() (auth.TurnstileConfig, error) {
 			return auth.TurnstileConfigFromEnv(auth.Load())
 		})
