@@ -36,14 +36,18 @@ interface Window {
   const REVISION = /^[a-f0-9]{64}$/;
   const RESUME_KEY = "vidora:update-resume:v1";
   const RESUME_TTL = 10 * 60 * 1000;
+  const RECONNECT_CONFIRM_AFTER = 8000;
+  const RECONNECT_NOTICE_MS = 10000;
   const scriptRevision = document.currentScript?.dataset.appRevision || "";
   let baseline = REVISION.test(scriptRevision) ? scriptRevision : "";
   let latest: AppVersion | null = null;
   let disconnected = false;
+  let disconnectedSince = 0;
   let reconnected = false;
   let dismissedRevision = "";
   let dismissedOffline = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let confirmTimer: ReturnType<typeof setTimeout> | undefined;
   let checking: Promise<boolean> | null = null;
   let refreshing = false;
   let banner: HTMLElement | null = null;
@@ -198,6 +202,8 @@ interface Window {
     const changed = Boolean(latest && latest.revision !== baseline && latest.revision !== dismissedRevision);
     const offline = disconnected || reconnects.size > 0;
     if (!(offline && !dismissedOffline) && !changed && !reconnected) {
+      clearTimeout(confirmTimer);
+      confirmTimer = undefined;
       if (banner) banner.hidden = true;
       return;
     }
@@ -212,12 +218,19 @@ interface Window {
         : `服務已重新連線；目前畫面與播放位置已保留，不需要立即重新整理。${resumeHint}`;
     if (bannerMessage!.textContent !== message) bannerMessage!.textContent = message;
     refreshButton!.disabled = disconnected || refreshing;
+    // 「服務已重新連線」只是告知，長時間停留反而像錯誤訊息；顯示後自行收起。
+    clearTimeout(confirmTimer);
+    confirmTimer = undefined;
+    if (!offline && !changed && reconnected) {
+      confirmTimer = setTimeout(() => { reconnected = false; renderNotice(); }, RECONNECT_NOTICE_MS);
+    }
   }
   function schedule(delay: number = disconnected || reconnects.size ? 5000 : 30000): void {
     clearTimeout(timer);
     timer = setTimeout(() => { void checkNow(); }, delay);
   }
   function noteUnavailable(): void {
+    if (!disconnected) disconnectedSince = Date.now();
     disconnected = true;
     renderNotice();
     if (!checking) schedule(5000);
@@ -254,13 +267,17 @@ interface Window {
         }
         if (!baseline) baseline = build.revision!;
         latest = { revision: build.revision!, version: build.version };
-        if (disconnected) reconnected = true;
+        // 一閃而過的探測失敗（休眠喚醒、切回分頁、瞬間網路抖動）恢復後維持安靜；
+        // 只有持續可見的中斷結束時，才顯示「已重新連線」確認。
+        if (disconnected && Date.now() - disconnectedSince >= RECONNECT_CONFIRM_AFTER) reconnected = true;
         disconnected = false;
+        disconnectedSince = 0;
         recoverMedia();
         if (!reconnects.size) dismissedOffline = false;
         renderNotice();
         return true;
       } catch (_) {
+        if (!disconnected) disconnectedSince = Date.now();
         disconnected = true;
         renderNotice();
         return false;
@@ -338,12 +355,17 @@ interface Window {
     if (!reconnects.has(player)) reconnects.set(player, position);
     noteUnavailable();
   }, true);
-  window.addEventListener("online", () => { void checkNow(); });
+  function resumeOutageClock(): void {
+    // 使用者回到頁面（喚醒、切回分頁、網路恢復）時重新起算中斷時間；
+    // 離開期間累積的失敗不該在回到頁面後變成「已重新連線」提示。
+    if (disconnected) disconnectedSince = Date.now();
+  }
+  window.addEventListener("online", () => { resumeOutageClock(); void checkNow(); });
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) void checkNow();
+    if (!document.hidden) { resumeOutageClock(); void checkNow(); }
   });
-  window.addEventListener("pagehide", () => { clearTimeout(timer); });
-  window.addEventListener("pageshow", () => { void checkNow(); });
+  window.addEventListener("pagehide", () => { clearTimeout(timer); clearTimeout(confirmTimer); });
+  window.addEventListener("pageshow", () => { resumeOutageClock(); void checkNow(); });
   window.VidoraUpdates = Object.freeze({ checkNow, noteUnavailable, isTransientError, refresh, restorePlayer });
   void checkNow();
 })();
