@@ -124,6 +124,12 @@ func (c *Controller) Update(targetImage string, stager Stager, hooks Hooks) (*Jo
 		fromImage = report.Green.Container.Image
 	}
 
+	// Pull first: a freshly released tag is not local yet, and both the
+	// compatibility gate and the version pin must judge the pulled content —
+	// reading a stale local manifest mis-gates moving tags (review issue 1).
+	if err := c.Engine.PullImage(targetImage); err != nil {
+		return nil, fmt.Errorf("拉取目標映像失敗：%w", err)
+	}
 	current, err := LoadManifest(c.Engine, fromImage)
 	if err != nil {
 		return nil, fmt.Errorf("讀不到現役 manifest：%w", err)

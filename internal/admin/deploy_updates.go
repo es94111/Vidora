@@ -16,6 +16,23 @@ import (
 // `vidora-deploy`, whose flock is the single transaction — concurrent
 // triggers surface its busy answer instead of starting a second run.
 
+// limitedBuffer keeps only the tail of a stream — just enough for a failure
+// message without unbounded memory.
+type limitedBuffer struct {
+	parts []byte
+	limit int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	b.parts = append(b.parts, p...)
+	if len(b.parts) > b.limit {
+		b.parts = b.parts[len(b.parts)-b.limit:]
+	}
+	return len(p), nil
+}
+
+func (b *limitedBuffer) String() string { return string(b.parts) }
+
 // deployMode reports whether this deployment routes updates through the
 // deploy controller.
 func (s *Service) deployMode() bool {
@@ -87,8 +104,16 @@ func (s *Service) deployUpdatesStatus() map[string]any {
 	if running {
 		result["phase"] = "updating"
 		result["message"] = message
+	} else if s.deployFailed && message != "" {
+		// The last run's failure outlives the run itself — a failed spawn must
+		// never look like "nothing happened" (review issue 6). A successful run
+		// defers to the journal's own outcome message.
+		result["message"] = message
 	}
-	busy := running || (journal != nil && !deploy.TerminalPhase(journal.Phase))
+	// A deferred journal blocks the next deploy until the retiring colour is
+	// gone (review issue 7) — mirror the controller's rule here.
+	busy := running || (journal != nil &&
+		(!deploy.TerminalPhase(journal.Phase) || journal.Phase == deploy.PhaseDeferred))
 	result["can_update"] = !busy && strings.TrimSpace(s.env("VIDORA_DEPLOY_TARGET_IMAGE")) != ""
 	result["target_configured"] = strings.TrimSpace(s.env("VIDORA_DEPLOY_TARGET_IMAGE")) != ""
 	result["auto_update"] = deploy.AutoUpdateEnabled(s.deployStateDir())
@@ -139,13 +164,14 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 			verb = "enable"
 			action = "update.auto.enabled"
 		}
-		if err := Audit(ctx, s.Store.DB(), actor, action, "schedule", ""); err != nil {
-			return nil, err
-		}
+		_ = verb
 		if err := deploy.SetAutoUpdate(s.deployStateDir(), enabled); err != nil {
 			return nil, New(503, "無法寫入排程開關；請確認 deploy-state volume。")
 		}
-		_ = verb
+		// Audit only after the switch landed (review issue 11).
+		if err := Audit(ctx, s.Store.DB(), actor, action, "schedule", ""); err != nil {
+			return nil, err
+		}
 		return s.deployUpdatesStatus(), nil
 	case "install":
 		confirm, _ := object["confirm"].(string)
@@ -160,8 +186,13 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 	if target == "" {
 		return nil, New(503, "尚未設定更新目標；請在部署環境設定 VIDORA_DEPLOY_TARGET_IMAGE（固定 tag 或 digest）。")
 	}
-	if err := Audit(ctx, s.Store.DB(), actor, "update.install.requested", target, ""); err != nil {
-		return nil, err
+	// Pre-check the durable transaction before spawning (review issue 8): a
+	// run driven by the CLI or the schedule already holds the lock, and the
+	// admin must get the busy answer here — not a doomed child process. A
+	// deferred record blocks too: its retirement is still live.
+	if journal, err := deploy.NewJournalStore(s.deployStateDir()).Load(); err == nil &&
+		journal != nil && (!deploy.TerminalPhase(journal.Phase) || journal.Phase == deploy.PhaseDeferred) {
+		return nil, New(409, "另一筆部署交易進行中，請稍後再試。")
 	}
 
 	s.deployMu.Lock()
@@ -171,13 +202,27 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 	}
 	s.deployRunning = true
 	s.deployMessage = "正在啟動零中斷更新：" + target
+	s.deployFailed = false
 	s.deployMu.Unlock()
+
+	// Audit after the guards: a rejected trigger must not read like a run
+	// (review issue 11).
+	if err := Audit(ctx, s.Store.DB(), actor, "update.install.requested", target, ""); err != nil {
+		s.deployMu.Lock()
+		s.deployRunning = false
+		s.deployMessage = ""
+		s.deployMu.Unlock()
+		return nil, err
+	}
 
 	// The run outlives this request on purpose: progress lives in the journal
 	// and the frontend polls status (mirroring the updater's async install).
 	command := exec.Command(s.deployCommand(), "update", target)
-	command.Stdout = nil
-	command.Stderr = nil
+	// Keep a bounded tail of the child's output so a failed run explains
+	// itself (review issue 6).
+	output := &limitedBuffer{limit: 2048}
+	command.Stdout = output
+	command.Stderr = output
 	if err := command.Start(); err != nil {
 		s.deployMu.Lock()
 		s.deployRunning = false
@@ -190,9 +235,13 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 		s.deployMu.Lock()
 		s.deployRunning = false
 		if err != nil {
+			s.deployFailed = true
 			s.deployMessage = "部署控制器結束於錯誤：" + err.Error()
+			if tail := strings.TrimSpace(output.String()); tail != "" {
+				s.deployMessage += "：" + tail
+			}
 		} else {
-			s.deployMessage = "部署控制器已完成"
+			s.deployMessage = ""
 		}
 		s.deployMu.Unlock()
 	}()

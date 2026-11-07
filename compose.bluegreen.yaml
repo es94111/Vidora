@@ -101,6 +101,12 @@ services:
       - type: bind
         source: ${VIDORA_DATA_DIR_HOST:-./data}
         target: /data
+      # deploy-state backs the admin panel's journal status and the schedule
+      # switch (review issue 4); the install action additionally needs a
+      # documented controller channel — see docs/deploy/runbook.md §0.
+      - type: volume
+        source: deploy-state
+        target: /state
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:
@@ -124,6 +130,9 @@ services:
       - type: bind
         source: ${VIDORA_DATA_DIR_HOST:-./data}
         target: /data
+      - type: volume
+        source: deploy-state
+        target: /state
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:

@@ -94,6 +94,13 @@
 
 DSM「任務計畫」建立每日排程，命令指向 `scripts/scheduled-update.sh`。腳本行為：未啟用即退出 → 維護窗口外退出 → 讀取 GitHub 最新 release 並對 `VIDORA_UPDATE_ALLOW`（regexp 白名單）比對 → 已是最新則退出 → `update` + 通知（`VIDORA_DEPLOY_WEBHOOK`）→ 失敗退避（指數 marker，不重試同一 digest）。停用（`auto disable`）即回一鍵模式。
 
-## 7. updater 模式說明
+## 7. 後台更新面板的環境合約
+
+- `VIDORA_DEPLOY_TARGET_IMAGE`：面板「更新至目標版本」的固定目標（tag 或 digest；排程腳本另依允許版本集選版）。
+- `VIDORA_DEPLOY_COMMAND`（預設 `vidora-deploy`）：面板觸發更新時呼叫的控制器命令。compose 已把 `deploy-state` 掛進兩色（狀態與排程開關開箱即用）；**面板直接更新**還需要控制器通道——建議在受控環境於 app 容器掛載 docker.sock 並覆寫命令（自行評估權限風險），或改用 CLI（第 2 節）／排程（第 6 節）執行，面板僅作狀態監看。
+- `VIDORA_DEPLOY_OBSERVE_SECONDS`：觀察窗口（預設 60）；`VIDORA_DEPLOY_WEBHOOK`：通知。
+- `VIDORA_BLUE_CONTAINER`／`VIDORA_GREEN_CONTAINER`／`VIDORA_EDGE_CONTAINER`：自訂容器名稱時同步設定（CLI 入口會把它們帶進控制器）。
+
+## 8. updater 模式說明
 
 `VIDORA_DEPLOY_MODE=single`：既有單容器＋網頁 updater 行為不變。`bluegreen`：舊式 updater 一律拒跑（`VIDORA_UPDATER_URL` 不再使用），所有更新走本手冊流程。兩套機制互斥，避免互相拆容器。

@@ -489,6 +489,13 @@ func (c *Controller) Adopt(colour string, stager Stager) (*Journal, error) {
 	if existing != nil && !TerminalPhase(existing.Phase) {
 		return nil, ErrTransactionOpen
 	}
+	if existing != nil && existing.Phase == PhaseDeferred {
+		// Deferred is terminal for locking but carries a live retirement —
+		// overwriting it would erase the obligation and licence a force-remove
+		// of the still-draining colour (review issue 5).
+		return nil, fmt.Errorf("%w：%s", ErrTransactionOpen,
+			"deferred 交易的舊色退役未完成，adopt 不得覆寫")
+	}
 	adopted := NewTransaction(NewTxnID(), colour, colour, "", "")
 	if state, err := InspectColour(c.Engine, c.Settings.container(colour)); err == nil {
 		adopted.FromImage = state.Image

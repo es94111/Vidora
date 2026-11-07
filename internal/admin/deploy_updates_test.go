@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/es94111/vidora/internal/deploy"
 )
@@ -171,5 +172,69 @@ func TestDeployAutoSwitch(t *testing.T) {
 	}
 	if deploy.AutoUpdateEnabled(stateDir) {
 		t.Fatal("switch file was not cleared")
+	}
+}
+
+// TestDeployInstallSurfacesFailure pins review issue 6: a failed controller
+// run must explain itself in the status instead of looking like nothing
+// happened.
+func TestDeployInstallSurfacesFailure(t *testing.T) {
+	stateDir := t.TempDir()
+	command := stubCommand(t, "echo boom-detail >&2\nexit 1")
+	service := deployService(t, stateDir, map[string]string{"VIDORA_DEPLOY_COMMAND": command})
+	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
+		map[string]any{"confirm": "UPDATE"}); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		status := service.UpdatesStatus(context.Background())
+		if message, _ := status["message"].(string); strings.Contains(message, "boom-detail") {
+			if status["phase"] != "idle" && status["phase"] != "committed" {
+				// The outcome outlives the run regardless of journal phase.
+			}
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("failure was never surfaced: %v", service.UpdatesStatus(context.Background()))
+}
+
+// TestDeployInstallRefusedOverOpenTransaction pins review issue 8: a trigger
+// during another driver's run gets the busy answer without spawning anything.
+func TestDeployInstallRefusedOverOpenTransaction(t *testing.T) {
+	stateDir := t.TempDir()
+	command := filepath.Join(t.TempDir(), "vidora-deploy")
+	marker := command + ".ran"
+	if err := os.WriteFile(command, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755); err != nil {
+		t.Fatalf("write stub: %v", err)
+	}
+	service := deployService(t, stateDir, map[string]string{"VIDORA_DEPLOY_COMMAND": command})
+
+	journal := deploy.NewTransaction("open", deploy.ColourBlue, deploy.ColourGreen, "a", "b")
+	if err := deploy.NewJournalStore(stateDir).Save(journal); err != nil {
+		t.Fatalf("seed open: %v", err)
+	}
+	_, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
+		map[string]any{"confirm": "UPDATE"})
+	if err == nil || !strings.Contains(err.Error(), "另一筆部署交易進行中") {
+		t.Fatalf("install over an open transaction = %v, want busy", err)
+	}
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Fatal("refused install still spawned the controller")
+	}
+
+	// A deferred record blocks too — the retiring colour's obligation is live.
+	journal.Phase = deploy.PhaseDeferred
+	if err := deploy.NewJournalStore(stateDir).Save(journal); err != nil {
+		t.Fatalf("seed deferred: %v", err)
+	}
+	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
+		map[string]any{"confirm": "UPDATE"}); err == nil {
+		t.Fatal("install over a deferred retirement must be refused")
+	}
+	status := service.UpdatesStatus(context.Background())
+	if status["can_update"] != false {
+		t.Fatalf("deferred status offers update: %v", status)
 	}
 }

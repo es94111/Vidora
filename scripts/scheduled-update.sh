@@ -16,7 +16,10 @@ STATE_FILE=${VIDORA_UPDATE_STATE_FILE:-$HERE/.scheduled-update.state}
 
 notify() {
     [ -n "$WEBHOOK" ] || return 0
-    payload=$(printf '{"txn_id":"scheduled","phase":"%s","message":"%s"}' "$1" "$2")
+    # Escape JSON string metacharacters (and drop control bytes) without
+    # touching the message text — the reason must stay readable.
+    safe=$(printf '%s' "$2" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g')
+    payload=$(printf '{"txn_id":"scheduled","phase":"%s","message":"%s"}' "$1" "$safe")
     curl -fsS -m 5 -X POST -H 'Content-Type: application/json' -d "$payload" "$WEBHOOK" >/dev/null 2>&1 || true
 }
 
@@ -29,6 +32,9 @@ if [ -n "$WINDOW" ]; then
     start=${WINDOW%%-*}
     end=${WINDOW##*-}
     case "$start" in
+        *[!0-9]*|'') echo "FAIL 維護窗口格式錯誤：$WINDOW" >&2; exit 2 ;;
+    esac
+    case "$end" in
         *[!0-9]*|'') echo "FAIL 維護窗口格式錯誤：$WINDOW" >&2; exit 2 ;;
     esac
     if [ "$start" -le "$end" ]; then

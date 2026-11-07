@@ -12,6 +12,16 @@ type fakeEngine struct {
 	containers map[string]map[string]any
 	images     map[string]map[string]any
 	files      map[string][]byte
+	pulled     []string
+	pullFail   bool
+}
+
+func (f *fakeEngine) PullImage(image string) error {
+	f.pulled = append(f.pulled, image)
+	if f.pullFail {
+		return errors.New("injected pull failure")
+	}
+	return nil
 }
 
 func (f *fakeEngine) InspectContainer(name string) (map[string]any, error) {

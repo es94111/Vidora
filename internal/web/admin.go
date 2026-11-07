@@ -516,7 +516,7 @@ func recordMap(value any) (map[string]any, error) {
 func (s *Server) adminWrite(ctx context.Context, method, suffix string,
 	payload map[string]any, actor string) (int, any, error) {
 	service := s.admin
-	if method == http.MethodPost && (suffix == "updates/check" || suffix == "updates/install") {
+	if method == http.MethodPost && (suffix == "updates/check" || suffix == "updates/install" || suffix == "updates/auto") {
 		result, err := service.RequestUpdateOperation(ctx, actor, strings.TrimPrefix(suffix, "updates/"), payload)
 		if err != nil {
 			return 0, nil, err

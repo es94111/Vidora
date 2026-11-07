@@ -27,7 +27,7 @@ type AdminUpdateOperation = "check" | "install";
 const UPDATE_BUSY_PHASES = new Set(["checking", "updating", "restarting",
   "preparing", "switching", "observing", "draining", "committing"]);
 const UPDATE_PHASE_LABELS: Record<string, [string, string]> = {
-  idle: ["尚未開始", "muted"], checking: ["正在下載並檢查", "teal"], current: ["已是最新版", "ok"],
+  idle: ["尚未檢查", "muted"], checking: ["正在下載並檢查", "teal"], current: ["已是最新版", "ok"],
   available: ["有可用更新", "warning"], updating: ["正在更新", "teal"], restarting: ["等待新版啟動", "teal"],
   succeeded: ["更新完成", "ok"], rolled_back: ["已切回舊容器", "warning"], failed: ["更新失敗", "error"],
   unavailable: ["更新服務未就緒", "warning"],
@@ -49,7 +49,10 @@ function renderUpdates(data: AdminUpdateStatus) {
   const state = element("div", "update-status");
   state.setAttribute("role", "status");
   state.setAttribute("aria-live", "polite");
-  state.append(badge(...((UPDATE_PHASE_LABELS[data.phase] || ["狀態未提供", "muted"]) as [string, string])),
+  const phaseLabel = bluegreen && data.phase === "idle"
+    ? ["尚無部署交易", "muted"] as [string, string]
+    : (UPDATE_PHASE_LABELS[data.phase] || ["狀態未提供", "muted"]) as [string, string];
+  state.append(badge(...phaseLabel),
     element("p", "inline-note", data.message || "按「檢查最新版」下載並比對映像，檢查不會重啟目前服務。"));
   const fields: Array<[string, string | null] | [string, string | null, boolean]> = [
     ["目前網頁版本", data.app_version], ["目前程式提交", data.build_commit],

@@ -27,6 +27,7 @@ type Service struct {
 	deployMu      sync.Mutex
 	deployRunning bool
 	deployMessage string
+	deployFailed  bool
 	Store         *store.Store
 	Environment   map[string]string
 	Now           func() time.Time

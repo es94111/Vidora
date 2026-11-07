@@ -36,7 +36,8 @@ trap stop INT TERM
 
 while :; do
     for path in $PATHS; do
-        result=$(curl -sS -o /dev/null -w '%{http_code} %{time_total}' --max-time 10 "$BASE$path" 2>>"$LOG" || echo "000 0")
+        # curl prints the -w line even on connection failure (000 …).
+        result=$(curl -sS -o /dev/null -w '%{http_code} %{time_total}' --max-time 10 "$BASE$path" 2>>"$LOG" || true)
         status=${result%% *}
         elapsed=${result##* }
         total=$((total + 1))

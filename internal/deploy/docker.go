@@ -25,6 +25,9 @@ type Engine interface {
 	InspectContainer(name string) (map[string]any, error)
 	InspectImage(reference string) (map[string]any, error)
 	ReadImageFile(image, path string) ([]byte, error)
+	// PullImage fetches a reference first — create-container never pulls, so
+	// judging an unpulled tag must pull before it reads (review issue 1).
+	PullImage(image string) error
 }
 
 // EngineError mirrors the safe Docker failure without leaking daemon bodies.

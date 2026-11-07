@@ -302,3 +302,53 @@ func TestAutoUpdateSwitchRoundTrip(t *testing.T) {
 		t.Fatal("switch did not disable")
 	}
 }
+
+// TestUpdatePullsBeforeGating pins review issue 1 (critical): create-container
+// never pulls, so the compatibility gate and the version pin must judge the
+// pulled content — a freshly released tag can actually be deployed.
+func TestUpdatePullsBeforeGating(t *testing.T) {
+	c, stager := newUpdateController(t, map[string]int{"green": 0})
+	engine := c.Engine.(*fakeEngine)
+	if _, err := c.Update("img-target", stager, Hooks{
+		Verify:  func(string) error { return nil },
+		Observe: func(string) error { return nil },
+	}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if len(engine.pulled) == 0 || engine.pulled[0] != "img-target" {
+		t.Fatalf("pull order = %v, want img-target first", engine.pulled)
+	}
+
+	// A pull failure refuses the transaction before anything is recorded.
+	again := newTestController2(t)
+	if _, err := again.Update("img-target", stager, Hooks{}); err == nil {
+		t.Fatal("pull failure must refuse the update")
+	}
+	if journal, _ := again.Journal.Load(); journal != nil {
+		t.Fatalf("refused update wrote a journal: %+v", journal)
+	}
+}
+
+// newTestController2 returns a controller whose pulls fail.
+func newTestController2(t *testing.T) *Controller {
+	t.Helper()
+	c, _ := newUpdateController(t, map[string]int{"green": 0})
+	c.Engine.(*fakeEngine).pullFail = true
+	return c
+}
+
+// TestAdoptRefusesDeferredRetirement pins review issue 5: a deferred record
+// carries a live retirement and must never be erased by adoption.
+func TestAdoptRefusesDeferredRetirement(t *testing.T) {
+	journal := NewTransaction("txn", ColourBlue, ColourGreen, "img-a", "img-b")
+	journal.Phase = PhaseDeferred
+	c := newTestController(t, journal, true, true, map[string]int{ColourBlue: 0, ColourGreen: 100})
+	stager := &fakeStager{fail: map[string]bool{}}
+	if _, err := c.Adopt(ColourBlue, stager); !errors.Is(err, ErrTransactionOpen) {
+		t.Fatalf("adopt over deferred = %v, want refusal", err)
+	}
+	loaded, _ := c.Journal.Load()
+	if loaded.TxnID != "txn" || loaded.Phase != PhaseDeferred {
+		t.Fatalf("deferred record was touched: %+v", loaded)
+	}
+}

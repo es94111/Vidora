@@ -61,6 +61,17 @@ case "$1" in
         ;;
 esac
 
+# The Verify/Observe hooks dial the colours by their compose DNS names, so the
+# throwaway controller must join the stack's network (review issue 2).
+NETWORK=$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' \
+    "${VIDORA_BLUE_CONTAINER:-vidora-blue}" 2>/dev/null \
+    || docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' \
+    "${VIDORA_GREEN_CONTAINER:-vidora-green}" 2>/dev/null || true)
+network_args=""
+if [ -n "$NETWORK" ]; then
+    network_args="--network $NETWORK"
+fi
+
 env_args=""
 for name in VIDORA_DEPLOY_TARGET_IMAGE VIDORA_DEPLOY_OBSERVE_SECONDS VIDORA_DEPLOY_WEBHOOK \
     VIDORA_BLUE_CONTAINER VIDORA_GREEN_CONTAINER VIDORA_EDGE_CONTAINER; do
@@ -72,6 +83,7 @@ done
 
 # shellcheck disable=SC2086
 exec docker run --rm -i \
+    $network_args \
     --add-host host.docker.internal:host-gateway \
     -v "$DOCKER_SOCKET":/var/run/docker.sock \
     -v "$STATE_VOLUME":/state \

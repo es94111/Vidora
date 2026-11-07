@@ -33,6 +33,12 @@ func main() {
 	engine := deploy.NewDockerEngine(envOr("VIDORA_DOCKER_SOCKET", "/var/run/docker.sock"))
 	edge := deploy.NewEdgeSocket(
 		envOr("VIDORA_HAPROXY_SOCKET", "/var/lib/haproxy/haproxy.sock"), settings.Backend)
+	if value := strings.TrimSpace(os.Getenv("VIDORA_BLUE_CONTAINER")); value != "" {
+		settings.BlueContainer = value
+	}
+	if value := strings.TrimSpace(os.Getenv("VIDORA_GREEN_CONTAINER")); value != "" {
+		settings.GreenContainer = value
+	}
 	controller := deploy.New(settings, engine, edge)
 	stager := &deploy.DockerStager{Engine: engine}
 	hooks := deploy.Hooks{Webhook: strings.TrimSpace(os.Getenv("VIDORA_DEPLOY_WEBHOOK"))}
@@ -118,6 +124,9 @@ func main() {
 // traffic moves; the observe hook watches the new active's health for the
 // configured window and triggers the rollback path on failure (plan T2/T11).
 func runUpdate(controller *deploy.Controller, stager deploy.Stager, hooks deploy.Hooks, image string) {
+	if err := controller.Engine.PullImage(image); err != nil {
+		fatal(fmt.Errorf("拉取目標映像失敗：%w", err))
+	}
 	expected, err := deploy.LoadManifest(controller.Engine, image)
 	if err != nil {
 		fatal(fmt.Errorf("讀不到目標 manifest：%w", err))
