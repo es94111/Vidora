@@ -62,7 +62,7 @@
 ## 3. 狀態、排空與延後
 
 - `status` 的分類含三源比對（journal／Docker／edge runtime）與建議動作；`Safe=false` 時任何破壞性動作都會被拒。
-- 交易紀錄無法解析（撕裂或權限）時：`recover` 會把損壞檔案封存為 `deploy-journal.json.corrupt-…`（內容保留供人工確認）並依 Docker／edge 現況重建；現況不明時仍拒絕破壞動作。狀態檔一律以 0644（`deploy-journal.json`／`auto-update.enabled`）與 0666（`deploy.lock`）寫入，root 看護與 `vidora` 使用者都可讀寫。
+- 交易紀錄**內容**無法解析（撕裂）時：`recover` 會把損壞檔案封存為 `deploy-journal.json.corrupt-…`（內容保留供人工確認）並依 Docker／edge 現況重建；現況不明時仍拒絕破壞動作。狀態檔一律以 0644（`deploy-journal.json`／`auto-update.enabled`）與 0666（`deploy.lock`）寫入；舊版遺留的 0600 私有模式會在讀取時自動修復回 0644（內容與交易不變，有效紀錄絕不因模式問題被封存），root 看護與 `vidora` 使用者都可讀寫。
 - **deferred（退役延後）**：流量已在新版；舊色保留排空。處理：等待長工作／上傳完成或人工結束後停止舊色容器，之後 `recover` 會解除擋新交易。期間不應開新交易。
 - 長工作由租約與檢查點自動接續；逾時不中斷使用者為先，退役可延後多次。
 

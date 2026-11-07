@@ -29,7 +29,7 @@ func SetAutoUpdate(stateDir string, enabled bool) error {
 	tempName := temp.Name()
 	// Readable across the uids that share the state volume (the root recovery
 	// watch and the app's `vidora` user).
-	if err := temp.Chmod(0o644); err != nil {
+	if err := temp.Chmod(sharedStateMode); err != nil {
 		temp.Close()
 		os.Remove(tempName)
 		return err
@@ -53,7 +53,9 @@ func SetAutoUpdate(stateDir string, enabled bool) error {
 // AutoUpdateEnabled reports whether the schedule may act. A missing marker is
 // disabled — automation never starts by default.
 func AutoUpdateEnabled(stateDir string) bool {
-	raw, err := os.ReadFile(filepath.Join(stateDir, "auto-update.enabled"))
+	path := filepath.Join(stateDir, "auto-update.enabled")
+	healSharedMode(path)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return false
 	}

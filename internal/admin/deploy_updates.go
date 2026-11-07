@@ -82,7 +82,7 @@ func (s *Service) deployUpdatesStatus() map[string]any {
 	journal, err := deploy.NewJournalStore(s.deployStateDir()).Load()
 	if err != nil {
 		result["phase"] = "unavailable"
-		result["message"] = "部署交易紀錄無法解析；請執行 vidora-deploy recover 封存損壞紀錄後重建狀態。"
+		result["message"] = err.Error() + "；deploy-recover 看護會自動修復，或手動執行 vidora-deploy recover 封存損壞紀錄後重建狀態。"
 		return result
 	}
 	if journal != nil {
@@ -192,7 +192,7 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 	// deferred record blocks too: its retirement is still live.
 	journal, err := deploy.NewJournalStore(s.deployStateDir()).Load()
 	if err != nil {
-		return nil, New(503, "部署交易紀錄無法解析；請先執行 vidora-deploy recover 封存損壞紀錄後重建狀態。")
+		return nil, New(503, err.Error()+"；請先執行 vidora-deploy recover 封存損壞紀錄後重建狀態。")
 	}
 	if journal != nil && (!deploy.TerminalPhase(journal.Phase) || journal.Phase == deploy.PhaseDeferred) {
 		return nil, New(409, "另一筆部署交易進行中，請稍後再試。")

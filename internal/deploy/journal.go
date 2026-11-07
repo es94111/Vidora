@@ -63,14 +63,18 @@ func NewJournalStore(stateDir string) *JournalStore {
 	return &JournalStore{path: filepath.Join(stateDir, "deploy-journal.json")}
 }
 
-// Load returns nil when no transaction has ever run.
+// Load returns nil when no transaction has ever run. A record whose mode
+// drifted from the shared publication mode is republished as a side effect
+// (see healSharedMode) — the bytes and the transaction they record are never
+// touched.
 func (s *JournalStore) Load() (*Journal, error) {
+	healSharedMode(s.path)
 	raw, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("部署交易紀錄無法讀取：%w", err)
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		// An empty file records no transaction — exactly like no file.
@@ -104,7 +108,7 @@ func (s *JournalStore) Save(journal *Journal) error {
 	// The state volume is shared across uids (the root recovery watch and the
 	// app's `vidora` user): a 0600 temp would publish a journal that only its
 	// writer can read. The record holds only colours, images and phases.
-	if err := temp.Chmod(0o644); err != nil {
+	if err := temp.Chmod(sharedStateMode); err != nil {
 		temp.Close()
 		os.Remove(tempName)
 		return err
@@ -140,6 +144,29 @@ func syncDir(path string) {
 	}
 	defer handle.Close()
 	_ = handle.Sync()
+}
+
+// sharedStateMode is the publication mode for state files on the cross-uid
+// deploy-state volume: readable by every uid that shares it (the root recovery
+// watch and the app's `vidora` user). Writes go through temp-file renames, so
+// no other uid needs write access.
+const sharedStateMode = 0o644
+
+// healSharedMode restores the shared publication mode on one state file.
+// Legacy writers published 0600 files: a record written by the root watch or
+// a privileged controller run stayed readable only to that uid, so the app
+// saw a permanent read error while `recover` — running privileged — parsed it
+// fine and found nothing to repair. Readers now republish the mode on touch
+// (best-effort, mirroring the lock's self-heal), so any privileged read — the
+// watch's minute tick, a CLI run, an update — heals the legacy record. The
+// bytes are never touched: a valid transaction, including a deferred
+// retirement obligation, is healed and never archived away over a mode drift.
+func healSharedMode(path string) {
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() == sharedStateMode {
+		return
+	}
+	_ = os.Chmod(path, sharedStateMode)
 }
 
 // Archive retires an unreadable record without destroying its bytes: the file
