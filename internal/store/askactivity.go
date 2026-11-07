@@ -113,7 +113,8 @@ func (a *AskActivity) Bind(activityID *string) {
 }
 
 // Discard removes a duplicate question's row. The usage ledger calls it when a
-// reservation was refused before any inference ran.
+// reservation was refused before any inference ran. Like Finish, it must land
+// even when the asking request is already gone.
 func (a *AskActivity) Discard(ctx context.Context) {
 	if a == nil || a.done {
 		return
@@ -122,6 +123,7 @@ func (a *AskActivity) Discard(ctx context.Context) {
 	if !a.Created {
 		return
 	}
+	ctx = context.WithoutCancel(ctx)
 	if _, err := a.store.DB().ExecContext(ctx, "DELETE FROM ai_activity WHERE id = ?", a.ID); err != nil {
 		log.Printf("Unable to discard duplicate Ask AI activity.")
 	}
@@ -129,6 +131,10 @@ func (a *AskActivity) Discard(ctx context.Context) {
 
 // Finish writes the outcome. A refused reservation stays blocked even when Ask
 // AI falls back to retrieval, so a blocked question never looks answered.
+//
+// The outcome is bookkeeping for work that already happened, so it lands even
+// when the asking request's context is cancelled (the viewer closed the page):
+// a row left running would block the question's resend for ever.
 func (a *AskActivity) Finish(ctx context.Context, status string) {
 	if a == nil || a.done {
 		return
@@ -137,6 +143,7 @@ func (a *AskActivity) Finish(ctx context.Context, status string) {
 	if !a.Created {
 		return
 	}
+	ctx = context.WithoutCancel(ctx)
 	final := strings.TrimSpace(status)
 	if final == "" {
 		final = a.Status
