@@ -6,6 +6,7 @@ interface AdminUpdateStatus {
   from_colour?: string | null;
   to_colour?: string | null;
   target_configured?: boolean;
+  target_source?: string | null;
   auto_update?: boolean;
   phase: string;
   reachable: boolean;
@@ -53,7 +54,9 @@ function renderUpdates(data: AdminUpdateStatus) {
     ? ["尚無部署交易", "muted"] as [string, string]
     : (UPDATE_PHASE_LABELS[data.phase] || ["狀態未提供", "muted"]) as [string, string];
   state.append(badge(...phaseLabel),
-    element("p", "inline-note", data.message || "按「檢查最新版」下載並比對映像，檢查不會重啟目前服務。"));
+    element("p", "inline-note", data.message || (bluegreen
+      ? "按「檢查最新版」比對可用的發行版本；檢查不會重啟目前服務。"
+      : "按「檢查最新版」下載並比對映像，檢查不會重啟目前服務。")));
   const fields: Array<[string, string | null] | [string, string | null, boolean]> = [
     ["目前網頁版本", data.app_version], ["目前程式提交", data.build_commit],
     ["執行中映像版本", data.current_version], ["可用映像版本", data.latest_version],
@@ -66,6 +69,11 @@ function renderUpdates(data: AdminUpdateStatus) {
       ["排程自動更新", data.auto_update ? "已啟用" : "已停用"]);
   }
   panel.append(state, fieldDetails(fields));
+  if (bluegreen && !busy && data.latest_version) {
+    panel.append(element("p", "inline-note", data.target_configured
+      ? "更新目標由 VIDORA_DEPLOY_TARGET_IMAGE 固定（tag 或 digest）。"
+      : "可用版本自動取自 GitHub 最新發行版，與排程自動更新同一允許版本集。"));
+  }
   if (!data.reachable) {
     panel.append(element("p", "inline-note", bluegreen
       ? "找不到部署狀態目錄；請確認 VIDORA_DEPLOY_STATE_DIR 與 compose.bluegreen.yaml 的 deploy-state volume 掛載一致。"
@@ -76,9 +84,9 @@ function renderUpdates(data: AdminUpdateStatus) {
   panel.append(element("p", "inline-note", bluegreen
     ? "零中斷更新不會切斷觀看、上傳與登入；舊色排空未完成時會延後退役並保留執行中，不會強制停止。進行中的背景工作由新舊實例依租約接續；切回舊版本不會還原資料庫，切換後的寫入一律保留。"
     : "更新時服務會短暫重連，但不會強制重新整理使用者畫面；更新完成後可自行決定何時刷新，並嘗試保留播放位置與速度。進行中的背景工作仍可能中斷，請先儲存編輯並建立備份；保留資料卷與設定，但切回舊容器不會還原資料庫。"));
-  const check = button(bluegreen ? "檢查狀態" : "檢查最新版",
+  const check = button("檢查最新版",
     (event) => requestDockerUpdate(event.currentTarget as HTMLButtonElement, "check", data), "button secondary");
-  const install = button(bluegreen ? "更新至目標版本" : "更新至最新版",
+  const install = button(bluegreen && data.target_configured ? "更新至目標版本" : "更新至最新版",
     (event) => requestDockerUpdate(event.currentTarget as HTMLButtonElement, "install", data), "button primary");
   check.disabled = !can("updates.write") || !data.reachable || busy || adminState.pending.has("docker-update");
   install.disabled = check.disabled || data.can_update !== true;
@@ -90,7 +98,7 @@ function renderUpdates(data: AdminUpdateStatus) {
     auto.disabled = adminState.pending.has("docker-update");
     actions.append(auto);
   }
-  if (data.phase === "succeeded") actions.append(button("重新載入新版頁面", () => window.VidoraUpdates
+  if (data.phase === "succeeded" || data.phase === "committed") actions.append(button("重新載入新版頁面", () => window.VidoraUpdates
     ? window.VidoraUpdates.refresh() : window.location.reload(), "button secondary"));
   panel.append(actions);
   if (adminState.updateDeadline && Date.now() >= adminState.updateDeadline) {
