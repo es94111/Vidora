@@ -448,6 +448,63 @@ func (s *Service) Revoke(ctx context.Context, scope Scope, shareID, owner string
 	})
 }
 
+// deleteStatements are the share-scoped rows Delete removes explicitly. The
+// foreign keys cascade most of them anyway; the tables without a foreign key
+// (and the management records the owner expects to vanish with the link) have
+// to be swept by hand. Order matters: folder_share_videos writes a "removed"
+// change row while the link still exists, so share_content_changes is swept
+// after it.
+var deleteStatements = []string{
+	"DELETE FROM shared_video_history WHERE share_id = ?",
+	"DELETE FROM share_ai_requests WHERE share_id = ?",
+	"DELETE FROM share_chat_messages WHERE share_id = ?",
+	"DELETE FROM video_watch_events WHERE activity_id IN (SELECT id FROM video_watch_activity WHERE share_id = ?)",
+	"DELETE FROM video_watch_activity WHERE share_id = ?",
+	"DELETE FROM ai_activity_questions WHERE activity_id IN (SELECT id FROM ai_activity WHERE share_id = ?)",
+	"DELETE FROM ai_activity_questions WHERE activity_id IN (SELECT id FROM ai_usage WHERE activity_share_id = ?)",
+	"DELETE FROM ai_activity WHERE share_id = ?",
+	"DELETE FROM folder_share_videos WHERE share_id = ?",
+	"DELETE FROM share_change_deliveries WHERE change_id IN (SELECT id FROM share_content_changes WHERE share_id = ?)",
+	"DELETE FROM share_content_changes WHERE share_id = ?",
+	"DELETE FROM share_challenges WHERE share_id = ?",
+	"DELETE FROM share_daily_views WHERE share_id = ?",
+	"DELETE FROM share_views WHERE share_id = ?",
+}
+
+// Delete permanently removes the link and every record that belongs to it:
+// grants, view statistics and the share-scoped watch/ask history. Unlike Revoke
+// nothing readable is kept, so the operation cannot be undone.
+func (s *Service) Delete(ctx context.Context, scope Scope, shareID, owner string) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
+		_, found, err := queryOne(ctx, tx,
+			"SELECT id FROM video_shares WHERE id = ? AND "+scope.subject()+" = ? AND owner = ?",
+			shareID, scope.value(), owner)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return newError(StatusNotFound, "找不到這個分享連結。")
+		}
+		for _, statement := range deleteStatements {
+			if _, err := tx.ExecContext(ctx, statement, shareID); err != nil {
+				return err
+			}
+		}
+		result, err := tx.ExecContext(ctx,
+			"DELETE FROM video_shares WHERE id = ? AND "+scope.subject()+" = ? AND owner = ?",
+			shareID, scope.value(), owner)
+		if err != nil {
+			return err
+		}
+		if affected, err := result.RowsAffected(); err != nil {
+			return err
+		} else if affected == 0 {
+			return newError(StatusNotFound, "找不到這個分享連結。")
+		}
+		return nil
+	})
+}
+
 // AdminRevoke is vidora.sharing.admin_revoke_share: a full administrator
 // cancels someone else's link, which has to leave a trail in admin_audit.
 //

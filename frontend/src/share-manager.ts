@@ -311,8 +311,11 @@ interface ShareManagerGlobalApi {
       details.append(node("h5", "最近觀看（電子郵件已遮罩）"), recent.children.length ? recent : node("p", "尚無觀看紀錄。"));
       card.append(heading, linkControls(share, scope), generalSettings(share, scope), aiSettings(share, scope), facts, details);
       if (folderMode) card.append(folderSelectionEditor(share, scope), changeHistory(share, scope));
-      if (!share.revoked_at && share.status !== "revoked") {
-        const actions = node("div", undefined, "share-link-actions");
+      const activeLink = !share.revoked_at && share.status !== "revoked";
+      const actions = node("div", undefined, "share-link-actions");
+      const controls: HTMLButtonElement[] = [];
+      const restore = () => { actions.replaceChildren(...controls); };
+      if (activeLink) {
         const revoke = node("button", "取消分享", "share-danger");
         revoke.type = "button";
         revoke.dataset.shareMutation = "true";
@@ -324,13 +327,31 @@ interface ShareManagerGlobalApi {
           confirm.type = cancel.type = "button";
           confirm.dataset.shareMutation = cancel.dataset.shareMutation = "true";
           confirm.addEventListener("click", () => revokeShare(share.id, scope));
-          cancel.addEventListener("click", () => { if (current(scope) && !submitting) { actions.replaceChildren(revoke); revoke.focus(); } });
+          cancel.addEventListener("click", () => { if (current(scope) && !submitting) { restore(); revoke.focus(); } });
           actions.replaceChildren(warning, cancel, confirm);
           cancel.focus();
         });
-        actions.append(revoke);
-        card.append(actions);
+        controls.push(revoke);
       }
+      const remove = node("button", "刪除", "share-danger");
+      remove.type = "button";
+      remove.dataset.shareMutation = "true";
+      remove.addEventListener("click", () => {
+        if (!current(scope) || submitting || loading) return;
+        const stopped = share.status === "active" ? "此連結仍在分享中，刪除後已開啟的播放頁會停止授權；" : "";
+        const warning = node("p", `確定刪除此連結？${stopped}此動作無法復原，觀看統計與相關紀錄會一併刪除。`);
+        const confirm = node("button", "確定刪除", "share-danger");
+        const cancel = node("button", "保留連結");
+        confirm.type = cancel.type = "button";
+        confirm.dataset.shareMutation = cancel.dataset.shareMutation = "true";
+        confirm.addEventListener("click", () => deleteShare(share.id, scope));
+        cancel.addEventListener("click", () => { if (current(scope) && !submitting) { restore(); remove.focus(); } });
+        actions.replaceChildren(warning, cancel, confirm);
+        cancel.focus();
+      });
+      controls.push(remove);
+      restore();
+      card.append(actions);
       list.append(card);
     });
     updateControls();
@@ -966,6 +987,24 @@ interface ShareManagerGlobalApi {
       await refresh(scope);
     } catch (error) {
       if (current(scope)) message("shareManagerError", `取消分享失敗：${(error as Error).message}`);
+    } finally {
+      if (current(scope)) { submitting = false; updateControls(); }
+    }
+  }
+  async function deleteShare(id: string, scope: number) {
+    if (!current(scope) || submitting || loading) return;
+    submitting = true;
+    updateControls();
+    message("shareManagerError", "");
+    try {
+      await api(`${endpoint()}/${encodeURIComponent(id)}?permanent=1`, { method: "DELETE" });
+      if (!current(scope)) return;
+      shares = shares.filter((share) => String(share.id) !== String(id));
+      renderList(scope);
+      message("shareManagerStatus", "已永久刪除分享連結，觀看統計一併移除。");
+      await refresh(scope);
+    } catch (error) {
+      if (current(scope)) message("shareManagerError", `刪除分享連結失敗：${(error as Error).message}`);
     } finally {
       if (current(scope)) { submitting = false; updateControls(); }
     }
