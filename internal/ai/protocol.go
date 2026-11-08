@@ -50,17 +50,25 @@ const (
 // API under /speechtotext/transcriptions:transcribe with word-level
 // timestamps. The streaming name doubles as the Foundry deployment name.
 const (
-	MAIHost               = "services.ai.azure.com"
-	MAIModelMarker        = "mai-transcribe"
-	MAIStreamingMarker    = "streaming"
-	MAITranscriptionModel = "MAI-Transcribe-2-Streaming"
-	MAIRealtimeRoot       = "/mai/v1"
-	MAIRealtimePath       = "/mai/v1/realtime"
-	MAIRealtimeIntent     = "transcription"
-	MAIChunkBytes         = 3200 // 100 ms of 16 kHz mono PCM16.
-	MAISetupTimeout       = 30
-	MAIIdleSeconds        = 5.0
-	MAICollectSeconds     = 300
+	MAIHost = "services.ai.azure.com"
+	// MAISpeechHost is the {region}.api.cognitive.microsoft.com endpoint form,
+	// the regional endpoint Microsoft documents for the Fast Transcription API
+	// (and the endpoint the Azure portal and the speech quickstarts show).
+	MAISpeechHost = "api.cognitive.microsoft.com"
+	// MAICognitiveHost is the {resource}.cognitiveservices.azure.com resource
+	// root, the other endpoint form the Fast Transcription API documents.
+	MAICognitiveHost           = "cognitiveservices.azure.com"
+	MAIModelMarker             = "mai-transcribe"
+	MAIStreamingMarker         = "streaming"
+	MAITranscriptionModel      = "MAI-Transcribe-2-Streaming"
+	MAIBatchTranscriptionModel = "MAI-Transcribe-2"
+	MAIRealtimeRoot            = "/mai/v1"
+	MAIRealtimePath            = "/mai/v1/realtime"
+	MAIRealtimeIntent          = "transcription"
+	MAIChunkBytes              = 3200 // 100 ms of 16 kHz mono PCM16.
+	MAISetupTimeout            = 30
+	MAIIdleSeconds             = 5.0
+	MAICollectSeconds          = 300
 
 	MAIBatchPath       = "/speechtotext/transcriptions:transcribe"
 	MAIBatchAPIVersion = "2025-10-15"
@@ -240,9 +248,25 @@ func IsMeta(baseURL string) bool {
 	return host == MetaHost || strings.HasSuffix(host, "."+MetaHost)
 }
 
-// IsMAI reports whether an address points at a Microsoft Foundry resource,
-// which is where the MAI models are served.
+// IsMAI reports whether an address points at a Microsoft Foundry or Azure
+// Speech resource: Foundry resource roots (services.ai.azure.com), the
+// regional {region}.api.cognitive.microsoft.com endpoints and the
+// {resource}.cognitiveservices.azure.com resource roots. These are the endpoint
+// forms Microsoft documents for the MAI transcription models and the Fast
+// Transcription API behind them, so they take the MAI wire formats instead of
+// the OpenAI ones.
 func IsMAI(baseURL string) bool {
+	host := SplitURL(baseURL).Hostname()
+	return IsMAIRealtime(baseURL) ||
+		host == MAISpeechHost || strings.HasSuffix(host, "."+MAISpeechHost) ||
+		host == MAICognitiveHost || strings.HasSuffix(host, "."+MAICognitiveHost)
+}
+
+// IsMAIRealtime reports whether an address is a Foundry resource root
+// (services.ai.azure.com), where the MAI Realtime API is documented and the
+// streaming model is served. The regional and cognitive-services endpoint
+// forms default to the batch Fast Transcription model instead.
+func IsMAIRealtime(baseURL string) bool {
 	host := SplitURL(baseURL).Hostname()
 	return host == MAIHost || strings.HasSuffix(host, "."+MAIHost)
 }
@@ -454,7 +478,12 @@ func TranscriptionModelDefault(baseURL, protocol string) string {
 		return MetaTranscriptionModel
 	}
 	if IsMAI(baseURL) {
-		return MAITranscriptionModel
+		if IsMAIRealtime(baseURL) {
+			return MAITranscriptionModel
+		}
+		// The Fast Transcription endpoint families answer the batch model,
+		// whose phrases carry real word-level timestamps for captions.
+		return MAIBatchTranscriptionModel
 	}
 	if ResolveProtocol(baseURL, protocol) == "gemini" {
 		return GeminiTranscriptionModel

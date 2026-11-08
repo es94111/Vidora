@@ -630,3 +630,85 @@ func testTranscriptionErr(service *Service, id string) error {
 	_, err := service.TestTranscription(context.Background(), adminStaff, id, "/tmp/audio.wav")
 	return err
 }
+
+func TestListModelsMAIFamilyBuiltIn(t *testing.T) {
+	// A Microsoft speech endpoint answers Fast Transcription instead of an
+	// OpenAI /models catalogue; the picker gets the MAI deployments built in
+	// and no network request is made.
+	service := adminStore(t, map[string]string{})
+	result, err := service.ListModels(context.Background(), adminStaff, map[string]any{
+		"base_url": "https://eastus.api.cognitive.microsoft.com/", "kind": "transcription", "secret": "sk-speech"})
+	if err != nil {
+		t.Fatalf("list models: %v", err)
+	}
+	models := result["models"].([]map[string]any)
+	if len(models) != 3 || result["total"] != 3 || result["other_total"] != 0 {
+		t.Fatalf("counts = %v", result)
+	}
+	wanted := []string{"MAI-Transcribe-2", "MAI-Transcribe-1.5", "MAI-Transcribe-2-Streaming"}
+	for index, model := range models {
+		if model["id"] != wanted[index] || model["label"] != wanted[index] {
+			t.Fatalf("model %d = %v", index, model)
+		}
+	}
+	if len(auditRows(t, service, "service.models")) != 1 {
+		t.Fatal("a model listing must be audited")
+	}
+}
+
+func TestTestServiceMAIBatchEndpoint(t *testing.T) {
+	var path, query, key string
+	server := modelsServer(t, func(writer http.ResponseWriter, request *http.Request) {
+		path, query, key = request.URL.Path, request.URL.RawQuery, request.Header.Get("Ocp-Apim-Subscription-Key")
+		writer.WriteHeader(http.StatusBadRequest)
+	})
+	service := adminStore(t, map[string]string{
+		"VIDORA_TRANSCRIPTION_API_KEY":  "sk-speech",
+		"VIDORA_TRANSCRIPTION_BASE_URL": server.URL,
+		"VIDORA_TRANSCRIPTION_MODEL":    "MAI-Transcribe-2",
+	})
+	result, err := service.TestService(context.Background(), adminStaff, "env-transcription")
+	if err != nil {
+		t.Fatalf("connection test: %v", err)
+	}
+	if result["ok"] != true || !strings.Contains(stringValue(result["message"]), "Fast Transcription") {
+		t.Fatalf("result = %v", result)
+	}
+	if path != "/speechtotext/transcriptions:transcribe" || query != "api-version=2025-10-15" || key != "sk-speech" {
+		t.Fatalf("probe = %q?%q key=%q", path, query, key)
+	}
+	if len(auditRows(t, service, "service.test")) != 1 {
+		t.Fatal("a passing connection test must be audited")
+	}
+
+	blocked := modelsServer(t, func(writer http.ResponseWriter, request *http.Request) {
+		writer.WriteHeader(http.StatusUnauthorized)
+	})
+	service = adminStore(t, map[string]string{
+		"VIDORA_TRANSCRIPTION_API_KEY":  "sk-speech",
+		"VIDORA_TRANSCRIPTION_BASE_URL": blocked.URL,
+		"VIDORA_TRANSCRIPTION_MODEL":    "MAI-Transcribe-2",
+	})
+	message := statusMessage(t, testServiceErr(service, "env-transcription"), 502)
+	if !strings.Contains(message, "供應商回應 401") || !strings.Contains(message, "API Key") {
+		t.Fatalf("message = %q", message)
+	}
+}
+
+func TestTestServiceMAIStreamingNoCatalogue(t *testing.T) {
+	// The streaming model answers on a WebSocket instead of a model catalogue;
+	// the connection test defers to the transcription test without probing.
+	service := adminStore(t, map[string]string{
+		"VIDORA_TRANSCRIPTION_API_KEY":  "sk-speech",
+		"VIDORA_TRANSCRIPTION_BASE_URL": "https://my-resource.services.ai.azure.com",
+		"VIDORA_TRANSCRIPTION_MODEL":    "MAI-Transcribe-2-Streaming",
+	})
+	result, err := service.TestService(context.Background(), adminStaff, "env-transcription")
+	if err != nil {
+		t.Fatalf("connection test: %v", err)
+	}
+	message := stringValue(result["message"])
+	if !strings.Contains(message, "WebSocket") || !strings.Contains(message, "測試轉錄") {
+		t.Fatalf("message = %q", message)
+	}
+}
