@@ -76,3 +76,7 @@ type TranscriptCorrectionFormatError struct {
 }
 
 func (e *TranscriptCorrectionFormatError) Error() string { return e.Message }
+
+// Evidence returns Detail for the job log. The field keeps the name the
+// golden fixtures read, so the accessor needs another one.
+func (e *TranscriptCorrectionFormatError) Evidence() string { return e.Detail }
