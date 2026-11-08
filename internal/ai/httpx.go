@@ -25,6 +25,16 @@ type Doer interface {
 // Sleep waits between retries; tests replace it to keep the retry ladder quick.
 var Sleep = func(delay time.Duration) { time.Sleep(delay) }
 
+// RetryPolicy is one service's configured retry behaviour: at most Retries
+// extra attempts after a refused or never-sent request, waiting WaitSeconds
+// between attempts. A provider-supplied Retry-After still wins, capped at
+// RetryAfterLimitSeconds. The two failure kinds share one count, so "retry 3
+// times" means at most three extra requests however they fail.
+type RetryPolicy struct {
+	Retries     int
+	WaitSeconds int
+}
+
 // HTTPResponse is the part of a response this package keeps: the status, the
 // headers a retry looks at, and the body.
 type HTTPResponse struct {
@@ -159,6 +169,47 @@ func Open(client Doer, request *http.Request, timeoutSeconds float64, retry bool
 		}
 		return response, nil
 	}
+}
+
+// OpenRetry sends a request under a service's configured retry policy: the flat
+// wait the administrator set, at most policy.Retries extra attempts, with the
+// provider's own Retry-After still winning when it names one. Transport
+// failures where no byte left and the throttling statuses share one count.
+func OpenRetry(client Doer, request *http.Request, timeoutSeconds float64, policy RetryPolicy) (HTTPResponse, error) {
+	for retries := 0; ; retries++ {
+		response, err := send(client, request, timeoutSeconds)
+		wait := time.Duration(policy.WaitSeconds) * time.Second
+		if err != nil {
+			if !neverSent(err) || retries >= policy.Retries {
+				return HTTPResponse{}, &PlainError{Message: transportMessage(request.URL.String(), err, timeoutSeconds)}
+			}
+		} else if response.Status >= 400 {
+			if !containsInt(HTTPRetryCodes, response.Status) || retries >= policy.Retries {
+				failure := &PlainError{Message: HTTPErrorText(response.Status), Status: response.Status}
+				if response.Status == http.StatusRequestEntityTooLarge || looksLikeContextOverflow(response.Body) {
+					failure.Overflow = true
+				}
+				return HTTPResponse{}, failure
+			}
+			if after := RetryAfter(response.Header.Get("Retry-After"), string(response.Body)); after != nil {
+				wait = time.Duration(*after * float64(time.Second))
+			}
+		} else {
+			return response, nil
+		}
+		if wait > 0 {
+			Sleep(wait)
+		}
+	}
+}
+
+// openWithRetry picks the retry behaviour for one provider request: the
+// service's configured policy when it has one, the built-in ladder otherwise.
+func openWithRetry(client Doer, request *http.Request, timeoutSeconds float64, policy *RetryPolicy) (HTTPResponse, error) {
+	if policy == nil {
+		return Open(client, request, timeoutSeconds, true)
+	}
+	return OpenRetry(client, request, timeoutSeconds, *policy)
 }
 
 // send performs one attempt, with the timeout applied the way urllib applied

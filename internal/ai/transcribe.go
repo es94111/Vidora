@@ -31,11 +31,25 @@ const (
 var geminiGateways sync.Map
 
 // TranscribeAudio sends one audio clip to the provider and returns its reply
-// shaped like the verbose JSON an OpenAI endpoint produces.
+// shaped like the verbose JSON an OpenAI endpoint produces. The dispatch queues
+// on the model's pacing gate first, so a run of clips takes turns instead of
+// hitting the provider as a burst.
 func TranscribeAudio(ctx context.Context, client Doer, provider Provider, audioPath, language string) (map[string]any, error) {
 	if strings.TrimSpace(provider.APIKey) == "" {
 		return nil, runtimeErrorf("%s", TranscriptionKeyHint)
 	}
+	key := provider.GateKey()
+	if err := Limiter.Wait(ctx, key, provider.Limits); err != nil {
+		return nil, err
+	}
+	reply, err := transcribeAudio(ctx, client, provider, audioPath, language)
+	if err == nil {
+		Limiter.Observe(key, responseTokens(reply))
+	}
+	return reply, err
+}
+
+func transcribeAudio(ctx context.Context, client Doer, provider Provider, audioPath, language string) (map[string]any, error) {
 	baseURL := strings.TrimRight(provider.BaseURL, "/")
 	if TranscriptionProtocol(provider) == "meta" {
 		return metaTranscribe(ctx, client, provider, audioPath, language)
@@ -142,7 +156,7 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 	}
 	request.Header.Set("Authorization", "Bearer "+provider.APIKey)
 	request.Header.Set("Content-Type", writer.FormDataContentType())
-	response, err := Open(client, request, transcriptionTimeoutSeconds, true)
+	response, err := openWithRetry(client, request, transcriptionTimeoutSeconds, provider.Retry)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +224,7 @@ func geminiTranscribe(ctx context.Context, client Doer, provider Provider, audio
 		}
 		request.Header.Set("x-goog-api-key", provider.APIKey)
 		request.Header.Set("Content-Type", "application/json")
-		response, err := Open(client, request, geminiTranscriptionTimeoutSec, true)
+		response, err := openWithRetry(client, request, geminiTranscriptionTimeoutSec, provider.Retry)
 		if err != nil {
 			lastErr = err
 			if index+1 < len(candidates) && httpStatus(err) == http.StatusNotFound {
@@ -295,7 +309,7 @@ func maiBatchTranscribe(ctx context.Context, client Doer, provider Provider, aud
 	}
 	request.Header.Set("Ocp-Apim-Subscription-Key", provider.APIKey)
 	request.Header.Set("Content-Type", writer.FormDataContentType())
-	response, err := Open(client, request, MAIBatchTimeout, true)
+	response, err := openWithRetry(client, request, MAIBatchTimeout, provider.Retry)
 	if err != nil {
 		return nil, err
 	}
@@ -365,7 +379,7 @@ func metaTranscribe(ctx context.Context, client Doer, provider Provider, audioPa
 	}
 	request.Header.Set("Authorization", "Bearer "+provider.APIKey)
 	request.Header.Set("Content-Type", writer.FormDataContentType())
-	response, err := Open(client, request, metaTranscriptionTimeoutSecs, true)
+	response, err := openWithRetry(client, request, metaTranscriptionTimeoutSecs, provider.Retry)
 	if err != nil {
 		return nil, err
 	}
