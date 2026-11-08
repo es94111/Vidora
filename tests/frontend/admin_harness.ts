@@ -194,8 +194,9 @@ const keys = [
   { id: "environment:chat", name: "環境對話金鑰", masked: "已設定", fingerprint: "", enabled: true, read_only: true, source: "environment", service_count: 0, created_at: "", last_used_at: null },
 ];
 const services = [
-  { id: "service-1", name: "主要對話", kind: "chat", base_url: "https://api.example.test/v1", model: "test-model", key_id: "key-1", enabled: true, is_default: true, source: "database", read_only: false, key_available: true, effective: true, retry_count: 2, retry_wait_seconds: 15, rpm: 6, tpm: 50000, rpd: 10, today_requests: 12 },
-  { id: "env-transcription", name: "環境轉錄", kind: "transcription", base_url: "https://voice.example.test/v1", model: "test-voice", key_id: "environment:chat", enabled: true, is_default: true, source: "environment", read_only: true, key_available: true, effective: true, today_requests: 3 },
+  { id: "service-1", name: "主要對話", kind: "chat", base_url: "https://api.example.test/v1", model: "test-model", key_id: "key-1", backup_id: "service-2", backup_name: "備援對話", enabled: true, is_default: true, source: "database", read_only: false, key_available: true, effective: true, retry_count: 2, retry_wait_seconds: 15, rpm: 6, tpm: 50000, rpd: 10, today_requests: 12 },
+  { id: "env-transcription", name: "環境轉錄", kind: "transcription", base_url: "https://voice.example.test/v1", model: "test-voice", key_id: "environment:chat", backup_id: "", backup_name: "", enabled: true, is_default: true, source: "environment", read_only: true, key_available: true, effective: true, today_requests: 3 },
+  { id: "service-2", name: "備援對話", kind: "chat", base_url: "https://backup.example.test/v1", model: "backup-model", key_id: "key-1", backup_id: "", backup_name: "", enabled: true, is_default: false, source: "database", read_only: false, key_available: true, effective: false, retry_count: 3, retry_wait_seconds: 30, rpm: 0, tpm: 0, rpd: 0, today_requests: 0 },
 ];
 const usageTitles: Record<string, string> = { "video-1": "測試影片", "video-2": "另一部影片" };
 const usage = Array.from({ length: 28 }, (_, index) => ({
@@ -1382,12 +1383,14 @@ try {
   assert.match(await text("#pageContent"), /重試 2 次／15 秒 · RPM 6 · TPM 50,000 · RPD 10/, "the service list summarises retry and pacing knobs");
   assert.match(await text("#pageContent"), /今日 12 次（已達 RPD 額度，僅提醒）/, "the advisory RPD figure is flagged once today's count passes it");
   assert.match(await text("#pageContent"), /內建重試 · 不限速 · 今日 3 次/, "environment services show the built-in retry policy");
+  assert.match(await text("#pageContent"), /備援 備援對話/, "the service list names each service's backup");
   keyPaging = true;
   const keyRequestStart = requests.length;
   await clickText("建立自訂設定");
   await waitFor('document.querySelector("#editorDialog").open');
   assert.equal(await text("#editorTitle"), "建立自訂服務設定");
   assert.equal(await cdp.evaluate('document.querySelector("#editor-key_id").options.length'), keys.length + 104);
+  assert.deepEqual(await cdp.evaluate('Array.from(document.querySelector("#editor-backup_id").options, (option) => option.value)'), [""], "a transcription service lists no cross-kind backups");
   assert.equal(requests.slice(keyRequestStart).filter((row) => row.path === "/api/admin/keys").length, 2, "service key selector loads all metadata pages");
   await cdp.evaluate(`(() => { const form = document.querySelector("#editorForm"); form.elements.namedItem("base_url").value = "https://managed.example.test/v1"; form.elements.namedItem("key_id").value = "key-1"; })()`);
   const catalogueStart = requests.length;
@@ -1428,6 +1431,7 @@ try {
   assert.equal(chatRequest.body!.kind, "chat", "the picker re-reads models for the selected service kind");
   assert.match(await text(".model-status"), /適用於對話的模型/);
   assert.equal(await cdp.evaluate('JSON.stringify([...document.querySelectorAll("#editor-model-options optgroup")].map((group) => group.label))'), JSON.stringify(["適用於對話", "其他模型（用途未確認，請自行判斷）"]));
+  assert.deepEqual(await cdp.evaluate('Array.from(document.querySelector("#editor-backup_id").options, (option) => option.value)'), ["", "service-1", "service-2"], "backup options follow the selected service kind");
   await cdp.evaluate(`(() => { const select = document.querySelector("#editor-kind"); select.value = "transcription"; select.dispatchEvent(new Event("change")); })()`);
   await cdp.evaluate(`(() => { const input = document.querySelector("#editor-base_url"); input.value = "https://changed.example.test/v1"; input.dispatchEvent(new Event("input")); })()`);
   assert.equal(await cdp.evaluate('document.querySelector("#editor-model-options").disabled'), true);
@@ -1454,6 +1458,7 @@ try {
   assert.equal(lastMutation("/api/admin/services").body!.kind, "transcription");
   assert.equal(Object.hasOwn(lastMutation("/api/admin/services").body!, "read_only"), false);
   assert.equal(lastMutation("/api/admin/services").body!.protocol, "auto", "protocol defaults to auto");
+  assert.equal(lastMutation("/api/admin/services").body!.backup_id, "", "the backup binding reaches the API");
   assert.deepEqual(
     {
       retry_count: lastMutation("/api/admin/services").body!.retry_count,
@@ -1476,6 +1481,8 @@ try {
   assert.equal(await cdp.evaluate('document.querySelector("#editor-rpm").value'), "6");
   assert.equal(await cdp.evaluate('document.querySelector("#editor-tpm").value'), "50000");
   assert.equal(await cdp.evaluate('document.querySelector("#editor-rpd").value'), "10");
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-backup_id").value'), "service-2", "the editor loads the saved backup service");
+  assert.deepEqual(await cdp.evaluate('Array.from(document.querySelector("#editor-backup_id").options, (option) => option.value)'), ["", "service-2"], "a service cannot back itself up");
   assert.deepEqual(
     await cdp.evaluate('Array.from(document.querySelector("#editor-protocol").options, (option) => option.value)'),
     ["auto", "openai", "gemini", "openai_compatible"],
@@ -1486,9 +1493,11 @@ try {
   assert.equal(await cdp.evaluate('document.querySelector("#editor-retry_count").value'), "3", "new services default to three retries");
   assert.equal(await cdp.evaluate('document.querySelector("#editor-retry_wait_seconds").value'), "30", "new services default to a thirty-second error wait");
   assert.equal(await cdp.evaluate('document.querySelector("#editor-rpm").value'), "0", "new services default to no pacing cap");
-  await submitEditor({ name: "備用服務", base_url: "https://backup.example.test/v1", protocol: "gemini", model: "backup-model", key_id: "key-1", is_default: false });
+  assert.deepEqual(await cdp.evaluate('Array.from(document.querySelector("#editor-backup_id").options, (option) => option.value)'), ["", "service-1", "service-2"], "a new chat service can name any same-kind backup");
+  await submitEditor({ name: "備用服務", base_url: "https://backup.example.test/v1", protocol: "gemini", model: "backup-model", key_id: "key-1", backup_id: "service-1", is_default: false });
   await waitFor('document.querySelector("#confirmDialog").open');
   assert.match(await text("#confirmMessage"), /沒有啟用中的預設服務/);
+  assert.match(await text("#confirmMessage"), /自動改用備援服務/, "the confirmation explains the failover binding");
   await confirm(false);
   await waitFor("!adminState.editorBusy");
   await cdp.evaluate("closeEditor()");

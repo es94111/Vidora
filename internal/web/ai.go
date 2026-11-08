@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -33,15 +35,17 @@ func (s *Server) settings() map[string]string {
 
 // chatProvider resolves the provider one request runs against: a managed
 // service saved in the administrator interface first, then the deployment
-// environment, which always yields a provider (possibly without a key).
+// environment, which always yields a provider (possibly without a key). A
+// managed chain keeps its 備援 services attached so a call that cannot be served
+// switches over automatically.
 func (s *Server) chatProvider(ctx context.Context) (ai.Provider, error) {
 	if s.admin != nil {
-		managed, err := s.admin.ManagedProvider(ctx, "chat")
+		managed, err := s.admin.ManagedProviders(ctx, "chat")
 		if err != nil {
 			return ai.Provider{}, err
 		}
-		if managed != nil {
-			return *managed, nil
+		if len(managed) > 0 {
+			return chainProvider(managed), nil
 		}
 	}
 	return ai.EnvironmentChatProvider(s.settings()), nil
@@ -51,15 +55,23 @@ func (s *Server) chatProvider(ctx context.Context) (ai.Provider, error) {
 // separately from the chat model.
 func (s *Server) transcriptionProvider(ctx context.Context) (ai.Provider, error) {
 	if s.admin != nil {
-		managed, err := s.admin.ManagedProvider(ctx, "transcription")
+		managed, err := s.admin.ManagedProviders(ctx, "transcription")
 		if err != nil {
 			return ai.Provider{}, err
 		}
-		if managed != nil {
-			return *managed, nil
+		if len(managed) > 0 {
+			return chainProvider(managed), nil
 		}
 	}
 	return ai.EnvironmentTranscriptionProvider(s.settings()), nil
+}
+
+// chainProvider promotes a managed chain to the primary provider with its 備援
+// services attached as fallbacks.
+func chainProvider(managed []ai.Provider) ai.Provider {
+	primary := managed[0]
+	primary.Fallbacks = append([]ai.Provider(nil), managed[1:]...)
+	return primary
 }
 
 // UsageProvider converts a resolved provider into the ledger's attribution, for
@@ -84,21 +96,71 @@ func usageProvider(provider ai.Provider) usage.Provider {
 	return attribution
 }
 
+// withFailover runs one AI call against the provider's chain: the 主服務 first,
+// then each 備援 service, switching only when ai.Failover says the service could
+// not serve the call at all and the request context is still alive. Candidates
+// without a key are skipped; missing names the error the caller sees when no
+// candidate could run. When more than one service was tried, the failure keeps
+// the last attempt's classification flags and reports both the primary's and
+// the last backup's message so the switch stays visible.
+func withFailover(ctx context.Context, provider ai.Provider, missing error,
+	attempt func(ai.Provider) (any, error)) (any, error) {
+	var first, last error
+	tried := 0
+	for _, candidate := range provider.Chain() {
+		if strings.TrimSpace(candidate.APIKey) == "" {
+			continue
+		}
+		result, err := attempt(candidate)
+		if err == nil {
+			return result, nil
+		}
+		if first == nil {
+			first = err
+		}
+		last = err
+		tried++
+		if ctx.Err() != nil || !ai.Failover(err) {
+			break
+		}
+	}
+	if tried == 0 {
+		return nil, missing
+	}
+	if tried == 1 {
+		return nil, last
+	}
+	message := "主服務與備援服務都無法使用：" + first.Error()
+	if last.Error() != first.Error() {
+		message += "（備援：" + last.Error() + "）"
+	}
+	combined := &ai.PlainError{Message: message}
+	var plain *ai.PlainError
+	if errors.As(last, &plain) {
+		combined.Status = plain.Status
+		combined.Overflow = plain.Overflow
+		combined.Info = plain.Info
+	}
+	return nil, combined
+}
+
 // complete runs one chat completion inside the usage ledger. The response is
 // captured whole so the provider's own token counts reach the record; only the
-// reply text is handed back to the caller.
+// reply text is handed back to the caller. Each service that answers is charged
+// and recorded on its own, so a failed 主服務 attempt and the 備援 that replaces
+// it both appear in the ledger.
 func (s *Server) complete(ctx context.Context, attribution *usage.Context, provider ai.Provider, messages []ai.Message, jsonMode bool) (string, error) {
 	client := ai.ChatClient{Client: &http.Client{Timeout: providerTimeout}}
-	callback := func() (any, error) {
-		return client.Complete(ctx, provider, messages, jsonMode)
-	}
-	var response any
-	var failure error
-	if s.usage != nil {
-		response, failure = s.usage.Call(ctx, attribution, usageProvider(provider), "chat", callback)
-	} else {
-		response, failure = callback()
-	}
+	response, failure := withFailover(ctx, provider, fmt.Errorf("尚未設定 %s。", ai.ChatKeyHint),
+		func(candidate ai.Provider) (any, error) {
+			callback := func() (any, error) {
+				return client.Complete(ctx, candidate, messages, jsonMode)
+			}
+			if s.usage != nil {
+				return s.usage.Call(ctx, attribution, usageProvider(candidate), "chat", callback)
+			}
+			return callback()
+		})
 	if failure != nil {
 		return "", failure
 	}
@@ -107,6 +169,23 @@ func (s *Server) complete(ctx context.Context, attribution *usage.Context, provi
 		return "", &ai.PlainError{Message: "AI 服務沒有回傳任何回答。"}
 	}
 	return ai.ChatReply(decoded)
+}
+
+// transcribeAudio transcribes one clip against the provider's chain, so speech
+// a service cannot serve is offered to its 備援 before the clip fails.
+func (s *Server) transcribeAudio(ctx context.Context, provider ai.Provider, audioPath, language string) (map[string]any, error) {
+	transcript, failure := withFailover(ctx, provider, fmt.Errorf("尚未設定 %s。", ai.TranscriptionKeyHint),
+		func(candidate ai.Provider) (any, error) {
+			return ai.TranscribeAudio(ctx, s.transcriptionClient(), candidate, audioPath, language)
+		})
+	if failure != nil {
+		return nil, failure
+	}
+	decoded, ok := transcript.(map[string]any)
+	if !ok {
+		return nil, &ai.PlainError{Message: "轉錄服務沒有回傳任何結果。"}
+	}
+	return decoded, nil
 }
 
 // completeFunc is the AI stage signature the summary, translation and chapter

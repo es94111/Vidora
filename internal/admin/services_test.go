@@ -308,7 +308,7 @@ func TestSaveServiceValidation(t *testing.T) {
 	if len(audits) != 2 {
 		t.Fatalf("audits = %v", audits)
 	}
-	if audits[0]["detail"] != `{"kind": "chat", "protocol": "auto", "enabled": true, "is_default": true, "key_id": "environment:chat", "retry_count": 3, "retry_wait_seconds": 30, "rpm": 0, "tpm": 0, "rpd": 0}` {
+	if audits[0]["detail"] != `{"kind": "chat", "protocol": "auto", "enabled": true, "is_default": true, "key_id": "environment:chat", "backup_id": "", "retry_count": 3, "retry_wait_seconds": 30, "rpm": 0, "tpm": 0, "rpd": 0}` {
 		t.Fatalf("audit detail = %v", audits[0]["detail"])
 	}
 }
@@ -321,6 +321,100 @@ func deleteServiceErr(service *Service, id string) error {
 func saveServiceErr(service *Service, payload map[string]any, id *string) error {
 	_, err := service.SaveService(context.Background(), adminStaff, payload, id)
 	return err
+}
+
+// TestServiceBackupBinding pins the 備援 contract: the binding must exist,
+// share the service kind, never loop, and produce the failover chain in saved
+// order; deleting a backup clears every reference to it.
+func TestServiceBackupBinding(t *testing.T) {
+	service := adminStore(t, map[string]string{"VIDORA_CHAT_API_KEY": adminSecret})
+	ctx := context.Background()
+	primaryKey, err := service.SaveKey(ctx, adminStaff, map[string]any{"name": "Primary key", "secret": "sk-primary-1"}, nil)
+	if err != nil {
+		t.Fatalf("save primary key: %v", err)
+	}
+	backupKey, err := service.SaveKey(ctx, adminStaff, map[string]any{"name": "Backup key", "secret": "sk-backup-1"}, nil)
+	if err != nil {
+		t.Fatalf("save backup key: %v", err)
+	}
+	primary, err := service.SaveService(ctx, adminStaff, map[string]any{
+		"name": "Primary", "kind": "chat", "base_url": "https://primary.example.test/v1",
+		"model": "m", "key_id": stringValue(primaryKey["id"]), "is_default": true}, nil)
+	if err != nil {
+		t.Fatalf("save primary: %v", err)
+	}
+	backup, err := service.SaveService(ctx, adminStaff, map[string]any{
+		"name": "Backup", "kind": "chat", "base_url": "https://backup.example.test/v1",
+		"model": "m", "key_id": stringValue(backupKey["id"])}, nil)
+	if err != nil {
+		t.Fatalf("save backup: %v", err)
+	}
+	voice, err := service.SaveService(ctx, adminStaff, map[string]any{
+		"name": "Voice", "kind": "transcription", "base_url": "https://voice.example.test/v1",
+		"model": "whisper-1", "key_id": stringValue(primaryKey["id"])}, nil)
+	if err != nil {
+		t.Fatalf("save voice: %v", err)
+	}
+	primaryID, backupID, voiceID := stringValue(primary["id"]), stringValue(backup["id"]), stringValue(voice["id"])
+
+	if message := statusMessage(t, saveServiceErr(service, map[string]any{"backup_id": "missing"}, ptr(primaryID)), 400); !strings.Contains(message, "請選擇存在的備援服務") {
+		t.Fatalf("missing backup message = %q", message)
+	}
+	if message := statusMessage(t, saveServiceErr(service, map[string]any{"backup_id": primaryID}, ptr(primaryID)), 400); !strings.Contains(message, "不能是服務自己") {
+		t.Fatalf("self backup message = %q", message)
+	}
+	if message := statusMessage(t, saveServiceErr(service, map[string]any{"backup_id": voiceID}, ptr(primaryID)), 400); !strings.Contains(message, "服務類型相同") {
+		t.Fatalf("kind message = %q", message)
+	}
+	if err := saveServiceErr(service, map[string]any{"backup_id": backupID}, ptr(primaryID)); err != nil {
+		t.Fatalf("bind backup: %v", err)
+	}
+	if message := statusMessage(t, saveServiceErr(service, map[string]any{"backup_id": primaryID}, ptr(backupID)), 400); !strings.Contains(message, "循環") {
+		t.Fatalf("cycle message = %q", message)
+	}
+
+	providers, err := service.ManagedProviders(ctx, "chat")
+	if err != nil || len(providers) != 2 {
+		t.Fatalf("chain = %v, %v", providers, err)
+	}
+	if providers[0].ServiceID != primaryID || providers[1].ServiceID != backupID {
+		t.Fatalf("chain order = %s -> %s", providers[0].ServiceID, providers[1].ServiceID)
+	}
+	if providers[0].APIKey != "sk-primary-1" || providers[1].APIKey != "sk-backup-1" {
+		t.Fatalf("chain keys = %q, %q", providers[0].APIKey, providers[1].APIKey)
+	}
+
+	result, err := service.ListServices(ctx, map[string]string{})
+	if err != nil {
+		t.Fatalf("list services: %v", err)
+	}
+	for _, item := range result["items"].([]map[string]any) {
+		if stringValue(item["id"]) == primaryID && stringValue(item["backup_name"]) != "Backup" {
+			t.Fatalf("backup_name = %v, want Backup", item["backup_name"])
+		}
+	}
+
+	// A disabled 備援 drops out of the chain but keeps its binding.
+	if err := saveServiceErr(service, map[string]any{"enabled": false}, ptr(backupID)); err != nil {
+		t.Fatalf("disable backup: %v", err)
+	}
+	providers, err = service.ManagedProviders(ctx, "chat")
+	if err != nil || len(providers) != 1 {
+		t.Fatalf("disabled chain = %v, %v", providers, err)
+	}
+	if err := saveServiceErr(service, map[string]any{"enabled": true}, ptr(backupID)); err != nil {
+		t.Fatalf("enable backup: %v", err)
+	}
+
+	// Deleting the backup clears the binding so failover never walks onto a
+	// missing row.
+	if _, err := service.DeleteService(ctx, adminStaff, backupID); err != nil {
+		t.Fatalf("delete backup: %v", err)
+	}
+	rows, err := queryMaps(ctx, service.Store.DB(), "SELECT backup_id FROM ai_services WHERE id = ?", primaryID)
+	if err != nil || len(rows) != 1 || stringValue(rows[0]["backup_id"]) != "" {
+		t.Fatalf("cleared binding = %v, %v", rows, err)
+	}
 }
 
 func modelsServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {

@@ -138,11 +138,11 @@ func (s *Service) Health(ctx context.Context, options HealthOptions) (map[string
 }
 
 func (s *Service) providerReady(ctx context.Context, kind string) bool {
-	provider, err := s.ManagedProvider(ctx, kind)
+	providers, err := s.ManagedProviders(ctx, kind)
 	if err != nil {
 		return false
 	}
-	if provider == nil {
+	if len(providers) == 0 {
 		if kind == "transcription" {
 			value := ai.EnvironmentTranscriptionProvider(s.Environment)
 			return ai.HasAPIKey(value)
@@ -150,7 +150,13 @@ func (s *Service) providerReady(ctx context.Context, kind string) bool {
 		value := ai.EnvironmentChatProvider(s.Environment)
 		return ai.HasAPIKey(value)
 	}
-	return ai.HasAPIKey(*provider)
+	// A keyed 備援 keeps the capability ready while the primary recovers.
+	for _, provider := range providers {
+		if provider.APIKey != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func status(ok bool, failure string) string {
