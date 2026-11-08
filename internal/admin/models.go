@@ -277,6 +277,71 @@ func publicModel(model map[string]any) map[string]any {
 	}
 }
 
+// maiModelCatalogue is the model list a Microsoft Foundry or Azure speech
+// endpoint serves. Those resources answer Fast Transcription and the MAI
+// Realtime API instead of an OpenAI /models catalogue, so the picker shows the
+// MAI deployments Vidora drives.
+func maiModelCatalogue() []map[string]any {
+	entries := []struct {
+		id      string
+		methods []string
+	}{
+		{ai.MAIBatchTranscriptionModel, []string{"transcribe"}},
+		{"MAI-Transcribe-1.5", []string{"transcribe"}},
+		{ai.MAITranscriptionModel, []string{"realtime"}},
+	}
+	models := make([]map[string]any, 0, len(entries))
+	for _, entry := range entries {
+		models = append(models, map[string]any{
+			"id": entry.id, "label": entry.id, "methods": entry.methods,
+			"role": ModelRole(entry.id, entry.methods),
+		})
+	}
+	return models
+}
+
+// testMAIBatchEndpoint checks a Fast Transcription endpoint the way the API
+// authenticates: an empty request carries no audio, so a valid key passes
+// authentication and the empty body is refused with a 4xx answer — proving the
+// URL routes and the key is accepted without running inference or being billed.
+func (s *Service) testMAIBatchEndpoint(ctx context.Context, actor, baseURL, key, serviceID string,
+	start time.Time) (map[string]any, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, ai.MAIBatchURL(baseURL), nil)
+	if err != nil {
+		return nil, New(502, "MAI 轉錄服務位址無法解析。")
+	}
+	request.Header.Set("Ocp-Apim-Subscription-Key", key)
+	response, err := s.modelListClient().Do(request)
+	if err != nil {
+		detail := providerFailureDetail(err, baseURL, "auto")
+		_ = Audit(ctx, s.Store.DB(), actor, "service.test_failed", serviceID, "")
+		return nil, New(502, "無法連線 Fast Transcription 端點"+detail+"，請檢查服務網址、金鑰與伺服器網路；未送出推論請求。")
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, modelListResponseLimit))
+	status := response.StatusCode
+	reached := (status >= 200 && status < 300) ||
+		(status >= 400 && status < 500 && status != http.StatusUnauthorized &&
+			status != http.StatusForbidden && status != http.StatusNotFound)
+	if !reached {
+		_ = Audit(ctx, s.Store.DB(), actor, "service.test_failed", serviceID, "")
+		message := fmt.Sprintf("Fast Transcription 端點檢查失敗（供應商回應 %d）；供應商回應內容未保存。", status)
+		switch status {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			message += ai.AuthFailureHint
+		case http.StatusNotFound:
+			message += "請確認服務網址為資源根網址（https://<resource>.cognitiveservices.azure.com）" +
+				"或區域端點（https://<region>.api.cognitive.microsoft.com）。"
+		}
+		return nil, New(502, message)
+	}
+	_ = Audit(ctx, s.Store.DB(), actor, "service.test", serviceID, "")
+	return map[string]any{
+		"ok": true, "message": "Fast Transcription 端點與金鑰檢查成功；轉錄推論請使用「測試轉錄」。",
+		"latency_ms": int(time.Since(start).Milliseconds()),
+	}, nil
+}
+
 func modelsEndpoint(baseURL, protocol, key string) (string, http.Header) {
 	headers := http.Header{}
 	if ai.ResolveProtocol(baseURL, protocol) == "gemini" {
@@ -405,28 +470,36 @@ func (s *Service) ListModels(ctx context.Context, actor string, payload map[stri
 		return nil, New(409, "此服務尚無可用金鑰。")
 	}
 	wireProtocol := ai.ResolveProtocol(baseURL, protocol)
-	url, headers := modelsEndpoint(baseURL, protocol, key)
 	start := time.Now()
-	body, err := s.readModelBody(ctx, url, headers)
-	if err != nil {
-		var adminErr *Error
-		if errors.As(err, &adminErr) {
+	models := []map[string]any{}
+	if kind == transcriptionKind && ai.TranscriptionProtocol(ai.Provider{BaseURL: baseURL, Protocol: protocol}) == "mai" {
+		// Microsoft Foundry and Azure speech endpoints answer Fast
+		// Transcription instead of an OpenAI /models catalogue, so the picker
+		// shows the MAI deployments Vidora drives without probing the network.
+		models = maiModelCatalogue()
+	} else {
+		url, headers := modelsEndpoint(baseURL, protocol, key)
+		body, err := s.readModelBody(ctx, url, headers)
+		if err != nil {
+			var adminErr *Error
+			if errors.As(err, &adminErr) {
+				_ = Audit(ctx, s.Store.DB(), actor, "service.models_failed", target, "")
+				return nil, err
+			}
+			detail := providerFailureDetail(err, baseURL, protocol)
+			_ = Audit(ctx, s.Store.DB(), actor, "service.models_failed", target, "")
+			return nil, New(502, "無法讀取供應商模型清單"+detail+"，請檢查網址、金鑰與伺服器網路。")
+		}
+		var data any
+		if err := json.Unmarshal(body, &data); err != nil {
+			_ = Audit(ctx, s.Store.DB(), actor, "service.models_failed", target, "")
+			return nil, New(502, "供應商模型清單格式無法解析。")
+		}
+		models, err = ParseModels(data, wireProtocol)
+		if err != nil {
 			_ = Audit(ctx, s.Store.DB(), actor, "service.models_failed", target, "")
 			return nil, err
 		}
-		detail := providerFailureDetail(err, baseURL, protocol)
-		_ = Audit(ctx, s.Store.DB(), actor, "service.models_failed", target, "")
-		return nil, New(502, "無法讀取供應商模型清單"+detail+"，請檢查網址、金鑰與伺服器網路。")
-	}
-	var data any
-	if err := json.Unmarshal(body, &data); err != nil {
-		_ = Audit(ctx, s.Store.DB(), actor, "service.models_failed", target, "")
-		return nil, New(502, "供應商模型清單格式無法解析。")
-	}
-	models, err := ParseModels(data, wireProtocol)
-	if err != nil {
-		_ = Audit(ctx, s.Store.DB(), actor, "service.models_failed", target, "")
-		return nil, err
 	}
 	elapsed := int(time.Since(start).Milliseconds())
 	recommended := []map[string]any{}
@@ -640,8 +713,25 @@ func (s *Service) TestService(ctx context.Context, actor, serviceID string) (map
 	if key == "" {
 		return nil, New(409, "此服務尚無可用金鑰。")
 	}
-	url, headers := modelsEndpoint(baseURL, protocol, key)
 	start := time.Now()
+	if kind == transcriptionKind &&
+		ai.TranscriptionProtocol(ai.Provider{BaseURL: baseURL, Protocol: protocol, Model: model}) == "mai" {
+		effective := strings.TrimSpace(model)
+		if effective == "" {
+			effective = ai.TranscriptionModelDefault(baseURL, protocol)
+		}
+		if ai.IsMAIBatchModel(effective) {
+			return s.testMAIBatchEndpoint(ctx, actor, baseURL, key, serviceID, start)
+		}
+		// The streaming model answers on a WebSocket instead of a model
+		// catalogue; the transcription test drives that path for real.
+		_ = Audit(ctx, s.Store.DB(), actor, "service.test", serviceID, "")
+		return map[string]any{
+			"ok": true, "message": "MAI 串流轉錄以 WebSocket 串流，無模型清單可讀取；連線與推論請使用「測試轉錄」驗證。",
+			"latency_ms": int(time.Since(start).Milliseconds()),
+		}, nil
+	}
+	url, headers := modelsEndpoint(baseURL, protocol, key)
 	if _, err := s.readModelBody(ctx, url, headers); err != nil {
 		var adminErr *Error
 		if errors.As(err, &adminErr) {

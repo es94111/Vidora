@@ -80,7 +80,9 @@
       "mai_batch_api_version": "2025-10-15",
       "mai_batch_path": "/speechtotext/transcriptions:transcribe",
       "mai_batch_timeout": 300,
+      "mai_batch_transcription_model": "MAI-Transcribe-2",
       "mai_chunk_bytes": 3200,
+      "mai_cognitive_host": "cognitiveservices.azure.com",
       "mai_commit_max_seconds": 8.0,
       "mai_commit_silence_seconds": 0.45,
       "mai_host": "services.ai.azure.com",
@@ -150,6 +152,7 @@
       },
       "mai_realtime_path": "/mai/v1/realtime",
       "mai_silence_peak": 519,
+      "mai_speech_host": "api.cognitive.microsoft.com",
       "mai_transcription_model": "MAI-Transcribe-2-Streaming",
       "meta_asr_path": "/asr/transcribe",
       "meta_language_names": {
@@ -1666,6 +1669,36 @@
         "transcription": {
           "value": "MAI-Transcribe-2-Streaming"
         }
+      },
+      {
+        "base_url": "https://eastus.api.cognitive.microsoft.com/",
+        "chat": {
+          "value": "gpt-4o-mini"
+        },
+        "protocol": "auto",
+        "transcription": {
+          "value": "MAI-Transcribe-2"
+        }
+      },
+      {
+        "base_url": "https://my-resource.cognitiveservices.azure.com",
+        "chat": {
+          "value": "gpt-4o-mini"
+        },
+        "protocol": "auto",
+        "transcription": {
+          "value": "MAI-Transcribe-2"
+        }
+      },
+      {
+        "base_url": "https://eastus.api.cognitive.microsoft.com/",
+        "chat": {
+          "value": "gpt-4o-mini"
+        },
+        "protocol": "openai",
+        "transcription": {
+          "value": "whisper-1"
+        }
       }
     ],
     "environment": [
@@ -2344,6 +2377,36 @@
       },
       {
         "base_url": "https://my-resource.services.ai.azure.com.evil.test/v1",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "base_url": "https://eastus.api.cognitive.microsoft.com",
+        "outcome": {
+          "value": true
+        }
+      },
+      {
+        "base_url": "https://eastus.api.cognitive.microsoft.com/",
+        "outcome": {
+          "value": true
+        }
+      },
+      {
+        "base_url": "https://my-resource.cognitiveservices.azure.com",
+        "outcome": {
+          "value": true
+        }
+      },
+      {
+        "base_url": "https://eastus.api.cognitive.microsoft.com.evil.test",
+        "outcome": {
+          "value": false
+        }
+      },
+      {
+        "base_url": "https://my-resource.cognitiveservices.azure.com.evil.test",
         "outcome": {
           "value": false
         }
@@ -8929,6 +8992,30 @@
           "value": "openai"
         },
         "protocol": "openai"
+      },
+      {
+        "base_url": "https://eastus.api.cognitive.microsoft.com/",
+        "model": "",
+        "outcome": {
+          "value": "mai"
+        },
+        "protocol": "auto"
+      },
+      {
+        "base_url": "https://my-resource.cognitiveservices.azure.com",
+        "model": "",
+        "outcome": {
+          "value": "mai"
+        },
+        "protocol": null
+      },
+      {
+        "base_url": "https://eastus.api.cognitive.microsoft.com/",
+        "model": "whisper-1",
+        "outcome": {
+          "value": "openai"
+        },
+        "protocol": "auto"
       }
     ],
     "translate": {

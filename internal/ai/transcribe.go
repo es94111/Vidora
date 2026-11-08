@@ -41,6 +41,12 @@ func TranscribeAudio(ctx context.Context, client Doer, provider Provider, audioP
 		return metaTranscribe(ctx, client, provider, audioPath, language)
 	}
 	if TranscriptionProtocol(provider) == "mai" {
+		if strings.TrimSpace(provider.Model) == "" {
+			// The model doubles as the deployment name: a service saved
+			// without one resolves the endpoint family's default so the
+			// request still names a model the API accepts.
+			provider.Model = TranscriptionModelDefault(provider.BaseURL, provider.Protocol)
+		}
 		if IsMAIBatchModel(provider.Model) {
 			return maiBatchTranscribe(ctx, client, provider, audioPath, language)
 		}

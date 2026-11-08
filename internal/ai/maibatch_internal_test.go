@@ -269,3 +269,62 @@ func TestMAIBatchDefinitionShape(t *testing.T) {
 		t.Fatalf("locales = %#v", record.definition["locales"])
 	}
 }
+
+// forwardingDoer sends the request to a fake API instead of the provider host,
+// so a test can pin the request built for a real endpoint family without
+// touching the network.
+type forwardingDoer struct {
+	scheme string
+	host   string
+	client Doer
+}
+
+func (d forwardingDoer) Do(request *http.Request) (*http.Response, error) {
+	clone := request.Clone(request.Context())
+	clone.URL.Scheme = d.scheme
+	clone.URL.Host = d.host
+	return d.client.Do(clone)
+}
+
+// TestMAIBatchDefaultModelOnSpeechEndpoint pins the regional Azure speech
+// endpoint the portal and the speech quickstarts show
+// (https://{region}.api.cognitive.microsoft.com/): a service saved without a
+// model must reach the Fast Transcription API with the batch model named,
+// instead of falling to the OpenAI audio endpoint that answers 404 there.
+func TestMAIBatchDefaultModelOnSpeechEndpoint(t *testing.T) {
+	server, record := startMAIBatchServer(t, map[string]any{
+		"combinedPhrases": []any{map[string]any{"text": "Hello there world"}},
+		"phrases": []any{
+			map[string]any{"offsetMilliseconds": 0, "durationMilliseconds": 2000, "text": "Hello there world"},
+		},
+	})
+	parts := SplitURL(server.URL)
+	client := forwardingDoer{scheme: parts.Scheme, host: parts.Netloc, client: http.DefaultClient}
+
+	result, err := TranscribeAudio(context.Background(), client,
+		Provider{APIKey: "speech-key", BaseURL: "https://eastus.api.cognitive.microsoft.com/"},
+		maiWAV(t, maiFrames(2, true)), "")
+	if err != nil {
+		t.Fatalf("transcribe: %v", err)
+	}
+	if text := pyTextOrEmpty(result["text"]); text != "Hello there world" {
+		t.Fatalf("text = %q", text)
+	}
+	if record.path != MAIBatchPath {
+		t.Fatalf("path = %q", record.path)
+	}
+	if record.query != "api-version=2025-10-15" {
+		t.Fatalf("query = %q", record.query)
+	}
+	if record.key != "speech-key" {
+		t.Fatalf("key header = %q", record.key)
+	}
+	enhanced, _ := record.definition["enhancedMode"].(map[string]any)
+	if enhanced["enabled"] != true || enhanced["model"] != "MAI-Transcribe-2" {
+		t.Fatalf("enhancedMode = %#v", enhanced)
+	}
+	options, _ := enhanced["modelOptions"].(map[string]any)
+	if options["timestamps"] != "word" {
+		t.Fatalf("modelOptions = %#v", options)
+	}
+}
