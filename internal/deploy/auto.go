@@ -12,43 +12,15 @@ import (
 // script refuses to run without it — enabling automation is always a
 // deliberate act, disabling falls back to one-click updates immediately.
 
-// SetAutoUpdate flips the switch atomically.
+// SetAutoUpdate flips the switch with one lock-serialised write of the shared
+// 0666 marker (pre-created by EnsureSharedState, so both the root keeper and
+// the app's `vidora` user can publish it).
 func SetAutoUpdate(stateDir string, enabled bool) error {
-	healSharedDir(stateDir)
-	if err := os.MkdirAll(stateDir, 0o755); err != nil {
-		return err
-	}
-	value := "0\n"
+	value := []byte("0\n")
 	if enabled {
-		value = "1\n"
+		value = []byte("1\n")
 	}
-	path := filepath.Join(stateDir, "auto-update.enabled")
-	temp, err := os.CreateTemp(stateDir, ".auto-update-*")
-	if err != nil {
-		return err
-	}
-	tempName := temp.Name()
-	// Readable across the uids that share the state volume (the root recovery
-	// watch and the app's `vidora` user).
-	if err := temp.Chmod(sharedStateMode); err != nil {
-		temp.Close()
-		os.Remove(tempName)
-		return err
-	}
-	if _, err := temp.WriteString(value); err != nil {
-		temp.Close()
-		os.Remove(tempName)
-		return err
-	}
-	if err := temp.Close(); err != nil {
-		os.Remove(tempName)
-		return err
-	}
-	if err := os.Rename(tempName, path); err != nil {
-		os.Remove(tempName)
-		return err
-	}
-	return nil
+	return writeSharedState(stateDir, "auto-update.enabled", value)
 }
 
 // AutoUpdateEnabled reports whether the schedule may act. A missing marker is

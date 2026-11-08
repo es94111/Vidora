@@ -96,9 +96,24 @@ func usageProvider(provider ai.Provider) usage.Provider {
 	return attribution
 }
 
+// reservationRefused marks a failure the usage ledger raised before the model
+// call ran — quota, a disabled account, share dedup — which answers the whole
+// question and must not switch to a 備援 service. The wrapped error keeps its
+// type so the response mapping still sees the refusal's status.
+type reservationRefused struct{ err error }
+
+func (r reservationRefused) Error() string { return r.err.Error() }
+func (r reservationRefused) Unwrap() error { return r.err }
+
+func isReservationRefusal(err error) bool {
+	var refused reservationRefused
+	return errors.As(err, &refused)
+}
+
 // withFailover runs one AI call against the provider's chain: the 主服務 first,
 // then each 備援 service, switching only when ai.Failover says the service could
-// not serve the call at all and the request context is still alive. Candidates
+// not serve the call at all and the request context is still alive. A ledger
+// refusal of the question itself stops the walk immediately. Candidates
 // without a key are skipped; missing names the error the caller sees when no
 // candidate could run. When more than one service was tried, the failure keeps
 // the last attempt's classification flags and reports both the primary's and
@@ -120,7 +135,7 @@ func withFailover(ctx context.Context, provider ai.Provider, missing error,
 		}
 		last = err
 		tried++
-		if ctx.Err() != nil || !ai.Failover(err) {
+		if ctx.Err() != nil || isReservationRefusal(err) || !ai.Failover(err) {
 			break
 		}
 	}
@@ -148,18 +163,52 @@ func withFailover(ctx context.Context, provider ai.Provider, missing error,
 // captured whole so the provider's own token counts reach the record; only the
 // reply text is handed back to the caller. Each service that answers is charged
 // and recorded on its own, so a failed 主服務 attempt and the 備援 that replaces
-// it both appear in the ledger.
+// it both appear in the ledger — while the question's quota and share claim are
+// charged exactly once.
 func (s *Server) complete(ctx context.Context, attribution *usage.Context, provider ai.Provider, messages []ai.Message, jsonMode bool) (string, error) {
+	return s.completeAttempt(ctx, attribution, provider, messages, jsonMode, false)
+}
+
+// completeAttempt is complete with follow-up semantics: a retry of the same
+// logical call (the shortened-prompt retry) shares the first attempt's charge.
+func (s *Server) completeAttempt(ctx context.Context, attribution *usage.Context, provider ai.Provider, messages []ai.Message, jsonMode bool, followUp bool) (string, error) {
 	client := ai.ChatClient{Client: &http.Client{Timeout: providerTimeout}}
+	chargedQuestion := false
 	response, failure := withFailover(ctx, provider, fmt.Errorf("尚未設定 %s。", ai.ChatKeyHint),
 		func(candidate ai.Provider) (any, error) {
+			ran := false
 			callback := func() (any, error) {
+				ran = true
 				return client.Complete(ctx, candidate, messages, jsonMode)
 			}
-			if s.usage != nil {
-				return s.usage.Call(ctx, attribution, usageProvider(candidate), "chat", callback)
+			record := func() (any, error) {
+				if s.usage != nil {
+					return s.usage.Call(ctx, attribution, usageProvider(candidate), "chat", callback)
+				}
+				return callback()
 			}
-			return callback()
+			recordFollowUp := func() (any, error) {
+				if s.usage != nil {
+					return s.usage.CallFollowUp(ctx, attribution, usageProvider(candidate), "chat", callback)
+				}
+				return callback()
+			}
+			var result any
+			var err error
+			if followUp || chargedQuestion {
+				result, err = recordFollowUp()
+			} else {
+				result, err = record()
+				if ran {
+					chargedQuestion = true
+				}
+			}
+			if err != nil && !ran {
+				// The ledger refused the question itself (quota, disabled
+				// account, share dedup) before any service ran.
+				return nil, reservationRefused{err}
+			}
+			return result, err
 		})
 	if failure != nil {
 		return "", failure

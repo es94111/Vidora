@@ -45,10 +45,11 @@ func (r *Request) Live() bool {
 	return r.Status == RequestPending || r.Status == RequestRunning
 }
 
-// SaveRequest publishes the request document atomically (temp file, fsync,
-// rename), so an interruption leaves either the previous or the new record.
+// SaveRequest publishes the request document with one lock-serialised write,
+// so the app's queue writes and the keeper's settles never interleave across
+// uids. The file itself is pre-created 0666 by EnsureSharedState, so the
+// unprivileged app needs no directory write access.
 func SaveRequest(stateDir string, request *Request) error {
-	healSharedDir(stateDir)
 	if request.Status == "" {
 		request.Status = RequestPending
 	}
@@ -56,33 +57,7 @@ func SaveRequest(stateDir string, request *Request) error {
 	if err != nil {
 		return fmt.Errorf("更新請求無法編碼：%w", err)
 	}
-	temp, err := os.CreateTemp(stateDir, ".deploy-request-*")
-	if err != nil {
-		return fmt.Errorf("更新請求無法寫入：%w", err)
-	}
-	tempName := temp.Name()
-	// Readable across the uids that share the state volume (the root keeper
-	// and the app's `vidora` user); later writers replace via rename.
-	if err := temp.Chmod(sharedStateMode); err != nil {
-		temp.Close()
-		os.Remove(tempName)
-		return err
-	}
-	if _, err := temp.Write(raw); err != nil {
-		temp.Close()
-		os.Remove(tempName)
-		return err
-	}
-	if err := temp.Close(); err != nil {
-		os.Remove(tempName)
-		return err
-	}
-	if err := os.Rename(tempName, filepath.Join(stateDir, RequestFileName)); err != nil {
-		os.Remove(tempName)
-		return err
-	}
-	syncDir(stateDir)
-	return nil
+	return writeSharedState(stateDir, RequestFileName, raw)
 }
 
 // ReadRequest reads the request document. A missing or empty file records no
@@ -90,7 +65,6 @@ func SaveRequest(stateDir string, request *Request) error {
 // guessed request.
 func ReadRequest(stateDir string) (*Request, error) {
 	path := filepath.Join(stateDir, RequestFileName)
-	healSharedMode(path)
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -106,6 +80,56 @@ func ReadRequest(stateDir string) (*Request, error) {
 		return nil, fmt.Errorf("更新請求紀錄無法解析：%w", err)
 	}
 	return request, nil
+}
+
+// sharedWritableMode is the publication mode of the state files the
+// unprivileged app writes beside the root keeper: the update request and the
+// auto-update switch. The keeper pre-creates them so the app never needs
+// directory write access — the state directory stays root-owned, keeping
+// deploy-journal.json a root-written record the app cannot forge.
+const sharedWritableMode = 0o666
+
+// sharedStateFiles are the state documents both uids write.
+var sharedStateFiles = []string{RequestFileName, "auto-update.enabled", "deploy.lock"}
+
+// EnsureSharedState pre-creates the cross-uid writable state files and heals
+// their modes. The keeper calls it every tick; until it has run once, an
+// app-side write answers an error instead of creating anything.
+func EnsureSharedState(stateDir string) {
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		return
+	}
+	for _, name := range sharedStateFiles {
+		path := filepath.Join(stateDir, name)
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, sharedWritableMode)
+		if err != nil {
+			continue
+		}
+		_ = file.Chmod(sharedWritableMode)
+		file.Close()
+	}
+}
+
+// writeSharedState replaces one shared state file with a single write,
+// serialised across uids by the deployment lock so the app's queue writes and
+// the keeper's settles never interleave. Readers treat the brief truncate
+// window as "not yet written"; every write is one small buffer.
+func writeSharedState(stateDir, name string, raw []byte) error {
+	release, err := NewLock(stateDir).Acquire()
+	if err != nil {
+		return err
+	}
+	defer release()
+	file, err := os.OpenFile(filepath.Join(stateDir, name), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, sharedWritableMode)
+	if err != nil {
+		return err
+	}
+	_ = file.Chmod(sharedWritableMode)
+	if _, err := file.Write(raw); err != nil {
+		file.Close()
+		return err
+	}
+	return file.Close()
 }
 
 // The keeper-side admission rule mirrors the schedule's (admin/deploy_release):

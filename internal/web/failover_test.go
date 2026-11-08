@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -131,3 +133,28 @@ func TestCompleteWithoutAnyKeyNamesTheMissingSetting(t *testing.T) {
 		t.Fatalf("primary hits = %d, want 0", primary.hits.Load())
 	}
 }
+
+// A ledger refusal of the question itself (quota, disabled account, share
+// dedup) answers the whole question: the walk stops and the refusal reaches
+// the caller with its own message instead of a misleading failover verdict.
+func TestWithFailoverStopsOnReservationRefusal(t *testing.T) {
+	provider := ai.Provider{APIKey: "sk-primary",
+		Fallbacks: []ai.Provider{{APIKey: "sk-backup"}}}
+	calls := 0
+	_, err := withFailover(context.Background(), provider, errMissing,
+		func(ai.Provider) (any, error) {
+			calls++
+			return nil, reservationRefused{fmt.Errorf("已達本月 AI 請求配額，請聯絡管理員或等待下個月（UTC）重置。")}
+		})
+	if calls != 1 {
+		t.Fatalf("attempts = %d, want the walk stopped after one", calls)
+	}
+	if err == nil || !strings.Contains(err.Error(), "已達本月 AI 請求配額") {
+		t.Fatalf("error = %v, want the refusal preserved", err)
+	}
+	if isReservationRefusal(fmt.Errorf("plain")) {
+		t.Fatal("a plain error must not read as a reservation refusal")
+	}
+}
+
+var errMissing = errors.New("尚未設定金鑰")

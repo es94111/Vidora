@@ -18,6 +18,10 @@ type PlainError struct {
 	// window, so a caller may rebuild the prompt shorter and retry. Only the
 	// marker travels: the provider's body is never kept.
 	Overflow bool
+	// RequestSide marks a failure of the request itself — an unreadable clip,
+	// a payload that cannot be built — where every service would refuse the
+	// same input and a backup must not be tried for it.
+	RequestSide bool
 	// Info is operator-only diagnostic text surfaced through Detail; it never
 	// changes Message.
 	Info string
@@ -37,6 +41,12 @@ func runtimeErrorf(format string, args ...any) error {
 	return &PlainError{Message: fmt.Sprintf(format, args...)}
 }
 
+// requestErrorf is runtimeErrorf for a failure of the request itself: the same
+// input fails on every service, so Failover must not switch over it.
+func requestErrorf(format string, args ...any) error {
+	return &PlainError{Message: fmt.Sprintf(format, args...), RequestSide: true}
+}
+
 // Failover reports whether a failure means the service could not serve the call
 // at all, so a configured backup service should be tried instead: no response
 // ever arrived (連線失敗、逾時), the key was refused (401／403), the model was
@@ -51,6 +61,9 @@ func Failover(err error) bool {
 	var plain *PlainError
 	if !errors.As(err, &plain) {
 		return !errors.Is(err, context.Canceled)
+	}
+	if plain.RequestSide {
+		return false
 	}
 	if plain.Status == 0 {
 		return true

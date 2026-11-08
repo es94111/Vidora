@@ -46,6 +46,14 @@ func New(db *sql.DB, shares *share.Service, ledger *costs.Service) *Service {
 // only place a request may be refused for quota: the row is written as blocked
 // and committed first, so the refusal is auditable.
 func (s *Service) Reserve(ctx context.Context, c *Context, provider Provider, kind string) (string, error) {
+	return s.reserve(ctx, c, provider, kind, true)
+}
+
+// reserve records one attempt. chargeQuestion is true only for the first
+// attempt of a logical call: the question's share claim, anonymous spend and
+// monthly quota are charged exactly once, while every attempt keeps its own
+// usage row, cost reservation and key attribution.
+func (s *Service) reserve(ctx context.Context, c *Context, provider Provider, kind string, chargeQuestion bool) (string, error) {
 	usageID := s.NewID()
 	now := s.Now()
 	month := monthOf(now)
@@ -75,6 +83,12 @@ func (s *Service) Reserve(ctx context.Context, c *Context, provider Provider, ki
 		return "", err
 	}
 	blocked := s.refusal(c, provider, found, enabled, limit, used)
+	if !chargeQuestion {
+		// A follow-up attempt was already admitted by the first attempt of the
+		// same logical call: quota and policy refusals answer the question, not
+		// one service, and must not stop the 備援 switch.
+		blocked = nil
+	}
 	status := "running"
 	message := ""
 	if blocked != nil {
@@ -120,7 +134,7 @@ func (s *Service) Reserve(ctx context.Context, c *Context, provider Provider, ki
 	}
 
 	if blocked == nil {
-		if err := s.charge(ctx, tx, c, provider, kind, billed, month, usageID, now, epoch); err != nil {
+		if err := s.charge(ctx, tx, c, provider, kind, billed, month, usageID, now, epoch, chargeQuestion); err != nil {
 			return "", err
 		}
 	}
@@ -202,9 +216,12 @@ func (s *Service) refusal(c *Context, provider Provider, found bool, enabled int
 	return nil
 }
 
-// charge records what the request costs before it is sent.
-func (s *Service) charge(ctx context.Context, tx *sql.Tx, c *Context, provider Provider, kind, billed, month, usageID, now string, epoch int64) error {
-	if c.ShareID != "" {
+// charge records what the request costs before it is sent. The question-level
+// entries (share claim, anonymous spend, monthly quota) run only for the first
+// attempt of a logical call; per-attempt costs and key attribution run for
+// every attempt, so a 備援 that actually answers is billed on its own.
+func (s *Service) charge(ctx context.Context, tx *sql.Tx, c *Context, provider Provider, kind, billed, month, usageID, now string, epoch int64, chargeQuestion bool) error {
+	if chargeQuestion && c.ShareID != "" {
 		scope := "personal"
 		if c.Anonymous {
 			scope = "anonymous"
@@ -227,7 +244,7 @@ func (s *Service) charge(ctx context.Context, tx *sql.Tx, c *Context, provider P
 			return err
 		}
 	}
-	if !c.Anonymous {
+	if chargeQuestion && !c.Anonymous {
 		if _, err := tx.ExecContext(ctx,
 			"INSERT INTO ai_monthly_usage(owner, month, requests) VALUES (?, ?, 1) "+
 				"ON CONFLICT(owner, month) DO UPDATE SET requests = requests + 1", c.Owner, month); err != nil {
@@ -246,10 +263,24 @@ func (s *Service) charge(ctx context.Context, tx *sql.Tx, c *Context, provider P
 // Python try/finally: the deferred settle writes the outcome even when the
 // callback fails, and the callback's own error is returned unchanged.
 func (s *Service) Call(ctx context.Context, c *Context, provider Provider, kind string, callback func() (any, error)) (result any, failure error) {
+	return s.call(ctx, c, provider, kind, true, callback)
+}
+
+// CallFollowUp runs one follow-up attempt of an already-charged logical call —
+// a retry against a 備援 service after the primary failed, or the shortened
+// prompt retry. The attempt is recorded on its own (per-provider attribution,
+// tokens, outcome, costs), but the question's share claim, anonymous spend and
+// monthly quota were charged by the first attempt and must never be charged
+// twice.
+func (s *Service) CallFollowUp(ctx context.Context, c *Context, provider Provider, kind string, callback func() (any, error)) (result any, failure error) {
+	return s.call(ctx, c, provider, kind, false, callback)
+}
+
+func (s *Service) call(ctx context.Context, c *Context, provider Provider, kind string, chargeQuestion bool, callback func() (any, error)) (result any, failure error) {
 	if c == nil {
 		return callback()
 	}
-	usageID, err := s.Reserve(ctx, c, provider, kind)
+	usageID, err := s.reserve(ctx, c, provider, kind, chargeQuestion)
 	if err != nil {
 		return nil, err
 	}

@@ -184,7 +184,9 @@ func (s *Server) askCompleteWithShorterRetry(ctx context.Context, attribution *u
 	}
 	fallback := ai.FallbackBudgetTokens
 	shorter := sources.render(&fallback)
-	rawShort, failureShort := s.complete(ctx, attribution, provider, shorter.messages, true)
+	// The rebuild answers the same logical question: it shares the first
+	// attempt's charge instead of re-claiming the share dedup or the quota.
+	rawShort, failureShort := s.completeAttempt(ctx, attribution, provider, shorter.messages, true, true)
 	if failureShort != nil {
 		return "", shorter, false, failureShort
 	}

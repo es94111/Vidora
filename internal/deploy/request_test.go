@@ -34,7 +34,7 @@ func TestRequestRoundTrip(t *testing.T) {
 		t.Fatal("a pending request must block the next trigger")
 	}
 	info, err := os.Stat(filepath.Join(stateDir, RequestFileName))
-	if err != nil || info.Mode().Perm() != 0o644 {
+	if err != nil || info.Mode().Perm() != 0o666 {
 		t.Fatalf("publication mode = %v, %v", info, err)
 	}
 
@@ -55,6 +55,62 @@ func TestRequestRoundTrip(t *testing.T) {
 	}
 	if request, err := ReadRequest(stateDir); err != nil || request != nil {
 		t.Fatalf("empty file = %v, %v", request, err)
+	}
+}
+
+// The keeper pre-creates the shared state files so the unprivileged app writes
+// them without any directory write access — and the journal stays a
+// root-written record the app cannot forge.
+func TestEnsureSharedState(t *testing.T) {
+	stateDir := filepath.Join(t.TempDir(), "state")
+	EnsureSharedState(stateDir)
+	for _, name := range sharedStateFiles {
+		info, err := os.Stat(filepath.Join(stateDir, name))
+		if err != nil || info.Mode().Perm() != 0o666 {
+			t.Fatalf("%s = %v, %v", name, info, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(stateDir, "deploy-journal.json")); !os.IsNotExist(err) {
+		t.Fatal("the journal must never be pre-created writable")
+	}
+	// An empty pre-created request file reads as "no request".
+	if request, err := ReadRequest(stateDir); err != nil || request != nil {
+		t.Fatalf("pre-created file = %v, %v", request, err)
+	}
+	// The switch reads as disabled and can then be flipped.
+	if AutoUpdateEnabled(stateDir) {
+		t.Fatal("pre-created switch must read disabled")
+	}
+	if err := SetAutoUpdate(stateDir, true); err != nil || !AutoUpdateEnabled(stateDir) {
+		t.Fatalf("switch = %v", err)
+	}
+}
+
+// A keeper-driven run carries the request id into the journal, so the keeper
+// can later tell its own interrupted or finished transaction from a foreign
+// one and settle the right request against it.
+func TestUpdateCarriesTheRequestTxnID(t *testing.T) {
+	c, stager := newUpdateController(t, map[string]int{"green": 0})
+	journal, err := c.Update("img-target", stager, Hooks{
+		Verify:  func(string) error { return nil },
+		Observe: func(string) error { return nil },
+		TxnID:   "req-42",
+	})
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if journal == nil || journal.TxnID != "req-42" {
+		t.Fatalf("journal txn = %v, want req-42", journal)
+	}
+
+	// Without an outer id the controller still mints its own.
+	again, stager2 := newUpdateController(t, map[string]int{"green": 0})
+	minted, err := again.Update("img-target", stager2, Hooks{
+		Verify:  func(string) error { return nil },
+		Observe: func(string) error { return nil },
+	})
+	if err != nil || minted == nil || minted.TxnID == "" || minted.TxnID == "req-42" {
+		t.Fatalf("minted txn = %v, %v", minted, err)
 	}
 }
 

@@ -36,6 +36,8 @@ func TestFailoverClassifiesServiceFailures(t *testing.T) {
 		&ai.PlainError{Message: "413", Status: 413, Overflow: true},
 		&ai.PlainError{Message: "prompt is too long", Status: 400, Overflow: true},
 		&ai.PlainError{Message: "context length exceeded", Status: 422},
+		&ai.PlainError{Message: "無法讀取音訊檔案。", RequestSide: true},
+		&ai.PlainError{Message: "無法組裝轉錄請求。", RequestSide: true},
 		fmt.Errorf("wrapped: %w", &ai.PlainError{Message: "400", Status: 400}),
 		context.Canceled,
 	}

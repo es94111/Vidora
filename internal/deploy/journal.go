@@ -169,22 +169,6 @@ func healSharedMode(path string) {
 	_ = os.Chmod(path, sharedStateMode)
 }
 
-// sharedStateDirMode is the publication mode of the state directory on the
-// cross-uid volume: the docker volume root arrives 0755 root-owned, so both
-// the root keeper and the app's `vidora` user need directory write access to
-// publish state files (the auto-update switch, a queued update request).
-const sharedStateDirMode = 0o777
-
-// healSharedDir makes the state directory writable across the uids that share
-// the volume. Best-effort: only a privileged holder can heal a root-owned
-// directory, and the keeper's next tick always can.
-func healSharedDir(dir string) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return
-	}
-	_ = os.Chmod(dir, sharedStateDirMode)
-}
-
 // Archive retires an unreadable record without destroying its bytes: the file
 // is renamed beside itself for later human inspection while the live path is
 // freed for the deterministic rebuild. It returns the archive path, or ""
