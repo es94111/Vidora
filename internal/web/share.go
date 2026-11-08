@@ -82,6 +82,14 @@ func (s *Server) shareManagement(w http.ResponseWriter, r *http.Request, videoID
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"share": updated})
 	case r.Method == http.MethodDelete && shareID != "":
+		if queryFlag(r, "permanent") {
+			if err := s.shares.Delete(r.Context(), scope, shareID, owner); err != nil {
+				s.videoShareFailure(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
+			return
+		}
 		if err := s.shares.Revoke(r.Context(), scope, shareID, owner); err != nil {
 			s.videoShareFailure(w, err)
 			return
@@ -150,6 +158,14 @@ func (s *Server) folderShareManagement(w http.ResponseWriter, r *http.Request, f
 	case r.Method == http.MethodPut && shareID != "":
 		s.folderShareUpdate(w, r, folderID, shareID, owner)
 	case r.Method == http.MethodDelete && shareID != "":
+		if queryFlag(r, "permanent") {
+			if err := s.shares.Delete(r.Context(), scope, shareID, owner); err != nil {
+				s.folderShareFailure(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
+			return
+		}
 		if err := s.shares.Revoke(r.Context(), scope, shareID, owner); err != nil {
 			s.folderShareFailure(w, err)
 			return

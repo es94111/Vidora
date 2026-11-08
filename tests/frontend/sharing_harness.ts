@@ -1341,6 +1341,55 @@ async function managerSettingsScopeIsolation() {
   assert.equal(page.requests.length, refreshedCount, "Replaced editors in the same dialog scope cannot submit stale revisions");
   assert.equal(newPassword.value, "");
 }
+
+async function managerDeletion() {
+  const shares: SharingShareRowStub[] = [row("active-1"), row("revoked-1", { revoked_at: "2026-10-22T00:00:00Z", status: "revoked" })];
+  const page = manager(async (path: string, options: SharingRequestOptionsStub) => {
+    if (options.method === "DELETE") {
+      assert.ok(path.endsWith("/active-1?permanent=1") || path.endsWith("/revoked-1?permanent=1"), `unexpected delete path ${path}`);
+      const id = path.split("/").at(-1)!.split("?")[0];
+      shares.splice(shares.findIndex((entry) => entry.id === id), 1);
+      return { deleted: true };
+    }
+    return { shares: shares.map((entry) => ({ ...entry })), sharing_enabled: true, email_available: true };
+  });
+  await page.fire("shareVideoButton");
+  const list = () => page.el("shareLinkList");
+  const cardOf = (id: string) => list().children.find((entry: Element) => entry.textContent.includes(`連結 ${id}`))!;
+  assert.equal(list().children.length, 2);
+  assert.ok(cardOf("active-1").querySelectorAll("button").some((entry: Element) => entry.textContent === "取消分享"));
+  assert.ok(cardOf("active-1").querySelectorAll("button").some((entry: Element) => entry.textContent === "刪除"));
+  assert.ok(!cardOf("revoked-1").querySelectorAll("button").some((entry: Element) => entry.textContent === "取消分享"),
+    "A cancelled link only offers deletion");
+  assert.ok(cardOf("revoked-1").querySelectorAll("button").some((entry: Element) => entry.textContent === "刪除"),
+    "Every link state can be deleted");
+
+  // Cancelling the inline confirm restores the card untouched and sends nothing.
+  const before = page.requests.length;
+  await clickByText(cardOf("revoked-1"), "刪除");
+  assert.ok(cardOf("revoked-1").textContent.includes("此動作無法復原"));
+  assert.ok(!cardOf("revoked-1").textContent.includes("停止授權"), "A dead link needs no playback warning");
+  await clickByText(cardOf("revoked-1"), "保留連結");
+  assert.ok(!cardOf("revoked-1").textContent.includes("確定刪除"));
+  assert.equal(page.requests.length, before, "Cancelling the confirm must not request a delete");
+
+  // Deleting a live link warns that playback authorization stops first.
+  await clickByText(cardOf("active-1"), "刪除");
+  assert.ok(cardOf("active-1").textContent.includes("已開啟的播放頁會停止授權"));
+  await clickByText(cardOf("active-1"), "確定刪除");
+  assert.ok(page.requests.some((entry) => entry.method === "DELETE" && entry.path.endsWith("/active-1?permanent=1")));
+  assert.ok(page.el("shareManagerStatus").textContent.includes("已永久刪除分享連結"));
+  assert.equal(list().children.length, 1);
+  assert.ok(!list().textContent.includes("連結 active-1"));
+  assert.ok(list().textContent.includes("連結 revoked-1"));
+
+  await clickByText(cardOf("revoked-1"), "刪除");
+  await clickByText(cardOf("revoked-1"), "確定刪除");
+  assert.ok(page.requests.some((entry) => entry.method === "DELETE" && entry.path.endsWith("/revoked-1?permanent=1")));
+  assert.equal(list().querySelectorAll(".share-link-card").length, 0);
+  assert.equal(list().textContent, "尚未建立分享連結。");
+  await page.fire("shareManagerClose");
+}
 function shareCaptionData(id = "video-A", settings: SharingCaptionSettingsStub = {}): SharingCaptionDataStub {
   return { enabled: true, id, revision: 1, duration_ms: 120000,
     preference_scope: { share_id: "share-1", video_id: id }, schema: captionSchema,
@@ -3052,6 +3101,7 @@ await managerGeneralSettings(true);
 await managerSettingsValidationAndClosure();
 await managerSettingsStatusesAndConflicts();
 await managerSettingsScopeIsolation();
+await managerDeletion();
 if (!process.argv.includes("--owner-only")) {
   await guestFolderLifecycle();
   await guestFolderPlaybackRecords();
@@ -3074,4 +3124,4 @@ if (!process.argv.includes("--owner-only")) {
   await guestCaptionPresentationAndCaptures();
   await guestSnapshotAuthorization();
 }
-console.log(`SHARING_FRONTEND_HARNESS_OK (${process.env.TZ}): manager folder subsets/pagination/PUT edits and repeatable links/copy/revoke/isolation; ${process.argv.includes("--owner-only") ? "owner-only" : "guest playback/share Ask AI parity (search switch, rendered Markdown, seekable moments, external sources)/25 real caption controls/owner defaults/scoped preferences/approved lines/independent cues/fullscreen/current-page snapshots/authorization/cleanup"}`);
+console.log(`SHARING_FRONTEND_HARNESS_OK (${process.env.TZ}): manager folder subsets/pagination/PUT edits and repeatable links/copy/revoke/delete/isolation; ${process.argv.includes("--owner-only") ? "owner-only" : "guest playback/share Ask AI parity (search switch, rendered Markdown, seekable moments, external sources)/25 real caption controls/owner defaults/scoped preferences/approved lines/independent cues/fullscreen/current-page snapshots/authorization/cleanup"}`);

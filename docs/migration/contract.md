@@ -288,11 +288,11 @@ Connection: close
 | `GET /api/videos/<id>/shares` | — | `{shares, sharing_enabled, email_available}` | 404 | 登入（擁有者） |
 | `POST /api/videos/<id>/shares` | `{label?, expires_at?, max_views?, allowed_emails?, password?, watermark_enabled?, watermark_text?, subtitles_enabled?, allow_ai?, ai_anonymous_limit?, allow_chapters?}`（上限 16 KiB） | 201 `{share}`（含 `path: "/s/<token>/"`） | 400、404、503 | 登入（擁有者） |
 | `PUT /api/videos/<id>/shares/<share_id>` | 同上（部分），可帶 `expected_settings_revision` | 200 `{share}` | 400、404 | 登入 |
-| `DELETE /api/videos/<id>/shares/<share_id>` | — | 200 `{revoked: true}` | 404 | 登入 |
+| `DELETE /api/videos/<id>/shares/<share_id>` | 查詢參數 `permanent=1`（`1/true/yes/on`）時永久刪除連結與其紀錄 | 200 `{revoked: true}`；`permanent` 時 `{deleted: true}` | 404 | 登入 |
 | `GET /api/folders/<id>/shares` | — | `{shares, sharing_enabled, email_available}` | 404 | 登入 |
 | `POST /api/folders/<id>/shares` | 同上 + `{video_ids?}`（上限 128 KiB） | 201 `{share}` | 400、404、503 | 登入 |
 | `PUT /api/folders/<id>/shares/<share_id>` | 四種互斥模式：設定／`{notification}`／`{allow_ai, ai_anonymous_limit}`／`{video_ids, expected_revision}` | 200 `{share}` 或 `{notified: N}` | 400、404 | 登入 |
-| `DELETE /api/folders/<id>/shares/<share_id>` | — | 200 `{revoked: true}` | 404 | 登入 |
+| `DELETE /api/folders/<id>/shares/<share_id>` | 同上，`permanent=1` 永久刪除 | 200 `{revoked: true}`；`permanent` 時 `{deleted: true}` | 404 | 登入 |
 
 資料夾分享的 PUT 必須**一次只做一種事**：同時送 `notification` 與其他欄位，或同時送
 `allow_ai` 與 `video_ids`，一律 400（`share_routes.py` 的明確檢查）。

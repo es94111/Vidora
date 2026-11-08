@@ -492,7 +492,8 @@ func (s *Server) apiDelete(w http.ResponseWriter, r *http.Request, path string) 
 }
 
 // sharePath splits /api/{videos|folders}/{id}/shares[/{shareID}]. The
-// collection form lists or creates links; the item form updates or revokes one.
+// collection form lists or creates links; the item form updates, revokes or
+// (?permanent=1) deletes one.
 func sharePath(path, prefix string) (string, string, bool) {
 	rest, ok := strings.CutPrefix(path, prefix)
 	if !ok {

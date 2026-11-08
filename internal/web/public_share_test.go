@@ -658,6 +658,24 @@ func TestShareManagementRoutesReachTheirHandlers(t *testing.T) {
 		t.Fatalf("revoke = %d %s", revoke.Code, revoke.Body.String())
 	}
 
+	// ?permanent=1 deletes the link and its records instead of cancelling it.
+	deleted := fixture.do(http.MethodDelete, base+"/"+shareID+"?permanent=1", "", cookies)
+	if deleted.Code != http.StatusOK || !strings.Contains(deleted.Body.String(), `"deleted":true`) {
+		t.Fatalf("delete = %d %s", deleted.Code, deleted.Body.String())
+	}
+	relister := map[string]any{}
+	rel := fixture.do(http.MethodGet, base, "", cookies)
+	if err := json.Unmarshal(rel.Body.Bytes(), &relister); err != nil {
+		t.Fatalf("decode list after delete: %v", err)
+	}
+	if remaining, _ := relister["shares"].([]any); len(remaining) != 0 {
+		t.Fatalf("shares after delete = %v, want empty", remaining)
+	}
+	again := fixture.do(http.MethodDelete, base+"/"+shareID+"?permanent=1", "", cookies)
+	if again.Code != http.StatusNotFound || shareErrorOf(t, again) != "找不到這個分享連結。" {
+		t.Fatalf("repeat delete = %d %s", again.Code, again.Body.String())
+	}
+
 	if other := fixture.do(http.MethodPost, base+"/"+shareID, `{}`, cookies); other.Code != http.StatusNotFound {
 		t.Fatalf("unexpected method = %d %s", other.Code, other.Body.String())
 	}
@@ -695,6 +713,16 @@ func TestFolderShareManagementRoutes(t *testing.T) {
 
 	if unknown := fixture.do(http.MethodGet, "/api/folders/nope/shares", "", cookies); unknown.Code != http.StatusNotFound {
 		t.Fatalf("unknown folder = %d %s", unknown.Code, unknown.Body.String())
+	}
+
+	// Folder links answer the same permanent delete as video links.
+	deleted := fixture.do(http.MethodDelete, base+"/"+shareID+"?permanent=1", "", cookies)
+	if deleted.Code != http.StatusOK || !strings.Contains(deleted.Body.String(), `"deleted":true`) {
+		t.Fatalf("delete = %d %s", deleted.Code, deleted.Body.String())
+	}
+	again := fixture.do(http.MethodDelete, base+"/"+shareID+"?permanent=1", "", cookies)
+	if again.Code != http.StatusNotFound || shareErrorOf(t, again) != "找不到這個分享連結。" {
+		t.Fatalf("repeat delete = %d %s", again.Code, again.Body.String())
 	}
 }
 

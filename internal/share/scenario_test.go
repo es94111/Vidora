@@ -349,6 +349,118 @@ func TestRevocationAndExpiryAreImmediate(t *testing.T) {
 	expectStatus(t, err, StatusGone, "這個分享連結已到期。")
 }
 
+func TestPermanentDeleteRemovesEveryShareRecord(t *testing.T) {
+	h := newHarness(t)
+	video := h.seedVideo(testOwner, "Private source title")
+	created, token := h.create(VideoScope(video), map[string]any{"allow_ai": true})
+	shareID := textOf(created["id"])
+	h.mustOpen(token, nil)
+
+	exec := func(statement string, args ...any) {
+		h.t.Helper()
+		if _, err := h.store.DB().ExecContext(h.ctx, statement, args...); err != nil {
+			h.t.Fatalf("exec %s: %v", statement, err)
+		}
+	}
+	// Records that hang off the link without a foreign key, plus the watch and
+	// ask history the owner expects to vanish with the link.
+	exec("INSERT INTO shared_video_history(viewer_email, share_id, video_id, position_ms, updated_at) VALUES (?, ?, ?, ?, ?)",
+		"guest@example.net", shareID, video, 5, "2026-01-01T00:00:00Z")
+	exec("INSERT INTO share_ai_requests(share_id, request_hash, scope, owner, month, usage_id, created_at) VALUES (?, ?, 'anonymous', ?, '2026-01', 'usage-1', '2026-01-01T00:00:00Z')",
+		shareID, "request-hash", testOwner)
+	exec("INSERT INTO share_chat_messages(id, share_id, video_id, viewer_key, role, content, created_at) VALUES (?, ?, ?, 'viewer-1', 'user', '問題', '2026-01-01T00:00:00Z')",
+		"msg-1", shareID, video)
+	exec("INSERT INTO video_watch_activity(id, session_key, scope_key, session_id, owner, video_id, video_title, share_id, created_at, updated_at, event, status, position, duration, watch_seconds) VALUES (?, 'session-1', 'scope-1', 'sid-1', ?, ?, '標題', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'start', 'playing', 0, 10, 0)",
+		"watch-1", testOwner, video, shareID)
+	exec("INSERT INTO video_watch_events(id, activity_id, sequence, created_at, received_at, event, position, duration, watch_seconds) VALUES (?, 'watch-1', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'start', 0, 10, 0)", "event-1")
+	exec("INSERT INTO ai_activity(id, owner, viewer_type, created_at, updated_at, status, video_id, video_title, share_id, operation, kind, service_name, model) VALUES (?, ?, 'anonymous', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'running', ?, '標題', ?, '分享連結提問', 'retrieval', '', '')",
+		"ask-1", testOwner, video, shareID)
+	exec("INSERT INTO ai_activity_questions(activity_id, request_key, question, snapshot_time_ms) VALUES ('ask-1', 'ask-key-1', '問題文字', 0)")
+	exec("INSERT INTO ai_usage(id, owner, kind, model, status, created_at, activity_share_id) VALUES ('usage-1', ?, 'ask', 'test-model', 'ok', '2026-01-01T00:00:00Z', ?)",
+		testOwner, shareID)
+
+	// A stranger cannot delete the link, and the failed attempt removes nothing.
+	expectStatus(t, h.share.Delete(h.ctx, VideoScope(video), shareID, testOther),
+		StatusNotFound, "找不到這個分享連結。")
+	if count := h.rowCount("SELECT COUNT(*) FROM video_shares WHERE id = ?", shareID); count != 1 {
+		t.Fatalf("shares = %d after foreign delete, want 1", count)
+	}
+
+	if err := h.share.Delete(h.ctx, VideoScope(video), shareID, testOwner); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	for _, table := range []struct{ name, column, value string }{
+		{"video_shares", "id", shareID},
+		{"share_views", "share_id", shareID},
+		{"share_daily_views", "share_id", shareID},
+		{"shared_video_history", "share_id", shareID},
+		{"share_ai_requests", "share_id", shareID},
+		{"share_chat_messages", "share_id", shareID},
+		{"video_watch_events", "activity_id", "watch-1"},
+		{"video_watch_activity", "id", "watch-1"},
+		{"ai_activity", "id", "ask-1"},
+		{"ai_activity_questions", "activity_id", "ask-1"},
+	} {
+		if count := h.rowCount("SELECT COUNT(*) FROM "+table.name+" WHERE "+table.column+" = ?", table.value); count != 0 {
+			t.Fatalf("%s rows = %d after delete, want 0", table.name, count)
+		}
+	}
+	// The cost ledger is accounting, not link state: it survives the delete.
+	if count := h.rowCount("SELECT COUNT(*) FROM ai_usage WHERE activity_share_id = ?", shareID); count != 1 {
+		t.Fatalf("ai_usage rows = %d, want 1", count)
+	}
+
+	// The token is dead and a second delete reports the link as missing.
+	_, err := h.share.OpenView(h.ctx, token, nil, "198.51.100.7", nil)
+	expectStatus(t, err, StatusNotFound, "找不到這個分享連結。")
+	expectStatus(t, h.share.Delete(h.ctx, VideoScope(video), shareID, testOwner),
+		StatusNotFound, "找不到這個分享連結。")
+}
+
+func TestPermanentDeleteCleansFolderLinkRecords(t *testing.T) {
+	h := newHarness(t)
+	folder := h.seedFolder(testOwner, "Batch")
+	first := h.seedVideo(testOwner, "First clip")
+	second := h.seedVideo(testOwner, "Second clip")
+	h.addToFolder(first, folder, testOwner)
+	h.addToFolder(second, folder, testOwner)
+	created, token := h.create(FolderScope(folder), map[string]any{"video_ids": []any{first, second}})
+	shareID := textOf(created["id"])
+	h.mustOpen(token, nil)
+
+	if count := h.rowCount("SELECT COUNT(*) FROM folder_share_videos WHERE share_id = ?", shareID); count != 2 {
+		t.Fatalf("selection rows = %d, want 2", count)
+	}
+	if count := h.rowCount("SELECT COUNT(*) FROM share_content_changes WHERE share_id = ?", shareID); count != 0 {
+		t.Fatalf("initial selection must not journal changes, got %d rows", count)
+	}
+	// Narrowing the selection journals a removal, so the delete below has
+	// change rows (and their deliveries) to sweep.
+	if _, err := h.share.UpdateSelection(h.ctx, folder, shareID, testOwner, []any{first}, nil); err != nil {
+		t.Fatalf("update selection: %v", err)
+	}
+	if count := h.rowCount("SELECT COUNT(*) FROM share_content_changes WHERE share_id = ?", shareID); count < 1 {
+		t.Fatalf("change journal rows = %d, want at least 1", count)
+	}
+
+	if err := h.share.Delete(h.ctx, FolderScope(folder), shareID, testOwner); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	for _, table := range []struct{ name, column, value string }{
+		{"video_shares", "id", shareID},
+		{"folder_share_videos", "share_id", shareID},
+		{"share_content_changes", "share_id", shareID},
+		{"share_views", "share_id", shareID},
+	} {
+		if count := h.rowCount("SELECT COUNT(*) FROM "+table.name+" WHERE "+table.column+" = ?", table.value); count != 0 {
+			t.Fatalf("%s rows = %d after delete, want 0", table.name, count)
+		}
+	}
+	if count := h.rowCount("SELECT COUNT(*) FROM share_change_deliveries"); count != 0 {
+		t.Fatalf("share_change_deliveries rows = %d after delete, want 0", count)
+	}
+}
+
 func TestPasswordChangeInvalidatesExistingGrants(t *testing.T) {
 	h := newHarness(t)
 	video := h.seedVideo(testOwner, "Private source title")
