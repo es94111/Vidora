@@ -31,8 +31,11 @@
 @media (max-width:720px){
   .caption-style-grid{grid-template-columns:1fr 1fr}
 }
-/* Short landscape: the control bar rides over the video bottom, so lift the
-   captions clear of it instead of letting the chrome cover the subtitles. */
-@media (orientation:landscape) and (max-height:520px){
-  .caption-overlay{bottom:100px}
-}
+/* The YouTube-style bar rides over the picture bottom: while it is shown, lift
+   bottom-anchored captions clear of it and drop them back once it fades. The
+   `translate` property composes with the caption engine's own transform. */
+.caption-overlay{transition:translate .2s ease}
+.player-wrap.has-player-controls .caption-overlay:not(.position-top):not(.position-middle){translate:0 -72px}
+.player-wrap.has-player-controls.controls-hidden .caption-overlay:not(.position-top):not(.position-middle){translate:0 0}
+@media(pointer:coarse){.player-wrap.has-player-controls .caption-overlay:not(.position-top):not(.position-middle){translate:0 -94px}}
+@media (prefers-reduced-motion:reduce){.caption-overlay{transition:none}}
