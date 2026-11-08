@@ -12,9 +12,11 @@ interface ChaptersHarnessStyle {
 interface ChaptersHarnessClassList {
   contains(name: string): boolean;
   toggle(name: string, enabled?: boolean): void;
+  remove(...names: string[]): void;
 }
 interface ChaptersHarnessEventProperties {
   clientX?: number;
+  pointerType?: string;
 }
 interface ChaptersHarnessEvent extends ChaptersHarnessEventProperties {
   preventDefault(): void;
@@ -184,6 +186,9 @@ class Element {
         const names = new Set(this.className.split(/\s+/).filter(Boolean));
         if (enabled ?? !names.has(name)) names.add(name); else names.delete(name);
         this.className = [...names].join(" ");
+      },
+      remove: (...names: string[]) => {
+        this.className = this.className.split(/\s+/).filter((name) => name && !names.includes(name)).join(" ");
       },
     };
   }
@@ -570,4 +575,29 @@ for (const outcome of ["completed", "failed", "cancelled"]) {
   page.playerControls.setChapters([null, undefined, { start_ms: NaN, end_ms: 10 }, { start_ms: -1, end_ms: 1 }, { start_ms: 1, end_ms: 0 }]);
   assert.equal(page.stage.querySelectorAll(".player-chapter-segment").length, 1);
 }
-console.log("CHAPTERS_FRONTEND_HARNESS_OK: rendering, playback, edits, merge/split, provenance, conflicts, jobs, cancellation, persistence, isolation, sharing, chapter timeline, scrubbing, hover, controls, fullscreen");
+{
+  // YouTube-style auto hide: the bar fades while playing and returns on activity.
+  const page = runtime();
+  const bar = page.control(".player-controls");
+  assert.equal(page.stage.classList.contains("controls-hidden"), false);
+  await page.stage.dispatch("pointerleave", { pointerType: "mouse" });
+  assert.equal(page.stage.classList.contains("controls-hidden"), false, "a paused player keeps its bar");
+  await page.player.play();
+  await page.stage.dispatch("pointerleave", { pointerType: "mouse" });
+  assert.equal(page.stage.classList.contains("controls-hidden"), true, "leaving a playing player hides the bar");
+  await page.stage.dispatch("pointermove");
+  assert.equal(page.stage.classList.contains("controls-hidden"), false, "pointer activity brings the bar back");
+  await bar.dispatch("focusin");
+  await page.stage.dispatch("pointerleave", { pointerType: "mouse" });
+  assert.equal(page.stage.classList.contains("controls-hidden"), false, "a focused control keeps the bar");
+  await bar.dispatch("focusout");
+  await page.stage.dispatch("pointerleave", { pointerType: "mouse" });
+  assert.equal(page.stage.classList.contains("controls-hidden"), true);
+  page.player.pause(); await page.player.dispatch("pause");
+  assert.equal(page.stage.classList.contains("controls-hidden"), false, "pause brings the bar back for good");
+  await page.player.play();
+  await page.stage.dispatch("pointerleave", { pointerType: "touch" });
+  assert.equal(page.stage.classList.contains("controls-hidden"), false,
+    "a touch release re-arms the idle fade instead of hiding the bar instantly");
+}
+console.log("CHAPTERS_FRONTEND_HARNESS_OK: rendering, playback, edits, merge/split, provenance, conflicts, jobs, cancellation, persistence, isolation, sharing, chapter timeline, scrubbing, hover, controls, fullscreen, auto-hide");

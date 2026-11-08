@@ -1,7 +1,9 @@
 /*
- * Player chrome. The control bar follows the page theme (theme.css flips the
- * tokens below); video framing — fullscreen letterboxing and the seek thumbnail
- * plate — stays dark in both themes because it frames the video itself.
+ * Player chrome. The bar rides over the video bottom like YouTube: while the
+ * video plays, the bar and cursor fade out after a few idle seconds and any
+ * pointer activity brings them back. The bar frames the video itself, so it
+ * stays dark in both themes — the tokens are re-scoped under .player-controls
+ * so the theme.css flips cannot wash out the scrim.
  */
 :root{
   --player-bar-bg:#0e1517;
@@ -13,9 +15,22 @@
   --player-speed-bg:#1a2629;
   --player-chapter-ink:#e2ebeb;
 }
-.player-wrap.has-player-controls{aspect-ratio:auto}
-.player-wrap.has-player-controls video{height:auto;aspect-ratio:16/9}
-.player-controls{position:relative;z-index:3;flex:none;padding:0 12px 6px;background:var(--player-bar-bg);color:var(--player-bar-ink);user-select:none;container-type:inline-size}
+.player-controls{
+  --player-bar-ink:#f3f7f7;
+  --player-track:#ffffff45;
+  --player-hover:#ffffff20;
+  --player-preview-bg:#0e1517f5;
+  --player-preview-ink:#fff;
+  --player-speed-bg:#1a2629;
+  --player-chapter-ink:#e2ebeb;
+  position:absolute;inset:auto 0 0;z-index:3;
+  padding:22px 12px max(6px,env(safe-area-inset-bottom));
+  background:linear-gradient(rgba(5,8,9,0),rgba(5,8,9,.82));
+  color:var(--player-bar-ink);user-select:none;container-type:inline-size;
+  transition:opacity .25s ease,visibility 0s
+}
+.player-wrap.controls-hidden .player-controls{opacity:0;visibility:hidden;pointer-events:none;transition:opacity .25s ease,visibility 0s linear .25s}
+.player-wrap.controls-hidden video{cursor:none}
 .player-timeline{position:relative;height:30px}
 .player-chapter-track{position:absolute;inset:13px 0;pointer-events:none}
 .player-chapter-segment{position:absolute;top:0;bottom:0;overflow:hidden;border-radius:3px;background:var(--player-track);clip-path:inset(0 min(1.5px,10%) 0 min(1.5px,10%))}
@@ -42,10 +57,9 @@
 .player-clock{flex:none;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .player-current-chapter{flex:1;min-width:0;overflow:hidden;color:var(--player-chapter-ink);font-size:13px;text-overflow:ellipsis;white-space:nowrap}
 .player-controls .player-speed{flex:none;min-width:56px;min-height:32px;height:32px;padding:0 4px;border:1px solid var(--player-track);border-radius:var(--r-sm,8px);background:var(--player-speed-bg);color:inherit;font-size:12px}
-.player-wrap.has-player-controls:fullscreen{display:flex;flex-direction:column;width:100%;height:100%;aspect-ratio:auto;background:#000}
-.player-wrap.has-player-controls:fullscreen video{flex:1;min-height:0;height:0;max-height:none;aspect-ratio:auto}
-.player-wrap.has-player-controls:-webkit-full-screen{display:flex;flex-direction:column;width:100%;height:100%;aspect-ratio:auto;background:#000}
-.player-wrap.has-player-controls:-webkit-full-screen video{flex:1;min-height:0;height:0;max-height:none;aspect-ratio:auto}
+.player-wrap.has-player-controls:fullscreen{width:100%;height:100%;aspect-ratio:auto;background:#000}
+.player-wrap.has-player-controls:-webkit-full-screen{width:100%;height:100%;aspect-ratio:auto;background:#000}
+@media (prefers-reduced-motion:reduce){.player-controls,.player-wrap.controls-hidden .player-controls{transition:none}}
 /* Phones: the clock stays on one line (shrinking with an ellipsis for long
    durations) and the buttons keep breathing room instead of a 2px squeeze. */
 @media(max-width:600px){.player-controls{padding-inline:var(--sp-2,8px)}.player-control-row{gap:6px}.player-controls .player-volume{display:none}.player-control-button{width:40px;height:40px}.player-clock{flex-shrink:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.player-current-chapter{font-size:12px}.player-controls .player-speed{min-width:48px}}
@@ -54,12 +68,3 @@
    never becomes an unreadable sliver between the clock and the speed select. */
 @container(max-width:430px){.player-control-row{flex-wrap:wrap}.player-current-chapter{order:9;flex:1 0 100%;min-width:0;padding-top:2px}.player-current-chapter:empty{display:none}}
 @media(pointer:coarse){.player-control-row{min-height:44px}.player-control-button{width:44px;height:44px}.player-controls .player-speed{min-height:44px;height:44px;font-size:16px}.player-timeline,.player-controls .player-seek{height:44px}.player-chapter-track{inset-block:20px}.player-timeline:hover .player-chapter-track,.player-timeline:focus-within .player-chapter-track{inset-block:19px}.player-playhead{top:16px}}
-/* Short landscape windows (phones sideways, squat desktop windows): the control
-   bar rides over the video bottom — like native players — so the whole card
-   fits on screen instead of a tiny letterboxed player or controls below the
-   fold. app.css compacts the surrounding chrome to match. */
-@media (orientation:landscape) and (max-height:520px){
-  .player-wrap.has-player-controls{aspect-ratio:16/9}
-  .player-wrap.has-player-controls video{height:100%;aspect-ratio:16/9}
-  .player-controls{position:absolute;inset:auto 0 0;padding-bottom:max(6px,env(safe-area-inset-bottom));background:linear-gradient(rgba(5,8,9,0),rgba(5,8,9,.82))}
-}

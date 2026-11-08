@@ -137,6 +137,14 @@ interface Window {
     let scrubbing = false;
     let playIcon = "";
     let muteIcon = "";
+    // YouTube-style auto hide: while playing, the bar and cursor fade out after
+    // a few idle seconds and any pointer activity brings them back. hideDeadline
+    // is the timestamp for the fade; timeupdate drives the check, so no timer
+    // outlives the page.
+    let chromeHidden = false;
+    let hideDeadline = 0;
+    let pointerOnControls = false;
+    let focusOnControls = false;
     let board: PlayerStoryboard | null = null;
     let boardSprite: { url: string; loaded: boolean; failed?: boolean } | null = null;
     let boardTimer: number | undefined = undefined;
@@ -227,6 +235,27 @@ interface Window {
       if (clock.textContent !== clockText) clock.textContent = clockText;
       if (slider.getAttribute("aria-valuetext") !== ariaText) slider.setAttribute("aria-valuetext", ariaText);
     }
+    const CHROME_HIDE_DELAY_MS = 3000;
+    function activity() {
+      hideDeadline = available() && !player.paused && !player.ended ? Date.now() + CHROME_HIDE_DELAY_MS : 0;
+      showChrome();
+    }
+    function showChrome() {
+      if (!chromeHidden) return;
+      chromeHidden = false;
+      container.classList.remove("controls-hidden");
+    }
+    function updateChrome() {
+      const playing = available() && !player.paused && !player.ended;
+      if (!playing) hideDeadline = 0;
+      if (!playing || scrubbing || pointerOnControls || focusOnControls) { showChrome(); return; }
+      if (!hideDeadline) return;
+      const hidden = Date.now() >= hideDeadline;
+      if (chromeHidden !== hidden) {
+        chromeHidden = hidden;
+        container.classList.toggle("controls-hidden", hidden);
+      }
+    }
     function sync() {
       const usable = available();
       controls.hidden = !usable;
@@ -257,6 +286,7 @@ interface Window {
       fullscreen.setAttribute("aria-label", full ? "離開全螢幕" : "全螢幕");
       fullscreen.title = full ? "離開全螢幕（F）" : "全螢幕（F）";
       if (!usable) { preview.hidden = true; scrubbing = false; }
+      updateChrome();
     }
     async function togglePlayback() {
       if (!available() || !canInteract()) return;
@@ -338,21 +368,39 @@ interface Window {
       if (slider.disabled || !available() || !canInteract()) { scrubbing = false; sync(); return; }
       const position = Math.max(0, Math.min(mediaDuration(), Number(slider.value) || 0));
       scrubbing = true;
+      activity();
       player.currentTime = position;
       updateProgress(position);
       showPreview(position, position / duration);
     });
-    function finishScrubbing() { scrubbing = false; preview.hidden = true; sync(); }
+    function finishScrubbing() { scrubbing = false; preview.hidden = true; activity(); sync(); }
     ["change", "blur", "pointercancel", "lostpointercapture"].forEach((event) => slider.addEventListener(event, finishScrubbing));
     volume.addEventListener("input", () => {
       if (volume.disabled || !canInteract()) return;
-      player.volume = Math.max(0, Math.min(1, Number(volume.value) || 0)); player.muted = false; sync();
+      player.volume = Math.max(0, Math.min(1, Number(volume.value) || 0)); player.muted = false; activity(); sync();
     });
     speed.addEventListener("change", () => {
       if (speed.disabled || !canInteract()) return;
-      player.playbackRate = Math.max(0.25, Math.min(3, Number(speed.value) || 1)); sync();
+      player.playbackRate = Math.max(0.25, Math.min(3, Number(speed.value) || 1)); activity(); sync();
     });
     player.addEventListener("click", togglePlayback);
+    player.addEventListener("play", activity);
+    player.addEventListener("seeking", activity);
+    container.addEventListener("pointermove", activity);
+    container.addEventListener("pointerdown", activity);
+    container.addEventListener("pointerleave", (event) => {
+      pointerOnControls = false;
+      if (scrubbing || focusOnControls) return;
+      // A mouse leaving a playing player hides the bar at once; touch pointers
+      // "leave" on every release, so a tap just re-arms the idle fade instead.
+      if (event.pointerType === "mouse") hideDeadline = Date.now();
+      else activity();
+      updateChrome();
+    });
+    controls.addEventListener("pointerenter", () => { pointerOnControls = true; activity(); });
+    controls.addEventListener("pointerleave", () => { pointerOnControls = false; activity(); });
+    controls.addEventListener("focusin", () => { focusOnControls = true; activity(); });
+    controls.addEventListener("focusout", () => { focusOnControls = false; activity(); });
     ["loadedmetadata", "durationchange", "timeupdate", "play", "pause", "ended", "seeking", "seeked", "volumechange", "ratechange"]
       .forEach((event) => player.addEventListener(event, sync));
     ["loadstart", "emptied", "error"].forEach((event) => player.addEventListener(event, () => {
