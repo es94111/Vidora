@@ -302,6 +302,7 @@ const updateBase = { configured: true, reachable: true, phase: "idle", message: 
   mode: undefined as string | undefined, txn_id: undefined as string | undefined,
   from_colour: undefined as string | undefined, to_colour: undefined as string | undefined,
   target_configured: undefined as boolean | undefined, target_source: undefined as string | undefined,
+  update_source: undefined as string | undefined,
   auto_update: undefined as boolean | undefined };
 let updateStatus = { ...updateBase };
 // Google 顯示名稱與同步摘要都是外部字串；摘要刻意用惡意樣本，驗證只當純文字繪製。
@@ -1066,7 +1067,8 @@ try {
     phase: "available", can_update: true, message: "有可用更新：es94111/vidora:v9.9.9。",
     latest_version: "es94111/vidora:v9.9.9", target_configured: false, target_source: "release" };
   await waitFor('document.querySelector(".update-status").textContent.includes("有可用更新")');
-  assert.match(await text("#pageContent"), /GitHub 最新發行版/);
+  assert.match(await text("#pageContent"), /Docker Hub 映像標籤/);
+  assert.match(await text("#pageContent"), /hub\.docker\.com\/r\/es94111\/vidora/);
   assert.equal(await cdp.evaluate('[...document.querySelectorAll("#pageContent button")].find(node => node.textContent === "更新至最新版").disabled'), false, "a fresh check unlocks the upgrade");
 
   // 更新完成後提供重新載入新版頁面。

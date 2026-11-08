@@ -93,12 +93,12 @@
 ./scripts/zero-downtime-update.sh auto status
 ```
 
-DSM「任務計畫」建立每日排程，命令指向 `scripts/scheduled-update.sh`。腳本行為：未啟用即退出 → 維護窗口外退出 → 讀取 GitHub 最新 release 並對 `VIDORA_UPDATE_ALLOW`（regexp 白名單）比對 → 已是最新則退出 → `update` + 通知（`VIDORA_DEPLOY_WEBHOOK`）→ 失敗退避（指數 marker，不重試同一 digest）。停用（`auto disable`）即回一鍵模式。
+DSM「任務計畫」建立每日排程，命令指向 `scripts/scheduled-update.sh`。腳本行為：未啟用即退出 → 維護窗口外退出 → 從 Docker Hub 標籤 API 取得允許版本集中 `last_updated` 最新的標籤（`VIDORA_UPDATE_ALLOW` regexp 白名單）→ 已是最新則退出 → `update` + 通知（`VIDORA_DEPLOY_WEBHOOK`）→ 失敗退避（指數 marker，不重試同一 digest）。停用（`auto disable`）即回一鍵模式。
 
 ## 7. 後台更新面板的環境合約
 
-- **「檢查最新版」**：與排程腳本同源——讀取 GitHub 最新 release（`VIDORA_UPDATE_REPOSITORY`，預設 `es94111/vidora`），經 `VIDORA_UPDATE_ALLOW`（regexp，預設 `^v[0-9]+\.[0-9]+\.[0-9]+$`）篩選後與執行中版本比對，回報「已是最新／有可用更新」；**通過檢查才會解鎖升級按鈕**。release API 基底可用 `VIDORA_UPDATE_RELEASES_API` 覆寫（預設 `https://api.github.com`；供 GitHub Enterprise 或測試使用）。網頁容器需能對外連線該 API。
-- `VIDORA_DEPLOY_TARGET_IMAGE`：選用的固定目標（tag 或 digest）。設定後即為「可用版本」與更新目的地（按鈕顯示「更新至目標版本」）；**未設定時面板自動取上述最新發行版**（按鈕顯示「更新至最新版」），排程腳本另依允許版本集選版。
+- **「檢查最新版」**：與排程腳本同源——讀取 Docker Hub 映像標籤（檢查點 `https://hub.docker.com/r/es94111/vidora`；`VIDORA_UPDATE_REPOSITORY` 可改，預設 `es94111/vidora`），經 `VIDORA_UPDATE_ALLOW`（regexp，預設 `^v[0-9]+\.[0-9]+\.[0-9]+$`）篩選後取 `last_updated` 最新推送者，與執行中版本比對，回報「已是最新／有可用更新」；**通過檢查才會解鎖升級按鈕**。標籤 API 基底可用 `VIDORA_UPDATE_TAGS_API` 覆寫（預設 `https://hub.docker.com/v2`；供 Docker Hub 相容鏡像站或測試使用）。網頁容器需能對外連線該 API。
+- `VIDORA_DEPLOY_TARGET_IMAGE`：選用的固定目標（tag 或 digest）。設定後即為「可用版本」與更新目的地（按鈕顯示「更新至目標版本」）；**未設定時面板自動取上述最新映像標籤**（按鈕顯示「更新至最新版」），排程腳本另依允許版本集選版。
 - `VIDORA_DEPLOY_COMMAND`（預設 `vidora-deploy`）：面板觸發更新時呼叫的控制器命令。compose 已把 `deploy-state` 掛進兩色（狀態與排程開關開箱即用）；**面板直接更新**還需要控制器通道——建議在受控環境於 app 容器掛載 docker.sock 並覆寫命令（自行評估權限風險），或改用 CLI（第 2 節）／排程（第 6 節）執行，面板僅作狀態監看。
 - `VIDORA_DEPLOY_OBSERVE_SECONDS`：觀察窗口（預設 60）；`VIDORA_DEPLOY_WEBHOOK`：通知。
 - `VIDORA_BLUE_CONTAINER`／`VIDORA_GREEN_CONTAINER`／`VIDORA_EDGE_CONTAINER`：自訂容器名稱時同步設定（CLI 入口會把它們帶進控制器）。

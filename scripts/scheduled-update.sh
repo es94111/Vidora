@@ -50,21 +50,45 @@ retry_after=0
 [ -f "$STATE_FILE" ] && retry_after=$(sed -n 's/^retry_after=//p' "$STATE_FILE" | head -1)
 [ -n "$retry_after" ] && [ "$(date +%s)" -lt "$retry_after" ] && exit 0
 
-# 4. Latest release tag through the GitHub API.
-tag=$(curl -fsS -m 15 "https://api.github.com/repos/${REPOSITORY}/releases/latest" \
-    | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+# 4. Newest allowlisted tag from the Docker Hub repository — the same source
+#    and admission rule as the admin panel's "檢查最新版" (runbook §7).
+TAGS_API=${VIDORA_UPDATE_TAGS_API:-https://hub.docker.com/v2}
+pairs=$(
+    page=1
+    while [ "$page" -le 10 ]; do
+        body=$(curl -fsS -m 15 "${TAGS_API}/repositories/${REPOSITORY}/tags/?page_size=100&page=$page") || break
+        printf '%s' "$body" \
+            | grep -oE '"(last_updated|name)"[[:space:]]*:[[:space:]]*"[^"]*"' \
+            | sed 's/^"//; s/"[[:space:]]*:[[:space:]]*"/ /; s/"$//'
+        printf '%s' "$body" | grep -qE '"next"[[:space:]]*:[[:space:]]*null' && break
+        printf '%s' "$body" | grep -q '"name"' || break
+        page=$((page + 1))
+    done
+)
+if [ -z "$pairs" ]; then
+    notify skipped "排程更新：讀不到映像標籤清單"
+    exit 0
+fi
+# The allowlist filters first (rolling tags never win), then the newest
+# last_updated decides and the name breaks ties. Timestamps arrive in one
+# fixed format and compare as plain strings under LC_ALL=C.
+tag=$(printf '%s\n' "$pairs" | ALLOW="$ALLOW" LC_ALL=C awk '
+    BEGIN { allow = ENVIRON["ALLOW"] }
+    $1 == "last_updated" { ts = $2; flush(); next }
+    $1 == "name" { name = $2; flush(); next }
+    function flush() {
+        if (ts == "" || name == "") { return }
+        if (name ~ allow && (best == "" || ts " " name > best)) { best = ts " " name }
+        ts = ""; name = ""
+    }
+    END { if (best != "") { split(best, winner, " "); print winner[2] } }
+')
 if [ -z "$tag" ]; then
-    notify skipped "排程更新：讀不到最新發行版本"
+    notify skipped "排程更新：映像標籤皆不在允許版本集"
     exit 0
 fi
 
-# 5. Allowlist.
-if ! printf '%s\n' "$tag" | grep -Eq "$ALLOW"; then
-    notify skipped "排程更新：$tag 不在允許版本集"
-    exit 0
-fi
-
-# 6. Already current?
+# 5. Already current?
 target="$REPOSITORY:$tag"
 for colour in "${VIDORA_BLUE_CONTAINER:-vidora-blue}" "${VIDORA_GREEN_CONTAINER:-vidora-green}"; do
     current=$(docker inspect -f '{{.Config.Image}}' "$colour" 2>/dev/null || true)
@@ -73,7 +97,7 @@ for colour in "${VIDORA_BLUE_CONTAINER:-vidora-blue}" "${VIDORA_GREEN_CONTAINER:
     fi
 done
 
-# 7. Update through the one-click entry; back off on failure.
+# 6. Update through the one-click entry; back off on failure.
 if "$HERE/zero-downtime-update.sh" update "$target"; then
     printf 'last_tag=%s\nretry_after=0\n' "$tag" >"$STATE_FILE"
     notify committed "排程更新完成：$target"
