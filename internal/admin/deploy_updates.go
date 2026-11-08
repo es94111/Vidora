@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/es94111/vidora/internal/deploy"
 )
@@ -53,8 +54,69 @@ func (s *Service) deployCommand() string {
 	return "vidora-deploy"
 }
 
+// deployCheck is the last explicit "檢查最新版" verdict: the resolved upgrade
+// destination, when the check ran, and whether it differs from what runs.
+// The verdict is scoped to the journal transaction it was judged against —
+// once another transaction lands, what runs has changed and the verdict is
+// stale. The update button follows this verdict: an update needs a check.
+type deployCheck struct {
+	Target    updateTarget
+	At        string
+	TxnID     string // the journal transaction the verdict was judged against
+	Available bool
+}
+
+// journalTxID identifies the transaction a check is judged against; "" means
+// no transaction has ever been recorded.
+func journalTxID(journal *deploy.Journal) string {
+	if journal == nil {
+		return ""
+	}
+	return journal.TxnID
+}
+
+// deployedImage reports the image actually serving traffic under the
+// journal's transaction: the switch moves traffic to ToImage before observe,
+// and a rollback leaves FromImage serving.
+func deployedImage(journal *deploy.Journal) string {
+	if journal == nil {
+		return ""
+	}
+	switch journal.Phase {
+	case deploy.PhaseObserving, deploy.PhaseDraining, deploy.PhaseCommitting,
+		deploy.PhaseCommitted, deploy.PhaseDeferred:
+		return journal.ToImage
+	default:
+		return journal.FromImage
+	}
+}
+
+// imageIdentity returns the value only when it is a Docker image ID
+// (sha256:…); tag and digest references identify no single local image ID.
+func imageIdentity(reference string) string {
+	if updateImagePattern.MatchString(reference) {
+		return reference
+	}
+	return ""
+}
+
+// deployCheckMessage states the verdict with both sides of the comparison.
+func deployCheckMessage(checked *deployCheck, runningVersion string) string {
+	if checked.Available {
+		if runningVersion != "" {
+			return "有可用更新：" + checked.Target.Image + "（執行中 " + runningVersion + "）。"
+		}
+		return "有可用更新：" + checked.Target.Image + "。"
+	}
+	if runningVersion != "" {
+		return "目前版本 " + runningVersion + " 已是最新（" + checked.Target.Image + "）。"
+	}
+	return "目前映像已是最新（" + checked.Target.Image + "）。"
+}
+
 // deployUpdatesStatus is the never-throwing status read: the durable journal
-// is the phase of record, plus this process's async run bookkeeping.
+// is the phase of record, plus this process's async run bookkeeping and the
+// last explicit check verdict.
 func (s *Service) deployUpdatesStatus() map[string]any {
 	result := map[string]any{
 		"mode":         "bluegreen",
@@ -76,7 +138,8 @@ func (s *Service) deployUpdatesStatus() map[string]any {
 	result["reachable"] = true
 
 	s.deployMu.Lock()
-	running, message := s.deployRunning, s.deployMessage
+	running, message, failed := s.deployRunning, s.deployMessage, s.deployFailed
+	checked := s.deployChecked
 	s.deployMu.Unlock()
 
 	journal, err := deploy.NewJournalStore(s.deployStateDir()).Load()
@@ -89,8 +152,10 @@ func (s *Service) deployUpdatesStatus() map[string]any {
 		result["txn_id"] = journal.TxnID
 		result["from_colour"] = journal.From
 		result["to_colour"] = journal.To
-		result["current_version"] = journal.FromImage
-		result["latest_version"] = journal.ToImage
+		if deployed := deployedImage(journal); deployed != "" {
+			result["current_version"] = deployed
+			result["current_image_id"] = imageIdentity(deployed)
+		}
 		result["checked_at"] = journal.UpdatedAt
 		result["phase"] = journal.Phase
 		result["message"] = deployPhaseMessage(journal)
@@ -98,26 +163,88 @@ func (s *Service) deployUpdatesStatus() map[string]any {
 			result["finished_at"] = journal.UpdatedAt
 		}
 	}
-	if target := strings.TrimSpace(s.env("VIDORA_DEPLOY_TARGET_IMAGE")); target != "" {
-		result["latest_version"] = target
+	// A deferred journal blocks the next deploy until the retiring colour is
+	// gone (review issue 7) — mirror the controller's rule here.
+	busy := running || (journal != nil &&
+		(!deploy.TerminalPhase(journal.Phase) || journal.Phase == deploy.PhaseDeferred))
+	pinned := strings.TrimSpace(s.env("VIDORA_DEPLOY_TARGET_IMAGE"))
+	result["target_configured"] = pinned != ""
+	// The "available" side of the comparison: while a transaction rolls out it
+	// is that transaction's target image; otherwise it is the last explicit
+	// check verdict, and without one only the pinned target is known.
+	switch {
+	case busy:
+		if journal != nil && journal.ToImage != "" {
+			result["latest_version"] = journal.ToImage
+			result["latest_image_id"] = imageIdentity(journal.ToImage)
+		} else if pinned != "" {
+			result["latest_version"] = pinned
+			result["latest_image_id"] = imageIdentity(pinned)
+			result["target_source"] = "target"
+		}
+	case checked != nil && checked.TxnID == journalTxID(journal):
+		// The verdict lives only for the transaction it was judged against.
+		result["latest_version"] = checked.Target.Image
+		result["latest_image_id"] = imageIdentity(checked.Target.Image)
+		result["target_source"] = checked.Target.Source
+		result["checked_at"] = checked.At
+		result["can_update"] = checked.Available
+		if checked.Available {
+			result["phase"] = "available"
+		} else {
+			result["phase"] = "current"
+		}
+		result["message"] = deployCheckMessage(checked, s.appVersion())
+	default:
+		if pinned != "" {
+			result["latest_version"] = pinned
+			result["latest_image_id"] = imageIdentity(pinned)
+			result["target_source"] = "target"
+		}
 	}
 	if running {
 		result["phase"] = "updating"
 		result["message"] = message
-	} else if s.deployFailed && message != "" {
+	} else if failed && message != "" {
 		// The last run's failure outlives the run itself — a failed spawn must
 		// never look like "nothing happened" (review issue 6). A successful run
 		// defers to the journal's own outcome message.
 		result["message"] = message
 	}
-	// A deferred journal blocks the next deploy until the retiring colour is
-	// gone (review issue 7) — mirror the controller's rule here.
-	busy := running || (journal != nil &&
-		(!deploy.TerminalPhase(journal.Phase) || journal.Phase == deploy.PhaseDeferred))
-	result["can_update"] = !busy && strings.TrimSpace(s.env("VIDORA_DEPLOY_TARGET_IMAGE")) != ""
-	result["target_configured"] = strings.TrimSpace(s.env("VIDORA_DEPLOY_TARGET_IMAGE")) != ""
 	result["auto_update"] = deploy.AutoUpdateEnabled(s.deployStateDir())
 	return result
+}
+
+// runDeployCheck resolves the upgrade destination and records the verdict so
+// the panel can answer "is there an update?": pinned target or latest
+// release against the running version and the journal's deployed image. The
+// check never mutates anything — the update itself stays behind the deploy
+// controller's compatibility gate.
+func (s *Service) runDeployCheck(ctx context.Context) (map[string]any, error) {
+	target, err := s.resolveUpdateTarget(ctx)
+	if err != nil {
+		s.deployMu.Lock()
+		s.deployChecked = nil
+		s.deployMu.Unlock()
+		result := s.deployUpdatesStatus()
+		result["phase"] = "unavailable"
+		result["message"] = "無法取得可用更新：" + err.Error() + "；請稍後再試。"
+		result["can_update"] = false
+		return result, nil
+	}
+	journal, err := deploy.NewJournalStore(s.deployStateDir()).Load()
+	if err == nil {
+		verdict := targetAvailable(target, s.appVersion(), deployedImage(journal))
+		s.deployMu.Lock()
+		s.deployChecked = &deployCheck{
+			Target:    target,
+			At:        s.Now().UTC().Format(time.RFC3339),
+			TxnID:     journalTxID(journal),
+			Available: verdict,
+		}
+		s.deployMu.Unlock()
+	}
+	return s.deployUpdatesStatus(), nil
 }
 
 func deployPhaseMessage(journal *deploy.Journal) string {
@@ -149,7 +276,7 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 		if len(object) != 0 {
 			return nil, New(400, "檢查更新不接受額外參數。")
 		}
-		return s.deployUpdatesStatus(), nil
+		return s.runDeployCheck(ctx)
 	case "auto":
 		// The unattended-schedule switch (plan PR-13): enabling automation is
 		// always a deliberate admin act; disabling falls back to one-click.
@@ -182,10 +309,6 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 		return nil, New(404, "找不到更新操作。")
 	}
 
-	target := strings.TrimSpace(s.env("VIDORA_DEPLOY_TARGET_IMAGE"))
-	if target == "" {
-		return nil, New(503, "尚未設定更新目標；請在部署環境設定 VIDORA_DEPLOY_TARGET_IMAGE（固定 tag 或 digest）。")
-	}
 	// Pre-check the durable transaction before spawning (review issue 8): a
 	// run driven by the CLI or the schedule already holds the lock, and the
 	// admin must get the busy answer here — not a doomed child process. A
@@ -204,8 +327,23 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 		return nil, New(409, "另一筆部署交易進行中，請稍後再試。")
 	}
 	s.deployRunning = true
-	s.deployMessage = "正在啟動零中斷更新：" + target
+	s.deployMessage = "正在啟動零中斷更新…"
 	s.deployFailed = false
+	s.deployMu.Unlock()
+
+	// The destination resolves behind the busy flag: a pinned target is
+	// instant, and the unpinned case may consult the release service — a
+	// concurrent trigger must get the busy answer meanwhile.
+	target, err := s.installTarget(ctx)
+	if err != nil {
+		s.deployMu.Lock()
+		s.deployRunning = false
+		s.deployMessage = ""
+		s.deployMu.Unlock()
+		return nil, New(503, "尚未設定更新目標（VIDORA_DEPLOY_TARGET_IMAGE），且無法取得最新發行版本："+err.Error()+"；請設定固定目標或稍後再試。")
+	}
+	s.deployMu.Lock()
+	s.deployMessage = "正在啟動零中斷更新：" + target
 	s.deployMu.Unlock()
 
 	// Audit after the guards: a rejected trigger must not read like a run
@@ -245,6 +383,9 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 			}
 		} else {
 			s.deployMessage = ""
+			// The verdict is spent: the checked destination now runs (or the
+			// journal's own outcome says otherwise) — the next check re-verdicts.
+			s.deployChecked = nil
 		}
 		s.deployMu.Unlock()
 	}()

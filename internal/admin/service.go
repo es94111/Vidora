@@ -28,6 +28,7 @@ type Service struct {
 	deployRunning bool
 	deployMessage string
 	deployFailed  bool
+	deployChecked *deployCheck
 	Store         *store.Store
 	Environment   map[string]string
 	Now           func() time.Time
