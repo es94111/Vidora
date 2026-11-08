@@ -88,7 +88,9 @@ func TestJournalEmptyFileIsNoRecord(t *testing.T) {
 
 // TestJournalSavedReadableAcrossUids: the state volume is shared by the root
 // recovery watch and the app's user — a saved journal and schedule switch must
-// stay readable regardless of which uid wrote them.
+// stay usable regardless of which uid wrote them. The journal is a
+// root-written record the app only reads (0644); the switch is written by both
+// (0666).
 func TestJournalSavedReadableAcrossUids(t *testing.T) {
 	stateDir := t.TempDir()
 	store := NewJournalStore(stateDir)
@@ -98,13 +100,16 @@ func TestJournalSavedReadableAcrossUids(t *testing.T) {
 	if err := SetAutoUpdate(stateDir, true); err != nil {
 		t.Fatalf("auto switch: %v", err)
 	}
-	for _, name := range []string{"deploy-journal.json", "auto-update.enabled"} {
+	for name, want := range map[string]os.FileMode{
+		"deploy-journal.json": 0o644,
+		"auto-update.enabled": 0o666,
+	} {
 		info, err := os.Stat(filepath.Join(stateDir, name))
 		if err != nil {
 			t.Fatalf("stat %s: %v", name, err)
 		}
-		if info.Mode().Perm() != 0o644 {
-			t.Fatalf("%s mode = %o, want 644", name, info.Mode().Perm())
+		if info.Mode().Perm() != want {
+			t.Fatalf("%s mode = %o, want %o", name, info.Mode().Perm(), want)
 		}
 	}
 }

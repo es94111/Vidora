@@ -87,16 +87,6 @@ func stubTags(t *testing.T, tags ...string) string {
 	return server.URL
 }
 
-// stubCommand writes an executable stand-in for vidora-deploy.
-func stubCommand(t *testing.T, script string) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "vidora-deploy")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
-		t.Fatalf("write stub: %v", err)
-	}
-	return path
-}
-
 func TestDeployUpdatesStatusFollowsTheJournal(t *testing.T) {
 	stateDir := t.TempDir()
 	service := deployService(t, stateDir, nil)
@@ -173,16 +163,14 @@ func TestDeployUpdatesStatusUnreadableStateDir(t *testing.T) {
 }
 
 // TestDeployUpdatesStatusBrokenJournal: an unreadable record must name the
-// command that actually repairs it, and a doomed update must not be spawned.
+// command that actually repairs it, and a doomed update must not be queued.
 func TestDeployUpdatesStatusBrokenJournal(t *testing.T) {
 	stateDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(stateDir, "deploy-journal.json"),
 		[]byte("{\"txn_id\": \"torn"), 0o600); err != nil {
 		t.Fatalf("seed torn: %v", err)
 	}
-	marker := filepath.Join(t.TempDir(), "ran")
-	command := stubCommand(t, "touch "+marker)
-	service := deployService(t, stateDir, map[string]string{"VIDORA_DEPLOY_COMMAND": command})
+	service := deployService(t, stateDir, nil)
 
 	status := service.UpdatesStatus(context.Background())
 	if status["phase"] != "unavailable" || status["can_update"] != false {
@@ -197,15 +185,17 @@ func TestDeployUpdatesStatusBrokenJournal(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "vidora-deploy recover") {
 		t.Fatalf("install over a broken journal = %v, want the recover guidance", err)
 	}
-	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
-		t.Fatal("broken journal still spawned the controller")
+	if request, readErr := deploy.ReadRequest(stateDir); readErr != nil || request != nil {
+		t.Fatalf("broken journal still queued a request: %v, %v", request, readErr)
 	}
 }
 
-func TestDeployInstallRunsOneController(t *testing.T) {
+// TestDeployInstallQueuesOneRequest: the install action queues exactly one
+// durable request for the deploy-recover keeper, and a second trigger is
+// refused while it lives (plan T10).
+func TestDeployInstallQueuesOneRequest(t *testing.T) {
 	stateDir := t.TempDir()
-	command := stubCommand(t, "sleep 2")
-	service := deployService(t, stateDir, map[string]string{"VIDORA_DEPLOY_COMMAND": command})
+	service := deployService(t, stateDir, nil)
 
 	// check never mutates and needs no arguments.
 	checked, err := service.RequestUpdateOperation(context.Background(), "admin", "check", map[string]any{})
@@ -222,12 +212,20 @@ func TestDeployInstallRunsOneController(t *testing.T) {
 		map[string]any{"confirm": "UPDATE"}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
+	request, err := deploy.ReadRequest(stateDir)
+	if err != nil || request == nil || request.Status != deploy.RequestPending ||
+		request.Image != "es94111/vidora:v-next" || request.Actor != "admin" {
+		t.Fatalf("queued request = %v, %v", request, err)
+	}
 	status := service.UpdatesStatus(context.Background())
 	if status["phase"] != "updating" {
 		t.Fatalf("running status = %v", status)
 	}
+	if message, _ := status["message"].(string); !strings.Contains(message, "排入佇列") {
+		t.Fatalf("queued message = %v", status["message"])
+	}
 
-	// A second trigger while the run lives is refused (plan T10).
+	// A second trigger while the request lives is refused (plan T10).
 	_, err = service.RequestUpdateOperation(context.Background(), "admin", "install",
 		map[string]any{"confirm": "UPDATE"})
 	if err == nil || !strings.Contains(err.Error(), "另一筆部署交易進行中") {
@@ -237,8 +235,7 @@ func TestDeployInstallRunsOneController(t *testing.T) {
 
 func TestDeployInstallRequiresConfirmAndTarget(t *testing.T) {
 	stateDir := t.TempDir()
-	command := stubCommand(t, "exit 0")
-	service := deployService(t, stateDir, map[string]string{"VIDORA_DEPLOY_COMMAND": command})
+	service := deployService(t, stateDir, nil)
 	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
 		map[string]any{}); err == nil {
 		t.Fatal("install without confirm must be refused")
@@ -250,7 +247,6 @@ func TestDeployInstallRequiresConfirmAndTarget(t *testing.T) {
 
 	noTarget := deployService(t, t.TempDir(), map[string]string{
 		"VIDORA_DEPLOY_TARGET_IMAGE": "",
-		"VIDORA_DEPLOY_COMMAND":      command,
 	})
 	// No pinned target and no discoverable release: the run must be refused
 	// with the configuration guidance instead of deploying a guess.
@@ -363,33 +359,23 @@ func TestDeployCheckWalksAllTagPages(t *testing.T) {
 	}
 }
 
-// TestDeployInstallUsesTheLatestRelease: without a pinned target the install
-// run deploys exactly the discovered release through the controller.
+// TestDeployInstallUsesTheLatestRelease: without a pinned target the queued
+// request names exactly the discovered release for the keeper to deploy.
 func TestDeployInstallUsesTheLatestRelease(t *testing.T) {
 	stateDir := t.TempDir()
 	base := stubTags(t, "v9.9.9")
-	marker := filepath.Join(t.TempDir(), "args")
-	command := stubCommand(t, "echo \"$@\" > "+marker)
 	service := deployService(t, stateDir, map[string]string{
 		"VIDORA_DEPLOY_TARGET_IMAGE": "",
 		"VIDORA_UPDATE_TAGS_API":     base,
-		"VIDORA_DEPLOY_COMMAND":      command,
 	})
 	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
 		map[string]any{"confirm": "UPDATE"}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if raw, err := os.ReadFile(marker); err == nil {
-			if got := strings.TrimSpace(string(raw)); got != "update es94111/vidora:v9.9.9" {
-				t.Fatalf("controller args = %q", got)
-			}
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
+	request, err := deploy.ReadRequest(stateDir)
+	if err != nil || request == nil || request.Image != "es94111/vidora:v9.9.9" {
+		t.Fatalf("queued request = %v, %v", request, err)
 	}
-	t.Fatal("the discovered release never reached the deploy controller")
 }
 
 // TestDeployStatusReportsImageIdentity: image IDs show only for references
@@ -427,8 +413,7 @@ func TestDeployStatusReportsImageIdentity(t *testing.T) {
 // switch is a deliberate, audited admin act and falls back to one-click.
 func TestDeployAutoSwitch(t *testing.T) {
 	stateDir := t.TempDir()
-	command := stubCommand(t, "exit 0")
-	service := deployService(t, stateDir, map[string]string{"VIDORA_DEPLOY_COMMAND": command})
+	service := deployService(t, stateDir, nil)
 
 	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "auto",
 		map[string]any{}); err == nil {
@@ -454,41 +439,43 @@ func TestDeployAutoSwitch(t *testing.T) {
 	}
 }
 
-// TestDeployInstallSurfacesFailure pins review issue 6: a failed controller
-// run must explain itself in the status instead of looking like nothing
-// happened.
+// TestDeployInstallSurfacesFailure pins review issue 6: a failed run must
+// explain itself in the status instead of looking like nothing happened — and
+// durably, outliving the app process that queued it.
 func TestDeployInstallSurfacesFailure(t *testing.T) {
 	stateDir := t.TempDir()
-	command := stubCommand(t, "echo boom-detail >&2\nexit 1")
-	service := deployService(t, stateDir, map[string]string{"VIDORA_DEPLOY_COMMAND": command})
+	service := deployService(t, stateDir, nil)
 	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
 		map[string]any{"confirm": "UPDATE"}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		status := service.UpdatesStatus(context.Background())
-		if message, _ := status["message"].(string); strings.Contains(message, "boom-detail") {
-			if status["phase"] != "idle" && status["phase"] != "committed" {
-				// The outcome outlives the run regardless of journal phase.
-			}
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
+	request, err := deploy.ReadRequest(stateDir)
+	if err != nil || request == nil {
+		t.Fatalf("queued request = %v, %v", request, err)
 	}
-	t.Fatalf("failure was never surfaced: %v", service.UpdatesStatus(context.Background()))
+	// The keeper settles the request with the failure it observed.
+	request.Status = deploy.RequestFailed
+	request.Message = "boom-detail"
+	if err := deploy.SaveRequest(stateDir, request); err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+	status := service.UpdatesStatus(context.Background())
+	if message, _ := status["message"].(string); !strings.Contains(message, "boom-detail") {
+		t.Fatalf("failure was never surfaced: %v", status)
+	}
+	// A fresh process reads the same durable outcome.
+	restarted := deployService(t, stateDir, nil)
+	status = restarted.UpdatesStatus(context.Background())
+	if message, _ := status["message"].(string); !strings.Contains(message, "boom-detail") {
+		t.Fatalf("failure did not outlive the process: %v", status)
+	}
 }
 
 // TestDeployInstallRefusedOverOpenTransaction pins review issue 8: a trigger
-// during another driver's run gets the busy answer without spawning anything.
+// during another driver's run gets the busy answer without queueing anything.
 func TestDeployInstallRefusedOverOpenTransaction(t *testing.T) {
 	stateDir := t.TempDir()
-	command := filepath.Join(t.TempDir(), "vidora-deploy")
-	marker := command + ".ran"
-	if err := os.WriteFile(command, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755); err != nil {
-		t.Fatalf("write stub: %v", err)
-	}
-	service := deployService(t, stateDir, map[string]string{"VIDORA_DEPLOY_COMMAND": command})
+	service := deployService(t, stateDir, nil)
 
 	journal := deploy.NewTransaction("open", deploy.ColourBlue, deploy.ColourGreen, "a", "b")
 	if err := deploy.NewJournalStore(stateDir).Save(journal); err != nil {
@@ -499,8 +486,8 @@ func TestDeployInstallRefusedOverOpenTransaction(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "另一筆部署交易進行中") {
 		t.Fatalf("install over an open transaction = %v, want busy", err)
 	}
-	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
-		t.Fatal("refused install still spawned the controller")
+	if request, readErr := deploy.ReadRequest(stateDir); readErr != nil || request != nil {
+		t.Fatalf("refused install still queued a request: %v, %v", request, readErr)
 	}
 
 	// A deferred record blocks too — the retiring colour's obligation is live.

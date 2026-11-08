@@ -525,6 +525,50 @@ func TestScenarioDuplicateQuestionIsRefusedOnce(t *testing.T) {
 	}
 }
 
+// TestScenarioFollowUpChargesOnce: a 備援 retry of the same logical call is
+// recorded on its own but never re-claims the share dedup or the monthly
+// quota — and it still runs at the quota boundary the first attempt's charge
+// just reached.
+func TestScenarioFollowUpChargesOnce(t *testing.T) {
+	h := newHarness(t)
+	limit := int64(1)
+	h.account(scenarioOwner, 1, &limit)
+	shareID := h.sharedVideo(scenarioOwner, nil)
+	c, err := NewContext(scenarioOwner, "ask", "", "", shareID, "same-question-follow-up", false)
+	if err != nil {
+		t.Fatalf("context: %v", err)
+	}
+	if _, err := h.usage.Call(h.ctx, c, h.provider(), "chat", func() (any, error) {
+		return nil, errors.New("primary down")
+	}); err == nil {
+		t.Fatal("the primary attempt must fail")
+	}
+	backup := "svc-2"
+	backupName := "備援服務"
+	ran := false
+	if _, err := h.usage.CallFollowUp(h.ctx, c,
+		Provider{ServiceID: &backup, ServiceName: &backupName, APIKey: "key", Model: scenarioModel},
+		"chat", func() (any, error) {
+			ran = true
+			return map[string]any{"choices": []any{map[string]any{
+				"message": map[string]any{"content": "備援回覆"}}}}, nil
+		}); err != nil || !ran {
+		t.Fatalf("follow-up = %v, ran %v; want it to run at the quota boundary", err, ran)
+	}
+	if got := h.count("SELECT requests FROM ai_monthly_usage WHERE owner = ? AND month = ?", scenarioOwner, "2024-05"); got != 1 {
+		t.Fatalf("monthly quota charged %d times for one logical call", got)
+	}
+	if got := h.count("SELECT COUNT(*) FROM share_ai_requests WHERE share_id = ?", shareID); got != 1 {
+		t.Fatalf("share claims = %d, want exactly one", got)
+	}
+	if got := h.count("SELECT COUNT(*) FROM ai_usage WHERE status = 'error'"); got != 1 {
+		t.Fatalf("failed attempt records = %d, want the primary's", got)
+	}
+	if got := h.count("SELECT COUNT(*) FROM ai_usage WHERE status = 'success' AND service_id = ?", backup); got != 1 {
+		t.Fatalf("backup records = %d, want the follow-up attributed to it", got)
+	}
+}
+
 // TestScenarioMissingKeyIsRefused reports the unconfigured service instead of
 // sending a request that cannot be authenticated.
 func TestScenarioMissingKeyIsRefused(t *testing.T) {

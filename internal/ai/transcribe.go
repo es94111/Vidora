@@ -119,7 +119,7 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 	// the only in-memory copy, which the retry path rewinds and reuses.
 	audio, err := os.Open(audioPath)
 	if err != nil {
-		return nil, runtimeErrorf("無法讀取音訊檔案。")
+		return nil, requestErrorf("無法讀取音訊檔案。")
 	}
 	defer audio.Close()
 	var body bytes.Buffer
@@ -134,7 +134,7 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 	}
 	for _, field := range fields {
 		if err := writer.WriteField(field[0], field[1]); err != nil {
-			return nil, runtimeErrorf("無法組裝轉錄請求。")
+			return nil, requestErrorf("無法組裝轉錄請求。")
 		}
 	}
 	header := make(textproto.MIMEHeader)
@@ -142,13 +142,13 @@ func openAITranscribe(ctx context.Context, client Doer, provider Provider, baseU
 	header.Set("Content-Type", GeminiAudioTypes[suffix])
 	part, err := writer.CreatePart(header)
 	if err != nil {
-		return nil, runtimeErrorf("無法組裝轉錄請求。")
+		return nil, requestErrorf("無法組裝轉錄請求。")
 	}
 	if _, err := io.Copy(part, audio); err != nil {
-		return nil, runtimeErrorf("無法組裝轉錄請求。")
+		return nil, requestErrorf("無法組裝轉錄請求。")
 	}
 	if err := writer.Close(); err != nil {
-		return nil, runtimeErrorf("無法組裝轉錄請求。")
+		return nil, requestErrorf("無法組裝轉錄請求。")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/audio/transcriptions", &body)
 	if err != nil {
@@ -171,7 +171,7 @@ func geminiTranscribe(ctx context.Context, client Doer, provider Provider, audio
 	}
 	audio, err := os.ReadFile(audioPath)
 	if err != nil {
-		return nil, runtimeErrorf("無法讀取音訊檔案。")
+		return nil, requestErrorf("無法讀取音訊檔案。")
 	}
 	content := map[string]any{
 		"type":      "audio",
@@ -209,7 +209,7 @@ func geminiTranscribe(ctx context.Context, client Doer, provider Provider, audio
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
-		return nil, runtimeErrorf("無法組裝轉錄請求。")
+		return nil, requestErrorf("無法組裝轉錄請求。")
 	}
 	candidates := roots
 	if len(candidates) == 0 {
@@ -267,7 +267,7 @@ func maiBatchTranscribe(ctx context.Context, client Doer, provider Provider, aud
 	}
 	requestJSON, err := json.Marshal(definition)
 	if err != nil {
-		return nil, runtimeErrorf("無法組裝 MAI 轉錄請求。")
+		return nil, requestErrorf("無法組裝 MAI 轉錄請求。")
 	}
 	suffix := strings.ToLower(filepath.Ext(audioPath))
 	if _, ok := GeminiAudioTypes[suffix]; !ok {
@@ -275,7 +275,7 @@ func maiBatchTranscribe(ctx context.Context, client Doer, provider Provider, aud
 	}
 	audio, err := os.Open(audioPath)
 	if err != nil {
-		return nil, runtimeErrorf("無法讀取音訊檔案。")
+		return nil, requestErrorf("無法讀取音訊檔案。")
 	}
 	defer audio.Close()
 	var body bytes.Buffer
@@ -285,23 +285,23 @@ func maiBatchTranscribe(ctx context.Context, client Doer, provider Provider, aud
 	header.Set("Content-Type", "application/json")
 	part, err := writer.CreatePart(header)
 	if err != nil {
-		return nil, runtimeErrorf("無法組裝 MAI 轉錄請求。")
+		return nil, requestErrorf("無法組裝 MAI 轉錄請求。")
 	}
 	if _, err := part.Write(requestJSON); err != nil {
-		return nil, runtimeErrorf("無法組裝 MAI 轉錄請求。")
+		return nil, requestErrorf("無法組裝 MAI 轉錄請求。")
 	}
 	audioHeader := make(textproto.MIMEHeader)
 	audioHeader.Set("Content-Disposition", `form-data; name="audio"; filename="speech`+suffix+`"`)
 	audioHeader.Set("Content-Type", GeminiAudioTypes[suffix])
 	audioPart, err := writer.CreatePart(audioHeader)
 	if err != nil {
-		return nil, runtimeErrorf("無法組裝 MAI 轉錄請求。")
+		return nil, requestErrorf("無法組裝 MAI 轉錄請求。")
 	}
 	if _, err := io.Copy(audioPart, audio); err != nil {
-		return nil, runtimeErrorf("無法組裝 MAI 轉錄請求。")
+		return nil, requestErrorf("無法組裝 MAI 轉錄請求。")
 	}
 	if err := writer.Close(); err != nil {
-		return nil, runtimeErrorf("無法組裝 MAI 轉錄請求。")
+		return nil, requestErrorf("無法組裝 MAI 轉錄請求。")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, MAIBatchURL(provider.BaseURL), &body)
 	if err != nil {
@@ -342,7 +342,7 @@ func metaTranscribe(ctx context.Context, client Doer, provider Provider, audioPa
 	defer cleanup()
 	requestJSON, err := json.Marshal(payload)
 	if err != nil {
-		return nil, runtimeErrorf("無法組裝轉錄請求。")
+		return nil, requestErrorf("無法組裝轉錄請求。")
 	}
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
@@ -351,27 +351,27 @@ func metaTranscribe(ctx context.Context, client Doer, provider Provider, audioPa
 	requestHeader.Set("Content-Type", "application/json")
 	part, err := writer.CreatePart(requestHeader)
 	if err != nil {
-		return nil, runtimeErrorf("無法組裝轉錄請求。")
+		return nil, requestErrorf("無法組裝轉錄請求。")
 	}
 	if _, err := part.Write(requestJSON); err != nil {
-		return nil, runtimeErrorf("無法組裝轉錄請求。")
+		return nil, requestErrorf("無法組裝轉錄請求。")
 	}
 	audio, err := os.ReadFile(source)
 	if err != nil {
-		return nil, runtimeErrorf("無法讀取音訊檔案。")
+		return nil, requestErrorf("無法讀取音訊檔案。")
 	}
 	audioHeader := make(textproto.MIMEHeader)
 	audioHeader.Set("Content-Disposition", `form-data; name="audio"; filename="speech.wav"`)
 	audioHeader.Set("Content-Type", "audio/wav")
 	audioPart, err := writer.CreatePart(audioHeader)
 	if err != nil {
-		return nil, runtimeErrorf("無法組裝轉錄請求。")
+		return nil, requestErrorf("無法組裝轉錄請求。")
 	}
 	if _, err := audioPart.Write(audio); err != nil {
-		return nil, runtimeErrorf("無法組裝轉錄請求。")
+		return nil, requestErrorf("無法組裝轉錄請求。")
 	}
 	if err := writer.Close(); err != nil {
-		return nil, runtimeErrorf("無法組裝轉錄請求。")
+		return nil, requestErrorf("無法組裝轉錄請求。")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, MetaTranscriptionURL(provider.BaseURL), &body)
 	if err != nil {
@@ -399,11 +399,11 @@ func metaAudio(ctx context.Context, audioPath string) (string, func(), error) {
 	}
 	ffmpeg, err := exec.LookPath("ffmpeg")
 	if err != nil {
-		return "", noop, runtimeErrorf("Meta 轉錄服務只接受 WAV 音訊，且找不到 ffmpeg 可轉檔。")
+		return "", noop, requestErrorf("Meta 轉錄服務只接受 WAV 音訊，且找不到 ffmpeg 可轉檔。")
 	}
 	temporary, err := os.CreateTemp("", "vidora-meta-*.wav")
 	if err != nil {
-		return "", noop, runtimeErrorf("無法建立暫存音訊檔。")
+		return "", noop, requestErrorf("無法建立暫存音訊檔。")
 	}
 	name := temporary.Name()
 	_ = temporary.Close()
@@ -413,7 +413,7 @@ func metaAudio(ctx context.Context, audioPath string) (string, func(), error) {
 	output, err := command.CombinedOutput()
 	if err != nil {
 		cleanup()
-		return "", noop, runtimeErrorf("FFmpeg 無法將音訊轉為 Meta 需要的 WAV：%s", tailText(string(output), 500))
+		return "", noop, requestErrorf("FFmpeg 無法將音訊轉為 Meta 需要的 WAV：%s", tailText(string(output), 500))
 	}
 	return name, cleanup, nil
 }

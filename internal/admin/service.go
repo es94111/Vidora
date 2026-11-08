@@ -22,12 +22,11 @@ import (
 // Service owns the operator-facing reads and writes. Environment is injected
 // so tests control the allowlists and key material the process would see.
 type Service struct {
-	// deployMu guards the one asynchronous vidora-deploy run this process
-	// drives (PR-09). The controller's lock is still the cross-process truth.
+	// deployMu guards this process's queueing window for one update request
+	// (PR-09): the durable request document is the blocker of record, the
+	// controller's lock is still the cross-process truth.
 	deployMu      sync.Mutex
 	deployRunning bool
-	deployMessage string
-	deployFailed  bool
 	deployChecked *deployCheck
 	Store         *store.Store
 	Environment   map[string]string

@@ -36,6 +36,10 @@ type Hooks struct {
 	DrainDeadline time.Duration
 	// Webhook receives best-effort JSON event notifications when set.
 	Webhook string
+	// TxnID names the transaction when an outer driver already minted one —
+	// the panel's request document id — so the run and its request can be
+	// linked later. Empty mints a fresh id.
+	TxnID string
 }
 
 // Event is one notified deployment milestone.
@@ -139,7 +143,7 @@ func (c *Controller) Update(targetImage string, stager Stager, hooks Hooks) (*Jo
 		target = nil
 	}
 	verdict := Check(current, target)
-	journal, err := c.beginLocked(from, to, fromImage, targetImage, verdict)
+	journal, err := c.beginLocked(hooks.TxnID, from, to, fromImage, targetImage, verdict)
 	if err != nil {
 		return nil, err
 	}

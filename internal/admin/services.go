@@ -45,6 +45,32 @@ func serviceKeyExists(ctx context.Context, queryer Queryer, keyID string) error 
 	return nil
 }
 
+// serviceBackupValid rejects a 備援 binding to a missing service, a service of
+// another kind, or one whose chain loops back (A 備援 B、B 備援 A), so failover
+// always walks a finite order.
+func serviceBackupValid(ctx context.Context, queryer Queryer, id, kind, backupID string) error {
+	seen := map[string]bool{}
+	current := backupID
+	for current != "" && !seen[current] {
+		if current == id {
+			return New(400, "備援服務不可形成循環；請選擇其他服務。")
+		}
+		seen[current] = true
+		rows, err := queryMaps(ctx, queryer, "SELECT kind, backup_id FROM ai_services WHERE id = ?", current)
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return New(400, "請選擇存在的備援服務。")
+		}
+		if stringValue(rows[0]["kind"]) != kind {
+			return New(400, "備援服務必須與服務類型相同。")
+		}
+		current = stringValue(rows[0]["backup_id"])
+	}
+	return nil
+}
+
 // ListServices merges saved services with the two environment providers, which
 // stay read-only because their settings belong to the deployment.
 func (s *Service) ListServices(ctx context.Context, query map[string]string) (map[string]any, error) {
@@ -72,6 +98,10 @@ func (s *Service) ListServices(ctx context.Context, query map[string]string) (ma
 		kinds[stringValue(row["kind"])] = true
 	}
 	items := make([]map[string]any, 0, len(rows)+len(providerKinds))
+	names := map[string]string{}
+	for _, row := range rows {
+		names[stringValue(row["id"])] = stringValue(row["name"])
+	}
 	for _, row := range rows {
 		item := map[string]any{}
 		for key, value := range row {
@@ -92,6 +122,7 @@ func (s *Service) ListServices(ctx context.Context, query map[string]string) (ma
 		item["is_default"] = isDefault
 		item["key_available"] = available
 		item["effective"] = isDefault && enabled && available
+		item["backup_name"] = names[stringValue(item["backup_id"])]
 		item["today_requests"] = ai.Limiter.Today("service:" + stringValue(item["id"]))
 		items = append(items, item)
 	}
@@ -103,9 +134,10 @@ func (s *Service) ListServices(ctx context.Context, query map[string]string) (ma
 			"id": "env-" + kind, "name": "環境預設 / " + kind, "kind": kind,
 			"base_url": SafeEndpoint(provider.BaseURL), "model": provider.Model,
 			"protocol": protocolOf(provider), "key_id": "environment:" + kind,
-			"enabled": available, "is_default": defaulted, "source": "environment",
+			"backup_id": "", "enabled": available, "is_default": defaulted, "source": "environment",
 			"read_only": true, "key_available": available,
 			"effective":      defaulted && available,
+			"backup_name":    "",
 			"today_requests": ai.Limiter.Today(provider.GateKey()),
 		})
 	}
@@ -160,6 +192,18 @@ func (s *Service) SaveService(ctx context.Context, actor string, payload map[str
 		}
 		if err := serviceKeyExists(ctx, tx, keyID); err != nil {
 			return err
+		}
+		backupID, err := OptionalText(valueOr(payload, "backup_id", defaultValue(old["backup_id"], "")), "備援服務", 100)
+		if err != nil {
+			return err
+		}
+		if backupID != "" {
+			if backupID == id {
+				return New(400, "備援服務不能是服務自己。")
+			}
+			if err := serviceBackupValid(ctx, tx, id, kind, backupID); err != nil {
+				return err
+			}
 		}
 		protocol := "auto"
 		if raw, ok := payload["protocol"]; ok {
@@ -220,14 +264,14 @@ func (s *Service) SaveService(ctx context.Context, actor string, payload map[str
 		}
 		now := store.Now()
 		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO ai_services(id, name, kind, base_url, model, protocol, key_id, enabled, is_default, "+
+			"INSERT INTO ai_services(id, name, kind, base_url, model, protocol, key_id, backup_id, enabled, is_default, "+
 				"retry_count, retry_wait_seconds, rpm, tpm, rpd, created_at, updated_at) "+
-				"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, "+
+				"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, "+
 				"base_url = excluded.base_url, model = excluded.model, protocol = excluded.protocol, key_id = excluded.key_id, "+
-				"enabled = excluded.enabled, is_default = excluded.is_default, retry_count = excluded.retry_count, "+
+				"backup_id = excluded.backup_id, enabled = excluded.enabled, is_default = excluded.is_default, retry_count = excluded.retry_count, "+
 				"retry_wait_seconds = excluded.retry_wait_seconds, rpm = excluded.rpm, tpm = excluded.tpm, rpd = excluded.rpd, "+
 				"updated_at = excluded.updated_at",
-			id, name, kind, baseURL, model, protocol, keyID, enabled, isDefault,
+			id, name, kind, baseURL, model, protocol, keyID, backupID, enabled, isDefault,
 			retryCount, retryWaitSeconds, rpm, tpm, rpd, now, now); err != nil {
 			return err
 		}
@@ -237,7 +281,7 @@ func (s *Service) SaveService(ctx context.Context, actor string, payload map[str
 		}
 		if err := Audit(ctx, tx, actor, action, id, jsonDetail(
 			"kind", kind, "protocol", protocol, "enabled", enabled != 0,
-			"is_default", isDefault != 0, "key_id", keyID,
+			"is_default", isDefault != 0, "key_id", keyID, "backup_id", backupID,
 			"retry_count", retryCount, "retry_wait_seconds", retryWaitSeconds,
 			"rpm", rpm, "tpm", tpm, "rpd", rpd)); err != nil {
 			return err
@@ -252,7 +296,9 @@ func (s *Service) SaveService(ctx context.Context, actor string, payload map[str
 }
 
 // DeleteService removes a saved service; environment entries are deployment
-// settings and cannot be deleted from the administrator interface.
+// settings and cannot be deleted from the administrator interface. Services
+// that named the deleted one as their 備援 drop the binding, so failover never
+// walks onto a missing row.
 func (s *Service) DeleteService(ctx context.Context, actor, serviceID string) (map[string]any, error) {
 	if strings.HasPrefix(serviceID, "env-") {
 		return nil, New(409, "環境預設服務無法刪除。")
@@ -268,32 +314,19 @@ func (s *Service) DeleteService(ctx context.Context, actor, serviceID string) (m
 	if affected == 0 {
 		return nil, New(404, "找不到 AI 服務。")
 	}
+	if _, err := s.Store.DB().ExecContext(ctx,
+		"UPDATE ai_services SET backup_id = '' WHERE backup_id = ?", serviceID); err != nil {
+		return nil, err
+	}
 	if err := Audit(ctx, s.Store.DB(), actor, "service.delete", serviceID, ""); err != nil {
 		return nil, err
 	}
 	return map[string]any{"deleted": true}, nil
 }
 
-// ManagedProvider is the service the server should actually call for a kind, or
-// nil when the deployment still uses the environment setting.
-func (s *Service) ManagedProvider(ctx context.Context, kind string) (*ai.Provider, error) {
-	if !s.available(ctx) {
-		return nil, nil
-	}
-	rows, err := queryMaps(ctx, s.Store.DB(),
-		"SELECT * FROM ai_services WHERE kind = ? ORDER BY is_default DESC, created_at DESC LIMIT 1", kind)
-	if err != nil || len(rows) == 0 {
-		return nil, err
-	}
-	row := rows[0]
-	key := ""
-	if numberValue(row["enabled"]) != 0 && numberValue(row["is_default"]) != 0 {
-		key, err = s.KeyValue(ctx, stringValue(row["key_id"]))
-		if err != nil {
-			return nil, err
-		}
-	}
-	provider := &ai.Provider{
+// managedProvider renders one saved row as the provider its settings describe.
+func managedProvider(row map[string]any, key string) ai.Provider {
+	return ai.Provider{
 		APIKey:          key,
 		BaseURL:         stringValue(row["base_url"]),
 		Model:           stringValue(row["model"]),
@@ -312,7 +345,68 @@ func (s *Service) ManagedProvider(ctx context.Context, kind string) (*ai.Provide
 			RPD: numberValue(row["rpd"]),
 		},
 	}
-	return provider, nil
+}
+
+// ManagedProviders is the chain the server should call for a kind: the primary
+// service first (keyed only while it is the effective default, exactly as
+// before), then each 備援 service that is enabled with a resolvable key, walking
+// backup_id links with a visited set so a saved cycle can never loop. The chain
+// is empty when the deployment still uses the environment setting.
+func (s *Service) ManagedProviders(ctx context.Context, kind string) ([]ai.Provider, error) {
+	if !s.available(ctx) {
+		return nil, nil
+	}
+	rows, err := queryMaps(ctx, s.Store.DB(),
+		"SELECT * FROM ai_services WHERE kind = ? ORDER BY is_default DESC, created_at DESC", kind)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	byID := make(map[string]map[string]any, len(rows))
+	for _, row := range rows {
+		byID[stringValue(row["id"])] = row
+	}
+	primary := rows[0]
+	key := ""
+	if numberValue(primary["enabled"]) != 0 && numberValue(primary["is_default"]) != 0 {
+		key, err = s.KeyValue(ctx, stringValue(primary["key_id"]))
+		if err != nil {
+			return nil, err
+		}
+	}
+	providers := []ai.Provider{managedProvider(primary, key)}
+	seen := map[string]bool{stringValue(primary["id"]): true}
+	current := primary
+	for {
+		backupID := stringValue(current["backup_id"])
+		if backupID == "" || seen[backupID] {
+			break
+		}
+		row, ok := byID[backupID]
+		if !ok {
+			break
+		}
+		seen[backupID] = true
+		current = row
+		if numberValue(row["enabled"]) == 0 {
+			continue
+		}
+		backupKey, err := s.KeyValue(ctx, stringValue(row["key_id"]))
+		if err != nil || backupKey == "" {
+			continue
+		}
+		providers = append(providers, managedProvider(row, backupKey))
+	}
+	return providers, nil
+}
+
+// ManagedProvider is the service the server should actually call for a kind, or
+// nil when the deployment still uses the environment setting.
+func (s *Service) ManagedProvider(ctx context.Context, kind string) (*ai.Provider, error) {
+	providers, err := s.ManagedProviders(ctx, kind)
+	if err != nil || len(providers) == 0 {
+		return nil, err
+	}
+	return &providers[0], nil
 }
 
 // errNotWired marks the provider calls PR-11d still has to connect.

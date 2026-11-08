@@ -10,10 +10,12 @@
 //	vidora-deploy resume     # continue an interrupted transaction to its end
 //	vidora-deploy update IMG # full zero-downtime update to one pinned image
 //	vidora-deploy check IMG  # compatibility gate for an image, no data touched
+//	vidora-deploy run-pending # run the panel's queued update request, if any
 package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -84,7 +86,13 @@ func main() {
 		if len(os.Args) < 3 {
 			usage()
 		}
-		runUpdate(controller, stager, hooks, os.Args[2])
+		journal, err := update(controller, stager, hooks, os.Args[2])
+		printJournal(journal)
+		if err != nil {
+			fatal(err)
+		}
+	case "run-pending":
+		runPending(controller, stager, hooks)
 	case "auto":
 		if len(os.Args) < 3 {
 			fatal(deploy.ErrAutoSwitch)
@@ -119,17 +127,18 @@ func main() {
 	}
 }
 
-// runUpdate drives one complete zero-downtime update. The verify hook proves
-// the candidate answers readiness with the expected build identity before any
-// traffic moves; the observe hook watches the new active's health for the
-// configured window and triggers the rollback path on failure (plan T2/T11).
-func runUpdate(controller *deploy.Controller, stager deploy.Stager, hooks deploy.Hooks, image string) {
+// update drives one complete zero-downtime update and returns the transaction
+// it recorded. The verify hook proves the candidate answers readiness with the
+// expected build identity before any traffic moves; the observe hook watches
+// the new active's health for the configured window and triggers the rollback
+// path on failure (plan T2/T11).
+func update(controller *deploy.Controller, stager deploy.Stager, hooks deploy.Hooks, image string) (*deploy.Journal, error) {
 	if err := controller.Engine.PullImage(image); err != nil {
-		fatal(fmt.Errorf("拉取目標映像失敗：%w", err))
+		return nil, fmt.Errorf("拉取目標映像失敗：%w", err)
 	}
 	expected, err := deploy.LoadManifest(controller.Engine, image)
 	if err != nil {
-		fatal(fmt.Errorf("讀不到目標 manifest：%w", err))
+		return nil, fmt.Errorf("讀不到目標 manifest：%w", err)
 	}
 	baseURL := func(colour string) string {
 		return "http://" + controller.Settings.Container(colour) + ":8000"
@@ -146,14 +155,131 @@ func runUpdate(controller *deploy.Controller, stager deploy.Stager, hooks deploy
 	hooks.Observe = func(colour string) error {
 		return observeColour(baseURL(colour), time.Duration(observeSeconds)*time.Second)
 	}
+	return controller.Update(image, stager, hooks)
+}
 
-	journal, err := controller.Update(image, stager, hooks)
+func printJournal(journal *deploy.Journal) {
 	if journal != nil {
 		fmt.Printf("交易 %s 結束於 %s（%s → %s）\n",
 			journal.TxnID, journal.Phase, journal.From, journal.To)
 	}
+}
+
+// runPending is the deploy-recover keeper's per-tick hand-off executor (runbook
+// §7): the admin console queues an update request in the state volume, this
+// command — running where the engine and edge sockets live — admits the image,
+// runs the full update transaction and records the outcome in the same
+// document. The document is app-writable and therefore untrusted: admission
+// runs on every execution path, and a request only continues the transaction
+// its own id began (a foreign live transaction is left alone, a foreign
+// terminal one is irrelevant).
+func runPending(controller *deploy.Controller, stager deploy.Stager, hooks deploy.Hooks) {
+	stateDir := controller.Settings.StateDir
+	deploy.EnsureSharedState(stateDir)
+	request, err := deploy.ReadRequest(stateDir)
 	if err != nil {
-		fatal(err)
+		fmt.Fprintln(os.Stderr, "vidora-deploy run-pending:", err)
+		os.Exit(1)
+	}
+	if request == nil || !request.Live() {
+		return
+	}
+	// Admission runs for every live document — a forged one cannot skip the
+	// gate by arriving already "running".
+	if err := deploy.AdmitRequestImage(request.Image,
+		os.Getenv("VIDORA_DEPLOY_TARGET_IMAGE"),
+		os.Getenv("VIDORA_UPDATE_REPOSITORY"),
+		os.Getenv("VIDORA_UPDATE_ALLOW")); err != nil {
+		settleRequest(stateDir, request, nil, err)
+		return
+	}
+	hooks.TxnID = request.ID
+	if request.Status == deploy.RequestRunning {
+		if open, loadErr := deploy.NewJournalStore(stateDir).Load(); loadErr == nil && open != nil {
+			if open.TxnID == request.ID {
+				if deploy.TerminalPhase(open.Phase) {
+					// This request's own run already reached its end (the
+					// keeper died before settling): record that outcome —
+					// never redeploy for it.
+					settleRequest(stateDir, request, open, nil)
+					return
+				}
+				// The request's own transaction was interrupted: complete or
+				// roll it back (the flock refuses while its driver lives).
+				journal, runErr := controller.Resume(stager, hooks)
+				printJournal(journal)
+				if errors.Is(runErr, deploy.ErrBusy) {
+					return
+				}
+				settleRequest(stateDir, request, journal, runErr)
+				return
+			}
+			if !deploy.TerminalPhase(open.Phase) {
+				// A foreign driver owns a live transaction — leave it alone;
+				// the next tick re-tries this request.
+				return
+			}
+		}
+	} else {
+		request.Status = deploy.RequestRunning
+		request.Message = "正在執行零中斷更新：" + request.Image
+		if err := deploy.SaveRequest(stateDir, request); err != nil {
+			fmt.Fprintln(os.Stderr, "vidora-deploy run-pending:", err)
+			os.Exit(1)
+		}
+	}
+	journal, runErr := update(controller, stager, hooks, request.Image)
+	printJournal(journal)
+	if errors.Is(runErr, deploy.ErrBusy) || errors.Is(runErr, deploy.ErrTransactionOpen) {
+		// Another driver owns the transaction: the flock refused us and the
+		// next tick re-tries without disturbing it.
+		return
+	}
+	settleRequest(stateDir, request, journal, runErr)
+}
+
+// settleRequest records the run's terminal outcome in the same document the
+// panel reads, so a failed run never looks like nothing happened. This
+// request's own terminal journal is the verdict of record — even when a crash
+// meant a later tick re-derived it — and an own journal left open keeps the
+// request running for that continuation.
+func settleRequest(stateDir string, request *deploy.Request, journal *deploy.Journal, err error) {
+	if journal == nil || journal.TxnID != request.ID {
+		if loaded, loadErr := deploy.NewJournalStore(stateDir).Load(); loadErr == nil &&
+			loaded != nil && loaded.TxnID == request.ID {
+			journal = loaded
+		}
+	}
+	if journal != nil && journal.TxnID == request.ID && !deploy.TerminalPhase(journal.Phase) {
+		// The transaction is still open (a hard stop mid-run): keep the
+		// request running; the next tick re-derives its continuation.
+		return
+	}
+	status, message := deploy.RequestFailed, ""
+	switch {
+	case journal != nil && journal.TxnID == request.ID:
+		switch journal.Phase {
+		case deploy.PhaseCommitted, deploy.PhaseDeferred:
+			status = deploy.RequestDone
+		case deploy.PhaseRolledBack:
+			message = journal.LastError
+			if message == "" {
+				message = "已回切 " + journal.From + "；切換後寫入保留"
+			}
+		default:
+			message = journal.LastError
+		}
+	case err != nil:
+		message = err.Error()
+		fmt.Fprintln(os.Stderr, "vidora-deploy run-pending:", err)
+	default:
+		status = deploy.RequestDone
+	}
+	request.Status = status
+	request.Message = message
+	request.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+	if saveErr := deploy.SaveRequest(stateDir, request); saveErr != nil {
+		fmt.Fprintln(os.Stderr, "vidora-deploy run-pending:", saveErr)
 	}
 }
 
@@ -253,7 +379,7 @@ func envOr(name, fallback string) string {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "用法：vidora-deploy status|recover|resume|adopt <colour>|update <image>|check <image>")
+	fmt.Fprintln(os.Stderr, "用法：vidora-deploy status|recover|resume|adopt <colour>|update <image>|check <image>|run-pending")
 	os.Exit(2)
 }
 

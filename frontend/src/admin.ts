@@ -203,6 +203,8 @@ interface AdminServiceRow {
   is_default: boolean;
   read_only: boolean;
   key_id: string | null;
+  backup_id?: string;
+  backup_name?: string | null;
   retry_count?: number;
   retry_wait_seconds?: number;
   rpm?: number;
@@ -678,7 +680,7 @@ const $admin = <T extends Element = HTMLElement>(selector: string): T => documen
 const SECTIONS: Record<string, AdminSectionSpec> = {
   overview: { title: "總覽", eyebrow: "WORKSPACE AT A GLANCE", description: "掌握使用者、AI 請求與背景工作的實際狀態。所有數據來自此工作區。" },
   users: { title: "使用者管理", eyebrow: "PEOPLE & ACCESS", description: "管理登入授權與每月 AI 請求額度。停用帳號不會刪除既有影片與檔案。", create: "新增使用者" },
-  services: { title: "AI 服務管理", eyebrow: "YOUR AI INFRASTRUCTURE", description: "管理對話與語音轉錄服務，為每種類型選擇一個預設服務，並設定各自的重試與 RPM／TPM／RPD 呼叫限制。", create: "新增 AI 服務" },
+  services: { title: "AI 服務管理", eyebrow: "YOUR AI INFRASTRUCTURE", description: "管理對話與語音轉錄服務，為每種類型選擇一個預設服務，並設定各自的重試與 RPM／TPM／RPD 呼叫限制；可指定備援服務，主服務無法使用時自動切換。", create: "新增 AI 服務" },
   keys: { title: "AI 金鑰管理", eyebrow: "SECRETS, KEPT SECRET", description: "集中管理加密金鑰與服務綁定。只顯示遮罩與指紋，不提供金鑰回讀。", create: "新增 AI 金鑰" },
   activity: { title: "使用者活動紀錄", eyebrow: "WATCH, SIGN IN & ASK", description: "查看最近 90 天的觀看、登入與 AI 使用紀錄；僅完整管理員可存取。", export: true },
   usage: { title: "AI 使用紀錄", eyebrow: "REQUESTS & UTILIZATION", description: "追蹤請求結果、模型、耗時與可取得的 Token 數量，不記錄提示詞或模型回答。", export: true },
@@ -1486,6 +1488,7 @@ function serviceCallLimits(service: AdminServiceRow) {
     if (service.rpd) pacing.push(`RPD ${number(service.rpd)}`);
     parts.push(pacing.length ? pacing.join(" · ") : "不限速");
   }
+  if (service.backup_id) parts.push(service.backup_name ? `備援 ${service.backup_name}` : "備援（已刪除）");
   let today = `今日 ${number(service.today_requests ?? 0)} 次`;
   if (service.rpd && (service.today_requests ?? 0) >= service.rpd) today += "（已達 RPD 額度，僅提醒）";
   parts.push(today);
@@ -1551,7 +1554,7 @@ function renderList(section: string, data: AdminListData) {
   const notes: Record<string, string> = {
     activity: "僅完整管理員可查看，保存最近 90 天並自動清理。觀看詳情含開始、暫停、跳轉、結束與播放回報；以實播時間累計，不計暫停或拖曳。AskAI 詳情包含提問全文與處理結果，清除個人對話不會刪除此紀錄。不保存 AI 回答或原始瀏覽器識別資訊。使用者為實際操作者；匿名／未知無法可靠跨工作階段辨識。依最後更新排序；日期篩選依紀錄開始時間，含起訖兩日（UTC）。升級前未收集的事件與提問無法還原。",
     users: "管理角色由部署環境授權，無法在此授予或移除；營運僅可編輯一般使用者，唯讀角色顯示遮蔽紀錄。額度按 UTC 月份計算；留白代表不限次數，0 代表禁止新 AI 請求。",
-    services: "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。每個服務可設定失敗重試次數、錯誤等待秒數與 RPM／TPM／RPD 呼叫限制：超過 RPM／TPM 的請求會排隊依序送出，RPD 僅提醒不攔截。連線測試會讀取 models，並為對話服務送出 SAY HI 測試推論以顯示回覆；推論會計入 AI 使用紀錄與配額，但不保存提示詞或回覆。轉錄服務請使用測試轉錄驗證實際推論，音訊與逐字稿不會保存。",
+    services: "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。每個服務可設定失敗重試次數、錯誤等待秒數與 RPM／TPM／RPD 呼叫限制：超過 RPM／TPM 的請求會排隊依序送出，RPD 僅提醒不攔截。每個服務可指定同類型的備援服務：主服務無法使用（連線失敗、逾時、金鑰被拒、429 或 5xx）且自身重試用盡時，自動改用備援服務；內容過長等請求錯誤不會切換，備援亦可再指定備援、依序嘗試。每次實際執行的呼叫以執行服務記入 AI 使用紀錄。連線測試會讀取 models，並為對話服務送出 SAY HI 測試推論以顯示回覆；推論會計入 AI 使用紀錄與配額，但不保存提示詞或回覆。轉錄服務請使用測試轉錄驗證實際推論，音訊與逐字稿不會保存。",
     keys: "新增金鑰需要部署設定 VIDORA_KEY_ENCRYPTION_KEY，後端以 AES-GCM 加密儲存。環境金鑰只能檢視狀態；使用中的金鑰無法刪除，請先解除服務綁定。",
     usage: "僅儲存請求中繼資料，不包含提示詞、模型回答、圖片或音訊。依影片 ID 分組列出；展開影片會載入其 AI 事件，事件可再展開查看完整詳情。Token 未回報時顯示「—」，不推估實際帳單費用。日期為含起訖兩日的 UTC 日期。",
     errors: "顯示經遮蔽的錯誤摘要，不提供原始追蹤堆疊。標記已處理只更新追蹤狀態，不會重新執行原工作。日期範圍包含起訖兩日（UTC）。",
@@ -2326,12 +2329,25 @@ async function allKeys() {
   }
 }
 
+async function allServices() {
+  const items: AdminServiceRow[] = [];
+  let offset = 0;
+  while (true) {
+    const data = listPayload(await api(`/api/admin/services?limit=100&offset=${offset}`));
+    items.push(...data.items);
+    if (data.offset + data.items.length >= data.total) return items;
+    if (!data.items.length || data.offset < offset) throw new Error("服務清單分頁資料不正確，請稍後重試。");
+    offset = data.offset + data.items.length;
+  }
+}
+
 async function openServiceEditor(service: AdminServiceRow | null = null, clone = false) {
   const origin = adminState.active;
   const generation = adminState.generation;
   $admin<HTMLButtonElement>("#createButton").disabled = true;
   let keys;
-  try { keys = await allKeys(); }
+  let serviceRows;
+  try { [keys, serviceRows] = await Promise.all([allKeys(), allServices()]); }
   catch (error) { if (adminState.authorized && adminState.active === origin) showNotice((error as Error).message); return; }
   finally { $admin<HTMLButtonElement>("#createButton").disabled = false; }
   if (!adminState.authorized || adminState.active !== origin || generation !== adminState.generation || adminState.editor) return;
@@ -2477,7 +2493,7 @@ async function openServiceEditor(service: AdminServiceRow | null = null, clone =
   });
   url.input.addEventListener("input", () => resetModelOptions());
   protocol.input.addEventListener("change", () => resetModelOptions());
-  kind.input.addEventListener("change", () => resetModelOptions("服務類型已變更，請重新讀取模型清單。"));
+  kind.input.addEventListener("change", () => { resetModelOptions("服務類型已變更，請重新讀取模型清單。"); rebuildBackupChoices(); });
   key.input.addEventListener("change", () => resetModelOptions("金鑰已變更，請重新讀取模型清單。"));
   const callLimitsNote = element("p", "inline-note", "呼叫限制在下一次呼叫生效；超過 RPM／TPM 的請求會在伺服器排隊依序送出，不會同時大量呼叫。環境預設服務請先「建立自訂設定」再調整。");
   const retryCount = inputField("retry_count", "失敗重試次數", service?.retry_count ?? 3, { type: "number", min: 0, max: 10, step: 1, required: true, help: "呼叫失敗（限流 429、503 或連線失敗）時的額外重試次數；0 代表不重試，最多 10 次。" });
@@ -2487,13 +2503,40 @@ async function openServiceEditor(service: AdminServiceRow | null = null, clone =
   const rpd = inputField("rpd", "每日請求數（RPD）", service?.rpd ?? 0, { type: "number", min: 0, max: 1000000000, step: 1, required: true, help: "每日請求額度；今日額度用完時僅在服務清單提醒、不攔截呼叫。0 代表不設額度。" });
   const enabled = checkboxField("enabled", "啟用服務", service ? service.enabled : true);
   const isDefault = checkboxField("is_default", "設為此類型的預設服務", service ? service.is_default : false);
+  const selfID = editing ? service.id : "";
+  const boundBackup = editing ? service.backup_id || "" : "";
+  const backupChoices = (kindValue: string): [string, string][] => {
+    const options: [string, string][] = [["", "不使用備援服務"]];
+    for (const item of serviceRows as AdminServiceRow[]) {
+      if (item.kind !== kindValue || item.read_only || item.id === selfID) continue;
+      options.push([item.id, item.name]);
+    }
+    if (boundBackup && !options.some(([value]) => value === boundBackup)) options.push([boundBackup, `${boundBackup} · 目前綁定（不可用）`]);
+    return options;
+  };
+  const backup = inputField("backup_id", "備援服務", boundBackup, {
+    choices: backupChoices(kind.input.value),
+    help: "主服務無法使用（連線失敗、逾時、金鑰被拒、429 或 5xx）且自身重試用盡時，自動改用備援服務；內容過長等請求錯誤不會切換。備援可再指定自己的備援、依序嘗試，不可形成循環。每次實際執行的呼叫才計入該服務的 AI 使用紀錄。",
+  });
+  const rebuildBackupChoices = () => {
+    const select = backup.input as HTMLSelectElement;
+    const wanted = select.value;
+    const options = backupChoices(kind.input.value);
+    select.replaceChildren();
+    options.forEach(([value, text]) => {
+      const option = element("option", "", text);
+      option.value = value;
+      select.append(option);
+    });
+    select.value = options.some(([value]) => value === wanted) ? wanted : "";
+  };
   const note = element("p", "inline-note warning", "同一類型只會保留一個預設服務。已有後台設定、但未啟用預設服務時，該能力會停用，不會自動回退到環境設定。環境服務本身無法編輯或刪除。");
-  showEditor(editing ? "編輯 AI 服務" : clone ? "建立自訂服務設定" : "新增 AI 服務", "先綁定金鑰、指定模型並設定重試與呼叫限制，再選擇是否設為預設。儲存後可執行連線測試；對話服務會送出 SAY HI 測試推論。", [name.node, kind.node, url.node, protocol.node, key.node, model.node, modelPicker, callLimitsNote, retryCount.node, retryWait.node, rpm.node, tpm.node, rpd.node, enabled.node, isDefault.node, note], async () => {
+  showEditor(editing ? "編輯 AI 服務" : clone ? "建立自訂服務設定" : "新增 AI 服務", "先綁定金鑰、指定模型並設定重試與呼叫限制，再選擇是否設為預設。儲存後可執行連線測試；對話服務會送出 SAY HI 測試推論。", [name.node, kind.node, url.node, protocol.node, key.node, model.node, modelPicker, callLimitsNote, retryCount.node, retryWait.node, rpm.node, tpm.node, rpd.node, enabled.node, isDefault.node, backup.node, note], async () => {
     validateApiEndpoint(url.input.value.trim());
-    if ((!editing || isDefault.input.checked || service?.is_default) && !await askConfirm("確認 AI 服務設定？", `類型：${kindLabel(kind.input.value)}\n${isDefault.input.checked && enabled.input.checked ? "此服務將成為該類型的預設服務，取代原本的預設選擇。" : "此變更可能使該類型沒有啟用中的預設服務，並停用對應 AI 能力；不會自動回退到環境服務。"}`, "確認儲存", false)) return false;
+    if ((!editing || isDefault.input.checked || service?.is_default) && !await askConfirm("確認 AI 服務設定？", `類型：${kindLabel(kind.input.value)}\n${isDefault.input.checked && enabled.input.checked ? "此服務將成為該類型的預設服務，取代原本的預設選擇。" : "此變更可能使該類型沒有啟用中的預設服務，並停用對應 AI 能力；不會自動回退到環境服務。"}${backup.input.value ? "\n主服務無法使用時將自動改用備援服務。" : ""}`, "確認儲存", false)) return false;
     await api(editing ? `/api/admin/services/${encodeURIComponent(service.id)}` : "/api/admin/services", {
       method: editing ? "PUT" : "POST", body: {
-        name: name.input.value.trim(), kind: kind.input.value, base_url: url.input.value.trim(), protocol: protocol.input.value, model: model.input.value.trim(), key_id: key.input.value, enabled: enabled.input.checked, is_default: isDefault.input.checked,
+        name: name.input.value.trim(), kind: kind.input.value, base_url: url.input.value.trim(), protocol: protocol.input.value, model: model.input.value.trim(), key_id: key.input.value, backup_id: backup.input.value, enabled: enabled.input.checked, is_default: isDefault.input.checked,
         retry_count: Number(retryCount.input.value), retry_wait_seconds: Number(retryWait.input.value),
         rpm: Number(rpm.input.value), tpm: Number(tpm.input.value), rpd: Number(rpd.input.value),
       },

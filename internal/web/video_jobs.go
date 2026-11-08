@@ -323,7 +323,7 @@ func (s *Server) transcribeMedia(ctx context.Context, provider ai.Provider, medi
 			return path, nil
 		},
 		Transcribe: func(path, language string) (any, error) {
-			return ai.TranscribeAudio(ctx, s.transcriptionClient(), provider, path, language)
+			return s.transcribeAudio(ctx, provider, path, language)
 		},
 		Getenv: s.getenv,
 	}, speech.TranscribeOptions{

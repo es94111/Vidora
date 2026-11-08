@@ -27,6 +27,19 @@ type Provider struct {
 	Retry *RetryPolicy
 	// Limits is the model's pacing budget; zero values mean no pacing.
 	Limits ModelLimits
+	// Fallbacks are the backup services tried, in order, when this service
+	// cannot serve a call at all. The chain stays empty for environment
+	// providers, whose settings belong to the deployment.
+	Fallbacks []Provider
+}
+
+// Chain is this provider followed by its backup services, the order a failing
+// call walks: 主服務 first, then each 備援 in turn.
+func (p Provider) Chain() []Provider {
+	chain := make([]Provider, 0, 1+len(p.Fallbacks))
+	chain = append(chain, p)
+	chain = append(chain, p.Fallbacks...)
+	return chain
 }
 
 // GateKey identifies the model pacing group: one managed service queues on its
@@ -190,9 +203,16 @@ func VisionAvailable(provider Provider, env map[string]string) bool {
 	return !visionDisabledValues[strings.ToLower(setting(env, "VIDORA_VISION_MODEL"))]
 }
 
-// HasAPIKey reports whether translation, summaries and Ask AI have a provider key.
+// HasAPIKey reports whether translation, summaries and Ask AI have a provider
+// key anywhere in the chain: a keyed backup keeps the capability available
+// while the primary service is unusable.
 func HasAPIKey(provider Provider) bool {
-	return provider.APIKey != ""
+	for _, candidate := range provider.Chain() {
+		if candidate.APIKey != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // TranscriptionProtocol is the format speech is sent in. Auto normally reads the

@@ -481,7 +481,7 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 			return path, nil
 		},
 		Transcribe: func(path, language string) (any, error) {
-			return ai.TranscribeAudio(ctx, s.transcriptionClient(), provider, path, language)
+			return s.transcribeAudio(ctx, provider, path, language)
 		},
 		Getenv: s.getenv,
 	}, speech.TranscribeOptions{
@@ -560,13 +560,18 @@ func metadataMatches(saved any, wanted map[string]any) bool {
 }
 
 // providerSignature fingerprints the transcription service so a settings change
-// invalidates the cached clips.
+// invalidates the cached clips. The 備援 chain is part of the fingerprint: clips
+// produced through failover belong to that exact binding.
 func providerSignature(provider ai.Provider) string {
 	hasher := sha256.New()
-	payload, _ := json.Marshal(map[string]string{
-		"base_url": provider.BaseURL, "model": provider.Model,
-		"protocol": provider.Protocol, "service_id": provider.ServiceID,
-	})
+	chain := make([]map[string]string, 0, 1+len(provider.Fallbacks))
+	for _, candidate := range provider.Chain() {
+		chain = append(chain, map[string]string{
+			"base_url": candidate.BaseURL, "model": candidate.Model,
+			"protocol": candidate.Protocol, "service_id": candidate.ServiceID,
+		})
+	}
+	payload, _ := json.Marshal(chain)
 	hasher.Write(payload)
 	return hex.EncodeToString(hasher.Sum(nil))
 }

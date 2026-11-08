@@ -467,16 +467,22 @@ func (c *Controller) Begin(from, to, fromImage, toImage string, verdict CheckVer
 	if !report.Safe {
 		return nil, ErrUnsafe
 	}
-	return c.beginLocked(from, to, fromImage, toImage, verdict)
+	return c.beginLocked("", from, to, fromImage, toImage, verdict)
 }
 
-func (c *Controller) beginLocked(from, to, fromImage, toImage string, verdict CheckVerdict) (*Journal, error) {
+// beginLocked records the transaction intent. An outer driver (the panel's
+// request document) may name the id so the two records stay linkable; a bare
+// CLI run mints a fresh one.
+func (c *Controller) beginLocked(txnID, from, to, fromImage, toImage string, verdict CheckVerdict) (*Journal, error) {
 	if !verdict.OK {
 		// The compatibility gate refuses before anything is recorded or
 		// touched (plan T8) — every entry point shares this core.
 		return nil, fmt.Errorf("%w：%s", ErrIncompatible, verdict.Note)
 	}
-	journal := NewTransaction(NewTxnID(), from, to, fromImage, toImage)
+	if txnID == "" {
+		txnID = NewTxnID()
+	}
+	journal := NewTransaction(txnID, from, to, fromImage, toImage)
 	journal.CompatOK = verdict.OK
 	journal.CompatNote = verdict.Note
 	if err := c.Journal.Save(journal); err != nil {

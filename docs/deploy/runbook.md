@@ -7,9 +7,9 @@
 | 元件 | 說明 |
 | --- | --- |
 | `edge` | HAProxy：NAS 反向代理唯一上游（回送埠 8000），runtime socket 在共享 volume `vidora-haproxy-state` |
-| `vidora-blue` / `vidora-green` | 應用雙色；探測埠 8001／8002（僅回送）；共用資料掛載與 `.env` |
-| `deploy-recover` | 每 60 秒執行 `vidora-deploy recover` 的看護：edge／NAS 重啟後重建 100/0 與角色交還 |
-| `vidora-deploy` | 部署控制器（映像內建）：`status`／`recover`／`resume`／`update <image>`／`check <image>`／`adopt <colour>`／`auto …` |
+| `vidora-blue` / `vidora-green` | 應用雙色；探測埠 8001／8002（僅回送）；共用資料掛載與 `.env`；不碰 Docker socket，面板更新以請求檔交接給看護，見 §7 |
+| `deploy-recover` | 每 10 秒執行 `vidora-deploy recover` 與 `vidora-deploy run-pending` 的看護：edge／NAS 重啟後重建 100/0 與角色交還，並接手執行面板排入的更新請求 |
+| `vidora-deploy` | 部署控制器（映像內建）：`status`／`recover`／`resume`／`update <image>`／`check <image>`／`adopt <colour>`／`run-pending`／`auto …` |
 | `scripts/zero-downtime-update.sh` | 操作者入口（薄殼）：在帶齊 docker.sock 與共享 volume 的一次性容器裡執行 `vidora-deploy` |
 | `scripts/update-observer.sh` | 更新期間外部探測（計畫 T2） |
 | `scripts/bluegreen-onboard.sh` | 單容器 → 藍綠的首次導入助手 |
@@ -57,7 +57,7 @@
 
 - 僅限**經驗證相容**的版本（schema 不變）；不相容時 `check`／`update` 會拒絕，走第 5 節維護流程。
 - 更新期間不需重新整理使用者畫面；上傳、登入、Ask AI、播放不中斷。
-- 管理後台「Vidora 零中斷更新」面板執行同一流程（單一交易鎖，併發觸發會被拒）。
+- 管理後台「Vidora 零中斷更新」面板執行同一流程（單一交易鎖，併發觸發會被拒）：面板把請求寫入 `deploy-state`，由 `deploy-recover` 看護接手執行（見第 7 節）。
 
 ## 3. 狀態、排空與延後
 
@@ -99,7 +99,7 @@ DSM「任務計畫」建立每日排程，命令指向 `scripts/scheduled-update
 
 - **「檢查最新版」**：與排程腳本同源——讀取 Docker Hub 映像標籤（檢查點 `https://hub.docker.com/r/es94111/vidora`；`VIDORA_UPDATE_REPOSITORY` 可改，預設 `es94111/vidora`），經 `VIDORA_UPDATE_ALLOW`（regexp，預設 `^v[0-9]+\.[0-9]+\.[0-9]+$`）篩選後取 `last_updated` 最新推送者，與執行中版本比對，回報「已是最新／有可用更新」；**通過檢查才會解鎖升級按鈕**。標籤 API 基底可用 `VIDORA_UPDATE_TAGS_API` 覆寫（預設 `https://hub.docker.com/v2`；供 Docker Hub 相容鏡像站或測試使用）。網頁容器需能對外連線該 API。
 - `VIDORA_DEPLOY_TARGET_IMAGE`：選用的固定目標（tag 或 digest）。設定後即為「可用版本」與更新目的地（按鈕顯示「更新至目標版本」）；**未設定時面板自動取上述最新映像標籤**（按鈕顯示「更新至最新版」），排程腳本另依允許版本集選版。
-- `VIDORA_DEPLOY_COMMAND`（預設 `vidora-deploy`）：面板觸發更新時呼叫的控制器命令。compose 已把 `deploy-state` 掛進兩色（狀態與排程開關開箱即用）；**面板直接更新**還需要控制器通道——建議在受控環境於 app 容器掛載 docker.sock 並覆寫命令（自行評估權限風險），或改用 CLI（第 2 節）／排程（第 6 節）執行，面板僅作狀態監看。
+- **面板更新的執行通道**：`compose.bluegreen.yaml` 已把面板更新的交接預設接好——面板把更新請求寫入 `deploy-state` 的 `deploy-request.json`，由 `deploy-recover` 看護以 `vidora-deploy run-pending` 接手執行（每 10 秒檢查一次；執行輸出留在 `docker logs vidora-deploy-recover`）。**兩色 app 容器不掛載 docker.sock、不以 root 執行**：app 被攻破也無法觸及主機 Docker。看護端會重新驗證請求映像——僅接受 `VIDORA_DEPLOY_TARGET_IMAGE` 固定目標，或 `VIDORA_UPDATE_REPOSITORY` 儲存庫中符合 `VIDORA_UPDATE_ALLOW` 的發行標籤——偽造的請求檔無法部署任意映像。執行結果（含失敗原因與失敗類別：Docker socket 連線、映像拉取被拒／中斷、引擎 HTTP 狀態）寫回同一文件並顯示於面板，失敗紀錄不會因重啟而消失。看護逾時未接手時面板會明確提示（常見原因：deploy-recover 仍執行未含 `run-pending` 的舊映像）。CLI（第 2 節）／排程（第 6 節）不受影響，皆與面板共用同一把交易鎖。
 - `VIDORA_DEPLOY_OBSERVE_SECONDS`：觀察窗口（預設 60）；`VIDORA_DEPLOY_WEBHOOK`：通知。
 - `VIDORA_BLUE_CONTAINER`／`VIDORA_GREEN_CONTAINER`／`VIDORA_EDGE_CONTAINER`：自訂容器名稱時同步設定（CLI 入口會把它們帶進控制器）。
 
