@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -25,8 +26,8 @@ func deployService(t *testing.T, stateDir string, extra map[string]string) *Serv
 		"VIDORA_DEPLOY_STATE_DIR":    stateDir,
 		"VIDORA_DEPLOY_TARGET_IMAGE": "es94111/vidora:v-next",
 		// Keep discovery hermetic: an unreachable local port fails fast
-		// instead of ever touching the real release service.
-		"VIDORA_UPDATE_RELEASES_API": "http://127.0.0.1:1",
+		// instead of ever touching the real tag service.
+		"VIDORA_UPDATE_TAGS_API": "http://127.0.0.1:1",
 	}
 	for key, value := range extra {
 		if value == "" {
@@ -38,13 +39,49 @@ func deployService(t *testing.T, stateDir string, extra map[string]string) *Serv
 	return adminStore(t, env)
 }
 
-// stubReleases serves the GitHub "latest release" document shape so the
-// discovery path runs end to end without network.
-func stubReleases(t *testing.T, tag string) string {
+// stubTags serves the Docker Hub tag-listing document shape, paginated like
+// the real API, so the discovery path runs end to end without network. The
+// entries carry ascending last_updated in the given order — deliberately
+// oldest first, the reverse of Docker Hub's newest-first default — so a check
+// that merely takes the first listed (or first allowed) tag cannot pass these
+// tests by accident.
+func stubTags(t *testing.T, tags ...string) string {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	epoch := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		page, size := 1, 100
+		fmt.Sscanf(request.URL.Query().Get("page"), "%d", &page)
+		if value := request.URL.Query().Get("page_size"); value != "" {
+			fmt.Sscanf(value, "%d", &size)
+		}
+		if page < 1 {
+			page = 1
+		}
+		if size < 1 {
+			size = 100
+		}
+		start, end := (page-1)*size, page*size
+		if start > len(tags) {
+			start = len(tags)
+		}
+		if end > len(tags) {
+			end = len(tags)
+		}
+		results := []map[string]string{}
+		for index := start; index < end; index++ {
+			results = append(results, map[string]string{
+				"name":         tags[index],
+				"last_updated": epoch.Add(time.Duration(index) * time.Minute).Format("2006-01-02T15:04:05.000000Z"),
+			})
+		}
+		next := any(nil)
+		if end < len(tags) {
+			next = fmt.Sprintf("https://hub.docker.com/v2/repositories/es94111/vidora/tags/?page=%d&page_size=%d", page+1, size)
+		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"tag_name": %q}`, tag)
+		json.NewEncoder(w).Encode(map[string]any{
+			"count": len(tags), "next": next, "results": results,
+		})
 	}))
 	t.Cleanup(server.Close)
 	return server.URL
@@ -225,15 +262,16 @@ func TestDeployInstallRequiresConfirmAndTarget(t *testing.T) {
 }
 
 // TestDeployCheckComparesAgainstTheLatestRelease pins the blue-green
-// "檢查更新升級" contract: the check discovers the latest allowlisted release
-// (the schedule's source and allowlist), compares it with the running
-// version, and answers current/available with the resolved image.
+// "檢查更新升級" contract: the check discovers the latest allowlisted tag
+// from the Docker Hub listing (the schedule's source and allowlist),
+// compares it with the running version, and answers current/available with
+// the resolved image.
 func TestDeployCheckComparesAgainstTheLatestRelease(t *testing.T) {
 	stateDir := t.TempDir()
-	base := stubReleases(t, "v9.9.9")
+	base := stubTags(t, "v9.9.9")
 	service := deployService(t, stateDir, map[string]string{
 		"VIDORA_DEPLOY_TARGET_IMAGE": "",
-		"VIDORA_UPDATE_RELEASES_API": base,
+		"VIDORA_UPDATE_TAGS_API":     base,
 		"VIDORA_VERSION":             "1.45.0",
 	})
 
@@ -253,7 +291,7 @@ func TestDeployCheckComparesAgainstTheLatestRelease(t *testing.T) {
 	// A release equal to the running version is "current": no update offered.
 	same := deployService(t, stateDir, map[string]string{
 		"VIDORA_DEPLOY_TARGET_IMAGE": "",
-		"VIDORA_UPDATE_RELEASES_API": stubReleases(t, "v1.45.0"),
+		"VIDORA_UPDATE_TAGS_API":     stubTags(t, "v1.45.0"),
 		"VIDORA_VERSION":             "1.45.0",
 	})
 	checked, err = same.RequestUpdateOperation(context.Background(), "admin", "check", map[string]any{})
@@ -267,7 +305,7 @@ func TestDeployCheckComparesAgainstTheLatestRelease(t *testing.T) {
 	// Tags outside the allowlist are refused exactly like the schedule.
 	restricted := deployService(t, stateDir, map[string]string{
 		"VIDORA_DEPLOY_TARGET_IMAGE": "",
-		"VIDORA_UPDATE_RELEASES_API": base,
+		"VIDORA_UPDATE_TAGS_API":     base,
 		"VIDORA_UPDATE_ALLOW":        `^release-[0-9]+$`,
 	})
 	checked, err = restricted.RequestUpdateOperation(context.Background(), "admin", "check", map[string]any{})
@@ -282,16 +320,59 @@ func TestDeployCheckComparesAgainstTheLatestRelease(t *testing.T) {
 	}
 }
 
+// TestDeployCheckPicksTheNewestAllowedTag pins the tag-selection rule the
+// panel and the schedule share: the allowlist filters first (rolling tags
+// like latest/main never win), then the newest last_updated decides — not
+// the first listed or first allowed entry.
+func TestDeployCheckPicksTheNewestAllowedTag(t *testing.T) {
+	base := stubTags(t, "main", "v8.8.8", "v9.9.9", "latest")
+	service := deployService(t, t.TempDir(), map[string]string{
+		"VIDORA_DEPLOY_TARGET_IMAGE": "",
+		"VIDORA_UPDATE_TAGS_API":     base,
+		"VIDORA_VERSION":             "1.45.0",
+	})
+	checked, err := service.RequestUpdateOperation(context.Background(), "admin", "check", map[string]any{})
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if checked["latest_version"] != "es94111/vidora:v9.9.9" || checked["target_source"] != "release" {
+		t.Fatalf("newest allowed tag = %v", checked)
+	}
+}
+
+// TestDeployCheckWalksAllTagPages: the newest allowed tag may live beyond
+// the first listing page — the check must scan every page before judging.
+func TestDeployCheckWalksAllTagPages(t *testing.T) {
+	tags := make([]string, 0, 251)
+	for index := 0; index < 250; index++ {
+		tags = append(tags, fmt.Sprintf("v1.0.%d", index))
+	}
+	tags = append(tags, "v9.9.9")
+	base := stubTags(t, tags...)
+	service := deployService(t, t.TempDir(), map[string]string{
+		"VIDORA_DEPLOY_TARGET_IMAGE": "",
+		"VIDORA_UPDATE_TAGS_API":     base,
+		"VIDORA_VERSION":             "1.45.0",
+	})
+	checked, err := service.RequestUpdateOperation(context.Background(), "admin", "check", map[string]any{})
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if checked["latest_version"] != "es94111/vidora:v9.9.9" {
+		t.Fatalf("tag beyond the first page = %v", checked["latest_version"])
+	}
+}
+
 // TestDeployInstallUsesTheLatestRelease: without a pinned target the install
 // run deploys exactly the discovered release through the controller.
 func TestDeployInstallUsesTheLatestRelease(t *testing.T) {
 	stateDir := t.TempDir()
-	base := stubReleases(t, "v9.9.9")
+	base := stubTags(t, "v9.9.9")
 	marker := filepath.Join(t.TempDir(), "args")
 	command := stubCommand(t, "echo \"$@\" > "+marker)
 	service := deployService(t, stateDir, map[string]string{
 		"VIDORA_DEPLOY_TARGET_IMAGE": "",
-		"VIDORA_UPDATE_RELEASES_API": base,
+		"VIDORA_UPDATE_TAGS_API":     base,
 		"VIDORA_DEPLOY_COMMAND":      command,
 	})
 	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
@@ -325,7 +406,7 @@ func TestDeployStatusReportsImageIdentity(t *testing.T) {
 	}
 	service := deployService(t, stateDir, map[string]string{
 		"VIDORA_DEPLOY_TARGET_IMAGE": "",
-		"VIDORA_UPDATE_RELEASES_API": stubReleases(t, "v9.9.9"),
+		"VIDORA_UPDATE_TAGS_API":     stubTags(t, "v9.9.9"),
 		"VIDORA_VERSION":             "1.45.0",
 	})
 	status := service.UpdatesStatus(context.Background())

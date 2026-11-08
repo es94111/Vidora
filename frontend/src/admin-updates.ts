@@ -7,6 +7,7 @@ interface AdminUpdateStatus {
   to_colour?: string | null;
   target_configured?: boolean;
   target_source?: string | null;
+  update_source?: string | null;
   auto_update?: boolean;
   phase: string;
   reachable: boolean;
@@ -72,7 +73,7 @@ function renderUpdates(data: AdminUpdateStatus) {
   if (bluegreen && !busy && data.latest_version) {
     panel.append(element("p", "inline-note", data.target_configured
       ? "更新目標由 VIDORA_DEPLOY_TARGET_IMAGE 固定（tag 或 digest）。"
-      : "可用版本自動取自 GitHub 最新發行版，與排程自動更新同一允許版本集。"));
+      : `可用版本自動取自 Docker Hub 映像標籤（${data.update_source || "https://hub.docker.com/r/es94111/vidora"}），與排程自動更新同一允許版本集。`));
   }
   if (!data.reachable) {
     panel.append(element("p", "inline-note", bluegreen

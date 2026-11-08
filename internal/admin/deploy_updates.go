@@ -119,17 +119,18 @@ func deployCheckMessage(checked *deployCheck, runningVersion string) string {
 // last explicit check verdict.
 func (s *Service) deployUpdatesStatus() map[string]any {
 	result := map[string]any{
-		"mode":         "bluegreen",
-		"configured":   true,
-		"reachable":    false,
-		"phase":        "idle",
-		"can_update":   false,
-		"message":      "尚無部署交易；可開始零中斷更新。",
-		"app_version":  s.appVersion(),
-		"build_commit": s.buildCommit(),
-		"txn_id":       nil,
-		"from_colour":  nil,
-		"to_colour":    nil,
+		"mode":          "bluegreen",
+		"configured":    true,
+		"reachable":     false,
+		"phase":         "idle",
+		"can_update":    false,
+		"message":       "尚無部署交易；可開始零中斷更新。",
+		"app_version":   s.appVersion(),
+		"build_commit":  s.buildCommit(),
+		"update_source": "https://hub.docker.com/r/" + s.updateRepository(),
+		"txn_id":        nil,
+		"from_colour":   nil,
+		"to_colour":     nil,
 	}
 	if _, err := os.Stat(s.deployStateDir()); err != nil {
 		result["message"] = "找不到部署狀態目錄；請確認 VIDORA_DEPLOY_STATE_DIR 與 deploy-state volume。"
@@ -217,9 +218,9 @@ func (s *Service) deployUpdatesStatus() map[string]any {
 
 // runDeployCheck resolves the upgrade destination and records the verdict so
 // the panel can answer "is there an update?": pinned target or latest
-// release against the running version and the journal's deployed image. The
-// check never mutates anything — the update itself stays behind the deploy
-// controller's compatibility gate.
+// allowlisted Docker Hub tag against the running version and the journal's
+// deployed image. The check never mutates anything — the update itself stays
+// behind the deploy controller's compatibility gate.
 func (s *Service) runDeployCheck(ctx context.Context) (map[string]any, error) {
 	target, err := s.resolveUpdateTarget(ctx)
 	if err != nil {
@@ -332,7 +333,7 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 	s.deployMu.Unlock()
 
 	// The destination resolves behind the busy flag: a pinned target is
-	// instant, and the unpinned case may consult the release service — a
+	// instant, and the unpinned case may consult the tag service — a
 	// concurrent trigger must get the busy answer meanwhile.
 	target, err := s.installTarget(ctx)
 	if err != nil {
@@ -340,7 +341,7 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 		s.deployRunning = false
 		s.deployMessage = ""
 		s.deployMu.Unlock()
-		return nil, New(503, "尚未設定更新目標（VIDORA_DEPLOY_TARGET_IMAGE），且無法取得最新發行版本："+err.Error()+"；請設定固定目標或稍後再試。")
+		return nil, New(503, "尚未設定更新目標（VIDORA_DEPLOY_TARGET_IMAGE），且無法取得最新映像標籤："+err.Error()+"；請設定固定目標或稍後再試。")
 	}
 	s.deployMu.Lock()
 	s.deployMessage = "正在啟動零中斷更新：" + target

@@ -12,17 +12,20 @@ import (
 )
 
 // Update-release discovery for the blue-green panel: "檢查最新版" asks the same
-// source the unattended schedule uses — the GitHub "latest release" of
-// VIDORA_UPDATE_REPOSITORY, admitted by the same VIDORA_UPDATE_ALLOW pattern
-// as scripts/scheduled-update.sh — so the panel check, the one-click update
-// and the schedule always agree on what the latest release is. A pinned
-// VIDORA_DEPLOY_TARGET_IMAGE still wins as the update target (runbook §7).
+// source the unattended schedule uses — the Docker Hub repository
+// https://hub.docker.com/r/es94111/vidora (VIDORA_UPDATE_REPOSITORY), whose
+// newest pushed allowlisted tag is admitted by the same VIDORA_UPDATE_ALLOW
+// pattern as scripts/scheduled-update.sh — so the panel check, the one-click
+// update and the schedule always agree on what the latest release is. A
+// pinned VIDORA_DEPLOY_TARGET_IMAGE still wins as the update target (runbook §7).
 
 const (
 	defaultUpdateRepository = "es94111/vidora"
 	defaultUpdateAllow      = `^v[0-9]+\.[0-9]+\.[0-9]+$`
-	defaultReleasesAPI      = "https://api.github.com"
-	releaseResponseLimit    = 256 << 10
+	defaultTagsAPI          = "https://hub.docker.com/v2"
+	tagPageSize             = 100
+	tagPages                = 10
+	tagResponseLimit        = 2 << 20
 )
 
 // updateTarget is one resolved upgrade destination: the reference the deploy
@@ -30,18 +33,24 @@ const (
 // carries when one can be parsed from the reference.
 type updateTarget struct {
 	Image   string
-	Source  string // "target"（VIDORA_DEPLOY_TARGET_IMAGE）或 "release"（GitHub 最新發行版）
+	Source  string // "target"（VIDORA_DEPLOY_TARGET_IMAGE）或 "release"（Docker Hub 最新映像標籤）
 	Version string // 1.2.3 形式；參考名稱不含版本時為空
 }
 
-// latestRelease resolves the newest allowlisted release to its image
-// reference. The tag must pass the allowlist before it is used anywhere —
-// the same admission rule as the schedule.
-func (s *Service) latestRelease(ctx context.Context) (updateTarget, error) {
-	repository := strings.TrimSpace(s.env("VIDORA_UPDATE_REPOSITORY"))
-	if repository == "" {
-		repository = defaultUpdateRepository
+// updateRepository is the Docker Hub repository the panel and the schedule
+// check (owner/name; its page is https://hub.docker.com/r/<repository>).
+func (s *Service) updateRepository() string {
+	if repository := strings.TrimSpace(s.env("VIDORA_UPDATE_REPOSITORY")); repository != "" {
+		return repository
 	}
+	return defaultUpdateRepository
+}
+
+// latestRelease resolves the newest allowlisted tag to its image reference.
+// The tag must pass the allowlist before it is used anywhere — the same
+// admission rule as the schedule.
+func (s *Service) latestRelease(ctx context.Context) (updateTarget, error) {
+	repository := s.updateRepository()
 	allow := strings.TrimSpace(s.env("VIDORA_UPDATE_ALLOW"))
 	if allow == "" {
 		allow = defaultUpdateAllow
@@ -50,65 +59,97 @@ func (s *Service) latestRelease(ctx context.Context) (updateTarget, error) {
 	if err != nil {
 		return updateTarget{}, fmt.Errorf("VIDORA_UPDATE_ALLOW 規則無效：%w", err)
 	}
-	base := strings.TrimSuffix(strings.TrimSpace(s.env("VIDORA_UPDATE_RELEASES_API")), "/")
+	base := strings.TrimSuffix(strings.TrimSpace(s.env("VIDORA_UPDATE_TAGS_API")), "/")
 	if base == "" {
-		base = defaultReleasesAPI
+		base = defaultTagsAPI
 	}
-	tag, err := fetchLatestReleaseTag(ctx, base, repository)
+	tag, err := fetchLatestTag(ctx, base, repository, pattern)
 	if err != nil {
 		return updateTarget{}, err
-	}
-	if !pattern.MatchString(tag) {
-		return updateTarget{}, fmt.Errorf("最新發行版本 %s 不在允許版本集", tag)
 	}
 	return updateTarget{Image: repository + ":" + tag, Source: "release", Version: imageVersion(tag)}, nil
 }
 
-// fetchLatestReleaseTag reads tag_name from the repository's "latest release"
-// document. Only the one field is trusted; the body is bounded before parse.
-func fetchLatestReleaseTag(ctx context.Context, base, repository string) (string, error) {
-	address := base + "/repos/" + repository + "/releases/latest"
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		return "", err
+// fetchLatestTag walks the repository's Docker Hub tag listing and returns
+// the allowlisted tag with the newest last_updated (the tag name breaks
+// ties). The timestamps compare as the fixed-format strings the registry
+// serves — the same ordering scripts/scheduled-update.sh applies — so the
+// panel and the schedule always pick the same tag. Only the name and
+// last_updated fields are trusted; every response is bounded before parse,
+// and pages are addressed by number instead of following the registry's
+// next links.
+func fetchLatestTag(ctx context.Context, base, repository string, allow *regexp.Regexp) (string, error) {
+	found := false
+	bestName, bestUpdated := "", ""
+	for page := 1; page <= tagPages; page++ {
+		address := fmt.Sprintf("%s/repositories/%s/tags/?page_size=%d&page=%d",
+			base, repository, tagPageSize, page)
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+		if err != nil {
+			return "", err
+		}
+		request.Header.Set("Accept", "application/json")
+		request.Header.Set("User-Agent", "vidora-update-check")
+		client := &http.Client{
+			Timeout: 15 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+		response, err := client.Do(request)
+		if err != nil {
+			return "", fmt.Errorf("連線映像標籤服務失敗：%w", err)
+		}
+		if response.StatusCode != http.StatusOK {
+			io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
+			response.Body.Close()
+			return "", fmt.Errorf("映像標籤服務回應 %d", response.StatusCode)
+		}
+		raw, err := io.ReadAll(io.LimitReader(response.Body, tagResponseLimit+1))
+		response.Body.Close()
+		if err != nil || len(raw) > tagResponseLimit {
+			return "", fmt.Errorf("映像標籤回應無法讀取")
+		}
+		payload := struct {
+			Next    *string `json:"next"`
+			Results []struct {
+				Name        string `json:"name"`
+				LastUpdated string `json:"last_updated"`
+			} `json:"results"`
+		}{}
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return "", fmt.Errorf("映像標籤回應無法解析")
+		}
+		for _, entry := range payload.Results {
+			name := strings.TrimSpace(entry.Name)
+			if name == "" {
+				continue
+			}
+			found = true
+			if !allow.MatchString(name) {
+				continue
+			}
+			if bestName == "" || entry.LastUpdated > bestUpdated ||
+				(entry.LastUpdated == bestUpdated && name > bestName) {
+				bestName, bestUpdated = name, entry.LastUpdated
+			}
+		}
+		if payload.Next == nil || *payload.Next == "" || len(payload.Results) == 0 {
+			break
+		}
 	}
-	request.Header.Set("Accept", "application/vnd.github+json")
-	request.Header.Set("User-Agent", "vidora-update-check")
-	client := &http.Client{
-		Timeout: 15 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
+	if !found {
+		return "", fmt.Errorf("映像標籤回應不含任何標籤")
 	}
-	response, err := client.Do(request)
-	if err != nil {
-		return "", fmt.Errorf("連線發行版本服務失敗：%w", err)
+	if bestName == "" {
+		return "", fmt.Errorf("映像標籤皆不在允許版本集")
 	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
-		return "", fmt.Errorf("發行版本服務回應 %d", response.StatusCode)
-	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, releaseResponseLimit+1))
-	if err != nil || len(raw) > releaseResponseLimit {
-		return "", fmt.Errorf("發行版本回應無法讀取")
-	}
-	payload := struct {
-		TagName string `json:"tag_name"`
-	}{}
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return "", fmt.Errorf("發行版本回應無法解析")
-	}
-	tag := strings.TrimSpace(payload.TagName)
-	if tag == "" {
-		return "", fmt.Errorf("發行版本回應缺少 tag_name")
-	}
-	return tag, nil
+	return bestName, nil
 }
 
 // resolveUpdateTarget picks the upgrade destination the panel checks and
 // updates to: the pinned VIDORA_DEPLOY_TARGET_IMAGE when configured,
-// otherwise the discovered latest release.
+// otherwise the discovered latest tag.
 func (s *Service) resolveUpdateTarget(ctx context.Context) (updateTarget, error) {
 	if pinned := strings.TrimSpace(s.env("VIDORA_DEPLOY_TARGET_IMAGE")); pinned != "" {
 		return updateTarget{Image: pinned, Source: "target", Version: imageVersion(pinned)}, nil
