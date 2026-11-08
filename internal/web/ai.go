@@ -90,7 +90,7 @@ func usageProvider(provider ai.Provider) usage.Provider {
 func (s *Server) complete(ctx context.Context, attribution *usage.Context, provider ai.Provider, messages []ai.Message, jsonMode bool) (string, error) {
 	client := ai.ChatClient{Client: &http.Client{Timeout: providerTimeout}}
 	callback := func() (any, error) {
-		return client.Complete(provider, messages, jsonMode)
+		return client.Complete(ctx, provider, messages, jsonMode)
 	}
 	var response any
 	var failure error

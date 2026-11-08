@@ -92,6 +92,7 @@ func (s *Service) ListServices(ctx context.Context, query map[string]string) (ma
 		item["is_default"] = isDefault
 		item["key_available"] = available
 		item["effective"] = isDefault && enabled && available
+		item["today_requests"] = ai.Limiter.Today("service:" + stringValue(item["id"]))
 		items = append(items, item)
 	}
 	for _, kind := range providerKinds {
@@ -104,7 +105,8 @@ func (s *Service) ListServices(ctx context.Context, query map[string]string) (ma
 			"protocol": protocolOf(provider), "key_id": "environment:" + kind,
 			"enabled": available, "is_default": defaulted, "source": "environment",
 			"read_only": true, "key_available": available,
-			"effective": defaulted && available,
+			"effective":      defaulted && available,
+			"today_requests": ai.Limiter.Today(provider.GateKey()),
 		})
 	}
 	return sliceResult(items, query, func(item map[string]any) string { return stringValue(item["name"]) })
@@ -196,13 +198,37 @@ func (s *Service) SaveService(ctx context.Context, actor string, payload map[str
 				return err
 			}
 		}
+		retryCount, err := Integer(valueOr(payload, "retry_count", defaultValue(old["retry_count"], 3)), "失敗重試次數", 0, 10)
+		if err != nil {
+			return err
+		}
+		retryWaitSeconds, err := Integer(valueOr(payload, "retry_wait_seconds", defaultValue(old["retry_wait_seconds"], 30)), "錯誤等待秒數", 1, 3600)
+		if err != nil {
+			return err
+		}
+		rpm, err := Integer(valueOr(payload, "rpm", defaultValue(old["rpm"], 0)), "每分鐘請求數", 0, 10000)
+		if err != nil {
+			return err
+		}
+		tpm, err := Integer(valueOr(payload, "tpm", defaultValue(old["tpm"], 0)), "每分鐘 Token 數", 0, 1000000000)
+		if err != nil {
+			return err
+		}
+		rpd, err := Integer(valueOr(payload, "rpd", defaultValue(old["rpd"], 0)), "每日請求數", 0, 1000000000)
+		if err != nil {
+			return err
+		}
 		now := store.Now()
 		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO ai_services(id, name, kind, base_url, model, protocol, key_id, enabled, is_default, created_at, updated_at) "+
-				"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, "+
+			"INSERT INTO ai_services(id, name, kind, base_url, model, protocol, key_id, enabled, is_default, "+
+				"retry_count, retry_wait_seconds, rpm, tpm, rpd, created_at, updated_at) "+
+				"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, "+
 				"base_url = excluded.base_url, model = excluded.model, protocol = excluded.protocol, key_id = excluded.key_id, "+
-				"enabled = excluded.enabled, is_default = excluded.is_default, updated_at = excluded.updated_at",
-			id, name, kind, baseURL, model, protocol, keyID, enabled, isDefault, now, now); err != nil {
+				"enabled = excluded.enabled, is_default = excluded.is_default, retry_count = excluded.retry_count, "+
+				"retry_wait_seconds = excluded.retry_wait_seconds, rpm = excluded.rpm, tpm = excluded.tpm, rpd = excluded.rpd, "+
+				"updated_at = excluded.updated_at",
+			id, name, kind, baseURL, model, protocol, keyID, enabled, isDefault,
+			retryCount, retryWaitSeconds, rpm, tpm, rpd, now, now); err != nil {
 			return err
 		}
 		action := "service.update"
@@ -211,7 +237,9 @@ func (s *Service) SaveService(ctx context.Context, actor string, payload map[str
 		}
 		if err := Audit(ctx, tx, actor, action, id, jsonDetail(
 			"kind", kind, "protocol", protocol, "enabled", enabled != 0,
-			"is_default", isDefault != 0, "key_id", keyID)); err != nil {
+			"is_default", isDefault != 0, "key_id", keyID,
+			"retry_count", retryCount, "retry_wait_seconds", retryWaitSeconds,
+			"rpm", rpm, "tpm", tpm, "rpd", rpd)); err != nil {
 			return err
 		}
 		result = map[string]any{"id": id, "name": name, "kind": kind}
@@ -274,6 +302,15 @@ func (s *Service) ManagedProvider(ctx context.Context, kind string) (*ai.Provide
 		ServiceID:       stringValue(row["id"]),
 		ServiceName:     stringValue(row["name"]),
 		KeyID:           stringValue(row["key_id"]),
+		Retry: &ai.RetryPolicy{
+			Retries:     numberValue(row["retry_count"]),
+			WaitSeconds: numberValue(row["retry_wait_seconds"]),
+		},
+		Limits: ai.ModelLimits{
+			RPM: numberValue(row["rpm"]),
+			TPM: numberValue(row["tpm"]),
+			RPD: numberValue(row["rpd"]),
+		},
 	}
 	return provider, nil
 }

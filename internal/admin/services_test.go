@@ -308,7 +308,7 @@ func TestSaveServiceValidation(t *testing.T) {
 	if len(audits) != 2 {
 		t.Fatalf("audits = %v", audits)
 	}
-	if audits[0]["detail"] != `{"kind": "chat", "protocol": "auto", "enabled": true, "is_default": true, "key_id": "environment:chat"}` {
+	if audits[0]["detail"] != `{"kind": "chat", "protocol": "auto", "enabled": true, "is_default": true, "key_id": "environment:chat", "retry_count": 3, "retry_wait_seconds": 30, "rpm": 0, "tpm": 0, "rpd": 0}` {
 		t.Fatalf("audit detail = %v", audits[0]["detail"])
 	}
 }
@@ -710,5 +710,90 @@ func TestTestServiceMAIStreamingNoCatalogue(t *testing.T) {
 	message := stringValue(result["message"])
 	if !strings.Contains(message, "WebSocket") || !strings.Contains(message, "測試轉錄") {
 		t.Fatalf("message = %q", message)
+	}
+}
+
+func TestServiceCallLimits(t *testing.T) {
+	service := adminStore(t, map[string]string{"VIDORA_CHAT_API_KEY": adminSecret})
+	ctx := context.Background()
+	base := map[string]any{
+		"name": "Limits", "kind": "chat", "base_url": "https://api.example.com/v1",
+		"model": "m", "key_id": "environment:chat",
+	}
+	created, err := service.SaveService(ctx, adminStaff, map[string]any{
+		"name": "Limits", "kind": "chat", "base_url": "https://api.example.com/v1",
+		"model": "m", "key_id": "environment:chat",
+		"retry_count": 5, "retry_wait_seconds": 12,
+		"rpm": 6, "tpm": 50000, "rpd": 900,
+	}, nil)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	id := stringValue(created["id"])
+
+	// The saved knobs round-trip through the service list, with today's
+	// dispatch count beside the advisory RPD figure.
+	listed, err := service.ListServices(ctx, map[string]string{})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	row := map[string]any{}
+	for _, item := range listed["items"].([]map[string]any) {
+		if stringValue(item["id"]) == id {
+			row = item
+		}
+	}
+	for field, want := range map[string]any{
+		"retry_count": 5, "retry_wait_seconds": 12, "rpm": 6, "tpm": 50000,
+		"rpd": 900, "today_requests": 0,
+	} {
+		if numberValue(row[field]) != numberValue(want) {
+			t.Fatalf("%s = %v, want %v", field, row[field], want)
+		}
+	}
+
+	// The managed provider carries the retry policy and pacing budget to the
+	// call path.
+	provider, err := service.ManagedProvider(ctx, "chat")
+	if err != nil || provider == nil {
+		t.Fatalf("managed provider = %v, %v", provider, err)
+	}
+	if provider.Retry == nil || provider.Retry.Retries != 5 || provider.Retry.WaitSeconds != 12 {
+		t.Fatalf("retry = %+v", provider.Retry)
+	}
+	if provider.Limits != (ai.ModelLimits{RPM: 6, TPM: 50000, RPD: 900}) {
+		t.Fatalf("limits = %+v", provider.Limits)
+	}
+
+	// A partial update keeps the knobs it did not name.
+	if _, err := service.SaveService(ctx, adminStaff, map[string]any{"rpm": 2}, ptr(id)); err != nil {
+		t.Fatalf("partial update: %v", err)
+	}
+	provider, err = service.ManagedProvider(ctx, "chat")
+	if err != nil || provider == nil {
+		t.Fatalf("managed provider = %v, %v", provider, err)
+	}
+	if provider.Retry.Retries != 5 || provider.Limits.RPM != 2 || provider.Limits.TPM != 50000 {
+		t.Fatalf("after partial update: %+v %+v", provider.Retry, provider.Limits)
+	}
+
+	// Out-of-range and non-integer knobs are refused before touching the row.
+	bad := []map[string]any{
+		{"retry_count": 11}, {"retry_count": -1},
+		{"retry_wait_seconds": 0}, {"retry_wait_seconds": 3601},
+		{"rpm": 10001}, {"tpm": 1000000001}, {"rpd": 1000000001},
+		{"rpm": "6"}, {"tpm": 1.5},
+	}
+	for _, patch := range bad {
+		payload := map[string]any{}
+		for key, value := range base {
+			payload[key] = value
+		}
+		for key, value := range patch {
+			payload[key] = value
+		}
+		if _, err := service.SaveService(ctx, adminStaff, payload, ptr(id)); StatusOf(err) != 400 {
+			t.Fatalf("payload %v = %v, want 400", patch, err)
+		}
 	}
 }

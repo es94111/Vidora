@@ -22,6 +22,20 @@ type Provider struct {
 	ServiceID   string
 	ServiceName string
 	KeyID       string
+	// Retry is the service's configured retry behaviour; nil keeps the
+	// built-in retry ladder.
+	Retry *RetryPolicy
+	// Limits is the model's pacing budget; zero values mean no pacing.
+	Limits ModelLimits
+}
+
+// GateKey identifies the model pacing group: one managed service queues on its
+// own, an environment provider queues by endpoint and model.
+func (p Provider) GateKey() string {
+	if p.ServiceID != "" {
+		return "service:" + p.ServiceID
+	}
+	return "model:" + p.BaseURL + "|" + p.Model
 }
 
 // InContainer reports whether Vidora itself runs in a container rather than on

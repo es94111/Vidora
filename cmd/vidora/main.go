@@ -207,7 +207,7 @@ func run() error {
 			callback := func() (any, error) {
 				client := &http.Client{Timeout: admin.TestCompletionTimeout}
 				chat := ai.ChatClient{Client: client}
-				return chat.Complete(provider, converted, false)
+				return chat.Complete(ctx, provider, converted, false)
 			}
 			response, failure := wiredUsage.Call(ctx, &usage.Context{Owner: owner, Operation: operation},
 				web.UsageProvider(provider), "chat", callback)
