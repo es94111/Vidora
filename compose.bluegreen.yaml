@@ -23,6 +23,13 @@
 # VIDORA_TRUSTED_PROXIES to cover this compose network (the app sees the edge
 # as its peer).
 #
+# Controller channel (runbook §7): the admin panel's update button runs
+# `vidora-deploy` inside the colour containers, so both colours mount the
+# Docker socket and the edge's runtime-socket volume and run as root — host
+# Docker control from inside the app, deliberate and confined to controlled
+# environments. For CLI/schedule-only updates (runbook §2/§6) remove the two
+# socket mounts and `user: "0:0"` from the colours to keep them unprivileged.
+#
 # Ports: only the edge is reachable through the NAS reverse proxy (loopback
 # 8000). The colours publish loopback 8001/8002 for direct readiness probes
 # and cutover checks from the host — never remotely reachable.
@@ -88,6 +95,13 @@ services:
     container_name: ${VIDORA_BLUE_CONTAINER:-vidora-blue}
     restart: unless-stopped
     stop_grace_period: 60s
+    # The panel's install spawns `vidora-deploy` in this container (the
+    # controller channel, runbook §7): root plus the engine socket and the
+    # edge runtime socket let it pull, stage and switch exactly like
+    # deploy-recover. This is root-equivalent host Docker access — controlled
+    # environments only; drop `user` and the two socket mounts to keep the
+    # colour unprivileged and drive updates through CLI (§2) or the schedule (§6).
+    user: "0:0"
     env_file: ${VIDORA_ENV_FILE:-.env}
     environment:
       VIDORA_HOST: 0.0.0.0
@@ -95,6 +109,9 @@ services:
       VIDORA_DATA_DIR: /data
       VIDORA_DEPLOY_MODE: bluegreen
       VIDORA_DEPLOY_ROLE: ${VIDORA_BLUE_ROLE:-candidate}
+      VIDORA_DEPLOY_STATE_DIR: /state
+      VIDORA_DOCKER_SOCKET: /var/run/docker.sock
+      VIDORA_HAPROXY_SOCKET: /var/lib/haproxy/haproxy.sock
     ports:
       - "127.0.0.1:8001:8000"
     volumes:
@@ -102,11 +119,17 @@ services:
         source: ${VIDORA_DATA_DIR_HOST:-./data}
         target: /data
       # deploy-state backs the admin panel's journal status and the schedule
-      # switch (review issue 4); the install action additionally needs a
-      # documented controller channel — see docs/deploy/runbook.md §0.
+      # switch (review issue 4); the socket mounts above complete the install
+      # action's controller channel — see docs/deploy/runbook.md §7.
       - type: volume
         source: deploy-state
         target: /state
+      - type: volume
+        source: haproxy-state
+        target: /var/lib/haproxy
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:
@@ -117,6 +140,9 @@ services:
     container_name: ${VIDORA_GREEN_CONTAINER:-vidora-green}
     restart: unless-stopped
     stop_grace_period: 60s
+    # Same controller channel as vidora-blue (runbook §7); the update swaps
+    # which colour carries it forward.
+    user: "0:0"
     env_file: ${VIDORA_ENV_FILE:-.env}
     environment:
       VIDORA_HOST: 0.0.0.0
@@ -124,6 +150,9 @@ services:
       VIDORA_DATA_DIR: /data
       VIDORA_DEPLOY_MODE: bluegreen
       VIDORA_DEPLOY_ROLE: ${VIDORA_GREEN_ROLE:-candidate}
+      VIDORA_DEPLOY_STATE_DIR: /state
+      VIDORA_DOCKER_SOCKET: /var/run/docker.sock
+      VIDORA_HAPROXY_SOCKET: /var/lib/haproxy/haproxy.sock
     ports:
       - "127.0.0.1:8002:8000"
     volumes:
@@ -133,6 +162,12 @@ services:
       - type: volume
         source: deploy-state
         target: /state
+      - type: volume
+        source: haproxy-state
+        target: /var/lib/haproxy
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:

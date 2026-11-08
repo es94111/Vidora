@@ -31,9 +31,43 @@ type Engine interface {
 }
 
 // EngineError mirrors the safe Docker failure without leaking daemon bodies.
-type EngineError struct{ Status int }
+// Kind separates the failure classes an operator can act on and Socket names
+// the configured engine socket for connection failures. Only the class and the
+// HTTP status travel — daemon response bodies never do.
+type EngineError struct {
+	Status int
+	Kind   string
+	Socket string
+}
 
-func (e *EngineError) Error() string { return "Docker 引擎操作失敗。" }
+// Failure classes carried in EngineError.Kind.
+const (
+	engineFailed         = ""         // any other engine answer
+	engineSocketUnusable = "socket"   // the engine could not be reached at all
+	engineVersionUnknown = "version"  // the API handshake did not succeed
+	enginePullRefused    = "pull"     // the registry refused or did not know the reference
+	enginePullIncomplete = "pull_cut" // the pull stream ended before completion
+)
+
+func (e *EngineError) Error() string {
+	switch e.Kind {
+	case engineSocketUnusable:
+		return fmt.Sprintf("無法連線 Docker socket（%s）：請確認容器已掛載並可存取該 socket（面板更新見 docs/deploy/runbook.md §7）。", e.Socket)
+	case engineVersionUnknown:
+		return "Docker 引擎 API 版本協商失敗。"
+	case enginePullRefused:
+		if e.Status != 0 {
+			return fmt.Sprintf("Docker 拉取映像被拒（引擎回應 %d）：映像不存在或倉庫需登入；供應商回應內容未保存。", e.Status)
+		}
+		return "Docker 拉取映像被拒：映像不存在或倉庫需登入；供應商回應內容未保存。"
+	case enginePullIncomplete:
+		return "Docker 拉取映像在完成前中斷，未取得完整映像。"
+	}
+	if e.Status != 0 {
+		return fmt.Sprintf("Docker 引擎操作失敗（HTTP %d）。", e.Status)
+	}
+	return "Docker 引擎操作失敗。"
+}
 
 // ErrNotFound marks a missing container, image or file.
 var ErrNotFound = errors.New("找不到指定的 Docker 對象。")
@@ -68,22 +102,22 @@ func (e *DockerEngine) apiPrefix() (string, error) {
 	if e.version == nil {
 		response, err := e.client().Get("http://localhost/version")
 		if err != nil {
-			return "", &EngineError{}
+			return "", &EngineError{Kind: engineSocketUnusable, Socket: e.socketPath}
 		}
 		defer response.Body.Close()
 		raw, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 		if err != nil || response.StatusCode != http.StatusOK {
-			return "", &EngineError{Status: response.StatusCode}
+			return "", &EngineError{Status: response.StatusCode, Kind: engineVersionUnknown}
 		}
 		payload := map[string]any{}
 		if err := json.Unmarshal(raw, &payload); err != nil {
-			return "", &EngineError{}
+			return "", &EngineError{Kind: engineVersionUnknown}
 		}
 		value, _ := payload["ApiVersion"].(string)
 		parts := strings.SplitN(value, ".", 2)
 		major, err := strconv.Atoi(parts[0])
 		if err != nil || major != 1 {
-			return "", &EngineError{}
+			return "", &EngineError{Kind: engineVersionUnknown}
 		}
 		minor, _ := strconv.Atoi(parts[1])
 		e.version = &minor
@@ -113,7 +147,7 @@ func (e *DockerEngine) request(ctx context.Context, method, path string, body an
 	}
 	response, err := e.client().Do(request)
 	if err != nil {
-		return nil, &EngineError{}
+		return nil, &EngineError{Kind: engineSocketUnusable, Socket: e.socketPath}
 	}
 	return response, nil
 }
@@ -247,7 +281,9 @@ type ContainerState struct {
 	Image   string
 }
 
-// PullImage pulls one reference and fails on the first error event.
+// PullImage pulls one reference and fails on the first error event. Failures
+// say which class they were — unreachable engine, refused reference or a pull
+// cut short — so the operator knows where to look without daemon bodies.
 func (e *DockerEngine) PullImage(image string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 1800*time.Second)
 	defer cancel()
@@ -259,21 +295,23 @@ func (e *DockerEngine) PullImage(image string) error {
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
-		return &EngineError{Status: response.StatusCode}
+		return &EngineError{Status: response.StatusCode, Kind: enginePullRefused}
 	}
-	scanner := bufio.NewReader(io.LimitReader(response.Body, 64<<20))
+	limited := &io.LimitedReader{R: response.Body, N: 64 << 20}
+	scanner := bufio.NewReader(limited)
 	for {
 		line, readErr := scanner.ReadString('\n')
 		if strings.Contains(line, `"error"`) {
-			return &EngineError{}
+			return &EngineError{Kind: enginePullRefused}
 		}
 		if readErr != nil {
 			// Only a clean EOF ends a successful pull; a truncated progress
-			// stream means the pull did not finish (review issue 8).
-			if errors.Is(readErr, io.EOF) {
+			// stream means the pull did not finish (review issue 8), and so
+			// does a stream that runs into the size cap.
+			if errors.Is(readErr, io.EOF) && limited.N > 0 {
 				return nil
 			}
-			return &EngineError{}
+			return &EngineError{Kind: enginePullIncomplete}
 		}
 	}
 }
