@@ -3,7 +3,6 @@ package admin
 import (
 	"context"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -13,26 +12,11 @@ import (
 // Blue-green deployment updates (plan PR-09): the admin console drives the
 // deploy controller instead of the in-place updater. The response keeps the
 // updater's status shape so the frontend panel is shared; the extra fields
-// (mode/txn/colours) let it render the transaction. Mutations shell out to
-// `vidora-deploy`, whose flock is the single transaction — concurrent
-// triggers surface its busy answer instead of starting a second run.
-
-// limitedBuffer keeps only the tail of a stream — just enough for a failure
-// message without unbounded memory.
-type limitedBuffer struct {
-	parts []byte
-	limit int
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	b.parts = append(b.parts, p...)
-	if len(b.parts) > b.limit {
-		b.parts = b.parts[len(b.parts)-b.limit:]
-	}
-	return len(p), nil
-}
-
-func (b *limitedBuffer) String() string { return string(b.parts) }
+// (mode/txn/colours) let it render the transaction. Mutations queue a request
+// document in the state volume (runbook §7); the root deploy-recover keeper
+// runs it with `vidora-deploy run-pending`, whose flock is the single
+// transaction — concurrent triggers surface its busy answer instead of
+// starting a second run, and the app container never needs the Docker socket.
 
 // deployMode reports whether this deployment routes updates through the
 // deploy controller.
@@ -45,13 +29,6 @@ func (s *Service) deployStateDir() string {
 		return value
 	}
 	return "/state"
-}
-
-func (s *Service) deployCommand() string {
-	if value := strings.TrimSpace(s.env("VIDORA_DEPLOY_COMMAND")); value != "" {
-		return value
-	}
-	return "vidora-deploy"
 }
 
 // deployCheck is the last explicit "檢查最新版" verdict: the resolved upgrade
@@ -139,9 +116,9 @@ func (s *Service) deployUpdatesStatus() map[string]any {
 	result["reachable"] = true
 
 	s.deployMu.Lock()
-	running, message, failed := s.deployRunning, s.deployMessage, s.deployFailed
 	checked := s.deployChecked
 	s.deployMu.Unlock()
+	request, requestErr := deploy.ReadRequest(s.deployStateDir())
 
 	journal, err := deploy.NewJournalStore(s.deployStateDir()).Load()
 	if err != nil {
@@ -165,8 +142,9 @@ func (s *Service) deployUpdatesStatus() map[string]any {
 		}
 	}
 	// A deferred journal blocks the next deploy until the retiring colour is
-	// gone (review issue 7) — mirror the controller's rule here.
-	busy := running || (journal != nil &&
+	// gone (review issue 7) — mirror the controller's rule here. A live queued
+	// request blocks the same way.
+	busy := requestErr != nil || (request != nil && request.Live()) || (journal != nil &&
 		(!deploy.TerminalPhase(journal.Phase) || journal.Phase == deploy.PhaseDeferred))
 	pinned := strings.TrimSpace(s.env("VIDORA_DEPLOY_TARGET_IMAGE"))
 	result["target_configured"] = pinned != ""
@@ -203,17 +181,45 @@ func (s *Service) deployUpdatesStatus() map[string]any {
 			result["target_source"] = "target"
 		}
 	}
-	if running {
-		result["phase"] = "updating"
-		result["message"] = message
-	} else if failed && message != "" {
-		// The last run's failure outlives the run itself — a failed spawn must
-		// never look like "nothing happened" (review issue 6). A successful run
-		// defers to the journal's own outcome message.
-		result["message"] = message
+	if request != nil {
+		switch request.Status {
+		case deploy.RequestPending, deploy.RequestRunning:
+			result["phase"] = "updating"
+			result["message"] = request.Message + s.requestWaitHint(request)
+		case deploy.RequestFailed:
+			// The last run's failure outlives the run itself — a failed run
+			// must never look like "nothing happened" (review issue 6), now
+			// durably in the request document. A successful run defers to the
+			// journal's own outcome message.
+			if request.Message != "" {
+				result["message"] = request.Message
+			}
+		case deploy.RequestDone:
+			// The verdict is spent: the checked destination now runs (or the
+			// journal's own outcome says otherwise) — the next check re-verdicts.
+			s.deployMu.Lock()
+			s.deployChecked = nil
+			s.deployMu.Unlock()
+		}
+	} else if requestErr != nil {
+		result["message"] = requestErr.Error() + "；請確認 deploy-state volume 內的 " + deploy.RequestFileName + "。"
 	}
 	result["auto_update"] = deploy.AutoUpdateEnabled(s.deployStateDir())
 	return result
+}
+
+// requestWaitHint warns when a queued request has waited past the keeper's
+// pickup window — the sign of a deploy-recover container that is missing or
+// still running a pre-run-pending image.
+func (s *Service) requestWaitHint(request *deploy.Request) string {
+	if request.Status != deploy.RequestPending || request.RequestedAt == "" {
+		return ""
+	}
+	at, err := time.Parse(time.RFC3339, request.RequestedAt)
+	if err != nil || s.Now().Sub(at) <= time.Minute {
+		return ""
+	}
+	return "；看護逾時未接手，請確認 deploy-recover 容器執行中的映像已更新（run-pending 迴圈）。"
 }
 
 // runDeployCheck resolves the upgrade destination and records the verdict so
@@ -310,10 +316,11 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 		return nil, New(404, "找不到更新操作。")
 	}
 
-	// Pre-check the durable transaction before spawning (review issue 8): a
+	// Pre-check the durable transaction before queueing (review issue 8): a
 	// run driven by the CLI or the schedule already holds the lock, and the
-	// admin must get the busy answer here — not a doomed child process. A
-	// deferred record blocks too: its retirement is still live.
+	// admin must get the busy answer here. A deferred record blocks too (its
+	// retirement is still live), and so does a queued request the keeper has
+	// not settled.
 	journal, err := deploy.NewJournalStore(s.deployStateDir()).Load()
 	if err != nil {
 		return nil, New(503, err.Error()+"；請先執行 vidora-deploy recover 封存損壞紀錄後重建狀態。")
@@ -321,15 +328,22 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 	if journal != nil && (!deploy.TerminalPhase(journal.Phase) || journal.Phase == deploy.PhaseDeferred) {
 		return nil, New(409, "另一筆部署交易進行中，請稍後再試。")
 	}
+	queued, err := deploy.ReadRequest(s.deployStateDir())
+	if err != nil {
+		return nil, New(503, err.Error()+"；請確認 deploy-state volume 內的 "+deploy.RequestFileName+"。")
+	}
+	if queued != nil && queued.Live() {
+		return nil, New(409, "另一筆部署交易進行中，請稍後再試。")
+	}
 
+	// The in-process flag covers the window before the durable request lands;
+	// after that the request document itself is the blocker of record.
 	s.deployMu.Lock()
 	if s.deployRunning {
 		s.deployMu.Unlock()
 		return nil, New(409, "另一筆部署交易進行中，請稍後再試。")
 	}
 	s.deployRunning = true
-	s.deployMessage = "正在啟動零中斷更新…"
-	s.deployFailed = false
 	s.deployMu.Unlock()
 
 	// The destination resolves behind the busy flag: a pinned target is
@@ -337,62 +351,40 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 	// concurrent trigger must get the busy answer meanwhile.
 	target, err := s.installTarget(ctx)
 	if err != nil {
-		s.deployMu.Lock()
-		s.deployRunning = false
-		s.deployMessage = ""
-		s.deployMu.Unlock()
+		s.releaseDeployReservation()
 		return nil, New(503, "尚未設定更新目標（VIDORA_DEPLOY_TARGET_IMAGE），且無法取得最新映像標籤："+err.Error()+"；請設定固定目標或稍後再試。")
 	}
-	s.deployMu.Lock()
-	s.deployMessage = "正在啟動零中斷更新：" + target
-	s.deployMu.Unlock()
 
 	// Audit after the guards: a rejected trigger must not read like a run
 	// (review issue 11).
 	if err := Audit(ctx, s.Store.DB(), actor, "update.install.requested", target, ""); err != nil {
-		s.deployMu.Lock()
-		s.deployRunning = false
-		s.deployMessage = ""
-		s.deployMu.Unlock()
+		s.releaseDeployReservation()
 		return nil, err
 	}
 
-	// The run outlives this request on purpose: progress lives in the journal
-	// and the frontend polls status (mirroring the updater's async install).
-	command := exec.Command(s.deployCommand(), "update", target)
-	// Keep a bounded tail of the child's output so a failed run explains
-	// itself (review issue 6).
-	output := &limitedBuffer{limit: 2048}
-	command.Stdout = output
-	command.Stderr = output
-	if err := command.Start(); err != nil {
-		s.deployMu.Lock()
-		s.deployRunning = false
-		s.deployMessage = "無法啟動部署控制器：" + err.Error()
-		s.deployMu.Unlock()
-		return nil, New(503, "無法啟動部署控制器；請確認 VIDORA_DEPLOY_COMMAND 可執行。")
+	// The run outlives this request on purpose: the keeper executes it, the
+	// journal carries progress, and the request document carries the outcome
+	// back to this panel (mirroring the updater's async install).
+	request := &deploy.Request{
+		ID:          deploy.NewTxnID(),
+		Image:       target,
+		Actor:       actor,
+		RequestedAt: s.Now().UTC().Format(time.RFC3339),
+		Status:      deploy.RequestPending,
+		Message:     "零中斷更新已排入佇列：" + target + "；deploy-recover 看護將接手執行。",
 	}
-	go func() {
-		err := command.Wait()
-		s.deployMu.Lock()
-		s.deployRunning = false
-		if err != nil {
-			s.deployFailed = true
-			s.deployMessage = "部署控制器結束於錯誤：" + err.Error()
-			if tail := strings.TrimSpace(output.String()); tail != "" {
-				s.deployMessage += "：" + tail
-			}
-		} else {
-			s.deployMessage = ""
-			// The verdict is spent: the checked destination now runs (or the
-			// journal's own outcome says otherwise) — the next check re-verdicts.
-			s.deployChecked = nil
-		}
-		s.deployMu.Unlock()
-	}()
+	if err := deploy.SaveRequest(s.deployStateDir(), request); err != nil {
+		s.releaseDeployReservation()
+		return nil, New(503, "無法寫入更新請求；請確認 deploy-state volume 可寫。")
+	}
+	s.releaseDeployReservation()
+	return s.deployUpdatesStatus(), nil
+}
 
-	result := s.deployUpdatesStatus()
-	result["phase"] = "updating"
-	result["message"] = "零中斷更新已啟動：" + target
-	return result, nil
+// releaseDeployReservation clears the in-process queue flag once the durable
+// request document (or a failure) is the blocker of record.
+func (s *Service) releaseDeployReservation() {
+	s.deployMu.Lock()
+	s.deployRunning = false
+	s.deployMu.Unlock()
 }

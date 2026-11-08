@@ -14,6 +14,7 @@ import (
 
 // SetAutoUpdate flips the switch atomically.
 func SetAutoUpdate(stateDir string, enabled bool) error {
+	healSharedDir(stateDir)
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		return err
 	}
