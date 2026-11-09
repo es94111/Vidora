@@ -257,6 +257,31 @@ let apiRateLimits = {
     { id: "admin", title: "管理端點", description: "限制管理請求。", concurrency_supported: false, enabled: true, attempts: 240, window_seconds: 60, cooldown_seconds: 30, concurrency: 0 },
   ],
 };
+let modelLimitsCatalog: AdminHarnessJsonValue = {
+  schema_version: 1,
+  updated_at: "2026-11-09",
+  providers: [
+    {
+      id: "openai", name: "OpenAI", docs: "https://developers.openai.com/api/docs/guides/rate-limits",
+      tiers: [
+        { id: "build", name: "Build", qualify: "累計購買 $5 點數" },
+        { id: "grow", name: "Grow", qualify: "累計購買 $500 點數" },
+      ],
+      models: [
+        {
+          id: "gpt-5.5", name: "GPT-5.5", kind: "chat", match: ["gpt-5.5*"],
+          limits: { build: { rpm: 5000, tpm: 1000000, rpd: null }, grow: { rpm: 15000, tpm: 30000000, rpd: null } },
+          source: { url: "https://developers.openai.com/api/docs/models/gpt-5.5", retrieved: "2026-11-09" },
+        },
+        {
+          id: "gpt-5.4", name: "GPT-5.4", kind: "chat", match: ["gpt-5.4*"],
+          limits: { build: { rpm: 5000, tpm: 1000000, rpd: null }, grow: { rpm: 15000, tpm: 30000000, rpd: null } },
+          source: { url: "https://developers.openai.com/api/docs/models/gpt-5.4", retrieved: "2026-11-09" },
+        },
+      ],
+    },
+  ],
+};
 const alerts = [{
   id: "alert-1", kind: "failure", severity: "warning", title: "AI 失敗率超過門檻", message: malicious, active: true,
   occurrences: 3, created_at: stamp, updated_at: stamp, acknowledged_at: null, acknowledged_by: "",
@@ -371,6 +396,10 @@ function fixture(path: string, url: URL, method: string | undefined, body: Admin
       };
     }
     return apiRateLimits;
+  }
+  if (path === "/api/admin/model-limits") {
+    if (method === "PUT") modelLimitsCatalog = body.document!;
+    return { document: modelLimitsCatalog, path: "/data/ai-model-limits.json", seed_written: true };
   }
   if (path === "/api/admin/web-search") {
     if (method === "PUT") {
@@ -1384,6 +1413,18 @@ try {
   assert.match(await text("#pageContent"), /今日 12 次（已達 RPD 額度，僅提醒）/, "the advisory RPD figure is flagged once today's count passes it");
   assert.match(await text("#pageContent"), /內建重試 · 不限速 · 今日 3 次/, "environment services show the built-in retry policy");
   assert.match(await text("#pageContent"), /備援 備援對話/, "the service list names each service's backup");
+  assert.match(await text(".model-limits-catalog"), /AI 限額目錄/, "the rate-limit catalog panel renders above the services list");
+  assert.equal(await cdp.evaluate('document.querySelectorAll(".model-limits-catalog input[data-field]").length'), 12, "every model and tier gets editable RPM/TPM/RPD cells");
+  assert.match(await text(".model-limits-catalog"), /models.dev\/ 沒有 RPM／TPM／RPD 資料/, "the panel records why the figures come from vendor docs");
+  await cdp.evaluate(`(() => { const input = document.querySelector('.model-limits-catalog input[data-model="gpt-5.5"][data-tier="build"][data-field="rpd"]'); input.value = "1200"; })()`);
+  const catalogSaveStart = requests.length;
+  await clickText("儲存限額目錄");
+  await waitRequest((row, index) => index >= catalogSaveStart && row.path === "/api/admin/model-limits" && row.method === "PUT");
+  const catalogPut = lastMutation("/api/admin/model-limits");
+  assert.equal(catalogPut.headers["content-type"], "application/json");
+  const savedCatalog = JSON.stringify(catalogPut.body!.document);
+  assert.match(savedCatalog, /"rpd":\s*1200/, "the edited figure reaches the structured document");
+  assert.match(savedCatalog, /"rpm":\s*5000/, "unedited figures ride along untouched");
   keyPaging = true;
   const keyRequestStart = requests.length;
   await clickText("建立自訂設定");
@@ -1487,6 +1528,20 @@ try {
     await cdp.evaluate('Array.from(document.querySelector("#editor-protocol").options, (option) => option.value)'),
     ["auto", "openai", "gemini", "openai_compatible"],
   );
+  assert.deepEqual(
+    await cdp.evaluate('Array.from(document.querySelector("#editor-limits_tier").options, (option) => option.value)'),
+    ["", "openai:build", "openai:grow"],
+    "the tier selector lists 自訂 plus every catalog tier",
+  );
+  await cdp.evaluate(`(() => { const model = document.querySelector("#editor-model"); model.value = "gpt-5.5-20260101"; model.dispatchEvent(new Event("input")); })()`);
+  await cdp.evaluate(`(() => { const select = document.querySelector("#editor-limits_tier"); select.value = "openai:grow"; select.dispatchEvent(new Event("change")); })()`);
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-rpm").disabled'), true, "tier-bound pacing fields lock to the catalog");
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-tpm").value'), "30000000", "the bound tier fills the catalog figures");
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-rpm").value'), "6", "a figure above the manual field cap keeps the manual value");
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-rpd").value'), "10", "an unpublished figure keeps the manual value");
+  assert.match(await text(".tier-status"), /OpenAI — Grow（GPT-5\.5）：RPM 15,000 · TPM 30,000,000/, "the tier status shows the exact catalog figures");
+  await cdp.evaluate(`(() => { const select = document.querySelector("#editor-limits_tier"); select.value = ""; select.dispatchEvent(new Event("change")); })()`);
+  assert.equal(await cdp.evaluate('document.querySelector("#editor-rpm").disabled'), false, "switching back to 自訂 unlocks the fields");
   await cdp.evaluate("closeEditor()");
   await cdp.evaluate("openServiceEditor()");
   await waitFor('document.querySelector("#editorDialog").open');

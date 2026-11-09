@@ -210,7 +210,57 @@ interface AdminServiceRow {
   rpm?: number;
   tpm?: number;
   rpd?: number;
+  limits_tier?: string;
+  rpm_effective?: number;
+  tpm_effective?: number;
+  rpd_effective?: number;
+  limits_source?: string;
   today_requests?: number;
+}
+interface AdminLimitsEntry {
+  rpm: number | null;
+  tpm: number | null;
+  rpd: number | null;
+  note?: string;
+}
+interface AdminLimitsSource {
+  url: string;
+  retrieved?: string;
+  note?: string;
+}
+interface AdminLimitsModel {
+  id: string;
+  name?: string;
+  kind?: string;
+  match?: string[];
+  limits: Record<string, AdminLimitsEntry>;
+  source?: AdminLimitsSource;
+  note?: string;
+}
+interface AdminLimitsTier {
+  id: string;
+  name: string;
+  qualify?: string;
+  note?: string;
+}
+interface AdminLimitsProvider {
+  id: string;
+  name: string;
+  docs?: string;
+  tiers: AdminLimitsTier[];
+  models: AdminLimitsModel[];
+}
+interface AdminLimitsDocument {
+  schema_version: number;
+  updated_at?: string;
+  note?: string;
+  providers: AdminLimitsProvider[];
+}
+interface AdminLimitsCatalog {
+  document?: AdminLimitsDocument;
+  path: string;
+  seed_written?: boolean;
+  error?: string;
 }
 interface AdminKeyRow {
   id: string;
@@ -778,6 +828,11 @@ const adminState: AdminState = {
   autoRefreshTimer: null, autoRefreshMs: storedAutoRefreshSeconds() * 1000,
 };
 
+// limitsCatalog caches the structured AI model rate-limit catalog between the
+// services list and the service editor; it is re-fetched per section load so
+// direct file edits show up on 重新整理.
+let limitsCatalog: AdminLimitsCatalog | null = null;
+
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text: AdminValue = null): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -1258,12 +1313,21 @@ async function loadSection() {
     const query = adminState.pages[section] ? `?${queryFor(section, LIST_SECTIONS.has(section))}` : "";
     let data: AdminApiPayload;
     let membershipSettings: AdminApiPayload | null = null;
+    let limitsData: AdminLimitsCatalog | null = null;
     if (section === "roles") data = {} as AdminApiPayload;
     else if (section === "users" && adminState.session?.admin_role === "admin") {
       [data, membershipSettings] = await Promise.all([
         api(`/api/admin/${section}${query}`, { signal: controller.signal }),
         api("/api/admin/membership/settings", { signal: controller.signal }),
       ]);
+    } else if (section === "services") {
+      [data, limitsData] = await Promise.all([
+        api(`/api/admin/${section}${query}`, { signal: controller.signal }),
+        api("/api/admin/model-limits", { signal: controller.signal })
+          .then((value) => value as unknown as AdminLimitsCatalog)
+          .catch(() => null),
+      ]);
+      limitsCatalog = limitsData;
     } else if (section === "google-drive") {
       // 區塊識別碼是 google-drive，後台路由卻是 gdrive；直接把識別碼當路徑
       // 會打到不存在的 /api/admin/google-drive（後台 404「找不到後台路徑。」）。
@@ -1283,6 +1347,7 @@ async function loadSection() {
       }
       content = ["alerts", "backups", "pricing"].includes(section) ? renderOperationList(section, data) : renderList(section, data);
       if (section === "users" && membershipSettings) content.prepend(renderMembershipSettings(membershipSettings));
+      if (section === "services" && limitsData) content.prepend(renderModelLimitsCatalog(limitsData));
     } else if (["costs", "quality", "budgets"].includes(section)) content = renderOperationReport(section, data);
     else if (section === "overview") content = renderOverview(data);
     else if (section === "roles") content = renderRoles();
@@ -1477,20 +1542,31 @@ function serviceState(service: AdminServiceRow) {
 
 // serviceCallLimits summarises one service's retry and pacing knobs beside
 // today's dispatch count; the RPD figure is advisory and never refuses calls.
+// Pacing figures are the effective ones: the bound 付費等級's catalog values
+// wherever the catalog publishes them, the service's own columns otherwise.
 function serviceCallLimits(service: AdminServiceRow) {
   const parts: string[] = [];
+  const rpm = service.rpm_effective ?? service.rpm ?? 0;
+  const tpm = service.tpm_effective ?? service.tpm ?? 0;
+  const rpd = service.rpd_effective ?? service.rpd ?? 0;
   if (service.read_only || service.retry_count === undefined) parts.push("內建重試 · 不限速");
   else {
     parts.push(`重試 ${number(service.retry_count)} 次／${number(service.retry_wait_seconds ?? 0)} 秒`);
     const pacing: string[] = [];
-    if (service.rpm) pacing.push(`RPM ${number(service.rpm)}`);
-    if (service.tpm) pacing.push(`TPM ${number(service.tpm)}`);
-    if (service.rpd) pacing.push(`RPD ${number(service.rpd)}`);
+    if (rpm) pacing.push(`RPM ${number(rpm)}`);
+    if (tpm) pacing.push(`TPM ${number(tpm)}`);
+    if (rpd) pacing.push(`RPD ${number(rpd)}`);
     parts.push(pacing.length ? pacing.join(" · ") : "不限速");
+    if (service.limits_tier) {
+      const label = limitsTierLabel(service.limits_tier);
+      parts.push(service.limits_source === "catalog"
+        ? `付費等級 ${label}`
+        : `付費等級 ${label}（目錄無符合值，暫用自訂）`);
+    }
   }
   if (service.backup_id) parts.push(service.backup_name ? `備援 ${service.backup_name}` : "備援（已刪除）");
   let today = `今日 ${number(service.today_requests ?? 0)} 次`;
-  if (service.rpd && (service.today_requests ?? 0) >= service.rpd) today += "（已達 RPD 額度，僅提醒）";
+  if (rpd && (service.today_requests ?? 0) >= rpd) today += "（已達 RPD 額度，僅提醒）";
   parts.push(today);
   return parts.join(" · ");
 }
@@ -2341,13 +2417,216 @@ async function allServices() {
   }
 }
 
+// limitsMatchPattern mirrors internal/limits matching: case-insensitive, with
+// "*" standing for any run of characters. The classic linear wildcard walk
+// (star plus backtrack mark) anchors the whole name, matching the Go side.
+function limitsMatchPattern(pattern: string, name: string): boolean {
+  pattern = pattern.trim().toLowerCase();
+  name = name.trim().toLowerCase();
+  if (!pattern) return false;
+  let star = -1;
+  let mark = 0;
+  let i = 0;
+  let j = 0;
+  while (j < name.length) {
+    if (i < pattern.length && pattern[i] === name[j]) {
+      i += 1; j += 1;
+    } else if (i < pattern.length && pattern[i] === "*") {
+      star = i; mark = j; i += 1;
+    } else if (star >= 0) {
+      mark += 1; i = star + 1; j = mark;
+    } else return false;
+  }
+  while (i < pattern.length && pattern[i] === "*") i += 1;
+  return i === pattern.length;
+}
+
+function limitsPatternScore(pattern: string): number {
+  return [...pattern].filter((rune) => rune !== "*").length;
+}
+
+// resolveLimitsEntry mirrors internal/limits lookup: exact model ID wins,
+// otherwise the most specific matching pattern; a kind-narrowed entry wins
+// ties. The entry may exist with all-null figures ("原廠未公布").
+function resolveLimitsEntry(document: AdminLimitsDocument | undefined, modelName: string, kind: string, reference: string): { model: AdminLimitsModel; entry: AdminLimitsEntry } | null {
+  if (!document) return null;
+  const separator = reference.indexOf(":");
+  if (separator <= 0 || separator === reference.length - 1 || reference.indexOf(":", separator + 1) >= 0) return null;
+  const providerID = reference.slice(0, separator);
+  const tierID = reference.slice(separator + 1);
+  const provider = document.providers.find((item) => item.id === providerID);
+  if (!provider || !provider.tiers.some((tier) => tier.id === tierID)) return null;
+  let best: AdminLimitsModel | null = null;
+  let bestScore = -1;
+  let bestKindMatch = false;
+  for (const model of provider.models) {
+    if (model.kind && kind && model.kind !== kind) continue;
+    if (model.id.toLowerCase() === modelName.trim().toLowerCase()) { best = model; break; }
+    for (const pattern of model.match || []) {
+      if (!limitsMatchPattern(pattern, modelName)) continue;
+      const score = limitsPatternScore(pattern);
+      const kindMatch = Boolean(model.kind) && model.kind === kind;
+      if (score > bestScore || (score === bestScore && kindMatch && !bestKindMatch)) {
+        best = model; bestScore = score; bestKindMatch = kindMatch;
+      }
+    }
+  }
+  if (!best) return null;
+  const entry = best.limits[tierID];
+  return entry ? { model: best, entry } : null;
+}
+
+// limitsTierLabel renders "供應商 — 等級" for a "provider:tier" reference.
+function limitsTierLabel(reference: string): string {
+  const document = limitsCatalog?.document;
+  const separator = reference.indexOf(":");
+  if (document && separator > 0) {
+    const provider = document.providers.find((item) => item.id === reference.slice(0, separator));
+    const tier = provider?.tiers.find((item) => item.id === reference.slice(separator + 1));
+    if (provider && tier) return `${provider.name} — ${tier.name}`;
+  }
+  return reference;
+}
+
+function limitsValueLabel(entry: AdminLimitsEntry): string {
+  const parts: string[] = [];
+  if (entry.rpm != null) parts.push(`RPM ${number(entry.rpm)}`);
+  if (entry.tpm != null) parts.push(`TPM ${number(entry.tpm)}`);
+  if (entry.rpd != null) parts.push(`RPD ${number(entry.rpd)}`);
+  return parts.length ? parts.join(" · ") : "未公布數值";
+}
+
+// renderModelLimitsCatalog draws the structured catalog editor above the
+// services list: one table per provider, one row per model and tier, numbers
+// editable in place. The JSON file stays the durable copy.
+function renderModelLimitsCatalog(catalog: AdminLimitsCatalog) {
+  const panel = element("section", "panel model-limits-catalog");
+  panel.append(panelHeading("AI 限額目錄（RPM／TPM／RPD）",
+    "各付費等級的限額數值取自原廠官方文件（每列附來源連結）；資料存於結構化 JSON 檔，可在此修改或直接編輯檔案，儲存後對下一次呼叫生效。留白代表原廠未公布，套用時沿用服務自訂值。"));
+  if (catalog.error) {
+    panel.append(element("p", "inline-note warning", `目錄檔案讀取失敗：${catalog.error}。目前以最後一次成功讀取的內容運作；請修正檔案後重新整理。`));
+  }
+  panel.append(element("p", "inline-note",
+    `檔案路徑：${catalog.path}。也可直接編輯該 JSON 檔（重新整理或重啟後生效）。https://models.dev/ 沒有 RPM／TPM／RPD 資料，數值來自 OpenAI、Anthropic、Google、Azure 的原廠文件。`));
+  const doc = catalog.document;
+  if (!doc) return panel;
+  const editable = can("services.write");
+  for (const provider of doc.providers) {
+    const details = element("details", "limits-provider");
+    const summary = element("summary", "", `${provider.name} · ${provider.tiers.map((tier) => tier.name).join("／")}`);
+    details.append(summary);
+    const meta = element("p", "cell-secondary",
+      provider.tiers.map((tier) => `${tier.name}${tier.qualify ? `（${tier.qualify}）` : ""}`).join("；"));
+    details.append(meta);
+    if (provider.docs) {
+      const link = element("p", "cell-secondary", "官方限額文件：");
+      link.append(limitsAnchor(provider.docs, provider.docs));
+      details.append(link);
+    }
+    const modelsWrap = element("div", "limits-models");
+    for (const model of provider.models) {
+      const card = element("section", "limits-model");
+      card.append(element("h3", "", model.name || model.id));
+      card.append(element("p", "cell-secondary",
+        `${model.id}${model.kind ? ` · ${model.kind === "chat" ? "對話" : "語音轉錄"}` : ""}${model.match?.length ? ` · 對應 ${model.match.join("、")}` : ""}`));
+      if (model.note) card.append(element("p", "cell-secondary", model.note));
+      for (const tier of provider.tiers) {
+        const tierRow = element("div", "limits-tier-row");
+        tierRow.append(element("span", "limits-tier-name", `${tier.name}${tier.note ? `（${tier.note}）` : ""}`));
+        const entry = model.limits[tier.id] || { rpm: null, tpm: null, rpd: null };
+        for (const field of ["rpm", "tpm", "rpd"] as const) {
+          const fieldWrap = element("label", "limits-value-field");
+          fieldWrap.append(document.createTextNode(field.toUpperCase()));
+          const input = element("input", "limits-value");
+          input.type = "number";
+          input.min = "0";
+          input.step = "1";
+          input.placeholder = "未公布";
+          input.value = entry[field] == null ? "" : String(entry[field]);
+          input.dataset.provider = provider.id;
+          input.dataset.model = model.id;
+          input.dataset.tier = tier.id;
+          input.dataset.field = field;
+          input.disabled = !editable;
+          input.setAttribute("aria-label", `${model.name || model.id} ${tier.name} ${field.toUpperCase()}`);
+          fieldWrap.append(input);
+          tierRow.append(fieldWrap);
+        }
+        card.append(tierRow);
+      }
+      const foot = element("p", "cell-secondary");
+      if (model.source?.url) {
+        foot.append(limitsAnchor(model.source.url, "來源"));
+        if (model.source.retrieved) foot.append(document.createTextNode(` 取得 ${model.source.retrieved}`));
+        if (model.source.note) foot.append(element("span", "", ` · ${model.source.note}`));
+      } else foot.append(document.createTextNode("來源未記錄"));
+      card.append(foot);
+      modelsWrap.append(card);
+    }
+    details.append(modelsWrap);
+    panel.append(details);
+  }
+  if (editable) {
+    const save = button("儲存限額目錄", async (event) => {
+      const trigger = event.currentTarget as HTMLButtonElement;
+      trigger.disabled = true;
+      try {
+        for (const input of panel.querySelectorAll<HTMLInputElement>("input[data-field]")) {
+          const provider = doc.providers.find((item) => item.id === input.dataset.provider);
+          const model = provider?.models.find((item) => item.id === input.dataset.model);
+          const tierID = input.dataset.tier || "";
+          const field = input.dataset.field as "rpm" | "tpm" | "rpd";
+          if (!provider || !model || !field) continue;
+          let value: number | null = null;
+          if (input.value.trim() !== "") {
+            const parsed = Number(input.value);
+            if (!Number.isSafeInteger(parsed) || parsed < 0) throw new Error("限額必須是 0 以上的整數，或留白代表未公布。");
+            value = parsed;
+          }
+          const entry = model.limits[tierID] || { rpm: null, tpm: null, rpd: null };
+          entry[field] = value;
+          model.limits[tierID] = entry;
+        }
+        doc.updated_at = new Date().toISOString().slice(0, 10);
+        await api("/api/admin/model-limits", { method: "PUT", body: { document: doc } });
+        showNotice("限額目錄已儲存；新的數值對下一次呼叫生效。", "success");
+        loadSection();
+      } catch (error) { showNotice((error as Error).message, "error"); }
+      finally { trigger.disabled = false; }
+    }, "button primary small");
+    panel.append(save);
+  }
+  return panel;
+}
+
+// limitsAnchor renders a catalog link. The server validates catalog URLs as
+// http(s)-only, but a hand-edited file is data at render time too, so anything
+// else degrades to plain text instead of an anchor.
+function limitsAnchor(url: string, label: string) {
+  if (!/^https?:\/\//i.test(url)) return element("span", "", label);
+  const anchor = element("a", "", label);
+  anchor.href = url;
+  anchor.target = "_blank";
+  anchor.rel = "noopener noreferrer";
+  return anchor;
+}
+
 async function openServiceEditor(service: AdminServiceRow | null = null, clone = false) {
   const origin = adminState.active;
   const generation = adminState.generation;
   $admin<HTMLButtonElement>("#createButton").disabled = true;
   let keys;
   let serviceRows;
-  try { [keys, serviceRows] = await Promise.all([allKeys(), allServices()]); }
+  let catalog: AdminLimitsCatalog | null;
+  try {
+    [keys, serviceRows, catalog] = await Promise.all([
+      allKeys(),
+      allServices(),
+      limitsCatalog ? Promise.resolve(limitsCatalog)
+        : api("/api/admin/model-limits").then((value) => value as unknown as AdminLimitsCatalog).catch(() => null),
+    ]);
+    if (catalog) limitsCatalog = catalog;
+  }
   catch (error) { if (adminState.authorized && adminState.active === origin) showNotice((error as Error).message); return; }
   finally { $admin<HTMLButtonElement>("#createButton").disabled = false; }
   if (!adminState.authorized || adminState.active !== origin || generation !== adminState.generation || adminState.editor) return;
@@ -2496,6 +2775,23 @@ async function openServiceEditor(service: AdminServiceRow | null = null, clone =
   kind.input.addEventListener("change", () => { resetModelOptions("服務類型已變更，請重新讀取模型清單。"); rebuildBackupChoices(); });
   key.input.addEventListener("change", () => resetModelOptions("金鑰已變更，請重新讀取模型清單。"));
   const callLimitsNote = element("p", "inline-note", "呼叫限制在下一次呼叫生效；超過 RPM／TPM 的請求會在伺服器排隊依序送出，不會同時大量呼叫。環境預設服務請先「建立自訂設定」再調整。");
+  const tierChoices: [string, string][] = [["", "自訂（使用下方 RPM／TPM／RPD）"]];
+  if (catalog?.document) {
+    for (const provider of catalog.document.providers) {
+      for (const item of provider.tiers) tierChoices.push([`${provider.id}:${item.id}`, `${provider.name} — ${item.name}`]);
+    }
+  }
+  const boundTier = service?.limits_tier || "";
+  if (boundTier && !tierChoices.some(([value]) => value === boundTier)) {
+    tierChoices.push([boundTier, `${boundTier} · 目前綁定（目錄無此等級）`]);
+  }
+  const tier = inputField("limits_tier", "付費等級", boundTier, {
+    choices: tierChoices,
+    help: "選擇付費等級後，RPM／TPM／RPD 以「AI 限額目錄」中該等級的原廠數值為準，每次呼叫即時解析、修改目錄立即生效；目錄未公布的項目沿用下方自訂值。選「自訂」則完全使用下方數值。",
+  });
+  const tierStatus = element("p", "field-help tier-status", "");
+  tierStatus.setAttribute("role", "status");
+  tierStatus.setAttribute("aria-live", "polite");
   const retryCount = inputField("retry_count", "失敗重試次數", service?.retry_count ?? 3, { type: "number", min: 0, max: 10, step: 1, required: true, help: "呼叫失敗（限流 429、503 或連線失敗）時的額外重試次數；0 代表不重試，最多 10 次。" });
   const retryWait = inputField("retry_wait_seconds", "錯誤等待秒數", service?.retry_wait_seconds ?? 30, { type: "number", min: 1, max: 3600, step: 1, required: true, help: "每次重試前的等待秒數；供應商回傳 Retry-After 時以該值為準。1–3,600 秒。" });
   const rpm = inputField("rpm", "每分鐘請求數（RPM）", service?.rpm ?? 0, { type: "number", min: 0, max: 10000, step: 1, required: true, help: "1 分鐘內最多呼叫幾次；超過的請求排隊等待、均勻送出。0 代表不限制。" });
@@ -2503,6 +2799,45 @@ async function openServiceEditor(service: AdminServiceRow | null = null, clone =
   const rpd = inputField("rpd", "每日請求數（RPD）", service?.rpd ?? 0, { type: "number", min: 0, max: 1000000000, step: 1, required: true, help: "每日請求額度；今日額度用完時僅在服務清單提醒、不攔截呼叫。0 代表不設額度。" });
   const enabled = checkboxField("enabled", "啟用服務", service ? service.enabled : true);
   const isDefault = checkboxField("is_default", "設為此類型的預設服務", service ? service.is_default : false);
+
+  // applyTier switches the RPM/TPM/RPD fields between 自訂 entry and the bound
+  // tier's catalog figures. Switching back to 自訂 keeps the figures the
+  // catalog showed, so a small tweak never loses the vendor's numbers.
+  function applyTier() {
+    const reference = tier.input.value;
+    const manual = !reference || reference === "manual";
+    rpm.input.disabled = !manual;
+    tpm.input.disabled = !manual;
+    rpd.input.disabled = !manual;
+    if (manual) {
+      tierStatus.textContent = "自訂模式：以下方數值排隊節流；0 代表不限制，RPD 達到額度僅提醒、不攔截。";
+      return;
+    }
+    const matched = resolveLimitsEntry(catalog?.document, model.input.value.trim(), kind.input.value, reference);
+    const label = limitsTierLabel(reference);
+    const published = matched && (matched.entry.rpm != null || matched.entry.tpm != null || matched.entry.rpd != null);
+    if (matched && published) {
+      const { entry } = matched;
+      // The manual columns cap at 10,000 RPM (the ai_services check); a
+      // catalog figure above it still paces the call through the tier, so it
+      // only shows in the status line and never breaks the form's own range.
+      if (entry.rpm != null && entry.rpm <= 10000) rpm.input.value = String(entry.rpm);
+      if (entry.tpm != null && entry.tpm <= 1000000000) tpm.input.value = String(entry.tpm);
+      if (entry.rpd != null && entry.rpd <= 1000000000) rpd.input.value = String(entry.rpd);
+      tierStatus.replaceChildren(document.createTextNode(
+        `${label}（${matched.model.name || matched.model.id}）：${limitsValueLabel(entry)}；未公布的項目沿用自訂值。`));
+      if (matched.model.source?.url) {
+        tierStatus.append(document.createTextNode(" "), limitsAnchor(matched.model.source.url, "原廠文件"));
+      }
+    } else if (matched) {
+      tierStatus.textContent = `${label}（${matched.model.name || matched.model.id}）：原廠未公布數值，全部沿用自訂值。`;
+    } else {
+      tierStatus.textContent = `${label}：目錄沒有符合模型「${model.input.value.trim() || "（尚未填寫）"}」的項目，將沿用自訂值。`;
+    }
+  }
+  tier.input.addEventListener("change", applyTier);
+  model.input.addEventListener("input", applyTier);
+  kind.input.addEventListener("change", applyTier);
   const selfID = editing ? service.id : "";
   const boundBackup = editing ? service.backup_id || "" : "";
   const backupChoices = (kindValue: string): [string, string][] => {
@@ -2531,7 +2866,7 @@ async function openServiceEditor(service: AdminServiceRow | null = null, clone =
     select.value = options.some(([value]) => value === wanted) ? wanted : "";
   };
   const note = element("p", "inline-note warning", "同一類型只會保留一個預設服務。已有後台設定、但未啟用預設服務時，該能力會停用，不會自動回退到環境設定。環境服務本身無法編輯或刪除。");
-  showEditor(editing ? "編輯 AI 服務" : clone ? "建立自訂服務設定" : "新增 AI 服務", "先綁定金鑰、指定模型並設定重試與呼叫限制，再選擇是否設為預設。儲存後可執行連線測試；對話服務會送出 SAY HI 測試推論。", [name.node, kind.node, url.node, protocol.node, key.node, model.node, modelPicker, callLimitsNote, retryCount.node, retryWait.node, rpm.node, tpm.node, rpd.node, enabled.node, isDefault.node, backup.node, note], async () => {
+  showEditor(editing ? "編輯 AI 服務" : clone ? "建立自訂服務設定" : "新增 AI 服務", "先綁定金鑰、指定模型並設定重試與呼叫限制，再選擇是否設為預設。儲存後可執行連線測試；對話服務會送出 SAY HI 測試推論。", [name.node, kind.node, url.node, protocol.node, key.node, model.node, modelPicker, callLimitsNote, tier.node, tierStatus, retryCount.node, retryWait.node, rpm.node, tpm.node, rpd.node, enabled.node, isDefault.node, backup.node, note], async () => {
     validateApiEndpoint(url.input.value.trim());
     if ((!editing || isDefault.input.checked || service?.is_default) && !await askConfirm("確認 AI 服務設定？", `類型：${kindLabel(kind.input.value)}\n${isDefault.input.checked && enabled.input.checked ? "此服務將成為該類型的預設服務，取代原本的預設選擇。" : "此變更可能使該類型沒有啟用中的預設服務，並停用對應 AI 能力；不會自動回退到環境服務。"}${backup.input.value ? "\n主服務無法使用時將自動改用備援服務。" : ""}`, "確認儲存", false)) return false;
     await api(editing ? `/api/admin/services/${encodeURIComponent(service.id)}` : "/api/admin/services", {
@@ -2539,10 +2874,12 @@ async function openServiceEditor(service: AdminServiceRow | null = null, clone =
         name: name.input.value.trim(), kind: kind.input.value, base_url: url.input.value.trim(), protocol: protocol.input.value, model: model.input.value.trim(), key_id: key.input.value, backup_id: backup.input.value, enabled: enabled.input.checked, is_default: isDefault.input.checked,
         retry_count: Number(retryCount.input.value), retry_wait_seconds: Number(retryWait.input.value),
         rpm: Number(rpm.input.value), tpm: Number(tpm.input.value), rpd: Number(rpd.input.value),
+        limits_tier: tier.input.value || "manual",
       },
     });
     return true;
   });
+  applyTier();
 }
 
 async function saveEditor(event: Event) {

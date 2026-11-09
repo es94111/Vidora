@@ -553,3 +553,19 @@ pre.inline-note code{font:inherit}
   .model-picker-actions{flex-direction:column;align-items:stretch}
   .model-picker-actions .button{width:100%}
 }
+
+/* ---------- AI 限額目錄（RPM／TPM／RPD） ----------
+ * The catalog editor shows one card per model with a row per usage tier; the
+ * numbers stay editable here because the JSON file is the durable copy. */
+.model-limits-catalog>*+*{margin-top:var(--sp-4)}
+.limits-provider{padding:var(--sp-3) var(--sp-4);border:1px solid var(--line);border-radius:var(--r-lg);background:var(--panel)}
+.limits-provider summary{display:flex;align-items:center;min-height:var(--h-control);font-weight:650;line-height:1.5;cursor:pointer}
+.limits-models{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:var(--sp-4);margin-top:var(--sp-3)}
+.limits-model{min-width:0;padding:var(--sp-4);border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--raised)}
+.limits-tier-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sp-3);align-items:end;margin-top:var(--sp-3);padding-top:var(--sp-3);border-top:1px solid var(--line)}
+.limits-tier-name{grid-column:1 / -1;color:var(--text-2);font-size:var(--fs-13);font-weight:600;line-height:1.5}
+.limits-value-field{display:flex;flex-direction:column;gap:var(--sp-1);color:var(--text-3);font-size:var(--fs-12);font-weight:650;line-height:1.5;letter-spacing:.04em}
+input.limits-value{width:100%}
+@media (max-width:520px){
+  .limits-tier-row{grid-template-columns:minmax(0,1fr)}
+}

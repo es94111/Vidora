@@ -23,13 +23,14 @@ import (
 )
 
 const (
-	adminJSONLimit     = 65536
-	adminAuthMessage   = "管理後台需要使用已授權的 Google 帳號登入；本機免登入模式不開放後台。"
-	adminRoleMessage   = "此帳號未獲授權管理角色，請聯絡部署者。"
-	adminDeniedMessage = "目前管理角色無權執行此操作。"
-	adminPathMessage   = "找不到後台路徑。"
-	adminBodyMessage   = "後台要求格式不正確。"
-	adminJSONMessage   = "後台修改操作只接受 application/json。"
+	adminJSONLimit      = 65536
+	adminLimitsDocLimit = 1048576
+	adminAuthMessage    = "管理後台需要使用已授權的 Google 帳號登入；本機免登入模式不開放後台。"
+	adminRoleMessage    = "此帳號未獲授權管理角色，請聯絡部署者。"
+	adminDeniedMessage  = "目前管理角色無權執行此操作。"
+	adminPathMessage    = "找不到後台路徑。"
+	adminBodyMessage    = "後台要求格式不正確。"
+	adminJSONMessage    = "後台修改操作只接受 application/json。"
 
 	adminActivityMessage = "只有完整管理員可以檢視使用者活動紀錄。"
 	adminUploadMessage   = "上傳備份檔必須是二進位檔案 (application/octet-stream)。"
@@ -168,7 +169,7 @@ func (s *Server) adminAPI(w http.ResponseWriter, r *http.Request) {
 		service = strings.TrimSuffix(service, "/test-transcription")
 		status, result, err = s.adminTestTranscription(r, actor, service)
 	default:
-		payload, readErr := readAdminPayload(r)
+		payload, readErr := readAdminPayload(r, adminPayloadLimit(suffix))
 		if readErr != nil {
 			s.writeError(w, http.StatusBadRequest, adminBodyMessage)
 			return
@@ -216,20 +217,30 @@ type adminCSV struct {
 	total int
 }
 
+// adminPayloadLimit is the body ceiling for one route. The limits catalog PUT
+// carries a whole structured document, so it gets a roomier ceiling than the
+// 64 KiB every other mutation uses.
+func adminPayloadLimit(suffix string) int {
+	if suffix == "model-limits" {
+		return adminLimitsDocLimit
+	}
+	return adminJSONLimit
+}
+
 // readAdminPayload mirrors server._body(limit=65536): an absent body is an
 // empty object, any non-object JSON is rejected, and oversized bodies fail
 // before they are buffered in full.
-func readAdminPayload(r *http.Request) (map[string]any, error) {
-	if r.ContentLength > adminJSONLimit {
+func readAdminPayload(r *http.Request, limit int) (map[string]any, error) {
+	if r.ContentLength > int64(limit) {
 		return nil, errors.New("body too large")
 	}
 	var body []byte
 	if r.Body != nil {
-		read, err := io.ReadAll(io.LimitReader(r.Body, adminJSONLimit+1))
+		read, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
 		if err != nil {
 			return nil, err
 		}
-		if len(read) > adminJSONLimit {
+		if len(read) > limit {
 			return nil, errors.New("body too large")
 		}
 		body = read
@@ -374,6 +385,8 @@ func (s *Server) adminGet(r *http.Request, suffix string, query map[string]strin
 			return 0, nil, err
 		}
 		return http.StatusOK, access.RedactRecords(access.PublicServices(result, actor), suffix, actor), nil
+	case "model-limits":
+		return adminResult(service.ModelLimitsDocument(ctx))
 	case "keys":
 		result, err := service.ListKeys(ctx, query)
 		if err != nil {
@@ -542,6 +555,8 @@ func (s *Server) adminWrite(ctx context.Context, method, suffix string,
 			return 0, nil, err
 		}
 		return http.StatusCreated, map[string]any{"key": result}, nil
+	case method == http.MethodPut && suffix == "model-limits":
+		return adminResult(service.SaveModelLimits(ctx, actor, payload))
 	case method == http.MethodPut && suffix == "retention":
 		return adminResult(service.SaveRetention(ctx, actor, payload))
 	case method == http.MethodPut && suffix == "transcription-retries":

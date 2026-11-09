@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/es94111/vidora/internal/ai"
+	"github.com/es94111/vidora/internal/limits"
 	"github.com/es94111/vidora/internal/store"
 )
 
@@ -123,6 +124,11 @@ func (s *Service) ListServices(ctx context.Context, query map[string]string) (ma
 		item["key_available"] = available
 		item["effective"] = isDefault && enabled && available
 		item["backup_name"] = names[stringValue(item["backup_id"])]
+		effective, source := s.effectiveLimits(row)
+		item["rpm_effective"] = effective.RPM
+		item["tpm_effective"] = effective.TPM
+		item["rpd_effective"] = effective.RPD
+		item["limits_source"] = source
 		item["today_requests"] = ai.Limiter.Today("service:" + stringValue(item["id"]))
 		items = append(items, item)
 	}
@@ -262,17 +268,21 @@ func (s *Service) SaveService(ctx context.Context, actor string, payload map[str
 		if err != nil {
 			return err
 		}
+		limitsTier, err := limitsTierValue(s, valueOr(payload, "limits_tier", defaultValue(old["limits_tier"], "")))
+		if err != nil {
+			return err
+		}
 		now := store.Now()
 		if _, err := tx.ExecContext(ctx,
 			"INSERT INTO ai_services(id, name, kind, base_url, model, protocol, key_id, backup_id, enabled, is_default, "+
-				"retry_count, retry_wait_seconds, rpm, tpm, rpd, created_at, updated_at) "+
-				"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, "+
+				"retry_count, retry_wait_seconds, rpm, tpm, rpd, limits_tier, created_at, updated_at) "+
+				"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, "+
 				"base_url = excluded.base_url, model = excluded.model, protocol = excluded.protocol, key_id = excluded.key_id, "+
 				"backup_id = excluded.backup_id, enabled = excluded.enabled, is_default = excluded.is_default, retry_count = excluded.retry_count, "+
 				"retry_wait_seconds = excluded.retry_wait_seconds, rpm = excluded.rpm, tpm = excluded.tpm, rpd = excluded.rpd, "+
-				"updated_at = excluded.updated_at",
+				"limits_tier = excluded.limits_tier, updated_at = excluded.updated_at",
 			id, name, kind, baseURL, model, protocol, keyID, backupID, enabled, isDefault,
-			retryCount, retryWaitSeconds, rpm, tpm, rpd, now, now); err != nil {
+			retryCount, retryWaitSeconds, rpm, tpm, rpd, limitsTier, now, now); err != nil {
 			return err
 		}
 		action := "service.update"
@@ -283,7 +293,7 @@ func (s *Service) SaveService(ctx context.Context, actor string, payload map[str
 			"kind", kind, "protocol", protocol, "enabled", enabled != 0,
 			"is_default", isDefault != 0, "key_id", keyID, "backup_id", backupID,
 			"retry_count", retryCount, "retry_wait_seconds", retryWaitSeconds,
-			"rpm", rpm, "tpm", tpm, "rpd", rpd)); err != nil {
+			"rpm", rpm, "tpm", tpm, "rpd", rpd, "limits_tier", limitsTier)); err != nil {
 			return err
 		}
 		result = map[string]any{"id": id, "name": name, "kind": kind}
@@ -324,8 +334,36 @@ func (s *Service) DeleteService(ctx context.Context, actor, serviceID string) (m
 	return map[string]any{"deleted": true}, nil
 }
 
+// limitsTierValue validates one 付費等級 binding: "manual" and "" both mean the
+// service's own rpm/tpm/rpd columns, anything else must be a well-formed
+// "provider:tier" reference — and must exist in the catalog when the catalog
+// is readable. A broken catalog never blocks saving the service itself.
+func limitsTierValue(s *Service, value any) (string, error) {
+	text, ok := value.(string)
+	if !ok {
+		return "", New(400, "付費等級格式不正確。")
+	}
+	text = strings.TrimSpace(text)
+	if text == "" || text == limits.ManualTier {
+		return "", nil
+	}
+	providerID, tierID, valid := limits.SplitTier(text)
+	if !valid {
+		return "", New(400, "付費等級必須是「供應商ID:等級ID」，或「自訂」使用服務自身的 RPM／TPM／RPD。")
+	}
+	reference := providerID + limits.TierSeparator + tierID
+	if s.Limits != nil {
+		exists, err := s.Limits.HasTier(reference)
+		if err == nil && !exists {
+			return "", New(400, "限額目錄沒有這個付費等級；請先在限額目錄新增，或改選其他等級。")
+		}
+	}
+	return reference, nil
+}
+
 // managedProvider renders one saved row as the provider its settings describe.
-func managedProvider(row map[string]any, key string) ai.Provider {
+func (s *Service) managedProvider(row map[string]any, key string) ai.Provider {
+	limitsValue, _ := s.effectiveLimits(row)
 	return ai.Provider{
 		APIKey:          key,
 		BaseURL:         stringValue(row["base_url"]),
@@ -339,11 +377,7 @@ func managedProvider(row map[string]any, key string) ai.Provider {
 			Retries:     numberValue(row["retry_count"]),
 			WaitSeconds: numberValue(row["retry_wait_seconds"]),
 		},
-		Limits: ai.ModelLimits{
-			RPM: numberValue(row["rpm"]),
-			TPM: numberValue(row["tpm"]),
-			RPD: numberValue(row["rpd"]),
-		},
+		Limits: limitsValue,
 	}
 }
 
@@ -373,7 +407,7 @@ func (s *Service) ManagedProviders(ctx context.Context, kind string) ([]ai.Provi
 			return nil, err
 		}
 	}
-	providers := []ai.Provider{managedProvider(primary, key)}
+	providers := []ai.Provider{s.managedProvider(primary, key)}
 	seen := map[string]bool{stringValue(primary["id"]): true}
 	current := primary
 	for {
@@ -394,7 +428,7 @@ func (s *Service) ManagedProviders(ctx context.Context, kind string) ([]ai.Provi
 		if err != nil || backupKey == "" {
 			continue
 		}
-		providers = append(providers, managedProvider(row, backupKey))
+		providers = append(providers, s.managedProvider(row, backupKey))
 	}
 	return providers, nil
 }

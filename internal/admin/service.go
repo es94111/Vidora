@@ -15,6 +15,7 @@ import (
 
 	"github.com/es94111/vidora/internal/access"
 	"github.com/es94111/vidora/internal/account"
+	"github.com/es94111/vidora/internal/limits"
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/textlayout"
 )
@@ -35,6 +36,9 @@ type Service struct {
 	// tests inject them so the administrator interface needs no network.
 	Complete   Completer
 	Transcribe Transcriber
+	// Limits is the AI model rate-limit catalog; nil keeps every service on
+	// its own manual rpm/tpm/rpd columns.
+	Limits *limits.Catalog
 }
 
 // NewService builds a Service over an open, migrated database.
