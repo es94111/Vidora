@@ -13,6 +13,7 @@ import (
 	"github.com/es94111/vidora/internal/activity"
 	"github.com/es94111/vidora/internal/admin"
 	"github.com/es94111/vidora/internal/ai"
+	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/share"
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/usage"
@@ -281,7 +282,7 @@ func (s *Server) shareAskStop(w http.ResponseWriter, r *http.Request, token, vid
 // retrieval only sees its subtitles, and nothing is written into the owner's
 // chat.
 func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID string) error {
-	decision, allowed := s.admitRequest(w, r, "ask", "share:"+token)
+	decision, allowed := s.admitRequest(w, r, "ask", "share:"+auth.Fingerprint(token))
 	if !allowed {
 		return nil
 	}
@@ -512,7 +513,7 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 				return nil
 			}
 			askRecord.Status = "error"
-			notices = append(notices, "AI 回答暫時不可用，已改用字幕檢索結果："+failure.Error())
+			notices = append(notices, "AI 回答暫時不可用，已改用字幕檢索結果："+usage.SafeError(failure))
 		} else {
 			answer, suggestions = ai.ParseReply(rawAnswer, question, answer)
 		}

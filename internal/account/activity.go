@@ -248,13 +248,9 @@ func (a *ActivityStore) Summary(ctx context.Context, email string, days int) (Ac
 // Prune enforces the retention window; the maintenance tick calls it daily.
 // The window is taken as given, exactly like Python's "-{int(days)} days".
 func (a *ActivityStore) Prune(ctx context.Context, days int) (int64, error) {
-	result, err := a.handle.DB().ExecContext(ctx,
-		"DELETE FROM user_login_activity WHERE julianday(created_at) < julianday('now', ?)",
-		"-"+itoa(days)+" days")
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+	total, err := store.PurgeBatched(ctx, a.handle.DB(), "user_login_activity",
+		"julianday(created_at) < julianday('now', ?)", "-"+itoa(days)+" days")
+	return int64(total), err
 }
 
 // flags derives the risk signals Python's _flags appends, in the same order.

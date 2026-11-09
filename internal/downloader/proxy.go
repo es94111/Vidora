@@ -58,6 +58,9 @@ func NewProxy(guard *Guard) (*Proxy, error) {
 	proxy.url = "http://" + listener.Addr().String()
 	proxy.server.Handler = proxy
 	go func() {
+		// Serve only fails on listener errors; a panic here must not end the
+		// process either (審查 B12) — the proxy then simply stops accepting.
+		defer func() { _ = recover() }()
 		_ = proxy.server.Serve(listener)
 	}()
 	return proxy, nil
@@ -165,14 +168,15 @@ func (proxy *Proxy) tunnel(writer http.ResponseWriter, request *http.Request) {
 	}
 	done := make(chan struct{}, 2)
 	go func() {
+		// A panic must still release the parent's wait below (審查 B12).
+		defer func() { _ = recover(); done <- struct{}{} }()
 		_, _ = io.Copy(upstream, buffered)
 		closeWrite(upstream)
-		done <- struct{}{}
 	}()
 	go func() {
+		defer func() { _ = recover(); done <- struct{}{} }()
 		_, _ = io.Copy(client, upstream)
 		client.Close()
-		done <- struct{}{}
 	}()
 	<-done
 	<-done

@@ -131,10 +131,15 @@ func IsFullAdmin(ctx context.Context, handle *store.Store, email string) bool {
 }
 
 // APIAllowed keeps guests out of private assets while retaining account
-// self-service.
+// self-service. Only known member roles pass: an unrecognised role (a corrupt
+// or legacy row) must not fail open (review 低風險 #14).
 func APIAllowed(ctx context.Context, handle *store.Store, email, method, path string) bool {
-	if Role(ctx, handle, email) != RoleGuest {
+	role := Role(ctx, handle, email)
+	if role == RoleUser || role == RoleAdmin {
 		return true
+	}
+	if role != RoleGuest {
+		return false
 	}
 	if guestEndpoints[method+" "+path] {
 		return true
@@ -265,8 +270,8 @@ func SyncUsers(ctx context.Context, handle *store.Store) error {
 	defer tx.Rollback()
 	for email := range emails {
 		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO admin_users(email, source, created_at, updated_at) "+
-				"VALUES (?, 'environment', ?, ?) ON CONFLICT(email) DO NOTHING",
+			"INSERT INTO admin_users(email, source, membership_role, created_at, updated_at) "+
+				"VALUES (?, 'environment', 'user', ?, ?) ON CONFLICT(email) DO NOTHING",
 			email, now, now); err != nil {
 			return err
 		}

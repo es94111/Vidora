@@ -140,18 +140,19 @@ func (s *Service) UsageGroups(ctx context.Context, query map[string]string) (map
 	}
 	var groups, events int
 	if err := s.Store.DB().QueryRowContext(ctx,
-		"SELECT COUNT(DISTINCT video_id) FROM ai_usage"+where, args...).Scan(&groups); err != nil {
+		"SELECT COUNT(DISTINCT video_id) FROM (SELECT video_id FROM ai_usage"+where+" ORDER BY created_at DESC LIMIT 100000)", args...).Scan(&groups); err != nil {
 		return nil, err
 	}
 	if err := s.Store.DB().QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM ai_usage"+where, args...).Scan(&events); err != nil {
+		"SELECT COUNT(*) FROM (SELECT 1 FROM ai_usage"+where+" ORDER BY created_at DESC LIMIT 100000)", args...).Scan(&events); err != nil {
 		return nil, err
 	}
 	rows, err := queryMaps(ctx, s.Store.DB(),
 		"SELECT video_id, COUNT(*) AS events, SUM(status = 'success') AS successes, "+
 			"SUM(status = 'error') AS errors, MIN(created_at) AS first_at, MAX(created_at) AS last_at, "+
 			"(SELECT title FROM videos WHERE videos.id = ai_usage.video_id) AS video_title "+
-			"FROM ai_usage"+where+" GROUP BY video_id ORDER BY last_at DESC, video_id DESC LIMIT ? OFFSET ?",
+			"FROM (SELECT * FROM ai_usage"+where+" ORDER BY created_at DESC LIMIT 100000) AS ai_usage GROUP BY video_id "+
+			"ORDER BY last_at DESC, video_id DESC LIMIT ? OFFSET ?",
 		append(args, limit, offset)...)
 	if err != nil {
 		return nil, err

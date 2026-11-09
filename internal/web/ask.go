@@ -405,7 +405,7 @@ func (s *Server) apiVideoAsk(w http.ResponseWriter, r *http.Request, videoID str
 	history := askHistory(body["history"])
 	segments, err := s.store.ListSegments(ctx, videoID, &owner)
 	if err != nil {
-		s.finishAskGeneration(ctx, generationID, videoID, "failed", err.Error())
+		s.finishAskGeneration(ctx, generationID, videoID, "failed", usage.SafeError(err))
 		s.storeFailure(w, err)
 		return
 	}
@@ -425,7 +425,7 @@ func (s *Server) apiVideoAsk(w http.ResponseWriter, r *http.Request, videoID str
 
 	attribution, err := usage.NewContext(owner, "ask", videoID, "", "", generationID, false)
 	if err != nil {
-		s.finishAskGeneration(ctx, generationID, videoID, "failed", err.Error())
+		s.finishAskGeneration(ctx, generationID, videoID, "failed", usage.SafeError(err))
 		s.storeFailure(w, err)
 		return
 	}
@@ -599,16 +599,27 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 		if failure != nil {
 			request.activity.Status = "error"
 			if askMustFail(failure) {
-				s.finishAskGeneration(ctx, request.generationID, request.videoID, "failed", failure.Error())
+				s.finishAskGeneration(ctx, request.generationID, request.videoID, "failed", usage.SafeError(failure))
 				request.activity.Finish(ctx, "blocked")
-				s.writeError(w, http.StatusBadGateway, failure.Error())
+				// Map the refusal onto its real status (shareask.go 對映):
+				// 配額拒絕是 429、停用是 403，而不是把答案藏在 502 裡。
+				if code, text := share.StatusOf(failure); code != 0 {
+					s.writeError(w, code, text)
+					return
+				}
+				var refused adminError
+				if errors.As(failure, &refused) {
+					s.writeError(w, refused.StatusCode(), usage.SafeError(failure))
+					return
+				}
+				s.writeError(w, http.StatusBadGateway, usage.SafeError(failure))
 				return
 			}
 			if request.frameSent {
 				request.frameStatus = "failed"
 			}
 			request.notices = append(request.notices,
-				"AI 回答暫時不可用，已改用字幕檢索結果："+failure.Error())
+				"AI 回答暫時不可用，已改用字幕檢索結果："+usage.SafeError(failure))
 		} else {
 			answer, suggestions = ai.ParseReply(rawAnswer, request.question, answer)
 			if request.frameSent {
@@ -657,7 +668,7 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 
 	cancelled, err := s.store.ChatGenerationCancelled(ctx, request.generationID, &request.videoID)
 	if err != nil {
-		s.finishAskGeneration(ctx, request.generationID, request.videoID, "failed", err.Error())
+		s.finishAskGeneration(ctx, request.generationID, request.videoID, "failed", usage.SafeError(err))
 		s.storeFailure(w, err)
 		return
 	}
@@ -687,7 +698,7 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 			&request.owner, nil, nil,
 			mergeMaps(turnContext, map[string]any{"frame_thumbnail": askFrameThumbnail(request.frameDataURL)}), nil)
 		if err != nil {
-			s.finishAskGeneration(ctx, request.generationID, request.videoID, "failed", err.Error())
+			s.finishAskGeneration(ctx, request.generationID, request.videoID, "failed", usage.SafeError(err))
 			s.storeFailure(w, err)
 			return
 		}
@@ -697,7 +708,7 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 		answerMessage, err := s.store.AppendChatMessage(ctx, request.videoID, "assistant", answer,
 			&request.owner, sources, mapsToAny(request.webResults), turnContext, metadata)
 		if err != nil {
-			s.finishAskGeneration(ctx, request.generationID, request.videoID, "failed", err.Error())
+			s.finishAskGeneration(ctx, request.generationID, request.videoID, "failed", usage.SafeError(err))
 			s.storeFailure(w, err)
 			return
 		}
@@ -714,6 +725,8 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 		answerMessageID, &request.videoID); err != nil {
 		s.logger.Debug("ask generation finish failed", "error", err)
 	}
+	// Record before writing: the client may read activity at once.
+	request.activity.Finish(ctx, "")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"answer":      answer,
 		"suggestions": suggestions,
@@ -728,8 +741,6 @@ func (s *Server) answerQuestion(ctx context.Context, w http.ResponseWriter, requ
 		"usage_id":    metadata["usage_id"],
 		"context":     turnContext,
 	})
-	// Record before writing: the client may read activity at once.
-	request.activity.Finish(ctx, "")
 }
 
 // askSystemPrompt is the fixed instruction the answer is generated under.

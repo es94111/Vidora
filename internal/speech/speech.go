@@ -529,6 +529,17 @@ func TranscribeVideo(deps TranscribeDeps, options TranscribeOptions) ([]any, str
 		group.Add(1)
 		go func() {
 			defer group.Done()
+			// A panic in one clip would end the whole process; record it as
+			// this run's failure instead (review 高風險 #2).
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					mutex.Lock()
+					if failure == nil {
+						failure = fmt.Errorf("轉錄工作發生未預期錯誤：%v", recovered)
+					}
+					mutex.Unlock()
+				}
+			}()
 			for index := range tasks {
 				mutex.Lock()
 				stopped := failure != nil

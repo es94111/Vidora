@@ -57,6 +57,35 @@ func ErrorDetail(err error) string {
 	return joinLines(lines)
 }
 
+// panicError carries a recovered panic together with the stack captured at the
+// panic site, so the failure report still shows where a handler blew up.
+type panicError struct {
+	value any
+	stack []byte
+}
+
+func (e *panicError) Error() string {
+	return fmt.Sprintf("背景工作發生未預期錯誤：%v", e.value)
+}
+
+// Detail feeds errorExtra the panic-site stack (the report's own stack section
+// would only show the recovery frames).
+func (e *panicError) Detail() string {
+	return truncateTail(string(e.stack), ErrorDetailTraceLimit)
+}
+
+// runGuarded converts a panicking handler into an ordinary error: a panic in
+// any goroutine takes the whole Go process down, so job failures must surface
+// as errors and go through the normal FinishJob("failed") path instead.
+func runGuarded(fn func() error) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = &panicError{value: recovered, stack: debug.Stack()}
+		}
+	}()
+	return fn()
+}
+
 // errorExtra returns the operator-only text an error carries beyond its
 // message. Errors whose Detail field cannot be a method expose it as
 // Evidence; Detail wins so an error offering both is not printed twice.
@@ -498,6 +527,14 @@ func (s *Service) isDrained() bool {
 	return s.drained
 }
 
+// stopChan reads the stop channel under the lock Start/Stop swap it with, so
+// worker goroutines never race that write (review 資料競爭 #7).
+func (s *Service) stopChan() chan struct{} {
+	s.stopMu.Lock()
+	defer s.stopMu.Unlock()
+	return s.stopped
+}
+
 // Stop signals the workers and waits for them to return.
 func (s *Service) Stop(timeout time.Duration) {
 	s.stopMu.Lock()
@@ -568,13 +605,19 @@ func (s *Service) Reclaim(ctx context.Context) []string {
 
 func (s *Service) reclaimer(ctx context.Context) {
 	defer s.running.Done()
+	// Last-ditch: a panic escaping here would end the whole process.
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			s.logf("Vidora job reclaimer crashed: %v", recovered)
+		}
+	}()
 	ticker := time.NewTicker(time.Duration(math.Max(2.0, s.PollSeconds*4) * float64(time.Second)))
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-s.stopped:
+		case <-s.stopChan():
 			return
 		case <-ticker.C:
 			s.Reclaim(ctx)
@@ -584,11 +627,17 @@ func (s *Service) reclaimer(ctx context.Context) {
 
 func (s *Service) worker(ctx context.Context) {
 	defer s.running.Done()
+	// Last-ditch: a panic escaping the loop would end the whole process.
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			s.logf("Vidora job worker crashed: %v", recovered)
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-s.stopped:
+		case <-s.stopChan():
 			return
 		default:
 		}
@@ -597,14 +646,19 @@ func (s *Service) worker(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 				return
-			case <-s.stopped:
+			case <-s.stopChan():
 				return
 			case <-s.wake:
 			case <-time.After(time.Duration(s.PollSeconds * float64(time.Second))):
 			}
 			continue
 		}
-		if _, err := s.RunJob(ctx, jobID); err != nil {
+		// Guard the whole run: a panic inside claiming/finishing must log and
+		// keep the worker alive, not take the process down.
+		if err := runGuarded(func() error {
+			_, err := s.RunJob(ctx, jobID)
+			return err
+		}); err != nil {
 			s.logf("Vidora job %s crashed: %s", jobID, store.Redact(err.Error()))
 		}
 	}
@@ -643,6 +697,13 @@ func (s *Service) runJob(ctx context.Context, jobID string) (map[string]any, err
 	heartbeatDone := make(chan struct{})
 	heartbeatStop := make(chan struct{})
 	go s.heartbeat(jobContext, heartbeatDone, heartbeatStop)
+	// The heartbeat must stop whenever runJob returns — including the early
+	// FinishJob failure below — or it renews the lease forever and the job is
+	// stuck "running" with no worker attached (review 高風險 #1).
+	defer func() {
+		close(heartbeatStop)
+		<-heartbeatDone
+	}()
 
 	handler := s.handler(jobContext.Kind)
 	if handler == nil {
@@ -652,7 +713,7 @@ func (s *Service) runJob(ctx context.Context, jobID string) (map[string]any, err
 		if s.AttributeUsage != nil {
 			release = s.AttributeUsage(textOf(job["owner"]), jobContext.Kind, jobContext.VideoID, jobID)
 		}
-		err = handler(ctx, jobContext)
+		err = runGuarded(func() error { return handler(ctx, jobContext) })
 		release()
 	}
 
@@ -706,15 +767,21 @@ func (s *Service) runJob(ctx context.Context, jobID string) (map[string]any, err
 		}
 	}
 
-	close(heartbeatStop)
-	<-heartbeatDone
 	return finished, nil
 }
 
 func (s *Service) heartbeat(jobContext *Context, done chan<- struct{}, stop <-chan struct{}) {
 	defer close(done)
+	// A panic here would take the process down; the lease then simply expires
+	// and the reclaimer requeues the job.
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			s.logf("Vidora job %s heartbeat crashed: %v", jobContext.JobID, recovered)
+		}
+	}()
 	interval := time.Duration(s.HeartbeatSeconds * float64(time.Second))
-	stopped := s.stopped
+	leaseSeconds := s.LeaseSeconds
+	stopped := s.stopChan()
 	for {
 		if jobContext.isLeaseLost() {
 			return
@@ -730,7 +797,7 @@ func (s *Service) heartbeat(jobContext *Context, done chan<- struct{}, stop <-ch
 			return
 		}
 		ctx := context.Background()
-		alive, err := s.Store.HeartbeatJob(ctx, jobContext.JobID, s.LeaseOwner, s.LeaseSeconds)
+		alive, err := s.Store.HeartbeatJob(ctx, jobContext.JobID, jobContext.LeaseOwner, leaseSeconds)
 		if err != nil {
 			s.logf("Vidora job %s heartbeat failed: %s", jobContext.JobID, store.Redact(err.Error()))
 			continue

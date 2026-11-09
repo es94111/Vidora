@@ -35,6 +35,10 @@ type updateTarget struct {
 	Image   string
 	Source  string // "target"（VIDORA_DEPLOY_TARGET_IMAGE）或 "release"（Docker Hub 最新映像標籤）
 	Version string // 1.2.3 形式；參考名稱不含版本時為空
+	// ImageID 是此目標的內容 digest（sha256:…）；release 目標取自標籤清單，
+	// 固定目標取自 repo@sha256:… 形式。看護端以 digest 安裝，tag 重推無法
+	// 掉包（審查 B1）。
+	ImageID string
 }
 
 // updateRepository is the Docker Hub repository the panel and the schedule
@@ -63,11 +67,11 @@ func (s *Service) latestRelease(ctx context.Context) (updateTarget, error) {
 	if base == "" {
 		base = defaultTagsAPI
 	}
-	tag, err := fetchLatestTag(ctx, base, repository, pattern)
+	tag, digest, err := fetchLatestTag(ctx, base, repository, pattern)
 	if err != nil {
 		return updateTarget{}, err
 	}
-	return updateTarget{Image: repository + ":" + tag, Source: "release", Version: imageVersion(tag)}, nil
+	return updateTarget{Image: repository + ":" + tag, Source: "release", Version: imageVersion(tag), ImageID: digest}, nil
 }
 
 // fetchLatestTag walks the repository's Docker Hub tag listing and returns
@@ -78,15 +82,15 @@ func (s *Service) latestRelease(ctx context.Context) (updateTarget, error) {
 // last_updated fields are trusted; every response is bounded before parse,
 // and pages are addressed by number instead of following the registry's
 // next links.
-func fetchLatestTag(ctx context.Context, base, repository string, allow *regexp.Regexp) (string, error) {
+func fetchLatestTag(ctx context.Context, base, repository string, allow *regexp.Regexp) (string, string, error) {
 	found := false
-	bestName, bestUpdated := "", ""
+	bestName, bestUpdated, bestDigest := "", "", ""
 	for page := 1; page <= tagPages; page++ {
 		address := fmt.Sprintf("%s/repositories/%s/tags/?page_size=%d&page=%d",
 			base, repository, tagPageSize, page)
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		request.Header.Set("Accept", "application/json")
 		request.Header.Set("User-Agent", "vidora-update-check")
@@ -98,27 +102,28 @@ func fetchLatestTag(ctx context.Context, base, repository string, allow *regexp.
 		}
 		response, err := client.Do(request)
 		if err != nil {
-			return "", fmt.Errorf("連線映像標籤服務失敗：%w", err)
+			return "", "", fmt.Errorf("連線映像標籤服務失敗：%w", err)
 		}
 		if response.StatusCode != http.StatusOK {
 			io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 			response.Body.Close()
-			return "", fmt.Errorf("映像標籤服務回應 %d", response.StatusCode)
+			return "", "", fmt.Errorf("映像標籤服務回應 %d", response.StatusCode)
 		}
 		raw, err := io.ReadAll(io.LimitReader(response.Body, tagResponseLimit+1))
 		response.Body.Close()
 		if err != nil || len(raw) > tagResponseLimit {
-			return "", fmt.Errorf("映像標籤回應無法讀取")
+			return "", "", fmt.Errorf("映像標籤回應無法讀取")
 		}
 		payload := struct {
 			Next    *string `json:"next"`
 			Results []struct {
 				Name        string `json:"name"`
 				LastUpdated string `json:"last_updated"`
+				Digest      string `json:"digest"`
 			} `json:"results"`
 		}{}
 		if err := json.Unmarshal(raw, &payload); err != nil {
-			return "", fmt.Errorf("映像標籤回應無法解析")
+			return "", "", fmt.Errorf("映像標籤回應無法解析")
 		}
 		for _, entry := range payload.Results {
 			name := strings.TrimSpace(entry.Name)
@@ -132,6 +137,7 @@ func fetchLatestTag(ctx context.Context, base, repository string, allow *regexp.
 			if bestName == "" || entry.LastUpdated > bestUpdated ||
 				(entry.LastUpdated == bestUpdated && name > bestName) {
 				bestName, bestUpdated = name, entry.LastUpdated
+				bestDigest = strings.TrimSpace(entry.Digest)
 			}
 		}
 		if payload.Next == nil || *payload.Next == "" || len(payload.Results) == 0 {
@@ -139,12 +145,12 @@ func fetchLatestTag(ctx context.Context, base, repository string, allow *regexp.
 		}
 	}
 	if !found {
-		return "", fmt.Errorf("映像標籤回應不含任何標籤")
+		return "", "", fmt.Errorf("映像標籤回應不含任何標籤")
 	}
 	if bestName == "" {
-		return "", fmt.Errorf("映像標籤皆不在允許版本集")
+		return "", "", fmt.Errorf("映像標籤皆不在允許版本集")
 	}
-	return bestName, nil
+	return bestName, bestDigest, nil
 }
 
 // resolveUpdateTarget picks the upgrade destination the panel checks and
@@ -152,7 +158,7 @@ func fetchLatestTag(ctx context.Context, base, repository string, allow *regexp.
 // otherwise the discovered latest tag.
 func (s *Service) resolveUpdateTarget(ctx context.Context) (updateTarget, error) {
 	if pinned := strings.TrimSpace(s.env("VIDORA_DEPLOY_TARGET_IMAGE")); pinned != "" {
-		return updateTarget{Image: pinned, Source: "target", Version: imageVersion(pinned)}, nil
+		return updateTarget{Image: pinned, Source: "target", Version: imageVersion(pinned), ImageID: pinnedImageID(pinned)}, nil
 	}
 	return s.latestRelease(ctx)
 }
@@ -160,6 +166,15 @@ func (s *Service) resolveUpdateTarget(ctx context.Context) (updateTarget, error)
 // installTarget is the reference an install run deploys: the pinned target,
 // else the checked destination (so the update lands on exactly what the
 // administrator saw), else a fresh discovery.
+// pinnedImageID extracts the content digest from a pinned repo@sha256:…
+// reference (審查 B1).
+func pinnedImageID(pinned string) string {
+	if at := strings.LastIndexByte(pinned, '@'); at >= 0 && updateImagePattern.MatchString(pinned[at+1:]) {
+		return pinned[at+1:]
+	}
+	return ""
+}
+
 func (s *Service) installTarget(ctx context.Context) (string, error) {
 	if pinned := strings.TrimSpace(s.env("VIDORA_DEPLOY_TARGET_IMAGE")); pinned != "" {
 		return pinned, nil

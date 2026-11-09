@@ -192,7 +192,16 @@ func MaskedEmail(value string) string {
 }
 
 // secret is the deployment secret that signs share links and viewer cookies.
-func secret() string { return strings.TrimSpace(os.Getenv("VIDORA_SESSION_SECRET")) }
+// VIDORA_SHARE_LINK_SECRET (審查 C3-4) scopes these signatures separately from
+// the session cookies VIDORA_SESSION_SECRET signs: one leaked share-link secret
+// then no longer forges admin sessions. Deployments that never split the two
+// keep one value for both, so existing links and cookies stay valid.
+func secret() string {
+	if value := strings.TrimSpace(os.Getenv("VIDORA_SHARE_LINK_SECRET")); value != "" {
+		return value
+	}
+	return strings.TrimSpace(os.Getenv("VIDORA_SESSION_SECRET"))
+}
 
 // NewUUID returns a random RFC 4122 version 4 identifier, formatted like
 // Python's str(uuid.uuid4()).

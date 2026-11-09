@@ -263,7 +263,16 @@ func main() {
 		dataDir = "./data"
 	}
 	var key []byte
-	if raw := strings.TrimSpace(os.Getenv("VIDORA_DATABASE_KEY")); raw != "" {
+	// The dedicated sidecar key (審查 C3-2) scopes this process to the
+	// redacted service-errors copy; the full VIDORA_DATABASE_KEY stays the
+	// legacy fallback for deployments that never split the credential.
+	keyName := "VIDORA_DATABASE_KEY"
+	databasePath := filepath.Join(dataDir, "vidora.sqlite3")
+	if strings.TrimSpace(os.Getenv("VIDORA_MCP_DATABASE_KEY")) != "" {
+		keyName = "VIDORA_MCP_DATABASE_KEY"
+		databasePath = filepath.Join(dataDir, mcperrors.ExportFileName)
+	}
+	if raw := strings.TrimSpace(os.Getenv(keyName)); raw != "" {
 		var err error
 		if key, err = db.KeyBytes(raw); err != nil {
 			fmt.Fprintf(os.Stderr, "vidora-mcp: %v\n", err)
@@ -276,7 +285,7 @@ func main() {
 	}
 	s := &server{
 		version: release,
-		data:    liveData{path: filepath.Join(dataDir, "vidora.sqlite3"), key: key},
+		data:    liveData{path: databasePath, key: key},
 		out:     os.Stdout,
 	}
 	if err := s.serve(context.Background(), os.Stdin); err != nil {

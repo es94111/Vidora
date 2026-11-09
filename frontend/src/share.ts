@@ -314,6 +314,9 @@ interface ShareWebkitVideo {
   let dockTab = "ask";
   const listViewport = window.matchMedia?.("(max-width: 860px)");
   let progressReady = false;
+  // restoreProgress 掛在 loadedmetadata 上的 once 監聽器；換片/重置時必須拔除，
+  // 否則舊的 restore 會永久殘留在 video 上（review 低風險 #13）。
+  let progressRestore: (() => Promise<void>) | null = null;
   let progressSaveTimer: ReturnType<typeof setTimeout> | null = null;
   let videoProgress = new Map<string, number>();
   let askFramePlayhead: number | null = null;
@@ -373,6 +376,7 @@ interface ShareWebkitVideo {
     clearTimeout(progressSaveTimer!);
     progressSaveTimer = null;
     progressReady = false;
+    clearProgressRestore();
     clearCaptions();
     if ([wrapper, video].includes(document.fullscreenElement as HTMLDivElement | HTMLVideoElement) && document.exitFullscreen) document.exitFullscreen().catch(() => {});
     if ([wrapper, video].includes(document.webkitFullscreenElement as HTMLDivElement | HTMLVideoElement) && document.webkitExitFullscreen) document.webkitExitFullscreen();
@@ -522,6 +526,12 @@ interface ShareWebkitVideo {
   function progressContextCurrent(scope: number, action: string, media: string) {
     return scope === generation && active && action === progressAction() && media === video.src;
   }
+  function clearProgressRestore(): void {
+    if (progressRestore) {
+      video.removeEventListener("loadedmetadata", progressRestore);
+      progressRestore = null;
+    }
+  }
   async function restoreProgress(scope: number) {
     progressReady = false;
     const action = progressAction();
@@ -532,6 +542,7 @@ interface ShareWebkitVideo {
       const position = result.position_ms!;
       if (Number.isSafeInteger(position) && position > 0) noteProgress(position);
       const restore = async () => {
+        if (progressRestore === restore) progressRestore = null;
         if (!progressContextCurrent(scope, action, media)) return;
         const updateRestored = await window.VidoraUpdates?.restorePlayer?.(video);
         if (!progressContextCurrent(scope, action, media)) return;
@@ -542,7 +553,11 @@ interface ShareWebkitVideo {
         progressReady = true;
       };
       if (video.readyState >= 1) await restore();
-      else video.addEventListener("loadedmetadata", restore, { once: true });
+      else {
+        if (progressRestore) video.removeEventListener("loadedmetadata", progressRestore);
+        progressRestore = restore;
+        video.addEventListener("loadedmetadata", restore, { once: true });
+      }
     } catch (_) {
       if (progressContextCurrent(scope, action, media)) progressReady = true;
     }

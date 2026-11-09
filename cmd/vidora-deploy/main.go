@@ -14,6 +14,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -165,6 +166,30 @@ func printJournal(journal *deploy.Journal) {
 	}
 }
 
+// verifyPinnedDigest binds the approved pin to the reference's CURRENT content
+// (CodeReview #2): the digest the registry serves for the tag right now must
+// equal the approved ImageID. A forged request naming another digest in the
+// repository, or a tag re-pushed after approval, both fail this comparison.
+// Verification goes through the engine socket API — the runtime image has no
+// docker CLI (CodeReview #2-1).
+func verifyPinnedDigest(engine deploy.Engine, reference, imageID string) error {
+	if imageID == "" {
+		return nil
+	}
+	resolver, ok := engine.(deploy.DigestResolver)
+	if !ok {
+		return fmt.Errorf("更新引擎無法解析映像 digest，拒絕以未驗證的內容安裝（%s）", reference)
+	}
+	digest, err := resolver.ResolveDigest(context.Background(), reference)
+	if err != nil {
+		return fmt.Errorf("無法驗證映像 digest（%s）；請重新檢查更新", reference)
+	}
+	if digest != imageID {
+		return fmt.Errorf("映像內容與核准的 digest 不符（%s 目前為 %s）；請重新檢查更新", reference, digest)
+	}
+	return nil
+}
+
 // runPending is the deploy-recover keeper's per-tick hand-off executor (runbook
 // §7): the admin console queues an update request in the state volume, this
 // command — running where the engine and edge sockets live — admits the image,
@@ -192,6 +217,45 @@ func runPending(controller *deploy.Controller, stager deploy.Stager, hooks deplo
 		os.Getenv("VIDORA_UPDATE_ALLOW")); err != nil {
 		settleRequest(stateDir, request, nil, err)
 		return
+	}
+	if err := deploy.AdmitRequestImageID(request.ImageID); err != nil {
+		settleRequest(stateDir, request, nil, err)
+		return
+	}
+	// pin 必填（CodeReview #3-1）：偽造請求「省略」image_id 不得退回信任 tag
+	// 當下內容。唯一例外是部署設定自己固定的可變 tag——那是操作者的明示選擇。
+	if request.ImageID == "" {
+		pinned := strings.TrimSpace(os.Getenv("VIDORA_DEPLOY_TARGET_IMAGE"))
+		if pinned == "" || request.Image != pinned {
+			settleRequest(stateDir, request, nil,
+				fmt.Errorf("請求缺少映像 digest 綁定（image_id）；請重新檢查更新"))
+			return
+		}
+	}
+	// The request file is app-writable, so ImageID alone is not proof
+	// (審查 Alert 1): it must equal the digest the registry currently serves
+	// for the approved reference — a forged or stale pin cannot install
+	// arbitrary content, and a tag re-pushed after approval is refused.
+	if err := verifyPinnedDigest(controller.Engine, request.Image, request.ImageID); err != nil {
+		settleRequest(stateDir, request, nil, err)
+		return
+	}
+	// A run that never settled must not block the panel for ever (審查 B8):
+	// the pull timeout is 30 minutes, so two hours means the driver is gone.
+	if request.Status == deploy.RequestRunning && request.StartedAt != "" {
+		if started, parseErr := time.Parse(time.RFC3339, request.StartedAt); parseErr == nil &&
+			time.Since(started) > 2*time.Hour {
+			// Force the verdict: settleRequest keeps "running" beside a live
+			// journal of the same id, which is exactly this stuck case (審查
+			// B8/#1)。直接以 failed 結案，解除面板的永久 409。
+			request.Status = deploy.RequestFailed
+			request.Message = fmt.Sprintf("更新執行逾時（%s 起無回應）；請重新檢查更新。", request.StartedAt)
+			request.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+			if saveErr := deploy.SaveRequest(stateDir, request); saveErr != nil {
+				fmt.Fprintln(os.Stderr, "vidora-deploy run-pending:", saveErr)
+			}
+			return
+		}
 	}
 	hooks.TxnID = request.ID
 	if request.Status == deploy.RequestRunning {
@@ -222,13 +286,16 @@ func runPending(controller *deploy.Controller, stager deploy.Stager, hooks deplo
 		}
 	} else {
 		request.Status = deploy.RequestRunning
+		request.StartedAt = time.Now().UTC().Format(time.RFC3339)
 		request.Message = "正在執行零中斷更新：" + request.Image
 		if err := deploy.SaveRequest(stateDir, request); err != nil {
 			fmt.Fprintln(os.Stderr, "vidora-deploy run-pending:", err)
 			os.Exit(1)
 		}
 	}
-	journal, runErr := update(controller, stager, hooks, request.Image)
+	// Install by the approved digest when one was pinned: re-pushing the tag
+	// cannot swap the artifact after approval (審查 B1).
+	journal, runErr := update(controller, stager, hooks, request.PullReference())
 	printJournal(journal)
 	if errors.Is(runErr, deploy.ErrBusy) || errors.Is(runErr, deploy.ErrTransactionOpen) {
 		// Another driver owns the transaction: the flock refused us and the

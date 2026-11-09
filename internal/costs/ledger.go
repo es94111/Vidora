@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log"
 	"math/big"
+	"sync"
 	"time"
 
 	"github.com/es94111/vidora/internal/pricing"
@@ -45,6 +46,11 @@ type Catalog interface {
 type Service struct {
 	DB      *sql.DB
 	Catalog Catalog
+	// repriceCursor 續掃位置：查無單價的列永留篩選集，游標跨呼叫前進才不會
+	// 讓它們堵住後面的列（第 7 輪【中】）。repriceMu 序列化整個重算（管理端
+	// 平行存價可並行進入，游標讀寫不可競爭——CodeReview #4）。
+	repriceMu     sync.Mutex
+	repriceCursor string
 	// Now returns the timestamp written to operator-visible rows.
 	Now func() string
 	// Month returns the current UTC month for a report that omits one.
@@ -86,49 +92,58 @@ func (s *Service) InstallSchema(ctx context.Context) error {
 		}
 	}
 	type historical struct{ id, owner, createdAt, status string }
-	rows, err := s.DB.QueryContext(ctx, "SELECT id, owner, created_at, status FROM ai_usage WHERE status != 'blocked'")
-	if err != nil {
-		return err
-	}
-	history := []historical{}
-	for rows.Next() {
-		var item historical
-		if err := rows.Scan(&item.id, &item.owner, &item.createdAt, &item.status); err != nil {
-			rows.Close()
-			return err
-		}
-		history = append(history, item)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	// Close before writing: one pooled connection cannot run a query and an
-	// insert at the same time.
-	rows.Close()
-	for _, item := range history {
-		state := "unknown"
-		if item.status == "running" {
-			state = "pending"
-		}
-		month := monthOf(item.createdAt)
-		result, err := s.DB.ExecContext(ctx,
-			"INSERT OR IGNORE INTO ai_cost_ledger VALUES (?, ?, ?, NULL, NULL, ?, NULL)",
-			item.id, item.owner, month, state)
+	// keyset 分批（P1 技術債）：單一批次 5000 列，讀完即寫，不再整表載入。
+	lastID := ""
+	for {
+		rows, err := s.DB.QueryContext(ctx,
+			"SELECT id, owner, created_at, status FROM ai_usage WHERE status != 'blocked' AND id > ? ORDER BY id LIMIT 5000",
+			lastID)
 		if err != nil {
 			return err
 		}
-		if inserted, err := result.RowsAffected(); err != nil {
-			return err
-		} else if inserted == 0 {
-			continue
+		history := []historical{}
+		for rows.Next() {
+			var item historical
+			if err := rows.Scan(&item.id, &item.owner, &item.createdAt, &item.status); err != nil {
+				rows.Close()
+				return err
+			}
+			history = append(history, item)
 		}
-		change := delta{unknown: boolCount(state == "unknown"), pending: boolCount(state == "pending")}
-		if err := s.adjust(ctx, s.DB, item.owner, month, change); err != nil {
+		if err := rows.Err(); err != nil {
+			rows.Close()
 			return err
+		}
+		// Close before writing: one pooled connection cannot run a query and
+		// an insert at the same time.
+		rows.Close()
+		if len(history) == 0 {
+			return nil
+		}
+		lastID = history[len(history)-1].id
+		for _, item := range history {
+			state := "unknown"
+			if item.status == "running" {
+				state = "pending"
+			}
+			month := monthOf(item.createdAt)
+			result, err := s.DB.ExecContext(ctx,
+				"INSERT OR IGNORE INTO ai_cost_ledger VALUES (?, ?, ?, NULL, NULL, ?, NULL)",
+				item.id, item.owner, month, state)
+			if err != nil {
+				return err
+			}
+			if inserted, err := result.RowsAffected(); err != nil {
+				return err
+			} else if inserted == 0 {
+				continue
+			}
+			change := delta{unknown: boolCount(state == "unknown"), pending: boolCount(state == "pending")}
+			if err := s.adjust(ctx, s.DB, item.owner, month, change); err != nil {
+				return err
+			}
 		}
 	}
-	return nil
 }
 
 func boolCount(value bool) int64 {
@@ -254,10 +269,16 @@ type RepriceResult struct {
 // priced when it ran keeps that price even after the catalog changes. Pending
 // rows stay pending; they only gain a snapshot for their own finalization.
 func (s *Service) RepriceMissing(ctx context.Context, limit int) (RepriceResult, error) {
+	s.repriceMu.Lock()
+	defer s.repriceMu.Unlock()
 	result := RepriceResult{}
 	size := limit
 	if size < 1 {
 		size = 1
+	}
+	if size > 5000 {
+		// 單一交易的天花板（P1 技術債）：剩餘的列留給下一次呼叫。
+		size = 5000
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -269,8 +290,11 @@ func (s *Service) RepriceMissing(ctx context.Context, limit int) (RepriceResult,
 		serviceID, model             sql.NullString
 		inputTokens, outputTokens    any
 	}
-	last := ""
-	for {
+	// 續掃游標（第 7 輪【中】）：查無單價的列會永遠留在篩選集，若每次呼叫都
+	// 從頭掃，它們會永久堵住後面的列。游標跨呼叫前進，整輪完成才回卷。
+	last := s.repriceCursor
+	completed := false
+	for pages := 0; pages < 4; pages++ {
 		var page []entry
 		rows, err := tx.QueryContext(ctx,
 			"SELECT l.usage_id, l.owner, l.month, l.state, u.service_id, u.model, u.input_tokens, u.output_tokens "+
@@ -295,6 +319,7 @@ func (s *Service) RepriceMissing(ctx context.Context, limit int) (RepriceResult,
 		}
 		rows.Close()
 		if len(page) == 0 {
+			completed = true
 			break
 		}
 		last = page[len(page)-1].usageID
@@ -350,6 +375,11 @@ func (s *Service) RepriceMissing(ctx context.Context, limit int) (RepriceResult,
 				return result, err
 			}
 		}
+	}
+	if completed {
+		s.repriceCursor = ""
+	} else {
+		s.repriceCursor = last
 	}
 	if err := tx.Commit(); err != nil {
 		return result, err

@@ -1,6 +1,6 @@
 services:
   vidora:
-    image: ${VIDORA_DOCKER_IMAGE:-es94111/vidora:latest}
+    image: ${VIDORA_DOCKER_IMAGE:?請明確指定 VIDORA_DOCKER_IMAGE（固定標籤或 digest），例如 es94111/vidora:v1.72.0}
     container_name: ${VIDORA_CONTAINER_NAME:-vidora}
     restart: unless-stopped
     stop_grace_period: 60s

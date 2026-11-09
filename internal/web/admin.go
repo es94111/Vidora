@@ -547,7 +547,9 @@ func (s *Server) adminWrite(ctx context.Context, method, suffix string,
 	case method == http.MethodPut && suffix == "transcription-retries":
 		return adminResult(service.SaveTranscriptionRetrySettings(ctx, actor, payload))
 	case method == http.MethodPost && suffix == "retention/cleanup":
-		return adminResult(service.Cleanup(ctx, actor, false))
+		// The dashboard button is an explicit operator act: force it instead
+		// of silently answering "skipped" within the scheduler's 24h window.
+		return adminResult(service.Cleanup(ctx, actor, true))
 	case method == http.MethodPost && suffix == "services/models":
 		return adminResult(service.ListModels(ctx, actor, payload))
 	case method == http.MethodPost && suffix == "membership/settings":

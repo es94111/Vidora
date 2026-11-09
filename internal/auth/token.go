@@ -202,10 +202,21 @@ func NewManager(handle *store.Store, options ...ManagerOption) *Manager {
 	return manager
 }
 
+// minimumSecretLength is the shortest VIDORA_SESSION_SECRET allowed to sign
+// cookies: a weak HMAC key is brute-forceable offline and a forged cookie for
+// an allowlisted operator is full admin access.
+const minimumSecretLength = 32
+
+func strongSecret(secret string) bool { return len(secret) >= minimumSecretLength }
+
 // CreateSession mints a cookie and records the device. Device bookkeeping never
-// blocks signing in, mirroring Python's broad except.
+// blocks signing in, mirroring Python's broad except. A weak secret mints
+// nothing: the caller sees an empty token and the user stays signed out.
 func (m *Manager) CreateSession(ctx context.Context, email, subject, userAgent, ipAddress string) string {
 	config := m.config()
+	if !strongSecret(config.SessionSecret) {
+		return ""
+	}
 	issued := m.now().Unix()
 	body := struct {
 		Email string `json:"email"`
@@ -242,7 +253,7 @@ func (m *Manager) ReadSession(ctx context.Context, token string) (*Session, erro
 	config := m.config()
 	expected := sign(config.SessionSecret, encoded)
 	actual, err := decodeSegment(supplied)
-	if err != nil || !hmac.Equal(expected, actual) {
+	if err != nil || len(expected) == 0 || !hmac.Equal(expected, actual) {
 		return nil, nil
 	}
 	payload, err := decodePayload(encoded)
@@ -452,6 +463,9 @@ func marshalCompact(value any) []byte {
 }
 
 func sign(secret, encoded string) []byte {
+	if !strongSecret(secret) {
+		return nil
+	}
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(encoded))
 	return mac.Sum(nil)

@@ -562,12 +562,16 @@ func (s *Store) ClaimJob(ctx context.Context, jobID, leaseOwner string, leaseSec
 	return claimed, nil
 }
 
-// HeartbeatJob extends the lease and reports false once another worker owns it.
+// HeartbeatJob extends the lease and reports false once another worker owns it
+// or the lease has expired: an expired lease means the reclaimer may already
+// have handed the job on, so it must not be renewed from the old worker.
 func (s *Store) HeartbeatJob(ctx context.Context, jobID, leaseOwner string, leaseSeconds float64) (bool, error) {
+	now := s.timestamp()
 	result, err := s.db.ExecContext(ctx,
 		"UPDATE processing_jobs SET lease_expires_at = ?, updated_at = ? "+
-			"WHERE id = ? AND status = 'running' AND lease_owner = ?",
-		s.LeaseExpiry(leaseSeconds), s.timestamp(), jobID, leaseOwner)
+			"WHERE id = ? AND status = 'running' AND lease_owner = ? "+
+			"AND (lease_expires_at IS NULL OR lease_expires_at >= ?)",
+		s.LeaseExpiry(leaseSeconds), now, jobID, leaseOwner, now)
 	if err != nil {
 		return false, err
 	}
@@ -577,6 +581,8 @@ func (s *Store) HeartbeatJob(ctx context.Context, jobID, leaseOwner string, leas
 
 // UpdateLeasedJob writes progress only while this worker still holds the lease.
 // It returns nil when the lease moved on, which callers must treat as fatal.
+// The expiry guard closes the window where an expired-but-unreclaimed worker
+// would otherwise keep writing over a successor's lease (review 低風險 #9).
 func (s *Store) UpdateLeasedJob(ctx context.Context, jobID, leaseOwner string, values map[string]any) (map[string]any, error) {
 	allowed := []string{"step", "progress", "checkpoint_json", "result_asset_id"}
 	updates := map[string]any{}
@@ -601,15 +607,16 @@ func (s *Store) UpdateLeasedJob(ctx context.Context, jobID, leaseOwner string, v
 	}
 	sort.Strings(keys)
 	assignments := make([]string, 0, len(keys))
-	args := make([]any, 0, len(keys)+2)
+	args := make([]any, 0, len(keys)+3)
 	for _, key := range keys {
 		assignments = append(assignments, key+" = ?")
 		args = append(args, updates[key])
 	}
-	args = append(args, jobID, leaseOwner)
+	args = append(args, jobID, leaseOwner, updates["updated_at"])
 	result, err := s.db.ExecContext(ctx,
 		"UPDATE processing_jobs SET "+strings.Join(assignments, ", ")+
-			" WHERE id = ? AND status = 'running' AND lease_owner = ?", args...)
+			" WHERE id = ? AND status = 'running' AND lease_owner = ? "+
+			"AND (lease_expires_at IS NULL OR lease_expires_at >= ?)", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -630,7 +637,8 @@ func (s *Store) SaveJobCheckpoint(ctx context.Context, jobID, leaseOwner string,
 }
 
 // FinishJob closes a job held under a lease. A stale worker cannot overwrite a
-// newer result: the update is conditional on status and lease owner.
+// newer result: the update is conditional on status, lease owner and lease
+// expiry (an expired lease may already belong to a successor).
 func (s *Store) FinishJob(ctx context.Context, jobID, leaseOwner, status, step, message string) (map[string]any, error) {
 	if status != "completed" && status != "failed" && status != "cancelled" {
 		return nil, jobRule("工作狀態不正確。")
@@ -639,8 +647,9 @@ func (s *Store) FinishJob(ctx context.Context, jobID, leaseOwner, status, step, 
 	result, err := s.db.ExecContext(ctx,
 		"UPDATE processing_jobs SET status = ?, step = ?, error = ?, lease_owner = '', "+
 			"lease_expires_at = NULL, updated_at = ?, finished_at = ? "+
-			"WHERE id = ? AND status = 'running' AND lease_owner = ?",
-		status, truncateRunes(step, 200), truncateRunes(message, 2000), now, now, jobID, leaseOwner)
+			"WHERE id = ? AND status = 'running' AND lease_owner = ? "+
+			"AND (lease_expires_at IS NULL OR lease_expires_at >= ?)",
+		status, truncateRunes(step, 200), truncateRunes(message, 2000), now, now, jobID, leaseOwner, now)
 	if err != nil {
 		return nil, err
 	}

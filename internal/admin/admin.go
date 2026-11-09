@@ -21,6 +21,11 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Message }
 
+// StatusCode exposes the carried HTTP status through the error interface, so
+// API layers can map refusals (403/429/…) onto real response codes instead of
+// treating every failure as 502.
+func (e *Error) StatusCode() int { return e.Status }
+
 // New builds an Error with a fixed status and message.
 func New(status int, message string) *Error {
 	return &Error{Status: status, Message: message}

@@ -422,13 +422,12 @@ func (s *Service) Prune(ctx context.Context) (map[string]int, error) {
 		{"watch", "video_watch_activity"},
 		{"ai", "ai_activity"},
 	} {
-		result, err := s.Admin.Store.DB().ExecContext(ctx,
-			"DELETE FROM "+table.name+" WHERE julianday(created_at) < julianday(?)", s.retentionStart())
+		affected, err := store.PurgeBatched(ctx, s.Admin.Store.DB(), table.name,
+			"julianday(created_at) < julianday(?)", s.retentionStart())
 		if err != nil {
 			return nil, err
 		}
-		affected, _ := result.RowsAffected()
-		counts[table.kind] = int(affected)
+		counts[table.kind] = affected
 	}
 	return counts, nil
 }

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/es94111/vidora/internal/auth"
+	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/transport"
 )
 
@@ -80,13 +81,13 @@ func (s *Server) withTransport(next http.Handler) http.Handler {
 		headers := requestHeaders(r)
 		origin, err := policy.RequestOrigin(headers, peer)
 		if err != nil {
-			s.logger.Warn("拒絕傳輸層請求", "path", r.URL.Path, "error", err)
+			s.logger.Warn("拒絕傳輸層請求", "path", store.Redact(r.URL.Path), "error", err)
 			writeJSON(w, http.StatusForbidden, map[string]any{"error": MessageInvalidTransport})
 			return
 		}
 		loginIP, err := policy.ClientIP(headers, peer)
 		if err != nil {
-			s.logger.Warn("無法解析用戶端位址", "path", r.URL.Path, "error", err)
+			s.logger.Warn("無法解析用戶端位址", "path", store.Redact(r.URL.Path), "error", err)
 			writeJSON(w, http.StatusForbidden, map[string]any{"error": MessageInvalidTransport})
 			return
 		}

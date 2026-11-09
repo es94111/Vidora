@@ -31,14 +31,52 @@ const (
 
 // Request is the panel's hand-off document and the run's outcome record.
 type Request struct {
-	ID          string `json:"id"`
-	Image       string `json:"image"`
+	ID    string `json:"id"`
+	Image string `json:"image"`
+	// ImageID pins the approved content (sha256:…): the keeper installs by
+	// digest then, so re-pushing the tag cannot swap the artifact (審查 B1).
+	ImageID     string `json:"image_id,omitempty"`
 	Actor       string `json:"actor,omitempty"`
 	RequestedAt string `json:"requested_at"`
-	Status      string `json:"status"`
-	Message     string `json:"message,omitempty"`
-	FinishedAt  string `json:"finished_at,omitempty"`
+	// StartedAt lets the next tick declare a stuck run failed (審查 B8).
+	StartedAt  string `json:"started_at,omitempty"`
+	Status     string `json:"status"`
+	Message    string `json:"message,omitempty"`
+	FinishedAt string `json:"finished_at,omitempty"`
 }
+
+// PullReference is what the keeper installs: the approved digest when one was
+// pinned, otherwise the mutable tag.
+func (r *Request) PullReference() string {
+	if r.ImageID == "" {
+		return r.Image
+	}
+	// Never deviate from the admitted reference (審查 Alert 1): a digest-form
+	// Image is authoritative and is returned unchanged.
+	if strings.Contains(r.Image, "@") {
+		return r.Image
+	}
+	if at := strings.LastIndexByte(r.Image, '@'); at >= 0 {
+		return r.Image[:at] + "@" + r.ImageID
+	}
+	if colon := strings.LastIndexByte(r.Image, ':'); colon > strings.LastIndexByte(r.Image, '/') {
+		return r.Image[:colon] + "@" + r.ImageID
+	}
+	return r.Image + "@" + r.ImageID
+}
+
+// AdmitRequestImageID validates a pinned content digest.
+func AdmitRequestImageID(id string) error {
+	if id == "" {
+		return nil
+	}
+	if !updateImageIDPattern.MatchString(id) {
+		return fmt.Errorf("請求的映像識別碼格式不正確")
+	}
+	return nil
+}
+
+var updateImageIDPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // Live reports whether the request still blocks the next trigger.
 func (r *Request) Live() bool {

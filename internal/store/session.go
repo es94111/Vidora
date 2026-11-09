@@ -247,14 +247,11 @@ func (s *Store) ActiveDeviceCount(ctx context.Context, email string) (int, error
 // revokedDays ago.
 func (s *Store) PruneDevices(ctx context.Context, revokedDays int) (int64, error) {
 	window := "-" + strconv.Itoa(revokedDays) + " days"
-	result, err := s.db.ExecContext(ctx,
-		"DELETE FROM user_sessions WHERE julianday(expires_at) < julianday('now', ?) "+
+	total, err := PurgeBatched(ctx, s.db, "user_sessions",
+		"julianday(expires_at) < julianday('now', ?) "+
 			"OR (revoked_at IS NOT NULL AND julianday(revoked_at) < julianday('now', ?))",
 		window, window)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+	return int64(total), err
 }
 
 // PruneRevokedSessions drops revocation rows whose session would have expired.

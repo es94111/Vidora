@@ -122,6 +122,16 @@ func geminiLiveSession(ctx context.Context, url, apiKey string, setup map[string
 	frames := make(chan liveFrame, 64)
 	go func() {
 		defer close(frames)
+		// Registered after close(frames): runs first, so a panic still ends in
+		// a closed channel instead of killing the process (review 高風險 #2).
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				select {
+				case frames <- liveFrame{ended: true, close: fmt.Errorf("MAI 串流讀取發生未預期錯誤：%v", recovered)}:
+				default:
+				}
+			}
+		}()
 		for {
 			_, data, readErr := conn.Read(readCtx)
 			if readErr != nil {

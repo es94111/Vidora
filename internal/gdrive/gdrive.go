@@ -458,7 +458,7 @@ func (s *Service) uploadFile(ctx context.Context, folderID, name, mime string, s
 	if err != nil {
 		return "", err
 	}
-	startPayload, _ := io.ReadAll(start.Body)
+	startPayload, _ := io.ReadAll(io.LimitReader(start.Body, 4<<20))
 	start.Body.Close()
 	if start.StatusCode < 200 || start.StatusCode > 299 {
 		return "", apiError(start.StatusCode, startPayload)
@@ -501,7 +501,7 @@ func (s *Service) uploadFile(ctx context.Context, folderID, name, mime string, s
 		if progress != nil {
 			progress(sent)
 		}
-		payload, _ := io.ReadAll(response.Body)
+		payload, _ := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 		response.Body.Close()
 		final := sent >= size
 		if response.StatusCode == http.StatusPermanentRedirect && !final {
@@ -805,7 +805,7 @@ func (s *Service) tokenExchange(ctx context.Context, form url.Values) (Tokens, e
 		return Tokens{}, err
 	}
 	defer response.Body.Close()
-	payload, _ := io.ReadAll(response.Body)
+	payload, _ := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 	if response.StatusCode != http.StatusOK {
 		return Tokens{}, fmt.Errorf("Google 授權失敗（HTTP %d）。", response.StatusCode)
 	}
@@ -921,7 +921,7 @@ func (s *Service) doJSON(ctx context.Context, method, target string, body any,
 		return err
 	}
 	defer response.Body.Close()
-	raw, _ := io.ReadAll(response.Body)
+	raw, _ := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		return apiError(response.StatusCode, raw)
 	}

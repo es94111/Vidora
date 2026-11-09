@@ -417,7 +417,7 @@ func folderVideos(ctx context.Context, db querier, share *Share) ([]map[string]a
 			"JOIN folders f ON f.id = v.folder_id AND f.owner = v.owner "+
 			"WHERE m.share_id = ? AND v.folder_id = ? AND v.owner = ? AND f.archived = 0 "+
 			"AND v.media_key IS NOT NULL AND v.media_key != '' AND m.source_version = v.current_source_version "+
-			"ORDER BY v.folder_position, v.created_at, v.id", share.ID, *share.FolderID, share.Owner)
+			"ORDER BY v.folder_position, v.created_at, v.id LIMIT 2000", share.ID, *share.FolderID, share.Owner)
 	if err != nil {
 		return nil, err
 	}

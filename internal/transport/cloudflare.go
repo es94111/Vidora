@@ -383,7 +383,16 @@ func (c *CloudflareRanges) startRefresh(ctx context.Context, feed cloudflareFeed
 	} else {
 		logger.Info("已信任 Cloudflare 邊緣網段（內建快照，背景定期更新）", "ipv4", len(set.v4), "ipv6", len(set.v6))
 	}
-	go c.run(ctx, feed, timing, logger)
+	// A panic inside the refresh loop would end the whole process; keep the
+	// built-in snapshot and stop refreshing instead (review 高風險 #2).
+	go func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				logger.Error("Cloudflare 網段更新發生未預期錯誤", "panic", recovered)
+			}
+		}()
+		c.run(ctx, feed, timing, logger)
+	}()
 	return true
 }
 

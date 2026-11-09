@@ -788,6 +788,24 @@ func TestProtectedLinkHasATighterAttemptBudget(t *testing.T) {
 	expectStatus(t, err, StatusTooMany, "嘗試次數過多，請稍後再試。")
 }
 
+// TestProtectedRateWindowSlidesAcrossTheBucketBoundary pins review 低風險 #15:
+// a burst straddling the bucket change must not double the allowance. The
+// protected budget is 10 attempts per 600s; clockStart sits 200s into its
+// bucket, so +405 lands 5s past the boundary where a fixed window would reset
+// while the sliding one still weighs the previous bucket (10 × 595/600 + 1 > 10).
+func TestProtectedRateWindowSlidesAcrossTheBucketBoundary(t *testing.T) {
+	h := newHarness(t)
+	video := h.seedVideo(testOwner, "Private source title")
+	_, token := h.create(VideoScope(video), map[string]any{"password": "correct horse battery"})
+	for index := 0; index < 10; index++ {
+		_, err := h.open(token, map[string]any{"password": "wrong password"})
+		expectStatus(t, err, StatusForbidden, "分享密碼不正確。")
+	}
+	h.advance(405)
+	_, err := h.open(token, map[string]any{"password": "correct horse battery"})
+	expectStatus(t, err, StatusTooMany, "嘗試次數過多，請稍後再試。")
+}
+
 func TestOpenViewNeedsACompleteGoogleSetup(t *testing.T) {
 	h := newHarness(t)
 	video := h.seedVideo(testOwner, "Private source title")

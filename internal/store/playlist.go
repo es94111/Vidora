@@ -401,7 +401,7 @@ func (s *Store) ConsumePlaylistImportPreview(ctx context.Context, previewID stri
 
 // playlistGlossary is the merged lexicon the queue snapshot needs.
 func (s *Store) playlistGlossary(ctx context.Context, owner string) ([]any, error) {
-	rows, err := s.getRows(ctx, "SELECT source, target, note FROM lexicon WHERE owner = ? ORDER BY source COLLATE NOCASE ASC", owner)
+	rows, err := s.getRows(ctx, "SELECT source, target, note FROM lexicon WHERE owner = ? ORDER BY source COLLATE NOCASE ASC LIMIT 50000", owner)
 	if err != nil {
 		return nil, err
 	}

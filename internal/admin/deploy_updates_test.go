@@ -181,7 +181,7 @@ func TestDeployUpdatesStatusBrokenJournal(t *testing.T) {
 	}
 
 	_, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
-		map[string]any{"confirm": "UPDATE"})
+		map[string]any{"confirm": "UPDATE", "expected_ref": "es94111/vidora:v-next"})
 	if err == nil || !strings.Contains(err.Error(), "vidora-deploy recover") {
 		t.Fatalf("install over a broken journal = %v, want the recover guidance", err)
 	}
@@ -207,9 +207,10 @@ func TestDeployInstallQueuesOneRequest(t *testing.T) {
 		t.Fatal("check with parameters must be refused")
 	}
 
-	// install needs the explicit confirmation (shared contract).
+	// install needs the explicit confirmation (shared contract) and must name
+	// the image it confirms.
 	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
-		map[string]any{"confirm": "UPDATE"}); err != nil {
+		map[string]any{"confirm": "UPDATE", "expected_ref": "es94111/vidora:v-next"}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 	request, err := deploy.ReadRequest(stateDir)
@@ -227,7 +228,7 @@ func TestDeployInstallQueuesOneRequest(t *testing.T) {
 
 	// A second trigger while the request lives is refused (plan T10).
 	_, err = service.RequestUpdateOperation(context.Background(), "admin", "install",
-		map[string]any{"confirm": "UPDATE"})
+		map[string]any{"confirm": "UPDATE", "expected_ref": "es94111/vidora:v-next"})
 	if err == nil || !strings.Contains(err.Error(), "另一筆部署交易進行中") {
 		t.Fatalf("second install = %v, want the busy answer", err)
 	}
@@ -240,6 +241,22 @@ func TestDeployInstallRequiresConfirmAndTarget(t *testing.T) {
 		map[string]any{}); err == nil {
 		t.Fatal("install without confirm must be refused")
 	}
+	// The confirmation must bind to the image the admin saw (審查 C3-3): no
+	// blind trigger, and a target that moved under the confirmation is a
+	// conflict, not a silent install.
+	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
+		map[string]any{"confirm": "UPDATE"}); err == nil ||
+		!strings.Contains(err.Error(), "目標映像") {
+		t.Fatalf("install without expected_ref = %v, want the binding refusal", err)
+	}
+	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
+		map[string]any{"confirm": "UPDATE", "expected_ref": "es94111/vidora:v-moved"}); err == nil ||
+		!strings.Contains(err.Error(), "更新目標已變更") {
+		t.Fatalf("install with a moved target = %v, want the conflict", err)
+	}
+	if request, readErr := deploy.ReadRequest(stateDir); readErr != nil || request != nil {
+		t.Fatalf("refused install still queued a request: %v, %v", request, readErr)
+	}
 	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "bogus",
 		map[string]any{}); err == nil {
 		t.Fatal("unknown operation must be refused")
@@ -251,9 +268,26 @@ func TestDeployInstallRequiresConfirmAndTarget(t *testing.T) {
 	// No pinned target and no discoverable release: the run must be refused
 	// with the configuration guidance instead of deploying a guess.
 	_, err := noTarget.RequestUpdateOperation(context.Background(), "admin", "install",
-		map[string]any{"confirm": "UPDATE"})
+		map[string]any{"confirm": "UPDATE", "expected_ref": "es94111/vidora:v-next"})
 	if err == nil || !strings.Contains(err.Error(), "VIDORA_DEPLOY_TARGET_IMAGE") {
 		t.Fatalf("install without a target or a release = %v, want the target guidance", err)
+	}
+}
+
+// TestDeployInstallHonoursDeployExecutors: VIDORA_DEPLOY_EXECUTORS narrows who
+// may trigger installs and schedule changes (審查 C3-3 最小權限).
+func TestDeployInstallHonoursDeployExecutors(t *testing.T) {
+	service := deployService(t, t.TempDir(), map[string]string{
+		"VIDORA_DEPLOY_EXECUTORS": "boss@example.com",
+	})
+	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
+		map[string]any{"confirm": "UPDATE", "expected_ref": "es94111/vidora:v-next"}); err == nil ||
+		!strings.Contains(err.Error(), "VIDORA_DEPLOY_EXECUTORS") {
+		t.Fatalf("install by a non-executor = %v, want the allowlist refusal", err)
+	}
+	if _, err := service.RequestUpdateOperation(context.Background(), "boss@example.com", "install",
+		map[string]any{"confirm": "UPDATE", "expected_ref": "es94111/vidora:v-next"}); err != nil {
+		t.Fatalf("install by an allowlisted executor = %v", err)
 	}
 }
 
@@ -369,7 +403,7 @@ func TestDeployInstallUsesTheLatestRelease(t *testing.T) {
 		"VIDORA_UPDATE_TAGS_API":     base,
 	})
 	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
-		map[string]any{"confirm": "UPDATE"}); err != nil {
+		map[string]any{"confirm": "UPDATE", "expected_ref": "es94111/vidora:v9.9.9"}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 	request, err := deploy.ReadRequest(stateDir)
@@ -446,7 +480,7 @@ func TestDeployInstallSurfacesFailure(t *testing.T) {
 	stateDir := t.TempDir()
 	service := deployService(t, stateDir, nil)
 	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
-		map[string]any{"confirm": "UPDATE"}); err != nil {
+		map[string]any{"confirm": "UPDATE", "expected_ref": "es94111/vidora:v-next"}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 	request, err := deploy.ReadRequest(stateDir)
@@ -482,7 +516,7 @@ func TestDeployInstallRefusedOverOpenTransaction(t *testing.T) {
 		t.Fatalf("seed open: %v", err)
 	}
 	_, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
-		map[string]any{"confirm": "UPDATE"})
+		map[string]any{"confirm": "UPDATE", "expected_ref": "es94111/vidora:v-next"})
 	if err == nil || !strings.Contains(err.Error(), "另一筆部署交易進行中") {
 		t.Fatalf("install over an open transaction = %v, want busy", err)
 	}
@@ -496,7 +530,7 @@ func TestDeployInstallRefusedOverOpenTransaction(t *testing.T) {
 		t.Fatalf("seed deferred: %v", err)
 	}
 	if _, err := service.RequestUpdateOperation(context.Background(), "admin", "install",
-		map[string]any{"confirm": "UPDATE"}); err == nil {
+		map[string]any{"confirm": "UPDATE", "expected_ref": "es94111/vidora:v-next"}); err == nil {
 		t.Fatal("install over a deferred retirement must be refused")
 	}
 	status := service.UpdatesStatus(context.Background())

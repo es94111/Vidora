@@ -164,7 +164,7 @@ func (s *Service) deployUpdatesStatus() map[string]any {
 	case checked != nil && checked.TxnID == journalTxID(journal):
 		// The verdict lives only for the transaction it was judged against.
 		result["latest_version"] = checked.Target.Image
-		result["latest_image_id"] = imageIdentity(checked.Target.Image)
+		result["latest_image_id"] = firstNonEmptyID(checked.Target.ImageID, imageIdentity(checked.Target.Image))
 		result["target_source"] = checked.Target.Source
 		result["checked_at"] = checked.At
 		result["can_update"] = checked.Available
@@ -195,10 +195,23 @@ func (s *Service) deployUpdatesStatus() map[string]any {
 				result["message"] = request.Message
 			}
 		case deploy.RequestDone:
-			// The verdict is spent: the checked destination now runs (or the
-			// journal's own outcome says otherwise) — the next check re-verdicts.
+			// The verdict is spent once the request it judged has finished —
+			// but a check run AFTER that settlement is fresh and must survive
+			// even its own response rendering (CodeReview #1: clearing on the
+			// read path made every later install 409 for ever).
 			s.deployMu.Lock()
-			s.deployChecked = nil
+			fresh := false
+			if s.deployChecked != nil && request.FinishedAt != "" {
+				if finished, errF := time.Parse(time.RFC3339, request.FinishedAt); errF == nil {
+					if checkedAt, errC := time.Parse(time.RFC3339, s.deployChecked.At); errC == nil {
+						// 同秒結案/檢查也算新 verdict（秒精度時間戳）。
+						fresh = !checkedAt.Before(finished)
+					}
+				}
+			}
+			if !fresh {
+				s.deployChecked = nil
+			}
 			s.deployMu.Unlock()
 		}
 	} else if requestErr != nil {
@@ -270,6 +283,24 @@ func deployPhaseMessage(journal *deploy.Journal) string {
 	}
 }
 
+// requireDeployExecutor enforces VIDORA_DEPLOY_EXECUTORS, an optional
+// comma-separated allowlist of accounts that may trigger installs and the
+// unattended schedule. Unset keeps the historical behaviour: any admin holding
+// updates.write may deploy.
+func (s *Service) requireDeployExecutor(actor string) error {
+	list := strings.TrimSpace(s.env("VIDORA_DEPLOY_EXECUTORS"))
+	if list == "" {
+		return nil
+	}
+	wanted := strings.ToLower(strings.TrimSpace(actor))
+	for _, part := range strings.Split(list, ",") {
+		if strings.ToLower(strings.TrimSpace(part)) == wanted {
+			return nil
+		}
+	}
+	return New(403, "此帳號未被授權執行部署更新（VIDORA_DEPLOY_EXECUTORS）。")
+}
+
 // requestDeployOperation validates, audits and drives the controller. "check"
 // refreshes the status; "install" starts one `vidora-deploy update` run and
 // returns immediately — the journal carries progress from there.
@@ -277,6 +308,13 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 	object, ok := payload.(map[string]any)
 	if !ok {
 		return nil, New(400, "更新要求必須是 JSON 物件。")
+	}
+	// Least privilege for the RCE-capable verbs (審查 C3-3): a deployment may
+	// narrow deploy execution to a subset of its admins.
+	if operation == "install" || operation == "auto" {
+		if err := s.requireDeployExecutor(actor); err != nil {
+			return nil, err
+		}
 	}
 	switch operation {
 	case "check":
@@ -311,6 +349,13 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 		confirm, _ := object["confirm"].(string)
 		if confirm != "UPDATE" {
 			return nil, New(400, "請明確確認要執行零中斷更新。")
+		}
+		// The confirmation must name the image it saw: without this the admin
+		// approves one artifact and the server may install another (審查
+		// C3-3 的 TOCTOU 缺口).
+		expectedRef, _ := object["expected_ref"].(string)
+		if strings.TrimSpace(expectedRef) == "" {
+			return nil, New(400, "請附上確認時看到的目標映像，再重新檢查並確認。")
 		}
 	default:
 		return nil, New(404, "找不到更新操作。")
@@ -354,6 +399,20 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 		s.releaseDeployReservation()
 		return nil, New(503, "尚未設定更新目標（VIDORA_DEPLOY_TARGET_IMAGE），且無法取得最新映像標籤："+err.Error()+"；請設定固定目標或稍後再試。")
 	}
+	// Bind the approval to the artifact: what the admin confirmed must still
+	// be what this run installs (審查 C3-3).
+	expectedRef, _ := object["expected_ref"].(string)
+	if expected := strings.TrimSpace(expectedRef); expected != target {
+		s.releaseDeployReservation()
+		return nil, New(409, "更新目標已變更（確認的是 "+expected+"，目前解析為 "+target+"）；請重新檢查後再確認。")
+	}
+	expectedID, _ := object["expected_image_id"].(string)
+	// 比對與寫入共用同一次解析結果（CodeReview #1 的 TOCTOU）。
+	targetID := s.installTargetID(target)
+	if id := strings.TrimSpace(expectedID); id != "" && targetID != id {
+		s.releaseDeployReservation()
+		return nil, New(409, "目標映像識別碼已變更；請重新檢查後再確認。")
+	}
 
 	// Audit after the guards: a rejected trigger must not read like a run
 	// (review issue 11).
@@ -368,6 +427,7 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 	request := &deploy.Request{
 		ID:          deploy.NewTxnID(),
 		Image:       target,
+		ImageID:     targetID,
 		Actor:       actor,
 		RequestedAt: s.Now().UTC().Format(time.RFC3339),
 		Status:      deploy.RequestPending,
@@ -379,6 +439,32 @@ func (s *Service) requestDeployOperation(ctx context.Context, actor, operation s
 	}
 	s.releaseDeployReservation()
 	return s.deployUpdatesStatus(), nil
+}
+
+// installTargetID resolves the content digest for a resolved target so the
+// request can pin what the admin approved (審查 B1): the check verdict's
+// digest for release targets, or the digest a pinned repo@sha256: reference
+// carries. Empty means the deployment pinned a mutable tag.
+func firstNonEmptyID(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func (s *Service) installTargetID(target string) string {
+	if id := pinnedImageID(target); id != "" {
+		return id
+	}
+	s.deployMu.Lock()
+	checked := s.deployChecked
+	s.deployMu.Unlock()
+	if checked != nil && checked.Target.Image == target {
+		return checked.Target.ImageID
+	}
+	return ""
 }
 
 // releaseDeployReservation clears the in-process queue flag once the durable

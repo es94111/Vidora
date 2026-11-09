@@ -453,7 +453,12 @@ func (s *Service) Revoke(ctx context.Context, scope Scope, shareID, owner string
 // (and the management records the owner expects to vanish with the link) have
 // to be swept by hand. Order matters: folder_share_videos writes a "removed"
 // change row while the link still exists, so share_content_changes is swept
-// after it.
+// after it. The question sweeps must precede the ai_activity sweep (they find
+// rows through it and through ai_usage). The ai_usage rows themselves are the
+// owner's billing record and survive, exactly like ai_cost_ledger (see
+// TestPermanentDeleteRemovesEveryShareRecord); migration 52's trigger guard
+// keeps a later usage.settle on a surviving row from resurrecting the deleted
+// activity mirror (review 中風險 #4).
 var deleteStatements = []string{
 	"DELETE FROM shared_video_history WHERE share_id = ?",
 	"DELETE FROM share_ai_requests WHERE share_id = ?",
@@ -473,7 +478,10 @@ var deleteStatements = []string{
 
 // Delete permanently removes the link and every record that belongs to it:
 // grants, view statistics and the share-scoped watch/ask history. Unlike Revoke
-// nothing readable is kept, so the operation cannot be undone.
+// nothing readable is kept, so the operation cannot be undone. The usage and
+// cost accounting rows (ai_usage, ai_cost_ledger, ai_cost_monthly) survive as
+// the owner's billing record — the same policy as the cost ledger — while their
+// viewer-facing activity history does not.
 func (s *Service) Delete(ctx context.Context, scope Scope, shareID, owner string) error {
 	return s.transaction(ctx, func(tx *sql.Tx) error {
 		_, found, err := queryOne(ctx, tx,
@@ -485,9 +493,31 @@ func (s *Service) Delete(ctx context.Context, scope Scope, shareID, owner string
 		if !found {
 			return newError(StatusNotFound, "找不到這個分享連結。")
 		}
+		// 每段以 2000 列為一批（P1 技術債）：單一巨量 DELETE 會長時間佔住
+		// 唯一連線；分批仍留在同一交易內，保留原子性與 deleteStatements
+		// 註明的 trigger 順序契約。
 		for _, statement := range deleteStatements {
-			if _, err := tx.ExecContext(ctx, statement, shareID); err != nil {
-				return err
+			table, condition, ok := strings.Cut(strings.TrimPrefix(statement, "DELETE FROM "), " WHERE ")
+			if !ok {
+				if _, err := tx.ExecContext(ctx, statement, shareID); err != nil {
+					return err
+				}
+				continue
+			}
+			for {
+				outcome, err := tx.ExecContext(ctx,
+					"DELETE FROM "+table+" WHERE rowid IN (SELECT rowid FROM "+table+" WHERE "+condition+" LIMIT 2000)",
+					shareID)
+				if err != nil {
+					return err
+				}
+				affected, err := outcome.RowsAffected()
+				if err != nil {
+					return err
+				}
+				if affected < 2000 {
+					break
+				}
 			}
 		}
 		result, err := tx.ExecContext(ctx,

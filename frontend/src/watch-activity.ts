@@ -129,6 +129,10 @@ interface Window {
 
     function record(event: string): void {
       if (!source || source.disabled || !session) return;
+      // Bound the queue: a duration that never resolves must not let it grow
+      // for ever. Skipped events keep sequences contiguous (the server rejects
+      // gaps), so only the skipped heartbeats are lost.
+      if (source.pending.length >= 512) return;
       metadata(source);
       source.pending.push({ session, payload: {
         session_id: session.id, sequence: session.sequence++, event,

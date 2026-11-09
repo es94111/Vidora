@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -95,8 +96,18 @@ func (s *Server) startGDriveSync(ctx context.Context) (int, any, error) {
 	}
 	go func() {
 		// The request is gone by now; one run owns the registry flag until it
-		// records its summary, success or failure.
+		// records its summary, success or failure. A panic must still clear
+		// that flag through FinishSync (review 高風險 #2).
 		background := context.Background()
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				s.logger.Error("Google Drive 備份發生未預期錯誤", "panic", recovered)
+				if err := s.gdrive.FinishSync(background, gdrive.SyncReport{},
+					fmt.Errorf("備份發生未預期錯誤：%v", recovered)); err != nil {
+					s.logger.Error("Google Drive 備份狀態寫入失敗", "error", err)
+				}
+			}
+		}()
 		report, runErr := s.gdrive.Sync(background, files, func(report gdrive.SyncReport) {
 			if err := s.gdrive.UpdateSyncProgress(background, report.Progress); err != nil {
 				s.logger.Error("Google Drive 備份進度寫入失敗", "error", err)
@@ -121,7 +132,7 @@ func (s *Server) gdriveSyncFiles(ctx context.Context) ([]gdrive.SyncFile, error)
 		return nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
 	}
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT id, title, filename, media_key FROM videos WHERE media_key <> ''")
+		"SELECT id, title, filename, media_key FROM videos WHERE media_key <> '' LIMIT 20000")
 	if err != nil {
 		return nil, err
 	}

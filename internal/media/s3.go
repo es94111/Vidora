@@ -64,7 +64,7 @@ func NewS3Storage(bucket, region, endpoint string) (*S3Storage, error) {
 		Region:      region,
 		Endpoint:    strings.TrimRight(endpoint, "/"),
 		Credentials: credentials,
-		Client:      &http.Client{Timeout: 0},
+		Client:      &http.Client{Transport: s3Transport()},
 	}, nil
 }
 
@@ -355,4 +355,13 @@ func (s *S3Storage) Delete(key string) error {
 	io.Copy(io.Discard, response.Body)
 	response.Body.Close()
 	return nil
+}
+
+// s3Transport keeps whole-transfer patience for large ranged reads but bounds
+// how long a half-dead endpoint may hold a goroutine before answering headers.
+func s3Transport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = 30 * time.Second
+	transport.TLSHandshakeTimeout = 10 * time.Second
+	return transport
 }

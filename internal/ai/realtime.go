@@ -109,6 +109,16 @@ func maiRealtimeSession(ctx context.Context, endpoint, apiKey, model, code, lang
 	frames := make(chan liveFrame, 64)
 	go func() {
 		defer close(frames)
+		// Registered after close(frames): runs first, so a panic still ends in
+		// a closed channel instead of killing the process (review 高風險 #2).
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				select {
+				case frames <- liveFrame{ended: true, close: runtimeErrorf("MAI 串流讀取發生未預期錯誤：%v", recovered)}:
+				default:
+				}
+			}
+		}()
 		for {
 			_, data, readErr := conn.Read(readCtx)
 			if readErr != nil {
@@ -150,6 +160,17 @@ func maiRealtimeSession(ctx context.Context, endpoint, apiKey, model, code, lang
 	committed := make(chan maiInterval, 64)
 	sent := make(chan maiSendResult, 1)
 	go func() {
+		// A panic in the uploader must surface as a send failure, not kill the
+		// process; the non-blocking send keeps this goroutine from sticking
+		// once the collector is gone.
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				select {
+				case sent <- maiSendResult{err: runtimeErrorf("MAI 串流上傳發生未預期錯誤：%v", recovered)}:
+				default:
+				}
+			}
+		}()
 		sent <- maiSendResult{err: maiSendPCM(sendCtx, conn, committed, pcm, apiKey)}
 	}()
 

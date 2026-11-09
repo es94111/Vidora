@@ -201,17 +201,19 @@ func (s *Service) monthUsage(ctx context.Context, tx *sql.Tx, email, month strin
 // refusal decides whether the request may not run. Every signed-in member —
 // user or guest — draws on the same per-account monthly quota. An anonymous
 // share request is already charged against the link at this point, so it skips
-// the account quota.
+// the account quota. A missing API key refuses first, before identity: charging
+// an anonymous question against the link and then failing on the key would
+// burn the link's free allowance for nothing (review 低風險 #8).
 func (s *Service) refusal(c *Context, provider Provider, found bool, enabled int64, limit *int64, used int64) *admin.Error {
 	switch {
+	case provider.APIKey == "":
+		return admin.New(503, "AI 服務尚未設定金鑰，或服務／金鑰已停用。")
 	case c.Anonymous:
 		return nil
 	case found && enabled == 0 && access.Role(c.Owner) == "":
 		return admin.New(403, "此帳號已停用，無法使用 AI 服務。")
 	case found && limit != nil && used >= *limit:
 		return admin.New(429, "已達本月 AI 請求配額，請聯絡管理員或等待下個月（UTC）重置。")
-	case provider.APIKey == "":
-		return admin.New(503, "AI 服務尚未設定金鑰，或服務／金鑰已停用。")
 	}
 	return nil
 }
@@ -298,6 +300,26 @@ func (s *Service) call(ctx context.Context, c *Context, provider Provider, kind 
 	return result, failure
 }
 
+// staleUsageAge bounds RepairStale: rows younger than this may still belong to
+// a live request (in blue-green, possibly the other colour's), so only
+// long-running rows are declared dead.
+const staleUsageAge = time.Hour
+
+// RepairStale closes usage rows a crash left "running" for ever. settle can no
+// longer finish them after the process died mid-request. Safe to run at
+// startup and periodically: the age guard keeps live requests untouched.
+func (s *Service) RepairStale(ctx context.Context) error {
+	cutoff := store.FormatTimestamp(time.Now().UTC().Add(-staleUsageAge))
+	if _, err := s.DB.ExecContext(ctx,
+		"UPDATE ai_usage SET status = 'error', error = ?, finished_at = ? "+
+			"WHERE status = 'running' AND finished_at IS NULL AND created_at < ?",
+		"服務中斷，請求結果未記錄。", s.Now(), cutoff); err != nil {
+		log.Printf("AI 用量修復失敗：%v", store.Redact(err.Error()))
+		return err
+	}
+	return nil
+}
+
 // settle writes the tokens, outcome and duration the callback produced. Every
 // step is best effort: telemetry must never replace the result the caller
 // already has.
@@ -322,14 +344,21 @@ func (s *Service) settle(ctx context.Context, c *Context, provider Provider, kin
 
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		log.Printf("AI 用量紀錄失敗：%v", err)
+		log.Printf("AI 用量紀錄失敗：%v", store.Redact(err.Error()))
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
 	if s.Costs != nil {
-		if err := s.Costs.Finalize(ctx, tx, usageID, input, output); err != nil {
-			log.Printf("AI 成本結算失敗：%v", err)
-			return
+		// Best effort like every step here — but never half-applied: wrap the
+		// cost ledger in a savepoint so a failure part-way cannot commit the
+		// ledger state without its monthly aggregate (審查 C). The usage
+		// outcome below still lands either way.
+		if _, saveErr := tx.ExecContext(ctx, "SAVEPOINT settle_costs"); saveErr == nil {
+			if err := s.Costs.Finalize(ctx, tx, usageID, input, output); err != nil {
+				_, _ = tx.ExecContext(ctx, "ROLLBACK TO settle_costs")
+				log.Printf("AI 成本結算失敗：%v", store.Redact(err.Error()))
+			}
+			_, _ = tx.ExecContext(ctx, "RELEASE settle_costs")
 		}
 	}
 	result, err := tx.ExecContext(ctx,
@@ -337,12 +366,12 @@ func (s *Service) settle(ctx context.Context, c *Context, provider Provider, kin
 			"error = ?, finished_at = ? WHERE id = ?",
 		status, millis, input, output, message, s.Now(), usageID)
 	if err != nil {
-		log.Printf("AI 用量紀錄失敗：%v", err)
+		log.Printf("AI 用量紀錄失敗：%v", store.Redact(err.Error()))
 		return
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		log.Printf("AI 用量紀錄失敗：%v", err)
+		log.Printf("AI 用量紀錄失敗：%v", store.Redact(err.Error()))
 		return
 	}
 	if affected == 0 {
@@ -351,7 +380,7 @@ func (s *Service) settle(ctx context.Context, c *Context, provider Provider, kin
 			"UPDATE ai_activity SET status = ?, duration_ms = ?, input_tokens = ?, output_tokens = ?, "+
 				"updated_at = ? WHERE id = ?",
 			status, millis, input, output, s.Now(), usageID); err != nil {
-			log.Printf("AI 用量紀錄失敗：%v", err)
+			log.Printf("AI 用量紀錄失敗：%v", store.Redact(err.Error()))
 			return
 		}
 	}
@@ -363,11 +392,11 @@ func (s *Service) settle(ctx context.Context, c *Context, provider Provider, kin
 			JobID:     c.JobID,
 			VideoID:   c.VideoID,
 		}); err != nil {
-			log.Printf("AI 錯誤紀錄失敗：%v", err)
+			log.Printf("AI 錯誤紀錄失敗：%v", store.Redact(err.Error()))
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		log.Printf("AI 用量紀錄失敗：%v", err)
+		log.Printf("AI 用量紀錄失敗：%v", store.Redact(err.Error()))
 	}
 }
 

@@ -189,6 +189,39 @@ func (e *DockerEngine) InspectContainer(name string) (map[string]any, error) {
 }
 
 // InspectImage returns one image's state by reference.
+// DigestResolver is the engine capability the keeper uses to bind an approved
+// pin to the registry's current content — the runtime image has no docker CLI
+// (CodeReview #2-1), so verification goes through the engine socket API.
+type DigestResolver interface {
+	ResolveDigest(ctx context.Context, reference string) (string, error)
+}
+
+// ResolveDigest answers the content digest the registry currently serves for
+// a reference (GET /distribution/<name>/json), independent of local pulls.
+func (e *DockerEngine) ResolveDigest(ctx context.Context, reference string) (string, error) {
+	// Registry 往返要有期限（CodeReview #3-2）：半死的 registry 不得讓看護
+	// 無限期阻塞。
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	response, err := e.request(ctx, http.MethodGet,
+		"/distribution/"+url.PathEscape(reference)+"/json", nil)
+	if err != nil {
+		return "", err
+	}
+	payload := struct {
+		Descriptor struct {
+			Digest string `json:"digest"`
+		} `json:"Descriptor"`
+	}{}
+	if err := decodeObject(response, &payload); err != nil {
+		return "", err
+	}
+	if payload.Descriptor.Digest == "" {
+		return "", fmt.Errorf("registry 未回傳 %s 的內容摘要", reference)
+	}
+	return payload.Descriptor.Digest, nil
+}
+
 func (e *DockerEngine) InspectImage(reference string) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

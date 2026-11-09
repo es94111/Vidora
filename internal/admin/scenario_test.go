@@ -498,6 +498,55 @@ func TestRetentionSettingsAndCleanup(t *testing.T) {
 	}
 }
 
+// TestCleanupGuardsMissingAndZeroRetention pins review 中風險 #3: a missing
+// settings row or a zero window must never read as "cutoff = now", which would
+// wipe every log table — including the audit trail itself.
+func TestCleanupGuardsMissingAndZeroRetention(t *testing.T) {
+	service := adminStore(t, nil)
+	ctx := context.Background()
+	mustExec(t, service,
+		"INSERT INTO ai_usage(id, owner, kind, model, status, created_at) VALUES ('old', 'a', 'chat', 'm', 'success', ?)",
+		"2020-01-01T00:00:00+00:00")
+	mustExec(t, service,
+		"INSERT INTO service_errors(id, owner, source, operation, service_id, job_id, video_id, message, resolved, created_at) "+
+			"VALUES ('e1', 'a', 'ask', 'op', '', '', '', 'boom', 0, ?)", "2020-01-01T00:00:00+00:00")
+	mustExec(t, service, "DELETE FROM admin_settings WHERE id = 1")
+	countOf := func(table string) int {
+		var count int
+		if err := service.Store.DB().QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM "+table).Scan(&count); err != nil {
+			t.Fatalf("count %s: %v", table, err)
+		}
+		return count
+	}
+
+	result, err := service.Cleanup(ctx, "system", true)
+	if err != nil || result["skipped"] != true {
+		t.Fatalf("cleanup without settings = %v, %v", result, err)
+	}
+	if count := countOf("ai_usage"); count != 1 {
+		t.Fatalf("ai_usage rows = %d after missing-settings cleanup, want 1", count)
+	}
+	if count := countOf("service_errors"); count != 1 {
+		t.Fatalf("service_errors rows = %d after missing-settings cleanup, want 1", count)
+	}
+
+	// A zero window skips its own table; the others still prune normally.
+	mustExec(t, service,
+		"INSERT INTO admin_settings(id, usage_days, error_days, audit_days) VALUES (1, 0, 7, 30)")
+	result, err = service.Cleanup(ctx, "system", true)
+	if err != nil {
+		t.Fatalf("cleanup with zero usage window: %v", err)
+	}
+	deleted := result["deleted"].(map[string]int)
+	if deleted["usage"] != 0 || deleted["errors"] != 1 {
+		t.Fatalf("deleted = %v, want usage skipped and errors pruned", deleted)
+	}
+	if count := countOf("ai_usage"); count != 1 {
+		t.Fatalf("ai_usage rows = %d after zero-window cleanup, want 1", count)
+	}
+}
+
 func TestTranscriptionRetrySettings(t *testing.T) {
 	service := adminStore(t, nil)
 	ctx := context.Background()

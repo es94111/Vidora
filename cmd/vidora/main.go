@@ -36,6 +36,7 @@ import (
 	"github.com/es94111/vidora/internal/gdrive"
 	"github.com/es94111/vidora/internal/geoip"
 	"github.com/es94111/vidora/internal/jobs"
+	"github.com/es94111/vidora/internal/mcperrors"
 	"github.com/es94111/vidora/internal/media"
 	"github.com/es94111/vidora/internal/pricing"
 	"github.com/es94111/vidora/internal/quality"
@@ -69,10 +70,35 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// Refuse to start on weak sign-in material: a brute-forceable session
+	// secret lets anyone mint an admin cookie (README 承諾啟動時會拒絕不完整的
+	// OAuth 設定，此處兌現；完全未設定登入仍是合法的本機模式）。
+	if _, err := auth.Load().Validate(); err != nil {
+		return fmt.Errorf("登入設定無效：%w", err)
+	}
+	// The optional share-link secret gets the same strength bar: it MACs share
+	// tokens and viewer cookies (審查 C3-4).
+	if shareSecret := strings.TrimSpace(os.Getenv("VIDORA_SHARE_LINK_SECRET")); len(shareSecret) > 0 && len(shareSecret) < 32 {
+		return fmt.Errorf("分享連結密鑰 VIDORA_SHARE_LINK_SECRET 過短，至少需要 32 字元")
+	}
 	gates := gatesFor(conf.DeployRole)
 	var deployDrain, deployActivate func()
 
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	// 全域日誌遮罩（審查 B6）：任何 slog 字串屬性都經 store.Redact，第三方
+	// 錯誤字串不得把金鑰或權杖帶進集中式日誌。
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+		ReplaceAttr: func(groups []string, attr slog.Attr) slog.Attr {
+			switch attr.Value.Kind() {
+			case slog.KindString:
+				attr.Value = slog.StringValue(store.Redact(attr.Value.String()))
+			case slog.KindAny, slog.KindTime:
+				// "error", err 之類的 KindAny 也可能是敏感字串（審查 B2）。
+				attr.Value = slog.StringValue(store.Redact(fmt.Sprint(attr.Value.Any())))
+			}
+			return attr
+		},
+	}))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -246,7 +272,58 @@ func run() error {
 		// Share playback events are authorized through the share service.
 		activityService.Shares = options.Shares
 
+		// C3-2：VIDORA_MCP_DATABASE_KEY 拆出時，維護一份去識別化的
+		// service_errors 副本給 MCP 工具，讓外流的 MCP 金鑰只能讀到這些列，
+		// 而不是整座資料庫。
+		mcpExport := func(context.Context) error { return nil }
+		if raw := strings.TrimSpace(os.Getenv("VIDORA_MCP_DATABASE_KEY")); raw != "" {
+			exportKey, keyErr := db.KeyBytes(raw)
+			if keyErr != nil {
+				return fmt.Errorf("VIDORA_MCP_DATABASE_KEY：%w", keyErr)
+			}
+			exportHandle, openErr := db.Open(ctx,
+				filepath.Join(conf.DataDir, mcperrors.ExportFileName), exportKey, db.Options{})
+			if openErr != nil {
+				return fmt.Errorf("無法建立 MCP 錯誤副本：%w", openErr)
+			}
+			var exportMu sync.Mutex
+			lastExport := time.Time{}
+			mcpExport = func(ctx context.Context) error {
+				// 每小時最多整份匯出一次即可（審查 B3）：副本是輔助資料，
+				// 每分鐘重掃只會白佔唯一的資料庫連線。
+				exportMu.Lock()
+				defer exportMu.Unlock()
+				if time.Since(lastExport) < time.Hour {
+					return nil
+				}
+				if err := mcperrors.ExportServiceErrors(ctx, handle, exportHandle); err != nil {
+					return err
+				}
+				lastExport = time.Now()
+				return nil
+			}
+			if err := mcpExport(ctx); err != nil {
+				return fmt.Errorf("MCP 錯誤副本初次匯出：%w", err)
+			}
+		}
+
 		maintenance := admin.MaintenanceSteps{
+			Retention: func(ctx context.Context) error {
+				// The periodic maintenance steps must keep running even when the MCP
+				// sidecar export fails (審查 B3): run it last and never fail the step.
+				// 修復程序中斷遺留的 "running" 用量列。
+				if err := wiredUsage.RepairStale(ctx); err != nil {
+					return err
+				}
+				_, err := adminService.Cleanup(ctx, "system", false)
+				if err != nil {
+					return err
+				}
+				if exportErr := mcpExport(ctx); exportErr != nil {
+					logger.Warn("MCP 錯誤副本匯出失敗", "error", exportErr)
+				}
+				return nil
+			},
 			Activity: func(ctx context.Context) error {
 				_, err := activityService.Prune(ctx)
 				return err
@@ -363,7 +440,16 @@ func run() error {
 		IdleTimeout:       conf.IdleTimeout,
 	}
 	serveErr := make(chan error, 1)
-	go func() { serveErr <- httpServer.Serve(listener) }()
+	go func() {
+		// A panic inside Serve must surface as a serve error, not end the
+		// process (審查 B12).
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				serveErr <- fmt.Errorf("HTTP 伺服器發生未預期錯誤：%v", recovered)
+			}
+		}()
+		serveErr <- httpServer.Serve(listener)
+	}()
 
 	// Tests parse this exact line to discover the ephemeral port.
 	fmt.Printf("vidora backend listening on http://%s\n", listener.Addr().String())

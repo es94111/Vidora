@@ -18,7 +18,10 @@ import (
 
 // maxBuckets bounds the in-process admission tables, exactly like the Python
 // MAX_BUCKETS. Everything here is per process because Vidora runs one process
-// against SQLite.
+// against SQLite. When the table is full the oldest live bucket is evicted to
+// make room — answering every client with a shared cooldown would let a flood
+// of fake identities lock out real ones (審查 B2-3). The capacity bound itself
+// is unchanged.
 const maxBuckets = 8192
 
 // LoginSettings is the persisted login admission policy.
@@ -94,6 +97,17 @@ func (l *LoginLimits) Admit(ctx context.Context, peer, phase string) (int, error
 					(candidate.until.IsZero() && now.Sub(candidate.start) >= window) {
 					delete(l.buckets, other)
 				}
+			}
+			// Still full: evict the oldest live bucket instead of handing
+			// every client the shared cooldown (審查 B2-3).
+			if len(l.buckets) >= maxBuckets {
+				oldestKey, oldest := key, time.Time{}
+				for other, candidate := range l.buckets {
+					if oldest.IsZero() || candidate.start.Before(oldest) {
+						oldestKey, oldest = other, candidate.start
+					}
+				}
+				delete(l.buckets, oldestKey)
 			}
 			if len(l.buckets) >= maxBuckets {
 				return settings.CooldownSeconds, nil
@@ -311,6 +325,18 @@ func (r *RateLimits) Admit(ctx context.Context, category, key, peer, path string
 						delete(r.lastLogged, other)
 					}
 				}
+				// Still full: evict the oldest live bucket instead of handing
+				// every client the shared cooldown (審查 B2-3).
+				if len(r.buckets) >= maxBuckets {
+					oldestKey, oldest := slot, time.Time{}
+					for other, candidate := range r.buckets {
+						if oldest.IsZero() || candidate.start.Before(oldest) {
+							oldestKey, oldest = other, candidate.start
+						}
+					}
+					delete(r.buckets, oldestKey)
+					delete(r.lastLogged, oldestKey)
+				}
 			}
 			if len(r.buckets) >= maxBuckets {
 				retry = policy.CooldownSeconds
@@ -377,13 +403,9 @@ func (r *RateLimits) record(ctx context.Context, category, actor, peer, path, ou
 
 // Prune keeps the rejected-request trail bounded.
 func (r *RateLimits) Prune(ctx context.Context, days int) (int64, error) {
-	result, err := r.handle.DB().ExecContext(ctx,
-		"DELETE FROM api_rate_limit_events WHERE julianday(created_at) < julianday('now', ?)",
-		fmt.Sprintf("-%d days", days))
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+	total, err := store.PurgeBatched(ctx, r.handle.DB(), "api_rate_limit_events",
+		"julianday(created_at) < julianday('now', ?)", fmt.Sprintf("-%d days", days))
+	return int64(total), err
 }
 
 // BlockSummary aggregates rejected requests for alert evaluation.

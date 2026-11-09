@@ -2,6 +2,9 @@ package admin
 
 import (
 	"context"
+	"fmt"
+
+	"github.com/es94111/vidora/internal/store"
 	"log"
 	"sync"
 	"time"
@@ -52,19 +55,32 @@ func (s *Service) maintenanceSteps(steps MaintenanceSteps) []struct {
 }
 
 // MaintenanceTick runs every configured step once. A failing step never stops
-// the others, matching the Python loop that retries on the next tick.
+// the others, matching the Python loop that retries on the next tick. A
+// panicking step is treated as a failure: a panic in any goroutine would end
+// the whole process (review 高風險 #2).
 func (s *Service) MaintenanceTick(ctx context.Context, steps MaintenanceSteps) []string {
 	failed := []string{}
 	for _, step := range s.maintenanceSteps(steps) {
 		if step.run == nil {
 			continue
 		}
-		if err := step.run(ctx); err != nil {
+		if err := guardedMaintenanceStep(ctx, step.run); err != nil {
 			failed = append(failed, step.name)
 			log.Printf("Vidora %s maintenance failed; it will retry on the next tick.", step.name)
 		}
 	}
 	return failed
+}
+
+// guardedMaintenanceStep converts a panicking maintenance step into an
+// ordinary error so one bad step cannot take the process down.
+func guardedMaintenanceStep(ctx context.Context, run func(context.Context) error) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("維護工作發生未預期錯誤：%v", store.Redact(fmt.Sprint(recovered)))
+		}
+	}()
+	return run(ctx)
 }
 
 // StartMaintenance launches the periodic loop and returns a stop function that
@@ -78,6 +94,12 @@ func (s *Service) StartMaintenance(ctx context.Context, steps MaintenanceSteps, 
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
+		// Last-ditch: a panic escaping here would end the whole process.
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				log.Printf("Vidora maintenance loop crashed: %v", store.Redact(fmt.Sprint(recovered)))
+			}
+		}()
 		timer := time.NewTimer(0)
 		defer timer.Stop()
 		for {
@@ -90,12 +112,12 @@ func (s *Service) StartMaintenance(ctx context.Context, steps MaintenanceSteps, 
 			}
 			s.MaintenanceTick(ctx, steps)
 			if steps.Uploads != nil {
-				if err := steps.Uploads(ctx); err != nil {
+				if err := guardedMaintenanceStep(ctx, steps.Uploads); err != nil {
 					log.Printf("Vidora uploads maintenance failed; it will retry on the next tick.")
 				}
 			}
 			if steps.Pricing != nil {
-				if err := steps.Pricing(ctx); err != nil {
+				if err := guardedMaintenanceStep(ctx, steps.Pricing); err != nil {
 					log.Printf("Vidora pricing maintenance failed; it will retry on the next tick.")
 				}
 			}

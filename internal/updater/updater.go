@@ -190,7 +190,17 @@ func (u *Updater) restore() error {
 		if err := u.save(); err != nil {
 			return err
 		}
-		go u.recover()
+		// The named method is u.recover; the builtin recovery below keeps a
+		// panic in it from ending the process and leaves the phase failed.
+		go func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					u.finish("failed",
+						fmt.Sprintf("更新恢復程序發生未預期錯誤（%v）；請重新檢查更新。", recovered), nil)
+				}
+			}()
+			u.recover()
+		}()
 		return nil
 	}
 	if activePhases[asString(u.status["phase"])] {
@@ -430,7 +440,17 @@ func (u *Updater) begin(operation, expectedImageID string) (map[string]any, erro
 	}
 	response := deepCopy(u.status).(map[string]any)
 	u.lock.Unlock()
-	go u.run(operation, expectedImageID)
+	// A panic inside the run must land in the failed phase through finish()
+	// (which takes the lock) instead of ending the updater process (審查 B9).
+	go func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				u.finish("failed",
+					fmt.Sprintf("更新作業發生未預期錯誤（%v）；請重新檢查更新。", recovered), nil)
+			}
+		}()
+		u.run(operation, expectedImageID)
+	}()
 	return response, nil
 }
 

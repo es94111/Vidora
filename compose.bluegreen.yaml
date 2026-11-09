@@ -73,8 +73,8 @@ services:
     command:
       - >-
         while :; do
-          vidora-deploy recover >/dev/null 2>&1 || true;
-          vidora-deploy run-pending || true;
+          timeout 60 vidora-deploy recover >/dev/null 2>&1 || true;
+          timeout 3900 vidora-deploy run-pending || true;
           sleep 10;
         done
     environment:

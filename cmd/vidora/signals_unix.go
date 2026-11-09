@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"log"
 	"os"
 	"os/signal"
 	"sync"
@@ -35,12 +36,21 @@ func newDeploySignalTarget() *deploySignalTarget {
 	go func() {
 		defer signal.Stop(channel)
 		for received := range channel {
-			switch received {
-			case syscall.SIGUSR1:
-				target.dispatch(-1)
-			case syscall.SIGUSR2:
-				target.dispatch(1)
-			}
+			// A panic during a role transition must not end the process
+			// (審查 B10); the next signal still dispatches.
+			func() {
+				defer func() {
+					if recovered := recover(); recovered != nil {
+						log.Printf("部署信號處理發生未預期錯誤：%v", recovered)
+					}
+				}()
+				switch received {
+				case syscall.SIGUSR1:
+					target.dispatch(-1)
+				case syscall.SIGUSR2:
+					target.dispatch(1)
+				}
+			}()
 		}
 	}()
 	return target

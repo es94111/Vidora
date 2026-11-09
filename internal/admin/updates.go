@@ -244,6 +244,12 @@ func (s *Service) RequestUpdateOperation(ctx context.Context, actor, operation s
 	if !ok {
 		return nil, New(400, "更新要求必須是 JSON 物件。")
 	}
+	// Least privilege, shared with the blue-green path (審查 C3-3).
+	if operation == "install" {
+		if err := s.requireDeployExecutor(actor); err != nil {
+			return nil, err
+		}
+	}
 	target := "latest"
 	switch operation {
 	case "check":

@@ -330,6 +330,10 @@ func (s *Store) ListVideos(ctx context.Context, query LibraryQuery) ([]map[strin
 		}
 		statement += " LIMIT ? OFFSET ?"
 		args = append(args, limit, offset)
+	} else {
+		// 無上限請求的安全天花板（第 6 輪爆炸 #1）：單一請求不得撈出
+		// owner 全部影片與其相關子查詢。
+		statement += " LIMIT 2000"
 	}
 	videos := make([]map[string]any, 0, 16)
 	err = s.query(ctx, statement, args, func(rows *sql.Rows) error {

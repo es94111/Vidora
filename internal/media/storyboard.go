@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -164,15 +165,27 @@ func (c *StoryboardCache) ffmpegMissingLocked() string {
 
 // build produces one sprite sheet. The caller owns the pending marker for
 // sourceID; build always clears it, even on failure.
-func (c *StoryboardCache) build(sourceID, key string, duration float64) error {
+func (c *StoryboardCache) build(sourceID, key string, duration float64) (err error) {
 	defer func() {
 		c.state.mu.Lock()
 		delete(c.state.pending, sourceID)
 		c.state.mu.Unlock()
 	}()
+	// A panic here runs outside any request and would end the process; surface
+	// it as the build's error instead so Ensure reports a failure (審查 B).
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			log.Printf("影片縮圖快取建立發生未預期錯誤：%v", recovered)
+			err = fmt.Errorf("影片縮圖快取建立發生未預期錯誤：%v", recovered)
+		}
+	}()
 
-	c.slots <- struct{}{}
-	defer func() { <-c.slots }()
+	select {
+	case c.slots <- struct{}{}:
+		defer func() { <-c.slots }()
+	case <-time.After(PlaybackCacheAge):
+		return fmt.Errorf("%w: storyboard queue is full", ErrEncodedUnavailable)
+	}
 
 	if err := os.MkdirAll(c.root, 0o755); err != nil {
 		return err

@@ -183,30 +183,15 @@ func (s *Store) DeleteFolder(ctx context.Context, folderID string, owner *string
 		if archived == 0 {
 			return validationf("請先封存資料夾，再永久刪除。")
 		}
-		videoIDs := make([]any, 0, 16)
-		rows, err := tx.Query("SELECT id FROM videos WHERE folder_id = ?", folderID)
-		if err != nil {
+		// 全部以 folder_id 子查詢取代逐影片佔位符（P1 技術債）：大量影片時
+		// IN 清單會逼近 SQLite 變數上限；影片刪除以 500/批分段，cascade 扇出
+		// 每段有界，不再單一巨量陳述長時間佔住唯一連線。
+		var videoCount int
+		if err := tx.QueryRow(
+			"SELECT COUNT(*) FROM videos WHERE folder_id = ?", folderID).Scan(&videoCount); err != nil {
 			return err
 		}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
-			videoIDs = append(videoIDs, id)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return err
-		}
-		rows.Close()
-
-		placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(videoIDs)), ", ")
-		if placeholders == "" {
-			placeholders = "NULL"
-		}
-		counts := map[string]any{"video_count": len(videoIDs)}
+		counts := map[string]any{"video_count": videoCount}
 		for _, pair := range [][2]string{
 			{"segment_count", "transcript_segments"},
 			{"version_count", "transcript_versions"},
@@ -216,39 +201,49 @@ func (s *Store) DeleteFolder(ctx context.Context, folderID string, owner *string
 		} {
 			var total int
 			if err := tx.QueryRow(
-				"SELECT COUNT(*) FROM "+pair[1]+" WHERE video_id IN ("+placeholders+")",
-				videoIDs...).Scan(&total); err != nil {
+				"SELECT COUNT(*) FROM "+pair[1]+" WHERE video_id IN (SELECT id FROM videos WHERE folder_id = ?)",
+				folderID).Scan(&total); err != nil {
 				return err
 			}
 			counts[pair[0]] = total
 		}
 		mediaKeys := []any{}
-		if len(videoIDs) > 0 {
-			args := append(append([]any{}, videoIDs...), videoIDs...)
-			rows, err := tx.Query(
-				"SELECT storage_key FROM media_assets WHERE video_id IN ("+placeholders+") "+
-					"UNION SELECT media_key FROM videos WHERE id IN ("+placeholders+")", args...)
-			if err != nil {
-				return err
-			}
-			for rows.Next() {
-				var key sql.NullString
-				if err := rows.Scan(&key); err != nil {
-					rows.Close()
-					return err
-				}
-				if key.Valid && key.String != "" {
-					mediaKeys = append(mediaKeys, key.String)
-				}
-			}
-			if err := rows.Err(); err != nil {
+		rows, err := tx.Query(
+			"SELECT storage_key FROM media_assets WHERE video_id IN (SELECT id FROM videos WHERE folder_id = ?) "+
+				"UNION SELECT media_key FROM videos WHERE folder_id = ?",
+			folderID, folderID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var key sql.NullString
+			if err := rows.Scan(&key); err != nil {
 				rows.Close()
 				return err
 			}
-			rows.Close()
+			if key.Valid && key.String != "" {
+				mediaKeys = append(mediaKeys, key.String)
+			}
 		}
-		if _, err := tx.Exec("DELETE FROM videos WHERE folder_id = ?", folderID); err != nil {
+		if err := rows.Err(); err != nil {
+			rows.Close()
 			return err
+		}
+		rows.Close()
+		for {
+			outcome, err := tx.Exec(
+				"DELETE FROM videos WHERE rowid IN (SELECT rowid FROM videos WHERE folder_id = ? LIMIT 500)",
+				folderID)
+			if err != nil {
+				return err
+			}
+			affected, err := outcome.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if affected < 500 {
+				break
+			}
 		}
 		if _, err := tx.Exec("DELETE FROM folders WHERE id = ?", folderID); err != nil {
 			return err

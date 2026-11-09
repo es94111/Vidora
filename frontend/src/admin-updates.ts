@@ -166,7 +166,12 @@ async function requestDockerUpdate(trigger: HTMLButtonElement, operation: AdminU
     const generation = adminState.generation;
     adminState.updateDeadline = Date.now() + 15 * 60 * 1000;
     clearTimeout(adminState.updateTimer!);
-    const body = operation === "check" ? {} : { confirm: "UPDATE", expected_image_id: previous.latest_image_id };
+    const body = operation === "check" ? {}
+      : bluegreen
+        // The blue-green install binds the confirmation to the image the admin
+        // saw: the server refuses a target that moved in between (審查 C3-3).
+        ? { confirm: "UPDATE", expected_ref: previous.latest_version || "", expected_image_id: previous.latest_image_id || "" }
+        : { confirm: "UPDATE", expected_image_id: previous.latest_image_id };
     let data: AdminUpdateStatus;
     try {
       data = await api(`/api/admin/updates/${operation}`, { method: "POST", body });

@@ -58,7 +58,16 @@ func (s *Service) snapshot(ctx context.Context, target string) error {
 		return err
 	}
 	defer destination.Close()
-	source, err := s.Handle.Conn(ctx)
+	// The backup source is a dedicated read-only connection: holding the app's
+	// single serialized connection for the whole copy would stall every API
+	// request until the copy finishes (審查 B2). A read-only handle cannot
+	// write, so the single-writer check-and-write contract stays intact.
+	reader, err := db.Open(ctx, s.Config.DatabasePath(), s.Key, db.Options{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	source, err := reader.Conn(ctx)
 	if err != nil {
 		return err
 	}
@@ -362,7 +371,11 @@ func (s *Service) Produce(ctx context.Context, actor, id string, settings Settin
 		return nil, s.produceFailed(ctx, actor, id, settings, err, reraise)
 	}
 	if err := s.Retain(record, settings.RetainCount); err != nil {
-		return nil, err
+		// Retention only prunes OLD backups: a pruning failure must not delete
+		// or fail the finished one (審查 C2/#3) — record it and keep going.
+		if s.ErrorID != nil {
+			_, _ = s.ErrorID("backup", s.Redact(err.Error()), actor, "backup.retain")
+		}
 	}
 	return s.Registered(record, id)
 }
@@ -645,6 +658,16 @@ func (s *Service) StartBackup(ctx context.Context, actor string) (*Backup, error
 			s.workerMu.Lock()
 			s.workerBusy = false
 			s.workerMu.Unlock()
+		}()
+		// A panic here would kill the whole process; the stuck "running"
+		// registry row is swept by Recover later (審查 B7).
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				detail := fmt.Sprintf("備份工作發生未預期錯誤：%v", recovered)
+				if s.ErrorID != nil {
+					_, _ = s.ErrorID("backup", s.Redact(detail), actor, "backup.create")
+				}
+			}
 		}()
 		// The build must outlive the request that started it: the caller's
 		// context is cancelled the moment StartBackup answers 202, which

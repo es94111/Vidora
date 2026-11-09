@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -168,8 +169,16 @@ func (c *PlaybackCache) release(sourceID string) {
 
 // encode produces one artifact. The caller owns the pending marker for
 // sourceID; encode always clears it, even on failure.
-func (c *PlaybackCache) encode(sourceID, key string) error {
+func (c *PlaybackCache) encode(sourceID, key string) (err error) {
 	defer c.release(sourceID)
+	// A panic here runs outside any request and would end the process; surface
+	// it as the encode's error instead so Ensure reports a failure (審查 B).
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			log.Printf("影片播放檔編碼發生未預期錯誤：%v", recovered)
+			err = fmt.Errorf("影片播放檔編碼發生未預期錯誤：%v", recovered)
+		}
+	}()
 
 	select {
 	case c.slots <- struct{}{}:

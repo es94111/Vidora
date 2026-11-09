@@ -12,7 +12,7 @@ services:
       vidora-updates: {}
 
   updater:
-    image: ${VIDORA_DOCKER_IMAGE:-es94111/vidora:latest}
+    image: ${VIDORA_DOCKER_IMAGE:?請明確指定 VIDORA_DOCKER_IMAGE（固定標籤或 digest），例如 es94111/vidora:v1.72.0}
     container_name: ${VIDORA_CONTAINER_NAME:-vidora}-updater
     user: "0:0"
     entrypoint: ["/usr/local/bin/vidora-updater"]
@@ -23,7 +23,7 @@ services:
     environment:
       VIDORA_UPDATER_TOKEN: ${VIDORA_UPDATER_TOKEN:?Set a unique updater token in .env}
       VIDORA_UPDATE_CONTAINER: ${VIDORA_CONTAINER_NAME:-vidora}
-      VIDORA_UPDATE_IMAGE: ${VIDORA_DOCKER_IMAGE:-es94111/vidora:latest}
+      VIDORA_UPDATE_IMAGE: ${VIDORA_DOCKER_IMAGE:?請明確指定 VIDORA_DOCKER_IMAGE（固定標籤或 digest）}
       VIDORA_UPDATER_STATE_DIR: /state
       VIDORA_UPDATER_HOST: 0.0.0.0
       VIDORA_UPDATER_PORT: "8080"

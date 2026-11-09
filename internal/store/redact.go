@@ -12,6 +12,7 @@ var secretPatterns = []struct {
 	replacement string
 }{
 	{regexp.MustCompile(`(?i)\b(sk-[a-z0-9][a-z0-9._-]{6,})`), "[已隱藏金鑰]"},
+	{regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`), "[已隱藏金鑰]"},
 	{regexp.MustCompile(`(?i)\b(bearer)\s+[a-z0-9._~+/=-]{8,}`), `${1} [已隱藏]`},
 	{regexp.MustCompile(`(?i)\b(authorization|x-api-key|api[-_]?key|access[-_]?token|refresh[-_]?token|` +
 		`client[-_]?secret|password|passwd|secret|signature)\b(\s*[:=]\s*)([^\s,;&"']+)`), `${1}${2}[已隱藏]`},

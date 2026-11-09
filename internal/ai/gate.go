@@ -35,6 +35,9 @@ type Gate struct {
 	entries map[string]*gateEntry
 }
 
+// maxGateEntries bounds the per-model pacing table (審查 B2-2).
+const maxGateEntries = 256
+
 // gateEntry is one model's queue and accounting.
 type gateEntry struct {
 	// slot serialises pacing decisions in arrival order: a capacity-one
@@ -128,16 +131,53 @@ func (g *Gate) Reset() {
 	g.entries = map[string]*gateEntry{}
 }
 
-// entry returns the key's queue, creating it on first use.
+// entry returns the key's queue, creating it on first use. Model keys come
+// from configuration so growth is normally bounded; the cap plus idle eviction
+// still keeps a key-churn configuration history from growing memory for ever
+// (審查 B2-2).
 func (g *Gate) entry(key string) *gateEntry {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	entry, ok := g.entries[key]
 	if !ok {
+		if len(g.entries) >= maxGateEntries {
+			g.evictOldestLocked()
+		}
 		entry = &gateEntry{slot: make(chan struct{}, 1)}
 		g.entries[key] = entry
 	}
 	return entry
+}
+
+// evictOldestLocked drops the least recently booked entry to make room. An
+// entry with a dispatch in flight is spared when any quieter entry exists:
+// evicting a live queue would split one model's pacing state (審查 B12).
+// Caller holds g.mu.
+func (g *Gate) evictOldestLocked() {
+	pick := func(quietOnly bool) (string, time.Time, bool) {
+		oldestKey := ""
+		var oldest time.Time
+		found := false
+		for key, entry := range g.entries {
+			entry.mu.Lock()
+			last := entry.last
+			entry.mu.Unlock()
+			if quietOnly && len(entry.slot) > 0 {
+				continue
+			}
+			if !found || last.Before(oldest) {
+				oldestKey, oldest, found = key, last, true
+			}
+		}
+		return oldestKey, oldest, found
+	}
+	oldestKey, _, found := pick(true)
+	if !found {
+		oldestKey, _, found = pick(false)
+	}
+	if found {
+		delete(g.entries, oldestKey)
+	}
 }
 
 // waitLocked is how long this entry must hold back the next dispatch: until

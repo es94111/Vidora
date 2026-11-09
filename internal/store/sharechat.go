@@ -27,7 +27,13 @@ func ShareViewerKey(email string) string {
 	if normalized == "" {
 		return ""
 	}
-	secret := strings.TrimSpace(os.Getenv("VIDORA_SESSION_SECRET"))
+	// VIDORA_SHARE_LINK_SECRET (審查 C3-4) keeps viewer-memory keys in the
+	// share-link domain, falling back to the session secret so existing
+	// deployments keep their keys.
+	secret := strings.TrimSpace(os.Getenv("VIDORA_SHARE_LINK_SECRET"))
+	if secret == "" {
+		secret = strings.TrimSpace(os.Getenv("VIDORA_SESSION_SECRET"))
+	}
 	if secret == "" {
 		secret = "vidora-local-share-viewer"
 	}

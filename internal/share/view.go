@@ -156,15 +156,30 @@ func (s *Service) OpenView(ctx context.Context, token string, payload map[string
 			return err
 		}
 		// Retain the audit window the owner UI promises, and nothing older.
-		if _, err := tx.ExecContext(ctx,
-			"DELETE FROM share_views WHERE created_at < ? AND expires_at <= ?",
-			now-int64(HistoryDays)*86400, now); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx,
-			"DELETE FROM share_daily_views WHERE day < ?",
-			dayKey(now-int64(HistoryDays-1)*86400)); err != nil {
-			return err
+		// 讀取熱路徑上的 sweep 一律分批（第 7 輪爆炸 #2）：單一巨量 DELETE 會
+		// 長時間佔住唯一連線。
+		for _, sweep := range []struct {
+			table, condition string
+			args             []any
+		}{
+			{"share_views", "created_at < ? AND expires_at <= ?", []any{now - int64(HistoryDays)*86400, now}},
+			{"share_daily_views", "day < ?", []any{dayKey(now - int64(HistoryDays-1)*86400)}},
+		} {
+			for {
+				outcome, err := tx.ExecContext(ctx,
+					"DELETE FROM "+sweep.table+" WHERE rowid IN (SELECT rowid FROM "+sweep.table+" WHERE "+sweep.condition+" LIMIT 2000)",
+					sweep.args...)
+				if err != nil {
+					return err
+				}
+				affected, err := outcome.RowsAffected()
+				if err != nil {
+					return err
+				}
+				if affected < 2000 {
+					break
+				}
+			}
 		}
 		granted = live
 		return nil
@@ -471,7 +486,11 @@ func (s *Service) accessLimit(ctx context.Context, shareID, client string, prote
 }
 
 // limits charges every bucket or none, so a request rejected by one bucket never
-// consumes the others' budget.
+// consumes the others' budget. The budget itself is a weighted sliding window:
+// the current bucket counts in full and the previous one pro rata to its
+// remaining time. That closes the fixed-window edge where a burst right before
+// a bucket change plus one right after briefly doubles the allowance (review
+// 低風險 #15).
 func (s *Service) limits(ctx context.Context, entries []rateEntry) error {
 	now := s.now()
 	blocked := false
@@ -484,13 +503,21 @@ func (s *Service) limits(ctx context.Context, entries []rateEntry) error {
 		for index, entry := range entries {
 			bucket := now / entry.Seconds
 			keys[index] = macValue(secret(), fmt.Sprintf("rate:%s:%d", entry.Scope, bucket))
-			expiries[index] = (bucket + 1) * entry.Seconds
-			current, found, err := queryOne(ctx, tx,
-				"SELECT count FROM share_rate_limits WHERE key_hash = ?", keys[index])
+			// Retain the row one extra window so the previous bucket is still
+			// visible to the estimate after the sweep above.
+			expiries[index] = (bucket + 2) * entry.Seconds
+			used, err := bucketCount(ctx, tx, keys[index])
 			if err != nil {
 				return err
 			}
-			if found && intOf(current["count"]) >= entry.Maximum {
+			previous, err := bucketCount(ctx, tx,
+				macValue(secret(), fmt.Sprintf("rate:%s:%d", entry.Scope, bucket-1)))
+			if err != nil {
+				return err
+			}
+			elapsed := now - bucket*entry.Seconds
+			weighted := float64(previous) * float64(entry.Seconds-elapsed) / float64(entry.Seconds)
+			if float64(used)+weighted+1 > float64(entry.Maximum) {
 				blocked = true
 			}
 		}
@@ -513,6 +540,16 @@ func (s *Service) limits(ctx context.Context, entries []rateEntry) error {
 		return newError(StatusTooMany, "嘗試次數過多，請稍後再試。")
 	}
 	return nil
+}
+
+// bucketCount reads one rate bucket's counter, 0 when the bucket has no row.
+func bucketCount(ctx context.Context, tx *sql.Tx, key string) (int64, error) {
+	row, found, err := queryOne(ctx, tx,
+		"SELECT count FROM share_rate_limits WHERE key_hash = ?", key)
+	if err != nil || !found {
+		return 0, err
+	}
+	return intOf(row["count"]), nil
 }
 
 // encodeIdentity renders the identity payload with the compact separators Python

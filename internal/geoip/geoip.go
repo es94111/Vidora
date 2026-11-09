@@ -174,13 +174,24 @@ func (l *Locator) Prune(ctx context.Context, days int) (int64, error) {
 	if l.db == nil {
 		return 0, nil
 	}
-	result, err := l.db.ExecContext(ctx,
-		"DELETE FROM geoip_cache WHERE julianday(fetched_at, 'unixepoch') < julianday('now', ?)",
-		fmt.Sprintf("-%d days", days))
-	if err != nil {
-		return 0, err
+	// 分批刪除（審查 B1）：單一長寫交易會佔住全站唯一的資料庫連線。
+	total := 0
+	for {
+		result, err := l.db.ExecContext(ctx,
+			"DELETE FROM geoip_cache WHERE rowid IN (SELECT rowid FROM geoip_cache WHERE fetched_at < CAST(strftime('%s', 'now', ?) AS INTEGER) LIMIT 2000)",
+			fmt.Sprintf("-%d days", days))
+		if err != nil {
+			return int64(total), err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return int64(total), err
+		}
+		total += int(affected)
+		if affected < 2000 {
+			return int64(total), nil
+		}
 	}
-	return result.RowsAffected()
 }
 
 // publicAddress returns the compressed address for a routable IP, or "" for

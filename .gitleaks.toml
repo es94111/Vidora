@@ -6,6 +6,7 @@ description = "The test suite contains fake provider credentials used to exercis
 paths = [
   '''tests/''',
   '''scripts/export_.*\.py''',
+  '''scripts/check-compose\.sh''',
   '''internal/.*_test\.go''',
   '''internal/.*/testdata/''',
 ]

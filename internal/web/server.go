@@ -705,7 +705,7 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 				errorID := newErrorID()
 				s.logger.Error("請求處理發生未預期錯誤",
 					"method", r.Method,
-					"path", r.URL.Path,
+					"path", store.Redact(r.URL.Path),
 					"error_id", errorID,
 					"panic", fmt.Sprint(recovered),
 					"stack", string(debug.Stack()),
@@ -717,10 +717,11 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 					})
 				}
 			}
-			// Log the path only: query strings can carry share tokens.
+			// Log the path only (query strings can carry share tokens) and
+			// redacted: the /s/<token> segment is a share bearer credential.
 			s.logger.Info("request",
 				"method", r.Method,
-				"path", r.URL.Path,
+				"path", store.Redact(r.URL.Path),
 				"status", recorder.statusCode(),
 				"bytes", recorder.bytes,
 				"duration", time.Since(started).Round(time.Microsecond).String(),

@@ -101,14 +101,14 @@ func (s *Store) ListUploadSessions(ctx context.Context, videoID, owner string) (
 // ListActiveUploadSessions returns every active session.
 func (s *Store) ListActiveUploadSessions(ctx context.Context) ([]UploadRecord, error) {
 	return s.listUploads(ctx,
-		"SELECT "+uploadColumns+" FROM upload_sessions WHERE state = ? ORDER BY created_at, id",
+		"SELECT "+uploadColumns+" FROM upload_sessions WHERE state = ? ORDER BY created_at, id LIMIT 5000",
 		UploadStateActive)
 }
 
 // ListExpiredUploadSessions returns rows (any state) whose expiry has passed.
 func (s *Store) ListExpiredUploadSessions(ctx context.Context, now time.Time) ([]UploadRecord, error) {
 	return s.listUploads(ctx,
-		"SELECT "+uploadColumns+" FROM upload_sessions WHERE expires_at <= ? ORDER BY id",
+		"SELECT "+uploadColumns+" FROM upload_sessions WHERE expires_at <= ? ORDER BY id LIMIT 5000",
 		FormatTimestamp(now))
 }
 
@@ -116,7 +116,7 @@ func (s *Store) ListExpiredUploadSessions(ctx context.Context, now time.Time) ([
 // temp files before dropping the rows.
 func (s *Store) ListAllUploadSessions(ctx context.Context) ([]UploadRecord, error) {
 	return s.listUploads(ctx,
-		"SELECT "+uploadColumns+" FROM upload_sessions ORDER BY created_at, id")
+		"SELECT "+uploadColumns+" FROM upload_sessions ORDER BY created_at, id LIMIT 5000")
 }
 
 func (s *Store) listUploads(ctx context.Context, query string, args ...any) ([]UploadRecord, error) {

@@ -559,25 +559,42 @@ func CheckDB(ctx context.Context, path string, key []byte, schema *int) (int, []
 }
 
 func references(ctx context.Context, handle *sql.DB) ([]string, error) {
-	rows, err := handle.QueryContext(ctx,
-		"SELECT media_key FROM videos WHERE media_key IS NOT NULL AND media_key != '' "+
-			"UNION SELECT assets.storage_key FROM media_assets AS assets "+
-			"JOIN videos ON videos.id = assets.video_id "+
-			"WHERE assets.storage_key != '' AND assets.retired_at IS NULL")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+	// 兩個來源各自 keyset 分批（第 9 輪爆炸 #1）：單一 UNION 查詢會把整批
+	// 結果物化在 SQLite 暫存並長時間佔住唯一連線；改為 5000 鍵/批讀取後再合流。
 	seen := map[string]bool{}
-	for rows.Next() {
-		var value string
-		if err := rows.Scan(&value); err != nil {
-			return nil, err
+	for _, query := range []string{
+		"SELECT media_key FROM videos WHERE media_key IS NOT NULL AND media_key != '' " +
+			"AND media_key > ? ORDER BY media_key LIMIT 5000",
+		"SELECT assets.storage_key FROM media_assets AS assets JOIN videos ON videos.id = assets.video_id " +
+			"WHERE assets.storage_key != '' AND assets.retired_at IS NULL AND assets.storage_key > ? " +
+			"ORDER BY assets.storage_key LIMIT 5000",
+	} {
+		last := ""
+		for {
+			rows, err := handle.QueryContext(ctx, query, last)
+			if err != nil {
+				return nil, err
+			}
+			batch := 0
+			for rows.Next() {
+				var value string
+				if err := rows.Scan(&value); err != nil {
+					rows.Close()
+					return nil, err
+				}
+				seen[value] = true
+				last = value
+				batch++
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			rows.Close()
+			if batch < 5000 {
+				break
+			}
 		}
-		seen[value] = true
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	result := make([]string, 0, len(seen))
 	for value := range seen {

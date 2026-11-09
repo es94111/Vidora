@@ -108,11 +108,15 @@ func (s *Store) ReorderFolderVideos(ctx context.Context, folderID string, videoI
 			return validationf("找不到使用中的資料夾。")
 		}
 		current := make([]folderOrderRow, 0, 16)
-		rows, err := tx.Query("SELECT id, owner FROM videos WHERE folder_id = ?", folderID)
+		rows, err := tx.Query("SELECT id, owner FROM videos WHERE folder_id = ? LIMIT 10001", folderID)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
+			if len(current) >= 10000 {
+				rows.Close()
+				return validationf("資料夾影片數過多，無法一次重新排序。")
+			}
 			var row folderOrderRow
 			if err := rows.Scan(&row.ID, &row.Owner); err != nil {
 				rows.Close()

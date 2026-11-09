@@ -226,7 +226,7 @@ func send(client Doer, request *http.Request, timeoutSeconds float64) (HTTPRespo
 		return HTTPResponse{}, err
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(response.Body)
+	body, err := io.ReadAll(io.LimitReader(response.Body, 32<<20))
 	if err != nil {
 		return HTTPResponse{}, err
 	}
