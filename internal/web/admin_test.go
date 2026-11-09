@@ -20,6 +20,7 @@ import (
 	"github.com/es94111/vidora/internal/auth"
 	"github.com/es94111/vidora/internal/costs"
 	"github.com/es94111/vidora/internal/db"
+	"github.com/es94111/vidora/internal/limits"
 	"github.com/es94111/vidora/internal/pricing"
 	"github.com/es94111/vidora/internal/quality"
 	"github.com/es94111/vidora/internal/search"
@@ -427,5 +428,75 @@ func TestAdminMembershipAndAlertSettings(t *testing.T) {
 	}
 	if settings["enabled"] != false {
 		t.Fatalf("alerts = %v", settings)
+	}
+}
+
+func TestAdminModelLimitsRoundTrip(t *testing.T) {
+	server, manager, service := adminTestServer(t)
+	catalog := limits.New(filepath.Join(t.TempDir(), limits.FileName))
+	document, err := limits.Parse(`{
+      "schema_version": 1,
+      "providers": [
+        {
+          "id": "openai",
+          "name": "OpenAI",
+          "tiers": [{"id": "build", "name": "Build"}],
+          "models": [
+            {"id": "gpt-5.5", "match": ["gpt-5.5*"], "limits": {"build": {"rpm": 5000}}}
+          ]
+        }
+      ]
+    }`)
+	if err != nil {
+		t.Fatalf("fixture must parse: %v", err)
+	}
+	if err := catalog.Save(document); err != nil {
+		t.Fatalf("seed catalog: %v", err)
+	}
+	service.Limits = catalog
+
+	cookie := signedIn(t, manager, adminTestStaff)
+	recorder := adminRequest(t, server, http.MethodGet, "/api/admin/model-limits", cookie, "", nil)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("read status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if payload["path"] != catalog.Path {
+		t.Fatalf("path = %v, want %s", payload["path"], catalog.Path)
+	}
+	if _, ok := payload["document"].(map[string]any); !ok {
+		t.Fatalf("document = %T", payload["document"])
+	}
+
+	// Unknown fields fail validation and the file keeps its content.
+	recorder = adminRequest(t, server, http.MethodPut, "/api/admin/model-limits", cookie,
+		"application/json", map[string]any{"document": map[string]any{
+			"schema_version": 1, "bogus": true, "providers": []any{},
+		}})
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("invalid status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+
+	recorder = adminRequest(t, server, http.MethodPut, "/api/admin/model-limits", cookie,
+		"application/json", map[string]any{"document": map[string]any{
+			"schema_version": 1,
+			"providers": []any{map[string]any{
+				"id": "google", "name": "Google",
+				"tiers": []any{map[string]any{"id": "paid", "name": "付費層"}},
+				"models": []any{map[string]any{
+					"id": "gemini-3", "match": []any{"gemini-3*"},
+					"limits": map[string]any{"paid": map[string]any{"rpm": 360, "tpm": 4000000, "rpd": 14400}},
+				}},
+			}},
+		}})
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("save status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	entry := service.Limits.Resolve("gemini-3.1-flash", "chat", "google:paid")
+	if !entry.Found || entry.Limits.RPM == nil || *entry.Limits.RPM != 360 {
+		t.Fatalf("resolve after save = %+v", entry)
 	}
 }

@@ -24,3 +24,15 @@ func TestPublicServicesAcceptsMapItems(t *testing.T) {
 		t.Fatalf("base_url must be trimmed for non-admins: %v", item)
 	}
 }
+
+// TestModelLimitsEndpointCapability pins the admin catalog routes to the AI
+// service capabilities: reading the catalog needs services.read, writing it
+// needs services.write.
+func TestModelLimitsEndpointCapability(t *testing.T) {
+	if got := EndpointCapability("GET", "model-limits"); got != "services.read" {
+		t.Fatalf("GET model-limits capability = %q", got)
+	}
+	if got := EndpointCapability("PUT", "model-limits"); got != "services.write" {
+		t.Fatalf("PUT model-limits capability = %q", got)
+	}
+}

@@ -181,6 +181,9 @@ func EndpointCapability(method, suffix string) string {
 		if suffix == "pricing/catalog" {
 			return "pricing.read"
 		}
+		if suffix == "model-limits" {
+			return "services.read"
+		}
 		if jobLogsPattern.MatchString(suffix) {
 			return "jobs.read"
 		}
@@ -235,6 +238,9 @@ func EndpointCapability(method, suffix string) string {
 	case "PUT":
 		if settingsSuffixes[suffix] {
 			return "settings.write"
+		}
+		if suffix == "model-limits" {
+			return "services.write"
 		}
 		if suffix == "budgets" {
 			return "budgets.write"

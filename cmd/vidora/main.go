@@ -36,6 +36,7 @@ import (
 	"github.com/es94111/vidora/internal/gdrive"
 	"github.com/es94111/vidora/internal/geoip"
 	"github.com/es94111/vidora/internal/jobs"
+	"github.com/es94111/vidora/internal/limits"
 	"github.com/es94111/vidora/internal/mcperrors"
 	"github.com/es94111/vidora/internal/media"
 	"github.com/es94111/vidora/internal/pricing"
@@ -143,6 +144,11 @@ func run() error {
 		options.Uploads = uploads
 		pricingService := &pricing.Service{DB: handle, Store: storeHandle}
 		adminService := admin.NewService(storeHandle, nil)
+		limitsCatalog := limits.New(limits.DefaultPath(os.Getenv, conf.DataDir))
+		if err := limitsCatalog.Ensure(); err != nil {
+			logger.Warn("無法建立 AI 限額目錄檔案（服務將沿用各自的 RPM／TPM／RPD）", "error", err)
+		}
+		adminService.Limits = limitsCatalog
 		if gates.syncUsers {
 			if err := adminService.SyncUsers(ctx); err != nil {
 				return fmt.Errorf("無法同步管理員帳號：%w", err)

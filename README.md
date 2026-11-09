@@ -143,6 +143,26 @@ vidora-archive encrypt-storage archive /isolated/old-backup.zip /isolated/conver
 - **排隊節流（RPM／TPM）**：同一模型的對話與轉錄呼叫進入 FIFO 佇列，以固定間隔（60／RPM 秒）依序送出；超過速率的請求排隊等待，不會同時大量呼叫。TPM 依供應商回報的 token 用量計算最近 60 秒視窗，接近上限時新請求排隊等待（單一在途請求可能在自身用量回報前通過）。佇列等待隨工作取消而中止；等待不計入呼叫逾時。此為單一服務程序內的節流，重啟後計數歸零，多副本部署各自獨立。
 - **RPD 僅提醒不攔截**：服務清單顯示今日請求數與 RPD 對照，今日數達 RPD 時標示「已達 RPD 額度，僅提醒」；不會拒絕任何呼叫。今日請求數以排隊閘門的記憶體計數為準（本地日界線），服務程序重啟後歸零。
 
+### AI 限額目錄（RPM／TPM／RPD 結構化文件與付費等級）
+
+RPM／TPM／RPD 的參考數值不寫死在程式碼裡，而是存於一份**結構化 JSON 文件**（`schema_version: 1`）：預設路徑 `<資料目錄>/ai-model-limits.json`（Docker 即 `./data/ai-model-limits.json`），可用 `VIDORA_AI_MODEL_LIMITS_FILE` 指定其他路徑。檔案不存在時由內建範本（`internal/limits/seed.json`，本身也是一份可讀的結構化資源）建立一份，之後以使用者的檔案為準——直接編輯該檔（重啟或重新整理生效），或在「管理後台 → AI 服務管理」最上方的「AI 限額目錄」直接修改並儲存（`GET`／`PUT /api/admin/model-limits`，寫回同一檔案並記入管理稽核；上限 1 MiB）。
+
+文件結構為 `providers[] → tiers[]（付費等級）＋ models[] → limits{等級: {rpm, tpm, rpd}}`，每列可附 `source`（原廠文件網址與取得日期）與備註。數值語意：**`null`＝原廠未公布**、**`0`＝明示不限制**、正整數＝公布的額度；模型以 `id` 精確對應服務或 `match` 萬用字元樣式（大小寫不敏感、`*` 任意字元，樣式越長越優先）對應服務的模型名稱，`kind` 可限縮 chat／transcription。驗證會拒絕未知欄位、重複 ID、引用未宣告的付費等級與超出範圍（RPM ≤ 1,000,000、TPM／RPD ≤ 1,000,000,000）的數值；檔案解析失敗時沿用最後一次成功內容並顯示錯誤，不會覆蓋使用者檔案。
+
+每個自訂 AI 服務可綁定一個**付費等級**（`limits_tier`，migration 53，`provider:tier` 格式）或選「自訂」：
+
+- **付費等級**：每次呼叫即時從目錄解析該模型該等級的 RPM／TPM／RPD；改選等級或修改目錄檔案後**下一次呼叫即生效**。目錄未公布（`null`）的項目沿用服務自身的 rpm／tpm／rpd 欄位；目錄沒有符合該模型的項目時整體回退自訂值（服務清單會標示）。編輯表單會顯示目錄真值並鎖定三個欄位；切換回「自訂」時帶入剛才的目錄數值供微調（超過手動欄位上限 10000 RPM 的數值只顯示、不寫入欄位——該數值仍由等級解析生效）。
+- **自訂**（預設，與既有行為相同）：完全使用服務自身的 rpm／tpm／rpd 欄位（0 代表不限制，欄位上限 10000／1000000000／1000000000）。
+
+數值來源與查證（2026-11-09 取得）：
+
+- **https://models.dev/ 已查證沒有 RPM／TPM／RPD 資料**（僅有定價與 context／output 上限），故目錄一律以各原廠官方文件為準，每列 `source` 記錄來源網址與取得日期。
+- **OpenAI**（Free／Build／Launch／Grow，依累計購買點數）與 **Anthropic**（Evaluation／Start／Build／Scale／Custom）：各模型每級距表。Anthropic 的 token 額度分 ITPM（未快取輸入）與 OTPM（輸出）兩個桶，目錄的 `tpm` 欄採 ITPM、OTPM 記錄於備註；OpenAI／Anthropic 均未公布 RPD（`rpd: null`）。OpenAI 長上下文（>272K／>128K 輸入）另有較低限額，記錄於模型備註。
+- **Google Gemini（AI Studio）**（Free／Tier 1／Tier 2／Tier 3）：官方已不在文件公布各模型 RPM／TPM／RPD（僅顯示於需登入的 AI Studio Rate limits 頁面），目錄保留各系列佔位列並附說明，請登入儀表板查看您專案的實際數值後填入；官方仍有公布的 Gemini Omni Flash 每模型表已收錄。
+- **Azure AI Speech**（Free F0／Standard S0）：語音轉文字（快速＋批次共用 600 RPM）、即時語音轉文字（官方為**並行上限** 100／1，非速率，故 RPM 欄留空並以備註記錄）、即時／批次 TTS、Voice Live 等；配額以每 Azure Speech 資源計算，無每日上限。
+
+新增供應商、模型或調整任何數值只需編輯這份文件（或後台目錄編輯）；不需要改程式碼。等級選擇器與服務清單的有效值即時反映目前目錄內容。
+
 ### AI 備援服務與自動切換
 
 「AI 服務管理」中每個自訂服務都可指定一個同類型的**備援服務**（`backup_id`，migration 51）；備援服務本身可再指定備援、依序形成切換鏈，但不可形成循環（A 備援 B、B 備援 A 會被拒絕）。綁定透過既有 `POST`／`PUT /api/admin/services` 的 `backup_id` 欄位送出（可省略，省略時沿用原值；空字串清除綁定；只能指向同類型的既有自訂服務），更新寫入管理稽核並對下一次呼叫生效。刪除服務時，其他服務對它的備援綁定會自動清除。

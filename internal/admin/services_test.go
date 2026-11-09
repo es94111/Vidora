@@ -308,7 +308,7 @@ func TestSaveServiceValidation(t *testing.T) {
 	if len(audits) != 2 {
 		t.Fatalf("audits = %v", audits)
 	}
-	if audits[0]["detail"] != `{"kind": "chat", "protocol": "auto", "enabled": true, "is_default": true, "key_id": "environment:chat", "backup_id": "", "retry_count": 3, "retry_wait_seconds": 30, "rpm": 0, "tpm": 0, "rpd": 0}` {
+	if audits[0]["detail"] != `{"kind": "chat", "protocol": "auto", "enabled": true, "is_default": true, "key_id": "environment:chat", "backup_id": "", "retry_count": 3, "retry_wait_seconds": 30, "rpm": 0, "tpm": 0, "rpd": 0, "limits_tier": ""}` {
 		t.Fatalf("audit detail = %v", audits[0]["detail"])
 	}
 }
