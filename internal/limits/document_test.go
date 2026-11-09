@@ -75,6 +75,19 @@ func TestParseRejectsBadDocuments(t *testing.T) {
 		{"duplicate model id", wrap(tier, model+", "+model)},
 		{"bad kind", wrap(tier, `{"id": "gpt-5.5", "kind": "embedding", "limits": {"build": {}}}`)},
 		{"control char in note", wrap(tier, `{"id": "gpt-5.5", "note": "bad\u0007note", "limits": {"build": {}}}`)},
+		{"trailing content", valid + ` {}`},
+		{"trailing garbage", valid + ` trailing`},
+		{"second document", valid + "\n" + valid},
+		{"duplicate provider id", `{
+      "schema_version": 1,
+      "providers": [
+        {"id": "openai", "name": "A", "tiers": [], "models": []},
+        {"id": "openai", "name": "B", "tiers": [], "models": []}
+      ]
+    }`},
+		{"javascript docs url", strings.Replace(valid, `"name": "OpenAI"`, `"name": "OpenAI", "docs": "javascript:alert(1)"`, 1)},
+		{"javascript source url", wrap(tier, `{"id": "gpt-5.5", "limits": {"build": {}}, "source": {"url": "javascript:alert(1)"}}`)},
+		{"data source url", wrap(tier, `{"id": "gpt-5.5", "limits": {"build": {}}, "source": {"url": "data:text/html,x"}}`)},
 	}
 	for _, item := range cases {
 		if _, err := Parse(item.text); err == nil {

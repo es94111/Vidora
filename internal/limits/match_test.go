@@ -21,6 +21,14 @@ func TestMatchPattern(t *testing.T) {
 		{"", "gpt-5.5", false},
 		{"a*b*c", "axxbyyc", true},
 		{"a*b*c", "axxc", false},
+		// The trailing literal may also occur earlier in the name: the
+		// pattern still has to anchor at the end.
+		{"*3", "llama-3.3", true},
+		{"*mini", "mini-mini", true},
+		{"a*a", "aXaa", true},
+		{"a*a", "aXab", false},
+		{"x*", "", false},
+		{"**", "anything", true},
 	}
 	for _, item := range cases {
 		if got := matchPattern(item.pattern, item.name); got != item.want {

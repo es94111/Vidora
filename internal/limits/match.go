@@ -3,37 +3,37 @@ package limits
 import "strings"
 
 // matchPattern reports whether a service's model name matches one catalog
-// pattern: case-insensitive, with "*" standing for any run of characters.
+// pattern: case-insensitive, with "*" standing for any run of characters. The
+// classic linear wildcard walk (star plus backtrack mark) matches the whole
+// name, so a trailing literal that also occurs earlier still anchors at the
+// end ("*3" matches "llama-3.3").
 func matchPattern(pattern, name string) bool {
 	pattern = strings.ToLower(strings.TrimSpace(pattern))
 	name = strings.ToLower(strings.TrimSpace(name))
 	if pattern == "" {
 		return false
 	}
-	if pattern == "*" {
-		return true
-	}
-	parts := strings.Split(pattern, "*")
-	// The pattern must start and end with its first/last literal parts when
-	// those parts are not adjacent to a wildcard edge.
-	index := 0
-	for position, part := range parts {
-		if part == "" {
-			continue
-		}
-		at := strings.Index(name[index:], part)
-		if at < 0 {
-			return false
-		}
-		if position == 0 && at != 0 && !strings.HasPrefix(pattern, "*") {
-			return false
-		}
-		index += at + len(part)
-		if position == len(parts)-1 && !strings.HasSuffix(pattern, "*") && index != len(name) {
+	star, mark := -1, 0
+	i, j := 0, 0
+	for j < len(name) {
+		switch {
+		case i < len(pattern) && pattern[i] == name[j]:
+			i++
+			j++
+		case i < len(pattern) && pattern[i] == '*':
+			star, mark = i, j
+			i++
+		case star >= 0:
+			mark++
+			i, j = star+1, mark
+		default:
 			return false
 		}
 	}
-	return true
+	for i < len(pattern) && pattern[i] == '*' {
+		i++
+	}
+	return i == len(pattern)
 }
 
 // patternScore ranks matching patterns by specificity: the count of literal

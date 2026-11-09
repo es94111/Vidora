@@ -7,7 +7,9 @@ package limits
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/es94111/vidora/internal/textlayout"
@@ -169,6 +171,23 @@ func idValue(text, name string) (string, error) {
 	return value, nil
 }
 
+// urlValue validates a documentation link: only plain http(s) URLs may render
+// as clickable anchors in the administrator interface.
+func urlValue(text, name string) (string, error) {
+	value, err := label(text, name, 2000, false)
+	if err != nil {
+		return "", err
+	}
+	if value == "" {
+		return value, nil
+	}
+	lowered := strings.ToLower(value)
+	if !strings.HasPrefix(lowered, "http://") && !strings.HasPrefix(lowered, "https://") {
+		return "", invalid(fmt.Sprintf("限額目錄的%s必須是 http:// 或 https:// 網址。", name))
+	}
+	return value, nil
+}
+
 // Parse decodes and validates one catalog document.
 func Parse(text string) (*Document, error) {
 	decoder := json.NewDecoder(strings.NewReader(strings.TrimPrefix(text, "\ufeff")))
@@ -176,6 +195,13 @@ func Parse(text string) (*Document, error) {
 	var document Document
 	if err := decoder.Decode(&document); err != nil {
 		return nil, invalid("限額目錄不是格式正確的 JSON（欄位名稱無法識別也會被拒絕）。")
+	}
+	// One document per file: trailing content means a botched paste or a
+	// leftover fragment, and silently keeping only the first value would
+	// discard the operator's edit without a trace.
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, invalid("限額目錄檔尾有多餘內容；一份檔案只能有一個 JSON 物件。")
 	}
 	if document.SchemaVersion != SchemaVersion {
 		return nil, invalid(fmt.Sprintf("限額目錄的 schema_version 必須是 %d。", SchemaVersion))
@@ -189,11 +215,18 @@ func Parse(text string) (*Document, error) {
 	if len(document.Providers) > MaxProviders {
 		return nil, invalid("限額目錄的供應商數量過多。")
 	}
+	providers := map[string]bool{}
 	for providerIndex := range document.Providers {
 		provider := &document.Providers[providerIndex]
 		if err := validateProvider(provider); err != nil {
 			return nil, err
 		}
+		// Duplicate provider IDs would make every lookup inert for the second
+		// block (Resolve and HasTier dispatch to the first match only).
+		if providers[provider.ID] {
+			return nil, invalid(fmt.Sprintf("限額目錄有重複的供應商 ID「%s」。", provider.ID))
+		}
+		providers[provider.ID] = true
 	}
 	return &document, nil
 }
@@ -206,7 +239,7 @@ func validateProvider(provider *Provider) error {
 	if provider.Name, err = label(provider.Name, "供應商名稱", 120, true); err != nil {
 		return err
 	}
-	if provider.Docs, err = label(provider.Docs, "供應商文件網址", 2000, false); err != nil {
+	if provider.Docs, err = urlValue(provider.Docs, "供應商文件網址"); err != nil {
 		return err
 	}
 	if len(provider.Tiers) > MaxTiers {
@@ -263,8 +296,11 @@ func validateProvider(provider *Provider) error {
 			return err
 		}
 		if model.Source != nil {
-			if model.Source.URL, err = label(model.Source.URL, "資料來源網址", 2000, true); err != nil {
+			if model.Source.URL, err = urlValue(model.Source.URL, "資料來源網址"); err != nil {
 				return err
+			}
+			if model.Source.URL == "" {
+				return invalid("限額目錄的資料來源缺少網址。")
 			}
 			if model.Source.Retrieved, err = label(model.Source.Retrieved, "資料取得日期", 40, false); err != nil {
 				return err

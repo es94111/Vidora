@@ -2418,24 +2418,27 @@ async function allServices() {
 }
 
 // limitsMatchPattern mirrors internal/limits matching: case-insensitive, with
-// "*" standing for any run of characters.
+// "*" standing for any run of characters. The classic linear wildcard walk
+// (star plus backtrack mark) anchors the whole name, matching the Go side.
 function limitsMatchPattern(pattern: string, name: string): boolean {
   pattern = pattern.trim().toLowerCase();
   name = name.trim().toLowerCase();
   if (!pattern) return false;
-  if (pattern === "*") return true;
-  const parts = pattern.split("*");
-  let index = 0;
-  for (let position = 0; position < parts.length; position += 1) {
-    const part = parts[position];
-    if (!part) continue;
-    const at = name.indexOf(part, index);
-    if (at < 0) return false;
-    if (position === 0 && at !== 0 && !pattern.startsWith("*")) return false;
-    index = at + part.length;
-    if (position === parts.length - 1 && !pattern.endsWith("*") && index !== name.length) return false;
+  let star = -1;
+  let mark = 0;
+  let i = 0;
+  let j = 0;
+  while (j < name.length) {
+    if (i < pattern.length && pattern[i] === name[j]) {
+      i += 1; j += 1;
+    } else if (i < pattern.length && pattern[i] === "*") {
+      star = i; mark = j; i += 1;
+    } else if (star >= 0) {
+      mark += 1; i = star + 1; j = mark;
+    } else return false;
   }
-  return true;
+  while (i < pattern.length && pattern[i] === "*") i += 1;
+  return i === pattern.length;
 }
 
 function limitsPatternScore(pattern: string): number {
@@ -2596,7 +2599,11 @@ function renderModelLimitsCatalog(catalog: AdminLimitsCatalog) {
   return panel;
 }
 
+// limitsAnchor renders a catalog link. The server validates catalog URLs as
+// http(s)-only, but a hand-edited file is data at render time too, so anything
+// else degrades to plain text instead of an anchor.
 function limitsAnchor(url: string, label: string) {
+  if (!/^https?:\/\//i.test(url)) return element("span", "", label);
   const anchor = element("a", "", label);
   anchor.href = url;
   anchor.target = "_blank";
