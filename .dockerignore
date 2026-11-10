@@ -6,6 +6,6 @@ data
 **/node_modules
 # Build outputs never travel into the image: the frontend stage compiles both
 # bundles (legacy tsc + Vite publish) in a clean context.
-.build
+**/.build
 static/*.js
 static/vue
