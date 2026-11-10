@@ -11,7 +11,7 @@ import AdminTable from "../AdminTable.vue";
 import { usePanelContext, payloadOf } from "../../panel";
 import { kindLabel, number, protocolLabel, serviceCallLimits, sourceLabel } from "../../format";
 import { badge, cellLines, type AdminCellModel, type AdminTableModel } from "../../rowModel";
-import type { AdminOverviewData, AdminServiceRow } from "../types";
+import type { AdminOverviewData, AdminServiceRow } from "../../types";
 
 const { store, navigate } = usePanelContext();
 

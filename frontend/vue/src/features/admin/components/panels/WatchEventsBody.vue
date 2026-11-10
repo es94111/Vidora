@@ -12,7 +12,7 @@ import AdminTable from "../AdminTable.vue";
 import { usePanelContext } from "../../panel";
 import { activitySeconds, number } from "../../format";
 import type { AdminTableModel } from "../../rowModel";
-import type { AdminActivityEvent } from "../types";
+import type { AdminActivityEvent } from "../../types";
 
 const props = defineProps<{
   activityId: string;

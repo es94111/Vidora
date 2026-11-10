@@ -7,7 +7,7 @@
 import { onBeforeUnmount, ref, type Ref } from "vue";
 import { usePanelContext } from "../../panel";
 import { number } from "../../format";
-import type { AdminJobLogRow } from "../types";
+import type { AdminJobLogRow } from "../../types";
 
 const props = defineProps<{
   jobId: string;

@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -183,6 +184,10 @@ describe("viewer copy dynamic check — workspace page with open panels (W07)", 
       currentSubtitleRevision: null,
       segmentCount: 1,
       playerMedia: { videoId: "aaaaaaaa-1111-4222-8333-aaaaaaaaaaaa", mediaKey: "key-a", playback: null },
+      segments: [],
+      translationCues: [],
+      settings: { values: {}, captionFormat: null, captionMode: null, captionLanguageOverride: null, glossary: [] },
+      language: { mode: null, ids: [], detected: null, detectedLabel: null, mismatch: false },
     };
     store.activeFolders = [{
       id: "f-1", name: "課程", archived: false, videoCount: 1,

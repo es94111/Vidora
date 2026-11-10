@@ -77,7 +77,7 @@ onBeforeUnmount(() => {
       <p class="login-error" id="loginError" role="alert" :hidden="!flow.errorVisible.value">{{ flow.errorText.value }}</p>
       <form id="loginForm" ref="formRef" method="post" :action="flow.formAction.value || undefined" @submit.prevent="onSubmit">
         <div id="loginChallenge" ref="challengeRef" aria-label="登入安全驗證"></div>
-        <button class="primary-button auth-login" id="googleLoginButton" type="submit" :disabled="flow.buttonDisabled.value" :aria-disabled="String(flow.buttonDisabled.value)" @click.prevent="onSubmit">使用 Google 驗證 <span>→</span></button>
+        <button class="primary-button auth-login" id="googleLoginButton" type="submit" :disabled="flow.buttonDisabled.value" :aria-disabled="flow.buttonDisabled.value ? 'true' : 'false'" @click.prevent="onSubmit">使用 Google 驗證 <span>→</span></button>
       </form>
       <noscript>登入需要 JavaScript 才能完成安全驗證。</noscript>
       <p class="login-note"><a id="shareLoginBack" :href="flow.shareBackHref.value">返回分享頁</a></p>

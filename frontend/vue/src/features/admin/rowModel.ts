@@ -25,9 +25,18 @@ export interface AdminActionModel {
   disabled?: boolean;
 }
 
+export interface AdminLinesCellModel {
+  kind: "lines";
+  primary: string;
+  secondary?: string;
+  monoSecondary?: boolean;
+  summary?: boolean;
+  badges?: AdminBadgeModel[];
+}
+
 export type AdminCellModel =
   | { kind: "text"; text: string; mono?: boolean; summary?: boolean }
-  | { kind: "lines"; primary: string; secondary?: string; monoSecondary?: boolean; summary?: boolean; badges?: AdminBadgeModel[] }
+  | AdminLinesCellModel
   | { kind: "badges"; badges: AdminBadgeModel[]; note?: string; secondary?: string }
   | { kind: "quota"; used: number | null; limit: number | null }
   | { kind: "progress"; badge: AdminBadgeModel; note?: string; percent: number | null; step?: string | null }
@@ -53,8 +62,8 @@ export function cellLines(
   primary: string | null,
   secondary?: string | null,
   mono = false,
-): AdminCellModel {
-  const cell: AdminCellModel = {
+): AdminLinesCellModel {
+  const cell: AdminLinesCellModel = {
     kind: "lines",
     primary: primary || "—",
   };

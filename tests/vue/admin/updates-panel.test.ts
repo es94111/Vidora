@@ -62,7 +62,7 @@ function mountUpdates(phase = "available"): { wrapper: VueWrapper; store: Return
   store.sectionResult = decoded ? { kind: "updates", data: decoded } : null;
   const wrapper = mount(UpdatesPanel, {
     global: {
-      pinia,
+      plugins: [pinia],
       provide: { [ADMIN_UI_KEY as unknown as symbol]: ui },
     },
     attachTo: document.body,

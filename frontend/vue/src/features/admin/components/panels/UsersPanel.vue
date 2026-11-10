@@ -10,7 +10,7 @@
  *   setAuthGate copy「你已撤銷目前帳號的所有登入，請重新登入。」.
  * - X28: monthly_limit blank = 不限次數 (null) and never becomes 0.
  */
-import { computed, ref, watch, type ComputedRef } from "vue";
+import { computed, ref, watch, type ComputedRef, type Ref } from "vue";
 import AdminTable from "../AdminTable.vue";
 import AdminFilters from "../AdminFilters.vue";
 import AdminPagination from "../AdminPagination.vue";
@@ -21,7 +21,7 @@ import { userRow, USER_HEADERS, type UserRowContext } from "../../rows";
 import { ROLE_LABELS, SECTIONS, FILTERS } from "../../sections";
 import { parseQuota } from "../../validate";
 import type { AdminTableModel } from "../../rowModel";
-import type { AdminListPayload, AdminMembershipSettings, AdminUserRow } from "../types";
+import type { AdminListPayload, AdminMembershipSettings, AdminUserRow } from "../../types";
 
 const { store, ui, clock, runAction, navigate } = usePanelContext();
 

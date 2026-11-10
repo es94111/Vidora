@@ -147,7 +147,7 @@ interface Window {
     let focusOnControls = false;
     let board: PlayerStoryboard | null = null;
     let boardSprite: { url: string; loaded: boolean; failed?: boolean } | null = null;
-    let boardTimer: number | undefined = undefined;
+    let boardTimer: ReturnType<typeof setTimeout> | undefined = undefined;
     let boardAttempts = 0;
     let boardHosted: PlayerStoryboard | null | undefined;
     function adoptStoryboard(next: PlayerStoryboard | null) {

@@ -77,14 +77,11 @@ describe("auto-refresh loop (M09/X23/G13)", () => {
     const refresh = vi.fn(async () => undefined);
     const seconds = ref(0);
     const scope = effectScope();
-    let auto: ReturnType<typeof useAdminAutoRefresh> | null = null;
-    scope.run(() => {
-      auto = useAdminAutoRefresh({
-        blockState: ref(state()) as never,
-        seconds: seconds as never,
-        refresh,
-      });
-    });
+    const auto = scope.run(() => useAdminAutoRefresh({
+      blockState: ref(state()) as never,
+      seconds: seconds as never,
+      refresh,
+    }));
     await vi.advanceTimersByTimeAsync(600_000);
     expect(refresh).not.toHaveBeenCalled();
 

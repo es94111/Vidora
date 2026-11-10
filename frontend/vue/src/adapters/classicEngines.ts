@@ -89,7 +89,8 @@ export interface CaptionsTiming {
 }
 
 export interface CaptionsSegment extends CaptionsTiming {
-  id?: string | number | null;
+  /** Wire ids pass through verbatim (the permissive wire decode admits any scalar). */
+  id?: string | number | boolean | null;
   cue_id?: string | number | null;
   ordinal?: string | number | null;
   source_text?: string | null;

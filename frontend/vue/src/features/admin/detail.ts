@@ -156,7 +156,7 @@ export function activityFields(row: AdminActivityRow, clock: AdminClock, now: nu
       { label: "IP 位址", value: row.ipAddress },
       { label: "裝置", value: row.deviceType },
       { label: "瀏覽器", value: [row.device?.browser, row.device?.version].filter(Boolean).join(" ") },
-      { label: "作業系統", value: row.device?.os },
+      { label: "作業系統", value: row.device?.os ?? null },
       {
         label: "硬體指紋（HMAC 雜湊）",
         // Masked fingerprint; pre-upgrade rows say so instead of faking one.

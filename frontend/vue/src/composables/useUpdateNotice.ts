@@ -46,7 +46,8 @@ export const RECONNECT_NOTICE_MS = 10_000;
  * Read the running build revision (§4.4). Returns "" when absent or malformed.
  * Never uses document.currentScript (unreliable in ES modules).
  */
-export function readPageRevision(doc: Document = document): string {
+export function readPageRevision(doc: Document | null = document): string {
+  if (!doc) return "";
   const meta = doc.querySelector(`meta[name="${APP_REVISION_META_NAME}"]`);
   const fromMeta = meta ? meta.getAttribute("content") : null;
   if (fromMeta && APP_REVISION_PATTERN.test(fromMeta)) return fromMeta;
@@ -285,7 +286,7 @@ export function createUpdateNoticeService(deps: UpdateNoticeDeps = {}): UpdateNo
     void checkNow();
   };
   const onVisibility = (): void => {
-    if (documentRef.hidden !== true) {
+    if (documentRef?.hidden !== true) {
       resumeOutageClock();
       void checkNow();
     }

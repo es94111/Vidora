@@ -185,12 +185,12 @@ describe("source generation + WebM state machine (P01/P12/P14, X10)", () => {
   });
 
   it("poll outcomes: stale source_id never touches the new media (P12/X10)", () => {
-    const info = { state: "preparing", sourceId: "src-1", webmUrl: null, retryAfterSeconds: 7 };
+    const info = { state: "preparing", sourceId: "src-1", webmUrl: null, retryAfterSeconds: 7, storyboard: null };
     expect(planPollOutcome("src-1", info)).toEqual({ action: "continue", delaySeconds: 7 });
     expect(planPollOutcome("src-2", info)).toMatchObject({ action: "source-changed" });
     expect(planPollOutcome("src-1", null)).toMatchObject({ action: "source-changed" });
     expect(planPollOutcome("src-1", {
-      state: "ready", sourceId: "src-1", webmUrl: "/playback/new.webm", retryAfterSeconds: null,
+      state: "ready", sourceId: "src-1", webmUrl: "/playback/new.webm", retryAfterSeconds: null, storyboard: null,
     })).toEqual({ action: "switch-webm", url: "/playback/new.webm" });
   });
 

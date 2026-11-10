@@ -63,7 +63,7 @@ function mountKeys(options: { confirmResult?: boolean } = {}): { wrapper: VueWra
   store.sectionResult = { kind: "keys", data: keysPayload() };
   const wrapper = mount(KeysPanel, {
     global: {
-      pinia,
+      plugins: [pinia],
       provide: { [ADMIN_UI_KEY as unknown as symbol]: ui },
     },
     attachTo: document.body,
@@ -96,8 +96,13 @@ afterEach(() => {
 });
 
 async function openEditor(wrapper: VueWrapper): Promise<void> {
-  wrapper.vm.create();
+  panelVm(wrapper).create();
   await flushPromises();
+}
+
+/** VTU's mount generics drop `defineExpose` members — read them typed. */
+function panelVm(wrapper: VueWrapper): InstanceType<typeof KeysPanel> {
+  return wrapper.vm as InstanceType<typeof KeysPanel>;
 }
 
 function clickButton(label: string): void {
@@ -205,14 +210,14 @@ describe("discardGuard leave gate（AdminShell 換頁/刷新契約）", () => {
   it("resolves true only when the editor actually closes", async () => {
     // Clean/no editor: leaving is allowed (was broken — Promise<void> read as decline).
     const accepted = mountKeys({ confirmResult: true });
-    expect(await accepted.wrapper.vm.discardGuard()).toBe(true);
+    expect(await panelVm(accepted.wrapper).discardGuard()).toBe(true);
 
     // Dirty editor + confirmed discard: closes AND the leave proceeds.
     await openEditor(accepted.wrapper);
     const name = dialog("#key-name") as HTMLInputElement;
     name.value = "改過的名稱";
     name.dispatchEvent(new Event("input"));
-    expect(await accepted.wrapper.vm.discardGuard()).toBe(true);
+    expect(await panelVm(accepted.wrapper).discardGuard()).toBe(true);
     expect(dialog("#key-name")).toBeNull();
 
     // Dirty editor + declined discard: the leave is refused and input kept.
@@ -221,7 +226,7 @@ describe("discardGuard leave gate（AdminShell 換頁/刷新契約）", () => {
     const kept = dialog("#key-name") as HTMLInputElement;
     kept.value = "保留的輸入";
     kept.dispatchEvent(new Event("input"));
-    expect(await declined.wrapper.vm.discardGuard()).toBe(false);
+    expect(await panelVm(declined.wrapper).discardGuard()).toBe(false);
     expect((dialog("#key-name") as HTMLInputElement).value).toBe("保留的輸入");
   });
 });

@@ -18,7 +18,7 @@ import { number, opsUsd } from "../../format";
 import { FILTERS, SECTIONS, can } from "../../sections";
 import { opsDecimal, opsOwnerBudgets } from "../../validate";
 import type { AdminTableModel } from "../../rowModel";
-import type { AdminBudgetsData, AdminCostsData, AdminQualityData } from "../types";
+import type { AdminBudgetsData, AdminCostsData, AdminQualityData } from "../../types";
 
 const props = defineProps<{
   kind: "costs" | "quality" | "budgets";

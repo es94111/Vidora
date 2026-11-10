@@ -17,7 +17,7 @@ import UsageGroupEvents from "./UsageGroupEvents.vue";
 import { payloadOf, usePanelContext } from "../../panel";
 import { number } from "../../format";
 import { FILTERS, SECTIONS, can, exportCsvUrl } from "../../sections";
-import type { AdminListPayload, AdminUsageGroup } from "../types";
+import type { AdminListPayload, AdminUsageGroup } from "../../types";
 
 const { store, clock } = usePanelContext();
 

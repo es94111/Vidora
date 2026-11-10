@@ -36,7 +36,7 @@ const emit = defineEmits<{
         type="button"
         :aria-label="expanded ? SHARE_VIEWER_COPY.listToggleCollapse : SHARE_VIEWER_COPY.listToggleExpand"
         aria-controls="shareListContent"
-        :aria-expanded="String(expanded)"
+        :aria-expanded="expanded ? 'true' : 'false'"
         data-testid="share-sidebar-toggle"
         @click="emit('toggle')"
       ><svg class="icon icon-desktop" aria-hidden="true"><use href="#i-panel"/></svg><svg class="icon icon-mobile" aria-hidden="true"><use href="#i-close"/></svg></button>
@@ -61,7 +61,7 @@ const emit = defineEmits<{
               v-if="state.folderMode.value"
               class="nav-video share-video-row"
               type="button"
-              :aria-current="String(row.selected)"
+              :aria-current="row.selected ? 'true' : 'false'"
               :class="{ active: row.selected }"
               :data-shared-video="row.id"
               data-testid="share-video-row"
@@ -77,7 +77,7 @@ const emit = defineEmits<{
                 <span class="share-video-state">{{ row.selected ? SHARE_VIEWER_COPY.videoSelected : SHARE_VIEWER_COPY.videoChoose }}</span>
               </span>
             </button>
-            <div v-else class="nav-video share-video-row" :aria-current="String(row.selected)" :class="{ active: row.selected }">
+            <div v-else class="nav-video share-video-row" :aria-current="row.selected ? 'true' : 'false'" :class="{ active: row.selected }">
               <span class="nav-thumb" aria-hidden="true">▶</span>
               <span class="nav-video-title share-video-title">{{ row.title }}</span>
               <span class="nav-video-details">

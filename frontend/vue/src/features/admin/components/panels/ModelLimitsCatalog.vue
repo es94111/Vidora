@@ -8,7 +8,7 @@
 import { ref, type Ref } from "vue";
 import { usePanelContext } from "../../panel";
 import { limitsAnchorSafe, limitsTierLabel, number } from "../../format";
-import type { AdminLimitsCatalog, AdminLimitsDocument, AdminLimitsEntry } from "../types";
+import type { AdminLimitsCatalog, AdminLimitsDocument, AdminLimitsEntry } from "../../types";
 
 const props = defineProps<{
   catalog: AdminLimitsCatalog;

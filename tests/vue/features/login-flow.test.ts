@@ -261,7 +261,7 @@ describe("features/auth/loginFlow（login.ts 逐行為移植）", () => {
   });
 
   it("freezes on dispose so a late response never navigates (pagehide, login.ts:26-30)", async () => {
-    let releaseOAuth: ((response: ResponseLike) => void) | null = null;
+    let releaseOAuth!: ((response: ResponseLike) => void) | null;
     const calls: string[] = [];
     const navigate: string[] = [];
     const flow = createLoginFlow({

@@ -487,7 +487,7 @@ async function logout(): Promise<void> {
       class="mobile-library-button"
       type="button"
       aria-label="開啟影片庫"
-      :aria-expanded="String(mobileLibraryOpen)"
+      :aria-expanded="mobileLibraryOpen ? 'true' : 'false'"
       @click="toggleSidebar"
     >
       <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-menu"/></svg>
@@ -504,7 +504,7 @@ async function logout(): Promise<void> {
           class="icon-button sidebar-toggle"
           type="button"
           :aria-label="sidebarToggleLabel"
-          :aria-expanded="String(!sidebarCollapsed)"
+          :aria-expanded="!sidebarCollapsed ? 'true' : 'false'"
           :title="sidebarToggleLabel"
           @click="toggleSidebar"
         >
@@ -587,7 +587,7 @@ async function logout(): Promise<void> {
                 class="icon-button favorite-button"
                 type="button"
                 aria-label="加入我的最愛"
-                :aria-pressed="String(Boolean(currentVideo?.favorite))"
+                :aria-pressed="currentVideo?.favorite ? 'true' : 'false'"
                 :title="currentVideo?.favorite ? '移除我的最愛' : '加入我的最愛'"
                 @click="toggleFavorite"
               >{{ currentVideo?.favorite ? '★' : '☆' }}</button>
@@ -629,7 +629,7 @@ async function logout(): Promise<void> {
                 class="tool-button"
                 type="button"
                 aria-haspopup="true"
-                :aria-expanded="String(exportMenuOpen)"
+                :aria-expanded="exportMenuOpen ? 'true' : 'false'"
                 @click.stop="toggleExportMenu"
               >匯出字幕</button>
               <div id="exportMenu" class="export-menu" :hidden="!exportMenuOpen">

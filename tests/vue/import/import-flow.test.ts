@@ -16,6 +16,7 @@ import type {
   ImportConfirmResultInfo,
   PlaylistPreviewInfo,
   UrlImportResultInfo,
+  VideoDetailInfo,
   VideoListItem,
 } from "@/api/types";
 import { useLibraryStore } from "@/stores/library";
@@ -105,6 +106,18 @@ function clientDouble(overrides: Partial<WorkspaceImportApi> = {}): WorkspaceImp
   };
 }
 
+function videoDetail(id: string): VideoDetailInfo {
+  return {
+    ...listItem(id),
+    folderArchived: false,
+    playerMedia: null,
+    segments: [],
+    translationCues: [],
+    settings: { values: {}, captionFormat: null, captionMode: null, captionLanguageOverride: null, glossary: [] },
+    language: { mode: null, ids: [], detected: null, detectedLabel: null, mismatch: false },
+  };
+}
+
 function libraryDouble(): WorkspaceLibraryClient {
   return {
     getSession: async () => ({ authenticated: true, email: "a@b.c", displayName: null, authEnabled: true, adminRole: false }),
@@ -117,7 +130,7 @@ function libraryDouble(): WorkspaceLibraryClient {
     listFolders: async () => ({ folders: [] }),
     getVideoJob: async () => null,
     logout: async () => undefined,
-    getVideo: async (id) => ({ ...listItem(id), folderArchived: false, playerMedia: null }),
+    getVideo: async (id) => videoDetail(id),
     listAllVideos: async () => ({ videos: [listItem(VIDEO_ID)], total: 1 }),
     createFolder: async () => ({ id: "f-1", name: "課程", archived: false, videoCount: 0, playableCount: null, totalDurationMs: null, mediaSizeBytes: null, updatedAt: null }),
     updateFolder: async () => undefined,
@@ -127,9 +140,9 @@ function libraryDouble(): WorkspaceLibraryClient {
     listMoveUndos: async () => [],
     undoMove: async () => undefined,
     moveVideos: async () => undefined,
-    updateVideo: async (id) => listItem(id),
+    updateVideo: async (id) => videoDetail(id),
     deleteVideo: async () => undefined,
-    refetchVideo: async (id) => listItem(id),
+    refetchVideo: async (id) => videoDetail(id),
   };
 }
 
@@ -356,7 +369,7 @@ describe("features/import/ImportDialog — F07 單網址與播放清單匯入", 
   });
 
   it("a stale preview answer is cancelled instead of rendered late", async () => {
-    let resolvePreview: ((value: UrlImportResultInfo) => void) | null = null;
+    let resolvePreview!: ((value: UrlImportResultInfo) => void) | null;
     const wrapper = mountImport(clientDouble({
       importUrl: () => new Promise<UrlImportResultInfo>((resolve) => {
         resolvePreview = resolve;
@@ -389,7 +402,7 @@ describe("features/import/ImportDialog — F07 單網址與播放清單匯入", 
   });
 
   it("never issues duplicate confirmations on double-click (J02)", async () => {
-    let releaseConfirm: ((value: ImportConfirmResultInfo) => void) | null = null;
+    let releaseConfirm!: ((value: ImportConfirmResultInfo) => void) | null;
     const wrapper = mountImport(clientDouble({
       importUrl: async () => importResult({ entries: [
         { id: "v1", title: "A", thumbnailUrl: null, durationMs: null, position: 1, reason: null },

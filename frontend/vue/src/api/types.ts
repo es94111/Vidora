@@ -769,7 +769,9 @@ export function decodeAskChatWebSource(value: unknown): AskChatWebSourceInfo | n
   if (!isRecord(value)) return null;
   const url = readOptionalString(value.url) ?? readOptionalString(value.link);
   const title = readOptionalString(value.title) ?? url;
-  if (url === null && title === null) return null;
+  // `title` falls back to `url`, so it is null only when both are null — the
+  // legacy `url === null && title === null` guard is this check verbatim.
+  if (title === null) return null;
   return { url, title };
 }
 

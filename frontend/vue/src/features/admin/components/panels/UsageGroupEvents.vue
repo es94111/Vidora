@@ -13,7 +13,7 @@ import { usePanelContext } from "../../panel";
 import { usageFields } from "../../detail";
 import { duration, kindLabel, number, statusBadgeLabel } from "../../format";
 import { badge, cellLines, type AdminTableModel } from "../../rowModel";
-import type { AdminUsageGroup, AdminUsageRow } from "../types";
+import type { AdminUsageGroup, AdminUsageRow } from "../../types";
 
 const props = defineProps<{
   group: AdminUsageGroup;

@@ -7,7 +7,7 @@
 import { onBeforeUnmount, ref, type Ref } from "vue";
 import { useAdminUi } from "../../ui";
 import { usePanelContext } from "../../panel";
-import type { AdminShareRow } from "../types";
+import type { AdminShareRow } from "../../types";
 
 const props = defineProps<{
   email: string;

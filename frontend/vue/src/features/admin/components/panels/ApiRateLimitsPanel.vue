@@ -7,7 +7,7 @@ import { payloadOf, usePanelContext } from "../../panel";
 import { number } from "../../format";
 import { can } from "../../sections";
 import { opsInteger } from "../../validate";
-import type { AdminApiRateLimitsData, AdminApiRatePolicy } from "../types";
+import type { AdminApiRateLimitsData, AdminApiRatePolicy } from "../../types";
 
 const { store, ui } = usePanelContext();
 

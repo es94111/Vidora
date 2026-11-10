@@ -94,7 +94,7 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const wrapper of wrappers) {
-    if (!wrapper.isUnmounted) wrapper.unmount();
+    if (!wrapper.vm.$.isUnmounted) wrapper.unmount();
   }
   wrappers = [];
   document.body.innerHTML = "";
@@ -267,7 +267,7 @@ describe("features/workspace — translationPreviewOpener seam 掛到 JobCenterP
         json: async () => body,
         blob: async () => new Blob(),
       };
-    }) as typeof globalThis.fetch;
+    }) as unknown as typeof globalThis.fetch;
   });
 
   afterEach(() => {

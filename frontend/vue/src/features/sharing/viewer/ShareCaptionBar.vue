@@ -46,7 +46,7 @@ function toggleFormat(): void {
         class="caption-mode-button"
         type="button"
         :data-share-caption-mode="mode.value"
-        :aria-pressed="String(props.prefs.mode() === mode.value)"
+        :aria-pressed="props.prefs.mode() === mode.value ? 'true' : 'false'"
         data-testid="share-caption-mode"
         @click="selectMode(mode.value)"
       >{{ mode.label }}</button>

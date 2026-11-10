@@ -19,7 +19,7 @@ import { activityRow, ACTIVITY_HEADERS } from "../../rows";
 import { activityFields } from "../../detail";
 import { FILTERS, SECTIONS, can, canView, exportCsvUrl } from "../../sections";
 import type { AdminTableModel } from "../../rowModel";
-import type { AdminActivityRow, AdminListPayload } from "../types";
+import type { AdminActivityRow, AdminListPayload } from "../../types";
 
 const { store, ui, clock } = usePanelContext();
 

@@ -131,7 +131,7 @@ export function createDisposalScope(deps: DisposalScopeDeps = {}): DisposalScope
     },
     setTimer(handler, timeoutMs): void {
       const host = win();
-      let id: ReturnType<typeof setTimeout> | null = host.setTimeout(() => {
+      let id: number | null = host.setTimeout(() => {
         id = null;
         handler();
       }, timeoutMs);

@@ -1,3 +1,4 @@
+/// <reference types="node" />
 /**
  * Share form contracts: request-body serialization must match the legacy
  * `share-manager.ts` literals (S01 契約不變), the S02/X12 expiry rule keeps

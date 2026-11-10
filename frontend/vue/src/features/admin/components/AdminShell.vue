@@ -30,9 +30,9 @@ import {
   createConfirmController,
   createDetailController,
   ADMIN_UI_KEY,
-  type AdminPanelExpose,
   type AdminUiBundle,
 } from "../ui";
+import type { AdminPanelExpose } from "../panel";
 import { createAdminApi, createAdminSessionReader } from "../api";
 import { createAdminClient } from "../../../api/clients/admin";
 import {

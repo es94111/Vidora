@@ -30,6 +30,7 @@ import { reactive } from "vue";
 import { isApiError, isCancelled, type ApiError } from "../../api/errors";
 import { formatFileSize } from "../../core/format";
 import type {
+  JobDetailInfo,
   JobInfo,
   LanguageChoice,
   UploadCompleteInfo,
@@ -212,6 +213,15 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 let nextTaskId = 1;
+
+/**
+ * F05 recovery probe (app.ts:2454-2466): the job-status endpoint decodes AppJob
+ * only, so the detail's checkpoint fields are absent on this path and
+ * materialise as `null` (the decoder's "no checkpoint" value).
+ */
+function probedJobDetail(job: JobInfo | null): JobDetailInfo | null {
+  return job ? { ...job, checkpoint: null } : null;
+}
 
 export function createUploadService(deps: UploadServiceDeps): UploadService {
   // Resolved per call so a test/store seam can swap the waiter after creation.
@@ -405,7 +415,7 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
               if (candidate?.mediaKey && candidate.mediaKey !== active.previousMediaKey) {
                 result = {
                   video: candidate,
-                  job: await deps.client.getVideoJob(videoId, signal).catch(() => null),
+                  job: probedJobDetail(await deps.client.getVideoJob(videoId, signal).catch(() => null)),
                 };
                 break;
               }
@@ -433,7 +443,7 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
             if (candidate?.mediaKey && candidate.mediaKey !== active.previousMediaKey) {
               result = {
                 video: candidate,
-                job: await deps.client.getVideoJob(videoId, signal).catch(() => null),
+                job: probedJobDetail(await deps.client.getVideoJob(videoId, signal).catch(() => null)),
               };
               break;
             }
@@ -463,7 +473,7 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
             if (video.mediaKey && video.mediaKey !== active.previousMediaKey) {
               result = {
                 video,
-                job: await deps.client.getVideoJob(videoId, signal).catch(() => null),
+                job: probedJobDetail(await deps.client.getVideoJob(videoId, signal).catch(() => null)),
               };
               break;
             }
@@ -477,7 +487,7 @@ export function createUploadService(deps: UploadServiceDeps): UploadService {
       task.result = result;
       task.phase = "done";
       task.progressPercent = 100;
-      task.statusText = result.job ? UPLOAD_COPY.doneWithJob : UPLOAD_COPY.doneWithoutJob;
+      task.statusText = result?.job ? UPLOAD_COPY.doneWithJob : UPLOAD_COPY.doneWithoutJob;
       notify("success", task.statusText);
       void await deps.refreshLibrary?.(videoId).catch(() => undefined);
     } catch (cause) {

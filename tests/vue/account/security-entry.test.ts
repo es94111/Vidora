@@ -43,7 +43,7 @@ beforeEach(() => {
       json: async () => body,
       blob: async () => new Blob(),
     };
-  }) as typeof globalThis.fetch;
+  }) as unknown as typeof globalThis.fetch;
 });
 
 afterEach(() => {

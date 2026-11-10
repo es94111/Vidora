@@ -10,7 +10,7 @@
  * falls back to "auto" without breaking the page (U06).
  */
 import { ref, type Ref } from "vue";
-import { safeGet, safeSet, windowStorage, type KeyValueStore } from "../core/storage";
+import { eventStorageKey, safeGet, safeSet, windowStorage, type KeyValueStore } from "../core/storage";
 
 export type ThemeMode = "auto" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
@@ -47,11 +47,11 @@ export interface ThemeMedia {
 export interface StorageEventSource {
   addEventListener(
     type: "storage",
-    listener: (event: { key: string | null }) => void,
+    listener: (event: Event) => void,
   ): void;
   removeEventListener(
     type: "storage",
-    listener: (event: { key: string | null }) => void,
+    listener: (event: Event) => void,
   ): void;
 }
 
@@ -86,7 +86,7 @@ export function createThemeService(deps: ThemeDeps = {}): ThemeService {
   const meta = deps.meta !== undefined
     ? deps.meta
     : document.querySelector('meta[name="theme-color"]');
-  const events = deps.events !== undefined ? deps.events : window;
+  const events: StorageEventSource | null = deps.events !== undefined ? deps.events : window;
 
   const mode = ref<ThemeMode>("auto");
   const resolved = ref<ResolvedTheme>("dark");
@@ -123,9 +123,10 @@ export function createThemeService(deps: ThemeDeps = {}): ThemeService {
     // OS switch is followed live only while the mode is auto (theme.ts:100).
     if (readMode() === "auto") apply("auto");
   };
-  const onStorage = (event: { key: string | null }): void => {
+  const onStorage = (event: Event): void => {
     // Cross-tab sync; key === null means storage.clear() elsewhere (theme.ts:103).
-    if (event.key === THEME_STORAGE_KEY || event.key === null) apply(readMode());
+    const key = eventStorageKey(event);
+    if (key === THEME_STORAGE_KEY || key === null) apply(readMode());
   };
 
   media?.addEventListener("change", onMediaChange);

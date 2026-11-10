@@ -209,7 +209,7 @@ describe("features/history/flow（history.ts 逐行為移植）", () => {
   });
 
   it("A09 登出：POST /auth/logout 清理授權狀態並轉 /login，遲到回應不得回填", async () => {
-    let releaseList: ((response: ResponseLike) => void) | null = null;
+    let releaseList!: ((response: ResponseLike) => void) | null;
     let markListCalled: () => void = () => undefined;
     const listCalled = new Promise<void>((resolve) => {
       markListCalled = resolve;

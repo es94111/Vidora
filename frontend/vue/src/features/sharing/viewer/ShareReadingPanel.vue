@@ -35,7 +35,7 @@ const visibleKinds = computed(() =>
 const currentKind = computed(() => {
   const kinds = visibleKinds.value;
   if (!kinds.length) return "";
-  return kinds.includes(activeKind.value) ? activeKind.value : kinds[0];
+  return kinds.some((kind) => kind === activeKind.value) ? activeKind.value : kinds[0];
 });
 
 const currentTitle = computed(() => availableKinds.value.get(currentKind.value) ?? currentKind.value);
@@ -71,7 +71,7 @@ function pieces(node: InlineNode): string[] {
         :key="kind"
         type="button"
         role="tab"
-        :aria-selected="String(kind === currentKind)"
+        :aria-selected="kind === currentKind ? 'true' : 'false'"
         data-testid="share-reading-tab"
         @click="activeKind = kind"
       >{{ availableKinds.get(kind) ?? kind }}</button>

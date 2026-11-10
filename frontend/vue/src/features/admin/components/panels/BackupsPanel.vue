@@ -21,7 +21,7 @@ import { opsInteger, parseBackupMaxBytes } from "../../validate";
 import { usePoller } from "../../../../composables/usePoller";
 import { useTimezone } from "../../../../composables/useTimezone";
 import type { AdminTableModel } from "../../rowModel";
-import type { AdminBackupRow, AdminBackupSettings, AdminListPayload } from "../types";
+import type { AdminBackupRow, AdminBackupSettings, AdminListPayload } from "../../types";
 
 const { store, ui, clock, runAction } = usePanelContext();
 const time = useTimezone();
@@ -179,7 +179,7 @@ async function saveSettings(): Promise<void> {
 /* ── upload editor (admin-operations.ts:831-877) ─────────────────────── */
 
 const uploadFile: Ref<string> = ref("");
-const uploadBlob: Ref<Blob | null> = ref(null);
+const uploadBlob: Ref<File | null> = ref(null);
 
 function openUpload(): void {
   if (!canWrite.value || editorKind.value) return;

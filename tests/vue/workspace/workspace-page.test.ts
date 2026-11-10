@@ -3,7 +3,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import WorkspacePage from "@/pages/WorkspacePage.vue";
 import { useLibraryStore, LIBRARY_SELECTION_KEY, LIBRARY_COPY } from "@/stores/library";
-import { useToast } from "@/composables/useToast";
+import { useToast, type ToastKind } from "@/composables/useToast";
 import type { ResponseLike } from "@/api/transport";
 
 // W07 page-level integration: the legacy bootstrap order (app.ts:6784-6830),
@@ -111,7 +111,7 @@ beforeEach(() => {
   useToast().clear();
   // Toasts auto-dismiss after ~3s, which the fake-time bootstrap advance would
   // swallow — record `show` calls instead of asserting live toast state.
-  vi.spyOn(useToast(), "show").mockImplementation(function (this: unknown, kind, message) {
+  vi.spyOn(useToast(), "show").mockImplementation(function (this: unknown, kind: ToastKind, message: string) {
     void kind;
     void this;
     toastCalls.push(message);

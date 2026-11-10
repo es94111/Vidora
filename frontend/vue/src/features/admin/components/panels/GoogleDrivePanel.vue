@@ -13,13 +13,16 @@ import { payloadOf, usePanelContext } from "../../panel";
 import { gdriveByteLabel, number } from "../../format";
 import { can } from "../../sections";
 import { usePoller } from "../../../../composables/usePoller";
-import type { AdminGDriveProgress, AdminGDriveStatus } from "../types";
+import type { AdminGDriveProgress, AdminGDriveStatus } from "../../types";
 
 const { store, ui, clock, runAction } = usePanelContext();
 
 const data: ComputedRef<AdminGDriveStatus | null> = computed(() => payloadOf(store.sectionResult, "google-drive"));
 const canWrite = computed(() => can(store.session, "settings.write"));
 const progressOpen = ref(false);
+
+/** OAuth redirect URI origin for the connect note (templates can't see `window`). */
+const oauthRedirectOrigin = typeof window !== "undefined" ? window.location.origin : "";
 
 const status: ComputedRef<AdminGDriveStatus | null> = computed(() => data.value);
 
@@ -162,7 +165,7 @@ async function connect(): Promise<void> {
         </template>
         <button v-else type="button" class="button primary" :disabled="!canWrite" @click="connect">連接 Google 帳號</button>
       </div>
-      <p class="inline-note">首次連接請在 Google Cloud 主控台的 OAuth 用戶端加入重新導向 URI：{{ `${typeof window !== 'undefined' ? window.location.origin : ''}/api/admin/gdrive/callback` }}。授權範圍只有 drive.file（本程式建立的檔案）與電子郵件；私有檔案請使用「知道連結的人」分享連結匯入。影片存放在 S3 的部署請用「備份與復原」保存內容。</p>
+      <p class="inline-note">首次連接請在 Google Cloud 主控台的 OAuth 用戶端加入重新導向 URI：{{ `${oauthRedirectOrigin}/api/admin/gdrive/callback` }}。授權範圍只有 drive.file（本程式建立的檔案）與電子郵件；私有檔案請使用「知道連結的人」分享連結匯入。影片存放在 S3 的部署請用「備份與復原」保存內容。</p>
     </section>
   </div>
   <p v-else class="inline-note">正在載入資料…</p>

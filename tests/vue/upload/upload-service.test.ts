@@ -54,7 +54,16 @@ function listItem(id: string, overrides: Partial<VideoListItem> = {}): VideoList
 
 function detail(id: string, overrides: Partial<VideoDetailInfo> = {}): VideoDetailInfo {
   const base = listItem(id, overrides);
-  return { ...base, folderArchived: false, playerMedia: null, ...overrides };
+  return {
+    ...base,
+    folderArchived: false,
+    playerMedia: null,
+    segments: [],
+    translationCues: [],
+    settings: { values: {}, captionFormat: null, captionMode: null, captionLanguageOverride: null, glossary: [] },
+    language: { mode: null, ids: [], detected: null, detectedLabel: null, mismatch: false },
+    ...overrides,
+  };
 }
 
 function job(overrides: Partial<JobInfo> = {}): JobInfo {

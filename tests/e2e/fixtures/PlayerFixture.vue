@@ -108,7 +108,6 @@ async function seedResume(): Promise<void> {
   }));
 }
 
-const shell = shallowRef<InstanceType<typeof PlayerShell> | null>(null);
 const notices = ref<string[]>([]);
 
 function onLastPlayedChange(event: Event): void {
@@ -136,7 +135,6 @@ function onLastPlayedChange(event: Event): void {
       <input data-testid="fixture-last-played" type="number" @change="onLastPlayedChange">
     </div>
     <PlayerShell
-      ref="shell"
       player-id="videoPlayer"
       :media="media"
       :last-played-ms="lastPlayedMs"

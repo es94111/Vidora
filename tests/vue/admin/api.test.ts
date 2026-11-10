@@ -106,7 +106,7 @@ describe("services (M03/M04)", () => {
     expect(h.calls[0].path).toBe("/api/admin/services/svc%201/test-transcription");
     expect(h.calls[0].request.headers?.["X-Audio-Extension"]).toBe(".wav");
     expect(h.calls[0].request.headers?.["Content-Type"]).toBe("application/octet-stream");
-    expect(h.calls[0].request.rawBody ?? h.calls[0].request.body).toBe(file);
+    expect(h.calls[0].request.body).toBe(file);
   });
 
   it("connection test posts once with no body", async () => {
@@ -212,7 +212,7 @@ describe("updates (M11/X29)", () => {
     expect(updateInstallBody(status)).toEqual({
       confirm: "UPDATE", expected_ref: "v2", expected_image_id: "img2",
     });
-    expect(updateInstallBody({ ...status, mode: undefined })).toEqual({
+    expect(updateInstallBody({ ...status, mode: null })).toEqual({
       confirm: "UPDATE", expected_image_id: "img2",
     });
   });

@@ -103,11 +103,19 @@ export function usePanelContext(): PanelContext {
 }
 
 /** Narrow the store payload to one section variant. */
-export function payloadOf<K extends AdminSectionResult["kind"]>(
+type AdminSectionDataByKind = {
+  [R in AdminSectionResult as R["kind"]]: R["data"];
+};
+
+export function payloadOf<K extends keyof AdminSectionDataByKind>(
   result: AdminSectionResult | null,
   kind: K,
-): Extract<AdminSectionResult, { kind: K }>["data"] | null {
-  if (result && result.kind === kind) return result.data;
+): AdminSectionDataByKind[K] | null {
+  // Assertion narrowing: `kind === K` with generic K cannot discriminate the
+  // union for TS, but the guard makes the narrowed variant exact.
+  if (result && result.kind === kind) {
+    return result.data as AdminSectionDataByKind[K];
+  }
   return null;
 }
 

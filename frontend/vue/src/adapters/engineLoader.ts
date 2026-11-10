@@ -87,9 +87,9 @@ export function createEngineLoader(deps: EngineLoaderDeps = {}): EngineLoader {
     registries.set(doc, registry);
   }
   const documentRegistry = registry;
-  let pendingLoads = pendingLoadsByDocument.get(doc);
-  if (!pendingLoads) {
-    pendingLoads = new Map<string, PendingLoad>();
+  const existingLoads = pendingLoadsByDocument.get(doc);
+  const pendingLoads = existingLoads ?? new Map<string, PendingLoad>();
+  if (!existingLoads) {
     pendingLoadsByDocument.set(doc, pendingLoads);
   }
   // Release hooks for the in-flight loads this loader is interested in (own

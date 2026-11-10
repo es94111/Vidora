@@ -6,7 +6,7 @@ import { computed, ref, watch, type ComputedRef } from "vue";
 import { payloadOf, usePanelContext } from "../../panel";
 import { can } from "../../sections";
 import { opsInteger } from "../../validate";
-import type { AdminLoginRateLimitData } from "../types";
+import type { AdminLoginRateLimitData } from "../../types";
 
 const { store, ui } = usePanelContext();
 

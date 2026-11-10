@@ -28,8 +28,8 @@ import { isApiError } from "../../../api/errors";
 import type { KeyValueStore } from "../../../core/storage";
 import type { PlayerMedia } from "../../player/playback";
 import type { WatchTarget } from "../../watch/useWatchReporter";
+import type { ShareCapabilities } from "../../../core/dto";
 import type {
-  ShareCapabilities,
   ShareViewerCaptions,
   ShareViewerFolder,
   ShareViewerVideoItem,
@@ -200,7 +200,7 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
   let requestedResumeOnce = readResumeVideoId(deps.locationSearch());
 
   /* ── reactive surface ────────────────────────────────────────────────── */
-  const statusText = ref(SHARE_VIEWER_COPY.checking);
+  const statusText = ref<string>(SHARE_VIEWER_COPY.checking);
   const errorText = ref("");
   const retryVisible = ref(false);
   const unlockVisible = ref(false);
@@ -212,7 +212,7 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
   const passwordValue = ref("");
   const active = ref(false);
   const folderModeRef = ref(false);
-  const folderTitle = ref(SHARE_VIEWER_COPY.listTitle);
+  const folderTitle = ref<string>(SHARE_VIEWER_COPY.listTitle);
   const videos = ref<ShareViewerVideoItem[]>([]);
   const listRefreshBusy = ref(false);
   const view = ref<ShareViewerView | null>(null);

@@ -162,7 +162,7 @@ watch(
           type="button"
           class="caption-mode-button"
           :data-caption-mode="mode"
-          :aria-pressed="String(selection === mode)"
+          :aria-pressed="selection === mode ? 'true' : 'false'"
           @click="selectMode(mode)"
         >{{ CAPTION_MODE_LABELS[mode] }}</button>
         <select

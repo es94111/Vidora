@@ -19,7 +19,7 @@ interface RenderRecord {
 interface FakeApi extends TurnstileWidget {
   renders: RenderRecord[];
   resets: number;
-  removed: Array<string | number | undefined>;
+  removed: Array<string | number | HTMLElement | undefined>;
 }
 
 function fakeTurnstile(): FakeApi {

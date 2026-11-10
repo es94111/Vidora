@@ -167,7 +167,7 @@ function bundleHref(kind: "all" | "text" | "captions"): string {
         class="reading-tab"
         :class="{ active: reading.activeKind === kind }"
         role="tab"
-        :aria-selected="String(reading.activeKind === kind)"
+        :aria-selected="reading.activeKind === kind ? 'true' : 'false'"
         :disabled="!documentsByKind.get(kind)?.available"
         @click="selectKind(kind)"
       >{{ documentsByKind.get(kind)?.title || kind }}</button>

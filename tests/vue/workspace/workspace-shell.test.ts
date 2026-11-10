@@ -52,6 +52,14 @@ function detail(id: string, overrides: Partial<VideoDetailInfo> = {}): VideoDeta
       : merged.hasMedia
         ? { videoId: id, mediaKey: merged.mediaKey, playback: null }
         : null,
+    segments: overrides.segments ?? [],
+    translationCues: overrides.translationCues ?? [],
+    settings: overrides.settings ?? {
+      values: {}, captionFormat: null, captionMode: null, captionLanguageOverride: null, glossary: [],
+    },
+    language: overrides.language ?? {
+      mode: null, ids: [], detected: null, detectedLabel: null, mismatch: false,
+    },
   };
 }
 
@@ -274,7 +282,7 @@ describe("features/workspace/WorkspaceShell — entries and copy", () => {
         blob: async () => new Blob(),
         json: async () => (path === "/api/jobs" ? { jobs: [] } : {}),
       };
-    }) as typeof globalThis.fetch;
+    }) as unknown as typeof globalThis.fetch;
     try {
       // Both service keys are configured, so the standing note applies.
       useSessionStore().capabilities = {

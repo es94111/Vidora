@@ -6,7 +6,9 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": [],
     "paths": {
-      "@/*": ["./vue/src/*"]
+      "@/*": ["./vue/src/*"],
+      "node": ["./node_modules/@types/node"],
+      "*": ["./node_modules/*", "../node_modules/*"]
     },
     "strict": true,
     "noImplicitAny": true,

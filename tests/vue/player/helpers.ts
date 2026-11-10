@@ -20,7 +20,7 @@ export interface MediaState {
   currentTime: number;
   hidden: boolean;
   error: { code: number } | null;
-  canPlayTypes: Record<string, string>;
+  canPlayTypes: Record<string, CanPlayTypeResult>;
 }
 
 export interface MediaCounters {
@@ -119,7 +119,7 @@ export function installMediaStubEnv(): MediaStubEnv {
   prototype.load = function (this: HTMLVideoElement): void {
     envCounters(this).load += 1;
   };
-  prototype.canPlayType = function (this: HTMLVideoElement, type: string): string {
+  prototype.canPlayType = function (this: HTMLVideoElement, type: string): CanPlayTypeResult {
     return envState(this).canPlayTypes[type] ?? "";
   };
   return {

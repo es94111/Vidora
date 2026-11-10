@@ -100,7 +100,7 @@ describe("composables/usePoller restart during in-flight work (G13)", () => {
     let calls = 0;
     let active = 0;
     let maxActive = 0;
-    let release: (() => void) | null = null;
+    let release!: (() => void) | null;
     const poller = usePoller(async () => {
       calls += 1;
       active += 1;

@@ -21,7 +21,7 @@ import {
   type TimezoneId,
   type TimeFormatOptions,
 } from "../core/time";
-import { safeGet, safeSet, windowStorage, type KeyValueStore } from "../core/storage";
+import { eventStorageKey, safeGet, safeSet, windowStorage, type KeyValueStore } from "../core/storage";
 
 export const TIMEZONE_STORAGE_KEY = "vidora.timezone";
 export const DEFAULT_TIMEZONE: TimezoneId = "Asia/Taipei";
@@ -32,11 +32,11 @@ export type TimezoneChangeGuard = () => boolean | string;
 export interface TimezoneEventSource {
   addEventListener(
     type: "storage" | "vidora:timezone-beforechange" | "vidora:timezone-change",
-    listener: (event: { key?: string | null }) => void,
+    listener: (event: Event) => void,
   ): void;
   removeEventListener(
     type: "storage" | "vidora:timezone-beforechange" | "vidora:timezone-change",
-    listener: (event: { key?: string | null }) => void,
+    listener: (event: Event) => void,
   ): void;
   dispatchEvent(event: Event): boolean;
 }
@@ -63,7 +63,7 @@ export interface TimezoneService {
 
 export function createTimezoneService(deps: TimezoneDeps = {}): TimezoneService {
   const storage = deps.storage !== undefined ? deps.storage : windowStorage("local");
-  const events = deps.events !== undefined ? deps.events : window;
+  const events: TimezoneEventSource | null = deps.events !== undefined ? deps.events : window;
   const guards = new Set<TimezoneChangeGuard>();
 
   const initial = normalizeTimezone(safeGet(storage, TIMEZONE_STORAGE_KEY)) ?? DEFAULT_TIMEZONE;
@@ -89,8 +89,8 @@ export function createTimezoneService(deps: TimezoneDeps = {}): TimezoneService 
     return true;
   }
 
-  const onStorage = (event: { key?: string | null }): void => {
-    if (event.key !== TIMEZONE_STORAGE_KEY) return;
+  const onStorage = (event: Event): void => {
+    if (eventStorageKey(event) !== TIMEZONE_STORAGE_KEY) return;
     // Legacy handler (timezone.ts:139): an invalid cross-tab value falls back
     // to the default zone rather than keeping a stale one.
     const raw = safeGet(storage, TIMEZONE_STORAGE_KEY);

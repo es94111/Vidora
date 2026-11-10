@@ -10,10 +10,14 @@ import { describe, expect, it } from "vitest";
 import { createCaptionPreferenceStore } from "@/features/sharing/viewer/captionPreferences";
 import { sharePreferenceKeys } from "@/features/sharing/preferenceScope";
 import type { ShareViewerCaptions } from "@/features/sharing/types";
-import type { CaptionsSettings } from "@/adapters/classicEngines";
+import type {
+  CaptionsGlobalApi,
+  CaptionsPlaybackMode,
+  CaptionsSettings,
+} from "@/adapters/classicEngines";
 import { memoryStorage } from "./helpers";
 
-const api = {
+const api: Pick<CaptionsGlobalApi, "normaliseValues" | "playbackMode"> = {
   normaliseValues: (values: CaptionsSettings): Record<string, string | number | boolean> => {
     const plain: Record<string, string | number | boolean> = {};
     for (const [key, value] of Object.entries(values)) {
@@ -21,8 +25,10 @@ const api = {
     }
     return plain;
   },
-  playbackMode: (settings: CaptionsSettings): string => {
-    const mode = settings.caption_mode;
+  playbackMode: (
+    settings: CaptionsSettings | undefined,
+  ): CaptionsPlaybackMode => {
+    const mode = settings?.caption_mode;
     return typeof mode === "string" && (mode === "none" || mode === "translated") ? mode : "bilingual";
   },
 };

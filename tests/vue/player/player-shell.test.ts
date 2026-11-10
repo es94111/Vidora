@@ -11,7 +11,7 @@
  * - exactly one watch reporter per page and no request after dispose (N04).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { flushPromises, mount, type ComponentMountingOptions, type VueWrapper } from "@vue/test-utils";
 import { h } from "vue";
 import PlayerShell from "@/features/player/PlayerShell.vue";
 import type { PlayerMedia } from "@/features/player/playback";
@@ -92,7 +92,7 @@ function captionsData(): Record<string, unknown> {
   };
 }
 
-function mountShell(props: Record<string, unknown> = {}, slots?: Record<string, unknown>): VueWrapper {
+function mountShell(props: Record<string, unknown> = {}, slots?: ComponentMountingOptions<typeof PlayerShell>["slots"]): VueWrapper {
   const shell = mount(PlayerShell, {
     props: {
       playerId: "videoPlayer",
@@ -106,6 +106,11 @@ function mountShell(props: Record<string, unknown> = {}, slots?: Record<string, 
   });
   mounted.push(shell);
   return shell;
+}
+
+/** VTU's mount generics drop `defineExpose` members — read them typed. */
+function shellVm(wrapper: VueWrapper): InstanceType<typeof PlayerShell> {
+  return wrapper.vm as InstanceType<typeof PlayerShell>;
 }
 
 describe("PlayerShell media node stability (P03, X09)", () => {
@@ -218,7 +223,7 @@ describe("PlayerShell watch reporter singleton (N01-N04, X14)", () => {
     const second = mountShell({ playerId: "shareVideo", media: media("v2", "k2") });
     await flushPromises();
     // A second reporter would double-count every heartbeat — rejected instead.
-    expect(second.vm.watchStatus).toBe("failed");
+    expect(shellVm(second).watchStatus).toBe("failed");
     expect(createSpy).toHaveBeenCalledTimes(1);
 
     // Releasing the first frees the page slot again.
@@ -227,7 +232,7 @@ describe("PlayerShell watch reporter singleton (N01-N04, X14)", () => {
     await flushPromises();
     const third = mountShell({ playerId: "videoPlayer" });
     await flushPromises();
-    expect(third.vm.watchStatus).toBe("active");
+    expect(shellVm(third).watchStatus).toBe("active");
     expect(createSpy).toHaveBeenCalledTimes(2);
   });
 

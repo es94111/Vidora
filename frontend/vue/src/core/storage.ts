@@ -66,3 +66,11 @@ export function windowStorage(kind: "local" | "session"): KeyValueStore | null {
     return null;
   }
 }
+
+/**
+ * Read `StorageEvent.key` from a dispatched event without assuming its class
+ * (`null` = storage.clear() elsewhere; `undefined` = a non-storage event).
+ */
+export function eventStorageKey(event: Event): string | null | undefined {
+  return "key" in event ? (event.key as string | null) : undefined;
+}

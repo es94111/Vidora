@@ -270,7 +270,7 @@ async function compareRemote(): Promise<void> {
       <strong>遠端版本（僅供對照）</strong>
       <p>以下是伺服器目前的小節；不會更新本表單的基準版本。確認後可選擇「讀取遠端」採用，或保留草稿後重試。</p>
       <ul>
-        <li v-for="entry in compareRows" :key="entry.id">
+        <li v-for="entry in compareRows" :key="entry.id ?? `${entry.startMs}-${entry.endMs}`">
           {{ chapterTime(entry.startMs) }}–{{ chapterTime(entry.endMs) }} {{ entry.title }}
         </li>
       </ul>

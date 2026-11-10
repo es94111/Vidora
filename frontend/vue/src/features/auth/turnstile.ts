@@ -18,10 +18,13 @@ export interface TurnstileOptions {
   "error-callback": () => void;
 }
 
+/** Widget id as returned by `render` — the reset/remove calls accept it verbatim. */
+export type TurnstileWidgetId = string | number;
+
 export interface TurnstileWidget {
-  render(target: string | HTMLElement, options: TurnstileOptions): string | number | void;
-  reset(target?: string | HTMLElement): void;
-  remove?(target?: string | HTMLElement): void;
+  render(target: string | HTMLElement, options: TurnstileOptions): TurnstileWidgetId | void;
+  reset(target?: TurnstileWidgetId | HTMLElement): void;
+  remove?(target?: TurnstileWidgetId | HTMLElement): void;
 }
 
 export interface TurnstileHost {
@@ -84,7 +87,7 @@ export function mountTurnstile(options: TurnstileMountOptions): TurnstileControl
   const doc = options.doc ?? document;
   let active = true;
   let rendered = false;
-  let widget: string | number | null = null;
+  let widget: TurnstileWidgetId | null = null;
 
   function renderNow(): void {
     if (!active || rendered) return;

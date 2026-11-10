@@ -20,7 +20,7 @@ import { detailText } from "../../format";
 import { FILTERS, SECTIONS, can } from "../../sections";
 import { opsInteger } from "../../validate";
 import type { AdminTableModel } from "../../rowModel";
-import type { AdminAlertRow, AdminAlertSettings, AdminListPayload } from "../types";
+import type { AdminAlertRow, AdminAlertSettings, AdminListPayload } from "../../types";
 
 const { store, ui, clock, runAction } = usePanelContext();
 

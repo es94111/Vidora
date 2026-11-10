@@ -49,6 +49,14 @@ export function detail(id: string, overrides: Partial<VideoDetailInfo> = {}): Vi
       : merged.hasMedia
         ? { videoId: id, mediaKey: merged.mediaKey, playback: null }
         : null,
+    segments: overrides.segments ?? [],
+    translationCues: overrides.translationCues ?? [],
+    settings: overrides.settings ?? {
+      values: {}, captionFormat: null, captionMode: null, captionLanguageOverride: null, glossary: [],
+    },
+    language: overrides.language ?? {
+      mode: null, ids: [], detected: null, detectedLabel: null, mismatch: false,
+    },
   };
 }
 
@@ -116,7 +124,7 @@ export function createShellHarness(): ShellHarness {
 
   function unmountAll(): void {
     for (const wrapper of wrappers) {
-      if (!wrapper.isUnmounted) wrapper.unmount();
+      if (!wrapper.vm.$.isUnmounted) wrapper.unmount();
     }
     wrappers.length = 0;
     media.restore();

@@ -15,7 +15,7 @@
     "typecheck": "npm run typecheck:legacy",
     "typecheck:legacy": "tsc -p tsconfig.json --noEmit",
     "typecheck:node": "tsc -p tsconfig.node.json",
-    "typecheck:vue": "vue-tsc --noEmit -p tsconfig.vue.json",
+    "typecheck:vue": "node ../scripts/frontend/vue-tsc-ts6.cjs --noEmit -p tsconfig.vue.json",
     "typecheck:tools": "tsc -p tsconfig.vite.json",
     "lint": "cd .. && eslint --config frontend/eslint.config.mjs frontend/vue tests/vue",
     "check:no-any": "node ../scripts/ci/check-no-any.ts",

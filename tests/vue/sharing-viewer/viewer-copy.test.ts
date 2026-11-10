@@ -1,3 +1,4 @@
+/// <reference types="node" />
 /**
  * SharePage viewer copy — S15/X33/AGENTS.md (mirrors
  * tests/vue/components/viewer-copy.test.ts's scan method).

@@ -51,7 +51,7 @@ function createFolder(): void {
           :class="{ active: !store.archived }"
           type="button"
           role="tab"
-          :aria-selected="String(!store.archived)"
+          :aria-selected="!store.archived ? 'true' : 'false'"
           @click="void runLibraryAction(() => store.setArchivedTab(false))"
         >使用中 <span id="activeFolderCount">{{ store.activeFolders.length }}</span></button>
         <button
@@ -60,7 +60,7 @@ function createFolder(): void {
           :class="{ active: store.archived }"
           type="button"
           role="tab"
-          :aria-selected="String(store.archived)"
+          :aria-selected="store.archived ? 'true' : 'false'"
           @click="void runLibraryAction(() => store.setArchivedTab(true))"
         >已封存 <span id="archivedFolderCount">{{ store.archivedFolders.length }}</span></button>
       </div>
@@ -86,7 +86,7 @@ function createFolder(): void {
         <button
           class="folder-select"
           type="button"
-          :aria-current="String(store.currentFolderId === folder.id)"
+          :aria-current="store.currentFolderId === folder.id ? 'true' : 'false'"
           @click="void runLibraryAction(() => store.selectFolder(folder.id))"
         >
           <span class="folder-name">{{ folder.name }}</span>

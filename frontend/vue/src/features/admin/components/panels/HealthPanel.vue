@@ -8,7 +8,7 @@ import AdminTable from "../AdminTable.vue";
 import { usePanelContext, payloadOf } from "../../panel";
 import { bytes, statusBadgeLabel } from "../../format";
 import { badge, cellLines, type AdminTableModel } from "../../rowModel";
-import type { AdminHealthData } from "../types";
+import type { AdminHealthData } from "../../types";
 
 const { store, clock, navigate } = usePanelContext();
 

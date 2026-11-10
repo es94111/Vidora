@@ -36,7 +36,7 @@ import type {
   AdminLimitsCatalog,
   AdminListPayload,
   AdminServiceRow,
-} from "../types";
+} from "../../types";
 
 const { store, ui, runAction } = usePanelContext();
 

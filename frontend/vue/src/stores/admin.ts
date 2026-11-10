@@ -357,9 +357,9 @@ export const useAdminStore = defineStore("admin", () => {
       }
       sectionResult.value = result;
       sectionExtra.value = extra;
-      if (section === "backups" && "data" in result && result.data && "items" in result.data) {
+      if (section === "backups" && result.kind === "backups") {
         backupRunning.value = result.data.running === true
-          || result.data.items.some((item: { status: string }) => item.status === "running");
+          || result.data.items.some((item) => item.status === "running");
       }
       loadStatus.value = "ready";
       updatedAt.value = new Date().toISOString();

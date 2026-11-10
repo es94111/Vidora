@@ -230,3 +230,58 @@ P2 未新增任何依賴（package.json 不變）；以下是新模組的重要�
 | `typecheck:vue` blocker 不變 | 本批次 SFC 靜態型別檢查仍缺（§2.1）；防線為 lint（script＋template 規則）、check:no-any 與元件行為單測。 |
 
 標準驗證命令與 §5 相同；P2 起 `npm run test:unit -- --run` 覆蓋 tests/vue/**（core/api/composables/components/adapters/stores 共 19 檔）。
+
+## 7. typecheck:vue 啟用（TS6 checker runtime）
+
+§2.1 的 vue-tsc blocker 以**已核准的暫時調整**解開：`typecheck:vue` 不再直呼叫
+vue-tsc，改經 `scripts/frontend/vue-tsc-ts6.cjs` 啟動器，讓 vue-tsc 3.3.13 在
+TS 6 checker runtime 上執行 SFC 檢查。本調整僅限檢查期；**專案編譯器維持
+`typescript@7.0.2` 不變**（tsc CLI、build:legacy、Vite、Vitest 皆照舊，見 §2）。
+
+### 7.1 啟動器機制
+
+`typescript@7.0.2` 的 `require("typescript")` 只輸出 `version`，vue-tsc/Volar 需要
+的 `typescript/lib/*` 經典 checker API 不存在（§2）。啟動器在載入 vue-tsc 之前以
+`Module._resolveFilename` 攔截模組解析：所有 `typescript`／`typescript/*` 請求改指
+向 devDependencies 的 `typescript-6` npm alias（6.0.3，即 `npm:typescript@6.0.3`）。
+解析基準錨定在 `frontend/`（alias 在 `frontend/node_modules`，不在啟動器旁）。
+package.json 的 `typecheck:vue` → `node ../scripts/frontend/vue-tsc-ts6.cjs --noEmit -p tsconfig.vue.json`。
+
+同批接線（模組解析必要 wiring，非檢查寬鬆）：
+
+- `tsconfig.vue.json` 的 `paths` 加 `"*": ["./node_modules/*", "../node_modules/*"]`
+  後備映射——tests/vue 在 repo root 的 `tests/` 下，Node 解析走不到
+  `frontend/node_modules`；不搬檔案、不在 repo root 裝依賴。`baseUrl` 因 TS 6
+  deprecated（TS5101）不使用，paths 依 tsconfig 相對路徑解析即足夠。
+- 三個以 Node API 寫檔案/環境變數的測試（components/viewer-copy、
+  sharing-viewer/viewer-copy、sharing/share-form）以檔案層
+  `/// <reference types="node" />` + `paths` 的 `"node"` 映射載入 `@types/node`，
+  只在該測試明示需求，不放寬全域 `types` 設定。副作用：timer 句柄型別在
+  DOM/Node 兩套宣告下必須可攜，`src/captions.ts`、`src/chapters.ts`、
+  `src/player-controls.ts` 的 timer 欄位改以 `ReturnType<typeof setTimeout>` 表示。
+
+### 7.2 TS6 檢查語意的限制
+
+- 檢查器是 TS 6.0.3 語意，**不是**專案編譯器 7.0.2 的 Go-native 型別引擎；兩者
+  對極端型別案例（條件型別展開、overload 排序）可能有差異。typecheck:vue 綠燈
+  是「TS 6 語意下 SFC/測試無型別錯」的證明，不是 7.0.2 的。
+- Volar/vue-tsc 對 `<script setup>`＋`defineExpose` 的 exposed 成員可經
+  `InstanceType<typeof X>` 取得；`defineComponent`＋`setup` 內 `expose()` 呼叫
+  無法被靜態看到（ControlsHost.vue 因此改寫為 `<script setup>`＋`defineExpose`，
+  與 CaptionsHost/ChaptersHost 同形）。@vue/test-utils 的 `mount` generics 會丟失
+  exposed 成員，測試側以 `InstanceType<typeof X>` 型別斷言讀取（如 keys-panel、
+  player-shell 測試的 `panelVm`／`shellVm`）。
+- 模板內 `String(x)` 綁 ARIA 屬性（Booleanish）在 vue-tsc 型別下不合格；已改為
+  `'true'/'false'` 三元表達式，DOM 輸出（`"true"`／`"false"` 字串）完全不變。
+- 驗收證據（B03 負向驗證）：故意在 ShareCaptionBar.vue 模板綁定不存在的
+  `missingToggleRef` → `npm run typecheck:vue` 失敗（exit 2，
+  `TS2339: Property 'missingToggleRef' does not exist on type '{ prefs: CaptionPreferenceStore; ... }'`）；
+  移除後恢復 exit 0 全綠。
+
+### 7.3 恢復方式
+
+vue-tsc 發布支援 TS 7.0.2 checker 的版本後：把 package.json 的 `typecheck:vue`
+改回直呼叫（`vue-tsc --noEmit -p tsconfig.vue.json`），移除
+`scripts/frontend/vue-tsc-ts6.cjs` 與 devDependencies 的 `typescript-6` alias
+（若 lint 鏈仍需要則保留 alias，見 §3），並回顧本節記錄的 TS6 語意差異項目在
+TS 7 檢查器下複驗一次。屆時本節保留為歷史決策記錄並註記恢復版本。

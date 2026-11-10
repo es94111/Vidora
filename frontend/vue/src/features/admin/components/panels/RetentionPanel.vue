@@ -13,7 +13,7 @@ import { payloadOf, usePanelContext } from "../../panel";
 import { number } from "../../format";
 import { can } from "../../sections";
 import { opsInteger } from "../../validate";
-import type { AdminRetentionData } from "../types";
+import type { AdminRetentionData } from "../../types";
 
 const { store, ui, clock, runAction } = usePanelContext();
 

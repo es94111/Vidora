@@ -15,7 +15,7 @@ import { payloadOf, usePanelContext } from "../../panel";
 import { fillKeyLastUsed, keyRow, KEY_HEADERS } from "../../rows";
 import { SECTIONS } from "../../sections";
 import type { AdminTableModel } from "../../rowModel";
-import type { AdminKeyRow, AdminListPayload } from "../types";
+import type { AdminKeyRow, AdminListPayload } from "../../types";
 
 const { store, ui, clock, runAction } = usePanelContext();
 

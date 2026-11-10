@@ -1,4 +1,4 @@
-<script lang="ts">
+<script setup lang="ts">
 /**
  * ControlsHost — DOM-ownership boundary for the classic controls engine
  * (計畫 5.4.1/5.4.7, P06/P07).
@@ -10,7 +10,7 @@
  * would be diffed against engine DOM (G16) — so this component only owns the
  * engine instance lifecycle and hands out typed commands.
  */
-import { defineComponent, onBeforeUnmount, ref, watch, type PropType } from "vue";
+import { onBeforeUnmount, ref, watch, type PropType } from "vue";
 import { mountControlsEngine, type ControlsEngineInstance } from "./controlsEngine";
 import type {
   ControlsChapter,
@@ -19,22 +19,21 @@ import type {
 } from "../../adapters/classicEngines";
 import { useEngineLoader } from "../../composables/useEngineLoader";
 
-export default defineComponent({
-  name: "ControlsHost",
-  props: {
-    player: { type: Object as PropType<HTMLVideoElement | null>, default: null },
-    container: { type: Object as PropType<HTMLElement | null>, default: null },
-    /** Engine loader (test seam); defaults to the shared classic loader. */
-    loadEngine: { type: Function as PropType<(() => Promise<void>) | null>, default: null },
-    globalScope: { type: Object as PropType<object | null>, default: null },
-    canInteract: { type: Function as PropType<(() => boolean) | null>, default: null },
-    onFullscreen: { type: Function as PropType<(() => Promise<void> | void) | null>, default: null },
-  },
-  emits: {
-    error: (message: string) => typeof message === "string",
-  },
-  setup(props, { emit, expose }) {
-    const engineLoader = useEngineLoader();
+const props = defineProps({
+  player: { type: Object as PropType<HTMLVideoElement | null>, default: null },
+  container: { type: Object as PropType<HTMLElement | null>, default: null },
+  /** Engine loader (test seam); defaults to the shared classic loader. */
+  loadEngine: { type: Function as PropType<(() => Promise<void>) | null>, default: null },
+  globalScope: { type: Object as PropType<object | null>, default: null },
+  canInteract: { type: Function as PropType<(() => boolean) | null>, default: null },
+  onFullscreen: { type: Function as PropType<(() => Promise<void> | void) | null>, default: null },
+});
+
+const emit = defineEmits({
+  error: (message: string) => typeof message === "string",
+});
+
+const engineLoader = useEngineLoader();
     const instance = ref<ControlsEngineInstance | null>(null);
     const status = ref<"idle" | "loading" | "ready" | "failed">("idle");
     const lastError = ref<unknown>(null);
@@ -96,7 +95,7 @@ export default defineComponent({
 
     onBeforeUnmount(disposeEngine);
 
-    expose({
+    defineExpose({
       status,
       lastError,
       ensureEngine,
@@ -115,9 +114,9 @@ export default defineComponent({
       },
       disposeEngine,
     });
-
-    // Renderless host: the engine owns everything it mounts into `container`.
-    return () => null;
-  },
-});
 </script>
+
+<!-- Renderless root: v-if never renders; keeps a comment placeholder exactly
+     where the engine-less component sits (the controls subtree belongs to
+     `container`, never to this component — G16). -->
+<template><span v-if="false"></span></template>

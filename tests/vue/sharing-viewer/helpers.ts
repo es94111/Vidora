@@ -10,11 +10,11 @@
 import type {
   ShareAskPrompt,
   ShareAskResult,
-  ShareCapabilities,
   ShareViewerFolder,
   ShareViewerOpenResult,
   ShareViewerView,
 } from "@/features/sharing/types";
+import type { ShareCapabilities } from "@/core/dto";
 import type { ShareAskClient, ShareAskFrameControl, ShareAskModel, ShareAskScope } from "@/features/sharing/viewer/shareAskState";
 import { createShareAskModel } from "@/features/sharing/viewer/shareAskState";
 import type { ShareViewerState, ShareViewerStateDeps } from "@/features/sharing/viewer/shareViewState";
@@ -365,7 +365,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
         return plain;
       },
       playbackMode: (settings) => {
-        const mode = settings.caption_mode;
+        const mode = settings?.caption_mode;
         return typeof mode === "string" && (mode === "none" || mode === "translated") ? mode : "bilingual";
       },
     },

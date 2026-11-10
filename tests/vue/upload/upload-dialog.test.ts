@@ -52,7 +52,20 @@ function listItem(id: string): VideoListItem {
 }
 
 function detail(id: string, overrides: Partial<VideoDetailInfo> = {}): VideoDetailInfo {
-  return { ...listItem(id), ...overrides, folderArchived: false, playerMedia: null };
+  return {
+    ...listItem(id),
+    ...overrides,
+    folderArchived: false,
+    playerMedia: null,
+    segments: overrides.segments ?? [],
+    translationCues: overrides.translationCues ?? [],
+    settings: overrides.settings ?? {
+      values: {}, captionFormat: null, captionMode: null, captionLanguageOverride: null, glossary: [],
+    },
+    language: overrides.language ?? {
+      mode: null, ids: [], detected: null, detectedLabel: null, mismatch: false,
+    },
+  };
 }
 
 function importDouble(overrides: Partial<WorkspaceImportApi> = {}): WorkspaceImportApi {
@@ -258,7 +271,7 @@ describe("features/upload/UploadDialog — legacy dialog copy and gates (F06)", 
 
 describe("features/upload/UploadDialog + UploadProgress — F04 transfer lifetime", () => {
   it("keeps transferring after the dialog closes and only 取消上傳 aborts", async () => {
-    let releaseChunk: ((offset: number) => void) | null = null;
+    let releaseChunk!: ((offset: number) => void) | null;
     const chunk: ChunkSender = (_path, _blob, onProgress, signal) =>
       new Promise((resolve, reject) => {
         onProgress(4);
@@ -285,7 +298,7 @@ describe("features/upload/UploadDialog + UploadProgress — F04 transfer lifetim
   });
 
   it("survives dialog unmount mid-transfer (app-level service)", async () => {
-    let releaseChunk: (() => void) | null = null;
+    let releaseChunk!: (() => void) | null;
     const chunk: ChunkSender = () =>
       new Promise((resolve) => {
         releaseChunk = () => resolve({ uploadId: "up-1", offset: 8, chunkSize: 4, size: 8 });

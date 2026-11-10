@@ -51,12 +51,12 @@ function fakeMedia(matches: boolean): ThemeMedia & { emitChange(next: boolean): 
 }
 
 function fakeEvents(): StorageEventSource & { emit(key: string | null): void } {
-  const listeners = new Set<(event: { key: string | null }) => void>();
+  const listeners = new Set<(event: Event) => void>();
   return {
     addEventListener(_type, listener) { listeners.add(listener); },
     removeEventListener(_type, listener) { listeners.delete(listener); },
     emit(key: string | null) {
-      for (const listener of listeners) listener({ key });
+      for (const listener of listeners) listener(Object.assign(new Event("storage"), { key }));
     },
   };
 }

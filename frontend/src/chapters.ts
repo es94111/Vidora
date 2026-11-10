@@ -95,7 +95,7 @@ interface Window {
     let loading = false;
     let saving = false;
     let job: ChapterJob | null = null;
-    let timer: number | undefined = undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined = undefined;
     let notice = "";
     let confirming = false;
     let sequence = 0;

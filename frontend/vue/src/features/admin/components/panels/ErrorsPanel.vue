@@ -16,7 +16,7 @@ import { errorRow, ERROR_HEADERS } from "../../rows";
 import { errorFields } from "../../detail";
 import { FILTERS, SECTIONS, can, exportCsvUrl } from "../../sections";
 import type { AdminTableModel } from "../../rowModel";
-import type { AdminErrorRow, AdminListPayload } from "../types";
+import type { AdminErrorRow, AdminListPayload } from "../../types";
 
 const { store, ui, clock, runAction } = usePanelContext();
 

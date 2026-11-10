@@ -14,7 +14,7 @@ import { auditFields } from "../../detail";
 import { detailText } from "../../format";
 import { FILTERS, SECTIONS, can, exportCsvUrl } from "../../sections";
 import type { AdminTableModel } from "../../rowModel";
-import type { AdminAuditRow, AdminListPayload } from "../types";
+import type { AdminAuditRow, AdminListPayload } from "../../types";
 
 const { store, ui, clock } = usePanelContext();
 

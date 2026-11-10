@@ -185,7 +185,7 @@ stateModel = createShareViewerState({
     playbackMode: (settings, layout) => {
       const global = readClassicEngine("captions", window, isCaptionsGlobalApi);
       if (global) return global.playbackMode(settings, layout);
-      const mode = settings.caption_mode;
+      const mode = settings?.caption_mode;
       return typeof mode === "string" && (mode === "none" || mode === "translated") ? mode : "bilingual";
     },
   },
@@ -220,7 +220,7 @@ function snapshotCaptions(): SnapshotCaptionSource | null {
   const overlayEl = wrap?.querySelector<HTMLElement>('[data-testid="player-caption-overlay"]') ?? null;
   return {
     render: () => instance.commands.render(),
-    snapshot: (milliseconds) =>
+    snapshot: (milliseconds?: number) =>
       milliseconds === undefined ? instance.readback.snapshot() : instance.readback.snapshot(milliseconds),
     style: () => instance.readback.style(),
     pages: (text, element) => instance.engine.pages(text, element),
@@ -243,15 +243,15 @@ const listExpanded = ref(true);
 const sidebarCollapsed = ref(false);
 const lastCaption = ref("bilingual");
 
-const playPauseLabel = ref(SHARE_VIEWER_COPY.play);
+const playPauseLabel = ref<string>(SHARE_VIEWER_COPY.play);
 const speedValue = ref("1");
 const volumeValue = ref("100");
-const muteLabel = ref(SHARE_VIEWER_COPY.mute);
+const muteLabel = ref<string>(SHARE_VIEWER_COPY.mute);
 const mutePressed = ref(false);
 const snapshotDisabled = ref(true);
 const viewingDisabled = ref(true);
-const fullscreenLabel = ref(SHARE_VIEWER_COPY.fullscreen);
-const fullscreenTitle = ref(SHARE_VIEWER_COPY.fullscreenTitle);
+const fullscreenLabel = ref<string>(SHARE_VIEWER_COPY.fullscreen);
+const fullscreenTitle = ref<string>(SHARE_VIEWER_COPY.fullscreenTitle);
 
 const listViewport = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 860px)") : null;
 const narrow = ref(listViewport?.matches === true);
@@ -749,7 +749,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
         type="button"
         :aria-label="SHARE_VIEWER_COPY.listToggleOpen"
         aria-controls="shareFolder"
-        :aria-expanded="String(expanded)"
+        :aria-expanded="expanded ? 'true' : 'false'"
         :hidden="!state.listVisible.value || !narrow"
         data-testid="share-list-toggle"
         @click="toggleList()"
@@ -780,7 +780,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                 :class="{ 'tool-primary': tool.id === 'ask' }"
                 type="button"
                 aria-controls="shareDock"
-                :aria-expanded="String(dockOpen && dockTab === tool.id)"
+                :aria-expanded="dockOpen && dockTab === tool.id ? 'true' : 'false'"
                 :data-tool="tool.id"
                 :data-testid="`share-tool-${tool.id}`"
                 @click="setDock(!(dockOpen && dockTab === tool.id), tool.id)"
@@ -792,7 +792,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                   type="button"
                   :aria-label="SHARE_VIEWER_COPY.moreActions"
                   aria-controls="shareActionsMenu"
-                  :aria-expanded="String(actionsOpen)"
+                  :aria-expanded="actionsOpen ? 'true' : 'false'"
                   data-testid="share-more-actions"
                   @click="toggleActions()"
                 ><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg><span class="tool-label">{{ SHARE_VIEWER_COPY.moreLabel }}</span></button>
@@ -809,7 +809,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                           <option v-for="rate in ['0.25','0.5','0.75','1','1.25','1.5','1.75','2','2.25','2.5','2.75','3']" :key="rate" :value="rate">{{ rate }}×</option>
                         </select>
                       </label>
-                      <button type="button" :aria-pressed="String(mutePressed)" title="切換靜音（M）" data-testid="share-mute" @click="viewingAction(toggleMute)">{{ muteLabel }}</button>
+                      <button type="button" :aria-pressed="mutePressed ? 'true' : 'false'" title="切換靜音（M）" data-testid="share-mute" @click="viewingAction(toggleMute)">{{ muteLabel }}</button>
                       <label class="processing-language-action">{{ SHARE_VIEWER_COPY.volumeLabel }}
                         <input type="range" min="0" max="100" step="1" :value="volumeValue" :aria-label="SHARE_VIEWER_COPY.volumeLabel" data-testid="share-volume" @input="onVolumeInput">
                       </label>
@@ -817,7 +817,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                     </div>
                     <div class="menu-group">
                       <h2 class="menu-heading">{{ SHARE_VIEWER_COPY.watchGroup }}</h2>
-                      <button type="button" :aria-pressed="String(theater)" title="劇院模式（T）" data-testid="share-theater" @click="viewingAction(toggleTheater)">{{ SHARE_VIEWER_COPY.theater }}</button>
+                      <button type="button" :aria-pressed="theater ? 'true' : 'false'" title="劇院模式（T）" data-testid="share-theater" @click="viewingAction(toggleTheater)">{{ SHARE_VIEWER_COPY.theater }}</button>
                       <button type="button" :disabled="snapshotDisabled" data-testid="share-snapshot-button" @click="snapshot.capture()">{{ SHARE_VIEWER_COPY.snapshot }}</button>
                       <button type="button" :aria-label="SHARE_VIEWER_COPY.fullscreen" :title="fullscreenTitle" data-testid="share-fullscreen" @click="toggleFullscreen()">{{ fullscreenLabel }}</button>
                       <details class="share-shortcuts"><summary>{{ SHARE_VIEWER_COPY.shortcutsSummary }}</summary><p>{{ SHARE_VIEWER_COPY.shortcuts }}</p></details>
@@ -891,7 +891,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                     class="dock-tab"
                     type="button"
                     role="tab"
-                    :aria-selected="String(dockTab === tool.id)"
+                    :aria-selected="dockTab === tool.id ? 'true' : 'false'"
                     :data-testid="`share-dock-tab-${tool.id}`"
                     @click="setDock(true, tool.id)"
                   ><svg v-if="tool.icon" class="icon" aria-hidden="true"><use :href="tool.icon"/></svg>{{ tool.label }}</button>

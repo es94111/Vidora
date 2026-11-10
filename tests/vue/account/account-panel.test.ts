@@ -54,8 +54,8 @@ function apiDouble(overrides: Partial<AccountApi> = {}): AccountApi {
 
 function mountPanel(options: { api?: AccountApi; afterLogout?: () => void } = {}): { wrapper: VueWrapper; confirms: string[] } {
   const confirms: string[] = [];
-  vi.spyOn(window, "confirm").mockImplementation((message: string) => {
-    confirms.push(message);
+  vi.spyOn(window, "confirm").mockImplementation((message?: string) => {
+    confirms.push(message ?? "");
     return true;
   });
   const panelProps = {

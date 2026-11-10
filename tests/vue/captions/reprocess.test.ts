@@ -188,8 +188,8 @@ describe("features/captions/SubtitleEditor — 「重新執行」呼叫點與確
 
   it("the entry confirms with the verbatim copy and posts /process with language_selection", async () => {
     const confirms: string[] = [];
-    vi.spyOn(window, "confirm").mockImplementation((message: string) => {
-      confirms.push(message);
+    vi.spyOn(window, "confirm").mockImplementation((message?: string) => {
+      confirms.push(message ?? "");
       return true;
     });
     const wrapper = await mountEditor();

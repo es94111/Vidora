@@ -130,7 +130,8 @@ function srcMatchesUrl(player: HTMLVideoElement, url: string): boolean {
   // Legacy restore guard (app.ts:1938): compare resolved URLs so a stale
   // one-shot restore can never seek a source that is no longer loaded.
   const current = player.getAttribute("src");
-  return Boolean(current) && resolved(current) === resolved(url);
+  if (!current) return false;
+  return resolved(current) === resolved(url);
 }
 
 function toDescriptor(media: PlayerMedia): PlaybackDescriptor | null {

@@ -753,8 +753,8 @@ interface CaptionsGlobalApi {
     let cueSheet: CSSStyleSheet | null = null;
     let cueRules: Array<CSSStyleRule | null> = [];
     let presentationKey = "";
-    let pendingResize: number | null = null;
-    const pendingUrls = new Map<string, number>();
+    let pendingResize: number | ReturnType<typeof setTimeout> | null = null;
+    const pendingUrls = new Map<string, ReturnType<typeof setTimeout>>();
     const controls = new Map<string, { input: HTMLInputElement; readout: HTMLElement }>();
     const paginationCache = new Map<string, string[]>();
     const removers: Array<() => void> = [];
@@ -1338,8 +1338,12 @@ interface CaptionsGlobalApi {
         removers.forEach((remove) => remove());
         observer?.disconnect();
         if (pendingResize !== null) {
-          if (view.cancelAnimationFrame) view.cancelAnimationFrame(pendingResize);
-          else globalThis.clearTimeout(pendingResize);
+          // The handle mirrors how it was scheduled: rAF id vs timer id.
+          if (view.cancelAnimationFrame && typeof pendingResize === "number") {
+            view.cancelAnimationFrame(pendingResize);
+          } else {
+            globalThis.clearTimeout(pendingResize);
+          }
         }
         removeCueRules();
         if (player.getAttribute("data-vidora-caption-engine") === instanceId) player.removeAttribute("data-vidora-caption-engine");

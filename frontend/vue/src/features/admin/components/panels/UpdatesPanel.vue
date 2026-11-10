@@ -16,7 +16,7 @@ import { updateFields } from "../../detail";
 import { UPDATE_BUSY_PHASES, UPDATE_PHASE_LABELS } from "../../format";
 import { can } from "../../sections";
 import { usePoller } from "../../../../composables/usePoller";
-import type { AdminUpdateStatus } from "../types";
+import type { AdminUpdateStatus } from "../../types";
 
 const { store, ui, clock } = usePanelContext();
 

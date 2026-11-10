@@ -33,7 +33,7 @@ import {
   watchReporting,
   type AdminClock,
 } from "./format";
-import { actionGroup, badge, cellLines, type AdminActionModel, type AdminBadgeModel, type AdminCellModel, type AdminRowModel } from "./rowModel";
+import { actionGroup, badge, cellLines, type AdminActionModel, type AdminBadgeModel, type AdminCellModel, type AdminLinesCellModel, type AdminRowModel } from "./rowModel";
 import { canManageUser, canView } from "./sections";
 import type {
   AdminActivityRow,
@@ -160,7 +160,7 @@ export function serviceRow(service: AdminServiceRow, ctx: ServiceRowContext, han
       cellLines(kindLabel(service.kind), `${service.model} · ${protocolLabel(service.protocol)}`),
       { kind: "lines", primary: service.keyId || "未綁定", secondary: service.keyAvailable ? "金鑰可用" : "金鑰未設定或已停用", monoSecondary: true },
       { kind: "badges", badges: stateBadges, note: serviceCallLimits(service, ctx.limitsDocument) },
-      badge(service.readOnly ? "環境 · 唯讀" : sourceLabel(service.source), service.readOnly ? "muted" : "teal"),
+      { kind: "badges", badges: [badge(service.readOnly ? "環境 · 唯讀" : sourceLabel(service.source), service.readOnly ? "muted" : "teal")] },
       actions,
     ],
   };
@@ -188,7 +188,7 @@ export function keyRow(key: AdminKeyRow, handlers: KeyRowHandlers): AdminRowMode
       cellLines(key.name, key.readOnly ? "環境設定 · 唯讀" : "AES-GCM 加密儲存"),
       // M03: only the masked tail + fingerprint; the secret never returns.
       { kind: "lines", primary: key.masked || "僅顯示狀態", secondary: key.fingerprint ? `指紋 ${key.fingerprint}` : "未提供指紋", monoSecondary: true },
-      badge(key.enabled ? "已啟用" : "已停用 / 未設定", key.enabled ? "ok" : "muted"),
+      { kind: "badges", badges: [badge(key.enabled ? "已啟用" : "已停用 / 未設定", key.enabled ? "ok" : "muted")] },
       { kind: "text", text: number(key.serviceCount) },
       { kind: "text", text: "" },
       actions,
@@ -216,7 +216,7 @@ export function usageRow(row: AdminUsageRow, clock: AdminClock, handlers: UsageR
       cellLines(row.owner, clock.format(row.createdAt)),
       cellLines(row.serviceName || row.serviceId || "未指定服務", `${kindLabel(row.kind)} · ${row.model || "未提供模型"}`),
       { kind: "text", text: row.operation },
-      statusBadge(row.status),
+      { kind: "badges", badges: [statusBadge(row.status)] },
       // X28: "—" for unknown token counts (number()).
       { kind: "text", text: `${number(row.inputTokens)} / ${number(row.outputTokens)}` },
       { kind: "text", text: duration(row.durationMs) },
@@ -242,7 +242,7 @@ export function errorRow(row: AdminErrorRow, ctx: { clock: AdminClock; capabilit
       { kind: "text", text: row.message || "未提供摘要", summary: true },
       cellLines(sourceLabel(row.source), row.operation),
       { kind: "text", text: row.owner || "—" },
-      badge(row.resolved ? "已處理" : "待處理", row.resolved ? "ok" : "warning"),
+      { kind: "badges", badges: [badge(row.resolved ? "已處理" : "待處理", row.resolved ? "ok" : "warning")] },
       { kind: "text", text: ctx.clock.format(row.createdAt) },
       actionGroup(
         { label: "詳情", run: () => handlers.show(row) },
@@ -326,7 +326,7 @@ export interface ActivityRowHandlers {
 }
 
 export function activityRow(row: AdminActivityRow, clock: AdminClock, now: number, handlers: ActivityRowHandlers): AdminRowModel {
-  const activityCell: AdminCellModel = row.type === "watch"
+  const activityCell: AdminLinesCellModel = row.type === "watch"
     ? cellLines("播放影片", row.videoTitle || row.videoId)
     : row.type === "login"
       ? cellLines(`${row.deviceType || "登入"} · ${row.device?.browser || "未知瀏覽器"} · ${row.ipAddress || "—"}`, row.videoTitle || row.videoId)

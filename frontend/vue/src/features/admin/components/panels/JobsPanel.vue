@@ -19,7 +19,7 @@ import { jobFields } from "../../detail";
 import { FILTERS, SECTIONS, can } from "../../sections";
 import { opsInteger } from "../../validate";
 import type { AdminTableModel } from "../../rowModel";
-import type { AdminJobRow, AdminListPayload, AdminTranscriptionRetrySettings } from "../types";
+import type { AdminJobRow, AdminListPayload, AdminTranscriptionRetrySettings } from "../../types";
 
 const { store, ui, clock, runAction } = usePanelContext();
 

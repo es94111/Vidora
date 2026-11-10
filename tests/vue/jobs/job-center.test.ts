@@ -82,6 +82,10 @@ function detailFixture(id: string): VideoDetailInfo {
     segmentCount: 0,
     folderArchived: false,
     playerMedia: null,
+    segments: [],
+    translationCues: [],
+    settings: { values: {}, captionFormat: null, captionMode: null, captionLanguageOverride: null, glossary: [] },
+    language: { mode: null, ids: [], detected: null, detectedLabel: null, mismatch: false },
   };
 }
 
@@ -238,7 +242,7 @@ describe("features/workspace/JobCenterPanel — J01 job list / logs / retry", ()
 describe("features/workspace/JobCenterPanel — J02 cancel/retry without duplicates", () => {
   it("ignores repeat clicks while the action POST is in flight", async () => {
     listQueue.push(async () => [jobFixture()]);
-    let releaseAction: (() => void) | null = null;
+    let releaseAction!: (() => void) | null;
     useJobsStore().setDeps({
       client: jobsDouble({
         runJobAction: async (jobId, action) => {
@@ -343,8 +347,8 @@ describe("features/workspace/JobCenterPanel — J04 transient failures keep the 
 describe("stores/jobs — J05 stale replies never overwrite newer ones", () => {
   it("applies results in request order, not reply order", async () => {
     const store = useJobsStore();
-    let releaseFirst: ((value: JobDetailInfo[]) => void) | null = null;
-    let releaseSecond: ((value: JobDetailInfo[]) => void) | null = null;
+    let releaseFirst!: ((value: JobDetailInfo[]) => void) | null;
+    let releaseSecond!: ((value: JobDetailInfo[]) => void) | null;
     let order = 0;
     useJobsStore().setDeps({
       client: jobsDouble({

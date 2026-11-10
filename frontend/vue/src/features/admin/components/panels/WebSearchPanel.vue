@@ -9,7 +9,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch, type ComputedRef } from "vue";
 import { payloadOf, usePanelContext } from "../../panel";
 import { can } from "../../sections";
-import type { AdminWebSearchData } from "../types";
+import type { AdminWebSearchData } from "../../types";
 
 const { store, ui } = usePanelContext();
 

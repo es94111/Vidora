@@ -318,7 +318,7 @@ describe("dirty guard（E05）", () => {
     expect((wrapper.get("#batchFind").element as HTMLInputElement).value).toBe("");
     expect(library.guardActive()).toBe(false);
     expect(store.baseRevision).toBe(7);
-    library.setConfirm(null);
+    library.setConfirm((message) => window.confirm(message));
   });
 });
 
