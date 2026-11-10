@@ -21,6 +21,9 @@ RUN cd frontend && npm ci --no-audit --no-fund
 
 COPY frontend ./frontend
 COPY static ./static
+# scripts/ 提供 build 鏈的 check:assets / publish:assets（npm scripts 以
+# ../scripts/frontend/*.mjs 呼叫），缺了它 build:vue 之後會 MODULE_NOT_FOUND。
+COPY scripts ./scripts
 RUN cd frontend \
     && npm run typecheck \
     && npm run build
@@ -64,11 +67,16 @@ ARG BUILD_COMMIT=""
 # it for downloads and it has no equivalent binary. It lives in a venv because
 # Debian's Python refuses system-wide pip. Everything else in this image is Go.
 ARG YTDLP_VERSION=""
+# Vue 3 前端預設全開（計畫 4.3 的頁面開關）：重建映像後即以 Vue 3 執行全部
+# 七個頁面。部署時可覆寫 VIDORA_FRONTEND_PAGES（逗號分隔子集，例如
+# "home,history"）；設為空字串即回到全 legacy 頁面（頁面級回滾）；未知值
+# 會啟動失敗並列出合法值。開啟頁面的產物在啟動時驗證完整（缺 chunk 不起服）。
 ENV VIDORA_HOST=0.0.0.0 \
     VIDORA_PORT=8000 \
     VIDORA_DATA_DIR=/data \
     VIDORA_VERSION=${BUILD_VERSION} \
     VIDORA_BUILD_COMMIT=${BUILD_COMMIT} \
+    VIDORA_FRONTEND_PAGES=home,login,share-login,history,workspace,share,admin \
     PATH=/opt/yt-dlp/bin:$PATH
 
 WORKDIR /app
