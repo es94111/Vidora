@@ -17,12 +17,36 @@ type ClientBuild struct {
 	Revision    string `json:"revision"`
 }
 
-// ComputeClientBuild hashes the version, commit and every top-level HTML, JS
-// and CSS asset, so a deployment can tell browsers exactly which static bundle
-// is live. Directory entries are visited in sorted name order.
-func ComputeClientBuild(staticDir, version, commit string) (ClientBuild, error) {
+// clientFile is one fingerprint input: a stable path relative to the static
+// root plus the resolved file to read.
+type clientFile struct {
+	name     string
+	resolved string
+}
+
+// ComputeClientBuild hashes the version, the commit, the frontend page
+// selection and every current-version HTML, JS and CSS asset, so a deployment
+// can tell browsers exactly which static bundle is live. Besides the legacy
+// top-level files this covers the published Vue shells and everything the
+// Vite manifest reaches — entries, shared chunks, lazy chunks, styles and
+// assets — with stable relative paths, sorted and de-duplicated. Historical
+// chunks outside the current manifest stay out of the fingerprint. Files are
+// hashed raw, placeholders unreplaced; directory entries are visited in sorted
+// name order.
+//
+// The optional page keys are the validated VIDORA_FRONTEND_PAGES values; an
+// empty selection keeps the digest byte-identical to the legacy contract.
+func ComputeClientBuild(staticDir, version, commit string, pages ...string) (ClientBuild, error) {
+	selection, err := canonicalPageSelection(pages)
+	if err != nil {
+		return ClientBuild{}, err
+	}
 	digest := sha256.New()
 	digest.Write([]byte(version + "\x00" + commit))
+	if selection != "" {
+		digest.Write([]byte{0})
+		digest.Write([]byte(selection))
+	}
 	entries, err := os.ReadDir(staticDir)
 	if err != nil {
 		return ClientBuild{}, fmt.Errorf("無法讀取靜態檔案目錄 %q：%w", staticDir, err)
@@ -32,6 +56,7 @@ func ComputeClientBuild(staticDir, version, commit string) (ClientBuild, error) 
 		names = append(names, entry.Name())
 	}
 	sort.Strings(names)
+	files := make([]clientFile, 0, len(names))
 	for _, name := range names {
 		switch filepath.Ext(name) {
 		case ".html", ".js", ".css":
@@ -45,11 +70,25 @@ func ComputeClientBuild(staticDir, version, commit string) (ClientBuild, error) 
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		body, err := os.ReadFile(filepath.Join(staticDir, name))
+		files = append(files, clientFile{name: name, resolved: filepath.Join(staticDir, name)})
+	}
+	vueFiles, err := vueFingerprintFiles(staticDir)
+	if err != nil {
+		return ClientBuild{}, err
+	}
+	files = append(files, vueFiles...)
+	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
+	previous := ""
+	for _, file := range files {
+		if file.name == previous {
+			continue
+		}
+		previous = file.name
+		body, err := os.ReadFile(file.resolved)
 		if err != nil {
 			return ClientBuild{}, err
 		}
-		digest.Write([]byte(name))
+		digest.Write([]byte(file.name))
 		digest.Write([]byte{0})
 		digest.Write(body)
 	}

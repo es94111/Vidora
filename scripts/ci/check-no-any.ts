@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 /**
  * Strong-typing guard: fails when the `any` type creeps back into the
- * TypeScript sources (frontend/src, tests/frontend, scripts/ci).
+ * TypeScript sources (frontend/src, frontend/vue — including the `<script>`
+ * blocks of `.vue` SFCs —, tests/frontend, tests/vue, scripts/ci).
  *
  * TypeScript itself cannot ban explicit `any` (`noExplicitAny` is not a tsc
  * option), so this check masks comments, string/template literals and regex
  * literals, then rejects any remaining word "any" — in code that can only be
  * a type. (Type assertions inside template-literal ${} holes are not scanned;
- * they are vanishingly rare and review covers them.)
+ * they are vanishingly rare and review covers them. For `.vue` files only the
+ * `<script>` blocks are scanned; other blocks are masked with line structure
+ * preserved.)
  *
  * Usage: node scripts/ci/check-no-any.ts
  */
@@ -16,7 +19,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const targets = ["frontend/src", "tests/frontend", "scripts/ci"];
+const targets = ["frontend/src", "frontend/vue", "tests/frontend", "tests/vue", "scripts/ci"];
 
 /** Characters after which a `/` starts a regex literal, not division. */
 const REGEX_PRECEDERS = new Set(["(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "+", "-", "*", "%", "~", "^", "<", ">", "\n", ""]);
@@ -86,8 +89,33 @@ function collect(directory: string, files: string[]): void {
   for (const entry of readdirSync(directory)) {
     const path = join(directory, entry);
     if (statSync(path).isDirectory()) collect(path, files);
-    else if (entry.endsWith(".ts")) files.push(path);
+    else if (entry.endsWith(".ts") || entry.endsWith(".vue")) files.push(path);
   }
+}
+
+/** Blanks SFC blocks outside `<script>`, preserving line numbers. */
+function maskNonScriptBlocks(source: string): string {
+  const out = source.split("");
+  const blank = (from: number, to: number) => {
+    for (let j = Math.max(from, 0); j < to && j < out.length; j += 1) {
+      if (out[j] !== "\n") out[j] = " ";
+    }
+  };
+  let cursor = 0;
+  let search = 0;
+  while (search < source.length) {
+    const open = source.indexOf("<script", search);
+    if (open === -1) break;
+    const openEnd = source.indexOf(">", open);
+    const close = source.indexOf("</script>", openEnd === -1 ? open : openEnd);
+    const keepEnd = close === -1 ? source.length : close + "</script>".length;
+    blank(cursor, open);
+    cursor = keepEnd;
+    search = keepEnd;
+    if (close === -1) break;
+  }
+  blank(cursor, source.length);
+  return out.join("");
 }
 
 const files: string[] = [];
@@ -96,7 +124,8 @@ for (const target of targets) collect(join(root, target), files);
 const failures: string[] = [];
 for (const file of files.sort()) {
   const source = readFileSync(file, "utf8");
-  maskNonCode(source).split("\n").forEach((line, index) => {
+  const scannable = file.endsWith(".vue") ? maskNonScriptBlocks(source) : source;
+  maskNonCode(scannable).split("\n").forEach((line, index) => {
     if (/\bany\b/.test(line)) {
       failures.push(`${relative(root, file)}:${index + 1}: ${source.split("\n")[index].trim()}`);
     }

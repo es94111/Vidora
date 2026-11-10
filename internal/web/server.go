@@ -67,6 +67,12 @@ const (
 type Options struct {
 	// StaticDir is the directory holding the HTML shells and compiled assets.
 	StaticDir string
+	// FrontendPages is the comma-separated VIDORA_FRONTEND_PAGES selection: the
+	// pages whose routes send the Vue shells instead of the legacy HTML. When
+	// empty the VIDORA_FRONTEND_PAGES environment variable is read; an empty
+	// selection keeps every page on the legacy shells. Unknown values fail the
+	// startup.
+	FrontendPages string
 	// Version replaces __VIDORA_VERSION__ inside index.html.
 	Version string
 	// Revision replaces __VIDORA_APP_REVISION__ inside every HTML shell. When
@@ -153,6 +159,7 @@ type Options struct {
 // Server owns the routes and shared dependencies of the HTTP surface.
 type Server struct {
 	staticDir              string
+	frontend               frontendPages
 	version                string
 	revision               string
 	build                  ClientBuild
@@ -218,6 +225,15 @@ func New(options Options) (*Server, error) {
 		logger = slog.New(slog.DiscardHandler)
 	}
 
+	frontendSetting := strings.TrimSpace(options.FrontendPages)
+	if frontendSetting == "" {
+		frontendSetting = strings.TrimSpace(os.Getenv("VIDORA_FRONTEND_PAGES"))
+	}
+	frontend, err := parseFrontendPages(frontendSetting)
+	if err != nil {
+		return nil, err
+	}
+
 	policy := transport.Policy{}
 	if options.Policy != nil {
 		policy = *options.Policy
@@ -231,6 +247,7 @@ func New(options Options) (*Server, error) {
 
 	server := &Server{
 		staticDir:              resolved,
+		frontend:               frontend,
 		version:                strings.TrimSpace(options.Version),
 		revision:               strings.TrimSpace(options.Revision),
 		db:                     options.DB,
@@ -275,7 +292,7 @@ func New(options Options) (*Server, error) {
 	if server.version == "" {
 		server.version = version.Version
 	}
-	build, err := ComputeClientBuild(resolved, server.version, strings.TrimSpace(options.BuildCommit))
+	build, err := ComputeClientBuild(resolved, server.version, strings.TrimSpace(options.BuildCommit), frontend.keys()...)
 	if err != nil {
 		return nil, err
 	}
@@ -284,6 +301,11 @@ func New(options Options) (*Server, error) {
 	}
 	build.Revision = server.revision
 	server.build = build
+	// Before the first response: selected pages need their complete Vue
+	// artifact set, or the candidate must not boot at all.
+	if err := checkVueArtifacts(resolved, frontend); err != nil {
+		return nil, err
+	}
 	server.registerJobs()
 	server.routes()
 	server.handler = server.withMiddleware(server.withTransport(server.withSecurityHeaders(server.mux)))
@@ -306,15 +328,15 @@ func (s *Server) routes() {
 	s.get("/readyz", s.readyz)
 	s.get("/api/app-version", s.appVersion)
 	s.get("/api/compat", s.compatManifest)
-	s.get("/{$}", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "home.html") })
+	s.get("/{$}", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, pageHome) })
 	s.get("/workspace", s.workspacePage)
 	s.get("/workspace/", s.workspacePage)
 	s.get("/history", s.historyPage)
 	s.get("/history/", s.historyPage)
 	s.get("/login", s.loginPage)
 	s.get("/login/", s.loginPage)
-	s.get("/admin", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "admin.html") })
-	s.get("/admin/", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, "admin.html") })
+	s.get("/admin", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, pageAdmin) })
+	s.get("/admin/", func(w http.ResponseWriter, r *http.Request) { s.servePage(w, r, pageAdmin) })
 	s.mux.HandleFunc("/api/admin/", s.adminAPI)
 	s.mux.HandleFunc("/api/admin", s.adminAPI)
 	// The application surface. More specific patterns (the admin console and
@@ -360,7 +382,7 @@ func (s *Server) workspacePage(w http.ResponseWriter, r *http.Request) {
 		redirect(w, "/history")
 		return
 	}
-	s.servePage(w, r, "index.html")
+	s.servePage(w, r, pageWorkspace)
 }
 
 func (s *Server) historyPage(w http.ResponseWriter, r *http.Request) {
@@ -373,7 +395,7 @@ func (s *Server) historyPage(w http.ResponseWriter, r *http.Request) {
 		redirect(w, "/login")
 		return
 	}
-	s.servePage(w, r, "history.html")
+	s.servePage(w, r, pageHistory)
 }
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
@@ -387,11 +409,24 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	requestDeviceHints(w)
-	s.servePage(w, r, "login.html")
+	s.servePage(w, r, pageLogin)
 }
 
-func (s *Server) servePage(w http.ResponseWriter, r *http.Request, name string) {
-	s.serveFile(w, r, filepath.Join(s.staticDir, name))
+// servePage sends one page's HTML shell. The VIDORA_FRONTEND_PAGES switch only
+// chooses the shell source per fixed page key — legacy static/<page>.html or
+// the internal Vue shell under static/vue/pages/ — so authorization, headers
+// and placeholder replacement behave identically for both engines.
+func (s *Server) servePage(w http.ResponseWriter, r *http.Request, page string) {
+	name, ok := pageShells[page]
+	if !ok {
+		s.writeError(w, http.StatusNotFound, MessageStaticNotFound)
+		return
+	}
+	base := s.staticDir
+	if s.frontend.usesVue(page) {
+		base = filepath.Join(s.staticDir, vueDirName, vuePagesName)
+	}
+	s.serveFile(w, r, filepath.Join(base, name))
 }
 
 func (s *Server) static(w http.ResponseWriter, r *http.Request) {
@@ -400,13 +435,21 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusNotFound, MessageStaticNotFound)
 		return
 	}
-	// path.Clean drops "." / ".." segments before they can reach the file system.
-	clean := path.Clean("/" + relative)
+	// Backslashes are data in URL paths but separators on Windows file APIs;
+	// fold them to "/" first so path.Clean can drop traversal segments.
+	clean := cleanStaticPath(relative)
 	if clean == "/" {
 		s.writeError(w, http.StatusNotFound, MessageStaticNotFound)
 		return
 	}
-	// The two HTML shells carry the same access rules as their canonical paths.
+	// The Vue shells under /static/vue/pages/ are internal building blocks:
+	// sending one here would bypass the page routes' authorization and CSP.
+	if internalVueShell(clean) {
+		s.writeError(w, http.StatusNotFound, MessageStaticNotFound)
+		return
+	}
+	// The HTML shells carry the same access rules and the same page engine as
+	// their canonical paths.
 	switch clean {
 	case "/index.html":
 		s.workspacePage(w, r)
@@ -415,7 +458,27 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 		redirect(w, "/login")
 		return
 	}
+	if page, ok := staticShellPages[clean]; ok {
+		s.servePage(w, r, page)
+		return
+	}
 	s.serveFile(w, r, filepath.Join(s.staticDir, filepath.FromSlash(strings.TrimPrefix(clean, "/"))))
+}
+
+// cleanStaticPath folds backslashes to "/" (data in URL paths but separators
+// on Windows file APIs) and lets path.Clean drop "." / ".." segments before
+// they can reach the file system or the literal-path routing decisions.
+func cleanStaticPath(relative string) string {
+	return path.Clean("/" + strings.ReplaceAll(relative, "\\", "/"))
+}
+
+// internalVueShell reports whether a /static/ path targets the Vue shells (or
+// anything else) below the internal static/vue/pages/ directory. The match is
+// case-insensitive so a case-folding file system cannot be used to dodge it.
+func internalVueShell(clean string) bool {
+	relative := strings.ToLower(strings.TrimPrefix(clean, "/"))
+	internal := vueDirName + "/" + vuePagesName
+	return relative == internal || strings.HasPrefix(relative, internal+"/")
 }
 
 // cachedAsset is an in-memory copy of one static file: the served body plus a
@@ -543,6 +606,15 @@ func matchesETag(header string, etags ...string) bool {
 func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, candidate string) {
 	resolved, err := filepath.EvalSymlinks(candidate)
 	if err != nil {
+		s.writeError(w, http.StatusNotFound, MessageStaticNotFound)
+		return
+	}
+	// A case-folding file system must not let a differently-cased request path
+	// resolve to a real file: the routing decisions above match on the literal
+	// path, so a case-variant alias would otherwise bypass the page-engine
+	// switch and the workspace login/guest redirects.
+	if rel, relErr := filepath.Rel(s.staticDir, candidate); relErr != nil ||
+		!hasExactCase(s.staticDir, rel) {
 		s.writeError(w, http.StatusNotFound, MessageStaticNotFound)
 		return
 	}

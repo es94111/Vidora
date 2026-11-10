@@ -1,0 +1,52 @@
+/*
+ * Share viewer styles (W11 viewer half).
+ *
+ * The legacy guest sheet is shared as static/share.css and the two engine
+ * stylesheets the classic page linked beside it (static/share.html links
+ * captions.css + player-controls.css) are imported here so the PlayerShell
+ * engine hosts keep their exact legacy look. Load order is owned by
+ * pages/SharePage.vue: page-base (static/app.css) → this file — base before
+ * feature everywhere (G18). This file only adds the Vue-side deltas.
+ */
+
+/* Engine sheets + the guest sheet, verbatim (same order as share.html). */
+@import "../../../../../../static/captions.css";
+@import "../../../../../../static/player-controls.css";
+@import "../../../../../../static/share.css";
+
+/* The wrapper fullscreen keeps the chrome reachable exactly like the legacy
+   `.share-stage:fullscreen` rules — mirrored onto the PlayerShell wrap because
+   its classes are engine/static (G16). */
+.share-player .player-wrap:fullscreen,
+.share-player .player-wrap:-webkit-full-screen {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  background: var(--canvas-deep);
+}
+.share-player .player-wrap:fullscreen video,
+.share-player .player-wrap:-webkit-full-screen video {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  height: 0;
+  max-height: none;
+  aspect-ratio: auto;
+}
+
+/* The viewer shell carries the legacy `body.share-viewer` scope on a wrapper. */
+.share-viewer {
+  min-height: 100%;
+}
+
+/* Vue hand-off hosts stay layout-neutral (structure only, G16). */
+.share-caption-style-host {
+  min-height: 0;
+}
+
+/* The dock tab list is reused for the read-only reading kinds. */
+.share-reading-panel .dock-tabs {
+  flex-wrap: wrap;
+}

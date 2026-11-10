@@ -4,3 +4,8 @@
 .DS_Store
 data
 **/node_modules
+# Build outputs never travel into the image: the frontend stage compiles both
+# bundles (legacy tsc + Vite publish) in a clean context.
+.build
+static/*.js
+static/vue

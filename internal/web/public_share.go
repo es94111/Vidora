@@ -119,7 +119,7 @@ func (s *Server) publicShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet && action == "" {
-		s.servePage(w, r, "share.html")
+		s.servePage(w, r, pageShare)
 		return
 	}
 	if err := s.dispatchShare(w, r, token, action); err != nil {
@@ -256,7 +256,7 @@ func (s *Server) shareLogin(w http.ResponseWriter, r *http.Request, token, actio
 		return nil
 	}
 	requestDeviceHints(w)
-	s.servePage(w, r, "share-login.html")
+	s.servePage(w, r, pageShareLogin)
 	return nil
 }
 

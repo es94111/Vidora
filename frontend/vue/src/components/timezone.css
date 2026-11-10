@@ -1,0 +1,15 @@
+/* Small shared control; colours come from the page palette and theme.css flips them. */
+.timezone-toggle { display: inline-flex; align-items: center; gap: .5rem; max-width: 100%; color: var(--text-3, #a6b5bc); font-size: .75rem; white-space: nowrap; }
+.timezone-toggle select { width: auto; min-width: 0; min-height: 44px; max-width: 100%; margin: 0; padding: .3rem .5rem; border: 1px solid var(--line-strong, #334548); border-radius: var(--r-md, 10px); background: var(--panel, #0d1315); color: var(--text, #eaf2f3); font: inherit; }
+.timezone-toggle select:focus-visible { outline: 2px solid var(--focus, #3fd6da); outline-offset: 2px; }
+.sidebar-bottom > .timezone-toggle { margin-bottom: .6rem; }
+.topbar > .timezone-toggle { flex-shrink: 0; margin-left: auto; }
+/* Narrow screens: the select alone (it keeps its aria-label) leaves the topbar
+   room for the title, and 16px stops iOS zooming the whole page on focus. */
+@media (max-width: 720px) {
+  .timezone-toggle > span { display: none; }
+  .timezone-toggle select { padding: .25rem .4rem; }
+}
+@media (max-width: 720px), (pointer: coarse) {
+  .timezone-toggle select { font-size: 16px; }
+}

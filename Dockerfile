@@ -8,7 +8,10 @@ ARG GO_VERSION=1.27
 FROM denoland/deno:bin-${DENO_VERSION} AS deno
 
 # TypeScript sources are compiled into static/ so the runtime image ships the
-# same browser assets the application serves.
+# same browser assets the application serves. `npm run build` must keep running
+# both bundles and the publish step (legacy tsc + vite build → static/vue/):
+# the COPY below then carries static/*.js and static/vue/ (shells, hashed
+# chunks, manifest) into the runtime together. The runtime needs no Node.
 FROM node:${NODE_VERSION}-bookworm-slim AS frontend
 
 WORKDIR /src

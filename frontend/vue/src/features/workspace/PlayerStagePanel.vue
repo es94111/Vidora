@@ -1,0 +1,222 @@
+<script setup lang="ts">
+/**
+ * PlayerStagePanel — the workspace's fixed player node (W07; 計畫 P5-4,
+ * §1.4.5, P03/X09).
+ *
+ * Wraps the shared PlayerShell (P4) exactly once: selection only swaps the
+ * `media`/`lastPlayedMs` data, and panel toggles, list updates and theme or
+ * timezone changes never re-create the `<video>` (its identity is asserted in
+ * tests/vue/workspace). The watch reporter stays the P4 singleton behind
+ * PlayerShell (X14) and only reports for signed-in sessions —
+ * app.ts:1898 `setSource(authenticated ? id : null, url)`.
+ *
+ * `releaseMedia()` is the shell→player cleanup call required by L09: after a
+ * delete or source replace succeeds, the old source context is released
+ * (VideoPlayer.applyMedia(null) drops src, poll timers and pending restores)
+ * before any refreshed detail attaches a new media identity.
+ *
+ * AGENTS.md/§1.4.10: only playback notices render here — never background
+ * processing progress or retention copy.
+ */
+import { computed, onBeforeUnmount, ref, watch, type PropType } from "vue";
+import PlayerShell from "../player/PlayerShell.vue";
+import type { PlayerMedia } from "../player/playback";
+import type { WatchTarget } from "../watch/useWatchReporter";
+import { useLibraryStore } from "../../stores/library";
+import { useSessionStore } from "../../stores/session";
+import { useCaptionsStore } from "../../stores/captions";
+import { useChaptersStore } from "../../stores/chapters";
+import { useReadingStore } from "../../stores/reading";
+import { useAskStore } from "../../stores/ask";
+import { createVideoFrameSource } from "../ask/frameCapture";
+import type { ChapterEntry } from "../../adapters/classicEngines";
+
+const props = defineProps({
+  /** Engine-loader seam (P4 contract); null = the shared loader. */
+  loadEngine: { type: Function as PropType<(() => Promise<void>) | null>, default: null },
+});
+
+/**
+ * W08 留白②: the placeholder 「選擇影片」 button is the 媒體替換入口 — the
+ * shell opens UploadDialog(targetVideoId) on this event (legacy
+ * `#placeholderUploadButton` → `showUrlImportDialog("file", …)`, app.ts:6071).
+ * It never downloads or re-plays anything itself (X21).
+ */
+const emit = defineEmits<{ uploadMedia: [] }>();
+
+const store = useLibraryStore();
+const session = useSessionStore();
+const captions = useCaptionsStore();
+const chapters = useChaptersStore();
+const reading = useReadingStore();
+const ask = useAskStore();
+
+const released = ref(false);
+const shellRef = ref<InstanceType<typeof PlayerShell> | null>(null);
+
+/* ── W09/W10 domain stores attach to the selected video (L07/X10 scope) ── */
+
+watch(
+  () => {
+    // Object identity changes on every refetch (rename, search refresh,
+    // job-terminal refresh, upload completion). Re-attach only when the
+    // SOURCE context truly changes — video id or media key — so in-flight
+    // write-backs survive benign refetches and open panels keep their data,
+    // while a real source change still resets everything (C09 preview drop).
+    const video = store.currentVideo;
+    return video ? `${video.id} ${video.mediaKey ?? ""}` : "";
+  },
+  () => {
+    const video = store.currentVideo;
+    captions.attach(video);
+    chapters.attach(video);
+    reading.attach(video);
+    // W10 Ask AI (app.ts:2060-2062 + :2147): the conversation switches with
+    // the video and its history reloads beside the player — never in it.
+    const nextId = video?.id ?? "";
+    const switched = ask.videoId !== nextId;
+    ask.attach(video ? { id: video.id, hasMedia: video.hasMedia, durationMs: video.durationMs } : null);
+    if (switched && nextId) void ask.loadHistory();
+    if (video) void captions.ensureStyleSchema().catch(() => undefined);
+  },
+  { immediate: true },
+);
+
+/* ── captions data/schema providers (app.ts:3291-3300) ───────────────── */
+
+const captionsProvider = () => captions.captionData();
+const schemaProvider = () => captions.styleSchemaSource;
+
+/* ── seek / playhead / timeline hooks (app.ts:3256-3265, :3303) ───────── */
+
+captions.setSeekHandler((milliseconds) => shellRef.value?.seekTo(milliseconds));
+chapters.setSeekHandler((milliseconds) => shellRef.value?.seekTo(milliseconds));
+// W10: answer timestamps/sources jump through the same seam (app.ts:3256).
+ask.setSeekHandler((milliseconds) => shellRef.value?.seekTo(milliseconds));
+// W10 X22/Q06: the frame source reads `<video>` at capture time and fixes the
+// video/moment/image triple in one call (app.ts:4312-4340).
+ask.setFrameSource(createVideoFrameSource(
+  () => shellRef.value?.playerEl ?? null,
+  () => store.currentVideo?.id ?? "",
+));
+
+onBeforeUnmount(() => {
+  captions.setSeekHandler(null);
+  chapters.setSeekHandler(null);
+  ask.setSeekHandler(null);
+  ask.setFrameSource(null);
+});
+
+// The chapters timeline gets its rows from the chapters store — one owner,
+// exactly like legacy `onChange: playerControls.setChapters` (app.ts:3303).
+watch(
+  () => chapters.chapters,
+  (list) => {
+    const entries: ChapterEntry[] = list.map((item) => ({
+      title: item.title,
+      points: [...item.points],
+      start_ms: item.startMs,
+      end_ms: item.endMs,
+    }));
+    shellRef.value?.setChapters(entries);
+  },
+);
+
+// Playhead mirror for split-at-position/current highlight (chapters.ts:93) and
+// the Ask AI time badge (app.ts:4379-4395 `updateAskTimeBadge`).
+let playheadSource: HTMLVideoElement | null = null;
+const onTimeupdate = (): void => {
+  const milliseconds = Math.round((playheadSource?.currentTime ?? 0) * 1000);
+  chapters.setPlayheadMs(milliseconds);
+  ask.setPlayheadMs(milliseconds);
+};
+
+watch(
+  () => shellRef.value?.playerEl ?? null,
+  (player) => {
+    if (playheadSource) playheadSource.removeEventListener("timeupdate", onTimeupdate);
+    playheadSource = player;
+    if (player) player.addEventListener("timeupdate", onTimeupdate);
+  },
+  { flush: "post" },
+);
+
+onBeforeUnmount(() => {
+  if (playheadSource) playheadSource.removeEventListener("timeupdate", onTimeupdate);
+  playheadSource = null;
+});
+
+const media = computed<PlayerMedia | null>(() => (released.value ? null : store.currentVideo?.playerMedia ?? null));
+const lastPlayedMs = computed<number>(() => store.currentVideo?.lastPlayedMs ?? 0);
+const watchTarget = computed<WatchTarget | null>(() => {
+  const video = store.currentVideo;
+  // Legacy app.ts:1898: reporting only for authenticated sessions.
+  if (!video || !session.isAuthenticated) return null;
+  return { videoId: video.id, url: `/api/videos/${encodeURIComponent(video.id)}/watch` };
+});
+
+/** Placeholder copy is the legacy #playerPlaceholder verbatim (index.html:232-236). */
+const showPlaceholder = computed<boolean>(() => Boolean(store.currentVideo && !store.currentVideo.hasMedia));
+
+const noticeText = ref("");
+
+/**
+ * L09 cleanup: release the current media source. Re-armed automatically when
+ * the media identity changes (the replacement source then loads fresh).
+ */
+function releaseMedia(): void {
+  released.value = true;
+}
+
+watch(
+  // X10 media identity = playerMedia.videoId + playerMedia.mediaKey; a new
+  // identity re-arms the stage after an L09 release.
+  () => {
+    const playerMedia = store.currentVideo?.playerMedia ?? null;
+    return playerMedia ? `${playerMedia.videoId}|${playerMedia.mediaKey}` : "";
+  },
+  () => {
+    released.value = false;
+  },
+);
+
+defineExpose({ releaseMedia });
+</script>
+
+<template>
+  <section class="player-card card" data-testid="workspace-player-card">
+    <PlayerShell
+      ref="shellRef"
+      player-id="videoPlayer"
+      :media="media"
+      :last-played-ms="lastPlayedMs"
+      :watch-target="watchTarget"
+      :captions-data="captionsProvider"
+      :captions-schema="schemaProvider"
+      :load-engine="props.loadEngine"
+      @notice="noticeText = $event"
+      @style-input="captions.applyStyleValues($event.values)"
+      @presentation-change="captions.presentationNote = $event.note"
+    >
+      <template #periphery>
+        <div class="player-placeholder" :hidden="!showPlaceholder">
+          <div class="placeholder-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-play"/></svg></div>
+          <strong>先上傳想學習的影片</strong>
+          <span>影片會保存在你的 Vidora 工作區</span>
+          <!-- W08 留白② wired: the entry opens UploadDialog(targetVideoId)
+               (app.ts:6071 `showUrlImportDialog("file", state.video?.id)`). -->
+          <button
+            class="small-primary"
+            type="button"
+            data-testid="placeholder-upload-button"
+            @click="emit('uploadMedia')"
+          >選擇影片</button>
+        </div>
+      </template>
+      <!-- The workspace's 小節 UI is the W09 ChaptersPanel; the classic
+           chapters host stays out so only one list renders (G16). -->
+      <template #chapters></template>
+    </PlayerShell>
+    <p class="video-meta" role="status" aria-live="polite" :hidden="!noticeText">{{ noticeText }}</p>
+  </section>
+</template>

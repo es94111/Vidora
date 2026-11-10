@@ -1,0 +1,123 @@
+<script lang="ts">
+/**
+ * ControlsHost — DOM-ownership boundary for the classic controls engine
+ * (計畫 5.4.1/5.4.7, P06/P07).
+ *
+ * Renderless on purpose: `VidoraPlayerControls.create` appends its
+ * `.player-controls` subtree straight into the player wrap (`container`) and
+ * toggles `has-player-controls` / `controls-hidden` on it (player-controls.ts:231,
+ * :233). Those nodes and classes are engine-owned — a Vue-managed child here
+ * would be diffed against engine DOM (G16) — so this component only owns the
+ * engine instance lifecycle and hands out typed commands.
+ */
+import { defineComponent, onBeforeUnmount, ref, watch, type PropType } from "vue";
+import { mountControlsEngine, type ControlsEngineInstance } from "./controlsEngine";
+import type {
+  ControlsChapter,
+  ControlsStoryboard,
+  PlayerControlsHandle,
+} from "../../adapters/classicEngines";
+import { useEngineLoader } from "../../composables/useEngineLoader";
+
+export default defineComponent({
+  name: "ControlsHost",
+  props: {
+    player: { type: Object as PropType<HTMLVideoElement | null>, default: null },
+    container: { type: Object as PropType<HTMLElement | null>, default: null },
+    /** Engine loader (test seam); defaults to the shared classic loader. */
+    loadEngine: { type: Function as PropType<(() => Promise<void>) | null>, default: null },
+    globalScope: { type: Object as PropType<object | null>, default: null },
+    canInteract: { type: Function as PropType<(() => boolean) | null>, default: null },
+    onFullscreen: { type: Function as PropType<(() => Promise<void> | void) | null>, default: null },
+  },
+  emits: {
+    error: (message: string) => typeof message === "string",
+  },
+  setup(props, { emit, expose }) {
+    const engineLoader = useEngineLoader();
+    const instance = ref<ControlsEngineInstance | null>(null);
+    const status = ref<"idle" | "loading" | "ready" | "failed">("idle");
+    const lastError = ref<unknown>(null);
+    let generation = 0;
+
+    async function ensureEngine(): Promise<ControlsEngineInstance | null> {
+      if (instance.value) return instance.value;
+      const player = props.player;
+      const container = props.container;
+      if (!player || !container) return null;
+      const captured = ++generation;
+      status.value = "loading";
+      try {
+        const created = await mountControlsEngine({
+          player,
+          container,
+          loadEngine: props.loadEngine ?? ((): Promise<void> => engineLoader.load(["controls"])),
+          ...(props.globalScope ? { scope: props.globalScope } : {}),
+          ...(props.canInteract ? { canInteract: props.canInteract } : {}),
+          ...(props.onFullscreen ? { onFullscreen: props.onFullscreen } : {}),
+          onError: (message: string) => emit("error", message),
+        });
+        if (captured !== generation) {
+          // The elements changed while loading: the instance must not stick
+          // to a removed container (G12/X10).
+          created.dispose();
+          return null;
+        }
+        instance.value = created;
+        status.value = "ready";
+        return created;
+      } catch (error) {
+        if (captured === generation) {
+          lastError.value = error;
+          status.value = "failed";
+        }
+        return null;
+      }
+    }
+
+    function disposeEngine(): void {
+      generation += 1;
+      instance.value?.dispose();
+      instance.value = null;
+      status.value = "idle";
+    }
+
+    // Structural hosts can settle after mount (template refs) or be re-handed on a
+    // remount; every change rebuilds the engine on the current nodes. The single
+    // immediate watcher is the only creation path — no mount-time duplicate.
+    watch(
+      () => [props.player, props.container],
+      () => {
+        disposeEngine();
+        void ensureEngine();
+      },
+      { immediate: true, flush: "post" },
+    );
+
+    onBeforeUnmount(disposeEngine);
+
+    expose({
+      status,
+      lastError,
+      ensureEngine,
+      handle: (): PlayerControlsHandle | null => instance.value?.handle ?? null,
+      setChapters(chapters: readonly ControlsChapter[]): void {
+        instance.value?.setChapters(chapters);
+      },
+      setStoryboard(board: ControlsStoryboard | null): void {
+        instance.value?.setStoryboard(board);
+      },
+      sync(): void {
+        instance.value?.sync();
+      },
+      toggleFullscreen(): Promise<void> {
+        return instance.value?.toggleFullscreen() ?? Promise.resolve();
+      },
+      disposeEngine,
+    });
+
+    // Renderless host: the engine owns everything it mounts into `container`.
+    return () => null;
+  },
+});
+</script>

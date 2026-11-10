@@ -3,6 +3,11 @@ data/*
 !data/.gitkeep
 
 frontend/node_modules/
+node_modules/
 
 # 前端編譯產物（frontend/src/*.ts 經 tsc 產生，見 docs/migration/typescript.md）
 /static/*.js
+
+# Vue 遷移工具鏈產物（計畫 3.4）：staging 與發布目錄皆不入版控
+/frontend/.build/
+/static/vue/

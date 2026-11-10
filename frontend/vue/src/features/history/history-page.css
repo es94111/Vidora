@@ -1,0 +1,92 @@
+/*
+ * Personal watch history. The page keeps its own compact token set — the same
+ * refined dark workstation palette as app.css; theme.css flips it to the shared
+ * light palette.
+ */
+:root{
+  color-scheme:dark;
+  --bg:#060a0c;
+  --panel:#0d1315;
+  --surface:#12191b;
+  --raised:#1b2528;
+  --line:#223033;
+  --line-strong:#334548;
+  --control-line:#5c7276;
+  --text:#eaf2f3;
+  --text-2:#b7c6c9;
+  --text-3:#95a8ac;
+  --accent-ink:#74d8db;
+  --danger-ink:#ffaaa4;
+  --focus:#3fd6da;
+  --shadow-card:0 1px 2px rgba(0,0,0,.22),0 10px 28px rgba(0,0,0,.14);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.6 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Noto Sans TC", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.history-page {
+  width: min(720px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 56px 0;
+}
+.history-header {
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--line);
+}
+.history-brand {
+  color: var(--accent-ink);
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: .14em;
+  text-decoration: none;
+}
+h1 { margin: 18px 0 8px; font-size: clamp(1.7rem, 6vw, 2.4rem); letter-spacing: -.02em; }
+.history-header p, #historyStatus { color: var(--text-2); }
+.history-account { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; font-size: .9rem; }
+.history-account[hidden] { display: none; }
+.history-account a { color: var(--accent-ink); }
+.history-account button {
+  min-height: 40px;
+  padding: 6px 14px;
+  border: 1px solid var(--control-line);
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition: background-color .15s, border-color .15s;
+}
+.history-account button:hover:not(:disabled) { border-color: var(--line-strong); background: var(--surface); }
+.history-account button:disabled { opacity: .6; cursor: wait; }
+.history-items { display: grid; gap: 12px; padding: 0; list-style: none; }
+.history-items li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  transition: border-color .15s, transform .15s;
+}
+.history-items li:hover { border-color: var(--line-strong); transform: translateY(-1px); }
+.history-items a { color: var(--accent-ink); font-weight: 700; }
+.history-items time { color: var(--text-2); font-size: .9rem; text-align: right; font-variant-numeric: tabular-nums; }
+#historyError { color: var(--danger-ink); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  .history-items li:hover { transform: none; }
+}
+@media (max-width: 520px) {
+  .history-page { padding-top: 28px; }
+  .history-items li { align-items: flex-start; flex-direction: column; gap: 4px; }
+  .history-items li:hover { transform: none; }
+  .history-items time { text-align: left; }
+}

@@ -1,0 +1,41 @@
+/*
+ * Workspace delta styles (W07).
+ *
+ * The legacy workspace sheet is shared as components/page-base.css
+ * (static/app.css verbatim). The two engine stylesheets the classic page
+ * loaded alongside it (static/index.html links captions.css +
+ * player-controls.css) are imported here so the PlayerShell engine hosts keep
+ * their exact legacy look (captions overlay, controls bar). Load order is
+ * owned by pages/WorkspacePage.vue: page-base (base) → this file (feature) —
+ * base before feature everywhere (G18).
+ *
+ * This file only styles the W07 additions; everything else reuses the legacy
+ * class names one-to-one.
+ */
+
+/* Engine sheets the classic page linked next to app.css (static/index.html
+   links captions.css + player-controls.css) — bundled here so the Vue
+   workspace page carries the same engine styling. */
+@import "../../../../../static/captions.css";
+@import "../../../../../static/player-controls.css";
+
+/* W08 placeholder entries keep the legacy hit area while disabled. */
+.new-video-button[disabled],
+.primary-button[disabled],
+.text-button[disabled],
+.small-primary[disabled] {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* The library panel wrapper is layout-neutral (structure only). */
+.library-sidebar {
+  display: contents;
+}
+
+/* Placeholder body of the 處理工作 entry (W08 swaps the panel module). */
+.job-center-placeholder {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+}

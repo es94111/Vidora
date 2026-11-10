@@ -1,0 +1,290 @@
+/**
+ * Subtitle editor pure logic (W09, E01/E03/E04/E07, C10).
+ *
+ * Every function ports a specific app.ts behaviour without touching the DOM:
+ * the cue editor's time/inline-edit validation (app.ts:2906-3095), the batch
+ * search/replace operation builder (app.ts:4462-4486), the revision labels
+ * (app.ts:4448-44460) and the per-video auto-split preference + heuristics
+ * (app.ts:4640-4710, storage key `vidora:auto-split:<videoId>`). The replace
+ * itself stays server-side (`PUT /subtitles`) so preview and apply can never
+ * diverge (E03): this module only builds identical operation payloads and
+ * rejects an invalid regex before any request is sent.
+ */
+import type { SubtitleBatchOperation, SubtitleCueOperation, SubtitleSegmentInfo, TranslationCueInfo } from "../../api/types";
+import type { SubtitleOperation } from "../../api/clients/workspace";
+import { safeGet, safeRemove, safeSet, windowStorage, type KeyValueStore } from "../../core/storage";
+
+/* ── cue inline/time editing (app.ts:2906-3095) ───────────────────────── */
+
+/** app.ts:2958-2963 `timeInput`: seconds with millisecond precision. */
+export function formatCueSeconds(milliseconds: number): string {
+  return (Number(milliseconds) / 1000).toFixed(3);
+}
+
+/** app.ts:3033 — the editor rounds seconds back to milliseconds. */
+export function parseCueSeconds(value: string): number {
+  return Math.round(Number(value) * 1000);
+}
+
+/** app.ts:3035-3038: empty/NaN times or `end <= start` never save. */
+export const CUE_TIME_INVALID = "請輸入有效的譯文起訖時間（秒）。";
+
+export function validateCueTime(startMs: number, endMs: number): string | null {
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return CUE_TIME_INVALID;
+  return null;
+}
+
+/** app.ts:3070-3073: the split boundary must sit strictly inside the cue. */
+export const CUE_SPLIT_TIME_INVALID = "分割時間必須位於譯文片段的起訖時間之間。";
+
+export function validateSplitAt(startMs: number, endMs: number, splitAtMs: number): string | null {
+  if (!Number.isFinite(splitAtMs) || splitAtMs <= startMs || splitAtMs >= endMs) return CUE_SPLIT_TIME_INVALID;
+  return null;
+}
+
+/** app.ts:2891-2904 `translationSplitIndex` verbatim (punctuation-first split). */
+export function translationSplitIndex(text: string): number {
+  const value = String(text || "");
+  const middle = Math.floor(value.length / 2);
+  const punctuation = /[，。！？；：、,.!?;:\s]/g;
+  let nearest = -1;
+  let distance = Infinity;
+  for (const match of value.matchAll(punctuation)) {
+    const index = match.index + 1;
+    if (index <= 0 || index >= value.length) continue;
+    const nextDistance = Math.abs(index - middle);
+    if (nextDistance < distance) {
+      nearest = index;
+      distance = nextDistance;
+    }
+  }
+  return nearest > 0 ? nearest : Math.max(1, Math.min(value.length - 1, middle));
+}
+
+/** app.ts:2982-2983 `canSplit`: one source mapping, 2+ chars, 2+ ms span. */
+export function canSplitCue(cue: TranslationCueInfo): boolean {
+  return cue.sourceSegmentIds.length === 1
+    && String(cue.text || "").length >= 2
+    && cue.endMs - cue.startMs >= 2;
+}
+
+/* ── search (app.ts:2908-2919, :3127-3131) ───────────────────────────── */
+
+export function segmentMatchesQuery(
+  segment: SubtitleSegmentInfo,
+  hasTranslationCues: boolean,
+  query: string,
+): boolean {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return true;
+  const haystack = `${segment.speaker || ""} ${segment.sourceText} ${hasTranslationCues ? "" : segment.translatedText}`;
+  return haystack.toLocaleLowerCase().includes(needle);
+}
+
+export function cueMatchesQuery(
+  cue: TranslationCueInfo,
+  sourceTextById: ReadonlyMap<string, string>,
+  query: string,
+): boolean {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return true;
+  const sourceText = cue.sourceSegmentIds.map((id) => sourceTextById.get(id) || "").join(" ");
+  return `${cue.text} ${sourceText}`.toLocaleLowerCase().includes(needle);
+}
+
+/* ── batch search/replace (app.ts:4462-4486 batchOperations) ──────────── */
+
+export type BatchField = "both" | "source_text" | "translated_text";
+
+/** index.html:472-480 — the batch form's exact labels/options. */
+export const BATCH_FIELD_OPTIONS: ReadonlyArray<{ value: BatchField; label: string }> = [
+  { value: "both", label: "原文與翻譯" },
+  { value: "source_text", label: "只改原文" },
+  { value: "translated_text", label: "只改中文" },
+];
+
+export interface BatchFormState {
+  find: string;
+  replace: string;
+  field: BatchField;
+  /** `<input type="number">` text; 0 / empty = no limit (app.ts:4476-4477). */
+  limit: string;
+  caseSensitive: boolean;
+  regex: boolean;
+  /** Literal two-character `\N` clean-up (app.ts:4479-4485) — never regex. */
+  stripLineBreaks: boolean;
+}
+
+export function emptyBatchForm(): BatchFormState {
+  return {
+    find: "",
+    replace: "",
+    field: "both",
+    limit: "0",
+    caseSensitive: false,
+    regex: false,
+    stripLineBreaks: false,
+  };
+}
+
+/** app.ts:4462-4486 — identical operations for preview and apply (E03). */
+export function buildBatchOperations(form: BatchFormState): SubtitleOperation[] {
+  const operations: SubtitleOperation[] = [];
+  const find = form.find;
+  const field = form.field || "both";
+  if (find || form.regex) {
+    const operation: SubtitleBatchOperation = {
+      type: "replace",
+      find,
+      replace: form.replace,
+      field,
+      caseSensitive: form.caseSensitive,
+      regex: form.regex,
+    };
+    const limit = Number(form.limit || 0);
+    if (limit > 0) operation.limit = limit;
+    operations.push(operation);
+  }
+  if (form.stripLineBreaks) {
+    // app.ts:4479-4485: a plain literal replacement, never a regex (E08).
+    operations.push({
+      type: "replace",
+      find: "\\N",
+      replace: "",
+      field,
+      caseSensitive: true,
+    });
+  }
+  return operations;
+}
+
+/** app.ts:4538-4543 `batchRequired` copy. */
+export const BATCH_REQUIRED_MESSAGE = "請先輸入要搜尋的文字，或勾選「移除字面 \\N」。";
+
+export function batchOperationsOrError(form: BatchFormState): { operations: SubtitleOperation[] } | { error: string } {
+  const operations = buildBatchOperations(form);
+  if (operations.length) return { operations };
+  return { error: BATCH_REQUIRED_MESSAGE };
+}
+
+/**
+ * Client-side regex gate (E03「非法 regex 有錯誤且不寫入」): an invalid pattern
+ * stops preview and apply before any request, so nothing can be written.
+ */
+export function compileBatchPattern(find: string, regex: boolean): { pattern: RegExp | null } | { error: string } {
+  if (!regex) return { pattern: null };
+  try {
+    return { pattern: new RegExp(find, "g") };
+  } catch (cause) {
+    return { error: `正規表示式錯誤：${cause instanceof Error ? cause.message : String(cause)}` };
+  }
+}
+
+/* ── revisions (app.ts:4448-4460 revisionLabel) ───────────────────────── */
+
+export const REVISION_KIND_LABELS: Readonly<Record<string, string>> = {
+  legacy: "升級前字幕",
+  archived: "被取代的字幕",
+  manual_batch: "批次校正前",
+  replace: "重新匯入前",
+  retranslate: "重新翻譯前",
+  edit: "手動修改前",
+  "source-switch": "更換來源前",
+  transcription_correction: "轉錄校正前",
+  migration: "遷移時保留",
+};
+
+/** The reason is more specific than the kind, so it wins when both exist. */
+export function revisionLabel(revision: { reason?: string; kind?: string; revision?: number }): string {
+  return REVISION_KIND_LABELS[revision?.reason ?? ""]
+    || REVISION_KIND_LABELS[revision?.kind ?? ""]
+    || revision?.kind || String(revision?.revision ?? "") || "字幕版本";
+}
+
+/** app.ts:4524-4526 openBatchEdit status line. */
+export function batchBaseStatus(baseRevision: number): string {
+  return `目前字幕修訂 r${baseRevision}；套用後會保留舊版本。`;
+}
+
+/** app.ts:4592-4594 — the read-only comparison hint (E07). */
+export const REVISION_COMPARE_HINT = "這是保留的舊版本內容，僅供對照；要回復請用批次校正重新套用。";
+
+/** app.ts:4591 — read-only revision preview title. */
+export function revisionCompareTitle(revision: { reason?: string; kind?: string; revision?: number }): string {
+  return `r${revision.revision ?? 0} · ${revisionLabel(revision)}（唯讀）`;
+}
+
+/* ── auto-split preference + heuristics (app.ts:4640-4760) ────────────── */
+
+export const AUTO_SPLIT_MARKER_PREFIX = "vidora:auto-split:";
+export const AUTO_SPLIT_MAX_MS = 7000;
+export const AUTO_SPLIT_MAX_WIDTH = 68;
+
+/** app.ts:4661-4668 `subtitleVisibleWidth` (CJK counts double). */
+export function subtitleVisibleWidth(text: string): number {
+  let total = 0;
+  for (const char of String(text ?? "")) {
+    if (/\s/u.test(char)) continue;
+    total += /[\u2e80-\u9fff\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef]|[\u{20000}-\u{3fffd}]/u.test(char) ? 2 : 1;
+  }
+  return total;
+}
+
+/** app.ts:4670-4675 `hasSentenceBreak`. */
+export function hasSentenceBreak(text: string): boolean {
+  const value = String(text ?? "").trim();
+  return /[。！？!?…；;](?=\s*\S)/u.test(value)
+    || /[.!?](?=\s+["“'「『（(]?[A-Z0-9])/u.test(value)
+    || /\n\s*\S/u.test(value);
+}
+
+/** app.ts:4677-4686 `hasLongSubtitleCue`. */
+export function hasLongSubtitleCue(segments: readonly SubtitleSegmentInfo[]): boolean {
+  return segments.some((segment) => {
+    const duration = Number(segment.endMs) - Number(segment.startMs);
+    return (Number.isFinite(duration) && duration > AUTO_SPLIT_MAX_MS)
+      || subtitleVisibleWidth(segment.sourceText) > AUTO_SPLIT_MAX_WIDTH
+      || subtitleVisibleWidth(segment.translatedText) > AUTO_SPLIT_MAX_WIDTH
+      || hasSentenceBreak(segment.sourceText)
+      || hasSentenceBreak(segment.translatedText);
+  });
+}
+
+/** Per-video preference `vidora:auto-split:<videoId>` (5.6: each video its own). */
+export function autoSplitPreference(store: KeyValueStore | null | undefined, videoId: string): boolean {
+  return safeGet(store ?? null, AUTO_SPLIT_MARKER_PREFIX + videoId) === "1";
+}
+
+export function markAutoSplitPreference(store: KeyValueStore | null | undefined, videoId: string, handled: boolean): void {
+  const key = AUTO_SPLIT_MARKER_PREFIX + videoId;
+  if (handled) safeSet(store ?? null, key, "1");
+  else safeRemove(store ?? null, key);
+}
+
+export function autoSplitPreferenceStore(): KeyValueStore | null {
+  return windowStorage("local");
+}
+
+/** Corrupt/missing values read back as "not handled" (X32). */
+
+/** app.ts:4704-4708 — the manual split confirm copy. */
+export function splitLongConfirmMessage(before: number, after: number): string {
+  return `要把 ${before} 段字幕切成 ${after} 段短句嗎？\n會保留舊版本，可從「版本」對照或回復。`;
+}
+
+/* ── cue merge/delete operation builders (app.ts:3228-3241, :4598) ───── */
+
+export function mergeCueOperation(previousId: string, cueId: string): SubtitleCueOperation {
+  return { type: "merge", ids: [previousId, cueId] };
+}
+
+export function deleteCueOperation(cueId: string): SubtitleCueOperation {
+  return { type: "delete", id: cueId };
+}
+
+/** app.ts:3231 window.confirm copy for a cue delete. */
+export const CUE_DELETE_CONFIRM = "刪除這一段字幕？會建立新修訂，舊版本仍保留。";
+
+export function splitLongOperation(): { type: "split_long" } {
+  return { type: "split_long" };
+}

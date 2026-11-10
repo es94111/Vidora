@@ -1,0 +1,106 @@
+{
+  "segments": [
+    {
+      "id": "seg-bilingual",
+      "start_ms": 0,
+      "end_ms": 1500,
+      "source_text": "Welcome to Vidora",
+      "translated_text": "歡迎使用 Vidora",
+      "speaker": null
+    },
+    {
+      "id": "seg-emoji",
+      "start_ms": 1500,
+      "end_ms": 3000,
+      "source_text": "Great work 🎉✨",
+      "translated_text": "做得好 🎉✨",
+      "speaker": null
+    },
+    {
+      "id": "seg-long-word",
+      "start_ms": 3000,
+      "end_ms": 9500,
+      "source_text": "Donaudampfschifffahrtsgesellschaftskapitaenswitwe",
+      "translated_text": "多瑙河蒸汽船運輸公司船長遺孀",
+      "speaker": null
+    },
+    {
+      "id": "seg-multiline",
+      "start_ms": 9500,
+      "end_ms": 11000,
+      "source_text": "first line\nsecond line",
+      "translated_text": "第一行\n第二行",
+      "speaker": null
+    },
+    {
+      "id": "seg-ass-override",
+      "start_ms": 11000,
+      "end_ms": 12000,
+      "source_text": "{\\an8}top line {\\fs20}small",
+      "translated_text": "{\\an8}置頂 {\\fs20}小字",
+      "speaker": null
+    },
+    {
+      "id": "seg-empty",
+      "start_ms": 12000,
+      "end_ms": 12001,
+      "source_text": "",
+      "translated_text": "",
+      "speaker": null
+    },
+    {
+      "id": "seg-ms-edge",
+      "start_ms": 12001,
+      "end_ms": 12002,
+      "source_text": "ms edge",
+      "translated_text": "毫秒邊界",
+      "speaker": null
+    }
+  ],
+  "translationCues": [
+    {
+      "id": "cue-1",
+      "start_ms": 0,
+      "end_ms": 3000,
+      "text": "歡迎使用 Vidora，做得好 🎉",
+      "source_segment_ids": ["seg-bilingual", "seg-emoji"],
+      "source_word_ranges": [
+        { "segment_id": "seg-bilingual", "word_start": 0, "word_end": 2 }
+      ]
+    },
+    {
+      "id": "cue-2",
+      "start_ms": 3000,
+      "end_ms": 12002,
+      "text": "長單字與換行\n測試",
+      "source_segment_ids": ["seg-long-word"],
+      "source_word_ranges": []
+    }
+  ],
+  "settings": {
+    "caption_format": "ass",
+    "caption_mode": "bilingual",
+    "caption_language_override": "bilingual",
+    "glossary": [{ "source": "Vidora", "target": "維多拉" }],
+    "font_size": 22,
+    "bold": false
+  },
+  "staleLayout": {
+    "id": "layout-stale",
+    "layout_revision": 3,
+    "base_subtitle_revision": 1,
+    "content_hash": "hash-old",
+    "ordinal": 1,
+    "source_lines": ["stale source"],
+    "translated_lines": ["stale translated"]
+  },
+  "currentLayout": {
+    "id": "layout-current",
+    "layout_revision": 4,
+    "base_subtitle_revision": 7,
+    "content_hash": "hash-current",
+    "ordinal": 1,
+    "source": { "lines": ["nested source"] },
+    "translated": { "lines": ["nested translated"] }
+  }
+}

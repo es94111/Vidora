@@ -1,0 +1,270 @@
+/**
+ * Share manager styles — controlled (non-scoped) classes over the shared theme
+ * tokens (G17/G18; scoped styles never reach teleported dialog nodes).
+ * Class names follow the legacy static/share-manager.css vocabulary so the
+ * visual review can diff old/new side by side; the legacy file itself stays
+ * untouched for the classic build.
+ */
+
+.share-manager-dialog .vidora-dialog {
+  width: min(46rem, 100%);
+}
+
+.share-manager-target {
+  margin: 0 0 0.5rem;
+  font-weight: 600;
+}
+
+.share-manager-error {
+  color: var(--danger, #a12525);
+}
+
+.share-manager-status {
+  color: var(--text-2, #43565b);
+}
+
+.share-manager-help {
+  color: var(--text-2, #43565b);
+  font-size: 0.85rem;
+}
+
+.share-manager-notice {
+  border: 1px solid var(--line, #d3dcdf);
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface, #ffffff);
+}
+
+.share-manager-list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.share-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.5rem 0.75rem;
+  margin: 0.5rem 0;
+}
+
+.share-form-grid label,
+.share-settings-fields label,
+.share-ai-settings label,
+.share-notify-recipients {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.9rem;
+}
+
+.share-check,
+.share-ai-toggle,
+.folder-share-choice,
+.folder-share-select-all {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-direction: row;
+  font-size: 0.9rem;
+}
+
+.share-link-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.share-link-card {
+  border: 1px solid var(--line, #d3dcdf);
+  border-radius: 8px;
+  padding: 0.75rem;
+  background: var(--surface, #ffffff);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.share-link-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.share-link-heading h4 {
+  margin: 0;
+}
+
+.share-link-status {
+  font-size: 0.8rem;
+  border: 1px solid var(--line, #d3dcdf);
+  border-radius: 999px;
+  padding: 0.1rem 0.55rem;
+}
+
+.share-link-status[data-status="active"] {
+  color: var(--success, #1f6b3f);
+}
+
+.share-link-status[data-status="revoked"],
+.share-link-status[data-status="expired"],
+.share-link-status[data-status="exhausted"] {
+  color: var(--danger, #a12525);
+}
+
+.share-created-copy {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.share-url-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  flex: 1 1 18rem;
+  font-size: 0.9rem;
+}
+
+.share-form-grid input,
+.share-form-grid textarea,
+.share-form-grid select,
+.share-settings-fields input,
+.share-settings-fields textarea,
+.share-settings-fields select,
+.share-ai-settings input,
+.share-notify-recipients input,
+.share-url-field input {
+  font: inherit;
+  padding: 0.3rem 0.45rem;
+  border: 1px solid var(--line, #d3dcdf);
+  border-radius: 6px;
+  background: var(--panel, #f7fafa);
+  color: var(--text, #172528);
+}
+
+.share-settings-fields,
+.folder-share-editor {
+  border: 1px solid var(--line, #d3dcdf);
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+  margin: 0.25rem 0;
+}
+
+.share-settings-actions,
+.share-ai-actions,
+.share-selection-actions,
+.share-link-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.share-settings-comparison {
+  color: var(--danger, #a12525);
+}
+
+.share-primary,
+.share-danger,
+.share-ai-save {
+  font: inherit;
+  border-radius: 6px;
+  border: 1px solid var(--line, #d3dcdf);
+  padding: 0.3rem 0.7rem;
+  cursor: pointer;
+}
+
+.share-primary {
+  background: var(--accent, #2055a0);
+  border-color: var(--accent, #2055a0);
+  color: #fff;
+}
+
+.share-danger {
+  color: var(--danger, #a12525);
+  border-color: var(--danger, #a12525);
+  background: transparent;
+}
+
+.share-link-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.15rem 0.6rem;
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.share-link-facts dt {
+  color: var(--text-2, #43565b);
+}
+
+.share-link-facts dd {
+  margin: 0;
+}
+
+.folder-share-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.folder-share-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.folder-share-search {
+  flex: 1 1 12rem;
+  font: inherit;
+  padding: 0.3rem 0.45rem;
+  border: 1px solid var(--line, #d3dcdf);
+  border-radius: 6px;
+  background: var(--panel, #f7fafa);
+  color: var(--text, #172528);
+}
+
+.folder-share-video-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 14rem;
+  overflow: auto;
+  border: 1px solid var(--line, #d3dcdf);
+  border-radius: 6px;
+}
+
+.folder-share-video {
+  border-bottom: 1px solid var(--line, #d3dcdf);
+  padding: 0.25rem 0.5rem;
+}
+
+.folder-share-video:last-child {
+  border-bottom: none;
+}
+
+.folder-share-video-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.folder-share-video-meta {
+  color: var(--text-2, #43565b);
+  font-size: 0.8rem;
+}
+
+.folder-share-choice {
+  align-items: flex-start;
+}
+
+.folder-share-change {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}

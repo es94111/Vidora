@@ -1,0 +1,354 @@
+<script setup lang="ts">
+/**
+ * ImportDialog — 單網址／播放清單匯入 (app.ts:2500-2830, F07/F08).
+ *
+ * The legacy `#urlImportPanel` flow verbatim:
+ * - `POST /api/videos/import-url` with `{ url, folder_id, language_selection,
+ *    import_mode? }` — `import_mode` only for YouTube playlist URLs
+ *    (app.ts:2758-2765);
+ * - a playlist answer renders the preview selection (ImportPlaylistDialog):
+ *   nothing is downloaded and **no job exists** until 匯入所選影片 confirms the
+ *   checked ids through `POST /api/videos/import-url/confirm` (F07);
+ * - 取消選擇 and stale previews POST `/api/videos/import-url/cancel` with the
+ *   `preview_id` (app.ts:2590-2607, :2697-2705) — a changed URL discards the
+ *   old preview with the legacy copy;
+ * - invalid URLs, unavailable playlist entries and failed downloads surface
+ *   the server message with a 重試匯入 submit (F08) — the list never stays
+ *   permanently busy.
+ *
+ * This component is rendered inside the shared 「新增影片」 dialog and
+ * remounts fresh per dialog open (the BaseDialog body only exists while the
+ * dialog is open), so its request tokens and preview state reset exactly like
+ * `showUrlImportDialog` (app.ts:2708-2737).
+ */
+import { computed, onBeforeUnmount, ref, type PropType } from "vue";
+import {
+  createWorkspaceClient,
+  type WorkspaceImportApi,
+} from "../../api/clients/workspace";
+import type {
+  LanguageCatalogueInfo,
+  LanguageChoice,
+  PlaylistPreviewInfo,
+  UrlImportResultInfo,
+} from "../../api/types";
+import { useToast } from "../../composables/useToast";
+import { useLibraryStore } from "../../stores/library";
+import {
+  DEFAULT_MAX_CANDIDATES,
+  languageChoiceOf,
+  languageChoiceSummary,
+  validateLanguageSelection,
+} from "../upload/language";
+import { folderSelectOptions, resolveActiveFolderId } from "../upload/folderTarget";
+import ImportPlaylistDialog from "./ImportPlaylistDialog.vue";
+import {
+  buildPlaylistRows,
+  confirmationOptionsText,
+  matchesPlaylistSearch,
+  youtubeImportChoices,
+} from "./playlistPreview";
+
+const props = defineProps({
+  /** Shared 語音語言設定 lives in the dialog frame (legacy picker). */
+  languageMode: { type: String, default: "auto" },
+  languageIds: { type: Array as PropType<readonly string[]>, default: () => [] },
+  catalogue: { type: Object as PropType<LanguageCatalogueInfo | null>, default: null },
+  maxCandidates: { type: Number, default: DEFAULT_MAX_CANDIDATES },
+  /** app.ts:2717 — both folder selects open on the active folder. */
+  initialFolderId: { type: String, default: "" },
+  /** Test seam; production uses the shared workspace client. */
+  client: { type: Object as PropType<WorkspaceImportApi | null>, default: null },
+});
+
+const emit = defineEmits<{
+  /** Legacy `setPlaylistConfirmationPending` drives the frame's close guard. */
+  "pending-change": [pending: boolean];
+  /** Legacy `#videoUrlDialog.close()` on a finished import. */
+  "close-request": [];
+}>();
+
+const library = useLibraryStore();
+const toast = useToast();
+const api = props.client ?? createWorkspaceClient();
+
+/* ── request state (app.ts state.playlistPreviewRequest*) ───────────────── */
+let previewRequestToken = 0;
+let previewRequestUrl = "";
+
+/* ── form state ─────────────────────────────────────────────────────────── */
+const urlInput = ref("");
+const modeSelect = ref<"playlist" | "single">("playlist");
+const urlFolderId = ref(props.initialFolderId);
+const statusText = ref("");
+const submitDisabled = ref(false);
+const submitHidden = ref(false);
+const submitLabel = ref("預覽播放清單／開始處理");
+const pending = ref(false);
+const preview = ref<PlaylistPreviewInfo | null>(null);
+const selectedIds = ref<string[]>([]);
+const searchQuery = ref("");
+
+const choices = computed(() => youtubeImportChoices(urlInput.value.trim()));
+const modeChoiceVisible = computed(() => choices.value.single);
+const folderOptions = computed(() => folderSelectOptions(library.activeFolders));
+const languageSelection = computed<LanguageChoice>(() =>
+  languageChoiceOf(props.languageMode, props.languageIds));
+const confirmationNote = computed(() => {
+  if (!preview.value) return "";
+  const folderId = resolveActiveFolderId(library.activeFolders, urlFolderId.value);
+  const folder = library.activeFolders.find((item) => item.id === folderId);
+  return confirmationOptionsText(
+    folder?.name ?? null,
+    languageChoiceSummary(props.catalogue, languageSelection.value),
+  );
+});
+
+function errorMessage(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+function setPending(next: boolean): void {
+  if (pending.value === next) return;
+  pending.value = next;
+  emit("pending-change", next);
+}
+
+/** app.ts:4992-4997 checkedLanguageSelection for the import picker. */
+function checkedSelection(): LanguageChoice | null {
+  try {
+    return validateLanguageSelection(languageSelection.value, props.maxCandidates);
+  } catch (cause) {
+    toast.show("error", errorMessage(cause));
+    return null;
+  }
+}
+
+/** app.ts:2519-2527 updateUrlImportModeChoice. */
+function updateUrlImportModeChoice(): void {
+  if (!choices.value.single) modeSelect.value = "playlist";
+  if (!preview.value) {
+    submitLabel.value = choices.value.playlist && modeSelect.value !== "single"
+      ? "預覽播放清單"
+      : "匯入此影片";
+  }
+}
+
+function resetPlaylistImportPanel(): void {
+  preview.value = null;
+  selectedIds.value = [];
+  searchQuery.value = "";
+  submitHidden.value = false;
+  submitDisabled.value = false;
+  submitLabel.value = "預覽播放清單／開始處理";
+  setPending(false);
+}
+
+/** app.ts:2590-2607 discardPlaylistImportPreview. */
+function discardPreview(message = ""): void {
+  const current = preview.value;
+  previewRequestToken += 1;
+  previewRequestUrl = "";
+  resetPlaylistImportPanel();
+  if (current?.previewId) {
+    void api.cancelImportPreview(current.previewId).catch(() => undefined);
+  }
+  if (message) statusText.value = message;
+}
+
+/** app.ts:2697-2705 cancelStalePlaylistPreview (errors stay silent). */
+function cancelStalePreview(previewId: string): void {
+  if (!previewId) return;
+  void api.cancelImportPreview(previewId).catch(() => undefined);
+}
+
+function renderPlaylistImportPreview(result: UrlImportResultInfo): void {
+  preview.value = result;
+  selectedIds.value = [];
+  searchQuery.value = "";
+  submitHidden.value = true;
+  statusText.value = "";
+  setPending(false);
+}
+
+/* ── event handlers (app.ts:6034-6066) ──────────────────────────────────── */
+
+function onUrlInput(): void {
+  const value = urlInput.value.trim();
+  if (previewRequestUrl && value !== previewRequestUrl) {
+    discardPreview("播放清單網址已變更，舊預覽已取消；請重新預覽。");
+  }
+  updateUrlImportModeChoice();
+}
+
+function onModeChange(): void {
+  if (preview.value || previewRequestUrl) discardPreview();
+  updateUrlImportModeChoice();
+}
+
+function onToggleEntry(id: string, checked: boolean): void {
+  if (pending.value) return;
+  selectedIds.value = checked
+    ? [...selectedIds.value, id]
+    : selectedIds.value.filter((item) => item !== id);
+}
+
+function onSelectAllVisible(): void {
+  if (pending.value || !preview.value) return;
+  const add = buildPlaylistRows(preview.value)
+    .filter((row) => row.selectable && matchesPlaylistSearch(row, searchQuery.value))
+    .map((row) => row.id)
+    .filter((id) => !selectedIds.value.includes(id));
+  selectedIds.value = [...selectedIds.value, ...add];
+}
+
+function onDeselectAll(): void {
+  if (pending.value) return;
+  selectedIds.value = [];
+}
+
+/* ── flows (app.ts:2739-2830) ───────────────────────────────────────────── */
+
+async function importVideoFromUrl(url: string): Promise<void> {
+  if (pending.value || preview.value) return;
+  const selection = checkedSelection();
+  if (!selection) return;
+  const currentChoices = youtubeImportChoices(url);
+  const importMode = currentChoices.single && modeSelect.value === "single" ? "single" : "playlist";
+  const potentialPlaylist = currentChoices.playlist && importMode === "playlist";
+  const requestToken = ++previewRequestToken;
+  previewRequestUrl = potentialPlaylist ? url : "";
+  submitDisabled.value = true;
+  submitLabel.value = potentialPlaylist ? "正在讀取播放清單…" : "正在加入…";
+  statusText.value = potentialPlaylist
+    ? "正在讀取播放清單項目；此步驟不會建立影片或背景工作。"
+    : "正在加入影片；下載與後續處理會在背景執行。";
+  try {
+    const result = await api.importUrl({
+      url,
+      folderId: resolveActiveFolderId(library.activeFolders, urlFolderId.value),
+      languageSelection: selection,
+      ...(currentChoices.playlist ? { importMode } : {}),
+    });
+    if (result.previewId) {
+      // A superseded preview is cancelled server-side, never rendered late.
+      if (requestToken !== previewRequestToken
+          || previewRequestUrl !== url
+          || urlInput.value.trim() !== url) {
+        cancelStalePreview(result.previewId);
+        return;
+      }
+      renderPlaylistImportPreview(result);
+      return;
+    }
+    emit("close-request");
+    if (result.video) await library.refresh(result.video.id, { saveProgress: false });
+    toast.show("success", "影片已加入清單，背景下載與處理已開始");
+  } catch (cause) {
+    if (potentialPlaylist && requestToken !== previewRequestToken) return;
+    statusText.value = errorMessage(cause);
+    submitDisabled.value = false;
+    submitLabel.value = "重試匯入";
+  }
+}
+
+async function confirmSelection(): Promise<void> {
+  const current = preview.value;
+  if (!current?.previewId || selectedIds.value.length === 0 || pending.value) return;
+  const selection = checkedSelection();
+  if (!selection) return;
+  const requestToken = previewRequestToken;
+  const ids = [...selectedIds.value];
+  const folderId = resolveActiveFolderId(library.activeFolders, urlFolderId.value);
+  setPending(true);
+  statusText.value = `正在建立 ${ids.length} 部所選影片的背景工作…`;
+  try {
+    const result = await api.confirmImportPreview({
+      previewId: current.previewId,
+      selectedIds: ids,
+      folderId,
+      languageSelection: selection,
+    });
+    if (requestToken !== previewRequestToken || preview.value?.previewId !== current.previewId) return;
+    const videos = result.videos;
+    previewRequestToken += 1;
+    previewRequestUrl = "";
+    resetPlaylistImportPanel();
+    emit("close-request");
+    if (videos.length) await library.refresh(videos[0].id, { saveProgress: false });
+    const count = result.importedCount || videos.length;
+    const skipped = result.skippedCount || 0;
+    const message = [`已加入 ${count} 部所選影片，背景下載與處理已開始`];
+    if (skipped) message.push(`${skipped} 個無法提供的播放清單項目已略過`);
+    toast.show("success", message.join("；"));
+  } catch (cause) {
+    if (requestToken !== previewRequestToken || preview.value?.previewId !== current.previewId) return;
+    statusText.value = errorMessage(cause);
+    setPending(false);
+  }
+}
+
+function onSubmit(): void {
+  void importVideoFromUrl(urlInput.value.trim());
+}
+
+// Legacy `#videoUrlDialog` close handler (app.ts:6029-6032): leaving with a
+// live preview cancels it server-side; a plain close just invalidates tokens.
+onBeforeUnmount(() => {
+  if (preview.value || previewRequestUrl) discardPreview();
+  else previewRequestToken += 1;
+});
+</script>
+
+<template>
+  <section class="add-video-panel" id="urlImportPanel" role="tabpanel" aria-labelledby="urlImportTab">
+    <form id="videoUrlForm" @submit.prevent="onSubmit">
+      <label for="videoUrlInput">影片網址、YouTube 播放清單或 Google Drive 分享連結</label>
+      <input
+        id="videoUrlInput"
+        v-model="urlInput"
+        type="url"
+        maxlength="2048"
+        placeholder="https://youtu.be/… 或 drive.google.com/file/d/…"
+        autocomplete="url"
+        required
+        :disabled="pending"
+        @input="onUrlInput"
+      >
+      <div id="urlImportModeChoice" :hidden="!modeChoiceVisible">
+        <label for="urlImportModeSelect">此網址同時包含影片與播放清單，要匯入哪一種？</label>
+        <select id="urlImportModeSelect" v-model="modeSelect" :disabled="pending" @change="onModeChange">
+          <option value="playlist">預覽播放清單，再選擇要匯入的影片</option>
+          <option value="single">只匯入目前這一部影片</option>
+        </select>
+      </div>
+      <p class="processing-language-note">播放清單僅讀取中繼資料，不會下載或執行 AI；勾選後確認才開始匯入。其他網址一次匯入一部。</p>
+      <label for="urlImportFolderSelect">儲存到資料夾</label>
+      <select id="urlImportFolderSelect" v-model="urlFolderId" :disabled="pending">
+        <option v-for="folder in folderOptions" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
+      </select>
+      <div class="url-import-status" id="urlImportStatus" role="status" :hidden="!statusText">{{ statusText }}</div>
+      <button
+        id="submitUrlImportButton"
+        class="small-primary"
+        type="submit"
+        :hidden="submitHidden"
+        :disabled="submitDisabled || pending"
+      >{{ submitLabel }}</button>
+    </form>
+    <ImportPlaylistDialog
+      v-if="preview"
+      :preview="preview"
+      :selected-ids="selectedIds"
+      :search-query="searchQuery"
+      :pending="pending"
+      :confirmation-note="confirmationNote"
+      @toggle-entry="onToggleEntry"
+      @select-all-visible="onSelectAllVisible"
+      @deselect-all="onDeselectAll"
+      @update:search-query="searchQuery = $event"
+      @confirm="confirmSelection"
+      @cancel-preview="discardPreview('已取消播放清單匯入；尚未建立影片或背景工作。')"
+    />
+  </section>
+</template>
