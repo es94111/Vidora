@@ -1,6 +1,6 @@
 /* External sharing dialog. Colours, radii and type come from the workspace tokens in app.css (loaded first). */
 .share-manager-dialog{width:min(850px,calc(100% - 24px));max-height:88dvh;padding:24px;border:1px solid var(--line-strong);border-radius:var(--r-xl);background:var(--surface);color:var(--text);font-size:14px;line-height:1.6;box-shadow:var(--shadow-dialog);overscroll-behavior:contain}
-.share-manager-dialog::backdrop{background:rgba(3,8,10,.66);backdrop-filter:blur(8px) saturate(1.2)}
+.share-manager-dialog::backdrop{background:var(--dialog-backdrop,rgba(0,0,0,.68));backdrop-filter:blur(6px)}
 .share-manager-dialog [hidden]{display:none!important}
 .share-manager-header,.share-manager-list-heading,.share-link-heading,.share-link-actions{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .share-manager-header{align-items:flex-start}
@@ -22,7 +22,7 @@
 .share-manager-dialog button.share-primary:hover:not(:disabled){background:var(--accent-solid-hover)}
 .share-manager-dialog button:disabled,.share-manager-dialog input:disabled,.share-manager-dialog textarea:disabled{opacity:.55;cursor:not-allowed}
 .share-manager-dialog :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-.share-manager-dialog fieldset{min-width:0;margin:20px 0;padding:16px;border:1px solid var(--line-strong);border-radius:var(--r-lg)}
+.share-manager-dialog fieldset{min-width:0;margin:20px 0;padding:16px;border:1px solid var(--line);border-radius:var(--r-lg)}
 .share-manager-dialog legend{padding:0 6px;font-size:17px;font-weight:650}
 .share-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}
 .share-manager-error,.share-manager-notice{padding:12px 14px;border:1px solid var(--warn-line);border-radius:var(--r-md);background:var(--warn-bg);color:var(--warn-text);overflow-wrap:anywhere}
@@ -35,7 +35,7 @@
 .share-created-copy button{flex:none}
 .share-manager-list-heading{margin-top:24px}
 .share-link-list{display:grid;gap:12px;margin:12px 0}
-.share-link-card{padding:16px;border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--panel);box-shadow:var(--shadow-card);overflow-wrap:anywhere}
+.share-link-card{padding:16px;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--panel);box-shadow:var(--shadow-card);overflow-wrap:anywhere}
 .share-link-status{flex:none;padding:2px 10px;border:1px solid var(--ok-line);border-radius:20px;color:var(--ok-ink);font-size:12px}
 .share-link-status[data-status=revoked],.share-link-status[data-status=expired],.share-link-status[data-status=exhausted],.share-link-status[data-status=source_changed],.share-link-status[data-status=unavailable]{color:var(--warn-ink);border-color:var(--warn-line)}
 .share-link-card dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 14px;margin:12px 0;font-size:13px}

@@ -16,7 +16,7 @@
 }
 
 .share-manager-error {
-  color: var(--danger, #a12525);
+  color: var(--danger-ink, #a12525);
 }
 
 .share-manager-status {
@@ -106,13 +106,13 @@
 }
 
 .share-link-status[data-status="active"] {
-  color: var(--success, #1f6b3f);
+  color: var(--ok-ink, #1f6b3f);
 }
 
 .share-link-status[data-status="revoked"],
 .share-link-status[data-status="expired"],
 .share-link-status[data-status="exhausted"] {
-  color: var(--danger, #a12525);
+  color: var(--danger-ink, #a12525);
 }
 
 .share-created-copy {
@@ -166,7 +166,7 @@
 }
 
 .share-settings-comparison {
-  color: var(--danger, #a12525);
+  color: var(--danger-ink, #a12525);
 }
 
 .share-primary,
@@ -180,15 +180,19 @@
 }
 
 .share-primary {
-  background: var(--accent, #2055a0);
-  border-color: var(--accent, #2055a0);
-  color: #fff;
+  background: var(--accent-solid, #0b7a7f);
+  border-color: transparent;
+  color: var(--on-accent, #fff);
+}
+
+.share-primary:hover {
+  background: var(--accent-solid-hover, #09696d);
 }
 
 .share-danger {
-  color: var(--danger, #a12525);
-  border-color: var(--danger, #a12525);
-  background: transparent;
+  color: var(--danger-text, #a12525);
+  border-color: var(--danger-line, #a12525);
+  background: var(--danger-bg, transparent);
 }
 
 .share-link-facts {
