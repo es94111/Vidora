@@ -374,7 +374,7 @@ tar xzf runner.tar.gz
 
 同一台機器只註冊一個 runner：再開一個終端機用 `./run.sh` 跑第二個 runner，兩者標籤相同會互相搶工作、共用同一個系統暫存目錄，而且終端機一關工作就中斷，它的工作目錄一旦損壞（例如殘留 `refs/heads/main 2`）還會讓 `actions/checkout` 失敗於 `fatal: bad object`。要移除多餘的 runner，先停掉它的程序，再以 `gh api -X POST repos/es94111/Vidora/actions/runners/remove-token --jq .token` 取得 token 後執行 `./config.sh remove --token "$TOKEN"`。
 
-`actions/setup-python` 在 macOS 上會固定把工具目錄指到 `/Users/runner/hostedtoolcache`（上游 `v7.1.0` 仍是如此），自架 runner 沒有 root 權限建立該目錄而失敗，因此工作流程改用 `astral-sh/setup-uv` 取得 `uv`，以 `uvx semgrep==1.183.0` 執行 Semgrep，不需要預先在這台 Mac 安裝 Python 或 pip 套件。Go 與前端版本分別由 `actions/setup-go`（讀 `go.mod`）與 `actions/setup-node` 提供。
+`actions/setup-python` 在 macOS 上會固定把工具目錄指到 `/Users/runner/hostedtoolcache`（上游 `v7.1.0` 仍是如此），自架 runner 沒有 root 權限建立該目錄而失敗，因此工作流程改用 `astral-sh/setup-uv` 取得 `uv`，以 `uvx semgrep==1.183.0` 執行 Semgrep，不需要預先在這台 Mac 安裝 Python 或 pip 套件。Go 與前端版本分別由 `actions/setup-go`（讀 `go.mod`）與 `actions/setup-node` 提供；三處 `setup-go` 都設了 `check-latest: true`，會取得該次要版本的最新修補版，不會沿用 runner 工具快取裡較舊的修補版，否則 `govulncheck` 會回報已在新修補版修正的標準函式庫弱點（例如 GO-2026-6859）。這一步需要連得到 Go 的版本清單。
 
 CI、安全性掃描與發版共用固定的 uv `0.13.6`，與最近成功驗證的版本一致。不要省略版本或改為 `latest`：解析最新版會在檢查工具快取前下載版本清單，清單連線失敗時連已快取的工具都無法使用。固定完整版本可直接重用對應的工具快取；全新 runner 或快取清空後仍需要正常的 HTTPS 下載連線與可信任的憑證，不可關閉 TLS 或下載檔案的校驗驗證。
 
@@ -385,6 +385,8 @@ CI、安全性掃描與發版共用固定的 uv `0.13.6`，與最近成功驗證
 隔離 `DOCKER_CONFIG` 也會改變 CLI 外掛的搜尋路徑，因此這兩個工作流程會在切換設定前，從 `docker info` 的本機 CLI 外掛資訊取得已安裝 Buildx 的目錄，僅透過 `cliPluginsExtraDirs` 保留該搜尋路徑，不複製原設定的認證資訊。如此 `setup-buildx-action` 可直接使用 Docker Desktop 提供的 Buildx，不會因找不到外掛而額外下載版本清單。僅固定 Buildx 版本不足以避免這次問題：安裝動作在檢查二進位快取之前仍會查詢 release 資料。runner 應先確認 `docker buildx version` 可用；未預裝 Buildx 時，安裝動作仍需要正常的 HTTPS 下載連線，不能關閉憑證驗證。
 
 多架構建置還必須考慮 Docker VM 的記憶體，而非僅看主機 CPU 數。`docker-publish.yml` 對該工作建立的 BuildKit builder 設定 `[worker.oci] max-parallelism = 1`，避免 `amd64` 與 `arm64` 的套件安裝階段同時執行而耗盡記憶體；仍會建置並發布兩種架構，只是改為依序處理。不會調整主機或 Docker Desktop 的全域資源設定。
+
+Docker Desktop 也可能在 runner 運作期間被關閉（例如重新開機或登出後沒有跟著啟動）。此時 `docker` 指令仍在，但每個需要 daemon 的步驟都會失敗於 `Cannot connect to the Docker daemon`，例如 QEMU 設定或 `docker run`。因此 CI 的 Go 工作（`scripts/check-compose.sh` 與 `scripts/edge-smoke.sh` 會執行容器）、`container-security.yml` 與 `docker-publish.yml` 會先執行 `scripts/ci/ensure-docker.sh`：以 `docker info --format '{{.ServerVersion}}'` 確認 daemon 有回應（只讀用戶端資訊的格式不會連線，不能拿來判斷）；沒有回應時，在 macOS 上執行 `open -a Docker` 並等待，預設最多 180 秒，可用 `DOCKER_READY_TIMEOUT` 調整。逾時會直接以明確的錯誤失敗，不會拖到後面的步驟才出現難懂的訊息。這需要 Mac 已登入圖形介面；建議同時在 Docker Desktop 設定中開啟「Start Docker Desktop when you sign in」，讓重新登入後不必等工作來啟動它。
 
 若已發布版本的 Docker 工作流程失敗，不要移動 Tag，也不要只重跑仍使用舊 YAML 的工作。將修正合併到 `main` 後，可用新版工作流程重建既有版本：
 
@@ -399,7 +401,7 @@ gh workflow run docker-publish.yml --ref main -f release_tag=v1.33.0
 注意事項：
 
 - Mac 必須保持開機、已登入且不睡眠（例如 `sudo pmset -a sleep 0 disksleep 0`），否則排入的工作會空等，超過工作的 `timeout-minutes` 就失敗。
-- `container-security.yml` 與 `docker-publish.yml` 需要 Docker Desktop 正在執行；建置 `linux/amd64` 映像檔靠 QEMU 模擬，會比 GitHub 代管 runner 慢。
+- CI 的 Go 工作、`container-security.yml` 與 `docker-publish.yml` 需要 Docker Desktop；daemon 沒有執行時，這些工作會先嘗試自動啟動（見上），仍起不來才失敗。建置 `linux/amd64` 映像檔靠 QEMU 模擬，會比 GitHub 代管 runner 慢。
 - 只有一台 runner 時，9 個工作會依序執行，同時推送多個分支後面的工作就得排隊。
 - 自架 runner 直接在自己的檔案系統上執行儲存庫的程式碼，只適合私人儲存庫，也不要允許來自 fork 的工作自動執行。要改回 GitHub 代管 runner 時，把各工作的 `runs-on` 改回 `ubuntu-latest`，並移除 `container-security.yml` 的 QEMU 步驟即可。
 

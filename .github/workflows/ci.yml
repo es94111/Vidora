@@ -28,6 +28,9 @@ jobs:
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
+          # go.mod 只寫到次版號（go 1.27）；自架 runner 的工具快取會一直沿用先前裝好的
+          # 修補版，標準函式庫的弱點修補（如 GO-2026-6859）便遲遲不會生效，因此每次都取最新修補版。
+          check-latest: true
           # 自架 runner 的 GOMODCACHE 已持久存在磁碟上；還原 Actions 快取反而會
           # 因 tar 覆寫唯讀模組檔失敗並拖慢工作，直接使用本機模組快取即可。
           cache: false
@@ -45,6 +48,12 @@ jobs:
 
       - name: Vet
         run: go vet -tags 'sqlite_fts5 sqlite_json1' ./...
+
+      # check-compose.sh 與 edge-smoke.sh 會執行 docker run / docker compose；自架 runner
+      # 的 Docker Desktop 偶爾沒有在執行，先確認 daemon 就緒（必要時啟動）再往下跑。
+      - name: Ensure Docker daemon is running
+        timeout-minutes: 5
+        run: ./scripts/ci/ensure-docker.sh
 
       - name: Check deployment configuration
         run: |
