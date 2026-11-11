@@ -24,21 +24,21 @@ html[data-theme="light"]{
   color-scheme:light;
 
   /* surfaces, from the canvas up */
-  --bg:#f1f4f5;
-  --panel:#f7fafa;
+  --bg:#e9eeee;
+  --panel:#f6f9f9;
   --surface:#ffffff;
-  --raised:#e7edee;
+  --raised:#e7eded;
   --field:#ffffff;
 
-  /* lines */
-  --line:#d3dcdf;
-  --line-strong:#b8c5c9;
-  --control-line:#769095;
+  /* lines: --line-strong is the accent-tinted edge of menus, dialogs and chosen chips */
+  --line:#d5dcdc;
+  --line-strong:#93c4c6;
+  --control-line:#6b868b;
 
   /* text */
-  --text:#172528;
-  --text-2:#43565b;
-  --text-3:#57696e;
+  --text:#0f1b1c;
+  --text-2:#475c5a;
+  --text-3:#536769;
   --ink-inverse:#2f3a32;
 
   /* brand */
@@ -86,7 +86,7 @@ html[data-theme="light"]{
 
   /* literal pairs introduced for theming (dark values sit in the page sheets) */
   --scrollbar:#b8c5c8;
-  --hover-line:#5f7477;
+  --hover-line:#2f8f94;
   --placeholder-ink:#647579;
   --toast-bg:#ffffff;
   --accent-soft-hover:#c2e6e8;
@@ -109,6 +109,23 @@ html[data-theme="light"]{
   --arrow-ink:#55686c;
   --row-hover-bg:rgba(23,37,40,.05);
   --focus-ring:0 0 0 3px rgba(11,122,127,.2);
+
+  /* layering: gradients and translucent washes behind the shell, toolbar, menus, dock and dialogs */
+  --accent-rgb:11,122,127;
+  --body-bg:linear-gradient(135deg,#eef3f3 0%,#e7eded 46%,#e3e9e9 100%);
+  --library-bg:linear-gradient(180deg,rgba(255,255,255,.98),rgba(242,246,246,.98));
+  --toolbar-bg:linear-gradient(180deg,rgba(255,255,255,.98),rgba(243,247,247,.98));
+  --menu-bg:linear-gradient(180deg,#fff,#f1f5f5);
+  --surface-bg:linear-gradient(180deg,rgba(255,255,255,.98),rgba(240,245,245,.98));
+  --translucent-panel:rgba(246,249,249,.8);
+  --translucent-panel-strong:rgba(246,249,249,.92);
+  --highlight:rgba(12,42,44,.04);
+  --hover-wash:rgba(12,42,44,.05);
+  --bubble-user-deep:rgba(11,122,127,.1);
+  --stage-frame-border:rgba(12,42,44,.18);
+  --stage-frame-shadow:0 18px 44px rgba(15,35,37,.18);
+  --ask-ai-shadow:-8px 0 28px rgba(15,35,37,.1);
+  --dialog-backdrop:rgba(10,30,32,.38);
 
   /* player chrome (the video itself keeps its own framing above) */
   --player-bar-bg:#f1f5f6;
@@ -135,12 +152,12 @@ html[data-theme="light"]{
 .theme-toggle{
   display:inline-grid;place-items:center;flex:none;vertical-align:middle;
   width:var(--h-control,40px);height:var(--h-control,40px);padding:0;
-  border:1px solid var(--control-line,#5c7276);border-radius:var(--r-md,10px);
-  background:transparent;color:var(--text-2,#b7c6c9);cursor:pointer;
+  border:1px solid var(--control-line,#5c7276);border-radius:var(--r-md,8px);
+  background:transparent;color:var(--text-2,#a6b7b4);cursor:pointer;
   transition:background-color .15s,border-color .15s,color .15s;
 }
-.theme-toggle:hover{border-color:var(--hover-line,#7a9093);background:var(--raised,#1b2528);color:var(--text,#eaf2f3)}
-.theme-toggle:focus-visible{outline:2px solid var(--focus,#3fd6da);outline-offset:2px}
+.theme-toggle:hover{border-color:var(--hover-line,#2aa0a5);background:var(--raised,#172022);color:var(--text,#f0f7f6)}
+.theme-toggle:focus-visible{outline:2px solid var(--focus,#19d3d8);outline-offset:2px}
 .theme-toggle-icon{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 .theme-glyph{display:none}
 .theme-toggle[data-mode=auto] .theme-glyph-auto,

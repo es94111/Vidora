@@ -5,7 +5,7 @@
 .caption-overlay.position-middle{justify-content:center}
 .caption-overlay.align-left{align-items:flex-start;text-align:left}
 .caption-overlay.align-right{align-items:flex-end;text-align:right}
-.caption-overlay>span{box-sizing:border-box;flex:0 0 auto;min-width:0;max-width:100%;padding:3px 10px;border-radius:8px;background:rgba(6,12,14,.82);color:var(--on-accent,#fff);font-size:22px;line-height:1.45;white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;line-break:strict;text-wrap:balance}
+.caption-overlay>span{box-sizing:border-box;flex:0 0 auto;min-width:0;max-width:100%;padding:3px 10px;border-radius:8px;background:rgba(6,12,14,.82);color:#fff;font-size:22px;line-height:1.45;white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;line-break:strict;text-wrap:balance}
 /* Keep approved breaks and spacing, but permit extra wraps on smaller pictures. */
 .caption-overlay>span.approved-layout-lines{display:flex;flex-direction:column;align-items:inherit;white-space:break-spaces;overflow-wrap:anywhere;word-break:normal;text-wrap:wrap}
 .caption-overlay .caption-line{display:block;min-width:0;max-width:100%;white-space:break-spaces;overflow-wrap:anywhere}

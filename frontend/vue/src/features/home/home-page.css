@@ -15,7 +15,7 @@
 .home-nav-cta:hover{border-color:var(--accent-line);background:var(--accent-soft);color:var(--on-soft)}
 .home-nav-cta .icon{width:16px;height:16px}
 .home-hero{position:relative;padding-top:72px;text-align:center;background:radial-gradient(58% 44% at 50% 0%,color-mix(in srgb,var(--accent) 10%,transparent),transparent 72%)}
-.home-eyebrow{display:inline-flex;align-items:center;gap:10px;padding:7px 14px;border:1px solid var(--line-strong);border-radius:var(--r-pill);background:var(--panel);color:var(--text-2);font-size:var(--fs-13);letter-spacing:.06em}
+.home-eyebrow{display:inline-flex;align-items:center;gap:10px;padding:7px 14px;border:1px solid var(--line);border-radius:var(--r-pill);background:var(--panel);color:var(--text-2);font-size:var(--fs-13);letter-spacing:.06em}
 .home-status-dot,.home-preview-dot{display:inline-block;flex:none;width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
 .home-hero h1{margin-top:24px;font-size:clamp(40px,5.1vw,68px);font-weight:680;line-height:1.23;letter-spacing:-.045em;text-wrap:balance}
 .home-hero h1>span{color:var(--accent-ink)}
@@ -31,7 +31,7 @@
 .home-hero-points .icon{width:14px;height:14px;color:var(--accent-ink)}
 
 /* A static product illustration, never a media player. */
-.home-preview{position:relative;margin:56px 0 0;border:1px solid var(--line-strong);border-radius:var(--r-xl);background:var(--panel);box-shadow:0 30px 90px -44px color-mix(in srgb,var(--accent) 26%,transparent),var(--shadow-card);text-align:left;overflow:hidden}
+.home-preview{position:relative;margin:56px 0 0;border:1px solid var(--line);border-radius:var(--r-xl);background:var(--panel);box-shadow:0 30px 90px -44px color-mix(in srgb,var(--accent) 26%,transparent),var(--shadow-card);text-align:left;overflow:hidden}
 .home-preview-top{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:42px;padding:8px 20px;border-bottom:1px solid var(--line);background:var(--surface);color:var(--text-3);font-size:var(--fs-12)}
 .home-preview-top>span:first-child{display:flex;align-items:center;gap:8px;color:var(--text-2)}
 .home-preview-body{display:grid;grid-template-columns:190px minmax(0,1fr) 280px;min-height:360px}
@@ -53,9 +53,9 @@
 .home-lesson-kicker{color:var(--accent-ink);font:500 var(--fs-12)/1.5 var(--font-mono);letter-spacing:.14em}
 .home-preview-lesson>strong{margin-top:12px;font-size:clamp(26px,2.7vw,36px);font-weight:550;line-height:1.4;letter-spacing:.04em}
 .home-learning-path{display:flex;align-items:center;justify-content:center;width:100%;max-width:300px;margin-top:20px;color:var(--text-2);font-size:var(--fs-12)}
-.home-learning-path>span{flex:none;padding:5px 16px;border:1px solid var(--line-strong);border-radius:var(--r-pill);background:var(--surface)}
+.home-learning-path>span{flex:none;padding:5px 16px;border:1px solid var(--line);border-radius:var(--r-pill);background:var(--surface)}
 .home-learning-path>span:nth-of-type(2){border-color:var(--accent-line);color:var(--accent-ink)}
-.home-learning-path>i{width:24px;height:1px;background:var(--line-strong)}
+.home-learning-path>i{width:24px;height:1px;background:var(--line)}
 .home-preview-caption{margin-top:24px;font-size:var(--fs-12);line-height:1.8}
 .home-preview-caption>span{display:block}
 .home-preview-caption>span:first-child{color:var(--text-3)}
@@ -98,7 +98,7 @@
 .home-ai-note{margin-top:20px;color:var(--text-3);font-size:var(--fs-12);line-height:1.8;text-align:center}
 .home-workflow{padding-block:72px;border-block:1px solid var(--line);background:var(--panel)}
 .home-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:48px;margin:48px 0 0;padding:0;list-style:none;counter-reset:steps}
-.home-steps>li{position:relative;padding-top:24px;border-top:1px solid var(--line-strong);transition:border-color var(--t-base)}
+.home-steps>li{position:relative;padding-top:24px;border-top:1px solid var(--line);transition:border-color var(--t-base)}
 .home-steps>li:hover{border-color:var(--accent-line)}
 .home-step-number{color:var(--accent-ink);font:400 var(--fs-13)/1.5 var(--font-mono)}
 .home-steps h3{margin-top:16px;font-size:var(--fs-18);font-weight:550}
