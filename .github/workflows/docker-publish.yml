@@ -64,6 +64,12 @@ jobs:
             printf 'revision=%s\n' "$revision"
           } >> "$GITHUB_OUTPUT"
 
+      # 發佈映像檔需要 Docker daemon；自架 runner 的 Docker Desktop 偶爾沒有在執行，
+      # 先確認 daemon 就緒（必要時啟動），避免到 Set up QEMU 才報連不上。
+      - name: Ensure Docker daemon is running
+        timeout-minutes: 5
+        run: ./scripts/ci/ensure-docker.sh
+
       # Docker CLI 在 macOS 的預設憑證來源是登入鑰匙圈；由 launchd 啟動的 runner 沒有可互動的
       # session，鑰匙圈一上鎖，任何 pull 都會失敗（keychain cannot be accessed because the
       # current session does not allow user interaction）。因此改用 CI 專用的 DOCKER_CONFIG，
