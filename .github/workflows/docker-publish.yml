@@ -66,9 +66,14 @@ jobs:
 
       # 發佈映像檔需要 Docker daemon；自架 runner 的 Docker Desktop 偶爾沒有在執行，
       # 先確認 daemon 就緒（必要時啟動），避免到 Set up QEMU 才報連不上。
+      # 以 release_tag 重建舊版本時，checkout 的是尚未包含此腳本的舊 Tag，
+      # 因此改從觸發本次執行的 commit 讀取腳本，而不是從工作目錄執行。
       - name: Ensure Docker daemon is running
         timeout-minutes: 5
-        run: ./scripts/ci/ensure-docker.sh
+        run: |
+          script="$RUNNER_TEMP/ensure-docker.sh"
+          git cat-file blob "$GITHUB_SHA:scripts/ci/ensure-docker.sh" > "$script"
+          sh "$script"
 
       # Docker CLI 在 macOS 的預設憑證來源是登入鑰匙圈；由 launchd 啟動的 runner 沒有可互動的
       # session，鑰匙圈一上鎖，任何 pull 都會失敗（keychain cannot be accessed because the

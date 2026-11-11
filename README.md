@@ -394,7 +394,7 @@ Docker Desktop 也可能在 runner 運作期間被關閉（例如重新開機或
 gh workflow run docker-publish.yml --ref main -f release_tag=v1.33.0
 ```
 
-`release_tag` 只會 checkout 對應的 `refs/tags/`，並確認程式的 `VERSION` 與 Tag 相符；映像的版本、來源 commit 與 OCI revision 標籤均取自實際 checkout 的版本，不會把 `main` 的程式碼標成舊版本。此模式只補發指定版本的映像標籤，不更新 `main` 或 `latest`；未指定此參數時，維持原有發佈行為。
+`release_tag` 只會 checkout 對應的 `refs/tags/`，並確認程式的 `VERSION` 與 Tag 相符；映像的版本、來源 commit 與 OCI revision 標籤均取自實際 checkout 的版本，不會把 `main` 的程式碼標成舊版本。此模式只補發指定版本的映像標籤，不更新 `main` 或 `latest`；未指定此參數時，維持原有發佈行為。Docker daemon 檢查腳本取自觸發這次執行的 commit（`GITHUB_SHA`），而不是 checkout 的舊 Tag，因此早於 `scripts/ci/ensure-docker.sh` 的版本也能用這個方式補發映像。
 
 同理，`gitleaks-action` 會把下載中的壓縮檔寫到 `$TMPDIR/gitleaks.tmp`，系統暫存目錄在自架 runner 上不會自動清空，殘檔會讓之後每次執行都失敗於 `Destination file path ... already exists`。`security.yml` 的 Secret scan 步驟把 `TMPDIR` 指到每個工作專屬的 `$RUNNER_TEMP`，殘檔會隨工作結束被清掉，同時執行的多個工作也不會互搶同一個檔名。遇到類似「動作把狀態寫到固定路徑」的問題時，都可以比照處理。
 
