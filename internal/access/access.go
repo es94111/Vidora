@@ -200,7 +200,7 @@ func EndpointCapability(method, suffix string) string {
 		if shareRevokePattern.MatchString(suffix) {
 			return "users.write"
 		}
-		if suffix == "updates/check" || suffix == "updates/install" || suffix == "updates/auto" {
+		if suffix == "updates/check" || suffix == "updates/install" {
 			return "updates.write"
 		}
 		switch suffix {

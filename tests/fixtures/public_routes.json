@@ -17,10 +17,6 @@
   ],
   [
     "GET",
-    "/api/compat"
-  ],
-  [
-    "GET",
     "/api/auth/config"
   ],
   [

@@ -52,8 +52,8 @@ func TestStateExpires(t *testing.T) {
 	}
 }
 
-// TestStateConsumesAcrossInstances pins plan T5: the Google round trip may
-// start on one instance and finish on another after a blue-green switch.
+// TestStateConsumesAcrossInstances verifies that a Google round trip may start
+// on one process and finish on another after a restart.
 func TestStateConsumesAcrossInstances(t *testing.T) {
 	records := openTestStore(t)
 	first := NewStateStore(records)

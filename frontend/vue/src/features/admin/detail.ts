@@ -243,9 +243,9 @@ export function alertFields(alert: AdminAlertRow, metadataText: string, clock: A
   ];
 }
 
-/** admin-updates.ts:86-98 — status fields incl. blue-green extras. */
+/** admin-updates.ts:86-98 — Docker image update status fields. */
 export function updateFields(status: AdminUpdateStatus, clock: AdminClock): AdminDetailField[] {
-  const fields: AdminDetailField[] = [
+  return [
     { label: "目前網頁版本", value: status.appVersion },
     { label: "目前程式提交", value: status.buildCommit },
     { label: "執行中映像版本", value: status.currentVersion },
@@ -255,15 +255,4 @@ export function updateFields(status: AdminUpdateStatus, clock: AdminClock): Admi
     { label: "最後檢查（UTC）", value: clock.format(status.checkedAt) },
     { label: "操作完成（UTC）", value: clock.format(status.finishedAt) },
   ];
-  if (status.mode === "bluegreen") {
-    fields.push(
-      { label: "部署交易", value: status.txnId },
-      {
-        label: "顏色",
-        value: status.fromColour && status.toColour ? `${status.fromColour} → ${status.toColour}` : null,
-      },
-      { label: "排程自動更新", value: status.autoUpdate ? "已啟用" : "已停用" },
-    );
-  }
-  return fields;
 }

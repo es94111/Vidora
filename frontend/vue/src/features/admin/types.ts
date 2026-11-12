@@ -1469,14 +1469,6 @@ export function decodeGDriveStatus(value: unknown): AdminGDriveStatus | null {
 /* ── updates (M11/X29: the server state machine is the verdict) ───────── */
 
 export interface AdminUpdateStatus {
-  mode: string | null;
-  txnId: string | null;
-  fromColour: string | null;
-  toColour: string | null;
-  targetConfigured: boolean;
-  targetSource: string | null;
-  updateSource: string | null;
-  autoUpdate: boolean;
   phase: string;
   reachable: boolean;
   configured: boolean;
@@ -1495,14 +1487,6 @@ export interface AdminUpdateStatus {
 export function decodeUpdateStatus(value: unknown): AdminUpdateStatus | null {
   if (!isRecord(value)) return null;
   return {
-    mode: optStr(value.mode),
-    txnId: optStr(value.txn_id),
-    fromColour: optStr(value.from_colour),
-    toColour: optStr(value.to_colour),
-    targetConfigured: bool(value.target_configured),
-    targetSource: optStr(value.target_source),
-    updateSource: optStr(value.update_source),
-    autoUpdate: bool(value.auto_update),
     phase: str(value.phase),
     reachable: bool(value.reachable),
     configured: bool(value.configured),

@@ -41,7 +41,6 @@ func publicRouteExpectations() map[string]routeExpectation {
 		"GET /readyz":            {status: http.StatusOK, body: `"status":"ok"`},
 		"GET /static/":           {status: http.StatusNotFound},
 		"GET /api/app-version":   {status: http.StatusOK, body: `"version":`},
-		"GET /api/compat":        {status: http.StatusOK, body: `"app_version":`},
 		"GET /api/auth/config":   {status: http.StatusOK, body: `"action":"login"`},
 		"GET /api/session":       {status: http.StatusOK, body: `"auth_enabled":false`},
 		// These handlers read the caller's own session, so 401 means "no session

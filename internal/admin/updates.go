@@ -211,11 +211,23 @@ func (s *Service) buildCommit() string {
 	return value
 }
 
+// requireUpdateExecutor enforces the optional account allowlist for Docker installs.
+func (s *Service) requireUpdateExecutor(actor string) error {
+	list := strings.TrimSpace(s.env("VIDORA_DEPLOY_EXECUTORS"))
+	if list == "" {
+		return nil
+	}
+	wanted := strings.ToLower(strings.TrimSpace(actor))
+	for _, part := range strings.Split(list, ",") {
+		if strings.ToLower(strings.TrimSpace(part)) == wanted {
+			return nil
+		}
+	}
+	return New(403, "此帳號未被授權執行更新（VIDORA_DEPLOY_EXECUTORS）。")
+}
+
 // UpdatesStatus is the administrator-facing, never-throwing status read.
 func (s *Service) UpdatesStatus(ctx context.Context) map[string]any {
-	if s.deployMode() {
-		return s.deployUpdatesStatus()
-	}
 	result, err := s.updateRequest(ctx, "/status", nil)
 	if err == nil {
 		return result
@@ -237,16 +249,12 @@ func (s *Service) UpdatesStatus(ctx context.Context) map[string]any {
 
 // RequestUpdateOperation validates, audits, and forwards a check/install.
 func (s *Service) RequestUpdateOperation(ctx context.Context, actor, operation string, payload any) (map[string]any, error) {
-	if s.deployMode() {
-		return s.requestDeployOperation(ctx, actor, operation, payload)
-	}
 	object, ok := payload.(map[string]any)
 	if !ok {
 		return nil, New(400, "更新要求必須是 JSON 物件。")
 	}
-	// Least privilege, shared with the blue-green path (審查 C3-3).
 	if operation == "install" {
-		if err := s.requireDeployExecutor(actor); err != nil {
+		if err := s.requireUpdateExecutor(actor); err != nil {
 			return nil, err
 		}
 	}

@@ -7,12 +7,6 @@
   },
   {
     "method": "GET",
-    "path": "/api/compat",
-    "status": 200,
-    "contains": ["\"app_version\":", "\"schema\":{\"min\":", "\"api_contract\":"]
-  },
-  {
-    "method": "GET",
     "path": "/api/session",
     "status": 200,
     "contains": ["\"auth_enabled\":"]

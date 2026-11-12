@@ -49,16 +49,8 @@ jobs:
       - name: Vet
         run: go vet -tags 'sqlite_fts5 sqlite_json1' ./...
 
-      # check-compose.sh 與 edge-smoke.sh 會執行 docker run / docker compose；自架 runner
-      # 的 Docker Desktop 偶爾沒有在執行，先確認 daemon 就緒（必要時啟動）再往下跑。
-      - name: Ensure Docker daemon is running
-        timeout-minutes: 5
-        run: ./scripts/ci/ensure-docker.sh
-
-      - name: Check deployment configuration
-        run: |
-          ./scripts/check-compose.sh
-          ./scripts/edge-smoke.sh
+      - name: Check Docker updater Compose configuration
+        run: ./scripts/check-compose.sh
 
       - name: Build binaries
         run: |

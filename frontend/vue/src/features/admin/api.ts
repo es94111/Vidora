@@ -160,9 +160,7 @@ export interface AdminModelsQuery {
 
 export interface AdminUpdateInstallBody {
   confirm: "UPDATE";
-  /** Blue-green binds the confirmation to the image the admin saw (admin-updates.ts:170-177). */
-  expected_ref?: string;
-  expected_image_id?: string;
+  expected_image_id: string;
 }
 
 export interface AdminApi {
@@ -247,8 +245,6 @@ export interface AdminApi {
   checkUpdates(): Promise<AdminUpdateStatus>;
   /** POST /api/admin/updates/install (admin-updates.ts:170-177). */
   installUpdate(body: AdminUpdateInstallBody, signal?: AbortSignal): Promise<AdminUpdateStatus>;
-  /** POST /api/admin/updates/auto (admin-updates.ts:140-141). */
-  setAutoUpdate(enabled: boolean): Promise<AdminUpdateStatus>;
 
   /** POST/PUT/DELETE /api/admin/pricing[/{id}] (admin-operations.ts:939/398). */
   savePricing(price: AdminPricingRow | null, body: Record<string, unknown>): Promise<AdminActionResult>;
@@ -517,9 +513,6 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
     checkUpdates: () => client.mutate("/api/admin/updates/check", { method: "POST", body: {} }, decodeUpdateStatus).then(requireUpdateStatus),
     installUpdate: (body, signal) =>
       client.mutate("/api/admin/updates/install", { method: "POST", body, signal }, decodeUpdateStatus).then(requireUpdateStatus),
-    setAutoUpdate: (enabled) =>
-      client.mutate("/api/admin/updates/auto", { method: "POST", body: { confirm: "AUTO", enabled } }, decodeUpdateStatus).then(requireUpdateStatus),
-
     savePricing: (price, body) =>
       price
         ? mutate(`/api/admin/pricing/${encodeURIComponent(price.id)}`, "PUT", body)

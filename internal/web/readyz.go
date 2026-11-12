@@ -8,15 +8,12 @@ import (
 	"os"
 	"time"
 
-	"github.com/es94111/vidora/internal/compat"
 	"github.com/es94111/vidora/internal/store"
 )
 
-// readyz answers the deployment controller's readiness gate. Unlike /healthz
-// (a pure liveness probe) it verifies the database, the expected schema, the
-// data mount and the build identity with a bounded timeout. Details go to the
-// log only — the response body carries no schema or version data, because the
-// endpoint is reachable through the public proxy chain like /healthz.
+// readyz verifies the database, expected schema, data mount and build identity
+// with a bounded timeout. Details go to the log only; the response body carries
+// no schema or version data.
 func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
@@ -53,16 +50,4 @@ func (s *Server) checkReady(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-// compatManifest serves the deployment compatibility manifest, the same JSON
-// the image carries at /usr/local/share/vidora/compat.json. It exposes version
-// facts already visible in /api/app-version plus the schema window the deploy
-// controller compares before cutover.
-func (s *Server) compatManifest(w http.ResponseWriter, r *http.Request) {
-	manifest := compat.Current(s.version)
-	if s.deployMode != "" || s.deployRole != "" {
-		manifest = manifest.WithDeploy(s.deployMode, s.deployRole)
-	}
-	writeJSON(w, http.StatusOK, manifest)
 }

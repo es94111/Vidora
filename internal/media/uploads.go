@@ -58,7 +58,7 @@ func uploadErrorAt(status int, message string, offset int64) *UploadError {
 // UploadSession is one resumable upload. The upload_sessions row (migration
 // v48) is the cross-process source of truth and the temporary file holds the
 // bytes; an advisory flock on that file serialises writers across processes, so
-// one upload survives a blue-green switch mid-transfer. On Windows the lock
+// one upload survives a process restart mid-transfer. On Windows the lock
 // falls back to single-process semantics (see lock_windows.go).
 type UploadSession struct {
 	ID        string
@@ -88,10 +88,10 @@ func (s *UploadSession) Payload(now time.Time) map[string]any {
 }
 
 // UploadRegistry owns resumable upload sessions. Sessions persist in the
-// upload_sessions table so two processes sharing the data directory — the
-// blue-green overlap — hand one upload between them. The registry lock
-// serialises create/replace inside this process; rows and file locks arbitrate
-// across processes. Store must be wired before use.
+// upload_sessions table so processes sharing the data directory can continue
+// one another's uploads. The registry lock serialises create/replace inside
+// this process; rows and file locks arbitrate across processes. Store must be
+// wired before use.
 type UploadRegistry struct {
 	mu        sync.Mutex
 	Store     *store.Store
