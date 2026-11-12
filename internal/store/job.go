@@ -17,9 +17,10 @@ import (
 // Job lifecycle constants, kept byte-identical to vidora.store so a mixed
 // deployment reads the same statuses.
 const (
-	MaxJobEventBytes  = 2000
-	MaxJobDetailBytes = 16000
-	LeaseSeconds      = 120
+	MaxJobEventBytes        = 2000
+	MaxJobDetailBytes       = 16000
+	JobEventLevelDiagnostic = "diagnostic"
+	LeaseSeconds            = 120
 )
 
 // JobStatuses and ActiveJobStatuses mirror the Python tuples.
@@ -492,8 +493,8 @@ func (s *Store) ListJobEvents(ctx context.Context, jobID string, owner *string, 
 		"FROM job_events e JOIN processing_jobs j ON j.id = e.job_id WHERE e.job_id = ?"
 	args := []any{jobID}
 	if owner != nil {
-		statement += " AND j.owner = ?"
-		args = append(args, *owner)
+		statement += " AND j.owner = ? AND e.level != ?"
+		args = append(args, *owner, JobEventLevelDiagnostic)
 	}
 	statement += " ORDER BY e.id DESC LIMIT ?"
 	args = append(args, limit)

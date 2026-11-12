@@ -340,7 +340,7 @@ func (s *Server) translateVideoTitle(ctx context.Context, job *jobs.Context, pro
 	if source == "" {
 		return ""
 	}
-	translated, err := ai.TranslateTitle(s.jobComplete(ctx, provider, jobOwner(job), "title"), source)
+	translated, err := ai.TranslateTitle(s.jobCompleteForJob(ctx, provider, job, "title"), source)
 	if err != nil || translated == "" {
 		return ""
 	}
@@ -484,7 +484,13 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 			return path, nil
 		},
 		Transcribe: func(path, language string) (any, error) {
-			return s.transcribeAudio(ctx, provider, path, language)
+			return s.transcribeAudioObserved(ctx, provider, path, language, func(candidate ai.Provider, response map[string]any) {
+				body, err := json.Marshal(response)
+				if err != nil {
+					return
+				}
+				job.Diagnostic(ctx, fmt.Sprintf("MAI 回應內容（%s）：%s", candidate.Model, body))
+			})
 		},
 		Getenv: s.getenv,
 	}, speech.TranscribeOptions{
@@ -796,7 +802,7 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 	if err := report(ctx, job, "AI 轉錄校正", startProgress, "開始以 AI 多層校正原文。"); err != nil {
 		return err
 	}
-	complete := s.jobComplete(ctx, provider, jobOwner(job), "ai_correct")
+	complete := s.jobCompleteForJob(ctx, provider, job, "ai_correct")
 	for passIndex := 1; passIndex <= passes; passIndex++ {
 		review := passIndex > 1
 		for offset, batch := range batches {
@@ -983,7 +989,7 @@ func (s *Server) jobStepTranslate(ctx context.Context, job *jobs.Context) error 
 			return err
 		}
 	}
-	complete := s.jobComplete(ctx, provider, jobOwner(job), "translate")
+	complete := s.jobCompleteForJob(ctx, provider, job, "translate")
 	terms := ai.GlossaryTerms(job.Glossary)
 	for index := done; index < total; index++ {
 		if err := job.Check(ctx); err != nil {
@@ -1087,7 +1093,7 @@ func (s *Server) jobStepTranslatePreview(ctx context.Context, job *jobs.Context)
 	}
 	digest := segmentsDigest(segments)
 	total := (len(segments) + transcriptBatchSize - 1) / transcriptBatchSize
-	complete := s.jobComplete(ctx, provider, jobOwner(job), "translate_preview")
+	complete := s.jobCompleteForJob(ctx, provider, job, "translate_preview")
 	terms := ai.GlossaryTerms(job.Glossary)
 	translations := []store.TranslationText{}
 	cues := []any{}
@@ -1191,7 +1197,7 @@ func (s *Server) jobStepAssets(ctx context.Context, job *jobs.Context) error {
 			fmt.Sprintf("已完成第 %d／%d 段逐字稿整理。", index, total))
 	}
 	assets, err := ai.GenerateReadingAssets(
-		s.jobComplete(ctx, provider, jobOwner(job), "assets"), segments, noteChunk)
+		s.jobCompleteForJob(ctx, provider, job, "assets"), segments, noteChunk)
 	if err != nil {
 		return err
 	}
@@ -1669,7 +1675,16 @@ func (s *Server) transcriptionClient() *http.Client {
 // jobComplete is a chat call attributed to a job stage, so the ledger charges a
 // background job exactly like an interactive request.
 func (s *Server) jobComplete(ctx context.Context, provider ai.Provider, owner *string, operation string) ai.CompleteFunc {
-	attribution, err := usage.NewContext(ownerOrEmpty(owner), operation, "", "", "", "", false)
+	return s.jobCompleteWithAttribution(ctx, provider, owner, "", "", operation)
+}
+
+func (s *Server) jobCompleteForJob(ctx context.Context, provider ai.Provider, job *jobs.Context, operation string) ai.CompleteFunc {
+	return s.jobCompleteWithAttribution(ctx, provider, jobOwner(job), job.VideoID, job.JobID, operation)
+}
+
+func (s *Server) jobCompleteWithAttribution(ctx context.Context, provider ai.Provider, owner *string,
+	videoID, jobID, operation string) ai.CompleteFunc {
+	attribution, err := usage.NewContext(ownerOrEmpty(owner), operation, videoID, jobID, "", "", false)
 	if err != nil {
 		attribution = nil
 	}

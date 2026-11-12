@@ -34,7 +34,16 @@ var geminiGateways sync.Map
 // shaped like the verbose JSON an OpenAI endpoint produces. The dispatch queues
 // on the model's pacing gate first, so a run of clips takes turns instead of
 // hitting the provider as a burst.
+type TranscriptionResponseObserver func(map[string]any)
+
 func TranscribeAudio(ctx context.Context, client Doer, provider Provider, audioPath, language string) (map[string]any, error) {
+	return TranscribeAudioWithObserver(ctx, client, provider, audioPath, language, nil)
+}
+
+// TranscribeAudioWithObserver reports MAI's decoded response before it is shaped
+// into the common transcript format. Other providers leave the observer unused.
+func TranscribeAudioWithObserver(ctx context.Context, client Doer, provider Provider, audioPath, language string,
+	observer TranscriptionResponseObserver) (map[string]any, error) {
 	if strings.TrimSpace(provider.APIKey) == "" {
 		return nil, runtimeErrorf("%s", TranscriptionKeyHint)
 	}
@@ -42,14 +51,15 @@ func TranscribeAudio(ctx context.Context, client Doer, provider Provider, audioP
 	if err := Limiter.Wait(ctx, key, provider.Limits); err != nil {
 		return nil, err
 	}
-	reply, err := transcribeAudio(ctx, client, provider, audioPath, language)
+	reply, err := transcribeAudio(ctx, client, provider, audioPath, language, observer)
 	if err == nil {
 		Limiter.Observe(key, responseTokens(reply))
 	}
 	return reply, err
 }
 
-func transcribeAudio(ctx context.Context, client Doer, provider Provider, audioPath, language string) (map[string]any, error) {
+func transcribeAudio(ctx context.Context, client Doer, provider Provider, audioPath, language string,
+	observer TranscriptionResponseObserver) (map[string]any, error) {
 	baseURL := strings.TrimRight(provider.BaseURL, "/")
 	if TranscriptionProtocol(provider) == "meta" {
 		return metaTranscribe(ctx, client, provider, audioPath, language)
@@ -62,9 +72,9 @@ func transcribeAudio(ctx context.Context, client Doer, provider Provider, audioP
 			provider.Model = TranscriptionModelDefault(provider.BaseURL, provider.Protocol)
 		}
 		if IsMAIBatchModel(provider.Model) {
-			return maiBatchTranscribe(ctx, client, provider, audioPath, language)
+			return maiBatchTranscribe(ctx, client, provider, audioPath, language, observer)
 		}
-		return maiRealtimeTranscribe(ctx, provider, audioPath, language)
+		return maiRealtimeTranscribe(ctx, provider, audioPath, language, observer)
 	}
 	if _, seen := geminiGateways.Load(baseURL); seen {
 		return geminiTranscribe(ctx, client, GeminiTranscriptionProvider(provider), audioPath, language,
@@ -247,7 +257,8 @@ func geminiTranscribe(ctx context.Context, client Doer, provider Provider, audio
 // maiBatchTranscribe sends one clip to the Fast Transcription API that serves
 // the MAI batch models, asking for word-level timestamps and diarization: the
 // phrases come back with real word times, speakers and the detected locale.
-func maiBatchTranscribe(ctx context.Context, client Doer, provider Provider, audioPath, language string) (map[string]any, error) {
+func maiBatchTranscribe(ctx context.Context, client Doer, provider Provider, audioPath, language string,
+	observer TranscriptionResponseObserver) (map[string]any, error) {
 	code := MAILanguageCode(language)
 	if strings.TrimSpace(language) != "" && code == "" {
 		return nil, runtimeErrorf("MAI 轉錄模型不支援語言「%s」；請改用自動偵測，或選擇模型支援的語言。", strings.TrimSpace(language))
@@ -316,6 +327,9 @@ func maiBatchTranscribe(ctx context.Context, client Doer, provider Provider, aud
 	reply, err := decodeTranscriptionReply(response.Body, "MAI 轉錄服務回應無法解析")
 	if err != nil {
 		return nil, err
+	}
+	if observer != nil {
+		observer(reply)
 	}
 	return MAITranscript(reply)
 }

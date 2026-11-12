@@ -516,6 +516,40 @@ func TestJobsGolden(t *testing.T) {
 	})
 }
 
+func TestListJobEventsHidesDiagnosticsFromOwners(t *testing.T) {
+	h := newJobHarness(t)
+	videoID := h.newVideo("診斷紀錄")
+	job := h.createJob(videoID, store.JobOptions{})
+	jobID := textValue(job["id"])
+	ctx := context.Background()
+	if _, err := h.store.AddJobEvent(ctx, jobID, "一般工作訊息", "info", "轉錄語音", store.MaxJobEventBytes); err != nil {
+		t.Fatalf("add regular event: %v", err)
+	}
+	if _, err := h.store.AddJobEvent(ctx, jobID, "MAI 原始回應", store.JobEventLevelDiagnostic, "轉錄語音", store.MaxJobDetailBytes); err != nil {
+		t.Fatalf("add diagnostic event: %v", err)
+	}
+
+	ownerEvents, err := h.store.ListJobEvents(ctx, jobID, jobOwnerPointer(), 50)
+	if err != nil {
+		t.Fatalf("list owner events: %v", err)
+	}
+	adminEvents, err := h.store.ListJobEvents(ctx, jobID, nil, 50)
+	if err != nil {
+		t.Fatalf("list admin events: %v", err)
+	}
+	if len(ownerEvents) != 2 || textValue(ownerEvents[1]["message"]) != "一般工作訊息" {
+		t.Fatalf("owner events = %#v, want queued and regular events", ownerEvents)
+	}
+	for _, event := range ownerEvents {
+		if event["level"] == store.JobEventLevelDiagnostic {
+			t.Fatalf("owner events exposed diagnostic: %#v", ownerEvents)
+		}
+	}
+	if len(adminEvents) != 3 || adminEvents[2]["level"] != store.JobEventLevelDiagnostic {
+		t.Fatalf("admin events = %#v, want all events", adminEvents)
+	}
+}
+
 func (h *jobHarness) claim(jobID, owner string, seconds float64) map[string]any {
 	h.t.Helper()
 	job, err := h.store.ClaimJob(context.Background(), jobID, owner, seconds)

@@ -192,13 +192,18 @@ func TestMAIRealtimeStreamsClip(t *testing.T) {
 	// 1.0 s of speech, a 0.5 s pause and 1.0 s more: the pause commits the
 	// first utterance and the end commits the second.
 	layout := append(append(maiFrames(10, true), maiFrames(5, false)...), maiFrames(10, true)...)
-	reply, err := TranscribeAudio(context.Background(), http.DefaultClient, maiProvider(server.URL), maiWAV(t, layout), "zh-TW")
+	var observed map[string]any
+	reply, err := TranscribeAudioWithObserver(context.Background(), http.DefaultClient, maiProvider(server.URL),
+		maiWAV(t, layout), "zh-TW", func(response map[string]any) { observed = response })
 	if err != nil {
 		t.Fatalf("transcribe: %v", err)
 	}
 
 	if text := pyTextOrEmpty(reply["text"]); text != "第一句。\n第二句。" {
 		t.Fatalf("text = %q", text)
+	}
+	if text := pyTextOrEmpty(observed["text"]); text != "第一句。\n第二句。" {
+		t.Fatalf("observed response text = %q", text)
 	}
 	if language := pyTextOrEmpty(reply["language"]); language != "zh" {
 		t.Fatalf("language = %q", language)
@@ -480,9 +485,14 @@ func TestMAIRealtimeHandshakeStatus(t *testing.T) {
 // which is what a silent clip looks like.
 func TestMAIRealtimeEmptySession(t *testing.T) {
 	server, _ := startMAIServer(t, maiScript())
-	_, err := TranscribeAudio(context.Background(), http.DefaultClient, maiProvider(server.URL), maiWAV(t, maiFrames(2, true)), "")
+	var observed map[string]any
+	_, err := TranscribeAudioWithObserver(context.Background(), http.DefaultClient, maiProvider(server.URL),
+		maiWAV(t, maiFrames(2, true)), "", func(response map[string]any) { observed = response })
 	if err == nil || !strings.Contains(err.Error(), "沒有回傳文字") {
 		t.Fatalf("err = %v", err)
+	}
+	if observed == nil || pyTextOrEmpty(observed["text"]) != "" || len(observed) == 0 {
+		t.Fatalf("observed empty-session response = %#v, want an explicit empty transcript", observed)
 	}
 }
 

@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/es94111/vidora/internal/ai"
+	"github.com/es94111/vidora/internal/store"
+	"github.com/es94111/vidora/internal/usage"
 )
 
 // fakeProvider is a provider endpoint that answers with a fixed status and
@@ -50,6 +52,49 @@ func testMessages() []ai.Message {
 }
 
 // A 主服務 that cannot serve the call hands it to its 備援 service.
+func TestCompleteRecordsJobResponseAsAdminDiagnostic(t *testing.T) {
+	ctx := context.Background()
+	records := openTestStore(t)
+	owner := "owner@example.com"
+	video, err := records.CreateVideo(ctx, "測試影片", nil, nil, owner, "")
+	if err != nil {
+		t.Fatalf("create video: %v", err)
+	}
+	videoID := textValue(video["id"])
+	job, err := records.CreateJob(ctx, store.JobOptions{VideoID: videoID, Owner: &owner, Kind: "pipeline"})
+	if err != nil {
+		t.Fatalf("create job: %v", err)
+	}
+	jobID := textValue(job["id"])
+	attribution, err := usage.NewContext(owner, "translate", videoID, jobID, "", "", false)
+	if err != nil {
+		t.Fatalf("create attribution: %v", err)
+	}
+	provider := newFakeProvider(t, http.StatusOK, fakeCompletion)
+	server := &Server{store: records}
+	if reply, err := server.complete(ctx, attribution, provider.provider(), testMessages(), false); err != nil || reply != "HI" {
+		t.Fatalf("complete = %q, %v", reply, err)
+	}
+
+	adminEvents, err := records.ListJobEvents(ctx, jobID, nil, 10)
+	if err != nil {
+		t.Fatalf("list admin events: %v", err)
+	}
+	last := adminEvents[len(adminEvents)-1]
+	if last["level"] != store.JobEventLevelDiagnostic || !strings.Contains(textValue(last["message"]), `"content":"HI"`) {
+		t.Fatalf("last admin event = %#v, want model response diagnostic", last)
+	}
+	ownerEvents, err := records.ListJobEvents(ctx, jobID, &owner, 10)
+	if err != nil {
+		t.Fatalf("list owner events: %v", err)
+	}
+	for _, event := range ownerEvents {
+		if event["level"] == store.JobEventLevelDiagnostic {
+			t.Fatalf("owner events exposed diagnostic: %#v", ownerEvents)
+		}
+	}
+}
+
 func TestCompleteFailsOverToBackupService(t *testing.T) {
 	primary := newFakeProvider(t, http.StatusServiceUnavailable, `{"error":"down"}`)
 	backup := newFakeProvider(t, http.StatusOK, fakeCompletion)

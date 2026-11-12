@@ -512,12 +512,29 @@ func MAITranscript(response map[string]any) (map[string]any, error) {
 		}
 		text = strings.Join(lines, "\n")
 	}
-	if text == "" && len(segments) == 0 {
+	if text == "" && len(segments) == 0 && !maiNoSpeech(response) {
 		return nil, runtimeErrorf("MAI 轉錄服務沒有回傳文字，請稍後重試。")
 	}
 	// The reply reports the locale per phrase, so detection is read from it
-	// instead of being invented.
+	// instead of being invented. Explicitly empty phrase arrays mean the clip
+	// contained no recognized speech, not that transcription failed.
 	return map[string]any{"text": text, "language": language, "segments": segments}, nil
+}
+
+func maiNoSpeech(response map[string]any) bool {
+	foundPhraseList := false
+	for _, key := range []string{"combinedPhrases", "phrases"} {
+		value, exists := response[key]
+		if !exists {
+			continue
+		}
+		phrases, ok := value.([]any)
+		if !ok || len(phrases) > 0 {
+			return false
+		}
+		foundPhraseList = true
+	}
+	return foundPhraseList
 }
 
 // maiSpeaker renders the integer label diarization assigns within one request.
