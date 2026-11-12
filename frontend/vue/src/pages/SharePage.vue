@@ -848,6 +848,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                     :captions-panel="stylePanelRef?.panelHost ?? null"
                     :chapters-read-only="true"
                     :chapters-request="null"
+                    :show-chapters-host="false"
                     :update-notice="updates ? { noteUnavailable: updates.noteUnavailable } : null"
                     @notice="onPlayerNotice"
                     @style-input="onStyleInput($event.values, $event.event)"
@@ -861,7 +862,6 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                         :visible="state.watermarkVisible.value"
                       />
                     </template>
-                    <template #chapters></template>
                   </PlayerShell>
                   <ShareCaptionBar
                     :prefs="state.captionPrefs"

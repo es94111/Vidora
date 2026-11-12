@@ -29,6 +29,7 @@ export type AdminSectionId =
   | "backups"
   | "google-drive"
   | "errors"
+  | "feedback"
   | "audit"
   | "health"
   | "updates"
@@ -53,6 +54,7 @@ export const SECTIONS: Record<AdminSectionId, AdminSectionSpec> = {
   activity: { title: "使用者活動紀錄", eyebrow: "WATCH, SIGN IN & ASK", description: "查看最近 90 天的觀看、登入與 AI 使用紀錄；僅完整管理員可存取。", export: true },
   usage: { title: "AI 使用紀錄", eyebrow: "REQUESTS & UTILIZATION", description: "追蹤請求結果、模型、耗時與可取得的 Token 數量，不記錄提示詞或模型回答。", export: true },
   errors: { title: "服務錯誤紀錄", eyebrow: "ISSUES TO INVESTIGATE", description: "集中檢查 AI、背景工作與 HTTP 錯誤；確認排除後可標記為已處理。", export: true },
+  feedback: { title: "問題回報", eyebrow: "USER-REPORTED PROBLEMS", description: "檢視使用者主動提交的問題描述與選擇附上的影片內容。" },
   audit: { title: "管理稽核紀錄", eyebrow: "AN ACCOUNTABLE WORKSPACE", description: "檢視管理員操作的執行者、時間與變更摘要。稽核紀錄唯讀，匯出操作亦會被記錄。", export: true },
   jobs: { title: "處理工作", eyebrow: "CROSS-WORKSPACE OPERATIONS", description: "檢視所有使用者的背景工作與處理日誌，可取消進行中的工作或重試失敗的工作。" },
   health: { title: "系統健康", eyebrow: "LOCAL SYSTEM READINESS", description: "檢查本機設定、儲存空間與必要相依項目。此處不是外部 AI 服務的即時健康探測。" },
@@ -74,6 +76,7 @@ export const SECTIONS: Record<AdminSectionId, AdminSectionSpec> = {
 /** admin.ts:785 SECTION_CAPABILITIES. */
 export const SECTION_CAPABILITIES: Record<string, string> = {
   "login-rate-limit": "settings.read",
+  feedback: "feedback.read",
   "api-rate-limits": "settings.read",
   "web-search": "settings.read",
   retention: "settings.read",
@@ -97,6 +100,7 @@ export function can(session: AdminSessionInfo | null, capability: string): boole
 
 /** admin.ts:788-791 — activity is full-admin + exports.read only (M07). */
 export function canView(session: AdminSessionInfo | null, section: string): boolean {
+  if (session?.authenticated !== true) return false;
   if (section === "activity") {
     return session?.authenticated === true && session?.adminRole === "admin" && can(session, "exports.read");
   }
@@ -110,7 +114,7 @@ export function canManageUser(session: AdminSessionInfo | null, user: Pick<Admin
 
 /** admin.ts:793. */
 export const LIST_SECTIONS: ReadonlySet<string> = new Set([
-  "users", "services", "keys", "usage", "activity", "errors", "audit", "jobs", "alerts", "backups", "pricing",
+  "users", "services", "keys", "usage", "activity", "errors", "feedback", "audit", "jobs", "alerts", "backups", "pricing",
 ]);
 
 /** Sections whose list is paged with limit/offset + the legacy query params. */
@@ -190,7 +194,7 @@ export const NAV_GROUPS: AdminNavGroup[] = [
   },
   {
     label: "營運與治理",
-    sections: ["alerts", "backups", "google-drive", "errors", "audit", "health", "updates", "login-rate-limit", "api-rate-limits", "retention"],
+    sections: ["alerts", "backups", "google-drive", "errors", "feedback", "audit", "health", "updates", "login-rate-limit", "api-rate-limits", "retention"],
   },
 ];
 
@@ -213,6 +217,7 @@ export const NAV_ICONS: Record<AdminSectionId, string> = {
   backups: "▣",
   "google-drive": "☁",
   errors: "!",
+  feedback: "✉",
   audit: "≡",
   health: "♡",
   updates: "↑",

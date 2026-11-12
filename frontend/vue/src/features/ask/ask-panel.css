@@ -1,0 +1,276 @@
+/* Workspace-only Ask AI styling; keep the shared viewer Ask panel unchanged. */
+.workspace-ask-panel {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.workspace-ask-panel .assistant-heading {
+  flex: none;
+  min-width: 0;
+  min-height: 44px;
+  gap: 8px;
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.workspace-ask-panel .ask-title-group {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.workspace-ask-panel .assistant-heading h2 {
+  overflow: hidden;
+  margin: 0;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-ask-panel .ai-badge {
+  flex: none;
+}
+
+.workspace-ask-panel .ask-header-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.workspace-ask-panel .ask-header-actions button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.workspace-ask-panel .ask-header-actions button:hover:not(:disabled) {
+  border-color: var(--line);
+  background: var(--raised);
+  color: var(--text);
+}
+
+.workspace-ask-panel .ask-header-actions button:disabled {
+  cursor: not-allowed;
+  opacity: .42;
+}
+
+.workspace-ask-panel .ask-header-actions .icon {
+  width: 17px;
+  height: 17px;
+}
+
+.workspace-ask-panel .assistant-intro-block {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 34%;
+  padding: 4px 0 8px;
+  overflow-y: auto;
+}
+
+.workspace-ask-panel .assistant-intro {
+  margin: 8px 0 0;
+}
+
+.workspace-ask-panel .suggestion-label {
+  margin-top: 8px;
+}
+
+.workspace-ask-panel .suggestion-chips button,
+.workspace-ask-panel .ask-context-controls > button,
+.workspace-ask-panel .toggle-chip,
+.workspace-ask-panel .ask-template-trigger {
+  min-height: 36px;
+}
+
+.workspace-ask-panel .chat-messages {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 8px -4px;
+  padding: 4px;
+}
+
+.workspace-ask-panel .chat-message {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.workspace-ask-panel .ask-form {
+  position: relative;
+  flex: none;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--r-lg);
+}
+
+.workspace-ask-panel .ask-form textarea {
+  min-height: 64px;
+  max-height: 160px;
+  resize: vertical;
+}
+
+.workspace-ask-panel .ask-composer-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.workspace-ask-panel .ask-template-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.workspace-ask-panel .ask-template-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--raised);
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+
+.workspace-ask-panel .ask-template-trigger:hover:not(:disabled),
+.workspace-ask-panel .ask-template-trigger[aria-expanded="true"] {
+  border-color: var(--line-strong);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.workspace-ask-panel .ask-template-trigger:disabled {
+  cursor: not-allowed;
+  opacity: .5;
+}
+
+.workspace-ask-panel .ask-template-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: var(--z-menu);
+  display: grid;
+  gap: 4px;
+  width: min(280px, calc(100vw - 48px));
+  max-height: min(320px, 55dvh);
+  padding: 8px;
+  overflow-y: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: var(--menu-bg), var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+
+.workspace-ask-panel .ask-template-menu button {
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-13);
+  text-align: left;
+  cursor: pointer;
+}
+
+.workspace-ask-panel .ask-template-menu button:hover,
+.workspace-ask-panel .ask-template-menu button:focus-visible {
+  border-color: var(--line);
+  background: var(--raised);
+  outline: none;
+}
+
+.workspace-ask-panel .ask-context-controls {
+  flex: none;
+  min-width: 0;
+  gap: 6px;
+}
+
+.workspace-ask-panel .ask-context-controls > button,
+.workspace-ask-panel .toggle-chip {
+  max-width: 100%;
+  padding-inline: 9px;
+  font-size: var(--fs-12);
+}
+
+.workspace-ask-panel .ask-context-controls .ask-time-badge {
+  margin-left: auto;
+}
+
+.workspace-ask-panel .ask-bottom button[type="submit"] {
+  flex: none;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+}
+
+.workspace-ask-panel .stop-generation-button {
+  min-height: 36px;
+}
+
+.workspace-ask-panel .privacy-note {
+  flex: none;
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.workspace-ask-panel button:focus-visible,
+.workspace-ask-panel [role="menuitem"]:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .workspace-ask-panel {
+    padding: 8px;
+  }
+
+  .workspace-ask-panel .assistant-heading {
+    gap: 4px;
+  }
+
+  .workspace-ask-panel .ask-header-actions {
+    gap: 0;
+  }
+
+  .workspace-ask-panel .ask-header-actions button {
+    width: 34px;
+    min-width: 34px;
+    height: 36px;
+  }
+
+  .workspace-ask-panel .ask-context-controls .ask-time-badge {
+    margin-left: 0;
+  }
+
+  .workspace-ask-panel .ask-form {
+    padding: 8px;
+  }
+}

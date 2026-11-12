@@ -93,6 +93,7 @@ export interface VideoUpdateValues {
   settings?: VideoSettingsInfo;
   lastPlayedMs?: number;
   durationMs?: number;
+  tags?: string[];
 }
 
 /** Legacy AppFolderUpdate (app.ts:154-157). */

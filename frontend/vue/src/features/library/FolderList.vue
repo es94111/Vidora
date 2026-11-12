@@ -10,7 +10,7 @@
  *   (app.ts:1696-1699) whose copy/behaviour lives in FolderDialog.vue.
  * - Stable row keys are folder ids (G11). §5.1: no media-element access.
  */
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useLibraryStore } from "../../stores/library";
 import { useTimezone } from "../../composables/useTimezone";
 import { folderMetaText, folderMetaTitle } from "./labels";
@@ -24,9 +24,13 @@ const emit = defineEmits<{
 const store = useLibraryStore();
 const time = useTimezone();
 
+const folderSort = ref<"default" | "name">("default");
+
 const filteredFolders = computed<FolderListItem[]>(() => {
   const query = store.search.trim().toLocaleLowerCase();
-  return store.folders.filter((folder) => !query || folder.name.toLocaleLowerCase().includes(query));
+  const filtered = store.folders.filter((folder) => !query || folder.name.toLocaleLowerCase().includes(query));
+  if (folderSort.value === "default") return filtered;
+  return [...filtered].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 });
 
 function metaTitle(folder: FolderListItem): string {
@@ -75,6 +79,15 @@ function createFolder(): void {
       >
         <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg>
       </button>
+      <select
+        id="folderSortSelect"
+        class="library-parity-sort"
+        aria-label="資料夾排序"
+        v-model="folderSort"
+      >
+        <option value="default">預設排序</option>
+        <option value="name">名稱排序</option>
+      </select>
     </div>
     <nav id="folderList" class="folder-nav" aria-label="資料夾清單">
       <div
@@ -107,3 +120,26 @@ function createFolder(): void {
     </nav>
   </section>
 </template>
+
+<style scoped>
+.folder-toolbar {
+  flex-wrap: wrap;
+}
+.folder-tabs {
+  min-width: 0;
+}
+.folder-tab {
+  white-space: nowrap;
+}
+/* Own row beneath the tabs and the new-folder button, at any sidebar width. */
+.library-parity-sort {
+  min-width: 0;
+  flex: 1 0 100%;
+  padding: 0.35rem 0.4rem;
+  border: 1px solid var(--line, #d3dcdf);
+  border-radius: 6px;
+  background: var(--surface, #ffffff);
+  color: var(--text, #172528);
+  font-size: 0.8rem;
+}
+</style>

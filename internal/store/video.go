@@ -85,8 +85,9 @@ func libraryFilters(query LibraryQuery) (string, []any, error) {
 		pattern := "%" + escaped + "%"
 		clauses = append(clauses, "(v.title LIKE ? ESCAPE '\\' "+
 			"OR COALESCE(v.translated_title, '') LIKE ? ESCAPE '\\' "+
-			"OR COALESCE(v.filename, '') LIKE ? ESCAPE '\\')")
-		args = append(args, pattern, pattern, pattern)
+			"OR COALESCE(v.filename, '') LIKE ? ESCAPE '\\' "+
+			"OR COALESCE(v.source_url, '') LIKE ? ESCAPE '\\')")
+		args = append(args, pattern, pattern, pattern, pattern)
 	}
 	wanted, err := FilterTags(query.Tags)
 	if err != nil {

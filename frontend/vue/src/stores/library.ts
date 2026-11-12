@@ -135,6 +135,11 @@ export const useLibraryStore = defineStore("library", () => {
   const currentFolderId: Ref<string | null> = ref(null);
   const search: Ref<string> = ref("");
   const tags: Ref<string[]> = ref([]);
+  const activeTagOptions: Ref<string[]> = ref([]);
+  const archivedTagOptions: Ref<string[]> = ref([]);
+  const availableTags: ComputedRef<string[]> = computed(() =>
+    archived.value ? archivedTagOptions.value : activeTagOptions.value,
+  );
   const videos: Ref<VideoListItem[]> = ref([]);
   const libraryTotal: Ref<number> = ref(0);
   const folderOrder: Ref<string[]> = ref([]);
@@ -167,6 +172,30 @@ export const useLibraryStore = defineStore("library", () => {
   /** Test seam: the api layer is mocked with a WorkspaceLibraryClient double. */
   function setClient(next: WorkspaceLibraryClient | null): void {
     client = next;
+  }
+
+  function mergeTagOptions(values: string[]): string[] {
+    const seen = new Set<string>();
+    return values
+      .map((value) => value.trim().replace(/\s+/g, " "))
+      .filter((value) => {
+        const key = value.toLocaleLowerCase();
+        if (!value || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+  }
+
+  function updateAvailableTags(query: VideoListQuery, items: VideoListItem[]): void {
+    const target = query.archived ? archivedTagOptions : activeTagOptions;
+    const queryTags = query.tags ?? [];
+    const keepExisting = Boolean((query.search ?? "").trim() || queryTags.length);
+    target.value = mergeTagOptions([
+      ...(keepExisting ? target.value : []),
+      ...queryTags,
+      ...items.flatMap((video) => video.tags),
+    ]);
   }
 
   /** Test seam for the L09 protect dialogs (defaults to window.confirm). */
@@ -282,6 +311,7 @@ export const useLibraryStore = defineStore("library", () => {
       activeFolders.value = activeFolderPayload.folders;
       archivedFolders.value = archivedFolderPayload.folders;
       videos.value = videoPayload.videos;
+      updateAvailableTags(query, videoPayload.videos);
       libraryTotal.value = videoPayload.total;
       if (!folders.value.some((folder) => folder.id === currentFolderId.value)) {
         // Invalid/missing folder ids fall back safely (X32/5.6).
@@ -637,6 +667,17 @@ export const useLibraryStore = defineStore("library", () => {
       currentVideo.value = { ...currentVideo.value, ...updated };
     }
     videos.value = videos.value.map((video) => (video.id === videoId ? { ...video, ...updated } : video));
+    if (values.tags !== undefined) {
+      const queryTags = tags.value;
+      const target = archived.value ? archivedTagOptions : activeTagOptions;
+      const keepExisting = Boolean(search.value.trim() || queryTags.length);
+      target.value = mergeTagOptions([
+        ...(keepExisting ? target.value : []),
+        ...queryTags,
+        ...videos.value.flatMap((video) => video.tags),
+        ...(currentVideo.value ? currentVideo.value.tags : []),
+      ]);
+    }
   }
 
   /** app.ts:5689-5695 toggleFavorite. */
@@ -722,6 +763,7 @@ export const useLibraryStore = defineStore("library", () => {
     currentFolderId,
     search,
     tags,
+    availableTags,
     videos,
     libraryTotal,
     folderOrder,

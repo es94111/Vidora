@@ -113,6 +113,20 @@ function shellVm(wrapper: VueWrapper): InstanceType<typeof PlayerShell> {
   return wrapper.vm as InstanceType<typeof PlayerShell>;
 }
 
+describe("PlayerShell fallback chapters host", () => {
+  it("renders the classic chapters host by default", async () => {
+    const shell = mountShell();
+    await flushPromises();
+    expect(shell.findAll('[data-testid="player-chapters-root"]')).toHaveLength(1);
+  });
+
+  it("omits the classic chapters host when showChaptersHost is false", async () => {
+    const shell = mountShell({ showChaptersHost: false });
+    await flushPromises();
+    expect(shell.find('[data-testid="player-chapters-root"]').exists()).toBe(false);
+  });
+});
+
 describe("PlayerShell media node stability (P03, X09)", () => {
   it("never rebuilds the <video> across panel toggles, theme changes and list updates", async () => {
     const shell = mountShell({}, { periphery: () => h("div", { class: "ask-panel" }, "面板") });

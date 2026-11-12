@@ -35,7 +35,7 @@ var operatorOnly = []string{"users.write", "jobs.write", "errors.write", "alerts
 
 // adminOnly are granted on top of the operator set.
 var adminOnly = []string{
-	"exports.read", "services.write", "keys.read", "keys.write", "settings.read",
+	"exports.read", "feedback.read", "services.write", "keys.read", "keys.write", "settings.read",
 	"settings.write", "backups.read", "backups.write", "pricing.read", "pricing.write",
 	"budgets.read", "budgets.write", "updates.read", "updates.write",
 }
@@ -149,7 +149,7 @@ var (
 
 var readSuffixes = setOf([]string{
 	"overview", "users", "services", "usage", "errors", "audit", "jobs", "health",
-	"alerts", "costs", "quality", "keys", "backups", "pricing", "budgets",
+	"alerts", "costs", "quality", "keys", "backups", "pricing", "budgets", "feedback",
 })
 
 var settingsSuffixes = setOf([]string{

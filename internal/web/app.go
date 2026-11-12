@@ -353,6 +353,9 @@ func (s *Server) apiPost(w http.ResponseWriter, r *http.Request, path string) {
 		}
 	}
 	switch path {
+	case "/api/feedback":
+		s.apiCreateProblemReport(w, r)
+		return
 	case "/api/user/sessions/revoke-others":
 		s.apiUserRevokeOthers(w, r)
 		return

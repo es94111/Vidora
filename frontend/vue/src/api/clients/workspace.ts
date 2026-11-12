@@ -458,6 +458,7 @@ function videoUpdateBody(values: VideoUpdateValues): Record<string, unknown> {
   if (values.settings !== undefined) body.settings = encodeVideoSettings(values.settings);
   if (values.lastPlayedMs !== undefined) body.last_played_ms = values.lastPlayedMs;
   if (values.durationMs !== undefined) body.duration_ms = values.durationMs;
+  if (values.tags !== undefined) body.tags = [...values.tags];
   return body;
 }
 

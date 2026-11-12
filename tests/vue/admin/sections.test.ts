@@ -22,6 +22,7 @@ const CAPS_ALL = [
   "jobs.write", "health.read", "updates.read", "updates.write", "settings.read", "settings.write",
   "pricing.read", "pricing.write", "budgets.read", "budgets.write", "alerts.read", "alerts.ack",
   "backups.read", "backups.write", "exports.read", "overview.read", "roles.read", "costs.read", "quality.read",
+  "feedback.read",
 ];
 
 function session(role: string, capabilities: string[], authenticated = true): AdminSessionInfo {
@@ -43,8 +44,9 @@ describe("role capability matrix (M01)", () => {
     }
   });
 
-  it("operator cannot reach keys, settings, pricing, budgets or exports", () => {
+  it("operator cannot reach keys, settings, pricing, budgets, exports or feedback", () => {
     expect(canView(operator, "keys")).toBe(false);
+    expect(canView(operator, "feedback")).toBe(false);
     expect(canView(operator, "retention")).toBe(false);
     expect(canView(operator, "pricing")).toBe(false);
     expect(canView(operator, "budgets")).toBe(false);
@@ -53,6 +55,10 @@ describe("role capability matrix (M01)", () => {
     expect(canView(operator, "users")).toBe(true);
     expect(canView(operator, "jobs")).toBe(true);
     expect(canView(operator, "alerts")).toBe(true);
+  });
+
+  it("feedback remains unavailable to viewers without the admin-only capability", () => {
+    expect(canView(viewer, "feedback")).toBe(false);
   });
 
   it("activity is full-admin only even when a capability list mentions it (M07)", () => {

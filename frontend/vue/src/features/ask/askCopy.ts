@@ -18,6 +18,14 @@ export const ASK_SUGGESTIONS: readonly AskSuggestion[] = [
   { label: "常見問題", question: "根據原文摘要總結這部影片常見問題" },
 ];
 
+/** Video-learning prompts are inserted into the draft; selecting never submits. */
+export const ASK_PROMPT_TEMPLATES = [
+  { label: "整理核心重點", prompt: "請用 3 個重點摘要這部影片，並依出現順序整理。" },
+  { label: "解釋目前概念", prompt: "請用白話解釋目前時間點提到的概念，並提供一個例子。" },
+  { label: "列出操作步驟", prompt: "請整理影片中的操作步驟，說明每一步的目的與常見錯誤。" },
+  { label: "建立自我測驗", prompt: "請根據影片內容設計 5 題自我測驗，附上答案與對應時間。" },
+] as const;
+
 export const ASK_COPY = {
   /** index.html:289. */
   heading: "影片學習助理",

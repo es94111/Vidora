@@ -16,16 +16,20 @@ import { useTimezone } from "../../composables/useTimezone";
 import LibraryToolbar from "./LibraryToolbar.vue";
 import FolderList from "./FolderList.vue";
 import VideoList from "./VideoList.vue";
+import VideoTagsDialog from "./VideoTagsDialog.vue";
 import { runLibraryAction } from "./notify";
 import type { FolderListItem } from "../../api/types";
 
 const emit = defineEmits<{
   "manage-folder": [folder: FolderListItem];
+  "add-video": [];
 }>();
 
 const store = useLibraryStore();
 const time = useTimezone();
 const bulkTarget = ref("");
+const tagsDialogOpen = ref(false);
+const tagsVideoId = ref("");
 
 /** app.ts:1540-1545 — the select keeps the previous choice when still valid. */
 const effectiveTarget = computed<string>(() => {
@@ -61,15 +65,34 @@ function undoLabel(videoCount: number, createdAt: string): string {
 function undoTitle(expiresAt: string): string {
   return `到期：${time.format(expiresAt, { withZone: true })}；不恢復分享授權`;
 }
+
+function openCurrentVideoTags(): void {
+  const video = store.currentVideo;
+  if (!video) return;
+  tagsVideoId.value = video.id;
+  tagsDialogOpen.value = true;
+}
+
+function closeVideoTags(): void {
+  tagsDialogOpen.value = false;
+  tagsVideoId.value = "";
+}
 </script>
 
 <template>
   <section class="library-sidebar library-body" aria-label="影片庫">
-    <LibraryToolbar />
+    <LibraryToolbar @add-video="emit('add-video')" />
     <FolderList @manage-folder="emit('manage-folder', $event)" />
     <section class="library-section videos-section" aria-label="影片">
       <div class="sidebar-heading">
         <span class="heading-text">你的影片 <span id="videoCount">{{ store.visibleVideos.length }}</span></span>
+        <button
+          id="editCurrentVideoTags"
+          class="text-button"
+          type="button"
+          :disabled="!store.currentVideo || store.mutating"
+          @click="openCurrentVideoTags"
+        >編輯標籤</button>
       </div>
       <p id="folderOrderHelp" class="library-hint" :hidden="!orderHelp">{{ orderHelp }}</p>
       <section
@@ -130,5 +153,10 @@ function undoTitle(expiresAt: string): string {
         >取消選取</button>
       </div>
     </section>
+    <VideoTagsDialog
+      :open="tagsDialogOpen"
+      :video-id="tagsVideoId"
+      @request-close="closeVideoTags"
+    />
   </section>
 </template>

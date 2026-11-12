@@ -11,7 +11,7 @@
  * X28: nullable numbers/decimals stay `number | null` / `string | null` — an
  * unknown token count or cost is never coerced to 0 here or downstream.
  */
-import { isRecord, readBoolean, readString, readOptionalString, readStringList } from "../../core/validate";
+import { isRecord, readBoolean, readNonEmptyString, readString, readOptionalString, readStringList } from "../../core/validate";
 
 /* ── primitive readers (null-preserving, X28) ─────────────────────────── */
 
@@ -367,6 +367,32 @@ export function decodeErrorRow(value: unknown): AdminErrorRow | null {
     serviceId: optStr(value.service_id),
     jobId: optStr(value.job_id),
     videoId: optStr(value.video_id),
+  };
+}
+
+export interface AdminFeedbackRow {
+  id: string;
+  owner: string;
+  videoId: string;
+  videoTitle: string;
+  description: string;
+  createdAt: string;
+}
+
+export function decodeFeedbackRow(value: unknown): AdminFeedbackRow | null {
+  if (!isRecord(value)) return null;
+  const id = int(value.id);
+  const owner = readNonEmptyString(value.owner);
+  const description = readNonEmptyString(value.description);
+  const createdAt = readNonEmptyString(value.created_at);
+  if (id === null || id <= 0 || owner === null || description === null || createdAt === null) return null;
+  return {
+    id: String(id),
+    owner,
+    videoId: str(value.video_id),
+    videoTitle: str(value.video_title),
+    description,
+    createdAt,
   };
 }
 

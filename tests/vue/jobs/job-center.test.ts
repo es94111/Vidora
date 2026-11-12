@@ -198,7 +198,7 @@ describe("features/workspace/JobCenterPanel — J01 job list / logs / retry", ()
       jobFixture({
         id: "job-out",
         status: "completed",
-        kind: "export",
+        kind: "audio-export",
         resultAssetId: "asset-9",
         finishedAt: "2026-11-10T00:02:00.000Z",
       }),
@@ -241,7 +241,7 @@ describe("features/workspace/JobCenterPanel — J01 job list / logs / retry", ()
 
 describe("features/workspace/JobCenterPanel — J02 cancel/retry without duplicates", () => {
   it("ignores repeat clicks while the action POST is in flight", async () => {
-    listQueue.push(async () => [jobFixture()]);
+    listQueue.push(async () => [jobFixture({ kind: "audio-export" })]);
     let releaseAction!: (() => void) | null;
     useJobsStore().setDeps({
       client: jobsDouble({

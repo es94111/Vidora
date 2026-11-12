@@ -26,16 +26,21 @@
  * - No legacy app.js / whole-page controller is loaded (X14); the single watch
  *   reporter lives behind PlayerShell.
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch, type PropType } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type PropType } from "vue";
 import BaseDialog from "../../components/BaseDialog.vue";
 import ThemeToggle from "../../components/ThemeToggle.vue";
 import TimezoneToggle from "../../components/TimezoneToggle.vue";
 import FolderDialog from "../library/FolderDialog.vue";
+import VideoTagsDialog from "../library/VideoTagsDialog.vue";
 import { runLibraryAction, useLibraryNotifier } from "../library/notify";
 import { collapseSpaces, videoTitleText } from "../library/labels";
 import AddVideoEntry from "../upload-placeholder/AddVideoEntry.vue";
 import UploadDialog from "../upload/UploadDialog.vue";
 import UploadProgress from "../upload/UploadProgress.vue";
+import AudioExportDialog from "../audio/AudioExportDialog.vue";
+import { createAudioExportClient } from "../audio/audioExport";
+import StudyNotesShelf from "../notes/StudyNotesShelf.vue";
+import ReportProblemDialog from "../feedback/ReportProblemDialog.vue";
 import AccountSecurityPanel from "../account/components/AccountSecurityPanel.vue";
 import TranslationPreviewDialog from "../captions/TranslationPreviewDialog.vue";
 import {
@@ -59,6 +64,7 @@ import { useSessionStore } from "../../stores/session";
 import { useUploadStore } from "../../stores/upload";
 import { useToast } from "../../composables/useToast";
 import { usePoller } from "../../composables/usePoller";
+import { windowStorage } from "../../core/storage";
 import { createWorkspaceClient } from "../../api/clients/workspace";
 import type { FolderListItem } from "../../api/types";
 import "./panelCatalog";
@@ -68,6 +74,24 @@ import "../chapters/chapterPanels";
 import "../reading/readingPanels";
 // W10 Ask AI registration (askPanels.ts — same self-registering pattern).
 import "../ask/askPanels";
+import ShareManagerDialog from "../sharing/ShareManagerDialog.vue";
+import RenameVideoDialog from "./RenameVideoDialog.vue";
+import WorkspaceAppearanceDialog from "./WorkspaceAppearanceDialog.vue";
+import WorkspaceShortcutsDialog from "./WorkspaceShortcutsDialog.vue";
+import {
+  ASSISTANT_WIDTH_MAX,
+  ASSISTANT_WIDTH_MIN,
+  clampAssistantWidth,
+  clampSidebarWidth,
+  readAssistantWidth,
+  readSidebarCollapsed,
+  readSidebarWidth,
+  SIDEBAR_WIDTH_MAX,
+  SIDEBAR_WIDTH_MIN,
+  writeAssistantWidth,
+  writeSidebarCollapsed,
+  writeSidebarWidth,
+} from "./layoutPreferences";
 import {
   getWorkspacePanel,
   resolveWorkspacePanelComponent,
@@ -93,7 +117,15 @@ useLibraryNotifier();
 const panels = useWorkspacePanels();
 const sidebarPanels = computed(() => panels.value.filter((panel) => panel.placement === "sidebar"));
 const stagePanels = computed(() => panels.value.filter((panel) => panel.placement === "stage"));
-const toolPanels = computed(() => panels.value.filter((panel) => panel.placement === "tool"));
+const askPanel = computed(() => panels.value.find((panel) => panel.id === "ask") ?? null);
+const askPanelComponent = computed(() =>
+  askPanel.value ? resolveWorkspacePanelComponent(askPanel.value) : null);
+const toolPanels = computed(() => panels.value.filter(
+  (panel) => panel.placement === "tool" && panel.id !== "ask",
+));
+const askPanelOpen = ref(false);
+const askPanelMounted = ref(false);
+const askPanelOpener = ref<HTMLElement | null>(null);
 
 const stageComponent = computed(() => {
   const panel = stagePanels.value[0] ?? null;
@@ -131,9 +163,72 @@ function openTool(panel: WorkspacePanelDescriptor): void {
 }
 
 /** W09 openers (字幕／小節／閱讀) — legacy buttons call the same registry. */
-function openPanelById(id: string): void {
+function openPanelById(id: string, fromMoreMenu = false): void {
+  closeMoreMenu(fromMoreMenu);
+  if (id === "ask") {
+    closeMobileLibrary();
+    if (!askPanelOpen.value) {
+      askPanelOpener.value = fromMoreMenu
+        ? moreMenuButton.value
+        : document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+    const wasMounted = askPanelMounted.value;
+    askPanelMounted.value = true;
+    askPanelOpen.value = true;
+    if (wasMounted) {
+      void nextTick(() => document.querySelector<HTMLElement>('[data-testid="ask-input"]')?.focus({ preventScroll: true }));
+    }
+    return;
+  }
   const panel = getWorkspacePanel(id);
   if (panel) openTool(panel);
+}
+
+function closeAskPanel(): void {
+  askPanelOpen.value = false;
+  const opener = askPanelOpener.value;
+  askPanelOpener.value = null;
+  void nextTick(() => {
+    if (opener?.isConnected) opener.focus();
+  });
+}
+
+function toggleAskPanel(): void {
+  if (askPanelOpen.value) {
+    closeAskPanel();
+    return;
+  }
+  openPanelById("ask");
+}
+
+function onAskPanelKeydown(event: KeyboardEvent): void {
+  if (!mobileViewport.value || !askPanelOpen.value) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeAskPanel();
+    return;
+  }
+  if (event.key !== "Tab") return;
+  const panel = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  if (!panel) return;
+  const focusable = Array.from(panel.querySelectorAll<HTMLElement>(
+    "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+  )).filter((element) => !element.closest("[hidden]") && element.getAttribute("aria-hidden") !== "true");
+  if (focusable.length === 0) {
+    event.preventDefault();
+    panel.focus();
+    return;
+  }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && (document.activeElement === first || !panel.contains(document.activeElement))) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (document.activeElement === last || !panel.contains(document.activeElement))) {
+    event.preventDefault();
+    first.focus();
+  }
 }
 
 /** E05: closing a dirty editor asks first and clears only on confirmation. */
@@ -300,8 +395,10 @@ watch(
 
 /* ── W08 entries: 下載／匯出 (app.ts:2088-2092, 3915-3923, 6522-6536) ──── */
 
+const moreMenuOpen = ref(false);
+const moreMenuWrap = ref<HTMLElement | null>(null);
+const moreMenuButton = ref<HTMLButtonElement | null>(null);
 const exportMenuOpen = ref(false);
-const exportMenuWrap = ref<HTMLElement | null>(null);
 
 /**
  * app.ts:3915-3923 `downloadExport`: the download language is the *layout*
@@ -354,28 +451,180 @@ function videoDownloadHref(): string {
   return currentVideo.value ? videoDownloadPath(currentVideo.value.id) : "#";
 }
 
-/** app.ts:6533-6536 — a click outside the menu closes it. */
-function onDocumentClick(event: MouseEvent): void {
-  if (!exportMenuOpen.value) return;
-  const target = event.target;
-  if (target instanceof Node && exportMenuWrap.value?.contains(target)) return;
+function toggleMoreMenu(): void {
+  moreMenuOpen.value = !moreMenuOpen.value;
+  if (!moreMenuOpen.value) exportMenuOpen.value = false;
+}
+
+function closeMoreMenu(restoreFocus = false): void {
+  moreMenuOpen.value = false;
   exportMenuOpen.value = false;
+  if (restoreFocus) moreMenuButton.value?.focus();
+}
+
+function onMoreMenuKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeMoreMenu(true);
+    return;
+  }
+  if (event.target instanceof HTMLSelectElement || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+  const items = Array.from(moreMenuWrap.value?.querySelectorAll<HTMLElement>(
+    "button:not([disabled]):not([hidden]), a[href]:not([hidden]), select:not([disabled]):not([hidden])",
+  ) ?? []).filter((item) => item.offsetParent !== null);
+  if (items.length === 0) return;
+  const activeIndex = items.indexOf(document.activeElement as HTMLElement);
+  let nextIndex = activeIndex;
+  if (event.key === "Home") nextIndex = 0;
+  else if (event.key === "End") nextIndex = items.length - 1;
+  else if (event.key === "ArrowDown") nextIndex = activeIndex < 0 ? 0 : (activeIndex + 1) % items.length;
+  else nextIndex = activeIndex < 0 ? items.length - 1 : (activeIndex - 1 + items.length) % items.length;
+  event.preventDefault();
+  items[nextIndex]?.focus();
+}
+
+function onDocumentClick(event: MouseEvent): void {
+  const target = event.target;
+  if (target instanceof Node && moreMenuWrap.value?.contains(target)) return;
+  closeMoreMenu();
 }
 
 document.addEventListener("click", onDocumentClick);
 
+document.addEventListener("keydown", onWorkspaceShortcutKeydown);
+
 onBeforeUnmount(() => {
   document.removeEventListener("click", onDocumentClick);
+  document.removeEventListener("keydown", onWorkspaceShortcutKeydown);
 });
 
 /* ── study topbar (app.ts:1013-1028 renderVideoTitle, :2085-2087) ────── */
 
 const currentVideo = computed(() => store.currentVideo);
+const audioExportClient = createAudioExportClient(createWorkspaceClient());
+const audioExportTargetId = ref("");
+const audioExportOpen = ref(false);
 const titleShown = computed(() => videoTitleText(currentVideo.value));
 const titleOriginal = computed(() => collapseSpaces(currentVideo.value?.title ?? ""));
 const titleDiffers = computed(() => Boolean(titleOriginal.value) && titleOriginal.value !== titleShown.value);
 const breadcrumbText = computed(() =>
   titleDiffers.value ? `${titleShown.value}（原文：${titleOriginal.value}）` : titleShown.value);
+const safeSourceHref = computed(() => {
+  const source = currentVideo.value?.sourceUrl?.trim();
+  if (!source) return "";
+  try {
+    const parsed = new URL(source);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : "";
+  } catch {
+    return "";
+  }
+});
+const currentFolder = computed(() => {
+  const folderId = currentVideo.value?.folderId;
+  return folderId ? store.folders.find((folder) => folder.id === folderId) ?? null : null;
+});
+const shareManagerOpen = ref(false);
+const reportProblemOpen = ref(false);
+const shareTarget = computed(() => currentVideo.value
+  ? { id: currentVideo.value.id, name: titleShown.value }
+  : null);
+const renameTarget = ref<{ id: string; title: string } | null>(null);
+const tagsTargetId = ref("");
+const tagsDialogOpen = ref(false);
+const appearanceOpen = ref(false);
+const shortcutsOpen = ref(false);
+
+function openRenameDialog(): void {
+  const video = currentVideo.value;
+  if (!video) return;
+  closeMoreMenu(true);
+  renameTarget.value = { id: video.id, title: video.title };
+}
+
+function closeRenameDialog(): void {
+  renameTarget.value = null;
+}
+
+function openTagsDialog(): void {
+  const video = currentVideo.value;
+  if (!video) return;
+  closeMoreMenu(true);
+  tagsTargetId.value = video.id;
+  tagsDialogOpen.value = true;
+}
+
+function closeTagsDialog(): void {
+  tagsDialogOpen.value = false;
+  tagsTargetId.value = "";
+}
+
+function openAudioExportDialog(): void {
+  const video = currentVideo.value;
+  if (!video) return;
+  closeMoreMenu(true);
+  audioExportTargetId.value = video.id;
+  audioExportOpen.value = true;
+}
+
+function closeAudioExportDialog(): void {
+  audioExportOpen.value = false;
+  audioExportTargetId.value = "";
+}
+
+function openReportProblem(): void {
+  closeMoreMenu(true);
+  reportProblemOpen.value = true;
+}
+
+function openCurrentFolderDialog(): void {
+  if (!currentFolder.value) return;
+  closeMoreMenu(true);
+  openFolderDialog(currentFolder.value);
+}
+
+function openShareManager(): void {
+  if (!currentVideo.value) return;
+  closeMoreMenu(true);
+  shareManagerOpen.value = true;
+}
+
+function openAppearanceDialog(): void {
+  closeMoreMenu(true);
+  appearanceOpen.value = true;
+}
+
+function openShortcutsDialog(): void {
+  if (moreMenuOpen.value) closeMoreMenu(true);
+  shortcutsOpen.value = true;
+}
+
+function focusLibrarySearch(): void {
+  if (mobileViewport.value) {
+    mobileLibraryOpen.value = true;
+  } else if (sidebarCollapsed.value) {
+    sidebarCollapsed.value = false;
+    writeSidebarCollapsed(workspaceStorage, false);
+  }
+  void nextTick(() => document.getElementById("librarySearch")?.focus({ preventScroll: true }));
+}
+
+function onWorkspaceShortcutKeydown(event: KeyboardEvent): void {
+  const isHelp = event.key === "?";
+  const isLibrarySearch = event.key === "/";
+  if ((!isHelp && !isLibrarySearch) || event.isComposing || event.defaultPrevented
+    || event.metaKey || event.ctrlKey || event.altKey
+    || (mobileViewport.value && askPanelOpen.value)
+    || (mobileViewport.value && mobileLibraryOpen.value && isHelp)
+    || document.querySelector(".vidora-dialog-backdrop")) return;
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+  event.preventDefault();
+  if (isLibrarySearch) focusLibrarySearch();
+  else openShortcutsDialog();
+}
+
+watch(() => currentVideo.value?.id ?? "", () => closeMoreMenu());
 
 function toggleFavorite(): void {
   void runLibraryAction(() => store.toggleFavorite());
@@ -409,33 +658,185 @@ function deleteVideo(): void {
   void runLibraryAction(() => store.deleteCurrentVideo({ beforeReload: releasePlayerMedia }));
 }
 
-/* ── sidebar chrome (app.ts:5765-5773 toggleSidebar, :6183-6186) ─────── */
+/* ── sidebar chrome and resize controller ─────────────────────────────── */
 
-const sidebarCollapsed = ref(false);
+const workspaceStorage = windowStorage("local");
+const sidebarWidth = ref(readSidebarWidth(workspaceStorage, 320));
+const assistantWidth = ref(readAssistantWidth(workspaceStorage, 400));
+const sidebarCollapsed = ref(readSidebarCollapsed(workspaceStorage));
 const mobileLibraryOpen = ref(false);
+const mobileViewport = ref(isMobileWorkspace());
+watch([mobileViewport, askPanelOpen], ([isMobile, isOpen]) => {
+  if (!isMobile || !isOpen) return;
+  void nextTick(() => {
+    const panel = document.getElementById("workspaceAskDock");
+    if (panel && !panel.contains(document.activeElement)) {
+      panel.querySelector<HTMLElement>('[data-testid="ask-input"]')?.focus({ preventScroll: true });
+    }
+  });
+});
+const sidebarResizing = ref(false);
+const assistantResizing = ref(false);
+let pointerStartX = 0;
+let pointerStartWidth = 0;
 
-function toggleSidebar(): void {
-  if (window.matchMedia("(max-width: 860px)").matches) {
-    mobileLibraryOpen.value = document.body.classList.toggle("library-open");
-    return;
-  }
-  sidebarCollapsed.value = document.body.classList.toggle("sidebar-collapsed");
+function isMobileWorkspace(): boolean {
+  return typeof window.matchMedia === "function"
+    ? window.matchMedia("(max-width: 980px)").matches
+    : window.innerWidth <= 980;
 }
 
-const sidebarToggleLabel = computed(() => (sidebarCollapsed.value ? "展開媒體庫" : "收合媒體庫"));
+function toggleSidebar(): void {
+  if (isMobileWorkspace()) {
+    if (mobileLibraryOpen.value) {
+      closeMobileLibrary(true);
+      return;
+    }
+    mobileLibraryOpen.value = true;
+    void nextTick(() => {
+      document.getElementById("librarySearch")?.focus({ preventScroll: true });
+    });
+    return;
+  }
+  sidebarCollapsed.value = !sidebarCollapsed.value;
+  writeSidebarCollapsed(workspaceStorage, sidebarCollapsed.value);
+}
 
-/** app.ts:2047 — opening a video closes the mobile library drawer. */
+function closeMobileLibrary(restoreFocus = false): void {
+  mobileLibraryOpen.value = false;
+  if (restoreFocus) {
+    void nextTick(() => document.getElementById("mobileLibraryButton")?.focus({ preventScroll: true }));
+  }
+}
+
+function onSidebarKeydown(event: KeyboardEvent): void {
+  if (!mobileViewport.value || !mobileLibraryOpen.value || event.key !== "Tab") return;
+  const sidebar = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  if (!sidebar) return;
+  const focusable = Array.from(sidebar.querySelectorAll<HTMLElement>(
+    "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+  )).filter((element) => !element.closest("[hidden]") && element.getAttribute("aria-hidden") !== "true");
+  if (focusable.length === 0) {
+    event.preventDefault();
+    sidebar.focus();
+    return;
+  }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && (document.activeElement === first || !sidebar.contains(document.activeElement))) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (document.activeElement === last || !sidebar.contains(document.activeElement))) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function onSidebarPointerMove(event: PointerEvent): void {
+  if (!sidebarResizing.value) return;
+  sidebarWidth.value = clampSidebarWidth(pointerStartWidth + event.clientX - pointerStartX);
+}
+
+function stopSidebarResize(): void {
+  if (!sidebarResizing.value) return;
+  sidebarResizing.value = false;
+  window.removeEventListener("pointermove", onSidebarPointerMove);
+  window.removeEventListener("pointerup", stopSidebarResize);
+  window.removeEventListener("pointercancel", stopSidebarResize);
+  writeSidebarWidth(workspaceStorage, sidebarWidth.value);
+}
+
+function onSidebarPointerDown(event: PointerEvent): void {
+  if (isMobileWorkspace() || event.button !== 0) return;
+  event.preventDefault();
+  pointerStartX = event.clientX;
+  pointerStartWidth = sidebarWidth.value;
+  sidebarResizing.value = true;
+  window.addEventListener("pointermove", onSidebarPointerMove);
+  window.addEventListener("pointerup", stopSidebarResize);
+  window.addEventListener("pointercancel", stopSidebarResize);
+}
+
+function onSidebarResizeKeydown(event: KeyboardEvent): void {
+  const step = event.shiftKey ? 32 : 10;
+  if (event.key === "ArrowLeft") sidebarWidth.value = clampSidebarWidth(sidebarWidth.value - step);
+  else if (event.key === "ArrowRight") sidebarWidth.value = clampSidebarWidth(sidebarWidth.value + step);
+  else if (event.key === "Home") sidebarWidth.value = SIDEBAR_WIDTH_MIN;
+  else if (event.key === "End") sidebarWidth.value = SIDEBAR_WIDTH_MAX;
+  else return;
+  event.preventDefault();
+  writeSidebarWidth(workspaceStorage, sidebarWidth.value);
+}
+
+function onAssistantResizePointerMove(event: PointerEvent): void {
+  if (!assistantResizing.value) return;
+  assistantWidth.value = clampAssistantWidth(pointerStartWidth + pointerStartX - event.clientX);
+}
+
+function stopAssistantResize(): void {
+  if (!assistantResizing.value) return;
+  assistantResizing.value = false;
+  window.removeEventListener("pointermove", onAssistantResizePointerMove);
+  window.removeEventListener("pointerup", stopAssistantResize);
+  window.removeEventListener("pointercancel", stopAssistantResize);
+  writeAssistantWidth(workspaceStorage, assistantWidth.value);
+}
+
+function onAssistantResizePointerDown(event: PointerEvent): void {
+  if (isMobileWorkspace() || event.button !== 0) return;
+  event.preventDefault();
+  pointerStartX = event.clientX;
+  pointerStartWidth = assistantWidth.value;
+  assistantResizing.value = true;
+  window.addEventListener("pointermove", onAssistantResizePointerMove);
+  window.addEventListener("pointerup", stopAssistantResize);
+  window.addEventListener("pointercancel", stopAssistantResize);
+}
+
+function onAssistantResizeKeydown(event: KeyboardEvent): void {
+  const step = event.shiftKey ? 32 : 10;
+  if (event.key === "ArrowLeft") assistantWidth.value = clampAssistantWidth(assistantWidth.value + step);
+  else if (event.key === "ArrowRight") assistantWidth.value = clampAssistantWidth(assistantWidth.value - step);
+  else if (event.key === "Home") assistantWidth.value = ASSISTANT_WIDTH_MIN;
+  else if (event.key === "End") assistantWidth.value = ASSISTANT_WIDTH_MAX;
+  else return;
+  event.preventDefault();
+  writeAssistantWidth(workspaceStorage, assistantWidth.value);
+}
+
+function onShellKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape" && mobileLibraryOpen.value) closeMobileLibrary(true);
+}
+
+function onViewportResize(): void {
+  mobileViewport.value = isMobileWorkspace();
+  if (!mobileViewport.value) mobileLibraryOpen.value = false;
+}
+
+document.addEventListener("keydown", onShellKeydown);
+window.addEventListener("resize", onViewportResize);
+
+const sidebarToggleLabel = computed(() => mobileViewport.value
+  ? (mobileLibraryOpen.value ? "關閉影片庫" : "開啟影片庫")
+  : (sidebarCollapsed.value ? "展開媒體庫" : "收合媒體庫"));
+const sidebarExpanded = computed(() => mobileViewport.value ? mobileLibraryOpen.value : !sidebarCollapsed.value);
+const sidebarStyle = computed(() => ({
+  "--sidebar-width": `${sidebarWidth.value}px`,
+  "--assistant-width": `${assistantWidth.value}px`,
+}));
+
 watch(
   () => currentVideo.value?.id ?? "",
   () => {
-    document.body.classList.remove("library-open");
-    mobileLibraryOpen.value = false;
+    closeMobileLibrary(mobileViewport.value && mobileLibraryOpen.value);
   },
 );
 
 onBeforeUnmount(() => {
-  document.body.classList.remove("library-open");
-  document.body.classList.remove("sidebar-collapsed");
+  stopSidebarResize();
+  stopAssistantResize();
+  document.removeEventListener("keydown", onShellKeydown);
+  window.removeEventListener("resize", onViewportResize);
 });
 
 /* ── session block (app.ts:796-804 renderSession) ─────────────────────── */
@@ -458,7 +859,19 @@ async function logout(): Promise<void> {
 </script>
 
 <template>
-  <div id="appShell" class="app-shell" :class="{ authenticated: sessionVisible }" data-testid="workspace-shell">
+  <div
+    id="appShell"
+    class="app-shell"
+    :class="{
+      authenticated: sessionVisible,
+      'sidebar-collapsed': sidebarCollapsed,
+      'mobile-library-open': mobileLibraryOpen,
+      'sidebar-resizing': sidebarResizing,
+      'assistant-resizing': assistantResizing,
+    }"
+    :style="sidebarStyle"
+    data-testid="workspace-shell"
+  >
     <svg class="icon-sprite" aria-hidden="true" focusable="false">
       <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
       <symbol id="i-panel-left" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
@@ -480,20 +893,28 @@ async function logout(): Promise<void> {
       <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4.500 8H7l1.500-2h7L17 8h2.500A1.500 1.500 0 0 1 21 9.500v8A1.500 1.500 0 0 1 19.500 19h-15A1.500 1.500 0 0 1 3 17.500v-8A1.500 1.500 0 0 1 4.500 8z"/><circle cx="12" cy="13" r="3.200"/></symbol>
       <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.500 2.600 3.800 5.600 3.800 9s-1.300 6.400-3.800 9c-2.500-2.600-3.800-5.600-3.800-9S9.500 5.600 12 3z"/></symbol>
       <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     </svg>
 
     <button
-      id="mobileLibraryButton"
-      class="mobile-library-button"
+      v-if="mobileLibraryOpen"
+      class="mobile-library-scrim"
       type="button"
-      aria-label="開啟影片庫"
-      :aria-expanded="mobileLibraryOpen ? 'true' : 'false'"
-      @click="toggleSidebar"
-    >
-      <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-menu"/></svg>
-    </button>
+      tabindex="-1"
+      aria-hidden="true"
+      aria-label="關閉影片庫"
+      @click="closeMobileLibrary(true)"
+    />
 
-    <aside class="sidebar">
+    <aside
+      id="workspaceSidebar"
+      class="sidebar"
+      :role="mobileViewport && mobileLibraryOpen ? 'dialog' : 'complementary'"
+      :aria-modal="mobileViewport && mobileLibraryOpen ? 'true' : undefined"
+      aria-label="影片庫"
+      :inert="mobileViewport && !mobileLibraryOpen ? true : undefined"
+      @keydown="onSidebarKeydown"
+    >
       <div class="sidebar-brand-row">
         <a class="brand" href="/" aria-label="Vidora 首頁">
           <span class="brand-mark">v</span>
@@ -504,7 +925,7 @@ async function logout(): Promise<void> {
           class="icon-button sidebar-toggle"
           type="button"
           :aria-label="sidebarToggleLabel"
-          :aria-expanded="!sidebarCollapsed ? 'true' : 'false'"
+          :aria-expanded="sidebarExpanded ? 'true' : 'false'"
           :title="sidebarToggleLabel"
           @click="toggleSidebar"
         >
@@ -521,6 +942,7 @@ async function logout(): Promise<void> {
         :key="panel.id"
         :data-panel-id="panel.id"
         @manage-folder="openFolderDialog"
+        @add-video="openAddVideo"
       />
 
       <div class="sidebar-bottom">
@@ -565,10 +987,48 @@ async function logout(): Promise<void> {
           </span>
         </div>
       </div>
+      <div
+        class="sidebar-resize-handle"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="調整影片庫寬度"
+        :aria-valuemin="SIDEBAR_WIDTH_MIN"
+        :aria-valuemax="SIDEBAR_WIDTH_MAX"
+        :aria-valuenow="sidebarWidth"
+        :hidden="mobileViewport || sidebarCollapsed"
+        tabindex="0"
+        data-testid="sidebar-resize-handle"
+        @pointerdown="onSidebarPointerDown"
+        @keydown="onSidebarResizeKeydown"
+      />
     </aside>
 
-    <main class="main-area">
-      <div id="emptyState" class="empty-state" :hidden="currentVideo !== null">
+    <main class="main-area" :inert="mobileViewport && mobileLibraryOpen ? true : undefined">
+      <header
+        v-if="mobileViewport"
+        class="workspace-mobile-header"
+        :inert="mobileLibraryOpen || askPanelOpen ? true : undefined"
+      >
+        <button
+          id="mobileLibraryButton"
+          class="mobile-library-button"
+          type="button"
+          :aria-label="sidebarToggleLabel"
+          aria-controls="workspaceSidebar"
+          :aria-expanded="mobileLibraryOpen ? 'true' : 'false'"
+          @click="toggleSidebar"
+        >
+          <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-menu"/></svg>
+        </button>
+        <span class="workspace-mobile-title" :title="currentVideo ? titleShown : '選擇影片'">
+          {{ currentVideo ? titleShown : "選擇影片" }}
+        </span>
+        <button id="mobileAddVideoButton" class="workspace-mobile-add" type="button" @click="openAddVideo">
+          <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg>
+          <span>新增</span>
+        </button>
+      </header>
+      <div id="emptyState" class="empty-state" :hidden="currentVideo !== null" :inert="mobileViewport && askPanelOpen ? true : undefined">
         <h1>今天，想學點什麼？<br><em>從你選擇的影片開始。</em></h1>
         <p class="empty-copy">從影片庫選擇一部影片，或加入新的學習素材。<br class="desktop-only">不會自動開啟影片，學習步調由你決定。</p>
         <div class="empty-actions-row">
@@ -577,8 +1037,13 @@ async function logout(): Promise<void> {
         </div>
       </div>
 
-      <section id="studyView" class="study-view assistant-collapsed" :hidden="currentVideo === null">
-        <header class="topbar">
+      <section
+        id="studyView"
+        class="study-view"
+        :class="{ 'assistant-collapsed': !askPanelOpen }"
+        :hidden="currentVideo === null"
+      >
+        <header class="topbar" :inert="mobileViewport && askPanelOpen ? true : undefined">
           <div class="workspace-info">
             <div class="title-row">
               <h1 id="videoTitle" :title="titleDiffers ? `原文：${titleOriginal}` : ''">{{ titleShown }}</h1>
@@ -609,95 +1074,144 @@ async function logout(): Promise<void> {
           </div>
           <ThemeToggle />
           <nav class="workspace-toolbar" aria-label="影片工具">
-            <!-- W10 opener (legacy #askAiToggleButton copy, index.html:157). -->
             <button
               id="askAiToggleButton"
               class="tool-button tool-primary"
               type="button"
               title="開啟 Ask AI"
-              @click="openPanelById('ask')"
+              :aria-expanded="askPanelOpen ? 'true' : 'false'"
+              @click="toggleAskPanel"
             >
               <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-sparkles"/></svg><span class="tool-label">Ask AI</span>
             </button>
-            <!-- W09 openers (legacy #subtitleEditorButton/#chaptersButton/#readingButton copy). -->
-            <button id="subtitleEditorButton" class="tool-button" type="button" title="字幕編輯" @click="openPanelById('subtitles')">字幕編輯</button>
-            <button id="chaptersButton" class="tool-button" type="button" title="小節" @click="openPanelById('chapters')">小節</button>
-            <button id="readingButton" class="tool-button" type="button" title="閱讀摘要與逐字稿" @click="openPanelById('reading')">閱讀</button>
-            <div ref="exportMenuWrap" class="export-menu-wrap">
+            <div ref="moreMenuWrap" class="workspace-more-wrap" @keydown="onMoreMenuKeydown">
               <button
-                id="exportMenuButton"
-                class="tool-button"
+                id="moreMenuButton"
+                ref="moreMenuButton"
+                class="tool-button workspace-more-button"
                 type="button"
-                aria-haspopup="true"
-                :aria-expanded="exportMenuOpen ? 'true' : 'false'"
-                @click.stop="toggleExportMenu"
-              >匯出字幕</button>
-              <div id="exportMenu" class="export-menu" :hidden="!exportMenuOpen">
-                <!-- W08 留白⑤: 版面語言選單 (W09 options; default = exportLanguageDefault, C11). -->
-                <label class="export-language-label" for="exportLanguageSelect">
-                  <span>輸出語言</span>
-                  <select
-                    id="exportLanguageSelect"
-                    data-testid="export-language-select"
-                    :value="exportLanguageChoice"
-                    @change="onExportLanguageChange"
-                  >
-                    <option
-                      v-for="option in CAPTION_EXPORT_LANGUAGE_OPTIONS"
-                      :key="option.value"
-                      :value="option.value"
-                    >{{ option.label }}</option>
-                  </select>
-                </label>
-                <a
-                  v-for="format in CAPTION_EXPORT_FORMATS"
-                  :key="format.value"
-                  href="#"
-                  :data-format="format.value"
-                  @click.prevent="downloadCaptionExport(format.value)"
-                >{{ format.label }}</a>
+                aria-controls="workspaceMoreMenu"
+                :aria-expanded="moreMenuOpen ? 'true' : 'false'"
+                @click.stop="toggleMoreMenu"
+              >更多</button>
+              <div id="workspaceMoreMenu" class="workspace-more-panel" :hidden="!moreMenuOpen" @click.stop>
+                <section class="workspace-more-group" aria-label="影片管理">
+                  <h2>影片管理</h2>
+                  <button id="renameVideoButton" class="tool-button" type="button" @click="openRenameDialog">重新命名</button>
+                  <a
+                    v-if="safeSourceHref"
+                    class="tool-button"
+                    :href="safeSourceHref"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >開啟原始網址</a>
+                  <button id="shareCurrentVideoButton" class="tool-button" type="button" @click="openShareManager">分享影片</button>
+                  <button id="editVideoTagsButton" class="tool-button" type="button" @click="openTagsDialog">編輯標籤</button>
+                  <button
+                    id="manageCurrentFolderButton"
+                    class="tool-button"
+                    type="button"
+                    :disabled="!currentFolder"
+                    @click="openCurrentFolderDialog"
+                  >管理目前資料夾</button>
+                  <label class="move-video-action" :hidden="store.archived || store.activeFolders.length === 0">
+                    <span>移至資料夾</span>
+                    <select
+                      id="moveVideoFolderSelect"
+                      aria-label="將影片移至資料夾"
+                      :value="moveTarget"
+                      :disabled="store.mutating"
+                      @change="onMoveTargetChange"
+                    >
+                      <option
+                        v-for="folder in store.activeFolders.filter((item) => !item.archived)"
+                        :key="folder.id"
+                        :value="folder.id"
+                      >{{ folder.name }}</option>
+                    </select>
+                  </label>
+                  <button
+                    id="refetchVideoButton"
+                    class="tool-button"
+                    type="button"
+                    :disabled="!currentVideo?.sourceUrl"
+                    :title="currentVideo?.sourceUrl ? '重新下載原始網址影片' : '只有網址匯入的影片可以重新取得'"
+                    @click="refetchVideo"
+                  >重新取得影片</button>
+                </section>
+                <section class="workspace-more-group" aria-label="學習工具">
+                  <h2>學習工具</h2>
+                  <button id="subtitleEditorButton" class="tool-button" type="button" title="字幕編輯" @click="openPanelById('subtitles', true)">字幕編輯</button>
+                  <button id="captionSettingsButton" class="tool-button" type="button" @click="openPanelById('caption-settings', true)">字幕樣式</button>
+                  <button id="chaptersButton" class="tool-button" type="button" title="小節" @click="openPanelById('chapters', true)">小節</button>
+                  <button id="readingButton" class="tool-button" type="button" title="閱讀摘要與逐字稿" @click="openPanelById('reading', true)">閱讀摘要與逐字稿</button>
+                </section>
+                <section class="workspace-more-group" aria-label="匯出與下載">
+                  <h2>匯出與下載</h2>
+                  <button id="audioExportButton" class="tool-button" type="button" @click="openAudioExportDialog">音訊匯出（MP3/M4A）</button>
+                  <div class="export-menu-wrap">
+                    <button
+                      id="exportMenuButton"
+                      class="tool-button"
+                      type="button"
+                      aria-controls="exportMenu"
+                      :aria-expanded="exportMenuOpen ? 'true' : 'false'"
+                      @click.stop="toggleExportMenu"
+                    >匯出字幕</button>
+                    <div id="exportMenu" class="export-menu" :hidden="!exportMenuOpen">
+                      <label class="export-language-label" for="exportLanguageSelect">
+                        <span>輸出語言</span>
+                        <select
+                          id="exportLanguageSelect"
+                          data-testid="export-language-select"
+                          :value="exportLanguageChoice"
+                          @change="onExportLanguageChange"
+                        >
+                          <option
+                            v-for="option in CAPTION_EXPORT_LANGUAGE_OPTIONS"
+                            :key="option.value"
+                            :value="option.value"
+                          >{{ option.label }}</option>
+                        </select>
+                      </label>
+                      <a
+                        v-for="format in CAPTION_EXPORT_FORMATS"
+                        :key="format.value"
+                        href="#"
+                        :data-format="format.value"
+                        @click.prevent="downloadCaptionExport(format.value)"
+                      >{{ format.label }}</a>
+                    </div>
+                  </div>
+                  <a id="downloadVideoLink" class="tool-button" :href="videoDownloadHref()" :hidden="!currentVideo?.hasMedia">下載目前影片</a>
+                  <a id="downloadBundleLink" class="tool-button" :href="videoBundleHref('all')">下載摘要、簡介與逐字稿（含字幕）</a>
+                  <a id="downloadTextBundleLink" class="tool-button" :href="videoBundleHref('text')">只下載文字 ZIP</a>
+                  <a id="downloadCaptionsBundleLink" class="tool-button" :href="videoBundleHref('captions')">只下載字幕 ZIP</a>
+                </section>
+                <section class="workspace-more-group" aria-label="偏好設定">
+                  <h2>偏好設定</h2>
+                  <button id="workspaceAppearanceButton" class="tool-button" type="button" @click="openAppearanceDialog">外觀設定</button>
+                  <button id="workspaceShortcutsButton" class="tool-button" type="button" @click="openShortcutsDialog">鍵盤快捷鍵</button>
+                </section>
+                <button id="reportProblemButton" class="tool-button" type="button" @click="openReportProblem">回報問題</button>
+                <button id="deleteVideoButton" class="tool-button menu-danger" type="button" @click="deleteVideo">刪除影片</button>
               </div>
             </div>
-            <a
-              id="downloadVideoLink"
-              class="tool-button"
-              :href="videoDownloadHref()"
-              :hidden="!currentVideo?.hasMedia"
-            >下載目前影片</a>
-            <a id="downloadBundleLink" class="tool-button" :href="videoBundleHref('all')">下載摘要、簡介與逐字稿（含字幕）</a>
-            <a id="downloadTextBundleLink" class="tool-button" :href="videoBundleHref('text')">只下載文字 ZIP</a>
-            <a id="downloadCaptionsBundleLink" class="tool-button" :href="videoBundleHref('captions')">只下載字幕 ZIP</a>
-            <label class="move-video-action" :hidden="store.archived || store.activeFolders.length === 0">
-              <span>移至資料夾</span>
-              <select
-                id="moveVideoFolderSelect"
-                aria-label="將影片移至資料夾"
-                :value="moveTarget"
-                :disabled="store.mutating"
-                @change="onMoveTargetChange"
-              >
-                <option
-                  v-for="folder in store.activeFolders.filter((item) => !item.archived)"
-                  :key="folder.id"
-                  :value="folder.id"
-                >{{ folder.name }}</option>
-              </select>
-            </label>
-            <button
-              id="refetchVideoButton"
-              class="tool-button"
-              type="button"
-              :disabled="!currentVideo?.sourceUrl"
-              :title="currentVideo?.sourceUrl ? '重新下載原始網址影片' : '只有網址匯入的影片可以重新取得'"
-              @click="refetchVideo"
-            >重新取得影片</button>
-            <button id="deleteVideoButton" class="tool-button menu-danger" type="button" @click="deleteVideo">刪除影片</button>
           </nav>
         </header>
 
         <div class="study-content">
+          <button
+            v-if="mobileViewport && askPanelOpen"
+            class="workspace-ask-scrim"
+            type="button"
+            tabindex="-1"
+            aria-hidden="true"
+            aria-label="關閉 Ask AI"
+            @click="closeAskPanel"
+          />
           <div class="study-grid">
-            <div class="study-column">
+            <div class="study-column" :inert="mobileViewport && askPanelOpen ? true : undefined">
               <!-- Fixed stage node (X09/P03): only data swaps; the <video> persists. -->
               <component
                 :is="stageComponent"
@@ -707,13 +1221,80 @@ async function logout(): Promise<void> {
                 :load-engine="props.loadEngine"
                 @upload-media="openUploadReplace"
               />
+              <StudyNotesShelf class="workspace-notes-shelf" />
             </div>
+            <aside
+              v-if="askPanelMounted"
+              id="workspaceAskDock"
+              class="assistant-column workspace-ask-column"
+              :class="{ 'workspace-ask-mobile': mobileViewport }"
+              :role="mobileViewport ? 'dialog' : 'complementary'"
+              :aria-label="mobileViewport ? 'Ask AI' : 'Ask AI 面板'"
+              :aria-modal="mobileViewport ? 'true' : undefined"
+              :aria-hidden="askPanelOpen ? 'false' : 'true'"
+              :inert="!askPanelOpen ? true : undefined"
+              tabindex="-1"
+              @keydown="onAskPanelKeydown"
+            >
+              <div
+                v-if="!mobileViewport"
+                class="assistant-resize-handle"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="調整 Ask AI 面板寬度"
+                :aria-valuemin="ASSISTANT_WIDTH_MIN"
+                :aria-valuemax="ASSISTANT_WIDTH_MAX"
+                :aria-valuenow="assistantWidth"
+                tabindex="0"
+                data-testid="assistant-resize-handle"
+                @pointerdown="onAssistantResizePointerDown"
+                @keydown="onAssistantResizeKeydown"
+              />
+              <component
+                :is="askPanelComponent"
+                v-if="askPanelComponent"
+                v-show="askPanelOpen"
+                :data-panel-id="askPanel?.id ?? 'ask'"
+                @request-close="closeAskPanel"
+              />
+            </aside>
           </div>
         </div>
       </section>
     </main>
 
     <FolderDialog :open="folderDialogOpen" :folder="managedFolder" @close="closeFolderDialog" />
+    <VideoTagsDialog
+      :open="tagsDialogOpen"
+      :video-id="tagsTargetId"
+      @request-close="closeTagsDialog"
+    />
+    <AudioExportDialog
+      :open="audioExportOpen"
+      :video-id="audioExportTargetId"
+      :client="audioExportClient"
+      @request-close="closeAudioExportDialog"
+    />
+    <ReportProblemDialog
+      :open="reportProblemOpen"
+      @request-close="reportProblemOpen = false"
+      @submitted="toast.show('success', '已收到回報，謝謝你提供資訊。')"
+    />
+    <RenameVideoDialog
+      :open="renameTarget !== null"
+      :video-id="renameTarget?.id ?? ''"
+      :video-title="renameTarget?.title ?? ''"
+      @request-close="closeRenameDialog"
+      @saved="closeRenameDialog"
+    />
+    <ShareManagerDialog
+      :open="shareManagerOpen"
+      mode="video"
+      :target="shareTarget"
+      @close="shareManagerOpen = false"
+    />
+    <WorkspaceAppearanceDialog :open="appearanceOpen" @request-close="appearanceOpen = false" />
+    <WorkspaceShortcutsDialog :open="shortcutsOpen" @request-close="shortcutsOpen = false" />
     <UploadDialog
       :open="addVideoOpen"
       :tab="addVideoTab"

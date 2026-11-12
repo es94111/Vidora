@@ -5,7 +5,7 @@
  * waiting bubble is animation-only, the model name survives without usage
  * counts, hostile model text stays text and the Chinese IME keeps Enter.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia, type Pinia } from "pinia";
 import AskPanel from "@/features/ask/AskPanel.vue";
@@ -14,6 +14,7 @@ import { useAskStore } from "@/stores/ask";
 import { useCaptionsStore } from "@/stores/captions";
 import { useSessionStore } from "@/stores/session";
 import { useToast } from "@/composables/useToast";
+import { BLOB_URL_RELEASE_MS } from "@/features/jobs/download";
 import type { AskResponseInfo, AppConfigInfo } from "@/api/types";
 import { httpFailure } from "../captions/helpers";
 import {
@@ -80,6 +81,8 @@ afterEach(() => {
   wrappers = [];
   useToast().clear();
   document.body.innerHTML = "";
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("Q01 — 初始四個通用建議不呼叫 AI；送出只一次", () => {
@@ -261,6 +264,191 @@ describe("Q11 — 惡意字串安全渲染、來源 URL 驗證", () => {
     expect(wrapper.get("[data-testid='chat-web-source-unsafe']").text()).toBe("危險來源");
     expect(wrapper.find("[data-testid='chat-web-source']").exists()).toBe(false);
     expect((globalThis as { injected?: boolean }).injected).toBeUndefined();
+  });
+});
+
+describe("Ask 面板工具列 — 範本、Markdown 匯出與關閉", () => {
+  it("renders download and clear icons in a 24px viewBox", () => {
+    const { wrapper } = mountPanel();
+
+    for (const testId of ["ask-export", "ask-clear"]) {
+      const icon = wrapper.get(`[data-testid='${testId}'] svg`).element;
+      expect(icon.getAttribute("viewBox")).toBe("0 0 24 24");
+      expect(icon.querySelector("path")).not.toBeNull();
+    }
+  });
+
+  it("keeps handled template keys from workspace shortcuts but lets other keys bubble", async () => {
+    const { wrapper } = mountPanel();
+    const panel = wrapper.get("[data-testid='ask-panel']").element;
+    const hostKeydown = vi.fn();
+    const documentKeydown = vi.fn();
+    panel.addEventListener("keydown", hostKeydown);
+    document.addEventListener("keydown", documentKeydown);
+
+    try {
+      const trigger = wrapper.get("[data-testid='ask-template-trigger']");
+      await trigger.trigger("click");
+      await flushPromises();
+      let item = wrapper.get("[data-testid='ask-template-item']").element;
+
+      const unhandledEvent = keydown(item, { key: "x" });
+      expect(unhandledEvent.defaultPrevented).toBe(false);
+      expect(hostKeydown).toHaveBeenCalledWith(unhandledEvent);
+      expect(documentKeydown).toHaveBeenCalledWith(unhandledEvent);
+      hostKeydown.mockClear();
+      documentKeydown.mockClear();
+
+      const navigationEvent = keydown(item, { key: "ArrowDown" });
+      expect(navigationEvent.defaultPrevented).toBe(true);
+      expect(hostKeydown).not.toHaveBeenCalled();
+      expect(documentKeydown).not.toHaveBeenCalled();
+      const nextItem = wrapper.findAll("[data-testid='ask-template-item']").at(1);
+      expect(nextItem).toBeDefined();
+      if (!nextItem) throw new Error("The second prompt template should exist");
+      item = nextItem.element;
+      expect(document.activeElement).toBe(item);
+
+      const homeEvent = keydown(item, { key: "Home" });
+      expect(homeEvent.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(wrapper.get("[data-testid='ask-template-item']").element);
+      expect(hostKeydown).not.toHaveBeenCalled();
+      expect(documentKeydown).not.toHaveBeenCalled();
+
+      const tabEvent = keydown(document.activeElement as HTMLElement, { key: "Tab", shiftKey: true });
+      expect(tabEvent.defaultPrevented).toBe(true);
+      await flushPromises();
+      expect(wrapper.find("[data-testid='ask-template-menu']").exists()).toBe(false);
+      expect(hostKeydown).not.toHaveBeenCalled();
+      expect(documentKeydown).not.toHaveBeenCalled();
+
+      await trigger.trigger("click");
+      await flushPromises();
+      item = wrapper.get("[data-testid='ask-template-item']").element;
+      const escapeEvent = keydown(item, { key: "Escape" });
+      expect(escapeEvent.defaultPrevented).toBe(true);
+      await flushPromises();
+      expect(wrapper.find("[data-testid='ask-template-menu']").exists()).toBe(false);
+      expect(document.activeElement).toBe(trigger.element);
+      expect(hostKeydown).not.toHaveBeenCalled();
+      expect(documentKeydown).not.toHaveBeenCalled();
+    } finally {
+      panel.removeEventListener("keydown", hostKeydown);
+      document.removeEventListener("keydown", documentKeydown);
+    }
+  });
+
+  it("adds a selected prompt template after the unsent draft without submitting", async () => {
+    const { wrapper, ask, requests } = mountPanel();
+    const input = wrapper.get("[data-testid='ask-input']");
+    await input.setValue("先前未送出的草稿");
+
+    const trigger = wrapper.get("[data-testid='ask-template-trigger']");
+    await trigger.trigger("click");
+    await flushPromises();
+    expect(document.activeElement).toBe(wrapper.get("[data-testid='ask-template-item']").element);
+    const firstTemplate = wrapper.get("[data-testid='ask-template-item']").text();
+    await wrapper.get("[data-testid='ask-template-item']").trigger("click");
+    await flushPromises();
+
+    expect(inputOf(wrapper).value).toContain("先前未送出的草稿");
+    expect(inputOf(wrapper).value).toContain("請用 3 個重點摘要這部影片");
+    expect(ask.compose).toBe(inputOf(wrapper).value);
+    expect(document.activeElement).toBe(input.element);
+    expect(firstTemplate).toBe("整理核心重點");
+    expect(ask.generating).toBe(false);
+    expect(askRequests(requests)).toHaveLength(0);
+
+    await trigger.trigger("keydown", { key: "ArrowDown" });
+    await flushPromises();
+    const menuItems = wrapper.findAll("[data-testid='ask-template-item']");
+    expect(document.activeElement).toBe(menuItems[0].element);
+    keydown(menuItems[0].element, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(menuItems[1].element);
+    keydown(menuItems[1].element, { key: "Escape" });
+    await flushPromises();
+    expect(wrapper.find("[data-testid='ask-template-menu']").exists()).toBe(false);
+    expect(document.activeElement).toBe(trigger.element);
+
+    await trigger.trigger("keydown", { key: "ArrowDown" });
+    await flushPromises();
+    const shiftTabEvent = keydown(wrapper.get("[data-testid='ask-template-item']").element, { key: "Tab", shiftKey: true });
+    expect(shiftTabEvent.defaultPrevented).toBe(true);
+    await flushPromises();
+    expect(wrapper.find("[data-testid='ask-template-menu']").exists()).toBe(false);
+    expect(document.activeElement).toBe(input.element);
+    expect(askRequests(requests)).toHaveLength(0);
+  });
+
+  it("downloads only saved turns as a local Markdown blob and cleans up its URL", async () => {
+    const { wrapper, requests } = mountPanel({
+      history: () => Promise.resolve(historyOf([
+        { role: "user", content: "舊問題", context: { snapshot_time_ms: 12_000 } },
+        {
+          role: "assistant",
+          content: "舊答案",
+          metadata: { usage: { input_tokens: 98765 } },
+        },
+      ])),
+    });
+    const exportButton = wrapper.get("[data-testid='ask-export']");
+    expect((exportButton.element as HTMLButtonElement).disabled).toBe(true);
+
+    const createObjectURL = vi.fn((blob: Blob) => {
+      expect(blob.type).toBe("text/markdown;charset=utf-8");
+      return "blob:ask-export";
+    });
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", { createObjectURL, revokeObjectURL });
+    const clicks: Array<{ download: string; href: string; attached: boolean }> = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      clicks.push({ download: this.download, href: this.href, attached: this.isConnected });
+    });
+
+    await mountHistory(wrapper, requests);
+    expect((exportButton.element as HTMLButtonElement).disabled).toBe(false);
+    let blob: Blob | undefined;
+    try {
+      vi.useFakeTimers();
+      await exportButton.trigger("click");
+      expect(createObjectURL).toHaveBeenCalledOnce();
+      blob = createObjectURL.mock.calls[0][0];
+      expect(blob).toBeInstanceOf(Blob);
+      expect(clicks).toHaveLength(1);
+      expect(clicks[0].download).toMatch(/^vidora-ask-ai-\d{4}-\d{2}-\d{2}\.md$/);
+      expect(clicks[0].href).toBe("blob:ask-export");
+      expect(clicks[0].attached).toBe(true);
+      expect(document.body.querySelector("a[download]")).toBeNull();
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(BLOB_URL_RELEASE_MS - 1);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:ask-export");
+    } finally {
+      vi.useRealTimers();
+    }
+
+    if (!blob) throw new Error("Markdown download blob was not created");
+    expect(await blob.text()).toContain("舊答案");
+    expect(await blob.text()).not.toContain("98765");
+  });
+
+  it("emits close without clearing the draft or stopping a running generation", async () => {
+    const gate = deferred<AskResponseInfo>();
+    const { wrapper, ask, requests } = mountPanel({ answer: () => gate.promise });
+    await wrapper.get("[data-testid='ask-input']").setValue("持續中的問題");
+    await wrapper.get("[data-testid='ask-form']").trigger("submit");
+    await flushPromises();
+    expect(ask.generating).toBe(true);
+
+    await wrapper.get("[data-testid='ask-close']").trigger("click");
+    expect(wrapper.emitted("request-close")).toHaveLength(1);
+    expect(ask.generating).toBe(true);
+    expect(cancelRequests(requests)).toHaveLength(0);
+    gate.resolve(answerResponse({ answer: "完成", messages: [] }));
+    await flushPromises();
+    expect(wrapper.text()).toContain("完成");
   });
 });
 

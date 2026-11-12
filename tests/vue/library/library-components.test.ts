@@ -6,6 +6,7 @@ import FolderList from "@/features/library/FolderList.vue";
 import LibraryToolbar from "@/features/library/LibraryToolbar.vue";
 import LibrarySidebar from "@/features/library/LibrarySidebar.vue";
 import FolderDialog from "@/features/library/FolderDialog.vue";
+import VideoTagsDialog from "@/features/library/VideoTagsDialog.vue";
 import { LIBRARY_COPY, useLibraryStore } from "@/stores/library";
 import { useToast } from "@/composables/useToast";
 import type { WorkspaceLibraryClient } from "@/api/clients/workspace";
@@ -109,7 +110,7 @@ function clientDouble(overrides: Partial<WorkspaceLibraryClient> = {}): Workspac
   };
 }
 
-function mountWith(component: typeof VideoList | typeof FolderList | typeof LibraryToolbar | typeof LibrarySidebar | typeof FolderDialog, props: Record<string, unknown> = {}): VueWrapper {
+function mountWith(component: typeof VideoList | typeof FolderList | typeof LibraryToolbar | typeof LibrarySidebar | typeof FolderDialog | typeof VideoTagsDialog, props: Record<string, unknown> = {}): VueWrapper {
   // BaseDialog teleports to body (G19); inline stubbing keeps its subtree
   // queryable through the wrapper in unit tests.
   const wrapper = mount(component, { props, global: { plugins: [pinia], stubs: { teleport: true } } });
@@ -237,6 +238,22 @@ describe("features/library/FolderList", () => {
     await flushPromises();
     expect(wrapper.text()).toContain("沒有符合的資料夾");
   });
+
+  it("sorts folder names locally while preserving the default order and tab contents", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.activeFolders = [folder("f-z", { name: "Zulu" }), folder("f-a", { name: "Alpha" })];
+    store.archivedFolders = [folder("f-z-old", { name: "Zulu old", archived: true }), folder("f-a-old", { name: "Alpha old", archived: true })];
+    const wrapper = mountWith(FolderList);
+
+    expect(wrapper.findAll(".folder-name").map((item) => item.text())).toEqual(["Zulu", "Alpha"]);
+    await wrapper.get("#folderSortSelect").setValue("name");
+    expect(wrapper.findAll(".folder-name").map((item) => item.text())).toEqual(["Alpha", "Zulu"]);
+
+    store.archived = true;
+    await flushPromises();
+    expect(wrapper.findAll(".folder-name").map((item) => item.text())).toEqual(["Alpha old", "Zulu old"]);
+  });
 });
 
 describe("features/library/LibraryToolbar", () => {
@@ -273,6 +290,45 @@ describe("features/library/LibraryToolbar", () => {
     expect(store.tags).toEqual(["go"]);
     await wrapper.get(".tag-filter-bar button.text-button").trigger("click");
     expect(store.tags).toEqual([]);
+  });
+
+  it("collapses selected tag chips behind an accessible +N disclosure", async () => {
+    const tags = ["one", "two", "three", "four", "five"];
+    const store = useLibraryStore();
+    store.setClient(clientDouble({
+      listAllVideos: async () => ({ videos: [listItem(ID_A, { tags })], total: 1 }),
+    }));
+    await store.refresh(null);
+    store.tags = tags;
+    const wrapper = mountWith(LibraryToolbar);
+
+    expect(wrapper.findAll(".tag-filter-chips > button")).toHaveLength(3);
+    expect(wrapper.get(".tag-filter-overflow summary").text()).toBe("+2");
+    expect(wrapper.findAll("#availableTagFilter option").slice(1).map((option) => option.text()).sort()).toEqual([...tags].sort());
+    expect(wrapper.get(".tag-filter-overflow").attributes("open")).toBeUndefined();
+
+    await wrapper.get(".tag-filter-overflow summary").trigger("click");
+    expect(wrapper.get(".tag-filter-overflow summary").attributes("aria-label")).toContain("另外 2 個");
+    expect(wrapper.find('button[aria-label="取消標籤篩選 four"]').exists()).toBe(true);
+    await wrapper.get('button[aria-label="取消標籤篩選 five"]').trigger("click");
+    expect(store.tags).toEqual(["one", "two", "three", "four"]);
+  });
+
+  it("offers available tags, searches URLs and emits the add-video intent", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble({
+      listAllVideos: async () => ({ videos: [listItem(ID_A, { tags: ["ml", "go"] })], total: 1 }),
+    }));
+    await store.refresh(null);
+    const wrapper = mountWith(LibraryToolbar);
+    expect(wrapper.get("#librarySearch").attributes("placeholder")).toContain("網址");
+    expect(wrapper.findAll("#availableTagFilter option").map((option) => option.text())).toEqual(["選擇標籤", "go", "ml"]);
+    await wrapper.get("#availableTagFilter").setValue("ml");
+    await flushPromises();
+    expect(store.tags).toEqual(["ml"]);
+
+    await wrapper.get("#addLibraryVideoButton").trigger("click");
+    expect(wrapper.emitted("add-video")).toHaveLength(1);
   });
 });
 
@@ -313,6 +369,175 @@ describe("features/library/LibrarySidebar", () => {
     store.search = "x";
     await flushPromises();
     expect(wrapper.get("#folderOrderHelp").text()).toBe("清除搜尋與標籤篩選後可調整順序。");
+  });
+
+  it("forwards add-video and opens tag editing for the current video", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.currentVideo = detail(ID_A, { tags: ["current"] });
+    store.videos = [listItem(ID_A, { tags: ["current"] })];
+    const wrapper = mountWith(LibrarySidebar);
+
+    await wrapper.get("#addLibraryVideoButton").trigger("click");
+    expect(wrapper.emitted("add-video")).toHaveLength(1);
+
+    await wrapper.get("#editCurrentVideoTags").trigger("click");
+    expect(wrapper.find("#videoTagInput").exists()).toBe(true);
+    expect(wrapper.findAll(".video-tags-chip").map((chip) => chip.text().replace("×", "").trim())).toEqual(["current"]);
+  });
+});
+
+describe("features/library/VideoTagsDialog", () => {
+  it("adds normalized unique tags and saves through the video update API", async () => {
+    const updateVideo = vi.fn<WorkspaceLibraryClient["updateVideo"]>(async (id, values) => detail(id, { tags: values.tags }));
+    const store = useLibraryStore();
+    store.setClient(clientDouble({ updateVideo }));
+    store.videos = [listItem(ID_A, { tags: ["Old"] })];
+    store.currentVideo = detail(ID_A, { tags: ["Old"] });
+    const wrapper = mountWith(VideoTagsDialog, { open: true, videoId: ID_A });
+    await flushPromises();
+
+    await wrapper.get("#videoTagInput").setValue(" New, OLD , two   words ");
+    await wrapper.get("#videoTagsForm .small-primary[type=button]").trigger("click");
+    expect(wrapper.findAll(".video-tags-chip").map((chip) => chip.text().replace("×", "").trim())).toEqual(["Old", "New", "two words"]);
+
+    await wrapper.get("#videoTagsForm").trigger("submit");
+    await flushPromises();
+    expect(updateVideo).toHaveBeenCalledWith(ID_A, { tags: ["Old", "New", "two words"] });
+    expect(store.videos[0].tags).toEqual(["Old", "New", "two words"]);
+    expect(store.currentVideo?.tags).toEqual(["Old", "New", "two words"]);
+    expect(wrapper.emitted("request-close")?.at(-1)).toEqual(["saved"]);
+  });
+
+  it("saves a valid tag still pending in the input and rejects an invalid pending tag", async () => {
+    const updateVideo = vi.fn<WorkspaceLibraryClient["updateVideo"]>(async (id, values) => detail(id, { tags: values.tags }));
+    const store = useLibraryStore();
+    store.setClient(clientDouble({ updateVideo }));
+    store.videos = [listItem(ID_A, { tags: ["existing"] })];
+    const wrapper = mountWith(VideoTagsDialog, { open: true, videoId: ID_A });
+
+    await wrapper.get("#videoTagInput").setValue("pending tag");
+    await wrapper.get("#videoTagsForm").trigger("submit");
+    await flushPromises();
+    expect(updateVideo).toHaveBeenCalledWith(ID_A, { tags: ["existing", "pending tag"] });
+
+    const invalidWrapper = mountWith(VideoTagsDialog, { open: true, videoId: ID_A });
+    await invalidWrapper.get("#videoTagInput").setValue("x".repeat(41));
+    await invalidWrapper.get("#videoTagsForm").trigger("submit");
+    await flushPromises();
+    expect(updateVideo).toHaveBeenCalledTimes(1);
+    expect(invalidWrapper.get("#videoTagsError").text()).toContain("最多 40");
+  });
+
+  it("does not intercept Enter used to complete an IME composition", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.videos = [listItem(ID_A)];
+    const wrapper = mountWith(VideoTagsDialog, { open: true, videoId: ID_A });
+    const input = wrapper.get<HTMLInputElement>("#videoTagInput").element;
+    input.value = "輸入中";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+
+    const composing = new KeyboardEvent("keydown", {
+      key: "Enter", bubbles: true, cancelable: true, isComposing: true,
+    });
+    input.dispatchEvent(composing);
+    expect(composing.defaultPrevented).toBe(false);
+    expect(wrapper.findAll(".video-tags-chip")).toHaveLength(0);
+
+    const legacyComposing = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    Object.defineProperty(legacyComposing, "keyCode", { value: 229 });
+    input.dispatchEvent(legacyComposing);
+    expect(legacyComposing.defaultPrevented).toBe(false);
+    expect(wrapper.findAll(".video-tags-chip")).toHaveLength(0);
+
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    input.dispatchEvent(enter);
+    await flushPromises();
+    expect(enter.defaultPrevented).toBe(true);
+    expect(wrapper.findAll(".video-tags-chip").map((chip) => chip.text().replace("×", "").trim())).toEqual(["輸入中"]);
+  });
+
+  it("validates tag count and length without partially changing the draft", async () => {
+    const original = Array.from({ length: 20 }, (_, index) => `tag-${index}`);
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.videos = [listItem(ID_A, { tags: original })];
+    const wrapper = mountWith(VideoTagsDialog, { open: true, videoId: ID_A });
+
+    await wrapper.get("#videoTagInput").setValue("new-tag");
+    await wrapper.get("#videoTagsForm .small-primary[type=button]").trigger("click");
+    expect(wrapper.get("#videoTagsError").text()).toContain("最多設定 20");
+    expect(wrapper.findAll(".video-tags-chip")).toHaveLength(20);
+
+    await wrapper.get("#videoTagInput").setValue("x".repeat(41));
+    await wrapper.get("#videoTagsForm .small-primary[type=button]").trigger("click");
+    expect(wrapper.get("#videoTagsError").text()).toContain("最多 40");
+    expect(wrapper.emitted("request-close")).toBeUndefined();
+  });
+
+  it("keeps API failures open and allows cancellation", async () => {
+    const updateVideo = vi.fn<WorkspaceLibraryClient["updateVideo"]>(async () => {
+      throw createHttpError(503, { message: "稍後再試" });
+    });
+    const store = useLibraryStore();
+    store.setClient(clientDouble({ updateVideo }));
+    store.videos = [listItem(ID_A)];
+    const wrapper = mountWith(VideoTagsDialog, { open: true, videoId: ID_A });
+    await wrapper.get("#videoTagInput").setValue("tag");
+    await wrapper.get("#videoTagsForm .small-primary[type=button]").trigger("click");
+    await wrapper.get("#videoTagsForm").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get("#videoTagsError").text()).toBe("稍後再試");
+    expect(wrapper.emitted("request-close")).toBeUndefined();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    await wrapper.get("#videoTagsForm .text-button").trigger("click");
+    expect(confirm).toHaveBeenCalled();
+    expect(wrapper.emitted("request-close")?.[0]).toEqual(["button"]);
+    confirm.mockRestore();
+  });
+
+  it("keeps an edited dialog open when the user declines to discard changes", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.videos = [listItem(ID_A, { tags: ["original"] })];
+    const wrapper = mountWith(VideoTagsDialog, { open: true, videoId: ID_A });
+    await wrapper.get("#videoTagInput").setValue("draft");
+
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    await wrapper.get("#videoTagsForm .text-button").trigger("click");
+    expect(confirm).toHaveBeenCalledWith("標籤尚未儲存，確定要放棄變更嗎？");
+    expect(wrapper.emitted("request-close")).toBeUndefined();
+
+    confirm.mockReturnValue(true);
+    await wrapper.get("#videoTagsForm .text-button").trigger("click");
+    expect(wrapper.emitted("request-close")?.[0]).toEqual(["button"]);
+    confirm.mockRestore();
+  });
+
+  it("keeps errors open and ignores a stale save after the target video changes", async () => {
+    let resolvePending!: (video: VideoDetailInfo) => void;
+    const pending = new Promise<VideoDetailInfo>((resolve) => { resolvePending = resolve; });
+    const updateVideo = vi.fn<WorkspaceLibraryClient["updateVideo"]>(async (id) => id === ID_A ? pending : detail(id));
+    const store = useLibraryStore();
+    store.setClient(clientDouble({ updateVideo }));
+    store.videos = [listItem(ID_A, { tags: ["A"] }), listItem(ID_B, { tags: ["B"] })];
+    store.currentVideo = detail(ID_B, { tags: ["B"] });
+    const wrapper = mountWith(VideoTagsDialog, { open: true, videoId: ID_A });
+
+    await wrapper.get("#videoTagInput").setValue("new-a");
+    await wrapper.get("#videoTagsForm .small-primary[type=button]").trigger("click");
+    await wrapper.get("#videoTagsForm").trigger("submit");
+    await flushPromises();
+    await wrapper.setProps({ videoId: ID_B });
+    expect(wrapper.findAll(".video-tags-chip").map((chip) => chip.text().replace("×", "").trim())).toEqual(["B"]);
+
+    resolvePending(detail(ID_A, { tags: ["new-a"] }));
+    await flushPromises();
+    expect(wrapper.emitted("request-close")).toBeUndefined();
+    expect(store.videos.find((video) => video.id === ID_A)?.tags).toEqual(["new-a"]);
+    expect(wrapper.findAll(".video-tags-chip").map((chip) => chip.text().replace("×", "").trim())).toEqual(["B"]);
   });
 });
 

@@ -28,6 +28,7 @@ import { useCaptionsStore } from "../../stores/captions";
 import { useChaptersStore } from "../../stores/chapters";
 import { useReadingStore } from "../../stores/reading";
 import { useAskStore } from "../../stores/ask";
+import { useStudyNotesStore } from "../../stores/studyNotes";
 import { createVideoFrameSource } from "../ask/frameCapture";
 import type { ChapterEntry } from "../../adapters/classicEngines";
 
@@ -50,6 +51,7 @@ const captions = useCaptionsStore();
 const chapters = useChaptersStore();
 const reading = useReadingStore();
 const ask = useAskStore();
+const studyNotes = useStudyNotesStore();
 
 const released = ref(false);
 const shellRef = ref<InstanceType<typeof PlayerShell> | null>(null);
@@ -91,6 +93,7 @@ const schemaProvider = () => captions.styleSchemaSource;
 
 captions.setSeekHandler((milliseconds) => shellRef.value?.seekTo(milliseconds));
 chapters.setSeekHandler((milliseconds) => shellRef.value?.seekTo(milliseconds));
+studyNotes.setSeekHandler((milliseconds) => shellRef.value?.seekTo(milliseconds));
 // W10: answer timestamps/sources jump through the same seam (app.ts:3256).
 ask.setSeekHandler((milliseconds) => shellRef.value?.seekTo(milliseconds));
 // W10 X22/Q06: the frame source reads `<video>` at capture time and fixes the
@@ -103,12 +106,16 @@ ask.setFrameSource(createVideoFrameSource(
 onBeforeUnmount(() => {
   captions.setSeekHandler(null);
   chapters.setSeekHandler(null);
+  studyNotes.setSeekHandler(null);
   ask.setSeekHandler(null);
   ask.setFrameSource(null);
 });
 
 // The chapters timeline gets its rows from the chapters store — one owner,
 // exactly like legacy `onChange: playerControls.setChapters` (app.ts:3303).
+// The chapters list UI is the ChaptersPanel tool panel; PlayerShell's fallback
+// ChaptersHost is switched off via `show-chapters-host` (an empty `#chapters`
+// slot would still render that fallback).
 watch(
   () => chapters.chapters,
   (list) => {
@@ -128,6 +135,7 @@ let playheadSource: HTMLVideoElement | null = null;
 const onTimeupdate = (): void => {
   const milliseconds = Math.round((playheadSource?.currentTime ?? 0) * 1000);
   chapters.setPlayheadMs(milliseconds);
+  studyNotes.setPlayheadMs(milliseconds);
   ask.setPlayheadMs(milliseconds);
 };
 
@@ -194,6 +202,7 @@ defineExpose({ releaseMedia });
       :captions-data="captionsProvider"
       :captions-schema="schemaProvider"
       :load-engine="props.loadEngine"
+      :show-chapters-host="false"
       @notice="noticeText = $event"
       @style-input="captions.applyStyleValues($event.values)"
       @presentation-change="captions.presentationNote = $event.note"
@@ -213,9 +222,6 @@ defineExpose({ releaseMedia });
           >選擇影片</button>
         </div>
       </template>
-      <!-- The workspace's 小節 UI is the W09 ChaptersPanel; the classic
-           chapters host stays out so only one list renders (G16). -->
-      <template #chapters></template>
     </PlayerShell>
     <p class="video-meta" role="status" aria-live="polite" :hidden="!noticeText">{{ noticeText }}</p>
   </section>

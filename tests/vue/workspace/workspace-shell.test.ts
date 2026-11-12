@@ -1,10 +1,22 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import WorkspaceShell from "@/features/workspace/WorkspaceShell.vue";
 import { useLibraryStore } from "@/stores/library";
 import { useSessionStore } from "@/stores/session";
 import { useToast } from "@/composables/useToast";
+import VideoTagsDialog from "@/features/library/VideoTagsDialog.vue";
+import AudioExportDialog from "@/features/audio/AudioExportDialog.vue";
+import StudyNotesShelf from "@/features/notes/StudyNotesShelf.vue";
+import ReportProblemDialog from "@/features/feedback/ReportProblemDialog.vue";
+import RenameVideoDialog from "@/features/workspace/RenameVideoDialog.vue";
+import { useStudyNotesStore } from "@/stores/studyNotes";
+import type { StudyNotesClient } from "@/features/notes/client";
+import {
+  WORKSPACE_ASSISTANT_WIDTH_KEY,
+  WORKSPACE_SIDEBAR_COLLAPSED_KEY,
+  WORKSPACE_SIDEBAR_WIDTH_KEY,
+} from "@/features/workspace/layoutPreferences";
 import type { WorkspaceLibraryClient } from "@/api/clients/workspace";
 import type { FolderListItem, VideoDetailInfo, VideoListItem } from "@/api/types";
 import { installMediaStubEnv, type MediaStubEnv } from "../player/helpers";
@@ -100,10 +112,24 @@ function clientDouble(overrides: Partial<WorkspaceLibraryClient> = {}): Workspac
   };
 }
 
-function mountShell(): VueWrapper {
+function studyNotesClientDouble(): StudyNotesClient {
+  return {
+    list: async () => [],
+    create: async (videoId, input) => ({
+      id: 1, videoId, ...input, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
+    }),
+    update: async (videoId, _noteId, input) => ({
+      id: 1, videoId, ...input, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
+    }),
+    delete: async () => undefined,
+  };
+}
+
+function mountShell(attachToDocument = false): VueWrapper {
   const wrapper = mount(WorkspaceShell, {
     props: { loadEngine: () => Promise.resolve() },
     global: { plugins: [pinia], stubs: { teleport: true } },
+    ...(attachToDocument ? { attachTo: document.body } : {}),
   });
   wrappers.push(wrapper);
   return wrapper;
@@ -115,6 +141,8 @@ beforeEach(() => {
   setActivePinia(pinia);
   media = installMediaStubEnv();
   useToast().clear();
+  useStudyNotesStore().setClient(studyNotesClientDouble());
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
   window.localStorage.clear();
   window.history.replaceState(null, "", "/workspace");
   const session = useSessionStore();
@@ -351,5 +379,437 @@ describe("features/workspace/WorkspaceShell — entries and copy", () => {
     expect(wrapper.get("#breadcrumbTitle").text()).toBe("翻譯標題（原文：原文標題很長）");
     expect(wrapper.get("#emptyState").attributes("hidden")).toBeDefined();
     expect(wrapper.get("#studyView").attributes("hidden")).toBeUndefined();
+  });
+});
+
+describe("features/workspace/WorkspaceShell — workspace shell integrations", () => {
+  it("routes the library add-video event to the existing upload flow", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    const wrapper = mountShell();
+
+    await wrapper.get(".library-add-video").trigger("click");
+    await flushPromises();
+    expect(wrapper.find("#videoUrlInput").exists()).toBe(true);
+  });
+
+  it("provides a compact mobile header with unique library and add-video controls", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.currentVideo = detail(ID_A, { title: "手機上的課程" });
+    const wrapper = mountShell(true);
+    await flushPromises();
+    const video = wrapper.get("video[data-testid='player-video']").element;
+
+    expect(wrapper.findAll("#mobileLibraryButton")).toHaveLength(1);
+    expect(wrapper.findAll("#mobileAddVideoButton")).toHaveLength(1);
+    expect(wrapper.findAll("#newVideoButton")).toHaveLength(1);
+    expect(wrapper.get(".workspace-mobile-title").text()).toBe("手機上的課程");
+    expect(wrapper.findAll("#shareVideoButton")).toHaveLength(1);
+
+    await wrapper.get("#mobileAddVideoButton").trigger("click");
+    await flushPromises();
+    expect(wrapper.find("#videoUrlInput").exists()).toBe(true);
+    expect(wrapper.get("video[data-testid='player-video']").element).toBe(video);
+  });
+
+  it("groups safe source links and tag editing in the More menu", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.currentVideo = detail(ID_A, { sourceUrl: "https://source.example/watch?v=1" });
+    const wrapper = mountShell(true);
+
+    await wrapper.get("#moreMenuButton").trigger("click");
+    const menu = wrapper.get("#workspaceMoreMenu");
+    expect(menu.attributes("hidden")).toBeUndefined();
+    expect(wrapper.findAll("#shareVideoButton")).toHaveLength(1);
+    expect(menu.find("#shareCurrentVideoButton").exists()).toBe(true);
+    const sourceLink = wrapper.get("#workspaceMoreMenu a[target='_blank']");
+    expect(sourceLink.attributes("href")).toBe("https://source.example/watch?v=1");
+    expect(sourceLink.attributes("rel")).toBe("noopener noreferrer");
+
+    await wrapper.get("#editVideoTagsButton").trigger("click");
+    await flushPromises();
+    const openTagsDialog = wrapper.findAllComponents(VideoTagsDialog)
+      .find((dialog) => dialog.props("open"));
+    expect(openTagsDialog).toBeDefined();
+    expect(openTagsDialog?.props("videoId")).toBe(ID_A);
+    await openTagsDialog?.get(".video-tags-actions .text-button").trigger("click");
+    await flushPromises();
+    expect(openTagsDialog?.props("open")).toBe(false);
+    expect(document.activeElement).toBe(wrapper.get("#moreMenuButton").element);
+  });
+
+  it("opens audio export for the selected video without shell-owned request logic", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.currentVideo = detail(ID_A);
+    const wrapper = mountShell();
+
+    await wrapper.get("#moreMenuButton").trigger("click");
+    expect(wrapper.get("#audioExportButton").text()).toContain("MP3/M4A");
+    await wrapper.get("#audioExportButton").trigger("click");
+    store.currentVideo = detail(ID_B);
+    await flushPromises();
+
+    const dialog = wrapper.findComponent(AudioExportDialog);
+    expect(dialog.props()).toMatchObject({ open: true, videoId: ID_A });
+    expect(dialog.props("client")).toBeDefined();
+  });
+
+  it("opens the problem report from More and respects its discard guard", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.currentVideo = detail(ID_A);
+    const wrapper = mountShell(true);
+
+    await wrapper.get("#moreMenuButton").trigger("click");
+    await wrapper.get("#reportProblemButton").trigger("click");
+    const dialog = wrapper.findComponent(ReportProblemDialog);
+    expect(dialog.props("open")).toBe(true);
+    expect(wrapper.get("#moreMenuButton").attributes("aria-expanded")).toBe("false");
+    await dialog.get(".problem-report__field textarea").setValue("保留這份未送出的問題描述");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+
+    await dialog.get(".problem-report__cancel").trigger("click");
+    expect(confirm).toHaveBeenCalledWith("放棄尚未送出的問題回報？");
+    expect(dialog.props("open")).toBe(true);
+    expect((dialog.get(".problem-report__field textarea").element as HTMLTextAreaElement).value)
+      .toBe("保留這份未送出的問題描述");
+
+    await dialog.get(".problem-report__cancel").trigger("click");
+    await flushPromises();
+    expect(dialog.props("open")).toBe(false);
+    expect(document.activeElement).toBe(wrapper.get("#moreMenuButton").element);
+
+    await wrapper.get("#moreMenuButton").trigger("click");
+    await wrapper.get("#reportProblemButton").trigger("click");
+    expect(dialog.props("open")).toBe(true);
+    expect((dialog.get(".problem-report__field textarea").element as HTMLTextAreaElement).value).toBe("");
+    confirm.mockRestore();
+  });
+
+  it("syncs study-note playhead and seeks through the persistent player", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.currentVideo = detail(ID_A);
+    const notes = useStudyNotesStore();
+    const wrapper = mountShell();
+    await flushPromises();
+
+    expect(wrapper.findComponent(StudyNotesShelf).exists()).toBe(true);
+    const video = wrapper.get("video[data-testid='player-video']").element as HTMLVideoElement;
+    media.configure(video, { currentTime: 12.345, duration: 600 });
+    video.dispatchEvent(new Event("timeupdate"));
+    expect(notes.playheadMs).toBe(12_345);
+
+    notes.seekToMs(45_000);
+    expect(media.state(video).currentTime).toBe(45);
+  });
+
+  it("does not expose unsafe or relative source URLs", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.currentVideo = detail(ID_A, { sourceUrl: "javascript:alert(1)" });
+    const wrapper = mountShell();
+    await wrapper.get("#moreMenuButton").trigger("click");
+    expect(wrapper.find("#workspaceMoreMenu a[target='_blank']").exists()).toBe(false);
+
+    store.currentVideo = detail(ID_B, { sourceUrl: "/watch/relative" });
+    await flushPromises();
+    await wrapper.get("#moreMenuButton").trigger("click");
+    expect(wrapper.find("#workspaceMoreMenu a[target='_blank']").exists()).toBe(false);
+  });
+
+  it("renames the captured video even if the selected video changes", async () => {
+    const updates: Array<{ id: string; values: unknown }> = [];
+    const store = useLibraryStore();
+    store.setClient(clientDouble({
+      updateVideo: async (id, values) => {
+        updates.push({ id, values });
+        return detail(id, values);
+      },
+    }));
+    store.currentVideo = detail(ID_A, { title: "原始名稱" });
+    const wrapper = mountShell();
+    await wrapper.get("#moreMenuButton").trigger("click");
+    await wrapper.get("#renameVideoButton").trigger("click");
+    await wrapper.get("#renameVideoTitle").setValue("新名稱");
+    store.currentVideo = detail(ID_B, { title: "另一部影片" });
+
+    await wrapper.get(".workspace-dialog-form").trigger("submit");
+    await flushPromises();
+    expect(updates).toEqual([{ id: ID_A, values: { title: "新名稱" } }]);
+    expect(store.currentVideo?.id).toBe(ID_B);
+    expect(store.currentVideo?.title).toBe("另一部影片");
+  });
+
+  it("keeps a saving rename open and ignores stale saves after changing targets", async () => {
+    const store = useLibraryStore();
+    let resolveFirst!: () => void;
+    let resolveSecond!: () => void;
+    const firstSave = new Promise<void>((resolve) => { resolveFirst = resolve; });
+    const secondSave = new Promise<void>((resolve) => { resolveSecond = resolve; });
+    const update = vi.spyOn(store, "updateVideo")
+      .mockReturnValueOnce(firstSave)
+      .mockReturnValueOnce(secondSave);
+    const wrapper = mount(RenameVideoDialog, {
+      props: { open: true, videoId: ID_A, videoTitle: "影片 A" },
+      global: { plugins: [pinia], stubs: { teleport: true } },
+      attachTo: document.body,
+    });
+    wrappers.push(wrapper);
+    await flushPromises();
+
+    await wrapper.get("#renameVideoTitle").setValue("本機草稿");
+    await wrapper.setProps({ videoTitle: "伺服器更新的標題" });
+    expect((wrapper.get("#renameVideoTitle").element as HTMLInputElement).value).toBe("本機草稿");
+    await wrapper.get(".workspace-dialog-form").trigger("submit");
+    await flushPromises();
+    await wrapper.get(".workspace-dialog-form").trigger("submit");
+    await wrapper.get(".vidora-dialog-close").trigger("click");
+    await wrapper.get(".vidora-dialog-backdrop").trigger("keydown", { key: "Escape" });
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(wrapper.emitted("request-close")).toBeUndefined();
+    expect((wrapper.get("#renameVideoTitle").element as HTMLInputElement).disabled).toBe(true);
+
+    await wrapper.setProps({ videoId: ID_B, videoTitle: "影片 B" });
+    await flushPromises();
+    expect((wrapper.get("#renameVideoTitle").element as HTMLInputElement).value).toBe("影片 B");
+    await wrapper.get("#renameVideoTitle").setValue("影片 B 新名稱");
+    await wrapper.get(".workspace-dialog-form").trigger("submit");
+    await flushPromises();
+    expect(update).toHaveBeenCalledTimes(2);
+
+    resolveFirst();
+    await flushPromises();
+    expect((wrapper.get("#renameVideoTitle").element as HTMLInputElement).disabled).toBe(true);
+    expect(wrapper.emitted("saved")).toBeUndefined();
+
+    resolveSecond();
+    await flushPromises();
+    expect(wrapper.emitted("saved")).toHaveLength(1);
+  });
+
+  it("keeps Ask AI mounted with its draft after closing and reopening the dock", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.currentVideo = detail(ID_A);
+    const wrapper = mountShell();
+
+    await wrapper.get("#askAiToggleButton").trigger("click");
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    const input = wrapper.get('[data-testid="ask-input"]');
+    const inputNode = input.element;
+    await input.setValue("保留這段草稿");
+    await wrapper.get('[data-testid="ask-close"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get("#workspaceAskDock").attributes("aria-hidden")).toBe("true");
+    expect(wrapper.get('[data-testid="ask-input"]').element).toBe(inputNode);
+
+    await wrapper.get("#askAiToggleButton").trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[data-testid="ask-input"]').element).toBe(inputNode);
+    expect((inputNode as HTMLTextAreaElement).value).toBe("保留這段草稿");
+  });
+
+  it("clamps and persists keyboard-resized library and Ask AI panels", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.currentVideo = detail(ID_A);
+    const wrapper = mountShell();
+    const sidebarHandle = wrapper.get('[data-testid="sidebar-resize-handle"]');
+
+    await sidebarHandle.trigger("keydown", { key: "ArrowRight" });
+    expect(sidebarHandle.attributes("aria-valuenow")).toBe("330");
+    expect(window.localStorage.getItem(WORKSPACE_SIDEBAR_WIDTH_KEY)).toBe("330");
+    await sidebarHandle.trigger("keydown", { key: "Home" });
+    expect(sidebarHandle.attributes("aria-valuenow")).toBe("260");
+    await sidebarHandle.trigger("keydown", { key: "End" });
+    expect(sidebarHandle.attributes("aria-valuenow")).toBe("560");
+
+    await wrapper.get("#askAiToggleButton").trigger("click");
+    await flushPromises();
+    const askHandle = wrapper.get('[data-testid="assistant-resize-handle"]');
+    await askHandle.trigger("keydown", { key: "ArrowLeft" });
+    expect(askHandle.attributes("aria-valuenow")).toBe("410");
+    expect(window.localStorage.getItem(WORKSPACE_ASSISTANT_WIDTH_KEY)).toBe("410");
+    await askHandle.trigger("keydown", { key: "End" });
+    expect(askHandle.attributes("aria-valuenow")).toBe("600");
+  });
+
+  it("implements the slash search shortcut on desktop and mobile with exclusions", async () => {
+    window.localStorage.setItem(WORKSPACE_SIDEBAR_COLLAPSED_KEY, "1");
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.currentVideo = detail(ID_A);
+    const desktop = mountShell(true);
+
+    const input = desktop.get("#librarySearch").element as HTMLInputElement;
+    const typedSlash = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
+    input.dispatchEvent(typedSlash);
+    expect(typedSlash.defaultPrevented).toBe(false);
+    expect(desktop.get("#appShell").classes()).toContain("sidebar-collapsed");
+
+    const modifiedSlash = new KeyboardEvent("keydown", {
+      key: "/", ctrlKey: true, bubbles: true, cancelable: true,
+    });
+    document.dispatchEvent(modifiedSlash);
+    expect(modifiedSlash.defaultPrevented).toBe(false);
+    const composingSlash = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
+    Object.defineProperty(composingSlash, "isComposing", { value: true });
+    document.dispatchEvent(composingSlash);
+    expect(composingSlash.defaultPrevented).toBe(false);
+
+    const desktopSlash = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
+    document.dispatchEvent(desktopSlash);
+    await flushPromises();
+    expect(desktopSlash.defaultPrevented).toBe(true);
+    expect(desktop.get("#appShell").classes()).not.toContain("sidebar-collapsed");
+    expect(document.activeElement).toBe(input);
+
+    const help = new KeyboardEvent("keydown", { key: "?", bubbles: true, cancelable: true });
+    document.dispatchEvent(help);
+    await flushPromises();
+    expect(desktop.find(".vidora-dialog-backdrop").exists()).toBe(true);
+    const blockedByDialog = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
+    document.dispatchEvent(blockedByDialog);
+    expect(blockedByDialog.defaultPrevented).toBe(false);
+    await desktop.get(".vidora-dialog-close").trigger("click");
+    await flushPromises();
+    desktop.unmount();
+    wrappers = wrappers.filter((wrapper) => wrapper !== desktop);
+
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    window.localStorage.clear();
+    const mobile = mountShell(true);
+    const mobileSlash = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
+    document.dispatchEvent(mobileSlash);
+    await flushPromises();
+    expect(mobileSlash.defaultPrevented).toBe(true);
+    expect(mobile.get("#workspaceSidebar").attributes("aria-modal")).toBe("true");
+    expect(document.activeElement).toBe(mobile.get("#librarySearch").element);
+
+    await mobile.get("#sidebarToggleButton").trigger("click");
+    await mobile.get("#askAiToggleButton").trigger("click");
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    const slashWhileAskOpen = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
+    document.dispatchEvent(slashWhileAskOpen);
+    expect(slashWhileAskOpen.defaultPrevented).toBe(false);
+  });
+
+  it("uses accessible mobile library and Ask AI drawers without dropping Ask AI state", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.currentVideo = detail(ID_A);
+    const wrapper = mountShell(true);
+
+    await wrapper.get("#mobileLibraryButton").trigger("click");
+    await flushPromises();
+    const sidebar = wrapper.get("#workspaceSidebar");
+    expect(sidebar.attributes("role")).toBe("dialog");
+    expect(sidebar.attributes("aria-modal")).toBe("true");
+    expect(wrapper.get(".main-area").attributes("inert")).toBeDefined();
+    expect(sidebar.attributes("inert")).toBeUndefined();
+    expect(document.activeElement).toBe(wrapper.get("#librarySearch").element);
+    await wrapper.get("#sidebarToggleButton").trigger("click");
+    await flushPromises();
+    expect(wrapper.get("#workspaceSidebar").attributes("inert")).toBeDefined();
+    expect(wrapper.get(".main-area").attributes("inert")).toBeUndefined();
+    expect(document.activeElement).toBe(wrapper.get("#mobileLibraryButton").element);
+
+    const askToggle = wrapper.get("#askAiToggleButton");
+    (askToggle.element as HTMLButtonElement).focus();
+    await askToggle.trigger("click");
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    const askInput = wrapper.get('[data-testid="ask-input"]');
+    await askInput.setValue("行動版草稿");
+    const askPanel = wrapper.get("#workspaceAskDock");
+    expect(askPanel.attributes("role")).toBe("dialog");
+    expect(askPanel.attributes("aria-modal")).toBe("true");
+    expect(askPanel.attributes("inert")).toBeUndefined();
+    expect(wrapper.get(".workspace-mobile-header").attributes("inert")).toBeDefined();
+    expect(wrapper.get(".topbar").attributes("inert")).toBeDefined();
+    expect(wrapper.get(".study-column").attributes("inert")).toBeDefined();
+    expect(wrapper.get(".workspace-ask-scrim").attributes("tabindex")).toBe("-1");
+    const backgroundTab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    wrapper.get(".topbar").element.dispatchEvent(backgroundTab);
+    expect(document.activeElement).toBe(askInput.element);
+    await askPanel.trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(wrapper.get("#workspaceAskDock").attributes("aria-hidden")).toBe("true");
+    expect(wrapper.get("#workspaceAskDock").attributes("inert")).toBeDefined();
+    expect(wrapper.get(".workspace-mobile-header").attributes("inert")).toBeUndefined();
+    expect(wrapper.get(".topbar").attributes("inert")).toBeUndefined();
+    expect(wrapper.get(".study-column").attributes("inert")).toBeUndefined();
+    expect(wrapper.get('[data-testid="ask-input"]').element).toBe(askInput.element);
+    expect(document.activeElement).toBe(wrapper.get("#askAiToggleButton").element);
+  });
+
+  it("restores focus to the mobile library button when a video is chosen from the open drawer", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.currentVideo = detail(ID_A);
+    const wrapper = mountShell(true);
+
+    await wrapper.get("#mobileLibraryButton").trigger("click");
+    await flushPromises();
+    expect(document.activeElement).toBe(wrapper.get("#librarySearch").element);
+
+    store.currentVideo = detail(ID_B);
+    await flushPromises();
+    expect(wrapper.get("#workspaceSidebar").attributes("inert")).toBeDefined();
+    expect(document.activeElement).toBe(wrapper.get("#mobileLibraryButton").element);
+  });
+
+  it("does not move focus on a video change when the mobile drawer is closed or on desktop", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.currentVideo = detail(ID_A);
+    const mobile = mountShell(true);
+    const moreButton = mobile.get("#moreMenuButton").element as HTMLButtonElement;
+    moreButton.focus();
+    store.currentVideo = detail(ID_B);
+    await flushPromises();
+    expect(document.activeElement).toBe(moreButton);
+    mobile.unmount();
+
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
+    store.currentVideo = detail(ID_A);
+    const desktop = mountShell(true);
+    const desktopMore = desktop.get("#moreMenuButton").element as HTMLButtonElement;
+    desktopMore.focus();
+    store.currentVideo = detail(ID_B);
+    await flushPromises();
+    expect(document.activeElement).toBe(desktopMore);
+    expect(document.activeElement).not.toBe(document.getElementById("mobileLibraryButton"));
+  });
+
+  it("shows a success toast when the problem report is submitted", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.currentVideo = detail(ID_A);
+    const wrapper = mountShell(true);
+
+    wrapper.findComponent(ReportProblemDialog).vm.$emit("submitted", { id: "report-1" });
+    await flushPromises();
+    expect(useToast().toasts.value.map((item) => item.message)).toContain("已收到回報，謝謝你提供資訊。");
+  });
+
+  it("does not mount the classic chapters host under the workspace player", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    store.currentVideo = detail(ID_A);
+    const wrapper = mountShell(true);
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="player-chapters-root"]').exists()).toBe(false);
   });
 });
