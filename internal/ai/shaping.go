@@ -516,8 +516,8 @@ func MAITranscript(response map[string]any) (map[string]any, error) {
 		return nil, runtimeErrorf("MAI 轉錄服務沒有回傳文字，請稍後重試。")
 	}
 	// The reply reports the locale per phrase, so detection is read from it
-	// instead of being invented. Explicitly empty phrase arrays mean the clip
-	// contained no recognized speech, not that transcription failed.
+	// instead of being invented. Phrase lists with no non-empty text mean the
+	// clip contained no recognized speech, not that transcription failed.
 	return map[string]any{"text": text, "language": language, "segments": segments}, nil
 }
 
@@ -529,10 +529,20 @@ func maiNoSpeech(response map[string]any) bool {
 			continue
 		}
 		phrases, ok := value.([]any)
-		if !ok || len(phrases) > 0 {
+		if !ok {
 			return false
 		}
 		foundPhraseList = true
+		for _, phrase := range phrases {
+			fields, ok := phrase.(map[string]any)
+			if !ok {
+				return false
+			}
+			text, exists := fields["text"].(string)
+			if !exists || strings.TrimSpace(text) != "" {
+				return false
+			}
+		}
 	}
 	return foundPhraseList
 }
