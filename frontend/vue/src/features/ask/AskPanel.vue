@@ -14,7 +14,7 @@
  * - the panel switch never rebuilds the player (§5.1): seek/frame work goes
  *   through the ask store's player seam wired in PlayerStagePanel.
  */
-import { nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref } from "vue";
 import { useToast } from "../../composables/useToast";
 import { useAskStore } from "../../stores/ask";
 import AskMessage from "./AskMessage.vue";
@@ -23,6 +23,7 @@ import { caretCanMove, isImeComposing } from "./askKeyboard";
 import {
   ASK_COPY,
   ASK_MESSAGES,
+  ASK_PROMPT_TEMPLATES,
   ASK_SUGGESTIONS,
   TIME_BADGE_RESET_TITLE,
   WEB_SEARCH_UNAVAILABLE,
@@ -30,10 +31,18 @@ import {
   includeFrameTitle,
   webSearchTitle,
 } from "./askCopy";
+import { saveBlobDownload } from "../jobs/download";
+import { askMarkdownFilename, buildAskMarkdown } from "./askMarkdown";
 
+const emit = defineEmits<{ (event: "request-close"): void }>();
 const ask = useAskStore();
 const toast = useToast();
 const questionRef = ref<HTMLTextAreaElement | null>(null);
+const templateTriggerRef = ref<HTMLButtonElement | null>(null);
+const templateMenuRef = ref<HTMLDivElement | null>(null);
+const templateMenuOpen = ref(false);
+const hasExportableHistory = computed(() =>
+  ask.history.some((message) => message.role === "user" || message.role === "assistant"));
 
 onMounted(() => {
   // Opening the panel focuses the question field (app.ts:5757).
@@ -54,6 +63,88 @@ function submitSuggestion(question: string): void {
 
 async function clearChat(): Promise<void> {
   await ask.clearConversation();
+}
+
+function requestClose(): void {
+  templateMenuOpen.value = false;
+  emit("request-close");
+}
+
+function exportConversation(): void {
+  if (!hasExportableHistory.value) return;
+  const markdown = buildAskMarkdown(ask.history);
+  if (!markdown) return;
+
+  saveBlobDownload(new Blob([markdown], { type: "text/markdown;charset=utf-8" }), askMarkdownFilename());
+}
+
+function focusTemplate(index: number): void {
+  const items = templateMenuRef.value?.querySelectorAll<HTMLButtonElement>("[role='menuitem']");
+  if (!items?.length) return;
+  const selected = (index + items.length) % items.length;
+  items[selected]?.focus({ preventScroll: true });
+}
+
+function openTemplateMenu(index = 0): void {
+  templateMenuOpen.value = true;
+  void nextTick(() => focusTemplate(index));
+}
+
+function closeTemplateMenu(returnFocus = false): void {
+  templateMenuOpen.value = false;
+  if (returnFocus) void nextTick(() => templateTriggerRef.value?.focus({ preventScroll: true }));
+}
+
+function leaveTemplateMenu(backward: boolean): void {
+  closeTemplateMenu();
+  void nextTick(() => {
+    const form = questionRef.value?.form;
+    if (!form) return;
+    const controls = Array.from(form.querySelectorAll<HTMLElement>("button, input, textarea, select, [tabindex]"))
+      .filter((control) => !control.hasAttribute("disabled") && !control.hidden && control.tabIndex >= 0);
+    const triggerIndex = controls.findIndex((control) => control === templateTriggerRef.value);
+    controls[triggerIndex + (backward ? -1 : 1)]?.focus({ preventScroll: true });
+  });
+}
+
+function onTemplateTriggerKeydown(event: KeyboardEvent): void {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  event.preventDefault();
+  openTemplateMenu(event.key === "ArrowUp" ? ASK_PROMPT_TEMPLATES.length - 1 : 0);
+}
+
+function onTemplateMenuKeydown(event: KeyboardEvent): void {
+  const items = templateMenuRef.value?.querySelectorAll<HTMLButtonElement>("[role='menuitem']");
+  const activeIndex = items ? Array.from(items).findIndex((item) => item === document.activeElement) : -1;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeTemplateMenu(true);
+  } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    event.stopPropagation();
+    focusTemplate(activeIndex + (event.key === "ArrowDown" ? 1 : -1));
+  } else if (event.key === "Home" || event.key === "End") {
+    event.preventDefault();
+    event.stopPropagation();
+    focusTemplate(event.key === "Home" ? 0 : ASK_PROMPT_TEMPLATES.length - 1);
+  } else if (event.key === "Tab") {
+    event.preventDefault();
+    event.stopPropagation();
+    leaveTemplateMenu(event.shiftKey);
+  }
+}
+
+function insertPromptTemplate(prompt: string): void {
+  ask.compose = `${ask.compose}${ask.compose ? "\n\n" : ""}${prompt}`;
+  ask.resetPromptWalk();
+  closeTemplateMenu();
+  void nextTick(() => {
+    const input = questionRef.value;
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
 }
 
 function onCaptureFrame(): void {
@@ -118,19 +209,43 @@ function onQuestionKeydown(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <section class="assistant-card card" data-testid="ask-panel">
+  <section class="assistant-card card workspace-ask-panel" data-testid="ask-panel">
     <div class="assistant-heading">
-      <h2>{{ ASK_COPY.heading }}</h2>
-      <span class="ai-badge">AI</span>
-      <button
-        id="clearChatButton"
-        class="text-button assistant-clear"
-        type="button"
-        :aria-label="ASK_COPY.clearAria"
-        :title="ASK_COPY.clearAria"
-        data-testid="ask-clear"
-        @click="clearChat"
-      >{{ ASK_COPY.clear }}</button>
+      <div class="ask-title-group">
+        <h2>{{ ASK_COPY.heading }}</h2>
+        <span class="ai-badge">AI</span>
+      </div>
+      <div class="ask-header-actions">
+        <button
+          type="button"
+          :disabled="!hasExportableHistory"
+          aria-label="下載對話 Markdown"
+          title="下載對話 Markdown"
+          data-testid="ask-export"
+          @click="exportConversation"
+        >
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 15v5h14v-5"/></svg>
+        </button>
+        <button
+          id="clearChatButton"
+          type="button"
+          :aria-label="ASK_COPY.clearAria"
+          :title="ASK_COPY.clearAria"
+          data-testid="ask-clear"
+          @click="clearChat"
+        >
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
+        </button>
+        <button
+          type="button"
+          aria-label="關閉 Ask AI 面板"
+          title="關閉 Ask AI 面板"
+          data-testid="ask-close"
+          @click="requestClose"
+        >
+          <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-x"/></svg>
+        </button>
+      </div>
     </div>
 
     <!-- V02: the introduction and the four generic starters step aside once
@@ -180,6 +295,42 @@ function onQuestionKeydown(event: KeyboardEvent): void {
         @input="ask.resetPromptWalk()"
       ></textarea>
       <div class="ask-context-controls">
+        <div class="ask-template-wrap">
+          <button
+            ref="templateTriggerRef"
+            class="ask-template-trigger"
+            type="button"
+            aria-haspopup="menu"
+            aria-controls="askPromptTemplateMenu"
+            :aria-expanded="templateMenuOpen"
+            :disabled="ask.generating"
+            data-testid="ask-template-trigger"
+            @click="templateMenuOpen ? closeTemplateMenu() : openTemplateMenu()"
+            @keydown="onTemplateTriggerKeydown"
+          >
+            <span>提問範本</span>
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-down"/></svg>
+          </button>
+          <div
+            v-if="templateMenuOpen"
+            id="askPromptTemplateMenu"
+            ref="templateMenuRef"
+            class="ask-template-menu"
+            role="menu"
+            aria-label="影片學習提問範本"
+            data-testid="ask-template-menu"
+            @keydown="onTemplateMenuKeydown"
+          >
+            <button
+              v-for="template in ASK_PROMPT_TEMPLATES"
+              :key="template.label"
+              type="button"
+              role="menuitem"
+              data-testid="ask-template-item"
+              @click="insertPromptTemplate(template.prompt)"
+            >{{ template.label }}</button>
+          </div>
+        </div>
         <label class="toggle-chip">
           <input
             id="includeFrameInput"
@@ -263,3 +414,5 @@ function onQuestionKeydown(event: KeyboardEvent): void {
     <div class="privacy-note"><span aria-hidden="true">⌁</span> {{ ASK_COPY.privacyNote }}</div>
   </section>
 </template>
+
+<style src="./ask-panel.css"></style>

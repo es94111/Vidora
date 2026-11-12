@@ -256,6 +256,36 @@ describe("stores/library — L01 empty / error / large / search-clear", () => {
     expect(store.libraryFilterActive).toBe(false);
   });
 
+  it("preserves available tags across filtered refreshes and updates them with saved tags", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble({
+      listAllVideos: async (query) => query.search
+        ? { videos: [listItem(ID_C, { tags: ["SearchOnly"] })], total: 1 }
+        : {
+            videos: [
+              listItem(ID_A, { tags: ["Gamma", "alpha"] }),
+              listItem(ID_B, { tags: ["Gamma"] }),
+            ],
+            total: 2,
+          },
+      updateVideo: async (id, values) => detail(id, { tags: values.tags }),
+    }));
+    await store.refresh(null);
+    expect(store.availableTags).toEqual(["alpha", "Gamma"]);
+
+    store.search = "needle";
+    await store.refresh(null);
+    expect(store.availableTags).toEqual(["alpha", "Gamma", "SearchOnly"]);
+
+    store.search = "";
+    await store.refresh(null);
+    store.currentVideo = detail(ID_A, { tags: ["Gamma", "alpha"] });
+    await store.updateVideo({ tags: ["New"] }, ID_A);
+    expect(store.videos.find((video) => video.id === ID_A)?.tags).toEqual(["New"]);
+    expect(store.currentVideo?.tags).toEqual(["New"]);
+    expect(store.availableTags).toEqual(["Gamma", "New"]);
+  });
+
   it("drops a stale slow response instead of overwriting the newer query (L02/G14)", async () => {
     const slow = deferred<{ videos: VideoListItem[]; total: number }>();
     const store = useLibraryStore();
@@ -384,6 +414,7 @@ describe("stores/library — L04 favourite + finished markers (X31)", () => {
     expect(videoDetailsText(midway)).toContain("上次 00:00:30");
     expect(videoDetailsText(midway)).not.toContain("已看完");
     expect(videoDetailsText(untouched)).toContain("2 KB");
+    expect(videoDetailsText(listItem(ID_A, { tags: ["one", "two", "three", "four"] }))).toContain("#one #two +2");
     expect(videoDetailsTitle(finished)).toContain("已看完（上次播放 00:01:39）");
     expect(videoTitleText({ title: "原文標題", translatedTitle: " 翻譯  標題 " })).toBe("翻譯 標題");
     expect(videoTitleText({ title: "原文標題", translatedTitle: "  " })).toBe("原文標題");

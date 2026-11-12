@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 53,
+ "latest_version": 54,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -1625,6 +1625,29 @@
    "statements": [
     {
      "sql": "ALTER TABLE ai_services ADD COLUMN limits_tier TEXT NOT NULL DEFAULT ''",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 54,
+   "name": "study_notes_and_problem_reports",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS video_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE, owner TEXT NOT NULL, timestamp_ms INTEGER NOT NULL CHECK(timestamp_ms >= 0), text TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS video_notes_owner_video_timestamp ON video_notes(owner, video_id, timestamp_ms, id)",
+     "params": []
+    },
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS problem_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, video_id TEXT NOT NULL DEFAULT '', video_title TEXT NOT NULL DEFAULT '', description TEXT NOT NULL, created_at TEXT NOT NULL)",
+     "params": []
+    },
+    {
+     "sql": "CREATE INDEX IF NOT EXISTS problem_reports_created_at ON problem_reports(created_at DESC, id DESC)",
      "params": []
     }
    ]

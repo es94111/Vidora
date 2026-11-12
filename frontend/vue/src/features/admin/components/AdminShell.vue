@@ -62,6 +62,7 @@ import AlertsPanel from "./panels/AlertsPanel.vue";
 import BackupsPanel from "./panels/BackupsPanel.vue";
 import GoogleDrivePanel from "./panels/GoogleDrivePanel.vue";
 import ErrorsPanel from "./panels/ErrorsPanel.vue";
+import FeedbackPanel from "./panels/FeedbackPanel.vue";
 import AuditPanel from "./panels/AuditPanel.vue";
 import HealthPanel from "./panels/HealthPanel.vue";
 import UpdatesPanel from "./panels/UpdatesPanel.vue";
@@ -122,6 +123,7 @@ const PANELS: Record<AdminSectionId, Record<string, unknown>> = {
   backups: BackupsPanel,
   "google-drive": GoogleDrivePanel,
   errors: ErrorsPanel,
+  feedback: FeedbackPanel,
   audit: AuditPanel,
   health: HealthPanel,
   updates: UpdatesPanel,

@@ -37,6 +37,11 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // plugin-vue links an external <style src> file to its SFC only in process memory,
+    // so reusing a persisted SFC transform breaks the re-transform of a second external
+    // style block after that CSS file changes. Disabling the cache also keeps Vitest from
+    // writing node_modules/.vitest-cache at the repository root.
+    fsModuleCache: false,
     include: ["tests/vue/**/*.test.ts", "tests/vue/**/*.spec.ts"],
     coverage: {
       provider: "v8",

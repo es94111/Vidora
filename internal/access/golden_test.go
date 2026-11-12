@@ -160,8 +160,8 @@ func TestCapabilityMatrixMatchPython(t *testing.T) {
 	}
 }
 
-// TestEndpointCapabilitiesMatchPython covers all 61 method/suffix pairs, which
-// are the default-deny guard rails behind every admin route.
+// TestEndpointCapabilitiesMatchPython covers the method/suffix pairs that
+// form the default-deny guard rails behind every admin route.
 func TestEndpointCapabilitiesMatchPython(t *testing.T) {
 	fixture := loadAccessFixture(t)
 	if len(fixture.Endpoints) == 0 {

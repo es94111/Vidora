@@ -9,7 +9,7 @@
  * the container, the note keeps the legacy sentences, and a failed submit keeps
  * the selections for a retry (快照可重試).
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, type Pinia } from "pinia";
 import "../../../frontend/src/captions";
@@ -75,6 +75,58 @@ const staleReading: ReadingInfo = {
   invalidFormatKinds: ["summary_full_zh"],
 };
 
+type FakeUtterance = {
+  text: string;
+  lang: string;
+  rate: number;
+  voice: SpeechSynthesisVoice | null;
+};
+
+class FakeSpeechUtterance implements FakeUtterance {
+  lang = "";
+  rate = 1;
+  voice: SpeechSynthesisVoice | null = null;
+
+  constructor(public text: string) {}
+}
+
+class FakeSpeechSynthesis extends EventTarget {
+  voices: SpeechSynthesisVoice[] = [];
+  utterances: FakeUtterance[] = [];
+  cancelCalls = 0;
+  pauseCalls = 0;
+  resumeCalls = 0;
+
+  getVoices(): SpeechSynthesisVoice[] {
+    return this.voices;
+  }
+
+  speak(utterance: SpeechSynthesisUtterance): void {
+    this.utterances.push(utterance as unknown as FakeUtterance);
+  }
+
+  cancel(): void {
+    this.cancelCalls += 1;
+  }
+
+  pause(): void {
+    this.pauseCalls += 1;
+  }
+
+  resume(): void {
+    this.resumeCalls += 1;
+  }
+}
+
+function speechVoice(name: string, lang: string, voiceURI: string): SpeechSynthesisVoice {
+  return { name, lang, voiceURI, default: false, localService: true };
+}
+
+function installSpeechApi(synthesis: FakeSpeechSynthesis): void {
+  vi.stubGlobal("speechSynthesis", synthesis);
+  vi.stubGlobal("SpeechSynthesisUtterance", FakeSpeechUtterance);
+}
+
 beforeEach(() => {
   setCaptionsApiLoader(async () => undefined);
   pinia = createPinia();
@@ -84,6 +136,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setCaptionsApiLoader(null);
+  vi.unstubAllGlobals();
   document.body.innerHTML = "";
 });
 
@@ -221,5 +274,87 @@ describe("C11 — 匯出／內嵌語言與格式選單", () => {
     expect(captionOutputNote("clip.mp4", "srt", "none", "export")).toContain("這個容器只能輸出 SRT，ASS 樣式不會保留。");
     expect(captionOutputNote("clip.mp4", "ass", null, "export")).toContain("ASS 不適用於這個容器，會改用 SRT。");
     expect(captionOutputNote("clip.mkv", "srt", "none", "embed")).toContain("畫面字幕目前設為「無」，這裡的語言選擇只影響輸出檔。");
+  });
+});
+
+describe("語音朗讀控制", () => {
+  it("shows an unsupported status without the voice or rate selectors", async () => {
+    vi.stubGlobal("speechSynthesis", undefined);
+    vi.stubGlobal("SpeechSynthesisUtterance", undefined);
+    const { wrapper } = await mountReading(staleReading);
+    try {
+      expect(wrapper.get("[data-testid='reading-speech']").attributes("role")).toBe("group");
+      expect(wrapper.get("[data-testid='reading-speech-toggle']").element).toHaveProperty("disabled", true);
+      expect(wrapper.get("[data-testid='reading-speech-status']").text()).toBe("此瀏覽器不支援語音朗讀。");
+      expect(wrapper.find("[data-testid='reading-speech-voice']").exists()).toBe(false);
+      expect(wrapper.find("[data-testid='reading-speech-rate']").exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("starts, pauses, resumes, stops, and applies explicit voice and rate choices", async () => {
+    const synthesis = new FakeSpeechSynthesis();
+    const traditional = speechVoice("繁體中文", "zh-TW", "zh-tw");
+    const english = speechVoice("English", "en-US", "en-us");
+    synthesis.voices = [traditional, english];
+    installSpeechApi(synthesis);
+    const { wrapper } = await mountReading(staleReading);
+    try {
+      const toggle = wrapper.get("[data-testid='reading-speech-toggle']");
+      const stop = wrapper.get("[data-testid='reading-speech-stop']");
+      const voiceSelect = wrapper.get("[data-testid='reading-speech-voice']");
+      const rateSelect = wrapper.get("[data-testid='reading-speech-rate']");
+      expect(wrapper.get("[data-testid='reading-speech']").attributes("role")).toBe("group");
+      expect(toggle.text()).toBe("開始朗讀");
+      expect((toggle.element as HTMLButtonElement).disabled).toBe(false);
+      expect((stop.element as HTMLButtonElement).disabled).toBe(true);
+      expect(voiceSelect.findAll("option").map((option) => option.text())).toEqual([
+        "自動（zh-TW）",
+        "繁體中文（zh-TW）",
+        "English（en-US）",
+      ]);
+      expect(rateSelect.findAll("option").map((option) => option.text())).toEqual([
+        "0.75×", "1×", "1.25×", "1.5×", "2×",
+      ]);
+
+      await toggle.trigger("click");
+      expect(synthesis.utterances).toHaveLength(1);
+      expect(synthesis.utterances[0]).toMatchObject({
+        text: "這是簡介。",
+        lang: "zh-TW",
+        voice: traditional,
+      });
+      expect(toggle.text()).toBe("暫停");
+      expect((stop.element as HTMLButtonElement).disabled).toBe(false);
+      expect((voiceSelect.element as HTMLSelectElement).disabled).toBe(true);
+      expect((rateSelect.element as HTMLSelectElement).disabled).toBe(true);
+
+      await toggle.trigger("click");
+      expect(synthesis.pauseCalls).toBe(1);
+      expect(toggle.text()).toBe("繼續朗讀");
+      await toggle.trigger("click");
+      expect(synthesis.resumeCalls).toBe(1);
+      expect(toggle.text()).toBe("暫停");
+      await stop.trigger("click");
+      expect(synthesis.cancelCalls).toBe(1);
+      expect(toggle.text()).toBe("開始朗讀");
+      expect((stop.element as HTMLButtonElement).disabled).toBe(true);
+      expect((voiceSelect.element as HTMLSelectElement).disabled).toBe(false);
+      expect((rateSelect.element as HTMLSelectElement).disabled).toBe(false);
+
+      await voiceSelect.setValue(english.voiceURI);
+      await rateSelect.setValue("1.5");
+      await toggle.trigger("click");
+      expect(synthesis.utterances).toHaveLength(2);
+      expect(synthesis.utterances[1]).toMatchObject({
+        text: "這是簡介。",
+        lang: "zh-TW",
+        rate: 1.5,
+        voice: english,
+      });
+    } finally {
+      wrapper.unmount();
+    }
   });
 });

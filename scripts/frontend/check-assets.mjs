@@ -29,6 +29,7 @@ const manifestPath = join(stagingDir, ".vite", "manifest.json");
 export const ASSET_URL_PREFIX = "/static/vue/";
 const ALLOWED_PLACEHOLDERS = ["__VIDORA_APP_REVISION__", "__VIDORA_VERSION__"];
 const PAGE_NAMES = ["home", "index", "login", "share-login", "history", "share", "admin"];
+const FAVICON_SOURCE = join(root, "static", "favicon.svg");
 const ALLOWED_TOP_LEVEL = new Set(["pages", "assets", ".vite"]);
 const DEV_MARKERS = [
   "@vite/client",
@@ -74,6 +75,8 @@ export function validateStaging() {
 
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   const referenced = new Set();
+  const faviconUrls = new Map();
+  const expectedFavicon = readFileSync(FAVICON_SOURCE);
   for (const [key, value] of Object.entries(manifest)) {
     if (typeof value !== "object" || value === null || typeof value.file !== "string") {
       errors.push(`manifest entry "${key}" must be an object with a string "file"`);
@@ -160,6 +163,38 @@ export function validateStaging() {
     }
 
     if (isHtml) {
+      const pageName = rel.match(/^pages\/([^/]+)\.html$/)?.[1];
+      if (pageName !== undefined && PAGE_NAMES.includes(pageName)) {
+        const iconLinks = [...text.matchAll(/<link\b[^>]*>/gi)]
+          .map(([tag]) => tag)
+          .filter((tag) => /\brel=["']icon["']/i.test(tag));
+        if (iconLinks.length !== 1) {
+          errors.push(`${rel}: expected exactly one favicon link, found ${iconLinks.length}`);
+        } else {
+          const iconLink = iconLinks[0];
+          const type = /\btype=["']([^"']+)["']/i.exec(iconLink)?.[1];
+          if (type?.toLowerCase() !== "image/svg+xml") {
+            errors.push(`${rel}: favicon link must declare type="image/svg+xml"`);
+          }
+          const href = /\bhref=["']([^"']+)["']/i.exec(iconLink)?.[1];
+          if (href === undefined) {
+            errors.push(`${rel}: favicon link is missing href`);
+          } else if (!href.startsWith(ASSET_URL_PREFIX)) {
+            errors.push(`${rel}: favicon must be an external ${ASSET_URL_PREFIX} asset, not ${href}`);
+          } else {
+            faviconUrls.set(pageName, href);
+            const target = href.slice(ASSET_URL_PREFIX.length).split(/[?#]/)[0];
+            const normalized = safeStagingPath(target, errors, `${rel} favicon`);
+            if (normalized !== null) {
+              const faviconPath = join(stagingDir, ...normalized.split("/"));
+              if (existsSync(faviconPath) && !readFileSync(faviconPath).equals(expectedFavicon)) {
+                errors.push(`${rel}: emitted favicon does not match ${relative(root, FAVICON_SOURCE)}`);
+              }
+            }
+          }
+        }
+      }
+
       for (const match of text.matchAll(/(?:src|href)="([^"]+)"/g)) {
         const url = match[1];
         if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) {
@@ -207,6 +242,13 @@ export function validateStaging() {
         }
       }
     }
+  }
+
+  if (faviconUrls.size !== PAGE_NAMES.length) {
+    errors.push(`expected favicon links in all ${PAGE_NAMES.length} Vue page shells, found ${faviconUrls.size}`);
+  }
+  if (new Set(faviconUrls.values()).size > 1) {
+    errors.push("all Vue page shells must reference the same favicon asset");
   }
 
   return errors;

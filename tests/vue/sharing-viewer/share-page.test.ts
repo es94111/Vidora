@@ -229,6 +229,18 @@ describe("S12 — opening the page is not a watch", () => {
   });
 });
 
+describe("share page chapters host", () => {
+  it("mounts exactly one classic chapters host, inside the dock panel", async () => {
+    stubFetch({}, null);
+    const wrapper = mount(SharePage, { attachTo: document.body, global: { stubs: { teleport: true } } });
+    wrappers.push(wrapper);
+    await settle();
+    const roots = document.querySelectorAll('[data-testid="player-chapters-root"]');
+    expect(roots.length).toBe(1);
+    expect(roots[0]?.closest('[data-testid="share-chapters-panel"]')).not.toBeNull();
+  });
+});
+
 describe("ShareAskPanel standalone rendering", () => {
   it("renders the legacy form copy verbatim", () => {
     const frame = fakeFrameControl();

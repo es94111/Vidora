@@ -21,6 +21,7 @@ export const JOB_KIND_LABELS: Readonly<Record<string, string>> = {
   refetch: "重新取得影片",
   export: "輸出字幕影片",
   embed: "字幕副本影片",
+  "audio-export": "匯出音訊",
 };
 
 export const JOB_STATUS_LABELS: Readonly<Record<string, string>> = {

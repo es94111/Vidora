@@ -283,6 +283,30 @@ func (s *Server) adminGet(r *http.Request, suffix string, query map[string]strin
 		return http.StatusOK, result, nil
 	case "health":
 		return adminResult(service.Health(ctx, admin.HealthOptions{}))
+	case "feedback":
+		if s.admin == nil || s.admin.Store == nil {
+			return 0, nil, admin.New(http.StatusServiceUnavailable, adminNotReadyMessage)
+		}
+		limit, offset := 25, 0
+		if raw, exists := query["limit"]; exists {
+			parsed, err := strconv.Atoi(raw)
+			if err != nil || parsed < 1 || parsed > 100 {
+				return 0, nil, admin.New(http.StatusBadRequest, "limit 必須介於 1 到 100。")
+			}
+			limit = parsed
+		}
+		if raw, exists := query["offset"]; exists {
+			parsed, err := strconv.Atoi(raw)
+			if err != nil || parsed < 0 {
+				return 0, nil, admin.New(http.StatusBadRequest, "offset 必須是非負整數。")
+			}
+			offset = parsed
+		}
+		items, total, err := s.admin.Store.ListProblemReports(ctx, limit, offset)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset}, nil
 	case "retention":
 		return adminResult(service.Retention(ctx))
 	case "login-rate-limit":

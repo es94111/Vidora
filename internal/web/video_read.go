@@ -42,6 +42,11 @@ func (s *Server) videoGet(w http.ResponseWriter, r *http.Request, videoID string
 			s.apiVideoJob(w, r, videoID)
 			return
 		}
+	case "notes":
+		if len(segments) == 1 {
+			s.apiVideoNotes(w, r, videoID)
+			return
+		}
 	case "subtitle-revisions":
 		switch len(segments) {
 		case 1:

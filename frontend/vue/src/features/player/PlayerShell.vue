@@ -67,6 +67,8 @@ const props = defineProps({
   watchTarget: { type: Object as PropType<WatchTarget | null>, default: null },
   /** Periphery slot gate: toggling must not touch the media node (X09). */
   showPeriphery: { type: Boolean, default: true },
+  /** Gate for the fallback classic chapters host; consumers with their own chapters UI turn it off. */
+  showChaptersHost: { type: Boolean, default: true },
   /** Dialog guard for the keyboard subset (legacy `anyDialogOpen`). */
   isDialogOpen: { type: Function as PropType<(() => boolean) | null>, default: null },
   /** Engine loader / global seams for tests. */
@@ -310,6 +312,7 @@ defineExpose({
     />
     <slot name="chapters">
       <ChaptersHost
+        v-if="showChaptersHost"
         ref="chaptersHost"
         :player="playerEl"
         :request="chaptersRequest"

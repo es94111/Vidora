@@ -25,6 +25,13 @@ const (
 // videoPut serves PUT below /api/videos/{id}/.
 func (s *Server) videoPut(w http.ResponseWriter, r *http.Request, videoID string, segments []string) {
 	switch segments[0] {
+	case "notes":
+		if len(segments) == 2 {
+			if noteID, ok := numericPath(segments[1]); ok {
+				s.apiUpdateVideoNote(w, r, videoID, noteID)
+				return
+			}
+		}
 	case "language":
 		if len(segments) == 1 {
 			s.apiUpdateLanguage(w, r, videoID)
@@ -72,6 +79,11 @@ func (s *Server) videoPut(w http.ResponseWriter, r *http.Request, videoID string
 // videoPost serves POST below /api/videos/{id}/.
 func (s *Server) videoPost(w http.ResponseWriter, r *http.Request, videoID string, segments []string) {
 	switch segments[0] {
+	case "notes":
+		if len(segments) == 1 {
+			s.apiCreateVideoNote(w, r, videoID)
+			return
+		}
 	case "subtitles":
 		if len(segments) == 2 && segments[1] == "preview" {
 			s.apiSubtitleBatch(w, r, videoID, true)
@@ -658,6 +670,12 @@ func stripBOM(text string) string {
 
 // videoDelete serves DELETE below /api/videos/{id}/.
 func (s *Server) videoDelete(w http.ResponseWriter, r *http.Request, videoID string, segments []string) {
+	if len(segments) == 2 && segments[0] == "notes" {
+		if noteID, ok := numericPath(segments[1]); ok {
+			s.apiDeleteVideoNote(w, r, videoID, noteID)
+			return
+		}
+	}
 	if segments[0] == "uploads" && len(segments) == 2 {
 		s.apiCancelUpload(w, r, videoID, segments[1])
 		return

@@ -31,6 +31,7 @@ import {
 import BaseDialog from "../../components/BaseDialog.vue";
 import CaptionOutputDialog from "./CaptionOutputDialog.vue";
 import { parseReadingBlocks, type InlineNode } from "./readingMarkdown";
+import { READING_SPEECH_RATES, readingSpeechText, useReadingSpeech } from "./readingSpeech";
 import {
   CAPTION_OUTPUT_MODES,
   READING_COPY,
@@ -56,6 +57,39 @@ const blocks = computed(() => parseReadingBlocks(
   reading.activeBody,
   readingKindUsesMarkdown(reading.activeKind),
 ));
+const speechText = computed(() => readingSpeechText(
+  reading.activeBody,
+  readingKindUsesMarkdown(reading.activeKind),
+));
+const speechKind = computed(() => reading.activeKind);
+const speechScope = computed(() => reading.videoId);
+const {
+  supported: speechSupported,
+  voices: speechVoices,
+  voiceURI: speechVoiceURI,
+  rate: speechRate,
+  state: speechState,
+  textLanguage: speechTextLanguage,
+  canSpeak: speechCanSpeak,
+  isActive: speechActive,
+  statusText: speechStatusText,
+  start: startSpeech,
+  pause: pauseSpeech,
+  resume: resumeSpeech,
+  stop: stopSpeech,
+  setVoice: setSpeechVoice,
+  setRate: setSpeechRate,
+} = useReadingSpeech(speechText, speechKind, speechScope);
+
+function onSpeechVoiceChange(event: Event): void {
+  const target = event.target;
+  if (target instanceof HTMLSelectElement) setSpeechVoice(target.value);
+}
+
+function onSpeechRateChange(event: Event): void {
+  const target = event.target;
+  if (target instanceof HTMLSelectElement) setSpeechRate(Number(target.value));
+}
 
 /** app.ts:4257-4262 — generate needs subtitles + the AI key. */
 const canGenerate = computed(() =>
@@ -159,6 +193,36 @@ function bundleHref(kind: "all" | "text" | "captions"): string {
         {{ READING_COPY.generate }}
       </button>
     </div>
+    <section class="reading-speech" role="group" aria-label="語音朗讀" data-testid="reading-speech">
+      <div class="reading-speech-toolbar">
+        <div class="reading-speech-actions">
+          <button
+            class="small-primary"
+            type="button"
+            data-testid="reading-speech-toggle"
+            :disabled="!speechCanSpeak"
+            @click="speechState === 'speaking' ? pauseSpeech() : speechState === 'paused' ? resumeSpeech() : startSpeech()"
+          >{{ speechState === "speaking" ? "暫停" : speechState === "paused" ? "繼續朗讀" : "開始朗讀" }}</button>
+          <button class="outline-button" type="button" data-testid="reading-speech-stop" :disabled="!speechActive" @click="stopSpeech">停止</button>
+        </div>
+        <p class="reading-speech-status" role="status" aria-live="polite" data-testid="reading-speech-status">{{ speechStatusText }}</p>
+      </div>
+      <div v-if="speechSupported" class="reading-speech-options">
+        <label class="reading-speech-option" for="readingSpeechVoice">
+          <span>語音</span>
+          <select id="readingSpeechVoice" data-testid="reading-speech-voice" :value="speechVoiceURI" :disabled="speechActive || !speechCanSpeak" @change="onSpeechVoiceChange">
+            <option value="">自動（{{ speechTextLanguage }}）</option>
+            <option v-for="voice in speechVoices" :key="voice.voiceURI" :value="voice.voiceURI">{{ voice.name }}（{{ voice.lang }}）</option>
+          </select>
+        </label>
+        <label class="reading-speech-option" for="readingSpeechRate">
+          <span>速度</span>
+          <select id="readingSpeechRate" data-testid="reading-speech-rate" :value="speechRate" :disabled="speechActive || !speechCanSpeak" @change="onSpeechRateChange">
+            <option v-for="value in READING_SPEECH_RATES" :key="value" :value="value">{{ value }}×</option>
+          </select>
+        </label>
+      </div>
+    </section>
     <nav class="reading-tabs" aria-label="摘要與逐字稿類型" role="tablist">
       <button
         v-for="kind in visibleKinds"
@@ -239,3 +303,72 @@ function bundleHref(kind: "all" | "text" | "captions"): string {
     </BaseDialog>
   </section>
 </template>
+
+<style scoped>
+.reading-speech {
+  display: grid;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-3);
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel);
+}
+
+.reading-speech-toolbar,
+.reading-speech-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.reading-speech-toolbar {
+  justify-content: space-between;
+}
+
+.reading-speech-status {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+.reading-speech-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3);
+}
+
+.reading-speech-option {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.reading-speech-option select {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--h-control-sm);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-13);
+}
+
+.reading-speech-option select:disabled {
+  color: var(--text-disabled);
+  cursor: not-allowed;
+}
+
+@media (max-width: 520px) {
+  .reading-speech-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+</style>

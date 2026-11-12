@@ -27,6 +27,7 @@ import {
   decodeBudgetsData,
   decodeCostsData,
   decodeErrorRow,
+  decodeFeedbackRow,
   decodeGDriveStatus,
   decodeHealthData,
   decodeJobLogRow,
@@ -61,6 +62,7 @@ import {
   type AdminBudgetsData,
   type AdminCostsData,
   type AdminErrorRow,
+  type AdminFeedbackRow,
   type AdminGDriveStatus,
   type AdminHealthData,
   type AdminJobLogRow,
@@ -277,6 +279,7 @@ export type AdminSectionResult =
   | { kind: "usage"; data: AdminListPayload<AdminUsageGroup> }
   | { kind: "activity"; data: AdminListPayload<AdminActivityRow> }
   | { kind: "errors"; data: AdminListPayload<AdminErrorRow> }
+  | { kind: "feedback"; data: AdminListPayload<AdminFeedbackRow> }
   | { kind: "audit"; data: AdminListPayload<AdminAuditRow> }
   | { kind: "jobs"; data: AdminListPayload<AdminJobRow> }
   | { kind: "alerts"; data: AdminListPayload<AdminAlertRow> }
@@ -353,6 +356,8 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
         return { kind: "activity", data: await readList("/api/admin/activity" + listQueryString(query), decodeActivityRow, signal) };
       case "errors":
         return { kind: "errors", data: await readList("/api/admin/errors" + listQueryString(query), decodeErrorRow, signal) };
+      case "feedback":
+        return { kind: "feedback", data: await readList("/api/admin/feedback" + listQueryString(query), decodeFeedbackRow, signal) };
       case "audit":
         return { kind: "audit", data: await readList("/api/admin/audit" + listQueryString(query), decodeAuditRow, signal) };
       case "jobs":

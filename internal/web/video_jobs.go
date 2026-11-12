@@ -963,18 +963,28 @@ func (s *Server) apiServeExport(w http.ResponseWriter, r *http.Request, videoID,
 		s.writeError(w, http.StatusNotFound, "找不到這個輸出檔案。")
 		return
 	}
-	suffix := filepath.Ext(textValue(asset["storage_key"]))
+	suffix := strings.ToLower(filepath.Ext(textValue(asset["storage_key"])))
 	if suffix == "" {
 		suffix = ".mp4"
 	}
 	mimeType := textValue(asset["mime_type"])
-	if mimeType == "" {
-		mimeType = "video/mp4"
+	label := "-字幕"
+	switch suffix {
+	case ".mp3":
+		mimeType = "audio/mpeg"
+		label = audioExportFilenameLabel
+	case ".m4a":
+		mimeType = "audio/mp4"
+		label = audioExportFilenameLabel
+	default:
+		if mimeType == "" {
+			mimeType = "video/mp4"
+		}
 	}
 	media.ServeObject(w, r, s.mediaStorage(), media.ServeOptions{
 		Key:      textValue(asset["storage_key"]),
 		MimeType: mimeType,
-		Filename: safeFilename(textValue(video["title"]) + "-字幕" + suffix),
+		Filename: safeFilename(textValue(video["title"]) + label + suffix),
 		ErrorWriter: func(w http.ResponseWriter, status int, message string) {
 			s.writeError(w, status, message)
 		},

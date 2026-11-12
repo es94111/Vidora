@@ -71,6 +71,16 @@ describe("W09 write-domain wire bodies (legacy JSON keys verbatim)", () => {
     expect(body.operations[4]).toEqual({ type: "split_long" });
   });
 
+  it("video tag updates carry the legacy tags array", async () => {
+    const { calls, client } = recordingClient();
+    await client.updateVideo("v1", { tags: ["ml", "go"] }).catch(() => null);
+    expect(calls[0]).toMatchObject({
+      method: "PUT",
+      url: "/api/videos/v1",
+      body: { tags: ["ml", "go"] },
+    });
+  });
+
   it("cue writes carry start_ms/end_ms, cue_ids and split_at_ms", async () => {
     const { calls, client } = recordingClient();
     await client.updateTranslationCue("v1", "cue-1", { startMs: 1000, endMs: 2000, text: "字幕" }).catch(() => null);

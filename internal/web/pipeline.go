@@ -38,7 +38,7 @@ import (
 var jobSteps = map[string]bool{
 	"pipeline": true, "refetch": true, "transcribe": true, "translate": true,
 	"translate_preview": true, "summarize": true, "chapters": true,
-	"ai_correct": true, "export": true, "embed": true,
+	"ai_correct": true, "export": true, "embed": true, "audio-export": true,
 }
 
 // jobStepWindows are the progress ranges JOB_STEP_WINDOWS declares.
@@ -110,6 +110,8 @@ func jobStepSequence(kind string) ([]string, bool) {
 		return []string{"render"}, true
 	case "embed":
 		return []string{"embed"}, true
+	case "audio-export":
+		return []string{"audio-export"}, true
 	}
 	return nil, false
 }
@@ -125,6 +127,7 @@ func (s *Server) jobStepHandlers() map[string]func(context.Context, *jobs.Contex
 		"assets":             s.jobStepAssets,
 		"render":             s.jobStepRender,
 		"embed":              s.jobStepEmbed,
+		"audio-export":       s.jobStepAudioExport,
 		"chapters":           s.chaptersJob,
 		"automatic_chapters": s.jobStepAutomaticChapters,
 	}

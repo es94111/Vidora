@@ -340,6 +340,41 @@ func (s *Server) apiCreateVideoJob(w http.ResponseWriter, r *http.Request, video
 	}
 	ctx := r.Context()
 	params := map[string]any{}
+	if kind == "audio-export" {
+		for key := range body {
+			if key != "kind" && key != "format" {
+				s.writeError(w, http.StatusBadRequest, messageAudioExportBadFields)
+				return
+			}
+		}
+		if _, hasQueryFormat := query["format"]; hasQueryFormat {
+			s.writeError(w, http.StatusBadRequest, messageAudioExportBadFields)
+			return
+		}
+		rawFormat, present := body["format"]
+		if !present || rawFormat == nil || textValue(rawFormat) == "" {
+			s.writeError(w, http.StatusBadRequest, messageAudioExportFormatMissing)
+			return
+		}
+		format, ok := rawFormat.(string)
+		if !ok {
+			s.writeError(w, http.StatusBadRequest, messageAudioExportBadFormat)
+			return
+		}
+		if _, ok := audioExportFormatFor(format); !ok {
+			s.writeError(w, http.StatusBadRequest, messageAudioExportBadFormat)
+			return
+		}
+		if !speech.HasFFmpeg() {
+			s.writeError(w, http.StatusServiceUnavailable, messageAudioExportNeedsFFmpeg)
+			return
+		}
+		if !speech.HasFFprobe() {
+			s.writeError(w, http.StatusServiceUnavailable, messageAudioExportNeedsFFprobe)
+			return
+		}
+		params["format"] = format
+	}
 	if kind == "export" || kind == "embed" {
 		segments, err := s.store.ListSegments(ctx, videoID, &owner)
 		if err != nil {
