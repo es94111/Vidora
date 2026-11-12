@@ -152,6 +152,7 @@ const editor: Ref<EditorState | null> = ref(null);
 const keyRows: Ref<AdminKeyRow[]> = ref([]);
 const serviceRowsForBackup: Ref<AdminServiceRow[]> = ref([]);
 let modelGeneration = 0;
+let savePending = false;
 
 function snapshot(state: EditorState): string {
   // Temporary key snapshotted as presence only (X16).
@@ -383,9 +384,8 @@ function closeEditor(): void {
 
 async function save(): Promise<void> {
   const state = editor.value;
-  if (!state || editorBusy.value) return;
-  editorBusy.value = true;
-  store.guards.editorBusy = true;
+  if (!state || editorBusy.value || savePending) return;
+  savePending = true;
   editorError.value = "";
   try {
     validateApiEndpoint(state.baseUrl.trim());
@@ -398,6 +398,8 @@ async function save(): Promise<void> {
       );
       if (!accepted) return;
     }
+    editorBusy.value = true;
+    store.guards.editorBusy = true;
     await ui.api.saveService(state.service, {
       name: state.name.trim(),
       kind: state.kind,
@@ -421,6 +423,7 @@ async function save(): Promise<void> {
   } catch (cause) {
     editorError.value = cause instanceof Error ? cause.message : "操作失敗（未知錯誤），請重新整理後重試。";
   } finally {
+    savePending = false;
     clearTemporaryKey();
     editorBusy.value = false;
     store.guards.editorBusy = false;
