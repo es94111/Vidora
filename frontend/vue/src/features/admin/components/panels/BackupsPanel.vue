@@ -113,10 +113,12 @@ type EditorKind = "settings" | "upload" | "restore";
 const editorKind: Ref<EditorKind | null> = ref(null);
 const editorBusy = ref(false);
 const editorError: Ref<string> = ref("");
+const settingsBaseline = ref("");
 
 function closeEditor(): void {
   editorKind.value = null;
   editorError.value = "";
+  settingsBaseline.value = "";
   store.guards.editorOpen = false;
   clearUploadInput();
   restoreTarget.value = null;
@@ -124,8 +126,23 @@ function closeEditor(): void {
   restoreAck.value = false;
 }
 
+function editorDirty(): boolean {
+  if (editorKind.value === "settings") return JSON.stringify(settingsForm.value) !== settingsBaseline.value;
+  if (editorKind.value === "upload") return uploadBlob.value !== null;
+  if (editorKind.value === "restore") return restoreConfirm.value !== "" || restoreAck.value;
+  return false;
+}
+
 async function requestClose(): Promise<void> {
   if (editorBusy.value) return;
+  if (editorDirty()) {
+    const accepted = await ui.confirm.confirm(
+      "放棄尚未儲存的變更？",
+      "關閉後將捨棄目前輸入的備份設定、已選取的檔案或還原確認。",
+      "放棄變更",
+    );
+    if (!accepted) return;
+  }
   closeEditor();
 }
 
@@ -146,6 +163,7 @@ async function openSettings(): Promise<void> {
       retain: loaded.retainCount === null ? "" : String(loaded.retainCount),
       maxGib: Number(maxGib.toFixed(4)).toString(),
     };
+    settingsBaseline.value = JSON.stringify(settingsForm.value);
     editorKind.value = "settings";
     editorError.value = "";
     store.guards.editorOpen = true;
