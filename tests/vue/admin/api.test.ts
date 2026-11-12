@@ -4,6 +4,7 @@ import type { Transport, TransportRequest, TransportResult } from "@/api/transpo
 import { createHttpError, isApiError } from "@/api/errors";
 import { createAdminApi, USAGE_NO_VIDEO } from "@/features/admin/api";
 import { updateInstallBody } from "@/features/admin/panel";
+import { decodeActionResult, decodeBudgetsData, decodeUserRow } from "@/features/admin/types";
 import type { AdminUpdateStatus } from "@/features/admin/types";
 
 // 行為等價：舊 admin.ts / admin-operations.ts / admin-updates.ts 的端點、
@@ -32,6 +33,29 @@ const ok = (body: unknown = {}): TransportResult => ({ status: 200, body });
 
 const list = (items: unknown[], total = items.length): unknown => ({
   items, total, limit: 25, offset: 0,
+});
+
+describe("admin response decoders", () => {
+  it("uses the email primary key when a user row has no id field", () => {
+    expect(decodeUserRow({ email: "person@example.test" })?.id).toBe("person@example.test");
+  });
+
+  it("preserves budget percentages as decimal strings", () => {
+    expect(decodeBudgetsData({ global_usd: null, per_owner_usd: {}, warn_percent: "12.5" })).toEqual({
+      globalUsd: null,
+      perOwnerUsd: {},
+      warnPercent: "12.5",
+    });
+  });
+
+  it("decodes both backup deletion flags and retention deletion counts", () => {
+    expect(decodeActionResult({ deleted: true }).deleted).toBe(true);
+    expect(decodeActionResult({ deleted: { usage: 1, errors: 2, audit: 3 } }).deleted).toEqual({
+      usage: 1,
+      errors: 2,
+      audit: 3,
+    });
+  });
 });
 
 describe("users (M02)", () => {

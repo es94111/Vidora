@@ -160,9 +160,10 @@ export interface AdminUserRow {
 
 export function decodeUserRow(value: unknown): AdminUserRow | null {
   if (!isRecord(value)) return null;
+  const email = str(value.email);
   return {
-    id: str(value.id),
-    email: str(value.email),
+    id: str(value.id) || email,
+    email,
     displayName: optStr(value.display_name),
     source: str(value.source),
     enabled: bool(value.enabled),
@@ -1148,7 +1149,7 @@ export function decodeQualityData(value: unknown): AdminQualityData | null {
 export interface AdminBudgetsData {
   perOwnerUsd: Record<string, string | null> | null;
   globalUsd: string | null;
-  warnPercent: number | null;
+  warnPercent: string | null;
 }
 
 export function decodeBudgetsData(value: unknown): AdminBudgetsData | null {
@@ -1161,7 +1162,7 @@ export function decodeBudgetsData(value: unknown): AdminBudgetsData | null {
   return {
     perOwnerUsd: perOwner,
     globalUsd: optStr(value.global_usd),
-    warnPercent: num(value.warn_percent),
+    warnPercent: optStr(value.warn_percent),
   };
 }
 
@@ -1545,7 +1546,7 @@ export interface AdminActionResult {
   accepted?: boolean;
   total?: number | null;
   backup?: { status: string | null } | null;
-  deleted?: { usage: number | null; errors: number | null; audit: number | null } | null;
+  deleted?: boolean | { usage: number | null; errors: number | null; audit: number | null } | null;
   sync?: AdminSyncResult | null;
   /** Test results (services/{id}/test, test-transcription). */
   ok?: boolean;
@@ -1567,9 +1568,11 @@ export function decodeActionResult(value: unknown): AdminActionResult {
     result.backup = isRecord(value.backup) ? { status: optStr(value.backup.status) } : null;
   }
   if ("deleted" in value) {
-    result.deleted = isRecord(value.deleted)
-      ? { usage: int(value.deleted.usage), errors: int(value.deleted.errors), audit: int(value.deleted.audit) }
-      : null;
+    result.deleted = typeof value.deleted === "boolean"
+      ? value.deleted
+      : isRecord(value.deleted)
+        ? { usage: int(value.deleted.usage), errors: int(value.deleted.errors), audit: int(value.deleted.audit) }
+        : null;
   }
   if ("sync" in value) result.sync = decodeSyncResult(value.sync);
   if ("ok" in value) result.ok = bool(value.ok);
