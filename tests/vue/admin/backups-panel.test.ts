@@ -158,6 +158,7 @@ describe("backup editor discard guard", () => {
     clickButton("取消");
     await flushPromises();
     expect((dialog("#restore-confirm") as HTMLInputElement).value).toBe("RESTORE");
+    expect(acknowledgement?.checked).toBe(true);
     const form = phrase.closest("form");
     expect(form).toBeTruthy();
     form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
