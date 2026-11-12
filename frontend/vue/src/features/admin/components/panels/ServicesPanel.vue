@@ -497,7 +497,6 @@ defineExpose({ create, discardGuard });
       :error="editorError"
       @save="save"
       @request-close="requestClose"
-      @clear-sensitive="clearTemporaryKey"
     >
       <template v-if="editor">
         <div class="form-field">

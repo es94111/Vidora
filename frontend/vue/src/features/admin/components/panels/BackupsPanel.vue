@@ -118,7 +118,10 @@ function closeEditor(): void {
   editorKind.value = null;
   editorError.value = "";
   store.guards.editorOpen = false;
-  uploadFile.value = "";
+  clearUploadInput();
+  restoreTarget.value = null;
+  restoreConfirm.value = "";
+  restoreAck.value = false;
 }
 
 async function requestClose(): Promise<void> {
@@ -395,7 +398,6 @@ defineExpose({ create, discardGuard });
       :error="editorError"
       @save="saveUpload"
       @request-close="requestClose"
-      @clear-sensitive="clearUploadInput"
     >
       <div class="form-field">
         <label for="backup-file">選擇備份封存檔案 (.vdb)</label>
@@ -416,7 +418,6 @@ defineExpose({ create, discardGuard });
       :error="editorError"
       @save="saveRestore"
       @request-close="requestClose"
-      @clear-sensitive="() => { restoreConfirm = ''; restoreAck = false; }"
     >
       <template v-if="restoreTarget">
         <p class="inline-note warning">警告：線上還原將覆蓋目前的資料庫與本機媒體檔案！系統會在還原前自動建立復原點（restore-rollback-*）。若有正在處理中的背景工作（如轉錄或對話），或屏障於 30 秒內無法取得，系統將拒絕還原以防止資料不一致。若還原中途服務停止，下次啟動會自動復原被覆蓋的檔案。</p>

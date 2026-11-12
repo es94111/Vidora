@@ -110,12 +110,6 @@ function closeEditor(): void {
   editorError.value = "";
 }
 
-function clearSensitive(): void {
-  // No server secrets in this form (M03 covers keys); typed input still
-  // clears on close so nothing lingers in a stale component instance (M12).
-  if (editor.value && !editorBusy.value) editor.value.monthlyLimit = "";
-}
-
 async function save(): Promise<void> {
   const state = editor.value;
   if (!state || editorBusy.value) return;
@@ -301,7 +295,6 @@ defineExpose({ create, discardGuard });
       :error="editorError"
       @save="save"
       @request-close="requestClose"
-      @clear-sensitive="clearSensitive"
     >
       <template v-if="editor">
         <div class="form-field">

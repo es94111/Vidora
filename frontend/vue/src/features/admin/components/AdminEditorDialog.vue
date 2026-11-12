@@ -5,10 +5,7 @@
  *
  * - dirty-guard hook: `request-close` is emitted for every close attempt and
  *   the owner decides (BaseDialog contract, G10/X12); Escape never closes
- *   by itself.
- * - sensitive values (password/file fields) are cleared on close via the
- *   `clear-sensitive` emit — the owner resets its own short-lived form state
- *   (M03/M12/X16: values live only in the component, never persisted).
+ *   by itself. Owners clear sensitive values only after accepting the close.
  * - busy state disables every control (save/cancel/close) exactly like
  *   saveEditor, so a double submit cannot fire (M08).
  */
@@ -28,13 +25,11 @@ defineProps<{
 const emit = defineEmits<{
   save: [];
   "request-close": [];
-  "clear-sensitive": [];
 }>();
 
 const formId = `admin-editor-${useId()}`;
 
 function requestClose(): void {
-  emit("clear-sensitive");
   emit("request-close");
 }
 </script>
