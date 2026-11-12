@@ -237,12 +237,44 @@ func TestMAIBatchEmptyReply(t *testing.T) {
 	}
 }
 
+func TestMAIBatchEmptyCombinedPhraseText(t *testing.T) {
+	server, _ := startMAIBatchServer(t, map[string]any{
+		"durationMilliseconds": 840,
+		"combinedPhrases":      []any{map[string]any{"text": ""}},
+		"phrases":              []any{},
+	})
+	result, err := TranscribeAudio(context.Background(), http.DefaultClient,
+		maiBatchProvider(server.URL, "MAI-Transcribe-2"), maiWAV(t, maiFrames(2, true)), "")
+	if err != nil {
+		t.Fatalf("transcribe: %v", err)
+	}
+	if text := pyTextOrEmpty(result["text"]); text != "" {
+		t.Fatalf("text = %q, want empty", text)
+	}
+	segments, ok := result["segments"].([]map[string]any)
+	if !ok || len(segments) != 0 {
+		t.Fatalf("segments = %#v, want empty", result["segments"])
+	}
+}
+
 func TestMAIBatchMissingTranscriptFields(t *testing.T) {
 	server, _ := startMAIBatchServer(t, map[string]any{})
 	_, err := TranscribeAudio(context.Background(), http.DefaultClient,
 		maiBatchProvider(server.URL, "MAI-Transcribe-2"), maiWAV(t, maiFrames(2, true)), "")
 	if err == nil || !strings.Contains(err.Error(), "沒有回傳文字") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestMAIBatchRejectsMalformedEmptyPhrase(t *testing.T) {
+	server, _ := startMAIBatchServer(t, map[string]any{
+		"combinedPhrases": []any{map[string]any{}},
+		"phrases":         []any{},
+	})
+	_, err := TranscribeAudio(context.Background(), http.DefaultClient,
+		maiBatchProvider(server.URL, "MAI-Transcribe-2"), maiWAV(t, maiFrames(2, true)), "")
+	if err == nil || !strings.Contains(err.Error(), "沒有回傳文字") {
+		t.Fatalf("err = %v, want missing-text failure", err)
 	}
 }
 
