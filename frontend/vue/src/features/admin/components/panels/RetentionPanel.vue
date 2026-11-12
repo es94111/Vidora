@@ -103,7 +103,10 @@ function cleanup(): void {
     label: "確認執行",
     destructive: true,
     call: () => ui.api.cleanupRetention(),
-    success: (result) => `清理完成：使用 ${number(result.deleted?.usage)} 筆、錯誤 ${number(result.deleted?.errors)} 筆、稽核 ${number(result.deleted?.audit)} 筆。`,
+    success: (result) => {
+      const deleted = typeof result.deleted === "object" && result.deleted !== null ? result.deleted : null;
+      return `清理完成：使用 ${number(deleted?.usage)} 筆、錯誤 ${number(deleted?.errors)} 筆、稽核 ${number(deleted?.audit)} 筆。`;
+    },
   });
 }
 

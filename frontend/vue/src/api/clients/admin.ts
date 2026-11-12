@@ -52,13 +52,17 @@ export function createAdminClient(options: AdminClientOptions = {}): AdminClient
   ): Promise<T> {
     try {
       return await runOnce(async (inner) => {
+        const method = init.method ?? "GET";
         const headers: Record<string, string> = { ...init.headers };
-        if (init.body !== undefined && headers["Content-Type"] === undefined) headers["Content-Type"] = "application/json";
+        // The admin API rejects every non-GET request without a JSON
+        // Content-Type (HTTP 415), so bodyless mutations still send "{}".
+        const sendsJson = init.rawBody === undefined && (init.body !== undefined || method !== "GET");
+        if (sendsJson && headers["Content-Type"] === undefined) headers["Content-Type"] = "application/json";
         if (init.rawBody !== undefined && headers["Content-Type"] === undefined) headers["Content-Type"] = init.contentType ?? "application/octet-stream";
         const result = await transport.send(path, {
-          method: init.method ?? "GET",
+          method,
           headers: Object.keys(headers).length ? headers : undefined,
-          body: init.rawBody ?? (init.body === undefined ? null : JSON.stringify(init.body)),
+          body: init.rawBody ?? (sendsJson ? JSON.stringify(init.body ?? {}) : null),
           signal: inner,
           responseKind: "json",
         });

@@ -256,7 +256,6 @@ defineExpose({ discardGuard });
       :error="editorError"
       @save="save"
       @request-close="requestClose"
-      @clear-sensitive="() => { if (editor) editor.webhookUrl = ''; }"
     >
       <template v-if="editor">
         <label class="check-field"><input v-model="editor.enabled" type="checkbox" :disabled="editorBusy">啟用通知評估</label>

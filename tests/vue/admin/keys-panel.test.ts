@@ -164,16 +164,20 @@ describe("key secret lifecycle (M03/X16/M12)", () => {
     expect(window.localStorage.length).toBe(0);
   });
 
-  it("a declined dirty-confirm keeps the editor and its input (dirty guard, G10/X12)", async () => {
+  it("a declined dirty-confirm keeps the editor and all input, including the secret (dirty guard, G10/X12)", async () => {
     const { wrapper } = mountKeys({ confirmResult: false });
     await openEditor(wrapper);
     const name = dialog("#key-name") as HTMLInputElement;
     name.value = "改過的名字";
     name.dispatchEvent(new Event("input"));
+    const secret = dialog("#key-secret") as HTMLInputElement;
+    secret.value = "sk-live-KEEP";
+    secret.dispatchEvent(new Event("input"));
     clickButton("取消");
     await flushPromises();
     expect(dialog("#key-name")).toBeTruthy();
     expect((dialog("#key-name") as HTMLInputElement).value).toBe("改過的名字");
+    expect((dialog("#key-secret") as HTMLInputElement).value).toBe("sk-live-KEEP");
   });
 
   it("rotating a key asks for the service-binding confirmation first (M03)", async () => {

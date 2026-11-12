@@ -234,6 +234,41 @@ describe("api/clients admin (no endless resend, X29)", () => {
     expect(result.job).toBeNull();
     expect(log.paths).toEqual(["/api/admin/jobs/j1/cancel"]);
   });
+
+  it("sends a JSON Content-Type on bodyless mutations so the admin API does not answer 415", async () => {
+    const calls: Array<{ input: string; init?: RequestInit }> = [];
+    const fetchImpl: FetchLike = async (input, init) => {
+      calls.push({ input, init });
+      return json({ ok: true });
+    };
+    const client = createAdminClient({
+      transport: createTransport({ fetchImpl }),
+      onUnauthorized: () => { /* noop */ },
+    });
+    const decode = (value: unknown) => (typeof value === "object" && value !== null ? value : null);
+    const contentType = (index: number) => (calls[index]?.init?.headers as Record<string, string> | undefined)?.["Content-Type"];
+
+    await client.mutate("/api/admin/keys/k1", { method: "DELETE" }, decode);
+    await client.mutate("/api/admin/jobs/j1/retry", { method: "POST" }, decode);
+    await client.mutate("/api/admin/retention", { method: "PUT", body: { days: 30 } }, decode);
+    await client.read("/api/admin/overview", decode);
+    await client.mutate("/api/admin/backups/upload", {
+      method: "POST",
+      rawBody: "vdb-bytes",
+      contentType: "application/vnd.vidora.backup",
+    }, decode);
+
+    expect(contentType(0)).toBe("application/json");
+    expect(calls[0]?.init?.body).toBe("{}");
+    expect(contentType(1)).toBe("application/json");
+    expect(calls[1]?.init?.body).toBe("{}");
+    expect(contentType(2)).toBe("application/json");
+    expect(calls[2]?.init?.body).toBe(JSON.stringify({ days: 30 }));
+    expect(contentType(3)).toBeUndefined();
+    expect(calls[3]?.init?.body ?? null).toBeNull();
+    expect(contentType(4)).toBe("application/vnd.vidora.backup");
+    expect(calls[4]?.init?.body).toBe("vdb-bytes");
+  });
 });
 
 describe("api/clients decode-failure classification (G21)", () => {

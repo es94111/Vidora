@@ -202,7 +202,6 @@ defineExpose({ create, discardGuard });
       :error="editorError"
       @save="save"
       @request-close="requestClose"
-      @clear-sensitive="clearSecret"
     >
       <template v-if="editor">
         <div class="form-field">
