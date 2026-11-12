@@ -206,6 +206,17 @@ func (c *Context) Note(ctx context.Context, message string) map[string]any {
 	return c.noteLevel(ctx, message, "info")
 }
 
+// Diagnostic appends a larger admin-only event that owner-scoped job logs hide.
+func (c *Context) Diagnostic(ctx context.Context, message string) map[string]any {
+	event, err := c.Service.store().AddJobEvent(ctx, c.JobID, store.Redact(message),
+		store.JobEventLevelDiagnostic, c.Step, store.MaxJobDetailBytes)
+	if err != nil {
+		c.logf("Vidora job %s diagnostic log failed: %v", c.JobID, err)
+		return nil
+	}
+	return event
+}
+
 func (c *Context) noteLevel(ctx context.Context, message, level string) map[string]any {
 	event, err := c.Service.store().AddJobEvent(ctx, c.JobID, store.Redact(message), level, c.Step, store.MaxJobEventBytes)
 	if err != nil {

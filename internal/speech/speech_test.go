@@ -297,6 +297,27 @@ func TestTranscribeVideo(t *testing.T) {
 		}
 	})
 
+	t.Run("empty transcription completes the clip without retrying", func(t *testing.T) {
+		attempts := 0
+		completed := 0
+		single := deps(func(path, _ string) (any, error) {
+			attempts++
+			return map[string]any{"text": "", "language": "", "segments": []map[string]any{}}, nil
+		})
+		single.Ranges = func(float64) ([]speech.Range, error) { return clips[:1], nil }
+		segments, detected, err := speech.TranscribeVideo(single, speech.TranscribeOptions{
+			MaxRetries:     2,
+			OnClipComplete: func(_ int, _, _ float64, _ speech.ClipResult) { completed++ },
+		})
+		if err != nil {
+			t.Fatalf("transcribe: %v", err)
+		}
+		if attempts != 1 || completed != 1 || len(segments) != 0 || detected != "" {
+			t.Fatalf("attempts = %d, completed = %d, segments = %v, detected = %q",
+				attempts, completed, segments, detected)
+		}
+	})
+
 	t.Run("retries then reports the clip error", func(t *testing.T) {
 		attempts := 0
 		retries := 0

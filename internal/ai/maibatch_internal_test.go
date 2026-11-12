@@ -211,12 +211,34 @@ func TestMAIBatchUnsupportedLanguage(t *testing.T) {
 	}
 }
 
-// TestMAIBatchEmptyReply reports a reply without any text, which is what a
-// silent clip looks like.
+// TestMAIBatchEmptyReply treats explicit empty phrase lists as a successful
+// no-speech result, so a quiet clip does not fail the whole pipeline.
 func TestMAIBatchEmptyReply(t *testing.T) {
 	server, _ := startMAIBatchServer(t, map[string]any{
 		"durationMilliseconds": 200, "combinedPhrases": []any{}, "phrases": []any{},
 	})
+	var observed map[string]any
+	result, err := TranscribeAudioWithObserver(context.Background(), http.DefaultClient,
+		maiBatchProvider(server.URL, "MAI-Transcribe-2"), maiWAV(t, maiFrames(2, true)), "",
+		func(response map[string]any) { observed = response })
+	if err != nil {
+		t.Fatalf("transcribe: %v", err)
+	}
+	if text := pyTextOrEmpty(result["text"]); text != "" {
+		t.Fatalf("text = %q, want empty", text)
+	}
+	segments, ok := result["segments"].([]map[string]any)
+	if !ok || len(segments) != 0 {
+		t.Fatalf("segments = %#v, want empty", result["segments"])
+	}
+	phrases, ok := observed["phrases"].([]any)
+	if !ok || len(phrases) != 0 || observed["durationMilliseconds"] != float64(200) {
+		t.Fatalf("observed MAI reply = %#v", observed)
+	}
+}
+
+func TestMAIBatchMissingTranscriptFields(t *testing.T) {
+	server, _ := startMAIBatchServer(t, map[string]any{})
 	_, err := TranscribeAudio(context.Background(), http.DefaultClient,
 		maiBatchProvider(server.URL, "MAI-Transcribe-2"), maiWAV(t, maiFrames(2, true)), "")
 	if err == nil || !strings.Contains(err.Error(), "沒有回傳文字") {

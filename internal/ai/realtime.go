@@ -49,7 +49,8 @@ type maiSendResult struct {
 // maiRealtimeTranscribe streams one clip through the MAI Realtime API and
 // assembles its transcript, trying each candidate URL and retrying on a 404 so
 // a proxy that mounts the API under a prefix is still found.
-func maiRealtimeTranscribe(ctx context.Context, provider Provider, audioPath, language string) (map[string]any, error) {
+func maiRealtimeTranscribe(ctx context.Context, provider Provider, audioPath, language string,
+	observer TranscriptionResponseObserver) (map[string]any, error) {
 	model := strings.TrimSpace(provider.Model)
 	if model == "" {
 		model = MAITranscriptionModel
@@ -68,7 +69,7 @@ func maiRealtimeTranscribe(ctx context.Context, provider Provider, audioPath, la
 	urls := MAIRealtimeURLs(provider.BaseURL)
 	var lastErr error
 	for index, url := range urls {
-		reply, err := maiRealtimeSession(ctx, url, provider.APIKey, model, code, language, pcm, duration)
+		reply, err := maiRealtimeSession(ctx, url, provider.APIKey, model, code, language, pcm, duration, observer)
 		if err == nil {
 			return reply, nil
 		}
@@ -88,7 +89,8 @@ func maiRealtimeTranscribe(ctx context.Context, provider Provider, audioPath, la
 // maiRealtimeSession runs one WebSocket session: configure, the whole clip,
 // then the finalized transcripts. The server has no "done" frame, so the end of
 // a batch is the last commit being answered or a few quiet seconds.
-func maiRealtimeSession(ctx context.Context, endpoint, apiKey, model, code, language string, pcm []byte, duration float64) (map[string]any, error) {
+func maiRealtimeSession(ctx context.Context, endpoint, apiKey, model, code, language string, pcm []byte, duration float64,
+	observer TranscriptionResponseObserver) (map[string]any, error) {
 	dialCtx, cancelDial := context.WithTimeout(ctx, time.Duration(MAISetupTimeout)*time.Second)
 	conn, response, err := websocket.Dial(dialCtx, endpoint, &websocket.DialOptions{
 		HTTPHeader: http.Header{"api-key": {apiKey}},
@@ -179,6 +181,9 @@ func maiRealtimeSession(ctx context.Context, endpoint, apiKey, model, code, lang
 		return nil, err
 	}
 	if len(utterances) == 0 {
+		if observer != nil {
+			observer(LiveTranscript(utterances, duration))
+		}
 		return nil, runtimeErrorf("MAI 串流轉錄服務沒有回傳文字，請稍後重試。")
 	}
 	// The API reports no detected language, so a fixed choice is echoed and
@@ -189,7 +194,11 @@ func maiRealtimeSession(ctx context.Context, endpoint, apiKey, model, code, lang
 			utterance["language"] = echo
 		}
 	}
-	return LiveTranscript(utterances, duration), nil
+	reply := LiveTranscript(utterances, duration)
+	if observer != nil {
+		observer(reply)
+	}
+	return reply, nil
 }
 
 // maiAwaitEvent waits for one handshake event; audio must not flow before the

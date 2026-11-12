@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/es94111/vidora/internal/ai"
+	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/usage"
 )
 
@@ -179,7 +181,11 @@ func (s *Server) completeAttempt(ctx context.Context, attribution *usage.Context
 			ran := false
 			callback := func() (any, error) {
 				ran = true
-				return client.Complete(ctx, candidate, messages, jsonMode)
+				response, err := client.Complete(ctx, candidate, messages, jsonMode)
+				if err == nil && attribution != nil && attribution.JobID != "" {
+					s.recordModelResponse(ctx, attribution, candidate, response)
+				}
+				return response, err
 			}
 			record := func() (any, error) {
 				if s.usage != nil {
@@ -223,9 +229,19 @@ func (s *Server) completeAttempt(ctx context.Context, attribution *usage.Context
 // transcribeAudio transcribes one clip against the provider's chain, so speech
 // a service cannot serve is offered to its 備援 before the clip fails.
 func (s *Server) transcribeAudio(ctx context.Context, provider ai.Provider, audioPath, language string) (map[string]any, error) {
+	return s.transcribeAudioObserved(ctx, provider, audioPath, language, nil)
+}
+
+func (s *Server) transcribeAudioObserved(ctx context.Context, provider ai.Provider, audioPath, language string,
+	observer func(ai.Provider, map[string]any)) (map[string]any, error) {
 	transcript, failure := withFailover(ctx, provider, fmt.Errorf("尚未設定 %s。", ai.TranscriptionKeyHint),
 		func(candidate ai.Provider) (any, error) {
-			return ai.TranscribeAudio(ctx, s.transcriptionClient(), candidate, audioPath, language)
+			return ai.TranscribeAudioWithObserver(ctx, s.transcriptionClient(), candidate, audioPath, language,
+				func(response map[string]any) {
+					if observer != nil {
+						observer(candidate, response)
+					}
+				})
 		})
 	if failure != nil {
 		return nil, failure
@@ -235,6 +251,27 @@ func (s *Server) transcribeAudio(ctx context.Context, provider ai.Provider, audi
 		return nil, &ai.PlainError{Message: "轉錄服務沒有回傳任何結果。"}
 	}
 	return decoded, nil
+}
+
+func (s *Server) recordModelResponse(ctx context.Context, attribution *usage.Context, provider ai.Provider, response any) {
+	if s.store == nil || attribution == nil || attribution.JobID == "" {
+		return
+	}
+	body, err := json.Marshal(response)
+	if err != nil {
+		return
+	}
+	message := fmt.Sprintf("模型回應內容（%s／%s）：%s", attribution.Operation, provider.Model, body)
+	s.recordJobDiagnostic(ctx, attribution.JobID, attribution.Operation, message)
+}
+
+func (s *Server) recordJobDiagnostic(ctx context.Context, jobID, stage, message string) {
+	if s.store == nil || jobID == "" {
+		return
+	}
+	if _, err := s.store.AddJobEvent(ctx, jobID, message, store.JobEventLevelDiagnostic, stage, store.MaxJobDetailBytes); err != nil && s.logger != nil {
+		s.logger.Warn("unable to record AI response diagnostic", "job_id", jobID, "error", err)
+	}
 }
 
 // completeFunc is the AI stage signature the summary, translation and chapter
