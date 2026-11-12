@@ -11,7 +11,7 @@ import { useAdminStore } from "@/stores/admin";
 import { decodeUpdateStatus } from "@/features/admin/types";
 
 // M11／X29：進度由後端狀態機判斷（busy phase 才輪詢狀態），更新送出
-// 綁定 `expected_ref`／`expected_image_id` 且只送出一次；失敗顯示
+// 綁定已檢查的 Docker image ID 且只送出一次；失敗顯示
 // 「將重新讀取狀態，不會自動重送要求。」，UI 斷線後以重新查詢恢復。
 
 let wrappers: VueWrapper[] = [];
@@ -31,8 +31,6 @@ function jsonResponse(status: number, body: unknown): ResponseLike {
 
 function statusWire(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    mode: "bluegreen", txn_id: "t1", from_colour: "blue", to_colour: "green",
-    target_configured: true, target_source: null, update_source: null, auto_update: false,
     phase: "available", reachable: true, configured: true, can_update: true,
     message: "", app_version: "1.74.0", build_commit: "f16dd13",
     current_version: "v1", latest_version: "v2",
@@ -92,7 +90,7 @@ describe("update operations (M11/X29)", () => {
   it("install binds the seen image and posts exactly once — even on double click", async () => {
     const { wrapper } = mountUpdates("available");
     await nextTick();
-    const install = Array.from(wrapper.findAll("button")).find((button) => button.text() === "更新至目標版本");
+    const install = Array.from(wrapper.findAll("button")).find((button) => button.text() === "更新至最新版");
     expect(install).toBeTruthy();
     await install?.trigger("click");
     await install?.trigger("click"); // duplicate click while pending
@@ -101,7 +99,6 @@ describe("update operations (M11/X29)", () => {
     expect(installs).toHaveLength(1); // X29: never auto/double-sent
     expect(JSON.parse(String(installs[0].body))).toEqual({
       confirm: "UPDATE",
-      expected_ref: "v2",
       expected_image_id: "img2",
     });
   });
@@ -110,7 +107,7 @@ describe("update operations (M11/X29)", () => {
     routes["/api/admin/updates/install"] = jsonResponse(503, {});
     const { wrapper, store } = mountUpdates("available");
     await nextTick();
-    const install = Array.from(wrapper.findAll("button")).find((button) => button.text() === "更新至目標版本");
+    const install = Array.from(wrapper.findAll("button")).find((button) => button.text() === "更新至最新版");
     await install?.trigger("click");
     await flushPromises();
     expect(store.pageNotice).toContain("不會自動重送要求");
@@ -128,8 +125,7 @@ describe("update operations (M11/X29)", () => {
     expect(checks).toHaveLength(1);
     // X29: a settled check request never claims completion — the visible
     // phase copy comes from the re-queried server machine.
-    expect(wrapper.text()).not.toContain("更新完成");
-    expect(wrapper.text()).toContain("有可用更新");
+    expect(wrapper.find(".badge").text()).toBe("有可用更新");
   });
 
   it("busy phases arm status polling; idle phases do not (server state machine)", async () => {
@@ -151,10 +147,10 @@ describe("update operations (M11/X29)", () => {
     const { wrapper } = mountUpdates("rolled_back");
     await nextTick();
     expect(wrapper.text()).toContain("已切回舊容器");
-    expect(wrapper.text()).toContain("部署交易");
-    expect(wrapper.text()).toContain("blue → green");
-    expect(wrapper.text()).toContain("排程自動更新");
-    expect(wrapper.text()).toContain("已停用");
+    expect(wrapper.text()).toContain("目前網頁版本");
+    expect(wrapper.text()).toContain("執行中映像版本");
+    expect(wrapper.text()).not.toContain("部署交易");
+    expect(wrapper.text()).not.toContain("排程自動更新");
   });
 });
 
@@ -162,8 +158,8 @@ describe("update deadline + reconnect wait (M11)", () => {
   it("arms and expires the 15-minute deadline reactively", async () => {
     vi.useFakeTimers();
     try {
-      routes["/api/admin/updates/check"] = jsonResponse(200, statusWire({ phase: "switching" }));
-      routes["/api/admin/updates"] = jsonResponse(200, statusWire({ phase: "switching" }));
+      routes["/api/admin/updates/check"] = jsonResponse(200, statusWire({ phase: "updating" }));
+      routes["/api/admin/updates"] = jsonResponse(200, statusWire({ phase: "updating" }));
       const { wrapper } = mountUpdates("available");
       await nextTick();
       const check = Array.from(wrapper.findAll("button")).find((button) => button.text() === "檢查最新版");
@@ -185,7 +181,7 @@ describe("update deadline + reconnect wait (M11)", () => {
       routes["/api/admin/updates"] = jsonResponse(200, statusWire({ phase: "unavailable", reachable: false }));
       const { wrapper } = mountUpdates("available");
       await nextTick();
-      const install = Array.from(wrapper.findAll("button")).find((button) => button.text() === "更新至目標版本");
+      const install = Array.from(wrapper.findAll("button")).find((button) => button.text() === "更新至最新版");
       await install?.trigger("click");
       await vi.advanceTimersByTimeAsync(0);
       const readsBefore = fetchCalls.filter((call) => call.url.endsWith("/api/admin/updates")).length;

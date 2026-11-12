@@ -127,16 +127,9 @@ export interface AdminPanelExpose {
   discardGuard?: () => Promise<boolean>;
 }
 
-/** Updates request body binding (admin-updates.ts:164-177). */
+/** Bind the install confirmation to the Docker image the admin reviewed. */
 export function updateInstallBody(
   status: AdminUpdateStatus,
-): { confirm: "UPDATE"; expected_ref?: string; expected_image_id?: string } {
-  const bluegreen = status.mode === "bluegreen";
-  return bluegreen
-    ? {
-      confirm: "UPDATE",
-      expected_ref: status.latestVersion || "",
-      expected_image_id: status.latestImageId || "",
-    }
-    : { confirm: "UPDATE", expected_image_id: status.latestImageId || "" };
+): { confirm: "UPDATE"; expected_image_id: string } {
+  return { confirm: "UPDATE", expected_image_id: status.latestImageId || "" };
 }

@@ -24,14 +24,6 @@ const (
 
 	OperationLabel  = "io.vidora.updater.operation"
 	RecoveryMessage = "無法自動還原容器，請管理者登入伺服器恢復服務；請勿刪除備份容器。"
-
-	// Deployment modes (VIDORA_DEPLOY_MODE), mirroring internal/config. Under
-	// bluegreen the deploy controller owns every container replacement and this
-	// updater refuses in-place updates.
-	DeployModeSingle    = "single"
-	DeployModeBluegreen = "bluegreen"
-
-	BluegreenRefusal = "此部署為 bluegreen 模式，原地 Docker 更新已停用；請使用部署控制器（zero-downtime-update.sh）進行更新。"
 )
 
 var (
@@ -89,15 +81,7 @@ type Settings struct {
 	StateDir     string
 	DockerSocket string
 	SelfHostname string
-	// Mode is VIDORA_DEPLOY_MODE; empty behaves exactly like single, so
-	// programmatic settings from before the flag keep working unchanged.
-	Mode string
 }
-
-// InPlaceUpdateAllowed reports whether the legacy stop-and-recreate flow may
-// run. Only an explicit bluegreen deployment opts out — there, the deploy
-// controller owns every container replacement.
-func (s Settings) InPlaceUpdateAllowed() bool { return s.Mode != DeployModeBluegreen }
 
 // SplitImage requires a named, explicitly tagged repository, including
 // registry ports.
@@ -182,9 +166,6 @@ func (s Settings) Validate() error {
 	if s.Host == "" || !strings.HasPrefix(s.StateDir, "/") || !strings.HasPrefix(s.DockerSocket, "/") {
 		return errors.New("invalid updater configuration")
 	}
-	if s.Mode != "" && s.Mode != DeployModeSingle && s.Mode != DeployModeBluegreen {
-		return errors.New("invalid deploy mode")
-	}
 	return nil
 }
 
@@ -215,7 +196,6 @@ func fromLookup(lookup func(string) (string, bool)) (Settings, error) {
 		StateDir:     lookupOr(lookup, "VIDORA_UPDATER_STATE_DIR", "/state"),
 		DockerSocket: lookupOr(lookup, "VIDORA_DOCKER_SOCKET", "/var/run/docker.sock"),
 		SelfHostname: hostname,
-		Mode:         lookupOr(lookup, "VIDORA_DEPLOY_MODE", DeployModeSingle),
 	}
 	return settings, settings.Validate()
 }

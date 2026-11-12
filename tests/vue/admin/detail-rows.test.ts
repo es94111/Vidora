@@ -201,18 +201,15 @@ describe("row action visibility (M01/M02/M03/M08)", () => {
 });
 
 describe("update detail (M11)", () => {
-  it("blue-green status carries the transaction fields", () => {
+  it("shows standard Docker image update details", () => {
     const status: AdminUpdateStatus = {
-      mode: "bluegreen", txnId: "txn-1", fromColour: "blue", toColour: "green",
-      targetConfigured: true, targetSource: null, updateSource: null, autoUpdate: true,
-      phase: "committed", reachable: true, configured: true, canUpdate: false, message: "",
+      phase: "succeeded", reachable: true, configured: true, canUpdate: false, message: "",
       appVersion: "1.74.0", buildCommit: "f16dd13", currentVersion: "v2", latestVersion: "v2",
       currentImageId: "img2", latestImageId: "img2", checkedAt: null, finishedAt: "2026-01-01T00:00:00Z",
     };
     const fields = fieldMap(updateFields(status, clock));
-    expect(fields["部署交易"]).toBe("txn-1");
-    expect(fields["顏色"]).toBe("blue → green");
-    expect(fields["排程自動更新"]).toBe("已啟用");
+    expect(fields["目前網頁版本"]).toBe("1.74.0");
+    expect(fields["執行中映像版本"]).toBe("v2");
     expect(fields["最後檢查（UTC）"]).toBe("—");
   });
 });

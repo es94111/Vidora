@@ -1,6 +1,7 @@
 package downloader
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -23,10 +24,11 @@ var hopHeaders = []string{
 // Routing the subprocess through this proxy means a request either reaches a
 // public peer or fails, whatever yt-dlp decided to fetch.
 type Proxy struct {
-	guard  *Guard
-	client *http.Client
-	server *http.Server
-	url    string
+	guard    *Guard
+	client   *http.Client
+	listener net.Listener
+	server   *http.Server
+	url      string
 
 	closeOnce sync.Once
 }
@@ -41,7 +43,8 @@ func NewProxy(guard *Guard) (*Proxy, error) {
 		return nil, err
 	}
 	proxy := &Proxy{
-		guard: guard,
+		guard:    guard,
+		listener: listener,
 		// A proxy hands redirects back to its client instead of following them,
 		// so the extractor asks again and the new hop is validated in turn.
 		// There is also no overall deadline: a fragment may take a while and the
@@ -77,6 +80,9 @@ func (proxy *Proxy) Close() error {
 	var err error
 	proxy.closeOnce.Do(func() {
 		err = proxy.server.Close()
+		if listenerErr := proxy.listener.Close(); err == nil && listenerErr != nil && !errors.Is(listenerErr, net.ErrClosed) {
+			err = listenerErr
+		}
 	})
 	return err
 }

@@ -225,34 +225,24 @@ describe("backups (M10/X29)", () => {
 
 describe("updates (M11/X29)", () => {
   const status: AdminUpdateStatus = {
-    mode: "bluegreen", txnId: "t1", fromColour: "blue", toColour: "green",
-    targetConfigured: true, targetSource: null, updateSource: null, autoUpdate: false,
     phase: "available", reachable: true, configured: true, canUpdate: true, message: "",
     appVersion: "1.0.0", buildCommit: "abc", currentVersion: "v1", latestVersion: "v2",
     currentImageId: "img1", latestImageId: "img2", checkedAt: null, finishedAt: null,
   };
 
-  it("blue-green install binds the confirmation to the image the admin saw", () => {
-    expect(updateInstallBody(status)).toEqual({
-      confirm: "UPDATE", expected_ref: "v2", expected_image_id: "img2",
-    });
-    expect(updateInstallBody({ ...status, mode: null })).toEqual({
-      confirm: "UPDATE", expected_image_id: "img2",
-    });
+  it("install binds the confirmation to the image the admin saw", () => {
+    expect(updateInstallBody(status)).toEqual({ confirm: "UPDATE", expected_image_id: "img2" });
   });
 
-  it("check/install/auto hit /api/admin/updates/* and answer with the status machine", async () => {
+  it("check/install hit /api/admin/updates/* and answer with the status machine", async () => {
     const h = harness(() => ({ status: 200, body: { ...status, phase: "checking" } }));
     const next = await h.api.installUpdate(updateInstallBody(status));
     expect(next.phase).toBe("checking"); // progress is the server's, not the request's (X29)
     await h.api.checkUpdates();
-    await h.api.setAutoUpdate(true);
     expect(h.calls.map((call) => call.path)).toEqual([
       "/api/admin/updates/install",
       "/api/admin/updates/check",
-      "/api/admin/updates/auto",
     ]);
-    expect(JSON.parse(String(h.calls[2].request.body))).toEqual({ confirm: "AUTO", enabled: true });
   });
 
   it("a failed install stays single-shot", async () => {

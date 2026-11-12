@@ -2,19 +2,14 @@ package web
 
 import (
 	"database/sql"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/es94111/vidora/internal/compat"
-	"github.com/es94111/vidora/internal/store"
 )
 
 // TestProbesIgnoreProxyHeaders pins the probe exemption: liveness and
-// readiness must answer even when the request arrives through the proxy chain
-// carrying forwarded headers the browser policy would reject (plan §3.4).
+// readiness answer even when forwarded headers would fail browser policy.
 func TestProbesIgnoreProxyHeaders(t *testing.T) {
 	server := newStaticServer(t)
 	for _, path := range []string{"/healthz", "/readyz"} {
@@ -29,10 +24,8 @@ func TestProbesIgnoreProxyHeaders(t *testing.T) {
 	}
 }
 
-// TestReadyzVerifiesDatabaseAndSchema pins the liveness/readiness split
-// (plan §3.4): a broken database or schema fails /readyz while /healthz keeps
-// answering, so a deploy gate can refuse a candidate the orchestrator still
-// considers alive.
+// TestReadyzVerifiesDatabaseAndSchema pins the liveness/readiness split: a
+// broken database schema fails /readyz while /healthz keeps answering.
 func TestReadyzVerifiesDatabaseAndSchema(t *testing.T) {
 	var handle *sql.DB
 	server, _, _ := adminTestServerWith(t, func(options *Options) { handle = options.DB })
@@ -65,35 +58,10 @@ func TestReadyzFailsWhenTheDatabaseIsGone(t *testing.T) {
 	}
 }
 
-func TestCompatManifestMatchesTheBuild(t *testing.T) {
+func TestCompatManifestRouteIsRemoved(t *testing.T) {
 	server := newStaticServer(t)
 	recorder := request(t, server, http.MethodGet, "/api/compat")
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("compat = %d", recorder.Code)
-	}
-	var manifest compat.Manifest
-	if err := json.Unmarshal(recorder.Body.Bytes(), &manifest); err != nil {
-		t.Fatalf("decode manifest: %v (%s)", err, recorder.Body.String())
-	}
-	if manifest.AppVersion != "9.9.9" {
-		t.Fatalf("app version = %q, want 9.9.9", manifest.AppVersion)
-	}
-	if manifest.Schema.Max != store.LatestVersion() {
-		t.Fatalf("schema window = %+v, want latest %d", manifest.Schema, store.LatestVersion())
-	}
-	if manifest.Deploy != nil {
-		t.Fatalf("build-only server must not announce deployment state: %+v", manifest.Deploy)
-	}
-
-	deployServer, _, _ := adminTestServerWith(t, func(options *Options) {
-		options.DeployMode = "bluegreen"
-		options.DeployRole = "candidate"
-	})
-	recorder = request(t, deployServer, http.MethodGet, "/api/compat")
-	if err := json.Unmarshal(recorder.Body.Bytes(), &manifest); err != nil {
-		t.Fatalf("decode deployed manifest: %v (%s)", err, recorder.Body.String())
-	}
-	if manifest.Deploy == nil || manifest.Deploy.Mode != "bluegreen" || manifest.Deploy.Role != "candidate" {
-		t.Fatalf("deploy block = %+v, want bluegreen/candidate", manifest.Deploy)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("compat route = %d, want 404", recorder.Code)
 	}
 }

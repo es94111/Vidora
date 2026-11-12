@@ -23,9 +23,8 @@ const challengeTTL = 330 * time.Second
 
 // StateStore holds the short-lived OAuth state values and the used Turnstile
 // challenges. Both are one-shot and persist in the auth_ephemeral table
-// (migration v49) as fingerprints only, so a login that starts on one instance
-// completes on another — a blue-green switch in the middle of the Google round
-// trip cannot lose the state.
+// (migration v49) as fingerprints only, so a login can complete on another
+// process if the original process restarts during the Google round trip.
 type StateStore struct {
 	mu    sync.Mutex
 	now   func() time.Time

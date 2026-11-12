@@ -16,7 +16,7 @@ import (
 )
 
 // openUploadStore builds the shared upload_sessions database the registry
-// persists to — the same shape two processes share during a blue-green overlap.
+// persists to — the same shape multiple processes share during restarts.
 func openUploadStore(t *testing.T) *store.Store {
 	t.Helper()
 	key, err := hex.DecodeString(strings.Repeat("3c", 32))

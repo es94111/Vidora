@@ -1,17 +1,11 @@
-// Package deploy hosts the dual-instance integration harness (plan PR-05).
+// Package deploy hosts integration tests for deployment safety and persistence.
 //
-// Every case boots real vidora processes sharing one data directory — the
-// blue-green overlap in miniature. Processes rather than containers on
-// purpose: the semantics under test are cross-process (flock on upload files,
-// SQLite rows, startup side effects), and a plain `go test ./...` then covers
-// them on any machine and in CI without a Docker dependency. The container
-// rehearsal lives in PR-12 instead.
+// Each case boots real Vidora processes sharing one data directory. Processes
+// rather than containers keep these cross-process persistence and startup-role
+// checks runnable with `go test ./...` without a Docker dependency.
 //
-// Covered: T3 (candidate boot is side-effect free), T4 (chunked upload
-// continues across instances), T5 (OAuth state consumes exactly once across
-// instances) and T12 (the shipped frontend's API contract). T7 stays at the
-// unit level for now (internal/jobs drain tests); PR-08 deepens it with the
-// real switch choreography.
+// Covered: startup role safety, chunked uploads, OAuth state consumption,
+// empty-data-dir refusal, and the shipped frontend's API contract.
 package deploy
 
 import (
@@ -74,7 +68,6 @@ func start(t *testing.T, dataDir string, extra map[string]string) *instance {
 		"VIDORA_DATA_DIR":     dataDir,
 		"VIDORA_HOST":         "127.0.0.1",
 		"VIDORA_PORT":         "0",
-		"VIDORA_DEPLOY_MODE":  "bluegreen",
 		"VIDORA_DEPLOY_ROLE":  "active",
 	}, extra))
 	output := &strings.Builder{}
@@ -286,9 +279,8 @@ func readUploadFile(t *testing.T, dataDir string) string {
 	return string(content)
 }
 
-// TestUploadContinuesAcrossProcesses pins plan T4 over real process
-// boundaries: chunk one lands on instance A, a candidate boots mid-upload,
-// and chunks two and three continue on it without starting over.
+// TestUploadContinuesAcrossProcesses verifies that an upload continues across
+// separate processes without starting over.
 func TestUploadContinuesAcrossProcesses(t *testing.T) {
 	dataDir := t.TempDir()
 	first := start(t, dataDir, nil)
@@ -310,9 +302,8 @@ func TestUploadContinuesAcrossProcesses(t *testing.T) {
 	}
 }
 
-// TestCandidateBootIsSideEffectFree pins plan T3 at the process level: booting
-// a candidate never touches the active instance's files, while an active boot
-// reclaims true orphans.
+// TestCandidateBootIsSideEffectFree verifies that non-active roles do not
+// reclaim shared files, while an active boot reclaims true orphans.
 func TestCandidateBootIsSideEffectFree(t *testing.T) {
 	dataDir := t.TempDir()
 	first := start(t, dataDir, nil)
@@ -344,9 +335,8 @@ func TestCandidateBootIsSideEffectFree(t *testing.T) {
 	}
 }
 
-// TestCandidateRefusesEmptyDataDir pins the fail-closed mount guard: a
-// candidate pointed at a directory without the shared database refuses to
-// start instead of creating one (PR-00).
+// TestCandidateRefusesEmptyDataDir verifies the fail-closed data mount guard:
+// a non-active role refuses to create a database in an empty directory.
 func TestCandidateRefusesEmptyDataDir(t *testing.T) {
 	staticDir, err := filepath.Abs("../../static")
 	if err != nil {
@@ -369,9 +359,8 @@ func TestCandidateRefusesEmptyDataDir(t *testing.T) {
 	}
 }
 
-// TestOAuthStateConsumesExactlyOnceAcrossProcesses pins plan T5 through the
-// real login wiring: the state minted by one instance is consumed by the
-// other exactly once — the second callback is rejected as a replay.
+// TestOAuthStateConsumesExactlyOnceAcrossProcesses verifies the real login
+// wiring consumes OAuth state once across processes and rejects replays.
 func TestOAuthStateConsumesExactlyOnceAcrossProcesses(t *testing.T) {
 	dataDir := t.TempDir()
 	google := map[string]string{
@@ -419,9 +408,8 @@ func TestOAuthStateConsumesExactlyOnceAcrossProcesses(t *testing.T) {
 	}
 }
 
-// TestFrontendAPIContract pins plan T12: the response shapes the shipped
-// frontend reads stay stable, so pages opened before a cutover keep working
-// against the new instance. The matrix lives in
+// TestFrontendAPIContract keeps the response shapes consumed by the shipped
+// frontend stable. The matrix lives in
 // tests/fixtures/frontend_api_contract.json; dynamic payloads are pinned here.
 func TestFrontendAPIContract(t *testing.T) {
 	i := start(t, t.TempDir(), nil)

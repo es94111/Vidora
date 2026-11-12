@@ -10,9 +10,8 @@ import (
 	"time"
 )
 
-// TestUploadContinuesAcrossInstances models the blue-green overlap: a
-// chunked upload starts on one instance and continues on the other without
-// starting over (plan T4).
+// TestUploadContinuesAcrossInstances verifies that a chunked upload can be
+// resumed by another process without starting over.
 func TestUploadContinuesAcrossInstances(t *testing.T) {
 	records := openUploadStore(t)
 	directory := t.TempDir()
@@ -116,9 +115,8 @@ func TestCancelCannotDestroyAFinalisingSession(t *testing.T) {
 	}
 }
 
-// TestReclaimOrphansKeepsLiveAndBusyFiles pins the startup reclaim contract
-// (plan T3): a candidate boot may only remove files no live session owns, and
-// never a file another process is writing right now.
+// TestReclaimOrphansKeepsLiveAndBusyFiles pins the startup reclaim contract:
+// cleanup removes only orphaned files and never a file another process writes.
 func TestReclaimOrphansKeepsLiveAndBusyFiles(t *testing.T) {
 	records := openUploadStore(t)
 	directory := t.TempDir()

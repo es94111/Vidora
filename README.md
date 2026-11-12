@@ -400,7 +400,7 @@ CI、安全性掃描與發版共用固定的 uv `0.13.6`，與最近成功驗證
 
 多架構建置還必須考慮 Docker VM 的記憶體，而非僅看主機 CPU 數。`docker-publish.yml` 對該工作建立的 BuildKit builder 設定 `[worker.oci] max-parallelism = 1`，避免 `amd64` 與 `arm64` 的套件安裝階段同時執行而耗盡記憶體；仍會建置並發布兩種架構，只是改為依序處理。不會調整主機或 Docker Desktop 的全域資源設定。
 
-Docker Desktop 也可能在 runner 運作期間被關閉（例如重新開機或登出後沒有跟著啟動）。此時 `docker` 指令仍在，但每個需要 daemon 的步驟都會失敗於 `Cannot connect to the Docker daemon`，例如 QEMU 設定或 `docker run`。因此 CI 的 Go 工作（`scripts/check-compose.sh` 與 `scripts/edge-smoke.sh` 會執行容器）、`container-security.yml` 與 `docker-publish.yml` 會先執行 `scripts/ci/ensure-docker.sh`：以 `docker info --format '{{.ServerVersion}}'` 確認 daemon 有回應（只讀用戶端資訊的格式不會連線，不能拿來判斷）；沒有回應時，在 macOS 上執行 `open -a Docker` 並等待，預設最多 180 秒，可用 `DOCKER_READY_TIMEOUT` 調整。逾時會直接以明確的錯誤失敗，不會拖到後面的步驟才出現難懂的訊息。這需要 Mac 已登入圖形介面；建議同時在 Docker Desktop 設定中開啟「Start Docker Desktop when you sign in」，讓重新登入後不必等工作來啟動它。
+Docker Desktop 也可能在 runner 運作期間被關閉（例如重新開機或登出後沒有跟著啟動）。需要 Docker daemon 的映像建置與安全掃描工作會先執行 `scripts/ci/ensure-docker.sh`，以 `docker info --format '{{.ServerVersion}}'` 確認 daemon 有回應；沒有回應時，在 macOS 上啟動 Docker Desktop 並等待，預設最多 180 秒，可用 `DOCKER_READY_TIMEOUT` 調整。Compose 設定檢查只展開一般服務與更新 overlay，不會啟動容器或連線 daemon。這需要 Mac 已登入圖形介面；建議在 Docker Desktop 設定中開啟「Start Docker Desktop when you sign in」。
 
 若已發布版本的 Docker 工作流程失敗，不要移動 Tag，也不要只重跑仍使用舊 YAML 的工作。將修正合併到 `main` 後，可用新版工作流程重建既有版本：
 
@@ -480,13 +480,9 @@ docker buildx build --platform linux/amd64,linux/arm64 -t YOUR_DOCKERHUB_USERNAM
 3. 還原原容器名稱、缺少的網路連接／別名／固定 IP，啟動後驗證原映像 ID 及 Docker `healthy`。若無法復原，先完成已知良好版本與資料備份的人工恢復。
 4. **確認服務已恢復後**，才將失敗的 `status.json` 安全封存，讓 updater 在沒有該狀態檔的情況下啟動，再重新檢查更新。不要提前清除鎖定或復原紀錄。
 
-### 零中斷（藍綠）更新
-
-單容器更新會有短暫空窗；需要「更新時服務不中斷」時，改用藍綠部署（`compose.bluegreen.yaml`：HAProxy edge＋雙色＋部署控制器 `vidora-deploy`）。日常更新、首次導入、回切、排程自動更新與災難復原邊界，見 [`docs/deploy/runbook.md`](docs/deploy/runbook.md)；計畫與驗收標準見 `零中斷自動更新計畫書.md`。管理後台「Vidora 零中斷更新」面板與指令走同一套單一交易流程；藍綠模式下舊式網頁 updater 會拒跑，兩套機制互斥。
-
 ### 更新期間的畫面與播放
 
-這是單容器替換與短暫重連，**不是零停機部署**。主工作區、分享頁、觀看紀錄與後台會檢查不含私人資料的 `/api/app-version`；偵測新版或暫時斷線時顯示提示，不自動導頁或刷新。使用者可按 **繼續使用目前畫面**，或在服務恢復後自行 **重新整理頁面**。一閃而過的探測失敗（休眠喚醒、切回分頁、瞬間網路抖動）恢復後維持安靜；只有中斷持續可見時才顯示「服務已重新連線」確認，且該確認會在數秒後自動收起，不長時間殘留要求重新整理。HTML／版本資訊不沿用舊快取，靜態資源重新驗證，避免手動刷新仍載入過時檔案。
+這是 Docker image 更新時的單容器替換與短暫重連。主工作區、分享頁、觀看紀錄與後台會檢查不含私人資料的 `/api/app-version`；偵測新版或暫時斷線時顯示提示，不自動導頁或刷新。使用者可按 **繼續使用目前畫面**，或在服務恢復後自行 **重新整理頁面**。一閃而過的探測失敗（休眠喚醒、切回分頁、瞬間網路抖動）恢復後維持安靜；只有中斷持續可見時才顯示「服務已重新連線」確認，且該確認會在數秒後自動收起，不長時間殘留要求重新整理。HTML／版本資訊不沿用舊快取，靜態資源重新驗證，避免手動刷新仍載入過時檔案。
 
 - 網路錯誤、逾時、`408`、`429` 及 `5xx` 視為暫時無法連線：保留畫面、播放位置與既有字幕，等待重連。若媒體連線中斷，同一來源會重新載入並恢復位置、速度及暫停狀態；一般授權失效、撤銷、到期或影片被移除仍立即停止，不以更新為由繞過驗權。
 - 從更新提示或後台的重新載入按鈕主動刷新時，播放器狀態以一次性 `sessionStorage` 最多暫存十分鐘；頁面與來源只保存 SHA-256 指紋，不保存分享 token、密碼、cookie 或原始媒體網址。重新載入後需同一頁面、同一來源版本且重新取得授權才恢復；原片與其 WebM 副本視為同一來源，換片或來源已更換時不套用舊位置。這不建立匿名帳號觀看紀錄，也不改變分享計次規則。

@@ -301,8 +301,8 @@ func (s *Service) call(ctx context.Context, c *Context, provider Provider, kind 
 }
 
 // staleUsageAge bounds RepairStale: rows younger than this may still belong to
-// a live request (in blue-green, possibly the other colour's), so only
-// long-running rows are declared dead.
+// a live request on another process, so only long-running rows are declared
+// dead.
 const staleUsageAge = time.Hour
 
 // RepairStale closes usage rows a crash left "running" for ever. settle can no
