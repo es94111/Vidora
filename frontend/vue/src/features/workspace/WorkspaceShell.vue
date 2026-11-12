@@ -5,9 +5,9 @@
  * DOM structure, copy and a11y mirror static/index.html (the icon sprite,
  * sidebar, empty state and study view stay verbatim). Panels come from the
  * registry in features/workspace/panels.ts: this batch mounts 影片庫 in the
- * sidebar, 播放器 on the fixed stage node and the 處理工作 entry as a tool
- * tile; later batches register their own descriptors without touching this
- * file's feature siblings.
+ * sidebar, 播放器 on the fixed stage node and tool panels in the More menu;
+ * later batches register their own descriptors without touching this file's
+ * feature siblings.
  *
  * Hard rules kept here:
  * - The stage panel is a fixed node: toggling panels, re-rendering lists or
@@ -123,6 +123,18 @@ const askPanelComponent = computed(() =>
 const toolPanels = computed(() => panels.value.filter(
   (panel) => panel.placement === "tool" && panel.id !== "ask",
 ));
+const toolMenuButtonIds: Readonly<Record<string, string>> = {
+  jobs: "jobCenterButton",
+  subtitles: "subtitleEditorButton",
+  "caption-settings": "captionSettingsButton",
+  "subtitle-layout": "subtitleLayoutButton",
+  glossary: "glossaryButton",
+  chapters: "chaptersButton",
+  reading: "readingButton",
+};
+function toolMenuButtonId(id: string): string {
+  return toolMenuButtonIds[id] ?? `workspaceTool-${id}`;
+}
 const askPanelOpen = ref(false);
 const askPanelMounted = ref(false);
 const askPanelOpener = ref<HTMLElement | null>(null);
@@ -396,7 +408,6 @@ watch(
 /* ── W08 entries: 下載／匯出 (app.ts:2088-2092, 3915-3923, 6522-6536) ──── */
 
 const moreMenuOpen = ref(false);
-const moreMenuWrap = ref<HTMLElement | null>(null);
 const moreMenuButton = ref<HTMLButtonElement | null>(null);
 const exportMenuOpen = ref(false);
 
@@ -451,7 +462,10 @@ function videoDownloadHref(): string {
   return currentVideo.value ? videoDownloadPath(currentVideo.value.id) : "#";
 }
 
-function toggleMoreMenu(): void {
+function toggleMoreMenu(event: MouseEvent): void {
+  if (event.currentTarget instanceof HTMLButtonElement) {
+    moreMenuButton.value = event.currentTarget;
+  }
   moreMenuOpen.value = !moreMenuOpen.value;
   if (!moreMenuOpen.value) exportMenuOpen.value = false;
 }
@@ -470,9 +484,10 @@ function onMoreMenuKeydown(event: KeyboardEvent): void {
     return;
   }
   if (event.target instanceof HTMLSelectElement || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-  const items = Array.from(moreMenuWrap.value?.querySelectorAll<HTMLElement>(
+  const wrap = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  const items = Array.from(wrap?.querySelectorAll<HTMLElement>(
     "button:not([disabled]):not([hidden]), a[href]:not([hidden]), select:not([disabled]):not([hidden])",
-  ) ?? []).filter((item) => item.offsetParent !== null);
+  ) ?? []).filter((item) => !item.closest("[hidden]"));
   if (items.length === 0) return;
   const activeIndex = items.indexOf(document.activeElement as HTMLElement);
   let nextIndex = activeIndex;
@@ -486,7 +501,7 @@ function onMoreMenuKeydown(event: KeyboardEvent): void {
 
 function onDocumentClick(event: MouseEvent): void {
   const target = event.target;
-  if (target instanceof Node && moreMenuWrap.value?.contains(target)) return;
+  if (target instanceof Element && target.closest(".workspace-more-wrap")) return;
   closeMoreMenu();
 }
 
@@ -884,6 +899,7 @@ async function logout(): Promise<void> {
       <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3"/><path d="m7.5 7.5 4.5-4.5 4.5 4.5"/><path d="M5 12v6.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V12"/></symbol>
       <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6.5 4 13L16 12h5"/></symbol>
       <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5.500c0 4.200 2.800 7.600 7 9 4.200-1.400 7-4.800 7-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
       <symbol id="i-log-out" viewBox="0 0 24 24"><path d="M10 4H6.500A1.500 1.500 0 0 0 5 5.500v13A1.500 1.500 0 0 0 6.500 20H10"/><path d="M15 8l4 4-4 4M19 12H9"/></symbol>
       <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
       <symbol id="i-book-open" viewBox="0 0 24 24"><path d="M12 7v13"/><path d="M3 5.5A1.5 1.5 0 0 1 4.5 4H9a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H4.5A1.5 1.5 0 0 1 3 15.5z"/><path d="M21 5.5A1.5 1.5 0 0 0 19.5 4H15a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h4.5a1.5 1.5 0 0 0 1.5-1.5z"/></symbol>
@@ -947,28 +963,6 @@ async function logout(): Promise<void> {
 
       <div class="sidebar-bottom">
         <TimezoneToggle />
-        <div class="sidebar-tools" role="group" aria-label="工具">
-          <button
-            v-for="panel in toolPanels"
-            :key="panel.id"
-            class="tool-tile"
-            type="button"
-            :data-panel-id="panel.id"
-            :title="panel.title"
-            @click="openTool(panel)"
-          >
-            <svg class="icon" aria-hidden="true" focusable="false"><use :href="`#${panel.icon}`"/></svg>
-            <span class="tile-label">{{ panel.label }}</span>
-            <!-- W08 留白①: legacy #activeJobBadge (index.html:114, app.ts:5371-5377). -->
-            <span
-              v-if="panel.id === 'jobs'"
-              id="activeJobBadge"
-              class="job-center-badge"
-              data-testid="active-job-badge"
-              :hidden="activeJobCount === 0"
-            >{{ activeJobBadgeText }}</span>
-          </button>
-        </div>
         <a id="adminNavLink" class="admin-link" href="/admin" :hidden="!adminVisible">
           <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-shield"/></svg><span>管理員後台</span>
         </a>
@@ -977,14 +971,15 @@ async function logout(): Promise<void> {
             <span id="sessionName" class="session-name" :hidden="!sessionName">{{ sessionName }}</span>
             <span id="sessionEmail" class="session-email">{{ sessionEmail }}</span>
           </span>
-          <span class="session-actions">
-            <!-- P8 掛入: 帳號安全入口 (app.ts:6552-6743, index.html:123)。 -->
+          <nav class="session-actions" aria-label="帳號選項">
             <AccountSecurityPanel />
-            <a class="text-button" href="/history">觀看紀錄</a>
-            <button id="logoutButton" class="text-button" type="button" @click="logout">
+            <a class="session-action" href="/history" title="查看觀看紀錄">
+              <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-clock"/></svg><span>觀看紀錄</span>
+            </a>
+            <button id="logoutButton" class="session-action session-action-logout" type="button" title="登出帳號" @click="logout">
               <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-log-out"/></svg><span>登出</span>
             </button>
-          </span>
+          </nav>
         </div>
       </div>
       <div
@@ -1034,6 +1029,41 @@ async function logout(): Promise<void> {
         <div class="empty-actions-row">
           <AddVideoEntry label="新增學習影片" variant="primary" icon="arrow-right" @activate="openAddVideo" />
           <AddVideoEntry label="或貼上影片網址匯入" variant="text" @activate="openAddVideo" />
+          <div v-if="currentVideo === null" class="workspace-more-wrap workspace-empty-more-wrap" @keydown="onMoreMenuKeydown">
+            <button
+              id="workspaceEmptyMoreButton"
+              class="tool-button workspace-more-button workspace-empty-more-button"
+              type="button"
+              aria-controls="workspaceEmptyMoreMenu"
+              :aria-expanded="moreMenuOpen ? 'true' : 'false'"
+              @click.stop="toggleMoreMenu($event)"
+            >更多工具</button>
+            <div id="workspaceEmptyMoreMenu" class="workspace-more-panel workspace-empty-more-panel" :hidden="!moreMenuOpen" @click.stop>
+              <section class="workspace-more-group" aria-label="學習工具">
+                <h2>學習工具</h2>
+                <button
+                  v-for="panel in toolPanels"
+                  :id="toolMenuButtonId(panel.id)"
+                  :key="panel.id"
+                  class="tool-button"
+                  type="button"
+                  :data-panel-id="panel.id"
+                  :title="panel.title"
+                  @click="openPanelById(panel.id, true)"
+                >
+                  <svg class="icon" aria-hidden="true" focusable="false"><use :href="`#${panel.icon}`"/></svg>
+                  <span>{{ panel.label }}</span>
+                  <span
+                    v-if="panel.id === 'jobs'"
+                    id="activeJobBadge"
+                    class="job-center-badge"
+                    data-testid="active-job-badge"
+                    :hidden="activeJobCount === 0"
+                  >{{ activeJobBadgeText }}</span>
+                </button>
+              </section>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1084,15 +1114,14 @@ async function logout(): Promise<void> {
             >
               <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-sparkles"/></svg><span class="tool-label">Ask AI</span>
             </button>
-            <div ref="moreMenuWrap" class="workspace-more-wrap" @keydown="onMoreMenuKeydown">
+            <div v-if="currentVideo" class="workspace-more-wrap" @keydown="onMoreMenuKeydown">
               <button
                 id="moreMenuButton"
-                ref="moreMenuButton"
                 class="tool-button workspace-more-button"
                 type="button"
                 aria-controls="workspaceMoreMenu"
                 :aria-expanded="moreMenuOpen ? 'true' : 'false'"
-                @click.stop="toggleMoreMenu"
+                @click.stop="toggleMoreMenu($event)"
               >更多</button>
               <div id="workspaceMoreMenu" class="workspace-more-panel" :hidden="!moreMenuOpen" @click.stop>
                 <section class="workspace-more-group" aria-label="影片管理">
@@ -1141,10 +1170,26 @@ async function logout(): Promise<void> {
                 </section>
                 <section class="workspace-more-group" aria-label="學習工具">
                   <h2>學習工具</h2>
-                  <button id="subtitleEditorButton" class="tool-button" type="button" title="字幕編輯" @click="openPanelById('subtitles', true)">字幕編輯</button>
-                  <button id="captionSettingsButton" class="tool-button" type="button" @click="openPanelById('caption-settings', true)">字幕樣式</button>
-                  <button id="chaptersButton" class="tool-button" type="button" title="小節" @click="openPanelById('chapters', true)">小節</button>
-                  <button id="readingButton" class="tool-button" type="button" title="閱讀摘要與逐字稿" @click="openPanelById('reading', true)">閱讀摘要與逐字稿</button>
+                  <button
+                    v-for="panel in toolPanels"
+                    :id="toolMenuButtonId(panel.id)"
+                    :key="panel.id"
+                    class="tool-button"
+                    type="button"
+                    :data-panel-id="panel.id"
+                    :title="panel.title"
+                    @click="openPanelById(panel.id, true)"
+                  >
+                    <svg class="icon" aria-hidden="true" focusable="false"><use :href="`#${panel.icon}`"/></svg>
+                    <span>{{ panel.label }}</span>
+                    <span
+                      v-if="panel.id === 'jobs'"
+                      id="activeJobBadge"
+                      class="job-center-badge"
+                      data-testid="active-job-badge"
+                      :hidden="activeJobCount === 0"
+                    >{{ activeJobBadgeText }}</span>
+                  </button>
                 </section>
                 <section class="workspace-more-group" aria-label="匯出與下載">
                   <h2>匯出與下載</h2>

@@ -80,7 +80,7 @@ test.describe("D：部署情境連續性（實機＋部署 fixture）", () => {
     expect(await fetchStatus(page, FIXTURE!.oldLazyChunkPath)).toBe(200);
 
     // 打開一個 lazy 面板（處理工作）後播放位置不被重設（P03/§1.4.5）。
-    await page.getByTestId("job-center-panel").click({ trial: true }).catch(() => undefined);
+    await page.getByRole("button", { name: "更多" }).click();
     await page.locator('[data-panel-id="jobs"]').click();
     await expect(page.getByTestId("job-center-panel")).toBeVisible();
     const after = await player.evaluate((el) => (el as HTMLVideoElement).currentTime);

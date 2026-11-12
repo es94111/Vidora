@@ -299,6 +299,7 @@ describe("features/workspace — translationPreviewOpener seam 掛到 JobCenterP
 
     const wrapper = harness.mountShell();
     await flushPromises();
+    await wrapper.get("#workspaceEmptyMoreButton").trigger("click");
     await wrapper.get('[data-panel-id="jobs"]').trigger("click");
     await flushPromises();
     await flushPromises();

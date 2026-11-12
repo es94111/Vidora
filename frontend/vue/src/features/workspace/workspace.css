@@ -115,24 +115,6 @@
     border-top: 0;
   }
 
-  .app-shell.sidebar-collapsed .sidebar-tools {
-    grid-template-columns: 1fr;
-  }
-
-  .app-shell.sidebar-collapsed .tool-tile {
-    min-height: var(--h-control);
-  }
-
-  .app-shell.sidebar-collapsed .tool-tile .job-center-badge {
-    top: 4px;
-    right: 6px;
-    width: 10px;
-    min-height: 10px;
-    height: 10px;
-    padding: 0;
-    font-size: 0;
-  }
-
   .app-shell.sidebar-collapsed .admin-link {
     justify-content: center;
     padding: 0;
@@ -306,6 +288,19 @@
   white-space: nowrap;
 }
 
+.workspace-empty-more-wrap {
+  z-index: var(--z-menu);
+}
+
+.workspace-empty-more-button {
+  min-height: var(--h-control);
+}
+
+.workspace-empty-more-panel {
+  grid-template-columns: 1fr;
+  width: min(380px, calc(100vw - var(--sidebar-width) - var(--sp-6)));
+}
+
 .workspace-more-panel {
   position: absolute;
   top: calc(100% + var(--sp-2));
@@ -378,6 +373,10 @@
   cursor: not-allowed;
 }
 
+.workspace-more-panel .job-center-badge {
+  margin-left: auto;
+}
+
 .workspace-more-panel .menu-danger {
   align-self: end;
   color: var(--danger-ink);
@@ -423,6 +422,57 @@
 .workspace-more-panel .export-menu a {
   min-height: var(--h-control-sm);
   font-size: var(--fs-13);
+}
+
+.app-shell .account-security-entry {
+  display: contents;
+}
+
+.app-shell .session-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+.app-shell .session-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  min-height: var(--h-control-sm);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-13);
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: border-color var(--t-fast), background-color var(--t-fast), color var(--t-fast);
+}
+
+.app-shell .session-action:hover {
+  border-color: var(--line-strong);
+  background: var(--chip);
+  color: var(--text);
+}
+
+.app-shell .session-action:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+}
+
+.app-shell .session-action .icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.app-shell .session-action-logout {
+  grid-column: 1 / -1;
 }
 
 .workspace-ask-panel {

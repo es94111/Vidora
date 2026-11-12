@@ -176,7 +176,8 @@ describe("features/workspace/WorkspaceShell — player node stability (P03/X09)"
     media.configure(video, { currentTime: 42, paused: false, volume: 0.4, playbackRate: 1.5 });
     expect(video.getAttribute("src")).toContain("v=key-a");
 
-    // 1) open + close a tool panel
+    // 1) open + close a tool panel from More
+    await wrapper.get("#moreMenuButton").trigger("click");
     await wrapper.get('[data-panel-id="jobs"]').trigger("click");
     await flushPromises();
     await wrapper.get(".vidora-dialog-close").trigger("click");
@@ -287,7 +288,7 @@ describe("features/workspace/WorkspaceShell — entries and copy", () => {
     // The W07 disabled placeholder is gone — the entry is live.
     expect(newVideo.attributes("disabled")).toBeUndefined();
     expect(newVideo.attributes("title") ?? "").not.toContain("W08");
-    const emptyActions = wrapper.findAll(".empty-actions-row button");
+    const emptyActions = wrapper.findAll(".empty-actions-row > button");
     expect(emptyActions).toHaveLength(2);
     for (const button of emptyActions) {
       expect(button.attributes("disabled")).toBeUndefined();
@@ -296,6 +297,34 @@ describe("features/workspace/WorkspaceShell — entries and copy", () => {
     await newVideo.trigger("click");
     await flushPromises();
     expect(wrapper.find("#videoUrlInput").exists()).toBe(true);
+  });
+
+  it("puts every tool in More and keeps tools plus account actions available without a selected video", async () => {
+    const store = useLibraryStore();
+    store.setClient(clientDouble());
+    const wrapper = mountShell();
+    const toolIds = ["jobs", "subtitles", "caption-settings", "subtitle-layout", "glossary", "chapters", "reading"];
+
+    for (const id of toolIds) {
+      expect(wrapper.find(`.sidebar [data-panel-id="${id}"]`).exists()).toBe(false);
+    }
+    expect(wrapper.find("#moreMenuButton").exists()).toBe(false);
+    expect(wrapper.get(".session-actions").attributes("aria-label")).toBe("帳號選項");
+    expect(wrapper.get(".session-actions a[href='/history']").text()).toContain("觀看紀錄");
+    expect(wrapper.find("#logoutButton").exists()).toBe(true);
+    expect(wrapper.find(".session-actions .session-action-security").text()).toContain("帳號安全");
+
+    await wrapper.get("#workspaceEmptyMoreButton").trigger("click");
+    const menu = wrapper.get("#workspaceEmptyMoreMenu");
+    expect(menu.attributes("hidden")).toBeUndefined();
+    for (const id of toolIds) {
+      expect(menu.findAll(`[data-panel-id="${id}"]`)).toHaveLength(1);
+    }
+
+    await menu.get('[data-panel-id="jobs"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="job-center-panel"]').exists()).toBe(true);
+    expect(wrapper.get("#workspaceEmptyMoreButton").attributes("aria-expanded")).toBe("false");
   });
 
   it("opens the 處理工作 entry and keeps progress off the player (§1.4.10)", async () => {
@@ -328,10 +357,11 @@ describe("features/workspace/WorkspaceShell — entries and copy", () => {
       const store = useLibraryStore();
       store.setClient(clientDouble());
       const wrapper = mountShell();
-      const tile = wrapper.get('[data-panel-id="jobs"]');
-      expect(tile.text()).toBe("處理工作");
+      await wrapper.get("#workspaceEmptyMoreButton").trigger("click");
+      const menuButton = wrapper.get('[data-panel-id="jobs"]');
+      expect(menuButton.text()).toBe("處理工作");
 
-      await tile.trigger("click");
+      await menuButton.trigger("click");
       await flushPromises();
       expect(wrapper.text()).toContain("關閉頁面後，工作仍會繼續執行。");
       expect(wrapper.text()).toContain("目前沒有工作紀錄。");
