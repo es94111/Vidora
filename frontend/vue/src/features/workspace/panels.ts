@@ -35,7 +35,7 @@ export type WorkspacePanelSource =
 export interface WorkspacePanelDescriptor {
   /** Stable identity — also the DOM/test id. */
   id: string;
-  /** Visible label (tool-tile text / panel heading). */
+  /** Visible label (More-menu item / panel heading). */
   label: string;
   /** Tooltip / dialog title. */
   title: string;

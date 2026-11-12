@@ -78,8 +78,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div>
-    <button type="button" class="button secondary" @click="toggle">帳號安全</button>
+  <div class="account-security-entry">
+    <button type="button" class="session-action session-action-security" title="管理帳號安全" @click="toggle">
+      <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-shield"/></svg><span>帳號安全</span>
+    </button>
     <BaseDialog :open="open" label="帳號安全" class="security-dialog" @request-close="close">
       <DeviceSessionsDialog
         :security="security"

@@ -199,8 +199,9 @@ describe("viewer copy dynamic check — workspace page with open panels (W07)", 
     const manage = wrapper.get(".folder-actions");
     await manage.trigger("click");
     await nextTick();
-    const jobsTile = wrapper.get('[data-panel-id="jobs"]');
-    await jobsTile.trigger("click");
+    await wrapper.get("#moreMenuButton").trigger("click");
+    const jobsMenuButton = wrapper.get('[data-panel-id="jobs"]');
+    await jobsMenuButton.trigger("click");
     await nextTick();
     await nextTick();
 
@@ -255,8 +256,9 @@ describe("viewer copy dynamic check — W08 upload/import/job panels (W08)", () 
     expect(wrapper.find("#chooseUploadFileButton").exists()).toBe(true);
 
     // And the 處理工作 panel (list/note/empty copy).
-    const jobsTile = wrapper.get('[data-panel-id="jobs"]');
-    await jobsTile.trigger("click");
+    await wrapper.get("#workspaceEmptyMoreButton").trigger("click");
+    const jobsMenuButton = wrapper.get('[data-panel-id="jobs"]');
+    await jobsMenuButton.trigger("click");
     await nextTick();
     await nextTick();
     expect(wrapper.find('[data-testid="job-center-panel"]').exists()).toBe(true);
