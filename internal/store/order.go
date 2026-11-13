@@ -62,6 +62,10 @@ func (s *Store) FolderOrderSnapshot(ctx context.Context, folderID, owner string)
 		"FROM videos v JOIN folders f ON f.id = v.folder_id " +
 		"WHERE v.folder_id = ? AND v.owner = ? " +
 		"ORDER BY v.folder_position, v.created_at ASC, v.id ASC"
+	defaults, err := s.captionDefaultsForOwner(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
 	videos := make([]any, 0, 16)
 	err = s.query(ctx, statement, []any{folderID, owner}, func(rows *sql.Rows) error {
 		row, err := rowMap(rows)
@@ -72,6 +76,7 @@ func (s *Store) FolderOrderSnapshot(ctx context.Context, folderID, owner string)
 		if err != nil {
 			return err
 		}
+		applyCaptionDefaults(video, defaults)
 		videos = append(videos, video)
 		return nil
 	})

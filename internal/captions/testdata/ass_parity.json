@@ -1,240 +1,240 @@
 [
- {
-  "name": "cjk-latin-wrap-bilingual",
-  "language": "bilingual",
-  "style": {},
-  "segments": [
-   {
-    "id": 1,
-    "start_ms": 12340,
-    "end_ms": 23450,
-    "source_text": "這是一段很長的中文字幕用來測試自動斷行的位置是否正確包含標點符號，以及 English words mixed together 12345 還有結尾的句號。",
-    "translated_text": "測試斷行的翻譯文字，混合 English 單字與標點符號來確認行為。"
-   }
-  ],
-  "translation_cues": [],
-  "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,&H00FFFFFF,&H00FF0000,&H00000000,&H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:12.34,0:00:23.45,Default,,0,0,0,,這是一段很長的中文字幕用來測試自動斷行的位置是否正確包含標點符\\N號，以及 English words mixed together 12345 還有結尾的句號。\\N測試斷行的翻譯文字，混合 English 單字與標點符號來確認行為。\n",
-  "expected_vtt": "WEBVTT\n\n00:00:12.340 --> 00:00:23.450\n這是一段很長的中文字幕用來測試自動斷行的位置是否正確包含標點符號，以及 English words mixed together 12345 還有結尾的句號。\n測試斷行的翻譯文字，混合 English 單字與標點符號來確認行為。\n",
-  "expected_srt": "1\n00:00:12,340 --> 00:00:23,450\n這是一段很長的中文字幕用來測試自動斷行的位置是否正確包含標點符號，以及 English words mixed together 12345 還有結尾的句號。\n測試斷行的翻譯文字，混合 English 單字與標點符號來確認行為。\n"
- },
- {
-  "name": "forced-split-long-word",
-  "language": "bilingual",
-  "style": {},
-  "segments": [
-   {
-    "id": 2,
-    "start_ms": 0,
-    "end_ms": 5000,
-    "source_text": "Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "translated_text": "短譯文"
-   }
-  ],
-  "translation_cues": [],
-  "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,&H00FFFFFF,&H00FF0000,&H00000000,&H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\Naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\N短譯文\n",
-  "expected_vtt": "WEBVTT\n\n00:00:00.000 --> 00:00:05.000\nAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n短譯文\n",
-  "expected_srt": "1\n00:00:00,000 --> 00:00:05,000\nAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n短譯文\n"
- },
- {
-  "name": "inline-tags-protected",
-  "language": "bilingual",
-  "style": {
-   "inline_font_scale": true
-  },
-  "segments": [
-   {
-    "id": 3,
-    "start_ms": 10000,
-    "end_ms": 20000,
-    "source_text": "{\\fs30}開頭小字{\\fs}恢復正常然後這是一段很長的中文測試文字用來確認受保護的標籤在斷行時不佔寬度，並且不會被切開{\\fs24}尾巴再接一小段文字。",
-    "translated_text": "標籤測試的翻譯內容。"
-   }
-  ],
-  "translation_cues": [],
-  "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,&H00FFFFFF,&H00FF0000,&H00000000,&H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:10.00,0:00:20.00,Default,,0,0,0,,{\\fs30}開頭小字{\\fs}恢復正常然後這是一段很長的中文測試文字用來確認受保護\\N的標籤在斷行時不佔寬度，並且不會被切開{\\fs24}尾巴再接一小段文字。\\N標籤測試的翻譯內容。\n",
-  "expected_vtt": "WEBVTT\n\n00:00:10.000 --> 00:00:20.000\n{\\fs30}開頭小字{\\fs}恢復正常然後這是一段很長的中文測試文字用來確認受保護的標籤在斷行時不佔寬度，並且不會被切開{\\fs24}尾巴再接一小段文字。\n標籤測試的翻譯內容。\n",
-  "expected_srt": "1\n00:00:10,000 --> 00:00:20,000\n{\\fs30}開頭小字{\\fs}恢復正常然後這是一段很長的中文測試文字用來確認受保護的標籤在斷行時不佔寬度，並且不會被切開{\\fs24}尾巴再接一小段文字。\n標籤測試的翻譯內容。\n"
- },
- {
-  "name": "braces-escaped-by-default",
-  "language": "bilingual",
-  "style": {},
-  "segments": [
-   {
-    "id": 4,
-    "start_ms": 2500,
-    "end_ms": 7500,
-    "source_text": "文字{\\fs30}字級與{自訂}括號的測試。",
-    "translated_text": ""
-   }
-  ],
-  "translation_cues": [],
-  "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,&H00FFFFFF,&H00FF0000,&H00000000,&H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:02.50,0:00:07.50,Default,,0,0,0,,文字\\{\\fs30\\}字級與\\{自訂\\}括號的測試。\\N（尚未翻譯）\n",
-  "expected_vtt": "WEBVTT\n\n00:00:02.500 --> 00:00:07.500\n文字{\\fs30}字級與{自訂}括號的測試。\n（尚未翻譯）\n",
-  "expected_srt": "1\n00:00:02,500 --> 00:00:07,500\n文字{\\fs30}字級與{自訂}括號的測試。\n（尚未翻譯）\n"
- },
- {
-  "name": "translated-mode-missing",
-  "language": "translated",
-  "style": {},
-  "segments": [
-   {
-    "id": 5,
-    "start_ms": 30000,
-    "end_ms": 35000,
-    "source_text": "只有原文的片段。",
-    "translated_text": ""
-   }
-  ],
-  "translation_cues": [],
-  "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,&H00FFFFFF,&H00FF0000,&H00000000,&H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:30.00,0:00:35.00,Default,,0,0,0,,（尚未翻譯）\n",
-  "expected_vtt": "WEBVTT\n\n00:00:30.000 --> 00:00:35.000\n（尚未翻譯）\n",
-  "expected_srt": "1\n00:00:30,000 --> 00:00:35,000\n（尚未翻譯）\n"
- },
- {
-  "name": "original-mode",
-  "language": "original",
-  "style": {},
-  "segments": [
-   {
-    "id": 6,
-    "start_ms": 40000,
-    "end_ms": 44000,
-    "source_text": "原文模式輸出。",
-    "translated_text": "不會出現的譯文。"
-   }
-  ],
-  "translation_cues": [],
-  "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,&H00FFFFFF,&H00FF0000,&H00000000,&H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:40.00,0:00:44.00,Default,,0,0,0,,原文模式輸出。\n",
-  "expected_vtt": "WEBVTT\n\n00:00:40.000 --> 00:00:44.000\n原文模式輸出。\n",
-  "expected_srt": "1\n00:00:40,000 --> 00:00:44,000\n原文模式輸出。\n"
- },
- {
-  "name": "independent-cues",
-  "language": "bilingual",
-  "style": {},
-  "segments": [
-   {
-    "id": 7,
-    "start_ms": 10000,
-    "end_ms": 20000,
-    "source_text": "第一段原文文字在這裡。",
-    "translated_text": "舊譯文",
-    "word_timings": [
-     {
-      "text": "第一段"
-     },
-     {
-      "text": "原文"
-     },
-     {
-      "text": "文字"
-     },
-     {
-      "text": "在這裡。"
-     }
-    ]
-   }
-  ],
-  "translation_cues": [
-   {
-    "id": 3,
-    "start_ms": 12000,
-    "end_ms": 18000,
-    "text": "獨立翻譯片段",
-    "source_segment_ids": [
-     7
+  {
+    "name": "cjk-latin-wrap-bilingual",
+    "language": "bilingual",
+    "style": {},
+    "segments": [
+      {
+        "end_ms": 23450,
+        "id": 1,
+        "source_text": "這是一段很長的中文字幕用來測試自動斷行的位置是否正確包含標點符號，以及 English words mixed together 12345 還有結尾的句號。",
+        "start_ms": 12340,
+        "translated_text": "測試斷行的翻譯文字，混合 English 單字與標點符號來確認行為。"
+      }
     ],
-    "source_word_ranges": [
-     {
-      "segment_id": 7,
-      "word_start": 1,
-      "word_end": 2
-     }
-    ]
-   }
-  ],
-  "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,&H00FFFFFF,&H00FF0000,&H00000000,&H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:12.00,0:00:18.00,Default,,0,0,0,,原文文字\\N獨立翻譯片段\n",
-  "expected_vtt": "WEBVTT\n\n00:00:12.000 --> 00:00:18.000\n原文文字\n獨立翻譯片段\n",
-  "expected_srt": "1\n00:00:12,000 --> 00:00:18,000\n原文文字\n獨立翻譯片段\n"
- },
- {
-  "name": "custom-style",
-  "language": "bilingual",
-  "style": {
-   "font_size": 25,
-   "font_color": "#FF0000",
-   "secondary_color": "#0f0",
-   "outline_color": "#123456",
-   "background_color": "#111827",
-   "background_opacity": 100,
-   "border_style": "outline",
-   "outline_width": 3,
-   "shadow_depth": 2,
-   "caption_alignment": 8,
-   "margin_l": 100,
-   "margin_r": 100,
-   "margin_v": 30,
-   "scale_x": 110,
-   "scale_y": 110,
-   "spacing": 2,
-   "rotation": 15,
-   "bold": true,
-   "italic": true,
-   "underline": true,
-   "strikeout": true,
-   "font_family": "Noto Sans TC, Bold{",
-   "style_name": "標題,名{",
-   "encoding": 3
+    "translation_cues": [],
+    "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,\u0026H00FFFFFF,\u0026H00FFFFFF,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1\nStyle: English,Arial,30,\u0026H00FF0000,\u0026H00FF0000,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,85,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:12.34,0:00:23.45,Default,,0,0,0,,測試斷行的翻譯文字，混合 English 單字與標點符號來確認行為。\nDialogue: 0,0:00:12.34,0:00:23.45,English,,0,0,0,,這是一段很長的中文字幕用來測試自動斷行的位置是否正確包含標點符\\N號，以及 English words mixed together 12345 還有結尾的句號。\n",
+    "expected_vtt": "WEBVTT\n\n00:00:12.340 --\u003e 00:00:23.450\n這是一段很長的中文字幕用來測試自動斷行的位置是否正確包含標點符號，以及 English words mixed together 12345 還有結尾的句號。\n測試斷行的翻譯文字，混合 English 單字與標點符號來確認行為。\n",
+    "expected_srt": "1\n00:00:12,340 --\u003e 00:00:23,450\n這是一段很長的中文字幕用來測試自動斷行的位置是否正確包含標點符號，以及 English words mixed together 12345 還有結尾的句號。\n測試斷行的翻譯文字，混合 English 單字與標點符號來確認行為。\n"
   },
-  "segments": [
-   {
-    "id": 8,
-    "start_ms": 60000,
-    "end_ms": 68000,
-    "source_text": "自訂樣式下的斷行寬度計算需要使用縮放後的字級與字元間距，這是一段足夠長的文字來確認換行位置。",
-    "translated_text": "自訂樣式的翻譯內容也要一起換行處理。"
-   }
-  ],
-  "translation_cues": [],
-  "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: 標題名,Noto Sans TC Bold,48,&H000000FF,&H0000FF00,&H00563412,&H00271811,-1,-1,-1,-1,110,110,2,15,1,3,2,8,100,100,30,3\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:01:00.00,0:01:08.00,標題名,,0,0,0,,自訂樣式下的斷行寬度計算需要使用縮放後的字級與\\N字元間距，這是一段足夠長的文字來確認換行位置。\\N自訂樣式的翻譯內容也要一起換行處理。\n",
-  "expected_vtt": "WEBVTT\n\n00:01:00.000 --> 00:01:08.000\n自訂樣式下的斷行寬度計算需要使用縮放後的字級與字元間距，這是一段足夠長的文字來確認換行位置。\n自訂樣式的翻譯內容也要一起換行處理。\n",
-  "expected_srt": "1\n00:01:00,000 --> 00:01:08,000\n自訂樣式下的斷行寬度計算需要使用縮放後的字級與字元間距，這是一段足夠長的文字來確認換行位置。\n自訂樣式的翻譯內容也要一起換行處理。\n"
- },
- {
-  "name": "long-timestamps",
-  "language": "bilingual",
-  "style": {},
-  "segments": [
-   {
-    "id": 9,
-    "start_ms": 3600000,
-    "end_ms": 3601230,
-    "source_text": "整點。",
-    "translated_text": "整點譯文。"
-   }
-  ],
-  "translation_cues": [],
-  "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,&H00FFFFFF,&H00FF0000,&H00000000,&H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,1:00:00.00,1:00:01.23,Default,,0,0,0,,整點。\\N整點譯文。\n",
-  "expected_vtt": "WEBVTT\n\n01:00:00.000 --> 01:00:01.230\n整點。\n整點譯文。\n",
-  "expected_srt": "1\n01:00:00,000 --> 01:00:01,230\n整點。\n整點譯文。\n"
- },
- {
-  "name": "whitespace-preserved-short",
-  "language": "bilingual",
-  "style": {},
-  "segments": [
-   {
-    "id": 10,
-    "start_ms": 70000,
-    "end_ms": 71000,
-    "source_text": "A:  literal  B",
-    "translated_text": "保留  空白"
-   }
-  ],
-  "translation_cues": [],
-  "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,&H00FFFFFF,&H00FF0000,&H00000000,&H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:01:10.00,0:01:11.00,Default,,0,0,0,,A:  literal  B\\N保留  空白\n",
-  "expected_vtt": "WEBVTT\n\n00:01:10.000 --> 00:01:11.000\nA:  literal  B\n保留  空白\n",
-  "expected_srt": "1\n00:01:10,000 --> 00:01:11,000\nA:  literal  B\n保留  空白\n"
- }
+  {
+    "name": "forced-split-long-word",
+    "language": "bilingual",
+    "style": {},
+    "segments": [
+      {
+        "end_ms": 5000,
+        "id": 2,
+        "source_text": "Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "start_ms": 0,
+        "translated_text": "短譯文"
+      }
+    ],
+    "translation_cues": [],
+    "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,\u0026H00FFFFFF,\u0026H00FFFFFF,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1\nStyle: English,Arial,30,\u0026H00FF0000,\u0026H00FF0000,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,85,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,短譯文\nDialogue: 0,0:00:00.00,0:00:05.00,English,,0,0,0,,Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\Naaaaaaaaaaaaaaa\n",
+    "expected_vtt": "WEBVTT\n\n00:00:00.000 --\u003e 00:00:05.000\nAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n短譯文\n",
+    "expected_srt": "1\n00:00:00,000 --\u003e 00:00:05,000\nAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n短譯文\n"
+  },
+  {
+    "name": "inline-tags-protected",
+    "language": "bilingual",
+    "style": {
+      "inline_font_scale": true
+    },
+    "segments": [
+      {
+        "end_ms": 20000,
+        "id": 3,
+        "source_text": "{\\fs30}開頭小字{\\fs}恢復正常然後這是一段很長的中文測試文字用來確認受保護的標籤在斷行時不佔寬度，並且不會被切開{\\fs24}尾巴再接一小段文字。",
+        "start_ms": 10000,
+        "translated_text": "標籤測試的翻譯內容。"
+      }
+    ],
+    "translation_cues": [],
+    "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,\u0026H00FFFFFF,\u0026H00FFFFFF,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1\nStyle: English,Arial,30,\u0026H00FF0000,\u0026H00FF0000,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,85,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:10.00,0:00:20.00,Default,,0,0,0,,標籤測試的翻譯內容。\nDialogue: 0,0:00:10.00,0:00:20.00,English,,0,0,0,,\\{\\fs30\\}開頭小字\\{\\fs\\}恢復正常然後這是一段很長的中文測試文字用來確認受\\N保護的標籤在斷行時不佔寬度，並且不會被切開\\{\\fs24\\}尾巴再接一小段文字。\n",
+    "expected_vtt": "WEBVTT\n\n00:00:10.000 --\u003e 00:00:20.000\n{\\fs30}開頭小字{\\fs}恢復正常然後這是一段很長的中文測試文字用來確認受保護的標籤在斷行時不佔寬度，並且不會被切開{\\fs24}尾巴再接一小段文字。\n標籤測試的翻譯內容。\n",
+    "expected_srt": "1\n00:00:10,000 --\u003e 00:00:20,000\n{\\fs30}開頭小字{\\fs}恢復正常然後這是一段很長的中文測試文字用來確認受保護的標籤在斷行時不佔寬度，並且不會被切開{\\fs24}尾巴再接一小段文字。\n標籤測試的翻譯內容。\n"
+  },
+  {
+    "name": "braces-escaped-by-default",
+    "language": "bilingual",
+    "style": {},
+    "segments": [
+      {
+        "end_ms": 7500,
+        "id": 4,
+        "source_text": "文字{\\fs30}字級與{自訂}括號的測試。",
+        "start_ms": 2500,
+        "translated_text": ""
+      }
+    ],
+    "translation_cues": [],
+    "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,\u0026H00FFFFFF,\u0026H00FFFFFF,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1\nStyle: English,Arial,30,\u0026H00FF0000,\u0026H00FF0000,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,85,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:02.50,0:00:07.50,Default,,0,0,0,,（尚未翻譯）\nDialogue: 0,0:00:02.50,0:00:07.50,English,,0,0,0,,文字\\{\\fs30\\}字級與\\{自訂\\}括號的測試。\n",
+    "expected_vtt": "WEBVTT\n\n00:00:02.500 --\u003e 00:00:07.500\n文字{\\fs30}字級與{自訂}括號的測試。\n（尚未翻譯）\n",
+    "expected_srt": "1\n00:00:02,500 --\u003e 00:00:07,500\n文字{\\fs30}字級與{自訂}括號的測試。\n（尚未翻譯）\n"
+  },
+  {
+    "name": "translated-mode-missing",
+    "language": "translated",
+    "style": {},
+    "segments": [
+      {
+        "end_ms": 35000,
+        "id": 5,
+        "source_text": "只有原文的片段。",
+        "start_ms": 30000,
+        "translated_text": ""
+      }
+    ],
+    "translation_cues": [],
+    "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,\u0026H00FFFFFF,\u0026H00FFFFFF,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1\nStyle: English,Arial,30,\u0026H00FF0000,\u0026H00FF0000,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,85,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:30.00,0:00:35.00,Default,,0,0,0,,（尚未翻譯）\n",
+    "expected_vtt": "WEBVTT\n\n00:00:30.000 --\u003e 00:00:35.000\n（尚未翻譯）\n",
+    "expected_srt": "1\n00:00:30,000 --\u003e 00:00:35,000\n（尚未翻譯）\n"
+  },
+  {
+    "name": "original-mode",
+    "language": "original",
+    "style": {},
+    "segments": [
+      {
+        "end_ms": 44000,
+        "id": 6,
+        "source_text": "原文模式輸出。",
+        "start_ms": 40000,
+        "translated_text": "不會出現的譯文。"
+      }
+    ],
+    "translation_cues": [],
+    "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,\u0026H00FFFFFF,\u0026H00FFFFFF,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1\nStyle: English,Arial,30,\u0026H00FF0000,\u0026H00FF0000,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,85,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:40.00,0:00:44.00,English,,0,0,0,,原文模式輸出。\n",
+    "expected_vtt": "WEBVTT\n\n00:00:40.000 --\u003e 00:00:44.000\n原文模式輸出。\n",
+    "expected_srt": "1\n00:00:40,000 --\u003e 00:00:44,000\n原文模式輸出。\n"
+  },
+  {
+    "name": "independent-cues",
+    "language": "bilingual",
+    "style": {},
+    "segments": [
+      {
+        "end_ms": 20000,
+        "id": 7,
+        "source_text": "第一段原文文字在這裡。",
+        "start_ms": 10000,
+        "translated_text": "舊譯文",
+        "word_timings": [
+          {
+            "text": "第一段"
+          },
+          {
+            "text": "原文"
+          },
+          {
+            "text": "文字"
+          },
+          {
+            "text": "在這裡。"
+          }
+        ]
+      }
+    ],
+    "translation_cues": [
+      {
+        "end_ms": 18000,
+        "id": 3,
+        "source_segment_ids": [
+          7
+        ],
+        "source_word_ranges": [
+          {
+            "segment_id": 7,
+            "word_end": 2,
+            "word_start": 1
+          }
+        ],
+        "start_ms": 12000,
+        "text": "獨立翻譯片段"
+      }
+    ],
+    "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,\u0026H00FFFFFF,\u0026H00FFFFFF,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1\nStyle: English,Arial,30,\u0026H00FF0000,\u0026H00FF0000,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,85,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:10.00,0:00:20.00,English,,0,0,0,,第一段原文文字在這裡。\nDialogue: 0,0:00:12.00,0:00:18.00,Default,,0,0,0,,獨立翻譯片段\n",
+    "expected_vtt": "WEBVTT\n\n00:00:12.000 --\u003e 00:00:18.000\n原文文字\n獨立翻譯片段\n",
+    "expected_srt": "1\n00:00:12,000 --\u003e 00:00:18,000\n原文文字\n獨立翻譯片段\n"
+  },
+  {
+    "name": "custom-style",
+    "language": "bilingual",
+    "style": {
+      "background_color": "#111827",
+      "background_opacity": 100,
+      "bold": true,
+      "border_style": "outline",
+      "caption_alignment": 8,
+      "encoding": 3,
+      "font_color": "#FF0000",
+      "font_family": "Noto Sans TC, Bold{",
+      "font_size": 25,
+      "italic": true,
+      "margin_l": 100,
+      "margin_r": 100,
+      "margin_v": 30,
+      "outline_color": "#123456",
+      "outline_width": 3,
+      "rotation": 15,
+      "scale_x": 110,
+      "scale_y": 110,
+      "secondary_color": "#0f0",
+      "shadow_depth": 2,
+      "spacing": 2,
+      "strikeout": true,
+      "style_name": "標題,名{",
+      "underline": true
+    },
+    "segments": [
+      {
+        "end_ms": 68000,
+        "id": 8,
+        "source_text": "自訂樣式下的斷行寬度計算需要使用縮放後的字級與字元間距，這是一段足夠長的文字來確認換行位置。",
+        "start_ms": 60000,
+        "translated_text": "自訂樣式的翻譯內容也要一起換行處理。"
+      }
+    ],
+    "translation_cues": [],
+    "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: 標題名,Noto Sans TC Bold,48,\u0026H000000FF,\u0026H000000FF,\u0026H00563412,\u0026H00271811,-1,-1,-1,-1,110,110,2,15,1,3,2,8,100,100,30,3\nStyle: English,Arial,30,\u0026H0000FF00,\u0026H0000FF00,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,85,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:01:00.00,0:01:08.00,標題名,,0,0,0,,自訂樣式的翻譯內容也要一起換行處理。\nDialogue: 0,0:01:00.00,0:01:08.00,English,,0,0,0,,自訂樣式下的斷行寬度計算需要使用縮放後的字級與字元間距，這是一段足夠長的文字來確認換行位置。\n",
+    "expected_vtt": "WEBVTT\n\n00:01:00.000 --\u003e 00:01:08.000\n自訂樣式下的斷行寬度計算需要使用縮放後的字級與字元間距，這是一段足夠長的文字來確認換行位置。\n自訂樣式的翻譯內容也要一起換行處理。\n",
+    "expected_srt": "1\n00:01:00,000 --\u003e 00:01:08,000\n自訂樣式下的斷行寬度計算需要使用縮放後的字級與字元間距，這是一段足夠長的文字來確認換行位置。\n自訂樣式的翻譯內容也要一起換行處理。\n"
+  },
+  {
+    "name": "long-timestamps",
+    "language": "bilingual",
+    "style": {},
+    "segments": [
+      {
+        "end_ms": 3601230,
+        "id": 9,
+        "source_text": "整點。",
+        "start_ms": 3600000,
+        "translated_text": "整點譯文。"
+      }
+    ],
+    "translation_cues": [],
+    "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,\u0026H00FFFFFF,\u0026H00FFFFFF,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1\nStyle: English,Arial,30,\u0026H00FF0000,\u0026H00FF0000,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,85,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,1:00:00.00,1:00:01.23,Default,,0,0,0,,整點譯文。\nDialogue: 0,1:00:00.00,1:00:01.23,English,,0,0,0,,整點。\n",
+    "expected_vtt": "WEBVTT\n\n01:00:00.000 --\u003e 01:00:01.230\n整點。\n整點譯文。\n",
+    "expected_srt": "1\n01:00:00,000 --\u003e 01:00:01,230\n整點。\n整點譯文。\n"
+  },
+  {
+    "name": "whitespace-preserved-short",
+    "language": "bilingual",
+    "style": {},
+    "segments": [
+      {
+        "end_ms": 71000,
+        "id": 10,
+        "source_text": "A:  literal  B",
+        "start_ms": 70000,
+        "translated_text": "保留  空白"
+      }
+    ],
+    "translation_cues": [],
+    "expected_ass": "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,42,\u0026H00FFFFFF,\u0026H00FFFFFF,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1\nStyle: English,Arial,30,\u0026H00FF0000,\u0026H00FF0000,\u0026H00000000,\u0026H38271811,0,0,0,0,100,100,0,0,3,1,0,2,60,60,85,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:01:10.00,0:01:11.00,Default,,0,0,0,,保留  空白\nDialogue: 0,0:01:10.00,0:01:11.00,English,,0,0,0,,A:  literal  B\n",
+    "expected_vtt": "WEBVTT\n\n00:01:10.000 --\u003e 00:01:11.000\nA:  literal  B\n保留  空白\n",
+    "expected_srt": "1\n00:01:10,000 --\u003e 00:01:11,000\nA:  literal  B\n保留  空白\n"
+  }
 ]

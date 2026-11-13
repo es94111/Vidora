@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -273,10 +274,14 @@ func cleanStyleValues(settings map[string]any) map[string]any {
 // Every StyleSchema field that names an ASS column is taken from the validated
 // value, so the exported file, an embedded copy and the on-screen presentation
 // all start from the same numbers.
-func assStyleColumns(style map[string]any) map[string]any {
+func assStyleColumns(style map[string]any, secondary bool) map[string]any {
 	columns := make(map[string]any, len(assStyleLineColumns))
 	for _, field := range StyleSchema {
-		if field.ASS == "" {
+		isSecondary := strings.HasPrefix(field.Key, "secondary_")
+		if field.Key == "secondary_color" {
+			isSecondary = true
+		}
+		if field.ASS == "" || isSecondary != secondary {
 			continue
 		}
 		value := style[field.Key]
@@ -290,9 +295,9 @@ func assStyleColumns(style map[string]any) map[string]any {
 			}
 		case field.Type == "colour":
 			columns[field.ASS] = assColour(value.(string), field.Default.(string))
-		case field.Key == "border_style":
+		case field.Key == "border_style" || field.Key == "secondary_border_style":
 			columns[field.ASS] = assBorderStyleValue(value.(string))
-		case field.Key == "background_color" || field.Key == "background_opacity":
+		case field.Key == "background_color" || field.Key == "background_opacity" || field.Key == "secondary_background_color" || field.Key == "secondary_background_opacity":
 			// The background box is the one column that needs two settings at
 			// once; applied below.
 		case field.HasScale:
@@ -301,7 +306,14 @@ func assStyleColumns(style map[string]any) map[string]any {
 			columns[field.ASS] = value
 		}
 	}
-	columns["BackColour"] = assBackground(style["background_color"].(string), style["background_opacity"].(int))
+	backgroundColor, backgroundOpacity := "background_color", "background_opacity"
+	if secondary {
+		backgroundColor, backgroundOpacity = "secondary_background_color", "secondary_background_opacity"
+	}
+	columns["BackColour"] = assBackground(style[backgroundColor].(string), style[backgroundOpacity].(int))
+	if _, ok := columns["SecondaryColour"]; !ok {
+		columns["SecondaryColour"] = columns["PrimaryColour"]
+	}
 	return columns
 }
 
@@ -314,22 +326,14 @@ func assStyleLine(columns map[string]any) string {
 	return strings.Join(parts, ",")
 }
 
-// exportAss renders one complete ASS subtitle document.
+// exportAss renders independent Chinese (primary) and English (secondary)
+// styles and events. The language selector retains its existing meaning:
+// translated = Chinese, original = English, bilingual = both.
 func exportAss(segments []map[string]any, language string, settings map[string]any,
 	translationCues []map[string]any) string {
 	style := cleanStyleValues(settings)
-	columns := assStyleColumns(style)
-	inlineTags := style["inline_font_scale"].(bool)
-
-	// WrapStyle 2 never wraps on its own, so the lines are broken here to fit
-	// the frame width left between the margins.
-	wrapWidth := float64(assPlayResX - columns["MarginL"].(int) - columns["MarginR"].(int))
-	if wrapWidth < 1 {
-		wrapWidth = 1
-	}
-	wrapFontPx := math.Max(1, float64(columns["Fontsize"].(int))*float64(columns["ScaleX"].(int))/100)
-	wrapSpacingPx := float64(columns["Spacing"].(int))
-
+	primaryColumns := assStyleColumns(style, false)
+	secondaryColumns := assStyleColumns(style, true)
 	lines := []string{
 		"[Script Info]",
 		"ScriptType: v4.00+",
@@ -340,14 +344,50 @@ func exportAss(segments []map[string]any, language string, settings map[string]a
 		"",
 		"[V4+ Styles]",
 		"Format: " + strings.Join(assStyleLineColumns, ", "),
-		"Style: " + assStyleLine(columns),
+		"Style: " + assStyleLine(primaryColumns),
+		"Style: " + assStyleLine(secondaryColumns),
 		"",
 		"[Events]",
 		assEventsFormat,
 	}
-	cues := buildCues(segments, language, translationCues)
-	name := style["style_name"].(string)
-	for _, cue := range cues {
+	type styledCue struct {
+		cue   Cue
+		name  string
+		style map[string]any
+		order int
+	}
+	var cues []styledCue
+	if language != "original" {
+		for _, cue := range buildCues(segments, "translated", translationCues) {
+			cues = append(cues, styledCue{cue: cue, name: style["style_name"].(string), style: primaryColumns, order: 0})
+		}
+	}
+	if language != "translated" {
+		for _, cue := range buildCues(segments, "original", translationCues) {
+			cues = append(cues, styledCue{cue: cue, name: style["secondary_style_name"].(string), style: secondaryColumns, order: 1})
+		}
+	}
+	sort.SliceStable(cues, func(left, right int) bool {
+		if cues[left].cue.StartMS != cues[right].cue.StartMS {
+			return cues[left].cue.StartMS < cues[right].cue.StartMS
+		}
+		if cues[left].cue.EndMS != cues[right].cue.EndMS {
+			return cues[left].cue.EndMS < cues[right].cue.EndMS
+		}
+		return cues[left].order < cues[right].order
+	})
+	for _, entry := range cues {
+		cue := entry.cue
+		wrapWidth := float64(assPlayResX - entry.style["MarginL"].(int) - entry.style["MarginR"].(int))
+		if wrapWidth < 1 {
+			wrapWidth = 1
+		}
+		wrapFontPx := math.Max(1, float64(entry.style["Fontsize"].(int))*float64(entry.style["ScaleX"].(int))/100)
+		wrapSpacingPx := float64(entry.style["Spacing"].(int))
+		inlineTags := style["inline_font_scale"].(bool)
+		if entry.order == 1 {
+			inlineTags = style["secondary_inline_font_scale"].(bool)
+		}
 		wrapped := make([]string, 0, 2)
 		for _, text := range strings.Split(cue.Text, "\n") {
 			if text == "" {
@@ -357,10 +397,9 @@ func exportAss(segments []map[string]any, language string, settings map[string]a
 		}
 		content := strings.Join(wrapped, "\n")
 		if !inlineTags {
-			// With inline sizes on, the author's {\fs} tags stay live; with
+			// With inline sizes on, the author's {\\fs} tags stay live; with
 			// them off every brace is escaped so stray text cannot change the
-			// appearance. The stored segment text is never modified either
-			// way.
+			// appearance. The stored segment text is never modified either way.
 			content = assBraceEscapes.Replace(content)
 		}
 		content = strings.ReplaceAll(content, "\n", `\N`)
@@ -368,7 +407,7 @@ func exportAss(segments []map[string]any, language string, settings map[string]a
 			continue
 		}
 		lines = append(lines, fmt.Sprintf("Dialogue: 0,%s,%s,%s,,0,0,0,,%s",
-			assTime(cue.StartMS), assTime(cue.EndMS), name, content))
+			assTime(cue.StartMS), assTime(cue.EndMS), entry.name, content))
 	}
 	return strings.Join(lines, "\n") + "\n"
 }

@@ -47,7 +47,7 @@ func buildAtVersion(t *testing.T, version int) *sql.DB {
 
 // TestInPlaceUpgradeFromPythonCeiling covers the upgrade path a long-lived
 // deployment takes: v1.45.0 leaves the database at v43, and every later step
-// (44..54, all hand-written and flagged InPlace) must apply in place and
+// (44..55, all hand-written and flagged InPlace) must apply in place and
 // reproduce the fresh-build schema exactly.
 func TestInPlaceUpgradeFromPythonCeiling(t *testing.T) {
 	ctx := context.Background()
@@ -66,14 +66,14 @@ func TestInPlaceUpgradeFromPythonCeiling(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-place upgrade must apply the hand-written steps: %v", err)
 	}
-	if len(applied) != 11 || applied[0] != 44 || applied[1] != 45 || applied[2] != 46 ||
+	if len(applied) != 12 || applied[0] != 44 || applied[1] != 45 || applied[2] != 46 ||
 		applied[3] != 47 || applied[4] != 48 || applied[5] != 49 || applied[6] != 50 || applied[7] != 51 ||
-		applied[8] != 52 || applied[9] != 53 || applied[10] != 54 {
-		t.Fatalf("applied %v, want exactly [44 45 46 47 48 49 50 51 52 53 54]", applied)
+		applied[8] != 52 || applied[9] != 53 || applied[10] != 54 || applied[11] != 55 {
+		t.Fatalf("applied %v, want exactly [44 45 46 47 48 49 50 51 52 53 54 55]", applied)
 	}
 	version, err = CurrentVersion(ctx, handle)
-	if err != nil || version != 54 {
-		t.Fatalf("upgraded version = %d (%v), want 54", version, err)
+	if err != nil || version != 55 {
+		t.Fatalf("upgraded version = %d (%v), want 55", version, err)
 	}
 
 	upgraded, err := SchemaFingerprint(ctx, handle)

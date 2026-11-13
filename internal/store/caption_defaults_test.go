@@ -57,6 +57,10 @@ func TestCaptionDefaultsFollowTheLastChangedStyle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
+	stale, err := handle.CreateVideo(ctx, "舊影片", nil, nil, owner, "")
+	if err != nil {
+		t.Fatalf("create stale video: %v", err)
+	}
 	if got := settingOf(t, first, "font_size"); got != "22" {
 		t.Fatalf("factory font_size = %s, want 22", got)
 	}
@@ -64,6 +68,38 @@ func TestCaptionDefaultsFollowTheLastChangedStyle(t *testing.T) {
 	if _, err := handle.UpdateSettings(ctx, videoID(t, first),
 		map[string]any{"font_size": 30, "caption_format": "ass"}, &owner); err != nil {
 		t.Fatalf("update settings: %v", err)
+	}
+
+	existing, err := handle.GetVideo(ctx, videoID(t, stale), &owner)
+	if err != nil {
+		t.Fatalf("get existing video: %v", err)
+	}
+	if got := settingOf(t, existing, "font_size"); got != "30" {
+		t.Errorf("existing video's shared font_size = %s, want 30", got)
+	}
+	listed, err := handle.ListVideos(ctx, store.LibraryQuery{Owner: &owner})
+	if err != nil {
+		t.Fatalf("list videos: %v", err)
+	}
+	listedExisting := false
+	for _, video := range listed {
+		if videoID(t, video) == videoID(t, stale) {
+			listedExisting = true
+			if got := settingOf(t, video, "font_size"); got != "30" {
+				t.Errorf("listed existing video's shared font_size = %s, want 30", got)
+			}
+			break
+		}
+	}
+	if !listedExisting {
+		t.Errorf("existing video %s missing from list", videoID(t, stale))
+	}
+
+	// A sparse patch to an old video can contain a value that matches the
+	// shared format while its other saved style fields are stale.
+	if _, err := handle.UpdateSettings(ctx, videoID(t, stale),
+		map[string]any{"caption_format": "ass"}, &owner); err != nil {
+		t.Fatalf("stale video format save: %v", err)
 	}
 	second, err := handle.CreateVideo(ctx, "第二支", nil, nil, owner, "")
 	if err != nil {

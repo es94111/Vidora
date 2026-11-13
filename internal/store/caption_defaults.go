@@ -9,17 +9,9 @@ import (
 )
 
 // Per-owner caption style memory: the last caption parameters an owner
-// actually changed, applied to new videos so every fresh upload does not need
-// the same adjustments again.
-//
-// The frozen migration manifest only covers the Python-era schema. Go-native
-// features own their tables with an idempotent "CREATE TABLE IF NOT EXISTS" at
-// first use — the same pattern internal/costs, internal/alerts and
-// internal/archive use for theirs — so existing databases gain the table
-// without touching the frozen baseline.
-
-const captionDefaultsTable = "CREATE TABLE IF NOT EXISTS caption_defaults (" +
-	"owner TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL)"
+// actually changed. Reads apply it to all of that owner's videos, and new
+// videos start with it so every fresh upload does not need the same adjustments
+// again. Its table is created by the versioned startup migration in migrations.json.
 
 // captionDefaultsPayload keeps exactly what "caption parameters" means in the
 // interface: the style schema fields plus the presentation format. Values are
@@ -41,15 +33,50 @@ func equalCaptionDefaults(left, right map[string]any) bool {
 	return reflect.DeepEqual(left, right)
 }
 
-// captionDefaultsForTx reads the remembered payload, creating the table on
-// first use. A missing or unreadable row simply means factory defaults.
-func captionDefaultsForTx(ctx context.Context, tx *sql.Tx, owner string) (map[string]any, error) {
-	if _, err := tx.ExecContext(ctx, captionDefaultsTable); err != nil {
-		return nil, err
+func captionDefaultsPatch(settings map[string]any) map[string]any {
+	patch := map[string]any{}
+	for _, field := range CaptionStyleSchema {
+		if value, present := settings[field.Key]; present {
+			patch[field.Key] = value
+		}
 	}
+	if value, present := settings["caption_format"]; present {
+		patch["caption_format"] = "vtt"
+		if oneOfString(value, "ass", "vtt") {
+			patch["caption_format"] = textOf(value)
+		}
+	}
+	return patch
+}
+
+func mergeCaptionDefaults(defaults, patch map[string]any) map[string]any {
+	payload := captionDefaultsPayload(defaults)
+	for key, value := range patch {
+		payload[key] = value
+	}
+	return captionDefaultsPayload(payload)
+}
+
+// captionDefaultsForTx reads the remembered payload. A missing or unreadable
+// row simply means factory defaults.
+func captionDefaultsForTx(ctx context.Context, tx *sql.Tx, owner string) (map[string]any, error) {
 	var payload string
 	err := tx.QueryRowContext(ctx,
 		"SELECT payload FROM caption_defaults WHERE owner = ?", owner).Scan(&payload)
+	return decodeCaptionDefaults(payload, err)
+}
+
+func (s *Store) captionDefaultsForOwner(ctx context.Context, owner string) (map[string]any, error) {
+	if owner == "" {
+		return nil, nil
+	}
+	var payload string
+	err := s.db.QueryRowContext(ctx,
+		"SELECT payload FROM caption_defaults WHERE owner = ?", owner).Scan(&payload)
+	return decodeCaptionDefaults(payload, err)
+}
+
+func decodeCaptionDefaults(payload string, err error) (map[string]any, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -63,13 +90,26 @@ func captionDefaultsForTx(ctx context.Context, tx *sql.Tx, owner string) (map[st
 	return values, nil
 }
 
+func applyCaptionDefaults(video map[string]any, defaults map[string]any) {
+	if len(defaults) == 0 {
+		return
+	}
+	settings, ok := video["settings"].(map[string]any)
+	if !ok {
+		return
+	}
+	for key, value := range CleanCaptionStyle(defaults) {
+		settings[key] = value
+	}
+	if oneOfString(defaults["caption_format"], "ass", "vtt") {
+		settings["caption_format"] = textOf(defaults["caption_format"])
+	}
+}
+
 // rememberCaptionDefaultsTx stores the payload as the owner's last caption
 // parameters.
 func rememberCaptionDefaultsTx(ctx context.Context, tx *sql.Tx, owner string,
 	payload map[string]any) error {
-	if _, err := tx.ExecContext(ctx, captionDefaultsTable); err != nil {
-		return err
-	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return err

@@ -278,7 +278,7 @@ export interface ChapterEntryInput {
  * `expected_revision` (X12/E02/E10: never merged across editors).
  */
 export interface WorkspaceSubtitleApi {
-  /** GET /api/config with the 25-field `caption_style` schema (X19, app.ts:6810). */
+  /** GET /api/config with the server-owned `caption_style` schema (X19, app.ts:6810). */
   getWorkspaceConfig(signal?: AbortSignal): Promise<WorkspaceConfigInfo>;
   /** GET /subtitle-layouts + /active in parallel (app.ts:1191-1200). */
   getSubtitleLayouts(

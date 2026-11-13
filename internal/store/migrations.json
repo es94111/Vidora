@@ -1,6 +1,6 @@
 {
  "generated_by": "vidora/migrations.py (frozen at v1.46.0)",
- "latest_version": 54,
+ "latest_version": 55,
  "placeholders": {
   "now": "{{now}}",
   "uuid": "{{uuid}}"
@@ -1648,6 +1648,17 @@
     },
     {
      "sql": "CREATE INDEX IF NOT EXISTS problem_reports_created_at ON problem_reports(created_at DESC, id DESC)",
+     "params": []
+    }
+   ]
+  },
+  {
+   "version": 55,
+   "name": "caption_style_defaults",
+   "in_place": true,
+   "statements": [
+    {
+     "sql": "CREATE TABLE IF NOT EXISTS caption_defaults (owner TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL)",
      "params": []
     }
    ]

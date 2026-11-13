@@ -53,7 +53,7 @@ const props = defineProps({
     type: [Object, Function] as PropType<CaptionsData | (() => CaptionsData | null) | null>,
     default: null,
   },
-  /** Server style schema source (25-field schema stays server-owned, X19). */
+  /** Server style schema source (the schema stays server-owned, X19). */
   captionsSchema: {
     type: [Object, Function] as PropType<CaptionsStyleSchemaSource | (() => CaptionsStyleSchemaSource | null | undefined) | null>,
     default: null,

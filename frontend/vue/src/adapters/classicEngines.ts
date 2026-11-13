@@ -33,7 +33,7 @@ export type CaptionsCaptionLine = "source" | "translated";
 export type CaptionsLanguageValue = string | number | boolean | CaptionsLayoutItem | null | undefined;
 export type CaptionsLayoutValue = CaptionsLayoutItem | CaptionsLayoutItem[] | null | undefined;
 
-/** Open record: the 25-field server schema stays authoritative (X19/C02). */
+/** Open record: the server-owned bilingual schema stays authoritative (X19/C02). */
 export type CaptionsValues = Record<string, CaptionsFieldValue>;
 export type CaptionsSettings = Record<string, string | number | boolean | null | undefined>;
 

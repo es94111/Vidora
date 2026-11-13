@@ -14,8 +14,11 @@ const (
 	DefaultShadow  = 0
 )
 
-// StyleGroups lists the interface sections in display order.
-var StyleGroups = []string{"text", "colour", "outline", "placement", "scale", "advanced"}
+// StyleGroups lists the Chinese primary and English secondary sections in display order.
+var StyleGroups = []string{
+	"primary_text", "primary_colour", "primary_outline", "primary_placement", "primary_scale", "primary_advanced",
+	"secondary_text", "secondary_colour", "secondary_outline", "secondary_placement", "secondary_scale", "secondary_advanced",
+}
 
 // StyleField is one control in the caption-style editor. The zero value of each
 // optional field means "absent", so the Has* flags decide which keys the payload
@@ -54,8 +57,9 @@ type StyleChoice struct {
 	Label string
 }
 
-// StyleSchema is a copy of CAPTION_STYLE_SCHEMA in vidora/captions.py.
-var StyleSchema = []StyleField{
+// primaryStyleSchema is the Chinese style definition; the exported schema also
+// contains independent English fields generated from this source.
+var primaryStyleSchema = []StyleField{
 	{Group: "text", Key: "font_family", Type: "text", Default: "Arial", MaxLength: 64,
 		ASS: "Fontname", SafeName: true, Label: "字型"},
 	{Group: "text", Key: "font_size", Type: "int", Default: 22, HasMin: true, Min: 12,
@@ -104,6 +108,48 @@ var StyleSchema = []StyleField{
 		HasMax: true, Max: 255, ASS: "Encoding", Label: "編碼"},
 	{Group: "advanced", Key: "inline_font_scale", Type: "bool", Default: false, ASS: "",
 		Label: "允許文字內的 {\\fs} 覆寫字級"},
+}
+
+// StyleSchema contains the complete, independent Chinese and English styles.
+var StyleSchema = buildStyleSchema()
+
+func buildStyleSchema() []StyleField {
+	fields := make([]StyleField, 0, len(primaryStyleSchema)*2-2)
+	for _, field := range primaryStyleSchema {
+		if field.Key == "secondary_color" {
+			continue
+		}
+		field.Group = "primary_" + field.Group
+		if field.Key == "font_color" {
+			field.Label = "中文字顏色"
+		}
+		fields = append(fields, field)
+	}
+	for _, field := range primaryStyleSchema {
+		if field.Key == "font_color" || field.Key == "secondary_color" {
+			continue
+		}
+		field.Group = "secondary_" + field.Group
+		field.Key = "secondary_" + field.Key
+		field.Label = "英文" + field.Label
+		if field.Key == "secondary_font_size" {
+			field.Default = 16
+		}
+		if field.Key == "secondary_margin_v" {
+			field.Default = 85
+		}
+		if field.Key == "secondary_style_name" {
+			field.Default = "English"
+		}
+		fields = append(fields, field)
+	}
+	// The legacy secondary_color is the English text colour; keep the key so
+	// existing saved blue values become visible as the secondary language.
+	fields = append(fields, StyleField{
+		Group: "secondary_colour", Key: "secondary_color", Type: "colour", Default: "#0000ff",
+		ASS: "PrimaryColour", Label: "英文字幕顏色",
+	})
+	return fields
 }
 
 // StyleSchemaPayload renders captions.style_schema(): the groups plus every

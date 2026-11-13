@@ -37,9 +37,12 @@ func TestVideoCaptionsDownloadFormats(t *testing.T) {
 	for _, want := range []string{
 		"[Script Info]", "ScriptType: v4.00+", "WrapStyle: 2", "ScaledBorderAndShadow: yes",
 		"PlayResX: 1920", "PlayResY: 1080",
-		// font_size 25 renders as 48-point type (25 x 1.9 rounded).
+		// font_size 25 renders as 48-point type (25 x 1.9 rounded), while
+		// the independent English style keeps its schema default.
 		"Style: Default,Arial,48,",
-		`Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,A <b> & y\N譯`,
+		"Style: English,Arial,30,",
+		`Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,譯`,
+		`Dialogue: 0,0:00:00.00,0:00:01.00,English,,0,0,0,,A <b> & y`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("ass body misses %q:\n%s", want, body)

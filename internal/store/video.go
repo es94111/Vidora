@@ -337,6 +337,14 @@ func (s *Store) ListVideos(ctx context.Context, query LibraryQuery) ([]map[strin
 		statement += " LIMIT 2000"
 	}
 	videos := make([]map[string]any, 0, 16)
+	defaultsByOwner := map[string]map[string]any{}
+	if query.Owner != nil && *query.Owner != "" {
+		defaults, err := s.captionDefaultsForOwner(ctx, *query.Owner)
+		if err != nil {
+			return nil, err
+		}
+		defaultsByOwner[*query.Owner] = defaults
+	}
 	err = s.query(ctx, statement, args, func(rows *sql.Rows) error {
 		row, err := rowMap(rows)
 		if err != nil {
@@ -346,6 +354,16 @@ func (s *Store) ListVideos(ctx context.Context, query LibraryQuery) ([]map[strin
 		if err != nil {
 			return err
 		}
+		videoOwner := textOf(video["owner"])
+		defaults, loaded := defaultsByOwner[videoOwner]
+		if !loaded && videoOwner != "" {
+			defaults, err = s.captionDefaultsForOwner(ctx, videoOwner)
+			if err != nil {
+				return err
+			}
+			defaultsByOwner[videoOwner] = defaults
+		}
+		applyCaptionDefaults(video, defaults)
 		videos = append(videos, video)
 		return nil
 	})
@@ -358,6 +376,10 @@ func (s *Store) ListVideos(ctx context.Context, query LibraryQuery) ([]map[strin
 // GetVideo returns one video, or ErrNotFound when it is missing or the owner
 // does not match.
 func (s *Store) GetVideo(ctx context.Context, videoID string, owner *string) (map[string]any, error) {
+	return s.getVideo(ctx, videoID, owner, true)
+}
+
+func (s *Store) getVideo(ctx context.Context, videoID string, owner *string, applySharedStyle bool) (map[string]any, error) {
 	statement := "SELECT v.*, f.name AS folder_name, f.archived AS folder_archived " +
 		"FROM videos v LEFT JOIN folders f ON f.id = v.folder_id WHERE v.id = ?"
 	args := []any{videoID}
@@ -379,6 +401,13 @@ func (s *Store) GetVideo(ctx context.Context, videoID string, owner *string) (ma
 	}
 	if video == nil {
 		return nil, ErrNotFound
+	}
+	if applySharedStyle {
+		defaults, err := s.captionDefaultsForOwner(ctx, textOf(video["owner"]))
+		if err != nil {
+			return nil, err
+		}
+		applyCaptionDefaults(video, defaults)
 	}
 	return video, nil
 }

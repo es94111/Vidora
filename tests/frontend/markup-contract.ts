@@ -234,8 +234,8 @@ test("the guest page is a separate local read-only page", () => {
     assert.ok(source.includes(`id="${control}"`), `share.html lost #${control}`);
   }
   const schema = JSON.parse(read("tests", "frontend", "fixtures", "captions-schema.json")) as MarkupContractCaptionSchema;
-  assert.equal(schema.groups.length, 6, "the caption style schema groups are part of the page contract");
-  assert.equal(schema.fields.length, 25, "the caption style schema fields are part of the page contract");
+  assert.equal(schema.groups.length, 12, "the caption style schema groups are part of the page contract");
+  assert.equal(schema.fields.length, 48, "the caption style schema fields are part of the page contract");
   assert.ok(source.includes('id="shareSaveSnapshot"'));
   const ids = idsOf(markup);
   for (const privateId of ["askForm", "studyView", "videoList", "newVideoButton", "subtitleEditorDialog",

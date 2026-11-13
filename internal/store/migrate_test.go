@@ -41,8 +41,8 @@ func TestManifestCoversEveryVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load manifest: %v", err)
 	}
-	if manifest.LatestVersion != 54 {
-		t.Fatalf("latest version = %d, want 54", manifest.LatestVersion)
+	if manifest.LatestVersion != 55 {
+		t.Fatalf("latest version = %d, want 55", manifest.LatestVersion)
 	}
 	if manifest.Placeholders["now"] != "{{now}}" || manifest.Placeholders["uuid"] != "{{uuid}}" {
 		t.Fatalf("unexpected placeholders: %v", manifest.Placeholders)
@@ -85,8 +85,8 @@ func TestApplyCreatesSchemaAtLatestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current version: %v", err)
 	}
-	if version != 54 {
-		t.Fatalf("current version = %d, want 54", version)
+	if version != 55 {
+		t.Fatalf("current version = %d, want 55", version)
 	}
 
 	again, err := store.Apply(ctx, handle)

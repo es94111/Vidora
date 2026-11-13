@@ -4,7 +4,7 @@
  * Wraps the classic `/static/captions.js` engine (`VidoraCaptions`) without
  * re-implementing any caption algorithm: cue selection, bilingual/translated
  * presentation, ASS/VTT approximation, line wrapping/pagination and the
- * server-25-field style schema all stay inside the engine (captions.ts).
+ * server-owned bilingual style schema all stay inside the engine (captions.ts).
  *
  * DOM ownership (5.4.1/5.4.7): the engine owns the internals of the four hand-
  * over hosts — overlay positioning/classes, the source/translation line nodes,
