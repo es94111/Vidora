@@ -19,6 +19,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, type ComputedRef, type Ref, type ShallowRef } from "vue";
 import { useAdminStore } from "../../../stores/admin";
+import { decodeAppVersionInfo } from "../../../core/dto";
 import { useTimezone } from "../../../composables/useTimezone";
 import { useToast } from "../../../composables/useToast";
 import ThemeToggle from "../../../components/ThemeToggle.vue";
@@ -145,6 +146,34 @@ const identity: ComputedRef<string> = computed(() => {
   return `${ROLE_LABELS[session?.adminRole ?? ""] || "管理角色"} · ${session?.email || "已驗證"}`;
 });
 
+const appVersion = ref("載入中…");
+let appVersionController: AbortController | null = null;
+let appShellDisposed = false;
+
+async function loadAppVersion(): Promise<void> {
+  const controller = new AbortController();
+  appVersionController = controller;
+  const timeout = window.setTimeout(() => controller.abort(), 5_000);
+  try {
+    const response = await fetch("/api/app-version", {
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error("Version unavailable");
+    const build = decodeAppVersionInfo(await response.json());
+    if (!build) throw new Error("Invalid version");
+    if (!appShellDisposed) appVersion.value = build.version;
+  } catch {
+    if (!appShellDisposed) appVersion.value = "無法取得";
+  } finally {
+    window.clearTimeout(timeout);
+    if (appVersionController === controller) appVersionController = null;
+  }
+}
+
 /* ── auto refresh (M09/X23) ──────────────────────────────────────────── */
 
 const autoRefreshSeconds = ref(readAutoRefreshSeconds());
@@ -255,6 +284,7 @@ onMounted(async () => {
   });
   const ok = await store.boot();
   if (!ok) return;
+  void loadAppVersion();
   activePanel.value = PANELS[store.activeSection] ?? OverviewPanel;
   await store.loadSection();
   // Legacy bootstrap notices for the Google OAuth return (admin.ts:3454-3457).
@@ -267,6 +297,9 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  appShellDisposed = true;
+  appVersionController?.abort();
+  appVersionController = null;
   window.removeEventListener("hashchange", onHashChange);
   window.removeEventListener("beforeunload", onBeforeUnload);
   unregisterTimezoneGuard?.();
@@ -327,6 +360,7 @@ const updatedAtText: ComputedRef<string> = computed(() =>
           <div class="admin-identity"><span class="identity-dot" aria-hidden="true"></span><div><strong>管理員工作階段</strong><span>{{ identity }}</span></div></div>
           <a class="back-link" href="/workspace">← 返回影片工作區</a>
           <p>權限由環境設定授予<br>所有管理操作均由伺服器驗證</p>
+          <p class="app-version" aria-label="應用程式版本">版本 {{ appVersion }}</p>
         </div>
       </aside>
 

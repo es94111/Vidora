@@ -15,6 +15,31 @@ export interface MuteRecord {
 }
 
 const muteRecords = new WeakMap<HTMLElement, MuteRecord>();
+const activeDialogs: HTMLElement[] = [];
+
+function updateDialogLayers(): void {
+  const topDialog = activeDialogs.at(-1);
+  for (const dialog of activeDialogs) {
+    dialog.classList.toggle("vidora-dialog-backdrop--top", dialog === topDialog);
+  }
+}
+
+/** Brings a newly opened dialog above dialogs that were already open. */
+export function registerDialogLayer(element: HTMLElement): void {
+  const existingIndex = activeDialogs.indexOf(element);
+  if (existingIndex >= 0) activeDialogs.splice(existingIndex, 1);
+  activeDialogs.push(element);
+  updateDialogLayers();
+}
+
+/** Removes a closing dialog and restores the next open dialog to the top layer. */
+export function unregisterDialogLayer(element: HTMLElement): void {
+  const index = activeDialogs.indexOf(element);
+  if (index < 0) return;
+  activeDialogs.splice(index, 1);
+  element.classList.remove("vidora-dialog-backdrop--top");
+  updateDialogLayers();
+}
 
 /** Mutes one node (or joins an existing mute) and records its original state once. */
 export function muteNode(element: HTMLElement): void {

@@ -73,6 +73,10 @@ function mountServices(): { wrapper: VueWrapper; store: ReturnType<typeof useAdm
   };
   store.setActiveSection("services");
   store.sectionResult = { kind: "services", data: { items: [], total: 0, limit: 25, offset: 0 } };
+  const confirmWrapper = mount(AdminConfirmHost, {
+    props: { controller: ui.confirm },
+    attachTo: document.body,
+  });
   const wrapper = mount(ServicesPanel, {
     global: {
       plugins: [pinia],
@@ -80,11 +84,7 @@ function mountServices(): { wrapper: VueWrapper; store: ReturnType<typeof useAdm
     },
     attachTo: document.body,
   });
-  const confirmWrapper = mount(AdminConfirmHost, {
-    props: { controller: ui.confirm },
-    attachTo: document.body,
-  });
-  wrappers.push(wrapper, confirmWrapper);
+  wrappers.push(confirmWrapper, wrapper);
   return { wrapper, store, ui };
 }
 
@@ -149,17 +149,19 @@ describe("AI service model save confirmation", () => {
 
     const backdrops = Array.from(document.querySelectorAll<HTMLElement>(".vidora-dialog-backdrop"));
     expect(backdrops).toHaveLength(2);
-    expect(backdrops.at(-1)?.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("確認 AI 服務設定？");
+    const topBackdrop = document.querySelector<HTMLElement>(".vidora-dialog-backdrop--top");
+    expect(topBackdrop?.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("確認 AI 服務設定？");
     expect(Array.from(document.querySelectorAll("button")).some((button) => button.textContent?.trim() === "正在儲存…")).toBe(false);
     expect(savedBodies).toHaveLength(0);
 
     clickButton("確認儲存");
     await flushPromises();
+    expect(document.querySelector('[role="dialog"][aria-label="確認 AI 服務設定？"]')).toBeNull();
     expect(savedBodies).toHaveLength(1);
     expect(savedBodies[0]).toMatchObject({ model: "model-v1", key_id: "k1" });
     expect(Array.from(document.querySelectorAll("button")).some((button) => button.textContent?.trim() === "正在儲存…")).toBe(true);
 
-    releaseServiceSave?.(jsonResponse(200, { ok: true }));
+    releaseServiceSave?.(jsonResponse(201, { service: { id: "service-new", model: "model-v1" } }));
     await flushPromises();
     expect(fetchCalls).toContain("GET /api/admin/model-limits");
     expect(dialog("#service-model")).toBeNull();

@@ -18,7 +18,7 @@
  *   is used (§4.7, share pages run style-src 'self').
  */
 import { nextTick, onBeforeUnmount, ref, watch, type Ref } from "vue";
-import { muteNode, unmuteNode } from "./dialogBackgroundMute";
+import { muteNode, registerDialogLayer, unmuteNode, unregisterDialogLayer } from "./dialogBackgroundMute";
 
 type CloseReason = "esc" | "backdrop" | "button";
 
@@ -43,6 +43,7 @@ const emit = defineEmits<{
 
 const rootRef: Ref<HTMLElement | null> = ref(null);
 let opener: HTMLElement | null = null;
+let layeredRoot: HTMLElement | null = null;
 // Nodes this instance muted (per-instance is correct here); the reference
 // counts live in the shared dialogBackgroundMute registry so stacked dialogs
 // restore the page in any close order (G19/U04).
@@ -140,8 +141,12 @@ watch(() => props.open, async (open, previousOpen) => {
     // Remember the opener before focus moves (G19/U04).
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     await nextTick();
-    muteBackground();
     const root = rootRef.value;
+    if (root) {
+      layeredRoot = root;
+      registerDialogLayer(root);
+    }
+    muteBackground();
     if (root) {
       const section = root.querySelector<HTMLElement>(".vidora-dialog");
       const preferred = root.querySelector<HTMLElement>("[data-dialog-autofocus]");
@@ -150,6 +155,10 @@ watch(() => props.open, async (open, previousOpen) => {
     }
     emit("opened");
   } else {
+    if (layeredRoot) {
+      unregisterDialogLayer(layeredRoot);
+      layeredRoot = null;
+    }
     unmuteBackground();
     const target = opener;
     opener = null;
@@ -163,6 +172,10 @@ watch(() => props.open, async (open, previousOpen) => {
 onBeforeUnmount(() => {
   // Unmounting while open (v-if teardown, shell switch, error paths) must not
   // leave the page inert/aria-hidden forever (G15).
+  if (layeredRoot) {
+    unregisterDialogLayer(layeredRoot);
+    layeredRoot = null;
+  }
   if (!props.open) return;
   unmuteBackground();
   const target = opener;
@@ -231,6 +244,10 @@ watch(() => props.to, async () => {
   justify-content: center;
   padding: 1rem;
   background: rgba(5, 8, 9, 0.55);
+}
+
+.vidora-dialog-backdrop--top {
+  z-index: 81;
 }
 
 .vidora-dialog {
