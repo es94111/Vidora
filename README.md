@@ -530,13 +530,13 @@ Microsoft Foundry 的 MAI 轉錄可作為轉錄供應商，依模型名稱與 Mi
 
 若要要求受限制的 Google 登入，請設定 `VIDORA_GOOGLE_CLIENT_ID`、`VIDORA_GOOGLE_CLIENT_SECRET`、`VIDORA_GOOGLE_REDIRECT_URI`、`VIDORA_SESSION_SECRET`（至少 32 個字元），並在 `VIDORA_AUTH_ALLOWED_EMAILS` 或 `VIDORA_ADMIN_EMAILS` 中設定至少一個地址（以逗號分隔）。使用 `openssl rand -hex 32` 產生工作階段密鑰。選用的 `VIDORA_SHARE_LINK_SECRET`（設定時同樣至少 32 個字元）把分享連結、觀看者 Cookie 與觀看者記憶金鑰的簽章從工作階段密鑰中拆開，一處外流不再能偽造另一處；未設定時沿用 `VIDORA_SESSION_SECRET`，既有分享連結持續有效。在 Google OAuth 用戶端中註冊重新導向 URI。Turnstile 為獨立選用功能，不設定其欄位即可只使用 Google OAuth；若有設定 Turnstile 金鑰而要停用，可明確設為 `VIDORA_TURNSTILE_ENABLED=0`。公開部署仍必須使用 HTTPS callback、`VIDORA_PUBLIC_ORIGIN` 與 `VIDORA_TRUSTED_PROXIES`（或在 peer 直接是 Cloudflare 邊緣時改用 `VIDORA_TRUST_CLOUDFLARE_IPS=1`），代理保留 canonical Host 並覆寫協定標頭，完整設定見上方「登入驗證與 HTTPS 部署」。啟動時會拒絕不完整的 OAuth、已啟用但不完整的 Turnstile，或不符要求的公開傳輸設定。OAuth 設定為空時，Vidora 在本機使用時不驗證身分。Go 伺服器只讀環境變數，不會載入 `.env`，在本機執行時請先 `set -a; . ./.env; set +a`；Docker 透過 `--env-file` 讀取同一個檔案。官網首頁 `/` 一律公開。啟用 OAuth 後，沒有有效工作階段就開啟 `/workspace` 會重新導向至 `/login`；登入成功後前往工作區，訪客則前往個人觀看紀錄（`/history`）。登入後側邊欄會顯示帳號的顯示名稱（在管理頁面設定）與電子郵件地址。
 
-上傳與網址匯入預設限制為 2 GB 與 3 小時。只有在部署有足夠儲存與處理容量時，才調整 `VIDORA_MAX_UPLOAD_BYTES` 與 `VIDORA_MAX_DURATION_SECONDS`。時長驗證需要 `ffprobe`。
+上傳與網址匯入不限制影片時長，預設檔案大小上限為 2 GB。只有在部署有足夠儲存與處理容量時，才調整 `VIDORA_MAX_UPLOAD_BYTES`；讀取影片時長仍需要 `ffprobe`。舊版的 `VIDORA_MAX_DURATION_SECONDS` 設定不再生效。
 
 瀏覽器上傳採用分塊續傳，因此不需要提高 Cloudflare 方案的 100 MB 單一請求上限，也不受快取規則影響（POST／PUT 本來就不會快取）。前端以 `POST /api/videos/{id}/uploads` 建立工作階段，再以 `PUT /api/videos/{id}/uploads/{upload_id}?offset=N` 逐塊送出，最後 `POST …/complete`；每個區塊預設 4 MiB，低於 Free／Pro 的 100 MB 限制，也比較不會撞上代理約 100 秒的請求逾時。區塊大小可用 `VIDORA_UPLOAD_CHUNK_BYTES` 調整（1 MiB–64 MiB）；若使用者上行頻寬很低，調小區塊比調大更能避免逾時。傳輸中斷時前端會查詢工作階段目前位移並從該處續傳，伺服器也會回報 `409` 與實際 `offset` 來校正。舊的單一 `PUT /api/videos/{id}/media` 仍保留相容，但經過 Cloudflare 代理時仍受 100 MB 限制。
 
 上傳工作階段只存在單一服務程序的記憶體中，預設 24 小時未使用即失效（`VIDORA_UPLOAD_SESSION_TTL_SECONDS`），維護執行緒每分鐘清除過期工作階段與暫存檔，程序啟動時也會刪除前次執行留下的 `vidora-upload-*` 暫存檔；重啟後用戶端必須重新開始。為避免長時間佔用磁碟，每位使用者最多同時保有 2 個工作階段、全站最多 64 個，宣告總量上限 16 GiB，且建立時保留至少 256 MiB 磁碟空間；工作階段建立只計入一次上傳限流，後續區塊不重複計次。若 Vidora 前方另有 Nginx，請把 `client_max_body_size` 設為至少一個區塊（預設 4 MiB）；Caddy 預設沒有請求主體上限。使用 S3 媒體儲存時，`complete` 會在下一個請求中把完整檔案上傳到 S3，超大檔可能超過 Cloudflare 約 100 秒的來源逾時；這種情況應改用本機儲存，或改採瀏覽器直傳 S3／R2 的預簽章網址方案。
 
-只有在位址、每個重新導向跳轉與連線的對等端都解析到全域可路由位址時，才會接受網址匯入，因此無法透過 Vidora 觸及回送、私人、連結本機與中繼資料位址。若回報的時長或檔案大小超過限制，會在下載開始前拒絕；下載期間傳輸大小超過限制則會中止。下載器會取得重新導向鏈中經驗證的最終位址；`yt-dlp` 自身的請求也走同一組守衛連線，包含它自行跟隨的重新導向、格式清單、HLS／DASH 資訊清單與片段網址，且只允許 HTTP、HTTPS 與 `data:`。每次連線後都會以實際對等端位址再檢查一次，因此重新綁定 DNS 的名稱也無法繞過。
+只有在位址、每個重新導向跳轉與連線的對等端都解析到全域可路由位址時，才會接受網址匯入，因此無法透過 Vidora 觸及回送、私人、連結本機與中繼資料位址。若回報的檔案大小超過限制，會在下載開始前拒絕；下載期間傳輸大小超過限制則會中止。下載器會取得重新導向鏈中經驗證的最終位址；`yt-dlp` 自身的請求也走同一組守衛連線，包含它自行跟隨的重新導向、格式清單、HLS／DASH 資訊清單與片段網址，且只允許 HTTP、HTTPS 與 `data:`。每次連線後都會以實際對等端位址再檢查一次，因此重新綁定 DNS 的名稱也無法繞過。
 
 長時間工作會在具上限的背景工作集區中執行（`VIDORA_JOB_CONCURRENCY`，預設 2）。工作者會以執行租約（`VIDORA_JOB_LEASE_SECONDS`，預設 120）認領工作，執行期間傳送心跳，並在每個完成的階段後儲存檢查點。程序停止或租約到期時，工作會回到佇列，從最後的檢查點接續，而不是從頭開始。背景回收掃描也會接手所有仍在佇列中的工作，因此建立或重試當下的交接若因程序重啟、部署角色切換（`candidate`／`draining` 不認領工作，收到 `SIGUSR2` 啟用後接手佇列）或由其他實例代收而遺失，任何可認領工作的程序都會在數秒內認領，工作不會永遠停在等待處理。使用 `POST /api/jobs/{id}/cancel` 停止工作：佇列中的工作會立即停止，執行中的工作會在下一個階段界線停止，且絕不寫回剩餘階段。`POST /api/jobs/{id}/retry` 會佇列新的嘗試，沿用原始輸入與已完成階段。`GET /api/jobs/{id}/logs` 會傳回已移除認證資訊、Cookie 與簽署網址的診斷日誌。工作失敗時，日誌還會包含獨立的 `錯誤詳細資料` 事件，內含例外類型、供應商原始回應（例如翻譯服務回傳的不相符字幕）與追蹤記錄的結尾，因此即使工作列只顯示簡短訊息，完整原因仍在下載的報告中。當翻譯服務回傳的字幕少於送出數量，或有片段的譯文是空白時，Vidora 會只針對缺少與空白的項目（以及回報缺漏時最後一個回傳、可能被截斷的項目）再要求最多 2 次，仍不完整時才以該報告讓工作失敗；原文本來就是空白的片段不會送給翻譯服務，也不會被當成空白譯文。
 
@@ -553,7 +553,6 @@ Microsoft Foundry 的 MAI 轉錄可作為轉錄供應商，依模型名稱與 Mi
 | `VIDORA_MAX_UPLOAD_BYTES` | `2147483648` | 最大上傳大小（2 GB） |
 | `VIDORA_UPLOAD_CHUNK_BYTES` | `4194304` | 分塊上傳的區塊大小（4 MiB；範圍 1 MiB–64 MiB） |
 | `VIDORA_UPLOAD_SESSION_TTL_SECONDS` | `86400` | 未完成上傳工作階段的保留時間（60 秒–7 天） |
-| `VIDORA_MAX_DURATION_SECONDS` | `10800` | 最大影片時長（3 小時） |
 | `VIDORA_JOB_CONCURRENCY` | `2` | 背景工作工作者數量 |
 | `VIDORA_JOB_LEASE_SECONDS` | `120` | 執行租約與回收時間窗 |
 | `VIDORA_MIGRATION_OWNER` | `local` | 在擁有者隔離之前建立之資料的擁有者 |

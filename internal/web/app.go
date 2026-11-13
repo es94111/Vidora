@@ -748,20 +748,6 @@ func (s *Server) devicePayload(ctx context.Context, row store.DeviceSession, cur
 	return payload
 }
 
-// maxDurationSeconds reads VIDORA_MAX_DURATION_SECONDS the way the Python
-// loader does.
-func maxDurationSeconds() int64 {
-	raw := strings.TrimSpace(os.Getenv("VIDORA_MAX_DURATION_SECONDS"))
-	if raw == "" {
-		return 10800
-	}
-	value, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || value <= 0 {
-		return 10800
-	}
-	return value
-}
-
 // configuredChunkSize is uploads.configured_chunk_size(): the environment value
 // clamped to the supported range.
 func configuredChunkSize() int64 {
@@ -816,7 +802,7 @@ func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
 		"search":                  searchStatus,
 		"max_upload_bytes":        limit,
 		"upload_chunk_bytes":      configuredChunkSize(),
-		"max_duration_seconds":    maxDurationSeconds(),
+		"max_duration_seconds":    0, // Kept for older clients; zero means no duration limit.
 		"caption_style":           captions.StyleSchemaPayload(),
 	})
 }

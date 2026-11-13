@@ -214,6 +214,21 @@ func TestDownloadRefusesLongDuration(t *testing.T) {
 	}
 }
 
+func TestDownloadAcceptsLongDurationWithoutCap(t *testing.T) {
+	fake := fakeScript(t, `{"title":"長片","duration":691201,"filesize":32}`, map[string]int{"video.mp4": 32})
+	fetcher := &downloader.Fetcher{Guard: allowLoopback(), Binary: fake.script}
+	result, err := fetcher.Download(context.Background(), origin(t), t.TempDir(), 1<<20, 0)
+	if err != nil {
+		t.Fatalf("Download: %v", err)
+	}
+	if result.DurationMS != 691201*1000 {
+		t.Fatalf("duration = %dms, want >7 days", result.DurationMS)
+	}
+	if fake.count(t) != 2 {
+		t.Fatalf("extractor ran %d times, want metadata and download", fake.count(t))
+	}
+}
+
 // TestDownloadStoresLargestVideo checks the resulting file and the caps passed
 // to the download pass.
 func TestDownloadStoresLargestVideo(t *testing.T) {

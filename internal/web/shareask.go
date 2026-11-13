@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/es94111/vidora/internal/activity"
 	"github.com/es94111/vidora/internal/admin"
 	"github.com/es94111/vidora/internal/ai"
 	"github.com/es94111/vidora/internal/auth"
@@ -355,7 +354,7 @@ func (s *Server) shareAsk(w http.ResponseWriter, r *http.Request, token, videoID
 		s.writeError(w, http.StatusBadRequest, err.Error())
 		return nil
 	}
-	if snapshotTimeMS > activity.MaxDurationSeconds*1000 {
+	if !askSnapshotWithinVideo(snapshotTimeMS, video) {
 		s.writeError(w, http.StatusBadRequest, "目前播放時間超出允許範圍。")
 		return nil
 	}

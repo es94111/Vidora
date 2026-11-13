@@ -36,6 +36,33 @@ func tinyVideo(t *testing.T) []byte {
 	return data
 }
 
+// sparseLongVideo has two frames far apart, so it probes as >7 days without
+// making the upload test transfer days of video data.
+func sparseLongVideo(t *testing.T) []byte {
+	t.Helper()
+	if !speech.HasFFmpeg() || !speech.HasFFprobe() {
+		t.Skip("the duration probe needs ffmpeg and ffprobe")
+	}
+	path := filepath.Join(t.TempDir(), "long.mp4")
+	command := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi",
+		"-i", "color=c=black:s=64x64:r=1:d=2",
+		"-vf", `setpts=if(eq(N\,0)\,0\,691201/TB)`,
+		"-fps_mode", "vfr", "-frames:v", "2", "-c:v", "libx264", "-preset", "ultrafast",
+		"-video_track_timescale", "1000", "-y", path)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg cannot render a long-duration fixture: %v (%s)", err, output)
+	}
+	durationMS, ok := speech.ProbeDurationMS(context.Background(), path)
+	if !ok || durationMS <= 7*24*3600*1000 {
+		t.Fatalf("fixture duration = %dms (probed: %v), want >7 days", durationMS, ok)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	return data
+}
+
 // uploadTestServer wires a resumable-upload registry and a data directory so
 // the whole chunked protocol is reachable, exactly as main.go wires it.
 func uploadTestServer(t *testing.T) (*Server, *auth.Manager) {
@@ -138,6 +165,62 @@ func TestUploadMediaRejectsUnsupportedExtension(t *testing.T) {
 	}
 	if message := textValue(decodeJSON(t, recorder)["error"]); message != "支援 MP4、MOV、WebM、MKV、AVI、MPG 格式。" {
 		t.Fatalf("error = %q", message)
+	}
+}
+
+func TestUploadMediaAcceptsVideoOverSevenDays(t *testing.T) {
+	t.Setenv("VIDORA_MAX_DURATION_SECONDS", "1") // An old deployment setting must not cap uploads.
+	server, manager := uploadTestServer(t)
+	cookie := signedIn(t, manager, adminTestStaff)
+	videoID, _ := seedVideo(t, server)
+	payload := sparseLongVideo(t)
+
+	recorder := uploadRequest(t, server, http.MethodPut,
+		"/api/videos/"+videoID+"/media?filename=long.mp4", cookie, "video/mp4", payload)
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201 (%s)", recorder.Code, recorder.Body)
+	}
+	video := decodeJSON(t, recorder)["video"].(map[string]any)
+	if durationMS := numberOf(video["duration_ms"]); durationMS <= 7*24*3600*1000 {
+		t.Fatalf("saved duration = %dms, want >7 days", durationMS)
+	}
+
+	config := adminRequest(t, server, http.MethodGet, "/api/config", cookie, "", nil)
+	if config.Code != http.StatusOK {
+		t.Fatalf("config status = %d (%s)", config.Code, config.Body)
+	}
+	if durationLimit := numberOf(decodeJSON(t, config)["max_duration_seconds"]); durationLimit != 0 {
+		t.Fatalf("config max_duration_seconds = %d, want 0 (unlimited)", durationLimit)
+	}
+}
+
+func TestResumableUploadAcceptsVideoOverSevenDays(t *testing.T) {
+	server, manager := uploadTestServer(t)
+	cookie := signedIn(t, manager, adminTestStaff)
+	videoID, _ := seedVideo(t, server)
+	payload := sparseLongVideo(t)
+	create := adminRequest(t, server, http.MethodPost, "/api/videos/"+videoID+"/uploads", cookie,
+		"application/json", map[string]any{
+			"filename": "long.mp4", "size": int64(len(payload)), "content_type": "video/mp4",
+		})
+	if create.Code != http.StatusCreated {
+		t.Fatalf("create status = %d (%s)", create.Code, create.Body)
+	}
+	uploadID := textValue(decodeJSON(t, create)["upload"].(map[string]any)["upload_id"])
+	chunk := uploadRequest(t, server, http.MethodPut,
+		"/api/videos/"+videoID+"/uploads/"+uploadID+"?offset=0", cookie,
+		"application/octet-stream", payload)
+	if chunk.Code != http.StatusOK {
+		t.Fatalf("chunk status = %d (%s)", chunk.Code, chunk.Body)
+	}
+	complete := adminRequest(t, server, http.MethodPost,
+		"/api/videos/"+videoID+"/uploads/"+uploadID+"/complete", cookie, "application/json", map[string]any{})
+	if complete.Code != http.StatusCreated {
+		t.Fatalf("complete status = %d (%s)", complete.Code, complete.Body)
+	}
+	video := decodeJSON(t, complete)["video"].(map[string]any)
+	if durationMS := numberOf(video["duration_ms"]); durationMS <= 7*24*3600*1000 {
+		t.Fatalf("saved duration = %dms, want >7 days", durationMS)
 	}
 }
 

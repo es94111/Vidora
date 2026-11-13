@@ -10,11 +10,88 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/es94111/vidora/internal/activity"
 	"github.com/es94111/vidora/internal/ai"
+	"github.com/es94111/vidora/internal/share"
 )
 
 // The workspace ask surface: @_rate_limited("ask") admits one account's
 // questions, and every viewer-facing notice stays operational only.
+
+func TestLongVideoPlaybackTimeIsAcceptedForOwnerAndViewer(t *testing.T) {
+	t.Setenv("VIDORA_ADMIN_EMAILS", shareTestOwner)
+	fixture := newShareServer(t)
+	videoID := fixture.seedVideo()
+	const seconds = 8*24*3600 + 1
+	if _, err := fixture.handle.ExecContext(context.Background(),
+		"UPDATE videos SET duration_ms = ? WHERE id = ?", int64(seconds)*1000, videoID); err != nil {
+		t.Fatalf("set video duration: %v", err)
+	}
+	login := signedIn(t, fixture.auth, shareTestOwner)
+	ownerCookies := map[string]string{login.Name: login.Value}
+	token := fixture.shareLink(share.VideoScope(videoID), map[string]any{"allow_ai": true})
+	view, _ := openShareView(t, fixture, token, `{}`)
+	viewerCookies := map[string]string{share.ViewCookie: view}
+
+	watchBody := fmt.Sprintf(`{"session_id":"longvideo1","event":"start","position":%d,"duration":%d,"watch_seconds":0}`,
+		seconds-1, seconds)
+	for name, target := range map[string]string{
+		"owner":  "/api/videos/" + videoID + "/watch",
+		"viewer": "/s/" + token + "/watch",
+	} {
+		cookies := ownerCookies
+		if name == "viewer" {
+			cookies = viewerCookies
+		}
+		response := fixture.do(http.MethodPost, target, watchBody, cookies)
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s watch = %d %s", name, response.Code, response.Body.String())
+		}
+	}
+
+	askBody := fmt.Sprintf(`{"question":"這個時間點發生什麼事？","request_id":"long-video","snapshot_time_ms":%d}`,
+		int64(seconds-1)*1000)
+	for name, target := range map[string]string{
+		"owner":  "/api/videos/" + videoID + "/ask",
+		"viewer": "/s/" + token + "/ai",
+	} {
+		cookies := ownerCookies
+		if name == "viewer" {
+			cookies = viewerCookies
+		}
+		response := fixture.do(http.MethodPost, target, askBody, cookies)
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s ask = %d %s", name, response.Code, response.Body.String())
+		}
+	}
+	tooLate := fmt.Sprintf(`{"question":"影片結尾之後？","request_id":"after-long-video","snapshot_time_ms":%d}`,
+		int64(seconds+1)*1000)
+	for name, target := range map[string]string{
+		"owner":  "/api/videos/" + videoID + "/ask",
+		"viewer": "/s/" + token + "/ai",
+	} {
+		cookies := ownerCookies
+		if name == "viewer" {
+			cookies = viewerCookies
+		}
+		response := fixture.do(http.MethodPost, target, tooLate, cookies)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("%s ask beyond video = %d %s, want 400", name, response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestAskSnapshotWithinVideoUsesKnownDuration(t *testing.T) {
+	short := map[string]any{"duration_ms": int64(60_000)}
+	if !askSnapshotWithinVideo(60_000, short) || askSnapshotWithinVideo(60_001, short) {
+		t.Fatal("snapshot must not extend past a video's known duration")
+	}
+	unknown := map[string]any{"duration_ms": int64(0)}
+	if !askSnapshotWithinVideo(activity.MaxDurationSeconds*1000, unknown) ||
+		askSnapshotWithinVideo((activity.MaxDurationSeconds+1)*1000, unknown) {
+		t.Fatal("unknown-duration videos must keep a bounded fallback")
+	}
+}
 
 func TestVideoAskIsRateLimited(t *testing.T) {
 	fixture := newShareServer(t)

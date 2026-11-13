@@ -398,10 +398,7 @@ func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, file
 	}
 	durationMS, probed := speech.ProbeDurationMS(ctx, temporary)
 	if !probed {
-		return nil, nil, rejectUpload(http.StatusServiceUnavailable, "上傳片長檢查需要安裝 ffprobe。")
-	}
-	if durationMS > maxDurationSeconds()*1000 {
-		return nil, nil, rejectUpload(http.StatusRequestEntityTooLarge, "影片片長超過上傳上限（3 小時）。")
+		return nil, nil, rejectUpload(http.StatusServiceUnavailable, "讀取影片片長需要安裝 ffprobe。")
 	}
 	updated, err := s.mediaSwitcher().Switch(ctx, videoID, temporary, filename, mediaType, map[string]any{
 		"duration_ms": durationMS,
