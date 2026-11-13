@@ -117,7 +117,7 @@ describe("features/history/flow（history.ts 逐行為移植）", () => {
       if (url === "/api/config") return jsonResponse(200, {});
       return jsonResponse(200, {
         items: [
-          { path: "/s/tok/?resume=abc", updated_at: "2024-01-01T00:00:00Z" },
+          { path: "/s/tok/?resume=abc", label: "資料夾名稱", updated_at: "2024-01-01T00:00:00Z" },
           { path: "https://evil.example/s/x/?resume=1", updated_at: "2024-01-02T00:00:00Z" },
         ],
       });
@@ -131,6 +131,7 @@ describe("features/history/flow（history.ts 逐行為移植）", () => {
       {
         key: "/s/tok/?resume=abc|2024-01-01T00:00:00Z",
         href: "/s/tok/?resume=abc",
+        label: "資料夾名稱",
         datetime: "2024-01-01T00:00:00Z",
         timeText: "T(2024-01-01T00:00:00Z)",
       },

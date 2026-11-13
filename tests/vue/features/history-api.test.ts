@@ -57,13 +57,13 @@ describe("features/history/sharePath（history.ts safeSharePath:42-52）", () =>
 describe("features/history/dto（HistoryResult 守衛）", () => {
   it("keeps raw path/updated_at values and filters non-record rows", () => {
     const result = decodeHistoryResult({
-      items: [{ path: "/s/tok/?resume=1", updated_at: "2024-01-01T00:00:00Z" }, "junk", null, {}],
+      items: [{ path: "/s/tok/?resume=1", label: "單部影片名稱", updated_at: "2024-01-01T00:00:00Z" }, "junk", null, {}],
       error: null,
     });
     expect(result?.error).toBeNull();
     expect(result?.items).toEqual([
-      { path: "/s/tok/?resume=1", updatedAt: "2024-01-01T00:00:00Z" },
-      { path: undefined, updatedAt: undefined },
+      { path: "/s/tok/?resume=1", label: "單部影片名稱", updatedAt: "2024-01-01T00:00:00Z" },
+      { path: undefined, label: undefined, updatedAt: undefined },
     ]);
     expect(decodeHistoryEntry("x")).toBeNull();
   });

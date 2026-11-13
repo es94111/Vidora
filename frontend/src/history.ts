@@ -6,6 +6,7 @@ interface HistorySession {
 
 interface HistoryEntry {
   path?: unknown;
+  label?: unknown;
   updated_at?: unknown;
 }
 
@@ -63,7 +64,7 @@ interface HistoryResult {
         const entry = document.createElement("li");
         const link = document.createElement("a");
         link.href = href;
-        link.textContent = "繼續觀看分享影片";
+        link.textContent = typeof item.label === "string" && item.label.trim() ? item.label : "分享影片";
         const time = document.createElement("time");
         time.dateTime = String(item.updated_at || "");
         window.VidoraTime.watch(time, () => { time.textContent = formatDate(item.updated_at); });

@@ -30,7 +30,7 @@ func (s *Service) History(ctx context.Context, email string) ([]map[string]any, 
 		if seen[shareID] {
 			continue
 		}
-		active, err := s.historyItemActive(ctx, db, shareID, videoID)
+		label, active, err := s.historyItemLabel(ctx, db, shareID, videoID)
 		if err != nil {
 			return nil, err
 		}
@@ -46,40 +46,56 @@ func (s *Service) History(ctx context.Context, email string) ([]map[string]any, 
 			"position_ms": intOf(entry["position_ms"]),
 			"updated_at":  entry["updated_at"],
 			"path":        "/s/" + token + "/?resume=" + videoID,
-			"label":       "分享影片",
+			"label":       label,
 		})
 	}
 	return result, nil
 }
 
-// historyItemActive is vidora.sharing.history_item_active: the saved row still
-// points at a video the link may show right now.
-func (s *Service) historyItemActive(ctx context.Context, db *sql.DB, shareID, videoID string) (bool, error) {
+// historyItemLabel is vidora.sharing.history_item_active: the saved row still
+// points at a video the link may show right now, and returns its share target's
+// display name (the folder name for folder shares, otherwise the video title).
+func (s *Service) historyItemLabel(ctx context.Context, db *sql.DB, shareID, videoID string) (string, bool, error) {
 	entry, found, err := queryOne(ctx, db, SelectShare+"WHERE s.id = ?", shareID)
 	if err != nil || !found {
-		return false, err
+		return "", false, err
 	}
 	link := scanShare(entry)
 	if Status(&link, s.now(), true) != StateActive {
-		return false, nil
+		return "", false, nil
 	}
 	allowed, err := s.ownerAllowed(ctx, db, link.Owner)
 	if err != nil || !allowed {
-		return false, err
+		return "", false, err
 	}
 	if link.FolderID == nil {
-		return link.VideoID != nil && *link.VideoID == videoID, nil
-	}
-	videos, err := folderVideos(ctx, db, &link)
-	if err != nil {
-		return false, err
-	}
-	for _, video := range videos {
-		if textOf(video["id"]) == videoID {
-			return true, nil
+		if link.VideoID == nil || *link.VideoID != videoID {
+			return "", false, nil
+		}
+	} else {
+		videos, err := folderVideos(ctx, db, &link)
+		if err != nil {
+			return "", false, err
+		}
+		foundVideo := false
+		for _, video := range videos {
+			if textOf(video["id"]) == videoID {
+				foundVideo = true
+				break
+			}
+		}
+		if !foundVideo {
+			return "", false, nil
 		}
 	}
-	return false, nil
+	label := ""
+	if link.Title != nil {
+		label = strings.TrimSpace(*link.Title)
+	}
+	if label == "" {
+		label = "分享影片"
+	}
+	return label, true, nil
 }
 
 // historyToken is vidora.sharing.history_token: a link that no longer exists
