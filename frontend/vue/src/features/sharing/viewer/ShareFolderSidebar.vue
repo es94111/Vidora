@@ -56,7 +56,7 @@ const emit = defineEmits<{
           @click="emit('refresh')"
         >{{ SHARE_VIEWER_COPY.listRefresh }}</button>
         <ul class="video-nav" :aria-label="SHARE_VIEWER_COPY.listAria" data-testid="share-video-list">
-          <li v-for="row in state.rows.value" :key="row.id" class="nav-video share-video-row-wrap">
+          <li v-for="row in state.rows.value" :key="row.id" class="share-video-row-wrap">
             <button
               v-if="state.folderMode.value"
               class="nav-video share-video-row"

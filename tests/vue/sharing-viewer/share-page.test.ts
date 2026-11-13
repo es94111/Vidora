@@ -12,7 +12,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import SharePage from "@/pages/SharePage.vue";
 import ShareAskPanel from "@/features/sharing/viewer/ShareAskPanel.vue";
 import { createShareAskModel } from "@/features/sharing/viewer/shareAskState";
-import { fakeFrameControl } from "./helpers";
+import { askResultFixture, fakeFrameControl } from "./helpers";
 import type { ResponseLike } from "@/api/transport";
 import { SHARE_VIEWER_COPY } from "@/features/sharing/viewer/viewerCopy";
 
@@ -271,5 +271,55 @@ describe("ShareAskPanel standalone rendering", () => {
     expect(text).toContain(SHARE_VIEWER_COPY.askStop.trim());
     expect(wrapper.get('[data-testid="share-ask-input"]').attributes("placeholder"))
       .toBe(SHARE_VIEWER_COPY.askQuestionPlaceholder);
+  });
+
+  it("shows the captured frame in the composer and submitted question", async () => {
+    const frame = fakeFrameControl();
+    frame.preview = "data:image/jpeg;base64,preview";
+    const model = createShareAskModel({
+      client: {
+        ask: () => Promise.resolve(askResultFixture({
+          messages: [{
+            role: "assistant", content: "回答", sources: [], webSources: [], context: {}, metadata: { model: null },
+          }],
+        })),
+        stopAsk: () => Promise.resolve({ cancelled: false }),
+        clearConversation: () => Promise.resolve(),
+      },
+      scope: () => ({ generation: 1, active: true, folderMode: false, selectedVideo: null, videoId: undefined }),
+      frame,
+      playheadMs: () => 0,
+      frameReady: () => true,
+      stopShare: () => undefined,
+      newRequestId: () => "req",
+    });
+    model.applyAi({
+      enabled: true,
+      visionAvailable: true,
+      notice: null,
+      webSearch: { available: false, label: null },
+      anonymous: null,
+      memory: null,
+      messages: null,
+    });
+    const wrapper = mount(ShareAskPanel, {
+      props: { model, durationMs: 60_000 },
+      attachTo: document.body,
+      global: { stubs: { teleport: true } },
+    });
+    wrappers.push(wrapper);
+
+    const composerFrame = wrapper.get('[data-testid="share-ask-frame"]');
+    expect(model.framePreview.value).toBe(frame.preview);
+    expect(composerFrame.attributes("hidden")).toBeUndefined();
+    expect(composerFrame.find(".ask-frame-caption").text()).toBe(SHARE_VIEWER_COPY.askFramePreviewAria);
+    expect(composerFrame.find("img").attributes("src")).toBe(frame.preview);
+
+    await model.submit("請看這個畫面");
+    await flushPromises();
+    const question = wrapper.findAll(".chat-message.user").at(-1);
+    expect(question?.find("img").attributes("src")).toBe("data:image/jpeg;base64,live");
+    expect(question?.find(".ask-frame-caption").text()).toBe(SHARE_VIEWER_COPY.askFramePreviewAria);
+    expect(question?.text()).toContain("請看這個畫面");
   });
 });

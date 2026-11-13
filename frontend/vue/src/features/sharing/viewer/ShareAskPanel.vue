@@ -208,6 +208,7 @@ defineExpose({ questionRef });
       </div>
       <div class="ask-frame-attachment" :hidden="!model.framePreview.value" data-testid="share-ask-frame">
         <img class="ask-frame-preview" :src="model.framePreview.value ?? undefined" :alt="SHARE_VIEWER_COPY.askFramePreviewAria">
+        <span class="ask-frame-caption">{{ SHARE_VIEWER_COPY.askFramePreviewAria }}</span>
         <button
           id="shareAskFrameRemove"
           type="button"

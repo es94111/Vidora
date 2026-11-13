@@ -2242,7 +2242,7 @@ async function guestCaptionDefaultsAndPreferences() {
   assert.equal(page.el("shareCaptions").value, "translated", "Approved language context supplies the default when there is no explicit override");
   assert.equal(page.el("shareCaptionFormat").value, "ass");
   assert.equal(page.el("shareCaptionSource").textContent, "你好");
-  assert.match(page.el("shareCaptionNote").textContent, /ASS.*近似/);
+  assert.equal(page.el("shareCaptionNote").textContent, "", "inline ASS playback has no approximation note");
   assert.equal(page.el("shareCaptionOverlay").hidden, false);
   assert.equal(video.querySelector("track")!.track.mode, "hidden");
   Object.assign(video, { playbackRate: 1.25, volume: 0.41, muted: true, loop: true });

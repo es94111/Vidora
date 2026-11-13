@@ -56,7 +56,13 @@ const modelLine = computed(() => shareAskModelLine(props.turn.metadata));
     </template>
     <template v-else>
       <template v-if="turn.role === 'user'">
-        <div class="chat-bubble share-ask-text">{{ turn.content }}</div>
+        <div class="chat-bubble share-ask-text">
+          <figure v-if="turn.frameDataUrl" class="share-ask-frame">
+            <img class="share-ask-frame-image" :src="turn.frameDataUrl" :alt="SHARE_VIEWER_COPY.askFramePreviewAria">
+            <figcaption class="ask-frame-caption">{{ SHARE_VIEWER_COPY.askFramePreviewAria }}</figcaption>
+          </figure>
+          <div>{{ turn.content }}</div>
+        </div>
       </template>
       <template v-else>
         <ShareAskAnswerBody :content="turn.content" :duration-ms="durationMs" @seek="emit('seek', $event)" />
