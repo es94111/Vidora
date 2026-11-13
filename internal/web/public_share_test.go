@@ -342,6 +342,9 @@ func TestShareOpenIssuesAViewCookieAndDisabledAI(t *testing.T) {
 	if block, ok := view["ai"].(map[string]any); !ok || block["enabled"] != false {
 		t.Fatalf("share view ai block = %v", view["ai"])
 	}
+	if _, ok := view["watermark"]; ok {
+		t.Fatalf("share view must not expose visual watermark data: %v", view["watermark"])
+	}
 }
 
 func TestShareWatchOnlyAcceptsJSON(t *testing.T) {

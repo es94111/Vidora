@@ -38,18 +38,15 @@ func SettingsFromPayload(payload map[string]any, now int64, current *Share) (Set
 	}
 	settings := Settings{
 		Label:             "",
-		WatermarkEnabled:  true,
+		WatermarkEnabled:  false,
 		WatermarkText:     DefaultWatermark,
 		SubtitlesEnabled:  true,
+		AllowChapters:     true,
 		AllowedEmailsJSON: "[]",
 	}
 	if current != nil {
 		settings.Label = current.Label
 		settings.MaxViews = current.MaxViews
-		settings.WatermarkText = current.WatermarkText
-		settings.WatermarkEnabled = current.WatermarkEnabled
-		settings.SubtitlesEnabled = current.SubtitlesEnabled
-		settings.AllowChapters = current.AllowChaptersFlag
 		settings.AllowedEmailsJSON = current.AllowedEmailsJSON
 		if recipients, ok := decodeEmails(current.AllowedEmailsJSON); ok {
 			settings.AllowedEmails = recipients
@@ -121,31 +118,25 @@ func SettingsFromPayload(payload map[string]any, now int64, current *Share) (Set
 	settings.AllowedEmails = sorted
 	settings.AllowedEmailsJSON = encodeEmails(sorted)
 
-	watermark, err := booleanValue(valueOr(payload, "watermark_enabled", settings.WatermarkEnabled),
-		"watermark_enabled")
-	if err != nil {
+	// Keep accepting the legacy fields so older clients still receive the
+	// existing validation errors, but do not let them disable the standard
+	// viewer capabilities or re-enable the removed visual watermark.
+	if _, err := booleanValue(valueOr(payload, "watermark_enabled", false), "watermark_enabled"); err != nil {
 		return Settings{}, err
 	}
-	settings.WatermarkEnabled = watermark
-
-	watermarkText, err := text(valueOr(payload, "watermark_text", settings.WatermarkText), "浮水印文字", 80)
-	if err != nil {
+	if _, err := text(valueOr(payload, "watermark_text", DefaultWatermark), "浮水印文字", 80); err != nil {
 		return Settings{}, err
 	}
-	settings.WatermarkText = watermarkText
-
-	subtitles, err := booleanValue(valueOr(payload, "subtitles_enabled", settings.SubtitlesEnabled),
-		"subtitles_enabled")
-	if err != nil {
+	if _, err := booleanValue(valueOr(payload, "subtitles_enabled", true), "subtitles_enabled"); err != nil {
 		return Settings{}, err
 	}
-	settings.SubtitlesEnabled = subtitles
-
-	chapters, err := booleanValue(valueOr(payload, "allow_chapters", settings.AllowChapters), "allow_chapters")
-	if err != nil {
+	if _, err := booleanValue(valueOr(payload, "allow_chapters", true), "allow_chapters"); err != nil {
 		return Settings{}, err
 	}
-	settings.AllowChapters = chapters
+	settings.WatermarkEnabled = false
+	settings.WatermarkText = DefaultWatermark
+	settings.SubtitlesEnabled = true
+	settings.AllowChapters = true
 	return settings, nil
 }
 

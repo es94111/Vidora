@@ -159,14 +159,14 @@
    "name": "empty",
    "payload": {},
    "settings": {
-    "allow_chapters": 0,
+    "allow_chapters": 1,
     "allowed_emails_json": "[]",
     "expires_at": null,
     "label": "",
     "max_views": null,
     "password_hash": "",
     "subtitles_enabled": 1,
-    "watermark_enabled": 1,
+    "watermark_enabled": 0,
     "watermark_text": "僅供授權觀看"
    }
   },
@@ -177,14 +177,14 @@
     "label": "  Client copy  "
    },
    "settings": {
-    "allow_chapters": 0,
+    "allow_chapters": 1,
     "allowed_emails_json": "[]",
     "expires_at": null,
     "label": "Client copy",
     "max_views": null,
     "password_hash": "",
     "subtitles_enabled": 1,
-    "watermark_enabled": 1,
+    "watermark_enabled": 0,
     "watermark_text": "僅供授權觀看"
    }
   },
@@ -240,14 +240,14 @@
     "password": "12345678"
    },
    "settings": {
-    "allow_chapters": 0,
+    "allow_chapters": 1,
     "allowed_emails_json": "[]",
     "expires_at": null,
     "label": "",
     "max_views": null,
     "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$d99ced46b8026b145ae6232946defd6f5d46957b39f56e92b21a5f20726fc3da",
     "subtitles_enabled": 1,
-    "watermark_enabled": 1,
+    "watermark_enabled": 0,
     "watermark_text": "僅供授權觀看"
    }
   },
@@ -303,14 +303,14 @@
     "max_views": 1
    },
    "settings": {
-    "allow_chapters": 0,
+    "allow_chapters": 1,
     "allowed_emails_json": "[]",
     "expires_at": null,
     "label": "",
     "max_views": 1,
     "password_hash": "",
     "subtitles_enabled": 1,
-    "watermark_enabled": 1,
+    "watermark_enabled": 0,
     "watermark_text": "僅供授權觀看"
    }
   },
@@ -321,14 +321,14 @@
     "max_views": null
    },
    "settings": {
-    "allow_chapters": 0,
+    "allow_chapters": 1,
     "allowed_emails_json": "[]",
     "expires_at": null,
     "label": "",
     "max_views": null,
     "password_hash": "",
     "subtitles_enabled": 1,
-    "watermark_enabled": 1,
+    "watermark_enabled": 0,
     "watermark_text": "僅供授權觀看"
    }
   },
@@ -357,14 +357,14 @@
     "expires_at": "2030-01-01T00:00:00Z"
    },
    "settings": {
-    "allow_chapters": 0,
+    "allow_chapters": 1,
     "allowed_emails_json": "[]",
     "expires_at": 1893456000,
     "label": "",
     "max_views": null,
     "password_hash": "",
     "subtitles_enabled": 1,
-    "watermark_enabled": 1,
+    "watermark_enabled": 0,
     "watermark_text": "僅供授權觀看"
    }
   },
@@ -375,14 +375,14 @@
     "expires_at": "2030-01-01T08:00:00+08:00"
    },
    "settings": {
-    "allow_chapters": 0,
+    "allow_chapters": 1,
     "allowed_emails_json": "[]",
     "expires_at": 1893456000,
     "label": "",
     "max_views": null,
     "password_hash": "",
     "subtitles_enabled": 1,
-    "watermark_enabled": 1,
+    "watermark_enabled": 0,
     "watermark_text": "僅供授權觀看"
    }
   },
@@ -393,14 +393,14 @@
     "expires_at": "2030-01-01T00:00:00.250000+00:00"
    },
    "settings": {
-    "allow_chapters": 0,
+    "allow_chapters": 1,
     "allowed_emails_json": "[]",
     "expires_at": 1893456000,
     "label": "",
     "max_views": null,
     "password_hash": "",
     "subtitles_enabled": 1,
-    "watermark_enabled": 1,
+    "watermark_enabled": 0,
     "watermark_text": "僅供授權觀看"
    }
   },
@@ -429,14 +429,14 @@
     "expires_at": ""
    },
    "settings": {
-    "allow_chapters": 0,
+    "allow_chapters": 1,
     "allowed_emails_json": "[]",
     "expires_at": null,
     "label": "",
     "max_views": null,
     "password_hash": "",
     "subtitles_enabled": 1,
-    "watermark_enabled": 1,
+    "watermark_enabled": 0,
     "watermark_text": "僅供授權觀看"
    }
   },
@@ -451,14 +451,14 @@
     ]
    },
    "settings": {
-    "allow_chapters": 0,
+    "allow_chapters": 1,
     "allowed_emails_json": "[\"a@example.com\", \"b@example.com\"]",
     "expires_at": null,
     "label": "",
     "max_views": null,
     "password_hash": "",
     "subtitles_enabled": 1,
-    "watermark_enabled": 1,
+    "watermark_enabled": 0,
     "watermark_text": "僅供授權觀看"
    }
   },
@@ -521,7 +521,7 @@
     "watermark_text": "私人"
    },
    "settings": {
-    "allow_chapters": 0,
+    "allow_chapters": 1,
     "allowed_emails_json": "[]",
     "expires_at": null,
     "label": "",
@@ -529,7 +529,7 @@
     "password_hash": "",
     "subtitles_enabled": 1,
     "watermark_enabled": 0,
-    "watermark_text": "私人"
+    "watermark_text": "僅供授權觀看"
    }
   },
   {
@@ -557,14 +557,14 @@
     "subtitles_enabled": false
    },
    "settings": {
-    "allow_chapters": 0,
+    "allow_chapters": 1,
     "allowed_emails_json": "[]",
     "expires_at": null,
     "label": "",
     "max_views": null,
     "password_hash": "",
-    "subtitles_enabled": 0,
-    "watermark_enabled": 1,
+    "subtitles_enabled": 1,
+    "watermark_enabled": 0,
     "watermark_text": "僅供授權觀看"
    }
   },
@@ -582,7 +582,7 @@
     "max_views": null,
     "password_hash": "",
     "subtitles_enabled": 1,
-    "watermark_enabled": 1,
+    "watermark_enabled": 0,
     "watermark_text": "僅供授權觀看"
    }
   },
@@ -614,9 +614,9 @@
     "label": "保留名稱",
     "max_views": 5,
     "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
-    "subtitles_enabled": 0,
+    "subtitles_enabled": 1,
     "watermark_enabled": 0,
-    "watermark_text": "保留浮水印"
+    "watermark_text": "僅供授權觀看"
    }
   },
   {
@@ -642,9 +642,9 @@
     "label": "新名稱",
     "max_views": 5,
     "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
-    "subtitles_enabled": 0,
+    "subtitles_enabled": 1,
     "watermark_enabled": 0,
-    "watermark_text": "保留浮水印"
+    "watermark_text": "僅供授權觀看"
    }
   },
   {
@@ -670,9 +670,9 @@
     "label": "保留名稱",
     "max_views": 5,
     "password_hash": "",
-    "subtitles_enabled": 0,
+    "subtitles_enabled": 1,
     "watermark_enabled": 0,
-    "watermark_text": "保留浮水印"
+    "watermark_text": "僅供授權觀看"
    }
   },
   {
@@ -696,9 +696,9 @@
     "label": "保留名稱",
     "max_views": 5,
     "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
-    "subtitles_enabled": 0,
+    "subtitles_enabled": 1,
     "watermark_enabled": 0,
-    "watermark_text": "保留浮水印"
+    "watermark_text": "僅供授權觀看"
    }
   },
   {
@@ -724,9 +724,9 @@
     "label": "保留名稱",
     "max_views": 5,
     "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
-    "subtitles_enabled": 0,
+    "subtitles_enabled": 1,
     "watermark_enabled": 0,
-    "watermark_text": "保留浮水印"
+    "watermark_text": "僅供授權觀看"
    }
   },
   {
@@ -752,9 +752,9 @@
     "label": "保留名稱",
     "max_views": 5,
     "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
-    "subtitles_enabled": 0,
+    "subtitles_enabled": 1,
     "watermark_enabled": 0,
-    "watermark_text": "保留浮水印"
+    "watermark_text": "僅供授權觀看"
    }
   },
   {
@@ -780,9 +780,9 @@
     "label": "保留名稱",
     "max_views": null,
     "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
-    "subtitles_enabled": 0,
+    "subtitles_enabled": 1,
     "watermark_enabled": 0,
-    "watermark_text": "保留浮水印"
+    "watermark_text": "僅供授權觀看"
    }
   },
   {
@@ -806,9 +806,9 @@
     "label": "保留名稱",
     "max_views": 5,
     "password_hash": "pbkdf2_sha256$600000$00112233445566778899aabbccddeeff$0000000000000000000000000000000000000000000000000000000000000000",
-    "subtitles_enabled": 0,
+    "subtitles_enabled": 1,
     "watermark_enabled": 0,
-    "watermark_text": "保留浮水印"
+    "watermark_text": "僅供授權觀看"
    }
   }
  ],

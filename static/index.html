@@ -701,33 +701,32 @@
     <form id="shareCreateForm">
       <fieldset id="shareCreateFields" disabled>
         <legend>建立新連結</legend>
-        <p class="share-manager-help">建立後可在下方每個連結的「調整一般分享設定」修改觀看限制，網址與統計保持不變；資料夾影片選取、Ask AI 與變更通知分別管理。</p>
+        <p class="share-manager-help">建立後可在下方管理連結、觀看限制與統計；資料夾影片選取、Ask AI 與變更通知分別管理。</p>
         <section id="shareFolderSelection" hidden aria-labelledby="shareFolderSelectionTitle">
           <h3 id="shareFolderSelectionTitle">選取可觀看的影片</h3>
           <p class="share-manager-help">僅分享明確選取且可播放的影片。可清空選取並保留同一連結，之後再加入影片；新增或移入資料夾的影片不會自動加入任何分享連結。</p>
           <div id="shareFolderVideos" class="folder-share-choices" role="group" aria-label="選擇可分享的影片"></div>
         </section>
-        <div class="share-form-grid">
-          <label for="shareLabel">連結名稱（選填）<input id="shareLabel" type="text" maxlength="80" placeholder="例如：客戶審閱"></label>
-          <label for="sharePassword">觀看密碼（選填）<input id="sharePassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="sharePasswordHelp"><small id="sharePasswordHelp">8–128 個字元；不填則不要求密碼。請另行傳送密碼。</small></label>
-          <label for="shareExpires">到期時間（選填）<input id="shareExpires" type="datetime-local" aria-describedby="shareExpiryHelp shareTimezone"><small id="shareExpiryHelp">未填寫即代表此連結不會過期，直到你手動取消。</small><small id="shareTimezone"></small></label>
-          <label for="shareMaxViews">觀看次數上限（選填）<input id="shareMaxViews" type="number" min="1" max="1000000" step="1" inputmode="numeric" placeholder="不限制" aria-describedby="shareViewCountHelp"></label>
-        </div>
-        <p class="share-manager-help" id="shareViewCountHelp">每次新開或重新載入頁面並成功解鎖計為一次觀看；不是不重複人數，也不會按影片串流請求重複計算。</p>
-        <label for="shareEmails">限定 Google 帳號電子郵件（選填，最多 20 位）<textarea id="shareEmails" rows="2" placeholder="以逗號、分號或換行分隔" aria-describedby="shareEmailHelp"></textarea></label>
-        <p class="share-manager-help" id="shareEmailHelp">不填則不限定帳號；指定後，觀看者須登入清單內的 Google 帳號。只驗證觀看身分，不授予工作區存取權，不會寄送驗證碼，也不需要寄信服務。</p>
-        <p class="share-manager-notice" id="shareEmailUnavailable" hidden>尚未設定寄信服務（SMTP），無法寄送資料夾變更通知；不影響限定 Google 帳號觀看。請聯絡管理員設定通知寄信服務。</p>
-        <label class="share-check"><input id="shareWatermarkEnabled" type="checkbox" checked> 顯示視覺浮水印（含已驗證的收件者與時間）</label>
-        <label for="shareWatermarkText">浮水印文字<input id="shareWatermarkText" type="text" maxlength="80" value="僅供授權觀看"></label>
-        <label class="share-check"><input id="shareSubtitlesEnabled" type="checkbox" checked> 允許觀看現有字幕（中文／雙語）</label>
-        <label class="share-check"><input id="shareChaptersEnabled" type="checkbox"> 公開影片小節（唯讀與跳播）</label>
-        <p class="share-manager-help">浮水印僅供嚇阻，不是 DRM；隱藏下載按鈕也無法防止錄影、截圖或技術性下載。</p>
+        <label for="shareLabel">連結名稱（選填）<input id="shareLabel" type="text" maxlength="80" placeholder="例如：客戶審閱"></label>
+        <details class="share-create-options">
+          <summary>觀看限制（選填）</summary>
+          <p class="share-manager-help">未設定限制時，任何取得連結的人都可以觀看。</p>
+          <div class="share-form-grid">
+            <label for="sharePassword">觀看密碼（選填）<input id="sharePassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="sharePasswordHelp"><small id="sharePasswordHelp">8–128 個字元；不填則不要求密碼。請另行傳送密碼。</small></label>
+            <label for="shareExpires">到期時間（選填）<input id="shareExpires" type="datetime-local" aria-describedby="shareExpiryHelp shareTimezone"><small id="shareExpiryHelp">未填寫即代表此連結不會過期，直到你手動取消。</small><small id="shareTimezone"></small></label>
+            <label for="shareMaxViews">觀看次數上限（選填）<input id="shareMaxViews" type="number" min="1" max="1000000" step="1" inputmode="numeric" placeholder="不限制" aria-describedby="shareViewCountHelp"></label>
+          </div>
+          <p class="share-manager-help" id="shareViewCountHelp">每次新開或重新載入頁面並成功解鎖計為一次觀看；不是不重複人數，也不會按影片串流請求重複計算。</p>
+          <label for="shareEmails">限定 Google 帳號電子郵件（選填，最多 20 位）<textarea id="shareEmails" rows="2" placeholder="以逗號、分號或換行分隔" aria-describedby="shareEmailHelp"></textarea></label>
+          <p class="share-manager-help" id="shareEmailHelp">不填則不限定帳號；指定後，觀看者須登入清單內的 Google 帳號。只驗證觀看身分，不授予工作區存取權，不會寄送驗證碼，也不需要寄信服務。</p>
+          <p class="share-manager-notice" id="shareEmailUnavailable" hidden>尚未設定寄信服務（SMTP），無法寄送資料夾變更通知；不影響限定 Google 帳號觀看。請聯絡管理員設定通知寄信服務。</p>
+        </details>
         <button class="share-primary" id="shareCreateButton" type="submit">建立分享連結</button>
       </fieldset>
     </form>
     <section aria-labelledby="shareListTitle">
       <div class="share-manager-list-heading"><h3 id="shareListTitle">連結與觀看統計</h3><button id="shareRefreshButton" type="button">重新整理</button></div>
-      <p class="share-manager-help">可隨時查看、複製完整網址與觀看統計。展開「調整一般分享設定」可修改名稱、密碼、期限、次數、Google 帳號、浮水印與字幕，不需重建連結。取消分享無法復原，所有對應網址與觀看授權都會失效；已開啟的播放頁最遲約 15 秒停止。</p>
+      <p class="share-manager-help">可隨時查看、複製完整網址與觀看統計，並調整連結名稱與選填觀看限制。取消分享無法復原，所有對應網址與觀看授權都會失效；已開啟的播放頁最遲約 15 秒停止。</p>
       <div class="share-link-list" id="shareLinkList"></div>
     </section>
   </dialog>

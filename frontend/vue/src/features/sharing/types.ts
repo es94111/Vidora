@@ -365,13 +365,6 @@ export interface ShareViewerPlayback {
   storyboard: StoryboardInfo | null;
 }
 
-/** share.ts:26-30 ShareWatermark. */
-export interface ShareViewerWatermark {
-  enabled: boolean;
-  text: string | null;
-  viewer: string | null;
-}
-
 /** share.ts:123-128 ShareAiAnonymous (legacy display clamps null → 0). */
 export interface ShareViewerAiAnonymous {
   configured: boolean;
@@ -469,7 +462,6 @@ export interface ShareViewerView {
   chapters: ChapterPayload | null;
   /** Capability-gated reading products; absent on current share routes. */
   reading: ReadingInfo | null;
-  watermark: ShareViewerWatermark;
   ai: ShareViewerAiInfo | null;
   expiresAt: string | null;
 }
@@ -672,15 +664,6 @@ export function decodeShareViewerPlayback(value: unknown): ShareViewerPlayback |
   };
 }
 
-export function decodeShareViewerWatermark(value: unknown): ShareViewerWatermark {
-  if (!isRecord(value)) return { enabled: false, text: null, viewer: null };
-  return {
-    enabled: value.enabled === true,
-    text: readOptionalString(value.text),
-    viewer: readOptionalString(value.viewer),
-  };
-}
-
 export function decodeShareViewerAiAnonymous(value: unknown): ShareViewerAiAnonymous | null {
   if (!isRecord(value)) return null;
   return {
@@ -792,7 +775,6 @@ export function decodeShareViewerView(value: unknown): ShareViewerView | null {
     captions: decodeShareViewerCaptions(value.captions),
     chapters: decodeShareViewerChapters(value.chapters),
     reading: decodeReadingInfo(value.reading),
-    watermark: decodeShareViewerWatermark(value.watermark),
     ai: decodeShareViewerAiInfo(value.ai),
     expiresAt: readOptionalString(value.expires_at),
   };

@@ -154,7 +154,6 @@ export function viewFixture(id: string, overrides: Partial<ShareViewerView> = {}
     captions: null,
     chapters: null,
     reading: null,
-    watermark: { enabled: false, text: null, viewer: null },
     ai: null,
     expiresAt: null,
     ...overrides,
@@ -354,7 +353,6 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     origin: () => "http://localhost",
     navigate: (url) => navigations.push(url),
     setTitle: (title) => titles.push(title),
-    formatNow: () => "2026/01/02 03:04:05 UTC+8",
     now: () => now,
     captionsApi: {
       normaliseValues: (values) => {

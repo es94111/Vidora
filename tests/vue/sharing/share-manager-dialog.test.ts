@@ -352,17 +352,17 @@ describe("share URL presentation (share-manager.ts:907-949, S03)", () => {
   });
 });
 
-describe("capability flags serialize through the editor (S01 契約不變)", () => {
-  it("sends subtitles_enabled / allow_chapters / watermark keys exactly", async () => {
+describe("sharing capabilities are fixed through the editor", () => {
+  it("does not render removed options and always saves public captions and chapters without a watermark", async () => {
     const saved: ShareSettingsPayload[] = [];
     const client = fakeSharingClient({
       listShares: () => listResult([shareItem({
         id: "s1",
         settingsRevision: 4,
         watermarkEnabled: true,
-        watermarkText: "僅供授權觀看",
-        subtitlesEnabled: true,
-        allowChapters: true,
+        watermarkText: "舊浮水印",
+        subtitlesEnabled: false,
+        allowChapters: false,
       })]),
       updateSettings: (_kind, _targetId, _shareId, payload) => {
         saved.push(payload);
@@ -373,15 +373,15 @@ describe("capability flags serialize through the editor (S01 契約不變)", () 
     await flushPromises();
     openSettings();
 
-    const checks = qAll(".share-settings-fields .share-check input");
-    await setChecked(checks[1] as HTMLElement, false); // 字幕 off, others untouched
+    expect(qAll(".share-settings-fields .share-check input")).toHaveLength(0);
+    expect(bodyText()).not.toMatch(/視覺浮水印|允許觀看現有字幕|公開影片小節/);
     await click(q(".share-settings-actions .share-primary"));
 
     expect(saved[0]).toMatchObject({
       expected_settings_revision: 4,
-      watermark_enabled: true,
-      watermark_text: "僅供授權觀看",
-      subtitles_enabled: false,
+      watermark_enabled: false,
+      watermark_text: "",
+      subtitles_enabled: true,
       allow_chapters: true,
     });
   });

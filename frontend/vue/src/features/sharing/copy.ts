@@ -67,11 +67,6 @@ export const SHARE_COPY = {
   emailsPlaceholder: "以逗號、分號或換行分隔",
   emailsHelp: "不填則不限定帳號；指定後，觀看者須登入清單內的 Google 帳號。只驗證觀看身分，不授予工作區存取權，不會寄送驗證碼，也不需要寄信服務。",
   emailUnavailable: "尚未設定寄信服務（SMTP），無法寄送資料夾變更通知；不影響限定 Google 帳號觀看。請聯絡管理員設定通知寄信服務。",
-  watermarkEnabled: "顯示視覺浮水印（含已驗證的收件者與時間）", // index.html:720
-  watermarkTextField: "浮水印文字",
-  subtitlesEnabled: "允許觀看現有字幕（中文／雙語）", // index.html:722
-  chaptersEnabled: "公開影片小節（唯讀與跳播）",
-  watermarkHelp: "浮水印僅供嚇阻，不是 DRM；隱藏下載按鈕也無法防止錄影、截圖或技術性下載。",
   createButton: "建立分享連結",
   creating: "處理中…", // share-manager.ts:263
   createDone: "分享已建立。可隨時重新開啟分享清單，查看與複製完整網址。", // :967
@@ -82,7 +77,7 @@ export const SHARE_COPY = {
   /* ── list shell (index.html:728-731) ──────────────────────────────────── */
   listTitle: "連結與觀看統計",
   refreshButton: "重新整理",
-  listHelp: "可隨時查看、複製完整網址與觀看統計。展開「調整一般分享設定」可修改名稱、密碼、期限、次數、Google 帳號、浮水印與字幕，不需重建連結。取消分享無法復原，所有對應網址與觀看授權都會失效；已開啟的播放頁最遲約 15 秒停止。",
+  listHelp: "可隨時查看、複製完整網址與觀看統計，並調整連結名稱與選填觀看限制。取消分享無法復原，所有對應網址與觀看授權都會失效；已開啟的播放頁最遲約 15 秒停止。",
   listEmpty: "尚未建立分享連結。", // share-manager.ts:265
   unnamedLink: "未命名連結", // :272
 
@@ -94,9 +89,6 @@ export const SHARE_COPY = {
   factLastView: "最近觀看",
   factPassword: "觀看密碼",
   factEmails: "限定 Google 帳號",
-  factWatermark: "視覺浮水印",
-  factSubtitles: "字幕",
-  factChapters: "影片小節",
   factAi: "Ask AI",
   factRevoked: "取消時間",
   notSet: "未設定", // formatDate empty (share-manager.ts:223-225)
@@ -105,12 +97,6 @@ export const SHARE_COPY = {
   passwordSet: "已設定（不會顯示密碼）",
   passwordUnset: "未設定",
   emailsUnlimited: "未限定",
-  watermarkOff: "關閉",
-  watermarkDefault: "僅供授權觀看",
-  subtitlesAllowed: "允許觀看",
-  subtitlesNone: "不提供",
-  chaptersPublic: "公開（唯讀）",
-  chaptersHidden: "不公開",
   aiOpenNoAnon: "已開放（匿名未設定，僅登入者可用）",
   aiOpenRemaining: (remaining: number): string => `已開放（匿名剩餘 ${remaining} 次）`,
   aiClosed: "未開放",
@@ -164,11 +150,8 @@ export const SHARE_COPY = {
   maxViewsSettingsField: "累計觀看次數上限（留空＝不限制）",
   emailsSettingsField: "限定 Google 帳號電子郵件（選填，最多 20 位）",
   emailsSettingsHelp: "留空不限定帳號；指定後，觀看者須登入清單內的 Google 帳號。只驗證觀看身分，不授予工作區存取權，也不會寄送驗證碼。",
-  watermarkSettingsEnabled: "顯示視覺浮水印（含已驗證的觀看者與時間）", // :512
-  subtitlesSettingsEnabled: "允許觀看現有字幕（原文／中文／雙語）", // :517
-  chaptersSettingsEnabled: "公開影片小節（唯讀與跳播）",
   settingsKeepHelp: "保留同一網址、觀看次數與紀錄。已到期或次數已用完的連結可延長期限、提高或清除上限；不會重設累計次數。",
-  settingsRightsHelp: "變更密碼、限定帳號、期限、浮水印、字幕或小節等觀看權限會使已開啟的觀看授權失效，訪客需重新驗證；只改名稱或次數上限不會中斷既有觀看。Ask AI、資料夾影片選取與變更通知須分別儲存。",
+  settingsRightsHelp: "變更密碼、限定帳號或期限會使已開啟的觀看授權失效，訪客需重新驗證；只改名稱或次數上限不會中斷既有觀看。Ask AI、資料夾影片選取與變更通知須分別管理。",
   settingsClose: "收合設定",
   settingsSave: "儲存一般分享設定",
   settingsSaving: "正在儲存一般分享設定…", // :417
@@ -185,7 +168,7 @@ export const SHARE_COPY = {
   /* ── validation (share-manager.ts:371-406, :873-905) ──────────────────── */
   emailsInvalid: "請提供有效的電子郵件，最多 20 位收件者。這些電子郵件須能以 Google 帳號登入。", // :373
   viewLimitInvalid: "觀看次數上限須為 1–1,000,000 的正整數。", // :377
-  labelTooLong: "連結名稱與浮水印文字不可超過 80 個字元。", // :384/:901
+  labelTooLong: "連結名稱不可超過 80 個字元。", // :384/:901
   passwordSettingsInvalid: "新的觀看密碼須為 8–128 個字元。", // :400
   passwordModeInvalid: "請選擇保留、更換或移除觀看密碼。", // :402
   expiryInPast: "到期時間必須晚於現在。", // :892
@@ -262,10 +245,6 @@ export const SHARE_SETTING_FIELD_LABELS: Record<string, string> = {
   label: "連結名稱",
   max_views: "觀看次數上限",
   allowed_emails: "限定 Google 帳號",
-  watermark_enabled: "視覺浮水印",
-  watermark_text: "浮水印文字",
-  subtitles_enabled: "字幕",
-  allow_chapters: "影片小節",
   expires_at: "到期時間",
   password: "觀看密碼",
   allow_ai: "Ask AI",

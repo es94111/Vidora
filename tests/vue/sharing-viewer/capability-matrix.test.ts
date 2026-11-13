@@ -16,7 +16,6 @@ interface WireOverrides {
   chapters?: unknown;
   ai?: unknown;
   reading?: unknown;
-  watermark?: unknown;
 }
 
 function wireView(overrides: WireOverrides = {}): Record<string, unknown> {
@@ -39,7 +38,6 @@ function wireView(overrides: WireOverrides = {}): Record<string, unknown> {
     captions: overrides.captions === undefined ? { enabled: false } : overrides.captions,
     chapters: overrides.chapters === undefined ? { enabled: false } : overrides.chapters,
     reading: overrides.reading ?? null,
-    watermark: overrides.watermark ?? { enabled: false, text: null, viewer: null },
     ai: overrides.ai === undefined ? { enabled: false } : overrides.ai,
     expires_at: null,
   };

@@ -21,18 +21,15 @@ import { createShareClient, type ShareClient } from "../api/clients/share";
 import { readClassicEngine, isCaptionsGlobalApi, type ChapterEntry } from "../adapters/classicEngines";
 import { createUpdateNoticeService, type UpdateNoticeService } from "../composables/useUpdateNotice";
 import type { ResumePosition } from "../core/updateResume";
-import { useTimezone } from "../composables/useTimezone";
 import { windowStorage } from "../core/storage";
 import ChaptersHost from "../features/chapters/ChaptersHost.vue";
 import { createShareAskModel, type ShareAskModel } from "../features/sharing/viewer/shareAskState";
 import { createShareSnapshotState, type ShareSnapshotModel, type SnapshotCaptionSource } from "../features/sharing/viewer/snapshot";
 import { createShareViewerState, type ShareViewerState } from "../features/sharing/viewer/shareViewState";
-import { shouldBlockNativeFullscreen, type NativeFullscreenState } from "../features/sharing/viewer/watermark";
 import { listDurationLabel, SHARE_VIEWER_COPY, SHARE_PAGE_TITLE } from "../features/sharing/viewer/viewerCopy";
 import { parseShareBase } from "../features/sharing/viewer/sharePath";
 import ShareAccessBlock from "../features/sharing/viewer/ShareAccessBlock.vue";
 import ShareFolderSidebar from "../features/sharing/viewer/ShareFolderSidebar.vue";
-import ShareWatermark from "../features/sharing/viewer/ShareWatermark.vue";
 import ShareSnapshotPanel from "../features/sharing/viewer/ShareSnapshotPanel.vue";
 import ShareAskPanel from "../features/sharing/viewer/ShareAskPanel.vue";
 import ShareCaptionBar from "../features/sharing/viewer/ShareCaptionBar.vue";
@@ -46,8 +43,6 @@ const base = parseShareBase(window.location.pathname);
 const token = base ? base.slice("/s/".length, -1) : "";
 const updates: UpdateNoticeService | null =
   typeof globalThis.fetch === "function" ? createUpdateNoticeService() : null;
-const timezone = useTimezone();
-
 const shellRef = ref<InstanceType<typeof PlayerShell> | null>(null);
 const stylePanelRef = ref<InstanceType<typeof ShareCaptionStylePanel> | null>(null);
 const snapshotPanelRef = ref<InstanceType<typeof ShareSnapshotPanel> | null>(null);
@@ -75,9 +70,6 @@ const snapshot: ShareSnapshotModel = createShareSnapshotState({
   player: playerEl,
   canvas: () => snapshotPanelRef.value?.canvasEl ?? null,
   captionSource: snapshotCaptions,
-  watermarkMark: () => (stateModel.watermarkVisible.value
-    ? { text: stateModel.watermarkLine.value, corner: stateModel.watermarkCornerName.value }
-    : null),
   active: () => stateModel.active.value,
   guardExpiry: () => stateModel.ensureActive(),
   generation: () => stateModel.generation.value,
@@ -168,7 +160,6 @@ stateModel = createShareViewerState({
   setTitle: (title) => {
     document.title = title;
   },
-  formatNow: () => timezone.format(new Date(), { withZone: true }),
   now: () => Date.now(),
   captionsApi: {
     // The classic engine normalises (X19); before it loads, primitive values
@@ -333,11 +324,11 @@ function syncPlaybackControls(): void {
   const wrap = shellRef.value?.wrapEl ?? null;
   const full = document.fullscreenElement === wrap || readVendor(document, "webkitFullscreenElement") === wrap;
   fullscreenLabel.value = full ? SHARE_VIEWER_COPY.fullscreenExit : SHARE_VIEWER_COPY.fullscreen;
-  const wrapperFullscreenPossible = Boolean(
+  const fullscreenPossible = Boolean(
     (wrap && (isVoidAction(readVendor(wrap, "requestFullscreen")) || isVoidAction(readVendor(wrap, "webkitRequestFullscreen"))))
-    || !state.watermark.value?.enabled,
+    || isVoidAction(readVendor(video, "webkitEnterFullscreen")),
   );
-  fullscreenTitle.value = wrapperFullscreenPossible
+  fullscreenTitle.value = fullscreenPossible
     ? SHARE_VIEWER_COPY.fullscreenTitle
     : SHARE_VIEWER_COPY.fullscreenUnavailableTitle;
 }
@@ -395,7 +386,7 @@ function onLoopChange(event: Event): void {
   if (target instanceof HTMLInputElement) viewingAction(() => setLoop(target.checked));
 }
 
-/** share.ts:2207-2234 `toggleFullscreen` — watermark-aware ladder (S09). */
+/** share.ts:2207-2234 `toggleFullscreen` — use native or wrapper fullscreen when available. */
 async function toggleFullscreen(): Promise<void> {
   if (!state.ensureActive()) return;
   const wrap = shellRef.value?.wrapEl ?? null;
@@ -410,8 +401,8 @@ async function toggleFullscreen(): Promise<void> {
     else if (readVendor(document, "webkitFullscreenElement") === wrap && isVoidAction(webkitExit)) webkitExit.call(document);
     else if (isVoidAction(request)) await request.call(wrap);
     else if (isVoidAction(requestWebkit)) requestWebkit.call(wrap);
-    else if (!state.watermark.value?.enabled && isVoidAction(enterNative)) enterNative.call(video);
-    else playerMessage.value = SHARE_VIEWER_COPY.watermarkFullscreenFallback;
+    else if (isVoidAction(enterNative)) enterNative.call(video);
+    else playerMessage.value = SHARE_VIEWER_COPY.fullscreenFallback;
   } catch {
     playerMessage.value = SHARE_VIEWER_COPY.fullscreenFailed;
   }
@@ -527,32 +518,6 @@ function onPresentationChange(info: { note: string }): void {
 
 let mediaSource: HTMLVideoElement | null = null;
 
-function protectWatermark(event: Event): void {
-  const mark = state.watermark.value;
-  const video = playerEl();
-  if (!mark?.enabled || !state.active.value || !video) return;
-  const stateCheck: NativeFullscreenState = {
-    beganNative: event.type === "webkitbeginfullscreen",
-    documentFullscreenIsVideo: document.fullscreenElement === video,
-    webkitFullscreenIsVideo: readVendor(document, "webkitFullscreenElement") === video,
-    presentationModeFullscreen: readVendor(video, "webkitPresentationMode") === "fullscreen",
-    displayingFullscreen: readVendor(video, "webkitDisplayingFullscreen") === true,
-  };
-  if (!shouldBlockNativeFullscreen(mark, state.active.value, stateCheck)) return;
-  const exit = readVendor(video, "webkitExitFullscreen");
-  try {
-    if (document.fullscreenElement === video) document.exitFullscreen().catch(() => undefined);
-    if (readVendor(document, "webkitFullscreenElement") === video) {
-      const webkitExit = readVendor(document, "webkitExitFullscreen");
-      if (isVoidAction(webkitExit)) webkitExit.call(document);
-    }
-    if (isVoidAction(exit)) exit.call(video);
-  } catch {
-    // Native fullscreen APIs differ across browsers; keep the limitation visible.
-  }
-  playerMessage.value = SHARE_VIEWER_COPY.watermarkFullscreenBlocked;
-}
-
 const mediaHandlers: [string, EventListener][] = [
   ["play", () => {
     if (!state.ensureActive()) playerEl()?.pause();
@@ -588,8 +553,6 @@ const mediaHandlers: [string, EventListener][] = [
   }],
   ["ratechange", syncPlaybackControls],
   ["volumechange", syncPlaybackControls],
-  ["webkitbeginfullscreen", protectWatermark],
-  ["webkitpresentationmodechanged", protectWatermark],
   ["enterpictureinpicture", () => {
     const exit = readVendor(document, "exitPictureInPicture");
     if (isVoidAction(exit)) exit.call(document);
@@ -611,11 +574,7 @@ watch(
 );
 
 const documentHandlers: [string, EventListener][] = [
-  ["fullscreenchange", () => {
-    syncPlaybackControls();
-    protectWatermark(new Event("fullscreenchange"));
-  }],
-  ["webkitfullscreenchange", () => protectWatermark(new Event("webkitfullscreenchange"))],
+  ["fullscreenchange", syncPlaybackControls],
   ["visibilitychange", () => state.onVisibilityChange()],
   ["pagehide", () => state.onPageHide()],
   ["pageshow", (event) => state.onPageShow((event as PageTransitionEvent).persisted === true)],
@@ -854,15 +813,7 @@ const viewLabel = computed(() => state.viewTitle.value || SHARE_PAGE_TITLE);
                     @style-input="onStyleInput($event.values, $event.event)"
                     @presentation-change="onPresentationChange"
                     @chapter-change="onChapterChange"
-                  >
-                    <template #periphery>
-                      <ShareWatermark
-                        :line="state.watermarkLine.value"
-                        :corner="state.watermarkCornerName.value"
-                        :visible="state.watermarkVisible.value"
-                      />
-                    </template>
-                  </PlayerShell>
+                  />
                   <ShareCaptionBar
                     :prefs="state.captionPrefs"
                     :visible="captionsConfigured"

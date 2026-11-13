@@ -83,7 +83,7 @@
                     <h2 class="menu-heading">觀看</h2>
                     <button id="shareTheater" type="button" aria-pressed="false" title="劇院模式（T）">劇院模式</button>
                     <button id="shareSnapshot" type="button" disabled>截圖</button>
-                    <button id="shareFullscreen" type="button" aria-label="切換包含浮水印的全螢幕" title="全螢幕（F）">全螢幕</button>
+                    <button id="shareFullscreen" type="button" aria-label="切換全螢幕" title="全螢幕（F）">全螢幕</button>
                     <details class="share-shortcuts"><summary>快速鍵</summary><p>空白鍵或 K 播放／暫停、←／→ 或 J／L 跳轉 10 秒、0–9 跳至影片比例、M 靜音、C 字幕、F 全螢幕、T 劇院模式、,／. 調整速度。輸入或操作控制項時不會觸發。</p></details>
                   </div>
                 </fieldset>
@@ -123,9 +123,8 @@
             <div class="study-column">
           <section class="player-card card share-player">
             <div class="player-wrap share-stage" id="sharePlayerWrap">
-              <video id="sharedVideo" controls playsinline preload="metadata" controlslist="nodownload nofullscreen noremoteplayback" disablepictureinpicture disableremoteplayback x-webkit-airplay="deny" aria-label="分享影片"></video>
+              <video id="sharedVideo" controls playsinline preload="metadata" controlslist="nodownload noremoteplayback" disablepictureinpicture disableremoteplayback x-webkit-airplay="deny" aria-label="分享影片"></video>
               <div class="caption-overlay" id="shareCaptionOverlay" aria-hidden="true" hidden><span id="shareCaptionTranslation"></span><span id="shareCaptionSource"></span></div>
-              <div class="share-watermark" id="shareWatermark" aria-hidden="true" hidden></div>
             </div>
             <div class="caption-bar" id="shareCaptionBar" hidden>
               <span class="caption-bar-label" id="shareCaptionModeLabel" hidden>字幕</span>
@@ -142,7 +141,7 @@
           <p class="share-player-message" id="shareCaptionNote" role="status" hidden></p>
           <p class="share-player-message" id="sharePlayerMessage" role="status" aria-live="polite" hidden></p>
           <figure class="share-snapshot card" id="shareSnapshotPreview" hidden aria-labelledby="shareSnapshotTime">
-            <canvas id="shareSnapshotCanvas" aria-label="影片截圖，包含目前字幕與浮水印"></canvas>
+            <canvas id="shareSnapshotCanvas" aria-label="影片截圖，包含目前字幕"></canvas>
             <figcaption id="shareSnapshotTime"></figcaption>
             <button id="shareSaveSnapshot" type="button">儲存截圖 PNG</button>
             <button id="shareClearSnapshot" type="button">清除截圖</button>

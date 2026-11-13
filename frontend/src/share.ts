@@ -48,11 +48,6 @@ interface ShareRequirements {
   google_required: boolean;
   google_authorized: boolean;
 }
-interface ShareWatermark {
-  enabled: boolean;
-  text?: string | null;
-  viewer?: string | null;
-}
 interface ShareVideoItem {
   id: string;
   title?: string | null;
@@ -85,7 +80,6 @@ interface ShareView {
   playback: SharePlayback;
   captions: ShareCaptionPayload;
   chapters: ChapterPayload | null;
-  watermark: ShareWatermark;
   ai: ShareAiInfo;
   expires_at: string | null;
 }
@@ -282,12 +276,9 @@ interface ShareWebkitVideo {
   let busy = false;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let expiryTimer: ReturnType<typeof setTimeout> | null = null;
-  let watermarkTimer: ReturnType<typeof setInterval> | null = null;
   let expiresAt: number | null = null;
   let polling = false;
   let connectionInterrupted = false;
-  let watermark: ShareWatermark | null = null;
-  let watermarkPosition = 0;
   let suspended = false;
   let lastCaption = "bilingual";
   let captionEngine: ShareCaptionEngine | null = null;
@@ -336,8 +327,6 @@ interface ShareWebkitVideo {
   const playerControls = window.VidoraPlayerControls.create({
     player: video, container: wrapper, enabled: () => active, canInteract: checkExpiry,
     onFullscreen: toggleFullscreen,
-    // Keep the button tappable even where the watermark blocks native fullscreen:
-    // on touch there is no hover tooltip, so toggleFullscreen explains on tap.
     canFullscreen: () => true,
     onError: (text) => message("sharePlayerMessage", text),
     storyboards: () => shareStoryboard,
@@ -364,8 +353,7 @@ interface ShareWebkitVideo {
   function clearTimers() {
     clearInterval(pollTimer!);
     clearTimeout(expiryTimer!);
-    clearInterval(watermarkTimer!);
-    pollTimer = expiryTimer = watermarkTimer = null;
+    pollTimer = expiryTimer = null;
   }
   function clearSecrets() {
     $<HTMLInputElement>("shareGuestPassword").value = "";
@@ -387,8 +375,6 @@ interface ShareWebkitVideo {
     video.querySelectorAll("track, source").forEach((track) => { track.removeAttribute("src"); track.remove(); });
     video.removeAttribute("src");
     video.load();
-    $("shareWatermark").textContent = "";
-    $("shareWatermark").hidden = true;
     $("sharePlayback").hidden = true;
     $<HTMLFieldSetElement>("shareViewingFields").disabled = true;
     clearSnapshot();
@@ -408,7 +394,7 @@ interface ShareWebkitVideo {
   function reset() {
     generation += 1;
     active = busy = polling = connectionInterrupted = false;
-    requirements = watermark = null;
+    requirements = null;
     folderMode = choosingVideo = refreshingFolder = false;
     selectedVideo = null;
     sharedVideos = [];
@@ -706,10 +692,10 @@ interface ShareWebkitVideo {
     $<HTMLInputElement>("shareVolume").value = String(Math.round((video.muted ? 0 : video.volume) * 100));
     $<HTMLButtonElement>("shareSnapshot").disabled = !active || video.seeking || video.readyState < 2 || !video.videoWidth || !video.videoHeight;
     $<HTMLButtonElement>("shareAskCapture").disabled = $<HTMLButtonElement>("shareSnapshot").disabled || !shareAi?.enabled || !shareAi.vision_available;
-    const fullscreenPossible = Boolean(wrapper.requestFullscreen || wrapper.webkitRequestFullscreen || (!watermark?.enabled && video.webkitEnterFullscreen));
+    const fullscreenPossible = Boolean(wrapper.requestFullscreen || wrapper.webkitRequestFullscreen || video.webkitEnterFullscreen);
     const full = document.fullscreenElement === wrapper || document.webkitFullscreenElement === wrapper;
     $("shareFullscreen").textContent = full ? "離開全螢幕" : "全螢幕";
-    $("shareFullscreen").title = fullscreenPossible ? "全螢幕保留視覺浮水印（F）" : "此瀏覽器不支援包含浮水印的全螢幕播放。";
+    $("shareFullscreen").title = fullscreenPossible ? "全螢幕（F）" : "此瀏覽器不支援全螢幕播放。";
   }
   function normaliseCaptionOverrides(value: ShareCaptionOverrides | null | undefined) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return {};
@@ -854,8 +840,8 @@ interface ShareWebkitVideo {
       else if (document.webkitFullscreenElement === wrapper && document.webkitExitFullscreen) document.webkitExitFullscreen();
       else if (wrapper.requestFullscreen) await wrapper.requestFullscreen();
       else if (wrapper.webkitRequestFullscreen) wrapper.webkitRequestFullscreen();
-      else if (!watermark?.enabled && video.webkitEnterFullscreen) video.webkitEnterFullscreen();
-      else message("sharePlayerMessage", "此瀏覽器不支援包含浮水印的全螢幕，請使用劇院模式。");
+      else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+      else message("sharePlayerMessage", "此瀏覽器不支援全螢幕播放，請使用劇院模式。");
     } catch (_) { message("sharePlayerMessage", "無法開啟全螢幕，請繼續使用頁內播放器。"); }
   }
   function clearSnapshot() {
@@ -956,21 +942,6 @@ interface ShareWebkitVideo {
     const timeMs = Math.max(0, Math.round((Number(video.currentTime) || 0) * 1000));
     context.drawImage(video, 0, 0, canvas.width, canvas.height);
     drawSnapshotCaptions(context, canvas);
-    if (watermark?.enabled) {
-      const mark = $("shareWatermark");
-      const size = Math.max(11, canvas.width * 0.017);
-      context.font = `${size}px sans-serif`;
-      context.fillStyle = "#ffffff9c";
-      context.shadowColor = "#000";
-      context.shadowBlur = 4;
-      const right = mark.dataset.corner?.endsWith("right");
-      context.textAlign = right ? "right" : "left";
-      let markY = canvas.height * (mark.dataset.corner?.startsWith("middle") ? 0.48 : 0.12);
-      wrappedLines(context, mark.textContent, canvas.width * 0.7).forEach((line) => {
-        context.fillText(line, canvas.width * (right ? 0.96 : 0.04), markY);
-        markY += size * 1.5;
-      });
-    }
     return timeMs;
   }
   function captureSnapshot() {
@@ -978,7 +949,7 @@ interface ShareWebkitVideo {
     clearSnapshot();
     try {
       snapshotTimeMs = drawSnapshot($<HTMLCanvasElement>("shareSnapshotCanvas"));
-      $("shareSnapshotTime").textContent = `影片截圖 · ${askTime(snapshotTimeMs)}（保留目前字幕與浮水印）`;
+      $("shareSnapshotTime").textContent = `影片截圖 · ${askTime(snapshotTimeMs)}（保留目前字幕）`;
       $("shareSnapshotPreview").hidden = false;
       updateAskTime();
       syncAskFramePreview(true);
@@ -1073,13 +1044,6 @@ interface ShareWebkitVideo {
     if (expiresAt !== null && !Number.isFinite(expiresAt)) throw new Error("觀看期限無效，請重新確認分享。");
     scheduleExpiry();
     return active;
-  }
-  function renderWatermark() {
-    if (!checkExpiry() || !watermark?.enabled) return;
-    const target = $("shareWatermark");
-    target.textContent = [watermark.text || "僅供授權觀看", watermark.viewer || "", window.VidoraTime.format(new Date(), { withZone: true })].filter(Boolean).join("\n");
-    target.dataset.corner = ["top-left", "top-right", "middle-right", "middle-left"][watermarkPosition++ % 4];
-    target.hidden = false;
   }
   function retainDuringReconnect(error: unknown) {
     const status = Number((error as ShareRequestError)?.status || 0);
@@ -1450,15 +1414,12 @@ interface ShareWebkitVideo {
     }
     configureSharePlayback(view, media);
     const scope = generation;
-    watermark = view.watermark || { enabled: false };
     configureCaptions(view.captions);
     applyShareAi(view.ai);
     chaptersEnabled = view.chapters?.enabled === true;
     chapterController.show(view.chapters);
     video.load();
     restoreProgress(scope);
-    renderWatermark();
-    if (watermark.enabled) watermarkTimer = setInterval(renderWatermark, 10000);
     pollTimer = setInterval(pollStatus, 15000);
     $("shareUnlockForm").hidden = true;
     $("sharePlayback").hidden = false;
@@ -2354,22 +2315,6 @@ interface ShareWebkitVideo {
   video.addEventListener("pause", () => queueProgress(true));
   video.addEventListener("seeked", () => queueProgress(true));
   video.addEventListener("ended", () => queueProgress(true));
-  function protectWatermarkFullscreen(event: Event) {
-    if (!watermark?.enabled || !active) return;
-    const native = event?.type === "webkitbeginfullscreen" || document.fullscreenElement === video
-      || document.webkitFullscreenElement === video || video.webkitPresentationMode === "fullscreen" || video.webkitDisplayingFullscreen;
-    if (!native) return;
-    try {
-      if (document.fullscreenElement === video) document.exitFullscreen?.()?.catch?.(() => {});
-      if (document.webkitFullscreenElement === video) document.webkitExitFullscreen?.();
-      video.webkitExitFullscreen?.();
-    } catch (_) { /* Native fullscreen APIs differ across browsers; keep the limitation visible. */ }
-    message("sharePlayerMessage", "此分享必須保留浮水印，不支援原生影片全螢幕；請使用包含浮水印的全螢幕按鈕或劇院模式。");
-  }
-  document.addEventListener("fullscreenchange", protectWatermarkFullscreen);
-  document.addEventListener("webkitfullscreenchange", protectWatermarkFullscreen);
-  video.addEventListener("webkitbeginfullscreen", protectWatermarkFullscreen);
-  video.addEventListener("webkitpresentationmodechanged", protectWatermarkFullscreen);
   video.addEventListener("enterpictureinpicture", () => { if (document.exitPictureInPicture) document.exitPictureInPicture().catch(() => {}); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden && checkExpiry()) checkStatus(); });
   window.addEventListener("pagehide", () => { saveProgress(true); suspended = true; reset(); });

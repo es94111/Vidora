@@ -185,93 +185,74 @@ function refreshList(): void {
             group-label="選擇可分享的影片"
           />
         </section>
-        <div class="share-form-grid">
-          <label for="shareLabel">
-            {{ SHARE_COPY.labelField }}
-            <input
-              id="shareLabel"
-              v-model="createDraft.label"
-              type="text"
-              maxlength="80"
-              :placeholder="SHARE_COPY.labelPlaceholder"
-            >
-          </label>
-          <label for="sharePassword">
-            {{ SHARE_COPY.passwordField }}
-            <input
-              id="sharePassword"
-              v-model="createDraft.password"
-              type="password"
-              minlength="8"
-              maxlength="128"
-              autocomplete="new-password"
-              aria-describedby="sharePasswordHelp"
-              data-share-secret="true"
-            >
-            <small id="sharePasswordHelp">{{ SHARE_COPY.passwordHelp }}</small>
-          </label>
-          <label for="shareExpires">
-            {{ SHARE_COPY.expiresField }}
-            <input
-              id="shareExpires"
-              v-model="createDraft.expiresInput"
-              type="datetime-local"
-              aria-describedby="shareExpiryHelp shareTimezone"
-            >
-            <small id="shareExpiryHelp">{{ SHARE_COPY.expiresHelp }}</small>
-            <small id="shareTimezone">{{ timezoneHelp }}</small>
-          </label>
-          <label for="shareMaxViews">
-            {{ SHARE_COPY.maxViewsField }}
-            <input
-              id="shareMaxViews"
-              v-model="createDraft.maxViewsInput"
-              type="number"
-              min="1"
-              max="1000000"
-              step="1"
-              inputmode="numeric"
-              :placeholder="SHARE_COPY.maxViewsPlaceholder"
-              aria-describedby="shareViewCountHelp"
-            >
-          </label>
-        </div>
-        <p id="shareViewCountHelp" class="share-manager-help">{{ SHARE_COPY.viewCountHelp }}</p>
-        <label for="shareEmails">
-          {{ SHARE_COPY.emailsField }}
-          <textarea
-            id="shareEmails"
-            v-model="createDraft.allowedEmailsInput"
-            rows="2"
-            :placeholder="SHARE_COPY.emailsPlaceholder"
-            aria-describedby="shareEmailHelp"
-          ></textarea>
-        </label>
-        <p id="shareEmailHelp" class="share-manager-help">{{ SHARE_COPY.emailsHelp }}</p>
-        <p v-if="showEmailUnavailable" class="share-manager-notice">{{ SHARE_COPY.emailUnavailable }}</p>
-        <label class="share-check">
-          <input id="shareWatermarkEnabled" v-model="createDraft.watermarkEnabled" type="checkbox">
-          {{ SHARE_COPY.watermarkEnabled }}
-        </label>
-        <label for="shareWatermarkText">
-          {{ SHARE_COPY.watermarkTextField }}
+        <label for="shareLabel">
+          {{ SHARE_COPY.labelField }}
           <input
-            id="shareWatermarkText"
-            v-model="createDraft.watermarkText"
+            id="shareLabel"
+            v-model="createDraft.label"
             type="text"
             maxlength="80"
-            :disabled="!createDraft.watermarkEnabled"
+            :placeholder="SHARE_COPY.labelPlaceholder"
           >
         </label>
-        <label class="share-check">
-          <input id="shareSubtitlesEnabled" v-model="createDraft.subtitlesEnabled" type="checkbox">
-          {{ SHARE_COPY.subtitlesEnabled }}
-        </label>
-        <label class="share-check">
-          <input id="shareChaptersEnabled" v-model="createDraft.allowChapters" type="checkbox">
-          {{ SHARE_COPY.chaptersEnabled }}
-        </label>
-        <p class="share-manager-help">{{ SHARE_COPY.watermarkHelp }}</p>
+        <details class="share-create-options">
+          <summary>觀看限制與安全性（選填）</summary>
+          <p class="share-manager-help">不設定限制時，任何取得連結的人都可以觀看。</p>
+          <div class="share-form-grid">
+            <label for="sharePassword">
+              {{ SHARE_COPY.passwordField }}
+              <input
+                id="sharePassword"
+                v-model="createDraft.password"
+                type="password"
+                minlength="8"
+                maxlength="128"
+                autocomplete="new-password"
+                aria-describedby="sharePasswordHelp"
+                data-share-secret="true"
+              >
+              <small id="sharePasswordHelp">{{ SHARE_COPY.passwordHelp }}</small>
+            </label>
+            <label for="shareExpires">
+              {{ SHARE_COPY.expiresField }}
+              <input
+                id="shareExpires"
+                v-model="createDraft.expiresInput"
+                type="datetime-local"
+                aria-describedby="shareExpiryHelp shareTimezone"
+              >
+              <small id="shareExpiryHelp">{{ SHARE_COPY.expiresHelp }}</small>
+              <small id="shareTimezone">{{ timezoneHelp }}</small>
+            </label>
+            <label for="shareMaxViews">
+              {{ SHARE_COPY.maxViewsField }}
+              <input
+                id="shareMaxViews"
+                v-model="createDraft.maxViewsInput"
+                type="number"
+                min="1"
+                max="1000000"
+                step="1"
+                inputmode="numeric"
+                :placeholder="SHARE_COPY.maxViewsPlaceholder"
+                aria-describedby="shareViewCountHelp"
+              >
+            </label>
+          </div>
+          <p id="shareViewCountHelp" class="share-manager-help">{{ SHARE_COPY.viewCountHelp }}</p>
+          <label for="shareEmails">
+            {{ SHARE_COPY.emailsField }}
+            <textarea
+              id="shareEmails"
+              v-model="createDraft.allowedEmailsInput"
+              rows="2"
+              :placeholder="SHARE_COPY.emailsPlaceholder"
+              aria-describedby="shareEmailHelp"
+            ></textarea>
+          </label>
+          <p id="shareEmailHelp" class="share-manager-help">{{ SHARE_COPY.emailsHelp }}</p>
+          <p v-if="showEmailUnavailable" class="share-manager-notice">{{ SHARE_COPY.emailUnavailable }}</p>
+        </details>
         <button id="shareCreateButton" class="share-primary" type="submit" :disabled="controller.createDisabled()">
           {{ createButtonText }}
         </button>

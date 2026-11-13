@@ -597,12 +597,7 @@ func (s *Server) shareViewPayload(r *http.Request, token string, access share.Ac
 		"playback":         s.playbackPayload(video, prefix, true),
 		"captions":         captionData,
 		"chapters":         chapters,
-		"watermark": map[string]any{
-			"enabled": current.WatermarkEnabled,
-			"text":    current.WatermarkText,
-			"viewer":  access.ViewerEmail,
-		},
-		"ai":         aiPayload,
+		"ai":              aiPayload,
 		"expires_at": shareISO(access.ExpiresAt),
 	}, nil
 }
@@ -610,9 +605,6 @@ func (s *Server) shareViewPayload(r *http.Request, token string, access share.Ac
 // shareCaptionPayload is _share_caption_payload. Layouts are not stored in Go
 // yet, so the guest always receives layout: null.
 func (s *Server) shareCaptionPayload(ctx context.Context, current *share.Share) (map[string]any, error) {
-	if !current.SubtitlesEnabled {
-		return map[string]any{"enabled": false}, nil
-	}
 	if s.store == nil {
 		return nil, errShareUnavailable
 	}
@@ -700,9 +692,6 @@ func (s *Server) shareCaptions(w http.ResponseWriter, r *http.Request, token, vi
 	current := access.Share
 	if current.FolderID != nil && videoID == "" {
 		return share.NewError(http.StatusNotFound, messageSharePickVideo)
-	}
-	if !current.SubtitlesEnabled {
-		return share.NewError(http.StatusForbidden, messageShareCaptionsOff)
 	}
 	if s.store == nil {
 		return errShareUnavailable

@@ -242,14 +242,15 @@ test("the guest page is a separate local read-only page", () => {
     "readingDialog", "downloadVideoLink"]) {
     assert.ok(!ids.has(privateId), `the guest page must not expose #${privateId}`);
   }
-  for (const required of ["shareUnlockForm", "sharePlayback", "shareWatermark"]) {
+  for (const required of ["shareUnlockForm", "sharePlayback"]) {
     assert.ok(ids.has(required), `share.html lost #${required}`);
   }
+  assert.ok(!ids.has("shareWatermark"), "the viewer page must not render a visual watermark");
   const video = markup.tags.find((node) => node.tag === "video")!;
   for (const name of ["controls", "playsinline", "disablepictureinpicture", "disableremoteplayback"]) {
     assert.ok(name in video.attrs, `<video> lost the ${name} attribute`);
   }
-  assert.equal(video.attrs.controlslist, "nodownload nofullscreen noremoteplayback");
+  assert.equal(video.attrs.controlslist, "nodownload noremoteplayback");
   assert.ok(!("src" in video.attrs), "the source arrives after the unlock");
   assert.ok(!source.includes("此頁僅供授權觀看"));
   assert.ok(!source.includes("share-notice"));
