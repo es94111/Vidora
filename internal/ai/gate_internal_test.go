@@ -106,32 +106,45 @@ func TestGateQueuesWaitersInArrivalOrder(t *testing.T) {
 		t.Fatalf("first dispatch: %v", err)
 	}
 
-	done := make(chan error, 2)
-	waiter := func(tokens int) {
-		err := gate.Wait(ctx, "model", limits)
+	type waiterResult struct {
+		tokens int
+		err    error
+	}
+	done := make(chan waiterResult, 2)
+	waiter := func(tokens int, waiterLimits ModelLimits) {
+		err := gate.Wait(ctx, "model", waiterLimits)
 		if err == nil {
 			gate.Observe("model", tokens)
 		}
-		done <- err
+		done <- waiterResult{tokens: tokens, err: err}
 	}
 
-	go waiter(200)
+	go waiter(200, limits)
 	if delay := <-sleeps.started; delay != time.Minute {
 		t.Fatalf("second waiter waited %v, want 1m", delay)
 	}
 	// The second waiter now holds the queue slot inside its sleep; a third
 	// waiter started behind it must be served only after it books.
-	go waiter(300)
+	go waiter(300, ModelLimits{RPM: 2})
 	time.Sleep(50 * time.Millisecond)
 	sleeps.release <- struct{}{}
-	if delay := <-sleeps.started; delay != time.Minute {
-		t.Fatalf("third waiter waited %v, want 1m", delay)
+	if delay := <-sleeps.started; delay != 30*time.Second {
+		t.Fatalf("third waiter waited %v, want 30s after the second waiter books", delay)
+	}
+	first := <-done
+	if first.err != nil {
+		t.Fatalf("second waiter: %v", first.err)
+	}
+	if first.tokens != 200 {
+		t.Fatalf("first queued dispatch observed %d tokens, want 200", first.tokens)
 	}
 	sleeps.release <- struct{}{}
-	for count := 0; count < 2; count++ {
-		if err := <-done; err != nil {
-			t.Fatalf("queued waiter: %v", err)
-		}
+	second := <-done
+	if second.err != nil {
+		t.Fatalf("third waiter: %v", second.err)
+	}
+	if second.tokens != 300 {
+		t.Fatalf("second queued dispatch observed %d tokens, want 300", second.tokens)
 	}
 
 	entry := gate.entry("model")
