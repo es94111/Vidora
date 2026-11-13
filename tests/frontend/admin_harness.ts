@@ -1450,6 +1450,7 @@ try {
   await confirm();
   await editorClosed();
   assert.equal(lastMutation("/api/admin/services").body!.base_url, "http://100.110.146.34:8317/v1", "private HTTP endpoints are saved");
+  assert.equal(lastMutation("/api/admin/services").body!.model, "picked-model", "the selected model reaches the create request");
   assert.equal(lastMutation("/api/admin/services").body!.kind, "transcription");
   assert.equal(Object.hasOwn(lastMutation("/api/admin/services").body!, "read_only"), false);
   assert.equal(lastMutation("/api/admin/services").body!.protocol, "auto", "protocol defaults to auto");
