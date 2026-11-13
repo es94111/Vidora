@@ -111,6 +111,16 @@ func correctionReplyError(expected []int, raw, name, message string) error {
 	}
 }
 
+func correctionIsChinese(language string) bool {
+	for _, value := range strings.FieldsFunc(language, func(r rune) bool { return r == ',' || r == ';' }) {
+		value = strings.ToLower(strings.TrimSpace(value))
+		if strings.HasPrefix(value, "zh") || strings.HasPrefix(value, "cmn") || strings.Contains(value, "chinese") || strings.Contains(value, "mandarin") || strings.Contains(value, "cantonese") || strings.HasPrefix(value, "yue") || strings.Contains(value, "中文") || strings.Contains(value, "粵語") {
+			return true
+		}
+	}
+	return false
+}
+
 // correctionPrompt builds the user turn for one correction request.
 func correctionPrompt(request CorrectionRequest, items []orderedObject) string {
 	rulesBlock, termsBlock := CorrectionDictionary(request.Dictionary, request.Terms)
@@ -122,14 +132,14 @@ func correctionPrompt(request CorrectionRequest, items []orderedObject) string {
 		"補上正確的標點、逗號與句首大寫；長句在語意完整處斷句，用句號連接句首大寫的新句子；插入語（如 on the other hand）、" +
 			"非限定的 which、連接句子的 so 與 and、同位語數字的兩側要加逗號；When、If 等引導子句與主要子句在同一段時，" +
 			"引導子句後加逗號，但不要只因句子延續到下一段就在段尾留逗號，若下一段另起新句子則改用句號；" +
-			"英文代名詞 I 一律大寫；句中誤用的大寫改成小寫；說話中途改口可用破折號（—）銜接。",
-		"刪除口吃、無意的重複字詞（含連續重複的多字詞、片語與數字：the the → the、" +
+			"英文代名詞 I 一律大寫；句中誤用的大寫改成小寫；說話中途改口可用破折號（—）銜接；" +
+			"不合併或拆分原有字幕 id，也不要在 text 欄位手動加入換行，字幕輸出時會依版寬與中文避頭尾規則精確斷行。",
+		"移除各語言中不承載語意的語助詞、停頓填充詞與口吃、無意的重複字詞（含連續重複的多字詞、片語與數字：the the → the、" +
 			"point spread spread function → point spread function、ability to ability to → ability to、" +
-			"the image of the image of the sample → the image of the sample、30 30 times → 30 times）" +
-			"與 um、uh、嗯、呃 之類的填充音（若整段只有填充音則原樣回傳）；" +
-			"若某段開頭重複前文結尾的字詞，刪除重複的部分，但整段都是重複時原樣保留、不要回傳空白；" +
-			"另起新句子的刻意重複要保留（例如前文結尾 …diatoms.，這段 Diatoms have… 屬新句子）；" +
-			"保留 so、like、actually、basically、you know、I mean、kind of、sort of 等口語用語與原意。",
+			"the image of the image of the sample → the image of the sample、30 30 times → 30 times），" +
+			"例如 um、uh、嗯、呃，以及只作填充用法的 so、like、you know、就是、然後；有實際語意或連接作用時保留；" +
+			"若整段只有填充音則原樣回傳，不要回傳空白；若某段開頭重複前文結尾的字詞，刪除重複部分，但整段都是重複時原樣保留；" +
+			"另起新句子的刻意重複要保留（例如前文結尾 …diatoms.，這段 Diatoms have… 屬新句子）。",
 		"複合詞與作修飾語的數字加單位使用標準連字號寫法（例如 super-resolution、two-fold、10-nanometer、" +
 			"three-dimensional、diffraction-limited、high-NA、double-slit、real-world、lower-resolution、Gaussian-like、half-maximum）。",
 		"公式、百分比與帶單位的數值使用阿拉伯數字（例如 lambda over 2 NA、250 nanometers、50%）；" +
@@ -141,6 +151,9 @@ func correctionPrompt(request CorrectionRequest, items []orderedObject) string {
 	}
 	if request.Language != "" {
 		steps = append(steps, "逐字稿語言："+request.Language+"。")
+	}
+	if correctionIsChinese(request.Language) {
+		steps = append(steps, "若逐字稿語言為中文，將不自然或簡體用字修正為自然、通順的繁體中文，使用台灣慣用語；保留原意與專有名詞，不翻譯或補寫內容。")
 	}
 	if request.Theme != "" {
 		steps = append(steps, "影片主題（供判斷專有名詞）："+request.Theme+"。")

@@ -206,6 +206,8 @@ const translateSystemPrompt = "你是熟悉台灣用語的專業影片字幕譯�
 
 // translateStyleRules is the subtitle style both translation prompts share.
 const translateStyleRules = "參考前文理解語境，譯成通順自然、符合台灣用語的繁體中文；專業術語採用台灣學界常用譯名，同一術語全片一致。" +
+	"刪除原文中只作填充、停頓或無實義的語助詞與重複（例如呃、嗯、就是、那個、然後等純填充用法）；保留有語意、態度或句子連接功能的詞。" +
+	"不要在字幕文字中手動加入換行；字幕輸出時會依版寬與中文避頭尾規則精確斷行。" +
 	"例如 distribution 用分布、convolution 用摺積、fluorophore 用螢光團、half maximum 用半高強度、" +
 	"diffraction-limited 用受繞射限制、bead 用微球、sample 用樣本（specimen 用標本）；" +
 	"equation 用方程式；imaging 用成像，不用造影。" +
@@ -240,6 +242,7 @@ const cuePromptPrefix = "將影片字幕翻譯成台灣繁體中文。保留當�
 	translateStyleRules +
 	"只有輸入 words 非空時才可回傳 fragments，且須按原文詞序把整段 words 完整、連續、不重疊地分配到 fragments；" +
 	"word_start/word_end 是該 cue 的 words 陣列索引，兩端皆包含。每個 fragment 的文字須完整保留對應原文內容。" +
+	"若刪除純填充音後無法讓 fragments 完整對應 words，省略 fragments，保留正確的完整譯文，不要把填充音硬譯或錯配時間。" +
 	"輸入沒有 words 時，省略 fragments，不得自行估計詞級時間或拆段。\n"
 
 // translatePromptContext is the glossary、context and payload tail both

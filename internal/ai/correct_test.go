@@ -2,6 +2,7 @@ package ai_test
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/es94111/vidora/internal/ai"
@@ -127,6 +128,45 @@ func TestCorrectionGolden(t *testing.T) {
 			}, func() error { return nil })
 		}
 	})
+}
+
+func TestCorrectionPromptAppliesChineseRulesConditionally(t *testing.T) {
+	for _, tc := range []struct {
+		language string
+		chinese  bool
+	}{
+		{language: "zh-TW", chinese: true},
+		{language: "Chinese (Simplified)", chinese: true},
+		{language: "Mandarin", chinese: true},
+		{language: "English", chinese: false},
+	} {
+		t.Run(tc.language, func(t *testing.T) {
+			var prompt string
+			complete := func(messages []ai.Message, _ bool) (string, error) {
+				var ok bool
+				prompt, ok = messages[1].Content.(string)
+				if !ok {
+					t.Fatalf("user prompt has type %T, want string", messages[1].Content)
+				}
+				return `{"corrections":[{"id":1,"text":"hello"}]}`, nil
+			}
+			_, err := ai.CorrectTranscriptBatch(complete, []ai.CorrectionItem{{ID: 1, Text: "hello"}}, ai.CorrectionRequest{Language: tc.language})
+			if err != nil {
+				t.Fatalf("CorrectTranscriptBatch() error = %v", err)
+			}
+			for _, rule := range []string{
+				"移除各語言中不承載語意的語助詞",
+				"不要在 text 欄位手動加入換行",
+			} {
+				if !strings.Contains(prompt, rule) {
+					t.Errorf("prompt does not contain shared rule %q", rule)
+				}
+			}
+			if got := strings.Contains(prompt, "若逐字稿語言為中文"); got != tc.chinese {
+				t.Errorf("Chinese-specific rule present = %v, want %v", got, tc.chinese)
+			}
+		})
+	}
 }
 
 func correctionsToAny(values []ai.CorrectionItem) []any {

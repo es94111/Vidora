@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -23,7 +24,7 @@ func runCorrectBatch(script *batchScript) ([]ai.CorrectionItem, []batchRetry, er
 	var retries []batchRetry
 	got, err := correctTranscriptBatch(context.Background(), script.complete, correctionItems(), ai.CorrectionRequest{}, func(attempt, replyRunes int, err error) {
 		retries = append(retries, batchRetry{attempt, replyRunes, err})
-	})
+	}, nil)
 	return got, retries, err
 }
 
@@ -139,6 +140,89 @@ func TestCorrectTranscriptBatchGivesUpAfterRetryLimit(t *testing.T) {
 	}
 }
 
+func TestCorrectTranscriptBatchSplitsPersistentlyMalformedBatch(t *testing.T) {
+	items := []ai.CorrectionItem{
+		{ID: 101, Text: "source 101"},
+		{ID: 102, Text: "source 102"},
+		{ID: 103, Text: "source 103"},
+		{ID: 104, Text: "source 104"},
+	}
+	calls := 0
+	var split struct{ left, right int }
+	var rightContext string
+	complete := func(messages []ai.Message, _ bool) (string, error) {
+		calls++
+		if calls <= ai.CorrectionRetryLimit+1 {
+			return "not json", nil
+		}
+		prompt, ok := messages[1].Content.(string)
+		if !ok {
+			t.Fatalf("user prompt has type %T, want string", messages[1].Content)
+		}
+		const marker = "待校正片段：\n"
+		index := strings.LastIndex(prompt, marker)
+		if index < 0 {
+			t.Fatalf("prompt is missing correction items: %s", prompt)
+		}
+		var requested []struct {
+			ID   int    `json:"id"`
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal([]byte(prompt[index+len(marker):]), &requested); err != nil {
+			t.Fatalf("decode requested items: %v", err)
+		}
+		if requested[0].ID == 103 {
+			rightContext = prompt
+		}
+		corrections := make([]map[string]any, 0, len(requested))
+		for _, item := range requested {
+			corrections = append(corrections, map[string]any{"id": item.ID, "text": fmt.Sprintf("corrected-%d", item.ID)})
+		}
+		reply, err := json.Marshal(map[string]any{"corrections": corrections})
+		if err != nil {
+			t.Fatalf("encode correction reply: %v", err)
+		}
+		return string(reply), nil
+	}
+	got, err := correctTranscriptBatch(context.Background(), complete, items, ai.CorrectionRequest{}, nil, func(left, right int) {
+		split = struct{ left, right int }{left: left, right: right}
+	})
+	if err != nil {
+		t.Fatalf("correctTranscriptBatch() error = %v", err)
+	}
+	if calls != ai.CorrectionRetryLimit+3 {
+		t.Errorf("model calls = %d, want %d (full batch retries plus two split batches)", calls, ai.CorrectionRetryLimit+3)
+	}
+	if split != (struct{ left, right int }{left: 2, right: 2}) {
+		t.Errorf("split = %+v, want two halves of two cues", split)
+	}
+	want := []ai.CorrectionItem{
+		{ID: 101, Text: "corrected-101"},
+		{ID: 102, Text: "corrected-102"},
+		{ID: 103, Text: "corrected-103"},
+		{ID: 104, Text: "corrected-104"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("correctTranscriptBatch() = %#v, want %#v", got, want)
+	}
+	if !strings.Contains(rightContext, "corrected-101 corrected-102") {
+		t.Errorf("second split request did not receive corrected preceding context: %s", rightContext)
+	}
+}
+
+func TestCorrectTranscriptBatchSplitRecoveryIsBounded(t *testing.T) {
+	items := []ai.CorrectionItem{{ID: 101, Text: "source 101"}, {ID: 102, Text: "source 102"}}
+	script := &batchScript{t: t, replies: []string{"not json"}, repeatLast: true}
+	_, err := correctTranscriptBatch(context.Background(), script.complete, items, ai.CorrectionRequest{}, nil, nil)
+	var format *ai.TranscriptCorrectionFormatError
+	if !errors.As(err, &format) {
+		t.Fatalf("error = %v, want *ai.TranscriptCorrectionFormatError", err)
+	}
+	if want := (ai.CorrectionRetryLimit + 1) * 2; script.calls != want {
+		t.Errorf("model calls = %d, want %d (one full batch and one bounded failing half)", script.calls, want)
+	}
+}
+
 func TestCorrectTranscriptBatchDoesNotRetryIncompleteReply(t *testing.T) {
 	const incomplete = `{"corrections":[]}`
 	reference := &batchScript{t: t, replies: []string{incomplete}, repeatLast: true}
@@ -195,7 +279,7 @@ func TestCorrectTranscriptBatchStopsWhenCancelled(t *testing.T) {
 		cancel()
 		return "not json", nil
 	}
-	_, err := correctTranscriptBatch(ctx, complete, correctionItems(), ai.CorrectionRequest{}, func(int, int, error) { retried = true })
+	_, err := correctTranscriptBatch(ctx, complete, correctionItems(), ai.CorrectionRequest{}, func(int, int, error) { retried = true }, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("error = %v, want context.Canceled", err)
 	}
@@ -207,7 +291,7 @@ func TestCorrectTranscriptBatchStopsWhenCancelled(t *testing.T) {
 func TestCorrectTranscriptBatchAllowsNilCallback(t *testing.T) {
 	want := correctedWanted(t)
 	script := newBatchScript(t, "not json", batchValidCorrectionReply)
-	got, err := correctTranscriptBatch(context.Background(), script.complete, correctionItems(), ai.CorrectionRequest{}, nil)
+	got, err := correctTranscriptBatch(context.Background(), script.complete, correctionItems(), ai.CorrectionRequest{}, nil, nil)
 	if err != nil {
 		t.Fatalf("correctTranscriptBatch() error = %v", err)
 	}
@@ -237,6 +321,15 @@ func TestCorrectRetryMessage(t *testing.T) {
 	for _, want := range []string{"第 4／49 批", "回應 17 字元", "第 2 次額外重試", cause.Error()} {
 		if !strings.Contains(got, want) {
 			t.Errorf("correctRetryMessage() = %q, missing %q", got, want)
+		}
+	}
+}
+
+func TestCorrectSplitMessage(t *testing.T) {
+	got := correctSplitMessage(4, 49, 15, 15)
+	for _, want := range []string{"第 4／49 批", "前 15 段", "後 15 段", "分批重試"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("correctSplitMessage() = %q, missing %q", got, want)
 		}
 	}
 }
