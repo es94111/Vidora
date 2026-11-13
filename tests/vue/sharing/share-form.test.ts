@@ -39,7 +39,7 @@ function formValues(overrides: Partial<ReturnType<typeof settingsFormFromShare>>
 }
 
 describe("share settings payload (share-manager.ts:381-406 literal)", () => {
-  it("serializes the legacy key set and values (capability flags included)", () => {
+  it("serializes the legacy key set and fixed sharing capabilities", () => {
     const payload = buildSettingsPayload(
       shareItem({ settingsRevision: 7, maxViews: 10, allowedEmails: ["a@example.com"] }),
       shareItem({ settingsRevision: 7, maxViews: 10, allowedEmails: ["a@example.com"] }),
@@ -47,10 +47,6 @@ describe("share settings payload (share-manager.ts:381-406 literal)", () => {
         label: "  新名稱  ",
         maxViewsInput: "20",
         allowedEmailsInput: "B@example.com, a@example.com",
-        watermarkEnabled: false,
-        watermarkText: "  ",
-        subtitlesEnabled: true,
-        allowChapters: true,
       }),
       "Asia/Taipei",
       NOW,
@@ -61,7 +57,7 @@ describe("share settings payload (share-manager.ts:381-406 literal)", () => {
       max_views: 20,
       allowed_emails: ["b@example.com", "a@example.com"],
       watermark_enabled: false,
-      watermark_text: "僅供授權觀看", // empty → legacy default (:383)
+      watermark_text: "",
       subtitles_enabled: true,
       allow_chapters: true,
     });
@@ -172,10 +168,6 @@ describe("share create payload (share-manager.ts:896-905 literal)", () => {
     expiresInput: "",
     maxViewsInput: "",
     allowedEmailsInput: "",
-    watermarkEnabled: true,
-    watermarkText: "",
-    subtitlesEnabled: true,
-    allowChapters: false,
     videoIds: ["v-a", "v-b"],
   };
 
@@ -186,10 +178,10 @@ describe("share create payload (share-manager.ts:896-905 literal)", () => {
       expires_at: null,
       max_views: null,
       allowed_emails: [],
-      watermark_enabled: true,
-      watermark_text: "僅供授權觀看",
+      watermark_enabled: false,
+      watermark_text: "",
       subtitles_enabled: true,
-      allow_chapters: false,
+      allow_chapters: true,
     });
     expect("video_ids" in payload).toBe(false);
     expect("password" in payload).toBe(false);
@@ -274,21 +266,24 @@ describe("X26 caption-preference scope serialization (share.ts:797-800 fixtures)
     expect(a?.perShareLastUsed).toBe(folderV2?.perShareLastUsed); // share-level fallback
   });
 
-  it("keeps subtitles_enabled as the owner-side exposure flag in both payload families", () => {
+  it("always exposes subtitles and chapters while leaving visual watermarking disabled", () => {
     const createBody = buildCreatePayload({
       label: "", password: "", expiresInput: "", maxViewsInput: "", allowedEmailsInput: "",
-      watermarkEnabled: true, watermarkText: "", subtitlesEnabled: false, allowChapters: false,
       videoIds: [],
     }, { folderMode: false, zone: "Asia/Taipei", now: NOW });
     const settingsBody = buildSettingsPayload(
-      folderShareItem(),
-      folderShareItem(),
-      formValues({ subtitlesEnabled: false }),
+      folderShareItem({ watermarkEnabled: true, watermarkText: "舊水印", subtitlesEnabled: false, allowChapters: false }),
+      folderShareItem({ watermarkEnabled: true, watermarkText: "舊水印", subtitlesEnabled: false, allowChapters: false }),
+      formValues(),
       "Asia/Taipei",
       NOW,
     );
-    expect(createBody.subtitles_enabled).toBe(false);
-    expect(settingsBody.subtitles_enabled).toBe(false);
+    for (const payload of [createBody, settingsBody]) {
+      expect(payload.watermark_enabled).toBe(false);
+      expect(payload.watermark_text).toBe("");
+      expect(payload.subtitles_enabled).toBe(true);
+      expect(payload.allow_chapters).toBe(true);
+    }
   });
 });
 
@@ -337,7 +332,7 @@ describe("S02 merge rule（不自動覆寫其他人的變更）", () => {
     const payload = buildSettingsPayload(base, current, draft, "Asia/Taipei", NOW);
     expect(payload.expected_settings_revision).toBe(6); // refreshed lock
     expect(payload.label).toBe("我改的名稱"); // the user's edit wins its field
-    expect(payload.watermark_text).toBe("他人浮水印"); // untouched → remote kept
+    expect(payload.watermark_text).toBe(""); // Legacy watermark settings never return to the payload.
     expect(payload.max_views).toBe(99); // untouched → remote kept
   });
 

@@ -384,10 +384,14 @@ func sameInt(value *int64, stored any) bool {
 }
 
 // changedOutsideLabelAndCapacity reports whether a change must invalidate open
-// viewing grants: anything but a rename or a new capacity ceiling.
+// viewing grants. Renames, capacity changes, and normalising retired viewer
+// capability settings do not change access conditions for existing grants.
 func changedOutsideLabelAndCapacity(changed []string) bool {
 	for _, field := range changed {
-		if field != "label" && field != "max_views" {
+		switch field {
+		case "label", "max_views", "watermark_enabled", "watermark_text", "subtitles_enabled", "allow_chapters":
+			continue
+		default:
 			return true
 		}
 	}

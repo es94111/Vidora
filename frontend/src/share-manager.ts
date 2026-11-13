@@ -12,8 +12,6 @@ interface ShareManagerElementMap {
   shareCreateFields: HTMLFieldSetElement;
   shareCreateButton: HTMLButtonElement;
   shareRefreshButton: HTMLButtonElement;
-  shareWatermarkText: HTMLInputElement;
-  shareWatermarkEnabled: HTMLInputElement;
   shareManagerDialog: HTMLDialogElement;
   shareManagerError: HTMLParagraphElement;
   shareManagerStatus: HTMLParagraphElement;
@@ -31,8 +29,6 @@ interface ShareManagerElementMap {
   shareVideoButton: HTMLButtonElement;
   shareFolderButton: HTMLButtonElement;
   shareManagerClose: HTMLButtonElement;
-  shareSubtitlesEnabled: HTMLInputElement;
-  shareChaptersEnabled: HTMLInputElement;
 }
 
 interface ShareManagerPicker extends HTMLElement {
@@ -145,10 +141,6 @@ interface ShareManagerSettingsFields {
   initialExpiry: string;
   max: HTMLInputElement;
   emails: HTMLTextAreaElement;
-  watermark: HTMLInputElement;
-  watermarkText: HTMLInputElement;
-  subtitles: HTMLInputElement;
-  chapters: HTMLInputElement;
   clearPassword: () => void;
 }
 
@@ -261,7 +253,6 @@ interface ShareManagerGlobalApi {
     $("shareCreateButton").disabled = loading || submitting || !sharingEnabled || (folderMode && !folderVideosLoaded);
     $("shareCreateButton").textContent = submitting ? "處理中…" : "建立分享連結";
     $("shareRefreshButton").disabled = loading || submitting;
-    $("shareWatermarkText").disabled = !$("shareWatermarkEnabled").checked;
     dialog.querySelectorAll<HTMLButtonElement | HTMLFieldSetElement | HTMLInputElement>("[data-share-mutation]").forEach((control) => {
       control.disabled = loading || submitting || !sharingEnabled || (control.dataset.shareEmailRequired === "true" && !emailAvailable);
     });
@@ -294,9 +285,6 @@ interface ShareManagerGlobalApi {
       pair(facts, "最近觀看", share.last_view_at ? formatDate(share.last_view_at) : "尚無觀看");
       pair(facts, "觀看密碼", share.password_protected ? "已設定（不會顯示密碼）" : "未設定");
       pair(facts, "限定 Google 帳號", share.allowed_emails?.length ? share.allowed_emails.join("、") : "未限定");
-      pair(facts, "視覺浮水印", share.watermark_enabled ? (share.watermark_text || "僅供授權觀看") : "關閉");
-      pair(facts, "字幕", share.subtitles_enabled ? "允許觀看" : "不提供");
-      pair(facts, "影片小節", share.allow_chapters ? "公開（唯讀）" : "不公開");
       pair(facts, "Ask AI", share.allow_ai
         ? (share.ai_anonymous_limit == null ? "已開放（匿名未設定，僅登入者可用）" : `已開放（匿名剩餘 ${Math.max(0, Number(share.ai_anonymous_limit) - Number(share.ai_anonymous_used || 0))} 次）`)
         : "未開放");
@@ -380,13 +368,12 @@ interface ShareManagerGlobalApi {
   }
   function settingsPayload(share: ShareManagerItem, fields: ShareManagerSettingsFields) {
     const label = fields.label.value.trim();
-    const watermark = fields.watermarkText.value.trim() || "僅供授權觀看";
-    if (label.length > 80 || watermark.length > 80) throw new Error("連結名稱與浮水印文字不可超過 80 個字元。");
+    if (label.length > 80) throw new Error("連結名稱不可超過 80 個字元。");
     const payload: ShareManagerSettingsPayload = {
       expected_settings_revision: share.settings_revision ?? 0,
       label, max_views: viewLimit(fields.max.value), allowed_emails: allowedEmails(fields.emails.value),
-      watermark_enabled: fields.watermark.checked, watermark_text: watermark, subtitles_enabled: fields.subtitles.checked,
-      allow_chapters: fields.chapters.checked,
+      watermark_enabled: false, watermark_text: "", subtitles_enabled: true,
+      allow_chapters: true,
     };
     // Keep untouched instants exact, including expired dates and the repeated hour at a DST change.
     if (fields.expires.value !== fields.initialExpiry) payload.expires_at = localExpiry(fields.expires.value);
@@ -504,19 +491,13 @@ interface ShareManagerGlobalApi {
     const emailHelp = node("p", "留空不限定帳號；指定後，觀看者須登入清單內的 Google 帳號。只驗證觀看身分，不授予工作區存取權，也不會寄送驗證碼。", "share-manager-help");
     emailHelp.id = `${prefix}-email-help`;
     emails.input.setAttribute("aria-describedby", emailHelp.id);
-    const watermark = field("watermark-enabled", "顯示視覺浮水印（含已驗證的觀看者與時間）", "checkbox");
-    watermark.label.className = "share-check";
-    watermark.input.checked = Boolean(share.watermark_enabled);
-    const watermarkText = field("watermark-text", "浮水印文字", "text", share.watermark_text || "僅供授權觀看");
-    watermarkText.input.maxLength = 80;
-    const subtitles = field("subtitles-enabled", "允許觀看現有字幕（原文／中文／雙語）", "checkbox");
-    subtitles.label.className = "share-check";
-    subtitles.input.checked = Boolean(share.subtitles_enabled);
-    const chapters = field("allow-chapters", "公開影片小節（唯讀與跳播）", "checkbox");
-    chapters.label.className = "share-check";
-    chapters.input.checked = Boolean(share.allow_chapters);
     const grid = node("div", undefined, "share-form-grid");
-    grid.append(name.label, mode.label, password.label, expires.label, max.label);
+    grid.append(name.label);
+    const restrictions = node("details", undefined, "share-create-options");
+    restrictions.append(node("summary", "觀看限制（選填）"));
+    const restrictionGrid = node("div", undefined, "share-form-grid");
+    restrictionGrid.append(mode.label, password.label, expires.label, max.label);
+    restrictions.append(restrictionGrid, emails.label, emailHelp);
     const clearPassword = () => {
       password.input.value = "";
       mode.input.value = "keep";
@@ -530,9 +511,6 @@ interface ShareManagerGlobalApi {
       password.input.disabled = mode.input.value !== "change";
       if (mode.input.value === "change") password.input.focus();
     });
-    const syncWatermark = () => { watermarkText.input.disabled = !watermark.input.checked; };
-    watermark.input.addEventListener("change", syncWatermark);
-    syncWatermark();
     const status = node("p", "", "share-settings-status");
     status.hidden = true;
     status.setAttribute("role", "alert");
@@ -542,14 +520,14 @@ interface ShareManagerGlobalApi {
     save.type = close.type = "button";
     save.dataset.shareMutation = close.dataset.shareMutation = "true";
     const fields = { label: name.input, passwordMode: mode.input, password: password.input, expires: expires.input, initialExpiry: expires.input.value, max: max.input,
-      emails: emails.input, watermark: watermark.input, watermarkText: watermarkText.input, subtitles: subtitles.input, chapters: chapters.input, clearPassword };
+      emails: emails.input, clearPassword };
     save.addEventListener("click", () => saveSettings(share, scope, editor, fields, status));
     close.addEventListener("click", () => { if (current(scope) && !submitting) { clearPassword(); editor.open = false; summary.focus(); } });
     editor.addEventListener("toggle", () => { if (!editor.open) clearPassword(); });
     actions.append(close, save);
-    group.append(grid, emails.label, emailHelp, watermark.label, watermarkText.label, subtitles.label, chapters.label,
-      node("p", "保留同一網址、觀看次數與紀錄。已到期或次數已用完的連結可延長期限、提高或清除上限；不會重設累計次數。", "share-manager-help"),
-      node("p", "變更密碼、限定帳號、期限、浮水印、字幕或小節等觀看權限會使已開啟的觀看授權失效，訪客需重新驗證；只改名稱或次數上限不會中斷既有觀看。Ask AI、資料夾影片選取與變更通知須分別儲存。", "share-manager-help"),
+    group.append(grid, restrictions,
+      node("p", "保留同一網址與累計觀看次數。已到期或次數已用完的連結可延長期限、提高或清除上限；不會重設累計次數。", "share-manager-help"),
+      node("p", "變更密碼、限定帳號或期限會使已開啟的觀看授權失效，訪客需重新驗證；只改名稱或次數上限不會中斷既有觀看。Ask AI、資料夾影片選取與變更通知須分別管理。", "share-manager-help"),
       actions, status);
     editor.append(group);
     return editor;
@@ -899,10 +877,9 @@ interface ShareManagerGlobalApi {
     const max = viewLimit($("shareMaxViews").value);
     const emails = allowedEmails($("shareEmails").value);
     const label = $("shareLabel").value.trim();
-    const watermark = $("shareWatermarkText").value.trim() || "僅供授權觀看";
-    if (label.length > 80 || watermark.length > 80) throw new Error("連結名稱與浮水印文字不可超過 80 個字元。");
+    if (label.length > 80) throw new Error("連結名稱不可超過 80 個字元。");
     const video_ids = folderMode ? checkedVideoIds($("shareFolderVideos")) : null;
-    return { ...(folderMode ? { video_ids } : {}), label, ...(password ? { password } : {}), expires_at: localExpiry($("shareExpires").value), max_views: max, allowed_emails: emails, watermark_enabled: $("shareWatermarkEnabled").checked, watermark_text: watermark, subtitles_enabled: $("shareSubtitlesEnabled").checked, allow_chapters: $("shareChaptersEnabled").checked };
+    return { ...(folderMode ? { video_ids } : {}), label, ...(password ? { password } : {}), expires_at: localExpiry($("shareExpires").value), max_views: max, allowed_emails: emails, watermark_enabled: false, watermark_text: "", subtitles_enabled: true, allow_chapters: true };
   }
   function absoluteShareUrl(path: string) {
     const url = new URL(path, window.location.origin);
@@ -1043,7 +1020,6 @@ interface ShareManagerGlobalApi {
     dialog.addEventListener("close", reset);
     $("shareCreateForm").addEventListener("submit", create);
     $("shareRefreshButton").addEventListener("click", () => { if (!loading && !submitting) refresh(revision); });
-    $("shareWatermarkEnabled").addEventListener("change", updateControls);
   }
   (window as unknown as { VidoraSharing: ShareManagerGlobalApi }).VidoraSharing = { init };
 })();

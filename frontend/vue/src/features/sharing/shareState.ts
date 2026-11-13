@@ -140,10 +140,6 @@ export function defaultCreateForm(): ShareCreateFormValues {
     expiresInput: "",
     maxViewsInput: "",
     allowedEmailsInput: "",
-    watermarkEnabled: true,
-    watermarkText: SHARE_COPY.watermarkDefault,
-    subtitlesEnabled: true,
-    allowChapters: false,
     videoIds: [],
   };
 }

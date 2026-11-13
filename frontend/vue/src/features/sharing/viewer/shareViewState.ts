@@ -12,7 +12,7 @@
  * - `unlock` (share.ts:2155-2205): password/google gating, POST `open` spends
  *   exactly one view per successful unlock (S04/1.4);
  * - `renderFolder` / `renderView` (share.ts:1198-1500): list, selection,
- *   capability wiring, watermark + status pollers — with every stale response
+ *   capability wiring, status pollers — with every stale response
  *   discarded by generation/scope checks (S07/S13, X10);
  * - `checkStatus` (share.ts:1089-1122) every 15 s: strict grant validation
  *   (S05), transient failures keep the screen and reconnect copy (S06/X15),
@@ -34,7 +34,6 @@ import type {
   ShareViewerFolder,
   ShareViewerVideoItem,
   ShareViewerView,
-  ShareViewerWatermark,
 } from "../types";
 import { decodeShareStatusValid, shareCaptionsEngineData } from "../types";
 import { createCaptionPreferenceStore, type CaptionPreferenceStore } from "./captionPreferences";
@@ -55,7 +54,6 @@ import {
   SHARE_VIEWER_COPY,
   shareDocumentTitle,
 } from "./viewerCopy";
-import { watermarkCorner, watermarkText, type WatermarkCorner } from "./watermark";
 
 /** share.ts:234-238 ShareRequirements. */
 export interface ShareRequirements {
@@ -96,8 +94,6 @@ export interface ShareViewerStateDeps {
   origin(): string;
   navigate(url: string): void;
   setTitle(title: string): void;
-  /** Timezone-aware `now` for the watermark line (share.ts:1072). */
-  formatNow(): string;
   now(): number;
   /** Captions engine helpers for the preference store (X19/X26). */
   captionsApi: Pick<CaptionsGlobalApi, "normaliseValues" | "playbackMode">;
@@ -146,10 +142,6 @@ export interface ShareViewerState {
   captionPrefs: CaptionPreferenceStore;
   captionsProvider: () => CaptionsData | null;
   captionsSchemaProvider: () => ShareViewerCaptions["schema"];
-  watermark: Ref<ShareViewerWatermark | null>;
-  watermarkLine: Ref<string>;
-  watermarkCornerName: Ref<WatermarkCorner>;
-  watermarkVisible: Ref<boolean>;
   viewerEmail: Ref<string>;
   viewerAuthenticated: Ref<boolean>;
   historyLinkVisible: ComputedRef<boolean>;
@@ -169,7 +161,6 @@ export interface ShareViewerState {
   reset(): number;
   /** share.ts:1043-1047 `checkExpiry` — also stops an expired grant. */
   ensureActive(): boolean;
-  renderWatermark(): void;
   onVisibilityChange(): void;
   onPageHide(): void;
   onPageShow(persisted: boolean): void;
@@ -188,9 +179,7 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
   let connectionInterrupted = false;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let expiryTimer: ReturnType<typeof setTimeout> | null = null;
-  let watermarkTimer: ReturnType<typeof setInterval> | null = null;
   let expiresAt: number | null = null;
-  let watermarkPosition = 0;
   let suspended = false;
   let folderMode = false;
   let selectedVideo: string | null = null;
@@ -222,10 +211,6 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
   const chapters = ref<ChapterPayload | null>(null);
   const chaptersEnabled = ref(false);
   const captions = ref<ShareViewerCaptions | null>(null);
-  const watermark = ref<ShareViewerWatermark | null>(null);
-  const watermarkLine = ref("");
-  const watermarkCornerName = ref<WatermarkCorner>("top-left");
-  const watermarkVisible = ref(false);
   const viewerEmail = ref("");
   const viewerAuthenticated = ref(false);
   const videoProgress = reactive(new Map<string, number>());
@@ -244,8 +229,8 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
   function clearTimers(): void {
     if (pollTimer !== null) clearInterval(pollTimer);
     if (expiryTimer !== null) clearTimeout(expiryTimer);
-    if (watermarkTimer !== null) clearInterval(watermarkTimer);
-    pollTimer = expiryTimer = watermarkTimer = null;
+    pollTimer = null;
+    expiryTimer = null;
   }
 
   function clearSecrets(): void {
@@ -285,9 +270,6 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
     captions.value = null;
     chaptersEnabled.value = false;
     chapters.value = null;
-    watermark.value = null;
-    watermarkVisible.value = false;
-    watermarkLine.value = "";
     // share.ts:394-395 (`clearSnapshot(); clearAsk();`) — the pinned frame,
     // its figure/download URL and the ask attachment die with the media
     // (X22/S13); the trailing preview sync keeps removeFrame's cleanup order
@@ -426,17 +408,6 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
     }
   }
 
-  /* ── watermark (share.ts:1067-1077) ──────────────────────────────────── */
-  function renderWatermark(): void {
-    if (!ensureActive() || !watermark.value?.enabled) return;
-    // share.ts:1072 — the overlay identity is the grant's verified viewer,
-    // separate from the signed-in account behind the history link (S11).
-    watermarkLine.value = watermarkText(watermark.value, watermark.value.viewer || null, deps.formatNow());
-    watermarkCornerName.value = watermarkCorner(watermarkPosition);
-    watermarkPosition += 1;
-    watermarkVisible.value = true;
-  }
-
   /* ── view rendering (share.ts:1198-1500) ─────────────────────────────── */
   function renderFolder(folder: ShareViewerFolder | null): void {
     if (!folder) throw new Error(SHARE_VIEWER_COPY.invalidFolder);
@@ -504,16 +475,12 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
       }], false);
     }
     view.value = next;
-    watermark.value = next.watermark || { enabled: false, text: null, viewer: null };
     captions.value = next.captions;
     captionPrefs.attach(next.captions);
     deps.ask.applyAi(next.ai);
     chaptersEnabled.value = next.chapters?.enabled === true;
     chapters.value = next.chapters ?? null;
     progress.beginRestore();
-    renderWatermark();
-    if (watermarkTimer !== null) clearInterval(watermarkTimer);
-    watermarkTimer = watermark.value.enabled ? setInterval(renderWatermark, 10000) : null;
     if (pollTimer !== null) clearInterval(pollTimer);
     pollTimer = setInterval(pollStatus, 15000);
     unlockVisible.value = false;
@@ -813,7 +780,6 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
     deps.setTitle(`${SHARE_PAGE_TITLE} · Vidora`);
     folderTitle.value = SHARE_VIEWER_COPY.listTitle;
     selectionHintActive.value = false;
-    watermarkPosition = 0;
     return generation;
   }
 
@@ -840,9 +806,6 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
   function onPageShow(persisted: boolean): void {
     if (persisted || suspended) void initialize();
   }
-
-  /** share.ts:2283-2294 — native fullscreen guard lives in watermark.ts;
-   * the page performs the exit and shows the legacy limitation message. */
 
   const generationView = computed(() => generation);
   const historyLinkVisible = computed(() => viewerAuthenticated.value && viewerEmail.value !== "");
@@ -886,10 +849,6 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
     captionPrefs,
     captionsProvider,
     captionsSchemaProvider,
-    watermark,
-    watermarkLine,
-    watermarkCornerName,
-    watermarkVisible,
     viewerEmail,
     viewerAuthenticated,
     historyLinkVisible,
@@ -906,7 +865,6 @@ export function createShareViewerState(deps: ShareViewerStateDeps): ShareViewerS
     stopPlayback,
     reset,
     ensureActive,
-    renderWatermark,
     onVisibilityChange,
     onPageHide,
     onPageShow,

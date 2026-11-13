@@ -364,9 +364,6 @@ func (s *Service) ChapterViewPayload(ctx context.Context, token, session, videoI
 		}
 		selected = *current.VideoID
 	}
-	if !current.AllowChapters() {
-		return map[string]any{"enabled": false}, nil
-	}
 	owner := current.Owner
 	payload, err := s.store.GetChapters(ctx, selected, &owner)
 	if err != nil {

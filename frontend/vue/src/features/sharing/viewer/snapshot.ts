@@ -4,8 +4,8 @@
  *
  * One canvas serves both the screenshot figure and the question's frame
  * attachment, exactly like the legacy page:
- * - `drawSnapshot` bakes the current video frame, the rendered captions and
- *   the watermark into a single image at capture time (X22: the {video,
+ * - `drawSnapshot` bakes the current video frame and rendered captions into
+ *   a single image at capture time (X22: the {video,
  *   moment, image} triple is fixed atomically — later playback can never move
  *   a taken snapshot's context);
  * - the manual 截圖 shows the figure; the Ask 擷取畫面 pins the same capture
@@ -32,17 +32,11 @@ export interface SnapshotCaptionSource {
   sourceEl(): HTMLElement | null;
 }
 
-export interface SnapshotWatermarkMark {
-  text: string;
-  corner: string | null;
-}
-
 export interface ShareSnapshotDeps {
   player(): HTMLVideoElement | null;
   /** The figure's canvas (`#shareSnapshotCanvas`). */
   canvas(): HTMLCanvasElement | null;
   captionSource(): SnapshotCaptionSource | null;
-  watermarkMark(): SnapshotWatermarkMark | null;
   active(): boolean;
   /** share.ts checkExpiry semantics: false (and stop the share) once expired. */
   guardExpiry(): boolean;
@@ -215,7 +209,7 @@ export function createShareSnapshotState(deps: ShareSnapshotDeps): ShareSnapshot
     return Boolean(canvas && canvas.width > 0 && canvas.height > 0);
   }
 
-  /** share.ts:854-857 `drawSnapshot` (frame + captions + watermark). */
+  /** share.ts:854-857 `drawSnapshot` (frame + captions). */
   function drawSnapshot(canvas: HTMLCanvasElement, maxWidth = 1920): number {
     const video = deps.player();
     if (!video || video.seeking || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
@@ -229,21 +223,6 @@ export function createShareSnapshotState(deps: ShareSnapshotDeps): ShareSnapshot
     context.drawImage(video, 0, 0, canvas.width, canvas.height);
     const captions = deps.captionSource();
     if (captions) drawSnapshotCaptions(context, canvas, video, captions);
-    const mark = deps.watermarkMark();
-    if (mark && mark.text) {
-      const size = Math.max(11, canvas.width * 0.017);
-      context.font = `${size}px sans-serif`;
-      context.fillStyle = "#ffffff9c";
-      context.shadowColor = "#000";
-      context.shadowBlur = 4;
-      const right = (mark.corner ?? "").endsWith("right");
-      context.textAlign = right ? "right" : "left";
-      let markY = canvas.height * ((mark.corner ?? "").startsWith("middle") ? 0.48 : 0.12);
-      wrappedLines(context, mark.text, canvas.width * 0.7).forEach((line) => {
-        context.fillText(line, canvas.width * (right ? 0.96 : 0.04), markY);
-        markY += size * 1.5;
-      });
-    }
     return timeMs;
   }
 

@@ -348,7 +348,6 @@ describe("S13 per-scope isolation (captions / chapters / conversation)", () => {
     expect(harness.ask.turns.value).toHaveLength(0);
     expect(harness.frame.pinned).toBeNull();
     expect(harness.state.view.value).toBeNull();
-    expect(harness.state.watermark.value).toBeNull();
     expect(harness.state.viewerEmail.value).toBe("");
     expect(harness.state.captions.value).toBeNull();
     expect(harness.state.chapters.value).toBeNull();

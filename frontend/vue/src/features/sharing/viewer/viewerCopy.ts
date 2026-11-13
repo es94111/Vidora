@@ -98,8 +98,8 @@ export const SHARE_VIEWER_COPY = {
   snapshot: "截圖",
   fullscreen: "全螢幕",
   fullscreenExit: "離開全螢幕",
-  fullscreenTitle: "全螢幕保留視覺浮水印（F）",
-  fullscreenUnavailableTitle: "此瀏覽器不支援包含浮水印的全螢幕播放。",
+  fullscreenTitle: "全螢幕（F）",
+  fullscreenUnavailableTitle: "此瀏覽器不支援全螢幕播放。",
   shortcutsSummary: "快速鍵",
   shortcuts:
     "空白鍵或 K 播放／暫停、←／→ 或 J／L 跳轉 10 秒、0–9 跳至影片比例、M 靜音、C 字幕、F 全螢幕、T 劇院模式、,／. 調整速度。輸入或操作控制項時不會觸發。",
@@ -113,10 +113,8 @@ export const SHARE_VIEWER_COPY = {
   captionFormatLabel: "字幕格式",
   captionFormatTitle: "切換畫面字幕呈現",
 
-  /* ── player notices (share.ts:680, :934-1064, :1077) ──────────────────── */
-  watermarkFullscreenBlocked:
-    "此分享必須保留浮水印，不支援原生影片全螢幕；請使用包含浮水印的全螢幕按鈕或劇院模式。",
-  watermarkFullscreenFallback: "此瀏覽器不支援包含浮水印的全螢幕，請使用劇院模式。",
+  /* ── player notices (share.ts:680, :934-1064) ────────────────────────── */
+  fullscreenFallback: "此瀏覽器不支援全螢幕播放，請繼續使用頁內播放器。",
   fullscreenFailed: "無法開啟全螢幕，請繼續使用頁內播放器。",
   mediaNetworkPaused: "影片連線暫時中斷，正在重試；播放位置會保留。",
   retryingPlayback: "正在重試播放…",
@@ -126,8 +124,8 @@ export const SHARE_VIEWER_COPY = {
   operationUnavailable: "此操作暫時無法使用，請確認影片已載入後再試。",
 
   /* ── snapshot figure (share.html:144-149, share.ts:965-1064) ──────────── */
-  snapshotCanvasAria: "影片截圖，包含目前字幕與浮水印",
-  snapshotCaption: (time: string): string => `影片截圖 · ${time}（保留目前字幕與浮水印）`,
+  snapshotCanvasAria: "影片截圖，包含目前字幕",
+  snapshotCaption: (time: string): string => `影片截圖 · ${time}（保留目前字幕）`,
   snapshotSave: "儲存截圖 PNG",
   snapshotClear: "清除截圖",
   snapshotTakenFullscreen: "已擷取截圖，離開全螢幕後可預覽與儲存。",

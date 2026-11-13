@@ -549,6 +549,41 @@ func TestCosmeticChangeKeepsGrantsUsable(t *testing.T) {
 	}
 }
 
+func TestNormalisingLegacyCapabilitiesKeepsGrantsUsable(t *testing.T) {
+	h := newHarness(t)
+	video := h.seedVideo(testOwner, "Private source title")
+	created, token := h.create(VideoScope(video), nil)
+	shareID := textOf(created["id"])
+	if _, err := h.store.DB().ExecContext(h.ctx,
+		"UPDATE video_shares SET watermark_enabled = 1, watermark_text = ?, subtitles_enabled = 0, allow_chapters = 0 WHERE id = ?",
+		"legacy watermark", shareID); err != nil {
+		t.Fatalf("set legacy capabilities: %v", err)
+	}
+	grant := h.mustOpen(token, nil)
+
+	if _, err := h.share.Update(h.ctx, VideoScope(video), shareID, testOwner, map[string]any{
+		"expected_settings_revision": 0,
+		"label":                      "renamed",
+	}); err != nil {
+		t.Fatalf("normalise legacy capabilities: %v", err)
+	}
+	if _, err := h.share.AuthorizedView(h.ctx, token, grant.Session); err != nil {
+		t.Fatalf("normalising legacy capabilities expired the grant: %v", err)
+	}
+
+	var watermarkEnabled, subtitlesEnabled, allowChapters int
+	var watermarkText string
+	if err := h.store.DB().QueryRowContext(h.ctx,
+		"SELECT watermark_enabled, watermark_text, subtitles_enabled, allow_chapters FROM video_shares WHERE id = ?",
+		shareID).Scan(&watermarkEnabled, &watermarkText, &subtitlesEnabled, &allowChapters); err != nil {
+		t.Fatalf("read normalised capabilities: %v", err)
+	}
+	if watermarkEnabled != 0 || watermarkText != DefaultWatermark || subtitlesEnabled != 1 || allowChapters != 1 {
+		t.Fatalf("stored capabilities = (%d, %q, %d, %d), want (0, %q, 1, 1)",
+			watermarkEnabled, watermarkText, subtitlesEnabled, allowChapters, DefaultWatermark)
+	}
+}
+
 func TestUpdateRejectsAStaleSettingsRevision(t *testing.T) {
 	h := newHarness(t)
 	video := h.seedVideo(testOwner, "Private source title")

@@ -338,7 +338,6 @@ interface SharingServerOptionsStub {
   email?: boolean;
   googleAuthorized?: boolean;
   subtitles?: boolean;
-  watermark?: boolean;
   expiry?: number | null;
   initialStatus?: number;
   caption?: SharingCaptionDataStub;
@@ -867,10 +866,9 @@ async function managerLifecycle() {
   page.el("shareExpires").value = "2099-01-20T15:45";
   page.el("shareMaxViews").value = "4";
   page.el("shareEmails").value = "Alice@example.test； BOB@example.test\nalice@example.test";
-  page.el("shareWatermarkText").value = malicious;
-  page.el("shareSubtitlesEnabled").checked = false;
-  assert.equal(page.el("shareChaptersEnabled").checked, false, "Chapters are private by default");
-  page.el("shareChaptersEnabled").checked = true;
+  for (const removedControl of ["shareWatermarkEnabled", "shareWatermarkText", "shareSubtitlesEnabled", "shareChaptersEnabled"]) {
+    assert.equal(page.document.getElementById(removedControl), null, `${removedControl} is not part of the share form`);
+  }
   postBarrier = deferred();
   const first = page.fire("shareCreateForm", "submit");
   assert.equal(page.el("shareCreateFields").disabled, true);
@@ -882,7 +880,7 @@ async function managerLifecycle() {
   const sent = page.requests.find((entry) => entry.method === "POST")!;
   assert.deepEqual(sent.payload, {
     label: "審閱一", password: "  StrongPassword!  ", expires_at: "2099-01-20T07:45:00.000Z", max_views: 4,
-    allowed_emails: ["alice@example.test", "bob@example.test"], watermark_enabled: true, watermark_text: malicious, subtitles_enabled: false, allow_chapters: true,
+    allowed_emails: ["alice@example.test", "bob@example.test"], watermark_enabled: false, watermark_text: "", subtitles_enabled: true, allow_chapters: true,
   });
   assert.equal(sent.headers!["Content-Type"], "application/json");
   assert.equal(sent.credentials, "same-origin");
@@ -949,15 +947,15 @@ async function managerLifecycle() {
   assert.match(page.el("shareManagerError").textContent, /最多 20/);
   page.el("shareEmails").value = "";
   page.el("shareLabel").value = "第二個連結";
-  page.el("shareWatermarkEnabled").checked = false;
-  await page.fire("shareWatermarkEnabled", "change");
-  assert.equal(page.el("shareWatermarkText").disabled, true);
   await page.fire("shareCreateForm", "submit");
   assert.equal(page.el("shareLinkList").querySelectorAll("input").filter((input: Element) => input.readOnly).length, 3);
   const secondPayload = page.requests.filter((entry) => entry.method === "POST").at(-1)!.payload!;
   assert.equal(secondPayload.expires_at, null);
   assert.equal(secondPayload.max_views, null);
   assert.equal(secondPayload.watermark_enabled, false);
+  assert.equal(secondPayload.watermark_text, "");
+  assert.equal(secondPayload.subtitles_enabled, true);
+  assert.equal(secondPayload.allow_chapters, true);
   assert.ok(!("password" in secondPayload));
 
   let card = page.el("shareLinkList").children.find((entry: Element) => entry.textContent.includes("審閱一"))!;
@@ -1069,7 +1067,8 @@ async function managerRecipientsWithoutSmtp() {
 async function managerGeneralSettings(folderMode = false) {
   const folder = folderMode ? { id: "folder-A", name: malicious } : null;
   const share = row("settings-link", { label: malicious, expires_at: "2099-01-20T07:45:12.500Z", max_views: 10,
-    allowed_emails: ["old@example.test"], settings_revision: 7, video_ids: ["video-in-folder"],
+    allowed_emails: ["old@example.test"], watermark_enabled: true, watermark_text: malicious, subtitles_enabled: false, allow_chapters: false,
+    settings_revision: 7, video_ids: ["video-in-folder"],
     changes: { revision: 42, added: 1, removed: 0 }, password: "must-not-render", password_hash: "must-not-render-hash" });
   const original = JSON.parse(JSON.stringify(share)) as SharingShareRowStub;
   let barrier: SharingDeferredStub | null = null;
@@ -1110,18 +1109,15 @@ async function managerGeneralSettings(folderMode = false) {
   });
   const expiryDescription = field("expires").getAttribute("aria-describedby");
   assert.ok(page.document.getElementById(expiryDescription!)!.textContent.includes("台灣時間"));
+  assert.equal(editor().querySelectorAll('input[type="checkbox"]').length, 0, "Removed watermark, subtitle, and chapter controls do not clutter general settings");
+  for (const removedControl of ["watermark-enabled", "watermark-text", "subtitles-enabled", "allow-chapters"]) {
+    assert.equal(editor().querySelector(`.share-settings-${removedControl}`), null);
+  }
   const label = `更新 ${malicious}`;
   field("label").value = ` ${label} `;
   field("expires").value = "2099-06-20T15:45";
   field("max-views").value = "4";
   field("emails").value = "Alice@example.test； BOB@example.test\nalice@example.test";
-  field("watermark-enabled").checked = false;
-  await field("watermark-enabled").dispatch("change");
-  assert.equal(field("watermark-text").disabled, true);
-  field("watermark-text").value = malicious;
-  field("subtitles-enabled").checked = false;
-  assert.equal(field("allow-chapters").checked, false);
-  field("allow-chapters").checked = true;
   const oldPassword = field("password");
   oldPassword.value = "never-send-hidden-password";
   barrier = deferred();
@@ -1135,7 +1131,7 @@ async function managerGeneralSettings(folderMode = false) {
   assert.deepEqual(puts()[0].payload, {
     expected_settings_revision: 7, label, max_views: 4, allowed_emails: ["alice@example.test", "bob@example.test"],
     expires_at: "2099-06-20T07:45:00.000Z",
-    watermark_enabled: false, watermark_text: malicious, subtitles_enabled: false, allow_chapters: true,
+    watermark_enabled: false, watermark_text: "", subtitles_enabled: true, allow_chapters: true,
   });
   assert.equal(puts()[0].path, `/api/${folder ? "folders/folder-A" : "videos/video-A"}/shares/settings-link`);
   assert.equal(puts()[0].credentials, "same-origin");
@@ -1170,10 +1166,6 @@ async function managerGeneralSettings(folderMode = false) {
   field("expires").value = "";
   field("max-views").value = "";
   field("emails").value = "";
-  field("watermark-enabled").checked = true;
-  await field("watermark-enabled").dispatch("change");
-  assert.equal(field("watermark-text").disabled, false);
-  field("subtitles-enabled").checked = true;
   await save();
   assert.equal(puts().at(-1)!.payload!.password, "");
   assert.equal(puts().at(-1)!.payload!.expected_settings_revision, 9);
@@ -1184,13 +1176,13 @@ async function managerGeneralSettings(folderMode = false) {
   assert.equal(share.path, original.path);
   for (const key of ["view_count", "last_view_at", "daily_views", "recent_views", "video_ids", "changes", "ai_revision", "allow_ai"]) assert.deepEqual(share[key], original[key]);
   assert.equal(page.el("shareLinkList").querySelector("input")!.value, origin + original.path);
-  assert.equal(page.el("shareLinkList").querySelectorAll("img").length, 0, "Labels and watermark text remain inert");
+  assert.equal(page.el("shareLinkList").querySelectorAll("img").length, 0, "Labels remain inert");
   await page.fire("shareManagerClose");
   await page.fire(folder ? "shareFolderButton" : "shareVideoButton");
   assert.equal(field("label").value, label);
   assert.equal(field("expires").value, "");
   assert.equal(field("password").value, "");
-  assert.equal(field("subtitles-enabled").checked, true);
+  assert.equal(editor().querySelectorAll('input[type="checkbox"]').length, 0);
 }
 async function managerSettingsValidationAndClosure() {
   let fail = false;
@@ -1211,7 +1203,6 @@ async function managerSettingsValidationAndClosure() {
     field(name).value = original;
   };
   await invalid("label", "x".repeat(81), /80/);
-  await invalid("watermark-text", "x".repeat(81), /80/);
   await invalid("max-views", "0", /正整數/);
   await invalid("max-views", "1.5", /正整數/);
   await invalid("max-views", "1000001", /1–1,000,000/);
@@ -1398,7 +1389,7 @@ function shareCaptionData(id = "video-A", settings: SharingCaptionSettingsStub =
     segments: [{ id: 1, ordinal: 0, start_ms: 0, end_ms: 90000, source_text: "Hello", translated_text: "你好" }],
     translation_cues: [], layout: null };
 }
-function guestServer({ password = false, email = false, googleAuthorized = false, subtitles = true, watermark = true, expiry = 60000, initialStatus = 200, caption = shareCaptionData(), duration = 123000, title = malicious, translatedTitle = "測試分享影片", aiPolicy = null, chapters = { enabled: false }, memory = false, guestMemory = false }: SharingServerOptionsStub = {}) {
+function guestServer({ password = false, email = false, googleAuthorized = false, subtitles = true, expiry = 60000, initialStatus = 200, caption = shareCaptionData(), duration = 123000, title = malicious, translatedTitle = "測試分享影片", aiPolicy = null, chapters = { enabled: false }, memory = false, guestMemory = false }: SharingServerOptionsStub = {}) {
   const requests: SharingGuestRequestStub[] = [];
   let successfulOpens = 0;
   let status = initialStatus;
@@ -1447,7 +1438,7 @@ function guestServer({ password = false, email = false, googleAuthorized = false
         };
         if (memoryState.enabled) ai.messages = savedMessages.map((entry) => ({ ...entry }));
         return response({ view: { title, translated_title: translatedTitle, duration_ms: duration, media_url: "/s/external_token/media", ai, chapters,
-        captions: subtitles ? caption : { enabled: false }, caption_tracks: subtitles ? [{ label: "原文", language: "en", url: "/s/external_token/captions/original", default: false }, { label: "中文", language: "zh-Hant", url: "/s/external_token/captions/translated", default: false }, { label: "雙語", language: "zh-Hant", url: "/s/external_token/captions/bilingual", default: true }] : [], watermark: { enabled: watermark, text: malicious, viewer: email ? "guest@example.test" : "" }, expires_at: expiry == null ? null : new Date(initialTime + expiry).toISOString() } });
+        captions: subtitles ? caption : { enabled: false }, caption_tracks: subtitles ? [{ label: "原文", language: "en", url: "/s/external_token/captions/original", default: false }, { label: "中文", language: "zh-Hant", url: "/s/external_token/captions/translated", default: false }, { label: "雙語", language: "zh-Hant", url: "/s/external_token/captions/bilingual", default: true }] : [], expires_at: expiry == null ? null : new Date(initialTime + expiry).toISOString() } });
       }
       if (action === "status") return status === 200 ? response({ active: true, expires_at: expiry == null ? null : new Date(initialTime + expiry).toISOString() }) : response({ error: `授權已失效（${status}）` }, status);
       if (action === "progress") return options.method === "POST" ? response({ saved: true }) : response({ position_ms: null });
@@ -1543,14 +1534,8 @@ async function guestCredentials() {
   assert.equal(page.el("shareStatus").hidden, true, "successful access needs no permanent success banner");
   assert.equal(page.el("shareStatus").textContent, "");
   assert.equal(page.el("shareCaptionNote").hidden, true, "standard VTT playback needs no technical explanation");
-  const mark = page.el("shareWatermark");
-  assert.ok(mark.textContent.includes(malicious));
-  assert.ok(mark.textContent.includes("guest@example.test"));
-  assert.equal(mark.children.length, 0);
+  assert.equal(page.document.getElementById("shareWatermark"), null, "The viewer never renders a visual watermark");
   assert.equal(page.context.injected, undefined);
-  const oldPosition = mark.dataset.corner;
-  await page.interval(10000);
-  assert.notEqual(mark.dataset.corner, oldPosition);
   const tracks = page.el("sharedVideo").querySelectorAll("track");
   assert.deepEqual(tracks.map((track: Element) => track.label), ["目前字幕"]);
   assert.equal(page.el("shareCaptions").value, "bilingual");
@@ -1562,7 +1547,7 @@ async function guestCredentials() {
   assert.equal(page.el("sharedVideo").disableRemotePlayback, true);
   await page.fire("shareFullscreen");
   assert.equal(page.document.fullscreenElement, page.el("sharePlayerWrap"));
-  assert.equal(mark.parentElement, page.el("sharePlayerWrap"));
+  assert.equal(page.document.getElementById("shareWatermark"), null);
   assert.equal(page.el("sharePlayerWrap").querySelector("fieldset"), null, "fullscreen contains only video stage, not settings");
   assert.ok(page.el("sharePlayerWrap").parentElement!.children.indexOf(page.el("shareViewingFields")) < page.el("sharePlayerWrap").parentElement!.children.indexOf(page.el("sharePlayerWrap")), "settings precede video");
   for (let i = 0; i < 4; i += 1) { await page.fire("sharedVideo", "play"); await page.fire("sharedVideo", "timeupdate"); }
@@ -1749,7 +1734,7 @@ async function guestViewingControls() {
   assert.ok(canvas.canvasCommands.some(([action]: SharingCanvasValueStub[]) => action === "drawImage"));
   const text = canvas.canvasCommands.filter(([action]: SharingCanvasValueStub[]) => action === "fillText").map((entry: SharingCanvasValueStub[]) => entry[1]);
   assert.ok(text.includes("Hello") && text.includes("你好"));
-  assert.ok(text.join("").includes(malicious), "Screenshots retain the complete watermark as plain text even when wrapped");
+  assert.ok(!text.join("").includes(malicious), "Screenshots do not include a visual watermark");
   assert.equal(page.context.injected, undefined);
   assert.match(page.el("shareSnapshotTime").textContent, /0:12/);
   await page.fire("shareSaveSnapshot");
@@ -1840,7 +1825,7 @@ async function guestChapters() {
     { id: "practice", title: "實作", points: [], start_ms: 60000, end_ms: 123000 },
   ] };
   const hidden = await guest(guestServer());
-  assert.equal(hidden.el("shareChaptersButton").hidden, true, "Default shares must not expose chapters");
+  assert.equal(hidden.el("shareChaptersButton").hidden, true, "Chapter navigation stays hidden when the video has no existing chapters");
   assert.equal(hidden.el("shareDockTabChapters").hidden, true);
   await hidden.window.dispatch("pagehide");
   for (const close of ["expired", "revoked"]) {
@@ -1999,8 +1984,8 @@ async function guestAskAutoContext() {
   }
   const text = canvases[0].canvasCommands.filter(([action]: SharingCanvasValueStub[]) => action === "fillText").map((entry: SharingCanvasValueStub[]) => entry[1]);
   assert.ok(text.includes("Hello") && text.includes("你好"), "Automatic AI frames preserve current captions");
-  assert.ok(canvases[0].canvasCommands.some(([action, ...args]: SharingCanvasValueStub[]) => action === "fillText" && args.at(-1) === "#ffffff9c"),
-    "Automatic AI frames retain the share watermark");
+  assert.ok(!canvases[0].canvasCommands.some(([action, ...args]: SharingCanvasValueStub[]) => action === "fillText" && args.includes("#ffffff9c")),
+    "Automatic AI frames do not draw a visual watermark");
   assert.doesNotMatch(page.el("shareAskHistory").textContent, /提問時間|整部逐字稿|附上影片畫面/,
     "the shared ask keeps only the frame, with no context meta line");
 
@@ -2247,7 +2232,7 @@ async function guestCaptionDefaultsAndPreferences() {
   const caption = shareCaptionData("video-A", { font_size: 32, font_color: "#abcdef", caption_format: "ass",
     caption_mode: "auto", caption_language_override: null });
   caption.layout = { language_mode: "translated", layouts: [] };
-  const server = guestServer({ caption, watermark: false });
+  const server = guestServer({ caption });
   const page = await guest(server, { storage });
   const video = await readyVideo(page);
   assert.equal(page.el("shareCaptionStylePanel").children.length, 6);
@@ -2371,7 +2356,7 @@ async function guestCaptionPresentationAndCaptures() {
   caption.segments[0].translated_text = "B: 字面  翻譯";
   caption.layout = { language_mode: "bilingual", layouts: [{ cue_id: 1, ordinal: 0,
     source: { raw_lines: ["A: literal", "  source"] }, translated: { raw_lines: ["B: 字面", "  翻譯"] } }] };
-  const page = await guest(guestServer({ caption, watermark: false }));
+  const page = await guest(guestServer({ caption }));
   const video = await readyVideo(page);
   Object.assign(video, { playbackRate: 1.25, volume: 0.41 });
   const before = [video.src, video.currentTime, video.paused, video.playbackRate, video.volume, video.loadCount];
@@ -2429,22 +2414,13 @@ async function guestCaptionPresentationAndCaptures() {
   await track.dispatch("load"); await video.dispatch("webkitbeginfullscreen");
   assert.equal(page.el("shareCaptionOverlay").hidden, true); assert.equal(track.src, "");
 
-  const marked = await guest(guestServer({ caption })); const markedVideo = await readyVideo(marked);
-  await markedVideo.requestFullscreen();
-  assert.equal(marked.document.fullscreenElement, null, "Watermarked shares exit native VIDEO fullscreen instead of bypassing the overlay");
-  let exits = 0; markedVideo.webkitExitFullscreen = () => { exits += 1; };
-  await markedVideo.dispatch("webkitbeginfullscreen");
-  assert.equal(exits, 1); assert.match(marked.el("sharePlayerMessage").textContent, /必須保留浮水印/);
-  await markedVideo.dispatch("webkitendfullscreen");
-  markedVideo.webkitExitFullscreen = () => { throw new Error("Native exit not supported"); };
-  await markedVideo.dispatch("webkitbeginfullscreen");
-  assert.match(marked.el("sharePlayerMessage").textContent, /不支援原生影片全螢幕/);
-  await markedVideo.dispatch("webkitendfullscreen");
-  await marked.fire("shareFullscreen");
-  assert.equal(marked.document.fullscreenElement, marked.el("sharePlayerWrap"));
-  assert.equal(marked.el("shareWatermark").parentElement, marked.document.fullscreenElement);
-  assert.equal(marked.el("shareCaptionOverlay").hidden, false);
-  await marked.window.dispatch("pagehide");
+  const unmarked = await guest(guestServer({ caption })); const unmarkedVideo = await readyVideo(unmarked);
+  assert.equal(unmarked.document.getElementById("shareWatermark"), null);
+  await unmarkedVideo.requestFullscreen();
+  assert.equal(unmarked.document.fullscreenElement, unmarkedVideo, "Native video fullscreen is available without a watermark overlay");
+  await unmarked.document.exitFullscreen();
+  assert.equal(unmarked.el("shareCaptionOverlay").hidden, false);
+  await unmarked.window.dispatch("pagehide");
 
   const independent = shareCaptionData("video-A", { caption_format: "ass" });
   independent.layout = caption.layout;
@@ -2452,7 +2428,7 @@ async function guestCaptionPresentationAndCaptures() {
   independent.segments.push({ id: 2, ordinal: 1, start_ms: 40000, end_ms: 90000, source_text: "Later source", translated_text: "後段" });
   independent.translation_cues = [{ id: 21, ordinal: 0, start_ms: 0, end_ms: 10000, text: "獨立譯文一" },
     { id: 22, ordinal: 1, start_ms: 15000, end_ms: 30000, text: "獨立譯文二" }];
-  const gaps = await guest(guestServer({ caption: independent, watermark: false })); const gapVideo = await readyVideo(gaps);
+  const gaps = await guest(guestServer({ caption: independent })); const gapVideo = await readyVideo(gaps);
   assert.equal(gaps.el("shareCaptionTranslation").textContent, "（尚未翻譯）", "Independent cue gaps must not reuse per-segment or approved translations");
   await gaps.fire("shareSnapshot");
   assert.ok(gaps.el("shareSnapshotCanvas").canvasCommands.some(([action, text]: SharingCanvasValueStub[]) => action === "fillText" && text === "（尚未翻譯）"));
@@ -2465,7 +2441,7 @@ async function guestCaptionPresentationAndCaptures() {
 
   const long = shareCaptionData("video-A", { caption_format: "ass", caption_mode: "original", caption_language_override: "original" });
   long.segments[0].source_text = "Beginning " + "long source paragraph with many words. ".repeat(25) + "Ending";
-  const paged = await guest(guestServer({ caption: long, watermark: false })); const pagedVideo = await readyVideo(paged);
+  const paged = await guest(guestServer({ caption: long })); const pagedVideo = await readyVideo(paged);
   assert.equal(paged.el("shareCaptions").value, "bilingual", "an owner's original-only default becomes bilingual for playback");
   assert.equal(paged.el("shareModeBilingual").getAttribute("aria-pressed"), "true");
   const firstPage = paged.el("shareCaptionSource").textContent;
@@ -2527,7 +2503,7 @@ async function guestSnapshotAuthorization() {
   assert.equal(expiring.document.downloads.length, 0);
   assert.equal(expiring.timers.size, 0);
   assert.equal(expiring.el("shareViewingFields").disabled, true);
-  const withoutCaptions = await guest(guestServer({ subtitles: false, watermark: false }));
+  const withoutCaptions = await guest(guestServer({ subtitles: false }));
   await readyVideo(withoutCaptions);
   assert.equal(withoutCaptions.el("shareCaptions").disabled, true);
   assert.equal(withoutCaptions.el("shareCaptionFields").disabled, true);
@@ -2540,7 +2516,7 @@ async function guestSnapshotAuthorization() {
   await withoutCaptions.document.dispatch("keydown", { key: "C", target: withoutCaptions.el("sharedVideo") });
   assert.equal(withoutCaptions.el("shareCaptions").value, "none");
   await withoutCaptions.fire("shareSnapshot");
-  assert.equal(withoutCaptions.el("shareWatermark").hidden, true);
+  assert.equal(withoutCaptions.document.getElementById("shareWatermark"), null);
   assert.ok(withoutCaptions.el("shareSnapshotCanvas").canvasCommands.every(([action]: SharingCanvasValueStub[]) => action !== "fillText"));
   await withoutCaptions.window.dispatch("pagehide");
 }
@@ -2555,7 +2531,7 @@ async function guestAuthorization() {
     assert.equal(page.el("sharedVideo").paused, true);
     assert.equal(page.el("sharedVideo").querySelectorAll("track").length, 0);
     assert.ok(tracks.every((track: Element) => track.src === "" && track.track.mode === "disabled"));
-    assert.equal(page.el("shareWatermark").textContent, "");
+    assert.equal(page.document.getElementById("shareWatermark"), null);
     assert.equal(page.el("sharePlayback").hidden, true);
     assert.equal(page.timers.size, 0, `HTTP ${status} clears all timers`);
     assert.equal(page.blobs.size, 0); assert.equal(page.styleSheet.cssRules.length, 0);
@@ -2760,7 +2736,7 @@ async function guestFolderLifecycle() {
     if (url.endsWith("/progress")) return options.method === "POST" ? response({ saved: true }) : response({ position_ms: null });
     const id = url.split("/").at(-1)!;
     return response({ view: { title: id, media_url: `/s/external_token/videos/${id}/media`, caption_tracks: [], captions: captionFor(id),
-      chapters: id === "second" ? { enabled: true, video_id: id, chapters: [{ id: "shared-chapter", title: "小節 second", points: [], start_ms: 0, end_ms: 120000 }] } : { enabled: false }, watermark: { enabled: true, text: "Authorized" }, ai: ai(), expires_at: expiry } });
+      chapters: id === "second" ? { enabled: true, video_id: id, chapters: [{ id: "shared-chapter", title: "小節 second", points: [], start_ms: 0, end_ms: 120000 }] } : { enabled: false }, ai: ai(), expires_at: expiry } });
   } }, { storage });
   assert.equal(page.el("shareFolder").hidden, false);
   assert.equal(page.el("sharePlayback").hidden, true);
@@ -2888,7 +2864,7 @@ async function guestFolderPlaybackRecords() {
     const id = url.split("/").at(-1)!;
     return response({ view: { id, title: id, duration_ms: 120000, media_url: `/s/external_token/videos/${id}/media`,
       caption_tracks: [], captions: { enabled: false }, chapters: { enabled: false },
-      watermark: { enabled: false }, ai: { enabled: false }, expires_at: expiry } });
+      ai: { enabled: false }, expires_at: expiry } });
   } });
   const rows = () => page.el("shareFolderVideos").querySelectorAll(".share-video-row");
   const marks = () => rows().map((row: Element) => row.querySelector(".share-video-progress")!);

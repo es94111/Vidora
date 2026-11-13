@@ -2,8 +2,8 @@
 /**
  * ShareSnapshotPanel — share.html:144-149 (the screenshot figure, S09).
  *
- * The canvas is the shared capture surface (snapshot.ts draws the frame,
- * captions and watermark into it); only the visible figure is new here.
+ * The canvas is the shared capture surface (snapshot.ts draws the frame and
+ * captions into it); only the visible figure is new here.
  */
 import { ref } from "vue";
 import type { ShareSnapshotModel } from "./snapshot";

@@ -36,10 +36,6 @@ export interface ShareSettingsFormValues {
   initialExpiryInput: string;
   maxViewsInput: string;
   allowedEmailsInput: string;
-  watermarkEnabled: boolean;
-  watermarkText: string;
-  subtitlesEnabled: boolean;
-  allowChapters: boolean;
 }
 
 /** Plain-data mirror of legacy `#shareCreateForm` (static/index.html:701-726). */
@@ -49,10 +45,6 @@ export interface ShareCreateFormValues {
   expiresInput: string;
   maxViewsInput: string;
   allowedEmailsInput: string;
-  watermarkEnabled: boolean;
-  watermarkText: string;
-  subtitlesEnabled: boolean;
-  allowChapters: boolean;
   /** Folder mode only — the checked picker ids in legacy `values()` order. */
   videoIds: string[];
 }
@@ -106,9 +98,9 @@ export function expiryInputValue(value: string | null | undefined, zone: Timezon
   return toInputValue(value, zone);
 }
 
-/** share-manager.ts:383-384 / :900-901 — shared 80-char guard with legacy copy. */
-function assertLabelAndWatermark(label: string, watermark: string): void {
-  if (label.length > 80 || watermark.length > 80) throw new Error(SHARE_COPY.labelTooLong);
+/** share-manager.ts:383-384 / :900-901 — label length guard. */
+function assertLabel(label: string): void {
+  if (label.length > 80) throw new Error(SHARE_COPY.labelTooLong);
 }
 
 /** share-manager.ts:385-406 — settings PUT body; key set/order matches the legacy literal.
@@ -129,17 +121,16 @@ export function buildSettingsPayload(
   const pick = <K extends keyof ShareSettingsFormValues>(key: K): ShareSettingsFormValues[K] =>
     values[key] !== baseForm[key] ? values[key] : currentForm[key];
   const label = pick("label").trim();
-  const watermark = pick("watermarkText").trim() || SHARE_COPY.watermarkDefault;
-  assertLabelAndWatermark(label, watermark);
+  assertLabel(label);
   const payload: ShareSettingsPayload = {
     expected_settings_revision: current.settingsRevision ?? 0,
     label,
     max_views: parseViewLimit(pick("maxViewsInput")),
     allowed_emails: parseAllowedEmails(pick("allowedEmailsInput")),
-    watermark_enabled: pick("watermarkEnabled"),
-    watermark_text: watermark,
-    subtitles_enabled: pick("subtitlesEnabled"),
-    allow_chapters: pick("allowChapters"),
+    watermark_enabled: false,
+    watermark_text: "",
+    subtitles_enabled: true,
+    allow_chapters: true,
   };
   // Keep untouched instants exact, including expired dates and the repeated
   // hour at a DST change (share-manager.ts:396-397).
@@ -168,10 +159,6 @@ export function settingsFormFromShare(share: ShareManagerItem, zone: TimezoneId)
     initialExpiryInput: expiresInput,
     maxViewsInput: share.maxViews == null ? "" : String(share.maxViews),
     allowedEmailsInput: (share.allowedEmails ?? []).join("\n"),
-    watermarkEnabled: share.watermarkEnabled ?? false,
-    watermarkText: share.watermarkText || SHARE_COPY.watermarkDefault,
-    subtitlesEnabled: share.subtitlesEnabled ?? false,
-    allowChapters: share.allowChapters ?? false,
   };
 }
 
@@ -185,8 +172,7 @@ export function buildCreatePayload(
   const max = parseViewLimit(values.maxViewsInput);
   const emails = parseAllowedEmails(values.allowedEmailsInput);
   const label = values.label.trim();
-  const watermark = values.watermarkText.trim() || SHARE_COPY.watermarkDefault;
-  assertLabelAndWatermark(label, watermark);
+  assertLabel(label);
   return {
     ...(options.folderMode ? { video_ids: values.videoIds } : {}),
     label,
@@ -194,10 +180,10 @@ export function buildCreatePayload(
     expires_at: localExpiry(values.expiresInput, options.zone, options.now),
     max_views: max,
     allowed_emails: emails,
-    watermark_enabled: values.watermarkEnabled,
-    watermark_text: watermark,
-    subtitles_enabled: values.subtitlesEnabled,
-    allow_chapters: values.allowChapters,
+    watermark_enabled: false,
+    watermark_text: "",
+    subtitles_enabled: true,
+    allow_chapters: true,
   };
 }
 
@@ -280,10 +266,6 @@ export function diffShareSettings(
   check("label", base.label ?? "", remote.label ?? "");
   check("max_views", base.maxViews, remote.maxViews);
   check("allowed_emails", (base.allowedEmails ?? []).join("\n"), (remote.allowedEmails ?? []).join("\n"));
-  check("watermark_enabled", base.watermarkEnabled ?? false, remote.watermarkEnabled ?? false);
-  check("watermark_text", base.watermarkText ?? "", remote.watermarkText ?? "");
-  check("subtitles_enabled", base.subtitlesEnabled ?? false, remote.subtitlesEnabled ?? false);
-  check("allow_chapters", base.allowChapters ?? false, remote.allowChapters ?? false);
   check("expires_at", base.expiresAt ?? "", remote.expiresAt ?? "");
   check("password", base.passwordProtected ?? false, remote.passwordProtected ?? false);
   return changed;

@@ -128,10 +128,6 @@ const settingsDirty = computed<boolean>(() => {
   return draft.label !== base.label
     || draft.maxViewsInput !== base.maxViewsInput
     || draft.allowedEmailsInput !== base.allowedEmailsInput
-    || draft.watermarkEnabled !== base.watermarkEnabled
-    || draft.watermarkText !== base.watermarkText
-    || draft.subtitlesEnabled !== base.subtitlesEnabled
-    || draft.allowChapters !== base.allowChapters
     || draft.expiresInput !== draft.initialExpiryInput
     || draft.passwordMode !== "keep"
     || draft.password !== "";
@@ -382,10 +378,6 @@ const emailsFact = computed<string>(() => {
   return emails.length ? emails.join("、") : SHARE_COPY.emailsUnlimited;
 });
 
-const watermarkFact = computed<string>(() => (props.share.watermarkEnabled
-  ? (props.share.watermarkText || SHARE_COPY.watermarkDefault)
-  : SHARE_COPY.watermarkOff));
-
 const aiFact = computed<string>(() => {
   if (!props.share.allowAi) return SHARE_COPY.aiClosed;
   const limit = props.share.aiAnonymousLimit;
@@ -538,27 +530,6 @@ async function confirmDelete(): Promise<void> {
           ></textarea>
         </label>
         <p class="share-manager-help">{{ SHARE_COPY.emailsSettingsHelp }}</p>
-        <label class="share-check">
-          <input v-model="settingsDraft.watermarkEnabled" type="checkbox">
-          {{ SHARE_COPY.watermarkSettingsEnabled }}
-        </label>
-        <label class="share-settings-watermark-text">
-          {{ SHARE_COPY.watermarkTextField }}
-          <input
-            v-model="settingsDraft.watermarkText"
-            type="text"
-            maxlength="80"
-            :disabled="!settingsDraft.watermarkEnabled"
-          >
-        </label>
-        <label class="share-check">
-          <input v-model="settingsDraft.subtitlesEnabled" type="checkbox">
-          {{ SHARE_COPY.subtitlesSettingsEnabled }}
-        </label>
-        <label class="share-check">
-          <input v-model="settingsDraft.allowChapters" type="checkbox">
-          {{ SHARE_COPY.chaptersSettingsEnabled }}
-        </label>
         <p class="share-manager-help">{{ SHARE_COPY.settingsKeepHelp }}</p>
         <p class="share-manager-help">{{ SHARE_COPY.settingsRightsHelp }}</p>
         <p v-if="settingsComparison" class="share-manager-help share-settings-comparison">{{ settingsComparison }}</p>
@@ -645,9 +616,6 @@ async function confirmDelete(): Promise<void> {
       <dt>{{ SHARE_COPY.factLastView }}</dt><dd>{{ share.lastViewAt ? formatDate(share.lastViewAt) : SHARE_COPY.noViewsYet }}</dd>
       <dt>{{ SHARE_COPY.factPassword }}</dt><dd>{{ share.passwordProtected ? SHARE_COPY.passwordSet : SHARE_COPY.passwordUnset }}</dd>
       <dt>{{ SHARE_COPY.factEmails }}</dt><dd>{{ emailsFact }}</dd>
-      <dt>{{ SHARE_COPY.factWatermark }}</dt><dd>{{ watermarkFact }}</dd>
-      <dt>{{ SHARE_COPY.factSubtitles }}</dt><dd>{{ share.subtitlesEnabled ? SHARE_COPY.subtitlesAllowed : SHARE_COPY.subtitlesNone }}</dd>
-      <dt>{{ SHARE_COPY.factChapters }}</dt><dd>{{ share.allowChapters ? SHARE_COPY.chaptersPublic : SHARE_COPY.chaptersHidden }}</dd>
       <dt>{{ SHARE_COPY.factAi }}</dt><dd>{{ aiFact }}</dd>
       <template v-if="share.revokedAt">
         <dt>{{ SHARE_COPY.factRevoked }}</dt><dd>{{ formatDate(share.revokedAt) }}</dd>
