@@ -24,6 +24,7 @@ export type SessionStoreLike = ReturnType<typeof useSessionStore>;
 export interface HistoryRow {
   key: string;
   href: string;
+  label: string;
   datetime: string;
   timeText: string;
 }
@@ -95,6 +96,7 @@ export function createHistoryFlow(options: HistoryFlowOptions): HistoryFlow {
       rendered.push({
         key: `${href}|${datetime}`,
         href,
+        label: typeof item.label === "string" && item.label.trim() ? item.label : "分享影片",
         datetime,
         timeText: options.formatTime(item.updatedAt),
       });

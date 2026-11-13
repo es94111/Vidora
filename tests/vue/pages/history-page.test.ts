@@ -40,7 +40,7 @@ beforeEach(() => {
     "/api/config": jsonResponse(200, {}),
     "/api/user/history": jsonResponse(200, {
       items: [
-        { path: "/s/tok/?resume=abc-1", updated_at: "2024-01-01T00:00:00Z" },
+        { path: "/s/tok/?resume=abc-1", label: "資料夾名稱", updated_at: "2024-01-01T00:00:00Z" },
         { path: "https://evil.example/s/x/?resume=1", updated_at: "2024-01-02T00:00:00Z" },
         { path: "/s/tok/sub/?resume=1", updated_at: "2024-01-03T00:00:00Z" },
       ],
@@ -97,10 +97,10 @@ describe("pages/HistoryPage（static/history.html 結構與列表）", () => {
     expect(wrapper.find("a[href='/']").text()).toBe("返回官網");
     expect(wrapper.find("#historyLogout").text()).toBe("登出");
 
-    // 三筆來源只留合法分享連結（safeSharePath），結構與文案照舊。
+    // 三筆來源只留合法分享連結（safeSharePath），並顯示 API 提供的分享目標名稱。
     const items = wrapper.findAll("#historyItems li");
     expect(items).toHaveLength(1);
-    expect(items[0].find("a").text()).toBe("繼續觀看分享影片");
+    expect(items[0].find("a").text()).toBe("資料夾名稱");
     expect(items[0].find("a").attributes("href")).toBe("/s/tok/?resume=abc-1");
     const time = items[0].find("time");
     expect(time.attributes("datetime")).toBe("2024-01-01T00:00:00Z");

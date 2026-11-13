@@ -61,7 +61,7 @@ beforeEach(() => {
     "/api/session": jsonResponse(200, { authenticated: true, email: "owner@vidora.test" }),
     "/api/config": jsonResponse(200, {}),
     "/api/user/history": jsonResponse(200, {
-      items: [{ path: "/s/tok/?resume=abc", updated_at: "2024-01-01T00:00:00Z" }],
+      items: [{ path: "/s/tok/?resume=abc", label: "單部影片名稱", updated_at: "2024-01-01T00:00:00Z" }],
     }),
   };
   vi.stubGlobal("fetch", (input: string | URL | Request) => {
@@ -116,7 +116,7 @@ describe("viewer copy dynamic check（V01，W05 四頁）", () => {
     expect(rendered).toContain("新版已就緒");
     expect(rendered).toContain("Google 沒有回傳登入碼，請再試一次。");
     expect(rendered).toContain("分享連結無效，請從原分享頁重新開啟。");
-    expect(rendered).toContain("繼續觀看分享影片");
+    expect(rendered).toContain("單部影片名稱");
     for (const token of FORBIDDEN) {
       expect(rendered).not.toContain(token);
     }

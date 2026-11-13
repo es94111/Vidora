@@ -52,7 +52,7 @@ onBeforeUnmount(() => {
     <p id="historyError" role="alert" :hidden="!flow.errorVisible.value">{{ flow.errorText.value }}</p>
     <ol id="historyItems" class="history-items">
       <li v-for="row in flow.rows.value" :key="row.key">
-        <a :href="row.href">繼續觀看分享影片</a>
+        <a :href="row.href">{{ row.label }}</a>
         <time :datetime="row.datetime">{{ row.timeText }}</time>
       </li>
     </ol>
