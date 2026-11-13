@@ -3,7 +3,7 @@
     {
       "ass": "Fontname",
       "default": "Arial",
-      "group": "text",
+      "group": "primary_text",
       "key": "font_family",
       "label": "字型",
       "max_length": 64,
@@ -13,7 +13,7 @@
     {
       "ass": "Fontsize",
       "default": 22,
-      "group": "text",
+      "group": "primary_text",
       "key": "font_size",
       "label": "字級",
       "max": 48,
@@ -23,7 +23,7 @@
     {
       "ass": "Bold",
       "default": false,
-      "group": "text",
+      "group": "primary_text",
       "key": "bold",
       "label": "粗體",
       "type": "bool"
@@ -31,7 +31,7 @@
     {
       "ass": "Italic",
       "default": false,
-      "group": "text",
+      "group": "primary_text",
       "key": "italic",
       "label": "斜體",
       "type": "bool"
@@ -39,7 +39,7 @@
     {
       "ass": "Underline",
       "default": false,
-      "group": "text",
+      "group": "primary_text",
       "key": "underline",
       "label": "底線",
       "type": "bool"
@@ -47,7 +47,7 @@
     {
       "ass": "StrikeOut",
       "default": false,
-      "group": "text",
+      "group": "primary_text",
       "key": "strikeout",
       "label": "刪除線",
       "type": "bool"
@@ -55,23 +55,15 @@
     {
       "ass": "PrimaryColour",
       "default": "#ffffff",
-      "group": "colour",
+      "group": "primary_colour",
       "key": "font_color",
-      "label": "主要顏色",
-      "type": "colour"
-    },
-    {
-      "ass": "SecondaryColour",
-      "default": "#0000ff",
-      "group": "colour",
-      "key": "secondary_color",
-      "label": "次要顏色",
+      "label": "中文字顏色",
       "type": "colour"
     },
     {
       "ass": "OutlineColour",
       "default": "#000000",
-      "group": "colour",
+      "group": "primary_colour",
       "key": "outline_color",
       "label": "描邊顏色",
       "type": "colour"
@@ -79,7 +71,7 @@
     {
       "ass": "BackColour",
       "default": "#111827",
-      "group": "colour",
+      "group": "primary_colour",
       "key": "background_color",
       "label": "背景顏色",
       "type": "colour"
@@ -87,7 +79,7 @@
     {
       "ass": "BackColour",
       "default": 78,
-      "group": "colour",
+      "group": "primary_colour",
       "key": "background_opacity",
       "label": "背景透明度",
       "max": 100,
@@ -108,7 +100,7 @@
         ]
       ],
       "default": "box",
-      "group": "outline",
+      "group": "primary_outline",
       "key": "border_style",
       "label": "邊框樣式",
       "type": "choice"
@@ -116,7 +108,7 @@
     {
       "ass": "Outline",
       "default": 1,
-      "group": "outline",
+      "group": "primary_outline",
       "key": "outline_width",
       "label": "描邊寬度",
       "max": 6,
@@ -126,7 +118,7 @@
     {
       "ass": "Shadow",
       "default": 0,
-      "group": "outline",
+      "group": "primary_outline",
       "key": "shadow_depth",
       "label": "陰影深度",
       "max": 6,
@@ -136,7 +128,7 @@
     {
       "ass": "Alignment",
       "default": 2,
-      "group": "placement",
+      "group": "primary_placement",
       "key": "caption_alignment",
       "label": "九宮格位置",
       "max": 9,
@@ -146,7 +138,7 @@
     {
       "ass": "MarginL",
       "default": 60,
-      "group": "placement",
+      "group": "primary_placement",
       "key": "margin_l",
       "label": "左邊距",
       "max": 400,
@@ -156,7 +148,7 @@
     {
       "ass": "MarginR",
       "default": 60,
-      "group": "placement",
+      "group": "primary_placement",
       "key": "margin_r",
       "label": "右邊距",
       "max": 400,
@@ -166,7 +158,7 @@
     {
       "ass": "MarginV",
       "default": 55,
-      "group": "placement",
+      "group": "primary_placement",
       "key": "margin_v",
       "label": "垂直邊距",
       "max": 400,
@@ -176,7 +168,7 @@
     {
       "ass": "ScaleX",
       "default": 100,
-      "group": "scale",
+      "group": "primary_scale",
       "key": "scale_x",
       "label": "水平縮放",
       "max": 200,
@@ -187,7 +179,7 @@
     {
       "ass": "ScaleY",
       "default": 100,
-      "group": "scale",
+      "group": "primary_scale",
       "key": "scale_y",
       "label": "垂直縮放",
       "max": 200,
@@ -198,7 +190,7 @@
     {
       "ass": "Spacing",
       "default": 0,
-      "group": "scale",
+      "group": "primary_scale",
       "key": "spacing",
       "label": "字元間距",
       "max": 40,
@@ -208,7 +200,7 @@
     {
       "ass": "Angle",
       "default": 0,
-      "group": "scale",
+      "group": "primary_scale",
       "key": "rotation",
       "label": "旋轉",
       "max": 180,
@@ -218,7 +210,7 @@
     {
       "ass": "Name",
       "default": "Default",
-      "group": "advanced",
+      "group": "primary_advanced",
       "key": "style_name",
       "label": "樣式名稱",
       "max_length": 32,
@@ -228,7 +220,7 @@
     {
       "ass": "Encoding",
       "default": 1,
-      "group": "advanced",
+      "group": "primary_advanced",
       "key": "encoding",
       "label": "編碼",
       "max": 255,
@@ -238,18 +230,259 @@
     {
       "ass": "",
       "default": false,
-      "group": "advanced",
+      "group": "primary_advanced",
       "key": "inline_font_scale",
       "label": "允許文字內的 {\\fs} 覆寫字級",
       "type": "bool"
+    },
+    {
+      "ass": "Fontname",
+      "default": "Arial",
+      "group": "secondary_text",
+      "key": "secondary_font_family",
+      "label": "英文字型",
+      "max_length": 64,
+      "safe_name": true,
+      "type": "text"
+    },
+    {
+      "ass": "Fontsize",
+      "default": 16,
+      "group": "secondary_text",
+      "key": "secondary_font_size",
+      "label": "英文字級",
+      "max": 48,
+      "min": 12,
+      "type": "int"
+    },
+    {
+      "ass": "Bold",
+      "default": false,
+      "group": "secondary_text",
+      "key": "secondary_bold",
+      "label": "英文粗體",
+      "type": "bool"
+    },
+    {
+      "ass": "Italic",
+      "default": false,
+      "group": "secondary_text",
+      "key": "secondary_italic",
+      "label": "英文斜體",
+      "type": "bool"
+    },
+    {
+      "ass": "Underline",
+      "default": false,
+      "group": "secondary_text",
+      "key": "secondary_underline",
+      "label": "英文底線",
+      "type": "bool"
+    },
+    {
+      "ass": "StrikeOut",
+      "default": false,
+      "group": "secondary_text",
+      "key": "secondary_strikeout",
+      "label": "英文刪除線",
+      "type": "bool"
+    },
+    {
+      "ass": "OutlineColour",
+      "default": "#000000",
+      "group": "secondary_colour",
+      "key": "secondary_outline_color",
+      "label": "英文描邊顏色",
+      "type": "colour"
+    },
+    {
+      "ass": "BackColour",
+      "default": "#111827",
+      "group": "secondary_colour",
+      "key": "secondary_background_color",
+      "label": "英文背景顏色",
+      "type": "colour"
+    },
+    {
+      "ass": "BackColour",
+      "default": 78,
+      "group": "secondary_colour",
+      "key": "secondary_background_opacity",
+      "label": "英文背景透明度",
+      "max": 100,
+      "min": 0,
+      "suffix": "%",
+      "type": "int"
+    },
+    {
+      "ass": "BorderStyle",
+      "choices": [
+        [
+          "box",
+          "背景方框"
+        ],
+        [
+          "outline",
+          "文字描邊"
+        ]
+      ],
+      "default": "box",
+      "group": "secondary_outline",
+      "key": "secondary_border_style",
+      "label": "英文邊框樣式",
+      "type": "choice"
+    },
+    {
+      "ass": "Outline",
+      "default": 1,
+      "group": "secondary_outline",
+      "key": "secondary_outline_width",
+      "label": "英文描邊寬度",
+      "max": 6,
+      "min": 0,
+      "type": "int"
+    },
+    {
+      "ass": "Shadow",
+      "default": 0,
+      "group": "secondary_outline",
+      "key": "secondary_shadow_depth",
+      "label": "英文陰影深度",
+      "max": 6,
+      "min": 0,
+      "type": "int"
+    },
+    {
+      "ass": "Alignment",
+      "default": 2,
+      "group": "secondary_placement",
+      "key": "secondary_caption_alignment",
+      "label": "英文九宮格位置",
+      "max": 9,
+      "min": 1,
+      "type": "int"
+    },
+    {
+      "ass": "MarginL",
+      "default": 60,
+      "group": "secondary_placement",
+      "key": "secondary_margin_l",
+      "label": "英文左邊距",
+      "max": 400,
+      "min": 0,
+      "type": "int"
+    },
+    {
+      "ass": "MarginR",
+      "default": 60,
+      "group": "secondary_placement",
+      "key": "secondary_margin_r",
+      "label": "英文右邊距",
+      "max": 400,
+      "min": 0,
+      "type": "int"
+    },
+    {
+      "ass": "MarginV",
+      "default": 85,
+      "group": "secondary_placement",
+      "key": "secondary_margin_v",
+      "label": "英文垂直邊距",
+      "max": 400,
+      "min": 0,
+      "type": "int"
+    },
+    {
+      "ass": "ScaleX",
+      "default": 100,
+      "group": "secondary_scale",
+      "key": "secondary_scale_x",
+      "label": "英文水平縮放",
+      "max": 200,
+      "min": 10,
+      "suffix": "%",
+      "type": "int"
+    },
+    {
+      "ass": "ScaleY",
+      "default": 100,
+      "group": "secondary_scale",
+      "key": "secondary_scale_y",
+      "label": "英文垂直縮放",
+      "max": 200,
+      "min": 10,
+      "suffix": "%",
+      "type": "int"
+    },
+    {
+      "ass": "Spacing",
+      "default": 0,
+      "group": "secondary_scale",
+      "key": "secondary_spacing",
+      "label": "英文字元間距",
+      "max": 40,
+      "min": -20,
+      "type": "int"
+    },
+    {
+      "ass": "Angle",
+      "default": 0,
+      "group": "secondary_scale",
+      "key": "secondary_rotation",
+      "label": "英文旋轉",
+      "max": 180,
+      "min": -180,
+      "type": "int"
+    },
+    {
+      "ass": "Name",
+      "default": "English",
+      "group": "secondary_advanced",
+      "key": "secondary_style_name",
+      "label": "英文樣式名稱",
+      "max_length": 32,
+      "safe_name": true,
+      "type": "text"
+    },
+    {
+      "ass": "Encoding",
+      "default": 1,
+      "group": "secondary_advanced",
+      "key": "secondary_encoding",
+      "label": "英文編碼",
+      "max": 255,
+      "min": 0,
+      "type": "int"
+    },
+    {
+      "ass": "",
+      "default": false,
+      "group": "secondary_advanced",
+      "key": "secondary_inline_font_scale",
+      "label": "英文允許文字內的 {\\fs} 覆寫字級",
+      "type": "bool"
+    },
+    {
+      "ass": "PrimaryColour",
+      "default": "#0000ff",
+      "group": "secondary_colour",
+      "key": "secondary_color",
+      "label": "英文字幕顏色",
+      "type": "colour"
     }
   ],
   "groups": [
-    "text",
-    "colour",
-    "outline",
-    "placement",
-    "scale",
-    "advanced"
+    "primary_text",
+    "primary_colour",
+    "primary_outline",
+    "primary_placement",
+    "primary_scale",
+    "primary_advanced",
+    "secondary_text",
+    "secondary_colour",
+    "secondary_outline",
+    "secondary_placement",
+    "secondary_scale",
+    "secondary_advanced"
   ]
 }

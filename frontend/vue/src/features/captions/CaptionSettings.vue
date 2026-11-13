@@ -2,7 +2,7 @@
 /**
  * CaptionSettings — 字幕樣式面板（W09, C01/C02/C03/C07, X19/X21）.
  *
- * The 25-field form is driven completely by the *server* style schema
+ * The bilingual form is driven completely by the *server* style schema
  * (`/api/config → caption_style`): groups, labels, kinds, ranges, max
  * lengths, choice lists and defaults all arrive with the schema and every
  * value is clamped by the classic engine's `normaliseValues` — this component

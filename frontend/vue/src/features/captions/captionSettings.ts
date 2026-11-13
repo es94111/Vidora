@@ -1,7 +1,7 @@
 /**
  * Caption style form model (W09, C02/C03/C07, X19).
  *
- * The 25-field form is driven entirely by the *server* style schema
+ * The bilingual form is driven entirely by the *server* style schema
  * (`/api/config → caption_style`): field kinds, ranges, max lengths, choice
  * lists and defaults all come from the schema, and every value is validated by
  * the classic engine's `normaliseValues` (captions.ts:283-341) — this module
@@ -21,14 +21,20 @@ import type {
   CaptionsValues,
 } from "../../adapters/classicEngines";
 
-/** Legacy `GROUP_LABELS` (captions.ts:261-264). */
+/** Captions schema groups, split by Chinese primary and English secondary styles. */
 export const STYLE_GROUP_LABELS: Readonly<Record<string, string>> = {
-  text: "文字",
-  colour: "顏色",
-  outline: "描邊與陰影",
-  placement: "位置與邊距",
-  scale: "縮放與間距",
-  advanced: "進階",
+  primary_text: "中文主要字幕・文字",
+  primary_colour: "中文主要字幕・顏色",
+  primary_outline: "中文主要字幕・描邊與陰影",
+  primary_placement: "中文主要字幕・位置與邊距",
+  primary_scale: "中文主要字幕・縮放與間距",
+  primary_advanced: "中文主要字幕・進階",
+  secondary_text: "英文次要字幕・文字",
+  secondary_colour: "英文次要字幕・顏色",
+  secondary_outline: "英文次要字幕・描邊與陰影",
+  secondary_placement: "英文次要字幕・位置與邊距",
+  secondary_scale: "英文次要字幕・縮放與間距",
+  secondary_advanced: "英文次要字幕・進階",
 };
 
 /** index.html:251 `#captionModeSelect` options + the segment buttons' labels. */

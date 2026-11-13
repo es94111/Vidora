@@ -97,11 +97,27 @@ interface SharePlaybackContext {
   onError?: (event: Event) => void;
   onCanPlay?: (event: Event) => void;
 }
+interface ShareSnapshotPaint {
+  fontColor: string;
+  background: string;
+  borderStyle: string;
+  outline: number;
+  outlineColor: string;
+  shadow: number;
+  horizontal: number;
+  position: "top" | "middle" | "bottom";
+  marginLeft: number;
+  marginRight: number;
+  marginVertical: number;
+}
 interface ShareSnapshotRow {
   line: string;
   font: string;
-  size: number;
   height: number;
+  x: number;
+  y: number;
+  align: CanvasTextAlign;
+  paint: ShareSnapshotPaint;
 }
 interface ShareAskModel {
   model_id?: string;
@@ -874,60 +890,100 @@ interface ShareWebkitVideo {
     captionEngine.render();
     const selected = captionEngine.snapshot();
     if (selected.mode === "none") return;
-    const style = captionEngine.style();
-    const values = style.values;
     const overlayVisible = !$("shareCaptionOverlay").hidden;
     const renderedLines = (element: HTMLElement): string[] => element.hidden ? [] : element.classList.contains("approved-layout-lines")
       ? Array.from(element.children, (line) => line.textContent!) : element.textContent!.split("\n");
     // ASS captures the engine's actual current page, including approved whitespace.
     // Native tracks use the same selection as the common WebVTT generator.
     const groups = overlayVisible ? [
-      { lines: renderedLines($<HTMLSpanElement>("shareCaptionTranslation")), source: false },
-      { lines: renderedLines($<HTMLSpanElement>("shareCaptionSource")), source: selected.mode !== "translated" },
+      { lines: renderedLines($<HTMLSpanElement>("shareCaptionTranslation")), secondary: false },
+      { lines: renderedLines($<HTMLSpanElement>("shareCaptionSource")), secondary: selected.mode !== "translated" },
     ] : [
-      { lines: selected.translatedLines, source: false },
-      { lines: selected.sourceLines, source: true },
+      { lines: selected.translatedLines, secondary: false },
+      { lines: selected.sourceLines, secondary: true },
     ];
     const scale = canvas.width / video.videoWidth;
-    const baseFont = style.fontSize * 1.9 * scale;
-    const rows: ShareSnapshotRow[] = [];
+    const blocks: { rows: ShareSnapshotRow[]; paint: ShareSnapshotPaint; height: number; secondary: boolean }[] = [];
     for (const group of groups) {
-      const size = baseFont * (group.source ? (globalThis as typeof globalThis & { VidoraCaptions: CaptionsGlobalApi }).VidoraCaptions.SOURCE_FONT_SCALE : 1);
+      const style = captionEngine.style(undefined, group.secondary);
+      const values = style.values;
+      const size = style.fontSize * 1.9 * scale;
       const font = `${values.italic ? "italic " : ""}${values.bold ? "bold " : ""}${size}px ${values.font_family}`;
+      const paint: ShareSnapshotPaint = {
+        fontColor: style.fontColor, background: style.background, borderStyle: style.borderStyle,
+        outline: style.outline, outlineColor: typeof values.outline_color === "string" ? values.outline_color : "#000000",
+        shadow: style.shadow, horizontal: style.horizontal, position: style.position,
+        marginLeft: style.marginLeft, marginRight: style.marginRight, marginVertical: style.marginVertical,
+      };
       context.font = font;
+      const groupRows: ShareSnapshotRow[] = [];
       for (const text of group.lines || []) {
         const plain = !overlayVisible && style.format === "ass" && values.inline_font_scale
           ? text.replace(/\{\\fs\d+(?:\.\d+)?\}/g, "") : text;
         const lines = overlayVisible ? [plain] : wrappedLines(context, plain, canvas.width * 0.9);
-        lines.forEach((line) => { if (line) rows.push({ line, font, size, height: size * 1.45 }); });
+        lines.forEach((line) => { if (line) groupRows.push({ line, font, height: size * 1.45, x: 0, y: 0, align: "center", paint }); });
       }
+      if (!groupRows.length) continue;
+      const align = (["left", "center", "right"][paint.horizontal] || "center") as CanvasTextAlign;
+      const x = align === "left" ? paint.marginLeft * scale : align === "right" ? canvas.width - paint.marginRight * scale : canvas.width / 2;
+      groupRows.forEach((row) => { row.x = x; row.align = align; });
+      blocks.push({ rows: groupRows, paint, height: groupRows.reduce((sum, row) => sum + row.height, 0), secondary: group.secondary });
     }
-    if (!rows.length) return;
-    const height = rows.reduce((sum, row) => sum + row.height, 0);
-    const margin = style.marginVertical * scale;
-    let y = style.position === "top" ? margin : style.position === "middle" ? (canvas.height - height) / 2 : canvas.height - height - margin;
-    y = Math.max(0, Math.min(y, canvas.height - height));
-    const horizontal = ["left", "center", "right"][style.horizontal];
-    const x = horizontal === "left" ? style.marginLeft * scale : horizontal === "right" ? canvas.width - style.marginRight * scale : canvas.width / 2;
-    context.save();
-    context.textAlign = horizontal as CanvasTextAlign;
-    context.textBaseline = "top";
-    context.fillStyle = style.fontColor;
-    context.strokeStyle = values.outline_color as string;
-    context.lineWidth = style.outline * scale;
-    context.shadowColor = values.outline_color as string;
-    context.shadowBlur = style.shadow * scale;
-    rows.forEach(({ line, font, height: lineHeight }) => {
-      context.font = font;
-      const width = context.measureText(line).width;
-      if (style.borderStyle === "box") {
-        context.fillStyle = style.background;
-        context.fillRect(x - (horizontal === "center" ? width / 2 : horizontal === "right" ? width : 0) - 5, y, width + 10, lineHeight);
+    if (!blocks.length) return;
+    const stacks = new Map<string, typeof blocks>();
+    blocks.forEach((block) => stacks.set(block.paint.position, [...(stacks.get(block.paint.position) || []), block]));
+    const rows: ShareSnapshotRow[] = [];
+    const place = (block: typeof blocks[number], y: number) => {
+      block.rows.forEach((row) => { row.y = y; y += row.height; rows.push(row); });
+    };
+    stacks.forEach((stack) => {
+      const primary = stack.find((block) => !block.secondary);
+      const secondary = stack.find((block) => block.secondary);
+      if (selected.mode === "bilingual" && primary && secondary) {
+        const gap = Math.min(4 * scale, canvas.height * 0.02);
+        const totalHeight = primary.height + gap + secondary.height;
+        let primaryY: number;
+        let secondaryY: number;
+        if (primary.paint.position === "top") {
+          primaryY = Math.max(0, Math.min(primary.paint.marginVertical * scale, canvas.height - totalHeight));
+          secondaryY = Math.max(secondary.paint.marginVertical * scale, primaryY + primary.height + gap);
+        } else if (primary.paint.position === "middle") {
+          primaryY = (canvas.height - totalHeight) / 2;
+          secondaryY = primaryY + primary.height + gap;
+        } else {
+          primaryY = Math.min(canvas.height - secondary.paint.marginVertical * scale - totalHeight,
+            canvas.height - primary.paint.marginVertical * scale - primary.height);
+          primaryY = Math.max(0, Math.min(primaryY, canvas.height - totalHeight));
+          secondaryY = primaryY + primary.height + gap;
+        }
+        place(primary, primaryY);
+        place(secondary, secondaryY);
+        return;
       }
-      context.fillStyle = style.fontColor;
-      if (style.borderStyle === "outline" && style.outline > 0) context.strokeText(line, x, y);
+      const height = stack.reduce((sum, block) => sum + block.height, 0);
+      const paint = stack[0].paint;
+      const margin = paint.marginVertical * scale;
+      let y = paint.position === "top" ? margin : paint.position === "middle" ? (canvas.height - height) / 2 : canvas.height - height - margin;
+      y = Math.max(0, Math.min(y, canvas.height - height));
+      stack.forEach((block) => { place(block, y); y += block.height; });
+    });
+    context.save();
+    context.textBaseline = "top";
+    rows.forEach(({ line, font, height: lineHeight, x, y, align, paint }) => {
+      context.font = font;
+      context.textAlign = align;
+      context.fillStyle = paint.background;
+      context.strokeStyle = paint.outlineColor;
+      context.lineWidth = paint.outline * scale;
+      context.shadowColor = paint.outlineColor;
+      context.shadowBlur = paint.shadow * scale;
+      const width = context.measureText(line).width;
+      if (paint.borderStyle === "box") {
+        context.fillRect(x - (align === "center" ? width / 2 : align === "right" ? width : 0) - 5, y, width + 10, lineHeight);
+      }
+      context.fillStyle = paint.fontColor;
+      if (paint.borderStyle === "outline" && paint.outline > 0) context.strokeText(line, x, y);
       context.fillText(line, x, y);
-      y += lineHeight;
     });
     context.restore();
   }

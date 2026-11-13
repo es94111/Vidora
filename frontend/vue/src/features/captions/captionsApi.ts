@@ -2,7 +2,7 @@
  * Typed access to the classic `VidoraCaptions` *pure helpers* (W09, X19).
  *
  * The captions engine owns every caption algorithm — cue selection, the
- * 25-field server schema normalisation (`normaliseValues`), the mode priority
+ * server schema normalisation (`normaliseValues`), the mode priority
  * (`captionMode`/`playbackMode`) and the layout row extraction (`layoutItems`).
  * The W09 editors call those helpers through the validated global instead of
  * re-implementing them (計畫「字幕演算法不重寫」), exactly as app.ts did

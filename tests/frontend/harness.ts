@@ -6,6 +6,8 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createContext, runInContext } from "node:vm";
 
+const CAPTION_STYLE_SCHEMA = JSON.parse(readFileSync(new URL("./fixtures/captions-schema.json", import.meta.url), "utf8"));
+
 /** One text node as the document stub creates it. */
 interface HarnessTextNodeStub {
   nodeType: number;
@@ -201,6 +203,7 @@ interface HarnessElement {
 /** The style object of one generated caption CSS rule. */
 interface HarnessCaptionRuleStyleStub {
   fontSize: string;
+  fontFamily: string;
 }
 
 /** One generated caption CSS rule as the sheet stores it. */
@@ -912,36 +915,7 @@ function jsonPayloadFor(url: string, method = "GET", body = ""): HarnessJsonPayl
   if (path.endsWith("/api/config")) {
     return {
       version: "9.9.9", build_commit: "abc1234",
-      caption_style: {
-        groups: ["text", "colour", "outline", "placement", "scale", "advanced"],
-        fields: [
-          { group: "text", key: "font_family", type: "text", default: "Arial", max_length: 64, label: "字型" },
-          { group: "text", key: "font_size", type: "int", default: 22, min: 12, max: 48, label: "字級" },
-          { group: "text", key: "bold", type: "bool", default: false, label: "粗體" },
-          { group: "text", key: "italic", type: "bool", default: false, label: "斜體" },
-          { group: "text", key: "underline", type: "bool", default: false, label: "底線" },
-          { group: "text", key: "strikeout", type: "bool", default: false, label: "刪除線" },
-          { group: "colour", key: "font_color", type: "colour", default: "#ffffff", label: "主要顏色" },
-          { group: "colour", key: "secondary_color", type: "colour", default: "#0000ff", label: "次要顏色" },
-          { group: "colour", key: "outline_color", type: "colour", default: "#000000", label: "描邊顏色" },
-          { group: "colour", key: "background_color", type: "colour", default: "#111827", label: "背景顏色" },
-          { group: "colour", key: "background_opacity", type: "int", default: 78, min: 0, max: 100, suffix: "%", label: "背景透明度" },
-          { group: "outline", key: "border_style", type: "choice", default: "box", choices: [["box", "背景方框"], ["outline", "文字描邊"]], label: "邊框樣式" },
-          { group: "outline", key: "outline_width", type: "int", default: 1, min: 0, max: 6, label: "描邊寬度" },
-          { group: "outline", key: "shadow_depth", type: "int", default: 0, min: 0, max: 6, label: "陰影深度" },
-          { group: "placement", key: "caption_alignment", type: "int", default: 2, min: 1, max: 9, label: "九宮格位置" },
-          { group: "placement", key: "margin_l", type: "int", default: 60, min: 0, max: 400, label: "左邊距" },
-          { group: "placement", key: "margin_r", type: "int", default: 60, min: 0, max: 400, label: "右邊距" },
-          { group: "placement", key: "margin_v", type: "int", default: 55, min: 0, max: 400, label: "垂直邊距" },
-          { group: "scale", key: "scale_x", type: "int", default: 100, min: 10, max: 200, suffix: "%", label: "水平縮放" },
-          { group: "scale", key: "scale_y", type: "int", default: 100, min: 10, max: 200, suffix: "%", label: "垂直縮放" },
-          { group: "scale", key: "spacing", type: "int", default: 0, min: -20, max: 40, label: "字元間距" },
-          { group: "scale", key: "rotation", type: "int", default: 0, min: -180, max: 180, label: "旋轉" },
-          { group: "advanced", key: "style_name", type: "text", default: "Default", max_length: 32, label: "樣式名稱" },
-          { group: "advanced", key: "encoding", type: "int", default: 1, min: 0, max: 255, label: "編碼" },
-          { group: "advanced", key: "inline_font_scale", type: "bool", default: false, label: "允許文字內的 {\\fs} 覆寫字級" },
-        ],
-      },
+      caption_style: CAPTION_STYLE_SCHEMA,
       ai_available: true, transcription_available: true, vision_available: false,
       web_search_available: false,
       max_upload_bytes: 2147483648, upload_chunk_bytes: 4194304,
@@ -1615,8 +1589,10 @@ for (const mode of ["bilingual", "original", "translated"]) {
   if (mode === "translated") {
     assert.equal(sourceFont, translationFont, "translated-only mode keeps the translation at full size");
   } else {
-    assert.ok(sourceFont < translationFont,
-      `${mode}: the original is smaller than the translation by default`);
+    const [primaryStyleFont, secondaryStyleFont] = JSON.parse(evaluate(
+      "JSON.stringify([captionEngine.style().fontSize, captionEngine.style(undefined, true).fontSize])"));
+    assert.ok(secondaryStyleFont < primaryStyleFont,
+      `${mode}: the English role uses its smaller independent default even when the compact player clamps both rendered sizes`);
   }
   for (const override of ["none", "translated", "bilingual"]) {
     context.selectPlayerCaptionMode(override);
@@ -1668,18 +1644,20 @@ evaluate("state.video = " + JSON.stringify({ ...VIDEOS[0], current_subtitle_revi
     { id: 32, ordinal: 1, start_ms: 1000, end_ms: 2000, source_text: "Second source.", translated_text: "第二句", speaker: "B" },
   ],
   translation_cues: [{ id: 41, start_ms: 250, end_ms: 750, text: "第一段譯文", source_segment_ids: [31] }],
-  settings: { ...DEFAULT_SETTINGS, caption_format: "vtt", caption_language_override: "bilingual" },
+  settings: { ...DEFAULT_SETTINGS, caption_format: "vtt", caption_language_override: "bilingual",
+    font_family: "Arial", secondary_font_family: "serif" },
 }));
 const nativePayload = captionEngine.nativePayload();
 assert.ok(nativePayload.startsWith("WEBVTT\n"), "the VTT mode builds a proper WebVTT resource");
 assert.ok(nativePayload.includes("00:00:00.250 --> 00:00:00.750"), "translation timing boundaries are retained");
 assert.ok(nativePayload.includes("<c.source>First source.</c>"), "source text is placed in a VTT cue class");
 assert.ok(nativePayload.includes("<c.translation>第一段譯文</c>"), "independent translation cues stay separately timed");
-const bilingualCue = nativePayload.split("\n\n").find((block: string) => block.includes("第一段譯文"))!;
-assert.ok(
-  bilingualCue.indexOf("<c.translation>") < bilingualCue.indexOf("<c.source>"),
-  "the translation line is stacked above the original inside a native VTT cue",
-);
+const nativeCues = nativePayload.split("\n\n").filter((block: string) => block.includes("<c."));
+const translationCue = nativeCues.find((block: string) => block.includes("<c.translation>第一段譯文</c>"));
+const sourceCue = nativeCues.find((block: string) => block.includes("<c.source>First source.</c>"));
+assert.ok(translationCue, "the translation cue keeps its independent VTT styling and timing");
+assert.ok(sourceCue, "the source cue keeps its independent VTT styling and timing");
+assert.notEqual(translationCue, sourceCue, "independently styled languages use separate native VTT cues");
 assert.ok(nativePayload.includes("尚未翻譯"), "a missing independent translation is not filled with stale text");
 assert.ok(!nativePayload.includes("A: First source") && !nativePayload.includes("B: Second source"),
   "native VTT playback keeps diarized labels out of visible captions");
@@ -1688,11 +1666,12 @@ byId("videoPlayer").paused = false;
 assert.equal(captionEngine.syncNativeTrack(), true, "WebVTT mode attaches a native browser track");
 assert.equal(nativeTrack.track!.mode, "showing", "the native cue track is enabled");
 assert.match(nativeTrack.src, /^blob:/, "track content stays local in a generated Blob URL");
-const nativeCueFont = (role: string) => Number.parseFloat(
-  captionSheet.cssRules.find((rule: HarnessCaptionRuleStub) => rule.selectorText.endsWith(`::cue(.${role})`))!.style.fontSize,
-);
-assert.ok(nativeCueFont("source") < nativeCueFont("translation"),
-  "the native VTT cues keep the original smaller than the translation");
+const nativeCueFamily = (role: string) => captionSheet.cssRules.find(
+  (rule: HarnessCaptionRuleStub) => rule.selectorText.endsWith(`::cue(.${role})`))!.style.fontFamily;
+assert.match(nativeCueFamily("source"), /serif/);
+assert.match(nativeCueFamily("translation"), /Arial/);
+assert.notEqual(nativeCueFamily("source"), nativeCueFamily("translation"),
+  "native VTT cues retain their independently configured font families even when the player clamps font sizes");
 assert.equal(byId("videoPlayer").currentTime, 2.5, "changing to native cues does not seek");
 assert.equal(byId("videoPlayer").paused, false, "changing to native cues does not pause playback");
 byId("videoPlayer").paused = true;
@@ -3288,10 +3267,10 @@ assert.equal(control("outline_width").value, "3", "the outline width comes back 
 assert.equal(control("shadow_depth").value, "2", "the shadow depth comes back to the panel");
 assert.equal(control("caption_alignment").value, "7", "the nine-grid value comes back");
 assert.equal(control("bold").checked, true, "a boolean style comes back");
-assert.equal(byId("captionSource").style.webkitTextStroke, "0.5px #000000",
-  "the outline scales from the 1920×1080 style canvas to the 320×180 picture");
-assert.ok(byId("captionSource").style.transform.includes("rotate(15deg)"), "rotation reaches the overlay");
-assert.ok(byId("captionSource").style.letterSpacing === "2px", "spacing reaches the overlay");
+assert.equal(byId("captionTranslation").style.webkitTextStroke, "0.5px #000000",
+  "the primary outline scales from the 1920×1080 style canvas to the 320×180 picture");
+assert.ok(byId("captionTranslation").style.transform.includes("rotate(15deg)"), "rotation reaches the primary overlay line");
+assert.ok(byId("captionTranslation").style.letterSpacing === "2px", "spacing reaches the primary overlay line");
 
 control("outline_width").value = "5";
 control("shadow_depth").value = "1";

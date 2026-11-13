@@ -31,11 +31,12 @@
 @media (max-width:720px){
   .caption-style-grid{grid-template-columns:1fr 1fr}
 }
-/* The YouTube-style bar rides over the picture bottom: while it is shown, lift
-   bottom-anchored captions clear of it and drop them back once it fades. The
-   `translate` property composes with the caption engine's own transform. */
-.caption-overlay{transition:translate .2s ease}
-.player-wrap.has-player-controls .caption-overlay:not(.position-top):not(.position-middle){translate:0 -72px}
-.player-wrap.has-player-controls.controls-hidden .caption-overlay:not(.position-top):not(.position-middle){translate:0 0}
-@media(pointer:coarse){.player-wrap.has-player-controls .caption-overlay:not(.position-top):not(.position-middle){translate:0 -94px}}
-@media (prefers-reduced-motion:reduce){.caption-overlay{transition:none}}
+/* Lift bottom-anchored caption lines clear of the controls without moving top or middle lines. */
+.caption-overlay>span[data-caption-position=bottom]{transition:bottom .2s ease}
+.player-wrap.has-player-controls{--caption-controls-offset:72px}
+.player-wrap.has-player-controls.controls-hidden{--caption-controls-offset:0px}
+@media(pointer:coarse){
+  .player-wrap.has-player-controls{--caption-controls-offset:94px}
+  .player-wrap.has-player-controls.controls-hidden{--caption-controls-offset:0px}
+}
+@media (prefers-reduced-motion:reduce){.caption-overlay>span[data-caption-position=bottom]{transition:none}}

@@ -190,8 +190,9 @@ interface CaptionsNativeCue {
   start: number;
   end: number;
   text: string;
-  sourceLines: number;
-  translatedLines: number;
+  lines: number;
+  secondary: boolean;
+  line?: number;
 }
 
 interface CaptionsCaptionPage {
@@ -242,7 +243,7 @@ interface CaptionsCreateOptions {
 
 interface CaptionsEngine {
   schema: () => CaptionsStyleSchema;
-  style: (settings?: CaptionsSettings) => CaptionsStyle;
+  style: (settings?: CaptionsSettings, secondary?: boolean) => CaptionsStyle;
   presentation: () => CaptionsPresentation;
   renderControls: () => void;
   syncControls: (settings?: CaptionsSettings) => void;
@@ -264,7 +265,7 @@ interface CaptionsGlobalApi {
   create: (options: CaptionsCreateOptions) => CaptionsEngine;
   styleSchema: (value: CaptionsStyleSchemaSource | null | undefined) => CaptionsStyleSchema;
   normaliseValues: (settings: CaptionsSettings, schema: CaptionsStyleSchemaSource | null | undefined) => CaptionsValues;
-  normaliseStyle: (settings: CaptionsSettings | undefined, schema: CaptionsStyleSchemaSource | null | undefined) => CaptionsStyle;
+  normaliseStyle: (settings: CaptionsSettings | undefined, schema: CaptionsStyleSchemaSource | null | undefined, secondary?: boolean) => CaptionsStyle;
   captionMode: (settings: CaptionsSettings | undefined, layout: CaptionsLayoutItem | null | undefined) => CaptionsDisplayMode;
   playbackMode: (settings: CaptionsSettings | undefined, layout: CaptionsLayoutItem | null | undefined) => CaptionsPlaybackMode;
   canonicalLanguage: (value: CaptionsLanguageValue) => CaptionsLanguageMode | null;
@@ -273,7 +274,7 @@ interface CaptionsGlobalApi {
   layoutCueFor: (segment: CaptionsSegment | null | undefined, index: number, layout: CaptionsLayoutValue) => CaptionsLayoutItem | null;
   layoutLines: (row: CaptionsLayoutItem | null | undefined, language: CaptionsCaptionLine, fallback?: string) => string[];
   selectCaption: (data: CaptionsData | null | undefined, milliseconds: number) => CaptionsSnapshot;
-  nativePayload: (data: CaptionsData | null | undefined, style: CaptionsStyle, layout?: CaptionsNativeLayout) => string;
+  nativePayload: (data: CaptionsData | null | undefined, style: CaptionsStyle, layout?: CaptionsNativeLayout, secondaryStyle?: CaptionsStyle, secondaryLayout?: CaptionsNativeLayout) => string;
   SOURCE_FONT_SCALE: number;
   MISSING_TRANSLATION: string;
 }
@@ -284,8 +285,12 @@ interface CaptionsGlobalApi {
   const SOURCE_FONT_SCALE = 0.72;
   const MISSING_TRANSLATION = "（尚未翻譯）";
   const GROUP_LABELS = {
-    text: "文字", colour: "顏色", outline: "描邊與陰影",
-    placement: "位置與邊距", scale: "縮放與間距", advanced: "進階",
+    primary_text: "中文主要字幕・文字", primary_colour: "中文主要字幕・顏色",
+    primary_outline: "中文主要字幕・描邊與陰影", primary_placement: "中文主要字幕・位置與邊距",
+    primary_scale: "中文主要字幕・縮放與間距", primary_advanced: "中文主要字幕・進階",
+    secondary_text: "英文次要字幕・文字", secondary_colour: "英文次要字幕・顏色",
+    secondary_outline: "英文次要字幕・描邊與陰影", secondary_placement: "英文次要字幕・位置與邊距",
+    secondary_scale: "英文次要字幕・縮放與間距", secondary_advanced: "英文次要字幕・進階",
   };
   const FALLBACK_FONTS = '"PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
   const COLOUR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
@@ -347,9 +352,30 @@ interface CaptionsGlobalApi {
     return `rgba(${(number >> 16) & 255},${(number >> 8) & 255},${number & 255},${alpha})`;
   }
 
-  function normaliseStyle(settings: CaptionsSettings | undefined = {}, schema: CaptionsStyleSchemaSource | null | undefined): CaptionsStyle {
+  function styleValues(settings: CaptionsSettings, schema: CaptionsStyleSchemaSource | null | undefined, secondary: boolean): CaptionsValues {
+    const fields = styleSchema(schema).fields;
+    const prefix = secondary ? "secondary_" : "primary_";
+    const hasLanguageFields = fields.some((field) => field.key.startsWith("primary_") || field.key.startsWith("secondary_"));
+    const selected = hasLanguageFields
+      ? fields.filter((field) => secondary
+        ? field.key.startsWith(prefix) || field.key === "secondary_color"
+        : !field.key.startsWith("secondary_") && field.key !== "secondary_color")
+      : fields;
+    const values: CaptionsSettings = {};
+    const mappedFields = selected.map((field) => {
+      const key = field.key === "secondary_color" ? "font_color" : field.key.replace(/^(?:primary|secondary)_/, "");
+      let raw = settings[field.key];
+      if (raw === undefined && secondary && key === "font_color") raw = settings.secondary_color;
+      if (raw === undefined && !secondary) raw = settings[key];
+      if (raw !== undefined) values[key] = raw;
+      return { ...field, key };
+    });
+    return normaliseValues(values, { fields: mappedFields });
+  }
+
+  function normaliseStyle(settings: CaptionsSettings | undefined = {}, schema: CaptionsStyleSchemaSource | null | undefined, secondary = false): CaptionsStyle {
     settings = settings || {};
-    const values = normaliseValues(settings, schema);
+    const values = styleValues(settings, schema, secondary);
     const alignment = values.caption_alignment || 2;
     return {
       values, alignment,
@@ -547,27 +573,29 @@ interface CaptionsGlobalApi {
     return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${String(value % 1000).padStart(3, "0")}`;
   }
 
+  function nativeCueGeometry(style: CaptionsStyle, layout: CaptionsNativeLayout, cue: CaptionsNativeCue) {
+    const height = Math.min(100 - layout.vertical * 2,
+      (cue.lines * 1.5 + 0.3) * layout.fontSize / layout.height * 100);
+    const pictureLine = style.position === "top" ? layout.vertical
+      : style.position === "middle" ? (100 - height) / 2 : 100 - layout.vertical - height;
+    return { line: layout.viewport.top + pictureLine * layout.viewport.height / 100,
+      height: height * layout.viewport.height / 100 };
+  }
+
   function nativeCueSettings(style: CaptionsStyle, layout: CaptionsNativeLayout, cue: CaptionsNativeCue): string {
     const left = Math.max(0, Math.min(20, style.marginLeft / 1920 * 100));
     const right = Math.max(0, Math.min(20, style.marginRight / 1920 * 100));
-    const vertical = layout.vertical;
-    // Some native players ignore line-align. Position the top of the whole
-    // bilingual block explicitly rather than relying on a bottom anchor.
-    const height = Math.min(100 - vertical * 2,
-      ((cue.sourceLines + cue.translatedLines) * 1.5 + 0.3) * layout.fontSize / layout.height * 100);
     const column = style.horizontal;
-    const pictureLine = style.position === "top" ? vertical : style.position === "middle" ? (100 - height) / 2 : 100 - vertical - height;
     const picturePosition = column === 0 ? left : column === 1 ? 50 : 100 - right;
-    // WebVTT percentages include the element's letterboxing/pillarboxing.
     const viewport = layout.viewport;
-    const line = viewport.top + pictureLine * viewport.height / 100;
+    const line = cue.line ?? nativeCueGeometry(style, layout, cue).line;
     const position = viewport.left + picturePosition * viewport.width / 100;
     const size = Math.max(30, 100 - left - right) * viewport.width / 100;
     const align = column === 0 ? "start" : column === 1 ? "center" : "end";
     return `line:${line.toFixed(2)}%,start position:${position.toFixed(2)}% align:${align} size:${size.toFixed(2)}%`;
   }
 
-  function nativeLayout(style: CaptionsStyle, mode: CaptionsDisplayMode, picture: CaptionsPicture = { width: 1920, height: 1080, scale: 1 }): CaptionsNativeLayout {
+  function nativeLayout(style: CaptionsStyle, picture: CaptionsPicture = { width: 1920, height: 1080, scale: 1 }): CaptionsNativeLayout {
     const fontSize = Math.max(1, Math.min(Math.max(12, style.fontSize * 1.9 * picture.scale), picture.height * 0.12, picture.width * 0.2));
     const width = picture.width * (1 - Math.min(0.2, style.marginLeft / 1920) - Math.min(0.2, style.marginRight / 1920));
     const stroke = Math.min(12, style.outline, fontSize * 0.1);
@@ -579,8 +607,7 @@ interface CaptionsGlobalApi {
       fontSize, height: picture.height, vertical,
       viewport: picture.viewport || { left: 0, top: 0, width: 100, height: 100 },
       maxEm: Math.max(0.1, width / (fontSize + Math.max(0, style.values.spacing || 0) * 2) * 0.88),
-      // Native line boxes retain the base-font height even for smaller source text.
-      maxLines: Math.max(1, Math.min(2, Math.floor(height / (fontSize * 1.5 * (mode === "bilingual" ? 2 : 1))))),
+      maxLines: Math.max(1, Math.min(2, Math.floor(height / (fontSize * 1.5)))),
     };
   }
 
@@ -597,7 +624,9 @@ interface CaptionsGlobalApi {
     });
   }
 
-  function nativePayload(data: CaptionsData | null | undefined, style: CaptionsStyle, layout: CaptionsNativeLayout = nativeLayout(style, dataMode(data))): string {
+  function nativePayload(data: CaptionsData | null | undefined, style: CaptionsStyle,
+    layout: CaptionsNativeLayout = nativeLayout(style), secondaryStyle: CaptionsStyle = style,
+    secondaryLayout: CaptionsNativeLayout = nativeLayout(secondaryStyle)): string {
     if (!data || dataMode(data) === "none") return "WEBVTT\n\n";
     const mode = dataMode(data);
     const boundaries = new Set<number>();
@@ -610,18 +639,18 @@ interface CaptionsGlobalApi {
     }
     const times: number[] = [...boundaries].filter((time) => Number.isFinite(time) && time >= 0).sort((a, b) => a - b);
     const cues: CaptionsNativeCue[] = [];
-    const plan = (lines: string[], timing: CaptionsTiming | null | undefined, source: boolean) => {
+    const plan = (lines: string[], timing: CaptionsTiming | null | undefined,
+      currentStyle: CaptionsStyle, currentLayout: CaptionsNativeLayout) => {
       let text = lines.join("\n");
-      // Native fullscreen cannot implement ASS transforms/inline font runs.
-      if (style.format === "ass" && style.values.inline_font_scale) text = text.replace(/\{\\fs\d+(?:\.\d+)?\}/g, "");
-      return captionPagePlan(captionPages(text, layout.maxEm / (source ? SOURCE_FONT_SCALE : 1), layout.maxLines), timing);
+      if (currentStyle.format === "ass" && currentStyle.values.inline_font_scale) text = text.replace(/\{\\fs\d+(?:\.\d+)?\}/g, "");
+      return captionPagePlan(captionPages(text, currentLayout.maxEm, currentLayout.maxLines), timing);
     };
     for (let index = 0; index + 1 < times.length; index += 1) {
       const start = times[index];
       const end = times[index + 1];
       const snapshot = selectCaption(data, start + (end - start) / 2);
-      const source = plan(snapshot.sourceLines, snapshot.sourceTiming, true);
-      const translation = plan(snapshot.translatedLines, snapshot.translationTiming, false);
+      const source = plan(snapshot.sourceLines, snapshot.sourceTiming, secondaryStyle, secondaryLayout);
+      const translation = plan(snapshot.translatedLines, snapshot.translationTiming, style, layout);
       const pageTimes = [...new Set([start, end, ...[...source, ...translation].flatMap((page) => [page.start, page.end])
         .filter((time) => time > start && time < end)])].sort((a, b) => a - b);
       for (let page = 0; page + 1 < pageTimes.length; page += 1) {
@@ -630,19 +659,39 @@ interface CaptionsGlobalApi {
         if (Math.round(to) <= Math.round(from)) continue;
         const at = from + (to - from) / 2;
         const textAt = (pages: CaptionsCaptionPage[]) => pages.find((item) => at >= item.start && at < item.end)?.text || "";
-        const parts: string[] = [];
         const translatedText = textAt(translation);
         const sourceText = textAt(source);
-        if (translatedText) parts.push(`<c.translation>${nativeVttEscape(translatedText)}</c>`);
-        if (sourceText) parts.push(`<c.source>${nativeVttEscape(sourceText)}</c>`);
-        if (parts.length) cues.push({ start: from, end: to, text: parts.join("\n"),
-          sourceLines: sourceText ? sourceText.split("\n").length : 0,
-          translatedLines: translatedText ? translatedText.split("\n").length : 0 });
+        const translationCue: CaptionsNativeCue = { start: from, end: to,
+          text: `<c.translation>${nativeVttEscape(translatedText)}</c>`,
+          lines: translatedText.split("\n").length, secondary: false };
+        const sourceCue: CaptionsNativeCue = { start: from, end: to,
+          text: `<c.source>${nativeVttEscape(sourceText)}</c>`,
+          lines: sourceText.split("\n").length, secondary: true };
+        if (translatedText && sourceText && style.position === secondaryStyle.position) {
+          const translationGeometry = nativeCueGeometry(style, layout, translationCue);
+          const sourceGeometry = nativeCueGeometry(secondaryStyle, secondaryLayout, sourceCue);
+          const gap = Math.min(4, layout.height * 0.02) / layout.height * layout.viewport.height;
+          if (style.position === "top") {
+            translationCue.line = translationGeometry.line;
+            sourceCue.line = Math.max(sourceGeometry.line, translationGeometry.line + translationGeometry.height + gap);
+          } else if (style.position === "middle") {
+            const center = layout.viewport.top + layout.viewport.height / 2;
+            translationCue.line = center - (translationGeometry.height + sourceGeometry.height + gap) / 2;
+            sourceCue.line = translationCue.line + translationGeometry.height + gap;
+          } else {
+            sourceCue.line = sourceGeometry.line;
+            translationCue.line = Math.min(translationGeometry.line, sourceGeometry.line - translationGeometry.height - gap);
+          }
+        }
+        if (translatedText) cues.push(translationCue);
+        if (sourceText) cues.push(sourceCue);
       }
     }
-    return `WEBVTT\n\n${cues.map((cue, index) => (
-      `${index + 1}\n${nativeVttTime(cue.start)} --> ${nativeVttTime(cue.end)} ${nativeCueSettings(style, layout, cue)}\n${cue.text}`
-    )).join("\n\n")}\n`;
+    return `WEBVTT\n\n${cues.map((cue, index) => {
+      const currentStyle = cue.secondary ? secondaryStyle : style;
+      const currentLayout = cue.secondary ? secondaryLayout : layout;
+      return `${index + 1}\n${nativeVttTime(cue.start)} --> ${nativeVttTime(cue.end)} ${nativeCueSettings(currentStyle, currentLayout, cue)}\n${cue.text}`;
+    }).join("\n\n")}\n`;
   }
 
   const CJK = /[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef\uac00-\ud7af]/;
@@ -760,7 +809,7 @@ interface CaptionsGlobalApi {
     const removers: Array<() => void> = [];
     const getData = (): CaptionsData | null | undefined => typeof dataSource === "function" ? dataSource() : dataSource;
     const schema = (): CaptionsStyleSchema => styleSchema(typeof options.schema === "function" ? options.schema() : options.schema);
-    const style = (settings: CaptionsSettings | undefined = getData()?.settings || {}) => normaliseStyle(settings, schema());
+    const style = (settings: CaptionsSettings | undefined = getData()?.settings || {}, secondary = false) => normaliseStyle(settings, schema(), secondary);
     const listen = (target: EventTarget | null | undefined, event: string, callback: EventListener) => {
       target?.addEventListener?.(event, callback);
       removers.push(() => target?.removeEventListener?.(event, callback));
@@ -878,13 +927,18 @@ interface CaptionsGlobalApi {
     }
 
     function syncControls(settings: CaptionsSettings | undefined = getData()?.settings || {}) {
-      const values = style(settings).values;
+      const primary = style(settings).values;
+      const secondary = style(settings, true).values;
       for (const field of schema().fields) {
         const nodes = controls.get(field.key);
         if (!nodes) continue;
-        if (field.type === "bool") nodes.input.checked = Boolean(values[field.key]);
-        else nodes.input.value = String(values[field.key]);
-        nodes.readout.textContent = styleReadout(field, values[field.key]);
+        const isSecondary = field.key.startsWith("secondary_") || field.key === "secondary_color";
+        const values = isSecondary ? secondary : primary;
+        const key = field.key === "secondary_color" ? "font_color"
+          : field.key.startsWith("secondary_") ? field.key.slice("secondary_".length) : field.key;
+        if (field.type === "bool") nodes.input.checked = Boolean(values[key]);
+        else nodes.input.value = String(values[key] ?? field.default);
+        nodes.readout.textContent = styleReadout(field, values[key] ?? field.default);
       }
     }
 
@@ -933,31 +987,33 @@ interface CaptionsGlobalApi {
       }
     }
 
-    function applyNativeStyle(currentStyle: CaptionsStyle, layout: CaptionsNativeLayout) {
-      ensureCueRules();
+    function nativeCuePaint(currentStyle: CaptionsStyle, layout: CaptionsNativeLayout): Record<string, string> {
       const size = layout.fontSize;
       const outline = COLOUR.test(currentStyle.values.outline_color) ? currentStyle.values.outline_color : "#000000";
       const stroke = Math.min(12, currentStyle.outline, size * 0.1);
       const shadow = Math.min(12, currentStyle.shadow * 2, size * 0.2);
-      const effects = [];
+      const effects: string[] = [];
       if (stroke) {
         for (const [x, y] of [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]]) {
           effects.push(`${x * stroke}px ${y * stroke}px 0 ${outline}`);
         }
       }
       if (shadow) effects.push(`0 ${shadow}px ${shadow}px ${outline}`);
-      const base = cueRules[0]?.style;
-      if (base) Object.assign(base, {
+      return {
         fontFamily: fontStack(currentStyle.values.font_family), fontSize: `${size.toFixed(2)}px`,
         fontWeight: currentStyle.values.bold ? "700" : "400", fontStyle: currentStyle.values.italic ? "italic" : "normal",
         color: currentStyle.fontColor, backgroundColor: currentStyle.borderStyle === "outline" ? "transparent" : currentStyle.background,
         textShadow: effects.join(",") || "none", lineHeight: "1.45", letterSpacing: `${currentStyle.values.spacing ?? 0}px`,
         textDecoration: [currentStyle.values.underline ? "underline" : "", currentStyle.values.strikeout ? "line-through" : ""].filter(Boolean).join(" ") || "none",
-      });
-      if (cueRules[1]?.style) Object.assign(cueRules[1].style, {
-        color: currentStyle.fontColor, fontSize: `${(size * SOURCE_FONT_SCALE).toFixed(2)}px`,
-      });
-      if (cueRules[2]?.style) Object.assign(cueRules[2].style, { color: currentStyle.fontColor, fontSize: `${size.toFixed(2)}px` });
+      };
+    }
+
+    function applyNativeStyle(primaryStyle: CaptionsStyle, primaryLayout: CaptionsNativeLayout,
+      secondaryStyle: CaptionsStyle, secondaryLayout: CaptionsNativeLayout) {
+      ensureCueRules();
+      if (cueRules[0]?.style) Object.assign(cueRules[0].style, nativeCuePaint(primaryStyle, primaryLayout));
+      if (cueRules[1]?.style) Object.assign(cueRules[1].style, nativeCuePaint(secondaryStyle, secondaryLayout));
+      if (cueRules[2]?.style) Object.assign(cueRules[2].style, nativeCuePaint(primaryStyle, primaryLayout));
     }
 
     function revokePending(url: string) {
@@ -984,15 +1040,21 @@ interface CaptionsGlobalApi {
       }
       if (!globalThis.Blob || !globalThis.URL?.createObjectURL) return false;
       const mode = dataMode(data);
-      const layout = nativeLayout(currentStyle, mode, pictureBounds());
+      const picture = pictureBounds();
+      const layout = nativeLayout(currentStyle, picture);
+      const secondaryStyle = style(data.settings, true);
+      const secondaryLayout = nativeLayout(secondaryStyle, picture);
       const inputs = [data.segments?.length ? data.segments : null,
         data.translation_cues?.length ? data.translation_cues : null, data.layout];
       const key = JSON.stringify([data.id, data.revision ?? data.current_subtitle_revision ?? 0,
-        mode, currentStyle.format, currentStyle.values, layout.maxEm.toFixed(2), layout.maxLines,
+        mode, currentStyle.format, currentStyle.values, secondaryStyle.values, layout.maxEm.toFixed(2), layout.maxLines,
+        secondaryLayout.maxEm.toFixed(2), secondaryLayout.maxLines,
         (layout.fontSize / layout.height).toFixed(4), Object.values(layout.viewport).map((value) => value.toFixed(3))]);
       const useNative = currentStyle.format === "vtt" || nativeFullscreen();
       if (key !== trackKey || inputs.some((value, index) => value !== trackInputs[index])) {
-        const nextUrl = globalThis.URL.createObjectURL(new globalThis.Blob([nativePayload(data, currentStyle, layout)], { type: "text/vtt;charset=utf-8" }));
+        const nextUrl = globalThis.URL.createObjectURL(new globalThis.Blob([
+          nativePayload(data, currentStyle, layout, secondaryStyle, secondaryLayout),
+        ], { type: "text/vtt;charset=utf-8" }));
         const previous = trackUrl;
         // Hidden, rather than disabled, preloads ASS's fallback before a user
         // enters a native VIDEO fullscreen where its sibling overlay is absent.
@@ -1003,53 +1065,104 @@ interface CaptionsGlobalApi {
         trackInputs = inputs;
         if (previous) pendingUrls.set(previous, globalThis.setTimeout(() => revokePending(previous), 1500));
       }
-      applyNativeStyle(currentStyle, layout);
+      applyNativeStyle(currentStyle, layout, secondaryStyle, secondaryLayout);
       track.track.mode = mode === "none" ? "disabled" : useNative ? "showing" : "hidden";
       return useNative;
     }
 
-    function applyOverlayStyle(currentStyle: CaptionsStyle, mode: CaptionsDisplayMode) {
+    function overlayVertical(style: CaptionsStyle): number {
+      return Math.max(0, Math.min(overlayBounds!.height * 0.2, style.marginVertical * overlayBounds!.scale));
+    }
+
+    function applyOverlayStyle(primaryStyle: CaptionsStyle, secondaryStyle: CaptionsStyle, mode: CaptionsDisplayMode) {
       const picture = pictureBounds();
-      const key = JSON.stringify([currentStyle.values, mode, picture]);
+      const key = JSON.stringify([primaryStyle.values, secondaryStyle.values, mode, picture]);
       if (key === overlayKey) return;
       overlayKey = key;
       const scale = picture.scale;
-      const inset = Math.min(Math.min(picture.width, picture.height) * 0.025,
-        Math.max(2, (currentStyle.outline + currentStyle.shadow * 2) * scale));
-      const left = Math.max(inset, Math.min(picture.width * 0.2, currentStyle.marginLeft * scale));
-      const right = Math.max(inset, Math.min(picture.width * 0.2, currentStyle.marginRight * scale));
-      const vertical = Math.max(inset, Math.min(picture.height * 0.2, currentStyle.marginVertical * scale));
-      overlayBounds = { width: picture.width - left - right, height: picture.height - vertical * 2, scale };
-      const fontSize = Math.max(1, Math.min(Math.max(12, currentStyle.fontSize * 1.9 * scale),
-        overlayBounds.height * 0.2, overlayBounds.width * 0.25));
-      const paddingX = Math.min(9, overlayBounds.width * 0.03);
-      const paddingY = Math.min(3, overlayBounds.height * 0.02);
-      overlay.classList.remove("position-top", "position-middle", "align-left", "align-right");
-      if (currentStyle.position === "top") overlay.classList.add("position-top");
-      if (currentStyle.position === "middle") overlay.classList.add("position-middle");
-      if (currentStyle.horizontal === 0) overlay.classList.add("align-left");
-      if (currentStyle.horizontal === 2) overlay.classList.add("align-right");
-      overlay.classList.toggle("caption-outline", currentStyle.borderStyle === "outline");
+      overlayBounds = { width: picture.width, height: picture.height, scale };
+      overlay.classList.toggle("position-top", primaryStyle.position === "top");
+      overlay.classList.toggle("position-middle", primaryStyle.position === "middle");
+      overlay.classList.toggle("align-left", primaryStyle.horizontal === 0);
+      overlay.classList.toggle("align-right", primaryStyle.horizontal === 2);
+      overlay.classList.toggle("caption-outline", primaryStyle.borderStyle === "outline" || secondaryStyle.borderStyle === "outline");
       Object.assign(overlay.style, {
-        left: `${picture.left + left}px`, top: `${picture.top + vertical}px`,
-        width: `${overlayBounds.width}px`, height: `${overlayBounds.height}px`, right: "auto", bottom: "auto",
-        gap: `${Math.min(4, overlayBounds.height * 0.02)}px`, transform: "none", transformOrigin: "0 0",
+        display: "block", left: `${picture.left}px`, top: `${picture.top}px`,
+        width: `${picture.width}px`, height: `${picture.height}px`, right: "auto", bottom: "auto",
+        gap: "0", transform: "none", transformOrigin: "0 0",
       });
-      for (const line of [source, translation]) Object.assign(line.style, {
-        fontSize: `${line === source && mode !== "translated" ? fontSize * SOURCE_FONT_SCALE : fontSize}px`,
-        fontFamily: fontStack(currentStyle.values.font_family), fontWeight: currentStyle.values.bold ? "700" : "400",
-        fontStyle: currentStyle.values.italic ? "italic" : "normal", color: currentStyle.fontColor,
-        backgroundColor: currentStyle.borderStyle === "outline" ? "transparent" : currentStyle.background,
-        webkitTextStroke: currentStyle.outline && currentStyle.borderStyle === "outline"
-          ? `${currentStyle.outline * scale}px ${currentStyle.values.outline_color || "#000000"}` : "0 transparent",
-        textShadow: currentStyle.shadow ? `0 ${currentStyle.shadow * scale}px ${Math.max(1, currentStyle.shadow * scale)}px ${currentStyle.values.outline_color || "#000000"}` : "none",
-        padding: currentStyle.borderStyle === "outline" ? "0" : `${paddingY}px ${paddingX}px`, letterSpacing: `${currentStyle.values.spacing ?? 0}px`,
-        transform: `scale(${(currentStyle.values.scale_x ?? 100) / 100}, ${(currentStyle.values.scale_y ?? 100) / 100}) rotate(${currentStyle.values.rotation ?? 0}deg)`,
-        textDecoration: [currentStyle.values.underline ? "underline" : "", currentStyle.values.strikeout ? "line-through" : ""].filter(Boolean).join(" ") || "none",
-      });
+      const languages: Array<[HTMLElement, CaptionsStyle]> = [
+        [source, mode === "translated" ? primaryStyle : secondaryStyle],
+        [translation, primaryStyle],
+      ];
+      for (const [line, currentStyle] of languages) {
+        const left = Math.max(0, Math.min(picture.width * 0.2, currentStyle.marginLeft * scale));
+        const right = Math.max(0, Math.min(picture.width * 0.2, currentStyle.marginRight * scale));
+        const vertical = overlayVertical(currentStyle);
+        const width = Math.max(1, picture.width - left - right);
+        const fontSize = Math.max(1, Math.min(Math.max(12, currentStyle.fontSize * 1.9 * scale),
+          (picture.height - vertical * 2) * 0.2, width * 0.25));
+        const paddingX = Math.min(9, width * 0.03);
+        const paddingY = Math.min(3, picture.height * 0.02);
+        const outlineColor = COLOUR.test(currentStyle.values.outline_color) ? currentStyle.values.outline_color : "#000000";
+        const verticalPosition = currentStyle.position === "top"
+          ? { top: `${vertical}px`, bottom: "auto", translate: "" }
+          : currentStyle.position === "middle"
+            ? { top: "50%", bottom: "auto", translate: "translateY(-50%) " }
+            : { top: "auto", bottom: `calc(${vertical}px + var(--caption-controls-offset, 0px))`, translate: "" };
+        line.setAttribute("data-caption-position", currentStyle.position);
+        Object.assign(line.style, {
+          position: "absolute", display: "block", boxSizing: "border-box", left: `${left}px`, right: `${right}px`,
+          width: "auto", maxWidth: `${width}px`, top: verticalPosition.top, bottom: verticalPosition.bottom,
+          textAlign: currentStyle.horizontal === 0 ? "left" : currentStyle.horizontal === 1 ? "center" : "right",
+          fontSize: `${fontSize}px`, fontFamily: fontStack(currentStyle.values.font_family),
+          fontWeight: currentStyle.values.bold ? "700" : "400", fontStyle: currentStyle.values.italic ? "italic" : "normal",
+          color: currentStyle.fontColor, backgroundColor: currentStyle.borderStyle === "outline" ? "transparent" : currentStyle.background,
+          webkitTextStroke: currentStyle.outline && currentStyle.borderStyle === "outline"
+            ? `${currentStyle.outline * scale}px ${outlineColor}` : "0 transparent",
+          textShadow: currentStyle.shadow ? `0 ${currentStyle.shadow * scale}px ${Math.max(1, currentStyle.shadow * scale)}px ${outlineColor}` : "none",
+          padding: currentStyle.borderStyle === "outline" ? "0" : `${paddingY}px ${paddingX}px`,
+          letterSpacing: `${currentStyle.values.spacing ?? 0}px`,
+          transform: `${verticalPosition.translate}scale(${(currentStyle.values.scale_x ?? 100) / 100}, ${(currentStyle.values.scale_y ?? 100) / 100}) rotate(${currentStyle.values.rotation ?? 0}deg)`,
+          textDecoration: [currentStyle.values.underline ? "underline" : "", currentStyle.values.strikeout ? "line-through" : ""].filter(Boolean).join(" ") || "none",
+          transition: "",
+        });
+      }
     }
 
-    function fitOverlay(currentStyle: CaptionsStyle): number | undefined {
+    function stackOverlay(primaryStyle: CaptionsStyle, secondaryStyle: CaptionsStyle, mode: CaptionsDisplayMode) {
+      if (mode !== "bilingual" || source.hidden || translation.hidden || primaryStyle.position !== secondaryStyle.position) return;
+      source.style.transition = "none";
+      translation.style.transition = "none";
+      overlay.style.transform = "none";
+      const frame = overlay.getBoundingClientRect?.();
+      if (!frame?.height || !overlayBounds) return;
+      const cssScaleY = frame.height / overlayBounds.height;
+      const translationHeight = translation.getBoundingClientRect().height / cssScaleY;
+      const sourceHeight = source.getBoundingClientRect().height / cssScaleY;
+      const gap = Math.min(4, overlayBounds.height * 0.02);
+      if (primaryStyle.position === "top") {
+        const top = overlayVertical(primaryStyle);
+        translation.style.top = `${top}px`;
+        translation.style.bottom = "auto";
+        source.style.top = `${Math.max(overlayVertical(secondaryStyle), top + translationHeight + gap)}px`;
+        source.style.bottom = "auto";
+      } else if (primaryStyle.position === "middle") {
+        const totalHeight = translationHeight + sourceHeight + gap;
+        translation.style.top = `calc(50% - ${totalHeight / 2}px)`;
+        translation.style.bottom = "auto";
+        source.style.top = `calc(50% + ${(translationHeight + gap - sourceHeight) / 2}px)`;
+        source.style.bottom = "auto";
+      } else {
+        const bottom = Math.max(overlayVertical(secondaryStyle) + sourceHeight + gap, overlayVertical(primaryStyle));
+        translation.style.top = "auto";
+        translation.style.bottom = `calc(${bottom}px + var(--caption-controls-offset, 0px))`;
+        source.style.top = "auto";
+        source.style.bottom = `calc(${overlayVertical(secondaryStyle)}px + var(--caption-controls-offset, 0px))`;
+      }
+    }
+
+    function fitOverlay(primaryStyle: CaptionsStyle, secondaryStyle: CaptionsStyle, mode: CaptionsDisplayMode): number | undefined {
       // Measure painted text, not just the flex boxes: inline ASS sizes and
       // transforms can extend beyond their wrapping boxes in either direction.
       overlay.style.transform = "none";
@@ -1057,21 +1170,22 @@ interface CaptionsGlobalApi {
       if (!frame?.width || !frame.height) return;
       const cssScaleX = frame.width / overlayBounds!.width;
       const cssScaleY = frame.height / overlayBounds!.height;
-      // DOM rectangles omit strokes and shadows, including their transforms.
-      const stroke = currentStyle.borderStyle === "outline" ? currentStyle.outline * overlayBounds!.scale : 0;
-      const shadow = currentStyle.shadow * overlayBounds!.scale;
-      const effects = stroke + (shadow ? shadow + 2 * Math.max(1, shadow) : 0);
-      const rotation = (currentStyle.values.rotation || 0) * Math.PI / 180;
-      const effectScale = Math.max(currentStyle.values.scale_x ?? 100, currentStyle.values.scale_y ?? 100) / 100
-        * (Math.abs(Math.cos(rotation)) + Math.abs(Math.sin(rotation)));
-      const outsetX = effects * effectScale * cssScaleX;
-      const outsetY = effects * effectScale * cssScaleY;
       const rects: Array<{ left: number; top: number; right: number; bottom: number }> = [];
-      const include = (rect: DOMRect | undefined) => {
-        if (rect?.width && rect.height) rects.push({ left: rect.left - outsetX, top: rect.top - outsetY,
-          right: rect.left + rect.width + outsetX, bottom: rect.top + rect.height + outsetY });
-      };
       for (const element of [source, translation].filter((node) => !node.hidden)) {
+        const currentStyle = element === source && mode !== "translated" ? secondaryStyle : primaryStyle;
+        // DOM rectangles omit strokes and shadows, including their transforms.
+        const stroke = currentStyle.borderStyle === "outline" ? currentStyle.outline * overlayBounds!.scale : 0;
+        const shadow = currentStyle.shadow * overlayBounds!.scale;
+        const effects = stroke + (shadow ? shadow + 2 * Math.max(1, shadow) : 0);
+        const rotation = (currentStyle.values.rotation || 0) * Math.PI / 180;
+        const effectScale = Math.max(currentStyle.values.scale_x ?? 100, currentStyle.values.scale_y ?? 100) / 100
+          * (Math.abs(Math.cos(rotation)) + Math.abs(Math.sin(rotation)));
+        const outsetX = effects * effectScale * cssScaleX;
+        const outsetY = effects * effectScale * cssScaleY;
+        const include = (rect: DOMRect | undefined) => {
+          if (rect?.width && rect.height) rects.push({ left: rect.left - outsetX, top: rect.top - outsetY,
+            right: rect.left + rect.width + outsetX, bottom: rect.top + rect.height + outsetY });
+        };
         include(element.getBoundingClientRect?.());
         const range = doc.createRange?.();
         if (range) {
@@ -1083,13 +1197,17 @@ interface CaptionsGlobalApi {
       if (!rects.length) return;
       const left = Math.min(...rects.map((rect) => rect.left));
       const top = Math.min(...rects.map((rect) => rect.top));
-      const width = Math.max(...rects.map((rect) => rect.right ?? rect.left + (rect as DOMRect).width)) - left;
-      const height = Math.max(...rects.map((rect) => rect.bottom ?? rect.top + (rect as DOMRect).height)) - top;
+      const width = Math.max(...rects.map((rect) => rect.right)) - left;
+      const height = Math.max(...rects.map((rect) => rect.bottom)) - top;
       if (![left, top, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return;
-      const scale = Math.min(1, frame.width / width, frame.height / height);
-      const x = (frame.width - width * scale) * currentStyle.horizontal / 2 - (left - frame.left) * scale;
-      const alignment = currentStyle.position === "top" ? 0 : currentStyle.position === "middle" ? 0.5 : 1;
-      const y = (frame.height - height * scale) * alignment - (top - frame.top) * scale;
+      const inset = Math.min(4, frame.width / 2, frame.height / 2);
+      const availableWidth = Math.max(1, frame.width - inset * 2);
+      const availableHeight = Math.max(1, frame.height - inset * 2);
+      const scale = Math.min(1, availableWidth / width, availableHeight / height);
+      const anchorStyle = !translation.hidden || mode === "translated" ? primaryStyle : secondaryStyle;
+      const x = inset + (availableWidth - width * scale) * anchorStyle.horizontal / 2 - (left - frame.left) * scale;
+      const alignment = anchorStyle.position === "top" ? 0 : anchorStyle.position === "middle" ? 0.5 : 1;
+      const y = inset + (availableHeight - height * scale) * alignment - (top - frame.top) * scale;
       overlay.style.transform = `translate(${x / cssScaleX}px, ${y / cssScaleY}px) scale(${scale})`;
       return scale;
     }
@@ -1123,7 +1241,7 @@ interface CaptionsGlobalApi {
       const raw = String(text ?? "");
       if (!raw) return [""];
       const picture = pictureBounds();
-      const width = overlayBounds?.width || picture.width * 0.82;
+      const width = Number.parseFloat(element?.style?.maxWidth) || overlayBounds?.width || picture.width * 0.82;
       const height = overlayBounds?.height || picture.height * 0.8;
       const fontPx = Math.max(1, Number.parseFloat(element?.style?.fontSize) || 22);
       const bilingual = dataMode(getData()) === "bilingual";
@@ -1135,7 +1253,8 @@ interface CaptionsGlobalApi {
         / (fontPx * 1.45 * (1 + otherLanguage)))));
       const spacing = Math.max(0, Number.parseFloat(element?.style?.letterSpacing) || 0);
       const maxEm = Math.max(0.1, (width - paddingX * 2) / (fontPx + spacing * 2) * 0.9);
-      const currentStyle = style();
+      const data = getData();
+      const currentStyle = style(data?.settings, element === source && dataMode(data) !== "translated");
       const protectInline = currentStyle.format === "ass" && currentStyle.values.inline_font_scale;
       const key = `${maxEm.toFixed(2)}\u0000${maxLines}\u0000${protectInline}\u0000${raw}`;
       if (paginationCache.has(key)) return paginationCache.get(key)!;
@@ -1242,8 +1361,10 @@ interface CaptionsGlobalApi {
         return;
       }
       const currentStyle = style(data.settings);
+      const secondaryStyle = style(data.settings, true);
       const mode = dataMode(data);
-      applyOverlayStyle(currentStyle, mode);
+      const sourceStyle = mode === "translated" ? currentStyle : secondaryStyle;
+      applyOverlayStyle(currentStyle, secondaryStyle, mode);
       const info = presentation();
       const nextPresentationKey = JSON.stringify(info);
       if (nextPresentationKey !== presentationKey) {
@@ -1264,7 +1385,7 @@ interface CaptionsGlobalApi {
       const renderText = (paginateApproved = false): [string, string] => {
         const sourceText = renderLines(source, translatedOnly ? snapshot.translatedLines : snapshot.sourceLines,
           translatedOnly ? snapshot.translatedApproved : snapshot.sourceApproved,
-          translatedOnly ? snapshot.translationTiming : snapshot.sourceTiming, milliseconds, currentStyle, paginateApproved);
+          translatedOnly ? snapshot.translationTiming : snapshot.sourceTiming, milliseconds, sourceStyle, paginateApproved);
         const translationText = renderLines(translation, snapshot.translatedLines, snapshot.translatedApproved,
           snapshot.translationTiming, milliseconds, currentStyle, paginateApproved);
         translation.hidden = mode !== "bilingual" || translation.hidden;
@@ -1272,11 +1393,15 @@ interface CaptionsGlobalApi {
       };
       let painted = renderText();
       overlay.hidden = source.hidden && translation.hidden;
-      if (!overlay.hidden && fitOverlay(currentStyle)! < 0.75 && (snapshot.sourceApproved || snapshot.translatedApproved)) {
-        // Keep approved breaks unless fitting would make them hard to read.
-        // Pagination changes playback only, never the saved layout or snapshot.
-        painted = renderText(true);
-        fitOverlay(currentStyle);
+      if (!overlay.hidden) {
+        stackOverlay(currentStyle, secondaryStyle, mode);
+        if (fitOverlay(currentStyle, secondaryStyle, mode)! < 0.75 && (snapshot.sourceApproved || snapshot.translatedApproved)) {
+          // Keep approved breaks unless fitting would make them hard to read.
+          // Pagination changes playback only, never the saved layout or snapshot.
+          painted = renderText(true);
+          stackOverlay(currentStyle, secondaryStyle, mode);
+          fitOverlay(currentStyle, secondaryStyle, mode);
+        }
       }
       // Only plain content paginates over time; approved layouts repaint fully.
       cacheTick(!snapshot.sourceApproved && !snapshot.translatedApproved ? painted : null);
@@ -1329,7 +1454,13 @@ interface CaptionsGlobalApi {
       setData(data: CaptionsData | CaptionsDataProvider | null | undefined) { dataSource = data; apply(); },
       invalidate() { trackKey = ""; overlayKey = ""; tickCache = null; paginationCache.clear(); },
       snapshot: (milliseconds = player.currentTime * 1000) => selectCaption(getData(), milliseconds),
-      nativePayload: () => nativePayload(getData(), style(), nativeLayout(style(), dataMode(getData()), pictureBounds())),
+      nativePayload: () => {
+        const picture = pictureBounds();
+        const primaryStyle = style();
+        const secondaryStyle = style(undefined, true);
+        return nativePayload(getData(), primaryStyle, nativeLayout(primaryStyle, picture), secondaryStyle,
+          nativeLayout(secondaryStyle, picture));
+      },
       syncNativeTrack, pages,
       destroy() {
         if (destroyed) return;

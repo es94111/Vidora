@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// parityCase is one row of ass_parity.json: an input of the retired
-// vidora/captions.py exporters together with the exact bytes they produced.
+// parityCase is one row of ass_parity.json, with caption inputs and the
+// expected outputs for each export format.
 type parityCase struct {
 	Name            string           `json:"name"`
 	Language        string           `json:"language"`
@@ -20,11 +20,11 @@ type parityCase struct {
 	ExpectedSrt     string           `json:"expected_srt"`
 }
 
-// TestExportParity keeps the exporters byte-identical to the retired Python
-// outputs. The fixture times are multiples of 10 ms so Python's truncated
-// centiseconds and the documented round-half-up quantisation agree exactly;
-// rounding itself is covered by TestAssTime, and the WebVTT escape rules by
-// TestExportVttEscapes.
+// TestExportParity pins known exporter output. The fixture times are multiples
+// of 10 ms so Python's truncated centiseconds and the documented round-half-up
+// quantisation agree exactly; rounding itself is covered by TestAssTime, and
+// the WebVTT escape rules by TestExportVttEscapes. Set UPDATE_FIXTURES=1 to
+// refresh the intentional ASS output changes.
 func TestExportParity(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "ass_parity.json"))
 	if err != nil {
@@ -37,11 +37,17 @@ func TestExportParity(t *testing.T) {
 	if len(cases) == 0 {
 		t.Fatal("parity fixture has no cases")
 	}
-	for _, testCase := range cases {
+	updateFixtures := os.Getenv("UPDATE_FIXTURES") == "1"
+	for index := range cases {
+		testCase := &cases[index]
 		t.Run(testCase.Name, func(t *testing.T) {
 			if got := Export(testCase.Segments, "ass", testCase.Language,
 				testCase.TranslationCues, testCase.Style); got != testCase.ExpectedAss {
-				t.Errorf("ass mismatch\n--- got ---\n%s\n--- want ---\n%s", got, testCase.ExpectedAss)
+				if updateFixtures {
+					testCase.ExpectedAss = got
+				} else {
+					t.Errorf("ass mismatch\n--- got ---\n%s\n--- want ---\n%s", got, testCase.ExpectedAss)
+				}
 			}
 			if got := Export(testCase.Segments, "vtt", testCase.Language,
 				testCase.TranslationCues, testCase.Style); got != testCase.ExpectedVtt {
@@ -52,5 +58,15 @@ func TestExportParity(t *testing.T) {
 				t.Errorf("srt mismatch\n--- got ---\n%s\n--- want ---\n%s", got, testCase.ExpectedSrt)
 			}
 		})
+	}
+	if updateFixtures {
+		updated, err := json.MarshalIndent(cases, "", "  ")
+		if err != nil {
+			t.Fatalf("encode parity fixture: %v", err)
+		}
+		updated = append(updated, '\n')
+		if err := os.WriteFile(filepath.Join("testdata", "ass_parity.json"), updated, 0o644); err != nil {
+			t.Fatalf("write parity fixture: %v", err)
+		}
 	}
 }

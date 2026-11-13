@@ -55,18 +55,23 @@ func TestAssColours(t *testing.T) {
 
 func TestAssStyleColumns(t *testing.T) {
 	// The default line cross-checks the parity fixture's style row.
-	defaults := assStyleColumns(cleanStyleValues(nil))
-	want := "Default,Arial,42,&H00FFFFFF,&H00FF0000,&H00000000,&H38271811," +
+	cleaned := cleanStyleValues(nil)
+	defaults := assStyleColumns(cleaned, false)
+	want := "Default,Arial,42,&H00FFFFFF,&H00FFFFFF,&H00000000,&H38271811," +
 		"0,0,0,0,100,100,0,0,3,1,0,2,60,60,55,1"
 	if got := assStyleLine(defaults); got != want {
-		t.Errorf("default style line\n got %q\nwant %q", got, want)
+		t.Errorf("default primary style line\n got %q\nwant %q", got, want)
+	}
+	secondary := assStyleColumns(cleaned, true)
+	if secondary["Name"] != "English" || secondary["Fontsize"] != 30 || secondary["PrimaryColour"] != "&H00FF0000" {
+		t.Errorf("default English style = %#v", secondary)
 	}
 
 	custom := assStyleColumns(cleanStyleValues(map[string]any{
 		"font_size": 15, "bold": true, "border_style": "outline",
 		"font_family": "Noto Sans TC, Bold{", "style_name": "標題,名{",
 		"background_opacity": 0,
-	}))
+	}), false)
 	if got := custom["Fontsize"]; got != 29 {
 		t.Errorf("Fontsize = %v, want 29 (round half up from 28.5)", got)
 	}
@@ -108,7 +113,7 @@ func TestLegacySettingsBlobs(t *testing.T) {
 	if got := style["margin_v"]; got != 55 {
 		t.Errorf("margin_v = %v, want the schema default", got)
 	}
-	columns := assStyleColumns(style)
+	columns := assStyleColumns(style, false)
 	if got := columns["Alignment"]; got != 8 {
 		t.Errorf("Alignment = %v, want 8", got)
 	}
@@ -130,7 +135,7 @@ func TestExportAssBraces(t *testing.T) {
 	}
 
 	segments[0]["source_text"] = "normal{\\fs40}large"
-	live := Export(segments, "ass", "original", nil, map[string]any{"inline_font_scale": true})
+	live := Export(segments, "ass", "original", nil, map[string]any{"secondary_inline_font_scale": true})
 	if !strings.Contains(live, `normal{\fs40}large`) {
 		t.Errorf("inline font sizes must stay live:\n%s", live)
 	}
@@ -139,14 +144,14 @@ func TestExportAssBraces(t *testing.T) {
 var assTimestamp = regexp.MustCompile(`^\d+:\d{2}:\d{2}\.\d{2}$`)
 
 // TestExportAssRoundTrip re-parses a generated document the way a consumer
-// splits it: fixed header, 23 style columns, and events split on their first
-// nine commas only, so commas inside the text survive.
+// splits it: fixed header, 23 columns per language style, and events split on
+// their first nine commas only, so commas inside text survive.
 func TestExportAssRoundTrip(t *testing.T) {
 	segments := []map[string]any{
 		{"start_ms": 1000, "end_ms": 2500, "source_text": "甲,乙,丙", "translated_text": "上\n下"},
 	}
 	rendered := Export(segments, "ass", "bilingual", nil,
-		map[string]any{"style_name": "MyStyle", "outline_width": 99})
+		map[string]any{"style_name": "MyStyle", "outline_width": 99, "secondary_font_size": 20})
 	for _, header := range []string{
 		"[Script Info]", "ScriptType: v4.00+", "WrapStyle: 2", "ScaledBorderAndShadow: yes",
 		"PlayResX: 1920", "PlayResY: 1080", "[V4+ Styles]", "[Events]", assEventsFormat,
@@ -155,36 +160,51 @@ func TestExportAssRoundTrip(t *testing.T) {
 			t.Errorf("missing %q in\n%s", header, rendered)
 		}
 	}
-	styleLine := ""
-	dialogue := ""
+	styleLines := []string{}
+	dialogues := []string{}
 	for _, line := range strings.Split(rendered, "\n") {
 		if strings.HasPrefix(line, "Style: ") {
-			styleLine = line
+			styleLines = append(styleLines, line)
 		}
 		if strings.HasPrefix(line, "Dialogue: ") {
-			dialogue = line
+			dialogues = append(dialogues, line)
 		}
 	}
-	if got := len(strings.Split(strings.TrimPrefix(styleLine, "Style: "), ",")); got != 23 {
-		t.Errorf("style line has %d columns, want 23", got)
+	if len(styleLines) != 2 {
+		t.Fatalf("got %d style lines, want Chinese and English styles:\n%s", len(styleLines), rendered)
 	}
-	if !strings.Contains(styleLine, ",3,6,0,2,") {
-		t.Errorf("the style line must carry BorderStyle, Outline, Shadow, Alignment: %q", styleLine)
+	for _, styleLine := range styleLines {
+		if got := len(strings.Split(strings.TrimPrefix(styleLine, "Style: "), ",")); got != 23 {
+			t.Errorf("style line has %d columns, want 23: %q", got, styleLine)
+		}
 	}
-	fields := strings.SplitN(strings.TrimPrefix(dialogue, "Dialogue: "), ",", 10)
-	if len(fields) != 10 {
-		t.Fatalf("dialogue splits into %d fields, want 10: %q", len(fields), dialogue)
+	if !strings.Contains(styleLines[0], "Style: MyStyle,") || !strings.Contains(styleLines[0], ",3,6,0,2,") {
+		t.Errorf("Chinese style name or outline is wrong: %q", styleLines[0])
 	}
-	if !assTimestamp.MatchString(fields[1]) || !assTimestamp.MatchString(fields[2]) {
-		t.Errorf("dialogue times %q / %q are not h:mm:ss.cc", fields[1], fields[2])
+	if !strings.Contains(styleLines[1], "Style: English,Arial,38,") {
+		t.Errorf("English style should use independent size and name: %q", styleLines[1])
 	}
-	if fields[3] != "MyStyle" || fields[8] != "" {
-		t.Errorf("dialogue style/effect columns wrong: %q", dialogue)
+	if len(dialogues) != 2 {
+		t.Fatalf("got %d dialogue lines, want separate Chinese and English cues:\n%s", len(dialogues), rendered)
 	}
-	if fields[9] != `甲,乙,丙\N上\N下` {
-		t.Errorf("text field = %q, want commas kept and newlines as \\N", fields[9])
-	}
-	if rebuilt := "Dialogue: " + strings.Join(fields, ","); rebuilt != dialogue {
-		t.Errorf("round trip changed the line:\n got %q\nwant %q", rebuilt, dialogue)
+	wantStyles := []string{"MyStyle", "English"}
+	wantText := []string{`上\N下`, `甲,乙,丙`}
+	for index, dialogue := range dialogues {
+		fields := strings.SplitN(strings.TrimPrefix(dialogue, "Dialogue: "), ",", 10)
+		if len(fields) != 10 {
+			t.Fatalf("dialogue splits into %d fields, want 10: %q", len(fields), dialogue)
+		}
+		if !assTimestamp.MatchString(fields[1]) || !assTimestamp.MatchString(fields[2]) {
+			t.Errorf("dialogue times %q / %q are not h:mm:ss.cc", fields[1], fields[2])
+		}
+		if fields[3] != wantStyles[index] || fields[8] != "" {
+			t.Errorf("dialogue style/effect columns wrong: %q", dialogue)
+		}
+		if fields[9] != wantText[index] {
+			t.Errorf("text field = %q, want %q", fields[9], wantText[index])
+		}
+		if rebuilt := "Dialogue: " + strings.Join(fields, ","); rebuilt != dialogue {
+			t.Errorf("round trip changed the line:\n got %q\nwant %q", rebuilt, dialogue)
+		}
 	}
 }

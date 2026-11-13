@@ -340,6 +340,19 @@ async function layoutChecks(schema: CaptionsLayoutSchema) {
       `${format}: subtitles should grow with the displayed picture`);
     sized.destroy(); checks.push(`${format} resolution-independent caption sizing and display resize`);
   }
+  const stacked = fixture({ width: 640, height: 360, source: "English secondary subtitle", translation: "中文主要字幕",
+    settings: { caption_alignment: 2, secondary_caption_alignment: 2, font_size: 36, secondary_font_size: 12 } });
+  await settle();
+  for (let alignment = 1; alignment <= 9; alignment += 1) {
+    stacked.data.settings.caption_alignment = alignment;
+    stacked.data.settings.secondary_caption_alignment = alignment;
+    stacked.engine.apply();
+    const primaryBox = stacked.translation.getBoundingClientRect();
+    const secondaryBox = stacked.source.getBoundingClientRect();
+    require(primaryBox.bottom <= secondaryBox.top + 1,
+      `bilingual overlay captions with matching positions should stack without overlapping at ${alignment} (primary ${primaryBox.top}-${primaryBox.bottom}, secondary ${secondaryBox.top}-${secondaryBox.bottom})`);
+  }
+  stacked.destroy(); checks.push("independently styled bilingual overlays remain stacked at all positions");
   const view = fixture({ width: 640, height: 640, approved: true });
   view.intrinsic(1080, 1920); view.bounded("metadata aspect change");
   view.container.style.width = "200px"; view.container.style.height = "120px";
@@ -357,11 +370,30 @@ async function layoutChecks(schema: CaptionsLayoutSchema) {
   require(cues[0].startTime === 0 && cues.at(-1)!.endTime === 45, "native paging should retain cue timing bounds");
   for (let index = 0; index < cues.length; index += 1) {
     const cue = cues[index];
-    require(cue.endTime > cue.startTime && cue.startTime >= (cues[index - 1]?.endTime || 0), "native pages should have ordered, positive durations");
-    require(cue.snapToLines === false && (cue.line as number) >= 0 && (cue.line as number) < 70,
-      "native captions reserve height above the bottom edge, including players without line-align support");
+    require(cue.endTime > cue.startTime && cue.startTime >= (cues[index - 1]?.startTime || 0),
+      "independently styled native cues should be ordered and have positive durations");
+    require(cue.snapToLines === false && (cue.line as number) >= 0 && (cue.line as number) < 100,
+      "native caption anchors stay within the video viewport, including players without line-align support");
     require(cue.getCueAsHTML().textContent!.split("\n").length <= 4, "each bilingual native cue should have a bounded line count");
   }
+  const pairedTranslation = cues.find((cue) => cue.text.includes("<c.translation>"));
+  const pairedSource = pairedTranslation && cues.find((cue) => cue.text.includes("<c.source>")
+    && cue.startTime === pairedTranslation.startTime && cue.endTime === pairedTranslation.endTime);
+  require(Boolean(pairedTranslation && pairedSource), "native bilingual cues should retain matching independent timing");
+  const engineId = native.player.getAttribute("data-vidora-caption-engine")!;
+  const nativeRule = (role: string) => Array.from(document.styleSheets).flatMap((sheet) => Array.from(sheet.cssRules))
+    .find((rule) => (rule as CSSStyleRule).selectorText?.includes(engineId)
+      && (rule as CSSStyleRule).selectorText.endsWith(`::cue(.${role})`)) as CSSStyleRule | undefined;
+  const translationStyle = nativeRule("translation");
+  const sourceStyle = nativeRule("source");
+  require(Boolean(translationStyle && sourceStyle), "native cues should retain language-specific style rules");
+  const cueHeight = (cue: VTTCue, rule: CSSStyleRule) => Math.min(100,
+    (cue.getCueAsHTML().textContent!.split("\n").length * 1.5 + 0.3)
+      * parseFloat(rule.style.fontSize) / native.picture().height * 100);
+  const gap = Math.min(4, native.picture().height * 0.02) / native.picture().height * 100;
+  require((pairedTranslation!.line as number) + cueHeight(pairedTranslation!, translationStyle!) + gap
+    <= (pairedSource!.line as number) + 0.1,
+  "native bilingual captions with matching positions should stack without overlapping");
   checks.push("real WebVTT parser, timing, line limits and compatible bottom placement");
   const canvas = document.createElement("canvas");
   canvas.width = 1920; canvas.height = 1080;

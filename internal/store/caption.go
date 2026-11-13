@@ -51,9 +51,9 @@ func colourField(key, value string) captionField {
 	return captionField{Key: key, Type: "colour", Text: value}
 }
 
-// CaptionStyleSchema lists every style field in the order the exporters read
-// them.
-var CaptionStyleSchema = []captionField{
+// baseCaptionStyleSchema lists the Chinese style fields; the exported schema
+// also carries an independent English style for the secondary subtitle.
+var baseCaptionStyleSchema = []captionField{
 	textField("font_family", "Arial", 64, true),
 	intField("font_size", 22, 12, 48),
 	boolField("bold", false),
@@ -79,6 +79,37 @@ var CaptionStyleSchema = []captionField{
 	textField("style_name", "Default", 32, true),
 	intField("encoding", 1, 0, 255),
 	boolField("inline_font_scale", false),
+}
+
+// CaptionStyleSchema defines every style field in the persisted settings blob.
+var CaptionStyleSchema = buildCaptionStyleSchema()
+
+func buildCaptionStyleSchema() []captionField {
+	fields := make([]captionField, 0, len(baseCaptionStyleSchema)*2-2)
+	for _, field := range baseCaptionStyleSchema {
+		if field.Key == "secondary_color" {
+			continue
+		}
+		fields = append(fields, field)
+	}
+	for _, field := range baseCaptionStyleSchema {
+		if field.Key == "font_color" || field.Key == "secondary_color" {
+			continue
+		}
+		field.Key = "secondary_" + field.Key
+		if field.Key == "secondary_font_size" {
+			field.Int = 16
+		}
+		if field.Key == "secondary_margin_v" {
+			field.Int = 85
+		}
+		if field.Key == "secondary_style_name" {
+			field.Text = "English"
+		}
+		fields = append(fields, field)
+	}
+	fields = append(fields, colourField("secondary_color", "#0000ff"))
+	return fields
 }
 
 // positionAlignmentDefault maps the pre-nine-grid “position“ choice onto an

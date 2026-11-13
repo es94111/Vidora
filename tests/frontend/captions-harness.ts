@@ -404,8 +404,8 @@ const descendants = (node: CaptionsHarnessElement): CaptionsHarnessElement[] => 
 
 await check("server schema and normalisation parity", () => {
   const { api } = environment();
-  assert.equal(schema.fields.length, 25);
-  assert.equal(schema.groups.length, 6);
+  assert.equal(schema.fields.length, 48);
+  assert.equal(schema.groups.length, 12);
   for (const { settings, expected } of normalisationCases) {
     assert.deepEqual(plain(api.normaliseValues(settings, schema)), expected, JSON.stringify(settings));
   }
@@ -483,7 +483,7 @@ await check("configurable controls and isolated instances", () => {
   const first = env.create(() => data, "shareLocal_", { onStyleInput: (values: CaptionsHarnessCaptionSettings) => changes.push(plain(values)) });
   const second = env.create(captionData(), "other_");
   first.engine.renderControls(); second.engine.renderControls();
-  assert.equal(first.panel.children.length, 6);
+  assert.equal(first.panel.children.length, 12);
   const inputs = descendants(first.panel).filter((node) => /^(INPUT|SELECT)$/.test(node.tagName));
   assert.deepEqual(inputs.map((node) => node.id).sort(), schema.fields.map((field) => `shareLocal_${field.key}`).sort());
   const font = inputs.find((node) => node.id === "shareLocal_font_size")!;
@@ -511,7 +511,14 @@ await check("ASS native fallback prepared before entry", async () => {
   assert.equal(view.overlay.hidden, false);
   assert.equal(view.source.textContent, "A: literal");
   assert.equal(view.translation.textContent, "B: literal");
-  assert.match(await env.blobs.get(prepared)!.text(), /<c.translation>B: literal<\/c>\n<c.source>A: literal<\/c>/);
+  const preparedVtt = await env.blobs.get(prepared)!.text();
+  const preparedCues = preparedVtt.split("\n\n").filter((block: string) => block.includes("<c."));
+  assert.ok(preparedCues.some((block: string) => block.includes("<c.translation>B: literal</c>")),
+    "the translated fallback uses its own native VTT cue");
+  assert.ok(preparedCues.some((block: string) => block.includes("<c.source>A: literal</c>")),
+    "the source fallback uses its own native VTT cue");
+  assert.ok(!preparedCues.some((block: string) => block.includes("<c.translation>") && block.includes("<c.source>")),
+    "independently styled fallback languages stay in separate VTT cues");
   view.player.dispatch("webkitbeginfullscreen");
   assert.equal(view.track.track.mode, "showing");
   assert.equal(view.overlay.hidden, true);
@@ -641,8 +648,8 @@ await check("safe CSSOM styling and literal caption text", () => {
   const base = env.styleSheet.cssRules[0].style;
   assert.equal(base.color, "#ffffff");
   assert.ok(!/[{};/*]/.test(base.fontFamily));
-  assert.ok(view.source.style.transform.includes("scale(0.1, 1)"));
-  assert.ok(view.source.style.transform.includes("rotate(180deg)"));
+  assert.ok(view.translation.style.transform.includes("scale(0.1, 1)"));
+  assert.ok(view.translation.style.transform.includes("rotate(180deg)"));
   assert.ok(Number.parseFloat(env.styleSheet.cssRules[1].style.fontSize) < Number.parseFloat(env.styleSheet.cssRules[2].style.fontSize));
   view.engine.destroy();
 });
@@ -654,7 +661,7 @@ await check("ASS inline font runs and honest native fallback", () => {
   const view = env.create(data);
   view.engine.apply();
   assert.equal(view.source.textContent, data.segments[0].source_text);
-  data.settings.inline_font_scale = true;
+  data.settings.secondary_inline_font_scale = true;
   view.engine.apply();
   assert.equal(view.source.textContent, "normallargebounded");
   assert.equal(view.source.children[1].className, "caption-inline-run");
@@ -745,24 +752,24 @@ await check("picture bounds exclude letterboxing and container offsets", () => {
   view.player.width = 640; view.player.height = 640;
   view.player.videoWidth = 1920; view.player.videoHeight = 1080;
   view.engine.apply();
-  assert.equal(view.overlay.style.left, "32px");
-  assert.equal(view.overlay.style.top, "192px");
-  assert.equal(view.overlay.style.width, "636px");
-  assert.equal(view.overlay.style.height, "356px");
+  assert.equal(view.overlay.style.left, "30px");
+  assert.equal(view.overlay.style.top, "190px");
+  assert.equal(view.overlay.style.width, "640px");
+  assert.equal(view.overlay.style.height, "360px");
   view.player.height = 360;
   view.player.videoWidth = 1080; view.player.videoHeight = 1920;
   view.player.dispatch("resize");
-  assert.equal(view.overlay.style.left, "250.75px");
-  assert.equal(view.overlay.style.top, "52px");
-  assert.equal(view.overlay.style.width, "198.5px");
-  assert.equal(view.overlay.style.height, "356px");
+  assert.equal(view.overlay.style.left, "248.75px");
+  assert.equal(view.overlay.style.top, "50px");
+  assert.equal(view.overlay.style.width, "202.5px");
+  assert.equal(view.overlay.style.height, "360px");
   view.player.computedStyle = { objectFit: "contain", objectPosition: "right top" };
   view.engine.apply();
-  assert.equal(view.overlay.style.left, "469.5px");
+  assert.equal(view.overlay.style.left, "467.5px");
   view.player.computedStyle = { objectFit: "cover", objectPosition: "50% 50%" };
   view.engine.apply();
-  assert.equal(view.overlay.style.left, "32px");
-  assert.equal(view.overlay.style.width, "636px");
+  assert.equal(view.overlay.style.left, "30px");
+  assert.equal(view.overlay.style.width, "640px");
   view.engine.destroy();
 });
 
@@ -853,7 +860,7 @@ await check("native long tokens wrap and page without dropping text", async () =
   view.player.dispatch("webkitbeginfullscreen");
   assert.equal(view.track.src, ready, "native fullscreen uses the already prepared bounded cues");
   assert.equal(view.track.track.mode, "showing");
-  data.settings.spacing = 12;
+  data.settings.secondary_spacing = 12;
   const spaced = [...view.engine.nativePayload().matchAll(/<c.source>([\s\S]*?)<\/c>/g)].map((match) => match[1]);
   assert.ok(spaced.length > parts.length, "letter spacing is included in the native width budget");
   assert.equal(spaced.join("").replace(/\n/g, ""), text);
@@ -880,6 +887,27 @@ await check("fonts and wrapper fullscreen refresh picture geometry", () => {
   assert.equal(env.frames.size, 0);
 });
 
+await check("player controls only lift bottom-positioned caption lines", () => {
+  const env = environment();
+  const data = captionData();
+  data.settings.caption_alignment = 8;
+  data.settings.secondary_caption_alignment = 2;
+  const view = env.create(data);
+  view.engine.apply();
+  assert.equal(view.source.getAttribute("data-caption-position"), "bottom");
+  assert.match(view.source.style.bottom, /^calc\([\d.]+px \+ var\(--caption-controls-offset, 0px\)\)$/);
+  assert.equal(view.translation.getAttribute("data-caption-position"), "top");
+  assert.equal(view.translation.style.bottom, "auto");
+  data.settings.caption_alignment = 5;
+  data.settings.secondary_caption_alignment = 8;
+  view.engine.apply();
+  assert.equal(view.source.getAttribute("data-caption-position"), "top");
+  assert.equal(view.source.style.bottom, "auto");
+  assert.equal(view.translation.getAttribute("data-caption-position"), "middle");
+  assert.equal(view.translation.style.bottom, "auto");
+  view.engine.destroy();
+});
+
 await check("approved CSS wraps without clipping or ellipsizing", () => {
   const css = readFileSync(new URL("../../static/captions.css", import.meta.url), "utf8");
   const approved = css.match(/\.caption-overlay>span\.approved-layout-lines\{([^}]*)\}/)![1];
@@ -890,6 +918,9 @@ await check("approved CSS wraps without clipping or ellipsizing", () => {
     assert.ok(!/overflow:hidden|text-overflow:ellipsis|line-clamp/.test(rule));
   }
   assert.match(css, /\.caption-overlay>span\{[^}]*box-sizing:border-box;[^}]*min-width:0;max-width:100%/);
+  assert.match(css, /\.player-wrap\.has-player-controls\{--caption-controls-offset:72px\}/);
+  assert.match(css, /\.player-wrap\.has-player-controls\.controls-hidden\{--caption-controls-offset:0px\}/);
+  assert.match(css, /\.player-wrap\.has-player-controls\{--caption-controls-offset:94px\}/);
 });
 
 console.log(`CAPTIONS_HARNESS_OK ${checks}`);

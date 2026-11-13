@@ -163,6 +163,7 @@ type SharingCanvasValueStub = string | number | Element | undefined;
 /** The 2-D canvas shim getContext returns. */
 interface SharingCanvasContextStub {
   fillStyle?: string;
+  font?: string;
   drawImage(...args: SharingCanvasValueStub[]): void;
   measureText(text: string): { width: number };
   fillText(text: string, ...args: SharingCanvasValueStub[]): void;
@@ -601,7 +602,7 @@ class Element {
     return {
       drawImage: (...args: SharingCanvasValueStub[]) => { if (this.tainted) throw new Error("Tainted canvas"); commands.push(["drawImage", ...args.slice(1)]); },
       measureText: (text: string) => ({ width: String(text).length * 10 }),
-      fillText(this: SharingCanvasContextStub, text: string, ...args: SharingCanvasValueStub[]) { commands.push(["fillText", text, ...args, this.fillStyle]); },
+      fillText(this: SharingCanvasContextStub, text: string, ...args: SharingCanvasValueStub[]) { commands.push(["fillText", text, ...args, this.fillStyle, this.font]); },
       fillRect: (...args: number[]) => commands.push(["fillRect", ...args]),
       strokeText: (...args: SharingCanvasValueStub[]) => commands.push(["strokeText", ...args]),
       save() {}, restore() {},
@@ -1701,8 +1702,8 @@ async function guestViewingControls() {
   }
   assert.equal(page.el("shareCaption_font_size").value, "30");
   assert.equal(page.el("shareCaption_font_color").value, "#ffef70");
-  assert.ok(Math.abs(Number.parseFloat(page.el("shareCaptionOverlay").style.top) - 55 / 3) < 0.001,
-    "shared captions scale their margin from the 1920×1080 style canvas to the 640×360 picture");
+  assert.ok(Math.abs(Number.parseFloat(page.el("shareCaptionTranslation").style.top) - 55 / 3) < 0.001,
+    "primary captions scale their margin from the 1920×1080 style canvas to the 640×360 picture");
   assert.equal(page.styleSheet.cssRules[0].style.color, "#ffef70");
   const key = (value: string, extra: SharingEventStub = {}) => page.document.dispatch("keydown", { key: value, target: video, ...extra });
   await key("9"); assert.equal(video.currentTime, 108);
@@ -2235,7 +2236,7 @@ async function guestCaptionDefaultsAndPreferences() {
   const server = guestServer({ caption });
   const page = await guest(server, { storage });
   const video = await readyVideo(page);
-  assert.equal(page.el("shareCaptionStylePanel").children.length, 6);
+  assert.equal(page.el("shareCaptionStylePanel").children.length, 12);
   const controls = page.el("shareCaptionStylePanel").querySelectorAll("input,select");
   assert.deepEqual(controls.map((control: Element) => control.id).sort(), captionSchema.fields.map((field: SharingCaptionFieldStub) => `shareCaption_${field.key}`).sort());
   assert.equal(page.el("shareCaption_font_size").value, "32", "Old global preferences never override an owner's new defaults");
@@ -2363,9 +2364,9 @@ async function guestCaptionPresentationAndCaptures() {
   const track = video.querySelector("track")!;
   assert.equal(track.track.mode, "hidden");
   assert.deepEqual(page.el("shareCaptionSource").children.map((line: Element) => line.textContent), ["A: literal", "  source"]);
-  const sourceSize = Number.parseFloat(page.el("shareCaptionSource").style.fontSize);
-  const translatedSize = Number.parseFloat(page.el("shareCaptionTranslation").style.fontSize);
-  assert.ok(Math.abs(sourceSize / translatedSize - 0.72) < 1e-9);
+  const defaults = page.context.VidoraCaptions.normaliseValues({}, captionSchema);
+  assert.equal(page.el("shareCaption_font_size").value, String(defaults.font_size));
+  assert.equal(page.el("shareCaption_secondary_font_size").value, String(defaults.secondary_font_size));
   const capture = async () => {
     const canvas = page.el("shareSnapshotCanvas"); canvas.canvasCommands = [];
     await page.fire("shareSnapshot");
@@ -2373,6 +2374,31 @@ async function guestCaptionPresentationAndCaptures() {
     return canvas.canvasCommands.filter(([action]: SharingCanvasValueStub[]) => action === "fillText").map((entry: SharingCanvasValueStub[]) => entry[1]);
   };
   assert.deepEqual(await capture(), ["B: 字面", "  翻譯", "A: literal", "  source"]);
+  page.el("shareCaption_font_color").value = "#ff0000"; await page.fire("shareCaption_font_color", "change");
+  page.el("shareCaption_font_size").value = "36"; await page.fire("shareCaption_font_size", "input");
+  page.el("shareCaption_secondary_color").value = "#0000ff"; await page.fire("shareCaption_secondary_color", "change");
+  page.el("shareCaption_secondary_font_size").value = "12"; await page.fire("shareCaption_secondary_font_size", "input");
+  assert.deepEqual(await capture(), ["B: 字面", "  翻譯", "A: literal", "  source"]);
+  const paintedRows = page.el("shareSnapshotCanvas").canvasCommands.filter(([action]: SharingCanvasValueStub[]) => action === "fillText");
+  assert.ok(paintedRows.slice(0, 2).every((row) => row.at(-2) === "#ff0000"), "Chinese captions use the primary color");
+  assert.ok(paintedRows.slice(2).every((row) => row.at(-2) === "#0000ff"), "English captions use the independent secondary color");
+  const paintedSize = (row: SharingCanvasValueStub[]) => Number(/([\d.]+)px/.exec(String(row.at(-1)))?.[1]);
+  assert.ok(paintedSize(paintedRows[0]) > paintedSize(paintedRows[2]), "The screenshot uses each language's independent font size");
+  const checkSnapshotStack = async (alignment: string) => {
+    for (const [key, value] of [["font_size", "22"], ["secondary_font_size", "18"], ["caption_alignment", alignment],
+      ["secondary_caption_alignment", alignment], ["margin_v", "55"], ["secondary_margin_v", "85"]]) {
+      page.el(`shareCaption_${key}`).value = value;
+      await page.fire(`shareCaption_${key}`, "change");
+    }
+    await capture();
+    const rows = page.el("shareSnapshotCanvas").canvasCommands.filter(([action]: SharingCanvasValueStub[]) => action === "fillText");
+    const main = rows.slice(0, 2);
+    const secondary = rows.slice(2);
+    const mainBottom = Number(main[1][3]) + paintedSize(main[1]) * 1.45;
+    assert.ok(mainBottom <= Number(secondary[0][3]) + 0.01,
+      `Snapshot subtitles overlap at alignment ${alignment}: ${mainBottom} > ${Number(secondary[0][3])}`);
+  };
+  for (const alignment of ["2", "8", "5"]) await checkSnapshotStack(alignment);
   page.el("shareCaptions").value = "translated"; await page.fire("shareCaptions", "change");
   assert.deepEqual(await capture(), ["B: 字面", "  翻譯"]);
   page.el("shareCaptions").value = "bilingual"; await page.fire("shareCaptions", "change");

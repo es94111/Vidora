@@ -1,8 +1,8 @@
 /**
  * CaptionSettings — C01/C02/C03/C07 (X19/X21) jsdom coverage.
  *
- * C02: the form is driven by the *server* schema fixture (the same 25-field
- * fixture the legacy captions harness used): every field renders with the
+ * C02: the form is driven by the *server* schema fixture shared with the
+ * legacy captions harness: every field renders with the
  * schema's range/max-length/choices/defaults and out-of-range values clamp
  * through the engine's `normaliseValues` — no front-end copy of the schema
  * survives (X19).
@@ -110,10 +110,10 @@ async function mountSettings(settingsOverrides: Record<string, unknown> | null =
 }
 
 describe("CaptionSettings — 伺服器 schema 驅動表單（C02, X19）", () => {
-  it("renders all 25 schema fields with schema ranges, lengths and choices", async () => {
+  it("renders all 48 bilingual schema fields with schema ranges, lengths and choices", async () => {
     const { wrapper } = await mountSettings();
-    expect(schema.fields).toHaveLength(25);
-    expect(schema.groups).toHaveLength(6);
+    expect(schema.fields).toHaveLength(48);
+    expect(schema.groups).toHaveLength(12);
     for (const field of schema.fields) {
       const input = wrapper.get(`#captionStyle_${field.key}`);
       if (field.type === "int") {
@@ -131,6 +131,8 @@ describe("CaptionSettings — 伺服器 schema 驅動表單（C02, X19）", () =
     // Groups/labels come from the schema (styleGroups), not a local copy.
     const groups = styleGroups(captionsApi().styleSchema({ fields: schema.fields, groups: schema.groups }));
     expect(groups.map((group) => group.group)).toEqual(schema.groups);
+    expect(groups.map((group) => group.label)).toContain("中文主要字幕・文字");
+    expect(groups.map((group) => group.label)).toContain("英文次要字幕・文字");
   });
 
   it("clamps out-of-range values through the engine normalisers (驗證錯誤全由 schema 來)", async () => {

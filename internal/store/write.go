@@ -487,7 +487,7 @@ func (s *Store) UpdateVideo(ctx context.Context, videoID string, values map[stri
 // shared schema so the stored value is exactly what the player and the export
 // receive.
 func (s *Store) UpdateSettings(ctx context.Context, videoID string, settings map[string]any, owner *string) (map[string]any, error) {
-	current, err := s.GetVideo(ctx, videoID, owner)
+	current, err := s.getVideo(ctx, videoID, owner, false)
 	if err == ErrNotFound {
 		return nil, ErrNotFound
 	}
@@ -526,16 +526,9 @@ func (s *Store) UpdateSettings(ctx context.Context, videoID string, settings map
 		merged["caption_format"] = "vtt"
 	}
 	merged["glossary"] = cleanGlossary(merged["glossary"])
-	// The remembered caption parameters only follow a save that actually
-	// changes them, so a glossary or playback-mode edit on an older video
-	// never steals the style memory of another video.
-	previous := map[string]any{}
-	if saved, ok := current["settings"].(map[string]any); ok {
-		for key, value := range saved {
-			previous[key] = value
-		}
-	}
-	remember := !equalCaptionDefaults(captionDefaultsPayload(previous), captionDefaultsPayload(merged))
+	// Build shared memory from its current value and only the caption fields
+	// explicitly patched; an older video's saved settings may be stale.
+	captionPatch := captionDefaultsPatch(settings)
 	ownerKey := textOf(current["owner"])
 	if owner != nil && *owner != "" {
 		ownerKey = *owner
@@ -548,10 +541,18 @@ func (s *Store) UpdateSettings(ctx context.Context, videoID string, settings map
 		if _, err := tx.Exec("UPDATE videos SET settings_json = ? WHERE id = ?", string(encoded), videoID); err != nil {
 			return err
 		}
-		if remember {
-			return rememberCaptionDefaultsTx(ctx, tx, ownerKey, captionDefaultsPayload(merged))
+		if len(captionPatch) == 0 || ownerKey == "" {
+			return nil
 		}
-		return nil
+		defaults, err := captionDefaultsForTx(ctx, tx, ownerKey)
+		if err != nil {
+			return err
+		}
+		payload := mergeCaptionDefaults(defaults, captionPatch)
+		if equalCaptionDefaults(captionDefaultsPayload(defaults), payload) {
+			return nil
+		}
+		return rememberCaptionDefaultsTx(ctx, tx, ownerKey, payload)
 	}); err != nil {
 		return nil, err
 	}
