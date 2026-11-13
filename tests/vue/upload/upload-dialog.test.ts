@@ -223,7 +223,7 @@ describe("features/upload/UploadDialog — legacy dialog copy and gates (F06)", 
     expect(wrapper.get("#urlImportTab").text()).toBe("影片網址");
     expect(wrapper.get("#fileUploadTab").text()).toBe("上傳檔案");
     expect(wrapper.get("#selectedFileName").text()).toBe("MP4、MOV、WebM 等格式");
-    expect(wrapper.get(".upload-limit-note").text()).toContain("檔案上限 2 GB，影片長度上限 3 小時。");
+    expect(wrapper.get(".upload-limit-note").text()).toContain("檔案上限 2 GB，影片長度不設上限。");
     expect(wrapper.get("#uploadVideoButton").text().trim()).toBe("上傳並開始處理");
     expect(wrapper.get("#cancelUrlImportButton").text()).toBe("取消");
   });

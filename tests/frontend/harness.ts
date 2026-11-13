@@ -945,7 +945,7 @@ function jsonPayloadFor(url: string, method = "GET", body = ""): HarnessJsonPayl
       ai_available: true, transcription_available: true, vision_available: false,
       web_search_available: false,
       max_upload_bytes: 2147483648, upload_chunk_bytes: 4194304,
-      max_duration_seconds: 10800,
+      max_duration_seconds: 0,
     };
   }
   if (path.endsWith("/api/videos/move-undos")) return { undos: [] };

@@ -358,7 +358,7 @@ function onRequestClose(): void {
         <select id="uploadFolderSelect" v-model="uploadFolderId" :disabled="taskActive">
           <option v-for="folder in folderOptions" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
         </select>
-        <p class="upload-limit-note">檔案上限 2 GB，影片長度上限 3 小時。若已設定 AI，完成後會接續轉錄、翻譯、摘要與小節生成。</p>
+        <p class="upload-limit-note">檔案上限 2 GB，影片長度不設上限。若已設定 AI，完成後會接續轉錄、翻譯、摘要與小節生成。</p>
         <div class="url-import-status" id="uploadStatus" role="status" :hidden="!statusText">{{ statusText }}</div>
         <button class="small-primary" id="uploadVideoButton" type="submit" :disabled="uploadDisabled">
           {{ uploadButtonLabel }}

@@ -36,7 +36,7 @@ const (
 	messageTranslateBusy         = "影片正在背景處理，請稍後再翻譯。"
 	messageRefetchBusy           = "影片正在背景處理，請完成後再重新取得。"
 	messageRefetchNoSource       = "這部影片沒有可重新取得的原始網址。"
-	messageRefetchNoFFprobe      = "重新取得影片需要 ffprobe 進行片長檢查。"
+	messageRefetchNoFFprobe      = "讀取重新取得的影片片長需要 ffprobe。"
 	messageEmbedBusy             = "影片正在背景處理，請完成後再建立內嵌字幕副本。"
 	messageEmbedNoFFmpeg         = "寫入字幕需要安裝 FFmpeg。"
 	messageCaptionsBadFormat     = "支援的字幕格式為 ASS、VTT、SRT 或 JSON。"
@@ -416,14 +416,14 @@ func (s *Server) apiRefetchVideo(w http.ResponseWriter, r *http.Request, videoID
 		s.writeError(w, http.StatusBadRequest, messageRefetchNoSource)
 		return
 	}
-	maxBytes, maxDurationMS := s.downloadLimits()
+	maxBytes := s.downloadLimitBytes()
 	dir, cleanup, err := s.jobTempDir("vidora-refetch-")
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, MessageInternal)
 		return
 	}
 	defer cleanup()
-	fetched, err := (&downloader.Fetcher{}).Download(ctx, sourceURL, dir, maxBytes, maxDurationMS)
+	fetched, err := (&downloader.Fetcher{}).Download(ctx, sourceURL, dir, maxBytes, 0)
 	if err != nil {
 		s.refetchFailure(w, err)
 		return
@@ -434,10 +434,6 @@ func (s *Server) apiRefetchVideo(w http.ResponseWriter, r *http.Request, videoID
 	}
 	if durationMS == 0 {
 		s.writeError(w, http.StatusServiceUnavailable, messageRefetchNoFFprobe)
-		return
-	}
-	if maxDurationMS > 0 && durationMS > maxDurationMS {
-		s.writeError(w, http.StatusRequestEntityTooLarge, "影片片長超過匯入上限（3 小時）。")
 		return
 	}
 	filename := safeFilename(fetched.Title) + filepath.Ext(fetched.Path)

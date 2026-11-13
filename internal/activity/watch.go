@@ -22,7 +22,7 @@ import (
 // only source of watch records, and every one of them re-checks authorization.
 
 const (
-	// MaxDurationSeconds bounds a single position/duration reading (7 days).
+	// MaxDurationSeconds bounds readings when the video's duration is unknown.
 	MaxDurationSeconds = 7 * 24 * 3600
 	// MaxSessionSeconds bounds how long one client session may stay open.
 	MaxSessionSeconds = 24 * 3600
@@ -169,7 +169,8 @@ func (s *Service) playable(ctx context.Context, db *sql.DB, videoID, owner strin
 // record is activity._record: validate, deduplicate, then append the event.
 func (s *Service) record(ctx context.Context, tx *sql.Tx, video watchVideo,
 	owner, scopeKey, shareRef string, payload map[string]any) (map[string]any, error) {
-	event, err := s.parseEvent(payload)
+	maxDuration := math.Max(MaxDurationSeconds, video.DurationS+math.Max(2, video.DurationS*0.01))
+	event, err := s.parseEvent(payload, maxDuration)
 	if err != nil {
 		return nil, err
 	}
@@ -300,7 +301,7 @@ func (s *Service) record(ctx context.Context, tx *sql.Tx, video watchVideo,
 }
 
 // parseEvent is activity._event: strict shape, range and clock validation.
-func (s *Service) parseEvent(payload map[string]any) (watchEvent, error) {
+func (s *Service) parseEvent(payload map[string]any, maxDuration float64) (watchEvent, error) {
 	if !watchShape(payload) {
 		return watchEvent{}, admin.New(400, "觀看事件欄位不正確。")
 	}
@@ -335,12 +336,12 @@ func (s *Service) parseEvent(payload map[string]any) (watchEvent, error) {
 		return watchEvent{}, admin.New(400, "觀看事件類型不正確。")
 	}
 	event.event = name
-	position, err := watchNumber(payload, "position", MaxDurationSeconds, false)
+	position, err := watchNumber(payload, "position", maxDuration, false)
 	if err != nil {
 		return watchEvent{}, err
 	}
 	event.position = position
-	duration, err := watchNumber(payload, "duration", MaxDurationSeconds, true)
+	duration, err := watchNumber(payload, "duration", maxDuration, true)
 	if err != nil {
 		return watchEvent{}, err
 	}

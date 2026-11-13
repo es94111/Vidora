@@ -110,7 +110,7 @@ Connection: close
 | `GET /api/auth/config` | — | `{enabled, ...}`（前端是否需要登入） | — | 公開 |
 | `GET /api/session` | — | `{authenticated, user?, guest, capabilities?, ...}` | — | 公開 |
 | `POST /auth/logout` | — | 200，清除 cookie | — | 登入（含訪客） |
-| `GET /api/session`／`/api/config` | — | 見 `_config`：`version`、`build_commit`、`ai_available`、`vision_available`、`transcription_available`、`google_search_available`、`web_search_available`、`search`、`max_upload_bytes`、`upload_chunk_bytes`、`max_duration_seconds`、`caption_style` | — | 登入 |
+| `GET /api/session`／`/api/config` | — | 見 `_config`：`version`、`build_commit`、`ai_available`、`vision_available`、`transcription_available`、`google_search_available`、`web_search_available`、`search`、`max_upload_bytes`、`upload_chunk_bytes`、`max_duration_seconds`（固定 `0`，表示不限制影片時長）、`caption_style` | — | 登入 |
 | `GET /api/user/sessions` | — | `{sessions: [...]}` | — | 公開（只回自己的） |
 | `POST /api/user/sessions/revoke-others` | — | `{revoked: N}` | — | 登入（含訪客） |
 | `DELETE /api/user/sessions/<32hex>` | — | 200／404 | 404 找不到該會話 | 登入（含訪客） |

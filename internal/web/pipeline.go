@@ -211,21 +211,15 @@ func (s *Server) jobVideo(ctx context.Context, job *jobs.Context, withSegments b
 	return s.store.GetVideo(ctx, job.VideoID, nil)
 }
 
-// downloadLimits are _download_limits.
-func (s *Server) downloadLimits() (int64, int64) {
+// downloadLimitBytes caps the size of URL imports and refetches.
+func (s *Server) downloadLimitBytes() int64 {
 	maxBytes := int64(2 * 1024 * 1024 * 1024)
 	if raw := strings.TrimSpace(s.environment["VIDORA_MAX_UPLOAD_BYTES"]); raw != "" {
 		if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil && parsed > 0 {
 			maxBytes = parsed
 		}
 	}
-	maxSeconds := int64(10800)
-	if raw := strings.TrimSpace(s.environment["VIDORA_MAX_DURATION_SECONDS"]); raw != "" {
-		if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil && parsed > 0 {
-			maxSeconds = parsed
-		}
-	}
-	return maxBytes, maxSeconds * 1000
+	return maxBytes
 }
 
 // jobTempDir creates the workspace a step works in and cleans it up.
@@ -263,7 +257,7 @@ func (s *Server) jobStepDownload(ctx context.Context, job *jobs.Context) error {
 	if checkpointBool(job, "download") {
 		return nil
 	}
-	maxBytes, maxDurationMS := s.downloadLimits()
+	maxBytes := s.downloadLimitBytes()
 	if err := report(ctx, job, "下載影片", progressOf(3), "開始從網址下載影片。"); err != nil {
 		return err
 	}
@@ -272,7 +266,7 @@ func (s *Server) jobStepDownload(ctx context.Context, job *jobs.Context) error {
 		return err
 	}
 	defer cleanup()
-	fetched, err := (&downloader.Fetcher{}).Download(ctx, sourceURL, dir, maxBytes, maxDurationMS)
+	fetched, err := (&downloader.Fetcher{}).Download(ctx, sourceURL, dir, maxBytes, 0)
 	if err != nil {
 		return err
 	}
@@ -286,10 +280,7 @@ func (s *Server) jobStepDownload(ctx context.Context, job *jobs.Context) error {
 	if probed, ok := speech.ProbeDurationMS(ctx, mediaPath); ok {
 		durationMS = probed
 	} else if durationMS == 0 {
-		return errors.New("網址匯入片長檢查需要安裝 ffprobe。")
-	}
-	if durationMS > maxDurationMS {
-		return errors.New("影片片長超過匯入上限（3 小時）。")
+		return errors.New("讀取網址匯入影片片長需要安裝 ffprobe。")
 	}
 	extension := strings.ToLower(filepath.Ext(mediaPath))
 	filename := safeFilename(title) + extension

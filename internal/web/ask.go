@@ -359,7 +359,7 @@ func (s *Server) apiVideoAsk(w http.ResponseWriter, r *http.Request, videoID str
 		s.writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if snapshotTimeMS > activity.MaxDurationSeconds*1000 {
+	if !askSnapshotWithinVideo(snapshotTimeMS, video) {
 		s.writeError(w, http.StatusBadRequest, "目前播放時間超出允許範圍。")
 		return
 	}
@@ -764,6 +764,13 @@ const askSystemPrompt = "你是 Vidora 的影片學習助理。優先依據影�
 	"只能引用逐字稿標註的時間，逐字稿沒有的時間不要編造。" +
 	"公式、數值與比較整理成條列並保留單位與實際數值，限制或易誤解之處以「注意：」或 ⚠️ 開頭標示。" +
 	"回答可以使用 Markdown：標題、粗體、斜體、清單、引用區塊、分隔線與行內程式碼。" + ai.ResponseInstructions
+
+func askSnapshotWithinVideo(timeMS int64, video map[string]any) bool {
+	if durationMS := numberOf(video["duration_ms"]); durationMS > 0 {
+		return timeMS <= durationMS
+	}
+	return timeMS <= activity.MaxDurationSeconds*1000
+}
 
 // askSnapshotTime reads the moment the picture was taken. The viewer sends it,
 // so a question asked later still refers to what they saw.
