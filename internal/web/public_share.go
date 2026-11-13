@@ -597,8 +597,8 @@ func (s *Server) shareViewPayload(r *http.Request, token string, access share.Ac
 		"playback":         s.playbackPayload(video, prefix, true),
 		"captions":         captionData,
 		"chapters":         chapters,
-		"ai":              aiPayload,
-		"expires_at": shareISO(access.ExpiresAt),
+		"ai":               aiPayload,
+		"expires_at":       shareISO(access.ExpiresAt),
 	}, nil
 }
 
