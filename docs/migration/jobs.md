@@ -14,6 +14,10 @@
   `lease_expires_at IS NULL OR < now` 的 running 工作交回 `RequeueJobs`，狀態回到
   `queued`、`step = '等待接續處理'`、清空租約並寫一則 warn 事件；`checkpoint_json`
   不動，所以下一次 `ClaimJob` 能從上次完成的階段續跑。
+- **佇列接手不依賴單次記憶體交接**：`Service.Reclaim` 每輪同時 `Submit` 所有
+  `status='queued'` 的 id（`Submit` 去重），reclaimer 週期性執行；建立或重試當下的
+  交接若因重啟視窗、draining 同儕代收或認領瞬時失敗而遺失，工作會在下一輪被接手，
+  而不是永遠停在 `queued`。
 - **取消分成兩種語意**：對 `queued` 工作是立即關閉（寫 `cancelled`、`step = '已取消'`、
   蓋 `finished_at`、清空租約，**不寫 `error`**），因此緊接著的 `ClaimJob` 與 `FinishJob`
   都回 `nil`；對 `running` 工作只寫 `cancel_requested = 1` 與 `step = '正在取消'`，

@@ -57,6 +57,12 @@ func main() {
 }
 
 func run() error {
+	// Register the deployment role signals before any slow startup work: an
+	// unregistered SIGUSR1/2 keeps its default disposition, which terminates
+	// the process, and role transitions legitimately arrive while the pool is
+	// still booting (review NEW-1).
+	signals := newDeploySignalTarget()
+
 	listen := flag.String("listen", "", "監聽位址（host:port）；預設讀取 VIDORA_HOST / VIDORA_PORT")
 	staticDir := flag.String("static", "", "靜態檔案目錄；預設為 static")
 	dataDir := flag.String("data-dir", "", "資料目錄；未設定時不開啟資料庫，預設不讀寫正式資料")
@@ -389,12 +395,29 @@ func run() error {
 		if gates.claimJobs {
 			options.Jobs.Start(ctx, true)
 		} else {
-			// Candidate and draining processes leave shared jobs untouched.
+			// Candidate and draining processes leave shared jobs untouched
+			// until SIGUSR2 activates them and adopts the queued work.
 			options.Jobs.Drain()
 			options.Jobs.Start(ctx, false)
 		}
 		defer options.Jobs.Stop(10 * time.Second)
 	}
+	// Runtime role transitions ride the documented signals (see
+	// docs/releases/v1.61.0.md): SIGUSR1 drains the pool (running jobs finish
+	// under their lease, no new claims) and SIGUSR2 activates it and adopts
+	// queued work. Without this wiring a drained or candidate pool could never
+	// take work again, and jobs it accepted over HTTP stayed queued forever.
+	signals.set(func() {
+		if options.Jobs != nil {
+			options.Jobs.Drain()
+		}
+		logger.Info("部署訊號：停止採納新工作（draining）")
+	}, func() {
+		if options.Jobs != nil {
+			options.Jobs.Activate(ctx)
+		}
+		logger.Info("部署訊號：恢復採納工作（active）")
+	})
 
 	listener, err := net.Listen("tcp", conf.Listen)
 	if err != nil {
