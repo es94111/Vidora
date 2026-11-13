@@ -843,6 +843,9 @@ func (s *Server) jobStepAICorrect(ctx context.Context, job *jobs.Context) error 
 				corrected, err = correctTranscriptBatch(ctx, complete, items, request,
 					func(attempt, replyRunes int, retryErr error) {
 						warn(ctx, job, correctRetryMessage(batchIndex+1, totalBatches, attempt, replyRunes, retryErr))
+					},
+					func(leftSize, rightSize int) {
+						warn(ctx, job, correctSplitMessage(batchIndex+1, totalBatches, leftSize, rightSize))
 					})
 				if err != nil {
 					return err
