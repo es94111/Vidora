@@ -13,8 +13,9 @@ import (
 )
 
 // startJob hands a freshly created job to the worker pool, exactly like
-// _start_processing_job. A server without a pool leaves the job queued for the
-// next start, which adopts queued jobs.
+// _start_processing_job. A server without a pool leaves the job queued: the
+// reclaim sweep adopts queued rows, so a later start or another instance still
+// picks the job up.
 func (s *Server) startJob(job map[string]any) bool {
 	if job == nil || s.jobs == nil {
 		return false

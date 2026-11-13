@@ -264,6 +264,39 @@ func TestCancelStopsHandlerWithoutPublishing(t *testing.T) {
 	}
 }
 
+// A queued row whose in-memory handoff was lost (restart window, a request
+// served by a drained peer, a transient claim failure) is adopted by the
+// reclaim sweep instead of staying queued forever.
+func TestReclaimAdoptsStrandedQueuedJobs(t *testing.T) {
+	ctx := context.Background()
+	records := openJobStore(t)
+	videoID := createJobVideo(t, records)
+	job := createTestJob(t, records, videoID)
+	jobID, _ := job["id"].(string)
+	service := newService(records)
+	ran := false
+	service.Register("pipeline", func(context.Context, *Context) error {
+		ran = true
+		return nil
+	})
+	// Deliberately no Submit: model the lost handoff. The next sweep must find
+	// the row in the database and hand it to the pool anyway.
+	service.Reclaim(ctx)
+	if service.PendingCount() != 1 {
+		t.Fatalf("pending = %d, want the stranded queued job adopted", service.PendingCount())
+	}
+	finished, err := service.RunJob(ctx, jobID)
+	if err != nil {
+		t.Fatalf("run job: %v", err)
+	}
+	if finished == nil || !ran {
+		t.Fatalf("adopted job did not run: finished=%v ran=%v", finished, ran)
+	}
+	if status, _ := finished["status"].(string); status != "completed" {
+		t.Fatalf("status = %v, want completed", finished["status"])
+	}
+}
+
 // A restore intent leaves the job queued so it survives the database swap.
 func TestRestoreIntentLeavesJobQueued(t *testing.T) {
 	ctx := context.Background()

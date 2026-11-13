@@ -484,7 +484,11 @@ func (s *Service) Start(ctx context.Context, adoptQueued bool) *Service {
 		s.adopt(ctx)
 	}
 	workerCtx, cancel := context.WithCancel(ctx)
+	// Publish the cancel handle under stopMu like Stop reads it, so a
+	// concurrent Start/Stop can never touch s.cancel unsynchronized.
+	s.stopMu.Lock()
 	s.cancel = cancel
+	s.stopMu.Unlock()
 	for index := 0; index < s.Concurrency; index++ {
 		s.running.Add(1)
 		go s.worker(workerCtx)
@@ -494,14 +498,10 @@ func (s *Service) Start(ctx context.Context, adoptQueued bool) *Service {
 	return s
 }
 
-// adopt recovers abandoned jobs and queues every database-queued job.
+// adopt hands the pool every database-queued job. The reclaim sweep owns that
+// adoption, so this is its first run at start or activation.
 func (s *Service) adopt(ctx context.Context) {
 	s.Reclaim(ctx)
-	if ids, err := s.Store.QueuedJobIDs(ctx); err == nil {
-		for _, id := range ids {
-			s.Submit(id)
-		}
-	}
 }
 
 // Drain freezes the pool without stopping it: pending ids and queued rows stay
@@ -575,9 +575,10 @@ func (s *Service) Stop(timeout time.Duration) {
 	}
 }
 
-// Reclaim resubmits abandoned jobs and returns the ids that were requeued. A
-// drained pool leaves the job table untouched so the next active instance owns
-// recovery instead of two processes fighting over stale leases.
+// Reclaim resubmits abandoned jobs and adopts every database-queued job,
+// returning the ids that were requeued. A drained pool leaves the job table
+// untouched so the next active instance owns recovery instead of two processes
+// fighting over stale leases.
 func (s *Service) Reclaim(ctx context.Context) []string {
 	ids := []string{}
 	if s.isDrained() {
@@ -609,6 +610,19 @@ func (s *Service) Reclaim(ctx context.Context) []string {
 		ids = append(ids, requeued...)
 	}
 	for _, id := range ids {
+		s.Submit(id)
+	}
+	// A queued row must not depend on the one-shot in-memory handoff alone:
+	// adopt every queued id on each sweep too (Submit dedupes), so a handoff
+	// lost to a restart window, a request served by a drained peer instance or
+	// a transient claim failure heals within one sweep instead of leaving the
+	// job queued forever.
+	queued, err := s.Store.QueuedJobIDs(ctx)
+	if err != nil {
+		s.logf("Vidora job reclaim failed: %s", store.Redact(err.Error()))
+		return ids
+	}
+	for _, id := range queued {
 		s.Submit(id)
 	}
 	return ids

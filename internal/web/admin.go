@@ -521,13 +521,13 @@ func (s *Server) adminJobAction(ctx context.Context, jobID, action, actor string
 			return 0, nil, err
 		}
 	}
-	if err := admin.Audit(ctx, s.admin.Store.DB(), actor, "job."+action, jobID, "owner="+owner); err != nil {
-		return 0, nil, err
-	}
 	if action == "retry" && s.jobs != nil {
-		if retried, _ := updated["id"].(string); retried != "" {
+		if retried := textOf(updated["id"]); retried != "" {
 			s.jobs.Submit(retried)
 		}
+	}
+	if err := admin.Audit(ctx, s.admin.Store.DB(), actor, "job."+action, jobID, "owner="+owner); err != nil {
+		return 0, nil, err
 	}
 	safe := make(map[string]any, 8)
 	for _, key := range []string{"id", "owner", "video_id", "kind", "status", "step", "progress", "attempt"} {
