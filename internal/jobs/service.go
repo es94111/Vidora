@@ -484,7 +484,11 @@ func (s *Service) Start(ctx context.Context, adoptQueued bool) *Service {
 		s.adopt(ctx)
 	}
 	workerCtx, cancel := context.WithCancel(ctx)
+	// Publish the cancel handle under stopMu like Stop reads it, so a
+	// concurrent Start/Stop can never touch s.cancel unsynchronized.
+	s.stopMu.Lock()
 	s.cancel = cancel
+	s.stopMu.Unlock()
 	for index := 0; index < s.Concurrency; index++ {
 		s.running.Add(1)
 		go s.worker(workerCtx)

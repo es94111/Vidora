@@ -413,11 +413,20 @@ func run() error {
 		}
 		logger.Info("部署訊號：停止採納新工作（draining）")
 	}, func() {
+		if ctx.Err() != nil {
+			// Shutdown is in flight: restarting the pool here would race the
+			// deferred Stop below and abandon claimed jobs mid-run.
+			return
+		}
 		if options.Jobs != nil {
 			options.Jobs.Activate(ctx)
 		}
 		logger.Info("部署訊號：恢復採納工作（active）")
 	})
+	// Un-wire the handlers before exit. The deferred Stop below runs after this
+	// (LIFO), and set blocks until any in-flight transition finishes, so the
+	// pool can never be restarted concurrently with — or after — its Stop.
+	defer signals.set(func() {}, func() {})
 
 	listener, err := net.Listen("tcp", conf.Listen)
 	if err != nil {
