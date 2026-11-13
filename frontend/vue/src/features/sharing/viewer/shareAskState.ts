@@ -43,6 +43,7 @@ import { askTimeLabel, SHARE_VIEWER_COPY } from "./viewerCopy";
 export interface ShareAskTurnView {
   role: "user" | "assistant";
   content: string;
+  frameDataUrl: string | null;
   sources: ShareViewerAskSource[];
   webSources: ShareViewerAskWebSource[];
   metadata: ShareViewerAskMetadata;
@@ -142,12 +143,42 @@ function turnsFromMessages(messages: ShareViewerAskMessage[]): ShareAskTurnView[
   return messages.map((entry) => ({
     role: entry.role,
     content: entry.content,
+    frameDataUrl: null,
     sources: entry.sources,
     webSources: entry.webSources,
     metadata: entry.metadata,
     pending: false,
     local: false,
   }));
+}
+
+function turnsFromResponse(
+  messages: ShareViewerAskMessage[],
+  question: string,
+  frameDataUrl: string | null,
+): ShareAskTurnView[] {
+  const result = turnsFromMessages(messages);
+  for (let index = result.length - 1; index >= 0; index -= 1) {
+    const turn = result[index];
+    if (turn?.role === "user" && turn.content === question) {
+      turn.frameDataUrl = frameDataUrl;
+      return result;
+    }
+  }
+
+  let insertionIndex = result.length;
+  while (insertionIndex > 0 && result[insertionIndex - 1]?.role === "assistant") insertionIndex -= 1;
+  result.splice(insertionIndex, 0, {
+    role: "user",
+    content: question,
+    frameDataUrl,
+    sources: [],
+    webSources: [],
+    metadata: { model: null },
+    pending: false,
+    local: false,
+  });
+  return result;
 }
 
 /** share.ts:1676-1679 `askPromptHistory`. */
@@ -261,7 +292,10 @@ export function createShareAskModel(deps: ShareAskDeps): ShareAskModel {
   function applyAi(next: ShareViewerAiInfo | null, syncHistory = true): void {
     const hadVision = Boolean(ai.value?.enabled && ai.value?.visionAvailable);
     ai.value = next;
-    if (!hadVision && next?.enabled && next.visionAvailable) includeFrame.value = true;
+    if (!hadVision && next?.enabled && next.visionAvailable) {
+      includeFrame.value = true;
+      tickPreview(true);
+    }
     if (!next?.enabled) {
       memory.value = normalizeMemory(null);
       clear();
@@ -323,11 +357,11 @@ export function createShareAskModel(deps: ShareAskDeps): ShareAskModel {
     promptDraft = "";
     requestId = deps.newRequestId();
     turns.value.push({
-      role: "user", content: text, sources: [], webSources: [],
+      role: "user", content: text, frameDataUrl: frame || null, sources: [], webSources: [],
       metadata: { model: null }, pending: false, local: true,
     });
     turns.value.push({
-      role: "assistant", content: "", sources: [], webSources: [],
+      role: "assistant", content: "", frameDataUrl: null, sources: [], webSources: [],
       metadata: { model: null }, pending: true, local: true,
     });
     trimTurns();
@@ -354,16 +388,17 @@ export function createShareAskModel(deps: ShareAskDeps): ShareAskModel {
       }
       if (result.messages.length) {
         turns.value = turns.value.filter((entry) => !entry.local);
-        turns.value.push(...turnsFromMessages(result.messages));
+        turns.value.push(...turnsFromResponse(result.messages, text, frame || null));
       } else {
         turns.value = turns.value.filter((entry) => !entry.local);
         turns.value.push({
-          role: "user", content: text, sources: [], webSources: [],
+          role: "user", content: text, frameDataUrl: frame || null, sources: [], webSources: [],
           metadata: { model: null }, pending: false, local: false,
         });
         turns.value.push({
           role: "assistant",
           content: result.answer || SHARE_VIEWER_COPY.askEmptyAnswer,
+          frameDataUrl: null,
           sources: result.sources,
           webSources: result.webSources,
           metadata: result.metadata,
@@ -470,7 +505,7 @@ export function createShareAskModel(deps: ShareAskDeps): ShareAskModel {
     }
     includeFrame.value = true;
     timeTick.value += 1;
-    deps.frame.syncPreview(true);
+    tickPreview(true);
     setNotice(SHARE_VIEWER_COPY.askPinned);
   }
 
@@ -479,14 +514,14 @@ export function createShareAskModel(deps: ShareAskDeps): ShareAskModel {
     includeFrame.value = false;
     deps.frame.clearPinned();
     timeTick.value += 1;
-    deps.frame.syncPreview(true);
+    tickPreview(true);
     setNotice(SHARE_VIEWER_COPY.askFrameRemoved);
   }
 
   /** share.html:182 — the checkbox only switches the mode (share.ts:2281-2287). */
   function toggleIncludeFrame(): void {
     timeTick.value += 1;
-    deps.frame.syncPreview(true);
+    tickPreview(true);
     setNotice(includeFrame.value ? SHARE_VIEWER_COPY.askFrameAttached : SHARE_VIEWER_COPY.askFrameSkipped);
   }
 

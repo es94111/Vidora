@@ -815,7 +815,7 @@ interface CaptionsGlobalApi {
           format: "ass", approximate: true, nativeFullscreen: nativeFullscreen(),
           note: nativeFullscreen()
             ? "原生全螢幕使用 WebVTT 備援字幕，部分 ASS 樣式無法完整呈現。"
-            : "ASS 樣式為近似呈現，完整效果以匯出的 ASS 檔為準。",
+            : "",
         };
       }
       return { format: "vtt", approximate: false, nativeFullscreen: nativeFullscreen(),

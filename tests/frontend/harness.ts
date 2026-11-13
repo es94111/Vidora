@@ -3261,7 +3261,7 @@ assert.equal(
   evaluate("state.video.settings.caption_format"), "ass", "the presentation choice is remembered",
 );
 const overlay = byId("captionOverlay");
-assert.ok(byId("captionFormatNote").textContent.includes("近似"), "the ASS presentation is described honestly");
+assert.equal(byId("captionFormatNote").textContent, "", "inline ASS playback has no approximation note");
 byId("captionFormatButton").dispatch("click");
 await flush(3);
 assert.equal(byId("captionFormatButton").textContent, "VTT", "the button switches back");

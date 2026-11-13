@@ -41,7 +41,7 @@ test.describe("C：字幕、小節", () => {
   test("C03 ASS/VTT、fs 開關、九宮格、旋轉/間距：近似能力與輸出契約不變 @needs-real-browser", async ({ page }) => {
     await openFixture(page);
     await page.getByTestId("fixture-toggle-ass").click();
-    // ASS → overlay 近似呈現 + 備援說明；VTT → 原生字幕
+    // ASS → overlay；原生全螢幕才顯示 WebVTT 備援說明；VTT → 原生字幕
     await expect(page.getByTestId("player-caption-overlay")).toBeVisible();
     await page.getByTestId("fixture-toggle-ass").click();
     await expect(page.getByTestId("player-caption-track")).toBeAttached();

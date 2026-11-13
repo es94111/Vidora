@@ -7,6 +7,8 @@
  * old video/share must never write into the new scope (X10/Q04/Q12).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mount } from "@vue/test-utils";
+import ShareFolderSidebar from "@/features/sharing/viewer/ShareFolderSidebar.vue";
 import { askResultFixture, createHarness, folderFixture, httpFailure, viewFixture } from "./helpers";
 import type { ShareAskResult, ShareViewerCaptions, ShareViewerView } from "@/features/sharing/types";
 import { SHARE_VIEWER_COPY } from "@/features/sharing/viewer/viewerCopy";
@@ -66,6 +68,28 @@ function deferred<T>(): Deferred<T> {
 }
 
 describe("S07 folder selection", () => {
+  it("renders guest video titles, durations, and progress without constraining the list row", async () => {
+    const harness = createHarness({
+      handlers: {
+        open: () => Promise.resolve({ folderSelected: true, folder: folderFixture(), view: null }),
+      },
+    });
+    await harness.state.initialize();
+    await vi.advanceTimersByTimeAsync(0);
+    const wrapper = mount(ShareFolderSidebar, {
+      props: { state: harness.state, expanded: true, narrow: false },
+    });
+
+    const rows = wrapper.findAll('[data-testid="share-video-row"]');
+    expect(rows).toHaveLength(2);
+    expect(wrapper.get(".share-video-row-wrap").classes()).not.toContain("nav-video");
+    expect(rows[0]?.find(".share-video-title").text()).toBe("影片 A");
+    expect(rows[0]?.find(".share-video-duration").text()).toBe("1:00");
+    expect(rows[1]?.find(".share-video-duration").text()).toBe("2:00");
+    expect(rows[1]?.find(".share-video-progress").text()).toBe("上次 0:20");
+    wrapper.unmount();
+  });
+
   it("switches per video with per-video endpoint scoping and list selection", async () => {
     const harness = createHarness({
       handlers: {

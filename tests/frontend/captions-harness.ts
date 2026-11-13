@@ -522,7 +522,7 @@ await check("ASS native fallback prepared before entry", async () => {
   view.player.dispatch("webkitendfullscreen");
   assert.equal(view.track.track.mode, "hidden", "the end event wins even over transient stale native flags");
   assert.equal(view.overlay.hidden, false);
-  assert.match(view.engine.presentation().note, /近似/);
+  assert.equal(view.engine.presentation().note, "", "inline ASS playback no longer shows the removed explanation");
   view.engine.destroy();
 });
 
