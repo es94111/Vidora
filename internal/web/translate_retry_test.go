@@ -57,11 +57,15 @@ type batchRetry struct {
 	err                 error
 }
 
+type batchSplit struct {
+	left, right int
+}
+
 func runBatch(script *batchScript) ([]map[string]any, []batchRetry, error) {
 	var retries []batchRetry
 	got, err := translateCueBatch(context.Background(), script.complete, batchSegments(), nil, "", func(attempt, replyRunes int, err error) {
 		retries = append(retries, batchRetry{attempt, replyRunes, err})
-	})
+	}, nil)
 	return got, retries, err
 }
 
@@ -97,6 +101,34 @@ var batchUnreadableReplies = []struct {
 	{"non-numeric id", `{"translations":[{"id":"abc","text":"x"}]}`},
 	{"duplicate id", `{"translations":[{"id":0,"text":"a"},{"id":0,"text":"b"}]}`},
 	{"truncated", `{"translations":[{"id":0,"text":"你`},
+}
+
+func TestTranslateCueBatchSplitsUnreadableMultiCueReply(t *testing.T) {
+	segments := []map[string]any{
+		{"id": 0, "source_text": "left source", "start_ms": 0, "end_ms": 1000},
+		{"id": 1, "source_text": "right source", "start_ms": 1000, "end_ms": 2000},
+	}
+	script := newBatchScript(t,
+		`{"translations":[`,
+		`{"translations":[{"id":0,"text":"你好"}]}`,
+		`{"translations":[{"id":1,"text":"世界"}]}`,
+	)
+	var splits []batchSplit
+	got, err := translateCueBatch(context.Background(), script.complete, segments, nil, "prior context", nil, func(left, right int) {
+		splits = append(splits, batchSplit{left, right})
+	})
+	if err != nil {
+		t.Fatalf("translateCueBatch() error = %v after %d calls", err, script.calls)
+	}
+	if script.calls != 3 {
+		t.Fatalf("model calls = %d, want one failed batch call and two split calls", script.calls)
+	}
+	if len(got) != 2 || got[0]["id"] != 0 || got[0]["text"] != "你好" || got[1]["id"] != 1 || got[1]["text"] != "世界" {
+		t.Errorf("translateCueBatch() = %#v, want translations in input order", got)
+	}
+	if !reflect.DeepEqual(splits, []batchSplit{{left: 1, right: 1}}) {
+		t.Errorf("splits = %+v, want one even split of the unreadable original batch", splits)
+	}
 }
 
 func TestTranslateCueBatchRetriesUnreadableFirstReply(t *testing.T) {
@@ -233,7 +265,7 @@ func TestTranslateCueBatchStopsWhenCancelled(t *testing.T) {
 		cancel()
 		return "not json", nil
 	}
-	_, err := translateCueBatch(ctx, complete, batchSegments(), nil, "", func(int, int, error) { retried = true })
+	_, err := translateCueBatch(ctx, complete, batchSegments(), nil, "", func(int, int, error) { retried = true }, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("error = %v, want context.Canceled", err)
 	}
@@ -242,10 +274,29 @@ func TestTranslateCueBatchStopsWhenCancelled(t *testing.T) {
 	}
 }
 
+func TestTranslateCueBatchStopsWhenCancelledDuringSplit(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	segments := []map[string]any{
+		{"id": 0, "source_text": "left source", "start_ms": 0, "end_ms": 1000},
+		{"id": 1, "source_text": "right source", "start_ms": 1000, "end_ms": 2000},
+	}
+	script := newBatchScript(t, `{"translations":[`, batchValidReply, batchValidReply)
+	_, err := translateCueBatch(ctx, script.complete, segments, nil, "", nil, func(int, int) {
+		cancel()
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("translateCueBatch() error = %v, want context.Canceled", err)
+	}
+	if script.calls != 1 {
+		t.Errorf("model calls = %d, want no calls after cancellation", script.calls)
+	}
+}
+
 func TestTranslateCueBatchAllowsNilCallback(t *testing.T) {
 	want := batchWantedCues(t)
 	script := newBatchScript(t, "not json", batchValidReply)
-	got, err := translateCueBatch(context.Background(), script.complete, batchSegments(), nil, "", nil)
+	got, err := translateCueBatch(context.Background(), script.complete, batchSegments(), nil, "", nil, nil)
 	if err != nil {
 		t.Fatalf("translateCueBatch() error = %v", err)
 	}
@@ -275,6 +326,15 @@ func TestTranslateRetryMessage(t *testing.T) {
 	for _, want := range []string{"第 3／49 批", "回應 17 字元", "第 2 次額外重試", cause.Error()} {
 		if !strings.Contains(got, want) {
 			t.Errorf("translateRetryMessage() = %q, missing %q", got, want)
+		}
+	}
+}
+
+func TestTranslateSplitMessage(t *testing.T) {
+	got := translateSplitMessage(14, 43, 10, 10)
+	for _, want := range []string{"第 14／43 批", "前 10 段", "後 10 段", "分批重試"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("translateSplitMessage() = %q, missing %q", got, want)
 		}
 	}
 }
