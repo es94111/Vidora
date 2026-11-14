@@ -1005,6 +1005,8 @@ func (s *Server) jobStepTranslate(ctx context.Context, job *jobs.Context) error 
 		}
 		translated, err := translateCueBatch(ctx, complete, batch, terms, strings.Join(parts, " "), func(attempt, replyRunes int, retryErr error) {
 			warn(ctx, job, translateRetryMessage(index+1, total, attempt, replyRunes, retryErr))
+		}, func(leftSize, rightSize int) {
+			warn(ctx, job, translateSplitMessage(index+1, total, leftSize, rightSize))
 		})
 		if err != nil {
 			return err
@@ -1114,6 +1116,8 @@ func (s *Server) jobStepTranslatePreview(ctx context.Context, job *jobs.Context)
 		}
 		translated, err := translateCueBatch(ctx, complete, batch, terms, strings.Join(parts, " "), func(attempt, replyRunes int, retryErr error) {
 			warn(ctx, job, translateRetryMessage(index+1, total, attempt, replyRunes, retryErr))
+		}, func(leftSize, rightSize int) {
+			warn(ctx, job, translateSplitMessage(index+1, total, leftSize, rightSize))
 		})
 		if err != nil {
 			return err
