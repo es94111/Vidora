@@ -85,8 +85,9 @@ const (
 // never repeated twice on the provider's side.
 var NetworkRetryDelays = []int{2, 5}
 
-// HTTPRetryCodes are the statuses a provider answers when it wants a retry.
-var HTTPRetryCodes = []int{429, 503}
+// HTTPRetryCodes are the statuses retried automatically. Keep this list narrow
+// to avoid repeating requests that a provider may already have processed.
+var HTTPRetryCodes = []int{408, 429, 503}
 
 // HTTPRetryDelays are the waits for those statuses.
 var HTTPRetryDelays = []int{5, 15, 30, 60}
@@ -118,8 +119,8 @@ const DockerHostAlias = "host.docker.internal"
 // provider answered, which may echo the prompt or the key.
 const (
 	AuthFailureHint = "請確認 API Key 有效且屬於此端點，並在 AI 服務設定中選擇正確的 API 格式。"
-	RateLimitHint   = "請求速率或配額受限，已自動重試仍失敗；請稍後再試，或降低同時處理的工作數量。"
-	UnavailableHint = "AI 服務暫時無法處理請求，已自動重試仍失敗；請稍後再試。"
+	RateLimitHint   = "請求速率或配額受限；請稍後再試，或降低同時處理的工作數量。"
+	UnavailableHint = "AI 服務暫時無法處理請求；請稍後再試。"
 
 	TranscriptionNotFoundHint = "找不到轉錄端點 /audio/transcriptions；若這是 Gemini 或其代理，" +
 		"請把 API 格式設為 gemini（Gemini 位址通常以 /v1beta 結尾），或改用支援 OpenAI 轉錄的服務。"

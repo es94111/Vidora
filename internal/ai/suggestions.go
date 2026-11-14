@@ -17,7 +17,8 @@ const ResponseInstructions = `只回傳 JSON 物件，格式為 {"answer":"Markd
 	"similar 提供 3 個針對同一主題進一步理解的類似問題，" +
 	"related 提供 3 個不同角度、相關或延伸主題的問題。" +
 	"六題皆以觀看者口吻寫成可直接提問的完整問句，使用台灣繁體中文，每題不超過 160 字，" +
-	"彼此不得重複，也不要重複原問題或先前已問過的問題；不要預設字幕未提及的事實。"
+	"彼此不得重複，也不要重複原問題或先前已問過的問題；不要預設字幕未提及的事實。" +
+	JSONReplyRules
 
 // MaxSuggestionLength is the longest question the interface can show.
 const MaxSuggestionLength = 160

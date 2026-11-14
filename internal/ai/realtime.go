@@ -69,7 +69,7 @@ func maiRealtimeTranscribe(ctx context.Context, provider Provider, audioPath, la
 	urls := MAIRealtimeURLs(provider.BaseURL)
 	var lastErr error
 	for index, url := range urls {
-		reply, err := maiRealtimeSession(ctx, url, provider.APIKey, model, code, language, pcm, duration, observer)
+		reply, err := maiRealtimeSession(ctx, url, provider.APIKey, model, code, language, pcm, duration, observer, provider.Retry)
 		if err == nil {
 			return reply, nil
 		}
@@ -90,12 +90,10 @@ func maiRealtimeTranscribe(ctx context.Context, provider Provider, audioPath, la
 // then the finalized transcripts. The server has no "done" frame, so the end of
 // a batch is the last commit being answered or a few quiet seconds.
 func maiRealtimeSession(ctx context.Context, endpoint, apiKey, model, code, language string, pcm []byte, duration float64,
-	observer TranscriptionResponseObserver) (map[string]any, error) {
-	dialCtx, cancelDial := context.WithTimeout(ctx, time.Duration(MAISetupTimeout)*time.Second)
-	conn, response, err := websocket.Dial(dialCtx, endpoint, &websocket.DialOptions{
+	observer TranscriptionResponseObserver, policy *RetryPolicy) (map[string]any, error) {
+	conn, response, err := dialWebSocketWithRetry(ctx, endpoint, &websocket.DialOptions{
 		HTTPHeader: http.Header{"api-key": {apiKey}},
-	})
-	cancelDial()
+	}, time.Duration(MAISetupTimeout)*time.Second, policy)
 	if err != nil {
 		if response != nil && response.StatusCode != 0 {
 			return nil, &maiHTTPError{Status: response.StatusCode}

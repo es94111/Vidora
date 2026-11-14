@@ -225,9 +225,8 @@ const translateStyleRules = "參考前文理解語境，譯成通順自然、符
 	"機構名稱保留品牌名，描述性的部分照常翻譯（例如 Nikon Imaging Center → Nikon 成像中心）。" +
 	"同位語或補充說明可用破折號 —— 連接。"
 
-const translationJSONRules = "回覆必須是完整且可直接解析的 JSON 物件；只輸出 JSON，不加 Markdown 程式碼區塊、前言、說明、註解或其他文字。" +
-	"使用雙引號，正確跳脫字串內的雙引號、反斜線與控制字元，不使用尾逗號；不得截斷 JSON。" +
-	"所有 id 必須是整數，text 必須是字串；不要輸出範例佔位字或未定義欄位。"
+const translationJSONRules = JSONReplyRules +
+	"所有 id 必須是整數，text 必須是字串。"
 
 const translatePromptPrefix = "將影片逐字稿翻譯成台灣繁體中文。保留當代人名、產品名、程式碼和語氣；依術語表統一用詞。" +
 	"只回傳 JSON：{\"translations\":[{\"id\":0,\"text\":\"完整譯文\"}]}。" +

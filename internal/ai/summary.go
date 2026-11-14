@@ -39,7 +39,7 @@ const summaryRepairAttempts = 2
 const readingAssetSystemPrompt = "你是影片學習編輯。根據提供的逐字稿產生可讀、忠於原文的閱讀材料。" +
 	"不可補造逐字稿沒有支持的事實。完整總結須有核心結論、章節重點、" +
 	"關鍵引述與行動項目。原文版本使用逐字稿主要語言，中文版本使用台灣繁體中文。" +
-	"只回傳 JSON 物件。"
+	JSONReplyRules
 
 // SearchKeywords writes one short web-search query for the viewer's question,
 // returning "" when no provider is configured or the reply is unusable.
@@ -53,7 +53,7 @@ func SearchKeywords(complete CompleteFunc, provider Provider, question, cues, cu
 		"1. 抽掉口語與指涉（例如「這段」「它」），寫出問題真正的名詞與技術詞。",
 		"2. 以逐字稿實際使用的專有名詞拼寫為準，中英並存時保留原文術語。",
 		"3. 查詢字串要精簡但足以定位主題；不要加引號或說明。",
-		`只回傳 JSON：{"keywords":"..."}。`,
+		`回覆格式：{"keywords":"..."}。` + JSONReplyRules,
 	}
 	content := strings.Join(steps, "\n")
 	if currentTime != "" {
@@ -193,7 +193,7 @@ func SummariseChunks(complete CompleteFunc, chunks [][]string, onProgress func(d
 		}
 		raw, err := complete([]Message{
 			{Role: "system", Content: "你是影片學習編輯。以下是一段逐字稿分段，請只根據內容整理重點。" +
-				"不可補造沒有出現的事實，並保留可回查的時間標記。只回傳 JSON 物件。"},
+				"不可補造沒有出現的事實，並保留可回查的時間標記。" + JSONReplyRules},
 			{Role: "user", Content: "回傳兩個欄位：points（3 到 8 條重點字串，每條含時間標記）與 " +
 				"quotes（最多 5 條，物件陣列，欄位 time 與 text，text 須為逐字稿原文）。" +
 				fmt.Sprintf("\n\n分段 %d／%d：\n", position, total) + strings.Join(chunk, "\n")},
@@ -639,7 +639,7 @@ func GenerateReadingAssets(complete CompleteFunc, segments []map[string]any, onP
 			"Core conclusion／核心結論、Chapter highlights／章節重點、Key quotes／關鍵引述、" +
 			"Action items／行動項目；章節重點與行動項目使用清單。不可回傳巢狀 JSON 物件作為完整總結，" +
 			"不可補造逐字稿沒有支持的事實。若沒有可核對的引述，明確寫出沒有提供引述。" +
-			"六欄都必須有內容，只回傳 JSON 物件。\n\n逐字稿或分段摘要：\n" + transcript},
+			"六欄都必須有內容。" + JSONReplyRules + "\n\n逐字稿或分段摘要：\n" + transcript},
 	}, true)
 	if err != nil {
 		return nil, err
@@ -756,7 +756,7 @@ func summaryRepairPrompt(keys []string, current map[string]any, faults map[strin
 	for _, key := range keys {
 		b.WriteString(summaryFormatRule(key))
 	}
-	b.WriteString("\n只回傳 JSON 物件，且只包含上列欄位。\n\n逐字稿或分段摘要：\n")
+	b.WriteString("\n" + JSONReplyRules + "\n\n逐字稿或分段摘要：\n")
 	b.WriteString(transcript)
 	return b.String()
 }

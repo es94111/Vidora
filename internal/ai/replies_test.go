@@ -1,6 +1,7 @@
 package ai_test
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -79,10 +80,11 @@ func TestOpenRetriesLadder(t *testing.T) {
 		request int
 	)
 	original := ai.Sleep
-	ai.Sleep = func(delay time.Duration) {
+	ai.Sleep = func(_ context.Context, delay time.Duration) error {
 		lock.Lock()
 		waits = append(waits, delay)
 		lock.Unlock()
+		return nil
 	}
 	defer func() { ai.Sleep = original }()
 

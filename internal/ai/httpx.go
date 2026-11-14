@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"math/rand"
 	"net"
 	"net/http"
 	"regexp"
@@ -22,14 +23,41 @@ type Doer interface {
 	Do(request *http.Request) (*http.Response, error)
 }
 
-// Sleep waits between retries; tests replace it to keep the retry ladder quick.
-var Sleep = func(delay time.Duration) { time.Sleep(delay) }
+// Sleep waits between retries unless the request context is canceled. Tests
+// replace it to keep the retry ladder quick.
+var Sleep = func(ctx context.Context, delay time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return ctx.Err()
+	}
+}
+
+// jitterSource is swappable in tests; production uses math/rand.
+var jitterSource = rand.Float64
+
+// jitteredDelay spreads a scheduled wait over [base/2, base) so a burst of
+// clients throttled at the same time does not retry in lockstep and re-trigger
+// the limit. A Retry-After the provider names explicitly is never jittered.
+func jitteredDelay(seconds float64) time.Duration {
+	if seconds <= 0 {
+		return 0
+	}
+	return time.Duration(seconds * (0.5 + 0.5*jitterSource()) * float64(time.Second))
+}
 
 // RetryPolicy is one service's configured retry behaviour: at most Retries
-// extra attempts after a refused or never-sent request, waiting WaitSeconds
-// between attempts. A provider-supplied Retry-After still wins, capped at
-// RetryAfterLimitSeconds. The two failure kinds share one count, so "retry 3
-// times" means at most three extra requests however they fail.
+// extra attempts after a refused or never-sent request, waiting up to
+// WaitSeconds between attempts with jitter applied (the provider-supplied
+// Retry-After still wins, capped at RetryAfterLimitSeconds). The two failure
+// kinds share one count, so "retry 3 times" means at most three extra
+// requests however they fail.
 type RetryPolicy struct {
 	Retries     int
 	WaitSeconds int
@@ -44,15 +72,20 @@ type HTTPResponse struct {
 }
 
 // RetryAfter is the wait the provider asked for, or nil when it did not name
-// one. Only the duration is read from the response; the provider's message is
-// still discarded, as everywhere else.
+// one. The header may carry a number of seconds or an HTTP-date (RFC 7231); a
+// date in the past is treated as absent. Only the duration is read from the
+// response; the provider's message is still discarded, as everywhere else.
 func RetryAfter(header, body string) *float64 {
 	var seconds *float64
-	if strings.TrimSpace(header) != "" {
-		if parsed, err := strconv.ParseFloat(strings.TrimSpace(header), 64); err == nil {
+	if trimmed := strings.TrimSpace(header); trimmed != "" {
+		if parsed, err := strconv.ParseFloat(trimmed, 64); err == nil && !math.IsNaN(parsed) && !math.IsInf(parsed, 0) {
 			seconds = &parsed
+		} else if when, err := http.ParseTime(trimmed); err == nil {
+			// A past date is absent: the planned wait applies instead.
+			if delta := time.Until(when).Seconds(); delta >= 0 {
+				seconds = &delta
+			}
 		}
-		// An HTTP date is not converted; the planned wait applies instead.
 	}
 	if seconds == nil {
 		if len(body) > 4096 {
@@ -112,8 +145,10 @@ func HTTPErrorText(code int) string {
 	switch code {
 	case 429:
 		return "AI 服務回應 429；" + RateLimitHint
-	case 503:
-		return "AI 服務回應 503；" + UnavailableHint
+	case 408:
+		return "AI 服務回應 408；" + UnavailableHint
+	case 500, 502, 503, 504, 529:
+		return "AI 服務回應 " + strconv.Itoa(code) + "；" + UnavailableHint
 	}
 	message := "AI 服務回應 " + strconv.Itoa(code) + "；供應商回應內容未保存。"
 	if code == 401 || code == 403 {
@@ -125,9 +160,10 @@ func HTTPErrorText(code int) string {
 // Open sends a request and replays the provider's own retry ladder: transport
 // failures first, then the throttling and unavailability statuses.
 func Open(client Doer, request *http.Request, timeoutSeconds float64, retry bool) (HTTPResponse, error) {
+	defer closeRequestBody(request.Body)
 	networkDelays := []int{}
 	httpDelays := []int{}
-	if retry {
+	if retry && requestBodyReplayable(request) {
 		networkDelays = NetworkRetryDelays
 		httpDelays = HTTPRetryDelays
 	}
@@ -137,7 +173,9 @@ func Open(client Doer, request *http.Request, timeoutSeconds float64, retry bool
 		response, err := send(client, request, timeoutSeconds)
 		if err != nil {
 			if neverSent(err) && nextNetwork < len(networkDelays) {
-				Sleep(time.Duration(networkDelays[nextNetwork]) * time.Second)
+				if err := Sleep(request.Context(), jitteredDelay(float64(networkDelays[nextNetwork]))); err != nil {
+					return HTTPResponse{}, err
+				}
 				nextNetwork++
 				continue
 			}
@@ -161,9 +199,11 @@ func Open(client Doer, request *http.Request, timeoutSeconds float64, retry bool
 			delay := httpDelays[nextHTTP]
 			nextHTTP++
 			if wait != nil {
-				Sleep(time.Duration(*wait * float64(time.Second)))
-			} else {
-				Sleep(time.Duration(delay) * time.Second)
+				if err := Sleep(request.Context(), time.Duration(*wait*float64(time.Second))); err != nil {
+					return HTTPResponse{}, err
+				}
+			} else if err := Sleep(request.Context(), jitteredDelay(float64(delay))); err != nil {
+				return HTTPResponse{}, err
 			}
 			continue
 		}
@@ -176,15 +216,20 @@ func Open(client Doer, request *http.Request, timeoutSeconds float64, retry bool
 // provider's own Retry-After still winning when it names one. Transport
 // failures where no byte left and the throttling statuses share one count.
 func OpenRetry(client Doer, request *http.Request, timeoutSeconds float64, policy RetryPolicy) (HTTPResponse, error) {
+	defer closeRequestBody(request.Body)
+	retryLimit := policy.Retries
+	if !requestBodyReplayable(request) {
+		retryLimit = 0
+	}
 	for retries := 0; ; retries++ {
 		response, err := send(client, request, timeoutSeconds)
-		wait := time.Duration(policy.WaitSeconds) * time.Second
+		wait := jitteredDelay(float64(policy.WaitSeconds))
 		if err != nil {
-			if !neverSent(err) || retries >= policy.Retries {
+			if !neverSent(err) || retries >= retryLimit {
 				return HTTPResponse{}, &PlainError{Message: transportMessage(request.URL.String(), err, timeoutSeconds)}
 			}
 		} else if response.Status >= 400 {
-			if !containsInt(HTTPRetryCodes, response.Status) || retries >= policy.Retries {
+			if !containsInt(HTTPRetryCodes, response.Status) || retries >= retryLimit {
 				failure := &PlainError{Message: HTTPErrorText(response.Status), Status: response.Status}
 				if response.Status == http.StatusRequestEntityTooLarge || looksLikeContextOverflow(response.Body) {
 					failure.Overflow = true
@@ -197,8 +242,8 @@ func OpenRetry(client Doer, request *http.Request, timeoutSeconds float64, polic
 		} else {
 			return response, nil
 		}
-		if wait > 0 {
-			Sleep(wait)
+		if err := Sleep(request.Context(), wait); err != nil {
+			return HTTPResponse{}, err
 		}
 	}
 }
@@ -212,6 +257,16 @@ func openWithRetry(client Doer, request *http.Request, timeoutSeconds float64, p
 	return OpenRetry(client, request, timeoutSeconds, *policy)
 }
 
+func requestBodyReplayable(request *http.Request) bool {
+	return request.Body == nil || request.Body == http.NoBody || request.GetBody != nil
+}
+
+func closeRequestBody(body io.ReadCloser) {
+	if body != nil && body != http.NoBody {
+		_ = body.Close()
+	}
+}
+
 // send performs one attempt, with the timeout applied the way urllib applied
 // it: to the whole exchange, not just to the dial.
 func send(client Doer, request *http.Request, timeoutSeconds float64) (HTTPResponse, error) {
@@ -221,7 +276,15 @@ func send(client Doer, request *http.Request, timeoutSeconds float64) (HTTPRespo
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeoutSeconds*float64(time.Second)))
 	}
 	defer cancel()
-	response, err := client.Do(request.WithContext(ctx))
+	attempt := request.WithContext(ctx)
+	if request.Body != nil && request.Body != http.NoBody && request.GetBody != nil {
+		body, err := request.GetBody()
+		if err != nil {
+			return HTTPResponse{}, err
+		}
+		attempt.Body = body
+	}
+	response, err := client.Do(attempt)
 	if err != nil {
 		return HTTPResponse{}, err
 	}
