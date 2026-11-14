@@ -11,9 +11,9 @@ import (
 )
 
 // translateCueBatch retries unreadable single-cue replies and splits larger
-// batches after an unreadable reply so truncated model output does not repeat
-// the same oversized request. Readable partial replies use the library's own
-// recovery calls, and transport failures are retried by the provider layer.
+// batches after a translation-format failure, including partial replies that
+// remain incomplete after the library's recovery calls. Transport failures are
+// retried by the provider layer.
 func translateCueBatch(ctx context.Context, complete ai.CompleteFunc, segments []map[string]any, terms []ai.GlossaryTerm, preceding string, onRetry func(attempt, replyRunes int, err error), onSplit func(leftSize, rightSize int)) ([]map[string]any, error) {
 	for attempt := 0; ; attempt++ {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -31,7 +31,7 @@ func translateCueBatch(ctx context.Context, complete ai.CompleteFunc, segments [
 			return translated, nil
 		}
 		var format *ai.TranslationFormatError
-		if calls != 1 || !errors.As(err, &format) {
+		if !errors.As(err, &format) || (calls != 1 && len(segments) == 1) {
 			return nil, err
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -82,5 +82,5 @@ func translateRetryMessage(batch, total, attempt, replyRunes int, err error) str
 }
 
 func translateSplitMessage(batch, total, leftSize, rightSize int) string {
-	return fmt.Sprintf("第 %d／%d 批翻譯回覆無法解析，將拆成前 %d 段與後 %d 段字幕分批重試。", batch, total, leftSize, rightSize)
+	return fmt.Sprintf("第 %d／%d 批翻譯回覆無法使用，將拆成前 %d 段與後 %d 段字幕分批重試。", batch, total, leftSize, rightSize)
 }
