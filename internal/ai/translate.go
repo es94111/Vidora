@@ -225,8 +225,13 @@ const translateStyleRules = "參考前文理解語境，譯成通順自然、符
 	"機構名稱保留品牌名，描述性的部分照常翻譯（例如 Nikon Imaging Center → Nikon 成像中心）。" +
 	"同位語或補充說明可用破折號 —— 連接。"
 
+const translationJSONRules = "回覆必須是完整且可直接解析的 JSON 物件；只輸出 JSON，不加 Markdown 程式碼區塊、前言、說明、註解或其他文字。" +
+	"使用雙引號，正確跳脫字串內的雙引號、反斜線與控制字元，不使用尾逗號；不得截斷 JSON。" +
+	"所有 id 必須是整數，text 必須是字串；不要輸出範例佔位字或未定義欄位。"
+
 const translatePromptPrefix = "將影片逐字稿翻譯成台灣繁體中文。保留當代人名、產品名、程式碼和語氣；依術語表統一用詞。" +
-	"只回傳 JSON：{\"translations\":[{\"id\":0,\"text\":\"...\"}]}。" +
+	"只回傳 JSON：{\"translations\":[{\"id\":0,\"text\":\"完整譯文\"}]}。" +
+	translationJSONRules +
 	"每一個輸入 id 必須剛好回傳一次，不要合併字幕。" +
 	"每個 id 都有自己的字幕時間，只翻譯該 id 的原文；不得補完原文沒有的後續句子，或把前後 id 的意思挪到這一段。" +
 	"前文僅供判斷人名、指涉和用詞，不是待翻譯內容。若原文是不完整語句，只翻譯該片段，不自行補完。" +
@@ -236,13 +241,15 @@ const translatePromptPrefix = "將影片逐字稿翻譯成台灣繁體中文。�
 const cuePromptPrefix = "將影片字幕翻譯成台灣繁體中文。保留當代人名、產品名、程式碼和語氣；依術語表統一用詞。" +
 	"只回傳 JSON：{\"translations\":[{\"id\":1,\"text\":\"完整譯文\"," +
 	"\"fragments\":[{\"text\":\"譯文片段\",\"word_start\":0,\"word_end\":3}]}]}。" +
+	translationJSONRules +
 	"每個輸入 id 必須剛好回傳一次。只翻譯該 id，不要合併不同 id。" +
 	"每個 id 都有自己的字幕時間；前文僅用於判斷語境，不是待翻譯內容。" +
 	"使用簡潔自然的字幕語句，避免解釋或冗詞，通常以約 20 個中文字為目標；仍須保留重要資訊。" +
 	translateStyleRules +
-	"只有輸入 words 非空時才可回傳 fragments，且須按原文詞序把整段 words 完整、連續、不重疊地分配到 fragments；" +
-	"word_start/word_end 是該 cue 的 words 陣列索引，兩端皆包含。每個 fragment 的文字須完整保留對應原文內容。" +
-	"若刪除純填充音後無法讓 fragments 完整對應 words，省略 fragments，保留正確的完整譯文，不要把填充音硬譯或錯配時間。" +
+	"fragments 為選填；只有能精確且精簡對齊時才輸出，無法確定時省略，仍須完整回傳 text。" +
+	"fragment.text 必須是對應 words 範圍的繁體中文譯文，不是複製原文。" +
+	"若輸出 fragments，須按原文詞序完整、連續、不重疊地覆蓋 words；word_start/word_end 是 words 陣列的零起始索引，兩端皆包含。" +
+	"不得使用 start_ms、end_ms、字元位置或其他時間值作為 word_start/word_end。" +
 	"輸入沒有 words 時，省略 fragments，不得自行估計詞級時間或拆段。\n"
 
 // translatePromptContext is the glossary、context and payload tail both
