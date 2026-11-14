@@ -1630,7 +1630,7 @@ function renderList(section: string, data: AdminListData) {
   const notes: Record<string, string> = {
     activity: "僅完整管理員可查看，保存最近 90 天並自動清理。觀看詳情含開始、暫停、跳轉、結束與播放回報；以實播時間累計，不計暫停或拖曳。AskAI 詳情包含提問全文與處理結果，清除個人對話不會刪除此紀錄。不保存 AI 回答或原始瀏覽器識別資訊。使用者為實際操作者；匿名／未知無法可靠跨工作階段辨識。依最後更新排序；日期篩選依紀錄開始時間，含起訖兩日（UTC）。升級前未收集的事件與提問無法還原。",
     users: "管理角色由部署環境授權，無法在此授予或移除；營運僅可編輯一般使用者，唯讀角色顯示遮蔽紀錄。額度按 UTC 月份計算；留白代表不限次數，0 代表禁止新 AI 請求。",
-    services: "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。每個服務可設定失敗重試次數、錯誤等待秒數與 RPM／TPM／RPD 呼叫限制：超過 RPM／TPM 的請求會排隊依序送出，RPD 僅提醒不攔截。每個服務可指定同類型的備援服務：主服務無法使用（連線失敗、逾時、金鑰被拒、429 或 5xx）且自身重試用盡時，自動改用備援服務；內容過長等請求錯誤不會切換，備援亦可再指定備援、依序嘗試。每次實際執行的呼叫以執行服務記入 AI 使用紀錄。連線測試會讀取 models，並為對話服務送出 SAY HI 測試推論以顯示回覆；推論會計入 AI 使用紀錄與配額，但不保存提示詞或回覆。轉錄服務請使用測試轉錄驗證實際推論，音訊與逐字稿不會保存。",
+    services: "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。每個服務可設定失敗重試次數、錯誤等待秒數與 RPM／TPM／RPD 呼叫限制：超過 RPM／TPM 的請求會排隊依序送出，RPD 僅提醒不攔截。每個服務可指定同類型的備援服務：主服務無法使用（連線失敗、逾時、金鑰被拒、404、408、429 或 5xx）且自身重試用盡時，自動改用備援服務；內容過長等請求錯誤不會切換，備援亦可再指定備援、依序嘗試。每次實際執行的呼叫以執行服務記入 AI 使用紀錄。連線測試會讀取 models，並為對話服務送出 SAY HI 測試推論以顯示回覆；推論會計入 AI 使用紀錄與配額，但不保存提示詞或回覆。轉錄服務請使用測試轉錄驗證實際推論，音訊與逐字稿不會保存。",
     keys: "新增金鑰需要部署設定 VIDORA_KEY_ENCRYPTION_KEY，後端以 AES-GCM 加密儲存。環境金鑰只能檢視狀態；使用中的金鑰無法刪除，請先解除服務綁定。",
     usage: "僅儲存請求中繼資料，不包含提示詞、模型回答、圖片或音訊。依影片 ID 分組列出；展開影片會載入其 AI 事件，事件可再展開查看完整詳情。Token 未回報時顯示「—」，不推估實際帳單費用。日期為含起訖兩日的 UTC 日期。",
     errors: "顯示經遮蔽的錯誤摘要，不提供原始追蹤堆疊。標記已處理只更新追蹤狀態，不會重新執行原工作。日期範圍包含起訖兩日（UTC）。",
@@ -2792,8 +2792,8 @@ async function openServiceEditor(service: AdminServiceRow | null = null, clone =
   const tierStatus = element("p", "field-help tier-status", "");
   tierStatus.setAttribute("role", "status");
   tierStatus.setAttribute("aria-live", "polite");
-  const retryCount = inputField("retry_count", "失敗重試次數", service?.retry_count ?? 3, { type: "number", min: 0, max: 10, step: 1, required: true, help: "呼叫失敗（限流 429、503 或連線失敗）時的額外重試次數；0 代表不重試，最多 10 次。" });
-  const retryWait = inputField("retry_wait_seconds", "錯誤等待秒數", service?.retry_wait_seconds ?? 30, { type: "number", min: 1, max: 3600, step: 1, required: true, help: "每次重試前的等待秒數；供應商回傳 Retry-After 時以該值為準。1–3,600 秒。" });
+  const retryCount = inputField("retry_count", "失敗重試次數", service?.retry_count ?? 3, { type: "number", min: 0, max: 10, step: 1, required: true, help: "呼叫失敗（HTTP 408、429、503 或確認尚未送出的連線失敗）時的額外重試次數；其他 5xx 不重試同一服務以免重送可能已處理的請求；若設定備援，仍會切換並可能另產生費用；即時 WebSocket 僅在握手階段、尚未送出設定或音訊前重試；連線成功後不重放設定或音訊串流；0 代表不重試，最多 10 次。" });
+  const retryWait = inputField("retry_wait_seconds", "錯誤等待秒數", service?.retry_wait_seconds ?? 30, { type: "number", min: 1, max: 3600, step: 1, required: true, help: "每次重試前的等待秒數；實際等待會隨機落在一半到該秒數之間，避免同時重試再度觸發限流。供應商回傳 Retry-After 時以該值為準。1–3,600 秒。" });
   const rpm = inputField("rpm", "每分鐘請求數（RPM）", service?.rpm ?? 0, { type: "number", min: 0, max: 10000, step: 1, required: true, help: "1 分鐘內最多呼叫幾次；超過的請求排隊等待、均勻送出。0 代表不限制。" });
   const tpm = inputField("tpm", "每分鐘 Token 數（TPM）", service?.tpm ?? 0, { type: "number", min: 0, max: 1000000000, step: 1, required: true, help: "每分鐘 token 用量上限（依供應商回報的用量計算）；接近上限時新請求排隊等待。0 代表不限制。" });
   const rpd = inputField("rpd", "每日請求數（RPD）", service?.rpd ?? 0, { type: "number", min: 0, max: 1000000000, step: 1, required: true, help: "每日請求額度；今日額度用完時僅在服務清單提醒、不攔截呼叫。0 代表不設額度。" });
@@ -2851,7 +2851,7 @@ async function openServiceEditor(service: AdminServiceRow | null = null, clone =
   };
   const backup = inputField("backup_id", "備援服務", boundBackup, {
     choices: backupChoices(kind.input.value),
-    help: "主服務無法使用（連線失敗、逾時、金鑰被拒、429 或 5xx）且自身重試用盡時，自動改用備援服務；內容過長等請求錯誤不會切換。備援可再指定自己的備援、依序嘗試，不可形成循環。每次實際執行的呼叫才計入該服務的 AI 使用紀錄。",
+    help: "主服務無法使用（連線失敗、逾時、金鑰被拒、404、408、429 或 5xx）且自身重試用盡時，自動改用備援服務；內容過長等請求錯誤不會切換。備援可再指定自己的備援、依序嘗試，不可形成循環。每次實際執行的呼叫才計入該服務的 AI 使用紀錄。",
   });
   const rebuildBackupChoices = () => {
     const select = backup.input as HTMLSelectElement;

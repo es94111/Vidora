@@ -74,7 +74,7 @@ func geminiLiveTranscribe(ctx context.Context, provider Provider, audioPath, lan
 	urls := GeminiLiveURLs(candidates, provider.APIKey)
 	var lastErr error
 	for index, url := range urls {
-		reply, err := geminiLiveSession(ctx, url, provider.APIKey, setup, pcm, duration)
+		reply, err := geminiLiveSession(ctx, url, provider.APIKey, setup, pcm, duration, provider.Retry)
 		if err == nil {
 			return reply, nil
 		}
@@ -101,12 +101,11 @@ type liveFrame struct {
 // geminiLiveSession runs one WebSocket session: setup, the whole clip, then the
 // finalized turns. The server has no "done" frame, so the end of a batch is the
 // connection closing or a few quiet seconds after audioStreamEnd.
-func geminiLiveSession(ctx context.Context, url, apiKey string, setup map[string]any, pcm []byte, duration float64) (map[string]any, error) {
-	dialCtx, cancelDial := context.WithTimeout(ctx, time.Duration(GeminiLiveSetupTimeout)*time.Second)
-	conn, response, err := websocket.Dial(dialCtx, url, &websocket.DialOptions{
+func geminiLiveSession(ctx context.Context, url, apiKey string, setup map[string]any, pcm []byte, duration float64,
+	policy *RetryPolicy) (map[string]any, error) {
+	conn, response, err := dialWebSocketWithRetry(ctx, url, &websocket.DialOptions{
 		HTTPHeader: http.Header{"X-Goog-Api-Key": {apiKey}},
-	})
-	cancelDial()
+	}, time.Duration(GeminiLiveSetupTimeout)*time.Second, policy)
 	if err != nil {
 		if response != nil && response.StatusCode != 0 {
 			return nil, &liveHTTPError{Status: response.StatusCode}

@@ -447,7 +447,7 @@ onBeforeUnmount(() => {
   editor.value = null;
 });
 
-const servicesNote = "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。每個服務可設定失敗重試次數、錯誤等待秒數與 RPM／TPM／RPD 呼叫限制：超過 RPM／TPM 的請求會排隊依序送出，RPD 僅提醒不攔截。每個服務可指定同類型的備援服務：主服務無法使用（連線失敗、逾時、金鑰被拒、429 或 5xx）且自身重試用盡時，自動改用備援服務；內容過長等請求錯誤不會切換，備援亦可再指定備援、依序嘗試。每次實際執行的呼叫以執行服務記入 AI 使用紀錄。連線測試會讀取 models，並為對話服務送出 SAY HI 測試推論以顯示回覆；推論會計入 AI 使用紀錄與配額，但不保存提示詞或回覆。轉錄服務請使用測試轉錄驗證實際推論，音訊與逐字稿不會保存。";
+const servicesNote = "環境服務唯讀，可建立自訂設定覆寫。同類型只允許一個預設服務；已有後台設定卻沒有啟用中的預設服務時，該能力會停用，不會自動改回環境服務。每個服務可設定失敗重試次數、錯誤等待秒數與 RPM／TPM／RPD 呼叫限制：超過 RPM／TPM 的請求會排隊依序送出，RPD 僅提醒不攔截。每個服務可指定同類型的備援服務：主服務無法使用（連線失敗、逾時、金鑰被拒、404、408、429 或 5xx）且自身重試用盡時，自動改用備援服務；內容過長等請求錯誤不會切換，備援亦可再指定備援、依序嘗試。每次實際執行的呼叫以執行服務記入 AI 使用紀錄。連線測試會讀取 models，並為對話服務送出 SAY HI 測試推論以顯示回覆；推論會計入 AI 使用紀錄與配額，但不保存提示詞或回覆。轉錄服務請使用測試轉錄驗證實際推論，音訊與逐字稿不會保存。";
 
 /** admin.ts:2636 API 端點 help copy (marker-safe host list, B05). */
 const endpointHelp = `公開端點僅支援 HTTPS；HTTP 僅限 ${LOCAL_ENDPOINT_HELP_HOSTS} 或私有 IPv4 位址（10/8、172.16/12、192.168/16、100.64/10）。HTTP 不加密，請僅在可信任的區域網路或 VPN 使用。Vidora 在 Docker 內執行時，本機位址會自動改走 Docker 主機。不要把金鑰放在網址、帳號密碼或查詢參數內。`;
@@ -579,12 +579,12 @@ defineExpose({ create, discardGuard });
         <div class="form-field">
           <label for="service-retry">失敗重試次數</label>
           <input id="service-retry" v-model="editor.retryCount" type="number" min="0" max="10" step="1" required :disabled="editorBusy">
-          <p class="field-help">呼叫失敗（限流 429、503 或連線失敗）時的額外重試次數；0 代表不重試，最多 10 次。</p>
+          <p class="field-help">呼叫失敗（HTTP 408、429、503 或確認尚未送出的連線失敗）時的額外重試次數；其他 5xx 不重試同一服務以免重送可能已處理的請求；若設定備援，仍會切換並可能另產生費用；即時 WebSocket 僅在握手階段、尚未送出設定或音訊前重試；連線成功後不重放設定或音訊串流；0 代表不重試，最多 10 次。</p>
         </div>
         <div class="form-field">
           <label for="service-retry-wait">錯誤等待秒數</label>
           <input id="service-retry-wait" v-model="editor.retryWait" type="number" min="1" max="3600" step="1" required :disabled="editorBusy">
-          <p class="field-help">每次重試前的等待秒數；供應商回傳 Retry-After 時以該值為準。1–3,600 秒。</p>
+          <p class="field-help">每次重試前的等待秒數；實際等待會隨機落在一半到該秒數之間，避免同時重試再度觸發限流。供應商回傳 Retry-After 時以該值為準。1–3,600 秒。</p>
         </div>
         <div class="form-field">
           <label for="service-rpm">每分鐘請求數（RPM）</label>
@@ -608,7 +608,7 @@ defineExpose({ create, discardGuard });
           <select id="service-backup" v-model="editor.backupId" :disabled="editorBusy">
             <option v-for="[value, text] in backupChoices()" :key="value" :value="value">{{ text }}</option>
           </select>
-          <p class="field-help">主服務無法使用（連線失敗、逾時、金鑰被拒、429 或 5xx）且自身重試用盡時，自動改用備援服務；內容過長等請求錯誤不會切換。備援可再指定自己的備援、依序嘗試，不可形成循環。每次實際執行的呼叫才計入該服務的 AI 使用紀錄。</p>
+          <p class="field-help">主服務無法使用（連線失敗、逾時、金鑰被拒、404、408、429 或 5xx）且自身重試用盡時，自動改用備援服務；內容過長等請求錯誤不會切換。備援可再指定自己的備援、依序嘗試，不可形成循環。每次實際執行的呼叫才計入該服務的 AI 使用紀錄。</p>
         </div>
         <p class="inline-note warning">同一類型只會保留一個預設服務。已有後台設定、但未啟用預設服務時，該能力會停用，不會自動回退到環境設定。環境服務本身無法編輯或刪除。</p>
       </template>

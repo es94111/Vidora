@@ -146,8 +146,9 @@ func correctionPrompt(request CorrectionRequest, items []orderedObject) string {
 			"百萬以上的數目與次方的序數用阿拉伯數字（例如 three million → 3 million、minus ninth → minus 9th）；" +
 			"一般敘述中的少量數目保留英文拼寫（例如 two to three times、two times the wavelength）。",
 		"不要改寫、摘要或增添內容，不要合併或拆分字幕，不要翻譯。",
-		"只回傳 JSON：{\"corrections\":[{\"id\":0,\"text\":\"...\"}]}。" +
-			"每一個輸入 id 必須剛好回傳一次，即使該段沒有錯誤也要原樣回傳，不要回傳空白文字。",
+		"回覆格式：{\"corrections\":[{\"id\":0,\"text\":\"...\"}]}。" +
+			"每一個輸入 id 必須剛好回傳一次，即使該段沒有錯誤也要原樣回傳，不要回傳空白文字。" +
+			JSONReplyRules,
 	}
 	if request.Language != "" {
 		steps = append(steps, "逐字稿語言："+request.Language+"。")
