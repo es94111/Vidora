@@ -25,3 +25,13 @@ Vidora 的產品決策：**資料庫若有 schema 升級，安裝／升級 Docke
 - 保留既有安全閘門（刻意設計，不要「修好」）：資料庫版本比程式新時拒啟動並要求先升級程式；`candidate`／`draining` 部署角色不執行遷移（避免切換前升級 schema 使回滾的現役實例卡死），由 `active` 角色完成。
 - 回滾意識：舊程式遇到已升級的新資料庫會保守拒啟；回滾需同時保留前版映像與資料備份（既有備份機制），不要為了讓舊程式相容而跳過或回退 schema 步驟。
 - 相關測試以 `internal/store` 的遷移與凍結基準測試（`migrate.go` 對應的 `*_test.go`，含 `TestSchemaMatchesFrozenBaseline`）為準。
+
+## Agent skills
+
+### Issue tracker
+
+議題記錄於 GitHub Issues（`es94111/Vidora`），以 `gh` CLI 操作。詳見 `docs/agents/issue-tracker.md`。
+
+### Domain docs
+
+單一情境（single-context）：根目錄一份 `GLOSSARY.md` 加 `docs/adr/`（需要時才建立）。詳見 `docs/agents/domain.md`。
