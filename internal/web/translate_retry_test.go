@@ -230,6 +230,56 @@ func TestTranslateCueBatchDoesNotRetryIncompleteReply(t *testing.T) {
 	}
 }
 
+func TestTranslateCueBatchSplitsPersistentBlankTranslation(t *testing.T) {
+	ids := []int{12876, 12877, 12878, 12879, 12880, 12881, 12882, 12883, 12884, 12885}
+	segments := make([]map[string]any, 0, len(ids))
+	for index, id := range ids {
+		segments = append(segments, map[string]any{
+			"id": id, "source_text": fmt.Sprintf("source %d", id),
+			"start_ms": index * 1000, "end_ms": (index + 1) * 1000,
+		})
+	}
+	replyFor := func(replyIDs []int, blankID int) string {
+		entries := make([]string, 0, len(replyIDs))
+		for _, id := range replyIDs {
+			text := fmt.Sprintf("translated %d", id)
+			if id == blankID {
+				text = ""
+			}
+			entries = append(entries, fmt.Sprintf(`{"id":%d,"text":%q}`, id, text))
+		}
+		return `{"translations":[` + strings.Join(entries, ",") + `]}`
+	}
+	blankReply := replyFor([]int{12882}, 12882)
+	replies := []string{replyFor(ids, 12882)}
+	for range ai.TranslationRetryLimit {
+		replies = append(replies, blankReply)
+	}
+	replies = append(replies, blankReply, replyFor(ids[:5], -1), replyFor(ids[5:], -1))
+	script := newBatchScript(t, replies...)
+	var splits []batchSplit
+	got, err := translateCueBatch(context.Background(), script.complete, segments, nil, "", nil, func(left, right int) {
+		splits = append(splits, batchSplit{left, right})
+	})
+	if err != nil {
+		t.Fatalf("translateCueBatch() error = %v after %d calls", err, script.calls)
+	}
+	if script.calls != ai.TranslationRetryLimit+4 {
+		t.Errorf("model calls = %d, want %d", script.calls, ai.TranslationRetryLimit+4)
+	}
+	if len(got) != len(ids) {
+		t.Fatalf("translated cues = %d, want %d", len(got), len(ids))
+	}
+	for index, id := range ids {
+		if got[index]["id"] != id || got[index]["text"] != fmt.Sprintf("translated %d", id) {
+			t.Errorf("translated cue %d = %#v, want id %d with translated text", index, got[index], id)
+		}
+	}
+	if !reflect.DeepEqual(splits, []batchSplit{{left: 5, right: 5}}) {
+		t.Errorf("splits = %+v, want one even split", splits)
+	}
+}
+
 func TestTranslateCueBatchDoesNotRetryTransportError(t *testing.T) {
 	boom := errors.New("無法連線至 AI 服務")
 
