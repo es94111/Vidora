@@ -373,6 +373,9 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 							if idx > guardMax {
 								guardMax = idx
 							}
+							if idx < 1 {
+								continue // segments[0]== 即 case 字面本身
+							}
 							padded := casePath
 							for i := 1; i < idx; i++ {
 								padded += "/{param}"
@@ -397,11 +400,15 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 							if idx < padOffset || idx <= guardMax {
 								continue
 							}
+							tail := "{param}"
+							if strings.Contains(line, "numericPath(segments[") {
+								tail = "{num}" // numericPath 守衛：數值槽
+							}
 							padded := casePath
 							for i := 0; i < idx-padOffset; i++ {
 								padded += "/{param}"
 							}
-							add(methods, padded+"/{param}")
+							add(methods, padded+"/"+tail)
 						}
 						if partsArgRe.MatchString(line) {
 							add(methods, casePath+"/{param}")
@@ -646,6 +653,21 @@ func segmentMatchDetail(tSeg, dSeg string, enums map[string][]string) (ok bool, 
 	tName, tTail, tIsParam := parseSeg(tSeg)
 	dName, dTail, dIsParam := parseSeg(dSeg)
 	if tIsParam {
+		if tName == "num" {
+			// 數值槽標記（numericPath）：文件參數尾綴相等即可；字面須全數字。
+			if dIsParam {
+				if dTail != tTail {
+					return false, "", ""
+				}
+				return true, "", ""
+			}
+			if tTail != "" && !strings.HasSuffix(dSeg, tTail) {
+				return false, "", ""
+			}
+			stem := strings.TrimSuffix(dSeg, tTail)
+			matched, _ := regexp.MatchString("^[0-9]+$", stem)
+			return matched, "", ""
+		}
 		if strings.HasPrefix(tName, "hex") {
 			// stem 約束標記（{hexN}）：文件段若是參數，尾綴須嚴格相等；
 			// 若是字面，stem 必須符合 N 位 hex。
@@ -752,6 +774,10 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		{method: "DELETE", path: "/s/{token}/videos/{videoId}/watch", raw: map[string]any{"parameters": []any{}}},
 		// 第 5 輪反例：
 		{method: "GET", path: "/api/admin/backups/upload", raw: map[string]any{"parameters": []any{}}},
+		// 第 12 輪反例（數值槽泛配字面／case 字面重複）：
+		{method: "DELETE", path: "/api/videos/{videoId}/notes/teleport", raw: map[string]any{"parameters": []any{}}},
+		{method: "PUT", path: "/api/videos/{videoId}/transcript/teleport", raw: map[string]any{"parameters": []any{}}},
+		{method: "DELETE", path: "/api/videos/{videoId}/notes/notes", raw: map[string]any{"parameters": []any{}}},
 		// 第 11 輪反例（守衛內淺層 join 泛配）：
 		{method: "POST", path: "/api/videos/{videoId}/translation-cues/{cueId}", raw: map[string]any{"parameters": []any{}}},
 		{method: "POST", path: "/api/videos/{videoId}/translation-previews/{previewId}", raw: map[string]any{"parameters": []any{}}},
