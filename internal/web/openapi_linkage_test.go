@@ -251,13 +251,9 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 					scope = []string{m[1]}
 					continue
 				}
-				if m := negMethodProbeRe.FindStringSubmatch(line); m != nil {
-					scope = nil
-					for _, mm := range methods {
-						if strings.ToUpper(mm) != strings.ToUpper(m[1]) {
-							scope = append(scope, mm)
-						}
-					}
+				if negMethodProbeRe.MatchString(line) {
+					scope = nil // 否定守衛內是驗證分支，非路由；僅肯定行恢復推導
+					continue
 				} else if m := methodEqProbeRe.FindStringSubmatch(line); m != nil {
 					scope = []string{m[1]}
 				} else if ms := methodProbeRe.FindAllStringSubmatch(line, -1); len(ms) > 0 && strings.Contains(line, "r.Method") {
@@ -436,6 +432,12 @@ func segmentsMatch(tSegs, dSegs []string, enums map[string][]string) bool {
 // dotted params like {sourceId}.webm, via the matching extension).
 func segmentMatches(tSeg, dSeg string, enums map[string][]string) bool {
 	if strings.Contains(tSeg, "{") {
+		// 衍生段帶字面尾綴（如 {param}.webm）：文件段必須以同擴展結尾。
+		if close := strings.Index(tSeg, "}"); close >= 0 {
+			if ext := tSeg[close+1:]; ext != "" && !strings.HasSuffix(dSeg, ext) {
+				return false
+			}
+		}
 		return true
 	}
 	if !strings.Contains(dSeg, "{") {
@@ -461,14 +463,6 @@ func segmentMatches(tSeg, dSeg string, enums map[string][]string) bool {
 			return false // 已宣告 enum：值不在列即不接受
 		}
 		return ext != "" // 未宣告 enum：僅接受擴展名相符
-	}
-	name := strings.TrimSuffix(strings.TrimPrefix(dSeg, "{"), "}")
-	if values, ok := enums[name]; ok {
-		for _, v := range values {
-			if v == tSeg {
-				return true
-			}
-		}
 	}
 	return false
 }
@@ -512,6 +506,9 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		{method: "DELETE", path: "/s/{token}/videos/{videoId}/watch", raw: map[string]any{"parameters": []any{}}},
 		// 第 5 輪反例：
 		{method: "GET", path: "/api/admin/backups/upload", raw: map[string]any{"parameters": []any{}}},
+		// 第 6 輪反例：
+		{method: "GET", path: "/s/{token}/playback/{sourceId}", raw: map[string]any{"parameters": []any{}}},
+		{method: "PUT", path: "/api/admin/backups/upload", raw: map[string]any{"parameters": []any{}}},
 	}
 	// dotted 參數的 enum 語意（第 5 輪 Standards 反例）。
 	enums := map[string][]string{"mode": {"original", "translated", "bilingual"}}
