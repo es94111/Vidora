@@ -223,7 +223,7 @@ describe("E10 — 各編輯器各自的 base 與草稿", () => {
     // The draft row is still exactly what the user typed (X12).
     expect((wrapper.findAll("fieldset input")[0].element as HTMLInputElement).value).toBe("開場（改）");
 
-    // 重試 resends the same `expected_revision` (r7) — E10 own base.
+    // 重試 resends the same `expected_revision` (7) — E10 own base.
     await wrapper.get("[data-testid='conflict-retry']").trigger("click");
     await flushPromises();
     const bodies = requests.filter((entry) => entry.path.endsWith("/chapters")).map((entry) => entry.body as { expectedRevision: number });

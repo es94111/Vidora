@@ -198,9 +198,11 @@ Connection: close
 | `PUT /api/videos/<id>/chapters` | `{expected_revision, chapters}` | 200 同 `GET` 形狀（`revision` 為新版本號） | 400、404、409 | 登入 |
 | `POST /api/videos/<id>/chapters/generate` | `{expected_revision, overwrite_confirmed?}` | 202 `{job}` | 400、404、409、503 | 登入 |
 
-> `expected_revision` 必須是目前 `revision` 的非負整數（字串、浮點、`null` 一律
-> 400「expected_revision 必須是非負整數。」）；已有儲存小節時 generate 未帶
-> `overwrite_confirmed: true` 回 409「已有儲存的小節，請明確確認覆寫後再產生。」。
+> `expected_revision` 必須是目前 `revision` 的非負整數。`PUT` 對缺少或 `null` 的
+> `expected_revision` 回 400「請提供 expected_revision 與完整小節清單。」；對字串／
+> 浮點（以及 `generate` 的 `null`、字串、浮點）回 400「expected_revision 必須是非負
+> 整數。」。已有儲存小節時 generate 未帶 `overwrite_confirmed: true` 回
+> 409「已有儲存的小節，請明確確認覆寫後再產生。」。
 
 測試：`tests/test_chapters*.py`、`tests/test_chapter_routes.py`。
 

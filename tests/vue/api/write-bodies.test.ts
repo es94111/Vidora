@@ -154,7 +154,15 @@ describe("W09 write-domain wire bodies (legacy JSON keys verbatim)", () => {
     expect(info.revision).toBe(0);
     await client.generateChapters("v1", { expectedRevision: info.revision, overwriteConfirmed: false }).catch(() => null);
     await client.saveChapters("v1", { expectedRevision: info.revision, chapters: [] }).catch(() => null);
-    expect(calls[1]?.body).toEqual({ expected_revision: 0, overwrite_confirmed: false });
-    expect(calls[2]?.body).toEqual({ expected_revision: 0, chapters: [] });
+    expect(calls[1]).toMatchObject({
+      method: "POST",
+      url: "/api/videos/v1/chapters/generate",
+      body: { expected_revision: 0, overwrite_confirmed: false },
+    });
+    expect(calls[2]).toMatchObject({
+      method: "PUT",
+      url: "/api/videos/v1/chapters",
+      body: { expected_revision: 0, chapters: [] },
+    });
   });
 });

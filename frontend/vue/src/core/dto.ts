@@ -24,7 +24,6 @@ import {
   readMillis,
   readNonEmptyString,
   readOptionalString,
-  readRevision,
   readString,
   readStringList,
 } from "./validate";
@@ -326,8 +325,8 @@ export function decodeUploadInfo(value: unknown): UploadInfo | null {
 export function decodeSubtitleRevision(value: unknown): SubtitleRevisionInfo | null {
   if (!isRecord(value)) return null;
   const id = readNonEmptyString(value.id);
-  const revision = readRevision(value.revision);
-  if (!id || revision === null) return null;
+  const revision = readFiniteNumber(value.revision);
+  if (!id || revision === null || revision < 0) return null;
   return {
     id,
     revision,
