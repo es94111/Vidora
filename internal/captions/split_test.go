@@ -384,24 +384,83 @@ func TestSentenceSplitReadsJSONNumbers(t *testing.T) {
 // TestSentenceSplitKeepsCueTimesPositive: a span too short to hold one event
 // per sentence shares one cue instead of emitting zero-length events — every
 // event must start before it end (plan §7.5) and never overrun its piece.
+// TestSentenceSplitKeepsCueTimesPositive pins plan §7.5: every event starts
+// before it ends and stays inside its piece. A four-sentence translation over
+// a 2 ms piece shares one cue; over a span that can hold them, each sentence
+// gets its own strictly positive slice.
 func TestSentenceSplitKeepsCueTimesPositive(t *testing.T) {
-	segments := []map[string]any{{
-		"id": int64(1), "ordinal": 0, "start_ms": 0, "end_ms": 2,
-		"source_text":     "甲。",
-		"translated_text": "一。二。三。",
-	}}
-	pieces, cues := SentenceSplit(segments, nil)
-	if len(pieces) != 1 {
-		t.Fatalf("pieces = %d, want 1", len(pieces))
+	multiSentence := "一。二。三。四。"
+	run := func(endMS int) []map[string]any {
+		segment := map[string]any{
+			"id": int64(2), "ordinal": 0, "start_ms": 0, "end_ms": endMS,
+			"source_text": "乙。",
+		}
+		cue := map[string]any{
+			"id": int64(8), "ordinal": 0, "start_ms": 0, "end_ms": 5000,
+			"text":               multiSentence,
+			"source_segment_ids": []any{int64(2)},
+		}
+		_, cues := SentenceSplit([]map[string]any{segment}, []map[string]any{cue})
+		return cues
 	}
-	for index, cue := range cues {
+	tiny := run(2)
+	if len(tiny) != 1 {
+		t.Fatalf("2 ms span cues = %d (%+v), want 1 shared cue", len(tiny), tiny)
+	}
+	wide := run(10)
+	if len(wide) != 4 {
+		t.Fatalf("10 ms span cues = %d (%+v), want one per sentence", len(wide), wide)
+	}
+	for index, cue := range append(append([]map[string]any{}, tiny...), wide...) {
 		start, end := cueBounds(cue)
 		if start >= end {
 			t.Errorf("cue %d runs %d..%d, want start < end", index, start, end)
 		}
-		if end > 2 {
-			t.Errorf("cue %d ends at %d, past the piece", index, end)
+	}
+	previous := int64(-1)
+	for index, cue := range wide {
+		start, end := cueBounds(cue)
+		if start < previous {
+			t.Errorf("cue %d starts at %d, before its predecessor", index, start)
 		}
+		if start < 0 || end > 10 {
+			t.Errorf("cue %d runs %d..%d, outside the 0..10 piece", index, start, end)
+		}
+		previous = end
+	}
+}
+
+// TestSentenceSplitKeepsSequentialCueTimes: several sequential one-sentence
+// cues over one paragraph segment must land on their own sentence pieces
+// instead of each re-covering the whole segment.
+func TestSentenceSplitKeepsSequentialCueTimes(t *testing.T) {
+	segments := []map[string]any{{
+		"id": int64(1), "ordinal": 0, "start_ms": 0, "end_ms": 2000,
+		"source_text": "第一句原文。第二句原文。",
+	}}
+	cueList := []map[string]any{
+		{"id": int64(9), "ordinal": 0, "start_ms": 0, "end_ms": 1000,
+			"text": "譯一。", "source_segment_ids": []any{int64(1)}},
+		{"id": int64(10), "ordinal": 1, "start_ms": 1000, "end_ms": 2000,
+			"text": "譯二。", "source_segment_ids": []any{int64(1)}},
+	}
+	pieces, cues := SentenceSplit(segments, cueList)
+	if len(pieces) != 2 {
+		t.Fatalf("pieces = %d, want 2", len(pieces))
+	}
+	if len(cues) != 2 {
+		t.Fatalf("cues = %d (%+v), want 2", len(cues), cues)
+	}
+	for index := 1; index < len(cues); index++ {
+		_, previousEnd := cueBounds(cues[index-1])
+		start, _ := cueBounds(cues[index])
+		if start < previousEnd {
+			t.Errorf("cue %d starts at %d, overlapping its predecessor (ends %d)",
+				index, start, previousEnd)
+		}
+	}
+	if stringOf(cues[0]["text"]) != "譯一。" || stringOf(cues[1]["text"]) != "譯二。" {
+		t.Errorf("cue texts = %q / %q", cues[0]["text"], cues[1]["text"])
 	}
 }
 
