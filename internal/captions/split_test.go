@@ -415,7 +415,7 @@ func TestSentenceSplitKeepsCueTimesPositive(t *testing.T) {
 	}
 	previous := int64(-1)
 	for index, cue := range tiny {
-		start, end := cueBounds(cue)
+		start, end := boundsOf(cue)
 		if start >= end {
 			t.Errorf("tiny cue %d runs %d..%d, want start < end", index, start, end)
 		}
@@ -429,7 +429,7 @@ func TestSentenceSplitKeepsCueTimesPositive(t *testing.T) {
 	}
 	previous = -1
 	for index, cue := range wide {
-		start, end := cueBounds(cue)
+		start, end := boundsOf(cue)
 		if start >= end {
 			t.Errorf("wide cue %d runs %d..%d, want start < end", index, start, end)
 		}
@@ -462,7 +462,7 @@ func TestSentenceSplitRepairsCorruptCueTimes(t *testing.T) {
 	}
 	previous := int64(-1)
 	for index, cue := range cues {
-		start, end := cueBounds(cue)
+		start, end := boundsOf(cue)
 		if start >= end {
 			t.Errorf("cue %d runs %d..%d, want start < end", index, start, end)
 		}
@@ -495,8 +495,8 @@ func TestSentenceSplitKeepsSequentialCueTimes(t *testing.T) {
 		t.Fatalf("cues = %d (%+v), want 2", len(cues), cues)
 	}
 	for index := 1; index < len(cues); index++ {
-		_, previousEnd := cueBounds(cues[index-1])
-		start, _ := cueBounds(cues[index])
+		_, previousEnd := boundsOf(cues[index-1])
+		start, _ := boundsOf(cues[index])
 		if start < previousEnd {
 			t.Errorf("cue %d starts at %d, overlapping its predecessor (ends %d)",
 				index, start, previousEnd)
@@ -578,3 +578,116 @@ func TestSentenceSplitNoReEmissionFromLiftedFields(t *testing.T) {
 
 // multiSentencePattern finds a sentence mark followed by more content.
 var multiSentencePattern = regexp.MustCompile(`[。！？!?…；;][\s]*\S`)
+
+// TestSentenceSplitExportHasNoReEmission checks the real composition: the
+// exporter's un-represented-piece fallback must not re-emit mirrored fields
+// after SentenceSplit assigned a cue's sentences to sibling pieces.
+func TestSentenceSplitExportHasNoReEmission(t *testing.T) {
+	for _, testCase := range []struct {
+		name  string
+		start int
+		end   int
+		text  string
+		want  int
+	}{
+		{"zero-length four sentences", 1000, 1000, "一。二。三。四。", 4},
+		{"partial overlap two sentences", 0, 1000, "譯一。譯一之二。", 2},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			segments := []map[string]any{{
+				"id": int64(1), "ordinal": 0, "start_ms": 0, "end_ms": 4000,
+				"source_text": "第一句原文。第二句原文。",
+			}}
+			cueList := []map[string]any{{
+				"id": int64(9), "ordinal": 0,
+				"start_ms": testCase.start, "end_ms": testCase.end,
+				"text": testCase.text, "source_segment_ids": []any{int64(1)},
+			}}
+			pieces, cues := SentenceSplit(segments, cueList)
+			body := Export(pieces, "vtt", "translated", cues, nil)
+			seen := map[string]int{}
+			for _, block := range strings.Split(strings.TrimSuffix(body, "\n"), "\n\n")[1:] {
+				lines := strings.SplitN(block, "\n", 2)
+				if len(lines) != 2 {
+					continue
+				}
+				text := strings.TrimSpace(lines[1])
+				if text == "" || text == MissingTranslation {
+					continue
+				}
+				if multiSentencePattern.MatchString(text) {
+					t.Errorf("exported cue is multi-sentence: %q", text)
+				}
+				seen[text]++
+			}
+			total := 0
+			for text, count := range seen {
+				total += count
+				if count != 1 {
+					t.Errorf("exported text shown %d times: %q", count, text)
+				}
+			}
+			if total != testCase.want {
+				t.Errorf("exported %d texts (%v), want %d", total, seen, testCase.want)
+			}
+		})
+	}
+}
+
+// TestSentenceSplitKeepsAsymmetricSentencesWhole: three source sentences
+// against two translated ones must pair whole sentences with piece runs and
+// never shred a sentence mid-word (plan §5.1「不能按相同字數百分比分割」).
+func TestSentenceSplitKeepsAsymmetricSentencesWhole(t *testing.T) {
+	segments := []map[string]any{{
+		"id": int64(1), "ordinal": 0, "start_ms": 0, "end_ms": 3000,
+		"source_text":     "甲句。乙句。丙句。",
+		"translated_text": "First complete sentence here. Second complete sentence here.",
+	}}
+	pieces, cues := SentenceSplit(segments, nil)
+	if len(pieces) != 3 {
+		t.Fatalf("pieces = %d, want 3", len(pieces))
+	}
+	if len(cues) != 2 {
+		t.Fatalf("cues = %d (%+v), want one per translated sentence", len(cues), cues)
+	}
+	for index, cue := range cues {
+		text := stringOf(cue["text"])
+		if text != "First complete sentence here." && text != "Second complete sentence here." {
+			t.Errorf("cue %d shredded: %q", index, text)
+		}
+	}
+}
+
+// TestSentenceSplitRepairsCorruptSegmentTimes: a segment whose times start
+// after they end (or are zero-length) is cut into one-sentence pieces with
+// repaired positive times, never returned verbatim.
+func TestSentenceSplitRepairsCorruptSegmentTimes(t *testing.T) {
+	for _, testCase := range []struct{ start, end int }{
+		{3000, 1000},
+		{500, 500},
+	} {
+		segments := []map[string]any{{
+			"id": int64(1), "ordinal": 0,
+			"start_ms": testCase.start, "end_ms": testCase.end,
+			"source_text": "第一句在這裡。第二句在這裡。",
+		}}
+		pieces, _ := SentenceSplit(segments, nil)
+		if len(pieces) != 2 {
+			t.Fatalf("pieces = %d (%+v), want one per sentence", len(pieces), pieces)
+		}
+		previous := int64(-1)
+		for index, piece := range pieces {
+			start, end := boundsOf(piece)
+			if start >= end {
+				t.Errorf("piece %d runs %d..%d, want start < end", index, start, end)
+			}
+			if start < previous {
+				t.Errorf("piece %d starts at %d, before its predecessor", index, start)
+			}
+			previous = end
+			if multiSentencePattern.MatchString(stringOf(piece["source_text"])) {
+				t.Errorf("piece %d is multi-sentence: %q", index, piece["source_text"])
+			}
+		}
+	}
+}
