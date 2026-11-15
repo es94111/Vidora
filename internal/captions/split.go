@@ -7,6 +7,10 @@ import (
 	"github.com/es94111/vidora/internal/segmentation"
 )
 
+// syntheticCutSpanMS is the stand-in duration used to cut a text whose stored
+// times are corrupt; the real times are repaired at emission.
+const syntheticCutSpanMS = 3_600_000
+
 // SentenceSplit rewrites subtitle data into one-sentence cues (一句一段).
 //
 // Every viewer-facing subtitle artefact — downloads, bundles, share tracks,
@@ -49,7 +53,7 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 	needsRebuild := make([]bool, len(working))
 	for index, segment := range working {
 		start, end := boundsOf(segment)
-		healthy := end > start
+		healthy := end > start && start >= 0
 		candidate := segment
 		if !healthy {
 			// Corrupt times must be repaired, never emitted verbatim (plan
@@ -57,8 +61,10 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 			// gets its own strictly positive slice of the repaired span below.
 			changed = true
 			needsRebuild[index] = true
+			base := max(start, 0)
 			candidate = cloneMap(segment)
-			candidate["start_ms"], candidate["end_ms"] = start, start+3_600_000
+			candidate["start_ms"], candidate["end_ms"] = base, base+syntheticCutSpanMS
+			start = base
 		}
 		pieces, err := segmentation.SplitCue(candidate,
 			segmentation.DefaultMaxSeconds, segmentation.DefaultMaxWidth)
@@ -88,7 +94,7 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 		if len(cueCuts[index]) > 1 {
 			changed = true
 		}
-		if start, end := boundsOf(cue); end > start {
+		if start, end := boundsOf(cue); end > start && start >= 0 {
 			cueHealthy[index] = true
 		} else {
 			// Corrupt times must be repaired, never emitted verbatim.
@@ -279,7 +285,7 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 			// A source-less cue still obeys the one-sentence rule; corrupt
 			// times are repaired into positive slices while cutting.
 			start, end := boundsOf(translationCues[index])
-			rebuilt = append(rebuilt, sliceCuts(nil, cueCuts[index], start, end)...)
+			rebuilt = append(rebuilt, sliceCuts(nil, cueCuts[index], max(start, 0), max(end, 0))...)
 		}
 	}
 	sort.SliceStable(rebuilt, func(left, right int) bool {
@@ -489,14 +495,6 @@ func cueOfPieces(members []map[string]any, start, end int64, text string) map[st
 	}
 }
 
-// cueOfPiece derives one translation cue from a cut of a piece's own
-// translated text; the piece is its one source.
-func cueOfPiece(piece, cut map[string]any) map[string]any {
-	start, end := boundsOf(piece)
-	from, to := clampEvent(cut, start, end)
-	return cueOfPieces([]map[string]any{piece}, from, to, stringOf(cut["text"]))
-}
-
 func spanBounds(members []map[string]any) (int64, int64) {
 	low, high := boundsOf(members[0])
 	for _, member := range members[1:] {
@@ -656,7 +654,7 @@ func splitLoneCue(cue map[string]any) []map[string]any {
 		// The cue's times are corrupt; the one-sentence rule still applies to
 		// its text. Cut over a synthetic span and let the emission repair the
 		// times (clampEvent / sliceCuts).
-		end = start + 3_600_000
+		end = start + syntheticCutSpanMS
 	}
 	pieces, err := segmentation.SplitCue(map[string]any{
 		"start_ms": start, "end_ms": end,
@@ -722,7 +720,7 @@ func assignPieceIDs(pieces []map[string]any) {
 	}
 }
 
-// cueBounds reads a mapping's time range as milliseconds.
+// boundsOf reads a mapping's time range as milliseconds.
 func boundsOf(cue map[string]any) (int64, int64) {
 	return int64Of(cue["start_ms"]), int64Of(cue["end_ms"])
 }
