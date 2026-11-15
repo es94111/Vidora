@@ -93,30 +93,6 @@ func pathSegments(path string) []string {
 	return strings.Split(strings.Trim(path, "/"), "/")
 }
 
-// matchPathSegments reports whether a concrete literal path is covered by a
-// documented path template under strict per-segment rules: equal segment
-// count, `{param}` matches exactly one non-empty segment, everything else
-// must match verbatim. String-prefix "coverage" is deliberately not accepted.
-func matchPathSegments(template, literal string) bool {
-	tSegs := pathSegments(template)
-	lSegs := pathSegments(literal)
-	if len(tSegs) != len(lSegs) {
-		return false
-	}
-	for i := range tSegs {
-		if strings.HasPrefix(tSegs[i], "{") {
-			if lSegs[i] == "" {
-				return false
-			}
-			continue
-		}
-		if tSegs[i] != lSegs[i] {
-			return false
-		}
-	}
-	return true
-}
-
 // TestOpenAPIOperationsAreStructurallyComplete checks every operation against
 // the oad-contract §2 requirements: stable operationId, a machine-checkable
 // auth level (FR-003), a domain tag, and the shared error envelope.

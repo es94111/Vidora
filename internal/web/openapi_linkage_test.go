@@ -218,8 +218,8 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 			}
 			for _, tok := range quotedTokRe.FindAllStringSubmatch(m[2], -1) {
 				m2 := methods
-				if tok[1] == "gdrive/callback" {
-					m2 = []string{"GET"} // 回呼僅 GET（重導）
+				if tok[1] == "gdrive" || tok[1] == "gdrive/callback" {
+					m2 = []string{"GET"} // gdrive 未路由 PUT（僅 GET／connect 系 POST）
 				}
 				add(m2, "/api/admin/"+tok[1])
 			}
@@ -744,6 +744,8 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		{method: "DELETE", path: "/s/{token}/videos/{videoId}/watch", raw: map[string]any{"parameters": []any{}}},
 		// 第 5 輪反例：
 		{method: "GET", path: "/api/admin/backups/upload", raw: map[string]any{"parameters": []any{}}},
+		// 第 10 輪反例（文件化幻影）：
+		{method: "PUT", path: "/api/admin/gdrive", raw: map[string]any{"parameters": []any{}}},
 		// 第 9 輪反例：
 		{method: "POST", path: "/api/chat/generations/{generationId}", raw: map[string]any{"parameters": []any{}}},
 		{method: "GET", path: "/api/chat/generations/{generationId}/cancel", raw: map[string]any{"parameters": []any{}}},

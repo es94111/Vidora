@@ -1438,28 +1438,6 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
-    put:
-      operationId: adminUpdateGDrive
-      summary: 更新 Google Drive 設定
-      description: 更新 Google Drive 備援設定。
-      tags: [admin]
-      x-vidora-auth-level: admin
-      security: [{ sessionCookie: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, description: 更新內容。 }
-      responses:
-        "200":
-          description: 操作結果
-          content:
-            application/json:
-              schema: { type: object, description: 操作結果。 }
-        "4XX":
-          $ref: "#/components/responses/Error"
-        default:
-          $ref: "#/components/responses/Error"
   /api/admin/gdrive/callback:
     get:
       operationId: adminGDriveCallback
