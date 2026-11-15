@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -47,6 +48,23 @@ var funcMethods = map[string][]string{
 	"chatGenerationPath": {"GET", "POST"},
 	"jobActionPath":      {"POST"},
 	"sharePath":          {"GET", "POST", "PUT", "DELETE"},
+}
+
+// singleItemRoutes lists the (func, CutPrefix base) pairs whose dispatch
+// really routes the BARE item (evidence: a direct handler call on the
+// remainder). Composed deeper shapes are derived separately; bases without
+// bare-item routing (e.g. jobActionPath's /api/jobs/ → retry|cancel only)
+// must NOT emit a phantom item route.
+var singleItemRoutes = map[string]bool{
+	"apiGet /api/videos/":                       true, // apiVideoItem(segments[0])
+	"apiGet /api/jobs/":                         true, // apiJobItem(rest)（!Contains(rest,"/")）
+	"apiPut /api/videos/":                       true, // apiUpdateVideo(rest)
+	"apiPut /api/folders/":                      true, // apiUpdateFolder(rest)
+	"apiDelete /api/videos/":                    true, // apiDeleteVideo(rest)
+	"apiDelete /api/folders/":                   true, // apiDeleteFolder(rest)
+	"apiDelete /api/user/sessions/":             true, // apiUserRevokeSession(jti)
+	"mediaRoutes /media/":                       true, // serveMedia(segments[0])
+	"chatGenerationPath /api/chat/generations/": true, // apiChatGeneration(generationID)
 }
 
 // dispatcherBases compose segment-switch cases into full templates.
@@ -99,6 +117,7 @@ func translateRegex(pattern string) []string {
 	if p == "" {
 		return nil
 	}
+	p = regexp.MustCompile(`\[[0-9a-fA-Fx\-]+\]\{(\d+)\}`).ReplaceAllString(p, "{hex$1}")
 	p = regexp.MustCompile(`\([^()]*\[[^\]]*\][^()]*\)`).ReplaceAllString(p, "{param}")
 	if m := regexp.MustCompile(`\(\?:([^()]*)\)\?`).FindStringSubmatch(p); m != nil {
 		out := []string{}
@@ -222,13 +241,15 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 			for _, line := range strings.Split(body, "\n") {
 				if m := cutPrefixBaseRe.FindStringSubmatch(line); m != nil {
 					base = m[1]
-					if base != "/api/admin/" { // admin 掛載是表驅動，無單段項路由
+					// 單段項路由需明確證據（bare item handler）；下列為
+					// 分派鏈逐項盤點確認實際存在的組合（phantom 防護）。
+					if singleItemRoutes[fname+" "+base] {
 						add(methods, strings.TrimSuffix(base, "/")+"/{param}")
 					}
 				}
 				if m := cutSuffixTailRe.FindStringSubmatch(line); m != nil && base != "" {
 					tail := m[1]
-					if tail != "/" && !strings.Contains(tail, strings.TrimSuffix(base, "/")) && tail != base {
+					if composeTailValid(base, tail) {
 						add(methods, strings.TrimSuffix(base, "/")+"/{param}"+tail)
 					}
 				}
@@ -445,7 +466,8 @@ func documentedCoveredByDerived(op oadOperation, derived []derivedRoute) bool {
 	return true
 }
 
-// templateCoversWithSlots is templateCovers plus per-slot literal reporting.
+// templateCoversWithSlots matches template vs documented per-segment and
+// reports the literal values the derivation pins at documented-enum slots.
 func templateCoversWithSlots(template, documented string, op oadOperation) (bool, map[string][]string) {
 	tSegs := pathSegments(template)
 	dSegs := pathSegments(documented)
@@ -464,24 +486,6 @@ func templateCoversWithSlots(template, documented string, op oadOperation) (bool
 		}
 	}
 	return true, slots
-}
-
-// templateCovers matches template vs documented per-segment through one
-// enum-aware recursive matcher (identical semantics at every position).
-func templateCovers(template, documented string, op oadOperation) bool {
-	return segmentsMatch(pathSegments(template), pathSegments(documented), parameterEnums(op))
-}
-
-func segmentsMatch(tSegs, dSegs []string, enums map[string][]string) bool {
-	if len(tSegs) != len(dSegs) {
-		return false
-	}
-	for i := range tSegs {
-		if !segmentMatches(tSegs[i], dSegs[i], enums) {
-			return false
-		}
-	}
-	return true
 }
 
 // composeTailValid rejects garbage CutSuffix compositions (nested-call
@@ -509,10 +513,27 @@ func parseSeg(seg string) (name, tail string, ok bool) {
 // its enum (dotted params additionally need exact tail equality). It reports
 // the routed literal and parameter name when the derivation pins the slot.
 func segmentMatchDetail(tSeg, dSeg string, enums map[string][]string) (ok bool, literal, paramName string) {
-	_, tTail, tIsParam := parseSeg(tSeg)
+	tName, tTail, tIsParam := parseSeg(tSeg)
 	dName, dTail, dIsParam := parseSeg(dSeg)
 	if tIsParam {
-		if tIsParam && tTail == "" {
+		if strings.HasPrefix(tName, "hex") {
+			// stem 約束標記（{hexN}）：文件段若是參數，尾綴須嚴格相等；
+			// 若是字面，stem 必須符合 N 位 hex。
+			if dIsParam {
+				if dTail != tTail {
+					return false, "", ""
+				}
+				return true, "", ""
+			}
+			if tTail != "" && !strings.HasSuffix(dSeg, tTail) {
+				return false, "", ""
+			}
+			stem := strings.TrimSuffix(dSeg, tTail)
+			n, _ := strconv.Atoi(strings.TrimPrefix(tName, "hex"))
+			matched, _ := regexp.MatchString(fmt.Sprintf("^[0-9a-f]{%d}$", n), stem)
+			return matched, "", ""
+		}
+		if tTail == "" {
 			return true, "", "" // 衍生裸參數：涵蓋任意段
 		}
 		if dIsParam {
@@ -546,15 +567,6 @@ func segmentMatchDetail(tSeg, dSeg string, enums map[string][]string) (ok bool, 
 		}
 	}
 	return false, "", ""
-}
-
-// tailOf returns the literal tail after a leading param, or "" for plain
-// segments.
-func tailOf(seg string) string {
-	if _, tail, ok := parseSeg(seg); ok {
-		return tail
-	}
-	return ""
 }
 
 // dNameOr reports the param name of a documented segment ("" when literal).
@@ -610,6 +622,9 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		{method: "DELETE", path: "/s/{token}/videos/{videoId}/watch", raw: map[string]any{"parameters": []any{}}},
 		// 第 5 輪反例：
 		{method: "GET", path: "/api/admin/backups/upload", raw: map[string]any{"parameters": []any{}}},
+		// 第 8 輪反例：
+		{method: "POST", path: "/api/jobs/{jobId}", raw: map[string]any{"parameters": []any{}}},
+		{method: "GET", path: "/s/{token}/playback/evil.webm", raw: map[string]any{"parameters": []any{}}},
 		// 第 7 輪反例：
 		{method: "POST", path: "/s/{token}/videos/{videoId}/videos/{x}/watch", raw: map[string]any{"parameters": []any{}}},
 		{method: "GET", path: "/s/{token}/playback/{sourceId}.webm.webm", raw: map[string]any{"parameters": []any{}}},
