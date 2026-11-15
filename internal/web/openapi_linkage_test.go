@@ -13,18 +13,11 @@ import (
 // dispatch sources so gate (b) checks documented paths against implementation
 // structure method-aware (FR-002、SC-001).
 //
-// Layers (each catches a class the others cannot): literal dispatch
-// (`case "/x"`, `s.get`, mux mounts), segment-switch dispatch (`case "seg"`
-// blocks × `segments[i]` joins and handler args), helper composition
-// (CutPrefix base × CutSuffix tail, sharePath shapes), the admin capability
-// table (`suffix == "x"`, setOf tables, translated regexes), and share
-// actions (`action ==`/`resource ==` with enclosing method probes).
-//
 // Reverse coverage requires every documented (method, path) to match SOME
-// derived template per-segment; documented `{param}` may only stand where the
-// derivation has a param/mount or an enum-covered literal.
+// non-mount derived template per-segment; documented `{param}` may only stand
+// where the derivation has a param/mount or an enum-covered literal.
 // TestLinkageGateDetectsFictionalEndpoints pins the detector's power with
-// counter-examples from code review.
+// counter-examples from code review (rounds 3-4).
 
 type derivedRoute struct {
 	method   string
@@ -76,6 +69,8 @@ var (
 	funcHeaderRe    = regexp.MustCompile(`^func (?:\([^)]*\) )?(\w+)\(`)
 	caseStrRe       = regexp.MustCompile(`case "([\w./-]+)":`)
 	caseMultiRe     = regexp.MustCompile(`case "([\w./-]+)"(?:, "([\w.-]+)")+:`)
+	methodCaseRe    = regexp.MustCompile(`case "(GET|POST|PUT|DELETE)":`)
+	methodEqProbeRe = regexp.MustCompile(`(?:method|r\.Method) == (?:http\.)?Method(\w+)`)
 	actionNeqRe     = regexp.MustCompile(`action != "([\w-]+)"`)
 	actionEqRe      = regexp.MustCompile(`action == "([\w./-]+)"`)
 	resourceEqRe    = regexp.MustCompile(`(?:resource ==|HasPrefix\(resource,) "([\w./-]*)"`)
@@ -85,18 +80,19 @@ var (
 	partsArgRe      = regexp.MustCompile(`\([^()]*(?:w, r, )?[^()]*parts\[\d+\]`)
 	methodProbeRe   = regexp.MustCompile(`Method(\w+)`)
 	suffixEqRe      = regexp.MustCompile(`suffix == "([a-z0-9][a-z0-9._/-]*)"`)
+	patternNameRe   = regexp.MustCompile(`(\w+Pattern|\w+Mode)`)
 	sharePathRe     = regexp.MustCompile(`sharePath\([^,]+, "(/[^"]+)"`)
 	adminSetLocalRe = regexp.MustCompile(`(readSuffixes|settingsSuffixes) = setOf\(\[\]string\{([^}]*)\}`)
 	quotedTokRe     = regexp.MustCompile(`"([a-z0-9][a-z0-9._/-]*)"`)
 	regexAssignRe   = regexp.MustCompile("(\\w+Pattern|\\w+Mode)\\s*=\\s*regexp\\.MustCompile\\(`([^`]+)`\\)")
 	findVarRe       = regexp.MustCompile(`(\w+Pattern|\w+Mode)\.FindStringSubmatch\((?:resource|action)\)`)
 	cutSuffixTailRe = regexp.MustCompile(`(?:CutSuffix|TrimSuffix)\([^,]+, "(/[\w.-]+)"`)
-	cutPrefixBaseRe = regexp.MustCompile(`(?:CutPrefix|TrimPrefix)\([^,]+, "(/[^"]*)"`)
+	cutPrefixBaseRe = regexp.MustCompile(`(?:CutPrefix|TrimPrefix)\([^+,]+, "(/[^"]*)"`)
 )
 
 // translateRegex converts the simple route regexps used in this repo into
 // path templates: capture groups with character classes → `{param}`,
-// `(a|b)` → alternatives. Returns nil outside that vocabulary.
+// `(a|b)` → alternatives, `(?:X)?` → both variants.
 func translateRegex(pattern string) []string {
 	p := strings.Trim(pattern, "^$")
 	if p == "" {
@@ -177,10 +173,11 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 			t.Fatalf("讀取 %s 失敗：%v", name, err)
 		}
 		text := string(data)
-		// 表格式 admin 路由（全域層級）。
-		for _, m := range suffixEqRe.FindAllStringSubmatch(text, -1) {
-			add([]string{"GET", "POST", "PUT", "DELETE"}, "/api/admin/"+m[1])
+		ruleRegexes := map[string]string{}
+		for _, m := range regexAssignRe.FindAllStringSubmatch(text, -1) {
+			ruleRegexes[m[1]] = m[2]
 		}
+		// admin 集合表（GET；settings 為 GET+PUT）。
 		for _, m := range adminSetLocalRe.FindAllStringSubmatch(text, -1) {
 			methods := []string{"GET"}
 			if m[1] == "settingsSuffixes" {
@@ -190,25 +187,12 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 				add(methods, "/api/admin/"+tok[1])
 			}
 		}
-		// 正則路由表翻譯。
-		ruleRegexes := map[string]string{}
-		for _, m := range regexAssignRe.FindAllStringSubmatch(text, -1) {
-			ruleRegexes[m[1]] = m[2]
-			for _, tmpl := range translateRegex(m[2]) {
-				prefix := "/api/admin/"
-				if strings.HasPrefix(m[2], "^videos/") || strings.HasPrefix(m[2], "^captions/") ||
-					strings.HasPrefix(m[2], "^storyboards") || strings.HasPrefix(m[2], "^playback/") {
-					prefix = "/s/{token}/"
-				}
-				add([]string{"GET", "POST", "PUT", "DELETE"}, prefix+tmpl)
-			}
-		}
 		for fname, body := range funcBlocks(text) {
 			methods := funcMethods[fname]
 			if methods == nil {
 				continue
 			}
-			// 字面分派。
+			// 字面分派（case／s.get／mux）。掛載前綴僅供正向使用。
 			for _, m := range caseMultiRe.FindAllStringSubmatch(body, -1) {
 				for _, v := range m[1:] {
 					if v != "" && strings.HasPrefix(v, "/") {
@@ -232,16 +216,18 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 					add(methods, lit)
 				}
 			}
-			// CutPrefix 基底 × CutSuffix 尾段組合 + 單段項路由。
+			// CutPrefix 基底 × CutSuffix 尾段組合 + 單段項路由 + action !=。
 			base := ""
 			for _, line := range strings.Split(body, "\n") {
 				if m := cutPrefixBaseRe.FindStringSubmatch(line); m != nil {
 					base = m[1]
-					add(methods, strings.TrimSuffix(base, "/")+"/{param}")
+					if base != "/api/admin/" { // admin 掛載是表驅動，無單段項路由
+						add(methods, strings.TrimSuffix(base, "/")+"/{param}")
+					}
 				}
 				if m := cutSuffixTailRe.FindStringSubmatch(line); m != nil && base != "" {
 					tail := m[1]
-					if tail != "/" && !strings.Contains(tail, base) {
+					if tail != "/" && !strings.Contains(tail, strings.TrimSuffix(base, "/")) && tail != base {
 						add(methods, strings.TrimSuffix(base, "/")+"/{param}"+tail)
 					}
 				}
@@ -255,6 +241,38 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 				root := strings.TrimSuffix(m[1], "/")
 				add(methods, root+"/{param}/shares")
 				add(methods, root+"/{param}/shares/{param}")
+			}
+			// 方法守衛的表／正則使用點（EndpointCapability 的 method case
+			// 範圍、adminAPI 的行內方法探針）。
+			scope := methods
+			for _, line := range strings.Split(body, "\n") {
+				if m := methodCaseRe.FindStringSubmatch(line); m != nil {
+					scope = []string{m[1]}
+					continue
+				}
+				if m := methodEqProbeRe.FindStringSubmatch(line); m != nil {
+					scope = []string{m[1]}
+				} else if ms := methodProbeRe.FindAllStringSubmatch(line, -1); len(ms) > 0 && strings.Contains(line, "r.Method") {
+					scope = nil
+					for _, mm := range ms {
+						scope = append(scope, mm[1])
+					}
+				}
+				for _, m := range suffixEqRe.FindAllStringSubmatch(line, -1) {
+					if strings.Contains(line, "suffix") {
+						add(scope, "/api/admin/"+m[1])
+					}
+				}
+				if fname == "EndpointCapability" || fname == "adminAPI" ||
+					fname == "adminGet" || fname == "adminWrite" {
+					for _, m := range patternNameRe.FindAllStringSubmatch(line, -1) {
+						if pattern, ok := ruleRegexes[m[1]]; ok {
+							for _, tmpl := range translateRegex(pattern) {
+								add(scope, "/api/admin/"+tmpl)
+							}
+						}
+					}
+				}
 			}
 			// 段落式分派：case 區塊 × segments[i]／handler 參數。
 			segBase, hasSeg := dispatcherBases[fname]
@@ -325,7 +343,10 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 					}
 				}
 			}
-			// share action／resource。
+			// share action／resource（方法探針守衛）。
+			if fname == "publicShare" {
+				add(methods, "/s/{token}")
+			}
 			if fname == "dispatchShare" || fname == "publicShare" {
 				scopeMethods := methods
 				for _, line := range strings.Split(body, "\n") {
@@ -368,12 +389,13 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 }
 
 // documentedCoveredByDerived reports whether one documented operation matches
-// some derived template per-segment (method-aware; documented `{param}` is
-// accepted only where the derivation has a param/mount or a literal covered by
-// the documented parameter's enum or matching suffix extension).
+// some non-mount derived template per-segment (method-aware; documented
+// `{param}` may only stand where the derivation has a param or an
+// enum-covered literal). Mount templates ({mount}) never satisfy the reverse
+// direction: they only prove a namespace exists.
 func documentedCoveredByDerived(op oadOperation, derived []derivedRoute) bool {
 	for _, d := range derived {
-		if d.method != op.method {
+		if d.method != op.method || strings.Contains(d.template, "{mount}") {
 			continue
 		}
 		if templateCovers(d.template, op.path, op) {
@@ -383,85 +405,59 @@ func documentedCoveredByDerived(op oadOperation, derived []derivedRoute) bool {
 	return false
 }
 
+// templateCovers matches template vs documented per-segment through one
+// enum-aware recursive matcher (identical semantics at every position).
 func templateCovers(template, documented string, op oadOperation) bool {
-	tSegs := pathSegments(template)
-	dSegs := pathSegments(documented)
+	return segmentsMatch(pathSegments(template), pathSegments(documented), parameterEnums(op))
+}
+
+func segmentsMatch(tSegs, dSegs []string, enums map[string][]string) bool {
 	if len(tSegs) != len(dSegs) {
 		return false
 	}
-	enums := parameterEnums(op)
 	for i := range tSegs {
-		tIsParam := strings.Contains(tSegs[i], "{")
-		dIsParam := strings.Contains(dSegs[i], "{")
-		if tIsParam {
-			continue
-		}
-		if dIsParam {
-			name := strings.Trim(dSegs[i], "{}")
-			if dot := strings.Index(name, "."); dot >= 0 {
-				ext := name[dot:] // ".webm" / ".vtt" 等
-				base := strings.TrimSuffix(tSegs[i], ext)
-				if strings.HasSuffix(tSegs[i], ext) {
-					if values, ok := enums[strings.TrimSuffix(name, ext)]; ok {
-						for _, v := range values {
-							if v == base {
-								return continueMatch(tSegs, dSegs, i)
-							}
-						}
-					}
-					return continueMatch(tSegs, dSegs, i)
-				}
-				return false
-			}
-			if values, ok := enums[name]; ok {
-				for _, v := range values {
-					if v == tSegs[i] {
-						return continueMatch(tSegs, dSegs, i)
-					}
-				}
-			}
-			return false
-		}
-		if tSegs[i] != dSegs[i] {
+		if !segmentMatches(tSegs[i], dSegs[i], enums) {
 			return false
 		}
 	}
 	return true
 }
 
-// continueMatch keeps scanning the remaining segments of a partially matched
-// pair (the current segment is already accepted).
-func continueMatch(tSegs, dSegs []string, i int) bool {
-	if i == len(tSegs)-1 {
+// segmentMatches accepts: derived param covers anything; equal literals;
+// documented param over a derived literal only via its enum (or, for
+// dotted params like {sourceId}.webm, via the matching extension).
+func segmentMatches(tSeg, dSeg string, enums map[string][]string) bool {
+	if strings.Contains(tSeg, "{") {
 		return true
 	}
-	rest := templateCoversSegments(tSegs[i+1:], dSegs[i+1:])
-	return rest
-}
-
-func templateCoversSegments(tSegs, dSegs []string) bool {
-	for i := range tSegs {
-		tIsParam := strings.Contains(tSegs[i], "{")
-		dIsParam := strings.Contains(dSegs[i], "{")
-		if tIsParam {
-			continue
+	if !strings.Contains(dSeg, "{") {
+		return tSeg == dSeg
+	}
+	name := strings.Trim(dSeg, "{}")
+	if dot := strings.Index(name, "."); dot >= 0 {
+		ext := name[dot:]
+		base := strings.TrimSuffix(tSeg, ext)
+		if !strings.HasSuffix(tSeg, ext) {
+			return false
 		}
-		if dIsParam {
-			name := strings.Trim(dSegs[i], "{}")
-			if dot := strings.Index(name, "."); dot >= 0 {
-				ext := name[dot:]
-				if strings.HasSuffix(tSegs[i], ext) {
-					continue
+		param := strings.TrimSuffix(name, ext)
+		if values, ok := enums[param]; ok {
+			for _, v := range values {
+				if v == base {
+					return true
 				}
-				return false
 			}
-			return false
 		}
-		if tSegs[i] != dSegs[i] {
-			return false
+		return true // 擴展名相符即接受（值域另由 schema 把關）
+	}
+	if values, ok := enums[name]; ok {
+		for _, v := range values {
+			if v == tSeg {
+				return true
+			}
 		}
 	}
-	return true
+	return false
 }
 
 // parameterEnums collects enum values of path parameters per name.
@@ -485,8 +481,8 @@ func parameterEnums(op oadOperation) map[string][]string {
 }
 
 // TestLinkageGateDetectsFictionalEndpoints is the negative proof for gate
-// (b)'s reverse half: the counter-examples found in code review must be
-// detected, and real endpoints must pass (regression pin).
+// (b)'s reverse half: every counter-example from code review rounds 3-4 must
+// be detected, and real endpoints must pass (regression pin).
 func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 	derived := deriveRoutes(t)
 	fictional := []oadOperation{
@@ -495,6 +491,12 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		{method: "GET", path: "/s/{token}/teleport", raw: map[string]any{"parameters": []any{}}},
 		{method: "DELETE", path: "/api/config", raw: map[string]any{"parameters": []any{}}},
 		{method: "GET", path: "/api/folders/{folderId}/logs", raw: map[string]any{"parameters": []any{}}},
+		// 第 4 輪反例：
+		{method: "GET", path: "/api/teleport", raw: map[string]any{"parameters": []any{}}},
+		{method: "GET", path: "/teleport", raw: map[string]any{"parameters": []any{}}},
+		{method: "DELETE", path: "/api/admin/model-limits", raw: map[string]any{"parameters": []any{}}},
+		{method: "GET", path: "/api/admin/jobs/{jobId}/retry", raw: map[string]any{"parameters": []any{}}},
+		{method: "DELETE", path: "/s/{token}/videos/{videoId}/watch", raw: map[string]any{"parameters": []any{}}},
 	}
 	for _, op := range fictional {
 		if documentedCoveredByDerived(op, derived) {
@@ -505,6 +507,8 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		{method: "GET", path: "/api/videos/{videoId}/chapters", raw: map[string]any{"parameters": []any{}}},
 		{method: "GET", path: "/api/videos/{videoId}/subtitle-revisions/{version}", raw: map[string]any{"parameters": []any{}}},
 		{method: "POST", path: "/s/{token}/videos/{videoId}/ai/stop", raw: map[string]any{"parameters": []any{}}},
+		{method: "PUT", path: "/api/admin/model-limits", raw: map[string]any{"parameters": []any{}}},
+		{method: "GET", path: "/api/admin/jobs/{jobId}/logs", raw: map[string]any{"parameters": []any{}}},
 	} {
 		if !documentedCoveredByDerived(real, derived) {
 			t.Errorf("真實端點 %s %s 未被推導涵蓋（誤報）", real.method, real.path)

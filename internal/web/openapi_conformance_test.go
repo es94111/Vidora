@@ -274,6 +274,7 @@ func TestOpenAPIGateDetectsDrift(t *testing.T) {
 // exampleCase is one authored example paired with the schema it must satisfy.
 type exampleCase struct {
 	label    string
+	code     string
 	schema   map[string]any
 	instance any
 	tags     []string
@@ -301,6 +302,7 @@ func exampleCases(t *testing.T) []exampleCase {
 			if example, ok := media["example"]; ok {
 				cases = append(cases, exampleCase{
 					label:    fmt.Sprintf("%s %s → %s", op.method, op.path, code),
+					code:     code,
 					schema:   schema,
 					instance: example,
 					tags:     op.tags,
@@ -333,11 +335,20 @@ func TestOpenAPIExamplesValidate(t *testing.T) {
 		"chapters": false, "exports": false, "ai": false, "jobs": false,
 		"share-public": false, "share-admin": false, "admin": false,
 	}
-	envelopeExamples := 0
+	envelopeSawRetryAfter := false
+	envelopeSawErrorID := false
 	for _, tc := range cases {
 		if strings.HasPrefix(tc.label, "ErrorEnvelope") {
-			envelopeExamples++
-		} else {
+			if fields, ok := tc.instance.(map[string]any); ok {
+				if _, ok := fields["retry_after"]; ok {
+					envelopeSawRetryAfter = true
+				}
+				if _, ok := fields["error_id"]; ok {
+					envelopeSawErrorID = true
+				}
+			}
+		} else if strings.HasPrefix(tc.code, "2") {
+			// FR-010：僅「成功回應」範例計入功能域下限。
 			for _, tag := range tc.tags {
 				if _, ok := counted[tag]; ok {
 					counted[tag] = true
@@ -356,8 +367,9 @@ func TestOpenAPIExamplesValidate(t *testing.T) {
 			t.Errorf("功能域 %s 未附任何成功回應範例（FR-010：每功能域 ≥1）", tag)
 		}
 	}
-	if envelopeExamples < 2 {
-		t.Errorf("錯誤封套範例 %d 組，至少須兩型（速率限制＋伺服器錯誤）", envelopeExamples)
+	if !envelopeSawRetryAfter || !envelopeSawErrorID {
+		t.Errorf("錯誤封套範例缺型：retry_after=%v error_id=%v（須速率限制＋伺服器錯誤兩型）",
+			envelopeSawRetryAfter, envelopeSawErrorID)
 	}
 }
 
