@@ -467,6 +467,9 @@ func TestSentenceSplitRepairsCorruptCueTimes(t *testing.T) {
 			if start >= end {
 				t.Errorf("cue %d runs %d..%d, want start < end", index, start, end)
 			}
+			if multiSentencePattern.MatchString(stringOf(cue["text"])) {
+				t.Errorf("cue %d is multi-sentence: %q", index, cue["text"])
+			}
 			if start < 0 {
 				t.Errorf("cue %d starts at %d, before the video", index, start)
 			}

@@ -650,10 +650,12 @@ func splitLoneCue(cue map[string]any) []map[string]any {
 	if text == "" {
 		return []map[string]any{cloneMap(cue)}
 	}
-	if end <= start {
-		// The cue's times are corrupt; the one-sentence rule still applies to
-		// its text. Cut over a synthetic span and let the emission repair the
-		// times (clampEvent / sliceCuts).
+	if end <= start || start < 0 {
+		// The cue's times are corrupt (zero-length, reversed, or before the
+		// video); the one-sentence rule still applies to its text. Cut over a
+		// synthetic span and let the emission repair the times (clampEvent /
+		// sliceCuts).
+		start = max(start, 0)
 		end = start + syntheticCutSpanMS
 	}
 	pieces, err := segmentation.SplitCue(map[string]any{
