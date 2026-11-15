@@ -95,8 +95,9 @@ var (
 	resourceEqRe     = regexp.MustCompile(`(?:resource ==|HasPrefix\(resource,) "([\w./-]*)"`)
 	segJoinRe        = regexp.MustCompile(`segments\[(\d+)\] == "([\w.-]+)"`)
 	segZeroEqRe      = regexp.MustCompile(`segments\[0\] == "([\w.-]+)"`)
-	segArgRe         = regexp.MustCompile(`\([^()]*(?:w, r, )?[^()]*segments\[(\d+)\]`)
-	nameVarRe        = regexp.MustCompile(`:= strings\.TrimSuffix\(segments\[(\d+)\]`)
+	numericPathRe    = regexp.MustCompile(`numericPath\(segments\[(\d+)\]\)`)
+	segArgRe         = regexp.MustCompile(`(?:^|[^A-Za-z0-9_])s\.\w+\([^()]*(?:w, r, )?[^()]*segments\[(\d+)\]`)
+	nameVarRe        = regexp.MustCompile(`:= strings\.TrimSuffix\(segments\[(\d+)\], "(\.[\w]+)"`)
 	bareLen1Re       = regexp.MustCompile(`len\(segments\) == 1`)
 	baseCallRe       = regexp.MustCompile(`\(w, r, (?:videoID|name|rest)\)|\(w, r, segments\[0\]\)|\(w, r, videoID, (?:false|true)\)`)
 	partsArgRe       = regexp.MustCompile(`\([^()]*(?:w, r, )?[^()]*parts\[\d+\]`)
@@ -231,6 +232,11 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 			}
 			guardedCase := false
 			guardMax := -1
+			numSlots := map[int]bool{}
+			for _, m := range numericPathRe.FindAllStringSubmatch(body, -1) {
+				n, _ := strconv.Atoi(m[1])
+				numSlots[n] = true
+			}
 			finalizeBare := func() {
 				for _, p := range pendingBare {
 					if bareEvidenceFor[p] {
@@ -378,7 +384,11 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 							}
 							padded := casePath
 							for i := 1; i < idx; i++ {
-								padded += "/{param}"
+								slot := "{param}"
+								if numSlots[i] {
+									slot = "{num}" // numericPath 中間槽
+								}
+								padded += "/" + slot
 							}
 							add(methods, padded+"/"+j[2])
 						}
@@ -392,7 +402,22 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 							for i := 0; i < idx-padOffset; i++ {
 								padded += "/{param}"
 							}
-							add(methods, padded+"/{param}")
+							add(methods, padded+"/{hex64}"+j[2]) // 名稱槽須 64-hex＋擴展
+						}
+						if nameVarRe.MatchString(line) {
+							continue
+						}
+						for _, j := range numericPathRe.FindAllStringSubmatch(line, -1) {
+							idx := 0
+							fmt.Sscanf(j[1], "%d", &idx)
+							if idx < padOffset || idx <= guardMax {
+								continue
+							}
+							padded := casePath
+							for i := 0; i < idx-padOffset; i++ {
+								padded += "/{param}"
+							}
+							add(methods, padded+"/{num}")
 						}
 						for _, j := range segArgRe.FindAllStringSubmatch(line, -1) {
 							idx := 0
@@ -774,6 +799,9 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		{method: "DELETE", path: "/s/{token}/videos/{videoId}/watch", raw: map[string]any{"parameters": []any{}}},
 		// 第 5 輪反例：
 		{method: "GET", path: "/api/admin/backups/upload", raw: map[string]any{"parameters": []any{}}},
+		// 第 13 輪反例（media 名稱槽／split 中間槽）：
+		{method: "GET", path: "/media/{videoId}/playback/evil.webm", raw: map[string]any{"parameters": []any{}}},
+		{method: "POST", path: "/api/videos/{videoId}/translation-cues/teleport/split", raw: map[string]any{"parameters": []any{}}},
 		// 第 12 輪反例（數值槽泛配字面／case 字面重複）：
 		{method: "DELETE", path: "/api/videos/{videoId}/notes/teleport", raw: map[string]any{"parameters": []any{}}},
 		{method: "PUT", path: "/api/videos/{videoId}/transcript/teleport", raw: map[string]any{"parameters": []any{}}},
