@@ -337,7 +337,8 @@ export interface ChapterJob {
 }
 
 export interface ChapterPayload {
-  revision?: string;
+  /** Wire revision integer, verbatim (`chapters.Revision` refuses anything else). */
+  revision?: number;
   video_id?: string;
   enabled?: boolean;
   needs_update?: boolean;

@@ -267,7 +267,7 @@ describe("chapters engine adapter (P09/P10/P13)", () => {
     instance.show({
       video_id: "v1",
       enabled: true,
-      revision: "rev-1",
+      revision: 1,
       chapters: [
         { title: "開場", points: [], start_ms: 0, end_ms: 30_000 },
         { title: "結語", points: [], start_ms: 30_000, end_ms: 60_000 },

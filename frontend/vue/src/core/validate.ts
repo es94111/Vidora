@@ -61,6 +61,15 @@ export function readCount(value: unknown, fallback = 0): number {
   return isFiniteNumber(value) && value >= 0 ? Math.floor(value) : fallback;
 }
 
+/**
+ * Optimistic-lock revision token: a non-negative integer, never coerced. A
+ * float, a string or a negative refuses to `null` — these fields guard lost
+ * updates (`chapters.Revision` / `vidora.chapters.revision` semantics).
+ */
+export function readRevision(value: unknown): number | null {
+  return isFiniteNumber(value) && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
 export function readStringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => isString(item)) : [];
 }

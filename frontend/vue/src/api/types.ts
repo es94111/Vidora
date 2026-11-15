@@ -39,6 +39,7 @@ import {
   readMillis,
   readNonEmptyString,
   readOptionalString,
+  readRevision,
   readString,
   readStringList,
 } from "../core/validate";
@@ -628,7 +629,7 @@ export interface CorrectionLexiconInfo {
   maxFieldLength: number;
 }
 
-/** chapters.ts ChapterPayload/ChapterEntry (chapters.ts:6-25) — ms + string revision verbatim. */
+/** chapters.ts ChapterPayload/ChapterEntry (chapters.ts:6-25) — ms keys verbatim. */
 export interface ChapterEntryInfo {
   id: string | null;
   title: string;
@@ -638,8 +639,12 @@ export interface ChapterEntryInfo {
 }
 
 export interface ChapterInfo {
-  /** Optimistic-lock token passed back verbatim (never reinterpreted). */
-  revision: string | null;
+  /**
+   * Optimistic-lock token — the server's non-negative revision integer
+   * (`chapters.Revision` refuses anything else), passed back verbatim as
+   * `expected_revision` (never reinterpreted).
+   */
+  revision: number;
   videoId: string | null;
   enabled: boolean;
   needsUpdate: boolean;
@@ -1194,11 +1199,18 @@ export function decodeChapterEntry(value: unknown): ChapterEntryInfo | null {
   };
 }
 
-/** chapters.ts ChapterPayload (chapters.ts:25-31). */
+/**
+ * chapters.ts ChapterPayload (chapters.ts:25-31). The optimistic-lock
+ * `revision` must be a valid non-negative integer (`chapters.Revision` refuses
+ * anything else) or the whole payload is refused (G21, like decodeUploadInfo):
+ * a broken token must never reach the wire as `expected_revision`.
+ */
 export function decodeChapterInfo(value: unknown): ChapterInfo | null {
   if (!isRecord(value)) return null;
+  const revision = readRevision(value.revision);
+  if (revision === null) return null;
   return {
-    revision: readOptionalString(value.revision),
+    revision,
     videoId: readOptionalString(value.video_id),
     enabled: readBoolean(value.enabled),
     needsUpdate: readBoolean(value.needs_update),

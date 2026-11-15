@@ -69,7 +69,7 @@ const cancelledJob = {
 };
 
 const chaptersPayload: ChapterInfo = {
-  revision: "rev-1",
+  revision: 1,
   videoId: "A",
   enabled: true,
   needsUpdate: false,
@@ -239,7 +239,7 @@ describe("C14 — 過期標記（needs_update）", () => {
     // (人工編修不抹除標記) and the marker stays on screen.
     store.setClient({
       ...fakeClient().client,
-      saveChapters: () => Promise.resolve({ ...chaptersPayload, revision: "rev-2", needsUpdate: true }),
+      saveChapters: () => Promise.resolve({ ...chaptersPayload, revision: 2, needsUpdate: true }),
     } as Parameters<typeof store.setClient>[0]);
     await store.save(store.chapters);
     await flushPromises();

@@ -28,7 +28,7 @@ interface ChapterVideo {
 }
 
 interface ChapterPayload {
-  revision?: string;
+  revision?: number;
   video_id?: string;
   enabled?: boolean;
   needs_update?: boolean;

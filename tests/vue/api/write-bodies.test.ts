@@ -24,17 +24,18 @@ interface WireCall {
   body: Record<string, unknown> | null;
 }
 
-function recordingClient(): { calls: WireCall[]; client: ReturnType<typeof createWorkspaceClient> } {
+function recordingClient(respond: (url: string, method: string) => unknown = () => ({})): { calls: WireCall[]; client: ReturnType<typeof createWorkspaceClient> } {
   const calls: WireCall[] = [];
   const fetchImpl: FetchLike = async (input, init) => {
     const url = String(input);
+    const method = init?.method ?? "GET";
     calls.push({
       url,
-      method: init?.method ?? "GET",
+      method,
       body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null,
     });
     // Decode failures are irrelevant here: the wire body is the contract.
-    return jsonResponse(200, {});
+    return jsonResponse(200, respond(url, method));
   };
   const client = createWorkspaceClient({
     transport: createTransport({ fetchImpl }),
@@ -106,18 +107,18 @@ describe("W09 write-domain wire bodies (legacy JSON keys verbatim)", () => {
   it("chapters carry their own expected_revision + entry ms keys and overwrite_confirmed", async () => {
     const { calls, client } = recordingClient();
     await client.saveChapters("v1", {
-      expectedRevision: "rev-9",
+      expectedRevision: 9,
       chapters: [
         { title: "一", points: ["重點"], startMs: 0, endMs: 1000 },
         { id: "ch-2", title: "二", points: [], startMs: 1000, endMs: 2000 },
       ],
     }).catch(() => null);
-    await client.generateChapters("v1", { expectedRevision: "rev-9", overwriteConfirmed: true }).catch(() => null);
+    await client.generateChapters("v1", { expectedRevision: 9, overwriteConfirmed: true }).catch(() => null);
     expect(calls[0]).toMatchObject({
       method: "PUT",
       url: "/api/videos/v1/chapters",
       body: {
-        expected_revision: "rev-9",
+        expected_revision: 9,
         chapters: [
           { title: "一", points: ["重點"], start_ms: 0, end_ms: 1000 },
           { id: "ch-2", title: "二", points: [], start_ms: 1000, end_ms: 2000 },
@@ -127,7 +128,41 @@ describe("W09 write-domain wire bodies (legacy JSON keys verbatim)", () => {
     expect(calls[1]).toMatchObject({
       method: "POST",
       url: "/api/videos/v1/chapters/generate",
-      body: { expected_revision: "rev-9", overwrite_confirmed: true },
+      body: { expected_revision: 9, overwrite_confirmed: true },
+    });
+  });
+
+  it("keeps the chapter revision as the same JSON integer on the read→write round trip", async () => {
+    // The server sends `revision` as a JSON integer and `chapters.Revision`
+    // refuses anything else ("expected_revision 必須是非負整數。"). An empty
+    // video starts at 0 — the decode must never collapse it to null/string.
+    const { calls, client } = recordingClient((url, method) => (method === "GET" && url.endsWith("/chapters")
+      ? {
+          video_id: "v1",
+          revision: 0,
+          source_revision: 0,
+          source_version: "",
+          needs_update: false,
+          manually_edited: false,
+          model: "",
+          updated_at: null,
+          chapters: [],
+        }
+      : {}));
+
+    const info = await client.getChapters("v1");
+    expect(info.revision).toBe(0);
+    await client.generateChapters("v1", { expectedRevision: info.revision, overwriteConfirmed: false }).catch(() => null);
+    await client.saveChapters("v1", { expectedRevision: info.revision, chapters: [] }).catch(() => null);
+    expect(calls[1]).toMatchObject({
+      method: "POST",
+      url: "/api/videos/v1/chapters/generate",
+      body: { expected_revision: 0, overwrite_confirmed: false },
+    });
+    expect(calls[2]).toMatchObject({
+      method: "PUT",
+      url: "/api/videos/v1/chapters",
+      body: { expected_revision: 0, chapters: [] },
     });
   });
 });

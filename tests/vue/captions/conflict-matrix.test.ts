@@ -196,7 +196,7 @@ describe("E10 — 各編輯器各自的 base 與草稿", () => {
     store.setClient(client as Parameters<typeof store.setClient>[0]);
     store.attach({ id: "A" });
     store.data = {
-      revision: "rev-7",
+      revision: 7,
       videoId: "A",
       enabled: true,
       needsUpdate: false,
@@ -223,13 +223,13 @@ describe("E10 — 各編輯器各自的 base 與草稿", () => {
     // The draft row is still exactly what the user typed (X12).
     expect((wrapper.findAll("fieldset input")[0].element as HTMLInputElement).value).toBe("開場（改）");
 
-    // 重試 resends the same `expected_revision` (rev-7) — E10 own base.
+    // 重試 resends the same `expected_revision` (7) — E10 own base.
     await wrapper.get("[data-testid='conflict-retry']").trigger("click");
     await flushPromises();
-    const bodies = requests.filter((entry) => entry.path.endsWith("/chapters")).map((entry) => entry.body as { expectedRevision: string | null });
+    const bodies = requests.filter((entry) => entry.path.endsWith("/chapters")).map((entry) => entry.body as { expectedRevision: number });
     expect(bodies).toHaveLength(2);
-    expect(bodies[0].expectedRevision).toBe("rev-7");
-    expect(bodies[1].expectedRevision).toBe("rev-7");
+    expect(bodies[0].expectedRevision).toBe(7);
+    expect(bodies[1].expectedRevision).toBe(7);
     wrapper.unmount();
   });
 });
