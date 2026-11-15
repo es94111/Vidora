@@ -380,3 +380,49 @@ func TestSentenceSplitReadsJSONNumbers(t *testing.T) {
 		t.Errorf("cue texts = %q / %q", cues[0]["text"], cues[1]["text"])
 	}
 }
+
+// TestSentenceSplitKeepsCueTimesPositive: a span too short to hold one event
+// per sentence shares one cue instead of emitting zero-length events — every
+// event must start before it end (plan §7.5) and never overrun its piece.
+func TestSentenceSplitKeepsCueTimesPositive(t *testing.T) {
+	segments := []map[string]any{{
+		"id": int64(1), "ordinal": 0, "start_ms": 0, "end_ms": 2,
+		"source_text":     "甲。",
+		"translated_text": "一。二。三。",
+	}}
+	pieces, cues := SentenceSplit(segments, nil)
+	if len(pieces) != 1 {
+		t.Fatalf("pieces = %d, want 1", len(pieces))
+	}
+	for index, cue := range cues {
+		start, end := cueBounds(cue)
+		if start >= end {
+			t.Errorf("cue %d runs %d..%d, want start < end", index, start, end)
+		}
+		if end > 2 {
+			t.Errorf("cue %d ends at %d, past the piece", index, end)
+		}
+	}
+}
+
+// TestSentenceSplitBoundsTailGrace: the splitter keeps a short tail with its
+// sentence instead of orphaning one or two characters (1.35x width grace),
+// and the grace is the documented bound — nothing wider gets through.
+func TestSentenceSplitBoundsTailGrace(t *testing.T) {
+	// One sentence of 40 CJK characters: 80 display units, inside the 68x1.35
+	// grace, so it stays one cue rather than leaving a lone tail fragment.
+	runOn := strings.Repeat("字", 39) + "。"
+	segments := []map[string]any{{
+		"id": int64(1), "ordinal": 0, "start_ms": 0, "end_ms": 8000,
+		"source_text": runOn,
+	}}
+	pieces, _ := SentenceSplit(segments, nil)
+	if len(pieces) != 1 {
+		t.Fatalf("pieces = %d, want the graced sentence kept whole", len(pieces))
+	}
+	width := segmentation.DisplayWidth(stringOf(pieces[0]["source_text"]))
+	maxGrace := float64(segmentation.DefaultMaxWidth) * 1.35
+	if float64(width) > maxGrace {
+		t.Errorf("width = %d, want <= %.0f", width, maxGrace)
+	}
+}

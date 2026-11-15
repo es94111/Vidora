@@ -86,7 +86,7 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 	// The translated field itself may need cutting even on an unsplit source,
 	// and then a cue table is derived even when none was stored, so the cut
 	// reaches the output.
-	deriveCueTable := len(translationCues) > 0
+	cueTableExpected := len(translationCues) > 0
 	for original, run := range runs {
 		if len(run) > 1 {
 			needsRebuild[original] = true
@@ -95,7 +95,7 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 			if len(splitPieceText(piece)) > 1 {
 				needsRebuild[original] = true
 				changed = true
-				deriveCueTable = true
+				cueTableExpected = true
 			}
 		}
 	}
@@ -103,15 +103,15 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 		return segments, translationCues
 	}
 
-	pieces := make([]map[string]any, 0, len(working)+4)
-	piecesOf := make([][]int, len(working))
-	pieceOriginal := make([]int, 0, len(working)+4)
+	placed := make([]placedPiece, 0, len(working)+4)
 	for original, run := range runs {
 		for _, piece := range run {
-			piecesOf[original] = append(piecesOf[original], len(pieces))
-			pieceOriginal = append(pieceOriginal, original)
-			pieces = append(pieces, piece)
+			placed = append(placed, placedPiece{piece: piece, original: original})
 		}
+	}
+	pieces := make([]map[string]any, 0, len(placed))
+	for _, entry := range placed {
+		pieces = append(pieces, entry.piece)
 	}
 	assignPieceIDs(pieces)
 	for ordinal, piece := range pieces {
@@ -152,7 +152,6 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 			rebuilt = append(rebuilt, cue)
 		}
 	}
-	assigned := make([]bool, len(pieces))
 	for index, cue := range translationCues {
 		if orphans[index] || keep[index] {
 			continue
@@ -160,9 +159,15 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 		if strings.TrimSpace(stringOf(cue["text"])) == "" {
 			continue
 		}
+		mapped := mappedSegments(working, byID, cue)
 		targets := make([]int, 0, 4)
-		for _, original := range mappedSegments(working, byID, cue) {
-			targets = append(targets, piecesOf[original]...)
+		for position, entry := range placed {
+			for _, original := range mapped {
+				if entry.original == original {
+					targets = append(targets, position)
+					break
+				}
+			}
 		}
 		if len(targets) == 0 {
 			continue
@@ -173,22 +178,19 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 		}
 		rebuilt = append(rebuilt, pairCueWithPieces(pieces, targets, texts)...)
 		for _, target := range targets {
-			assigned[target] = true
+			placed[target].assigned = true
 		}
 	}
-	for index, piece := range pieces {
-		if assigned[index] {
+	for _, entry := range placed {
+		if entry.assigned || covered[entry.original] {
 			continue
 		}
-		if covered[pieceOriginal[index]] {
-			continue
-		}
-		cuts := splitPieceText(piece)
-		if len(cuts) == 1 && !deriveCueTable {
+		cuts := splitPieceText(entry.piece)
+		if len(cuts) == 1 && !cueTableExpected {
 			continue
 		}
 		for _, cut := range cuts {
-			rebuilt = append(rebuilt, cueOfPiece(piece, cut))
+			rebuilt = append(rebuilt, cueOfPiece(entry.piece, cut))
 		}
 	}
 	for index := range translationCues {
@@ -343,12 +345,27 @@ func int64Of(value any) int64 {
 	return number
 }
 
+func maxInt64(left, right int64) int64 {
+	if left > right {
+		return left
+	}
+	return right
+}
+
 func sumInts(values []int) int {
 	total := 0
 	for _, value := range values {
 		total += value
 	}
 	return total
+}
+
+// placedPiece is one cut piece with the source index it came from and
+// whether a rebuilt cue already speaks for it.
+type placedPiece struct {
+	piece    map[string]any
+	original int
+	assigned bool
 }
 
 // splitPieceText cuts one piece's translated field on its sentence marks.
@@ -433,7 +450,10 @@ func liftTranslations(segments []map[string]any, cues []map[string]any) {
 		}
 		alreadyTranslated := false
 		for _, index := range mapped {
-			if strings.TrimSpace(stringOf(segments[index]["translated_text"])) != "" {
+			// A pending lift counts: two overlapping cues over one segment
+			// must not both pour their text into it (plan §4.1「不重複」).
+			if len(pending[index]) > 0 ||
+				strings.TrimSpace(stringOf(segments[index]["translated_text"])) != "" {
 				alreadyTranslated = true
 				break
 			}
@@ -542,15 +562,11 @@ func assignPieceIDs(pieces []map[string]any) {
 
 // cueBounds reads a mapping's time range as milliseconds.
 func cueBounds(cue map[string]any) (int64, int64) {
-	start, _ := toInt64(defaultValue(cue["start_ms"], 0))
-	end, _ := toInt64(defaultValue(cue["end_ms"], 0))
-	return start, end
+	return int64Of(cue["start_ms"]), int64Of(cue["end_ms"])
 }
 
 func lessTiming(left, right any) bool {
-	leftMS, _ := toInt64(defaultValue(left, 0))
-	rightMS, _ := toInt64(defaultValue(right, 0))
-	return leftMS < rightMS
+	return int64Of(left) < int64Of(right)
 }
 
 func maxInt(left, right int) int {
