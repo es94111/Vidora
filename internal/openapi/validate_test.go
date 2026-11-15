@@ -2,23 +2,10 @@ package openapi
 
 import (
 	"bytes"
-	"encoding/json"
-	"os"
 	"testing"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
-	"gopkg.in/yaml.v3"
 )
-
-// Vendored copies of the official OAS 3.2 schemas (dated revisions pinned;
-// see specs/001-api-openapi-conformance/research.md R3). Registering all four
-// documents by $id keeps validation offline and reproducible.
-var vendoredSchemas = map[string]string{
-	"https://spec.openapis.org/oas/3.2/schema-base/2026-11-12": "schema/schema-base-2026-11-12.json",
-	"https://spec.openapis.org/oas/3.2/schema/2026-11-12":      "schema/schema-2026-11-12.json",
-	"https://spec.openapis.org/oas/3.2/dialect/2026-02-26":     "schema/dialect-2026-02-26.json",
-	"https://spec.openapis.org/oas/3.2/meta/2026-02-26":        "schema/meta-2026-02-26.json",
-}
 
 const schemaBaseURL = "https://spec.openapis.org/oas/3.2/schema-base/2026-11-12"
 
@@ -26,13 +13,9 @@ const schemaBaseURL = "https://spec.openapis.org/oas/3.2/schema-base/2026-11-12"
 // schema validator sees plain JSON types.
 func documentAsJSON(t *testing.T) []byte {
 	t.Helper()
-	var doc any
-	if err := yaml.Unmarshal(YAML, &doc); err != nil {
-		t.Fatalf("openapi.yaml 不是合法 YAML：%v", err)
-	}
-	out, err := json.Marshal(doc)
+	out, err := DocumentJSON()
 	if err != nil {
-		t.Fatalf("openapi.yaml 無法轉為 JSON：%v", err)
+		t.Fatalf("%v", err)
 	}
 	return out
 }
@@ -40,17 +23,17 @@ func documentAsJSON(t *testing.T) []byte {
 func officialSchema(t *testing.T) *jsonschema.Schema {
 	t.Helper()
 	c := jsonschema.NewCompiler()
-	for url, path := range vendoredSchemas {
-		data, err := os.ReadFile(path)
+	for url := range SchemaResources {
+		data, err := LoadSchemaResource(url)
 		if err != nil {
-			t.Fatalf("讀取 vendored schema %s 失敗：%v", path, err)
+			t.Fatalf("%v", err)
 		}
 		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
 		if err != nil {
-			t.Fatalf("解析 vendored schema %s 失敗：%v", path, err)
+			t.Fatalf("解析 vendored schema %s 失敗：%v", url, err)
 		}
 		if err := c.AddResource(url, doc); err != nil {
-			t.Fatalf("註冊 vendored schema %s 失敗：%v", path, err)
+			t.Fatalf("註冊 vendored schema %s 失敗：%v", url, err)
 		}
 	}
 	sch, err := c.Compile(schemaBaseURL)
@@ -75,13 +58,12 @@ func TestOpenAPIDocumentValidatesAgainstOfficialSchema(t *testing.T) {
 
 // TestOpenAPIVersionPinnedTo321 keeps the declared version pinned to 3.2.1.
 func TestOpenAPIVersionPinnedTo321(t *testing.T) {
-	var doc struct {
-		OpenAPI string `yaml:"openapi"`
+	doc, err := DocumentMap()
+	if err != nil {
+		t.Fatalf("%v", err)
 	}
-	if err := yaml.Unmarshal(YAML, &doc); err != nil {
-		t.Fatalf("openapi.yaml 解析失敗：%v", err)
-	}
-	if doc.OpenAPI != "3.2.1" {
-		t.Fatalf("openapi 欄位為 %q，必須為 \"3.2.1\"", doc.OpenAPI)
+	version, _ := doc["openapi"].(string)
+	if version != "3.2.1" {
+		t.Fatalf("openapi 欄位為 %q，必須為 \"3.2.1\"", version)
 	}
 }

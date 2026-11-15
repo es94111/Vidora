@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 
@@ -25,20 +24,17 @@ const (
 func conformanceCompiler(t *testing.T) *jsonschema.Compiler {
 	t.Helper()
 	c := jsonschema.NewCompiler()
-	for _, item := range []struct{ url, path string }{
-		{oasDialectURL, "../../internal/openapi/schema/dialect-2026-02-26.json"},
-		{oasMetaURL, "../../internal/openapi/schema/meta-2026-02-26.json"},
-	} {
-		data, err := os.ReadFile(item.path)
+	for _, url := range []string{oasDialectURL, oasMetaURL} {
+		data, err := openapi.LoadSchemaResource(url)
 		if err != nil {
-			t.Fatalf("讀取 %s 失敗：%v", item.path, err)
+			t.Fatalf("%v", err)
 		}
 		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
 		if err != nil {
-			t.Fatalf("解析 %s 失敗：%v", item.path, err)
+			t.Fatalf("解析 %s 失敗：%v", url, err)
 		}
-		if err := c.AddResource(item.url, doc); err != nil {
-			t.Fatalf("註冊 %s 失敗：%v", item.url, err)
+		if err := c.AddResource(url, doc); err != nil {
+			t.Fatalf("註冊 %s 失敗：%v", url, err)
 		}
 	}
 	return c
@@ -266,10 +262,130 @@ func TestOpenAPIGateDetectsDrift(t *testing.T) {
 	if _, err := compileSchemaErr(c, broken); err == nil {
 		t.Fatal("非法 pattern 的 schema 必須編譯失敗（偵測器未生效）")
 	}
-	if validAuthLevels["made-up"] {
+	if authLevel("made-up").valid() {
 		t.Fatal("授權級別值域檢查失效")
 	}
 	if !bytes.Contains(openapi.YAML, []byte(`openapi: "3.2.1"`)) {
 		t.Fatal("版本釘住失效")
+	}
+}
+
+// exampleCase is one authored example paired with the schema it must satisfy.
+type exampleCase struct {
+	label    string
+	schema   map[string]any
+	instance any
+}
+
+// exampleCases gathers every authored `example`/`examples` entry — an
+// instance source independent of the schema itself, so validation here can
+// actually detect schema↔documentation drift.
+func exampleCases(t *testing.T) []exampleCase {
+	t.Helper()
+	doc := oadDocument(t)
+	components, _ := doc["components"].(map[string]any)
+	shared, _ := components["schemas"].(map[string]any)
+	cases := []exampleCase{}
+	for _, op := range oadOperations(t) {
+		responses, _ := op.raw["responses"].(map[string]any)
+		for code, value := range responses {
+			response, _ := value.(map[string]any)
+			content, _ := response["content"].(map[string]any)
+			media, _ := content["application/json"].(map[string]any)
+			if media == nil {
+				continue
+			}
+			schema, _ := media["schema"].(map[string]any)
+			if schema == nil {
+				continue
+			}
+			if example, ok := media["example"]; ok {
+				resolved, _ := resolveRefs(shared, schema).(map[string]any)
+				cases = append(cases, exampleCase{
+					label:    fmt.Sprintf("%s %s → %s", op.method, op.path, code),
+					schema:   resolved,
+					instance: example,
+				})
+			}
+		}
+	}
+	if envelope, ok := shared["ErrorEnvelope"].(map[string]any); ok {
+		if examples, ok := envelope["examples"].([]any); ok {
+			for i, example := range examples {
+				resolved, _ := resolveRefs(shared, envelope).(map[string]any)
+				cases = append(cases, exampleCase{
+					label:    fmt.Sprintf("ErrorEnvelope 範例 #%d", i+1),
+					schema:   resolved,
+					instance: example,
+				})
+			}
+		}
+	}
+	return cases
+}
+
+// TestOpenAPIExamplesValidate checks every authored example against its
+// schema (FR-010 範例必須與描述一致).
+func TestOpenAPIExamplesValidate(t *testing.T) {
+	c := conformanceCompiler(t)
+	cases := exampleCases(t)
+	if len(cases) < 13 {
+		t.Fatalf("範例總數 %d，至少應有 13（11 功能域＋錯誤封套兩型）", len(cases))
+	}
+	for _, tc := range cases {
+		t.Run(tc.label, func(t *testing.T) {
+			sch := compileSchema(t, c, tc.schema)
+			if err := validateInstance(t, sch, tc.instance); err != nil {
+				t.Fatalf("範例與 schema 不一致（欄位級）：%v", err)
+			}
+		})
+	}
+}
+
+// TestOpenAPILiveSuccessBodiesMatchSchema validates REAL success responses
+// against their documented schemas (gate c, behaviour half): renaming or
+// dropping a field in a public endpoint's response now fails the gate.
+func TestOpenAPILiveSuccessBodiesMatchSchema(t *testing.T) {
+	server := newStaticServer(t)
+	defer server.Close()
+	c := conformanceCompiler(t)
+	expectations := publicRouteExpectations()
+	doc := oadDocument(t)
+	components, _ := doc["components"].(map[string]any)
+	shared, _ := components["schemas"].(map[string]any)
+	checked := 0
+	for _, op := range oadOperations(t) {
+		if strings.Contains(op.path, "{") || op.authLevel != authPublic || op.method != http.MethodGet {
+			continue
+		}
+		want, ok := expectations[routeKey(op.method, op.path)]
+		if !ok || want.status != http.StatusOK {
+			continue
+		}
+		responses, _ := op.raw["responses"].(map[string]any)
+		response, _ := responses["200"].(map[string]any)
+		content, _ := response["content"].(map[string]any)
+		media, _ := content["application/json"].(map[string]any)
+		schema, _ := media["schema"].(map[string]any)
+		if schema == nil {
+			continue // HTML/YAML 回應不在此驗（對應關卡另有檢查）
+		}
+		resolved, _ := resolveRefs(shared, schema).(map[string]any)
+		sch := compileSchema(t, c, resolved)
+		rec := request(t, server, op.method, op.path)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s 實測回 %d，應為 200", op.path, rec.Code)
+		}
+		var body any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s 實測回應不是 JSON：%v", op.path, err)
+		}
+		if err := validateInstance(t, sch, body); err != nil {
+			t.Fatalf("%s 實測回應與 OAD schema 不一致（欄位級）：%v", op.path, err)
+		}
+		checked++
+	}
+	if checked < 5 {
+		t.Fatalf("實測成功回應僅 %d 條，公開 JSON 端點應至少驗 5 條", checked)
 	}
 }

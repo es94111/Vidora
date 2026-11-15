@@ -4,29 +4,53 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/es94111/vidora/internal/openapi"
-	"gopkg.in/yaml.v3"
 )
 
 // oadOperation is one documented (method, path) pair with the fields the
 // coverage gate (b) checks. The OAD is the single source of truth; this file
-// verifies it structurally and against the frozen public-route list.
+// verifies it structurally, against the frozen public-route list, and against
+// the real dispatch sources (FR-002、SC-001).
 type oadOperation struct {
 	method    string
 	path      string
-	authLevel string
+	authLevel authLevel
 	tags      []string
 	raw       map[string]any
 }
 
+// authLevel is the machine-checkable authorization level (FR-003). It is
+// deliberately distinct from the frozen route list, which records
+// *reachability* ("answers without a session"), not authorization.
+type authLevel string
+
+const (
+	authPublic     authLevel = "public"
+	authSession    authLevel = "session"
+	authAdmin      authLevel = "admin"
+	authShareToken authLevel = "share-token"
+)
+
+func (l authLevel) valid() bool {
+	switch l {
+	case authPublic, authSession, authAdmin, authShareToken:
+		return true
+	}
+	return false
+}
+
+// routeKey joins a route pair the way the frozen fixture spells it.
+func routeKey(method, path string) string { return method + " " + path }
+
 func oadDocument(t *testing.T) map[string]any {
 	t.Helper()
-	var doc map[string]any
-	if err := yaml.Unmarshal(openapi.YAML, &doc); err != nil {
-		t.Fatalf("解析 openapi.yaml 失敗：%v", err)
+	doc, err := openapi.DocumentMap()
+	if err != nil {
+		t.Fatalf("%v", err)
 	}
 	return doc
 }
@@ -46,7 +70,7 @@ func oadOperations(t *testing.T) []oadOperation {
 			if !ok {
 				t.Fatalf("%s %s 不是 operation 物件", method, path)
 			}
-			authLevel, _ := raw["x-vidora-auth-level"].(string)
+			level, _ := raw["x-vidora-auth-level"].(string)
 			tags := []string{}
 			if list, ok := raw["tags"].([]any); ok {
 				for _, tag := range list {
@@ -56,17 +80,13 @@ func oadOperations(t *testing.T) []oadOperation {
 			ops = append(ops, oadOperation{
 				method:    strings.ToUpper(method),
 				path:      path,
-				authLevel: authLevel,
+				authLevel: authLevel(level),
 				tags:      tags,
 				raw:       raw,
 			})
 		}
 	}
 	return ops
-}
-
-var validAuthLevels = map[string]bool{
-	"public": true, "session": true, "admin": true, "share-token": true,
 }
 
 // TestOpenAPIOperationsAreStructurallyComplete checks every operation against
@@ -79,11 +99,11 @@ func TestOpenAPIOperationsAreStructurallyComplete(t *testing.T) {
 		if id == "" {
 			t.Errorf("%s %s 缺 operationId", op.method, op.path)
 		} else if prev, dup := seen[id]; dup {
-			t.Errorf("operationId %q 重複：%s 與 %s", id, prev, op.method+" "+op.path)
+			t.Errorf("operationId %q 重複：%s 與 %s", id, prev, routeKey(op.method, op.path))
 		} else {
-			seen[id] = op.method + " " + op.path
+			seen[id] = routeKey(op.method, op.path)
 		}
-		if !validAuthLevels[op.authLevel] {
+		if !op.authLevel.valid() {
 			t.Errorf("%s %s 的 x-vidora-auth-level 為 %q，必須是 public/session/admin/share-token", op.method, op.path, op.authLevel)
 		}
 		if len(op.tags) == 0 {
@@ -122,11 +142,14 @@ func TestOpenAPIStaticAssetsExcluded(t *testing.T) {
 	}
 }
 
-// TestOpenAPIPublicSurfaceMatchesFrozenList is the bidirectional zero-gap
-// check for the public surface (FR-002、SC-001): every route that answers
-// without a session is documented as public, and every documented public
-// route answers without a session.
-func TestOpenAPIPublicSurfaceMatchesFrozenList(t *testing.T) {
+// TestOpenAPIFrozenReachabilityDocumented compares the frozen route list with
+// the OAD using the correct semantics (FR-002、SC-001):
+//   - the fixture records routes that ANSWER without a session (reachability,
+//     any status) — every one must be documented at some auth level;
+//   - `public` records anonymous-functional authorization — every public
+//     literal route must be frozen, so widening the public surface always
+//     updates the freeze list in the same change.
+func TestOpenAPIFrozenReachabilityDocumented(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Clean("../../tests/fixtures/public_routes.json"))
 	if err != nil {
 		t.Fatalf("讀取公開路由凍結清單失敗：%v", err)
@@ -140,28 +163,180 @@ func TestOpenAPIPublicSurfaceMatchesFrozenList(t *testing.T) {
 		if strings.HasPrefix(route[1], "/static/") {
 			continue // documented exclusion (Q7-A)
 		}
-		frozenSet[route[0]+" "+route[1]] = true
+		frozenSet[routeKey(route[0], route[1])] = true
 	}
-	documented := map[string]bool{}
+	documentedLiterals := map[string]bool{}
+	publicLiterals := map[string]bool{}
 	for _, op := range oadOperations(t) {
 		if strings.Contains(op.path, "{") {
-			if op.authLevel == "public" {
-				t.Errorf("%s %s 標為 public 但帶路徑參數（公開凍結清單僅收字面路徑）", op.method, op.path)
-			}
 			continue
 		}
-		if op.authLevel == "public" {
-			documented[op.method+" "+op.path] = true
+		documentedLiterals[routeKey(op.method, op.path)] = true
+		if op.authLevel == authPublic {
+			publicLiterals[routeKey(op.method, op.path)] = true
 		}
 	}
 	for key := range frozenSet {
-		if !documented[key] {
-			t.Errorf("凍結清單的 %s 未以 public 描述於 OAD（缺口：實作存在但未描述）", key)
+		if !documentedLiterals[key] {
+			t.Errorf("凍結清單的 %s 未描述於 OAD（缺口：實作存在但未描述）", key)
 		}
 	}
-	for key := range documented {
+	for key := range publicLiterals {
 		if !frozenSet[key] {
-			t.Errorf("OAD 的公開端點 %s 未列入凍結清單（缺口：描述存在但清單未列）", key)
+			t.Errorf("公開端點 %s 未列入凍結清單（公開面擴張必須同步凍結）", key)
+		}
+	}
+}
+
+// dispatchSourceFiles are the files that literally name routes or dispatch
+// suffixes; extraction keeps gate (b) anchored to the real implementation.
+var dispatchSourceFiles = []string{
+	"server.go", "app.go", "admin.go", "login.go", "media.go",
+	"public_share.go", "video_read.go", "video_write.go", "chat.go",
+	"job_action.go", "gdrive.go", "../access/access.go",
+}
+
+var (
+	caseLiteralRe   = regexp.MustCompile(`case "(/[^"]*)"`)
+	prefixLiteralRe = regexp.MustCompile(`(?:CutPrefix|TrimPrefix)\([^,]+, "(/[^"]*)"`)
+	suffixLiteralRe = regexp.MustCompile(`(?:CutSuffix|TrimSuffix)\([^,]+, "(/[^"]*)"`)
+	getRouteRe      = regexp.MustCompile(`s\.get\("(/[^"]*)"`)
+	muxPatternRe    = regexp.MustCompile(`Handle(?:Func)?\("([A-Z]+ )?(/[^"]*)"`)
+	adminSuffixRe   = regexp.MustCompile(`suffix == "([a-z0-9][a-z0-9._/-]*)"`)
+	adminSetRe      = regexp.MustCompile(`(?:readSuffixes|settingsSuffixes) = setOf\(\[\]string\{([^}]*)\}`)
+	quotedTokenRe   = regexp.MustCompile(`"([a-z0-9][a-z0-9._/-]*)"`)
+)
+
+// isStaticAssetLiteral reports whether a dispatch literal is a static build
+// asset reference (Q7-A exclusion: /static/ and its direct asset names).
+func isStaticAssetLiteral(value string) bool {
+	if strings.HasPrefix(value, "/static/") {
+		return true
+	}
+	for _, suffix := range []string{".html", ".js", ".css", ".png", ".ico", ".svg", ".woff", ".map"} {
+		if strings.HasSuffix(value, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// dispatchLiterals extracts route literals from the dispatch sources, tagged
+// with how each matches a documented path.
+func dispatchLiterals(t *testing.T) map[string][]string {
+	t.Helper()
+	kinds := map[string][]string{}
+	add := func(kind, value string) {
+		if value == "" {
+			return
+		}
+		if value == "/{$}" {
+			kinds["prefix"] = append(kinds["prefix"], "/")
+			return
+		}
+		if isStaticAssetLiteral(value) {
+			return
+		}
+		kinds[kind] = append(kinds[kind], value)
+	}
+	for _, name := range dispatchSourceFiles {
+		data, err := os.ReadFile(filepath.Clean(name))
+		if err != nil {
+			t.Fatalf("讀取 %s 失敗：%v", name, err)
+		}
+		text := string(data)
+		for _, re := range []*regexp.Regexp{caseLiteralRe, getRouteRe} {
+			for _, m := range re.FindAllStringSubmatch(text, -1) {
+				add("prefix", m[len(m)-1])
+			}
+		}
+		for _, m := range prefixLiteralRe.FindAllStringSubmatch(text, -1) {
+			add("prefix", m[1])
+		}
+		for _, m := range suffixLiteralRe.FindAllStringSubmatch(text, -1) {
+			add("suffix", m[1])
+		}
+		for _, m := range muxPatternRe.FindAllStringSubmatch(text, -1) {
+			add("prefix", m[2])
+		}
+		for _, m := range adminSuffixRe.FindAllStringSubmatch(text, -1) {
+			add("admin", m[1])
+		}
+		for _, block := range adminSetRe.FindAllStringSubmatch(text, -1) {
+			for _, tok := range quotedTokenRe.FindAllStringSubmatch(block[1], -1) {
+				add("admin", tok[1])
+			}
+		}
+	}
+	return kinds
+}
+
+// TestOpenAPIRoutesLinkedToImplementation is gate (b)'s bidirectional half
+// against the REAL dispatch chains (FR-002): a documented route must trace to
+// implementation literals, and every literal route in the implementation must
+// be covered by the OAD.
+func TestOpenAPIRoutesLinkedToImplementation(t *testing.T) {
+	ops := oadOperations(t)
+	sources := ""
+	for _, name := range dispatchSourceFiles {
+		data, err := os.ReadFile(filepath.Clean(name))
+		if err != nil {
+			t.Fatalf("讀取 %s 失敗：%v", name, err)
+		}
+		sources += string(data) + "\n"
+	}
+	// 實作存在但未描述：每條分派鏈字面路由皆被某個 OAD 路徑涵蓋。
+	kinds := dispatchLiterals(t)
+	covered := func(kind, value string) bool {
+		candidates := []string{value}
+		if kind == "admin" {
+			candidates = []string{"/api/admin/" + value}
+		}
+		for _, cand := range candidates {
+			for _, op := range ops {
+				if op.path == cand ||
+					strings.HasPrefix(op.path, cand) ||
+					strings.HasSuffix(op.path, cand) {
+					return true
+				}
+				// 模板路徑以其字面前綴涵蓋實作字面（如 gdrive/{action}
+				// 涵蓋 gdrive/connect）。
+				prefix := op.path
+				if i := strings.Index(prefix, "{"); i >= 0 {
+					prefix = prefix[:i]
+				}
+				if len(prefix) > 1 && strings.HasPrefix(cand, strings.TrimSuffix(prefix, "/")) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, kind := range []string{"prefix", "suffix", "admin"} {
+		for _, value := range kinds[kind] {
+			if !covered(kind, value) {
+				t.Errorf("分派鏈字面路由 %q（%s）未被 OAD 涵蓋（缺口：實作存在但未描述）", value, kind)
+			}
+		}
+	}
+	// 描述存在但無實作：每個 OAD 路徑的字面前綴必須出現在分派鏈原始碼。
+	// /api/admin/* 以「後綴」形式分派（見 access.EndpointCapability），
+	// 故以去前綴後的字面比對。
+	for _, op := range ops {
+		literal := op.path
+		if i := strings.Index(literal, "{"); i >= 0 {
+			literal = literal[:i]
+		}
+		literal = strings.TrimSuffix(literal, "/")
+		if literal == "" {
+			literal = "/"
+		}
+		probe := literal
+		if rest, ok := strings.CutPrefix(literal, "/api/admin/"); ok {
+			probe = rest
+		}
+		if !strings.Contains(sources, probe) {
+			t.Errorf("%s %s 的路徑字面 %q 未出現在分派鏈原始碼（缺口：描述存在但無實作）", op.method, op.path, probe)
 		}
 	}
 }

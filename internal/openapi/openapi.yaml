@@ -409,7 +409,8 @@ paths:
       summary: 登出
       description: |
         撤銷目前工作階段（或帳號全部工作階段）並一律清除
-        `vidora_session` cookie。
+        `vidora_session` cookie。無需登入即會回應（凍結清單語意為
+        「無 session 亦可達」，非匿名授權宣告）；撤銷失敗僅記錄不上拋。
       tags: [auth]
       x-vidora-auth-level: public
       security: []
@@ -4648,10 +4649,10 @@ paths:
     get:
       operationId: listUserSessions
       summary: 已登入裝置清單
-      description: 列出帳號的登入裝置與工作階段；未帶 session 回 401。
+      description: 列出帳號的登入裝置與工作階段；讀取呼叫者自己的工作階段，未帶 session 回 401。
       tags: [auth]
-      x-vidora-auth-level: public
-      security: [{}, { sessionCookie: [] }]
+      x-vidora-auth-level: session
+      security: [{ sessionCookie: [] }]
       responses:
         "200":
           description: 裝置清單
@@ -4672,10 +4673,10 @@ paths:
     get:
       operationId: getLoginActivity
       summary: 登入活動紀錄
-      description: 最近的登入活動事件（含警示天數視窗）。
+      description: 最近的登入活動事件（含警示天數視窗）；讀取呼叫者自己的工作階段，未帶 session 回 401。
       tags: [auth]
-      x-vidora-auth-level: public
-      security: [{}, { sessionCookie: [] }]
+      x-vidora-auth-level: session
+      security: [{ sessionCookie: [] }]
       responses:
         "200":
           description: 活動紀錄
@@ -4697,11 +4698,10 @@ paths:
       operationId: getUserHistory
       summary: 觀看歷史
       description: |
-        帳號的觀看歷史項目。讀取呼叫者自己的工作階段（無 session 回 401，
-        屬公開可達路由）。
+        帳號的觀看歷史項目。讀取呼叫者自己的工作階段，未帶 session 回 401。
       tags: [auth]
-      x-vidora-auth-level: public
-      security: [{}, { sessionCookie: [] }]
+      x-vidora-auth-level: session
+      security: [{ sessionCookie: [] }]
       responses:
         "200":
           description: 歷史項目
@@ -4815,6 +4815,104 @@ paths:
                   upload_chunk_bytes: { description: 上傳分塊大小（位元組）。 }
                   max_duration_seconds: { type: integer, description: 相容欄位；0 表示不限長度。 }
                   caption_style: { type: object, description: 字幕樣式結構。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/languages:
+    get:
+      operationId: listLanguages
+      summary: 語言與模式目錄
+      description: 列出轉錄／翻譯可用語言與模式。
+      tags: [ai]
+      x-vidora-auth-level: session
+      responses:
+        "200":
+          description: 目錄內容
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [languages, modes]
+                properties:
+                  languages: { type: array, items: { type: object }, description: 語言列。 }
+                  modes: { description: 語言模式。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/lexicon:
+    get:
+      operationId: getLexicon
+      summary: 詞庫
+      description: 讀取帳號詞庫。
+      tags: [jobs]
+      x-vidora-auth-level: session
+      responses:
+        "200":
+          description: 詞庫內容
+          content:
+            application/json:
+              schema: { type: object, description: 詞庫內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: saveLexicon
+      summary: 儲存詞庫
+      description: 以完整內容覆寫帳號詞庫。
+      tags: [jobs]
+      x-vidora-auth-level: session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 詞庫內容。 }
+      responses:
+        "200":
+          description: 儲存結果
+          content:
+            application/json:
+              schema: { type: object, description: 儲存結果。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/correction-lexicon:
+    get:
+      operationId: getCorrectionLexicon
+      summary: 校正詞庫
+      description: 讀取校正詞庫。
+      tags: [jobs]
+      x-vidora-auth-level: session
+      responses:
+        "200":
+          description: 詞庫內容
+          content:
+            application/json:
+              schema: { type: object, description: 校正詞庫內容。 }
+        "4XX":
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: saveCorrectionLexicon
+      summary: 儲存校正詞庫
+      description: 以完整內容覆寫校正詞庫。
+      tags: [jobs]
+      x-vidora-auth-level: session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 校正詞庫內容。 }
+      responses:
+        "200":
+          description: 儲存結果
+          content:
+            application/json:
+              schema: { type: object, description: 儲存結果。 }
         "4XX":
           $ref: "#/components/responses/Error"
         default:
