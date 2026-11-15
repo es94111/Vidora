@@ -748,3 +748,68 @@ func TestWatchActivityNeedsASessionAndAJSONBody(t *testing.T) {
 		t.Fatalf("bad body = %d %s", signedIn.Code, signedIn.Body.String())
 	}
 }
+
+// TestShareCaptionsSplitParagraphCues pins the guest-side one-sentence rule
+// (一句一段): paragraph cues stored before segmentation existed reach the
+// guest caption track and view payload already cut into sentences.
+func TestShareCaptionsSplitParagraphCues(t *testing.T) {
+	fixture := newShareServer(t)
+	videoID := fixture.seedVideo()
+	owner := shareTestOwner
+	if _, err := fixture.store.ReplaceSegments(context.Background(), videoID, []map[string]any{
+		{"start_ms": 0, "end_ms": 20000,
+			"source_text":     "第一句原文在這裡。第二句原文在這裡。",
+			"translated_text": "第一句翻譯在這裡。第二句翻譯在這裡。",
+		},
+	}, &owner, nil); err != nil {
+		fixture.t.Fatalf("replace segments: %v", err)
+	}
+	token := fixture.shareLink(share.VideoScope(videoID), map[string]any{})
+	opened := fixture.do(http.MethodPost, "/s/"+token+"/open", `{}`, nil)
+	if opened.Code != http.StatusOK {
+		fixture.t.Fatalf("open status = %d, body %s", opened.Code, opened.Body.String())
+	}
+	session := ""
+	for _, header := range opened.Result().Header.Values("Set-Cookie") {
+		if strings.HasPrefix(header, share.ViewCookie+"=") {
+			session = strings.SplitN(strings.SplitN(header, ";", 2)[0], "=", 2)[1]
+		}
+	}
+	if session == "" {
+		fixture.t.Fatal("open did not set a view cookie")
+	}
+	cookies := map[string]string{share.ViewCookie: session}
+
+	view := fixture.do(http.MethodGet, "/s/"+token+"/view", "", cookies)
+	if view.Code != http.StatusOK {
+		fixture.t.Fatalf("view status = %d, body %s", view.Code, view.Body.String())
+	}
+	body := map[string]any{}
+	if err := json.Unmarshal(view.Body.Bytes(), &body); err != nil {
+		fixture.t.Fatalf("decode view: %v", err)
+	}
+	payload, _ := body["view"].(map[string]any)
+	captionsPayload, _ := payload["captions"].(map[string]any)
+	segments, _ := captionsPayload["segments"].([]any)
+	if len(segments) != 2 {
+		fixture.t.Fatalf("view segments = %d (%v), want 2", len(segments), segments)
+	}
+	cues, _ := captionsPayload["translation_cues"].([]any)
+	if len(cues) != 2 {
+		fixture.t.Fatalf("view translation cues = %d (%v), want 2", len(cues), cues)
+	}
+
+	track := fixture.do(http.MethodGet, "/s/"+token+"/captions/translated.vtt", "", cookies)
+	if track.Code != http.StatusOK {
+		fixture.t.Fatalf("track status = %d, body %s", track.Code, track.Body.String())
+	}
+	text := track.Body.String()
+	if got := strings.Count(text, " --> "); got != 2 {
+		t.Fatalf("guest cues = %d, want 2:\n%s", got, text)
+	}
+	for _, want := range []string{"第一句翻譯在這裡。", "第二句翻譯在這裡。"} {
+		if !strings.Contains(text, want+"\n") && !strings.HasSuffix(strings.TrimRight(text, "\n"), want) {
+			t.Errorf("guest track misses %q as its own cue:\n%s", want, text)
+		}
+	}
+}

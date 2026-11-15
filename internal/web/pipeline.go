@@ -23,7 +23,6 @@ import (
 	"github.com/es94111/vidora/internal/downloader"
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/media"
-	"github.com/es94111/vidora/internal/segmentation"
 	"github.com/es94111/vidora/internal/speech"
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/usage"
@@ -511,13 +510,9 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 				"偵測到的語言（%s）不在候選清單內，字幕仍以實際偵測結果產生。", detected))
 		}
 	}
-	// New subtitles are stored one sentence per cue (一句一段), matching the
-	// synchronous transcribe route and the import route.
-	split, err := segmentation.SplitSegments(mapsOf(segments),
-		segmentation.DefaultMaxSeconds, segmentation.DefaultMaxWidth)
-	if err != nil {
-		return err
-	}
+	// New subtitles are stored one sentence per cue (一句一段); every cut in
+	// the product goes through captions.SentenceSplit.
+	split, _ := captions.SentenceSplit(mapsOf(segments), nil)
 	saved, err := s.store.ReplaceSegments(ctx, job.VideoID, split, jobOwner(job), nil)
 	if err != nil {
 		return err

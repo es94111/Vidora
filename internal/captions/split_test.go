@@ -8,8 +8,6 @@ import (
 	"github.com/es94111/vidora/internal/segmentation"
 )
 
-func sentenceOf(text any) string { return stringOf(text) }
-
 // TestSentenceSplitCutsMultiSentenceCues pins the core promise: one stored
 // paragraph cue becomes one cue per sentence, with word timings deciding the
 // new boundaries and the translation travelling with its own sentence.
@@ -40,10 +38,10 @@ func TestSentenceSplitCutsMultiSentenceCues(t *testing.T) {
 			t.Errorf("piece %d times = %v..%v, want %d..%d",
 				index, piece["start_ms"], piece["end_ms"], expected.start, expected.end)
 		}
-		if sentenceOf(piece["source_text"]) != expected.source {
+		if stringOf(piece["source_text"]) != expected.source {
 			t.Errorf("piece %d source = %q, want %q", index, piece["source_text"], expected.source)
 		}
-		if sentenceOf(piece["translated_text"]) != expected.translated {
+		if stringOf(piece["translated_text"]) != expected.translated {
 			t.Errorf("piece %d translated = %q, want %q", index, piece["translated_text"], expected.translated)
 		}
 	}
@@ -79,7 +77,7 @@ func TestSentenceSplitRebuildsCuesOnePerSentence(t *testing.T) {
 		t.Fatalf("pieces/cues = %d/%d, want 2/2", len(pieces), len(cues))
 	}
 	for index := range cues {
-		if sentenceOf(cues[index]["text"]) != sentenceOf(pieces[index]["translated_text"]) {
+		if stringOf(cues[index]["text"]) != stringOf(pieces[index]["translated_text"]) {
 			t.Errorf("cue %d text = %q, want %q",
 				index, cues[index]["text"], pieces[index]["translated_text"])
 		}
@@ -108,14 +106,14 @@ func TestSentenceSplitLiftsIndependentCueText(t *testing.T) {
 		t.Fatalf("pieces = %d, want 2", len(pieces))
 	}
 	for index, piece := range pieces {
-		if sentenceOf(piece["translated_text"]) == "" {
+		if stringOf(piece["translated_text"]) == "" {
 			t.Errorf("piece %d lost its lifted translation", index)
 		}
 	}
 	if len(cues) != 2 {
 		t.Fatalf("cues = %d, want 2", len(cues))
 	}
-	if sentenceOf(cues[0]["text"]) != "前半翻譯一句。" || sentenceOf(cues[1]["text"]) != "後半翻譯一句。" {
+	if stringOf(cues[0]["text"]) != "前半翻譯一句。" || stringOf(cues[1]["text"]) != "後半翻譯一句。" {
 		t.Errorf("cue texts = %q / %q", cues[0]["text"], cues[1]["text"])
 	}
 }
@@ -155,7 +153,7 @@ func TestSentenceSplitCutsOrphanCues(t *testing.T) {
 	if len(cues) != 2 {
 		t.Fatalf("cues = %d (%+v), want 2", len(cues), cues)
 	}
-	if sentenceOf(cues[0]["text"]) != "一句甲。" || sentenceOf(cues[1]["text"]) != "一句乙。" {
+	if stringOf(cues[0]["text"]) != "一句甲。" || stringOf(cues[1]["text"]) != "一句乙。" {
 		t.Errorf("cue texts = %q / %q", cues[0]["text"], cues[1]["text"])
 	}
 	if toInt(cues[0]["end_ms"]) > toInt(cues[1]["start_ms"]) {
@@ -178,7 +176,7 @@ func TestSentenceSplitBoundsCueWidth(t *testing.T) {
 		t.Fatalf("pieces = %d, want the wide sentence cut", len(pieces))
 	}
 	for index, piece := range pieces {
-		if width := segmentation.DisplayWidth(sentenceOf(piece["source_text"])); width > segmentation.DefaultMaxWidth {
+		if width := segmentation.DisplayWidth(stringOf(piece["source_text"])); width > segmentation.DefaultMaxWidth {
 			t.Errorf("piece %d width = %d, want <= %d", index, width, segmentation.DefaultMaxWidth)
 		}
 	}
@@ -188,4 +186,108 @@ func TestSentenceSplitBoundsCueWidth(t *testing.T) {
 func toInt(value any) int64 {
 	number, _ := toInt64(defaultValue(value, 0))
 	return number
+}
+
+// TestSentenceSplitCutsMultiSentenceTranslation: one source sentence that
+// translates into several sentences still yields one sentence per output cue
+// (一句一段), both with and without a stored cue table.
+func TestSentenceSplitCutsMultiSentenceTranslation(t *testing.T) {
+	segment := func() map[string]any {
+		return map[string]any{
+			"id": int64(1), "ordinal": 0, "start_ms": 0, "end_ms": 2000,
+			"source_text":     "好。",
+			"translated_text": "當然可以。完全沒問題。",
+		}
+	}
+	pieces, cues := SentenceSplit([]map[string]any{segment()}, nil)
+	if len(pieces) != 1 {
+		t.Fatalf("pieces = %d, want the one source sentence kept whole", len(pieces))
+	}
+	if len(cues) != 2 {
+		t.Fatalf("field-derived cues = %d (%+v), want 2", len(cues), cues)
+	}
+	if stringOf(cues[0]["text"]) != "當然可以。" || stringOf(cues[1]["text"]) != "完全沒問題。" {
+		t.Errorf("cue texts = %q / %q", cues[0]["text"], cues[1]["text"])
+	}
+
+	withCue := []map[string]any{{
+		"id": int64(2), "ordinal": 0, "start_ms": 0, "end_ms": 2000,
+		"text":               "當然可以。完全沒問題。",
+		"source_segment_ids": []any{int64(1)},
+	}}
+	_, cues = SentenceSplit([]map[string]any{segment()}, withCue)
+	if len(cues) != 2 {
+		t.Fatalf("table cues = %d (%+v), want 2", len(cues), cues)
+	}
+	if stringOf(cues[0]["text"]) != "當然可以。" || stringOf(cues[1]["text"]) != "完全沒問題。" {
+		t.Errorf("cue texts = %q / %q", cues[0]["text"], cues[1]["text"])
+	}
+}
+
+// TestSentenceSplitBoundsTranslationWidth: a run-on translation is cut inside
+// the picture width just like a run-on source sentence.
+func TestSentenceSplitBoundsTranslationWidth(t *testing.T) {
+	long := strings.Repeat("譯", 100)
+	segments := []map[string]any{{
+		"id": int64(1), "ordinal": 0, "start_ms": 0, "end_ms": 8000,
+		"source_text":     "短句。",
+		"translated_text": long,
+	}}
+	pieces, cues := SentenceSplit(segments, nil)
+	if len(pieces) != 1 {
+		t.Fatalf("pieces = %d, want the source sentence kept whole", len(pieces))
+	}
+	if len(cues) < 2 {
+		t.Fatalf("cues = %d, want the wide translation cut", len(cues))
+	}
+	for index, cue := range cues {
+		if width := segmentation.DisplayWidth(stringOf(cue["text"])); width > segmentation.DefaultMaxWidth {
+			t.Errorf("cue %d width = %d, want <= %d", index, width, segmentation.DefaultMaxWidth)
+		}
+	}
+}
+
+// TestSentenceSplitKeepsCleanCuesBesideCutOnes: one legacy paragraph cue must
+// not cost its clean neighbours their ids and word-range alignment.
+func TestSentenceSplitKeepsCleanCuesBesideCutOnes(t *testing.T) {
+	cleanSegment := map[string]any{
+		"id": int64(10), "ordinal": 0, "start_ms": 0, "end_ms": 1000,
+		"source_text": "短句一。", "translated_text": "Short one.",
+	}
+	paragraph := map[string]any{
+		"id": int64(20), "ordinal": 1, "start_ms": 1000, "end_ms": 5000,
+		"source_text":     "第一句原文。第二句原文。",
+		"translated_text": "First sentence. Second sentence.",
+	}
+	cleanCue := map[string]any{
+		"id": int64(30), "ordinal": 0, "start_ms": 0, "end_ms": 1000,
+		"text":               "Short one.",
+		"source_segment_ids": []any{int64(10)},
+		"source_word_ranges": []any{map[string]any{
+			"segment_id": int64(10), "word_start": 0, "word_end": 1,
+		}},
+	}
+	paragraphCue := map[string]any{
+		"id": int64(31), "ordinal": 1, "start_ms": 1000, "end_ms": 5000,
+		"text":               "First sentence. Second sentence.",
+		"source_segment_ids": []any{int64(20)},
+	}
+	_, cues := SentenceSplit(
+		[]map[string]any{cleanSegment, paragraph},
+		[]map[string]any{cleanCue, paragraphCue})
+	if len(cues) != 3 {
+		t.Fatalf("cues = %d (%+v), want 1 verbatim + 2 rebuilt", len(cues), cues)
+	}
+	var kept map[string]any
+	for _, cue := range cues {
+		if stringOf(cue["text"]) == "Short one." {
+			kept = cue
+		}
+	}
+	if kept == nil {
+		t.Fatalf("clean cue missing from %+v", cues)
+	}
+	if !reflect.DeepEqual(kept, cleanCue) {
+		t.Errorf("clean cue changed:\n got %+v\nwant %+v", kept, cleanCue)
+	}
 }
