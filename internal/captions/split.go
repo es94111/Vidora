@@ -22,6 +22,12 @@ import (
 // fragment, and cues shorter than segmentation.MinPieceMS per piece are not
 // torn apart.
 //
+// Cue text wins over the translated fields, exactly like the exporter, and one
+// cue's sentences are divided over the source pieces it covers without
+// splitting or duplicating a sentence. That matters because the store mirrors
+// a multi-segment cue's full text onto every covered segment: rebuilding from
+// those fields would show the translation twice.
+//
 // Clean data round-trips verbatim: cues that need no cutting and translate
 // only unsplit sources keep their ids and word-range alignment untouched.
 // Cues that do get cut lose that fine alignment — the rebuilt cues address
@@ -43,6 +49,8 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 	for index, segment := range working {
 		pieces, err := segmentation.SplitCue(segment,
 			segmentation.DefaultMaxSeconds, segmentation.DefaultMaxWidth)
+		// Defensive: SplitCue only fails on a nil cue, which a segment map
+		// never is; falling back to the uncut data beats inventing a cut.
 		if err != nil {
 			return segments, translationCues
 		}
@@ -78,22 +86,16 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 	// The translated field itself may need cutting even on an unsplit source,
 	// and then a cue table is derived even when none was stored, so the cut
 	// reaches the output.
-	manufacture := len(translationCues) > 0
+	deriveCueTable := len(translationCues) > 0
 	for original, run := range runs {
 		if len(run) > 1 {
 			needsRebuild[original] = true
 		}
 		for _, piece := range run {
-			text := strings.TrimSpace(stringOf(piece["translated_text"]))
-			if text == "" {
-				continue
-			}
-			if len(splitLoneCue(map[string]any{
-				"start_ms": piece["start_ms"], "end_ms": piece["end_ms"], "text": text,
-			})) > 1 {
+			if len(splitPieceText(piece)) > 1 {
 				needsRebuild[original] = true
 				changed = true
-				manufacture = true
+				deriveCueTable = true
 			}
 		}
 	}
@@ -102,8 +104,14 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 	}
 
 	pieces := make([]map[string]any, 0, len(working)+4)
-	for _, run := range runs {
-		pieces = append(pieces, run...)
+	piecesOf := make([][]int, len(working))
+	pieceOriginal := make([]int, 0, len(working)+4)
+	for original, run := range runs {
+		for _, piece := range run {
+			piecesOf[original] = append(piecesOf[original], len(pieces))
+			pieceOriginal = append(pieceOriginal, original)
+			pieces = append(pieces, piece)
+		}
 	}
 	assignPieceIDs(pieces)
 	for ordinal, piece := range pieces {
@@ -111,8 +119,8 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 	}
 
 	// Clean cues over unsplit sources stay verbatim, ids and word ranges
-	// included; everything else is rebuilt from the translated fields, which
-	// the lift and the store keep in sync with the cue text.
+	// included; everything else is rebuilt from the cue text first and the
+	// translated fields second.
 	keep := make([]bool, len(translationCues))
 	covered := make([]bool, len(working))
 	for index, cue := range translationCues {
@@ -144,24 +152,43 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 			rebuilt = append(rebuilt, cue)
 		}
 	}
-	for original, run := range runs {
-		if covered[original] {
+	assigned := make([]bool, len(pieces))
+	for index, cue := range translationCues {
+		if orphans[index] || keep[index] {
 			continue
 		}
-		for _, piece := range run {
-			text := strings.TrimSpace(stringOf(piece["translated_text"]))
-			if text == "" {
-				continue
-			}
-			cuts := splitLoneCue(map[string]any{
-				"start_ms": piece["start_ms"], "end_ms": piece["end_ms"], "text": text,
-			})
-			if len(cuts) == 1 && !manufacture {
-				continue
-			}
-			for _, cut := range cuts {
-				rebuilt = append(rebuilt, cueOfPiece(piece, cut))
-			}
+		if strings.TrimSpace(stringOf(cue["text"])) == "" {
+			continue
+		}
+		targets := make([]int, 0, 4)
+		for _, original := range mappedSegments(working, byID, cue) {
+			targets = append(targets, piecesOf[original]...)
+		}
+		if len(targets) == 0 {
+			continue
+		}
+		texts := make([]string, 0, len(cueCuts[index]))
+		for _, cut := range cueCuts[index] {
+			texts = append(texts, stringOf(cut["text"]))
+		}
+		rebuilt = append(rebuilt, pairCueWithPieces(pieces, targets, texts)...)
+		for _, target := range targets {
+			assigned[target] = true
+		}
+	}
+	for index, piece := range pieces {
+		if assigned[index] {
+			continue
+		}
+		if covered[pieceOriginal[index]] {
+			continue
+		}
+		cuts := splitPieceText(piece)
+		if len(cuts) == 1 && !deriveCueTable {
+			continue
+		}
+		for _, cut := range cuts {
+			rebuilt = append(rebuilt, cueOfPiece(piece, cut))
 		}
 	}
 	for index := range translationCues {
@@ -186,20 +213,153 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 	return pieces, rebuilt
 }
 
-// cueOfPiece derives one translation cue from a cut of a piece's own
-// translated text; the piece is its one source.
-func cueOfPiece(piece, cut map[string]any) map[string]any {
-	var sources []any
-	if id, present := piece["id"]; present && id != nil {
-		sources = append(sources, id)
+// pairCueWithPieces divides one cue's sentences over the source pieces it
+// covers. Equal counts pair one to one. More sentences than pieces keep every
+// sentence whole and share the piece's time between them; fewer sentences
+// group whole pieces under one sentence. A sentence is never split and never
+// shown twice (plan §4.1「不漏字、不重複」).
+func pairCueWithPieces(pieces []map[string]any, targets []int, texts []string) []map[string]any {
+	result := make([]map[string]any, 0, len(texts))
+	if len(targets) == 0 || len(texts) == 0 {
+		return result
+	}
+	if len(texts) == len(targets) {
+		for offset, target := range targets {
+			start, end := pieceBounds(pieces[target])
+			result = append(result, cueOfPieces(
+				[]map[string]any{pieces[target]}, start, end, texts[offset]))
+		}
+		return result
+	}
+	if len(texts) > len(targets) {
+		// The sentences stay whole and share each piece's time in order.
+		for targetIndex, bucket := range groupEvenly(len(texts), len(targets)) {
+			piece := pieces[targets[targetIndex]]
+			start, end := pieceBounds(piece)
+			weights := make([]int, 0, len(bucket))
+			total := 0
+			for _, position := range bucket {
+				weight := maxInt(1, segmentation.DisplayWidth(texts[position]))
+				weights = append(weights, weight)
+				total += weight
+			}
+			cursor := start
+			for offset, position := range bucket {
+				boundary := end
+				if offset+1 < len(bucket) {
+					boundary = start + int64(float64(end-start)*float64(sumInts(weights[:offset+1]))/float64(total))
+					if boundary <= cursor {
+						boundary = cursor + 1
+					}
+				}
+				result = append(result, cueOfPieces(
+					[]map[string]any{piece}, cursor, boundary, texts[position]))
+				cursor = boundary
+			}
+		}
+		return result
+	}
+	// Fewer sentences than pieces: contiguous piece runs form one source.
+	for textIndex, bucket := range groupEvenly(len(targets), len(texts)) {
+		members := make([]map[string]any, 0, len(bucket))
+		for _, position := range bucket {
+			members = append(members, pieces[targets[position]])
+		}
+		start, end := spanBounds(members)
+		result = append(result, cueOfPieces(members, start, end, texts[textIndex]))
+	}
+	return result
+}
+
+// groupEvenly splits count positions into groups contiguous groups whose sizes
+// differ by at most one.
+func groupEvenly(count, groups int) [][]int {
+	result := make([][]int, 0, groups)
+	if groups < 1 || count < groups {
+		return result
+	}
+	base := count / groups
+	extra := count % groups
+	position := 0
+	for group := 0; group < groups; group++ {
+		size := base
+		if group < extra {
+			size++
+		}
+		members := make([]int, 0, size)
+		for offset := 0; offset < size; offset++ {
+			members = append(members, position)
+			position++
+		}
+		result = append(result, members)
+	}
+	return result
+}
+
+// cueOfPieces derives one translation cue over one or more source pieces.
+func cueOfPieces(members []map[string]any, start, end int64, text string) map[string]any {
+	sources := make([]any, 0, len(members))
+	for _, member := range members {
+		if id, present := member["id"]; present && id != nil {
+			sources = append(sources, id)
+		}
 	}
 	return map[string]any{
-		"start_ms":           cut["start_ms"],
-		"end_ms":             cut["end_ms"],
-		"text":               cut["text"],
+		"start_ms":           start,
+		"end_ms":             end,
+		"text":               text,
 		"source_segment_ids": sources,
 		"source_word_ranges": []any{},
 	}
+}
+
+// cueOfPiece derives one translation cue from a cut of a piece's own
+// translated text; the piece is its one source.
+func cueOfPiece(piece, cut map[string]any) map[string]any {
+	return cueOfPieces([]map[string]any{piece},
+		int64Of(cut["start_ms"]), int64Of(cut["end_ms"]), stringOf(cut["text"]))
+}
+
+func pieceBounds(piece map[string]any) (int64, int64) {
+	return int64Of(piece["start_ms"]), int64Of(piece["end_ms"])
+}
+
+func spanBounds(members []map[string]any) (int64, int64) {
+	low, high := pieceBounds(members[0])
+	for _, member := range members[1:] {
+		start, end := pieceBounds(member)
+		if start < low {
+			low = start
+		}
+		if end > high {
+			high = end
+		}
+	}
+	return low, high
+}
+
+func int64Of(value any) int64 {
+	number, _ := toInt64(defaultValue(value, 0))
+	return number
+}
+
+func sumInts(values []int) int {
+	total := 0
+	for _, value := range values {
+		total += value
+	}
+	return total
+}
+
+// splitPieceText cuts one piece's translated field on its sentence marks.
+func splitPieceText(piece map[string]any) []map[string]any {
+	text := strings.TrimSpace(stringOf(piece["translated_text"]))
+	if text == "" {
+		return nil
+	}
+	return splitLoneCue(map[string]any{
+		"start_ms": piece["start_ms"], "end_ms": piece["end_ms"], "text": text,
+	})
 }
 
 // cloneMap copies one cue mapping: the values are reused, but the copy owns
@@ -320,6 +480,8 @@ func splitLoneCue(cue map[string]any) []map[string]any {
 		"start_ms": start, "end_ms": end,
 		"source_text": "", "translated_text": text, "word_timings": []any{},
 	}, segmentation.DefaultMaxSeconds, segmentation.DefaultMaxWidth)
+	// Defensive: only a malformed map can fail here, and the uncut text is
+	// the honest fallback for it.
 	if err != nil || len(pieces) <= 1 {
 		return []map[string]any{cloneMap(cue)}
 	}
@@ -345,7 +507,7 @@ func splitLoneCue(cue map[string]any) []map[string]any {
 // original cue id and later pieces get derived ids. Derived ids carry a "~",
 // which database and imported ids never contain, and the collision guard makes
 // them unique even against unusual imported ids.
-func assignPieceIDs(pieces []map[string]any) []map[string]any {
+func assignPieceIDs(pieces []map[string]any) {
 	used := make(map[string]bool, len(pieces))
 	for _, piece := range pieces {
 		if id, present := piece["id"]; present && id != nil {
@@ -376,7 +538,6 @@ func assignPieceIDs(pieces []map[string]any) []map[string]any {
 		piece["id"] = candidate
 		used[candidate] = true
 	}
-	return pieces
 }
 
 // cueBounds reads a mapping's time range as milliseconds.

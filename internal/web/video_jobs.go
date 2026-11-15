@@ -19,7 +19,6 @@ import (
 	"github.com/es94111/vidora/internal/corrections"
 	"github.com/es94111/vidora/internal/downloader"
 	"github.com/es94111/vidora/internal/media"
-	"github.com/es94111/vidora/internal/segmentation"
 	"github.com/es94111/vidora/internal/speech"
 	"github.com/es94111/vidora/internal/store"
 )
@@ -251,12 +250,9 @@ func (s *Server) apiTranscribeVideo(w http.ResponseWriter, r *http.Request, vide
 		s.writeError(w, http.StatusUnprocessableEntity, messageTranscribeNoSpeech)
 		return
 	}
-	split, err := segmentation.SplitSegments(segments,
-		segmentation.DefaultMaxSeconds, segmentation.DefaultMaxWidth)
-	if err != nil {
-		s.writeError(w, http.StatusBadGateway, err.Error())
-		return
-	}
+	// New subtitles are stored one sentence per cue (一句一段); every cut in
+	// the product goes through captions.SentenceSplit.
+	split, _ := captions.SentenceSplit(segments, nil)
 	if request.Verify {
 		if _, err := s.store.RecordDetectedLanguage(ctx, videoID, detected); err != nil {
 			s.storeFailure(w, err)

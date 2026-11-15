@@ -1,6 +1,7 @@
 package captions
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -425,6 +426,12 @@ func toInt64(value any) (int64, bool) {
 		return int64(typed), true
 	case float64:
 		return int64(typed), true
+	case json.Number:
+		parsed, err := typed.Int64()
+		if err != nil {
+			return 0, false
+		}
+		return parsed, true
 	case string:
 		parsed, err := strconv.ParseInt(strings.TrimSpace(typed), 10, 64)
 		if err != nil {

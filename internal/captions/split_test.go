@@ -1,6 +1,7 @@
 package captions
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -289,5 +290,93 @@ func TestSentenceSplitKeepsCleanCuesBesideCutOnes(t *testing.T) {
 	}
 	if !reflect.DeepEqual(kept, cleanCue) {
 		t.Errorf("clean cue changed:\n got %+v\nwant %+v", kept, cleanCue)
+	}
+}
+
+// TestSentenceSplitDoesNotDuplicateMultiSegmentCueText pins the exporter's
+// "independent cues win" rule: the store mirrors a multi-segment cue's full
+// text onto every covered segment, and rebuilding from those fields would
+// show the translation twice, each copy mispaired with the wrong source.
+func TestSentenceSplitDoesNotDuplicateMultiSegmentCueText(t *testing.T) {
+	full := "第一句翻譯。第二句翻譯。"
+	segments := []map[string]any{
+		{"id": int64(1), "ordinal": 0, "start_ms": 0, "end_ms": 2000,
+			"source_text": "第一句原文。", "translated_text": full},
+		{"id": int64(2), "ordinal": 1, "start_ms": 2000, "end_ms": 4000,
+			"source_text": "第二句原文。", "translated_text": full},
+	}
+	cueList := []map[string]any{{
+		"id": int64(9), "ordinal": 0, "start_ms": 0, "end_ms": 4000,
+		"text":               full,
+		"source_segment_ids": []any{int64(1), int64(2)},
+	}}
+	_, cues := SentenceSplit(segments, cueList)
+	if len(cues) != 2 {
+		t.Fatalf("cues = %d (%+v), want 2", len(cues), cues)
+	}
+	if stringOf(cues[0]["text"]) != "第一句翻譯。" || stringOf(cues[1]["text"]) != "第二句翻譯。" {
+		t.Errorf("cue texts = %q / %q", cues[0]["text"], cues[1]["text"])
+	}
+	seen := map[string]int{}
+	for _, cue := range cues {
+		seen[stringOf(cue["text"])]++
+	}
+	for text, count := range seen {
+		if count != 1 {
+			t.Errorf("text %q shown %d times", text, count)
+		}
+	}
+}
+
+// TestSentenceSplitGroupsPiecesUnderOneSentence: a translation with fewer
+// sentences than its source pieces keeps the sentence whole and addresses all
+// the pieces it covers, instead of being split mid-sentence or dropped.
+func TestSentenceSplitGroupsPiecesUnderOneSentence(t *testing.T) {
+	segments := []map[string]any{{
+		"id": int64(1), "ordinal": 0, "start_ms": 0, "end_ms": 4000,
+		"source_text": "第一句原文。第二句原文。",
+	}}
+	cueList := []map[string]any{{
+		"id": int64(9), "ordinal": 0, "start_ms": 0, "end_ms": 4000,
+		"text":               "一句譯文就把兩句都說完了。",
+		"source_segment_ids": []any{int64(1)},
+	}}
+	pieces, cues := SentenceSplit(segments, cueList)
+	if len(pieces) != 2 {
+		t.Fatalf("pieces = %d, want 2", len(pieces))
+	}
+	if len(cues) != 1 {
+		t.Fatalf("cues = %d (%+v), want 1 grouped cue", len(cues), cues)
+	}
+	if stringOf(cues[0]["text"]) != "一句譯文就把兩句都說完了。" {
+		t.Errorf("cue text = %q", cues[0]["text"])
+	}
+	sources, _ := cues[0]["source_segment_ids"].([]any)
+	if len(sources) != 2 {
+		t.Errorf("cue sources = %v, want both pieces", sources)
+	}
+}
+
+// TestSentenceSplitReadsJSONNumbers: request bodies decode numbers as
+// json.Number (readJSONBody uses UseNumber), so the cue bounds readers must
+// accept that spelling or a posted import silently degrades to uncut cues.
+func TestSentenceSplitReadsJSONNumbers(t *testing.T) {
+	segment := map[string]any{
+		"id": "500", "ordinal": 0,
+		"start_ms": json.Number("0"), "end_ms": json.Number("20000"),
+		"source_text": "甲部是第一句。乙部是第二句。",
+	}
+	cue := map[string]any{
+		"id": "900", "ordinal": 0,
+		"start_ms": json.Number("0"), "end_ms": json.Number("20000"),
+		"text":               "前半翻譯一句。後半翻譯一句。",
+		"source_segment_ids": []any{"500"},
+	}
+	_, cues := SentenceSplit([]map[string]any{segment}, []map[string]any{cue})
+	if len(cues) != 2 {
+		t.Fatalf("cues = %d (%+v), want 2", len(cues), cues)
+	}
+	if stringOf(cues[0]["text"]) != "前半翻譯一句。" || stringOf(cues[1]["text"]) != "後半翻譯一句。" {
+		t.Errorf("cue texts = %q / %q", cues[0]["text"], cues[1]["text"])
 	}
 }
