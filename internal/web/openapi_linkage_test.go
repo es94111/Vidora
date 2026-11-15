@@ -183,8 +183,6 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 	bareEvidenceFor := map[string]bool{}
 	seenAdd := map[string]bool{}
 	add := func(methods []string, template string) {
-		if strings.Contains(template, "generations") {
-		}
 		if template == "" {
 			return
 		}
