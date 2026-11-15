@@ -447,10 +447,10 @@ export function createShareAskModel(deps: ShareAskDeps): ShareAskModel {
     controller = null;
     dropPending();
     requestId = "";
-    setNotice(SHARE_VIEWER_COPY.askStopped);
+    setNotice(SHARE_VIEWER_COPY.askStopRequested);
     try {
       const result = await deps.client.stopAsk(scope.videoId, stopping);
-      setNotice(result.cancelled ? SHARE_VIEWER_COPY.askStopped : SHARE_VIEWER_COPY.askStopMissed);
+      setNotice(result.cancelled ? SHARE_VIEWER_COPY.askStopRequested : SHARE_VIEWER_COPY.askStopMissed);
     } catch (error) {
       setNotice(SHARE_VIEWER_COPY.askStopFailed(shareFailureMessage(error, "ask")));
     }

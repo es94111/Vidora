@@ -20,6 +20,7 @@
  */
 import { computed, onBeforeUnmount, ref, watch, type PropType } from "vue";
 import PlayerShell from "../player/PlayerShell.vue";
+import type { UnavailableNoticer } from "../player/playback";
 import type { PlayerMedia } from "../player/playback";
 import type { WatchTarget } from "../watch/useWatchReporter";
 import { useLibraryStore } from "../../stores/library";
@@ -35,6 +36,8 @@ import type { ChapterEntry } from "../../adapters/classicEngines";
 const props = defineProps({
   /** Engine-loader seam (P4 contract); null = the shared loader. */
   loadEngine: { type: Function as PropType<(() => Promise<void>) | null>, default: null },
+  /** Update-notice seam forwarded to PlayerShell (X15). */
+  updateNotice: { type: Object as PropType<UnavailableNoticer | null>, default: null },
 });
 
 /**
@@ -202,6 +205,7 @@ defineExpose({ releaseMedia });
       :captions-data="captionsProvider"
       :captions-schema="schemaProvider"
       :load-engine="props.loadEngine"
+      :update-notice="props.updateNotice"
       :show-chapters-host="false"
       @notice="noticeText = $event"
       @style-input="captions.applyStyleValues($event.values)"

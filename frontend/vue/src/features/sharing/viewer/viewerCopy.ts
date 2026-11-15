@@ -187,6 +187,9 @@ export const SHARE_VIEWER_COPY = {
   askTooLong: "問題最多 2000 字，請縮短後再送出。",
   askFrameFailedNotice: "無法擷取目前畫面，這次提問會略過影格，仍使用逐字稿與時間。",
   askStopped: "已停止生成，這次的內容不會保存。",
+  // share.ts:2137/2141 stopAsk uses the semicolon form; `askStopped` (comma)
+  // stays for the submit-cancelled fallback (share.ts:2077).
+  askStopRequested: "已停止生成；這次的內容不會保存。",
   askStopMissed: "這則回答已完成或已離開，停止要求未變更任何內容。",
   askStopFailed: (message: string): string => `停止要求未完成：${message}`,
   askClearFailed: (message: string): string => `清除失敗，這些對話仍然存在：${message}`,

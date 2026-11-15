@@ -64,7 +64,7 @@ func (s *Store) SaveHistory(ctx context.Context, email, shareID, videoID string,
 		"INSERT INTO shared_video_history(viewer_email, share_id, video_id, position_ms, updated_at) "+
 			"VALUES (?, ?, ?, ?, ?) ON CONFLICT(viewer_email, share_id, video_id) DO UPDATE SET "+
 			"position_ms = excluded.position_ms, updated_at = excluded.updated_at",
-		viewer, shareID, videoID, positionMS, Now()); err != nil {
+		viewer, shareID, videoID, positionMS, s.timestamp()); err != nil {
 		return false, err
 	}
 	return true, nil

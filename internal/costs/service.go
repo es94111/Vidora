@@ -357,7 +357,13 @@ func warning(covered map[string]any, budget, percent *string) map[string]any {
 			share = parsed
 		}
 	}
-	threshold, exactThreshold := divideExact(multiply(limit, share.mantissa), exact{mantissa: big.NewInt(100)})
+	// share 可能帶小數指數（如 "80.0"／"80.5"）；乘積指數必須是兩者之和，
+	// 只保留 limit 的指數會把門檻放大 10^k 倍，讓 reached 永遠晚於 exceeded。
+	product := exact{
+		mantissa: new(big.Int).Mul(limit.mantissa, share.mantissa),
+		exponent: limit.exponent + share.exponent,
+	}
+	threshold, exactThreshold := divideExact(product, exact{mantissa: big.NewInt(100)})
 	thresholdText := ""
 	if exactThreshold {
 		thresholdText = threshold.String()

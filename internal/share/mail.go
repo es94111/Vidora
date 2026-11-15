@@ -85,8 +85,17 @@ type SMTPSender struct{ Config SMTPConfig }
 // Send delivers one message with a ten second timeout, like the Python client.
 func (s SMTPSender) Send(to, subject, body string) error {
 	address := net.JoinHostPort(s.Config.Host, strconv.Itoa(s.Config.Port))
-	dialer := net.Dialer{Timeout: 10 * time.Second}
-	connection, err := dialer.Dial("tcp", address)
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	var connection net.Conn
+	var err error
+	if s.Config.Security == "ssl" {
+		// ssl（預設 port 465）是隱式 SMTPS：連線本身就必須是 TLS，
+		// 明文 TCP 連上標準 SMTPS 埠會兩端互等到逾時。
+		connection, err = tls.DialWithDialer(dialer, "tcp", address,
+			&tls.Config{ServerName: s.Config.Host, MinVersion: tls.VersionTLS12})
+	} else {
+		connection, err = dialer.Dial("tcp", address)
+	}
 	if err != nil {
 		return err
 	}

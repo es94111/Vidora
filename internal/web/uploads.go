@@ -443,13 +443,16 @@ func (s *Server) finalizeUpload(r *http.Request, videoID, owner, temporary, file
 }
 
 // writeUploadRejection renders a refused upload with its own status code.
+// Unclassified failures are internal errors: echoing err.Error() would leak
+// SQL and filesystem details (including temp paths) to the client.
 func (s *Server) writeUploadRejection(w http.ResponseWriter, err error) {
 	var rejected *uploadRejected
 	if errors.As(err, &rejected) {
 		s.writeError(w, rejected.Status, rejected.Message)
 		return
 	}
-	s.writeError(w, http.StatusUnprocessableEntity, err.Error())
+	s.logger.Warn("上傳流程失敗", "error", store.Redact(err.Error()))
+	s.writeError(w, http.StatusInternalServerError, MessageInternal)
 }
 
 // uploadDirectory is where in-flight chunk files and one-shot uploads land.
@@ -518,8 +521,10 @@ func safeBasename(value, fallback string) string {
 	if base == "" || base == "/" || base == "." {
 		base = fallback
 	}
-	if len(base) > 180 {
-		base = base[:180]
+	// 截斷以 rune 計（Python 的 name[:180] 切的是字元）：byte 切片會把
+	// 多位元組字元切成非法 UTF-8 檔名。
+	if runes := []rune(base); len(runes) > 180 {
+		base = string(runes[:180])
 	}
 	return base
 }

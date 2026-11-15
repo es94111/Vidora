@@ -156,6 +156,10 @@ func (b *Budget) Allocate() map[string]string {
 		if room > 0 {
 			b.kept[name] = headRunes(part.text, room*CharsPerToken)
 			b.Dropped = append(b.Dropped, DroppedPart{Part: name, Reason: "shortened"})
+		} else {
+			// 額度已被更早的必要段用盡時這段整個放不下；仍須記上一筆，
+			// 否則 Report 完全不提，呼叫端還會誤導顯示「找不到」。
+			b.Dropped = append(b.Dropped, DroppedPart{Part: name, Reason: "omitted"})
 		}
 		room = 0
 	}

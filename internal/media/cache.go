@@ -168,7 +168,12 @@ func prune(root, extension, keep string, maxBytes int64, maxAge time.Duration) {
 	}
 }
 
-// pruneWorkDirs removes work directories a previous process left behind.
+// pruneWorkDirs removes work directories a previous process left behind (the
+// artifact prune globs neither ".*.work" nor "*.work.lock"). Lock files are
+// deliberately NEVER unlinked: the fixed per-source name bounds them at one
+// empty file per source, and unlinking a lock file — even one that probes as
+// unheld — races a process sitting between OpenFile and flock（flock ABA：
+// 兩個編碼程序各自持有同路徑不同 inode 的鎖，互斥完全失效）。
 func pruneWorkDirs(root string, olderThan time.Duration) {
 	matches, err := filepath.Glob(filepath.Join(root, ".*.work"))
 	if err != nil {

@@ -199,19 +199,15 @@ func (c *PlaybackCache) encode(sourceID, key string) (err error) {
 	}
 	defer os.RemoveAll(workDir)
 
-	suffix, err := randomHex(16)
-	if err != nil {
-		return err
-	}
-	lockPath := filepath.Join(c.root, fmt.Sprintf(".%s-%s.work.lock", sourceID, suffix))
+	// lock 檔名必須固定（依 sourceID）：隨機後綴等於每次唯一名，flock 永遠
+	// 取得，跨程序互斥完全失效。釋放後不得 unlink 鎖檔（原因見
+	// pruneWorkDirs 的說明）；鎖檔是 0-byte、每 source 固定一個，永留無害。
+	lockPath := filepath.Join(c.root, fmt.Sprintf(".%s.work.lock", sourceID))
 	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		lock.Close()
-		os.Remove(lockPath)
-	}()
+	defer lock.Close()
 	acquired, err := tryLock(lock)
 	if err != nil {
 		return err
@@ -252,8 +248,27 @@ func (c *PlaybackCache) encode(sourceID, key string) (err error) {
 	command := exec.CommandContext(ctx, binary, args...)
 	command.Stdout = nil
 	command.Stderr = nil
-	if err := command.Run(); err != nil {
+	// 註冊進行中的程序，Close 才能真正中止轉檔（map 未接線時 Kill 迴圈是
+	// 死碼，關閉只能乾等 ffmpeg 自己逾時）。註冊與 closed 檢查必須同屬
+	// 一個臨界區：否則程序可能在 Close 的 Kill 掃描之後才啟動，永遠漏殺。
+	if err := command.Start(); err != nil {
 		return c.fail(sourceID, err)
+	}
+	c.state.mu.Lock()
+	if c.state.closed {
+		c.state.mu.Unlock()
+		_ = command.Process.Kill()
+		_ = command.Wait()
+		return fmt.Errorf("%w: cache closed", ErrEncodedUnavailable)
+	}
+	c.state.processes[sourceID] = command.Process
+	c.state.mu.Unlock()
+	runErr := command.Wait()
+	c.state.mu.Lock()
+	delete(c.state.processes, sourceID)
+	c.state.mu.Unlock()
+	if runErr != nil {
+		return c.fail(sourceID, runErr)
 	}
 	if err := ValidateWebM(output); err != nil {
 		return c.fail(sourceID, err)
@@ -320,6 +335,11 @@ func (c *PlaybackCache) waitFor(sourceID string) error {
 			return fmt.Errorf("%w: cache closed", ErrEncodedUnavailable)
 		}
 		if !pending {
+			// encode 在清除 pending 之前就產出 artifact；上面的 stat 可能
+			// 落在那個窗口裡，回報前再確認一次。
+			if _, err := os.Stat(c.path(sourceID)); err == nil {
+				return nil
+			}
 			return fmt.Errorf("%w: encoder produced no artifact", ErrEncodedUnavailable)
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -333,7 +353,7 @@ func (c *PlaybackCache) Prune(keep string) {
 	prune(c.root, PlaybackExtension, keep, PlaybackCacheBytes, PlaybackCacheAge)
 }
 
-// Close stops accepting new encodes.
+// Close stops accepting new encodes and kills any encode in flight.
 func (c *PlaybackCache) Close() {
 	c.state.mu.Lock()
 	c.state.closed = true

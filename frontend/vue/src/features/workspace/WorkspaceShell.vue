@@ -98,10 +98,13 @@ import {
   useWorkspacePanels,
   type WorkspacePanelDescriptor,
 } from "./panels";
+import type { UnavailableNoticer } from "../player/playback";
 
 const props = defineProps({
   /** Engine-loader seam forwarded to the stage panel (P4 contract). */
   loadEngine: { type: Function as PropType<(() => Promise<void>) | null>, default: null },
+  /** Update-notice seam forwarded to the stage panel's PlayerShell (X15). */
+  updateNotice: { type: Object as PropType<UnavailableNoticer | null>, default: null },
 });
 
 const store = useLibraryStore();
@@ -1264,6 +1267,7 @@ async function logout(): Promise<void> {
                 ref="stageRef"
                 :data-panel-id="stagePanels[0].id"
                 :load-engine="props.loadEngine"
+                :update-notice="props.updateNotice"
                 @upload-media="openUploadReplace"
               />
               <StudyNotesShelf class="workspace-notes-shelf" />

@@ -337,13 +337,23 @@ func (s *Store) ListVideos(ctx context.Context, query LibraryQuery) ([]map[strin
 		statement += " LIMIT 2000"
 	}
 	videos := make([]map[string]any, 0, 16)
+	// 字幕預設值必須在開啟 rows 之前一次載入完畢：連線池只有一條連線，
+	// rows 開啟期間再向 s.db 查詢會要到第二條連線而永久死結。
 	defaultsByOwner := map[string]map[string]any{}
-	if query.Owner != nil && *query.Owner != "" {
-		defaults, err := s.captionDefaultsForOwner(ctx, *query.Owner)
+	if query.Owner != nil {
+		if *query.Owner != "" {
+			defaults, err := s.captionDefaultsForOwner(ctx, *query.Owner)
+			if err != nil {
+				return nil, err
+			}
+			defaultsByOwner[*query.Owner] = defaults
+		}
+	} else {
+		all, err := s.captionDefaultsAll(ctx)
 		if err != nil {
 			return nil, err
 		}
-		defaultsByOwner[*query.Owner] = defaults
+		defaultsByOwner = all
 	}
 	err = s.query(ctx, statement, args, func(rows *sql.Rows) error {
 		row, err := rowMap(rows)
@@ -354,16 +364,7 @@ func (s *Store) ListVideos(ctx context.Context, query LibraryQuery) ([]map[strin
 		if err != nil {
 			return err
 		}
-		videoOwner := textOf(video["owner"])
-		defaults, loaded := defaultsByOwner[videoOwner]
-		if !loaded && videoOwner != "" {
-			defaults, err = s.captionDefaultsForOwner(ctx, videoOwner)
-			if err != nil {
-				return err
-			}
-			defaultsByOwner[videoOwner] = defaults
-		}
-		applyCaptionDefaults(video, defaults)
+		applyCaptionDefaults(video, defaultsByOwner[textOf(video["owner"])])
 		videos = append(videos, video)
 		return nil
 	})

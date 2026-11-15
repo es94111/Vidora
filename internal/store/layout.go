@@ -527,10 +527,10 @@ func layoutRowPayload(row map[string]any) *layoutPayload {
 }
 
 // queryLayoutRow reads one row by id.
-func queryLayoutRow(tx *sql.Tx, id string) (map[string]any, error) {
+func queryLayoutRow(ctx context.Context, tx *sql.Tx, id string) (map[string]any, error) {
 	var found map[string]any
 	var err error
-	rows, queryErr := tx.QueryContext(context.Background(),
+	rows, queryErr := tx.QueryContext(ctx,
 		"SELECT * FROM subtitle_layouts WHERE id = ?", id)
 	if queryErr != nil {
 		return nil, queryErr
@@ -552,8 +552,8 @@ func queryLayoutRow(tx *sql.Tx, id string) (map[string]any, error) {
 }
 
 // queryLayoutRows reads every row matching a statement.
-func queryLayoutRows(tx *sql.Tx, statement string, args ...any) ([]map[string]any, error) {
-	rows, err := tx.QueryContext(context.Background(), statement, args...)
+func queryLayoutRows(ctx context.Context, tx *sql.Tx, statement string, args ...any) ([]map[string]any, error) {
+	rows, err := tx.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -570,7 +570,7 @@ func queryLayoutRows(tx *sql.Tx, statement string, args ...any) ([]map[string]an
 }
 
 // selectSubtitleLayout picks one saved layout by id, revision or active flag.
-func selectSubtitleLayout(tx *sql.Tx, videoID, owner string, layoutID *string, layoutRevision *int64, active bool) (map[string]any, error) {
+func selectSubtitleLayout(ctx context.Context, tx *sql.Tx, videoID, owner string, layoutID *string, layoutRevision *int64, active bool) (map[string]any, error) {
 	clauses := []string{"video_id = ?", "owner = ?"}
 	params := []any{videoID, owner}
 	ordered := false
@@ -590,7 +590,7 @@ func selectSubtitleLayout(tx *sql.Tx, videoID, owner string, layoutID *string, l
 	if ordered {
 		statement += " ORDER BY layout_revision DESC LIMIT 1"
 	}
-	rows, err := queryLayoutRows(tx, statement, params...)
+	rows, err := queryLayoutRows(ctx, tx, statement, params...)
 	if err != nil {
 		return nil, err
 	}
@@ -1683,7 +1683,7 @@ func (s *Store) persistSubtitleLayout(ctx context.Context, tx *sql.Tx, videoID s
 	values := layoutCompareValuesOf(payload)
 	owner := textOf(state["owner"])
 	if deduplicate {
-		candidates, err := queryLayoutRows(tx,
+		candidates, err := queryLayoutRows(ctx, tx,
 			"SELECT * FROM subtitle_layouts WHERE video_id = ? AND owner = ? "+
 				"AND base_subtitle_revision = ? AND content_hash = ? AND policy_version = ? "+
 				"ORDER BY layout_revision DESC",
@@ -1700,7 +1700,7 @@ func (s *Store) persistSubtitleLayout(ctx context.Context, tx *sql.Tx, videoID s
 					return nil, err
 				}
 			}
-			refreshed, err := queryLayoutRow(tx, textOf(row["id"]))
+			refreshed, err := queryLayoutRow(ctx, tx, textOf(row["id"]))
 			if err != nil {
 				return nil, err
 			}
@@ -1729,7 +1729,7 @@ func (s *Store) persistSubtitleLayout(ctx context.Context, tx *sql.Tx, videoID s
 	if _, err := tx.Exec("INSERT INTO subtitle_layouts("+layoutInsertColumns+") VALUES ("+placeholders+")", insert...); err != nil {
 		return nil, err
 	}
-	created, err := queryLayoutRow(tx, textOf(insert[0]))
+	created, err := queryLayoutRow(ctx, tx, textOf(insert[0]))
 	if err != nil {
 		return nil, err
 	}
@@ -1794,7 +1794,7 @@ func (s *Store) GetSubtitleLayout(ctx context.Context, videoID string, layoutID 
 		if err != nil || state == nil {
 			return err
 		}
-		row, err := selectSubtitleLayout(tx, videoID, textOf(state["owner"]), layoutID, layoutRevision, false)
+		row, err := selectSubtitleLayout(ctx, tx, videoID, textOf(state["owner"]), layoutID, layoutRevision, false)
 		if err != nil {
 			return err
 		}
@@ -1832,7 +1832,7 @@ func (s *Store) ListSubtitleLayouts(ctx context.Context, videoID string, owner *
 			statement += " LIMIT ?"
 			params = append(params, capped)
 		}
-		rows, err := queryLayoutRows(tx, statement, params...)
+		rows, err := queryLayoutRows(ctx, tx, statement, params...)
 		if err != nil {
 			return err
 		}
@@ -1853,7 +1853,7 @@ func (s *Store) GetActiveSubtitleLayout(ctx context.Context, videoID string, own
 		if err != nil || state == nil {
 			return err
 		}
-		row, err := selectSubtitleLayout(tx, videoID, textOf(state["owner"]), nil, nil, true)
+		row, err := selectSubtitleLayout(ctx, tx, videoID, textOf(state["owner"]), nil, nil, true)
 		if err != nil {
 			return err
 		}
@@ -1869,7 +1869,7 @@ func (s *Store) GetActiveSubtitleLayout(ctx context.Context, videoID string, own
 // applySavedSubtitleLayout reactivates a layout that already matches the live
 // subtitles, refreshing its canonical columns when they drifted.
 func (s *Store) applySavedSubtitleLayout(ctx context.Context, tx *sql.Tx, videoID string, state map[string]any, currentHash string, layoutID *string, layoutRevision *int64, baseRevision *int64, contentHash *string) (map[string]any, error) {
-	row, err := selectSubtitleLayout(tx, videoID, textOf(state["owner"]), layoutID, layoutRevision, false)
+	row, err := selectSubtitleLayout(ctx, tx, videoID, textOf(state["owner"]), layoutID, layoutRevision, false)
 	if err != nil || row == nil {
 		return nil, err
 	}
@@ -1910,7 +1910,7 @@ func (s *Store) applySavedSubtitleLayout(ctx context.Context, tx *sql.Tx, videoI
 	if err := setActiveSubtitleLayout(tx, videoID, textOf(row["id"]), s.timestamp()); err != nil {
 		return nil, err
 	}
-	refreshed, err := queryLayoutRow(tx, textOf(row["id"]))
+	refreshed, err := queryLayoutRow(ctx, tx, textOf(row["id"]))
 	if err != nil {
 		return nil, err
 	}
@@ -1975,7 +1975,7 @@ func (s *Store) RestoreSubtitleLayout(ctx context.Context, videoID string, optio
 		if err != nil {
 			return err
 		}
-		target, err := selectSubtitleLayout(tx, videoID, textOf(state["owner"]), options.LayoutID, options.LayoutRevision, false)
+		target, err := selectSubtitleLayout(ctx, tx, videoID, textOf(state["owner"]), options.LayoutID, options.LayoutRevision, false)
 		if err != nil || target == nil {
 			return err
 		}

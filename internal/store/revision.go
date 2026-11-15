@@ -835,9 +835,6 @@ func (s *Store) ReplaceMedia(ctx context.Context, videoID, filename, mediaKey, m
 				return err
 			}
 			sourceVersion++
-			if err := bumpSubtitleRevision(tx, videoID); err != nil {
-				return err
-			}
 		}
 		if previousKey == nil || *previousKey != mediaKey {
 			if _, err := tx.Exec(

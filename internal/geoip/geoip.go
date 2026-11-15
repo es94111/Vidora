@@ -212,7 +212,7 @@ func publicAddress(ip string) string {
 	if ipv4 := address.To4(); ipv4 != nil {
 		switch {
 		case ipv4[0] >= 240,
-			ipv4[0] == 192 && ipv4[1] == 0 && ipv4[2] == 0 && ipv4[3] == 0,
+			ipv4[0] == 192 && ipv4[1] == 0 && ipv4[2] == 0,
 			ipv4[0] == 192 && ipv4[1] == 0 && ipv4[2] == 2,
 			ipv4[0] == 198 && ipv4[1] == 51 && ipv4[2] == 100,
 			ipv4[0] == 203 && ipv4[1] == 0 && ipv4[2] == 113:
@@ -371,7 +371,11 @@ func text(value any) string {
 		rendered = fmt.Sprint(value)
 	}
 	if len(rendered) > maxLocationLength {
-		return rendered[:maxLocationLength]
+		runes := []rune(rendered)
+		if len(runes) > maxLocationLength {
+			runes = runes[:maxLocationLength]
+		}
+		return string(runes)
 	}
 	return rendered
 }

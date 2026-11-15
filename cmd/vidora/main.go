@@ -160,6 +160,12 @@ func run() error {
 		options.RateLimits = auth.NewRateLimits(storeHandle, time.Now)
 		options.Pricing = pricingService
 		options.Costs = costs.New(handle, pricingService)
+		// 價格目錄補上價格後回補先前查無單價的估算；不接線時 unknown 列
+		// 只能靠管理員手動存一筆價格才會被估計。
+		pricingService.Backfill = func(ctx context.Context) (int, error) {
+			result, err := options.Costs.RepriceMissing(ctx, 20000)
+			return result.Estimated, err
+		}
 		options.Quality = &quality.Service{DB: handle}
 		options.Alerts = alerts.New(handle)
 
@@ -318,6 +324,14 @@ func run() error {
 				// 修復程序中斷遺留的 "running" 用量列。
 				if err := wiredUsage.RepairStale(ctx); err != nil {
 					return err
+				}
+				// 結清孤兒 pending 成本列（中斷的 AI 請求留下的），並回補
+				// 之後才取得價格的估算；不接線時 pending 列永遠無法結清，
+				// 月報表 estimate_complete 永遠為 false。
+				if options.Costs != nil {
+					if _, err := options.Costs.Reconcile(ctx); err != nil {
+						return err
+					}
 				}
 				_, err := adminService.Cleanup(ctx, "system", false)
 				if err != nil {

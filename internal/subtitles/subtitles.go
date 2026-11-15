@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/es94111/vidora/internal/segmentation"
 )
@@ -149,30 +150,41 @@ func replaceOne(text string, operation map[string]any, pattern *regexp.Regexp, f
 		}
 		return strings.ReplaceAll(text, find, replacement), matches
 	}
-	lowered := strings.ToLower(text)
-	needle := strings.ToLower(find)
-	if !strings.Contains(lowered, needle) {
-		return text, 0
+	// 大小寫不敏感的比對以「rune」為單位在原文位置上掃描：字元轉小寫可能改變
+	// UTF-8 byte 長度（例如 Ⱥ → ⱥ），若以小寫副本的 byte 位移切割原文會切碎
+	// 多位元組字元（產生無效 UTF-8 甚至 panic）。
+	textRunes := []rune(text)
+	needle := []rune(strings.ToLower(find))
+	folded := make([]rune, len(textRunes))
+	for index, character := range textRunes {
+		folded[index] = unicode.ToLower(character)
 	}
 	var pieces strings.Builder
 	count := 0
 	cursor := 0
-	for {
-		found := strings.Index(lowered[cursor:], needle)
-		if found < 0 {
-			pieces.WriteString(text[cursor:])
-			break
+	written := 0
+	for cursor+len(needle) <= len(textRunes) {
+		matched := true
+		for index := range needle {
+			if folded[cursor+index] != needle[index] {
+				matched = false
+				break
+			}
 		}
-		found += cursor
-		pieces.WriteString(text[cursor:found])
+		if !matched {
+			cursor++
+			continue
+		}
+		pieces.WriteString(string(textRunes[written:cursor]))
 		pieces.WriteString(replacement)
-		cursor = found + len(needle)
+		written = cursor + len(needle)
+		cursor = written
 		count++
 		if count >= remaining {
-			pieces.WriteString(text[cursor:])
 			break
 		}
 	}
+	pieces.WriteString(string(textRunes[written:]))
 	return pieces.String(), count
 }
 
@@ -234,6 +246,10 @@ func applySetText(cues, changes []map[string]any, operation map[string]any) ([]m
 			updated[field] = number
 			changed = append(changed, field)
 		}
+	}
+	// 時間欄位給了但與原值相同時仍不算變更：沒有任何變更的操作不得產生修訂紀錄。
+	if len(changed) == 0 {
+		return cues, changes, nil
 	}
 	// A translation only describes the source it was produced from, so editing
 	// the source without a new translation is a request to retranslate.

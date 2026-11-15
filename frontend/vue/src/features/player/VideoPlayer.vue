@@ -112,6 +112,7 @@ let resumeHandled = false;
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let pollAbort: AbortController | null = null;
 let disposed = false;
+let reconnectTimer: ReturnType<typeof setInterval> | undefined;
 
 function setNotice(text: string): void {
   noticeText.value = text;
@@ -165,6 +166,7 @@ function stopPoll(): void {
 }
 
 function switchSource(url: string, active: ActiveFormat, preserve: boolean): void {
+  stopReconnectRetry();
   const player = videoEl.value;
   if (!player) return;
   const position = Number(player.currentTime) || 0;
@@ -190,6 +192,7 @@ function applyMedia(media: PlayerMedia | null, previous: PlayerMedia | null): vo
   if (!player) return;
   generation.value = advanceSourceGeneration(generation.value);
   stopPoll();
+  stopReconnectRetry();
   restoreOnce = null;
   currentMedia = media;
   if (!media) {
@@ -286,6 +289,47 @@ function schedulePoll(delaySeconds: number): void {
   }, Math.max(0, delaySeconds * 1000));
 }
 
+const RECONNECT_RETRY_MS = 5000;
+
+function stopReconnectRetry(): void {
+  if (reconnectTimer !== undefined) {
+    clearInterval(reconnectTimer);
+    reconnectTimer = undefined;
+  }
+}
+
+/**
+ * update-notice.ts recoverMedia(): a network loss (`code 2`) retries the same
+ * source on a fixed ≥5s cadence instead of giving up. Each attempt re-loads the
+ * element and keeps the play head through the one-shot restore, exactly like a
+ * preserved switch. Stops on canplay, source change and unmount.
+ */
+function startReconnectRetry(): void {
+  stopReconnectRetry();
+  const player = videoEl.value;
+  if (!player) return;
+  const captured = generation.value;
+  reconnectTimer = setInterval(() => {
+    const target = videoEl.value;
+    if (disposed || !target || !isLiveGeneration(generation.value, captured)) {
+      stopReconnectRetry();
+      return;
+    }
+    const url = target.getAttribute("src");
+    if (url) {
+      resumeHandled = true;
+      restoreOnce = {
+        url,
+        generation: generation.value,
+        position: Number(target.currentTime) || 0,
+        rate: target.playbackRate,
+        paused: target.paused,
+      };
+    }
+    target.load();
+  }, RECONNECT_RETRY_MS);
+}
+
 function onLoadStart(): void {
   playbackState.value = "idle";
 }
@@ -357,6 +401,7 @@ async function applyResume(player: HTMLVideoElement, captured: SourceGeneration,
 }
 
 function onCanPlay(): void {
+  stopReconnectRetry();
   // app.ts:1923: once the media can play, transient notices stand down.
   if (noticeText.value) setNotice("");
 }
@@ -373,9 +418,11 @@ function onError(): void {
   };
   const recovery = planErrorRecovery(runtime, kind, Boolean(props.updateNotice));
   if (!isLiveGeneration(generation.value, captured)) return;
+  stopReconnectRetry();
   if (recovery.action === "reconnect") {
     props.updateNotice?.noteUnavailable();
     setNotice(recovery.message);
+    startReconnectRetry();
   } else if (recovery.action === "fallback-original") {
     webmPhase.value = recovery.webm;
     stopPoll();
@@ -428,6 +475,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true;
   stopPoll();
+  stopReconnectRetry();
   restoreOnce = null;
 });
 
