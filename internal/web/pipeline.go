@@ -23,6 +23,7 @@ import (
 	"github.com/es94111/vidora/internal/downloader"
 	"github.com/es94111/vidora/internal/jobs"
 	"github.com/es94111/vidora/internal/media"
+	"github.com/es94111/vidora/internal/segmentation"
 	"github.com/es94111/vidora/internal/speech"
 	"github.com/es94111/vidora/internal/store"
 	"github.com/es94111/vidora/internal/usage"
@@ -510,7 +511,14 @@ func (s *Server) jobStepTranscribe(ctx context.Context, job *jobs.Context) error
 				"偵測到的語言（%s）不在候選清單內，字幕仍以實際偵測結果產生。", detected))
 		}
 	}
-	saved, err := s.store.ReplaceSegments(ctx, job.VideoID, mapsOf(segments), jobOwner(job), nil)
+	// New subtitles are stored one sentence per cue (一句一段), matching the
+	// synchronous transcribe route and the import route.
+	split, err := segmentation.SplitSegments(mapsOf(segments),
+		segmentation.DefaultMaxSeconds, segmentation.DefaultMaxWidth)
+	if err != nil {
+		return err
+	}
+	saved, err := s.store.ReplaceSegments(ctx, job.VideoID, split, jobOwner(job), nil)
 	if err != nil {
 		return err
 	}
@@ -1289,6 +1297,9 @@ func (s *Server) jobStepRender(ctx context.Context, job *jobs.Context) error {
 		return err
 	}
 	translationCues := translationCuesOf(video)
+	// Every rendered subtitle is one sentence per cue, even for subtitles that
+	// were stored before sentence segmentation existed.
+	segments, translationCues = captions.SentenceSplit(segments, translationCues)
 	rendered := captions.Export(segments, subtitleFormat, language, translationCues, settingsOf(video))
 	if err := os.WriteFile(subtitle, []byte(rendered), 0o644); err != nil {
 		return err
@@ -1408,6 +1419,9 @@ func (s *Server) jobStepEmbed(ctx context.Context, job *jobs.Context) error {
 	if status != 0 {
 		return errors.New(message)
 	}
+	// The copy carries the same one-sentence-per-cue subtitles (一句一段) as
+	// every download, so the burned-in track never stacks sentences on screen.
+	splitSegments, splitCues := captions.SentenceSplit(segments, translationCuesOf(video))
 	owner := textOf(job.Job["owner"])
 	if _, err := s.pinnedJobLayout(ctx, job.VideoID, owner, job.Params); err != nil {
 		return err
@@ -1462,7 +1476,7 @@ func (s *Server) jobStepEmbed(ctx context.Context, job *jobs.Context) error {
 		return err
 	}
 	if err := os.WriteFile(subtitle,
-		[]byte(captions.Export(segments, subtitleFormat, language, translationCuesOf(video), settingsOf(video))), 0o644); err != nil {
+		[]byte(captions.Export(splitSegments, subtitleFormat, language, splitCues, settingsOf(video))), 0o644); err != nil {
 		cleanupCopy()
 		return err
 	}
@@ -1484,7 +1498,7 @@ func (s *Server) jobStepEmbed(ctx context.Context, job *jobs.Context) error {
 		cleanupCopy()
 		return err
 	}
-	if _, err := s.store.ReplaceSegments(ctx, copyID, segments, jobOwner(job), nil); err != nil {
+	if _, err := s.store.ReplaceSegments(ctx, copyID, splitSegments, jobOwner(job), nil); err != nil {
 		cleanupCopy()
 		return err
 	}

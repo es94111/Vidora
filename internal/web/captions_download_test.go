@@ -1,8 +1,13 @@
 package web
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -79,4 +84,115 @@ func TestVideoCaptionsDownloadFormats(t *testing.T) {
 	if !strings.Contains(inherited.Body.String(), "Style: Default,Arial,48,") {
 		t.Errorf("a new video must inherit the remembered style:\n%s", inherited.Body.String())
 	}
+}
+
+// TestVideoCaptionsDownloadSplitsParagraphCues pins the one-sentence-per-cue
+// promise (一句一段) end to end: a paragraph cue that was stored before
+// sentence segmentation existed is cut on the way out of every download, and
+// its translation travels with the sentence it belongs to.
+func TestVideoCaptionsDownloadSplitsParagraphCues(t *testing.T) {
+	server, manager := videoTestServer(t)
+	videoID, _ := seedVideo(t, server)
+	owner := adminTestStaff
+	ctx := context.Background()
+	if _, err := server.store.ReplaceSegments(ctx, videoID, []map[string]any{
+		{"start_ms": 0, "end_ms": 20000,
+			"source_text":     "第一句原文在這裡。第二句原文在這裡。",
+			"translated_text": "第一句翻譯在這裡。第二句翻譯在這裡。",
+		},
+	}, &owner, nil); err != nil {
+		t.Fatalf("replace segments: %v", err)
+	}
+	cookie := signedIn(t, manager, adminTestStaff)
+
+	vtt := adminRequest(t, server, http.MethodGet,
+		"/api/videos/"+videoID+"/captions?format=vtt&language=bilingual", cookie, "", nil)
+	if vtt.Code != http.StatusOK {
+		t.Fatalf("vtt status = %d (%s)", vtt.Code, vtt.Body)
+	}
+	text := vtt.Body.String()
+	if got := strings.Count(text, " --> "); got != 2 {
+		t.Fatalf("vtt cues = %d, want 2:\n%s", got, text)
+	}
+	for _, want := range []string{
+		"00:00:00.000 --> 00:00:10.000\n第一句原文在這裡。\n第一句翻譯在這裡。",
+		"00:00:10.000 --> 00:00:20.000\n第二句原文在這裡。\n第二句翻譯在這裡。",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("vtt misses %q:\n%s", want, text)
+		}
+	}
+
+	data := adminRequest(t, server, http.MethodGet,
+		"/api/videos/"+videoID+"/captions?format=json", cookie, "", nil)
+	if data.Code != http.StatusOK {
+		t.Fatalf("json status = %d (%s)", data.Code, data.Body)
+	}
+	payload := decodeJSON(t, data)
+	segments, _ := payload["segments"].([]any)
+	if len(segments) != 2 {
+		t.Fatalf("json segments = %d, want 2", len(segments))
+	}
+	if first := segments[0].(map[string]any); first["source_text"] != "第一句原文在這裡。" {
+		t.Errorf("first segment source = %v", first["source_text"])
+	}
+	cues, _ := payload["translation_cues"].([]any)
+	if len(cues) != 2 {
+		t.Fatalf("json cues = %d, want 2", len(cues))
+	}
+
+	bundle := adminRequest(t, server, http.MethodGet,
+		"/api/videos/"+videoID+"/bundle?kind=captions", cookie, "", nil)
+	if bundle.Code != http.StatusOK {
+		t.Fatalf("bundle status = %d (%s)", bundle.Code, bundle.Body)
+	}
+	entries := zipEntries(t, bundle.Body.Bytes())
+	zh, ok := entries["captions/transcript-zh.vtt"]
+	if !ok {
+		t.Fatalf("bundle misses captions/transcript-zh.vtt: %v", keysOf(entries))
+	}
+	if got := strings.Count(zh, " --> "); got != 2 {
+		t.Errorf("bundle zh cues = %d, want 2:\n%s", got, zh)
+	}
+	var doc struct {
+		Segments []any `json:"segments"`
+	}
+	if err := json.Unmarshal([]byte(entries["captions/transcript.json"]), &doc); err != nil {
+		t.Fatalf("decode transcript.json: %v", err)
+	}
+	if len(doc.Segments) != 2 {
+		t.Errorf("bundle transcript.json segments = %d, want 2", len(doc.Segments))
+	}
+}
+
+// zipEntries reads every text entry of a downloaded bundle.
+func zipEntries(t *testing.T, body []byte) map[string]string {
+	t.Helper()
+	reader, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatalf("open bundle: %v", err)
+	}
+	entries := make(map[string]string, len(reader.File))
+	for _, file := range reader.File {
+		opened, err := file.Open()
+		if err != nil {
+			t.Fatalf("open %s: %v", file.Name, err)
+		}
+		raw, err := io.ReadAll(opened)
+		opened.Close()
+		if err != nil {
+			t.Fatalf("read %s: %v", file.Name, err)
+		}
+		entries[file.Name] = string(raw)
+	}
+	return entries
+}
+
+func keysOf(entries map[string]string) []string {
+	names := make([]string, 0, len(entries))
+	for name := range entries {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }

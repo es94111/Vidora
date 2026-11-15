@@ -530,6 +530,9 @@ func (s *Server) apiEmbedCaptions(w http.ResponseWriter, r *http.Request, videoI
 	}
 	defer cleanup()
 	cues := translationCuesOf(video)
+	// Burned-in subtitles obey one sentence per cue (一句一段) like every
+	// download, even for subtitles stored before segmentation existed.
+	segments, cues = captions.SentenceSplit(segments, cues)
 	rendered := captions.Export(segments, subtitleFormat, language, cues, settingsOf(video))
 	subtitle := filepath.Join(dir, "captions."+subtitleFormat)
 	if err := os.WriteFile(subtitle, []byte(rendered), 0o644); err != nil {
@@ -692,6 +695,9 @@ func (s *Server) apiVideoCaptions(w http.ResponseWriter, r *http.Request, videoI
 		s.storeFailure(w, err)
 		return
 	}
+	// Downloads and the JSON data export always carry one sentence per cue
+	// (一句一段), even for subtitles stored before segmentation existed.
+	segments, cues = captions.SentenceSplit(segments, cues)
 	language := "bilingual"
 	if format != "json" {
 		layout, err := s.resolveActiveLayout(ctx, videoID, owner, query.Get("layout"))
@@ -779,6 +785,10 @@ func (s *Server) apiVideoBundle(w http.ResponseWriter, r *http.Request, videoID 
 		s.storeFailure(w, err)
 		return
 	}
+	// Every artefact in the bundle carries one sentence per cue (一句一段),
+	// including transcript.json, so a re-import cannot resurrect paragraph
+	// cues even for subtitles stored before segmentation existed.
+	segments, cues = captions.SentenceSplit(segments, cues)
 	buffer := &bytes.Buffer{}
 	archive := zip.NewWriter(buffer)
 	fail := func(err error) {
