@@ -230,6 +230,7 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 				continue
 			}
 			guardedCase := false
+			guardMax := -1
 			finalizeBare := func() {
 				for _, p := range pendingBare {
 					if bareEvidenceFor[p] {
@@ -243,6 +244,7 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 				pendingBare = append(pendingBare, p)
 				bareEvidenceFor[p] = false
 				guardedCase = false
+				guardMax = -1
 			}
 			// authRoutes 逐形狀方法：logout 僅 POST、callback 僅 GET。
 			shapeMethods := func(shape string, base []string) []string {
@@ -368,6 +370,9 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 						for _, j := range segJoinRe.FindAllStringSubmatch(line, -1) {
 							idx := 0
 							fmt.Sscanf(j[1], "%d", &idx)
+							if idx > guardMax {
+								guardMax = idx
+							}
 							padded := casePath
 							for i := 1; i < idx; i++ {
 								padded += "/{param}"
@@ -377,6 +382,9 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 						for _, j := range nameVarRe.FindAllStringSubmatch(line, -1) {
 							idx := 0
 							fmt.Sscanf(j[1], "%d", &idx)
+							if idx <= guardMax {
+								continue // 深層守衛內的中間槽不生淺層模板
+							}
 							padded := casePath
 							for i := 0; i < idx-padOffset; i++ {
 								padded += "/{param}"
@@ -386,7 +394,7 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 						for _, j := range segArgRe.FindAllStringSubmatch(line, -1) {
 							idx := 0
 							fmt.Sscanf(j[1], "%d", &idx)
-							if idx < padOffset {
+							if idx < padOffset || idx <= guardMax {
 								continue
 							}
 							padded := casePath
@@ -744,6 +752,10 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		{method: "DELETE", path: "/s/{token}/videos/{videoId}/watch", raw: map[string]any{"parameters": []any{}}},
 		// 第 5 輪反例：
 		{method: "GET", path: "/api/admin/backups/upload", raw: map[string]any{"parameters": []any{}}},
+		// 第 11 輪反例（守衛內淺層 join 泛配）：
+		{method: "POST", path: "/api/videos/{videoId}/translation-cues/{cueId}", raw: map[string]any{"parameters": []any{}}},
+		{method: "POST", path: "/api/videos/{videoId}/translation-previews/{previewId}", raw: map[string]any{"parameters": []any{}}},
+		{method: "POST", path: "/api/videos/{videoId}/uploads/{uploadId}", raw: map[string]any{"parameters": []any{}}},
 		// 第 10 輪反例（文件化幻影）：
 		{method: "PUT", path: "/api/admin/gdrive", raw: map[string]any{"parameters": []any{}}},
 		// 第 9 輪反例：
