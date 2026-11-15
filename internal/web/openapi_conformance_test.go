@@ -24,18 +24,8 @@ const (
 func conformanceCompiler(t *testing.T) *jsonschema.Compiler {
 	t.Helper()
 	c := jsonschema.NewCompiler()
-	for _, url := range []string{oasDialectURL, oasMetaURL} {
-		data, err := openapi.LoadSchemaResource(url)
-		if err != nil {
-			t.Fatalf("%v", err)
-		}
-		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
-		if err != nil {
-			t.Fatalf("解析 %s 失敗：%v", url, err)
-		}
-		if err := c.AddResource(url, doc); err != nil {
-			t.Fatalf("註冊 %s 失敗：%v", url, err)
-		}
+	if err := openapi.RegisterVendored(c, oasDialectURL, oasMetaURL); err != nil {
+		t.Fatalf("%v", err)
 	}
 	return c
 }
@@ -114,6 +104,21 @@ func resolveRefs(components map[string]any, value any) any {
 	}
 }
 
+// jsonMediaSchema resolves one operation's JSON media-type schema (with
+// shared components inlined) — the single walk used by every gate below.
+func jsonMediaSchema(shared map[string]any, op oadOperation, code string) (map[string]any, bool) {
+	responses, _ := op.raw["responses"].(map[string]any)
+	response, _ := responses[code].(map[string]any)
+	content, _ := response["content"].(map[string]any)
+	media, _ := content["application/json"].(map[string]any)
+	schema, ok := media["schema"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	resolved, _ := resolveRefs(shared, schema).(map[string]any)
+	return resolved, true
+}
+
 // jsonSchemas collects every JSON request/response schema in the OAD.
 func jsonSchemas(t *testing.T) map[string]map[string]any {
 	t.Helper()
@@ -123,13 +128,9 @@ func jsonSchemas(t *testing.T) map[string]map[string]any {
 	out := map[string]map[string]any{}
 	for _, op := range oadOperations(t) {
 		responses, _ := op.raw["responses"].(map[string]any)
-		for code, value := range responses {
-			response, _ := value.(map[string]any)
-			content, _ := response["content"].(map[string]any)
-			media, _ := content["application/json"].(map[string]any)
-			if schema, ok := media["schema"].(map[string]any); ok {
-				resolved, _ := resolveRefs(shared, schema).(map[string]any)
-				out[fmt.Sprintf("%s %s → %s", op.method, op.path, code)] = resolved
+		for code := range responses {
+			if schema, ok := jsonMediaSchema(shared, op, code); ok {
+				out[fmt.Sprintf("%s %s → %s", op.method, op.path, code)] = schema
 			}
 		}
 	}
@@ -164,9 +165,13 @@ func sampleValue(schema map[string]any) any {
 }
 
 // TestOpenAPISyntheticInstancesValidate synthesises an instance for every
-// structured response schema and validates it back against the schema
-// (gate c: every endpoint has at least one validated instance; the rest are
-// covered live by TestOpenAPIAuthLevelBehaviorSampling).
+// structured response schema and validates it back against the schema.
+// Honest scope note: synthesis verifies schema self-consistency (a malformed
+// `required`/property setup fails here); handler↔schema drift is covered by
+// TestOpenAPIExamplesValidate (authored examples) and
+// TestOpenAPILiveSuccessBodiesMatchSchema (real public success bodies).
+// Session/admin/share success bodies need authenticated fixtures and are a
+// documented coverage bound (contracts/oad-contract.md §3c).
 func TestOpenAPISyntheticInstancesValidate(t *testing.T) {
 	c := conformanceCompiler(t)
 	for label, schema := range jsonSchemas(t) {
@@ -288,22 +293,18 @@ func exampleCases(t *testing.T) []exampleCase {
 	cases := []exampleCase{}
 	for _, op := range oadOperations(t) {
 		responses, _ := op.raw["responses"].(map[string]any)
-		for code, value := range responses {
-			response, _ := value.(map[string]any)
+		for code := range responses {
+			schema, ok := jsonMediaSchema(shared, op, code)
+			if !ok {
+				continue
+			}
+			response, _ := responses[code].(map[string]any)
 			content, _ := response["content"].(map[string]any)
 			media, _ := content["application/json"].(map[string]any)
-			if media == nil {
-				continue
-			}
-			schema, _ := media["schema"].(map[string]any)
-			if schema == nil {
-				continue
-			}
 			if example, ok := media["example"]; ok {
-				resolved, _ := resolveRefs(shared, schema).(map[string]any)
 				cases = append(cases, exampleCase{
 					label:    fmt.Sprintf("%s %s → %s", op.method, op.path, code),
-					schema:   resolved,
+					schema:   schema,
 					instance: example,
 				})
 			}
@@ -363,14 +364,13 @@ func TestOpenAPILiveSuccessBodiesMatchSchema(t *testing.T) {
 			continue
 		}
 		responses, _ := op.raw["responses"].(map[string]any)
-		response, _ := responses["200"].(map[string]any)
-		content, _ := response["content"].(map[string]any)
-		media, _ := content["application/json"].(map[string]any)
-		schema, _ := media["schema"].(map[string]any)
-		if schema == nil {
+		if _, ok := responses["200"]; !ok {
+			continue
+		}
+		resolved, ok := jsonMediaSchema(shared, op, "200")
+		if !ok {
 			continue // HTML/YAML 回應不在此驗（對應關卡另有檢查）
 		}
-		resolved, _ := resolveRefs(shared, schema).(map[string]any)
 		sch := compileSchema(t, c, resolved)
 		rec := request(t, server, op.method, op.path)
 		if rec.Code != http.StatusOK {

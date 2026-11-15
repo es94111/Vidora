@@ -89,6 +89,35 @@ func oadOperations(t *testing.T) []oadOperation {
 	return ops
 }
 
+// pathSegments splits a path into segments ("/a/{b}/c" → a,{b},c).
+func pathSegments(path string) []string {
+	return strings.Split(strings.Trim(path, "/"), "/")
+}
+
+// matchPathSegments reports whether a concrete literal path is covered by a
+// documented path template under strict per-segment rules: equal segment
+// count, `{param}` matches exactly one non-empty segment, everything else
+// must match verbatim. String-prefix "coverage" is deliberately not accepted.
+func matchPathSegments(template, literal string) bool {
+	tSegs := pathSegments(template)
+	lSegs := pathSegments(literal)
+	if len(tSegs) != len(lSegs) {
+		return false
+	}
+	for i := range tSegs {
+		if strings.HasPrefix(tSegs[i], "{") {
+			if lSegs[i] == "" {
+				return false
+			}
+			continue
+		}
+		if tSegs[i] != lSegs[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // TestOpenAPIOperationsAreStructurallyComplete checks every operation against
 // the oad-contract §2 requirements: stable operationId, a machine-checkable
 // auth level (FR-003), a domain tag, and the shared error envelope.
@@ -188,12 +217,27 @@ func TestOpenAPIFrozenReachabilityDocumented(t *testing.T) {
 	}
 }
 
-// dispatchSourceFiles are the files that literally name routes or dispatch
-// suffixes; extraction keeps gate (b) anchored to the real implementation.
-var dispatchSourceFiles = []string{
-	"server.go", "app.go", "admin.go", "login.go", "media.go",
-	"public_share.go", "video_read.go", "video_write.go", "chat.go",
-	"job_action.go", "gdrive.go", "../access/access.go",
+// dispatchSourceFiles derives the complete dispatch source set by glob, so a
+// newly added handler file cannot silently narrow the scan.
+func dispatchSourceFiles(t *testing.T) []string {
+	t.Helper()
+	files := []string{}
+	for _, pattern := range []string{"*.go", "../access/*.go"} {
+		matches, err := filepath.Glob(pattern)
+		if err != nil {
+			t.Fatalf("列舉分派檔失敗：%v", err)
+		}
+		for _, name := range matches {
+			if strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			files = append(files, name)
+		}
+	}
+	if len(files) < 20 {
+		t.Fatalf("分派檔數量 %d 異常偏少，glob 可能失效", len(files))
+	}
+	return files
 }
 
 var (
@@ -239,7 +283,7 @@ func dispatchLiterals(t *testing.T) map[string][]string {
 		}
 		kinds[kind] = append(kinds[kind], value)
 	}
-	for _, name := range dispatchSourceFiles {
+	for _, name := range dispatchSourceFiles(t) {
 		data, err := os.ReadFile(filepath.Clean(name))
 		if err != nil {
 			t.Fatalf("讀取 %s 失敗：%v", name, err)
@@ -272,40 +316,46 @@ func dispatchLiterals(t *testing.T) map[string][]string {
 }
 
 // TestOpenAPIRoutesLinkedToImplementation is gate (b)'s bidirectional half
-// against the REAL dispatch chains (FR-002): a documented route must trace to
-// implementation literals, and every literal route in the implementation must
-// be covered by the OAD.
+// against the REAL dispatch chains (FR-002):
+//   - forward: every dispatch literal must be covered by a documented path
+//     under strict per-segment matching (no string-prefix fudging);
+//   - reverse: every documented path's non-parameter segments must appear in
+//     the dispatch sources, so a wholly fictional documented endpoint fails.
 func TestOpenAPIRoutesLinkedToImplementation(t *testing.T) {
 	ops := oadOperations(t)
 	sources := ""
-	for _, name := range dispatchSourceFiles {
+	for _, name := range dispatchSourceFiles(t) {
 		data, err := os.ReadFile(filepath.Clean(name))
 		if err != nil {
 			t.Fatalf("讀取 %s 失敗：%v", name, err)
 		}
 		sources += string(data) + "\n"
 	}
-	// 實作存在但未描述：每條分派鏈字面路由皆被某個 OAD 路徑涵蓋。
+	// 實作存在但未描述：每條分派鏈字面路由皆被 OAD 涵蓋。掛載前綴
+	// （mux catch-all／CutPrefix 前綴，尾隨 "/"）驗證「其下有已描述
+	// 路徑」；其餘具體字面要求逐段結構比對（{param} 僅配一個非空段，
+	// 不接受字串字首含糊涵蓋）。
 	kinds := dispatchLiterals(t)
+	seen := map[string]bool{}
 	covered := func(kind, value string) bool {
 		candidates := []string{value}
 		if kind == "admin" {
 			candidates = []string{"/api/admin/" + value}
 		}
 		for _, cand := range candidates {
+			trimmed := strings.TrimSuffix(cand, "/")
+			isMount := strings.HasSuffix(cand, "/") || cand == "/api/admin"
 			for _, op := range ops {
-				if op.path == cand ||
-					strings.HasPrefix(op.path, cand) ||
-					strings.HasSuffix(op.path, cand) {
+				if isMount {
+					if op.path == trimmed || strings.HasPrefix(op.path, trimmed+"/") {
+						return true
+					}
+					continue
+				}
+				if matchPathSegments(op.path, cand) {
 					return true
 				}
-				// 模板路徑以其字面前綴涵蓋實作字面（如 gdrive/{action}
-				// 涵蓋 gdrive/connect）。
-				prefix := op.path
-				if i := strings.Index(prefix, "{"); i >= 0 {
-					prefix = prefix[:i]
-				}
-				if len(prefix) > 1 && strings.HasPrefix(cand, strings.TrimSuffix(prefix, "/")) {
+				if strings.HasSuffix(strings.Trim(op.path, "/"), trimmed) {
 					return true
 				}
 			}
@@ -314,29 +364,28 @@ func TestOpenAPIRoutesLinkedToImplementation(t *testing.T) {
 	}
 	for _, kind := range []string{"prefix", "suffix", "admin"} {
 		for _, value := range kinds[kind] {
+			if seen[kind+"\x00"+value] {
+				continue
+			}
+			seen[kind+"\x00"+value] = true
 			if !covered(kind, value) {
 				t.Errorf("分派鏈字面路由 %q（%s）未被 OAD 涵蓋（缺口：實作存在但未描述）", value, kind)
 			}
 		}
 	}
-	// 描述存在但無實作：每個 OAD 路徑的字面前綴必須出現在分派鏈原始碼。
-	// /api/admin/* 以「後綴」形式分派（見 access.EndpointCapability），
-	// 故以去前綴後的字面比對。
+	// 描述存在但無實作：每個 OAD 路徑的非參數段都必須出現在分派鏈
+	// 原始碼（虛構端點如 /s/{token}/teleport 會因 teleport 不存在而失敗）。
 	for _, op := range ops {
-		literal := op.path
-		if i := strings.Index(literal, "{"); i >= 0 {
-			literal = literal[:i]
-		}
-		literal = strings.TrimSuffix(literal, "/")
-		if literal == "" {
-			literal = "/"
-		}
-		probe := literal
-		if rest, ok := strings.CutPrefix(literal, "/api/admin/"); ok {
-			probe = rest
-		}
-		if !strings.Contains(sources, probe) {
-			t.Errorf("%s %s 的路徑字面 %q 未出現在分派鏈原始碼（缺口：描述存在但無實作）", op.method, op.path, probe)
+		for _, seg := range pathSegments(op.path) {
+			if seg == "" || strings.Contains(seg, "{") {
+				continue
+			}
+			if seg == "api" || seg == "admin" {
+				continue // 綴接段，個別無意義
+			}
+			if !strings.Contains(sources, seg) {
+				t.Errorf("%s %s 的路徑段 %q 未出現在分派鏈原始碼（缺口：描述存在但無實作）", op.method, op.path, seg)
+			}
 		}
 	}
 }

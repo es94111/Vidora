@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	"gopkg.in/yaml.v3"
 )
 
@@ -62,4 +63,23 @@ func DocumentJSON() ([]byte, error) {
 		return nil, fmt.Errorf("openapi.yaml 無法轉為 JSON：%w", err)
 	}
 	return bytes.TrimSpace(out), nil
+}
+
+// RegisterVendored loads the given vendored schema URLs into a jsonschema
+// compiler (shared by every validation gate).
+func RegisterVendored(c *jsonschema.Compiler, urls ...string) error {
+	for _, url := range urls {
+		data, err := LoadSchemaResource(url)
+		if err != nil {
+			return err
+		}
+		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+		if err != nil {
+			return fmt.Errorf("解析 %s 失敗：%w", url, err)
+		}
+		if err := c.AddResource(url, doc); err != nil {
+			return fmt.Errorf("註冊 %s 失敗：%w", url, err)
+		}
+	}
+	return nil
 }

@@ -23,18 +23,12 @@ func documentAsJSON(t *testing.T) []byte {
 func officialSchema(t *testing.T) *jsonschema.Schema {
 	t.Helper()
 	c := jsonschema.NewCompiler()
+	urls := make([]string, 0, len(SchemaResources))
 	for url := range SchemaResources {
-		data, err := LoadSchemaResource(url)
-		if err != nil {
-			t.Fatalf("%v", err)
-		}
-		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
-		if err != nil {
-			t.Fatalf("解析 vendored schema %s 失敗：%v", url, err)
-		}
-		if err := c.AddResource(url, doc); err != nil {
-			t.Fatalf("註冊 vendored schema %s 失敗：%v", url, err)
-		}
+		urls = append(urls, url)
+	}
+	if err := RegisterVendored(c, urls...); err != nil {
+		t.Fatalf("%v", err)
 	}
 	sch, err := c.Compile(schemaBaseURL)
 	if err != nil {
