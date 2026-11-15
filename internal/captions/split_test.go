@@ -385,9 +385,10 @@ func TestSentenceSplitReadsJSONNumbers(t *testing.T) {
 // per sentence shares one cue instead of emitting zero-length events — every
 // event must start before it end (plan §7.5) and never overrun its piece.
 // TestSentenceSplitKeepsCueTimesPositive pins plan §7.5: every event starts
-// before it ends and stays inside its piece. A four-sentence translation over
-// a 2 ms piece shares one cue; over a span that can hold them, each sentence
-// gets its own strictly positive slice.
+// before it ends. A span too short to hold one millisecond per sentence has
+// its end extended by the shortfall — the store's own "end = start + 1"
+// repair applied per sentence — so the one-sentence rule survives corrupt
+// times without zero-length events.
 func TestSentenceSplitKeepsCueTimesPositive(t *testing.T) {
 	multiSentence := "一。二。三。四。"
 	run := func(endMS int) []map[string]any {
@@ -404,27 +405,68 @@ func TestSentenceSplitKeepsCueTimesPositive(t *testing.T) {
 		return cues
 	}
 	tiny := run(2)
-	if len(tiny) != 1 {
-		t.Fatalf("2 ms span cues = %d (%+v), want 1 shared cue", len(tiny), tiny)
+	if len(tiny) != 4 {
+		t.Fatalf("2 ms span cues = %d (%+v), want one per sentence", len(tiny), tiny)
 	}
 	wide := run(10)
 	if len(wide) != 4 {
 		t.Fatalf("10 ms span cues = %d (%+v), want one per sentence", len(wide), wide)
 	}
-	for index, cue := range append(append([]map[string]any{}, tiny...), wide...) {
+	previous := int64(-1)
+	for index, cue := range tiny {
+		start, end := cueBounds(cue)
+		if start >= end {
+			t.Errorf("tiny cue %d runs %d..%d, want start < end", index, start, end)
+		}
+		if start != previous+1 {
+			t.Errorf("tiny cue %d starts at %d, want %d", index, start, previous+1)
+		}
+		if end > 4 {
+			t.Errorf("tiny cue %d ends at %d, past the repaired 0..4 span", index, end)
+		}
+		previous = start
+	}
+	previous = -1
+	for index, cue := range wide {
+		start, end := cueBounds(cue)
+		if start >= end {
+			t.Errorf("wide cue %d runs %d..%d, want start < end", index, start, end)
+		}
+		if start < previous {
+			t.Errorf("wide cue %d starts at %d, before its predecessor", index, start)
+		}
+		if start < 0 || end > 10 {
+			t.Errorf("wide cue %d runs %d..%d, outside the 0..10 piece", index, start, end)
+		}
+		previous = end
+	}
+}
+
+// TestSentenceSplitRepairsCorruptCueTimes: a cue whose times start after they
+// end (or are zero-length) must never surface as a broken event, and its text
+// still obeys the one-sentence rule.
+func TestSentenceSplitRepairsCorruptCueTimes(t *testing.T) {
+	segments := []map[string]any{{
+		"id": int64(1), "ordinal": 0, "start_ms": 0, "end_ms": 4000,
+		"source_text": "第一句原文。第二句原文。",
+	}}
+	cueList := []map[string]any{{
+		"id": int64(9), "ordinal": 0, "start_ms": 3000, "end_ms": 1000,
+		"text":               "一。二。三。四。",
+		"source_segment_ids": []any{int64(1)},
+	}}
+	pieces, cues := SentenceSplit(segments, cueList)
+	if len(pieces) != 2 {
+		t.Fatalf("pieces = %d, want 2", len(pieces))
+	}
+	previous := int64(-1)
+	for index, cue := range cues {
 		start, end := cueBounds(cue)
 		if start >= end {
 			t.Errorf("cue %d runs %d..%d, want start < end", index, start, end)
 		}
-	}
-	previous := int64(-1)
-	for index, cue := range wide {
-		start, end := cueBounds(cue)
 		if start < previous {
 			t.Errorf("cue %d starts at %d, before its predecessor", index, start)
-		}
-		if start < 0 || end > 10 {
-			t.Errorf("cue %d runs %d..%d, outside the 0..10 piece", index, start, end)
 		}
 		previous = end
 	}
