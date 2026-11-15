@@ -299,7 +299,7 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 						add(bareMethods, strings.TrimSuffix(base, "/")+"/{param}")
 					}
 				}
-				if m := cutSuffixTailRe.FindStringSubmatch(line); m != nil && base != "" {
+				if m := cutSuffixTailRe.FindStringSubmatch(line); m != nil && base != "" && base != "/api/admin/" {
 					tail := m[1]
 					if composeTailValid(base, tail) {
 						tailMethods := methods
@@ -690,8 +690,8 @@ func segmentMatchDetail(tSeg, dSeg string, enums map[string][]string) (ok bool, 
 				return false, "", ""
 			}
 			stem := strings.TrimSuffix(dSeg, tTail)
-			matched, _ := regexp.MatchString("^[0-9]+$", stem)
-			return matched, "", ""
+			_, err := strconv.ParseInt(stem, 10, 64)
+			return err == nil, "", ""
 		}
 		if strings.HasPrefix(tName, "hex") {
 			// stem 約束標記（{hexN}）：文件段若是參數，尾綴須嚴格相等；
@@ -799,6 +799,9 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		{method: "DELETE", path: "/s/{token}/videos/{videoId}/watch", raw: map[string]any{"parameters": []any{}}},
 		// 第 5 輪反例：
 		{method: "GET", path: "/api/admin/backups/upload", raw: map[string]any{"parameters": []any{}}},
+		// 第 14 輪反例（admin 尾段誤組合／int64 上界）：
+		{method: "GET", path: "/api/admin/services/test-transcription", raw: map[string]any{"parameters": []any{}}},
+		{method: "DELETE", path: "/api/videos/{videoId}/notes/12345678901234567890", raw: map[string]any{"parameters": []any{}}},
 		// 第 13 輪反例（media 名稱槽／split 中間槽）：
 		{method: "GET", path: "/media/{videoId}/playback/evil.webm", raw: map[string]any{"parameters": []any{}}},
 		{method: "POST", path: "/api/videos/{videoId}/translation-cues/teleport/split", raw: map[string]any{"parameters": []any{}}},
