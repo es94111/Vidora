@@ -167,6 +167,13 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 			continue
 		}
 		mapped := mappedSegments(working, byID, cue)
+		// The cue's text is authoritative for every source it translates — the
+		// exporter's "independent cues win" rule. The mirrored translated_text
+		// fields must never re-emit parts of it on pieces the cue did not
+		// cover in time (plan §4.1「不重複」).
+		for _, original := range mapped {
+			covered[original] = true
+		}
 		targets := make([]int, 0, 4)
 		cueStart, cueEnd := cueBounds(cue)
 		overlapping := make([]int, 0, 4)
@@ -176,7 +183,7 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 					continue
 				}
 				targets = append(targets, position)
-				start, end := pieceBounds(entry.piece)
+				start, end := cueBounds(entry.piece)
 				if start < cueEnd && end > cueStart {
 					overlapping = append(overlapping, position)
 				}
@@ -234,11 +241,6 @@ func SentenceSplit(segments, translationCues []map[string]any) ([]map[string]any
 	return pieces, rebuilt
 }
 
-// pairCueWithPieces divides one cue's sentences over the source pieces it
-// covers. Equal counts pair one to one. More sentences than pieces keep every
-// sentence whole and share the piece's time between them; fewer sentences
-// group whole pieces under one sentence. A sentence is never split and never
-// shown twice (plan §4.1「不漏字、不重複」).
 // pairCueWithPieces divides one cue's sentence cuts over the source pieces it
 // covers. Equal counts pair one to one. More sentences than pieces keep every
 // sentence whole and share the piece's time between them; fewer sentences
@@ -252,7 +254,7 @@ func pairCueWithPieces(pieces []map[string]any, targets []int, cuts []map[string
 	}
 	if len(cuts) == len(targets) {
 		for offset, target := range targets {
-			start, end := pieceBounds(pieces[target])
+			start, end := cueBounds(pieces[target])
 			from, to := clampEvent(cuts[offset], start, end)
 			result = append(result, cueOfPieces(
 				[]map[string]any{pieces[target]}, from, to, stringOf(cuts[offset]["text"])))
@@ -263,7 +265,7 @@ func pairCueWithPieces(pieces []map[string]any, targets []int, cuts []map[string
 		// The sentences stay whole and share each piece's time in order.
 		for targetIndex, bucket := range groupEvenly(len(cuts), len(targets)) {
 			members := []map[string]any{pieces[targets[targetIndex]]}
-			start, end := pieceBounds(members[0])
+			start, end := cueBounds(members[0])
 			result = append(result, sliceCuts(members, gatherCuts(cuts, bucket), start, end)...)
 		}
 		return result
@@ -394,19 +396,15 @@ func cueOfPieces(members []map[string]any, start, end int64, text string) map[st
 // cueOfPiece derives one translation cue from a cut of a piece's own
 // translated text; the piece is its one source.
 func cueOfPiece(piece, cut map[string]any) map[string]any {
-	start, end := pieceBounds(piece)
+	start, end := cueBounds(piece)
 	from, to := clampEvent(cut, start, end)
 	return cueOfPieces([]map[string]any{piece}, from, to, stringOf(cut["text"]))
 }
 
-func pieceBounds(piece map[string]any) (int64, int64) {
-	return cueBounds(piece)
-}
-
 func spanBounds(members []map[string]any) (int64, int64) {
-	low, high := pieceBounds(members[0])
+	low, high := cueBounds(members[0])
 	for _, member := range members[1:] {
-		start, end := pieceBounds(member)
+		start, end := cueBounds(member)
 		if start < low {
 			low = start
 		}

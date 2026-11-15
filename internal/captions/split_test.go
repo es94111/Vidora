@@ -3,6 +3,7 @@ package captions
 import (
 	"encoding/json"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -527,3 +528,53 @@ func TestSentenceSplitBoundsTailGrace(t *testing.T) {
 		t.Errorf("width = %d, want <= %.0f", width, maxGrace)
 	}
 }
+
+// TestSentenceSplitNoReEmissionFromLiftedFields pins plan §4.1「不重複」 for
+// partial-overlap shapes: when a cue's sentences land on only some of its
+// pieces, the mirrored translated_text fields must not re-emit the rest.
+func TestSentenceSplitNoReEmissionFromLiftedFields(t *testing.T) {
+	segment := func() map[string]any {
+		return map[string]any{
+			"id": int64(1), "ordinal": 0, "start_ms": 0, "end_ms": 4000,
+			"source_text": "第一句原文。第二句原文。",
+		}
+	}
+	for _, testCase := range []struct {
+		name string
+		cue  map[string]any
+		want int
+	}{
+		{"zero-length four sentences", map[string]any{
+			"id": int64(9), "ordinal": 0, "start_ms": 1000, "end_ms": 1000,
+			"text": "一。二。三。四。", "source_segment_ids": []any{int64(1)},
+		}, 4},
+		{"partial overlap two sentences", map[string]any{
+			"id": int64(10), "ordinal": 0, "start_ms": 0, "end_ms": 1000,
+			"text": "譯一。譯一之二。", "source_segment_ids": []any{int64(1)},
+		}, 2},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			_, cues := SentenceSplit(
+				[]map[string]any{segment()}, []map[string]any{testCase.cue})
+			if len(cues) != testCase.want {
+				t.Fatalf("cues = %d (%+v), want %d", len(cues), cues, testCase.want)
+			}
+			seen := map[string]int{}
+			for _, cue := range cues {
+				text := stringOf(cue["text"])
+				if multiSentencePattern.MatchString(text) {
+					t.Errorf("cue text is multi-sentence: %q", text)
+				}
+				seen[text]++
+			}
+			for text, count := range seen {
+				if count != 1 {
+					t.Errorf("text shown %d times: %q", count, text)
+				}
+			}
+		})
+	}
+}
+
+// multiSentencePattern finds a sentence mark followed by more content.
+var multiSentencePattern = regexp.MustCompile(`[。！？!?…；;][\s]*\S`)
