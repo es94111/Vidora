@@ -66,28 +66,29 @@ var secondaryBases = map[string]string{
 }
 
 var (
-	funcHeaderRe    = regexp.MustCompile(`^func (?:\([^)]*\) )?(\w+)\(`)
-	caseStrRe       = regexp.MustCompile(`case "([\w./-]+)":`)
-	caseMultiRe     = regexp.MustCompile(`case "([\w./-]+)"(?:, "([\w.-]+)")+:`)
-	methodCaseRe    = regexp.MustCompile(`case "(GET|POST|PUT|DELETE)":`)
-	methodEqProbeRe = regexp.MustCompile(`(?:method|r\.Method) == (?:http\.)?Method(\w+)`)
-	actionNeqRe     = regexp.MustCompile(`action != "([\w-]+)"`)
-	actionEqRe      = regexp.MustCompile(`action == "([\w./-]+)"`)
-	resourceEqRe    = regexp.MustCompile(`(?:resource ==|HasPrefix\(resource,) "([\w./-]*)"`)
-	segJoinRe       = regexp.MustCompile(`segments\[(\d+)\] == "([\w.-]+)"`)
-	segZeroEqRe     = regexp.MustCompile(`segments\[0\] == "([\w.-]+)"`)
-	segArgRe        = regexp.MustCompile(`\([^()]*(?:w, r, )?[^()]*segments\[(\d+)\]`)
-	partsArgRe      = regexp.MustCompile(`\([^()]*(?:w, r, )?[^()]*parts\[\d+\]`)
-	methodProbeRe   = regexp.MustCompile(`Method(\w+)`)
-	suffixEqRe      = regexp.MustCompile(`suffix == "([a-z0-9][a-z0-9._/-]*)"`)
-	patternNameRe   = regexp.MustCompile(`(\w+Pattern|\w+Mode)`)
-	sharePathRe     = regexp.MustCompile(`sharePath\([^,]+, "(/[^"]+)"`)
-	adminSetLocalRe = regexp.MustCompile(`(readSuffixes|settingsSuffixes) = setOf\(\[\]string\{([^}]*)\}`)
-	quotedTokRe     = regexp.MustCompile(`"([a-z0-9][a-z0-9._/-]*)"`)
-	regexAssignRe   = regexp.MustCompile("(\\w+Pattern|\\w+Mode)\\s*=\\s*regexp\\.MustCompile\\(`([^`]+)`\\)")
-	findVarRe       = regexp.MustCompile(`(\w+Pattern|\w+Mode)\.FindStringSubmatch\((?:resource|action)\)`)
-	cutSuffixTailRe = regexp.MustCompile(`(?:CutSuffix|TrimSuffix)\([^,]+, "(/[\w.-]+)"`)
-	cutPrefixBaseRe = regexp.MustCompile(`(?:CutPrefix|TrimPrefix)\([^+,]+, "(/[^"]*)"`)
+	funcHeaderRe     = regexp.MustCompile(`^func (?:\([^)]*\) )?(\w+)\(`)
+	caseStrRe        = regexp.MustCompile(`case "([\w./-]+)":`)
+	caseMultiRe      = regexp.MustCompile(`case "([\w./-]+)"(?:, "([\w.-]+)")+:`)
+	methodCaseRe     = regexp.MustCompile(`case "(GET|POST|PUT|DELETE)":`)
+	methodEqProbeRe  = regexp.MustCompile(`(?:method|r\.Method) == (?:http\.)?Method(\w+)`)
+	negMethodProbeRe = regexp.MustCompile(`(?:method|r\.Method) != (?:http\.)?Method(\w+)`)
+	actionNeqRe      = regexp.MustCompile(`action != "([\w-]+)"`)
+	actionEqRe       = regexp.MustCompile(`action == "([\w./-]+)"`)
+	resourceEqRe     = regexp.MustCompile(`(?:resource ==|HasPrefix\(resource,) "([\w./-]*)"`)
+	segJoinRe        = regexp.MustCompile(`segments\[(\d+)\] == "([\w.-]+)"`)
+	segZeroEqRe      = regexp.MustCompile(`segments\[0\] == "([\w.-]+)"`)
+	segArgRe         = regexp.MustCompile(`\([^()]*(?:w, r, )?[^()]*segments\[(\d+)\]`)
+	partsArgRe       = regexp.MustCompile(`\([^()]*(?:w, r, )?[^()]*parts\[\d+\]`)
+	methodProbeRe    = regexp.MustCompile(`Method(\w+)`)
+	suffixEqRe       = regexp.MustCompile(`suffix == "([a-z0-9][a-z0-9._/-]*)"`)
+	patternNameRe    = regexp.MustCompile(`(\w+Pattern|\w+Mode)`)
+	sharePathRe      = regexp.MustCompile(`sharePath\([^,]+, "(/[^"]+)"`)
+	adminSetLocalRe  = regexp.MustCompile(`(readSuffixes|settingsSuffixes) = setOf\(\[\]string\{([^}]*)\}`)
+	quotedTokRe      = regexp.MustCompile(`"([a-z0-9][a-z0-9._/-]*)"`)
+	regexAssignRe    = regexp.MustCompile("(\\w+Pattern|\\w+Mode)\\s*=\\s*regexp\\.MustCompile\\(`([^`]+)`\\)")
+	findVarRe        = regexp.MustCompile(`(\w+Pattern|\w+Mode)\.FindStringSubmatch\((?:resource|action)\)`)
+	cutSuffixTailRe  = regexp.MustCompile(`(?:CutSuffix|TrimSuffix)\([^,]+, "(/[\w.-]+)"`)
+	cutPrefixBaseRe  = regexp.MustCompile(`(?:CutPrefix|TrimPrefix)\([^+,]+, "(/[^"]*)"`)
 )
 
 // translateRegex converts the simple route regexps used in this repo into
@@ -250,7 +251,14 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 					scope = []string{m[1]}
 					continue
 				}
-				if m := methodEqProbeRe.FindStringSubmatch(line); m != nil {
+				if m := negMethodProbeRe.FindStringSubmatch(line); m != nil {
+					scope = nil
+					for _, mm := range methods {
+						if strings.ToUpper(mm) != strings.ToUpper(m[1]) {
+							scope = append(scope, mm)
+						}
+					}
+				} else if m := methodEqProbeRe.FindStringSubmatch(line); m != nil {
 					scope = []string{m[1]}
 				} else if ms := methodProbeRe.FindAllStringSubmatch(line, -1); len(ms) > 0 && strings.Contains(line, "r.Method") {
 					scope = nil
@@ -433,23 +441,28 @@ func segmentMatches(tSeg, dSeg string, enums map[string][]string) bool {
 	if !strings.Contains(dSeg, "{") {
 		return tSeg == dSeg
 	}
-	name := strings.Trim(dSeg, "{}")
-	if dot := strings.Index(name, "."); dot >= 0 {
-		ext := name[dot:]
-		base := strings.TrimSuffix(tSeg, ext)
-		if !strings.HasSuffix(tSeg, ext) {
+	if open := strings.Index(dSeg, "{"); open >= 0 {
+		close := strings.Index(dSeg[open:], "}")
+		if close < 0 {
 			return false
 		}
-		param := strings.TrimSuffix(name, ext)
-		if values, ok := enums[param]; ok {
+		name := dSeg[open+1 : open+close]
+		ext := dSeg[open+close+1:] // ".webm" / ".vtt" 等；可為空
+		if ext != "" && !strings.HasSuffix(tSeg, ext) {
+			return false
+		}
+		base := strings.TrimSuffix(tSeg, ext)
+		if values, ok := enums[name]; ok {
 			for _, v := range values {
 				if v == base {
 					return true
 				}
 			}
+			return false // 已宣告 enum：值不在列即不接受
 		}
-		return true // 擴展名相符即接受（值域另由 schema 把關）
+		return ext != "" // 未宣告 enum：僅接受擴展名相符
 	}
+	name := strings.TrimSuffix(strings.TrimPrefix(dSeg, "{"), "}")
 	if values, ok := enums[name]; ok {
 		for _, v := range values {
 			if v == tSeg {
@@ -497,6 +510,16 @@ func TestLinkageGateDetectsFictionalEndpoints(t *testing.T) {
 		{method: "DELETE", path: "/api/admin/model-limits", raw: map[string]any{"parameters": []any{}}},
 		{method: "GET", path: "/api/admin/jobs/{jobId}/retry", raw: map[string]any{"parameters": []any{}}},
 		{method: "DELETE", path: "/s/{token}/videos/{videoId}/watch", raw: map[string]any{"parameters": []any{}}},
+		// 第 5 輪反例：
+		{method: "GET", path: "/api/admin/backups/upload", raw: map[string]any{"parameters": []any{}}},
+	}
+	// dotted 參數的 enum 語意（第 5 輪 Standards 反例）。
+	enums := map[string][]string{"mode": {"original", "translated", "bilingual"}}
+	if segmentMatches("evil.vtt", "{mode}.vtt", enums) {
+		t.Error("dotted 參數 enum 失活：evil.vtt 竟通過 {mode}.vtt")
+	}
+	if !segmentMatches("original.vtt", "{mode}.vtt", enums) {
+		t.Error("dotted 參數 enum 誤殺：original.vtt 應通過 {mode}.vtt")
 	}
 	for _, op := range fictional {
 		if documentedCoveredByDerived(op, derived) {
