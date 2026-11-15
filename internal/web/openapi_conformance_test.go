@@ -211,14 +211,10 @@ func TestOpenAPIAuthLevelBehaviorSampling(t *testing.T) {
 		{"share-token", http.MethodGet, "/s/not-a-real-token/info"},
 	}
 	c := conformanceCompiler(t)
-	envelope := map[string]any{
-		"type":     "object",
-		"required": []any{"error"},
-		"properties": map[string]any{
-			"error":       map[string]any{"type": "string"},
-			"error_id":    map[string]any{"type": "string"},
-			"retry_after": map[string]any{"type": "integer"},
-		},
+	shared, _ := oadDocument(t)["components"].(map[string]any)["schemas"].(map[string]any)
+	envelope, _ := resolveRefs(shared, shared["ErrorEnvelope"]).(map[string]any)
+	if envelope == nil {
+		t.Fatal("OAD 缺 components.schemas.ErrorEnvelope")
 	}
 	envelopeSchema := compileSchema(t, c, envelope)
 	for _, sample := range samples {
@@ -280,6 +276,7 @@ type exampleCase struct {
 	label    string
 	schema   map[string]any
 	instance any
+	tags     []string
 }
 
 // exampleCases gathers every authored `example`/`examples` entry — an
@@ -306,6 +303,7 @@ func exampleCases(t *testing.T) []exampleCase {
 					label:    fmt.Sprintf("%s %s → %s", op.method, op.path, code),
 					schema:   schema,
 					instance: example,
+					tags:     op.tags,
 				})
 			}
 		}
@@ -326,20 +324,40 @@ func exampleCases(t *testing.T) []exampleCase {
 }
 
 // TestOpenAPIExamplesValidate checks every authored example against its
-// schema (FR-010 範例必須與描述一致).
+// schema (FR-010 範例必須與描述一致)，並逐功能域強制至少一筆成功範例。
 func TestOpenAPIExamplesValidate(t *testing.T) {
 	c := conformanceCompiler(t)
 	cases := exampleCases(t)
-	if len(cases) < 13 {
-		t.Fatalf("範例總數 %d，至少應有 13（11 功能域＋錯誤封套兩型）", len(cases))
+	counted := map[string]bool{
+		"auth": false, "library": false, "uploads": false, "captions": false,
+		"chapters": false, "exports": false, "ai": false, "jobs": false,
+		"share-public": false, "share-admin": false, "admin": false,
 	}
+	envelopeExamples := 0
 	for _, tc := range cases {
+		if strings.HasPrefix(tc.label, "ErrorEnvelope") {
+			envelopeExamples++
+		} else {
+			for _, tag := range tc.tags {
+				if _, ok := counted[tag]; ok {
+					counted[tag] = true
+				}
+			}
+		}
 		t.Run(tc.label, func(t *testing.T) {
 			sch := compileSchema(t, c, tc.schema)
 			if err := validateInstance(t, sch, tc.instance); err != nil {
 				t.Fatalf("範例與 schema 不一致（欄位級）：%v", err)
 			}
 		})
+	}
+	for tag, ok := range counted {
+		if !ok {
+			t.Errorf("功能域 %s 未附任何成功回應範例（FR-010：每功能域 ≥1）", tag)
+		}
+	}
+	if envelopeExamples < 2 {
+		t.Errorf("錯誤封套範例 %d 組，至少須兩型（速率限制＋伺服器錯誤）", envelopeExamples)
 	}
 }
 

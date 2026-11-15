@@ -217,6 +217,43 @@ func TestOpenAPIFrozenReachabilityDocumented(t *testing.T) {
 	}
 }
 
+// composedCovers matches a composed template (base + "/{param}" + tail)
+// against a documented path as a sandwich: base segments must lead, tail
+// segments must trail, the middle may be any non-empty segment run.
+func composedCovers(composed, documented string) bool {
+	parts := strings.SplitN(composed, "/{param}", 2)
+	if len(parts) != 2 {
+		return false
+	}
+	baseSegs := pathSegments(parts[0])
+	tailSegs := pathSegments(parts[1])
+	dSegs := pathSegments(documented)
+	if len(dSegs) < len(baseSegs)+len(tailSegs)+1 {
+		return false
+	}
+	for i, seg := range baseSegs {
+		if strings.Contains(dSegs[i], "{") || dSegs[i] != seg {
+			return false
+		}
+	}
+	for i, seg := range tailSegs {
+		d := dSegs[len(dSegs)-len(tailSegs)+i]
+		if strings.Contains(seg, "{") {
+			if d == "" {
+				return false
+			}
+			continue
+		}
+		if strings.Contains(d, "{") {
+			continue // 文件參數可覆蓋尾段字面（enum 於反向關卡把關）
+		}
+		if d != seg {
+			return false
+		}
+	}
+	return true
+}
+
 // dispatchSourceFiles derives the complete dispatch source set by glob, so a
 // newly added handler file cannot silently narrow the scan.
 func dispatchSourceFiles(t *testing.T) []string {
@@ -289,6 +326,7 @@ func dispatchLiterals(t *testing.T) map[string][]string {
 			t.Fatalf("讀取 %s 失敗：%v", name, err)
 		}
 		text := string(data)
+		base := ""
 		for _, re := range []*regexp.Regexp{caseLiteralRe, getRouteRe} {
 			for _, m := range re.FindAllStringSubmatch(text, -1) {
 				add("prefix", m[len(m)-1])
@@ -297,8 +335,19 @@ func dispatchLiterals(t *testing.T) map[string][]string {
 		for _, m := range prefixLiteralRe.FindAllStringSubmatch(text, -1) {
 			add("prefix", m[1])
 		}
-		for _, m := range suffixLiteralRe.FindAllStringSubmatch(text, -1) {
-			add("suffix", m[1])
+		for _, line := range strings.Split(text, "\n") {
+			if m := prefixLiteralRe.FindStringSubmatch(line); m != nil {
+				base = m[1]
+			}
+			for _, m := range suffixLiteralRe.FindAllStringSubmatch(line, -1) {
+				tail := m[1]
+				if tail == "/" {
+					continue
+				}
+				if base != "" && tail != "/" && !strings.Contains(tail, strings.TrimSuffix(base, "/")) && tail != base {
+					add("composed", strings.TrimSuffix(base, "/")+"/{param}"+tail)
+				}
+			}
 		}
 		for _, m := range muxPatternRe.FindAllStringSubmatch(text, -1) {
 			add("prefix", m[2])
@@ -345,6 +394,17 @@ func TestOpenAPIRoutesLinkedToImplementation(t *testing.T) {
 		for _, cand := range candidates {
 			trimmed := strings.TrimSuffix(cand, "/")
 			isMount := strings.HasSuffix(cand, "/") || cand == "/api/admin"
+			if kind == "suffix" {
+				return true // 純尾段已由 "composed"（基底×尾段）取代驗證
+			}
+			if kind == "composed" {
+				for _, op := range ops {
+					if composedCovers(cand, op.path) {
+						return true
+					}
+				}
+				return false
+			}
 			for _, op := range ops {
 				if isMount {
 					if op.path == trimmed || strings.HasPrefix(op.path, trimmed+"/") {
@@ -355,14 +415,11 @@ func TestOpenAPIRoutesLinkedToImplementation(t *testing.T) {
 				if matchPathSegments(op.path, cand) {
 					return true
 				}
-				if strings.HasSuffix(strings.Trim(op.path, "/"), trimmed) {
-					return true
-				}
 			}
 		}
 		return false
 	}
-	for _, kind := range []string{"prefix", "suffix", "admin"} {
+	for _, kind := range []string{"prefix", "composed", "admin"} {
 		for _, value := range kinds[kind] {
 			if seen[kind+"\x00"+value] {
 				continue
@@ -373,19 +430,13 @@ func TestOpenAPIRoutesLinkedToImplementation(t *testing.T) {
 			}
 		}
 	}
-	// 描述存在但無實作：每個 OAD 路徑的非參數段都必須出現在分派鏈
-	// 原始碼（虛構端點如 /s/{token}/teleport 會因 teleport 不存在而失敗）。
-	for _, op := range ops {
-		for _, seg := range pathSegments(op.path) {
-			if seg == "" || strings.Contains(seg, "{") {
-				continue
-			}
-			if seg == "api" || seg == "admin" {
-				continue // 綴接段，個別無意義
-			}
-			if !strings.Contains(sources, seg) {
-				t.Errorf("%s %s 的路徑段 %q 未出現在分派鏈原始碼（缺口：描述存在但無實作）", op.method, op.path, seg)
-			}
+	// 描述存在但無實作：每個已描述 (method, path) 必須對上推導出的
+	// (method, template)（逐段、方法感知；文件的 {param} 僅可置於推導
+	// 為參數或 enum 涵蓋字面之處）。
+	derived := deriveRoutes(t)
+	for _, op := range oadOperations(t) {
+		if !documentedCoveredByDerived(op, derived) {
+			t.Errorf("%s %s 未對上任何分派推導模板（缺口：描述存在但無實作）", op.method, op.path)
 		}
 	}
 }
