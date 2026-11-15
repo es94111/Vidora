@@ -458,8 +458,6 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 						inCase = true
 						casePaths = []string{segBase + "/" + m[1]}
 						beginBare(casePaths[0])
-						if fname == "apiGet" {
-						}
 						continue
 					}
 					if m := caseMultiRe.FindStringSubmatch(line); m != nil {
@@ -486,8 +484,6 @@ func deriveRoutes(t *testing.T) []derivedRoute {
 						}
 						stripped := strings.ReplaceAll(line, "segments[0]", "")
 						hasDeepArg := strings.Contains(stripped, "segments[")
-						if fname == "apiGet" {
-						}
 						if !guardedCase && !hasDeepArg &&
 							(bareLen1Re.MatchString(line) || baseCallRe.MatchString(line)) {
 							for _, p := range pendingBare {
