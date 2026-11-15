@@ -100,8 +100,8 @@ export function fakeClient(options: FakeClientOptions = {}): {
     startVideoProcessing: (videoId: string, input: { languageSelection: { mode: string; ids: readonly string[] } }) => ok(`/api/videos/${videoId}/process`, "POST", {
       language_selection: { mode: input.languageSelection.mode, ids: [...input.languageSelection.ids] },
     }, null),
-    getChapters: () => ok("/api/videos/v/chapters", "GET", null, { revision: "rev-1", videoId: "v", enabled: true, needsUpdate: false, chapters: [] }),
-    saveChapters: (videoId: string, input: unknown) => ok(`/api/videos/${videoId}/chapters`, "PUT", input, { revision: "rev-2", videoId, enabled: true, needsUpdate: false, chapters: [] }),
+    getChapters: () => ok("/api/videos/v/chapters", "GET", null, { revision: 1, videoId: "v", enabled: true, needsUpdate: false, chapters: [] }),
+    saveChapters: (videoId: string, input: unknown) => ok(`/api/videos/${videoId}/chapters`, "PUT", input, { revision: 2, videoId, enabled: true, needsUpdate: false, chapters: [] }),
     generateChapters: (videoId: string, input: unknown) => ok(`/api/videos/${videoId}/chapters/generate`, "POST", input, { job: null }),
   };
   return { client: client as unknown as WorkspaceTransferClient, requests };

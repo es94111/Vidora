@@ -628,7 +628,7 @@ export interface CorrectionLexiconInfo {
   maxFieldLength: number;
 }
 
-/** chapters.ts ChapterPayload/ChapterEntry (chapters.ts:6-25) — ms + string revision verbatim. */
+/** chapters.ts ChapterPayload/ChapterEntry (chapters.ts:6-25) — ms keys verbatim. */
 export interface ChapterEntryInfo {
   id: string | null;
   title: string;
@@ -638,8 +638,12 @@ export interface ChapterEntryInfo {
 }
 
 export interface ChapterInfo {
-  /** Optimistic-lock token passed back verbatim (never reinterpreted). */
-  revision: string | null;
+  /**
+   * Optimistic-lock token — the server's non-negative revision integer
+   * (`chapters.Revision` refuses anything else), passed back verbatim as
+   * `expected_revision` (never reinterpreted).
+   */
+  revision: number | null;
   videoId: string | null;
   enabled: boolean;
   needsUpdate: boolean;
@@ -1194,11 +1198,19 @@ export function decodeChapterEntry(value: unknown): ChapterEntryInfo | null {
   };
 }
 
+/**
+ * The chapter optimistic lock is a non-negative revision integer on the wire
+ * and is carried back verbatim; unknown shapes collapse to `null` (X28: null ≠ 0).
+ */
+function readChapterRevision(value: unknown): number | null {
+  return isFiniteNumber(value) && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
 /** chapters.ts ChapterPayload (chapters.ts:25-31). */
 export function decodeChapterInfo(value: unknown): ChapterInfo | null {
   if (!isRecord(value)) return null;
   return {
-    revision: readOptionalString(value.revision),
+    revision: readChapterRevision(value.revision),
     videoId: readOptionalString(value.video_id),
     enabled: readBoolean(value.enabled),
     needsUpdate: readBoolean(value.needs_update),

@@ -381,13 +381,13 @@ export interface WorkspaceChaptersApi {
   /** PUT /api/videos/{id}/chapters `{ expected_revision, chapters }` (chapters.ts saveDraft). */
   saveChapters(
     videoId: string,
-    input: { expectedRevision: string | null; chapters: readonly ChapterEntryInput[] },
+    input: { expectedRevision: number | null; chapters: readonly ChapterEntryInput[] },
     signal?: AbortSignal,
   ): Promise<ChapterInfo>;
   /** POST /api/videos/{id}/chapters/generate (chapters.ts generate). */
   generateChapters(
     videoId: string,
-    input: { expectedRevision: string | null; overwriteConfirmed: boolean },
+    input: { expectedRevision: number | null; overwriteConfirmed: boolean },
     signal?: AbortSignal,
   ): Promise<{ job: JobDetailInfo | null }>;
 }
