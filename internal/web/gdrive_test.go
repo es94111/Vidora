@@ -278,7 +278,8 @@ func TestGDriveSyncCopiesLocalOriginalsAndSubtitles(t *testing.T) {
 	seedVideo("v2", "", "", "second.mp4", "second-content")
 	seedVideo("v3", "遺失", "missing.mp4", "missing.mp4", "")
 	if _, err := server.db.ExecContext(ctx,
-		"INSERT INTO transcript_segments(video_id, ordinal, start_ms, end_ms, source_text) VALUES ('v1', 0, 0, 1500, 'Hello subtitles')"); err != nil {
+		"INSERT INTO transcript_segments(video_id, ordinal, start_ms, end_ms, source_text, translated_text) VALUES "+
+			"('v1', 0, 0, 2000, '第一句原文在這裡。第二句原文在這裡。', '第一句翻譯在這裡。第二句翻譯在這裡。')"); err != nil {
 		t.Fatalf("seed subtitle: %v", err)
 	}
 
@@ -358,8 +359,19 @@ func TestGDriveSyncCopiesLocalOriginalsAndSubtitles(t *testing.T) {
 	if !ok {
 		t.Fatalf("subtitle upload missing: %v", byName)
 	}
-	if subtitle.MimeType != "text/vtt; charset=utf-8" || !strings.Contains(string(subtitle.Content), "Hello subtitles") {
+	// The backed-up subtitle obeys one sentence per cue (一句一段) like every
+	// other download: the seeded paragraph becomes two cues.
+	backup := string(subtitle.Content)
+	if subtitle.MimeType != "text/vtt; charset=utf-8" {
 		t.Errorf("subtitle upload = %+v", subtitle)
+	}
+	if got := strings.Count(backup, " --> "); got != 2 {
+		t.Errorf("subtitle cues = %d, want 2:\n%s", got, backup)
+	}
+	for _, want := range []string{"第一句原文在這裡。", "第二句原文在這裡。"} {
+		if !strings.Contains(backup, want) {
+			t.Errorf("subtitle misses %q:\n%s", want, backup)
+		}
 	}
 	if _, ok := byName["second.vtt"]; ok {
 		t.Errorf("video without transcript got an empty subtitle: %+v", byName["second.vtt"])

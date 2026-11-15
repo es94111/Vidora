@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/es94111/vidora/internal/captions"
-	"github.com/es94111/vidora/internal/segmentation"
 	"github.com/es94111/vidora/internal/store"
 )
 
@@ -439,19 +438,15 @@ func (s *Server) apiSaveTranscript(w http.ResponseWriter, r *http.Request, video
 			cues = imported["translation_cues"]
 		}
 	}
-	if cues == nil {
-		split, err := segmentation.SplitSegments(segments, segmentation.DefaultMaxSeconds, segmentation.DefaultMaxWidth)
-		if err != nil {
-			s.storeFailure(w, err)
-			return
-		}
-		segments = split
-	}
-	inputs, ok := translationCueInputs(w, cues)
+	cueList, ok := parseTranslationCues(w, cues)
 	if !ok {
 		return
 	}
-	saved, err := s.store.ReplaceSegments(r.Context(), videoID, segments, &owner, inputs)
+	// Imported subtitles are stored one sentence per cue (一句一段). A legacy
+	// paragraph import is cut here, and its translation travels with the
+	// source sentence it belongs to.
+	segments, cueList = captions.SentenceSplit(segments, cueList)
+	saved, err := s.store.ReplaceSegments(r.Context(), videoID, segments, &owner, translationCueInputs(cueList))
 	if err != nil {
 		s.storeFailure(w, err)
 		return
@@ -460,7 +455,7 @@ func (s *Server) apiSaveTranscript(w http.ResponseWriter, r *http.Request, video
 		s.writeError(w, http.StatusNotFound, messageVideoNotFound)
 		return
 	}
-	cueList, err := s.store.ListTranslationCues(r.Context(), videoID, &owner)
+	cueList, err = s.store.ListTranslationCues(r.Context(), videoID, &owner)
 	if err != nil {
 		s.storeFailure(w, err)
 		return
@@ -594,8 +589,9 @@ func (s *Server) writeCueList(w http.ResponseWriter, r *http.Request, videoID st
 	writeJSON(w, http.StatusOK, payload)
 }
 
-// translationCueInputs converts the cues a client posted into the store form.
-func translationCueInputs(w http.ResponseWriter, cues any) ([]store.TranslationCueInput, bool) {
+// parseTranslationCues validates the cues a client posted and keeps their
+// mapping form for the sentence splitter.
+func parseTranslationCues(w http.ResponseWriter, cues any) ([]map[string]any, bool) {
 	if cues == nil {
 		return nil, true
 	}
@@ -604,13 +600,27 @@ func translationCueInputs(w http.ResponseWriter, cues any) ([]store.TranslationC
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "譯文片段必須是清單。"})
 		return nil, false
 	}
-	inputs := make([]store.TranslationCueInput, 0, len(list))
+	parsed := make([]map[string]any, 0, len(list))
 	for _, raw := range list {
 		item, ok := raw.(map[string]any)
 		if !ok {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "譯文片段格式無效。"})
 			return nil, false
 		}
+		parsed = append(parsed, item)
+	}
+	return parsed, true
+}
+
+// translationCueInputs converts validated cue mappings into the store form.
+// A nil list stays nil so the store knows to derive one cue per translated
+// segment instead of writing an explicitly empty cue set.
+func translationCueInputs(cueList []map[string]any) []store.TranslationCueInput {
+	if cueList == nil {
+		return nil
+	}
+	inputs := make([]store.TranslationCueInput, 0, len(cueList))
+	for _, item := range cueList {
 		input := store.TranslationCueInput{Text: textValue(item["text"])}
 		if value, present := item["start_ms"]; present && value != nil {
 			start := int64(numberOf(value))
@@ -629,7 +639,7 @@ func translationCueInputs(w http.ResponseWriter, cues any) ([]store.TranslationC
 		}
 		inputs = append(inputs, input)
 	}
-	return inputs, true
+	return inputs
 }
 
 // cueObjects keeps only the mapping entries of a posted segment list.

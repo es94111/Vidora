@@ -462,12 +462,17 @@ func wordChar(value rune) bool {
 	return unicode.IsLetter(value) || unicode.IsNumber(value)
 }
 
+// findWord locates needle inside text at or after cursor and reports the
+// offset in runes — the unit the split spans use. Callers place words against
+// rune-indexed spans, so byte offsets must never leak in here: a CJK text
+// makes the two units diverge and a byte offset would index past the end of
+// the rune slice. ASCII needles must land on a word boundary so "or" never
+// matches inside "world".
 func findWord(text, needle string, cursor int) int {
-	lowered := strings.ToLower(text)
-	target := strings.ToLower(needle)
-	position := strings.Index(lowered[cursor:], target)
-	if position >= 0 {
-		position += cursor
+	textRunes := []rune(text)
+	needleRunes := []rune(needle)
+	if len(needleRunes) == 0 || cursor < 0 {
+		return -1
 	}
 	ascii := true
 	for _, char := range needle {
@@ -476,29 +481,32 @@ func findWord(text, needle string, cursor int) int {
 			break
 		}
 	}
-	if needle == "" || !ascii {
-		return position
-	}
-	needleRunes := []rune(needle)
-	textRunes := []rune(text)
-	for position >= 0 {
+	for start := cursor; start+len(needleRunes) <= len(textRunes); start++ {
+		match := true
+		for offset, char := range needleRunes {
+			if unicode.ToLower(textRunes[start+offset]) != unicode.ToLower(char) {
+				match = false
+				break
+			}
+		}
+		if !match {
+			continue
+		}
+		if !ascii {
+			return start
+		}
 		before := ' '
-		if position > 0 {
-			before = textRunes[position-1]
+		if start > 0 {
+			before = textRunes[start-1]
 		}
 		after := ' '
-		if position+len(needle) < len(textRunes) {
-			after = textRunes[position+len(needle)]
+		if start+len(needleRunes) < len(textRunes) {
+			after = textRunes[start+len(needleRunes)]
 		}
 		if !(wordChar(before) && wordChar(needleRunes[0])) &&
 			!(wordChar(after) && wordChar(needleRunes[len(needleRunes)-1])) {
-			return position
+			return start
 		}
-		next := strings.Index(lowered[position+1:], target)
-		if next < 0 {
-			return -1
-		}
-		position += 1 + next
 	}
 	return -1
 }

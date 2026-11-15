@@ -542,3 +542,51 @@ func TestTranslationPreviewUnknownIDsAnswer404(t *testing.T) {
 		t.Fatalf("error = %v", got)
 	}
 }
+
+// TestSaveTranscriptSplitsParagraphCues pins the import promise (一句一段): a
+// paragraph import that carries its own translation cues is cut into
+// one-sentence cues instead of being stored verbatim, and each translation
+// travels with the source sentence it belongs to.
+func TestSaveTranscriptSplitsParagraphCues(t *testing.T) {
+	server, manager := videoTestServer(t)
+	videoID, _ := seedVideo(t, server)
+	cookie := signedIn(t, manager, adminTestStaff)
+
+	recorder := adminRequest(t, server, http.MethodPost, "/api/videos/"+videoID+"/transcript",
+		cookie, "application/json", map[string]any{
+			"segments": []any{map[string]any{
+				"id": "500", "start_ms": 0, "end_ms": 20000,
+				"source_text": "甲部是第一句。乙部是第二句。",
+			}},
+			"translation_cues": []any{map[string]any{
+				"id": "900", "start_ms": 0, "end_ms": 20000,
+				"text":               "前半翻譯一句。後半翻譯一句。",
+				"source_segment_ids": []any{"500"},
+			}},
+		})
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	payload := decodeJSON(t, recorder)
+	segments, _ := payload["segments"].([]any)
+	if len(segments) != 2 {
+		t.Fatalf("segments = %d (%v), want 2", len(segments), segments)
+	}
+	first := segments[0].(map[string]any)
+	second := segments[1].(map[string]any)
+	if first["source_text"] != "甲部是第一句。" || second["source_text"] != "乙部是第二句。" {
+		t.Errorf("source texts = %q / %q", first["source_text"], second["source_text"])
+	}
+	if first["translated_text"] != "前半翻譯一句。" || second["translated_text"] != "後半翻譯一句。" {
+		t.Errorf("translated texts = %q / %q", first["translated_text"], second["translated_text"])
+	}
+	cues, _ := payload["translation_cues"].([]any)
+	if len(cues) != 2 {
+		t.Fatalf("translation cues = %d (%v), want 2", len(cues), cues)
+	}
+	for index, want := range []string{"前半翻譯一句。", "後半翻譯一句。"} {
+		if text := cues[index].(map[string]any)["text"]; text != want {
+			t.Errorf("cue %d text = %v, want %q", index, text, want)
+		}
+	}
+}
